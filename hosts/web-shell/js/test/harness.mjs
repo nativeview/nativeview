@@ -56,6 +56,7 @@ export function mount() {
 }
 
 const esc = (s) => s.replace(/[&"<>]/g, (c) => ({ "&": "&amp;", '"': "&quot;", "<": "&lt;", ">": "&gt;" })[c]);
+const escText = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
 const BARE = new Set(["disabled", "readonly", "autoplay", "muted", "loop", "controls", "playsinline"]);
 // `fmt_html_into` attribute order and the component kinds it prints them for.
 const ORDER = [
@@ -71,15 +72,15 @@ const attr = (el, name) => (BARE.has(name) && el.getAttribute(name) === "" ? " "
 
 const VOID = new Set(["img", "input", "br", "hr", "meta", "link"]);
 
-// `render_html()` format: data-nve-id, mapped attributes in fixed order, inline style, text (raw),
+// `render_html()` format: data-nve-id, mapped attributes in fixed order, inline style, text,
 // children; `<pre>` semantic tags serialize their `<code>` wrapper's content (the mirror has none).
 export function serialize(el) {
   if (!el) return "";
   let s = "<" + el.localName + ' data-nve-id="' + el.getAttribute("data-nve-id") + '"';
   for (const name of printed(el)) s += attr(el, name);
-  s += ' style="' + el.style.cssText + '">';
+  s += ' style="' + esc(el.style.cssText) + '">';
   if (VOID.has(el.localName)) return s; // no text, children or end tag
-  for (const c of (el.n.wrap ? el.firstChild : el).childNodes) s += c.nodeType == 3 ? c.data : serialize(c);
+  for (const c of (el.n.wrap ? el.firstChild : el).childNodes) s += c.nodeType == 3 ? escText(c.data) : serialize(c);
   return s + "</" + el.localName + ">";
 }
 

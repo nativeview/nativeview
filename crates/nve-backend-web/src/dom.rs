@@ -17,6 +17,7 @@ use crate::canvas;
 use crate::css::is_raw_style_prop;
 #[cfg(target_arch = "wasm32")]
 use crate::reconcile::{plan_keyed_child_ops, ChildDiffOp};
+use crate::html::{is_void_html_tag, push_text_escaped, write_attr};
 use crate::stylesheet::resolve_node_style;
 use crate::WebBackend;
 
@@ -82,25 +83,6 @@ pub fn map_a11y_or_input_attr<'a>(
     }
 }
 
-fn push_html_attr_escaped(val: &str, out: &mut String) {
-    for ch in val.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '"' => out.push_str("&quot;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            c => out.push(c),
-        }
-    }
-}
-
-fn write_attr(name: &str, val: &str, out: &mut String) {
-    out.push(' ');
-    out.push_str(name);
-    out.push_str("=\"");
-    push_html_attr_escaped(val, out);
-    out.push('"');
-}
 
 #[cfg(target_arch = "wasm32")]
 #[inline]
@@ -187,12 +169,13 @@ impl WebBackend {
             out.push_str(" readonly");
         }
 
-        out.push_str(" style=\"");
-        el.combined_css_into(out);
-        if let Some(nv) = self.native_views.get(&id) { out.push_str(&nv.extra_css); }
-        out.push_str("\">");
-        if matches!(tag, "img" | "input" | "br" | "hr" | "meta" | "link") { return; }
-        if let Some(t) = &el.text { out.push_str(t); }
+        let mut css = String::with_capacity(384);
+        el.combined_css_into(&mut css);
+        if let Some(nv) = self.native_views.get(&id) { css.push_str(&nv.extra_css); }
+        write_attr("style", &css, out);
+        out.push('>');
+        if is_void_html_tag(tag) { return; }
+        if let Some(t) = &el.text { push_text_escaped(t, out); }
         for &child in &el.children { self.fmt_html_into(child, out); }
         out.push_str("</");
         out.push_str(tag);

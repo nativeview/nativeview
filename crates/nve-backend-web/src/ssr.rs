@@ -8,6 +8,7 @@ use nve_abi::{ComponentKind, NodeId, RawPropValue, ROOT_NODE_ID};
 
 use crate::css::{resolve_semantic_tag, MirrorElement, NVE_BASE_RESET_CSS};
 use crate::dom::is_truthy_raw_prop;
+use crate::html::{is_void_html_tag, push_attr_escaped, push_text_escaped, write_attr};
 use crate::stylesheet::{resolve_node_style, MAX_DYNAMIC_RULES};
 use crate::WebBackend;
 
@@ -36,41 +37,6 @@ pub struct SsrDocumentOptions {
     pub body_scripts: Option<String>,
 }
 
-fn push_html_attr_escaped(val: &str, out: &mut String) {
-    for ch in val.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '"' => out.push_str("&quot;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            c => out.push(c),
-        }
-    }
-}
-
-fn push_html_text_escaped(val: &str, out: &mut String) {
-    for ch in val.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            c => out.push(c),
-        }
-    }
-}
-
-fn write_attr(name: &str, val: &str, out: &mut String) {
-    out.push(' ');
-    out.push_str(name);
-    out.push_str("=\"");
-    push_html_attr_escaped(val, out);
-    out.push('"');
-}
-
-#[inline]
-fn is_void_html_tag(tag: &str) -> bool {
-    matches!(tag, "img" | "input" | "br" | "hr" | "meta" | "link")
-}
 
 #[inline]
 fn fnv1a_step(mut hash: u64, bytes: &[u8]) -> u64 {
@@ -256,7 +222,7 @@ impl WebBackend {
         if is_void_html_tag(tag) { return; }
 
         if sem.wrap_code { out.push_str("<code>"); }
-        if let Some(t) = &el.text { push_html_text_escaped(t, out); }
+        if let Some(t) = &el.text { push_text_escaped(t, out); }
         for &child in &el.children { self.fmt_ssr_node(child, Some(el), root_hash, rules, out); }
         if sem.wrap_code { out.push_str("</code>"); }
         out.push_str("</");
@@ -303,33 +269,33 @@ impl WebBackend {
             ssr.base_css.len() + ssr.style_css.len() + ssr.html.len() + 512,
         );
         out.push_str("<!doctype html>\n<html lang=\"");
-        push_html_attr_escaped(lang, &mut out);
+        push_attr_escaped(lang, &mut out);
         out.push_str("\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<title>");
-        push_html_text_escaped(&opts.title, &mut out);
+        push_text_escaped(&opts.title, &mut out);
         out.push_str("</title>\n");
 
         if let Some(desc) = opts.description.as_deref().filter(|s| !s.is_empty()) {
             out.push_str("<meta name=\"description\" content=\"");
-            push_html_attr_escaped(desc, &mut out);
+            push_attr_escaped(desc, &mut out);
             out.push_str("\">\n<meta property=\"og:description\" content=\"");
-            push_html_attr_escaped(desc, &mut out);
+            push_attr_escaped(desc, &mut out);
             out.push_str("\">\n");
         }
         if !opts.title.is_empty() {
             out.push_str("<meta property=\"og:title\" content=\"");
-            push_html_attr_escaped(&opts.title, &mut out);
+            push_attr_escaped(&opts.title, &mut out);
             out.push_str("\">\n");
         }
         if let Some(canonical) = opts.canonical_url.as_deref().filter(|s| !s.is_empty()) {
             out.push_str("<link rel=\"canonical\" href=\"");
-            push_html_attr_escaped(canonical, &mut out);
+            push_attr_escaped(canonical, &mut out);
             out.push_str("\">\n<meta property=\"og:url\" content=\"");
-            push_html_attr_escaped(canonical, &mut out);
+            push_attr_escaped(canonical, &mut out);
             out.push_str("\">\n");
         }
         if let Some(og_img) = opts.og_image.as_deref().filter(|s| !s.is_empty()) {
             out.push_str("<meta property=\"og:image\" content=\"");
-            push_html_attr_escaped(og_img, &mut out);
+            push_attr_escaped(og_img, &mut out);
             out.push_str("\">\n");
         }
 

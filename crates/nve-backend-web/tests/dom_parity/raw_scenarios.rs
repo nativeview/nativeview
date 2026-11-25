@@ -398,5 +398,30 @@ pub fn raw_prop_scenarios() -> Vec<(&'static str, Vec<Vec<u8>>)> {
                 b.set_children(ROOT, &ids);
             })],
         ),
+        sc(
+            // Every serialized channel carries markup metacharacters: text, the style attribute
+            // (raw CSS slot values), mapped ARIA attributes and image src/alt.
+            "html_escaping",
+            vec![
+                frame(|b| {
+                    let evil = "</div><script>alert(\"x\")</script>&amp;'";
+                    b.create_node(2, K::Text, None);
+                    b.set_text(2, evil);
+                    b.set_raw_prop(2, "box-shadow", &s("0 0 1px \"q\" <i>&"));
+                    b.set_raw_prop(2, "font-weight", &s("\"><b>"));
+                    b.set_raw_prop(2, "accessibilityLabel", &s(evil));
+                    b.create_node(3, K::Image, None);
+                    b.set_raw_prop(3, "src", &s("a.png?x=\"1\"&y=<2>"));
+                    b.set_raw_prop(3, "alt", &s("\"alt\" & <alt>"));
+                    b.create_node(4, K::View, None);
+                    b.set_raw_prop(4, "accessibilityRole", &s("\" onclick=\"x"));
+                    b.set_children(ROOT, &[2, 3, 4]);
+                }),
+                frame(|b| {
+                    b.set_text(2, "&lt;already-escaped&gt; & \"quotes\"");
+                    b.set_raw_prop(2, "box-shadow", &s("none"));
+                }),
+            ],
+        ),
     ]
 }

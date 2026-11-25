@@ -15,6 +15,7 @@ mod css;
 mod dom;
 mod events;
 mod hot_patch;
+mod html;
 mod hydrate;
 pub mod native_view;
 mod reconcile;
