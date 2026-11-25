@@ -394,7 +394,8 @@ pub(crate) fn write_native_view_html_attrs(state: &NativeViewNodeState, out: &mu
     write_attr("data-nve-native-kind", &state.kind, out);
     match &state.decoded {
         Some(DecodedNativeView::BlurSurface(_)) => {}
-        Some(DecodedNativeView::WebView(_)) => {
+        // An undecoded web view still shows the URL a `Navigate` command set.
+        Some(DecodedNativeView::WebView(_)) | None if state.kind == KIND_WEB_VIEW => {
             write_attr("sandbox", WEBVIEW_SANDBOX_ATTR, out);
             write_attr("referrerpolicy", "no-referrer", out);
             if let Some(url) = state.current_url.as_deref() && is_safe_web_url(url) { write_attr("src", url, out); }
@@ -409,11 +410,7 @@ pub(crate) fn write_native_view_html_attrs(state: &NativeViewNodeState, out: &mu
         Some(DecodedNativeView::WebElement(p)) => {
             for (k, v) in &p.attrs { if is_safe_web_attr(k, v) { write_attr(k, v, out); } }
         }
-        None if matches!(state.kind.as_str(), KIND_WEB_VIEW) => {
-            write_attr("sandbox", WEBVIEW_SANDBOX_ATTR, out);
-            write_attr("referrerpolicy", "no-referrer", out);
-        }
-        None => {}
+        Some(DecodedNativeView::WebView(_)) | None => {}
     }
 }
 

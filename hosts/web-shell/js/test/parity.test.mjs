@@ -9,7 +9,7 @@ import { fixtures, genericAttrs, hex, mount, serialize } from "./harness.mjs";
 const { scenarios, wire } = fixtures;
 
 test("fixture set is wide", () => {
-  assert.ok(scenarios.length >= 25);
+  assert.ok(scenarios.length >= 31);
   assert.ok(scenarios.reduce((n, s) => n + s.frames.length, 0) >= 45);
 });
 

@@ -258,6 +258,8 @@ pub fn scenarios() -> Vec<(&'static str, Vec<Vec<u8>>)> {
                 &nvnc(1, &[N::Str("https://other.example/path")]),
             );
             b.dispatch_command(8, "navigate", &nvnc(1, &[N::Str("javascript:x")]));
+            // Undecoded web view (no NVNP): the navigated URL is still its `src`.
+            b.dispatch_command(4, "navigate", &nvnc(1, &[N::Str("https://nav.example/undecoded")]));
             b.set_raw_prop(3, "accessibilityRole", &s("navigation")); // native tag wins over semantics
             b.set_raw_prop(13, PROPS, &V::Bytes(element("my-el", &[("data-x", "1")])));
             b.set_raw_prop(9, PROPS, &V::Bytes(element("Bad Tag", &[])));

@@ -146,7 +146,7 @@ fn repo_root() -> PathBuf {
 fn js_dom_interpreter_matches_web_dom_mirror() {
     let scenarios = scenarios::all();
     assert!(
-        scenarios.len() >= 25,
+        scenarios.len() >= 31,
         "fixture set shrank: {}",
         scenarios.len()
     );

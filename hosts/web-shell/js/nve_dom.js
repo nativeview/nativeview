@@ -243,9 +243,7 @@ const reconcile = (box, kids, keepText) => {
   const keep = stableSet(kids.map((k) => (at.has(k) ? at.get(k) : -1)));
   let anchor = null;
   for (let j = kids.length; j--;) {
-    // A child that is an ancestor (cyclic SetChildren) throws HierarchyRequestError: skip it like
-    // web-sys' ignored Result instead of aborting a half-applied frame.
-    if (!keep.has(j)) try { box.insertBefore(kids[j], anchor); } catch { continue; }
+    if (!keep.has(j)) box.insertBefore(kids[j], anchor); // `kids` never holds an ancestor of `box`
     anchor = kids[j];
   }
 };
@@ -350,8 +348,7 @@ const isInputEl = (el) => el.localName == "input";
 export function createDom(container, host) {
   const doc = container.ownerDocument, win = doc.defaultView, mem = host.memory;
   const nodes = new Map(); // NodeId -> element; element.n = node record
-  // Child id -> ids of every parent whose SetChildren listed it (a superset: RemoveNode drops the
-  // id from all of their child lists, like the Rust mirror).
+  // Child id -> parent id: one parent per node, as in the DOM (`WebBackend::adopt_children`).
   const parents = new Map();
   let u8, dv, surface = 1, applying = false, queued = []; // surface: `WebBackend::new()` default until a frame names one
   const view = () => { if (u8?.buffer !== mem.buffer) u8 = new Uint8Array(mem.buffer), dv = new DataView(mem.buffer); };
@@ -449,28 +446,39 @@ export function createDom(container, host) {
       // The root is the host's container: never replaced, removed or re-parented.
       if (el === container && (op == A.NVE_OP_CREATE_NODE || op == A.NVE_OP_REMOVE_NODE));
       else if (op == A.NVE_OP_CREATE_NODE) {
-        if (el) replaced = true, el.remove();
-        const nv = a == A.NVE_COMP_CUSTOM && b !== undefined ? nvDefaults(nvNew(b)) : null;
+        const old = el, nv = a == A.NVE_COMP_CUSTOM && b !== undefined ? nvDefaults(nvNew(b)) : null;
         el = node(make(nv ? nv.tag : A.NVE_COMP_HTML[a]), id, a, nv);
         if (nv) nvSync(el, nv);
+        // Replaced in place: the parent keeps the id, the old subtree is pruned below.
+        if (old) replaced = true, old.replaceWith(el);
         dirty.add(el);
         if (a == A.NVE_COMP_SKIA_CANVAS) canvases.add(el);
       } else if (!el);
       else if (op == A.NVE_OP_REMOVE_NODE) {
         el.remove();
         nodes.delete(id);
-        for (const p of parents.get(id) ?? []) nodes.get(p)?.n.kids.delete(id);
+        nodes.get(parents.get(id))?.n.kids.delete(id);
         parents.delete(id);
       } else if (op == A.NVE_OP_SET_CHILDREN) {
-        el.n.kids = new Set(a);
-        for (const k of a) (parents.get(k) ?? parents.set(k, new Set()).get(k)).add(id);
-        // Duplicate ids place the element once (the DOM cannot hold it twice).
-        const kids = [...new Set(a.map((k) => nodes.get(k)).filter((e) => e && e !== container))];
-        reconcile(box(el), kids, !kids.length && el.n.text != null);
+        // Unknown ids, the root, repeats and the parent or its ancestors (a cycle) are skipped;
+        // a child attached elsewhere moves here.
+        const up = new Set(), kids = new Set();
+        for (let p = id; p !== undefined && !up.has(p); p = parents.get(p)) up.add(p);
+        for (const k of a) if (k != A.NVE_ROOT_NODE_ID && nodes.has(k) && !up.has(k)) kids.add(k);
+        for (const k of el.n.kids) if (!kids.has(k) && parents.get(k) === id) parents.delete(k);
+        for (const k of kids) {
+          const p = parents.get(k);
+          if (p !== id) nodes.get(p)?.n.kids.delete(k), parents.set(k, id);
+        }
+        el.n.kids = kids;
+        const els = Array.from(kids, (k) => nodes.get(k)), t = el.n.text;
+        reconcile(box(el), els, !els.length && t != null);
+        if (!els.length && t != null && !isInputEl(el) && box(el).textContent !== t) box(el).textContent = t;
       } else if (op == A.NVE_OP_SET_TEXT) {
+        // Text shows only while the node has no element children.
         el.n.text = a;
         if (isInputEl(el)) el.value !== a && (el.value = a);
-        else if (box(el).textContent !== a) box(el).textContent = a;
+        else if (!el.n.kids.size && box(el).textContent !== a) box(el).textContent = a;
       } else if (op == A.NVE_OP_SET_LAYOUT) {
         el.n.lay = a, el.n.w = b, el.n.h = c;
         dirty.add(el);

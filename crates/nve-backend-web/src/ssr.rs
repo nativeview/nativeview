@@ -200,7 +200,7 @@ impl WebBackend {
         if is_void_html_tag(tag) { return; }
 
         if sem.wrap_code { out.push_str("<code>"); }
-        if let Some(t) = &el.text { push_text_escaped(t, out); }
+        if let Some(t) = el.text.as_deref().filter(|_| el.children.is_empty()) { push_text_escaped(t, out); }
         for &child in &el.children { self.fmt_ssr_node(child, Some(el), root_hash, rules, out); }
         if sem.wrap_code { out.push_str("</code>"); }
         out.push_str("</");

@@ -162,7 +162,8 @@ impl WebBackend {
         write_attr("style", &css, out);
         out.push('>');
         if is_void_html_tag(tag) { return; }
-        if let Some(t) = &el.text { push_text_escaped(t, out); }
+        // Text shows only while the node has no element children.
+        if let Some(t) = el.text.as_deref().filter(|_| el.children.is_empty()) { push_text_escaped(t, out); }
         for &child in &el.children { self.fmt_html_into(child, out); }
         out.push_str("</");
         out.push_str(tag);
@@ -519,6 +520,41 @@ impl WebBackend {
     }
 
     /// Removes nodes no longer reachable from `ROOT_NODE_ID` after a full VDOM rebuild/reset.
+    /// Applies DOM `SetChildren` semantics to the mirror and returns the effective child list:
+    /// unknown ids, the root, repeated ids (first occurrence wins) and the parent itself or any of
+    /// its ancestors (a cycle the DOM rejects) are skipped, and a child attached elsewhere moves
+    /// here (one parent per node, like `insertBefore`). `None` when the parent does not exist.
+    pub(crate) fn adopt_children(&mut self, parent_id: NodeId, requested: &[NodeId]) -> Option<Vec<NodeId>> {
+        let old = self.nodes.get(&parent_id)?.children.clone();
+        let mut ancestors = HashSet::default();
+        let mut cur = Some(parent_id);
+        while let Some(id) = cur.filter(|&id| ancestors.insert(id)) {
+            cur = self.parent_of.get(&id).copied();
+        }
+        let mut seen = HashSet::with_capacity_and_hasher(requested.len(), Default::default());
+        let children: Vec<NodeId> = requested
+            .iter()
+            .copied()
+            .filter(|&c| {
+                c != ROOT_NODE_ID && self.nodes.contains_key(&c) && !ancestors.contains(&c) && seen.insert(c)
+            })
+            .collect();
+        for cid in old {
+            if !seen.contains(&cid) && self.parent_of.get(&cid) == Some(&parent_id) {
+                self.parent_of.remove(&cid);
+            }
+        }
+        for &cid in &children {
+            if let Some(prev) = self.parent_of.insert(cid, parent_id)
+                && prev != parent_id
+                && let Some(p) = self.nodes.get_mut(&prev)
+            {
+                p.children.retain(|&x| x != cid);
+            }
+        }
+        Some(children)
+    }
+
     pub(crate) fn prune_unreachable_nodes(&mut self) {
         let mut reachable = HashSet::with_capacity_and_hasher(self.nodes.len(), Default::default());
         let mut stack = vec![ROOT_NODE_ID];

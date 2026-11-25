@@ -465,5 +465,93 @@ fn structure_scenarios() -> Vec<(&'static str, Vec<Vec<u8>>)> {
                 }),
             ],
         ),
+        sc(
+            // One parent per node (DOM move), repeats placed once, unknown ids / the root / self /
+            // ancestors (cycles) skipped, detached subtrees re-placed after their parent is removed.
+            "move_duplicate_cycle",
+            vec![
+                frame(|b| {
+                    nodes(b, K::View, 2..=5);
+                    b.set_children(ROOT, &[2, 3]);
+                    b.set_children(2, &[4, 5]);
+                }),
+                frame(|b| b.set_children(3, &[5, 5, 4, 99, ROOT, 3, 4])),
+                frame(|b| {
+                    b.set_children(5, &[3, ROOT, 5]);
+                    b.set_children(4, &[2]);
+                }),
+                frame(|b| b.remove_node(4)),
+                frame(|b| b.set_children(ROOT, &[2, 3, 2])),
+                frame(|b| {
+                    b.set_children(2, &[3]);
+                    b.set_children(3, &[2]);
+                }),
+            ],
+        ),
+        sc(
+            // CreateNode on a live id replaces it in place; its old subtree is pruned.
+            "replace_in_place",
+            vec![
+                frame(|b| {
+                    nodes(b, K::View, 2..=4);
+                    b.set_children(ROOT, &[2, 4]);
+                    b.set_children(2, &[3]);
+                }),
+                frame(|b| {
+                    b.create_node(2, K::Text, None);
+                    b.set_text(2, "replacement");
+                }),
+                frame(|b| b.set_children(2, &[3])),
+                frame(|b| {
+                    b.create_node(3, K::View, None);
+                    b.set_children(2, &[3]);
+                }),
+            ],
+        ),
+        sc(
+            // Text shows only while the node has no element children.
+            "text_and_children",
+            vec![
+                frame(|b| {
+                    b.create_node(2, K::Text, None);
+                    b.set_text(2, "hello");
+                    b.create_node(3, K::Text, None);
+                    b.set_text(3, "child");
+                    b.set_children(ROOT, &[2]);
+                }),
+                frame(|b| b.set_children(2, &[3])),
+                frame(|b| b.set_text(2, "changed while parenting")),
+                frame(|b| b.set_children(2, &[])),
+                frame(|b| {
+                    b.set_children(2, &[3]);
+                    b.set_text(2, "");
+                    b.set_children(2, &[]);
+                }),
+            ],
+        ),
+        sc(
+            // The root container is never created, removed, retagged or made a child.
+            "root_protection",
+            vec![
+                frame(|b| {
+                    b.create_node(2, K::View, None);
+                    b.set_children(ROOT, &[2]);
+                    b.create_node(ROOT, K::Text, None);
+                    b.set_raw_prop(ROOT, "accessibilityRole", &s("navigation"));
+                    b.set_raw_prop(ROOT, "href", &s("/x"));
+                }),
+                frame(|b| {
+                    b.set_children(2, &[ROOT]);
+                    b.remove_node(ROOT);
+                    b.set_text(2, "still mounted");
+                }),
+                // A detached parent has no root ancestor: only the root rule keeps it out.
+                frame(|b| {
+                    b.create_node(3, K::View, None);
+                    b.set_children(3, &[ROOT]);
+                    b.set_children(ROOT, &[2, 3]);
+                }),
+            ],
+        ),
     ]
 }

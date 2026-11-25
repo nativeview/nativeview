@@ -333,6 +333,9 @@ impl RenderBackend for WebBackend {
 
         for cmd in commands {
             match cmd {
+                // The root is the host's mount container: never replaced or removed.
+                Command::CreateNode { node_id: ROOT_NODE_ID, .. }
+                | Command::RemoveNode { node_id: ROOT_NODE_ID } => {}
                 Command::CreateNode { node_id, kind, custom_name } => {
                     if self.nodes.contains_key(&node_id) { replaced_existing = true; }
                     self.native_views.remove(&node_id);
@@ -382,10 +385,11 @@ impl RenderBackend for WebBackend {
                 Command::RemoveNode { node_id } => {
                     self.nodes.remove(&node_id);
                     self.native_views.remove(&node_id);
-                    self.parent_of.remove(&node_id);
                     self.remove_node_event_meta(node_id);
-                    for parent in self.nodes.values_mut() {
-                        parent.children.retain(|&cid| cid != node_id);
+                    if let Some(parent) = self.parent_of.remove(&node_id)
+                        && let Some(p) = self.nodes.get_mut(&parent)
+                    {
+                        p.children.retain(|&cid| cid != node_id);
                     }
                     #[cfg(target_arch = "wasm32")]
                     if let Some(el) = self.dom_nodes.remove(&node_id) {
@@ -399,17 +403,9 @@ impl RenderBackend for WebBackend {
                     parent_id,
                     children,
                 } => {
-                    if let Some(old_children) = self.nodes.get(&parent_id).map(|p| p.children.clone())
-                    {
-                        for old_cid in old_children {
-                            if self.parent_of.get(&old_cid) == Some(&parent_id) {
-                                self.parent_of.remove(&old_cid);
-                            }
-                        }
-                    }
-                    for &cid in &children {
-                        self.parent_of.insert(cid, parent_id);
-                    }
+                    let Some(children) = self.adopt_children(parent_id, &children) else {
+                        continue;
+                    };
                     let is_text_parent = self
                         .nodes
                         .get(&parent_id)
@@ -497,7 +493,8 @@ impl RenderBackend for WebBackend {
                         let mut tag_changed = false;
                         if let Some(el) = self.nodes.get_mut(&node_id) {
                             el.raw_props.insert(key.clone(), value.clone());
-                            if is_semantic_tag_prop(&key) {
+                            // The root container keeps its tag.
+                            if node_id != ROOT_NODE_ID && is_semantic_tag_prop(&key) {
                                 let sem = resolve_semantic_tag(el.kind, &el.raw_props);
                                 if el.tag != sem.tag || el.wrap_code != sem.wrap_code {
                                     el.tag = sem.tag;
