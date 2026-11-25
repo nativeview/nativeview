@@ -10,7 +10,7 @@ use nve_abi::{
 use nve_engine::RenderBackend;
 
 use crate::json::J;
-use crate::{frame, mounted_backend};
+use crate::{frame, mounted_backend, node_ids};
 
 /// One frame using every opcode and every raw-prop value tag.
 pub fn rich_frame() -> Vec<u8> {
@@ -192,7 +192,8 @@ fn event_cases() -> J {
     let key = |k: &str, meta, ctrl, shift, alt| custom("keydown", encode_keydown_bytes(k, meta, ctrl, shift, alt));
     let one = |node, kind, payload| vec![ev(1, node, TS_US, kind, payload)];
     let cases: Vec<(&str, Vec<NativeEvent>)> = vec![
-        ("click_nested", one(6, E::Press, P::Point { x: 10.5, y: 20.25 })),
+        // web-sys `client_x()`/`scroll_top()` are i32: the JS side fires fractional coordinates.
+        ("click_nested", one(6, E::Press, P::Point { x: 10.0, y: 20.0 })),
         ("click_ancestor", one(2, E::Press, P::Point { x: 1.0, y: 2.0 })),
         ("input_text", one(5, E::TextChange, P::Text("héllo 🌍".into()))),
         ("ime_commit", one(5, E::TextChange, P::Text("日本語".into()))),
@@ -206,7 +207,7 @@ fn event_cases() -> J {
         ("blur_input", one(5, E::Blur, P::Empty)),
         ("focus_ancestor", one(2, E::Focus, P::Empty)),
         ("blur_masked_view", one(10, E::Blur, P::Empty)),
-        ("scroll", one(4, E::Scroll, P::Scroll { x: 0.0, y: 120.5, content_width: 300.0, content_height: 900.0 })),
+        ("scroll", one(4, E::Scroll, P::Scroll { x: 0.0, y: 120.0, content_width: 300.0, content_height: 900.0 })),
         ("blur_during_apply", one(5, E::Blur, P::Empty)),
         ("big_timestamp", vec![ev(1, 5, BIG_TS_US, E::Focus, P::Empty)]),
         ("send_all_payloads", vec![
@@ -258,6 +259,74 @@ fn events_frame() -> Vec<u8> {
     })
 }
 
+/// Node-lifecycle frames whose DOM has no `render_html()` oracle (a node listed by two parents is
+/// printed twice by the mirror) with the mirror's live node ids after each frame.
+fn lifecycle() -> J {
+    let frames = [
+        frame(|b| {
+            for id in 2..=4 {
+                b.create_node(id, K::View, None);
+            }
+            b.set_children(ROOT, &[2, 3]);
+            b.set_children(2, &[4]);
+            b.set_children(3, &[4]);
+        }),
+        // RemoveNode drops 4 from both parents' lists, so the recycled 4 is unreachable once the
+        // replaced 3 triggers the prune.
+        frame(|b| {
+            b.remove_node(4);
+            b.create_node(4, K::View, None);
+            b.create_node(3, K::View, None);
+        }),
+        frame(|b| {
+            b.create_node(5, K::Text, None);
+            b.set_children(ROOT, &[2, 3, 2, 5]);
+            b.set_children(2, &[3]);
+        }),
+    ];
+    let mut backend = mounted_backend();
+    let ids = frames
+        .iter()
+        .map(|f| {
+            backend.submit_frame(f).unwrap();
+            node_ids(&backend)
+        })
+        .collect();
+    J::obj([("frames", J::Arr(frames.iter().map(|f| J::hex(f)).collect())), ("ids", J::Arr(ids))])
+}
+
+/// Generic attributes named like derived ones: `sync_dom_raw_prop` touches only the changed key's
+/// attributes, so both coexist (asserted by hand in parity.test.mjs).
+fn collision_frames() -> J {
+    let s = |v: &str| V::String(v.into());
+    J::Arr(
+        [
+            frame(|b| {
+                b.create_node(2, K::View, None);
+                b.create_node(3, K::TextInput, None);
+                b.set_raw_prop(2, "aria-label", &s("Close"));
+                b.set_raw_prop(2, "role", &s("dialog"));
+                b.set_raw_prop(2, "title", &s("t"));
+                b.set_raw_prop(3, "type", &s("email"));
+                b.set_children(ROOT, &[2, 3]);
+            }),
+            frame(|b| {
+                b.set_raw_prop(2, "disabled", &V::Bool(true));
+                b.set_raw_prop(2, "accessibilityHint", &s("h"));
+                b.set_raw_prop(3, "accessibilityLabel", &s("Email"));
+            }),
+            frame(|b| {
+                b.set_raw_prop(2, "disabled", &V::Bool(false));
+                b.set_raw_prop(3, "secureTextEntry", &V::Bool(true));
+                b.set_raw_prop(2, "accessibility_role", &s("main"));
+            }),
+        ]
+        .iter()
+        .map(|f| J::hex(f))
+        .collect(),
+    )
+}
+
 pub fn fixtures() -> J {
     let rich = rich_frame();
     let base = base_frame();
@@ -288,5 +357,7 @@ pub fn fixtures() -> J {
         }))),
         ("surface7_frame", J::hex(&CommandBufferBuilder::new(7, 2).into_bytes())),
         ("events", event_cases()),
+        ("lifecycle", lifecycle()),
+        ("collisions", collision_frames()),
     ])
 }

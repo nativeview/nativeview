@@ -4,12 +4,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as A from "../nve_dom_abi.generated.js";
 import { decodeFrame } from "../nve_dom.js";
-import { fixtures, genericAttrs, hex, mount, normalizeExpected, serialize } from "./harness.mjs";
+import { fixtures, genericAttrs, hex, mount, serialize } from "./harness.mjs";
 
 const { scenarios, wire } = fixtures;
 
 test("fixture set is wide", () => {
-  assert.ok(scenarios.length >= 24);
+  assert.ok(scenarios.length >= 25);
   assert.ok(scenarios.reduce((n, s) => n + s.frames.length, 0) >= 45);
 });
 
@@ -19,7 +19,7 @@ for (const sc of scenarios) {
     sc.frames.forEach((f, i) => {
       m.apply(hex(f));
       const where = `${sc.name} frame ${i}`;
-      assert.equal(serialize(m.dom.nodes.get(A.NVE_ROOT_NODE_ID)), normalizeExpected(sc.html[i]), where);
+      assert.equal(serialize(m.dom.nodes.get(A.NVE_ROOT_NODE_ID)), sc.html[i], where);
       // Same live node set as the mirror (create/remove/prune), and the same generic attributes.
       const expected = sc.attrs[i];
       assert.deepEqual([...m.dom.nodes.keys()].sort((a, b) => a - b), Object.keys(expected).map(Number).sort((a, b) => a - b), where + " node ids");
@@ -81,31 +81,6 @@ test("frames are read from wherever they sit in linear memory, across memory gro
   assert.match(serialize(m.container), /<span data-nve-id="3"[^>]*>Hello<\/span>/);
   assert.throws(() => m.dom.apply(at, frame.length + 1), /out of bounds/); // past the end of memory
   assert.throws(() => m.dom.apply(-1, frame.length), /out of bounds/);
-});
-
-// One-op SetChildren frame encoded from the generated tables (cycles have no Rust oracle: the
-// mirror's render_html recurses forever on them).
-const setChildrenFrame = (parent, kids) => {
-  const at = A.NVE_REC_HEADER_SIZE + 1, u8 = new Uint8Array(at + A.NVE_REC_SET_CHILDREN_SIZE + 4 * kids.length), dv = new DataView(u8.buffer);
-  dv.setUint32(A.NVE_REC_HEADER_MAGIC, A.NVE_ABI_MAGIC, true);
-  dv.setUint16(A.NVE_REC_HEADER_VERSION, A.NVE_ABI_VERSION, true);
-  dv.setUint32(A.NVE_REC_HEADER_OP_COUNT, 1, true);
-  u8[A.NVE_REC_HEADER_SIZE] = A.NVE_OP_SET_CHILDREN;
-  dv.setUint32(at + A.NVE_REC_SET_CHILDREN_PARENT_ID, parent, true);
-  dv.setUint32(at + A.NVE_REC_SET_CHILDREN_CHILD_COUNT, kids.length, true);
-  kids.forEach((k, i) => dv.setUint32(at + A.NVE_REC_SET_CHILDREN_SIZE + 4 * i, k, true));
-  return u8;
-};
-
-test("cyclic SetChildren skips the ancestor instead of aborting the frame", () => {
-  const m = mount();
-  m.apply(hex(wire.events_frame)); // 1 > 2 > 6 > 7
-  const two = m.dom.nodes.get(2), six = m.dom.nodes.get(6), seven = m.dom.nodes.get(7);
-  m.apply(setChildrenFrame(6, [2, 7, 1]));
-  assert.equal(two.parentNode, m.container);
-  assert.deepEqual(six.childNodes, [seven]);
-  m.apply(setChildrenFrame(7, [7]));
-  assert.equal(seven.parentNode, six);
 });
 
 test("keyed reconcile keeps element identity and only moves what changed", () => {

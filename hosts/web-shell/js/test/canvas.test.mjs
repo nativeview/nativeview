@@ -32,7 +32,7 @@ test("invalid, empty or absent lists only clear; non-canvas nodes never paint", 
   const m = mount();
   m.apply(hex(sc.frames[0]));
   for (const id of [5, 6, 7, 8, 9]) assert.deepEqual(log(m.dom.nodes.get(id)), [["setTransform", 2, 0, 0, 2, 0, 0], ["clearRect", 0, 0, 320, 72]], `canvas ${id}`);
-  assert.equal(m.dom.nodes.get(10).ctx, null);
+  assert.equal(m.dom.nodes.get(10).getContext, undefined); // a View: no canvas surface at all
   // A list that becomes valid repaints at the element's measured size; Null clears.
   const c5 = m.dom.nodes.get(5), c2 = m.dom.nodes.get(2);
   c5.rect = { width: 100.4, height: 50 };
@@ -44,6 +44,30 @@ test("invalid, empty or absent lists only clear; non-canvas nodes never paint", 
   assert.deepEqual(c5.ctx.log.slice(0, 2), [["setTransform", 4, 0, 0, 4, 0, 0], ["clearRect", 0, 0, 100.4, 50]]);
   assert.ok(c5.ctx.log.length > 10);
   assert.deepEqual(c2.ctx.log, [["setTransform", 4, 0, 0, 4, 0, 0], ["clearRect", 0, 0, 64, 32]]);
+});
+
+test("skip and clamp branches: zero sizes, alpha 0, radius clamp, short polylines, clip balance", () => {
+  const m = mount();
+  m.apply(hex(sc.frames[0]));
+  const red = ["=fillStyle", "rgba(255,0,0,1)"], q = "quadraticCurveTo";
+  assert.deepEqual(log(m.dom.nodes.get(11)), [
+    ["setTransform", 2, 0, 0, 2, 0, 0], ["clearRect", 0, 0, 320, 72],
+    red, ["fillRect", 1, 2, 10, 4], // radius 0
+    red, ["beginPath"], ["moveTo", 2, 0], ["lineTo", 8, 0], [q, 10, 0, 10, 2], ["lineTo", 10, 2], [q, 10, 4, 8, 4], // radius 9 -> 2
+    ["lineTo", 2, 4], [q, 0, 4, 0, 2], ["lineTo", 0, 2], [q, 0, 0, 2, 0], ["closePath"], ["fill"],
+    ["save"], ["beginPath"], ["rect", 0, 0, 5, 5], ["clip"], ["save"], ["beginPath"], ["rect", 1, 1, 2, 2], ["clip"],
+    ["restore"], ["clearRect", 0, 0, 320, 72], // transparent Clear: no fill
+    ["restore"], // the clip left open is balanced at the end
+  ]);
+});
+
+test("a canvas retagged by a semantic role is never painted", () => {
+  const m = mount();
+  m.apply(hex(fixtures.scenarios.find((s) => s.name == "prototype_and_reserved_keys").frames[0]));
+  const nav = m.dom.nodes.get(5);
+  assert.equal(nav.localName, "nav");
+  assert.equal(nav.getContext, undefined);
+  assert.ok(log(m.dom.nodes.get(4)).length > 10); // its sibling canvas still paints
 });
 
 test("non-finite or non-positive devicePixelRatio falls back to 1", () => {

@@ -27,8 +27,14 @@ class Target {
 }
 
 class Node extends Target {
-  constructor(doc) { super(); this.ownerDocument = doc; this.parentNode = null; this.childNodes = []; }
-  get firstChild() { return this.childNodes[0] ?? null; }
+  // Children live in `kids` from index `head`: detaching the first child is O(1) (V8 cannot
+  // left-trim large arrays, so `shift()` would make `while (firstChild) move` quadratic).
+  constructor(doc) { super(); this.ownerDocument = doc; this.parentNode = null; this.kids = []; this.head = 0; }
+  get childNodes() {
+    if (this.head) this.kids = this.kids.slice(this.head), (this.head = 0);
+    return this.kids;
+  }
+  get firstChild() { return this.kids[this.head] ?? null; }
   remove() { this.parentNode?.detach(this); }
   contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; }
   get textContent() { return this.childNodes.map((c) => c.textContent).join(""); }
@@ -49,11 +55,11 @@ export class Element extends Node {
     this.attrs = new Map();
     const attrs = this.attrs; // `style` reflects the `style` attribute, like the CSSOM
     this.style = { get cssText() { return attrs.get("style") ?? ""; }, set cssText(v) { v ? attrs.set("style", v) : attrs.delete("style"); } };
-    this.value = "";
-    this.width = 300;
-    this.height = 150;
     this.rect = { width: 0, height: 0 };
-    this.ctx = null;
+    // Element-specific surface exists only on the matching element, like HTMLInputElement /
+    // HTMLCanvasElement: code that forgets a retagged node is no input/canvas fails here too.
+    if (tag == "input") this.value = "";
+    if (tag == "canvas") Object.assign(this, { width: 300, height: 150, ctx: null, getContext });
   }
   setAttribute(name, value) {
     if (BAD_NAME.test(name)) throw new Error("InvalidCharacterError: " + JSON.stringify(name));
@@ -75,8 +81,10 @@ export class Element extends Node {
       doc.activeElement = null;
       doc.dispatch(active, new FakeEvent("focusout"));
     }
-    const i = this.childNodes.indexOf(child);
-    if (i >= 0) this.childNodes.splice(i, 1), (child.parentNode = null);
+    if (child.parentNode !== this) return;
+    child.parentNode = null;
+    if (this.kids[this.head] === child) this.head++;
+    else this.childNodes.splice(this.childNodes.indexOf(child), 1);
   }
   insertBefore(node, ref) {
     if (node.contains(this)) throw new Error("HierarchyRequestError");
@@ -104,10 +112,10 @@ export class Element extends Node {
     doc.dispatch(this, new FakeEvent("focusin"));
   }
   getBoundingClientRect() { return this.rect; }
-  getContext(kind) {
-    if (this.localName != "canvas" || kind != "2d") return null;
-    return (this.ctx ??= recordingContext());
-  }
+}
+
+function getContext(kind) {
+  return kind == "2d" ? (this.ctx ??= recordingContext()) : null;
 }
 
 // Records every call and property write of a CanvasRenderingContext2D.

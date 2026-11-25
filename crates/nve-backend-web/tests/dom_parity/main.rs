@@ -52,6 +52,12 @@ fn valid_attr_name(name: &str) -> bool {
             .any(|c| c.is_ascii_whitespace() || matches!(c, '/' | '>' | '=' | '"' | '\'' | '<' | '\0'))
 }
 
+/// Attributes the interpreter owns: a raw prop never overwrites them (the wasm backend still does,
+/// see the parity report).
+fn reserved_attr(name: &str) -> bool {
+    name.eq_ignore_ascii_case("style") || name.eq_ignore_ascii_case("data-nve-id")
+}
+
 /// Expected generic attributes of a node: raw props without a mapped/derived meaning are mirrored
 /// as HTML attributes (`sync_dom_raw_prop`). Names are ASCII-lowercased like `setAttribute`.
 fn generic_attrs(kind: ComponentKind, props: &[(&String, &RawPropValue)]) -> J {
@@ -64,7 +70,7 @@ fn generic_attrs(kind: ComponentKind, props: &[(&String, &RawPropValue)]) -> J {
             || (kind == ComponentKind::TextInput
                 && key == "value"
                 && matches!(value, RawPropValue::String(_)));
-        if derived || !valid_attr_name(key) {
+        if derived || !valid_attr_name(key) || reserved_attr(key) {
             continue;
         }
         let text = match value {
@@ -100,6 +106,95 @@ pub fn num_f64(v: f64) -> String {
     }
 }
 
+/// `render_html()` with every CSS number re-printed in the `nve_abi::num` format the interpreter
+/// writes: the mirror prints typed f32 fields with `{}` and alpha with `{:.3}` (exact f32 round
+/// trips, re-parsed as f32). Raw CSS slot values are re-printed only when the whole value is a
+/// number (an `I64`/`F64` prop); raw strings pass through verbatim.
+fn normalize_css(html: &str) -> String {
+    const RAW: [&str; 5] = ["font-weight", "text-align", "box-shadow", "overflow", "object-fit"];
+    const ATTR: &str = " style=\"";
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(i) = rest.find(ATTR) {
+        let start = i + ATTR.len();
+        let end = start + rest[start..].find('"').expect("unterminated style attribute");
+        out.push_str(&rest[..start]);
+        for decl in rest[start..end].split_inclusive(';') {
+            let (body, semi) = decl.strip_suffix(';').map_or((decl, ""), |b| (b, ";"));
+            match body.split_once(':') {
+                Some((prop, value)) if RAW.contains(&prop) => {
+                    let numeric = !value.is_empty() && value.bytes().all(|c| c.is_ascii_digit() || c == b'-' || c == b'.');
+                    out.push_str(prop);
+                    out.push(':');
+                    match value.parse::<f64>() {
+                        Ok(v) if numeric => out.push_str(&num_f64(v)),
+                        _ => out.push_str(value),
+                    }
+                }
+                Some((prop, value)) => {
+                    out.push_str(prop);
+                    out.push(':');
+                    out.push_str(&reprint_f32s(value));
+                }
+                None => out.push_str(body),
+            }
+            out.push_str(semi);
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Re-prints every standalone number token (`-?\d+(\.\d+)?`, `inf`, `NaN`) as f32 through `num_f64`.
+fn reprint_f32s(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < b.len() {
+        let boundary = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'_' | b'#' | b'.'));
+        let len = if boundary { number_len(&s[i..]) } else { 0 };
+        if len > 0 {
+            out.push_str(&num_f64(f64::from(s[i..i + len].parse::<f32>().unwrap())));
+            i += len;
+        } else {
+            let ch = s[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+fn number_len(s: &str) -> usize {
+    if let Some(lit) = ["-inf", "inf", "NaN"].into_iter().find(|l| s.starts_with(l)) {
+        return lit.len();
+    }
+    let b = s.as_bytes();
+    let digits = |mut i: usize| {
+        while b.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        i
+    };
+    let sign = usize::from(b.first() == Some(&b'-'));
+    let mut i = digits(sign);
+    if i == sign {
+        return 0;
+    }
+    if b.get(i) == Some(&b'.') && b.get(i + 1).is_some_and(u8::is_ascii_digit) {
+        i = digits(i + 1);
+    }
+    i
+}
+
+/// Sorted live node ids of the mirror.
+pub fn node_ids(backend: &WebBackend) -> J {
+    let mut ids: Vec<NodeId> = backend.iter_nodes().map(|(id, _)| id).collect();
+    ids.sort_unstable();
+    J::Arr(ids.into_iter().map(J::n).collect())
+}
+
 fn attrs_snapshot(backend: &WebBackend) -> J {
     let mut ids: Vec<NodeId> = backend.iter_nodes().map(|(id, _)| id).collect();
     ids.sort_unstable();
@@ -124,7 +219,7 @@ fn run_scenario(name: &str, frames: Vec<Vec<u8>>) -> J {
         backend
             .submit_frame(bytes)
             .unwrap_or_else(|e| panic!("scenario {name} frame {i}: {e:?}"));
-        html.push(J::s(backend.render_html()));
+        html.push(J::s(normalize_css(&backend.render_html())));
         attrs.push(attrs_snapshot(&backend));
     }
     J::obj([
@@ -142,7 +237,7 @@ fn repo_root() -> PathBuf {
 #[test]
 fn js_dom_interpreter_matches_web_dom_mirror() {
     let scenarios = scenarios::all();
-    assert!(scenarios.len() >= 24, "fixture set shrank: {}", scenarios.len());
+    assert!(scenarios.len() >= 25, "fixture set shrank: {}", scenarios.len());
     let doc = J::obj([
         (
             "scenarios",

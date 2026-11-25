@@ -3,7 +3,7 @@
 // reproducing `WebBackend::render_html()`'s format from the DOM.
 import { readFileSync } from "node:fs";
 import * as A from "../nve_dom_abi.generated.js";
-import { createDom, num } from "../nve_dom.js";
+import { createDom } from "../nve_dom.js";
 import { makeDocument } from "./fake_dom.mjs";
 
 const path = process.env.NVE_DOM_FIXTURES;
@@ -71,7 +71,7 @@ export function serialize(el) {
   let s = "<" + el.localName + ' data-nve-id="' + el.getAttribute("data-nve-id") + '"';
   for (const name of printed(el)) s += BARE.has(name) ? " " + name : " " + name + '="' + esc(el.getAttribute(name)) + '"';
   s += ' style="' + el.style.cssText + '">';
-  if (el.n.kind == A.NVE_COMP_TEXT_INPUT) s += el.value;
+  if (el.n.kind == A.NVE_COMP_TEXT_INPUT) s += el.value ?? "";
   else for (const c of (el.n.wrap ? el.firstChild : el).childNodes) s += c.nodeType == 3 ? c.data : serialize(c);
   return s + "</" + el.localName + ">";
 }
@@ -82,9 +82,49 @@ export const genericAttrs = (el) => {
   return el.attributes.filter((a) => !skip.has(a.name)).map((a) => [a.name, a.value]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
 };
 
-// Until `nve_abi::num` lands in nve-backend-web's CSS writer, the mirror prints f32 with `{}` and
-// alpha with `{:.3}`. Both are exact f32 round trips, so mapping every style number through
-// `num(fround(x))` yields what the num codec prints (a no-op once it lands). Hex colors are skipped.
-const NUM = /(?<![\w#.])-?(?:\d+(?:\.\d+)?|NaN|inf)/g;
-export const normalizeExpected = (html) =>
-  html.replace(/ style="([^"]*)"/g, (_, css) => ' style="' + css.replace(NUM, (t) => num(Math.fround(Number(t.replace("inf", "Infinity"))))) + '"');
+// Hand-encoded NVE1 frame (surface 1) from the generated tables, for cases without a Rust oracle
+// (cycles, root misuse, 100k+ child lists). Ops: ["create", id, kind], ["remove", id],
+// ["children", id, ids], ["raw", id, key, string].
+export function encodeFrame(ops) {
+  const te = new TextEncoder();
+  let u8 = new Uint8Array(256), o = 0;
+  const take = (n) => {
+    if (o + n > u8.length) { const g = new Uint8Array(2 * (o + n)); g.set(u8); u8 = g; }
+    return new DataView(u8.buffer, (o += n) - n, n);
+  };
+  const bytes = (b) => { take(b.length); u8.set(b, o - b.length); };
+  const h = take(A.NVE_REC_HEADER_SIZE);
+  h.setUint32(A.NVE_REC_HEADER_MAGIC, A.NVE_ABI_MAGIC, true);
+  h.setUint16(A.NVE_REC_HEADER_VERSION, A.NVE_ABI_VERSION, true);
+  h.setUint32(A.NVE_REC_HEADER_SURFACE_ID, 1, true);
+  h.setUint32(A.NVE_REC_HEADER_OP_COUNT, ops.length, true);
+  for (const [op, id, a, b] of ops) {
+    if (op == "create") {
+      take(1).setUint8(0, A.NVE_OP_CREATE_NODE);
+      const r = take(A.NVE_REC_CREATE_NODE_SIZE);
+      r.setUint32(A.NVE_REC_CREATE_NODE_NODE_ID, id, true);
+      r.setUint16(A.NVE_REC_CREATE_NODE_KIND, a, true);
+    } else if (op == "remove") {
+      take(1).setUint8(0, A.NVE_OP_REMOVE_NODE);
+      take(A.NVE_REC_REMOVE_NODE_SIZE).setUint32(A.NVE_REC_REMOVE_NODE_NODE_ID, id, true);
+    } else if (op == "children") {
+      take(1).setUint8(0, A.NVE_OP_SET_CHILDREN);
+      const r = take(A.NVE_REC_SET_CHILDREN_SIZE);
+      r.setUint32(A.NVE_REC_SET_CHILDREN_PARENT_ID, id, true);
+      r.setUint32(A.NVE_REC_SET_CHILDREN_CHILD_COUNT, a.length, true);
+      const ids = take(4 * a.length);
+      a.forEach((k, i) => ids.setUint32(4 * i, k, true));
+    } else {
+      const key = te.encode(a), val = te.encode(b);
+      take(1).setUint8(0, A.NVE_OP_SET_RAW_PROP);
+      const r = take(A.NVE_REC_SET_RAW_PROP_SIZE);
+      r.setUint32(A.NVE_REC_SET_RAW_PROP_NODE_ID, id, true);
+      r.setUint16(A.NVE_REC_SET_RAW_PROP_KEY_LEN, key.length, true);
+      bytes(key);
+      take(1).setUint8(0, A.NVE_VAL_STR);
+      take(4).setUint32(0, val.length, true);
+      bytes(val);
+    }
+  }
+  return u8.slice(0, o);
+}

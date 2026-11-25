@@ -38,10 +38,15 @@ export const num = (v) => {
   return (v < 0 ? "-" : "") + i + (f ? "." + ("" + (1000 + f)).slice(1).replace(/0+$/, "") : "");
 };
 
-// Rust `str::trim` (Unicode White_Space) and `to_ascii_lowercase`.
-const WS = "[\\t-\\r \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+";
-const TRIM = new RegExp("^" + WS + "|" + WS + "$", "g");
-const trim = (s) => s.replace(TRIM, "");
+// Rust `str::trim` (Unicode White_Space; linear scan, an end-anchored regex backtracks
+// quadratically) and `to_ascii_lowercase`.
+const WS = /[\t-\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
+const trim = (s) => {
+  let i = 0, j = s.length;
+  while (i < j && WS.test(s[i])) i++;
+  while (j > i && WS.test(s[j - 1])) j--;
+  return s.slice(i, j);
+};
 const lc = (s) => s.replace(/[A-Z]+/g, (c) => c.toLowerCase());
 const str = (v) => typeof v == "string";
 
@@ -106,14 +111,16 @@ const kindCss = (kind, mask) =>
   : kind == A.NVE_COMP_TEXT_INPUT ? "font-family:inherit;outline:none;"
   : mask & A.NVE_MASK_PRESS ? "cursor:pointer;" : "";
 
+// String-keyed lookup tables have no prototype: raw-prop keys/values like "constructor" or
+// "__proto__" must miss, not hit `Object.prototype`.
 // ---- Raw CSS props (`RawStyleProps`): slot per key, emitted in slot order ----
 const RAW_CSS = {
-  "font-weight": 0, fontWeight: 0, font_weight: 0, "text-align": 1, textAlign: 1, text_align: 1,
+  __proto__: null, "font-weight": 0, fontWeight: 0, font_weight: 0, "text-align": 1, textAlign: 1, text_align: 1,
   "box-shadow": 2, boxShadow: 2, box_shadow: 2, overflow: 3, resizeMode: 4, resize_mode: 4, objectFit: 4, "object-fit": 4,
 };
 const RAW_CSS_PROP = ["font-weight", "text-align", "box-shadow", "overflow", "object-fit"];
 const RAW_CSS_DEFAULT = [/^(normal|400)$/i, /^(left|start)$/i, /^none$/i, /^visible$/i, /^$/];
-const FIT_EXTRA = { fill: "fill", none: "none", "scale-down": "scale-down", scaledown: "scale-down" };
+const FIT_EXTRA = { __proto__: null, fill: "fill", none: "none", "scale-down": "scale-down", scaledown: "scale-down" };
 const fit = (v) => {
   if (str(v)) {
     const t = lc(trim(v)), m = A.NVE_RESIZE_NAME.indexOf(t);
@@ -128,8 +135,8 @@ const rawCssValue = (slot, v) =>
   : typeof v == "number" && isFinite(v) ? num(v) : undefined;
 
 // ---- Semantic HTML5 tags (`resolve_semantic_tag`) ----
-const SEMANTIC = { accessibilityRole: 1, accessibility_role: 1, ariaLevel: 1, "aria-level": 1, aria_level: 1, href: 1 };
-const ROLE_TAG = { navigation: "nav", main: "main", article: "article", complementary: "aside", banner: "header", contentinfo: "footer", code: "code" };
+const SEMANTIC = { __proto__: null, accessibilityRole: 1, accessibility_role: 1, ariaLevel: 1, "aria-level": 1, aria_level: 1, href: 1 };
+const ROLE_TAG = { __proto__: null, navigation: "nav", main: "main", article: "article", complementary: "aside", banner: "header", contentinfo: "footer", code: "code" };
 const I64_MIN = -(2n ** 63n), I64_MAX = 2n ** 63n - 1n;
 const first = (m, keys) => { for (const k of keys) if (m.has(k)) return m.get(k); };
 const level = (v) => {
@@ -225,9 +232,10 @@ const walk = (d, c, w, h) => {
   return o == d.length ? ops : 0;
 };
 
-// Canvas backing store at the element's CSS size (layout fallback) x clamped DPR, then the list.
-const paint = (el, win) => {
-  const n = el.n, r = el.getBoundingClientRect(), dp = win.devicePixelRatio;
+// Canvas backing store at the element's CSS size `r` (layout fallback) x clamped DPR, then the
+// list. A canvas retagged by a semantic role is no `<canvas>` any more and is skipped.
+const paint = (el, r, win) => {
+  const n = el.n, dp = win.devicePixelRatio;
   const w = r.width > 0 ? r.width : n.w || 320, h = r.height > 0 ? r.height : n.h || 72;
   const dpr = isFinite(dp) && dp > 0 ? Math.min(Math.max(dp, 1), 4) : 1;
   const bw = Math.max(1, Math.round(w * dpr)), bh = Math.max(1, Math.round(h * dpr));
@@ -346,26 +354,38 @@ const parse = (u8, dv, p, len) => {
 // Decoder-only entry (validation + decoded ops of a standalone frame), used by the parity fuzz.
 export const decodeFrame = (u8) => parse(u8, new DataView(u8.buffer, u8.byteOffset, u8.length), 0, u8.length)[1];
 
-const A11Y = [
-  ["aria-label", ["accessibilityLabel", "accessibility_label"]], ["role", ["accessibilityRole", "accessibility_role"]],
-  ["aria-description", ["accessibilityHint", "accessibility_hint"]],
+const DRAW_KEY = { __proto__: null, drawList: 1, draw_list: 1 };
+const setAttr = (el, k, v) => { if (v == null) el.removeAttribute(k); else if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
+const nonEmpty = (v) => (str(v) && v ? v : null);
+const flag = (attr, on) => (el, v) => setAttr(el, attr, truthy(v) ? on : null);
+// Raw-prop keys that own derived attributes (`map_a11y_or_input_attr`, image src/alt): a change
+// rewrites only that key's attributes, valued from the whole map like `fmt_html_into` (first listed
+// key wins), so generic attributes of other keys survive. [keys, set(el, value), only for kind].
+const DERIVED = [
+  [["accessibilityLabel", "accessibility_label"], (el, v) => setAttr(el, "aria-label", nonEmpty(v))],
+  [["accessibilityRole", "accessibility_role"], (el, v) => setAttr(el, "role", nonEmpty(v))],
+  [["accessibilityHint", "accessibility_hint"], (el, v) => setAttr(el, "aria-description", nonEmpty(v))],
+  [["disabled"], (el, v) => (flag("disabled", "")(el, v), flag("aria-disabled", "true")(el, v))],
+  [["readOnly", "read_only", "readonly"], flag("readonly", "")],
+  [["secureTextEntry", "secure_text_entry"], flag("type", "password"), A.NVE_COMP_TEXT_INPUT],
+  [["src", "uri"], (el, v) => setAttr(el, "src", str(v) ? v : null), A.NVE_COMP_IMAGE],
+  [["alt"], (el, v) => setAttr(el, "alt", str(v) ? v : null), A.NVE_COMP_IMAGE],
 ];
-const SECURE = ["secureTextEntry", "secure_text_entry"], READONLY = ["readOnly", "read_only", "readonly"];
-const IMAGE_ATTR = { src: 1, uri: 1, alt: 1 };
-const DRAW_KEY = { drawList: 1, draw_list: 1 };
-// Keys whose attributes derive from the whole raw-prop map (`map_a11y_or_input_attr`).
-const MAPPED = { disabled: 1, readOnly: 1, read_only: 1, readonly: 1 };
-for (const [, keys] of A11Y) for (const k of keys) MAPPED[k] = 1;
+// Attributes the interpreter owns; raw props never overwrite them.
+const RESERVED = /^(style|data-nve-id)$/i;
+const isInputEl = (el) => el.localName == "input";
 
 export function createDom(container, host) {
   const doc = container.ownerDocument, win = doc.defaultView, mem = host.memory;
   const nodes = new Map(); // NodeId -> element; element.n = node record
+  // Child id -> ids of every parent whose SetChildren listed it (a superset: RemoveNode drops the
+  // id from all of their child lists, like the Rust mirror).
+  const parents = new Map();
   let u8, dv, surface = 1, applying = false, queued = []; // surface: `WebBackend::new()` default until a frame names one
   const view = () => { if (u8?.buffer !== mem.buffer) u8 = new Uint8Array(mem.buffer), dv = new DataView(mem.buffer); };
 
-  const setAttr = (el, k, v) => { if (v == null) el.removeAttribute(k); else if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
   const node = (el, id, kind) => {
-    el.n = { id, kind, mask: 0, lay: DEFAULT_LAYOUT, sty: DEFAULT_STYLE, css: null, raw: new Map(), rc: [], kids: [], p: 0, text: null, wrap: false, draw: null, w: 0, h: 0, comp: false };
+    el.n = { id, kind, mask: 0, lay: DEFAULT_LAYOUT, sty: DEFAULT_STYLE, css: null, raw: new Map(), rc: [], kids: new Set(), text: null, wrap: false, draw: null, w: 0, h: 0, comp: false };
     el.setAttribute("data-nve-id", "" + id);
     nodes.set(id, el);
     return el;
@@ -377,25 +397,10 @@ export function createDom(container, host) {
     n.rc.forEach((v, i) => { if (v !== undefined && !RAW_CSS_DEFAULT[i].test(v)) css += RAW_CSS_PROP[i] + ":" + v + ";"; });
     if (n.css !== css) el.style.cssText = n.css = css;
   };
-  // Attributes derived from the raw-prop map, exactly as `fmt_html_into` reads them.
-  const derive = (el) => {
-    const n = el.n, m = n.raw, nonEmpty = (v) => (str(v) && v ? v : null);
-    if (n.kind == A.NVE_COMP_IMAGE) {
-      const src = first(m, ["src", "uri"]), alt = m.get("alt");
-      setAttr(el, "src", str(src) ? src : null);
-      setAttr(el, "alt", str(alt) ? alt : null);
-    }
-    for (const [attr, keys] of A11Y) setAttr(el, attr, nonEmpty(first(m, keys)));
-    const off = truthy(m.get("disabled"));
-    setAttr(el, "disabled", off ? "" : null);
-    setAttr(el, "aria-disabled", off ? "true" : null);
-    if (n.kind == A.NVE_COMP_TEXT_INPUT) setAttr(el, "type", truthy(first(m, SECURE)) ? "password" : null);
-    setAttr(el, "readonly", truthy(first(m, READONLY)) ? "" : null);
-  };
   // `sync_dom_raw_prop` for keys without a mapped attribute.
   const generic = (el, key, v) => {
-    if (v instanceof Uint8Array) return;
-    if (key == "value" && str(v) && el.n.kind == A.NVE_COMP_TEXT_INPUT) return void (el.value !== v && (el.value = v));
+    if (v instanceof Uint8Array || RESERVED.test(key)) return;
+    if (key == "value" && str(v) && isInputEl(el)) return void (el.value !== v && (el.value = v));
     try {
       setAttr(el, key, v === true ? "" : v === false || v === null ? null : typeof v == "number" ? num(v) : "" + v);
     } catch {} // invalid attribute name: ignored like web-sys' Result
@@ -404,8 +409,8 @@ export function createDom(container, host) {
   const retag = (el, tag, wrap) => {
     const e = doc.createElement(tag), n = el.n;
     for (const a of [...el.attributes]) e.setAttribute(a.name, a.value);
-    const into = wrap ? e.appendChild(doc.createElement("code")) : e;
-    into.append(...box(el).childNodes);
+    const into = wrap ? e.appendChild(doc.createElement("code")) : e, from = box(el);
+    while (from.firstChild) into.appendChild(from.firstChild); // no spread: unbounded child counts
     el.replaceWith(e);
     n.wrap = wrap;
     e.n = n;
@@ -414,8 +419,7 @@ export function createDom(container, host) {
   };
 
   const rawProp = (el, key, v, dirty, canvases) => {
-    const n = el.n;
-    n.raw.set(key, v);
+    const n = el.n, d = DERIVED.find(([keys, , kind]) => keys.includes(key) && (kind === undefined || kind == n.kind));
     if (DRAW_KEY[key]) {
       const d = drawBytes(v), count = walk(d);
       n.draw = count ? d : null;
@@ -424,9 +428,10 @@ export function createDom(container, host) {
       n.rc[RAW_CSS[key]] = v === null ? undefined : rawCssValue(RAW_CSS[key], v);
       dirty.add(el);
     } else {
-      if (MAPPED[key] || (n.kind == A.NVE_COMP_TEXT_INPUT && SECURE.includes(key)) || (n.kind == A.NVE_COMP_IMAGE && IMAGE_ATTR[key])) derive(el);
+      n.raw.set(key, v); // draw lists are kept decoded in `n.draw` only
+      if (d) d[1](el, first(n.raw, d[0]));
       else generic(el, key, v);
-      if (SEMANTIC[key]) {
+      if (SEMANTIC[key] && el !== container) {
         const [tag, wrap] = semanticTag(n.kind, n.raw);
         if (tag != el.localName || wrap != n.wrap) dirty.add(retag(el, tag, wrap));
       }
@@ -438,7 +443,9 @@ export function createDom(container, host) {
     let replaced = false;
     for (const [op, id, a, b, c] of ops) {
       let el = nodes.get(id);
-      if (op == A.NVE_OP_CREATE_NODE) {
+      // The root is the host's container: never replaced, removed or re-parented.
+      if (el === container && (op == A.NVE_OP_CREATE_NODE || op == A.NVE_OP_REMOVE_NODE));
+      else if (op == A.NVE_OP_CREATE_NODE) {
         if (el) replaced = true, el.remove();
         el = node(doc.createElement(A.NVE_COMP_HTML[a]), id, a);
         dirty.add(el);
@@ -447,16 +454,17 @@ export function createDom(container, host) {
       else if (op == A.NVE_OP_REMOVE_NODE) {
         el.remove();
         nodes.delete(id);
-        const p = nodes.get(el.n.p);
-        if (p) p.n.kids = p.n.kids.filter((k) => k != id);
+        for (const p of parents.get(id) ?? []) nodes.get(p)?.n.kids.delete(id);
+        parents.delete(id);
       } else if (op == A.NVE_OP_SET_CHILDREN) {
-        el.n.kids = a;
-        const kids = [...new Set(a.map((k) => nodes.get(k)).filter(Boolean))];
-        for (const k of kids) k.n.p = id;
+        el.n.kids = new Set(a);
+        for (const k of a) (parents.get(k) ?? parents.set(k, new Set()).get(k)).add(id);
+        // Duplicate ids place the element once (the DOM cannot hold it twice).
+        const kids = [...new Set(a.map((k) => nodes.get(k)).filter((e) => e && e !== container))];
         reconcile(box(el), kids, !kids.length && el.n.text != null);
       } else if (op == A.NVE_OP_SET_TEXT) {
         el.n.text = a;
-        if (el.n.kind == A.NVE_COMP_TEXT_INPUT) el.value !== a && (el.value = a);
+        if (isInputEl(el)) el.value !== a && (el.value = a);
         else if (box(el).textContent !== a) box(el).textContent = a;
       } else if (op == A.NVE_OP_SET_LAYOUT) {
         el.n.lay = a, el.n.w = b, el.n.h = c;
@@ -469,41 +477,47 @@ export function createDom(container, host) {
     // A replaced node invalidates its old subtree: drop everything unreachable from the root.
     if (replaced) {
       const seen = new Set(), stack = [A.NVE_ROOT_NODE_ID];
-      while (stack.length) { const id = stack.pop(), e = nodes.get(id); if (e && !seen.has(id)) seen.add(id), stack.push(...e.n.kids); }
-      for (const [id, e] of nodes) if (!seen.has(id)) e.remove(), nodes.delete(id);
+      while (stack.length) {
+        const id = stack.pop(), e = nodes.get(id);
+        if (e && !seen.has(id)) { seen.add(id); for (const k of e.n.kids) stack.push(k); } // no spread: unbounded
+      }
+      for (const [id, e] of nodes) if (!seen.has(id)) e.remove(), nodes.delete(id), parents.delete(id);
     }
     const live = (e) => nodes.get(e.n.id) === e;
     for (const e of dirty) if (live(e)) restyle(e);
-    for (const e of canvases) if (live(e) && e.n.kind == A.NVE_COMP_SKIA_CANVAS) paint(e, win);
+    // Read every canvas rect before resizing any backing store: one forced layout per frame.
+    const paints = [...canvases].filter((e) => live(e) && e.localName == "canvas").map((e) => [e, e.getBoundingClientRect()]);
+    for (const [e, r] of paints) paint(e, r, win);
   };
 
   // Applies the frame at [ptr, ptr + len) in linear memory. Throws before any DOM mutation when
   // the frame is corrupt.
+  // `ptr`/`len` are wasm i32/u32 results: pointers >= 2 GiB arrive negative and become unsigned.
   const apply = (ptr, len) => {
+    if (!Number.isInteger(ptr) || !Number.isInteger(len)) fail("frame out of bounds");
     view();
-    const [s, ops] = parse(u8, dv, ptr, len);
+    const [s, ops] = parse(u8, dv, ptr >>> 0, len >>> 0);
     surface = s;
     applying = true;
-    try { mutate(ops); } finally { applying = false; }
-    if (queued.length) send(queued.splice(0));
+    try { mutate(ops); } finally {
+      applying = false;
+      if (queued.length) send(queued.splice(0));
+    }
   };
 
   // ---- EventRing writer. Event: [nodeId, NativeEventKind, NveEventPayloadTag, ...payload] with
   // Point [x, y], Scroll/Layout [x, y, w, h], Text [string], Custom [name, Uint8Array]. ----
-  const FLOATS = {
-    [A.NVE_EVENT_PAYLOAD_POINT]: [A.NVE_REC_POINT_SIZE, A.NVE_REC_POINT_X, A.NVE_REC_POINT_Y],
-    [A.NVE_EVENT_PAYLOAD_SCROLL]: [A.NVE_REC_SCROLL_PAYLOAD_SIZE, A.NVE_REC_SCROLL_PAYLOAD_X, A.NVE_REC_SCROLL_PAYLOAD_Y, A.NVE_REC_SCROLL_PAYLOAD_CONTENT_WIDTH, A.NVE_REC_SCROLL_PAYLOAD_CONTENT_HEIGHT],
-    [A.NVE_EVENT_PAYLOAD_LAYOUT]: [A.NVE_REC_LAYOUT_PAYLOAD_SIZE, A.NVE_REC_LAYOUT_PAYLOAD_X, A.NVE_REC_LAYOUT_PAYLOAD_Y, A.NVE_REC_LAYOUT_PAYLOAD_WIDTH, A.NVE_REC_LAYOUT_PAYLOAD_HEIGHT],
-  };
+  // Point/Scroll/Layout payloads are contiguous f32 fields in tuple order (pinned by abi.test.mjs).
+  const F32 = A.NVE_REC_POINT_SIZE / 2;
   const send = (evs) => {
     if (applying) return void queued.push(...evs);
     if (!evs.length) return;
     let cap = A.NVE_REC_EVENT_RING_SIZE;
-    for (const [, , tag, x, y] of evs) {
-      cap += A.NVE_REC_EVENT_SIZE + (FLOATS[tag]?.[0] ?? 0);
-      if (tag == A.NVE_EVENT_PAYLOAD_TEXT) cap += A.NVE_REC_TEXT_PAYLOAD_SIZE + 3 * x.length;
-      if (tag == A.NVE_EVENT_PAYLOAD_CUSTOM) cap += A.NVE_REC_CUSTOM_PAYLOAD_SIZE + 3 * x.length + 4 + y.length;
-    }
+    for (const [, , tag, ...p] of evs)
+      cap += A.NVE_REC_EVENT_SIZE + (
+        tag == A.NVE_EVENT_PAYLOAD_TEXT ? A.NVE_REC_TEXT_PAYLOAD_SIZE + 3 * p[0].length
+        : tag == A.NVE_EVENT_PAYLOAD_CUSTOM ? A.NVE_REC_CUSTOM_PAYLOAD_SIZE + 3 * p[0].length + 4 + p[1].length
+        : F32 * p.length);
     const start = host.events(cap), ts = BigInt(Math.floor(performance.now() * 1000));
     view();
     let o = start + A.NVE_REC_EVENT_RING_SIZE;
@@ -520,15 +534,13 @@ export function createDom(container, host) {
       u8[o + A.NVE_REC_EVENT_KIND] = kind;
       u8[o + A.NVE_REC_EVENT_PAYLOAD_TAG] = tag;
       o += A.NVE_REC_EVENT_SIZE;
-      const fl = FLOATS[tag];
-      if (fl) { fl.slice(1).forEach((off, i) => dv.setFloat32(o + off, p[i], true)); o += fl[0]; }
-      else if (tag == A.NVE_EVENT_PAYLOAD_TEXT) utf8(p[0], o + A.NVE_REC_TEXT_PAYLOAD_LEN, A.NVE_REC_TEXT_PAYLOAD_SIZE);
+      if (tag == A.NVE_EVENT_PAYLOAD_TEXT) utf8(p[0], o + A.NVE_REC_TEXT_PAYLOAD_LEN, A.NVE_REC_TEXT_PAYLOAD_SIZE);
       else if (tag == A.NVE_EVENT_PAYLOAD_CUSTOM) {
         utf8(p[0], o + A.NVE_REC_CUSTOM_PAYLOAD_NAME_LEN, A.NVE_REC_CUSTOM_PAYLOAD_SIZE);
         dv.setUint32(o, p[1].length, true);
         u8.set(p[1], o + 4);
         o += 4 + p[1].length;
-      }
+      } else for (const v of p) dv.setFloat32(o, v, true), o += F32;
     }
     host.dispatch(o - start);
   };
@@ -537,13 +549,15 @@ export function createDom(container, host) {
   // Nearest node element (target included, container last) whose record passes `ok`.
   const find = (t, ok) => { for (; t; t = t === container ? null : t.parentNode) if (t.n && ok(t.n)) return t; };
   const isInput = (n) => n.kind == A.NVE_COMP_TEXT_INPUT;
-  const value = (el) => (isInput(el.n) ? el.value : "");
+  const value = (el) => (isInputEl(el) ? el.value : ""); // `dyn_ref::<HtmlInputElement>`, else ""
+  // web-sys `client_x`/`scroll_top`/... return i32: browsers' fractional values are truncated.
+  const i32 = (v) => v | 0;
   const emit = (el, kind, tag, ...p) => el && send([[el.n.id, kind, tag, ...p]]);
   const imeBlocked = (e) => e.isComposing || e.keyCode == A.NVE_IME_PROCESS_KEY_CODE;
   const listeners = [
     ["click", (e) => {
       const el = find(e.target, (n) => n.mask & A.NVE_MASK_PRESS);
-      if (el && !el.hasAttribute("disabled")) emit(el, A.NVE_EVENT_PRESS, A.NVE_EVENT_PAYLOAD_POINT, e.clientX, e.clientY);
+      if (el && !el.hasAttribute("disabled")) emit(el, A.NVE_EVENT_PRESS, A.NVE_EVENT_PAYLOAD_POINT, i32(e.clientX), i32(e.clientY));
     }],
     ["input", (e) => {
       const el = find(e.target, (n) => n.mask & A.NVE_MASK_TEXT_CHANGE);
@@ -561,7 +575,7 @@ export function createDom(container, host) {
     ["scroll", (e) => {
       const t = e.target, n = t.n; // scroll does not bubble: only the scrolled node itself
       if (n && (n.kind == A.NVE_COMP_SCROLL_VIEW || n.mask & A.NVE_MASK_SCROLL))
-        emit(t, A.NVE_EVENT_SCROLL, A.NVE_EVENT_PAYLOAD_SCROLL, t.scrollLeft, t.scrollTop, t.scrollWidth, t.scrollHeight);
+        emit(t, A.NVE_EVENT_SCROLL, A.NVE_EVENT_PAYLOAD_SCROLL, i32(t.scrollLeft), i32(t.scrollTop), i32(t.scrollWidth), i32(t.scrollHeight));
     }, true],
     ["compositionstart", (e) => { const el = find(e.target, isInput); if (el) el.n.comp = true; }],
     ["compositionend", (e) => {

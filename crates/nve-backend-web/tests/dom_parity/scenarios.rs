@@ -34,6 +34,27 @@ pub fn full_draw_list() -> DrawListBuilder {
     d
 }
 
+/// Every `paint_canvas_element` skip/clamp branch (expected calls in canvas.test.mjs).
+pub fn edge_draw_list() -> DrawListBuilder {
+    let red = ColorRgba::rgb(255, 0, 0);
+    let mut d = DrawListBuilder::new();
+    d.restore_clip() // no open clip: ignored
+        .fill_rect(0.0, 0.0, 0.0, 10.0, red) // zero width
+        .fill_rect(0.0, 0.0, 10.0, 10.0, ColorRgba::TRANSPARENT) // alpha 0
+        .fill_rounded_rect(1.0, 2.0, 10.0, 4.0, 0.0, red) // radius 0 -> fillRect
+        .fill_rounded_rect(0.0, 0.0, 10.0, 4.0, 9.0, red) // radius clamped to h/2
+        .fill_rounded_rect(0.0, 0.0, 10.0, -1.0, 2.0, red) // negative height
+        .fill_circle(5.0, 5.0, 0.0, red) // zero radius
+        .stroke_line(0.0, 0.0, 1.0, 1.0, 0.0, red) // zero width
+        .stroke_polyline(&[(1.0, 1.0)], 2.0, red) // one point
+        .stroke_polyline(&[(0.0, 0.0), (1.0, 1.0)], 0.0, red) // zero width
+        .clip_rect(0.0, 0.0, 5.0, 5.0)
+        .clip_rect(1.0, 1.0, 2.0, 2.0)
+        .restore_clip()
+        .clear(ColorRgba::TRANSPARENT); // clears without a fill; one clip left open
+    d
+}
+
 fn layouts() -> Vec<LayoutProps> {
     let dirs = [FlexDirection::Column, FlexDirection::Row, FlexDirection::ColumnReverse, FlexDirection::RowReverse];
     let justify = [
@@ -327,11 +348,41 @@ fn raw_prop_scenarios() -> Vec<(&'static str, Vec<Vec<u8>>)> {
             b.set_raw_prop(9, "drawList", &V::I64(1));
             b.create_node(10, K::View, None);
             b.set_raw_prop(10, "drawList", &V::Bytes(bytes));
+            b.create_node(11, K::SkiaCanvas, None);
+            b.set_raw_prop(11, "drawList", &V::Bytes(edge_draw_list().finish()));
             b.set_layout(2, &LayoutProps { width: Dimension::Points(64.0), height: Dimension::Points(32.0), ..LayoutProps::default() });
-            b.set_children(ROOT, &[ids, vec![10]].concat());
+            b.set_children(ROOT, &[ids, vec![10, 11]].concat());
         }), frame(|b| {
             b.set_raw_prop(2, "drawList", &V::Null);
             b.set_raw_prop(5, "drawList", &V::Bytes(full_draw_list().finish()));
+        })]),
+        sc("prototype_and_reserved_keys", vec![frame(|b| {
+            for (id, k) in [(2, K::View), (3, K::Image), (4, K::SkiaCanvas), (5, K::SkiaCanvas), (6, K::View)] {
+                b.create_node(id, k, None);
+            }
+            b.set_raw_prop(2, "constructor", &s("c"));
+            b.set_raw_prop(2, "__proto__", &s("p"));
+            b.set_raw_prop(2, "toString", &V::Bool(true));
+            b.set_raw_prop(2, "hasOwnProperty", &V::I64(7));
+            b.set_raw_prop(2, "valueOf", &V::F64(1.25));
+            b.set_raw_prop(2, "accessibilityRole", &s("Constructor"));
+            b.set_raw_prop(3, "objectFit", &s("constructor"));
+            b.set_raw_prop(3, "uri", &s("a.png"));
+            b.set_raw_prop(4, "drawList", &V::Bytes(full_draw_list().finish()));
+            b.set_raw_prop(4, "constructor", &s("x"));
+            b.set_raw_prop(4, "toString", &s("y"));
+            // A canvas retagged by its role is a <nav>: never painted.
+            b.set_raw_prop(5, "drawList", &V::Bytes(full_draw_list().finish()));
+            b.set_raw_prop(5, "accessibilityRole", &s("navigation"));
+            b.set_layout(5, &LayoutProps { width: Dimension::Points(10.0), ..LayoutProps::default() });
+            b.set_raw_prop(6, "style", &s("color:red"));
+            b.set_raw_prop(6, "Data-NVE-Id", &s("99"));
+            b.set_text(6, "x");
+            b.set_children(ROOT, &[2, 3, 4, 5, 6]);
+        }), frame(|b| {
+            b.set_raw_prop(2, "accessibilityRole", &s("__proto__"));
+            b.set_raw_prop(6, "STYLE", &s("again"));
+            b.set_style(6, &StyleProps { opacity: 0.5, ..StyleProps::default() });
         })]),
         sc("unicode_and_empty_strings", vec![frame(|b| {
             let texts = [
