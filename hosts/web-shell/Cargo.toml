@@ -15,9 +15,25 @@ nve-engine = { workspace = true }
 nve-dioxus = { workspace = true }
 nve-backend-web = { workspace = true }
 nve-interop = { workspace = true }
-nve-example-counter = { path = "../../examples/counter", default-features = false }
-nve-studio-workspace = { path = "../../examples/studio-workspace", default-features = false }
+nve-example-counter = { path = "../../examples/counter", default-features = false, optional = true }
+nve-studio-workspace = { path = "../../examples/studio-workspace", default-features = false, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "CloseEvent", "ErrorEvent", "History", "Location", "Performance", "ResizeObserver"] }
+talc = { version = "5.1.1", optional = true }
+lol_alloc = { version = "0.4.1", optional = true }
+
+[features]
+# Default = the `nve dev` browser shell: both demo apps, Tier-1 hot reload, NVT1 pairing, popups.
+# Production bundles: `--no-default-features --features app-studio` (or `app-counter`).
+default = ["app-studio", "app-counter", "dev", "multi-window"]
+app-studio = ["dep:nve-studio-workspace"]
+app-counter = ["dep:nve-example-counter"]
+# `nve dev` hot-reload WebSocket (`HotPatchMsg`) and `NveWebHost` NVT1/NVD1 pairing client.
+dev = []
+# Popup windows + NVW1 `BroadcastChannel` window sync (`nve-interop` WindowManager).
+multi-window = []
+alloc-talc = ["dep:talc"]
+alloc-lol = ["dep:lol_alloc"]
+alloc-lol-leak = ["dep:lol_alloc"]

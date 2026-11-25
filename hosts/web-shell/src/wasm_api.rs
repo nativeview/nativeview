@@ -8,17 +8,33 @@ use std::rc::Rc;
 use nve_abi::SurfaceId;
 use nve_backend_web::WebBackend;
 use nve_engine::Viewport;
+#[cfg(feature = "multi-window")]
 use nve_interop::WindowHandleId;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
-use crate::session::{HotReloadAction, WebAppSession, PREINIT_SURFACE_ID};
-use crate::wasm_pair::{active_paired_scene_view_ptr, nve_extract_binary_message};
+#[cfg(feature = "dev")]
+use crate::session::HotReloadAction;
+use crate::session::{WebAppSession, PREINIT_SURFACE_ID};
+#[cfg(feature = "dev")]
+use crate::wasm_pair::active_paired_scene_view_ptr;
+#[cfg(feature = "multi-window")]
 use crate::wasm_popup::{
     popup_window_for_surface, register_mounted_surface_window, unregister_surface_window,
 };
 
+#[cfg(any(feature = "dev", feature = "multi-window"))]
+#[wasm_bindgen(inline_js = "export function nve_extract_binary_message(data) {
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  return new Uint8Array(0);
+}")]
+extern "C" {
+    pub(crate) fn nve_extract_binary_message(data: &JsValue) -> Vec<u8>;
+}
+
+#[cfg(feature = "dev")]
 struct HotReloadSocket {
     socket: web_sys::WebSocket,
     _on_open: Closure<dyn FnMut(web_sys::Event)>,
@@ -27,6 +43,7 @@ struct HotReloadSocket {
     _on_close: Closure<dyn FnMut(web_sys::CloseEvent)>,
 }
 
+#[cfg(feature = "dev")]
 impl Drop for HotReloadSocket {
     fn drop(&mut self) {
         self.socket.set_onopen(None);
@@ -105,8 +122,10 @@ impl Drop for WindowResizeListener {
 
 struct ActiveShell {
     generation: u64,
+    #[cfg(feature = "multi-window")]
     window_handle: Option<WindowHandleId>,
     session: Rc<RefCell<WebAppSession>>,
+    #[cfg(feature = "dev")]
     _hot_reload: Option<HotReloadSocket>,
     _resize_listener: Option<WindowResizeListener>,
 }
@@ -117,11 +136,13 @@ thread_local! {
     static NEXT_SHELL_GENERATION: Cell<u64> = const { Cell::new(1) };
 }
 
+#[cfg(feature = "multi-window")]
 pub(crate) fn primary_surface_id_if_mounted() -> Option<SurfaceId> {
     let primary = PRIMARY_SURFACE_ID.with(Cell::get);
     ACTIVE_SHELLS.with(|shells| shells.borrow().contains_key(&primary).then_some(primary))
 }
 
+#[cfg(feature = "multi-window")]
 pub(crate) fn remove_active_shell(surface_id: SurfaceId) {
     ACTIVE_SHELLS.with(|shells| {
         shells.borrow_mut().remove(&surface_id);
@@ -130,6 +151,7 @@ pub(crate) fn remove_active_shell(surface_id: SurfaceId) {
 
 #[wasm_bindgen]
 pub fn nve_web_scene_view_ptr() -> usize {
+    #[cfg(feature = "dev")]
     if let Some(ptr) = active_paired_scene_view_ptr() {
         return ptr;
     }
@@ -214,13 +236,14 @@ impl WebAppController {
         let removed_handle = ACTIVE_SHELLS.with(|shells| {
             let mut map = shells.borrow_mut();
             if map.get(&self.surface_id).is_some_and(|a| a.generation == self.generation) {
-                map.remove(&self.surface_id).map(|a| a.window_handle)
+                map.remove(&self.surface_id)
             } else {
                 None
             }
         });
-        if let Some(maybe_handle) = removed_handle {
-            if let Some(handle) = maybe_handle {
+        if let Some(_removed) = removed_handle {
+            #[cfg(feature = "multi-window")]
+            if let Some(handle) = _removed.window_handle {
                 unregister_surface_window(handle);
             }
             if let Some(el) = web_sys::window()
@@ -236,6 +259,7 @@ impl WebAppController {
     }
 }
 
+#[cfg(feature = "dev")]
 fn browser_now_ms() -> f64 {
     web_sys::window().and_then(|w| w.performance()).map(|p| p.now()).unwrap_or(0.0)
 }
@@ -284,6 +308,7 @@ pub(crate) fn set_hud_status(state: &str, text: &str) {
     }
 }
 
+#[cfg(feature = "dev")]
 fn connect_hot_reload(
     ws_url: &str,
     session: Rc<RefCell<WebAppSession>>,
@@ -358,10 +383,12 @@ pub(crate) fn install_panic_hook() {
     });
 }
 
+#[cfg_attr(not(feature = "multi-window"), allow(unused_variables))]
 fn find_mount_container(
     surface_id: SurfaceId,
     mount_id: &str,
 ) -> Result<(web_sys::Window, web_sys::Element), JsValue> {
+    #[cfg(feature = "multi-window")]
     if let Some(popup_win) = popup_window_for_surface(surface_id)
         && let Some(doc) = popup_win.document()
         && let Some(el) = doc.get_element_by_id(mount_id)
@@ -419,6 +446,7 @@ where
         }
     });
 
+    #[cfg(feature = "dev")]
     let hot_reload = match ws_url.filter(|u| !u.trim().is_empty()) {
         Some(url) => connect_hot_reload(&url, Rc::clone(&session)).ok(),
         None => {
@@ -428,12 +456,15 @@ where
             None
         }
     };
+    #[cfg(not(feature = "dev"))]
+    let _ = ws_url;
 
     let generation = NEXT_SHELL_GENERATION.with(|c| {
         let next = c.get();
         c.set(next.wrapping_add(1));
         next
     });
+    #[cfg(feature = "multi-window")]
     let window_handle =
         register_mounted_surface_window(surface_id, app_name, viewport.width, viewport.height);
 
@@ -446,8 +477,10 @@ where
             surface_id,
             ActiveShell {
                 generation,
+                #[cfg(feature = "multi-window")]
                 window_handle,
                 session: Rc::clone(&session),
+                #[cfg(feature = "dev")]
                 _hot_reload: hot_reload,
                 _resize_listener: resize_listener,
             },
@@ -463,6 +496,7 @@ where
     })
 }
 
+#[cfg(feature = "app-studio")]
 #[wasm_bindgen]
 pub fn start_studio_workspace_app(
     mount_id: &str,
@@ -471,6 +505,7 @@ pub fn start_studio_workspace_app(
     start_studio_workspace_app_on_surface(PREINIT_SURFACE_ID, mount_id, ws_url)
 }
 
+#[cfg(feature = "app-studio")]
 #[wasm_bindgen]
 pub fn start_studio_workspace_app_on_surface(
     surface_id: SurfaceId,
@@ -480,6 +515,7 @@ pub fn start_studio_workspace_app_on_surface(
     start_surface_app("StudioWorkspaceApp", surface_id, mount_id, ws_url, WebAppSession::new_studio_workspace)
 }
 
+#[cfg(feature = "app-counter")]
 #[wasm_bindgen]
 pub fn start_counter_app(
     mount_id: &str,
@@ -488,6 +524,7 @@ pub fn start_counter_app(
     start_counter_app_on_surface(PREINIT_SURFACE_ID, mount_id, ws_url)
 }
 
+#[cfg(feature = "app-counter")]
 #[wasm_bindgen]
 pub fn start_counter_app_on_surface(
     surface_id: SurfaceId,

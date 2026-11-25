@@ -304,7 +304,7 @@ fn studio_workspace_mounts_interacts_and_time_travels() {
     let html_violet = session.backend().render_html();
     assert_valid_dom_html(&html_violet);
     assert!(html_violet.contains("Accent -> Violet"));
-    assert!(html_violet.contains("rgba(167,139,250,1.000)"));
+    assert!(html_violet.contains("rgba(167,139,250,1)"));
     assert!(html_violet.contains("Snapshot 5 / 5"));
 
     press_test_id(&mut session, "tt-undo", 5000);

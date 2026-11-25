@@ -4,22 +4,27 @@
 use std::cell::RefCell;
 
 use nve_abi::{
-    component_kind_to_scene_u8, encode_events, ComponentKind, Dimension, EventMask, EventPayload,
+    component_kind_to_scene_u8, ComponentKind, Dimension, EventMask, EventPayload,
     FrameId, NativeEvent, NativeEventKind, NodeId, NveRenderNode, NveSceneRef, NveSceneTable,
     NveSceneView, SceneNodeInput, SurfaceId, NVE_NODE_CLIP_BOUNDS, NVE_NODE_INTERACTIVE,
     NVE_NODE_LEAF_TEXT, ROOT_NODE_ID,
 };
 use nve_backend_web::{encode_keydown_payload, MirrorElement, WebBackend};
 use nve_dioxus::DioxusSurface;
-use nve_engine::{
-    BackendError, FrameTiming, HotPatchMsg, NveApp, RenderBackend, SurfaceRunner, Viewport,
-};
+#[cfg(feature = "dev")]
+use nve_engine::HotPatchMsg;
+#[cfg(feature = "app-studio")]
+use nve_abi::encode_events;
+#[cfg(feature = "app-studio")]
+use nve_engine::NveApp;
+use nve_engine::{BackendError, FrameTiming, RenderBackend, SurfaceRunner, Viewport};
+#[cfg(feature = "app-studio")]
 use nve_studio_workspace::StudioWorkspaceModule;
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "app-studio", feature = "app-counter", feature = "dev"))]
 #[path = "tests.rs"]
 mod tests;
 
@@ -30,14 +35,18 @@ pub const PREINIT_SURFACE_ID: SurfaceId = 1;
 /// into WASM linear memory by [`wizer_initialize`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreinitApp {
+    #[cfg(feature = "app-studio")]
     StudioWorkspace,
+    #[cfg(feature = "app-counter")]
     Counter,
 }
 
 #[derive(Default)]
 struct PreinitCache {
     initialized: bool,
+    #[cfg(feature = "app-studio")]
     studio_frame0: Option<Vec<u8>>,
+    #[cfg(feature = "app-counter")]
     counter_frame0: Option<Vec<u8>>,
 }
 
@@ -58,11 +67,13 @@ pub extern "C" fn wizer_initialize() {
         return;
     }
 
+    #[cfg(feature = "app-studio")]
     let studio_frame0 = {
         let mut studio = StudioWorkspaceModule::create(PREINIT_SURFACE_ID);
         studio.render(1).to_vec()
     };
 
+    #[cfg(feature = "app-counter")]
     let counter_frame0 = {
         let mut counter = nve_example_counter::create_surface(PREINIT_SURFACE_ID);
         let (_, _, bytes) = counter.render_frame(1);
@@ -72,8 +83,14 @@ pub extern "C" fn wizer_initialize() {
     PREINIT_CACHE.with(|cell| {
         let mut cache = cell.borrow_mut();
         if !cache.initialized {
-            cache.studio_frame0 = Some(studio_frame0);
-            cache.counter_frame0 = Some(counter_frame0);
+            #[cfg(feature = "app-studio")]
+            {
+                cache.studio_frame0 = Some(studio_frame0);
+            }
+            #[cfg(feature = "app-counter")]
+            {
+                cache.counter_frame0 = Some(counter_frame0);
+            }
             cache.initialized = true;
         }
     });
@@ -87,6 +104,7 @@ pub fn is_preinitialized() -> bool {
 
 /// Consumes and returns the pre-baked Frame-0 `CommandBuffer` for the default flagship app
 /// (`StudioWorkspaceApp`), if available.
+#[cfg(feature = "app-studio")]
 pub fn take_preinit_frame0_command_buffer() -> Option<Vec<u8>> {
     take_preinit_frame0_command_buffer_for(PreinitApp::StudioWorkspace)
 }
@@ -96,13 +114,16 @@ pub fn take_preinit_frame0_command_buffer_for(app: PreinitApp) -> Option<Vec<u8>
     PREINIT_CACHE.with(|cell| {
         let mut cache = cell.borrow_mut();
         match app {
+            #[cfg(feature = "app-studio")]
             PreinitApp::StudioWorkspace => cache.studio_frame0.take(),
+            #[cfg(feature = "app-counter")]
             PreinitApp::Counter => cache.counter_frame0.take(),
         }
     })
 }
 
 /// Outcome of handling one `nve dev` WebSocket `HotPatchMsg`.
+#[cfg(feature = "dev")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotReloadAction {
     /// Tier-1 template/style patch applied live without reloading the page.
@@ -174,6 +195,7 @@ pub(crate) fn mirror_to_scene_input<'a>(
 
 enum SessionApp {
     Dioxus(Box<DioxusSurface>),
+    #[cfg(feature = "app-studio")]
     Studio(Box<StudioWorkspaceModule>),
 }
 
@@ -181,6 +203,7 @@ impl SessionApp {
     fn render_frame(&mut self, frame_id: FrameId) -> (u64, u64, Vec<u8>) {
         match self {
             Self::Dioxus(surface) => surface.render_frame(frame_id),
+            #[cfg(feature = "app-studio")]
             Self::Studio(module) => {
                 #[cfg(not(target_arch = "wasm32"))]
                 let t0 = std::time::Instant::now();
@@ -197,13 +220,16 @@ impl SessionApp {
     fn dispatch_events(&mut self, events: &[NativeEvent]) -> bool {
         match self {
             Self::Dioxus(surface) => surface.dispatch_events(events),
+            #[cfg(feature = "app-studio")]
             Self::Studio(module) => module.dispatch_events(&encode_events(events)),
         }
     }
 
+    #[cfg(feature = "dev")]
     fn apply_hot_patch(&mut self, msg: &HotPatchMsg) -> bool {
         match self {
             Self::Dioxus(surface) => surface.apply_hot_patch(msg),
+            #[cfg(feature = "app-studio")]
             Self::Studio(module) => module.apply_hot_patch_msg(msg),
         }
     }
@@ -267,6 +293,7 @@ impl WebAppSession {
     /// When [`wizer_initialize`] pre-baked Frame 0 for `surface_id == PREINIT_SURFACE_ID` and the
     /// initial viewport is desktop (`>= 620pt`), mounts the pre-baked Frame-0 `CommandBuffer`
     /// immediately (0 us reconcile/encode) and defers VDOM hydration until the first event.
+    #[cfg(feature = "app-studio")]
     pub fn new_studio_workspace(
         surface_id: SurfaceId,
         backend: WebBackend,
@@ -308,6 +335,7 @@ impl WebAppSession {
     ///
     /// Adopts the pre-baked `wizer.initialize` Frame-0 buffer when available for
     /// `surface_id == PREINIT_SURFACE_ID`.
+    #[cfg(feature = "app-counter")]
     pub fn new_counter(surface_id: SurfaceId, backend: WebBackend, viewport: Viewport) -> Self {
         let preinit = if surface_id == PREINIT_SURFACE_ID {
             take_preinit_frame0_command_buffer_for(PreinitApp::Counter)
@@ -461,17 +489,20 @@ impl WebAppSession {
     }
 
     /// Decodes and applies a `HotPatchMsg` from either zero-JSON binary `NVP1` or UTF-8 JSON bytes.
+    #[cfg(feature = "dev")]
     pub fn handle_hot_patch_wire(&mut self, raw: &[u8]) -> Result<HotReloadAction, String> {
         let msg = HotPatchMsg::from_wire(raw).map_err(|e| format!("invalid HotPatchMsg: {e}"))?;
         self.handle_hot_patch(msg)
     }
 
     /// Parses and applies one JSON-serialized `HotPatchMsg` from `nve dev`.
+    #[cfg(feature = "dev")]
     pub fn handle_hot_patch_json(&mut self, raw: &str) -> Result<HotReloadAction, String> {
         self.handle_hot_patch_wire(raw.as_bytes())
     }
 
     /// Applies one decoded `HotPatchMsg` from `nve dev`.
+    #[cfg(feature = "dev")]
     pub fn handle_hot_patch(&mut self, msg: HotPatchMsg) -> Result<HotReloadAction, String> {
         match msg {
             ref msg @ HotPatchMsg::TemplatePatch {

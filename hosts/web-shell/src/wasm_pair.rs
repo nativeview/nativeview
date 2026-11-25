@@ -19,18 +19,9 @@ use wasm_bindgen::JsCast;
 use crate::pairing::PairedWebSession;
 use crate::session::PREINIT_SURFACE_ID;
 use crate::wasm_api::{
-    browser_viewport, install_panic_hook, install_resize_listener, set_hud_status,
-    WindowResizeListener,
+    browser_viewport, install_panic_hook, install_resize_listener, nve_extract_binary_message,
+    set_hud_status, WindowResizeListener,
 };
-
-#[wasm_bindgen(inline_js = "export function nve_extract_binary_message(data) {
-  if (data instanceof ArrayBuffer) return new Uint8Array(data);
-  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-  return new Uint8Array(0);
-}")]
-extern "C" {
-    pub(crate) fn nve_extract_binary_message(data: &JsValue) -> Vec<u8>;
-}
 
 struct PairSocketHandle {
     socket: web_sys::WebSocket,
