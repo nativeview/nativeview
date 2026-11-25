@@ -90,7 +90,7 @@ The cargo test writes fixtures from the real mirror to `target/tmp/nve-dom-parit
 
 Without `node` the JS half is skipped with a warning; `NVE_REQUIRE_NODE=1` makes it fail.
 
-Size (esbuild `--bundle --minify` + terser, `createDom` entry): 19.4 KB raw / 8.7 KB gzip / **7.9 KB brotli**. The native view adapters account for about 2.1 KB of the brotli size.
+Size (esbuild `--bundle --minify` + terser, `createDom` entry): 19.3 KB raw / 8.7 KB gzip / **7.8 KB brotli**. The native view adapters account for about 2.1 KB of the brotli size.
 
 ## Host Unit Tests & Headless Browser E2E
 

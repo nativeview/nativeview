@@ -6,18 +6,12 @@ export const fail = (m) => { throw new Error("nve_dom: " + m); };
 export const str = (v) => typeof v == "string";
 
 // `nve_abi::num::write_f64`: no exponent, <= 3 fractional digits, trailing zeros trimmed,
-// non-finite -> "0", magnitudes beyond u64 saturate.
+// non-finite -> "0", the scaled magnitude saturates at 2^53. `(s - f) / 1000` is exact, unlike
+// `floor(s / 1000)` near 2^53.
 export const num = (v) => {
   if (!isFinite(v)) return "0";
-  const s = Math.abs(v) * 1000 + 0.5;
-  if (s < 1) return "0";
-  let i, f;
-  if (s < 2 ** 53) i = Math.floor(s / 1000), f = Math.floor(s) % 1000;
-  else {
-    const b = s >= 2 ** 64 ? 2n ** 64n - 1n : BigInt(s);
-    i = b / 1000n, f = Number(b % 1000n);
-  }
-  return (v < 0 ? "-" : "") + i + (f ? "." + ("" + (1000 + f)).slice(1).replace(/0+$/, "") : "");
+  const s = Math.min(Math.floor(Math.abs(v) * 1000 + 0.5), 2 ** 53), f = s % 1000;
+  return s ? (v < 0 ? "-" : "") + (s - f) / 1000 + (f ? "." + ("" + (1000 + f)).slice(1).replace(/0+$/, "") : "") : "0";
 };
 
 // Rust `str::trim` (Unicode White_Space; linear scan, an end-anchored regex backtracks

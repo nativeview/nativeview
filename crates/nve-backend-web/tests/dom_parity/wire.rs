@@ -4,8 +4,8 @@
 use nve_abi::events::encode_keydown_bytes;
 use nve_abi::{
     encode_events, ColorRgba, Command, CommandBufferBuilder, CommandDecoder, ComponentKind as K,
-    Dimension, EventMask, EventPayload, FlexDirection, LayoutProps, NativeEvent,
-    NativeEventKind, RawPropValue as V, StyleProps, ROOT_NODE_ID as ROOT,
+    Dimension, EventMask, EventPayload, FlexDirection, LayoutProps, NativeEvent, NativeEventKind,
+    RawPropValue as V, StyleProps, ROOT_NODE_ID as ROOT,
 };
 use nve_engine::RenderBackend;
 
@@ -20,8 +20,21 @@ pub fn rich_frame() -> Vec<u8> {
         b.create_node(4, K::TextInput, None);
         b.set_children(ROOT, &[2, 3, 4]);
         b.set_text(4, "txt ✓");
-        b.set_layout(2, &LayoutProps { flex_direction: FlexDirection::Row, width: Dimension::Points(10.0), ..LayoutProps::default() });
-        b.set_style(2, &StyleProps { background: ColorRgba::rgb(1, 2, 3), ..StyleProps::default() });
+        b.set_layout(
+            2,
+            &LayoutProps {
+                flex_direction: FlexDirection::Row,
+                width: Dimension::Points(10.0),
+                ..LayoutProps::default()
+            },
+        );
+        b.set_style(
+            2,
+            &StyleProps {
+                background: ColorRgba::rgb(1, 2, 3),
+                ..StyleProps::default()
+            },
+        );
         b.set_raw_prop(2, "a", &V::Null);
         b.set_raw_prop(2, "b", &V::Bool(true));
         b.set_raw_prop(2, "c", &V::I64(-7));
@@ -36,11 +49,16 @@ pub fn rich_frame() -> Vec<u8> {
 }
 
 fn decodes(bytes: &[u8]) -> Result<Vec<Command>, nve_abi::DecodeError> {
-    CommandDecoder::new(bytes)?.decode_all().map(|(_, cmds)| cmds)
+    CommandDecoder::new(bytes)?
+        .decode_all()
+        .map(|(_, cmds)| cmds)
 }
 
 /// Single-op frame with `patch(bytes)` applied (opcode at 24, record from 25).
-fn patched(build: impl FnOnce(&mut CommandBufferBuilder), patch: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+fn patched(
+    build: impl FnOnce(&mut CommandBufferBuilder),
+    patch: impl FnOnce(&mut Vec<u8>),
+) -> Vec<u8> {
     let mut bytes = frame(build);
     patch(&mut bytes);
     bytes
@@ -63,28 +81,110 @@ fn corrupt_cases() -> Vec<(&'static str, Vec<u8>)> {
         ("op_count_minus_one", with(|b| b[20] -= 1)),
         ("trailing_byte", with(|b| b.push(0))),
         ("opcode_zero", patched(|b| b.remove_node(2), |b| b[24] = 0)),
-        ("opcode_eleven", patched(|b| b.remove_node(2), |b| b[24] = 11)),
-        ("component_kind_8", patched(|b| b.create_node(2, K::View, None), |b| b[29] = 8)),
-        ("dimension_tag_3", patched(|b| b.set_layout(2, &LayoutProps::default()), |b| b[29] = 3)),
-        ("max_height_tag_9", patched(|b| b.set_layout(2, &LayoutProps::default()), |b| b[54] = 9)),
-        ("flex_direction_4", patched(|b| b.set_layout(2, &LayoutProps::default()), |b| b[59] = 4)),
-        ("flex_justify_6", patched(|b| b.set_layout(2, &LayoutProps::default()), |b| b[60] = 6)),
-        ("flex_align_5", patched(|b| b.set_layout(2, &LayoutProps::default()), |b| b[61] = 5)),
-        ("raw_prop_tag_6", patched(|b| b.set_raw_prop(2, "k", &V::Null), |b| b[32] = 6)),
+        (
+            "opcode_eleven",
+            patched(|b| b.remove_node(2), |b| b[24] = 11),
+        ),
+        (
+            "component_kind_8",
+            patched(|b| b.create_node(2, K::View, None), |b| b[29] = 8),
+        ),
+        (
+            "dimension_tag_3",
+            patched(|b| b.set_layout(2, &LayoutProps::default()), |b| b[29] = 3),
+        ),
+        (
+            "max_height_tag_9",
+            patched(|b| b.set_layout(2, &LayoutProps::default()), |b| b[54] = 9),
+        ),
+        (
+            "flex_direction_4",
+            patched(|b| b.set_layout(2, &LayoutProps::default()), |b| b[59] = 4),
+        ),
+        (
+            "flex_justify_6",
+            patched(|b| b.set_layout(2, &LayoutProps::default()), |b| b[60] = 6),
+        ),
+        (
+            "flex_align_5",
+            patched(|b| b.set_layout(2, &LayoutProps::default()), |b| b[61] = 5),
+        ),
+        (
+            "raw_prop_tag_6",
+            patched(|b| b.set_raw_prop(2, "k", &V::Null), |b| b[32] = 6),
+        ),
         ("text_invalid_utf8", patched(text("ab"), |b| b[33] = 0xff)),
-        ("text_overlong_utf8", patched(text("ab"), |b| b[33..35].copy_from_slice(&[0xc0, 0x80]))),
-        ("text_surrogate_utf8", patched(text("abc"), |b| b[33..36].copy_from_slice(&[0xed, 0xa0, 0x80]))),
-        ("text_truncated_utf8", patched(text("é"), |b| b.truncate(b.len() - 1))),
-        ("key_invalid_utf8", patched(|b| b.set_raw_prop(2, "kk", &V::Null), |b| b[31] = 0xfe)),
-        ("string_value_invalid_utf8", patched(|b| b.set_raw_prop(2, "k", &V::String("vv".into())), |b| b[37] = 0x80)),
-        ("custom_name_invalid_utf8", patched(|b| b.create_node(2, K::Custom, Some("nm")), |b| b[33] = 0xff)),
-        ("command_name_invalid_utf8", patched(|b| b.dispatch_command(2, "nm", &[]), |b| b[31] = 0xff)),
-        ("children_count_huge", patched(|b| b.set_children(ROOT, &[2]), |b| b[29..33].copy_from_slice(&u32::MAX.to_le_bytes()))),
-        ("text_len_huge", patched(text("ab"), |b| b[29..33].copy_from_slice(&0x7fff_ffffu32.to_le_bytes()))),
-        ("bytes_len_past_end", patched(|b| b.set_raw_prop(2, "k", &V::Bytes(vec![1])), |b| b[33] = 2)),
-        ("dispatch_payload_past_end", patched(|b| b.dispatch_command(2, "n", &[1]), |b| b[32] = 9)),
-        ("bool_missing_byte", patched(|b| b.set_raw_prop(2, "k", &V::Bool(true)), |b| b.truncate(b.len() - 1))),
-        ("commit_missing_byte", patched(|b| b.commit(true), |b| b.truncate(b.len() - 1))),
+        (
+            "text_overlong_utf8",
+            patched(text("ab"), |b| b[33..35].copy_from_slice(&[0xc0, 0x80])),
+        ),
+        (
+            "text_surrogate_utf8",
+            patched(text("abc"), |b| {
+                b[33..36].copy_from_slice(&[0xed, 0xa0, 0x80])
+            }),
+        ),
+        (
+            "text_truncated_utf8",
+            patched(text("é"), |b| b.truncate(b.len() - 1)),
+        ),
+        (
+            "key_invalid_utf8",
+            patched(|b| b.set_raw_prop(2, "kk", &V::Null), |b| b[31] = 0xfe),
+        ),
+        (
+            "string_value_invalid_utf8",
+            patched(
+                |b| b.set_raw_prop(2, "k", &V::String("vv".into())),
+                |b| b[37] = 0x80,
+            ),
+        ),
+        (
+            "custom_name_invalid_utf8",
+            patched(
+                |b| b.create_node(2, K::Custom, Some("nm")),
+                |b| b[33] = 0xff,
+            ),
+        ),
+        (
+            "command_name_invalid_utf8",
+            patched(|b| b.dispatch_command(2, "nm", &[]), |b| b[31] = 0xff),
+        ),
+        (
+            "children_count_huge",
+            patched(
+                |b| b.set_children(ROOT, &[2]),
+                |b| b[29..33].copy_from_slice(&u32::MAX.to_le_bytes()),
+            ),
+        ),
+        (
+            "text_len_huge",
+            patched(text("ab"), |b| {
+                b[29..33].copy_from_slice(&0x7fff_ffffu32.to_le_bytes())
+            }),
+        ),
+        (
+            "bytes_len_past_end",
+            patched(
+                |b| b.set_raw_prop(2, "k", &V::Bytes(vec![1])),
+                |b| b[33] = 2,
+            ),
+        ),
+        (
+            "dispatch_payload_past_end",
+            patched(|b| b.dispatch_command(2, "n", &[1]), |b| b[32] = 9),
+        ),
+        (
+            "bool_missing_byte",
+            patched(
+                |b| b.set_raw_prop(2, "k", &V::Bool(true)),
+                |b| b.truncate(b.len() - 1),
+            ),
+        ),
+        (
+            "commit_missing_byte",
+            patched(|b| b.commit(true), |b| b.truncate(b.len() - 1)),
+        ),
     ]
 }
 
@@ -121,13 +221,20 @@ fn summary(cmds: &[Command]) -> J {
                 let (op, id, detail) = match c {
                     Command::CreateNode { node_id, kind, .. } => (1, node_id, J::n(*kind as u16)),
                     Command::RemoveNode { node_id } => (2, node_id, J::Null),
-                    Command::SetChildren { parent_id, children } => (3, parent_id, J::n(children.len())),
+                    Command::SetChildren {
+                        parent_id,
+                        children,
+                    } => (3, parent_id, J::n(children.len())),
                     Command::SetText { node_id, text } => (4, node_id, J::s(text.as_str())),
                     Command::SetLayout { node_id, .. } => (5, node_id, J::Null),
                     Command::SetStyle { node_id, .. } => (6, node_id, J::Null),
                     Command::SetRawProp { node_id, key, .. } => (7, node_id, J::s(key.as_str())),
                     Command::SetEventMask { node_id, .. } => (8, node_id, J::Null),
-                    Command::DispatchCommand { node_id, command_name, .. } => (9, node_id, J::s(command_name.as_str())),
+                    Command::DispatchCommand {
+                        node_id,
+                        command_name,
+                        ..
+                    } => (9, node_id, J::s(command_name.as_str())),
                     Command::Commit { .. } => return None,
                 };
                 Some(J::Arr(vec![J::n(op), J::n(*id), detail]))
@@ -149,7 +256,11 @@ fn fuzz_cases() -> J {
             _ => {
                 for _ in 0..1 + rng.below(3) {
                     let at = 24 + rng.below(b.len() - 24);
-                    b[at] = if rng.below(2) == 0 { rng.next() as u8 } else { b[at] ^ (1 << rng.below(8)) };
+                    b[at] = if rng.below(2) == 0 {
+                        rng.next() as u8
+                    } else {
+                        b[at] ^ (1 << rng.below(8))
+                    };
                 }
             }
         }
@@ -163,64 +274,176 @@ fn fuzz_cases() -> J {
             ("ops", verdict.map(|c| summary(&c)).unwrap_or(J::Null)),
         ]));
     }
-    assert!(accepted > 50 && rejected > 300, "fuzz mix: {accepted} accepted / {rejected} rejected");
+    assert!(
+        accepted > 50 && rejected > 300,
+        "fuzz mix: {accepted} accepted / {rejected} rejected"
+    );
     J::Arr(cases)
 }
 
 pub const TS_US: u64 = 1_500_250; // performance.now() = 1500.25 ms in the JS harness
 pub const BIG_TS_US: u64 = 5_000_000_500; // > 2^32 µs
 
-fn ev(surface: u32, node: u32, ts: u64, kind: NativeEventKind, payload: EventPayload) -> NativeEvent {
-    NativeEvent { surface_id: surface, node_id: node, timestamp_us: ts, kind, payload }
+fn ev(
+    surface: u32,
+    node: u32,
+    ts: u64,
+    kind: NativeEventKind,
+    payload: EventPayload,
+) -> NativeEvent {
+    NativeEvent {
+        surface_id: surface,
+        node_id: node,
+        timestamp_us: ts,
+        kind,
+        payload,
+    }
 }
 
 fn describe(e: &NativeEvent) -> J {
     let (tag, p) = match &e.payload {
         EventPayload::Empty => (0, vec![]),
         EventPayload::Point { x, y } => (1, vec![J::n(x), J::n(y)]),
-        EventPayload::Scroll { x, y, content_width, content_height } => (2, vec![J::n(x), J::n(y), J::n(content_width), J::n(content_height)]),
+        EventPayload::Scroll {
+            x,
+            y,
+            content_width,
+            content_height,
+        } => (
+            2,
+            vec![J::n(x), J::n(y), J::n(content_width), J::n(content_height)],
+        ),
         EventPayload::Text(t) => (3, vec![J::s(t.as_str())]),
-        EventPayload::Layout { x, y, width, height } => (4, vec![J::n(x), J::n(y), J::n(width), J::n(height)]),
+        EventPayload::Layout {
+            x,
+            y,
+            width,
+            height,
+        } => (4, vec![J::n(x), J::n(y), J::n(width), J::n(height)]),
         EventPayload::Custom { name, data } => (5, vec![J::s(name.as_str()), J::hex(data)]),
     };
-    J::obj([("node", J::n(e.node_id)), ("kind", J::n(e.kind as u8)), ("tag", J::n(tag)), ("payload", J::Arr(p))])
+    J::obj([
+        ("node", J::n(e.node_id)),
+        ("kind", J::n(e.kind as u8)),
+        ("tag", J::n(tag)),
+        ("payload", J::Arr(p)),
+    ])
 }
 
 fn event_cases() -> J {
     use EventPayload as P;
     use NativeEventKind as E;
-    let custom = |name: &str, data: Vec<u8>| P::Custom { name: name.into(), data };
-    let key = |k: &str, meta, ctrl, shift, alt| custom("keydown", encode_keydown_bytes(k, meta, ctrl, shift, alt));
+    let custom = |name: &str, data: Vec<u8>| P::Custom {
+        name: name.into(),
+        data,
+    };
+    let key = |k: &str, meta, ctrl, shift, alt| {
+        custom("keydown", encode_keydown_bytes(k, meta, ctrl, shift, alt))
+    };
     let one = |node, kind, payload| vec![ev(1, node, TS_US, kind, payload)];
     let cases: Vec<(&str, Vec<NativeEvent>)> = vec![
         // web-sys `client_x()`/`scroll_top()` are i32: the JS side fires fractional coordinates.
-        ("click_nested", one(6, E::Press, P::Point { x: 10.0, y: 20.0 })),
-        ("click_ancestor", one(2, E::Press, P::Point { x: 1.0, y: 2.0 })),
-        ("input_text", one(5, E::TextChange, P::Text("héllo 🌍".into()))),
-        ("ime_commit", one(5, E::TextChange, P::Text("日本語".into()))),
-        ("submit", one(ROOT, E::Custom, custom("submit", "typed ✓".as_bytes().to_vec()))),
-        ("keydown_cmd_k", one(ROOT, E::Custom, key("k", true, false, false, false))),
-        ("keydown_ctrl_shift_upper_k", one(ROOT, E::Custom, key("K", false, true, true, false))),
-        ("keydown_arrow_alt_shift", one(ROOT, E::Custom, key("ArrowDown", false, false, true, true))),
-        ("keydown_escape", one(ROOT, E::Custom, key("Escape", false, false, false, false))),
-        ("keydown_enter_global", one(ROOT, E::Custom, key("Enter", false, false, false, false))),
+        (
+            "click_nested",
+            one(6, E::Press, P::Point { x: 10.0, y: 20.0 }),
+        ),
+        (
+            "click_ancestor",
+            one(2, E::Press, P::Point { x: 1.0, y: 2.0 }),
+        ),
+        (
+            "input_text",
+            one(5, E::TextChange, P::Text("héllo 🌍".into())),
+        ),
+        (
+            "ime_commit",
+            one(5, E::TextChange, P::Text("日本語".into())),
+        ),
+        (
+            "submit",
+            one(
+                ROOT,
+                E::Custom,
+                custom("submit", "typed ✓".as_bytes().to_vec()),
+            ),
+        ),
+        (
+            "keydown_cmd_k",
+            one(ROOT, E::Custom, key("k", true, false, false, false)),
+        ),
+        (
+            "keydown_ctrl_shift_upper_k",
+            one(ROOT, E::Custom, key("K", false, true, true, false)),
+        ),
+        (
+            "keydown_arrow_alt_shift",
+            one(ROOT, E::Custom, key("ArrowDown", false, false, true, true)),
+        ),
+        (
+            "keydown_escape",
+            one(ROOT, E::Custom, key("Escape", false, false, false, false)),
+        ),
+        (
+            "keydown_enter_global",
+            one(ROOT, E::Custom, key("Enter", false, false, false, false)),
+        ),
         ("focus_input", one(5, E::Focus, P::Empty)),
         ("blur_input", one(5, E::Blur, P::Empty)),
         ("focus_ancestor", one(2, E::Focus, P::Empty)),
         ("blur_masked_view", one(10, E::Blur, P::Empty)),
-        ("scroll", one(4, E::Scroll, P::Scroll { x: 0.0, y: 120.0, content_width: 300.0, content_height: 900.0 })),
+        (
+            "scroll",
+            one(
+                4,
+                E::Scroll,
+                P::Scroll {
+                    x: 0.0,
+                    y: 120.0,
+                    content_width: 300.0,
+                    content_height: 900.0,
+                },
+            ),
+        ),
         ("blur_during_apply", one(5, E::Blur, P::Empty)),
-        ("big_timestamp", vec![ev(1, 5, BIG_TS_US, E::Focus, P::Empty)]),
-        ("send_all_payloads", vec![
-            ev(7, 3, TS_US, E::Focus, P::Empty),
-            ev(7, 4, TS_US, E::LongPress, P::Point { x: -1.5, y: 1e-3 }),
-            ev(7, 5, TS_US, E::Scroll, P::Scroll { x: 1.0, y: 2.0, content_width: 3.0, content_height: 4.0 }),
-            ev(7, 6, TS_US, E::TextChange, P::Text("τ 𝄞 \u{0}".into())),
-            ev(7, ROOT, TS_US, E::Layout, P::Layout { x: 0.0, y: 0.0, width: 1280.5, height: 720.0 }),
-            ev(7, 8, TS_US, E::Custom, custom("name✓", vec![0, 255, 7])),
-            ev(7, 9, TS_US, E::Custom, custom("", vec![])),
-            ev(7, 10, TS_US, E::TextChange, P::Text(String::new())),
-        ]),
+        (
+            "big_timestamp",
+            vec![ev(1, 5, BIG_TS_US, E::Focus, P::Empty)],
+        ),
+        (
+            "send_all_payloads",
+            vec![
+                ev(7, 3, TS_US, E::Focus, P::Empty),
+                ev(7, 4, TS_US, E::LongPress, P::Point { x: -1.5, y: 1e-3 }),
+                ev(
+                    7,
+                    5,
+                    TS_US,
+                    E::Scroll,
+                    P::Scroll {
+                        x: 1.0,
+                        y: 2.0,
+                        content_width: 3.0,
+                        content_height: 4.0,
+                    },
+                ),
+                ev(7, 6, TS_US, E::TextChange, P::Text("τ 𝄞 \u{0}".into())),
+                ev(
+                    7,
+                    ROOT,
+                    TS_US,
+                    E::Layout,
+                    P::Layout {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 1280.5,
+                        height: 720.0,
+                    },
+                ),
+                ev(7, 8, TS_US, E::Custom, custom("name✓", vec![0, 255, 7])),
+                ev(7, 9, TS_US, E::Custom, custom("", vec![])),
+                ev(7, 10, TS_US, E::TextChange, P::Text(String::new())),
+            ],
+        ),
     ];
     J::Arr(
         cases
@@ -293,7 +516,10 @@ fn lifecycle() -> J {
             node_ids(&backend)
         })
         .collect();
-    J::obj([("frames", J::Arr(frames.iter().map(|f| J::hex(f)).collect())), ("ids", J::Arr(ids))])
+    J::obj([
+        ("frames", J::Arr(frames.iter().map(|f| J::hex(f)).collect())),
+        ("ids", J::Arr(ids)),
+    ])
 }
 
 /// Generic attributes named like derived ones: `sync_dom_raw_prop` touches only the changed key's
@@ -341,22 +567,43 @@ pub fn fixtures() -> J {
     let corrupt = corrupt_cases();
     for (name, bytes) in &corrupt {
         assert!(decodes(bytes).is_err(), "corrupt case {name} decoded");
-        assert!(backend.submit_frame(bytes).is_err(), "corrupt case {name} applied");
-        assert_eq!(backend.render_html(), before, "corrupt case {name} mutated the mirror");
+        assert!(
+            backend.submit_frame(bytes).is_err(),
+            "corrupt case {name} applied"
+        );
+        assert_eq!(
+            backend.render_html(),
+            before,
+            "corrupt case {name} mutated the mirror"
+        );
     }
     J::obj([
         ("base", J::hex(&base)),
         ("rich", J::hex(&rich)),
-        ("corrupt", J::Arr(corrupt.iter().map(|(n, b)| J::obj([("name", J::s(*n)), ("bytes", J::hex(b))])).collect())),
+        (
+            "corrupt",
+            J::Arr(
+                corrupt
+                    .iter()
+                    .map(|(n, b)| J::obj([("name", J::s(*n)), ("bytes", J::hex(b))]))
+                    .collect(),
+            ),
+        ),
         ("fuzz", fuzz_cases()),
         ("events_frame", J::hex(&events_frame())),
         // Removes the (focused) input, then mutates a later node: blur must arrive after the frame.
-        ("remove_input_frame", J::hex(&frame(|b| {
-            b.remove_node(5);
-            b.set_children(2, &[6, 4, 8, 9, 10]);
-            b.set_text(7, "after");
-        }))),
-        ("surface7_frame", J::hex(&CommandBufferBuilder::new(7, 2).into_bytes())),
+        (
+            "remove_input_frame",
+            J::hex(&frame(|b| {
+                b.remove_node(5);
+                b.set_children(2, &[6, 4, 8, 9, 10]);
+                b.set_text(7, "after");
+            })),
+        ),
+        (
+            "surface7_frame",
+            J::hex(&CommandBufferBuilder::new(7, 2).into_bytes()),
+        ),
         ("events", event_cases()),
         ("lifecycle", lifecycle()),
         ("collisions", collision_frames()),

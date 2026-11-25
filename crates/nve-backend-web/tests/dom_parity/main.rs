@@ -7,9 +7,12 @@
 //! `node` on PATH the JS half is skipped with a warning (like `scripts/check-all.sh` node suites)
 //! unless `NVE_REQUIRE_NODE=1`.
 
+mod enum_facts;
 mod facts;
 mod json;
 mod native;
+mod native_policy;
+mod raw_scenarios;
 mod scenarios;
 mod wire;
 
@@ -18,8 +21,7 @@ use std::process::Command;
 
 use json::J;
 use nve_abi::{
-    CommandBufferBuilder, ComponentKind, Dimension, LayoutProps, NodeId, RawPropValue,
-    ROOT_NODE_ID,
+    CommandBufferBuilder, ComponentKind, Dimension, LayoutProps, NodeId, RawPropValue, ROOT_NODE_ID,
 };
 use nve_backend_web::canvas::is_draw_list_prop;
 use nve_backend_web::{is_raw_style_prop, map_a11y_or_input_attr, WebBackend};
@@ -48,9 +50,9 @@ pub fn mounted_backend() -> WebBackend {
 /// HTML attribute name validity as enforced by `Element.setAttribute` (and the fake DOM).
 fn valid_attr_name(name: &str) -> bool {
     !name.is_empty()
-        && !name
-            .chars()
-            .any(|c| c.is_ascii_whitespace() || matches!(c, '/' | '>' | '=' | '"' | '\'' | '<' | '\0'))
+        && !name.chars().any(|c| {
+            c.is_ascii_whitespace() || matches!(c, '/' | '>' | '=' | '"' | '\'' | '<' | '\0')
+        })
 }
 
 /// Attributes the interpreter owns: a raw prop never overwrites them (the wasm backend still does,
@@ -79,115 +81,18 @@ fn generic_attrs(kind: ComponentKind, props: &[(&String, &RawPropValue)]) -> J {
             RawPropValue::Bool(true) => String::new(),
             RawPropValue::String(s) => s.clone(),
             RawPropValue::I64(n) => n.to_string(),
-            RawPropValue::F64(n) => num_f64(*n),
+            RawPropValue::F64(n) => nve_abi::num::f64_to_string(*n),
             RawPropValue::Null | RawPropValue::Bool(false) | RawPropValue::Bytes(_) => continue,
         };
         attrs.push((key.to_ascii_lowercase(), text));
     }
     attrs.sort();
-    J::Arr(attrs.into_iter().map(|(k, v)| J::Arr(vec![J::Str(k), J::Str(v)])).collect())
-}
-
-/// `nve_abi::num::write_f64` (fixed point, <= 3 decimals, non-finite -> 0): the attribute number
-/// format the JS interpreter implements.
-pub fn num_f64(v: f64) -> String {
-    if !v.is_finite() {
-        return "0".into();
-    }
-    let scaled = (v.abs() * 1000.0 + 0.5) as u64;
-    if scaled == 0 {
-        return "0".into();
-    }
-    let sign = if v < 0.0 { "-" } else { "" };
-    let frac = format!("{:03}", scaled % 1000);
-    let frac = frac.trim_end_matches('0');
-    if frac.is_empty() {
-        format!("{sign}{}", scaled / 1000)
-    } else {
-        format!("{sign}{}.{frac}", scaled / 1000)
-    }
-}
-
-/// `render_html()` with every CSS number re-printed in the `nve_abi::num` format the interpreter
-/// writes: the mirror prints typed f32 fields with `{}` and alpha with `{:.3}` (exact f32 round
-/// trips, re-parsed as f32). Raw CSS slot values are re-printed only when the whole value is a
-/// number (an `I64`/`F64` prop); raw strings pass through verbatim.
-fn normalize_css(html: &str) -> String {
-    const RAW: [&str; 5] = ["font-weight", "text-align", "box-shadow", "overflow", "object-fit"];
-    const ATTR: &str = " style=\"";
-    let mut out = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some(i) = rest.find(ATTR) {
-        let start = i + ATTR.len();
-        let end = start + rest[start..].find('"').expect("unterminated style attribute");
-        out.push_str(&rest[..start]);
-        for decl in rest[start..end].split_inclusive(';') {
-            let (body, semi) = decl.strip_suffix(';').map_or((decl, ""), |b| (b, ";"));
-            match body.split_once(':') {
-                Some((prop, value)) if RAW.contains(&prop) => {
-                    let numeric = !value.is_empty() && value.bytes().all(|c| c.is_ascii_digit() || c == b'-' || c == b'.');
-                    out.push_str(prop);
-                    out.push(':');
-                    match value.parse::<f64>() {
-                        Ok(v) if numeric => out.push_str(&num_f64(v)),
-                        _ => out.push_str(value),
-                    }
-                }
-                Some((prop, value)) => {
-                    out.push_str(prop);
-                    out.push(':');
-                    out.push_str(&reprint_f32s(value));
-                }
-                None => out.push_str(body),
-            }
-            out.push_str(semi);
-        }
-        rest = &rest[end..];
-    }
-    out.push_str(rest);
-    out
-}
-
-/// Re-prints every standalone number token (`-?\d+(\.\d+)?`, `inf`, `NaN`) as f32 through `num_f64`.
-fn reprint_f32s(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = String::with_capacity(s.len());
-    let mut i = 0;
-    while i < b.len() {
-        let boundary = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'_' | b'#' | b'.'));
-        let len = if boundary { number_len(&s[i..]) } else { 0 };
-        if len > 0 {
-            out.push_str(&num_f64(f64::from(s[i..i + len].parse::<f32>().unwrap())));
-            i += len;
-        } else {
-            let ch = s[i..].chars().next().unwrap();
-            out.push(ch);
-            i += ch.len_utf8();
-        }
-    }
-    out
-}
-
-fn number_len(s: &str) -> usize {
-    if let Some(lit) = ["-inf", "inf", "NaN"].into_iter().find(|l| s.starts_with(l)) {
-        return lit.len();
-    }
-    let b = s.as_bytes();
-    let digits = |mut i: usize| {
-        while b.get(i).is_some_and(u8::is_ascii_digit) {
-            i += 1;
-        }
-        i
-    };
-    let sign = usize::from(b.first() == Some(&b'-'));
-    let mut i = digits(sign);
-    if i == sign {
-        return 0;
-    }
-    if b.get(i) == Some(&b'.') && b.get(i + 1).is_some_and(u8::is_ascii_digit) {
-        i = digits(i + 1);
-    }
-    i
+    J::Arr(
+        attrs
+            .into_iter()
+            .map(|(k, v)| J::Arr(vec![J::Str(k), J::Str(v)]))
+            .collect(),
+    )
 }
 
 /// Sorted live node ids of the mirror.
@@ -221,7 +126,7 @@ fn run_scenario(name: &str, frames: Vec<Vec<u8>>) -> J {
         backend
             .submit_frame(bytes)
             .unwrap_or_else(|e| panic!("scenario {name} frame {i}: {e:?}"));
-        html.push(J::s(normalize_css(&backend.render_html())));
+        html.push(J::s(backend.render_html()));
         attrs.push(attrs_snapshot(&backend));
     }
     J::obj([
@@ -239,11 +144,20 @@ fn repo_root() -> PathBuf {
 #[test]
 fn js_dom_interpreter_matches_web_dom_mirror() {
     let scenarios = scenarios::all();
-    assert!(scenarios.len() >= 25, "fixture set shrank: {}", scenarios.len());
+    assert!(
+        scenarios.len() >= 25,
+        "fixture set shrank: {}",
+        scenarios.len()
+    );
     let doc = J::obj([
         (
             "scenarios",
-            J::Arr(scenarios.into_iter().map(|(n, f)| run_scenario(n, f)).collect()),
+            J::Arr(
+                scenarios
+                    .into_iter()
+                    .map(|(n, f)| run_scenario(n, f))
+                    .collect(),
+            ),
         ),
         ("wire", wire::fixtures()),
         ("native", native::fixtures()),
@@ -262,7 +176,12 @@ fn js_dom_interpreter_matches_web_dom_mirror() {
         return;
     }
     let tests = repo_root().join("hosts/web-shell/js/test/*.test.mjs");
-    match Command::new("node").arg("--test").arg(&tests).env("NVE_DOM_FIXTURES", &path).status() {
+    match Command::new("node")
+        .arg("--test")
+        .arg(&tests)
+        .env("NVE_DOM_FIXTURES", &path)
+        .status()
+    {
         Ok(status) => assert!(status.success(), "node --test {} failed", tests.display()),
         Err(e) if std::env::var_os("NVE_REQUIRE_NODE").is_none() => {
             eprintln!("WARNING: JS DOM parity suite SKIPPED, `node` not runnable ({e})");

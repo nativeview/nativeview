@@ -67,13 +67,10 @@ test("every wire record decodes Rust-encoded bytes at the generated offsets", ()
   for (const r of Object.keys(A.NVE_RECORDS)) assert.ok(seen.has(r) || nested.has(r), `record ${r} has no Rust fact`);
 });
 
-test("num() follows nve_abi::num::write_f64", () => {
-  const cases = [
-    [0, "0"], [-0, "0"], [12, "12"], [0.5, "0.5"], [-3.125, "-3.125"], [1 / 3, "0.333"], [2 / 3, "0.667"],
-    [0.1, "0.1"], [0.0005, "0.001"], [0.0004, "0"], [-0.0004, "0"], [-0.0005, "-0.001"], [Math.fround(0.0025), "0.002"],
-    [100.0499, "100.05"], [1e-300, "0"], [NaN, "0"], [Infinity, "0"], [-Infinity, "0"], [123456789.0123, "123456789.012"],
-    [1e13 + 0.25, "10000000000000.25"], [1e300, "18446744073709551.615"],
-    [-1e300, "-18446744073709551.615"], [Math.fround(1e20), "18446744073709551.615"], [Math.fround(-2147483648), "-2147483648"],
-  ];
-  for (const [v, s] of cases) assert.equal(num(v), s, `num(${v})`);
+test("num() matches nve_abi::num::f64_to_string on edge and seeded vectors", () => {
+  assert.ok(facts.num.length > 3000);
+  for (const [h, s] of facts.num) {
+    const v = new DataView(hex(h).buffer).getFloat64(0, true);
+    assert.equal(num(v), s, `num(${v}) [${h}]`);
+  }
 });
