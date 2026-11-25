@@ -15,7 +15,7 @@ use crate::error::CodegenError;
 use crate::hybrid::ir::{
     HybridAliasSpec, HybridConstSpec, HybridDefaultValue, HybridEnumSpec, HybridEnumVariant,
     HybridEventSpec, HybridFieldSpec, HybridFileSpec, HybridMethodSpec, HybridModuleSpec,
-    HybridParamSpec, HybridPropSpec, HybridStructSpec, HybridType, HybridViewSpec,
+    HybridParamSpec, HybridPropSpec, HybridStrConstSpec, HybridStructSpec, HybridType, HybridViewSpec,
 };
 
 
@@ -31,6 +31,24 @@ struct ParsedAttr {
     args: Vec<(String, AttrValue)>,
     line: usize,
     col: usize,
+}
+
+/// A parsed `const` item: integer or `&str`.
+enum ParsedConst {
+    Int(HybridConstSpec),
+    Str(HybridStrConstSpec),
+}
+
+/// `#[key = "value"]` attributes (other than `doc`) as `(key, value)` pairs in source order.
+fn string_attrs(attrs: &[ParsedAttr]) -> Vec<(String, String)> {
+    attrs
+        .iter()
+        .filter(|a| a.name != "doc")
+        .filter_map(|a| match a.args.as_slice() {
+            [(k, AttrValue::Str(v))] if k == "value" => Some((a.name.clone(), v.clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone)]

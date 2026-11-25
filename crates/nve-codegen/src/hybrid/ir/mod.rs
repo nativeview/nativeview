@@ -3,9 +3,11 @@
 //! code generator.
 
 mod file_spec;
+mod records;
 mod validate;
 
 pub use file_spec::HybridFileSpec;
+pub use records::{record_field_size, record_field_type_name};
 
 use std::collections::BTreeSet;
 
@@ -287,6 +289,15 @@ pub struct HybridConstSpec {
     pub doc: Option<String>,
 }
 
+/// String constant declared with `#[nve_hybrid_const] pub const X: &str = "...";`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HybridStrConstSpec {
+    pub name: String,
+    pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc: Option<String>,
+}
+
 /// Opaque handle or typedef alias declared with `#[nve_hybrid_alias] pub type ... = ...;`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HybridAliasSpec {
@@ -297,12 +308,25 @@ pub struct HybridAliasSpec {
 }
 
 /// One variant of a `#[repr(u32)] #[nve_hybrid_enum]`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct HybridEnumVariant {
     pub name: String,
     pub value: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doc: Option<String>,
+    /// String attributes (`#[css = "column"]` -> `("css", "column")`) in declaration order.
+    /// Ignored by every emitter and by schema hashing except the DOM wire-table emitter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strings: Vec<(String, String)>,
+}
+
+impl HybridEnumVariant {
+    /// Value of the string attribute `key`, if the variant carries it.
+    pub fn string_attr(&self, key: &str) -> Option<&str> {
+        self.strings
+            .iter()
+            .find_map(|(k, v)| (k == key).then_some(v.as_str()))
+    }
 }
 
 /// C-ABI enum declared with `#[nve_hybrid_enum]`.
@@ -336,6 +360,9 @@ pub struct HybridFieldSpec {
     /// Optional fixed byte offset on 64-bit targets (`#[offset64(N)]` -> `sizeof(void*) != 8 || offsetof(...) == N`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset_64: Option<usize>,
+    /// Fixed byte length of a `&[u8]` record field (`#[len(N)]`); only valid on records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub len: Option<usize>,
 }
 
 /// Structured record declared with `#[nve_hybrid_struct]` or `#[nve_hybrid_union]`.

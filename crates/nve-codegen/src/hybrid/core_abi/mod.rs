@@ -2,7 +2,7 @@
 //! `hybrid` parser & IR (`crates/nve-codegen/specs/nve_core_abi.nve.rs` and
 //! `crates/nve-codegen/specs/nve_scene_abi.nve.rs`).
 //!
-//! Emits all 10 checked-in ABI artifacts from ONE pipeline:
+//! Emits all 11 checked-in ABI artifacts from ONE pipeline:
 //!
 //! **Core ABI (5 files):**
 //! 1. `cxx/nve-fabric-bridge/include/nve_abi.generated.h`
@@ -17,15 +17,20 @@
 //! 8. `hosts/flutter-plugin/lib/src/nve_scene_abi.generated.dart`
 //! 9. `hosts/android-shell/android-app/src/dev/nve/android/generated/NveSceneBuffer.java`
 //! 10. `hosts/web-shell/nve_scene_view.generated.ts`
+//!
+//! **DOM wire tables (1 file):**
+//! 11. `hosts/web-shell/js/nve_dom_abi.generated.js`
 
 mod c_emitter;
 mod dart_emitter;
 mod java_emitter;
+mod js_dom_emitter;
 mod ts_emitter;
 
 pub use c_emitter::{generate_c_core_abi_h, generate_c_scene_abi_h};
 pub use dart_emitter::{generate_dart_core_abi, generate_dart_scene_abi};
 pub use java_emitter::{generate_java_core_abi, generate_java_scene_buffer};
+pub use js_dom_emitter::{emit_js_dom_abi, generate_js_dom_abi};
 pub use ts_emitter::{generate_ts_core_abi, generate_ts_scene_view};
 
 use crate::hybrid::ir::{
@@ -41,6 +46,9 @@ pub const NVE_CORE_ABI_SPEC_SOURCE: &str = include_str!("../../../specs/nve_core
 
 /// Embedded declarative Rust spec for NVE's 64-byte Scene ABI.
 pub const NVE_SCENE_ABI_SPEC_SOURCE: &str = include_str!("../../../specs/nve_scene_abi.nve.rs");
+
+/// Embedded declarative Rust spec for the DOM wire tables (records, CSS tables) of web hosts.
+pub const NVE_DOM_ABI_SPEC_SOURCE: &str = include_str!("../../../specs/nve_dom_abi.nve.rs");
 
 /// Exact byte stride of one `NveRenderNode` record (one 64-byte cache line).
 pub const NVE_RENDER_NODE_SIZE: usize = 64;
@@ -68,6 +76,12 @@ pub fn core_abi_spec() -> HybridFileSpec {
 pub fn scene_abi_spec() -> HybridFileSpec {
     parse_hybrid_rust_spec(NVE_SCENE_ABI_SPEC_SOURCE)
         .expect("embedded specs/nve_scene_abi.nve.rs must parse and validate cleanly")
+}
+
+/// Parses and validates `crates/nve-codegen/specs/nve_dom_abi.nve.rs`.
+pub fn dom_abi_spec() -> HybridFileSpec {
+    parse_hybrid_rust_spec(NVE_DOM_ABI_SPEC_SOURCE)
+        .expect("embedded specs/nve_dom_abi.nve.rs must parse and validate cleanly")
 }
 
 /// Deterministic FNV-1a 64-bit schema hash computed from the parsed Core ABI `HybridFileSpec`.
@@ -305,7 +319,7 @@ fn module_c_struct_name(m: &HybridModuleSpec) -> String {
 
 
 // ============================================================================
-// Unified File Bundle Entrypoints (5 Core + 5 Scene = 10 Checked-in Artifacts)
+// Unified File Bundle Entrypoints (5 Core + 5 Scene + 1 DOM = 11 Checked-in Artifacts)
 // ============================================================================
 
 /// Generates all 5 checked-in Core ABI files keyed by workspace-relative path.
@@ -368,9 +382,18 @@ pub fn generate_all_scene_abi_files() -> Vec<GeneratedFile> {
     ]
 }
 
-/// Generates ALL 10 checked-in Core + Scene ABI artifacts from the unified `hybrid` pipeline.
+/// Generates the checked-in DOM wire-table module(s) for web hosts.
+pub fn generate_all_dom_abi_files() -> Vec<GeneratedFile> {
+    vec![GeneratedFile {
+        relative_path: "hosts/web-shell/js/nve_dom_abi.generated.js".to_owned(),
+        content: generate_js_dom_abi(),
+    }]
+}
+
+/// Generates ALL 11 checked-in Core + Scene + DOM ABI artifacts from the unified `hybrid` pipeline.
 pub fn generate_all_abi_files() -> Vec<GeneratedFile> {
     let mut files = generate_all_core_abi_files();
     files.extend(generate_all_scene_abi_files());
+    files.extend(generate_all_dom_abi_files());
     files
 }

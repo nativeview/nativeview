@@ -211,9 +211,10 @@ impl Parser {
                 let is_hybrid = attrs
                     .iter()
                     .any(|a| attr_matches(&a.name, "nve_hybrid_const"));
-                let const_spec = self.parse_const(doc)?;
-                if is_hybrid {
-                    file.consts.push(const_spec);
+                match self.parse_const(doc)? {
+                    ParsedConst::Int(spec) if is_hybrid => file.consts.push(spec),
+                    ParsedConst::Str(spec) if is_hybrid => file.str_consts.push(spec),
+                    _ => {}
                 }
                 continue;
             }
@@ -265,6 +266,18 @@ impl Parser {
                     }
                     file.enums.push(enum_spec);
                 }
+                continue;
+            }
+
+            if self.is_ident("struct")
+                && let Some(attr) = attrs
+                    .iter()
+                    .find(|a| attr_matches(&a.name, "nve_hybrid_record"))
+            {
+                self.bump();
+                let mut record = self.parse_struct(doc, false)?;
+                record.expected_size = attr_usize_arg(attr, "size")?;
+                file.records.push(record);
                 continue;
             }
 
@@ -354,30 +367,35 @@ impl Parser {
         Ok(file)
     }
 
-    pub(super) fn parse_const(&mut self, doc: Option<String>) -> Result<HybridConstSpec, CodegenError> {
+    pub(super) fn parse_const(&mut self, doc: Option<String>) -> Result<ParsedConst, CodegenError> {
         let name = self.expect_ident("const")?;
         self.expect(&TokKind::Colon, "':'")?;
         let ty = self.parse_type()?;
         self.expect(&TokKind::Eq, "'='")?;
         let tok = self.bump();
-        let (value, hex) = match tok.kind {
-            TokKind::Int(v, hex) => (v, hex),
+        let parsed = match (tok.kind, &ty) {
+            (TokKind::Str(value), HybridType::String) => {
+                ParsedConst::Str(HybridStrConstSpec { name, value, doc })
+            }
+            (TokKind::Int(value, hex), ty) if *ty != HybridType::String => {
+                ParsedConst::Int(HybridConstSpec {
+                    name,
+                    ty: ty.clone(),
+                    value,
+                    hex,
+                    doc,
+                })
+            }
             _ => {
                 return Err(CodegenError::parse(
                     tok.line,
                     tok.col,
-                    "expected integer literal for const value",
+                    "expected an integer literal for an integer const or a string literal for a &str const",
                 ));
             }
         };
         self.expect(&TokKind::Semi, "';'")?;
-        Ok(HybridConstSpec {
-            name,
-            ty,
-            value,
-            hex,
-            doc,
-        })
+        Ok(parsed)
     }
 
     pub(super) fn parse_alias(&mut self, doc: Option<String>) -> Result<HybridAliasSpec, CodegenError> {
@@ -395,7 +413,7 @@ impl Parser {
         let mut next_discriminant: u32 = 0;
 
         while !matches!(self.peek().kind, TokKind::RBrace | TokKind::Eof) {
-            let (vdoc, _vattrs) = self.parse_docs_and_attrs()?;
+            let (vdoc, vattrs) = self.parse_docs_and_attrs()?;
             if self.peek().kind == TokKind::RBrace {
                 break;
             }
@@ -428,6 +446,7 @@ impl Parser {
                 name: vname,
                 value,
                 doc: vdoc,
+                strings: string_attrs(&vattrs),
             });
             if !self.eat(&TokKind::Comma) {
                 break;
@@ -464,11 +483,14 @@ impl Parser {
             let ty = self.parse_type()?;
             let mut offset = None;
             let mut offset_64 = None;
+            let mut len = None;
             for a in &fattrs {
                 if attr_matches(&a.name, "offset") {
                     offset = attr_usize_arg(a, "value")?;
                 } else if attr_matches(&a.name, "offset64") {
                     offset_64 = attr_usize_arg(a, "value")?;
+                } else if attr_matches(&a.name, "len") {
+                    len = attr_usize_arg(a, "value")?;
                 }
             }
             fields.push(HybridFieldSpec {
@@ -477,6 +499,7 @@ impl Parser {
                 doc: fdoc,
                 offset,
                 offset_64,
+                len,
             });
             if !self.eat(&TokKind::Comma) {
                 break;

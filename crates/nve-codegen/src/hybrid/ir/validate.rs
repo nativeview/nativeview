@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::records::validate_enum_string_tables;
 use super::*;
 
 impl HybridFileSpec {
@@ -8,6 +9,8 @@ impl HybridFileSpec {
             && self.aliases.is_empty()
             && self.enums.is_empty()
             && self.structs.is_empty()
+            && self.str_consts.is_empty()
+            && self.records.is_empty()
             && self.modules.is_empty()
             && self.views.is_empty()
             && self.c_functions.is_empty()
@@ -79,6 +82,7 @@ impl HybridFileSpec {
                     )));
                 }
             }
+            validate_enum_string_tables(e)?;
             enum_map.insert(e.name.as_str(), e);
         }
 
@@ -116,6 +120,9 @@ impl HybridFileSpec {
             }
             struct_map.insert(s.name.as_str(), s);
         }
+
+        self.validate_str_consts()?;
+        self.validate_records()?;
 
         for a in &self.aliases {
             validate_type(
@@ -301,7 +308,7 @@ impl HybridFileSpec {
 }
 
 
-fn validate_ident(kind: &str, name: &str) -> Result<(), CodegenError> {
+pub(super) fn validate_ident(kind: &str, name: &str) -> Result<(), CodegenError> {
     if name.is_empty() {
         return Err(CodegenError::validation(format!("{kind} name cannot be empty")));
     }

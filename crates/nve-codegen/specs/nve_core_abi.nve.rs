@@ -66,18 +66,27 @@ pub enum NveOpcode {
     Commit = 10,
 }
 
-/// Built-in and custom component discriminants.
+/// Built-in and custom component discriminants (`html`: default DOM tag on web hosts).
 #[nve_hybrid_enum(c_prefix = "NVE_COMP_")]
 #[repr(u16)]
 pub enum NveComponentKind {
+    #[html = "div"]
     Root = 0,
+    #[html = "div"]
     View = 1,
+    #[html = "span"]
     Text = 2,
+    #[html = "div"]
     ScrollView = 3,
+    #[html = "img"]
     Image = 4,
+    #[html = "input"]
     TextInput = 5,
+    #[html = "button"]
     Pressable = 6,
+    #[html = "canvas"]
     SkiaCanvas = 7,
+    #[html = "div"]
     Custom = 0xFFFF,
 }
 

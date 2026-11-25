@@ -42,7 +42,9 @@ pub use export_swiftui::generate_export_swiftui;
 pub use export_web::generate_export_web_component;
 pub use hybrid::{
     compute_hybrid_interface_id, compute_scene_schema_hash, core_abi_schema_hash, core_abi_spec,
-    generate_all_abi_files, generate_all_core_abi_files, generate_all_scene_abi_files,
+    dom_abi_spec, emit_js_dom_abi, generate_all_abi_files, generate_all_core_abi_files,
+    generate_all_dom_abi_files, generate_all_scene_abi_files, generate_js_dom_abi,
+    record_field_size, record_field_type_name, HybridStrConstSpec, NVE_DOM_ABI_SPEC_SOURCE,
     generate_c_core_abi_h, generate_c_scene_abi_h, generate_dart_core_abi, generate_dart_scene_abi,
     generate_hybrid_all, generate_hybrid_cpp, generate_hybrid_dart, generate_hybrid_kotlin,
     generate_hybrid_rust, generate_hybrid_swift, generate_hybrid_target, generate_hybrid_ts,

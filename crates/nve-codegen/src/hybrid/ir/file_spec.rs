@@ -11,12 +11,17 @@ pub struct HybridFileSpec {
     pub namespace: Option<String>,
     #[serde(default)]
     pub consts: Vec<HybridConstSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub str_consts: Vec<HybridStrConstSpec>,
     #[serde(default)]
     pub aliases: Vec<HybridAliasSpec>,
     #[serde(default)]
     pub enums: Vec<HybridEnumSpec>,
     #[serde(default)]
     pub structs: Vec<HybridStructSpec>,
+    /// Packed wire records (`#[nve_hybrid_record(size = N)]`), see [`records`](super::records).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub records: Vec<HybridStructSpec>,
     #[serde(default)]
     pub modules: Vec<HybridModuleSpec>,
     #[serde(default)]
@@ -28,6 +33,10 @@ pub struct HybridFileSpec {
 impl HybridFileSpec {
     pub fn find_struct(&self, name: &str) -> Option<&HybridStructSpec> {
         self.structs.iter().find(|s| s.name == name)
+    }
+
+    pub fn find_record(&self, name: &str) -> Option<&HybridStructSpec> {
+        self.records.iter().find(|s| s.name == name)
     }
 
     pub fn find_enum(&self, name: &str) -> Option<&HybridEnumSpec> {
@@ -92,6 +101,16 @@ impl HybridFileSpec {
             let mut rs = BTreeSet::new();
             let mut re = BTreeSet::new();
             h = hash_method(h, f, &mut rs, &mut re);
+        }
+        // Appended after every pre-existing item kind so specs without them hash unchanged.
+        for c in &self.str_consts {
+            h = hash_str(h, "str_const");
+            h = hash_str(h, &c.name);
+            h = hash_str(h, &c.value);
+        }
+        for r in &self.records {
+            h = hash_str(h, "record");
+            h = hash_struct(h, r);
         }
         h
     }
@@ -229,6 +248,10 @@ fn hash_struct(mut h: u64, s: &HybridStructSpec) -> u64 {
         if let Some(off64) = f.offset_64 {
             h = hash_str(h, "offset64");
             h = fnv1a_64_update(h, &(off64 as u64).to_le_bytes());
+        }
+        if let Some(len) = f.len {
+            h = hash_str(h, "len");
+            h = fnv1a_64_update(h, &(len as u64).to_le_bytes());
         }
     }
     h

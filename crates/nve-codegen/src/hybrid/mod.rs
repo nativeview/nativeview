@@ -31,8 +31,9 @@ use crate::error::CodegenError;
 use crate::ir::{write_generated_files, GeneratedFile};
 
 pub use core_abi::{
-    compute_scene_schema_hash, core_abi_schema_hash, core_abi_spec, generate_all_abi_files,
-    generate_all_core_abi_files, generate_all_scene_abi_files, generate_c_core_abi_h,
+    compute_scene_schema_hash, core_abi_schema_hash, core_abi_spec, dom_abi_spec, emit_js_dom_abi,
+    generate_all_abi_files, generate_all_core_abi_files, generate_all_dom_abi_files,
+    generate_js_dom_abi, NVE_DOM_ABI_SPEC_SOURCE, generate_all_scene_abi_files, generate_c_core_abi_h,
     generate_c_scene_abi_h, generate_dart_core_abi, generate_dart_scene_abi,
     generate_java_core_abi, generate_java_scene_buffer, generate_ts_core_abi,
     generate_ts_scene_view, scene_abi_spec, NVE_CORE_ABI_SCHEMA_HASH, NVE_CORE_ABI_SPEC_SOURCE,
@@ -48,7 +49,8 @@ pub use ir::{
     compute_hybrid_interface_id, fnv1a_64, fnv1a_64_update, HybridAliasSpec, HybridConstSpec,
     HybridDefaultValue, HybridEnumSpec, HybridEnumVariant, HybridEventSpec, HybridFieldSpec,
     HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridParamSpec, HybridPropSpec,
-    HybridStructSpec, HybridTarget, HybridType, HybridViewSpec, FNV1A_64_OFFSET_BASIS,
+    record_field_size, record_field_type_name, HybridStrConstSpec, HybridStructSpec, HybridTarget,
+    HybridType, HybridViewSpec, FNV1A_64_OFFSET_BASIS,
     NVE_HYBRID_ABI_VERSION, NVE_HYBRID_INTERFACE_ID_BASE, NVE_HYBRID_INTERFACE_ID_MASK,
 };
 pub use parser::{parse_hybrid_rust_spec, parse_hybrid_rust_spec_file};
