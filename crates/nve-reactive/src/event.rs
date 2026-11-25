@@ -42,12 +42,14 @@ impl<'a> Event<'a> {
     }
 }
 
+type HandlerFn = Box<dyn FnMut(&Event)>;
+
 pub(crate) struct Handler {
     pub node: u32,
     pub kind: u8,
     pub name: &'static str,
     /// `None` while running.
-    pub f: Option<Box<dyn FnMut(&Event)>>,
+    pub f: Option<HandlerFn>,
 }
 
 /// Registers a handler on `node` for `kind` (`name` filters `Custom` events).

@@ -62,13 +62,11 @@ impl<T: 'static> Signal<T> {
 
     pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
         let c = self.cell(true);
-        let r = f(&c.downcast_ref::<RefCell<T>>().unwrap().borrow());
-        r
+        f(&c.downcast_ref::<RefCell<T>>().unwrap().borrow())
     }
     pub fn with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> R {
         let c = self.cell(false);
-        let r = f(&c.downcast_ref::<RefCell<T>>().unwrap().borrow());
-        r
+        f(&c.downcast_ref::<RefCell<T>>().unwrap().borrow())
     }
     pub fn get(self) -> T
     where

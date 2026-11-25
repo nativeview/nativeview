@@ -308,7 +308,8 @@ fn compile_for(ctx: &mut Ctx, f: &ForNode) -> syn::Result<TokenStream> {
             quote!({ let mut __s = ::std::string::String::new(); (#w)(&mut __s); ::nve_reactive::fnv64(__s.as_bytes()) })
         }
         Some(e) => quote!(::nve_reactive::Key::key(&(#e))),
-        None => return err(proc_macro2::Span::call_site(), "keyed `for`: the row's root element needs `key: …`"),
+        // No `key:`: the item itself is the key (`T: Key`).
+        None => quote!(::nve_reactive::Key::key(__k)),
     };
     let index_bind = match index {
         Some(p) => quote!(let #p = __index;),

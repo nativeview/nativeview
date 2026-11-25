@@ -139,6 +139,36 @@ fn ssr_html_from_the_same_command_buffer() {
     assert!(html.contains("Count: 0") && html.contains("Increment +"), "{html}");
 }
 
+fn swatch(w: nve_reactive::Signal<u32>) -> nve_reactive::View {
+    nve_reactive::view! { view { test_id: "swatch", style: "height: 7px; width: {w}px; border-radius: 3px; background-color: #010203;" } }
+}
+
+#[test]
+fn tier1_patch_of_a_dynamic_style_node_keeps_the_dynamic_fields() {
+    let w = nve_reactive::signal(10u32);
+    let mut s = Surface::new(1, move || swatch(w));
+    let mut h = headless();
+    h.submit_frame(s.render(1)).unwrap();
+    w.set(20);
+    h.submit_frame(s.render(2)).unwrap();
+
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/counter_fg.rs")).unwrap();
+    let edited = src.replace("height: 7px; width: {w}px; border-radius: 3px; background-color: #010203;", "height: 9px; width: {w}px; border-radius: 6px; background-color: #010203;");
+    let t = nve_view_compiler::compile_source(file!(), &edited).unwrap().into_iter().find(|t| t.nodes == 1).unwrap();
+    assert_eq!(patch_template(t.id, t.nodes, t.emit, t.bytes), Ok(1));
+    h.submit_frame(s.render(3)).unwrap();
+    let n = h.nodes().values().find(|n| n.raw_props.contains_key("test_id")).unwrap();
+    assert_eq!(n.layout.height, nve_abi::Dimension::Points(9.0), "patched static base");
+    assert_eq!(n.layout.width, nve_abi::Dimension::Points(20.0), "dynamic field survives");
+    assert_eq!(n.style.border_radius, 6.0);
+    // New instances use the patched bytes too.
+    let mut s2 = Surface::new(1, move || swatch(w));
+    let mut h2 = headless();
+    h2.submit_frame(s2.render(1)).unwrap();
+    let n2 = h2.nodes().values().find(|n| n.raw_props.contains_key("test_id")).unwrap();
+    assert_eq!((n2.layout.height, n2.style.border_radius), (nve_abi::Dimension::Points(9.0), 6.0));
+}
+
 #[test]
 fn tier1_hot_patch_updates_static_text_and_style_of_live_instances() {
     let mut fg = Surface::new(1, counter_app);

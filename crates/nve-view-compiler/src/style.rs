@@ -79,10 +79,9 @@ pub fn compile_style(lit: &LitStr, out: &mut CompiledStyle) -> syn::Result<()> {
             continue;
         }
         if !v.contains('{') {
-            apply_typed_attr_with_raw(&mut out.layout, &mut out.style, k, v, |rk, rv| {
-                if let Some(c) = canonical_raw_style_key(rk) {
-                    out.raw.push((c, rv.to_owned()));
-                }
+            // The whole-`style` entry point of the runtime parser, one declaration at a time.
+            apply_typed_attr_with_raw(&mut out.layout, &mut out.style, "style", &format!("{k}: {v}"), |rk, rv| {
+                out.raw.push((canonical_raw_style_key(rk).unwrap_or("style"), rv.to_owned()));
             });
             continue;
         }

@@ -13,6 +13,7 @@ use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::{braced, Expr, Ident, LitStr, Pat, Token};
 
+#[allow(clippy::large_enum_variant)] // compile-time AST, a handful per invocation
 pub enum Node {
     Element(Element),
     Text(LitStr),
@@ -129,6 +130,7 @@ fn parse_if(input: ParseStream) -> syn::Result<IfNode> {
 }
 
 /// One piece of an interpolated literal (`"Count: {count}"`).
+#[allow(clippy::large_enum_variant)]
 pub enum Seg {
     Lit(String),
     Expr(Expr),

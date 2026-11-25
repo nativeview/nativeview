@@ -168,6 +168,19 @@ macro_rules! num_f32 {
 }
 num_f32!(f32, f64, u8, u16, u32, u64, usize, i8, i16, i32, i64, isize);
 
+/// Reactive values in style declarations are read (and tracked) by the slot.
+macro_rules! reactive_style_value {
+    ($($h:ident),*) => {$(
+        impl<T: IntoF32 + Clone + 'static> IntoF32 for $h<T> {
+            fn into_f32(self) -> f32 { self.get().into_f32() }
+        }
+        impl<T: IntoColor + Clone + 'static> IntoColor for $h<T> {
+            fn into_color(self) -> Color { self.get().into_color() }
+        }
+    )*};
+}
+reactive_style_value!(Signal, Memo);
+
 /// Mutable copy of a node's encoded `StyleProps`/`LayoutProps` payloads; the compiler emits
 /// field writes at fixed byte offsets (the CommandBuffer layout, pinned by compiler tests).
 pub struct StylePatch {
