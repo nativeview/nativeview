@@ -31,16 +31,11 @@ inline constexpr size_t kNativeCmdHeaderSize = 8u;
 inline constexpr size_t kMaxNativeCmdArgs = 64u;
 
 inline constexpr std::string_view kNativeViewKindPropKey = "nve.native_kind";
-inline constexpr std::string_view kNativeViewKindPropKeyAlias = "nve.native.kind";
 inline constexpr std::string_view kNativeViewPropsPropKey = "nve.native_props";
-inline constexpr std::string_view kNativeViewPropsPropKeyAlias = "nve.native.props";
 
 inline constexpr std::string_view kNativeKindBlurSurface = "nve.blur_surface";
-inline constexpr std::string_view kNativeKindBlurAlias = "nve.blur";
 inline constexpr std::string_view kNativeKindWebView = "nve.web_view";
-inline constexpr std::string_view kNativeKindWebViewAlias = "nve.webview";
 inline constexpr std::string_view kNativeKindVideoPlayer = "nve.video_player";
-inline constexpr std::string_view kNativeKindVideoAlias = "nve.video";
 
 enum class NativeViewCodecError : uint8_t {
   Ok = 0, Truncated, InvalidMagic, UnsupportedVersion, InvalidTag, InvalidBool, InvalidEnum,
@@ -524,17 +519,15 @@ class NativeViewRegistry {
     desc.component_name = kind_owned;
     desc.on_update_props = [this, kind_owned](uint32_t node_id, const RawPropMap& props) {
       std::string_view resolved_kind = kind_owned;
-      for (std::string_view k : {kNativeViewKindPropKey, kNativeViewKindPropKeyAlias}) {
-        if (auto it = props.find(std::string(k)); it != props.end() && std::holds_alternative<std::string>(it->second)) {
-          resolved_kind = std::get<std::string>(it->second); break;
-        }
+      if (auto it = props.find(std::string(kNativeViewKindPropKey));
+          it != props.end() && std::holds_alternative<std::string>(it->second)) {
+        resolved_kind = std::get<std::string>(it->second);
       }
       std::span<const uint8_t> prop_bytes{};
-      for (std::string_view k : {kNativeViewPropsPropKey, kNativeViewPropsPropKeyAlias}) {
-        if (auto it = props.find(std::string(k)); it != props.end() && std::holds_alternative<std::vector<uint8_t>>(it->second)) {
-          const auto& v = std::get<std::vector<uint8_t>>(it->second);
-          prop_bytes = std::span<const uint8_t>(v.data(), v.size()); break;
-        }
+      if (auto it = props.find(std::string(kNativeViewPropsPropKey));
+          it != props.end() && std::holds_alternative<std::vector<uint8_t>>(it->second)) {
+        const auto& v = std::get<std::vector<uint8_t>>(it->second);
+        prop_bytes = std::span<const uint8_t>(v.data(), v.size());
       }
       (void)this->mount_or_update(node_id, resolved_kind, prop_bytes);
     };

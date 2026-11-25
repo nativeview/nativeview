@@ -163,7 +163,7 @@ fn typed_style_matches_string_css_identically_including_leaf_text_inheritance() 
 
     assert!(has_raw_str(&typed_cmds, t_card, "box-shadow", "0 4px 16px rgba(0, 0, 0, 0.45)"));
     assert!(has_raw_str(&typed_cmds, t_card, "overflow", "hidden"));
-    assert!(has_raw_str(&typed_cmds, t_card, "object-fit", "cover"));
+    assert!(has_raw_str(&typed_cmds, t_card, nve_abi::prop_keys::RESIZE_MODE, "cover"));
     assert!(has_raw_str(&typed_cmds, t_parent, "font-weight", "700"));
     assert!(has_raw_str(&typed_cmds, t_parent, "text-align", "center"));
     assert!(has_raw_str(&typed_cmds, t_leaf, "font-weight", "700"));

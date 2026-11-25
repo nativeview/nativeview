@@ -3,6 +3,7 @@
 //! (`nve-backend-web` translation). The JS suite asserts every generated table against these.
 
 use nve_abi::events::encode_keydown_bytes;
+use nve_abi::prop_keys;
 use nve_abi::{
     encode_events, ColorRgba, CommandBufferBuilder, CommandDecoder, ComponentKind, Dimension,
     EdgeInsets, EventPayload, FlexAlign, FlexDirection, FlexJustify, LayoutProps, NativeEvent,
@@ -543,6 +544,27 @@ pub fn all() -> J {
     ]) else {
         unreachable!()
     };
+    // Canonical raw-prop keys the interpreter matches: the generated `NVE_KEY_*` consts must be
+    // exactly the `nve_abi::prop_keys` spellings.
+    consts.extend(
+        [
+            ("NVE_KEY_FONT_WEIGHT", prop_keys::FONT_WEIGHT),
+            ("NVE_KEY_TEXT_ALIGN", prop_keys::TEXT_ALIGN),
+            ("NVE_KEY_BOX_SHADOW", prop_keys::BOX_SHADOW),
+            ("NVE_KEY_OVERFLOW", prop_keys::OVERFLOW),
+            ("NVE_KEY_FLEX_WRAP", prop_keys::FLEX_WRAP),
+            ("NVE_KEY_RESIZE_MODE", prop_keys::RESIZE_MODE),
+            ("NVE_KEY_DRAW_LIST", prop_keys::DRAW_LIST),
+            ("NVE_KEY_SRC", prop_keys::SRC),
+            ("NVE_KEY_ACCESSIBILITY_LABEL", prop_keys::ACCESSIBILITY_LABEL),
+            ("NVE_KEY_ACCESSIBILITY_ROLE", prop_keys::ACCESSIBILITY_ROLE),
+            ("NVE_KEY_ACCESSIBILITY_HINT", prop_keys::ACCESSIBILITY_HINT),
+            ("NVE_KEY_ARIA_LEVEL", prop_keys::ARIA_LEVEL),
+            ("NVE_KEY_SECURE_TEXT_ENTRY", prop_keys::SECURE_TEXT_ENTRY),
+            ("NVE_KEY_READ_ONLY", prop_keys::READ_ONLY),
+        ]
+        .map(|(name, key)| (name.to_owned(), J::s(key))),
+    );
     consts.extend(native_consts.into_iter().map(|(k, v)| (k.to_owned(), v)));
     J::obj([
         ("records", J::Arr(records)),

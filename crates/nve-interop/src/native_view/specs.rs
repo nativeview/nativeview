@@ -87,7 +87,7 @@ impl DecodeNativeProps for BlurSurfaceProps {
 pub struct BlurSurface;
 
 impl NativeViewSpec for BlurSurface {
-    const KIND: &'static str = "nve.blur_surface";
+    const KIND: &'static str = nve_abi::prop_keys::KIND_BLUR_SURFACE;
     type Props = BlurSurfaceProps;
     type Command = NoCommand;
 }
@@ -209,7 +209,7 @@ impl DecodeNativeCommand for WebViewCommand {
 pub struct WebView;
 
 impl NativeViewSpec for WebView {
-    const KIND: &'static str = "nve.web_view";
+    const KIND: &'static str = nve_abi::prop_keys::KIND_WEB_VIEW;
     type Props = WebViewProps;
     type Command = WebViewCommand;
 }
@@ -335,7 +335,7 @@ impl DecodeNativeCommand for VideoPlayerCommand {
 pub struct VideoPlayer;
 
 impl NativeViewSpec for VideoPlayer {
-    const KIND: &'static str = "nve.video_player";
+    const KIND: &'static str = nve_abi::prop_keys::KIND_VIDEO_PLAYER;
     type Props = VideoPlayerProps;
     type Command = VideoPlayerCommand;
 }

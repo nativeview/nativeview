@@ -469,9 +469,9 @@ void test_all_opcodes_and_custom_components() {
     const NveSceneView sv2 = nve::fabric_host_scene_view(canvas_host);
     assert(sv2.dirty_count == 0u);
 
-    // Frame 3: update via `draw_list` snake_case key with `nve-draw1;b64,` base64 string fallback.
+    // Frame 3: update via the `drawList` key with `nve-draw1;b64,` base64 string fallback.
     CommandBufferEncoder f3(77u, 3u);
-    f3.set_raw_prop_string(2u, "draw_list", attr_b64);
+    f3.set_raw_prop_string(2u, "drawList", attr_b64);
     f3.commit(true);
     assert(nve_fabric_host_submit_frame(canvas_host, f3.finish(), nullptr) == 0);
     const NveSceneView sv3 = nve::fabric_host_scene_view(canvas_host);

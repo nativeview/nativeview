@@ -291,8 +291,7 @@ inline ImageResizeMode extractImageResizeMode(const nve::RawPropMap* raw_props) 
     return ImageResizeMode::Cover;
   }
   std::string mode_str;
-  if (detail::readRawString(*raw_props, "resizeMode", mode_str) ||
-      detail::readRawString(*raw_props, "resize_mode", mode_str)) {
+  if (detail::readRawString(*raw_props, "resizeMode", mode_str)) {
     return parseImageResizeMode(mode_str);
   }
   return ImageResizeMode::Cover;

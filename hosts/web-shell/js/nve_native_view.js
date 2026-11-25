@@ -7,13 +7,10 @@ import * as A from "./nve_dom_abi.generated.js";
 import { lc, num, rgba, td, trim } from "./nve_util.js";
 
 const T = { BLUR: 1, WEB: 2, VIDEO: 3, EL: 4 }; // decoded view types
-const isKind = (k, a, b) => k == a || k == b;
-const isBlur = (k) => isKind(k, A.NVE_NV_KIND_BLUR, A.NVE_NV_KIND_BLUR_ALIAS);
-const isWeb = (k) => isKind(k, A.NVE_NV_KIND_WEB_VIEW, A.NVE_NV_KIND_WEB_VIEW_ALIAS);
-const isVideo = (k) => isKind(k, A.NVE_NV_KIND_VIDEO, A.NVE_NV_KIND_VIDEO_ALIAS);
-export const KIND_KEYS = [A.NVE_NV_KIND_KEY, A.NVE_NV_KIND_KEY_ALIAS];
-export const PROPS_KEYS = [A.NVE_NV_PROPS_KEY, A.NVE_NV_PROPS_KEY_ALIAS];
-export const isNativeKey = (k) => KIND_KEYS.includes(k) || PROPS_KEYS.includes(k);
+const isBlur = (k) => k == A.NVE_NV_KIND_BLUR;
+const isWeb = (k) => k == A.NVE_NV_KIND_WEB_VIEW;
+const isVideo = (k) => k == A.NVE_NV_KIND_VIDEO;
+export const isNativeKey = (k) => k == A.NVE_NV_KIND_KEY || k == A.NVE_NV_PROPS_KEY;
 
 // ---- Safety policy (`is_safe_web_url`, `is_safe_web_attr`, `validate_web_element_tag`) ----
 export const safeUrl = (url) => {

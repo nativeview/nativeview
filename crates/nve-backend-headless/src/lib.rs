@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use nve_abi::{
+use nve_abi::{prop_keys, 
     ColorRgba, CommandDecoder, CommandRef, ComponentKind, Dimension, LayoutProps, NativeEvent,
     NodeId, RawPropValue, StyleProps, SurfaceId, ROOT_NODE_ID,
 };
@@ -765,7 +765,7 @@ impl<L: LayoutEngine> RenderBackend for HeadlessBackend<L> {
                     let Some(node) = self.nodes.get_mut(node_id) else {
                         return Err(BackendError::InvalidNode(node_id));
                     };
-                    if matches!(key, "flex-wrap" | "flexWrap" | "font-weight" | "fontWeight") {
+                    if matches!(key, prop_keys::FLEX_WRAP | prop_keys::FONT_WEIGHT) {
                         match value {
                             nve_abi::RawPropValueRef::String(s) => {
                                 self.layout.set_raw_layout_prop(node_id, key, s);

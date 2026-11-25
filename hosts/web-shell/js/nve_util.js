@@ -25,8 +25,6 @@ export const trim = (s) => {
 };
 export const lc = (s) => s.replace(/[A-Z]+/g, (c) => c.toLowerCase());
 
-// Value of the first present key (`map.get(a).or_else(|| map.get(b))`).
-export const first = (m, keys) => { for (const k of keys) if (m.has(k)) return m.get(k); };
 
 // `null` removes; writes only on change.
 export const setAttr = (el, k, v) => { if (v == null) el.removeAttribute(k); else if (el.getAttribute(k) !== v) el.setAttribute(k, v); };

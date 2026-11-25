@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use json::J;
+use nve_abi::prop_keys;
 use nve_abi::{
     CommandBufferBuilder, ComponentKind, Dimension, LayoutProps, NodeId, RawPropValue, ROOT_NODE_ID,
 };
@@ -70,7 +71,7 @@ fn generic_attrs(kind: ComponentKind, props: &[(&String, &RawPropValue)]) -> J {
             || nve_backend_web::native_view::is_native_view_prop(key)
             || is_raw_style_prop(key)
             || map_a11y_or_input_attr(kind, key, value).is_some()
-            || (kind == ComponentKind::Image && matches!(key.as_str(), "src" | "uri" | "alt"))
+            || (kind == ComponentKind::Image && matches!(key.as_str(), prop_keys::SRC | "alt"))
             || (kind == ComponentKind::TextInput
                 && key == "value"
                 && matches!(value, RawPropValue::String(_)));

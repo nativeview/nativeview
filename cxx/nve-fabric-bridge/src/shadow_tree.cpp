@@ -65,12 +65,11 @@ Dimension parse_flex_basis_prop(const RawPropValue& val) noexcept {
 }
 
 bool is_image_src_prop_key(std::string_view key) noexcept {
-  return key == "src" || key == "source" || key == "uri" || key == "image_src" ||
-         key == "imageSrc";
+  return key == "src";
 }
 
 bool is_draw_list_prop_key(std::string_view key) noexcept {
-  return key == "drawList" || key == "draw_list";
+  return key == "drawList";
 }
 
 } // namespace

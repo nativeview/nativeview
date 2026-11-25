@@ -3,6 +3,7 @@
 
 use nve_abi::hash::HashMap;
 use nve_abi::num::{write_f32, write_f64, write_i64, write_u64};
+use nve_abi::prop_keys;
 use nve_abi::{
     ColorRgba, ComponentKind, Dimension, EdgeInsets, EventMask, FlexAlign, FlexDirection,
     FlexJustify, LayoutProps, NodeId, RawPropValue, StyleProps,
@@ -22,8 +23,7 @@ pub const NVE_BASE_RESET_CSS: &str = concat!(
     ".nve-tl{color:inherit;font-size:inherit;font-weight:inherit;text-align:inherit}"
 );
 
-/// Maps `resizeMode` / `resize_mode` / `objectFit` / `object-fit` raw prop values to CSS
-/// `object-fit` keywords.
+/// Maps [`prop_keys::RESIZE_MODE`] raw prop values to CSS `object-fit` keywords.
 pub fn raw_prop_to_object_fit(value: &RawPropValue) -> Option<&'static str> {
     match value {
         RawPropValue::String(raw) => {
@@ -56,34 +56,17 @@ pub fn raw_prop_to_object_fit(value: &RawPropValue) -> Option<&'static str> {
     }
 }
 
-/// Returns `true` if `key` names an image fit prop (`resizeMode`, `resize_mode`, `objectFit`,
-/// or `object-fit`).
+/// Returns `true` if `key` is the canonical image fit prop ([`prop_keys::RESIZE_MODE`]).
 #[inline]
 pub fn is_image_fit_prop(key: &str) -> bool {
-    matches!(key, "resizeMode" | "resize_mode" | "objectFit" | "object-fit")
+    key == prop_keys::RESIZE_MODE
 }
 
 /// Returns `true` if `key` names a CSS style raw prop captured by [`RawStyleProps`] rather than
 /// an HTML attribute.
 #[inline]
 pub fn is_raw_style_prop(key: &str) -> bool {
-    matches!(
-        key,
-        "font-weight"
-            | "fontWeight"
-            | "font_weight"
-            | "text-align"
-            | "textAlign"
-            | "text_align"
-            | "box-shadow"
-            | "boxShadow"
-            | "box_shadow"
-            | "overflow"
-            | "resizeMode"
-            | "resize_mode"
-            | "objectFit"
-            | "object-fit"
-    )
+    prop_keys::is_raw_style_key(key)
 }
 
 /// Compact structured CSS properties routed from `Command::SetRawProp` instead of being written
@@ -121,57 +104,24 @@ fn raw_prop_trimmed_string(value: &RawPropValue) -> Option<String> {
 impl RawStyleProps {
     /// Applies a raw prop if `key` is a recognized CSS style prop. Returns `true` when handled.
     pub fn apply_prop(&mut self, key: &str, value: &RawPropValue) -> bool {
-        match key {
-            "font-weight" | "fontWeight" | "font_weight" => {
-                self.font_weight = if matches!(value, RawPropValue::Null) {
-                    None
-                } else {
-                    raw_prop_trimmed_string(value)
-                };
-                true
-            }
-            "text-align" | "textAlign" | "text_align" => {
-                self.text_align = if matches!(value, RawPropValue::Null) {
-                    None
-                } else {
-                    raw_prop_trimmed_string(value)
-                };
-                true
-            }
-            "box-shadow" | "boxShadow" | "box_shadow" => {
-                self.box_shadow = if matches!(value, RawPropValue::Null) {
-                    None
-                } else {
-                    raw_prop_trimmed_string(value)
-                };
-                true
-            }
-            "overflow" => {
-                self.overflow = if matches!(value, RawPropValue::Null) {
-                    None
-                } else {
-                    raw_prop_trimmed_string(value)
-                };
-                true
-            }
-            "flex-wrap" | "flexWrap" | "flex_wrap" => {
-                self.flex_wrap = if matches!(value, RawPropValue::Null) {
-                    None
-                } else {
-                    raw_prop_trimmed_string(value)
-                };
-                true
-            }
-            _ if is_image_fit_prop(key) => {
-                self.object_fit = if matches!(value, RawPropValue::Null) {
-                    None
-                } else {
-                    raw_prop_to_object_fit(value)
-                };
-                true
-            }
-            _ => false,
+        let slot = match key {
+            prop_keys::FONT_WEIGHT => &mut self.font_weight,
+            prop_keys::TEXT_ALIGN => &mut self.text_align,
+            prop_keys::BOX_SHADOW => &mut self.box_shadow,
+            prop_keys::OVERFLOW => &mut self.overflow,
+            prop_keys::FLEX_WRAP => &mut self.flex_wrap,
+            _ => return self.apply_image_fit(key, value),
+        };
+        *slot = raw_prop_trimmed_string(value);
+        true
+    }
+
+    fn apply_image_fit(&mut self, key: &str, value: &RawPropValue) -> bool {
+        if !is_image_fit_prop(key) {
+            return false;
         }
+        self.object_fit = raw_prop_to_object_fit(value);
+        true
     }
 
     #[inline]
@@ -270,16 +220,12 @@ pub fn component_to_html_tag(kind: ComponentKind) -> &'static str {
 pub fn is_semantic_tag_prop(key: &str) -> bool {
     matches!(
         key,
-        "accessibilityRole" | "accessibility_role" | "ariaLevel" | "aria-level" | "aria_level" | "href"
+        prop_keys::ACCESSIBILITY_ROLE | prop_keys::ARIA_LEVEL | "href"
     )
 }
 
 fn parse_aria_level(raw_props: &HashMap<String, RawPropValue>) -> u8 {
-    let val = raw_props
-        .get("ariaLevel")
-        .or_else(|| raw_props.get("aria-level"))
-        .or_else(|| raw_props.get("aria_level"));
-    let level = match val {
+    let level = match raw_props.get(prop_keys::ARIA_LEVEL) {
         Some(RawPropValue::I64(n)) => *n,
         Some(RawPropValue::F64(n)) if n.is_finite() => *n as i64,
         Some(RawPropValue::String(s)) => s.trim().parse::<i64>().unwrap_or(2),
@@ -293,10 +239,7 @@ pub fn resolve_semantic_tag(
     kind: ComponentKind,
     raw_props: &HashMap<String, RawPropValue>,
 ) -> SemanticTag {
-    if let Some(RawPropValue::String(role)) = raw_props
-        .get("accessibilityRole")
-        .or_else(|| raw_props.get("accessibility_role"))
-    {
+    if let Some(RawPropValue::String(role)) = raw_props.get(prop_keys::ACCESSIBILITY_ROLE) {
         match role.trim().to_ascii_lowercase().as_str() {
             "heading" => {
                 let tag = match parse_aria_level(raw_props) {

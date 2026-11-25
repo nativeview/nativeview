@@ -201,8 +201,7 @@ std::string extract_image_resize_mode(const RawPropMap* raw_props) {
     return "cover";
   }
   std::string mode;
-  if (read_raw_string(*raw_props, "resizeMode", mode) ||
-      read_raw_string(*raw_props, "resize_mode", mode)) {
+  if (read_raw_string(*raw_props, "resizeMode", mode)) {
     return ascii_lower(mode);
   }
   return "cover";

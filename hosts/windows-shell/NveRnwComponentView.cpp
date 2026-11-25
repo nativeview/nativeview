@@ -24,12 +24,10 @@ ImageResizeMode extract_resize_mode(const nve::RawPropMap* props) {
   if (props == nullptr) {
     return ImageResizeMode::Cover;
   }
-  for (const char* key : {"resizeMode", "resize_mode"}) {
-    const auto it = props->find(key);
-    if (it != props->end()) {
-      if (const auto* s = std::get_if<std::string>(&it->second)) {
-        return parse_image_resize_mode(*s);
-      }
+  const auto it = props->find("resizeMode");
+  if (it != props->end()) {
+    if (const auto* s = std::get_if<std::string>(&it->second)) {
+      return parse_image_resize_mode(*s);
     }
   }
   return ImageResizeMode::Cover;

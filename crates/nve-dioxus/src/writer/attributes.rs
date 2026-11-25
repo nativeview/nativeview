@@ -1,13 +1,12 @@
 //! Attribute application, direct zero-string-parse [`TypedStyle`] patching, deterministic
-//! `nve_style` + inline `style` override merging, and ARIA key canonicalization.
+//! and `nve_style` + inline `style` override merging.
 
 use std::borrow::Cow;
 
 use dioxus_core::{AttributeValue, ElementId};
+use nve_abi::prop_keys::{self, canonical_prop_key};
 use nve_abi::{CommandBufferBuilder, LayoutProps, NodeId, RawPropValue, RawPropValueRef, StyleProps};
-use nve_components::{
-    apply_typed_attr_with_raw, canonical_raw_style_key, DrawListDecoder, DRAW_LIST_ATTR_PREFIX,
-};
+use nve_components::{apply_typed_attr_with_raw, DrawListDecoder, DRAW_LIST_ATTR_PREFIX};
 use nve_interop::native_view::NATIVE_VIEW_KIND_PROP_KEY;
 
 use crate::hot_patch;
@@ -68,9 +67,8 @@ impl NveMutationWriter {
                 self.apply_str_attr(node_id, name, &s);
             }
             AttributeValue::Bool(b) => {
-                let prop_name = canonical_a11y_attr_key(name).unwrap_or(name);
                 self.builder
-                    .set_raw_prop(node_id, prop_name, &RawPropValue::Bool(*b));
+                    .set_raw_prop(node_id, name, &RawPropValue::Bool(*b));
             }
             AttributeValue::None => {
                 if name == "style" {
@@ -84,11 +82,8 @@ impl NveMutationWriter {
                 if hot_patch::is_test_id_attr_name(name) {
                     self.clear_test_id(node_id);
                 }
-                let prop_name = canonical_raw_style_key(name)
-                    .or_else(|| canonical_a11y_attr_key(name))
-                    .unwrap_or(name);
                 self.builder
-                    .set_raw_prop(node_id, prop_name, &RawPropValue::Null);
+                    .set_raw_prop(node_id, name, &RawPropValue::Null);
             }
             AttributeValue::Any(any) => {
                 if name == NVE_TYPED_STYLE_ATTR
@@ -227,11 +222,11 @@ impl NveMutationWriter {
                 "style",
                 override_css,
                 |raw_k, raw_v| match raw_k {
-                    "font-weight" => next_fw = Some(Cow::Owned(raw_v.to_owned())),
-                    "text-align" => next_ta = Some(Cow::Owned(raw_v.to_owned())),
-                    "box-shadow" => next_bs = Some(Cow::Owned(raw_v.to_owned())),
-                    "overflow" => next_ov = Some(Cow::Owned(raw_v.to_owned())),
-                    "object-fit" => next_of = Some(Cow::Owned(raw_v.to_owned())),
+                    prop_keys::FONT_WEIGHT => next_fw = Some(Cow::Owned(raw_v.to_owned())),
+                    prop_keys::TEXT_ALIGN => next_ta = Some(Cow::Owned(raw_v.to_owned())),
+                    prop_keys::BOX_SHADOW => next_bs = Some(Cow::Owned(raw_v.to_owned())),
+                    prop_keys::OVERFLOW => next_ov = Some(Cow::Owned(raw_v.to_owned())),
+                    prop_keys::RESIZE_MODE => next_of = Some(Cow::Owned(raw_v.to_owned())),
                     other => extra_raw.push((other.to_owned(), raw_v.to_owned())),
                 },
             );
@@ -250,13 +245,13 @@ impl NveMutationWriter {
         }
 
         let builder = &mut self.builder;
-        let fw_changed = sync_raw_style_prop(builder, node_id, "font-weight", &mut rec.font_weight, next_fw);
+        let fw_changed = sync_raw_style_prop(builder, node_id, prop_keys::FONT_WEIGHT, &mut rec.font_weight, next_fw);
         rec.has_explicit_font_weight = rec.font_weight.is_some();
-        let ta_changed = sync_raw_style_prop(builder, node_id, "text-align", &mut rec.text_align, next_ta);
+        let ta_changed = sync_raw_style_prop(builder, node_id, prop_keys::TEXT_ALIGN, &mut rec.text_align, next_ta);
         rec.has_explicit_text_align = rec.text_align.is_some();
-        let _ = sync_raw_style_prop(builder, node_id, "box-shadow", &mut rec.box_shadow, next_bs);
-        let _ = sync_raw_style_prop(builder, node_id, "overflow", &mut rec.overflow, next_ov);
-        let _ = sync_raw_style_prop(builder, node_id, "object-fit", &mut rec.object_fit, next_of);
+        let _ = sync_raw_style_prop(builder, node_id, prop_keys::BOX_SHADOW, &mut rec.box_shadow, next_bs);
+        let _ = sync_raw_style_prop(builder, node_id, prop_keys::OVERFLOW, &mut rec.overflow, next_ov);
+        let _ = sync_raw_style_prop(builder, node_id, prop_keys::RESIZE_MODE, &mut rec.object_fit, next_of);
 
         for (k, v) in extra_raw {
             builder.set_raw_prop_str(node_id, &k, &v);
@@ -297,27 +292,27 @@ impl NveMutationWriter {
                 value,
                 |raw_k, raw_v| {
                     match raw_k {
-                        "font-weight" => {
+                        prop_keys::FONT_WEIGHT => {
                             rec.has_explicit_font_weight = true;
                             if rec.font_weight.as_deref() != Some(raw_v) {
                                 rec.font_weight = Some(Cow::Owned(raw_v.to_owned()));
                                 text_prop_changed = true;
                             }
                         }
-                        "text-align" => {
+                        prop_keys::TEXT_ALIGN => {
                             rec.has_explicit_text_align = true;
                             if rec.text_align.as_deref() != Some(raw_v) {
                                 rec.text_align = Some(Cow::Owned(raw_v.to_owned()));
                                 text_prop_changed = true;
                             }
                         }
-                        "box-shadow" => {
+                        prop_keys::BOX_SHADOW => {
                             rec.box_shadow = Some(Cow::Owned(raw_v.to_owned()));
                         }
-                        "overflow" => {
+                        prop_keys::OVERFLOW => {
                             rec.overflow = Some(Cow::Owned(raw_v.to_owned()));
                         }
-                        "object-fit" => {
+                        prop_keys::RESIZE_MODE => {
                             rec.object_fit = Some(Cow::Owned(raw_v.to_owned()));
                         }
                         _ => {}
@@ -338,26 +333,20 @@ impl NveMutationWriter {
                 }
                 return;
             }
-            if let Some(canonical) = canonical_raw_style_key(name) {
-                match canonical {
-                    "font-weight" => {
-                        rec.has_explicit_font_weight = true;
-                        rec.font_weight = Some(Cow::Owned(value.to_owned()));
-                        self.dirty_text_props.push(node_id);
-                    }
-                    "text-align" => {
-                        rec.has_explicit_text_align = true;
-                        rec.text_align = Some(Cow::Owned(value.to_owned()));
-                        self.dirty_text_props.push(node_id);
-                    }
-                    "box-shadow" => {
-                        rec.box_shadow = Some(Cow::Owned(value.to_owned()));
-                    }
-                    "overflow" => {
-                        rec.overflow = Some(Cow::Owned(value.to_owned()));
-                    }
-                    _ => {}
+            match canonical_prop_key(name) {
+                prop_keys::FONT_WEIGHT => {
+                    rec.has_explicit_font_weight = true;
+                    rec.font_weight = Some(Cow::Owned(value.to_owned()));
+                    self.dirty_text_props.push(node_id);
                 }
+                prop_keys::TEXT_ALIGN => {
+                    rec.has_explicit_text_align = true;
+                    rec.text_align = Some(Cow::Owned(value.to_owned()));
+                    self.dirty_text_props.push(node_id);
+                }
+                prop_keys::BOX_SHADOW => rec.box_shadow = Some(Cow::Owned(value.to_owned())),
+                prop_keys::OVERFLOW => rec.overflow = Some(Cow::Owned(value.to_owned())),
+                _ => {}
             }
         }
         // Decode `nve-draw1;b64,...` attributes directly into binary `RawPropValue::Bytes`
@@ -369,10 +358,7 @@ impl NveMutationWriter {
                 .set_raw_prop(node_id, name, &RawPropValue::Bytes(raw_draw_bytes));
             return;
         }
-        let prop_name = canonical_raw_style_key(name)
-            .or_else(|| canonical_a11y_attr_key(name))
-            .unwrap_or(name);
-        self.builder.set_raw_prop_str(node_id, prop_name, value);
+        self.builder.set_raw_prop_str(node_id, name, value);
     }
 }
 
@@ -393,25 +379,4 @@ fn sync_raw_style_prop(
     }
     *slot = next;
     true
-}
-
-/// Canonicalizes ARIA state and focus attribute keys (kebab-case, snake_case, or camelCase)
-/// into their standard camelCase raw-prop wire names with zero binary ABI changes.
-#[inline]
-pub(crate) fn canonical_a11y_attr_key(name: &str) -> Option<&'static str> {
-    match name {
-        "tabIndex" | "tab-index" | "tab_index" => Some("tabIndex"),
-        "ariaChecked" | "aria-checked" | "aria_checked" => Some("ariaChecked"),
-        "ariaSelected" | "aria-selected" | "aria_selected" => Some("ariaSelected"),
-        "ariaExpanded" | "aria-expanded" | "aria_expanded" => Some("ariaExpanded"),
-        "ariaModal" | "aria-modal" | "aria_modal" => Some("ariaModal"),
-        "ariaLive" | "aria-live" | "aria_live" => Some("ariaLive"),
-        "ariaControls" | "aria-controls" | "aria_controls" => Some("ariaControls"),
-        "ariaLabelledBy" | "aria-labelledby" | "aria_labelledby" => Some("ariaLabelledBy"),
-        "ariaDescribedBy" | "aria-describedby" | "aria_describedby" => Some("ariaDescribedBy"),
-        "ariaValueNow" | "aria-valuenow" | "aria_valuenow" => Some("ariaValueNow"),
-        "ariaValueMin" | "aria-valuemin" | "aria_valuemin" => Some("ariaValueMin"),
-        "ariaValueMax" | "aria-valuemax" | "aria_valuemax" => Some("ariaValueMax"),
-        _ => None,
-    }
 }

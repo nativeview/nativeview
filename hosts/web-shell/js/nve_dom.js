@@ -19,8 +19,8 @@
 // never re-entered mid-frame.
 import * as A from "./nve_dom_abi.generated.js";
 
-import { fail, first, lc, num, rgba, setAttr, str, td, trim } from "./nve_util.js";
-import { KIND_KEYS, PROPS_KEYS, isNativeKey, nvCommand, nvDefaults, nvNew, nvProps, nvSync } from "./nve_native_view.js";
+import { fail, lc, num, rgba, setAttr, str, td, trim } from "./nve_util.js";
+import { isNativeKey, nvCommand, nvDefaults, nvNew, nvProps, nvSync } from "./nve_native_view.js";
 
 export { num };
 const te = new TextEncoder();
@@ -87,12 +87,14 @@ const kindCss = (kind, mask) =>
 // String-keyed lookup tables have no prototype: raw-prop keys/values like "constructor" or
 // "__proto__" must miss, not hit `Object.prototype`.
 // ---- Raw CSS props (`RawStyleProps`): slot per key, emitted in slot order ----
-const RAW_CSS = {
-  __proto__: null, "font-weight": 0, fontWeight: 0, font_weight: 0, "text-align": 1, textAlign: 1, text_align: 1,
-  "box-shadow": 2, boxShadow: 2, box_shadow: 2, overflow: 3, resizeMode: 4, resize_mode: 4, objectFit: 4, "object-fit": 4,
-};
-const RAW_CSS_PROP = ["font-weight", "text-align", "box-shadow", "overflow", "object-fit"];
-const RAW_CSS_DEFAULT = [/^(normal|400)$/i, /^(left|start)$/i, /^none$/i, /^visible$/i, /^$/];
+// [canonical key, CSS property, default value that is omitted]; the last slot is the image fit.
+const RAW_CSS = [
+  [A.NVE_KEY_FONT_WEIGHT, "font-weight", /^(normal|400)$/i], [A.NVE_KEY_TEXT_ALIGN, "text-align", /^(left|start)$/i],
+  [A.NVE_KEY_BOX_SHADOW, "box-shadow", /^none$/i], [A.NVE_KEY_OVERFLOW, "overflow", /^visible$/i],
+  [A.NVE_KEY_FLEX_WRAP, "flex-wrap", /^nowrap$/i], [A.NVE_KEY_RESIZE_MODE, "object-fit", /^$/],
+];
+const RAW_CSS_SLOT = new Map(RAW_CSS.map(([key], slot) => [key, slot]));
+const FIT_SLOT = RAW_CSS.length - 1;
 const FIT_EXTRA = { __proto__: null, fill: "fill", none: "none", "scale-down": "scale-down", scaledown: "scale-down" };
 const fit = (v) => {
   if (str(v)) {
@@ -102,13 +104,13 @@ const fit = (v) => {
   return typeof v == "bigint" && v >= 0n && v < 256n ? A.NVE_RESIZE_CSS[Number(v)] : undefined;
 };
 const rawCssValue = (slot, v) =>
-  slot == 4 ? fit(v)
+  slot == FIT_SLOT ? fit(v)
   : str(v) ? trim(v) || undefined
   : typeof v == "bigint" ? "" + v
   : typeof v == "number" && isFinite(v) ? num(v) : undefined;
 
 // ---- Semantic HTML5 tags (`resolve_semantic_tag`) ----
-const SEMANTIC = { __proto__: null, accessibilityRole: 1, accessibility_role: 1, ariaLevel: 1, "aria-level": 1, aria_level: 1, href: 1 };
+const SEMANTIC = new Set([A.NVE_KEY_ACCESSIBILITY_ROLE, A.NVE_KEY_ARIA_LEVEL, "href"]);
 const ROLE_TAG = { __proto__: null, navigation: "nav", main: "main", article: "article", complementary: "aside", banner: "header", contentinfo: "footer", code: "code" };
 const I64_MIN = -(2n ** 63n), I64_MAX = 2n ** 63n - 1n;
 const level = (v) => {
@@ -119,10 +121,10 @@ const level = (v) => {
 };
 // -> [tag, wrapCode]
 const semanticTag = (kind, m) => {
-  const role = first(m, ["accessibilityRole", "accessibility_role"]);
+  const role = m.get(A.NVE_KEY_ACCESSIBILITY_ROLE);
   if (str(role)) {
     const r = lc(trim(role)), href = m.get("href");
-    if (r == "heading") return ["h" + level(first(m, ["ariaLevel", "aria-level", "aria_level"])), false];
+    if (r == "heading") return ["h" + level(m.get(A.NVE_KEY_ARIA_LEVEL)), false];
     if (r == "codeblock") return ["pre", true];
     if (ROLE_TAG[r]) return [ROLE_TAG[r], false];
     if (r == "link" && str(href) && trim(href)) return ["a", false];
@@ -326,21 +328,20 @@ const parse = (u8, dv, p, len) => {
 // Decoder-only entry (validation + decoded ops of a standalone frame), used by the parity fuzz.
 export const decodeFrame = (u8) => parse(u8, new DataView(u8.buffer, u8.byteOffset, u8.length), 0, u8.length)[1];
 
-const DRAW_KEY = { __proto__: null, drawList: 1, draw_list: 1 };
 const nonEmpty = (v) => (str(v) && v ? v : null);
 const flag = (attr, on) => (el, v) => setAttr(el, attr, truthy(v) ? on : null);
 // Raw-prop keys that own derived attributes (`map_a11y_or_input_attr`, image src/alt): a change
-// rewrites only that key's attributes, valued from the whole map like `fmt_html_into` (first listed
-// key wins), so generic attributes of other keys survive. [keys, set(el, value), only for kind].
+// rewrites only that key's attributes, so generic attributes of other keys survive.
+// [key, set(el, value), only for kind].
 const DERIVED = [
-  [["accessibilityLabel", "accessibility_label"], (el, v) => setAttr(el, "aria-label", nonEmpty(v))],
-  [["accessibilityRole", "accessibility_role"], (el, v) => setAttr(el, "role", nonEmpty(v))],
-  [["accessibilityHint", "accessibility_hint"], (el, v) => setAttr(el, "aria-description", nonEmpty(v))],
-  [["disabled"], (el, v) => (flag("disabled", "")(el, v), flag("aria-disabled", "true")(el, v))],
-  [["readOnly", "read_only", "readonly"], flag("readonly", "")],
-  [["secureTextEntry", "secure_text_entry"], flag("type", "password"), A.NVE_COMP_TEXT_INPUT],
-  [["src", "uri"], (el, v) => setAttr(el, "src", str(v) ? v : null), A.NVE_COMP_IMAGE],
-  [["alt"], (el, v) => setAttr(el, "alt", str(v) ? v : null), A.NVE_COMP_IMAGE],
+  [A.NVE_KEY_ACCESSIBILITY_LABEL, (el, v) => setAttr(el, "aria-label", nonEmpty(v))],
+  [A.NVE_KEY_ACCESSIBILITY_ROLE, (el, v) => setAttr(el, "role", nonEmpty(v))],
+  [A.NVE_KEY_ACCESSIBILITY_HINT, (el, v) => setAttr(el, "aria-description", nonEmpty(v))],
+  ["disabled", (el, v) => (flag("disabled", "")(el, v), flag("aria-disabled", "true")(el, v))],
+  [A.NVE_KEY_READ_ONLY, flag("readonly", "")],
+  [A.NVE_KEY_SECURE_TEXT_ENTRY, flag("type", "password"), A.NVE_COMP_TEXT_INPUT],
+  [A.NVE_KEY_SRC, (el, v) => setAttr(el, "src", str(v) ? v : null), A.NVE_COMP_IMAGE],
+  ["alt", (el, v) => setAttr(el, "alt", str(v) ? v : null), A.NVE_COMP_IMAGE],
 ];
 // Attributes the interpreter owns; raw props never overwrite them.
 const RESERVED = /^(style|data-nve-id)$/i;
@@ -368,7 +369,7 @@ export function createDom(container, host) {
   const restyle = (el) => {
     const n = el.n;
     let css = kindCss(n.kind, n.mask) + n.lay + n.sty;
-    n.rc.forEach((v, i) => { if (v !== undefined && !RAW_CSS_DEFAULT[i].test(v)) css += RAW_CSS_PROP[i] + ":" + v + ";"; });
+    n.rc.forEach((v, i) => { if (v !== undefined && !RAW_CSS[i][2].test(v)) css += RAW_CSS[i][1] + ":" + v + ";"; });
     if (n.nv) css += n.nv.css;
     if (n.css !== css) el.style.cssText = n.css = css;
   };
@@ -397,16 +398,16 @@ export function createDom(container, host) {
   const nativeProp = (el, key, v) => {
     const n = el.n, m = n.raw;
     let nv = n.nv;
-    if (KIND_KEYS.includes(key)) {
+    if (key == A.NVE_NV_KIND_KEY) {
       if (!str(v)) return el;
       nv ??= nvNew(v);
       nv.kind = v;
       nvDefaults(nv);
-      const p = first(m, PROPS_KEYS);
+      const p = m.get(A.NVE_NV_PROPS_KEY);
       if (p instanceof Uint8Array) nvProps(nv, p);
     } else {
       if (!(v instanceof Uint8Array)) return el;
-      const k = first(m, KIND_KEYS);
+      const k = m.get(A.NVE_NV_KIND_KEY);
       nv ??= nvNew(str(k) ? k : "");
       nvProps(nv, v);
     }
@@ -417,22 +418,23 @@ export function createDom(container, host) {
   };
 
   const rawProp = (el, key, v, dirty, canvases) => {
-    const n = el.n, d = DERIVED.find(([keys, , kind]) => keys.includes(key) && (kind === undefined || kind == n.kind));
-    if (DRAW_KEY[key]) {
+    const n = el.n, d = DERIVED.find(([k, , kind]) => k == key && (kind === undefined || kind == n.kind));
+    if (key == A.NVE_KEY_DRAW_LIST) {
       const d = drawBytes(v), count = walk(d);
       n.draw = count ? d : null;
       if (n.kind == A.NVE_COMP_SKIA_CANVAS) setAttr(el, "data-nve-draw-ops", count ? "" + count : null), canvases.add(el);
     } else if (isNativeKey(key)) {
       n.raw.set(key, v);
       if (n.kind == A.NVE_COMP_CUSTOM) dirty.add(nativeProp(el, key, v));
-    } else if (key in RAW_CSS) {
-      n.rc[RAW_CSS[key]] = v === null ? undefined : rawCssValue(RAW_CSS[key], v);
+    } else if (RAW_CSS_SLOT.has(key)) {
+      const slot = RAW_CSS_SLOT.get(key);
+      n.rc[slot] = v === null ? undefined : rawCssValue(slot, v);
       dirty.add(el);
     } else {
       n.raw.set(key, v); // draw lists are kept decoded in `n.draw` only
-      if (d) d[1](el, first(n.raw, d[0]));
+      if (d) d[1](el, v);
       else generic(el, key, v);
-      if (SEMANTIC[key] && el !== container && !n.nv) {
+      if (SEMANTIC.has(key) && el !== container && !n.nv) {
         const [tag, wrap] = semanticTag(n.kind, n.raw);
         if (tag != el.localName || wrap != n.wrap) dirty.add(retag(el, tag, wrap));
       }

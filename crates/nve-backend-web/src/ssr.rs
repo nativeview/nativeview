@@ -4,7 +4,7 @@
 use core::fmt::Write as _;
 use std::collections::BTreeMap;
 
-use nve_abi::{ComponentKind, NodeId, RawPropValue, ROOT_NODE_ID};
+use nve_abi::{prop_keys, ComponentKind, NodeId, RawPropValue, ROOT_NODE_ID};
 
 use crate::css::{resolve_semantic_tag, MirrorElement, NVE_BASE_RESET_CSS};
 use crate::dom::is_truthy_raw_prop;
@@ -133,7 +133,7 @@ impl WebBackend {
         }
 
         // Test IDs (matching lowercase HTML DOM attribute semantics).
-        if let Some(RawPropValue::String(tid)) = el.raw_props.get("testID")
+        if let Some(RawPropValue::String(tid)) = el.raw_props.get(prop_keys::TEST_ID)
             && !tid.is_empty()
         {
             write_attr("testid", tid, out);
@@ -146,11 +146,7 @@ impl WebBackend {
 
         // Media & canvas attributes.
         if el.kind == ComponentKind::Image {
-            if let Some(RawPropValue::String(src)) = el
-                .raw_props
-                .get("src")
-                .or_else(|| el.raw_props.get("uri"))
-            {
+            if let Some(RawPropValue::String(src)) = el.raw_props.get(prop_keys::SRC) {
                 write_attr("src", src, out);
             }
             if let Some(RawPropValue::String(alt)) = el.raw_props.get("alt") {
@@ -170,37 +166,24 @@ impl WebBackend {
             } else if let Some(val) = &el.text {
                 write_attr("value", val, out);
             }
-            if el
-                .raw_props
-                .get("secureTextEntry")
-                .or_else(|| el.raw_props.get("secure_text_entry"))
-                .is_some_and(is_truthy_raw_prop)
+            if el.raw_props.get(prop_keys::SECURE_TEXT_ENTRY).is_some_and(is_truthy_raw_prop)
             {
                 out.push_str(" type=\"password\"");
             }
         }
 
         // Canonical ARIA & boolean accessibility attributes.
-        if let Some(RawPropValue::String(label)) = el
-            .raw_props
-            .get("accessibilityLabel")
-            .or_else(|| el.raw_props.get("accessibility_label"))
+        if let Some(RawPropValue::String(label)) = el.raw_props.get(prop_keys::ACCESSIBILITY_LABEL)
             && !label.is_empty()
         {
             write_attr("aria-label", label, out);
         }
-        if let Some(RawPropValue::String(role)) = el
-            .raw_props
-            .get("accessibilityRole")
-            .or_else(|| el.raw_props.get("accessibility_role"))
+        if let Some(RawPropValue::String(role)) = el.raw_props.get(prop_keys::ACCESSIBILITY_ROLE)
             && !role.is_empty()
         {
             write_attr("role", role, out);
         }
-        if let Some(RawPropValue::String(hint)) = el
-            .raw_props
-            .get("accessibilityHint")
-            .or_else(|| el.raw_props.get("accessibility_hint"))
+        if let Some(RawPropValue::String(hint)) = el.raw_props.get(prop_keys::ACCESSIBILITY_HINT)
             && !hint.is_empty()
         {
             write_attr("aria-description", hint, out);
@@ -208,12 +191,7 @@ impl WebBackend {
         if el.raw_props.get("disabled").is_some_and(is_truthy_raw_prop) {
             out.push_str(" disabled aria-disabled=\"true\"");
         }
-        if el
-            .raw_props
-            .get("readOnly")
-            .or_else(|| el.raw_props.get("read_only"))
-            .or_else(|| el.raw_props.get("readonly"))
-            .is_some_and(is_truthy_raw_prop)
+        if el.raw_props.get(prop_keys::READ_ONLY).is_some_and(is_truthy_raw_prop)
         {
             out.push_str(" readonly");
         }

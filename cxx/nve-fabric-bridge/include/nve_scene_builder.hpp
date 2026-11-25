@@ -189,13 +189,10 @@ class SceneTableBuilder {
 
   static std::string_view effective_snapshot_text(const RenderedNodeSnapshot& snap) noexcept {
     if (snap.kind == NVE_COMP_IMAGE && !snap.raw_props.empty()) {
-      static constexpr const char* kImageKeys[] = {"src", "source", "uri", "image_src", "imageSrc"};
-      for (const char* key : kImageKeys) {
-        auto it = snap.raw_props.find(key);
-        if (it != snap.raw_props.end()) {
-          if (const auto* s = std::get_if<std::string>(&it->second); s != nullptr && !s->empty()) {
-            return std::string_view(*s);
-          }
+      auto it = snap.raw_props.find("src");
+      if (it != snap.raw_props.end()) {
+        if (const auto* s = std::get_if<std::string>(&it->second); s != nullptr && !s->empty()) {
+          return std::string_view(*s);
         }
       }
     }

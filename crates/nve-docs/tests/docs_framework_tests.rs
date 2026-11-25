@@ -162,7 +162,7 @@ fn desktop_1280x800_three_column_and_mobile_390x844_drawer_collapse() {
         desktop.raw_str(heading, "accessibilityRole"),
         Some("heading")
     );
-    assert_eq!(desktop.raw_str(heading, "aria-level"), Some("2"));
+    assert_eq!(desktop.raw_str(heading, nve_abi::prop_keys::ARIA_LEVEL), Some("2"));
 
     // Tablet 1024x768: sidebar visible, TOC hidden (< 1200pt)
     let tablet = DocsHarness::mount("/", DocsViewport::new(1024.0, 768.0));

@@ -236,7 +236,7 @@ void test_direct_scene_view_o_changed_and_image_src() {
     st.text_color_rgba = 0xFF38BDF8u;
     st.font_size = 14.0f;
     enc.set_style(11u, st);
-    enc.set_raw_prop_string(kImageId, "uri", "https://cdn.example.com/avatar-v2.png");
+    enc.set_raw_prop_string(kImageId, "src", "https://cdn.example.com/avatar-v2.png");
     enc.commit(true);
     assert(nve_fabric_host_submit_frame(host, enc.finish(), nullptr) == 0);
 

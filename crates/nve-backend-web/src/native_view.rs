@@ -3,6 +3,7 @@
 //! sandboxed `WebView` `<iframe>`, and `<video>` `VideoPlayer` for live DOM and Semantic SSR.
 
 use nve_abi::num::write_f32;
+use nve_abi::prop_keys::{self, KIND_BLUR_SURFACE, KIND_VIDEO_PLAYER, KIND_WEB_VIEW};
 use nve_abi::{ColorRgba, ComponentKind, NodeId, RawPropValue};
 use crate::css::MirrorElement;
 use crate::html::write_attr;
@@ -16,16 +17,6 @@ pub const NATIVE_CMD_VERSION: u8 = 1;
 pub const NATIVE_CMD_HEADER_SIZE: usize = 8;
 pub const MAX_NATIVE_PROP_FIELDS: usize = 1024;
 pub const MAX_NATIVE_CMD_ARGS: usize = 64;
-pub const NATIVE_VIEW_KIND_PROP_KEY: &str = "nve.native_kind";
-pub const NATIVE_VIEW_KIND_PROP_ALIAS: &str = "nve.native.kind";
-pub const NATIVE_VIEW_PROPS_PROP_KEY: &str = "nve.native_props";
-pub const NATIVE_VIEW_PROPS_PROP_ALIAS: &str = "nve.native.props";
-pub const KIND_BLUR_SURFACE: &str = "nve.blur_surface";
-pub const KIND_BLUR_ALIAS: &str = "nve.blur";
-pub const KIND_WEB_VIEW: &str = "nve.web_view";
-pub const KIND_WEB_VIEW_ALIAS: &str = "nve.webview";
-pub const KIND_VIDEO_PLAYER: &str = "nve.video_player";
-pub const KIND_VIDEO_ALIAS: &str = "nve.video";
 const WEBVIEW_SANDBOX_ATTR: &str = "allow-scripts allow-same-origin allow-forms allow-popups";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -216,11 +207,11 @@ impl NativeViewNodeState {
 
 #[inline]
 pub fn is_native_view_prop(key: &str) -> bool {
-    matches!(key, NATIVE_VIEW_KIND_PROP_KEY | NATIVE_VIEW_KIND_PROP_ALIAS | NATIVE_VIEW_PROPS_PROP_KEY | NATIVE_VIEW_PROPS_PROP_ALIAS)
+    matches!(key, prop_keys::NATIVE_KIND | prop_keys::NATIVE_PROPS)
 }
 
 #[inline]
-pub fn is_native_kind_prop(key: &str) -> bool { matches!(key, NATIVE_VIEW_KIND_PROP_KEY | NATIVE_VIEW_KIND_PROP_ALIAS) }
+pub fn is_native_kind_prop(key: &str) -> bool { key == prop_keys::NATIVE_KIND }
 
 pub fn allowlisted_builtin_web_tag(tag: &str) -> Option<&'static str> {
     match tag {
@@ -355,14 +346,14 @@ fn format_blur_css(props: BlurSurfaceProps) -> String {
 
 fn resolve_kind_defaults(state: &mut NativeViewNodeState) {
     match state.kind.as_str() {
-        KIND_BLUR_SURFACE | KIND_BLUR_ALIAS => {
+        KIND_BLUR_SURFACE => {
             state.set_tag("div".to_owned(), Some("div"));
             if state.extra_css.is_empty() {
                 state.extra_css = format_blur_css(BlurSurfaceProps { material: BlurMaterial::Regular, intensity: 1.0, tint: None });
             }
         }
-        KIND_WEB_VIEW | KIND_WEB_VIEW_ALIAS => state.set_tag("iframe".to_owned(), Some("iframe")),
-        KIND_VIDEO_PLAYER | KIND_VIDEO_ALIAS => state.set_tag("video".to_owned(), Some("video")),
+        KIND_WEB_VIEW => state.set_tag("iframe".to_owned(), Some("iframe")),
+        KIND_VIDEO_PLAYER => state.set_tag("video".to_owned(), Some("video")),
         other => match other.strip_prefix("web.").and_then(validate_web_element_tag) {
             Some((tag, st)) => state.set_tag(tag, st),
             None => state.set_tag("div".to_owned(), Some("div")),
@@ -374,15 +365,15 @@ fn apply_nvnp_to_state(state: &mut NativeViewNodeState, bytes: &[u8]) -> bool {
     let Ok(dec) = NativePropDecoder::decode(bytes) else { return false; };
     let prev_tag = state.resolved_tag.clone();
     match state.kind.as_str() {
-        KIND_BLUR_SURFACE | KIND_BLUR_ALIAS => if let Ok(p) = decode_blur_surface_props(&dec) {
+        KIND_BLUR_SURFACE => if let Ok(p) = decode_blur_surface_props(&dec) {
             state.extra_css = format_blur_css(p); state.decoded = Some(DecodedNativeView::BlurSurface(p));
             state.set_tag("div".to_owned(), Some("div"));
         },
-        KIND_WEB_VIEW | KIND_WEB_VIEW_ALIAS => if let Ok(p) = decode_web_view_props(&dec) {
+        KIND_WEB_VIEW => if let Ok(p) = decode_web_view_props(&dec) {
             state.current_url = is_safe_web_url(&p.url).then(|| p.url.clone()); state.decoded = Some(DecodedNativeView::WebView(p));
             state.set_tag("iframe".to_owned(), Some("iframe")); state.extra_css.clear();
         },
-        KIND_VIDEO_PLAYER | KIND_VIDEO_ALIAS => if let Ok(p) = decode_video_player_props(&dec) {
+        KIND_VIDEO_PLAYER => if let Ok(p) = decode_video_player_props(&dec) {
             state.playing = p.autoplay; state.decoded = Some(DecodedNativeView::VideoPlayer(p));
             state.set_tag("video".to_owned(), Some("video")); state.extra_css.clear();
         },
@@ -418,7 +409,7 @@ pub(crate) fn write_native_view_html_attrs(state: &NativeViewNodeState, out: &mu
         Some(DecodedNativeView::WebElement(p)) => {
             for (k, v) in &p.attrs { if is_safe_web_attr(k, v) { write_attr(k, v, out); } }
         }
-        None if matches!(state.kind.as_str(), KIND_WEB_VIEW | KIND_WEB_VIEW_ALIAS) => {
+        None if matches!(state.kind.as_str(), KIND_WEB_VIEW) => {
             write_attr("sandbox", WEBVIEW_SANDBOX_ATTR, out);
             write_attr("referrerpolicy", "no-referrer", out);
         }
@@ -516,13 +507,13 @@ impl WebBackend {
                 state.kind = kind_str.clone();
                 resolve_kind_defaults(state);
                 if let Some(RawPropValue::Bytes(raw)) = self.nodes.get(&node_id).and_then(|n| {
-                    n.raw_props.get(NATIVE_VIEW_PROPS_PROP_KEY).or_else(|| n.raw_props.get(NATIVE_VIEW_PROPS_PROP_ALIAS))
+                    n.raw_props.get(prop_keys::NATIVE_PROPS)
                 }) { let _ = apply_nvnp_to_state(state, raw); }
                 tag_changed = state.resolved_tag != prev;
             }
         } else if let RawPropValue::Bytes(raw) = value {
             let fallback = self.nodes.get(&node_id).and_then(|n| {
-                n.raw_props.get(NATIVE_VIEW_KIND_PROP_KEY).or_else(|| n.raw_props.get(NATIVE_VIEW_KIND_PROP_ALIAS))
+                n.raw_props.get(prop_keys::NATIVE_KIND)
             }).and_then(|v| if let RawPropValue::String(s) = v { Some(s.clone()) } else { None }).unwrap_or_default();
             let state = self.native_views.entry(node_id).or_insert_with(|| NativeViewNodeState::new(fallback));
             tag_changed = apply_nvnp_to_state(state, raw);
@@ -544,7 +535,7 @@ impl WebBackend {
     pub(crate) fn dispatch_native_view_command(&mut self, node_id: NodeId, _command_name: &str, payload: &[u8]) -> bool {
         let Some(state) = self.native_views.get_mut(&node_id) else { return false; };
         match state.kind.as_str() {
-            KIND_WEB_VIEW | KIND_WEB_VIEW_ALIAS => {
+            KIND_WEB_VIEW => {
                 let Ok(cmd) = decode_web_view_command(payload) else { return false; };
                 let allows_bf = !matches!(&state.decoded, Some(DecodedNativeView::WebView(p)) if !p.allows_back_forward);
                 match cmd {
@@ -567,7 +558,7 @@ impl WebBackend {
                     _ => false,
                 }
             }
-            KIND_VIDEO_PLAYER | KIND_VIDEO_ALIAS => {
+            KIND_VIDEO_PLAYER => {
                 let Ok(cmd) = decode_video_player_command(payload) else { return false; };
                 match cmd {
                     VideoPlayerCommand::Play => {

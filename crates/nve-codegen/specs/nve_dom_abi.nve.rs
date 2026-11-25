@@ -44,6 +44,65 @@ pub const NVE_DRAW_ATTR_PREFIX: &str = "nve-draw1;b64,";
 #[nve_hybrid_const]
 pub const NVE_KEYDOWN_MAGIC: &str = "NK1";
 
+/// Canonical raw-prop keys (`nve_abi::prop_keys`): the builder writes exactly one spelling per
+/// logical key, so the interpreter matches these and no aliases.
+
+/// Raw prop `font-weight`: CSS `font-weight` raw style slot.
+#[nve_hybrid_const]
+pub const NVE_KEY_FONT_WEIGHT: &str = "font-weight";
+
+/// Raw prop `text-align`: CSS `text-align` raw style slot.
+#[nve_hybrid_const]
+pub const NVE_KEY_TEXT_ALIGN: &str = "text-align";
+
+/// Raw prop `box-shadow`: CSS `box-shadow` raw style slot.
+#[nve_hybrid_const]
+pub const NVE_KEY_BOX_SHADOW: &str = "box-shadow";
+
+/// Raw prop `overflow`: CSS `overflow` raw style slot.
+#[nve_hybrid_const]
+pub const NVE_KEY_OVERFLOW: &str = "overflow";
+
+/// Raw prop `flex-wrap`: CSS `flex-wrap` raw style slot.
+#[nve_hybrid_const]
+pub const NVE_KEY_FLEX_WRAP: &str = "flex-wrap";
+
+/// Raw prop `resizeMode`: image fit slot (emitted as CSS `object-fit`).
+#[nve_hybrid_const]
+pub const NVE_KEY_RESIZE_MODE: &str = "resizeMode";
+
+/// Raw prop `drawList`: base64 `NVE_DRAW1` canvas draw list.
+#[nve_hybrid_const]
+pub const NVE_KEY_DRAW_LIST: &str = "drawList";
+
+/// Raw prop `src`: image source URL.
+#[nve_hybrid_const]
+pub const NVE_KEY_SRC: &str = "src";
+
+/// Raw prop `accessibilityLabel`: mapped to `aria-label`.
+#[nve_hybrid_const]
+pub const NVE_KEY_ACCESSIBILITY_LABEL: &str = "accessibilityLabel";
+
+/// Raw prop `accessibilityRole`: mapped to `role`; selects the semantic HTML tag.
+#[nve_hybrid_const]
+pub const NVE_KEY_ACCESSIBILITY_ROLE: &str = "accessibilityRole";
+
+/// Raw prop `accessibilityHint`: mapped to `aria-description`.
+#[nve_hybrid_const]
+pub const NVE_KEY_ACCESSIBILITY_HINT: &str = "accessibilityHint";
+
+/// Raw prop `ariaLevel`: heading level of `accessibilityRole = heading`.
+#[nve_hybrid_const]
+pub const NVE_KEY_ARIA_LEVEL: &str = "ariaLevel";
+
+/// Raw prop `secureTextEntry`: `<input type=password>` flag of a `TextInput`.
+#[nve_hybrid_const]
+pub const NVE_KEY_SECURE_TEXT_ENTRY: &str = "secureTextEntry";
+
+/// Raw prop `readOnly`: `readonly` attribute flag.
+#[nve_hybrid_const]
+pub const NVE_KEY_READ_ONLY: &str = "readOnly";
+
 /// `Dimension` wire tag (`unit`: CSS unit suffix; `Auto` has no number).
 #[nve_hybrid_enum(c_prefix = "NVE_DIM_")]
 #[repr(u8)]

@@ -1,7 +1,7 @@
 //! `NVE_DRAW1` vector draw-list decoding and `CanvasRenderingContext2d` rendering for `<canvas>`
 //! (`ComponentKind::SkiaCanvas`) nodes in `nve-backend-web`.
 
-use nve_abi::RawPropValue;
+use nve_abi::{prop_keys, RawPropValue};
 use nve_components::canvas_ir::{CanvasOp, DrawListDecoder, DrawListError};
 
 #[cfg(target_arch = "wasm32")]
@@ -12,10 +12,10 @@ use wasm_bindgen::JsCast;
 /// Returns `true` if `key` identifies an `NVE_DRAW1` draw-list raw prop.
 #[inline]
 pub fn is_draw_list_prop(key: &str) -> bool {
-    matches!(key, "drawList" | "draw_list")
+    key == prop_keys::DRAW_LIST
 }
 
-/// Decodes a `drawList` / `draw_list` [`RawPropValue`] (`Bytes` or base64 `String`) into typed
+/// Decodes a [`prop_keys::DRAW_LIST`] [`RawPropValue`] (`Bytes` or base64 `String`) into typed
 /// [`CanvasOp`]s using [`DrawListDecoder`].
 pub fn decode_draw_list_prop(value: &RawPropValue) -> Result<Vec<CanvasOp>, DrawListError> {
     if matches!(value, RawPropValue::Null) {

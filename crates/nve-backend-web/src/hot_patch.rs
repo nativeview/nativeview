@@ -3,7 +3,7 @@
 use core::fmt::Write as _;
 use nve_abi::hash::HashMap;
 
-use nve_abi::{ComponentKind, NodeId, RawPropValue, ROOT_NODE_ID};
+use nve_abi::{prop_keys, ComponentKind, NodeId, RawPropValue, ROOT_NODE_ID};
 
 use crate::css::MirrorElement;
 use crate::WebBackend;
@@ -32,7 +32,7 @@ impl WebBackend {
         let mut mutations = 0u32;
 
         let matches_test_id = |el: &MirrorElement, tid: &str| -> bool {
-            ["testID", "data-testid", "test_id"].iter().any(|k| {
+            [prop_keys::TEST_ID, "data-testid"].iter().any(|k| {
                 matches!(el.raw_props.get(*k), Some(RawPropValue::String(v)) if v == tid)
             })
         };

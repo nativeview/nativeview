@@ -168,17 +168,14 @@ NodeMetadataEntry extract_node_metadata(
   }
 
   if (snap.kind == NVE_COMP_IMAGE) {
-    const std::string_view rm = find_raw_string(props, "resizeMode", "resize_mode");
+    const std::string_view rm = find_raw_string(props, "resizeMode");
     if (!rm.empty()) {
       entry.resize_mode = static_cast<uint8_t>(parse_resize_mode_code(rm) & 0x3);
     }
   }
 
   // Only pack `drawList` bytes from raw_props when not already present in `text_slab`.
-  auto dl_it = props.find("drawList");
-  if (dl_it == props.end()) {
-    dl_it = props.find("draw_list");
-  }
+  const auto dl_it = props.find("drawList");
   if (dl_it != props.end() && !std::holds_alternative<std::nullptr_t>(dl_it->second)) {
     const bool already_in_text_slab =
         (snap.kind == NVE_COMP_SKIA_CANVAS) && text_slab_has_draw_list_for_node(view, snap.node_id);

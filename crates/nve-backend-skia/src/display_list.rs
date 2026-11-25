@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use nve_abi::{ComponentKind, NodeId, RawPropValue};
+use nve_abi::{prop_keys, ComponentKind, NodeId, RawPropValue};
 use nve_backend_headless::{HeadlessBackend, HeadlessNode};
 use nve_components::canvas_ir::{CanvasOp, DrawListDecoder, ImageResizeMode};
 use nve_engine::{LayoutEngine, LayoutRect};
@@ -86,8 +86,7 @@ pub(crate) fn parse_px_raw_prop(val: Option<&RawPropValue>) -> Option<f32> {
 pub(crate) fn extract_font_weight(node: &HeadlessNode) -> Option<u16> {
     let raw = node
         .raw_props
-        .get("font-weight")
-        .or_else(|| node.raw_props.get("fontWeight"))?;
+        .get(prop_keys::FONT_WEIGHT)?;
     match raw {
         RawPropValue::I64(n) => Some((*n).clamp(100, 900) as u16),
         RawPropValue::F64(n) if n.is_finite() => Some((n.round() as i64).clamp(100, 900) as u16),
@@ -99,8 +98,7 @@ pub(crate) fn extract_font_weight(node: &HeadlessNode) -> Option<u16> {
 pub(crate) fn extract_text_align(node: &HeadlessNode) -> Option<TextAlign> {
     let raw = node
         .raw_props
-        .get("text-align")
-        .or_else(|| node.raw_props.get("textAlign"))?;
+        .get(prop_keys::TEXT_ALIGN)?;
     match raw {
         RawPropValue::String(s) => TextAlign::parse(s),
         _ => None,
@@ -124,7 +122,7 @@ pub(crate) fn should_clip_children(node: &HeadlessNode) -> bool {
 }
 
 fn extract_image_src(node: &HeadlessNode) -> Option<String> {
-    let raw = node.raw_props.get("src")?;
+    let raw = node.raw_props.get(prop_keys::SRC)?;
     match raw {
         RawPropValue::String(s) if !s.is_empty() => Some(s.clone()),
         RawPropValue::Bytes(bytes) if !bytes.is_empty() => {
@@ -137,8 +135,7 @@ fn extract_image_src(node: &HeadlessNode) -> Option<String> {
 fn extract_image_resize_mode(node: &HeadlessNode) -> ImageResizeMode {
     let raw = node
         .raw_props
-        .get("resizeMode")
-        .or_else(|| node.raw_props.get("resize_mode"));
+        .get(prop_keys::RESIZE_MODE);
     match raw {
         Some(RawPropValue::String(s)) => ImageResizeMode::parse(s).unwrap_or_default(),
         Some(RawPropValue::I64(n)) => ImageResizeMode::from_u8(*n as u8).unwrap_or_default(),
@@ -149,8 +146,7 @@ fn extract_image_resize_mode(node: &HeadlessNode) -> ImageResizeMode {
 fn extract_canvas_ops(node: &HeadlessNode) -> Vec<CanvasOp> {
     let Some(raw) = node
         .raw_props
-        .get("drawList")
-        .or_else(|| node.raw_props.get("draw_list"))
+        .get(prop_keys::DRAW_LIST)
     else {
         return Vec::new();
     };
@@ -165,8 +161,7 @@ fn emit_box_shadows(
 ) {
     let Some(RawPropValue::String(raw_shadow)) = node
         .raw_props
-        .get("box-shadow")
-        .or_else(|| node.raw_props.get("boxShadow"))
+        .get(prop_keys::BOX_SHADOW)
     else {
         return;
     };

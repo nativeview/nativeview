@@ -381,8 +381,7 @@ NodeSemantics extract_node_semantics(
 
     if (node.kind == NVE_NODE_KIND_IMAGE) {
       std::string resize_str;
-      if (read_raw_string(*raw_props, "resizeMode", resize_str) ||
-          read_raw_string(*raw_props, "resize_mode", resize_str)) {
+      if (read_raw_string(*raw_props, "resizeMode", resize_str)) {
         sem.resize_mode = parse_image_resize_mode(resize_str);
       }
     }

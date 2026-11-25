@@ -1,6 +1,7 @@
 //! Deep unit tests for Option 5 Hybrid CSS, keyed minimal-diff `SetChildren`,
 //! Semantic HTML5 SSR, zero-flicker hydration, and root event delegation.
 
+use nve_abi::prop_keys;
 use nve_abi::{
     ColorRgba, CommandBufferBuilder, ComponentKind, Dimension, EdgeInsets, EventMask, FlexAlign,
     FlexDirection, FlexJustify, LayoutProps, NodeId, RawPropValue, StyleProps, ROOT_NODE_ID,
@@ -106,18 +107,18 @@ fn base_reset_css_and_compact_formatting_omit_defaults_and_avoid_font_shorthand(
 #[test]
 fn raw_style_props_capture_typography_shadow_overflow_and_exclude_from_html_attrs() {
     for key in [
-        "font-weight",
-        "fontWeight",
-        "text-align",
-        "textAlign",
-        "box-shadow",
-        "boxShadow",
-        "overflow",
-        "resizeMode",
-        "objectFit",
-        "object-fit",
+        prop_keys::FONT_WEIGHT,
+        prop_keys::TEXT_ALIGN,
+        prop_keys::BOX_SHADOW,
+        prop_keys::OVERFLOW,
+        prop_keys::FLEX_WRAP,
+        prop_keys::RESIZE_MODE,
     ] {
         assert!(is_raw_style_prop(key), "{key} must route to RawStyleProps");
+    }
+    // Alias spellings never reach the backend: the builder canonicalizes them at encode time.
+    for alias in ["fontWeight", "textAlign", "boxShadow", "flexWrap", "objectFit", "object-fit"] {
+        assert!(!is_raw_style_prop(alias), "{alias} is not a canonical wire key");
     }
     assert!(!is_raw_style_prop("testID"));
     assert!(!is_raw_style_prop("href"));
@@ -711,8 +712,7 @@ fn pack_web_attrs(attrs: &[(&str, &str)]) -> Vec<u8> {
 #[test]
 fn native_view_web_element_blur_webview_and_video_ssr_hydration_and_commands() {
     use crate::native_view::{
-        is_safe_web_attr, is_safe_web_url, validate_web_element_tag, NATIVE_VIEW_KIND_PROP_KEY,
-        NATIVE_VIEW_PROPS_PROP_KEY,
+        is_safe_web_attr, is_safe_web_url, validate_web_element_tag,
     };
     use crate::{BlurMaterial, NativeValueRef};
 
@@ -780,28 +780,28 @@ fn native_view_web_element_blur_webview_and_video_ssr_hydration_and_commands() {
 
     let mut b = CommandBufferBuilder::new(1, 1);
     b.create_node(2, ComponentKind::Custom, Some("nve.blur_surface"));
-    b.set_raw_prop(2, NATIVE_VIEW_KIND_PROP_KEY, &RawPropValue::String("nve.blur_surface".into()));
-    b.set_raw_prop(2, NATIVE_VIEW_PROPS_PROP_KEY, &RawPropValue::Bytes(blur_bytes));
+    b.set_raw_prop(2, prop_keys::NATIVE_KIND, &RawPropValue::String(prop_keys::KIND_BLUR_SURFACE.into()));
+    b.set_raw_prop(2, prop_keys::NATIVE_PROPS, &RawPropValue::Bytes(blur_bytes));
 
     b.create_node(3, ComponentKind::Custom, Some("nve.web_view"));
-    b.set_raw_prop(3, NATIVE_VIEW_KIND_PROP_KEY, &RawPropValue::String("nve.web_view".into()));
-    b.set_raw_prop(3, NATIVE_VIEW_PROPS_PROP_KEY, &RawPropValue::Bytes(webview_bytes));
+    b.set_raw_prop(3, prop_keys::NATIVE_KIND, &RawPropValue::String("nve.web_view".into()));
+    b.set_raw_prop(3, prop_keys::NATIVE_PROPS, &RawPropValue::Bytes(webview_bytes));
 
     b.create_node(4, ComponentKind::Custom, Some("nve.video_player"));
-    b.set_raw_prop(4, NATIVE_VIEW_KIND_PROP_KEY, &RawPropValue::String("nve.video_player".into()));
-    b.set_raw_prop(4, NATIVE_VIEW_PROPS_PROP_KEY, &RawPropValue::Bytes(video_bytes));
+    b.set_raw_prop(4, prop_keys::NATIVE_KIND, &RawPropValue::String("nve.video_player".into()));
+    b.set_raw_prop(4, prop_keys::NATIVE_PROPS, &RawPropValue::Bytes(video_bytes));
 
     b.create_node(5, ComponentKind::Custom, Some("web.svg"));
-    b.set_raw_prop(5, NATIVE_VIEW_KIND_PROP_KEY, &RawPropValue::String("web.svg".into()));
-    b.set_raw_prop(5, NATIVE_VIEW_PROPS_PROP_KEY, &RawPropValue::Bytes(svg_bytes));
+    b.set_raw_prop(5, prop_keys::NATIVE_KIND, &RawPropValue::String("web.svg".into()));
+    b.set_raw_prop(5, prop_keys::NATIVE_PROPS, &RawPropValue::Bytes(svg_bytes));
 
     b.create_node(6, ComponentKind::Custom, Some("web.my-chart"));
-    b.set_raw_prop(6, NATIVE_VIEW_KIND_PROP_KEY, &RawPropValue::String("web.my-chart".into()));
-    b.set_raw_prop(6, NATIVE_VIEW_PROPS_PROP_KEY, &RawPropValue::Bytes(custom_bytes));
+    b.set_raw_prop(6, prop_keys::NATIVE_KIND, &RawPropValue::String("web.my-chart".into()));
+    b.set_raw_prop(6, prop_keys::NATIVE_PROPS, &RawPropValue::Bytes(custom_bytes));
 
     b.create_node(7, ComponentKind::Custom, Some("web.script"));
-    b.set_raw_prop(7, NATIVE_VIEW_KIND_PROP_KEY, &RawPropValue::String("web.script".into()));
-    b.set_raw_prop(7, NATIVE_VIEW_PROPS_PROP_KEY, &RawPropValue::Bytes(bad_script_bytes));
+    b.set_raw_prop(7, prop_keys::NATIVE_KIND, &RawPropValue::String("web.script".into()));
+    b.set_raw_prop(7, prop_keys::NATIVE_PROPS, &RawPropValue::Bytes(bad_script_bytes));
 
     b.set_children(ROOT_NODE_ID, &[2, 3, 4, 5, 6, 7]);
     b.commit(true);
@@ -881,11 +881,11 @@ fn native_view_web_element_blur_webview_and_video_ssr_hydration_and_commands() {
     assert_eq!(vp.position_ms, 12_345);
     assert!((vp.volume - 0.42).abs() < 1e-6);
 
-    // 5. Shorthand aliases ("nve.blur", "nve.webview", "nve.video", "nve.native.kind") + corrupt buffer resilience.
+    // 5. The builder canonicalizes shorthand aliases ("nve.blur", "nve.native.kind") + corrupt buffer resilience.
     let mut b3 = CommandBufferBuilder::new(1, 3);
     b3.create_node(10, ComponentKind::Custom, None);
     b3.set_raw_prop(10, "nve.native.kind", &RawPropValue::String("nve.blur".into()));
-    b3.set_raw_prop(10, NATIVE_VIEW_PROPS_PROP_KEY, &RawPropValue::Bytes(vec![0xFF, 0x00]));
+    b3.set_raw_prop(10, prop_keys::NATIVE_PROPS, &RawPropValue::Bytes(vec![0xFF, 0x00]));
     b3.dispatch_command(3, "navigate", &[0x00, 0x01, 0x02]);
     b3.commit(true);
     backend.submit_frame(b3.finish()).unwrap();

@@ -9,6 +9,7 @@ pub mod hash;
 pub mod host;
 mod layout_asserts;
 pub mod num;
+pub mod prop_keys;
 pub mod scene;
 pub mod value;
 

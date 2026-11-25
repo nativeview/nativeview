@@ -1,4 +1,4 @@
-use crate::{FrameId, NodeId, SurfaceId};
+use crate::{prop_keys, FrameId, NodeId, SurfaceId};
 
 use super::types::{ComponentKind, LayoutProps, Opcode, RawPropValue, RawPropValueRef, StyleProps};
 use super::{HEADER_SIZE, NVE_ABI_MAGIC, NVE_ABI_VERSION};
@@ -65,7 +65,7 @@ impl CommandBufferBuilder {
 
     #[inline(always)]
     pub fn create_node(&mut self, node_id: NodeId, kind: ComponentKind, custom_name: Option<&str>) {
-        let name_bytes = custom_name.unwrap_or("").as_bytes();
+        let name_bytes = prop_keys::canonical_native_kind(custom_name.unwrap_or("")).as_bytes();
         let len = u16::try_from(name_bytes.len()).expect("custom component name too long");
         let nid = node_id.to_le_bytes();
         let kind_b = (kind as u16).to_le_bytes();
@@ -229,8 +229,17 @@ impl CommandBufferBuilder {
     }
 
     /// Writes a borrowed raw property without requiring heap allocation for string or byte payloads.
+    /// The key (and a native view kind value) is written in its canonical spelling
+    /// ([`prop_keys::canonical_prop_key`]).
     #[inline(always)]
     pub fn set_raw_prop_ref(&mut self, node_id: NodeId, key: &str, value: RawPropValueRef<'_>) {
+        let key = prop_keys::canonical_prop_key(key);
+        let value = match value {
+            RawPropValueRef::String(kind) if key == prop_keys::NATIVE_KIND => {
+                RawPropValueRef::String(prop_keys::canonical_native_kind(kind))
+            }
+            other => other,
+        };
         let key_bytes = key.as_bytes();
         let key_len = u16::try_from(key_bytes.len()).expect("prop key too long");
         let nid = node_id.to_le_bytes();

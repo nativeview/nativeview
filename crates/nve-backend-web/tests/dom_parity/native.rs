@@ -5,14 +5,14 @@
 use nve_abi::{
     CommandBufferBuilder, ComponentKind as K, LayoutProps, RawPropValue as V, ROOT_NODE_ID as ROOT,
 };
+use nve_abi::prop_keys::{
+    KIND_BLUR_SURFACE, KIND_VIDEO_PLAYER, KIND_WEB_VIEW, NATIVE_KIND, NATIVE_PROPS,
+};
 use nve_backend_web::native_view::{
     allowlisted_builtin_web_tag, decode_video_player_command, decode_web_view_command,
     is_safe_web_attr, is_safe_web_url, validate_web_element_tag, BlurMaterial, NativePropDecoder,
-    VideoPlayerCommand, WebViewCommand, KIND_BLUR_ALIAS, KIND_BLUR_SURFACE, KIND_VIDEO_ALIAS,
-    KIND_VIDEO_PLAYER, KIND_WEB_VIEW, KIND_WEB_VIEW_ALIAS, MAX_NATIVE_CMD_ARGS,
-    MAX_NATIVE_PROP_FIELDS, NATIVE_CMD_MAGIC, NATIVE_CMD_VERSION, NATIVE_PROPS_MAGIC,
-    NATIVE_PROPS_VERSION, NATIVE_VIEW_KIND_PROP_ALIAS, NATIVE_VIEW_KIND_PROP_KEY,
-    NATIVE_VIEW_PROPS_PROP_ALIAS, NATIVE_VIEW_PROPS_PROP_KEY,
+    VideoPlayerCommand, WebViewCommand, MAX_NATIVE_CMD_ARGS, MAX_NATIVE_PROP_FIELDS,
+    NATIVE_CMD_MAGIC, NATIVE_CMD_VERSION, NATIVE_PROPS_MAGIC, NATIVE_PROPS_VERSION,
 };
 use nve_backend_web::NativeValueRef as N;
 use nve_engine::RenderBackend;
@@ -103,8 +103,8 @@ pub fn element(tag: &str, attrs: &[(&str, &str)]) -> Vec<u8> {
 pub fn s(v: &str) -> V {
     V::String(v.into())
 }
-const PROPS: &str = NATIVE_VIEW_PROPS_PROP_KEY;
-const KIND: &str = NATIVE_VIEW_KIND_PROP_KEY;
+const PROPS: &str = NATIVE_PROPS;
+const KIND: &str = NATIVE_KIND;
 
 fn custom(b: &mut CommandBufferBuilder, id: u32, name: &str, props: Option<Vec<u8>>) {
     b.create_node(id, K::Custom, Some(name));
@@ -120,11 +120,11 @@ pub fn scenarios() -> Vec<(&'static str, Vec<Vec<u8>>)> {
         frame(|b| {
             custom(b, 2, "Chart📈", None);
             custom(b, 3, KIND_BLUR_SURFACE, None);
-            custom(b, 4, KIND_WEB_VIEW_ALIAS, None);
+            custom(b, 4, KIND_WEB_VIEW, None);
             custom(
                 b,
                 5,
-                KIND_VIDEO_ALIAS,
+                KIND_VIDEO_PLAYER,
                 Some(video(
                     "https://cdn.example/v.mp4",
                     [true, false, true, true],
@@ -139,7 +139,7 @@ pub fn scenarios() -> Vec<(&'static str, Vec<Vec<u8>>)> {
             ];
             custom(b, 6, "web.progress", Some(element("progress", &attrs)));
             b.create_node(7, K::Custom, None);
-            b.set_raw_prop(7, KIND, &s(KIND_BLUR_ALIAS));
+            b.set_raw_prop(7, KIND, &s(KIND_BLUR_SURFACE));
             b.set_raw_prop(
                 7,
                 PROPS,
@@ -165,33 +165,33 @@ pub fn scenarios() -> Vec<(&'static str, Vec<Vec<u8>>)> {
             custom(
                 b,
                 15,
-                KIND_WEB_VIEW_ALIAS,
+                KIND_WEB_VIEW,
                 Some(web(" javascript:alert(1)", true)),
             );
-            custom(b, 16, KIND_BLUR_ALIAS, Some(b"NVNX\x01\x00\x00".to_vec()));
-            custom(b, 17, KIND_BLUR_ALIAS, Some(blur(9, 1.0, None)));
+            custom(b, 16, KIND_BLUR_SURFACE, Some(b"NVNX\x01\x00\x00".to_vec()));
+            custom(b, 17, KIND_BLUR_SURFACE, Some(blur(9, 1.0, None)));
             custom(
                 b,
                 18,
-                KIND_BLUR_ALIAS,
+                KIND_BLUR_SURFACE,
                 Some(blur(BlurMaterial::UltraThin as u32, 2.0, None)),
             );
             custom(
                 b,
                 19,
-                KIND_BLUR_ALIAS,
+                KIND_BLUR_SURFACE,
                 Some(blur(BlurMaterial::Thin as u32, -1.0, Some(0xff00_00ff))),
             );
             custom(
                 b,
                 20,
-                KIND_BLUR_ALIAS,
+                KIND_BLUR_SURFACE,
                 Some(blur(BlurMaterial::Chrome as u32, 0.333, Some(0))),
             );
             custom(
                 b,
                 21,
-                KIND_BLUR_ALIAS,
+                KIND_BLUR_SURFACE,
                 Some(blur(BlurMaterial::SystemMaterial as u32, 0.1234, None)),
             );
             custom(
@@ -212,11 +212,11 @@ pub fn scenarios() -> Vec<(&'static str, Vec<Vec<u8>>)> {
             b.create_node(24, K::Custom, Some(KIND_WEB_VIEW));
             b.set_raw_prop(
                 24,
-                NATIVE_VIEW_PROPS_PROP_ALIAS,
+                PROPS,
                 &V::Bytes(web("/relative/page", true)),
             );
             b.create_node(25, K::Custom, None);
-            b.set_raw_prop(25, NATIVE_VIEW_KIND_PROP_ALIAS, &s("web.details"));
+            b.set_raw_prop(25, KIND, &s("web.details"));
             // Duplicate field ids: the first occurrence wins.
             let dup = nvnp(&[
                 (1, N::Str("https://first.example/")),
@@ -227,7 +227,7 @@ pub fn scenarios() -> Vec<(&'static str, Vec<Vec<u8>>)> {
             custom(
                 b,
                 27,
-                KIND_BLUR_ALIAS,
+                KIND_BLUR_SURFACE,
                 Some(blur(BlurMaterial::Thin as u32, 0.00125, None)),
             ); // f32: 0.02px, f64: 0.01px
             b.set_layout(
@@ -394,16 +394,11 @@ pub fn facts() -> (Vec<J>, Named, Named) {
         ("NVE_NV_CMD_MAGIC", utf8(&NATIVE_CMD_MAGIC)),
         ("NVE_NV_CMD_VERSION", J::n(NATIVE_CMD_VERSION)),
         ("NVE_NV_MAX_CMD_ARGS", J::n(MAX_NATIVE_CMD_ARGS)),
-        ("NVE_NV_KIND_KEY", J::s(NATIVE_VIEW_KIND_PROP_KEY)),
-        ("NVE_NV_KIND_KEY_ALIAS", J::s(NATIVE_VIEW_KIND_PROP_ALIAS)),
-        ("NVE_NV_PROPS_KEY", J::s(NATIVE_VIEW_PROPS_PROP_KEY)),
-        ("NVE_NV_PROPS_KEY_ALIAS", J::s(NATIVE_VIEW_PROPS_PROP_ALIAS)),
+        ("NVE_NV_KIND_KEY", J::s(NATIVE_KIND)),
+        ("NVE_NV_PROPS_KEY", J::s(NATIVE_PROPS)),
         ("NVE_NV_KIND_BLUR", J::s(KIND_BLUR_SURFACE)),
-        ("NVE_NV_KIND_BLUR_ALIAS", J::s(KIND_BLUR_ALIAS)),
         ("NVE_NV_KIND_WEB_VIEW", J::s(KIND_WEB_VIEW)),
-        ("NVE_NV_KIND_WEB_VIEW_ALIAS", J::s(KIND_WEB_VIEW_ALIAS)),
         ("NVE_NV_KIND_VIDEO", J::s(KIND_VIDEO_PLAYER)),
-        ("NVE_NV_KIND_VIDEO_ALIAS", J::s(KIND_VIDEO_ALIAS)),
     ];
     (records, consts, enum_facts())
 }

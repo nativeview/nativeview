@@ -54,7 +54,9 @@ fn dom_spec_parses_records_str_consts_and_enum_strings() {
         magics,
         [("NVE_DRAW_MAGIC", "NVE_DRAW1"), ("NVE_KEYDOWN_MAGIC", "NK1")]
     );
-    assert_eq!(dom.str_consts.len(), 3);
+    // 3 draw/keydown consts + the 14 canonical `NVE_KEY_*` raw-prop keys.
+    assert_eq!(dom.str_consts.len(), 17);
+    assert!(dom.str_consts.iter().any(|c| c.name == "NVE_KEY_FLEX_WRAP" && c.value == "flex-wrap"));
 
     let layout = dom.find_record("NveRecSetLayout").expect("NveRecSetLayout");
     assert_eq!(layout.expected_size, Some(81));

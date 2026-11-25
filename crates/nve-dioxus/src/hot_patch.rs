@@ -5,6 +5,7 @@
 //! `target_test_id`, `node_path`, or exact `text_replacements`, never spraying
 //! `attr_updates` or text overwrites onto unrelated sibling nodes.
 
+use nve_abi::prop_keys::{self, canonical_prop_key};
 use nve_abi::{ComponentKind, NodeId, ROOT_NODE_ID};
 use nve_engine::HotPatchMsg;
 
@@ -12,7 +13,7 @@ use crate::NveMutationWriter;
 
 #[inline]
 pub(crate) fn is_test_id_attr_name(name: &str) -> bool {
-    matches!(name, "testID" | "data-testid" | "test_id")
+    matches!(canonical_prop_key(name), prop_keys::TEST_ID | "data-testid")
 }
 
 impl NveMutationWriter {
@@ -43,7 +44,7 @@ impl NveMutationWriter {
         }
     }
 
-    /// Collects all live nodes whose `test_id` (`testID` / `data-testid` / `test_id`) equals `tid`,
+    /// Collects all live nodes whose `test_id` (`testID` / `data-testid`) equals `tid`,
     /// sorted deterministically by `NodeId`.
     fn collect_nodes_by_test_id(&self, tid: &str, out: &mut Vec<NodeId>) {
         out.clear();
@@ -324,7 +325,7 @@ mod tests {
                     node_id,
                     key,
                     value: RawPropValue::String(s),
-                } if key == "testID" || key == "data-testid" || key == "test_id" => {
+                } if key == nve_abi::prop_keys::TEST_ID || key == "data-testid" => {
                     nodes.entry(node_id).or_default().test_id = Some(s);
                 }
                 _ => {}

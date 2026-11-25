@@ -347,9 +347,7 @@ nve::NativeViewAdapter make_webview_adapter() {
 
 void register_apple_native_views(nve::NativeViewRegistry &registry) {
   registry.register_adapter(nve::kNativeKindBlurSurface, make_blur_adapter());
-  registry.register_adapter(nve::kNativeKindBlurAlias, make_blur_adapter());
   registry.register_adapter(nve::kNativeKindWebView, make_webview_adapter());
-  registry.register_adapter(nve::kNativeKindWebViewAlias, make_webview_adapter());
 }
 
 void bind_apple_native_views_to_fabric_host(
@@ -357,9 +355,7 @@ void bind_apple_native_views_to_fabric_host(
     nve::NativeViewRegistry &registry) {
   if (host == nullptr) return;
   registry.bind_to_fabric_host(host, nve::kNativeKindBlurSurface);
-  registry.bind_to_fabric_host(host, nve::kNativeKindBlurAlias);
   registry.bind_to_fabric_host(host, nve::kNativeKindWebView);
-  registry.bind_to_fabric_host(host, nve::kNativeKindWebViewAlias);
 }
 
 NvePlatformView * _Nullable native_view_for_node(

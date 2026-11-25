@@ -1003,7 +1003,7 @@ struct CanvasSparklineApp {
     } else if (self->stage == 1) {
       set_raw_bytes(2u, "drawList", self->draw_bytes);
     } else if (self->stage == 2) {
-      set_raw_str(2u, "draw_list", self->draw_b64);
+      set_raw_str(2u, "drawList", self->draw_b64);
     }
 
     self->push<uint8_t>(NVE_OP_COMMIT);
@@ -2225,9 +2225,7 @@ int main() {
       nve::NativeViewRegistry registry;
       nve::apple::register_apple_native_views(registry);
       assert(registry.supports(nve::kNativeKindBlurSurface));
-      assert(registry.supports(nve::kNativeKindBlurAlias));
       assert(registry.supports(nve::kNativeKindWebView));
-      assert(registry.supports(nve::kNativeKindWebViewAlias));
       assert(!nve::apple::is_safe_apple_webview_url("javascript:alert(1)"));
       assert(nve::apple::is_safe_apple_webview_url("https://nve.dev/docs"));
 

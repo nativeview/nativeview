@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use nve_abi::{
+use nve_abi::{prop_keys, 
     ComponentKind, Dimension, FlexAlign, FlexDirection, FlexJustify, LayoutProps, NodeId,
     StyleProps,
 };
@@ -245,7 +245,7 @@ impl LayoutEngine for TaffyLayoutEngine {
 
     fn set_raw_layout_prop(&mut self, id: NodeId, key: &str, value: &str) {
         match key {
-            "flex-wrap" | "flexWrap" => {
+            prop_keys::FLEX_WRAP => {
                 let wrap = parse_raw_flex_wrap(value);
                 let Some(slot) = self.slots.get_mut(id) else {
                     return;
@@ -255,7 +255,7 @@ impl LayoutEngine for TaffyLayoutEngine {
                     self.sync_node_style(id, None);
                 }
             }
-            "font-weight" | "fontWeight" => {
+            prop_keys::FONT_WEIGHT => {
                 let weight = parse_raw_font_weight(value);
                 let Some(slot) = self.slots.get(id) else {
                     return;

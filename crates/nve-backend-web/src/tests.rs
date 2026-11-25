@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use nve_abi::prop_keys;
 use nve_abi::events::{decode_keydown_bytes, DecodedKeyDown, KEYDOWN_WIRE_MAGIC};
 use nve_abi::{
     ColorRgba, CommandBufferBuilder, ComponentKind, Dimension, EdgeInsets, EventMask, EventPayload,
@@ -341,10 +342,10 @@ fn maps_image_resize_mode_alt_and_src_in_mirror_and_html() {
     let mut web = WebBackend::new();
     let mut b = CommandBufferBuilder::new(1, 1);
     for (idx, (id, prop_key, prop_val)) in [
-        (2u32, "resizeMode", "cover"),
-        (3u32, "resize_mode", "contain"),
-        (4u32, "objectFit", "stretch"),
-        (5u32, "resizeMode", "center"),
+        (2u32, prop_keys::RESIZE_MODE, "cover"),
+        (3u32, prop_keys::RESIZE_MODE, "contain"),
+        (4u32, prop_keys::RESIZE_MODE, "stretch"),
+        (5u32, prop_keys::RESIZE_MODE, "center"),
     ]
     .into_iter()
     .enumerate()
@@ -352,7 +353,7 @@ fn maps_image_resize_mode_alt_and_src_in_mirror_and_html() {
         b.create_node(id, ComponentKind::Image, None);
         b.set_raw_prop(
             id,
-            if idx == 3 { "uri" } else { "src" },
+            prop_keys::SRC,
             &RawPropValue::String(format!("https://example.com/img{idx}.png")),
         );
         b.set_raw_prop(
@@ -386,14 +387,52 @@ fn maps_image_resize_mode_alt_and_src_in_mirror_and_html() {
     let mut b2 = CommandBufferBuilder::new(1, 2);
     b2.set_raw_prop(
         2,
-        "resizeMode",
+        prop_keys::RESIZE_MODE,
         &RawPropValue::I64(ImageResizeMode::Contain.to_u8() as i64),
     );
-    b2.set_raw_prop(3, "resizeMode", &RawPropValue::Null);
+    b2.set_raw_prop(3, prop_keys::RESIZE_MODE, &RawPropValue::Null);
     b2.commit(true);
     web.submit_frame(b2.finish()).unwrap();
     assert_eq!(web.node(2).unwrap().raw_style.object_fit, Some("contain"));
     assert_eq!(web.node(3).unwrap().raw_style.object_fit, None);
+}
+
+/// The builder writes one spelling per logical key, so the mirror only ever holds canonical keys
+/// and every alias spelling behaves exactly like its canonical key.
+#[test]
+fn builder_canonicalizes_alias_prop_keys_so_the_mirror_holds_one_spelling() {
+    let mut web = WebBackend::new();
+    let mut b = CommandBufferBuilder::new(1, 1);
+    b.create_node(2, ComponentKind::Image, None);
+    for (key, val) in [
+        ("uri", "https://example.com/a.png"),
+        ("object_fit", "contain"),
+        ("test_id", "avatar"),
+        ("accessibility_label", "Avatar"),
+        ("read_only", "true"),
+        ("flexWrap", "wrap"),
+        ("fontWeight", "700"),
+    ] {
+        b.set_raw_prop(2, key, &RawPropValue::String(val.into()));
+    }
+    b.set_children(ROOT_NODE_ID, &[2]);
+    b.commit(true);
+    web.submit_frame(b.finish()).unwrap();
+
+    let node = web.node(2).unwrap();
+    for key in [prop_keys::SRC, prop_keys::TEST_ID, prop_keys::ACCESSIBILITY_LABEL, prop_keys::READ_ONLY] {
+        assert!(node.raw_props.contains_key(key), "{key} missing");
+    }
+    for alias in ["uri", "object_fit", "test_id", "accessibility_label", "read_only", "flexWrap", "fontWeight"] {
+        assert!(!node.raw_props.contains_key(alias), "{alias} leaked onto the wire");
+    }
+    assert_eq!(node.raw_style.object_fit, Some("contain"));
+    assert_eq!(node.raw_style.flex_wrap.as_deref(), Some("wrap"));
+    assert_eq!(node.raw_style.font_weight.as_deref(), Some("700"));
+    let html = web.render_html();
+    assert!(html.contains("src=\"https://example.com/a.png\""), "{html}");
+    assert!(html.contains("aria-label=\"Avatar\""), "{html}");
+    assert!(html.contains("flex-wrap:wrap;"), "{html}");
 }
 
 #[test]
@@ -426,11 +465,11 @@ fn decodes_nve_draw1_canvas_ops_and_handles_corrupt_or_null_draw_lists() {
     let mut web = WebBackend::new();
     let mut b = CommandBufferBuilder::new(1, 1);
     b.create_node(2, ComponentKind::SkiaCanvas, None);
-    b.set_raw_prop(2, "drawList", &RawPropValue::Bytes(raw_bytes));
+    b.set_raw_prop(2, prop_keys::DRAW_LIST, &RawPropValue::Bytes(raw_bytes));
     b.create_node(3, ComponentKind::SkiaCanvas, None);
-    b.set_raw_prop(3, "draw_list", &RawPropValue::String(spark_attr));
+    b.set_raw_prop(3, prop_keys::DRAW_LIST, &RawPropValue::String(spark_attr));
     b.create_node(4, ComponentKind::SkiaCanvas, None);
-    b.set_raw_prop(4, "drawList", &RawPropValue::Bytes(b"CORRUPT".to_vec()));
+    b.set_raw_prop(4, prop_keys::DRAW_LIST, &RawPropValue::Bytes(b"CORRUPT".to_vec()));
     b.set_children(ROOT_NODE_ID, &[2, 3, 4]);
     b.commit(true);
     web.submit_frame(b.finish()).unwrap();

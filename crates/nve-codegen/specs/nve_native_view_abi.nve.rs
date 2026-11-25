@@ -42,41 +42,21 @@ pub const NVE_NV_MAX_CMD_ARGS: u32 = 64;
 #[nve_hybrid_const]
 pub const NVE_NV_KIND_KEY: &str = "nve.native_kind";
 
-/// Alias of `NVE_NV_KIND_KEY`.
-#[nve_hybrid_const]
-pub const NVE_NV_KIND_KEY_ALIAS: &str = "nve.native.kind";
-
 /// Raw prop carrying the `NVNP` buffer of a native view.
 #[nve_hybrid_const]
 pub const NVE_NV_PROPS_KEY: &str = "nve.native_props";
-
-/// Alias of `NVE_NV_PROPS_KEY`.
-#[nve_hybrid_const]
-pub const NVE_NV_PROPS_KEY_ALIAS: &str = "nve.native.props";
 
 /// CSS backdrop-blur surface (`<div>`).
 #[nve_hybrid_const]
 pub const NVE_NV_KIND_BLUR: &str = "nve.blur_surface";
 
-/// Alias of `NVE_NV_KIND_BLUR`.
-#[nve_hybrid_const]
-pub const NVE_NV_KIND_BLUR_ALIAS: &str = "nve.blur";
-
 /// Sandboxed `<iframe>` web view.
 #[nve_hybrid_const]
 pub const NVE_NV_KIND_WEB_VIEW: &str = "nve.web_view";
 
-/// Alias of `NVE_NV_KIND_WEB_VIEW`.
-#[nve_hybrid_const]
-pub const NVE_NV_KIND_WEB_VIEW_ALIAS: &str = "nve.webview";
-
 /// `<video>` player.
 #[nve_hybrid_const]
 pub const NVE_NV_KIND_VIDEO: &str = "nve.video_player";
-
-/// Alias of `NVE_NV_KIND_VIDEO`.
-#[nve_hybrid_const]
-pub const NVE_NV_KIND_VIDEO_ALIAS: &str = "nve.video";
 
 /// Kind prefix of an allowlisted DOM passthrough element (`"web.<tag>"`).
 #[nve_hybrid_const]

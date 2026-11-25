@@ -1,6 +1,6 @@
 //! Frame flush, dirty-set coalescing, and inherited `Text` style propagation for `NveMutationWriter`.
 
-use nve_abi::{ComponentKind, NodeId, RawPropValue};
+use nve_abi::{prop_keys, ComponentKind, NodeId, RawPropValue};
 
 use super::{NveMutationWriter, TextStyleWalkEntry};
 
@@ -124,10 +124,10 @@ impl NveMutationWriter {
                     && child.font_weight.as_deref() != entry.font_weight.as_deref()
                 {
                     match &entry.font_weight {
-                        Some(w) => self.builder.set_raw_prop_str(cid, "font-weight", w),
+                        Some(w) => self.builder.set_raw_prop_str(cid, prop_keys::FONT_WEIGHT, w),
                         None => self
                             .builder
-                            .set_raw_prop(cid, "font-weight", &RawPropValue::Null),
+                            .set_raw_prop(cid, prop_keys::FONT_WEIGHT, &RawPropValue::Null),
                     }
                     child.font_weight = entry.font_weight.clone();
                 }
@@ -135,10 +135,10 @@ impl NveMutationWriter {
                     && child.text_align.as_deref() != entry.text_align.as_deref()
                 {
                     match &entry.text_align {
-                        Some(a) => self.builder.set_raw_prop_str(cid, "text-align", a),
+                        Some(a) => self.builder.set_raw_prop_str(cid, prop_keys::TEXT_ALIGN, a),
                         None => self
                             .builder
-                            .set_raw_prop(cid, "text-align", &RawPropValue::Null),
+                            .set_raw_prop(cid, prop_keys::TEXT_ALIGN, &RawPropValue::Null),
                     }
                     child.text_align = entry.text_align.clone();
                 }

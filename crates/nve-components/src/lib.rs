@@ -31,20 +31,6 @@ pub fn resolve_tag(tag: &str) -> (ComponentKind, Option<&str>) {
     }
 }
 
-/// Returns the canonical kebab-case raw prop key for inline CSS declarations that are
-/// forwarded via `raw_props` rather than stored in the binary ABI `LayoutProps`/`StyleProps`.
-#[inline]
-pub fn canonical_raw_style_key(key: &str) -> Option<&'static str> {
-    match key {
-        "font-weight" | "fontWeight" => Some("font-weight"),
-        "text-align" | "textAlign" => Some("text-align"),
-        "box-shadow" | "boxShadow" => Some("box-shadow"),
-        "overflow" => Some("overflow"),
-        "flex-wrap" | "flexWrap" => Some("flex-wrap"),
-        _ => None,
-    }
-}
-
 /// Parses inline/shorthand CSS-like or RN-like attribute key/value pairs directly into typed
 /// `LayoutProps` and `StyleProps` — avoiding `folly::dynamic` string parsing in C++.
 pub fn apply_typed_attr(
@@ -58,7 +44,7 @@ pub fn apply_typed_attr(
 
 /// Parses inline/shorthand CSS-like or RN-like attributes into typed `LayoutProps` and
 /// `StyleProps`, invoking `on_raw(canonical_key, value)` for recognized non-ABI inline `style`
-/// declarations (`font-weight`, `text-align`, `box-shadow`, `overflow`) so callers can forward
+/// declarations ([`nve_abi::prop_keys::is_raw_style_key`]) so callers can forward
 /// them via `raw_props` with zero ABI breakage.
 pub fn apply_typed_attr_with_raw<F>(
     layout: &mut LayoutProps,
@@ -78,8 +64,9 @@ where
                 if k.is_empty() || v.is_empty() {
                     continue;
                 }
+                let canonical = nve_abi::prop_keys::canonical_prop_key(k);
                 if !apply_typed_attr_single(layout, style, k, v)
-                    && let Some(canonical) = canonical_raw_style_key(k)
+                    && nve_abi::prop_keys::is_raw_style_key(canonical)
                 {
                     on_raw(canonical, v);
                 }

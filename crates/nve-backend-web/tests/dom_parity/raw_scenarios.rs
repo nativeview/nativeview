@@ -21,6 +21,9 @@ pub fn raw_prop_scenarios() -> Vec<(&'static str, Vec<Vec<u8>>)> {
                     b.set_raw_prop(2, "text-align", &s("center"));
                     b.set_raw_prop(2, "boxShadow", &s("0 1px 2px rgba(0,0,0,0.25)"));
                     b.set_raw_prop(2, "overflow", &s("hidden"));
+                    b.set_raw_prop(2, "flexWrap", &s(" wrap "));
+                    b.set_raw_prop(3, "flex_wrap", &s("NoWrap"));
+                    b.set_raw_prop(4, "flex-wrap", &s("wrap-reverse"));
                     b.set_raw_prop(3, "font_weight", &V::I64(700));
                     b.set_raw_prop(3, "textAlign", &s("LEFT"));
                     b.set_raw_prop(3, "box_shadow", &s("None"));
@@ -39,6 +42,8 @@ pub fn raw_prop_scenarios() -> Vec<(&'static str, Vec<Vec<u8>>)> {
                 frame(|b| {
                     b.set_raw_prop(2, "fontWeight", &V::Null);
                     b.set_raw_prop(2, "overflow", &s("scroll"));
+                    b.set_raw_prop(2, "flex-wrap", &V::Null);
+                    b.set_raw_prop(3, "flex-wrap", &s("wrap"));
                     b.set_raw_prop(3, "font_weight", &V::Bytes(vec![1, 2]));
                     b.set_raw_prop(4, "box-shadow", &s("inset 0 0 0 1px #00ff00"));
                 }),

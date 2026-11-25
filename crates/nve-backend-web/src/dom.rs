@@ -5,7 +5,7 @@
 use core::fmt::Write as _;
 use nve_abi::hash::HashSet;
 
-use nve_abi::{ComponentKind, NodeId, RawPropValue, ROOT_NODE_ID};
+use nve_abi::{prop_keys, ComponentKind, NodeId, RawPropValue, ROOT_NODE_ID};
 #[cfg(target_arch = "wasm32")]
 use nve_abi::Dimension;
 #[cfg(target_arch = "wasm32")]
@@ -58,25 +58,25 @@ pub fn map_a11y_or_input_attr<'a>(
     value: &'a RawPropValue,
 ) -> Option<MappedHtmlAttr<'a>> {
     match key {
-        "accessibilityLabel" | "accessibility_label" => match value {
+        prop_keys::ACCESSIBILITY_LABEL => match value {
             RawPropValue::String(s) if !s.is_empty() => Some(MappedHtmlAttr::Set("aria-label", s)),
             _ => Some(MappedHtmlAttr::Remove("aria-label")),
         },
-        "accessibilityRole" | "accessibility_role" => match value {
+        prop_keys::ACCESSIBILITY_ROLE => match value {
             RawPropValue::String(s) if !s.is_empty() => Some(MappedHtmlAttr::Set("role", s)),
             _ => Some(MappedHtmlAttr::Remove("role")),
         },
-        "accessibilityHint" | "accessibility_hint" => match value {
+        prop_keys::ACCESSIBILITY_HINT => match value {
             RawPropValue::String(s) if !s.is_empty() => {
                 Some(MappedHtmlAttr::Set("aria-description", s))
             }
             _ => Some(MappedHtmlAttr::Remove("aria-description")),
         },
         "disabled" => Some(MappedHtmlAttr::Disabled(is_truthy_raw_prop(value))),
-        "secureTextEntry" | "secure_text_entry" if kind == ComponentKind::TextInput => {
+        prop_keys::SECURE_TEXT_ENTRY if kind == ComponentKind::TextInput => {
             Some(MappedHtmlAttr::InputPassword(is_truthy_raw_prop(value)))
         }
-        "readOnly" | "read_only" | "readonly" => {
+        prop_keys::READ_ONLY => {
             Some(MappedHtmlAttr::ReadOnly(is_truthy_raw_prop(value)))
         }
         _ => None,
@@ -122,11 +122,7 @@ impl WebBackend {
         }
 
         if el.kind == ComponentKind::Image {
-            if let Some(RawPropValue::String(src)) = el
-                .raw_props
-                .get("src")
-                .or_else(|| el.raw_props.get("uri"))
-            {
+            if let Some(RawPropValue::String(src)) = el.raw_props.get(prop_keys::SRC) {
                 write_attr("src", src, out);
             }
             if let Some(RawPropValue::String(alt)) = el.raw_props.get("alt") {
@@ -138,33 +134,24 @@ impl WebBackend {
             out.push('"');
         }
 
-        if let Some(RawPropValue::String(label)) = el.raw_props.get("accessibilityLabel").or_else(|| el.raw_props.get("accessibility_label")) && !label.is_empty() {
+        if let Some(RawPropValue::String(label)) = el.raw_props.get(prop_keys::ACCESSIBILITY_LABEL) && !label.is_empty() {
             write_attr("aria-label", label, out);
         }
-        if let Some(RawPropValue::String(role)) = el.raw_props.get("accessibilityRole").or_else(|| el.raw_props.get("accessibility_role")) && !role.is_empty() {
+        if let Some(RawPropValue::String(role)) = el.raw_props.get(prop_keys::ACCESSIBILITY_ROLE) && !role.is_empty() {
             write_attr("role", role, out);
         }
-        if let Some(RawPropValue::String(hint)) = el.raw_props.get("accessibilityHint").or_else(|| el.raw_props.get("accessibility_hint")) && !hint.is_empty() {
+        if let Some(RawPropValue::String(hint)) = el.raw_props.get(prop_keys::ACCESSIBILITY_HINT) && !hint.is_empty() {
             write_attr("aria-description", hint, out);
         }
         if el.raw_props.get("disabled").is_some_and(is_truthy_raw_prop) {
             out.push_str(" disabled aria-disabled=\"true\"");
         }
         if el.kind == ComponentKind::TextInput
-            && el
-                .raw_props
-                .get("secureTextEntry")
-                .or_else(|| el.raw_props.get("secure_text_entry"))
-                .is_some_and(is_truthy_raw_prop)
+            && el.raw_props.get(prop_keys::SECURE_TEXT_ENTRY).is_some_and(is_truthy_raw_prop)
         {
             out.push_str(" type=\"password\"");
         }
-        if el
-            .raw_props
-            .get("readOnly")
-            .or_else(|| el.raw_props.get("read_only"))
-            .or_else(|| el.raw_props.get("readonly"))
-            .is_some_and(is_truthy_raw_prop)
+        if el.raw_props.get(prop_keys::READ_ONLY).is_some_and(is_truthy_raw_prop)
         {
             out.push_str(" readonly");
         }
@@ -422,14 +409,8 @@ impl WebBackend {
             return;
         }
 
-        let is_image = kind == ComponentKind::Image;
         match value {
-            RawPropValue::Null => {
-                remove_attr_if_present(dom_el, key);
-                if is_image && key == "uri" {
-                    remove_attr_if_present(dom_el, "src");
-                }
-            }
+            RawPropValue::Null => remove_attr_if_present(dom_el, key),
             RawPropValue::Bool(true) => set_attr_if_changed(dom_el, key, ""),
             RawPropValue::Bool(false) => remove_attr_if_present(dom_el, key),
             RawPropValue::String(s) => {
@@ -440,9 +421,6 @@ impl WebBackend {
                         inp.set_value(s);
                     }
                     return;
-                }
-                if is_image && key == "uri" {
-                    set_attr_if_changed(dom_el, "src", s);
                 }
                 set_attr_if_changed(dom_el, key, s);
             }

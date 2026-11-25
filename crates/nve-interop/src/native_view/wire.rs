@@ -18,9 +18,9 @@ pub const NATIVE_CMD_VERSION: u8 = 1;
 pub const NATIVE_CMD_HEADER_SIZE: usize = 8;
 
 /// Standard `nve-abi` `SetRawProp` key carrying the concrete native view kind string.
-pub const NATIVE_VIEW_KIND_PROP_KEY: &str = "nve.native_kind";
+pub const NATIVE_VIEW_KIND_PROP_KEY: &str = nve_abi::prop_keys::NATIVE_KIND;
 /// Standard `nve-abi` `SetRawProp` key carrying the binary `NVNP` encoded prop bytes.
-pub const NATIVE_VIEW_PROPS_PROP_KEY: &str = "nve.native_props";
+pub const NATIVE_VIEW_PROPS_PROP_KEY: &str = nve_abi::prop_keys::NATIVE_PROPS;
 
 /// Maximum permitted binary fields per native view prop payload (guards against OOM bombs).
 pub const MAX_NATIVE_PROP_FIELDS: usize = 1024;
