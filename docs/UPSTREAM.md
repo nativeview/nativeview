@@ -21,12 +21,23 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **Event attribute `"on"` prefix mismatch**
   - **Observed**: `WriteMutations` delivers event attributes prefixed with `"on"` (e.g., `"onclick"`), while `VirtualDom::runtime().handle_event` expects the unprefixed name (`"click"`).
   - **Mitigation**: `crates/nve-dioxus/src/lib.rs` strips the leading `"on"` via `attr.name.get(2..)`.
+- **`anyhow` `std` feature drags backtrace printing + `rustc-demangle` into wasm**
+  - **Observed**: dioxus-core depends on `anyhow` (1.0.105) with default features; `std` makes every error capture a `std::backtrace::Backtrace` whose `Debug` printer links `rustc-demangle` (~19 KB raw, −12 KB brotli on the counter wasm) although wasm never captures backtraces.
+  - **Mitigation**: `third_party/dioxus-core` (`[patch.crates-io]`) sets `anyhow = { default-features = false }` (no_std anyhow uses `core::error::Error`).
+- **`HashSet<ReactiveContext>` uses std `RandomState`** (dioxus-core + dioxus-signals)
+  - **Observed**: links SipHash-1-3 and the random-key init into wasm although `rustc-hash` is already a dependency.
+  - **Mitigation**: `third_party/dioxus-{core,signals}` switch the subscriber sets to `FxHashSet`.
+- **`subsecond` / `tracing` look heavy in twiggy but cost 0 bytes in release**: `HotFn::try_call` short-circuits on `!cfg!(debug_assertions)`; twiggy names component bodies `<C as subsecond::HotFunction>::call_it`. No action needed.
 
 ### Rust `std` on `wasm32-unknown-unknown`
 
 - **`std::time::Instant::now()` panics at runtime**
   - **Observed**: Calling `std::time::Instant::now()` inside `DioxusSurface::render_frame` causes an immediate runtime panic when booted in browser WASM (`hosts/web-shell`).
   - **Mitigation**: Target-gated `FrameTimer` in `crates/nve-dioxus/src/lib.rs` (real `Instant` on native, no-op on `wasm32`).
+- **`core::fmt` float printing and `str::parse::<f32>` are ~30 KB of wasm** (Grisu+Dragon4, Eisel-Lemire + 10 KB pow5 table)
+  - **Mitigation**: style values go through `nve_abi::num` (fixed-point, ≤ 3 decimals); never `{}`/`{:.N}` floats or `.parse::<f32>()` in wasm-linked code.
+- **twiggy 0.7 `dominators`/`paths` stop at `table[0]`** for every vtable / fn-pointer reached function.
+  - **Mitigation**: `docs/research/wasm-size/runtime/why.py` follows `i32.const <slot>` and rodata vtable edges.
 
 ### Xcode 27 / CoreSimulator
 
