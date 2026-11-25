@@ -345,11 +345,11 @@ fn event_cases() -> J {
         // web-sys `client_x()`/`scroll_top()` are i32: the JS side fires fractional coordinates.
         (
             "click_nested",
-            one(6, E::Press, P::Point { x: 10.0, y: 20.0 }),
+            one(6, E::Press, P::Point { x: 10.5, y: 20.25 }),
         ),
         (
             "click_ancestor",
-            one(2, E::Press, P::Point { x: 1.0, y: 2.0 }),
+            one(2, E::Press, P::Point { x: 1.9, y: 2.99 }),
         ),
         (
             "input_text",
@@ -398,7 +398,7 @@ fn event_cases() -> J {
                 E::Scroll,
                 P::Scroll {
                     x: 0.0,
-                    y: 120.0,
+                    y: 120.5,
                     content_width: 300.0,
                     content_height: 900.0,
                 },

@@ -27,7 +27,7 @@ const expectRings = (names, act) => {
   return out;
 };
 
-test("click: nearest PRESS ancestor, payload clientX/clientY truncated like web-sys i32", () => {
+test("click: nearest PRESS ancestor, sub-pixel clientX/clientY carried as f32", () => {
   expectRings(["click_nested"], () => fire(el(7), "click", { clientX: 10.5, clientY: 20.25 }));
   expectRings(["click_ancestor"], () => fire(el(9), "click", { clientX: 1.9, clientY: 2.99 }));
 });

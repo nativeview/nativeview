@@ -429,6 +429,8 @@ pub struct NveRecEventRing {
 }
 
 /// One event; followed by the payload selected by `payload_tag` (`NveEventPayloadTag`).
+/// Payload coordinates (`Point` x/y, `Scroll`, `Layout`) are f32 CSS pixels exactly as the
+/// browser reports them: sub-pixel values are carried, never truncated or rounded.
 #[nve_hybrid_record(size = 18)]
 pub struct NveRecEvent {
     #[offset(0)]

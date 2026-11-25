@@ -556,14 +556,12 @@ export function createDom(container, host) {
   const find = (t, ok) => { for (; t; t = t === container ? null : t.parentNode) if (t.n && ok(t.n)) return t; };
   const isInput = (n) => n.kind == A.NVE_COMP_TEXT_INPUT;
   const value = (el) => (isInputEl(el) ? el.value : ""); // `dyn_ref::<HtmlInputElement>`, else ""
-  // web-sys `client_x`/`scroll_top`/... return i32: browsers' fractional values are truncated.
-  const i32 = (v) => v | 0;
   const emit = (el, kind, tag, ...p) => el && send([[el.n.id, kind, tag, ...p]]);
   const imeBlocked = (e) => e.isComposing || e.keyCode == A.NVE_IME_PROCESS_KEY_CODE;
   const listeners = [
     ["click", (e) => {
       const el = find(e.target, (n) => n.mask & A.NVE_MASK_PRESS);
-      if (el && !el.hasAttribute("disabled")) emit(el, A.NVE_EVENT_PRESS, A.NVE_EVENT_PAYLOAD_POINT, i32(e.clientX), i32(e.clientY));
+      if (el && !el.hasAttribute("disabled")) emit(el, A.NVE_EVENT_PRESS, A.NVE_EVENT_PAYLOAD_POINT, e.clientX, e.clientY);
     }],
     ["input", (e) => {
       const el = find(e.target, (n) => n.mask & A.NVE_MASK_TEXT_CHANGE);
@@ -581,7 +579,7 @@ export function createDom(container, host) {
     ["scroll", (e) => {
       const t = e.target, n = t.n; // scroll does not bubble: only the scrolled node itself
       if (n && (n.kind == A.NVE_COMP_SCROLL_VIEW || n.mask & A.NVE_MASK_SCROLL))
-        emit(t, A.NVE_EVENT_SCROLL, A.NVE_EVENT_PAYLOAD_SCROLL, i32(t.scrollLeft), i32(t.scrollTop), i32(t.scrollWidth), i32(t.scrollHeight));
+        emit(t, A.NVE_EVENT_SCROLL, A.NVE_EVENT_PAYLOAD_SCROLL, t.scrollLeft, t.scrollTop, t.scrollWidth, t.scrollHeight);
     }, true],
     ["compositionstart", (e) => { const el = find(e.target, isInput); if (el) el.n.comp = true; }],
     ["compositionend", (e) => {

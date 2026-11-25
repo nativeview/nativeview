@@ -46,6 +46,8 @@ impl NativeEventKind {
     }
 }
 
+/// Event payload. Coordinates and sizes are f32 logical (CSS) pixels as the host reports them;
+/// hosts carry sub-pixel values and never truncate or round them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum EventPayload {
     Empty,
