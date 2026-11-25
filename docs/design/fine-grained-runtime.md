@@ -6,6 +6,20 @@ nothing is migrated. Background: [docs/research/wasm-size/README.md](../research
 model), [runtime.md](../research/wasm-size/runtime.md) (dioxus-core vs signal cores),
 [boundary.md](../research/wasm-size/boundary.md) (raw boundary, `nve_dom.js`).
 
+## Decisions (2026-11-25)
+
+Stage 6 is **deferred**: stages 2–3 land first; this prototype branch stays the reference.
+When it starts, these decisions hold:
+
+| Question (§11) | Decision | Why |
+|---|---|---|
+| 1. Replace the Dioxus API | **Not yet** | Revisit after stages 2–3 are measured on main |
+| 2. Signal core A or B | **A, own core** | B costs +3–6 KB br (25–50 % of the counter), schedules through its own async executor instead of our CommandBuffer frame (we would still build the frame scheduler), hides arena keys that Tier-2 `signal_archive` needs as stable slot ids, and needs std (blocks stage 7). Adopt `reactive_graph`'s push-pull check/dirty colouring as the algorithm for glitch-free ordering, not the dependency |
+| 3. `DefineTemplate`/`CloneTemplate` ABI | **Phase 1** | Every host decoder changes once, while only the counter uses the new runtime |
+| 4. P2 per-template effect grouping | **Opt-in per template** | Fine-grained by default: fewest ops per change, which matters most for native hosts |
+| 5. `view!` syntax | **Typed style props now** | `style: { width: px(w) }` and typed `Component {}` props; no string style syntax, compile-time checked |
+| 6. Glitch-free ordering | **Before porting studio** | Studio's derived state (filters, memos, CRDT) needs it; build it in phases 1–2 |
+
 ## 1. Summary
 
 **Recommendation: option A.** Build our own small runtime (`nve-reactive`) and our own
