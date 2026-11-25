@@ -1686,6 +1686,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-example-counter-fg"
+version = "0.1.0"
+dependencies = [
+ "nve-abi",
+ "nve-backend-headless",
+ "nve-backend-web",
+ "nve-engine",
+ "nve-example-counter",
+ "nve-reactive",
+ "nve-view-compiler",
+]
+
+[[package]]
 name = "nve-interop"
 version = "0.1.0"
 dependencies = [
@@ -1710,6 +1723,18 @@ dependencies = [
 [[package]]
 name = "nve-mdx"
 version = "0.1.0"
+
+[[package]]
+name = "nve-reactive"
+version = "0.1.0"
+dependencies = [
+ "nve-abi",
+ "nve-backend-headless",
+ "nve-backend-web",
+ "nve-engine",
+ "nve-view-compiler",
+ "nve-view-macro",
+]
 
 [[package]]
 name = "nve-router"
@@ -1779,6 +1804,24 @@ dependencies = [
  "nve-backend-headless",
  "nve-dioxus",
  "nve-interop",
+]
+
+[[package]]
+name = "nve-view-compiler"
+version = "0.1.0"
+dependencies = [
+ "nve-abi",
+ "nve-components",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "nve-view-macro"
+version = "0.1.0"
+dependencies = [
+ "nve-view-compiler",
 ]
 
 [[package]]

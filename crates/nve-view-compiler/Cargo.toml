@@ -1,0 +1,13 @@
+[package]
+name = "nve-view-compiler"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Compiles `view!` templates into pre-encoded NVE1 CommandBuffer fragments + slot code (shared by the macro and the dev server)."
+
+[dependencies]
+nve-abi = { workspace = true }
+nve-components = { workspace = true }
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+quote = "1.0.47"
+syn = { version = "2.0.119", features = ["full", "visit", "extra-traits"] }

@@ -1,0 +1,12 @@
+[package]
+name = "nve-view-macro"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "`view!` proc macro (thin wrapper over nve-view-compiler)."
+
+[lib]
+proc-macro = true
+
+[dependencies]
+nve-view-compiler = { workspace = true }

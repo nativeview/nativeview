@@ -18,7 +18,11 @@ members = [
     "crates/nve-backend-web",
     "crates/nve-cli",
     "crates/nve-bench",
+    "crates/nve-reactive",
+    "crates/nve-view-compiler",
+    "crates/nve-view-macro",
     "examples/counter",
+    "examples/counter-fg",
     "examples/studio-workspace",
     "examples/nve-docs-site",
     "hosts/skia-shell",
@@ -46,6 +50,9 @@ nve-docs = { path = "crates/nve-docs" }
 nve-backend-headless = { path = "crates/nve-backend-headless" }
 nve-backend-skia = { path = "crates/nve-backend-skia" }
 nve-backend-web = { path = "crates/nve-backend-web" }
+nve-reactive = { path = "crates/nve-reactive" }
+nve-view-compiler = { path = "crates/nve-view-compiler" }
+nve-view-macro = { path = "crates/nve-view-macro" }
 nve-skia-shell = { path = "hosts/skia-shell" }
 nve-example-counter = { path = "examples/counter" }
 nve-studio-workspace = { path = "examples/studio-workspace", default-features = false }

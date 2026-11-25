@@ -1,0 +1,20 @@
+[package]
+name = "nve-reactive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Prototype NVE-native fine-grained runtime: signals + compiled templates emitting CommandBuffer ops (no VDOM)."
+
+[features]
+# Tier-1 template hot patching (live-instance registry). Off in production bundles.
+dev = []
+
+[dependencies]
+nve-abi = { workspace = true }
+nve-view-macro = { workspace = true }
+
+[dev-dependencies]
+nve-backend-headless = { workspace = true }
+nve-backend-web = { workspace = true }
+nve-engine = { workspace = true }
+nve-view-compiler = { workspace = true }
