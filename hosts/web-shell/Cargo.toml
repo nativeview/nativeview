@@ -27,7 +27,9 @@ lol_alloc = { version = "0.4.1", optional = true }
 [features]
 # Default = the `nve dev` browser shell: both demo apps, Tier-1 hot reload, NVT1 pairing, popups.
 # Production bundles: `--no-default-features --features app-studio` (or `app-counter`).
-default = ["app-studio", "app-counter", "dev", "multi-window"]
+default = ["app-studio", "app-counter", "dev", "multi-window", "scene-view"]
+# Per-frame `NveSceneTable` mirror behind `nve_web_scene_view_ptr` (zero-copy JS inspection).
+scene-view = []
 app-studio = ["dep:nve-studio-workspace"]
 app-counter = ["dep:nve-example-counter"]
 # `nve dev` hot-reload WebSocket (`HotPatchMsg`) and `NveWebHost` NVT1/NVD1 pairing client.

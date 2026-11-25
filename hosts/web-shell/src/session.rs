@@ -542,6 +542,9 @@ impl WebAppSession {
 
     fn sync_scene_table(&mut self, frame_id: FrameId) {
         self.scene_frame_id = frame_id;
+        if !cfg!(feature = "scene-view") {
+            return;
+        }
         let backend = self.runner.backend();
         self.scene_sort_scratch.clear();
         self.scene_sort_scratch
