@@ -1,0 +1,38 @@
+# Research prototype (docs/research/wasm-size/architecture.md): the smallest web host on today's
+# stack. One app per bundle (cargo feature), no hot reload, pairing, multi-window, popup, interop,
+# scene table or preinit cache. Measures what the shell's dev/infra features cost.
+[package]
+name = "nve-web-min"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+default = ["dom"]
+dom = ["dep:nve-backend-web"]
+counter = ["dep:nve-example-counter"]
+studio = ["dep:nve-studio-workspace"]
+# Size probe for a JS-side CommandBuffer interpreter: frames go to one JS import per frame and
+# events come back as one encoded batch; nve-backend-web (in-wasm decode + web-sys) is not linked.
+js-apply = []
+# Cost-model probe: mounts the component in the file named by env NVE_PROBE (include!).
+probe = ["dep:dioxus-core", "dep:dioxus-signals", "dep:dioxus-core-macro"]
+
+[dependencies]
+nve-abi = { workspace = true }
+nve-engine = { workspace = true }
+nve-dioxus = { workspace = true }
+nve-backend-web = { workspace = true, optional = true }
+nve-example-counter = { path = "../../examples/counter", default-features = false, optional = true }
+nve-studio-workspace = { path = "../../examples/studio-workspace", default-features = false, optional = true }
+dioxus-core = { workspace = true, optional = true }
+dioxus-signals = { workspace = true, optional = true }
+dioxus-core-macro = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true }

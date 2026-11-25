@@ -23,6 +23,7 @@ members = [
     "examples/nve-docs-site",
     "hosts/skia-shell",
     "hosts/web-shell",
+    "hosts/web-min",
 ]
 
 [workspace.package]

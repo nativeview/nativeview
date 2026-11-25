@@ -22,7 +22,32 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Observed**: `WriteMutations` delivers event attributes prefixed with `"on"` (e.g., `"onclick"`), while `VirtualDom::runtime().handle_event` expects the unprefixed name (`"click"`).
   - **Mitigation**: `crates/nve-dioxus/src/lib.rs` strips the leading `"on"` via `attr.name.get(2..)`.
 
+### Wizer (`wizer 10.0.0`) + wasm-bindgen (`0.2.130`)
+
+- **`unsupported ref.null instruction` on wasm-bindgen output**
+  - **Observed**: `wizer --allow-wasi=false nve_web_shell_bg.wasm` fails on the reference-types table init that wasm-bindgen emits; `hosts/web-shell/build.sh` prints a warning and ships the module un-initialized, so the "Frame-0 pre-init" never runs. Running Wizer on the raw rustc output before wasm-bindgen works but grows the bundle by +61.7 KB brotli (data section 379 KB / 9,102 segments; no code removed).
+  - **Mitigation**: do not use Wizer for size or first paint; use frame-0 SSR HTML (`WebBackend::render_html`, 2.9 KB br for studio). See `docs/research/wasm-size/architecture.md`.
+
+### Dioxus wasm-split (`0.7.x` / `0.8.0-alpha.1`)
+
+- **Fat LTO + `codegen-units = 1` crashes `wasm-split-cli`**
+  - **Observed**: walrus GC assertion `!self.dead.contains(&id)`, because recovered call-graph edges are written to a discarded graph (open upstream PR DioxusLabs/dioxus#5795). Split routes also render twice under SSR hydration (discussion #5287).
+  - **Mitigation**: none adopted yet; any per-panel splitting must pin a fixed `wasm-split-cli` or use a split tool of our own.
+
+### `dioxus-core 0.7.10` → `anyhow` → `std::backtrace` on `wasm32`
+
+- **`rustc_demangle` (~15–18 KB raw) is always linked**
+  - **Observed**: kept alive through an indirect-call table entry (a `Display` vtable), so it survives fat LTO and even `-Zbuild-std` + `-Cpanic=immediate-abort` (nightly-2026-10-20).
+  - **Mitigation**: none yet; patching anyhow/backtrace out of dioxus-core is listed in the wasm-size research roadmap.
+
 ### Rust `std` on `wasm32-unknown-unknown`
+
+- **Raw `extern "C"` imports fail to link since rustc 1.96 (`--allow-undefined` no longer passed)**
+  - **Observed**: `rust-lld: error: undefined symbol: f` for an `unsafe extern "C" { fn f(..); }` import on stable 1.98.1.
+  - **Mitigation**: annotate import blocks with `#[link(wasm_import_module = "env")]` (see `docs/research/wasm-size/architecture/floor-rs`).
+- **Nightly `panic = "immediate-abort"` profile needs `-Zpanic-immediate-abort`**
+  - **Observed**: cargo 1.101.0-nightly (2026-10-12) rejects the profile with "feature `panic-immediate-abort` is required" even with `-Zunstable-options -Cpanic=immediate-abort -Zbuild-std=std,panic_abort`.
+  - **Mitigation**: pass `-Zpanic-immediate-abort` (see `docs/research/wasm-size/architecture/build-std-probe.sh`).
 
 - **`std::time::Instant::now()` panics at runtime**
   - **Observed**: Calling `std::time::Instant::now()` inside `DioxusSurface::render_frame` causes an immediate runtime panic when booted in browser WASM (`hosts/web-shell`).

@@ -1781,6 +1781,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-web-min"
+version = "0.1.0"
+dependencies = [
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "nve-abi",
+ "nve-backend-web",
+ "nve-dioxus",
+ "nve-engine",
+ "nve-example-counter",
+ "nve-studio-workspace",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "nve-web-shell"
 version = "0.1.0"
 dependencies = [
