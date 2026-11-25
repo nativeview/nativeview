@@ -2,7 +2,7 @@
 //! HTML SSR rendering (`fmt_html_into`/`render_html`), canvas repainting, and orphan pruning.
 
 use core::fmt::Write as _;
-use std::collections::HashSet;
+use nve_abi::hash::HashSet;
 
 use nve_abi::{ComponentKind, NodeId, RawPropValue, ROOT_NODE_ID};
 #[cfg(target_arch = "wasm32")]
@@ -327,7 +327,7 @@ impl WebBackend {
             }
             RawPropValue::F64(n) => {
                 self.css_scratch.clear();
-                let _ = write!(&mut self.css_scratch, "{n}");
+                nve_abi::num::write_f64(&mut self.css_scratch, *n);
                 let _ = dom_el.set_attribute(key, &self.css_scratch);
             }
             RawPropValue::Bytes(_) => {}
@@ -368,7 +368,7 @@ impl WebBackend {
 
     /// Removes nodes no longer reachable from `ROOT_NODE_ID` after a full VDOM rebuild/reset.
     pub(crate) fn prune_unreachable_nodes(&mut self) {
-        let mut reachable = HashSet::with_capacity(self.nodes.len());
+        let mut reachable = HashSet::with_capacity_and_hasher(self.nodes.len(), Default::default());
         let mut stack = vec![ROOT_NODE_ID];
         while let Some(nid) = stack.pop() {
             if reachable.insert(nid)

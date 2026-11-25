@@ -28,7 +28,7 @@ pub use events::{encode_keydown_payload, ImeCompositionGuard};
 #[cfg(target_arch = "wasm32")]
 use core::fmt::Write as _;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use nve_abi::hash::HashMap;
 use std::rc::Rc;
 
 use nve_abi::{
@@ -90,7 +90,7 @@ impl Default for WebBackend {
 
 impl WebBackend {
     pub fn new() -> Self {
-        let mut nodes = HashMap::new();
+        let mut nodes = HashMap::default();
         nodes.insert(ROOT_NODE_ID, MirrorElement::new(ComponentKind::Root));
         Self {
             surface_id: Rc::new(Cell::new(1)),
@@ -101,9 +101,9 @@ impl WebBackend {
             #[cfg(target_arch = "wasm32")]
             css_scratch: String::with_capacity(512),
             #[cfg(target_arch = "wasm32")]
-            dom_nodes: HashMap::new(),
+            dom_nodes: HashMap::default(),
             #[cfg(target_arch = "wasm32")]
-            listeners: HashMap::new(),
+            listeners: HashMap::default(),
             #[cfg(target_arch = "wasm32")]
             window_keydown: None,
         }

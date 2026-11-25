@@ -5,6 +5,8 @@
 pub mod codec;
 pub mod events;
 pub mod ffi;
+pub mod hash;
+pub mod num;
 pub mod host;
 pub mod scene;
 pub mod value;

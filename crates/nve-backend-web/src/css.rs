@@ -1,8 +1,8 @@
 //! CSS Flexbox/style translation, HTML tag resolution, image `object-fit` mapping,
 //! and the cross-target [`MirrorElement`] DOM node model.
 
-use core::fmt::Write as _;
-use std::collections::HashMap;
+use nve_abi::hash::HashMap;
+use nve_abi::num::{write_f32, write_i64, write_u64};
 
 use nve_abi::{
     ColorRgba, ComponentKind, Dimension, EventMask, FlexAlign, FlexDirection, FlexJustify,
@@ -65,25 +65,29 @@ pub fn component_to_html_tag(kind: ComponentKind) -> &'static str {
 fn write_dim(d: Dimension, out: &mut String) {
     match d {
         Dimension::Auto => out.push_str("auto"),
-        Dimension::Points(v) => {
-            let _ = write!(out, "{v}px");
-        }
+        Dimension::Points(v) => px(out, v),
         Dimension::Percent(v) => {
-            let _ = write!(out, "{v}%");
+            write_f32(out, v);
+            out.push('%');
         }
     }
 }
 
 #[inline]
-fn write_rgba(c: ColorRgba, out: &mut String) {
-    let _ = write!(
-        out,
-        "rgba({},{},{},{:.3})",
-        c.r,
-        c.g,
-        c.b,
-        c.a as f32 / 255.0
-    );
+fn px(out: &mut String, v: f32) {
+    write_f32(out, v);
+    out.push_str("px");
+}
+
+/// Appends `rgba(r,g,b,a)` with alpha rounded to 3 decimals (shared by DOM styles and canvas).
+pub(crate) fn write_rgba(c: ColorRgba, out: &mut String) {
+    out.push_str("rgba(");
+    for ch in [c.r, c.g, c.b] {
+        write_u64(out, ch as u64);
+        out.push(',');
+    }
+    write_f32(out, c.a as f32 / 255.0);
+    out.push(')');
 }
 
 /// Appends Flexbox CSS declarations for `l` directly into `out` with zero intermediate allocations.
@@ -116,26 +120,26 @@ pub fn layout_to_css_into(l: &LayoutProps, out: &mut String) {
     out.push_str(justify);
     out.push_str(";align-items:");
     out.push_str(align);
-    let _ = write!(
-        out,
-        ";flex-grow:{};flex-shrink:{};gap:{}px;width:",
-        l.flex_grow, l.flex_shrink, l.gap
-    );
+    out.push_str(";flex-grow:");
+    write_f32(out, l.flex_grow);
+    out.push_str(";flex-shrink:");
+    write_f32(out, l.flex_shrink);
+    out.push_str(";gap:");
+    px(out, l.gap);
+    out.push_str(";width:");
     write_dim(l.width, out);
     out.push_str(";height:");
     write_dim(l.height, out);
-    let _ = write!(
-        out,
-        ";padding:{}px {}px {}px {}px;margin:{}px {}px {}px {}px;",
-        l.padding.top,
-        l.padding.right,
-        l.padding.bottom,
-        l.padding.left,
-        l.margin.top,
-        l.margin.right,
-        l.margin.bottom,
-        l.margin.left,
-    );
+    for (prop, e) in [(";padding:", l.padding), (";margin:", l.margin)] {
+        out.push_str(prop);
+        for (i, v) in [e.top, e.right, e.bottom, e.left].into_iter().enumerate() {
+            if i != 0 {
+                out.push(' ');
+            }
+            px(out, v);
+        }
+    }
+    out.push(';');
 
     if l.min_width != Dimension::Auto {
         out.push_str("min-width:");
@@ -171,13 +175,19 @@ pub fn style_to_css_into(s: &StyleProps, out: &mut String) {
     write_rgba(s.background, out);
     out.push_str(";color:");
     write_rgba(s.text_color, out);
-    let _ = write!(out, ";border:{}px solid ", s.border_width);
+    out.push_str(";border:");
+    px(out, s.border_width);
+    out.push_str(" solid ");
     write_rgba(s.border_color, out);
-    let _ = write!(
-        out,
-        ";border-radius:{}px;opacity:{};font-size:{}px;z-index:{};",
-        s.border_radius, s.opacity, s.font_size, s.z_index,
-    );
+    out.push_str(";border-radius:");
+    px(out, s.border_radius);
+    out.push_str(";opacity:");
+    write_f32(out, s.opacity);
+    out.push_str(";font-size:");
+    px(out, s.font_size);
+    out.push_str(";z-index:");
+    write_i64(out, s.z_index as i64);
+    out.push(';');
 }
 
 pub fn style_to_css(s: &StyleProps) -> String {
@@ -228,7 +238,7 @@ impl MirrorElement {
             text: None,
             children: Vec::new(),
             event_mask: EventMask::NONE,
-            raw_props: HashMap::new(),
+            raw_props: HashMap::default(),
             draw_ops: Vec::new(),
             draw_op_count: 0,
         }

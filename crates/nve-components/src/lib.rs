@@ -10,6 +10,7 @@ pub use canvas_ir::{
     NVE_DRAW_VERSION,
 };
 
+use nve_abi::num::parse_f32;
 use nve_abi::{
     ColorRgba, ComponentKind, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify,
     LayoutProps, StyleProps,
@@ -129,12 +130,12 @@ fn apply_typed_attr_single(
             };
         }
         "flex" | "flex-grow" | "flexGrow" => {
-            if let Ok(v) = value.parse::<f32>() {
+            if let Some(v) = parse_f32(value) {
                 layout.flex_grow = v;
             }
         }
         "flex-shrink" | "flexShrink" => {
-            if let Ok(v) = value.parse::<f32>() {
+            if let Some(v) = parse_f32(value) {
                 layout.flex_shrink = v;
             }
         }
@@ -191,7 +192,7 @@ fn apply_typed_attr_single(
             }
         }
         "opacity" => {
-            if let Ok(v) = value.parse::<f32>() {
+            if let Some(v) = parse_f32(value) {
                 style.opacity = v.clamp(0.0, 1.0);
             }
         }
@@ -212,7 +213,7 @@ fn apply_typed_attr_single(
 
 pub fn parse_px(raw: &str) -> Option<f32> {
     let s = raw.trim().strip_suffix("px").unwrap_or(raw.trim());
-    s.parse::<f32>().ok()
+    parse_f32(s)
 }
 
 pub fn parse_dim(raw: &str) -> Dimension {
@@ -220,8 +221,7 @@ pub fn parse_dim(raw: &str) -> Dimension {
     if s.eq_ignore_ascii_case("auto") {
         Dimension::Auto
     } else if let Some(pct) = s.strip_suffix('%') {
-        pct.trim()
-            .parse::<f32>()
+        parse_f32(pct.trim())
             .map(Dimension::Percent)
             .unwrap_or(Dimension::Auto)
     } else {
