@@ -100,4 +100,12 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 
 - **Removing a focused `<input>` fires `blur` synchronously, mid-mutation**
   - **Observed**: a host that dispatches DOM events into Rust immediately gets re-entered while a frame is still being applied; with `RefCell` this is a `BorrowMutError` panic (`unreachable` under immediate-abort).
-  - **Mitigation**: `hosts/web-shell` uses `try_borrow_mut` so the event waits for the next pump; a JS-side CommandBuffer interpreter must queue events raised during `apply` and flush them afterwards (prototype `nve_dom.js`, branch `t3/reduce-wasm-js-boundary`).
+  - **Mitigation**: `hosts/web-shell` uses `try_borrow_mut` so the event waits for the next pump; `hosts/web-shell/js/nve_dom.js` queues events raised during `apply` and flushes them after the frame (pinned by `js/test/events.test.mjs`).
+
+### WHATWG `TextDecoder` (all engines, Node 26)
+
+- **`new TextDecoder("utf-8")` silently strips a leading U+FEFF** (`ignoreBOM` defaults to `false`, i.e. BOM sniffing), so a CommandBuffer string starting with a BOM decodes differently from Rust's `str::from_utf8`. Mitigation: `nve_dom.js` decodes with `{ fatal: true, ignoreBOM: true }` (fatal also matches `from_utf8`'s rejection of overlong/surrogate/truncated sequences); covered by the `raw_css_props` parity scenario.
+
+### Node.js 26 test runner
+
+- **`node --test <directory>` no longer expands a directory argument** (it is treated as a file and fails with a bare `test failed`). Mitigation: pass a glob (`node --test 'hosts/web-shell/js/test/*.test.mjs'`).

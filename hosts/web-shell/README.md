@@ -36,6 +36,36 @@ python3 -m http.server 8080 -d hosts/web-shell
 
 Open `http://127.0.0.1:8080` in any modern browser. To connect live hot reload, run `cargo run -p nve-cli -- dev` in another terminal (serves `ws://127.0.0.1:8089`). Pass `?ws=off` to disable WebSocket hot reload.
 
+## JS DOM interpreter (`js/nve_dom.js`, not wired into the shell yet)
+
+`js/nve_dom.js` applies `NVE1` CommandBuffers straight out of wasm linear memory to the DOM and writes DOM events back as an EventRing. It replaces the wasm-bindgen + web-sys DOM path (stage 3 of `docs/research/wasm-size`). Every wire number comes from `js/nve_dom_abi.generated.js`, which `cargo run --locked -p nve-cli -- codegen abi` generates from `crates/nve-codegen/specs/nve_dom_abi.nve.rs` and `nve_core_abi.nve.rs` (drift-checked by `codegen abi --check`).
+
+```js
+import { createDom } from "./js/nve_dom.js";
+const dom = createDom(container, {
+  memory,                               // WebAssembly.Memory (non-shared)
+  events: (cap) => exports.nve_events(cap), // reserve an EventRing buffer, return its pointer
+  dispatch: (len) => { /* Rust dispatch_events(len); apply any new frame via dom.apply */ },
+});
+dom.apply(framePtr, frameLen); // validates the whole frame, throws Error("nve_dom: …") before any DOM mutation
+dom.send([[nodeId, kind, payloadTag, ...payload]]); // host-originated events (e.g. Layout on resize)
+dom.destroy();
+```
+
+The semantic spec is the Rust `WebBackend` mirror (`render_html()`, ARIA/input mapping, raw CSS props, semantic tags, object-fit, NVE_DRAW1, delegated events, IME guard, NK1 keydown). CSS numbers follow `nve_abi::num` (fixed point, ≤ 3 decimals).
+
+**Parity suite (Rust oracle + `node --test`, zero npm deps, < 1 s):**
+
+```bash
+cargo test --locked -p nve-backend-web --test dom_parity -- --nocapture
+# JS half only, against fixtures from a previous cargo run:
+NVE_DOM_FIXTURES=target/tmp/nve-dom-parity/fixtures.json node --test 'hosts/web-shell/js/test/*.test.mjs'
+```
+
+The cargo test writes fixtures from the real mirror to `target/tmp/nve-dom-parity/fixtures.json` and runs the Node suite: 24 multi-frame scenarios (`render_html()`, node set and generic attributes after every frame), all-prefix truncation, 30 targeted corruptions, an 800-case differential decoder fuzz, EventRing byte parity, canvas call sequences, and a cross-check of every generated table against nve-abi, nve-components and nve-backend-web. Without `node` the JS half is skipped with a warning (`NVE_REQUIRE_NODE=1` makes it fail).
+
+Size (esbuild `--bundle --minify` + terser, `createDom` entry): 13.5 KB raw / 6.3 KB gzip / **5.7 KB brotli**.
+
 ## Host Unit Tests & Headless Browser E2E
 
 Both `nve-backend-web` and `nve-web-shell` run headlessly on the host via `WebDomMirror`, and `e2e/run_e2e.mjs` drives the real compiled WASM bundle in headless Chrome over CDP with zero npm dependencies:

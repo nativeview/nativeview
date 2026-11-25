@@ -261,7 +261,9 @@ const reconcile = (box, kids, keepText) => {
   const keep = stableSet(kids.map((k) => (at.has(k) ? at.get(k) : -1)));
   let anchor = null;
   for (let j = kids.length; j--;) {
-    if (!keep.has(j)) box.insertBefore(kids[j], anchor);
+    // A child that is an ancestor (cyclic SetChildren) throws HierarchyRequestError: skip it like
+    // web-sys' ignored Result instead of aborting a half-applied frame.
+    if (!keep.has(j)) try { box.insertBefore(kids[j], anchor); } catch { continue; }
     anchor = kids[j];
   }
 };
