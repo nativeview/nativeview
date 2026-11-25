@@ -2,7 +2,7 @@
 //! `hybrid` parser & IR (`crates/nve-codegen/specs/nve_core_abi.nve.rs` and
 //! `crates/nve-codegen/specs/nve_scene_abi.nve.rs`).
 //!
-//! Emits all 11 checked-in ABI artifacts from ONE pipeline:
+//! Emits all 16 checked-in ABI + wire codec artifacts from ONE pipeline:
 //!
 //! **Core ABI (5 files):**
 //! 1. `cxx/nve-fabric-bridge/include/nve_abi.generated.h`
@@ -20,6 +20,8 @@
 //!
 //! **DOM wire tables (1 file):**
 //! 11. `hosts/web-shell/js/nve_dom_abi.generated.js`
+//!
+//! **Wire codecs (5 files):** emitted by `crate::wire_codecs` (`nve codegen wire`).
 
 mod c_emitter;
 mod dart_emitter;
@@ -49,6 +51,10 @@ pub const NVE_SCENE_ABI_SPEC_SOURCE: &str = include_str!("../../../specs/nve_sce
 
 /// Embedded declarative Rust spec for the DOM wire tables (records, CSS tables) of web hosts.
 pub const NVE_DOM_ABI_SPEC_SOURCE: &str = include_str!("../../../specs/nve_dom_abi.nve.rs");
+
+/// Embedded declarative Rust spec for the `NVNP`/`NVNC` native view tables of web hosts.
+pub const NVE_NATIVE_VIEW_ABI_SPEC_SOURCE: &str =
+    include_str!("../../../specs/nve_native_view_abi.nve.rs");
 
 /// Exact byte stride of one `NveRenderNode` record (one 64-byte cache line).
 pub const NVE_RENDER_NODE_SIZE: usize = 64;
@@ -82,6 +88,12 @@ pub fn scene_abi_spec() -> HybridFileSpec {
 pub fn dom_abi_spec() -> HybridFileSpec {
     parse_hybrid_rust_spec(NVE_DOM_ABI_SPEC_SOURCE)
         .expect("embedded specs/nve_dom_abi.nve.rs must parse and validate cleanly")
+}
+
+/// Parses and validates `crates/nve-codegen/specs/nve_native_view_abi.nve.rs`.
+pub fn native_view_abi_spec() -> HybridFileSpec {
+    parse_hybrid_rust_spec(NVE_NATIVE_VIEW_ABI_SPEC_SOURCE)
+        .expect("embedded specs/nve_native_view_abi.nve.rs must parse and validate cleanly")
 }
 
 /// Deterministic FNV-1a 64-bit schema hash computed from the parsed Core ABI `HybridFileSpec`.
@@ -390,10 +402,12 @@ pub fn generate_all_dom_abi_files() -> Vec<GeneratedFile> {
     }]
 }
 
-/// Generates ALL 11 checked-in Core + Scene + DOM ABI artifacts from the unified `hybrid` pipeline.
+/// Generates ALL 16 checked-in artifacts: Core ABI (5) + Scene ABI (5) + DOM ABI (1) + Wire
+/// Codecs (5).
 pub fn generate_all_abi_files() -> Vec<GeneratedFile> {
     let mut files = generate_all_core_abi_files();
     files.extend(generate_all_scene_abi_files());
     files.extend(generate_all_dom_abi_files());
+    files.extend(crate::wire_codecs::generate_all_wire_codec_files());
     files
 }

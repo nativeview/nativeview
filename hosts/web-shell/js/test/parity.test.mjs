@@ -58,7 +58,8 @@ for (const { name, bytes } of wire.corrupt) {
 const summary = (ops) =>
   ops.map(([op, id, a]) => [
     op, id,
-    op == A.NVE_OP_CREATE_NODE ? a : op == A.NVE_OP_SET_CHILDREN ? a.length : op == A.NVE_OP_SET_TEXT || op == A.NVE_OP_SET_RAW_PROP ? a : null,
+    op == A.NVE_OP_CREATE_NODE ? a : op == A.NVE_OP_SET_CHILDREN ? a.length
+    : op == A.NVE_OP_SET_TEXT || op == A.NVE_OP_SET_RAW_PROP || op == A.NVE_OP_DISPATCH_COMMAND ? a : null,
   ]);
 test("fuzzed buffers: same verdict and decoded ops as the Rust decoder", () => {
   let accepted = 0;

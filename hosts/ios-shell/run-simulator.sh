@@ -156,17 +156,29 @@ HEADER_DEPS=(
   "$REPO_ROOT/cxx/nve-fabric-bridge/include/nve_scene_abi.generated.h"
   "$REPO_ROOT/cxx/nve-fabric-bridge/include/nve_draw_list.hpp"
   "$REPO_ROOT/cxx/nve-fabric-bridge/include/nve_host_runtime.hpp"
+  "$REPO_ROOT/cxx/nve-fabric-bridge/include/detail/host_runtime_dylib.hpp"
+  "$REPO_ROOT/cxx/nve-fabric-bridge/include/detail/host_runtime_reconciler.hpp"
+  "$REPO_ROOT/cxx/nve-fabric-bridge/include/detail/host_runtime_session.hpp"
+  "$REPO_ROOT/cxx/nve-fabric-bridge/include/nve_native_view.hpp"
   "$REPO_ROOT/cxx/nve-fabric-bridge/include/nve_pair_client.hpp"
   "$REPO_ROOT/cxx/nve-fabric-bridge/include/nve_rn_component.hpp"
   "$REPO_ROOT/cxx/nve-fabric-bridge/include/nve_value.hpp"
   "$REPO_ROOT/cxx/nve-fabric-bridge/src/command_decoder.hpp"
   "$REPO_ROOT/cxx/nve-fabric-bridge/src/command_encoder.hpp"
+  "$REPO_ROOT/cxx/nve-fabric-bridge/src/event_ring_writer.hpp"
+  "$REPO_ROOT/cxx/nve-fabric-bridge/src/mock_jsi_arena.hpp"
+  "$REPO_ROOT/cxx/nve-fabric-bridge/src/mock_jsi_runtime.hpp"
+  "$REPO_ROOT/cxx/nve-fabric-bridge/src/mock_jsi_runtime_helpers.hpp"
   "$REPO_ROOT/cxx/nve-fabric-bridge/src/mock_jsi_recorder.hpp"
   "$REPO_ROOT/hosts/apple-common/NveAppleCanvasView.h"
   "$REPO_ROOT/hosts/apple-common/NveAppleImageCache.h"
+  "$REPO_ROOT/hosts/apple-common/NveAppleValueBridge.h"
   "$REPO_ROOT/hosts/apple-common/NveAppleSupport.h"
   "$REPO_ROOT/hosts/apple-common/NveAppleFabricHost.h"
   "$REPO_ROOT/hosts/apple-common/NveAppleComponentHost.h"
+  "$REPO_ROOT/hosts/apple-common/NveAppleComponentHostInternal.h"
+  "$REPO_ROOT/hosts/apple-common/NveAppleComponentViewBase.h"
+  "$REPO_ROOT/hosts/apple-common/NveAppleNativeViews.h"
   "$REPO_ROOT/hosts/apple-common/NveAppleSceneReconciler.h"
   "$REPO_ROOT/hosts/ios-shell/NveFabricHost.h"
   "$REPO_ROOT/hosts/ios-shell/RCTNveComponentView.h"
@@ -223,9 +235,13 @@ done
 for src in \
   "$REPO_ROOT/hosts/apple-common/NveAppleCanvasView.mm" \
   "$REPO_ROOT/hosts/apple-common/NveAppleImageCache.mm" \
+  "$REPO_ROOT/hosts/apple-common/NveAppleValueBridge.mm" \
   "$REPO_ROOT/hosts/apple-common/NveAppleSupport.mm" \
   "$REPO_ROOT/hosts/apple-common/NveAppleFabricHost.mm" \
   "$REPO_ROOT/hosts/apple-common/NveAppleComponentHost.mm" \
+  "$REPO_ROOT/hosts/apple-common/NveAppleComponentHost+Session.mm" \
+  "$REPO_ROOT/hosts/apple-common/NveAppleComponentViewBase.mm" \
+  "$REPO_ROOT/hosts/apple-common/NveAppleNativeViews.mm" \
   "$REPO_ROOT/hosts/apple-common/NveAppleSceneReconciler.mm" \
   "$REPO_ROOT/hosts/ios-shell/NveFabricHost.mm" \
   "$REPO_ROOT/hosts/ios-shell/RCTNveComponentView.mm" \
@@ -243,6 +259,7 @@ done
   -framework Foundation \
   -framework QuartzCore \
   -framework CoreGraphics \
+  -framework WebKit \
   -o "$APP_BIN"
 
 echo "==> [3/4] Assembling and ad-hoc signing $APP_BUNDLE..."

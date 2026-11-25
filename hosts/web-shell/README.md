@@ -38,7 +38,7 @@ Open `http://127.0.0.1:8080` in any modern browser. To connect live hot reload, 
 
 ## JS DOM interpreter (`js/nve_dom.js`, not wired into the shell yet)
 
-`js/nve_dom.js` applies `NVE1` CommandBuffers straight out of wasm linear memory to the DOM and writes DOM events back as an EventRing. It replaces the wasm-bindgen + web-sys DOM path (stage 3 of `docs/research/wasm-size`). Every wire number comes from `js/nve_dom_abi.generated.js`, which `cargo run --locked -p nve-cli -- codegen abi` generates from `crates/nve-codegen/specs/nve_dom_abi.nve.rs` and `nve_core_abi.nve.rs` (drift-checked by `codegen abi --check`).
+`js/nve_dom.js` applies `NVE1` CommandBuffers straight out of wasm linear memory to the DOM and writes DOM events back as an EventRing. It replaces the wasm-bindgen + web-sys DOM path (stage 3 of `docs/research/wasm-size`). Every wire number comes from `js/nve_dom_abi.generated.js`, which `cargo run --locked -p nve-cli -- codegen abi` generates from `crates/nve-codegen/specs/nve_core_abi.nve.rs`, `nve_dom_abi.nve.rs` and `nve_native_view_abi.nve.rs` (drift-checked by `codegen abi --check`). `js/nve_native_view.js` ports the `ComponentKind::Custom` native view adapters (`NVNP` props / `NVNC` commands, blur surface, sandboxed web view, video, allowlisted `web.<tag>` passthrough); `js/nve_util.js` holds the shared number/string helpers.
 
 ```js
 import { createDom } from "./js/nve_dom.js";
@@ -52,7 +52,7 @@ dom.send([[nodeId, kind, payloadTag, ...payload]]); // host-originated events (e
 dom.destroy();
 ```
 
-The semantic spec is the Rust `WebBackend` mirror (`render_html()`, ARIA/input mapping, raw CSS props, semantic tags, object-fit, NVE_DRAW1, delegated events, IME guard, NK1 keydown). CSS numbers follow `nve_abi::num` (fixed point, ≤ 3 decimals).
+The semantic spec is the Rust `WebBackend` mirror (`render_html()`, ARIA/input mapping, raw CSS props, semantic tags, object-fit, NVE_DRAW1, native views, delegated events, IME guard, NK1 keydown). CSS numbers follow `nve_abi::num` (fixed point, ≤ 3 decimals).
 
 **Parity suite (Rust oracle + `node --test`, zero npm deps, < 1 s):**
 
@@ -62,9 +62,21 @@ cargo test --locked -p nve-backend-web --test dom_parity -- --nocapture
 NVE_DOM_FIXTURES=target/tmp/nve-dom-parity/fixtures.json node --test 'hosts/web-shell/js/test/*.test.mjs'
 ```
 
-The cargo test writes fixtures from the real mirror to `target/tmp/nve-dom-parity/fixtures.json` and runs the Node suite: 24 multi-frame scenarios (`render_html()`, node set and generic attributes after every frame), all-prefix truncation, 30 targeted corruptions, an 800-case differential decoder fuzz, EventRing byte parity, canvas call sequences, and a cross-check of every generated table against nve-abi, nve-components and nve-backend-web. Without `node` the JS half is skipped with a warning (`NVE_REQUIRE_NODE=1` makes it fail).
+The cargo test writes fixtures from the real mirror to `target/tmp/nve-dom-parity/fixtures.json` and runs the Node suite (92 tests, < 1 s):
 
-Size (esbuild `--bundle --minify` + terser, `createDom` entry): 13.5 KB raw / 6.3 KB gzip / **5.7 KB brotli**.
+- 26 multi-frame scenarios, including every native view kind: after every frame, `render_html()`, the live node set and the generic attributes must match. CSS numbers are re-printed in Rust with the `num` format.
+- Frame rejection: every truncated prefix, 30 targeted corruptions and an 800-case differential decoder fuzz.
+- `NVNP`/`NVNC` decoder fuzz verdicts, plus URL/attribute/tag safety-policy verdicts.
+- Native command effects against the mirror's `NativeViewNodeState`.
+- EventRing byte parity.
+- Canvas call sequences.
+- Node lifecycle against the mirror's node sets.
+- Cases with no `render_html()` oracle, asserted by hand: attribute collisions, cycles, root misuse and 200k-child lists.
+- A cross-check of every generated table against nve-abi, nve-components and nve-backend-web.
+
+Without `node` the JS half is skipped with a warning; `NVE_REQUIRE_NODE=1` makes it fail.
+
+Size (esbuild `--bundle --minify` + terser, `createDom` entry): 19.4 KB raw / 8.7 KB gzip / **7.9 KB brotli**. The native view adapters account for about 2.1 KB of the brotli size.
 
 ## Host Unit Tests & Headless Browser E2E
 

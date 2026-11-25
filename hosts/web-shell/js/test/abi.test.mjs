@@ -21,7 +21,8 @@ test("enum discriminants and keyword tables match the Rust enums and CSS transla
       if (prefix == "NVE_DIM") assert.equal(A.NVE_DIM_UNIT[value], a);
       if (prefix == "NVE_RESIZE") assert.equal(A.NVE_RESIZE_NAME[value], a), assert.equal(A.NVE_RESIZE_CSS[value], b);
     }
-    for (const t of ["CSS", "UNIT", "NAME"]) if (Array.isArray(A[`${prefix}_${t}`])) assert.equal(A[`${prefix}_${t}`].length, rows.length, `${prefix}_${t} length`);
+    for (const [suffix, value, name] of rows) if (typeof name == "string" && A[`${prefix}_NAME`]) assert.equal(A[`${prefix}_NAME`][value], name, `${prefix}_NAME ${suffix}`);
+    for (const t of ["CSS", "UNIT", "NAME", "PX", "ALPHA"]) if (Array.isArray(A[`${prefix}_${t}`])) assert.equal(A[`${prefix}_${t}`].length, rows.length, `${prefix}_${t} length`);
   }
   assert.equal(Object.keys(A.NVE_COMP_HTML).length, facts.enums.NVE_COMP.length);
 });

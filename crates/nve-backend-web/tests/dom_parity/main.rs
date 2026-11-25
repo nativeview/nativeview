@@ -9,6 +9,7 @@
 
 mod facts;
 mod json;
+mod native;
 mod scenarios;
 mod wire;
 
@@ -64,6 +65,7 @@ fn generic_attrs(kind: ComponentKind, props: &[(&String, &RawPropValue)]) -> J {
     let mut attrs: Vec<(String, String)> = Vec::new();
     for &(key, value) in props {
         let derived = is_draw_list_prop(key)
+            || nve_backend_web::native_view::is_native_view_prop(key)
             || is_raw_style_prop(key)
             || map_a11y_or_input_attr(kind, key, value).is_some()
             || (kind == ComponentKind::Image && matches!(key.as_str(), "src" | "uri" | "alt"))
@@ -244,6 +246,7 @@ fn js_dom_interpreter_matches_web_dom_mirror() {
             J::Arr(scenarios.into_iter().map(|(n, f)| run_scenario(n, f)).collect()),
         ),
         ("wire", wire::fixtures()),
+        ("native", native::fixtures()),
         ("facts", facts::all()),
     ]);
     let mut out = String::with_capacity(1 << 22);

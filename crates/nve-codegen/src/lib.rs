@@ -31,6 +31,7 @@ pub mod ir;
 pub mod lexer;
 pub mod naming;
 pub mod parser;
+pub mod wire_codecs;
 
 use std::path::Path;
 
@@ -43,6 +44,7 @@ pub use export_web::generate_export_web_component;
 pub use hybrid::{
     compute_hybrid_interface_id, compute_scene_schema_hash, core_abi_schema_hash, core_abi_spec,
     dom_abi_spec, emit_js_dom_abi, generate_all_abi_files, generate_all_core_abi_files,
+    native_view_abi_spec, NVE_NATIVE_VIEW_ABI_SPEC_SOURCE,
     generate_all_dom_abi_files, generate_all_scene_abi_files, generate_js_dom_abi,
     record_field_size, record_field_type_name, HybridStrConstSpec, NVE_DOM_ABI_SPEC_SOURCE,
     generate_c_core_abi_h, generate_c_scene_abi_h, generate_dart_core_abi, generate_dart_scene_abi,
@@ -66,6 +68,12 @@ pub use ir::{
     TurboModuleMethod, TurboModuleSpec,
 };
 pub use parser::{parse_rn_spec, parse_rn_spec_file};
+pub use wire_codecs::{
+    fnv1a64, fnv1a64_pair, fnv1a64_update, generate_all_wire_codec_files,
+    generate_cpp_wire_codecs, generate_dart_wire_codecs, generate_java_wire_codecs,
+    generate_swift_wire_codecs, generate_ts_wire_codecs, wire_codecs_schema_hash,
+    NVE_WIRE_CODECS_SCHEMA_HASH,
+};
 
 // ===========================================================================
 // Direction 1: `import_rn` (RN -> NVE)

@@ -32,6 +32,7 @@ use crate::ir::{write_generated_files, GeneratedFile};
 
 pub use core_abi::{
     compute_scene_schema_hash, core_abi_schema_hash, core_abi_spec, dom_abi_spec, emit_js_dom_abi,
+    native_view_abi_spec, NVE_NATIVE_VIEW_ABI_SPEC_SOURCE,
     generate_all_abi_files, generate_all_core_abi_files, generate_all_dom_abi_files,
     generate_js_dom_abi, NVE_DOM_ABI_SPEC_SOURCE, generate_all_scene_abi_files, generate_c_core_abi_h,
     generate_c_scene_abi_h, generate_dart_core_abi, generate_dart_scene_abi,

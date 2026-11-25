@@ -19,45 +19,18 @@
 // never re-entered mid-frame.
 import * as A from "./nve_dom_abi.generated.js";
 
-const td = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }); // keep a leading U+FEFF
+import { fail, first, lc, num, rgba, setAttr, str, td, trim } from "./nve_util.js";
+import { KIND_KEYS, PROPS_KEYS, isNativeKey, nvCommand, nvDefaults, nvNew, nvProps, nvSync } from "./nve_native_view.js";
+
+export { num };
 const te = new TextEncoder();
-const fail = (m) => { throw new Error("nve_dom: " + m); };
-
-// `nve_abi::num::write_f64`: no exponent, <= 3 fractional digits, trailing zeros trimmed,
-// non-finite -> "0", magnitudes beyond u64 saturate.
-export const num = (v) => {
-  if (!isFinite(v)) return "0";
-  const s = Math.abs(v) * 1000 + 0.5;
-  if (s < 1) return "0";
-  let i, f;
-  if (s < 2 ** 53) i = Math.floor(s / 1000), f = Math.floor(s) % 1000;
-  else {
-    const b = s >= 2 ** 64 ? 2n ** 64n - 1n : BigInt(s);
-    i = b / 1000n, f = Number(b % 1000n);
-  }
-  return (v < 0 ? "-" : "") + i + (f ? "." + ("" + (1000 + f)).slice(1).replace(/0+$/, "") : "");
-};
-
-// Rust `str::trim` (Unicode White_Space; linear scan, an end-anchored regex backtracks
-// quadratically) and `to_ascii_lowercase`.
-const WS = /[\t-\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
-const trim = (s) => {
-  let i = 0, j = s.length;
-  while (i < j && WS.test(s[i])) i++;
-  while (j > i && WS.test(s[j - 1])) j--;
-  return s.slice(i, j);
-};
-const lc = (s) => s.replace(/[A-Z]+/g, (c) => c.toLowerCase());
-const str = (v) => typeof v == "string";
 
 // `is_truthy_raw_prop`.
 const truthy = (v) =>
   v === true || (str(v) ? !/^(|false|0|no|off)$/i.test(trim(v)) : typeof v == "bigint" ? v != 0n : typeof v == "number" && v != 0);
 
 // ---- CSS (`MirrorElement::combined_css_into`) ----
-const rgba = (u8, o) =>
-  "rgba(" + u8[o + A.NVE_REC_COLOR_R] + "," + u8[o + A.NVE_REC_COLOR_G] + "," + u8[o + A.NVE_REC_COLOR_B] + "," +
-  num(Math.fround(u8[o + A.NVE_REC_COLOR_A] / 255)) + ")";
+const color = (u8, o) => rgba(u8[o + A.NVE_REC_COLOR_R], u8[o + A.NVE_REC_COLOR_G], u8[o + A.NVE_REC_COLOR_B], u8[o + A.NVE_REC_COLOR_A]);
 const dim = (dv, u8, o) => {
   const t = u8[o + A.NVE_REC_DIMENSION_TAG];
   return t == A.NVE_DIM_AUTO ? "auto" : num(dv.getFloat32(o + A.NVE_REC_DIMENSION_VALUE, true)) + A.NVE_DIM_UNIT[t];
@@ -85,8 +58,8 @@ const layoutCss = (dv, u8, b) => {
 };
 // `style_to_css_into` for the SetStyle record at `b`.
 const styleCss = (dv, u8, b) =>
-  "background-color:" + rgba(u8, b + A.NVE_REC_SET_STYLE_BACKGROUND) + ";color:" + rgba(u8, b + A.NVE_REC_SET_STYLE_TEXT_COLOR) +
-  ";border:" + px(dv, b + A.NVE_REC_SET_STYLE_BORDER_WIDTH) + " solid " + rgba(u8, b + A.NVE_REC_SET_STYLE_BORDER_COLOR) +
+  "background-color:" + color(u8, b + A.NVE_REC_SET_STYLE_BACKGROUND) + ";color:" + color(u8, b + A.NVE_REC_SET_STYLE_TEXT_COLOR) +
+  ";border:" + px(dv, b + A.NVE_REC_SET_STYLE_BORDER_WIDTH) + " solid " + color(u8, b + A.NVE_REC_SET_STYLE_BORDER_COLOR) +
   ";border-radius:" + px(dv, b + A.NVE_REC_SET_STYLE_BORDER_RADIUS) + ";opacity:" + num(dv.getFloat32(b + A.NVE_REC_SET_STYLE_OPACITY, true)) +
   ";font-size:" + px(dv, b + A.NVE_REC_SET_STYLE_FONT_SIZE) + ";z-index:" + dv.getInt32(b + A.NVE_REC_SET_STYLE_Z_INDEX, true) + ";";
 // Default `LayoutProps` / `StyleProps` (zeroed enum bytes = Column/FlexStart/Stretch/Auto).
@@ -138,7 +111,6 @@ const rawCssValue = (slot, v) =>
 const SEMANTIC = { __proto__: null, accessibilityRole: 1, accessibility_role: 1, ariaLevel: 1, "aria-level": 1, aria_level: 1, href: 1 };
 const ROLE_TAG = { __proto__: null, navigation: "nav", main: "main", article: "article", complementary: "aside", banner: "header", contentinfo: "footer", code: "code" };
 const I64_MIN = -(2n ** 63n), I64_MAX = 2n ** 63n - 1n;
-const first = (m, keys) => { for (const k of keys) if (m.has(k)) return m.get(k); };
 const level = (v) => {
   if (typeof v == "number" && isFinite(v)) v = Math.trunc(v);
   else if (str(v) && /^[+-]?\d+$/.test(trim(v))) v = BigInt(trim(v)), v = v < I64_MIN || v > I64_MAX ? 2 : v;
@@ -194,7 +166,7 @@ const walk = (d, c, w, h) => {
     if (n > A.NVE_DRAW_MAX_POLYLINE_POINTS || o + end > d.length) return 0;
     let col = "";
     for (let i = 0; i < end; i += 4)
-      if (i === at) col = d[o + i + A.NVE_REC_COLOR_A] ? rgba(d, o + i) : "";
+      if (i === at) col = d[o + i + A.NVE_REC_COLOR_A] ? color(d, o + i) : "";
       else if (op != POLY || i != A.NVE_REC_DRAW_STROKE_POLYLINE_POINT_COUNT) v.push(dv.getFloat32(o + i, true));
     o += end;
     if (!v.every(isFinite)) return 0;
@@ -300,8 +272,7 @@ const parse = (u8, dv, p, len) => {
         b = take(A.NVE_REC_CREATE_NODE_SIZE);
         r = u16(b + A.NVE_REC_CREATE_NODE_KIND);
         if (A.NVE_COMP_HTML[r] === undefined) fail("invalid component kind " + r);
-        text(u16(b + A.NVE_REC_CREATE_NODE_NAME_LEN)); // custom name: validated, renders as its kind's tag
-        r = [r];
+        r = [r, u16(b + A.NVE_REC_CREATE_NODE_NAME_LEN) ? text(u16(b + A.NVE_REC_CREATE_NODE_NAME_LEN)) : undefined]; // custom name
         break;
       case A.NVE_OP_REMOVE_NODE: b = take(A.NVE_REC_REMOVE_NODE_SIZE); r = []; break;
       case A.NVE_OP_SET_CHILDREN: {
@@ -337,11 +308,12 @@ const parse = (u8, dv, p, len) => {
         break;
       }
       case A.NVE_OP_SET_EVENT_MASK: b = take(A.NVE_REC_SET_EVENT_MASK_SIZE); r = [u32(b + A.NVE_REC_SET_EVENT_MASK_MASK)]; break;
-      case A.NVE_OP_DISPATCH_COMMAND: // no DOM effect; validated only
+      case A.NVE_OP_DISPATCH_COMMAND: { // [name, NVNC payload] for native views
         b = take(A.NVE_REC_DISPATCH_COMMAND_SIZE);
-        text(u16(b + A.NVE_REC_DISPATCH_COMMAND_NAME_LEN));
-        take(u32(take(4)));
-        continue;
+        const name = text(u16(b + A.NVE_REC_DISPATCH_COMMAND_NAME_LEN)), n = u32(take(4)), s = take(n);
+        r = [name, u8.slice(s, o)];
+        break;
+      }
       case A.NVE_OP_COMMIT: take(A.NVE_REC_COMMIT_SIZE); continue;
       default: fail("unknown opcode " + op);
     }
@@ -355,7 +327,6 @@ const parse = (u8, dv, p, len) => {
 export const decodeFrame = (u8) => parse(u8, new DataView(u8.buffer, u8.byteOffset, u8.length), 0, u8.length)[1];
 
 const DRAW_KEY = { __proto__: null, drawList: 1, draw_list: 1 };
-const setAttr = (el, k, v) => { if (v == null) el.removeAttribute(k); else if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
 const nonEmpty = (v) => (str(v) && v ? v : null);
 const flag = (attr, on) => (el, v) => setAttr(el, attr, truthy(v) ? on : null);
 // Raw-prop keys that own derived attributes (`map_a11y_or_input_attr`, image src/alt): a change
@@ -384,8 +355,11 @@ export function createDom(container, host) {
   let u8, dv, surface = 1, applying = false, queued = []; // surface: `WebBackend::new()` default until a frame names one
   const view = () => { if (u8?.buffer !== mem.buffer) u8 = new Uint8Array(mem.buffer), dv = new DataView(mem.buffer); };
 
-  const node = (el, id, kind) => {
-    el.n = { id, kind, mask: 0, lay: DEFAULT_LAYOUT, sty: DEFAULT_STYLE, css: null, raw: new Map(), rc: [], kids: new Set(), text: null, wrap: false, draw: null, w: 0, h: 0, comp: false };
+  // `create_dom_element_for_tag`: SVG lives in its own namespace.
+  const make = (tag) => (tag == "svg" ? doc.createElementNS("http://www.w3.org/2000/svg", tag) : doc.createElement(tag));
+  // `nv`: native view state of a `Custom` node (`NativeViewNodeState`), its tag wins over semantics.
+  const node = (el, id, kind, nv = null) => {
+    el.n = { id, kind, mask: 0, lay: DEFAULT_LAYOUT, sty: DEFAULT_STYLE, css: null, raw: new Map(), rc: [], kids: new Set(), text: null, wrap: false, draw: null, w: 0, h: 0, comp: false, nv };
     el.setAttribute("data-nve-id", "" + id);
     nodes.set(id, el);
     return el;
@@ -395,6 +369,7 @@ export function createDom(container, host) {
     const n = el.n;
     let css = kindCss(n.kind, n.mask) + n.lay + n.sty;
     n.rc.forEach((v, i) => { if (v !== undefined && !RAW_CSS_DEFAULT[i].test(v)) css += RAW_CSS_PROP[i] + ":" + v + ";"; });
+    if (n.nv) css += n.nv.css;
     if (n.css !== css) el.style.cssText = n.css = css;
   };
   // `sync_dom_raw_prop` for keys without a mapped attribute.
@@ -407,9 +382,9 @@ export function createDom(container, host) {
   };
   // Swaps the element for a new tag (`upgrade_dom_element_tag`), keeping attributes and children.
   const retag = (el, tag, wrap) => {
-    const e = doc.createElement(tag), n = el.n;
+    const e = make(tag), n = el.n;
     for (const a of [...el.attributes]) e.setAttribute(a.name, a.value);
-    const into = wrap ? e.appendChild(doc.createElement("code")) : e, from = box(el);
+    const into = wrap ? e.appendChild(make("code")) : e, from = box(el);
     while (from.firstChild) into.appendChild(from.firstChild); // no spread: unbounded child counts
     el.replaceWith(e);
     n.wrap = wrap;
@@ -418,12 +393,38 @@ export function createDom(container, host) {
     return e;
   };
 
+  // `apply_native_view_prop` (Custom nodes only): kind or NVNP props change state, tag and attributes.
+  const nativeProp = (el, key, v) => {
+    const n = el.n, m = n.raw;
+    let nv = n.nv;
+    if (KIND_KEYS.includes(key)) {
+      if (!str(v)) return el;
+      nv ??= nvNew(v);
+      nv.kind = v;
+      nvDefaults(nv);
+      const p = first(m, PROPS_KEYS);
+      if (p instanceof Uint8Array) nvProps(nv, p);
+    } else {
+      if (!(v instanceof Uint8Array)) return el;
+      const k = first(m, KIND_KEYS);
+      nv ??= nvNew(str(k) ? k : "");
+      nvProps(nv, v);
+    }
+    n.nv = nv;
+    if (nv.tag != el.localName) el = retag(el, nv.tag, false);
+    nvSync(el, nv);
+    return el;
+  };
+
   const rawProp = (el, key, v, dirty, canvases) => {
     const n = el.n, d = DERIVED.find(([keys, , kind]) => keys.includes(key) && (kind === undefined || kind == n.kind));
     if (DRAW_KEY[key]) {
       const d = drawBytes(v), count = walk(d);
       n.draw = count ? d : null;
       if (n.kind == A.NVE_COMP_SKIA_CANVAS) setAttr(el, "data-nve-draw-ops", count ? "" + count : null), canvases.add(el);
+    } else if (isNativeKey(key)) {
+      n.raw.set(key, v);
+      if (n.kind == A.NVE_COMP_CUSTOM) dirty.add(nativeProp(el, key, v));
     } else if (key in RAW_CSS) {
       n.rc[RAW_CSS[key]] = v === null ? undefined : rawCssValue(RAW_CSS[key], v);
       dirty.add(el);
@@ -431,7 +432,7 @@ export function createDom(container, host) {
       n.raw.set(key, v); // draw lists are kept decoded in `n.draw` only
       if (d) d[1](el, first(n.raw, d[0]));
       else generic(el, key, v);
-      if (SEMANTIC[key] && el !== container) {
+      if (SEMANTIC[key] && el !== container && !n.nv) {
         const [tag, wrap] = semanticTag(n.kind, n.raw);
         if (tag != el.localName || wrap != n.wrap) dirty.add(retag(el, tag, wrap));
       }
@@ -447,7 +448,9 @@ export function createDom(container, host) {
       if (el === container && (op == A.NVE_OP_CREATE_NODE || op == A.NVE_OP_REMOVE_NODE));
       else if (op == A.NVE_OP_CREATE_NODE) {
         if (el) replaced = true, el.remove();
-        el = node(doc.createElement(A.NVE_COMP_HTML[a]), id, a);
+        const nv = a == A.NVE_COMP_CUSTOM && b !== undefined ? nvDefaults(nvNew(b)) : null;
+        el = node(make(nv ? nv.tag : A.NVE_COMP_HTML[a]), id, a, nv);
+        if (nv) nvSync(el, nv);
         dirty.add(el);
         if (a == A.NVE_COMP_SKIA_CANVAS) canvases.add(el);
       } else if (!el);
@@ -472,6 +475,7 @@ export function createDom(container, host) {
         if (el.n.kind == A.NVE_COMP_SKIA_CANVAS) canvases.add(el);
       } else if (op == A.NVE_OP_SET_STYLE) el.n.sty = a, dirty.add(el);
       else if (op == A.NVE_OP_SET_RAW_PROP) rawProp(el, a, b, dirty, canvases);
+      else if (op == A.NVE_OP_DISPATCH_COMMAND) el.n.nv && nvCommand(el.n.nv, el, b) && nvSync(el, el.n.nv);
       else el.n.mask = a, dirty.add(el); // SetEventMask
     }
     // A replaced node invalidates its old subtree: drop everything unreachable from the root.

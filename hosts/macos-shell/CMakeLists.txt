@@ -16,10 +16,14 @@ set(NVE_APPLE_COMMON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../apple-common")
 add_library(nve_macos_shell_lib STATIC
   "${NVE_APPLE_COMMON_DIR}/NveAppleCanvasView.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleImageCache.mm"
+  "${NVE_APPLE_COMMON_DIR}/NveAppleValueBridge.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleSupport.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleFabricHost.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleSceneReconciler.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleComponentHost.mm"
+  "${NVE_APPLE_COMMON_DIR}/NveAppleComponentHost+Session.mm"
+  "${NVE_APPLE_COMMON_DIR}/NveAppleComponentViewBase.mm"
+  "${NVE_APPLE_COMMON_DIR}/NveAppleNativeViews.mm"
   NveMacFabricHost.mm
   NveMacWindowManager.mm
   RCTNveMacComponentView.mm
@@ -37,6 +41,7 @@ target_link_libraries(nve_macos_shell_lib
     nve_fabric_bridge
     "-framework Cocoa"
     "-framework QuartzCore"
+    "-framework WebKit"
 )
 
 add_executable(nve_macos_shell main.mm)

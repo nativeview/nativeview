@@ -167,6 +167,7 @@ pub fn all() -> Vec<(&'static str, Vec<Vec<u8>>)> {
     ];
     out.extend(raw_prop_scenarios());
     out.extend(structure_scenarios());
+    out.extend(crate::native::scenarios());
     out
 }
 

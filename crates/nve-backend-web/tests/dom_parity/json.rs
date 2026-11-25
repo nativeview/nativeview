@@ -4,6 +4,7 @@ use core::fmt::Write as _;
 
 pub enum J {
     Null,
+    Bool(bool),
     /// Pre-formatted JSON number.
     Num(String),
     Str(String),
@@ -36,6 +37,7 @@ impl J {
     pub fn write(&self, out: &mut String) {
         match self {
             J::Null => out.push_str("null"),
+            J::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             J::Num(n) => out.push_str(n),
             J::Str(s) => write_str(s, out),
             J::Arr(items) => {

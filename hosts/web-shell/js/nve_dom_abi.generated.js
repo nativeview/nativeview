@@ -292,6 +292,125 @@ export const NVE_REC_DRAW_CLIP_RECT_Y = 4;
 export const NVE_REC_DRAW_CLIP_RECT_W = 8;
 export const NVE_REC_DRAW_CLIP_RECT_H = 12;
 
+export const NVE_NV_PROPS_VERSION = 1;
+export const NVE_NV_MAX_PROP_FIELDS = 1024;
+export const NVE_NV_CMD_VERSION = 1;
+export const NVE_NV_MAX_CMD_ARGS = 64;
+export const NVE_NV_MAX_CUSTOM_TAG_LEN = 64;
+export const NVE_NV_MAX_ATTR_NAME_LEN = 64;
+
+export const NVE_NV_PROPS_MAGIC = "NVNP";
+export const NVE_NV_CMD_MAGIC = "NVNC";
+export const NVE_NV_KIND_KEY = "nve.native_kind";
+export const NVE_NV_KIND_KEY_ALIAS = "nve.native.kind";
+export const NVE_NV_PROPS_KEY = "nve.native_props";
+export const NVE_NV_PROPS_KEY_ALIAS = "nve.native.props";
+export const NVE_NV_KIND_BLUR = "nve.blur_surface";
+export const NVE_NV_KIND_BLUR_ALIAS = "nve.blur";
+export const NVE_NV_KIND_WEB_VIEW = "nve.web_view";
+export const NVE_NV_KIND_WEB_VIEW_ALIAS = "nve.webview";
+export const NVE_NV_KIND_VIDEO = "nve.video_player";
+export const NVE_NV_KIND_VIDEO_ALIAS = "nve.video";
+export const NVE_NV_WEB_ELEMENT_PREFIX = "web.";
+export const NVE_NV_WEBVIEW_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups";
+export const NVE_NV_WEBVIEW_REFERRER_POLICY = "no-referrer";
+
+export const NVE_NV_VAL_NULL = 0;
+export const NVE_NV_VAL_BOOL = 1;
+export const NVE_NV_VAL_U32 = 2;
+export const NVE_NV_VAL_I64 = 3;
+export const NVE_NV_VAL_U64 = 4;
+export const NVE_NV_VAL_F32 = 5;
+export const NVE_NV_VAL_F64 = 6;
+export const NVE_NV_VAL_STR = 7;
+export const NVE_NV_VAL_BYTES = 8;
+
+export const NVE_BLUR_ULTRA_THIN = 0;
+export const NVE_BLUR_THIN = 1;
+export const NVE_BLUR_REGULAR = 2;
+export const NVE_BLUR_THICK = 3;
+export const NVE_BLUR_CHROME = 4;
+export const NVE_BLUR_SYSTEM_MATERIAL = 5;
+export const NVE_BLUR_PX = ["8", "12", "20", "32", "24", "16"];
+export const NVE_BLUR_ALPHA = ["0.08", "0.14", "0.22", "0.34", "0.28", "0.18"];
+
+export const NVE_BLUR_FIELD_MATERIAL = 1;
+export const NVE_BLUR_FIELD_INTENSITY = 2;
+export const NVE_BLUR_FIELD_TINT = 3;
+
+export const NVE_WEBVIEW_FIELD_URL = 1;
+export const NVE_WEBVIEW_FIELD_ALLOWS_BACK_FORWARD = 2;
+
+export const NVE_VIDEO_FIELD_SOURCE_URI = 1;
+export const NVE_VIDEO_FIELD_AUTOPLAY = 2;
+export const NVE_VIDEO_FIELD_MUTED = 3;
+export const NVE_VIDEO_FIELD_LOOPING = 4;
+export const NVE_VIDEO_FIELD_CONTROLS = 5;
+
+export const NVE_WEB_ELEMENT_FIELD_TAG = 1;
+export const NVE_WEB_ELEMENT_FIELD_ATTR_COUNT = 2;
+export const NVE_WEB_ELEMENT_FIELD_ATTRS = 3;
+
+export const NVE_WEBVIEW_CMD_NAVIGATE = 1;
+export const NVE_WEBVIEW_CMD_RELOAD = 2;
+export const NVE_WEBVIEW_CMD_GO_BACK = 3;
+export const NVE_WEBVIEW_CMD_GO_FORWARD = 4;
+export const NVE_WEBVIEW_CMD_EVALUATE_SCRIPT = 5;
+
+export const NVE_VIDEO_CMD_PLAY = 1;
+export const NVE_VIDEO_CMD_PAUSE = 2;
+export const NVE_VIDEO_CMD_SEEK_MS = 3;
+export const NVE_VIDEO_CMD_SET_VOLUME = 4;
+
+export const NVE_WEB_TAG_VIDEO = 0;
+export const NVE_WEB_TAG_AUDIO = 1;
+export const NVE_WEB_TAG_SVG = 2;
+export const NVE_WEB_TAG_IFRAME = 3;
+export const NVE_WEB_TAG_CANVAS = 4;
+export const NVE_WEB_TAG_INPUT = 5;
+export const NVE_WEB_TAG_SELECT = 6;
+export const NVE_WEB_TAG_TEXTAREA = 7;
+export const NVE_WEB_TAG_PROGRESS = 8;
+export const NVE_WEB_TAG_METER = 9;
+export const NVE_WEB_TAG_DETAILS = 10;
+export const NVE_WEB_TAG_SUMMARY = 11;
+export const NVE_WEB_TAG_NAME = ["video", "audio", "svg", "iframe", "canvas", "input", "select", "textarea", "progress", "meter", "details", "summary"];
+
+export const NVE_RESERVED_TAG_ANNOTATION_XML = 0;
+export const NVE_RESERVED_TAG_COLOR_PROFILE = 1;
+export const NVE_RESERVED_TAG_FONT_FACE = 2;
+export const NVE_RESERVED_TAG_FONT_FACE_SRC = 3;
+export const NVE_RESERVED_TAG_FONT_FACE_URI = 4;
+export const NVE_RESERVED_TAG_FONT_FACE_FORMAT = 5;
+export const NVE_RESERVED_TAG_FONT_FACE_NAME = 6;
+export const NVE_RESERVED_TAG_MISSING_GLYPH = 7;
+export const NVE_RESERVED_TAG_NAME = ["annotation-xml", "color-profile", "font-face", "font-face-src", "font-face-uri", "font-face-format", "font-face-name", "missing-glyph"];
+
+export const NVE_URL_ATTR_SRC = 0;
+export const NVE_URL_ATTR_HREF = 1;
+export const NVE_URL_ATTR_XLINK_HREF = 2;
+export const NVE_URL_ATTR_ACTION = 3;
+export const NVE_URL_ATTR_FORMACTION = 4;
+export const NVE_URL_ATTR_POSTER = 5;
+export const NVE_URL_ATTR_DATA = 6;
+export const NVE_URL_ATTR_NAME = ["src", "href", "xlink:href", "action", "formaction", "poster", "data"];
+
+export const NVE_UNSAFE_SCHEME_JAVASCRIPT = 0;
+export const NVE_UNSAFE_SCHEME_VBSCRIPT = 1;
+export const NVE_UNSAFE_SCHEME_DATA = 2;
+export const NVE_UNSAFE_SCHEME_NAME = ["javascript:", "vbscript:", "data:"];
+
+export const NVE_REC_NATIVE_PROPS_SIZE = 7;
+export const NVE_REC_NATIVE_PROPS_MAGIC = 0;
+export const NVE_REC_NATIVE_PROPS_VERSION = 4;
+export const NVE_REC_NATIVE_PROPS_FIELD_COUNT = 5;
+
+export const NVE_REC_NATIVE_COMMAND_SIZE = 8;
+export const NVE_REC_NATIVE_COMMAND_MAGIC = 0;
+export const NVE_REC_NATIVE_COMMAND_VERSION = 4;
+export const NVE_REC_NATIVE_COMMAND_OPCODE = 5;
+export const NVE_REC_NATIVE_COMMAND_ARG_COUNT = 7;
+
 export const NVE_RECORDS = {
   NveRecDimension: [5, [["tag", 0, "u8"], ["value", 1, "f32"]]],
   NveRecEdgeInsets: [16, [["top", 0, "f32"], ["right", 4, "f32"], ["bottom", 8, "f32"], ["left", 12, "f32"]]],
@@ -323,4 +442,6 @@ export const NVE_RECORDS = {
   NveRecDrawStrokeLine: [24, [["x0", 0, "f32"], ["y0", 4, "f32"], ["x1", 8, "f32"], ["y1", 12, "f32"], ["width", 16, "f32"], ["color", 20, "NveRecColor"]]],
   NveRecDrawStrokePolyline: [12, [["width", 0, "f32"], ["color", 4, "NveRecColor"], ["point_count", 8, "u32"]]],
   NveRecDrawClipRect: [16, [["x", 0, "f32"], ["y", 4, "f32"], ["w", 8, "f32"], ["h", 12, "f32"]]],
+  NveRecNativeProps: [7, [["magic", 0, "bytes:4"], ["version", 4, "u8"], ["field_count", 5, "u16"]]],
+  NveRecNativeCommand: [8, [["magic", 0, "bytes:4"], ["version", 4, "u8"], ["opcode", 5, "u16"], ["arg_count", 7, "u8"]]],
 };

@@ -136,6 +136,7 @@ export class Document extends Target {
     this.body = new Element(this, "body");
   }
   createElement(tag) { return new Element(this, tag.toLowerCase()); }
+  createElementNS(ns, tag) { return Object.assign(new Element(this, tag), { namespaceURI: ns }); }
   // Capture from the window down, then target + bubble up to the window.
   dispatch(target, ev) {
     ev.target = target;

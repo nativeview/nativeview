@@ -127,7 +127,8 @@ fn summary(cmds: &[Command]) -> J {
                     Command::SetStyle { node_id, .. } => (6, node_id, J::Null),
                     Command::SetRawProp { node_id, key, .. } => (7, node_id, J::s(key.as_str())),
                     Command::SetEventMask { node_id, .. } => (8, node_id, J::Null),
-                    Command::DispatchCommand { .. } | Command::Commit { .. } => return None,
+                    Command::DispatchCommand { node_id, command_name, .. } => (9, node_id, J::s(command_name.as_str())),
+                    Command::Commit { .. } => return None,
                 };
                 Some(J::Arr(vec![J::n(op), J::n(*id), detail]))
             })

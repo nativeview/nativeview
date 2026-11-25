@@ -56,23 +56,30 @@ export function mount() {
 }
 
 const esc = (s) => s.replace(/[&"<>]/g, (c) => ({ "&": "&amp;", '"': "&quot;", "<": "&lt;", ">": "&gt;" })[c]);
-const BARE = new Set(["disabled", "readonly"]);
+const BARE = new Set(["disabled", "readonly", "autoplay", "muted", "loop", "controls", "playsinline"]);
 // `fmt_html_into` attribute order and the component kinds it prints them for.
 const ORDER = [
   ["src", A.NVE_COMP_IMAGE], ["alt", A.NVE_COMP_IMAGE], ["data-nve-draw-ops", A.NVE_COMP_SKIA_CANVAS],
   ["aria-label"], ["role"], ["aria-description"], ["disabled"], ["aria-disabled"], ["type", A.NVE_COMP_TEXT_INPUT], ["readonly"],
 ];
-const printed = (el) => ORDER.filter(([name, kind]) => (kind === undefined || el.n.kind == kind) && el.hasAttribute(name)).map(([n]) => n);
+// Native view attributes (`write_native_view_html_attrs`) come first, in the order applied.
+const printed = (el) => {
+  const nv = el.n.nv?.applied ?? [];
+  return [...nv, ...ORDER.filter(([name, kind]) => (kind === undefined || el.n.kind == kind) && el.hasAttribute(name) && !nv.includes(name)).map(([n]) => n)];
+};
+const attr = (el, name) => (BARE.has(name) && el.getAttribute(name) === "" ? " " + name : " " + name + '="' + esc(el.getAttribute(name)) + '"');
+
+const VOID = new Set(["img", "input", "br", "hr", "meta", "link"]);
 
 // `render_html()` format: data-nve-id, mapped attributes in fixed order, inline style, text (raw),
 // children; `<pre>` semantic tags serialize their `<code>` wrapper's content (the mirror has none).
 export function serialize(el) {
   if (!el) return "";
   let s = "<" + el.localName + ' data-nve-id="' + el.getAttribute("data-nve-id") + '"';
-  for (const name of printed(el)) s += BARE.has(name) ? " " + name : " " + name + '="' + esc(el.getAttribute(name)) + '"';
+  for (const name of printed(el)) s += attr(el, name);
   s += ' style="' + el.style.cssText + '">';
-  if (el.n.kind == A.NVE_COMP_TEXT_INPUT) s += el.value ?? "";
-  else for (const c of (el.n.wrap ? el.firstChild : el).childNodes) s += c.nodeType == 3 ? c.data : serialize(c);
+  if (VOID.has(el.localName)) return s; // no text, children or end tag
+  for (const c of (el.n.wrap ? el.firstChild : el).childNodes) s += c.nodeType == 3 ? c.data : serialize(c);
   return s + "</" + el.localName + ">";
 }
 

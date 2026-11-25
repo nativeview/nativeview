@@ -21,7 +21,7 @@ const RECORDS_EXPORT: &str = "NVE_RECORDS";
 
 /// Generates `hosts/web-shell/js/nve_dom_abi.generated.js` from the embedded core + DOM specs.
 pub fn generate_js_dom_abi() -> String {
-    emit_js_dom_abi(&[core_abi_spec(), dom_abi_spec()])
+    emit_js_dom_abi(&[core_abi_spec(), dom_abi_spec(), native_view_abi_spec()])
         .expect("embedded specs must emit a valid NVE DOM ABI ES module")
 }
 

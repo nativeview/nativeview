@@ -344,10 +344,11 @@ pub fn all() -> J {
     let mut records = command_records();
     records.extend(event_records());
     records.extend(draw_records());
-    J::obj([
-        ("records", J::Arr(records)),
-        ("enums", enums()),
-        ("consts", J::obj([
+    let (native_records, native_consts, native_enums) = crate::native::facts();
+    records.extend(native_records);
+    let J::Obj(mut enums) = enums() else { unreachable!() };
+    enums.extend(native_enums.into_iter().map(|(k, v)| (k.to_owned(), v)));
+    let J::Obj(mut consts) = J::obj([
             ("NVE_ABI_MAGIC", J::n(NVE_ABI_MAGIC)),
             ("NVE_ABI_VERSION", J::n(NVE_ABI_VERSION)),
             ("NVE_ROOT_NODE_ID", J::n(ROOT_NODE_ID)),
@@ -358,6 +359,7 @@ pub fn all() -> J {
             ("NVE_DRAW_MAGIC", J::s(core::str::from_utf8(&NVE_DRAW_MAGIC).unwrap())),
             ("NVE_DRAW_ATTR_PREFIX", J::s(DRAW_LIST_ATTR_PREFIX)),
             ("NVE_KEYDOWN_MAGIC", J::s(core::str::from_utf8(&KEYDOWN_WIRE_MAGIC).unwrap())),
-        ])),
-    ])
+    ]) else { unreachable!() };
+    consts.extend(native_consts.into_iter().map(|(k, v)| (k.to_owned(), v)));
+    J::obj([("records", J::Arr(records)), ("enums", J::Obj(enums)), ("consts", J::Obj(consts))])
 }
