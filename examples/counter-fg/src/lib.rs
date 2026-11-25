@@ -75,5 +75,4 @@ mod native {
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::CounterFgModule;
 
-#[cfg(target_arch = "wasm32")]
-mod wasm;
+nve_reactive::export_web!(counter_app);

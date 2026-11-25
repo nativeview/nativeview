@@ -23,6 +23,8 @@ members = [
     "crates/nve-view-macro",
     "examples/counter",
     "examples/counter-fg",
+    "examples/fg-probe",
+    "examples/studio-palette-fg",
     "examples/studio-workspace",
     "examples/nve-docs-site",
     "hosts/skia-shell",

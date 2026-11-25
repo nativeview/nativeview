@@ -1,0 +1,20 @@
+[package]
+name = "nve-studio-palette-fg"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Studio command palette ported to nve-reactive (API validation + size estimate)."
+
+[lib]
+name = "nve_studio_palette_fg"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+nve-reactive = { workspace = true }
+nve-studio-workspace = { workspace = true }
+
+[dev-dependencies]
+nve-abi = { workspace = true }
+nve-backend-headless = { workspace = true }
+nve-engine = { workspace = true }

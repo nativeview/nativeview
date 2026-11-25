@@ -1699,6 +1699,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-fg-probe"
+version = "0.1.0"
+dependencies = [
+ "nve-reactive",
+]
+
+[[package]]
 name = "nve-interop"
 version = "0.1.0"
 dependencies = [
@@ -1771,6 +1778,17 @@ dependencies = [
  "softbuffer",
  "tungstenite",
  "winit",
+]
+
+[[package]]
+name = "nve-studio-palette-fg"
+version = "0.1.0"
+dependencies = [
+ "nve-abi",
+ "nve-backend-headless",
+ "nve-engine",
+ "nve-reactive",
+ "nve-studio-workspace",
 ]
 
 [[package]]

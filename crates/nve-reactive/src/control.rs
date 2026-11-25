@@ -2,13 +2,20 @@
 //! children. Each region owns one child scope per branch/row; switching disposes it, which
 //! removes its nodes, effects and handlers.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use crate::signal::{create_effect, dispose, scope, signal, untrack, Memo, Scope, Signal};
 use crate::view::{new_region, set_region, Part, View};
 
 /// `if`/`else if`/`else` region: `cond` returns the branch index, `build` renders it.
 /// The branch is rebuilt only when the index changes.
 #[doc(hidden)]
-pub fn show(mut cond: impl FnMut() -> u32 + 'static, mut build: impl FnMut(u32) -> View + 'static) -> View {
+pub fn show(cond: impl FnMut() -> u32 + 'static, build: impl FnMut(u32) -> View + 'static) -> View {
+    show_core(Box::new(cond), Box::new(build))
+}
+
+fn show_core(mut cond: Box<dyn FnMut() -> u32>, mut build: Box<dyn FnMut(u32) -> View>) -> View {
     let rid = new_region();
     let mut cur = u32::MAX;
     let mut live: Option<Scope> = None;
@@ -35,7 +42,11 @@ pub fn show(mut cond: impl FnMut() -> u32 + 'static, mut build: impl FnMut(u32) 
 
 /// Dynamic child: rebuilt whenever a signal read by `f` changes.
 #[doc(hidden)]
-pub fn dynamic(mut f: impl FnMut() -> View + 'static) -> View {
+pub fn dynamic(f: impl FnMut() -> View + 'static) -> View {
+    dynamic_core(Box::new(f))
+}
+
+fn dynamic_core(mut f: Box<dyn FnMut() -> View>) -> View {
     let rid = new_region();
     let mut live: Option<Scope> = None;
     create_effect(
@@ -130,22 +141,45 @@ struct Row {
 /// Keyed `for` region. Rows are matched by key (O(n) for in-order and near-in-order updates:
 /// each lookup starts after the previous hit), kept rows keep their nodes, scope and state, and
 /// only get their `index` signal updated. New keys build rows; vanished keys dispose them.
+///
+/// The generic part only adapts the item type: `fetch` reads the source (tracked) into a shared
+/// slot vector and returns the keys, `build` takes item `i` out of it. The diff is non-generic.
 #[doc(hidden)]
 pub fn each<S: ListSource>(
     mut src: S,
     key: impl Fn(&S::Item) -> u64 + 'static,
     mut row: impl FnMut(S::Item, Signal<usize>) -> View + 'static,
 ) -> View {
+    let items: Rc<RefCell<Vec<Option<S::Item>>>> = Rc::default();
+    let fetched = Rc::clone(&items);
+    each_core(
+        Box::new(move |keys: &mut Vec<u64>| {
+            let v = src.items();
+            keys.clear();
+            keys.extend(v.iter().map(&key));
+            *fetched.borrow_mut() = v.into_iter().map(Some).collect();
+        }),
+        Box::new(move |i, index| {
+            let item = items.borrow_mut()[i].take().unwrap();
+            row(item, index)
+        }),
+    )
+}
+
+type FetchFn = Box<dyn FnMut(&mut Vec<u64>)>;
+type RowFn = Box<dyn FnMut(usize, Signal<usize>) -> View>;
+
+fn each_core(mut fetch: FetchFn, mut row: RowFn) -> View {
     let rid = new_region();
     let mut rows: Vec<Option<Row>> = Vec::new();
+    let mut keys = Vec::new();
     create_effect(
         Box::new(move || {
-            let items = src.items();
+            fetch(&mut keys);
             untrack(|| {
-                let mut next: Vec<Option<Row>> = Vec::with_capacity(items.len());
+                let mut next: Vec<Option<Row>> = Vec::with_capacity(keys.len());
                 let mut hint = 0usize;
-                for (i, item) in items.into_iter().enumerate() {
-                    let k = key(&item);
+                for (i, &k) in keys.iter().enumerate() {
                     let n = rows.len();
                     let found = (0..n).map(|d| (hint + d) % n).find(|&j| rows[j].as_ref().is_some_and(|r| r.key == k));
                     let r = match found {
@@ -160,7 +194,7 @@ pub fn each<S: ListSource>(
                         None => {
                             let (scope, (index, view)) = scope(|| {
                                 let index = signal(i);
-                                (index, row(item, index))
+                                (index, row(i, index))
                             });
                             Row { key: k, scope, parts: view.0, index }
                         }

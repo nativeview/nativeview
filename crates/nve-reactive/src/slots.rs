@@ -82,7 +82,11 @@ macro_rules! sint_text {
 uint_text!(u8, u16, u32, u64, usize);
 sint_text!(i8, i16, i32, i64, isize);
 
-fn string_slot(mut f: impl FnMut(&mut String) + 'static, mut emit: impl FnMut(&str) + 'static) {
+// Monomorphization discipline: every generic entry point only boxes its closure and calls a
+// non-generic core, so a slot costs one closure body + one vtable, not a copy of the runtime.
+
+/// `key == ""`: `SetText`; otherwise `SetRawProp(key, string)`.
+fn string_slot(node: u32, key: &'static str, mut f: Box<dyn FnMut(&mut String)>) {
     let mut last: Option<String> = None;
     let mut buf = String::new();
     create_effect(
@@ -90,7 +94,7 @@ fn string_slot(mut f: impl FnMut(&mut String) + 'static, mut emit: impl FnMut(&s
             buf.clear();
             f(&mut buf);
             if last.as_deref() != Some(buf.as_str()) {
-                emit(&buf);
+                with_rt(|rt| if key.is_empty() { rt.frame().text(node, &buf) } else { rt.frame().raw_str(node, key, &buf) });
                 last = Some(std::mem::take(&mut buf));
             }
         }),
@@ -101,13 +105,13 @@ fn string_slot(mut f: impl FnMut(&mut String) + 'static, mut emit: impl FnMut(&s
 /// Dynamic text of node `node`.
 #[doc(hidden)]
 pub fn text(node: u32, f: impl FnMut(&mut String) + 'static) {
-    string_slot(f, move |s| with_rt(|rt| rt.frame().text(node, s)));
+    string_slot(node, "", Box::new(f));
 }
 
 /// Dynamic string raw prop (`value: "{query}"`, `test_id: "row-{i}"`).
 #[doc(hidden)]
 pub fn raw(node: u32, key: &'static str, f: impl FnMut(&mut String) + 'static) {
-    string_slot(f, move |s| with_rt(|rt| rt.frame().raw_str(node, key, s)));
+    string_slot(node, key, Box::new(f));
 }
 
 /// Packed `0xRRGGBBAA` color (CommandBuffer byte order r, g, b, a).
@@ -208,7 +212,13 @@ impl StylePatch {
 /// Dynamic style/layout of node `node`. `layout_rec`/`style_rec` index the template's base
 /// payload records (`u8::MAX` = that half is static and not managed by this slot).
 #[doc(hidden)]
-pub fn style(node: u32, t: &'static Template, layout_rec: u8, style_rec: u8, mut f: impl FnMut(&mut StylePatch) + 'static) {
+pub fn style(node: u32, t: &'static Template, layout_rec: u8, style_rec: u8, f: impl FnMut(&mut StylePatch) + 'static) {
+    style_slot(node, t, layout_rec, style_rec, Box::new(f));
+}
+
+type PatchFn = Box<dyn FnMut(&mut StylePatch)>;
+
+fn style_slot(node: u32, t: &'static Template, layout_rec: u8, style_rec: u8, mut f: PatchFn) {
     let mut last: Option<StylePatch> = None;
     create_effect(
         Box::new(move || {

@@ -1,0 +1,14 @@
+[package]
+name = "nve-fg-probe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Per-construct wasm size probe for nve-reactive (driven by docs/research/wasm-size/fine-grained/probe.py)."
+
+[lib]
+name = "nve_fg_probe"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+nve-reactive = { workspace = true }

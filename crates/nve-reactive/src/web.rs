@@ -1,5 +1,5 @@
-//! Raw wasm boundary (same ABI as the boundary track's `hosts/web-raw`): zero imports, four
-//! exports, the CommandBuffer is read by `nve_dom.js` straight out of linear memory.
+//! Raw wasm boundary (the boundary track's `hosts/web-raw` ABI): zero imports, four exports,
+//! `nve_dom.js` reads each CommandBuffer straight out of linear memory.
 //!
 //! - `nve_init(surface_id) -> frame_ptr`
 //! - `nve_events(cap) -> ptr` (scratch for one EventRing)
@@ -8,7 +8,7 @@
 
 use core::cell::UnsafeCell;
 
-use nve_reactive::Surface;
+use crate::{Surface, View};
 
 struct Host {
     surface: Option<Surface>,
@@ -37,23 +37,23 @@ fn render(h: &mut Host) -> *const u8 {
     bytes.as_ptr()
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn nve_init(surface_id: u32) -> *const u8 {
+#[doc(hidden)]
+pub fn init(surface_id: u32, app: fn() -> View) -> *const u8 {
     let h = host();
-    h.surface = Some(Surface::new(surface_id, super::counter_app));
+    h.surface = Some(Surface::new(surface_id, app));
     render(h)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn nve_events(cap: usize) -> *mut u8 {
+#[doc(hidden)]
+pub fn events(cap: usize) -> *mut u8 {
     let h = host();
     h.events.clear();
     h.events.resize(cap, 0);
     h.events.as_mut_ptr()
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn nve_dispatch(len: usize) -> *const u8 {
+#[doc(hidden)]
+pub fn dispatch(len: usize) -> *const u8 {
     let h = host();
     let len = len.min(h.events.len());
     let handled = match h.surface.as_mut() {
@@ -63,7 +63,7 @@ pub extern "C" fn nve_dispatch(len: usize) -> *const u8 {
     if handled { render(h) } else { core::ptr::null() }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn nve_frame_len() -> usize {
+#[doc(hidden)]
+pub fn frame_len() -> usize {
     host().frame_len
 }

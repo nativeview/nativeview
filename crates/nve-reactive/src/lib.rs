@@ -30,6 +30,9 @@ mod signal;
 mod slots;
 mod surface;
 mod view;
+#[cfg(target_arch = "wasm32")]
+#[doc(hidden)]
+pub mod web;
 
 pub use control::{fnv64, Key, ListSource};
 pub use event::{dispatch_event, dispatch_ring, Event};
@@ -50,4 +53,31 @@ pub mod __rt {
     pub use crate::event::on;
     pub use crate::slots::{raw, style, text};
     pub use crate::view::{children, instantiate};
+}
+
+/// Exports `app` through the raw wasm boundary (`web.rs`); expands to nothing off `wasm32`.
+#[macro_export]
+macro_rules! export_web {
+    ($app:path) => {
+        #[cfg(target_arch = "wasm32")]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn nve_init(surface_id: u32) -> *const u8 {
+            $crate::web::init(surface_id, $app)
+        }
+        #[cfg(target_arch = "wasm32")]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn nve_events(cap: usize) -> *mut u8 {
+            $crate::web::events(cap)
+        }
+        #[cfg(target_arch = "wasm32")]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn nve_dispatch(len: usize) -> *const u8 {
+            $crate::web::dispatch(len)
+        }
+        #[cfg(target_arch = "wasm32")]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn nve_frame_len() -> usize {
+            $crate::web::frame_len()
+        }
+    };
 }

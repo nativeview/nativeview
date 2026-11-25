@@ -55,8 +55,12 @@ pub(crate) struct Handler {
 /// Registers a handler on `node` for `kind` (`name` filters `Custom` events).
 #[doc(hidden)]
 pub fn on(node: u32, kind: u8, name: &'static str, f: impl FnMut(&Event) + 'static) {
+    on_boxed(node, kind, name, Box::new(f));
+}
+
+fn on_boxed(node: u32, kind: u8, name: &'static str, f: HandlerFn) {
     with_rt(|rt| {
-        let (id, _) = rt.handlers.insert(Handler { node, kind, name, f: Some(Box::new(f)) });
+        let (id, _) = rt.handlers.insert(Handler { node, kind, name, f: Some(f) });
         rt.own(Owned::Handler(id));
     });
 }
