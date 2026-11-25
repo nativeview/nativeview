@@ -138,7 +138,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                     message: "Hot reload: connected".into(),
                     latency_ms: 0,
                 };
-                let _ = ws.send(tungstenite::Message::Text(status.to_json().into()));
+                let _ = ws.send(tungstenite::Message::Binary(status.to_bytes().into()));
                 ws_clients.lock().unwrap().push(ws);
             }
         }
@@ -146,7 +146,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
 
     let broadcast_msg = |clients: &Arc<Mutex<Vec<tungstenite::WebSocket<std::net::TcpStream>>>>,
                          msg: &HotPatchMsg| {
-        let payload = tungstenite::Message::Text(msg.to_json().into());
+        let payload = tungstenite::Message::Binary(msg.to_bytes().into());
         let mut guard = clients.lock().unwrap();
         guard.retain_mut(|ws| ws.send(payload.clone()).is_ok());
     };

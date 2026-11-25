@@ -292,13 +292,21 @@ impl HotPatchMsg {
     }
 
     /// Auto-detects wire framing: decodes `NVP1` binary frames with zero JSON parsing,
-    /// and falls back to UTF-8 JSON text frames for dev WebSocket compatibility.
+    /// and (native hosts only) falls back to UTF-8 JSON text frames. `nve dev` broadcasts
+    /// `NVP1`, so the browser shell never links serde_json for hot reload.
     pub fn from_wire(raw: &[u8]) -> Result<Self, HotPatchDecodeError> {
         if raw.starts_with(&HOT_PATCH_WIRE_MAGIC) {
             return Self::from_bytes(raw);
         }
-        let text = std::str::from_utf8(raw).map_err(|_| HotPatchDecodeError::InvalidUtf8)?;
-        Self::from_json(text).map_err(|e| HotPatchDecodeError::Json(e.to_string()))
+        #[cfg(target_arch = "wasm32")]
+        {
+            Err(HotPatchDecodeError::InvalidMagic)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let text = std::str::from_utf8(raw).map_err(|_| HotPatchDecodeError::InvalidUtf8)?;
+            Self::from_json(text).map_err(|e| HotPatchDecodeError::Json(e.to_string()))
+        }
     }
 
     pub fn to_json(&self) -> String {

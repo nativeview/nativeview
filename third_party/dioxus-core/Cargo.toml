@@ -49,6 +49,8 @@ path = "src/lib.rs"
 
 [dependencies.anyhow]
 version = "1.0.98"
+# NVE size patch: no `std` feature -> no std::backtrace capture/printing (drags rustc-demangle).
+default-features = false
 
 [dependencies.const_format]
 version = "0.2.34"
