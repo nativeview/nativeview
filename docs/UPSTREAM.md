@@ -22,6 +22,30 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Observed**: `WriteMutations` delivers event attributes prefixed with `"on"` (e.g., `"onclick"`), while `VirtualDom::runtime().handle_event` expects the unprefixed name (`"click"`).
   - **Mitigation**: `crates/nve-dioxus/src/lib.rs` strips the leading `"on"` via `attr.name.get(2..)`.
 
+### Dioxus `subsecond 0.7.10` (via `dioxus-core 0.7.10`)
+
+- **Unconditional wasm32 dependency on wasm-bindgen/js-sys/web-sys/wasm-bindgen-futures**
+  - **Observed**: `dioxus-core` depends on `subsecond` non-optionally, and `subsecond` pulls the whole wasm-bindgen stack on `wasm32` for its browser patch loader. A wasm built *without* the wasm-bindgen CLI keeps every js-sys `__wbindgen_describe_*` export: counter 299 KB → 521 KB raw (+38 % brotli). Every Dioxus wasm user is forced through wasm-bindgen.
+  - **Mitigation**: `hosts/web-raw/patches/subsecond` (root `[patch.crates-io]`) moves the loader and those deps behind an opt-in `wasm-patching` feature. Upstream candidate. See `docs/research/wasm-size/boundary.md`.
+
+### wasm-bindgen `0.2.130` + Cargo `strip = "symbols"`
+
+- **`target_features` section stripped → retptr glue**
+  - **Observed**: `strip = "symbols"` makes wasm-ld drop `target_features`, so wasm-bindgen cannot see multivalue, warns, and emits the shadow-stack `retptr` return ABI (JS glue 58 KB → 64 KB raw).
+  - **Mitigation**: use `strip = "debuginfo"` and strip custom sections after wasm-bindgen (`wasm-tools strip -a`). Upstream: wasm-bindgen PRs #5205/#5382.
+
+### rustc 1.98.1 `wasm-ld` (wasm32-unknown-unknown)
+
+- **Padded 5-byte LEB128 relocations in the final binary**
+  - **Observed**: the linked wasm keeps padded relocation LEBs. wasm-bindgen (walrus) and wasm-opt re-encode silently, so a pipeline without them is 7.4 % larger (counter 277 KB → 299 KB raw, +1.25 KB brotli).
+  - **Mitigation**: `-C link-arg=--compress-relocations` (no debuginfo) or any binaryen round trip.
+
+### Browsers (Chrome 13x): synchronous events inside DOM mutations
+
+- **Removing a focused `<input>` fires `blur` synchronously, mid-mutation**
+  - **Observed**: a host that dispatches DOM events into Rust immediately gets re-entered while a frame is still being applied. With `RefCell` this is a `BorrowMutError` panic (`unreachable` under panic=abort).
+  - **Mitigation**: `hosts/web-shell` uses `try_borrow_mut`, so the event waits until the next pump. `hosts/web-raw/nve_dom.js` queues events raised during `apply` and flushes them afterwards.
+
 ### Rust `std` on `wasm32-unknown-unknown`
 
 - **`std::time::Instant::now()` panics at runtime**

@@ -1,0 +1,35 @@
+[package]
+name = "nve-web-raw"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Research prototype (docs/research/wasm-size/boundary.md): the counter app shipped to the browser
+# WITHOUT wasm-bindgen. The wasm exports `memory` + four raw `extern "C"` functions; the hand-written
+# `nve_dom.js` interpreter decodes the `CommandBuffer` straight out of linear memory and writes DOM
+# events back as an `EventRing` (`nve_abi::encode_events` wire format).
+#
+# `--features wb` builds the apples-to-apples baseline: same app, `wasm-bindgen` + `nve-backend-web`.
+[lib]
+crate-type = ["rlib"]
+
+[features]
+wb = ["dep:nve-backend-web", "dep:wasm-bindgen", "dep:web-sys"]
+# Raw ABI + nve_dom.js, but the four functions are exported through wasm-bindgen (migration step
+# that keeps wasm-bindgen for dev-only browser APIs).
+hybrid = ["dep:wasm-bindgen"]
+# Ship the studio-workspace demo instead of the counter (both variants).
+studio = ["dep:nve-studio-workspace"]
+
+[dependencies]
+nve-abi = { workspace = true }
+nve-engine = { workspace = true }
+nve-dioxus = { workspace = true }
+nve-example-counter = { path = "../../examples/counter", default-features = false }
+nve-studio-workspace = { path = "../../examples/studio-workspace", default-features = false, optional = true }
+nve-backend-web = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true }

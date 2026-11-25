@@ -1781,6 +1781,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-web-raw"
+version = "0.1.0"
+dependencies = [
+ "nve-abi",
+ "nve-backend-web",
+ "nve-dioxus",
+ "nve-engine",
+ "nve-example-counter",
+ "nve-studio-workspace",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "nve-web-shell"
 version = "0.1.0"
 dependencies = [
@@ -2805,10 +2819,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 [[package]]
 name = "subsecond"
 version = "0.7.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d350d5788fa94d560d92269266a50efc77b036bfca6675e420b64df7b3211f37"
 dependencies = [
- "js-sys",
  "libc",
  "libloading 0.8.9",
  "memfd",
@@ -2816,9 +2827,6 @@ dependencies = [
  "serde",
  "subsecond-types",
  "thiserror 2.0.21",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
 ]
 
 [[package]]

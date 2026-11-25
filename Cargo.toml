@@ -23,7 +23,14 @@ members = [
     "examples/nve-docs-site",
     "hosts/skia-shell",
     "hosts/web-shell",
+    "hosts/web-raw",
 ]
+exclude = ["hosts/web-raw/patches"]
+
+# Research patch (docs/research/wasm-size/boundary.md): subsecond 0.7.10 with its wasm32 browser
+# patch loader (and thus wasm-bindgen/js-sys/web-sys) behind an opt-in `wasm-patching` feature.
+[patch.crates-io]
+subsecond = { path = "hosts/web-raw/patches/subsecond" }
 
 [workspace.package]
 version = "0.1.0"
