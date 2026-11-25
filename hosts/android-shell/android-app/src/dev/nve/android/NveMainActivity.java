@@ -40,7 +40,7 @@ import java.util.Set;
  */
 public final class NveMainActivity extends Activity {
     private static final String TAG = "NveMainActivity";
-    private static final int ROOT_NODE_ID = 1;
+    private static final int ROOT_NODE_ID = NveCoreAbi.NVE_ROOT_NODE_ID;
 
     static {
         System.loadLibrary("nve_android_shell");

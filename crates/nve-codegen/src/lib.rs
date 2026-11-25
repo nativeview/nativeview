@@ -20,6 +20,7 @@
 //!   wrapping `wasm-bindgen`
 
 pub mod abi_schema;
+pub mod core_abi_schema;
 pub mod error;
 pub mod export_compose;
 pub mod export_flutter;
@@ -38,6 +39,16 @@ pub use abi_schema::{
     generate_all_scene_abi_files, generate_c_scene_abi_h, generate_dart_scene_abi,
     generate_java_scene_buffer, generate_ts_scene_view, SceneFieldDesc, SceneFieldType,
     NVE_RENDER_NODE_FIELDS, NVE_SCENE_SCHEMA_HASH, NVE_SCENE_VIEW_FIELDS,
+};
+pub use core_abi_schema::{
+    compute_core_abi_schema_hash, generate_all_core_abi_files, generate_c_core_abi_h,
+    generate_dart_core_abi, generate_java_core_abi, generate_ts_core_abi, ConstFormat, ConstGroup,
+    CoreCompositeDesc, CoreCompositeKind, CoreConstDesc, CoreEnumDesc, CoreEnumVariantDesc,
+    CoreFieldDesc, CoreFnSigDesc, CoreInterfaceTableDesc, CoreParamDesc, CoreType,
+    CORE_ABI_GENERATED_HEADER, CORE_CONSTANTS, CORE_DATA_COMPOSITES, CORE_ENUMS,
+    CORE_ENUM_COMPONENT_KIND, CORE_ENUM_EVENT_KIND, CORE_ENUM_EVENT_PAYLOAD_TAG,
+    CORE_ENUM_GESTURE_DISPOSITION, CORE_ENUM_OPCODE, CORE_ENUM_VALUE_TAG, CORE_FABRIC_HOST_FNS,
+    CORE_GET_INTERFACE_FN, CORE_INTERFACE_TABLES, NVE_CORE_ABI_SCHEMA_HASH,
 };
 pub use error::CodegenError;
 pub use export_compose::generate_export_compose;

@@ -94,6 +94,15 @@ enum CodegenAction {
         #[arg(long, default_value = "generated/export")]
         out: PathBuf,
     },
+    /// Generate or verify all single-source Core ABI and Scene ABI host bindings (10 files across C/C++, Swift, Dart, Java, TypeScript).
+    Abi {
+        /// Output root directory (defaults to current repository root).
+        #[arg(long, default_value = ".")]
+        out: PathBuf,
+        /// Verify that checked-in generated files match the canonical Rust schemas without modifying them.
+        #[arg(long, default_value_t = false)]
+        check: bool,
+    },
 }
 
 fn main() {
@@ -554,6 +563,82 @@ fn cmd_codegen(action: CodegenAction) {
                 }
             }
         }
+        CodegenAction::Abi { out, check } => match run_codegen_abi(&out, check) {
+            Ok(paths) => {
+                if check {
+                    println!(
+                        "ABI check OK: {} generated files match canonical Rust schemas (core=0x{:016X}, scene=0x{:016X}).",
+                        paths.len(),
+                        nve_codegen::NVE_CORE_ABI_SCHEMA_HASH,
+                        nve_codegen::NVE_SCENE_SCHEMA_HASH,
+                    );
+                } else {
+                    println!(
+                        "Generated {} ABI files into {} (core=0x{:016X}, scene=0x{:016X}):",
+                        paths.len(),
+                        out.display(),
+                        nve_codegen::NVE_CORE_ABI_SCHEMA_HASH,
+                        nve_codegen::NVE_SCENE_SCHEMA_HASH,
+                    );
+                    for path in paths {
+                        println!("  - {}", path.display());
+                    }
+                }
+            }
+            Err(errors) => {
+                eprintln!("ABI codegen {} failed:", if check { "check" } else { "write" });
+                for err in errors {
+                    eprintln!("  - {err}");
+                }
+                std::process::exit(1);
+            }
+        },
+    }
+}
+
+fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBuf>, Vec<String>> {
+    let mut files = nve_codegen::generate_all_core_abi_files();
+    files.extend(nve_codegen::generate_all_scene_abi_files());
+
+    let mut paths = Vec::with_capacity(files.len());
+    let mut errors = Vec::new();
+
+    for file in files {
+        let dest = out_root.join(&file.relative_path);
+        if check {
+            match std::fs::read_to_string(&dest) {
+                Ok(existing) if existing == file.content => {
+                    paths.push(dest);
+                }
+                Ok(_) => {
+                    errors.push(format!(
+                        "drift detected in {} (run `cargo nve codegen abi` to regenerate)",
+                        file.relative_path
+                    ));
+                }
+                Err(e) => {
+                    errors.push(format!("missing or unreadable {}: {e}", dest.display()));
+                }
+            }
+        } else {
+            if let Some(parent) = dest.parent() {
+                if let Err(e) = std::fs::create_dir_all(parent) {
+                    errors.push(format!("failed creating {}: {e}", parent.display()));
+                    continue;
+                }
+            }
+            if let Err(e) = std::fs::write(&dest, &file.content) {
+                errors.push(format!("failed writing {}: {e}", dest.display()));
+                continue;
+            }
+            paths.push(dest);
+        }
+    }
+
+    if errors.is_empty() {
+        Ok(paths)
+    } else {
+        Err(errors)
     }
 }
 
@@ -680,6 +765,29 @@ mod tests {
                 assert_eq!(out, PathBuf::from("gen/out"));
             }
             _ => panic!("expected Codegen Export"),
+        }
+
+        match Cli::try_parse_from(["nve", "codegen", "abi"]).unwrap().command {
+            Commands::Codegen {
+                action: CodegenAction::Abi { out, check },
+            } => {
+                assert_eq!(out, PathBuf::from("."));
+                assert!(!check);
+            }
+            _ => panic!("expected Codegen Abi"),
+        }
+
+        match Cli::try_parse_from(["nve", "codegen", "abi", "--check", "--out", "tmp/abi"])
+            .unwrap()
+            .command
+        {
+            Commands::Codegen {
+                action: CodegenAction::Abi { out, check },
+            } => {
+                assert_eq!(out, PathBuf::from("tmp/abi"));
+                assert!(check);
+            }
+            _ => panic!("expected Codegen Abi --check"),
         }
 
         // Invalid invocations must be rejected cleanly.
@@ -829,5 +937,35 @@ mod tests {
         let (rec2, enc2, b2) = surface.render_frame(f2);
         runner.submit_recorded_frame(f2, rec2, enc2, &b2).unwrap();
         assert!(runner.backend().render_ascii_tree().contains("Counter: 1"));
+    }
+
+    #[test]
+    fn codegen_abi_writes_and_checks_all_ten_files_and_detects_drift() {
+        let tmp = std::env::temp_dir().join(format!(
+            "nve-cli-codegen-abi-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // Write all 10 files (5 core ABI + 5 scene ABI).
+        let written = run_codegen_abi(&tmp, false).expect("write ABI files");
+        assert_eq!(written.len(), 10);
+
+        // Check succeeds immediately after generation.
+        let checked = run_codegen_abi(&tmp, true).expect("check ABI files");
+        assert_eq!(checked.len(), 10);
+
+        // Mutating one generated file causes --check to fail with a drift report.
+        let drifted = tmp.join("cxx/nve-fabric-bridge/include/nve_abi.h");
+        let mut mutated = std::fs::read_to_string(&drifted).unwrap();
+        mutated.push_str("\n/* manual drift */\n");
+        std::fs::write(&drifted, mutated).unwrap();
+
+        let errs = run_codegen_abi(&tmp, true).expect_err("must detect drift");
+        assert_eq!(errs.len(), 1);
+        assert!(errs[0].contains("nve_abi.h"), "unexpected error: {}", errs[0]);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
