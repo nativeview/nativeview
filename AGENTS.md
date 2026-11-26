@@ -40,3 +40,7 @@ High-signal invariants, engineering practices, and workflow rules for agents wor
 cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings
 cargo run --locked -p nve-cli -- codegen abi --check                  # 15/15 ABI + Wire drift check
 ```
+
+## Learned rules
+
+- **Schemas live with their owner**: Each package/module defines its own codegen schema in Rust (typed schema values / traits / derive macros) next to its code. Never centralize hand-parsed spec files in `packages/core/codegen/specs/`. Every package has a `README.md` describing its structure.
