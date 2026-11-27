@@ -613,6 +613,45 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
         &fontless,
     );
 
+    // Exercise NaN caret geometry snapping (must return finite zero rect without panicking).
+    let nan_rect = LayoutRect {
+        x: f32::NAN,
+        y: f32::NAN,
+        width: f32::NAN,
+        height: f32::NAN,
+    };
+    let caret = crate::text_input::compute_ime_cursor_rect(
+        &fontless,
+        "Hello",
+        2,
+        None,
+        14.0,
+        400,
+        false,
+        nan_rect,
+        f32::NAN,
+    );
+    assert!(
+        caret.x.is_finite()
+            && caret.y.is_finite()
+            && caret.width.is_finite()
+            && caret.height.is_finite()
+    );
+    let snapped = crate::retained::replay::snap_world_rect(
+        nan_rect,
+        f32::NAN,
+        f32::NAN,
+        f32::NAN,
+        f32::NAN,
+        f32::NAN,
+    );
+    assert!(
+        snapped.x.is_finite()
+            && snapped.y.is_finite()
+            && snapped.width.is_finite()
+            && snapped.height.is_finite()
+    );
+
     let renderer = SkiaCanvasRenderer::new();
     let _ = renderer.build_cached_text_blob("NegZero", 16.0, 400, TextAlign::Left, Some(0.0), 0.0);
     renderer.reset_cache_stats();

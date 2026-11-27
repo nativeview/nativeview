@@ -119,11 +119,6 @@ mod imp {
             matches!(self.target, MetalTarget::WindowLayer { .. })
         }
 
-        #[cfg(all(test, feature = "skia-vulkan"))]
-        fn direct_context_mut(&mut self) -> &mut DirectContext {
-            &mut self.direct_context
-        }
-
         fn offscreen_surface_and_context_mut(
             &mut self,
         ) -> Option<(&mut Surface, &mut DirectContext)> {

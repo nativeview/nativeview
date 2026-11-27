@@ -4,19 +4,19 @@
 //! node's own `base_rect`, so scrolling ancestors, moving siblings, or animating transforms and
 //! opacity never re-emit any paint op.
 
+use std::cell::Cell;
+
 use nve_abi::ColorRgba;
 use nve_components::paint::BackgroundFill;
 use nve_components::tables::ImageFit;
 use nve_engine::LayoutRect;
 use nve_store::{NodeId as StoreNodeId, Rgba};
 
-use super::property_tree::{ChunkIdx, ClipId, EffectId, TransformId};
+use super::property_tree::ChunkIdx;
 use crate::image_cache::ImageSlotHandle;
 use crate::text::TextAlign;
 
 pub(crate) const CHUNK_LIVE: u16 = 1 << 0;
-pub(crate) const CHUNK_DISPLAY_NONE: u16 = 1 << 1;
-pub(crate) const CHUNK_HAS_Z_ORDER: u16 = 1 << 2;
 
 /// Resolved typography fields cached per chunk for inherited-typography stop-pruning.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,7 +97,10 @@ pub enum LocalPaintOp {
         str_off: u32,
         str_len: u32,
         fit: ImageFit,
-        resolved: Option<ImageSlotHandle>,
+        /// Index into [`ChunkArenas::image_handles`] (`Cell<Option<ImageSlotHandle>>`), enabling
+        /// lock-free warm fast-path hits AND 1-frame self-healing backfill after cold decode or
+        /// eviction while keeping `LocalPaintOp: Copy` and replay on `&CompositorScene`.
+        handle_idx: u32,
     },
     Plugin {
         node_id: StoreNodeId,
@@ -108,13 +111,12 @@ pub enum LocalPaintOp {
 }
 
 /// Per-node retained chunk header (strictly `Copy` POD, zero heap fields).
+///
+/// Parallel transform, clip, and effect nodes live at the same [`ChunkIdx`] in `PropertyTrees`.
 #[derive(Debug, Clone, Copy)]
 pub struct NodeChunkMeta {
     pub node_id: StoreNodeId,
     pub parent_chunk: ChunkIdx,
-    pub transform_id: TransformId,
-    pub clip_id: ClipId,
-    pub effect_id: EffectId,
     pub shadow_start: u32,
     pub shadow_len: u32,
     pub op_start: u32,
@@ -122,6 +124,9 @@ pub struct NodeChunkMeta {
     pub children_start: u32,
     pub children_len: u32,
     pub z_index: i32,
+    /// DOM child index inside `parent_chunk`, used as the stable tie-breaker for zero-allocation
+    /// in-place z-order sorting (`sort_unstable_by_key((z_index, dom_order))`).
+    pub dom_order: u32,
     pub plugin_epoch: u64,
     pub child_inherit_hash: u64,
     pub resolved_text: ResolvedChunkText,
@@ -133,9 +138,6 @@ impl Default for NodeChunkMeta {
         Self {
             node_id: StoreNodeId(0),
             parent_chunk: ChunkIdx::NONE,
-            transform_id: TransformId::NONE,
-            clip_id: ClipId::NONE,
-            effect_id: EffectId::NONE,
             shadow_start: 0,
             shadow_len: 0,
             op_start: 0,
@@ -143,6 +145,7 @@ impl Default for NodeChunkMeta {
             children_start: 0,
             children_len: 0,
             z_index: 0,
+            dom_order: 0,
             plugin_epoch: 0,
             child_inherit_hash: 0,
             resolved_text: ResolvedChunkText::default(),
@@ -156,29 +159,24 @@ impl NodeChunkMeta {
     pub const fn is_live(&self) -> bool {
         (self.flags & CHUNK_LIVE) != 0
     }
-
-    #[inline]
-    pub const fn is_display_none(&self) -> bool {
-        (self.flags & CHUNK_DISPLAY_NONE) != 0
-    }
-
-    #[inline]
-    pub const fn has_z_order(&self) -> bool {
-        (self.flags & CHUNK_HAS_Z_ORDER) != 0
-    }
 }
 
-/// Contiguous backing arenas for all retained node-local paint ops, strings, gradients, and
-/// z-sorted child spans, with amortized dead-space compaction.
+const _: () = assert!(std::mem::size_of::<LocalPaintOp>() <= 44);
+const _: () = assert!(std::mem::size_of::<NodeChunkMeta>() <= 80);
+
+/// Contiguous backing arenas for all retained node-local paint ops, strings, gradients,
+/// self-healing image slot handles, and z-sorted child spans, with amortized dead-space compaction.
 #[derive(Debug, Clone, Default)]
 pub struct ChunkArenas {
     pub ops: Vec<LocalPaintOp>,
     pub str_arena: String,
-    pub grad_arena: Vec<BackgroundFill>,
+    pub grad_arena: Vec<Option<BackgroundFill>>,
+    pub image_handles: Vec<Cell<Option<ImageSlotHandle>>>,
     pub ordered_children: Vec<ChunkIdx>,
     pub dead_ops: usize,
     pub dead_str_bytes: usize,
     pub dead_grads: usize,
+    pub dead_image_handles: usize,
     pub dead_children: usize,
     pub live_op_count: usize,
     pub compactions: u64,
@@ -189,12 +187,22 @@ impl ChunkArenas {
         self.ops.clear();
         self.str_arena.clear();
         self.grad_arena.clear();
+        self.image_handles.clear();
         self.ordered_children.clear();
         self.dead_ops = 0;
         self.dead_str_bytes = 0;
         self.dead_grads = 0;
+        self.dead_image_handles = 0;
         self.dead_children = 0;
         self.live_op_count = 0;
+    }
+
+    /// Resets `ordered_children` before a full-tree sync rebuilds every parent's child span,
+    /// avoiding dead-span churn and unnecessary compaction passes on `LAYOUT` commits.
+    #[inline]
+    pub fn reset_children_arena(&mut self) {
+        self.ordered_children.clear();
+        self.dead_children = 0;
     }
 
     #[inline]
@@ -214,8 +222,32 @@ impl ChunkArenas {
     #[inline]
     pub fn push_gradient(&mut self, fill: BackgroundFill) -> u32 {
         let idx = self.grad_arena.len() as u32;
-        self.grad_arena.push(fill);
+        self.grad_arena.push(Some(fill));
         idx
+    }
+
+    #[inline]
+    pub fn gradient(&self, idx: u32) -> Option<&BackgroundFill> {
+        self.grad_arena.get(idx as usize).and_then(Option::as_ref)
+    }
+
+    #[inline]
+    pub fn push_image_handle(&mut self, handle: Option<ImageSlotHandle>) -> u32 {
+        let idx = self.image_handles.len() as u32;
+        self.image_handles.push(Cell::new(handle));
+        idx
+    }
+
+    #[inline]
+    pub fn image_handle(&self, idx: u32) -> Option<ImageSlotHandle> {
+        self.image_handles.get(idx as usize).and_then(Cell::get)
+    }
+
+    #[inline]
+    pub fn set_image_handle(&self, idx: u32, handle: Option<ImageSlotHandle>) {
+        if let Some(cell) = self.image_handles.get(idx as usize) {
+            cell.set(handle);
+        }
     }
 
     #[inline]
@@ -241,8 +273,6 @@ impl ChunkArenas {
 
     /// Accounts for the ops, strings, and gradients freed when replacing or deleting a chunk's ops.
     pub fn retire_chunk_ops(&mut self, meta: &mut NodeChunkMeta) {
-        let shadow_range = meta.shadow_start as usize
-            ..(meta.shadow_start as usize).saturating_add(meta.shadow_len as usize);
         let op_range = meta.op_start as usize
             ..(meta.op_start as usize).saturating_add(meta.op_len as usize);
         let total_ops = (meta.shadow_len as usize) + (meta.op_len as usize);
@@ -250,18 +280,23 @@ impl ChunkArenas {
             if let Some(slice) = self.ops.get(op_range) {
                 for op in slice {
                     match *op {
-                        LocalPaintOp::DrawText { str_len, .. }
-                        | LocalPaintOp::DrawImage { str_len, .. } => {
+                        LocalPaintOp::DrawText { str_len, .. } => {
                             self.dead_str_bytes += str_len as usize;
                         }
-                        LocalPaintOp::FillRoundedRectGradient { .. } => {
+                        LocalPaintOp::DrawImage { str_len, .. } => {
+                            self.dead_str_bytes += str_len as usize;
+                            self.dead_image_handles += 1;
+                        }
+                        LocalPaintOp::FillRoundedRectGradient { gradient_idx, .. } => {
+                            if let Some(slot) = self.grad_arena.get_mut(gradient_idx as usize) {
+                                *slot = None;
+                            }
                             self.dead_grads += 1;
                         }
                         _ => {}
                     }
                 }
             }
-            let _ = shadow_range;
             self.dead_ops += total_ops;
             self.live_op_count = self.live_op_count.saturating_sub(total_ops);
         }
@@ -279,24 +314,35 @@ impl ChunkArenas {
     }
 
     /// Compacts dead spans in-place once dead usage exceeds 50% and a minimum floor, keeping
-    /// arena memory strictly bounded under sustained paint/text churn.
+    /// arena memory strictly bounded under sustained paint/text churn. Moves gradients via
+    /// `Option::take` so stop `Vec`s are never cloned during compaction.
     pub fn maybe_compact(&mut self, chunks: &mut [NodeChunkMeta]) {
         let compact_ops = self.dead_ops >= 256 && self.dead_ops * 2 >= self.ops.len();
         let compact_str =
             self.dead_str_bytes >= 4096 && self.dead_str_bytes * 2 >= self.str_arena.len();
         let compact_grad = self.dead_grads >= 64 && self.dead_grads * 2 >= self.grad_arena.len();
+        let compact_img_handles = self.dead_image_handles >= 64
+            && self.dead_image_handles * 2 >= self.image_handles.len();
         let compact_children =
             self.dead_children >= 256 && self.dead_children * 2 >= self.ordered_children.len();
 
-        if !(compact_ops || compact_str || compact_grad || compact_children) {
+        if !(compact_ops || compact_str || compact_grad || compact_img_handles || compact_children)
+        {
             return;
         }
         self.compactions = self.compactions.wrapping_add(1);
 
-        if compact_ops || compact_str || compact_grad {
+        if compact_ops || compact_str || compact_grad || compact_img_handles {
             let mut new_ops = Vec::with_capacity(self.live_op_count);
-            let mut new_str = String::with_capacity(self.str_arena.len().saturating_sub(self.dead_str_bytes));
-            let mut new_grads = Vec::with_capacity(self.grad_arena.len().saturating_sub(self.dead_grads));
+            let mut new_str =
+                String::with_capacity(self.str_arena.len().saturating_sub(self.dead_str_bytes));
+            let mut new_grads =
+                Vec::with_capacity(self.grad_arena.len().saturating_sub(self.dead_grads));
+            let mut new_image_handles = Vec::with_capacity(
+                self.image_handles
+                    .len()
+                    .saturating_sub(self.dead_image_handles),
+            );
 
             for meta in chunks.iter_mut() {
                 if !meta.is_live() {
@@ -348,18 +394,20 @@ impl ChunkArenas {
                                 str_off,
                                 str_len,
                                 fit,
-                                resolved,
+                                handle_idx,
                             } => {
                                 let src = self.str_slice(str_off, str_len);
                                 let off = new_str.len() as u32;
                                 new_str.push_str(src);
+                                let next_hidx = new_image_handles.len() as u32;
+                                new_image_handles.push(Cell::new(self.image_handle(handle_idx)));
                                 LocalPaintOp::DrawImage {
                                     local_rect,
                                     radius,
                                     str_off: off,
                                     str_len: src.len() as u32,
                                     fit,
-                                    resolved,
+                                    handle_idx: next_hidx,
                                 }
                             }
                             LocalPaintOp::FillRoundedRectGradient {
@@ -367,9 +415,12 @@ impl ChunkArenas {
                                 radius,
                                 gradient_idx,
                             } => {
-                                let next_idx = if let Some(g) = self.grad_arena.get(gradient_idx as usize) {
+                                let next_idx = if let Some(slot) =
+                                    self.grad_arena.get_mut(gradient_idx as usize)
+                                    && let Some(g) = slot.take()
+                                {
                                     let idx = new_grads.len() as u32;
-                                    new_grads.push(g.clone());
+                                    new_grads.push(Some(g));
                                     idx
                                 } else {
                                     u32::MAX
@@ -391,14 +442,19 @@ impl ChunkArenas {
             self.ops = new_ops;
             self.str_arena = new_str;
             self.grad_arena = new_grads;
+            self.image_handles = new_image_handles;
             self.dead_ops = 0;
             self.dead_str_bytes = 0;
             self.dead_grads = 0;
+            self.dead_image_handles = 0;
             self.live_op_count = self.ops.len();
         }
 
         if compact_children {
-            let live_children = self.ordered_children.len().saturating_sub(self.dead_children);
+            let live_children = self
+                .ordered_children
+                .len()
+                .saturating_sub(self.dead_children);
             let mut new_children = Vec::with_capacity(live_children);
             for meta in chunks.iter_mut() {
                 if !meta.is_live() || meta.children_len == 0 {

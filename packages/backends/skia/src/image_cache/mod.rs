@@ -29,6 +29,9 @@ pub use png::{decode_png, encode_rgb_png};
 
 /// Default maximum number of decoded images retained in [`ImageCache`].
 pub const DEFAULT_MAX_CACHE_ENTRIES: usize = 256;
+/// Upper bound on `ImageCache::new(max_entries, ...)` slot count so the eager per-slot atomic
+/// liveness/CLOCK tables remain bounded even if a caller passes `usize::MAX`.
+pub const MAX_IMAGE_CACHE_SLOTS: usize = 65_536;
 /// Default maximum total RGBA byte footprint retained in [`ImageCache`] (64 MiB).
 pub const DEFAULT_MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -51,7 +54,7 @@ pub struct ImageSlot(u32);
 
 impl ImageSlot {
     #[inline]
-    pub(crate) const fn new(raw: u32) -> Self {
+    pub(self) const fn new(raw: u32) -> Self {
         Self(raw)
     }
 
@@ -73,7 +76,7 @@ pub struct ImageSlotHandle {
 
 impl ImageSlotHandle {
     #[inline]
-    pub(crate) const fn new(slot: ImageSlot, decoded_id: u64) -> Self {
+    pub(self) const fn new(slot: ImageSlot, decoded_id: u64) -> Self {
         Self { slot, decoded_id }
     }
 
@@ -88,6 +91,16 @@ impl ImageSlotHandle {
     pub const fn decoded_id(self) -> u64 {
         self.decoded_id
     }
+}
+
+#[cfg(test)]
+static SHARED_IMAGE_CACHE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+pub(crate) fn lock_shared_image_cache() -> std::sync::MutexGuard<'static, ()> {
+    SHARED_IMAGE_CACHE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 /// Decoded straight-alpha (unpremultiplied) RGBA8888 image buffer.

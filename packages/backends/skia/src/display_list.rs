@@ -1,27 +1,37 @@
-//! Retained `DisplayList` compilation directly from `NodeStore` word tables:
-//! culling, `box-shadow` & gradient emission, `Scroll` overlay scrollbars, `Image`, `TextInput`,
-//! inherited typography propagation, zero-allocation z-index sorting, and uniform
-//! `SkiaTableRegistry` plugin dispatch (`PaintOp::Plugin`).
+//! Shared geometry, clipping, scrollbar thumb, typography inheritance, and `display: none`
+//! helpers for [`crate::CompositorScene`] (plus the `#[cfg(test)]` ground-truth [`emit_node_into`]
+//! reference oracle).
 
 use std::collections::HashMap;
 
 use nve_abi::{ColorRgba, NodeId};
 use nve_backend_headless::HeadlessBackend;
-use nve_components::style_patch::Display;
+use nve_components::style_patch::{Display, VisualSnapshot};
+#[cfg(test)]
+use nve_components::tables::{BackgroundFillRes, BoxShadows, Image, ImageSrc, TextContent, TextInput};
 use nve_components::tables::{
-    BackgroundFillRes, BoxShadows, Display as NveDisplay, Image, ImageSrc, Layout, Overflow,
-    Scroll, TextAlign as NveTextAlign, TextContent, TextInput, Typography, Visual,
+    is_hidden_text_input, Display as NveDisplay, Layout, Overflow, Scroll,
+    TextAlign as NveTextAlign, Typography, Visual,
 };
 use nve_engine::{LayoutRect, StoreLayoutEngine};
 use nve_store::{NodeId as StoreNodeId, NodeStore, Rgba};
 
+#[cfg(test)]
 use crate::image_cache::ImageCache;
 use crate::motion::MotionDriver;
+use crate::retained::ResolvedChunkText;
+#[cfg(test)]
 use crate::scroll::compute_scroll_content_size;
+#[cfg(test)]
 use crate::table_system::SkiaTableRegistry;
-use crate::text::{CosmicTextEngine, TextAlign};
+#[cfg(test)]
+use crate::text::CosmicTextEngine;
+use crate::text::TextAlign;
+#[cfg(test)]
 use crate::text_input::emit_text_input_ops;
-use crate::{PaintOp, TextFocusState, SCROLLBAR_THUMB_COLOR};
+#[cfg(test)]
+use crate::{PaintOp, TextFocusState};
+use crate::{MAX_HIT_TEST_DEPTH, SCROLLBAR_THUMB_COLOR};
 
 const SCROLLBAR_THICKNESS: f32 = 6.0;
 const SCROLLBAR_MARGIN: f32 = 3.0;
@@ -39,7 +49,12 @@ pub(crate) fn offset_rect(rect: LayoutRect, offset: (f32, f32)) -> LayoutRect {
 
 #[inline]
 pub(crate) fn point_in_rect(x: f32, y: f32, r: LayoutRect) -> bool {
-    r.width > 0.0 && r.height > 0.0 && x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height
+    r.width > 0.0
+        && r.height > 0.0
+        && x >= r.x
+        && x <= r.x + r.width
+        && y >= r.y
+        && y <= r.y + r.height
 }
 
 #[inline]
@@ -85,29 +100,27 @@ pub(crate) fn should_clip_children(store: &NodeStore, id: StoreNodeId) -> bool {
     })
 }
 
-fn emit_scrollview_scrollbars<L: StoreLayoutEngine>(
-    store: &NodeStore,
-    layout_tree: &HeadlessBackend<L>,
-    scroll_offsets: &HashMap<NodeId, (f32, f32)>,
-    id: StoreNodeId,
+/// Computes overlay vertical & horizontal scrollbar thumb geometry for a `Scroll` container and
+/// yields each visible `(thumb_rect, corner_radius, color)` to `emit`.
+#[inline]
+pub(crate) fn for_each_scrollbar_thumb(
     rect: LayoutRect,
-    ops: &mut Vec<PaintOp>,
+    sx: f32,
+    sy: f32,
+    cw: f32,
+    ch: f32,
+    mut emit: impl FnMut(LayoutRect, f32, ColorRgba),
 ) {
-    let Some((cw, ch)) = compute_scroll_content_size(store, layout_tree, id) else {
-        return;
-    };
     let has_v = ch > rect.height + 0.5;
     let has_h = cw > rect.width + 0.5;
     if !has_v && !has_h {
         return;
     }
-    let (sx, sy) = scroll_offsets.get(&id.raw()).copied().unwrap_or((0.0, 0.0));
     let corner_gap = if has_v && has_h {
         SCROLLBAR_THICKNESS + SCROLLBAR_MARGIN
     } else {
         0.0
     };
-
     if has_v
         && rect.height > SCROLLBAR_MARGIN * 2.0 + corner_gap + 4.0
         && rect.width > SCROLLBAR_THICKNESS + SCROLLBAR_MARGIN * 2.0
@@ -119,18 +132,17 @@ fn emit_scrollview_scrollbars<L: StoreLayoutEngine>(
         let ratio_y = (sy / max_sy).clamp(0.0, 1.0);
         let thumb_y = rect.y + SCROLLBAR_MARGIN + ratio_y * (track_h - thumb_h);
         let thumb_x = rect.x + rect.width - SCROLLBAR_THICKNESS - SCROLLBAR_MARGIN;
-        ops.push(PaintOp::FillRoundedRect {
-            rect: LayoutRect {
+        emit(
+            LayoutRect {
                 x: thumb_x,
                 y: thumb_y,
                 width: SCROLLBAR_THICKNESS,
                 height: thumb_h,
             },
-            radius: SCROLLBAR_THICKNESS * 0.5,
-            color: SCROLLBAR_THUMB_COLOR,
-        });
+            SCROLLBAR_THICKNESS * 0.5,
+            SCROLLBAR_THUMB_COLOR,
+        );
     }
-
     if has_h
         && rect.width > SCROLLBAR_MARGIN * 2.0 + corner_gap + 4.0
         && rect.height > SCROLLBAR_THICKNESS + SCROLLBAR_MARGIN * 2.0
@@ -142,16 +154,16 @@ fn emit_scrollview_scrollbars<L: StoreLayoutEngine>(
         let ratio_x = (sx / max_sx).clamp(0.0, 1.0);
         let thumb_x = rect.x + SCROLLBAR_MARGIN + ratio_x * (track_w - thumb_w);
         let thumb_y = rect.y + rect.height - SCROLLBAR_THICKNESS - SCROLLBAR_MARGIN;
-        ops.push(PaintOp::FillRoundedRect {
-            rect: LayoutRect {
+        emit(
+            LayoutRect {
                 x: thumb_x,
                 y: thumb_y,
                 width: thumb_w,
                 height: SCROLLBAR_THICKNESS,
             },
-            radius: SCROLLBAR_THICKNESS * 0.5,
-            color: SCROLLBAR_THUMB_COLOR,
-        });
+            SCROLLBAR_THICKNESS * 0.5,
+            SCROLLBAR_THUMB_COLOR,
+        );
     }
 }
 
@@ -164,7 +176,7 @@ pub(crate) struct InheritedTextStyle {
 }
 
 #[inline]
-fn map_text_align(align: NveTextAlign) -> TextAlign {
+pub(crate) fn map_text_align(align: NveTextAlign) -> TextAlign {
     match align {
         NveTextAlign::Start | NveTextAlign::Left | NveTextAlign::Justify => TextAlign::Left,
         NveTextAlign::Center => TextAlign::Center,
@@ -172,6 +184,126 @@ fn map_text_align(align: NveTextAlign) -> TextAlign {
     }
 }
 
+/// Returns `true` if `id` itself is hidden via dead handle, `InputKind::Hidden`, `StateRules`
+/// `display: none`, or `Layout::display == Display::None`.
+#[inline]
+pub(crate) fn is_node_display_none_effective<L: StoreLayoutEngine>(
+    store: &NodeStore,
+    layout_tree: &HeadlessBackend<L>,
+    id: StoreNodeId,
+) -> bool {
+    if !store.is_live(id) || is_hidden_text_input(store, id) {
+        return true;
+    }
+    let patch = layout_tree.effective_patch(store, id);
+    patch.display == Some(Display::None)
+        || (patch.display.is_none()
+            && store
+                .try_row::<Layout>(id)
+                .is_some_and(|l| l.display() == NveDisplay::None))
+}
+
+/// Returns `true` if `id` or any ancestor up to root is effectively `display: none` (including
+/// `StateRules` pseudo-state overrides and `InputKind::Hidden`).
+#[inline]
+pub(crate) fn is_subtree_display_none_effective<L: StoreLayoutEngine>(
+    store: &NodeStore,
+    layout_tree: &HeadlessBackend<L>,
+    id: StoreNodeId,
+) -> bool {
+    let mut cur = Some(id);
+    let mut depth = 0usize;
+    while let Some(nid) = cur {
+        if depth > MAX_HIT_TEST_DEPTH {
+            return true;
+        }
+        depth += 1;
+        if is_node_display_none_effective(store, layout_tree, nid) {
+            return true;
+        }
+        cur = store.parent(nid);
+    }
+    false
+}
+
+/// Resolves effective typography for `id` given `style` (already motion-adjusted) and inherited
+/// parent typography.
+#[inline]
+pub(crate) fn resolve_node_text_style<L: StoreLayoutEngine>(
+    store: &NodeStore,
+    layout_tree: &HeadlessBackend<L>,
+    motion: &MotionDriver,
+    id: StoreNodeId,
+    style: &VisualSnapshot,
+    inherited: InheritedTextStyle,
+) -> ResolvedChunkText {
+    let patch = layout_tree.effective_patch(store, id);
+    let typo = store.try_row::<Typography>(id);
+    let font_weight = typo
+        .filter(|t| t.set() & Typography::SET_FONT_WEIGHT != 0 || t.font_weight() != 400)
+        .map(|t| t.font_weight())
+        .or(inherited.font_weight)
+        .unwrap_or(400);
+    let text_align = typo
+        .filter(|t| t.text_align() != NveTextAlign::Start)
+        .map(|t| map_text_align(t.text_align()))
+        .or(inherited.text_align)
+        .unwrap_or_default();
+    let text_color = if patch.text_color.is_some() || motion.has_active_color(id.raw()) {
+        style.text_color
+    } else {
+        typo.filter(|t| t.set() & Typography::SET_COLOR != 0 || t.color() != Rgba::BLACK)
+            .map(|t| ColorRgba::from_u32(t.color().0))
+            .or(inherited.text_color)
+            .unwrap_or(style.text_color)
+    };
+    let font_size = if patch.font_size.is_some() {
+        style.font_size
+    } else {
+        typo.filter(|t| {
+            t.set() & Typography::SET_FONT_SIZE != 0 || (t.font_size() - 16.0).abs() > 1e-4
+        })
+        .map(|t| t.font_size())
+        .or(inherited.font_size)
+        .unwrap_or(style.font_size)
+    };
+    ResolvedChunkText {
+        font_weight,
+        text_align,
+        text_color,
+        font_size,
+    }
+}
+
+#[inline]
+pub(crate) fn inherited_from_resolved(r: ResolvedChunkText) -> InheritedTextStyle {
+    InheritedTextStyle {
+        font_weight: Some(r.font_weight),
+        text_align: Some(r.text_align),
+        text_color: Some(r.text_color),
+        font_size: Some(r.font_size),
+    }
+}
+
+#[inline]
+pub(crate) fn scroll_shift_for(
+    store: &NodeStore,
+    scroll_offsets: &HashMap<NodeId, (f32, f32)>,
+    id: StoreNodeId,
+) -> (f32, f32) {
+    let Some(scroll) = store.try_row::<Scroll>(id) else {
+        return (0.0, 0.0);
+    };
+    let (sx, sy) = scroll_offsets.get(&id.raw()).copied().unwrap_or((0.0, 0.0));
+    let top_spacer = scroll.virtual_top_spacer();
+    if top_spacer.is_finite() && top_spacer > 0.0 {
+        (sx, (sy - top_spacer).max(0.0))
+    } else {
+        (sx, sy)
+    }
+}
+
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
     store: &NodeStore,
@@ -193,16 +325,7 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
     ops: &mut Vec<PaintOp>,
     id: StoreNodeId,
 ) {
-    if !store.is_live(id) || nve_components::tables::is_hidden_text_input(store, id) {
-        return;
-    }
-    let patch = layout_tree.effective_patch(store, id);
-    if patch.display == Some(Display::None)
-        || (patch.display.is_none()
-            && store
-                .try_row::<Layout>(id)
-                .is_some_and(|l| l.display() == NveDisplay::None))
-    {
+    if is_node_display_none_effective(store, layout_tree, id) {
         return;
     }
     let effective_hidden = store
@@ -247,8 +370,9 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
     let radius = style.border_radius.max(0.0);
     let in_clip = any_tf || intersects_clip(clip_bounds, rect, 1.0);
 
-    // 1. Box shadows
-    if !effective_hidden && let Some(v) = store.try_row::<Visual>(id) {
+    if !effective_hidden
+        && let Some(v) = store.try_row::<Visual>(id)
+    {
         let shadow_res = v.box_shadows();
         if !shadow_res.is_none()
             && let Some(shadows) = store.resource::<BoxShadows>(shadow_res)
@@ -276,7 +400,6 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
         }
     }
 
-    // 2. Background gradient or solid fill
     if !effective_hidden && in_clip {
         let mut painted_gradient = false;
         if let Some(v) = store.try_row::<Visual>(id) {
@@ -299,8 +422,6 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
                 color: style.background,
             });
         }
-
-        // 3. Border stroke
         if style.border_width > 0.0 && style.border_color.a > 0 {
             ops.push(PaintOp::StrokeRoundedRect {
                 rect,
@@ -311,38 +432,8 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
         }
     }
 
-    // 4. Typography resolution (inheriting from parent; state/responsive/motion overrides win)
-    let typo = store.try_row::<Typography>(id);
-    let effective_weight = typo
-        .filter(|t| t.set() & Typography::SET_FONT_WEIGHT != 0 || t.font_weight() != 400)
-        .map(|t| t.font_weight())
-        .or(inherited_text.font_weight)
-        .unwrap_or(400);
-    let effective_align = typo
-        .filter(|t| t.text_align() != NveTextAlign::Start)
-        .map(|t| map_text_align(t.text_align()))
-        .or(inherited_text.text_align)
-        .unwrap_or_default();
-    let effective_color = if patch.text_color.is_some() || motion.has_active_color(id.raw()) {
-        style.text_color
-    } else {
-        typo.filter(|t| t.set() & Typography::SET_COLOR != 0 || t.color() != Rgba::BLACK)
-            .map(|t| ColorRgba::from_u32(t.color().0))
-            .or(inherited_text.text_color)
-            .unwrap_or(style.text_color)
-    };
-    let effective_font_size = if patch.font_size.is_some() {
-        style.font_size
-    } else {
-        typo.filter(|t| {
-            t.set() & Typography::SET_FONT_SIZE != 0 || (t.font_size() - 16.0).abs() > 1e-4
-        })
-        .map(|t| t.font_size())
-        .or(inherited_text.font_size)
-        .unwrap_or(style.font_size)
-    };
+    let resolved = resolve_node_text_style(store, layout_tree, motion, id, &style, inherited_text);
 
-    // 5. Leaf & specialized core tables: Image, TextInput, TextContent, and registered SkiaTableSystems
     if !effective_hidden && in_clip {
         if let Some(img) = store.try_row::<Image>(id) {
             let src_res = img.src();
@@ -350,13 +441,13 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
                 && let Some(ImageSrc::Url(url)) = store.resource::<ImageSrc>(src_res)
                 && !url.is_empty()
             {
-                let resolved = ImageCache::shared().resolve_cached_handle(url);
+                let resolved_img = ImageCache::shared().resolve_cached_handle(url);
                 ops.push(PaintOp::DrawImage {
                     rect,
                     radius,
                     src: url.clone(),
                     fit: img.fit(),
-                    resolved,
+                    resolved: resolved_img,
                 });
             }
         }
@@ -367,9 +458,9 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
                 id,
                 rect,
                 radius,
-                effective_color,
-                effective_font_size,
-                effective_weight,
+                resolved.text_color,
+                resolved.font_size,
+                resolved.font_weight,
                 scale_factor,
                 focus,
                 text_engine,
@@ -377,19 +468,18 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
             );
         } else if let Some(tc) = store.try_row::<TextContent>(id) {
             let text = tc.text();
-            if !text.is_empty() && effective_font_size > 0.0 && effective_color.a > 0 {
+            if !text.is_empty() && resolved.font_size > 0.0 && resolved.text_color.a > 0 {
                 ops.push(PaintOp::DrawText {
                     rect,
                     text: text.to_owned(),
-                    font_size: effective_font_size,
-                    font_weight: effective_weight,
-                    text_align: effective_align,
-                    color: effective_color,
+                    font_size: resolved.font_size,
+                    font_weight: resolved.font_weight,
+                    text_align: resolved.text_align,
+                    color: resolved.text_color,
                 });
             }
         }
 
-        // Uniform plugin dispatch (`nve-svg-skia`, `nve-canvas-skia`, 3P crates).
         if table_registry
             .iter()
             .iter()
@@ -398,7 +488,7 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
             ops.push(PaintOp::Plugin {
                 node_id: id,
                 rect,
-                inherited_text_color: Rgba(effective_color.to_u32()),
+                inherited_text_color: Rgba(resolved.text_color.to_u32()),
                 plugin_epoch: plugin_epochs
                     .get(id.index())
                     .copied()
@@ -408,7 +498,6 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
         }
     }
 
-    // 6. Children (with clip, scroll shift, and z-index sorting)
     let children = store.children(id);
     if !children.is_empty() {
         let clips = should_clip_children(store, id);
@@ -422,15 +511,9 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
             if clips {
                 ops.push(PaintOp::PushClip { rect, radius });
             }
-
             let (sx, sy) = scroll_shift_for(store, scroll_offsets, id);
             let child_offset = (node_offset.0 - sx, node_offset.1 - sy);
-            let child_inherited = InheritedTextStyle {
-                font_weight: Some(effective_weight),
-                text_align: Some(effective_align),
-                text_color: Some(effective_color),
-                font_size: Some(effective_font_size),
-            };
+            let child_inherited = inherited_from_resolved(resolved);
 
             let has_z_order = children.len() > 1
                 && children
@@ -439,9 +522,8 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
             if has_z_order {
                 let start = sort_scratch.len();
                 sort_scratch.extend_from_slice(children);
-                sort_scratch[start..].sort_by_key(|&cid| {
-                    store.try_row::<Visual>(cid).map_or(0, |v| v.z_index())
-                });
+                sort_scratch[start..]
+                    .sort_by_key(|&cid| store.try_row::<Visual>(cid).map_or(0, |v| v.z_index()));
                 let end = sort_scratch.len();
                 for i in start..end {
                     let cid = sort_scratch[i];
@@ -502,9 +584,19 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
         }
     }
 
-    // 7. Scrollbars for `Scroll` containers
-    if !effective_hidden && in_clip && store.has::<Scroll>(id) {
-        emit_scrollview_scrollbars(store, layout_tree, scroll_offsets, id, rect, ops);
+    if !effective_hidden
+        && in_clip
+        && store.has::<Scroll>(id)
+        && let Some((cw, ch)) = compute_scroll_content_size(store, layout_tree, id)
+    {
+        let (sx, sy) = scroll_offsets.get(&id.raw()).copied().unwrap_or((0.0, 0.0));
+        for_each_scrollbar_thumb(rect, sx, sy, cw, ch, |r, rad, color| {
+            ops.push(PaintOp::FillRoundedRect {
+                rect: r,
+                radius: rad,
+                color,
+            });
+        });
     }
 
     if has_tf {
@@ -520,23 +612,5 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
         } else {
             ops.push(PaintOp::Restore);
         }
-    }
-}
-
-#[inline]
-pub(crate) fn scroll_shift_for(
-    store: &NodeStore,
-    scroll_offsets: &HashMap<NodeId, (f32, f32)>,
-    id: StoreNodeId,
-) -> (f32, f32) {
-    let Some(scroll) = store.try_row::<Scroll>(id) else {
-        return (0.0, 0.0);
-    };
-    let (sx, sy) = scroll_offsets.get(&id.raw()).copied().unwrap_or((0.0, 0.0));
-    let top_spacer = scroll.virtual_top_spacer();
-    if top_spacer.is_finite() && top_spacer > 0.0 {
-        (sx, (sy - top_spacer).max(0.0))
-    } else {
-        (sx, sy)
     }
 }

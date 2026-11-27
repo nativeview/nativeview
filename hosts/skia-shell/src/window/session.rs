@@ -352,25 +352,14 @@ impl<A: DesktopApp> DesktopSession<A> {
             None
         };
         let (store, backend) = self.replica.store_and_backend_mut();
-        let telemetry = if backend.is_scene_active() {
-            let (scene, registry, events) = backend.scene_paint_parts_mut();
-            swapchain.execute_scene_with_plugins(
-                scene,
-                self.viewport.scale_factor,
-                self.clear_color,
-                hud,
-                Some((store, registry, events)),
-            )?
-        } else {
-            let (dl, registry, events) = backend.paint_parts_mut();
-            swapchain.execute_frame_with_plugins(
-                dl,
-                self.viewport.scale_factor,
-                self.clear_color,
-                hud,
-                Some((store, registry, events)),
-            )?
-        };
+        let (scene, registry, events) = backend.scene_paint_parts_mut();
+        let telemetry = swapchain.execute_scene_with_plugins(
+            scene,
+            self.viewport.scale_factor,
+            self.clear_color,
+            hud,
+            Some((store, registry, events)),
+        )?;
         self.last_telemetry = Some(telemetry.clone());
         Ok(telemetry)
     }
@@ -484,29 +473,16 @@ impl<A: DesktopApp> DesktopSession<A> {
                 let pw = self.pixel_buffer.width();
                 let ph = self.pixel_buffer.height();
                 let (store, backend) = self.replica.store_and_backend_mut();
-                let rendered = if backend.is_scene_active() {
-                    let (scene, registry, events) = backend.scene_paint_parts_mut();
-                    surface.resize(pw, ph).is_ok()
-                        && surface
-                            .render_scene_cached_with_plugins(
-                                scene,
-                                self.viewport.scale_factor,
-                                self.clear_color,
-                                Some((store, registry, events)),
-                            )
-                            .is_ok()
-                } else {
-                    let (dl, registry, events) = backend.paint_parts_mut();
-                    surface.resize(pw, ph).is_ok()
-                        && surface
-                            .render_cached_with_plugins(
-                                dl,
-                                self.viewport.scale_factor,
-                                self.clear_color,
-                                Some((store, registry, events)),
-                            )
-                            .is_ok()
-                };
+                let (scene, registry, events) = backend.scene_paint_parts_mut();
+                let rendered = surface.resize(pw, ph).is_ok()
+                    && surface
+                        .render_scene_cached_with_plugins(
+                            scene,
+                            self.viewport.scale_factor,
+                            self.clear_color,
+                            Some((store, registry, events)),
+                        )
+                        .is_ok();
                 let ok = rendered && surface.copy_to_pixel_buffer(&mut self.pixel_buffer).is_ok();
                 (
                     ok,

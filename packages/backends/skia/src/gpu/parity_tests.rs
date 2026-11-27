@@ -324,6 +324,7 @@ fn assert_image_canvas_clip_parity(label: &str, buf: &PixelBuffer) {
 
 #[test]
 fn image_canvas_and_clip_primitives_have_software_and_cpu_skia_parity() {
+    let _img_guard = crate::image_cache::lock_shared_image_cache();
     let list = sample_image_canvas_clip_display_list();
 
     // Software rasterizer
@@ -344,6 +345,7 @@ fn image_canvas_and_clip_primitives_have_software_and_cpu_skia_parity() {
 #[cfg(all(feature = "skia-metal", target_os = "macos"))]
 #[test]
 fn hardware_metal_gpu_renders_real_draw_image_nve_draw1_and_clips_with_software_parity() {
+    let _img_guard = crate::image_cache::lock_shared_image_cache();
     let list = sample_image_canvas_clip_display_list();
 
     // Software reference

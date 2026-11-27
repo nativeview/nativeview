@@ -60,17 +60,16 @@ pub(super) struct VulkanDeviceOwner {
     pub(super) instance: ash::Instance,
     pub(super) entry: ManuallyDrop<ash::Entry>,
     pub(super) skip_destroy: bool,
+    #[cfg(test)]
+    pub(super) leaked_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
-
-#[cfg(test)]
-pub(super) static VULKAN_LEAKED_DEVICE_OWNERS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
 
 impl Drop for VulkanDeviceOwner {
     fn drop(&mut self) {
         if self.skip_destroy {
             #[cfg(test)]
-            VULKAN_LEAKED_DEVICE_OWNERS.fetch_add(1, std::sync::atomic::Ordering::Release);
+            self.leaked_flag
+                .store(true, std::sync::atomic::Ordering::Release);
             eprintln!(
                 "[nve-backend-skia] Vulkan GrDirectContext still has external references at \
                  swapchain drop; leaking VkDevice/VkInstance/libvulkan to prevent use-after-free"

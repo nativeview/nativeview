@@ -2,15 +2,9 @@
 //! coverage, GPU texture cache warm-frame verification, and real multi-context / drop-order tests.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 
-static SHARED_IMAGE_CACHE_LOCK: Mutex<()> = Mutex::new(());
-
-pub(super) fn lock_shared_image_cache() -> MutexGuard<'static, ()> {
-    SHARED_IMAGE_CACHE_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-}
+pub(super) use crate::image_cache::lock_shared_image_cache;
 
 use nve_abi::ColorRgba;
 use nve_components::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};

@@ -381,11 +381,7 @@ pub trait GpuFramePresenter {
         clear_color: ColorRgba,
         hud_banner: Option<&str>,
         plugins: Option<SkiaPluginContext<'_>>,
-    ) -> Result<(), GpuSurfaceError> {
-        let mut dl = DisplayList::default();
-        scene.materialize_display_list(scale_factor, &mut dl);
-        self.render_display_list_with_plugins(&dl, scale_factor, clear_color, hud_banner, plugins)
-    }
+    ) -> Result<(), GpuSurfaceError>;
 
     fn submit_frame(&mut self) -> Result<(), GpuSurfaceError>;
 

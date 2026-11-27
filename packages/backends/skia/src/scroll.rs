@@ -1,5 +1,5 @@
-//! `Scroll` table content bounds, offset clamping, and virtualized scroll reconciliation for
-//! [`crate::SkiaBackend`].
+//! `Scroll` table content bounds, O(1) clamped offset updates, `scroll_into_view`, and
+//! virtualized scroll reconciliation for [`crate::SkiaBackend`].
 
 use nve_abi::NodeId;
 use nve_backend_headless::HeadlessBackend;
@@ -7,6 +7,7 @@ use nve_components::tables::Scroll;
 use nve_engine::StoreLayoutEngine;
 use nve_store::{ChangeSet, NodeId as StoreNodeId, NodeStore, NveTable};
 
+use crate::display_list::is_subtree_display_none_effective;
 use crate::{SkiaBackend, MAX_HIT_TEST_DEPTH};
 
 pub(crate) struct ScrollReconcileEntry {
@@ -23,12 +24,17 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     pub fn scroll_content_size(&self, store: &NodeStore, node_id: StoreNodeId) -> Option<(f32, f32)> {
+        if !self.scene_from_reloc
+            && let Some((_, _, cw, ch)) = self.scene.cached_scroll_bounds(node_id)
+        {
+            return Some((cw, ch));
+        }
         compute_scroll_content_size(store, &self.layout_tree, node_id)
     }
 
-    /// Sets the scroll offset of `node_id`, clamping against `[0..=content - viewport]`,
-    /// updating the retained [`crate::CompositorScene`] property tree in O(1) (0 allocs) if
-    /// active (or rebuilding the legacy `DisplayList` otherwise), and returns the clamped `(x, y)`.
+    /// Sets the scroll offset of `node_id`, clamping against `[0..=content - viewport]` in O(1)
+    /// when `CompositorScene` has cached scroll bounds, and mutating the retained scroll property
+    /// node in O(1) (0 allocs) without re-emitting paint ops.
     pub fn set_scroll_offset(
         &mut self,
         store: &NodeStore,
@@ -36,13 +42,20 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         x: f32,
         y: f32,
     ) -> (f32, f32) {
-        let Some(rect) = self.layout_tree.layout_of(node_id.raw()) else {
-            return (0.0, 0.0);
+        let (vw, vh, cw, ch) = if !self.scene_from_reloc
+            && let Some(bounds) = self.scene.cached_scroll_bounds(node_id)
+        {
+            bounds
+        } else {
+            let Some(rect) = self.layout_tree.layout_of(node_id.raw()) else {
+                return (0.0, 0.0);
+            };
+            let (cw, ch) = compute_scroll_content_size(store, &self.layout_tree, node_id)
+                .unwrap_or((rect.width, rect.height));
+            (rect.width, rect.height, cw, ch)
         };
-        let (cw, ch) = compute_scroll_content_size(store, &self.layout_tree, node_id)
-            .unwrap_or((rect.width, rect.height));
-        let max_x = (cw - rect.width).max(0.0);
-        let max_y = (ch - rect.height).max(0.0);
+        let max_x = (cw - vw).max(0.0);
+        let max_y = (ch - vh).max(0.0);
         let clamped_x = if x.is_finite() { x.clamp(0.0, max_x) } else { 0.0 };
         let clamped_y = if y.is_finite() { y.clamp(0.0, max_y) } else { 0.0 };
 
@@ -51,11 +64,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.scroll_offsets.insert(raw, (clamped_x, clamped_y));
         self.layout_tree.set_scroll_offset(raw, clamped_x, clamped_y);
         if (prev.0 - clamped_x).abs() > 1e-4 || (prev.1 - clamped_y).abs() > 1e-4 {
-            if self.scene_active && self.scene.is_initialized() {
-                self.update_scene_scroll(store, node_id, clamped_x, clamped_y);
-            } else {
-                self.rebuild_display_list(store);
-            }
+            self.update_scene_scroll(store, node_id, clamped_x, clamped_y);
         }
         (clamped_x, clamped_y)
     }
@@ -74,9 +83,12 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     /// Scrolls every ancestor `Scroll` container minimally so `node_id` becomes visible within its
-    /// viewport. Returns `true` if any scroll offset changed.
+    /// viewport (accounting for `virtual_top_spacer` and rejecting `display: none` subtrees).
+    /// Returns `true` if any scroll offset changed.
     pub fn scroll_into_view(&mut self, store: &NodeStore, node_id: StoreNodeId) -> bool {
-        if !store.is_live(node_id) {
+        if !store.is_live(node_id)
+            || is_subtree_display_none_effective(store, &self.layout_tree, node_id)
+        {
             return false;
         }
         let Some(target_rect) = self.layout_tree.layout_of(node_id.raw()) else {
@@ -95,10 +107,16 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 break;
             }
             depth += 1;
-            if store.has::<Scroll>(pid)
+            if let Some(scroll) = store.try_row::<Scroll>(pid)
                 && let Some(view) = self.layout_tree.layout_of(pid.raw())
             {
-                let (mut sx, mut sy) = self.scroll_offset(pid.raw());
+                let top_spacer = scroll.virtual_top_spacer();
+                let spacer = if top_spacer.is_finite() && top_spacer > 0.0 {
+                    top_spacer
+                } else {
+                    0.0
+                };
+                let (sx, sy) = self.scroll_offset(pid.raw());
                 let (shift_x, shift_y) = self.visual_scroll_shift(store, pid);
                 let vis_x0 = cur_x0 - shift_x;
                 let vis_x1 = cur_x1 - shift_x;
@@ -121,11 +139,19 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 };
 
                 if dx.abs() > 1e-3 || dy.abs() > 1e-3 {
-                    let prev = (sx, sy);
-                    let next = self.set_scroll_offset(store, pid, sx + dx, sy + dy);
-                    sx = next.0;
-                    sy = next.1;
-                    if (prev.0 - sx).abs() > 1e-4 || (prev.1 - sy).abs() > 1e-4 {
+                    let target_x = (sx + dx).max(0.0);
+                    let target_y = if dy.abs() > 1e-3 {
+                        let desired_shift_y = (shift_y + dy).max(0.0);
+                        if spacer > 0.0 {
+                            spacer + desired_shift_y
+                        } else {
+                            desired_shift_y
+                        }
+                    } else {
+                        sy
+                    };
+                    let next = self.set_scroll_offset(store, pid, target_x, target_y);
+                    if (sx - next.0).abs() > 1e-4 || (sy - next.1).abs() > 1e-4 {
                         changed = true;
                     }
                 }

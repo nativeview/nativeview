@@ -1,39 +1,29 @@
-//! Node-local paint-chunk emission and typography/visibility inheritance helpers for
-//! [`super::CompositorScene`].
+//! Node-local paint-chunk emission and property-node population for [`super::CompositorScene`].
 
 use std::collections::HashMap;
 
 use nve_abi::{xxh64, ColorRgba, NodeId};
 use nve_backend_headless::HeadlessBackend;
-use nve_components::style_patch::{Display, VisualSnapshot};
+use nve_components::style_patch::VisualSnapshot;
 use nve_components::tables::{
-    is_hidden_text_input, BackgroundFillRes, BoxShadows, Display as NveDisplay, Image, ImageSrc,
-    Layout, Position, Scroll, TextAlign as NveTextAlign, TextContent, TextInput, Typography,
-    Visual,
+    BackgroundFillRes, BoxShadows, Image, ImageSrc, Layout, Position, Scroll, TextContent,
+    TextInput, Visual,
 };
 use nve_engine::{LayoutRect, StoreLayoutEngine};
 use nve_store::{NodeId as StoreNodeId, NodeStore, Rgba};
 
 use super::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use super::property_tree::{
-    ClipNode, EffectNode, TransformNode, TF_HAS_SCROLL, TF_HAS_TRANSFORM, TF_IS_STICKY,
+    ClipNode, EffectNode, ScrollPropIdx, ScrollPropertyNode, TransformNode, TF_HAS_TRANSFORM,
+    TF_IS_STICKY,
 };
-use crate::display_list::{scroll_shift_for, should_clip_children, InheritedTextStyle};
+use crate::display_list::{scroll_shift_for, should_clip_children};
 use crate::image_cache::ImageCache;
 use crate::motion::MotionDriver;
 use crate::scroll::compute_scroll_content_size;
 use crate::table_system::SkiaTableRegistry;
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::TextFocusState;
-
-#[inline]
-pub(crate) fn map_text_align(align: NveTextAlign) -> TextAlign {
-    match align {
-        NveTextAlign::Start | NveTextAlign::Left | NveTextAlign::Justify => TextAlign::Left,
-        NveTextAlign::Center => TextAlign::Center,
-        NveTextAlign::End | NveTextAlign::Right => TextAlign::Right,
-    }
-}
 
 /// Deterministic `xxh64` digest of inherited text style + visibility propagated to children,
 /// used to stop-prune subtree repaints whenever a descendant overrides all changed fields.
@@ -50,80 +40,6 @@ pub(crate) fn compute_inherit_hash(text: ResolvedChunkText, effective_hidden: bo
     bytes[4..8].copy_from_slice(&text.text_color.to_u32().to_le_bytes());
     bytes[8..12].copy_from_slice(&text.font_size.to_bits().to_le_bytes());
     xxh64(&bytes, 0)
-}
-
-#[inline]
-pub(crate) fn is_node_display_none_effective<L: StoreLayoutEngine>(
-    store: &NodeStore,
-    layout_tree: &HeadlessBackend<L>,
-    id: StoreNodeId,
-) -> bool {
-    if !store.is_live(id) || is_hidden_text_input(store, id) {
-        return true;
-    }
-    let patch = layout_tree.effective_patch(store, id);
-    patch.display == Some(Display::None)
-        || (patch.display.is_none()
-            && store
-                .try_row::<Layout>(id)
-                .is_some_and(|l| l.display() == NveDisplay::None))
-}
-
-#[inline]
-pub(crate) fn resolve_node_text_style<L: StoreLayoutEngine>(
-    store: &NodeStore,
-    layout_tree: &HeadlessBackend<L>,
-    motion: &MotionDriver,
-    id: StoreNodeId,
-    style: &VisualSnapshot,
-    inherited: InheritedTextStyle,
-) -> ResolvedChunkText {
-    let patch = layout_tree.effective_patch(store, id);
-    let typo = store.try_row::<Typography>(id);
-    let font_weight = typo
-        .filter(|t| t.set() & Typography::SET_FONT_WEIGHT != 0 || t.font_weight() != 400)
-        .map(|t| t.font_weight())
-        .or(inherited.font_weight)
-        .unwrap_or(400);
-    let text_align = typo
-        .filter(|t| t.text_align() != NveTextAlign::Start)
-        .map(|t| map_text_align(t.text_align()))
-        .or(inherited.text_align)
-        .unwrap_or_default();
-    let text_color = if patch.text_color.is_some() || motion.has_active_color(id.raw()) {
-        style.text_color
-    } else {
-        typo.filter(|t| t.set() & Typography::SET_COLOR != 0 || t.color() != Rgba::BLACK)
-            .map(|t| ColorRgba::from_u32(t.color().0))
-            .or(inherited.text_color)
-            .unwrap_or(style.text_color)
-    };
-    let font_size = if patch.font_size.is_some() {
-        style.font_size
-    } else {
-        typo.filter(|t| {
-            t.set() & Typography::SET_FONT_SIZE != 0 || (t.font_size() - 16.0).abs() > 1e-4
-        })
-        .map(|t| t.font_size())
-        .or(inherited.font_size)
-        .unwrap_or(style.font_size)
-    };
-    ResolvedChunkText {
-        font_weight,
-        text_align,
-        text_color,
-        font_size,
-    }
-}
-
-#[inline]
-pub(crate) fn inherited_from_resolved(r: ResolvedChunkText) -> InheritedTextStyle {
-    InheritedTextStyle {
-        font_weight: Some(r.font_weight),
-        text_align: Some(r.text_align),
-        text_color: Some(r.text_color),
-        font_size: Some(r.font_size),
-    }
 }
 
 /// Shared read-only inputs threaded into chunk emission and sync passes.
@@ -149,7 +65,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             .max(self.base_plugin_epoch)
     }
 
-    /// Populates `TransformNode`, `ClipNode`, and `EffectNode` for `id`.
+    /// Populates `TransformNode`, `ClipNode`, `EffectNode`, and (sparsely) `scrolls` for `id`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn fill_property_nodes(
         &self,
@@ -160,6 +76,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         tf_node: &mut TransformNode,
         clip_node: &mut ClipNode,
         effect_node: &mut EffectNode,
+        scrolls: &mut Vec<ScrollPropertyNode>,
     ) {
         let (stx, sty) = self.layout_tree.compute_sticky_delta(self.store, id);
         let effective_tf = self
@@ -169,22 +86,25 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             .store
             .try_row::<Layout>(id)
             .is_some_and(|l| l.position() == Position::Sticky);
-        let has_scroll = self.store.has::<Scroll>(id);
-        let (scroll_shift_x, scroll_shift_y) = if has_scroll {
-            scroll_shift_for(self.store, self.scroll_offsets, id)
+
+        let scroll_idx = if self.store.has::<Scroll>(id) {
+            let (scroll_shift_x, scroll_shift_y) = scroll_shift_for(self.store, self.scroll_offsets, id);
+            let (scroll_raw_x, scroll_raw_y) =
+                self.scroll_offsets.get(&id.raw()).copied().unwrap_or((0.0, 0.0));
+            let (content_w, content_h) = compute_scroll_content_size(self.store, self.layout_tree, id)
+                .unwrap_or((base_rect.width, base_rect.height));
+            let idx = ScrollPropIdx(scrolls.len() as u32);
+            scrolls.push(ScrollPropertyNode {
+                scroll_shift_x,
+                scroll_shift_y,
+                scroll_raw_x,
+                scroll_raw_y,
+                content_w,
+                content_h,
+            });
+            idx
         } else {
-            (0.0, 0.0)
-        };
-        let (scroll_raw_x, scroll_raw_y) = if has_scroll {
-            self.scroll_offsets.get(&id.raw()).copied().unwrap_or((0.0, 0.0))
-        } else {
-            (0.0, 0.0)
-        };
-        let (content_w, content_h) = if has_scroll {
-            compute_scroll_content_size(self.store, self.layout_tree, id)
-                .unwrap_or((base_rect.width, base_rect.height))
-        } else {
-            (0.0, 0.0)
+            ScrollPropIdx::NONE
         };
 
         tf_node.base_x = base_rect.x;
@@ -193,12 +113,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         tf_node.height = base_rect.height;
         tf_node.sticky_x = stx;
         tf_node.sticky_y = sty;
-        tf_node.scroll_shift_x = scroll_shift_x;
-        tf_node.scroll_shift_y = scroll_shift_y;
-        tf_node.scroll_raw_x = scroll_raw_x;
-        tf_node.scroll_raw_y = scroll_raw_y;
-        tf_node.content_w = content_w;
-        tf_node.content_h = content_h;
+        tf_node.scroll_idx = scroll_idx;
         tf_node.flags = 0;
         if let Some(t) = effective_tf
             && !t.is_identity()
@@ -207,9 +122,6 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             tf_node.flags |= TF_HAS_TRANSFORM;
         } else {
             tf_node.local_transform = nve_components::transform::Transform2D::IDENTITY;
-        }
-        if has_scroll {
-            tf_node.flags |= TF_HAS_SCROLL;
         }
         if is_sticky {
             tf_node.flags |= TF_IS_STICKY;
@@ -318,6 +230,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
                 && !url.is_empty()
             {
                 let resolved = ImageCache::shared().resolve_cached_handle(url);
+                let handle_idx = arenas.push_image_handle(resolved);
                 let (str_off, str_len) = arenas.push_str(url);
                 arenas.ops.push(LocalPaintOp::DrawImage {
                     local_rect,
@@ -325,7 +238,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
                     str_off,
                     str_len,
                     fit: img.fit(),
-                    resolved,
+                    handle_idx,
                 });
             }
         }

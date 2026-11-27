@@ -1,11 +1,11 @@
 //! Cross-platform Skia [`StoreBackend`] targeting macOS, Windows, Linux, iOS, and Android.
 //!
 //! Consumes `(&NodeStore, &ChangeSet)` directly with zero copies, computes layout via any
-//! [`StoreLayoutEngine`] (defaulting to [`TaffyStoreLayout`]), compiles a culled retained
-//! [`DisplayList`], rasterizes via a pure-Rust software rasterizer (plus optional GPU `skia` /
-//! `skia-metal` / `skia-vulkan` / `skia-d3d`), and dispatches optional capability modules
-//! (`nve-svg-skia`, `nve-canvas-skia`, 3P plugins) through [`SkiaTableRegistry`] with zero
-//! compile-time module dependencies.
+//! [`StoreLayoutEngine`] (defaulting to [`TaffyStoreLayout`]), maintains a local-space retained
+//! [`CompositorScene`] with flat `Copy` property trees, rasterizes via a pure-Rust software
+//! rasterizer (plus optional GPU `skia` / `skia-metal` / `skia-vulkan` / `skia-d3d`), and
+//! dispatches optional capability modules (`nve-svg-skia`, `nve-canvas-skia`, 3P plugins) through
+//! [`SkiaTableRegistry`] with zero compile-time module dependencies.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -57,6 +57,7 @@ pub(crate) fn next_plugin_epoch() -> u64 {
     NEXT_PLUGIN_EPOCH.fetch_add(1, Ordering::Relaxed)
 }
 
+#[cfg(test)]
 use display_list::{emit_node_into, InheritedTextStyle};
 use scroll::ScrollReconcileEntry;
 
@@ -181,7 +182,7 @@ pub enum PaintOp {
         radius: f32,
         src: String,
         fit: ImageFit,
-        /// Optional pre-resolved `(slot, decoded_id, cache_epoch)` handle from `ImageCache`
+        /// Optional pre-resolved `(slot, decoded_id)` handle from `ImageCache`
         /// enabling lock-free, zero-hashing warm Skia image lookups without pinning `Arc<DecodedImage>`.
         resolved: Option<ImageSlotHandle>,
     },
@@ -205,7 +206,8 @@ pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) layout_tree: HeadlessBackend<L>,
     pub(crate) display_list: DisplayList,
     pub(crate) scene: CompositorScene,
-    pub(crate) scene_active: bool,
+    /// `true` while `scene` holds a Frame-0 `SceneRelocView` snapshot before the first live commit.
+    pub(crate) scene_from_reloc: bool,
     pub(crate) viewport: Viewport,
     pub(crate) viewport_dirty: bool,
     pub(crate) text_engine: Arc<CosmicTextEngine>,
@@ -219,6 +221,7 @@ pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) plugin_epochs: Vec<u64>,
     pub(crate) base_plugin_epoch: u64,
     pub(crate) plugin_base_epoch_dirty: bool,
+    #[cfg(test)]
     pub(crate) sort_scratch: Vec<StoreNodeId>,
     pub(crate) scroll_reconcile_scratch: Vec<ScrollReconcileEntry>,
     pub(crate) motion_scratch: Vec<NodeId>,
@@ -257,7 +260,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             layout_tree,
             display_list: DisplayList::default(),
             scene: CompositorScene::new(),
-            scene_active: false,
+            scene_from_reloc: false,
             viewport: Viewport::default(),
             viewport_dirty: true,
             text_engine,
@@ -271,6 +274,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             plugin_epochs: Vec::new(),
             base_plugin_epoch: next_plugin_epoch(),
             plugin_base_epoch_dirty: false,
+            #[cfg(test)]
             sort_scratch: Vec::new(),
             scroll_reconcile_scratch: Vec::new(),
             motion_scratch: Vec::new(),
@@ -332,7 +336,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             layout_tree,
             display_list: DisplayList::default(),
             scene: CompositorScene::new(),
-            scene_active: false,
+            scene_from_reloc: false,
             viewport: self.viewport,
             viewport_dirty: true,
             text_engine: self.text_engine,
@@ -346,6 +350,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             plugin_epochs: self.plugin_epochs,
             base_plugin_epoch: self.base_plugin_epoch,
             plugin_base_epoch_dirty: self.plugin_base_epoch_dirty,
+            #[cfg(test)]
             sort_scratch: self.sort_scratch,
             scroll_reconcile_scratch: self.scroll_reconcile_scratch,
             motion_scratch: self.motion_scratch,
@@ -357,17 +362,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     #[inline]
     pub fn viewport(&self) -> Viewport {
         self.viewport
-    }
-
-    #[inline]
-    pub fn display_list(&self) -> &DisplayList {
-        &self.display_list
-    }
-
-    /// Disjoint borrows of `(display_list, table_registry, table_events)` for GPU/Skia rendering.
-    #[inline]
-    pub fn paint_parts_mut(&mut self) -> (&DisplayList, &SkiaTableRegistry, &mut TableEventBus) {
-        (&self.display_list, &self.table_registry, &mut self.table_events)
     }
 
     #[inline]
@@ -405,11 +399,12 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         Some(rect)
     }
 
-    /// Compiles the retained [`DisplayList`] directly from `store`.
-    pub fn rebuild_display_list(&mut self, store: &NodeStore) {
+    /// Compiles a fresh ground-truth [`DisplayList`] directly from `store` (test oracle only).
+    #[cfg(test)]
+    pub(crate) fn rebuild_display_list(&mut self, store: &NodeStore) -> &DisplayList {
         self.display_list.ops.clear();
         if !store.is_live(StoreNodeId::ROOT) {
-            return;
+            return &self.display_list;
         }
         let clip_bounds = LayoutRect {
             x: 0.0,
@@ -437,6 +432,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             &mut self.display_list.ops,
             StoreNodeId::ROOT,
         );
+        &self.display_list
     }
 
     #[inline]
@@ -457,57 +453,33 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             .max(self.base_plugin_epoch)
     }
 
-    /// Software-rasterizes the active retained scene (or Frame-0 `DisplayList` before first live
-    /// commit), without plugin dispatch.
+    /// Software-rasterizes the retained [`CompositorScene`] without plugin dispatch.
     pub fn rasterize(&self, buffer: &mut PixelBuffer, clear_color: ColorRgba) {
-        if self.scene_active && self.scene.is_initialized() {
-            self.scene.rasterize_with_text_engine(
-                buffer,
-                self.viewport.scale_factor,
-                clear_color,
-                self.text_engine.as_ref(),
-            );
-        } else {
-            rasterize_display_list_with_text_engine(
-                &self.display_list,
-                buffer,
-                self.viewport.scale_factor,
-                clear_color,
-                self.text_engine.as_ref(),
-            );
-        }
+        self.scene.rasterize_with_text_engine(
+            buffer,
+            self.viewport.scale_factor,
+            clear_color,
+            self.text_engine.as_ref(),
+        );
     }
 
-    /// Software-rasterizes the active retained scene (or Frame-0 `DisplayList`) including
-    /// registered [`SkiaTableSystem`] plugins.
+    /// Software-rasterizes the retained [`CompositorScene`] including registered
+    /// [`SkiaTableSystem`] plugins.
     pub fn rasterize_with_store(
         &mut self,
         store: &NodeStore,
         buffer: &mut PixelBuffer,
         clear_color: ColorRgba,
     ) {
-        if self.scene_active && self.scene.is_initialized() {
-            self.scene.rasterize_with_plugins(
-                buffer,
-                self.viewport.scale_factor,
-                clear_color,
-                self.text_engine.as_ref(),
-                store,
-                &self.table_registry,
-                &mut self.table_events,
-            );
-        } else {
-            rasterize_display_list_with_plugins(
-                &self.display_list,
-                buffer,
-                self.viewport.scale_factor,
-                clear_color,
-                self.text_engine.as_ref(),
-                store,
-                &self.table_registry,
-                &mut self.table_events,
-            );
-        }
+        self.scene.rasterize_with_plugins(
+            buffer,
+            self.viewport.scale_factor,
+            clear_color,
+            self.text_engine.as_ref(),
+            store,
+            &self.table_registry,
+            &mut self.table_events,
+        );
     }
 }
 
@@ -546,8 +518,17 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
                 plugin_dirty.push(id);
             }
             let slots_len = self.table_registry.iter().len();
-            let has_res_changes = !changes.resources_defined.is_empty()
-                || !changes.resources_released.is_empty();
+            let total_res_changed =
+                changes.resources_defined.len() + changes.resources_released.len();
+            let changed_res_set = (total_res_changed > 4).then(|| {
+                let mut set = std::collections::HashSet::with_capacity_and_hasher(
+                    total_res_changed,
+                    crate::slab_lru::FastBuildHasher,
+                );
+                set.extend(changes.resources_defined.iter().copied());
+                set.extend(changes.resources_released.iter().copied());
+                set
+            });
             for i in 0..slots_len {
                 let slot = self.table_registry.iter()[i].slot();
                 if let Some(tc) = changes.table(slot) {
@@ -556,11 +537,12 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
                         plugin_dirty.push(id);
                     }
                 }
-                if has_res_changes {
+                if total_res_changed > 0 {
                     self.bump_plugin_nodes_referencing_changed_resources(
                         store,
                         slot,
                         changes,
+                        changed_res_set.as_ref(),
                         &mut plugin_dirty,
                     );
                 }
@@ -579,10 +561,23 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
             );
         }
         let base_dirty = std::mem::replace(&mut self.plugin_base_epoch_dirty, false);
-        self.sync_scene_for_commit(store, changes, vp_dirty, &plugin_dirty, base_dirty);
+        let chunks_before = self.scene.stats().chunks_emitted;
+        let dirty_kind =
+            self.sync_scene_for_commit(store, changes, vp_dirty, &plugin_dirty, base_dirty);
+        let chunks_delta = self
+            .scene
+            .stats()
+            .chunks_emitted
+            .saturating_sub(chunks_before);
         self.plugin_dirty_scratch = plugin_dirty;
         stats.mount_us = t_mount.elapsed().as_micros() as u64;
-        stats.mutation_count = self.scene.live_op_count() as u32;
+        stats.mutation_count = match dirty_kind {
+            SceneDirtyKind::None => 0,
+            SceneDirtyKind::CompositeOnly => changes.touched.len() as u32,
+            SceneDirtyKind::PaintOnly | SceneDirtyKind::LayoutOrTree => {
+                chunks_delta.max(changes.removed.len() as u64) as u32
+            }
+        };
         Ok(stats)
     }
 
@@ -598,7 +593,7 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         self.layout_tree.reset();
         self.display_list.ops.clear();
         self.scene.clear();
-        self.scene_active = false;
+        self.scene_from_reloc = false;
         self.viewport_dirty = true;
         self.scroll_offsets.clear();
         self.last_virtual_scroll_x.clear();

@@ -403,23 +403,13 @@ impl SkiaCanvasRenderer {
         fg.set_color(Color::from_argb(255, 226, 232, 240));
 
         let text_y = 10.0 + ((box_h - text_h) * 0.5).max(2.0);
-        if !self.text_engine.has_system_fonts() {
-            draw_bitmap_text_skia(
-                canvas,
-                &mut fg,
-                nve_engine::LayoutRect {
-                    x: 10.0 + pad_x,
-                    y: text_y,
-                    width: text_w.max(1.0),
-                    height: text_h.max(1.0),
-                },
-                banner,
-                font_size,
-                400,
-                TextAlign::Left,
-                ColorRgba::rgb(226, 232, 240),
-            );
-        } else {
+        let text_rect = nve_engine::LayoutRect {
+            x: 10.0 + pad_x,
+            y: text_y,
+            width: text_w.max(1.0),
+            height: text_h.max(1.0),
+        };
+        let drew_blob = if self.text_engine.has_system_fonts() {
             let mut caches = self.caches.borrow_mut();
             if let Some(blob) = caches.get_or_build_text_blob(
                 &self.font_mgr,
@@ -432,7 +422,24 @@ impl SkiaCanvasRenderer {
                 text_w.max(1.0),
             ) {
                 canvas.draw_text_blob(&blob, (10.0 + pad_x, text_y), &fg);
+                true
+            } else {
+                false
             }
+        } else {
+            false
+        };
+        if !drew_blob {
+            draw_bitmap_text_skia(
+                canvas,
+                &mut fg,
+                text_rect,
+                banner,
+                font_size,
+                400,
+                TextAlign::Left,
+                ColorRgba::rgb(226, 232, 240),
+            );
         }
 
         canvas.restore_to_count(saved);

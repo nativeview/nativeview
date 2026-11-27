@@ -1,16 +1,18 @@
-//! Flat, strictly `Copy` property trees (`TransformNode`, `ClipNode`, `EffectNode`) for
-//! [`super::CompositorScene`].
+//! Flat, strictly `Copy` property trees (`TransformNode`, `ClipNode`, `EffectNode`, and sparse
+//! `ScrollPropertyNode`) for [`super::CompositorScene`].
 //!
 //! Every node struct is plain-old-data with zero heap fields (`[INV:no-noderow-heap-fields]`)
 //! addressed via distinct `#[repr(transparent)]` typed handles (`[INV:typed-domain-handles]`).
-//! 120 Hz scroll, opacity, and transform animations mutate these tables in O(1) with zero
-//! chunk re-emission and zero allocations.
+//! `TransformNode`, `ClipNode`, and `EffectNode` are indexed 1:1 by [`ChunkIdx`]; cold scroll
+//! fields live in a sparse `scrolls` table addressed by [`ScrollPropIdx`] so hot `TransformNode`
+//! fits within a single 64-byte cache line.
 
 use nve_components::transform::Transform2D;
 use nve_engine::LayoutRect;
 use nve_store::NodeId as StoreNodeId;
 
-/// Dense index into [`super::CompositorScene::chunks`].
+/// Dense index into [`super::CompositorScene::chunks`] and the parallel 1:1 property arrays
+/// (`transforms`, `clips`, `effects`).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct ChunkIdx(pub u32);
@@ -34,41 +36,23 @@ impl ChunkIdx {
     }
 }
 
-/// Dense index into [`PropertyTrees::transforms`].
+/// Sparse index into [`PropertyTrees::scrolls`] (`NONE` for non-`Scroll` chunks).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct TransformId(pub u32);
+pub struct ScrollPropIdx(pub u32);
 
-impl TransformId {
+impl ScrollPropIdx {
     pub const NONE: Self = Self(u32::MAX);
 
     #[inline]
-    pub const fn index(self) -> usize {
-        self.0 as usize
+    pub const fn is_none(self) -> bool {
+        self.0 == u32::MAX
     }
-}
-
-/// Dense index into [`PropertyTrees::clips`].
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct ClipId(pub u32);
-
-impl ClipId {
-    pub const NONE: Self = Self(u32::MAX);
 
     #[inline]
-    pub const fn index(self) -> usize {
-        self.0 as usize
+    pub const fn is_some(self) -> bool {
+        self.0 != u32::MAX
     }
-}
-
-/// Dense index into [`PropertyTrees::effects`].
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct EffectId(pub u32);
-
-impl EffectId {
-    pub const NONE: Self = Self(u32::MAX);
 
     #[inline]
     pub const fn index(self) -> usize {
@@ -77,28 +61,18 @@ impl EffectId {
 }
 
 pub(crate) const TF_HAS_TRANSFORM: u8 = 1 << 0;
-pub(crate) const TF_HAS_SCROLL: u8 = 1 << 1;
-pub(crate) const TF_IS_STICKY: u8 = 1 << 2;
+pub(crate) const TF_IS_STICKY: u8 = 1 << 1;
 
-/// Transform, layout origin, scroll, and sticky-offset property node (strictly `Copy` POD).
+/// Hot transform, layout origin, and sticky-offset property node (strictly `Copy` POD, <= 64 B).
 #[derive(Debug, Clone, Copy)]
 pub struct TransformNode {
-    pub parent: TransformId,
     pub base_x: f32,
     pub base_y: f32,
     pub width: f32,
     pub height: f32,
     pub sticky_x: f32,
     pub sticky_y: f32,
-    /// Visual scroll shift subtracted from descendants (accounts for `virtual_top_spacer`).
-    pub scroll_shift_x: f32,
-    pub scroll_shift_y: f32,
-    /// Raw clamped scroll offset used to position overlay scrollbar thumbs.
-    pub scroll_raw_x: f32,
-    pub scroll_raw_y: f32,
-    /// Content dimensions of a `Scroll` container (for overlay scrollbar thumbs).
-    pub content_w: f32,
-    pub content_h: f32,
+    pub scroll_idx: ScrollPropIdx,
     pub local_transform: Transform2D,
     pub flags: u8,
 }
@@ -106,19 +80,13 @@ pub struct TransformNode {
 impl Default for TransformNode {
     fn default() -> Self {
         Self {
-            parent: TransformId::NONE,
             base_x: 0.0,
             base_y: 0.0,
             width: 0.0,
             height: 0.0,
             sticky_x: 0.0,
             sticky_y: 0.0,
-            scroll_shift_x: 0.0,
-            scroll_shift_y: 0.0,
-            scroll_raw_x: 0.0,
-            scroll_raw_y: 0.0,
-            content_w: 0.0,
-            content_h: 0.0,
+            scroll_idx: ScrollPropIdx::NONE,
             local_transform: Transform2D::IDENTITY,
             flags: 0,
         }
@@ -133,7 +101,7 @@ impl TransformNode {
 
     #[inline]
     pub const fn has_scroll(&self) -> bool {
-        (self.flags & TF_HAS_SCROLL) != 0
+        self.scroll_idx.is_some()
     }
 
     #[inline]
@@ -162,28 +130,30 @@ impl TransformNode {
     }
 }
 
-/// Overflow clipping property node (strictly `Copy` POD).
-#[derive(Debug, Clone, Copy)]
+/// Cold scroll geometry & offset state stored sparsely only for `Scroll` containers.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ScrollPropertyNode {
+    /// Visual scroll shift subtracted from descendants (accounts for `virtual_top_spacer`).
+    pub scroll_shift_x: f32,
+    pub scroll_shift_y: f32,
+    /// Raw clamped scroll offset used to position overlay scrollbar thumbs.
+    pub scroll_raw_x: f32,
+    pub scroll_raw_y: f32,
+    /// Cached content dimensions of the `Scroll` container (O(1) clamp & scrollbar thumbs).
+    pub content_w: f32,
+    pub content_h: f32,
+}
+
+/// Overflow clipping property node (strictly `Copy` POD, 1:1 with [`ChunkIdx`]).
+#[derive(Debug, Clone, Copy, Default)]
 pub struct ClipNode {
-    pub parent: ClipId,
     pub radius: f32,
     pub clips_children: bool,
 }
 
-impl Default for ClipNode {
-    fn default() -> Self {
-        Self {
-            parent: ClipId::NONE,
-            radius: 0.0,
-            clips_children: false,
-        }
-    }
-}
-
-/// Opacity & CSS visibility property node (strictly `Copy` POD).
+/// Opacity & CSS visibility property node (strictly `Copy` POD, 1:1 with [`ChunkIdx`]).
 #[derive(Debug, Clone, Copy)]
 pub struct EffectNode {
-    pub parent: EffectId,
     pub opacity: f32,
     pub effective_hidden: bool,
 }
@@ -191,12 +161,16 @@ pub struct EffectNode {
 impl Default for EffectNode {
     fn default() -> Self {
         Self {
-            parent: EffectId::NONE,
             opacity: 1.0,
             effective_hidden: false,
         }
     }
 }
+
+const _: () = assert!(std::mem::size_of::<TransformNode>() <= 64);
+const _: () = assert!(std::mem::size_of::<ScrollPropertyNode>() == 24);
+const _: () = assert!(std::mem::size_of::<ClipNode>() <= 8);
+const _: () = assert!(std::mem::size_of::<EffectNode>() <= 8);
 
 /// SoA property-tree storage owned by [`super::CompositorScene`].
 #[derive(Debug, Clone, Default)]
@@ -204,10 +178,10 @@ pub struct PropertyTrees {
     pub transforms: Vec<TransformNode>,
     pub clips: Vec<ClipNode>,
     pub effects: Vec<EffectNode>,
+    /// Sparse scroll state referenced by `TransformNode::scroll_idx`.
+    pub scrolls: Vec<ScrollPropertyNode>,
     /// Live nodes with `Position::Sticky`, refreshed in O(#sticky) when any scroll offset changes.
     pub sticky_chunks: Vec<(StoreNodeId, ChunkIdx)>,
-    /// Monotonic counter bumped whenever any property node mutates.
-    pub epoch: u64,
 }
 
 impl PropertyTrees {
@@ -215,29 +189,31 @@ impl PropertyTrees {
         self.transforms.clear();
         self.clips.clear();
         self.effects.clear();
+        self.scrolls.clear();
         self.sticky_chunks.clear();
-        self.epoch = self.epoch.wrapping_add(1);
     }
 
-    /// Allocates one parallel slot across transform, clip, and effect trees.
+    /// Appends one parallel slot across transform, clip, and effect trees (1:1 with `ChunkIdx`).
     #[inline]
-    pub fn push_slot(
-        &mut self,
-        tf: TransformNode,
-        clip: ClipNode,
-        effect: EffectNode,
-    ) -> (TransformId, ClipId, EffectId) {
-        let tid = TransformId(self.transforms.len() as u32);
-        let cid = ClipId(self.clips.len() as u32);
-        let eid = EffectId(self.effects.len() as u32);
+    pub fn push_slot(&mut self, tf: TransformNode, clip: ClipNode, effect: EffectNode) {
         self.transforms.push(tf);
         self.clips.push(clip);
         self.effects.push(effect);
-        (tid, cid, eid)
     }
 
     #[inline]
-    pub fn bump_epoch(&mut self) {
-        self.epoch = self.epoch.wrapping_add(1);
+    pub fn reset_slot(&mut self, cidx: ChunkIdx) {
+        let i = cidx.index();
+        self.transforms[i] = TransformNode::default();
+        self.clips[i] = ClipNode::default();
+        self.effects[i] = EffectNode::default();
+    }
+
+    /// Appends a [`ScrollPropertyNode`] and returns its sparse [`ScrollPropIdx`].
+    #[inline]
+    pub fn push_scroll(&mut self, scroll: ScrollPropertyNode) -> ScrollPropIdx {
+        let idx = ScrollPropIdx(self.scrolls.len() as u32);
+        self.scrolls.push(scroll);
+        idx
     }
 }

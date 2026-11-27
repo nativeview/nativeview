@@ -44,7 +44,7 @@ pub enum TypefaceBacking {
     Mmap,
     /// In-memory heap font buffer (`fontdb::Source::Binary`, zero-copy pinned via
     /// `Data::new_with_owner` and bounded by `MAX_COPIED_TYPEFACE_BYTES`).
-    Copied,
+    Heap,
     /// Cached negative entry after font decoding failed (prevents per-frame retry storms).
     Failed,
 }
@@ -190,7 +190,7 @@ pub(crate) fn resolve_typeface(
             let backing = if is_mmap {
                 TypefaceBacking::Mmap
             } else {
-                TypefaceBacking::Copied
+                TypefaceBacking::Heap
             };
             font_mgr
                 .new_from_data(sk_data, Some(face_index))
@@ -232,10 +232,13 @@ pub(crate) fn resolve_typeface(
     let raw_bytes = raw_bytes_len.max(1);
     // Mmap-backed faces share OS file pages (0 heap copy), so they charge `0` against the heap
     // byte cap while `MAX_BASE_TYPEFACES` bounds entry count and `raw_bytes` reports exact size.
+    // Clamp heap face weight to `base_typefaces.max_bytes()` so a single oversized binary face
+    // (> 32 MiB) is still admitted (evicting older heap entries) instead of re-parsing per frame.
+    let heap_cap = base_typefaces.max_bytes();
     let heap_budget_bytes = match backing {
         TypefaceBacking::Mmap => 0,
-        TypefaceBacking::Copied => raw_bytes,
-        TypefaceBacking::Failed => FAILED_TYPEFACE_BYTES,
+        TypefaceBacking::Heap => raw_bytes.min(heap_cap),
+        TypefaceBacking::Failed => FAILED_TYPEFACE_BYTES.min(heap_cap),
     };
     base_typefaces.insert(
         face_id,

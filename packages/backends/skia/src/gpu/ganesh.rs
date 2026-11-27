@@ -37,10 +37,6 @@ pub trait NativeSwapchain {
     /// Returns `true` when presenting directly to a native window surface.
     fn is_window_attached(&self) -> bool;
 
-    /// Mutable access to the underlying Skia Ganesh [`DirectContext`] (Vulkan UAF test only).
-    #[cfg(all(test, feature = "skia-vulkan"))]
-    fn direct_context_mut(&mut self) -> &mut DirectContext;
-
     /// Returns the offscreen GPU [`Surface`] and [`DirectContext`] when offscreen, or `None` when
     /// attached to a native window.
     fn offscreen_surface_and_context_mut(&mut self) -> Option<(&mut Surface, &mut DirectContext)>;
@@ -154,8 +150,8 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
     }
 
     #[cfg(all(test, feature = "skia-vulkan"))]
-    pub(crate) fn direct_context_mut(&mut self) -> &mut DirectContext {
-        self.inner.direct_context_mut()
+    pub(crate) fn inner_mut(&mut self) -> &mut S {
+        &mut self.inner
     }
 
     pub fn cache_stats(&self) -> RendererCacheStats {

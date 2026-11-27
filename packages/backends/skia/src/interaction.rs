@@ -97,10 +97,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 
     #[inline]
     fn refresh_dirty_interaction_nodes(&mut self, store: &NodeStore, dirty: &[NodeId]) {
-        if self.scene_active && self.scene.is_initialized() {
-            self.update_scene_paint_nodes(store, dirty);
-        } else {
-            self.rebuild_display_list(store);
-        }
+        self.update_scene_paint_nodes(store, dirty);
     }
 }

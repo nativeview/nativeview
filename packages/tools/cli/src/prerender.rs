@@ -172,9 +172,10 @@ mod tests {
             let mut skia = SkiaBackend::new();
             skia.load_scene_reloc(&scene)
                 .expect("skia load_scene_reloc");
-            assert!(!skia.display_list().ops.is_empty());
+            let dl = skia.materialize_display_list();
+            assert!(!dl.ops.is_empty());
 
-            let has_text = skia.display_list().ops.iter().any(|op| match op {
+            let has_text = dl.ops.iter().any(|op| match op {
                 nve_backend_skia::PaintOp::DrawText { text, .. } => text.contains(expected_text),
                 _ => false,
             });

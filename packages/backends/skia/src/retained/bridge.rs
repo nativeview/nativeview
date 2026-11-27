@@ -1,27 +1,40 @@
 //! `SkiaBackend` integration helpers bridging `NodeStore`/`HeadlessBackend`/`MotionDriver` into
 //! [`super::CompositorScene`].
 
+use std::collections::HashSet;
+
 use nve_abi::NodeId;
 use nve_engine::StoreLayoutEngine;
 use nve_store::{ChangeSet, NodeId as StoreNodeId, NodeStore};
 
 use super::emit::SceneSyncEnv;
 use super::{CompositorScene, SceneDirtyKind};
+use crate::slab_lru::FastBuildHasher;
 use crate::table_system::SkiaTableRegistry;
 use crate::{DisplayList, SkiaBackend};
 
+macro_rules! sync_env {
+    ($self:expr, $store:expr) => {
+        SceneSyncEnv {
+            store: $store,
+            layout_tree: &$self.layout_tree,
+            scroll_offsets: &$self.scroll_offsets,
+            focus: &$self.focus,
+            motion: &$self.motion,
+            table_registry: &$self.table_registry,
+            plugin_epochs: &$self.plugin_epochs,
+            base_plugin_epoch: $self.base_plugin_epoch,
+            text_engine: $self.text_engine.as_ref(),
+        }
+    };
+}
+
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
-    /// Returns the retained local-space [`CompositorScene`].
+    /// Returns the retained local-space [`CompositorScene`] (populated for both live commits and
+    /// Frame-0 `SceneRelocView` cold starts).
     #[inline]
     pub fn scene(&self) -> &CompositorScene {
         &self.scene
-    }
-
-    /// Returns `true` when `scene()` is the active representation (live `NodeStore` commits), or
-    /// `false` during Frame-0 `SceneRelocView` cold start before the first live commit.
-    #[inline]
-    pub fn is_scene_active(&self) -> bool {
-        self.scene_active && self.scene.is_initialized()
     }
 
     /// Disjoint borrows of `(scene, table_registry, table_events)` for GPU/Skia/software rendering.
@@ -32,12 +45,11 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         (&self.scene, &self.table_registry, &mut self.table_events)
     }
 
-    /// Materializes the active retained [`CompositorScene`] into [`Self::display_list`] on demand.
+    /// Materializes the retained [`CompositorScene`] into [`DisplayList`] on demand (for
+    /// diagnostics, prerender inspection, and tests).
     pub fn materialize_display_list(&mut self) -> &DisplayList {
-        if self.scene_active && self.scene.is_initialized() {
-            self.scene
-                .materialize_display_list(self.viewport.scale_factor, &mut self.display_list);
-        }
+        self.scene
+            .materialize_display_list(self.viewport.scale_factor, &mut self.display_list);
         &self.display_list
     }
 
@@ -49,27 +61,19 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         plugin_dirty_nodes: &[StoreNodeId],
         plugin_base_epoch_changed: bool,
     ) -> SceneDirtyKind {
-        let env = SceneSyncEnv {
-            store,
-            layout_tree: &self.layout_tree,
-            scroll_offsets: &self.scroll_offsets,
-            focus: &self.focus,
-            motion: &self.motion,
-            table_registry: &self.table_registry,
-            plugin_epochs: &self.plugin_epochs,
-            base_plugin_epoch: self.base_plugin_epoch,
-            text_engine: self.text_engine.as_ref(),
-        };
-        let kind = self.scene.sync_commit(
+        if self.scene_from_reloc {
+            self.scene.clear();
+            self.scene_from_reloc = false;
+        }
+        let env = sync_env!(self, store);
+        self.scene.sync_commit(
             &env,
             changes,
             self.viewport,
             viewport_dirty,
             plugin_dirty_nodes,
             plugin_base_epoch_changed,
-        );
-        self.scene_active = true;
-        kind
+        )
     }
 
     pub(crate) fn update_scene_scroll(
@@ -79,47 +83,26 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         clamped_x: f32,
         clamped_y: f32,
     ) {
-        let env = SceneSyncEnv {
-            store,
-            layout_tree: &self.layout_tree,
-            scroll_offsets: &self.scroll_offsets,
-            focus: &self.focus,
-            motion: &self.motion,
-            table_registry: &self.table_registry,
-            plugin_epochs: &self.plugin_epochs,
-            base_plugin_epoch: self.base_plugin_epoch,
-            text_engine: self.text_engine.as_ref(),
-        };
+        if self.scene_from_reloc || !self.scene.is_initialized() {
+            return;
+        }
+        let env = sync_env!(self, store);
         let _ = self.scene.update_scroll(&env, scroll_id, clamped_x, clamped_y);
     }
 
     pub(crate) fn update_scene_composite_nodes(&mut self, store: &NodeStore, nodes: &[NodeId]) {
-        let env = SceneSyncEnv {
-            store,
-            layout_tree: &self.layout_tree,
-            scroll_offsets: &self.scroll_offsets,
-            focus: &self.focus,
-            motion: &self.motion,
-            table_registry: &self.table_registry,
-            plugin_epochs: &self.plugin_epochs,
-            base_plugin_epoch: self.base_plugin_epoch,
-            text_engine: self.text_engine.as_ref(),
-        };
+        if self.scene_from_reloc || !self.scene.is_initialized() {
+            return;
+        }
+        let env = sync_env!(self, store);
         self.scene.update_composite_nodes(&env, nodes);
     }
 
     pub(crate) fn update_scene_paint_nodes(&mut self, store: &NodeStore, nodes: &[NodeId]) {
-        let env = SceneSyncEnv {
-            store,
-            layout_tree: &self.layout_tree,
-            scroll_offsets: &self.scroll_offsets,
-            focus: &self.focus,
-            motion: &self.motion,
-            table_registry: &self.table_registry,
-            plugin_epochs: &self.plugin_epochs,
-            base_plugin_epoch: self.base_plugin_epoch,
-            text_engine: self.text_engine.as_ref(),
-        };
+        if self.scene_from_reloc || !self.scene.is_initialized() {
+            return;
+        }
+        let env = sync_env!(self, store);
         self.scene.update_dirty_paint_nodes(&env, nodes);
     }
 
@@ -133,28 +116,19 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         store: &NodeStore,
         slot: nve_store::TableSlot,
         changes: &ChangeSet,
+        changed_set: Option<&HashSet<nve_store::ResourceId, FastBuildHasher>>,
         dirty_out: &mut Vec<StoreNodeId>,
     ) {
         let Some((rows, owners, row_count)) = store.table_storage(slot) else {
             return;
         };
-        let total_changed = changes.resources_defined.len() + changes.resources_released.len();
-        if total_changed == 0 || row_count == 0 {
+        if (changes.resources_defined.is_empty() && changes.resources_released.is_empty())
+            || row_count == 0
+        {
             return;
         }
-        // Build an O(1) hash set when many resources changed in one commit; keep tiny commits
-        // zero-allocation via direct linear lookup.
-        let changed_set = (total_changed > 4).then(|| {
-            let mut set = std::collections::HashSet::with_capacity_and_hasher(
-                total_changed,
-                crate::slab_lru::FastBuildHasher,
-            );
-            set.extend(changes.resources_defined.iter().copied());
-            set.extend(changes.resources_released.iter().copied());
-            set
-        });
         let is_changed = |rid: nve_store::ResourceId| -> bool {
-            if let Some(ref set) = changed_set {
+            if let Some(set) = changed_set {
                 set.contains(&rid)
             } else {
                 changes.resources_defined.contains(&rid)

@@ -311,6 +311,21 @@ where
         key: K,
         value: V,
         bytes: usize,
+        on_evict: impl FnMut(u32),
+    ) -> (Option<u32>, usize) {
+        self.insert_with_slot_and_second_chance(key, value, bytes, |_| false, on_evict)
+    }
+
+    /// Inserts `(key, value)` with a CLOCK second-chance predicate: before evicting `tail`,
+    /// `give_second_chance(tail_idx)` is consulted (up to `self.len` steps); if it returns
+    /// `true`, the tail slot is promoted to MRU head instead of evicted, restoring LRU recency
+    /// for lock-free fast-path hits.
+    pub fn insert_with_slot_and_second_chance(
+        &mut self,
+        key: K,
+        value: V,
+        bytes: usize,
+        mut give_second_chance: impl FnMut(u32) -> bool,
         mut on_evict: impl FnMut(u32),
     ) -> (Option<u32>, usize) {
         let mut reuse_idx: Option<u32> = None;
@@ -339,6 +354,17 @@ where
         while self.len > 0
             && (self.len >= self.max_entries || self.live_bytes > max_live_before_insert)
         {
+            // CLOCK second-chance scan: promote recently fast-hit tails up to once per eviction.
+            let mut promoted = 0usize;
+            while promoted < self.len && self.tail != NONE {
+                let candidate = self.tail;
+                if give_second_chance(candidate) {
+                    self.move_to_front(candidate);
+                    promoted += 1;
+                } else {
+                    break;
+                }
+            }
             let Some(evicted_idx) = self.evict_tail() else {
                 break;
             };

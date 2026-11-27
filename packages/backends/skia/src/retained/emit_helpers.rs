@@ -1,22 +1,21 @@
-//! Local-space `TextInput` emission and chunk-allocation/z-order helpers for [`super::emit`].
+//! Local-space `TextInput` emission, generation-checked chunk allocation, and zero-allocation
+//! in-place z-order sorting helpers for [`super::emit`] and [`super::sync`].
 
 use nve_abi::ColorRgba;
-use nve_components::tables::{TextInput, Visual};
+use nve_components::tables::TextInput;
 use nve_engine::{LayoutRect, StoreLayoutEngine};
 use nve_store::{NodeId as StoreNodeId, NodeStore};
 
-use super::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, CHUNK_DISPLAY_NONE, CHUNK_HAS_Z_ORDER};
+use super::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta};
 use super::emit::SceneSyncEnv;
 use super::property_tree::{ChunkIdx, ClipNode, EffectNode, PropertyTrees, TransformNode};
 use crate::text::TextAlign;
 use crate::text_grapheme::{clamp_grapheme_boundary, grapheme_count};
 use crate::text_input::{
-    compute_text_input_inner_rect, compute_text_input_scroll_x, is_secure_node,
-    measure_caret_advance, raw_text_input_value, selection_rects_for_range,
+    compute_caret_raw_rect, compute_text_input_inner_rect, compute_text_input_scroll_x,
+    is_secure_node, measure_caret_advance, raw_text_input_value, selection_rects_for_range,
 };
 use crate::{FOCUS_RING_COLOR, FOCUS_SELECTION_COLOR, IME_PREEDIT_UNDERLINE_COLOR};
-
-const CARET_WIDTH: f32 = 2.0;
 
 impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
     #[allow(clippy::too_many_arguments)]
@@ -180,44 +179,17 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         }
 
         if is_focused {
-            let has_preedit = preedit.is_some();
-            let (caret_x, width) = if is_secure {
-                let bullets = "•".repeat(grapheme_count(committed));
-                let before = "•".repeat(grapheme_count(&committed[..caret_byte]));
-                (
-                    measure_caret_advance(self.text_engine, &bullets, before.len(), fs, font_weight),
-                    CARET_WIDTH,
-                )
-            } else if let Some(pre) = preedit {
-                let mut combined = String::with_capacity(committed.len() + pre.len());
-                combined.push_str(&committed[..caret_byte]);
-                combined.push_str(pre);
-                combined.push_str(&committed[caret_byte..]);
-                let start_x =
-                    measure_caret_advance(self.text_engine, &combined, caret_byte, fs, font_weight);
-                let end_x = measure_caret_advance(
-                    self.text_engine,
-                    &combined,
-                    caret_byte + pre.len(),
-                    fs,
-                    font_weight,
-                );
-                (start_x.min(end_x), (end_x - start_x).abs().max(CARET_WIDTH))
-            } else {
-                (
-                    measure_caret_advance(self.text_engine, committed, caret_byte, fs, font_weight),
-                    CARET_WIDTH,
-                )
-            };
-            let raw_x =
-                (text_rect.x + caret_x - scroll_x).clamp(text_rect.x, text_rect.x + text_rect.width);
-            let raw_h = (fs * 1.35).min(text_rect.height);
-            let caret_local = LayoutRect {
-                x: raw_x,
-                y: text_rect.y,
-                width,
-                height: raw_h,
-            };
+            let (caret_local, has_preedit) = compute_caret_raw_rect(
+                self.text_engine,
+                committed,
+                caret_byte,
+                preedit,
+                fs,
+                font_weight,
+                is_secure,
+                text_rect,
+                scroll_x,
+            );
             if has_preedit {
                 arenas.ops.push(LocalPaintOp::FillRoundedRect {
                     local_rect: caret_local,
@@ -238,7 +210,31 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
     }
 }
 
-/// Rebuilds the z-sorted `ordered_children` span for `parent_idx` from `store.children(parent_id)`.
+/// Zero-allocation in-place z-order sort of a parent chunk's existing `ordered_children` span.
+/// Uses `(z_index, dom_order)` as a strict total order so `sort_unstable_by_key` allocates zero
+/// bytes while preserving exact DOM tie-breaking order.
+#[inline]
+pub(crate) fn sort_ordered_children_in_place(
+    parent_idx: ChunkIdx,
+    chunks: &[NodeChunkMeta],
+    ordered_children: &mut [ChunkIdx],
+) {
+    let parent_meta = &chunks[parent_idx.index()];
+    if parent_meta.children_len <= 1 {
+        return;
+    }
+    let start = parent_meta.children_start as usize;
+    let end = start.saturating_add(parent_meta.children_len as usize);
+    if let Some(span) = ordered_children.get_mut(start..end) {
+        span.sort_unstable_by_key(|&cidx| {
+            let m = &chunks[cidx.index()];
+            (m.z_index, m.dom_order)
+        });
+    }
+}
+
+/// Populates a fresh `ordered_children` span for `parent_idx` during `sync_full_tree`, stamping
+/// each live child's `dom_order` and sorting in-place when any child carries a non-zero `z_index`.
 pub(crate) fn rebuild_ordered_children_for(
     store: &NodeStore,
     parent_id: StoreNodeId,
@@ -246,54 +242,46 @@ pub(crate) fn rebuild_ordered_children_for(
     node_to_chunk: &[ChunkIdx],
     chunks: &mut [NodeChunkMeta],
     arenas: &mut ChunkArenas,
-    sort_scratch: &mut Vec<StoreNodeId>,
 ) {
-    let mut parent_meta = chunks[parent_idx.index()];
-    arenas.retire_children_span(&mut parent_meta);
-    parent_meta.flags &= !CHUNK_HAS_Z_ORDER;
-
     let raw_children = store.children(parent_id);
-    if !raw_children.is_empty() {
-        let has_z = raw_children.len() > 1
-            && raw_children
-                .iter()
-                .any(|&cid| store.try_row::<Visual>(cid).is_some_and(|v| v.z_index() != 0));
-        let start = arenas.ordered_children.len() as u32;
-        if has_z {
-            parent_meta.flags |= CHUNK_HAS_Z_ORDER;
-            let scratch_start = sort_scratch.len();
-            sort_scratch.extend_from_slice(raw_children);
-            sort_scratch[scratch_start..]
-                .sort_by_key(|&cid| store.try_row::<Visual>(cid).map_or(0, |v| v.z_index()));
-            for &cid in &sort_scratch[scratch_start..] {
-                if let Some(&cidx) = node_to_chunk.get(cid.index())
-                    && cidx.is_some()
-                    && chunks[cidx.index()].is_live()
-                    && !chunks[cidx.index()].is_display_none()
-                {
-                    arenas.ordered_children.push(cidx);
+    if raw_children.is_empty() {
+        chunks[parent_idx.index()].children_start = 0;
+        chunks[parent_idx.index()].children_len = 0;
+        return;
+    }
+
+    let start = arenas.ordered_children.len() as u32;
+    let mut has_z = false;
+    let mut dom_order = 0u32;
+    for &cid in raw_children {
+        if let Some(&cidx) = node_to_chunk.get(cid.index())
+            && cidx.is_some()
+        {
+            let m = &mut chunks[cidx.index()];
+            if m.is_live() && m.node_id == cid {
+                m.dom_order = dom_order;
+                dom_order += 1;
+                if m.z_index != 0 {
+                    has_z = true;
                 }
-            }
-            sort_scratch.truncate(scratch_start);
-        } else {
-            for &cid in raw_children {
-                if let Some(&cidx) = node_to_chunk.get(cid.index())
-                    && cidx.is_some()
-                    && chunks[cidx.index()].is_live()
-                    && !chunks[cidx.index()].is_display_none()
-                {
-                    arenas.ordered_children.push(cidx);
-                }
+                arenas.ordered_children.push(cidx);
             }
         }
-        let len = (arenas.ordered_children.len() as u32) - start;
-        parent_meta.children_start = start;
-        parent_meta.children_len = len;
     }
-    chunks[parent_idx.index()] = parent_meta;
+    let len = (arenas.ordered_children.len() as u32) - start;
+    chunks[parent_idx.index()].children_start = start;
+    chunks[parent_idx.index()].children_len = len;
+
+    if has_z && len > 1 {
+        sort_ordered_children_in_place(parent_idx, chunks, &mut arenas.ordered_children);
+    }
 }
 
-/// Ensures `node_to_chunk` is sized for `id` and returns or allocates a live [`ChunkIdx`].
+/// Ensures `node_to_chunk` is sized for `id` and returns or allocates a [`ChunkIdx`].
+///
+/// Enforces generation equality (`meta.node_id == id`): if `NodeStore` recycled `id.index()`
+/// with a newer generation before the previous chunk was retired, the old chunk's ops, child
+/// span, and property slots are retired and reset immediately, returning `(existing, true)`.
 pub(crate) fn get_or_alloc_chunk(
     id: StoreNodeId,
     parent_chunk: ChunkIdx,
@@ -301,6 +289,7 @@ pub(crate) fn get_or_alloc_chunk(
     chunks: &mut Vec<NodeChunkMeta>,
     free_chunks: &mut Vec<ChunkIdx>,
     props: &mut PropertyTrees,
+    arenas: &mut ChunkArenas,
 ) -> (ChunkIdx, bool) {
     let idx = id.index();
     if idx >= node_to_chunk.len() {
@@ -309,38 +298,39 @@ pub(crate) fn get_or_alloc_chunk(
     let existing = node_to_chunk[idx];
     if existing.is_some() {
         let meta = &mut chunks[existing.index()];
-        meta.node_id = id;
-        meta.parent_chunk = parent_chunk;
-        meta.flags &= !CHUNK_DISPLAY_NONE;
-        return (existing, false);
-    }
-    let cidx = if let Some(reused) = free_chunks.pop() {
-        let meta = &mut chunks[reused.index()];
-        let tid = meta.transform_id;
-        let cid = meta.clip_id;
-        let eid = meta.effect_id;
+        if meta.node_id == id {
+            meta.parent_chunk = parent_chunk;
+            return (existing, false);
+        }
+        // ABA recycled index: retire old generation's ops/children and reset property slot.
+        arenas.retire_chunk_ops(meta);
+        arenas.retire_children_span(meta);
         *meta = NodeChunkMeta {
             node_id: id,
             parent_chunk,
-            transform_id: tid,
-            clip_id: cid,
-            effect_id: eid,
             ..NodeChunkMeta::default()
         };
-        props.transforms[tid.index()] = TransformNode::default();
-        props.clips[cid.index()] = ClipNode::default();
-        props.effects[eid.index()] = EffectNode::default();
+        props.reset_slot(existing);
+        return (existing, true);
+    }
+    let cidx = if let Some(reused) = free_chunks.pop() {
+        chunks[reused.index()] = NodeChunkMeta {
+            node_id: id,
+            parent_chunk,
+            ..NodeChunkMeta::default()
+        };
+        props.reset_slot(reused);
         reused
     } else {
-        let (tid, cid, eid) =
-            props.push_slot(TransformNode::default(), ClipNode::default(), EffectNode::default());
+        props.push_slot(
+            TransformNode::default(),
+            ClipNode::default(),
+            EffectNode::default(),
+        );
         let cidx = ChunkIdx(chunks.len() as u32);
         chunks.push(NodeChunkMeta {
             node_id: id,
             parent_chunk,
-            transform_id: tid,
-            clip_id: cid,
-            effect_id: eid,
             ..NodeChunkMeta::default()
         });
         cidx

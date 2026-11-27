@@ -302,37 +302,36 @@ pub(crate) fn draw_image_cached(
     context_tag: u32,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     direct_context: Option<&mut DirectContext>,
-) {
+) -> Option<ImageSlotHandle> {
     if !rect_is_valid(rect) {
-        return;
+        return resolved;
     }
     let shared_cache = ImageCache::shared();
     // Fast path: pre-resolved `ImageSlotHandle` validated by one per-slot atomic `Acquire` load
-    // avoids BOTH the global mutex lock AND URI hashing completely (and survives unrelated image
-    // inserts and oversized uncached draws).
-    let (sk_img, img_w, img_h) = if let Some(handle) = resolved
+    // (+ CLOCK second-chance mark) avoids BOTH the global mutex lock AND URI hashing completely.
+    let (sk_img, img_w, img_h, effective_handle) = if let Some(handle) = resolved
         && shared_cache.is_handle_live(handle)
-        && let Some(hit) =
+        && let Some((sk_img, w, h)) =
             caches.get_cached_image_by_slot(handle.slot(), handle.decoded_id(), context_tag)
     {
-        hit
+        (sk_img, w, h, Some(handle))
     } else {
-        let Ok((slot, decoded)) = shared_cache.get_or_decode_with_slot(src) else {
-            return;
+        let Ok((handle_opt, decoded)) = shared_cache.get_or_decode_with_handle(src) else {
+            return None;
         };
         let Some(sk_img) = caches.get_or_upload_image_for_slot(
-            slot,
+            handle_opt.map(ImageSlotHandle::slot),
             &decoded,
             context_tag,
             #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
             direct_context,
         ) else {
-            return;
+            return handle_opt;
         };
-        (sk_img, decoded.width, decoded.height)
+        (sk_img, decoded.width, decoded.height, handle_opt)
     };
     let Some(placement) = compute_image_placement(rect, img_w, img_h, fit) else {
-        return;
+        return effective_handle;
     };
 
     canvas.save();
@@ -364,6 +363,7 @@ pub(crate) fn draw_image_cached(
         image_paint,
     );
     canvas.restore();
+    effective_handle
 }
 
 #[allow(clippy::too_many_arguments)]

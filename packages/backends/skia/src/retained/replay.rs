@@ -8,13 +8,10 @@ use nve_engine::LayoutRect;
 use super::chunks::LocalPaintOp;
 use super::property_tree::ChunkIdx;
 use super::CompositorScene;
-use crate::display_list::{intersect_rects, intersects_clip};
-use crate::{DisplayList, PaintOp, SCROLLBAR_THUMB_COLOR};
+use crate::display_list::{for_each_scrollbar_thumb, intersect_rects, intersects_clip};
+use crate::{DisplayList, PaintOp};
 
 const INLINE_REPLAY_DEPTH: usize = 64;
-const SCROLLBAR_THICKNESS: f32 = 6.0;
-const SCROLLBAR_MARGIN: f32 = 3.0;
-const SCROLLBAR_MIN_THUMB: f32 = 20.0;
 
 #[inline]
 pub(super) fn translate_rect(local: LayoutRect, wx: f32, wy: f32) -> LayoutRect {
@@ -29,7 +26,7 @@ pub(super) fn translate_rect(local: LayoutRect, wx: f32, wy: f32) -> LayoutRect 
 /// Snaps a world-space caret rect to physical device pixels and clamps horizontally inside
 /// `[wx + min_local_x, wx + max_local_x - snapped_w]` (assuming axis-aligned ancestor transforms).
 #[inline]
-pub(super) fn snap_world_rect(
+pub(crate) fn snap_world_rect(
     local: LayoutRect,
     min_local_x: f32,
     max_local_x: f32,
@@ -37,83 +34,29 @@ pub(super) fn snap_world_rect(
     wy: f32,
     scale: f32,
 ) -> LayoutRect {
+    if !local.x.is_finite()
+        || !local.y.is_finite()
+        || !local.width.is_finite()
+        || !local.height.is_finite()
+        || !min_local_x.is_finite()
+        || !max_local_x.is_finite()
+        || !wx.is_finite()
+        || !wy.is_finite()
+    {
+        return LayoutRect::default();
+    }
     let s = crate::text_cache::sanitize_scale(scale);
     let raw_x = local.x + wx;
     let raw_y = local.y + wy;
-    let snapped_w = (local.width * s).round().max(1.0) / s;
+    let snapped_w = (local.width.max(0.0) * s).round().max(1.0) / s;
     let min_x = wx + min_local_x;
     let max_x = (wx + max_local_x - snapped_w).max(min_x);
-    let snapped_x = ((raw_x * s).round() / s).clamp(min_x, max_x);
+    let snapped_x = ((raw_x * s).round() / s).max(min_x).min(max_x);
     LayoutRect {
         x: snapped_x,
         y: (raw_y * s).round() / s,
         width: snapped_w,
-        height: (local.height * s).round().max(1.0) / s,
-    }
-}
-
-#[inline]
-fn for_each_scrollbar_thumb(
-    rect: LayoutRect,
-    sx: f32,
-    sy: f32,
-    cw: f32,
-    ch: f32,
-    mut emit: impl FnMut(LayoutRect, f32, ColorRgba),
-) {
-    let has_v = ch > rect.height + 0.5;
-    let has_h = cw > rect.width + 0.5;
-    if !has_v && !has_h {
-        return;
-    }
-    let corner_gap = if has_v && has_h {
-        SCROLLBAR_THICKNESS + SCROLLBAR_MARGIN
-    } else {
-        0.0
-    };
-    if has_v
-        && rect.height > SCROLLBAR_MARGIN * 2.0 + corner_gap + 4.0
-        && rect.width > SCROLLBAR_THICKNESS + SCROLLBAR_MARGIN * 2.0
-    {
-        let track_h = (rect.height - SCROLLBAR_MARGIN * 2.0 - corner_gap).max(1.0);
-        let thumb_h =
-            ((rect.height / ch) * track_h).clamp(SCROLLBAR_MIN_THUMB.min(track_h), track_h);
-        let max_sy = (ch - rect.height).max(1.0);
-        let ratio_y = (sy / max_sy).clamp(0.0, 1.0);
-        let thumb_y = rect.y + SCROLLBAR_MARGIN + ratio_y * (track_h - thumb_h);
-        let thumb_x = rect.x + rect.width - SCROLLBAR_THICKNESS - SCROLLBAR_MARGIN;
-        emit(
-            LayoutRect {
-                x: thumb_x,
-                y: thumb_y,
-                width: SCROLLBAR_THICKNESS,
-                height: thumb_h,
-            },
-            SCROLLBAR_THICKNESS * 0.5,
-            SCROLLBAR_THUMB_COLOR,
-        );
-    }
-    if has_h
-        && rect.width > SCROLLBAR_MARGIN * 2.0 + corner_gap + 4.0
-        && rect.height > SCROLLBAR_THICKNESS + SCROLLBAR_MARGIN * 2.0
-    {
-        let track_w = (rect.width - SCROLLBAR_MARGIN * 2.0 - corner_gap).max(1.0);
-        let thumb_w =
-            ((rect.width / cw) * track_w).clamp(SCROLLBAR_MIN_THUMB.min(track_w), track_w);
-        let max_sx = (cw - rect.width).max(1.0);
-        let ratio_x = (sx / max_sx).clamp(0.0, 1.0);
-        let thumb_x = rect.x + SCROLLBAR_MARGIN + ratio_x * (track_w - thumb_w);
-        let thumb_y = rect.y + rect.height - SCROLLBAR_THICKNESS - SCROLLBAR_MARGIN;
-        emit(
-            LayoutRect {
-                x: thumb_x,
-                y: thumb_y,
-                width: thumb_w,
-                height: SCROLLBAR_THICKNESS,
-            },
-            SCROLLBAR_THICKNESS * 0.5,
-            SCROLLBAR_THUMB_COLOR,
-        );
+        height: (local.height.max(0.0) * s).round().max(1.0) / s,
     }
 }
 
@@ -202,8 +145,6 @@ impl ReplayStack {
 }
 
 pub(super) trait ReplaySink {
-    #[allow(dead_code)]
-    fn scale_factor(&self) -> f32;
     fn push_opacity(&mut self, alpha: f32);
     fn pop_opacity(&mut self);
     fn push_transform(&mut self, matrix: [f32; 6]);
@@ -247,16 +188,20 @@ pub(super) fn replay_scene_into<S: ReplaySink>(scene: &CompositorScene, sink: &m
             if done.pushed_clip {
                 sink.pop_clip();
             }
-            let meta = &scene.chunks[done.chunk_idx.index()];
-            let tf = &scene.props.transforms[meta.transform_id.index()];
-            let eff = &scene.props.effects[meta.effect_id.index()];
-            if !eff.effective_hidden && done.in_clip && tf.has_scroll() {
+            let cidx = done.chunk_idx.index();
+            let tf = &scene.props.transforms[cidx];
+            let eff = &scene.props.effects[cidx];
+            if !eff.effective_hidden
+                && done.in_clip
+                && tf.scroll_idx.is_some()
+                && let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index())
+            {
                 for_each_scrollbar_thumb(
                     done.world_rect,
-                    tf.scroll_raw_x,
-                    tf.scroll_raw_y,
-                    tf.content_w,
-                    tf.content_h,
+                    sc.scroll_raw_x,
+                    sc.scroll_raw_y,
+                    sc.content_w,
+                    sc.content_h,
                     |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
                 );
             }
@@ -282,15 +227,16 @@ fn enter_chunk<S: ReplaySink>(
     let Some(meta) = scene.chunks.get(chunk_idx.index()) else {
         return;
     };
-    if !meta.is_live() || meta.is_display_none() {
+    if !meta.is_live() {
         return;
     }
-    let eff = scene.props.effects[meta.effect_id.index()];
+    let cidx = chunk_idx.index();
+    let eff = scene.props.effects[cidx];
     if eff.opacity <= 0.001 {
         return;
     }
-    let tf = scene.props.transforms[meta.transform_id.index()];
-    let clip = scene.props.clips[meta.clip_id.index()];
+    let tf = scene.props.transforms[cidx];
+    let clip = scene.props.clips[cidx];
 
     let node_offset = (parent_offset.0 + tf.sticky_x, parent_offset.1 + tf.sticky_y);
     let wx = tf.base_x + node_offset.0;
@@ -383,13 +329,17 @@ fn enter_chunk<S: ReplaySink>(
         if pushed_clip {
             sink.pop_clip();
         }
-        if !eff.effective_hidden && in_clip && tf.has_scroll() {
+        if !eff.effective_hidden
+            && in_clip
+            && tf.scroll_idx.is_some()
+            && let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index())
+        {
             for_each_scrollbar_thumb(
                 world_rect,
-                tf.scroll_raw_x,
-                tf.scroll_raw_y,
-                tf.content_w,
-                tf.content_h,
+                sc.scroll_raw_x,
+                sc.scroll_raw_y,
+                sc.content_w,
+                sc.content_h,
                 |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
             );
         }
@@ -402,10 +352,14 @@ fn enter_chunk<S: ReplaySink>(
         return;
     }
 
-    let child_offset = (
-        node_offset.0 - tf.scroll_shift_x,
-        node_offset.1 - tf.scroll_shift_y,
-    );
+    let (scroll_shift_x, scroll_shift_y) = if tf.scroll_idx.is_some()
+        && let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index())
+    {
+        (sc.scroll_shift_x, sc.scroll_shift_y)
+    } else {
+        (0.0, 0.0)
+    };
+    let child_offset = (node_offset.0 - scroll_shift_x, node_offset.1 - scroll_shift_y);
     stack.push(ReplayFrame {
         chunk_idx,
         child_cursor: child_start,
@@ -428,11 +382,6 @@ struct DisplayListSink<'a> {
 }
 
 impl ReplaySink for DisplayListSink<'_> {
-    #[inline]
-    fn scale_factor(&self) -> f32 {
-        self.scale
-    }
-
     fn push_opacity(&mut self, alpha: f32) {
         self.depth_markers.push(self.ops.len());
         self.ops.push(PaintOp::SaveOpacity(alpha));
@@ -542,7 +491,7 @@ impl ReplaySink for DisplayListSink<'_> {
                 radius,
                 gradient_idx,
             } => {
-                if let Some(gradient) = scene.arenas.grad_arena.get(gradient_idx as usize) {
+                if let Some(gradient) = scene.arenas.gradient(gradient_idx) {
                     self.ops.push(PaintOp::FillRoundedRectGradient {
                         rect: translate_rect(local_rect, wx, wy),
                         radius,
@@ -592,13 +541,13 @@ impl ReplaySink for DisplayListSink<'_> {
                 str_off,
                 str_len,
                 fit,
-                resolved,
+                handle_idx,
             } => self.ops.push(PaintOp::DrawImage {
                 rect: translate_rect(local_rect, wx, wy),
                 radius,
                 src: scene.arenas.str_slice(str_off, str_len).to_owned(),
                 fit,
-                resolved,
+                resolved: scene.arenas.image_handle(handle_idx),
             }),
             LocalPaintOp::Plugin {
                 node_id,

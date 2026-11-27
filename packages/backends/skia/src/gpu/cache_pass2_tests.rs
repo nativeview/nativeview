@@ -102,7 +102,7 @@ fn binary_font_source_records_copied_backing_and_base_eviction_drops_variants() 
     }
 
     // 1. Copy one system font file into an in-memory `fontdb::Database::load_font_data` (Binary
-    //    source) and verify `TypefaceBacking::Copied` vs `Mmap` is tracked accurately.
+    //    source) and verify `TypefaceBacking::Heap` vs `Mmap` is tracked accurately.
     let mut runs = crate::text::SkiaShapedRuns::default();
     assert!(engine.shape_for_skia_runs("Abc 123", 16.0, 400, TextAlign::Left, None, 200.0, &mut runs));
     let default_face = runs.glyphs.first().expect("shaped glyph").font_id;
@@ -503,6 +503,7 @@ fn fontless_bitmap_text_matches_between_software_and_cpu_skia() {
 #[test]
 fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
     let _img_guard = lock_shared_image_cache();
+    crate::image_cache::ImageCache::shared().clear();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let plugin_nodes: Vec<NodeId> = {
@@ -620,22 +621,21 @@ fn dropping_vulkan_swapchain_before_external_texture_image_does_not_uaf() {
     let raster = images::raster_from_data(&info, Data::new_copy(&[255u8; 8 * 8 * 4]), 8 * 4)
         .expect("raster image");
     let tex = gpu::images::texture_from_image(
-        sw.direct_context_mut(),
+        sw.inner_mut().direct_context_mut(),
         &raster,
         gpu::Mipmapped::No,
         gpu::Budgeted::Yes,
     )
     .expect("GPU texture image");
     assert!(
-        !sw.direct_context_mut().can_send(),
+        !sw.inner_mut().direct_context_mut().can_send(),
         "external GPU texture must hold a GrDirectContext reference (can_send() == false)"
     );
-    let leaked_before = crate::gpu::vulkan::leaked_device_owners_for_test();
+    let leaked_flag = sw.inner_mut().leaked_owner_flag_for_test();
+    assert!(!leaked_flag.load(std::sync::atomic::Ordering::Acquire));
     drop(sw);
-    let leaked_after = crate::gpu::vulkan::leaked_device_owners_for_test();
-    assert_eq!(
-        leaked_after,
-        leaked_before + 1,
+    assert!(
+        leaked_flag.load(std::sync::atomic::Ordering::Acquire),
         "dropping VulkanSwapchain while external texture lives must take the safe leak path"
     );
     drop(tex);

@@ -1,18 +1,18 @@
 //! Local-space retained [`CompositorScene`] and property trees for 120 Hz `COMPOSITE` updates
 //! and dirty-only `PAINT` chunk rebuilds.
 //!
-//! - **120 Hz `COMPOSITE` fast path**: scrolling, `Visual::opacity`, and `Transform` updates
-//!   mutate [`PropertyTrees`] in O(dirty) with **zero** paint-op re-emission and **zero** heap
-//!   allocations.
+//! - **120 Hz `COMPOSITE` fast path**: scrolling, `Visual::opacity`, `Transform`, and `z_index`
+//!   updates mutate [`PropertyTrees`] / in-place child order in O(dirty) with **zero** paint-op
+//!   re-emission and **zero** heap allocations.
 //! - **Dirty-only `PAINT` path**: background, border, shadow, image, text, focus, and plugin edits
 //!   re-emit only the affected node chunks, with `xxh64`-keyed inherited-typography & visibility
-//!   stop-pruning.
+//!   stop-pruning and automatic `display: none` transition detection.
 //! - **Structural `LAYOUT` path**: preserves unchanged node-local ops across pure `(x, y)` moves.
 
 mod bridge;
 pub mod chunks;
 mod emit;
-mod emit_helpers;
+pub(crate) mod emit_helpers;
 pub mod property_tree;
 pub mod replay;
 #[cfg(feature = "skia")]
@@ -21,18 +21,20 @@ mod replay_software;
 mod sync;
 
 #[cfg(test)]
+mod oracle_edge_tests;
+#[cfg(test)]
 mod oracle_tests;
 
 use nve_abi::table::effect;
 use nve_abi::{ColorRgba, NodeId};
-use nve_components::tables::{Motion, Responsive, Scroll, TextInput, Typography};
+use nve_components::tables::{Motion, Responsive, Scroll, Typography};
 use nve_engine::{StoreLayoutEngine, Viewport};
 use nve_store::{ChangeSet, NodeId as StoreNodeId, NodeStore, NveTable, TableEventBus};
 
 pub use chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
-use emit::{is_node_display_none_effective, SceneSyncEnv};
+use emit::SceneSyncEnv;
 pub use property_tree::{
-    ChunkIdx, ClipId, ClipNode, EffectId, EffectNode, PropertyTrees, TransformId, TransformNode,
+    ChunkIdx, ClipNode, EffectNode, PropertyTrees, ScrollPropIdx, ScrollPropertyNode, TransformNode,
 };
 pub use replay::materialize_scene_display_list;
 #[cfg(feature = "skia")]
@@ -78,6 +80,7 @@ pub struct CompositorScene {
     pub(crate) viewport_height: f32,
     pub(crate) scale_factor: f32,
     /// Direct dense lookup indexed by `StoreNodeId::index()` (`ChunkIdx::NONE` if absent).
+    /// All lookups verify `chunks[cidx].is_live() && chunks[cidx].node_id == id`.
     pub(crate) node_to_chunk: Vec<ChunkIdx>,
     pub(crate) chunks: Vec<NodeChunkMeta>,
     pub(crate) free_chunks: Vec<ChunkIdx>,
@@ -87,11 +90,15 @@ pub struct CompositorScene {
     pub(super) walk_scratch: Vec<(StoreNodeId, ChunkIdx, bool, InheritedTextStyle)>,
     pub(super) dirty_nodes_scratch: Vec<StoreNodeId>,
     pub(super) z_parents_scratch: Vec<StoreNodeId>,
-    pub(super) sort_scratch: Vec<StoreNodeId>,
     pub(super) live_epoch_marks: Vec<u64>,
     pub(super) live_epoch: u64,
     pub(super) touched_epoch_marks: Vec<u64>,
     pub(super) touched_epoch: u64,
+    pub(super) dirty_queued_marks: Vec<u64>,
+    pub(super) dirty_done_marks: Vec<u64>,
+    pub(super) dirty_epoch: u64,
+    pub(super) z_parent_marks: Vec<u64>,
+    pub(super) z_parent_epoch: u64,
 }
 
 impl CompositorScene {
@@ -125,8 +132,8 @@ impl CompositorScene {
     }
 
     #[inline]
-    pub fn property_epoch(&self) -> u64 {
-        self.props.epoch
+    pub fn dead_children(&self) -> usize {
+        self.arenas.dead_children
     }
 
     #[inline]
@@ -134,14 +141,49 @@ impl CompositorScene {
         (self.viewport_width, self.viewport_height)
     }
 
+    /// Generation-checked lookup returning the live [`ChunkIdx`] for `id`, or `None` if absent,
+    /// retired, or occupied by a different generation at the recycled slot index.
     #[inline]
-    pub fn chunk_for_node(&self, id: StoreNodeId) -> Option<&NodeChunkMeta> {
+    pub fn live_chunk_idx(&self, id: StoreNodeId) -> Option<ChunkIdx> {
         let &cidx = self.node_to_chunk.get(id.index())?;
         if cidx.is_none() {
             return None;
         }
         let meta = self.chunks.get(cidx.index())?;
-        meta.is_live().then_some(meta)
+        (meta.is_live() && meta.node_id == id).then_some(cidx)
+    }
+
+    #[inline]
+    pub fn chunk_for_node(&self, id: StoreNodeId) -> Option<&NodeChunkMeta> {
+        let cidx = self.live_chunk_idx(id)?;
+        self.chunks.get(cidx.index())
+    }
+
+    #[inline]
+    pub fn transform_for_node(&self, id: StoreNodeId) -> Option<&TransformNode> {
+        let cidx = self.live_chunk_idx(id)?;
+        self.props.transforms.get(cidx.index())
+    }
+
+    #[inline]
+    pub fn effect_for_node(&self, id: StoreNodeId) -> Option<&EffectNode> {
+        let cidx = self.live_chunk_idx(id)?;
+        self.props.effects.get(cidx.index())
+    }
+
+    /// O(1) cached `(viewport_w, viewport_h, content_w, content_h)` for a live `Scroll` container.
+    #[inline]
+    pub(crate) fn cached_scroll_bounds(&self, id: StoreNodeId) -> Option<(f32, f32, f32, f32)> {
+        if !self.initialized {
+            return None;
+        }
+        let cidx = self.live_chunk_idx(id)?;
+        let tf = self.props.transforms.get(cidx.index())?;
+        if tf.scroll_idx.is_none() {
+            return None;
+        }
+        let sc = self.props.scrolls.get(tf.scroll_idx.index())?;
+        Some((tf.width, tf.height, sc.content_w, sc.content_h))
     }
 
     pub fn clear(&mut self) {
@@ -155,11 +197,15 @@ impl CompositorScene {
         self.walk_scratch.clear();
         self.dirty_nodes_scratch.clear();
         self.z_parents_scratch.clear();
-        self.sort_scratch.clear();
         self.live_epoch_marks.clear();
         self.live_epoch = 0;
         self.touched_epoch_marks.clear();
         self.touched_epoch = 0;
+        self.dirty_queued_marks.clear();
+        self.dirty_done_marks.clear();
+        self.dirty_epoch = 0;
+        self.z_parent_marks.clear();
+        self.z_parent_epoch = 0;
     }
 
     /// Flattens this retained scene into `out` at `scale_factor`.
@@ -214,15 +260,9 @@ impl CompositorScene {
     pub(crate) fn classify_commit(
         &self,
         changes: &ChangeSet,
-        viewport: Viewport,
-        viewport_dirty: bool,
+        vp_changed: bool,
         has_plugins: bool,
     ) -> SceneDirtyKind {
-        let vp_changed = viewport_dirty
-            || (self.viewport_width - viewport.width).abs() > f32::EPSILON
-            || (self.viewport_height - viewport.height).abs() > f32::EPSILON
-            || (self.scale_factor - viewport.scale_factor).abs() > f32::EPSILON;
-
         if !self.initialized
             || vp_changed
             || !changes.created.is_empty()
@@ -231,7 +271,6 @@ impl CompositorScene {
             || changes.effects_union() & (effect::LAYOUT | effect::MEASURE) != 0
             || changes.table(Responsive::slot()).is_some()
             || changes.table(Scroll::slot()).is_some()
-            || changes.table(TextInput::slot()).is_some()
         {
             return SceneDirtyKind::LayoutOrTree;
         }
@@ -276,8 +315,7 @@ impl CompositorScene {
 
         let mut kind = self.classify_commit(
             changes,
-            viewport,
-            viewport_dirty,
+            vp_changed,
             !env.table_registry.iter().is_empty(),
         );
         if plugin_base_epoch_changed && kind != SceneDirtyKind::LayoutOrTree {
@@ -300,7 +338,6 @@ impl CompositorScene {
                 self.sync_composite_from_changes(env, changes);
             }
             SceneDirtyKind::PaintOnly => {
-                self.stats.paint_incremental_paths += 1;
                 self.sync_paint_from_changes(env, changes, plugin_dirty_nodes);
             }
             SceneDirtyKind::LayoutOrTree => {
@@ -310,14 +347,15 @@ impl CompositorScene {
                     changes,
                     plugin_dirty_nodes,
                     vp_changed || plugin_base_epoch_changed,
+                    false,
                 );
             }
         }
-        kind
+        self.stats.last_dirty_kind.unwrap_or(kind)
     }
 
-    /// O(1) 120 Hz scroll update: mutates the scroll container's property node (plus any sticky
-    /// nodes in O(#sticky)) with zero paint-op re-emission and zero allocations.
+    /// O(1) 120 Hz scroll update: mutates the scroll container's sparse scroll property node
+    /// (plus any sticky nodes in O(#sticky)) with zero paint-op re-emission and zero allocations.
     pub(crate) fn update_scroll<L: StoreLayoutEngine>(
         &mut self,
         env: &SceneSyncEnv<'_, L>,
@@ -328,33 +366,33 @@ impl CompositorScene {
         if !self.initialized {
             return false;
         }
-        let Some(&cidx) = self.node_to_chunk.get(scroll_id.index()) else {
+        let Some(cidx) = self.live_chunk_idx(scroll_id) else {
             return false;
         };
-        if cidx.is_none() || !self.chunks[cidx.index()].is_live() {
+        let scroll_idx = self.props.transforms[cidx.index()].scroll_idx;
+        if scroll_idx.is_none() {
             return false;
         }
-        let tid = self.chunks[cidx.index()].transform_id;
         let (shift_x, shift_y) = scroll_shift_for(env.store, env.scroll_offsets, scroll_id);
-        let tf = &mut self.props.transforms[tid.index()];
-        tf.scroll_raw_x = clamped_x;
-        tf.scroll_raw_y = clamped_y;
-        tf.scroll_shift_x = shift_x;
-        tf.scroll_shift_y = shift_y;
+        let sc = &mut self.props.scrolls[scroll_idx.index()];
+        sc.scroll_raw_x = clamped_x;
+        sc.scroll_raw_y = clamped_y;
+        sc.scroll_shift_x = shift_x;
+        sc.scroll_shift_y = shift_y;
 
         for i in 0..self.props.sticky_chunks.len() {
             let (sid, scidx) = self.props.sticky_chunks[i];
             if scidx.is_some()
-                && scidx.index() < self.chunks.len()
-                && self.chunks[scidx.index()].is_live()
+                && let Some(meta) = self.chunks.get(scidx.index())
+                && meta.is_live()
+                && meta.node_id == sid
             {
                 let (stx, sty) = env.layout_tree.compute_sticky_delta(env.store, sid);
-                let stid = self.chunks[scidx.index()].transform_id;
-                self.props.transforms[stid.index()].sticky_x = stx;
-                self.props.transforms[stid.index()].sticky_y = sty;
+                let stf = &mut self.props.transforms[scidx.index()];
+                stf.sticky_x = stx;
+                stf.sticky_y = sty;
             }
         }
-        self.props.bump_epoch();
         self.stats.scroll_fast_paths += 1;
         true
     }
@@ -370,24 +408,19 @@ impl CompositorScene {
         }
         for &raw in nodes {
             let id = StoreNodeId(raw);
-            let Some(&cidx) = self.node_to_chunk.get(id.index()) else {
+            let Some(cidx) = self.live_chunk_idx(id) else {
                 continue;
             };
-            if cidx.is_none() || !self.chunks[cidx.index()].is_live() {
-                continue;
-            }
-            let meta = self.chunks[cidx.index()];
             let mut style = env.layout_tree.effective_visual(env.store, id);
             env.motion.apply_animated_style(raw, &mut style);
-            self.props.effects[meta.effect_id.index()].opacity = style.opacity;
+            self.props.effects[cidx.index()].opacity = style.opacity;
 
             let eff_tf = env.motion.resolve_animated_transform(
                 raw,
                 env.layout_tree.effective_transform(env.store, id),
             );
-            self.props.transforms[meta.transform_id.index()].set_transform(eff_tf);
+            self.props.transforms[cidx.index()].set_transform(eff_tf);
         }
-        self.props.bump_epoch();
         self.stats.composite_fast_paths += 1;
     }
 
@@ -400,27 +433,18 @@ impl CompositorScene {
         if !self.initialized || nodes.is_empty() {
             return;
         }
-        self.dirty_nodes_scratch.clear();
+        self.begin_dirty_queue();
         for &raw in nodes {
             let id = StoreNodeId(raw);
             if env.store.is_live(id) {
-                let now_none = is_node_display_none_effective(env.store, env.layout_tree, id);
-                let prev_none = self
-                    .node_to_chunk
-                    .get(id.index())
-                    .copied()
-                    .filter(|c| c.is_some())
-                    .is_none_or(|c| {
-                        let m = self.chunks[c.index()];
-                        !m.is_live() || m.is_display_none()
-                    });
-                if now_none != prev_none {
-                    self.stats.layout_tree_syncs += 1;
-                    self.sync_full_tree(env, &ChangeSet::default(), &[], true);
-                    return;
-                }
-                self.dirty_nodes_scratch.push(id);
+                self.enqueue_dirty(id);
             }
+        }
+        if self.has_display_none_transition(env) {
+            self.stats.last_dirty_kind = Some(SceneDirtyKind::LayoutOrTree);
+            self.stats.layout_tree_syncs += 1;
+            self.sync_full_tree(env, &ChangeSet::default(), &[], false, true);
+            return;
         }
         self.stats.paint_incremental_paths += 1;
         self.reemit_dirty_nodes_with_inheritance(env);

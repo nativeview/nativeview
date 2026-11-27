@@ -187,7 +187,7 @@ impl SkiaRendererCaches {
         for entry in self.base_typefaces.values() {
             match entry.backing {
                 TypefaceBacking::Mmap => mmap_count += 1,
-                TypefaceBacking::Copied => copied_count += 1,
+                TypefaceBacking::Heap => copied_count += 1,
                 TypefaceBacking::Failed => {}
             }
             variant_count += entry.variants.len();
@@ -199,21 +199,24 @@ impl SkiaRendererCaches {
         s.image_entries = self.images.len();
         s.plugin_entries = self.plugins.len();
         s.mask_filter_entries = self.mask_filters.len();
-        s.evictions = self.base_typefaces.evictions()
-            + self.text_blobs.evictions()
-            + self.images.evictions()
-            + self.plugins.evictions()
-            + self.mask_filters.evictions();
+        s.evictions = self
+            .base_typefaces
+            .evictions()
+            .saturating_add(self.text_blobs.evictions())
+            .saturating_add(self.images.evictions())
+            .saturating_add(self.plugins.evictions())
+            .saturating_add(self.mask_filters.evictions());
         s.typeface_bytes = raw_typeface_bytes;
         s.text_blob_bytes = self.text_blobs.live_bytes();
         s.image_bytes = self.images.live_bytes();
         s.plugin_bytes = self.plugins.live_bytes();
         s.mask_filter_bytes = self.mask_filters.live_bytes();
-        s.live_bytes = s.typeface_bytes
-            + s.text_blob_bytes
-            + s.image_bytes
-            + s.plugin_bytes
-            + s.mask_filter_bytes;
+        s.live_bytes = s
+            .typeface_bytes
+            .saturating_add(s.text_blob_bytes)
+            .saturating_add(s.image_bytes)
+            .saturating_add(s.plugin_bytes)
+            .saturating_add(s.mask_filter_bytes);
         s
     }
 

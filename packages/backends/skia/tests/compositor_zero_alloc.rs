@@ -1,17 +1,19 @@
 //! Strict zero-allocation (`CountingAlloc`) guards for Slice 4C retained `CompositorScene`
-//! 120 Hz `COMPOSITE` hot paths (scroll, opacity/transform animation, and single-node composite
-//! commits + software/Skia replay).
+//! 120 Hz `COMPOSITE` hot paths (scroll with sticky/opacity/transform/motion, opacity+transform
+//! commits including on `Motion`-attached nodes, in-place `z_index` reorder, opacity+transform
+//! animation ticks, and software/Skia replay).
 //!
 //! Run with `--test-threads=1` so the global allocator counter observes only this test's thread.
 
 use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
+use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use nve_abi::ColorRgba;
 use nve_components::motion::{EasingCurve, TransitionProperty, TransitionSpec};
 use nve_components::tables::{
-    FlexDirection, Layout, Motion, Overflow, Scroll, Transform, Transitions, Visual,
+    FlexDirection, Layout, Motion, Overflow, Position, Scroll, Transform, Transitions, Visual,
 };
 use nve_engine::{StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
@@ -60,7 +62,17 @@ fn measure_allocs<F: FnOnce()>(f: F) -> usize {
     ALLOC_COUNT.load(Ordering::SeqCst)
 }
 
-fn build_1000_node_scroll_scene() -> (NodeStore, ChangeSet, SkiaBackend, NodeId, Vec<NodeId>) {
+/// Rich 1,000-node scroll scene containing `Position::Sticky`, translucent (`opacity < 1.0`),
+/// transformed (`Transform`), and `Motion`-attached nodes so 0-alloc guards cover realistic apps.
+fn build_1000_node_rich_scroll_scene() -> (
+    NodeStore,
+    ChangeSet,
+    SkiaBackend,
+    NodeId,
+    NodeId,
+    NodeId,
+    Vec<NodeId>,
+) {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let mut backend = SkiaBackend::new();
@@ -73,7 +85,7 @@ fn build_1000_node_scroll_scene() -> (NodeStore, ChangeSet, SkiaBackend, NodeId,
         },
     );
 
-    let (scroll, cards) = {
+    let (scroll, sticky, motion_node, cards) = {
         let mut tx = store.tx();
         tx.edit::<Layout>(NodeId::ROOT)
             .width(Length::points(320.0))
@@ -86,36 +98,99 @@ fn build_1000_node_scroll_scene() -> (NodeStore, ChangeSet, SkiaBackend, NodeId,
         tx.edit::<Scroll>(scroll);
         tx.edit::<Visual>(scroll).overflow_y(Overflow::Scroll);
 
+        let sticky = tx.create();
+        tx.edit::<Layout>(sticky)
+            .position(Position::Sticky)
+            .inset_top(Length::points(0.0))
+            .width(Length::points(300.0))
+            .height(Length::points(24.0))
+            .flex_shrink(0.0);
+        tx.edit::<Visual>(sticky)
+            .background(Rgba::rgb(30, 58, 138))
+            .z_index(10);
+
+        let mut children = Vec::with_capacity(1001);
+        children.push(sticky);
         let mut cards = Vec::with_capacity(1000);
         for i in 0..1000usize {
             let c = tx.create();
             tx.edit::<Layout>(c)
                 .width(Length::points(300.0))
-                .height(Length::points(20.0));
-            tx.edit::<Visual>(c)
-                .background(Rgba::rgb((i & 255) as u8, 80, 140))
-                .border_radius(4.0);
+                .height(Length::points(20.0))
+                .flex_shrink(0.0);
+            if i % 8 == 1 {
+                tx.edit::<Visual>(c)
+                    .background(Rgba::rgb((i & 255) as u8, 80, 140))
+                    .border_radius(4.0)
+                    .opacity(0.75);
+            } else {
+                tx.edit::<Visual>(c)
+                    .background(Rgba::rgb((i & 255) as u8, 80, 140))
+                    .border_radius(4.0);
+            }
+            if i % 8 == 2 {
+                tx.edit::<Transform>(c).translate_x(3.0);
+            }
+            children.push(c);
             cards.push(c);
         }
-        tx.set_children(scroll, &cards);
+
+        let motion_node = cards[3];
+        tx.edit::<Motion>(motion_node)
+            .transitions(Some(Transitions::new(vec![
+                TransitionSpec {
+                    property: TransitionProperty::Opacity,
+                    duration_ms: 400,
+                    delay_ms: 0,
+                    easing: EasingCurve::Linear,
+                    reduced_motion_instant: true,
+                },
+                TransitionSpec {
+                    property: TransitionProperty::Transform,
+                    duration_ms: 400,
+                    delay_ms: 0,
+                    easing: EasingCurve::Linear,
+                    reduced_motion_instant: true,
+                },
+            ])));
+        tx.edit::<Visual>(motion_node).opacity(1.0);
+        tx.edit::<Transform>(motion_node).translate_x(0.0);
+
+        tx.set_children(scroll, &children);
         tx.set_children(NodeId::ROOT, &[scroll]);
         tx.commit_into(&mut changes);
-        (scroll, cards)
+        (scroll, sticky, motion_node, cards)
     };
     backend.commit(&store, &changes).expect("initial 1k commit");
-    (store, changes, backend, scroll, cards)
+    (store, changes, backend, scroll, sticky, motion_node, cards)
+}
+
+#[test]
+fn counting_alloc_probe_detects_real_heap_allocation() {
+    let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let allocs = measure_allocs(|| {
+        let v: Vec<u8> = black_box(vec![42u8; 128]);
+        black_box(v);
+    });
+    assert!(
+        allocs >= 1,
+        "CountingAlloc positive probe must observe real heap allocations, got {allocs}"
+    );
 }
 
 #[test]
 fn scroll_120hz_fast_path_and_software_replay_zero_allocs() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let (store, _changes, mut backend, scroll, _cards) = build_1000_node_scroll_scene();
+    let (store, _changes, mut backend, scroll, sticky, _motion_node, _cards) =
+        build_1000_node_rich_scroll_scene();
     let mut buf = PixelBuffer::new(320, 240);
 
     // Warm up one scroll + software replay so scroll_offsets map already contains `scroll`.
     backend.set_scroll_offset(&store, scroll, 0.0, 16.0);
     backend.rasterize_with_store(&store, &mut buf, ColorRgba::BLACK);
+    let pixels_before = buf.pixels().to_vec();
     let emitted_before = backend.scene().stats().chunks_emitted;
+    let fast_before = backend.scene().stats().scroll_fast_paths;
 
     let allocs = measure_allocs(|| {
         for step in 1..=10u32 {
@@ -125,39 +200,66 @@ fn scroll_120hz_fast_path_and_software_replay_zero_allocs() {
     });
 
     assert_eq!(
+        backend.scene().stats().scroll_fast_paths,
+        fast_before + 10,
+        "each scroll tick must execute the O(1) scroll fast path"
+    );
+    assert_eq!(
         backend.scene().stats().chunks_emitted,
         emitted_before,
         "120 Hz scroll must emit 0 paint chunks"
     );
+    assert_ne!(
+        buf.pixels(),
+        pixels_before.as_slice(),
+        "scrolled pixel buffer must actually change"
+    );
+    let sticky_tf = backend
+        .scene()
+        .transform_for_node(sticky)
+        .expect("sticky chunk live");
+    assert!(
+        sticky_tf.sticky_y > 0.0,
+        "sticky header offset must update during 0-alloc scroll (got {})",
+        sticky_tf.sticky_y
+    );
     assert_eq!(
         allocs, 0,
-        "10x 120 Hz scroll + software CompositorScene replay must perform 0 heap allocations, got {allocs}"
+        "10x 120 Hz scroll (with sticky/opacity/transform/motion) + software replay must perform 0 heap allocations, got {allocs}"
     );
 }
 
 #[test]
-fn composite_only_opacity_and_transform_commit_1000_nodes_zero_allocs() {
+fn composite_only_opacity_transform_and_motion_node_commit_zero_allocs() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut store, mut changes, mut backend, _scroll, cards) = build_1000_node_scroll_scene();
+    let (mut store, mut changes, mut backend, _scroll, _sticky, motion_node, cards) =
+        build_1000_node_rich_scroll_scene();
     let target = cards[0];
 
-    // Pre-attach Transform + warm up one COMPOSITE commit so `ChangeSet` vecs have capacity.
+    // Pre-attach Transform on `target` and warm up active motion maps + `ChangeSet` buffers.
     {
         let mut tx = store.tx();
         tx.edit::<Visual>(target).opacity(0.9);
         tx.edit::<Transform>(target).translate_x(4.0);
+        tx.edit::<Visual>(motion_node).opacity(0.8);
+        tx.edit::<Transform>(motion_node).translate_x(6.0);
         tx.commit_into(&mut changes);
     }
     backend.commit(&store, &changes).expect("warmup composite");
     let emitted_before = backend.scene().stats().chunks_emitted;
+    let comp_before = backend.scene().stats().composite_fast_paths;
 
     let allocs = measure_allocs(|| {
         for step in 1..=10u32 {
             let mut tx = store.tx();
             tx.edit::<Visual>(target).opacity(0.5 + (step as f32) * 0.04);
             tx.edit::<Transform>(target).translate_x((step as f32) * 2.0);
+            tx.edit::<Visual>(motion_node).opacity(0.4 + (step as f32) * 0.05);
+            tx.edit::<Transform>(motion_node).translate_x((step as f32) * 3.0);
             tx.commit_into(&mut changes);
-            let _ = backend.commit(&store, &changes);
+            backend
+                .commit(&store, &changes)
+                .expect("composite commit succeeds");
         }
     });
 
@@ -166,69 +268,130 @@ fn composite_only_opacity_and_transform_commit_1000_nodes_zero_allocs() {
         Some(SceneDirtyKind::CompositeOnly)
     );
     assert_eq!(
+        backend.scene().stats().composite_fast_paths,
+        comp_before + 10
+    );
+    assert_eq!(
         backend.scene().stats().chunks_emitted,
         emitted_before,
         "COMPOSITE-only commit must emit 0 paint chunks"
     );
+    let eff = backend
+        .scene()
+        .effect_for_node(target)
+        .expect("target effect live");
+    assert!(
+        (eff.opacity - 0.9).abs() < 1e-4,
+        "target opacity must actually mutate in PropertyTrees, got {}",
+        eff.opacity
+    );
+    let tf = backend
+        .scene()
+        .transform_for_node(target)
+        .expect("target transform live");
+    assert!(
+        (tf.local_transform.translate_x - 20.0).abs() < 1e-4,
+        "target transform must actually mutate in PropertyTrees, got {}",
+        tf.local_transform.translate_x
+    );
     assert_eq!(
         allocs, 0,
-        "10x 1,000-node COMPOSITE-only opacity+transform commits must perform 0 heap allocations, got {allocs}"
+        "10x 1,000-node COMPOSITE-only commits (including Motion-attached node) must perform 0 heap allocations, got {allocs}"
+    );
+}
+
+#[test]
+fn composite_only_z_index_reorder_1000_nodes_zero_allocs() {
+    let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut store, mut changes, mut backend, _scroll, _sticky, _motion_node, cards) =
+        build_1000_node_rich_scroll_scene();
+    let target = cards[0];
+
+    // Warm up one z_index edit so ChangeSet scratch capacity is established.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(target).z_index(2);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("warmup z_index");
+    let emitted_before = backend.scene().stats().chunks_emitted;
+    let dead_children_before = backend.scene().dead_children();
+
+    let allocs = measure_allocs(|| {
+        for step in 1..=10i32 {
+            let mut tx = store.tx();
+            tx.edit::<Visual>(target).z_index(if step % 2 == 0 { 5 } else { -1 });
+            tx.commit_into(&mut changes);
+            backend
+                .commit(&store, &changes)
+                .expect("z_index composite commit succeeds");
+        }
+    });
+
+    assert_eq!(
+        backend.scene().stats().last_dirty_kind,
+        Some(SceneDirtyKind::CompositeOnly)
+    );
+    assert_eq!(backend.scene().stats().chunks_emitted, emitted_before);
+    assert_eq!(
+        backend.scene().dead_children(),
+        dead_children_before,
+        "in-place z-sort must produce zero dead ordered_children spans"
+    );
+    assert_eq!(
+        backend.scene().chunk_for_node(target).expect("live").z_index,
+        5
+    );
+    assert_eq!(
+        allocs, 0,
+        "10x 1,000-node COMPOSITE-only z_index reorders must perform 0 heap allocations, got {allocs}"
     );
 }
 
 #[test]
 fn advance_animations_opacity_and_transform_120hz_zero_allocs() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut store, mut changes, mut backend, _scroll, cards) = build_1000_node_scroll_scene();
-    let target = cards[0];
+    let (mut store, mut changes, mut backend, _scroll, _sticky, motion_node, _cards) =
+        build_1000_node_rich_scroll_scene();
     let mut buf = PixelBuffer::new(320, 240);
 
+    // Trigger transition on `motion_node`.
     {
         let mut tx = store.tx();
-        tx.edit::<Motion>(target).transitions(Some(Transitions::new(vec![
-            TransitionSpec {
-                property: TransitionProperty::Opacity,
-                duration_ms: 500,
-                delay_ms: 0,
-                easing: EasingCurve::Linear,
-                reduced_motion_instant: true,
-            },
-            TransitionSpec {
-                property: TransitionProperty::Transform,
-                duration_ms: 500,
-                delay_ms: 0,
-                easing: EasingCurve::Linear,
-                reduced_motion_instant: true,
-            },
-        ])));
-        tx.edit::<Visual>(target).opacity(1.0);
-        tx.edit::<Transform>(target).translate_x(0.0);
-        tx.commit_into(&mut changes);
-    }
-    backend.commit(&store, &changes).expect("attach motion");
-
-    // Trigger transition.
-    {
-        let mut tx = store.tx();
-        tx.edit::<Visual>(target).opacity(0.2);
-        tx.edit::<Transform>(target).translate_x(40.0);
+        tx.edit::<Visual>(motion_node).opacity(0.2);
+        tx.edit::<Transform>(motion_node).translate_x(40.0);
         tx.commit_into(&mut changes);
     }
     backend.commit(&store, &changes).expect("trigger motion");
     assert!(backend.needs_next_frame());
 
-    // Warm one tick so motion_scratch has capacity >= 1.
-    backend.advance_animations(&store, 1.0 / 120.0);
+    // Warm one tick so motion scratch & seen_epoch_marks have capacity.
+    assert!(backend.advance_animations(&store, 1.0 / 120.0));
     backend.rasterize_with_store(&store, &mut buf, ColorRgba::BLACK);
     let emitted_before = backend.scene().stats().chunks_emitted;
+    let op_before = backend
+        .scene()
+        .effect_for_node(motion_node)
+        .expect("live")
+        .opacity;
 
     let allocs = measure_allocs(|| {
         for _ in 0..10 {
-            let _ = backend.advance_animations(&store, 1.0 / 120.0);
+            let still_running = backend.advance_animations(&store, 1.0 / 120.0);
+            assert!(still_running);
             backend.rasterize_with_store(&store, &mut buf, ColorRgba::BLACK);
         }
     });
 
+    let op_after = backend
+        .scene()
+        .effect_for_node(motion_node)
+        .expect("live")
+        .opacity;
+    assert!(
+        op_after < op_before,
+        "animated opacity must progress from {op_before} toward 0.2, got {op_after}"
+    );
     assert_eq!(
         backend.scene().stats().chunks_emitted,
         emitted_before,
@@ -244,29 +407,42 @@ fn advance_animations_opacity_and_transform_120hz_zero_allocs() {
 #[test]
 fn skia_cpu_scene_warm_scroll_replay_zero_rust_allocs() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    use nve_backend_skia::gpu::CpuSkiaSurface;
+    use nve_backend_skia::gpu::{CpuSkiaSurface, GpuSurfaceBackend};
 
-    let (store, _changes, mut backend, scroll, _cards) = build_1000_node_scroll_scene();
+    let (store, _changes, mut backend, scroll, _sticky, _motion_node, _cards) =
+        build_1000_node_rich_scroll_scene();
     let mut surface = CpuSkiaSurface::new(320, 240).expect("cpu skia surface");
+    let mut before_buf = PixelBuffer::new(320, 240);
+    let mut after_buf = PixelBuffer::new(320, 240);
 
     // Warm up one scroll + Skia render.
     backend.set_scroll_offset(&store, scroll, 0.0, 24.0);
     surface
         .render_scene_cached_with_plugins(backend.scene(), 1.0, ColorRgba::BLACK, None)
         .expect("warm skia scene");
+    surface
+        .copy_to_pixel_buffer(&mut before_buf)
+        .expect("readback before");
+    let fast_before = backend.scene().stats().scroll_fast_paths;
 
     let allocs = measure_allocs(|| {
         for step in 1..=5u32 {
             backend.set_scroll_offset(&store, scroll, 0.0, (step as f32) * 40.0);
-            let _ = surface.render_scene_cached_with_plugins(
-                backend.scene(),
-                1.0,
-                ColorRgba::BLACK,
-                None,
-            );
+            surface
+                .render_scene_cached_with_plugins(backend.scene(), 1.0, ColorRgba::BLACK, None)
+                .expect("warm skia scene render");
         }
     });
 
+    surface
+        .copy_to_pixel_buffer(&mut after_buf)
+        .expect("readback after");
+    assert_eq!(backend.scene().stats().scroll_fast_paths, fast_before + 5);
+    assert_ne!(
+        before_buf.pixels(),
+        after_buf.pixels(),
+        "Skia CPU scrolled output must actually change"
+    );
     assert_eq!(
         allocs, 0,
         "warm Skia CPU CompositorScene scroll replay must perform 0 Rust heap allocations, got {allocs}"

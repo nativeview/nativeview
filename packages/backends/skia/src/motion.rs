@@ -41,6 +41,13 @@ impl NodeMotion {
         self.channels.iter().all(Option::is_none)
     }
 
+    fn has_paint_channel(&self) -> bool {
+        VISUAL_PROPS
+            .iter()
+            .enumerate()
+            .any(|(idx, &prop)| prop != TransitionProperty::Opacity && self.channels[idx].is_some())
+    }
+
     fn apply_to(&self, style: &mut VisualSnapshot) {
         for (idx, prop) in VISUAL_PROPS.into_iter().enumerate() {
             if let Some(ch) = self.channels[idx] {
@@ -102,6 +109,8 @@ pub struct MotionDriver {
     active: HashMap<NodeId, NodeMotion>,
     last_transform: HashMap<NodeId, Transform2D>,
     active_transform: HashMap<NodeId, TransformAnim>,
+    seen_epoch_marks: Vec<u64>,
+    seen_epoch: u64,
 }
 
 impl MotionDriver {
@@ -268,7 +277,7 @@ impl MotionDriver {
 
     /// Advances all active transitions while partitioning stepped nodes into `composite_dirty`
     /// (opacity/transform only — O(active) property-tree update, zero chunk rebuilds) vs
-    /// `paint_dirty` (background/text/border/radius channels).
+    /// `paint_dirty` (background/text/border/radius channels) with O(1) epoch deduplication.
     pub(crate) fn advance_collecting(
         &mut self,
         dt_s: f32,
@@ -280,15 +289,20 @@ impl MotionDriver {
         if self.active.is_empty() && self.active_transform.is_empty() {
             return false;
         }
+        self.seen_epoch = self.seen_epoch.wrapping_add(1).max(1);
+        let cur_epoch = self.seen_epoch;
+        let seen_marks = &mut self.seen_epoch_marks;
         let pref = self.preference;
         let mut changed = false;
         self.active.retain(|&id, motion| {
-            let had_paint = motion.channels[0].is_some()
-                || motion.channels[1].is_some()
-                || motion.channels[2].is_some()
-                || motion.channels[3].is_some();
+            let had_paint = motion.has_paint_channel();
             if motion.step(dt_s, pref) {
                 changed = true;
+                let idx = StoreNodeId(id).index();
+                if idx >= seen_marks.len() {
+                    seen_marks.resize(idx + 1, 0);
+                }
+                seen_marks[idx] = cur_epoch;
                 if had_paint {
                     paint_dirty.push(id);
                 } else {
@@ -299,7 +313,12 @@ impl MotionDriver {
         });
         self.active_transform.retain(|&id, anim| {
             changed = true;
-            if !paint_dirty.contains(&id) && !composite_dirty.contains(&id) {
+            let idx = StoreNodeId(id).index();
+            if idx >= seen_marks.len() {
+                seen_marks.resize(idx + 1, 0);
+            }
+            if seen_marks[idx] != cur_epoch {
+                seen_marks[idx] = cur_epoch;
                 composite_dirty.push(id);
             }
             !anim.timer.step(dt_s, pref)
@@ -329,11 +348,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 
     pub fn set_motion_preference(&mut self, store: &NodeStore, preference: MotionPreference) {
         if self.motion.set_preference(preference) {
-            if self.scene_active && self.scene.is_initialized() {
-                self.sync_full_scene(store);
-            } else {
-                self.rebuild_display_list(store);
-            }
+            self.sync_full_scene(store);
         }
     }
 
@@ -358,15 +373,11 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             .motion
             .advance_collecting(dt_s, &mut composite_dirty, &mut paint_dirty);
         if stepped {
-            if self.scene_active && self.scene.is_initialized() {
-                if !composite_dirty.is_empty() {
-                    self.update_scene_composite_nodes(store, &composite_dirty);
-                }
-                if !paint_dirty.is_empty() {
-                    self.update_scene_paint_nodes(store, &paint_dirty);
-                }
-            } else {
-                self.rebuild_display_list(store);
+            if !composite_dirty.is_empty() {
+                self.update_scene_composite_nodes(store, &composite_dirty);
+            }
+            if !paint_dirty.is_empty() {
+                self.update_scene_paint_nodes(store, &paint_dirty);
             }
         }
         self.motion_scratch = composite_dirty;
@@ -393,38 +404,71 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         }
     }
 
+    fn refresh_node_motion_specs(&mut self, store: &NodeStore, id: StoreNodeId) {
+        if let Some(m) = store.try_row::<Motion>(id) {
+            let res = m.transitions();
+            let specs = if !res.is_none() {
+                store
+                    .resource::<Transitions>(res)
+                    .map(|t| t.0.to_vec())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            self.motion.set_node_transitions(id.raw(), specs);
+            let style = self.layout_tree.effective_visual(store, id);
+            self.motion.seed_baseline(id.raw(), style);
+            let tf = self
+                .layout_tree
+                .effective_transform(store, id)
+                .unwrap_or(Transform2D::IDENTITY);
+            self.motion.seed_transform_baseline(id.raw(), tf);
+        } else if self.motion.transitions.contains_key(&id.raw()) {
+            self.motion.set_node_transitions(id.raw(), Vec::new());
+        }
+    }
+
     pub(crate) fn reconcile_motion_after_frame(&mut self, store: &NodeStore, changes: &ChangeSet) {
         if !changes.removed.is_empty() {
             self.motion.retain_nodes(|raw| store.is_live(StoreNodeId(raw)));
         }
-        // Clean up entries when the `Motion` table is detached from a live node.
+        // Only allocate/refresh `TransitionSpec` lists when `Motion` rows are created, updated,
+        // detached, or have their `Transitions` resource redefined/released — never on 120 Hz
+        // `Visual::opacity` / `Transform` commits touching an already-configured `Motion` node.
+        for &id in &changes.created {
+            if store.has::<Motion>(id) {
+                self.refresh_node_motion_specs(store, id);
+            }
+        }
         if let Some(tc) = changes.table(Motion::slot()) {
             for &nid in &tc.detached {
                 self.motion.set_node_transitions(nid.raw(), Vec::new());
             }
+            for &id in &tc.nodes {
+                if store.is_live(id) {
+                    self.refresh_node_motion_specs(store, id);
+                }
+            }
         }
-        // Sync any newly added/updated `Motion` table rows into `MotionDriver`.
-        for &id in changes.created.iter().chain(changes.touched.iter()) {
-            if let Some(m) = store.try_row::<Motion>(id) {
-                let res = m.transitions();
-                let specs = if !res.is_none() {
-                    store
-                        .resource::<Transitions>(res)
-                        .map(|t| t.0.to_vec())
-                        .unwrap_or_default()
-                } else {
-                    Vec::new()
-                };
-                self.motion.set_node_transitions(id.raw(), specs);
-                let style = self.layout_tree.effective_visual(store, id);
-                self.motion.seed_baseline(id.raw(), style);
-                let tf = self
-                    .layout_tree
-                    .effective_transform(store, id)
-                    .unwrap_or(Transform2D::IDENTITY);
-                self.motion.seed_transform_baseline(id.raw(), tf);
-            } else if self.motion.transitions.contains_key(&id.raw()) {
-                self.motion.set_node_transitions(id.raw(), Vec::new());
+        if (!changes.resources_defined.is_empty() || !changes.resources_released.is_empty())
+            && let Some((_, owners, row_count)) = store.table_storage(Motion::slot())
+        {
+            for &raw_owner in owners.iter().take(row_count) {
+                if raw_owner == 0 {
+                    continue;
+                }
+                let id = StoreNodeId(raw_owner);
+                if store.is_live(id)
+                    && let Some(m) = store.try_row::<Motion>(id)
+                {
+                    let res = m.transitions();
+                    if !res.is_none()
+                        && (changes.resources_defined.contains(&res)
+                            || changes.resources_released.contains(&res))
+                    {
+                        self.refresh_node_motion_specs(store, id);
+                    }
+                }
             }
         }
         if self.motion.transitions.is_empty() {

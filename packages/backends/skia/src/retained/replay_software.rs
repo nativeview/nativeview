@@ -32,11 +32,12 @@ struct SoftwareReplaySink<'a> {
 }
 
 impl ReplaySink for SoftwareReplaySink<'_> {
-    #[inline]
-    fn scale_factor(&self) -> f32 {
-        self.scale
-    }
-
+    /// Multiplies per-primitive alpha (`OpacityStack::push_mul`) to preserve strict
+    /// zero-allocation software replay (matching [`crate::raster::rasterize_display_list`]).
+    ///
+    /// Note: For non-overlapping translucent children this matches Skia's `save_layer_alpha_f`;
+    /// for overlapping opaque children inside a translucent group, Skia performs CSS-spec
+    /// offscreen group compositing (`save_layer_alpha_f`) whereas software multiplies per op.
     #[inline]
     fn push_opacity(&mut self, alpha: f32) {
         let safe = if alpha.is_finite() {
@@ -188,7 +189,7 @@ impl ReplaySink for SoftwareReplaySink<'_> {
                 radius,
                 gradient_idx,
             } => {
-                let Some(gradient) = scene.arenas.grad_arena.get(gradient_idx as usize) else {
+                let Some(gradient) = scene.arenas.gradient(gradient_idx) else {
                     return;
                 };
                 let rect = translate_rect(local_rect, wx, wy);
@@ -305,7 +306,7 @@ impl ReplaySink for SoftwareReplaySink<'_> {
                 str_off,
                 str_len,
                 fit,
-                resolved: _,
+                handle_idx: _,
             } => {
                 let src = scene.arenas.str_slice(str_off, str_len);
                 let rect = translate_rect(local_rect, wx, wy);

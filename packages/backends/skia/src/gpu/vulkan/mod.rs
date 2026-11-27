@@ -165,6 +165,17 @@ mod imp {
         }
     }
 
+    #[cfg(test)]
+    impl VulkanNativeSwapchain {
+        pub(crate) fn direct_context_mut(&mut self) -> &mut DirectContext {
+            &mut self.direct_context
+        }
+
+        pub(crate) fn leaked_owner_flag_for_test(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+            std::sync::Arc::clone(&self.owner.leaked_flag)
+        }
+    }
+
     impl NativeSwapchain for VulkanNativeSwapchain {
         const KIND: GpuBackendKind = GpuBackendKind::Vulkan;
         const WINDOW_READBACK_ERROR: &'static str =
@@ -172,11 +183,6 @@ mod imp {
 
         fn is_window_attached(&self) -> bool {
             self.window.is_some()
-        }
-
-        #[cfg(all(test, feature = "skia-vulkan"))]
-        fn direct_context_mut(&mut self) -> &mut DirectContext {
-            &mut self.direct_context
         }
 
         fn offscreen_surface_and_context_mut(
@@ -499,6 +505,8 @@ mod imp {
                         instance: instance_guard.disarm(),
                         entry: ManuallyDrop::new(entry),
                         skip_destroy: false,
+                        #[cfg(test)]
+                        leaked_flag: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     },
                 },
                 vk_cfg.extent,
@@ -608,6 +616,8 @@ mod imp {
                         instance,
                         entry: ManuallyDrop::new(entry),
                         skip_destroy: false,
+                        #[cfg(test)]
+                        leaked_flag: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     },
                 },
                 vk_cfg.extent,
@@ -618,8 +628,3 @@ mod imp {
 
 #[cfg(feature = "skia-vulkan")]
 pub use imp::{VulkanNativeSwapchain, VulkanSwapchain};
-
-#[cfg(all(test, feature = "skia-vulkan"))]
-pub(crate) fn leaked_device_owners_for_test() -> usize {
-    guards::VULKAN_LEAKED_DEVICE_OWNERS.load(std::sync::atomic::Ordering::Acquire)
-}

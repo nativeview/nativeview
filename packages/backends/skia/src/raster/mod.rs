@@ -3,10 +3,13 @@
 mod canvas;
 pub(crate) mod clip;
 mod gradient;
+mod hud;
 mod pixel_buffer;
 pub mod shadow;
 pub(crate) mod text_blend;
 pub(crate) mod transform;
+
+pub use hud::draw_hud_banner;
 
 use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
@@ -36,7 +39,6 @@ use transform::{
 
 pub use pixel_buffer::PixelBuffer;
 pub use shadow::{parse_box_shadow, BoxShadow};
-pub use text_blend::draw_hud_banner;
 pub(crate) use transform::OpacityStack;
 
 pub(crate) fn fill_rounded_rect(
@@ -61,10 +63,14 @@ pub(crate) fn fill_rounded_rect(
         return;
     }
     let [cx0, cy0, cx1, cy1] = clip.bounds();
-    let min_x = (rect.x.floor() as i32 - 1).clamp(cx0, cx1);
-    let max_x = ((rect.x + rect.width).ceil() as i32 + 1).clamp(cx0, cx1);
-    let min_y = (rect.y.floor() as i32 - 1).clamp(cy0, cy1);
-    let max_y = ((rect.y + rect.height).ceil() as i32 + 1).clamp(cy0, cy1);
+    let min_x = (rect.x.floor() as i32).saturating_sub(1).clamp(cx0, cx1);
+    let max_x = ((rect.x + rect.width).ceil() as i32)
+        .saturating_add(1)
+        .clamp(cx0, cx1);
+    let min_y = (rect.y.floor() as i32).saturating_sub(1).clamp(cy0, cy1);
+    let max_y = ((rect.y + rect.height).ceil() as i32)
+        .saturating_add(1)
+        .clamp(cy0, cy1);
     if min_x >= max_x || min_y >= max_y {
         return;
     }
@@ -166,12 +172,16 @@ pub(crate) fn stroke_rounded_rect_prim(
         return;
     }
     let hw = (stroke_width * 0.5).max(0.5);
-    let pad = hw.ceil() as i32 + 1;
+    let pad = (hw.ceil() as i32).saturating_add(1);
     let [cx0, cy0, cx1, cy1] = clip.bounds();
-    let min_x = (rect.x.floor() as i32 - pad).clamp(cx0, cx1);
-    let max_x = ((rect.x + rect.width).ceil() as i32 + pad).clamp(cx0, cx1);
-    let min_y = (rect.y.floor() as i32 - pad).clamp(cy0, cy1);
-    let max_y = ((rect.y + rect.height).ceil() as i32 + pad).clamp(cy0, cy1);
+    let min_x = (rect.x.floor() as i32).saturating_sub(pad).clamp(cx0, cx1);
+    let max_x = ((rect.x + rect.width).ceil() as i32)
+        .saturating_add(pad)
+        .clamp(cx0, cx1);
+    let min_y = (rect.y.floor() as i32).saturating_sub(pad).clamp(cy0, cy1);
+    let max_y = ((rect.y + rect.height).ceil() as i32)
+        .saturating_add(pad)
+        .clamp(cy0, cy1);
     if min_x >= max_x || min_y >= max_y {
         return;
     }

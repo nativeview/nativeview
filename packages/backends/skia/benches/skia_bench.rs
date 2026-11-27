@@ -72,7 +72,7 @@ mod native {
                 backend
                     .commit(&store, &changes)
                     .expect("incremental skia commit");
-                black_box(backend.scene().property_epoch())
+                black_box(backend.scene().stats().composite_fast_paths)
             });
         });
 
