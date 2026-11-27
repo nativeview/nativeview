@@ -14,8 +14,8 @@ use skia_safe::{
 
 use super::renderer_cache::SkiaRendererCaches;
 use super::skia_renderer::to_skia_color;
-use crate::font::{bitmap_font_metrics, glyph_bitmap, GLYPH_HEIGHT, GLYPH_WIDTH};
-use crate::image_cache::{compute_image_placement, ImageCache};
+use crate::font::{for_each_bitmap_cell_in_glyph, for_each_bitmap_glyph_pass};
+use crate::image_cache::{compute_image_placement, ImageCache, ImageSlotHandle};
 use crate::table_system::SkiaTableRegistry;
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::text_cache::{sanitize_font_size, sanitize_font_weight, wrap_width_from_rect};
@@ -31,7 +31,7 @@ pub(crate) fn rect_is_valid(rect: LayoutRect) -> bool {
 }
 
 #[inline]
-fn safe_radius(radius: f32) -> f32 {
+pub(crate) fn safe_radius(radius: f32) -> f32 {
     if radius.is_finite() {
         radius.max(0.0)
     } else {
@@ -204,7 +204,8 @@ pub(crate) fn draw_shadow_cached(
 }
 
 /// Renders embedded 5x7 bitmap fallback glyphs onto a Skia `Canvas` when zero system fonts are
-/// installed (matching software `draw_bitmap_text` geometry and faux-bold weight >= 600).
+/// installed or when a font file fails to decode (sharing exact layout & faux-bold `+1.0` geometry
+/// with software `draw_bitmap_text` via `font::for_each_bitmap_glyph_pass`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_bitmap_text_skia(
     canvas: &Canvas,
@@ -221,62 +222,22 @@ pub(crate) fn draw_bitmap_text_skia(
     }
     let fs = sanitize_font_size(font_size);
     let weight = sanitize_font_weight(font_weight);
-    let metrics = bitmap_font_metrics(fs);
-    let cell_w = metrics.glyph_w / GLYPH_WIDTH as f32;
-    let cell_h = metrics.glyph_h / GLYPH_HEIGHT as f32;
-    let faux_bold = weight >= 600;
-    let vertical_pad = if !text.contains('\n') && rect.height > metrics.glyph_h {
-        ((rect.height - metrics.glyph_h) * 0.5).min(fs * 0.25)
-    } else {
-        0.0
-    };
 
+    let prev_aa = paint.is_anti_alias();
+    paint.set_anti_alias(false);
     paint.set_color(to_skia_color(color));
     let clip = Rect::from_xywh(rect.x, rect.y, rect.width, rect.height);
     canvas.save();
     canvas.clip_rect(clip, ClipOp::Intersect, false);
 
-    let mut cursor_y = rect.y + vertical_pad;
-    let passes: &[f32] = if faux_bold { &[0.0, 0.75] } else { &[0.0] };
-
-    for line in text.split('\n') {
-        let char_count = line.chars().count();
-        let line_w = if char_count == 0 {
-            0.0
-        } else {
-            (char_count as f32) * metrics.advance_x - (metrics.advance_x - metrics.glyph_w).max(0.0)
-        };
-        let align_offset = match text_align {
-            TextAlign::Left => 0.0,
-            TextAlign::Center => ((rect.width - line_w) * 0.5).max(0.0),
-            TextAlign::Right => (rect.width - line_w).max(0.0),
-        };
-        let mut cursor_x = rect.x + align_offset;
-        for ch in line.chars() {
-            if ch != ' ' {
-                let bitmap = glyph_bitmap(ch);
-                for &dx in passes {
-                    let gx = cursor_x + dx;
-                    for (row_idx, &row_bits) in bitmap.iter().enumerate() {
-                        if row_bits == 0 {
-                            continue;
-                        }
-                        let ry = cursor_y + row_idx as f32 * cell_h;
-                        for col_idx in 0..GLYPH_WIDTH {
-                            if ((row_bits >> (GLYPH_WIDTH - 1 - col_idx)) & 1) != 0 {
-                                let rx = gx + col_idx as f32 * cell_w;
-                                canvas.draw_rect(Rect::from_xywh(rx, ry, cell_w, cell_h), paint);
-                            }
-                        }
-                    }
-                }
-            }
-            cursor_x += metrics.advance_x;
-        }
-        cursor_y += metrics.line_height;
-    }
+    for_each_bitmap_glyph_pass(rect, text, fs, weight, text_align, |gx, gy, gw, gh, bitmap| {
+        for_each_bitmap_cell_in_glyph(gx, gy, gw, gh, bitmap, |rx, ry, cw, ch| {
+            canvas.draw_rect(Rect::from_xywh(rx, ry, cw, ch), paint);
+        });
+    });
 
     canvas.restore();
+    paint.set_anti_alias(prev_aa);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -313,6 +274,11 @@ pub(crate) fn draw_text_cached(
         wrap_width,
         rect.width,
     ) else {
+        // If typeface decoding failed (e.g. corrupt font file), degrade gracefully to the
+        // embedded 5x7 bitmap fallback so text never silently vanishes.
+        draw_bitmap_text_skia(
+            canvas, text_paint, rect, text, font_size, font_weight, text_align, color,
+        );
         return;
     };
     text_paint.set_color(to_skia_color(color));
@@ -331,6 +297,7 @@ pub(crate) fn draw_image_cached(
     rect: LayoutRect,
     radius: f32,
     src: &str,
+    resolved: Option<ImageSlotHandle>,
     fit: ImageFit,
     context_tag: u32,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
@@ -339,18 +306,30 @@ pub(crate) fn draw_image_cached(
     if !rect_is_valid(rect) {
         return;
     }
-    let Ok(decoded) = ImageCache::shared().get_or_decode(src) else {
-        return;
+    let shared_cache = ImageCache::shared();
+    // Fast path: pre-resolved `ImageSlotHandle` + matching `ImageCache::epoch()` avoids BOTH the
+    // global mutex lock AND URI hashing completely (draw cost independent of URI length).
+    let (sk_img, img_w, img_h) = if let Some(handle) = resolved
+        && handle.cache_epoch == shared_cache.epoch()
+        && let Some(hit) = caches.get_cached_image_by_slot(handle.slot, handle.decoded_id, context_tag)
+    {
+        hit
+    } else {
+        let Ok((slot, decoded, _)) = shared_cache.get_or_decode_with_slot(src) else {
+            return;
+        };
+        let Some(sk_img) = caches.get_or_upload_image_for_slot(
+            slot,
+            &decoded,
+            context_tag,
+            #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+            direct_context,
+        ) else {
+            return;
+        };
+        (sk_img, decoded.width, decoded.height)
     };
-    let Some(placement) = compute_image_placement(rect, decoded.width, decoded.height, fit) else {
-        return;
-    };
-    let Some(sk_img) = caches.get_or_upload_image(
-        &decoded,
-        context_tag,
-        #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-        direct_context,
-    ) else {
+    let Some(placement) = compute_image_placement(rect, img_w, img_h, fit) else {
         return;
     };
 

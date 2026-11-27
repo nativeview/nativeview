@@ -143,11 +143,13 @@ fn emit_reloc_node(
             .image_src_of(node)
             .map_err(|e| BackendError::Internal(e.to_string()))?;
         if !src.is_empty() {
+            let resolved = crate::image_cache::ImageCache::shared().resolve_handle(src);
             ops.push(PaintOp::DrawImage {
                 rect,
                 radius,
                 src: src.to_owned(),
                 fit: decode_image_fit(node.image_resize_mode),
+                resolved,
             });
         }
 

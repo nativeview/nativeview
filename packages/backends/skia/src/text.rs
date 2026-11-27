@@ -46,6 +46,8 @@ pub struct CosmicTextEngine {
     loaded_font_count: usize,
     #[cfg(test)]
     pub(crate) fail_face_bytes: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    pub(crate) face_load_calls: std::sync::atomic::AtomicU64,
 }
 
 impl std::fmt::Debug for CosmicTextEngine {
@@ -105,6 +107,8 @@ impl CosmicTextEngine {
             loaded_font_count,
             #[cfg(test)]
             fail_face_bytes: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            face_load_calls: std::sync::atomic::AtomicU64::new(0),
         };
         // Eagerly prime OS mutex storage so steady-state cache lookups allocate zero bytes.
         drop(engine.font_system.lock());

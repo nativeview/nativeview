@@ -38,6 +38,8 @@ impl VulkanSwapchainConfig {
 
 #[cfg(feature = "skia-vulkan")]
 mod imp {
+    use std::mem::ManuallyDrop;
+
     use ash::vk as ash_vk;
     use ash::vk::Handle as AshHandle;
     use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
@@ -46,6 +48,7 @@ mod imp {
             backend_semaphores, vk, DirectContext, FlushInfo, SemaphoresSubmitted, SubmitInfo,
             SyncCpu,
         },
+        wrapper::PointerWrapper,
         Surface,
     };
 
@@ -127,7 +130,7 @@ mod imp {
                 }
             }
             let created = created_res?;
-            let swapchain_guard = SwapchainGuard(&win.swapchain_loader, Some(created.swapchain));
+            let swapchain_guard = SwapchainGuard::new(&win.swapchain_loader, created.swapchain);
             let new_sync = create_sync_objects(&self.owner.device, frame_count)?;
             win.swapchain_khr = Some(swapchain_guard.disarm());
             win.images = created.images;
@@ -152,6 +155,26 @@ mod imp {
             // declaration order: `surface` -> `direct_context` -> `window` -> `owner` (VkDevice/VkInstance).
             self.surface.take();
             self.direct_context.release_resources_and_abandon();
+            // If an external Skia handle (e.g. a GPU texture `Image`) still retains a reference
+            // to `GrDirectContext`, destroying `VkDevice` / unloading `libvulkan` before that
+            // external handle drops would use-after-free. Leak the device owner safely instead.
+            // SAFETY: `C_SkRefCntBase_unique` is exported by `skia-bindings` (linked via
+            // `skia-safe`) and checks `SkRefCntBase::unique()` on a live refcounted object.
+            unsafe extern "C" {
+                fn C_SkRefCntBase_unique(self_: *const std::ffi::c_void) -> bool;
+            }
+            let ctx_ptr: *const std::ffi::c_void =
+                std::ptr::from_ref(self.direct_context.inner()).cast();
+            // SAFETY: `GrDirectContext` inherits from `SkRefCntBase` at offset 0 (same cast as
+            // `skia-safe`'s `NativeRefCountedBase::ref_counted_base_ptr`), and `self.direct_context`
+            // is still owned by `self` and live here in `Drop`.
+            let is_unique = unsafe { C_SkRefCntBase_unique(ctx_ptr) };
+            if !is_unique {
+                eprintln!(
+                    "nve-backend-skia(vulkan): GrDirectContext still externally referenced at swapchain drop; leaking VkDevice/VkInstance owner to avoid UAF"
+                );
+                self.owner.skip_destroy = true;
+            }
         }
     }
 
@@ -447,12 +470,12 @@ mod imp {
             let vk_cfg = VulkanSwapchainConfig::from_surface_config(config)?;
             let entry = load_vulkan_entry()?;
             let (instance, instance_exts) = create_instance(&entry, &[])?;
-            let instance_guard = InstanceGuard(Some(instance));
+            let instance_guard = InstanceGuard::new(instance);
             let (physical_device, queue_family_index) =
                 pick_physical_device(instance_guard.get(), None, &[])?;
             let (device, queue, device_exts) =
                 create_device(instance_guard.get(), physical_device, queue_family_index, &[])?;
-            let device_guard = DeviceGuard(Some(device));
+            let device_guard = DeviceGuard::new(device);
             let mut direct_context = create_skia_vulkan_context(&SkiaVulkanContextParams {
                 entry: &entry,
                 instance: instance_guard.get(),
@@ -486,7 +509,8 @@ mod imp {
                     owner: VulkanDeviceOwner {
                         device: device_guard.disarm(),
                         instance: instance_guard.disarm(),
-                        _entry: entry,
+                        entry: ManuallyDrop::new(entry),
+                        skip_destroy: false,
                     },
                 },
                 vk_cfg.extent,
@@ -510,7 +534,7 @@ mod imp {
             let entry = load_vulkan_entry()?;
             let surface_exts = required_surface_extensions(disp_handle.as_raw())?;
             let (instance, instance_exts) = create_instance(&entry, &surface_exts)?;
-            let instance_guard = InstanceGuard(Some(instance));
+            let instance_guard = InstanceGuard::new(instance);
             let surface_loader = ash::khr::surface::Instance::new(&entry, instance_guard.get());
             let surface_khr = create_vk_surface(
                 &entry,
@@ -518,7 +542,7 @@ mod imp {
                 disp_handle.as_raw(),
                 win_handle.as_raw(),
             )?;
-            let surface_guard = SurfaceGuard(&surface_loader, Some(surface_khr));
+            let surface_guard = SurfaceGuard::new(&surface_loader, surface_khr);
 
             let swapchain_ext = ash::khr::swapchain::NAME;
             let (physical_device, queue_family_index) = pick_physical_device(
@@ -532,7 +556,7 @@ mod imp {
                 queue_family_index,
                 &[swapchain_ext],
             )?;
-            let device_guard = DeviceGuard(Some(device));
+            let device_guard = DeviceGuard::new(device);
 
             let swapchain_loader =
                 ash::khr::swapchain::Device::new(instance_guard.get(), device_guard.get());
@@ -546,7 +570,7 @@ mod imp {
                 requested_images: vk_cfg.min_image_count,
                 old_swapchain: ash_vk::SwapchainKHR::null(),
             })?;
-            let swapchain_guard = SwapchainGuard(&swapchain_loader, Some(created.swapchain));
+            let swapchain_guard = SwapchainGuard::new(&swapchain_loader, created.swapchain);
 
             let sync_frames = create_sync_objects(device_guard.get(), vk_cfg.frames_in_flight)?;
             let sync_guard = SyncObjectsGuard(device_guard.get(), sync_frames);
@@ -594,7 +618,8 @@ mod imp {
                     owner: VulkanDeviceOwner {
                         device,
                         instance,
-                        _entry: entry,
+                        entry: ManuallyDrop::new(entry),
+                        skip_destroy: false,
                     },
                 },
                 vk_cfg.extent,

@@ -11,6 +11,7 @@ use skia_safe::gradient::{
 };
 use skia_safe::{Canvas, Color4f, Paint, PaintStyle, Point, RRect, Rect, Shader, TileMode};
 
+use super::skia_primitives::{rect_is_valid, safe_radius};
 use super::skia_renderer::to_skia_color;
 
 /// Reusable scratch buffers for Skia gradient shader construction (zero per-frame heap churn).
@@ -29,19 +30,11 @@ pub(crate) fn draw_rounded_rect_gradient(
     paint: &mut Paint,
     scratch: &mut GradientScratch,
 ) {
-    if !rect.x.is_finite()
-        || !rect.y.is_finite()
-        || !rect.width.is_finite()
-        || !rect.height.is_finite()
-        || rect.width <= 0.0
-        || rect.height <= 0.0
-    {
+    if !rect_is_valid(rect) {
         return;
     }
     let sk_rect = Rect::from_xywh(rect.x, rect.y, rect.width, rect.height);
-    let safe_r = if radius.is_finite() { radius } else { 0.0 };
-    let r = safe_r
-        .max(0.0)
+    let r = safe_radius(radius)
         .min(rect.width * 0.5)
         .min(rect.height * 0.5);
     let rrect = RRect::new_rect_xy(sk_rect, r, r);

@@ -1,6 +1,8 @@
 //! Scope-bound RAII drop guards that cleanly release partially initialized Vulkan handles on
 //! early initialization errors (`--features skia-vulkan`).
 
+use std::mem::ManuallyDrop;
+
 use ash::vk as ash_vk;
 use skia_safe::ColorType;
 
@@ -49,106 +51,180 @@ impl Drop for VulkanWindowState {
 /// Owns `VkDevice`, `VkInstance`, and `ash::Entry` as the **last** field of
 /// [`super::VulkanNativeSwapchain`] so `vkDestroyDevice` / `vkDestroyInstance` ALWAYS run
 /// strictly AFTER every Skia `Surface`, `DirectContext`, swapchain, and `VkSurfaceKHR` drop.
+///
+/// If an external Skia handle (such as a GPU-backed `Image`) still holds a reference to
+/// `GrDirectContext` at swapchain drop, `skip_destroy` is set so the device, instance, and
+/// `libvulkan` loader library are intentionally leaked instead of triggering a use-after-free.
 pub(super) struct VulkanDeviceOwner {
     pub(super) device: ash::Device,
     pub(super) instance: ash::Instance,
-    pub(super) _entry: ash::Entry,
+    pub(super) entry: ManuallyDrop<ash::Entry>,
+    pub(super) skip_destroy: bool,
 }
 
 impl Drop for VulkanDeviceOwner {
     fn drop(&mut self) {
-        // SAFETY: All Skia surfaces, `DirectContext`, and child Vulkan objects live in
-        // earlier fields of `VulkanNativeSwapchain` and have already been dropped.
+        if self.skip_destroy {
+            eprintln!(
+                "[nve-backend-skia] Vulkan GrDirectContext still has external references at \
+                 swapchain drop; leaking VkDevice/VkInstance/libvulkan to prevent use-after-free"
+            );
+            return;
+        }
+        // SAFETY: All Skia surfaces, `DirectContext` (verified unique), and child Vulkan objects
+        // live in earlier fields of `VulkanNativeSwapchain` and have already been dropped.
         unsafe {
             let _ = self.device.device_wait_idle();
             self.device.destroy_device(None);
             self.instance.destroy_instance(None);
+            ManuallyDrop::drop(&mut self.entry);
         }
     }
 }
 
-pub(super) struct InstanceGuard(pub(super) Option<ash::Instance>);
+pub(super) struct InstanceGuard {
+    instance: ManuallyDrop<ash::Instance>,
+    active: bool,
+}
 
 impl InstanceGuard {
+    pub(super) fn new(instance: ash::Instance) -> Self {
+        Self {
+            instance: ManuallyDrop::new(instance),
+            active: true,
+        }
+    }
+
     pub(super) fn get(&self) -> &ash::Instance {
-        self.0.as_ref().expect("InstanceGuard active")
+        &self.instance
     }
 
     pub(super) fn disarm(mut self) -> ash::Instance {
-        self.0.take().expect("InstanceGuard active")
+        self.active = false;
+        // SAFETY: `self.active` is now `false`, so `Drop` will never touch `self.instance` again,
+        // and `disarm` moves out by value.
+        unsafe { ManuallyDrop::take(&mut self.instance) }
     }
 }
 
 impl Drop for InstanceGuard {
     fn drop(&mut self) {
-        if let Some(instance) = self.0.take() {
-            // SAFETY: Partial initialization failed before ownership transfer; child handles dropped first.
-            unsafe { instance.destroy_instance(None) };
+        if self.active {
+            self.active = false;
+            // SAFETY: Partial initialization failed before ownership transfer; child handles
+            // dropped first and `self.instance` is destroyed and dropped exactly once here.
+            unsafe {
+                self.instance.destroy_instance(None);
+                ManuallyDrop::drop(&mut self.instance);
+            }
         }
     }
 }
 
-pub(super) struct SurfaceGuard<'a>(
-    pub(super) &'a ash::khr::surface::Instance,
-    pub(super) Option<ash_vk::SurfaceKHR>,
-);
+pub(super) struct SurfaceGuard<'a> {
+    loader: &'a ash::khr::surface::Instance,
+    surface: ash_vk::SurfaceKHR,
+    active: bool,
+}
 
-impl SurfaceGuard<'_> {
+impl<'a> SurfaceGuard<'a> {
+    pub(super) fn new(loader: &'a ash::khr::surface::Instance, surface: ash_vk::SurfaceKHR) -> Self {
+        Self {
+            loader,
+            surface,
+            active: true,
+        }
+    }
+
     pub(super) fn get(&self) -> ash_vk::SurfaceKHR {
-        self.1.expect("SurfaceGuard active")
+        self.surface
     }
 
     pub(super) fn disarm(mut self) -> ash_vk::SurfaceKHR {
-        self.1.take().expect("SurfaceGuard active")
+        self.active = false;
+        self.surface
     }
 }
 
 impl Drop for SurfaceGuard<'_> {
     fn drop(&mut self) {
-        if let Some(surface) = self.1.take() {
-            // SAFETY: Partial initialization failed; `surface` belongs to `self.0` and outlives swapchain.
-            unsafe { self.0.destroy_surface(surface, None) };
+        if self.active {
+            self.active = false;
+            // SAFETY: Partial initialization failed; `self.surface` belongs to `self.loader` and outlives swapchain.
+            unsafe { self.loader.destroy_surface(self.surface, None) };
         }
     }
 }
 
-pub(super) struct DeviceGuard(pub(super) Option<ash::Device>);
+pub(super) struct DeviceGuard {
+    device: ManuallyDrop<ash::Device>,
+    active: bool,
+}
 
 impl DeviceGuard {
+    pub(super) fn new(device: ash::Device) -> Self {
+        Self {
+            device: ManuallyDrop::new(device),
+            active: true,
+        }
+    }
+
     pub(super) fn get(&self) -> &ash::Device {
-        self.0.as_ref().expect("DeviceGuard active")
+        &self.device
     }
 
     pub(super) fn disarm(mut self) -> ash::Device {
-        self.0.take().expect("DeviceGuard active")
+        self.active = false;
+        // SAFETY: `self.active` is now `false`, so `Drop` will never touch `self.device` again,
+        // and `disarm` moves out by value.
+        unsafe { ManuallyDrop::take(&mut self.device) }
     }
 }
 
 impl Drop for DeviceGuard {
     fn drop(&mut self) {
-        if let Some(device) = self.0.take() {
-            // SAFETY: Partial initialization failed; all child device objects dropped first.
-            unsafe { device.destroy_device(None) };
+        if self.active {
+            self.active = false;
+            // SAFETY: Partial initialization failed; all child device objects dropped first and
+            // `self.device` is destroyed and dropped exactly once here.
+            unsafe {
+                self.device.destroy_device(None);
+                ManuallyDrop::drop(&mut self.device);
+            }
         }
     }
 }
 
-pub(super) struct SwapchainGuard<'a>(
-    pub(super) &'a ash::khr::swapchain::Device,
-    pub(super) Option<ash_vk::SwapchainKHR>,
-);
+pub(super) struct SwapchainGuard<'a> {
+    loader: &'a ash::khr::swapchain::Device,
+    swapchain: ash_vk::SwapchainKHR,
+    active: bool,
+}
 
-impl SwapchainGuard<'_> {
+impl<'a> SwapchainGuard<'a> {
+    pub(super) fn new(
+        loader: &'a ash::khr::swapchain::Device,
+        swapchain: ash_vk::SwapchainKHR,
+    ) -> Self {
+        Self {
+            loader,
+            swapchain,
+            active: true,
+        }
+    }
+
     pub(super) fn disarm(mut self) -> ash_vk::SwapchainKHR {
-        self.1.take().expect("SwapchainGuard active")
+        self.active = false;
+        self.swapchain
     }
 }
 
 impl Drop for SwapchainGuard<'_> {
     fn drop(&mut self) {
-        if let Some(sc) = self.1.take() {
+        if self.active {
+            self.active = false;
             // SAFETY: Partial initialization failed; swapchain has no live images wrapped by Skia.
-            unsafe { self.0.destroy_swapchain(sc, None) };
+            unsafe { self.loader.destroy_swapchain(self.swapchain, None) };
         }
     }
 }

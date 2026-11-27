@@ -15,6 +15,7 @@ use nve_components::tables::{
 use nve_engine::{LayoutRect, StoreLayoutEngine};
 use nve_store::{NodeId as StoreNodeId, NodeStore, Rgba};
 
+use crate::image_cache::ImageCache;
 use crate::motion::MotionDriver;
 use crate::scroll::compute_scroll_content_size;
 use crate::table_system::SkiaTableRegistry;
@@ -181,6 +182,7 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
     table_registry: &SkiaTableRegistry,
     plugin_epochs: &[u64],
     base_plugin_epoch: u64,
+    scale_factor: f32,
     text_engine: &CosmicTextEngine,
     clip_bounds: LayoutRect,
     offset: (f32, f32),
@@ -348,11 +350,13 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
                 && let Some(ImageSrc::Url(url)) = store.resource::<ImageSrc>(src_res)
                 && !url.is_empty()
             {
+                let resolved = ImageCache::shared().resolve_handle(url);
                 ops.push(PaintOp::DrawImage {
                     rect,
                     radius,
                     src: url.clone(),
                     fit: img.fit(),
+                    resolved,
                 });
             }
         }
@@ -366,6 +370,7 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
                 effective_color,
                 effective_font_size,
                 effective_weight,
+                scale_factor,
                 focus,
                 text_engine,
                 ops,
@@ -449,6 +454,7 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
                         table_registry,
                         plugin_epochs,
                         base_plugin_epoch,
+                        scale_factor,
                         text_engine,
                         child_clip,
                         child_offset,
@@ -472,6 +478,7 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
                         table_registry,
                         plugin_epochs,
                         base_plugin_epoch,
+                        scale_factor,
                         text_engine,
                         child_clip,
                         child_offset,

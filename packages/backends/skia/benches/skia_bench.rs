@@ -57,6 +57,9 @@ mod native {
         backend
             .commit(&store, &changes)
             .expect("initial skia bench commit");
+        // Snapshot the opaque 64-card frame BEFORE the opacity-mutating commit bench so the warm
+        // Skia CPU frame benchmark measures realistic opaque cards (not 64 full-screen saveLayers).
+        let opaque_list = backend.display_list().clone();
 
         let mut tick = 0u32;
         c.bench_function("skia_commit_and_display_list_64_nodes", |b| {
@@ -73,11 +76,12 @@ mod native {
             });
         });
 
-        let list = backend.display_list().clone();
+        #[cfg(feature = "skia")]
+        let opacity_layers_list = backend.display_list().clone();
         let mut fb = PixelBuffer::new(320, 240);
         c.bench_function("skia_software_rasterize_320x240", |b| {
             b.iter(|| {
-                rasterize_display_list(black_box(&list), &mut fb, 1.0, ColorRgba::BLACK);
+                rasterize_display_list(black_box(&opaque_list), &mut fb, 1.0, ColorRgba::BLACK);
                 black_box(fb.pixels().len())
             });
         });
@@ -136,20 +140,111 @@ mod native {
 
         #[cfg(feature = "skia")]
         {
-            use nve_backend_skia::CpuSkiaSurface;
+            use nve_backend_skia::{CpuSkiaSurface, DisplayList, ImageCache, PaintOp};
+            use nve_components::tables::ImageFit;
+            use nve_engine::LayoutRect;
+
             let mut cpu = CpuSkiaSurface::new(320, 240).expect("bench cpu skia surface");
-            cpu.render_cached_with_plugins(&list, 1.0, ColorRgba::BLACK, None)
+            cpu.render_cached_with_plugins(&opaque_list, 1.0, ColorRgba::BLACK, None)
                 .expect("warm bench cpu frame");
             c.bench_function("skia_cpu_cached_warm_frame_320x240", |b| {
                 b.iter(|| {
                     cpu.render_cached_with_plugins(
-                        black_box(&list),
+                        black_box(&opaque_list),
                         1.0,
                         ColorRgba::BLACK,
                         None,
                     )
                     .expect("bench warm render");
                     black_box(cpu.cache_stats().text_blob_hits)
+                });
+            });
+
+            // Also benchmark the 64-layer SaveOpacity stress list to track offscreen layer cost.
+            cpu.render_cached_with_plugins(&opacity_layers_list, 1.0, ColorRgba::BLACK, None)
+                .expect("warm opacity layers frame");
+            c.bench_function("skia_cpu_64_opacity_layers_320x240", |b| {
+                b.iter(|| {
+                    cpu.render_cached_with_plugins(
+                        black_box(&opacity_layers_list),
+                        1.0,
+                        ColorRgba::BLACK,
+                        None,
+                    )
+                    .expect("bench opacity layers render");
+                    black_box(cpu.cache_stats().text_blob_hits)
+                });
+            });
+
+            // Prove warm DrawImage cost is independent of URI length (16 B vs 16 KiB data URI).
+            let short_uri = "nve-b://short16!".to_owned();
+            let long_uri = format!("nve-b://{}", "x".repeat(16 * 1024));
+            let cache = ImageCache::shared();
+            cache
+                .insert_raw_rgba(&short_uri, 16, 16, vec![180u8; 16 * 16 * 4])
+                .expect("insert short uri img");
+            cache
+                .insert_raw_rgba(&long_uri, 16, 16, vec![180u8; 16 * 16 * 4])
+                .expect("insert long uri img");
+            let short_dl = DisplayList {
+                ops: vec![PaintOp::DrawImage {
+                    rect: LayoutRect {
+                        x: 4.0,
+                        y: 4.0,
+                        width: 32.0,
+                        height: 32.0,
+                    },
+                    radius: 0.0,
+                    resolved: cache.resolve_handle(&short_uri),
+                    src: short_uri,
+                    fit: ImageFit::Fill,
+                }],
+            };
+            let long_dl = DisplayList {
+                ops: vec![PaintOp::DrawImage {
+                    rect: LayoutRect {
+                        x: 4.0,
+                        y: 4.0,
+                        width: 32.0,
+                        height: 32.0,
+                    },
+                    radius: 0.0,
+                    resolved: cache.resolve_handle(&long_uri),
+                    src: long_uri,
+                    fit: ImageFit::Fill,
+                }],
+            };
+            let mut img_cpu = CpuSkiaSurface::new(64, 64).expect("img bench surface");
+            img_cpu
+                .render_cached_with_plugins(&short_dl, 1.0, ColorRgba::BLACK, None)
+                .expect("warm short img");
+            img_cpu
+                .render_cached_with_plugins(&long_dl, 1.0, ColorRgba::BLACK, None)
+                .expect("warm long img");
+            c.bench_function("skia_draw_image_warm_16b_uri", |b| {
+                b.iter(|| {
+                    img_cpu
+                        .render_cached_with_plugins(
+                            black_box(&short_dl),
+                            1.0,
+                            ColorRgba::BLACK,
+                            None,
+                        )
+                        .expect("short uri draw");
+                    black_box(img_cpu.cache_stats().image_hits)
+                });
+            });
+            c.bench_function("skia_draw_image_warm_16kb_uri", |b| {
+                b.iter(|| {
+                    img_cpu
+                        .render_cached_with_plugins(
+                            black_box(&long_dl),
+                            1.0,
+                            ColorRgba::BLACK,
+                            None,
+                        )
+                        .expect("long uri draw");
+                    black_box(img_cpu.cache_stats().image_hits)
                 });
             });
         }

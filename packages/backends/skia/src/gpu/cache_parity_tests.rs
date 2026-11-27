@@ -176,18 +176,21 @@ pub(super) fn build_rich_corpus(img_key: &str, plugin_node: NodeId, plugin_epoch
                 radius: 6.0,
                 src: img_key.to_owned(),
                 fit: ImageFit::Cover,
+                resolved: ImageCache::shared().resolve_handle(img_key),
             },
             PaintOp::DrawImage {
                 rect: r(194.0, 96.0, 48.0, 32.0),
                 radius: 6.0,
                 src: img_key.to_owned(),
                 fit: ImageFit::Contain,
+                resolved: ImageCache::shared().resolve_handle(img_key),
             },
             PaintOp::DrawImage {
                 rect: r(250.0, 96.0, 48.0, 32.0),
                 radius: 6.0,
                 src: img_key.to_owned(),
                 fit: ImageFit::Fill,
+                resolved: ImageCache::shared().resolve_handle(img_key),
             },
             PaintOp::DrawText {
                 rect: r(16.0, 178.0, 150.0, 28.0),
@@ -381,15 +384,15 @@ fn software_and_cpu_skia_rich_corpus_whole_frame_parity_and_bold_weight_ink() {
         report.max_diff
     );
 
-    for (label, x0, y0, x1, y1) in [
-        ("regular-400", 16, 178, 166, 206),
-        ("bold-700", 16, 208, 166, 236),
-        ("wrapped-center-500", 176, 178, 326, 234),
+    for (label, x0, y0, x1, y1, max_mae) in [
+        ("regular-400", 16, 178, 166, 206, 18.0),
+        ("bold-700", 16, 208, 166, 236, 28.0),
+        ("wrapped-center-500", 176, 178, 326, 234, 18.0),
     ] {
         let text_diff = compare_region(&soft, &cpu_buf, x0, y0, x1, y1);
         assert!(
-            text_diff.mae < 30.0,
-            "software vs cpu-skia text-box {label} MAE too high: {:.3} (max_diff={})",
+            text_diff.mae < max_mae,
+            "software vs cpu-skia text-box {label} MAE too high: {:.3} (limit={max_mae}, max_diff={})",
             text_diff.mae,
             text_diff.max_diff
         );

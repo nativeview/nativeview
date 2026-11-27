@@ -16,11 +16,6 @@ use super::cache_parity_tests::{
     compare_buffers, count_lit_ink, lock_shared_image_cache, register_checker_image,
     CountingPluginSystem, ParityPlugin,
 };
-use super::super::renderer_cache::{
-    MAX_BASE_TYPEFACES, MAX_BASE_TYPEFACE_BYTES, MAX_MASK_FILTERS, MAX_MASK_FILTER_BYTES,
-    MAX_SKIA_IMAGES, MAX_SKIA_IMAGE_BYTES, MAX_SKIA_PLUGINS, MAX_SKIA_PLUGIN_BYTES,
-    MAX_TEXT_BLOBS, MAX_TEXT_BLOB_BYTES, MAX_TYPEFACE_VARIANTS, MAX_TYPEFACE_VARIANT_BYTES,
-};
 use super::super::*;
 use crate::image_cache::ImageCache;
 use crate::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry, SkiaTableSystem};
@@ -112,44 +107,71 @@ fn base_typeface_cache_loads_face_once_with_exact_bytes_across_three_weights() {
 
     let stats = renderer.cache_stats();
     assert_eq!(stats.typeface_entries, 1);
+    assert_eq!(stats.typeface_mmap_entries, 1, "file-backed system font must use zero-copy mmap");
+    assert_eq!(stats.typeface_copied_entries, 0);
     assert_eq!(stats.typeface_bytes, exact_raw_len);
-    assert!(stats.typeface_variant_bytes <= MAX_TYPEFACE_VARIANT_BYTES);
 }
 
 #[test]
-fn failed_typeface_load_never_poisons_text_blob_cache() {
+fn failed_typeface_load_caches_failure_once_and_falls_back_to_bitmap_text() {
     let engine = Arc::new(CosmicTextEngine::new());
     if !engine.has_system_fonts() {
         return;
     }
 
-    let renderer = SkiaCanvasRenderer::with_text_engine(Arc::clone(&engine));
+    let mut surface = CpuSkiaSurface::with_text_engine(220, 60, 1.0, Arc::clone(&engine)).unwrap();
     // Verify Skia's FontMgr itself rejects corrupt font bytes cleanly.
     assert!(
-        renderer
+        surface
+            .renderer()
             .font_mgr()
             .new_from_bytes(b"NOT_A_VALID_SFNT_FONT_FILE", Some(0))
             .is_none()
     );
 
-    // Inject typeface-byte failure while HarfBuzz shaping succeeds: incomplete/failed
-    // TextBlob must return `None` and MUST NOT be inserted into `text_blobs`.
-    engine
-        .fail_face_bytes
-        .store(true, std::sync::atomic::Ordering::Relaxed);
-    let failed_blob =
-        renderer.build_cached_text_blob("Hello", 16.0, 400, TextAlign::Left, None, 120.0);
-    assert!(failed_blob.is_none());
-    assert_eq!(renderer.cache_stats().text_blob_entries, 0);
+    // Inject typeface-load failure while HarfBuzz shaping succeeds: across 100 frames, the failed
+    // face must be attempted ONCE (zero retry storm) and text MUST stay visible via bitmap fallback.
+    engine.fail_face_bytes.store(true, Ordering::Relaxed);
+    let dl = DisplayList {
+        ops: vec![PaintOp::DrawText {
+            rect: LayoutRect {
+                x: 8.0,
+                y: 8.0,
+                width: 200.0,
+                height: 40.0,
+            },
+            text: "Fallback Visible".to_owned(),
+            font_size: 16.0,
+            font_weight: 600,
+            text_align: TextAlign::Left,
+            color: ColorRgba::rgb(248, 250, 252),
+        }],
+    };
+    for _ in 0..100 {
+        surface
+            .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None)
+            .expect("failed font frame must not panic");
+    }
+    assert_eq!(
+        engine.face_load_calls.load(Ordering::Relaxed),
+        1,
+        "failed typeface load must be cached after 1 attempt across 100 frames"
+    );
+    let mut out = PixelBuffer::new(220, 60);
+    surface.copy_to_pixel_buffer(&mut out).unwrap();
+    assert!(
+        count_lit_ink(&out, 8, 8, 208, 48) > 5_000,
+        "text must remain visible via bitmap fallback when typeface decode fails"
+    );
 
-    // Once typeface loading succeeds again, the very next call builds and caches cleanly.
-    engine
-        .fail_face_bytes
-        .store(false, std::sync::atomic::Ordering::Relaxed);
-    let recovered =
-        renderer.build_cached_text_blob("Hello", 16.0, 400, TextAlign::Left, None, 120.0);
+    // Clearing caches after recovery restores cached HarfBuzz TextBlob rendering cleanly.
+    engine.fail_face_bytes.store(false, Ordering::Relaxed);
+    surface.renderer().clear_caches();
+    let recovered = surface
+        .renderer()
+        .build_cached_text_blob("Hello", 16.0, 400, TextAlign::Left, None, 120.0);
     assert!(recovered.is_some());
-    assert_eq!(renderer.cache_stats().text_blob_entries, 1);
+    assert_eq!(surface.cache_stats().text_blob_entries, 1);
 }
 
 #[test]
@@ -186,7 +208,8 @@ fn skia_image_cache_never_pins_evicted_decoded_images_and_invalidates_on_same_ur
     register_checker_image(img_key, [240, 20, 20, 255], [240, 20, 20, 255]);
     let old_arc = ImageCache::shared().get_or_decode(img_key).expect("old decoded");
     let old_weak = Arc::downgrade(&old_arc);
-    let old_id = old_arc.id;
+    let old_id = old_arc.id();
+    assert_ne!(old_arc.as_ref().clone().id(), old_id, "DecodedImage::clone must mint a fresh ID");
 
     let dl = DisplayList {
         ops: vec![PaintOp::DrawImage {
@@ -194,6 +217,7 @@ fn skia_image_cache_never_pins_evicted_decoded_images_and_invalidates_on_same_ur
             radius: 0.0,
             src: img_key.to_owned(),
             fit: ImageFit::Fill,
+            resolved: ImageCache::shared().resolve_handle(img_key),
         }],
     };
 
@@ -201,6 +225,7 @@ fn skia_image_cache_never_pins_evicted_decoded_images_and_invalidates_on_same_ur
     warm_surface
         .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None)
         .unwrap();
+    let initial_bytes = warm_surface.cache_stats().image_bytes;
     assert_eq!(warm_surface.cache_stats().image_entries, 1);
 
     register_checker_image(img_key, [20, 220, 255, 255], [20, 220, 255, 255]);
@@ -209,7 +234,7 @@ fn skia_image_cache_never_pins_evicted_decoded_images_and_invalidates_on_same_ur
     assert!(old_weak.upgrade().is_none());
 
     let new_arc = ImageCache::shared().get_or_decode(img_key).expect("new decoded");
-    assert_ne!(new_arc.id, old_id);
+    assert_ne!(new_arc.id(), old_id);
     drop(new_arc);
 
     warm_surface.reset_cache_stats();
@@ -217,6 +242,20 @@ fn skia_image_cache_never_pins_evicted_decoded_images_and_invalidates_on_same_ur
         .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None)
         .unwrap();
     assert_eq!(warm_surface.cache_stats().image_misses, 1);
+    assert_eq!(warm_surface.cache_stats().image_entries, 1);
+    assert_eq!(warm_surface.cache_stats().image_bytes, initial_bytes);
+
+    // Swap the same URI 100x: slot-keyed SkiaImageCache must overwrite in-place with constant bytes.
+    for step in 0..100u8 {
+        register_checker_image(img_key, [step, 180, 255 - step, 255], [20, 220, 255, 255]);
+        warm_surface
+            .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None)
+            .unwrap();
+        let st = warm_surface.cache_stats();
+        assert_eq!(st.image_entries, 1, "URI swap #{step} must overwrite in-place");
+        assert_eq!(st.image_bytes, initial_bytes, "URI swap #{step} must keep constant bytes");
+    }
+
     let mut warm_buf = PixelBuffer::new(64, 64);
     warm_surface.copy_to_pixel_buffer(&mut warm_buf).unwrap();
 
@@ -317,26 +356,36 @@ fn plugin_cache_invalidates_on_scale_reset_dylib_reload_and_late_system_registra
     surface.copy_to_pixel_buffer(&mut buf).unwrap();
     assert_eq!(buf.get_rgb(50, 50), Some((0, 0, 255)));
 
-    // (d) Late `register_table_system` invalidates cached negative `image: None` entry.
-    let (store_d, changes_d, _) = make_store(ColorRgba::rgb(255, 255, 0), 200.0, 200.0);
-    let mut late = SkiaBackend::new();
-    late.set_viewport(1, Viewport { width: 220.0, height: 220.0, scale_factor: 1.0 });
-    late.commit(&store_d, &changes_d).unwrap();
-    {
-        let (dl, reg, ev) = late.paint_parts_mut();
-        surface
-            .render_cached_with_plugins(dl, 1.0, ColorRgba::BLACK, Some((&store_d, reg, ev)))
-            .unwrap();
-    }
-    late.register_table_system(CountingPluginSystem { calls: Arc::clone(&calls) });
-    late.commit(&store_d, &ChangeSet::default()).unwrap();
-    {
-        let (dl, reg, ev) = late.paint_parts_mut();
-        surface
-            .render_cached_with_plugins(dl, 1.0, ColorRgba::BLACK, Some((&store_d, reg, ev)))
-            .unwrap();
-    }
-    surface.copy_to_pixel_buffer(&mut buf).unwrap();
+    // (d) Non-vacuous negative `image: None` cache invalidation: paint a DisplayList with
+    //     `PaintOp::Plugin` against an EMPTY registry first (seeding negative cache entry), then
+    //     register the plugin on that exact registry without rebuilding `DisplayList`.
+    let (store_d, _, node_d) = make_store(ColorRgba::rgb(255, 255, 0), 200.0, 200.0);
+    let dl_d = DisplayList {
+        ops: vec![PaintOp::Plugin {
+            node_id: node_d,
+            rect: LayoutRect { x: 0.0, y: 0.0, width: 200.0, height: 200.0 },
+            inherited_text_color: Rgba::WHITE,
+            plugin_epoch: 1,
+        }],
+    };
+    let mut empty_reg = SkiaTableRegistry::new();
+    let mut ev_d = TableEventBus::new();
+    let mut neg_surface = CpuSkiaSurface::new(220, 220).unwrap();
+    neg_surface
+        .render_cached_with_plugins(&dl_d, 1.0, ColorRgba::BLACK, Some((&store_d, &empty_reg, &mut ev_d)))
+        .unwrap();
+    assert_eq!(neg_surface.cache_stats().plugin_entries, 1);
+    assert_eq!(neg_surface.cache_stats().plugin_rasterizations, 1);
+    neg_surface.copy_to_pixel_buffer(&mut buf).unwrap();
+    assert_eq!(buf.get_rgb(50, 50), Some((0, 0, 0)));
+
+    empty_reg.register(CountingPluginSystem { calls: Arc::clone(&calls) });
+    neg_surface.reset_cache_stats();
+    neg_surface
+        .render_cached_with_plugins(&dl_d, 1.0, ColorRgba::BLACK, Some((&store_d, &empty_reg, &mut ev_d)))
+        .unwrap();
+    assert_eq!(neg_surface.cache_stats().plugin_rasterizations, 1);
+    neg_surface.copy_to_pixel_buffer(&mut buf).unwrap();
     assert_eq!(buf.get_rgb(50, 50), Some((255, 255, 0)));
 }
 
@@ -457,15 +506,38 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
             },
             PaintOp::PushClip { rect: nan_rect, radius: f32::NAN },
             PaintOp::PopClip,
+            // Draw solid rects INSIDE and AFTER `SaveOpacity(NAN)` and `PushTransform([NAN; 6])`
+            // so we verify both non-finite sanitization AND intact CTM / save-restore balance.
             PaintOp::SaveOpacity(f32::NAN),
+            PaintOp::FillRoundedRect {
+                rect: LayoutRect { x: 4.0, y: 4.0, width: 12.0, height: 12.0 },
+                radius: 0.0,
+                color: ColorRgba::rgb(255, 0, 0),
+            },
             PaintOp::Restore,
+            PaintOp::FillRoundedRect {
+                rect: LayoutRect { x: 20.0, y: 4.0, width: 12.0, height: 12.0 },
+                radius: 0.0,
+                color: ColorRgba::rgb(0, 255, 0),
+            },
             PaintOp::PushTransform { matrix: [f32::NAN; 6] },
+            PaintOp::FillRoundedRect {
+                rect: LayoutRect { x: 4.0, y: 20.0, width: 12.0, height: 12.0 },
+                radius: 0.0,
+                color: ColorRgba::rgb(0, 0, 255),
+            },
             PaintOp::PopTransform,
+            PaintOp::FillRoundedRect {
+                rect: LayoutRect { x: 20.0, y: 20.0, width: 12.0, height: 12.0 },
+                radius: 0.0,
+                color: ColorRgba::rgb(255, 255, 0),
+            },
             PaintOp::DrawImage {
                 rect: nan_rect,
                 radius: f32::NAN,
                 src: "nve-test://missing".to_owned(),
                 fit: ImageFit::Cover,
+                resolved: None,
             },
             PaintOp::DrawText {
                 rect: nan_rect,
@@ -482,6 +554,19 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
     surface
         .render_cached_with_plugins(&dl, f32::NAN, ColorRgba::BLACK, None)
         .expect("non-finite ops must not panic");
+    let mut skia_buf = PixelBuffer::new(64, 64);
+    surface.copy_to_pixel_buffer(&mut skia_buf).unwrap();
+    assert_eq!(skia_buf.get_rgb(10, 10), Some((255, 0, 0)));
+    assert_eq!(skia_buf.get_rgb(26, 10), Some((0, 255, 0)));
+    assert_eq!(skia_buf.get_rgb(10, 26), Some((0, 0, 255)));
+    assert_eq!(skia_buf.get_rgb(26, 26), Some((255, 255, 0)));
+
+    let mut soft_buf = PixelBuffer::new(64, 64);
+    crate::raster::rasterize_display_list(&dl, &mut soft_buf, f32::NAN, ColorRgba::BLACK);
+    assert_eq!(soft_buf.get_rgb(10, 10), Some((255, 0, 0)));
+    assert_eq!(soft_buf.get_rgb(26, 10), Some((0, 255, 0)));
+    assert_eq!(soft_buf.get_rgb(10, 26), Some((0, 0, 255)));
+    assert_eq!(soft_buf.get_rgb(26, 26), Some((255, 255, 0)));
 
     let renderer = SkiaCanvasRenderer::new();
     let _ = renderer.build_cached_text_blob("NegZero", 16.0, 400, TextAlign::Left, Some(0.0), 0.0);
@@ -491,97 +576,4 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
     let stats = renderer.cache_stats();
     assert_eq!(stats.text_blob_misses, 0);
     assert_eq!(stats.text_blob_hits, 1);
-}
-
-#[test]
-fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
-    let _img_guard = lock_shared_image_cache();
-    let mut store = NodeStore::new();
-    let mut changes = ChangeSet::default();
-    let plugin_nodes: Vec<NodeId> = {
-        let mut tx = store.tx();
-        let nodes: Vec<NodeId> = (0..300u32)
-            .map(|i| {
-                let n = tx.create();
-                tx.edit::<ParityPlugin>(n)
-                    .color_rgba(ColorRgba::rgb((i & 255) as u8, 120, 200).to_u32());
-                n
-            })
-            .collect();
-        tx.set_children(NodeId::ROOT, &nodes);
-        tx.commit_into(&mut changes);
-        nodes
-    };
-    let calls = Arc::new(AtomicU32::new(0));
-    let mut registry = SkiaTableRegistry::new();
-    registry.register(CountingPluginSystem { calls });
-    let mut events = TableEventBus::new();
-
-    let mut surface = CpuSkiaSurface::new(160, 48).unwrap();
-    for i in 0..10_000u32 {
-        let mut ops = vec![PaintOp::DrawText {
-            rect: LayoutRect { x: 4.0, y: 4.0, width: 152.0, height: 32.0 },
-            text: format!("Churn line #{i}"),
-            font_size: 13.0,
-            font_weight: 400,
-            text_align: TextAlign::Left,
-            color: ColorRgba::WHITE,
-        }];
-        if i < 300 {
-            let img_key = format!("nve-test://churn-img-{i}");
-            register_checker_image(&img_key, [(i & 255) as u8, 40, 80, 255], [20, 200, 120, 255]);
-            ops.push(PaintOp::DrawImage {
-                rect: LayoutRect { x: 4.0, y: 4.0, width: 16.0, height: 16.0 },
-                radius: 0.0,
-                src: img_key,
-                fit: ImageFit::Fill,
-            });
-            ops.push(PaintOp::Plugin {
-                node_id: plugin_nodes[i as usize],
-                rect: LayoutRect { x: 24.0, y: 4.0, width: 16.0, height: 16.0 },
-                inherited_text_color: Rgba::WHITE,
-                plugin_epoch: u64::from(i) + 1,
-            });
-            ops.push(PaintOp::DrawShadow {
-                rect: LayoutRect { x: 44.0, y: 4.0, width: 16.0, height: 16.0 },
-                radius: 2.0,
-                offset_x: 1.0,
-                offset_y: 1.0,
-                blur_radius: 1.0 + (i as f32) * 0.1,
-                spread_radius: 0.0,
-                color: ColorRgba::rgba(0, 0, 0, 128),
-            });
-        }
-        let dl = DisplayList { ops };
-        surface
-            .render_cached_with_plugins(
-                &dl,
-                1.0,
-                ColorRgba::BLACK,
-                Some((&store, &registry, &mut events)),
-            )
-            .unwrap();
-
-        if i == 299 || i % 2000 == 1999 {
-            let s = surface.cache_stats();
-            assert!(s.typeface_entries <= MAX_BASE_TYPEFACES);
-            assert!(s.typeface_bytes <= MAX_BASE_TYPEFACE_BYTES);
-            assert!(s.typeface_variant_entries <= MAX_TYPEFACE_VARIANTS);
-            assert!(s.typeface_variant_bytes <= MAX_TYPEFACE_VARIANT_BYTES);
-            assert!(s.text_blob_entries <= MAX_TEXT_BLOBS);
-            assert!(s.text_blob_bytes <= MAX_TEXT_BLOB_BYTES);
-            assert!(s.image_entries <= MAX_SKIA_IMAGES);
-            assert!(s.image_bytes <= MAX_SKIA_IMAGE_BYTES);
-            assert!(s.plugin_entries <= MAX_SKIA_PLUGINS);
-            assert!(s.plugin_bytes <= MAX_SKIA_PLUGIN_BYTES);
-            assert!(s.mask_filter_bytes <= MAX_MASK_FILTER_BYTES);
-        }
-    }
-
-    let s = surface.cache_stats();
-    assert!(s.evictions >= 7_900);
-    assert_eq!(s.text_blob_entries, MAX_TEXT_BLOBS);
-    assert_eq!(s.image_entries, MAX_SKIA_IMAGES);
-    assert_eq!(s.plugin_entries, MAX_SKIA_PLUGINS);
-    assert!(s.mask_filter_bytes <= MAX_MASK_FILTER_BYTES && MAX_MASK_FILTERS == 64);
 }

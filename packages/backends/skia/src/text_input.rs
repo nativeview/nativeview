@@ -193,7 +193,13 @@ pub(crate) fn compute_ime_cursor_rect(
     font_weight: u16,
     is_secure: bool,
     text_rect: LayoutRect,
+    scale_factor: f32,
 ) -> LayoutRect {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
     let caret_byte = clamp_grapheme_boundary(committed, caret_byte);
     let scroll_x = compute_text_input_scroll_x(
         text_engine,
@@ -204,6 +210,7 @@ pub(crate) fn compute_ime_cursor_rect(
         is_secure,
         text_rect.width,
     );
+    let has_preedit = preedit.is_some_and(|p| !p.is_empty());
     let (caret_x, width) = if is_secure {
         let bullets = "•".repeat(grapheme_count(committed));
         let before = "•".repeat(grapheme_count(&committed[..caret_byte]));
@@ -234,11 +241,28 @@ pub(crate) fn compute_ime_cursor_rect(
             CARET_WIDTH,
         )
     };
-    LayoutRect {
-        x: (text_rect.x + caret_x - scroll_x).clamp(text_rect.x, text_rect.x + text_rect.width),
-        y: text_rect.y,
-        width,
-        height: (font_size * 1.35).min(text_rect.height),
+    let raw_x = (text_rect.x + caret_x - scroll_x).clamp(text_rect.x, text_rect.x + text_rect.width);
+    let raw_h = (font_size * 1.35).min(text_rect.height);
+    if has_preedit {
+        LayoutRect {
+            x: raw_x,
+            y: text_rect.y,
+            width,
+            height: raw_h,
+        }
+    } else {
+        // Snap caret geometry to the physical device-pixel grid so a 2pt caret always renders as
+        // exactly `round(2 * scale)` crisp opaque columns with zero subpixel smear across backends.
+        let snapped_x = (raw_x * scale).round() / scale;
+        let snapped_w = (width * scale).round().max(1.0) / scale;
+        let snapped_y = (text_rect.y * scale).round() / scale;
+        let snapped_h = (raw_h * scale).round().max(1.0) / scale;
+        LayoutRect {
+            x: snapped_x,
+            y: snapped_y,
+            width: snapped_w,
+            height: snapped_h,
+        }
     }
 }
 
@@ -251,6 +275,7 @@ pub(crate) fn emit_text_input_ops(
     text_color: ColorRgba,
     font_size: f32,
     font_weight: u16,
+    scale_factor: f32,
     focus: &TextFocusState,
     text_engine: &CosmicTextEngine,
     ops: &mut Vec<PaintOp>,
@@ -403,6 +428,7 @@ pub(crate) fn emit_text_input_ops(
             font_weight,
             is_secure,
             text_rect,
+            scale_factor,
         );
         ops.push(PaintOp::FillRoundedRect {
             rect: caret,

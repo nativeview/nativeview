@@ -81,7 +81,7 @@ pub use gpu::{
 pub use gpu::{GaneshPresenter, NativeSwapchain};
 pub use image_cache::{
     compute_image_placement, decode_image_uri, decode_png, encode_rgb_png, DecodedImage,
-    ImageCache, ImageDecodeError, ImageDrawPlacement,
+    ImageCache, ImageDecodeError, ImageDrawPlacement, ImageSlotHandle,
 };
 pub use motion::MotionDriver;
 pub use nve_components::interaction::{
@@ -177,6 +177,9 @@ pub enum PaintOp {
         radius: f32,
         src: String,
         fit: ImageFit,
+        /// Optional pre-resolved `(slot, decoded_id, cache_epoch)` handle from `ImageCache`
+        /// enabling lock-free, zero-hashing warm Skia image lookups without pinning `Arc<DecodedImage>`.
+        resolved: Option<ImageSlotHandle>,
     },
     /// Delegated capability plugin paint op (`nve-svg-skia`, `nve-canvas-skia`, 3P crates).
     Plugin {
@@ -393,6 +396,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             &self.table_registry,
             &self.plugin_epochs,
             self.base_plugin_epoch,
+            self.viewport.scale_factor,
             self.text_engine.as_ref(),
             clip_bounds,
             (0.0, 0.0),
@@ -543,10 +547,30 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             return;
         };
         let Some(desc) = store.table_desc(slot) else {
-            // Dynamic table without static descriptor: conservatively bump live owners of this slot.
+            // Dynamic table without a static descriptor: inspect its raw row words and bump only
+            // live owners whose row actually contains one of the changed `ResourceId`s (avoiding
+            // spurious invalidation on unrelated resource edits like `ImageSrc` or `BoxShadows`).
+            if row_count == 0 {
+                return;
+            }
+            let words_per_row = rows.len() / row_count;
+            if words_per_row == 0 {
+                return;
+            }
             for r in 0..row_count {
                 let raw_owner = owners.get(r).copied().unwrap_or(0);
-                if raw_owner != 0 {
+                if raw_owner == 0 {
+                    continue;
+                }
+                let row_base = r * words_per_row;
+                let row_slice = &rows[row_base..row_base + words_per_row];
+                let references_changed = row_slice.iter().any(|&word| {
+                    let rid = ResourceId(word);
+                    !rid.is_none()
+                        && (changes.resources_defined.contains(&rid)
+                            || changes.resources_released.contains(&rid))
+                });
+                if references_changed {
                     self.bump_plugin_epoch(StoreNodeId(raw_owner));
                 }
             }

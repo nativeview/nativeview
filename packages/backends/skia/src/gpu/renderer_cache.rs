@@ -1,21 +1,22 @@
 //! Per-presenter `!Send` bounded `SlabLru` caches for Skia GPU/CPU rendering (`--features skia`):
-//! base + variable-`wght` `Typeface` caches, `SkiaTextBlobCache`, `SkiaImageCache` (keyed by
-//! monotonic `DecodedImage::id` with zero `Arc` pinning and zero per-frame URI hashing),
-//! `SkiaPluginCache` (keyed by `(node_id, context_tag)` with in-place overwrite on epoch/size/
-//! scale/color mismatch), and `MaskFilter` blur cache.
+//! zero-copy mmap base + inline variable-`wght` `Typeface` cache, `SkiaTextBlobCache`,
+//! slot-keyed `SkiaImageCache` (in-place overwrite on URI swap, zero `Arc` pinning, zero per-frame
+//! mutex/URI hashing), `SkiaPluginCache` (keyed by `(node_id, context_tag)` checking both
+//! `plugin_epoch` and `SkiaTableRegistry::generation()`), and `MaskFilter` blur cache.
 
 use nve_engine::LayoutRect;
 use nve_store::{NodeId as StoreNodeId, NodeStore, Rgba, TableEventBus};
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::{self, DirectContext, DirectContextId};
 use skia_safe::{
-    images, AlphaType, BlurStyle, ColorType, Data, FontMgr, Image, ImageInfo, MaskFilter,
-    TextBlob, Typeface,
+    images, AlphaType, BlurStyle, ColorType, Data, FontMgr, Image, ImageInfo, MaskFilter, TextBlob,
 };
+#[cfg(test)]
+use skia_safe::Typeface;
 
 use super::skia_graphics::GradientScratch;
 use super::text_blob::{
-    get_or_build_text_blob, BaseTypefaceEntry, CachedTextBlob, TextBlobKey, TypefaceVariantKey,
+    get_or_build_text_blob, BaseTypefaceEntry, CachedTextBlob, TextBlobKey, TypefaceBacking,
 };
 use crate::image_cache::DecodedImage;
 use crate::raster::PixelBuffer;
@@ -25,9 +26,6 @@ use crate::text::{CosmicTextEngine, SkiaShapedRuns, TextAlign};
 use crate::text_cache::canonical_f32;
 
 pub(crate) const MAX_BASE_TYPEFACES: usize = 128;
-pub(crate) const MAX_BASE_TYPEFACE_BYTES: usize = 256 * 1024 * 1024;
-pub(crate) const MAX_TYPEFACE_VARIANTS: usize = 256;
-pub(crate) const MAX_TYPEFACE_VARIANT_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_TEXT_BLOBS: usize = 2048;
 pub(crate) const MAX_TEXT_BLOB_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_SKIA_IMAGES: usize = 256;
@@ -36,6 +34,10 @@ pub(crate) const MAX_SKIA_PLUGINS: usize = 256;
 pub(crate) const MAX_SKIA_PLUGIN_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const MAX_MASK_FILTERS: usize = 64;
 pub(crate) const MAX_MASK_FILTER_BYTES: usize = 64 * 1024;
+/// Maximum retained plugin scratch buffer footprint (1 Mi pixels = 4 MiB RGBA); transient larger
+/// plugin draws (up to 4Kx4K) release their oversized scratch buffers immediately after upload.
+const MAX_RETAINED_PLUGIN_SCRATCH_PIXELS: usize = 1024 * 1024;
+const MAX_RETAINED_PLUGIN_SCRATCH_RGBA_BYTES: usize = MAX_RETAINED_PLUGIN_SCRATCH_PIXELS * 4;
 
 /// Live hit/miss/upload/eviction telemetry snapshot for [`super::SkiaCanvasRenderer`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -56,9 +58,12 @@ pub struct RendererCacheStats {
     pub evictions: u64,
     pub text_blob_entries: usize,
     pub typeface_entries: usize,
+    pub typeface_mmap_entries: usize,
+    pub typeface_copied_entries: usize,
     pub typeface_variant_entries: usize,
     pub image_entries: usize,
     pub plugin_entries: usize,
+    pub mask_filter_entries: usize,
     pub typeface_bytes: usize,
     pub typeface_variant_bytes: usize,
     pub text_blob_bytes: usize,
@@ -70,11 +75,14 @@ pub struct RendererCacheStats {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct SkiaImageKey {
-    decoded_id: u64,
+    slot: u32,
     context_tag: u32,
 }
 
 struct CachedSkiaImage {
+    decoded_id: u64,
+    width: u32,
+    height: u32,
     image: Image,
     gpu_backed: bool,
 }
@@ -87,6 +95,7 @@ struct SkiaPluginKey {
 
 struct CachedPluginImage {
     plugin_epoch: u64,
+    registry_generation: u64,
     pw: u32,
     ph: u32,
     eff_scale_bits: u32,
@@ -99,11 +108,10 @@ struct CachedPluginImage {
 /// `!Send` `SkiaCanvasRenderer` so warm frames incur zero locking and zero heap churn.
 pub(crate) struct SkiaRendererCaches {
     base_typefaces: SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
-    typeface_variants: SlabLru<TypefaceVariantKey, Typeface, FastBuildHasher>,
     text_blobs: SlabLru<TextBlobKey, CachedTextBlob, IdentityU64BuildHasher>,
     images: SlabLru<SkiaImageKey, CachedSkiaImage, FastBuildHasher>,
     plugins: SlabLru<SkiaPluginKey, CachedPluginImage, FastBuildHasher>,
-    mask_filters: SlabLru<u32, MaskFilter, IdentityU64BuildHasher>,
+    mask_filters: SlabLru<u32, MaskFilter, FastBuildHasher>,
     shaped_scratch: SkiaShapedRuns,
     plugin_buf: PixelBuffer,
     plugin_rgba: Vec<u8>,
@@ -120,15 +128,12 @@ pub(crate) struct SkiaRendererCaches {
 impl SkiaRendererCaches {
     pub(crate) fn new() -> Self {
         Self {
+            // Base typefaces are mmap-backed for system files (zero heap copy); bound ONLY by
+            // `MAX_BASE_TYPEFACES` entries (`max_bytes = usize::MAX`) so large color emoji fonts
+            // are never evicted by byte cap while `live_bytes()` still reports real font bytes.
             base_typefaces: SlabLru::with_initial_capacity_and_hasher(
                 MAX_BASE_TYPEFACES,
-                MAX_BASE_TYPEFACE_BYTES,
-                16,
-                FastBuildHasher,
-            ),
-            typeface_variants: SlabLru::with_initial_capacity_and_hasher(
-                MAX_TYPEFACE_VARIANTS,
-                MAX_TYPEFACE_VARIANT_BYTES,
+                usize::MAX,
                 16,
                 FastBuildHasher,
             ),
@@ -154,7 +159,7 @@ impl SkiaRendererCaches {
                 MAX_MASK_FILTERS,
                 MAX_MASK_FILTER_BYTES,
                 16,
-                IdentityU64BuildHasher,
+                FastBuildHasher,
             ),
             shaped_scratch: SkiaShapedRuns::default(),
             plugin_buf: PixelBuffer::new_transparent_rgba(0, 0),
@@ -174,17 +179,28 @@ impl SkiaRendererCaches {
         let mut s = self.stats;
         s.text_blob_entries = self.text_blobs.len();
         s.typeface_entries = self.base_typefaces.len();
-        s.typeface_variant_entries = self.typeface_variants.len();
+        let (mut mmap_count, mut copied_count, mut variant_count) = (0usize, 0usize, 0usize);
+        for entry in self.base_typefaces.values() {
+            match entry.backing {
+                TypefaceBacking::Mmap => mmap_count += 1,
+                TypefaceBacking::Copied => copied_count += 1,
+                TypefaceBacking::Failed => {}
+            }
+            variant_count += entry.variants.len();
+        }
+        s.typeface_mmap_entries = mmap_count;
+        s.typeface_copied_entries = copied_count;
+        s.typeface_variant_entries = variant_count;
         s.image_entries = self.images.len();
         s.plugin_entries = self.plugins.len();
+        s.mask_filter_entries = self.mask_filters.len();
         s.evictions = self.base_typefaces.evictions()
-            + self.typeface_variants.evictions()
             + self.text_blobs.evictions()
             + self.images.evictions()
             + self.plugins.evictions()
             + self.mask_filters.evictions();
         s.typeface_bytes = self.base_typefaces.live_bytes();
-        s.typeface_variant_bytes = self.typeface_variants.live_bytes();
+        s.typeface_variant_bytes = variant_count * 256;
         s.text_blob_bytes = self.text_blobs.live_bytes();
         s.image_bytes = self.images.live_bytes();
         s.plugin_bytes = self.plugins.live_bytes();
@@ -216,7 +232,6 @@ impl SkiaRendererCaches {
 
     pub(crate) fn clear_all(&mut self) {
         self.base_typefaces.clear();
-        self.typeface_variants.clear();
         self.text_blobs.clear();
         self.images.clear();
         self.plugins.clear();
@@ -271,7 +286,6 @@ impl SkiaRendererCaches {
             font_mgr,
             text_engine,
             &mut self.base_typefaces,
-            &mut self.typeface_variants,
             &mut self.text_blobs,
             &mut self.shaped_scratch,
             text,
@@ -299,18 +313,39 @@ impl SkiaRendererCaches {
         Some(filter)
     }
 
-    pub(crate) fn get_or_upload_image(
+    /// Lock-free, zero-URI-hashing warm lookup by `(slot, decoded_id, context_tag)`.
+    #[inline]
+    pub(crate) fn get_cached_image_by_slot(
         &mut self,
+        slot: u32,
+        decoded_id: u64,
+        context_tag: u32,
+    ) -> Option<(Image, u32, u32)> {
+        let key = SkiaImageKey { slot, context_tag };
+        let entry = self.images.get_mut(&key)?;
+        if entry.decoded_id != decoded_id {
+            return None;
+        }
+        self.stats.image_hits = self.stats.image_hits.saturating_add(1);
+        Some((entry.image.clone(), entry.width, entry.height))
+    }
+
+    /// Looks up or uploads `decoded` into `SkiaImageCache` keyed by `(slot, context_tag)`,
+    /// overwriting any prior `decoded_id` for that slot in-place (zero stale texture pileup on
+    /// repeated URI swaps).
+    pub(crate) fn get_or_upload_image_for_slot(
+        &mut self,
+        slot: u32,
         decoded: &DecodedImage,
         context_tag: u32,
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         direct_context: Option<&mut DirectContext>,
     ) -> Option<Image> {
-        let key = SkiaImageKey {
-            decoded_id: decoded.id,
-            context_tag,
-        };
-        if let Some(entry) = self.images.get_mut(&key) {
+        let key = SkiaImageKey { slot, context_tag };
+        let decoded_id = decoded.id();
+        if let Some(entry) = self.images.get_mut(&key)
+            && entry.decoded_id == decoded_id
+        {
             self.stats.image_hits = self.stats.image_hits.saturating_add(1);
             return Some(entry.image.clone());
         }
@@ -344,15 +379,20 @@ impl SkiaRendererCaches {
         #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
         let (final_img, gpu_backed) = (raster, false);
 
-        let bytes = decoded.rgba.len().max(64);
-        self.images.insert(
-            key,
-            CachedSkiaImage {
-                image: final_img.clone(),
-                gpu_backed,
-            },
-            bytes,
-        );
+        if slot != u32::MAX {
+            let bytes = decoded.rgba.len().max(64);
+            self.images.insert(
+                key,
+                CachedSkiaImage {
+                    decoded_id,
+                    width: decoded.width,
+                    height: decoded.height,
+                    image: final_img.clone(),
+                    gpu_backed,
+                },
+                bytes,
+            );
+        }
         Some(final_img)
     }
 
@@ -373,12 +413,14 @@ impl SkiaRendererCaches {
         direct_context: Option<&mut DirectContext>,
     ) -> Option<Image> {
         let eff_scale_bits = canonical_f32(eff_scale).to_bits();
+        let registry_generation = registry.generation();
         let key = SkiaPluginKey {
             node_id_raw: node_id.raw(),
             context_tag,
         };
         if let Some(entry) = self.plugins.get_mut(&key)
             && entry.plugin_epoch == plugin_epoch
+            && entry.registry_generation == registry_generation
             && entry.pw == pw
             && entry.ph == ph
             && entry.eff_scale_bits == eff_scale_bits
@@ -407,10 +449,12 @@ impl SkiaRendererCaches {
         };
         let painted = registry.paint_node(&mut ctx, store, node_id);
         if painted == 0 {
+            self.shrink_oversized_plugin_scratch();
             self.plugins.insert(
                 key,
                 CachedPluginImage {
                     plugin_epoch,
+                    registry_generation,
                     pw,
                     ph,
                     eff_scale_bits,
@@ -431,7 +475,9 @@ impl SkiaRendererCaches {
             None,
         );
         let raster =
-            images::raster_from_data(&info, Data::new_copy(&self.plugin_rgba), (pw as usize) * 4)?;
+            images::raster_from_data(&info, Data::new_copy(&self.plugin_rgba), (pw as usize) * 4);
+        self.shrink_oversized_plugin_scratch();
+        let raster = raster?;
 
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         let (final_img, gpu_backed) = if context_tag != 0
@@ -458,6 +504,7 @@ impl SkiaRendererCaches {
             key,
             CachedPluginImage {
                 plugin_epoch,
+                registry_generation,
                 pw,
                 ph,
                 eff_scale_bits,
@@ -468,6 +515,15 @@ impl SkiaRendererCaches {
             bytes,
         );
         Some(final_img)
+    }
+
+    #[inline]
+    fn shrink_oversized_plugin_scratch(&mut self) {
+        self.plugin_buf
+            .shrink_if_capacity_exceeds(MAX_RETAINED_PLUGIN_SCRATCH_PIXELS);
+        if self.plugin_rgba.capacity() > MAX_RETAINED_PLUGIN_SCRATCH_RGBA_BYTES {
+            self.plugin_rgba = Vec::new();
+        }
     }
 
     #[cfg(test)]
@@ -482,11 +538,20 @@ impl SkiaRendererCaches {
             font_mgr,
             text_engine,
             &mut self.base_typefaces,
-            &mut self.typeface_variants,
             face_id,
             weight,
             &mut self.stats.typeface_hits,
             &mut self.stats.typeface_misses,
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_base_typefaces_cap_for_test(&mut self, max_entries: usize) {
+        self.base_typefaces = SlabLru::with_initial_capacity_and_hasher(
+            max_entries,
+            usize::MAX,
+            max_entries.min(16),
+            FastBuildHasher,
+        );
     }
 }

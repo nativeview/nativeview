@@ -185,6 +185,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             DEFAULT_FONT_WEIGHT,
             is_secure_node(store, id),
             text_rect,
+            self.viewport.scale_factor,
         ))
     }
 

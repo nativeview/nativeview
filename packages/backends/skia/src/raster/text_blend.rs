@@ -4,7 +4,7 @@
 use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
 
-use crate::font::{glyph_bitmap, GLYPH_HEIGHT, GLYPH_WIDTH};
+use crate::font::{GLYPH_HEIGHT, GLYPH_WIDTH};
 use crate::text::TextAlign;
 
 use super::PixelBuffer;
@@ -222,22 +222,10 @@ pub(crate) fn draw_bitmap_text(
     opacity: f32,
     phys_clip: Option<[i32; 4]>,
 ) {
-    if text.is_empty() || font_size <= 0.0 || color.a == 0 || opacity <= 0.0 {
+    if text.is_empty() || !font_size.is_finite() || font_size <= 0.0 || color.a == 0 || opacity <= 0.0
+    {
         return;
     }
-
-    let metrics = crate::font::bitmap_font_metrics(font_size);
-    let glyph_h = metrics.glyph_h;
-    let glyph_w = metrics.glyph_w;
-    let advance_x = metrics.advance_x;
-    let line_height = metrics.line_height;
-    let faux_bold = font_weight >= 600;
-
-    let vertical_pad = if !text.contains('\n') && rect.height > glyph_h {
-        ((rect.height - glyph_h) * 0.5).min(font_size * 0.25)
-    } else {
-        0.0
-    };
 
     let buf_w = buf.width() as i32;
     let buf_h = buf.height() as i32;
@@ -255,65 +243,44 @@ pub(crate) fn draw_bitmap_text(
         return;
     }
 
-    let mut cursor_y = rect.y + vertical_pad;
-
-    for line in text.split('\n') {
-        let char_count = line.chars().count();
-        let line_w = if char_count == 0 {
-            0.0
-        } else {
-            (char_count as f32) * advance_x - (advance_x - glyph_w).max(0.0)
-        };
-        let align_offset = match text_align {
-            TextAlign::Left => 0.0,
-            TextAlign::Center => ((rect.width - line_w) * 0.5).max(0.0),
-            TextAlign::Right => (rect.width - line_w).max(0.0),
-        };
-        let mut cursor_x = rect.x + align_offset;
-
-        for ch in line.chars() {
-            if ch == ' ' {
-                cursor_x += advance_x;
-                continue;
+    crate::font::for_each_bitmap_glyph_pass(
+        rect,
+        text,
+        font_size,
+        font_weight,
+        text_align,
+        |gx, gy, glyph_w, glyph_h, bitmap| {
+            let x0 = (gx.floor() as i32).max(clip_x0);
+            let x1 = ((gx + glyph_w).ceil() as i32).min(clip_x1);
+            let y0 = (gy.floor() as i32).max(clip_y0);
+            let y1 = ((gy + glyph_h).ceil() as i32).min(clip_y1);
+            if x0 >= x1 || y0 >= y1 {
+                return;
             }
-            let bitmap = glyph_bitmap(ch);
-            let passes: &[f32] = if faux_bold { &[0.0, 1.0] } else { &[0.0] };
-            for &dx in passes {
-                let gx = cursor_x + dx;
-                let x0 = (gx.floor() as i32).max(clip_x0);
-                let x1 = ((gx + glyph_w).ceil() as i32).min(clip_x1);
-                let y0 = (cursor_y.floor() as i32).max(clip_y0);
-                let y1 = ((cursor_y + glyph_h).ceil() as i32).min(clip_y1);
-
-                if x0 < x1 && y0 < y1 {
-                    let inv_w = GLYPH_WIDTH as f32 / glyph_w;
-                    let inv_h = GLYPH_HEIGHT as f32 / glyph_h;
-                    for py in y0..y1 {
-                        let v = ((py as f32 + 0.5) - cursor_y) * inv_h;
-                        let row_idx = v.floor() as i32;
-                        if row_idx < 0 || row_idx >= GLYPH_HEIGHT as i32 {
-                            continue;
-                        }
-                        let row_bits = bitmap[row_idx as usize];
-                        if row_bits == 0 {
-                            continue;
-                        }
-                        for px in x0..x1 {
-                            let u = ((px as f32 + 0.5) - gx) * inv_w;
-                            let col_idx = u.floor() as i32;
-                            if col_idx < 0 || col_idx >= GLYPH_WIDTH as i32 {
-                                continue;
-                            }
-                            let bit = (row_bits >> (GLYPH_WIDTH as i32 - 1 - col_idx)) & 1;
-                            if bit != 0 {
-                                buf.blend_pixel(px, py, color, opacity);
-                            }
-                        }
+            let inv_w = GLYPH_WIDTH as f32 / glyph_w;
+            let inv_h = GLYPH_HEIGHT as f32 / glyph_h;
+            for py in y0..y1 {
+                let v = ((py as f32 + 0.5) - gy) * inv_h;
+                let row_idx = v.floor() as i32;
+                if row_idx < 0 || row_idx >= GLYPH_HEIGHT as i32 {
+                    continue;
+                }
+                let row_bits = bitmap[row_idx as usize];
+                if row_bits == 0 {
+                    continue;
+                }
+                for px in x0..x1 {
+                    let u = ((px as f32 + 0.5) - gx) * inv_w;
+                    let col_idx = u.floor() as i32;
+                    if col_idx < 0 || col_idx >= GLYPH_WIDTH as i32 {
+                        continue;
+                    }
+                    let bit = (row_bits >> (GLYPH_WIDTH as i32 - 1 - col_idx)) & 1;
+                    if bit != 0 {
+                        buf.blend_pixel(px, py, color, opacity);
                     }
                 }
             }
-            cursor_x += advance_x;
-        }
-        cursor_y += line_height;
-    }
+        },
+    );
 }

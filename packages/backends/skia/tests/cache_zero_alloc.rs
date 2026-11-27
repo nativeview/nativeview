@@ -157,6 +157,7 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
                 radius: 4.0,
                 src: img_key.to_owned(),
                 fit: ImageFit::Cover,
+                resolved: ImageCache::shared().resolve_handle(img_key),
             },
             PaintOp::DrawText {
                 rect: LayoutRect { x: 8.0, y: 80.0, width: 180.0, height: 28.0 },
@@ -190,5 +191,47 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
     assert_eq!(
         frame_allocs, 0,
         "warm CpuSkiaSurface frame must perform 0 Rust heap allocations"
+    );
+}
+
+#[cfg(all(feature = "skia", target_os = "macos"))]
+#[test]
+fn macos_emoji_mmap_typeface_keeps_rss_delta_under_10mb() {
+    use nve_backend_skia::text::TextAlign;
+    use nve_backend_skia::SkiaCanvasRenderer;
+
+    let read_rss_bytes = || -> Option<u64> {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+            .output()
+            .ok()?;
+        let kb: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
+        Some(kb * 1024)
+    };
+
+    // Warm Skia `FontMgr::new()` + `CosmicTextEngine::shared()` BEFORE measuring the emoji face delta.
+    let renderer = SkiaCanvasRenderer::new();
+    let _ = renderer.build_cached_text_blob("Warm fontdb", 16.0, 400, TextAlign::Left, None, 120.0);
+
+    let rss_before = read_rss_bytes().expect("macOS ps rss before");
+    for weight in [400u16, 600u16, 700u16] {
+        let blob = renderer.build_cached_text_blob("🚀🎉🔥", 24.0, weight, TextAlign::Left, None, 200.0);
+        assert!(blob.is_some());
+    }
+    let rss_after = read_rss_bytes().expect("macOS ps rss after");
+    let stats = renderer.cache_stats();
+    assert!(stats.typeface_mmap_entries >= 2, "system + emoji fonts must be mmap-backed");
+    assert_eq!(stats.typeface_copied_entries, 0);
+    let rss_delta = rss_after.saturating_sub(rss_before);
+    eprintln!(
+        "[rss] emoji mmap delta = {} KiB (typeface_bytes = {} KiB)",
+        rss_delta / 1024,
+        stats.typeface_bytes / 1024
+    );
+    assert!(
+        rss_delta < 10 * 1024 * 1024,
+        "mmap emoji load must keep RSS delta < 10 MiB, observed {} KiB (total typeface_bytes = {} KiB)",
+        rss_delta / 1024,
+        stats.typeface_bytes / 1024
     );
 }

@@ -378,7 +378,66 @@ impl SkiaShapedRuns {
     }
 }
 
+/// Backing source for a `fontdb` face resolved without holding the `FontSystem` mutex during
+/// Skia `Typeface` construction (enabling zero-copy `SkData::MakeFromFileName` mmap for file
+/// faces while copying only in-memory `Binary` sources).
+pub enum FontFaceSource {
+    File {
+        path: std::path::PathBuf,
+        face_index: u32,
+        byte_len: usize,
+    },
+    Binary {
+        data: Arc<dyn AsRef<[u8]> + Send + Sync>,
+        face_index: u32,
+    },
+}
+
 impl crate::text::CosmicTextEngine {
+    /// Resolves the backing [`FontFaceSource`] for `face_id`, releasing the `FontSystem` mutex
+    /// BEFORE any file metadata query or Skia typeface decoding occurs.
+    pub fn resolve_face_source(&self, face_id: cosmic_text::fontdb::ID) -> Option<FontFaceSource> {
+        #[cfg(test)]
+        {
+            self.face_load_calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if self
+                .fail_face_bytes
+                .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                return None;
+            }
+        }
+        enum RawSource {
+            File(std::path::PathBuf, u32),
+            Binary(Arc<dyn AsRef<[u8]> + Send + Sync>, u32),
+        }
+        let raw = {
+            let font_system = self.lock_font_system();
+            let face = font_system.db().face(face_id)?;
+            match &face.source {
+                cosmic_text::fontdb::Source::File(path)
+                | cosmic_text::fontdb::Source::SharedFile(path, _) => {
+                    RawSource::File(path.clone(), face.index)
+                }
+                cosmic_text::fontdb::Source::Binary(data) => {
+                    RawSource::Binary(Arc::clone(data), face.index)
+                }
+            }
+        };
+        match raw {
+            RawSource::File(path, face_index) => {
+                let byte_len = std::fs::metadata(&path).map(|m| m.len() as usize).unwrap_or(0);
+                Some(FontFaceSource::File {
+                    path,
+                    face_index,
+                    byte_len,
+                })
+            }
+            RawSource::Binary(data, face_index) => Some(FontFaceSource::Binary { data, face_index }),
+        }
+    }
+
     /// Invokes `f(bytes, face_index)` with the raw font file bytes backing `face_id`.
     pub fn with_face_bytes<R>(
         &self,

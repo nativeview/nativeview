@@ -44,15 +44,37 @@ pub(crate) fn next_decoded_image_id() -> u64 {
     NEXT_DECODED_IMAGE_ID.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Compact `Copy` handle referencing a decoded image slot in [`ImageCache`] without pinning
+/// `Arc<DecodedImage>`. Carries the `ImageCache::epoch()` at resolution time so warm frames
+/// validate in one relaxed atomic load with zero mutex locks and zero URI hashing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ImageSlotHandle {
+    pub slot: u32,
+    pub decoded_id: u64,
+    pub cache_epoch: u64,
+}
+
 /// Decoded straight-alpha (unpremultiplied) RGBA8888 image buffer.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct DecodedImage {
     /// Process-wide monotonic allocation identity used as an ABA-free, zero-hashing cache key
-    /// for GPU texture caches (`SkiaImageCache`).
-    pub id: u64,
+    /// for GPU texture caches (`SkiaImageCache`). Private so external code cannot forge or alias
+    /// identities across distinct pixel buffers.
+    id: u64,
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+}
+
+impl Clone for DecodedImage {
+    fn clone(&self) -> Self {
+        Self {
+            id: next_decoded_image_id(),
+            width: self.width,
+            height: self.height,
+            rgba: self.rgba.clone(),
+        }
+    }
 }
 
 impl PartialEq for DecodedImage {
@@ -64,6 +86,11 @@ impl PartialEq for DecodedImage {
 impl Eq for DecodedImage {}
 
 impl DecodedImage {
+    /// Returns the process-wide unique monotonic allocation ID for this decoded buffer.
+    #[inline]
+    pub fn id(&self) -> u64 {
+        self.id
+    }
     /// Creates a validated [`DecodedImage`] from raw straight-alpha RGBA8888 bytes.
     pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self, ImageDecodeError> {
         let expected = checked_rgba_len(width, height)?;

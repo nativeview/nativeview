@@ -305,7 +305,12 @@ fn rasterize_display_list_inner(
         let is_tf = !transform_stack.is_identity();
         match op {
             PaintOp::SaveOpacity(alpha) => {
-                opacity_stack.push(cur_opacity * alpha.clamp(0.0, 1.0));
+                let safe_alpha = if alpha.is_finite() {
+                    alpha.clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                opacity_stack.push(cur_opacity * safe_alpha);
             }
             PaintOp::Restore => {
                 if opacity_stack.len() > 1 {
@@ -324,7 +329,12 @@ fn rasterize_display_list_inner(
                 clip_stack.pop();
             }
             PaintOp::PushTransform { matrix } => {
-                transform_stack.push_logical(*matrix, scale);
+                let safe_matrix = if matrix.iter().all(|v| v.is_finite()) {
+                    *matrix
+                } else {
+                    [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+                };
+                transform_stack.push_logical(safe_matrix, scale);
             }
             PaintOp::PopTransform => {
                 transform_stack.pop();
@@ -488,6 +498,7 @@ fn rasterize_display_list_inner(
                 radius,
                 src,
                 fit,
+                resolved: _,
             } => {
                 let eff = if is_tf {
                     map_logical_rect_approx(transform_stack.current(), *rect, scale)

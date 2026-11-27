@@ -125,6 +125,10 @@ impl CpuSkiaSurface {
         })
     }
 
+    pub fn renderer(&self) -> &SkiaCanvasRenderer {
+        &self.renderer
+    }
+
     pub fn cache_stats(&self) -> RendererCacheStats {
         self.renderer.cache_stats()
     }

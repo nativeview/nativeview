@@ -508,6 +508,10 @@ fn cpu_skia_surface_plugin_preserves_transparent_background() {
 mod cache_invalidation_tests;
 
 #[cfg(feature = "skia")]
+#[path = "cache_pass2_tests.rs"]
+mod cache_pass2_tests;
+
+#[cfg(feature = "skia")]
 #[path = "cache_parity_tests.rs"]
 mod cache_parity_tests;
 

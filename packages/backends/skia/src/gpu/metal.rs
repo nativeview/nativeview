@@ -74,7 +74,7 @@ mod imp {
             layer: Retained<CAMetalLayer>,
         },
         /// GPU-resident offscreen `SkSurface` render target backed by a Metal texture in VRAM.
-        Offscreen { surface: Option<Surface> },
+        Offscreen { surface: Surface },
     }
 
     /// Platform-specific Apple Metal swapchain resources managed by [`GaneshPresenter`].
@@ -89,18 +89,14 @@ mod imp {
     impl Drop for MetalNativeSwapchain {
         fn drop(&mut self) {
             let _ = self.direct_context.flush_submit_and_sync_cpu();
-            match &mut self.target {
-                MetalTarget::WindowLayer {
-                    active_surface,
-                    active_drawable,
-                    ..
-                } => {
-                    active_surface.take();
-                    active_drawable.take();
-                }
-                MetalTarget::Offscreen { surface } => {
-                    surface.take();
-                }
+            if let MetalTarget::WindowLayer {
+                active_surface,
+                active_drawable,
+                ..
+            } = &mut self.target
+            {
+                active_surface.take();
+                active_drawable.take();
             }
             self.direct_context.release_resources_and_abandon();
         }
@@ -126,10 +122,8 @@ mod imp {
             &mut self,
         ) -> Option<(&mut Surface, &mut DirectContext)> {
             match &mut self.target {
-                MetalTarget::Offscreen {
-                    surface: Some(surface),
-                } => Some((surface, &mut self.direct_context)),
-                _ => None,
+                MetalTarget::Offscreen { surface } => Some((surface, &mut self.direct_context)),
+                MetalTarget::WindowLayer { .. } => None,
             }
         }
 
@@ -150,11 +144,11 @@ mod imp {
                 MetalTarget::Offscreen { surface } => {
                     if dims_changed {
                         let _ = self.direct_context.flush_submit_and_sync_cpu();
-                        *surface = Some(create_ganesh_offscreen_surface(
+                        *surface = create_ganesh_offscreen_surface(
                             &mut self.direct_context,
                             next,
                             "Metal",
-                        )?);
+                        )?;
                     }
                     Ok(dims_changed)
                 }
@@ -217,10 +211,7 @@ mod imp {
                     .as_mut()
                     .map(|s| (s, &mut self.direct_context))
                     .ok_or(GpuSurfaceError::DrawableUnavailable),
-                MetalTarget::Offscreen { surface } => surface
-                    .as_mut()
-                    .map(|s| (s, &mut self.direct_context))
-                    .ok_or(GpuSurfaceError::DrawableUnavailable),
+                MetalTarget::Offscreen { surface } => Ok((surface, &mut self.direct_context)),
             }
         }
 
@@ -233,13 +224,9 @@ mod imp {
                     active_surface.take();
                     res
                 }
-                MetalTarget::Offscreen { surface } => {
-                    let surface = surface
-                        .as_mut()
-                        .ok_or(GpuSurfaceError::DrawableUnavailable)?;
-                    self.direct_context
-                        .flush_and_submit_surface(surface, SyncCpu::Yes)
-                }
+                MetalTarget::Offscreen { surface } => self
+                    .direct_context
+                    .flush_and_submit_surface(surface, SyncCpu::Yes),
             };
             flush_res
                 .map(|_| ())
@@ -292,9 +279,7 @@ mod imp {
                 create_ganesh_offscreen_surface(&mut direct_context, mtl_cfg.extent, "Metal")?;
             Ok(Self::new(
                 MetalNativeSwapchain {
-                    target: MetalTarget::Offscreen {
-                        surface: Some(surface),
-                    },
+                    target: MetalTarget::Offscreen { surface },
                     direct_context,
                     command_queue,
                     _device: device,

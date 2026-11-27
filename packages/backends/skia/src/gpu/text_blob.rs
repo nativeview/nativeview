@@ -1,5 +1,5 @@
-//! Unified `CosmicTextEngine` -> Skia `TextBlob` assembly and single-copy base + variable-font
-//! `wght` variant typeface caching (`--features skia`).
+//! Unified `CosmicTextEngine` -> Skia `TextBlob` assembly and zero-copy mmap base + inline
+//! variable-font `wght` variant typeface caching (`--features skia`).
 //!
 //! Eliminates `PREFERRED_SANS_FAMILIES` and `canvas.draw_str`: every text op (and HUD banner)
 //! uses the exact `cosmic-text` HarfBuzz glyph IDs and logical `(x, y)` coordinates, materialized
@@ -10,22 +10,35 @@ use std::hash::{Hash, Hasher};
 use nve_abi::Xxh64Hasher;
 use skia_safe::font::Edging;
 use skia_safe::font_arguments::{variation_position::Coordinate, VariationPosition};
-use skia_safe::{Font, FontArguments, FontHinting, FontMgr, Point, TextBlob, TextBlobBuilder, Typeface};
+use skia_safe::{
+    Data, Font, FontArguments, FontHinting, FontMgr, Point, TextBlob, TextBlobBuilder, Typeface,
+};
 
 use crate::slab_lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
 use crate::text::{CosmicTextEngine, SkiaShapedRuns, TextAlign};
-use crate::text_cache::TextLayoutParams;
+use crate::text_cache::{FontFaceSource, TextLayoutParams};
 
-/// Base font-face entry cached once per `fontdb::ID` with real raw font byte accounting.
-pub(crate) struct BaseTypefaceEntry {
-    pub(crate) typeface: Typeface,
-    pub(crate) wght_range: Option<(f32, f32)>,
+/// Maximum number of variable-weight `wght` variants retained inline per base [`Typeface`].
+pub(crate) const MAX_VARIANTS_PER_FACE: usize = 16;
+
+/// How a cached base [`Typeface`] was backed when decoded into Skia.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypefaceBacking {
+    /// Zero-copy OS `mmap` via `SkData::MakeFromFileName` (`fontdb::Source::File` / `SharedFile`).
+    Mmap,
+    /// In-memory byte copy (`fontdb::Source::Binary`).
+    Copied,
+    /// Cached negative entry after font decoding failed (prevents per-frame retry storms).
+    Failed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct TypefaceVariantKey {
-    pub(crate) face_id: cosmic_text::fontdb::ID,
-    pub(crate) wght_bits: u32,
+/// Base font-face entry cached once per `fontdb::ID` with inline bounded variable-`wght` variants
+/// so evicting a base face drops its variants simultaneously without pinning evicted `SkData`.
+pub(crate) struct BaseTypefaceEntry {
+    pub(crate) typeface: Option<Typeface>,
+    pub(crate) wght_range: Option<(f32, f32)>,
+    pub(crate) variants: Vec<(u32, Typeface)>,
+    pub(crate) backing: TypefaceBacking,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,78 +97,119 @@ pub(crate) fn make_text_blob_key(
     (key, params)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn resolve_typeface(
-    font_mgr: &FontMgr,
-    text_engine: &CosmicTextEngine,
-    base_typefaces: &mut SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
-    variants: &mut SlabLru<TypefaceVariantKey, Typeface, FastBuildHasher>,
-    face_id: cosmic_text::fontdb::ID,
-    weight: u16,
-    hits: &mut u64,
-    misses: &mut u64,
-) -> Option<Typeface> {
-    // 1. Resolve or load the base `Typeface` once per `face_id` with exact font-file byte accounting.
-    let (base_tf, wght_range, base_was_hit) = if let Some(entry) = base_typefaces.get_mut(&face_id) {
-        (entry.typeface.clone(), entry.wght_range, true)
-    } else {
-        let (typeface, raw_bytes_len) =
-            text_engine.with_face_bytes(face_id, |bytes, face_index| {
-                font_mgr
-                    .new_from_bytes(bytes, Some(face_index))
-                    .map(|tf| (tf, bytes.len()))
-            })??;
-        let wght_range = typeface.variation_design_parameters().and_then(|params| {
-            params
-                .iter()
-                .find(|p| p.tag == Coordinate::wght)
-                .map(|p| (p.min, p.max))
-        });
-        base_typefaces.insert(
-            face_id,
-            BaseTypefaceEntry {
-                typeface: typeface.clone(),
-                wght_range,
-            },
-            raw_bytes_len.max(1),
-        );
-        (typeface, wght_range, false)
-    };
-
-    // 2. Non-variable fonts share the single base `Typeface` directly across all weights (0 copy).
-    let Some((min_w, max_w)) = wght_range else {
-        if base_was_hit {
-            *hits = hits.saturating_add(1);
-        } else {
-            *misses = misses.saturating_add(1);
-        }
-        return Some(base_tf);
-    };
-
-    // 3. Variable fonts derive lightweight `wght` variants via `clone_with_arguments` from the
-    //    single cached base typeface (sharing the underlying `SkData`, zero font-file duplication).
-    let clamped = (weight as f32).clamp(min_w, max_w);
-    let var_key = TypefaceVariantKey {
-        face_id,
-        wght_bits: clamped.to_bits(),
-    };
-    if let Some(var_tf) = variants.get_mut(&var_key) {
-        *hits = hits.saturating_add(1);
-        return Some(var_tf.clone());
-    }
-    *misses = misses.saturating_add(1);
-
+#[inline]
+fn derive_wght_variant(base_tf: &Typeface, clamped_wght: f32) -> Typeface {
     let coords = [Coordinate {
         axis: Coordinate::wght,
-        value: clamped,
+        value: clamped_wght,
     }];
     let pos = VariationPosition {
         coordinates: &coords,
     };
     let args = FontArguments::new().set_variation_design_position(pos);
-    let varied = base_tf.clone_with_arguments(&args).unwrap_or(base_tf);
-    variants.insert(var_key, varied.clone(), 256);
-    Some(varied)
+    base_tf
+        .clone_with_arguments(&args)
+        .unwrap_or_else(|| base_tf.clone())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_typeface(
+    font_mgr: &FontMgr,
+    text_engine: &CosmicTextEngine,
+    base_typefaces: &mut SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
+    face_id: cosmic_text::fontdb::ID,
+    weight: u16,
+    hits: &mut u64,
+    misses: &mut u64,
+) -> Option<Typeface> {
+    // 1. Fast path: base face (and its inline variable-font variants) is already cached.
+    if let Some(entry) = base_typefaces.get_mut(&face_id) {
+        let Some(base_tf) = entry.typeface.as_ref() else {
+            // Cached failed face load: never retry mmap/copy every frame.
+            *hits = hits.saturating_add(1);
+            return None;
+        };
+        let Some((min_w, max_w)) = entry.wght_range else {
+            *hits = hits.saturating_add(1);
+            return Some(base_tf.clone());
+        };
+        let clamped = (weight as f32).clamp(min_w, max_w);
+        let wght_bits = clamped.to_bits();
+        if let Some((_, var_tf)) = entry.variants.iter().find(|(b, _)| *b == wght_bits) {
+            *hits = hits.saturating_add(1);
+            return Some(var_tf.clone());
+        }
+        *misses = misses.saturating_add(1);
+        let varied = derive_wght_variant(base_tf, clamped);
+        if entry.variants.len() >= MAX_VARIANTS_PER_FACE {
+            entry.variants.remove(0);
+        }
+        entry.variants.push((wght_bits, varied.clone()));
+        return Some(varied);
+    }
+
+    // 2. Cold miss: resolve source metadata WITHOUT holding the `FontSystem` mutex during decode.
+    *misses = misses.saturating_add(1);
+    let loaded = text_engine.resolve_face_source(face_id).and_then(|src| match src {
+        FontFaceSource::File {
+            path,
+            face_index,
+            byte_len,
+        } => {
+            let data = Data::from_filename(&path)?;
+            let actual_len = data.len().max(byte_len);
+            font_mgr
+                .new_from_data(data, Some(face_index))
+                .map(|tf| (tf, actual_len, TypefaceBacking::Mmap))
+        }
+        FontFaceSource::Binary { data, face_index } => {
+            let bytes = (*data).as_ref();
+            font_mgr
+                .new_from_bytes(bytes, Some(face_index))
+                .map(|tf| (tf, bytes.len(), TypefaceBacking::Copied))
+        }
+    });
+
+    let Some((base_tf, raw_bytes_len, backing)) = loaded else {
+        base_typefaces.insert(
+            face_id,
+            BaseTypefaceEntry {
+                typeface: None,
+                wght_range: None,
+                variants: Vec::new(),
+                backing: TypefaceBacking::Failed,
+            },
+            64,
+        );
+        return None;
+    };
+
+    let wght_range = base_tf.variation_design_parameters().and_then(|params| {
+        params
+            .iter()
+            .find(|p| p.tag == Coordinate::wght)
+            .map(|p| (p.min, p.max))
+    });
+
+    let (result_tf, variants) = if let Some((min_w, max_w)) = wght_range {
+        let clamped = (weight as f32).clamp(min_w, max_w);
+        let varied = derive_wght_variant(&base_tf, clamped);
+        (varied.clone(), vec![(clamped.to_bits(), varied)])
+    } else {
+        (base_tf.clone(), Vec::new())
+    };
+
+    base_typefaces.insert(
+        face_id,
+        BaseTypefaceEntry {
+            typeface: Some(base_tf),
+            wght_range,
+            variants,
+            backing,
+        },
+        raw_bytes_len.max(1),
+    );
+    Some(result_tf)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -163,7 +217,6 @@ pub(crate) fn get_or_build_text_blob(
     font_mgr: &FontMgr,
     text_engine: &CosmicTextEngine,
     base_typefaces: &mut SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
-    typeface_variants: &mut SlabLru<TypefaceVariantKey, Typeface, FastBuildHasher>,
     text_blobs: &mut SlabLru<TextBlobKey, CachedTextBlob, IdentityU64BuildHasher>,
     shaped_scratch: &mut SkiaShapedRuns,
     text: &str,
@@ -201,7 +254,6 @@ pub(crate) fn get_or_build_text_blob(
         shaped_scratch,
     );
 
-    let mut any_typeface_failed = false;
     let blob = if has_fonts && !shaped_scratch.glyphs.is_empty() {
         let mut builder = TextBlobBuilder::new();
         let glyphs = &shaped_scratch.glyphs;
@@ -221,7 +273,6 @@ pub(crate) fn get_or_build_text_blob(
                 font_mgr,
                 text_engine,
                 base_typefaces,
-                typeface_variants,
                 run_font_id,
                 params.font_weight,
                 typeface_hits,
@@ -229,15 +280,15 @@ pub(crate) fn get_or_build_text_blob(
             ) {
                 let mut font = Font::from_typeface(tf, glyphs[i].font_size);
                 font.set_subpixel(true);
-                font.set_edging(Edging::SubpixelAntiAlias);
-                font.set_hinting(FontHinting::Slight);
+                // Match swash unhinted grayscale AA so CPU/GPU Skia and software rasterization
+                // agree on glyph metrics, ink centroids, and coverage across fractional scales.
+                font.set_edging(Edging::AntiAlias);
+                font.set_hinting(FontHinting::None);
                 let (dst_glyphs, dst_pos) = builder.alloc_run_pos(&font, run_slice.len(), None);
                 for (k, g) in run_slice.iter().enumerate() {
                     dst_glyphs[k] = g.glyph_id;
                     dst_pos[k] = Point::new(g.x, g.y);
                 }
-            } else {
-                any_typeface_failed = true;
             }
             i = j;
         }
@@ -246,17 +297,16 @@ pub(crate) fn get_or_build_text_blob(
         None
     };
 
-    // Never poison the cache with an incomplete blob if Skia rejected any run's typeface bytes.
-    if !any_typeface_failed {
-        let est_bytes = 128 + text.len() + shaped_scratch.glyphs.len() * 16;
-        text_blobs.insert(
-            key,
-            CachedTextBlob {
-                text: text.to_owned(),
-                blob: blob.clone(),
-            },
-            est_bytes,
-        );
-    }
+    // Always cache the resulting entry (including partial blobs or `None` when a face failed)
+    // so broken fonts never trigger per-frame HarfBuzz shaping or mmap retry storms.
+    let est_bytes = 128 + text.len() + shaped_scratch.glyphs.len() * 16;
+    text_blobs.insert(
+        key,
+        CachedTextBlob {
+            text: text.to_owned(),
+            blob: blob.clone(),
+        },
+        est_bytes,
+    );
     blob
 }

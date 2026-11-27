@@ -234,6 +234,7 @@ fn sample_image_canvas_clip_display_list() -> DisplayList {
                 radius: 12.0,
                 src: AVATAR_MAYA.to_string(),
                 fit: ImageFit::Cover,
+                resolved: None,
             },
             // 3. Secondary clipped card at (110, 10, 160x130) with yellow accent inside clip.
             PaintOp::FillRoundedRect {

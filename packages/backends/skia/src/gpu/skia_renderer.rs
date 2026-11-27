@@ -143,7 +143,12 @@ impl SkiaCanvasRenderer {
         for op in &display_list.ops {
             match op {
                 PaintOp::SaveOpacity(alpha) => {
-                    canvas.save_layer_alpha_f(None, alpha.clamp(0.0, 1.0));
+                    let safe_alpha = if alpha.is_finite() {
+                        alpha.clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
+                    canvas.save_layer_alpha_f(None, safe_alpha);
                     save_depth += 1;
                 }
                 PaintOp::Restore => {
@@ -166,12 +171,14 @@ impl SkiaCanvasRenderer {
                 PaintOp::PushTransform { matrix } => {
                     canvas.save();
                     save_depth += 1;
-                    let m = Matrix::new_all(
-                        matrix[0], matrix[2], matrix[4],
-                        matrix[1], matrix[3], matrix[5],
-                        0.0, 0.0, 1.0,
-                    );
-                    canvas.concat(&m);
+                    if matrix.iter().all(|v| v.is_finite()) {
+                        let m = Matrix::new_all(
+                            matrix[0], matrix[2], matrix[4],
+                            matrix[1], matrix[3], matrix[5],
+                            0.0, 0.0, 1.0,
+                        );
+                        canvas.concat(&m);
+                    }
                 }
                 PaintOp::PopTransform => {
                     if save_depth > 0 {
@@ -257,6 +264,7 @@ impl SkiaCanvasRenderer {
                     radius,
                     src,
                     fit,
+                    resolved,
                 } => {
                     draw_image_cached(
                         canvas,
@@ -265,6 +273,7 @@ impl SkiaCanvasRenderer {
                         *rect,
                         *radius,
                         src,
+                        *resolved,
                         *fit,
                         context_tag,
                         #[cfg(any(
@@ -416,5 +425,12 @@ impl SkiaCanvasRenderer {
             face_id,
             weight,
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_base_typefaces_cap_for_test(&self, max_entries: usize) {
+        self.caches
+            .borrow_mut()
+            .set_base_typefaces_cap_for_test(max_entries);
     }
 }

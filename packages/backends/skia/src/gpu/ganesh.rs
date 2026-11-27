@@ -151,7 +151,8 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
         self.inner.is_window_attached()
     }
 
-    pub fn direct_context_mut(&mut self) -> &mut DirectContext {
+    #[allow(dead_code)]
+    pub(crate) fn direct_context_mut(&mut self) -> &mut DirectContext {
         self.inner.direct_context_mut()
     }
 
