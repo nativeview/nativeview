@@ -13,8 +13,9 @@ compile_error!(
 #[global_allocator]
 static ALLOC: talc::wasm::WasmDynamicTalc = talc::wasm::new_wasm_dynamic_allocator();
 
+#[cfg(feature = "web-host-services")]
 pub mod host_services;
-#[cfg(test)]
+#[cfg(all(test, feature = "web-host-services"))]
 mod host_services_tests;
 pub mod hydrate;
 #[cfg(feature = "multi-window")]
@@ -50,6 +51,7 @@ mod wasm_snapshot;
 #[cfg(target_arch = "wasm32")]
 mod wasm_wake;
 
+#[cfg(feature = "web-host-services")]
 pub use host_services::WebHostServices;
 pub use hydrate::{CapturedInteraction, HydrateTrigger, IslandHydrationScheduler, IslandSpec};
 

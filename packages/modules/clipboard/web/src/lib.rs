@@ -1,16 +1,15 @@
 //! Browser `wasm32` leaf provider for `SERVICE_CLIPBOARD` (`0x0010`).
 //!
 //! Uses a synchronous shadow buffer + DOM `copy`/`paste` listeners alongside an asynchronous
-//! `HandlerReply::Pending` path for `navigator.clipboard.readText()` managed through a
-//! `thread_local!` closure slab keyed by a globally unique atomic token mapped to
+//! `HandlerReply::Pending` path for `navigator.clipboard.readText()` managed through
+//! `nve_host_services::ReentrantSlotSlab` keyed by a globally unique atomic token mapped to
 //! `(instance_id, request_id)` (zero `unsafe impl Send`, zero cross-surface ID collisions,
 //! zero re-entrant closure UAF, zero leaked closures).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use std::any::{Any, TypeId};
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nve_abi::SERVICE_CLIPBOARD;
@@ -23,31 +22,8 @@ use nve_host_services::{
 };
 
 static NEXT_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
+#[cfg(any(target_arch = "wasm32", test))]
 static NEXT_READ_TOKEN: AtomicU64 = AtomicU64::new(1);
-
-/// Global-token registry mapping unique read tokens to `(instance_id, request_id)` across all
-/// mounted [`WebClipboard`] surfaces (used directly on native for deterministic multi-surface
-/// and re-entrant cancellation tests, and mirrored by the wasm32 closure slab).
-#[derive(Debug, Clone)]
-struct PendingReadEntry {
-    instance_id: u64,
-    request_id: u64,
-    shadow: Arc<Mutex<Option<String>>>,
-    done: CompletionSink,
-}
-
-#[derive(Default)]
-struct NativePendingReads {
-    entries: BTreeMap<u64, PendingReadEntry>,
-    active_token: Option<u64>,
-    deferred_drops: Vec<u64>,
-}
-
-static NATIVE_PENDING_READS: Mutex<NativePendingReads> = Mutex::new(NativePendingReads {
-    entries: BTreeMap::new(),
-    active_token: None,
-    deferred_drops: Vec::new(),
-});
 
 /// Snapshot of live clipboard closure/listener slab counts (for leak regression guards).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -60,12 +36,14 @@ pub struct ClipboardSlabCounts {
 
 /// Browser clipboard [`HostServiceHandler`] for [`SERVICE_CLIPBOARD`].
 ///
-/// All `!Send` JS closures live in a `thread_local!` slab indexed by `instance_id` / global
-/// read `token`, so `WebClipboard` is safely `Send + Sync` without any `unsafe impl`.
+/// All `!Send` JS closures live in a `thread_local!` [`nve_host_services::ReentrantSlotSlab`]
+/// indexed by `instance_id` / global read `token`, so `WebClipboard` is safely `Send + Sync`
+/// without any `unsafe impl`.
 pub struct WebClipboard {
     instance_id: u64,
     shadow: Arc<Mutex<Option<String>>>,
-    force_async_read: AtomicBool,
+    #[cfg(test)]
+    force_async_read: std::sync::atomic::AtomicBool,
 }
 
 impl Default for WebClipboard {
@@ -86,7 +64,8 @@ impl WebClipboard {
         Self {
             instance_id,
             shadow,
-            force_async_read: AtomicBool::new(false),
+            #[cfg(test)]
+            force_async_read: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -97,7 +76,8 @@ impl WebClipboard {
         Self {
             instance_id: NEXT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed),
             shadow,
-            force_async_read: AtomicBool::new(false),
+            #[cfg(test)]
+            force_async_read: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -105,11 +85,6 @@ impl WebClipboard {
     #[inline]
     pub fn instance_id(&self) -> u64 {
         self.instance_id
-    }
-
-    /// Enables simulated `HandlerReply::Pending` reads on native hosts for async lifecycle tests.
-    pub fn set_force_async_read(&self, enabled: bool) {
-        self.force_async_read.store(enabled, Ordering::Release);
     }
 
     /// Returns a snapshot of the synchronous shadow clipboard buffer.
@@ -135,99 +110,37 @@ impl WebClipboard {
             .is_some_and(|s| !s.is_empty())
     }
 
-    /// Lists globally unique in-flight async read tokens owned by this instance (native test helper).
-    pub fn pending_read_tokens(&self) -> Vec<u64> {
-        let st = NATIVE_PENDING_READS.lock().unwrap_or_else(|e| e.into_inner());
-        st.entries
-            .iter()
-            .filter_map(|(&token, e)| (e.instance_id == self.instance_id).then_some(token))
-            .collect()
-    }
-
-    /// Resolves a simulated native async read by its globally unique `token` (even when multiple
-    /// `WebClipboard` instances share the same per-app `request_id`), guarding against re-entrant
-    /// cancellation from inside completion wake callbacks.
-    pub fn resolve_pending_read_token(token: u64, text: Result<&str, ServiceError>) -> bool {
-        let entry = {
-            let mut st = NATIVE_PENDING_READS.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(e) = st.entries.get(&token).cloned() else {
-                return false;
-            };
-            st.active_token = Some(token);
-            e
-        };
-        match text {
-            Ok(txt) => {
-                *entry.shadow.lock().unwrap_or_else(|e| e.into_inner()) = Some(txt.to_owned());
-                match encode_read_text_response(Some(txt)) {
-                    Ok(payload) => {
-                        let _ = entry.done.complete_ok(entry.request_id, payload);
-                    }
-                    Err(err) => {
-                        let _ = entry.done.complete_err(entry.request_id, &err);
-                    }
-                }
-            }
-            Err(err) => {
-                let _ = entry.done.complete_err(entry.request_id, &err);
-            }
-        }
-        let mut st = NATIVE_PENDING_READS.lock().unwrap_or_else(|e| e.into_inner());
-        st.active_token = None;
-        let _ = st.entries.remove(&token);
-        let deferred = std::mem::take(&mut st.deferred_drops);
-        for id in deferred {
-            let _ = st.entries.remove(&id);
-        }
-        true
-    }
-
     /// Cancels all in-flight browser clipboard `readText()` Promises owned by this instance and
     /// drops their `Closure` entries without leaking (deferring any actively executing callback).
     pub fn cancel_pending(&self) {
         #[cfg(target_arch = "wasm32")]
         wasm_impl::cancel_for_instance(self.instance_id);
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let mut st = NATIVE_PENDING_READS.lock().unwrap_or_else(|e| e.into_inner());
-            let active = st.active_token;
-            let tokens: Vec<u64> = st
-                .entries
-                .iter()
-                .filter_map(|(&tok, e)| (e.instance_id == self.instance_id).then_some(tok))
-                .collect();
-            for tok in tokens {
-                if active == Some(tok) {
-                    st.deferred_drops.push(tok);
-                } else {
-                    let _ = st.entries.remove(&tok);
-                }
-            }
-        }
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        native_test_slab::cancel_for_instance(self.instance_id);
     }
 
     /// Drops `wasm-bindgen` closures for Promises that have already settled outside JS callbacks.
     pub fn reap_settled_closures() {
         #[cfg(target_arch = "wasm32")]
         wasm_impl::reap_settled();
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        native_test_slab::reap_settled();
     }
 
-    /// Returns current Rust and JS closure/listener slab counts (for leak verification).
+    /// Returns raw live Rust and JS closure/listener slab counts WITHOUT triggering a hidden reap
+    /// so leak tests verify automatic deferred reaping directly.
     pub fn debug_slab_counts() -> ClipboardSlabCounts {
         #[cfg(target_arch = "wasm32")]
         {
-            wasm_impl::reap_settled();
             wasm_impl::debug_slab_counts()
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(test, not(target_arch = "wasm32")))]
         {
-            let st = NATIVE_PENDING_READS.lock().unwrap_or_else(|e| e.into_inner());
-            ClipboardSlabCounts {
-                pending_reads: st.entries.len(),
-                dom_listeners: 0,
-                js_pending_reads: 0,
-                js_dom_listeners: 0,
-            }
+            native_test_slab::debug_slab_counts()
+        }
+        #[cfg(not(any(target_arch = "wasm32", test)))]
+        {
+            ClipboardSlabCounts::default()
         }
     }
 }
@@ -272,8 +185,10 @@ impl HostServiceHandler for WebClipboard {
     fn handle(
         &self,
         method_id: u32,
+        #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(unused_variables))]
         request_id: u64,
         request: &[u8],
+        #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(unused_variables))]
         done: &CompletionSink,
     ) -> Result<HandlerReply, ServiceError> {
         match method_id {
@@ -304,20 +219,16 @@ impl HostServiceHandler for WebClipboard {
                         return Ok(HandlerReply::Pending);
                     }
                 }
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(all(test, not(target_arch = "wasm32")))]
                 {
                     if self.force_async_read.load(Ordering::Acquire) {
                         let token = NEXT_READ_TOKEN.fetch_add(1, Ordering::Relaxed);
-                        let mut st =
-                            NATIVE_PENDING_READS.lock().unwrap_or_else(|e| e.into_inner());
-                        st.entries.insert(
+                        native_test_slab::insert(
                             token,
-                            PendingReadEntry {
-                                instance_id: self.instance_id,
-                                request_id,
-                                shadow: Arc::clone(&self.shadow),
-                                done: done.clone(),
-                            },
+                            self.instance_id,
+                            request_id,
+                            Arc::clone(&self.shadow),
+                            done.clone(),
                         );
                         return Ok(HandlerReply::Pending);
                     }
@@ -339,3 +250,167 @@ impl HostServiceHandler for WebClipboard {
 mod wasm;
 #[cfg(target_arch = "wasm32")]
 use wasm as wasm_impl;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod native_test_slab {
+    use std::sync::atomic::Ordering;
+    use std::sync::{Arc, Mutex};
+
+    use nve_clipboard::{decode_read_text_response, encode_read_text_response, METHOD_READ_TEXT};
+    use nve_host_services::{
+        CompletionSink, HandlerReply, HostServiceHandler, ReentrantSlotSlab, ServiceError,
+    };
+
+    use super::{ClipboardSlabCounts, WebClipboard};
+
+    #[derive(Clone)]
+    struct PendingReadEntry {
+        instance_id: u64,
+        request_id: u64,
+        shadow: Arc<Mutex<Option<String>>>,
+        done: CompletionSink,
+    }
+
+    static SLAB: Mutex<ReentrantSlotSlab<u64, PendingReadEntry>> =
+        Mutex::new(ReentrantSlotSlab::new());
+
+    pub(super) fn insert(
+        token: u64,
+        instance_id: u64,
+        request_id: u64,
+        shadow: Arc<Mutex<Option<String>>>,
+        done: CompletionSink,
+    ) {
+        SLAB.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            token,
+            PendingReadEntry {
+                instance_id,
+                request_id,
+                shadow,
+                done,
+            },
+        );
+    }
+
+    pub(super) fn cancel_for_instance(instance_id: u64) {
+        SLAB.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove_where(|_, e| e.instance_id == instance_id, |_| {});
+    }
+
+    pub(super) fn reap_settled() {
+        SLAB.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .reap_deferred();
+    }
+
+    pub(super) fn debug_slab_counts() -> ClipboardSlabCounts {
+        ClipboardSlabCounts {
+            pending_reads: SLAB.lock().unwrap_or_else(|e| e.into_inner()).len(),
+            dom_listeners: 0,
+            js_pending_reads: 0,
+            js_dom_listeners: 0,
+        }
+    }
+
+    fn tokens_for(instance_id: u64) -> Vec<u64> {
+        SLAB.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter_map(|(tok, e)| (e.instance_id == instance_id).then_some(*tok))
+            .collect()
+    }
+
+    fn resolve_token(token: u64, text: Result<&str, ServiceError>) -> bool {
+        let entry = {
+            let mut st = SLAB.lock().unwrap_or_else(|e| e.into_inner());
+            let Some((_, e)) = st.iter().find(|(k, _)| *k == token) else {
+                return false;
+            };
+            let cloned = e.clone();
+            st.enter(token);
+            cloned
+        };
+        struct LeaveGuard(u64);
+        impl Drop for LeaveGuard {
+            fn drop(&mut self) {
+                let mut st = SLAB.lock().unwrap_or_else(|e| e.into_inner());
+                if st.leave(self.0, true) {
+                    st.reap_deferred();
+                }
+            }
+        }
+        let _guard = LeaveGuard(token);
+        match text {
+            Ok(txt) => {
+                *entry.shadow.lock().unwrap_or_else(|e| e.into_inner()) = Some(txt.to_owned());
+                match encode_read_text_response(Some(txt)) {
+                    Ok(payload) => {
+                        let _ = entry.done.complete_ok(entry.request_id, payload);
+                    }
+                    Err(err) => {
+                        let _ = entry.done.complete_err(entry.request_id, &err);
+                    }
+                }
+            }
+            Err(err) => {
+                let _ = entry.done.complete_err(entry.request_id, &err);
+            }
+        }
+        true
+    }
+
+    #[test]
+    fn multi_surface_same_request_id_and_nested_reentrant_cancel_with_panic_recovery() {
+        let clip_a = Arc::new(WebClipboard::headless());
+        let clip_b = Arc::new(WebClipboard::headless());
+        clip_a.force_async_read.store(true, Ordering::Release);
+        clip_b.force_async_read.store(true, Ordering::Release);
+
+        let sink_a = CompletionSink::new();
+        let sink_b = CompletionSink::new();
+
+        assert!(sink_a.register_in_flight(1, 0x0010, METHOD_READ_TEXT));
+        assert!(sink_b.register_in_flight(1, 0x0010, METHOD_READ_TEXT));
+        assert_eq!(
+            clip_a.handle(METHOD_READ_TEXT, 1, &[], &sink_a).unwrap(),
+            HandlerReply::Pending
+        );
+        assert_eq!(
+            clip_b.handle(METHOD_READ_TEXT, 1, &[], &sink_b).unwrap(),
+            HandlerReply::Pending
+        );
+
+        let toks_a = tokens_for(clip_a.instance_id());
+        let toks_b = tokens_for(clip_b.instance_id());
+        assert_eq!(toks_a.len(), 1);
+        assert_eq!(toks_b.len(), 1);
+        assert_ne!(toks_a[0], toks_b[0]);
+
+        // Re-entrant cancel + panicking on_ready recovery: LeaveGuard unwinds and reaps cleanly.
+        let clip_a_reentrant = Arc::clone(&clip_a);
+        sink_a.set_on_ready(Some(Arc::new(move || {
+            clip_a_reentrant.cancel_pending();
+            panic!("simulated on_ready panic");
+        })));
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            resolve_token(toks_a[0], Ok("from-surface-A"))
+        }));
+        assert!(res.is_err());
+        assert!(resolve_token(toks_b[0], Ok("from-surface-B")));
+
+        let res_a = sink_a.take_completed_response(1).unwrap().unwrap();
+        let res_b = sink_b.take_completed_response(1).unwrap().unwrap();
+        assert_eq!(
+            decode_read_text_response(&res_a).unwrap().as_deref(),
+            Some("from-surface-A")
+        );
+        assert_eq!(
+            decode_read_text_response(&res_b).unwrap().as_deref(),
+            Some("from-surface-B")
+        );
+        assert!(tokens_for(clip_a.instance_id()).is_empty());
+        assert!(tokens_for(clip_b.instance_id()).is_empty());
+        assert_eq!(WebClipboard::debug_slab_counts().pending_reads, 0);
+    }
+}

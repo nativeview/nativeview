@@ -8,21 +8,27 @@
 
 use std::any::{Any, TypeId};
 use std::collections::{BTreeSet, VecDeque};
-use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[cfg(test)]
+use nve_abi::NveHostCallbacks;
 use nve_abi::{
-    NveBufferSlice, NveHostCallbacks, METHOD_WINDOW_REQUEST_FRAME, SERVICE_SYSTEM_ENV,
-    SERVICE_WINDOW,
+    NveHostEventBatchBuilder, METHOD_WINDOW_REQUEST_FRAME, SERVICE_SYSTEM_ENV, SERVICE_WINDOW,
 };
 use nve_clipboard::NativeClipboard;
 use nve_filesystem::NativeFilesystem;
 use nve_haptics::NativeHaptics;
+#[cfg(test)]
+use nve_host_services::OversizedRetryCache;
 use nve_host_services::{
-    dispatch_ffi_channel_publish, dispatch_ffi_invoke, pack_typed, HostEvent, HostServiceProvider,
-    HostServiceRegistry, InvokeResult, ServiceError, TypedEventBus,
+    pack_typed, CompletionSink, HostEvent, HostServiceProvider, HostServiceRegistry, InvokeResult,
+    ServiceError, TypedEventBus,
 };
+
+#[path = "host_services_ffi.rs"]
+mod ffi;
+pub use ffi::SkiaSlotHostBinding;
 use nve_interop::{WindowCommand, WindowHandleId, WindowLifecycleEvent};
 use nve_linking::NativeLinking;
 use nve_secure_store::NativeSecureStore;
@@ -161,6 +167,16 @@ pub struct SkiaHostServices {
     cached_env_typed: (TypeId, Arc<dyn Any + Send + Sync>),
     wake_sink: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pending_app_wake: AtomicBool,
+    #[cfg(test)]
+    retry_cache: OversizedRetryCache,
+}
+
+impl Drop for SkiaHostServices {
+    fn drop(&mut self) {
+        if let Some(cs) = self.inner.host_completion_sink() {
+            cs.set_on_ready(None);
+        }
+    }
 }
 
 impl SkiaHostServices {
@@ -186,8 +202,8 @@ impl SkiaHostServices {
         let initial_locale = env_client.get_locale().unwrap_or_default();
 
         let typed_events = Arc::new(TypedEventBus::new());
-        SystemEnvBridge::publish_theme(&typed_events, initial_theme);
-        SystemEnvBridge::publish_locale(&typed_events, initial_locale.clone());
+        SystemEnvBridge::publish_theme_snapshot(&typed_events, initial_theme);
+        SystemEnvBridge::publish_locale_snapshot(&typed_events, initial_locale.clone());
 
         let cached_env = Arc::new(SkiaSystemEnvBackend {
             theme: Mutex::new(initial_theme),
@@ -207,18 +223,22 @@ impl SkiaHostServices {
             cached_env_typed,
             wake_sink: Mutex::new(None),
             pending_app_wake: AtomicBool::new(false),
+            #[cfg(test)]
+            retry_cache: OversizedRetryCache::new(),
         })
+    }
+
+    /// Allocates an owner-scoped C-ABI binding for one [`crate::window::HotAppSlot`] generation.
+    pub fn new_slot_binding(self: &Arc<Self>) -> Arc<SkiaSlotHostBinding> {
+        SkiaSlotHostBinding::new(Arc::clone(self))
     }
 
     /// Returns a C-ABI [`NveHostCallbacks`] table whose `host_ctx` points to this `Arc`'s
     /// immovable heap allocation. Valid for as long as at least one `Arc<SkiaHostServices>`
     /// clone remains alive.
+    #[cfg(test)]
     pub fn callbacks(self: &Arc<Self>) -> NveHostCallbacks {
-        NveHostCallbacks {
-            host_ctx: Arc::as_ptr(self) as *mut c_void,
-            invoke: Some(skia_host_invoke),
-            channel_publish: Some(skia_host_channel_publish),
-        }
+        ffi::direct_service_callbacks(self)
     }
 
     /// Attaches a `winit` [`EventLoopProxy`] as the live window command sink and async frame wake
@@ -234,16 +254,43 @@ impl SkiaHostServices {
     }
 
     /// Attaches an async frame wake callback invoked when an app calls
-    /// `NveHostCallbacks::invoke(SERVICE_WINDOW, METHOD_WINDOW_REQUEST_FRAME)`.
+    /// `NveHostCallbacks::invoke(SERVICE_WINDOW, METHOD_WINDOW_REQUEST_FRAME)` or when any
+    /// asynchronous host-service [`CompletionSink`] record becomes ready.
     pub fn attach_wake_sink(&self, sink: Arc<dyn Fn() + Send + Sync>) {
-        let fire_now = {
+        let mut fire_now = {
             let mut guard = self.wake_sink.lock().unwrap_or_else(|e| e.into_inner());
             *guard = Some(Arc::clone(&sink));
             self.pending_app_wake.load(Ordering::Acquire)
         };
+        if let Some(cs) = self.inner.host_completion_sink() {
+            let cb = Arc::clone(&sink);
+            cs.set_on_ready(Some(Arc::new(move || {
+                cb();
+            })));
+            if cs.queued_count() > 0 {
+                fire_now = true;
+            }
+        }
         if fire_now {
             sink();
         }
+    }
+
+    /// Drains queued async responses owned by `owner_tag` (plus unscoped push/channel events)
+    /// into a reusable `builder`, returning the number of encoded records.
+    pub fn drain_batch_for_owner_into(
+        &self,
+        owner_tag: u64,
+        builder: &mut NveHostEventBatchBuilder,
+    ) -> usize {
+        let Some(cs) = self.inner.host_completion_sink() else {
+            return 0;
+        };
+        if cs.queued_count() == 0 {
+            return 0;
+        }
+        cs.drain_batch_for_owner_into(owner_tag, builder)
+            .unwrap_or(0)
     }
 
     /// Marks an asynchronous frame wake pending and invokes the attached wake sink once per
@@ -372,12 +419,12 @@ impl SkiaHostServices {
             guard.scale_factor_x100 = scale_to_x100(scale_factor);
             *guard
         };
-        SystemEnvBridge::publish_theme(&self.typed_events, updated);
+        SystemEnvBridge::publish_theme_snapshot(&self.typed_events, updated);
         updated
     }
 
     /// Updates `scale_factor_x100` on the cached theme snapshot if it changed, publishing the
-    /// typed snapshot onto [`TypedEventBus`].
+    /// typed snapshot onto [`TypedEventBus`] (notify-only; zero pull-queue accumulation).
     pub fn update_scale_factor(&self, scale_factor: f32) -> Option<ThemeSnapshot> {
         let next_x100 = scale_to_x100(scale_factor);
         let updated = {
@@ -392,7 +439,7 @@ impl SkiaHostServices {
             guard.scale_factor_x100 = next_x100;
             *guard
         };
-        SystemEnvBridge::publish_theme(&self.typed_events, updated);
+        SystemEnvBridge::publish_theme_snapshot(&self.typed_events, updated);
         Some(updated)
     }
 
@@ -407,38 +454,31 @@ impl SkiaHostServices {
                 .unwrap_or_else(|e| e.into_inner());
             *guard = locale.clone();
         }
-        SystemEnvBridge::publish_locale(&self.typed_events, locale.clone());
+        SystemEnvBridge::publish_locale_snapshot(&self.typed_events, locale.clone());
         locale
     }
-    /// Cancels all in-flight asynchronous requests owned by the underlying provider.
-    pub fn cancel_pending(&self) -> usize {
-        self.inner.cancel_pending()
+
+    /// Discards in-flight asynchronous requests and queued responses belonging ONLY to `owner_tag`
+    /// without queuing `Cancelled` records or touching sibling windows.
+    pub fn discard_pending_for_owner(&self, owner_tag: u64) -> usize {
+        self.inner.discard_pending_for_owner(owner_tag)
     }
 }
 
 impl HostServiceProvider for SkiaHostServices {
-    fn invoke_raw(
+    fn invoke_raw_with_id(
         &self,
         service_id: u32,
         method_id: u32,
+        request_id: u64,
         request: &[u8],
     ) -> Result<InvokeResult, ServiceError> {
-        if service_id == SERVICE_WINDOW {
-            if method_id == METHOD_WINDOW_REQUEST_FRAME {
-                self.request_frame_wake();
-                return Ok(InvokeResult::Ready(Vec::new().into()));
-            }
-            return Err(ServiceError::Unsupported);
-        }
-        if service_id == SERVICE_SYSTEM_ENV {
-            return dispatch_system_env_ffi(&*self.cached_env, method_id, request)
-                .map(|bytes| InvokeResult::Ready(bytes.into()));
-        }
-        self.inner.invoke_raw(service_id, method_id, request)
+        self.invoke_raw_with_id_for_owner(0, service_id, method_id, request_id, request)
     }
 
-    fn invoke_raw_with_id(
+    fn invoke_raw_with_id_for_owner(
         &self,
+        owner_tag: u64,
         service_id: u32,
         method_id: u32,
         request_id: u64,
@@ -456,7 +496,7 @@ impl HostServiceProvider for SkiaHostServices {
                 .map(|bytes| InvokeResult::Ready(bytes.into()));
         }
         self.inner
-            .invoke_raw_with_id(service_id, method_id, request_id, request)
+            .invoke_raw_with_id_for_owner(owner_tag, service_id, method_id, request_id, request)
     }
 
     fn channel_publish(
@@ -474,6 +514,10 @@ impl HostServiceProvider for SkiaHostServices {
 
     fn typed_event_bus(&self) -> Option<&TypedEventBus> {
         Some(&self.typed_events)
+    }
+
+    fn host_completion_sink(&self) -> Option<&CompletionSink> {
+        self.inner.host_completion_sink()
     }
 
     fn typed_service(
@@ -500,32 +544,12 @@ impl HostServiceProvider for SkiaHostServices {
     fn cancel_pending(&self) -> usize {
         self.inner.cancel_pending()
     }
-}
 
-unsafe extern "C" fn skia_host_invoke(
-    host_ctx: *mut c_void,
-    service_id: u32,
-    method_id: u32,
-    request_id: u64,
-    request: NveBufferSlice,
-    out_buf: *mut u8,
-    out_cap: usize,
-    out_len: *mut usize,
-) -> i32 {
-    // SAFETY: `host_ctx` is a pinned `Arc<SkiaHostServices>` pointer from `SkiaHostServices::callbacks`.
-    unsafe {
-        dispatch_ffi_invoke::<SkiaHostServices>(
-            host_ctx, service_id, method_id, request_id, request, out_buf, out_cap, out_len,
-        )
+    fn discard_pending(&self) -> usize {
+        self.inner.discard_pending()
     }
-}
 
-unsafe extern "C" fn skia_host_channel_publish(
-    host_ctx: *mut c_void,
-    channel_id: u32,
-    flags: u32,
-    payload: NveBufferSlice,
-) -> i32 {
-    // SAFETY: `host_ctx` is a pinned `Arc<SkiaHostServices>` pointer from `SkiaHostServices::callbacks`.
-    unsafe { dispatch_ffi_channel_publish::<SkiaHostServices>(host_ctx, channel_id, flags, payload) }
+    fn discard_pending_for_owner(&self, owner_tag: u64) -> usize {
+        self.inner.discard_pending_for_owner(owner_tag)
+    }
 }

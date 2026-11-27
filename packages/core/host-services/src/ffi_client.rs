@@ -4,7 +4,6 @@
 //! retries once with an exact-sized heap buffer on `NVE_HOST_BUFFER_TOO_SMALL`, and resolves
 //! async requests and host events directly via [`RequestTable`] and [`TypedEventBus`].
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{
@@ -16,12 +15,11 @@ use nve_interop::{ChannelPayload, NveChannelBus, PayloadEncoding};
 use crate::error::ServiceError;
 use crate::events::TypedEventBus;
 use crate::provider::{
-    HostChannelEvent, HostEvent, HostPushEvent, HostServiceProvider, InvokeResult, ResponseBuf,
+    next_host_request_id, HostChannelEvent, HostEvent, HostPushEvent, HostServiceProvider,
+    InvokeResult, ResponseBuf,
 };
 pub use crate::provider::FFI_STACK_BUF_SIZE;
 pub use crate::request_table::RequestTable;
-
-static NEXT_FFI_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Defensive cap (64 MiB) against a buggy or hostile host requesting unbounded retry allocation.
 pub const FFI_MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
@@ -98,7 +96,7 @@ impl FfiHostServices {
             let should_cancel = callbacks.is_none() || guard.callbacks.is_some();
             guard.callbacks = callbacks;
             if should_cancel {
-                guard.requests.cancel_all_pending()
+                guard.requests.cancel_all_pending().1
             } else {
                 Vec::new()
             }
@@ -108,17 +106,17 @@ impl FfiHostServices {
         }
     }
 
-    /// Cancels all in-flight pending requests as [`ServiceError::Cancelled`].
+    /// Cancels all in-flight pending requests (both callback-bearing and polled) as
+    /// [`ServiceError::Cancelled`], returning the total count cancelled.
     pub fn cancel_all_pending(&self) -> usize {
-        let cancelled = {
+        let (total, cancelled) = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.requests.cancel_all_pending()
         };
-        let count = cancelled.len();
         for cb in cancelled {
             cb(Err(ServiceError::Cancelled));
         }
-        count
+        total
     }
 
     /// Validates and routes a canonical `NveHostEventBatch` (`NVHB` v1) byte slice over a single
@@ -179,6 +177,12 @@ impl FfiHostServices {
         guard.requests.pending_count()
     }
 
+    /// Total number of slots currently occupied in [`RequestTable`] (pending + uncollected completed).
+    pub fn total_request_slot_count(&self) -> usize {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.requests.total_slot_count()
+    }
+
     /// Invokes a host method and registers `on_complete` for async resolution.
     /// If the host completes synchronously, `on_complete` is invoked immediately.
     pub fn invoke_with_callback<F>(
@@ -200,9 +204,14 @@ impl FfiHostServices {
         // `resolve_async_response` can never race ahead and be overwritten.
         {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard
+            if !guard
                 .requests
-                .register_pending(request_id, Some(Box::new(on_complete)));
+                .register_pending(request_id, Some(Box::new(on_complete)))
+            {
+                return Err(ServiceError::InvalidArg(format!(
+                    "duplicate pending request_id {request_id}"
+                )));
+            }
         }
 
         match self.exec_invoke_with_retry(
@@ -216,7 +225,7 @@ impl FfiHostServices {
             Ok(InvokeResult::Ready(bytes)) => {
                 let callback = {
                     let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.requests.cancel_pending(request_id)
+                    guard.requests.remove_sync_slot(request_id)
                 };
                 if let Some(cb) = callback {
                     cb(Ok(bytes.into_vec()));
@@ -227,7 +236,7 @@ impl FfiHostServices {
             Err(err) => {
                 let callback = {
                     let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.requests.cancel_pending(request_id)
+                    guard.requests.remove_sync_slot(request_id)
                 };
                 if let Some(cb) = callback {
                     cb(Err(err.clone()));
@@ -296,8 +305,12 @@ impl FfiHostServices {
     fn prepare_invoke(&self) -> Result<(NveHostCallbacks, u64), ServiceError> {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let cb = guard.callbacks.ok_or(ServiceError::Unsupported)?;
-        let req_id = NEXT_FFI_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
-        Ok((cb, req_id))
+        Ok((cb, next_host_request_id()))
+    }
+
+    fn current_callbacks(&self) -> Result<NveHostCallbacks, ServiceError> {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.callbacks.ok_or(ServiceError::Unsupported)
     }
 
     fn exec_invoke_with_retry(
@@ -388,7 +401,7 @@ impl FfiHostServices {
 
 impl Drop for FfiHostServices {
     fn drop(&mut self) {
-        let cancelled = self
+        let (_, cancelled) = self
             .state
             .get_mut()
             .unwrap_or_else(|e| e.into_inner())
@@ -401,19 +414,24 @@ impl Drop for FfiHostServices {
 }
 
 impl HostServiceProvider for FfiHostServices {
-    fn invoke_raw(
+    fn invoke_raw_with_id(
         &self,
         service_id: u32,
         method_id: u32,
+        request_id: u64,
         request: &[u8],
     ) -> Result<InvokeResult, ServiceError> {
-        let (cb, request_id) = self.prepare_invoke()?;
+        let cb = self.current_callbacks()?;
         let Some(invoke_fn) = cb.invoke else {
             return Err(ServiceError::Unsupported);
         };
         {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.requests.register_pending(request_id, None);
+            if !guard.requests.register_pending(request_id, None) {
+                return Err(ServiceError::InvalidArg(format!(
+                    "duplicate pending request_id {request_id}"
+                )));
+            }
         }
         let res = self.exec_invoke_with_retry(
             cb.host_ctx,
@@ -425,7 +443,7 @@ impl HostServiceProvider for FfiHostServices {
         );
         if !matches!(res, Ok(InvokeResult::Pending { .. })) {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let _ = guard.requests.cancel_pending(request_id);
+            let _ = guard.requests.remove_sync_slot(request_id);
         }
         res
     }

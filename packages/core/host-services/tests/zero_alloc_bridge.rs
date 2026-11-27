@@ -387,25 +387,24 @@ fn oversized_records_never_stall_queue_and_partial_drain_rearms_wake() {
     assert_eq!((recs[2].request_id, recs[2].status, recs[2].payload), (3, NveHostStatus::Ok, b"good-3".as_slice()));
 
     // Verify u16::MAX cap stops cleanly without dropping records and re-arms on_ready!
+    let large_sink = CompletionSink::with_max_queued_records(usize::from(u16::MAX) + 4);
     let mut prefilled = NveHostEventBatchBuilder::with_capacity(64);
-    // Simulate a builder with only 1 slot remaining by filling 65_534 records? Faster: test exact u16::MAX + 2 records.
-    sink.set_on_ready(None);
     for i in 0..(usize::from(u16::MAX) + 2) {
-        sink.push_event(SERVICE_SYSTEM_ENV, i as u32, Vec::new());
+        large_sink.push_event(SERVICE_SYSTEM_ENV, i as u32, Vec::new());
     }
     let rearm_wakes = Arc::new(AtomicUsize::new(0));
     let rw = Arc::clone(&rearm_wakes);
-    sink.set_on_ready(Some(Arc::new(move || {
+    large_sink.set_on_ready(Some(Arc::new(move || {
         rw.fetch_add(1, Ordering::SeqCst);
     })));
-    let first = sink.drain_batch_into(&mut prefilled).expect("drain max");
+    let first = large_sink.drain_batch_into(&mut prefilled).expect("drain max");
     assert_eq!(first, usize::from(u16::MAX));
-    assert_eq!(sink.queued_count(), 2);
+    assert_eq!(large_sink.queued_count(), 2);
     assert_eq!(rearm_wakes.load(Ordering::SeqCst), 1, "remaining records must re-fire on_ready");
     prefilled.clear();
-    let second = sink.drain_batch_into(&mut prefilled).expect("drain rest");
+    let second = large_sink.drain_batch_into(&mut prefilled).expect("drain rest");
     assert_eq!(second, 2);
-    assert_eq!(sink.queued_count(), 0);
+    assert_eq!(large_sink.queued_count(), 0);
 }
 
 #[test]
@@ -464,5 +463,176 @@ fn drain_batch_into_reused_builder_performs_zero_heap_allocs() {
     assert_eq!(
         allocs, 0,
         "steady-state single-in-flight complete + drain_batch_into into reused builder must do 0 allocs"
+    );
+}
+
+#[test]
+fn sync_roundtrip_stays_zero_alloc_with_pending_requests_live_and_oversized_retry_runs_once() {
+    struct MixedHandler {
+        oversized_calls: Arc<AtomicUsize>,
+        seen_pending_id: Arc<Mutex<Option<u64>>>,
+    }
+    impl HostServiceHandler for MixedHandler {
+        fn service_id(&self) -> u32 {
+            SERVICE_CLIPBOARD
+        }
+        fn handle(
+            &self,
+            method_id: u32,
+            request_id: u64,
+            request: &[u8],
+            _done: &CompletionSink,
+        ) -> Result<HandlerReply, ServiceError> {
+            match method_id {
+                1 => Ok(HandlerReply::Ready(ResponseBuf::from_slice_or_vec(request))),
+                2 => {
+                    *self.seen_pending_id.lock().unwrap() = Some(request_id);
+                    Ok(HandlerReply::Pending)
+                }
+                3 => {
+                    self.oversized_calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(HandlerReply::ready(vec![0x5Au8; 5 * 1024]))
+                }
+                _ => Err(ServiceError::Unsupported),
+            }
+        }
+    }
+
+    let oversized_calls = Arc::new(AtomicUsize::new(0));
+    let seen_pending_id = Arc::new(Mutex::new(None));
+    let reg = Arc::new(HostServiceRegistry::new().with_handler(MixedHandler {
+        oversized_calls: Arc::clone(&oversized_calls),
+        seen_pending_id: Arc::clone(&seen_pending_id),
+    }));
+    let bridge = HostCallbackBridge::new(Arc::clone(&reg));
+    let ffi = FfiHostServices::with_callbacks(bridge.callbacks());
+
+    // 1. Caller-chosen request_id passes through bridge intact (Pending.request_id == caller_id).
+    let res = ffi
+        .invoke_raw_with_id(SERVICE_CLIPBOARD, 2, 42_007, &[])
+        .expect("pending with explicit caller_id");
+    assert_eq!(res, InvokeResult::Pending { request_id: 42_007 });
+    assert_eq!(*seen_pending_id.lock().unwrap(), Some(42_007));
+
+    // Add a second long-lived Pending request; sync calls MUST STILL perform 0 heap allocs.
+    let res2 = ffi
+        .invoke_raw_with_id(SERVICE_CLIPBOARD, 2, 42_008, &[])
+        .expect("second pending");
+    assert_eq!(res2, InvokeResult::Pending { request_id: 42_008 });
+    assert_eq!(reg.completion_sink().in_flight_count(), 2);
+    assert_eq!(ffi.pending_request_count(), 2);
+
+    let req = b"sync-while-pending-live";
+    let allocs = count_thread_allocs(|| {
+        for _ in 0..16 {
+            let out = ffi.invoke_sync(SERVICE_CLIPBOARD, 1, req).expect("sync ok");
+            assert!(out.is_inline());
+            assert_eq!(out.as_slice(), req);
+        }
+    });
+    assert_eq!(
+        allocs, 0,
+        "sync C-ABI invoke must stay 0-alloc even while multiple Pending requests are live"
+    );
+
+    // 2. Oversized (> 4 KiB) BufferTooSmall retry MUST execute the handler EXACTLY ONCE.
+    let big = ffi
+        .invoke_sync(SERVICE_CLIPBOARD, 3, &[])
+        .expect("5 KiB oversized sync response");
+    assert_eq!(big.len(), 5 * 1024);
+    assert!(big.as_slice().iter().all(|&b| b == 0x5A));
+    assert_eq!(
+        oversized_calls.load(Ordering::SeqCst),
+        1,
+        "oversized BufferTooSmall retry must serve cached response without re-invoking handler"
+    );
+
+    // 3. Polled pending requests are counted and cleaned on cancel_pending (zero slot leaks).
+    assert_eq!(ffi.cancel_pending(), 2);
+    assert_eq!(ffi.pending_request_count(), 0);
+    assert_eq!(ffi.total_request_slot_count(), 0);
+}
+
+#[test]
+fn completion_sink_caps_depth_and_byte_budget_and_request_table_rejects_dup_and_sync_race() {
+    // 1. CompletionSink depth cap prefers evicting Push over Response.
+    let sink = CompletionSink::with_max_queued_records(4);
+    assert!(sink.register_in_flight(10, SERVICE_CLIPBOARD, 1));
+    assert!(sink.complete_ok(10, b"resp-10".to_vec()));
+    for i in 0..10u32 {
+        sink.push_event(SERVICE_SYSTEM_ENV, i, vec![i as u8; 8]);
+    }
+    assert_eq!(sink.queued_count(), 4);
+    assert_eq!(sink.dropped_overflow_count(), 7);
+    let batch = sink.drain_batch().expect("bounded batch");
+    let parsed = NveHostEventBatchRef::parse(&batch).unwrap();
+    let recs: Vec<_> = parsed.iter().collect();
+    assert_eq!(recs.len(), 4);
+    assert_eq!(
+        recs[0].request_id, 10,
+        "overflow eviction must preserve Response over older Push records"
+    );
+
+    // 2. Byte-budgeted drain stops at budget, re-arms on_ready, and drains single >budget record.
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_c = Arc::clone(&wakes);
+    let sink2 = CompletionSink::new();
+    sink2.push_event(SERVICE_SYSTEM_ENV, 1, vec![1u8; 300]);
+    sink2.push_event(SERVICE_SYSTEM_ENV, 2, vec![2u8; 100]);
+    sink2.push_event(SERVICE_SYSTEM_ENV, 3, vec![3u8; 100]);
+    sink2.set_on_ready(Some(Arc::new(move || {
+        wakes_c.fetch_add(1, Ordering::SeqCst);
+    })));
+    let mut b = NveHostEventBatchBuilder::with_capacity(512);
+    // Budget 200B: first record is 336B (> budget), must still drain 1 record when written == 0!
+    assert_eq!(sink2.drain_batch_into_with_budget(&mut b, 200).unwrap(), 1);
+    assert_eq!(sink2.queued_count(), 2);
+    assert_eq!(wakes.load(Ordering::SeqCst), 1);
+    b.clear();
+    // Next budget 200B fits record 2 (136B) but stops before record 3 (272B > 200B).
+    assert_eq!(sink2.drain_batch_into_with_budget(&mut b, 200).unwrap(), 1);
+    assert_eq!(sink2.queued_count(), 1);
+    assert_eq!(wakes.load(Ordering::SeqCst), 2);
+    b.clear();
+    assert_eq!(sink2.drain_batch_into_with_budget(&mut b, 200).unwrap(), 1);
+    assert_eq!(sink2.queued_count(), 0);
+
+    // 3. RequestTable duplicate rejection + interleaved bind(None) during sync invoke leaves 0 slots.
+    let mut tbl = nve_host_services::RequestTable::new();
+    assert!(tbl.register_pending(7, None));
+    assert!(!tbl.register_pending(7, None));
+    let (cancelled, cbs) = tbl.cancel_all_pending();
+    assert_eq!(cancelled, 1);
+    assert!(cbs.is_empty());
+    assert_eq!(tbl.total_slot_count(), 0);
+
+    let ffi_race = Arc::new(FfiHostServices::new());
+    struct UnbindOnInvoke(Arc<FfiHostServices>);
+    impl HostServiceProvider for UnbindOnInvoke {
+        fn invoke_raw_with_id(
+            &self,
+            _: u32,
+            _: u32,
+            _: u64,
+            _: &[u8],
+        ) -> Result<InvokeResult, ServiceError> {
+            self.0.bind(None);
+            Ok(InvokeResult::Ready(ResponseBuf::from_slice_or_vec(b"ok")))
+        }
+        fn channel_publish(&self, _: u32, _: bool, _: &[u8]) -> Result<(), ServiceError> {
+            Ok(())
+        }
+        fn poll_host_events(&self) -> Vec<nve_host_services::HostEvent> {
+            Vec::new()
+        }
+    }
+    let race_bridge = HostCallbackBridge::new(UnbindOnInvoke(Arc::clone(&ffi_race)));
+    ffi_race.bind(Some(race_bridge.callbacks()));
+    let out = ffi_race.invoke_sync(SERVICE_CLIPBOARD, 1, &[]).unwrap();
+    assert_eq!(out.as_slice(), b"ok");
+    assert_eq!(
+        ffi_race.total_request_slot_count(),
+        0,
+        "racing bind(None) during sync invoke_raw must not strand Completed(Cancelled) zombie slot"
     );
 }

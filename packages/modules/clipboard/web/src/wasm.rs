@@ -1,10 +1,11 @@
-//! Browser `wasm32` `wasm-bindgen` glue & re-entrant-safe closure slab for `nve-clipboard-web`.
+//! Browser `wasm32` `wasm-bindgen` glue & re-entrant-safe [`ReentrantSlotSlab`] for
+//! `nve-clipboard-web`, with automatic deferred reaping on callback unwind.
 
 use std::cell::{Cell, RefCell};
 use std::sync::{Arc, Mutex};
 
 use nve_clipboard::encode_read_text_response;
-use nve_host_services::{CompletionSink, ServiceError};
+use nve_host_services::{CompletionSink, ReentrantSlotSlab, ServiceError};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 
@@ -95,6 +96,15 @@ export function nve_web_clip_pending_count() {
 export function nve_web_clip_listener_count() {
   return clipListeners.size;
 }
+
+export function nve_web_clip_schedule_reap(cb) {
+  const run = () => { try { cb(); } catch (_) {} };
+  if (typeof queueMicrotask === 'function') {
+    queueMicrotask(run);
+  } else {
+    Promise.resolve().then(run);
+  }
+}
 ")]
 extern "C" {
     fn nve_web_clip_write(text: &str);
@@ -104,59 +114,55 @@ extern "C" {
     fn nve_web_clip_detach(inst_id: f64);
     fn nve_web_clip_pending_count() -> u32;
     fn nve_web_clip_listener_count() -> u32;
+    fn nve_web_clip_schedule_reap(cb: &JsValue);
 }
 
 type TextClosure = Closure<dyn FnMut(String)>;
 
 struct PendingReadSlot {
-    token: u64,
     instance_id: u64,
     _on_ok: TextClosure,
     _on_err: TextClosure,
 }
 
 thread_local! {
-    static PENDING_READS: RefCell<Vec<PendingReadSlot>> = const { RefCell::new(Vec::new()) };
-    static SETTLED_TOKENS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
-    static ACTIVE_READ_TOKEN: Cell<Option<u64>> = const { Cell::new(None) };
-    static DOM_LISTENERS: RefCell<Vec<(u64, TextClosure)>> = const { RefCell::new(Vec::new()) };
-    static ACTIVE_LISTENER_ID: Cell<Option<u64>> = const { Cell::new(None) };
-    static DEFERRED_DETACH_IDS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    static PENDING_READS: RefCell<ReentrantSlotSlab<u64, PendingReadSlot>> =
+        const { RefCell::new(ReentrantSlotSlab::new()) };
+    static DOM_LISTENERS: RefCell<ReentrantSlotSlab<u64, TextClosure>> =
+        const { RefCell::new(ReentrantSlotSlab::new()) };
+    static REAP_SCHEDULED: Cell<bool> = const { Cell::new(false) };
+    static REAP_CLOSURE: Closure<dyn FnMut()> = Closure::new(|| {
+        REAP_SCHEDULED.with(|f| f.set(false));
+        reap_settled();
+    });
 }
 
-struct ActiveReadGuard {
-    token: u64,
-    prev: Option<u64>,
-}
-
-impl ActiveReadGuard {
-    fn enter(token: u64) -> Self {
-        let prev = ACTIVE_READ_TOKEN.with(|c| c.replace(Some(token)));
-        Self { token, prev }
+fn schedule_deferred_reap() {
+    if REAP_SCHEDULED.with(|f| f.replace(true)) {
+        return;
     }
+    REAP_CLOSURE.with(|cb| nve_web_clip_schedule_reap(cb.as_ref()));
 }
+
+struct ActiveReadGuard(u64);
 
 impl Drop for ActiveReadGuard {
     fn drop(&mut self) {
-        ACTIVE_READ_TOKEN.with(|c| c.set(self.prev));
-        SETTLED_TOKENS.with(|ids| ids.borrow_mut().push(self.token));
+        let needs_reap = PENDING_READS.with(|slab| slab.borrow_mut().leave(self.0, true));
+        if needs_reap {
+            schedule_deferred_reap();
+        }
     }
 }
 
-struct ActiveListenerGuard {
-    prev: Option<u64>,
-}
-
-impl ActiveListenerGuard {
-    fn enter(instance_id: u64) -> Self {
-        let prev = ACTIVE_LISTENER_ID.with(|c| c.replace(Some(instance_id)));
-        Self { prev }
-    }
-}
+struct ActiveListenerGuard(u64);
 
 impl Drop for ActiveListenerGuard {
     fn drop(&mut self) {
-        ACTIVE_LISTENER_ID.with(|c| c.set(self.prev));
+        let needs_reap = DOM_LISTENERS.with(|slab| slab.borrow_mut().leave(self.0, false));
+        if needs_reap {
+            schedule_deferred_reap();
+        }
     }
 }
 
@@ -167,106 +173,31 @@ pub(crate) fn write_text(text: &str) {
 pub(crate) fn attach_dom_listeners(instance_id: u64, shadow: Arc<Mutex<Option<String>>>) {
     reap_settled();
     let cb = Closure::<dyn FnMut(String)>::new(move |txt: String| {
-        let _guard = ActiveListenerGuard::enter(instance_id);
+        DOM_LISTENERS.with(|slab| slab.borrow_mut().enter(instance_id));
+        let _guard = ActiveListenerGuard(instance_id);
         *shadow.lock().unwrap_or_else(|e| e.into_inner()) = Some(txt);
     });
     nve_web_clip_attach(instance_id as f64, cb.as_ref());
-    DOM_LISTENERS.with(|list| {
-        let mut guard = list.borrow_mut();
-        guard.retain(|(id, _)| *id != instance_id);
-        guard.push((instance_id, cb));
-    });
+    DOM_LISTENERS.with(|slab| slab.borrow_mut().insert(instance_id, cb));
 }
 
 pub(crate) fn detach_dom_listeners(instance_id: u64) {
     nve_web_clip_detach(instance_id as f64);
-    let active = ACTIVE_LISTENER_ID.with(Cell::get);
-    if active == Some(instance_id) {
-        DEFERRED_DETACH_IDS.with(|ids| ids.borrow_mut().push(instance_id));
-        return;
-    }
-    DOM_LISTENERS.with(|list| {
-        list.borrow_mut().retain(|(id, _)| *id != instance_id);
-    });
+    DOM_LISTENERS.with(|slab| slab.borrow_mut().remove_or_defer(instance_id));
 }
 
 pub(crate) fn reap_settled() {
-    let active_read = ACTIVE_READ_TOKEN.with(Cell::get);
-    let settled: Vec<u64> = SETTLED_TOKENS.with(|ids| std::mem::take(&mut *ids.borrow_mut()));
-    if !settled.is_empty() {
-        let mut still_active = Vec::new();
-        PENDING_READS.with(|list| {
-            list.borrow_mut().retain(|slot| {
-                if settled.contains(&slot.token) {
-                    if active_read == Some(slot.token) {
-                        still_active.push(slot.token);
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    true
-                }
-            });
-        });
-        if !still_active.is_empty() {
-            SETTLED_TOKENS.with(|ids| ids.borrow_mut().extend(still_active));
-        }
-    }
-    let active_listener = ACTIVE_LISTENER_ID.with(Cell::get);
-    let deferred_dom: Vec<u64> =
-        DEFERRED_DETACH_IDS.with(|ids| std::mem::take(&mut *ids.borrow_mut()));
-    if !deferred_dom.is_empty() {
-        let mut still_active = Vec::new();
-        DOM_LISTENERS.with(|list| {
-            list.borrow_mut().retain(|(id, _)| {
-                if deferred_dom.contains(id) {
-                    if active_listener == Some(*id) {
-                        still_active.push(*id);
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    true
-                }
-            });
-        });
-        if !still_active.is_empty() {
-            DEFERRED_DETACH_IDS.with(|ids| ids.borrow_mut().extend(still_active));
-        }
-    }
+    PENDING_READS.with(|slab| slab.borrow_mut().reap_deferred());
+    DOM_LISTENERS.with(|slab| slab.borrow_mut().reap_deferred());
 }
 
 pub(crate) fn cancel_for_instance(instance_id: u64) {
-    reap_settled();
-    let active = ACTIVE_READ_TOKEN.with(Cell::get);
-    let to_cancel: Vec<u64> = PENDING_READS.with(|list| {
-        list.borrow()
-            .iter()
-            .filter_map(|slot| (slot.instance_id == instance_id).then_some(slot.token))
-            .collect()
+    PENDING_READS.with(|slab| {
+        slab.borrow_mut().remove_where(
+            |_, slot| slot.instance_id == instance_id,
+            |token| nve_web_clip_cancel(token as f64),
+        );
     });
-    for token in &to_cancel {
-        nve_web_clip_cancel(*token as f64);
-    }
-    let mut defer = Vec::new();
-    PENDING_READS.with(|list| {
-        list.borrow_mut().retain(|slot| {
-            if slot.instance_id != instance_id {
-                return true;
-            }
-            if active == Some(slot.token) {
-                defer.push(slot.token);
-                true
-            } else {
-                false
-            }
-        });
-    });
-    if !defer.is_empty() {
-        SETTLED_TOKENS.with(|ids| ids.borrow_mut().extend(defer));
-    }
 }
 
 pub(crate) fn start_async_read(
@@ -280,7 +211,8 @@ pub(crate) fn start_async_read(
     let shadow_ok = Arc::clone(&shadow);
     let done_ok = done.clone();
     let on_ok = Closure::<dyn FnMut(String)>::new(move |text: String| {
-        let _guard = ActiveReadGuard::enter(token);
+        PENDING_READS.with(|slab| slab.borrow_mut().enter(token));
+        let _guard = ActiveReadGuard(token);
         *shadow_ok.lock().unwrap_or_else(|e| e.into_inner()) = Some(text.clone());
         match encode_read_text_response(Some(&text)) {
             Ok(payload) => {
@@ -293,7 +225,8 @@ pub(crate) fn start_async_read(
     });
 
     let on_err = Closure::<dyn FnMut(String)>::new(move |name: String| {
-        let _guard = ActiveReadGuard::enter(token);
+        PENDING_READS.with(|slab| slab.borrow_mut().enter(token));
+        let _guard = ActiveReadGuard(token);
         let fallback = shadow.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(cached) = fallback {
             if let Ok(payload) = encode_read_text_response(Some(&cached)) {
@@ -310,13 +243,15 @@ pub(crate) fn start_async_read(
 
     let started = nve_web_clip_read(token as f64, on_ok.as_ref(), on_err.as_ref());
     if started {
-        PENDING_READS.with(|list| {
-            list.borrow_mut().push(PendingReadSlot {
+        PENDING_READS.with(|slab| {
+            slab.borrow_mut().insert(
                 token,
-                instance_id,
-                _on_ok: on_ok,
-                _on_err: on_err,
-            });
+                PendingReadSlot {
+                    instance_id,
+                    _on_ok: on_ok,
+                    _on_err: on_err,
+                },
+            );
         });
     }
     started
@@ -324,8 +259,8 @@ pub(crate) fn start_async_read(
 
 pub(crate) fn debug_slab_counts() -> ClipboardSlabCounts {
     ClipboardSlabCounts {
-        pending_reads: PENDING_READS.with(|l| l.borrow().len()),
-        dom_listeners: DOM_LISTENERS.with(|l| l.borrow().len()),
+        pending_reads: PENDING_READS.with(|slab| slab.borrow().len()),
+        dom_listeners: DOM_LISTENERS.with(|slab| slab.borrow().len()),
         js_pending_reads: nve_web_clip_pending_count() as usize,
         js_dom_listeners: nve_web_clip_listener_count() as usize,
     }

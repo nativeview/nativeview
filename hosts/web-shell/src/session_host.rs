@@ -3,12 +3,14 @@
 //! Enforces strict teardown ordering: `SessionApp::bind_host(None)` ALWAYS runs before the
 //! pinned [`HostCallbackBridge`] is dropped, preventing any dangling `host_ctx` window.
 
+#[cfg(feature = "web-host-services")]
 use std::sync::Arc;
 
 use nve_abi::NveHostCallbacks;
 use nve_engine::{BackendError, FrameTiming};
 use nve_host_services::{HostCallbackBridge, HostServiceProvider};
 
+#[cfg(feature = "web-host-services")]
 use crate::host_services::WebHostServices;
 use crate::session::WebAppSession;
 
@@ -24,11 +26,13 @@ struct GenericBridgeOwner<P: HostServiceProvider> {
 
 impl<P: HostServiceProvider> OwnedHostBridge for GenericBridgeOwner<P> {}
 
+#[cfg(feature = "web-host-services")]
 struct WebHostBridgeOwner {
     services: Arc<WebHostServices>,
     _bridge: HostCallbackBridge<Arc<WebHostServices>>,
 }
 
+#[cfg(feature = "web-host-services")]
 impl OwnedHostBridge for WebHostBridgeOwner {
     fn cancel_before_drop(&mut self) {
         let _ = self.services.cancel_pending();
@@ -67,6 +71,7 @@ impl WebAppSession {
     }
 
     /// Binds a [`WebHostServices`] instance through [`HostCallbackBridge`] (`NVE_IFACE_HOST = 5`).
+    #[cfg(feature = "web-host-services")]
     pub fn bind_web_host_services(&mut self, services: Arc<WebHostServices>) -> bool {
         let bridge = services.into_bridge();
         let callbacks = bridge.callbacks();

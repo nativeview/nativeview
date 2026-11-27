@@ -353,19 +353,36 @@ impl SystemEnvBridge {
         Self
     }
 
-    /// Publishes a retained [`ThemeSnapshot`] and [`SystemEnvEvent::ThemeChanged`] directly onto
-    /// `bus` with zero byte encoding.
+    /// Publishes a retained [`ThemeSnapshot`] (notify-only, zero pull-queue growth) and queues
+    /// [`SystemEnvEvent::ThemeChanged`] onto `bus` with zero byte encoding.
     pub fn publish_theme(bus: &TypedEventBus, theme: ThemeSnapshot) -> usize {
-        let notified_snap = bus.publish_retained(theme);
+        let notified_snap = bus.publish_retained_notify(theme);
         let notified_ev = bus.publish(SystemEnvEvent::ThemeChanged(theme));
         notified_snap + notified_ev
     }
 
-    /// Publishes a retained [`LocaleSnapshot`] and [`SystemEnvEvent::LocaleChanged`] directly onto
-    /// `bus` with zero byte encoding.
+    /// Publishes a retained [`LocaleSnapshot`] (notify-only, zero pull-queue growth) and queues
+    /// [`SystemEnvEvent::LocaleChanged`] onto `bus` with zero byte encoding.
     pub fn publish_locale(bus: &TypedEventBus, locale: LocaleSnapshot) -> usize {
-        let notified_snap = bus.publish_retained(locale.clone());
+        let notified_snap = bus.publish_retained_notify(locale.clone());
         let notified_ev = bus.publish(SystemEnvEvent::LocaleChanged(locale));
+        notified_snap + notified_ev
+    }
+
+    /// Updates retained [`ThemeSnapshot`] & [`SystemEnvEvent::ThemeChanged`] and notifies live
+    /// subscribers without appending to the pull queue (for host-side caches whose pull queue is
+    /// not drained).
+    pub fn publish_theme_snapshot(bus: &TypedEventBus, theme: ThemeSnapshot) -> usize {
+        let notified_snap = bus.publish_retained_notify(theme);
+        let notified_ev = bus.publish_retained_notify(SystemEnvEvent::ThemeChanged(theme));
+        notified_snap + notified_ev
+    }
+
+    /// Updates retained [`LocaleSnapshot`] & [`SystemEnvEvent::LocaleChanged`] and notifies live
+    /// subscribers without appending to the pull queue.
+    pub fn publish_locale_snapshot(bus: &TypedEventBus, locale: LocaleSnapshot) -> usize {
+        let notified_snap = bus.publish_retained_notify(locale.clone());
+        let notified_ev = bus.publish_retained_notify(SystemEnvEvent::LocaleChanged(locale));
         notified_snap + notified_ev
     }
 

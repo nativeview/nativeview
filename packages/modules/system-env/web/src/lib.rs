@@ -17,7 +17,7 @@ use nve_host_services::{
     pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ResponseBuf, ServiceError,
 };
 pub use nve_system_env::{
-    LocaleSnapshot, ThemeSnapshot, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
+    LocaleSnapshot, SystemEnvEvent, ThemeSnapshot, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
 };
 use nve_system_env::{
     pack_locale_ffi, parse_locale_tag, SystemEnvBackend, METHOD_GET_LOCALE, METHOD_GET_THEME,
@@ -240,16 +240,29 @@ impl WebThemeWatcher {
         }
     }
 
-    /// Returns current Rust and JS watcher slab counts (for leak verification).
+    /// Returns raw live Rust and JS watcher slab counts WITHOUT triggering a hidden reap so leak
+    /// tests verify automatic deferred reaping directly.
     pub fn debug_slab_counts() -> SystemEnvSlabCounts {
         #[cfg(target_arch = "wasm32")]
         {
-            wasm_impl::reap_deferred();
             wasm_impl::debug_slab_counts()
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
             SystemEnvSlabCounts::default()
+        }
+    }
+
+    /// Returns how many times the live re-arming `matchMedia("(resolution: <dpr>dppx)")` change
+    /// listener (excluding `resize` fallbacks) has fired in this browser instance.
+    pub fn debug_dpr_mql_fire_count() -> u32 {
+        #[cfg(target_arch = "wasm32")]
+        {
+            wasm_impl::debug_dpr_mql_fire_count()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            0
         }
     }
 }
@@ -305,7 +318,7 @@ mod wasm_impl {
     use std::sync::Arc;
 
     use nve_abi::SERVICE_SYSTEM_ENV;
-    use nve_host_services::CompletionSink;
+    use nve_host_services::{CompletionSink, ReentrantSlotSlab};
     use nve_system_env::{pack_locale_ffi, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED};
     use wasm_bindgen::closure::Closure;
     use wasm_bindgen::prelude::*;
@@ -320,6 +333,7 @@ const QUERIES = [
   '(prefers-reduced-transparency: reduce)',
 ];
 const watchers = new Map();
+let dprMqlFires = 0;
 
 export function nve_web_sysenv_media_flags() {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 0;
@@ -373,7 +387,7 @@ export function nve_web_sysenv_watch(id, onTheme, onLocale) {
     dprMql: null,
     lastDpr: nve_web_sysenv_dpr(),
     onThemeHandler: null,
-    onDprChange: null,
+    onDprMqlChange: null,
     onResize: null,
     onLang: null,
   };
@@ -383,8 +397,8 @@ export function nve_web_sysenv_watch(id, onTheme, onLocale) {
   };
   entry.onThemeHandler = onThemeHandler;
   const armDpr = () => {
-    if (entry.dprMql && entry.onDprChange) {
-      try { entry.dprMql.removeEventListener('change', entry.onDprChange); } catch (_) {}
+    if (entry.dprMql && entry.onDprMqlChange) {
+      try { entry.dprMql.removeEventListener('change', entry.onDprMqlChange); } catch (_) {}
       entry.dprMql = null;
     }
     if (entry.disposed || typeof window.matchMedia !== 'function') return;
@@ -393,17 +407,22 @@ export function nve_web_sysenv_watch(id, onTheme, onLocale) {
     try {
       const mql = window.matchMedia(`(resolution: ${dpr}dppx)`);
       if (typeof mql.addEventListener === 'function') {
-        mql.addEventListener('change', onDprChange);
+        mql.addEventListener('change', onDprMqlChange);
         entry.dprMql = mql;
       }
     } catch (_) {}
   };
-  const onDprChange = () => {
+  const handleDprTransition = () => {
     if (entry.disposed) return;
     armDpr();
     try { onTheme(); } catch (_) {}
   };
-  entry.onDprChange = onDprChange;
+  const onDprMqlChange = () => {
+    if (entry.disposed) return;
+    dprMqlFires += 1;
+    handleDprTransition();
+  };
+  entry.onDprMqlChange = onDprMqlChange;
   if (typeof window.matchMedia === 'function') {
     for (let i = 0; i < QUERIES.length; i++) {
       try {
@@ -420,7 +439,7 @@ export function nve_web_sysenv_watch(id, onTheme, onLocale) {
     if (entry.disposed) return;
     const dpr = nve_web_sysenv_dpr();
     if (dpr !== entry.lastDpr) {
-      onDprChange();
+      handleDprTransition();
     }
   };
   entry.onResize = onResize;
@@ -444,8 +463,8 @@ export function nve_web_sysenv_unwatch(id) {
   for (let i = 0; i < entry.mqls.length; i++) {
     try { entry.mqls[i].removeEventListener('change', entry.onThemeHandler); } catch (_) {}
   }
-  if (entry.dprMql && entry.onDprChange) {
-    try { entry.dprMql.removeEventListener('change', entry.onDprChange); } catch (_) {}
+  if (entry.dprMql && entry.onDprMqlChange) {
+    try { entry.dprMql.removeEventListener('change', entry.onDprMqlChange); } catch (_) {}
     entry.dprMql = null;
   }
   if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
@@ -461,6 +480,19 @@ export function nve_web_sysenv_unwatch(id) {
 export function nve_web_sysenv_watcher_count() {
   return watchers.size;
 }
+
+export function nve_web_sysenv_dpr_mql_fires() {
+  return dprMqlFires;
+}
+
+export function nve_web_sysenv_schedule_reap(cb) {
+  const run = () => { try { cb(); } catch (_) {} };
+  if (typeof queueMicrotask === 'function') {
+    queueMicrotask(run);
+  } else {
+    Promise.resolve().then(run);
+  }
+}
 ")]
     extern "C" {
         fn nve_web_sysenv_media_flags() -> u32;
@@ -471,36 +503,42 @@ export function nve_web_sysenv_watcher_count() {
         fn nve_web_sysenv_watch(id: f64, on_theme: &JsValue, on_locale: &JsValue);
         fn nve_web_sysenv_unwatch(id: f64);
         fn nve_web_sysenv_watcher_count() -> u32;
+        fn nve_web_sysenv_dpr_mql_fires() -> u32;
+        fn nve_web_sysenv_schedule_reap(cb: &JsValue);
     }
 
     type WatchClosure = Closure<dyn FnMut()>;
 
     struct WatcherSlot {
-        id: u64,
         _on_theme: WatchClosure,
         _on_locale: WatchClosure,
     }
 
     thread_local! {
-        static WATCHER_SLAB: RefCell<Vec<WatcherSlot>> = const { RefCell::new(Vec::new()) };
-        static ACTIVE_WATCHER_ID: Cell<Option<u64>> = const { Cell::new(None) };
-        static DEFERRED_UNWATCH_IDS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+        static WATCHER_SLAB: RefCell<ReentrantSlotSlab<u64, WatcherSlot>> =
+            const { RefCell::new(ReentrantSlotSlab::new()) };
+        static REAP_SCHEDULED: Cell<bool> = const { Cell::new(false) };
+        static REAP_CLOSURE: Closure<dyn FnMut()> = Closure::new(|| {
+            REAP_SCHEDULED.with(|f| f.set(false));
+            reap_deferred();
+        });
     }
 
-    struct ActiveWatcherGuard {
-        prev: Option<u64>,
-    }
-
-    impl ActiveWatcherGuard {
-        fn enter(id: u64) -> Self {
-            let prev = ACTIVE_WATCHER_ID.with(|c| c.replace(Some(id)));
-            Self { prev }
+    fn schedule_deferred_reap() {
+        if REAP_SCHEDULED.with(|f| f.replace(true)) {
+            return;
         }
+        REAP_CLOSURE.with(|cb| nve_web_sysenv_schedule_reap(cb.as_ref()));
     }
+
+    struct ActiveWatcherGuard(u64);
 
     impl Drop for ActiveWatcherGuard {
         fn drop(&mut self) {
-            ACTIVE_WATCHER_ID.with(|c| c.set(self.prev));
+            let needs_reap = WATCHER_SLAB.with(|slab| slab.borrow_mut().leave(self.0, false));
+            if needs_reap {
+                schedule_deferred_reap();
+            }
         }
     }
 
@@ -524,30 +562,12 @@ export function nve_web_sysenv_watcher_count() {
         nve_web_sysenv_hour24()
     }
 
+    pub(super) fn debug_dpr_mql_fire_count() -> u32 {
+        nve_web_sysenv_dpr_mql_fires()
+    }
+
     pub(super) fn reap_deferred() {
-        let active = ACTIVE_WATCHER_ID.with(Cell::get);
-        let deferred = DEFERRED_UNWATCH_IDS.with(|ids| std::mem::take(&mut *ids.borrow_mut()));
-        if deferred.is_empty() {
-            return;
-        }
-        let mut still_active = Vec::new();
-        WATCHER_SLAB.with(|list| {
-            list.borrow_mut().retain(|slot| {
-                if deferred.contains(&slot.id) {
-                    if active == Some(slot.id) {
-                        still_active.push(slot.id);
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    true
-                }
-            });
-        });
-        if !still_active.is_empty() {
-            DEFERRED_UNWATCH_IDS.with(|ids| ids.borrow_mut().extend(still_active));
-        }
+        WATCHER_SLAB.with(|slab| slab.borrow_mut().reap_deferred());
     }
 
     pub(super) fn install_watcher(id: u64, env: Arc<WebSystemEnv>, sink: CompletionSink) {
@@ -555,7 +575,8 @@ export function nve_web_sysenv_watcher_count() {
         let env_theme = Arc::clone(&env);
         let sink_theme = sink.clone();
         let on_theme = Closure::<dyn FnMut()>::new(move || {
-            let _guard = ActiveWatcherGuard::enter(id);
+            WATCHER_SLAB.with(|slab| slab.borrow_mut().enter(id));
+            let _guard = ActiveWatcherGuard(id);
             let next = query_live_theme();
             env_theme.set_theme(next);
             sink_theme.push_event(
@@ -565,7 +586,8 @@ export function nve_web_sysenv_watcher_count() {
             );
         });
         let on_locale = Closure::<dyn FnMut()>::new(move || {
-            let _guard = ActiveWatcherGuard::enter(id);
+            WATCHER_SLAB.with(|slab| slab.borrow_mut().enter(id));
+            let _guard = ActiveWatcherGuard(id);
             let next = query_live_locale();
             env.set_locale(next.clone());
             if let Ok(payload) = pack_locale_ffi(&next) {
@@ -573,33 +595,25 @@ export function nve_web_sysenv_watcher_count() {
             }
         });
         nve_web_sysenv_watch(id as f64, on_theme.as_ref(), on_locale.as_ref());
-        WATCHER_SLAB.with(|list| {
-            let mut guard = list.borrow_mut();
-            guard.retain(|slot| slot.id != id);
-            guard.push(WatcherSlot {
+        WATCHER_SLAB.with(|slab| {
+            slab.borrow_mut().insert(
                 id,
-                _on_theme: on_theme,
-                _on_locale: on_locale,
-            });
+                WatcherSlot {
+                    _on_theme: on_theme,
+                    _on_locale: on_locale,
+                },
+            );
         });
     }
 
     pub(super) fn uninstall_watcher(id: u64) {
         nve_web_sysenv_unwatch(id as f64);
-        let active = ACTIVE_WATCHER_ID.with(Cell::get);
-        if active == Some(id) {
-            DEFERRED_UNWATCH_IDS.with(|ids| ids.borrow_mut().push(id));
-            return;
-        }
-        WATCHER_SLAB.with(|list| {
-            list.borrow_mut().retain(|slot| slot.id != id);
-        });
-        reap_deferred();
+        WATCHER_SLAB.with(|slab| slab.borrow_mut().remove_or_defer(id));
     }
 
     pub(super) fn debug_slab_counts() -> SystemEnvSlabCounts {
         SystemEnvSlabCounts {
-            rust_watchers: WATCHER_SLAB.with(|l| l.borrow().len()),
+            rust_watchers: WATCHER_SLAB.with(|slab| slab.borrow().len()),
             js_watchers: nve_web_sysenv_watcher_count() as usize,
         }
     }

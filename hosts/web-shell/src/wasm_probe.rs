@@ -249,7 +249,34 @@ pub fn host_services_slab_counts() -> Vec<u32> {
 /// re-arming `(resolution: <dpr>dppx)` listener fires), proving live DPR watcher reactivity.
 #[wasm_bindgen]
 pub fn host_services_cached_dpr_x100(surface_id: u32) -> u16 {
-    crate::wasm_api::cached_host_dpr_x100(surface_id)
+    crate::wasm_api::with_active_host_guard(surface_id, |g| g.cached_scale_factor_x100())
+        .unwrap_or(0)
+}
+
+/// Returns how many times the live re-arming `matchMedia("(resolution: <dpr>dppx)")` change
+/// listener (excluding `resize` fallbacks) has fired.
+#[wasm_bindgen]
+pub fn host_services_dpr_mql_fires() -> u32 {
+    nve_system_env_web::WebThemeWatcher::debug_dpr_mql_fire_count()
+}
+
+/// Starts a real browser `navigator.clipboard.readText()` async `Pending` call on `surface_id`,
+/// returning its `request_id` (`0` if completed synchronously or surface missing).
+#[wasm_bindgen]
+pub fn host_services_start_clipboard_read(surface_id: u32) -> u64 {
+    crate::wasm_api::with_active_host_guard(surface_id, |g| g.debug_start_clipboard_read())
+        .unwrap_or(0)
+}
+
+/// Arms `surface_id`'s `CompletionSink::on_ready` callback to synchronously unmount and tear down
+/// `surface_id` re-entrantly from inside an active JS Promise settlement callback (E2E WASM UAF
+/// and automatic deferred-reap regression probe).
+#[wasm_bindgen]
+pub fn host_services_arm_reentrant_unmount(surface_id: u32) -> bool {
+    crate::wasm_api::with_active_host_guard(surface_id, |g| {
+        g.debug_arm_reentrant_unmount_on_ready(surface_id);
+    })
+    .is_some()
 }
 
 /// Panics with `message`, so the E2E can check that a release bundle prints the panic message and

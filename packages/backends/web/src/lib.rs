@@ -18,6 +18,8 @@ pub mod hydrate;
 pub mod input_attrs;
 pub mod layout_ext_css;
 pub mod media_css;
+#[cfg(target_arch = "wasm32")]
+pub mod microtask;
 pub mod sanitize;
 #[cfg(feature = "ssr")]
 pub mod snapshot;

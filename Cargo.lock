@@ -2538,6 +2538,7 @@ dependencies = [
  "nve-abi",
  "nve-components",
  "nve-engine",
+ "nve-host-services",
  "nve-store",
  "wasm-bindgen",
  "web-sys",

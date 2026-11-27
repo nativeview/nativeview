@@ -240,19 +240,6 @@ impl StudioHostServices {
 }
 
 impl HostServiceProvider for StudioHostServices {
-    fn invoke_raw(
-        &self,
-        service_id: u32,
-        method_id: u32,
-        request: &[u8],
-    ) -> Result<InvokeResult, ServiceError> {
-        if self.ffi.is_bound() {
-            self.ffi.invoke_raw(service_id, method_id, request)
-        } else {
-            self.fallback.invoke_raw(service_id, method_id, request)
-        }
-    }
-
     fn invoke_raw_with_id(
         &self,
         service_id: u32,
@@ -266,6 +253,33 @@ impl HostServiceProvider for StudioHostServices {
         } else {
             self.fallback
                 .invoke_raw_with_id(service_id, method_id, request_id, request)
+        }
+    }
+
+    fn invoke_raw_with_id_for_owner(
+        &self,
+        owner_tag: u64,
+        service_id: u32,
+        method_id: u32,
+        request_id: u64,
+        request: &[u8],
+    ) -> Result<InvokeResult, ServiceError> {
+        if self.ffi.is_bound() {
+            self.ffi.invoke_raw_with_id_for_owner(
+                owner_tag,
+                service_id,
+                method_id,
+                request_id,
+                request,
+            )
+        } else {
+            self.fallback.invoke_raw_with_id_for_owner(
+                owner_tag,
+                service_id,
+                method_id,
+                request_id,
+                request,
+            )
         }
     }
 
@@ -298,6 +312,14 @@ impl HostServiceProvider for StudioHostServices {
         }
     }
 
+    fn host_completion_sink(&self) -> Option<&nve_host_services::CompletionSink> {
+        if self.ffi.is_bound() {
+            self.ffi.host_completion_sink()
+        } else {
+            self.fallback.host_completion_sink()
+        }
+    }
+
     fn typed_service(
         &self,
         service_id: u32,
@@ -324,6 +346,22 @@ impl HostServiceProvider for StudioHostServices {
             self.ffi.cancel_pending()
         } else {
             self.fallback.cancel_pending()
+        }
+    }
+
+    fn discard_pending(&self) -> usize {
+        if self.ffi.is_bound() {
+            self.ffi.discard_pending()
+        } else {
+            self.fallback.discard_pending()
+        }
+    }
+
+    fn discard_pending_for_owner(&self, owner_tag: u64) -> usize {
+        if self.ffi.is_bound() {
+            self.ffi.discard_pending_for_owner(owner_tag)
+        } else {
+            self.fallback.discard_pending_for_owner(owner_tag)
         }
     }
 }

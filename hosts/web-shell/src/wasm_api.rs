@@ -14,6 +14,7 @@ use wasm_bindgen::prelude::*;
 use crate::wasm_hydrate::SsrRenderResult;
 #[cfg(feature = "dev")]
 use crate::wasm_hotreload::{connect_hot_reload, HotReloadSocket};
+#[cfg(feature = "web-host-services")]
 use crate::host_services::{wasm_drain::WebHostRuntimeGuard, WebHostServices};
 use crate::session::{WebAppSession, DEFAULT_SURFACE_ID};
 #[cfg(all(feature = "dev", feature = "scene-view"))]
@@ -52,9 +53,17 @@ struct ActiveShell {
     _hot_reload: Option<HotReloadSocket>,
     _resize_listener: Option<WindowResizeListener>,
     _snapshot_guard: Option<SnapshotPersistenceGuard>,
+    #[cfg(feature = "web-host-services")]
     _host_guard: WebHostRuntimeGuard,
     #[cfg(feature = "app-issues")]
     _async_wake: WebAsyncWakeGuard,
+}
+
+fn teardown_active_shell(shell: ActiveShell) {
+    if let Ok(mut guard) = shell.session.try_borrow_mut() {
+        guard.unbind_host();
+    }
+    drop(shell);
 }
 
 /// Pumps async Dioxus tasks/effects for `(surface_id, generation)`. Returns [`PumpNext::Microtask`]
@@ -122,7 +131,17 @@ pub(crate) fn primary_surface_id_if_mounted() -> Option<SurfaceId> {
 #[cfg(feature = "multi-window")]
 pub(crate) fn remove_active_shell(surface_id: SurfaceId) {
     let removed = ACTIVE_SHELLS.with(|shells| shells.borrow_mut().remove(&surface_id));
-    drop(removed);
+    if let Some(shell) = removed {
+        teardown_active_shell(shell);
+    }
+}
+
+#[cfg(all(feature = "dev", feature = "web-host-services"))]
+pub(crate) fn teardown_surface_reentrant(surface_id: SurfaceId) {
+    let removed = ACTIVE_SHELLS.with(|shells| shells.borrow_mut().remove(&surface_id));
+    if let Some(shell) = removed {
+        teardown_active_shell(shell);
+    }
 }
 
 #[cfg(feature = "scene-view")]
@@ -164,15 +183,12 @@ pub fn active_shell_count() -> usize {
     ACTIVE_SHELLS.with(|shells| shells.borrow().len())
 }
 
-#[cfg(feature = "dev")]
-pub(crate) fn cached_host_dpr_x100(surface_id: SurfaceId) -> u16 {
-    ACTIVE_SHELLS.with(|shells| {
-        shells
-            .borrow()
-            .get(&surface_id)
-            .map(|active| active._host_guard.cached_scale_factor_x100())
-            .unwrap_or(0)
-    })
+#[cfg(all(feature = "dev", feature = "web-host-services"))]
+pub(crate) fn with_active_host_guard<R>(
+    surface_id: SurfaceId,
+    f: impl FnOnce(&WebHostRuntimeGuard) -> R,
+) -> Option<R> {
+    ACTIVE_SHELLS.with(|shells| shells.borrow().get(&surface_id).map(|a| f(&a._host_guard)))
 }
 
 #[wasm_bindgen]
@@ -303,13 +319,11 @@ impl WebAppController {
             }
         });
         if let Some(shell) = removed {
-            if let Ok(mut guard) = shell.session.try_borrow_mut() {
-                guard.unbind_host();
-            }
             #[cfg(feature = "multi-window")]
             if let Some(handle) = shell.window_handle {
                 unregister_surface_window(handle);
             }
+            teardown_active_shell(shell);
             if let Some(el) = web_sys::window()
                 .and_then(|w| w.document())
                 .and_then(|d| d.get_element_by_id(&self.mount_id))
@@ -429,12 +443,18 @@ where
     };
     session_val.replace_backend_with_viewport(backend, viewport);
     session_val.apply_initial_viewport();
-    let web_host = WebHostServices::new();
-    if !should_hydrate {
-        session_val.bind_web_host_services(std::sync::Arc::clone(&web_host));
-    }
+    #[cfg(feature = "web-host-services")]
+    let web_host = {
+        let host = WebHostServices::new();
+        if !should_hydrate {
+            session_val.bind_web_host_services(std::sync::Arc::clone(&host));
+        }
+        host
+    };
     let session = Rc::new(RefCell::new(session_val));
-    let host_guard = WebHostRuntimeGuard::install(std::sync::Arc::clone(&web_host), Rc::downgrade(&session));
+    #[cfg(feature = "web-host-services")]
+    let host_guard =
+        WebHostRuntimeGuard::install(std::sync::Arc::clone(&web_host), Rc::downgrade(&session));
 
     let (snapshot_guard, snapshot_trigger) = if enable_persistence {
         match SnapshotPersistenceGuard::install(
@@ -488,6 +508,7 @@ where
         let boot_rendered = async_wake.run_boot_pump(&mut guard)?;
         #[cfg(not(feature = "app-issues"))]
         let boot_rendered = run_initial_frame_and_events(&mut guard)?;
+        #[cfg(feature = "web-host-services")]
         if should_hydrate && guard.bind_web_host_services(std::sync::Arc::clone(&web_host)) {
             guard
                 .render_initial()
@@ -551,13 +572,16 @@ where
                 _hot_reload: hot_reload,
                 _resize_listener: resize_listener,
                 _snapshot_guard: snapshot_guard,
+                #[cfg(feature = "web-host-services")]
                 _host_guard: host_guard,
                 #[cfg(feature = "app-issues")]
                 _async_wake: async_wake,
             },
         )
     });
-    drop(replaced);
+    if let Some(old) = replaced {
+        teardown_active_shell(old);
+    }
 
     Ok(WebAppController {
         app_name,
@@ -572,10 +596,7 @@ where
 
 #[cfg(feature = "app-studio")]
 #[wasm_bindgen]
-pub fn start_studio_workspace_app(
-    mount_id: &str,
-    ws_url: Option<String>,
-) -> Result<WebAppController, JsValue> {
+pub fn start_studio_workspace_app(mount_id: &str, ws_url: Option<String>) -> Result<WebAppController, JsValue> {
     start_studio_workspace_app_on_surface(DEFAULT_SURFACE_ID, mount_id, ws_url)
 }
 
@@ -586,22 +607,12 @@ pub fn start_studio_workspace_app_on_surface(
     mount_id: &str,
     ws_url: Option<String>,
 ) -> Result<WebAppController, JsValue> {
-    start_surface_app_inner(
-        "StudioWorkspaceApp",
-        surface_id,
-        mount_id,
-        ws_url,
-        false,
-        WebAppSession::new_studio_workspace,
-    )
+    start_surface_app_inner("StudioWorkspaceApp", surface_id, mount_id, ws_url, false, WebAppSession::new_studio_workspace)
 }
 
 #[cfg(feature = "app-kitchen-sink")]
 #[wasm_bindgen]
-pub fn start_kitchen_sink_app(
-    mount_id: &str,
-    ws_url: Option<String>,
-) -> Result<WebAppController, JsValue> {
+pub fn start_kitchen_sink_app(mount_id: &str, ws_url: Option<String>) -> Result<WebAppController, JsValue> {
     start_kitchen_sink_app_on_surface(DEFAULT_SURFACE_ID, mount_id, ws_url)
 }
 
@@ -612,12 +623,5 @@ pub fn start_kitchen_sink_app_on_surface(
     mount_id: &str,
     ws_url: Option<String>,
 ) -> Result<WebAppController, JsValue> {
-    start_surface_app_inner(
-        "KitchenSinkApp",
-        surface_id,
-        mount_id,
-        ws_url,
-        false,
-        WebAppSession::new_kitchen_sink,
-    )
+    start_surface_app_inner("KitchenSinkApp", surface_id, mount_id, ws_url, false, WebAppSession::new_kitchen_sink)
 }

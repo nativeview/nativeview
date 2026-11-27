@@ -128,8 +128,9 @@ mod suite {
 
     #[test]
     fn web_host_services_async_clipboard_linking_haptics_and_drop_order() {
+        use nve_host_services::{CompletionSink, HandlerReply, HostServiceHandler, HostServiceRegistry};
+
         let clip = Arc::new(WebClipboard::headless());
-        clip.set_force_async_read(true);
         let env = Arc::new(WebSystemEnv::with_initial(
             ThemeSnapshot::default(),
             LocaleSnapshot::default(),
@@ -158,27 +159,46 @@ mod suite {
             Err(ServiceError::Unsupported)
         );
 
-        // Async Pending clipboard read + cancellation on unbind.
+        // Async Pending handler over C ABI bridge + cancellation on host cancel_pending.
+        struct PendingClipHandler;
+        impl HostServiceHandler for PendingClipHandler {
+            fn service_id(&self) -> u32 {
+                SERVICE_CLIPBOARD
+            }
+            fn handle(
+                &self,
+                _: u32,
+                _: u64,
+                _: &[u8],
+                _: &CompletionSink,
+            ) -> Result<HandlerReply, ServiceError> {
+                Ok(HandlerReply::Pending)
+            }
+        }
+        let async_reg = Arc::new(HostServiceRegistry::new().with_handler(PendingClipHandler));
+        let async_bridge = HostCallbackBridge::new(Arc::clone(&async_reg));
+        let async_ffi = FfiHostServices::with_callbacks(async_bridge.callbacks());
+
         let cb_results = Arc::new(Mutex::new(Vec::new()));
         let cb_clone = Arc::clone(&cb_results);
-        let req_id = ffi
+        let req_id = async_ffi
             .invoke_with_callback(SERVICE_CLIPBOARD, 1, &[], move |res| {
                 cb_clone.lock().unwrap().push(res);
             })
             .unwrap()
             .expect("clipboard read must return Pending");
-        assert_eq!(web_host.completion_sink().in_flight_count(), 1);
-        assert_eq!(web_host.cancel_pending(), 1);
-        let cancel_batch = web_host
+        assert_eq!(async_reg.completion_sink().in_flight_count(), 1);
+        assert_eq!(async_reg.cancel_pending(), 1);
+        let cancel_batch = async_reg
             .drain_host_event_batch()
             .expect("cancelled batch");
-        let stats = ffi.ingest_batch(&cancel_batch).unwrap();
+        let stats = async_ffi.ingest_batch(&cancel_batch).unwrap();
         assert_eq!(stats.responses, 1);
         assert_eq!(
             cb_results.lock().unwrap().as_slice(),
             &[Err(ServiceError::Cancelled)]
         );
-        assert_eq!(ffi.take_async_response(req_id), None);
+        assert_eq!(async_ffi.take_async_response(req_id), None);
 
         // Verify WebAppSession drops KitchenSink unbinding BEFORE bridge drops by observing
         // `!bridge_dropped` inside a real `Pending` call's `Cancelled` callback triggered on drop!
@@ -191,18 +211,6 @@ mod suite {
             }
         }
         impl HostServiceProvider for DropOrderProvider {
-            fn invoke_raw(
-                &self,
-                _service_id: u32,
-                _method_id: u32,
-                _request: &[u8],
-            ) -> Result<InvokeResult, ServiceError> {
-                assert!(
-                    !self.bridge_dropped.load(Ordering::SeqCst),
-                    "provider invoked after drop!"
-                );
-                Ok(InvokeResult::Pending { request_id: 1 })
-            }
             fn invoke_raw_with_id(
                 &self,
                 _service_id: u32,
@@ -351,6 +359,30 @@ mod suite {
         assert_eq!(remaining[0].service_id, SERVICE_LINKING);
         assert_eq!(remaining[0].payload, b"https://nve.dev/deep/link");
 
+        // 10,000 undrained SERVICE_LINKING pushes stay strictly bounded by DEFAULT_TYPED_EVENT_QUEUE_CAP.
+        for i in 0..10_000u32 {
+            let mut lb = NveHostEventBatchBuilder::new();
+            let url = format!("https://nve.dev/deep/{i}");
+            lb.push_push(SERVICE_LINKING, 1, url.as_bytes()).unwrap();
+            let _ = studio.host_services().ingest_host_batch(&lb.into_bytes()).unwrap();
+        }
+        let studio_bus = studio.host_services().typed_event_bus().unwrap();
+        assert!(
+            studio_bus.queued_len() <= nve_host_services::DEFAULT_TYPED_EVENT_QUEUE_CAP,
+            "10k undrained linking pushes must remain bounded (got {})",
+            studio_bus.queued_len()
+        );
+        assert!(studio_bus.dropped_count() > 0);
+        let drained_links = studio_bus.drain_typed::<HostPushEvent>();
+        assert_eq!(drained_links.last().unwrap().payload, b"https://nve.dev/deep/9999");
+
+        // dispatch_system_env_events + drain_system_env_events leaves typed_event_bus empty (0 snapshot leak).
+        let _ = studio.host_services().dispatch_system_env_events(&[
+            nve_system_env_web::SystemEnvEvent::ThemeChanged(ThemeSnapshot::default()),
+        ]);
+        let _ = studio.host_services().drain_system_env_events();
+        assert_eq!(studio_bus.queued_len(), 0);
+
         // Unbind before `bridge` drops so neither module holds a dangling pointer.
         ks.bind_host(None);
         studio.bind_host(None);
@@ -358,7 +390,7 @@ mod suite {
         drop(studio);
         drop(bridge);
 
-        // StudioHostServices forwards invoke_raw_with_id and take_async_response.
+        // StudioHostServices forwards invoke_raw_with_id (both unbound memory & bound FFI) and cancel_pending.
         let mem = Arc::new(MemoryHostServices::new());
         mem.inject_async_pending(SERVICE_CLIPBOARD, 1);
         mem.inject_async_pending(SERVICE_CLIPBOARD, 1);
@@ -375,5 +407,16 @@ mod suite {
         mem.complete_async(702, NveHostStatus::Ok, b"beta".to_vec());
         assert_eq!(studio_svc.take_async_response(701), Some(Ok(b"alpha".to_vec())));
         assert_eq!(studio_svc.take_async_response(702), Some(Ok(b"beta".to_vec())));
+
+        let bound_mem = Arc::new(MemoryHostServices::new());
+        bound_mem.inject_async_pending(SERVICE_CLIPBOARD, 1);
+        let bound_bridge = HostCallbackBridge::new(Arc::clone(&bound_mem));
+        studio_svc.bind_host(Some(bound_bridge.callbacks()));
+        let br = studio_svc
+            .invoke_raw_with_id(SERVICE_CLIPBOARD, 1, 909, &[])
+            .unwrap();
+        assert_eq!(br, InvokeResult::Pending { request_id: 909 });
+        assert_eq!(studio_svc.cancel_pending(), 1);
+        studio_svc.bind_host(None);
     }
 }

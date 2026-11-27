@@ -1,4 +1,4 @@
-//! Zero-allocation `CountingAlloc` and async lifecycle tests for `nve-clipboard-web`.
+//! Zero-allocation `CountingAlloc` and shadow-buffer lifecycle tests for `nve-clipboard-web`.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 
@@ -74,72 +74,10 @@ fn web_clipboard_has_text_is_zero_alloc_and_shadow_roundtrips() {
         Some("hello-web")
     );
 
-    clip.set_force_async_read(true);
     assert_eq!(
-        clip.handle(METHOD_READ_TEXT, 4, &[], &sink).unwrap(),
-        HandlerReply::Pending
-    );
-
-    assert_eq!(
-        clip.handle(METHOD_CLEAR, 5, &[], &sink).unwrap(),
+        clip.handle(METHOD_CLEAR, 4, &[], &sink).unwrap(),
         HandlerReply::empty()
     );
     assert!(!clip.has_shadow_text());
-}
-
-#[test]
-fn multi_surface_web_clipboard_same_request_id_uses_distinct_tokens_and_handles_reentrant_cancel() {
-    use std::sync::Arc;
-
-    let clip_a = Arc::new(WebClipboard::headless());
-    let clip_b = Arc::new(WebClipboard::headless());
-    clip_a.set_force_async_read(true);
-    clip_b.set_force_async_read(true);
-
-    let sink_a = CompletionSink::new();
-    let sink_b = CompletionSink::new();
-
-    // Both mounted surfaces issue request_id = 1 concurrently.
-    assert!(sink_a.register_in_flight(1, 0x0010, METHOD_READ_TEXT));
-    assert!(sink_b.register_in_flight(1, 0x0010, METHOD_READ_TEXT));
-    assert_eq!(
-        clip_a.handle(METHOD_READ_TEXT, 1, &[], &sink_a).unwrap(),
-        HandlerReply::Pending
-    );
-    assert_eq!(
-        clip_b.handle(METHOD_READ_TEXT, 1, &[], &sink_b).unwrap(),
-        HandlerReply::Pending
-    );
-
-    let toks_a = clip_a.pending_read_tokens();
-    let toks_b = clip_b.pending_read_tokens();
-    assert_eq!(toks_a.len(), 1);
-    assert_eq!(toks_b.len(), 1);
-    assert_ne!(
-        toks_a[0], toks_b[0],
-        "two surfaces reading with request_id=1 must receive distinct global tokens"
-    );
-
-    // Re-entrant cancel_pending() inside sink_a's on_ready callback must not panic or affect surface B.
-    let clip_a_reentrant = Arc::clone(&clip_a);
-    sink_a.set_on_ready(Some(Arc::new(move || {
-        clip_a_reentrant.cancel_pending();
-    })));
-
-    assert!(WebClipboard::resolve_pending_read_token(toks_a[0], Ok("from-surface-A")));
-    assert!(WebClipboard::resolve_pending_read_token(toks_b[0], Ok("from-surface-B")));
-
-    let res_a = sink_a.take_completed_response(1).unwrap().unwrap();
-    let res_b = sink_b.take_completed_response(1).unwrap().unwrap();
-    assert_eq!(
-        decode_read_text_response(&res_a).unwrap().as_deref(),
-        Some("from-surface-A")
-    );
-    assert_eq!(
-        decode_read_text_response(&res_b).unwrap().as_deref(),
-        Some("from-surface-B")
-    );
-    assert!(clip_a.pending_read_tokens().is_empty());
-    assert!(clip_b.pending_read_tokens().is_empty());
     assert_eq!(WebClipboard::debug_slab_counts().pending_reads, 0);
 }

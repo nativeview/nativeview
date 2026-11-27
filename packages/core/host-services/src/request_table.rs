@@ -1,4 +1,4 @@
-//! Inline fast-slot + overflow [`RequestTable`] enforcing exactly-once resolution for
+//! Inline multi-slot + overflow [`RequestTable`] enforcing exactly-once resolution for
 //! asynchronous `NVE_HOST_PENDING` requests on [`crate::FfiHostServices`].
 
 use std::collections::BTreeMap;
@@ -7,6 +7,8 @@ use crate::error::ServiceError;
 
 pub(crate) type AsyncCallback = Box<dyn FnOnce(Result<Vec<u8>, ServiceError>) + Send + 'static>;
 
+const INLINE_REQUEST_SLOTS: usize = 8;
+
 enum RequestSlot {
     Pending { callback: Option<AsyncCallback> },
     Completed(Result<Vec<u8>, ServiceError>),
@@ -14,55 +16,95 @@ enum RequestSlot {
 
 /// Tracks in-flight and resolved async `NVE_HOST_PENDING` requests.
 ///
-/// Uses an inline single-entry fast slot so synchronous invocations incur zero heap allocation
-/// and enforces **exactly-once** resolution for every pending `request_id`.
-#[derive(Default)]
+/// Uses an 8-entry inline slot array so synchronous invocations incur zero heap allocation even
+/// while several long-lived `Pending` requests remain outstanding, and enforces **exactly-once**
+/// resolution for every pending `request_id`.
 pub struct RequestTable {
-    fast: Option<(u64, RequestSlot)>,
+    inline: [Option<(u64, RequestSlot)>; INLINE_REQUEST_SLOTS],
     overflow: BTreeMap<u64, RequestSlot>,
 }
 
+impl Default for RequestTable {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestTable {
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn new() -> Self {
+        Self {
+            inline: [const { None }; INLINE_REQUEST_SLOTS],
+            overflow: BTreeMap::new(),
+        }
     }
 
-    pub fn register_pending(&mut self, request_id: u64, callback: Option<AsyncCallback>) {
-        if let Some((id, slot)) = &self.fast
-            && *id == request_id
-            && matches!(slot, RequestSlot::Completed(_))
-        {
-            return;
+    /// Registers a `Pending` slot for `request_id`.
+    ///
+    /// Returns `false` without overwriting if `request_id` already exists (either `Pending` or
+    /// `Completed`).
+    pub fn register_pending(&mut self, request_id: u64, callback: Option<AsyncCallback>) -> bool {
+        let mut free_idx: Option<usize> = None;
+        for (idx, slot) in self.inline.iter().enumerate() {
+            match slot {
+                Some((id, _)) if *id == request_id => return false,
+                None if free_idx.is_none() => free_idx = Some(idx),
+                _ => {}
+            }
         }
-        if matches!(self.overflow.get(&request_id), Some(RequestSlot::Completed(_))) {
-            return;
+        if !self.overflow.is_empty() && self.overflow.contains_key(&request_id) {
+            return false;
         }
         let next = RequestSlot::Pending { callback };
-        if self.fast.is_none() && !self.overflow.contains_key(&request_id) {
-            self.fast = Some((request_id, next));
-        } else if let Some((id, slot)) = &mut self.fast
-            && *id == request_id
-        {
-            *slot = next;
+        if let Some(idx) = free_idx {
+            self.inline[idx] = Some((request_id, next));
         } else {
             self.overflow.insert(request_id, next);
+        }
+        true
+    }
+
+    /// Unconditionally removes `request_id` after a synchronous completion or error, even if a
+    /// racing `cancel_all_pending` transitioned or removed it mid-call (prevents leaked inline
+    /// slots from ever breaking the 0-alloc sync fast path).
+    pub fn remove_sync_slot(&mut self, request_id: u64) -> Option<AsyncCallback> {
+        for slot in &mut self.inline {
+            if let Some((id, _)) = slot
+                && *id == request_id
+            {
+                return match slot.take() {
+                    Some((_, RequestSlot::Pending { callback })) => callback,
+                    _ => None,
+                };
+            }
+        }
+        if self.overflow.is_empty() {
+            return None;
+        }
+        match self.overflow.remove(&request_id) {
+            Some(RequestSlot::Pending { callback }) => callback,
+            _ => None,
         }
     }
 
     /// Removes a pre-registered pending slot after synchronous completion or error, returning any
     /// uninvoked callback so the caller can fire it outside the lock.
     pub fn cancel_pending(&mut self, request_id: u64) -> Option<AsyncCallback> {
-        if let Some((id, _)) = &self.fast
-            && *id == request_id
-        {
-            return match self.fast.take() {
-                Some((_, RequestSlot::Pending { callback })) => callback,
-                Some((id, done @ RequestSlot::Completed(_))) => {
-                    self.fast = Some((id, done));
-                    None
-                }
-                None => None,
-            };
+        for slot in &mut self.inline {
+            if let Some((id, _)) = slot
+                && *id == request_id
+            {
+                return match slot.take() {
+                    Some((_, RequestSlot::Pending { callback })) => callback,
+                    Some((id, done @ RequestSlot::Completed(_))) => {
+                        *slot = Some((id, done));
+                        None
+                    }
+                    None => None,
+                };
+            }
+        }
+        if self.overflow.is_empty() {
+            return None;
         }
         match self.overflow.remove(&request_id) {
             Some(RequestSlot::Pending { callback }) => callback,
@@ -82,21 +124,26 @@ impl RequestTable {
         request_id: u64,
         result: Result<Vec<u8>, ServiceError>,
     ) -> Option<(AsyncCallback, Result<Vec<u8>, ServiceError>)> {
-        if let Some((id, _)) = &self.fast
-            && *id == request_id
-        {
-            return match self.fast.take() {
-                Some((_, RequestSlot::Pending { callback: Some(cb) })) => Some((cb, result)),
-                Some((id, RequestSlot::Pending { callback: None })) => {
-                    self.fast = Some((id, RequestSlot::Completed(result)));
-                    None
-                }
-                Some((id, done @ RequestSlot::Completed(_))) => {
-                    self.fast = Some((id, done));
-                    None
-                }
-                None => None,
-            };
+        for slot in &mut self.inline {
+            if let Some((id, _)) = slot
+                && *id == request_id
+            {
+                return match slot.take() {
+                    Some((_, RequestSlot::Pending { callback: Some(cb) })) => Some((cb, result)),
+                    Some((id, RequestSlot::Pending { callback: None })) => {
+                        *slot = Some((id, RequestSlot::Completed(result)));
+                        None
+                    }
+                    Some((id, done @ RequestSlot::Completed(_))) => {
+                        *slot = Some((id, done));
+                        None
+                    }
+                    None => None,
+                };
+            }
+        }
+        if self.overflow.is_empty() {
+            return None;
         }
         match self.overflow.remove(&request_id) {
             Some(RequestSlot::Pending { callback: Some(cb) }) => Some((cb, result)),
@@ -113,50 +160,50 @@ impl RequestTable {
         }
     }
 
-    /// Resolves every currently `Pending` slot as [`ServiceError::Cancelled`].
-    /// Callback-bearing slots are removed and returned for lock-free invocation; polled slots
-    /// transition to `Completed(Err(ServiceError::Cancelled))`.
-    pub fn cancel_all_pending(&mut self) -> Vec<AsyncCallback> {
+    /// Removes every currently `Pending` slot (both callback-bearing and polled) so unbind /
+    /// reload / drop never leaks zombie entries, returning `(total_cancelled_count, callbacks)`
+    /// for lock-free `ServiceError::Cancelled` invocation.
+    pub fn cancel_all_pending(&mut self) -> (usize, Vec<AsyncCallback>) {
+        let mut total = 0usize;
         let mut callbacks = Vec::new();
-        if let Some((id, slot)) = self.fast.take() {
-            match slot {
-                RequestSlot::Pending { callback: Some(cb) } => callbacks.push(cb),
-                RequestSlot::Pending { callback: None } => {
-                    self.fast = Some((id, RequestSlot::Completed(Err(ServiceError::Cancelled))));
-                }
-                done @ RequestSlot::Completed(_) => {
-                    self.fast = Some((id, done));
+        for slot in &mut self.inline {
+            if let Some((_, RequestSlot::Pending { .. })) = slot {
+                total += 1;
+                if let Some((_, RequestSlot::Pending { callback: Some(cb) })) = slot.take() {
+                    callbacks.push(cb);
                 }
             }
         }
-        let ids: Vec<u64> = self
-            .overflow
-            .iter()
-            .filter_map(|(&id, slot)| matches!(slot, RequestSlot::Pending { .. }).then_some(id))
-            .collect();
-        for id in ids {
-            if let Some(RequestSlot::Pending { callback }) = self.overflow.remove(&id) {
-                match callback {
-                    Some(cb) => callbacks.push(cb),
-                    None => {
-                        self.overflow
-                            .insert(id, RequestSlot::Completed(Err(ServiceError::Cancelled)));
-                    }
+        if !self.overflow.is_empty() {
+            let ids: Vec<u64> = self
+                .overflow
+                .iter()
+                .filter_map(|(&id, s)| matches!(s, RequestSlot::Pending { .. }).then_some(id))
+                .collect();
+            for id in ids {
+                total += 1;
+                if let Some(RequestSlot::Pending { callback: Some(cb) }) = self.overflow.remove(&id)
+                {
+                    callbacks.push(cb);
                 }
             }
         }
-        callbacks
+        (total, callbacks)
     }
 
     pub fn take_completed(&mut self, request_id: u64) -> Option<Result<Vec<u8>, ServiceError>> {
-        if let Some((id, RequestSlot::Completed(_))) = &self.fast
-            && *id == request_id
-            && let Some((_, RequestSlot::Completed(res))) = self.fast.take()
-        {
-            return Some(res);
+        for slot in &mut self.inline {
+            if let Some((id, RequestSlot::Completed(_))) = slot
+                && *id == request_id
+                && let Some((_, RequestSlot::Completed(res))) = slot.take()
+            {
+                return Some(res);
+            }
         }
-        if matches!(self.overflow.get(&request_id), Some(RequestSlot::Completed(_)))
-            && let Some(RequestSlot::Completed(res)) = self.overflow.remove(&request_id)
+        if matches!(
+            self.overflow.get(&request_id),
+            Some(RequestSlot::Completed(_))
+        ) && let Some(RequestSlot::Completed(res)) = self.overflow.remove(&request_id)
         {
             return Some(res);
         }
@@ -164,14 +211,20 @@ impl RequestTable {
     }
 
     pub fn pending_count(&self) -> usize {
-        let fast = usize::from(matches!(
-            self.fast,
-            Some((_, RequestSlot::Pending { .. }))
-        ));
-        fast + self
-            .overflow
-            .values()
-            .filter(|s| matches!(s, RequestSlot::Pending { .. }))
-            .count()
+        let inline_pending = self
+            .inline
+            .iter()
+            .filter(|s| matches!(s, Some((_, RequestSlot::Pending { .. }))))
+            .count();
+        inline_pending
+            + self
+                .overflow
+                .values()
+                .filter(|s| matches!(s, RequestSlot::Pending { .. }))
+                .count()
+    }
+
+    pub fn total_slot_count(&self) -> usize {
+        self.inline.iter().filter(|s| s.is_some()).count() + self.overflow.len()
     }
 }

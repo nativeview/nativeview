@@ -35,6 +35,19 @@ pub const NVE_HOST_RECORD_FLAG_RETAIN: u8 = 1 << 0;
 /// Defensive maximum single record payload size (64 MiB).
 pub const NVE_HOST_BATCH_MAX_PAYLOAD: usize = 64 * 1024 * 1024;
 
+/// Maximum byte budget per drained `NveHostEventBatch` (4 MiB).
+///
+/// Prevents a single drain from allocating multi-gigabyte buffers (`u16::MAX` × 64 MiB) on
+/// constrained targets such as `wasm32`; a single valid record exceeding this budget still drains
+/// alone when the builder is empty so head-of-line stalling cannot occur.
+pub const NVE_HOST_BATCH_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+/// Exact encoded byte length of one record (32-byte header + 8-byte-aligned payload).
+#[inline]
+pub const fn host_batch_padded_record_len(payload_len: usize) -> usize {
+    NVE_HOST_RECORD_HEADER_LEN + ((payload_len + (NVE_HOST_BATCH_ALIGN - 1)) & !(NVE_HOST_BATCH_ALIGN - 1))
+}
+
 /// Discriminant for records inside an [`NveHostEventBatchRef`].
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveAbi)]

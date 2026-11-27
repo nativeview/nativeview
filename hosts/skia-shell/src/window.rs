@@ -51,7 +51,7 @@ use nve_backend_skia::raster::PixelBuffer;
 use nve_engine::loader::{HotAppInstance, LoaderError};
 use nve_engine::{BackendError, InstantBootError, RelocError};
 
-use crate::host_services::{SkiaHostEvent, SkiaHostServices};
+use crate::host_services::{SkiaHostEvent, SkiaHostServices, SkiaSlotHostBinding};
 
 #[cfg(test)]
 pub use dioxus_app::DioxusDesktopApp;
@@ -216,6 +216,18 @@ pub trait DesktopApp {
         false
     }
 
+    /// Dispatches a canonical `NveHostEventBatch` (`NVHB` v1) drained from `CompletionSink`
+    /// into the mounted app's `NveHostApi::dispatch_host_events`.
+    fn dispatch_host_batch(&mut self, _batch: &[u8]) -> bool {
+        false
+    }
+
+    /// Returns this app slot's active host owner tag (non-zero for bound [`HotAppSlot`]s) so
+    /// [`DesktopWindowHost`] drains only this slot's async `Response` records.
+    fn host_owner_tag(&self) -> u64 {
+        0
+    }
+
     /// Registers an optional event-loop wake callback invoked when asynchronous remote frames
     /// arrive (used by [`PairedRemoteApp`]).
     fn install_wake_callback(&mut self, _wake: Arc<dyn Fn() + Send + Sync>) {}
@@ -248,11 +260,12 @@ fn encode_theme_push_batch(theme: ThemeSnapshot, buf: &mut [u8; THEME_PUSH_BATCH
 }
 
 pub struct HotAppSlot {
-    // Field order is load-bearing: `instance` MUST drop before `host_services` so the loaded
-    // cdylib never observes a dangling `host_ctx` pointer during `destroy`.
+    // Field order is load-bearing: `instance` MUST drop before `slot_binding` and `host_services`
+    // so the loaded cdylib never observes a dangling `host_ctx` pointer during `destroy`.
     instance: Option<HotAppInstance>,
     generation: u64,
     last_saved_state: Vec<u8>,
+    slot_binding: Option<Arc<SkiaSlotHostBinding>>,
     host_services: Option<Arc<SkiaHostServices>>,
 }
 
@@ -272,6 +285,7 @@ impl HotAppSlot {
             instance: Some(instance),
             generation,
             last_saved_state: prior_state.map(|s| s.to_vec()).unwrap_or_default(),
+            slot_binding: None,
             host_services: None,
         })
     }
@@ -282,10 +296,13 @@ impl Drop for HotAppSlot {
         if let Some(inst) = self.instance.as_mut() {
             let _ = inst.bind_host(None);
         }
-        if let Some(svc) = self.host_services.as_ref() {
-            let _ = svc.cancel_pending();
+        if let (Some(svc), Some(binding)) =
+            (self.host_services.as_ref(), self.slot_binding.as_ref())
+        {
+            let _ = svc.discard_pending_for_owner(binding.owner_tag());
         }
         self.instance.take();
+        self.slot_binding.take();
         self.host_services.take();
     }
 }
@@ -327,39 +344,61 @@ impl DesktopApp for HotAppSlot {
                 self.last_saved_state.clear();
                 self.last_saved_state.extend_from_slice(state);
             }
-            if let Some(svc) = self.host_services.as_ref() {
-                let _ = svc.cancel_pending();
-            }
-            let outcome = inst.reload(new_dylib_path)?;
+            let next_binding = self
+                .host_services
+                .as_ref()
+                .map(SkiaHostServices::new_slot_binding);
+            let next_cbs = next_binding.as_ref().map(SkiaSlotHostBinding::callbacks);
+            // Transactional reload: keep Gen 1's owner_tag & pending requests untouched until
+            // Gen 2 loads and binds ONCE inside `reload_with_host` (zero double-bind, zero
+            // cross-generation cancellation on failed reload).
+            let outcome = match inst.reload_with_host(new_dylib_path, next_cbs) {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    if let (Some(svc), Some(nb)) =
+                        (self.host_services.as_ref(), next_binding.as_ref())
+                    {
+                        let _ = svc.discard_pending_for_owner(nb.owner_tag());
+                    }
+                    return Err(err.into());
+                }
+            };
             self.generation = outcome.generation;
-            // Re-bind explicitly (also covers gen 1 lacking NVE_IFACE_HOST while gen 2 exposes it)
-            // and push the current ThemeSnapshot via canonical NveHostEventBatch Push record.
-            if let Some(svc) = self.host_services.as_ref()
-                && inst.bind_host(Some(svc.callbacks()))
-            {
-                let mut batch = [0u8; THEME_PUSH_BATCH_LEN];
-                let _ = inst.dispatch_host_events(encode_theme_push_batch(
-                    svc.current_theme(),
-                    &mut batch,
-                ));
+            let prev_binding = std::mem::replace(&mut self.slot_binding, next_binding);
+            if let Some(svc) = self.host_services.as_ref() {
+                if let Some(old) = prev_binding.as_ref() {
+                    let _ = svc.discard_pending_for_owner(old.owner_tag());
+                }
+                if inst.has_host_interface() {
+                    let mut batch = [0u8; THEME_PUSH_BATCH_LEN];
+                    let _ = inst.dispatch_host_events(encode_theme_push_batch(
+                        svc.current_theme(),
+                        &mut batch,
+                    ));
+                }
             }
             Ok(self.generation)
         } else {
             let next_gen = self.generation + 1;
             let prior = (!self.last_saved_state.is_empty())
                 .then_some(self.last_saved_state.as_slice());
-            if let Some(svc) = self.host_services.as_ref() {
-                let _ = svc.cancel_pending();
-            }
             let mut loaded = HotAppInstance::load(new_dylib_path, surface_id, next_gen, prior)?;
-            if let Some(svc) = self.host_services.as_ref()
-                && loaded.bind_host(Some(svc.callbacks()))
+            let next_binding = self
+                .host_services
+                .as_ref()
+                .map(SkiaHostServices::new_slot_binding);
+            if let (Some(svc), Some(nb)) = (self.host_services.as_ref(), next_binding.as_ref())
+                && loaded.bind_host(Some(nb.callbacks()))
             {
                 let mut batch = [0u8; THEME_PUSH_BATCH_LEN];
                 let _ = loaded.dispatch_host_events(encode_theme_push_batch(
                     svc.current_theme(),
                     &mut batch,
                 ));
+            }
+            let old_binding = std::mem::replace(&mut self.slot_binding, next_binding);
+            if let (Some(svc), Some(old)) = (self.host_services.as_ref(), old_binding.as_ref()) {
+                let _ = svc.discard_pending_for_owner(old.owner_tag());
             }
             self.generation = loaded.generation();
             self.instance = Some(loaded);
@@ -388,15 +427,20 @@ impl DesktopApp for HotAppSlot {
     fn bind_host_services(&mut self, services: Option<Arc<SkiaHostServices>>) -> bool {
         match services {
             Some(svc) => {
-                let cb = svc.callbacks();
+                let next_binding = svc.new_slot_binding();
+                let cb = next_binding.callbacks();
                 let bound = self
                     .instance
                     .as_mut()
                     .is_some_and(|inst| inst.bind_host(Some(cb)));
-                // Store the new Arc AFTER `bind_host` updates the dylib's pointer so any previous
-                // Arc stays alive during the swap (zero dangling-pointer window).
-                if let Some(prev) = self.host_services.replace(svc) {
-                    let _ = prev.cancel_pending();
+                // Store the new binding & Arc AFTER `bind_host` updates the dylib's pointer so any
+                // previous binding stays alive during the swap (zero dangling-pointer window), and
+                // discard ONLY this slot's previous owner_tag (never cancelling sibling windows).
+                let prev_binding = self.slot_binding.replace(next_binding);
+                let prev_svc = self.host_services.replace(svc);
+                if let (Some(old_svc), Some(old_binding)) = (prev_svc.as_ref(), prev_binding.as_ref())
+                {
+                    let _ = old_svc.discard_pending_for_owner(old_binding.owner_tag());
                 }
                 if bound && let Some(svc_ref) = self.host_services.as_ref() {
                     let mut batch = [0u8; THEME_PUSH_BATCH_LEN];
@@ -412,12 +456,27 @@ impl DesktopApp for HotAppSlot {
                     .instance
                     .as_mut()
                     .is_some_and(|inst| inst.bind_host(None));
-                if let Some(prev) = self.host_services.take() {
-                    let _ = prev.cancel_pending();
+                let prev_binding = self.slot_binding.take();
+                let prev_svc = self.host_services.take();
+                if let (Some(old_svc), Some(old_binding)) = (prev_svc.as_ref(), prev_binding.as_ref())
+                {
+                    let _ = old_svc.discard_pending_for_owner(old_binding.owner_tag());
                 }
                 had
             }
         }
+    }
+
+    fn dispatch_host_batch(&mut self, batch: &[u8]) -> bool {
+        self.instance
+            .as_mut()
+            .is_some_and(|inst| inst.dispatch_host_events(batch))
+    }
+
+    fn host_owner_tag(&self) -> u64 {
+        self.slot_binding
+            .as_ref()
+            .map_or(0, |binding| binding.owner_tag())
     }
 
     fn dispatch_host_event(&mut self, event: &SkiaHostEvent) -> bool {
