@@ -14,6 +14,7 @@ use wasm_bindgen::prelude::*;
 use crate::wasm_hydrate::SsrRenderResult;
 #[cfg(feature = "dev")]
 use crate::wasm_hotreload::{connect_hot_reload, HotReloadSocket};
+use crate::host_services::{wasm_drain::WebHostRuntimeGuard, WebHostServices};
 use crate::session::{WebAppSession, DEFAULT_SURFACE_ID};
 #[cfg(all(feature = "dev", feature = "scene-view"))]
 use crate::wasm_pair::active_paired_scene_view_ptr;
@@ -51,6 +52,7 @@ struct ActiveShell {
     _hot_reload: Option<HotReloadSocket>,
     _resize_listener: Option<WindowResizeListener>,
     _snapshot_guard: Option<SnapshotPersistenceGuard>,
+    _host_guard: WebHostRuntimeGuard,
     #[cfg(feature = "app-issues")]
     _async_wake: WebAsyncWakeGuard,
 }
@@ -290,9 +292,12 @@ impl WebAppController {
                 None
             }
         });
-        if let Some(_shell) = removed {
+        if let Some(shell) = removed {
+            if let Ok(mut guard) = shell.session.try_borrow_mut() {
+                guard.unbind_host();
+            }
             #[cfg(feature = "multi-window")]
-            if let Some(handle) = _shell.window_handle {
+            if let Some(handle) = shell.window_handle {
                 unregister_surface_window(handle);
             }
             if let Some(el) = web_sys::window()
@@ -414,7 +419,12 @@ where
     };
     session_val.replace_backend_with_viewport(backend, viewport);
     session_val.apply_initial_viewport();
+    let web_host = WebHostServices::new();
+    if !should_hydrate {
+        session_val.bind_web_host_services(std::sync::Arc::clone(&web_host));
+    }
     let session = Rc::new(RefCell::new(session_val));
+    let host_guard = WebHostRuntimeGuard::install(std::sync::Arc::clone(&web_host), Rc::downgrade(&session));
 
     let (snapshot_guard, snapshot_trigger) = if enable_persistence {
         match SnapshotPersistenceGuard::install(
@@ -468,6 +478,10 @@ where
         let boot_rendered = async_wake.run_boot_pump(&mut guard)?;
         #[cfg(not(feature = "app-issues"))]
         let boot_rendered = run_initial_frame_and_events(&mut guard)?;
+        if should_hydrate {
+            guard.bind_web_host_services(std::sync::Arc::clone(&web_host));
+            let _ = guard.render_initial();
+        }
         if boot_rendered && let Some(t) = snapshot_trigger.as_ref() {
             t.schedule_debounced();
         }
@@ -524,6 +538,7 @@ where
                 _hot_reload: hot_reload,
                 _resize_listener: resize_listener,
                 _snapshot_guard: snapshot_guard,
+                _host_guard: host_guard,
                 #[cfg(feature = "app-issues")]
                 _async_wake: async_wake,
             },

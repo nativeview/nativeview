@@ -14,11 +14,12 @@ pub mod state;
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{
-    FrameId, NveEventBatchRef, NveGestureDisposition, NveIntrinsicSize, NvePropsRef,
-    NveSizeConstraints, SurfaceId,
+    FrameId, NveEventBatchRef, NveGestureDisposition, NveHostCallbacks, NveIntrinsicSize,
+    NvePropsRef, NveSizeConstraints, SurfaceId,
 };
 use nve_dioxus::DioxusSurface;
 use nve_engine::{HotPatchMsg, NveApp};
+use nve_host_services::FfiHostServices;
 
 pub use shell::KitchenSinkApp;
 pub use state::{
@@ -50,6 +51,7 @@ pub struct KitchenSinkModule {
     surface: DioxusSurface,
     mounted: bool,
     last_state_buf: Vec<u8>,
+    host_services: FfiHostServices,
 }
 
 impl KitchenSinkModule {
@@ -98,6 +100,12 @@ impl KitchenSinkModule {
         }
     }
 
+    /// Returns the `NVE_IFACE_HOST = 5` FFI host services facade bound to this module.
+    #[inline]
+    pub fn host_services(&self) -> &FfiHostServices {
+        &self.host_services
+    }
+
     /// Returns the interactive counter value inside the Overview gallery.
     #[inline]
     pub fn count(&self) -> i32 {
@@ -128,6 +136,7 @@ impl NveApp for KitchenSinkModule {
             surface: create_surface(surface_id),
             mounted: false,
             last_state_buf,
+            host_services: FfiHostServices::new(),
         }
     }
 
@@ -187,6 +196,16 @@ impl NveApp for KitchenSinkModule {
 
     fn restore_state(&mut self, bytes: &[u8]) {
         let _ = self.try_restore_state(bytes);
+    }
+
+    fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
+        self.host_services.bind(callbacks);
+    }
+
+    fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
+        self.host_services
+            .ingest_batch(batch)
+            .is_ok_and(|stats| stats.total() > 0)
     }
 }
 

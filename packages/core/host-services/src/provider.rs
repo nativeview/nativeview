@@ -7,6 +7,7 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use crate::codec::BinReader;
+use crate::completion::{CompletionSink, HandlerReply};
 use crate::error::ServiceError;
 use crate::events::TypedEventBus;
 
@@ -45,6 +46,22 @@ impl ResponseBuf {
     #[inline]
     pub fn from_vec(bytes: Vec<u8>) -> Self {
         Self::Heap(bytes)
+    }
+
+    /// Copies `bytes` into an inline stack buffer when `<= 4096` bytes (zero heap allocation),
+    /// or allocates a `Vec<u8>` otherwise.
+    #[inline]
+    pub fn from_slice_or_vec(bytes: &[u8]) -> Self {
+        if bytes.len() <= FFI_STACK_BUF_SIZE {
+            let mut buf = [0u8; FFI_STACK_BUF_SIZE];
+            buf[..bytes.len()].copy_from_slice(bytes);
+            Self::Inline {
+                buf,
+                len: bytes.len(),
+            }
+        } else {
+            Self::Heap(bytes.to_vec())
+        }
     }
 
     #[inline]
@@ -227,7 +244,16 @@ pub trait HostServiceHandler: Send + Sync {
     fn service_id(&self) -> u32;
 
     /// Dispatches one binary `method_id` invocation across the cross-language C ABI boundary.
-    fn handle(&self, method_id: u32, request: &[u8]) -> Result<Vec<u8>, ServiceError>;
+    ///
+    /// Return [`HandlerReply::Ready`] for synchronous completion or [`HandlerReply::Pending`]
+    /// when completing asynchronously via `done` (guaranteed to resolve `request_id` exactly once).
+    fn handle(
+        &self,
+        method_id: u32,
+        request_id: u64,
+        request: &[u8],
+        done: &CompletionSink,
+    ) -> Result<HandlerReply, ServiceError>;
 
     /// Optional zero-serialization in-process typed backend hook called once on registration.
     ///
@@ -276,6 +302,19 @@ pub trait HostServiceProvider: Send + Sync {
         method_id: u32,
         request: &[u8],
     ) -> Result<InvokeResult, ServiceError>;
+
+    /// Invokes `service_id::method_id` preserving a caller-assigned `request_id` (used by
+    /// [`crate::HostCallbackBridge`] so asynchronous `HandlerReply::Pending` completions match
+    /// the caller's [`crate::RequestTable`] ID).
+    fn invoke_raw_with_id(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        _request_id: u64,
+        request: &[u8],
+    ) -> Result<InvokeResult, ServiceError> {
+        self.invoke_raw(service_id, method_id, request)
+    }
 
     /// Convenience helper requiring a synchronous response payload.
     fn invoke_sync(
@@ -335,6 +374,16 @@ impl<T: HostServiceProvider + ?Sized> HostServiceProvider for &T {
         (**self).invoke_raw(service_id, method_id, request)
     }
 
+    fn invoke_raw_with_id(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        request_id: u64,
+        request: &[u8],
+    ) -> Result<InvokeResult, ServiceError> {
+        (**self).invoke_raw_with_id(service_id, method_id, request_id, request)
+    }
+
     fn typed_service(
         &self,
         service_id: u32,
@@ -374,6 +423,16 @@ impl<T: HostServiceProvider + ?Sized> HostServiceProvider for Arc<T> {
         request: &[u8],
     ) -> Result<InvokeResult, ServiceError> {
         (**self).invoke_raw(service_id, method_id, request)
+    }
+
+    fn invoke_raw_with_id(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        request_id: u64,
+        request: &[u8],
+    ) -> Result<InvokeResult, ServiceError> {
+        (**self).invoke_raw_with_id(service_id, method_id, request_id, request)
     }
 
     fn typed_service(

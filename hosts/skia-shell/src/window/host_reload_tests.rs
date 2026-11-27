@@ -200,10 +200,20 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
 
         unsafe extern "C" fn dispatch_host_events(h: *mut c_void, payload: NveBufferSlice) -> u32 {
             let app = unsafe { &mut *(h as *mut LiveHostCdylib) };
-            // Direct 12-byte #[repr(C)] ThemeSnapshot payload (zero binary batch codecs).
-            if payload.len == 12 && !payload.ptr.is_null() {
-                app.theme_updates += 1;
-                return 1;
+            // Canonical NveHostEventBatch ("NVHB" v1) carrying a SERVICE_SYSTEM_ENV Push record.
+            if payload.len >= 40 && !payload.ptr.is_null() {
+                let bytes = unsafe { std::slice::from_raw_parts(payload.ptr, payload.len) };
+                if &bytes[0..4] == b"NVHB"
+                    && u16::from_le_bytes([bytes[4], bytes[5]]) == 1
+                    && u16::from_le_bytes([bytes[6], bytes[7]]) >= 1
+                    && bytes[8] == 2
+                    && u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]) == 0x0014
+                    && u32::from_le_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]) == 1
+                    && u32::from_le_bytes([bytes[32], bytes[33], bytes[34], bytes[35]]) == 12
+                {
+                    app.theme_updates += 1;
+                    return 1;
+                }
             }
             0
         }

@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 
 pub use nve_abi::{ColorScheme, ContrastLevel, SERVICE_SYSTEM_ENV};
 use nve_host_services::{
-    pack_typed, resolve_typed, BinReader, BinWriter, HostServiceHandler, HostServiceProvider,
-    ServiceError, TypedEventBus, TypedEventSubscription,
+    pack_typed, resolve_typed, BinReader, BinWriter, CompletionSink, HandlerReply,
+    HostServiceHandler, HostServiceProvider, ServiceError, TypedEventBus, TypedEventSubscription,
 };
 
 pub use native::{parse_locale_tag, NativeSystemEnv};
@@ -196,7 +196,7 @@ pub enum SystemEnvEvent {
     LocaleChanged(LocaleSnapshot),
 }
 
-fn pack_locale_ffi(locale: &LocaleSnapshot) -> Result<Vec<u8>, ServiceError> {
+pub fn pack_locale_ffi(locale: &LocaleSnapshot) -> Result<Vec<u8>, ServiceError> {
     let mut w = BinWriter::with_capacity(
         18 + locale.tag.len()
             + locale.language.len()
@@ -212,7 +212,7 @@ fn pack_locale_ffi(locale: &LocaleSnapshot) -> Result<Vec<u8>, ServiceError> {
     Ok(w.into_bytes())
 }
 
-fn unpack_locale_ffi(bytes: &[u8]) -> Result<LocaleSnapshot, ServiceError> {
+pub fn unpack_locale_ffi(bytes: &[u8]) -> Result<LocaleSnapshot, ServiceError> {
     let mut r = BinReader::new(bytes);
     let dir_raw = r.read_u8()?;
     let text_direction = TextDirection::from_u8(dir_raw)
@@ -533,8 +533,14 @@ impl HostServiceHandler for MemorySystemEnv {
         SERVICE_SYSTEM_ENV
     }
 
-    fn handle(&self, method_id: u32, request: &[u8]) -> Result<Vec<u8>, ServiceError> {
-        dispatch_system_env_ffi(self, method_id, request)
+    fn handle(
+        &self,
+        method_id: u32,
+        _request_id: u64,
+        request: &[u8],
+        _done: &CompletionSink,
+    ) -> Result<HandlerReply, ServiceError> {
+        dispatch_system_env_ffi(self, method_id, request).map(HandlerReply::ready)
     }
 
     fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {

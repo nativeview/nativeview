@@ -419,6 +419,16 @@ impl HostServiceProvider for SkiaHostServices {
         method_id: u32,
         request: &[u8],
     ) -> Result<InvokeResult, ServiceError> {
+        self.invoke_raw_with_id(service_id, method_id, 0, request)
+    }
+
+    fn invoke_raw_with_id(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        request_id: u64,
+        request: &[u8],
+    ) -> Result<InvokeResult, ServiceError> {
         if service_id == SERVICE_WINDOW {
             if method_id == METHOD_WINDOW_REQUEST_FRAME {
                 self.request_frame_wake();
@@ -430,7 +440,8 @@ impl HostServiceProvider for SkiaHostServices {
             return dispatch_system_env_ffi(&*self.cached_env, method_id, request)
                 .map(|bytes| InvokeResult::Ready(bytes.into()));
         }
-        self.inner.invoke_raw(service_id, method_id, request)
+        self.inner
+            .invoke_raw_with_id(service_id, method_id, request_id, request)
     }
 
     fn channel_publish(
@@ -472,7 +483,7 @@ unsafe extern "C" fn skia_host_invoke(
     host_ctx: *mut c_void,
     service_id: u32,
     method_id: u32,
-    _request_id: u64,
+    request_id: u64,
     request: NveBufferSlice,
     out_buf: *mut u8,
     out_cap: usize,
@@ -484,7 +495,7 @@ unsafe extern "C" fn skia_host_invoke(
     // SAFETY: `host_ctx` is a valid pinned `SkiaHostServices` pointer; `request` is valid for this callback.
     let (services, req_bytes) =
         unsafe { (&*(host_ctx as *const SkiaHostServices), request.as_slice()) };
-    match services.invoke_raw(service_id, method_id, req_bytes) {
+    match services.invoke_raw_with_id(service_id, method_id, request_id, req_bytes) {
         Ok(InvokeResult::Ready(bytes)) => {
             if !out_len.is_null() {
                 // SAFETY: Caller provided a valid writable `out_len` pointer.

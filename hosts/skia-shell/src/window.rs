@@ -41,7 +41,10 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, FrameId, NveEventBatchRef, SurfaceId};
+use nve_abi::{
+    encode_single_push_into, ColorRgba, FrameId, NveEventBatchRef, SurfaceId, SERVICE_SYSTEM_ENV,
+};
+use nve_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED};
 use nve_backend_skia::encode_rgb_png;
 use nve_backend_skia::gpu::GpuBackendKind;
 use nve_backend_skia::raster::PixelBuffer;
@@ -236,6 +239,14 @@ pub trait DesktopApp {
 
 /// Owns a live [`HotAppInstance`] and preserves the last state snapshot and bound
 /// [`SkiaHostServices`] across Tier-2 reloads (including recovery if an intermediate reload fails).
+const THEME_PUSH_BATCH_LEN: usize = 56;
+
+#[inline]
+fn encode_theme_push_batch(theme: ThemeSnapshot, buf: &mut [u8; THEME_PUSH_BATCH_LEN]) -> &[u8] {
+    let raw = theme.to_repr_c_bytes();
+    encode_single_push_into(buf, SERVICE_SYSTEM_ENV, EVENT_THEME_CHANGED, &raw).unwrap_or(&[])
+}
+
 pub struct HotAppSlot {
     // Field order is load-bearing: `instance` MUST drop before `host_services` so the loaded
     // cdylib never observes a dangling `host_ctx` pointer during `destroy`.
@@ -316,12 +327,15 @@ impl DesktopApp for HotAppSlot {
             let outcome = inst.reload(new_dylib_path)?;
             self.generation = outcome.generation;
             // Re-bind explicitly (also covers gen 1 lacking NVE_IFACE_HOST while gen 2 exposes it)
-            // and push the direct #[repr(C)] ThemeSnapshot across the cdylib boundary.
+            // and push the current ThemeSnapshot via canonical NveHostEventBatch Push record.
             if let Some(svc) = self.host_services.as_ref()
                 && inst.bind_host(Some(svc.callbacks()))
             {
-                let theme_c = svc.current_theme().to_repr_c_bytes();
-                let _ = inst.dispatch_host_events(&theme_c);
+                let mut batch = [0u8; THEME_PUSH_BATCH_LEN];
+                let _ = inst.dispatch_host_events(encode_theme_push_batch(
+                    svc.current_theme(),
+                    &mut batch,
+                ));
             }
             Ok(self.generation)
         } else {
@@ -332,8 +346,11 @@ impl DesktopApp for HotAppSlot {
             if let Some(svc) = self.host_services.as_ref()
                 && loaded.bind_host(Some(svc.callbacks()))
             {
-                let theme_c = svc.current_theme().to_repr_c_bytes();
-                let _ = loaded.dispatch_host_events(&theme_c);
+                let mut batch = [0u8; THEME_PUSH_BATCH_LEN];
+                let _ = loaded.dispatch_host_events(encode_theme_push_batch(
+                    svc.current_theme(),
+                    &mut batch,
+                ));
             }
             self.generation = loaded.generation();
             self.instance = Some(loaded);
@@ -371,9 +388,10 @@ impl DesktopApp for HotAppSlot {
                 // Arc stays alive during the swap (zero dangling-pointer window).
                 self.host_services = Some(svc);
                 if bound && let Some(svc_ref) = self.host_services.as_ref() {
-                    let theme_c = svc_ref.current_theme().to_repr_c_bytes();
+                    let mut batch = [0u8; THEME_PUSH_BATCH_LEN];
+                    let encoded = encode_theme_push_batch(svc_ref.current_theme(), &mut batch);
                     if let Some(inst) = self.instance.as_mut() {
-                        let _ = inst.dispatch_host_events(&theme_c);
+                        let _ = inst.dispatch_host_events(encoded);
                     }
                 }
                 bound
@@ -395,13 +413,13 @@ impl DesktopApp for HotAppSlot {
         };
         match event {
             SkiaHostEvent::ThemeChanged(theme) => {
-                let theme_c = theme.to_repr_c_bytes();
-                inst.dispatch_host_events(&theme_c)
+                let mut batch = [0u8; THEME_PUSH_BATCH_LEN];
+                inst.dispatch_host_events(encode_theme_push_batch(*theme, &mut batch))
             }
             #[cfg(test)]
             SkiaHostEvent::SystemEnv { theme, .. } => {
-                let theme_c = theme.to_repr_c_bytes();
-                inst.dispatch_host_events(&theme_c)
+                let mut batch = [0u8; THEME_PUSH_BATCH_LEN];
+                inst.dispatch_host_events(encode_theme_push_batch(*theme, &mut batch))
             }
             #[cfg(test)]
             SkiaHostEvent::LocaleChanged(_) => false,

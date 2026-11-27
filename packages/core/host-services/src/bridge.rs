@@ -39,7 +39,7 @@ unsafe extern "C" fn bridge_invoke<P: HostServiceProvider>(
     host_ctx: *mut c_void,
     service_id: u32,
     method_id: u32,
-    _request_id: u64,
+    request_id: u64,
     request: NveBufferSlice,
     out_buf: *mut u8,
     out_cap: usize,
@@ -51,7 +51,7 @@ unsafe extern "C" fn bridge_invoke<P: HostServiceProvider>(
     // SAFETY: `host_ctx` is a non-null pinned `Box<P>` pointer from `HostCallbackBridge::callbacks`;
     // `request` is guaranteed valid for the duration of the FFI callback.
     let (provider, req_bytes) = unsafe { (&*(host_ctx as *const P), request.as_slice()) };
-    match provider.invoke_raw(service_id, method_id, req_bytes) {
+    match provider.invoke_raw_with_id(service_id, method_id, request_id, req_bytes) {
         Ok(InvokeResult::Ready(bytes)) => {
             if !out_len.is_null() {
                 // SAFETY: Caller provided a valid writable `out_len` pointer.

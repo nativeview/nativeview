@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use nve_abi::NveHostStatus;
 use nve_interop::{ChannelPayload, NveChannelBus, PayloadEncoding};
 
+use crate::completion::{CompletionSink, HandlerReply};
 use crate::error::ServiceError;
 use crate::events::{TypedAsyncTable, TypedEventBus, TypedEventSubscription, TypedHostEvent};
 use crate::provider::{
@@ -21,18 +22,26 @@ struct RegisteredService {
 }
 
 /// Dynamic per-`service_id` dispatcher composing any set of opt-in [`HostServiceHandler`]
-/// modules with zero-serialization in-process typed dispatch, a shared [`NveChannelBus`],
-/// a zero-serialization [`TypedEventBus`], and an inbound [`HostEvent`] queue.
+/// modules with zero-serialization in-process typed dispatch, async [`CompletionSink`] batching,
+/// a shared [`NveChannelBus`], a zero-serialization [`TypedEventBus`], and an inbound [`HostEvent`] queue.
 pub struct HostServiceRegistry {
     handlers: RwLock<BTreeMap<u32, RegisteredService>>,
     channel_bus: Arc<Mutex<NveChannelBus>>,
     typed_events: Arc<TypedEventBus>,
     events: Mutex<VecDeque<HostEvent>>,
+    completion_sink: CompletionSink,
+    next_request_id: AtomicU64,
 }
 
 impl Default for HostServiceRegistry {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl Drop for HostServiceRegistry {
+    fn drop(&mut self) {
+        let _ = self.completion_sink.cancel_all_pending();
     }
 }
 
@@ -47,7 +56,25 @@ impl HostServiceRegistry {
             channel_bus,
             typed_events: Arc::new(TypedEventBus::new()),
             events: Mutex::new(VecDeque::new()),
+            completion_sink: CompletionSink::new(),
+            next_request_id: AtomicU64::new(1),
         }
+    }
+
+    /// Returns the shared [`CompletionSink`] collecting async responses and outbound events.
+    pub fn completion_sink(&self) -> &CompletionSink {
+        &self.completion_sink
+    }
+
+    /// Cancels all in-flight [`HandlerReply::Pending`] requests, queuing `Cancelled` records.
+    pub fn cancel_pending(&self) -> usize {
+        self.completion_sink.cancel_all_pending()
+    }
+
+    /// Drains all queued async responses, push events, and channel messages into a canonical
+    /// `NveHostEventBatch` byte buffer ready for `NveHostApi::dispatch_host_events`.
+    pub fn drain_host_event_batch(&self) -> Option<Vec<u8>> {
+        self.completion_sink.drain_batch()
     }
 
     /// Registers a capability handler under its [`HostServiceHandler::service_id`].
@@ -153,21 +180,40 @@ impl HostServiceRegistry {
         }));
     }
 
-    /// Dispatches `(service_id, method_id, request)` to the registered [`HostServiceHandler`].
+    /// Dispatches `(service_id, method_id, request_id, request)` to the registered
+    /// [`HostServiceHandler`], tracking `Pending` replies on [`Self::completion_sink`].
+    pub fn dispatch_with_id(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        request_id: u64,
+        request: &[u8],
+    ) -> Result<HandlerReply, ServiceError> {
+        let handler = {
+            let guard = self.handlers.read().unwrap_or_else(|e| e.into_inner());
+            guard.get(&service_id).map(|e| Arc::clone(&e.handler))
+        };
+        let Some(h) = handler else {
+            return Err(ServiceError::Unsupported);
+        };
+        self.completion_sink
+            .register_in_flight(request_id, service_id, method_id);
+        let res = h.handle(method_id, request_id, request, &self.completion_sink);
+        if !matches!(res, Ok(HandlerReply::Pending)) {
+            self.completion_sink.finish_sync(request_id);
+        }
+        res
+    }
+
+    /// Dispatches `(service_id, method_id, request)` with a freshly allocated `request_id`.
     pub fn dispatch(
         &self,
         service_id: u32,
         method_id: u32,
         request: &[u8],
-    ) -> Result<Vec<u8>, ServiceError> {
-        let handler = {
-            let guard = self.handlers.read().unwrap_or_else(|e| e.into_inner());
-            guard.get(&service_id).map(|e| Arc::clone(&e.handler))
-        };
-        match handler {
-            Some(h) => h.handle(method_id, request),
-            None => Err(ServiceError::Unsupported),
-        }
+    ) -> Result<HandlerReply, ServiceError> {
+        let req_id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
+        self.dispatch_with_id(service_id, method_id, req_id, request)
     }
 
     /// Zero-serialization lookup for a typed backend registered under `service_id`.
@@ -194,8 +240,21 @@ impl HostServiceProvider for HostServiceRegistry {
         method_id: u32,
         request: &[u8],
     ) -> Result<InvokeResult, ServiceError> {
-        self.dispatch(service_id, method_id, request)
-            .map(|bytes| InvokeResult::Ready(bytes.into()))
+        let req_id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
+        self.invoke_raw_with_id(service_id, method_id, req_id, request)
+    }
+
+    fn invoke_raw_with_id(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        request_id: u64,
+        request: &[u8],
+    ) -> Result<InvokeResult, ServiceError> {
+        match self.dispatch_with_id(service_id, method_id, request_id, request)? {
+            HandlerReply::Ready(buf) => Ok(InvokeResult::Ready(buf)),
+            HandlerReply::Pending => Ok(InvokeResult::Pending { request_id }),
+        }
     }
 
     fn typed_service(
@@ -235,6 +294,10 @@ impl HostServiceProvider for HostServiceRegistry {
 
     fn typed_event_bus(&self) -> Option<&TypedEventBus> {
         Some(&self.typed_events)
+    }
+
+    fn take_async_response(&self, request_id: u64) -> Option<Result<Vec<u8>, ServiceError>> {
+        self.completion_sink.take_completed_response(request_id)
     }
 }
 
@@ -431,6 +494,17 @@ impl HostServiceProvider for MemoryHostServices {
         method_id: u32,
         request: &[u8],
     ) -> Result<InvokeResult, ServiceError> {
+        let req_id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
+        self.invoke_raw_with_id(service_id, method_id, req_id, request)
+    }
+
+    fn invoke_raw_with_id(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        request_id: u64,
+        request: &[u8],
+    ) -> Result<InvokeResult, ServiceError> {
         let injected = {
             let mut st = self.fault_state.lock().unwrap_or_else(|e| e.into_inner());
             st.faults
@@ -447,17 +521,17 @@ impl HostServiceProvider for MemoryHostServices {
                     }
                 }
                 InjectedFault::Pending => {
-                    let req_id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
                     self.fault_state
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .pending_async
-                        .insert(req_id, None);
-                    Ok(InvokeResult::Pending { request_id: req_id })
+                        .insert(request_id, None);
+                    Ok(InvokeResult::Pending { request_id })
                 }
             };
         }
-        self.registry.invoke_raw(service_id, method_id, request)
+        self.registry
+            .invoke_raw_with_id(service_id, method_id, request_id, request)
     }
 
     fn typed_service(
@@ -501,7 +575,8 @@ impl HostServiceProvider for MemoryHostServices {
         if ready {
             st.pending_async.remove(&request_id).flatten()
         } else {
-            None
+            drop(st);
+            self.registry.take_async_response(request_id)
         }
     }
 }

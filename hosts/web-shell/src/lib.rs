@@ -13,6 +13,9 @@ compile_error!(
 #[global_allocator]
 static ALLOC: talc::wasm::WasmDynamicTalc = talc::wasm::new_wasm_dynamic_allocator();
 
+pub mod host_services;
+#[cfg(test)]
+mod host_services_tests;
 pub mod hydrate;
 #[cfg(feature = "multi-window")]
 pub mod multi_window;
@@ -47,6 +50,7 @@ mod wasm_snapshot;
 #[cfg(target_arch = "wasm32")]
 mod wasm_wake;
 
+pub use host_services::WebHostServices;
 pub use hydrate::{CapturedInteraction, HydrateTrigger, IslandHydrationScheduler, IslandSpec};
 
 /// Registers the shell's leaf web table systems (`nve-web-html-web` + `nve-canvas-web`) on `backend`.

@@ -10,15 +10,15 @@
 use std::any::{Any, TypeId};
 use std::sync::Arc;
 
-use nve_abi::NveHostCallbacks;
+use nve_abi::{NveHostBatchError, NveHostCallbacks, SERVICE_SYSTEM_ENV};
 use nve_clipboard::{ClipboardClient, MemoryClipboard};
 use nve_host_services::{
-    FfiHostServices, HostEvent, HostServiceProvider, InvokeResult, MemoryHostServices,
-    ServiceError, TypedEventBus,
+    FfiHostServices, HostEvent, HostPushEvent, HostServiceProvider, InvokeResult,
+    MemoryHostServices, ServiceError, TypedEventBus,
 };
 use nve_system_env::{
-    ColorScheme, LocaleSnapshot, MemorySystemEnv, SystemEnvBridge, SystemEnvClient, SystemEnvEvent,
-    ThemeSnapshot,
+    unpack_locale_ffi, ColorScheme, LocaleSnapshot, MemorySystemEnv, SystemEnvBridge,
+    SystemEnvClient, SystemEnvEvent, ThemeSnapshot, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
 };
 
 /// Synchronized host system environment snapshot (theme + locale) sourced via [`SystemEnvClient`].
@@ -173,6 +173,35 @@ impl StudioHostServices {
             }
         }
         report
+    }
+
+    /// Ingests a canonical `NveHostEventBatch` (`NVHB` v1) through `FfiHostServices`, routing
+    /// `Response` completions, `Channel` messages, and `SERVICE_SYSTEM_ENV` `Push` updates.
+    pub fn ingest_host_batch(&self, batch: &[u8]) -> Result<HostEventSyncReport, NveHostBatchError> {
+        let stats = self.ffi.ingest_batch(batch)?;
+        let pushes = self.ffi.typed_events().drain_typed::<HostPushEvent>();
+        let mut decoded = Vec::new();
+        for ev in pushes {
+            if ev.service_id != SERVICE_SYSTEM_ENV {
+                continue;
+            }
+            match ev.event_id {
+                EVENT_THEME_CHANGED => {
+                    if let Ok(theme) = ThemeSnapshot::from_repr_c_bytes(&ev.payload) {
+                        decoded.push(SystemEnvEvent::ThemeChanged(theme));
+                    }
+                }
+                EVENT_LOCALE_CHANGED => {
+                    if let Ok(locale) = unpack_locale_ffi(&ev.payload) {
+                        decoded.push(SystemEnvEvent::LocaleChanged(locale));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut report = self.dispatch_system_env_events(&decoded);
+        report.processed_events = stats.total();
+        Ok(report)
     }
 
     /// Drains any queued typed [`SystemEnvEvent`]s from the active [`TypedEventBus`].

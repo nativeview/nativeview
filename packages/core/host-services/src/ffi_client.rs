@@ -8,7 +8,10 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{NveBufferSlice, NveHostCallbacks, NveHostStatus, NVE_CHANNEL_FLAG_RETAIN};
+use nve_abi::{
+    NveBufferSlice, NveHostBatchError, NveHostCallbacks, NveHostEventBatchRef, NveHostEventKind,
+    NveHostStatus, NVE_CHANNEL_FLAG_RETAIN,
+};
 use nve_interop::{ChannelPayload, NveChannelBus, PayloadEncoding};
 
 use crate::error::ServiceError;
@@ -21,6 +24,21 @@ pub use crate::provider::FFI_STACK_BUF_SIZE;
 /// Defensive cap (64 MiB) against a buggy or hostile host requesting unbounded retry allocation.
 pub const FFI_MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 
+/// Summary returned by [`FfiHostServices::ingest_batch`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BatchIngestStats {
+    pub responses: usize,
+    pub pushes: usize,
+    pub channels: usize,
+}
+
+impl BatchIngestStats {
+    #[inline]
+    pub const fn total(&self) -> usize {
+        self.responses + self.pushes + self.channels
+    }
+}
+
 type AsyncCallback = Box<dyn FnOnce(Result<Vec<u8>, ServiceError>) + Send + 'static>;
 
 enum RequestSlot {
@@ -29,9 +47,13 @@ enum RequestSlot {
 }
 
 /// Tracks in-flight and resolved async `NVE_HOST_PENDING` requests.
+///
+/// Uses an inline single-entry fast slot so synchronous invocations incur zero heap allocation
+/// and enforces **exactly-once** resolution for every pending `request_id`.
 #[derive(Default)]
 pub struct RequestTable {
-    slots: BTreeMap<u64, RequestSlot>,
+    fast: Option<(u64, RequestSlot)>,
+    overflow: BTreeMap<u64, RequestSlot>,
 }
 
 impl RequestTable {
@@ -40,44 +62,135 @@ impl RequestTable {
     }
 
     pub fn register_pending(&mut self, request_id: u64, callback: Option<AsyncCallback>) {
-        if matches!(self.slots.get(&request_id), Some(RequestSlot::Completed(_))) {
+        if let Some((id, slot)) = &self.fast
+            && *id == request_id
+            && matches!(slot, RequestSlot::Completed(_))
+        {
             return;
         }
-        self.slots
-            .insert(request_id, RequestSlot::Pending { callback });
+        if matches!(self.overflow.get(&request_id), Some(RequestSlot::Completed(_))) {
+            return;
+        }
+        let next = RequestSlot::Pending { callback };
+        if self.fast.is_none() && !self.overflow.contains_key(&request_id) {
+            self.fast = Some((request_id, next));
+        } else if let Some((id, slot)) = &mut self.fast
+            && *id == request_id
+        {
+            *slot = next;
+        } else {
+            self.overflow.insert(request_id, next);
+        }
     }
 
     /// Removes a pre-registered pending slot after synchronous completion or error, returning any
     /// uninvoked callback so the caller can fire it outside the lock.
     pub fn cancel_pending(&mut self, request_id: u64) -> Option<AsyncCallback> {
-        match self.slots.remove(&request_id) {
+        if let Some((id, _)) = &self.fast
+            && *id == request_id
+        {
+            return match self.fast.take() {
+                Some((_, RequestSlot::Pending { callback })) => callback,
+                Some((id, done @ RequestSlot::Completed(_))) => {
+                    self.fast = Some((id, done));
+                    None
+                }
+                None => None,
+            };
+        }
+        match self.overflow.remove(&request_id) {
             Some(RequestSlot::Pending { callback }) => callback,
-            Some(RequestSlot::Completed(_)) | None => None,
+            Some(done @ RequestSlot::Completed(_)) => {
+                self.overflow.insert(request_id, done);
+                None
+            }
+            None => None,
         }
     }
 
-    /// Resolves `request_id` from a completed async host response.
+    /// Resolves `request_id` from a completed async host response **exactly once**.
     /// Returns any registered callback so the caller can invoke it outside the mutex lock.
+    /// Duplicate or unknown `request_id` completions are ignored cleanly.
     pub fn resolve(
         &mut self,
         request_id: u64,
         result: Result<Vec<u8>, ServiceError>,
     ) -> Option<(AsyncCallback, Result<Vec<u8>, ServiceError>)> {
-        match self.slots.remove(&request_id) {
+        if let Some((id, _)) = &self.fast
+            && *id == request_id
+        {
+            return match self.fast.take() {
+                Some((_, RequestSlot::Pending { callback: Some(cb) })) => Some((cb, result)),
+                Some((id, RequestSlot::Pending { callback: None })) => {
+                    self.fast = Some((id, RequestSlot::Completed(result)));
+                    None
+                }
+                Some((id, done @ RequestSlot::Completed(_))) => {
+                    self.fast = Some((id, done));
+                    None
+                }
+                None => None,
+            };
+        }
+        match self.overflow.remove(&request_id) {
             Some(RequestSlot::Pending { callback: Some(cb) }) => Some((cb, result)),
-            Some(RequestSlot::Pending { callback: None })
-            | Some(RequestSlot::Completed(_))
-            | None => {
-                self.slots
+            Some(RequestSlot::Pending { callback: None }) => {
+                self.overflow
                     .insert(request_id, RequestSlot::Completed(result));
                 None
             }
+            Some(done @ RequestSlot::Completed(_)) => {
+                self.overflow.insert(request_id, done);
+                None
+            }
+            None => None,
         }
     }
 
+    /// Resolves every currently `Pending` slot as [`ServiceError::Cancelled`].
+    /// Callback-bearing slots are removed and returned for lock-free invocation; polled slots
+    /// transition to `Completed(Err(ServiceError::Cancelled))`.
+    pub fn cancel_all_pending(&mut self) -> Vec<AsyncCallback> {
+        let mut callbacks = Vec::new();
+        if let Some((id, slot)) = self.fast.take() {
+            match slot {
+                RequestSlot::Pending { callback: Some(cb) } => callbacks.push(cb),
+                RequestSlot::Pending { callback: None } => {
+                    self.fast = Some((id, RequestSlot::Completed(Err(ServiceError::Cancelled))));
+                }
+                done @ RequestSlot::Completed(_) => {
+                    self.fast = Some((id, done));
+                }
+            }
+        }
+        let ids: Vec<u64> = self
+            .overflow
+            .iter()
+            .filter_map(|(&id, slot)| matches!(slot, RequestSlot::Pending { .. }).then_some(id))
+            .collect();
+        for id in ids {
+            if let Some(RequestSlot::Pending { callback }) = self.overflow.remove(&id) {
+                match callback {
+                    Some(cb) => callbacks.push(cb),
+                    None => {
+                        self.overflow
+                            .insert(id, RequestSlot::Completed(Err(ServiceError::Cancelled)));
+                    }
+                }
+            }
+        }
+        callbacks
+    }
+
     pub fn take_completed(&mut self, request_id: u64) -> Option<Result<Vec<u8>, ServiceError>> {
-        if matches!(self.slots.get(&request_id), Some(RequestSlot::Completed(_)))
-            && let Some(RequestSlot::Completed(res)) = self.slots.remove(&request_id)
+        if let Some((id, RequestSlot::Completed(_))) = &self.fast
+            && *id == request_id
+            && let Some((_, RequestSlot::Completed(res))) = self.fast.take()
+        {
+            return Some(res);
+        }
+        if matches!(self.overflow.get(&request_id), Some(RequestSlot::Completed(_)))
+            && let Some(RequestSlot::Completed(res)) = self.overflow.remove(&request_id)
         {
             return Some(res);
         }
@@ -85,7 +198,12 @@ impl RequestTable {
     }
 
     pub fn pending_count(&self) -> usize {
-        self.slots
+        let fast = usize::from(matches!(
+            self.fast,
+            Some((_, RequestSlot::Pending { .. }))
+        ));
+        fast + self
+            .overflow
             .values()
             .filter(|s| matches!(s, RequestSlot::Pending { .. }))
             .count()
@@ -138,9 +256,70 @@ impl FfiHostServices {
     }
 
     /// Binds or unbinds the host callback table supplied via `NveHostApi::bind_host`.
+    ///
+    /// Flushes any in-flight pending async requests as [`ServiceError::Cancelled`] whenever
+    /// unbinding or replacing an active host binding (e.g., on Tier-2 hot reload or teardown).
     pub fn bind(&self, callbacks: Option<NveHostCallbacks>) {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.callbacks = callbacks;
+        let cancelled = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let should_cancel = callbacks.is_none() || guard.callbacks.is_some();
+            guard.callbacks = callbacks;
+            if should_cancel {
+                guard.requests.cancel_all_pending()
+            } else {
+                Vec::new()
+            }
+        };
+        for cb in cancelled {
+            cb(Err(ServiceError::Cancelled));
+        }
+    }
+
+    /// Cancels all in-flight pending requests as [`ServiceError::Cancelled`].
+    pub fn cancel_all_pending(&self) -> usize {
+        let cancelled = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.requests.cancel_all_pending()
+        };
+        let count = cancelled.len();
+        for cb in cancelled {
+            cb(Err(ServiceError::Cancelled));
+        }
+        count
+    }
+
+    /// Validates and routes a canonical `NveHostEventBatch` (`NVHB` v1) byte slice:
+    /// - `Response` → [`RequestTable::resolve`] (invoking callbacks outside the lock)
+    /// - `Push` → [`TypedEventBus`] (`HostPushEvent`) + inbound [`HostEvent`] queue
+    /// - `Channel` → attached [`NveChannelBus`] + [`TypedEventBus`] (`HostChannelEvent`) + queue
+    pub fn ingest_batch(&self, batch: &[u8]) -> Result<BatchIngestStats, NveHostBatchError> {
+        let parsed = NveHostEventBatchRef::parse(batch)?;
+        let mut stats = BatchIngestStats::default();
+        for rec in parsed.iter() {
+            match rec.kind {
+                NveHostEventKind::Response => {
+                    self.resolve_async_response(rec.request_id, rec.status, rec.payload.to_vec());
+                    stats.responses += 1;
+                }
+                NveHostEventKind::Push => {
+                    self.push_host_event(
+                        rec.service_id,
+                        rec.method_or_event_or_channel,
+                        rec.payload.to_vec(),
+                    );
+                    stats.pushes += 1;
+                }
+                NveHostEventKind::Channel => {
+                    self.push_channel_message(
+                        rec.method_or_event_or_channel,
+                        rec.is_retained(),
+                        rec.payload.to_vec(),
+                    );
+                    stats.channels += 1;
+                }
+            }
+        }
+        Ok(stats)
     }
 
     /// Returns `true` if a host callback table is currently bound.
@@ -241,27 +420,34 @@ impl FfiHostServices {
         }
     }
 
-    /// Enqueues a host push event directly without intermediate batch encoding.
+    /// Enqueues a host push event and publishes [`HostPushEvent`] on [`TypedEventBus`].
     pub fn push_host_event(&self, service_id: u32, event_id: u32, payload: Vec<u8>) {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.events.push_back(HostEvent::Push(HostPushEvent {
+        let ev = HostPushEvent {
             service_id,
             event_id,
             payload,
-        }));
+        };
+        {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.events.push_back(HostEvent::Push(ev.clone()));
+        }
+        let _ = self.typed_events.publish(ev);
     }
 
-    /// Enqueues a channel message and forwards it to any attached [`NveChannelBus`].
+    /// Enqueues a channel message, publishes [`HostChannelEvent`] on [`TypedEventBus`], and
+    /// forwards it to any attached [`NveChannelBus`].
     pub fn push_channel_message(&self, channel_id: u32, retain: bool, payload: Vec<u8>) {
+        let ev = HostChannelEvent {
+            channel_id,
+            retain,
+            payload: payload.clone(),
+        };
         let attached_bus = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.events.push_back(HostEvent::Channel(HostChannelEvent {
-                channel_id,
-                retain,
-                payload: payload.clone(),
-            }));
+            guard.events.push_back(HostEvent::Channel(ev.clone()));
             guard.channel_bus.clone()
         };
+        let _ = self.typed_events.publish(ev);
         if let Some(bus_arc) = attached_bus {
             let mut bus = bus_arc.lock().unwrap_or_else(|e| e.into_inner());
             let _ = bus.publish_by_id(
@@ -363,6 +549,20 @@ impl FfiHostServices {
                 }
             }
             other => Err(ServiceError::from_status(other)),
+        }
+    }
+}
+
+impl Drop for FfiHostServices {
+    fn drop(&mut self) {
+        let cancelled = self
+            .state
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .requests
+            .cancel_all_pending();
+        for cb in cancelled {
+            cb(Err(ServiceError::Cancelled));
         }
     }
 }

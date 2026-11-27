@@ -7,8 +7,8 @@ use nve_abi::NveDirectEvent;
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
 use nve_abi::{native_events_to_direct, NveEventBatchRef};
 use nve_abi::{
-    pack_key_modifiers, EventPayload, FrameId, NativeEvent, NativeEventKind, SurfaceId,
-    ROOT_NODE_ID,
+    pack_key_modifiers, EventPayload, FrameId, NativeEvent, NativeEventKind, NveHostCallbacks,
+    SurfaceId, ROOT_NODE_ID,
 };
 #[cfg(feature = "scene-view")]
 use crate::scene::SceneMirror;
@@ -51,6 +51,8 @@ fn dispatch_studio_viewport_layout(
     }
 }
 
+#[path = "session_host.rs"]
+mod host_bridge;
 #[cfg(feature = "dev")]
 #[path = "session_hot_reload.rs"]
 mod hot_reload;
@@ -68,7 +70,7 @@ pub struct AsyncPumpOutcome {
     pub hit_cap: bool,
 }
 
-enum SessionApp {
+pub(crate) enum SessionApp {
     #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
     Dioxus(Box<DioxusSurface>),
     #[cfg(feature = "app-studio")]
@@ -204,6 +206,30 @@ impl SessionApp {
             Self::KitchenSink(module) => module.try_restore_state(bytes),
         }
     }
+
+    #[cfg_attr(not(any(feature = "app-studio", feature = "app-kitchen-sink")), allow(unused_variables))]
+    pub(crate) fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
+        match self {
+            #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
+            Self::Dioxus(_) => {}
+            #[cfg(feature = "app-studio")]
+            Self::Studio(module) => module.bind_host(callbacks),
+            #[cfg(feature = "app-kitchen-sink")]
+            Self::KitchenSink(module) => module.bind_host(callbacks),
+        }
+    }
+
+    #[cfg_attr(not(any(feature = "app-studio", feature = "app-kitchen-sink")), allow(unused_variables))]
+    pub(crate) fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
+        match self {
+            #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
+            Self::Dioxus(_) => false,
+            #[cfg(feature = "app-studio")]
+            Self::Studio(module) => module.dispatch_host_events(batch),
+            #[cfg(feature = "app-kitchen-sink")]
+            Self::KitchenSink(module) => module.dispatch_host_events(batch),
+        }
+    }
 }
 
 /// Cross-target session binding an NVE app (`DioxusSurface`, `StudioWorkspaceModule`, or
@@ -214,10 +240,22 @@ impl SessionApp {
 pub struct WebAppSession {
     surface_id: SurfaceId,
     frame_id: FrameId,
-    app: SessionApp,
+    // Field order is load-bearing: `app` MUST drop before `host_bridge` (and `Drop` explicitly
+    // unbinds `app` first) so the app never observes a dangling `host_ctx` pointer.
+    pub(crate) app: SessionApp,
+    pub(crate) host_bridge: Option<Box<dyn host_bridge::OwnedHostBridge>>,
     backend: WebBackend,
     #[cfg(feature = "scene-view")]
     scene: SceneMirror,
+}
+
+impl Drop for WebAppSession {
+    fn drop(&mut self) {
+        self.app.bind_host(None);
+        if let Some(mut bridge) = self.host_bridge.take() {
+            bridge.cancel_before_drop();
+        }
+    }
 }
 
 impl WebAppSession {
@@ -243,6 +281,7 @@ impl WebAppSession {
             surface_id,
             frame_id: 0,
             app,
+            host_bridge: None,
             backend,
             #[cfg(feature = "scene-view")]
             scene: SceneMirror::new(),
@@ -574,7 +613,7 @@ impl WebAppSession {
             .sync(self.app.store(), self.app.last_changes(), frame_id);
     }
 
-    fn render_and_submit(&mut self) -> Result<FrameTiming, BackendError> {
+    pub(crate) fn render_and_submit(&mut self) -> Result<FrameTiming, BackendError> {
         self.frame_id = self.frame_id.wrapping_add(1).max(1);
         let frame_id = self.frame_id;
         let (reconcile_us, stats) = self.app.commit_to_timed(frame_id, &mut self.backend)?;

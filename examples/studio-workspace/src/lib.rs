@@ -39,7 +39,7 @@ use nve_abi::{
 };
 use nve_dioxus::DioxusSurface;
 use nve_engine::{HotPatchMsg, NveApp};
-use nve_system_env::{SystemEnvEvent, ThemeSnapshot};
+use nve_system_env::SystemEnvEvent;
 
 pub use assets::{avatar_for_author, build_metrics_sparkline};
 pub use persist::{
@@ -535,8 +535,11 @@ impl NveApp for StudioWorkspaceModule {
     }
 
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
-        if let Ok(theme) = ThemeSnapshot::from_repr_c_bytes(batch) {
-            return self.dispatch_system_env_events(&[SystemEnvEvent::ThemeChanged(theme)]);
+        if !batch.is_empty() {
+            let Ok(report) = self.host_services.ingest_host_batch(batch) else {
+                return false;
+            };
+            return self.apply_env_report(report);
         }
         let report = self.host_services.drain_system_env_events();
         self.apply_env_report(report)

@@ -11,6 +11,7 @@
 pub mod apple_objc;
 pub mod bridge;
 pub mod codec;
+pub mod completion;
 pub mod error;
 pub mod events;
 pub mod ffi_client;
@@ -23,9 +24,12 @@ pub use bridge::HostCallbackBridge;
 pub use codec::{
     validate_url, BinReader, BinWriter, MAX_SEQ_ITEMS,
 };
+pub use completion::{CompletionSink, HandlerReply};
 pub use error::ServiceError;
 pub use events::{TypedAsyncTable, TypedEventBus, TypedEventSubscription, TypedHostEvent};
-pub use ffi_client::{FfiHostServices, RequestTable, FFI_MAX_RESPONSE_BYTES, FFI_STACK_BUF_SIZE};
+pub use ffi_client::{
+    BatchIngestStats, FfiHostServices, RequestTable, FFI_MAX_RESPONSE_BYTES, FFI_STACK_BUF_SIZE,
+};
 pub use provider::{
     pack_typed, resolve_typed, HostChannelEvent, HostEvent, HostPushEvent, HostServiceHandler,
     HostServiceProvider, InvokeResult, PermissionStatus, ResponseBuf,
