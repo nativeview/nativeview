@@ -48,9 +48,9 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 - [ ] **TV, Watch & Spatial Platform Backends — Phase 3 (Web TV D-Pad Remaining)**
   - Phase 1 (`DeviceFormFactor` traits, `SpatialFocusEngine`, Android TV D-Pad), Phase 2 (standalone `packages/modules/tv` + real `tvOS`/`watchOS`/`visionOS`/`iOS` SDK builds + static `NveInterfaceResolver`), and Phase 3 CLI (`nve build --target tvos/visionos/watchos` + `.xcframework` recipes) are landed; remaining work is Web TV D-Pad key handling in `nve-backend-web`.
 
----
-
 - [ ] **Dense writer side tables**: `NveMutationWriter`'s four sparse per-node `HashMap`s (`attached_tables`, `typed_styles`, `inline_styles`, `standalone_style_attrs`) become dense generation-checked per-slot tables like `writer/element_map.rs` `ElementMap` (one indexed load per attribute write), or disappear with Track 1B-1d's typed attribute routing; keep `tests/writer_zero_alloc.rs` at 0 allocations.
+
+---
 
 ## P1 — UI & OS Capability Maturity (from [ui-maturity-audit.md](./ui-maturity-audit.md))
 
