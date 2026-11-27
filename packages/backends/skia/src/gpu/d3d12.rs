@@ -231,19 +231,18 @@ mod imp {
             Ok(())
         }
 
-        fn active_surface_mut(&mut self) -> Result<&mut Surface, GpuSurfaceError> {
-            match &mut self.target {
+        fn active_surface_and_context_mut(
+            &mut self,
+        ) -> Result<(&mut Surface, &mut DirectContext), GpuSurfaceError> {
+            let s = match &mut self.target {
                 D3D12Target::Window(win) => {
                     let idx = win.active_index.ok_or(GpuSurfaceError::DrawableUnavailable)?;
-                    win.buffers
-                        .get_mut(idx)
-                        .map(|(surface, _)| surface)
-                        .ok_or(GpuSurfaceError::DrawableUnavailable)
+                    win.buffers.get_mut(idx).map(|(surface, _)| surface)
                 }
-                D3D12Target::Offscreen { surface } => surface
-                    .as_mut()
-                    .ok_or(GpuSurfaceError::DrawableUnavailable),
+                D3D12Target::Offscreen { surface } => surface.as_mut(),
             }
+            .ok_or(GpuSurfaceError::DrawableUnavailable)?;
+            Ok((s, &mut self.direct_context))
         }
 
         fn submit_native_frame(&mut self) -> Result<(), GpuSurfaceError> {

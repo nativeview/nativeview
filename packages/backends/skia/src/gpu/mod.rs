@@ -21,11 +21,19 @@ pub mod d3d12;
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub mod ganesh;
 pub mod metal;
+#[cfg(feature = "skia")]
+mod renderer_cache;
 pub mod select;
 #[cfg(feature = "skia")]
 mod skia_graphics;
 #[cfg(feature = "skia")]
+pub(crate) mod skia_primitives;
+#[cfg(feature = "skia")]
 pub mod skia_renderer;
+#[cfg(feature = "skia")]
+pub mod surface;
+#[cfg(feature = "skia")]
+mod text_blob;
 pub mod vulkan;
 
 use std::fmt;
@@ -51,9 +59,9 @@ pub type SkiaPluginContext<'a> = (&'a NodeStore, &'a SkiaTableRegistry, &'a mut 
 pub use ganesh::{GaneshPresenter, NativeSwapchain};
 pub use select::GpuSwapchain;
 #[cfg(feature = "skia")]
-pub use select::GpuSurface;
+pub use surface::GpuSurface;
 #[cfg(feature = "skia")]
-pub use skia_renderer::{CpuSkiaSurface, GpuSurfaceBackend, SkiaCanvasRenderer};
+pub use skia_renderer::{CpuSkiaSurface, GpuSurfaceBackend, RendererCacheStats, SkiaCanvasRenderer};
 
 /// Identifies the active rendering / presentation backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

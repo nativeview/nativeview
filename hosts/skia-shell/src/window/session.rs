@@ -13,7 +13,7 @@ use nve_backend_skia::raster::{draw_hud_banner, PixelBuffer};
 #[cfg(feature = "skia")]
 use nve_backend_skia::gpu::GpuSurfaceConfig;
 #[cfg(feature = "skia")]
-use nve_backend_skia::{GpuSurface, GpuSurfaceBackend, SkiaCanvasRenderer};
+use nve_backend_skia::{GpuSurface, GpuSurfaceBackend};
 use nve_backend_skia::{CursorKind, SkiaBackend};
 use nve_canvas_skia::CanvasSkiaSystem;
 use nve_components::tables::{core_realization_order, register_core_tables};
@@ -77,8 +77,6 @@ pub struct DesktopSession<A: DesktopApp> {
     last_frame_bytes: Vec<u8>,
     frame_counter: u64,
     last_telemetry: Option<FrameTelemetry>,
-    #[cfg(feature = "skia")]
-    skia_renderer: SkiaCanvasRenderer,
     #[cfg(feature = "skia")]
     gpu_surface: Option<GpuSurface>,
 }
@@ -145,8 +143,6 @@ impl<A: DesktopApp> DesktopSession<A> {
             last_frame_bytes,
             frame_counter: 0,
             last_telemetry: None,
-            #[cfg(feature = "skia")]
-            skia_renderer: SkiaCanvasRenderer::new(),
             #[cfg(feature = "skia")]
             gpu_surface,
         }
@@ -470,8 +466,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                 let (dl, registry, events) = backend.paint_parts_mut();
                 let ok = surface.resize(pw, ph).is_ok()
                     && surface
-                        .render_display_list_with_plugins(
-                            &self.skia_renderer,
+                        .render_cached_with_plugins(
                             dl,
                             self.viewport.scale_factor,
                             self.clear_color,

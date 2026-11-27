@@ -179,6 +179,8 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
     focus: &TextFocusState,
     motion: &MotionDriver,
     table_registry: &SkiaTableRegistry,
+    plugin_epochs: &[u32],
+    resource_plugin_epoch: u32,
     text_engine: &CosmicTextEngine,
     clip_bounds: LayoutRect,
     offset: (f32, f32),
@@ -392,6 +394,11 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
                 node_id: id,
                 rect,
                 inherited_text_color: Rgba(effective_color.to_u32()),
+                plugin_epoch: plugin_epochs
+                    .get(id.index())
+                    .copied()
+                    .unwrap_or(0)
+                    .wrapping_add(resource_plugin_epoch),
             });
         }
     }
@@ -440,6 +447,8 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
                         focus,
                         motion,
                         table_registry,
+                        plugin_epochs,
+                        resource_plugin_epoch,
                         text_engine,
                         child_clip,
                         child_offset,
@@ -461,6 +470,8 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
                         focus,
                         motion,
                         table_registry,
+                        plugin_epochs,
+                        resource_plugin_epoch,
                         text_engine,
                         child_clip,
                         child_offset,

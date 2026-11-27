@@ -233,3 +233,101 @@ impl ShapedCacheEntry {
             && self.text == text
     }
 }
+
+/// Single HarfBuzz-shaped glyph in text-box-local logical coordinates for Skia `TextBlob` assembly.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SkiaShapedGlyph {
+    pub font_id: cosmic_text::fontdb::ID,
+    pub glyph_id: u16,
+    pub font_size: f32,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// Reusable scratch buffer of shaped logical glyphs emitted by [`crate::text::CosmicTextEngine::shape_for_skia_runs`].
+#[derive(Debug, Default)]
+pub struct SkiaShapedRuns {
+    pub glyphs: Vec<SkiaShapedGlyph>,
+    pub max_line_width: f32,
+    pub total_height: f32,
+}
+
+impl SkiaShapedRuns {
+    pub fn clear(&mut self) {
+        self.glyphs.clear();
+        self.max_line_width = 0.0;
+        self.total_height = 0.0;
+    }
+}
+
+impl crate::text::CosmicTextEngine {
+    /// Invokes `f(bytes, face_index)` with the raw font file bytes backing `face_id`.
+    pub fn with_face_bytes<R>(
+        &self,
+        face_id: cosmic_text::fontdb::ID,
+        f: impl FnOnce(&[u8], u32) -> R,
+    ) -> Option<R> {
+        let font_system = self.lock_font_system();
+        font_system.db().with_face_data(face_id, f)
+    }
+
+    /// Shapes `text` into text-box-local logical glyph positions `(0..w, 0..h)` matching the
+    /// exact line-breaking, alignment, and HarfBuzz `x_offset`/`y_offset` math used by the
+    /// software rasterizer. Returns `false` when zero system fonts are available.
+    #[allow(clippy::too_many_arguments)]
+    pub fn shape_for_skia_runs(
+        &self,
+        text: &str,
+        font_size: f32,
+        font_weight: u16,
+        text_align: TextAlign,
+        wrap_width: Option<f32>,
+        align_width: f32,
+        out: &mut SkiaShapedRuns,
+    ) -> bool {
+        out.clear();
+        if text.is_empty() || !self.has_system_fonts() {
+            return self.has_system_fonts();
+        }
+        let fs = sanitize_font_size(font_size);
+        let weight = sanitize_font_weight(font_weight);
+        let lh = line_height_for(fs);
+        let aw_quantized = if text_align == TextAlign::Left {
+            0.0f32
+        } else {
+            (align_width * 4.0).round() * 0.25
+        };
+
+        let mut font_system = self.lock_font_system();
+        let mut buffer = cosmic_text::Buffer::new_empty(cosmic_text::Metrics::new(fs, lh));
+        buffer.set_wrap(cosmic_text::Wrap::WordOrGlyph);
+        buffer.set_size(wrap_width, None);
+        let attrs = Self::attrs_for_weight(weight);
+        buffer.set_text(text, &attrs, cosmic_text::Shaping::Advanced, None);
+        buffer.shape_until_scroll(&mut font_system, false);
+
+        for run in buffer.layout_runs() {
+            out.max_line_width = out.max_line_width.max(run.line_w);
+            out.total_height = out.total_height.max(run.line_top + run.line_height);
+            let align_x_logical = match text_align {
+                TextAlign::Left => 0.0,
+                TextAlign::Center => ((aw_quantized - run.line_w) * 0.5).max(0.0),
+                TextAlign::Right => (aw_quantized - run.line_w).max(0.0),
+            };
+            for glyph in run.glyphs {
+                // `cosmic-text` stores glyph offsets in em units with Y-up sign convention
+                // (see `LayoutGlyph::physical` in `cosmic-text`).
+                let gx = align_x_logical + glyph.x + glyph.font_size * glyph.x_offset;
+                let gy = run.line_y + glyph.y - glyph.font_size * glyph.y_offset;
+                out.glyphs.push(SkiaShapedGlyph {
+                    font_id: glyph.font_id,
+                    glyph_id: glyph.glyph_id,
+                    font_size: glyph.font_size,
+                    x: gx,
+                    y: gy,
+                });
+            }
+        }
+        true
+    }
+}

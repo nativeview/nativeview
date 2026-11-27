@@ -509,6 +509,7 @@ fn rasterize_display_list_inner(
                 node_id,
                 rect,
                 inherited_text_color,
+                plugin_epoch: _,
             } => {
                 if clip_stack.is_empty() {
                     continue;

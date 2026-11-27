@@ -3,7 +3,6 @@
 //! system fonts are installed). Supports `font-weight` (`100..=900` / named weights) and
 //! `text-align` (`left | center | right`).
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use cosmic_text::{
@@ -17,6 +16,7 @@ use crate::font::BitmapFontTextMeasurer;
 use crate::raster::{
     blend_color_glyph, blend_mask_glyph, blend_subpixel_glyph, draw_bitmap_text, PixelBuffer,
 };
+use crate::slab_lru::SlabLru;
 use crate::text_cache::{
     hash_measure_key, hash_shaped_key, line_height_for, sanitize_font_size, sanitize_font_weight,
     sanitize_scale, CachedGlyphImage, MeasureCacheEntry, PositionedGlyph, ShapedCacheEntry,
@@ -24,12 +24,16 @@ use crate::text_cache::{
 };
 
 pub use crate::text_cache::{
-    parse_font_weight, TextAlign, DEFAULT_FONT_SIZE, DEFAULT_FONT_WEIGHT, LINE_HEIGHT_MULTIPLIER,
+    parse_font_weight, SkiaShapedGlyph, SkiaShapedRuns, TextAlign, DEFAULT_FONT_SIZE,
+    DEFAULT_FONT_WEIGHT, LINE_HEIGHT_MULTIPLIER,
 };
 
 const MAX_MEASURE_CACHE_ENTRIES: usize = 4096;
+const MAX_MEASURE_CACHE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_SHAPED_CACHE_ENTRIES: usize = 2048;
+const MAX_SHAPED_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_GLYPH_IMAGE_CACHE_ENTRIES: usize = 4096;
+const MAX_GLYPH_IMAGE_CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Thread-safe text shaping, measurement, and antialiased glyph rasterization engine
 /// backed by `cosmic-text` (HarfBuzz + `fontdb` + `swash`), with automatic fallback to the
@@ -37,9 +41,9 @@ const MAX_GLYPH_IMAGE_CACHE_ENTRIES: usize = 4096;
 pub struct CosmicTextEngine {
     font_system: Mutex<FontSystem>,
     swash_cache: Mutex<SwashCache>,
-    glyph_images: Mutex<HashMap<CacheKey, Option<CachedGlyphImage>>>,
-    measure_cache: Mutex<HashMap<u64, MeasureCacheEntry>>,
-    shaped_cache: Mutex<HashMap<u64, ShapedCacheEntry>>,
+    glyph_images: Mutex<SlabLru<CacheKey, Option<CachedGlyphImage>>>,
+    measure_cache: Mutex<SlabLru<u64, MeasureCacheEntry>>,
+    shaped_cache: Mutex<SlabLru<u64, ShapedCacheEntry>>,
     has_system_fonts: bool,
     loaded_font_count: usize,
 }
@@ -76,15 +80,34 @@ impl CosmicTextEngine {
     pub fn from_font_system(font_system: FontSystem) -> Self {
         let loaded_font_count = font_system.db().len();
         let has_system_fonts = loaded_font_count > 0;
-        Self {
+        let engine = Self {
             font_system: Mutex::new(font_system),
             swash_cache: Mutex::new(SwashCache::new()),
-            glyph_images: Mutex::new(HashMap::with_capacity(256)),
-            measure_cache: Mutex::new(HashMap::with_capacity(256)),
-            shaped_cache: Mutex::new(HashMap::with_capacity(256)),
+            glyph_images: Mutex::new(SlabLru::with_initial_capacity(
+                MAX_GLYPH_IMAGE_CACHE_ENTRIES,
+                MAX_GLYPH_IMAGE_CACHE_BYTES,
+                256,
+            )),
+            measure_cache: Mutex::new(SlabLru::with_initial_capacity(
+                MAX_MEASURE_CACHE_ENTRIES,
+                MAX_MEASURE_CACHE_BYTES,
+                256,
+            )),
+            shaped_cache: Mutex::new(SlabLru::with_initial_capacity(
+                MAX_SHAPED_CACHE_ENTRIES,
+                MAX_SHAPED_CACHE_BYTES,
+                256,
+            )),
             has_system_fonts,
             loaded_font_count,
-        }
+        };
+        // Eagerly prime OS mutex storage so steady-state cache lookups allocate zero bytes.
+        drop(engine.font_system.lock());
+        drop(engine.swash_cache.lock());
+        drop(engine.glyph_images.lock());
+        drop(engine.measure_cache.lock());
+        drop(engine.shaped_cache.lock());
+        engine
     }
 
     /// Creates a `CosmicTextEngine` with an empty font database to exercise the graceful
@@ -170,8 +193,8 @@ impl CosmicTextEngine {
         let mw_bits = normalized_max_w.map_or(u32::MAX, f32::to_bits);
         let cache_hash = hash_measure_key(text, fs_bits, weight, mw_bits);
 
-        if let Ok(cache) = self.measure_cache.lock()
-            && let Some(entry) = cache.get(&cache_hash)
+        if let Ok(mut cache) = self.measure_cache.lock()
+            && let Some(entry) = cache.get_mut(&cache_hash)
             && entry.matches(text, fs_bits, weight, mw_bits)
         {
             return entry.size;
@@ -215,9 +238,7 @@ impl CosmicTextEngine {
         };
 
         if let Ok(mut cache) = self.measure_cache.lock() {
-            if cache.len() >= MAX_MEASURE_CACHE_ENTRIES {
-                cache.clear();
-            }
+            let entry_bytes = 64 + text.len();
             cache.insert(
                 cache_hash,
                 MeasureCacheEntry {
@@ -227,6 +248,7 @@ impl CosmicTextEngine {
                     max_width_bits: mw_bits,
                     size,
                 },
+                entry_bytes,
             );
         }
 
@@ -264,8 +286,8 @@ impl CosmicTextEngine {
             scale_bits,
         );
 
-        if let Ok(cache) = self.shaped_cache.lock()
-            && let Some(entry) = cache.get(&cache_hash)
+        if let Ok(mut cache) = self.shaped_cache.lock()
+            && let Some(entry) = cache.get_mut(&cache_hash)
             && entry.matches(
                 text,
                 fs_bits,
@@ -297,9 +319,6 @@ impl CosmicTextEngine {
             if swash_cache.image_cache.len() > MAX_GLYPH_IMAGE_CACHE_ENTRIES {
                 swash_cache.image_cache.clear();
             }
-            if glyph_images.len() > MAX_GLYPH_IMAGE_CACHE_ENTRIES {
-                glyph_images.clear();
-            }
 
             let mut buffer = Buffer::new_empty(Metrics::new(font_size, lh));
             buffer.set_wrap(Wrap::WordOrGlyph);
@@ -318,22 +337,25 @@ impl CosmicTextEngine {
                 let origin_px = (align_x_logical * scale, run.line_y * scale);
                 for glyph in run.glyphs {
                     let physical = glyph.physical(origin_px, scale);
-                    let cached_img = glyph_images
-                        .entry(physical.cache_key)
-                        .or_insert_with(|| {
-                            swash_cache
-                                .get_image(&mut font_system, physical.cache_key)
-                                .as_ref()
-                                .filter(|img| img.placement.width > 0 && img.placement.height > 0)
-                                .map(|img| CachedGlyphImage {
-                                    left: img.placement.left,
-                                    top: img.placement.top,
-                                    width: img.placement.width,
-                                    height: img.placement.height,
-                                    content: img.content,
-                                    data: Arc::from(img.data.as_slice()),
-                                })
-                        });
+                    let cached_img = if let Some(hit) = glyph_images.get_mut(&physical.cache_key) {
+                        hit.clone()
+                    } else {
+                        let built = swash_cache
+                            .get_image(&mut font_system, physical.cache_key)
+                            .as_ref()
+                            .filter(|img| img.placement.width > 0 && img.placement.height > 0)
+                            .map(|img| CachedGlyphImage {
+                                left: img.placement.left,
+                                top: img.placement.top,
+                                width: img.placement.width,
+                                height: img.placement.height,
+                                content: img.content,
+                                data: Arc::from(img.data.as_slice()),
+                            });
+                        let bytes = 64 + built.as_ref().map_or(0, |b| b.data.len());
+                        glyph_images.insert(physical.cache_key, built.clone(), bytes);
+                        built
+                    };
 
                     if let Some(img) = cached_img {
                         glyphs.push(PositionedGlyph {
@@ -352,9 +374,8 @@ impl CosmicTextEngine {
         };
 
         if let Ok(mut cache) = self.shaped_cache.lock() {
-            if cache.len() >= MAX_SHAPED_CACHE_ENTRIES {
-                cache.clear();
-            }
+            let entry_bytes =
+                96 + text.len() + shaped.glyphs.len() * std::mem::size_of::<PositionedGlyph>();
             cache.insert(
                 cache_hash,
                 ShapedCacheEntry {
@@ -367,6 +388,7 @@ impl CosmicTextEngine {
                     scale_bits,
                     shaped: Arc::clone(&shaped),
                 },
+                entry_bytes,
             );
         }
 

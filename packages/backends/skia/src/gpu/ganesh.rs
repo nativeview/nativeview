@@ -13,7 +13,9 @@ use skia_safe::{
     ImageInfo, Surface,
 };
 
-use super::skia_renderer::{read_surface_to_pixel_buffer, to_skia_color, SkiaCanvasRenderer};
+use super::skia_renderer::{
+    read_surface_to_pixel_buffer, to_skia_color, RendererCacheStats, SkiaCanvasRenderer,
+};
 use super::{
     FrameLifecycleState, FrameTelemetry, GpuBackendKind, GpuFramePresenter, GpuSurfaceError,
     SkiaPluginContext, SwapchainExtent,
@@ -62,8 +64,10 @@ pub trait NativeSwapchain {
         recreations: &mut u64,
     ) -> Result<(), GpuSurfaceError>;
 
-    /// Returns the active [`Surface`] to record Skia draw commands into.
-    fn active_surface_mut(&mut self) -> Result<&mut Surface, GpuSurfaceError>;
+    /// Returns the active [`Surface`] and [`DirectContext`] to record Skia draw commands into.
+    fn active_surface_and_context_mut(
+        &mut self,
+    ) -> Result<(&mut Surface, &mut DirectContext), GpuSurfaceError>;
 
     /// Flushes and submits recorded GPU commands for the current frame.
     fn submit_native_frame(&mut self) -> Result<(), GpuSurfaceError>;
@@ -102,8 +106,10 @@ pub(crate) fn create_ganesh_offscreen_surface(
 
 /// Shared Skia Ganesh frame presenter parameterized over a platform [`NativeSwapchain`].
 pub struct GaneshPresenter<S: NativeSwapchain> {
-    pub(super) inner: S,
+    // Drop order invariant: `renderer` owns GPU-backed `skia_safe::Image` textures tied to
+    // `inner`'s `DirectContext` and MUST drop (and evict GPU caches) strictly BEFORE `inner`.
     pub(super) renderer: SkiaCanvasRenderer,
+    pub(super) inner: S,
     extent: SwapchainExtent,
     state: FrameLifecycleState,
     frame_index: u64,
@@ -116,12 +122,18 @@ pub struct GaneshPresenter<S: NativeSwapchain> {
     readback_rgba: Vec<u8>,
 }
 
+impl<S: NativeSwapchain> Drop for GaneshPresenter<S> {
+    fn drop(&mut self) {
+        self.renderer.evict_gpu_caches();
+    }
+}
+
 impl<S: NativeSwapchain> GaneshPresenter<S> {
     /// Wraps a constructed platform [`NativeSwapchain`] with lifecycle state & telemetry tracking.
     pub fn new(inner: S, extent: SwapchainExtent) -> Self {
         Self {
-            inner,
             renderer: SkiaCanvasRenderer::new(),
+            inner,
             extent,
             state: FrameLifecycleState::Idle,
             frame_index: 0,
@@ -141,6 +153,47 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
 
     pub fn direct_context_mut(&mut self) -> &mut DirectContext {
         self.inner.direct_context_mut()
+    }
+
+    pub fn cache_stats(&self) -> RendererCacheStats {
+        self.renderer.cache_stats()
+    }
+
+    pub fn reset_cache_stats(&self) {
+        self.renderer.reset_cache_stats();
+    }
+
+    pub fn evict_gpu_caches(&self) {
+        self.renderer.evict_gpu_caches();
+    }
+
+    /// Renders `display_list` using this presenter's owned GPU-cached [`SkiaCanvasRenderer`] and
+    /// `DirectContext` (uploading images and plugins to VRAM once and reusing across warm frames).
+    pub fn render_cached_with_plugins(
+        &mut self,
+        display_list: &DisplayList,
+        scale_factor: f32,
+        clear_color: ColorRgba,
+        plugins: Option<SkiaPluginContext<'_>>,
+    ) -> Result<(), GpuSurfaceError> {
+        if let Some((surface, direct_context)) = self.inner.offscreen_surface_and_context_mut() {
+            let canvas = surface.canvas();
+            canvas.clear(to_skia_color(clear_color));
+            self.renderer.paint_display_list_with_gpu_context(
+                display_list,
+                canvas,
+                scale_factor,
+                plugins,
+                Some(direct_context),
+            );
+            direct_context
+                .flush_and_submit_surface(surface, SyncCpu::Yes)
+                .map_err(|e| GpuSurfaceError::FlushFailed(e.to_string()))?;
+            Ok(())
+        } else {
+            self.execute_frame_with_plugins(display_list, scale_factor, clear_color, None, plugins)
+                .map(|_| ())
+        }
     }
 
     /// Direct helper for [`crate::gpu::GpuSurface`] (`GpuSurfaceBackend::render_display_list`) on
@@ -303,11 +356,16 @@ impl<S: NativeSwapchain> GpuFramePresenter for GaneshPresenter<S> {
             });
         }
         let t0 = Instant::now();
-        let surface = self.inner.active_surface_mut()?;
+        let (surface, direct_context) = self.inner.active_surface_and_context_mut()?;
         let canvas = surface.canvas();
         canvas.clear(to_skia_color(clear_color));
-        self.renderer
-            .paint_display_list_opt_plugins(display_list, canvas, scale_factor, plugins);
+        self.renderer.paint_display_list_with_gpu_context(
+            display_list,
+            canvas,
+            scale_factor,
+            plugins,
+            Some(direct_context),
+        );
         if let Some(banner) = hud_banner {
             self.renderer.paint_hud_banner(canvas, scale_factor, banner);
         }

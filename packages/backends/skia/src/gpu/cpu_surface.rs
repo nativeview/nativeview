@@ -6,7 +6,7 @@ use std::time::Instant;
 use nve_abi::ColorRgba;
 use skia_safe::{AlphaType, Canvas, ColorType, ImageInfo, Surface};
 
-use super::skia_renderer::{to_skia_color, SkiaCanvasRenderer};
+use super::skia_renderer::{to_skia_color, RendererCacheStats, SkiaCanvasRenderer};
 use super::{
     FrameLifecycleState, FrameTelemetry, GpuBackendKind, GpuFramePresenter, GpuSurfaceError,
     SkiaPluginContext, SwapchainExtent,
@@ -78,8 +78,8 @@ pub trait GpuSurfaceBackend {
 /// CPU-backed Skia raster surface (`skia_safe::surfaces::raster_n32_premul`).
 pub struct CpuSkiaSurface {
     extent: SwapchainExtent,
-    surface: Surface,
     renderer: SkiaCanvasRenderer,
+    surface: Surface,
     readback_rgba: Vec<u8>,
     state: FrameLifecycleState,
     frame_index: u64,
@@ -113,8 +113,8 @@ impl CpuSkiaSurface {
                 })?;
         Ok(Self {
             extent,
-            surface,
             renderer: SkiaCanvasRenderer::new(),
+            surface,
             readback_rgba: vec![0u8; (extent.width as usize) * (extent.height as usize) * 4],
             state: FrameLifecycleState::Idle,
             frame_index: 0,
@@ -126,6 +126,32 @@ impl CpuSkiaSurface {
             last_telemetry: None,
             fallback_reason: None,
         })
+    }
+
+    pub fn cache_stats(&self) -> RendererCacheStats {
+        self.renderer.cache_stats()
+    }
+
+    pub fn reset_cache_stats(&self) {
+        self.renderer.reset_cache_stats();
+    }
+
+    pub fn evict_gpu_caches(&self) {
+        self.renderer.evict_gpu_caches();
+    }
+
+    pub fn render_cached_with_plugins(
+        &mut self,
+        display_list: &DisplayList,
+        scale_factor: f32,
+        clear_color: ColorRgba,
+        plugins: Option<SkiaPluginContext<'_>>,
+    ) -> Result<(), GpuSurfaceError> {
+        let canvas = self.surface.canvas();
+        canvas.clear(to_skia_color(clear_color));
+        self.renderer
+            .paint_display_list_opt_plugins(display_list, canvas, scale_factor, plugins);
+        Ok(())
     }
 
     pub fn set_fallback_reason(&mut self, reason: Option<String>) {

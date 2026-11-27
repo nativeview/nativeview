@@ -331,16 +331,15 @@ mod imp {
             Ok(())
         }
 
-        fn active_surface_mut(&mut self) -> Result<&mut Surface, GpuSurfaceError> {
-            match &mut self.target {
-                VulkanTarget::Window(win) => win
-                    .active_surface
-                    .as_mut()
-                    .ok_or(GpuSurfaceError::DrawableUnavailable),
-                VulkanTarget::Offscreen { surface } => surface
-                    .as_mut()
-                    .ok_or(GpuSurfaceError::DrawableUnavailable),
+        fn active_surface_and_context_mut(
+            &mut self,
+        ) -> Result<(&mut Surface, &mut DirectContext), GpuSurfaceError> {
+            let s = match &mut self.target {
+                VulkanTarget::Window(win) => win.active_surface.as_mut(),
+                VulkanTarget::Offscreen { surface } => surface.as_mut(),
             }
+            .ok_or(GpuSurfaceError::DrawableUnavailable)?;
+            Ok((s, &mut self.direct_context))
         }
 
         fn submit_native_frame(&mut self) -> Result<(), GpuSurfaceError> {

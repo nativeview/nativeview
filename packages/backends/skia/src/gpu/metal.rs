@@ -183,12 +183,15 @@ mod imp {
             Ok(())
         }
 
-        fn active_surface_mut(&mut self) -> Result<&mut Surface, GpuSurfaceError> {
+        fn active_surface_and_context_mut(
+            &mut self,
+        ) -> Result<(&mut Surface, &mut DirectContext), GpuSurfaceError> {
             match &mut self.target {
                 MetalTarget::WindowLayer { active_surface, .. } => active_surface
                     .as_mut()
+                    .map(|s| (s, &mut self.direct_context))
                     .ok_or(GpuSurfaceError::DrawableUnavailable),
-                MetalTarget::Offscreen { surface } => Ok(surface),
+                MetalTarget::Offscreen { surface } => Ok((surface, &mut self.direct_context)),
             }
         }
 
@@ -328,8 +331,13 @@ mod imp {
             })?;
             let canvas = surface.canvas();
             canvas.clear(to_skia_color(clear_color));
-            self.renderer
-                .paint_display_list(display_list, canvas, scale_factor);
+            self.renderer.paint_display_list_with_gpu_context(
+                display_list,
+                canvas,
+                scale_factor,
+                None,
+                Some(&mut self.inner.direct_context),
+            );
             if let Some(banner) = hud_banner {
                 self.renderer.paint_hud_banner(canvas, scale_factor, banner);
             }

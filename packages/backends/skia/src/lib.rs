@@ -20,6 +20,7 @@ mod motion;
 pub mod raster;
 mod reloc_scene;
 mod scroll;
+pub mod slab_lru;
 pub mod table_system;
 pub mod text;
 pub mod text_bidi;
@@ -65,7 +66,9 @@ pub use gpu::{
     GpuSurfaceError, GpuSwapchain, SoftwareFramePresenter, SwapchainExtent,
 };
 #[cfg(feature = "skia")]
-pub use gpu::{CpuSkiaSurface, GpuSurface, GpuSurfaceBackend, SkiaCanvasRenderer};
+pub use gpu::{
+    CpuSkiaSurface, GpuSurface, GpuSurfaceBackend, RendererCacheStats, SkiaCanvasRenderer,
+};
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub use gpu::{GaneshPresenter, NativeSwapchain};
 pub use image_cache::{
@@ -172,6 +175,8 @@ pub enum PaintOp {
         node_id: StoreNodeId,
         rect: LayoutRect,
         inherited_text_color: Rgba,
+        /// Per-node mutation epoch bumped when plugin table rows, commands, or resources mutate.
+        plugin_epoch: u32,
     },
 }
 
@@ -192,6 +197,8 @@ pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) motion: MotionDriver,
     pub(crate) table_registry: SkiaTableRegistry,
     pub(crate) table_events: TableEventBus,
+    pub(crate) plugin_epochs: Vec<u32>,
+    pub(crate) resource_plugin_epoch: u32,
     pub(crate) sort_scratch: Vec<StoreNodeId>,
 }
 
@@ -234,6 +241,8 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             motion: MotionDriver::new(),
             table_registry: SkiaTableRegistry::new(),
             table_events: TableEventBus::new(),
+            plugin_epochs: Vec::new(),
+            resource_plugin_epoch: 0,
             sort_scratch: Vec::new(),
         }
     }
@@ -294,6 +303,8 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             motion: self.motion,
             table_registry: self.table_registry,
             table_events: self.table_events,
+            plugin_epochs: self.plugin_epochs,
+            resource_plugin_epoch: self.resource_plugin_epoch,
             sort_scratch: self.sort_scratch,
         }
     }
@@ -368,6 +379,8 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             &self.focus,
             &self.motion,
             &self.table_registry,
+            &self.plugin_epochs,
+            self.resource_plugin_epoch,
             self.text_engine.as_ref(),
             clip_bounds,
             (0.0, 0.0),
@@ -378,6 +391,24 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             &mut self.display_list.ops,
             StoreNodeId::ROOT,
         );
+    }
+
+    #[inline]
+    pub(crate) fn bump_plugin_epoch(&mut self, id: StoreNodeId) {
+        let idx = id.index();
+        if idx >= self.plugin_epochs.len() {
+            self.plugin_epochs.resize(idx + 1, 0);
+        }
+        self.plugin_epochs[idx] = self.plugin_epochs[idx].wrapping_add(1);
+    }
+
+    #[inline]
+    pub fn plugin_epoch_of(&self, id: StoreNodeId) -> u32 {
+        self.plugin_epochs
+            .get(id.index())
+            .copied()
+            .unwrap_or(0)
+            .wrapping_add(self.resource_plugin_epoch)
     }
 
     /// Software-rasterizes the retained `DisplayList` (without plugin dispatch — e.g. Frame-0 `SceneRelocView`).
@@ -431,7 +462,28 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         self.reconcile_scroll_offsets(store);
         self.reconcile_focus_state(store);
         self.reconcile_motion_after_frame(store, changes);
+        if !self.table_registry.iter().is_empty() {
+            if !changes.resources_defined.is_empty() || !changes.resources_released.is_empty() {
+                self.resource_plugin_epoch = self.resource_plugin_epoch.wrapping_add(1);
+            }
+            for &id in changes.created.iter().chain(changes.removed.iter()) {
+                let idx = id.index();
+                if idx < self.plugin_epochs.len() {
+                    self.plugin_epochs[idx] = self.plugin_epochs[idx].wrapping_add(1);
+                }
+            }
+            let slots_len = self.table_registry.iter().len();
+            for i in 0..slots_len {
+                let slot = self.table_registry.iter()[i].slot();
+                if let Some(tc) = changes.table(slot) {
+                    for &id in tc.nodes.iter().chain(tc.detached.iter()) {
+                        self.bump_plugin_epoch(id);
+                    }
+                }
+            }
+        }
         for cmd in &changes.commands {
+            self.bump_plugin_epoch(cmd.node);
             let _ = self.table_registry.dispatch_command(
                 store,
                 cmd.node,
@@ -464,5 +516,7 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         self.focus = TextFocusState::default();
         self.motion = MotionDriver::new();
         self.table_events.clear();
+        self.plugin_epochs.clear();
+        self.resource_plugin_epoch = self.resource_plugin_epoch.wrapping_add(1);
     }
 }
