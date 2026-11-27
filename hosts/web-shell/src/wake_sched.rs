@@ -344,7 +344,7 @@ mod tests {
                 "MAX_PUMPS cap hit must schedule a macrotask continuation"
             );
         }
-        assert!(!session.backend().render_html().contains("BURST:24"));
+        assert!(!session.render_html().contains("BURST:24"));
 
         // Drain macrotasks until settled -> all 24 steps complete without microtask starvation.
         for _ in 0..8 {
@@ -352,7 +352,7 @@ mod tests {
                 let mut q = fw.queues.lock().unwrap();
                 assert!(
                     q.microtasks.is_empty()
-                        || session.backend().render_html().contains("BURST:24"),
+                        || session.render_html().contains("BURST:24"),
                     "intermediate cap-hitting ticks must yield via macrotasks, not microtasks"
                 );
                 q.macrotasks.pop_front().or_else(|| q.microtasks.pop_front())
@@ -362,7 +362,7 @@ mod tests {
             };
             assert!(fw.run_tick(tok, &mut session));
         }
-        assert!(session.backend().render_html().contains("BURST:24"));
+        assert!(session.render_html().contains("BURST:24"));
         assert!(fw.queues.lock().unwrap().microtasks.is_empty());
         assert!(fw.queues.lock().unwrap().macrotasks.is_empty());
     }
@@ -436,7 +436,9 @@ mod tests {
 
     #[test]
     fn task_spawning_event_drained_synchronously_schedules_zero_microtasks_while_yield_still_wakes() {
-        use nve_abi::{EventPayload, NativeEvent, NativeEventKind, RawPropValue};
+        use nve_abi::{EventPayload, NativeEvent, NativeEventKind};
+        use nve_components::tables::DebugId;
+        use nve_store::NodeId as StoreNodeId;
 
         #[component]
         fn ClickApp() -> Element {
@@ -500,20 +502,24 @@ mod tests {
         assert!(fw.queues.lock().unwrap().microtasks.is_empty());
 
         let find = |session: &WebAppSession, tid: &str| {
-            session
-                .backend()
-                .iter_nodes()
-                .find_map(|(id, el)| {
-                    matches!(el.raw_props.get("testID"), Some(RawPropValue::String(s)) if s == tid)
-                        .then_some(id)
-                })
-                .unwrap()
+            let store = session.store();
+            let mut stack = vec![StoreNodeId::ROOT];
+            while let Some(id) = stack.pop() {
+                if id != StoreNodeId::ROOT
+                    && let Some(dbg) = store.try_row::<DebugId>(id)
+                    && dbg.test_id() == tid
+                {
+                    return id.raw();
+                }
+                stack.extend_from_slice(store.children(id));
+            }
+            panic!("missing node test_id={tid}");
         };
 
         // 1. Task-spawning click drained synchronously inside direct pump -> wakes `fw` during
         //    `pump_events()`, clears mid-pump wake before settling `poll_work`, schedules 0 ticks!
         let spawn_btn = find(&session, "spawn-btn");
-        session.backend().push_event(NativeEvent {
+        session.backend_mut().push_event(NativeEvent {
             surface_id: 1,
             node_id: spawn_btn,
             timestamp_us: 1,
@@ -532,7 +538,7 @@ mod tests {
             .on_pump_exit(PumpNext::from_hit_cap(click_out.hit_cap));
         fw.enqueue(follow);
 
-        assert!(session.backend().render_html().contains("CLICKS:1:ASYNC:1"));
+        assert!(session.render_html().contains("CLICKS:1:ASYNC:1"));
         assert!(
             fw.mid_pump_wakes.load(Ordering::Acquire) >= 1,
             "task-spawning click must wake TestFrameWaker during pump_events()"
@@ -546,7 +552,7 @@ mod tests {
         // 2. Yield-once click also drains cleanly inside `pump_async_work_with` -> settles
         //    `YIELD:true` with 0 wasted trailing microtasks!
         let yield_btn = find(&session, "yield-btn");
-        session.backend().push_event(NativeEvent {
+        session.backend_mut().push_event(NativeEvent {
             surface_id: 1,
             node_id: yield_btn,
             timestamp_us: 2,
@@ -565,7 +571,7 @@ mod tests {
             .on_pump_exit(PumpNext::from_hit_cap(y_out.hit_cap));
         fw.enqueue(follow);
 
-        assert!(session.backend().render_html().contains("YIELD:true"));
+        assert!(session.render_html().contains("YIELD:true"));
         assert!(fw.queues.lock().unwrap().microtasks.is_empty());
         assert!(fw.queues.lock().unwrap().macrotasks.is_empty());
     }
