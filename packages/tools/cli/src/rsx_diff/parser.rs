@@ -14,6 +14,7 @@ fn normalize_patchable_attr_name(name: &str) -> Option<String> {
         | "max_width" | "max-width" | "max_height" | "max-height" | "flex_direction"
         | "flex-direction" | "justify_content" | "justify-content" | "align_items"
         | "align-items" | "flex" | "flex_grow" | "flex-grow" | "flex_shrink" | "flex-shrink"
+        | "flex_basis" | "flex-basis"
         | "gap" | "padding" | "padding_horizontal" | "padding-horizontal" | "padding_vertical"
         | "padding-vertical" | "margin" | "background" | "background_color"
         | "background-color" | "color" | "border_color" | "border-color" | "border_width"
