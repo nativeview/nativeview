@@ -3,6 +3,7 @@
 //! hot reload (`HotPatchMsg` from `ws://127.0.0.1:8089`), and instant-boot Frame-0
 //! `NVERELOC` + `MmapOffsetArena` (`NativeInstantBootStore`) replay & atomic save on exit.
 
+pub mod a11y;
 pub mod clipboard;
 #[cfg(test)]
 pub mod dioxus_app;
@@ -18,6 +19,8 @@ pub mod text_edit;
 mod window_commands;
 pub mod window_host;
 
+#[cfg(test)]
+mod a11y_tests;
 #[cfg(test)]
 mod dioxus_app_tests;
 #[cfg(test)]

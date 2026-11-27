@@ -116,3 +116,18 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **`compute_leaf_layout` drops `style.aspect_ratio` under `SizingMode::ContentSize`**
   - **Observed**: When Flexbox measures a leaf item's hypothetical cross size (`compute/flexbox.rs` passes `SizingMode::ContentSize` with `known_dimensions` populated from `flex-basis`), `compute/leaf.rs` resets `aspect_ratio` to `None`, so an empty leaf with `flex-basis` + `aspect-ratio` (and `width`/`height: auto`) collapses to `0` on the cross axis.
   - **Mitigation**: `packages/backends/headless/src/taffy_engine.rs` transfers any single known axis through `style.aspect_ratio` (minus resolved padding+border) inside the non-text leaf measure closure.
+
+### Chromium Headless CDP (`Emulation.setDeviceMetricsOverride`)
+
+- **`Emulation.setDeviceMetricsOverride` `deviceScaleFactor` changes do not always fire `MediaQueryList` `change` events on resolution queries**
+  - **Observed**: When driving headless Chrome via CDP in E2E suites, toggling `Emulation.setEmulatedMedia` (`prefers-color-scheme`) reliably fires `matchMedia('(prefers-color-scheme: dark)')` `change` events, whereas changing `deviceScaleFactor` via `Emulation.setDeviceMetricsOverride` may not fire `(resolution: ...dppx)` `MediaQueryList` listeners consistently across Chrome builds.
+  - **Mitigation**: `packages/modules/system-env/web` reads live `window.devicePixelRatio` on every `ThemeSnapshot` push triggered by `prefers-color-scheme`/`prefers-contrast`/`prefers-reduced-motion` media queries and `resize` events.
+
+### AccessKit (`accesskit_winit 0.34.2` / `accesskit_unix 0.24.1`)
+
+- **`Adapter::with_event_loop_proxy` panics if the `winit::Window` is already visible**
+  - **Observed**: Constructing `accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, proxy)` on a visible window triggers an immediate `assert!(!window.is_visible())` panic.
+  - **Mitigation**: `hosts/skia-shell/src/window/multi_window.rs` (`build_window_attributes`) creates every OS window with `.with_visible(false)`, attaches `Adapter::with_event_loop_proxy` in `spawn_os_window`, and only then calls `window.set_visible(true)`.
+- **`accesskit_unix 0.24.1` pulls `zbus 5.19` with unmaintained standalone `zvariant`/`zvariant_derive`/`zbus_names` advisories**
+  - **Observed**: `cargo deny check` reports `RUSTSEC-2026-0370`, `RUSTSEC-2026-0371`, and `RUSTSEC-2026-0372` (`zvariant*`/`zbus_names` merged into `zbus 6.0.0`) with no upstream `accesskit_unix` release on `zbus 6` yet.
+  - **Mitigation**: Tracked in `deny.toml` `[advisories].ignore` until `accesskit_unix` upgrades to `zbus 6`.

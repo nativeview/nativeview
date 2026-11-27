@@ -76,6 +76,8 @@ pub struct DesktopSession<A: DesktopApp> {
     show_hud: bool,
     last_frame_bytes: Vec<u8>,
     frame_counter: u64,
+    store_generation: u32,
+    pub(super) a11y_synced_wire_frame: u64,
     last_telemetry: Option<FrameTelemetry>,
     #[cfg(feature = "skia")]
     gpu_surface: Option<GpuSurface>,
@@ -142,10 +144,17 @@ impl<A: DesktopApp> DesktopSession<A> {
             show_hud,
             last_frame_bytes,
             frame_counter: 0,
+            store_generation: 1,
+            a11y_synced_wire_frame: 0,
             last_telemetry: None,
             #[cfg(feature = "skia")]
             gpu_surface,
         }
+    }
+
+    #[inline]
+    pub fn store_generation(&self) -> u32 {
+        self.store_generation
     }
 
     pub fn app(&self) -> &A {
@@ -457,7 +466,13 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.next_frame_id += 1;
         let bytes = self.app.render(frame_id);
         if !bytes.is_empty() {
+            let prev_wire_frame = self.replica.last_changes().frame;
             self.replica.submit_nve2_frame(bytes)?;
+            let next_wire_frame = self.replica.last_changes().frame;
+            if prev_wire_frame > 0 && next_wire_frame <= prev_wire_frame {
+                self.store_generation = self.store_generation.wrapping_add(1).max(1);
+                self.a11y_synced_wire_frame = 0;
+            }
             self.last_frame_bytes.clear();
             self.last_frame_bytes.extend_from_slice(bytes);
         }
@@ -551,6 +566,8 @@ impl<A: DesktopApp> DesktopSession<A> {
                 match self.app.reload(&resolved, self.surface_id) {
                     Ok(new_gen) => {
                         self.replica = new_shell_skia_replica(self.surface_id, self.viewport);
+                        self.store_generation = self.store_generation.wrapping_add(1).max(1);
+                        self.a11y_synced_wire_frame = 0;
                         self.last_frame_bytes.clear();
                         let swap_ms = t0.elapsed().as_millis();
                         self.status_banner = Some(format!(
