@@ -3,10 +3,11 @@
 //! host events, and time travel).
 //!
 //! [`StudioStore::update`] mutates the backing state, then republishes only the domains whose
-//! projection changed. Change detection never allocates and never walks an unchanged
-//! collection: collections are copy-on-write [`Shared`] handles compared by pointer first, typing
-//! a draft only touches its draft domain, and derived views (route path, workbench preview,
-//! palette matches) are computed by the components that render them, not on every update.
+//! projection changed. Change detection never allocates and never walks a collection: domains
+//! project collections as copy-on-write [`Shared`] handles (an unchanged one is pointer-equal)
+//! and scalars, never counts or other values derived from a collection, so typing a draft only
+//! touches its draft domain at any data size. Derived views (active task count, route path,
+//! workbench preview, palette matches) are computed by the components that render them.
 
 use std::sync::{Arc, Mutex};
 
@@ -230,7 +231,7 @@ studio_domains! {
     metrics: MetricsDomain [METRICS] {
         stress_rows: usize = |s| &s.current.stress_rows,
         telemetry_samples_us: Vec<u32> = |s| &s.current.telemetry_samples_us,
-        active_tasks: usize = |s| &s.active_task_count(),
+        tasks: Shared<TaskItem> = |s| &s.current.tasks,
         total_messages: usize = |s| &s.total_message_count(),
     }
     /// Meta workbench presets and host selection, plus the content its previews summarize.

@@ -84,42 +84,10 @@ fn WorkspaceStatsContent() -> Element {
         view {
             test_id: "stats-panel",
             style: "width: 100%; display: flex; flex-direction: row; flex-wrap: wrap; align-items: stretch; gap: 10px;",
-            StatMetricTile {
-                test_id: "stats-total",
-                label: "Total",
-                value: stats.total.to_string(),
-                border_hex: border_hex.to_owned(),
-                surface_hex: surface_hex.to_owned(),
-                fg_hex: fg_hex.to_owned(),
-                muted_hex: muted_hex.to_owned(),
-            }
-            StatMetricTile {
-                test_id: "stats-open",
-                label: "Open",
-                value: stats.open.to_string(),
-                border_hex: border_hex.to_owned(),
-                surface_hex: surface_hex.to_owned(),
-                fg_hex: fg_hex.to_owned(),
-                muted_hex: muted_hex.to_owned(),
-            }
-            StatMetricTile {
-                test_id: "stats-in-progress",
-                label: "In Progress",
-                value: stats.in_progress.to_string(),
-                border_hex: border_hex.to_owned(),
-                surface_hex: surface_hex.to_owned(),
-                fg_hex: fg_hex.to_owned(),
-                muted_hex: muted_hex.to_owned(),
-            }
-            StatMetricTile {
-                test_id: "stats-closed",
-                label: "Closed",
-                value: stats.closed.to_string(),
-                border_hex: border_hex.to_owned(),
-                surface_hex: surface_hex.to_owned(),
-                fg_hex: fg_hex.to_owned(),
-                muted_hex: muted_hex.to_owned(),
-            }
+            StatMetricTile { test_id: "stats-total", label: "Total", value: stats.total.to_string() }
+            StatMetricTile { test_id: "stats-open", label: "Open", value: stats.open.to_string() }
+            StatMetricTile { test_id: "stats-in-progress", label: "In Progress", value: stats.in_progress.to_string() }
+            StatMetricTile { test_id: "stats-closed", label: "Closed", value: stats.closed.to_string() }
             view {
                 test_id: "stats-comments",
                 style: "flex: 1; min-width: 130px; padding-vertical: 12px; padding-horizontal: 14px; border-radius: 10px; border-width: 1px; border-color: {border_hex}; background: {surface_hex}; display: flex; flex-direction: column; justify-content: center; gap: 4px;",
@@ -136,16 +104,14 @@ fn WorkspaceStatsContent() -> Element {
     }
 }
 
+/// One stat card painted from the active theme (no color props to thread or copy per tile).
 #[component]
-fn StatMetricTile(
-    test_id: &'static str,
-    label: &'static str,
-    value: String,
-    border_hex: String,
-    surface_hex: String,
-    fg_hex: String,
-    muted_hex: String,
-) -> Element {
+fn StatMetricTile(test_id: &'static str, label: &'static str, value: String) -> Element {
+    let theme = use_theme();
+    let border_hex = theme.border.default.hex();
+    let surface_hex = theme.surface.base.hex();
+    let fg_hex = theme.text.primary.hex();
+    let muted_hex = theme.text.secondary.hex();
     rsx! {
         view {
             test_id: "{test_id}",

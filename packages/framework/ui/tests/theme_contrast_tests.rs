@@ -144,9 +144,9 @@ fn every_component_variant_pairing_is_readable_in_every_preset() {
                 rep.non_text(&format!("Switch thumb/track {ctx}"), thumb, track.bg, bar.non_text);
             }
             for (endpoint, in_range, today) in [(true, false, false), (false, true, false), (false, false, true), (false, false, false)] {
-                for focused in [false, true] {
-                    let ctx = format!("{name} Calendar end={endpoint} range={in_range} today={today} focus={focused}@{sn}");
-                    let c = calendar_day_colors(&t, endpoint, in_range, today, focused, false);
+                for (focused, muted) in [(false, false), (true, false), (false, true), (true, true)] {
+                    let ctx = format!("{name} Calendar end={endpoint} range={in_range} today={today} focus={focused} muted={muted}@{sn}");
+                    let c = calendar_day_colors(&t, endpoint, in_range, today, focused, muted);
                     rep.text(&ctx, c.fg, composite(c.bg, on), bar.readable);
                     if endpoint || today || focused {
                         rep.non_text(&format!("{ctx} boundary"), c.border, on, bar.non_text);

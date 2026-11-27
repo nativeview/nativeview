@@ -11,7 +11,7 @@ use nve_backend_web::WebBackend;
 use nve_web_html_web::register_web_html_systems;
 use nve_docs::{
     DocsAppState, DocsRoute, DocsViewport, callout_tone, docs_theme_config, syntax_color,
-    system_appearance, MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT,
+    system_appearance, ThemeModeCell, MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT,
     create_docs_surface, create_docs_surface_at_route,
 };
 use nve_clipboard::ClipboardClient;
@@ -128,6 +128,7 @@ fn docs_theme_follows_os_with_docs_brand_and_syntax_and_callout_tones() {
     });
     assert_eq!(system_appearance(mem.as_ref(), true), Appearance::DARK);
 
+    let host_cell = ThemeModeCell::default();
     let mut app_state = DocsAppState::new(
         build_config(),
         build_fixture_site(),
@@ -135,11 +136,11 @@ fn docs_theme_follows_os_with_docs_brand_and_syntax_and_callout_tones() {
         mem.clone(),
         DocsRoute::root(),
         DocsViewport::desktop_default(),
-    );
+    )
+    .with_theme_mode(host_cell.clone());
     assert_eq!(app_state.theme_mode(), ThemeMode::System);
     assert!(app_state.theme().is_dark(), "None scheme falls back to config.default_dark");
     // The user mode pins a scheme, and writes through the cell shared with the host.
-    let host_cell = app_state.config.theme_mode.clone();
     app_state.set_theme_mode(ThemeMode::Light);
     assert_eq!(app_state.theme_mode(), ThemeMode::Light);
     assert_eq!(host_cell.get(), ThemeMode::Light);
@@ -414,10 +415,10 @@ fn live_os_appearance_changes_rethemes_mounted_docs_until_user_pins_a_mode() {
     assert_eq!(h.raw_str(root, "data-theme-mode").as_deref(), Some("system"));
 }
 
-/// The System / Light / Dark control is a radio group: exactly one segment is checked, and it
-/// follows the user's choice.
+/// The System / Light / Dark control is a group of toggle buttons: exactly one segment is
+/// pressed, and it follows the user's choice.
 #[test]
-fn theme_mode_control_checks_exactly_the_active_mode() {
+fn theme_mode_control_presses_exactly_the_active_mode() {
     let mut h = DocsHarness::mount("/", DocsViewport::desktop_default());
     for (press, expected) in [(None, "system"), (Some("light"), "light"), (Some("dark"), "dark"), (Some("system"), "system")] {
         if let Some(mode) = press {
@@ -425,7 +426,7 @@ fn theme_mode_control_checks_exactly_the_active_mode() {
         }
         for mode in ["system", "light", "dark"] {
             let seg = h.find(&format!("docs-theme-mode-{mode}"));
-            assert_eq!(h.aria_checked(seg), Some(mode == expected), "{mode} after {press:?}");
+            assert_eq!(h.aria_pressed(seg), Some(mode == expected), "{mode} after {press:?}");
         }
     }
 }

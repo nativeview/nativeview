@@ -5,6 +5,8 @@ mod apply;
 mod builders;
 mod layout_ext;
 mod paint;
+#[cfg(test)]
+mod tests;
 
 pub use builders::{parse_flex_align, parse_flex_direction, parse_flex_justify};
 
@@ -57,6 +59,10 @@ pub struct TypedStyle {
     pub style: VisualSnapshot,
     pub has_layout: bool,
     pub has_style: bool,
+    /// `Typography::SET_COLOR` / `SET_FONT_SIZE` bits of the text fields this style declares, so
+    /// an explicit `color(TRANSPARENT)` is applied (not mistaken for "unset") and clearing a
+    /// declared field drops exactly its bit.
+    pub text_set: u32,
     pub font_weight: Option<Cow<'static, str>>,
     pub text_align: Option<Cow<'static, str>>,
     pub box_shadow: Option<Cow<'static, str>>,
@@ -84,12 +90,13 @@ impl TypedStyle {
     pub fn new() -> Self {
         Self {
             layout: LayoutSnapshot::default(),
-            // Text color and size start unset (alpha 0 / size 0, skipped by `apply`), so a
+            // Text color and size start undeclared (`text_set == 0`, skipped by `apply`), so a
             // surface-only style never writes an explicit black 16px `Typography` row that
             // would block inherited text color.
             style: VisualSnapshot { text_color: ColorRgba::TRANSPARENT, font_size: 0.0, ..VisualSnapshot::default() },
             has_layout: false,
             has_style: false,
+            text_set: 0,
             font_weight: None,
             text_align: None,
             box_shadow: None,

@@ -89,6 +89,8 @@ macro_rules! define_a11y_attrs {
             aria_checked => "ariaChecked",
             aria_selected => "ariaSelected",
             aria_expanded => "ariaExpanded",
+            aria_pressed => "ariaPressed",
+            aria_current => "ariaCurrent",
             aria_modal => "ariaModal",
             aria_live => "ariaLive",
             aria_controls => "ariaControls",

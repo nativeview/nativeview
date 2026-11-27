@@ -9,8 +9,9 @@
  *   node examples/nve-docs-site/e2e/run_docs_e2e.mjs [distDir] [--shots-dir /tmp/nve-docs-shots]
  *     [--base-path /prefix] [--allow-example-fallback]
  *
- * The `/examples/*` pages must boot the live WASM apps; `--allow-example-fallback` accepts their
- * bundle-less fallback cards (only for sites built with `--skip-wasm`).
+ * The `/examples/*` pages must boot the live WASM apps; `--allow-example-fallback` (or
+ * `NVE_E2E_ALLOW_FALLBACK=1`) accepts their bundle-less fallback cards (only for sites built with
+ * `--skip-wasm`), and the final summary then says the live apps were NOT verified.
  */
 
 import http from "node:http";
@@ -37,7 +38,7 @@ function parseArgs(argv) {
   let distDir = "/tmp/nve-site-dist";
   let shotsDir = "/tmp/nve-landing-shots";
   let basePath = "";
-  let allowExampleFallback = false;
+  let allowExampleFallback = process.env.NVE_E2E_ALLOW_FALLBACK === "1";
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--allow-example-fallback") {
@@ -957,7 +958,8 @@ async function run() {
     })`);
     assert(studioMeta.hasBack && studioMeta.hasDocs, "Portal Bar missing navigation links on /examples/studio/");
 
-    if (studioMeta.hasFrame) {
+    const examplesLive = studioMeta.hasFrame;
+    if (examplesLive) {
       await exCdp.waitFor(
         `(() => {
           const f = document.getElementById("nve-example-frame");
@@ -1028,7 +1030,11 @@ async function run() {
     assert(exCdp.pageErrors.length === 0, `Examples page errors: ${exCdp.pageErrors.join(" | ")}`);
     exCdp.close();
 
-    console.log("==> [5/5] ALL HEADLESS CHROME LANDING + DOCS + LIVE WASM EXAMPLES E2E CHECKS PASSED!");
+    console.log(
+      examplesLive
+        ? "==> [5/5] ALL HEADLESS CHROME LANDING + DOCS + LIVE WASM EXAMPLES E2E CHECKS PASSED!"
+        : "==> [5/5] HEADLESS CHROME LANDING + DOCS E2E CHECKS PASSED (live WASM examples NOT verified: fallback allowed)"
+    );
   } finally {
     try { chrome.proc.kill("SIGTERM"); } catch {}
     try { fs.rmSync(chrome.userDataDir, { recursive: true, force: true }); } catch {}

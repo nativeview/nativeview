@@ -113,11 +113,7 @@ impl WorkspaceState {
     }
 
     pub fn active_task_count(&self) -> usize {
-        self.current
-            .tasks
-            .iter()
-            .filter(|t| t.status != TaskStatus::Done)
-            .count()
+        self.current.tasks.iter().filter(|t| t.is_active()).count()
     }
 
     pub fn done_task_count(&self) -> usize {

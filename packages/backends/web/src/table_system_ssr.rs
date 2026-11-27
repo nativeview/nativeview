@@ -146,6 +146,11 @@ pub(crate) fn write_core_ssr_attrs(store: &NodeStore, id: NodeId, out: &mut Stri
         if a11y.hidden() {
             write_attr("aria-hidden", "true", out);
         }
+        for (name, token) in a11y.aria_state_attrs() {
+            if let Some(token) = token {
+                write_attr(name, token, out);
+            }
+        }
     }
 }
 

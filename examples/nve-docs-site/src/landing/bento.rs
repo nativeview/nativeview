@@ -328,7 +328,7 @@ pub fn LiveExamplesStrip() -> Element {
                                 )]),
                             ));
                         }),
-                        style: "width: 100%; justify-content: center; align-items: center; padding-vertical: 10px; padding-horizontal: 14px; border-radius: 8px; background-color: {theme.status.accent.solid.hex()}; border-width: 1px; border-color: {theme.status.accent.solid.hex()};",
+                        style: "width: 100%; justify-content: center; align-items: center; padding-vertical: 10px; padding-horizontal: 14px; border-radius: 8px; background-color: {theme.status.accent.solid.hex()}; border-width: 1px; border-color: transparent;",
                         text {
                             style: "font-size: 13px; font-weight: 700; color: {theme.text.on_accent.hex()};",
                             "Launch Studio WASM →"

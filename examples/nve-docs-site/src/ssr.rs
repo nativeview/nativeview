@@ -7,19 +7,22 @@
 //! from the persisted user mode and `prefers-color-scheme` / `prefers-contrast`, so a light-OS
 //! visitor never sees a dark flash, and hydration adopts every node unchanged (only colors differ
 //! between the variants). The client removes the node overrides (`<style
-//! data-nve-docs-appearance>`) after its first frame. The document chrome (canvas, ink) also
-//! follows the media queries directly, so it is right without JavaScript too, and keeps following
-//! `<html data-theme-mode>` after hydration.
+//! data-nve-docs-appearance>`) after its first frame and keeps `data-nve-appearance` current, so
+//! the document chrome (canvas, ink, focus ring, hero glow; [`chrome_css`]) keys on it for the
+//! page's lifetime. Without JavaScript the attribute is absent and the chrome follows the media
+//! queries instead (the nodes then keep the base appearance).
 
 use std::sync::Arc;
 
-use nve_backend_web::ssr_variants::{SsrStyleOverride, ssr_style_overrides, write_scoped_overrides};
+use nve_backend_web::ssr_variants::{
+    SsrStyleOverride, check_overrides_round_trip, ssr_style_overrides, write_scoped_overrides,
+};
 use nve_backend_web::{SsrOutput, WebBackend};
 use nve_dioxus::DioxusSurface;
 use nve_docs::{DocsViewport, docs_theme_config};
 use nve_mdx::CompiledSite;
 use nve_system_env::{ColorScheme, ContrastLevel, ThemeSnapshot};
-use nve_ui::{Appearance, ColorHex, ThemeMode};
+use nve_ui::{Appearance, ColorHex, Polarity, ThemeMode, with_alpha};
 
 use crate::host::DocsHost;
 use crate::site::embedded_compiled_site;
@@ -33,11 +36,21 @@ d.setAttribute(\"data-nve-appearance\",(m||(q(\"(prefers-color-scheme: dark)\")?
 
 /// `<html data-nve-appearance>` value of an appearance (`light`, `dark`, `light-hc`, `dark-hc`).
 pub const fn appearance_token(appearance: Appearance) -> &'static str {
-    match (appearance.scheme, appearance.contrast) {
-        (ColorScheme::Light, ContrastLevel::Standard) => "light",
-        (ColorScheme::Dark, ContrastLevel::Standard) => "dark",
-        (ColorScheme::Light, ContrastLevel::High) => "light-hc",
-        (ColorScheme::Dark, ContrastLevel::High) => "dark-hc",
+    polarity_token(match (appearance.scheme, appearance.contrast) {
+        (ColorScheme::Light, ContrastLevel::Standard) => Polarity::Light,
+        (ColorScheme::Dark, ContrastLevel::Standard) => Polarity::Dark,
+        (ColorScheme::Light, ContrastLevel::High) => Polarity::HighContrastLight,
+        (ColorScheme::Dark, ContrastLevel::High) => Polarity::HighContrastDark,
+    })
+}
+
+/// `<html data-nve-appearance>` value of a resolved theme's polarity.
+pub const fn polarity_token(polarity: Polarity) -> &'static str {
+    match polarity {
+        Polarity::Light => "light",
+        Polarity::Dark => "dark",
+        Polarity::HighContrastLight => "light-hc",
+        Polarity::HighContrastDark => "dark-hc",
     }
 }
 
@@ -89,18 +102,15 @@ fn os_host(appearance: Appearance) -> DocsHost {
 pub fn render_docs_ssr(site: &Arc<CompiledSite>, route: &str, base_path: &str, viewport: DocsViewport) -> Result<DocsSsr, String> {
     let (surface, backend) = render(&os_host(BASE), site, route, base_path, viewport)?;
     let mut nodes = String::new();
-    let mut chrome = String::new();
-    write_chrome(&mut chrome, "html", BASE);
     for appearance in VARIANTS {
         let (variant, _) = render(&os_host(appearance), site, route, base_path, viewport)?;
         let rules = ssr_style_overrides(surface.store(), variant.store()).map_err(|e| format!("docs SSR '{route}': {e}"))?;
-        let scope = format!("html[data-nve-appearance=\"{}\"]", appearance_token(appearance));
-        write_scoped_overrides(&rules, &scope, &mut nodes);
-        write_variant(&mut chrome, appearance, |scope, out| write_chrome(out, scope, appearance));
+        write_scoped_overrides(&rules, &appearance_scope(appearance), &mut nodes);
     }
     let head = format!(
         "{metas}{THEME_MODE_BOOT_SCRIPT}<style data-nve-docs-chrome-theme>{chrome}</style><style {APPEARANCE_STYLE_ATTR}>{nodes}</style>",
         metas = theme_color_metas(),
+        chrome = chrome_css(),
     );
     Ok(DocsSsr { surface, backend, head })
 }
@@ -114,34 +124,47 @@ pub fn render_nve_docs_ssr(route: &str, base_path: &str, viewport: DocsViewport)
 /// Wraps `body` (called with the `html` selector scope) in the conditions under which
 /// `appearance` applies, without JavaScript: the OS contrast preference, and either a pinned
 /// user mode of that scheme or the OS scheme when the user has not pinned the other one.
-fn write_variant(out: &mut String, appearance: Appearance, body: impl Fn(&str, &mut String)) {
-    let (scheme, other) = match appearance.scheme {
-        ColorScheme::Light => ("light", "dark"),
-        ColorScheme::Dark => ("dark", "light"),
-    };
-    let contrast = match appearance.contrast {
-        ContrastLevel::High => "(prefers-contrast: more)",
-        ContrastLevel::Standard => "not all and (prefers-contrast: more)",
-    };
-    out.push_str("@media ");
-    out.push_str(contrast);
-    out.push('{');
-    body(&format!("html[data-theme-mode=\"{scheme}\"]"), out);
-    out.push_str("@media (prefers-color-scheme: ");
-    out.push_str(scheme);
-    out.push_str("){");
-    body(&format!("html:not([data-theme-mode=\"{other}\"])"), out);
-    out.push_str("}}");
+/// `<html data-nve-appearance="…">` selector of `appearance`.
+fn appearance_scope(appearance: Appearance) -> String {
+    format!("html[data-nve-appearance=\"{}\"]", appearance_token(appearance))
 }
 
-/// Document canvas, ink, and native control scheme for `appearance` on `scope` and its body.
+/// Document chrome for every appearance. The base applies to `html`; with JavaScript
+/// `data-nve-appearance` selects the variant. Without it (`html:not([data-nve-appearance])`)
+/// the media queries do: Standard contrast unconditionally first, then High contrast under
+/// `(prefers-contrast: more)`, so a browser that does not know that feature keeps the Standard
+/// chrome instead of dropping a `not all and (…)` query altogether.
+pub fn chrome_css() -> String {
+    const NO_JS: &str = "html:not([data-nve-appearance])";
+    let [light, dark_hc, light_hc] = VARIANTS;
+    let mut out = String::new();
+    write_chrome(&mut out, "html", BASE);
+    out.push_str("@media (prefers-color-scheme: light){");
+    write_chrome(&mut out, NO_JS, light);
+    out.push_str("}@media (prefers-contrast: more){");
+    write_chrome(&mut out, NO_JS, dark_hc);
+    out.push_str("@media (prefers-color-scheme: light){");
+    write_chrome(&mut out, NO_JS, light_hc);
+    out.push_str("}}");
+    for appearance in VARIANTS {
+        write_chrome(&mut out, &appearance_scope(appearance), appearance);
+    }
+    out
+}
+
+/// Canvas, ink, native control scheme, keyboard focus ring (`border.focus`) and landing hero glow
+/// (accent wash) for `appearance` on `scope`.
 fn write_chrome(out: &mut String, scope: &str, appearance: Appearance) {
     let theme = docs_theme_config(ThemeMode::System).resolve(appearance);
-    let scheme = if theme.is_dark() { "dark" } else { "light" };
+    let (scheme, glow_alpha) = if theme.is_dark() { ("dark", 28) } else { ("light", 20) };
     out.push_str(&format!(
-        "{scope},{scope} body{{background:{};color:{};color-scheme:{scheme};}}",
-        theme.surface.canvas.hex(),
-        theme.text.primary.hex(),
+        "{scope},{scope} body{{background:{canvas};color:{ink};color-scheme:{scheme};}}\
+         {scope} :is(a,button,input):focus-visible{{outline:2px solid {focus};outline-offset:1px;}}\
+         {scope} [data-testid=\"landing-hero-glow\"]{{background:radial-gradient(ellipse 68% 58% at 50% 0%,{glow},transparent 72%);}}",
+        canvas = theme.surface.canvas.hex(),
+        ink = theme.text.primary.hex(),
+        focus = theme.border.focus.hex(),
+        glow = with_alpha(theme.status.accent.solid, glow_alpha).hex(),
     ));
 }
 
@@ -156,11 +179,14 @@ fn theme_color_metas() -> String {
         .collect()
 }
 
-/// Override rules restyling the base render of `route` into `appearance` (tests and tooling).
+/// Override rules restyling the base render of `route` into `appearance`, verified to round-trip
+/// (base + overrides == variant on every node; tests and tooling).
 pub fn appearance_overrides(route: &str, appearance: Appearance) -> Result<Vec<SsrStyleOverride>, String> {
     let site = embedded_compiled_site();
     let viewport = DocsViewport::desktop_default();
     let (base, _) = render(&os_host(BASE), &site, route, "", viewport)?;
     let (variant, _) = render(&os_host(appearance), &site, route, "", viewport)?;
-    ssr_style_overrides(base.store(), variant.store()).map_err(|e| e.to_string())
+    let rules = ssr_style_overrides(base.store(), variant.store()).map_err(|e| e.to_string())?;
+    check_overrides_round_trip(base.store(), variant.store(), &rules).map_err(|e| format!("{route} {appearance:?}: {e}"))?;
+    Ok(rules)
 }

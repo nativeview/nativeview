@@ -200,14 +200,14 @@ fn live_pairing_binary_delta_and_dynamic_plugin_host_with_studio_cdylib() {
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_EXTENSION
     ));
-    if !dylib_path.exists() {
-        let status = std::process::Command::new("cargo")
-            .args(["build", "-p", "nve-studio-workspace"])
-            .current_dir(workspace_root)
-            .status()
-            .expect("build nve-studio-workspace cdylib");
-        assert!(status.success());
-    }
+    // Always (re)build: cargo is a no-op when fresh, and a stale cdylib from before a table schema
+    // change fails the wire handshake (`SchemaMismatch`) instead of testing the current code.
+    let status = std::process::Command::new("cargo")
+        .args(["build", "--offline", "-p", "nve-studio-workspace"])
+        .current_dir(workspace_root)
+        .status()
+        .expect("build nve-studio-workspace cdylib");
+    assert!(status.success());
 
     let mut plugin_host = NvePluginHost::with_surface_base(50_000);
     let pid = plugin_host

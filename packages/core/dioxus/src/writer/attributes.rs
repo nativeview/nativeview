@@ -10,7 +10,7 @@ use nve_components::input_hints::{AutofillHint, InputMode};
 use nve_components::media::MediaQuery;
 use nve_components::tables::{
     Accessibility, AriaAutoComplete, AriaLive, AriaOrientation, AriaRelations, AriaRole,
-    AriaTriState, Image, ImageFit, ImageSrc, InputKind, Interaction, Layout, Link,
+    AriaCurrent, AriaTriState, Image, ImageFit, ImageSrc, InputKind, Interaction, Layout, Link,
     LinkTarget, OptAutofillHint, Responsive, TextInput, Typography, Visual,
 };
 use nve_store::{Length, NodeId};
@@ -274,6 +274,14 @@ impl StoreMutationTx<'_, '_> {
                     AriaTriState::False
                 });
             }
+            "ariaPressed" | "aria-pressed" | "aria_pressed" => {
+                let state = if b { AriaTriState::True } else { AriaTriState::False };
+                self.tx.edit::<Accessibility>(node).pressed(state);
+            }
+            "ariaCurrent" | "aria-current" | "aria_current" => {
+                let current = if b { AriaCurrent::True } else { AriaCurrent::False };
+                self.tx.edit::<Accessibility>(node).current(current);
+            }
             "ariaModal" | "aria-modal" | "aria_modal" => {
                 self.tx.edit::<Accessibility>(node).modal(b);
             }
@@ -418,17 +426,23 @@ impl StoreMutationTx<'_, '_> {
             "ariaChecked" | "aria-checked" | "aria_checked" => {
                 self.tx
                     .edit::<Accessibility>(node)
-                    .checked(parse_tri_state(value));
+                    .checked(AriaTriState::parse(value));
             }
             "ariaSelected" | "aria-selected" | "aria_selected" => {
                 self.tx
                     .edit::<Accessibility>(node)
-                    .selected(parse_tri_state(value));
+                    .selected(AriaTriState::parse(value));
             }
             "ariaExpanded" | "aria-expanded" | "aria_expanded" => {
                 self.tx
                     .edit::<Accessibility>(node)
-                    .expanded(parse_tri_state(value));
+                    .expanded(AriaTriState::parse(value));
+            }
+            "ariaPressed" | "aria-pressed" | "aria_pressed" => {
+                self.tx.edit::<Accessibility>(node).pressed(AriaTriState::parse(value));
+            }
+            "ariaCurrent" | "aria-current" | "aria_current" => {
+                self.tx.edit::<Accessibility>(node).current(AriaCurrent::parse(value));
             }
             "ariaLive" | "aria-live" | "aria_live" => {
                 let live = match value.trim() {
@@ -608,6 +622,12 @@ impl StoreMutationTx<'_, '_> {
             {
                 self.tx.edit::<Accessibility>(node).expanded(AriaTriState::Unset);
             }
+            "ariaPressed" | "aria-pressed" | "aria_pressed" if self.tx.store().has::<Accessibility>(node) => {
+                self.tx.edit::<Accessibility>(node).pressed(AriaTriState::Unset);
+            }
+            "ariaCurrent" | "aria-current" | "aria_current" if self.tx.store().has::<Accessibility>(node) => {
+                self.tx.edit::<Accessibility>(node).current(AriaCurrent::Unset);
+            }
             "ariaModal" | "aria-modal" | "aria_modal"
                 if self.tx.store().has::<Accessibility>(node) =>
             {
@@ -620,16 +640,6 @@ impl StoreMutationTx<'_, '_> {
             }
             _ => {}
         }
-    }
-}
-
-#[inline]
-fn parse_tri_state(s: &str) -> AriaTriState {
-    match s.trim() {
-        "true" => AriaTriState::True,
-        "false" => AriaTriState::False,
-        "mixed" => AriaTriState::Mixed,
-        _ => AriaTriState::Unset,
     }
 }
 

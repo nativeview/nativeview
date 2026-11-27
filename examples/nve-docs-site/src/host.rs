@@ -7,7 +7,10 @@ use std::sync::Arc;
 use nve_abi::SurfaceId;
 use nve_clipboard::MemoryClipboard;
 use nve_dioxus::DioxusSurface;
-use nve_docs::{DocsViewport, ThemeModeCell, create_docs_surface_with_pages, docs_theme_config, system_appearance};
+use nve_docs::{
+    DocsAppState, DocsRoute, DocsViewport, ThemeModeCell, create_docs_surface_from_state, docs_theme_config,
+    system_appearance,
+};
 use nve_host_services::MemoryHostServices;
 use nve_mdx::CompiledSite;
 use nve_system_env::{LocaleSnapshot, MemorySystemEnv, NativeSystemEnv, SystemEnvBackend, ThemeSnapshot};
@@ -88,15 +91,16 @@ impl DocsHost {
         base_path: &str,
         viewport: DocsViewport,
     ) -> DioxusSurface {
-        create_docs_surface_with_pages(
-            surface_id,
-            route,
-            viewport,
-            nve_docs_site_config_with_theme(base_path, self.default_dark).with_theme_mode(self.theme_mode.clone()),
+        let state = DocsAppState::new_with_pages(
+            nve_docs_site_config_with_theme(base_path, self.default_dark),
             site,
             nve_docs_playground_registry(),
             nve_site_custom_pages(),
             Arc::clone(&self.services) as _,
+            DocsRoute::new(route),
+            viewport,
         )
+        .with_theme_mode(self.theme_mode.clone());
+        create_docs_surface_from_state(surface_id, state)
     }
 }

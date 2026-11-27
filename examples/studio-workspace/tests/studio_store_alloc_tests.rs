@@ -8,6 +8,8 @@ use std::cell::Cell;
 use std::hint::black_box;
 use std::sync::{Arc, Mutex};
 
+use dioxus_signals::ReadableExt;
+
 use nve_studio_workspace::theme::{
     LayoutMetrics, XRayPalette, author_tone, studio_theme, task_status_tone,
 };
@@ -78,6 +80,8 @@ fn counting_allocator_detects_allocations() {
 
 /// Allocations of one keystroke into the design-channel composer of a mounted workspace whose
 /// channel holds `messages` messages, and the domains that keystroke republished.
+/// Allocations and changed domains of one composer keystroke over `messages` design messages;
+/// asserts the projected message handle survives the keystroke pointer-equal (never cloned).
 fn channel_keystroke(messages: usize) -> (usize, DomainMask) {
     let mut state = WorkspaceState::default();
     let seed = state.current.design_messages[0].clone();
@@ -95,9 +99,13 @@ fn channel_keystroke(messages: usize) -> (usize, DomainMask) {
         .expect("mounted Studio store");
     // Warm-up: the first keystroke sizes the draft buffers.
     surface.in_root_scope(|| store.update(|st| st.set_channel_draft(ChannelKind::Design, "a")));
+    let before = surface.in_root_scope(|| store.channels.peek().design_messages.clone());
     let (allocs, ((), mask)) = surface.in_root_scope(|| {
         allocs_during(|| store.update_masked(|st| st.set_channel_draft(ChannelKind::Design, "ab")))
     });
+    let after = surface.in_root_scope(|| store.channels.peek().design_messages.clone());
+    assert!(before.ptr_eq(&after), "a keystroke must not re-project the message list ({messages} messages)");
+    assert_eq!(after.len(), messages);
     (allocs, mask)
 }
 

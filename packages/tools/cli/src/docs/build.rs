@@ -40,8 +40,8 @@ pub(crate) struct BuildSummary {
     pub examples: ExamplesStageSummary,
 }
 
-/// Theme-independent document layout chrome; colors (canvas, ink, `theme-color`, every appearance)
-/// come from `nve_docs_site::render_docs_ssr`'s head.
+/// Theme-independent document layout chrome; every color (canvas, ink, focus ring, hero glow,
+/// `theme-color`, for every appearance) comes from `nve_docs_site::render_docs_ssr`'s head.
 const DOCS_HEAD_CHROME: &str = concat!(
     "<style data-nve-docs-chrome>",
     "*,*::before,*::after{box-sizing:border-box;}",
@@ -60,8 +60,6 @@ const DOCS_HEAD_CHROME: &str = concat!(
     "[data-testid=\"docs-custom-scroll\"]{min-height:0;width:100%;height:100%;overflow-y:auto;overflow-x:hidden;align-items:center!important;scrollbar-width:thin;}",
     "[data-testid=\"docs-article-container\"]{flex-shrink:0!important;padding-bottom:64px!important;}",
     "[data-testid=\"landing-page\"],[data-testid=\"examples-gallery-page\"]{flex-shrink:0!important;}",
-    "[data-testid=\"landing-hero-glow\"]{background:radial-gradient(ellipse 68% 58% at 50% 0%,rgba(56,189,248,0.11),transparent 72%);}",
-    "[data-theme=\"light\"] [data-testid=\"landing-hero-glow\"]{background:radial-gradient(ellipse 68% 58% at 50% 0%,rgba(2,132,199,0.08),transparent 72%);}",
     "[data-testid=\"landing-hero-h1\"] span,[data-testid=\"examples-hero-h1\"] span{letter-spacing:-0.03em;line-height:1.1;}",
     "[data-testid=\"docs-sidebar-overlay\"]{position:fixed!important;inset:0!important;z-index:400!important;}",
     "[data-testid=\"docs-search-dialog-backdrop\"]{position:fixed!important;inset:0!important;z-index:1000!important;}",
@@ -71,7 +69,6 @@ const DOCS_HEAD_CHROME: &str = concat!(
     "a,button,[role=\"button\"],[role=\"link\"],[role=\"tab\"]{cursor:pointer;}",
     "a:hover,button:hover,[role=\"button\"]:hover,[role=\"link\"]:hover,[role=\"tab\"]:hover{opacity:0.92;}",
     "a{color:inherit;text-decoration:none;}",
-    "a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid #38bdf8;outline-offset:1px;}",
     "code,pre{font-family:ui-monospace,\"SFMono-Regular\",Menlo,Monaco,Consolas,monospace;}",
     "</style>"
 );

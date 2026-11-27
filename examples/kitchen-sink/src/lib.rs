@@ -5,6 +5,7 @@
 //! switching (`en-US`, `de-DE`, `ar-EG`, `ja-JP`, `PseudoLocalizer`), `ReducedMotion`,
 //! Canvas draw-list rendering, subtree `UiErrorBoundary` recovery, and versioned
 //! `NVE_KITCHEN_SINK` binary state snapshots for 0ms web restore and Tier-2 hot-swapping.
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 mod i18n_copy;
 mod sections;

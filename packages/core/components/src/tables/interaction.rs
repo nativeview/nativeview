@@ -231,6 +231,74 @@ word_enum! {
     pub enum AriaTriState: 2 { Unset = 0, False = 1, True = 2, Mixed = 3 }
 }
 
+impl AriaTriState {
+    /// WAI-ARIA attribute token (`None` when `Unset`).
+    #[inline]
+    pub const fn as_aria_str(self) -> Option<&'static str> {
+        match self {
+            Self::Unset => None,
+            Self::False => Some("false"),
+            Self::True => Some("true"),
+            Self::Mixed => Some("mixed"),
+        }
+    }
+
+    /// Parses an ARIA boolean token (`true` / `false` / `mixed`); anything else is `Unset`.
+    pub fn parse(s: &str) -> Self {
+        match s.trim() {
+            "true" => Self::True,
+            "false" => Self::False,
+            "mixed" => Self::Mixed,
+            _ => Self::Unset,
+        }
+    }
+}
+
+word_enum! {
+    /// `aria-current`: the element is the current item of a set (`Page` for the active nav link).
+    pub enum AriaCurrent: 3 { Unset = 0, False = 1, True = 2, Page = 3, Step = 4, Location = 5, Date = 6, Time = 7 }
+}
+
+impl AriaCurrent {
+    const TOKENS: [(&'static str, Self); 7] = [
+        ("false", Self::False),
+        ("true", Self::True),
+        ("page", Self::Page),
+        ("step", Self::Step),
+        ("location", Self::Location),
+        ("date", Self::Date),
+        ("time", Self::Time),
+    ];
+
+    /// WAI-ARIA attribute token (`None` when `Unset`).
+    pub fn as_aria_str(self) -> Option<&'static str> {
+        Self::TOKENS.iter().find_map(|&(token, v)| (v == self).then_some(token))
+    }
+
+    /// Parses an `aria-current` token; anything else is `Unset`.
+    pub fn parse(s: &str) -> Self {
+        let s = s.trim();
+        Self::TOKENS.iter().find_map(|&(token, v)| s.eq_ignore_ascii_case(token).then_some(v)).unwrap_or(Self::Unset)
+    }
+}
+
+/// Stateful ARIA attribute names, in [`AccessibilityRef::aria_state_attrs`] order.
+pub const ARIA_STATE_ATTR_NAMES: [&str; 5] = ["aria-checked", "aria-selected", "aria-expanded", "aria-pressed", "aria-current"];
+
+impl AccessibilityRef<'_> {
+    /// Stateful ARIA attributes as `(name, token)`; `None` tokens are unset and must be absent.
+    pub fn aria_state_attrs(&self) -> [(&'static str, Option<&'static str>); 5] {
+        let [checked, selected, expanded, pressed, current] = ARIA_STATE_ATTR_NAMES;
+        [
+            (checked, self.checked().as_aria_str()),
+            (selected, self.selected().as_aria_str()),
+            (expanded, self.expanded().as_aria_str()),
+            (pressed, self.pressed().as_aria_str()),
+            (current, self.current().as_aria_str()),
+        ]
+    }
+}
+
 word_enum! {
     pub enum AriaLive: 2 { Unset = 0, Off = 1, Polite = 2, Assertive = 3 }
 }
@@ -304,6 +372,9 @@ pub struct Accessibility {
     #[effect(semantics)]
     #[bits(1)]
     pub busy: bool,
+    #[effect(semantics)]
+    #[bits(3)]
+    pub current: AriaCurrent,
     #[effect(semantics)]
     pub label: Str,
     #[effect(semantics)]

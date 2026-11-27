@@ -41,6 +41,7 @@ serde = { workspace = true }
 nve-wire = { workspace = true }
 
 [dev-dependencies]
+nve-dioxus = { workspace = true, features = ["render-probe"] }
 nve-backend-headless = { workspace = true }
 nve-backend-skia = { workspace = true }
 nve-backend-web = { workspace = true }

@@ -1,4 +1,4 @@
-//! Compact binary little-endian binary codec (`NWS1` v2) for [`WorkspaceState`]
+//! Compact binary little-endian binary codec (`NWS1` v3) for [`WorkspaceState`]
 //! with trailing XXH64 integrity checksum for Tier-2 hot-swaps and `MmapOffsetArena`.
 
 use nve_abi::xxh64;
@@ -23,7 +23,7 @@ use super::models::{
 /// 4-byte ASCII magic identifying a binary `WorkspaceState` snapshot (`NWS1`).
 pub const WORKSPACE_STATE_BIN_MAGIC: [u8; 4] = *b"NWS1";
 
-/// Current binary schema version for `NWS1` (v2: Docs + Workbench + trailing XXH64 checksum).
+/// Current binary schema version for `NWS1` (v3; any other version is rejected: zero backwards compatibility).
 pub const WORKSPACE_STATE_BIN_VERSION: u16 = 3;
 
 const HEADER_LEN: usize = 4 + 2;
@@ -297,7 +297,7 @@ fn decode_snapshot(r: &mut BinReader<'_>) -> Option<WorkspaceSnapshot> {
 }
 
 impl WorkspaceState {
-    /// Encodes the full workspace state into compact binary `NWS1` v2 binary format
+    /// Encodes the full workspace state into compact binary `NWS1` v3 binary format
     /// terminated by an 8-byte little-endian XXH64 integrity checksum.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = BinWriter::with_capacity(2048 + self.history.len() * 768);
@@ -378,8 +378,8 @@ impl WorkspaceState {
         w.buf
     }
 
-    /// Decodes a compact binary `NWS1` v2 snapshot back into [`WorkspaceState`],
-    /// strictly verifying the trailing XXH64 checksum and rejecting v1 or corrupt payloads.
+    /// Decodes a compact binary `NWS1` v3 snapshot back into [`WorkspaceState`],
+    /// strictly verifying the trailing XXH64 checksum and rejecting any other version or corrupt payloads.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         if bytes.len() < HEADER_LEN + CHECKSUM_LEN {
             return None;
@@ -552,13 +552,16 @@ mod tests {
         with_tail.push(0);
         assert!(WorkspaceState::from_bytes(&with_tail).is_none());
 
-        // Legacy v1 version rejected (zero backwards compatibility).
-        let mut v1_forged = bytes.clone();
-        v1_forged[4..6].copy_from_slice(&1u16.to_le_bytes());
-        let len = v1_forged.len();
-        let forged_crc = xxh64(&v1_forged[..len - 8], 0);
-        v1_forged[len - 8..].copy_from_slice(&forged_crc.to_le_bytes());
-        assert!(WorkspaceState::from_bytes(&v1_forged).is_none());
+        // Legacy v1 / v2 (and future) versions rejected even with a valid checksum (zero
+        // backwards compatibility).
+        for version in [1u16, 2, WORKSPACE_STATE_BIN_VERSION + 1] {
+            let mut forged = bytes.clone();
+            forged[4..6].copy_from_slice(&version.to_le_bytes());
+            let len = forged.len();
+            let forged_crc = xxh64(&forged[..len - 8], 0);
+            forged[len - 8..].copy_from_slice(&forged_crc.to_le_bytes());
+            assert!(WorkspaceState::from_bytes(&forged).is_none(), "forged v{version}");
+        }
 
         // JSON or wrong magic rejected.
         assert!(WorkspaceState::from_bytes(b"{}").is_none());

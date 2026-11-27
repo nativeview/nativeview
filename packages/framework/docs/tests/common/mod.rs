@@ -259,10 +259,10 @@ impl DocsHarness {
             .collect()
     }
 
-    /// `aria-checked` of a node (`None` when the node does not declare it).
-    pub fn aria_checked(&self, id: AbiNodeId) -> Option<bool> {
+    /// `aria-pressed` of a node (`None` when the node does not declare it).
+    pub fn aria_pressed(&self, id: AbiNodeId) -> Option<bool> {
         use nve_components::tables::AriaTriState;
-        match self.surface.store().try_row::<Accessibility>(NodeId(id))?.checked() {
+        match self.surface.store().try_row::<Accessibility>(NodeId(id))?.pressed() {
             AriaTriState::True => Some(true),
             AriaTriState::False => Some(false),
             _ => None,

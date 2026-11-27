@@ -321,6 +321,9 @@ impl SpringPreset {
     }
 }
 
+/// The gallery's showcase date (default selection and fallback for date-dependent readouts).
+pub const SHOWCASE_DATE: CalendarDate = CalendarDate { year: 2026, month: 11, day: 25 };
+
 /// Complete persisted state for `KitchenSinkApp` serialized as a versioned binary snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KitchenSinkState {
@@ -364,7 +367,7 @@ impl Default for KitchenSinkState {
             switch_telemetry: false,
             combobox_single: "rust".to_owned(),
             combobox_multi: vec!["taffy".to_owned(), "skia".to_owned()],
-            selected_date: CalendarDate::new(2026, 11, 25).ok(),
+            selected_date: Some(SHOWCASE_DATE),
             selected_range: CalendarDate::new(2026, 11, 20)
                 .ok()
                 .zip(CalendarDate::new(2026, 11, 28).ok())

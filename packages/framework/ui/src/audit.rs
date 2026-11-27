@@ -2,7 +2,8 @@
 
 use nve_abi::ColorRgba;
 use nve_components::tables::{
-    is_subtree_display_none, Accessibility, AriaTriState, TextContent, Typography, Visual,
+    is_node_display_none, is_subtree_display_none, Accessibility, AriaTriState, TextContent, Typography,
+    Visual,
 };
 use nve_store::{NodeId, NodeStore};
 
@@ -72,49 +73,71 @@ pub fn text_contrast_violations(store: &NodeStore, min: f64) -> Vec<ContrastViol
     out
 }
 
-/// Strongest boundary painted by `id` or any descendant (a border when bordered, else an opaque
-/// fill), as `(contrast, color, background)` against the background each sits on.
-fn strongest_boundary(store: &NodeStore, id: NodeId, layers: &mut Vec<ColorRgba>) -> Option<(f64, ColorRgba, ColorRgba)> {
-    let mut best: Option<(f64, ColorRgba, ColorRgba)> = None;
-    let mut stack = vec![id];
-    while let Some(n) = stack.pop() {
-        stack.extend_from_slice(store.children(n));
-        let Some(v) = store.try_row::<Visual>(n) else { continue };
-        let border = ColorRgba::from_u32(v.border_color().0);
-        let fill = ColorRgba::from_u32(v.background().0);
-        let mark = if v.border_width() > 0.0 && border.a > 0 { border } else { fill };
-        if mark.a == 0 {
-            continue;
-        }
-        let Some(bg) = effective_background(store, store.parent(n), layers) else { continue };
-        let mark = composite(mark, bg);
-        let ratio = wcag_contrast(mark, bg);
-        if best.is_none_or(|(r, ..)| ratio > r) {
-            best = Some((ratio, mark, bg));
-        }
-    }
-    best
+/// The boundary a node paints: its border when bordered, else a non-transparent fill.
+fn painted_mark(store: &NodeStore, n: NodeId) -> Option<ColorRgba> {
+    let v = store.try_row::<Visual>(n)?;
+    let border = ColorRgba::from_u32(v.border_color().0);
+    let fill = ColorRgba::from_u32(v.background().0);
+    let mark = if v.border_width() > 0.0 && border.a > 0 { border } else { fill };
+    (mark.a > 0).then_some(mark)
 }
 
-/// WCAG 1.4.11: every visible `checked` / `selected` node must show its state through a boundary
-/// (a border when bordered, else a fill, on the node or its indicator descendant such as a
-/// checkbox box or switch track) of at least `min` contrast against the background it sits on.
+/// `true` when `n` and its subtree paint nothing visible (`display: none` or faded).
+fn is_hidden(store: &NodeStore, n: NodeId) -> bool {
+    is_node_display_none(store, n) || store.try_row::<Visual>(n).is_some_and(|v| v.opacity() < 1.0)
+}
+
+/// The boundary carrying `id`'s state: `id`'s own when it paints a border or fill (a tab,
+/// radio, or option pill: a painted child such as a badge must never mask a borderless tab),
+/// else, for a transparent wrapper (checkbox, switch), its first visible painted descendant in
+/// document order (the box or track; the thumb inside a track is never judged).
+fn indicator_mark(store: &NodeStore, id: NodeId) -> Option<ColorRgba> {
+    if let Some(mark) = painted_mark(store, id) {
+        return Some(mark);
+    }
+    let mut stack: Vec<NodeId> = store.children(id).iter().rev().copied().collect();
+    while let Some(n) = stack.pop() {
+        if is_hidden(store, n) {
+            continue;
+        }
+        if let Some(mark) = painted_mark(store, n) {
+            return Some(mark);
+        }
+        stack.extend(store.children(n).iter().rev());
+    }
+    None
+}
+
+/// WCAG 1.4.11: every visible `checked` / `selected` / `pressed` node must show its state through a boundary
+/// of at least `min` contrast against the page background the control sits on: the node's own
+/// border or fill when it paints one, else its indicator (see [`indicator_mark`]). A control
+/// painting nothing at all fails at 1:1.
 pub fn indicator_contrast_violations(store: &NodeStore, min: f64) -> Vec<ContrastViolation> {
     let mut out = Vec::new();
     let mut layers = Vec::new();
     for id in store.live_nodes() {
         let Some(a) = store.try_row::<Accessibility>(id) else { continue };
-        let state = match (a.checked(), a.selected()) {
-            (AriaTriState::True | AriaTriState::Mixed, _) => "checked",
-            (_, AriaTriState::True) => "selected",
+        let state = match (a.checked(), a.selected(), a.pressed()) {
+            (AriaTriState::True | AriaTriState::Mixed, ..) => "checked",
+            (_, AriaTriState::True, _) => "selected",
+            (.., AriaTriState::True | AriaTriState::Mixed) => "pressed",
             _ => continue,
         };
         if is_subtree_display_none(store, id) {
             continue;
         }
         // Faded (disabled) indicators are exempt.
-        let Some(page) = effective_background(store, Some(id), &mut layers) else { continue };
-        let (ratio, fg, bg) = strongest_boundary(store, id, &mut layers).unwrap_or((1.0, page, page));
+        if effective_background(store, Some(id), &mut layers).is_none() {
+            continue;
+        }
+        let Some(page) = effective_background(store, store.parent(id), &mut layers) else { continue };
+        let (ratio, fg, bg) = match indicator_mark(store, id) {
+            Some(mark) => {
+                let fg = composite(mark, page);
+                (wcag_contrast(fg, page), fg, page)
+            }
+            None => (1.0, page, page),
+        };
         if ratio < min {
             out.push(ContrastViolation { node: id, text: state.to_owned(), ratio, fg, bg });
         }

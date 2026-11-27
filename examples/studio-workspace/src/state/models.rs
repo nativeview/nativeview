@@ -110,6 +110,13 @@ pub struct TaskItem {
     pub status: TaskStatus,
 }
 
+impl TaskItem {
+    /// Not yet done (counts toward "active tasks").
+    pub fn is_active(&self) -> bool {
+        self.status != TaskStatus::Done
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelKind {
     Engineering,

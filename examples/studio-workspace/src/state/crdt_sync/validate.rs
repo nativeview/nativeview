@@ -13,8 +13,32 @@ use super::{
     NS_TASK_FIELDS, NS_TASK_SET,
 };
 
+/// Whether `id` fits the id layout of `namespace`, so applying it never truncates: task / doc
+/// ids, set keys and RGA list ids are `u32`; chat entities are `channel_bit (0|1) << 32 | msg_id`
+/// ([`super::chat_entity_id`]); block entities pack `doc_id << 32 | block_id` (any `u64`).
+const fn id_fits(namespace: u16, id: u64) -> bool {
+    match namespace {
+        NS_CHAT_FIELDS | NS_CHAT_REACTIONS => id >> 32 <= 1,
+        NS_DOC_BLOCK_FIELDS => true,
+        _ => id <= u32::MAX as u64,
+    }
+}
+
 pub(super) fn validate_studio_records(records: &[CrdtRecord]) -> Result<(), CrdtWireError> {
     for rec in records {
+        let id = match rec {
+            CrdtRecord::OrSetAddU64 { namespace, key: id, .. }
+            | CrdtRecord::LwwSet { namespace, entity_id: id, .. }
+            | CrdtRecord::PnCounterSet { namespace, entity_id: id, .. }
+            | CrdtRecord::RgaInsert { namespace, list_id: id, .. }
+            | CrdtRecord::RgaDelete { namespace, list_id: id, .. } => Some((*namespace, *id)),
+            _ => None,
+        };
+        if let Some((namespace, id)) = id
+            && !id_fits(namespace, id)
+        {
+            return Err(CrdtWireError::InvalidPayload("Studio CRDT id exceeds its namespace's id width"));
+        }
         match rec {
             CrdtRecord::OrSetAddU64 { namespace, .. }
             | CrdtRecord::OrSetRemove { namespace, .. } => {
@@ -88,4 +112,56 @@ pub(super) fn validate_studio_records(records: &[CrdtRecord]) -> Result<(), Crdt
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use nve_interop::crdt::{HlcTimestamp, OpId, PeerId};
+
+    use super::*;
+    use crate::state::crdt_sync::FIELD_TASK_TITLE;
+
+    const OP: OpId = OpId { peer: PeerId(1), seq: 1 };
+
+    fn lww(namespace: u16, entity_id: u64, field_id: u16) -> CrdtRecord {
+        CrdtRecord::LwwSet {
+            namespace,
+            entity_id,
+            field_id,
+            op_id: OP,
+            timestamp: HlcTimestamp::new(1, 0, 1),
+            value: CrdtValue::Utf8("x".into()),
+        }
+    }
+
+    fn rejected(rec: CrdtRecord) -> bool {
+        matches!(validate_studio_records(&[rec]), Err(CrdtWireError::InvalidPayload(_)))
+    }
+
+    #[test]
+    fn ids_with_upper_bits_beyond_the_namespace_layout_are_rejected_not_truncated() {
+        let high = 1u64 << 32 | 7;
+        assert!(rejected(CrdtRecord::OrSetAddU64 { namespace: NS_TASK_SET, key: high, op_id: OP }));
+        assert!(rejected(lww(NS_TASK_FIELDS, high, FIELD_TASK_TITLE)));
+        assert!(rejected(lww(NS_DOC_FIELDS, high, FIELD_DOC_TITLE)));
+        assert!(rejected(lww(NS_CHAT_FIELDS, 2 << 32 | 7, FIELD_CHAT_BODY)));
+        assert!(rejected(CrdtRecord::RgaDelete { namespace: NS_DOC_BLOCKS_RGA, list_id: high, target_id: OP, remove_op: OP }));
+        assert!(rejected(CrdtRecord::PnCounterSet {
+            namespace: NS_CHAT_REACTIONS,
+            entity_id: 2 << 32,
+            peer: PeerId(1),
+            op_id: OP,
+            pos: 1,
+            neg: 0,
+        }));
+
+        // The layouts themselves stay valid: u32 ids, design-channel chat entities, packed blocks.
+        let ok = [
+            CrdtRecord::OrSetAddU64 { namespace: NS_TASK_SET, key: u64::from(u32::MAX), op_id: OP },
+            lww(NS_TASK_FIELDS, u64::from(u32::MAX), FIELD_TASK_TITLE),
+            lww(NS_CHAT_FIELDS, 1 << 32 | 7, FIELD_CHAT_BODY),
+            lww(NS_DOC_BLOCK_FIELDS, u64::MAX, FIELD_BLOCK_TEXT),
+        ];
+        assert_eq!(validate_studio_records(&ok), Ok(()));
+    }
 }

@@ -39,8 +39,9 @@ fn segment_style(s: &StudioStyle, selected: bool) -> String {
     )
 }
 
-/// One radio group of mutually exclusive Studio options (the checked one exposes `aria-checked`
-/// and its ≥3:1 accent boundary); `apply` mutates the workspace for the pressed one.
+/// One group of mutually exclusive Studio options as toggle buttons (one Tab stop each, Enter /
+/// Space selects; the selected one exposes `aria-pressed` and its ≥3:1 accent boundary); `apply`
+/// mutates the workspace for the pressed one.
 #[component]
 fn OptionRow(
     options: Vec<(&'static str, &'static str, bool)>,
@@ -50,14 +51,14 @@ fn OptionRow(
     let s = use_studio_style();
     rsx! {
         view {
-            accessibility_role: "radiogroup",
+            accessibility_role: "group",
             style: "width: 100%; flex-direction: row; gap: 4px;",
             for (idx, (tid, label, selected)) in options.into_iter().enumerate() {
                 pressable {
                     key: "{tid}",
                     test_id: "{tid}",
-                    accessibility_role: "radio",
-                    aria_checked: if selected { "true" } else { "false" },
+                    accessibility_role: "button",
+                    aria_pressed: if selected { "true" } else { "false" },
                     style: "{segment_style(&s, selected)}",
                     onpress: move |_| apply.call(idx),
                     text { style: "color: {s.control_fg(selected)}; font-size: 11px;", "{label}" }

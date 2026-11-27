@@ -69,7 +69,7 @@ pub(crate) fn MetricsView() -> Element {
             }
             view {
                 style: "width: 100%; flex-shrink: 0; flex-direction: row; gap: 8px;",
-                KpiCard { label: "ACTIVE TASKS", value: metrics.active_tasks.to_string(), color: t.status.success.text }
+                KpiCard { label: "ACTIVE TASKS", value: metrics.tasks.iter().filter(|t| t.is_active()).count().to_string(), color: t.status.success.text }
                 KpiCard { label: "MESSAGES", value: metrics.total_messages.to_string(), color: t.status.warning.text }
             }
         }

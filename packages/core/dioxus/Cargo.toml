@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Per-component render counters (`render_probe::RenderProbe`) for re-render regression tests.
+# Enable only from `[dev-dependencies]`; without it `record_render` compiles to nothing.
+render-probe = []
+
 [dependencies]
 nve-abi = { workspace = true }
 nve-components = { workspace = true }

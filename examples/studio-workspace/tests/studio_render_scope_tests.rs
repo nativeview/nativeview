@@ -165,3 +165,33 @@ fn host_scroll_and_theme_events_update_the_mounted_surface_in_place() {
     );
     assert_eq!(module.state_snapshot().color_scheme(), flipped);
 }
+
+// `RenderProbe` counts thread-local renders, so it must stay on its thread: `<RenderProbe as
+// NotSendSync<_>>` is ambiguous (fails to compile) if it ever becomes `Send` or `Sync`.
+trait NotSendSync<A> {
+    fn check() {}
+}
+impl<T: ?Sized> NotSendSync<()> for T {}
+impl<T: ?Sized + Send> NotSendSync<u8> for T {}
+impl<T: ?Sized + Sync> NotSendSync<u16> for T {}
+const _: fn() = <RenderProbe as NotSendSync<_>>::check;
+
+#[test]
+fn nested_probes_count_from_zero_and_restore_the_outer_counts() {
+    use nve_dioxus::render_probe::record_render;
+
+    record_render("Idle"); // no probe: not counted anywhere
+    let outer = RenderProbe::start();
+    record_render("A");
+    {
+        let inner = RenderProbe::start();
+        record_render("B");
+        assert_eq!(inner.take(), BTreeMap::from([("B", 1)]));
+    }
+    record_render("A");
+    assert_eq!(outer.take(), BTreeMap::from([("A", 2)]), "outer counts survive the inner probe");
+    drop(outer);
+    record_render("A");
+    let fresh = RenderProbe::start();
+    assert!(fresh.take().is_empty(), "a dropped probe stops counting");
+}

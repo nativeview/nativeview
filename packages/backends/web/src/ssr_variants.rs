@@ -7,7 +7,9 @@
 //! `@layer nve-s` rules) inside the matching `@media` condition. Hydration is unaffected: the
 //! overrides only restyle, and tags and node ids stay identical.
 //!
-//! Hover/focus state rules and responsive patches keep their base colors until hydration.
+//! Scope: only each node's *structural* rule (its resolved base declarations) is diffed. Hover /
+//! focus state rules and responsive `@media` patches keep their base colors until hydration;
+//! [`check_overrides_round_trip`] proves base + overrides == variant for every node.
 
 use std::collections::BTreeMap;
 
@@ -113,7 +115,40 @@ pub fn ssr_style_overrides(base: &NodeStore, variant: &NodeStore) -> Result<Vec<
     Ok(out)
 }
 
-/// Writes `rules` as CSS with every selector prefixed by `scope` (e.g. `html[data-theme-mode="light"]`),
+/// Replays `rules` on `base` the way the cascade applies them (a node matches at most one rule:
+/// its content class's, or its own `[data-nve-id]` one; `unset` removes a property) and checks
+/// every node then declares exactly what it declares in `variant`. `Err` names the first node
+/// that differs or matches more than one rule.
+pub fn check_overrides_round_trip(base: &NodeStore, variant: &NodeStore, rules: &[SsrStyleOverride]) -> Result<(), String> {
+    let mut stack = vec![NodeId::ROOT];
+    while let Some(id) = stack.pop() {
+        stack.extend_from_slice(base.children(id));
+        let (class, base_decls) = structural_rule(base, id);
+        let (_, variant_decls) = structural_rule(variant, id);
+        let node_sel = format!("[data-nve-id=\"{}\"]", id.raw());
+        let class_sel = class.map(|c| format!(".{c}"));
+        let matching: Vec<&SsrStyleOverride> =
+            rules.iter().filter(|r| r.selector == node_sel || Some(&r.selector) == class_sel.as_ref()).collect();
+        if matching.len() > 1 {
+            return Err(format!("node {} matches {} override rules", id.raw(), matching.len()));
+        }
+        let mut props: BTreeMap<&str, &str> = declarations(&base_decls).collect();
+        for (prop, value) in matching.iter().flat_map(|r| declarations(&r.declarations)) {
+            if value == "unset" {
+                props.remove(prop);
+            } else {
+                props.insert(prop, value);
+            }
+        }
+        let want: BTreeMap<&str, &str> = declarations(&variant_decls).collect();
+        if props != want {
+            return Err(format!("node {}: base + overrides {props:?} != variant {want:?}", id.raw()));
+        }
+    }
+    Ok(())
+}
+
+/// Writes `rules` as CSS with every selector prefixed by `scope` (e.g. `html[data-nve-appearance="light"]`),
 /// merging rules with identical declarations into one selector list.
 pub fn write_scoped_overrides(rules: &[SsrStyleOverride], scope: &str, out: &mut String) {
     let mut by_decls: BTreeMap<&str, Vec<&str>> = BTreeMap::new();

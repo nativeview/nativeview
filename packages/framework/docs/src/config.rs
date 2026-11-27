@@ -1,7 +1,6 @@
 //! Site configuration and top-bar navigation sections for `nve-docs`.
 
 use nve_mdx::normalize_route;
-use crate::theme::ThemeModeCell;
 
 use crate::route::DocsRoute;
 
@@ -77,9 +76,6 @@ pub struct DocsSiteConfig {
     /// Fallback scheme when the host's `nve-system-env` reports no color scheme (the site
     /// otherwise follows the OS appearance).
     pub default_dark: bool,
-    /// The user's color-scheme preference (`ThemeMode::System` follows the OS), shared with the
-    /// host. Hosts that rebuild the surface (route reloads) pass the same cell to keep it.
-    pub theme_mode: ThemeModeCell,
     /// Top-bar section switcher tabs (e.g. `Docs`, `Examples`, `Benchmarks`).
     pub sections: Vec<DocsNavSection>,
 }
@@ -95,7 +91,6 @@ impl Default for DocsSiteConfig {
             base_path: String::new(),
             docs_prefix: String::new(),
             default_dark: true,
-            theme_mode: ThemeModeCell::default(),
             sections: Vec::new(),
         }
     }
@@ -147,11 +142,6 @@ impl DocsSiteConfig {
 
     pub fn with_default_dark(mut self, default_dark: bool) -> Self {
         self.default_dark = default_dark;
-        self
-    }
-
-    pub fn with_theme_mode(mut self, theme_mode: ThemeModeCell) -> Self {
-        self.theme_mode = theme_mode;
         self
     }
 

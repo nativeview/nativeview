@@ -19,12 +19,18 @@ pub enum Polarity {
 }
 
 impl Polarity {
+    /// Every polarity, in [`Self::index`] order.
     pub const ALL: [Self; 4] = [
         Self::Light,
         Self::Dark,
         Self::HighContrastLight,
         Self::HighContrastDark,
     ];
+
+    /// Dense `0..4` slot of this polarity (its position in [`Self::ALL`]), for per-polarity tables.
+    pub const fn index(self) -> usize {
+        self as usize
+    }
 
     pub const fn new(scheme: ColorScheme, contrast: ContrastLevel) -> Self {
         match (scheme, contrast) {

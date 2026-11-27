@@ -9,7 +9,7 @@ use nve_abi::{
 };
 use nve_backend_headless::HeadlessBackend;
 use nve_components::tables::{
-    Accessibility, AriaAutoComplete, AriaLive, AriaOrientation, AriaRelations, AriaTriState,
+    Accessibility, AriaAutoComplete, AriaLive, AriaOrientation, AriaRelations,
     BoxShadows, DebugId, Interaction, Layout, TextContent, TextInput, Visual,
 };
 use nve_dioxus::elements::backend::{StoreBackend, Viewport};
@@ -211,9 +211,11 @@ impl UiHarness {
                 .try_row::<Accessibility>(nid)
                 .map(|a| a.label())
                 .filter(|s| !s.is_empty()),
-            "ariaChecked" => tri_str(store.try_row::<Accessibility>(nid)?.checked()),
-            "ariaSelected" => tri_str(store.try_row::<Accessibility>(nid)?.selected()),
-            "ariaExpanded" => tri_str(store.try_row::<Accessibility>(nid)?.expanded()),
+            "ariaChecked" => store.try_row::<Accessibility>(nid)?.checked().as_aria_str(),
+            "ariaSelected" => store.try_row::<Accessibility>(nid)?.selected().as_aria_str(),
+            "ariaExpanded" => store.try_row::<Accessibility>(nid)?.expanded().as_aria_str(),
+            "ariaPressed" => store.try_row::<Accessibility>(nid)?.pressed().as_aria_str(),
+            "ariaCurrent" => store.try_row::<Accessibility>(nid)?.current().as_aria_str(),
             "ariaModal" => {
                 let a = store.try_row::<Accessibility>(nid)?;
                 a.modal().then_some("true")
@@ -421,15 +423,6 @@ impl UiHarness {
             },
         }]));
         self.render();
-    }
-}
-
-fn tri_str(v: AriaTriState) -> Option<&'static str> {
-    match v {
-        AriaTriState::True => Some("true"),
-        AriaTriState::False => Some("false"),
-        AriaTriState::Mixed => Some("mixed"),
-        AriaTriState::Unset => None,
     }
 }
 

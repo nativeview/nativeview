@@ -4,6 +4,7 @@ use std::borrow::Cow;
 
 use nve_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
 use nve_components::interaction::{CursorKind, InteractionState, StateStyleRule};
+use nve_components::tables::Typography;
 use nve_components::media::{MediaQuery, ResponsiveRule};
 use nve_components::motion::TransitionSpec;
 use nve_components::style_patch::StylePatch;
@@ -28,6 +29,7 @@ impl TypedStyle {
     #[inline]
     pub fn color(mut self, color: ColorRgba) -> Self {
         self.style.text_color = color;
+        self.text_set |= Typography::SET_COLOR;
         self.has_style = true;
         self
     }
@@ -81,6 +83,7 @@ impl TypedStyle {
     #[inline]
     pub fn font_size(mut self, px: f32) -> Self {
         self.style.font_size = Self::sanitize(px).max(1.0);
+        self.text_set |= Typography::SET_FONT_SIZE;
         self.has_style = true;
         self
     }

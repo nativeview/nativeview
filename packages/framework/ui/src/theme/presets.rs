@@ -193,22 +193,18 @@ impl Theme {
                 Theme::build(p, AppBrand::Studio),
             ]
         }
-        [
-            row(Polarity::Light),
-            row(Polarity::Dark),
-            row(Polarity::HighContrastLight),
-            row(Polarity::HighContrastDark),
-        ]
+        let mut rows = [[Theme::build(Polarity::Light, AppBrand::Default); 3]; 4];
+        let mut i = 0;
+        while i < Polarity::ALL.len() {
+            rows[i] = row(Polarity::ALL[i]);
+            i += 1;
+        }
+        rows
     };
 
     /// Compile-time preset lookup (a table index; no color math at runtime).
     pub const fn preset(polarity: Polarity, brand: AppBrand) -> Self {
-        let row = match polarity {
-            Polarity::Light => 0,
-            Polarity::Dark => 1,
-            Polarity::HighContrastLight => 2,
-            Polarity::HighContrastDark => 3,
-        };
+        let row = polarity.index();
         let col = match brand {
             AppBrand::Default => 0,
             AppBrand::Docs => 1,

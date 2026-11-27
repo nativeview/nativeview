@@ -158,21 +158,19 @@ impl TypedStyle {
         if layers & nve_components::STYLE_LAYER_TYPOGRAPHY != 0 {
             if self.has_style {
                 let s = &self.style;
-                if s.text_color.a > 0 || s.font_size > 0.0 {
-                    let mut cur_set = tx
+                if self.text_set != 0 {
+                    let cur_set = tx
                         .store()
                         .try_row::<Typography>(node)
                         .map_or(0, |t| t.set());
                     let mut typo = tx.edit::<Typography>(node);
-                    if s.text_color.a > 0 {
-                        cur_set |= Typography::SET_COLOR;
+                    if self.text_set & Typography::SET_COLOR != 0 {
                         typo = typo.color(Rgba(s.text_color.to_u32()));
                     }
-                    if s.font_size > 0.0 {
-                        cur_set |= Typography::SET_FONT_SIZE;
+                    if self.text_set & Typography::SET_FONT_SIZE != 0 {
                         typo = typo.font_size(s.font_size);
                     }
-                    let _ = typo.set(cur_set);
+                    let _ = typo.set(cur_set | self.text_set);
                 }
             }
             if let Some(ref fw) = self.font_weight {
@@ -307,25 +305,23 @@ impl TypedStyle {
             tx.detach::<Visual>(node);
             tx.detach::<Typography>(node);
         } else if self.has_style {
-            let clear_color =
-                self.style.text_color.a > 0 && next.is_none_or(|n| n.style.text_color.a == 0);
-            let clear_size =
-                self.style.font_size > 0.0 && next.is_none_or(|n| n.style.font_size <= 0.0);
-            if (clear_color || clear_size) && tx.store().has::<Typography>(node) {
-                let mut cur_set = tx
+            // Fields this style declared and `next` no longer does: drop their SET bit (the node
+            // inherits again) and restore the row's `#[default]` value, so the row equals one
+            // that never declared them.
+            let cleared = self.text_set & !next.map_or(0, |n| n.text_set);
+            if cleared != 0 && tx.store().has::<Typography>(node) {
+                let cur_set = tx
                     .store()
                     .try_row::<Typography>(node)
                     .map_or(0, |t| t.set());
                 let mut typo = tx.edit::<Typography>(node);
-                if clear_color {
-                    cur_set &= !Typography::SET_COLOR;
+                if cleared & Typography::SET_COLOR != 0 {
                     typo = typo.color(Rgba::BLACK);
                 }
-                if clear_size {
-                    cur_set &= !Typography::SET_FONT_SIZE;
+                if cleared & Typography::SET_FONT_SIZE != 0 {
                     typo = typo.font_size(16.0);
                 }
-                let _ = typo.set(cur_set);
+                let _ = typo.set(cur_set & !cleared);
             }
         }
         if self.font_weight.is_some()

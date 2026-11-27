@@ -197,7 +197,7 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                 pressable {
                     test_id: "{tid}",
                     accessibility_role: "link",
-                    aria_selected: if is_active { Some("true".to_string()) } else { None },
+                    aria_current: if is_active { Some("page".to_string()) } else { None },
                     "href": "{href}",
                     style: "width: 100%; flex-direction: row; align-items: center; justify-content: space-between; padding-vertical: 6px; padding-horizontal: 8px; gap: 8px; border-radius: 6px; background-color: {bg}; margin: 0px;",
                     onpress: move |_| {

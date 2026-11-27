@@ -1,6 +1,7 @@
 //! Browser appearance for the hydrated docs: `prefers-color-scheme` / `prefers-contrast` as an
 //! `nve-system-env` snapshot with live change listeners, the persisted user [`ThemeMode`], and
-//! the document chrome (`<html data-theme*>`, body colors, SSR appearance overrides).
+//! the document chrome (`<html data-theme-mode>` / `data-nve-appearance`, body colors, SSR
+//! appearance overrides).
 
 use nve_system_env::{ColorScheme, ContrastLevel, ThemeSnapshot};
 use nve_ui::{ColorHex, Theme, ThemeMode};
@@ -8,7 +9,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
 use crate::THEME_MODE_STORAGE_KEY;
-use crate::ssr::APPEARANCE_STYLE_ATTR;
+use crate::ssr::{APPEARANCE_STYLE_ATTR, polarity_token};
 
 const PREFERS_DARK: &str = "(prefers-color-scheme: dark)";
 const PREFERS_MORE_CONTRAST: &str = "(prefers-contrast: more)";
@@ -54,8 +55,9 @@ pub(super) fn persist_theme_mode(mode: ThemeMode) {
     }
 }
 
-/// Mirrors the mounted theme onto the document: `<html data-theme-mode>` (absent for System, the
-/// attribute the SSR chrome rules key on), `<html data-theme>`, and the body colors.
+/// Mirrors the mounted theme onto the document: `<html data-theme-mode>` (the persisted user
+/// mode; absent for System), `<html data-nve-appearance>` (the resolved polarity the SSR chrome
+/// rules key on, kept current so it never goes stale after hydration), and the body colors.
 pub(super) fn sync_document_theme(mode: ThemeMode, theme: &Theme) {
     let Some(doc) = document() else { return };
     if let Some(root) = doc.document_element() {
@@ -63,7 +65,7 @@ pub(super) fn sync_document_theme(mode: ThemeMode, theme: &Theme) {
             ThemeMode::System => root.remove_attribute("data-theme-mode"),
             pinned => root.set_attribute("data-theme-mode", pinned.as_str()),
         };
-        let _ = root.set_attribute("data-theme", if theme.is_dark() { "dark" } else { "light" });
+        let _ = root.set_attribute("data-nve-appearance", polarity_token(theme.polarity));
     }
     if let Some(body) = doc.body() {
         let style = format!("margin:0;background-color:{};color:{};", theme.surface.canvas.hex(), theme.text.primary.hex());

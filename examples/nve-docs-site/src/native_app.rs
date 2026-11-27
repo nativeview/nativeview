@@ -99,6 +99,9 @@ impl NveApp for DocsSiteModule {
 
     /// Host appearance changes (`ThemeSnapshot` repr-C payloads from the Skia shell's
     /// `ThemeChanged`) re-theme the mounted docs through `nve-system-env`, with no rebuild.
+    /// Theme is the docs' only host event: the docs render no locale-dependent text or direction
+    /// (English MDX, LTR chrome), so an OS locale change has nothing to update here (and the
+    /// Skia shell forwards none to modules).
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
         match ThemeSnapshot::from_repr_c_bytes(batch) {
             Ok(theme) => {

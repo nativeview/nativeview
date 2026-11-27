@@ -83,7 +83,7 @@ struct AuditTotals {
     violations: Vec<String>,
 }
 
-/// Mounts `sc` and audits its text runs (WCAG 1.4.3/1.4.6) and checked/selected indicators
+/// Mounts `sc` and audits its text runs (WCAG 1.4.3/1.4.6) and checked/selected/pressed indicators
 /// (WCAG 1.4.11) against the bars of its OS contrast level.
 fn audit(sc: Scenario, totals: &mut AuditTotals) {
     let mut state = WorkspaceState::default();
@@ -133,6 +133,7 @@ fn audit(sc: Scenario, totals: &mut AuditTotals) {
             store.try_row::<Accessibility>(id).is_some_and(|a| {
                 matches!(a.checked(), AriaTriState::True | AriaTriState::Mixed)
                     || a.selected() == AriaTriState::True
+                    || matches!(a.pressed(), AriaTriState::True | AriaTriState::Mixed)
             })
         })
         .count();
@@ -180,7 +181,7 @@ fn every_view_accent_and_polarity_keeps_text_and_indicators_readable() {
         "the walk must cover the mounted views, saw only {} text runs",
         totals.runs
     );
-    // Every mount shows at least the selected nav tab and the checked Studio options.
+    // Every mount shows at least the selected nav tab and the pressed Studio options.
     let mounts = POLARITIES.len() * ACCENTS.len() * VIEWS.len();
     assert!(
         totals.indicators >= mounts * 4,

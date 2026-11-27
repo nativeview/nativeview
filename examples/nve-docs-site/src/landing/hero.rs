@@ -128,7 +128,7 @@ pub fn LandingHero() -> Element {
                         accessibility_role: "link",
                         accessibility_label: "Read the Docs Quickstart",
                         "href": "{docs_href}",
-                        style: "flex-shrink: 0; justify-content: center; align-items: center; padding-horizontal: 18px; padding-vertical: 11px; border-radius: 9px; background-color: {theme.status.accent.solid.hex()}; border-width: 1px; border-color: {theme.status.accent.solid.hex()};",
+                        style: "flex-shrink: 0; justify-content: center; align-items: center; padding-horizontal: 18px; padding-vertical: 11px; border-radius: 9px; background-color: {theme.status.accent.solid.hex()}; border-width: 1px; border-color: transparent;",
                         onpress: move |_| {
                             navigate_to(state, DocsRoute::new("/docs/getting-started/quickstart"));
                         },
@@ -480,7 +480,7 @@ fn HeroInteractiveCard() -> Element {
                                     test_id: "hero-live-inc",
                                     accessibility_role: "button",
                                     accessibility_label: "Increment hero counter",
-                                    style: "padding-horizontal: 14px; padding-vertical: 8px; border-radius: 8px; background-color: {theme.status.accent.solid.hex()}; border-width: 1px; border-color: {theme.status.accent.solid.hex()};",
+                                    style: "padding-horizontal: 14px; padding-vertical: 8px; border-radius: 8px; background-color: {theme.status.accent.solid.hex()}; border-width: 1px; border-color: transparent;",
                                     onpress: move |_| {
                                         counter += 1;
                                         frame_seq += 1;

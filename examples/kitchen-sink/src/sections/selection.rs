@@ -11,6 +11,7 @@ use nve_ui::{ColorHex,
 use crate::i18n_copy::{compute_locale_readout, copy};
 use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader};
 use crate::shell::AppHandle;
+use crate::state::SHOWCASE_DATE;
 
 fn runtime_options() -> Vec<ComboboxOption> {
     vec![
@@ -43,7 +44,7 @@ pub fn SelectionSection(handle: AppHandle) -> Element {
     let locale_tag = snap.locale.tag();
     let active_date = snap
         .selected_date
-        .unwrap_or_else(|| CalendarDate::new(2026, 11, 25).expect("valid static date"));
+        .unwrap_or(SHOWCASE_DATE);
     let readout = compute_locale_readout(snap.locale, active_date, snap.counter);
 
     let text_primary = theme.text.primary.hex();

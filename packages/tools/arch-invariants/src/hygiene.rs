@@ -447,7 +447,7 @@ fn has_user_home_prefix(line: &str, prefix: &str) -> bool {
     false
 }
 
-fn collect_cfg_test_line_ranges(items: &[syn::Item]) -> Vec<(usize, usize)> {
+pub(crate) fn collect_cfg_test_line_ranges(items: &[syn::Item]) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
     for item in items {
         let attrs = match item {

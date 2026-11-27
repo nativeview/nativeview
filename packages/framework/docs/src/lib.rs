@@ -151,5 +151,11 @@ pub fn create_docs_surface_with_pages(
         DocsRoute::new(initial_route),
         viewport,
     );
-    DioxusSurface::new_with_context(surface_id, DocsApp, initial_state)
+    create_docs_surface_from_state(surface_id, initial_state)
+}
+
+/// Mounts the docs app over a prepared [`DocsAppState`] (e.g. one sharing the host's
+/// [`ThemeModeCell`] through [`DocsAppState::with_theme_mode`]).
+pub fn create_docs_surface_from_state(surface_id: SurfaceId, state: DocsAppState) -> DioxusSurface {
+    DioxusSurface::new_with_context(surface_id, DocsApp, state)
 }

@@ -324,7 +324,7 @@ impl StudioCrdtDoc {
 
             let field_op =
                 |f: u16| seed_op(4, (ch_bit << 36) | (u64::from(msg.id) << 4) | u64::from(f));
-            for f in 0..=4 {
+            for f in [FIELD_CHAT_AUTHOR, FIELD_CHAT_TIMESTAMP, FIELD_CHAT_BODY] {
                 self.vv.observe(field_op(f));
             }
 

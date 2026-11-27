@@ -192,7 +192,7 @@ pub fn ExamplesGalleryPage() -> Element {
                                             )]),
                                         ));
                                     }),
-                                    style: "padding-horizontal: 18px; padding-vertical: 10px; border-radius: 9px; background-color: {theme.status.accent.solid.hex()}; border-width: 1px; border-color: {theme.status.accent.solid.hex()};",
+                                    style: "padding-horizontal: 18px; padding-vertical: 10px; border-radius: 9px; background-color: {theme.status.accent.solid.hex()}; border-width: 1px; border-color: transparent;",
                                     text {
                                         style: "font-size: 14px; font-weight: 700; color: {theme.text.on_accent.hex()};",
                                         "Launch Live Studio →"

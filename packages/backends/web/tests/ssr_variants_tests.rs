@@ -1,7 +1,9 @@
 //! `ssr_style_overrides`: restyling a base SSR render into another appearance by content class,
 //! per node when a shared base class diverges, and refusing structurally different trees.
 
-use nve_backend_web::ssr_variants::{ssr_style_overrides, write_scoped_overrides, SsrVariantMismatch};
+use nve_backend_web::ssr_variants::{
+    check_overrides_round_trip, ssr_style_overrides, write_scoped_overrides, SsrVariantMismatch,
+};
 use nve_backend_web::WebBackend;
 use nve_components::tables::Visual;
 use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
@@ -102,4 +104,21 @@ fn scoped_output_prefixes_every_selector_and_merges_equal_declarations() {
     write_scoped_overrides(&rules, "html.x", &mut css);
     assert_eq!(css.matches('{').count(), 1, "equal declarations share one rule: {css}");
     assert_eq!(css.matches("html.x .n").count(), 2, "{css}");
+}
+
+#[test]
+fn overrides_round_trip_and_tampered_or_missing_rules_are_caught() {
+    for (base, variant) in [
+        (tree(&[DARK, DARK, ACCENT]), tree(&[LIGHT, LIGHT, ACCENT])),
+        (tree(&[DARK, DARK]), tree(&[LIGHT, DARK])),
+        (tree(&[DARK, ACCENT]), tree(&[DARK, ACCENT])),
+    ] {
+        let rules = ssr_style_overrides(&base, &variant).expect("same tree");
+        assert_eq!(check_overrides_round_trip(&base, &variant, &rules), Ok(()), "{rules:?}");
+    }
+    let (base, variant) = (tree(&[DARK, DARK, ACCENT]), tree(&[LIGHT, LIGHT, ACCENT]));
+    let mut rules = ssr_style_overrides(&base, &variant).expect("same tree");
+    rules[0].declarations = rules[0].declarations.replace("#f6f6f8", "#000000");
+    assert!(check_overrides_round_trip(&base, &variant, &rules).is_err(), "tampered rule");
+    assert!(check_overrides_round_trip(&base, &variant, &[]).is_err(), "missing rule");
 }

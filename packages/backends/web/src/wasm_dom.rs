@@ -377,11 +377,16 @@ impl WebBackend {
                 } else {
                     let _ = el.remove_attribute("aria-hidden");
                 }
+                for (name, token) in a11y.aria_state_attrs() {
+                    set_or_remove_attr(el, name, token.unwrap_or(""));
+                }
             } else {
-                let _ = el.remove_attribute("role");
-                let _ = el.remove_attribute("aria-label");
-                let _ = el.remove_attribute("aria-live");
-                let _ = el.remove_attribute("aria-hidden");
+                for name in ["role", "aria-label", "aria-live", "aria-hidden"] {
+                    let _ = el.remove_attribute(name);
+                }
+                for name in nve_components::tables::ARIA_STATE_ATTR_NAMES {
+                    let _ = el.remove_attribute(name);
+                }
             }
         }
         if store.children(id).is_empty()

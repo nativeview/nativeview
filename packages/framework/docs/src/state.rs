@@ -12,6 +12,7 @@ use nve_mdx::{CompiledPage, CompiledSite, NavNode, PrevNext, SearchHit, SearchIn
 use nve_router::try_use_navigator;
 
 use crate::config::DocsSiteConfig;
+use crate::theme::ThemeModeCell;
 use crate::registry::{CustomPageRegistry, PlaygroundRegistry};
 use crate::route::DocsRoute;
 use nve_ui::{Appearance, Theme, ThemeMode};
@@ -90,6 +91,9 @@ pub struct DocsAppState {
     pub active_route: DocsRoute,
     /// Last known host appearance (`nve-system-env`).
     pub appearance: Appearance,
+    /// The user's color-scheme preference (`ThemeMode::System` follows the OS), shared with the
+    /// host ([`Self::with_theme_mode`]) so rebuilt surfaces (route reloads) keep it.
+    theme_mode: ThemeModeCell,
     pub viewport: DocsViewport,
     pub mobile_drawer_open: bool,
     pub collapsed_folders: BTreeSet<String>,
@@ -158,6 +162,7 @@ impl DocsAppState {
             host_services,
             active_route: resolved_route,
             appearance,
+            theme_mode: ThemeModeCell::default(),
             viewport,
             mobile_drawer_open: false,
             collapsed_folders,
@@ -177,7 +182,14 @@ impl DocsAppState {
 
     /// The user's color-scheme preference ([`ThemeMode::System`] follows the OS).
     pub fn theme_mode(&self) -> ThemeMode {
-        self.config.theme_mode.get()
+        self.theme_mode.get()
+    }
+
+    /// Shares the host's preference cell: the surface writes it, the host reads it back (to
+    /// persist it and paint document chrome) and mounts rebuilt surfaces with the same cell.
+    pub fn with_theme_mode(mut self, theme_mode: ThemeModeCell) -> Self {
+        self.theme_mode = theme_mode;
+        self
     }
 
     /// Resolve the active compiled page, falling back to the first page if not found.
@@ -224,7 +236,7 @@ impl DocsAppState {
     /// Sets the user's color-scheme preference (the only writer of the shared mode cell, so
     /// every change also re-renders through the signal write that calls it).
     pub fn set_theme_mode(&mut self, mode: ThemeMode) {
-        self.config.theme_mode.set(mode);
+        self.theme_mode.set(mode);
     }
 
 

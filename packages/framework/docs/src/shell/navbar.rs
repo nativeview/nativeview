@@ -6,8 +6,9 @@ use nve_ui::{accent_indicator, tab_colors, ColorHex, Hex, ThemeMode};
 use crate::route::DocsRoute;
 use crate::state::{navigate_to, use_docs_state};
 
-/// One segment of the System / Light / Dark theme control (`role="radio"`); the selected
-/// segment is raised and outlined with the accent indicator (WCAG 1.4.11 boundary).
+/// One segment of the System / Light / Dark theme control: a toggle button (`aria-pressed`, one
+/// Tab stop each, Enter / Space selects); the pressed segment is raised and outlined with the
+/// accent indicator (WCAG 1.4.11 boundary).
 #[component]
 fn ThemeModeOption(mode: ThemeMode, selected: bool) -> Element {
     let mut state = use_docs_state();
@@ -21,9 +22,9 @@ fn ThemeModeOption(mode: ThemeMode, selected: bool) -> Element {
     rsx! {
         pressable {
             test_id: "docs-theme-mode-{mode.as_str()}",
-            accessibility_role: "radio",
+            accessibility_role: "button",
             accessibility_label: "{hint}",
-            aria_checked: if selected { "true" } else { "false" },
+            aria_pressed: if selected { "true" } else { "false" },
             style: "padding-horizontal: 8px; padding-vertical: 4px; border-radius: 6px; background-color: {c.bg.hex()}; border-width: 1px; border-color: {c.border.hex()};",
             onpress: move |_| state.write().set_theme_mode(mode),
             text {
@@ -206,7 +207,7 @@ pub fn DocsNavbar() -> Element {
 
                 view {
                     test_id: "docs-theme-mode",
-                    accessibility_role: "radiogroup",
+                    accessibility_role: "group",
                     accessibility_label: "Color theme",
                     style: "flex-direction: row; gap: 2px; padding: 2px; border-radius: 8px; background-color: {theme.surface.subtle.hex()}; border-width: 1px; border-color: {theme.border.default.hex()};",
                     for mode in ThemeMode::ALL {

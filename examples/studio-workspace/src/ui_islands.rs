@@ -110,6 +110,9 @@ pub struct IslandSandboxRuntime {
     pub rail_id: SurfaceId,
     pub islands: Vec<(IslandHostKind, SurfaceId, &'static str)>,
     delivery_log: Arc<Mutex<Vec<DeliveryLogEntry>>>,
+    /// Why [`Self::new`] failed when [`Self::boot`] fell back to an empty runtime; surfaced in
+    /// the snapshot's bus summary instead of being swallowed.
+    boot_error: Option<String>,
 }
 
 /// `ThemeContext::accent_rgba` (big-endian RGBA) of a workspace accent choice.
@@ -235,14 +238,20 @@ impl IslandSandboxRuntime {
             rail_id,
             islands,
             delivery_log,
+            boot_error: None,
         })
     }
 
     /// [`Self::new`], or where it cannot boot a runtime with no registered surfaces anchored at
-    /// `root_id` / `rail_id`: every lookup misses, so toggles are no-ops, broadcasts reach nobody,
-    /// gestures find no surface, and the snapshot lists no cards.
+    /// `root_id` / `rail_id` that records the failure: every lookup misses, so toggles are no-ops,
+    /// broadcasts reach nobody, gestures find no surface, the snapshot lists no cards, and its bus
+    /// summary reports the error.
     fn boot(root_id: SurfaceId, rail_id: SurfaceId) -> Self {
-        Self::new().unwrap_or_else(|_| Self {
+        Self::new().unwrap_or_else(|e| Self::unavailable(root_id, rail_id, &e))
+    }
+
+    fn unavailable(root_id: SurfaceId, rail_id: SurfaceId, error: &InteropError) -> Self {
+        Self {
             orchestrator: SurfaceOrchestrator::new(),
             bus: NveChannelBus::new(),
             arbitrator: GestureArbitrator::new(),
@@ -250,7 +259,16 @@ impl IslandSandboxRuntime {
             rail_id,
             islands: Vec::new(),
             delivery_log: Arc::new(Mutex::new(Vec::new())),
-        })
+            boot_error: Some(error.to_string()),
+        }
+    }
+
+    /// Idle bus summary: the subscribed island count, or why the runtime could not boot.
+    fn idle_bus_summary(&self, cards: usize) -> String {
+        match &self.boot_error {
+            Some(e) => format!("Islands unavailable: {e}"),
+            None => format!("Bus idle ({cards} islands subscribed)"),
+        }
     }
 
     /// Reconstructs a live `IslandSandboxRuntime` hydrated to match a persisted [`IslandsSnapshot`].
@@ -285,7 +303,7 @@ impl IslandSandboxRuntime {
     }
 
     pub fn initial_snapshot(&self) -> IslandsSnapshot {
-        let cards = self
+        let cards: Vec<IslandCardState> = self
             .islands
             .iter()
             .filter_map(|(host, sid, policy)| {
@@ -301,6 +319,7 @@ impl IslandSandboxRuntime {
                 })
             })
             .collect();
+        let last_bus_summary = self.idle_bus_summary(cards.len());
 
         IslandsSnapshot {
             root_surface_id: self.root_id,
@@ -309,7 +328,7 @@ impl IslandSandboxRuntime {
             cards,
             bus_broadcast_count: 0,
             bus_total_deliveries: 0,
-            last_bus_summary: "Bus idle (4 islands subscribed)".into(),
+            last_bus_summary,
             last_gesture_disposition: "Idle".into(),
             last_gesture_winner: None,
             last_gesture_reason: "Tap Claim / PassThrough / Defer".into(),
@@ -468,5 +487,25 @@ pub fn format_disposition(d: GestureDisposition) -> &'static str {
         GestureDisposition::Claim => "Claim",
         GestureDisposition::PassThrough => "PassThrough",
         GestureDisposition::DeferToParent => "DeferToParent",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_idle_bus_summary_counts_the_mounted_cards() {
+        let snap = IslandsSnapshot::default();
+        assert!(!snap.cards.is_empty(), "the runtime boots its islands");
+        assert_eq!(snap.last_bus_summary, format!("Bus idle ({} islands subscribed)", snap.cards.len()));
+    }
+
+    #[test]
+    fn a_failed_boot_is_reported_instead_of_swallowed() {
+        let error = InteropError::SurfaceNotFound(7);
+        let snap = IslandSandboxRuntime::unavailable(1, 2, &error).initial_snapshot();
+        assert!(snap.cards.is_empty());
+        assert_eq!(snap.last_bus_summary, format!("Islands unavailable: {error}"));
     }
 }

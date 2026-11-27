@@ -7,7 +7,7 @@ use nve_backend_headless::HeadlessBackend;
 use nve_components::tables::DebugId;
 use nve_dioxus::DioxusSurface;
 use nve_docs::DocsViewport;
-use nve_docs_site::ssr::{APPEARANCE_STYLE_ATTR, THEME_MODE_BOOT_SCRIPT, appearance_overrides, appearance_token};
+use nve_docs_site::ssr::{APPEARANCE_STYLE_ATTR, THEME_MODE_BOOT_SCRIPT, appearance_overrides, appearance_token, chrome_css};
 use nve_docs_site::{
     DocsHost, DocsSiteModule, THEME_MODE_STORAGE_KEY, create_nve_docs_surface_full, embedded_compiled_site,
     render_docs_ssr,
@@ -15,8 +15,8 @@ use nve_docs_site::{
 use nve_engine::NveApp;
 use nve_store::NodeId as StoreNodeId;
 use nve_system_env::{ColorScheme, ContrastLevel, ThemeSnapshot};
-use nve_ui::audit::text_contrast_violations;
-use nve_ui::{AppBrand, Appearance, ColorHex, Polarity, Theme, ThemeMode};
+use nve_ui::audit::{indicator_contrast_violations, text_contrast_violations};
+use nve_ui::{AppBrand, Appearance, ColorHex, Polarity, Theme, ThemeMode, wcag_contrast};
 use nve_web_html::{DataAttrList, HtmlDataAttrs};
 
 /// A `data-*` attribute of the rendered `docs-root` (what the user sees; hosts read the host).
@@ -169,8 +169,9 @@ fn static_ssr_ships_overrides_for_every_appearance() {
             Appearance { scheme: ColorScheme::Dark, contrast: ContrastLevel::High },
             Appearance { scheme: ColorScheme::Light, contrast: ContrastLevel::High },
         ] {
-            let rules = appearance_overrides(route, appearance).expect("identical trees");
-            assert!(rules.len() > 10, "{route} {appearance:?}: {} overrides", rules.len());
+            // Verified to round-trip: base + overrides == variant on every node of the route.
+            let rules = appearance_overrides(route, appearance).expect("base + overrides == variant");
+            assert!(!rules.is_empty(), "{route} {appearance:?}: the variant restyles the page");
             let scope = format!("html[data-nve-appearance=\"{}\"]", appearance_token(appearance));
             assert!(ssr.head.contains(&scope), "{route}: overrides scoped on {scope}");
         }
@@ -186,7 +187,8 @@ fn static_ssr_ships_overrides_for_every_appearance() {
 }
 
 /// Every visible text run on representative real pages (landing, gallery, guides with live
-/// playgrounds, benchmarks) meets WCAG AA (AAA in high contrast) in all four polarities.
+/// playgrounds, benchmarks) meets WCAG AA (AAA in high contrast), and every checked / selected
+/// indicator meets WCAG 1.4.11 (3:1, 4.5:1 in high contrast), in all four polarities.
 #[test]
 fn every_rendered_text_run_on_site_pages_is_readable_in_all_four_polarities() {
     let mut failures = Vec::new();
@@ -200,18 +202,51 @@ fn every_rendered_text_run_on_site_pages_is_readable_in_all_four_polarities() {
     ] {
         let host = DocsHost::headless(true);
         let mut site = mount(&host, route);
-        for (scheme, contrast, min) in [
-            (ColorScheme::Light, ContrastLevel::Standard, 4.5),
-            (ColorScheme::Dark, ContrastLevel::Standard, 4.5),
-            (ColorScheme::Light, ContrastLevel::High, 7.0),
-            (ColorScheme::Dark, ContrastLevel::High, 7.0),
+        for (scheme, contrast, text_min, indicator_min) in [
+            (ColorScheme::Light, ContrastLevel::Standard, 4.5, 3.0),
+            (ColorScheme::Dark, ContrastLevel::Standard, 4.5, 3.0),
+            (ColorScheme::Light, ContrastLevel::High, 7.0, 4.5),
+            (ColorScheme::Dark, ContrastLevel::High, 7.0, 4.5),
         ] {
             host.publish_theme(os_theme(scheme, contrast));
             site.render();
-            for v in text_contrast_violations(site.surface.store(), min) {
+            let store = site.surface.store();
+            for v in text_contrast_violations(store, text_min) {
                 failures.push(format!("{route} {scheme:?}/{contrast:?}: {:?} {:.2}", v.text, v.ratio));
+            }
+            for v in indicator_contrast_violations(store, indicator_min) {
+                let tid = store.try_row::<DebugId>(v.node).map(|d| d.test_id().to_owned()).unwrap_or_default();
+                failures.push(format!("{route} {scheme:?}/{contrast:?}: {} indicator {tid:?} {:.2}", v.text, v.ratio));
             }
         }
     }
     assert!(failures.is_empty(), "{} low-contrast text runs:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// The document chrome (canvas, ink, focus ring, hero glow) comes from the Docs theme for every
+/// polarity; the focus ring meets WCAG 2.4.13 / 1.4.11 (3:1, 4.5:1 in high contrast) on the
+/// canvas; and the no-JS fallback never uses `not all and (…)`, which browsers without
+/// `prefers-contrast` drop entirely (Standard chrome is unconditional, High contrast follows).
+#[test]
+fn document_chrome_is_theme_derived_per_appearance_and_survives_without_prefers_contrast() {
+    let css = chrome_css();
+    assert!(!css.contains("not all"), "no `not all and (…)` media queries: {css}");
+    let hc_block = css.find("@media (prefers-contrast: more)").expect("high-contrast no-JS block");
+    for polarity in Polarity::ALL {
+        let theme = Theme::preset(polarity, AppBrand::Docs);
+        let focus = format!("outline:2px solid {}", theme.border.focus.hex());
+        assert!(css.contains(&focus), "{polarity:?}: focus ring missing from chrome: {css}");
+        let at = css.find(&focus).expect("focus ring present");
+        let min = if matches!(polarity, Polarity::HighContrastLight | Polarity::HighContrastDark) { 4.5 } else { 3.0 };
+        let ratio = wcag_contrast(theme.border.focus, theme.surface.canvas);
+        assert!(ratio >= min, "{polarity:?}: focus ring {ratio:.2}:1 < {min}:1");
+        assert!(css.contains(&theme.surface.canvas.hex().to_string()), "{polarity:?} canvas");
+        if matches!(polarity, Polarity::Light | Polarity::Dark) {
+            assert!(at < hc_block, "{polarity:?}: Standard chrome precedes the high-contrast block");
+        }
+    }
+    for token in ["light", "dark-hc", "light-hc"] {
+        assert!(css.contains(&format!("html[data-nve-appearance=\"{token}\"] :is(a,button,input):focus-visible")), "{token}");
+    }
+    assert_eq!(css.matches("landing-hero-glow").count(), 7, "base + 3 no-JS + 3 keyed glows");
 }

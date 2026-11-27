@@ -16,7 +16,7 @@ fn polarity_vars(polarity: Polarity) -> String {
     let tab = tab_colors(&t, true, false);
     format!(
         "--bg:{};--bar:{};--sunken:{};--hover:{};--border:{};--text:{};--muted:{};--link:{};\
-         --ok:{};--tab-bg:{};--tab-fg:{};--tab-border:{};--solid:{};--on-solid:{};",
+         --ok:{};--tab-bg:{};--tab-fg:{};--tab-border:{};--accent-fill:{};--on-accent-fill:{};",
         t.surface.canvas.hex(),
         t.surface.base.hex(),
         t.surface.sunken.hex(),
@@ -138,7 +138,7 @@ cargo run --locked -p nve-cli -- docs build --web-shell-dist hosts/web-shell</co
     .fallback-card p {{ margin: 0; font-size: 14px; color: var(--muted); line-height: 1.55; }}
     .fallback-card pre {{ margin: 0; padding: 14px; border-radius: 10px; background: var(--sunken); border: 1px solid var(--border); overflow-x: auto; font-size: 12px; color: var(--link); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }}
     .fallback-actions {{ display: flex; gap: 10px; flex-wrap: wrap; padding-top: 6px; }}
-    .btn-primary {{ padding: 9px 16px; border-radius: 8px; text-decoration: none; background: var(--solid); color: var(--on-solid); font-size: 13px; font-weight: 700; }}
+    .btn-primary {{ padding: 9px 16px; border-radius: 8px; text-decoration: none; background: var(--accent-fill); color: var(--on-accent-fill); font-size: 13px; font-weight: 700; }}
     .btn-secondary {{ padding: 9px 16px; border-radius: 8px; text-decoration: none; background: var(--hover); border: 1px solid var(--border); color: var(--text); font-size: 13px; font-weight: 600; }}
     @media (max-width: 720px) {{ .hide-sm {{ display: none !important; }} }}
   </style>
