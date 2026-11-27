@@ -2,7 +2,6 @@
 //! and the retained `CompositorScene` Skia replay (`--features skia`).
 
 use nve_abi::ColorRgba;
-use nve_components::paint::BackgroundFill;
 use nve_components::tables::ImageFit;
 use nve_engine::LayoutRect;
 use nve_store::{NodeId as StoreNodeId, NodeStore, Rgba, TableEventBus};
@@ -14,11 +13,31 @@ use skia_safe::{
 };
 
 use super::renderer_cache::SkiaRendererCaches;
-use super::skia_graphics::draw_rounded_rect_gradient;
 use super::skia_renderer::to_skia_color;
+use crate::font::{bitmap_font_metrics, glyph_bitmap, GLYPH_HEIGHT, GLYPH_WIDTH};
 use crate::image_cache::{compute_image_placement, ImageCache};
 use crate::table_system::SkiaTableRegistry;
 use crate::text::{CosmicTextEngine, TextAlign};
+use crate::text_cache::{sanitize_font_size, sanitize_font_weight, wrap_width_from_rect};
+
+#[inline]
+pub(crate) fn rect_is_valid(rect: LayoutRect) -> bool {
+    rect.x.is_finite()
+        && rect.y.is_finite()
+        && rect.width.is_finite()
+        && rect.height.is_finite()
+        && rect.width > 0.0
+        && rect.height > 0.0
+}
+
+#[inline]
+fn safe_radius(radius: f32) -> f32 {
+    if radius.is_finite() {
+        radius.max(0.0)
+    } else {
+        0.0
+    }
+}
 
 pub(crate) struct FramePaints {
     pub(crate) fill: Paint,
@@ -67,11 +86,18 @@ impl FramePaints {
 
 #[inline]
 pub(crate) fn apply_clip(canvas: &Canvas, rect: LayoutRect, radius: f32) {
-    let r = Rect::from_xywh(rect.x, rect.y, rect.width.max(0.0), rect.height.max(0.0));
-    let clamped_r = radius
-        .max(0.0)
-        .min(rect.width.max(0.0) * 0.5)
-        .min(rect.height.max(0.0) * 0.5);
+    if !rect.x.is_finite()
+        || !rect.y.is_finite()
+        || !rect.width.is_finite()
+        || !rect.height.is_finite()
+    {
+        canvas.clip_rect(Rect::from_xywh(0.0, 0.0, 0.0, 0.0), ClipOp::Intersect, false);
+        return;
+    }
+    let w = rect.width.max(0.0);
+    let h = rect.height.max(0.0);
+    let r = Rect::from_xywh(rect.x, rect.y, w, h);
+    let clamped_r = safe_radius(radius).min(w * 0.5).min(h * 0.5);
     if clamped_r > 0.01 {
         canvas.clip_rrect(
             RRect::new_rect_xy(r, clamped_r, clamped_r),
@@ -91,13 +117,12 @@ pub(crate) fn draw_fill_rrect(
     radius: f32,
     color: ColorRgba,
 ) {
-    if rect.width <= 0.0 || rect.height <= 0.0 || color.a == 0 {
+    if !rect_is_valid(rect) || color.a == 0 {
         return;
     }
     paint.set_color(to_skia_color(color));
     let r = Rect::from_xywh(rect.x, rect.y, rect.width, rect.height);
-    let clamped_r = radius
-        .max(0.0)
+    let clamped_r = safe_radius(radius)
         .min(rect.width * 0.5)
         .min(rect.height * 0.5);
     canvas.draw_rrect(RRect::new_rect_xy(r, clamped_r, clamped_r), paint);
@@ -112,7 +137,7 @@ pub(crate) fn draw_stroke_rrect(
     width: f32,
     color: ColorRgba,
 ) {
-    if width <= 0.0 || color.a == 0 || rect.width <= 0.0 || rect.height <= 0.0 {
+    if !rect_is_valid(rect) || !width.is_finite() || width <= 0.0 || color.a == 0 {
         return;
     }
     paint.set_stroke_width(width);
@@ -121,7 +146,7 @@ pub(crate) fn draw_stroke_rrect(
     let inset_w = (rect.width - half * 2.0).max(0.0);
     let inset_h = (rect.height - half * 2.0).max(0.0);
     let r = Rect::from_xywh(rect.x + half, rect.y + half, inset_w, inset_h);
-    let clamped_r = (radius - half)
+    let clamped_r = (safe_radius(radius) - half)
         .max(0.0)
         .min(inset_w * 0.5)
         .min(inset_h * 0.5);
@@ -141,9 +166,18 @@ pub(crate) fn draw_shadow_cached(
     spread_radius: f32,
     color: ColorRgba,
 ) {
+    if !rect_is_valid(rect)
+        || !offset_x.is_finite()
+        || !offset_y.is_finite()
+        || !blur_radius.is_finite()
+        || !spread_radius.is_finite()
+        || color.a == 0
+    {
+        return;
+    }
     let sw = rect.width + spread_radius * 2.0;
     let sh = rect.height + spread_radius * 2.0;
-    if sw <= 0.0 || sh <= 0.0 || color.a == 0 {
+    if !sw.is_finite() || !sh.is_finite() || sw <= 0.0 || sh <= 0.0 {
         return;
     }
     shadow_paint.set_color(to_skia_color(color));
@@ -159,13 +193,90 @@ pub(crate) fn draw_shadow_cached(
         sw,
         sh,
     );
-    let base_r = if radius > 0.01 {
-        (radius + spread_radius).max(0.0)
+    let r = safe_radius(radius);
+    let base_r = if r > 0.01 {
+        (r + spread_radius).max(0.0)
     } else {
         0.0
     };
     let clamped_r = base_r.min(sw * 0.5).min(sh * 0.5);
     canvas.draw_rrect(RRect::new_rect_xy(sr, clamped_r, clamped_r), shadow_paint);
+}
+
+/// Renders embedded 5x7 bitmap fallback glyphs onto a Skia `Canvas` when zero system fonts are
+/// installed (matching software `draw_bitmap_text` geometry and faux-bold weight >= 600).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_bitmap_text_skia(
+    canvas: &Canvas,
+    paint: &mut Paint,
+    rect: LayoutRect,
+    text: &str,
+    font_size: f32,
+    font_weight: u16,
+    text_align: TextAlign,
+    color: ColorRgba,
+) {
+    if text.is_empty() || !rect_is_valid(rect) || color.a == 0 {
+        return;
+    }
+    let fs = sanitize_font_size(font_size);
+    let weight = sanitize_font_weight(font_weight);
+    let metrics = bitmap_font_metrics(fs);
+    let cell_w = metrics.glyph_w / GLYPH_WIDTH as f32;
+    let cell_h = metrics.glyph_h / GLYPH_HEIGHT as f32;
+    let faux_bold = weight >= 600;
+    let vertical_pad = if !text.contains('\n') && rect.height > metrics.glyph_h {
+        ((rect.height - metrics.glyph_h) * 0.5).min(fs * 0.25)
+    } else {
+        0.0
+    };
+
+    paint.set_color(to_skia_color(color));
+    let clip = Rect::from_xywh(rect.x, rect.y, rect.width, rect.height);
+    canvas.save();
+    canvas.clip_rect(clip, ClipOp::Intersect, false);
+
+    let mut cursor_y = rect.y + vertical_pad;
+    let passes: &[f32] = if faux_bold { &[0.0, 0.75] } else { &[0.0] };
+
+    for line in text.split('\n') {
+        let char_count = line.chars().count();
+        let line_w = if char_count == 0 {
+            0.0
+        } else {
+            (char_count as f32) * metrics.advance_x - (metrics.advance_x - metrics.glyph_w).max(0.0)
+        };
+        let align_offset = match text_align {
+            TextAlign::Left => 0.0,
+            TextAlign::Center => ((rect.width - line_w) * 0.5).max(0.0),
+            TextAlign::Right => (rect.width - line_w).max(0.0),
+        };
+        let mut cursor_x = rect.x + align_offset;
+        for ch in line.chars() {
+            if ch != ' ' {
+                let bitmap = glyph_bitmap(ch);
+                for &dx in passes {
+                    let gx = cursor_x + dx;
+                    for (row_idx, &row_bits) in bitmap.iter().enumerate() {
+                        if row_bits == 0 {
+                            continue;
+                        }
+                        let ry = cursor_y + row_idx as f32 * cell_h;
+                        for col_idx in 0..GLYPH_WIDTH {
+                            if ((row_bits >> (GLYPH_WIDTH - 1 - col_idx)) & 1) != 0 {
+                                let rx = gx + col_idx as f32 * cell_w;
+                                canvas.draw_rect(Rect::from_xywh(rx, ry, cell_w, cell_h), paint);
+                            }
+                        }
+                    }
+                }
+            }
+            cursor_x += metrics.advance_x;
+        }
+        cursor_y += metrics.line_height;
+    }
+
+    canvas.restore();
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -182,14 +293,16 @@ pub(crate) fn draw_text_cached(
     text_align: TextAlign,
     color: ColorRgba,
 ) {
-    if text.is_empty() || rect.width <= 0.0 || rect.height <= 0.0 || color.a == 0 {
+    if text.is_empty() || !rect_is_valid(rect) || color.a == 0 {
         return;
     }
-    let wrap_width = if rect.width.is_finite() && rect.width > 0.0 {
-        Some((rect.width + 0.25).ceil())
-    } else {
-        None
-    };
+    if !text_engine.has_system_fonts() {
+        draw_bitmap_text_skia(
+            canvas, text_paint, rect, text, font_size, font_weight, text_align, color,
+        );
+        return;
+    }
+    let wrap_width = wrap_width_from_rect(rect.width);
     let Some(blob) = caches.get_or_build_text_blob(
         font_mgr,
         text_engine,
@@ -223,7 +336,7 @@ pub(crate) fn draw_image_cached(
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     direct_context: Option<&mut DirectContext>,
 ) {
-    if rect.width <= 0.0 || rect.height <= 0.0 {
+    if !rect_is_valid(rect) {
         return;
     }
     let Ok(decoded) = ImageCache::shared().get_or_decode(src) else {
@@ -233,7 +346,6 @@ pub(crate) fn draw_image_cached(
         return;
     };
     let Some(sk_img) = caches.get_or_upload_image(
-        src,
         &decoded,
         context_tag,
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
@@ -279,7 +391,7 @@ pub(crate) fn draw_plugin_cached(
     caches: &mut SkiaRendererCaches,
     image_paint: &Paint,
     node_id: StoreNodeId,
-    plugin_epoch: u32,
+    plugin_epoch: u64,
     rect: LayoutRect,
     scale: f32,
     inherited_text_color: Rgba,
@@ -290,11 +402,7 @@ pub(crate) fn draw_plugin_cached(
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     direct_context: Option<&mut DirectContext>,
 ) {
-    if !rect.width.is_finite()
-        || !rect.height.is_finite()
-        || rect.width <= 0.0
-        || rect.height <= 0.0
-    {
+    if !rect_is_valid(rect) || !scale.is_finite() || scale <= 0.0 {
         return;
     }
     let max_dim = (rect.width * scale).max(rect.height * scale);
@@ -329,16 +437,4 @@ pub(crate) fn draw_plugin_cached(
         SamplingOptions::new(FilterMode::Linear, MipmapMode::None),
         image_paint,
     );
-}
-
-#[allow(dead_code)]
-pub(crate) fn draw_gradient_cached(
-    canvas: &Canvas,
-    caches: &mut SkiaRendererCaches,
-    paint: &mut Paint,
-    rect: LayoutRect,
-    radius: f32,
-    fill: &BackgroundFill,
-) {
-    draw_rounded_rect_gradient(canvas, rect, radius, fill, paint, &mut caches.grad_scratch);
 }

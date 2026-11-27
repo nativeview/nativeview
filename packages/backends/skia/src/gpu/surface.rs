@@ -15,7 +15,7 @@ use super::vulkan;
 use super::GpuFramePresenter;
 use super::{
     CpuSkiaSurface, GpuBackendKind, GpuSurfaceBackend, GpuSurfaceConfig, GpuSurfaceError,
-    RendererCacheStats, SkiaCanvasRenderer, SkiaPluginContext,
+    RendererCacheStats, SkiaPluginContext,
 };
 use crate::raster::PixelBuffer;
 use crate::DisplayList;
@@ -188,66 +188,6 @@ impl GpuSurfaceBackend for GpuSurface {
                 sw.resize(width, height, scale)
             }
             Self::CpuRaster(cpu) => GpuSurfaceBackend::resize(cpu.as_mut(), width, height),
-        }
-    }
-
-    fn render_display_list(
-        &mut self,
-        renderer: &SkiaCanvasRenderer,
-        display_list: &DisplayList,
-        scale_factor: f32,
-        clear_color: ColorRgba,
-    ) -> Result<(), GpuSurfaceError> {
-        self.render_display_list_with_plugins(
-            renderer,
-            display_list,
-            scale_factor,
-            clear_color,
-            None,
-        )
-    }
-
-    fn render_display_list_with_plugins(
-        &mut self,
-        renderer: &SkiaCanvasRenderer,
-        display_list: &DisplayList,
-        scale_factor: f32,
-        clear_color: ColorRgba,
-        plugins: Option<SkiaPluginContext<'_>>,
-    ) -> Result<(), GpuSurfaceError> {
-        match self {
-            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            Self::Metal(sw) => sw.render_with_renderer_plugins(
-                renderer,
-                display_list,
-                scale_factor,
-                clear_color,
-                plugins,
-            ),
-            #[cfg(feature = "skia-vulkan")]
-            Self::Vulkan(sw) => sw.render_with_renderer_plugins(
-                renderer,
-                display_list,
-                scale_factor,
-                clear_color,
-                plugins,
-            ),
-            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-            Self::Direct3D12(sw) => sw.render_with_renderer_plugins(
-                renderer,
-                display_list,
-                scale_factor,
-                clear_color,
-                plugins,
-            ),
-            Self::CpuRaster(cpu) => GpuSurfaceBackend::render_display_list_with_plugins(
-                cpu.as_mut(),
-                renderer,
-                display_list,
-                scale_factor,
-                clear_color,
-                plugins,
-            ),
         }
     }
 

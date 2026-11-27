@@ -55,23 +55,6 @@ pub trait GpuSurfaceBackend {
     fn kind(&self) -> GpuBackendKind;
     fn size(&self) -> (u32, u32);
     fn resize(&mut self, width: u32, height: u32) -> Result<(), GpuSurfaceError>;
-    fn render_display_list(
-        &mut self,
-        renderer: &SkiaCanvasRenderer,
-        display_list: &DisplayList,
-        scale_factor: f32,
-        clear_color: ColorRgba,
-    ) -> Result<(), GpuSurfaceError>;
-    fn render_display_list_with_plugins(
-        &mut self,
-        renderer: &SkiaCanvasRenderer,
-        display_list: &DisplayList,
-        scale_factor: f32,
-        clear_color: ColorRgba,
-        _plugins: Option<SkiaPluginContext<'_>>,
-    ) -> Result<(), GpuSurfaceError> {
-        self.render_display_list(renderer, display_list, scale_factor, clear_color)
-    }
     fn copy_to_pixel_buffer(&mut self, target: &mut PixelBuffer) -> Result<(), GpuSurfaceError>;
 }
 
@@ -102,6 +85,20 @@ impl CpuSkiaSurface {
         height: u32,
         scale_factor: f32,
     ) -> Result<Self, GpuSurfaceError> {
+        Self::with_text_engine(
+            width,
+            height,
+            scale_factor,
+            crate::text::CosmicTextEngine::shared(),
+        )
+    }
+
+    pub fn with_text_engine(
+        width: u32,
+        height: u32,
+        scale_factor: f32,
+        text_engine: std::sync::Arc<crate::text::CosmicTextEngine>,
+    ) -> Result<Self, GpuSurfaceError> {
         let extent = SwapchainExtent::new(width, height, scale_factor)?;
         let surface =
             skia_safe::surfaces::raster_n32_premul((extent.width as i32, extent.height as i32))
@@ -113,7 +110,7 @@ impl CpuSkiaSurface {
                 })?;
         Ok(Self {
             extent,
-            renderer: SkiaCanvasRenderer::new(),
+            renderer: SkiaCanvasRenderer::with_text_engine(text_engine),
             surface,
             readback_rgba: vec![0u8; (extent.width as usize) * (extent.height as usize) * 4],
             state: FrameLifecycleState::Idle,
@@ -179,37 +176,6 @@ impl GpuSurfaceBackend for CpuSkiaSurface {
     fn resize(&mut self, width: u32, height: u32) -> Result<(), GpuSurfaceError> {
         let scale = self.extent.scale_factor;
         <Self as GpuFramePresenter>::resize(self, width, height, scale)
-    }
-
-    fn render_display_list(
-        &mut self,
-        renderer: &SkiaCanvasRenderer,
-        display_list: &DisplayList,
-        scale_factor: f32,
-        clear_color: ColorRgba,
-    ) -> Result<(), GpuSurfaceError> {
-        GpuSurfaceBackend::render_display_list_with_plugins(
-            self,
-            renderer,
-            display_list,
-            scale_factor,
-            clear_color,
-            None,
-        )
-    }
-
-    fn render_display_list_with_plugins(
-        &mut self,
-        renderer: &SkiaCanvasRenderer,
-        display_list: &DisplayList,
-        scale_factor: f32,
-        clear_color: ColorRgba,
-        plugins: Option<SkiaPluginContext<'_>>,
-    ) -> Result<(), GpuSurfaceError> {
-        let canvas = self.surface.canvas();
-        canvas.clear(to_skia_color(clear_color));
-        renderer.paint_display_list_opt_plugins(display_list, canvas, scale_factor, plugins);
-        Ok(())
     }
 
     fn copy_to_pixel_buffer(&mut self, target: &mut PixelBuffer) -> Result<(), GpuSurfaceError> {

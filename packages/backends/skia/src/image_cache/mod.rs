@@ -1,4 +1,4 @@
-//! Cached PNG and raw RGBA image decoder with bounded O(log n) LRU eviction and cross-backend
+//! Cached PNG and raw RGBA image decoder with bounded O(1) `SlabLru` eviction and cross-backend
 //! `ImageResizeMode` placement math.
 //!
 //! Supports:
@@ -17,6 +17,7 @@ mod png_rows;
 mod tests;
 
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use nve_abi::ColorRgba;
 use nve_components::tables::ImageFit;
@@ -36,13 +37,31 @@ pub const MAX_IMAGE_DIMENSION: u32 = 16_384;
 /// Maximum decoded RGBA byte length for a single image (64 MiB).
 pub const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 
+static NEXT_DECODED_IMAGE_ID: AtomicU64 = AtomicU64::new(1);
+
+#[inline]
+pub(crate) fn next_decoded_image_id() -> u64 {
+    NEXT_DECODED_IMAGE_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Decoded straight-alpha (unpremultiplied) RGBA8888 image buffer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct DecodedImage {
+    /// Process-wide monotonic allocation identity used as an ABA-free, zero-hashing cache key
+    /// for GPU texture caches (`SkiaImageCache`).
+    pub id: u64,
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
 }
+
+impl PartialEq for DecodedImage {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width && self.height == other.height && self.rgba == other.rgba
+    }
+}
+
+impl Eq for DecodedImage {}
 
 impl DecodedImage {
     /// Creates a validated [`DecodedImage`] from raw straight-alpha RGBA8888 bytes.
@@ -55,6 +74,7 @@ impl DecodedImage {
             });
         }
         Ok(Self {
+            id: next_decoded_image_id(),
             width,
             height,
             rgba,

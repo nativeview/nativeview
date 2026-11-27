@@ -36,6 +36,7 @@ mod text_bidi_tests;
 mod text_tests;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -46,7 +47,14 @@ use nve_engine::{
     BackendApplyStats, BackendError, LayoutRect, StoreBackend, StoreLayoutEngine, TextMeasurer,
     Viewport,
 };
-use nve_store::{ChangeSet, NodeId as StoreNodeId, NodeStore, Rgba, TableEventBus};
+use nve_store::{ChangeSet, NodeId as StoreNodeId, NodeStore, ResourceId, Rgba, TableEventBus};
+
+static NEXT_PLUGIN_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+#[inline]
+pub(crate) fn next_plugin_epoch() -> u64 {
+    NEXT_PLUGIN_EPOCH.fetch_add(1, Ordering::Relaxed)
+}
 
 use display_list::{emit_node_into, InheritedTextStyle};
 
@@ -175,8 +183,9 @@ pub enum PaintOp {
         node_id: StoreNodeId,
         rect: LayoutRect,
         inherited_text_color: Rgba,
-        /// Per-node mutation epoch bumped when plugin table rows, commands, or resources mutate.
-        plugin_epoch: u32,
+        /// Process-wide monotonic mutation epoch bumped when plugin table rows, commands,
+        /// referenced resources, registered systems, or the backend instance change.
+        plugin_epoch: u64,
     },
 }
 
@@ -197,8 +206,8 @@ pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) motion: MotionDriver,
     pub(crate) table_registry: SkiaTableRegistry,
     pub(crate) table_events: TableEventBus,
-    pub(crate) plugin_epochs: Vec<u32>,
-    pub(crate) resource_plugin_epoch: u32,
+    pub(crate) plugin_epochs: Vec<u64>,
+    pub(crate) base_plugin_epoch: u64,
     pub(crate) sort_scratch: Vec<StoreNodeId>,
 }
 
@@ -242,7 +251,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             table_registry: SkiaTableRegistry::new(),
             table_events: TableEventBus::new(),
             plugin_epochs: Vec::new(),
-            resource_plugin_epoch: 0,
+            base_plugin_epoch: next_plugin_epoch(),
             sort_scratch: Vec::new(),
         }
     }
@@ -250,6 +259,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     #[inline]
     pub fn register_table_system<S: SkiaTableSystem>(&mut self, system: S) -> &mut Self {
         self.table_registry.register(system);
+        // Advance the base epoch so any previously cached plugin textures (or negative `None`
+        // entries painted before registration) invalidate immediately.
+        self.base_plugin_epoch = next_plugin_epoch();
         self
     }
 
@@ -304,7 +316,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             table_registry: self.table_registry,
             table_events: self.table_events,
             plugin_epochs: self.plugin_epochs,
-            resource_plugin_epoch: self.resource_plugin_epoch,
+            base_plugin_epoch: self.base_plugin_epoch,
             sort_scratch: self.sort_scratch,
         }
     }
@@ -380,7 +392,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             &self.motion,
             &self.table_registry,
             &self.plugin_epochs,
-            self.resource_plugin_epoch,
+            self.base_plugin_epoch,
             self.text_engine.as_ref(),
             clip_bounds,
             (0.0, 0.0),
@@ -399,16 +411,16 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         if idx >= self.plugin_epochs.len() {
             self.plugin_epochs.resize(idx + 1, 0);
         }
-        self.plugin_epochs[idx] = self.plugin_epochs[idx].wrapping_add(1);
+        self.plugin_epochs[idx] = next_plugin_epoch();
     }
 
     #[inline]
-    pub fn plugin_epoch_of(&self, id: StoreNodeId) -> u32 {
+    pub fn plugin_epoch_of(&self, id: StoreNodeId) -> u64 {
         self.plugin_epochs
             .get(id.index())
             .copied()
             .unwrap_or(0)
-            .wrapping_add(self.resource_plugin_epoch)
+            .max(self.base_plugin_epoch)
     }
 
     /// Software-rasterizes the retained `DisplayList` (without plugin dispatch — e.g. Frame-0 `SceneRelocView`).
@@ -463,22 +475,21 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         self.reconcile_focus_state(store);
         self.reconcile_motion_after_frame(store, changes);
         if !self.table_registry.iter().is_empty() {
-            if !changes.resources_defined.is_empty() || !changes.resources_released.is_empty() {
-                self.resource_plugin_epoch = self.resource_plugin_epoch.wrapping_add(1);
-            }
             for &id in changes.created.iter().chain(changes.removed.iter()) {
-                let idx = id.index();
-                if idx < self.plugin_epochs.len() {
-                    self.plugin_epochs[idx] = self.plugin_epochs[idx].wrapping_add(1);
-                }
+                self.bump_plugin_epoch(id);
             }
             let slots_len = self.table_registry.iter().len();
+            let has_res_changes = !changes.resources_defined.is_empty()
+                || !changes.resources_released.is_empty();
             for i in 0..slots_len {
                 let slot = self.table_registry.iter()[i].slot();
                 if let Some(tc) = changes.table(slot) {
                     for &id in tc.nodes.iter().chain(tc.detached.iter()) {
                         self.bump_plugin_epoch(id);
                     }
+                }
+                if has_res_changes {
+                    self.bump_plugin_nodes_referencing_changed_resources(store, slot, changes);
                 }
             }
         }
@@ -517,6 +528,56 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         self.motion = MotionDriver::new();
         self.table_events.clear();
         self.plugin_epochs.clear();
-        self.resource_plugin_epoch = self.resource_plugin_epoch.wrapping_add(1);
+        self.base_plugin_epoch = next_plugin_epoch();
+    }
+}
+
+impl<L: StoreLayoutEngine> SkiaBackend<L> {
+    fn bump_plugin_nodes_referencing_changed_resources(
+        &mut self,
+        store: &NodeStore,
+        slot: nve_store::TableSlot,
+        changes: &ChangeSet,
+    ) {
+        let Some((rows, owners, row_count)) = store.table_storage(slot) else {
+            return;
+        };
+        let Some(desc) = store.table_desc(slot) else {
+            // Dynamic table without static descriptor: conservatively bump live owners of this slot.
+            for r in 0..row_count {
+                let raw_owner = owners.get(r).copied().unwrap_or(0);
+                if raw_owner != 0 {
+                    self.bump_plugin_epoch(StoreNodeId(raw_owner));
+                }
+            }
+            return;
+        };
+        let res_mask = desc.resource_words;
+        let words_per_row = desc.words();
+        if res_mask == 0 || words_per_row == 0 {
+            return;
+        }
+        for r in 0..row_count {
+            let raw_owner = owners.get(r).copied().unwrap_or(0);
+            if raw_owner == 0 {
+                continue;
+            }
+            let row_base = r * words_per_row;
+            let mut m = res_mask;
+            while m != 0 {
+                let w = m.trailing_zeros() as usize;
+                m &= m - 1;
+                if let Some(&word) = rows.get(row_base + w) {
+                    let rid = ResourceId(word);
+                    if !rid.is_none()
+                        && (changes.resources_defined.contains(&rid)
+                            || changes.resources_released.contains(&rid))
+                    {
+                        self.bump_plugin_epoch(StoreNodeId(raw_owner));
+                        break;
+                    }
+                }
+            }
+        }
     }
 }

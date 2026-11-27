@@ -18,8 +18,8 @@ use super::renderer_cache::SkiaRendererCaches;
 use super::sanitize_scale_factor;
 use super::skia_graphics::draw_rounded_rect_gradient;
 use super::skia_primitives::{
-    apply_clip, draw_fill_rrect, draw_image_cached, draw_plugin_cached, draw_shadow_cached,
-    draw_stroke_rrect, draw_text_cached, FramePaints,
+    apply_clip, draw_bitmap_text_skia, draw_fill_rrect, draw_image_cached, draw_plugin_cached,
+    draw_shadow_cached, draw_stroke_rrect, draw_text_cached, FramePaints,
 };
 use crate::table_system::SkiaTableRegistry;
 use crate::text::{CosmicTextEngine, TextAlign};
@@ -85,44 +85,6 @@ impl SkiaCanvasRenderer {
     /// Drops all cached typefaces, text blobs, images, plugins, and blur filters.
     pub fn clear_caches(&self) {
         self.caches.borrow_mut().clear_all();
-    }
-
-    /// Paints `display_list` onto `canvas`, scaling logical coordinates by `scale_factor`.
-    pub fn paint_display_list(
-        &self,
-        display_list: &DisplayList,
-        canvas: &Canvas,
-        scale_factor: f32,
-    ) {
-        self.paint_display_list_inner(
-            display_list,
-            canvas,
-            scale_factor,
-            None,
-            #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-            None,
-        );
-    }
-
-    /// Paints `display_list` onto `canvas`, also dispatching [`PaintOp::Plugin`] nodes through
-    /// `registry` against `store`.
-    pub fn paint_display_list_with_plugins(
-        &self,
-        display_list: &DisplayList,
-        canvas: &Canvas,
-        scale_factor: f32,
-        store: &NodeStore,
-        registry: &SkiaTableRegistry,
-        events: &mut TableEventBus,
-    ) {
-        self.paint_display_list_inner(
-            display_list,
-            canvas,
-            scale_factor,
-            Some((store, registry, events)),
-            #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-            None,
-        );
     }
 
     pub(crate) fn paint_display_list_opt_plugins(
@@ -384,26 +346,75 @@ impl SkiaCanvasRenderer {
         fg.set_style(PaintStyle::Fill);
         fg.set_color(Color::from_argb(255, 226, 232, 240));
 
-        let mut caches = self.caches.borrow_mut();
         let text_y = 10.0 + ((box_h - text_h) * 0.5).max(2.0);
-        if let Some(blob) = caches.get_or_build_text_blob(
-            &self.font_mgr,
-            &self.text_engine,
-            banner,
-            font_size,
-            400,
-            TextAlign::Left,
-            None,
-            text_w.max(1.0),
-        ) {
-            canvas.draw_text_blob(&blob, (10.0 + pad_x, text_y), &fg);
+        if !self.text_engine.has_system_fonts() {
+            draw_bitmap_text_skia(
+                canvas,
+                &mut fg,
+                nve_engine::LayoutRect {
+                    x: 10.0 + pad_x,
+                    y: text_y,
+                    width: text_w.max(1.0),
+                    height: text_h.max(1.0),
+                },
+                banner,
+                font_size,
+                400,
+                TextAlign::Left,
+                ColorRgba::rgb(226, 232, 240),
+            );
+        } else {
+            let mut caches = self.caches.borrow_mut();
+            if let Some(blob) = caches.get_or_build_text_blob(
+                &self.font_mgr,
+                &self.text_engine,
+                banner,
+                font_size,
+                400,
+                TextAlign::Left,
+                None,
+                text_w.max(1.0),
+            ) {
+                canvas.draw_text_blob(&blob, (10.0 + pad_x, text_y), &fg);
+            }
         }
 
         canvas.restore_to_count(saved);
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn caches_mut(&self) -> std::cell::RefMut<'_, SkiaRendererCaches> {
-        self.caches.borrow_mut()
+    /// Builds or fetches a cached `TextBlob` for `text` (exposes warm-path zero-alloc testing).
+    pub fn build_cached_text_blob(
+        &self,
+        text: &str,
+        font_size: f32,
+        font_weight: u16,
+        text_align: TextAlign,
+        wrap_width: Option<f32>,
+        align_width: f32,
+    ) -> Option<skia_safe::TextBlob> {
+        self.caches.borrow_mut().get_or_build_text_blob(
+            &self.font_mgr,
+            &self.text_engine,
+            text,
+            font_size,
+            font_weight,
+            text_align,
+            wrap_width,
+            align_width,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn resolve_typeface_for_test(
+        &self,
+        face_id: cosmic_text::fontdb::ID,
+        weight: u16,
+    ) -> Option<skia_safe::Typeface> {
+        self.caches.borrow_mut().resolve_typeface_for_test(
+            &self.font_mgr,
+            &self.text_engine,
+            face_id,
+            weight,
+        )
     }
 }

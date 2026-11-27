@@ -67,22 +67,43 @@ mod imp {
 
     enum MetalTarget {
         /// Attached to a native window's `CAMetalLayer` (zero-copy hardware presentation).
+        /// Drop order: Skia `active_surface` drops BEFORE `active_drawable` which drops BEFORE `layer`.
         WindowLayer {
-            layer: Retained<CAMetalLayer>,
-            active_drawable: Option<Retained<ProtocolObject<dyn CAMetalDrawable>>>,
             active_surface: Option<Surface>,
+            active_drawable: Option<Retained<ProtocolObject<dyn CAMetalDrawable>>>,
+            layer: Retained<CAMetalLayer>,
         },
         /// GPU-resident offscreen `SkSurface` render target backed by a Metal texture in VRAM.
-        Offscreen { surface: Surface },
+        Offscreen { surface: Option<Surface> },
     }
 
     /// Platform-specific Apple Metal swapchain resources managed by [`GaneshPresenter`].
     pub struct MetalNativeSwapchain {
-        // Drop order matters: Skia surfaces & DirectContext must drop before device/queue/layer.
+        // Drop order matters: Skia surfaces & DirectContext must drop BEFORE queue & device.
         target: MetalTarget,
         direct_context: DirectContext,
         command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
         _device: Retained<ProtocolObject<dyn MTLDevice>>,
+    }
+
+    impl Drop for MetalNativeSwapchain {
+        fn drop(&mut self) {
+            let _ = self.direct_context.flush_submit_and_sync_cpu();
+            match &mut self.target {
+                MetalTarget::WindowLayer {
+                    active_surface,
+                    active_drawable,
+                    ..
+                } => {
+                    active_surface.take();
+                    active_drawable.take();
+                }
+                MetalTarget::Offscreen { surface } => {
+                    surface.take();
+                }
+            }
+            self.direct_context.release_resources_and_abandon();
+        }
     }
 
     /// Real Apple Metal hardware GPU swapchain & offscreen render-target presenter.
@@ -105,8 +126,10 @@ mod imp {
             &mut self,
         ) -> Option<(&mut Surface, &mut DirectContext)> {
             match &mut self.target {
-                MetalTarget::Offscreen { surface } => Some((surface, &mut self.direct_context)),
-                MetalTarget::WindowLayer { .. } => None,
+                MetalTarget::Offscreen {
+                    surface: Some(surface),
+                } => Some((surface, &mut self.direct_context)),
+                _ => None,
             }
         }
 
@@ -127,8 +150,11 @@ mod imp {
                 MetalTarget::Offscreen { surface } => {
                     if dims_changed {
                         let _ = self.direct_context.flush_submit_and_sync_cpu();
-                        *surface =
-                            create_ganesh_offscreen_surface(&mut self.direct_context, next, "Metal")?;
+                        *surface = Some(create_ganesh_offscreen_surface(
+                            &mut self.direct_context,
+                            next,
+                            "Metal",
+                        )?);
                     }
                     Ok(dims_changed)
                 }
@@ -191,7 +217,10 @@ mod imp {
                     .as_mut()
                     .map(|s| (s, &mut self.direct_context))
                     .ok_or(GpuSurfaceError::DrawableUnavailable),
-                MetalTarget::Offscreen { surface } => Ok((surface, &mut self.direct_context)),
+                MetalTarget::Offscreen { surface } => surface
+                    .as_mut()
+                    .map(|s| (s, &mut self.direct_context))
+                    .ok_or(GpuSurfaceError::DrawableUnavailable),
             }
         }
 
@@ -204,9 +233,13 @@ mod imp {
                     active_surface.take();
                     res
                 }
-                MetalTarget::Offscreen { surface } => self
-                    .direct_context
-                    .flush_and_submit_surface(surface, SyncCpu::Yes),
+                MetalTarget::Offscreen { surface } => {
+                    let surface = surface
+                        .as_mut()
+                        .ok_or(GpuSurfaceError::DrawableUnavailable)?;
+                    self.direct_context
+                        .flush_and_submit_surface(surface, SyncCpu::Yes)
+                }
             };
             flush_res
                 .map(|_| ())
@@ -259,7 +292,9 @@ mod imp {
                 create_ganesh_offscreen_surface(&mut direct_context, mtl_cfg.extent, "Metal")?;
             Ok(Self::new(
                 MetalNativeSwapchain {
-                    target: MetalTarget::Offscreen { surface },
+                    target: MetalTarget::Offscreen {
+                        surface: Some(surface),
+                    },
                     direct_context,
                     command_queue,
                     _device: device,

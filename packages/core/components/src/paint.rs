@@ -226,9 +226,9 @@ impl BackgroundFill {
     }
 }
 
-/// Clamps stop offsets to `0.0..=1.0` and stably sorts them in ascending offset order.
-pub fn normalize_stops(mut stops: Vec<GradientStop>) -> Vec<GradientStop> {
-    for s in &mut stops {
+/// Clamps stop offsets to `0.0..=1.0` and stably sorts them in ascending offset order in place.
+pub fn normalize_stops_in_place(stops: &mut [GradientStop]) {
+    for s in stops.iter_mut() {
         s.offset = if s.offset.is_finite() {
             s.offset.clamp(0.0, 1.0)
         } else {
@@ -236,6 +236,11 @@ pub fn normalize_stops(mut stops: Vec<GradientStop>) -> Vec<GradientStop> {
         };
     }
     stops.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+}
+
+/// Clamps stop offsets to `0.0..=1.0` and stably sorts them in ascending offset order.
+pub fn normalize_stops(mut stops: Vec<GradientStop>) -> Vec<GradientStop> {
+    normalize_stops_in_place(&mut stops);
     stops
 }
 

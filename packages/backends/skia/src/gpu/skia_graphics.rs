@@ -2,7 +2,9 @@
 //! for `--features skia`, reusing caller scratch buffers for zero per-frame allocations.
 
 use nve_abi::ColorRgba;
-use nve_components::paint::{stops_are_normalized, BackgroundFill, GradientStop};
+use nve_components::paint::{
+    normalize_stops_in_place, stops_are_normalized, BackgroundFill, GradientStop,
+};
 use nve_engine::LayoutRect;
 use skia_safe::gradient::{
     self, interpolation::InPremul, Colors as GradientColors, Gradient, Interpolation,
@@ -27,11 +29,18 @@ pub(crate) fn draw_rounded_rect_gradient(
     paint: &mut Paint,
     scratch: &mut GradientScratch,
 ) {
-    if rect.width <= 0.0 || rect.height <= 0.0 {
+    if !rect.x.is_finite()
+        || !rect.y.is_finite()
+        || !rect.width.is_finite()
+        || !rect.height.is_finite()
+        || rect.width <= 0.0
+        || rect.height <= 0.0
+    {
         return;
     }
     let sk_rect = Rect::from_xywh(rect.x, rect.y, rect.width, rect.height);
-    let r = radius
+    let safe_r = if radius.is_finite() { radius } else { 0.0 };
+    let r = safe_r
         .max(0.0)
         .min(rect.width * 0.5)
         .min(rect.height * 0.5);
@@ -108,16 +117,7 @@ fn prepare_skia_stops(stops: &[GradientStop], scratch: &mut GradientScratch) {
     } else {
         scratch.stops.clear();
         scratch.stops.extend_from_slice(stops);
-        for s in &mut scratch.stops {
-            s.offset = if s.offset.is_finite() {
-                s.offset.clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-        }
-        scratch
-            .stops
-            .sort_by(|a, b| a.offset.total_cmp(&b.offset));
+        normalize_stops_in_place(&mut scratch.stops);
         for s in &scratch.stops {
             scratch.colors.push(Color4f::from(to_skia_color(s.color)));
             scratch.positions.push(s.offset);

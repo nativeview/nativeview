@@ -196,41 +196,6 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
         }
     }
 
-    /// Direct helper for [`crate::gpu::GpuSurface`] (`GpuSurfaceBackend::render_display_list`) on
-    /// an offscreen GPU render target, falling back to a full frame on window-attached swapchains.
-    pub fn render_with_renderer(
-        &mut self,
-        renderer: &SkiaCanvasRenderer,
-        display_list: &DisplayList,
-        scale_factor: f32,
-        clear_color: ColorRgba,
-    ) -> Result<(), GpuSurfaceError> {
-        self.render_with_renderer_plugins(renderer, display_list, scale_factor, clear_color, None)
-    }
-
-    /// Plugin-aware variant of [`Self::render_with_renderer`].
-    pub fn render_with_renderer_plugins(
-        &mut self,
-        renderer: &SkiaCanvasRenderer,
-        display_list: &DisplayList,
-        scale_factor: f32,
-        clear_color: ColorRgba,
-        plugins: Option<SkiaPluginContext<'_>>,
-    ) -> Result<(), GpuSurfaceError> {
-        if let Some((surface, direct_context)) = self.inner.offscreen_surface_and_context_mut() {
-            let canvas = surface.canvas();
-            canvas.clear(to_skia_color(clear_color));
-            renderer.paint_display_list_opt_plugins(display_list, canvas, scale_factor, plugins);
-            direct_context
-                .flush_and_submit_surface(surface, SyncCpu::Yes)
-                .map_err(|e| GpuSurfaceError::FlushFailed(e.to_string()))?;
-            Ok(())
-        } else {
-            self.execute_frame_with_plugins(display_list, scale_factor, clear_color, None, plugins)
-                .map(|_| ())
-        }
-    }
-
     /// Reads back pixels from an offscreen GPU render target into `target`.
     pub fn copy_to_pixel_buffer(&mut self, target: &mut PixelBuffer) -> Result<(), GpuSurfaceError> {
         if let Some((surface, direct_context)) = self.inner.offscreen_surface_and_context_mut() {
