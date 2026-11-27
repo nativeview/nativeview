@@ -19,6 +19,7 @@ mod interaction;
 mod motion;
 pub mod raster;
 mod reloc_scene;
+pub mod retained;
 mod scroll;
 pub mod slab_lru;
 pub mod table_system;
@@ -47,7 +48,7 @@ use nve_engine::{
     BackendApplyStats, BackendError, LayoutRect, StoreBackend, StoreLayoutEngine, TextMeasurer,
     Viewport,
 };
-use nve_store::{ChangeSet, NodeId as StoreNodeId, NodeStore, ResourceId, Rgba, TableEventBus};
+use nve_store::{ChangeSet, NodeId as StoreNodeId, NodeStore, Rgba, TableEventBus};
 
 static NEXT_PLUGIN_EPOCH: AtomicU64 = AtomicU64::new(1);
 
@@ -57,6 +58,9 @@ pub(crate) fn next_plugin_epoch() -> u64 {
 }
 
 use display_list::{emit_node_into, InheritedTextStyle};
+use scroll::ScrollReconcileEntry;
+
+pub use retained::{CompositorScene, SceneDirtyKind, SceneSyncStats};
 
 pub use focus::TextFocusState;
 pub use font::{bitmap_font_metrics, BitmapFontMetrics, BitmapFontTextMeasurer};
@@ -200,7 +204,10 @@ pub struct DisplayList {
 pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) layout_tree: HeadlessBackend<L>,
     pub(crate) display_list: DisplayList,
+    pub(crate) scene: CompositorScene,
+    pub(crate) scene_active: bool,
     pub(crate) viewport: Viewport,
+    pub(crate) viewport_dirty: bool,
     pub(crate) text_engine: Arc<CosmicTextEngine>,
     pub(crate) scroll_offsets: HashMap<NodeId, (f32, f32)>,
     pub(crate) last_virtual_scroll_x: HashMap<NodeId, f32>,
@@ -211,7 +218,12 @@ pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) table_events: TableEventBus,
     pub(crate) plugin_epochs: Vec<u64>,
     pub(crate) base_plugin_epoch: u64,
+    pub(crate) plugin_base_epoch_dirty: bool,
     pub(crate) sort_scratch: Vec<StoreNodeId>,
+    pub(crate) scroll_reconcile_scratch: Vec<ScrollReconcileEntry>,
+    pub(crate) motion_scratch: Vec<NodeId>,
+    pub(crate) motion_paint_scratch: Vec<NodeId>,
+    pub(crate) plugin_dirty_scratch: Vec<StoreNodeId>,
 }
 
 impl Default for SkiaBackend<TaffyStoreLayout> {
@@ -244,7 +256,10 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         Self {
             layout_tree,
             display_list: DisplayList::default(),
+            scene: CompositorScene::new(),
+            scene_active: false,
             viewport: Viewport::default(),
+            viewport_dirty: true,
             text_engine,
             scroll_offsets: HashMap::new(),
             last_virtual_scroll_x: HashMap::new(),
@@ -255,7 +270,12 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             table_events: TableEventBus::new(),
             plugin_epochs: Vec::new(),
             base_plugin_epoch: next_plugin_epoch(),
+            plugin_base_epoch_dirty: false,
             sort_scratch: Vec::new(),
+            scroll_reconcile_scratch: Vec::new(),
+            motion_scratch: Vec::new(),
+            motion_paint_scratch: Vec::new(),
+            plugin_dirty_scratch: Vec::new(),
         }
     }
 
@@ -265,6 +285,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         // Advance the base epoch so any previously cached plugin textures (or negative `None`
         // entries painted before registration) invalidate immediately.
         self.base_plugin_epoch = next_plugin_epoch();
+        self.plugin_base_epoch_dirty = true;
         self
     }
 
@@ -275,6 +296,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 
     #[inline]
     pub fn table_registry_mut(&mut self) -> &mut SkiaTableRegistry {
+        self.plugin_base_epoch_dirty = true;
         &mut self.table_registry
     }
 
@@ -309,7 +331,10 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         SkiaBackend {
             layout_tree,
             display_list: DisplayList::default(),
+            scene: CompositorScene::new(),
+            scene_active: false,
             viewport: self.viewport,
+            viewport_dirty: true,
             text_engine: self.text_engine,
             scroll_offsets: self.scroll_offsets,
             last_virtual_scroll_x: self.last_virtual_scroll_x,
@@ -320,7 +345,12 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             table_events: self.table_events,
             plugin_epochs: self.plugin_epochs,
             base_plugin_epoch: self.base_plugin_epoch,
+            plugin_base_epoch_dirty: self.plugin_base_epoch_dirty,
             sort_scratch: self.sort_scratch,
+            scroll_reconcile_scratch: self.scroll_reconcile_scratch,
+            motion_scratch: self.motion_scratch,
+            motion_paint_scratch: self.motion_paint_scratch,
+            plugin_dirty_scratch: self.plugin_dirty_scratch,
         }
     }
 
@@ -427,34 +457,57 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             .max(self.base_plugin_epoch)
     }
 
-    /// Software-rasterizes the retained `DisplayList` (without plugin dispatch — e.g. Frame-0 `SceneRelocView`).
+    /// Software-rasterizes the active retained scene (or Frame-0 `DisplayList` before first live
+    /// commit), without plugin dispatch.
     pub fn rasterize(&self, buffer: &mut PixelBuffer, clear_color: ColorRgba) {
-        rasterize_display_list_with_text_engine(
-            &self.display_list,
-            buffer,
-            self.viewport.scale_factor,
-            clear_color,
-            self.text_engine.as_ref(),
-        );
+        if self.scene_active && self.scene.is_initialized() {
+            self.scene.rasterize_with_text_engine(
+                buffer,
+                self.viewport.scale_factor,
+                clear_color,
+                self.text_engine.as_ref(),
+            );
+        } else {
+            rasterize_display_list_with_text_engine(
+                &self.display_list,
+                buffer,
+                self.viewport.scale_factor,
+                clear_color,
+                self.text_engine.as_ref(),
+            );
+        }
     }
 
-    /// Software-rasterizes the retained `DisplayList` including registered [`SkiaTableSystem`] plugins.
+    /// Software-rasterizes the active retained scene (or Frame-0 `DisplayList`) including
+    /// registered [`SkiaTableSystem`] plugins.
     pub fn rasterize_with_store(
         &mut self,
         store: &NodeStore,
         buffer: &mut PixelBuffer,
         clear_color: ColorRgba,
     ) {
-        rasterize_display_list_with_plugins(
-            &self.display_list,
-            buffer,
-            self.viewport.scale_factor,
-            clear_color,
-            self.text_engine.as_ref(),
-            store,
-            &self.table_registry,
-            &mut self.table_events,
-        );
+        if self.scene_active && self.scene.is_initialized() {
+            self.scene.rasterize_with_plugins(
+                buffer,
+                self.viewport.scale_factor,
+                clear_color,
+                self.text_engine.as_ref(),
+                store,
+                &self.table_registry,
+                &mut self.table_events,
+            );
+        } else {
+            rasterize_display_list_with_plugins(
+                &self.display_list,
+                buffer,
+                self.viewport.scale_factor,
+                clear_color,
+                self.text_engine.as_ref(),
+                store,
+                &self.table_registry,
+                &mut self.table_events,
+            );
+        }
     }
 }
 
@@ -464,7 +517,10 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
     }
 
     fn set_viewport(&mut self, surface_id: SurfaceId, viewport: Viewport) {
-        self.viewport = viewport;
+        if self.viewport != viewport {
+            self.viewport = viewport;
+            self.viewport_dirty = true;
+        }
         self.layout_tree.set_viewport(surface_id, viewport);
     }
 
@@ -473,14 +529,21 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         store: &NodeStore,
         changes: &ChangeSet,
     ) -> Result<BackendApplyStats, BackendError> {
+        let vp_dirty = self.viewport_dirty;
+        let needs_layout = vp_dirty || changes.needs_layout();
         let mut stats = self.layout_tree.commit(store, changes)?;
+        self.viewport_dirty = false;
         let t_mount = Instant::now();
-        self.reconcile_scroll_offsets(store);
+        self.reconcile_scroll_offsets(store, changes, needs_layout);
         self.reconcile_focus_state(store);
         self.reconcile_motion_after_frame(store, changes);
+
+        let mut plugin_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
+        plugin_dirty.clear();
         if !self.table_registry.iter().is_empty() {
             for &id in changes.created.iter().chain(changes.removed.iter()) {
                 self.bump_plugin_epoch(id);
+                plugin_dirty.push(id);
             }
             let slots_len = self.table_registry.iter().len();
             let has_res_changes = !changes.resources_defined.is_empty()
@@ -490,15 +553,22 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
                 if let Some(tc) = changes.table(slot) {
                     for &id in tc.nodes.iter().chain(tc.detached.iter()) {
                         self.bump_plugin_epoch(id);
+                        plugin_dirty.push(id);
                     }
                 }
                 if has_res_changes {
-                    self.bump_plugin_nodes_referencing_changed_resources(store, slot, changes);
+                    self.bump_plugin_nodes_referencing_changed_resources(
+                        store,
+                        slot,
+                        changes,
+                        &mut plugin_dirty,
+                    );
                 }
             }
         }
         for cmd in &changes.commands {
             self.bump_plugin_epoch(cmd.node);
+            plugin_dirty.push(cmd.node);
             let _ = self.table_registry.dispatch_command(
                 store,
                 cmd.node,
@@ -508,9 +578,11 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
                 &mut self.table_events,
             );
         }
-        self.rebuild_display_list(store);
+        let base_dirty = std::mem::replace(&mut self.plugin_base_epoch_dirty, false);
+        self.sync_scene_for_commit(store, changes, vp_dirty, &plugin_dirty, base_dirty);
+        self.plugin_dirty_scratch = plugin_dirty;
         stats.mount_us = t_mount.elapsed().as_micros() as u64;
-        stats.mutation_count = self.display_list.ops.len() as u32;
+        stats.mutation_count = self.scene.live_op_count() as u32;
         Ok(stats)
     }
 
@@ -525,6 +597,9 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
     fn reset(&mut self) {
         self.layout_tree.reset();
         self.display_list.ops.clear();
+        self.scene.clear();
+        self.scene_active = false;
+        self.viewport_dirty = true;
         self.scroll_offsets.clear();
         self.last_virtual_scroll_x.clear();
         self.last_virtual_scroll_y.clear();
@@ -533,75 +608,6 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         self.table_events.clear();
         self.plugin_epochs.clear();
         self.base_plugin_epoch = next_plugin_epoch();
-    }
-}
-
-impl<L: StoreLayoutEngine> SkiaBackend<L> {
-    fn bump_plugin_nodes_referencing_changed_resources(
-        &mut self,
-        store: &NodeStore,
-        slot: nve_store::TableSlot,
-        changes: &ChangeSet,
-    ) {
-        let Some((rows, owners, row_count)) = store.table_storage(slot) else {
-            return;
-        };
-        let Some(desc) = store.table_desc(slot) else {
-            // Dynamic table without a static descriptor: inspect its raw row words and bump only
-            // live owners whose row actually contains one of the changed `ResourceId`s (avoiding
-            // spurious invalidation on unrelated resource edits like `ImageSrc` or `BoxShadows`).
-            if row_count == 0 {
-                return;
-            }
-            let words_per_row = rows.len() / row_count;
-            if words_per_row == 0 {
-                return;
-            }
-            for r in 0..row_count {
-                let raw_owner = owners.get(r).copied().unwrap_or(0);
-                if raw_owner == 0 {
-                    continue;
-                }
-                let row_base = r * words_per_row;
-                let row_slice = &rows[row_base..row_base + words_per_row];
-                let references_changed = row_slice.iter().any(|&word| {
-                    let rid = ResourceId(word);
-                    !rid.is_none()
-                        && (changes.resources_defined.contains(&rid)
-                            || changes.resources_released.contains(&rid))
-                });
-                if references_changed {
-                    self.bump_plugin_epoch(StoreNodeId(raw_owner));
-                }
-            }
-            return;
-        };
-        let res_mask = desc.resource_words;
-        let words_per_row = desc.words();
-        if res_mask == 0 || words_per_row == 0 {
-            return;
-        }
-        for r in 0..row_count {
-            let raw_owner = owners.get(r).copied().unwrap_or(0);
-            if raw_owner == 0 {
-                continue;
-            }
-            let row_base = r * words_per_row;
-            let mut m = res_mask;
-            while m != 0 {
-                let w = m.trailing_zeros() as usize;
-                m &= m - 1;
-                if let Some(&word) = rows.get(row_base + w) {
-                    let rid = ResourceId(word);
-                    if !rid.is_none()
-                        && (changes.resources_defined.contains(&rid)
-                            || changes.resources_released.contains(&rid))
-                    {
-                        self.bump_plugin_epoch(StoreNodeId(raw_owner));
-                        break;
-                    }
-                }
-            }
-        }
+        self.plugin_base_epoch_dirty = false;
     }
 }

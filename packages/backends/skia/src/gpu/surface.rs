@@ -18,6 +18,7 @@ use super::{
     RendererCacheStats, SkiaPluginContext,
 };
 use crate::raster::PixelBuffer;
+use crate::retained::CompositorScene;
 use crate::DisplayList;
 
 /// Concrete enum dispatch over Skia rendering surfaces (`--features skia`), backed by real
@@ -131,6 +132,34 @@ impl GpuSurface {
             }
             Self::CpuRaster(cpu) => {
                 cpu.render_cached_with_plugins(display_list, scale_factor, clear_color, plugins)
+            }
+        }
+    }
+
+    /// Renders retained [`CompositorScene`] directly using the surface's own GPU-cached
+    /// [`SkiaCanvasRenderer`] and `DirectContext` with zero intermediate `DisplayList` allocation.
+    pub fn render_scene_cached_with_plugins(
+        &mut self,
+        scene: &CompositorScene,
+        scale_factor: f32,
+        clear_color: ColorRgba,
+        plugins: Option<SkiaPluginContext<'_>>,
+    ) -> Result<(), GpuSurfaceError> {
+        match self {
+            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+            Self::Metal(sw) => {
+                sw.render_scene_cached_with_plugins(scene, scale_factor, clear_color, plugins)
+            }
+            #[cfg(feature = "skia-vulkan")]
+            Self::Vulkan(sw) => {
+                sw.render_scene_cached_with_plugins(scene, scale_factor, clear_color, plugins)
+            }
+            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+            Self::Direct3D12(sw) => {
+                sw.render_scene_cached_with_plugins(scene, scale_factor, clear_color, plugins)
+            }
+            Self::CpuRaster(cpu) => {
+                cpu.render_scene_cached_with_plugins(scene, scale_factor, clear_color, plugins)
             }
         }
     }

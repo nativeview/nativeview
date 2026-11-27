@@ -70,13 +70,9 @@ fn skia_commit_display_list_gradients_shadows_scroll_and_rasterize() {
 
     backend.commit(&store, &changes).unwrap();
 
-    assert!(backend
-        .display_list()
-        .ops
-        .iter()
-        .any(|op| matches!(op, PaintOp::DrawShadow { .. })));
-    assert!(backend
-        .display_list()
+    let dl = backend.materialize_display_list().clone();
+    assert!(dl.ops.iter().any(|op| matches!(op, PaintOp::DrawShadow { .. })));
+    assert!(dl
         .ops
         .iter()
         .any(|op| matches!(op, PaintOp::FillRoundedRectGradient { .. })));
@@ -145,7 +141,7 @@ fn skia_hit_test_recurses_into_visible_child_under_visibility_hidden_parent() {
 
     // DisplayList must NOT paint hidden_parent (red) or inherit_child (blue), and MUST paint visible_child (green).
     let painted_colors: Vec<ColorRgba> = backend
-        .display_list()
+        .materialize_display_list()
         .ops
         .iter()
         .filter_map(|op| match op {

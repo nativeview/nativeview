@@ -198,13 +198,12 @@ fn focused_text_input_caret_snaps_to_device_pixels_across_fractional_scales() {
 
         let pw = (240.0 * scale).round() as u32;
         let ph = (60.0 * scale).round() as u32;
-        let dl = backend.display_list();
 
         let mut soft = PixelBuffer::new(pw, ph);
-        crate::raster::rasterize_display_list(dl, &mut soft, scale, ColorRgba::BLACK);
+        backend.rasterize(&mut soft, ColorRgba::BLACK);
 
         let mut cpu = CpuSkiaSurface::new_with_scale(pw, ph, scale).unwrap();
-        cpu.render_cached_with_plugins(dl, scale, ColorRgba::BLACK, None)
+        cpu.render_scene_cached_with_plugins(backend.scene(), scale, ColorRgba::BLACK, None)
             .unwrap();
         let mut skia = PixelBuffer::new(pw, ph);
         cpu.copy_to_pixel_buffer(&mut skia).unwrap();
@@ -374,9 +373,9 @@ fn multi_table_late_registration_and_table_registry_mut_invalidate_plugin_cache(
     let mut surface = CpuSkiaSurface::new(140, 140).unwrap();
     let mut buf = PixelBuffer::new(140, 140);
     {
-        let (dl, reg, ev) = backend.paint_parts_mut();
+        let (scene, reg, ev) = backend.scene_paint_parts_mut();
         surface
-            .render_cached_with_plugins(dl, 1.0, ColorRgba::BLACK, Some((&store, reg, ev)))
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg, ev)))
             .unwrap();
     }
     assert_eq!(surface.cache_stats().plugin_rasterizations, 1);
@@ -389,9 +388,9 @@ fn multi_table_late_registration_and_table_registry_mut_invalidate_plugin_cache(
     backend.commit(&store, &ChangeSet::default()).unwrap();
     surface.reset_cache_stats();
     {
-        let (dl, reg, ev) = backend.paint_parts_mut();
+        let (scene, reg, ev) = backend.scene_paint_parts_mut();
         surface
-            .render_cached_with_plugins(dl, 1.0, ColorRgba::BLACK, Some((&store, reg, ev)))
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg, ev)))
             .unwrap();
     }
     assert_eq!(surface.cache_stats().plugin_rasterizations, 1);
@@ -409,9 +408,9 @@ fn multi_table_late_registration_and_table_registry_mut_invalidate_plugin_cache(
     });
     surface.reset_cache_stats();
     {
-        let (dl, reg, ev) = backend.paint_parts_mut();
+        let (scene, reg, ev) = backend.scene_paint_parts_mut();
         surface
-            .render_cached_with_plugins(dl, 1.0, ColorRgba::BLACK, Some((&store, reg, ev)))
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg, ev)))
             .unwrap();
     }
     assert_eq!(surface.cache_stats().plugin_rasterizations, 1);

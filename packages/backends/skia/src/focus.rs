@@ -194,7 +194,8 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             let sid = StoreNodeId(raw);
             store.is_live(sid) && !is_subtree_display_none(store, sid)
         });
-        if self.focus.focused_node == node_id {
+        let prev = self.focus.focused_node;
+        if prev == node_id {
             return;
         }
         self.focus = TextFocusState {
@@ -209,7 +210,21 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             ime_preedit_cursor: None,
             uncontrolled_value: None,
         };
-        self.rebuild_display_list(store);
+        if self.scene_active && self.scene.is_initialized() {
+            let mut dirty = [0u32; 2];
+            let mut n = 0usize;
+            if let Some(p) = prev {
+                dirty[n] = p;
+                n += 1;
+            }
+            if let Some(cur) = node_id {
+                dirty[n] = cur;
+                n += 1;
+            }
+            self.update_scene_paint_nodes(store, &dirty[..n]);
+        } else {
+            self.rebuild_display_list(store);
+        }
     }
 
     pub fn set_caret_and_selection(
@@ -223,7 +238,11 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         {
             self.focus.caret_byte_index = clamp_grapheme_boundary(&val, caret);
             self.focus.selection_anchor = clamp_grapheme_boundary(&val, anchor);
-            self.rebuild_display_list(store);
+            if self.scene_active && self.scene.is_initialized() {
+                self.update_scene_paint_nodes(store, &[raw]);
+            } else {
+                self.rebuild_display_list(store);
+            }
         }
     }
 
@@ -235,7 +254,13 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     ) {
         self.focus.ime_preedit = preedit.filter(|s| !s.is_empty());
         self.focus.ime_preedit_cursor = cursor;
-        self.rebuild_display_list(store);
+        if self.scene_active && self.scene.is_initialized() {
+            if let Some(raw) = self.focus.focused_node {
+                self.update_scene_paint_nodes(store, &[raw]);
+            }
+        } else {
+            self.rebuild_display_list(store);
+        }
     }
 
     pub fn set_uncontrolled_text_input(
@@ -256,7 +281,13 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.focus.uncontrolled_value = value;
         self.focus.caret_byte_index = clamped;
         self.focus.selection_anchor = clamped;
-        self.rebuild_display_list(store);
+        if self.scene_active && self.scene.is_initialized() {
+            if let Some(raw) = self.focus.focused_node {
+                self.update_scene_paint_nodes(store, &[raw]);
+            }
+        } else {
+            self.rebuild_display_list(store);
+        }
     }
 
     pub(crate) fn reconcile_focus_state(&mut self, store: &NodeStore) {

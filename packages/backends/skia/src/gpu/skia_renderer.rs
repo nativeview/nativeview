@@ -116,6 +116,49 @@ impl SkiaCanvasRenderer {
         self.paint_display_list_inner(display_list, canvas, scale_factor, plugins, direct_context);
     }
 
+    pub(crate) fn paint_scene_opt_plugins(
+        &self,
+        scene: &crate::retained::CompositorScene,
+        canvas: &Canvas,
+        scale_factor: f32,
+        plugins: Option<super::SkiaPluginContext<'_>>,
+    ) {
+        let mut caches = self.caches.borrow_mut();
+        crate::retained::paint_scene_onto_skia_canvas(
+            scene,
+            canvas,
+            &self.font_mgr,
+            &self.text_engine,
+            &mut caches,
+            scale_factor,
+            plugins,
+            #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+            None,
+        );
+    }
+
+    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    pub(crate) fn paint_scene_with_gpu_context(
+        &self,
+        scene: &crate::retained::CompositorScene,
+        canvas: &Canvas,
+        scale_factor: f32,
+        plugins: Option<super::SkiaPluginContext<'_>>,
+        direct_context: Option<&mut DirectContext>,
+    ) {
+        let mut caches = self.caches.borrow_mut();
+        crate::retained::paint_scene_onto_skia_canvas(
+            scene,
+            canvas,
+            &self.font_mgr,
+            &self.text_engine,
+            &mut caches,
+            scale_factor,
+            plugins,
+            direct_context,
+        );
+    }
+
     fn paint_display_list_inner(
         &self,
         display_list: &DisplayList,

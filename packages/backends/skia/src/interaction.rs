@@ -37,7 +37,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let dirty = self.layout_tree.interaction_tracker_mut_move(hit);
         if !dirty.is_empty() {
             self.sync_motion_targets(store, &dirty);
-            self.rebuild_display_list(store);
+            self.refresh_dirty_interaction_nodes(store, &dirty);
             true
         } else {
             false
@@ -48,7 +48,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let dirty = self.layout_tree.dispatch_pointer_leave();
         if !dirty.is_empty() {
             self.sync_motion_targets(store, &dirty);
-            self.rebuild_display_list(store);
+            self.refresh_dirty_interaction_nodes(store, &dirty);
             true
         } else {
             false
@@ -60,7 +60,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let dirty = self.layout_tree.interaction_tracker_mut_down(hit);
         if !dirty.is_empty() {
             self.sync_motion_targets(store, &dirty);
-            self.rebuild_display_list(store);
+            self.refresh_dirty_interaction_nodes(store, &dirty);
             true
         } else {
             false
@@ -72,7 +72,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let dirty = self.layout_tree.interaction_tracker_mut_up(hit);
         if !dirty.is_empty() {
             self.sync_motion_targets(store, &dirty);
-            self.rebuild_display_list(store);
+            self.refresh_dirty_interaction_nodes(store, &dirty);
             true
         } else {
             false
@@ -88,10 +88,19 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let dirty = self.layout_tree.dispatch_focus(node_id, modality);
         if !dirty.is_empty() {
             self.sync_motion_targets(store, &dirty);
-            self.rebuild_display_list(store);
+            self.refresh_dirty_interaction_nodes(store, &dirty);
             true
         } else {
             false
+        }
+    }
+
+    #[inline]
+    fn refresh_dirty_interaction_nodes(&mut self, store: &NodeStore, dirty: &[NodeId]) {
+        if self.scene_active && self.scene.is_initialized() {
+            self.update_scene_paint_nodes(store, dirty);
+        } else {
+            self.rebuild_display_list(store);
         }
     }
 }

@@ -5,11 +5,11 @@ use nve_abi::NodeId;
 use nve_backend_headless::HeadlessBackend;
 use nve_components::tables::Scroll;
 use nve_engine::StoreLayoutEngine;
-use nve_store::{NodeId as StoreNodeId, NodeStore, NveTable};
+use nve_store::{ChangeSet, NodeId as StoreNodeId, NodeStore, NveTable};
 
 use crate::{SkiaBackend, MAX_HIT_TEST_DEPTH};
 
-struct ScrollReconcileEntry {
+pub(crate) struct ScrollReconcileEntry {
     raw: NodeId,
     x: f32,
     y: f32,
@@ -27,7 +27,8 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     /// Sets the scroll offset of `node_id`, clamping against `[0..=content - viewport]`,
-    /// rebuilds the retained [`crate::DisplayList`] if changed, and returns the clamped `(x, y)`.
+    /// updating the retained [`crate::CompositorScene`] property tree in O(1) (0 allocs) if
+    /// active (or rebuilding the legacy `DisplayList` otherwise), and returns the clamped `(x, y)`.
     pub fn set_scroll_offset(
         &mut self,
         store: &NodeStore,
@@ -50,7 +51,11 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.scroll_offsets.insert(raw, (clamped_x, clamped_y));
         self.layout_tree.set_scroll_offset(raw, clamped_x, clamped_y);
         if (prev.0 - clamped_x).abs() > 1e-4 || (prev.1 - clamped_y).abs() > 1e-4 {
-            self.rebuild_display_list(store);
+            if self.scene_active && self.scene.is_initialized() {
+                self.update_scene_scroll(store, node_id, clamped_x, clamped_y);
+            } else {
+                self.rebuild_display_list(store);
+            }
         }
         (clamped_x, clamped_y)
     }
@@ -68,25 +73,103 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.set_scroll_offset(store, node_id, nx, ny)
     }
 
+    /// Scrolls every ancestor `Scroll` container minimally so `node_id` becomes visible within its
+    /// viewport. Returns `true` if any scroll offset changed.
+    pub fn scroll_into_view(&mut self, store: &NodeStore, node_id: StoreNodeId) -> bool {
+        if !store.is_live(node_id) {
+            return false;
+        }
+        let Some(target_rect) = self.layout_tree.layout_of(node_id.raw()) else {
+            return false;
+        };
+        let mut changed = false;
+        let mut cur_x0 = target_rect.x;
+        let mut cur_y0 = target_rect.y;
+        let mut cur_x1 = target_rect.x + target_rect.width;
+        let mut cur_y1 = target_rect.y + target_rect.height;
+
+        let mut ancestor = store.parent(node_id);
+        let mut depth = 0usize;
+        while let Some(pid) = ancestor {
+            if depth > MAX_HIT_TEST_DEPTH {
+                break;
+            }
+            depth += 1;
+            if store.has::<Scroll>(pid)
+                && let Some(view) = self.layout_tree.layout_of(pid.raw())
+            {
+                let (mut sx, mut sy) = self.scroll_offset(pid.raw());
+                let (shift_x, shift_y) = self.visual_scroll_shift(store, pid);
+                let vis_x0 = cur_x0 - shift_x;
+                let vis_x1 = cur_x1 - shift_x;
+                let vis_y0 = cur_y0 - shift_y;
+                let vis_y1 = cur_y1 - shift_y;
+
+                let dx = if vis_x0 < view.x {
+                    vis_x0 - view.x
+                } else if vis_x1 > view.x + view.width {
+                    (vis_x1 - (view.x + view.width)).min(vis_x0 - view.x)
+                } else {
+                    0.0
+                };
+                let dy = if vis_y0 < view.y {
+                    vis_y0 - view.y
+                } else if vis_y1 > view.y + view.height {
+                    (vis_y1 - (view.y + view.height)).min(vis_y0 - view.y)
+                } else {
+                    0.0
+                };
+
+                if dx.abs() > 1e-3 || dy.abs() > 1e-3 {
+                    let prev = (sx, sy);
+                    let next = self.set_scroll_offset(store, pid, sx + dx, sy + dy);
+                    sx = next.0;
+                    sy = next.1;
+                    if (prev.0 - sx).abs() > 1e-4 || (prev.1 - sy).abs() > 1e-4 {
+                        changed = true;
+                    }
+                }
+                let (new_shift_x, new_shift_y) = self.visual_scroll_shift(store, pid);
+                cur_x0 -= new_shift_x;
+                cur_x1 -= new_shift_x;
+                cur_y0 -= new_shift_y;
+                cur_y1 -= new_shift_y;
+            }
+            ancestor = store.parent(pid);
+        }
+        changed
+    }
+
     pub(crate) fn visual_scroll_shift(&self, store: &NodeStore, id: StoreNodeId) -> (f32, f32) {
         crate::display_list::scroll_shift_for(store, &self.scroll_offsets, id)
     }
 
-    pub(crate) fn reconcile_scroll_offsets(&mut self, store: &NodeStore) {
-        self.scroll_offsets
-            .retain(|&raw, _| store.is_live(StoreNodeId(raw)));
-        self.last_virtual_scroll_x
-            .retain(|&raw, _| store.is_live(StoreNodeId(raw)));
-        self.last_virtual_scroll_y
-            .retain(|&raw, _| store.is_live(StoreNodeId(raw)));
+    pub(crate) fn reconcile_scroll_offsets(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        needs_layout: bool,
+    ) {
+        if !changes.removed.is_empty() {
+            self.scroll_offsets
+                .retain(|&raw, _| store.is_live(StoreNodeId(raw)));
+            self.last_virtual_scroll_x
+                .retain(|&raw, _| store.is_live(StoreNodeId(raw)));
+            self.last_virtual_scroll_y
+                .retain(|&raw, _| store.is_live(StoreNodeId(raw)));
+        }
 
+        if !needs_layout && changes.table(Scroll::slot()).is_none() {
+            return;
+        }
         if store.table_desc(Scroll::slot()).is_none() {
             return;
         }
 
-        let mut updates: Vec<ScrollReconcileEntry> = Vec::new();
+        let mut updates = std::mem::take(&mut self.scroll_reconcile_scratch);
+        updates.clear();
         self.collect_scroll_reconcile(store, StoreNodeId::ROOT, &mut updates, 0);
-        for entry in updates {
+        for entry in updates.drain(..) {
             if let Some(vx) = entry.v_scroll_x {
                 self.last_virtual_scroll_x.insert(entry.raw, vx);
             }
@@ -99,6 +182,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                     .set_scroll_offset(entry.raw, entry.x, entry.y);
             }
         }
+        self.scroll_reconcile_scratch = updates;
     }
 
     fn collect_scroll_reconcile(

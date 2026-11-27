@@ -59,7 +59,7 @@ mod native {
             .expect("initial skia bench commit");
         // Snapshot the opaque 64-card frame BEFORE the opacity-mutating commit bench so the warm
         // Skia CPU frame benchmark measures realistic opaque cards (not 64 full-screen saveLayers).
-        let opaque_list = backend.display_list().clone();
+        let opaque_list = backend.materialize_display_list().clone();
 
         let mut tick = 0u32;
         c.bench_function("skia_commit_and_display_list_64_nodes", |b| {
@@ -72,12 +72,12 @@ mod native {
                 backend
                     .commit(&store, &changes)
                     .expect("incremental skia commit");
-                black_box(backend.display_list().ops.len())
+                black_box(backend.scene().property_epoch())
             });
         });
 
         #[cfg(feature = "skia")]
-        let opacity_layers_list = backend.display_list().clone();
+        let opacity_layers_list = backend.materialize_display_list().clone();
         let mut fb = PixelBuffer::new(320, 240);
         c.bench_function("skia_software_rasterize_320x240", |b| {
             b.iter(|| {

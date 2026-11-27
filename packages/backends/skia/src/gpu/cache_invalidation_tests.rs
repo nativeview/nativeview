@@ -298,9 +298,9 @@ fn plugin_cache_invalidates_on_scale_reset_dylib_reload_and_late_system_registra
     backend.set_viewport(1, Viewport { width: 220.0, height: 220.0, scale_factor: 2.0 });
     backend.commit(&store, &changes).unwrap();
     {
-        let (dl, reg, ev) = backend.paint_parts_mut();
+        let (scene, reg, ev) = backend.scene_paint_parts_mut();
         surface
-            .render_cached_with_plugins(dl, 2.0, ColorRgba::BLACK, Some((&store, reg, ev)))
+            .render_scene_cached_with_plugins(scene, 2.0, ColorRgba::BLACK, Some((&store, reg, ev)))
             .unwrap();
     }
     assert_eq!(calls.load(Ordering::Relaxed), 1);
@@ -316,9 +316,9 @@ fn plugin_cache_invalidates_on_scale_reset_dylib_reload_and_late_system_registra
     backend.commit(&store, &changes).unwrap();
     surface.reset_cache_stats();
     {
-        let (dl, reg, ev) = backend.paint_parts_mut();
+        let (scene, reg, ev) = backend.scene_paint_parts_mut();
         surface
-            .render_cached_with_plugins(dl, 1.0, ColorRgba::BLACK, Some((&store, reg, ev)))
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg, ev)))
             .unwrap();
     }
     assert_eq!(surface.cache_stats().plugin_rasterizations, 1);
@@ -330,9 +330,9 @@ fn plugin_cache_invalidates_on_scale_reset_dylib_reload_and_late_system_registra
     backend.commit(&store_b, &changes_b).unwrap();
     surface.reset_cache_stats();
     {
-        let (dl, reg, ev) = backend.paint_parts_mut();
+        let (scene, reg, ev) = backend.scene_paint_parts_mut();
         surface
-            .render_cached_with_plugins(dl, 1.0, ColorRgba::BLACK, Some((&store_b, reg, ev)))
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store_b, reg, ev)))
             .unwrap();
     }
     assert_eq!(surface.cache_stats().plugin_rasterizations, 1);
@@ -347,9 +347,9 @@ fn plugin_cache_invalidates_on_scale_reset_dylib_reload_and_late_system_registra
     reloaded.commit(&store_c, &changes_c).unwrap();
     surface.reset_cache_stats();
     {
-        let (dl, reg, ev) = reloaded.paint_parts_mut();
+        let (scene, reg, ev) = reloaded.scene_paint_parts_mut();
         surface
-            .render_cached_with_plugins(dl, 1.0, ColorRgba::BLACK, Some((&store_c, reg, ev)))
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store_c, reg, ev)))
             .unwrap();
     }
     assert_eq!(surface.cache_stats().plugin_rasterizations, 1);
@@ -428,9 +428,9 @@ fn animating_resource_plugin_overwrites_in_place_and_never_invalidates_static_si
 
     let mut surface = CpuSkiaSurface::new(120, 120).unwrap();
     {
-        let (dl, reg, ev) = backend.paint_parts_mut();
+        let (scene, reg, ev) = backend.scene_paint_parts_mut();
         surface
-            .render_cached_with_plugins(dl, 1.0, ColorRgba::BLACK, Some((&store, reg, ev)))
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg, ev)))
             .unwrap();
     }
 
@@ -442,9 +442,9 @@ fn animating_resource_plugin_overwrites_in_place_and_never_invalidates_static_si
             tx.commit_into(&mut changes);
         }
         backend.commit(&store, &changes).unwrap();
-        let (dl, reg, ev) = backend.paint_parts_mut();
+        let (scene, reg, ev) = backend.scene_paint_parts_mut();
         surface
-            .render_cached_with_plugins(dl, 1.0, ColorRgba::BLACK, Some((&store, reg, ev)))
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg, ev)))
             .unwrap();
     }
 

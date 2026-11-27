@@ -6,7 +6,7 @@ mod gradient;
 mod pixel_buffer;
 pub mod shadow;
 pub(crate) mod text_blend;
-mod transform;
+pub(crate) mod transform;
 
 use nve_abi::ColorRgba;
 use nve_engine::{LayoutRect, TextMeasurer};
@@ -16,9 +16,15 @@ use crate::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry};
 use crate::text::CosmicTextEngine;
 use crate::{DisplayList, PaintOp};
 
+pub(crate) use canvas::draw_image as draw_image_prim;
 use canvas::draw_image;
 use clip::{rounded_rect_sdf, ClipStack};
+pub(crate) use gradient::{
+    fill_rounded_rect_gradient as fill_rounded_rect_gradient_prim,
+    fill_rounded_rect_gradient_transformed as fill_rounded_rect_gradient_transformed_prim,
+};
 use gradient::{fill_rounded_rect_gradient, fill_rounded_rect_gradient_transformed};
+pub(crate) use shadow::draw_box_shadow as draw_box_shadow_prim;
 use shadow::draw_box_shadow;
 pub(crate) use text_blend::{
     blend_color_glyph, blend_mask_glyph, blend_subpixel_glyph, draw_bitmap_text,
@@ -30,6 +36,7 @@ use transform::{
 
 pub use pixel_buffer::PixelBuffer;
 pub use shadow::{parse_box_shadow, BoxShadow};
+pub(crate) use transform::OpacityStack;
 
 pub(crate) fn fill_rounded_rect(
     buf: &mut PixelBuffer,
@@ -122,7 +129,7 @@ pub(crate) fn fill_rounded_rect(
     }
 }
 
-fn stroke_rounded_rect(
+pub(crate) fn stroke_rounded_rect_prim(
     buf: &mut PixelBuffer,
     clip: &ClipStack,
     rect: LayoutRect,
@@ -295,13 +302,12 @@ fn rasterize_display_list_inner(
     };
     buffer.clear(clear_color);
 
-    let mut opacity_stack: Vec<f32> = Vec::with_capacity(8);
-    opacity_stack.push(1.0);
+    let mut opacity_stack = OpacityStack::new();
     let mut clip_stack = ClipStack::new(buffer.width(), buffer.height());
     let mut transform_stack = TransformStack::new();
 
     for op in &display_list.ops {
-        let cur_opacity = *opacity_stack.last().unwrap_or(&1.0);
+        let cur_opacity = opacity_stack.current();
         let is_tf = !transform_stack.is_identity();
         match op {
             PaintOp::SaveOpacity(alpha) => {
@@ -310,12 +316,10 @@ fn rasterize_display_list_inner(
                 } else {
                     1.0
                 };
-                opacity_stack.push(cur_opacity * safe_alpha);
+                opacity_stack.push_mul(safe_alpha);
             }
             PaintOp::Restore => {
-                if opacity_stack.len() > 1 {
-                    opacity_stack.pop();
-                }
+                opacity_stack.pop();
             }
             PaintOp::PushClip { rect, radius } => {
                 let eff = if is_tf {
@@ -438,7 +442,7 @@ fn rasterize_display_list_inner(
                         },
                     );
                 } else {
-                    stroke_rounded_rect(
+                    stroke_rounded_rect_prim(
                         buffer,
                         &clip_stack,
                         scale_rect(*rect, scale),
@@ -594,7 +598,7 @@ pub fn draw_hud_banner(buffer: &mut PixelBuffer, scale_factor: f32, text: &str) 
         ColorRgba::rgba(15, 23, 42, 220),
         1.0,
     );
-    stroke_rounded_rect(
+    stroke_rounded_rect_prim(
         buffer,
         &clip,
         pill_rect,

@@ -266,6 +266,47 @@ impl MotionDriver {
         changed
     }
 
+    /// Advances all active transitions while partitioning stepped nodes into `composite_dirty`
+    /// (opacity/transform only — O(active) property-tree update, zero chunk rebuilds) vs
+    /// `paint_dirty` (background/text/border/radius channels).
+    pub(crate) fn advance_collecting(
+        &mut self,
+        dt_s: f32,
+        composite_dirty: &mut Vec<NodeId>,
+        paint_dirty: &mut Vec<NodeId>,
+    ) -> bool {
+        composite_dirty.clear();
+        paint_dirty.clear();
+        if self.active.is_empty() && self.active_transform.is_empty() {
+            return false;
+        }
+        let pref = self.preference;
+        let mut changed = false;
+        self.active.retain(|&id, motion| {
+            let had_paint = motion.channels[0].is_some()
+                || motion.channels[1].is_some()
+                || motion.channels[2].is_some()
+                || motion.channels[3].is_some();
+            if motion.step(dt_s, pref) {
+                changed = true;
+                if had_paint {
+                    paint_dirty.push(id);
+                } else {
+                    composite_dirty.push(id);
+                }
+            }
+            !motion.is_empty()
+        });
+        self.active_transform.retain(|&id, anim| {
+            changed = true;
+            if !paint_dirty.contains(&id) && !composite_dirty.contains(&id) {
+                composite_dirty.push(id);
+            }
+            !anim.timer.step(dt_s, pref)
+        });
+        changed
+    }
+
     pub fn retain_nodes(&mut self, mut keep: impl FnMut(NodeId) -> bool) {
         self.transitions.retain(|&id, _| keep(id));
         self.last_target.retain(|&id, _| keep(id));
@@ -288,7 +329,11 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 
     pub fn set_motion_preference(&mut self, store: &NodeStore, preference: MotionPreference) {
         if self.motion.set_preference(preference) {
-            self.rebuild_display_list(store);
+            if self.scene_active && self.scene.is_initialized() {
+                self.sync_full_scene(store);
+            } else {
+                self.rebuild_display_list(store);
+            }
         }
     }
 
@@ -307,9 +352,25 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     pub fn advance_animations(&mut self, store: &NodeStore, dt_s: f32) -> bool {
-        if self.motion.advance(dt_s) {
-            self.rebuild_display_list(store);
+        let mut composite_dirty = std::mem::take(&mut self.motion_scratch);
+        let mut paint_dirty = std::mem::take(&mut self.motion_paint_scratch);
+        let stepped = self
+            .motion
+            .advance_collecting(dt_s, &mut composite_dirty, &mut paint_dirty);
+        if stepped {
+            if self.scene_active && self.scene.is_initialized() {
+                if !composite_dirty.is_empty() {
+                    self.update_scene_composite_nodes(store, &composite_dirty);
+                }
+                if !paint_dirty.is_empty() {
+                    self.update_scene_paint_nodes(store, &paint_dirty);
+                }
+            } else {
+                self.rebuild_display_list(store);
+            }
         }
+        self.motion_scratch = composite_dirty;
+        self.motion_paint_scratch = paint_dirty;
         self.motion.needs_next_frame()
     }
 
@@ -333,7 +394,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     pub(crate) fn reconcile_motion_after_frame(&mut self, store: &NodeStore, changes: &ChangeSet) {
-        self.motion.retain_nodes(|raw| store.is_live(StoreNodeId(raw)));
+        if !changes.removed.is_empty() {
+            self.motion.retain_nodes(|raw| store.is_live(StoreNodeId(raw)));
+        }
         // Clean up entries when the `Motion` table is detached from a live node.
         if let Some(tc) = changes.table(Motion::slot()) {
             for &nid in &tc.detached {
@@ -367,8 +430,10 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         if self.motion.transitions.is_empty() {
             return;
         }
-        let tracked: Vec<NodeId> = self.motion.transitions.keys().copied().collect();
-        for raw in tracked {
+        let mut tracked = std::mem::take(&mut self.motion_scratch);
+        tracked.clear();
+        tracked.extend(self.motion.transitions.keys().copied());
+        for &raw in &tracked {
             let id = StoreNodeId(raw);
             if !store.is_live(id) {
                 continue;
@@ -381,5 +446,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 .unwrap_or(Transform2D::IDENTITY);
             self.motion.sync_transform_target(raw, tf);
         }
+        self.motion_scratch = tracked;
     }
 }

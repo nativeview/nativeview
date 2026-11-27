@@ -130,10 +130,10 @@ fn hidden_text_input_has_zero_layout_zero_paint_ops_no_hit_and_refuses_focus() {
 
     let rect = backend.layout_of(hidden.raw()).expect("hidden input layout entry");
     assert_eq!((rect.width, rect.height), (0.0, 0.0));
-    assert!(
-        backend.display_list().ops.is_empty(),
-        "InputKind::Hidden must emit 0 paint ops, got {:?}",
-        backend.display_list().ops
+    assert_eq!(
+        backend.scene().live_op_count(),
+        0,
+        "InputKind::Hidden must emit 0 paint ops"
     );
     assert_eq!(backend.hit_test(&store, 1.0, 1.0), None);
     assert_eq!(backend.hit_test_interaction(&store, 1.0, 1.0), None);
@@ -159,7 +159,7 @@ fn hidden_text_input_has_zero_layout_zero_paint_ops_no_hit_and_refuses_focus() {
     assert!(backend.is_text_input(&store, visible));
     backend.set_focused_node(&store, Some(visible.raw()));
     assert_eq!(backend.focused_node(), Some(visible.raw()));
-    assert!(!backend.display_list().ops.is_empty());
+    assert!(backend.scene().live_op_count() > 0);
 
     {
         let mut tx = store.tx();
@@ -169,7 +169,7 @@ fn hidden_text_input_has_zero_layout_zero_paint_ops_no_hit_and_refuses_focus() {
     backend.commit(&store, &changes).unwrap();
     assert_eq!(backend.focused_node(), None);
     assert!(!backend.is_text_input(&store, visible));
-    assert!(backend.display_list().ops.is_empty());
+    assert_eq!(backend.scene().live_op_count(), 0);
     let vr = backend.layout_of(visible.raw()).expect("now-hidden layout");
     assert_eq!((vr.width, vr.height), (0.0, 0.0));
 }

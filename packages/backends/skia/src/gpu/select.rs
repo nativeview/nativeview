@@ -19,6 +19,7 @@ use super::{
     GpuSurfaceError, SkiaPluginContext, SoftwareFramePresenter, SwapchainExtent,
 };
 use crate::raster::PixelBuffer;
+use crate::retained::CompositorScene;
 use crate::text::CosmicTextEngine;
 use crate::DisplayList;
 
@@ -470,6 +471,17 @@ impl GpuFramePresenter for GpuSwapchain {
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError> {
         dispatch_swapchain_mut!(self, inner => GpuFramePresenter::render_display_list_with_plugins(inner, display_list, scale_factor, clear_color, hud_banner, plugins))
+    }
+
+    fn render_scene_with_plugins(
+        &mut self,
+        scene: &CompositorScene,
+        scale_factor: f32,
+        clear_color: ColorRgba,
+        hud_banner: Option<&str>,
+        plugins: Option<SkiaPluginContext<'_>>,
+    ) -> Result<(), GpuSurfaceError> {
+        dispatch_swapchain_mut!(self, inner => GpuFramePresenter::render_scene_with_plugins(inner, scene, scale_factor, clear_color, hud_banner, plugins))
     }
 
     fn submit_frame(&mut self) -> Result<(), GpuSurfaceError> {

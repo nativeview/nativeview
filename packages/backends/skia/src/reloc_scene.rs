@@ -37,6 +37,8 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     pub fn load_scene_reloc(&mut self, view: &SceneRelocView<'_>) -> Result<(), BackendError> {
         let vp = view.viewport();
         self.viewport = vp;
+        self.scene_active = false;
+        self.scene.clear();
         self.display_list.ops.clear();
         if view.nodes().is_empty() {
             return Ok(());

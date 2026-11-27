@@ -12,6 +12,7 @@ use super::{
     SkiaPluginContext, SwapchainExtent,
 };
 use crate::raster::PixelBuffer;
+use crate::retained::CompositorScene;
 use crate::DisplayList;
 
 /// Reads back a Skia [`Surface`] into a [`PixelBuffer`] reusing `scratch_rgba` to avoid
@@ -152,6 +153,20 @@ impl CpuSkiaSurface {
         canvas.clear(to_skia_color(clear_color));
         self.renderer
             .paint_display_list_opt_plugins(display_list, canvas, scale_factor, plugins);
+        Ok(())
+    }
+
+    pub fn render_scene_cached_with_plugins(
+        &mut self,
+        scene: &CompositorScene,
+        scale_factor: f32,
+        clear_color: ColorRgba,
+        plugins: Option<SkiaPluginContext<'_>>,
+    ) -> Result<(), GpuSurfaceError> {
+        let canvas = self.surface.canvas();
+        canvas.clear(to_skia_color(clear_color));
+        self.renderer
+            .paint_scene_opt_plugins(scene, canvas, scale_factor, plugins);
         Ok(())
     }
 
@@ -307,6 +322,33 @@ impl GpuFramePresenter for CpuSkiaSurface {
         canvas.clear(to_skia_color(clear_color));
         self.renderer
             .paint_display_list_opt_plugins(display_list, canvas, scale_factor, plugins);
+        if let Some(banner) = hud_banner {
+            self.renderer.paint_hud_banner(canvas, scale_factor, banner);
+        }
+        self.record_us = t0.elapsed().as_micros() as u64;
+        self.state = FrameLifecycleState::Rendered;
+        Ok(())
+    }
+
+    fn render_scene_with_plugins(
+        &mut self,
+        scene: &CompositorScene,
+        scale_factor: f32,
+        clear_color: ColorRgba,
+        hud_banner: Option<&str>,
+        plugins: Option<SkiaPluginContext<'_>>,
+    ) -> Result<(), GpuSurfaceError> {
+        if self.state != FrameLifecycleState::Begun {
+            return Err(GpuSurfaceError::InvalidFrameState {
+                expected: FrameLifecycleState::Begun.as_str(),
+                actual: self.state.as_str(),
+            });
+        }
+        let t0 = Instant::now();
+        let canvas = self.surface.canvas();
+        canvas.clear(to_skia_color(clear_color));
+        self.renderer
+            .paint_scene_opt_plugins(scene, canvas, scale_factor, plugins);
         if let Some(banner) = hud_banner {
             self.renderer.paint_hud_banner(canvas, scale_factor, banner);
         }

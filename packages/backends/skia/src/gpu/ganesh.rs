@@ -21,6 +21,7 @@ use super::{
     SkiaPluginContext, SwapchainExtent,
 };
 use crate::raster::PixelBuffer;
+use crate::retained::CompositorScene;
 use crate::DisplayList;
 
 /// Platform-specific Skia Ganesh swapchain & offscreen render-target hooks driven by
@@ -197,6 +198,35 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
         }
     }
 
+    /// Renders `scene` directly using this presenter's owned GPU-cached [`SkiaCanvasRenderer`]
+    /// and `DirectContext` with zero intermediate `DisplayList` allocation.
+    pub fn render_scene_cached_with_plugins(
+        &mut self,
+        scene: &CompositorScene,
+        scale_factor: f32,
+        clear_color: ColorRgba,
+        plugins: Option<SkiaPluginContext<'_>>,
+    ) -> Result<(), GpuSurfaceError> {
+        if let Some((surface, direct_context)) = self.inner.offscreen_surface_and_context_mut() {
+            let canvas = surface.canvas();
+            canvas.clear(to_skia_color(clear_color));
+            self.renderer.paint_scene_with_gpu_context(
+                scene,
+                canvas,
+                scale_factor,
+                plugins,
+                Some(direct_context),
+            );
+            direct_context
+                .flush_and_submit_surface(surface, SyncCpu::Yes)
+                .map_err(|e| GpuSurfaceError::FlushFailed(e.to_string()))?;
+            Ok(())
+        } else {
+            self.execute_scene_with_plugins(scene, scale_factor, clear_color, None, plugins)
+                .map(|_| ())
+        }
+    }
+
     /// Reads back pixels from an offscreen GPU render target into `target`.
     pub fn copy_to_pixel_buffer(&mut self, target: &mut PixelBuffer) -> Result<(), GpuSurfaceError> {
         if let Some((surface, direct_context)) = self.inner.offscreen_surface_and_context_mut() {
@@ -327,6 +357,39 @@ impl<S: NativeSwapchain> GpuFramePresenter for GaneshPresenter<S> {
         canvas.clear(to_skia_color(clear_color));
         self.renderer.paint_display_list_with_gpu_context(
             display_list,
+            canvas,
+            scale_factor,
+            plugins,
+            Some(direct_context),
+        );
+        if let Some(banner) = hud_banner {
+            self.renderer.paint_hud_banner(canvas, scale_factor, banner);
+        }
+        self.record_us = t0.elapsed().as_micros() as u64;
+        self.state = FrameLifecycleState::Rendered;
+        Ok(())
+    }
+
+    fn render_scene_with_plugins(
+        &mut self,
+        scene: &CompositorScene,
+        scale_factor: f32,
+        clear_color: ColorRgba,
+        hud_banner: Option<&str>,
+        plugins: Option<SkiaPluginContext<'_>>,
+    ) -> Result<(), GpuSurfaceError> {
+        if self.state != FrameLifecycleState::Begun {
+            return Err(GpuSurfaceError::InvalidFrameState {
+                expected: FrameLifecycleState::Begun.as_str(),
+                actual: self.state.as_str(),
+            });
+        }
+        let t0 = Instant::now();
+        let (surface, direct_context) = self.inner.active_surface_and_context_mut()?;
+        let canvas = surface.canvas();
+        canvas.clear(to_skia_color(clear_color));
+        self.renderer.paint_scene_with_gpu_context(
+            scene,
             canvas,
             scale_factor,
             plugins,
