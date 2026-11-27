@@ -26,15 +26,29 @@ pub(super) fn translate_rect(local: LayoutRect, wx: f32, wy: f32) -> LayoutRect 
     }
 }
 
+/// Snaps a world-space caret rect to physical device pixels and clamps horizontally inside
+/// `[wx + min_local_x, wx + max_local_x - snapped_w]` (assuming axis-aligned ancestor transforms).
 #[inline]
-pub(super) fn snap_world_rect(local: LayoutRect, wx: f32, wy: f32, scale: f32) -> LayoutRect {
+pub(super) fn snap_world_rect(
+    local: LayoutRect,
+    min_local_x: f32,
+    max_local_x: f32,
+    wx: f32,
+    wy: f32,
+    scale: f32,
+) -> LayoutRect {
+    let s = crate::text_cache::sanitize_scale(scale);
     let raw_x = local.x + wx;
     let raw_y = local.y + wy;
+    let snapped_w = (local.width * s).round().max(1.0) / s;
+    let min_x = wx + min_local_x;
+    let max_x = (wx + max_local_x - snapped_w).max(min_x);
+    let snapped_x = ((raw_x * s).round() / s).clamp(min_x, max_x);
     LayoutRect {
-        x: (raw_x * scale).round() / scale,
-        y: (raw_y * scale).round() / scale,
-        width: (local.width * scale).round().max(1.0) / scale,
-        height: (local.height * scale).round().max(1.0) / scale,
+        x: snapped_x,
+        y: (raw_y * s).round() / s,
+        width: snapped_w,
+        height: (local.height * s).round().max(1.0) / s,
     }
 }
 
@@ -504,9 +518,21 @@ impl ReplaySink for DisplayListSink<'_> {
                 radius,
                 color,
             }),
-            LocalPaintOp::FillSnappedRect { local_rect, color } => {
+            LocalPaintOp::FillSnappedRect {
+                local_rect,
+                min_local_x,
+                max_local_x,
+                color,
+            } => {
                 self.ops.push(PaintOp::FillRoundedRect {
-                    rect: snap_world_rect(local_rect, wx, wy, self.scale),
+                    rect: snap_world_rect(
+                        local_rect,
+                        min_local_x,
+                        max_local_x,
+                        wx,
+                        wy,
+                        self.scale,
+                    ),
                     radius: 0.0,
                     color,
                 });

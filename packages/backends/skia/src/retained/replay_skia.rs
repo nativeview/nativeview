@@ -47,7 +47,11 @@ impl ReplaySink for SkiaReplaySink<'_> {
         } else {
             1.0
         };
-        self.canvas.save_layer_alpha_f(None, safe);
+        if safe >= 0.999 {
+            self.canvas.save();
+        } else {
+            self.canvas.save_layer_alpha_f(None, safe);
+        }
         self.save_depth += 1;
     }
 
@@ -143,11 +147,16 @@ impl ReplaySink for SkiaReplaySink<'_> {
                     color,
                 );
             }
-            LocalPaintOp::FillSnappedRect { local_rect, color } => {
+            LocalPaintOp::FillSnappedRect {
+                local_rect,
+                min_local_x,
+                max_local_x,
+                color,
+            } => {
                 draw_fill_rrect(
                     self.canvas,
                     &mut self.paints.fill,
-                    snap_world_rect(local_rect, wx, wy, self.scale),
+                    snap_world_rect(local_rect, min_local_x, max_local_x, wx, wy, self.scale),
                     0.0,
                     color,
                 );

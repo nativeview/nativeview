@@ -191,7 +191,11 @@ impl SkiaCanvasRenderer {
                     } else {
                         1.0
                     };
-                    canvas.save_layer_alpha_f(None, safe_alpha);
+                    if safe_alpha >= 0.999 {
+                        canvas.save();
+                    } else {
+                        canvas.save_layer_alpha_f(None, safe_alpha);
+                    }
                     save_depth += 1;
                 }
                 PaintOp::Restore => {
@@ -475,5 +479,17 @@ impl SkiaCanvasRenderer {
         self.caches
             .borrow_mut()
             .set_base_typefaces_cap_for_test(max_entries);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_base_typefaces_byte_cap_for_test(&self, max_bytes: usize) {
+        self.caches
+            .borrow_mut()
+            .set_base_typefaces_byte_cap_for_test(max_bytes);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn plugin_scratch_capacities(&self) -> (usize, usize) {
+        self.caches.borrow().plugin_scratch_capacities()
     }
 }

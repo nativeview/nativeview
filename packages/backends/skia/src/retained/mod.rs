@@ -305,7 +305,12 @@ impl CompositorScene {
             }
             SceneDirtyKind::LayoutOrTree => {
                 self.stats.layout_tree_syncs += 1;
-                self.sync_full_tree(env, changes, vp_changed || plugin_base_epoch_changed);
+                self.sync_full_tree(
+                    env,
+                    changes,
+                    plugin_dirty_nodes,
+                    vp_changed || plugin_base_epoch_changed,
+                );
             }
         }
         kind
@@ -411,7 +416,7 @@ impl CompositorScene {
                     });
                 if now_none != prev_none {
                     self.stats.layout_tree_syncs += 1;
-                    self.sync_full_tree(env, &ChangeSet::default(), true);
+                    self.sync_full_tree(env, &ChangeSet::default(), &[], true);
                     return;
                 }
                 self.dirty_nodes_scratch.push(id);

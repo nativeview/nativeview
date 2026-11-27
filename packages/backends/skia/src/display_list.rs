@@ -350,7 +350,7 @@ pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
                 && let Some(ImageSrc::Url(url)) = store.resource::<ImageSrc>(src_res)
                 && !url.is_empty()
             {
-                let resolved = ImageCache::shared().resolve_handle(url);
+                let resolved = ImageCache::shared().resolve_cached_handle(url);
                 ops.push(PaintOp::DrawImage {
                     rect,
                     radius,

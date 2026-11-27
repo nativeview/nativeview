@@ -58,9 +58,12 @@ pub enum LocalPaintOp {
         color: ColorRgba,
     },
     /// Caret rectangle whose translated world coordinates snap to the physical pixel grid at
-    /// replay time (`(v * scale).round() / scale`), preserving pixel-exact parity across scrolls.
+    /// replay time (`(v * scale).round() / scale`), clamped horizontally inside `[min_local_x,
+    /// max_local_x]` so snapped carets never overhang their clip box.
     FillSnappedRect {
         local_rect: LayoutRect,
+        min_local_x: f32,
+        max_local_x: f32,
         color: ColorRgba,
     },
     FillRoundedRectGradient {

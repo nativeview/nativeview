@@ -6,6 +6,7 @@
 //! once into a position- and color-independent `skia_safe::TextBlob` cached in `SlabLru`.
 
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use nve_abi::Xxh64Hasher;
 use skia_safe::font::Edging;
@@ -20,13 +21,29 @@ use crate::text_cache::{FontFaceSource, TextLayoutParams};
 
 /// Maximum number of variable-weight `wght` variants retained inline per base [`Typeface`].
 pub(crate) const MAX_VARIANTS_PER_FACE: usize = 16;
+/// Byte budget charged to `base_typefaces` for a cached negative (failed) typeface entry.
+pub(crate) const FAILED_TYPEFACE_BYTES: usize = 64;
+
+/// Thin `AsRef<[u8]> + Send + 'static` owner passed to `skia_safe::Data::new_with_owner` so Skia
+/// borrows `fontdb`'s existing `Arc<Mmap>` (`SharedFile`) or `Arc<Vec<u8>>` (`Binary`) with zero
+/// byte copies, zero double-mmap, and zero TOCTOU path races.
+struct SharedFontBytes(Arc<dyn AsRef<[u8]> + Send + Sync>);
+
+impl AsRef<[u8]> for SharedFontBytes {
+    #[inline]
+    fn as_ref(&self) -> &[u8] {
+        (*self.0).as_ref()
+    }
+}
 
 /// How a cached base [`Typeface`] was backed when decoded into Skia.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TypefaceBacking {
-    /// Zero-copy OS `mmap` via `SkData::MakeFromFileName` (`fontdb::Source::File` / `SharedFile`).
+    /// Zero-copy OS `mmap` via `Data::new_with_owner` (`fontdb::Source::SharedFile`) or
+    /// `SkData::MakeFromFileName` (`fontdb::Source::File`).
     Mmap,
-    /// In-memory byte copy (`fontdb::Source::Binary`).
+    /// In-memory heap font buffer (`fontdb::Source::Binary`, zero-copy pinned via
+    /// `Data::new_with_owner` and bounded by `MAX_COPIED_TYPEFACE_BYTES`).
     Copied,
     /// Cached negative entry after font decoding failed (prevents per-frame retry storms).
     Failed,
@@ -39,6 +56,9 @@ pub(crate) struct BaseTypefaceEntry {
     pub(crate) wght_range: Option<(f32, f32)>,
     pub(crate) variants: Vec<(u32, Typeface)>,
     pub(crate) backing: TypefaceBacking,
+    /// Exact font data byte length reported in `RendererCacheStats::typeface_bytes` (even when
+    /// mmap faces charge `0` bytes toward `MAX_COPIED_TYPEFACE_BYTES`).
+    pub(crate) raw_bytes: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,9 +155,11 @@ pub(crate) fn resolve_typeface(
         };
         let clamped = (weight as f32).clamp(min_w, max_w);
         let wght_bits = clamped.to_bits();
-        if let Some((_, var_tf)) = entry.variants.iter().find(|(b, _)| *b == wght_bits) {
+        if let Some(pos) = entry.variants.iter().position(|(b, _)| *b == wght_bits) {
+            // Rotate hit to the back (MRU) so `remove(0)` evicts the least-recently-used variant.
+            entry.variants[pos..].rotate_left(1);
             *hits = hits.saturating_add(1);
-            return Some(var_tf.clone());
+            return entry.variants.last().map(|(_, tf)| tf.clone());
         }
         *misses = misses.saturating_add(1);
         let varied = derive_wght_variant(base_tf, clamped);
@@ -151,22 +173,28 @@ pub(crate) fn resolve_typeface(
     // 2. Cold miss: resolve source metadata WITHOUT holding the `FontSystem` mutex during decode.
     *misses = misses.saturating_add(1);
     let loaded = text_engine.resolve_face_source(face_id).and_then(|src| match src {
-        FontFaceSource::File {
-            path,
-            face_index,
-            byte_len,
-        } => {
+        FontFaceSource::File { path, face_index } => {
             let data = Data::from_filename(&path)?;
-            let actual_len = data.len().max(byte_len);
+            let actual_len = data.len();
             font_mgr
                 .new_from_data(data, Some(face_index))
                 .map(|tf| (tf, actual_len, TypefaceBacking::Mmap))
         }
-        FontFaceSource::Binary { data, face_index } => {
-            let bytes = (*data).as_ref();
+        FontFaceSource::Shared {
+            data,
+            face_index,
+            is_mmap,
+        } => {
+            let sk_data = Data::new_with_owner(SharedFontBytes(data));
+            let actual_len = sk_data.len();
+            let backing = if is_mmap {
+                TypefaceBacking::Mmap
+            } else {
+                TypefaceBacking::Copied
+            };
             font_mgr
-                .new_from_bytes(bytes, Some(face_index))
-                .map(|tf| (tf, bytes.len(), TypefaceBacking::Copied))
+                .new_from_data(sk_data, Some(face_index))
+                .map(|tf| (tf, actual_len, backing))
         }
     });
 
@@ -178,8 +206,9 @@ pub(crate) fn resolve_typeface(
                 wght_range: None,
                 variants: Vec::new(),
                 backing: TypefaceBacking::Failed,
+                raw_bytes: FAILED_TYPEFACE_BYTES,
             },
-            64,
+            FAILED_TYPEFACE_BYTES,
         );
         return None;
     };
@@ -188,6 +217,7 @@ pub(crate) fn resolve_typeface(
         params
             .iter()
             .find(|p| p.tag == Coordinate::wght)
+            .filter(|p| p.min.is_finite() && p.max.is_finite() && p.min < p.max)
             .map(|p| (p.min, p.max))
     });
 
@@ -199,6 +229,14 @@ pub(crate) fn resolve_typeface(
         (base_tf.clone(), Vec::new())
     };
 
+    let raw_bytes = raw_bytes_len.max(1);
+    // Mmap-backed faces share OS file pages (0 heap copy), so they charge `0` against the heap
+    // byte cap while `MAX_BASE_TYPEFACES` bounds entry count and `raw_bytes` reports exact size.
+    let heap_budget_bytes = match backing {
+        TypefaceBacking::Mmap => 0,
+        TypefaceBacking::Copied => raw_bytes,
+        TypefaceBacking::Failed => FAILED_TYPEFACE_BYTES,
+    };
     base_typefaces.insert(
         face_id,
         BaseTypefaceEntry {
@@ -206,8 +244,9 @@ pub(crate) fn resolve_typeface(
             wght_range,
             variants,
             backing,
+            raw_bytes,
         },
-        raw_bytes_len.max(1),
+        heap_budget_bytes,
     );
     Some(result_tf)
 }
@@ -258,6 +297,7 @@ pub(crate) fn get_or_build_text_blob(
         let mut builder = TextBlobBuilder::new();
         let glyphs = &shaped_scratch.glyphs;
         let mut i = 0usize;
+        let mut any_failed = false;
         while i < glyphs.len() {
             let run_font_id = glyphs[i].font_id;
             let run_fs_bits = glyphs[i].font_size.to_bits();
@@ -269,7 +309,7 @@ pub(crate) fn get_or_build_text_blob(
                 j += 1;
             }
             let run_slice = &glyphs[i..j];
-            if let Some(tf) = resolve_typeface(
+            let Some(tf) = resolve_typeface(
                 font_mgr,
                 text_engine,
                 base_typefaces,
@@ -277,28 +317,37 @@ pub(crate) fn get_or_build_text_blob(
                 params.font_weight,
                 typeface_hits,
                 typeface_misses,
-            ) {
-                let mut font = Font::from_typeface(tf, glyphs[i].font_size);
-                font.set_subpixel(true);
-                // Match swash unhinted grayscale AA so CPU/GPU Skia and software rasterization
-                // agree on glyph metrics, ink centroids, and coverage across fractional scales.
-                font.set_edging(Edging::AntiAlias);
-                font.set_hinting(FontHinting::None);
-                let (dst_glyphs, dst_pos) = builder.alloc_run_pos(&font, run_slice.len(), None);
-                for (k, g) in run_slice.iter().enumerate() {
-                    dst_glyphs[k] = g.glyph_id;
-                    dst_pos[k] = Point::new(g.x, g.y);
-                }
+            ) else {
+                // Abort building a partial blob if any run's face failed so secondary runs (e.g.
+                // emoji/CJK) are never silently dropped and cached; caller degrades to bitmap text.
+                any_failed = true;
+                break;
+            };
+            let mut font = Font::from_typeface(tf, glyphs[i].font_size);
+            font.set_subpixel(true);
+            // Parity trade-off: unhinted grayscale AA (`Edging::AntiAlias` + `FontHinting::None`)
+            // trades platform-specific LCD subpixel sharpening / grid-fitting for exact cross-OS
+            // and Software-vs-Skia glyph metrics, ink centroids, and fractional-HiDPI parity.
+            font.set_edging(Edging::AntiAlias);
+            font.set_hinting(FontHinting::None);
+            let (dst_glyphs, dst_pos) = builder.alloc_run_pos(&font, run_slice.len(), None);
+            for (k, g) in run_slice.iter().enumerate() {
+                dst_glyphs[k] = g.glyph_id;
+                dst_pos[k] = Point::new(g.x, g.y);
             }
             i = j;
         }
-        builder.make()
+        if any_failed {
+            None
+        } else {
+            builder.make()
+        }
     } else {
         None
     };
 
-    // Always cache the resulting entry (including partial blobs or `None` when a face failed)
-    // so broken fonts never trigger per-frame HarfBuzz shaping or mmap retry storms.
+    // Always cache the resulting entry (including `None` when any run's face failed) so broken
+    // fonts never trigger per-frame HarfBuzz shaping or mmap retry storms.
     let est_bytes = 128 + text.len() + shaped_scratch.glyphs.len() * 16;
     text_blobs.insert(
         key,

@@ -2,12 +2,13 @@
 //! and alignment support for fontless fallback environments).
 
 use nve_abi::ColorRgba;
-use nve_engine::LayoutRect;
+use nve_engine::{LayoutRect, TextMeasurer};
 
 use crate::font::{GLYPH_HEIGHT, GLYPH_WIDTH};
-use crate::text::TextAlign;
+use crate::text::{CosmicTextEngine, TextAlign};
 
-use super::PixelBuffer;
+use super::clip::ClipStack;
+use super::{fill_rounded_rect, stroke_rounded_rect_prim, PixelBuffer};
 
 /// Blends an 8-bit grayscale antialiased glyph mask into `pixels`.
 #[allow(clippy::too_many_arguments)]
@@ -208,8 +209,9 @@ pub(crate) fn blend_color_glyph(
     }
 }
 
-/// Embedded 5x7 bitmap fallback text rasterizer supporting `font_weight` (faux-bold at >= 600)
-/// and per-line `text_align` (`Left`, `Center`, `Right`).
+/// Embedded 5x7 bitmap fallback text rasterizer supporting `font_weight` (faux-bold at >= 600),
+/// per-line `text_align` (`Left`, `Center`, `Right`), and HiDPI `scale` (layout in logical coords,
+/// scaled to physical pixels at draw time to match `draw_bitmap_text_skia` identically).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_bitmap_text(
     buf: &mut PixelBuffer,
@@ -218,21 +220,33 @@ pub(crate) fn draw_bitmap_text(
     font_size: f32,
     font_weight: u16,
     text_align: TextAlign,
+    scale: f32,
     color: ColorRgba,
     opacity: f32,
     phys_clip: Option<[i32; 4]>,
 ) {
-    if text.is_empty() || !font_size.is_finite() || font_size <= 0.0 || color.a == 0 || opacity <= 0.0
+    if text.is_empty()
+        || !rect.x.is_finite()
+        || !rect.y.is_finite()
+        || !rect.width.is_finite()
+        || !rect.height.is_finite()
+        || !scale.is_finite()
+        || !opacity.is_finite()
+        || rect.width <= 0.0
+        || rect.height <= 0.0
+        || scale <= 0.0
+        || color.a == 0
+        || opacity <= 0.0
     {
         return;
     }
 
     let buf_w = buf.width() as i32;
     let buf_h = buf.height() as i32;
-    let mut clip_x0 = (rect.x.floor() as i32).max(0);
-    let mut clip_y0 = (rect.y.floor() as i32).max(0);
-    let mut clip_x1 = ((rect.x + rect.width).ceil() as i32).min(buf_w);
-    let mut clip_y1 = ((rect.y + rect.height).ceil() as i32).min(buf_h);
+    let mut clip_x0 = ((rect.x * scale).floor() as i32).max(0);
+    let mut clip_y0 = ((rect.y * scale).floor() as i32).max(0);
+    let mut clip_x1 = (((rect.x + rect.width) * scale).ceil() as i32).min(buf_w);
+    let mut clip_y1 = (((rect.y + rect.height) * scale).ceil() as i32).min(buf_h);
     if let Some([px0, py0, px1, py1]) = phys_clip {
         clip_x0 = clip_x0.max(px0);
         clip_y0 = clip_y0.max(py0);
@@ -250,17 +264,21 @@ pub(crate) fn draw_bitmap_text(
         font_weight,
         text_align,
         |gx, gy, glyph_w, glyph_h, bitmap| {
-            let x0 = (gx.floor() as i32).max(clip_x0);
-            let x1 = ((gx + glyph_w).ceil() as i32).min(clip_x1);
-            let y0 = (gy.floor() as i32).max(clip_y0);
-            let y1 = ((gy + glyph_h).ceil() as i32).min(clip_y1);
+            let pgx = gx * scale;
+            let pgy = gy * scale;
+            let pgw = glyph_w * scale;
+            let pgh = glyph_h * scale;
+            let x0 = (pgx.floor() as i32).max(clip_x0);
+            let x1 = ((pgx + pgw).ceil() as i32).min(clip_x1);
+            let y0 = (pgy.floor() as i32).max(clip_y0);
+            let y1 = ((pgy + pgh).ceil() as i32).min(clip_y1);
             if x0 >= x1 || y0 >= y1 {
                 return;
             }
-            let inv_w = GLYPH_WIDTH as f32 / glyph_w;
-            let inv_h = GLYPH_HEIGHT as f32 / glyph_h;
+            let inv_w = GLYPH_WIDTH as f32 / pgw;
+            let inv_h = GLYPH_HEIGHT as f32 / pgh;
             for py in y0..y1 {
-                let v = ((py as f32 + 0.5) - gy) * inv_h;
+                let v = ((py as f32 + 0.5) - pgy) * inv_h;
                 let row_idx = v.floor() as i32;
                 if row_idx < 0 || row_idx >= GLYPH_HEIGHT as i32 {
                     continue;
@@ -270,7 +288,7 @@ pub(crate) fn draw_bitmap_text(
                     continue;
                 }
                 for px in x0..x1 {
-                    let u = ((px as f32 + 0.5) - gx) * inv_w;
+                    let u = ((px as f32 + 0.5) - pgx) * inv_w;
                     let col_idx = u.floor() as i32;
                     if col_idx < 0 || col_idx >= GLYPH_WIDTH as i32 {
                         continue;
@@ -282,5 +300,69 @@ pub(crate) fn draw_bitmap_text(
                 }
             }
         },
+    );
+}
+
+/// Renders a compact floating diagnostic pill at the bottom-right corner of the buffer.
+pub fn draw_hud_banner(buffer: &mut PixelBuffer, scale_factor: f32, text: &str) {
+    if text.is_empty() || buffer.width() < 64 || buffer.height() < 32 {
+        return;
+    }
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let text_engine = CosmicTextEngine::shared();
+    let logical_font_size = 11.0f32;
+    let pad_x = 10.0f32;
+    let pad_y = 5.0f32;
+    let margin = 10.0f32;
+    let max_logical_w = (buffer.width() as f32 / scale - margin * 2.0 - pad_x * 2.0).max(16.0);
+    let (measured_w, measured_h) = text_engine.measure(text, logical_font_size, Some(max_logical_w));
+
+    let pill_w_logical =
+        (measured_w + pad_x * 2.0).min(buffer.width() as f32 / scale - margin * 2.0);
+    let pill_h_logical = measured_h + pad_y * 2.0;
+    let pill_x_logical = (buffer.width() as f32 / scale - pill_w_logical - margin).max(margin);
+    let pill_y_logical = (buffer.height() as f32 / scale - pill_h_logical - margin).max(margin);
+
+    let pill_rect = LayoutRect {
+        x: pill_x_logical * scale,
+        y: pill_y_logical * scale,
+        width: pill_w_logical * scale,
+        height: pill_h_logical * scale,
+    };
+    let clip = ClipStack::new(buffer.width(), buffer.height());
+    fill_rounded_rect(
+        buffer,
+        &clip,
+        pill_rect,
+        8.0 * scale,
+        ColorRgba::rgba(15, 23, 42, 220),
+        1.0,
+    );
+    stroke_rounded_rect_prim(
+        buffer,
+        &clip,
+        pill_rect,
+        8.0 * scale,
+        1.0 * scale,
+        ColorRgba::rgba(56, 189, 248, 180),
+        1.0,
+    );
+    text_engine.rasterize_text(
+        buffer,
+        LayoutRect {
+            x: pill_x_logical + pad_x,
+            y: pill_y_logical + pad_y,
+            width: (pill_w_logical - pad_x * 2.0).max(1.0),
+            height: (pill_h_logical - pad_y * 2.0).max(1.0),
+        },
+        text,
+        logical_font_size,
+        scale,
+        ColorRgba::rgb(226, 232, 240),
+        1.0,
     );
 }

@@ -176,16 +176,23 @@ mod native {
                 });
             });
 
-            // Prove warm DrawImage cost is independent of URI length (16 B vs 16 KiB data URI).
+            // Prove warm DrawImage cost is independent of URI length (16 B vs 16 KiB data URI),
+            // even when each handle is resolved BEFORE later sibling images are inserted!
             let short_uri = "nve-b://short16!".to_owned();
             let long_uri = format!("nve-b://{}", "x".repeat(16 * 1024));
+            let sibling_uri = "nve-b://sibling-inserted-after".to_owned();
             let cache = ImageCache::shared();
             cache
                 .insert_raw_rgba(&short_uri, 16, 16, vec![180u8; 16 * 16 * 4])
                 .expect("insert short uri img");
+            let short_handle = cache.resolve_cached_handle(&short_uri);
             cache
                 .insert_raw_rgba(&long_uri, 16, 16, vec![180u8; 16 * 16 * 4])
                 .expect("insert long uri img");
+            let long_handle = cache.resolve_cached_handle(&long_uri);
+            cache
+                .insert_raw_rgba(&sibling_uri, 16, 16, vec![120u8; 16 * 16 * 4])
+                .expect("insert sibling img after handle resolution");
             let short_dl = DisplayList {
                 ops: vec![PaintOp::DrawImage {
                     rect: LayoutRect {
@@ -195,7 +202,7 @@ mod native {
                         height: 32.0,
                     },
                     radius: 0.0,
-                    resolved: cache.resolve_handle(&short_uri),
+                    resolved: short_handle,
                     src: short_uri,
                     fit: ImageFit::Fill,
                 }],
@@ -209,7 +216,7 @@ mod native {
                         height: 32.0,
                     },
                     radius: 0.0,
-                    resolved: cache.resolve_handle(&long_uri),
+                    resolved: long_handle,
                     src: long_uri,
                     fit: ImageFit::Fill,
                 }],
@@ -221,6 +228,18 @@ mod native {
             img_cpu
                 .render_cached_with_plugins(&long_dl, 1.0, ColorRgba::BLACK, None)
                 .expect("warm long img");
+            img_cpu.reset_cache_stats();
+            img_cpu
+                .render_cached_with_plugins(&short_dl, 1.0, ColorRgba::BLACK, None)
+                .expect("verify short fast hit");
+            img_cpu
+                .render_cached_with_plugins(&long_dl, 1.0, ColorRgba::BLACK, None)
+                .expect("verify long fast hit");
+            assert_eq!(
+                img_cpu.cache_stats().image_fast_hits,
+                2,
+                "both pre-resolved handles must hit lock-free fast path after sibling insert"
+            );
             c.bench_function("skia_draw_image_warm_16b_uri", |b| {
                 b.iter(|| {
                     img_cpu
@@ -231,7 +250,7 @@ mod native {
                             None,
                         )
                         .expect("short uri draw");
-                    black_box(img_cpu.cache_stats().image_hits)
+                    black_box(img_cpu.cache_stats().image_fast_hits)
                 });
             });
             c.bench_function("skia_draw_image_warm_16kb_uri", |b| {
@@ -244,7 +263,7 @@ mod native {
                             None,
                         )
                         .expect("long uri draw");
-                    black_box(img_cpu.cache_stats().image_hits)
+                    black_box(img_cpu.cache_stats().image_fast_hits)
                 });
             });
         }

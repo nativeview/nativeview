@@ -85,7 +85,7 @@ pub use gpu::{
 pub use gpu::{GaneshPresenter, NativeSwapchain};
 pub use image_cache::{
     compute_image_placement, decode_image_uri, decode_png, encode_rgb_png, DecodedImage,
-    ImageCache, ImageDecodeError, ImageDrawPlacement, ImageSlotHandle,
+    ImageCache, ImageDecodeError, ImageDrawPlacement, ImageSlot, ImageSlotHandle,
 };
 pub use motion::MotionDriver;
 pub use nve_components::interaction::{

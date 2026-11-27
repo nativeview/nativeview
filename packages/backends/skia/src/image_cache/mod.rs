@@ -44,14 +44,50 @@ pub(crate) fn next_decoded_image_id() -> u64 {
     NEXT_DECODED_IMAGE_ID.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Sealed dense slot index inside [`ImageCache`] (`[INV:typed-domain-handles]`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ImageSlot(u32);
+
+impl ImageSlot {
+    #[inline]
+    pub(crate) const fn new(raw: u32) -> Self {
+        Self(raw)
+    }
+
+    #[inline]
+    pub(crate) const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
 /// Compact `Copy` handle referencing a decoded image slot in [`ImageCache`] without pinning
-/// `Arc<DecodedImage>`. Carries the `ImageCache::epoch()` at resolution time so warm frames
-/// validate in one relaxed atomic load with zero mutex locks and zero URI hashing.
+/// `Arc<DecodedImage>`. Fields and constructor are private to `image_cache` so external code
+/// cannot forge handles; warm frames validate liveness in one lock-free `Acquire` load on
+/// the per-slot atomic `decoded_id` table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ImageSlotHandle {
-    pub slot: u32,
-    pub decoded_id: u64,
-    pub cache_epoch: u64,
+    slot: ImageSlot,
+    decoded_id: u64,
+}
+
+impl ImageSlotHandle {
+    #[inline]
+    pub(crate) const fn new(slot: ImageSlot, decoded_id: u64) -> Self {
+        Self { slot, decoded_id }
+    }
+
+    /// Returns the sealed [`ImageSlot`] index for this handle.
+    #[inline]
+    pub const fn slot(self) -> ImageSlot {
+        self.slot
+    }
+
+    /// Returns the monotonic `DecodedImage` allocation identity bound to this handle.
+    #[inline]
+    pub const fn decoded_id(self) -> u64 {
+        self.decoded_id
+    }
 }
 
 /// Decoded straight-alpha (unpremultiplied) RGBA8888 image buffer.

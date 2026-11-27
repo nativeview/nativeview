@@ -512,6 +512,10 @@ mod cache_invalidation_tests;
 mod cache_pass2_tests;
 
 #[cfg(feature = "skia")]
+#[path = "cache_pass3_tests.rs"]
+mod cache_pass3_tests;
+
+#[cfg(feature = "skia")]
 #[path = "cache_parity_tests.rs"]
 mod cache_parity_tests;
 

@@ -145,7 +145,7 @@ fn emit_reloc_node(
             .image_src_of(node)
             .map_err(|e| BackendError::Internal(e.to_string()))?;
         if !src.is_empty() {
-            let resolved = crate::image_cache::ImageCache::shared().resolve_handle(src);
+            let resolved = crate::image_cache::ImageCache::shared().resolve_cached_handle(src);
             ops.push(PaintOp::DrawImage {
                 rect,
                 radius,

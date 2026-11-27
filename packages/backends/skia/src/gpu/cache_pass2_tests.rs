@@ -94,6 +94,10 @@ impl SkiaTableSystem for FixedColorParitySystem {
 fn binary_font_source_records_copied_backing_and_base_eviction_drops_variants() {
     let engine = CosmicTextEngine::shared();
     if !engine.has_system_fonts() {
+        assert!(
+            std::env::var_os("NVE_ALLOW_NO_SYSTEM_FONTS").is_some(),
+            "system fonts unavailable (set NVE_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
+        );
         return;
     }
 
@@ -101,9 +105,9 @@ fn binary_font_source_records_copied_backing_and_base_eviction_drops_variants() 
     //    source) and verify `TypefaceBacking::Copied` vs `Mmap` is tracked accurately.
     let mut runs = crate::text::SkiaShapedRuns::default();
     assert!(engine.shape_for_skia_runs("Abc 123", 16.0, 400, TextAlign::Left, None, 200.0, &mut runs));
-    let face_a = runs.glyphs.first().expect("shaped glyph").font_id;
+    let default_face = runs.glyphs.first().expect("shaped glyph").font_id;
     let raw_bytes = engine
-        .with_face_bytes(face_a, |bytes, _| bytes.to_vec())
+        .with_face_bytes(default_face, |bytes, _| bytes.to_vec())
         .expect("font face bytes");
 
     let mut bin_db = cosmic_text::fontdb::Database::new();
@@ -118,27 +122,39 @@ fn binary_font_source_records_copied_backing_and_base_eviction_drops_variants() 
     assert_eq!(bin_stats.typeface_copied_entries, 1);
     assert_eq!(bin_stats.typeface_mmap_entries, 0);
 
-    // 2. Find a second distinct face and verify evicting base face A drops all its inline
-    //    variants and causes re-resolving face A to record `typeface_misses == 1` (zero false hit).
-    let mut runs_b = crate::text::SkiaShapedRuns::default();
-    let mut face_b = None;
-    for sample in ["مرحبا", "🚀", "日本語", "BOLD 700"] {
-        let weight = if sample == "BOLD 700" { 700 } else { 400 };
-        engine.shape_for_skia_runs(sample, 16.0, weight, TextAlign::Left, None, 200.0, &mut runs_b);
-        if let Some(g) = runs_b.glyphs.iter().find(|g| g.font_id != face_a) {
-            face_b = Some(g.font_id);
+    // 2. Probe system fonts for a real variable-`wght` face so variant retention & eviction drop
+    //    are proven non-vacuously (`typeface_variant_entries >= 2` before eviction, `0` after).
+    let probe = SkiaCanvasRenderer::new();
+    let all_faces = engine.all_face_ids();
+    let mut var_face = None;
+    for &fid in &all_faces {
+        probe.clear_caches();
+        let _ = probe.resolve_typeface_for_test(fid, 300);
+        let _ = probe.resolve_typeface_for_test(fid, 700);
+        if probe.cache_stats().typeface_variant_entries >= 2 {
+            var_face = Some(fid);
             break;
         }
     }
-    let Some(face_b) = face_b else {
-        return;
-    };
+    let face_a = var_face.unwrap_or(default_face);
+    let face_b = all_faces
+        .iter()
+        .copied()
+        .find(|&fid| fid != face_a && probe.resolve_typeface_for_test(fid, 400).is_some())
+        .expect("need at least 2 distinct decodable system fonts");
 
     let renderer = SkiaCanvasRenderer::new();
     renderer.set_base_typefaces_cap_for_test(1);
+    assert!(renderer.resolve_typeface_for_test(face_a, 300).is_some());
     assert!(renderer.resolve_typeface_for_test(face_a, 400).is_some());
     assert!(renderer.resolve_typeface_for_test(face_a, 700).is_some());
     assert_eq!(renderer.cache_stats().typeface_entries, 1);
+    if var_face.is_some() {
+        assert!(
+            renderer.cache_stats().typeface_variant_entries >= 2,
+            "variable wght face must retain >= 2 inline variants before eviction"
+        );
+    }
 
     // Resolving face B evicts face A AND its inline variants.
     assert!(renderer.resolve_typeface_for_test(face_b, 400).is_some());
@@ -268,6 +284,10 @@ fn ink_metrics(buf: &PixelBuffer, x0: u32, y0: u32, x1: u32, y1: u32) -> (f64, f
 fn rendered_text_box_parity_across_rtl_emoji_ligatures_wrapped_and_fractional_scales() {
     let engine = CosmicTextEngine::shared();
     if !engine.has_system_fonts() {
+        assert!(
+            std::env::var_os("NVE_ALLOW_NO_SYSTEM_FONTS").is_some(),
+            "system fonts unavailable (set NVE_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
+        );
         return;
     }
 
@@ -425,15 +445,15 @@ fn fontless_bitmap_text_matches_between_software_and_cpu_skia() {
     let dl = DisplayList {
         ops: vec![
             PaintOp::DrawText {
-                rect: LayoutRect { x: 8.0, y: 8.0, width: 220.0, height: 28.0 },
-                text: "Regular 400 Left".to_owned(),
-                font_size: 14.0,
-                font_weight: 400,
+                rect: LayoutRect { x: 8.0, y: 8.0, width: 220.0, height: 24.0 },
+                text: "Small 8pt Bold".to_owned(),
+                font_size: 8.0,
+                font_weight: 700,
                 text_align: TextAlign::Left,
                 color: ColorRgba::WHITE,
             },
             PaintOp::DrawText {
-                rect: LayoutRect { x: 8.0, y: 40.0, width: 220.0, height: 28.0 },
+                rect: LayoutRect { x: 8.0, y: 36.0, width: 220.0, height: 28.0 },
                 text: "Bold 700 Center".to_owned(),
                 font_size: 14.0,
                 font_weight: 700,
@@ -441,7 +461,7 @@ fn fontless_bitmap_text_matches_between_software_and_cpu_skia() {
                 color: ColorRgba::rgb(56, 189, 248),
             },
             PaintOp::DrawText {
-                rect: LayoutRect { x: 8.0, y: 72.0, width: 220.0, height: 28.0 },
+                rect: LayoutRect { x: 8.0, y: 68.0, width: 220.0, height: 28.0 },
                 text: "Right Align".to_owned(),
                 font_size: 14.0,
                 font_weight: 700,
@@ -451,28 +471,33 @@ fn fontless_bitmap_text_matches_between_software_and_cpu_skia() {
         ],
     };
 
-    let mut soft = PixelBuffer::new(240, 110);
-    crate::raster::rasterize_display_list_with_text_engine(
-        &dl,
-        &mut soft,
-        1.0,
-        ColorRgba::BLACK,
-        engine.as_ref(),
-    );
+    for scale in [1.0f32, 1.25, 1.5, 2.0] {
+        let pw = (240.0 * scale).round() as u32;
+        let ph = (110.0 * scale).round() as u32;
+        let mut soft = PixelBuffer::new(pw, ph);
+        crate::raster::rasterize_display_list_with_text_engine(
+            &dl,
+            &mut soft,
+            scale,
+            ColorRgba::BLACK,
+            engine.as_ref(),
+        );
 
-    let mut cpu = CpuSkiaSurface::with_text_engine(240, 110, 1.0, engine).unwrap();
-    cpu.render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None)
-        .unwrap();
-    let mut skia = PixelBuffer::new(240, 110);
-    cpu.copy_to_pixel_buffer(&mut skia).unwrap();
+        let mut cpu =
+            CpuSkiaSurface::with_text_engine(pw, ph, scale, Arc::clone(&engine)).unwrap();
+        cpu.render_cached_with_plugins(&dl, scale, ColorRgba::BLACK, None)
+            .unwrap();
+        let mut skia = PixelBuffer::new(pw, ph);
+        cpu.copy_to_pixel_buffer(&mut skia).unwrap();
 
-    let report = compare_buffers(&soft, &skia);
-    assert!(
-        report.mae < 2.5,
-        "fontless bitmap text Software vs CPU Skia MAE too high: {:.3} (max={})",
-        report.mae,
-        report.max_diff
-    );
+        let report = compare_buffers(&soft, &skia);
+        assert!(
+            report.mae < 3.0,
+            "fontless bitmap text Software vs CPU Skia @{scale}x MAE too high: {:.3} (max={})",
+            report.mae,
+            report.max_diff
+        );
+    }
 }
 
 #[test]
@@ -571,7 +596,7 @@ fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
 #[cfg(feature = "skia-vulkan")]
 #[test]
 fn dropping_vulkan_swapchain_before_external_texture_image_does_not_uaf() {
-    use skia_safe::{gpu, images, AlphaType, ColorType, Data, ImageInfo};
+    use skia_safe::{gpu, images, AlphaType, ColorType, ConditionallySend, Data, ImageInfo};
     let cfg = GpuSurfaceConfig {
         width: 64,
         height: 64,
@@ -582,7 +607,13 @@ fn dropping_vulkan_swapchain_before_external_texture_image_does_not_uaf() {
     };
     let mut sw = match crate::VulkanSwapchain::new_offscreen(cfg) {
         Ok(sw) => sw,
-        Err(GpuSurfaceError::DeviceUnavailable(_)) => return,
+        Err(GpuSurfaceError::DeviceUnavailable(reason)) => {
+            if std::env::var_os("NVE_REQUIRE_VULKAN_PARITY").is_some() {
+                panic!("NVE_REQUIRE_VULKAN_PARITY=1 set but Vulkan unavailable: {reason}");
+            }
+            eprintln!("SKIP(dropping_vulkan_swapchain_before_external_texture_image_does_not_uaf): {reason}");
+            return;
+        }
         Err(other) => panic!("unexpected Vulkan init error: {other}"),
     };
     let info = ImageInfo::new((8, 8), ColorType::RGBA8888, AlphaType::Unpremul, None);
@@ -595,6 +626,17 @@ fn dropping_vulkan_swapchain_before_external_texture_image_does_not_uaf() {
         gpu::Budgeted::Yes,
     )
     .expect("GPU texture image");
+    assert!(
+        !sw.direct_context_mut().can_send(),
+        "external GPU texture must hold a GrDirectContext reference (can_send() == false)"
+    );
+    let leaked_before = crate::gpu::vulkan::leaked_device_owners_for_test();
     drop(sw);
+    let leaked_after = crate::gpu::vulkan::leaked_device_owners_for_test();
+    assert_eq!(
+        leaked_after,
+        leaked_before + 1,
+        "dropping VulkanSwapchain while external texture lives must take the safe leak path"
+    );
     drop(tex);
 }

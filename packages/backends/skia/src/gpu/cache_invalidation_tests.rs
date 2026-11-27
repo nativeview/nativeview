@@ -81,6 +81,10 @@ impl SkiaTableSystem for ResCountingSystem {
 fn base_typeface_cache_loads_face_once_with_exact_bytes_across_three_weights() {
     let engine = CosmicTextEngine::shared();
     if !engine.has_system_fonts() {
+        assert!(
+            std::env::var_os("NVE_ALLOW_NO_SYSTEM_FONTS").is_some(),
+            "system fonts unavailable (set NVE_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
+        );
         return;
     }
 
@@ -116,6 +120,10 @@ fn base_typeface_cache_loads_face_once_with_exact_bytes_across_three_weights() {
 fn failed_typeface_load_caches_failure_once_and_falls_back_to_bitmap_text() {
     let engine = Arc::new(CosmicTextEngine::new());
     if !engine.has_system_fonts() {
+        assert!(
+            std::env::var_os("NVE_ALLOW_NO_SYSTEM_FONTS").is_some(),
+            "system fonts unavailable (set NVE_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
+        );
         return;
     }
 
@@ -129,25 +137,26 @@ fn failed_typeface_load_caches_failure_once_and_falls_back_to_bitmap_text() {
             .is_none()
     );
 
-    // Inject typeface-load failure while HarfBuzz shaping succeeds: across 100 frames, the failed
-    // face must be attempted ONCE (zero retry storm) and text MUST stay visible via bitmap fallback.
-    engine.fail_face_bytes.store(true, Ordering::Relaxed);
-    let dl = DisplayList {
-        ops: vec![PaintOp::DrawText {
-            rect: LayoutRect {
-                x: 8.0,
-                y: 8.0,
-                width: 200.0,
-                height: 40.0,
-            },
-            text: "Fallback Visible".to_owned(),
-            font_size: 16.0,
-            font_weight: 600,
-            text_align: TextAlign::Left,
-            color: ColorRgba::rgb(248, 250, 252),
-        }],
-    };
-    for _ in 0..100 {
+    // Inject typeface-load failure while HarfBuzz shaping succeeds: draw 100 DISTINCT strings
+    // sharing the failed face (every string misses `text_blobs`, hitting `TypefaceBacking::Failed`)
+    // and assert the face load is attempted ONCE across all 100 strings while bitmap fallback paints.
+    engine.fail_face_load.store(true, Ordering::Relaxed);
+    for idx in 0..100u32 {
+        let dl = DisplayList {
+            ops: vec![PaintOp::DrawText {
+                rect: LayoutRect {
+                    x: 8.0,
+                    y: 8.0,
+                    width: 200.0,
+                    height: 40.0,
+                },
+                text: format!("Fallback Visible #{idx}"),
+                font_size: 16.0,
+                font_weight: 600,
+                text_align: TextAlign::Left,
+                color: ColorRgba::rgb(248, 250, 252),
+            }],
+        };
         surface
             .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None)
             .expect("failed font frame must not panic");
@@ -155,8 +164,9 @@ fn failed_typeface_load_caches_failure_once_and_falls_back_to_bitmap_text() {
     assert_eq!(
         engine.face_load_calls.load(Ordering::Relaxed),
         1,
-        "failed typeface load must be cached after 1 attempt across 100 frames"
+        "TypefaceBacking::Failed must prevent retries across 100 distinct strings"
     );
+    assert_eq!(surface.cache_stats().text_blob_misses, 100);
     let mut out = PixelBuffer::new(220, 60);
     surface.copy_to_pixel_buffer(&mut out).unwrap();
     assert!(
@@ -165,7 +175,7 @@ fn failed_typeface_load_caches_failure_once_and_falls_back_to_bitmap_text() {
     );
 
     // Clearing caches after recovery restores cached HarfBuzz TextBlob rendering cleanly.
-    engine.fail_face_bytes.store(false, Ordering::Relaxed);
+    engine.fail_face_load.store(false, Ordering::Relaxed);
     surface.renderer().clear_caches();
     let recovered = surface
         .renderer()
@@ -217,7 +227,7 @@ fn skia_image_cache_never_pins_evicted_decoded_images_and_invalidates_on_same_ur
             radius: 0.0,
             src: img_key.to_owned(),
             fit: ImageFit::Fill,
-            resolved: ImageCache::shared().resolve_handle(img_key),
+            resolved: ImageCache::shared().resolve_cached_handle(img_key),
         }],
     };
 
@@ -461,8 +471,33 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
         width: f32::NEG_INFINITY,
         height: -10.0,
     };
+    let all_nan_rect = LayoutRect {
+        x: f32::NAN,
+        y: f32::NAN,
+        width: f32::NAN,
+        height: f32::NAN,
+    };
     let dl = DisplayList {
         ops: vec![
+            PaintOp::FillRoundedRect {
+                rect: all_nan_rect,
+                radius: f32::NAN,
+                color: ColorRgba::WHITE,
+            },
+            PaintOp::StrokeRoundedRect {
+                rect: all_nan_rect,
+                radius: f32::NAN,
+                width: 2.0,
+                color: ColorRgba::WHITE,
+            },
+            PaintOp::DrawText {
+                rect: all_nan_rect,
+                text: "All NaN rect".to_owned(),
+                font_size: 14.0,
+                font_weight: 400,
+                text_align: TextAlign::Left,
+                color: ColorRgba::WHITE,
+            },
             PaintOp::DrawShadow {
                 rect: nan_rect,
                 radius: f32::NAN,
@@ -567,6 +602,16 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
     assert_eq!(soft_buf.get_rgb(26, 10), Some((0, 255, 0)));
     assert_eq!(soft_buf.get_rgb(10, 26), Some((0, 0, 255)));
     assert_eq!(soft_buf.get_rgb(26, 26), Some((255, 255, 0)));
+
+    // Also exercise fontless bitmap text path with all-NaN rect & opacity.
+    let fontless = CosmicTextEngine::new_without_system_fonts();
+    crate::raster::rasterize_display_list_with_text_engine(
+        &dl,
+        &mut soft_buf,
+        1.0,
+        ColorRgba::BLACK,
+        &fontless,
+    );
 
     let renderer = SkiaCanvasRenderer::new();
     let _ = renderer.build_cached_text_blob("NegZero", 16.0, 400, TextAlign::Left, Some(0.0), 0.0);

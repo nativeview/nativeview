@@ -138,10 +138,31 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let Some((rows, owners, row_count)) = store.table_storage(slot) else {
             return;
         };
-        let Some(desc) = store.table_desc(slot) else {
-            if row_count == 0 {
-                return;
+        let total_changed = changes.resources_defined.len() + changes.resources_released.len();
+        if total_changed == 0 || row_count == 0 {
+            return;
+        }
+        // Build an O(1) hash set when many resources changed in one commit; keep tiny commits
+        // zero-allocation via direct linear lookup.
+        let changed_set = (total_changed > 4).then(|| {
+            let mut set = std::collections::HashSet::with_capacity_and_hasher(
+                total_changed,
+                crate::slab_lru::FastBuildHasher,
+            );
+            set.extend(changes.resources_defined.iter().copied());
+            set.extend(changes.resources_released.iter().copied());
+            set
+        });
+        let is_changed = |rid: nve_store::ResourceId| -> bool {
+            if let Some(ref set) = changed_set {
+                set.contains(&rid)
+            } else {
+                changes.resources_defined.contains(&rid)
+                    || changes.resources_released.contains(&rid)
             }
+        };
+
+        let Some(desc) = store.table_desc(slot) else {
             let words_per_row = rows.len() / row_count;
             if words_per_row == 0 {
                 return;
@@ -155,9 +176,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 let row_slice = &rows[row_base..row_base + words_per_row];
                 let references_changed = row_slice.iter().any(|&word| {
                     let rid = nve_store::ResourceId(word);
-                    !rid.is_none()
-                        && (changes.resources_defined.contains(&rid)
-                            || changes.resources_released.contains(&rid))
+                    !rid.is_none() && is_changed(rid)
                 });
                 if references_changed {
                     let owner = StoreNodeId(raw_owner);
@@ -184,10 +203,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 m &= m - 1;
                 if let Some(&word) = rows.get(row_base + w) {
                     let rid = nve_store::ResourceId(word);
-                    if !rid.is_none()
-                        && (changes.resources_defined.contains(&rid)
-                            || changes.resources_released.contains(&rid))
-                    {
+                    if !rid.is_none() && is_changed(rid) {
                         let owner = StoreNodeId(raw_owner);
                         self.bump_plugin_epoch(owner);
                         dirty_out.push(owner);

@@ -96,9 +96,14 @@ mod imp {
         fn drop(&mut self) {
             let _ = self.direct_context.flush_submit_and_sync_cpu();
             if let D3D12Target::Window(win) = &mut self.target {
+                // Window surfaces wrap DXGI swapchain backbuffers and must release COM refs
+                // BEFORE `release_resources_and_abandon()` and swapchain destruction.
                 win.buffers.clear();
                 win.active_index = None;
             }
+            // Note: `D3D12Target::Offscreen { surface }` owns a Skia-managed D3D12 texture;
+            // Rust drops `target` right after `Drop::drop` (before `direct_context` and
+            // `_backend_context`), and Skia safely releases offscreen surfaces after abandon.
             self.direct_context.release_resources_and_abandon();
         }
     }
@@ -115,6 +120,7 @@ mod imp {
             matches!(self.target, D3D12Target::Window(_))
         }
 
+        #[cfg(all(test, feature = "skia-vulkan"))]
         fn direct_context_mut(&mut self) -> &mut DirectContext {
             &mut self.direct_context
         }

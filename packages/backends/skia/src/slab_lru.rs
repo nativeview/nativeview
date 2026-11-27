@@ -275,8 +275,18 @@ where
         K: Borrow<Q>,
         Q: Hash + Eq + ?Sized,
     {
+        self.peek_slot_and_value(key).map(|(_, v)| v)
+    }
+
+    /// Looks up `key`, returning its stable dense slot index and value without modifying recency.
+    #[inline]
+    pub fn peek_slot_and_value<Q>(&self, key: &Q) -> Option<(u32, &V)>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
         let idx = *self.index.get(key)?;
-        self.slots[idx as usize].as_ref().map(|s| &s.value)
+        self.slots[idx as usize].as_ref().map(|s| (idx, &s.value))
     }
 
     /// Inserts `(key, value)` accounting for `bytes` under both `max_entries` and `max_bytes`.
@@ -290,6 +300,19 @@ where
     /// Inserts `(key, value)` and returns `(Option<slot>, evicted_count)`. When `key` already
     /// exists and `bytes <= max_bytes`, its existing dense slot index is preserved in-place.
     pub fn insert_with_slot(&mut self, key: K, value: V, bytes: usize) -> (Option<u32>, usize) {
+        self.insert_with_slot_and_evict(key, value, bytes, |_| {})
+    }
+
+    /// Inserts `(key, value)`, invoking `on_evict(slot_idx)` for every slot cleared by eviction
+    /// or oversized replacement. Preserves `key`'s existing dense slot index when overwritten
+    /// in-place with `bytes <= max_bytes`.
+    pub fn insert_with_slot_and_evict(
+        &mut self,
+        key: K,
+        value: V,
+        bytes: usize,
+        mut on_evict: impl FnMut(u32),
+    ) -> (Option<u32>, usize) {
         let mut reuse_idx: Option<u32> = None;
         if let Some(existing_idx) = self.index.remove(&key) {
             self.unlink(existing_idx);
@@ -301,6 +324,7 @@ where
                 reuse_idx = Some(existing_idx);
             } else {
                 self.free.push(existing_idx);
+                on_evict(existing_idx);
             }
         }
 
@@ -315,9 +339,10 @@ where
         while self.len > 0
             && (self.len >= self.max_entries || self.live_bytes > max_live_before_insert)
         {
-            if !self.evict_tail() {
+            let Some(evicted_idx) = self.evict_tail() else {
                 break;
-            }
+            };
+            on_evict(evicted_idx);
             evicted += 1;
         }
 
@@ -406,10 +431,10 @@ where
         prev_len
     }
 
-    fn evict_tail(&mut self) -> bool {
+    fn evict_tail(&mut self) -> Option<u32> {
         let tail_idx = self.tail;
         if tail_idx == NONE {
-            return false;
+            return None;
         }
         self.unlink(tail_idx);
         if let Some(old) = self.slots[tail_idx as usize].take() {
@@ -418,9 +443,9 @@ where
             self.len = self.len.saturating_sub(1);
             self.free.push(tail_idx);
             self.evictions = self.evictions.saturating_add(1);
-            true
+            Some(tail_idx)
         } else {
-            false
+            None
         }
     }
 

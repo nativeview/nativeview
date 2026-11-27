@@ -62,9 +62,15 @@ pub(super) struct VulkanDeviceOwner {
     pub(super) skip_destroy: bool,
 }
 
+#[cfg(test)]
+pub(super) static VULKAN_LEAKED_DEVICE_OWNERS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 impl Drop for VulkanDeviceOwner {
     fn drop(&mut self) {
         if self.skip_destroy {
+            #[cfg(test)]
+            VULKAN_LEAKED_DEVICE_OWNERS.fetch_add(1, std::sync::atomic::Ordering::Release);
             eprintln!(
                 "[nve-backend-skia] Vulkan GrDirectContext still has external references at \
                  swapchain drop; leaking VkDevice/VkInstance/libvulkan to prevent use-after-free"
@@ -110,7 +116,6 @@ impl InstanceGuard {
 impl Drop for InstanceGuard {
     fn drop(&mut self) {
         if self.active {
-            self.active = false;
             // SAFETY: Partial initialization failed before ownership transfer; child handles
             // dropped first and `self.instance` is destroyed and dropped exactly once here.
             unsafe {
@@ -149,7 +154,6 @@ impl<'a> SurfaceGuard<'a> {
 impl Drop for SurfaceGuard<'_> {
     fn drop(&mut self) {
         if self.active {
-            self.active = false;
             // SAFETY: Partial initialization failed; `self.surface` belongs to `self.loader` and outlives swapchain.
             unsafe { self.loader.destroy_surface(self.surface, None) };
         }
@@ -184,10 +188,10 @@ impl DeviceGuard {
 impl Drop for DeviceGuard {
     fn drop(&mut self) {
         if self.active {
-            self.active = false;
-            // SAFETY: Partial initialization failed; all child device objects dropped first and
-            // `self.device` is destroyed and dropped exactly once here.
+            // SAFETY: Partial initialization failed; wait for device idle before destroying
+            // `self.device` and dropping the wrapper exactly once here.
             unsafe {
+                let _ = self.device.device_wait_idle();
                 self.device.destroy_device(None);
                 ManuallyDrop::drop(&mut self.device);
             }
@@ -222,7 +226,6 @@ impl<'a> SwapchainGuard<'a> {
 impl Drop for SwapchainGuard<'_> {
     fn drop(&mut self) {
         if self.active {
-            self.active = false;
             // SAFETY: Partial initialization failed; swapchain has no live images wrapped by Skia.
             unsafe { self.loader.destroy_swapchain(self.swapchain, None) };
         }

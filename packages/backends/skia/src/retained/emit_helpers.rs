@@ -227,6 +227,8 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             } else {
                 arenas.ops.push(LocalPaintOp::FillSnappedRect {
                     local_rect: caret_local,
+                    min_local_x: text_rect.x,
+                    max_local_x: text_rect.x + text_rect.width,
                     color: FOCUS_RING_COLOR,
                 });
             }

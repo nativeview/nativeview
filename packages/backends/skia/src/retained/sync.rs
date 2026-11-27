@@ -260,6 +260,7 @@ impl CompositorScene {
         &mut self,
         env: &SceneSyncEnv<'_, L>,
         changes: &ChangeSet,
+        plugin_dirty_nodes: &[StoreNodeId],
         force_reemit: bool,
     ) {
         self.live_epoch = self.live_epoch.wrapping_add(1).max(1);
@@ -282,6 +283,9 @@ impl CompositorScene {
         }
         for cmd in &changes.commands {
             mark_touched(&mut self.touched_epoch_marks, cmd.node, cur_touched);
+        }
+        for &id in plugin_dirty_nodes {
+            mark_touched(&mut self.touched_epoch_marks, id, cur_touched);
         }
 
         self.props.sticky_chunks.clear();

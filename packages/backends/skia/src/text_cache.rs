@@ -379,77 +379,88 @@ impl SkiaShapedRuns {
 }
 
 /// Backing source for a `fontdb` face resolved without holding the `FontSystem` mutex during
-/// Skia `Typeface` construction (enabling zero-copy `SkData::MakeFromFileName` mmap for file
-/// faces while copying only in-memory `Binary` sources).
+/// Skia `Typeface` construction:
+/// - `Shared` wraps `fontdb`'s existing `Arc<Mmap>` (`Source::SharedFile`) or `Arc<Vec<u8>>`
+///   (`Source::Binary`) zero-copy via `skia_safe::Data::new_with_owner` (zero double-mmap, zero
+///   heap copy, zero TOCTOU path races).
+/// - `File` maps unshared on-disk `Source::File` faces lazily via `SkData::MakeFromFileName`.
 pub enum FontFaceSource {
     File {
         path: std::path::PathBuf,
         face_index: u32,
-        byte_len: usize,
     },
-    Binary {
+    Shared {
         data: Arc<dyn AsRef<[u8]> + Send + Sync>,
         face_index: u32,
+        is_mmap: bool,
     },
 }
 
 impl crate::text::CosmicTextEngine {
     /// Resolves the backing [`FontFaceSource`] for `face_id`, releasing the `FontSystem` mutex
-    /// BEFORE any file metadata query or Skia typeface decoding occurs.
+    /// BEFORE any Skia typeface decoding occurs.
     pub fn resolve_face_source(&self, face_id: cosmic_text::fontdb::ID) -> Option<FontFaceSource> {
         #[cfg(test)]
         {
             self.face_load_calls
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if self
-                .fail_face_bytes
+                .fail_face_load
                 .load(std::sync::atomic::Ordering::Relaxed)
             {
                 return None;
             }
-        }
-        enum RawSource {
-            File(std::path::PathBuf, u32),
-            Binary(Arc<dyn AsRef<[u8]> + Send + Sync>, u32),
-        }
-        let raw = {
-            let font_system = self.lock_font_system();
-            let face = font_system.db().face(face_id)?;
-            match &face.source {
-                cosmic_text::fontdb::Source::File(path)
-                | cosmic_text::fontdb::Source::SharedFile(path, _) => {
-                    RawSource::File(path.clone(), face.index)
-                }
-                cosmic_text::fontdb::Source::Binary(data) => {
-                    RawSource::Binary(Arc::clone(data), face.index)
-                }
+            if self
+                .fail_only_face_id
+                .lock()
+                .ok()
+                .is_some_and(|g| *g == Some(face_id))
+            {
+                return None;
             }
-        };
-        match raw {
-            RawSource::File(path, face_index) => {
-                let byte_len = std::fs::metadata(&path).map(|m| m.len() as usize).unwrap_or(0);
-                Some(FontFaceSource::File {
-                    path,
-                    face_index,
-                    byte_len,
-                })
-            }
-            RawSource::Binary(data, face_index) => Some(FontFaceSource::Binary { data, face_index }),
+        }
+        let font_system = self.lock_font_system();
+        let face = font_system.db().face(face_id)?;
+        match &face.source {
+            cosmic_text::fontdb::Source::File(path) => Some(FontFaceSource::File {
+                path: path.clone(),
+                face_index: face.index,
+            }),
+            cosmic_text::fontdb::Source::SharedFile(_, data) => Some(FontFaceSource::Shared {
+                data: Arc::clone(data),
+                face_index: face.index,
+                is_mmap: true,
+            }),
+            cosmic_text::fontdb::Source::Binary(data) => Some(FontFaceSource::Shared {
+                data: Arc::clone(data),
+                face_index: face.index,
+                is_mmap: false,
+            }),
         }
     }
 
-    /// Invokes `f(bytes, face_index)` with the raw font file bytes backing `face_id`.
+    /// Invokes `f(bytes, face_index)` with the raw font file bytes backing `face_id` (tests only).
+    #[cfg(test)]
     pub fn with_face_bytes<R>(
         &self,
         face_id: cosmic_text::fontdb::ID,
         f: impl FnOnce(&[u8], u32) -> R,
     ) -> Option<R> {
-        #[cfg(test)]
-        if self.fail_face_bytes.load(std::sync::atomic::Ordering::Relaxed) {
+        if self
+            .fail_face_load
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
             return None;
         }
         let font_system = self.lock_font_system();
         font_system.db().with_face_data(face_id, f)
+    }
+
+    /// Returns all loaded `fontdb::ID`s in this engine's font database (tests only).
+    #[cfg(test)]
+    pub fn all_face_ids(&self) -> Vec<cosmic_text::fontdb::ID> {
+        let font_system = self.lock_font_system();
+        font_system.db().faces().map(|f| f.id).collect()
     }
 
     /// Shapes `text` into text-box-local logical glyph positions `(0..w, 0..h)` matching the

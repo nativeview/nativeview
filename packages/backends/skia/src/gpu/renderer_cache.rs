@@ -18,7 +18,7 @@ use super::skia_graphics::GradientScratch;
 use super::text_blob::{
     get_or_build_text_blob, BaseTypefaceEntry, CachedTextBlob, TextBlobKey, TypefaceBacking,
 };
-use crate::image_cache::DecodedImage;
+use crate::image_cache::{DecodedImage, ImageSlot};
 use crate::raster::PixelBuffer;
 use crate::slab_lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
 use crate::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry};
@@ -26,6 +26,9 @@ use crate::text::{CosmicTextEngine, SkiaShapedRuns, TextAlign};
 use crate::text_cache::canonical_f32;
 
 pub(crate) const MAX_BASE_TYPEFACES: usize = 128;
+/// Heap byte budget for in-memory (`Binary`) typefaces in `base_typefaces`; OS-mmap faces charge
+/// `0` bytes toward this cap so large color emoji fonts are never evicted by heap budget.
+pub(crate) const MAX_COPIED_TYPEFACE_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_TEXT_BLOBS: usize = 2048;
 pub(crate) const MAX_TEXT_BLOB_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_SKIA_IMAGES: usize = 256;
@@ -47,6 +50,8 @@ pub struct RendererCacheStats {
     pub typeface_hits: u64,
     pub typeface_misses: u64,
     pub image_hits: u64,
+    /// Subset of `image_hits` satisfied via the lock-free per-slot [`ImageSlotHandle`] fast path.
+    pub image_fast_hits: u64,
     pub image_misses: u64,
     pub image_uploads: u64,
     pub plugin_hits: u64,
@@ -65,7 +70,6 @@ pub struct RendererCacheStats {
     pub plugin_entries: usize,
     pub mask_filter_entries: usize,
     pub typeface_bytes: usize,
-    pub typeface_variant_bytes: usize,
     pub text_blob_bytes: usize,
     pub image_bytes: usize,
     pub plugin_bytes: usize,
@@ -75,7 +79,7 @@ pub struct RendererCacheStats {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct SkiaImageKey {
-    slot: u32,
+    slot: ImageSlot,
     context_tag: u32,
 }
 
@@ -128,12 +132,11 @@ pub(crate) struct SkiaRendererCaches {
 impl SkiaRendererCaches {
     pub(crate) fn new() -> Self {
         Self {
-            // Base typefaces are mmap-backed for system files (zero heap copy); bound ONLY by
-            // `MAX_BASE_TYPEFACES` entries (`max_bytes = usize::MAX`) so large color emoji fonts
-            // are never evicted by byte cap while `live_bytes()` still reports real font bytes.
+            // Mmap faces charge 0 bytes toward `MAX_COPIED_TYPEFACE_BYTES` (bounded by
+            // `MAX_BASE_TYPEFACES`), while heap-backed `Binary` faces are strictly bounded by both.
             base_typefaces: SlabLru::with_initial_capacity_and_hasher(
                 MAX_BASE_TYPEFACES,
-                usize::MAX,
+                MAX_COPIED_TYPEFACE_BYTES,
                 16,
                 FastBuildHasher,
             ),
@@ -179,7 +182,8 @@ impl SkiaRendererCaches {
         let mut s = self.stats;
         s.text_blob_entries = self.text_blobs.len();
         s.typeface_entries = self.base_typefaces.len();
-        let (mut mmap_count, mut copied_count, mut variant_count) = (0usize, 0usize, 0usize);
+        let (mut mmap_count, mut copied_count, mut variant_count, mut raw_typeface_bytes) =
+            (0usize, 0usize, 0usize, 0usize);
         for entry in self.base_typefaces.values() {
             match entry.backing {
                 TypefaceBacking::Mmap => mmap_count += 1,
@@ -187,6 +191,7 @@ impl SkiaRendererCaches {
                 TypefaceBacking::Failed => {}
             }
             variant_count += entry.variants.len();
+            raw_typeface_bytes = raw_typeface_bytes.saturating_add(entry.raw_bytes);
         }
         s.typeface_mmap_entries = mmap_count;
         s.typeface_copied_entries = copied_count;
@@ -199,14 +204,12 @@ impl SkiaRendererCaches {
             + self.images.evictions()
             + self.plugins.evictions()
             + self.mask_filters.evictions();
-        s.typeface_bytes = self.base_typefaces.live_bytes();
-        s.typeface_variant_bytes = variant_count * 256;
+        s.typeface_bytes = raw_typeface_bytes;
         s.text_blob_bytes = self.text_blobs.live_bytes();
         s.image_bytes = self.images.live_bytes();
         s.plugin_bytes = self.plugins.live_bytes();
         s.mask_filter_bytes = self.mask_filters.live_bytes();
         s.live_bytes = s.typeface_bytes
-            + s.typeface_variant_bytes
             + s.text_blob_bytes
             + s.image_bytes
             + s.plugin_bytes
@@ -313,11 +316,11 @@ impl SkiaRendererCaches {
         Some(filter)
     }
 
-    /// Lock-free, zero-URI-hashing warm lookup by `(slot, decoded_id, context_tag)`.
+    /// Lock-free, zero-URI-hashing warm lookup by `(ImageSlot, decoded_id, context_tag)`.
     #[inline]
     pub(crate) fn get_cached_image_by_slot(
         &mut self,
-        slot: u32,
+        slot: ImageSlot,
         decoded_id: u64,
         context_tag: u32,
     ) -> Option<(Image, u32, u32)> {
@@ -327,27 +330,30 @@ impl SkiaRendererCaches {
             return None;
         }
         self.stats.image_hits = self.stats.image_hits.saturating_add(1);
+        self.stats.image_fast_hits = self.stats.image_fast_hits.saturating_add(1);
         Some((entry.image.clone(), entry.width, entry.height))
     }
 
-    /// Looks up or uploads `decoded` into `SkiaImageCache` keyed by `(slot, context_tag)`,
+    /// Looks up or uploads `decoded` into `SkiaImageCache` keyed by `(ImageSlot, context_tag)`,
     /// overwriting any prior `decoded_id` for that slot in-place (zero stale texture pileup on
-    /// repeated URI swaps).
+    /// repeated URI swaps). Oversized uncached images (`slot == None`) bypass cache insertion.
     pub(crate) fn get_or_upload_image_for_slot(
         &mut self,
-        slot: u32,
+        slot: Option<ImageSlot>,
         decoded: &DecodedImage,
         context_tag: u32,
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         direct_context: Option<&mut DirectContext>,
     ) -> Option<Image> {
-        let key = SkiaImageKey { slot, context_tag };
         let decoded_id = decoded.id();
-        if let Some(entry) = self.images.get_mut(&key)
-            && entry.decoded_id == decoded_id
-        {
-            self.stats.image_hits = self.stats.image_hits.saturating_add(1);
-            return Some(entry.image.clone());
+        if let Some(slot) = slot {
+            let key = SkiaImageKey { slot, context_tag };
+            if let Some(entry) = self.images.get_mut(&key)
+                && entry.decoded_id == decoded_id
+            {
+                self.stats.image_hits = self.stats.image_hits.saturating_add(1);
+                return Some(entry.image.clone());
+            }
         }
         self.stats.image_misses = self.stats.image_misses.saturating_add(1);
 
@@ -379,7 +385,8 @@ impl SkiaRendererCaches {
         #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
         let (final_img, gpu_backed) = (raster, false);
 
-        if slot != u32::MAX {
+        if let Some(slot) = slot {
+            let key = SkiaImageKey { slot, context_tag };
             let bytes = decoded.rgba.len().max(64);
             self.images.insert(
                 key,
@@ -549,9 +556,24 @@ impl SkiaRendererCaches {
     pub(crate) fn set_base_typefaces_cap_for_test(&mut self, max_entries: usize) {
         self.base_typefaces = SlabLru::with_initial_capacity_and_hasher(
             max_entries,
-            usize::MAX,
+            MAX_COPIED_TYPEFACE_BYTES,
             max_entries.min(16),
             FastBuildHasher,
         );
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_base_typefaces_byte_cap_for_test(&mut self, max_bytes: usize) {
+        self.base_typefaces = SlabLru::with_initial_capacity_and_hasher(
+            MAX_BASE_TYPEFACES,
+            max_bytes,
+            16,
+            FastBuildHasher,
+        );
+    }
+
+    #[cfg(test)]
+    pub(crate) fn plugin_scratch_capacities(&self) -> (usize, usize) {
+        (self.plugin_buf.pixel_capacity(), self.plugin_rgba.capacity())
     }
 }

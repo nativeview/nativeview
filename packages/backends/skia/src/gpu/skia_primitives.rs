@@ -307,15 +307,17 @@ pub(crate) fn draw_image_cached(
         return;
     }
     let shared_cache = ImageCache::shared();
-    // Fast path: pre-resolved `ImageSlotHandle` + matching `ImageCache::epoch()` avoids BOTH the
-    // global mutex lock AND URI hashing completely (draw cost independent of URI length).
+    // Fast path: pre-resolved `ImageSlotHandle` validated by one per-slot atomic `Acquire` load
+    // avoids BOTH the global mutex lock AND URI hashing completely (and survives unrelated image
+    // inserts and oversized uncached draws).
     let (sk_img, img_w, img_h) = if let Some(handle) = resolved
-        && handle.cache_epoch == shared_cache.epoch()
-        && let Some(hit) = caches.get_cached_image_by_slot(handle.slot, handle.decoded_id, context_tag)
+        && shared_cache.is_handle_live(handle)
+        && let Some(hit) =
+            caches.get_cached_image_by_slot(handle.slot(), handle.decoded_id(), context_tag)
     {
         hit
     } else {
-        let Ok((slot, decoded, _)) = shared_cache.get_or_decode_with_slot(src) else {
+        let Ok((slot, decoded)) = shared_cache.get_or_decode_with_slot(src) else {
             return;
         };
         let Some(sk_img) = caches.get_or_upload_image_for_slot(

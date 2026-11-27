@@ -48,8 +48,7 @@ mod imp {
             backend_semaphores, vk, DirectContext, FlushInfo, SemaphoresSubmitted, SubmitInfo,
             SyncCpu,
         },
-        wrapper::PointerWrapper,
-        Surface,
+        ConditionallySend, Surface,
     };
 
     use super::guards::{
@@ -157,22 +156,10 @@ mod imp {
             self.direct_context.release_resources_and_abandon();
             // If an external Skia handle (e.g. a GPU texture `Image`) still retains a reference
             // to `GrDirectContext`, destroying `VkDevice` / unloading `libvulkan` before that
-            // external handle drops would use-after-free. Leak the device owner safely instead.
-            // SAFETY: `C_SkRefCntBase_unique` is exported by `skia-bindings` (linked via
-            // `skia-safe`) and checks `SkRefCntBase::unique()` on a live refcounted object.
-            unsafe extern "C" {
-                fn C_SkRefCntBase_unique(self_: *const std::ffi::c_void) -> bool;
-            }
-            let ctx_ptr: *const std::ffi::c_void =
-                std::ptr::from_ref(self.direct_context.inner()).cast();
-            // SAFETY: `GrDirectContext` inherits from `SkRefCntBase` at offset 0 (same cast as
-            // `skia-safe`'s `NativeRefCountedBase::ref_counted_base_ptr`), and `self.direct_context`
-            // is still owned by `self` and live here in `Drop`.
-            let is_unique = unsafe { C_SkRefCntBase_unique(ctx_ptr) };
-            if !is_unique {
-                eprintln!(
-                    "nve-backend-skia(vulkan): GrDirectContext still externally referenced at swapchain drop; leaking VkDevice/VkInstance owner to avoid UAF"
-                );
+            // external handle drops would use-after-free. `ConditionallySend::can_send` checks
+            // `SkRefCntBase::unique()` safely via `skia-safe`; leak the device owner if not unique
+            // (`VulkanDeviceOwner::drop` emits the single diagnostic warning).
+            if !self.direct_context.can_send() {
                 self.owner.skip_destroy = true;
             }
         }
@@ -187,6 +174,7 @@ mod imp {
             self.window.is_some()
         }
 
+        #[cfg(all(test, feature = "skia-vulkan"))]
         fn direct_context_mut(&mut self) -> &mut DirectContext {
             &mut self.direct_context
         }
@@ -630,3 +618,8 @@ mod imp {
 
 #[cfg(feature = "skia-vulkan")]
 pub use imp::{VulkanNativeSwapchain, VulkanSwapchain};
+
+#[cfg(all(test, feature = "skia-vulkan"))]
+pub(crate) fn leaked_device_owners_for_test() -> usize {
+    guards::VULKAN_LEAKED_DEVICE_OWNERS.load(std::sync::atomic::Ordering::Acquire)
+}

@@ -9,7 +9,7 @@ pub(crate) mod text_blend;
 pub(crate) mod transform;
 
 use nve_abi::ColorRgba;
-use nve_engine::{LayoutRect, TextMeasurer};
+use nve_engine::LayoutRect;
 use nve_store::{NodeStore, TableEventBus};
 
 use crate::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry};
@@ -36,6 +36,7 @@ use transform::{
 
 pub use pixel_buffer::PixelBuffer;
 pub use shadow::{parse_box_shadow, BoxShadow};
+pub use text_blend::draw_hud_banner;
 pub(crate) use transform::OpacityStack;
 
 pub(crate) fn fill_rounded_rect(
@@ -46,7 +47,17 @@ pub(crate) fn fill_rounded_rect(
     color: ColorRgba,
     opacity: f32,
 ) {
-    if rect.width <= 0.0 || rect.height <= 0.0 || color.a == 0 || opacity <= 0.0 || clip.is_empty() {
+    if !rect.x.is_finite()
+        || !rect.y.is_finite()
+        || !rect.width.is_finite()
+        || !rect.height.is_finite()
+        || !opacity.is_finite()
+        || rect.width <= 0.0
+        || rect.height <= 0.0
+        || color.a == 0
+        || opacity <= 0.0
+        || clip.is_empty()
+    {
         return;
     }
     let [cx0, cy0, cx1, cy1] = clip.bounds();
@@ -62,7 +73,8 @@ pub(crate) fn fill_rounded_rect(
     let hy = rect.height * 0.5;
     let cx = rect.x + hx;
     let cy = rect.y + hy;
-    let r = radius.clamp(0.0, hx.min(hy));
+    let safe_radius = if radius.is_finite() { radius } else { 0.0 };
+    let r = safe_radius.clamp(0.0, hx.min(hy));
     let rounded_clip = clip.has_rounded();
 
     let inner_x0 = ((rect.x + r).ceil() as i32 + 1).max(min_x);
@@ -138,7 +150,13 @@ pub(crate) fn stroke_rounded_rect_prim(
     color: ColorRgba,
     opacity: f32,
 ) {
-    if rect.width <= 0.0
+    if !rect.x.is_finite()
+        || !rect.y.is_finite()
+        || !rect.width.is_finite()
+        || !rect.height.is_finite()
+        || !stroke_width.is_finite()
+        || !opacity.is_finite()
+        || rect.width <= 0.0
         || rect.height <= 0.0
         || stroke_width <= 0.0
         || color.a == 0
@@ -162,7 +180,8 @@ pub(crate) fn stroke_rounded_rect_prim(
     let hy = rect.height * 0.5;
     let cx = rect.x + hx;
     let cy = rect.y + hy;
-    let r = radius.clamp(0.0, hx.min(hy));
+    let safe_radius = if radius.is_finite() { radius } else { 0.0 };
+    let r = safe_radius.clamp(0.0, hx.min(hy));
     let rounded_clip = clip.has_rounded();
 
     let margin = hw + r + 1.5;
@@ -486,11 +505,12 @@ fn rasterize_display_list_inner(
                 } else {
                     draw_bitmap_text(
                         buffer,
-                        scale_rect(eff, scale),
+                        eff,
                         text,
-                        font_size * scale,
+                        *font_size,
                         *font_weight,
                         *text_align,
+                        scale,
                         *color,
                         cur_opacity,
                         phys_clip,
@@ -557,70 +577,6 @@ fn rasterize_display_list_inner(
             }
         }
     }
-}
-
-/// Renders a compact floating diagnostic pill at the bottom-right corner of the buffer.
-pub fn draw_hud_banner(buffer: &mut PixelBuffer, scale_factor: f32, text: &str) {
-    if text.is_empty() || buffer.width() < 64 || buffer.height() < 32 {
-        return;
-    }
-    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    };
-    let text_engine = CosmicTextEngine::shared();
-    let logical_font_size = 11.0f32;
-    let pad_x = 10.0f32;
-    let pad_y = 5.0f32;
-    let margin = 10.0f32;
-    let max_logical_w = (buffer.width() as f32 / scale - margin * 2.0 - pad_x * 2.0).max(16.0);
-    let (measured_w, measured_h) = text_engine.measure(text, logical_font_size, Some(max_logical_w));
-
-    let pill_w_logical =
-        (measured_w + pad_x * 2.0).min(buffer.width() as f32 / scale - margin * 2.0);
-    let pill_h_logical = measured_h + pad_y * 2.0;
-    let pill_x_logical = (buffer.width() as f32 / scale - pill_w_logical - margin).max(margin);
-    let pill_y_logical = (buffer.height() as f32 / scale - pill_h_logical - margin).max(margin);
-
-    let pill_rect = LayoutRect {
-        x: pill_x_logical * scale,
-        y: pill_y_logical * scale,
-        width: pill_w_logical * scale,
-        height: pill_h_logical * scale,
-    };
-    let clip = ClipStack::new(buffer.width(), buffer.height());
-    fill_rounded_rect(
-        buffer,
-        &clip,
-        pill_rect,
-        8.0 * scale,
-        ColorRgba::rgba(15, 23, 42, 220),
-        1.0,
-    );
-    stroke_rounded_rect_prim(
-        buffer,
-        &clip,
-        pill_rect,
-        8.0 * scale,
-        1.0 * scale,
-        ColorRgba::rgba(56, 189, 248, 180),
-        1.0,
-    );
-    text_engine.rasterize_text(
-        buffer,
-        LayoutRect {
-            x: pill_x_logical + pad_x,
-            y: pill_y_logical + pad_y,
-            width: (pill_w_logical - pad_x * 2.0).max(1.0),
-            height: (pill_h_logical - pad_y * 2.0).max(1.0),
-        },
-        text,
-        logical_font_size,
-        scale,
-        ColorRgba::rgb(226, 232, 240),
-        1.0,
-    );
 }
 
 #[inline]

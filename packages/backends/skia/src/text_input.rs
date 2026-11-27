@@ -195,11 +195,7 @@ pub(crate) fn compute_ime_cursor_rect(
     text_rect: LayoutRect,
     scale_factor: f32,
 ) -> LayoutRect {
-    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    };
+    let scale = crate::text_cache::sanitize_scale(scale_factor);
     let caret_byte = clamp_grapheme_boundary(committed, caret_byte);
     let scroll_x = compute_text_input_scroll_x(
         text_engine,
@@ -251,10 +247,12 @@ pub(crate) fn compute_ime_cursor_rect(
             height: raw_h,
         }
     } else {
-        // Snap caret geometry to the physical device-pixel grid so a 2pt caret always renders as
-        // exactly `round(2 * scale)` crisp opaque columns with zero subpixel smear across backends.
-        let snapped_x = (raw_x * scale).round() / scale;
+        // Snap caret geometry to the physical device-pixel grid (assuming axis-aligned unscaled
+        // ancestor transforms) so a 2pt caret always renders as `round(2 * scale)` crisp columns
+        // with zero subpixel smear, and clamp horizontally so snapping never overhangs `PushClip`.
         let snapped_w = (width * scale).round().max(1.0) / scale;
+        let max_x = (text_rect.x + text_rect.width - snapped_w).max(text_rect.x);
+        let snapped_x = ((raw_x * scale).round() / scale).clamp(text_rect.x, max_x);
         let snapped_y = (text_rect.y * scale).round() / scale;
         let snapped_h = (raw_h * scale).round().max(1.0) / scale;
         LayoutRect {

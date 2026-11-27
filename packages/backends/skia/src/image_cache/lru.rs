@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use super::data_uri::decode_image_uri;
 use super::png::decode_png;
 use super::{
-    DecodedImage, ImageDecodeError, ImageSlotHandle, DEFAULT_MAX_CACHE_BYTES,
+    DecodedImage, ImageDecodeError, ImageSlot, ImageSlotHandle, DEFAULT_MAX_CACHE_BYTES,
     DEFAULT_MAX_CACHE_ENTRIES,
 };
 use crate::slab_lru::SlabLru;
@@ -16,7 +16,10 @@ use crate::slab_lru::SlabLru;
 #[derive(Debug)]
 pub struct ImageCache {
     inner: Mutex<SlabLru<Arc<str>, Arc<DecodedImage>>>,
-    mutation_epoch: AtomicU64,
+    /// Per-slot monotonic `DecodedImage::id()` table written under `inner` lock (`0` = empty/evicted).
+    /// Warm Skia draws validate an [`ImageSlotHandle`] in one lock-free `Acquire` load without
+    /// invalidating unrelated slots when other images are inserted or oversized images miss.
+    slot_decoded_ids: Box<[AtomicU64]>,
 }
 
 impl Default for ImageCache {
@@ -34,23 +37,54 @@ impl ImageCache {
 
     /// Creates a new [`ImageCache`] bounded by both `max_entries` and `max_bytes`.
     pub fn new(max_entries: usize, max_bytes: usize) -> Self {
-        let inner = Mutex::new(SlabLru::with_initial_capacity(
-            max_entries,
-            max_bytes,
-            max_entries.min(64),
-        ));
+        let lru = SlabLru::with_initial_capacity(max_entries, max_bytes, max_entries.min(64));
+        let slot_cap = lru.max_entries();
+        let inner = Mutex::new(lru);
         // Eagerly prime OS mutex storage so steady-state lookups incur zero heap allocations.
         drop(inner.lock());
+        let slot_decoded_ids = (0..slot_cap)
+            .map(|_| AtomicU64::new(0))
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
         Self {
             inner,
-            mutation_epoch: AtomicU64::new(1),
+            slot_decoded_ids,
         }
     }
 
-    /// Monotonic epoch bumped on every cache insert, replacement, or clear (never on hits).
     #[inline]
-    pub fn epoch(&self) -> u64 {
-        self.mutation_epoch.load(Ordering::Acquire)
+    fn store_slot_id(&self, slot: u32, decoded_id: u64) {
+        if let Some(cell) = self.slot_decoded_ids.get(slot as usize) {
+            cell.store(decoded_id, Ordering::Release);
+        }
+    }
+
+    fn insert_locked(
+        &self,
+        guard: &mut SlabLru<Arc<str>, Arc<DecodedImage>>,
+        key: Arc<str>,
+        decoded: &Arc<DecodedImage>,
+    ) -> Option<ImageSlot> {
+        let bytes = decoded.byte_len();
+        let (slot_opt, _) =
+            guard.insert_with_slot_and_evict(key, Arc::clone(decoded), bytes, |evicted_idx| {
+                self.store_slot_id(evicted_idx, 0);
+            });
+        slot_opt.map(|slot| {
+            self.store_slot_id(slot, decoded.id());
+            ImageSlot::new(slot)
+        })
+    }
+
+    /// Lock-free liveness check for an [`ImageSlotHandle`] (`Acquire` load on the handle's slot).
+    #[inline]
+    pub fn is_handle_live(&self, handle: ImageSlotHandle) -> bool {
+        let expected = handle.decoded_id();
+        expected != 0
+            && self
+                .slot_decoded_ids
+                .get(handle.slot().index())
+                .is_some_and(|cell| cell.load(Ordering::Acquire) == expected)
     }
 
     /// Returns a cached image by key, updating its LRU recency in `O(1)` with zero heap allocations.
@@ -68,11 +102,9 @@ impl ImageCache {
         rgba: Vec<u8>,
     ) -> Result<Arc<DecodedImage>, ImageDecodeError> {
         let decoded = Arc::new(DecodedImage::from_rgba(width, height, rgba)?);
-        let bytes = decoded.byte_len();
         let arc_key: Arc<str> = Arc::from(key.into());
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = guard.insert_with_slot(arc_key, Arc::clone(&decoded), bytes);
-        self.mutation_epoch.fetch_add(1, Ordering::Release);
+        let _ = self.insert_locked(&mut guard, arc_key, &decoded);
         Ok(decoded)
     }
 
@@ -86,58 +118,50 @@ impl ImageCache {
             return Ok(hit);
         }
         let decoded = Arc::new(decode_png(png_bytes)?);
-        let bytes = decoded.byte_len();
         let arc_key: Arc<str> = Arc::from(key);
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = guard.insert_with_slot(arc_key, Arc::clone(&decoded), bytes);
-        self.mutation_epoch.fetch_add(1, Ordering::Release);
+        let _ = self.insert_locked(&mut guard, arc_key, &decoded);
         Ok(decoded)
     }
 
-    /// Resolves `src` from the cache or decodes it on demand, returning `(slot, Arc<DecodedImage>)`
-    /// plus the cache epoch so callers can cache a `Copy` [`ImageSlotHandle`] with zero `Arc`
-    /// pinning and zero per-frame URI hashing.
+    /// Resolves `src` from the cache or decodes it on demand, returning `(Option<ImageSlot>, Arc<DecodedImage>)`.
+    /// Oversized images exceeding `max_bytes` return `None` for the slot without evicting or
+    /// invalidating any cached slot.
     pub fn get_or_decode_with_slot(
         &self,
         src: &str,
-    ) -> Result<(u32, Arc<DecodedImage>, u64), ImageDecodeError> {
+    ) -> Result<(Option<ImageSlot>, Arc<DecodedImage>), ImageDecodeError> {
         if src.is_empty() {
             return Err(ImageDecodeError::InvalidDataUri);
         }
         {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if let Some((slot, img)) = guard.get_slot_and_value_mut(src) {
-                return Ok((slot, Arc::clone(img), self.epoch()));
+                return Ok((Some(ImageSlot::new(slot)), Arc::clone(img)));
             }
         }
         let decoded = Arc::new(decode_image_uri(src)?);
-        let bytes = decoded.byte_len();
         let arc_key: Arc<str> = Arc::from(src);
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let (slot_opt, _) = guard.insert_with_slot(arc_key, Arc::clone(&decoded), bytes);
-        let next_epoch = self.mutation_epoch.fetch_add(1, Ordering::Release) + 1;
-        let slot = slot_opt.unwrap_or(u32::MAX);
-        Ok((slot, decoded, next_epoch))
+        let slot_opt = self.insert_locked(&mut guard, arc_key, &decoded);
+        Ok((slot_opt, decoded))
     }
 
-    /// Resolves `src` once at display-list build time into a compact `Copy` [`ImageSlotHandle`]
-    /// without pinning `Arc<DecodedImage>`. Returns `None` if `src` is invalid or oversized.
-    pub fn resolve_handle(&self, src: &str) -> Option<ImageSlotHandle> {
-        let (slot, decoded, cache_epoch) = self.get_or_decode_with_slot(src).ok()?;
-        if slot == u32::MAX {
+    /// Peek-only lookup of an already-cached image into a sealed `Copy` [`ImageSlotHandle`]
+    /// without pinning `Arc<DecodedImage>` or decoding PNG/`file://` payloads during commit/emit.
+    pub fn resolve_cached_handle(&self, src: &str) -> Option<ImageSlotHandle> {
+        if src.is_empty() {
             return None;
         }
-        Some(ImageSlotHandle {
-            slot,
-            decoded_id: decoded.id(),
-            cache_epoch,
-        })
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let (slot, img) = guard.peek_slot_and_value(src)?;
+        Some(ImageSlotHandle::new(ImageSlot::new(slot), img.id()))
     }
 
     /// Resolves `src` from the cache or decodes it on demand (`data:image/png;base64,...`,
     /// `data:image/rgba;width=W;height=H;base64,...`, or `file://...`).
     pub fn get_or_decode(&self, src: &str) -> Result<Arc<DecodedImage>, ImageDecodeError> {
-        self.get_or_decode_with_slot(src).map(|(_, img, _)| img)
+        self.get_or_decode_with_slot(src).map(|(_, img)| img)
     }
 
     /// Registers raw PNG bytes under a deterministic content-addressed cache key and returns the key.
@@ -168,6 +192,8 @@ impl ImageCache {
     pub fn clear(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.clear();
-        self.mutation_epoch.fetch_add(1, Ordering::Release);
+        for cell in &self.slot_decoded_ids {
+            cell.store(0, Ordering::Release);
+        }
     }
 }

@@ -95,9 +95,14 @@ mod imp {
                 ..
             } = &mut self.target
             {
+                // Window surfaces wrap a borrowed `CAMetalDrawable` texture and must drop BEFORE
+                // the drawable and `release_resources_and_abandon()`.
                 active_surface.take();
                 active_drawable.take();
             }
+            // Note: `MetalTarget::Offscreen { surface }` owns a Skia-managed Metal texture;
+            // Rust drops `target` right after `Drop::drop` (before `direct_context`, `command_queue`,
+            // and `_device`), and Skia safely releases offscreen surfaces on an abandoned context.
             self.direct_context.release_resources_and_abandon();
         }
     }
@@ -114,6 +119,7 @@ mod imp {
             matches!(self.target, MetalTarget::WindowLayer { .. })
         }
 
+        #[cfg(all(test, feature = "skia-vulkan"))]
         fn direct_context_mut(&mut self) -> &mut DirectContext {
             &mut self.direct_context
         }

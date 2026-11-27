@@ -317,7 +317,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
                 && let Some(ImageSrc::Url(url)) = self.store.resource::<ImageSrc>(src_res)
                 && !url.is_empty()
             {
-                let resolved = ImageCache::shared().resolve_handle(url);
+                let resolved = ImageCache::shared().resolve_cached_handle(url);
                 let (str_off, str_len) = arenas.push_str(url);
                 arenas.ops.push(LocalPaintOp::DrawImage {
                     local_rect,

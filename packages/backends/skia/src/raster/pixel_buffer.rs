@@ -106,6 +106,11 @@ impl PixelBuffer {
     }
 
     #[inline]
+    pub fn pixel_capacity(&self) -> usize {
+        self.pixels.capacity()
+    }
+
+    #[inline]
     pub fn pixels_mut(&mut self) -> &mut [u32] {
         &mut self.pixels
     }

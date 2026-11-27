@@ -45,7 +45,9 @@ pub struct CosmicTextEngine {
     has_system_fonts: bool,
     loaded_font_count: usize,
     #[cfg(test)]
-    pub(crate) fail_face_bytes: std::sync::atomic::AtomicBool,
+    pub(crate) fail_face_load: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    pub(crate) fail_only_face_id: Mutex<Option<cosmic_text::fontdb::ID>>,
     #[cfg(test)]
     pub(crate) face_load_calls: std::sync::atomic::AtomicU64,
 }
@@ -106,7 +108,9 @@ impl CosmicTextEngine {
             has_system_fonts,
             loaded_font_count,
             #[cfg(test)]
-            fail_face_bytes: std::sync::atomic::AtomicBool::new(false),
+            fail_face_load: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            fail_only_face_id: Mutex::new(None),
             #[cfg(test)]
             face_load_calls: std::sync::atomic::AtomicU64::new(0),
         };
@@ -437,19 +441,14 @@ impl CosmicTextEngine {
         let weight = sanitize_font_weight(font_weight);
 
         if !self.has_system_fonts {
-            let scaled_rect = LayoutRect {
-                x: rect.x * scale,
-                y: rect.y * scale,
-                width: rect.width * scale,
-                height: rect.height * scale,
-            };
             draw_bitmap_text(
                 buf,
-                scaled_rect,
+                rect,
                 text,
-                fs * scale,
+                fs,
                 weight,
                 text_align,
+                scale,
                 color,
                 opacity,
                 phys_clip,

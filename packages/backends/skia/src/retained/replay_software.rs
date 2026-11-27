@@ -155,8 +155,13 @@ impl ReplaySink for SoftwareReplaySink<'_> {
                     );
                 }
             }
-            LocalPaintOp::FillSnappedRect { local_rect, color } => {
-                let rect = snap_world_rect(local_rect, wx, wy, scale);
+            LocalPaintOp::FillSnappedRect {
+                local_rect,
+                min_local_x,
+                max_local_x,
+                color,
+            } => {
+                let rect = snap_world_rect(local_rect, min_local_x, max_local_x, wx, wy, scale);
                 if is_tf {
                     fill_rounded_rect_transformed(
                         self.buffer,
@@ -282,11 +287,12 @@ impl ReplaySink for SoftwareReplaySink<'_> {
                 } else {
                     draw_bitmap_text(
                         self.buffer,
-                        scale_rect(eff, scale),
+                        eff,
                         text,
-                        font_size * scale,
+                        font_size,
                         font_weight,
                         text_align,
+                        scale,
                         color,
                         cur_opacity,
                         phys_clip,
