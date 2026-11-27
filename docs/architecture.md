@@ -5,7 +5,7 @@
 `native-view-engine` separates **UI authoring**, **mutation handoff**, and **platform rendering** along one narrow, zero-overhead boundary:
 
 - **In-process (Tier 1 default)**: monomorphized direct typed `RenderSink` calls (`DioxusSurface::flush_into<S: RenderSink>`) with zero intermediate encode/decode, zero vtable dispatch, and zero out-of-band side-channels (`WebBackend`, `SkiaBackend`, `HeadlessBackend`, and static-LTO native hosts).
-- **Cross-boundary (Tier 2 — dev `dlopen` hot-reload, C ABI hosts, `nve-wire`, Frame-0 replay)**: one shared `BatchSink` (`impl RenderSink`) serializing the same typed mutations into one flat binary `CommandBuffer` (`nve-abi` / `include/nve_abi.generated.h`) plus `EventRing`.
+- **Cross-boundary (Tier 2 — dev `dlopen` hot-reload, C ABI hosts, `nve-wire`, Frame-0 replay)**: one shared `BatchSink` (`impl RenderSink`) serializing the same typed mutations into one flat binary `CommandBuffer` (`nve-abi` / `nve/generated/nve_abi.generated.h`) plus `EventRing`.
 
 This eliminates React Native's JS reconciler, JSI per-prop crossings, `RawProps` string parsing, and `folly::dynamic` serialization while preserving **real platform-native views** (iOS `UIView`, Android `View`) and **native RN Fabric ecosystem compatibility** — and lets the exact same typed `RenderSink` / binary IR drive **Skia** (macOS, Windows, Linux, iOS, Android), **Web DOM/WASM**, and **Headless** test hosts.
 
@@ -13,7 +13,7 @@ This eliminates React Native's JS reconciler, JSI per-prop crossings, `RawProps`
 
 | Layer | Crate / Dir | Responsibility |
 | :--- | :--- | :--- |
-| **Universal IR & C ABI** | `packages/core/abi`, `cxx/nve-fabric-bridge/include/nve_abi.generated.h` | Flat binary `CommandBuffer` encoder/decoder, `EventRing`, and modular `nve_get_interface(uint32_t)` C ABI (`NveSurfaceApi`, `NveLayoutApi`, `NveComponentApi`, `NveDevApi`). |
+| **Universal IR & C ABI** | `packages/core/abi`, `packages/core/host-cxx/include/nve/generated/nve_abi.generated.h` | Flat binary `CommandBuffer` encoder/decoder, `EventRing`, and modular `nve_get_interface(uint32_t)` C ABI (`NveSurfaceApi`, `NveLayoutApi`, `NveComponentApi`, `NveDevApi`). |
 | **Typed Primitives** | `packages/core/components` | Cross-platform primitives (`View`, `Text`, `ScrollView`, `Image`, `TextInput`, `Pressable`, `SkiaCanvas`, `Custom`), Yoga/Taffy-aligned `LayoutStyle`, `ViewStyle`, typed extended props (`LayoutExt`, `Transform2D`, `BackgroundFill`, `SvgPicture`, `DrawList`, `StateStyleRule`, `ResponsiveRule`, `TransitionSpec`), and compact extended binary wire codecs (`extended_wire`). |
 | **Core Engine** | `packages/core/engine` | Framework-agnostic `RenderSink` trait, single `BatchSink` (`impl RenderSink`), `replay_command_buffer_into`, safe `NveApp` trait + `export_nve_app!` macro, `RenderBackend` trait, `SurfaceRunner`, 6-stage `FrameProfiler` + Perfetto trace export, 2-tier hot-reload client & modular `cdylib` loader. |
 | **Interop Orchestrator** | `packages/core/interop` | Multi-framework `SurfaceOrchestrator`, intrinsic `LayoutNegotiator`, nested-scroll `GestureArbitrator`, `NveChannelBus`, CRDT (`NveCrdtDelta`), traits, and window state. |
