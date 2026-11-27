@@ -89,3 +89,18 @@ fn delimiters_match_and_errors_are_reported() {
         assert_eq!(tokenize(src).err(), Some(err), "{src}");
     }
 }
+
+#[test]
+fn non_ascii_lifetimes_apostrophes_and_raw_idents_stay_on_char_boundaries() {
+    assert_eq!(texts("'ä"), ["'ä"]);
+    assert_eq!(texts("'α"), ["'α"]);
+    assert_eq!(texts("'é x"), ["'é", "x"]);
+    assert_eq!(texts("'αβ: loop {}"), ["'αβ", ":", "loop", "{", "}"]);
+    assert_eq!(texts("'é'"), ["'é'"]);
+    assert_eq!(texts("'✓"), ["'", "✓"]);
+    assert_eq!(texts("'—"), ["'", "—"]);
+    assert_eq!(texts("r#α"), ["r#α"]);
+    assert_eq!(texts("r#über + 1"), ["r#über", "+", "1"]);
+    assert_eq!(texts("r#✓"), ["r", "#", "✓"]);
+    assert_eq!(tokens("'ä")[0].0, Tok::OtherLit);
+}

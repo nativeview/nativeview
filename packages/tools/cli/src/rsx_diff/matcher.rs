@@ -1,61 +1,61 @@
 //! Span-by-span structural diff of watched `.rs` sources and Tier-1 typed patch classification.
 //!
 //! Tokens outside the baseline's patchable spans must match token for token (comments and
-//! whitespace are not tokens). Inside a patchable attribute value span only literal leaves may
-//! change (`8.0` -> `-12.5`, `Rgba::rgb(1, 2, 3)` -> `Rgba::rgb(4, 5, 6)`,
-//! `FlexDirection::Row` -> `FlexDirection::Column`): same constructor, same literal kinds.
+//! whitespace are not tokens). Inside a patchable span only the literal value may change: same
+//! string-or-number kind, same int/float kind and suffix (a unary `-` may come or go).
 
 use super::DiffOutcome;
 use super::attrs::AttrSpec;
-use super::eval::{TypedAttrValue, evaluate, same_shape};
+use super::eval::{evaluate, same_shape};
 use super::lexer::Lex;
-use super::parser::{RsxIndex, SpanKind, value_span_end};
-use super::patch::{TemplateCoord, TemplateTarget, TextChange, TypedAttrChange, TypedRsxPatch};
-use super::strings::{
-    has_interpolation_braces, line_col, unescape_format_braces, unescape_string_literal,
-};
+use super::parser::{RsxIndex, SpanKind, static_text, value_span_end};
+use super::patch::{TemplateTarget, TextChange, TypedAttrChange, TypedRsxPatch};
+use super::strings::{has_interpolation_braces, line_col, unescape_string_literal};
+
+/// `(old span end, length delta)` of every span whose token length changed, in source order.
+pub(super) type Shifts = Vec<(u32, i32)>;
 
 fn tier2(reason: String) -> DiffOutcome {
     DiffOutcome::RequireTier2Rebuild { reason }
 }
 
-/// Classifies lexed sources, building the baseline index into `index` only when tokens differ.
+/// Classifies lexed sources against a built `index` of `old`; returns the outcome and the span
+/// shifts that keep `index` valid for `new` when the save is accepted.
 pub(super) fn classify(
     template_id: &str,
     old: Lex<'_>,
-    index: &mut Option<RsxIndex>,
+    index: &RsxIndex,
     new: Lex<'_>,
     generation: u64,
-) -> DiffOutcome {
-    if old.len() == new.len() && old.same_range(0, old.len(), new, 0) {
-        return DiffOutcome::NoOp;
-    }
-    let index = index.get_or_insert_with(|| RsxIndex::build(old));
-    let patch = match diff_rsx_typed(old, index, new) {
-        Ok(Some(patch)) => patch,
-        Ok(None) => return DiffOutcome::NoOp,
-        Err(reason) => return tier2(reason),
+) -> (DiffOutcome, Shifts) {
+    let (patch, shifts) = match diff_rsx_typed(old, index, new) {
+        Ok(diff) => diff,
+        Err(reason) => return (tier2(reason), Vec::new()),
+    };
+    let Some(patch) = patch else {
+        return (DiffOutcome::NoOp, shifts);
     };
     match patch.to_template_patches(template_id, generation) {
-        Ok(messages) => DiffOutcome::Tier1Patch { patch, messages },
-        Err(reason) => tier2(reason),
+        Ok(messages) => (DiffOutcome::Tier1Patch { patch, messages }, shifts),
+        Err(reason) => (tier2(reason), Vec::new()),
     }
 }
 
-/// Typed span diff: `Ok(None)` when nothing changed semantically, `Err(reason)` when the edit
-/// needs a Tier-2 rebuild.
+/// Typed span diff: the patch (`None` when nothing changed semantically) plus span shifts, or
+/// `Err(reason)` when the edit needs a Tier-2 rebuild.
 pub(super) fn diff_rsx_typed(
     old: Lex<'_>,
     index: &RsxIndex,
     new: Lex<'_>,
-) -> Result<Option<TypedRsxPatch>, String> {
+) -> Result<(Option<TypedRsxPatch>, Shifts), String> {
     let (old_len, new_len) = (old.len(), new.len());
-    let prefix = (0..old_len.min(new_len))
+    let common = old_len.min(new_len);
+    let prefix = (0..common)
         .find(|&k| !old.same(k, new, k))
-        .unwrap_or(old_len.min(new_len));
-    let suffix = (0..old_len.min(new_len) - prefix)
+        .unwrap_or(common);
+    let suffix = (0..common - prefix)
         .find(|&k| !old.same(old_len - 1 - k, new, new_len - 1 - k))
-        .unwrap_or(old_len.min(new_len) - prefix);
+        .unwrap_or(common - prefix);
     let suffix_start = old_len - suffix;
     let delta = new_len as isize - old_len as isize;
 
@@ -67,6 +67,7 @@ pub(super) fn diff_rsx_typed(
         new,
         index,
         patch: TypedRsxPatch::default(),
+        shifts: Vec::new(),
     };
     let mut i = index
         .spans
@@ -74,18 +75,22 @@ pub(super) fn diff_rsx_typed(
         .map_or(prefix, |s| (s.start as usize).min(prefix));
     let mut j = i;
     for span in &index.spans[first..] {
-        let (start, end) = (span.start as usize, span.end as usize);
         // Past the changed region with offsets realigned: the rest is the common suffix.
         if i >= suffix_start && j as isize - i as isize == delta {
             return Ok(diff.finish());
         }
+        let (start, end) = (span.start as usize, span.end as usize);
         j = diff.match_structure(i, start, j)?;
         let new_end = match span.kind {
             SpanKind::Text if new.string_lit(j).is_some() => j + 1,
             SpanKind::Text => return Err(diff.structural_reason(start, end, j)),
             SpanKind::Attr(_) => value_span_end(new, j, new_len),
         };
-        if !old.same_range(start, end, new, j) || end - start != new_end - j {
+        if new_end - j != end - start {
+            diff.shifts
+                .push((end as u32, (new_end - j) as i32 - (end - start) as i32));
+        }
+        if new_end - j != end - start || !old.same_range(start, end, new, j) {
             match span.kind {
                 SpanKind::Text => diff.record_text(span.node, start, j)?,
                 SpanKind::Attr(spec) => {
@@ -95,6 +100,8 @@ pub(super) fn diff_rsx_typed(
         }
         (i, j) = (end, new_end);
     }
+    // `match_structure` verified `old[i..]` against `new[j..j + (old_len - i)]`; the edit must
+    // also not append tokens.
     if diff.match_structure(i, old_len, j)? != new_len {
         return Err(diff.structural_reason(old_len, old_len, j + old_len - i));
     }
@@ -106,11 +113,12 @@ struct SpanDiff<'s, 'l> {
     new: Lex<'s>,
     index: &'l RsxIndex,
     patch: TypedRsxPatch,
+    shifts: Shifts,
 }
 
 impl SpanDiff<'_, '_> {
-    fn finish(self) -> Option<TypedRsxPatch> {
-        (!self.patch.is_empty()).then_some(self.patch)
+    fn finish(self) -> (Option<TypedRsxPatch>, Shifts) {
+        ((!self.patch.is_empty()).then_some(self.patch), self.shifts)
     }
 
     /// Requires `old[i..i_end]` to equal the new tokens from `j`; returns the new index after them.
@@ -123,7 +131,7 @@ impl SpanDiff<'_, '_> {
     }
 
     /// Diagnostic for a token mismatch, pointing at the first differing token's line in the
-    /// edited source.
+    /// edited source (computed only on this error path).
     fn structural_reason(&self, i: usize, i_end: usize, j: usize) -> String {
         let (old, new) = (self.old, self.new);
         let first_diff = (0..)
@@ -146,16 +154,12 @@ impl SpanDiff<'_, '_> {
 
     fn target(&self, node: u32) -> TemplateTarget {
         let node = &self.index.nodes[node as usize];
-        let anchor = self.index.templates[node.template as usize] as usize;
-        let (line, column) = line_col(self.old.src, self.old.start(anchor));
+        let owner = node.owner;
         TemplateTarget {
-            template: TemplateCoord {
-                ordinal: node.template,
-                line,
-                column,
-            },
+            template: self.index.coord(node),
             node_path: self.index.node_path(node),
-            test_id: self.index.test_id(self.old, node),
+            test_id: owner.and_then(|o| self.index.test_id(self.old, o)),
+            test_id_unique: owner.is_some_and(|o| self.index.test_id_unique(self.old, o)),
             anchor_tok: node.anchor_tok,
         }
     }
@@ -171,32 +175,22 @@ impl SpanDiff<'_, '_> {
         let line = || self.new_line(new_start);
         let old = evaluate(self.old, old_start, old_end).map_err(|e| {
             format!(
-                "`{name}` baseline value is not a Tier-1 constant: {} (line {})",
+                "`{name}` baseline value is not a Tier-1 literal: {} (line {})",
                 e.as_str(),
                 line()
             )
         })?;
         let new = evaluate(self.new, new_start, new_end).map_err(|e| {
             format!(
-                "`{name}` value is not a Tier-1 constant: {} (line {})",
+                "`{name}` value is not a Tier-1 literal: {} (line {})",
                 e.as_str(),
                 line()
             )
         })?;
-        let leaf_ident = matches!(
-            old,
-            TypedAttrValue::Enum { .. } | TypedAttrValue::ThemeToken(_)
-        );
-        if !same_shape(
-            self.old,
-            (old_start, old_end),
-            self.new,
-            (new_start, new_end),
-            leaf_ident,
-        ) {
+        if !same_shape(self.old, old_end, self.new, new_end) {
             return Err(format!(
-                "`{name}` value shape changed ({old} -> {new}); Tier-1 only patches literal \
-                 values (line {})",
+                "`{name}` literal kind changed ({old} -> {new}) and can change the compiled type \
+                 (line {})",
                 line()
             ));
         }
@@ -204,7 +198,10 @@ impl SpanDiff<'_, '_> {
             return Ok(());
         }
         if !spec.accepts_value(&new) {
-            return Err(format!("`{name}` does not accept {new} (line {})", line()));
+            return Err(format!(
+                "`{name}` ignores {new} on the typed path (line {})",
+                line()
+            ));
         }
         let target = self.target(node);
         self.patch.attr_changes.push(TypedAttrChange {
@@ -250,11 +247,21 @@ impl SpanDiff<'_, '_> {
                 line()
             ));
         }
+        let (Some(old), Some(new)) = (
+            static_text(self.old, old_tok),
+            static_text(self.new, new_tok),
+        ) else {
+            return Err(format!("invalid static text literal (line {})", line()));
+        };
+        let owner = self.index.nodes[node as usize].owner;
+        let unique_in_owner =
+            owner.is_some_and(|o| self.index.text_unique_in_owner(self.old, o, &old));
         let target = self.target(node);
         self.patch.text_changes.push(TextChange {
             target,
-            old: unescape_format_braces(old),
-            new: unescape_format_braces(new),
+            old,
+            new,
+            unique_in_owner,
         });
         Ok(())
     }

@@ -459,33 +459,38 @@ fn classify_watch_changes(
     if changed_paths.is_empty() {
         return (Vec::new(), Some("unspecified path event".into()));
     }
-    let mut tier1_patches = Vec::new();
-    // Typed change log, printed only once the whole batch stays Tier-1.
-    let mut typed_changes = Vec::new();
+    // Classify the whole debounce batch first; baselines advance only when no file needs Tier-2,
+    // so a mixed batch rebuilds against unchanged baselines.
+    let mut accepted = Vec::with_capacity(changed_paths.len());
     for path in changed_paths {
-        match std::fs::read_to_string(path) {
-            Ok(new_src) => match rsx_cache.diff_file(path, &new_src, next_generation) {
-                rsx_diff::DiffOutcome::NoOp => {}
-                rsx_diff::DiffOutcome::Tier1Patch { patch, messages } => {
-                    let file = path.display();
-                    typed_changes.extend(patch.attr_changes.iter().map(|c| format!("{file}: {c}")));
-                    typed_changes.extend(patch.text_changes.iter().map(|c| format!("{file}: {c}")));
-                    tier1_patches.push((path.clone(), messages));
-                }
-                rsx_diff::DiffOutcome::RequireTier2Rebuild { reason } => {
-                    return (Vec::new(), Some(reason));
-                }
-            },
+        let new_src = match std::fs::read_to_string(path) {
+            Ok(src) => src,
             Err(err) => {
-                return (
-                    Vec::new(),
-                    Some(format!("could not read {}: {err}", path.display())),
-                );
+                return (Vec::new(), Some(format!("could not read {}: {err}", path.display())));
             }
+        };
+        match rsx_cache.classify_file(path, &new_src, next_generation) {
+            (rsx_diff::DiffOutcome::RequireTier2Rebuild { reason }, _) => {
+                return (Vec::new(), Some(reason));
+            }
+            (outcome, advance) => accepted.push((path, new_src, outcome, advance)),
         }
     }
-    for change in typed_changes {
-        println!("[tier-1] {change}");
+    let mut tier1_patches = Vec::new();
+    for (path, new_src, outcome, advance) in accepted {
+        if let Some(advance) = advance {
+            rsx_cache.commit_file(path, new_src, advance);
+        }
+        if let rsx_diff::DiffOutcome::Tier1Patch { patch, messages } = outcome {
+            let file = path.display();
+            for change in &patch.attr_changes {
+                println!("[tier-1] {file}: {change}");
+            }
+            for change in &patch.text_changes {
+                println!("[tier-1] {file}: {change}");
+            }
+            tier1_patches.push((path.clone(), messages));
+        }
     }
     (tier1_patches, None)
 }

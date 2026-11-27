@@ -25,6 +25,7 @@ app_with_source!(app_before, BEFORE, {
             padding: 8.0, margin: 2.0, width: 10.0, opacity: 0.5, z_index: 1,
             border_radius: 4.0, border_width: 1.0, flex_grow: 1.0, gap: 3.0, font_size: 14.0,
             background_color: "#111111", "min-height": "4px",
+            max_width: 100, "row-gap": 2.0f32, color: r#"#123456"#,
             text { "Label" }
         }
         view {
@@ -42,6 +43,7 @@ app_with_source!(app_after, AFTER, {
             padding: -4.5, margin: -3.0, width: 33.3, opacity: 1.25, z_index: -7,
             border_radius: 6.25, border_width: 2.0, flex_grow: 2.5, gap: 0.0, font_size: 0.25,
             background_color: "#2563eb", "min-height": "12px",
+            max_width: -5, "row-gap": 7.5f32, color: r#"#abcdef"#,
             text { "Relabeled" }
         }
         view {
@@ -71,13 +73,15 @@ fn snapshot(store: &NodeStore, tid: &str) -> String {
     let id = find(store, tid);
     let layout = store.try_row::<Layout>(id).map(|l| {
         format!(
-            "w={:?} minh={:?} pt={:?} pl={:?} mt={:?} gap={:?} grow={:?}",
+            "w={:?} minh={:?} maxw={:?} pt={:?} pl={:?} mt={:?} rg={:?} cg={:?} grow={:?}",
             l.width(),
             l.min_height(),
+            l.max_width(),
             l.padding_top(),
             l.padding_left(),
             l.margin_top(),
             l.row_gap(),
+            l.column_gap(),
             l.flex_grow()
         )
     });
@@ -93,7 +97,7 @@ fn snapshot(store: &NodeStore, tid: &str) -> String {
     });
     let font = store
         .try_row::<Typography>(id)
-        .map(|t| (t.font_size(), t.set()));
+        .map(|t| (t.font_size(), t.color(), t.set()));
     let mut texts = Vec::new();
     let mut stack = vec![id];
     while let Some(n) = stack.pop() {
@@ -111,7 +115,7 @@ fn lowered_patches_match_a_fresh_render_and_touch_only_the_target() {
     else {
         panic!("expected Tier1Patch");
     };
-    assert_eq!(patch.attr_changes.len(), 12);
+    assert_eq!(patch.attr_changes.len(), 15);
     assert_eq!(patch.text_changes.len(), 1);
     assert_eq!(messages.len(), 2);
 

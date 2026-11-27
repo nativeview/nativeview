@@ -129,7 +129,6 @@ pub struct WebBackend {
     pub(crate) viewport: Viewport,
     pub(crate) renderer: WebStoreRenderer,
     pub(crate) stylesheet: StyleSheetCache,
-    pub(crate) patch_css: HashMap<NodeId, String>,
     pub(crate) pending_events: Rc<RefCell<Vec<NativeEvent>>>,
     pub(crate) node_event_meta: Rc<RefCell<HashMap<NodeId, NodeEventMeta>>>,
     pub(crate) input_sync: Rc<RefCell<InputSyncTracker>>,
@@ -177,7 +176,6 @@ impl WebBackend {
             viewport: Viewport::default(),
             renderer: WebStoreRenderer::new(),
             stylesheet: StyleSheetCache::new(),
-            patch_css: HashMap::default(),
             pending_events: Rc::new(RefCell::new(Vec::new())),
             node_event_meta: Rc::new(RefCell::new(HashMap::default())),
             input_sync: Rc::new(RefCell::new(InputSyncTracker::new())),
@@ -390,9 +388,6 @@ impl StoreBackend for WebBackend {
         store: &NodeStore,
         changes: &ChangeSet,
     ) -> Result<BackendApplyStats, BackendError> {
-        for &removed in &changes.removed {
-            self.patch_css.remove(&removed.raw());
-        }
         #[cfg(feature = "hydrate")]
         let hydration = self.pair_pending_hydration(store);
 
@@ -444,7 +439,6 @@ impl StoreBackend for WebBackend {
     fn reset(&mut self) {
         self.renderer.reset();
         self.stylesheet.clear();
-        self.patch_css.clear();
         self.pending_events.borrow_mut().clear();
         self.node_event_meta.borrow_mut().clear();
         #[cfg(target_arch = "wasm32")]

@@ -2,11 +2,13 @@
 
 mod eval_tests;
 mod fallback_tests;
-mod legacy;
+mod fuzz_tests;
 mod lexer_tests;
 mod lowering_tests;
 mod parser_tests;
 mod real_world_tests;
+mod string_literal_tests;
+mod surface_parity_tests;
 mod surface_tests;
 mod typed_span_tests;
 
@@ -36,6 +38,7 @@ fn typed_patch(old_src: &str, new_src: &str) -> Result<Option<TypedRsxPatch>, St
     let new_tokens = tokenize(new_src).map_err(|e| e.as_str().to_owned())?;
     let old = Lex::new(old_src, &old_tokens);
     diff_rsx_typed(old, &RsxIndex::build(old), Lex::new(new_src, &new_tokens))
+        .map(|(patch, _)| patch)
 }
 
 /// Flattened `HotPatchMsg::TemplatePatch` fields for assertions.

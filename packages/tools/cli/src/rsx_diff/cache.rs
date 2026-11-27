@@ -1,13 +1,21 @@
-//! Cached diff baselines: each watched file keeps its source, compact tokens and lazily built
-//! [`RsxIndex`], so a save only lexes the new text.
+//! Cached diff baselines: each watched file keeps its source, compact tokens and patch index.
+//! The index is built from the last Tier-2-built source and then shifted across accepted saves,
+//! so template coordinates keep matching the running binary.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::DiffOutcome;
 use super::lexer::{Lex, Tokens, tokenize};
-use super::matcher::classify;
+use super::matcher::{Shifts, classify};
 use super::parser::RsxIndex;
+
+/// What an accepted save needs to become the new baseline (from [`Baseline::classify`]).
+#[derive(Debug)]
+pub struct Advance {
+    tokens: Tokens,
+    shifts: Shifts,
+}
 
 /// The last accepted source of one file with its cached tokens and patch index.
 #[derive(Debug)]
@@ -18,6 +26,7 @@ pub struct Baseline {
 }
 
 impl Baseline {
+    /// A baseline for a freshly built `src` (lexed and indexed lazily).
     pub fn new(src: String) -> Self {
         Self {
             src,
@@ -26,26 +35,28 @@ impl Baseline {
         }
     }
 
-    /// Classifies `new_src` against this baseline without advancing it (caches fill lazily).
-    /// Also returns the new source's tokens so an accepted save can adopt them.
+    /// Classifies `new_src` without advancing. `Some(advance)` for accepted saves
+    /// ([`DiffOutcome::NoOp`] / [`DiffOutcome::Tier1Patch`]) whose source differs.
     pub fn classify(
         &mut self,
         template_id: &str,
         new_src: &str,
         generation: u64,
-    ) -> (DiffOutcome, Option<Tokens>) {
+    ) -> (DiffOutcome, Option<Advance>) {
         if self.src == new_src {
             return (DiffOutcome::NoOp, None);
         }
-        if self.tokens.is_none() {
-            match tokenize(&self.src) {
-                Ok(tokens) => self.tokens = Some(tokens),
+        let old_tokens = match self.tokens.take() {
+            Some(tokens) => tokens,
+            None => match tokenize(&self.src) {
+                Ok(tokens) => tokens,
                 Err(e) => {
                     let reason = format!("baseline lex error: {}", e.as_str());
                     return (DiffOutcome::RequireTier2Rebuild { reason }, None);
                 }
-            }
-        }
+            },
+        };
+        let old = Lex::new(&self.src, self.tokens.insert(old_tokens));
         let new_tokens = match tokenize(new_src) {
             Ok(tokens) => tokens,
             Err(e) => {
@@ -53,42 +64,45 @@ impl Baseline {
                 return (DiffOutcome::RequireTier2Rebuild { reason }, None);
             }
         };
-        let Some(old_tokens) = self.tokens.as_ref() else {
-            return (DiffOutcome::NoOp, None);
+        let new = Lex::new(new_src, &new_tokens);
+        // Built eagerly from the baseline so coordinates stay those of the built source.
+        let index = self.index.get_or_insert_with(|| RsxIndex::build(old));
+        let (outcome, shifts) = if old.len() == new.len() && old.same_range(0, old.len(), new, 0) {
+            (DiffOutcome::NoOp, Vec::new())
+        } else {
+            classify(template_id, old, index, new, generation)
         };
-        let outcome = classify(
-            template_id,
-            Lex::new(&self.src, old_tokens),
-            &mut self.index,
-            Lex::new(new_src, &new_tokens),
-            generation,
-        );
-        (outcome, Some(new_tokens))
+        let accepted = matches!(outcome, DiffOutcome::NoOp | DiffOutcome::Tier1Patch { .. });
+        let advance = accepted.then_some(Advance {
+            tokens: new_tokens,
+            shifts,
+        });
+        (outcome, advance)
     }
 
-    /// Classifies `new_src` and, on [`DiffOutcome::NoOp`] / [`DiffOutcome::Tier1Patch`], makes it
-    /// the new baseline (reusing its tokens). [`DiffOutcome::RequireTier2Rebuild`] keeps the old
+    /// Makes `new_src` (classified into `advance`) the baseline, shifting the cached index.
+    pub fn advance(&mut self, new_src: String, advance: Advance) {
+        if let Some(index) = &mut self.index {
+            index.shift(&advance.shifts);
+        }
+        self.src = new_src;
+        self.tokens = Some(advance.tokens);
+    }
+
+    /// [`Self::classify`] then [`Self::advance`] when accepted. A Tier-2 outcome keeps the old
     /// baseline so broken intermediate syntax never poisons it.
+    #[cfg(test)]
     pub fn diff(&mut self, template_id: &str, new_src: &str, generation: u64) -> DiffOutcome {
-        let (outcome, new_tokens) = self.classify(template_id, new_src, generation);
-        if matches!(outcome, DiffOutcome::NoOp | DiffOutcome::Tier1Patch { .. })
-            && self.src != new_src
-        {
-            // Token-identical saves keep the index valid (it stores token indices only).
-            let same_tokens = match (&self.tokens, &new_tokens) {
-                (Some(old), Some(new)) => {
-                    let (old, new) = (Lex::new(&self.src, old), Lex::new(new_src, new));
-                    old.len() == new.len() && old.same_range(0, old.len(), new, 0)
-                }
-                _ => false,
-            };
-            if !same_tokens {
-                self.index = None;
-            }
-            self.src = new_src.to_owned();
-            self.tokens = new_tokens;
+        let (outcome, advance) = self.classify(template_id, new_src, generation);
+        if let Some(advance) = advance {
+            self.advance(new_src.to_owned(), advance);
         }
         outcome
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_index(&self) -> bool {
+        self.index.is_some()
     }
 }
 
@@ -103,7 +117,8 @@ impl RsxWatchCache {
         Self::default()
     }
 
-    /// Recursively loads all `.rs` files under `dir` as Tier-1 diff baselines (lexed lazily).
+    /// Recursively loads all `.rs` files under `dir` as baselines (call after a successful
+    /// build: the index coordinates come from these sources).
     pub fn seed_dir(&mut self, dir: &Path) {
         fn walk(dir: &Path, out: &mut HashMap<PathBuf, Baseline>) {
             let Ok(entries) = std::fs::read_dir(dir) else {
@@ -148,20 +163,41 @@ impl RsxWatchCache {
         self.files.len()
     }
 
-    /// Diffs a saved file against its cached baseline (see [`Baseline::diff`]); callers update
-    /// the baseline after a successful Tier-2 build by re-seeding.
-    pub fn diff_file(&mut self, path: &Path, new_source: &str, generation: u64) -> DiffOutcome {
+    /// Classifies a saved file against its baseline without advancing it (see
+    /// [`Baseline::classify`]); commit accepted saves with [`Self::commit_file`] once the whole
+    /// batch is known to stay Tier-1.
+    pub fn classify_file(
+        &mut self,
+        path: &Path,
+        new_source: &str,
+        generation: u64,
+    ) -> (DiffOutcome, Option<Advance>) {
         if path.extension().and_then(|e| e.to_str()) != Some("rs") {
-            return DiffOutcome::RequireTier2Rebuild {
-                reason: format!("non-Rust file changed: {}", path.display()),
-            };
+            let reason = format!("non-Rust file changed: {}", path.display());
+            return (DiffOutcome::RequireTier2Rebuild { reason }, None);
         }
         let Some(baseline) = self.files.get_mut(&normalize_cache_key(path)) else {
-            return DiffOutcome::RequireTier2Rebuild {
-                reason: format!("new uncached Rust file: {}", path.display()),
-            };
+            let reason = format!("new uncached Rust file: {}", path.display());
+            return (DiffOutcome::RequireTier2Rebuild { reason }, None);
         };
-        baseline.diff(&path.to_string_lossy(), new_source, generation)
+        baseline.classify(&path.to_string_lossy(), new_source, generation)
+    }
+
+    /// Advances `path`'s baseline to `new_source` (classified into `advance`).
+    pub fn commit_file(&mut self, path: &Path, new_source: String, advance: Advance) {
+        if let Some(baseline) = self.files.get_mut(&normalize_cache_key(path)) {
+            baseline.advance(new_source, advance);
+        }
+    }
+
+    /// Classifies and, when accepted, commits one file.
+    #[cfg(test)]
+    pub fn diff_file(&mut self, path: &Path, new_source: &str, generation: u64) -> DiffOutcome {
+        let (outcome, advance) = self.classify_file(path, new_source, generation);
+        if let Some(advance) = advance {
+            self.commit_file(path, new_source.to_owned(), advance);
+        }
+        outcome
     }
 }
 

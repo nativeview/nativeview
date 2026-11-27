@@ -75,75 +75,52 @@ fn attribute_added_removed_renamed_or_unknown_rebuilds() {
 }
 
 #[test]
-fn non_constant_or_ill_typed_values_rebuild_with_a_reason() {
+fn non_literal_values_rebuild_with_a_reason() {
     let cases = [
         (
             "background_color: \"{c}\",",
             "background_color: \"{d}\",",
-            "baseline value is not a Tier-1 constant: interpolated",
+            "baseline value is not a Tier-1 literal: interpolated",
         ),
         (
             "background_color: \"#fff\",",
             "background_color: \"{d}\",",
-            "value is not a Tier-1 constant: interpolated",
+            "value is not a Tier-1 literal: interpolated",
         ),
         (
             "padding: 8.0,",
             "padding: compute_px(),",
-            "call outside the Length/Dimension/Rgba/ColorRgba constructors",
+            "not a number or string literal",
         ),
         (
             "padding: compute_px(),",
             "padding: 8.0,",
-            "baseline value is not a Tier-1 constant",
+            "baseline value is not a Tier-1 literal",
         ),
         ("padding: 8.0,", "padding: 8.0 9.0,", "trailing tokens"),
         ("padding: 8.0,", "padding: 8.0 * 2.0,", "trailing tokens"),
-        ("padding: 8.0,", "padding: n,", "not a constant"),
+        (
+            "padding: 8.0,",
+            "padding: n,",
+            "not a number or string literal",
+        ),
         ("padding: 8.0,", "padding: +8.0,", "unary `+`"),
         ("padding: 8.0,", "padding: 1e39,", "not finite"),
         ("padding: 8.0,", "padding: ,", "empty value"),
         (
-            "color: Rgba::rgb(1, 2, 3),",
-            "color: Rgba::rgb(1, 2, 300),",
-            "0..=255",
-        ),
-        (
-            "color: Rgba::rgb(1, 2, 3),",
-            "color: rgb(1, 2, 3),",
-            "constructors",
-        ),
-        (
-            "width: Length::points(1.0),",
-            "width: Length::points(2),",
-            "float literal",
-        ),
-        (
             "padding: 8.0,",
-            "padding: FlexDirection::Row,",
-            "value shape changed",
-        ),
-        ("opacity: 0.5,", "opacity: true,", "value shape changed"),
-        (
-            "style: \"gap: 1px;\",",
-            "style: 8.0,",
-            "value shape changed",
+            "padding: Length::points(8.0),",
+            "not a number or string literal",
         ),
         (
-            "font_family: \"Inter\",",
-            "font_family: FontFamily::Mono,",
-            "value shape changed",
-        ),
-        ("color: Rgba::WHITE,", "color: 4.0,", "value shape changed"),
-        (
-            "flex_direction: FlexDirection::Row,",
-            "flex_direction: AlignItems::Center,",
-            "value shape changed",
+            "opacity: 0.5,",
+            "opacity: true,",
+            "not a number or string literal",
         ),
         (
-            "display: Option::None,",
-            "display: Option::Some,",
-            "baseline value is not a Tier-1 constant",
+            "color: \"#fff\",",
+            "color: Rgba::WHITE,",
+            "not a number or string literal",
         ),
     ];
     for (from, to, needle) in cases {
@@ -154,7 +131,9 @@ fn non_constant_or_ill_typed_values_rebuild_with_a_reason() {
 #[test]
 fn text_interpolation_emptiness_and_kind_changes_rebuild() {
     let text = |t: &str| {
-        format!("pub fn T() -> Element {{\n    rsx! {{ view {{ text {{ {t} }} }} }}\n}}\n")
+        format!(
+            "pub fn T() -> Element {{\n    rsx! {{ view {{ test_id: \"v\", text {{ {t} }} }} }}\n}}\n"
+        )
     };
     assert_tier2_reason(
         &text("\"Count {n}\""),

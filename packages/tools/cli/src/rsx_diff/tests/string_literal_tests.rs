@@ -1,4 +1,4 @@
-//! Static text/string-style Tier-1 behavior carried over from the string-only differ.
+//! Static text and string-style Tier-1 behavior on realistic components.
 
 use std::path::PathBuf;
 
@@ -453,8 +453,8 @@ fn watch_cache_chains_consecutive_tier1_patches_and_protects_baseline_on_error()
 }
 
 #[test]
-fn rsx_text_children_inside_components_and_nested_blocks_get_patched() {
-    let base = "pub fn A() -> Element {\n    rsx! {\n        Card { variant: CardVariant::Outlined, \"Inside component\" }\n    }\n}\n";
+fn text_in_component_children_patches_under_the_native_host() {
+    let base = "pub fn A() -> Element {\n    rsx! {\n        view {\n            test_id: \"host\",\n            Card { variant: CardVariant::Outlined, \"Inside component\" }\n        }\n    }\n}\n";
     let patch = expect_patch(diff_rsx_source(
         "comp.rs",
         base,
@@ -465,5 +465,7 @@ fn rsx_text_children_inside_components_and_nested_blocks_get_patched() {
         patch.text_replacements,
         vec![("Inside component".into(), "Inside card".into())]
     );
-    assert_eq!(patch.node_path, vec![0, 0]);
+    assert_eq!(patch.target_test_id.as_deref(), Some("host"));
+    // `Card`'s children are their own template: the literal is its first root.
+    assert_eq!(patch.node_path, vec![0]);
 }

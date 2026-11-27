@@ -1,4 +1,4 @@
-//! Const evaluator: every accepted real-API form and every rejection class.
+//! Literal evaluator: every compiling RSX literal form and every rejection class.
 
 use super::super::eval::{EvalError as E, TypedAttrValue as V};
 use super::eval_src;
@@ -9,17 +9,6 @@ fn ok(src: &str, expected: V) {
 
 fn err(src: &str, expected: E) {
     assert_eq!(eval_src(src), Err(expected), "{src}");
-}
-
-fn rgba(r: u8, g: u8, b: u8, a: u8) -> V {
-    V::Rgba { r, g, b, a }
-}
-
-fn enum_v(ty: Option<&str>, variant: &str) -> V {
-    V::Enum {
-        ty: ty.map(Into::into),
-        variant: variant.into(),
-    }
 }
 
 #[test]
@@ -71,13 +60,7 @@ fn float_literals_are_finite_in_f32() {
 }
 
 #[test]
-fn signs_bools_and_strings() {
-    err("+8.0", E::UnaryPlus);
-    err("-Length::points(8.0)", E::UnsupportedNegation);
-    err("--8", E::UnsupportedNegation);
-    err("-x", E::UnsupportedNegation);
-    ok("true", V::Bool(true));
-    ok("false", V::Bool(false));
+fn strings_and_signs() {
     ok("\"8px\"", V::String("8px".into()));
     ok("r#\"a \"quoted\" b\"#", V::String("a \"quoted\" b".into()));
     ok(
@@ -88,159 +71,58 @@ fn signs_bools_and_strings() {
     ok("\"\"", V::String(String::new()));
     err("\"{x}px\"", E::Interpolated);
     err("\"a\" \"b\"", E::TrailingTokens);
-    err("\"\\u{zz}\"", E::InvalidString);
-    err("\"\\u{D800}\"", E::InvalidString);
-    err("\"\\q\"", E::InvalidString);
-    err("\"\\x80\"", E::InvalidString);
-    err("\"\\xé0\"", E::InvalidString);
-    err("\"\\x4\"", E::InvalidString);
-}
-
-#[test]
-fn length_constructors_and_constants() {
-    ok("Length::points(8.0)", V::LengthPx(8.0));
-    ok("Length::points(-4.5)", V::LengthPx(-4.5));
-    ok("Length::points(8.0,)", V::LengthPx(8.0));
-    ok("nve_store::Length::points(8.0)", V::LengthPx(8.0));
-    ok("Length::percent(25.0)", V::LengthPct(25.0));
-    ok("Dimension::Points(3.0)", V::LengthPx(3.0));
-    ok("nve_abi::Dimension::Percent(3.0)", V::LengthPct(3.0));
-    ok("Length::AUTO", V::Auto);
-    ok("Length::ZERO", V::LengthPx(0.0));
-    ok("Dimension::Auto", V::Auto);
-    // `Length::points` takes `f32`: integer literals do not compile.
-    err("Length::points(8)", E::LengthArgument);
-    err("Length::points(\"8\")", E::LengthArgument);
-    err("Length::points()", E::Arity);
-    err("Length::points(1.0, 2.0)", E::Arity);
-    err("Length::points(,)", E::Arity);
-    err("Length::points(1.0,,)", E::Arity);
-    err("Length::points(x)", E::NotConstant);
-    err("Length::points(1e39)", E::NonFinite);
-    err("Length::points(8.0) * 2.0", E::TrailingTokens);
-    err("Length::points(8.0).max(1.0)", E::TrailingTokens);
-    // Invented helpers are not part of the API.
-    for invented in [
-        "px(8.0)",
-        "pct(50.0)",
-        "percent(5.0)",
-        "Length::Px(8.0)",
-        "Dimension::Px(1.0)",
+    for bad in [
+        "\"\\u{zz}\"",
+        "\"\\u{D800}\"",
+        "\"\\q\"",
+        "\"\\x80\"",
+        "\"\\xé0\"",
+        "\"\\x4\"",
     ] {
-        err(invented, E::UnsupportedCall);
+        err(bad, E::InvalidString);
     }
-    // `Length`/`Rgba` are structs: `Length::Auto` is not a variant (the constant is `AUTO`).
-    err("Length::Auto", E::NotConstant);
-    err("Rgba::Red", E::NotConstant);
+    err("+8.0", E::UnaryPlus);
+    err("--8", E::UnsupportedNegation);
+    err("-x", E::UnsupportedNegation);
+    err("-\"a\"", E::UnsupportedNegation);
 }
 
+/// Typed constructors, keywords and theme tokens do not implement `IntoAttributeValue`, so they
+/// never appear in compiling RSX attribute values today.
 #[test]
-fn color_constructors_and_constants() {
-    ok("Rgba::rgb(255, 0, 128)", rgba(255, 0, 128, 255));
-    ok("Rgba::new(9, 8, 7, 6)", rgba(9, 8, 7, 6));
-    ok("nve_store::Rgba::rgb(0xff, 0b1, 2u8)", rgba(255, 1, 2, 255));
-    ok("ColorRgba::rgb(1, 2, 3)", rgba(1, 2, 3, 255));
-    ok("ColorRgba::rgba(0, 0, 0, 0)", rgba(0, 0, 0, 0));
-    ok("ColorRgba::WHITE", rgba(255, 255, 255, 255));
-    ok("Rgba::BLACK", rgba(0, 0, 0, 255));
-    ok("ColorRgba::TRANSPARENT", rgba(0, 0, 0, 0));
-    err("ColorRgba::TEAL", E::NotConstant);
-    for invented in [
-        "rgb(1, 2, 3)",
-        "rgba(1, 2, 3, 4)",
-        "hex(0x112233)",
-        "ColorRgba::hex(0x1)",
-        "ColorRgba::from_hex(0x1)",
-        "Rgba::rgba(1, 2, 3, 4)",
-        "ColorRgba::new(1, 2, 3, 4)",
-    ] {
-        err(invented, E::UnsupportedCall);
-    }
-    err("Rgba::rgb(256, 0, 0)", E::ChannelRange);
-    err("Rgba::rgb(-1, 0, 0)", E::ChannelRange);
-    err("Rgba::rgb(1.0, 0, 0)", E::ChannelRange);
-    err("Rgba::rgb(99999999999999999999999, 0, 0)", E::ChannelRange);
-    err("Rgba::rgb(1, 2)", E::Arity);
-    err("Rgba::new(1, 2, 3)", E::Arity);
-    err("Rgba::new(1, 2, 3, 4, 5)", E::Arity);
-    err("Rgba::rgb(r, 0, 0)", E::NotConstant);
-}
-
-#[test]
-fn enum_paths_and_theme_tokens() {
-    ok(
-        "FlexDirection::Column",
-        enum_v(Some("FlexDirection"), "Column"),
-    );
-    ok(
-        "nve_components::tables::FlexDirection::Column",
-        enum_v(Some("FlexDirection"), "Column"),
-    );
-    ok("Display::None", enum_v(Some("Display"), "None"));
-    ok("Overflow::Auto", enum_v(Some("Overflow"), "Auto"));
-    ok("Edge::X", enum_v(Some("Edge"), "X"));
-    ok("Row", enum_v(None, "Row"));
-    ok(
-        "theme.surface.base",
-        V::ThemeToken("theme.surface.base".into()),
-    );
-    ok("theme.radius.md", V::ThemeToken("theme.radius.md".into()));
-    ok("Theme::LIGHT", V::ThemeToken("Theme::LIGHT".into()));
-    ok("theme::ACCENT", V::ThemeToken("theme::ACCENT".into()));
-    ok(
-        "Theme::LIGHT.surface.base",
-        V::ThemeToken("Theme::LIGHT.surface.base".into()),
-    );
-    err("theme", E::NotConstant);
-    err("theme.surface.base.hex()", E::UnsupportedCall);
-    err("theme.colors[0]", E::UnsupportedCall);
-    err("Theme::dark()", E::UnsupportedCall);
-    err("theme.surface.", E::TrailingTokens);
-    err("theme.surface + 1", E::TrailingTokens);
-}
-
-#[test]
-fn non_constant_expressions_are_rejected() {
+fn non_literals_are_rejected() {
     for src in [
+        "true",
+        "false",
         "x",
         "s.m.card_pad",
         "None",
-        "Some",
-        "Option::None",
-        "Self",
-        "Self::Row",
-        "NaN",
-        "X",
-        "N",
-        "MY_CONST",
-        "Foo::BAR",
-        "f32::NAN",
-        "f32::INFINITY",
-        "a::b::c::d::e::F",
+        "Some(8.0)",
+        "Length::points(8.0)",
+        "Length::AUTO",
+        "Rgba::rgb(1, 2, 3)",
+        "ColorRgba::WHITE",
+        "FlexDirection::Row",
+        "Display::None",
+        "theme.surface.base",
+        "Theme::LIGHT",
+        "compute_px()",
         "{ 8.0 }",
         "(8.0)",
         "'a'",
         "'static",
         "b\"x\"",
         "&x",
+        "f32::NAN",
+        "if a { 1 } else { 2 }",
     ] {
-        err(src, E::NotConstant);
-    }
-    for src in [
-        "compute_px()",
-        "Some(8.0)",
-        "Option::Some(8.0)",
-        "nve::px(8.0)",
-    ] {
-        err(src, E::UnsupportedCall);
+        err(src, E::NotLiteral);
     }
     for src in [
         "8.0 * 2.0",
         "8.0 as f32",
         "8.0.max(1.0)",
-        "FlexDirection::Row | FlexDirection::Column",
-        "if a { 1 } else { 2 }",
-        "format!(\"{}px\", 8)",
+        "\"a\".to_string()",
     ] {
         err(src, E::TrailingTokens);
     }

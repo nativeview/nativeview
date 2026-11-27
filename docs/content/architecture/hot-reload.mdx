@@ -51,9 +51,9 @@ pub enum HotPatchMsg {
 
 When you save a Rust file while `cargo nve dev` is running:
 
-1. `packages/tools/cli/src/rsx_diff/` parses the previous and new `rsx! { ... }` blocks and classifies the edit.
-2. If only static text literals or style/layout attributes changed (measured at `< 2.5 ms` for the AST diff), `nve dev` skips `cargo build` completely and broadcasts `HotPatchMsg::TemplatePatch` with exact `target_test_id`, structural `node_path`, `attr_updates`, and `text_replacements`.
-3. `DioxusSurface::apply_hot_patch` (via `NveDevApi::apply_hot_patch`) applies the patch directly onto the live retained tree in **1.33 µs** (`rust::dioxus/tier1_hot_patch_apply`) and emits a minimal incremental `CommandBuffer` frame.
+1. `packages/tools/cli/src/rsx_diff/` keeps a per-file baseline (compact tokens plus a patch index built from the last Tier-2-built source) and lexes only the saved text. Every token outside patchable spans must match; inside a span only the literal may change: static text children, and number or string values of the CSS-known style attributes on native elements. Templates are keyed like `dioxus-rsx` 0.7: the `rsx!` call site (`line!()` / `column!()` of the built source) plus the DFS template index (component children, `for` bodies and `if` branches each get one).
+2. If the save qualifies (`< 1 ms` on a 5,000-line file in release), `nve dev` skips `cargo build` and broadcasts one `HotPatchMsg::TemplatePatch` per changed text node and per changed element. Each carries a unique static `target_test_id`; numbers are lowered to the CSS the typed attribute path would store (same `f32` conversion and clamps). Anything else falls back to Tier 2: logic, structure, identity, non-literal or kind-changing values, ambiguous targets (no static or a duplicated `test_id`, repeated old text), CSS the parser rejects, and `style` edits that drop declarations. A debounce batch only advances baselines when no file needs Tier 2.
+3. `DioxusSurface::apply_hot_patch` (via `NveDevApi::apply_hot_patch`) and `WebBackend::apply_template_patch` both scope the patch to the `target_test_id` subtree and write attributes through `nve_components::css` into the store, so the next frame renders exactly what a fresh build of the edited source renders.
 4. All Dioxus signals, scroll positions, focused `TextInput`s, and navigation stacks remain untouched.
 
 ## How Tier-2 `cdylib` Hot-Swap Preserves State

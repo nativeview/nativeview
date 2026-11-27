@@ -1,68 +1,18 @@
-//! Parity guard: every `(attribute, value)` pair `to_template_patches` accepts is applied by
-//! `nve_components::css`, and every attribute's `css` flag matches `css_key_bits`.
+//! Registry and lowering guards: the registry is exactly the CSS-known attribute set, and every
+//! lowered number is applied by `nve_components::css` (row-level parity with the typed path lives
+//! in `surface_parity_tests.rs`).
 
 use nve_components::{
     CssAttrResult, STYLE_LAYER_ALL, apply_css_attr_layers_status_to_tx, css_key_bits,
 };
 use nve_store::{NodeId, NodeStore};
 
-use super::super::attrs::{AttrKind, AttrSpec, PATCHABLE_ATTR_NAMES, lookup_patchable_attr};
+use super::super::attrs::{AttrSpec, PATCHABLE_ATTR_NAMES, lookup_patchable_attr};
 use super::super::eval::TypedAttrValue as V;
 use super::super::patch::css_value;
 
-fn specs() -> impl Iterator<Item = &'static AttrSpec> {
-    PATCHABLE_ATTR_NAMES
-        .iter()
-        .map(|name| lookup_patchable_attr(name).unwrap_or_else(|| panic!("{name}")))
-}
-
-/// Representative values of every class, including clamp-edge floats.
-fn sample_values(spec: &AttrSpec) -> Vec<V> {
-    let mut values = vec![
-        V::Float(8.0),
-        V::Float(-4.5),
-        V::Float(0.25),
-        V::Float(33.3),
-        V::Float(1e30),
-        V::Int(12),
-        V::Int(-7),
-        V::Int(i64::MAX),
-        V::Bool(true),
-        V::LengthPx(16.0),
-        V::LengthPx(-2.0),
-        V::LengthPct(50.0),
-        V::Auto,
-        V::Rgba {
-            r: 1,
-            g: 2,
-            b: 3,
-            a: 255,
-        },
-        V::Rgba {
-            r: 1,
-            g: 2,
-            b: 3,
-            a: 4,
-        },
-        V::ThemeToken("theme.surface.base".into()),
-        V::Enum {
-            ty: Some("Nope".into()),
-            variant: "Nope".into(),
-        },
-    ];
-    if let AttrKind::Keyword(kw) = spec.kind {
-        for (variant, _) in kw.variants {
-            values.push(V::Enum {
-                ty: Some(kw.ty.into()),
-                variant: (*variant).into(),
-            });
-            values.push(V::Enum {
-                ty: None,
-                variant: (*variant).into(),
-            });
-        }
-    }
-    values
+fn spec(name: &str) -> &'static AttrSpec {
+    lookup_patchable_attr(name, true).unwrap_or_else(|| panic!("{name}"))
 }
 
 fn apply(name: &str, css: &str) -> CssAttrResult {
@@ -73,85 +23,157 @@ fn apply(name: &str, css: &str) -> CssAttrResult {
     apply_css_attr_layers_status_to_tx(&mut tx, id, name, css, STYLE_LAYER_ALL)
 }
 
+/// Canonical (kebab-case) names `css_key_bits` recognizes.
+const CSS_KEYS: &[&str] = &[
+    "width",
+    "height",
+    "min-width",
+    "min-height",
+    "max-width",
+    "max-height",
+    "display",
+    "flex-direction",
+    "flex-wrap",
+    "justify-content",
+    "align-items",
+    "flex",
+    "flex-grow",
+    "flex-shrink",
+    "gap",
+    "row-gap",
+    "column-gap",
+    "padding",
+    "padding-horizontal",
+    "padding-vertical",
+    "margin",
+    "background",
+    "background-color",
+    "border-color",
+    "border-width",
+    "border-radius",
+    "opacity",
+    "visibility",
+    "overflow",
+    "overflow-x",
+    "overflow-y",
+    "box-shadow",
+    "z-index",
+    "color",
+    "overflow-wrap",
+    "word-break",
+    "white-space",
+    "line-height",
+    "font-size",
+    "font-weight",
+    "text-align",
+];
+
 #[test]
-fn css_flag_matches_css_key_bits() {
-    for spec in specs() {
-        let known = spec.name == "style" || css_key_bits(spec.name).is_some();
-        assert_eq!(spec.css, known, "{}", spec.name);
+fn registry_is_exactly_the_css_known_attribute_set() {
+    let mut registered: Vec<_> = PATCHABLE_ATTR_NAMES
+        .iter()
+        .copied()
+        .filter(|n| *n != "style")
+        .collect();
+    let mut known = CSS_KEYS.to_vec();
+    registered.sort_unstable();
+    known.sort_unstable();
+    assert_eq!(registered, known);
+    for name in CSS_KEYS {
+        assert!(css_key_bits(name).is_some(), "{name}");
+        let snake = name.replace('-', "_");
+        assert_eq!(
+            lookup_patchable_attr(&snake, false).map(|s| s.name),
+            Some(*name),
+            "{snake}"
+        );
+        assert!(
+            snake == *name || lookup_patchable_attr(&snake, true).is_none(),
+            "quoted {snake}"
+        );
+    }
+    for excluded in [
+        "test_id",
+        "testID",
+        "data-testid",
+        "key",
+        "onclick",
+        "href",
+        "src",
+        "value",
+        "id",
+        "class",
+        "nve_style",
+        "nve_table",
+        "disabled",
+        "padding-top",
+        "cursor",
+        "font-family",
+        "",
+        "a_very_long_attribute_name_beyond_the_buffer",
+    ] {
+        assert!(
+            lookup_patchable_attr(excluded, false).is_none(),
+            "{excluded}"
+        );
     }
 }
 
 #[test]
-fn every_lowered_value_is_applied_by_the_css_parser() {
+fn every_lowered_number_is_applied_by_the_css_parser() {
+    let numbers = [
+        V::Float(8.0),
+        V::Float(-4.5),
+        V::Float(0.25),
+        V::Float(33.3),
+        V::Float(2.9),
+        V::Float(1e30),
+        V::Float(-1e30),
+        V::Float(3.4e38),
+        V::Int(12),
+        V::Int(-7),
+        V::Int(i64::MIN),
+        V::Int(i64::MAX),
+    ];
     let mut lowered = 0usize;
-    for spec in specs() {
-        for value in sample_values(spec) {
-            let Ok(css) = css_value(&value, spec) else {
-                continue;
-            };
-            lowered += 1;
-            assert!(spec.css, "{} lowered {value} without a css form", spec.name);
-            assert!(
-                matches!(apply(spec.name, &css), CssAttrResult::Applied(_)),
-                "{}: {value} -> {css:?} is not applied by nve_components::css",
-                spec.name
-            );
+    for name in PATCHABLE_ATTR_NAMES {
+        let spec = spec(name);
+        for value in &numbers {
+            match css_value(value, value, spec) {
+                Ok(css) => {
+                    lowered += 1;
+                    assert!(spec.number.is_some(), "{name} lowered {value}");
+                    assert!(
+                        matches!(apply(name, &css), CssAttrResult::Applied(_)),
+                        "{name}: {value} -> {css:?} is not applied by nve_components::css"
+                    );
+                }
+                Err(_) => assert!(spec.number.is_none(), "{name} refused {value}"),
+            }
         }
     }
-    assert!(lowered > 150, "parity sweep covered only {lowered} pairs");
+    assert_eq!(lowered, 21 * numbers.len());
 }
 
 #[test]
-fn lowering_refuses_values_the_string_path_would_misread() {
-    let lookup = |name| lookup_patchable_attr(name).unwrap_or_else(|| panic!("{name}"));
-    let refused = [
-        ("padding", V::LengthPct(50.0)),
-        ("padding", V::Auto),
-        ("gap", V::Int(4)),
-        ("font-size", V::LengthPct(10.0)),
-        ("border-radius", V::Auto),
-        ("font-weight", V::Float(600.0)),
-        ("font-weight", V::Int(600)),
-        ("line-height", V::Float(1.5)),
-        ("line-height", V::Auto),
-        ("opacity", V::LengthPx(1.0)),
-        ("z-index", V::LengthPx(1.0)),
-        ("color", V::Float(1.0)),
-        ("display", V::Bool(true)),
-        (
-            "white-space",
-            V::Enum {
-                ty: Some("WhiteSpace".into()),
-                variant: "BreakSpaces".into(),
-            },
-        ),
-        (
-            "text-align",
-            V::Enum {
-                ty: Some("TextAlign".into()),
-                variant: "Start".into(),
-            },
-        ),
-        (
-            "flex-direction",
-            V::Enum {
-                ty: Some("Display".into()),
-                variant: "Row".into(),
-            },
-        ),
-        ("background", V::ThemeToken("theme.surface.base".into())),
-        ("padding-top", V::Float(1.0)),
-        (
-            "cursor",
-            V::Enum {
-                ty: Some("CursorKind".into()),
-                variant: "Pointer".into(),
-            },
-        ),
-    ];
-    for (name, value) in refused {
-        assert!(css_value(&value, lookup(name)).is_err(), "{name}: {value}");
-    }
+fn strings_lower_only_when_valid_and_style_never_drops_declarations() {
+    let s = |v: &str| V::String(v.into());
+    assert_eq!(
+        css_value(&s("1px"), &s("2px"), spec("padding")).as_deref(),
+        Ok("2px")
+    );
+    assert!(css_value(&s("#fff"), &s("nope"), spec("color")).is_err());
+    assert!(css_value(&s("flex"), &s("table"), spec("display")).is_err());
+    assert_eq!(
+        css_value(&s("gap: 1px;"), &s("gap: 2px; padding: 1px"), spec("style")).as_deref(),
+        Ok("gap: 2px; padding: 1px")
+    );
+    let dropped = css_value(
+        &s("gap: 1px; padding: 2px"),
+        &s("padding: 2px"),
+        spec("style"),
+    );
+    assert!(dropped.is_err_and(|e| e.contains("drops `gap`")));
     let lowered = [
         ("padding", V::Float(-4.5), "0px"),
         ("margin", V::Float(-4.5), "-4.5px"),
@@ -160,23 +182,13 @@ fn lowering_refuses_values_the_string_path_would_misread() {
         ("flex-grow", V::Float(-1.0), "0"),
         ("z-index", V::Float(2.9), "2"),
         ("z-index", V::Int(i64::MAX), "2147483647"),
+        ("z-index", V::Int(i64::MIN), "-2147483648"),
         ("width", V::Float(33.3), "33.3px"),
-        ("width", V::Auto, "auto"),
-        (
-            "color",
-            V::Rgba {
-                r: 255,
-                g: 0,
-                b: 16,
-                a: 255,
-            },
-            "#ff0010",
-        ),
-        ("font-weight", V::String("semibold".into()), "semibold"),
+        ("width", V::Int(-3), "0px"),
     ];
     for (name, value, css) in lowered {
         assert_eq!(
-            css_value(&value, lookup(name)).as_deref(),
+            css_value(&value, &value, spec(name)).as_deref(),
             Ok(css),
             "{name}: {value}"
         );

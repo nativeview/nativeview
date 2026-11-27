@@ -104,13 +104,13 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
         ssr.rule_hashes.len()
     );
 
-    // Tier-1 hot-patch updates text directly in NodeStore!
+    // Tier-1 hot-patch updates text and style directly in NodeStore.
     let patched = web.apply_template_patch(
         &mut store,
         &HotPatchMsg::TemplatePatch {
             generation: 1,
             template_id: "hero-title".into(),
-            attr_updates: vec![("letter-spacing".into(), "1px".into())],
+            attr_updates: vec![("opacity".into(), "0.5".into())],
             text_updates: vec![],
             target_test_id: Some("hero-title".into()),
             node_path: vec![],
@@ -120,7 +120,7 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     assert!(patched >= 1);
     let after = web.render_html(&store);
     assert!(after.contains("Patched NVE2 Web"));
-    assert!(after.contains("letter-spacing:1px;"));
+    assert_eq!(store.try_row::<Visual>(heading).map(|v| v.opacity()), Some(0.5));
 }
 
 #[cfg(feature = "hydrate")]

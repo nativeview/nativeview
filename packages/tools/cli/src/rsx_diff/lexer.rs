@@ -106,6 +106,9 @@ impl<'a> Lex<'a> {
     /// `(raw source text, is_raw)` of a string literal token.
     #[inline]
     pub(super) fn string_lit(self, i: usize) -> Option<(&'a str, bool)> {
+        if i >= self.len() {
+            return None;
+        }
         match self.kind(i) {
             Tok::Str => Some((self.text(i), false)),
             Tok::RawStr => Some((self.text(i), true)),
@@ -158,6 +161,15 @@ fn is_ident_start(b: u8) -> bool {
 
 fn is_ident_continue(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// End of the identifier starting at `pos` (always on a char boundary), or `None`.
+fn scan_ident(src: &str, mut pos: usize) -> Option<usize> {
+    pos += ident_char(src, pos, true)?;
+    while let Some(width) = ident_char(src, pos, false) {
+        pos += width;
+    }
+    Some(pos)
 }
 
 /// Width of the identifier char at `pos` (`XID`-approximated for non-ASCII), or `None`.
@@ -245,13 +257,10 @@ pub(super) fn tokenize(src: &str) -> Result<Tokens, LexError> {
                 continue;
             }
             if bytes.get(pos + 1) == Some(&b'#')
-                && bytes.get(pos + 2).is_some_and(|&c| is_ident_start(c))
+                && let Some(end) = scan_ident(src, pos + 2)
             {
-                pos += 2;
-                while pos < len && is_ident_continue(bytes[pos]) {
-                    pos += 1;
-                }
-                out.push(Tok::Ident, start, pos);
+                out.push(Tok::Ident, start, end);
+                pos = end;
                 continue;
             }
         }
@@ -281,12 +290,9 @@ pub(super) fn tokenize(src: &str) -> Result<Tokens, LexError> {
                 pos = end;
                 continue;
             }
-            if bytes.get(pos + 1).is_some_and(|&c| is_ident_start(c)) {
-                pos += 2;
-                while pos < len && is_ident_continue(bytes[pos]) {
-                    pos += 1;
-                }
-                out.push(Tok::OtherLit, start, pos);
+            if let Some(end) = scan_ident(src, pos + 1) {
+                out.push(Tok::OtherLit, start, end);
+                pos = end;
                 continue;
             }
             out.push(Tok::Punct, start, pos + 1);
@@ -300,12 +306,9 @@ pub(super) fn tokenize(src: &str) -> Result<Tokens, LexError> {
             continue;
         }
 
-        if let Some(width) = ident_char(src, pos, true) {
-            pos += width;
-            while let Some(width) = ident_char(src, pos, false) {
-                pos += width;
-            }
-            out.push(Tok::Ident, start, pos);
+        if let Some(end) = scan_ident(src, pos) {
+            out.push(Tok::Ident, start, end);
+            pos = end;
             continue;
         }
 

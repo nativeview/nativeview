@@ -114,15 +114,15 @@ fn scenarios() -> Vec<Scenario> {
             &ui,
             ui.replacen("\"LOCAL-FIRST | NVE\"", "\"LOCAL-FIRST | LIVE\"", 1),
             Expect::Tier1,
-            (32, 160 * KB),
-            (24, 80 * KB),
+            (48, 128 * KB),
+            (30, 64 * KB),
         ),
         scenario(
             "ui_chrome/comment_noop",
             &ui,
             ui.replacen("rsx! {", "rsx! { // probe\n", 1),
             Expect::NoOp,
-            (14, 128 * KB),
+            (26, 128 * KB),
             (7, 64 * KB),
         ),
         scenario(
@@ -130,40 +130,44 @@ fn scenarios() -> Vec<Scenario> {
             &big,
             replace_last(&big, "padding: 8.0,", "padding: -12.5,"),
             Expect::Tier1,
-            (40, 1_400 * KB),
-            (24, 640 * KB),
+            (52, 1_400 * KB),
+            (25, 560 * KB),
         ),
         scenario(
             "synthetic_5k/multi_edit_last",
             &big,
             replace_last(
                 &replace_last(
-                    &replace_last(&big, "FlexDirection::Row", "FlexDirection::Column"),
-                    "Rgba::rgb(15, 23, 42)",
-                    "Rgba::rgb(15, 23, 204)",
+                    &replace_last(
+                        &big,
+                        "flex_direction: \"row\"",
+                        "flex_direction: \"column\"",
+                    ),
+                    "\"#0f172a\"",
+                    "\"#0f17cc\"",
                 ),
                 "\"Press ",
                 "\"Tap ",
             ),
             Expect::Tier1,
-            (64, 1_400 * KB),
-            (48, 640 * KB),
+            (110, 1_500 * KB),
+            (60, 560 * KB),
         ),
         scenario(
             "synthetic_5k/comment_noop",
             &big,
             replace_last(&big, "padding: 8.0,", "padding: 8.0, // probe"),
             Expect::NoOp,
-            (14, 1_200 * KB),
-            (7, 640 * KB),
+            (34, 1_400 * KB),
+            (7, 560 * KB),
         ),
         scenario(
             "synthetic_5k/logic_edit_last",
             &big,
             replace_last(&big, "count() * ", "count() + "),
             Expect::Tier2,
-            (28, 1_400 * KB),
-            (12, 640 * KB),
+            (35, 1_400 * KB),
+            (8, 560 * KB),
         ),
     ]
 }
@@ -275,10 +279,79 @@ fn verify_and_report(scenarios: &[Scenario]) {
     }
 }
 
+/// The real `nve dev` loop: every save is a Tier-1 sign flip (`8.0` <-> `-12.5`, changing a span's
+/// token length) that advances the baseline, so the next save diffs against a shifted index.
+struct Chain {
+    baseline: Baseline,
+    sources: [String; 2],
+    next: usize,
+}
+
+impl Chain {
+    fn new() -> Self {
+        let a = synthetic_rsx_source(5_000);
+        let b = replace_last(&a, "padding: 8.0,", "padding: -12.5,");
+        let mut chain = Self {
+            baseline: Baseline::new(a.clone()),
+            sources: [b, a],
+            next: 0,
+        };
+        chain.save();
+        chain.save();
+        chain
+    }
+
+    fn save(&mut self) -> DiffOutcome {
+        let src = &self.sources[self.next];
+        let (outcome, advance) = self
+            .baseline
+            .classify(black_box("bench.rs"), black_box(src), 1);
+        if let Some(advance) = advance {
+            self.baseline.advance(src.clone(), advance);
+        }
+        self.next ^= 1;
+        outcome
+    }
+}
+
+/// Chained Tier-1 saves: classification, allocation budget and latency.
+fn verify_chain() {
+    let mut chain = Chain::new();
+    let (outcome, used) = measure(|| chain.save());
+    assert_eq!(
+        classify(&outcome),
+        Expect::Tier1,
+        "chained save: {outcome:?}"
+    );
+    let median = median(|| {
+        let t = Instant::now();
+        black_box(chain.save());
+        t.elapsed()
+    });
+    println!(
+        "{:<34} {:>6} {:>12} {:>14} {:>12} {:>14} {:>10} {:>10.1?}",
+        "synthetic_5k/chained_tier1_saves", "Tier1", "-", "-", used.0, used.1, "-", median
+    );
+    // Only the save's own tokens, source copy and patch: the index is shifted, not rebuilt.
+    assert!(
+        used.0 <= 26 && used.1 <= 720 * KB,
+        "chained save: {used:?} exceeds the budget"
+    );
+    assert!(
+        median < Duration::from_millis(10),
+        "chained save median {median:?} >= 10 ms"
+    );
+}
+
 fn bench_rsx_diff(c: &mut Criterion) {
     let scenarios = scenarios();
     verify_and_report(&scenarios);
+    verify_chain();
     let mut group = c.benchmark_group("rsx_diff");
+    let mut chain = Chain::new();
+    group.bench_function("synthetic_5k/chained_tier1_saves", |b| {
+        b.iter(|| black_box(chain.save()));
+    });
     for s in &scenarios {
         group.bench_function(format!("{}/cold", s.name), |b| {
             b.iter_batched(

@@ -193,7 +193,37 @@ fn watch_classifier_forwards_one_message_per_changed_element_for_typed_edits() {
     std::fs::write(&file, edited.replace("12.5", "gap")).expect("rewrite temp rs");
     let (patches, reason) = classify_watch_changes(true, std::slice::from_ref(&file), &mut cache, 6);
     assert!(patches.is_empty());
-    assert!(reason.is_some_and(|r| r.contains("not a Tier-1 constant")));
+    assert!(reason.is_some_and(|r| r.contains("not a Tier-1 literal")));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn watch_classifier_advances_no_baseline_when_any_file_in_the_batch_needs_tier2() {
+    let dir = std::env::temp_dir().join(format!("nve-dev-watch-batch-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let (ok_file, bad_file) = (dir.join("ok.rs"), dir.join("bad.rs"));
+    let base = "fn ui() -> Element {\n    rsx! { view { test_id: \"a\", padding: 8.0 } }\n}\n";
+    std::fs::write(&ok_file, base).expect("write temp rs");
+    std::fs::write(&bad_file, base).expect("write temp rs");
+    let mut cache = rsx_diff::RsxWatchCache::new();
+    cache.seed_dir(&dir);
+
+    let tier1 = base.replace("8.0", "9.0");
+    std::fs::write(&ok_file, &tier1).expect("rewrite temp rs");
+    std::fs::write(&bad_file, base.replace("8.0", "gap")).expect("rewrite temp rs");
+    let batch = [ok_file.clone(), bad_file.clone()];
+    let (patches, reason) = classify_watch_changes(true, &batch, &mut cache, 2);
+    assert!(patches.is_empty());
+    assert!(reason.is_some());
+    // The Tier-1 file kept its built baseline: the rebuild covers both edits.
+    assert_eq!(cache.cached_source(&ok_file), Some(base));
+
+    std::fs::write(&bad_file, base).expect("rewrite temp rs");
+    let (patches, reason) = classify_watch_changes(true, &batch, &mut cache, 3);
+    assert_eq!(reason, None);
+    assert_eq!(patches.len(), 1, "only ok.rs changed against its baseline");
+    assert_eq!(cache.cached_source(&ok_file), Some(tier1.as_str()));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

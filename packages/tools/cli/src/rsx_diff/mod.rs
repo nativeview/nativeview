@@ -4,21 +4,22 @@
 //! Compares the cached baseline `.rs` source against the newly saved source:
 //! - Ignores comments and whitespace (comment/whitespace-only edits return [`DiffOutcome::NoOp`]).
 //! - Indexes every patchable span of the baseline: static text children and native-element style
-//!   attribute values ([`attrs`]), with template coordinates.
-//! - Requires every token outside those spans to match token for token; inside them only literal
-//!   leaves may change, evaluated by the const evaluator ([`eval`]) into typed values.
+//!   attribute values ([`attrs`]), keyed by `dioxus-rsx` template coordinates.
+//! - Requires every token outside those spans to match token for token; inside them only the
+//!   literal value may change ([`eval`]: numbers and strings, the forms RSX compiles today).
 //! - Emits [`DiffOutcome::Tier1Patch`] with the [`TypedRsxPatch`] and its faithful lowering to
 //!   `HotPatchMsg::TemplatePatch` messages (one per text node, one per changed element).
 //! - Falls back to [`DiffOutcome::RequireTier2Rebuild`] for any Rust logic, control flow, event
-//!   handler, component prop, interpolated, non-constant or shape-changing value, identity
+//!   handler, component prop, interpolated, non-literal or kind-changing value, identity
 //!   (`key`/`test_id`), structural or syntax change, and for edits the string patch path cannot
-//!   carry faithfully.
+//!   target or carry faithfully.
 
 // Part 2 (`RowPatch` lowering) consumes `patch::TypedRsxPatch`, `patch::TemplateTarget`,
 // `eval::TypedAttrValue` and `attrs::AttrSpec` through these crate-visible modules.
 pub(crate) mod attrs;
 pub(crate) mod cache;
 pub(crate) mod eval;
+mod heads;
 mod lexer;
 mod matcher;
 mod parser;

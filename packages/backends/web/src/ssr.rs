@@ -228,9 +228,6 @@ impl WebBackend {
                 sys.write_inline_css(store, id, &mut inline);
             }
         }
-        if let Some(patch) = self.patch_css.get(&id.raw()) {
-            inline.push_str(patch);
-        }
         if !inline.is_empty() {
             write_attr("style", &inline, out);
         }

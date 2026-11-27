@@ -87,7 +87,16 @@ fn synthetic_5k_line_file_typed_edits_in_last_component_target_it_exactly() {
         Some(format!("card-{last}").as_str())
     );
     // Three templates per card: its `rsx!`, the `if` body and the `for` body.
-    assert_eq!(change.target.template.ordinal as usize, 3 * last);
+    let rsx_at = original.rfind("    rsx! {").unwrap_or(0) + 4;
+    let rsx_line = original[..rsx_at].bytes().filter(|&b| b == b'\n').count() as u32 + 1;
+    assert_eq!(
+        (
+            change.target.template.line,
+            change.target.template.column,
+            change.target.template.index
+        ),
+        (rsx_line, 5, 0)
+    );
     assert_eq!(change.target.node_path, vec![0]);
     assert_eq!(
         messages[0].attr_updates,
@@ -96,9 +105,13 @@ fn synthetic_5k_line_file_typed_edits_in_last_component_target_it_exactly() {
 
     let multi = replace_last(
         &replace_last(
-            &replace_last(&edited, "FlexDirection::Row", "FlexDirection::Column"),
-            "Rgba::rgb(15, 23, 42)",
-            "Rgba::rgb(15, 23, 204)",
+            &replace_last(
+                &edited,
+                "flex_direction: \"row\"",
+                "flex_direction: \"column\"",
+            ),
+            "\"#0f172a\"",
+            "\"#0f17cc\"",
         ),
         "\"Press ",
         "\"Tap ",
@@ -127,30 +140,54 @@ fn synthetic_5k_line_file_typed_edits_in_last_component_target_it_exactly() {
 }
 
 #[test]
-fn baseline_chains_saves_and_keeps_its_cached_index_across_token_identical_saves() {
+fn baseline_keeps_its_index_and_built_coordinates_across_chained_saves() {
     let original = synthetic_rsx_source(500);
+    let built_line = |src: &str| {
+        let at = src.rfind("    rsx! {").unwrap_or(0) + 4;
+        src[..at].bytes().filter(|&b| b == b'\n').count() as u32 + 1
+    };
+    let line0 = built_line(&original);
     let mut baseline = Baseline::new(original.clone());
-    let v1 = replace_last(&original, "padding: 8.0,", "padding: 9.0,");
-    assert!(matches!(
-        baseline.diff("s.rs", &v1, 2),
-        DiffOutcome::Tier1Patch { .. }
-    ));
-    let v2 = replace_last(&v1, "padding: 9.0,", "padding: 10.0,");
-    let (patch, _) = expect_tier1(baseline.diff("s.rs", &v2, 3));
-    assert_eq!(patch.attr_changes[0].old.to_string(), "9.0");
-    // Comment-only save: NoOp and the next diff still sees the chained baseline.
-    let v3 = v2.replacen("rsx! {", "rsx! { // c\n", 1);
-    assert_eq!(baseline.diff("s.rs", &v3, 4), DiffOutcome::NoOp);
-    let v4 = replace_last(&v3, "padding: 10.0,", "padding: 11.0,");
-    let (patch, _) = expect_tier1(baseline.diff("s.rs", &v4, 5));
+    let mut save = |src: &str, generation| {
+        let outcome = baseline.diff("s.rs", src, generation);
+        assert!(
+            baseline.has_index(),
+            "index dropped at generation {generation}"
+        );
+        outcome
+    };
+    // Sign flips change span token lengths: the index is shifted, not rebuilt.
+    let v1 = replace_last(&original, "padding: 8.0,", "padding: -9.0,");
+    assert!(matches!(save(&v1, 2), DiffOutcome::Tier1Patch { .. }));
+    let v2 = replace_last(&v1, "padding: -9.0,", "padding: 10.0,");
+    let (patch, _) = expect_tier1(save(&v2, 3));
+    assert_eq!(patch.attr_changes[0].old.to_string(), "-9.0");
+    // Comment lines above every component: NoOp, and coordinates stay the built binary's.
+    let v3 = format!("// one\n// two\n// three\n{v2}");
+    assert_eq!(save(&v3, 4), DiffOutcome::NoOp);
+    let v4 = replace_last(&v3, "opacity: 0.9,", "opacity: -0.5,");
+    let v4 = replace_last(&v4, "padding: 10.0,", "padding: 11.0,");
+    let (patch, _) = expect_tier1(save(&v4, 5));
     assert_eq!(patch.attr_changes[0].old.to_string(), "10.0");
+    assert!(
+        patch
+            .attr_changes
+            .iter()
+            .all(|c| c.target.template.line == line0)
+    );
+    assert_eq!(
+        built_line(&v4),
+        line0 + 3,
+        "the edited source moved; the binary did not"
+    );
     // A Tier-2 save keeps the baseline.
     let broken = v4.replace("padding: 11.0,", "padding: gap,");
     assert!(matches!(
-        baseline.diff("s.rs", &broken, 6),
+        save(&broken, 6),
         DiffOutcome::RequireTier2Rebuild { .. }
     ));
     let v5 = replace_last(&v4, "padding: 11.0,", "padding: 12.0,");
-    let (patch, _) = expect_tier1(baseline.diff("s.rs", &v5, 7));
+    let (patch, _) = expect_tier1(save(&v5, 7));
     assert_eq!(patch.attr_changes[0].old.to_string(), "11.0");
+    assert_eq!(patch.attr_changes[0].target.template.line, line0);
 }
