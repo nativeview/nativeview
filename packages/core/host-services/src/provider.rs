@@ -362,6 +362,11 @@ pub trait HostServiceProvider: Send + Sync {
     fn take_async_response(&self, _request_id: u64) -> Option<Result<Vec<u8>, ServiceError>> {
         None
     }
+
+    /// Cancels all in-flight asynchronous requests owned by this provider, returning the count.
+    fn cancel_pending(&self) -> usize {
+        0
+    }
 }
 
 impl<T: HostServiceProvider + ?Sized> HostServiceProvider for &T {
@@ -413,6 +418,10 @@ impl<T: HostServiceProvider + ?Sized> HostServiceProvider for &T {
     fn take_async_response(&self, request_id: u64) -> Option<Result<Vec<u8>, ServiceError>> {
         (**self).take_async_response(request_id)
     }
+
+    fn cancel_pending(&self) -> usize {
+        (**self).cancel_pending()
+    }
 }
 
 impl<T: HostServiceProvider + ?Sized> HostServiceProvider for Arc<T> {
@@ -463,5 +472,9 @@ impl<T: HostServiceProvider + ?Sized> HostServiceProvider for Arc<T> {
 
     fn take_async_response(&self, request_id: u64) -> Option<Result<Vec<u8>, ServiceError>> {
         (**self).take_async_response(request_id)
+    }
+
+    fn cancel_pending(&self) -> usize {
+        (**self).cancel_pending()
     }
 }

@@ -121,9 +121,8 @@ pub(crate) fn primary_surface_id_if_mounted() -> Option<SurfaceId> {
 
 #[cfg(feature = "multi-window")]
 pub(crate) fn remove_active_shell(surface_id: SurfaceId) {
-    ACTIVE_SHELLS.with(|shells| {
-        shells.borrow_mut().remove(&surface_id);
-    });
+    let removed = ACTIVE_SHELLS.with(|shells| shells.borrow_mut().remove(&surface_id));
+    drop(removed);
 }
 
 #[cfg(feature = "scene-view")]
@@ -163,6 +162,17 @@ pub fn active_surface_ids() -> Vec<SurfaceId> {
 #[wasm_bindgen]
 pub fn active_shell_count() -> usize {
     ACTIVE_SHELLS.with(|shells| shells.borrow().len())
+}
+
+#[cfg(feature = "dev")]
+pub(crate) fn cached_host_dpr_x100(surface_id: SurfaceId) -> u16 {
+    ACTIVE_SHELLS.with(|shells| {
+        shells
+            .borrow()
+            .get(&surface_id)
+            .map(|active| active._host_guard.cached_scale_factor_x100())
+            .unwrap_or(0)
+    })
 }
 
 #[wasm_bindgen]
@@ -478,9 +488,10 @@ where
         let boot_rendered = async_wake.run_boot_pump(&mut guard)?;
         #[cfg(not(feature = "app-issues"))]
         let boot_rendered = run_initial_frame_and_events(&mut guard)?;
-        if should_hydrate {
-            guard.bind_web_host_services(std::sync::Arc::clone(&web_host));
-            let _ = guard.render_initial();
+        if should_hydrate && guard.bind_web_host_services(std::sync::Arc::clone(&web_host)) {
+            guard
+                .render_initial()
+                .map_err(|e| JsValue::from_str(&format!("post-hydration host render failed: {e}")))?;
         }
         if boot_rendered && let Some(t) = snapshot_trigger.as_ref() {
             t.schedule_debounced();
@@ -520,7 +531,9 @@ where
     let window_handle =
         register_mounted_surface_window(surface_id, app_name, viewport.width, viewport.height);
 
-    ACTIVE_SHELLS.with(|shells| {
+    // Swap out any replaced ActiveShell and drop it OUTSIDE the `ACTIVE_SHELLS` borrow so
+    // re-entrant listener/guard teardown can never trigger a `RefCell` `BorrowMutError`.
+    let replaced = ACTIVE_SHELLS.with(|shells| {
         let mut map = shells.borrow_mut();
         if map.is_empty() || surface_id == DEFAULT_SURFACE_ID {
             PRIMARY_SURFACE_ID.with(|p| p.set(surface_id));
@@ -542,8 +555,9 @@ where
                 #[cfg(feature = "app-issues")]
                 _async_wake: async_wake,
             },
-        );
+        )
     });
+    drop(replaced);
 
     Ok(WebAppController {
         app_name,

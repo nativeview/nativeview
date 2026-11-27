@@ -4,19 +4,27 @@
 
 #[cfg(all(feature = "app-studio", feature = "app-kitchen-sink"))]
 mod suite {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use nve_abi::{ColorScheme, SERVICE_CLIPBOARD, SERVICE_HAPTICS, SERVICE_LINKING};
+    use nve_abi::{
+        encode_single_push_into, ColorScheme, NveHostCallbacks, NveHostEventBatchBuilder,
+        NveHostStatus, SERVICE_CLIPBOARD, SERVICE_HAPTICS, SERVICE_LINKING, SERVICE_SYSTEM_ENV,
+    };
     use nve_backend_web::WebBackend;
     use nve_clipboard_web::WebClipboard;
-    use nve_engine::Viewport;
+    use nve_engine::{NveApp, Viewport};
+    use nve_example_kitchen_sink::KitchenSinkModule;
     use nve_host_services::{
-        FfiHostServices, HostCallbackBridge, HostEvent, HostServiceProvider, InvokeResult,
-        ServiceError,
+        FfiHostServices, HostCallbackBridge, HostEvent, HostPushEvent, HostServiceProvider,
+        InvokeResult, MemoryHostServices, ServiceError,
     };
     use nve_linking_web::LinkingClient;
-    use nve_system_env_web::{theme_from_media_flags, LocaleSnapshot, ThemeSnapshot, WebSystemEnv};
+    use nve_studio_workspace::StudioWorkspaceModule;
+    use nve_system_env_web::{
+        locale_from_browser_fields, theme_from_media_flags, LocaleSnapshot, ThemeSnapshot,
+        WebSystemEnv, EVENT_THEME_CHANGED,
+    };
 
     use crate::host_services::WebHostServices;
     use crate::session::{WebAppSession, DEFAULT_SURFACE_ID};
@@ -66,6 +74,24 @@ mod suite {
             "Studio must reflect Dark theme pushed via NveHostEventBatch"
         );
 
+        // Live locale push (EVENT_LOCALE_CHANGED) re-renders Studio with updated locale tag.
+        let de_locale = locale_from_browser_fields("de-DE", Some("Europe/Berlin"), true);
+        watcher.notify_locale_change(de_locale);
+        let locale_batch = web_host
+            .drain_host_event_batch()
+            .expect("watcher must emit locale push batch");
+        assert!(
+            session
+                .dispatch_host_events(&locale_batch)
+                .expect("dispatch locale batch")
+                .is_some(),
+            "Studio must re-render on canonical EVENT_LOCALE_CHANGED Push batch"
+        );
+        assert!(
+            session.render_html().contains("Dark | de-DE"),
+            "Studio must reflect de-DE locale pushed via NveHostEventBatch"
+        );
+
         // Raw 12-byte ThemeSnapshot (non-batch) MUST be ignored (zero repr-sniffing).
         let raw_12 = initial_light.to_repr_c_bytes();
         let ignored = session
@@ -74,6 +100,24 @@ mod suite {
         assert!(
             ignored.is_none(),
             "non-NVHB 12-byte slice must never be sniffed as ThemeSnapshot"
+        );
+
+        // Binding an identical WebHostServices returns dirty=false (no redundant hydration render),
+        // and swapping to raw bind_host(Some(...)) releases the previous owned bridge cleanly.
+        assert!(
+            !session.bind_web_host_services(Arc::clone(&web_host)),
+            "binding matching env must not dirty Studio"
+        );
+        let raw_noop = NveHostCallbacks {
+            host_ctx: std::ptr::null_mut(),
+            invoke: None,
+            channel_publish: None,
+        };
+        let _ = session.bind_host(Some(raw_noop));
+        assert_eq!(
+            Arc::strong_count(&web_host),
+            1,
+            "bind_host(Some(...)) must drop previously owned WebHostServices bridge immediately"
         );
 
         // Dropping session unbinds Studio before releasing WebHostServices.
@@ -136,7 +180,8 @@ mod suite {
         );
         assert_eq!(ffi.take_async_response(req_id), None);
 
-        // Verify WebAppSession drops KitchenSink unbinding BEFORE bridge drops.
+        // Verify WebAppSession drops KitchenSink unbinding BEFORE bridge drops by observing
+        // `!bridge_dropped` inside a real `Pending` call's `Cancelled` callback triggered on drop!
         struct DropOrderProvider {
             bridge_dropped: Arc<AtomicBool>,
         }
@@ -156,7 +201,20 @@ mod suite {
                     !self.bridge_dropped.load(Ordering::SeqCst),
                     "provider invoked after drop!"
                 );
-                Err(ServiceError::Unsupported)
+                Ok(InvokeResult::Pending { request_id: 1 })
+            }
+            fn invoke_raw_with_id(
+                &self,
+                _service_id: u32,
+                _method_id: u32,
+                request_id: u64,
+                _request: &[u8],
+            ) -> Result<InvokeResult, ServiceError> {
+                assert!(
+                    !self.bridge_dropped.load(Ordering::SeqCst),
+                    "provider invoked after drop!"
+                );
+                Ok(InvokeResult::Pending { request_id })
             }
             fn channel_publish(&self, _: u32, _: bool, _: &[u8]) -> Result<(), ServiceError> {
                 Ok(())
@@ -167,6 +225,7 @@ mod suite {
         }
 
         let dropped = Arc::new(AtomicBool::new(false));
+        let callback_fired = Arc::new(AtomicUsize::new(0));
         let vp = Viewport {
             width: 800.0,
             height: 600.0,
@@ -177,8 +236,30 @@ mod suite {
             bridge_dropped: Arc::clone(&dropped),
         }));
         ks.render_initial().expect("kitchen-sink render");
+
+        let dropped_in_cb = Arc::clone(&dropped);
+        let fired_in_cb = Arc::clone(&callback_fired);
+        let pending_id = ks
+            .kitchen_sink_host_services()
+            .expect("kitchen sink host services")
+            .invoke_with_callback(SERVICE_CLIPBOARD, 1, &[], move |res| {
+                assert_eq!(res, Err(ServiceError::Cancelled));
+                assert!(
+                    !dropped_in_cb.load(Ordering::SeqCst),
+                    "host bridge MUST stay alive until app unbind cancels pending callbacks"
+                );
+                fired_in_cb.fetch_add(1, Ordering::SeqCst);
+            })
+            .expect("invoke_with_callback ok")
+            .expect("must return Pending");
+        assert!(pending_id >= 1);
         assert!(!dropped.load(Ordering::SeqCst));
         drop(ks);
+        assert_eq!(
+            callback_fired.load(Ordering::SeqCst),
+            1,
+            "pending callback must fire exactly once on WebAppSession drop"
+        );
         assert!(dropped.load(Ordering::SeqCst));
 
         // Verify ColorScheme sanity from theme_from_media_flags.
@@ -186,5 +267,113 @@ mod suite {
             theme_from_media_flags(true, false, false, false, 1.0).color_scheme,
             Some(ColorScheme::Dark)
         );
+    }
+
+    #[test]
+    fn thousand_theme_pushes_do_not_leak_queues_and_linking_pushes_survive_studio_ingest() {
+        let host_mem = MemoryHostServices::new();
+        let bridge = HostCallbackBridge::new(host_mem);
+        let cbs = bridge.callbacks();
+
+        let mut ks = KitchenSinkModule::create(DEFAULT_SURFACE_ID);
+        ks.bind_host(Some(cbs));
+        let mut studio = StudioWorkspaceModule::create(DEFAULT_SURFACE_ID);
+        studio.bind_host(Some(cbs));
+        assert!(studio.host_services().is_ffi_bound());
+
+        let dark = theme_from_media_flags(true, false, false, false, 2.0).to_repr_c_bytes();
+        let light = theme_from_media_flags(false, false, false, false, 2.0).to_repr_c_bytes();
+        let mut stack = [0u8; 56];
+
+        for i in 0..1_000usize {
+            let payload = if i % 2 == 0 { &dark } else { &light };
+            let batch = encode_single_push_into(
+                &mut stack,
+                SERVICE_SYSTEM_ENV,
+                EVENT_THEME_CHANGED,
+                payload,
+            )
+            .unwrap();
+            let _ = ks.dispatch_host_events(batch);
+            let _ = studio.dispatch_host_events(batch);
+        }
+
+        assert_eq!(
+            ks.host_services().typed_events().queued_len(),
+            0,
+            "KitchenSink typed_events queue must not leak on repeated theme pushes"
+        );
+        assert!(ks.host_services().poll_host_events().is_empty());
+        assert_eq!(
+            studio.host_services().typed_event_bus().unwrap().queued_len(),
+            0,
+            "Studio typed_events queue must not leak on repeated theme pushes"
+        );
+        assert!(studio.host_services().poll_host_events().is_empty());
+
+        // Cancelled response MUST return false from KitchenSinkModule::dispatch_host_events.
+        let mut cancel_b = NveHostEventBatchBuilder::new();
+        cancel_b
+            .push_response(SERVICE_CLIPBOARD, 1, 999, NveHostStatus::Cancelled, &[])
+            .unwrap();
+        assert!(
+            !ks.dispatch_host_events(&cancel_b.into_bytes()),
+            "Cancelled response must not trigger wasted render in KitchenSink"
+        );
+
+        // Non-SERVICE_SYSTEM_ENV push events (e.g. SERVICE_LINKING) MUST survive Studio ingest!
+        let mut mixed = NveHostEventBatchBuilder::new();
+        mixed
+            .push_push(
+                SERVICE_SYSTEM_ENV,
+                EVENT_THEME_CHANGED,
+                &dark,
+            )
+            .unwrap();
+        mixed
+            .push_push(SERVICE_LINKING, 1, b"https://nve.dev/deep/link")
+            .unwrap();
+        let report = studio
+            .host_services()
+            .ingest_host_batch(&mixed.into_bytes())
+            .expect("ingest mixed batch");
+        assert!(report.updated_theme.is_some());
+        let remaining = studio
+            .host_services()
+            .typed_event_bus()
+            .unwrap()
+            .drain_typed::<HostPushEvent>();
+        assert_eq!(
+            remaining.len(),
+            1,
+            "SERVICE_LINKING push must survive StudioHostServices::ingest_host_batch"
+        );
+        assert_eq!(remaining[0].service_id, SERVICE_LINKING);
+        assert_eq!(remaining[0].payload, b"https://nve.dev/deep/link");
+
+        // Unbind before `bridge` drops so neither module holds a dangling pointer.
+        ks.bind_host(None);
+        studio.bind_host(None);
+        drop(ks);
+        drop(studio);
+        drop(bridge);
+
+        // StudioHostServices forwards invoke_raw_with_id and take_async_response.
+        let mem = Arc::new(MemoryHostServices::new());
+        mem.inject_async_pending(SERVICE_CLIPBOARD, 1);
+        mem.inject_async_pending(SERVICE_CLIPBOARD, 1);
+        let studio_svc = nve_studio_workspace::StudioHostServices::with_memory(Arc::clone(&mem));
+        let r1 = studio_svc
+            .invoke_raw_with_id(SERVICE_CLIPBOARD, 1, 701, &[])
+            .unwrap();
+        let r2 = studio_svc
+            .invoke_raw_with_id(SERVICE_CLIPBOARD, 1, 702, &[])
+            .unwrap();
+        assert_eq!(r1, InvokeResult::Pending { request_id: 701 });
+        assert_eq!(r2, InvokeResult::Pending { request_id: 702 });
+        mem.complete_async(701, NveHostStatus::Ok, b"alpha".to_vec());
+        mem.complete_async(702, NveHostStatus::Ok, b"beta".to_vec());
+        assert_eq!(studio_svc.take_async_response(701), Some(Ok(b"alpha".to_vec())));
+        assert_eq!(studio_svc.take_async_response(702), Some(Ok(b"beta".to_vec())));
     }
 }

@@ -13,15 +13,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{
-    NveBufferSlice, NveHostCallbacks, NveHostStatus, METHOD_WINDOW_REQUEST_FRAME,
-    NVE_CHANNEL_FLAG_RETAIN, SERVICE_SYSTEM_ENV, SERVICE_WINDOW,
+    NveBufferSlice, NveHostCallbacks, METHOD_WINDOW_REQUEST_FRAME, SERVICE_SYSTEM_ENV,
+    SERVICE_WINDOW,
 };
 use nve_clipboard::NativeClipboard;
 use nve_filesystem::NativeFilesystem;
 use nve_haptics::NativeHaptics;
 use nve_host_services::{
-    pack_typed, HostEvent, HostServiceProvider, HostServiceRegistry, InvokeResult, ServiceError,
-    TypedEventBus,
+    dispatch_ffi_channel_publish, dispatch_ffi_invoke, pack_typed, HostEvent, HostServiceProvider,
+    HostServiceRegistry, InvokeResult, ServiceError, TypedEventBus,
 };
 use nve_interop::{WindowCommand, WindowHandleId, WindowLifecycleEvent};
 use nve_linking::NativeLinking;
@@ -410,6 +410,10 @@ impl SkiaHostServices {
         SystemEnvBridge::publish_locale(&self.typed_events, locale.clone());
         locale
     }
+    /// Cancels all in-flight asynchronous requests owned by the underlying provider.
+    pub fn cancel_pending(&self) -> usize {
+        self.inner.cancel_pending()
+    }
 }
 
 impl HostServiceProvider for SkiaHostServices {
@@ -419,7 +423,18 @@ impl HostServiceProvider for SkiaHostServices {
         method_id: u32,
         request: &[u8],
     ) -> Result<InvokeResult, ServiceError> {
-        self.invoke_raw_with_id(service_id, method_id, 0, request)
+        if service_id == SERVICE_WINDOW {
+            if method_id == METHOD_WINDOW_REQUEST_FRAME {
+                self.request_frame_wake();
+                return Ok(InvokeResult::Ready(Vec::new().into()));
+            }
+            return Err(ServiceError::Unsupported);
+        }
+        if service_id == SERVICE_SYSTEM_ENV {
+            return dispatch_system_env_ffi(&*self.cached_env, method_id, request)
+                .map(|bytes| InvokeResult::Ready(bytes.into()));
+        }
+        self.inner.invoke_raw(service_id, method_id, request)
     }
 
     fn invoke_raw_with_id(
@@ -477,6 +492,14 @@ impl HostServiceProvider for SkiaHostServices {
         }
         self.inner.typed_service(service_id, method_id, type_id)
     }
+
+    fn take_async_response(&self, request_id: u64) -> Option<Result<Vec<u8>, ServiceError>> {
+        self.inner.take_async_response(request_id)
+    }
+
+    fn cancel_pending(&self) -> usize {
+        self.inner.cancel_pending()
+    }
 }
 
 unsafe extern "C" fn skia_host_invoke(
@@ -489,40 +512,11 @@ unsafe extern "C" fn skia_host_invoke(
     out_cap: usize,
     out_len: *mut usize,
 ) -> i32 {
-    if host_ctx.is_null() {
-        return NveHostStatus::InvalidArg.as_i32();
-    }
-    // SAFETY: `host_ctx` is a valid pinned `SkiaHostServices` pointer; `request` is valid for this callback.
-    let (services, req_bytes) =
-        unsafe { (&*(host_ctx as *const SkiaHostServices), request.as_slice()) };
-    match services.invoke_raw_with_id(service_id, method_id, request_id, req_bytes) {
-        Ok(InvokeResult::Ready(bytes)) => {
-            if !out_len.is_null() {
-                // SAFETY: Caller provided a valid writable `out_len` pointer.
-                unsafe { *out_len = bytes.len() };
-            }
-            if bytes.len() > out_cap {
-                return NveHostStatus::BufferTooSmall.as_i32();
-            }
-            if !bytes.is_empty() {
-                if out_buf.is_null() {
-                    return NveHostStatus::InvalidArg.as_i32();
-                }
-                // SAFETY: `out_buf` is non-null with capacity `out_cap >= bytes.len()` and non-overlapping.
-                unsafe {
-                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, bytes.len());
-                }
-            }
-            NveHostStatus::Ok.as_i32()
-        }
-        Ok(InvokeResult::Pending { .. }) => {
-            if !out_len.is_null() {
-                // SAFETY: Caller provided a valid writable `out_len` pointer.
-                unsafe { *out_len = 0 };
-            }
-            NveHostStatus::Pending.as_i32()
-        }
-        Err(err) => err.to_status().as_i32(),
+    // SAFETY: `host_ctx` is a pinned `Arc<SkiaHostServices>` pointer from `SkiaHostServices::callbacks`.
+    unsafe {
+        dispatch_ffi_invoke::<SkiaHostServices>(
+            host_ctx, service_id, method_id, request_id, request, out_buf, out_cap, out_len,
+        )
     }
 }
 
@@ -532,15 +526,6 @@ unsafe extern "C" fn skia_host_channel_publish(
     flags: u32,
     payload: NveBufferSlice,
 ) -> i32 {
-    if host_ctx.is_null() {
-        return NveHostStatus::InvalidArg.as_i32();
-    }
-    // SAFETY: `host_ctx` is a valid pinned `SkiaHostServices` pointer; `payload` is valid for this callback.
-    let (services, bytes) =
-        unsafe { (&*(host_ctx as *const SkiaHostServices), payload.as_slice()) };
-    let retain = (flags & NVE_CHANNEL_FLAG_RETAIN) != 0;
-    match services.channel_publish(channel_id, retain, bytes) {
-        Ok(()) => NveHostStatus::Ok.as_i32(),
-        Err(err) => err.to_status().as_i32(),
-    }
+    // SAFETY: `host_ctx` is a pinned `Arc<SkiaHostServices>` pointer from `SkiaHostServices::callbacks`.
+    unsafe { dispatch_ffi_channel_publish::<SkiaHostServices>(host_ctx, channel_id, flags, payload) }
 }

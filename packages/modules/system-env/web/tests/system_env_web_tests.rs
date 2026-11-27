@@ -1,26 +1,35 @@
 //! Zero-allocation `CountingAlloc` and `WebThemeWatcher` batch tests for `nve-system-env-web`.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use nve_abi::{
     ColorScheme, ContrastLevel, NveHostEventBatchRef, NveHostEventKind, SERVICE_SYSTEM_ENV,
 };
 use nve_host_services::{CompletionSink, HandlerReply, HostServiceHandler};
-use nve_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED, METHOD_GET_THEME};
+use nve_system_env::{
+    unpack_locale_ffi, SystemEnvBackend, ThemeSnapshot, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
+    METHOD_GET_THEME,
+};
 use nve_system_env_web::{
     locale_from_browser_fields, theme_from_media_flags, WebSystemEnv, WebThemeWatcher,
 };
 
 struct CountingAlloc;
 
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static TRACK_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static THREAD_ALLOCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
-// SAFETY: Delegates directly to `System` while incrementing an atomic allocation counter.
+// SAFETY: Delegates directly to `System` while counting allocations on the tracked test thread.
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
+        let _ = TRACK_THREAD.try_with(|flag| {
+            if flag.get() {
+                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get() + 1));
+            }
+        });
         // SAFETY: Forwarded unchanged to the global `System` allocator.
         unsafe { System.alloc(layout) }
     }
@@ -33,6 +42,14 @@ unsafe impl GlobalAlloc for CountingAlloc {
 
 #[global_allocator]
 static GLOBAL: CountingAlloc = CountingAlloc;
+
+fn count_thread_allocs<F: FnOnce() -> R, R>(f: F) -> (R, usize) {
+    THREAD_ALLOCS.with(|c| c.set(0));
+    TRACK_THREAD.with(|flag| flag.set(true));
+    let out = f();
+    TRACK_THREAD.with(|flag| flag.set(false));
+    (out, THREAD_ALLOCS.with(|c| c.get()))
+}
 
 #[test]
 fn web_system_env_get_theme_is_zero_alloc_and_watcher_emits_batch_push() {
@@ -49,10 +66,8 @@ fn web_system_env_get_theme_is_zero_alloc_and_watcher_emits_batch_push() {
     let env = Arc::new(WebSystemEnv::with_initial(initial, locale));
     let sink = CompletionSink::new();
 
-    let before = ALLOC_COUNT.load(Ordering::SeqCst);
-    let reply = env.handle(METHOD_GET_THEME, 1, &[], &sink).unwrap();
-    let after = ALLOC_COUNT.load(Ordering::SeqCst);
-    assert_eq!(after - before, 0, "METHOD_GET_THEME must do zero heap allocs");
+    let (reply, allocs) = count_thread_allocs(|| env.handle(METHOD_GET_THEME, 1, &[], &sink).unwrap());
+    assert_eq!(allocs, 0, "METHOD_GET_THEME must do zero heap allocs");
 
     let HandlerReply::Ready(buf) = reply else {
         panic!("expected Ready");
@@ -73,4 +88,26 @@ fn web_system_env_get_theme_is_zero_alloc_and_watcher_emits_batch_push() {
     assert_eq!(rec.service_id, SERVICE_SYSTEM_ENV);
     assert_eq!(rec.method_or_event_or_channel, EVENT_THEME_CHANGED);
     assert_eq!(ThemeSnapshot::from_repr_c_bytes(rec.payload).unwrap(), next);
+
+    // DPR scale factor update + live locale change push canonical EVENT_THEME_CHANGED & EVENT_LOCALE_CHANGED.
+    let dpr3 = theme_from_media_flags(false, false, false, true, 3.0);
+    watcher.notify_theme_change(dpr3);
+    let de_locale = locale_from_browser_fields("de-DE", Some("Europe/Berlin"), true);
+    watcher.notify_locale_change(de_locale.clone());
+    assert_eq!(env.get_locale().unwrap(), de_locale);
+    assert_eq!(env.get_theme().unwrap().scale_factor_x100, 300);
+
+    let batch2 = sink.drain_batch().expect("dpr + locale push batch");
+    let parsed2 = NveHostEventBatchRef::parse(&batch2).unwrap();
+    let recs2: Vec<_> = parsed2.iter().collect();
+    assert_eq!(recs2.len(), 2);
+    assert_eq!(recs2[0].method_or_event_or_channel, EVENT_THEME_CHANGED);
+    assert_eq!(
+        ThemeSnapshot::from_repr_c_bytes(recs2[0].payload)
+            .unwrap()
+            .scale_factor_x100,
+        300
+    );
+    assert_eq!(recs2[1].method_or_event_or_channel, EVENT_LOCALE_CHANGED);
+    assert_eq!(unpack_locale_ffi(recs2[1].payload).unwrap(), de_locale);
 }

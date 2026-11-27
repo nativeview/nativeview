@@ -2379,6 +2379,146 @@ async function main() {
       fs.rmSync(ssgTmpDir, { recursive: true, force: true });
     }
 
+    // 8g. Host Services (`NVE_IFACE_HOST = 5`) Browser E2E:
+    //     - 5 mount/unmount cycles assert 0 leaked Rust & JS closure/listener slab entries
+    //     - Live `prefers-color-scheme` dark <-> light transition flushes via `wasm_drain` microtask
+    //     - Live DPR change re-arms `(resolution: <dpr>dppx)` watcher
+    //     - Live `languagechange` pushes `EVENT_LOCALE_CHANGED` and re-renders Studio with `de-DE`
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1280,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await cdp.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-color-scheme", value: "dark" }],
+    });
+    await cdp.send("Page.navigate", { url: `${baseUrl}/?app=studio&ws=off&bundle=dev` });
+    await waitForCondition(
+      cdp,
+      "dev bundle mounted Studio in Dark mode with host_services_slab_counts probe",
+      () =>
+        window.__nveBundle === "dev" &&
+        typeof window.__nveWasmMod?.host_services_slab_counts === "function" &&
+        (document.getElementById("app")?.innerText || "").includes("Dark |")
+    );
+
+    // Capture baseline slab counts with 1 mounted primary surface, then mount/unmount a secondary
+    // Studio surface 5 times and verify every Rust + JS closure/listener count returns to baseline.
+    const baselineSlabs = await evalJs(
+      cdp,
+      `Array.from(window.__nveWasmMod.host_services_slab_counts())`
+    );
+    const cycleResult = await evalJs(
+      cdp,
+      `(() => {
+        const mod = window.__nveWasmMod;
+        let el = document.getElementById('nve-host-cycle-mount');
+        if (!el) {
+          el = document.createElement('div');
+          el.id = 'nve-host-cycle-mount';
+          el.style.cssText = 'position:fixed;left:-9999px;top:0;width:800px;height:600px;';
+          document.body.appendChild(el);
+        }
+        const beforeShells = mod.active_shell_count();
+        let peakWatchers = 0;
+        for (let i = 0; i < 5; i++) {
+          const ctrl = mod.start_studio_workspace_app_on_surface(90 + i, 'nve-host-cycle-mount', null);
+          const mid = Array.from(mod.host_services_slab_counts());
+          peakWatchers = Math.max(peakWatchers, mid[7]);
+          ctrl.unmount();
+          ctrl.free();
+        }
+        el.remove();
+        const afterShells = mod.active_shell_count();
+        const afterSlabs = Array.from(mod.host_services_slab_counts());
+        return { beforeShells, afterShells, peakWatchers, afterSlabs };
+      })()`
+    );
+    if (
+      cycleResult.afterShells !== cycleResult.beforeShells ||
+      cycleResult.peakWatchers < baselineSlabs[7] + 1 ||
+      JSON.stringify(cycleResult.afterSlabs) !== JSON.stringify(baselineSlabs)
+    ) {
+      throw new Error(
+        `Host services closure/listener leak after 5 mount/unmount cycles: baseline=${JSON.stringify(
+          baselineSlabs
+        )}, got=${JSON.stringify(cycleResult)}`
+      );
+    }
+    console.log(
+      `    PASS Host Services 5x mount/unmount closure/listener cleanup (baseline=${JSON.stringify(
+        baselineSlabs
+      )}, after=${JSON.stringify(cycleResult.afterSlabs)})`
+    );
+
+    // Live prefers-color-scheme Dark -> Light transition via CDP Emulation.setEmulatedMedia.
+    await cdp.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-color-scheme", value: "light" }],
+    });
+    await waitForCondition(
+      cdp,
+      "Studio re-rendered to Light mode via wasm_drain microtask on prefers-color-scheme change",
+      () => (document.getElementById("app")?.innerText || "").includes("Light |")
+    );
+    await cdp.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-color-scheme", value: "dark" }],
+    });
+    await waitForCondition(
+      cdp,
+      "Studio re-rendered back to Dark mode via wasm_drain microtask",
+      () => (document.getElementById("app")?.innerText || "").includes("Dark |")
+    );
+
+    // Live DPR change via CDP Emulation.setDeviceMetricsOverride triggers DPR re-arming
+    // across 1x -> 2x -> 3x, verifying WebSystemEnv cached scale_factor_x100 updates every time.
+    await waitForCondition(
+      cdp,
+      "WebSystemEnv cached scale_factor_x100 starts at 100 on 1x DPR",
+      () => window.__nveWasmMod.host_services_cached_dpr_x100(1) === 100
+    );
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1282,
+      height: 800,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await waitForCondition(
+      cdp,
+      "WebSystemEnv cached scale_factor_x100 updated to 200 on first DPR change (1x -> 2x)",
+      () => window.__nveWasmMod.host_services_cached_dpr_x100(1) === 200
+    );
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1280,
+      height: 800,
+      deviceScaleFactor: 3,
+      mobile: false,
+    });
+    await waitForCondition(
+      cdp,
+      "WebSystemEnv cached scale_factor_x100 updated to 300 on second DPR change (2x -> 3x re-arm)",
+      () => window.__nveWasmMod.host_services_cached_dpr_x100(1) === 300
+    );
+    await cdp.send("Emulation.clearDeviceMetricsOverride");
+
+    // Live languagechange dispatches EVENT_LOCALE_CHANGED and updates Studio DOM to de-DE.
+    await evalJs(
+      cdp,
+      `(() => {
+        Object.defineProperty(navigator, 'language', { value: 'de-DE', configurable: true });
+        window.dispatchEvent(new Event('languagechange'));
+        return navigator.language;
+      })()`
+    );
+    await waitForCondition(
+      cdp,
+      "Studio re-rendered with de-DE locale via EVENT_LOCALE_CHANGED push",
+      () => (document.getElementById("app")?.innerText || "").includes("Dark | de-DE")
+    );
+    console.log(
+      "    PASS Host Services live prefers-color-scheme, DPR re-arm, and languagechange E2E via wasm_drain"
+    );
+
     if (errors.length > 0) {
       throw new Error(
         `Browser console/runtime errors detected (${errors.length}):\n${errors.join("\n")}`

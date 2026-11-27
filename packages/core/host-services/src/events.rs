@@ -124,6 +124,22 @@ impl TypedEventBus {
 
     /// Publishes an already `Arc`-wrapped event with optional retention and zero copies.
     pub fn publish_arc<E: Send + Sync + 'static>(&self, event: Arc<E>, retain: bool) -> usize {
+        self.publish_arc_inner(event, retain, true)
+    }
+
+    /// Updates the retained snapshot for `E` and notifies active subscribers without appending
+    /// to the pull queue (prevents unbounded queue growth when callers already consume the
+    /// return value directly, such as `StudioHostServices::ingest_host_batch`).
+    pub fn publish_retained_notify<E: Send + Sync + 'static>(&self, event: E) -> usize {
+        self.publish_arc_inner(Arc::new(event), true, false)
+    }
+
+    fn publish_arc_inner<E: Send + Sync + 'static>(
+        &self,
+        event: Arc<E>,
+        retain: bool,
+        enqueue: bool,
+    ) -> usize {
         let tid = TypeId::of::<E>();
         let any_arc: Arc<dyn Any + Send + Sync> = event;
         let callbacks: Vec<SubscriberFn> = {
@@ -131,10 +147,12 @@ impl TypedEventBus {
             if retain {
                 st.retained.insert(tid, Arc::clone(&any_arc));
             }
-            st.queue.push_back(TypedHostEvent {
-                type_id: tid,
-                payload: Arc::clone(&any_arc),
-            });
+            if enqueue {
+                st.queue.push_back(TypedHostEvent {
+                    type_id: tid,
+                    payload: Arc::clone(&any_arc),
+                });
+            }
             st.subscribers
                 .get(&tid)
                 .map(|subs| subs.iter().map(|s| Arc::clone(&s.callback)).collect())
@@ -238,6 +256,15 @@ impl TypedEventBus {
     /// Drains all queued events of concrete type `E` in FIFO order, leaving other event types
     /// untouched in the queue.
     pub fn drain_typed<E: Send + Sync + 'static>(&self) -> Vec<Arc<E>> {
+        self.drain_typed_where(|_| true)
+    }
+
+    /// Drains queued events of concrete type `E` matching `predicate` in FIFO order, leaving
+    /// non-matching events of type `E` and all other event types untouched.
+    pub fn drain_typed_where<E: Send + Sync + 'static, F: FnMut(&E) -> bool>(
+        &self,
+        mut predicate: F,
+    ) -> Vec<Arc<E>> {
         let tid = TypeId::of::<E>();
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut matched = Vec::new();
@@ -245,12 +272,36 @@ impl TypedEventBus {
         while let Some(ev) = st.queue.pop_front() {
             if ev.type_id == tid {
                 match ev.payload.downcast::<E>() {
-                    Ok(typed) => matched.push(typed),
+                    Ok(typed) if predicate(typed.as_ref()) => matched.push(typed),
+                    Ok(typed) => remaining.push_back(TypedHostEvent {
+                        type_id: ev.type_id,
+                        payload: typed,
+                    }),
                     Err(payload) => remaining.push_back(TypedHostEvent {
                         type_id: ev.type_id,
                         payload,
                     }),
                 }
+            } else {
+                remaining.push_back(ev);
+            }
+        }
+        st.queue = remaining;
+        matched
+    }
+
+    /// Drains queued [`TypedHostEvent`]s matching `predicate` in FIFO order, leaving other events
+    /// untouched.
+    pub fn drain_matching<F: FnMut(&TypedHostEvent) -> bool>(
+        &self,
+        mut predicate: F,
+    ) -> Vec<TypedHostEvent> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut matched = Vec::new();
+        let mut remaining = VecDeque::with_capacity(st.queue.len());
+        while let Some(ev) = st.queue.pop_front() {
+            if predicate(&ev) {
+                matched.push(ev);
             } else {
                 remaining.push_back(ev);
             }

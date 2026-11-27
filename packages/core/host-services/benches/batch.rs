@@ -94,6 +94,38 @@ mod native {
                 black_box(resp.len())
             });
         });
+
+        // `FfiHostServices::ingest_batch` across 10 mixed records (8 responses + 1 push + 1 channel)
+        // draining the typed bus each iteration so queue length stays constant.
+        let ingest_ffi = FfiHostServices::new();
+        c.bench_function("host_batch_ingest_10_records", |b| {
+            b.iter(|| {
+                let stats = ingest_ffi
+                    .ingest_batch(black_box(&sample_batch))
+                    .expect("ingest batch");
+                let drained = ingest_ffi.typed_events().poll_all();
+                black_box((stats.total(), drained.len()))
+            });
+        });
+
+        // `CompletionSink::drain_batch_into` reusing a pre-allocated `NveHostEventBatchBuilder`.
+        let sink = CompletionSink::new();
+        let mut reuse_builder = NveHostEventBatchBuilder::with_capacity(512);
+        c.bench_function("host_sink_drain_batch_into_10_records", |b| {
+            b.iter(|| {
+                for i in 0..8u64 {
+                    let _ = sink.register_in_flight(i + 1, SERVICE_CLIPBOARD, 1);
+                    let _ = sink.complete_ok(i + 1, b"ok-payload".to_vec());
+                }
+                sink.push_event(SERVICE_SYSTEM_ENV, 1, theme_bytes.to_vec());
+                sink.push_channel(7, true, b"channel-msg".to_vec());
+                reuse_builder.clear();
+                let written = sink
+                    .drain_batch_into(&mut reuse_builder)
+                    .expect("drain batch into");
+                black_box((written, reuse_builder.as_bytes().len()))
+            });
+        });
     }
 
     criterion_group!(benches, bench_host_event_batch);

@@ -1,8 +1,10 @@
 //! Browser `wasm32` leaf provider for `SERVICE_SYSTEM_ENV` (`0x0014`) and live [`WebThemeWatcher`].
 //!
 //! Queries `matchMedia`, `devicePixelRatio`, `navigator.language`, and `Intl` timezone using
-//! compact `#[wasm_bindgen(inline_js = ...)]` bindings, and tracks live media-query listeners in a
-//! `thread_local!` slab detached cleanly on `Drop` (zero `unsafe impl Send`, zero leaked closures).
+//! compact `#[wasm_bindgen(inline_js = ...)]` bindings, watches media queries, re-arming DPR
+//! `(resolution: <dpr>dppx)` queries, and `languagechange` events, and tracks live listeners in
+//! a `thread_local!` slab detached cleanly on `Drop` (zero `unsafe impl Send`, zero re-entrant
+//! closure UAF, zero leaked closures).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -14,13 +16,21 @@ use nve_abi::{ColorScheme, ContrastLevel, SERVICE_SYSTEM_ENV};
 use nve_host_services::{
     pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ResponseBuf, ServiceError,
 };
-pub use nve_system_env::{LocaleSnapshot, ThemeSnapshot};
+pub use nve_system_env::{
+    LocaleSnapshot, ThemeSnapshot, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
+};
 use nve_system_env::{
-    pack_locale_ffi, parse_locale_tag, SystemEnvBackend, EVENT_THEME_CHANGED, METHOD_GET_LOCALE,
-    METHOD_GET_THEME,
+    pack_locale_ffi, parse_locale_tag, SystemEnvBackend, METHOD_GET_LOCALE, METHOD_GET_THEME,
 };
 
 static NEXT_WATCHER_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Snapshot of live system-env watcher counts (for leak regression guards).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SystemEnvSlabCounts {
+    pub rust_watchers: usize,
+    pub js_watchers: usize,
+}
 
 /// Pure zero-allocation builder constructing a [`ThemeSnapshot`] from browser media-query flags
 /// and `window.devicePixelRatio`.
@@ -103,14 +113,35 @@ impl WebSystemEnv {
         next
     }
 
+    /// Re-queries live browser `navigator.language` / `Intl` timezone and updates the cached
+    /// [`LocaleSnapshot`].
+    pub fn refresh_locale(&self) -> LocaleSnapshot {
+        let next = query_live_locale();
+        *self.locale.lock().unwrap_or_else(|e| e.into_inner()) = next.clone();
+        next
+    }
+
     /// Overwrites the cached [`ThemeSnapshot`] (used by [`WebThemeWatcher`] and tests).
     pub fn set_theme(&self, theme: ThemeSnapshot) {
         *self.theme.lock().unwrap_or_else(|e| e.into_inner()) = theme;
     }
 
+    /// Overwrites the cached [`LocaleSnapshot`] (used by [`WebThemeWatcher`] and tests).
+    pub fn set_locale(&self, locale: LocaleSnapshot) {
+        *self.locale.lock().unwrap_or_else(|e| e.into_inner()) = locale;
+    }
+
     /// Returns the cached [`ThemeSnapshot`] without heap allocation.
     pub fn current_theme(&self) -> ThemeSnapshot {
         *self.theme.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Returns a cloned snapshot of the cached [`LocaleSnapshot`].
+    pub fn current_locale(&self) -> LocaleSnapshot {
+        self.locale
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 }
 
@@ -127,11 +158,14 @@ impl SystemEnvBackend for WebSystemEnv {
     }
 
     fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError> {
-        Ok(self
-            .locale
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone())
+        #[cfg(target_arch = "wasm32")]
+        {
+            Ok(self.refresh_locale())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Ok(self.current_locale())
+        }
     }
 }
 
@@ -162,8 +196,9 @@ impl HostServiceHandler for WebSystemEnv {
     }
 }
 
-/// Live `matchMedia` watcher pushing `SERVICE_SYSTEM_ENV` `Push` records into a [`CompletionSink`]
-/// whenever browser color scheme, contrast, reduced motion, or reduced transparency changes.
+/// Live browser `matchMedia` (color scheme, contrast, reduced motion, reduced transparency,
+/// re-arming DPR `resolution: <dpr>dppx`) and `languagechange` watcher pushing
+/// `SERVICE_SYSTEM_ENV` `Push` records into a [`CompletionSink`].
 pub struct WebThemeWatcher {
     watcher_id: u64,
     env: Arc<WebSystemEnv>,
@@ -171,7 +206,8 @@ pub struct WebThemeWatcher {
 }
 
 impl WebThemeWatcher {
-    /// Installs live browser `matchMedia` listeners pushing updates onto `sink`.
+    /// Installs live browser `matchMedia`, DPR, and `languagechange` listeners pushing updates
+    /// onto `sink`.
     pub fn install(env: Arc<WebSystemEnv>, sink: CompletionSink) -> Self {
         let watcher_id = NEXT_WATCHER_ID.fetch_add(1, Ordering::Relaxed);
         #[cfg(target_arch = "wasm32")]
@@ -192,6 +228,29 @@ impl WebThemeWatcher {
             EVENT_THEME_CHANGED,
             theme.to_repr_c_bytes().to_vec(),
         );
+    }
+
+    /// Pushes a `LocaleSnapshot` update through the watcher's [`CompletionSink`] as a canonical
+    /// `SERVICE_SYSTEM_ENV` `EVENT_LOCALE_CHANGED` `Push` record.
+    pub fn notify_locale_change(&self, locale: LocaleSnapshot) {
+        self.env.set_locale(locale.clone());
+        if let Ok(payload) = pack_locale_ffi(&locale) {
+            self.sink
+                .push_event(SERVICE_SYSTEM_ENV, EVENT_LOCALE_CHANGED, payload);
+        }
+    }
+
+    /// Returns current Rust and JS watcher slab counts (for leak verification).
+    pub fn debug_slab_counts() -> SystemEnvSlabCounts {
+        #[cfg(target_arch = "wasm32")]
+        {
+            wasm_impl::reap_deferred();
+            wasm_impl::debug_slab_counts()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            SystemEnvSlabCounts::default()
+        }
     }
 }
 
@@ -242,16 +301,16 @@ fn query_live_locale() -> LocaleSnapshot {
 
 #[cfg(target_arch = "wasm32")]
 mod wasm_impl {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::sync::Arc;
 
     use nve_abi::SERVICE_SYSTEM_ENV;
     use nve_host_services::CompletionSink;
-    use nve_system_env::EVENT_THEME_CHANGED;
+    use nve_system_env::{pack_locale_ffi, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED};
     use wasm_bindgen::closure::Closure;
     use wasm_bindgen::prelude::*;
 
-    use super::{query_live_theme, WebSystemEnv};
+    use super::{query_live_locale, query_live_theme, SystemEnvSlabCounts, WebSystemEnv};
 
     #[wasm_bindgen(inline_js = "
 const QUERIES = [
@@ -306,29 +365,101 @@ export function nve_web_sysenv_hour24() {
   return false;
 }
 
-export function nve_web_sysenv_watch(id, cb) {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-  const handler = () => { try { cb(); } catch (_) {} };
-  const mqls = [];
-  for (let i = 0; i < QUERIES.length; i++) {
+export function nve_web_sysenv_watch(id, onTheme, onLocale) {
+  if (typeof window === 'undefined') return;
+  const entry = {
+    disposed: false,
+    mqls: [],
+    dprMql: null,
+    lastDpr: nve_web_sysenv_dpr(),
+    onThemeHandler: null,
+    onDprChange: null,
+    onResize: null,
+    onLang: null,
+  };
+  const onThemeHandler = () => {
+    if (entry.disposed) return;
+    try { onTheme(); } catch (_) {}
+  };
+  entry.onThemeHandler = onThemeHandler;
+  const armDpr = () => {
+    if (entry.dprMql && entry.onDprChange) {
+      try { entry.dprMql.removeEventListener('change', entry.onDprChange); } catch (_) {}
+      entry.dprMql = null;
+    }
+    if (entry.disposed || typeof window.matchMedia !== 'function') return;
+    const dpr = nve_web_sysenv_dpr();
+    entry.lastDpr = dpr;
     try {
-      const mql = window.matchMedia(QUERIES[i]);
+      const mql = window.matchMedia(`(resolution: ${dpr}dppx)`);
       if (typeof mql.addEventListener === 'function') {
-        mql.addEventListener('change', handler);
-        mqls.push(mql);
+        mql.addEventListener('change', onDprChange);
+        entry.dprMql = mql;
       }
     } catch (_) {}
+  };
+  const onDprChange = () => {
+    if (entry.disposed) return;
+    armDpr();
+    try { onTheme(); } catch (_) {}
+  };
+  entry.onDprChange = onDprChange;
+  if (typeof window.matchMedia === 'function') {
+    for (let i = 0; i < QUERIES.length; i++) {
+      try {
+        const mql = window.matchMedia(QUERIES[i]);
+        if (typeof mql.addEventListener === 'function') {
+          mql.addEventListener('change', onThemeHandler);
+          entry.mqls.push(mql);
+        }
+      } catch (_) {}
+    }
+    armDpr();
   }
-  watchers.set(id, { mqls, handler });
+  const onResize = () => {
+    if (entry.disposed) return;
+    const dpr = nve_web_sysenv_dpr();
+    if (dpr !== entry.lastDpr) {
+      onDprChange();
+    }
+  };
+  entry.onResize = onResize;
+  const onLang = () => {
+    if (entry.disposed) return;
+    try { onLocale(); } catch (_) {}
+  };
+  entry.onLang = onLang;
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', onResize);
+    window.addEventListener('languagechange', onLang);
+  }
+  watchers.set(id, entry);
 }
 
 export function nve_web_sysenv_unwatch(id) {
   const entry = watchers.get(id);
   if (!entry) return;
+  entry.disposed = true;
   watchers.delete(id);
   for (let i = 0; i < entry.mqls.length; i++) {
-    try { entry.mqls[i].removeEventListener('change', entry.handler); } catch (_) {}
+    try { entry.mqls[i].removeEventListener('change', entry.onThemeHandler); } catch (_) {}
   }
+  if (entry.dprMql && entry.onDprChange) {
+    try { entry.dprMql.removeEventListener('change', entry.onDprChange); } catch (_) {}
+    entry.dprMql = null;
+  }
+  if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+    if (entry.onResize) {
+      try { window.removeEventListener('resize', entry.onResize); } catch (_) {}
+    }
+    if (entry.onLang) {
+      try { window.removeEventListener('languagechange', entry.onLang); } catch (_) {}
+    }
+  }
+}
+
+export function nve_web_sysenv_watcher_count() {
+  return watchers.size;
 }
 ")]
     extern "C" {
@@ -337,14 +468,40 @@ export function nve_web_sysenv_unwatch(id) {
         fn nve_web_sysenv_lang() -> String;
         fn nve_web_sysenv_tz() -> String;
         fn nve_web_sysenv_hour24() -> bool;
-        fn nve_web_sysenv_watch(id: f64, cb: &JsValue);
+        fn nve_web_sysenv_watch(id: f64, on_theme: &JsValue, on_locale: &JsValue);
         fn nve_web_sysenv_unwatch(id: f64);
+        fn nve_web_sysenv_watcher_count() -> u32;
     }
 
     type WatchClosure = Closure<dyn FnMut()>;
 
+    struct WatcherSlot {
+        id: u64,
+        _on_theme: WatchClosure,
+        _on_locale: WatchClosure,
+    }
+
     thread_local! {
-        static WATCHER_SLAB: RefCell<Vec<(u64, WatchClosure)>> = const { RefCell::new(Vec::new()) };
+        static WATCHER_SLAB: RefCell<Vec<WatcherSlot>> = const { RefCell::new(Vec::new()) };
+        static ACTIVE_WATCHER_ID: Cell<Option<u64>> = const { Cell::new(None) };
+        static DEFERRED_UNWATCH_IDS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    }
+
+    struct ActiveWatcherGuard {
+        prev: Option<u64>,
+    }
+
+    impl ActiveWatcherGuard {
+        fn enter(id: u64) -> Self {
+            let prev = ACTIVE_WATCHER_ID.with(|c| c.replace(Some(id)));
+            Self { prev }
+        }
+    }
+
+    impl Drop for ActiveWatcherGuard {
+        fn drop(&mut self) {
+            ACTIVE_WATCHER_ID.with(|c| c.set(self.prev));
+        }
     }
 
     pub(super) fn query_media_flags() -> u32 {
@@ -367,28 +524,83 @@ export function nve_web_sysenv_unwatch(id) {
         nve_web_sysenv_hour24()
     }
 
+    pub(super) fn reap_deferred() {
+        let active = ACTIVE_WATCHER_ID.with(Cell::get);
+        let deferred = DEFERRED_UNWATCH_IDS.with(|ids| std::mem::take(&mut *ids.borrow_mut()));
+        if deferred.is_empty() {
+            return;
+        }
+        let mut still_active = Vec::new();
+        WATCHER_SLAB.with(|list| {
+            list.borrow_mut().retain(|slot| {
+                if deferred.contains(&slot.id) {
+                    if active == Some(slot.id) {
+                        still_active.push(slot.id);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    true
+                }
+            });
+        });
+        if !still_active.is_empty() {
+            DEFERRED_UNWATCH_IDS.with(|ids| ids.borrow_mut().extend(still_active));
+        }
+    }
+
     pub(super) fn install_watcher(id: u64, env: Arc<WebSystemEnv>, sink: CompletionSink) {
-        let cb = Closure::<dyn FnMut()>::new(move || {
+        reap_deferred();
+        let env_theme = Arc::clone(&env);
+        let sink_theme = sink.clone();
+        let on_theme = Closure::<dyn FnMut()>::new(move || {
+            let _guard = ActiveWatcherGuard::enter(id);
             let next = query_live_theme();
-            env.set_theme(next);
-            sink.push_event(
+            env_theme.set_theme(next);
+            sink_theme.push_event(
                 SERVICE_SYSTEM_ENV,
                 EVENT_THEME_CHANGED,
                 next.to_repr_c_bytes().to_vec(),
             );
         });
-        nve_web_sysenv_watch(id as f64, cb.as_ref());
+        let on_locale = Closure::<dyn FnMut()>::new(move || {
+            let _guard = ActiveWatcherGuard::enter(id);
+            let next = query_live_locale();
+            env.set_locale(next.clone());
+            if let Ok(payload) = pack_locale_ffi(&next) {
+                sink.push_event(SERVICE_SYSTEM_ENV, EVENT_LOCALE_CHANGED, payload);
+            }
+        });
+        nve_web_sysenv_watch(id as f64, on_theme.as_ref(), on_locale.as_ref());
         WATCHER_SLAB.with(|list| {
             let mut guard = list.borrow_mut();
-            guard.retain(|(wid, _)| *wid != id);
-            guard.push((id, cb));
+            guard.retain(|slot| slot.id != id);
+            guard.push(WatcherSlot {
+                id,
+                _on_theme: on_theme,
+                _on_locale: on_locale,
+            });
         });
     }
 
     pub(super) fn uninstall_watcher(id: u64) {
         nve_web_sysenv_unwatch(id as f64);
+        let active = ACTIVE_WATCHER_ID.with(Cell::get);
+        if active == Some(id) {
+            DEFERRED_UNWATCH_IDS.with(|ids| ids.borrow_mut().push(id));
+            return;
+        }
         WATCHER_SLAB.with(|list| {
-            list.borrow_mut().retain(|(wid, _)| *wid != id);
+            list.borrow_mut().retain(|slot| slot.id != id);
         });
+        reap_deferred();
+    }
+
+    pub(super) fn debug_slab_counts() -> SystemEnvSlabCounts {
+        SystemEnvSlabCounts {
+            rust_watchers: WATCHER_SLAB.with(|l| l.borrow().len()),
+            js_watchers: nve_web_sysenv_watcher_count() as usize,
+        }
     }
 }

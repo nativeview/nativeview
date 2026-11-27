@@ -4,7 +4,6 @@
 //! retries once with an exact-sized heap buffer on `NVE_HOST_BUFFER_TOO_SMALL`, and resolves
 //! async requests and host events directly via [`RequestTable`] and [`TypedEventBus`].
 
-use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -20,6 +19,9 @@ use crate::provider::{
     HostChannelEvent, HostEvent, HostPushEvent, HostServiceProvider, InvokeResult, ResponseBuf,
 };
 pub use crate::provider::FFI_STACK_BUF_SIZE;
+pub use crate::request_table::RequestTable;
+
+static NEXT_FFI_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Defensive cap (64 MiB) against a buggy or hostile host requesting unbounded retry allocation.
 pub const FFI_MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
@@ -28,6 +30,7 @@ pub const FFI_MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BatchIngestStats {
     pub responses: usize,
+    pub cancelled_responses: usize,
     pub pushes: usize,
     pub channels: usize,
 }
@@ -37,190 +40,22 @@ impl BatchIngestStats {
     pub const fn total(&self) -> usize {
         self.responses + self.pushes + self.channels
     }
-}
 
-type AsyncCallback = Box<dyn FnOnce(Result<Vec<u8>, ServiceError>) + Send + 'static>;
-
-enum RequestSlot {
-    Pending { callback: Option<AsyncCallback> },
-    Completed(Result<Vec<u8>, ServiceError>),
-}
-
-/// Tracks in-flight and resolved async `NVE_HOST_PENDING` requests.
-///
-/// Uses an inline single-entry fast slot so synchronous invocations incur zero heap allocation
-/// and enforces **exactly-once** resolution for every pending `request_id`.
-#[derive(Default)]
-pub struct RequestTable {
-    fast: Option<(u64, RequestSlot)>,
-    overflow: BTreeMap<u64, RequestSlot>,
-}
-
-impl RequestTable {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn register_pending(&mut self, request_id: u64, callback: Option<AsyncCallback>) {
-        if let Some((id, slot)) = &self.fast
-            && *id == request_id
-            && matches!(slot, RequestSlot::Completed(_))
-        {
-            return;
-        }
-        if matches!(self.overflow.get(&request_id), Some(RequestSlot::Completed(_))) {
-            return;
-        }
-        let next = RequestSlot::Pending { callback };
-        if self.fast.is_none() && !self.overflow.contains_key(&request_id) {
-            self.fast = Some((request_id, next));
-        } else if let Some((id, slot)) = &mut self.fast
-            && *id == request_id
-        {
-            *slot = next;
-        } else {
-            self.overflow.insert(request_id, next);
-        }
-    }
-
-    /// Removes a pre-registered pending slot after synchronous completion or error, returning any
-    /// uninvoked callback so the caller can fire it outside the lock.
-    pub fn cancel_pending(&mut self, request_id: u64) -> Option<AsyncCallback> {
-        if let Some((id, _)) = &self.fast
-            && *id == request_id
-        {
-            return match self.fast.take() {
-                Some((_, RequestSlot::Pending { callback })) => callback,
-                Some((id, done @ RequestSlot::Completed(_))) => {
-                    self.fast = Some((id, done));
-                    None
-                }
-                None => None,
-            };
-        }
-        match self.overflow.remove(&request_id) {
-            Some(RequestSlot::Pending { callback }) => callback,
-            Some(done @ RequestSlot::Completed(_)) => {
-                self.overflow.insert(request_id, done);
-                None
-            }
-            None => None,
-        }
-    }
-
-    /// Resolves `request_id` from a completed async host response **exactly once**.
-    /// Returns any registered callback so the caller can invoke it outside the mutex lock.
-    /// Duplicate or unknown `request_id` completions are ignored cleanly.
-    pub fn resolve(
-        &mut self,
-        request_id: u64,
-        result: Result<Vec<u8>, ServiceError>,
-    ) -> Option<(AsyncCallback, Result<Vec<u8>, ServiceError>)> {
-        if let Some((id, _)) = &self.fast
-            && *id == request_id
-        {
-            return match self.fast.take() {
-                Some((_, RequestSlot::Pending { callback: Some(cb) })) => Some((cb, result)),
-                Some((id, RequestSlot::Pending { callback: None })) => {
-                    self.fast = Some((id, RequestSlot::Completed(result)));
-                    None
-                }
-                Some((id, done @ RequestSlot::Completed(_))) => {
-                    self.fast = Some((id, done));
-                    None
-                }
-                None => None,
-            };
-        }
-        match self.overflow.remove(&request_id) {
-            Some(RequestSlot::Pending { callback: Some(cb) }) => Some((cb, result)),
-            Some(RequestSlot::Pending { callback: None }) => {
-                self.overflow
-                    .insert(request_id, RequestSlot::Completed(result));
-                None
-            }
-            Some(done @ RequestSlot::Completed(_)) => {
-                self.overflow.insert(request_id, done);
-                None
-            }
-            None => None,
-        }
-    }
-
-    /// Resolves every currently `Pending` slot as [`ServiceError::Cancelled`].
-    /// Callback-bearing slots are removed and returned for lock-free invocation; polled slots
-    /// transition to `Completed(Err(ServiceError::Cancelled))`.
-    pub fn cancel_all_pending(&mut self) -> Vec<AsyncCallback> {
-        let mut callbacks = Vec::new();
-        if let Some((id, slot)) = self.fast.take() {
-            match slot {
-                RequestSlot::Pending { callback: Some(cb) } => callbacks.push(cb),
-                RequestSlot::Pending { callback: None } => {
-                    self.fast = Some((id, RequestSlot::Completed(Err(ServiceError::Cancelled))));
-                }
-                done @ RequestSlot::Completed(_) => {
-                    self.fast = Some((id, done));
-                }
-            }
-        }
-        let ids: Vec<u64> = self
-            .overflow
-            .iter()
-            .filter_map(|(&id, slot)| matches!(slot, RequestSlot::Pending { .. }).then_some(id))
-            .collect();
-        for id in ids {
-            if let Some(RequestSlot::Pending { callback }) = self.overflow.remove(&id) {
-                match callback {
-                    Some(cb) => callbacks.push(cb),
-                    None => {
-                        self.overflow
-                            .insert(id, RequestSlot::Completed(Err(ServiceError::Cancelled)));
-                    }
-                }
-            }
-        }
-        callbacks
-    }
-
-    pub fn take_completed(&mut self, request_id: u64) -> Option<Result<Vec<u8>, ServiceError>> {
-        if let Some((id, RequestSlot::Completed(_))) = &self.fast
-            && *id == request_id
-            && let Some((_, RequestSlot::Completed(res))) = self.fast.take()
-        {
-            return Some(res);
-        }
-        if matches!(self.overflow.get(&request_id), Some(RequestSlot::Completed(_)))
-            && let Some(RequestSlot::Completed(res)) = self.overflow.remove(&request_id)
-        {
-            return Some(res);
-        }
-        None
-    }
-
-    pub fn pending_count(&self) -> usize {
-        let fast = usize::from(matches!(
-            self.fast,
-            Some((_, RequestSlot::Pending { .. }))
-        ));
-        fast + self
-            .overflow
-            .values()
-            .filter(|s| matches!(s, RequestSlot::Pending { .. }))
-            .count()
+    #[inline]
+    pub const fn non_cancelled_responses(&self) -> usize {
+        self.responses.saturating_sub(self.cancelled_responses)
     }
 }
 
 struct FfiClientState {
     callbacks: Option<NveHostCallbacks>,
     requests: RequestTable,
-    events: VecDeque<HostEvent>,
     channel_bus: Option<Arc<Mutex<NveChannelBus>>>,
 }
 
 /// C-ABI host capability client wrapping [`NveHostCallbacks`] with an optional in-process
 /// [`TypedEventBus`] and `NveHostApi::dispatch_host_events` bridge.
 pub struct FfiHostServices {
-    next_request_id: AtomicU64,
     typed_events: Arc<TypedEventBus>,
     state: Mutex<FfiClientState>,
 }
@@ -234,12 +69,10 @@ impl Default for FfiHostServices {
 impl FfiHostServices {
     pub fn new() -> Self {
         Self {
-            next_request_id: AtomicU64::new(1),
             typed_events: Arc::new(TypedEventBus::new()),
             state: Mutex::new(FfiClientState {
                 callbacks: None,
                 requests: RequestTable::new(),
-                events: VecDeque::new(),
                 channel_bus: None,
             }),
         }
@@ -288,10 +121,12 @@ impl FfiHostServices {
         count
     }
 
-    /// Validates and routes a canonical `NveHostEventBatch` (`NVHB` v1) byte slice:
+    /// Validates and routes a canonical `NveHostEventBatch` (`NVHB` v1) byte slice over a single
+    /// unified delivery path:
     /// - `Response` → [`RequestTable::resolve`] (invoking callbacks outside the lock)
-    /// - `Push` → [`TypedEventBus`] (`HostPushEvent`) + inbound [`HostEvent`] queue
-    /// - `Channel` → attached [`NveChannelBus`] + [`TypedEventBus`] (`HostChannelEvent`) + queue
+    /// - `Push` → [`TypedEventBus`] (`HostPushEvent`)
+    /// - `Channel` → attached [`NveChannelBus`] directly, or [`TypedEventBus`] (`HostChannelEvent`)
+    ///   when no channel bus is attached
     pub fn ingest_batch(&self, batch: &[u8]) -> Result<BatchIngestStats, NveHostBatchError> {
         let parsed = NveHostEventBatchRef::parse(batch)?;
         let mut stats = BatchIngestStats::default();
@@ -300,6 +135,9 @@ impl FfiHostServices {
                 NveHostEventKind::Response => {
                     self.resolve_async_response(rec.request_id, rec.status, rec.payload.to_vec());
                     stats.responses += 1;
+                    if rec.status == NveHostStatus::Cancelled {
+                        stats.cancelled_responses += 1;
+                    }
                 }
                 NveHostEventKind::Push => {
                     self.push_host_event(
@@ -420,34 +258,23 @@ impl FfiHostServices {
         }
     }
 
-    /// Enqueues a host push event and publishes [`HostPushEvent`] on [`TypedEventBus`].
+    /// Publishes a host push event onto [`TypedEventBus`] (single unified delivery path).
     pub fn push_host_event(&self, service_id: u32, event_id: u32, payload: Vec<u8>) {
-        let ev = HostPushEvent {
+        let _ = self.typed_events.publish(HostPushEvent {
             service_id,
             event_id,
             payload,
-        };
-        {
-            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.events.push_back(HostEvent::Push(ev.clone()));
-        }
-        let _ = self.typed_events.publish(ev);
+        });
     }
 
-    /// Enqueues a channel message, publishes [`HostChannelEvent`] on [`TypedEventBus`], and
-    /// forwards it to any attached [`NveChannelBus`].
+    /// Routes an inbound channel message directly to the attached [`NveChannelBus`] with zero
+    /// extra clones, or publishes [`HostChannelEvent`] onto [`TypedEventBus`] when no channel bus
+    /// is attached.
     pub fn push_channel_message(&self, channel_id: u32, retain: bool, payload: Vec<u8>) {
-        let ev = HostChannelEvent {
-            channel_id,
-            retain,
-            payload: payload.clone(),
-        };
         let attached_bus = {
-            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.events.push_back(HostEvent::Channel(ev.clone()));
+            let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.channel_bus.clone()
         };
-        let _ = self.typed_events.publish(ev);
         if let Some(bus_arc) = attached_bus {
             let mut bus = bus_arc.lock().unwrap_or_else(|e| e.into_inner());
             let _ = bus.publish_by_id(
@@ -457,13 +284,19 @@ impl FfiHostServices {
                 ChannelPayload::from_vec(payload),
                 retain,
             );
+        } else {
+            let _ = self.typed_events.publish(HostChannelEvent {
+                channel_id,
+                retain,
+                payload,
+            });
         }
     }
 
     fn prepare_invoke(&self) -> Result<(NveHostCallbacks, u64), ServiceError> {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let cb = guard.callbacks.ok_or(ServiceError::Unsupported)?;
-        let req_id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
+        let req_id = NEXT_FFI_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
         Ok((cb, req_id))
     }
 
@@ -629,8 +462,18 @@ impl HostServiceProvider for FfiHostServices {
     }
 
     fn poll_host_events(&self) -> Vec<HostEvent> {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.events.drain(..).collect()
+        self.typed_events
+            .drain_matching(|ev| ev.is::<HostPushEvent>() || ev.is::<HostChannelEvent>())
+            .into_iter()
+            .filter_map(|ev| {
+                if let Some(push) = ev.downcast_arc::<HostPushEvent>() {
+                    Some(HostEvent::Push((*push).clone()))
+                } else {
+                    ev.downcast_arc::<HostChannelEvent>()
+                        .map(|ch| HostEvent::Channel((*ch).clone()))
+                }
+            })
+            .collect()
     }
 
     fn typed_event_bus(&self) -> Option<&TypedEventBus> {
@@ -640,5 +483,9 @@ impl HostServiceProvider for FfiHostServices {
     fn take_async_response(&self, request_id: u64) -> Option<Result<Vec<u8>, ServiceError>> {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard.requests.take_completed(request_id)
+    }
+
+    fn cancel_pending(&self) -> usize {
+        self.cancel_all_pending()
     }
 }

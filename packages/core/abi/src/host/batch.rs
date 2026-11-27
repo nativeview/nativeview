@@ -79,7 +79,7 @@ pub struct NveHostEventBatchHeader {
 }
 
 /// 32-byte 8-byte-aligned header preceding each record payload in an `NveHostEventBatch`.
-#[repr(C)]
+#[repr(C, align(8))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, NveAbi)]
 #[nve_abi(size = 32)]
 pub struct NveHostEventRecordHeader {

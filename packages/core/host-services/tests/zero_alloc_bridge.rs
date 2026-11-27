@@ -296,3 +296,173 @@ fn pending_requests_resolve_as_cancelled_exactly_once_on_unbind_reload_and_drop(
         &[Err(ServiceError::Cancelled)]
     );
 }
+
+#[test]
+fn duplicate_request_id_rejected_and_distinct_ffi_clients_do_not_collide() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    struct CountingPending(Arc<AtomicUsize>);
+    impl HostServiceHandler for CountingPending {
+        fn service_id(&self) -> u32 {
+            SERVICE_CLIPBOARD
+        }
+        fn handle(
+            &self,
+            _method_id: u32,
+            _request_id: u64,
+            _request: &[u8],
+            _done: &CompletionSink,
+        ) -> Result<HandlerReply, ServiceError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(HandlerReply::Pending)
+        }
+    }
+
+    let reg = Arc::new(HostServiceRegistry::new().with_handler(CountingPending(Arc::clone(&calls))));
+    // First Pending call with id=42 succeeds; duplicate id=42 is rejected WITHOUT invoking handler.
+    assert_eq!(
+        reg.dispatch_with_id(SERVICE_CLIPBOARD, 1, 42, &[]).unwrap(),
+        HandlerReply::Pending
+    );
+    assert!(matches!(
+        reg.dispatch_with_id(SERVICE_CLIPBOARD, 1, 42, &[]),
+        Err(ServiceError::InvalidArg(_))
+    ));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(reg.completion_sink().in_flight_count(), 1);
+    assert!(reg.completion_sink().complete_ok(42, b"first-only".to_vec()));
+    assert!(!reg.completion_sink().complete_ok(42, b"second".to_vec()));
+    assert_eq!(
+        reg.take_async_response(42),
+        Some(Ok(b"first-only".to_vec()))
+    );
+
+    // Two independent FfiHostServices sharing one HostServiceRegistry allocate distinct IDs.
+    let bridge = HostCallbackBridge::new(Arc::clone(&reg));
+    let ffi_a = FfiHostServices::with_callbacks(bridge.callbacks());
+    let ffi_b = FfiHostServices::with_callbacks(bridge.callbacks());
+    let InvokeResult::Pending { request_id: id_a } =
+        ffi_a.invoke_raw(SERVICE_CLIPBOARD, 1, &[]).unwrap()
+    else {
+        panic!("expected Pending A");
+    };
+    let InvokeResult::Pending { request_id: id_b } =
+        ffi_b.invoke_raw(SERVICE_CLIPBOARD, 1, &[]).unwrap()
+    else {
+        panic!("expected Pending B");
+    };
+    assert_ne!(id_a, id_b, "separate FfiHostServices clients must not collide on request_id");
+    assert_eq!(reg.completion_sink().in_flight_count(), 2);
+}
+
+#[test]
+fn oversized_records_never_stall_queue_and_partial_drain_rearms_wake() {
+    let sink = CompletionSink::new();
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_c = Arc::clone(&wakes);
+    sink.set_on_ready(Some(Arc::new(move || {
+        wakes_c.fetch_add(1, Ordering::SeqCst);
+    })));
+
+    let oversized_len = nve_abi::NVE_HOST_BATCH_MAX_PAYLOAD + 1;
+    assert!(sink.register_in_flight(1, SERVICE_CLIPBOARD, 1));
+    assert!(sink.register_in_flight(2, SERVICE_CLIPBOARD, 1));
+    assert!(sink.register_in_flight(3, SERVICE_CLIPBOARD, 1));
+
+    // Sequence: good -> oversized response -> oversized push -> oversized channel -> good.
+    assert!(sink.complete_ok(1, b"good-1".to_vec()));
+    assert!(sink.complete_ok(2, vec![0xAA; oversized_len]));
+    sink.push_event(SERVICE_SYSTEM_ENV, 1, vec![0xBB; oversized_len]);
+    sink.push_channel(9, false, vec![0xCC; oversized_len]);
+    assert!(sink.complete_ok(3, b"good-3".to_vec()));
+
+    assert_eq!(sink.dropped_oversized_count(), 3);
+    let bytes = sink.drain_batch().expect("non-empty drained batch");
+    assert_eq!(sink.queued_count(), 0, "queue must be completely empty after drain");
+
+    let parsed = NveHostEventBatchRef::parse(&bytes).expect("valid batch");
+    let recs: Vec<_> = parsed.iter().collect();
+    assert_eq!(recs.len(), 3);
+    assert_eq!((recs[0].request_id, recs[0].status, recs[0].payload), (1, NveHostStatus::Ok, b"good-1".as_slice()));
+    assert_eq!((recs[1].request_id, recs[1].status, recs[1].payload), (2, NveHostStatus::InternalError, b"".as_slice()));
+    assert_eq!((recs[2].request_id, recs[2].status, recs[2].payload), (3, NveHostStatus::Ok, b"good-3".as_slice()));
+
+    // Verify u16::MAX cap stops cleanly without dropping records and re-arms on_ready!
+    let mut prefilled = NveHostEventBatchBuilder::with_capacity(64);
+    // Simulate a builder with only 1 slot remaining by filling 65_534 records? Faster: test exact u16::MAX + 2 records.
+    sink.set_on_ready(None);
+    for i in 0..(usize::from(u16::MAX) + 2) {
+        sink.push_event(SERVICE_SYSTEM_ENV, i as u32, Vec::new());
+    }
+    let rearm_wakes = Arc::new(AtomicUsize::new(0));
+    let rw = Arc::clone(&rearm_wakes);
+    sink.set_on_ready(Some(Arc::new(move || {
+        rw.fetch_add(1, Ordering::SeqCst);
+    })));
+    let first = sink.drain_batch_into(&mut prefilled).expect("drain max");
+    assert_eq!(first, usize::from(u16::MAX));
+    assert_eq!(sink.queued_count(), 2);
+    assert_eq!(rearm_wakes.load(Ordering::SeqCst), 1, "remaining records must re-fire on_ready");
+    prefilled.clear();
+    let second = sink.drain_batch_into(&mut prefilled).expect("drain rest");
+    assert_eq!(second, 2);
+    assert_eq!(sink.queued_count(), 0);
+}
+
+#[test]
+fn panicking_handler_across_c_abi_returns_internal_error_and_cleans_in_flight() {
+    struct PanickingHandler;
+    impl HostServiceHandler for PanickingHandler {
+        fn service_id(&self) -> u32 {
+            SERVICE_CLIPBOARD
+        }
+        fn handle(
+            &self,
+            _method_id: u32,
+            _request_id: u64,
+            _request: &[u8],
+            _done: &CompletionSink,
+        ) -> Result<HandlerReply, ServiceError> {
+            panic!("simulated handler panic across extern C");
+        }
+    }
+
+    let reg = Arc::new(HostServiceRegistry::new().with_handler(PanickingHandler));
+    let bridge = HostCallbackBridge::new(Arc::clone(&reg));
+    let ffi = FfiHostServices::with_callbacks(bridge.callbacks());
+
+    let res = ffi.invoke_sync(SERVICE_CLIPBOARD, 1, b"boom");
+    assert!(
+        matches!(res, Err(ServiceError::InternalError(_))),
+        "panic across extern C must convert to InternalError, got {res:?}"
+    );
+    assert_eq!(
+        reg.completion_sink().in_flight_count(),
+        0,
+        "InFlightGuard must clean up in_flight slot when handler panics"
+    );
+}
+
+#[test]
+fn drain_batch_into_reused_builder_performs_zero_heap_allocs() {
+    let sink = CompletionSink::new();
+    let mut builder = NveHostEventBatchBuilder::with_capacity(4096);
+    // Warm up queue capacity & builder once.
+    for i in 0..8u64 {
+        assert!(sink.register_in_flight(i + 1, SERVICE_CLIPBOARD, 1));
+        assert!(sink.complete_ok(i + 1, Vec::new()));
+    }
+    assert_eq!(sink.drain_batch_into(&mut builder).unwrap(), 8);
+
+    // Steady-state empty-payload complete + drain_batch_into into pre-sized builder = 0 heap allocs.
+    let allocs = count_thread_allocs(|| {
+        assert!(sink.register_in_flight(100, SERVICE_CLIPBOARD, 1));
+        assert!(sink.complete_ok(100, Vec::new()));
+        builder.clear();
+        let written = sink.drain_batch_into(&mut builder).expect("drain");
+        assert_eq!(written, 1);
+    });
+    assert_eq!(
+        allocs, 0,
+        "steady-state single-in-flight complete + drain_batch_into into reused builder must do 0 allocs"
+    );
+}

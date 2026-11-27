@@ -261,8 +261,9 @@ impl StudioWorkspaceModule {
     }
 
     fn apply_env_report(&mut self, report: HostEventSyncReport) -> bool {
+        let mut changed = false;
         if report.env_changed() {
-            let changed = self
+            changed = self
                 .store
                 .lock()
                 .map(|mut guard| {
@@ -278,10 +279,24 @@ impl StudioWorkspaceModule {
                 .unwrap_or(false);
             if changed {
                 self.reset_surface_with_current_store();
-                return true;
             }
         }
-        report.processed_events > 0
+        changed || report.non_cancelled_responses > 0
+    }
+
+    /// Binds or unbinds `NVE_IFACE_HOST = 5` callbacks and returns `true` only when syncing the
+    /// live host environment actually mutated Studio's state (avoiding redundant re-renders).
+    pub fn bind_host_sync(&mut self, callbacks: Option<NveHostCallbacks>) -> bool {
+        self.host_services.bind_host(callbacks);
+        let synced = self
+            .store
+            .lock()
+            .map(|mut guard| guard.sync_system_env(&self.host_services))
+            .unwrap_or(false);
+        if synced {
+            self.reset_surface_with_current_store();
+        }
+        synced
     }
 
     /// Restores workspace state from binary `NWS1` bytes; returns `false` if corrupt or version-mismatched.
@@ -523,15 +538,7 @@ impl NveApp for StudioWorkspaceModule {
     }
 
     fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
-        self.host_services.bind_host(callbacks);
-        let synced = self
-            .store
-            .lock()
-            .map(|mut guard| guard.sync_system_env(&self.host_services))
-            .unwrap_or(false);
-        if synced {
-            self.reset_surface_with_current_store();
-        }
+        let _ = self.bind_host_sync(callbacks);
     }
 
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {

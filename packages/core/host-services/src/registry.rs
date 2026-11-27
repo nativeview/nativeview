@@ -16,9 +16,25 @@ use crate::provider::{
     HostEvent, HostPushEvent, HostServiceHandler, HostServiceProvider, InvokeResult,
 };
 
+static NEXT_REGISTRY_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
+
 struct RegisteredService {
     handler: Arc<dyn HostServiceHandler>,
     typed: Option<(TypeId, Arc<dyn Any + Send + Sync>)>,
+}
+
+struct InFlightGuard<'a> {
+    sink: &'a CompletionSink,
+    request_id: u64,
+    armed: bool,
+}
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.sink.finish_sync(self.request_id);
+        }
+    }
 }
 
 /// Dynamic per-`service_id` dispatcher composing any set of opt-in [`HostServiceHandler`]
@@ -30,7 +46,6 @@ pub struct HostServiceRegistry {
     typed_events: Arc<TypedEventBus>,
     events: Mutex<VecDeque<HostEvent>>,
     completion_sink: CompletionSink,
-    next_request_id: AtomicU64,
 }
 
 impl Default for HostServiceRegistry {
@@ -57,7 +72,6 @@ impl HostServiceRegistry {
             typed_events: Arc::new(TypedEventBus::new()),
             events: Mutex::new(VecDeque::new()),
             completion_sink: CompletionSink::new(),
-            next_request_id: AtomicU64::new(1),
         }
     }
 
@@ -182,6 +196,9 @@ impl HostServiceRegistry {
 
     /// Dispatches `(service_id, method_id, request_id, request)` to the registered
     /// [`HostServiceHandler`], tracking `Pending` replies on [`Self::completion_sink`].
+    ///
+    /// Rejects duplicate in-flight `request_id`s with [`ServiceError::InvalidArg`] without
+    /// invoking the handler, and cleans up the in-flight slot even if the handler panics.
     pub fn dispatch_with_id(
         &self,
         service_id: u32,
@@ -196,11 +213,22 @@ impl HostServiceRegistry {
         let Some(h) = handler else {
             return Err(ServiceError::Unsupported);
         };
-        self.completion_sink
-            .register_in_flight(request_id, service_id, method_id);
+        if !self
+            .completion_sink
+            .register_in_flight(request_id, service_id, method_id)
+        {
+            return Err(ServiceError::InvalidArg(format!(
+                "duplicate in-flight request_id {request_id}"
+            )));
+        }
+        let mut guard = InFlightGuard {
+            sink: &self.completion_sink,
+            request_id,
+            armed: true,
+        };
         let res = h.handle(method_id, request_id, request, &self.completion_sink);
-        if !matches!(res, Ok(HandlerReply::Pending)) {
-            self.completion_sink.finish_sync(request_id);
+        if matches!(res, Ok(HandlerReply::Pending)) {
+            guard.armed = false;
         }
         res
     }
@@ -212,7 +240,7 @@ impl HostServiceRegistry {
         method_id: u32,
         request: &[u8],
     ) -> Result<HandlerReply, ServiceError> {
-        let req_id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
+        let req_id = NEXT_REGISTRY_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
         self.dispatch_with_id(service_id, method_id, req_id, request)
     }
 
@@ -240,7 +268,7 @@ impl HostServiceProvider for HostServiceRegistry {
         method_id: u32,
         request: &[u8],
     ) -> Result<InvokeResult, ServiceError> {
-        let req_id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
+        let req_id = NEXT_REGISTRY_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
         self.invoke_raw_with_id(service_id, method_id, req_id, request)
     }
 
@@ -299,6 +327,10 @@ impl HostServiceProvider for HostServiceRegistry {
     fn take_async_response(&self, request_id: u64) -> Option<Result<Vec<u8>, ServiceError>> {
         self.completion_sink.take_completed_response(request_id)
     }
+
+    fn cancel_pending(&self) -> usize {
+        self.completion_sink.cancel_all_pending()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -319,7 +351,6 @@ struct MemoryFaultState {
 /// zero-serialization [`TypedEventBus`], and `NveChannelBus` retained replay.
 pub struct MemoryHostServices {
     registry: HostServiceRegistry,
-    next_request_id: AtomicU64,
     fault_state: Mutex<MemoryFaultState>,
 }
 
@@ -333,7 +364,6 @@ impl MemoryHostServices {
     pub fn new() -> Self {
         Self {
             registry: HostServiceRegistry::new(),
-            next_request_id: AtomicU64::new(1),
             fault_state: Mutex::new(MemoryFaultState::default()),
         }
     }
@@ -341,7 +371,6 @@ impl MemoryHostServices {
     pub fn with_channel_bus(channel_bus: Arc<Mutex<NveChannelBus>>) -> Self {
         Self {
             registry: HostServiceRegistry::with_channel_bus(channel_bus),
-            next_request_id: AtomicU64::new(1),
             fault_state: Mutex::new(MemoryFaultState::default()),
         }
     }
@@ -408,7 +437,7 @@ impl MemoryHostServices {
         R: Send + Sync + 'static,
         F: FnOnce(Result<Arc<R>, ServiceError>) + Send + 'static,
     {
-        let req_id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
+        let req_id = NEXT_REGISTRY_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
         let mut st = self.fault_state.lock().unwrap_or_else(|e| e.into_inner());
         match on_complete {
             Some(cb) => st.typed_async.register_callback::<R, F>(req_id, cb),
@@ -494,7 +523,7 @@ impl HostServiceProvider for MemoryHostServices {
         method_id: u32,
         request: &[u8],
     ) -> Result<InvokeResult, ServiceError> {
-        let req_id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
+        let req_id = NEXT_REGISTRY_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
         self.invoke_raw_with_id(service_id, method_id, req_id, request)
     }
 
@@ -578,5 +607,19 @@ impl HostServiceProvider for MemoryHostServices {
             drop(st);
             self.registry.take_async_response(request_id)
         }
+    }
+
+    fn cancel_pending(&self) -> usize {
+        let mut cancelled = 0usize;
+        {
+            let mut st = self.fault_state.lock().unwrap_or_else(|e| e.into_inner());
+            for slot in st.pending_async.values_mut() {
+                if slot.is_none() {
+                    *slot = Some(Err(ServiceError::Cancelled));
+                    cancelled += 1;
+                }
+            }
+        }
+        cancelled + self.registry.cancel_pending()
     }
 }

@@ -17,10 +17,11 @@ pub mod events;
 pub mod ffi_client;
 pub mod provider;
 pub mod registry;
+pub mod request_table;
 #[cfg(target_os = "windows")]
 pub mod win32_str;
 
-pub use bridge::HostCallbackBridge;
+pub use bridge::{dispatch_ffi_channel_publish, dispatch_ffi_invoke, HostCallbackBridge};
 pub use codec::{
     validate_url, BinReader, BinWriter, MAX_SEQ_ITEMS,
 };

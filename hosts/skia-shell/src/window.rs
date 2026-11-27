@@ -282,6 +282,9 @@ impl Drop for HotAppSlot {
         if let Some(inst) = self.instance.as_mut() {
             let _ = inst.bind_host(None);
         }
+        if let Some(svc) = self.host_services.as_ref() {
+            let _ = svc.cancel_pending();
+        }
         self.instance.take();
         self.host_services.take();
     }
@@ -324,6 +327,9 @@ impl DesktopApp for HotAppSlot {
                 self.last_saved_state.clear();
                 self.last_saved_state.extend_from_slice(state);
             }
+            if let Some(svc) = self.host_services.as_ref() {
+                let _ = svc.cancel_pending();
+            }
             let outcome = inst.reload(new_dylib_path)?;
             self.generation = outcome.generation;
             // Re-bind explicitly (also covers gen 1 lacking NVE_IFACE_HOST while gen 2 exposes it)
@@ -342,6 +348,9 @@ impl DesktopApp for HotAppSlot {
             let next_gen = self.generation + 1;
             let prior = (!self.last_saved_state.is_empty())
                 .then_some(self.last_saved_state.as_slice());
+            if let Some(svc) = self.host_services.as_ref() {
+                let _ = svc.cancel_pending();
+            }
             let mut loaded = HotAppInstance::load(new_dylib_path, surface_id, next_gen, prior)?;
             if let Some(svc) = self.host_services.as_ref()
                 && loaded.bind_host(Some(svc.callbacks()))
@@ -386,7 +395,9 @@ impl DesktopApp for HotAppSlot {
                     .is_some_and(|inst| inst.bind_host(Some(cb)));
                 // Store the new Arc AFTER `bind_host` updates the dylib's pointer so any previous
                 // Arc stays alive during the swap (zero dangling-pointer window).
-                self.host_services = Some(svc);
+                if let Some(prev) = self.host_services.replace(svc) {
+                    let _ = prev.cancel_pending();
+                }
                 if bound && let Some(svc_ref) = self.host_services.as_ref() {
                     let mut batch = [0u8; THEME_PUSH_BATCH_LEN];
                     let encoded = encode_theme_push_batch(svc_ref.current_theme(), &mut batch);
@@ -401,7 +412,9 @@ impl DesktopApp for HotAppSlot {
                     .instance
                     .as_mut()
                     .is_some_and(|inst| inst.bind_host(None));
-                self.host_services = None;
+                if let Some(prev) = self.host_services.take() {
+                    let _ = prev.cancel_pending();
+                }
                 had
             }
         }

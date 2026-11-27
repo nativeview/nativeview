@@ -142,6 +142,10 @@ impl HostServiceProvider for WebHostServices {
     fn take_async_response(&self, request_id: u64) -> Option<Result<Vec<u8>, ServiceError>> {
         self.registry.take_async_response(request_id)
     }
+
+    fn cancel_pending(&self) -> usize {
+        self.cancel_pending()
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -176,10 +180,14 @@ export function nve_web_queue_microtask(id, cb) {
 export function nve_web_cancel_microtask(id) {
   pendingMicrotasks.delete(id);
 }
+export function nve_web_pending_microtask_count() {
+  return pendingMicrotasks.size;
+}
 ")]
     extern "C" {
         fn nve_web_queue_microtask(id: f64, cb: &JsValue);
         fn nve_web_cancel_microtask(id: f64);
+        fn nve_web_pending_microtask_count() -> u32;
     }
 
     type WakeTrampoline = Box<dyn Fn()>;
@@ -194,19 +202,54 @@ export function nve_web_cancel_microtask(id) {
         static NEXT_TASK_ID: Cell<u64> = const { Cell::new(1) };
         static PENDING_TASKS: RefCell<Vec<MicrotaskSlot>> = const { RefCell::new(Vec::new()) };
         static SETTLED_TASKS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+        static ACTIVE_TASK_ID: Cell<Option<u64>> = const { Cell::new(None) };
         static WAKE_TRAMPOLINES: RefCell<Vec<(usize, WakeTrampoline)>> =
             const { RefCell::new(Vec::new()) };
     }
 
+    struct ActiveTaskGuard {
+        task_id: u64,
+        prev: Option<u64>,
+    }
+
+    impl ActiveTaskGuard {
+        fn enter(task_id: u64) -> Self {
+            let prev = ACTIVE_TASK_ID.with(|c| c.replace(Some(task_id)));
+            Self { task_id, prev }
+        }
+    }
+
+    impl Drop for ActiveTaskGuard {
+        fn drop(&mut self) {
+            ACTIVE_TASK_ID.with(|c| c.set(self.prev));
+            SETTLED_TASKS.with(|v| v.borrow_mut().push(self.task_id));
+        }
+    }
+
     fn reap_settled_tasks() {
+        let active = ACTIVE_TASK_ID.with(Cell::get);
         let settled = SETTLED_TASKS.with(|v| std::mem::take(&mut *v.borrow_mut()));
         if settled.is_empty() {
             return;
         }
+        let mut still_active = Vec::new();
         PENDING_TASKS.with(|list| {
-            list.borrow_mut()
-                .retain(|slot| !settled.contains(&slot.task_id));
+            list.borrow_mut().retain(|slot| {
+                if settled.contains(&slot.task_id) {
+                    if active == Some(slot.task_id) {
+                        still_active.push(slot.task_id);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    true
+                }
+            });
         });
+        if !still_active.is_empty() {
+            SETTLED_TASKS.with(|v| v.borrow_mut().extend(still_active));
+        }
     }
 
     fn enqueue_microtask(owner_key: usize, f: impl FnOnce() + 'static) {
@@ -217,8 +260,8 @@ export function nve_web_cancel_microtask(id) {
             v
         });
         let cb = Closure::once(move || {
+            let _guard = ActiveTaskGuard::enter(id);
             f();
-            SETTLED_TASKS.with(|v| v.borrow_mut().push(id));
         });
         nve_web_queue_microtask(id as f64, cb.as_ref());
         PENDING_TASKS.with(|list| {
@@ -232,6 +275,7 @@ export function nve_web_cancel_microtask(id) {
 
     fn cancel_owner_microtasks(owner_key: usize) {
         reap_settled_tasks();
+        let active = ACTIVE_TASK_ID.with(Cell::get);
         let ids: Vec<u64> = PENDING_TASKS.with(|list| {
             list.borrow()
                 .iter()
@@ -241,9 +285,33 @@ export function nve_web_cancel_microtask(id) {
         for id in &ids {
             nve_web_cancel_microtask(*id as f64);
         }
+        let mut defer = Vec::new();
         PENDING_TASKS.with(|list| {
-            list.borrow_mut().retain(|s| s.owner_key != owner_key);
+            list.borrow_mut().retain(|s| {
+                if s.owner_key != owner_key {
+                    return true;
+                }
+                if active == Some(s.task_id) {
+                    defer.push(s.task_id);
+                    true
+                } else {
+                    false
+                }
+            });
         });
+        if !defer.is_empty() {
+            SETTLED_TASKS.with(|v| v.borrow_mut().extend(defer));
+        }
+    }
+
+    #[cfg(feature = "dev")]
+    pub(crate) fn debug_drain_counts() -> (usize, usize, usize) {
+        reap_settled_tasks();
+        (
+            PENDING_TASKS.with(|l| l.borrow().len()),
+            WAKE_TRAMPOLINES.with(|l| l.borrow().len()),
+            nve_web_pending_microtask_count() as usize,
+        )
     }
 
     /// Owns the live browser theme watcher and microtask drain guard for a mounted surface.
@@ -254,6 +322,11 @@ export function nve_web_cancel_microtask(id) {
     }
 
     impl WebHostRuntimeGuard {
+        #[cfg(feature = "dev")]
+        pub(crate) fn cached_scale_factor_x100(&self) -> u16 {
+            self.services.system_env().current_theme().scale_factor_x100
+        }
+
         pub(crate) fn install(
             services: Arc<WebHostServices>,
             session: Weak<RefCell<WebAppSession>>,
@@ -287,6 +360,9 @@ export function nve_web_cancel_microtask(id) {
                         Ok(mut guard) => {
                             if let Some(batch) = services_inner.drain_host_event_batch() {
                                 let _ = guard.dispatch_host_events(&batch);
+                            }
+                            if services_inner.completion_sink().queued_count() > 0 {
+                                invoke_wake_trampoline(owner_key);
                             }
                         }
                         Err(_) => {

@@ -19,7 +19,7 @@ use nve_abi::{
 };
 use nve_dioxus::DioxusSurface;
 use nve_engine::{HotPatchMsg, NveApp};
-use nve_host_services::FfiHostServices;
+use nve_host_services::{FfiHostServices, HostChannelEvent, HostPushEvent};
 
 pub use shell::KitchenSinkApp;
 pub use state::{
@@ -203,9 +203,20 @@ impl NveApp for KitchenSinkModule {
     }
 
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
-        self.host_services
-            .ingest_batch(batch)
-            .is_ok_and(|stats| stats.total() > 0)
+        let Ok(stats) = self.host_services.ingest_batch(batch) else {
+            return false;
+        };
+        // Drain push and channel records consumed by this app so repeated host pushes never
+        // accumulate unboundedly, and only trigger a re-render on non-cancelled completions.
+        let _ = self
+            .host_services
+            .typed_events()
+            .drain_typed::<HostPushEvent>();
+        let _ = self
+            .host_services
+            .typed_events()
+            .drain_typed::<HostChannelEvent>();
+        stats.non_cancelled_responses() > 0
     }
 }
 

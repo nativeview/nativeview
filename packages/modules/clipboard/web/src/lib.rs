@@ -2,12 +2,14 @@
 //!
 //! Uses a synchronous shadow buffer + DOM `copy`/`paste` listeners alongside an asynchronous
 //! `HandlerReply::Pending` path for `navigator.clipboard.readText()` managed through a
-//! `thread_local!` closure slab keyed by `request_id` (zero `unsafe impl Send`, zero leaked
-//! closures).
+//! `thread_local!` closure slab keyed by a globally unique atomic token mapped to
+//! `(instance_id, request_id)` (zero `unsafe impl Send`, zero cross-surface ID collisions,
+//! zero re-entrant closure UAF, zero leaked closures).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use std::any::{Any, TypeId};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -21,11 +23,45 @@ use nve_host_services::{
 };
 
 static NEXT_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
+static NEXT_READ_TOKEN: AtomicU64 = AtomicU64::new(1);
+
+/// Global-token registry mapping unique read tokens to `(instance_id, request_id)` across all
+/// mounted [`WebClipboard`] surfaces (used directly on native for deterministic multi-surface
+/// and re-entrant cancellation tests, and mirrored by the wasm32 closure slab).
+#[derive(Debug, Clone)]
+struct PendingReadEntry {
+    instance_id: u64,
+    request_id: u64,
+    shadow: Arc<Mutex<Option<String>>>,
+    done: CompletionSink,
+}
+
+#[derive(Default)]
+struct NativePendingReads {
+    entries: BTreeMap<u64, PendingReadEntry>,
+    active_token: Option<u64>,
+    deferred_drops: Vec<u64>,
+}
+
+static NATIVE_PENDING_READS: Mutex<NativePendingReads> = Mutex::new(NativePendingReads {
+    entries: BTreeMap::new(),
+    active_token: None,
+    deferred_drops: Vec::new(),
+});
+
+/// Snapshot of live clipboard closure/listener slab counts (for leak regression guards).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClipboardSlabCounts {
+    pub pending_reads: usize,
+    pub dom_listeners: usize,
+    pub js_pending_reads: usize,
+    pub js_dom_listeners: usize,
+}
 
 /// Browser clipboard [`HostServiceHandler`] for [`SERVICE_CLIPBOARD`].
 ///
-/// All `!Send` JS closures live in a `thread_local!` slab indexed by `instance_id` / `request_id`,
-/// so `WebClipboard` is safely `Send + Sync` without any `unsafe impl`.
+/// All `!Send` JS closures live in a `thread_local!` slab indexed by `instance_id` / global
+/// read `token`, so `WebClipboard` is safely `Send + Sync` without any `unsafe impl`.
 pub struct WebClipboard {
     instance_id: u64,
     shadow: Arc<Mutex<Option<String>>>,
@@ -65,6 +101,12 @@ impl WebClipboard {
         }
     }
 
+    /// Returns this instance's globally unique identifier.
+    #[inline]
+    pub fn instance_id(&self) -> u64 {
+        self.instance_id
+    }
+
     /// Enables simulated `HandlerReply::Pending` reads on native hosts for async lifecycle tests.
     pub fn set_force_async_read(&self, enabled: bool) {
         self.force_async_read.store(enabled, Ordering::Release);
@@ -93,11 +135,75 @@ impl WebClipboard {
             .is_some_and(|s| !s.is_empty())
     }
 
+    /// Lists globally unique in-flight async read tokens owned by this instance (native test helper).
+    pub fn pending_read_tokens(&self) -> Vec<u64> {
+        let st = NATIVE_PENDING_READS.lock().unwrap_or_else(|e| e.into_inner());
+        st.entries
+            .iter()
+            .filter_map(|(&token, e)| (e.instance_id == self.instance_id).then_some(token))
+            .collect()
+    }
+
+    /// Resolves a simulated native async read by its globally unique `token` (even when multiple
+    /// `WebClipboard` instances share the same per-app `request_id`), guarding against re-entrant
+    /// cancellation from inside completion wake callbacks.
+    pub fn resolve_pending_read_token(token: u64, text: Result<&str, ServiceError>) -> bool {
+        let entry = {
+            let mut st = NATIVE_PENDING_READS.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(e) = st.entries.get(&token).cloned() else {
+                return false;
+            };
+            st.active_token = Some(token);
+            e
+        };
+        match text {
+            Ok(txt) => {
+                *entry.shadow.lock().unwrap_or_else(|e| e.into_inner()) = Some(txt.to_owned());
+                match encode_read_text_response(Some(txt)) {
+                    Ok(payload) => {
+                        let _ = entry.done.complete_ok(entry.request_id, payload);
+                    }
+                    Err(err) => {
+                        let _ = entry.done.complete_err(entry.request_id, &err);
+                    }
+                }
+            }
+            Err(err) => {
+                let _ = entry.done.complete_err(entry.request_id, &err);
+            }
+        }
+        let mut st = NATIVE_PENDING_READS.lock().unwrap_or_else(|e| e.into_inner());
+        st.active_token = None;
+        let _ = st.entries.remove(&token);
+        let deferred = std::mem::take(&mut st.deferred_drops);
+        for id in deferred {
+            let _ = st.entries.remove(&id);
+        }
+        true
+    }
+
     /// Cancels all in-flight browser clipboard `readText()` Promises owned by this instance and
-    /// drops their `Closure` entries without leaking.
+    /// drops their `Closure` entries without leaking (deferring any actively executing callback).
     pub fn cancel_pending(&self) {
         #[cfg(target_arch = "wasm32")]
         wasm_impl::cancel_for_instance(self.instance_id);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut st = NATIVE_PENDING_READS.lock().unwrap_or_else(|e| e.into_inner());
+            let active = st.active_token;
+            let tokens: Vec<u64> = st
+                .entries
+                .iter()
+                .filter_map(|(&tok, e)| (e.instance_id == self.instance_id).then_some(tok))
+                .collect();
+            for tok in tokens {
+                if active == Some(tok) {
+                    st.deferred_drops.push(tok);
+                } else {
+                    let _ = st.entries.remove(&tok);
+                }
+            }
+        }
     }
 
     /// Drops `wasm-bindgen` closures for Promises that have already settled outside JS callbacks.
@@ -105,16 +211,32 @@ impl WebClipboard {
         #[cfg(target_arch = "wasm32")]
         wasm_impl::reap_settled();
     }
+
+    /// Returns current Rust and JS closure/listener slab counts (for leak verification).
+    pub fn debug_slab_counts() -> ClipboardSlabCounts {
+        #[cfg(target_arch = "wasm32")]
+        {
+            wasm_impl::reap_settled();
+            wasm_impl::debug_slab_counts()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let st = NATIVE_PENDING_READS.lock().unwrap_or_else(|e| e.into_inner());
+            ClipboardSlabCounts {
+                pending_reads: st.entries.len(),
+                dom_listeners: 0,
+                js_pending_reads: 0,
+                js_dom_listeners: 0,
+            }
+        }
+    }
 }
 
 impl Drop for WebClipboard {
     fn drop(&mut self) {
+        self.cancel_pending();
         #[cfg(target_arch = "wasm32")]
-        {
-            wasm_impl::cancel_for_instance(self.instance_id);
-            wasm_impl::detach_dom_listeners(self.instance_id);
-        }
-        let _ = self.instance_id;
+        wasm_impl::detach_dom_listeners(self.instance_id);
     }
 }
 
@@ -171,7 +293,9 @@ impl HostServiceHandler for WebClipboard {
             METHOD_READ_TEXT => {
                 #[cfg(target_arch = "wasm32")]
                 {
+                    let token = NEXT_READ_TOKEN.fetch_add(1, Ordering::Relaxed);
                     if wasm_impl::start_async_read(
+                        token,
                         self.instance_id,
                         request_id,
                         Arc::clone(&self.shadow),
@@ -182,8 +306,19 @@ impl HostServiceHandler for WebClipboard {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    let _ = (request_id, done);
                     if self.force_async_read.load(Ordering::Acquire) {
+                        let token = NEXT_READ_TOKEN.fetch_add(1, Ordering::Relaxed);
+                        let mut st =
+                            NATIVE_PENDING_READS.lock().unwrap_or_else(|e| e.into_inner());
+                        st.entries.insert(
+                            token,
+                            PendingReadEntry {
+                                instance_id: self.instance_id,
+                                request_id,
+                                shadow: Arc::clone(&self.shadow),
+                                done: done.clone(),
+                            },
+                        );
                         return Ok(HandlerReply::Pending);
                     }
                 }
@@ -201,218 +336,6 @@ impl HostServiceHandler for WebClipboard {
 }
 
 #[cfg(target_arch = "wasm32")]
-mod wasm_impl {
-    use std::cell::RefCell;
-    use std::sync::{Arc, Mutex};
-
-    use nve_clipboard::encode_read_text_response;
-    use nve_host_services::{CompletionSink, ServiceError};
-    use wasm_bindgen::closure::Closure;
-    use wasm_bindgen::prelude::*;
-
-    #[wasm_bindgen(inline_js = "
-const pendingReads = new Map();
-const clipListeners = new Map();
-
-export function nve_web_clip_write(text) {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      const p = navigator.clipboard.writeText(text);
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    }
-  } catch (_) {}
-}
-
-export function nve_web_clip_read(reqId, onOk, onErr) {
-  try {
-    if (typeof navigator === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
-      return false;
-    }
-    pendingReads.set(reqId, { onOk, onErr });
-    Promise.resolve(navigator.clipboard.readText()).then(
-      (txt) => {
-        const entry = pendingReads.get(reqId);
-        if (entry) {
-          pendingReads.delete(reqId);
-          entry.onOk(String(txt ?? ''));
-        }
-      },
-      (err) => {
-        const entry = pendingReads.get(reqId);
-        if (entry) {
-          pendingReads.delete(reqId);
-          const name = err && err.name ? String(err.name) : '';
-          entry.onErr(name);
-        }
-      }
-    );
-    return true;
-  } catch (_) {
-    pendingReads.delete(reqId);
-    return false;
-  }
-}
-
-export function nve_web_clip_cancel(reqId) {
-  pendingReads.delete(reqId);
-}
-
-export function nve_web_clip_attach(instId, onText) {
-  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
-  const onCopy = (e) => {
-    try {
-      const data = e && e.clipboardData ? e.clipboardData.getData('text/plain') : '';
-      if (data) { onText(data); return; }
-      const sel = typeof window.getSelection === 'function' ? String(window.getSelection() || '') : '';
-      if (sel) onText(sel);
-    } catch (_) {}
-  };
-  const onPaste = (e) => {
-    try {
-      const data = e && e.clipboardData ? e.clipboardData.getData('text/plain') : '';
-      if (data) onText(data);
-    } catch (_) {}
-  };
-  window.addEventListener('copy', onCopy, true);
-  window.addEventListener('paste', onPaste, true);
-  clipListeners.set(instId, { onCopy, onPaste });
-}
-
-export function nve_web_clip_detach(instId) {
-  const entry = clipListeners.get(instId);
-  if (!entry) return;
-  clipListeners.delete(instId);
-  if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
-    window.removeEventListener('copy', entry.onCopy, true);
-    window.removeEventListener('paste', entry.onPaste, true);
-  }
-}
-")]
-    extern "C" {
-        fn nve_web_clip_write(text: &str);
-        fn nve_web_clip_read(req_id: f64, on_ok: &JsValue, on_err: &JsValue) -> bool;
-        fn nve_web_clip_cancel(req_id: f64);
-        fn nve_web_clip_attach(inst_id: f64, on_text: &JsValue);
-        fn nve_web_clip_detach(inst_id: f64);
-    }
-
-    type TextClosure = Closure<dyn FnMut(String)>;
-
-    struct PendingReadSlot {
-        request_id: u64,
-        instance_id: u64,
-        _on_ok: TextClosure,
-        _on_err: TextClosure,
-    }
-
-    thread_local! {
-        static PENDING_READS: RefCell<Vec<PendingReadSlot>> = const { RefCell::new(Vec::new()) };
-        static SETTLED_IDS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
-        static DOM_LISTENERS: RefCell<Vec<(u64, TextClosure)>> = const { RefCell::new(Vec::new()) };
-    }
-
-    pub(super) fn write_text(text: &str) {
-        nve_web_clip_write(text);
-    }
-
-    pub(super) fn attach_dom_listeners(instance_id: u64, shadow: Arc<Mutex<Option<String>>>) {
-        let cb = Closure::<dyn FnMut(String)>::new(move |txt: String| {
-            *shadow.lock().unwrap_or_else(|e| e.into_inner()) = Some(txt);
-        });
-        nve_web_clip_attach(instance_id as f64, cb.as_ref());
-        DOM_LISTENERS.with(|list| {
-            let mut guard = list.borrow_mut();
-            guard.retain(|(id, _)| *id != instance_id);
-            guard.push((instance_id, cb));
-        });
-    }
-
-    pub(super) fn detach_dom_listeners(instance_id: u64) {
-        nve_web_clip_detach(instance_id as f64);
-        DOM_LISTENERS.with(|list| {
-            list.borrow_mut().retain(|(id, _)| *id != instance_id);
-        });
-    }
-
-    pub(super) fn reap_settled() {
-        let settled: Vec<u64> = SETTLED_IDS.with(|ids| std::mem::take(&mut *ids.borrow_mut()));
-        if settled.is_empty() {
-            return;
-        }
-        PENDING_READS.with(|list| {
-            list.borrow_mut()
-                .retain(|slot| !settled.contains(&slot.request_id));
-        });
-    }
-
-    pub(super) fn cancel_for_instance(instance_id: u64) {
-        reap_settled();
-        let to_cancel: Vec<u64> = PENDING_READS.with(|list| {
-            list.borrow()
-                .iter()
-                .filter_map(|slot| (slot.instance_id == instance_id).then_some(slot.request_id))
-                .collect()
-        });
-        for req_id in &to_cancel {
-            nve_web_clip_cancel(*req_id as f64);
-        }
-        PENDING_READS.with(|list| {
-            list.borrow_mut()
-                .retain(|slot| slot.instance_id != instance_id);
-        });
-    }
-
-    pub(super) fn start_async_read(
-        instance_id: u64,
-        request_id: u64,
-        shadow: Arc<Mutex<Option<String>>>,
-        done: CompletionSink,
-    ) -> bool {
-        reap_settled();
-        let shadow_ok = Arc::clone(&shadow);
-        let done_ok = done.clone();
-        let on_ok = Closure::<dyn FnMut(String)>::new(move |text: String| {
-            *shadow_ok.lock().unwrap_or_else(|e| e.into_inner()) = Some(text.clone());
-            match encode_read_text_response(Some(&text)) {
-                Ok(payload) => {
-                    let _ = done_ok.complete_ok(request_id, payload);
-                }
-                Err(err) => {
-                    let _ = done_ok.complete_err(request_id, &err);
-                }
-            }
-            SETTLED_IDS.with(|ids| ids.borrow_mut().push(request_id));
-        });
-
-        let on_err = Closure::<dyn FnMut(String)>::new(move |name: String| {
-            let fallback = shadow.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            if let Some(cached) = fallback {
-                if let Ok(payload) = encode_read_text_response(Some(&cached)) {
-                    let _ = done.complete_ok(request_id, payload);
-                } else {
-                    let _ = done.complete_err(request_id, &ServiceError::PermissionDenied);
-                }
-            } else if name.eq_ignore_ascii_case("NotAllowedError") {
-                let _ = done.complete_err(request_id, &ServiceError::PermissionDenied);
-            } else {
-                let _ = done.complete_err(request_id, &ServiceError::Unsupported);
-            }
-            SETTLED_IDS.with(|ids| ids.borrow_mut().push(request_id));
-        });
-
-        let started = nve_web_clip_read(request_id as f64, on_ok.as_ref(), on_err.as_ref());
-        if started {
-            PENDING_READS.with(|list| {
-                let mut guard = list.borrow_mut();
-                guard.retain(|s| s.request_id != request_id);
-                guard.push(PendingReadSlot {
-                    request_id,
-                    instance_id,
-                    _on_ok: on_ok,
-                    _on_err: on_err,
-                });
-            });
-        }
-        started
-    }
-}
+mod wasm;
+#[cfg(target_arch = "wasm32")]
+use wasm as wasm_impl;

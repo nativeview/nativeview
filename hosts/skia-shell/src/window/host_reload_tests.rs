@@ -269,3 +269,75 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
     drop(slot);
     assert_eq!(Arc::strong_count(&services), 1);
 }
+
+#[test]
+fn skia_host_services_distinct_request_ids_take_async_panic_guard_and_rebind_cancel() {
+    use nve_abi::SERVICE_CLIPBOARD;
+    use nve_host_services::{
+        CompletionSink, FfiHostServices, HandlerReply, HostServiceHandler, HostServiceProvider,
+        HostServiceRegistry, InvokeResult, ServiceError,
+    };
+
+    struct PendingOrPanicHandler;
+    impl HostServiceHandler for PendingOrPanicHandler {
+        fn service_id(&self) -> u32 {
+            SERVICE_CLIPBOARD
+        }
+        fn handle(
+            &self,
+            method_id: u32,
+            _request_id: u64,
+            _request: &[u8],
+            _done: &CompletionSink,
+        ) -> Result<HandlerReply, ServiceError> {
+            match method_id {
+                1 => Ok(HandlerReply::Pending),
+                9 => panic!("skia handler panic across extern C"),
+                _ => Err(ServiceError::Unsupported),
+            }
+        }
+    }
+
+    let reg = Arc::new(HostServiceRegistry::new().with_handler(PendingOrPanicHandler));
+    let svc = crate::host_services::SkiaHostServices::with_provider(Arc::clone(&reg) as Arc<dyn HostServiceProvider>);
+
+    // invoke_raw MUST allocate distinct non-zero request IDs and forward take_async_response.
+    let InvokeResult::Pending { request_id: id1 } =
+        svc.invoke_raw(SERVICE_CLIPBOARD, 1, &[]).unwrap()
+    else {
+        panic!("expected Pending 1");
+    };
+    let InvokeResult::Pending { request_id: id2 } =
+        svc.invoke_raw(SERVICE_CLIPBOARD, 1, &[]).unwrap()
+    else {
+        panic!("expected Pending 2");
+    };
+    assert_ne!(id1, 0);
+    assert_ne!(id2, 0);
+    assert_ne!(id1, id2);
+
+    assert!(reg.completion_sink().complete_ok(id1, b"resp-1".to_vec()));
+    assert!(reg.completion_sink().complete_ok(id2, b"resp-2".to_vec()));
+    assert_eq!(svc.take_async_response(id1), Some(Ok(b"resp-1".to_vec())));
+    assert_eq!(svc.take_async_response(id2), Some(Ok(b"resp-2".to_vec())));
+
+    // Panicking handler over SkiaHostServices::callbacks() converts to InternalError (no unwind).
+    let ffi = FfiHostServices::with_callbacks(svc.callbacks());
+    assert!(matches!(
+        ffi.invoke_sync(SERVICE_CLIPBOARD, 9, &[]),
+        Err(ServiceError::InternalError(_))
+    ));
+    assert_eq!(reg.completion_sink().in_flight_count(), 0);
+
+    // Pending request on host cancels cleanly via SkiaHostServices::cancel_pending().
+    let InvokeResult::Pending { request_id: id3 } =
+        svc.invoke_raw(SERVICE_CLIPBOARD, 1, &[]).unwrap()
+    else {
+        panic!("expected Pending 3");
+    };
+    assert_eq!(svc.cancel_pending(), 1);
+    assert_eq!(
+        svc.take_async_response(id3),
+        Some(Err(ServiceError::Cancelled))
+    );
+}

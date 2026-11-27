@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use nve_abi::{
     NveHostBatchError, NveHostEventBatchBuilder, NveHostEventKind, NveHostStatus,
-    NVE_HOST_RECORD_FLAG_RETAIN, SERVICE_CHANNEL,
+    NVE_HOST_BATCH_MAX_PAYLOAD, NVE_HOST_RECORD_FLAG_RETAIN, SERVICE_CHANNEL,
 };
 
 use crate::error::ServiceError;
@@ -67,23 +67,26 @@ struct CompletionSinkState {
     overflow_in_flight: BTreeMap<u64, PendingMeta>,
     records: VecDeque<QueuedRecord>,
     on_ready: Option<ReadyWakeFn>,
+    dropped_oversized_records: u64,
 }
 
 impl CompletionSinkState {
     #[inline]
-    fn insert_in_flight(&mut self, request_id: u64, meta: PendingMeta) {
-        if let Some((id, existing)) = &mut self.fast_in_flight {
+    fn insert_in_flight(&mut self, request_id: u64, meta: PendingMeta) -> bool {
+        if let Some((id, _)) = &self.fast_in_flight {
             if *id == request_id {
-                *existing = meta;
-                return;
+                return false;
+            }
+            if self.overflow_in_flight.contains_key(&request_id) {
+                return false;
             }
             self.overflow_in_flight.insert(request_id, meta);
-        } else if let std::collections::btree_map::Entry::Occupied(mut e) =
-            self.overflow_in_flight.entry(request_id)
-        {
-            e.insert(meta);
+            true
+        } else if self.overflow_in_flight.contains_key(&request_id) {
+            false
         } else {
             self.fast_in_flight = Some((request_id, meta));
+            true
         }
     }
 
@@ -122,6 +125,7 @@ impl std::fmt::Debug for CompletionSink {
         f.debug_struct("CompletionSink")
             .field("in_flight", &st.in_flight_len())
             .field("queued_records", &st.records.len())
+            .field("dropped_oversized_records", &st.dropped_oversized_records)
             .finish()
     }
 }
@@ -144,7 +148,9 @@ impl CompletionSink {
 
     /// Registers an in-flight request before invoking a [`crate::HostServiceHandler`] so
     /// re-entrant or cross-thread [`Self::complete`] calls never race ahead.
-    pub fn register_in_flight(&self, request_id: u64, service_id: u32, method_id: u32) {
+    ///
+    /// Returns `false` without overwriting when `request_id` is already in flight.
+    pub fn register_in_flight(&self, request_id: u64, service_id: u32, method_id: u32) -> bool {
         let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         st.insert_in_flight(
             request_id,
@@ -152,7 +158,7 @@ impl CompletionSink {
                 service_id,
                 method_id,
             },
-        );
+        )
     }
 
     /// Cleans up a pre-registered slot when the handler returned synchronously (`Ready` or `Err`).
@@ -167,6 +173,10 @@ impl CompletionSink {
 
     /// Resolves an in-flight `request_id` with `(status, payload)` **at most once**.
     ///
+    /// Payloads exceeding [`NVE_HOST_BATCH_MAX_PAYLOAD`] are downgraded at ingress to
+    /// [`NveHostStatus::InternalError`] with an empty payload so the caller still resolves
+    /// exactly once and the outbound queue can never head-of-line stall.
+    ///
     /// Returns `true` if this call resolved the request, or `false` if `request_id` was already
     /// resolved, cancelled, or never registered.
     pub fn complete(&self, request_id: u64, status: NveHostStatus, payload: Vec<u8>) -> bool {
@@ -175,14 +185,20 @@ impl CompletionSink {
             let Some(meta) = st.remove_in_flight(request_id) else {
                 return false;
             };
+            let (final_status, final_payload) = if payload.len() > NVE_HOST_BATCH_MAX_PAYLOAD {
+                st.dropped_oversized_records = st.dropped_oversized_records.saturating_add(1);
+                (NveHostStatus::InternalError, Vec::new())
+            } else {
+                (status, payload)
+            };
             st.records.push_back(QueuedRecord {
                 kind: NveHostEventKind::Response,
                 flags: 0,
-                status,
+                status: final_status,
                 service_id: meta.service_id,
                 method_or_event_or_channel: meta.method_id,
                 request_id,
-                payload,
+                payload: final_payload,
             });
             st.on_ready.clone()
         };
@@ -205,9 +221,14 @@ impl CompletionSink {
     }
 
     /// Enqueues an unsolicited host-to-app `Push` record into the next drained batch.
+    /// Payloads exceeding [`NVE_HOST_BATCH_MAX_PAYLOAD`] are dropped and counted at ingress.
     pub fn push_event(&self, service_id: u32, event_id: u32, payload: Vec<u8>) {
         let wake = {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if payload.len() > NVE_HOST_BATCH_MAX_PAYLOAD {
+                st.dropped_oversized_records = st.dropped_oversized_records.saturating_add(1);
+                return;
+            }
             st.records.push_back(QueuedRecord {
                 kind: NveHostEventKind::Push,
                 flags: 0,
@@ -225,6 +246,7 @@ impl CompletionSink {
     }
 
     /// Enqueues an inbound `Channel` record into the next drained batch.
+    /// Payloads exceeding [`NVE_HOST_BATCH_MAX_PAYLOAD`] are dropped and counted at ingress.
     pub fn push_channel(&self, channel_id: u32, retain: bool, payload: Vec<u8>) {
         let flags = if retain {
             NVE_HOST_RECORD_FLAG_RETAIN
@@ -233,6 +255,10 @@ impl CompletionSink {
         };
         let wake = {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if payload.len() > NVE_HOST_BATCH_MAX_PAYLOAD {
+                st.dropped_oversized_records = st.dropped_oversized_records.saturating_add(1);
+                return;
+            }
             st.records.push_back(QueuedRecord {
                 kind: NveHostEventKind::Channel,
                 flags,
@@ -247,6 +273,14 @@ impl CompletionSink {
         if let Some(cb) = wake {
             cb();
         }
+    }
+
+    /// Number of oversized payloads downgraded (`Response`) or dropped (`Push`/`Channel`) at ingress.
+    pub fn dropped_oversized_count(&self) -> u64 {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .dropped_oversized_records
     }
 
     /// Flushes every currently in-flight `Pending` request as a [`NveHostStatus::Cancelled`]
@@ -327,39 +361,69 @@ impl CompletionSink {
 
     /// Drains queued records into `builder` (respecting `u16::MAX` per batch) and returns how
     /// many records were encoded.
+    ///
+    /// Never discards already-encoded records on a later error and re-fires `on_ready` outside
+    /// the lock whenever queued records remain after hitting the per-batch cap.
     pub fn drain_batch_into(
         &self,
         builder: &mut NveHostEventBatchBuilder,
     ) -> Result<usize, NveHostBatchError> {
-        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut written = 0usize;
-        while let Some(front) = st.records.front() {
-            if usize::from(builder.len()) >= usize::from(u16::MAX) {
-                break;
+        let (result, remaining_wake) = {
+            let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut written = 0usize;
+            let mut fatal_err = None;
+            while let Some(front) = st.records.front() {
+                if usize::from(builder.len()) >= usize::from(u16::MAX) {
+                    break;
+                }
+                match builder.push_record(
+                    front.kind,
+                    front.flags,
+                    front.status,
+                    front.service_id,
+                    front.method_or_event_or_channel,
+                    front.request_id,
+                    &front.payload,
+                ) {
+                    Ok(()) => {
+                        let _ = st.records.pop_front();
+                        written += 1;
+                    }
+                    Err(NveHostBatchError::PayloadTooLarge(_)) => {
+                        let _ = st.records.pop_front();
+                        st.dropped_oversized_records =
+                            st.dropped_oversized_records.saturating_add(1);
+                    }
+                    Err(NveHostBatchError::CountOverflow) => break,
+                    Err(err) => {
+                        if written == 0 {
+                            fatal_err = Some(err);
+                        }
+                        break;
+                    }
+                }
             }
-            builder.push_record(
-                front.kind,
-                front.flags,
-                front.status,
-                front.service_id,
-                front.method_or_event_or_channel,
-                front.request_id,
-                &front.payload,
-            )?;
-            let _ = st.records.pop_front();
-            written += 1;
+            let wake = (!st.records.is_empty()).then(|| st.on_ready.clone()).flatten();
+            let res = match fatal_err {
+                Some(err) => Err(err),
+                None => Ok(written),
+            };
+            (res, wake)
+        };
+        if let Some(cb) = remaining_wake {
+            cb();
         }
-        Ok(written)
+        result
     }
 
-    /// Drains all queued records into a canonical `NveHostEventBatch` byte buffer, returning
-    /// `None` if no records are queued.
+    /// Drains all queued records (up to `u16::MAX`) into a canonical `NveHostEventBatch` byte
+    /// buffer, returning `None` if no records were written.
     pub fn drain_batch(&self) -> Option<Vec<u8>> {
         if self.queued_count() == 0 {
             return None;
         }
         let mut builder = NveHostEventBatchBuilder::new();
-        let written = self.drain_batch_into(&mut builder).ok()?;
-        (written > 0).then(|| builder.into_bytes())
+        let _ = self.drain_batch_into(&mut builder);
+        (!builder.is_empty()).then(|| builder.into_bytes())
     }
 }
