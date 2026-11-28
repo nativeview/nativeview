@@ -266,7 +266,7 @@ impl RuntimeBuilder {
                         ..NveSceneView::default()
                     },
                     metrics: NveRuntimeMetrics::default(),
-                    host_batch_builder: NveHostEventBatchBuilder::new(),
+                    host_batch_builder: NveHostEventBatchBuilder::with_capacity(256),
                     direct_drain_scratch: DirectDrainScratch::default(),
                     direct_reload_gen,
                     active_host_owner_tag,

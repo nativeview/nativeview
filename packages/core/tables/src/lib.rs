@@ -33,8 +33,8 @@ pub use interaction::{
     InteractionState, StateStyleRule,
 };
 pub use keyboard::{
-    effective_bottom_inset, keyboard_insets_from_visual_viewport, KeyboardInsets,
-    VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
+    effective_bottom_inset, keyboard_insets_from_visual_viewport, KeyboardInsetFlags,
+    KeyboardInsets, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
 };
 pub use layout_ext::{
     compute_sticky_offset, GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack,
@@ -58,7 +58,7 @@ pub use snapshots::{
 pub use style_ext::StylePatchExt;
 pub use tables::{
     Alignment, Display, FlexWrap, Isolation, OPACITY_OPAQUE_THRESHOLD, Overflow, Overlay,
-    OverlayFlags, OverlayLayer, OverlayPlacement, PointerCaptureMode, Side, TextAlign,
+    OverlayFlags, OverlayLayer, OverlayPlacement, PointerCaptureMode, Side, TextAlign, UserSelect,
     is_translucent_opacity,
 };
 pub use transform::{affine_concat, affine_inverse_map_point, affine_map_point, Transform2D};

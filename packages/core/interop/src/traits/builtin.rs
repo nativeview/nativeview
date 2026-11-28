@@ -305,11 +305,9 @@ impl BuiltinTraits {
             }
             BuiltinTraitSlot::KeyboardInsets => {
                 let changed = f32_changed(self.keyboard_insets.height, src.keyboard_insets.height)
-                    || self.keyboard_insets.visible != src.keyboard_insets.visible
                     || self.keyboard_insets.animation_duration_ms
                         != src.keyboard_insets.animation_duration_ms
-                    || self.keyboard_insets.interactive_dismiss
-                        != src.keyboard_insets.interactive_dismiss;
+                    || self.keyboard_insets.flags != src.keyboard_insets.flags;
                 self.keyboard_insets = src.keyboard_insets;
                 changed
             }
@@ -355,11 +353,9 @@ impl BuiltinTraits {
             }
             BuiltinTraitSlot::KeyboardInsets => {
                 !f32_changed(self.keyboard_insets.height, other.keyboard_insets.height)
-                    && self.keyboard_insets.visible == other.keyboard_insets.visible
                     && self.keyboard_insets.animation_duration_ms
                         == other.keyboard_insets.animation_duration_ms
-                    && self.keyboard_insets.interactive_dismiss
-                        == other.keyboard_insets.interactive_dismiss
+                    && self.keyboard_insets.flags == other.keyboard_insets.flags
             }
         }
     }
@@ -524,9 +520,8 @@ impl TraitKey for KeyboardInsets {
     #[inline]
     fn write_builtin(builtins: &mut BuiltinTraits, value: &KeyboardInsets) -> Option<bool> {
         let changed = f32_changed(builtins.keyboard_insets.height, value.height)
-            || builtins.keyboard_insets.visible != value.visible
             || builtins.keyboard_insets.animation_duration_ms != value.animation_duration_ms
-            || builtins.keyboard_insets.interactive_dismiss != value.interactive_dismiss;
+            || builtins.keyboard_insets.flags != value.flags;
         builtins.keyboard_insets = *value;
         Some(changed)
     }

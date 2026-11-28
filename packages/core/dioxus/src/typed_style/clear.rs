@@ -280,6 +280,9 @@ impl TypedStyle {
         if self.text_decoration.is_some() && next.text_decoration.is_none() {
             typo = typo.clear_text_decoration();
         }
+        if self.user_select.is_some() && next.user_select.is_none() {
+            typo = typo.clear_user_select();
+        }
         let _ = typo;
     }
 }

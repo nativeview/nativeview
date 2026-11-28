@@ -156,6 +156,15 @@ pub struct SafeAreaInsets {
     pub left: f32,
 }
 
+const _: () = {
+    assert!(core::mem::size_of::<SafeAreaInsets>() == nve_abi::NVE_WINDOW_SAFE_AREA_INSETS_BYTES as usize);
+    assert!(core::mem::align_of::<SafeAreaInsets>() == 4);
+    assert!(core::mem::offset_of!(SafeAreaInsets, top) == 0);
+    assert!(core::mem::offset_of!(SafeAreaInsets, right) == 4);
+    assert!(core::mem::offset_of!(SafeAreaInsets, bottom) == 8);
+    assert!(core::mem::offset_of!(SafeAreaInsets, left) == 12);
+};
+
 impl SafeAreaInsets {
     pub const ZERO: Self = Self {
         top: 0.0,

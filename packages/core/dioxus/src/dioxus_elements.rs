@@ -299,6 +299,7 @@ macro_rules! define_element {
                 drop_effect => "dropEffect",
                 drag_mime => "dragMime",
                 drag_data => "dragData",
+                user_select => "user-select",
                 $($( $extra_ident => $extra_name, )*)?
             }
             define_a11y_attrs!();
@@ -462,6 +463,7 @@ pub mod GlobalAttributes {
         drop_effect => "dropEffect",
         drag_mime => "dragMime",
         drag_data => "dragData",
+        user_select => "user-select",
     }
     define_a11y_attrs!();
 }

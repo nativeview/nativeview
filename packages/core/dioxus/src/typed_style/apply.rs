@@ -241,6 +241,9 @@ impl TypedStyle {
         if let Some(td) = self.text_decoration {
             typo = typo.text_decoration(td);
         }
+        if let Some(us) = self.user_select {
+            typo = typo.user_select(us);
+        }
         let _ = typo;
     }
 

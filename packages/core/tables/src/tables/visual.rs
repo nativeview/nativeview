@@ -156,6 +156,35 @@ pub enum VerticalAlign {
     TextBottom = 7,
 }
 
+/// CSS `user-select` behavior for non-editable text nodes (inherited through [`Typography`]).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum UserSelect {
+    #[default]
+    Auto = 0,
+    None = 1,
+    Text = 2,
+    All = 3,
+}
+
+impl UserSelect {
+    /// Parses a CSS `user-select` keyword (`auto` | `none` | `text` | `all`, case-insensitive).
+    pub fn parse(raw: &str) -> Option<Self> {
+        let s = raw.trim();
+        if s.eq_ignore_ascii_case("auto") {
+            Some(Self::Auto)
+        } else if s.eq_ignore_ascii_case("none") {
+            Some(Self::None)
+        } else if s.eq_ignore_ascii_case("text") {
+            Some(Self::Text)
+        } else if s.eq_ignore_ascii_case("all") {
+            Some(Self::All)
+        } else {
+            None
+        }
+    }
+}
+
 word_flags! {
     /// `text-decoration-line` bitflags packed into 3 bits.
     pub struct TextDecoration(u8) {
@@ -206,7 +235,14 @@ pub struct Typography {
     /// Inherited: an inline element's alignment must reach its separate text-run leaves.
     #[effect(paint)]
     pub vertical_align: VerticalAlign,
+    /// Inherited text selectability for non-editable text (`auto` | `none` | `text` | `all`).
+    #[effect(paint)]
+    pub user_select: UserSelect,
 }
+
+const _: () = {
+    assert!(<Typography as nve_store::NveTable>::DESC.words() == 10);
+};
 
 /// Text run content. Presence makes a node a text leaf (DOM inline text, `UILabel`, measured
 /// leaf in layout).

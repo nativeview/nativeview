@@ -25,7 +25,7 @@ use nve_tables::media::MediaQuery;
 use nve_tables::paint::BackgroundFill;
 use nve_tables::tables::{
     BoxShadow, FlexWrap, FontStyle, ImageFit, Overflow, OverflowWrap, PointerCaptureMode,
-    TextAlign, TextDecoration, WhiteSpace,
+    TextAlign, TextDecoration, UserSelect, WhiteSpace,
 };
 use nve_tables::transform::Transform2D;
 use nve_tables::{LayoutSnapshot, VisualSnapshot};
@@ -84,6 +84,7 @@ pub struct TypedStyle {
     pub white_space: Option<WhiteSpace>,
     pub overflow_wrap: Option<OverflowWrap>,
     pub text_decoration: Option<TextDecoration>,
+    pub user_select: Option<UserSelect>,
     /// `Some(empty)` explicitly clears shadows; `None` leaves them untouched.
     pub box_shadows: Option<std::sync::Arc<[BoxShadow]>>,
     pub(crate) overflow: Option<(Overflow, Overflow)>,
@@ -128,6 +129,7 @@ impl TypedStyle {
             white_space: None,
             overflow_wrap: None,
             text_decoration: None,
+            user_select: None,
             box_shadows: None,
             overflow: None,
             object_fit: None,

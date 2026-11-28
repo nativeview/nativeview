@@ -274,3 +274,65 @@ fn clearing_typed_style_cursor_restores_tag_default_pointer_on_pressable_and_lin
         "dropping cursor override on plain <view> must restore CursorKind::Auto"
     );
 }
+
+#[test]
+fn typed_style_and_rsx_attribute_write_and_clear_user_select() {
+    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    writer.with_transaction(|mtx| {
+        mtx.load_template(BUTTON_AND_LINK_TEMPLATE, 2, ElementId(1));
+        mtx.append_children(ElementId(0), 1);
+    });
+    let node = writer.resolve_el(ElementId(1)).unwrap();
+
+    // 1. TypedStyle sets user_select = Text alongside font_size; dropping user_select resets it.
+    let selectable = TypedStyle::new()
+        .font_size(14.0)
+        .user_select(nve_dioxus::UserSelect::Text);
+    writer.with_transaction(|mtx| {
+        mtx.set_attribute(
+            NVE_TYPED_STYLE_ATTR,
+            None,
+            &AttributeValue::Any(Rc::new(selectable)),
+            ElementId(1),
+        );
+    });
+    let typo = writer.store().try_row::<nve_tables::tables::Typography>(node).unwrap();
+    assert!(typo.is_user_select_explicit());
+    assert_eq!(typo.user_select(), nve_dioxus::UserSelect::Text);
+
+    let plain = TypedStyle::new().font_size(14.0);
+    writer.with_transaction(|mtx| {
+        mtx.set_attribute(
+            NVE_TYPED_STYLE_ATTR,
+            None,
+            &AttributeValue::Any(Rc::new(plain)),
+            ElementId(1),
+        );
+    });
+    let typo = writer.store().try_row::<nve_tables::tables::Typography>(node).unwrap();
+    assert!(!typo.is_user_select_explicit());
+    assert_eq!(typo.user_select(), nve_dioxus::UserSelect::Auto);
+
+    // Clearing TypedStyle completely detaches the sparse Typography row.
+    writer.with_transaction(|mtx| {
+        mtx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &AttributeValue::None, ElementId(1));
+    });
+    assert!(writer.store().try_row::<nve_tables::tables::Typography>(node).is_none());
+
+    // 2. Standalone RSX attribute `"user-select"` parses all four CSS keywords.
+    for (kw, expected) in [
+        ("all", nve_dioxus::UserSelect::All),
+        ("none", nve_dioxus::UserSelect::None),
+        ("text", nve_dioxus::UserSelect::Text),
+        ("auto", nve_dioxus::UserSelect::Auto),
+    ] {
+        writer.with_transaction(|mtx| {
+            mtx.set_attribute("user-select", None, &AttributeValue::Text(kw.to_string()), ElementId(1));
+        });
+        assert_eq!(
+            writer.store().try_row::<nve_tables::tables::Typography>(node).unwrap().user_select(),
+            expected,
+            "user-select={kw}"
+        );
+    }
+}

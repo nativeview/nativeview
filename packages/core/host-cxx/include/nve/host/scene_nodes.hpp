@@ -105,6 +105,7 @@ struct TextStyle {
   uint8_t text_align = NVE_TEXT_ALIGN_START;
   uint8_t text_decoration = 0u;
   uint8_t vertical_align = NVE_VERTICAL_ALIGN_BASELINE;
+  uint8_t user_select = NVE_USER_SELECT_AUTO;
 
   [[nodiscard]] constexpr TextWrap wrap() const noexcept { return text_wrap(white_space, word_break, overflow_wrap); }
 
@@ -143,6 +144,8 @@ struct TextInputData {
   bool read_only = false;
   bool required = false;
   uint8_t input_kind = NVE_INPUT_KIND_TEXT;
+  uint8_t input_mode = NVE_INPUT_MODE_TEXT;
+  std::optional<uint8_t> autofill;
   uint32_t max_length = 0u;
 };
 
@@ -368,6 +371,9 @@ struct SceneTables {
   if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_VERTICAL_ALIGN)) {
     s.vertical_align = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_VERTICAL_ALIGN));
   }
+  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_USER_SELECT)) {
+    s.user_select = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_USER_SELECT));
+  }
   return s;
 }
 
@@ -474,6 +480,8 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                             r.boolean(NVE_TABLE_TEXT_INPUT_READ_ONLY),
                             r.boolean(NVE_TABLE_TEXT_INPUT_REQUIRED),
                             static_cast<uint8_t>(r.bits(NVE_TABLE_TEXT_INPUT_INPUT_KIND)),
+                            static_cast<uint8_t>(r.bits(NVE_TABLE_TEXT_INPUT_INPUT_MODE)),
+                            detail::opt_u8(r, NVE_TABLE_TEXT_INPUT_AUTOFILL),
                             r.opt_u32(NVE_TABLE_TEXT_INPUT_MAX_LENGTH).value_or(0u)};
   }
   if (t.scroll.has(index)) {

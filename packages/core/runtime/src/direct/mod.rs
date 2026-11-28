@@ -420,6 +420,7 @@ impl SurfaceRuntime {
             app_requested_frame,
             was_non_empty,
             seeded_retained,
+            latched_window,
             old_pair,
             old_app,
             old_binding,
@@ -470,6 +471,7 @@ impl SurfaceRuntime {
             let old_binding = inner.host_binding.replace(committed_binding);
             let old_direct = inner.direct_binding.replace(committed_direct);
             inner.state.active_host_owner_tag = new_tag;
+            let latched_window = self.host_router.on_app_attached();
             inner.state.needs_render = true;
             inner.state.needs_publish = true;
             Ok((
@@ -477,6 +479,7 @@ impl SurfaceRuntime {
                 app_requested_frame,
                 was_non_empty,
                 seeded,
+                latched_window,
                 old_pair,
                 old_app,
                 old_binding,
@@ -492,7 +495,7 @@ impl SurfaceRuntime {
             self.pair_connected.store(false, Ordering::Release);
             let _ = self.wake.take_pending();
         }
-        if had_pending || app_requested_frame || seeded_retained > 0 {
+        if had_pending || app_requested_frame || seeded_retained > 0 || latched_window {
             self.wake.trigger();
         }
         drop(_attach_defer);

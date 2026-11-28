@@ -1,0 +1,170 @@
+//! Zero-allocation coalescing latch for canonical `SERVICE_WINDOW` inset push events
+//! (`NVE_EVENT_WINDOW_KEYBOARD_INSETS`, `NVE_EVENT_WINDOW_SAFE_AREA_INSETS`).
+//!
+//! Intercepts inset pushes BEFORE `CompletionSink` (zero heap allocations, bit-identical dedup,
+//! latest-wins coalescing under 120 Hz keyboard drags) and re-arms dirty flags whenever a new
+//! app attaches (cold start or Tier-2 `cdylib` hot reload) so tick 0 always receives current
+//! host insets.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+use nve_abi::{
+    NveHostEventBatchBuilder, NVE_EVENT_WINDOW_KEYBOARD_INSETS, NVE_EVENT_WINDOW_SAFE_AREA_INSETS,
+    NVE_WINDOW_KEYBOARD_INSETS_BYTES, NVE_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
+};
+
+const KEYBOARD_LEN: usize = NVE_WINDOW_KEYBOARD_INSETS_BYTES as usize;
+const SAFE_AREA_LEN: usize = NVE_WINDOW_SAFE_AREA_INSETS_BYTES as usize;
+
+/// Result of attempting to intercept a host push event in [`WindowInsetsLatch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LatchIntercept {
+    /// Not a latched window inset event; caller must enqueue normally in `CompletionSink`.
+    PassThrough,
+    /// Latched value changed; caller must mark `has_queued` and wake `WakeBridge`.
+    Updated,
+    /// Bit-identical to the currently latched value (no-op, no wake).
+    Unchanged,
+    /// Reserved window inset event ID with an invalid payload length (dropped without allocating).
+    IgnoredInvalid,
+}
+
+struct LatchState {
+    keyboard: Option<[u8; KEYBOARD_LEN]>,
+    keyboard_dirty: bool,
+    safe_area: Option<[u8; SAFE_AREA_LEN]>,
+    safe_area_dirty: bool,
+}
+
+pub(crate) struct WindowInsetsLatch {
+    has_dirty: AtomicBool,
+    state: Mutex<LatchState>,
+}
+
+impl WindowInsetsLatch {
+    pub(crate) fn new() -> Self {
+        let state = Mutex::new(LatchState {
+            keyboard: None,
+            keyboard_dirty: false,
+            safe_area: None,
+            safe_area_dirty: false,
+        });
+        // Prime OS mutex storage eagerly so 120 Hz hot-path pushes never lazily allocate.
+        drop(state.lock());
+        Self {
+            has_dirty: AtomicBool::new(false),
+            state,
+        }
+    }
+
+    /// Intercepts `(SERVICE_WINDOW, KEYBOARD_INSETS | SAFE_AREA_INSETS)` inline with 0 allocs.
+    pub(crate) fn try_intercept(
+        &self,
+        service_id: u32,
+        event_id: u32,
+        payload: &[u8],
+    ) -> LatchIntercept {
+        if service_id != SERVICE_WINDOW {
+            return LatchIntercept::PassThrough;
+        }
+        match event_id {
+            NVE_EVENT_WINDOW_KEYBOARD_INSETS => {
+                let Ok(bytes) = <[u8; KEYBOARD_LEN]>::try_from(payload) else {
+                    return LatchIntercept::IgnoredInvalid;
+                };
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if g.keyboard == Some(bytes) {
+                    return LatchIntercept::Unchanged;
+                }
+                g.keyboard = Some(bytes);
+                g.keyboard_dirty = true;
+                self.has_dirty.store(true, Ordering::Release);
+                LatchIntercept::Updated
+            }
+            NVE_EVENT_WINDOW_SAFE_AREA_INSETS => {
+                let Ok(bytes) = <[u8; SAFE_AREA_LEN]>::try_from(payload) else {
+                    return LatchIntercept::IgnoredInvalid;
+                };
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if g.safe_area == Some(bytes) {
+                    return LatchIntercept::Unchanged;
+                }
+                g.safe_area = Some(bytes);
+                g.safe_area_dirty = true;
+                self.has_dirty.store(true, Ordering::Release);
+                LatchIntercept::Updated
+            }
+            _ => LatchIntercept::PassThrough,
+        }
+    }
+
+    /// Re-arms dirty flags for any previously latched insets so newly attached or hot-reloaded
+    /// apps receive current keyboard and safe-area geometry on tick 0.
+    pub(crate) fn rearm_for_attach(&self) -> bool {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut any = false;
+        if g.keyboard.is_some() {
+            g.keyboard_dirty = true;
+            any = true;
+        }
+        if g.safe_area.is_some() {
+            g.safe_area_dirty = true;
+            any = true;
+        }
+        if any {
+            self.has_dirty.store(true, Ordering::Release);
+        }
+        any
+    }
+
+    /// Writes any dirty latched inset records directly into `builder` with zero heap allocations.
+    pub(crate) fn drain_into(&self, builder: &mut NveHostEventBatchBuilder) -> usize {
+        if !self.has_dirty.load(Ordering::Acquire) {
+            return 0;
+        }
+        let (kb, sa) = {
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let kb = if g.keyboard_dirty {
+                g.keyboard_dirty = false;
+                g.keyboard
+            } else {
+                None
+            };
+            let sa = if g.safe_area_dirty {
+                g.safe_area_dirty = false;
+                g.safe_area
+            } else {
+                None
+            };
+            self.has_dirty.store(false, Ordering::Release);
+            (kb, sa)
+        };
+        let mut written = 0usize;
+        if let Some(bytes) = sa
+            && builder
+                .push_push(SERVICE_WINDOW, NVE_EVENT_WINDOW_SAFE_AREA_INSETS, &bytes)
+                .is_ok()
+        {
+            written += 1;
+        }
+        if let Some(bytes) = kb
+            && builder
+                .push_push(SERVICE_WINDOW, NVE_EVENT_WINDOW_KEYBOARD_INSETS, &bytes)
+                .is_ok()
+        {
+            written += 1;
+        }
+        written
+    }
+
+    /// Clears all latched inset state on runtime shutdown.
+    pub(crate) fn clear(&self) {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.keyboard = None;
+        g.keyboard_dirty = false;
+        g.safe_area = None;
+        g.safe_area_dirty = false;
+        self.has_dirty.store(false, Ordering::Release);
+    }
+}

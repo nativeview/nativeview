@@ -23,10 +23,10 @@ use dioxus_signals::{ReadableExt, Signal, WritableExt};
 pub use nve_interop::traits::{
     effective_bottom_inset, keyboard_insets_from_visual_viewport, BuiltinTraitSlot, BuiltinTraits,
     CanHover, ColorScheme, ContainerSize, HasHardwareKeyboard, HighContrast, HostToolkit,
-    KeyboardInsets, Locale, Orientation, PlatformOs, PointerKind, ReducedMotion, SafeAreaInsets,
-    ScaleFactor, SizeClass, TextScale, TraitEnvironment, TraitKey, TraitOverrides, TraitResolver,
-    TraitStore, UiDensity, VerticalSizeClass, ViewportChangeMask, BUILTIN_TRAIT_COUNT,
-    VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
+    KeyboardInsetFlags, KeyboardInsets, Locale, Orientation, PlatformOs, PointerKind,
+    ReducedMotion, SafeAreaInsets, ScaleFactor, SizeClass, TextScale, TraitEnvironment, TraitKey,
+    TraitOverrides, TraitResolver, TraitStore, UiDensity, VerticalSizeClass, ViewportChangeMask,
+    BUILTIN_TRAIT_COUNT, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
 };
 
 struct ReactiveStoreInner {
@@ -291,6 +291,17 @@ pub fn use_provide_existing_trait_store(store: ReactiveTraitStore) -> ReactiveTr
     });
     ctx.root_store
         .expect("use_provide_existing_trait_store always initializes root_store")
+}
+
+/// Provides `store` directly into the current Dioxus scope (e.g. `ScopeId::ROOT` inside
+/// [`crate::DioxusRuntimeApp::new`]) so [`use_trait`], [`use_environment`], and
+/// [`use_trait_store`] resolve it automatically without requiring an explicit `<TraitProvider>`.
+pub(crate) fn provide_root_trait_store(store: ReactiveTraitStore) {
+    provide_context(TraitScopeContext {
+        root_store: Some(store.clone()),
+        layers: Vec::new(),
+    });
+    provide_context(store);
 }
 
 /// Returns the active root [`ReactiveTraitStore`], if a provider is mounted in an ancestor scope.

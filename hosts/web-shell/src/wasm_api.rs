@@ -270,7 +270,7 @@ impl WebAppController {
         if let Some(t) = self.snapshot_trigger.as_ref() { t.clear(); }
     }
     pub fn keyboard_inset_height(&self) -> f32 { self.session.borrow().backend().keyboard_insets().height }
-    pub fn keyboard_visible(&self) -> bool { self.session.borrow().backend().keyboard_insets().visible }
+    pub fn keyboard_visible(&self) -> bool { self.session.borrow().backend().keyboard_insets().visible() }
 
     pub fn dispatch_viewport_resize(&self, width: f32, height: f32) -> Result<bool, JsValue> {
         let scale_factor = web_sys::window()

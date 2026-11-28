@@ -10,7 +10,7 @@ use nve_tables::media::MediaQuery;
 use nve_tables::tables::{
     Accessibility, AriaAutoComplete, AriaLive, AriaOrientation, AriaRelations, AriaRole,
     AriaTriState, Image, ImageFit, ImageSrc, InputKind, Interaction, Link, LinkRel, LinkTarget,
-    Responsive, Scroll, TextInput, Visual,
+    Responsive, Scroll, TextInput, Typography, UserSelect, Visual,
 };
 use nve_store::NodeId;
 
@@ -242,6 +242,11 @@ impl StoreMutationTx<'_, '_> {
                 let fit = ImageFit::parse(value).unwrap_or(ImageFit::Cover);
                 self.tx.edit::<Image>(node).fit(fit);
             }
+            "user-select" | "userSelect" | "user_select" => {
+                if let Some(mode) = UserSelect::parse(value) {
+                    self.tx.edit::<Typography>(node).user_select(mode);
+                }
+            }
             "href" => {
                 self.tx.edit::<Link>(node).href(value);
             }
@@ -455,6 +460,11 @@ impl StoreMutationTx<'_, '_> {
             }
             "rel" if self.tx.store().has::<Link>(node) => {
                 self.tx.edit::<Link>(node).rel(LinkRel::EMPTY);
+            }
+            "user-select" | "userSelect" | "user_select"
+                if self.tx.store().has::<Typography>(node) =>
+            {
+                self.tx.edit::<Typography>(node).clear_user_select();
             }
             "src" if self.tx.store().has::<Image>(node) => {
                 self.tx.edit::<Image>(node).src(None);

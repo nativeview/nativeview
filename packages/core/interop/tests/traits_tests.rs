@@ -484,17 +484,30 @@ fn builtin_traits_19_slots_host_defaults_and_resolver_form_factors() {
     let mut kb_store = TraitStore::new();
     assert_eq!(kb_store.get::<nve_interop::KeyboardInsets>(), nve_interop::KeyboardInsets::HIDDEN);
     assert_eq!(kb_store.revision::<nve_interop::KeyboardInsets>(), 0);
-    let shown = nve_interop::KeyboardInsets::new(336.0, true, 250, true);
+    let shown = nve_interop::KeyboardInsets::new(
+        336.0,
+        250,
+        nve_interop::KeyboardInsetFlags::VISIBLE
+            | nve_interop::KeyboardInsetFlags::INTERACTIVE_DISMISS,
+    );
     assert!(kb_store.set::<nve_interop::KeyboardInsets>(shown));
     assert_eq!(kb_store.revision::<nve_interop::KeyboardInsets>(), 1);
     assert!(!kb_store.set::<nve_interop::KeyboardInsets>(shown));
     assert_eq!(kb_store.revision::<nve_interop::KeyboardInsets>(), 1);
     assert_eq!(
-        nve_interop::effective_bottom_inset(34.0, kb_store.get::<nve_interop::KeyboardInsets>(), false),
+        nve_interop::effective_bottom_inset(34.0, kb_store.get::<nve_interop::KeyboardInsets>()),
         336.0
     );
+    let os_resized = nve_interop::KeyboardInsets::new(
+        336.0,
+        250,
+        nve_interop::KeyboardInsetFlags::VISIBLE
+            | nve_interop::KeyboardInsetFlags::OS_ADJUSTS_RESIZE,
+    );
+    assert!(kb_store.set::<nve_interop::KeyboardInsets>(os_resized));
+    assert_eq!(kb_store.revision::<nve_interop::KeyboardInsets>(), 2);
     assert_eq!(
-        nve_interop::effective_bottom_inset(34.0, kb_store.get::<nve_interop::KeyboardInsets>(), true),
+        nve_interop::effective_bottom_inset(34.0, kb_store.get::<nve_interop::KeyboardInsets>()),
         0.0
     );
 

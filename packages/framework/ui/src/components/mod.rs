@@ -64,7 +64,7 @@ pub use interactive::{
 };
 pub use keyboard_avoiding::{
     effective_bottom_inset, use_effective_bottom_inset, use_keyboard_insets, KeyboardAvoidingView,
-    KeyboardInsets,
+    KeyboardInsetFlags, KeyboardInsets,
 };
 pub use layout::{Card, CardVariant, Col, Row, Separator, Stack};
 pub use overlays::{Dialog, Modal, Popover, Tooltip};

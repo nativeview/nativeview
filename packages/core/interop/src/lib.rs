@@ -67,10 +67,10 @@ pub use window::{
 #[cfg(feature = "traits")]
 pub use traits::{
     BUILTIN_TRAIT_COUNT, BuiltinTraitSlot, BuiltinTraits, CanHover, ContainerSize,
-    DeviceFormFactor, HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsets, Locale,
-    Orientation, PlatformOs, PointerKind, ReducedMotion, ScaleFactor, SizeClass, TextScale,
-    TraitEnvironment, TraitKey, TraitOverrides, TraitResolver, TraitStore, UiDensity,
-    VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX, VerticalSizeClass, ViewportChangeMask,
+    DeviceFormFactor, HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsetFlags,
+    KeyboardInsets, Locale, Orientation, PlatformOs, PointerKind, ReducedMotion, ScaleFactor,
+    SizeClass, TextScale, TraitEnvironment, TraitKey, TraitOverrides, TraitResolver, TraitStore,
+    UiDensity, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX, VerticalSizeClass, ViewportChangeMask,
     effective_bottom_inset, keyboard_insets_from_visual_viewport,
 };
 

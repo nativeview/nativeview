@@ -9,8 +9,8 @@ use std::rc::Rc;
 use nve_abi::{TimestampUs, ROOT_NODE_ID};
 use nve_codec::NveEncode;
 pub use nve_tables::keyboard::{
-    effective_bottom_inset, keyboard_insets_from_visual_viewport, KeyboardInsets,
-    VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
+    effective_bottom_inset, keyboard_insets_from_visual_viewport, KeyboardInsetFlags,
+    KeyboardInsets, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -216,7 +216,7 @@ mod tests {
         // Mobile Safari opens soft keyboard: layout=844, visual=508 -> 336px.
         assert!(backend.update_visual_viewport(844.0, 508.0, 0.0, 1.0));
         assert_eq!(backend.keyboard_insets().height, 336.0);
-        assert!(backend.keyboard_insets().visible);
+        assert!(backend.keyboard_insets().visible());
 
         // Identical viewport report is a no-op.
         assert!(!backend.update_visual_viewport(844.0, 508.0, 0.0, 1.0));
@@ -229,7 +229,7 @@ mod tests {
         let list = observed.borrow();
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].height, 336.0);
-        assert!(list[0].visible);
+        assert!(list[0].visible());
         assert_eq!(list[1], KeyboardInsets::HIDDEN);
 
         // Event queue received compact 8-byte binary payloads decodable back to KeyboardInsets.

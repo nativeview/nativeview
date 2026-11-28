@@ -11,6 +11,7 @@ use nve_tables::layout_ext::{
 use nve_tables::paint::{normalize_stops, BackgroundFill, GradientStop};
 use nve_tables::tables::{
     BackgroundFillView, BoxShadow, Display, GridTracksView, ImageFit, InputKind, Overflow,
+    UserSelect,
 };
 use nve_tables::transform::Transform2D;
 
@@ -59,6 +60,9 @@ css_keywords! {
         Text => "text", Email => "email", Password => "password", Tel => "tel", Url => "url",
         Number => "number", Search => "search", Date => "date", Time => "time",
         Hidden => "hidden",
+    }
+    UserSelect {
+        Auto => "auto", None => "none", Text => "text", All => "all",
     }
 }
 

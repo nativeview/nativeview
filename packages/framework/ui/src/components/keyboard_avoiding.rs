@@ -4,7 +4,7 @@
 use dioxus_core_macro::Props;
 use nve_abi::EdgeInsets;
 use nve_dioxus::prelude::*;
-pub use nve_dioxus::{effective_bottom_inset, KeyboardInsets};
+pub use nve_dioxus::{effective_bottom_inset, KeyboardInsetFlags, KeyboardInsets};
 
 /// Subscribes strictly to the [`KeyboardInsets`] trait from the nearest [`TraitScope`] or
 /// [`TraitProvider`] (zero re-renders on unrelated trait updates).
@@ -14,17 +14,13 @@ pub fn use_keyboard_insets() -> KeyboardInsets {
 }
 
 /// Computes the reactive effective bottom inset (in logical points/dp) from the active
-/// [`SafeAreaInsets`] and [`KeyboardInsets`] traits using [`effective_bottom_inset`].
-///
-/// - When `os_adjusts_resize == true` (Android `adjustResize`), returns `0.0` while the keyboard
-///   is visible (zero double-padding) and `safe_area.bottom` when hidden.
-/// - When `os_adjusts_resize == false` (iOS, Android edge-to-edge, Web `visualViewport`),
-///   returns `safe_area.bottom.max(keyboard.height)` while open and `safe_area.bottom` when closed.
+/// [`SafeAreaInsets`] and [`KeyboardInsets`] traits using [`effective_bottom_inset`], reading the
+/// host-reported [`KeyboardInsets::os_adjusts_resize`] flag automatically.
 #[inline]
-pub fn use_effective_bottom_inset(os_adjusts_resize: bool) -> f32 {
+pub fn use_effective_bottom_inset() -> f32 {
     let safe_area = use_trait::<SafeAreaInsets>();
     let keyboard = use_keyboard_insets();
-    effective_bottom_inset(safe_area.bottom, keyboard, os_adjusts_resize)
+    effective_bottom_inset(safe_area.bottom, keyboard)
 }
 
 /// Flex column container that automatically applies bottom padding matching the effective soft
@@ -32,7 +28,6 @@ pub fn use_effective_bottom_inset(os_adjusts_resize: bool) -> f32 {
 /// cleanly above both the virtual keyboard and bottom home indicator with zero double-padding.
 #[component]
 pub fn KeyboardAvoidingView(
-    #[props(default)] os_adjusts_resize: bool,
     #[props(default = true)] include_safe_area: bool,
     #[props(default)] extra_bottom_padding: f32,
     #[props(default)] nve_style: Option<TypedStyle>,
@@ -50,7 +45,7 @@ pub fn KeyboardAvoidingView(
     } else {
         0.0
     };
-    let bottom = effective_bottom_inset(safe_bottom, keyboard, os_adjusts_resize) + extra;
+    let bottom = effective_bottom_inset(safe_bottom, keyboard) + extra;
 
     let container_style = TypedStyle::new()
         .flex_col()

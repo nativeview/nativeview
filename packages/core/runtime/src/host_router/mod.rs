@@ -7,6 +7,7 @@
 //! `SurfaceRuntime::tick`.
 
 mod slots;
+mod window_latch;
 
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -24,6 +25,7 @@ use crate::wake::WakeBridge;
 
 pub(crate) use slots::OwnerBindingHandle;
 use slots::{lookup_owner_binding, CallbackRetryIds, CallbacksSlot, SlotCallGuard};
+use window_latch::{LatchIntercept, WindowInsetsLatch};
 
 enum HostBackend {
     None,
@@ -71,11 +73,13 @@ impl Drop for InFlightGuard<'_> {
 /// Shared state backing [`RuntimeHostRouter`] and every per-attach [`OwnerBindingHandle`].
 pub(crate) struct HostRouterShared {
     sink: CompletionSink,
+    window_latch: WindowInsetsLatch,
     retry_cache: OversizedRetryCache,
     callback_retry_ids: CallbackRetryIds,
     backend: RwLock<HostBackend>,
     wake: Arc<WakeBridge>,
     has_queued: Arc<AtomicBool>,
+    sink_has_queued: Arc<AtomicBool>,
     next_owner_tag: AtomicU64,
 }
 
@@ -83,11 +87,14 @@ impl HostRouterShared {
     fn new(wake: Arc<WakeBridge>) -> Self {
         let sink = CompletionSink::new();
         let has_queued = Arc::new(AtomicBool::new(false));
+        let sink_has_queued = Arc::new(AtomicBool::new(false));
         let queued_flag = Arc::clone(&has_queued);
+        let sink_flag = Arc::clone(&sink_has_queued);
         let wake_cb = Arc::clone(&wake);
         sink.set_on_ready(Some(Arc::new(move || {
             // `WakeBridge::defer_guard` in `SurfaceRuntime::with_write` defers synchronous wake
             // delivery until after the surface write lock releases.
+            sink_flag.store(true, Ordering::SeqCst);
             queued_flag.store(true, Ordering::SeqCst);
             wake_cb.trigger();
         })));
@@ -96,11 +103,13 @@ impl HostRouterShared {
         drop(backend.read());
         Self {
             sink,
+            window_latch: WindowInsetsLatch::new(),
             retry_cache: OversizedRetryCache::new(),
             callback_retry_ids: CallbackRetryIds::new(),
             backend,
             wake,
             has_queued,
+            sink_has_queued,
             next_owner_tag: AtomicU64::new(1),
         }
     }
@@ -180,12 +189,25 @@ impl RuntimeHostRouter {
         self.set_callbacks(None);
     }
 
-    /// Clears `on_ready`, callbacks, retry caches, and pending sink state on runtime drop.
+    /// Clears `on_ready`, callbacks, retry caches, latched insets, and pending sink state on drop.
     pub(crate) fn shutdown(&self) {
         self.shared.sink.set_on_ready(None);
         self.set_callbacks(None);
         self.shared.sink.discard_all_pending();
+        self.shared.window_latch.clear();
+        self.shared.sink_has_queued.store(false, Ordering::Release);
         self.shared.has_queued.store(false, Ordering::Release);
+    }
+
+    /// Re-arms any latched window insets (`KeyboardInsets` / `SafeAreaInsets`) when a new app
+    /// attaches (cold start or Tier-2 `cdylib` hot reload) so tick 0 always sees current insets.
+    pub(crate) fn on_app_attached(&self) -> bool {
+        if self.shared.window_latch.rearm_for_attach() {
+            self.shared.has_queued.store(true, Ordering::SeqCst);
+            true
+        } else {
+            false
+        }
     }
 
     /// Discards all in-flight and queued `Response` records belonging to `owner_tag` and clears
@@ -210,7 +232,24 @@ impl RuntimeHostRouter {
     }
 
     /// Enqueues an unsolicited host push event from ANY thread and triggers [`WakeBridge`].
+    ///
+    /// Canonical `SERVICE_WINDOW` inset updates (`NVE_EVENT_WINDOW_KEYBOARD_INSETS`,
+    /// `NVE_EVENT_WINDOW_SAFE_AREA_INSETS`) are intercepted before `CompletionSink` into an inline
+    /// coalescing latch with zero heap allocations and bit-identical deduplication.
     pub fn push_event(&self, service_id: HostServiceId, event_id: u32, payload: &[u8]) {
+        match self
+            .shared
+            .window_latch
+            .try_intercept(service_id.raw(), event_id, payload)
+        {
+            LatchIntercept::Updated => {
+                self.shared.has_queued.store(true, Ordering::SeqCst);
+                self.shared.wake.trigger();
+                return;
+            }
+            LatchIntercept::Unchanged | LatchIntercept::IgnoredInvalid => return,
+            LatchIntercept::PassThrough => {}
+        }
         self.shared
             .sink
             .push_event(service_id.raw(), event_id, payload.to_vec());
@@ -242,11 +281,14 @@ impl RuntimeHostRouter {
         }
         self.shared.has_queued.store(false, Ordering::SeqCst);
         builder.clear();
-        let written = self
-            .shared
-            .sink
-            .drain_owner_and_broadcasts_into(owner_tag, builder)
-            .unwrap_or(0);
+        let mut written = self.shared.window_latch.drain_into(builder);
+        if self.shared.sink_has_queued.swap(false, Ordering::SeqCst) {
+            written += self
+                .shared
+                .sink
+                .drain_owner_and_broadcasts_into(owner_tag, builder)
+                .unwrap_or(0);
+        }
         let more_after_drain = self.shared.has_queued.load(Ordering::SeqCst);
         if written == 0 {
             return (false, more_after_drain);

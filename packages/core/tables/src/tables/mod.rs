@@ -47,8 +47,8 @@ pub use visual::{
     FontStyle, Isolation, OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowWrap, Responsive,
     ResponsiveMut, ResponsiveRef, TextAlign, TextContent, TextContentMut, TextContentRef,
     TextDecoration, Transform, TransformMut, TransformRef, Typography, TypographyMut,
-    TypographyRef, VerticalAlign, Visibility, Visual, VisualMut, VisualRef, WhiteSpace, WordBreak,
-    is_translucent_opacity,
+    TypographyRef, UserSelect, VerticalAlign, Visibility, Visual, VisualMut, VisualRef, WhiteSpace,
+    WordBreak, is_translucent_opacity,
 };
 
 pub use nve_abi::{

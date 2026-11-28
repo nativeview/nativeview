@@ -11,7 +11,7 @@ use nve_tables::media::MediaQuery;
 use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 use nve_tables::tables::{
     BoxShadow, FontStyle, ImageFit, Overflow, OverflowWrap, PointerCaptureMode, TextAlign,
-    TextDecoration, WhiteSpace,
+    TextDecoration, UserSelect, WhiteSpace,
 };
 use nve_tables::StylePatchExt;
 
@@ -286,6 +286,12 @@ impl TypedStyle {
     #[inline]
     pub fn text_decoration(mut self, decoration: TextDecoration) -> Self {
         self.text_decoration = Some(decoration);
+        self
+    }
+
+    #[inline]
+    pub fn user_select(mut self, mode: UserSelect) -> Self {
+        self.user_select = Some(mode);
         self
     }
 

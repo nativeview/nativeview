@@ -103,3 +103,54 @@ fn scoped_output_prefixes_every_selector_and_merges_equal_declarations() {
     assert_eq!(css.matches('{').count(), 1, "equal declarations share one rule: {css}");
     assert_eq!(css.matches("html.x .n").count(), 2, "{css}");
 }
+
+#[test]
+fn web_ssr_emits_user_select_and_webkit_prefix_only_when_non_auto() {
+    use nve_tables::tables::{TextContent, Typography, UserSelect};
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let n_auto = tx.create();
+    let n_text = tx.create();
+    let n_none = tx.create();
+    let n_all = tx.create();
+    tx.set_children(NodeId::ROOT, &[n_auto, n_text, n_none, n_all]);
+    for (n, us, label) in [
+        (n_auto, UserSelect::Auto, "auto"),
+        (n_text, UserSelect::Text, "text"),
+        (n_none, UserSelect::None, "none"),
+        (n_all, UserSelect::All, "all"),
+    ] {
+        tx.edit::<TextContent>(n).text(label);
+        tx.edit::<Typography>(n).user_select(us);
+    }
+    tx.commit_into(&mut changes);
+
+    let out = WebBackend::new().render_ssr(&store);
+    assert!(
+        out.style_css.contains("user-select:text;-webkit-user-select:text;"),
+        "style_css: {}",
+        out.style_css
+    );
+    assert!(
+        out.style_css.contains("user-select:none;-webkit-user-select:none;"),
+        "style_css: {}",
+        out.style_css
+    );
+    assert!(
+        out.style_css.contains("user-select:all;-webkit-user-select:all;"),
+        "style_css: {}",
+        out.style_css
+    );
+    assert!(
+        !out.style_css.contains("user-select:auto"),
+        "auto must be omitted: {}",
+        out.style_css
+    );
+
+    let raw_html = nve_backend_web::WebStoreRenderer::new().render_ssr(&store, NodeId::ROOT);
+    assert!(raw_html.contains("user-select:text;-webkit-user-select:text;"), "html: {raw_html}");
+    assert!(raw_html.contains("user-select:none;-webkit-user-select:none;"), "html: {raw_html}");
+    assert!(raw_html.contains("user-select:all;-webkit-user-select:all;"), "html: {raw_html}");
+    assert!(!raw_html.contains("user-select:auto"), "auto must be omitted: {raw_html}");
+}

@@ -53,12 +53,16 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
     let border = theme.border.default;
     let accent = theme.status.accent.text;
 
-    let kb_insets = KeyboardInsets {
-        height: simulated_kb_px(),
-        visible: simulated_kb_px() > 0.0,
-        ..Default::default()
-    };
-    let effective_kb = effective_bottom_inset(0.0, kb_insets, false);
+    let kb_insets = KeyboardInsets::new(
+        simulated_kb_px(),
+        0,
+        if simulated_kb_px() > 0.0 {
+            KeyboardInsetFlags::VISIBLE
+        } else {
+            KeyboardInsetFlags::NONE
+        },
+    );
+    let effective_kb = effective_bottom_inset(0.0, kb_insets);
 
     let selected_label = selected_row().map_or_else(|| "None".to_owned(), |i| format!("#{i}"));
 

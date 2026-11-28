@@ -17,7 +17,7 @@ use crate::snapshots::{
 };
 use crate::tables::{
     AlignItems, Direction, Display, FlexWrap, GridItem, GridLayout, Interaction, Isolation,
-    JustifyContent, Layout, Overflow, TextAlign, Transform, Typography, Visual,
+    JustifyContent, Layout, Overflow, TextAlign, Transform, Typography, UserSelect, Visual,
 };
 use crate::transform::Transform2D;
 
@@ -258,6 +258,11 @@ pub trait StylePatchExt: Sized {
     #[inline]
     fn text_align(mut self, align: TextAlign) -> Self {
         self.row_patch_mut().set(Typography::TEXT_ALIGN, align);
+        self
+    }
+    #[inline]
+    fn user_select(mut self, mode: UserSelect) -> Self {
+        self.row_patch_mut().set(Typography::USER_SELECT, mode);
         self
     }
     #[inline]

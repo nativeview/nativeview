@@ -6,7 +6,7 @@ use nve_abi::ColorRgba;
 use nve_tables::tables::{
     is_translucent_opacity, BackgroundFillRes, BoxShadows, FontStyle, Image, Isolation, Overflow,
     OverflowWrap, Scroll, ScrollAxes, Scrollbars, TextAlign, TextContent, TextDecoration,
-    Transform, Typography, Visibility, Visual, WhiteSpace, WordBreak,
+    Transform, Typography, UserSelect, Visibility, Visual, WhiteSpace, WordBreak,
 };
 use nve_store::{NodeId, NodeStore, Rgba};
 
@@ -203,6 +203,9 @@ pub(super) fn write_visual_and_typography_css(
             write_u64(out, u64::from(max_lines.get()));
             out.push(';');
         }
+        if t.is_user_select_explicit() && t.user_select() != UserSelect::Auto {
+            write_user_select_css(t.user_select(), out);
+        }
     }
 
     if include_compositor
@@ -240,6 +243,17 @@ pub fn write_compositor_css(store: &NodeStore, id: NodeId, out: &mut String) {
     if let Some(tf) = store.try_row::<Transform>(id) {
         write_transform_css(tf, out);
     }
+}
+
+/// Emits canonical `user-select` + Safari `-webkit-user-select` CSS declarations.
+#[inline]
+pub fn write_user_select_css(mode: UserSelect, out: &mut String) {
+    let kw = mode.keyword();
+    out.push_str("user-select:");
+    out.push_str(kw);
+    out.push_str(";-webkit-user-select:");
+    out.push_str(kw);
+    out.push(';');
 }
 
 pub fn write_transform_css(tf: nve_tables::tables::TransformRef<'_>, out: &mut String) {

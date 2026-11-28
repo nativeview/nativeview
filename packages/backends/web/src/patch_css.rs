@@ -436,6 +436,9 @@ fn emit_row_patch_decls(t: PatchedTables<'_>, store: Option<&NodeStore>, out: &m
             write_u64(out, u64::from(Typography::FONT_WEIGHT.get(t.tw).clamp(1, 1000)));
             out.push(';');
         }
+        if prop_written(t.tm, Typography::USER_SELECT) {
+            crate::css::write_user_select_css(Typography::USER_SELECT.get(t.tw), out);
+        }
     }
 
     if let (Some(store), Some(cid)) = (store, t.cols_id)

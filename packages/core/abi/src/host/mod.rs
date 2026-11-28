@@ -73,11 +73,30 @@ nve_abi_macros::abi_consts! {
 
     /// Flag bit on `channel_publish` / `ChannelMessage` indicating retained state on `NveChannelBus`.
     pub const NVE_CHANNEL_FLAG_RETAIN: u32 = 1 << 0;
+    /// Built-in host service ID for window geometry, keyboard/safe-area insets, and frame requests.
+    #[nve_abi(hex)]
+    pub const NVE_SERVICE_WINDOW: u32 = 0x0002;
+    /// `NVE_SERVICE_WINDOW` push event carrying an 8-byte little-endian `KeyboardInsets` payload
+    /// (`height: f32`, `animation_duration_ms: u16`, `flags: u16`).
+    pub const NVE_EVENT_WINDOW_KEYBOARD_INSETS: u32 = 1;
+    /// `NVE_SERVICE_WINDOW` push event carrying a 16-byte little-endian `SafeAreaInsets` payload
+    /// (`top: f32`, `right: f32`, `bottom: f32`, `left: f32`).
+    pub const NVE_EVENT_WINDOW_SAFE_AREA_INSETS: u32 = 2;
+    /// Exact byte length of an `NVE_EVENT_WINDOW_KEYBOARD_INSETS` payload (`f32 + u16 + u16`).
+    pub const NVE_WINDOW_KEYBOARD_INSETS_BYTES: u32 = 8;
+    /// Exact byte length of an `NVE_EVENT_WINDOW_SAFE_AREA_INSETS` payload (`4 × f32`).
+    pub const NVE_WINDOW_SAFE_AREA_INSETS_BYTES: u32 = 16;
+    /// `KeyboardInsets` flag: soft keyboard is currently visible or interactively presenting.
+    pub const NVE_KEYBOARD_INSET_FLAG_VISIBLE: u32 = 1 << 0;
+    /// `KeyboardInsets` flag: host supports interactive drag-to-dismiss tracking (e.g. iOS scroll).
+    pub const NVE_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS: u32 = 1 << 1;
+    /// `KeyboardInsets` flag: OS already shrinks the window above the keyboard (`adjustResize`).
+    pub const NVE_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE: u32 = 1 << 2;
 }
 
 /// Reserved built-in host service IDs (`0x0001..0x00FF`).
 pub const SERVICE_CHANNEL: u32 = 0x0001;
-pub const SERVICE_WINDOW: u32 = 0x0002;
+pub const SERVICE_WINDOW: u32 = NVE_SERVICE_WINDOW;
 /// `SERVICE_WINDOW` method requesting an asynchronous frame redraw from a background task or
 /// `cdylib` app without mutating the 24-byte `NveHostCallbacks` C ABI struct.
 pub const METHOD_WINDOW_REQUEST_FRAME: u32 = 1;

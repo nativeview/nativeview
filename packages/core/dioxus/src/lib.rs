@@ -28,6 +28,7 @@ pub mod table_attr;
 mod tests;
 pub mod traits;
 pub mod typed_style;
+pub mod window_traits;
 mod writer;
 
 pub use elements::{
@@ -59,7 +60,7 @@ pub use nve_abi::{
 pub use nve_tables::tables::{
     Alignment, Display, DragAcceptMask, DragDrop, DragDropEvent, DropEffect, FlexWrap, FontStyle,
     ImageFit, Overflow, OverflowWrap, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
-    PointerCaptureMode, Side, TextAlign, TextDecoration, WhiteSpace, WordBreak,
+    PointerCaptureMode, Side, TextAlign, TextDecoration, UserSelect, WhiteSpace, WordBreak,
 };
 pub use nve_tables::{LayoutSnapshot, StylePatchExt, VisualSnapshot};
 pub use nve_store::{Length, RowPatch};
@@ -91,11 +92,11 @@ pub use traits::{
     effective_bottom_inset, keyboard_insets_from_visual_viewport, use_environment,
     use_provide_existing_trait_store, use_provide_trait_store, use_trait, use_trait_store,
     BuiltinTraitSlot, BuiltinTraits, CanHover, ColorScheme, ContainerSize, HasHardwareKeyboard,
-    HighContrast, HostToolkit, KeyboardInsets, Locale, Orientation, PlatformOnly, PlatformOs,
-    PointerKind, ReactiveTraitStore, ReducedMotion, SafeAreaInsets, ScaleFactor, SizeClass,
-    TextScale, TraitEnvironment, TraitKey, TraitOverrides, TraitProvider, TraitResolver,
-    TraitScope, TraitStore, TraitSwitch, UiDensity, VerticalSizeClass, ViewportChangeMask,
-    BUILTIN_TRAIT_COUNT, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
+    HighContrast, HostToolkit, KeyboardInsetFlags, KeyboardInsets, Locale, Orientation,
+    PlatformOnly, PlatformOs, PointerKind, ReactiveTraitStore, ReducedMotion, SafeAreaInsets,
+    ScaleFactor, SizeClass, TextScale, TraitEnvironment, TraitKey, TraitOverrides, TraitProvider,
+    TraitResolver, TraitScope, TraitStore, TraitSwitch, UiDensity, VerticalSizeClass,
+    ViewportChangeMask, BUILTIN_TRAIT_COUNT, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
 };
 pub use typed_style::{
     parse_flex_align, parse_flex_direction, parse_flex_justify, PendingResponsiveRule,
@@ -144,10 +145,10 @@ pub mod prelude {
     pub use crate::traits::{
         use_environment, use_provide_existing_trait_store, use_provide_trait_store, use_trait,
         use_trait_store, CanHover, ColorScheme, ContainerSize, HasHardwareKeyboard, HighContrast,
-        HostToolkit, KeyboardInsets, Locale, Orientation, PlatformOnly, PlatformOs, PointerKind,
-        ReactiveTraitStore, ReducedMotion, SafeAreaInsets, ScaleFactor, SizeClass, TextScale,
-        TraitEnvironment, TraitKey, TraitOverrides, TraitProvider, TraitScope, TraitStore,
-        TraitSwitch, UiDensity, VerticalSizeClass,
+        HostToolkit, KeyboardInsetFlags, KeyboardInsets, Locale, Orientation, PlatformOnly,
+        PlatformOs, PointerKind, ReactiveTraitStore, ReducedMotion, SafeAreaInsets, ScaleFactor,
+        SizeClass, TextScale, TraitEnvironment, TraitKey, TraitOverrides, TraitProvider,
+        TraitScope, TraitStore, TraitSwitch, UiDensity, VerticalSizeClass,
     };
     pub use crate::typed_style::{
         PendingStylePatch, ShowOn, TypedStyle, NVE_SHOW_ON_ATTR, NVE_TYPED_STYLE_ATTR,
@@ -178,7 +179,7 @@ pub mod prelude {
         AlignSelf, Alignment, Display, DragAcceptMask, DragDrop, DragDropEvent, DropEffect,
         FlexWrap, FontStyle, ImageFit, Overflow, OverflowWrap, Overlay, OverlayFlags,
         OverlayLayer, OverlayPlacement, PointerCaptureMode, Side, TextAlign, TextDecoration,
-        WhiteSpace, WordBreak,
+        UserSelect, WhiteSpace, WordBreak,
     };
     pub use nve_tables::StylePatchExt;
     pub use nve_store::{Length, RowPatch};

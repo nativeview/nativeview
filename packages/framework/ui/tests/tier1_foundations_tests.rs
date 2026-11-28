@@ -492,25 +492,18 @@ fn KeyboardAvoidingApp() -> Element {
     TEST_TRAIT_STORE.with(|slot| *slot.borrow_mut() = Some(store));
 
     let kb = use_keyboard_insets();
-    let eff_overlay = use_effective_bottom_inset(false);
-    let eff_resize = use_effective_bottom_inset(true);
+    let eff = use_effective_bottom_inset();
 
     rsx! {
         view {
             UnrelatedSibling {}
             text {
                 test_id: "kb-readout",
-                "{kb.visible}:{kb.height}:{eff_overlay}:{eff_resize}"
+                "{kb.visible()}:{kb.height}:{kb.os_adjusts_resize()}:{eff}"
             }
             KeyboardAvoidingView {
-                test_id: "ios-composer",
-                os_adjusts_resize: false,
-                text { "Chat Composer (iOS/Overlay)" }
-            }
-            KeyboardAvoidingView {
-                test_id: "android-composer",
-                os_adjusts_resize: true,
-                text { "Chat Composer (Android adjustResize)" }
+                test_id: "composer",
+                text { "Chat Composer (Auto Host Flag)" }
             }
         }
     }
@@ -527,44 +520,56 @@ fn keyboard_insets_and_avoiding_view_handle_visual_viewport_and_zero_double_padd
         .with(|s| s.borrow().clone())
         .expect("trait store provided");
 
-    // 1. Keyboard closed: both views respect safe_area.bottom (34.0) with no extra padding.
-    assert_eq!(h.text_of("kb-readout"), "false:0:34:34");
-    assert_eq!(h.padding(h.find("ios-composer")).bottom, 34.0);
-    assert_eq!(h.padding(h.find("android-composer")).bottom, 34.0);
+    // 1. Keyboard closed: respects safe_area.bottom (34.0) with no extra padding.
+    assert_eq!(h.text_of("kb-readout"), "false:0:false:34");
+    assert_eq!(h.padding(h.find("composer")).bottom, 34.0);
     assert_eq!(UNRELATED_RENDERS.with(Cell::get), 1);
 
-    // 2. Web `visualViewport` shrinks (layout=844, visual=508 -> 336px keyboard).
+    // 2. Web `visualViewport` shrinks (layout=844, visual=508 -> 336px overlay keyboard).
     assert!(web.update_visual_viewport(844.0, 508.0, 0.0, 1.0));
     let kb_open = web.keyboard_insets();
-    assert!(kb_open.visible && kb_open.height == 336.0);
+    assert!(kb_open.visible() && !kb_open.os_adjusts_resize() && kb_open.height == 336.0);
     h.surface.in_root_scope(|| {
         assert!(store.set::<KeyboardInsets>(kb_open));
     });
     h.render();
 
-    // iOS/overlay uses max(34, 336) = 336 (NOT 370); Android adjustResize uses 0 (zero double-padding).
-    assert_eq!(h.text_of("kb-readout"), "true:336:336:0");
-    assert_eq!(h.padding(h.find("ios-composer")).bottom, 336.0);
-    assert_eq!(h.padding(h.find("android-composer")).bottom, 0.0);
+    // iOS/overlay uses max(34, 336) = 336 (NOT 370).
+    assert_eq!(h.text_of("kb-readout"), "true:336:false:336");
+    assert_eq!(h.padding(h.find("composer")).bottom, 336.0);
     // Unrelated sibling never re-rendered when KeyboardInsets changed.
     assert_eq!(UNRELATED_RENDERS.with(Cell::get), 1);
 
     // 3. Interactive iOS drag-dismiss partially open below home indicator (height=18, visible=true).
     h.surface.in_root_scope(|| {
-        assert!(store.set::<KeyboardInsets>(KeyboardInsets::new(18.0, true, 0, true)));
+        assert!(store.set::<KeyboardInsets>(KeyboardInsets::new(
+            18.0,
+            0,
+            KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::INTERACTIVE_DISMISS,
+        )));
     });
     h.render();
-    assert_eq!(h.padding(h.find("ios-composer")).bottom, 34.0);
-    assert_eq!(h.padding(h.find("android-composer")).bottom, 0.0);
+    assert_eq!(h.padding(h.find("composer")).bottom, 34.0);
 
-    // 4. Web `visualViewport` restores to full height -> keyboard dismissed -> safe_area.bottom=34.
+    // 4. Host reports `OS_ADJUSTS_RESIZE` (legacy Android adjustResize) -> 0.0 (zero double-padding).
+    h.surface.in_root_scope(|| {
+        assert!(store.set::<KeyboardInsets>(KeyboardInsets::new(
+            300.0,
+            200,
+            KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::OS_ADJUSTS_RESIZE,
+        )));
+    });
+    h.render();
+    assert_eq!(h.text_of("kb-readout"), "true:300:true:0");
+    assert_eq!(h.padding(h.find("composer")).bottom, 0.0);
+
+    // 5. Web `visualViewport` restores to full height -> keyboard dismissed -> safe_area.bottom=34.
     assert!(web.update_visual_viewport(844.0, 844.0, 0.0, 1.0));
     h.surface.in_root_scope(|| {
         assert!(store.set::<KeyboardInsets>(web.keyboard_insets()));
     });
     h.render();
-    assert_eq!(h.text_of("kb-readout"), "false:0:34:34");
-    assert_eq!(h.padding(h.find("ios-composer")).bottom, 34.0);
-    assert_eq!(h.padding(h.find("android-composer")).bottom, 34.0);
+    assert_eq!(h.text_of("kb-readout"), "false:0:false:34");
+    assert_eq!(h.padding(h.find("composer")).bottom, 34.0);
     assert_eq!(UNRELATED_RENDERS.with(Cell::get), 1);
 }
