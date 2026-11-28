@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `nve-sync` Slice 1 (Sans-I/O Core & `RgaList` 0-Alloc) & Slice 2A Round-2 Hardening
+
+- **Unified SDUI & Multiplayer (`nve-sync`) — Slice 1 (`bd770977`, `packages/framework/sync`, `packages/core/interop`, `packages/tools/arch-invariants`, `docs/architecture.md`)**:
+  - Added eager O(1)-append/head/leaf linearization (`visible_ids`, `visible_ids_slice`, `iter_visible`, O(1) `visible_len`) to `nve-interop::crdt::RgaList` with `CountingAlloc` zero-alloc guard (`rga_list_warm_reads_zero_alloc`) and property equivalence tests.
+  - Shipped sans-I/O `packages/framework/sync` (`nve-sync`): 64-byte `#[repr(C, align(64))]` `SyncSlotMeta`, cold `SyncSlotPayload` (`Lww`, `RgaList`, `OrSet`, `PnCounter`, `GCounter`), causal-prefix `VersionVector` delta tracking, bounded pre-allocated `PresenceTable` (48-byte `PresenceSlotMeta`, `dirty_words` bitset, MTU-bounded `<= 1,180 B` batching, RFC 1982 wrapping `seq`, 20–30 Hz `PresenceThrottler`), zero-alloc `SyncFrame` / `PresenceFrame` codecs, `SyncRoom` / `SyncClient` (`AuthorityMode::{CrdtPeer, ServerValidated}`, monotone compensating CRDT records, `SyncDigest` anti-entropy recovery, reliable `PeerLeft`), and `MemorySyncHub`.
+  - Registered & mechanically enforced `[INV:sync-sans-io-purity]` and `[INV:sync-layout-locks]` (`24` `arch_invariants` tests), verified `zero_alloc` (4/4), property tests, Criterion benches, `wasm32-unknown-unknown` + `wasm32-wasip2` Clippy `-D warnings`, and `cargo doc -D warnings`.
+- **Fullstack Slice 2A (`nve-rpc-wire`) Round-2 Hardening (`3fa091f0`, `packages/core/wire`, `packages/framework/{query,rpc-wire}`, `packages/tools/arch-invariants`)**:
+  - Resolved all 13 fresh-eyes findings (`1 P0 / 5 P1 / 7 P2`): fail-closed `TagAuthorizer::can_subscribe_all = false`, monotonic serialized `seq`/backpressure delivery under `Hub::inner`, non-blocking coalescing `PushMailbox`, UI-only peer isolation (`push_opted_in` + lazy `NveWireClient` `rpc_tx`), publish-before-send + `wire.max_frame_bytes()` `413` reply cap + client `BodyTooLarge` fail-fast (`peek_call_id`), `AbortOnDrop` non-Tokio timer guard, split-feature `#[cfg]` clean builds, `O(k log k)` dedup + CSPRNG `SeededTagBuildHasher` + zero-alloc steady-state `hub.publish()`, and passive backpressure flusher (`hub_collect_targets_64_peers` **-68.3%** to `121.86 ns`, 0 allocs). Passed Round-2 fresh-eyes review with **`0 P0 / 0 P1 / 0 P2`**.
+
 ## Format Naming Cleanup Batch 2A (`NVNP`, `NVNC`, `NVK2`, `NKCM`) & Web TV Dogfood
 
 - **Format Naming Cleanup Batch 2A — Retire `NVNP`, `NVNC`, `NVK2`, `NKCM` (`33de2570`, `packages/modules/{storage,native-views,camera,nitro-bridge}`, `hosts/swiftui-kit`, `packages/tools/arch-invariants`)**:
