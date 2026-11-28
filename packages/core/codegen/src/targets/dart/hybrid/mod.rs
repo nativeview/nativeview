@@ -13,13 +13,16 @@
 
 mod client_emitter;
 mod direct_emitter;
+mod direct_host;
+mod direct_wire;
 mod pod_abi;
 mod type_helpers;
 
-use crate::targets::direct_model::{is_direct_host, spec_has_direct_modules};
+use crate::targets::direct_model::spec_has_direct_modules;
 use crate::writer::CodeWriter;
 use client_emitter::{emit_dart_client, emit_dart_direct_prop_write};
-use direct_emitter::{emit_dart_direct_module, emit_dart_wire_read, emit_dart_wire_write};
+use direct_emitter::emit_dart_direct_module;
+use direct_wire::{emit_dart_wire_read, emit_dart_wire_write};
 use pod_abi::{dart_ffi_array_annotation, emit_dart_pod_abi_conversions};
 use type_helpers::*;
 
@@ -37,14 +40,6 @@ use crate::schema::hybrid::{
 /// Emits `<stem>_hybrid.generated.dart` using `dart:ffi` and `package:nve_host`.
 pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, CodegenError> {
     spec.validate()?;
-    for m in &spec.modules {
-        if is_direct_host(m) {
-            return Err(CodegenError::validation(format!(
-                "hybrid Dart target: module `{}` uses `binding = \"direct\"` with `impl = \"host\"`, which Dart does not support (Dart isolates cannot receive arbitrary-thread synchronous C callbacks); use `impl = \"rust\"` or `binding = \"vtable\"`",
-                m.name
-            )));
-        }
-    }
     let stem = spec.stem_snake();
     let mut body = CodeWriter::with_capacity(16 * 1024);
 
@@ -65,8 +60,8 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
             body,
             "final class _NveHybridOpt{suffix} extends ffi.Struct {{"
         );
-        writeln!(body, "  @ffi.Bool()");
-        writeln!(body, "  external bool isSome;");
+        writeln!(body, "  @ffi.Uint8()");
+        writeln!(body, "  external int isSome;");
         if let Some(ann) = dart_ffi_field_annotation(&inner, spec) {
             writeln!(body, "  {ann}");
         }
@@ -172,7 +167,7 @@ fn emit_dart_enum(out: &mut CodeWriter, e: &HybridEnumSpec) {
 
 /// The brackets of a constructor's named parameters: none when it has no parameter (`X()`; Dart
 /// rejects an empty `X({})`).
-fn named_params(empty: bool) -> (&'static str, &'static str) {
+pub(super) fn named_params(empty: bool) -> (&'static str, &'static str) {
     if empty { ("", "") } else { ("{", "}") }
 }
 

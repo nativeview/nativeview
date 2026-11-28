@@ -18,6 +18,7 @@ use super::direct_common::{
     emit_sync_err_delivery, emit_sync_ok_delivery, push_rust_direct_c_params,
 };
 use super::direct_host_emitter::emit_direct_host_module;
+use super::direct_wasm_emitter::emit_direct_rust_wasm_export_fn;
 use super::emit_doc_comments;
 use super::type_map::{
     DEFAULT, RESULT, c_zero_value, raw_c_type_with_prefix, raw_encode_expr_with_prefix,
@@ -163,6 +164,45 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
     }
     for method in &m.methods {
         emit_direct_rust_export_fn(out, m, method, spec);
+        emit_direct_rust_wasm_export_fn(out, m, method, spec);
+    }
+    if m.methods.iter().any(|mt| mt.is_async) {
+        let create_fn = mod_c_fn_name(&m.name, "async_copy_create");
+        let tramp_fn = mod_c_fn_name(&m.name, "async_copy_trampoline");
+        let after_fn = mod_c_fn_name(&m.name, "async_copy_after_start");
+        let free_fn = mod_c_fn_name(&m.name, "async_copy_free_bytes");
+        writeln!(out, "        #[cfg(not(target_arch = \"wasm32\"))]");
+        writeln!(out, "        #[unsafe(no_mangle)]");
+        writeln!(
+            out,
+            "        pub unsafe extern \"C\" fn {create_fn}(listener: ::core::option::Option<nve_abi::NveAsyncBytesDone>, ctx: *mut ::core::ffi::c_void) -> *mut ::core::ffi::c_void {{"
+        );
+        writeln!(out, "            unsafe {{ nve_abi::direct_async_copy_create(listener, ctx) }}");
+        writeln!(out, "        }}");
+        writeln!(out, "        #[cfg(not(target_arch = \"wasm32\"))]");
+        writeln!(out, "        #[unsafe(no_mangle)]");
+        writeln!(
+            out,
+            "        pub unsafe extern \"C\" fn {tramp_fn}(ctx: *mut ::core::ffi::c_void, req_id: u64, status: i32, ptr: *const u8, len: usize) {{"
+        );
+        writeln!(out, "            unsafe {{ nve_abi::direct_async_copy_trampoline(ctx, req_id, status, ptr, len) }}");
+        writeln!(out, "        }}");
+        writeln!(out, "        #[cfg(not(target_arch = \"wasm32\"))]");
+        writeln!(out, "        #[unsafe(no_mangle)]");
+        writeln!(
+            out,
+            "        pub unsafe extern \"C\" fn {after_fn}(bridge: *mut ::core::ffi::c_void, start_failed: u8) -> u8 {{"
+        );
+        writeln!(out, "            unsafe {{ nve_abi::direct_async_copy_after_start(bridge, start_failed) }}");
+        writeln!(out, "        }}");
+        writeln!(out, "        #[cfg(not(target_arch = \"wasm32\"))]");
+        writeln!(out, "        #[unsafe(no_mangle)]");
+        writeln!(
+            out,
+            "        pub unsafe extern \"C\" fn {free_fn}(ptr: *const u8, len: usize) {{"
+        );
+        writeln!(out, "            unsafe {{ nve_abi::direct_async_copy_free_bytes(ptr, len) }}");
+        writeln!(out, "        }}");
     }
     writeln!(out, "    }};");
     writeln!(out, "}}");
@@ -224,6 +264,7 @@ fn emit_direct_rust_export_fn(
         }
     };
 
+    writeln!(out, "        #[cfg(not(target_arch = \"wasm32\"))]");
     writeln!(out, "        #[unsafe(no_mangle)]");
     writeln!(
         out,

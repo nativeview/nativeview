@@ -57,8 +57,7 @@ pub(super) fn emit_ts_enum(
             "i32" => "readI32",
             _ => "readU32",
         };
-        writeln!(out, "export function decode{}Wire(r: WireReader): {} {{", e.name, e.name);
-        writeln!(out, "  const raw = r.{read_fn}();");
+        writeln!(out, "export function decode{}Raw(raw: number): {} {{", e.name, e.name);
         writeln!(out, "  switch (raw) {{");
         for v in &e.variants {
             writeln!(out, "    case {}:", v.value);
@@ -71,6 +70,10 @@ pub(super) fn emit_ts_enum(
             e.name
         );
         writeln!(out, "  }}");
+        writeln!(out, "}}");
+        writeln!(out);
+        writeln!(out, "export function decode{}Wire(r: WireReader): {} {{", e.name, e.name);
+        writeln!(out, "  return decode{}Raw(r.{read_fn}());", e.name);
         writeln!(out, "}}");
         writeln!(out);
     }

@@ -68,6 +68,15 @@ pub use runtime::{
     NVE_MEASURE_FLAG_IDEAL, NVE_NODE_ROW_FLAG_LIVE, NVE_NODE_ROW_SIZE, NVE_RUNTIME_ABI_VERSION,
     NVE_RUNTIME_SCHEMA_HASH,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use sink::{
+    direct_async_copy_after_start, direct_async_copy_create, direct_async_copy_free_bytes,
+    direct_async_copy_trampoline,
+};
+#[cfg(target_arch = "wasm32")]
+pub use sink::{
+    wasm_async_done_trampoline, wasm_bytes_sink_trampoline, wasm_direct_alloc, wasm_direct_free,
+};
 pub use sink::{
     decode_async_opt_payload, decode_async_payload, direct_bool_arg, direct_bytes_arg,
     direct_call_bytes_sink, direct_call_opt_bytes_sink, direct_call_opt_string_err_bytes_sink,

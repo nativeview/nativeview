@@ -1,5 +1,7 @@
-/// Direct-First Hybrid FFI pure-Dart prelude ([ModStatus], [DirectException]).
+/// Direct-First Hybrid FFI pure-Dart prelude ([ModStatus], [DirectException], ABI validation).
 library;
+
+import 'wire_codec.dart' show WireCodecException;
 
 /// Signed status codes of Direct-First Hybrid FFI (Rust `NveModStatus`, `#[repr(i32)]`).
 enum ModStatus {
@@ -20,12 +22,29 @@ enum ModStatus {
   const ModStatus(this.code);
   final int code;
 
-  static ModStatus fromCode(int code) {
+  static ModStatus? tryFromCode(int code) {
     for (final s in values) {
       if (s.code == code) return s;
     }
-    return ModStatus.internalError;
+    return null;
   }
+
+  static ModStatus fromCode(int code) => tryFromCode(code) ?? ModStatus.internalError;
+
+  static ModStatus decodeCode(int code) {
+    final status = tryFromCode(code);
+    if (status == null) {
+      throw WireCodecException('invalid ModStatus discriminant: $code');
+    }
+    return status;
+  }
+}
+
+/// Validates a raw C-ABI `uint8_t` boolean byte (`0` or `1`).
+bool decodeBoolAbi(int raw) {
+  if (raw == 0) return false;
+  if (raw == 1) return true;
+  throw DirectException(ModStatus.codec.code, 'invalid ABI bool byte: $raw');
 }
 
 /// Exception raised by generated Dart Direct-First clients on negative status or protocol errors.

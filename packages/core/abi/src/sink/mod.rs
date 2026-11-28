@@ -8,6 +8,7 @@
 //! callback-sink FFI with zero heap allocation on the synchronous fast path.
 
 mod async_guard;
+mod bridges;
 mod direct;
 mod direct_async;
 mod protocol;
@@ -25,6 +26,15 @@ use nve_abi_macros::NveAbi;
 use crate::id::SurfaceId;
 
 pub use async_guard::{into_async_bytes_done, invoke_async_bytes_done, AsyncBytesDoneGuard};
+#[cfg(not(target_arch = "wasm32"))]
+pub use bridges::{
+    direct_async_copy_after_start, direct_async_copy_create, direct_async_copy_free_bytes,
+    direct_async_copy_trampoline,
+};
+#[cfg(target_arch = "wasm32")]
+pub use bridges::{
+    wasm_async_done_trampoline, wasm_bytes_sink_trampoline, wasm_direct_alloc, wasm_direct_free,
+};
 pub(crate) use direct::{SINK_ABI_CALLBACKS, SINK_ABI_CONSTS};
 pub use direct::{
     DirectOpsHeader, NveAsyncBytesDone, NveBytesSink, NveDirectAllocAsyncFn,

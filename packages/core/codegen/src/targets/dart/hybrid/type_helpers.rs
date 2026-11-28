@@ -76,6 +76,25 @@ pub(super) fn dart_method_sig(m: &HybridMethodSpec) -> String {
     format!("{ret} {mname}({})", params.join(", "))
 }
 
+pub(super) fn dart_direct_method_sig(m: &HybridMethodSpec) -> String {
+    let mname = dart_ident(&to_camel_case(&m.name));
+    let ok_ty = match &m.return_type {
+        HybridType::Result { ok, .. } => dart_type(ok),
+        other => dart_type(other),
+    };
+    let ret = if m.is_async {
+        format!("Future<{ok_ty}>")
+    } else {
+        ok_ty
+    };
+    let params: Vec<String> = m
+        .params
+        .iter()
+        .map(|p| format!("{} {}", dart_type(&p.ty), dart_ident(&p.name)))
+        .collect();
+    format!("{ret} {mname}({})", params.join(", "))
+}
+
 pub(super) fn dart_type(ty: &HybridType) -> String {
     match ty {
         HybridType::Void => "void".to_string(),

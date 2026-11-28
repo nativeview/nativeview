@@ -2,10 +2,13 @@
 /// `nve-codec` (`ByteWriter` / `ByteReader`). Pure Dart (VM + web, zero `dart:ffi` / `dart:io`).
 library;
 
-import 'dart:convert';
 import 'dart:typed_data';
 
-import 'utf8.dart' show decodeUtf8PreserveBom;
+import 'bin_codec.dart' show BinCodecException;
+import 'utf8.dart' show decodeUtf8PreserveBom, encodeUtf8Strict;
+
+/// Maximum `Vec<T>` element count accepted on the wire (prevents OOM DoS from corrupt lengths).
+const int maxWireVecItems = 65536;
 
 final class WireCodecException implements Exception {
   const WireCodecException(this.message);
@@ -118,7 +121,12 @@ final class WireWriter {
   }
 
   void putStr(String s) {
-    final encoded = utf8.encode(s);
+    final Uint8List encoded;
+    try {
+      encoded = encodeUtf8Strict(s);
+    } on BinCodecException catch (e) {
+      throw WireCodecException('invalid UTF-8: ${e.message}');
+    }
     putU32(encoded.length);
     putRaw(encoded);
   }
@@ -188,7 +196,7 @@ final class WireReader {
   int readU64() {
     final lo = readU32();
     final hi = readU32();
-    return (BigInt.from(lo) | (BigInt.from(hi) << 32)).toInt();
+    return (BigInt.from(lo) | (BigInt.from(hi) << 32)).toSigned(64).toInt();
   }
 
   int readI64() {

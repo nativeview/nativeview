@@ -5,11 +5,13 @@
 /// Pure-Dart web-safe types live in `package:nve_host/nve_host.dart`.
 library;
 
+import 'dart:async';
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
 import 'bin_codec.dart';
 import 'direct_hybrid.dart';
+import 'generated/nve_abi_const.generated.dart';
 import 'generated/nve_abi_ffi.generated.dart';
 import 'hybrid_runtime.dart';
 import 'key64.dart';
@@ -387,34 +389,144 @@ T hybridDecodeOwned<T>(
   }
 }
 
-/// Synchronous `NveBytesSink` collector backed by `NativeCallable.isolateLocal`.
+/// Dart signature matching [NveBytesSinkNative].
+typedef NveBytesSinkDart = void Function(
+  ffi.Pointer<ffi.Void> userCtx,
+  ffi.Pointer<ffi.Uint8> ptr,
+  int len,
+);
+
+/// Dart signature matching [NveAsyncBytesDoneNative].
+typedef NveAsyncBytesDoneDart = void Function(
+  ffi.Pointer<ffi.Void> userCtx,
+  int requestId,
+  int status,
+  ffi.Pointer<ffi.Uint8> ptr,
+  int len,
+);
+
+/// Dart signature matching [NveDirectRegisterOpsNative].
+typedef NveDirectRegisterOpsDart = int Function(
+  int interfaceId,
+  int schemaHash,
+  ffi.Pointer<ffi.Void> ops,
+  int opsSize,
+);
+
+/// Dart signature matching [NveDirectUnregisterOpsNative].
+typedef NveDirectUnregisterOpsDart = int Function(
+  int interfaceId,
+  int schemaHash,
+  ffi.Pointer<ffi.Void> ops,
+);
+
+/// Dart signature matching [NveDirectEventSinkNative].
+typedef NveDirectEventSinkDart = int Function(
+  ffi.Pointer<ffi.Void> sinkCtx,
+  NveSurfaceToken target,
+  int serviceId,
+  int eventId,
+  int flags,
+  ffi.Pointer<ffi.Uint8> ptr,
+  int len,
+);
+
+/// Native/Dart signatures for `nve_abi`'s thread-safe async copy bridge symbols exported by
+/// `export_<snake>_direct!` on async Rust modules.
+typedef DirectAsyncCopyCreateNative = ffi.Pointer<ffi.Void> Function(
+  ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>> listener,
+  ffi.Pointer<ffi.Void> listenerCtx,
+);
+typedef DirectAsyncCopyCreateDart = ffi.Pointer<ffi.Void> Function(
+  ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>> listener,
+  ffi.Pointer<ffi.Void> listenerCtx,
+);
+typedef DirectAsyncCopyAfterStartNative = ffi.Uint8 Function(
+  ffi.Pointer<ffi.Void> bridge,
+  ffi.Uint8 startFailed,
+);
+typedef DirectAsyncCopyAfterStartDart = int Function(
+  ffi.Pointer<ffi.Void> bridge,
+  int startFailed,
+);
+typedef DirectAsyncCopyFreeBytesNative = ffi.Void Function(
+  ffi.Pointer<ffi.Uint8> ptr,
+  ffi.Size len,
+);
+typedef DirectAsyncCopyFreeBytesDart = void Function(
+  ffi.Pointer<ffi.Uint8> ptr,
+  int len,
+);
+
+int _nextSyncSinkId = 1;
+final Map<int, DirectBytesSink> _activeSyncSinks = <int, DirectBytesSink>{};
+
+void _dispatchSyncBytesSink(
+  ffi.Pointer<ffi.Void> userCtx,
+  ffi.Pointer<ffi.Uint8> ptr,
+  int len,
+) {
+  final sink = _activeSyncSinks[userCtx.address];
+  sink?._onBytes(ptr, len);
+}
+
+final ffi.NativeCallable<NveBytesSinkNative> _sharedSyncBytesSinkCallable =
+    ffi.NativeCallable<NveBytesSinkNative>.isolateLocal(_dispatchSyncBytesSink)
+      ..keepIsolateAlive = false;
+
+/// Synchronous `NveBytesSink` collector backed by a single hoisted isolate-local
+/// `NativeCallable.isolateLocal` trampoline (zero per-call JIT allocation).
 ///
-/// Always release via [close] in a `finally` block so the native trampoline never leaks.
+/// Pass both [nativeFunction] and [context] to C, and always release via [close] in a `finally`
+/// block so the slot map entry is removed cleanly.
 final class DirectBytesSink {
+  DirectBytesSink() : _id = _allocId() {
+    _activeSyncSinks[_id] = this;
+  }
+
+  static int _allocId() {
+    var id = _nextSyncSinkId;
+    while (_activeSyncSinks.containsKey(id) || id == 0) {
+      id = (id + 1) & 0x7FFFFFFF;
+      if (id == 0) id = 1;
+    }
+    _nextSyncSinkId = (id + 1) & 0x7FFFFFFF;
+    if (_nextSyncSinkId == 0) _nextSyncSinkId = 1;
+    return id;
+  }
+
+  final int _id;
   bool _called = false;
+  bool _inFlight = false;
   bool _violated = false;
+  bool _closed = false;
   Uint8List _bytes = Uint8List(0);
-  late final ffi.NativeCallable<NveBytesSinkNative> _callable =
-      ffi.NativeCallable<NveBytesSinkNative>.isolateLocal(_onBytes);
 
   ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>> get nativeFunction =>
-      _callable.nativeFunction;
+      _sharedSyncBytesSinkCallable.nativeFunction;
+
+  ffi.Pointer<ffi.Void> get context => ffi.Pointer<ffi.Void>.fromAddress(_id);
 
   bool get called => _called;
   bool get violated => _violated;
   Uint8List get bytes => _bytes;
 
-  void _onBytes(ffi.Pointer<ffi.Void> _, ffi.Pointer<ffi.Uint8> ptr, int len) {
-    if (_called) {
+  void _onBytes(ffi.Pointer<ffi.Uint8> ptr, int len) {
+    if (_closed || _inFlight || _called) {
       _violated = true;
       return;
     }
-    _called = true;
-    if (len < 0 || len > 0xFFFFFFFF || (len > 0 && ptr == ffi.nullptr)) {
-      _violated = true;
-      return;
+    _inFlight = true;
+    try {
+      _called = true;
+      if (len < 0 || len > 0xFFFFFFFF || (len > 0 && ptr == ffi.nullptr)) {
+        _violated = true;
+        return;
+      }
+      _bytes = len == 0 ? Uint8List(0) : Uint8List.fromList(ptr.asTypedList(len));
+    } finally {
+      _inFlight = false;
     }
-    _bytes = len == 0 ? Uint8List(0) : Uint8List.fromList(ptr.asTypedList(len));
   }
 
   String takeString() {
@@ -427,5 +539,154 @@ final class DirectBytesSink {
     return decodeUtf8PreserveBom(_bytes);
   }
 
-  void close() => _callable.close();
+  void close() {
+    if (!_closed) {
+      _closed = true;
+      _activeSyncSinks.remove(_id);
+    }
+  }
+}
+
+/// Thread-safe asynchronous direct-FFI completion bridge backed by `nve_abi::direct_async_copy_*`
+/// and `NativeCallable<NveAsyncBytesDoneNative>.listener`.
+///
+/// Copies borrowed `(ptr, len)` bytes synchronously on whichever OS thread invokes `on_done`
+/// before returning to Rust, then decodes and frees the owned copy on the Dart isolate (zero UAF).
+final class DirectAsyncBridge {
+  DirectAsyncBridge({
+    required this.create,
+    required this.trampoline,
+    required this.afterStart,
+    required this.freeBytes,
+  });
+
+  factory DirectAsyncBridge.resolve(ffi.DynamicLibrary library, String cPrefix) {
+    return DirectAsyncBridge(
+      create: library.lookupFunction<DirectAsyncCopyCreateNative, DirectAsyncCopyCreateDart>(
+        '${cPrefix}_async_copy_create',
+      ),
+      trampoline: library.lookup<ffi.NativeFunction<NveAsyncBytesDoneNative>>(
+        '${cPrefix}_async_copy_trampoline',
+      ),
+      afterStart: library.lookupFunction<DirectAsyncCopyAfterStartNative, DirectAsyncCopyAfterStartDart>(
+        '${cPrefix}_async_copy_after_start',
+      ),
+      freeBytes: library.lookupFunction<DirectAsyncCopyFreeBytesNative, DirectAsyncCopyFreeBytesDart>(
+        '${cPrefix}_async_copy_free_bytes',
+      ),
+    );
+  }
+
+  final DirectAsyncCopyCreateDart create;
+  final ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>> trampoline;
+  final DirectAsyncCopyAfterStartDart afterStart;
+  final DirectAsyncCopyFreeBytesDart freeBytes;
+
+  Future<T> call<T>(
+    int requestId,
+    int Function(
+      ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>> onDone,
+      ffi.Pointer<ffi.Void> doneCtx,
+    ) start,
+    T Function(int status, Uint8List bytes) decode,
+  ) {
+    final completer = Completer<T>();
+    late final ffi.NativeCallable<NveAsyncBytesDoneNative> callable;
+    callable = ffi.NativeCallable<NveAsyncBytesDoneNative>.listener(
+      (ffi.Pointer<ffi.Void> _, int doneReqId, int status, ffi.Pointer<ffi.Uint8> ptr, int len) {
+        try {
+          if (completer.isCompleted) {
+            return;
+          }
+          if (doneReqId != requestId) {
+            completer.completeError(const DirectException(-11, 'async request_id mismatch'));
+            return;
+          }
+          final view = checkedNativeBytes(ptr, len);
+          final copy = view.isEmpty ? Uint8List(0) : Uint8List.fromList(view);
+          completer.complete(decode(status, copy));
+        } on Object catch (err, st) {
+          if (!completer.isCompleted) {
+            completer.completeError(err, st);
+          }
+        } finally {
+          if (ptr != ffi.nullptr && len > 0) {
+            freeBytes(ptr, len);
+          }
+          callable.close();
+        }
+      },
+    );
+
+    final bridge = create(callable.nativeFunction, ffi.nullptr);
+    if (bridge == ffi.nullptr) {
+      callable.close();
+      return Future<T>.error(const DirectException(-8, 'failed to allocate direct async copy bridge'));
+    }
+
+    final int rc;
+    try {
+      rc = start(trampoline, bridge);
+    } on Object {
+      final alreadyFired = afterStart(bridge, 1);
+      if (alreadyFired == 0) {
+        callable.close();
+      }
+      rethrow;
+    }
+
+    final alreadyFired = afterStart(bridge, rc != 0 ? 1 : 0);
+    if (rc != 0 && alreadyFired == 0) {
+      callable.close();
+      completer.completeError(
+        DirectException(rc < 0 ? rc : ModStatus.codec.code, 'direct async start error ($rc)'),
+      );
+    }
+    return completer.future;
+  }
+}
+
+/// Validates a borrowed native `(ptr, len)` byte slice for Dart `impl = "host"` thunks.
+/// Returns `null` when `(ptr, len)` is invalid (negative/overflowing length or null with `len > 0`).
+Uint8List? directTryReadBorrowedBytes(ffi.Pointer<ffi.Uint8> ptr, int len) {
+  if (len < 0 || len > 0xFFFFFFFF || (len > 0 && ptr == ffi.nullptr)) {
+    return null;
+  }
+  return len == 0 ? Uint8List(0) : Uint8List.fromList(ptr.asTypedList(len));
+}
+
+/// Validates and decodes a borrowed native `(ptr, len)` UTF-8 slice for Dart `impl = "host"` thunks.
+/// Returns `null` when the slice or UTF-8 bytes are invalid.
+String? directTryReadBorrowedUtf8(ffi.Pointer<ffi.Uint8> ptr, int len) {
+  final bytes = directTryReadBorrowedBytes(ptr, len);
+  if (bytes == null) {
+    return null;
+  }
+  if (bytes.isEmpty) {
+    return '';
+  }
+  if (!isValidUtf8(bytes)) {
+    return null;
+  }
+  return decodeUtf8PreserveBom(bytes);
+}
+
+/// Emits an encoded direct-FFI event payload through [sink] with zero allocation on empty payloads.
+int directEmitEventBytes(
+  NveDirectEventSink sink,
+  NveSurfaceToken target,
+  int serviceId,
+  int eventId,
+  bool retained,
+  Uint8List payload,
+) {
+  if (sink.emitFn == ffi.nullptr) {
+    return ModStatus.unsupported.code;
+  }
+  final emitFn = sink.emitFn.asFunction<NveDirectEventSinkDart>();
+  final flags = retained ? nveDirectEventFlagRetained : 0;
+  return HybridArena.using<int>((arena) {
+    final slice = arena.bufferSlice(payload);
+    return emitFn(sink.sinkCtx, target, serviceId, eventId, flags, slice.ptr, slice.len);
+  });
 }

@@ -11,8 +11,9 @@
 
 mod bin_emitter;
 mod client_emitter;
-mod direct_emitter;
 mod direct_codec;
+mod direct_emitter;
+mod direct_host_wire;
 
 use std::collections::BTreeSet;
 

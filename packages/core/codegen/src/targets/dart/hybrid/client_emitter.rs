@@ -338,7 +338,7 @@ pub(super) fn emit_dart_client_method(
                 "{indent}final _nveArg{idx} = ffi.Struct.create<_NveHybridOpt{suffix}>();"
             );
             writeln!(out, "{indent}if ({pname} != null) {{");
-            writeln!(out, "{indent}  _nveArg{idx}.isSome = true;");
+            writeln!(out, "{indent}  _nveArg{idx}.isSome = 1;");
             match inner.as_ref() {
                 HybridType::Enum(_) => {
                     writeln!(out, "{indent}  _nveArg{idx}.value = {pname}.rawValue;")
@@ -466,6 +466,7 @@ pub(super) fn dart_read_ptr_expr(ptr: &str, ty: &HybridType) -> String {
         | HybridType::U16
         | HybridType::Usize
         | HybridType::I32
+        | HybridType::ModStatus
         | HybridType::U32
         | HybridType::I64
         | HybridType::U64
@@ -508,8 +509,11 @@ pub(super) fn emit_dart_return_decode(
             )
         }
         HybridType::Optional(inner) if ty.optional_pod_suffix(spec).is_some() => {
-            writeln!(out, "{indent}if (!{var}.isSome) {{");
+            writeln!(out, "{indent}if ({var}.isSome == 0) {{");
             writeln!(out, "{indent}  return null;");
+            writeln!(out, "{indent}}}");
+            writeln!(out, "{indent}if ({var}.isSome != 1) {{");
+            writeln!(out, "{indent}  throw HybridException(HybridStatus.invalidArg, 'invalid option tag: ${{{var}.isSome}}');");
             writeln!(out, "{indent}}}");
             match inner.as_ref() {
                 HybridType::Enum(e) => {

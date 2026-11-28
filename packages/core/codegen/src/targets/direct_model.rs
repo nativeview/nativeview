@@ -260,6 +260,36 @@ impl DirectReturnSpec {
         )
     }
 
+    /// True when the `wasm32` direct export returns `void` or a single numeric scalar directly
+    /// (zero out-pointer, zero sink callback).
+    pub fn wasm_direct_scalar_ok(&self) -> bool {
+        if self.returns_status_i32() {
+            return false;
+        }
+        match &self.ok {
+            DirectOkKind::Void => true,
+            DirectOkKind::Scalar(t) => !matches!(t, HybridType::Struct(_)),
+            _ => false,
+        }
+    }
+
+    /// Returns the inner non-struct POD scalar type when a synchronous `wasm32` direct export
+    /// writes its Ok value through `out_ok: *mut RawScalar`.
+    pub fn wasm_sync_out_scalar(&self) -> Option<&HybridType> {
+        self.sync_out_pod()
+            .filter(|t| !matches!(t, HybridType::Struct(_)))
+    }
+
+    /// True when a synchronous `wasm32` direct export delivers its Ok payload through an integer
+    /// `on_ok_cb: u32` sink handle (covers `Str`/`Bytes`/wire types, POD structs, and infallible
+    /// `OptPod` so `wasm32` never relies on C struct padding across JS linear memory).
+    pub fn wasm_uses_sync_ok_sink(&self) -> bool {
+        !self.is_async
+            && !self.wasm_direct_scalar_ok()
+            && self.wasm_sync_out_scalar().is_none()
+            && !matches!(self.ok, DirectOkKind::Void)
+    }
+
     /// The underlying ok `HybridType` (unwrapped from `Result<ok, err>`).
     pub fn ok_hybrid_type<'a>(&self, method: &'a HybridMethodSpec) -> &'a HybridType {
         match &method.return_type {

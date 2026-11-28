@@ -78,6 +78,7 @@ fn emit_abi_write(
 fn abi_read(src: &str, ty: &HybridType, depth: usize) -> String {
     match ty {
         HybridType::Enum(e) => format!("{e}.fromRaw({src})"),
+        HybridType::ModStatus => format!("ModStatus.decodeCode({src}).code"),
         HybridType::Struct(s) => format!("{s}.fromAbi({src})"),
         HybridType::FixedArray { elem, len } => {
             let i = format!("_nveI{depth}");

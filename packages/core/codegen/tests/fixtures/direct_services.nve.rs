@@ -110,6 +110,8 @@ pub trait ClipboardSpec {
     fn clear(&self) -> Result<(), NveModStatus>;
     #[event]
     fn on_changed(&self, sequence: u64);
+    #[event]
+    fn on_text_changed(&self, text: Option<String>);
 }
 
 /// Host-implemented native file dialog (`async fn`, nested non-POD structs, custom error enum).

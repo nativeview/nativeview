@@ -97,8 +97,9 @@ pub(super) fn emit_ts_wire_read(
         HybridType::U8 => writeln!(out, "{indent}{dst} = {r}.readU8();"),
         HybridType::U16 => writeln!(out, "{indent}{dst} = {r}.readU16();"),
         HybridType::U32 => writeln!(out, "{indent}{dst} = {r}.readU32();"),
-        HybridType::I32 | HybridType::ModStatus => writeln!(out, "{indent}{dst} = {r}.readI32();"),
-        HybridType::Usize => writeln!(out, "{indent}{dst} = Number({r}.readU64());"),
+        HybridType::I32 => writeln!(out, "{indent}{dst} = {r}.readI32();"),
+        HybridType::ModStatus => writeln!(out, "{indent}{dst} = _nve.decodeModStatus({r}.readI32());"),
+        HybridType::Usize => writeln!(out, "{indent}{dst} = _nve.checkedUsize({r}.readU64());"),
         HybridType::U64 => writeln!(out, "{indent}{dst} = {r}.readU64();"),
         HybridType::I64 => writeln!(out, "{indent}{dst} = {r}.readI64();"),
         HybridType::F32 => writeln!(out, "{indent}{dst} = {r}.readF32();"),
@@ -123,6 +124,7 @@ pub(super) fn emit_ts_wire_read(
             let elem_ty = ts_type(inner, imports);
             writeln!(out, "{indent}{{");
             writeln!(out, "{indent}  const _n{d} = {r}.readU32();");
+            writeln!(out, "{indent}  if (_n{d} > _nve.MAX_WIRE_VEC_ITEMS) throw new _nve.WireCodecError('lenOverflow', String(_n{d}));");
             writeln!(out, "{indent}  const _arr{d}: Array<{elem_ty}> = [];");
             writeln!(out, "{indent}  for (let _i{d} = 0; _i{d} < _n{d}; _i{d} += 1) {{");
             writeln!(out, "{indent}    let _el{d}!: {elem_ty};");
@@ -165,9 +167,7 @@ pub(super) fn emit_ts_encode_shape(
         WirePayloadShape::Empty => writeln!(out, "{indent}const {dst} = new Uint8Array(0);"),
         WirePayloadShape::RawStr => {
             let expr = items[0].0;
-            writeln!(out, "{indent}const _nveSw = new _nve.WireWriter();");
-            writeln!(out, "{indent}_nveSw.putStr({expr});");
-            writeln!(out, "{indent}const {dst} = _nveSw.toBytes().subarray(4);");
+            writeln!(out, "{indent}const {dst} = _nve.encodeUtf8Strict({expr});");
         }
         WirePayloadShape::RawBytes => writeln!(out, "{indent}const {dst} = {};", items[0].0),
         WirePayloadShape::OptRawStr => {
@@ -176,9 +176,7 @@ pub(super) fn emit_ts_encode_shape(
             writeln!(out, "{indent}if ({expr} === null || {expr} === void 0) {{");
             writeln!(out, "{indent}  {dst} = new Uint8Array([0]);");
             writeln!(out, "{indent}}} else {{");
-            writeln!(out, "{indent}  const _nveSw = new _nve.WireWriter();");
-            writeln!(out, "{indent}  _nveSw.putStr({expr});");
-            writeln!(out, "{indent}  const _nveRaw = _nveSw.toBytes().subarray(4);");
+            writeln!(out, "{indent}  const _nveRaw = _nve.encodeUtf8Strict({expr});");
             writeln!(out, "{indent}  const _nveOw = new _nve.WireWriter(1 + _nveRaw.byteLength);");
             writeln!(out, "{indent}  _nveOw.putU8(1);");
             writeln!(out, "{indent}  _nveOw.putRaw(_nveRaw);");
@@ -227,7 +225,7 @@ pub(super) fn emit_ts_decode_single_shape(
             );
         }
         WirePayloadShape::RawStr => {
-            writeln!(out, "{indent}{dst} = new TextDecoder('utf-8', {{ fatal: true }}).decode({src});");
+            writeln!(out, "{indent}{dst} = _nve.decodeUtf8Strict({src});");
         }
         WirePayloadShape::RawBytes => writeln!(out, "{indent}{dst} = {src}.slice();"),
         WirePayloadShape::OptRawStr => {
@@ -237,7 +235,7 @@ pub(super) fn emit_ts_decode_single_shape(
             writeln!(out, "{indent}  if ({src}.byteLength !== 1) throw new _nve.WireCodecError('trailingBytes', String({src}.byteLength - 1));");
             writeln!(out, "{indent}  {dst} = null;");
             writeln!(out, "{indent}}} else if (_nveTag === 1) {{");
-            writeln!(out, "{indent}  {dst} = new TextDecoder('utf-8', {{ fatal: true }}).decode({src}.subarray(1));");
+            writeln!(out, "{indent}  {dst} = _nve.decodeUtf8Strict({src}.subarray(1));");
             writeln!(out, "{indent}}} else {{");
             writeln!(out, "{indent}  throw new _nve.WireCodecError('badBool', String(_nveTag));");
             writeln!(out, "{indent}}}");

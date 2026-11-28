@@ -123,6 +123,20 @@ int utf16UnitsAt(String s, int i) {
   return c >= 0xD800 && c <= 0xDBFF ? 2 : 1;
 }
 
+/// Encodes [s] as strict UTF-8; throws [BinCodecException] (`invalidUtf8`) on any lone surrogate.
+Uint8List encodeUtf8Strict(String s) {
+  if (s.isEmpty) {
+    return Uint8List(0);
+  }
+  final byteLen = utf8EncodedLength(s);
+  final out = Uint8List(byteLen);
+  var pos = 0;
+  for (var i = 0; i < s.length; i += utf16UnitsAt(s, i)) {
+    pos = encodeUtf8CodePointAt(s, i, out, pos);
+  }
+  return out;
+}
+
 void _requirePair(String s, int i) {
   final c = s.codeUnitAt(i);
   final ok = c <= 0xDBFF && i + 1 < s.length && (s.codeUnitAt(i + 1) & 0xFC00) == 0xDC00;

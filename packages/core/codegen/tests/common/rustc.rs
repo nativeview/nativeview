@@ -59,6 +59,91 @@ impl Rustc {
         self.build(work_dir, &["--crate-type=lib", &name_arg], &[], src, &rlib);
         rlib
     }
+
+    /// Ensures `nve-abi` is built for `wasm32-unknown-unknown` in a dedicated cache target dir
+    /// (avoiding Cargo lock contention with the enclosing `cargo test` process) and locates its
+    /// rlib + dependency dirs.
+    #[allow(dead_code)]
+    pub fn locate_wasm32() -> Option<Self> {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let workspace_root = manifest_dir
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent())
+            .expect("workspace root");
+        let wasm_target_dir = std::env::temp_dir().join("nve_codegen_wasm32_abi_target");
+        let output = Command::new("cargo")
+            .current_dir(workspace_root)
+            .args([
+                "build",
+                "--locked",
+                "-p",
+                "nve-abi",
+                "--target",
+                "wasm32-unknown-unknown",
+                "--target-dir",
+            ])
+            .arg(&wasm_target_dir)
+            .output()
+            .expect("run cargo build -p nve-abi --target wasm32-unknown-unknown");
+        if !output.status.success() {
+            return None;
+        }
+        let wasm_profile = wasm_target_dir.join("wasm32-unknown-unknown").join("debug");
+        let (nve_abi_rlib, mut dep_dirs) = locate_nve_abi_in_profile(&wasm_profile);
+        let host_deps = wasm_target_dir.join("debug").join("deps");
+        if host_deps.is_dir() {
+            dep_dirs.push(host_deps);
+        }
+        let host_build = wasm_target_dir.join("debug").join("build");
+        for pkg_entry in std::fs::read_dir(&host_build).into_iter().flatten().flatten() {
+            for hash_entry in std::fs::read_dir(pkg_entry.path()).into_iter().flatten().flatten() {
+                let out_dir = hash_entry.path().join("out");
+                if out_dir.is_dir() {
+                    dep_dirs.push(out_dir);
+                }
+            }
+        }
+        Some(Self {
+            nve_abi_rlib,
+            dep_dirs,
+        })
+    }
+}
+
+#[allow(dead_code)]
+fn locate_nve_abi_in_profile(profile_dir: &Path) -> (PathBuf, Vec<PathBuf>) {
+    let deps = profile_dir.join("deps");
+    let classic = nve_abi_rlibs_in(&deps);
+    if !classic.is_empty() {
+        return (newest_wire_rlib(classic, &deps), vec![deps]);
+    }
+    let build_root = profile_dir.join("build");
+    let mut candidates = Vec::new();
+    let mut dep_dirs = Vec::new();
+    for pkg_entry in std::fs::read_dir(&build_root).into_iter().flatten().flatten() {
+        let pkg_path = pkg_entry.path();
+        let is_nve_abi = pkg_entry.file_name() == "nve-abi";
+        for hash_entry in std::fs::read_dir(&pkg_path).into_iter().flatten().flatten() {
+            let out_dir = hash_entry.path().join("out");
+            if !out_dir.is_dir() {
+                continue;
+            }
+            if is_nve_abi {
+                candidates.extend(nve_abi_rlibs_in(&out_dir));
+            }
+            let has_lib = std::fs::read_dir(&out_dir).into_iter().flatten().flatten().any(|e| {
+                e.path()
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| matches!(ext, "rlib" | "dll" | "so" | "dylib"))
+            });
+            if has_lib {
+                dep_dirs.push(out_dir);
+            }
+        }
+    }
+    (newest_wire_rlib(candidates, &build_root), dep_dirs)
 }
 
 /// One `libnve_abi-*.rlib`: whether it was built with the `wire` feature, its mtime, its path.

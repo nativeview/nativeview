@@ -1,15 +1,22 @@
-//! Real `tsc --strict --erasableSyntaxOnly` + Node runtime verification for TypeScript/WASM
-//! Direct-First Hybrid FFI (`direct_services.nve.rs`):
-//! - Zero non-erasable TS, zero `JSON.parse`/`JSON.stringify`, 53-bit-safe `Key64`
-//! - `DirectMathDirectWasmClient` & `DirectCounterDirectWasmClient` over simulated WASM linear memory
-//! - `create*HostWireDispatcher` + `*WireClient` round-trip over `DirectByteTransport` verifying
-//!   exact zero-waste wire byte lengths (0 B `clear`, 1 B enum, raw UTF-8 `writeText`, 12 B POD `ThemeSnapshot`)
-//! - `DirectEventBus` retained snapshot replay (`publishSystemThemeOnThemeChanged`).
+//! Real `rustc --target wasm32-unknown-unknown --crate-type=cdylib`, `tsc --strict --erasableSyntaxOnly`,
+//! and Node `WebAssembly.instantiate` E2E verification for TypeScript/WASM Direct-First Hybrid FFI
+//! (`direct_services.nve.rs`).
+//!
+//! - Compiles real Rust `MathImpl` + `CounterImpl` using `export_direct_*_direct!` +
+//!   `nve_abi::export_wasm_direct_alloc!()` into a genuine `.wasm` binary and instantiates it with
+//!   `DirectWasmSinkTable.imports()` in Node (zero JS mocks!)
+//! - Verifies `DirectMathDirectWasmClient` (including `async fn computeAsync`, `computeAsyncCancel`,
+//!   `echoTheme` POD struct, `parseNonEmpty` `Option<String>` + `Result<_, String>`, BOM preservation)
+//!   and `DirectCounterDirectWasmClient` (including `setTheme(Option<ThemeSnapshot>)`, idempotent dispose)
+//! - Verifies `DirectWasmSinkTable.liveCount === 0`, OOM (`alloc === 0`) rejection, 53-bit `checkedUsize`
+//!   overflow rejection, lone-surrogate UTF-8 rejection, and `Option<String>` `on_text_changed` event
+//!   wire parity (`[0]`, `[1]`, `[1, raw...]`) alongside `DirectByteTransport` + `DirectEventBus`.
 
 mod common;
 
 use std::path::PathBuf;
 
+use common::rustc::Rustc;
 use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.nve.rs");
@@ -24,8 +31,105 @@ fn temp_test_dir(tag: &str) -> PathBuf {
     dir
 }
 
+const WASM_RUST_PROVIDER: &str = r#"
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+
+use direct_services::{DirectCounterHybrid, DirectMathHybrid, ThemeSnapshot};
+use nve_abi::NveModStatus;
+
+nve_abi::export_wasm_direct_alloc!();
+
+static LAST_CANCELLED: AtomicU64 = AtomicU64::new(0);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nve_test_last_cancelled() -> u64 {
+    LAST_CANCELLED.load(Ordering::SeqCst)
+}
+
+struct MathImpl;
+impl DirectMathHybrid for MathImpl {
+    fn add(a: i64, b: i64) -> i64 {
+        a + b
+    }
+    fn format_label(prefix: &str, value: i32) -> String {
+        format!("{prefix}:{value}")
+    }
+    fn xor_bytes(data: &[u8], key: u8) -> Vec<u8> {
+        data.iter().map(|b| b ^ key).collect()
+    }
+    fn checked_div(a: i64, b: i64) -> Result<i64, NveModStatus> {
+        if b == 0 {
+            Err(NveModStatus::InvalidArg)
+        } else {
+            Ok(a / b)
+        }
+    }
+    fn parse_non_empty(raw: Option<String>) -> Result<Option<String>, String> {
+        match raw {
+            None => Ok(None),
+            Some(s) if s == "bad" => Err("bad input".to_owned()),
+            Some(s) => Ok(Some(s)),
+        }
+    }
+    fn echo_theme(snapshot: ThemeSnapshot) -> ThemeSnapshot {
+        snapshot
+    }
+    fn compute_async(
+        request_id: u64,
+        seed: u64,
+        done: impl FnOnce(Result<String, NveModStatus>) + Send + 'static,
+    ) {
+        if seed == 0 {
+            done(Err(NveModStatus::InvalidArg));
+            return;
+        }
+        done(Ok(format!("seed={seed}#{request_id}")));
+    }
+    fn compute_async_cancel(request_id: u64) {
+        LAST_CANCELLED.store(request_id, Ordering::SeqCst);
+    }
+}
+direct_services::export_direct_math_direct!(MathImpl);
+
+struct CounterImpl {
+    count: AtomicI32,
+    tag: Mutex<Option<String>>,
+    theme: Mutex<Option<ThemeSnapshot>>,
+}
+impl Default for CounterImpl {
+    fn default() -> Self {
+        Self {
+            count: AtomicI32::new(0),
+            tag: Mutex::new(None),
+            theme: Mutex::new(None),
+        }
+    }
+}
+impl DirectCounterHybrid for CounterImpl {
+    fn increment(&mut self, delta: i32) -> i32 {
+        self.count.fetch_add(delta, Ordering::SeqCst) + delta
+    }
+    fn get_optional_tag(&mut self) -> Result<Option<String>, NveModStatus> {
+        Ok(self.tag.lock().unwrap().clone())
+    }
+    fn set_tag(&mut self, tag: Option<String>) -> Result<(), NveModStatus> {
+        *self.tag.lock().unwrap() = tag;
+        Ok(())
+    }
+    fn set_theme(&mut self, theme: Option<ThemeSnapshot>) -> Option<ThemeSnapshot> {
+        let mut g = self.theme.lock().unwrap();
+        let prev = *g;
+        *g = theme;
+        prev
+    }
+}
+direct_services::export_direct_counter_direct!(CounterImpl);
+"#;
+
 const TS_DIRECT_DRIVER: &str = r#"
 import * as _nve from '@nve/host';
+import { WASM_BYTES } from './wasm_bytes.ts';
 import {
   ColorScheme,
   MotionPreference,
@@ -40,14 +144,13 @@ import {
   createFileDialogHostWireDispatcher,
   decodeSystemThemeOnThemeChangedEvent,
   publishSystemThemeOnThemeChanged,
-  NVE_MOD_DIRECT_MATH_SCHEMA_HASH,
-  NVE_MOD_DIRECT_COUNTER_SCHEMA_HASH,
+  encodeClipboardOnTextChangedEvent,
+  decodeClipboardOnTextChangedEvent,
   NVE_MOD_SYSTEM_THEME_SERVICE_ID,
   NVE_MOD_SYSTEM_THEME_EVENT_ON_THEME_CHANGED,
   NVE_MOD_CLIPBOARD_SERVICE_ID,
   NVE_MOD_FILE_DIALOG_SERVICE_ID,
   encodeThemeSnapshotWire,
-  decodeThemeSnapshotWire,
   type ThemeSnapshot,
   type DirectMathDirectWasmExports,
   type DirectCounterDirectWasmExports,
@@ -57,133 +160,30 @@ function assert(cond: boolean, msg: string): void {
   if (!cond) throw new Error(`assertion failed: ${msg}`);
 }
 
-// 1. Simulated WASM linear memory for DirectMathDirectWasmClient & DirectCounterDirectWasmClient.
-const memory = new WebAssembly.Memory({ initial: 1 });
-let bump = 64;
-const liveAllocs = new Map<number, number>();
-function wasmAlloc(len: number): number {
-  const p = bump;
-  bump += Math.max(len, 8);
-  liveAllocs.set(p, len);
-  return p;
-}
-function wasmFree(ptr: number, len: number): void {
-  assert(liveAllocs.get(ptr) === len, `mismatched free ptr=${ptr} len=${len}`);
-  liveAllocs.delete(ptr);
-}
+// 1. Instantiate REAL compiled wasm32-unknown-unknown Rust binary via DirectWasmSinkTable.
+const sinks = new _nve.DirectWasmSinkTable();
+const { instance } = await WebAssembly.instantiate(WASM_BYTES.slice(), sinks.imports());
+const exports = instance.exports as unknown as DirectMathDirectWasmExports &
+  DirectCounterDirectWasmExports & { nve_test_last_cancelled(): bigint };
 
-const mathExports: DirectMathDirectWasmExports = {
-  memory,
-  nve_hybrid_alloc: wasmAlloc,
-  nve_hybrid_free: wasmFree,
-  nve_mod_direct_math_abi_version: () => _nve.NVE_DIRECT_ABI_VERSION,
-  nve_mod_direct_math_schema_hash: () => NVE_MOD_DIRECT_MATH_SCHEMA_HASH.toBigInt(),
-  nve_mod_direct_math_add: (a, b) => a + b,
-  nve_mod_direct_math_format_label: (ptr, len, val, onOk) => {
-    const s = new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(memory.buffer, ptr, len));
-    const encoded = new TextEncoder().encode(`${s}:${val}`);
-    const outPtr = bump;
-    new Uint8Array(memory.buffer, outPtr, encoded.byteLength).set(encoded);
-    onOk(outPtr, encoded.byteLength);
-    return _nve.ModStatus.Ok;
-  },
-  nve_mod_direct_math_xor_bytes: (ptr, len, key, onOk) => {
-    const src = new Uint8Array(memory.buffer, ptr, len);
-    const outPtr = bump;
-    const dst = new Uint8Array(memory.buffer, outPtr, len);
-    for (let i = 0; i < len; i += 1) dst[i] = (src[i] ?? 0) ^ key;
-    onOk(outPtr, len);
-    return _nve.ModStatus.Ok;
-  },
-  nve_mod_direct_math_checked_div: (a, b, outPtr) => {
-    if (b === 0n) return _nve.ModStatus.InvalidArg;
-    new DataView(memory.buffer).setBigInt64(outPtr, a / b, true);
-    return _nve.ModStatus.Ok;
-  },
-  nve_mod_direct_math_parse_non_empty: (isSome, ptr, len, onOk, onErr) => {
-    if (isSome === 0) return _nve.ModStatus.OkNone;
-    const s = new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(memory.buffer, ptr, len));
-    if (s === 'bad') {
-      const e = new TextEncoder().encode('bad input');
-      const ep = bump;
-      new Uint8Array(memory.buffer, ep, e.byteLength).set(e);
-      onErr(ep, e.byteLength);
-      return _nve.ModStatus.ErrMessage;
-    }
-    onOk(ptr, len);
-    return _nve.ModStatus.Ok;
-  },
-  nve_mod_direct_math_echo_theme: (ptr, len, onOk) => {
-    const r = new _nve.WireReader(new Uint8Array(memory.buffer, ptr, len).slice());
-    const t = decodeThemeSnapshotWire(r);
-    r.requireEnd();
-    const w = new _nve.WireWriter();
-    encodeThemeSnapshotWire(w, t);
-    const out = w.toBytes();
-    const op = bump;
-    new Uint8Array(memory.buffer, op, out.byteLength).set(out);
-    onOk(op, out.byteLength);
-    return _nve.ModStatus.Ok;
-  },
-  nve_mod_direct_math_compute_async: (_reqId, seed, onDone) => {
-    const out = new TextEncoder().encode(`seed=${seed}`);
-    const op = bump;
-    new Uint8Array(memory.buffer, op, out.byteLength).set(out);
-    onDone(_nve.ModStatus.Ok, op, out.byteLength);
-    return _nve.ModStatus.Ok;
-  },
-};
-
-const math = new DirectMathDirectWasmClient(mathExports);
-assert(math.add(100n, -58n) === 42n, 'add');
-assert(math.formatLabel('tag', 7) === 'tag:7', 'formatLabel');
+const math = new DirectMathDirectWasmClient(exports, sinks);
+assert(math.add(100n, -58n) === 42n, 'wasm add');
+assert(math.formatLabel('tag', 7) === 'tag:7', 'wasm formatLabel');
+assert(math.formatLabel('\uFEFFbom', 1) === '\uFEFFbom:1', 'wasm BOM preserved');
 const xored = math.xorBytes(new Uint8Array([0x0f, 0xf0]), 0xff);
-assert(xored[0] === 0xf0 && xored[1] === 0x0f, 'xorBytes');
-assert(math.checkedDiv(84n, 2n) === 42n, 'checkedDiv');
+assert(xored[0] === 0xf0 && xored[1] === 0x0f, 'wasm xorBytes');
+assert(math.checkedDiv(84n, 2n) === 42n, 'wasm checkedDiv');
 let divZero = false;
 try { math.checkedDiv(1n, 0n); } catch (e) { divZero = e instanceof _nve.DirectError && e.code === _nve.ModStatus.InvalidArg; }
-assert(divZero, 'checkedDiv 0');
-assert(math.parseNonEmpty(null) === null, 'parseNonEmpty null');
-assert(math.parseNonEmpty('') === '', 'parseNonEmpty empty');
-assert(math.parseNonEmpty('hi') === 'hi', 'parseNonEmpty hi');
+assert(divZero, 'wasm checkedDiv 0');
+assert(math.parseNonEmpty(null) === null, 'wasm parseNonEmpty null');
+assert(math.parseNonEmpty('') === '', 'wasm parseNonEmpty empty');
+assert(math.parseNonEmpty('hi 🚀') === 'hi 🚀', 'wasm parseNonEmpty utf8');
 let badCaught = false;
 try { math.parseNonEmpty('bad'); } catch (e) { badCaught = e instanceof _nve.DirectError && e.message === 'bad input'; }
-assert(badCaught, 'parseNonEmpty bad');
-const echoed = math.echoTheme({
-  scheme: ColorScheme.Dark,
-  highContrast: true,
-  motion: MotionPreference.Reduced,
-  pad: 0,
-  accentRgba: 0x11223344,
-  fontScale: 1.5,
-});
-assert(echoed.scheme === ColorScheme.Dark && echoed.accentRgba === 0x11223344, 'echoTheme');
-assert((await math.computeAsync(99n)) === 'seed=99', 'computeAsync');
-assert(liveAllocs.size === 0, 'zero leaked WASM allocs');
+assert(badCaught, 'wasm parseNonEmpty bad');
 
-let counterVal = 0;
-let counterDestroyed = 0;
-const counterExports: DirectCounterDirectWasmExports = {
-  memory,
-  nve_hybrid_alloc: wasmAlloc,
-  nve_hybrid_free: wasmFree,
-  nve_mod_direct_counter_abi_version: () => _nve.NVE_DIRECT_ABI_VERSION,
-  nve_mod_direct_counter_schema_hash: () => NVE_MOD_DIRECT_COUNTER_SCHEMA_HASH.toBigInt(),
-  nve_mod_direct_counter_create: () => 1,
-  nve_mod_direct_counter_destroy: () => { counterDestroyed += 1; },
-  nve_mod_direct_counter_increment: (_h, d) => { counterVal += d; return counterVal; },
-  nve_mod_direct_counter_get_optional_tag: () => _nve.ModStatus.OkNone,
-  nve_mod_direct_counter_set_tag: () => _nve.ModStatus.Ok,
-  nve_mod_direct_counter_set_theme: (_h, _ptr, _len, _onOk) => _nve.ModStatus.OkNone,
-};
-const counter = new DirectCounterDirectWasmClient(counterExports);
-assert(counter.increment(5) === 5 && counter.increment(3) === 8, 'counter increment');
-counter.dispose();
-counter.dispose();
-assert(counterDestroyed === 1, 'dispose idempotent');
-
-// 2. Host wire dispatchers <-> WireClients over DirectByteTransport with exact byte-size assertions.
-let currentSnap: ThemeSnapshot = {
+const snap: ThemeSnapshot = {
   scheme: ColorScheme.Dark,
   highContrast: true,
   motion: MotionPreference.Reduced,
@@ -191,6 +191,74 @@ let currentSnap: ThemeSnapshot = {
   accentRgba: 0x11223344,
   fontScale: 1.5,
 };
+const echoed = math.echoTheme(snap);
+assert(
+  echoed.scheme === ColorScheme.Dark &&
+    echoed.highContrast === true &&
+    echoed.motion === MotionPreference.Reduced &&
+    echoed.accentRgba === 0x11223344 &&
+    echoed.fontScale === 1.5,
+  'wasm echoTheme',
+);
+
+// Monotonic async request IDs + error + cancel against real wasm32.
+assert((await math.computeAsync(99n)) === 'seed=99#1', 'wasm computeAsync #1');
+assert((await math.computeAsync(100n)) === 'seed=100#2', 'wasm computeAsync #2');
+let asyncErr = false;
+try { await math.computeAsync(0n); } catch (e) { asyncErr = e instanceof _nve.DirectError && e.code === _nve.ModStatus.InvalidArg; }
+assert(asyncErr, 'wasm computeAsync err');
+math.computeAsyncCancel(77n);
+assert(exports.nve_test_last_cancelled() === 77n, 'wasm computeAsyncCancel');
+
+const counter = new DirectCounterDirectWasmClient(exports, sinks);
+assert(counter.increment(5) === 5 && counter.increment(3) === 8, 'wasm counter increment');
+assert(counter.getOptionalTag() === null, 'wasm counter tag null');
+counter.setTag('');
+assert(counter.getOptionalTag() === '', 'wasm counter tag empty');
+counter.setTag('alpha');
+assert(counter.getOptionalTag() === 'alpha', 'wasm counter tag alpha');
+counter.setTag(null);
+assert(counter.getOptionalTag() === null, 'wasm counter tag cleared');
+assert(counter.setTheme(snap) === null, 'wasm setTheme first returns null');
+const prevTheme = counter.setTheme(null);
+assert(prevTheme !== null && prevTheme.accentRgba === 0x11223344, 'wasm setTheme returns previous POD');
+counter.dispose();
+counter.dispose();
+let disposedCaught = false;
+try { counter.increment(1); } catch (e) { disposedCaught = e instanceof _nve.DirectError && e.code === _nve.ModStatus.NullHandle; }
+assert(disposedCaught, 'disposed counter throws NullHandle');
+assert(sinks.liveCount === 0, `expected 0 live sinks, got ${sinks.liveCount}`);
+
+// 2. Hardening checks: OOM alloc === 0, 53-bit checkedUsize, lone surrogate rejection, Option<String> event parity.
+const oomExports: DirectMathDirectWasmExports = {
+  ...exports,
+  nve_hybrid_alloc: () => 0,
+};
+const oomMath = new DirectMathDirectWasmClient(oomExports, sinks);
+let oomCaught = false;
+try { oomMath.formatLabel('oom', 1); } catch (e) { oomCaught = e instanceof _nve.DirectError && e.code === _nve.ModStatus.InternalError; }
+assert(oomCaught, 'OOM alloc === 0 must throw DirectError(InternalError)');
+
+let usizeOverflow = false;
+try { _nve.checkedUsize(BigInt(Number.MAX_SAFE_INTEGER) + 1n); } catch (e) { usizeOverflow = e instanceof _nve.WireCodecError && e.kind === 'lenOverflow'; }
+assert(usizeOverflow, 'checkedUsize must reject > MAX_SAFE_INTEGER');
+
+let surrogateCaught = false;
+try { _nve.encodeUtf8Strict('\uD800'); } catch { surrogateCaught = true; }
+assert(surrogateCaught, 'lone UTF-16 surrogate must be rejected');
+
+const evNone = encodeClipboardOnTextChangedEvent({ text: null });
+assert(evNone.byteLength === 1 && evNone[0] === 0, 'OptRawStr None must be [0]');
+assert(decodeClipboardOnTextChangedEvent(evNone).text === null, 'OptRawStr None decode');
+const evEmpty = encodeClipboardOnTextChangedEvent({ text: '' });
+assert(evEmpty.byteLength === 1 && evEmpty[0] === 1, 'OptRawStr Some("") must be [1]');
+assert(decodeClipboardOnTextChangedEvent(evEmpty).text === '', 'OptRawStr Some("") decode');
+const evHi = encodeClipboardOnTextChangedEvent({ text: 'hi' });
+assert(evHi.byteLength === 3 && evHi[0] === 1 && evHi[1] === 0x68 && evHi[2] === 0x69, 'OptRawStr Some("hi") must be [1, h, i]');
+assert(decodeClipboardOnTextChangedEvent(evHi).text === 'hi', 'OptRawStr Some("hi") decode');
+
+// 3. Host wire dispatchers <-> WireClients over DirectByteTransport with exact byte-size assertions.
+let currentSnap: ThemeSnapshot = { ...snap };
 let clipText: string | null = null;
 const clipBlobs = new Map<string, Uint8Array>();
 
@@ -245,7 +313,7 @@ const clipClient = new ClipboardWireClient(transport);
 assert(clipClient.readText() === null, 'clip initially null');
 assert(recordedRespLens.at(-1) === 1, 'Option::None reply must be 1 byte');
 clipClient.writeText('hello');
-assert(recordedReqLens.at(-1) === 5, 'writeText("hello") must be raw 5 bytes (zero 4B len prefix)');
+assert(recordedReqLens.at(-1) === 5, 'writeText("hello") must be raw 5 bytes');
 assert(clipClient.readText() === 'hello', 'clip readText');
 assert(recordedRespLens.at(-1) === 6, 'Option::Some("hello") reply must be 1+5 = 6 bytes');
 clipClient.writeText('');
@@ -264,7 +332,7 @@ assert(files !== null && files.length === 1 && files[0]?.sizeBytes === 128n, 'as
 assert((await dialogClient.pickFolder(null)) === null, 'async pickFolder null');
 assert((await dialogClient.pickFolder('work')) === '/dir/work', 'async pickFolder some');
 
-// 3. Retained DirectEventBus replay + wire codec roundtrip.
+// 4. Retained DirectEventBus replay + wire codec roundtrip.
 const bus = new _nve.DirectEventBus();
 const w = new _nve.WireWriter();
 encodeThemeSnapshotWire(w, currentSnap);
@@ -286,34 +354,96 @@ console.log('DIRECT_TS_E2E_OK');
 "#;
 
 #[test]
-fn ts_direct_ffi_passes_strict_erasable_tsc_and_runs_on_node() {
+fn ts_direct_ffi_passes_strict_erasable_tsc_and_runs_real_wasm32_on_node() {
     if !common::require_tool("node") {
         return;
     }
+    let Some(wasm_rustc) = Rustc::locate_wasm32() else {
+        panic!("wasm32-unknown-unknown target must be installed to run real WASM direct-FFI E2E");
+    };
     let dir = temp_test_dir("e2e");
     let hook = common::ts::prepare_offline_host_ts_pkg(&dir);
     let spec = parse_hybrid_rust_spec(DIRECT_SERVICES_SPEC).expect("parse direct_services");
     let ts_out = generate_hybrid_target(&spec, HybridTarget::TypeScript).expect("generate TS");
     let src = &ts_out.files[0].content;
 
-    for banned in ["export enum ", "constructor(private ", "JSON.parse", "JSON.stringify"] {
+    for banned in [
+        "export enum ",
+        "constructor(private ",
+        "JSON.parse",
+        "JSON.stringify",
+        "new TextDecoder(",
+    ] {
         assert!(!src.contains(banned), "generated TS must not contain `{banned}`");
     }
-    assert!(src.contains("DirectMathDirectWasmClient"));
-    assert!(src.contains("createSystemThemeHostWireDispatcher"));
-    assert!(src.contains("createClipboardHostWireDispatcher"));
-    assert!(src.contains("createFileDialogHostWireDispatcher"));
+    ts_out.write_to_dir(&dir).expect("write TS");
 
-    ts_out.write_to_dir(&dir).expect("write generated TS");
-    std::fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").unwrap();
-    let driver = dir.join("direct_e2e.ts");
-    std::fs::write(&driver, TS_DIRECT_DRIVER).unwrap();
+    // Compile real Rust generated module + provider into a genuine wasm32-unknown-unknown cdylib.
+    let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
+    rust_out.write_to_dir(&dir).expect("write Rust");
+    let gen_rs = dir.join(&rust_out.files[0].relative_path);
+    let gen_rlib = dir.join("libdirect_services.rlib");
+    wasm_rustc.build(
+        &dir,
+        &[
+            "--target=wasm32-unknown-unknown",
+            "--crate-type=lib",
+            "--crate-name=direct_services",
+        ],
+        &[],
+        &gen_rs,
+        &gen_rlib,
+    );
+    let provider_rs = dir.join("provider.rs");
+    std::fs::write(&provider_rs, WASM_RUST_PROVIDER).expect("write wasm provider");
+    let wasm_bin = dir.join("direct_services_provider.wasm");
+    wasm_rustc.build(
+        &dir,
+        &[
+            "--target=wasm32-unknown-unknown",
+            "--crate-type=cdylib",
+        ],
+        &[("direct_services", gen_rlib.as_path())],
+        &provider_rs,
+        &wasm_bin,
+    );
+
+    let wasm_raw = std::fs::read(&wasm_bin).expect("read compiled wasm binary");
+    let b64 = encode_base64(&wasm_raw);
+    std::fs::write(
+        dir.join("wasm_bytes.ts"),
+        format!("export const WASM_BYTES: Uint8Array = Uint8Array.from(atob('{b64}'), (c) => c.charCodeAt(0));\n"),
+    )
+    .expect("write wasm_bytes.ts");
+
+    std::fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").expect("write package.json");
+    let driver = dir.join("driver.ts");
+    std::fs::write(&driver, TS_DIRECT_DRIVER).expect("write driver");
     let tsconfig = dir.join("tsconfig.json");
-    std::fs::write(&tsconfig, common::ts::STRICT_TSCONFIG).unwrap();
-
+    std::fs::write(&tsconfig, common::ts::STRICT_TSCONFIG).expect("write tsconfig");
     common::ts::run_tsc_no_emit(&tsconfig);
+
     let stdout = common::ts::run_node(&hook, &driver);
-    assert!(stdout.contains("DIRECT_TS_E2E_OK"), "unexpected stdout:\n{stdout}");
+    assert!(
+        stdout.contains("DIRECT_TS_E2E_OK"),
+        "unexpected node stdout:\n{stdout}"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
 }
