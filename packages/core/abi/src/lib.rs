@@ -36,6 +36,7 @@ pub use event::{
     NVE_TABLE_TEXT_INPUT,
 };
 pub use nve_abi_macros::{EventEnum, NveAbi, ReprEnum};
+pub use nve_codec as codec;
 pub use nve_hash::{const_id, xxh64, Key64, Xxh64Hasher};
 
 pub use ffi::{

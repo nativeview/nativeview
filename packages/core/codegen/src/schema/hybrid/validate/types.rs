@@ -43,7 +43,8 @@ pub(super) fn validate_type(
         | HybridType::F64
         | HybridType::String
         | HybridType::Bytes
-        | HybridType::Value => Ok(()),
+        | HybridType::Value
+        | HybridType::ModStatus => Ok(()),
         HybridType::ConstPtr(inner) | HybridType::MutPtr(inner) => {
             validate_type(inner, true, enum_map, struct_map, alias_names, ctx)
         }
@@ -111,9 +112,16 @@ pub(super) fn validate_type(
                     "{ctx}: nested Result<Result<...>> is not supported"
                 )));
             }
-            if !matches!(err.as_ref(), HybridType::String) {
+            let err_valid = match err.as_ref() {
+                HybridType::String | HybridType::ModStatus => true,
+                HybridType::Enum(name) => enum_map
+                    .get(name.as_str())
+                    .is_some_and(|e| e.is_signed_error_enum()),
+                _ => false,
+            };
+            if !err_valid {
                 return Err(CodegenError::validation(format!(
-                    "{ctx}: Result error type must be String (found '{}')",
+                    "{ctx}: Result error type must be String, NveModStatus, or a #[repr(i32)] enum with all negative discriminants (found '{}')",
                     err.canonical_signature()
                 )));
             }

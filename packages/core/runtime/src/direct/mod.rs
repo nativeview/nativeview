@@ -297,7 +297,7 @@ pub unsafe extern "C" fn nve_runtime_direct_event_emit(
 pub extern "C" fn nve_runtime_direct_event_sink() -> NveDirectEventSink {
     NveDirectEventSink {
         sink_ctx: core::ptr::null_mut(),
-        emit: Some(nve_runtime_direct_event_emit),
+        emit_fn: Some(nve_runtime_direct_event_emit),
     }
 }
 

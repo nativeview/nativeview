@@ -51,7 +51,15 @@ impl HybridFileSpec {
         for f in structs.iter_mut().flat_map(|s| s.fields.iter_mut()) {
             rewrite(&mut f.ty);
         }
-        let module_methods = modules.iter_mut().flat_map(|m| m.methods.iter_mut());
+        for m in modules.iter_mut() {
+            for p in m.events.iter_mut().flat_map(|e| e.params.iter_mut()) {
+                rewrite(&mut p.ty);
+            }
+            for method in &mut m.methods {
+                method.params.iter_mut().for_each(|p| rewrite(&mut p.ty));
+                rewrite(&mut method.return_type);
+            }
+        }
         for v in views.iter_mut() {
             v.props.iter_mut().for_each(|p| rewrite(&mut p.ty));
             for p in v.events.iter_mut().flat_map(|e| e.params.iter_mut()) {
@@ -62,7 +70,7 @@ impl HybridFileSpec {
                 rewrite(&mut m.return_type);
             }
         }
-        for m in module_methods.chain(c_functions.iter_mut()) {
+        for m in c_functions.iter_mut() {
             m.params.iter_mut().for_each(|p| rewrite(&mut p.ty));
             rewrite(&mut m.return_type);
         }
@@ -233,6 +241,7 @@ pub(super) fn hash_method(
 ) {
     hash_str(h, "method");
     hash_str(h, &m.name);
+    h.update(&[u8::from(m.is_async), u8::from(m.optional)]);
     h.update_u32(m.params.len() as u32);
     for p in &m.params {
         hash_str(h, &p.name);
@@ -246,6 +255,7 @@ pub(super) fn hash_method(
 fn hash_enum(h: &mut Xxh64Hasher, e: &HybridEnumSpec) {
     hash_str(h, "enum");
     hash_str(h, &e.name);
+    hash_str(h, e.repr_str());
     for v in &e.variants {
         hash_str(h, &v.name);
         h.update(&v.value.to_le_bytes());

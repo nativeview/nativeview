@@ -31,7 +31,7 @@ pub struct Bundle {
 
 /// Swift client shapes that only compile when every nested scope returns, sibling sequences are
 /// scoped, and C member names are escaped.
-#[nve_hybrid_module(name = "Edge")]
+#[nve_hybrid_module(name = "Edge", binding = "vtable")]
 pub trait EdgeSpec {
     fn mix(&self, a: &str, b: &[u8], meta: NveValue, extra: NveValue) -> String;
     fn pair(&self, xs: Vec<i32>, ys: Vec<String>) -> Bundle;

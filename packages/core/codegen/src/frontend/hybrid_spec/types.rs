@@ -127,6 +127,7 @@ fn scalar(name: &str) -> HybridType {
         "f64" => HybridType::F64,
         "String" | "str" => HybridType::String,
         "NveValue" => HybridType::Value,
+        "NveModStatus" => HybridType::ModStatus,
         // Enums and handle aliases are resolved once every declaration is known.
         other => HybridType::Struct(other.to_owned()),
     }
@@ -192,6 +193,58 @@ pub(super) fn unsigned_u32(expr: &Expr, what: &str) -> Result<u32, CodegenError>
     let value = unsigned(expr, what)?;
     u32::try_from(value)
         .map_err(|_| error_at(expr.span(), format!("{what} {value} exceeds u32::MAX")))
+}
+
+/// A signed integer literal (`i32` range, including negative `-N`), located at the expression.
+pub(super) fn signed_i32(expr: &Expr, what: &str) -> Result<i64, CodegenError> {
+    match expr {
+        Expr::Lit(ExprLit {
+            lit: Lit::Int(i), ..
+        }) => {
+            let v = i
+                .base10_parse::<i64>()
+                .map_err(|_| error_at(i.span(), format!("{what} is out of i32 range")))?;
+            if v < i64::from(i32::MIN) || v > i64::from(i32::MAX) {
+                return Err(error_at(
+                    i.span(),
+                    format!("{what} {v} does not fit `#[repr(i32)]`"),
+                ));
+            }
+            Ok(v)
+        }
+        Expr::Unary(ExprUnary {
+            op: UnOp::Neg(_),
+            expr: operand,
+            ..
+        }) => match operand.as_ref() {
+            Expr::Lit(ExprLit {
+                lit: Lit::Int(i), ..
+            }) => {
+                let mag = i
+                    .base10_parse::<u64>()
+                    .map_err(|_| error_at(i.span(), format!("{what} is out of i32 range")))?;
+                let v = if mag == i32::MIN.unsigned_abs() as u64 {
+                    i64::from(i32::MIN)
+                } else if mag <= i32::MAX as u64 {
+                    -(mag as i64)
+                } else {
+                    return Err(error_at(
+                        expr.span(),
+                        format!("{what} -{mag} does not fit `#[repr(i32)]`"),
+                    ));
+                };
+                Ok(v)
+            }
+            _ => Err(error_at(
+                expr.span(),
+                format!("expected a signed integer for {what}"),
+            )),
+        },
+        other => Err(error_at(
+            other.span(),
+            format!("expected a signed integer for {what}"),
+        )),
+    }
 }
 
 /// `true` when the integer literal was written in hexadecimal (`0x...`), kept for emitted consts.

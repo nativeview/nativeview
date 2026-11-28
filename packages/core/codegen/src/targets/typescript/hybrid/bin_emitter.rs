@@ -62,6 +62,7 @@ pub(super) fn ts_type(ty: &HybridType, imports: &mut TsImports) -> String {
             imports.ty("DynamicValue");
             "DynamicValue".to_string()
         }
+        HybridType::ModStatus => "number".to_string(),
     }
 }
 
@@ -77,7 +78,7 @@ pub(super) fn emit_ts_bin_write(
         HybridType::Bool => writeln!(out, "{indent}{w}.writeBool({expr});"),
         HybridType::U8 => writeln!(out, "{indent}_nve.writeIntInRange({w}, {expr}, 0, 255);"),
         HybridType::U16 => writeln!(out, "{indent}_nve.writeIntInRange({w}, {expr}, 0, 65535);"),
-        HybridType::I32 => {
+        HybridType::I32 | HybridType::ModStatus => {
             writeln!(
                 out,
                 "{indent}_nve.writeIntInRange({w}, {expr}, -2147483648, 2147483647);"
@@ -162,7 +163,7 @@ pub(super) fn emit_ts_bin_read(
         HybridType::Bool => writeln!(out, "{indent}{dst} = {r}.readBool();"),
         HybridType::U8 => writeln!(out, "{indent}{dst} = _nve.readIntInRange({r}, 0, 255);"),
         HybridType::U16 => writeln!(out, "{indent}{dst} = _nve.readIntInRange({r}, 0, 65535);"),
-        HybridType::I32 => {
+        HybridType::I32 | HybridType::ModStatus => {
             writeln!(
                 out,
                 "{indent}{dst} = _nve.readIntInRange({r}, -2147483648, 2147483647);"

@@ -44,6 +44,7 @@ pub(crate) fn cpp_owned_type(ty: &HybridType) -> String {
             name.clone()
         }
         HybridType::Value => "DynamicValue".to_string(),
+        HybridType::ModStatus => "NveModStatus".to_string(),
         HybridType::ConstPtr(inner) => format!("const {}*", cpp_owned_type(inner)),
         HybridType::MutPtr(inner) => format!("{}*", cpp_owned_type(inner)),
         HybridType::FixedArray { elem, len } => {
@@ -82,6 +83,7 @@ pub(super) fn cpp_param_type(ty: &HybridType) -> String {
 /// structs. `None` for every other type (`[T; N]` crosses as encoded bytes, never by value).
 pub(super) fn c_value_type(ty: &HybridType, spec: &HybridFileSpec) -> Option<String> {
     match ty {
+        HybridType::ModStatus => Some("int32_t".to_string()),
         HybridType::Enum(name) => Some(format!("NveHybrid{name}")),
         HybridType::Struct(name) if ty.is_pod(spec) => Some(format!("NveHybrid{name}")),
         scalar => c_scalar_type(scalar).map(str::to_owned),

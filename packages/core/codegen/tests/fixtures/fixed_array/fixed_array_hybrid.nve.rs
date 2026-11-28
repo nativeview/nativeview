@@ -36,7 +36,7 @@ pub struct FixedPoint {
     pub y: i32,
 }
 
-#[nve_hybrid_module(name = "FixedCodec")]
+#[nve_hybrid_module(name = "FixedCodec", binding = "vtable")]
 pub trait FixedCodecSpec {
     fn echo(&mut self, bundle: FixedBundle) -> FixedBundle;
     fn swap(&mut self, coords: [u32; 4]) -> [u32; 4];
@@ -48,7 +48,7 @@ pub trait FixedCodecSpec {
     fn maybe_mirror(&mut self, pod: Option<FixedPod>) -> Option<FixedPod>;
 }
 
-#[nve_hybrid_view(name = "FixedView")]
+#[nve_hybrid_view(name = "FixedView", binding = "vtable")]
 pub trait FixedViewSpec {
     #[prop]
     fn coords(&self) -> [u32; 4];

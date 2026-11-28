@@ -29,6 +29,7 @@ pub(super) fn swift_type(ty: &HybridType) -> String {
             name.clone()
         }
         HybridType::Value => "DynamicValue".to_string(),
+        HybridType::ModStatus => "ModStatus".to_string(),
         HybridType::ConstPtr(inner) => {
             if matches!(inner.as_ref(), HybridType::Void) {
                 "UnsafeRawPointer?".to_string()
@@ -97,6 +98,7 @@ pub(super) fn swift_default_value(
                 |v| format!("{name}.{}", swift_ident(&v.name)),
             ),
         HybridType::Value => "DynamicValue()".to_string(),
+        HybridType::ModStatus => "ModStatus.ok".to_string(),
         HybridType::Void | HybridType::Result { .. } => "()".to_string(),
     }
 }
@@ -148,7 +150,9 @@ pub(super) fn emit_swift_bin_write(
         HybridType::I64 => writeln!(out, "{indent}{w}.writeI64({expr})"),
         HybridType::U64 => writeln!(out, "{indent}{w}.writeI64(Int64(bitPattern: {expr}))"),
         HybridType::F32 | HybridType::F64 => writeln!(out, "{indent}{w}.writeF64(Double({expr}))"),
-        HybridType::Enum(_) => writeln!(out, "{indent}{w}.writeI64(Int64({expr}.rawValue))"),
+        HybridType::Enum(_) | HybridType::ModStatus => {
+            writeln!(out, "{indent}{w}.writeI64(Int64({expr}.rawValue))")
+        }
         HybridType::String => writeln!(out, "{indent}try {w}.writeStr({expr})"),
         HybridType::Bytes => writeln!(out, "{indent}try {w}.writeBytes({expr})"),
         HybridType::Struct(_) => writeln!(out, "{indent}try {expr}.encodeBin(into: &{w})"),
@@ -207,6 +211,10 @@ pub(super) fn emit_swift_bin_read(
         HybridType::U64 => writeln!(out, "{indent}{dst} = UInt64(bitPattern: try {r}.readI64())"),
         HybridType::F32 => writeln!(out, "{indent}{dst} = Float(try {r}.readF64())"),
         HybridType::F64 => writeln!(out, "{indent}{dst} = try {r}.readF64()"),
+        HybridType::ModStatus => writeln!(
+            out,
+            "{indent}{dst} = ModStatus(rawValue: Int32(truncatingIfNeeded: try {r}.readI64())) ?? .internalError"
+        ),
         HybridType::Enum(e) => writeln!(
             out,
             "{indent}{dst} = try {e}.decode(UInt32(truncatingIfNeeded: try {r}.readI64()))"

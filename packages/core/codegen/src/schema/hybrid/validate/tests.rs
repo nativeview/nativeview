@@ -15,6 +15,7 @@ fn method(name: &str, params: Vec<HybridParamSpec>) -> HybridMethodSpec {
         doc: None,
         has_self: true,
         optional: false,
+        is_async: false,
     }
 }
 
@@ -211,7 +212,7 @@ fn names_that_collide_in_snake_case_are_duplicates() {
 
 #[test]
 fn enum_variants_that_collide_in_snake_case_are_duplicates() {
-    let variant = |name: &str, value: u32| HybridEnumVariant {
+    let variant = |name: &str, value: i64| HybridEnumVariant {
         name: name.to_owned(),
         value,
         doc: None,
@@ -277,6 +278,7 @@ fn rejects_generated_names_that_collide_with_each_other() {
         name: name.to_owned(),
         params: vec![],
         doc: None,
+        retained: false,
     };
     let view = |name: &str, events: Vec<HybridEventSpec>| HybridViewSpec {
         name: name.to_owned(),

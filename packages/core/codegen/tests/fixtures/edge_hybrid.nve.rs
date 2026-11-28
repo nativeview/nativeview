@@ -9,14 +9,14 @@ pub struct Keywords {
     pub is: Vec<bool>,
 }
 
-#[nve_hybrid_module(name = "Edge")]
+#[nve_hybrid_module(name = "Edge", binding = "vtable")]
 pub trait EdgeSpec {
     fn shift(&self, handle: u32, object: Option<i32>) -> u32;
     fn keywords(&self, when: Keywords) -> Keywords;
 }
 
 /// Boundary integer defaults: each must be a Kotlin `const`-able literal with the exact bits.
-#[nve_hybrid_view(name = "EdgeView")]
+#[nve_hybrid_view(name = "EdgeView", binding = "vtable")]
 pub trait EdgeViewSpec {
     #[prop(default = -9223372036854775808)]
     fn min_long(&self) -> i64;

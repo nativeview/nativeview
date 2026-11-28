@@ -55,7 +55,7 @@ pub extern "C" fn nve_cam_open(handle: CameraHandle, mode: Mode, out: *mut Packe
 
 /// Camera.
 /// Second line.
-#[nve_hybrid_module(name = "Camera", interface_id = 4097, c_name = "NveCameraApi")]
+#[nve_hybrid_module(name = "Camera", binding = "vtable", interface_id = 4097, c_name = "NveCameraApi")]
 pub trait CameraSpec {
     /// Opens.
     fn open(&mut self, handle: CameraHandle) -> Result<Packet, String>;
@@ -334,7 +334,7 @@ fn extern_blocks_path_attributes_multi_repr_and_file_input() {
     );
     assert_eq!(
         edge.variants[1].value,
-        u32::MAX,
+        i64::from(u32::MAX),
         "u32::MAX is a valid last discriminant"
     );
     assert_eq!(spec.structs[0].align, Some(16));
@@ -401,7 +401,10 @@ fn unsupported_forms_are_located_errors() {
             module("    fn f(&self) where Self: Sized;"),
             "`where` clauses",
         ),
-        (module("    async fn f(&self);"), "`async fn`"),
+        (
+            view("    #[prop] async fn x(&self) -> i32;"),
+            "`async fn`",
+        ),
         (module("    const fn f(&self);"), "`const fn`"),
         (
             module("    extern \"C\" fn f(&self);"),
@@ -541,7 +544,7 @@ fn unsupported_forms_are_located_errors() {
         // Member and field attributes.
         (view("    #[porp] fn x(&self) -> i32;"), "unexpected attribute `#[porp]`"),
         (view("    #[optional] fn x(&self);"), "#[optional] is only valid inside #[nve_hybrid_module]"),
-        (view("    #[event(bubbles)] fn on_x(&self);"), "this attribute takes no arguments"),
+        (view("    #[event(bubbles)] fn on_x(&self);"), "unknown `#[event(...)]` flag `bubbles`"),
         (view("    #[prop] #[prop] fn x(&self) -> i32;"), "is given twice"),
         (module("    #[optional(x)] fn f(&self);"), "this attribute takes no arguments"),
         (module("    unsafe fn f(&self);"), "cannot be `unsafe fn`"),
@@ -574,7 +577,7 @@ fn unsupported_forms_are_located_errors() {
         // Member attributes are single identifiers; tool attributes stay harmless.
         (view("    #[doc::prop] fn x(&self) -> i32;"), "unexpected attribute `#[doc::prop]`"),
         (view("    #[a::prop] fn x(&self) -> i32;"), "unexpected attribute `#[a::prop]`"),
-        (view("    #[event = 1] fn on_x(&self);"), "this attribute takes no arguments"),
+        (view("    #[event = 1] fn on_x(&self);"), "use `#[event]` or `#[event(retained)]`"),
         // Tool attributes spelled like member attributes are not member attributes.
         (view("    #[clippy::prop] fn x(&self) -> i32;"), "unexpected attribute `#[clippy::prop]`"),
         (view("    #[rustfmt::event] fn on_x(&self);"), "unexpected attribute `#[rustfmt::event]`"),
@@ -619,4 +622,80 @@ fn unsupported_forms_are_located_errors() {
             .0,
         2
     );
+}
+
+#[test]
+fn parses_direct_services_fixture_and_validates_direct_rules() {
+    use nve_codegen::{HybridBinding, HybridImpl};
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/direct_services.nve.rs");
+    let spec = nve_codegen::parse_hybrid_rust_spec_file(&path).expect("direct_services parses");
+    assert_eq!(spec.namespace.as_deref(), Some("direct_services"));
+    assert_eq!(spec.enums.len(), 3);
+    assert_eq!(spec.enums[0].repr.as_deref(), Some("u8"));
+    assert_eq!(spec.enums[2].repr.as_deref(), Some("i32"));
+    assert!(spec.enums[2].is_signed_error_enum());
+    assert_eq!(spec.enums[2].variants[0].value, -100);
+
+    assert_eq!(spec.modules.len(), 5);
+    let math = &spec.modules[0];
+    assert_eq!(math.binding, HybridBinding::Direct);
+    assert_eq!(math.implementation, HybridImpl::Rust);
+    assert!(math.stateless);
+    assert!(math.emit_wire);
+    assert!(math.methods.iter().any(|m| m.name == "compute_async" && m.is_async));
+
+    let counter = &spec.modules[1];
+    assert!(!counter.stateless);
+    assert!(!counter.emit_wire);
+
+    let theme = &spec.modules[2];
+    assert_eq!(theme.implementation, HybridImpl::Host);
+    assert_eq!(theme.events.len(), 1);
+    assert_eq!(theme.events[0].name, "on_theme_changed");
+    assert!(theme.events[0].retained);
+
+    let clipboard = &spec.modules[3];
+    assert!(clipboard.methods.iter().any(|m| m.name == "clear" && m.optional));
+    assert_eq!(clipboard.events.len(), 1);
+    assert!(!clipboard.events[0].retained);
+
+    // Host module method MUST return Result<T, E> (Delta 2.1).
+    let err = parse_hybrid_rust_spec(
+        r#"
+        #[nve_hybrid_module(name = "BadHost", impl = "host")]
+        pub trait BadHostSpec {
+            fn bare(&self) -> u32;
+        }
+        "#,
+    )
+    .expect_err("bare host return must fail");
+    assert!(err.to_string().contains("must return `Result<T, E>`"), "{err}");
+
+    // Non-negative error enum rejected in Result<T, E>.
+    let err = parse_hybrid_rust_spec(
+        r#"
+        #[nve_hybrid_enum]
+        #[repr(i32)]
+        pub enum BadErr { Ok = 0, Fail = -1 }
+        #[nve_hybrid_module(name = "BadErrMod", impl = "host")]
+        pub trait BadErrModSpec {
+            fn f(&self) -> Result<(), BadErr>;
+        }
+        "#,
+    )
+    .expect_err("error enum with 0 discriminant must fail");
+    assert!(err.to_string().contains("all negative discriminants"), "{err}");
+
+    // Vtable rejects async fn, impl = "host", and module events.
+    for bad in [
+        r#"#[nve_hybrid_module(name = "A", binding = "vtable")] pub trait ASpec { async fn f(&self); }"#,
+        r#"#[nve_hybrid_module(name = "A", binding = "vtable", impl = "host")] pub trait ASpec { fn f(&self) -> Result<(), String>; }"#,
+        r#"#[nve_hybrid_module(name = "A", binding = "vtable")] pub trait ASpec { #[event] fn on_x(&self); }"#,
+        r#"#[nve_hybrid_module(name = "A", binding = "direct", c_name = "Foo")] pub trait ASpec { fn f(&self); }"#,
+        r#"#[nve_hybrid_module(name = "A", binding = "direct", impl = "rust")] pub trait ASpec { #[optional] fn f(&self); }"#,
+    ] {
+        assert!(parse_hybrid_rust_spec(bad).is_err(), "expected error for: {bad}");
+    }
 }

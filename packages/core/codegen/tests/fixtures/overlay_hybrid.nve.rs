@@ -23,7 +23,7 @@ pub struct Overlay {
 }
 
 /// Props covering every crossing: scalars, encoded `Struct` / `Vec`, and `NveValue`.
-#[nve_hybrid_view(name = "OverlayView")]
+#[nve_hybrid_view(name = "OverlayView", binding = "vtable")]
 pub trait OverlayViewSpec {
     #[prop]
     fn title(&self) -> String;

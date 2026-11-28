@@ -53,6 +53,7 @@ pub(super) fn validate_generated_type_names(spec: &HybridFileSpec) -> Result<(),
     let mut names = Registry(BTreeMap::new());
     let runtime = "the hybrid runtime";
     names.claim(EVERY_SCOPE, "NveHybridStatus", runtime)?;
+    names.claim(EVERY_SCOPE, "NveModStatus", runtime)?;
     names.claim(EVERY_SCOPE, "NveHybridOwnedBytes", runtime)?;
     names.claim(&[Scope::Rust], "NveHybridValue", runtime)?;
     let stem = spec.stem_pascal();
@@ -71,6 +72,18 @@ pub(super) fn validate_generated_type_names(spec: &HybridFileSpec) -> Result<(),
         names.claim(EVERY_SCOPE, &s.name, &origin)?;
         names.claim(&[Scope::CFamily], &format!("NveHybrid{}", s.name), &origin)?;
         names.claim(&[Scope::Rust], &format!("NveHybridRaw{}", s.name), &origin)?;
+    }
+    for m in &spec.modules {
+        let origin = format!("module '{}'", m.name);
+        let pascal = to_pascal_case(&m.name);
+        for ev in &m.events {
+            let event = format!("{pascal}{}Event", to_pascal_case(&ev.name));
+            names.claim(
+                EVERY_SCOPE,
+                &event,
+                &format!("{origin} event '{}'", ev.name),
+            )?;
+        }
     }
     let modules = spec.modules.iter().map(|m| ("module", &m.name, None));
     for (kind, name, view) in modules.chain(spec.views.iter().map(|v| ("view", &v.name, Some(v)))) {

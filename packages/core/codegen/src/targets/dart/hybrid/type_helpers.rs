@@ -81,6 +81,7 @@ pub(super) fn dart_type(ty: &HybridType) -> String {
         | HybridType::U16
         | HybridType::Usize
         | HybridType::I32
+        | HybridType::ModStatus
         | HybridType::U32
         | HybridType::I64
         | HybridType::U64 => "int".to_string(),
@@ -113,7 +114,7 @@ pub(super) fn dart_ffi_field_annotation(ty: &HybridType) -> Option<String> {
         HybridType::U8 => Some("@ffi.Uint8()".to_string()),
         HybridType::U16 => Some("@ffi.Uint16()".to_string()),
         HybridType::Usize => Some("@ffi.Size()".to_string()),
-        HybridType::I32 => Some("@ffi.Int32()".to_string()),
+        HybridType::I32 | HybridType::ModStatus => Some("@ffi.Int32()".to_string()),
         HybridType::U32 | HybridType::Enum(_) => Some("@ffi.Uint32()".to_string()),
         HybridType::I64 => Some("@ffi.Int64()".to_string()),
         HybridType::U64 => Some("@ffi.Uint64()".to_string()),
@@ -130,7 +131,7 @@ fn dart_ffi_array_element_type(elem: &HybridType) -> Result<String, CodegenError
         HybridType::U8 => Ok("ffi.Uint8".to_string()),
         HybridType::U16 => Ok("ffi.Uint16".to_string()),
         HybridType::Usize => Ok("ffi.Size".to_string()),
-        HybridType::I32 => Ok("ffi.Int32".to_string()),
+        HybridType::I32 | HybridType::ModStatus => Ok("ffi.Int32".to_string()),
         HybridType::U32 | HybridType::Enum(_) => Ok("ffi.Uint32".to_string()),
         HybridType::I64 => Ok("ffi.Int64".to_string()),
         HybridType::U64 => Ok("ffi.Uint64".to_string()),
@@ -152,6 +153,7 @@ pub(super) fn dart_ffi_struct_field_type(ty: &HybridType) -> Result<String, Code
         | HybridType::U16
         | HybridType::Usize
         | HybridType::I32
+        | HybridType::ModStatus
         | HybridType::U32
         | HybridType::I64
         | HybridType::U64
@@ -178,7 +180,7 @@ pub(super) fn dart_native_value_type(ty: &HybridType, spec: &HybridFileSpec) -> 
         HybridType::U8 => "ffi.Uint8".to_string(),
         HybridType::U16 => "ffi.Uint16".to_string(),
         HybridType::Usize => "ffi.Size".to_string(),
-        HybridType::I32 => "ffi.Int32".to_string(),
+        HybridType::I32 | HybridType::ModStatus => "ffi.Int32".to_string(),
         HybridType::U32 | HybridType::Enum(_) => "ffi.Uint32".to_string(),
         HybridType::I64 => "ffi.Int64".to_string(),
         HybridType::U64 => "ffi.Uint64".to_string(),
@@ -199,6 +201,7 @@ pub(super) fn dart_native_param_type(ty: &HybridType, spec: &HybridFileSpec) -> 
         | HybridType::U16
         | HybridType::Usize
         | HybridType::I32
+        | HybridType::ModStatus
         | HybridType::U32
         | HybridType::I64
         | HybridType::U64
@@ -218,6 +221,7 @@ pub(super) fn dart_ffi_call_param_type(ty: &HybridType, spec: &HybridFileSpec) -
         | HybridType::U16
         | HybridType::Usize
         | HybridType::I32
+        | HybridType::ModStatus
         | HybridType::U32
         | HybridType::I64
         | HybridType::U64
@@ -243,6 +247,7 @@ pub(super) fn dart_ffi_call_return_type(ty: &HybridType, spec: &HybridFileSpec) 
         | HybridType::U16
         | HybridType::Usize
         | HybridType::I32
+        | HybridType::ModStatus
         | HybridType::U32
         | HybridType::I64
         | HybridType::U64
@@ -279,6 +284,7 @@ pub(super) fn dart_is_const_expr(
         | HybridType::U16
         | HybridType::Usize
         | HybridType::I32
+        | HybridType::ModStatus
         | HybridType::U32
         | HybridType::I64
         | HybridType::U64
@@ -332,6 +338,7 @@ fn dart_default_value_ctx(
         | HybridType::U16
         | HybridType::Usize
         | HybridType::I32
+        | HybridType::ModStatus
         | HybridType::U32
         | HybridType::I64
         | HybridType::U64 => "0".to_string(),
@@ -398,6 +405,7 @@ pub(super) fn emit_dart_bin_write(
         | HybridType::U16
         | HybridType::Usize
         | HybridType::I32
+        | HybridType::ModStatus
         | HybridType::U32
         | HybridType::I64
         | HybridType::U64 => writeln!(out, "{indent}{w}.writeI64({expr});"),
@@ -483,6 +491,7 @@ pub(super) fn emit_dart_bin_read(
         | HybridType::U16
         | HybridType::Usize
         | HybridType::I32
+        | HybridType::ModStatus
         | HybridType::U32
         | HybridType::I64
         | HybridType::U64 => writeln!(out, "{indent}{dst} = {r}.readI64();"),

@@ -29,6 +29,7 @@ pub(super) fn rust_owned_type(ty: &HybridType) -> String {
         HybridType::String => "::std::string::String".to_owned(),
         HybridType::Bytes => "::std::vec::Vec<u8>".to_owned(),
         HybridType::Value => "NveHybridValue".to_owned(),
+        HybridType::ModStatus => "nve_abi::NveModStatus".to_owned(),
         HybridType::Optional(inner) => {
             format!("::core::option::Option<{}>", rust_owned_type(inner))
         }
@@ -69,7 +70,7 @@ pub(super) fn rust_param_type(ty: &HybridType) -> String {
 /// for its Rust type (`bool`, enums, and aggregates holding one), so it crosses as a raw carrier.
 pub(super) fn needs_raw(ty: &HybridType, spec: &HybridFileSpec) -> bool {
     match ty {
-        HybridType::Bool | HybridType::Enum(_) => true,
+        HybridType::Bool | HybridType::Enum(_) | HybridType::ModStatus => true,
         HybridType::Struct(name) => spec
             .find_struct(name)
             .is_some_and(|s| s.fields.iter().any(|f| needs_raw(&f.ty, spec))),
@@ -83,7 +84,11 @@ pub(super) fn needs_raw(ty: &HybridType, spec: &HybridFileSpec) -> bool {
 pub(super) fn raw_c_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
     match ty {
         HybridType::Bool => "u8".to_owned(),
-        HybridType::Enum(_) => "u32".to_owned(),
+        HybridType::ModStatus => "i32".to_owned(),
+        HybridType::Enum(name) => spec
+            .find_enum(name)
+            .map_or("u32", |e| e.repr_str())
+            .to_owned(),
         HybridType::Struct(name) if needs_raw(ty, spec) => format!("NveHybridRaw{name}"),
         HybridType::FixedArray { elem, len } => format!("[{}; {len}]", raw_c_type(elem, spec)),
         other => rust_owned_type(other),
@@ -102,9 +107,15 @@ pub(super) fn raw_decode_expr(
     }
     Some(match ty {
         HybridType::Bool => format!("nve_abi::hybrid::decode_bool({expr})"),
-        HybridType::Enum(e) => format!(
-            "nve_abi::hybrid::decode_enum(<i64 as ::core::convert::From<u32>>::from({expr}), \"{e}\", {e}::from_u32)"
+        HybridType::ModStatus => format!(
+            "nve_abi::NveModStatus::try_from_i32({expr}).ok_or(nve_abi::DecodeError::Malformed)"
         ),
+        HybridType::Enum(e) => {
+            let repr = spec.find_enum(e).map_or("u32", |en| en.repr_str());
+            format!(
+                "{e}::from_{repr}({expr}).ok_or(nve_abi::DecodeError::Malformed)"
+            )
+        }
         HybridType::FixedArray { elem, .. } => format!(
             "nve_abi::hybrid::decode_array({expr}, |_nve_e| {})",
             raw_decode_expr("_nve_e", elem, spec)?
@@ -120,7 +131,11 @@ pub(super) fn raw_encode_expr(expr: &str, ty: &HybridType, spec: &HybridFileSpec
     }
     match ty {
         HybridType::Bool => format!("<u8 as {FROM}<bool>>::from({expr})"),
-        HybridType::Enum(_) => format!("{expr}.to_u32()"),
+        HybridType::ModStatus => format!("{expr}.as_i32()"),
+        HybridType::Enum(e) => {
+            let repr = spec.find_enum(e).map_or("u32", |en| en.repr_str());
+            format!("{expr}.to_{repr}()")
+        }
         HybridType::FixedArray { elem, .. } => format!(
             "{expr}.map(|_nve_e| {})",
             raw_encode_expr("_nve_e", elem, spec)

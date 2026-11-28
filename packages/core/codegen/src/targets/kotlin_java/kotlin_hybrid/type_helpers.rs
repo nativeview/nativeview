@@ -71,13 +71,17 @@ pub(super) fn check_kotlin_supported(spec: &HybridFileSpec) -> Result<(), Codege
     Ok(())
 }
 
-/// A `const val` initializer of the `u32` bits as a Kotlin `Int` (a hex literal above
-/// `Int.MAX_VALUE`, or `.toInt()` of one, is not a constant).
+/// A `const val` initializer of an enum/u32/i32 discriminant as a Kotlin `Int`.
 pub(super) fn kotlin_int_literal(bits: u32) -> String {
     match bits.cast_signed() {
         i32::MIN => "Int.MIN_VALUE".to_string(),
         v => v.to_string(),
     }
+}
+
+/// A `const val` initializer of an `i64` hybrid enum discriminant as a Kotlin `Int`.
+pub(super) fn kotlin_enum_literal(value: i64) -> String {
+    kotlin_int_literal(value as u32)
 }
 
 /// A `const val` initializer of the `u64` bits as a Kotlin `Long`.
@@ -92,7 +96,7 @@ pub(super) fn kotlin_type(ty: &HybridType) -> String {
     match ty {
         HybridType::Void => "Unit".to_string(),
         HybridType::Bool => "Boolean".to_string(),
-        HybridType::U8 | HybridType::U16 | HybridType::I32 | HybridType::U32 => "Int".to_string(),
+        HybridType::U8 | HybridType::U16 | HybridType::I32 | HybridType::U32 | HybridType::ModStatus => "Int".to_string(),
         HybridType::Usize | HybridType::I64 | HybridType::U64 => "Long".to_string(),
         HybridType::F32 => "Float".to_string(),
         HybridType::F64 => "Double".to_string(),
@@ -248,7 +252,7 @@ pub(super) fn kotlin_default_value(
 
     match ty {
         HybridType::Bool => "false".to_string(),
-        HybridType::U8 | HybridType::U16 | HybridType::I32 | HybridType::U32 => "0".to_string(),
+        HybridType::U8 | HybridType::U16 | HybridType::I32 | HybridType::U32 | HybridType::ModStatus => "0".to_string(),
         HybridType::Usize | HybridType::I64 | HybridType::U64 => "0L".to_string(),
         HybridType::F32 => "0.0f".to_string(),
         HybridType::F64 => "0.0".to_string(),
@@ -287,7 +291,7 @@ pub(super) fn emit_kotlin_bin_write(
 ) {
     match ty {
         HybridType::Bool => writeln!(out, "{indent}{w}.writeBool({expr})"),
-        HybridType::U8 | HybridType::U16 | HybridType::I32 => {
+        HybridType::U8 | HybridType::U16 | HybridType::I32 | HybridType::ModStatus => {
             writeln!(out, "{indent}{w}.writeI64({expr}.toLong())")
         }
         // `u32` bits live in an `Int`: zero-extend, like Rust and C++ (`0xFFFFFFFF`, never `-1`).
@@ -349,7 +353,7 @@ pub(super) fn emit_kotlin_bin_read(
 ) {
     match ty {
         HybridType::Bool => writeln!(out, "{indent}{dst} = {r}.readBool()"),
-        HybridType::U8 | HybridType::U16 | HybridType::I32 | HybridType::U32 => {
+        HybridType::U8 | HybridType::U16 | HybridType::I32 | HybridType::U32 | HybridType::ModStatus => {
             writeln!(out, "{indent}{dst} = {r}.readI64().toInt()")
         }
         HybridType::Usize | HybridType::I64 | HybridType::U64 => {

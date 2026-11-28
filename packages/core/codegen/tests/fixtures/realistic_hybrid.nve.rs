@@ -58,7 +58,7 @@ pub struct Cursor {
 }
 
 /// High-performance binary native crypto module.
-#[nve_hybrid_module(name = "Crypto")]
+#[nve_hybrid_module(name = "Crypto", binding = "vtable")]
 pub trait CryptoSpec {
     fn version(&self) -> String;
     fn add(&self, a: i64, b: i64) -> i64;
@@ -78,7 +78,7 @@ pub trait CryptoSpec {
 }
 
 /// Native hardware-accelerated video surface view.
-#[nve_hybrid_view(name = "VideoSurface")]
+#[nve_hybrid_view(name = "VideoSurface", binding = "vtable")]
 pub trait VideoSurfaceSpec {
     #[prop]
     fn source_url(&self) -> String;

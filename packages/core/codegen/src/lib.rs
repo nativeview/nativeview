@@ -42,10 +42,11 @@ pub use schema::export::{
     TurboModuleMethod, TurboModuleSpec,
 };
 pub use schema::hybrid::{
-    compute_hybrid_interface_id, HybridAliasSpec, HybridConstSpec, HybridDefaultValue,
-    HybridEnumSpec, HybridEnumVariant, HybridEventSpec, HybridFieldSpec, HybridFileSpec,
-    HybridMethodSpec, HybridModuleSpec, HybridParamSpec, HybridPropSpec, HybridStructSpec,
-    HybridTarget, HybridType, HybridViewSpec, NVE_HYBRID_ABI_VERSION, NVE_HYBRID_INTERFACE_ID_BASE,
+    compute_hybrid_interface_id, HybridAliasSpec, HybridBinding, HybridConstSpec,
+    HybridDefaultValue, HybridEnumSpec, HybridEnumVariant, HybridEventSpec, HybridFieldSpec,
+    HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridParamSpec,
+    HybridPropSpec, HybridStructSpec, HybridTarget, HybridType, HybridViewSpec,
+    NVE_HYBRID_ABI_VERSION, NVE_HYBRID_INTERFACE_ID_BASE,
 };
 pub use targets::{
     generate_export_compose, generate_export_flutter, generate_export_rn,

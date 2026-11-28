@@ -7,12 +7,12 @@ pub(super) fn emit_kotlin_enum(out: &mut CodeWriter, e: &HybridEnumSpec) {
     writeln!(out, "enum class {}(val rawValue: Int) {{", e.name);
     for (idx, v) in e.variants.iter().enumerate() {
         let sep = if idx + 1 == e.variants.len() { ";" } else { "," };
-        writeln!(out, "    {}({}){sep}", v.name, kotlin_int_literal(v.value));
+        writeln!(out, "    {}({}){sep}", v.name, kotlin_enum_literal(v.value));
     }
     writeln!(out, "    companion object {{");
     writeln!(out, "        fun fromRaw(raw: Int): {} = when (raw) {{", e.name);
     for v in &e.variants {
-        writeln!(out, "            {} -> {}", kotlin_int_literal(v.value), v.name);
+        writeln!(out, "            {} -> {}", kotlin_enum_literal(v.value), v.name);
     }
     writeln!(
         out,

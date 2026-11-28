@@ -4,6 +4,7 @@
  * Node's type stripping and by any bundler.
  */
 export * from './bin_codec.ts';
+export * from './direct_hybrid.ts';
 export * from './event_batch.ts';
 export * from './generated/nve_abi.generated.ts';
 export * from './generated/nve_tables.generated.ts';
@@ -13,4 +14,5 @@ export * from './key64.ts';
 export * from './scene_reader.ts';
 export * from './table_reader.ts';
 export * from './utf8.ts';
+export * from './wire_codec.ts';
 export * from './xxh64.ts';

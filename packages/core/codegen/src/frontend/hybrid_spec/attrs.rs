@@ -25,8 +25,16 @@ const MARKERS: &[&str] = &[
 pub(super) mod keys {
     pub const ENUM: &[&str] = &["c_prefix", "dart_fallback"];
     pub const RECORD: &[&str] = &["size", "size_64", "align"];
-    pub const MODULE: &[&str] = &["name", "interface_id", "c_name"];
-    pub const VIEW: &[&str] = &["name", "interface_id"];
+    pub const MODULE: &[&str] = &[
+        "name",
+        "binding",
+        "impl",
+        "wire",
+        "stateless",
+        "interface_id",
+        "c_name",
+    ];
+    pub const VIEW: &[&str] = &["name", "binding", "interface_id"];
     pub const NAMESPACE: &[&str] = &["name"];
     pub const PROP: &[&str] = &["default"];
     pub const NONE: &[&str] = &[];
@@ -254,41 +262,51 @@ impl Args {
                     "use `#[attr(key = value)]`, not `#[attr = value]`",
                 ));
             }
-            Meta::List(_) => {
+            Meta::List(list) => {
                 let mut failure: Option<CodegenError> = None;
-                attr.parse_nested_meta(|meta| {
-                    let key = meta
-                        .path
-                        .get_ident()
-                        .map(ToString::to_string)
-                        .unwrap_or_default();
-                    let span = meta.path.span();
-                    if allowed.is_empty() {
-                        failure = Some(error_at(span, "this attribute takes no arguments"));
-                    } else if meta.path.get_ident().is_none() {
-                        failure = Some(error_at(span, "attribute keys are plain identifiers"));
-                    } else if !allowed.contains(&key.as_str()) {
-                        failure = Some(error_at(
-                            span,
-                            format!(
-                                "unknown key `{key}` (expected one of: {})",
-                                allowed.join(", ")
-                            ),
-                        ));
-                    } else if !meta.input.peek(syn::Token![=]) {
-                        failure = Some(error_at(
-                            span,
-                            format!("`{key}` needs a value: `{key} = ...`"),
-                        ));
-                    } else if entries.iter().any(|(k, _)| *k == key) {
-                        failure = Some(error_at(span, format!("`{key}` is given twice")));
+                list.parse_args_with(|input: syn::parse::ParseStream<'_>| {
+                    while !input.is_empty() {
+                        let key_ident: syn::Ident = match input.call(syn::ext::IdentExt::parse_any) {
+                            Ok(id) => id,
+                            Err(e) => {
+                                failure = Some(error_at(e.span(), e.to_string()));
+                                let _: proc_macro2::TokenStream = input.parse()?;
+                                return Ok(());
+                            }
+                        };
+                        let span = key_ident.span();
+                        let key = key_ident.to_string();
+                        if allowed.is_empty() {
+                            failure = Some(error_at(span, "this attribute takes no arguments"));
+                        } else if input.peek(syn::Token![::]) {
+                            failure = Some(error_at(span, "attribute keys are plain identifiers"));
+                        } else if !allowed.contains(&key.as_str()) {
+                            failure = Some(error_at(
+                                span,
+                                format!(
+                                    "unknown key `{key}` (expected one of: {})",
+                                    allowed.join(", ")
+                                ),
+                            ));
+                        } else if !input.peek(syn::Token![=]) {
+                            failure = Some(error_at(
+                                span,
+                                format!("`{key}` needs a value: `{key} = ...`"),
+                            ));
+                        } else if entries.iter().any(|(k, _)| *k == key) {
+                            failure = Some(error_at(span, format!("`{key}` is given twice")));
+                        }
+                        if failure.is_some() {
+                            let _: proc_macro2::TokenStream = input.parse()?;
+                            return Ok(());
+                        }
+                        let _: syn::Token![=] = input.parse()?;
+                        let value: Expr = input.parse()?;
+                        entries.push((key, value));
+                        if !input.is_empty() {
+                            let _: syn::Token![,] = input.parse()?;
+                        }
                     }
-                    if failure.is_some() {
-                        // Consume the rest of the argument so `syn` does not report its own error first.
-                        let _: proc_macro2::TokenStream = meta.input.parse()?;
-                        return Ok(());
-                    }
-                    entries.push((key, meta.value()?.parse::<Expr>()?));
                     Ok(())
                 })
                 .map_err(|e| error_at(e.span(), e.to_string()))?;
@@ -321,6 +339,19 @@ impl Args {
         }
     }
 
+    pub(super) fn bool(&self, key: &str) -> Result<Option<bool>, CodegenError> {
+        match self.expr(key) {
+            None => Ok(None),
+            Some(Expr::Lit(syn::ExprLit {
+                lit: Lit::Bool(b), ..
+            })) => Ok(Some(b.value)),
+            Some(other) => Err(error_at(
+                other.span(),
+                format!("expected a bool (`true` or `false`) for `{key}`"),
+            )),
+        }
+    }
+
     pub(super) fn u32(&self, key: &str) -> Result<Option<u32>, CodegenError> {
         self.expr(key).map(|v| unsigned_u32(v, key)).transpose()
     }
@@ -333,6 +364,50 @@ impl Args {
                     .map_err(|_| error_at(v.span(), format!("`{key}` {n} exceeds usize::MAX")))
             })
             .transpose()
+    }
+}
+
+/// Parses `#[event]` (`false`) or `#[event(retained)]` (`true`), rejecting unknown flags or `=`.
+pub(super) fn parse_event_retained(attr: &Attribute) -> Result<bool, CodegenError> {
+    match &attr.meta {
+        Meta::Path(_) => Ok(false),
+        Meta::NameValue(nv) => Err(error_at(
+            nv.eq_token.span,
+            "use `#[event]` or `#[event(retained)]`, not `#[event = ...]`",
+        )),
+        Meta::List(list) => {
+            let mut retained = false;
+            let mut failure: Option<CodegenError> = None;
+            list.parse_args_with(|input: syn::parse::ParseStream<'_>| {
+                while !input.is_empty() {
+                    let flag: syn::Ident = input.call(syn::ext::IdentExt::parse_any)?;
+                    if flag == "retained" && !input.peek(syn::Token![=]) {
+                        if retained {
+                            failure = Some(error_at(flag.span(), "`retained` is given twice"));
+                            let _: proc_macro2::TokenStream = input.parse()?;
+                            return Ok(());
+                        }
+                        retained = true;
+                    } else {
+                        failure = Some(error_at(
+                            flag.span(),
+                            format!("unknown `#[event(...)]` flag `{flag}` (only `retained` is supported)"),
+                        ));
+                        let _: proc_macro2::TokenStream = input.parse()?;
+                        return Ok(());
+                    }
+                    if !input.is_empty() {
+                        let _: syn::Token![,] = input.parse()?;
+                    }
+                }
+                Ok(())
+            })
+            .map_err(|e| error_at(e.span(), e.to_string()))?;
+            if let Some(e) = failure {
+                return Err(e);
+            }
+            Ok(retained)
+        }
     }
 }
 

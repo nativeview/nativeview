@@ -37,6 +37,12 @@ pub(crate) fn emit_cpp_bin_write(
         HybridType::F32 | HybridType::F64 => {
             writeln!(out, "{indent}{w}.write_f64(static_cast<double>({expr}));");
         }
+        HybridType::ModStatus => {
+            writeln!(
+                out,
+                "{indent}{w}.write_i64(static_cast<int64_t>(static_cast<int32_t>({expr})));"
+            );
+        }
         HybridType::Enum(_) => {
             writeln!(
                 out,
@@ -116,6 +122,12 @@ pub(crate) fn emit_cpp_bin_read(
         HybridType::U64 => cast(out, "uint64_t", "read_i64"),
         HybridType::F32 => cast(out, "float", "read_f64"),
         HybridType::F64 => writeln!(out, "{indent}{dst} = {r}.read_f64();"),
+        HybridType::ModStatus => {
+            writeln!(
+                out,
+                "{indent}{dst} = static_cast<NveModStatus>(static_cast<int32_t>({r}.read_i64()));"
+            );
+        }
         HybridType::Enum(e) => {
             writeln!(
                 out,

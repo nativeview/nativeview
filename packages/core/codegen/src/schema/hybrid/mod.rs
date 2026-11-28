@@ -53,6 +53,46 @@ pub enum HybridTarget {
     TypeScript,
 }
 
+/// FFI binding mechanism for a hybrid module or view (`binding = "direct"` default, or `"vtable"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HybridBinding {
+    /// Direct C-ABI exports (`impl = "rust"`) or `NveMod<Name>HostOps` table (`impl = "host"`).
+    #[default]
+    Direct,
+    /// Legacy `nve_get_interface` vtable with `NveBinValue` payloads.
+    Vtable,
+}
+
+impl HybridBinding {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Vtable => "vtable",
+        }
+    }
+}
+
+/// Which side implements a `binding = "direct"` module (`impl = "rust"` default, or `"host"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HybridImpl {
+    /// Rust implements the module trait; foreign hosts invoke direct `nve_mod_<snake>_*` C exports.
+    #[default]
+    Rust,
+    /// Foreign or Rust host registers `NveMod<Name>HostOps`; Rust invokes it directly.
+    Host,
+}
+
+impl HybridImpl {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Rust => "rust",
+            Self::Host => "host",
+        }
+    }
+}
+
 impl HybridTarget {
     pub const ALL: &'static [Self] = &[
         Self::Rust,
@@ -132,6 +172,7 @@ pub enum HybridType {
     Struct(String),
     Enum(String),
     Value,
+    ModStatus,
     ConstPtr(Box<HybridType>),
     MutPtr(Box<HybridType>),
     FixedArray {
@@ -170,6 +211,7 @@ impl HybridType {
             Self::Struct(name) => format!("struct:{name}"),
             Self::Enum(name) => format!("enum:{name}"),
             Self::Value => "nve_value".to_string(),
+            Self::ModStatus => "nve_mod_status".to_string(),
             Self::ConstPtr(inner) => format!("*const {}", inner.canonical_signature()),
             Self::MutPtr(inner) => format!("*mut {}", inner.canonical_signature()),
             Self::FixedArray { elem, len } => format!("[{};{len}]", elem.canonical_signature()),
@@ -191,7 +233,8 @@ impl HybridType {
             | Self::U64
             | Self::F32
             | Self::F64
-            | Self::Enum(_) => true,
+            | Self::Enum(_)
+            | Self::ModStatus => true,
             Self::Struct(name) => file.find_struct(name).is_some_and(|s| s.is_pod(file)),
             Self::FixedArray { elem, .. } => elem.is_pod(file),
             Self::Void
@@ -260,6 +303,7 @@ impl HybridType {
             Self::U64 => Some(Cow::Borrowed("U64")),
             Self::F32 => Some(Cow::Borrowed("F32")),
             Self::F64 => Some(Cow::Borrowed("F64")),
+            Self::ModStatus => Some(Cow::Borrowed("ModStatus")),
             Self::Enum(name) | Self::Struct(name) => Some(Cow::Owned(to_pascal_case(name))),
             _ => None,
         }
@@ -361,11 +405,11 @@ pub struct HybridAliasSpec {
     pub doc: Option<String>,
 }
 
-/// One variant of a `#[repr(u32)] #[nve_hybrid_enum]`.
+/// One variant of a `#[repr(u8|u16|u32|i32)] #[nve_hybrid_enum]`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HybridEnumVariant {
     pub name: String,
-    pub value: u32,
+    pub value: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doc: Option<String>,
 }
@@ -380,12 +424,29 @@ pub struct HybridEnumSpec {
     /// Optional explicit C enumerator prefix (e.g. `"NVE_OP_"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub c_prefix: Option<String>,
-    /// Optional explicit Rust `#[repr(...)]` width (e.g. `"u8"`, `"u16"`, `"u32"`).
+    /// Optional explicit Rust `#[repr(...)]` width (`"u8"`, `"u16"`, `"u32"`, `"i32"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repr: Option<String>,
     /// Optional fallback variant name for non-nullable Dart `fromCode(int)` decoding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dart_fallback: Option<String>,
+}
+
+impl HybridEnumSpec {
+    /// Effective integer representation width (`"u32"` when omitted).
+    #[inline]
+    pub fn repr_str(&self) -> &str {
+        self.repr.as_deref().unwrap_or("u32")
+    }
+
+    /// True iff `#[repr(i32)]` and every variant discriminant is strictly negative (`< 0`),
+    /// allowing this enum to serve as the `E` in `Result<T, E>` without overlapping `0`/`1`.
+    #[inline]
+    pub fn is_signed_error_enum(&self) -> bool {
+        self.repr.as_deref() == Some("i32")
+            && !self.variants.is_empty()
+            && self.variants.iter().all(|v| v.value < 0)
+    }
 }
 
 /// Named field of a `#[nve_hybrid_struct]` or `#[nve_hybrid_union]`.
@@ -481,9 +542,12 @@ pub struct HybridMethodSpec {
     /// Whether the trait method takes a `self` receiver (`true` for instance methods, `false` for static/create fns).
     #[serde(default = "default_true")]
     pub has_self: bool,
-    /// Whether this vtable slot may be NULL (`#[optional]`).
+    /// Whether this vtable or host-ops slot may be NULL (`#[optional]`).
     #[serde(default)]
     pub optional: bool,
+    /// Whether this method is declared `async fn` (direct binding only; callback-based C ABI).
+    #[serde(default)]
+    pub is_async: bool,
 }
 
 /// Typed prop declared with `#[prop]` on a `HybridViewSpec`.
@@ -497,7 +561,7 @@ pub struct HybridPropSpec {
     pub doc: Option<String>,
 }
 
-/// Typed event declared with `#[event]` on a `HybridViewSpec`.
+/// Typed event declared with `#[event]` or `#[event(retained)]` on a `HybridModuleSpec` or `HybridViewSpec`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HybridEventSpec {
     pub name: String,
@@ -505,15 +569,29 @@ pub struct HybridEventSpec {
     pub params: Vec<HybridParamSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doc: Option<String>,
+    /// When true (`#[event(retained)]`), the latest payload is retained by `DirectEventHub` and
+    /// replayed automatically to newly attached or reloaded surfaces.
+    #[serde(default)]
+    pub retained: bool,
 }
 
-/// Nitro-style stateful native module declared with `#[nve_hybrid_module(name = "...")]`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// Nitro-style native module declared with `#[nve_hybrid_module(name = "...")]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HybridModuleSpec {
     pub name: String,
     pub trait_name: String,
     #[serde(default)]
+    pub binding: HybridBinding,
+    #[serde(default)]
+    pub implementation: HybridImpl,
+    #[serde(default = "default_true")]
+    pub emit_wire: bool,
+    #[serde(default)]
+    pub stateless: bool,
+    #[serde(default)]
     pub methods: Vec<HybridMethodSpec>,
+    #[serde(default)]
+    pub events: Vec<HybridEventSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doc: Option<String>,
     /// Optional explicit fixed interface ID override (e.g. `interface_id = 1` for core engine
@@ -521,9 +599,27 @@ pub struct HybridModuleSpec {
     /// XXH64 ID `>= 0x1000_0000`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub explicit_interface_id: Option<InterfaceId>,
-    /// Optional explicit C vtable struct name (e.g. `"NveSurfaceApi"`).
+    /// Optional explicit C vtable struct name (e.g. `"NveSurfaceApi"`, `binding = "vtable"` only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub c_name: Option<String>,
+}
+
+impl Default for HybridModuleSpec {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            trait_name: String::new(),
+            binding: HybridBinding::Direct,
+            implementation: HybridImpl::Rust,
+            emit_wire: true,
+            stateless: false,
+            methods: Vec::new(),
+            events: Vec::new(),
+            doc: None,
+            explicit_interface_id: None,
+            c_name: None,
+        }
+    }
 }
 
 impl HybridModuleSpec {
@@ -534,12 +630,15 @@ impl HybridModuleSpec {
             .unwrap_or_else(|| compute_hybrid_interface_id("module", &self.name))
     }
 
-    /// Deterministic XXH64 schema hash covering this module's methods and all
-    /// transitively referenced structs and enums.
+    /// Deterministic XXH64 schema hash covering this module's binding, implementation, methods,
+    /// events, and all transitively referenced structs and enums.
     pub fn schema_hash(&self, file: &HybridFileSpec) -> u64 {
         let mut h = Xxh64Hasher::new(0);
-        hash_str(&mut h, "nve.hybrid.module.v1");
+        hash_str(&mut h, "nve.hybrid.module.v2");
         hash_str(&mut h, &self.name);
+        hash_str(&mut h, self.binding.as_str());
+        hash_str(&mut h, self.implementation.as_str());
+        h.update(&[u8::from(self.stateless)]);
         if let Some(id) = self.explicit_interface_id {
             hash_str(&mut h, "iface_id");
             h.update(&id.raw().to_le_bytes());
@@ -548,6 +647,16 @@ impl HybridModuleSpec {
         let mut ref_enums = BTreeSet::new();
         for m in &self.methods {
             hash_method(&mut h, m, &mut ref_structs, &mut ref_enums);
+        }
+        for ev in &self.events {
+            hash_str(&mut h, "event");
+            hash_str(&mut h, &ev.name);
+            h.update(&[u8::from(ev.retained)]);
+            for param in &ev.params {
+                hash_str(&mut h, &param.name);
+                hash_str(&mut h, &param.ty.canonical_signature());
+                param.ty.collect_refs(&mut ref_structs, &mut ref_enums);
+            }
         }
         hash_transitive_types(&mut h, file, ref_structs, ref_enums);
         h.digest()
@@ -559,6 +668,8 @@ impl HybridModuleSpec {
 pub struct HybridViewSpec {
     pub name: String,
     pub trait_name: String,
+    #[serde(default)]
+    pub binding: HybridBinding,
     #[serde(default)]
     pub props: Vec<HybridPropSpec>,
     #[serde(default)]
@@ -585,8 +696,9 @@ impl HybridViewSpec {
     /// and all transitively referenced structs and enums.
     pub fn schema_hash(&self, file: &HybridFileSpec) -> u64 {
         let mut h = Xxh64Hasher::new(0);
-        hash_str(&mut h, "nve.hybrid.view.v1");
+        hash_str(&mut h, "nve.hybrid.view.v2");
         hash_str(&mut h, &self.name);
+        hash_str(&mut h, self.binding.as_str());
         if let Some(id) = self.explicit_interface_id {
             hash_str(&mut h, "iface_id");
             h.update(&id.raw().to_le_bytes());
@@ -605,6 +717,7 @@ impl HybridViewSpec {
         for ev in &self.events {
             hash_str(&mut h, "event");
             hash_str(&mut h, &ev.name);
+            h.update(&[u8::from(ev.retained)]);
             for param in &ev.params {
                 hash_str(&mut h, &param.name);
                 hash_str(&mut h, &param.ty.canonical_signature());

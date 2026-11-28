@@ -61,7 +61,7 @@ pub struct Node {
     pub digest: [u8; 64],
 }
 
-#[nve_hybrid_module(name = "Shadow")]
+#[nve_hybrid_module(name = "Shadow", binding = "vtable")]
 pub trait ShadowSpec {
     fn shadow(&self, handle: i64, out_err: &str, out_ok: &[u8], instance: Node, entries: u32) -> Result<Node, String>;
     fn pick(&self, tone: Option<Tone>, color: Option<Rgba>) -> Option<Tone>;
@@ -75,7 +75,7 @@ pub trait ShadowSpec {
     fn toggle(&self, on: bool) -> Result<bool, String>;
 }
 
-#[nve_hybrid_view(name = "Canvas")]
+#[nve_hybrid_view(name = "Canvas", binding = "vtable")]
 pub trait CanvasSpec {
     #[prop]
     fn node(&self) -> Node;
@@ -97,7 +97,7 @@ pub trait CanvasSpec {
     fn snapshot(&self, props: u32) -> Node;
 }
 
-#[nve_hybrid_view(name = "Blank")]
+#[nve_hybrid_view(name = "Blank", binding = "vtable")]
 pub trait BlankSpec {
     #[event]
     fn on_tap(&self, x: f32);

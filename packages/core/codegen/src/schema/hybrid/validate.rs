@@ -188,8 +188,72 @@ impl HybridFileSpec {
                     m.name
                 )));
             }
+            if m.binding == HybridBinding::Direct && m.c_name.is_some() {
+                return Err(CodegenError::validation(format!(
+                    "module '{}': `c_name` is only supported when `binding = \"vtable\"`",
+                    m.name
+                )));
+            }
+            if m.binding == HybridBinding::Vtable && m.implementation == HybridImpl::Host {
+                return Err(CodegenError::validation(format!(
+                    "module '{}': `impl = \"host\"` requires `binding = \"direct\"`",
+                    m.name
+                )));
+            }
+            if m.stateless {
+                if m.binding != HybridBinding::Direct || m.implementation != HybridImpl::Rust {
+                    return Err(CodegenError::validation(format!(
+                        "module '{}': `stateless = true` is only supported for `binding = \"direct\"` + `impl = \"rust\"`",
+                        m.name
+                    )));
+                }
+                if let Some(with_self) = m.methods.iter().find(|method| method.has_self) {
+                    return Err(CodegenError::validation(format!(
+                        "module '{}' is `stateless = true` so method '{}' cannot take `&self`",
+                        m.name, with_self.name
+                    )));
+                }
+            }
+            if m.binding == HybridBinding::Vtable && !m.events.is_empty() {
+                return Err(CodegenError::validation(format!(
+                    "module '{}': `#[event]` on modules requires `binding = \"direct\"`",
+                    m.name
+                )));
+            }
+            let mut module_member_names = BTreeSet::new();
             for method in &m.methods {
                 validate_vtable_method_ident(&format!("module '{}'", m.name), &method.name, false)?;
+                module_member_names.insert(ident_key(&method.name));
+                if m.binding == HybridBinding::Vtable && method.is_async {
+                    return Err(CodegenError::validation(format!(
+                        "module '{}' method '{}': `async fn` requires `binding = \"direct\"`",
+                        m.name, method.name
+                    )));
+                }
+                if m.binding == HybridBinding::Direct
+                    && m.implementation == HybridImpl::Rust
+                    && method.optional
+                {
+                    return Err(CodegenError::validation(format!(
+                        "module '{}' method '{}': `#[optional]` is only supported on `impl = \"host\"` or `binding = \"vtable\"`",
+                        m.name, method.name
+                    )));
+                }
+                if m.implementation == HybridImpl::Host && !method.return_type.is_result() {
+                    return Err(CodegenError::validation(format!(
+                        "module '{}' (`impl = \"host\"`) method '{}': host methods must return `Result<T, E>` (bare infallible returns cannot surface missing hosts, panics, or codec errors)",
+                        m.name, method.name
+                    )));
+                }
+                if m.binding == HybridBinding::Vtable
+                    && let HybridType::Result { err, .. } = &method.return_type
+                    && !matches!(err.as_ref(), HybridType::String)
+                {
+                    return Err(CodegenError::validation(format!(
+                        "module '{}' (`binding = \"vtable\"`) method '{}': vtable Result error type must be String",
+                        m.name, method.name
+                    )));
+                }
             }
             validate_methods(
                 &m.methods,
@@ -198,6 +262,36 @@ impl HybridFileSpec {
                 &alias_names,
                 &format!("module '{}'", m.name),
             )?;
+            for ev in &m.events {
+                validate_ident("event", &ev.name)?;
+                if !module_member_names.insert(ident_key(&ev.name)) {
+                    return Err(CodegenError::validation(format!(
+                        "duplicate member '{}' in module '{}'",
+                        ev.name, m.name
+                    )));
+                }
+                let mut param_names = BTreeSet::new();
+                for param in &ev.params {
+                    validate_ident("event parameter", &param.name)?;
+                    if !param_names.insert(ident_key(&param.name)) {
+                        return Err(CodegenError::validation(format!(
+                            "duplicate parameter '{}' in module '{}' event '{}'",
+                            param.name, m.name, ev.name
+                        )));
+                    }
+                    validate_type(
+                        &param.ty,
+                        false,
+                        &enum_map,
+                        &struct_map,
+                        &alias_names,
+                        &format!(
+                            "module '{}' event '{}' param '{}'",
+                            m.name, ev.name, param.name
+                        ),
+                    )?;
+                }
+            }
         }
 
         for v in &self.views {
@@ -290,6 +384,21 @@ impl HybridFileSpec {
                     return Err(CodegenError::validation(format!(
                         "duplicate member '{}' in view '{}'",
                         m.name, v.name
+                    )));
+                }
+                if v.binding == HybridBinding::Vtable && m.is_async {
+                    return Err(CodegenError::validation(format!(
+                        "view '{}' method '{}': `async fn` requires `binding = \"direct\"`",
+                        v.name, m.name
+                    )));
+                }
+                if v.binding == HybridBinding::Vtable
+                    && let HybridType::Result { err, .. } = &m.return_type
+                    && !matches!(err.as_ref(), HybridType::String)
+                {
+                    return Err(CodegenError::validation(format!(
+                        "view '{}' (`binding = \"vtable\"`) method '{}': vtable Result error type must be String",
+                        v.name, m.name
                     )));
                 }
             }

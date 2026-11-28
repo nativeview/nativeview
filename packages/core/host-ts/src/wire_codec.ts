@@ -1,0 +1,263 @@
+/**
+ * Positional little-endian binary codec (`WireWriter` / `WireReader`) bit-identical to Rust
+ * `nve-codec` (`ByteWriter` / `ByteReader`). Erasable TypeScript, zero dependencies.
+ */
+import { UTF8_DECODER, requireWellFormed } from './utf8.ts';
+
+const UTF8_ENCODER = new TextEncoder();
+
+export type WireCodecErrorKind =
+  | 'truncated'
+  | 'trailingBytes'
+  | 'badBool'
+  | 'invalidUtf8'
+  | 'invalidEnum'
+  | 'lenOverflow';
+
+export class WireCodecError extends Error {
+  readonly kind: WireCodecErrorKind;
+
+  constructor(kind: WireCodecErrorKind, detail: string) {
+    super(`wire codec ${kind}: ${detail}`);
+    this.name = 'WireCodecError';
+    this.kind = kind;
+  }
+}
+
+const f32Scratch = new ArrayBuffer(4);
+const f32View = new DataView(f32Scratch);
+const f64Scratch = new ArrayBuffer(8);
+const f64View = new DataView(f64Scratch);
+
+export function canonicalF32Bits(v: number): number {
+  if (Number.isNaN(v)) return 0x7fc0_0000;
+  if (v === 0) return 0;
+  f32View.setFloat32(0, v, true);
+  return f32View.getUint32(0, true);
+}
+
+export function canonicalF64Bits(v: number): bigint {
+  if (Number.isNaN(v)) return 0x7ff8_0000_0000_0000n;
+  if (v === 0) return 0n;
+  f64View.setFloat64(0, v, true);
+  return f64View.getBigUint64(0, true);
+}
+
+export class WireWriter {
+  private buf: Uint8Array;
+  private view: DataView;
+  private len = 0;
+
+  constructor(initialCapacity = 64) {
+    this.buf = new Uint8Array(Math.max(initialCapacity, 16));
+    this.view = new DataView(this.buf.buffer);
+  }
+
+  clear(): void {
+    this.len = 0;
+  }
+
+  get size(): number {
+    return this.len;
+  }
+
+  toBytes(): Uint8Array {
+    return this.buf.slice(0, this.len);
+  }
+
+  private ensure(extra: number): void {
+    const needed = this.len + extra;
+    if (needed <= this.buf.length) return;
+    let next = this.buf.length;
+    while (next < needed) next *= 2;
+    const grown = new Uint8Array(next);
+    grown.set(this.buf.subarray(0, this.len));
+    this.buf = grown;
+    this.view = new DataView(this.buf.buffer);
+  }
+
+  putRaw(bytes: Uint8Array): void {
+    if (bytes.length === 0) return;
+    this.ensure(bytes.length);
+    this.buf.set(bytes, this.len);
+    this.len += bytes.length;
+  }
+
+  putU8(v: number): void {
+    this.ensure(1);
+    this.buf[this.len++] = v & 0xff;
+  }
+
+  putBool(v: boolean): void {
+    this.putU8(v ? 1 : 0);
+  }
+
+  putU16(v: number): void {
+    this.ensure(2);
+    this.view.setUint16(this.len, v & 0xffff, true);
+    this.len += 2;
+  }
+
+  putU32(v: number): void {
+    this.ensure(4);
+    this.view.setUint32(this.len, v >>> 0, true);
+    this.len += 4;
+  }
+
+  putI32(v: number): void {
+    this.ensure(4);
+    this.view.setInt32(this.len, v | 0, true);
+    this.len += 4;
+  }
+
+  putU64(v: bigint): void {
+    this.ensure(8);
+    this.view.setBigUint64(this.len, BigInt.asUintN(64, v), true);
+    this.len += 8;
+  }
+
+  putI64(v: bigint): void {
+    this.ensure(8);
+    this.view.setBigInt64(this.len, BigInt.asIntN(64, v), true);
+    this.len += 8;
+  }
+
+  putF32(v: number): void {
+    this.putU32(canonicalF32Bits(v));
+  }
+
+  putF64(v: number): void {
+    this.putU64(canonicalF64Bits(v));
+  }
+
+  putLen(n: number): void {
+    if (!Number.isSafeInteger(n) || n < 0 || n > 0xffff_ffff) {
+      throw new WireCodecError('lenOverflow', `${n}`);
+    }
+    this.putU32(n);
+  }
+
+  putBytes(bytes: Uint8Array): void {
+    this.putLen(bytes.length);
+    this.putRaw(bytes);
+  }
+
+  putStr(s: string): void {
+    requireWellFormed(s);
+    const encoded = UTF8_ENCODER.encode(s);
+    this.putLen(encoded.length);
+    this.putRaw(encoded);
+  }
+}
+
+export class WireReader {
+  private readonly bytes: Uint8Array;
+  private readonly view: DataView;
+  private pos = 0;
+
+  constructor(bytes: Uint8Array) {
+    this.bytes = bytes;
+    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+
+  get remaining(): number {
+    return this.bytes.byteLength - this.pos;
+  }
+
+  requireEnd(): void {
+    if (this.pos !== this.bytes.byteLength) {
+      throw new WireCodecError('trailingBytes', `${this.remaining}`);
+    }
+  }
+
+  private ensure(n: number): void {
+    if (n < 0 || n > this.bytes.byteLength - this.pos) {
+      throw new WireCodecError('truncated', `needed ${n}, remaining ${this.remaining}`);
+    }
+  }
+
+  readExact(n: number): Uint8Array {
+    this.ensure(n);
+    const slice = this.bytes.subarray(this.pos, this.pos + n);
+    this.pos += n;
+    return slice;
+  }
+
+  readU8(): number {
+    this.ensure(1);
+    return this.view.getUint8(this.pos++);
+  }
+
+  readBool(): boolean {
+    const b = this.readU8();
+    if (b === 0) return false;
+    if (b === 1) return true;
+    throw new WireCodecError('badBool', `${b}`);
+  }
+
+  readU16(): number {
+    this.ensure(2);
+    const v = this.view.getUint16(this.pos, true);
+    this.pos += 2;
+    return v;
+  }
+
+  readU32(): number {
+    this.ensure(4);
+    const v = this.view.getUint32(this.pos, true);
+    this.pos += 4;
+    return v;
+  }
+
+  readI32(): number {
+    this.ensure(4);
+    const v = this.view.getInt32(this.pos, true);
+    this.pos += 4;
+    return v;
+  }
+
+  readU64(): bigint {
+    this.ensure(8);
+    const v = this.view.getBigUint64(this.pos, true);
+    this.pos += 8;
+    return v;
+  }
+
+  readI64(): bigint {
+    this.ensure(8);
+    const v = this.view.getBigInt64(this.pos, true);
+    this.pos += 8;
+    return v;
+  }
+
+  readF32(): number {
+    const bits = this.readU32();
+    f32View.setUint32(0, bits, true);
+    const v = f32View.getFloat32(0, true);
+    f32View.setUint32(0, canonicalF32Bits(v), true);
+    return f32View.getFloat32(0, true);
+  }
+
+  readF64(): number {
+    const bits = this.readU64();
+    f64View.setBigUint64(0, bits, true);
+    const v = f64View.getFloat64(0, true);
+    f64View.setBigUint64(0, canonicalF64Bits(v), true);
+    return f64View.getFloat64(0, true);
+  }
+
+  readBytes(): Uint8Array {
+    const len = this.readU32();
+    return this.readExact(len).slice();
+  }
+
+  readStr(): string {
+    const len = this.readU32();
+    const slice = this.readExact(len);
+    try {
+      return UTF8_DECODER.decode(slice);
+    } catch {
+      throw new WireCodecError('invalidUtf8', `byte length ${len}`);
+    }
+  }
+}

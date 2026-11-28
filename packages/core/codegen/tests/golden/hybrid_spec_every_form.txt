@@ -154,6 +154,10 @@ HybridFileSpec {
         HybridModuleSpec {
             name: "Camera",
             trait_name: "CameraSpec",
+            binding: Vtable,
+            implementation: Rust,
+            emit_wire: true,
+            stateless: false,
             methods: [
                 HybridMethodSpec {
                     name: "open",
@@ -176,6 +180,7 @@ HybridFileSpec {
                     ),
                     has_self: true,
                     optional: false,
+                    is_async: false,
                 },
                 HybridMethodSpec {
                     name: "torch",
@@ -195,6 +200,7 @@ HybridFileSpec {
                     doc: None,
                     has_self: true,
                     optional: true,
+                    is_async: false,
                 },
                 HybridMethodSpec {
                     name: "data",
@@ -214,6 +220,7 @@ HybridFileSpec {
                     doc: None,
                     has_self: true,
                     optional: false,
+                    is_async: false,
                 },
                 HybridMethodSpec {
                     name: "dynamic",
@@ -227,6 +234,7 @@ HybridFileSpec {
                     doc: None,
                     has_self: true,
                     optional: false,
+                    is_async: false,
                 },
                 HybridMethodSpec {
                     name: "nothing",
@@ -235,8 +243,10 @@ HybridFileSpec {
                     doc: None,
                     has_self: true,
                     optional: false,
+                    is_async: false,
                 },
             ],
+            events: [],
             doc: Some(
                 "Camera.\nSecond line.",
             ),
@@ -254,6 +264,7 @@ HybridFileSpec {
         HybridViewSpec {
             name: "Preview",
             trait_name: "PreviewSpec",
+            binding: Direct,
             props: [
                 HybridPropSpec {
                     name: "mode",
@@ -349,6 +360,7 @@ HybridFileSpec {
                         },
                     ],
                     doc: None,
+                    retained: false,
                 },
             ],
             methods: [
@@ -362,6 +374,7 @@ HybridFileSpec {
                     doc: None,
                     has_self: true,
                     optional: false,
+                    is_async: false,
                 },
                 HybridMethodSpec {
                     name: "implicit_method",
@@ -375,6 +388,7 @@ HybridFileSpec {
                     doc: None,
                     has_self: true,
                     optional: false,
+                    is_async: false,
                 },
             ],
             doc: None,
@@ -414,6 +428,7 @@ HybridFileSpec {
             doc: None,
             has_self: false,
             optional: false,
+            is_async: false,
         },
     ],
 }

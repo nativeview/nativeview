@@ -276,7 +276,7 @@ pub struct NveDirectEventSink {
     #[nve_abi(offset64 = 0)]
     pub sink_ctx: *mut c_void,
     #[nve_abi(offset64 = 8)]
-    pub emit: Option<NveDirectEventSinkFn>,
+    pub emit_fn: Option<NveDirectEventSinkFn>,
 }
 
 // SAFETY: `NveDirectEventSink` holds a host-synchronized opaque context pointer and static C fn.
@@ -287,7 +287,7 @@ unsafe impl Sync for NveDirectEventSink {}
 impl NveDirectEventSink {
     pub const EMPTY: Self = Self {
         sink_ctx: core::ptr::null_mut(),
-        emit: None,
+        emit_fn: None,
     };
 
     /// Emits one event payload through this sink, canonicalizing `target` and normalizing empty
@@ -301,7 +301,7 @@ impl NveDirectEventSink {
         retained: bool,
         payload: &[u8],
     ) -> NveModStatus {
-        let Some(f) = self.emit else {
+        let Some(f) = self.emit_fn else {
             return NveModStatus::Unsupported;
         };
         let target = target.canonicalize();
@@ -428,7 +428,7 @@ const _: () = {
     assert!(offset_of!(DirectOpsHeader, schema_hash) == 16);
     assert!(size_of::<NveDirectEventSink>() == 2 * PTR);
     assert!(offset_of!(NveDirectEventSink, sink_ctx) == 0);
-    assert!(offset_of!(NveDirectEventSink, emit) == PTR);
+    assert!(offset_of!(NveDirectEventSink, emit_fn) == PTR);
     assert!(size_of::<NveDirectHostEnv>() == 16 + 6 * PTR);
     assert!(offset_of!(NveDirectHostEnv, surface) == 8);
     assert!(offset_of!(NveDirectHostEnv, env_ctx) == 16);

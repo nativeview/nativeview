@@ -3,6 +3,7 @@
 
 pub mod c_cpp;
 pub mod dart;
+pub mod direct_model;
 pub mod kotlin_java;
 pub mod rust;
 pub mod swift;

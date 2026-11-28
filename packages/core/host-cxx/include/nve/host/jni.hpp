@@ -106,4 +106,56 @@ inline void throw_java_exception(JNIEnv* env, const char* msg) noexcept {
   env->DeleteLocalRef(cls);
 }
 
+namespace detail {
+inline jint attach_current_thread(
+    JavaVM* vm, JNIEnv** env, jint (JavaVM::*fn)(void**, void*)) noexcept {
+  void* raw = nullptr;
+  const jint rc = (vm->*fn)(&raw, nullptr);
+  *env = static_cast<JNIEnv*>(raw);
+  return rc;
+}
+
+inline jint attach_current_thread(
+    JavaVM* vm, JNIEnv** env, jint (JavaVM::*fn)(JNIEnv**, void*)) noexcept {
+  return (vm->*fn)(env, nullptr);
+}
+}  // namespace detail
+
+/// RAII `JNIEnv*` attachment guard for arbitrary native threads invoking JVM host callbacks.
+/// Detaches automatically on scope exit only when this guard performed the attachment.
+class JniEnvGuard {
+ public:
+  explicit JniEnvGuard(JavaVM* vm) noexcept : vm_(vm) {
+    if (vm_ == nullptr) return;
+    void* raw = nullptr;
+    const jint rc = vm_->GetEnv(&raw, JNI_VERSION_1_6);
+    if (rc == JNI_OK) {
+      env_ = static_cast<JNIEnv*>(raw);
+    } else if (rc == JNI_EDETACHED) {
+      if (detail::attach_current_thread(vm_, &env_, &JavaVM::AttachCurrentThread) == JNI_OK) {
+        attached_ = true;
+      } else {
+        env_ = nullptr;
+      }
+    }
+  }
+
+  ~JniEnvGuard() noexcept {
+    if (attached_ && vm_ != nullptr) {
+      vm_->DetachCurrentThread();
+    }
+  }
+
+  JniEnvGuard(const JniEnvGuard&) = delete;
+  JniEnvGuard& operator=(const JniEnvGuard&) = delete;
+
+  [[nodiscard]] JNIEnv* env() const noexcept { return env_; }
+  [[nodiscard]] explicit operator bool() const noexcept { return env_ != nullptr; }
+
+ private:
+  JavaVM* vm_ = nullptr;
+  JNIEnv* env_ = nullptr;
+  bool attached_ = false;
+};
+
 }  // namespace nve::host::jni
