@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Fullstack Slice 2A (`nve-rpc-wire`), Format Cleanup Batch 1 & Slice 2C Hardening
+
+- **Fullstack Slice 2A — Multiplexed `nve-wire` RPC & Server-Push Tag Invalidation (`10e94825`, `89a67c3f`, `packages/core/{wire-core,wire}`, `packages/framework/{server,rpc-wire}`, `hosts/web-shell`, `packages/tools/arch-invariants`)**:
+  - Added `NveWireChannel::{Rpc=6, Push=7}`, `NveWireKind::{Rpc=16, Push=17}`, `NVE_WIRE_CAP_{RPC,PUSH,DEDICATED_RPC_STREAM}`, dedicated lossless `RpcLane` (`nve-wire`), `Server::execute_raw_rpc` + `invalidation_hook` (extracting `PreparedRequest`), and `packages/framework/rpc-wire` (`TagInvalidationHub` 370.6 ns / 64 peers 0 allocs, `Push::Invalidate` 15.76 ns 0 allocs, `ActiveTagTracker`, `NveWireTransport`, `wasm32`/`wasm32-wasip2` `--no-default-features` clean, live QUIC/WebTransport/WSS E2E 8/8, `zero_alloc` 4/4).
+  - Upgraded `nve-arch-invariants` `rpc_dag` check to evaluate `CargoSet` across all 8 target triples.
+- **Format Naming Cleanup Batch 1 — Retire `NVN1`, `NVS2`, `NWS1` (`0570add1`, `packages/framework/{router,mdx,docs}`, `examples/{studio-workspace,nve-docs-site}`, `packages/tools/{cli,arch-invariants}`)**:
+  - Replaced cryptic `NVN1` (`nav_codec.rs` / `NAV_PACKET_MAGIC`), `NVS2` (`SEARCH_INDEX_MAGIC` / `search.nve-idx`), and `NWS1` (`WORKSPACE_SNAPSHOT_MAGIC` / `NVE_STUDIO_STATE`) across code, wire headers, CLI artifacts, tests, and docs; promoted all 3 into `RETIRED_ZERO_TOLERANCE_ACRONYMS` (12 zero-tolerance acronyms at `0`) and lowered `no_banned_legacy_4_letter_acronyms_ratchet` (`221 → 186`).
+- **Track 2 Slice 2C Round-2 Hardening & Studio Modal Hit-Test Fix (`6cc434c3`, `packages/framework/ui`, `packages/core/layout`, `packages/backends/skia`, `hosts/{skia-shell,web-shell}`, `examples/studio-workspace`)**:
+  - Closed all 2 P1 + 5 P2 Round-2 review findings (calendar header `Escape` isolation, collapsed `SplitPane` `> 2.0px` jitter threshold, chorded non-primary `PointerUp`, `BottomSheet` 0-alloc `sync_config` + 100 ms flick timeout + scroll-reversal reset, `Tooltip` live `Escape` + empty `id` filtering across `Dialog`/`Disclosure`/`TabsRoot`/`Input`, Skia scroll-clipped/animated-transform overlay containment) and fixed `studio-workspace` modal hit-testing via `visual_rect_of` (passed Round-3 review with `0 P0 / 0 P1 / 0 P2`).
+
 ## Track 2 Slice 2C — 16 Real `nve-ui` Controls, Kitchen Sink De-Faking & Desktop/Mobile Behavioral E2E
 
 - **Interactive `nve-ui` controls, top-layer anchored overlays & live Skia/Chrome behavioral QA (`8bf64f66`, `d1f40b22`, `packages/framework/ui`, `packages/core/{dioxus,layout}`, `packages/backends/web`, `hosts/{skia-shell,web-shell}`, `examples/kitchen-sink`, `packages/tools/arch-invariants`)**:

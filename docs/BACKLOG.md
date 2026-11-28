@@ -66,8 +66,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## Flagship / Vision (Remaining Work Only)
 
-- [ ] **Fullstack Server↔Client DX — Slices 2A & 3 (`nve-wire` Multiplexed RPC; Slice 2B `nve-http-wasip2` landed in `ff1e7bf5`)**
-  - **Slice 2A — `nve-wire` QUIC/WebTransport Multiplexed RPC & Server-Push Tag Invalidation**: Persistent QUIC/WebTransport/WSS RPC transport riding `nve-wire` alongside live `NVE2` frames and server-push tag invalidation streams.
+- [ ] **Fullstack Server↔Client DX — Slice 3 (Slice 2A `nve-rpc-wire` `89a67c3f` & Slice 2B `nve-http-wasip2` `ff1e7bf5` landed)**
   - **Slice 3 — Multi-Language Client Codegen & Ergonomic Macros (Demand-Driven)**: Add optional `#[nve::service]` / `#[nve::query]` sugar only where real app usage proves clear ergonomic wins over `procedures!`, and emit typed Swift/Kotlin/Dart/TypeScript CBOR RPC clients from shared procedure descriptors if polyglot hosts need direct server calls.
 
 - [ ] **Unified Server-Driven UI & Multiplayer Collaboration (`nve-sync`: `Room` + `Presence` + `use_synced_state`)**
