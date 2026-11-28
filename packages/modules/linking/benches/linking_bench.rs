@@ -49,12 +49,17 @@ mod native {
     struct GenAdapter(Arc<BenchLinking>);
 
     impl GeneratedLinkingBackend for GenAdapter {
+        #[inline]
         fn open_url(&self, url: &str) -> Result<(), NveModStatus> {
+            validate_url(url).map_err(NveModStatus::from)?;
             self.0.open_url(url).map_err(NveModStatus::from)
         }
+        #[inline]
         fn can_open_url(&self, url: &str) -> Result<bool, NveModStatus> {
+            validate_url(url).map_err(NveModStatus::from)?;
             self.0.can_open_url(url).map_err(NveModStatus::from)
         }
+        #[inline]
         fn initial_url(&self) -> Result<Option<String>, NveModStatus> {
             self.0.initial_url().map_err(NveModStatus::from)
         }

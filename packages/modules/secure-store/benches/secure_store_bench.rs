@@ -53,15 +53,21 @@ mod native {
     struct GenAdapter(Arc<BenchSecureStore>);
 
     impl GeneratedSecureStoreBackend for GenAdapter {
+        #[inline]
         fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
+            validate_key(service, account).map_err(NveModStatus::from)?;
             self.0.get(service, account).map_err(NveModStatus::from)
         }
+        #[inline]
         fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), NveModStatus> {
+            validate_key(service, account).map_err(NveModStatus::from)?;
             self.0
                 .set(service, account, secret)
                 .map_err(NveModStatus::from)
         }
+        #[inline]
         fn delete(&self, service: &str, account: &str) -> Result<bool, NveModStatus> {
+            validate_key(service, account).map_err(NveModStatus::from)?;
             self.0.delete(service, account).map_err(NveModStatus::from)
         }
     }

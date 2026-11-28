@@ -297,6 +297,22 @@ impl HostServiceProvider for StudioHostServices {
         }
     }
 
+    fn invoke_with_transport_callback(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        request: &[u8],
+        on_done: nve_abi::codec::TransportDoneFn,
+    ) {
+        if self.ffi.is_bound() {
+            self.ffi
+                .invoke_with_transport_callback(service_id, method_id, request, on_done);
+        } else {
+            self.fallback
+                .invoke_with_transport_callback(service_id, method_id, request, on_done);
+        }
+    }
+
     fn channel_publish(
         &self,
         channel_id: u32,

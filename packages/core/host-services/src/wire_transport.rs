@@ -17,10 +17,12 @@ use crate::response_buf::ResponseBuf;
 /// - Synchronous calls invoke [`HostServiceProvider::invoke_sync`] and pass the inline
 ///   [`ResponseBuf`] slice directly to `on_reply` with zero extra copies, zero locks, and zero
 ///   heap allocations on replies `<= FFI_STACK_BUF_SIZE` (4096 B).
-/// - If `invoke_sync` returns an error (including [`ServiceError::Pending`],
-///   [`ServiceError::BufferTooSmall`], or diagnostic strings on `InvalidArg`/`IoError`/`InternalError`/`Codec`),
-///   the exact original [`ServiceError`] is preserved side-channel and recovered via [`Self::finish`]
-///   without lossy narrowing through [`NveModStatus`].
+/// - This adapter is single-call when recovering a detailed [`ServiceError`] via [`Self::finish`]:
+///   each call consumes the transport by value (`wire.into_inner().finish(res)`), recovering the
+///   exact original [`ServiceError`] (including [`ServiceError::Pending`],
+///   [`ServiceError::BufferTooSmall`], and diagnostic strings on
+///   `InvalidArg`/`IoError`/`InternalError`/`Codec`) without lossy narrowing through
+///   [`NveModStatus`].
 /// - Asynchronous calls bridge onto [`HostServiceProvider::invoke_with_transport_callback`] so
 ///   `Pending` slots on providers like [`crate::FfiHostServices`] remain tracked and resolve or
 ///   cancel cleanly without leaking slots or double-boxing callbacks.
@@ -45,23 +47,24 @@ impl<'a, P: HostServiceProvider + ?Sized> HostServiceByteTransport<'a, P> {
         self.provider
     }
 
-    /// Converts a generated `Wire*Client` result into [`Result<T, ServiceError>`], recovering the
-    /// exact [`ServiceError`] captured by [`Self::call_sync`] (preserving `Pending { request_id }`,
-    /// `BufferTooSmall { required }`, and exact error messages) before falling back to
-    /// `ServiceError::from(status)` for wire-decode failures.
+    /// Consumes this single-call transport and converts a generated `Wire*Client` result into
+    /// [`Result<T, ServiceError>`], recovering the exact [`ServiceError`] captured by
+    /// [`Self::call_sync`] (preserving `Pending { request_id }`, `BufferTooSmall { required }`,
+    /// and exact error messages) before falling back to `ServiceError::from(status)` for
+    /// wire-decode failures.
     ///
-    /// On the `Ok` fast path this performs zero atomic/mutex operations and zero heap allocations.
+    /// On the `Ok` fast path this performs zero atomic/mutex operations and zero heap allocations;
+    /// on `Err` it recovers the error via [`Mutex::into_inner`] with zero lock acquisition or
+    /// atomic swap.
     #[inline]
-    pub fn finish<T>(&self, res: Result<T, NveModStatus>) -> Result<T, ServiceError> {
+    pub fn finish<T>(self, res: Result<T, NveModStatus>) -> Result<T, ServiceError> {
         match res {
             Ok(v) => Ok(v),
             Err(status) => {
-                if self.has_error.swap(false, Ordering::AcqRel)
-                    && let Some(err) = self
-                        .last_error
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .take()
+                if let Some(err) = self
+                    .last_error
+                    .into_inner()
+                    .unwrap_or_else(|e| e.into_inner())
                 {
                     return Err(err);
                 }
@@ -74,7 +77,7 @@ impl<'a, P: HostServiceProvider + ?Sized> HostServiceByteTransport<'a, P> {
 impl<P: HostServiceProvider + ?Sized> fmt::Debug for HostServiceByteTransport<'_, P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("HostServiceByteTransport")
-            .field("has_error", &self.has_error.load(Ordering::Relaxed))
+            .field("has_error", &self.has_error.load(Ordering::Acquire))
             .finish()
     }
 }
@@ -88,8 +91,9 @@ impl<P: HostServiceProvider + ?Sized> ByteTransport for HostServiceByteTransport
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        if self.has_error.load(Ordering::Relaxed) {
-            *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if self.has_error.load(Ordering::Acquire) {
+            let mut slot = self.last_error.lock().unwrap_or_else(|e| e.into_inner());
+            *slot = None;
             self.has_error.store(false, Ordering::Release);
         }
         match self.provider.invoke_sync(service_id, method_id, req) {
@@ -99,7 +103,8 @@ impl<P: HostServiceProvider + ?Sized> ByteTransport for HostServiceByteTransport
             }
             Err(err) => {
                 let te = TransportError::from(err.clone());
-                *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(err);
+                let mut slot = self.last_error.lock().unwrap_or_else(|e| e.into_inner());
+                *slot = Some(err);
                 self.has_error.store(true, Ordering::Release);
                 Err(te)
             }

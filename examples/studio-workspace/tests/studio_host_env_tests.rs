@@ -190,3 +190,156 @@ fn nve_iface_host_5_ffi_callbacks_clipboard_and_system_env_sync() {
         Some("fallback-memory-ok")
     );
 }
+
+#[test]
+fn studio_host_services_delegates_invoke_with_transport_callback_without_leaking_pending() {
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Mutex;
+
+    use nve_abi::codec::{ByteTransport, TransportError};
+    use nve_abi::{
+        NveBufferSlice, NveHostCallbacks, NveHostEventBatchBuilder, NveHostStatus,
+        SERVICE_CLIPBOARD,
+    };
+    use nve_clipboard::{
+        decode_read_text_wire_reply, encode_read_text_wire_reply, METHOD_READ_TEXT,
+    };
+    use nve_host_services::{HostServiceByteTransport, HostServiceProvider};
+    use nve_studio_workspace::StudioHostServices;
+
+    let studio = StudioHostServices::new();
+    studio
+        .copy_text("from-fallback")
+        .expect("fallback clipboard write");
+
+    // 1. Unbound mode delegates `invoke_with_transport_callback` to the fallback provider.
+    let fallback_done = Arc::new(Mutex::new(None::<Result<Vec<u8>, TransportError>>));
+    let fallback_cb = Arc::clone(&fallback_done);
+    HostServiceByteTransport::new(&studio).call_async(
+        SERVICE_CLIPBOARD,
+        METHOD_READ_TEXT,
+        &[],
+        Box::new(move |res| {
+            *fallback_cb.lock().unwrap() = Some(res.map(|b| b.to_vec()));
+        }),
+    );
+    let fallback_reply = fallback_done
+        .lock()
+        .unwrap()
+        .take()
+        .expect("unbound fallback callback must fire synchronously")
+        .expect("unbound fallback reply must succeed");
+    assert_eq!(
+        decode_read_text_wire_reply(&fallback_reply)
+            .expect("decode fallback reply")
+            .as_deref(),
+        Some("from-fallback")
+    );
+
+    // 2. Bound FFI mode delegates `invoke_with_transport_callback` to `self.ffi`, resolving
+    //    `Pending` responses and cancellations without leaking pending slots.
+    struct PendingHostCtx {
+        last_request_id: AtomicU64,
+    }
+
+    unsafe extern "C" fn pending_invoke(
+        host_ctx: *mut c_void,
+        _service_id: u32,
+        _method_id: u32,
+        request_id: u64,
+        _request: NveBufferSlice,
+        _out_buf: *mut u8,
+        _out_cap: usize,
+        out_len: *mut usize,
+    ) -> i32 {
+        // SAFETY: `host_ctx` points to `ctx` which outlives `studio.bind_host(None)`.
+        let ctx = unsafe { &*(host_ctx as *const PendingHostCtx) };
+        ctx.last_request_id.store(request_id, Ordering::Release);
+        if !out_len.is_null() {
+            // SAFETY: caller provides a valid writable `out_len` pointer.
+            unsafe { *out_len = 0 };
+        }
+        NveHostStatus::Pending.as_i32()
+    }
+
+    let ctx = Box::new(PendingHostCtx {
+        last_request_id: AtomicU64::new(0),
+    });
+    studio.bind_host(Some(NveHostCallbacks {
+        host_ctx: (&*ctx as *const PendingHostCtx).cast_mut().cast(),
+        invoke: Some(pending_invoke),
+        channel_publish: None,
+    }));
+
+    let ffi_done = Arc::new(Mutex::new(None::<Result<Vec<u8>, TransportError>>));
+    let ffi_cb = Arc::clone(&ffi_done);
+    HostServiceByteTransport::new(&studio).call_async(
+        SERVICE_CLIPBOARD,
+        METHOD_READ_TEXT,
+        &[],
+        Box::new(move |res| {
+            *ffi_cb.lock().unwrap() = Some(res.map(|b| b.to_vec()));
+        }),
+    );
+    assert!(
+        ffi_done.lock().unwrap().is_none(),
+        "bound FFI call_async must wait for async response instead of firing synchronously with Pending"
+    );
+    let req_id = ctx.last_request_id.load(Ordering::Acquire);
+    assert_ne!(req_id, 0);
+
+    let reply_bytes = encode_read_text_wire_reply(Some("from-async-ffi")).expect("encode reply");
+    let mut batch = NveHostEventBatchBuilder::new();
+    batch
+        .push_response(
+            SERVICE_CLIPBOARD,
+            METHOD_READ_TEXT,
+            req_id,
+            NveHostStatus::Ok,
+            &reply_bytes,
+        )
+        .expect("push response");
+    let report = studio
+        .ingest_host_batch(batch.as_bytes())
+        .expect("ingest response batch");
+    assert_eq!(report.non_cancelled_responses, 1);
+
+    let ffi_reply = ffi_done
+        .lock()
+        .unwrap()
+        .take()
+        .expect("bound FFI callback must fire on response batch")
+        .expect("bound FFI response must succeed");
+    assert_eq!(
+        decode_read_text_wire_reply(&ffi_reply)
+            .expect("decode async reply")
+            .as_deref(),
+        Some("from-async-ffi")
+    );
+    assert_eq!(
+        studio.cancel_pending(),
+        0,
+        "resolved async call must not leak pending slots"
+    );
+
+    // Cancellation path also delivers `TransportError::Cancelled` and reclaims the slot.
+    let cancel_done = Arc::new(Mutex::new(None::<Result<Vec<u8>, TransportError>>));
+    let cancel_cb = Arc::clone(&cancel_done);
+    HostServiceByteTransport::new(&studio).call_async(
+        SERVICE_CLIPBOARD,
+        METHOD_READ_TEXT,
+        &[],
+        Box::new(move |res| {
+            *cancel_cb.lock().unwrap() = Some(res.map(|b| b.to_vec()));
+        }),
+    );
+    assert_eq!(studio.cancel_pending(), 1);
+    assert_eq!(
+        cancel_done.lock().unwrap().take(),
+        Some(Err(TransportError::Cancelled))
+    );
+    assert_eq!(studio.cancel_pending(), 0);
+
+    studio.bind_host(None);
+}
