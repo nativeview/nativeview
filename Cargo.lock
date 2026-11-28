@@ -3074,6 +3074,7 @@ dependencies = [
 name = "nve-cli"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "clap",
  "criterion",
  "crossbeam-channel",
@@ -3086,17 +3087,25 @@ dependencies = [
  "nve-blur",
  "nve-camera",
  "nve-canvas",
+ "nve-clipboard",
  "nve-codegen",
  "nve-dioxus",
  "nve-engine",
+ "nve-filesystem",
+ "nve-haptics",
  "nve-layout",
+ "nve-linking",
  "nve-mdx",
+ "nve-runtime",
+ "nve-secure-store",
  "nve-store",
+ "nve-system-env",
  "nve-tables",
  "nve-video",
  "nve-webview",
  "nve-wire",
  "serde_json",
+ "tokio",
  "tungstenite",
 ]
 
@@ -3649,6 +3658,7 @@ dependencies = [
 name = "nve-runtime"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "criterion",
  "nve-abi",
  "nve-engine",
@@ -3657,6 +3667,7 @@ dependencies = [
  "nve-store",
  "nve-tables",
  "nve-wire",
+ "tokio",
 ]
 
 [[package]]

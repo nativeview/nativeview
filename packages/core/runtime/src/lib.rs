@@ -16,6 +16,8 @@ mod hooks;
 pub mod host_router;
 mod lock;
 mod pair;
+#[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
+mod pair_rpc;
 mod publish;
 mod state;
 pub mod surface;

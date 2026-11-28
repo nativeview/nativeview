@@ -9,6 +9,7 @@
 
 pub mod frame;
 pub mod handshake;
+pub mod host_rpc;
 pub mod session;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,10 @@ pub use handshake::{
     constant_time_eq, NveWireHello, NveWireHelloAck, NveWireRejectReason,
     DEFAULT_WIRE_SCHEMA_VERSION, NVE_WIRE_CAP_DATAGRAMS, NVE_WIRE_CAP_DEDICATED_RPC_STREAM,
     NVE_WIRE_CAP_PUSH, NVE_WIRE_CAP_RPC, NVE_WIRE_CAP_SCENE_ARCHIVE,
+};
+pub use host_rpc::{
+    decode_host_rpc_msg, encode_host_rpc_frame, encode_host_rpc_msg, HostRpcMsg, HostRpcTag,
+    ABSOLUTE_MAX_HOST_RPC_PAYLOAD_BYTES, MAX_HOST_RPC_PAYLOAD_BYTES,
 };
 pub use session::{
     NveWireClientSession, NveWireClientState, NveWireIngestEvent, NveWireIngestOutcome,

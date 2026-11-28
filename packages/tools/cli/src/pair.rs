@@ -14,11 +14,16 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use nve_abi::{
-    EventBatchBuf, FrameId, NveMapEntry, SurfaceId, TimestampUs, ValidatedEvents, ROOT_NODE_ID,
+    EventBatchBuf, FrameId, NveMapEntry, SurfaceId, SurfaceToken, TimestampUs, ValidatedEvents,
+    ROOT_NODE_ID,
 };
 use nve_tables::tables::{core_realization_order, register_core_tables};
+use nve_cli::pair_host::{PairByteTransport, PairHostRegistration};
 use nve_dioxus::DioxusSurface;
 use nve_engine::loader::HotAppInstance;
+use nve_runtime::{
+    next_global_reload_gen, DirectDrainScratch, DirectSurfaceBinding, WakeBridge,
+};
 use nve_store::wire::{WireDecoder, WireEncoder};
 use nve_store::NodeStore;
 use nve_wire::{NveWireKind, NveWireServer, NveWireServerConfig};
@@ -57,25 +62,85 @@ pub(crate) trait PairedApp {
     fn reload(&mut self, _dylib_path: &Path) -> Result<u64, String> {
         Ok(1)
     }
+    fn drain_direct_events(&mut self) -> bool {
+        false
+    }
 }
 
-impl PairedApp for HotAppInstance {
+pub(crate) struct PairedHotApp {
+    instance: HotAppInstance,
+    direct_binding: DirectSurfaceBinding,
+    direct_scratch: DirectDrainScratch,
+}
+
+impl PairedHotApp {
+    pub(crate) fn load(dylib_path: &Path, surface_id: SurfaceId) -> Result<Self, String> {
+        let mut instance = HotAppInstance::load(dylib_path, surface_id, 1, None)
+            .map_err(|e| format!("load {}: {e}", dylib_path.display()))?;
+        let wake = std::sync::Arc::new(WakeBridge::new());
+        let token = SurfaceToken::new(surface_id, next_global_reload_gen());
+        let (direct_binding, _) = DirectSurfaceBinding::new(token, wake);
+        instance.bind_direct_host(Some(direct_binding.env()));
+        Ok(Self {
+            instance,
+            direct_binding,
+            direct_scratch: DirectDrainScratch::default(),
+        })
+    }
+}
+
+impl Drop for PairedHotApp {
+    fn drop(&mut self) {
+        self.instance.bind_direct_host(None);
+        self.direct_binding.deactivate_and_invalidate();
+    }
+}
+
+impl PairedApp for PairedHotApp {
     fn render(&mut self, frame_id: FrameId) -> Cow<'_, [u8]> {
-        Cow::Borrowed(HotAppInstance::render(self, frame_id))
+        Cow::Borrowed(self.instance.render(frame_id))
     }
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        HotAppInstance::dispatch_events(self, events)
+        self.instance.dispatch_events(events)
     }
     fn set_props(&mut self, entries: &[NveMapEntry]) -> bool {
-        HotAppInstance::set_props(self, entries)
+        self.instance.set_props(entries)
     }
     fn apply_hot_patch(&mut self, patch_nvp1: &[u8]) -> bool {
-        HotAppInstance::apply_hot_patch(self, patch_nvp1)
+        self.instance.apply_hot_patch(patch_nvp1)
     }
     fn reload(&mut self, dylib_path: &Path) -> Result<u64, String> {
-        HotAppInstance::reload(self, dylib_path)
-            .map(|o| o.generation)
-            .map_err(|e| format!("cdylib hot-swap failed: {e}"))
+        let prior = self.instance.snapshot_state().to_vec();
+        let prior_slice = (!prior.is_empty()).then_some(prior.as_slice());
+        let next_token = SurfaceToken::new(self.instance.surface_id(), next_global_reload_gen());
+        let (next_binding, _) =
+            DirectSurfaceBinding::new(next_token, std::sync::Arc::new(WakeBridge::new()));
+        let next_env = next_binding.env();
+        let old_binding = &mut self.direct_binding;
+        let outcome = self
+            .instance
+            .reload_with_hosts_and_state(
+                dylib_path,
+                None,
+                Some(next_env),
+                prior_slice,
+                || {
+                    let _ = old_binding.deactivate_and_invalidate();
+                },
+                || {},
+            )
+            .map_err(|e| format!("cdylib hot-swap failed: {e}"))?;
+        self.direct_binding = next_binding;
+        Ok(outcome.generation)
+    }
+    fn drain_direct_events(&mut self) -> bool {
+        let (dirty, _) = self.direct_binding.queue().drain_with(
+            &mut self.direct_scratch,
+            &mut self.instance,
+            |app, req_id, st, payload| app.dispatch_direct_completion(req_id, st, payload),
+            |app, svc, ev_id, flags, payload| app.dispatch_direct_event(svc, ev_id, flags, payload),
+        );
+        dirty
     }
 }
 
@@ -98,7 +163,9 @@ pub(crate) struct PairStepOutcome {
 /// Live unified dual-ALPN QUIC/WebTransport + WSS pairing session owning a [`PairedApp`] and a
 /// mirror [`NodeStore`] so `KeyframeRequest` replies synthesize fresh full snapshots on demand.
 pub(crate) struct PairSession<A: PairedApp> {
+    // Field drop order: `app` drops before `_host_reg` so any app unbind sees live host ops.
     app: A,
+    _host_reg: Option<PairHostRegistration>,
     server: NveWireServer,
     frame_id: FrameId,
     last_frame: Vec<u8>,
@@ -138,6 +205,11 @@ impl<A: PairedApp> PairSession<A> {
         cfg.cert_sans.push(host.to_owned());
         let server = NveWireServer::bind_sync(cfg)
             .map_err(|e| format!("bind NveWireServer on quic={quic_bind} wss={wss_bind}: {e}"))?;
+        let host_reg = PairByteTransport::attach(&server).map(|transport| {
+            let reg = PairHostRegistration::new(transport);
+            reg.register_global();
+            reg
+        });
 
         if width > 0.0 && height > 0.0 {
             let mut layout_ev = EventBatchBuf::with_capacity(1, 0);
@@ -159,6 +231,7 @@ impl<A: PairedApp> PairSession<A> {
         let now = Instant::now();
         let mut session = Self {
             app,
+            _host_reg: host_reg,
             server,
             frame_id: FrameId::ZERO,
             last_frame: Vec::new(),
@@ -344,6 +417,9 @@ impl<A: PairedApp> PairSession<A> {
                 _ => {}
             }
         }
+        if self.app.drain_direct_events() && self.render_and_broadcast(true).unwrap_or(false) {
+            outcome.frames_broadcast += 1;
+        }
         if self.push_telemetry_if_needed(false)
             && self.render_and_broadcast(true).unwrap_or(false)
         {
@@ -390,10 +466,10 @@ pub(crate) fn spawn_dylib_pair_thread(
     std::thread::Builder::new()
         .name("nve-cli-pair-session".into())
         .spawn(move || {
-            let app = match HotAppInstance::load(&dylib_path, SurfaceId::ROOT, 1, None) {
+            let app = match PairedHotApp::load(&dylib_path, SurfaceId::ROOT) {
                 Ok(a) => a,
                 Err(e) => {
-                    let _ = ready_tx.send(Err(format!("load {}: {e}", dylib_path.display())));
+                    let _ = ready_tx.send(Err(e));
                     return;
                 }
             };
@@ -440,7 +516,7 @@ pub(crate) fn cmd_pair(opts: PairOptions) {
         std::process::exit(1);
     });
     let token = resolve_or_generate_token(opts.token);
-    let app = HotAppInstance::load(&dylib_path, SurfaceId::ROOT, 1, None).unwrap_or_else(|e| {
+    let app = PairedHotApp::load(&dylib_path, SurfaceId::ROOT).unwrap_or_else(|e| {
         eprintln!("failed to load {}: {e}", dylib_path.display());
         std::process::exit(1);
     });

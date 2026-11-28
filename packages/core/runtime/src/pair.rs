@@ -25,7 +25,7 @@ mod enabled {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use nve_abi::{EventBatchBuf, NveRuntimeMetrics, ValidatedEvents};
+    use nve_abi::{EventBatchBuf, NveRuntimeMetrics, SurfaceId, SurfaceToken, ValidatedEvents};
     use nve_store::wire::WireDecoder;
     use nve_wire::{
         resolve_pair_uri, NveWireClientConfig, NveWireKind, NveWireMetrics, NveWireTransportError,
@@ -35,6 +35,7 @@ mod enabled {
 
     use super::PairInboundEvent;
     use crate::builder::RuntimeError;
+    use crate::pair_rpc::PairHostRpcBridge;
     use crate::wake::WakeBridge;
 
     const MAX_PENDING_REMOTE_FRAMES: usize = 256;
@@ -44,6 +45,7 @@ mod enabled {
     }
 
     pub(crate) struct PairSession {
+        host_rpc: Option<PairHostRpcBridge>,
         client: ReconnectingWireClient,
         wake_alive: Arc<AtomicBool>,
         last_rx: u64,
@@ -95,7 +97,9 @@ mod enabled {
             )
             .map_err(|e| RuntimeError::Io(e.to_string()))?;
 
+            let host_rpc = PairHostRpcBridge::attach(&client, SurfaceToken::new(SurfaceId::ROOT, 1));
             Ok(Self {
+                host_rpc,
                 client,
                 wake_alive,
                 last_rx: 0,
@@ -216,6 +220,9 @@ mod enabled {
 
         pub(crate) fn shutdown(&mut self) {
             self.disable_wake();
+            if let Some(mut rpc) = self.host_rpc.take() {
+                rpc.shutdown();
+            }
             self.client.shutdown();
         }
     }
@@ -234,6 +241,7 @@ mod enabled {
     /// Shared thin-client pairing replica queue & [`WireResyncState`] driver reusable by desktop
     /// shells (e.g. `nve-skia-shell`) without duplicating wire transport or resync state machines.
     pub struct PairReplicaClient {
+        host_rpc: Option<PairHostRpcBridge>,
         client: ReconnectingWireClient,
         endpoint_label: String,
         pending_frames: VecDeque<QueuedRemoteFrame>,
@@ -276,7 +284,9 @@ mod enabled {
         }
 
         fn from_client(client: ReconnectingWireClient, endpoint_label: String) -> Self {
+            let host_rpc = PairHostRpcBridge::attach(&client, SurfaceToken::new(SurfaceId::ROOT, 1));
             Self {
+                host_rpc,
                 client,
                 endpoint_label,
                 pending_frames: VecDeque::new(),
@@ -485,6 +495,9 @@ mod enabled {
         }
 
         pub fn disconnect(&mut self) {
+            if let Some(mut rpc) = self.host_rpc.take() {
+                rpc.shutdown();
+            }
             self.client.shutdown();
         }
     }

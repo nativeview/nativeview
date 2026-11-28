@@ -13,7 +13,7 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 default = ["wire"]
-wire = ["dep:nve-wire"]
+wire = ["dep:nve-wire", "dep:bytes", "dep:tokio"]
 
 [dependencies]
 nve-abi = { workspace = true }
@@ -24,7 +24,9 @@ nve-layout = { workspace = true }
 nve-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+bytes = { workspace = true, optional = true }
 nve-wire = { workspace = true, features = ["client"], optional = true }
+tokio = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

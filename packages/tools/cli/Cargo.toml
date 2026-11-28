@@ -4,20 +4,27 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+name = "nve_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "nve"
 path = "src/main.rs"
 
 [dependencies]
+bytes = { workspace = true }
 clap = { workspace = true }
 crossbeam-channel = { workspace = true }
 notify = { workspace = true }
 serde_json = { workspace = true }
+tokio = { workspace = true }
 tungstenite = { workspace = true }
 nve-abi = { workspace = true }
 nve-store = { workspace = true }
 nve-tables = { workspace = true }
 nve-engine = { workspace = true }
+nve-runtime = { workspace = true }
 nve-dioxus = { workspace = true }
 dioxus-core = { workspace = true }
 nve-codegen = { workspace = true }
@@ -26,6 +33,12 @@ nve-blur = { workspace = true }
 nve-video = { workspace = true }
 nve-webview = { workspace = true }
 nve-camera = { workspace = true }
+nve-clipboard = { workspace = true }
+nve-filesystem = { workspace = true }
+nve-secure-store = { workspace = true }
+nve-linking = { workspace = true }
+nve-system-env = { workspace = true }
+nve-haptics = { workspace = true }
 nve-wire = { workspace = true, features = ["client", "server"] }
 nve-backend-headless = { workspace = true }
 nve-layout = { workspace = true }
