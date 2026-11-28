@@ -1085,6 +1085,117 @@ fn p1_2_transformed_static_container_is_containing_block_for_absolute_and_fixed(
 }
 
 #[test]
+fn p2_1_round2_display_none_transform_reveal_then_clear_releases_oof_cb() {
+    register_core_tables();
+    let vp = Viewport {
+        width: 320.0,
+        height: 220.0,
+        scale_factor: 1.0,
+    };
+    let mut headless = HeadlessBackend::new();
+    headless.set_viewport(SurfaceId::ROOT, vp);
+    let mut skia = SkiaBackend::new();
+    skia.set_viewport(SurfaceId::ROOT, vp);
+
+    let mut store = NodeStore::new();
+    store.set_realization_order(core_realization_order());
+    let mut changes = ChangeSet::default();
+
+    // 1. Created with `Display::None` + non-identity `Transform` (`was_transformed` must still be true!).
+    let (t_box, abs_c, fixed_c) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .display(Display::Block)
+            .width(Length::points(320.0))
+            .height(Length::points(220.0));
+
+        let t_box = tx.create();
+        tx.edit::<Layout>(t_box)
+            .display(Display::None)
+            .position(Position::Static)
+            .margin_left(Length::points(200.0))
+            .margin_top(Length::points(100.0))
+            .width(Length::points(80.0))
+            .height(Length::points(60.0));
+        tx.edit::<Visual>(t_box)
+            .background(Rgba::rgb(30, 41, 59))
+            .overflow_x(Overflow::Hidden)
+            .overflow_y(Overflow::Hidden);
+        tx.edit::<Transform>(t_box).translate_x(10.0);
+
+        let abs_c = tx.create();
+        tx.edit::<Layout>(abs_c)
+            .position(Position::Absolute)
+            .inset_left(Length::points(10.0))
+            .inset_top(Length::points(10.0))
+            .width(Length::points(90.0))
+            .height(Length::points(22.0));
+        tx.edit::<Visual>(abs_c).background(Rgba::rgb(220, 38, 38));
+        tx.edit::<Interaction>(abs_c).listeners(EventSet::one(InteractionEvent::Press));
+
+        let fixed_c = tx.create();
+        tx.edit::<Layout>(fixed_c)
+            .position(Position::Fixed)
+            .inset_left(Length::points(15.0))
+            .inset_top(Length::points(36.0))
+            .width(Length::points(90.0))
+            .height(Length::points(20.0));
+        tx.edit::<Visual>(fixed_c).background(Rgba::rgb(16, 185, 129));
+        tx.edit::<Interaction>(fixed_c).listeners(EventSet::one(InteractionEvent::Press));
+
+        tx.set_children(t_box, &[abs_c, fixed_c]);
+        tx.set_children(NodeId::ROOT, &[t_box]);
+        tx.commit_into(&mut changes);
+        (t_box, abs_c, fixed_c)
+    };
+    commit_both(&store, &changes, &mut headless, &mut skia);
+    assert_eq!(headless.hit_test(&store, 230.0, 120.0), None);
+    assert_eq!(skia.hit_test(&store, 230.0, 120.0), None);
+
+    // 2. Reveal `t_box` (`Display::None -> Display::Flex`): Taffy lays out both OOF children inside `t_box`.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(t_box).display(Display::Flex);
+        tx.commit_into(&mut changes);
+    }
+    commit_both(&store, &changes, &mut headless, &mut skia);
+    let ar1 = headless.layout_of(abs_c).expect("abs_c revealed");
+    let fr1 = headless.layout_of(fixed_c).expect("fixed_c revealed");
+    assert_eq!((ar1.x, ar1.y), (210.0, 110.0));
+    assert_eq!((fr1.x, fr1.y), (215.0, 136.0));
+    let mut px = PixelBuffer::new(320, 220);
+    skia.rasterize(&mut px, ColorRgba::BLACK);
+    assert_eq!(headless.hit_test(&store, 230.0, 120.0), Some(abs_c));
+    assert_eq!(skia.hit_test(&store, 230.0, 120.0), Some(abs_c));
+    assert_eq!(px.get_rgb(230, 120), Some((220, 38, 38)));
+    assert_eq!(headless.hit_test(&store, 235.0, 145.0), Some(fixed_c));
+    assert_eq!(skia.hit_test(&store, 235.0, 145.0), Some(fixed_c));
+    assert_eq!(px.get_rgb(235, 145), Some((16, 185, 129)));
+
+    // 3. Clear `Transform` to identity: `was_transformed` MUST detect `true -> false`, dirty layout,
+    //    and escape BOTH `abs_c` and `fixed_c` back to `NodeId::ROOT` across layout/StackingPlan/Skia/hit-test!
+    {
+        let mut tx = store.tx();
+        tx.edit::<Transform>(t_box).translate_x(0.0);
+        tx.commit_into(&mut changes);
+    }
+    commit_both(&store, &changes, &mut headless, &mut skia);
+    let ar2 = headless.layout_of(abs_c).expect("abs_c after clear");
+    let fr2 = headless.layout_of(fixed_c).expect("fixed_c after clear");
+    assert_eq!((ar2.x, ar2.y), (10.0, 10.0), "abs_c must escape back to ROOT after Transform clear");
+    assert_eq!((fr2.x, fr2.y), (15.0, 36.0), "fixed_c must escape back to ROOT after Transform clear");
+    skia.rasterize(&mut px, ColorRgba::BLACK);
+    assert_eq!(headless.hit_test(&store, 20.0, 20.0), Some(abs_c));
+    assert_eq!(skia.hit_test(&store, 20.0, 20.0), Some(abs_c));
+    assert_eq!(px.get_rgb(20, 20), Some((220, 38, 38)));
+    assert_eq!(headless.hit_test(&store, 25.0, 45.0), Some(fixed_c));
+    assert_eq!(skia.hit_test(&store, 25.0, 45.0), Some(fixed_c));
+    assert_eq!(px.get_rgb(25, 45), Some((16, 185, 129)));
+    assert_eq!(headless.hit_test(&store, 230.0, 120.0), None);
+    assert_eq!(skia.hit_test(&store, 230.0, 120.0), None);
+}
+
+#[test]
 fn p1_3_skia_retained_state_rules_visibility_overflow_position_and_display() {
     let (mut headless, mut skia) = make_backends();
     let mut store = NodeStore::new();

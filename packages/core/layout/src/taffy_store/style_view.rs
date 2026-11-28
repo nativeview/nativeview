@@ -7,7 +7,7 @@ use nve_tables::tables::{
     BoxSizing as NveBoxSizing, Display as NveDisplay, FlexDirection as NveFlexDirection,
     FlexWrap as NveFlexWrap, GridItem, GridLayout, GridLine as NveGridLine, GridTracks,
     GridTracksIter, JustifyContent as NveJustifyContent, Layout as NveLayout,
-    Overflow as NveOverflow, Position as NvePosition, Visual,
+    Overflow as NveOverflow, Position as NvePosition, Visual, is_display_contents,
 };
 use nve_store::{Length, NodeId, NodeStore};
 
@@ -281,7 +281,9 @@ impl CoreStyle for StyleView<'_> {
 
     #[inline]
     fn is_containing_block(&self) -> ContainingBlockClaims {
-        let has_tf = has_store_transform(self.store, self.id);
+        let has_tf = self.box_generation_mode() != BoxGenerationMode::None
+            && !is_display_contents(self.store, self.id)
+            && has_store_transform(self.store, self.id);
         ContainingBlockClaims {
             absolute: has_tf || self.position().is_positioned(),
             fixed: has_tf,

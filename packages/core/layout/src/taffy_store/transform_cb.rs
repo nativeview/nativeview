@@ -10,12 +10,13 @@ use nve_tables::tables::{
 };
 use nve_tables::transform::Transform2D;
 
-/// Returns `true` when `id` generates a box and carries a non-identity `Transform` row in `store`.
+/// Returns `true` when `id` carries a non-identity `Transform` row in `store`.
+///
+/// Tracks raw `Transform` state independent of `Display::None` / `Display::Contents` so
+/// `TaffyStoreLayout::was_transformed` never goes stale across `display: none <-> flex/block`
+/// toggles (box-generation gating happens in `StyleView::is_containing_block`).
 #[inline]
 pub(super) fn has_store_transform(store: &NodeStore, id: NodeId) -> bool {
-    if is_node_display_none(store, id) || is_display_contents(store, id) {
-        return false;
-    }
     store.try_row::<TransformTable>(id).is_some_and(|t| {
         !Transform2D {
             translate_x: t.translate_x(),
