@@ -122,6 +122,27 @@ pub fn absent_pad_slots(present: u64, len: usize) -> impl Iterator<Item = usize>
     (0..len.min(MAX_GAMEPADS)).filter(move |&slot| present & (1u64 << slot) == 0)
 }
 
+/// Re-exported from `nve-backend-web` so keyboard and gamepad text-input classification share a
+/// single source of truth.
+pub use nve_backend_web::is_text_like_input_type;
+
+/// Outcome of checking open top-layer overlays (`[popover]:popover-open`, `<dialog open>`) on
+/// `RemoteAction::Back` before handing Back to the application's action handler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackOverlayOutcome {
+    /// No open overlay claims Back: route Back to the application handler.
+    NoOverlay,
+    /// A non-Escape TV remote Back / gamepad B synthetically dismissed the topmost overlay.
+    Dismissed,
+    /// Keyboard `Escape` hit a dismissible overlay: let the browser's native CloseWatcher dismiss
+    /// it (`PassThrough`) without running the application's Back handler.
+    DeferNativeEscape,
+    /// A non-dismissible modal `<dialog closedby="none">` is open: block Back from reaching
+    /// background routes (`ConsumedPreventDefault` for TV/gamepad Back, `PassThrough` for
+    /// `Escape`).
+    BlockedByModal,
+}
+
 /// Whether an unhandled `Back` action should synthetically dismiss the topmost open overlay
 /// (`<dialog>` / `[popover]`). Native keyboard `Escape` is left to the browser's built-in
 /// CloseWatcher (`PassThrough`), whereas TV remote Back keys (`10009` / `461` / `GoBack`) and
@@ -131,36 +152,49 @@ pub fn should_synthetically_dismiss_back(key: &str) -> bool {
     key != "Escape"
 }
 
-/// Facts about an open `<dialog>` candidate for synthetic Back dismissal.
+/// Returns `true` when Back may light-dismiss an open `[popover]` element. Excludes
+/// `popover="manual"` (and inert/hidden or unknown modes); accepts `""` (`popover`), `"auto"`,
+/// and `"hint"`.
+#[inline]
+pub fn can_dismiss_popover(popover_attr: Option<&str>, inert_or_hidden: bool) -> bool {
+    if inert_or_hidden {
+        return false;
+    }
+    let Some(mode) = popover_attr.map(str::trim) else {
+        return false;
+    };
+    mode.is_empty() || mode.eq_ignore_ascii_case("auto") || mode.eq_ignore_ascii_case("hint")
+}
+
+/// Facts about an open `<dialog>` candidate for Back dismissal.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BackDialogDismissFacts<'a> {
     pub open: bool,
+    /// `true` for a modal `<dialog>` (`:modal` / `aria-modal="true"`), `false` for non-modal.
+    pub modal: bool,
     pub closed_by: Option<&'a str>,
     pub inert_or_hidden: bool,
     pub rendered: bool,
 }
 
 impl BackDialogDismissFacts<'_> {
-    /// Returns `true` when TV remote Back / gamepad B may call `dialog.close()`. Respects
-    /// `closedby="none"` (non-dismissible modal prompts).
+    /// Returns `true` when Back (`Escape`, TV remote Back, or gamepad B) may dismiss this dialog
+    /// per the HTML `closedby` model:
+    /// - Modal `<dialog>` defaults to `closerequest` (dismissible unless `closedby="none"`).
+    /// - Non-modal `<dialog>` defaults to `none` (dismissible only when `closedby` is `"any"` or
+    ///   `"closerequest"`).
     #[inline]
     pub fn can_dismiss(&self) -> bool {
-        self.open
-            && !self.inert_or_hidden
-            && self.rendered
-            && !self
-                .closed_by
-                .is_some_and(|v| v.trim().eq_ignore_ascii_case("none"))
+        if !self.open || self.inert_or_hidden || !self.rendered {
+            return false;
+        }
+        let closed_by = self.closed_by.map(str::trim);
+        if self.modal {
+            !closed_by.is_some_and(|v| v.eq_ignore_ascii_case("none"))
+        } else {
+            closed_by.is_some_and(|v| {
+                v.eq_ignore_ascii_case("any") || v.eq_ignore_ascii_case("closerequest")
+            })
+        }
     }
-}
-
-/// Returns `true` for `<input type>` values that edit text with a caret (used when gamepad `B`
-/// checks whether the focused control should blur first, closing an on-screen keyboard).
-#[inline]
-pub fn is_text_like_input_type(input_type: &str) -> bool {
-    ![
-        "checkbox", "radio", "button", "submit", "reset", "image", "file", "color", "hidden",
-    ]
-    .iter()
-    .any(|t| input_type.eq_ignore_ascii_case(t))
 }

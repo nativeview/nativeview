@@ -581,6 +581,7 @@ impl WebBackend {
             }
             if let Some(ti_idx) = crate::table_system::effective_tab_index(
                 &el.tag_name(),
+                el.get_attribute("href").is_some_and(|h| !h.is_empty()),
                 inter.focusable(),
                 inter.disabled(),
                 inter.tab_index(),

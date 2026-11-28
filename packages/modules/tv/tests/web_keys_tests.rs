@@ -393,6 +393,16 @@ fn tier3_xbox_and_playstation_tables() {
         Some(RemoteAction::ContextMenu)
     );
     assert_eq!(
+        keyed(x, "GamepadRightShoulder", 199),
+        Some(RemoteAction::ChannelUp)
+    );
+    assert_eq!(
+        keyed(x, "GamepadLeftShoulder", 200),
+        Some(RemoteAction::ChannelDown)
+    );
+    assert_eq!(legacy(x, 199), Some(RemoteAction::ChannelUp));
+    assert_eq!(legacy(x, 200), Some(RemoteAction::ChannelDown));
+    assert_eq!(
         legacy(WebTvPlatform::Standard, 195),
         None,
         "Xbox codes stay Xbox-scoped"

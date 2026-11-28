@@ -495,6 +495,19 @@ fn held_keys_repeat_only_for_auto_repeating_actions_and_mirror_their_first_press
         [back, (RemoteAction::PlayPause, Some(n(2))), zap, zap],
         "Back once, the 10 ms channel repeat dropped, the 140 ms one dispatched"
     );
+
+    // RemoteAction::Exit must not auto-repeat either.
+    let (tizen_backend, tizen_tv) = setup(WebTvPlatform::Tizen);
+    let exit_calls = record(&tizen_tv, &[RemoteAction::Exit]);
+    assert_eq!(tizen_backend.intercept_key(&key("Unidentified", 10182)), CONSUMED);
+    for t in [200_000, 400_000, 600_000] {
+        assert_eq!(
+            tizen_backend.intercept_key(&held("Unidentified", 10182, t)),
+            CONSUMED,
+            "held Exit repeat is suppressed and mirrors the handled press"
+        );
+    }
+    assert_eq!(*exit_calls.borrow(), [(RemoteAction::Exit, None)]);
 }
 
 #[test]
@@ -563,10 +576,19 @@ fn controllers_never_leak_through_their_handler_and_uninstall_releases_everythin
 
 #[test]
 fn select_activation_is_native_only_for_enter_on_focused_natively_activatable_elements() {
-    use SelectActivation::{Native, ShowPicker, SyntheticClick};
+    use SelectActivation::{Native, PassThrough, ShowPicker, SyntheticClick};
     let focused_target =
-        |key, tag, input_type| SelectActivation::for_target(key, tag, input_type, true);
+        |key, tag, input_type| SelectActivation::for_target(key, tag, input_type, true, false);
     assert_eq!(focused_target("Enter", "BUTTON", ""), Native);
+    assert_eq!(
+        SelectActivation::for_target("Enter", "BUTTON", "", true, true),
+        PassThrough,
+        "expanded composite button keeps KeyDown(Enter) for menu selection"
+    );
+    assert_eq!(
+        SelectActivation::for_target("GamepadA", "BUTTON", "", true, true),
+        SyntheticClick
+    );
     assert_eq!(focused_target("Enter", "A", ""), Native);
     assert_eq!(focused_target("Enter", "SUMMARY", ""), Native);
     assert_eq!(focused_target("Enter", "INPUT", "Submit"), Native);
@@ -579,13 +601,13 @@ fn select_activation_is_native_only_for_enter_on_focused_natively_activatable_el
         "gamepad poller"
     );
     assert_eq!(
-        SelectActivation::for_target("Enter", "BUTTON", "", false),
+        SelectActivation::for_target("Enter", "BUTTON", "", false, false),
         SyntheticClick,
         "DOM focus drifted to <body>: the browser would activate nothing"
     );
     for (key, holds) in [("Enter", true), ("Enter", false), ("", false)] {
         assert_eq!(
-            SelectActivation::for_target(key, "SELECT", "", holds),
+            SelectActivation::for_target(key, "SELECT", "", holds, false),
             ShowPicker
         );
     }

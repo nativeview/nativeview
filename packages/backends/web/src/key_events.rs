@@ -234,8 +234,8 @@ impl KeyInterceptors {
 
 /// Returns `true` for `<input type>` values that edit text with a caret (or, for `range`, consume
 /// horizontal arrows natively).
-#[cfg(any(test, target_arch = "wasm32"))]
-pub(crate) fn is_text_like_input_type(input_type: &str) -> bool {
+#[inline]
+pub fn is_text_like_input_type(input_type: &str) -> bool {
     ![
         "checkbox", "radio", "button", "submit", "reset", "image", "file", "color", "hidden",
     ]

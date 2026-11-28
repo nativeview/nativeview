@@ -251,22 +251,31 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
     ] {
         assert!(is_safe_web_attr(tv_attr, "ks-sidebar"), "{tv_attr}");
     }
-    // Non-native focusable elements (`<div role="tab">`) default to `tabindex="0"` in SSR/DOM;
-    // natively focusable `<button>` and explicit `tab_index(-1)` are unchanged.
+    // Non-native focusable elements (`<div role="tab">`, `<a>` without `href`) default to
+    // `tabindex="0"` in SSR/DOM; natively focusable `<button>`, `<a href="...">`, and explicit
+    // `tab_index(-1)` are unchanged.
     assert_eq!(
-        crate::table_system::effective_tab_index("div", true, false, None),
+        crate::table_system::effective_tab_index("div", false, true, false, None),
         Some(0)
     );
     assert_eq!(
-        crate::table_system::effective_tab_index("button", true, false, None),
+        crate::table_system::effective_tab_index("a", false, true, false, None),
+        Some(0)
+    );
+    assert_eq!(
+        crate::table_system::effective_tab_index("a", true, true, false, None),
         None
     );
     assert_eq!(
-        crate::table_system::effective_tab_index("div", true, true, None),
+        crate::table_system::effective_tab_index("button", false, true, false, None),
         None
     );
     assert_eq!(
-        crate::table_system::effective_tab_index("div", true, false, Some(-1)),
+        crate::table_system::effective_tab_index("div", false, true, true, None),
+        None
+    );
+    assert_eq!(
+        crate::table_system::effective_tab_index("div", false, true, false, Some(-1)),
         Some(-1)
     );
     assert!(is_safe_web_attr("aria-label", "Submit"));
@@ -1384,4 +1393,84 @@ fn synchronous_reentrant_commit_during_event_callback_has_no_refcell_borrow_conf
         drop(guard);
         reentrant_commit(&state, &sync, &events, &store, &changes);
     }
+}
+
+#[test]
+fn ssr_effective_tab_index_emits_tabindex_only_where_needed() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut web = WebBackend::new();
+
+    {
+        let mut tx = store.tx();
+        let tab = tx.create();
+        let btn = tx.create();
+        let prog = tx.create();
+        let valid_link = tx.create();
+        let bare_link = tx.create();
+        tx.set_children(NodeId::ROOT, &[tab, btn, prog, valid_link, bare_link]);
+
+        tx.edit::<DebugId>(tab).id("tab-item");
+        tx.edit::<Accessibility>(tab).role(Some(AriaRole::Tab));
+        tx.edit::<Interaction>(tab).focusable(true);
+
+        tx.edit::<DebugId>(btn).id("native-btn");
+        tx.edit::<Accessibility>(btn).role(Some(AriaRole::Button));
+        tx.edit::<Interaction>(btn).focusable(true);
+
+        tx.edit::<DebugId>(prog).id("prog-focus");
+        tx.edit::<Interaction>(prog)
+            .focusable(true)
+            .tab_index(Some(-1));
+
+        tx.edit::<DebugId>(valid_link).id("valid-link");
+        tx.edit::<Link>(valid_link).href("https://example.com");
+        tx.edit::<Interaction>(valid_link).focusable(true);
+
+        tx.edit::<DebugId>(bare_link).id("bare-link");
+        tx.edit::<Link>(bare_link).href("");
+        tx.edit::<Interaction>(bare_link).focusable(true);
+
+        tx.commit_into(&mut changes);
+    }
+    web.commit(&store, &changes).unwrap();
+    let html = web.render_ssr(&store).html;
+
+    let open_tag = |id: &str| -> String {
+        let marker = format!("id=\"{id}\"");
+        let idx = html.find(&marker).unwrap_or_else(|| panic!("missing {id} in {html}"));
+        let start = html[..idx].rfind('<').unwrap();
+        let end = html[idx..].find('>').unwrap() + idx + 1;
+        html[start..end].to_owned()
+    };
+
+    let tab_tag = open_tag("tab-item");
+    assert!(
+        tab_tag.starts_with("<div ")
+            && tab_tag.contains("role=\"tab\"")
+            && tab_tag.contains("tabindex=\"0\""),
+        "focusable <div role=\"tab\"> must emit tabindex=0: {tab_tag}"
+    );
+    let btn_tag = open_tag("native-btn");
+    assert!(
+        btn_tag.starts_with("<button ") && !btn_tag.contains("tabindex="),
+        "natively focusable <button> must not emit redundant tabindex: {btn_tag}"
+    );
+    let prog_tag = open_tag("prog-focus");
+    assert!(
+        prog_tag.contains("tabindex=\"-1\""),
+        "explicit tab_index(-1) must be preserved: {prog_tag}"
+    );
+    let valid_link_tag = open_tag("valid-link");
+    assert!(
+        valid_link_tag.starts_with("<a ")
+            && valid_link_tag.contains("href=\"https://example.com\"")
+            && !valid_link_tag.contains("tabindex="),
+        "natively focusable <a href=...> must not emit redundant tabindex: {valid_link_tag}"
+    );
+    let bare_link_tag = open_tag("bare-link");
+    assert!(
+        bare_link_tag.starts_with("<a ") && bare_link_tag.contains("tabindex=\"0\""),
+        "<a> without non-empty href must emit tabindex=0 when focusable: {bare_link_tag}"
+    );
 }

@@ -3,8 +3,8 @@
 
 use nve_tv_web::rules::{
     ActivationFacts, BackDialogDismissFacts, FocusableFacts, MAX_GAMEPADS, TrapFacts,
-    absent_pad_slots, is_editable, is_hidden_visibility, is_text_like_input_type, parse_tabindex,
-    should_synthetically_dismiss_back,
+    absent_pad_slots, can_dismiss_popover, is_editable, is_hidden_visibility,
+    is_text_like_input_type, parse_tabindex, should_synthetically_dismiss_back,
 };
 
 fn tag(tag: &str) -> FocusableFacts<'_> {
@@ -284,49 +284,89 @@ fn back_overlay_dismissal_respects_native_escape_closedby_and_text_inputs() {
         assert!(should_synthetically_dismiss_back(key), "{key:?}");
     }
 
-    let open = BackDialogDismissFacts {
+    let modal_open = BackDialogDismissFacts {
         open: true,
+        modal: true,
         closed_by: Some("any"),
         inert_or_hidden: false,
         rendered: true,
     };
-    assert!(open.can_dismiss());
+    assert!(modal_open.can_dismiss());
     assert!(
         BackDialogDismissFacts {
             closed_by: None,
-            ..open
+            ..modal_open
         }
-        .can_dismiss()
+        .can_dismiss(),
+        "modal defaults to closerequest"
     );
     assert!(
         BackDialogDismissFacts {
             closed_by: Some("closerequest"),
-            ..open
+            ..modal_open
         }
         .can_dismiss()
     );
     assert!(
         !BackDialogDismissFacts {
             closed_by: Some(" NONE "),
-            ..open
+            ..modal_open
         }
         .can_dismiss()
     );
-    assert!(!BackDialogDismissFacts { open: false, ..open }.can_dismiss());
+    assert!(!BackDialogDismissFacts { open: false, ..modal_open }.can_dismiss());
     assert!(
         !BackDialogDismissFacts {
             inert_or_hidden: true,
-            ..open
+            ..modal_open
         }
         .can_dismiss()
     );
     assert!(
         !BackDialogDismissFacts {
             rendered: false,
-            ..open
+            ..modal_open
         }
         .can_dismiss()
     );
+
+    // Non-modal <dialog open> defaults to `none` and only dismisses for `any` / `closerequest`.
+    let non_modal = BackDialogDismissFacts {
+        modal: false,
+        closed_by: None,
+        ..modal_open
+    };
+    assert!(!non_modal.can_dismiss());
+    assert!(
+        !BackDialogDismissFacts {
+            closed_by: Some("none"),
+            ..non_modal
+        }
+        .can_dismiss()
+    );
+    assert!(
+        BackDialogDismissFacts {
+            closed_by: Some(" ANY "),
+            ..non_modal
+        }
+        .can_dismiss()
+    );
+    assert!(
+        BackDialogDismissFacts {
+            closed_by: Some("CloseRequest"),
+            ..non_modal
+        }
+        .can_dismiss()
+    );
+
+    // Popover light-dismiss excludes `popover="manual"`, unknown modes, and inert/hidden popovers.
+    for attr in [Some(""), Some("auto"), Some(" AUTO "), Some("hint")] {
+        assert!(can_dismiss_popover(attr, false), "{attr:?}");
+        assert!(!can_dismiss_popover(attr, true), "inert {attr:?}");
+    }
+    for attr in [None, Some("manual"), Some(" MANUAL "), Some("invalid")] {
+        assert!(!can_dismiss_popover(attr, false), "{attr:?}");
+    }
 
     for t in ["text", "search", "email", "password", "number", "range", ""] {
         assert!(is_text_like_input_type(t), "{t}");

@@ -112,8 +112,8 @@ pub use html::{
 #[cfg(feature = "hydrate")]
 pub use hydrate::{HydrationMismatch, HydrationReport};
 pub use key_events::{
-    parse_dom_node_id, ArrowAxes, InterceptorId, WebKeyDisposition, WebKeyEventInfo,
-    ARROW_OWNER_SELECTOR,
+    is_text_like_input_type, parse_dom_node_id, ArrowAxes, InterceptorId, WebKeyDisposition,
+    WebKeyEventInfo, ARROW_OWNER_SELECTOR,
 };
 #[cfg(target_arch = "wasm32")]
 pub use native_events::{NativeEventBridge, NativeEventMap};

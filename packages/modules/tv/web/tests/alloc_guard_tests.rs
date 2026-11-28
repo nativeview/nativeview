@@ -6,7 +6,7 @@ use std::alloc::System;
 use std::cell::Cell;
 
 use nve_backend_web::{WebBackend, WebKeyDisposition, WebKeyEventInfo};
-use nve_tv::{NodeId, SpatialFocusNode, SpatialRect, WebTvPlatform};
+use nve_tv::{NodeId, SpatialFocusGroupId, SpatialFocusNode, SpatialRect, WebTvPlatform};
 use nve_tv_web::{WebTvConfig, WebTvController};
 
 struct CountingAlloc;
@@ -60,18 +60,37 @@ fn warm_controller_spatial_and_tizen_webos_dispatch_allocate_nothing() {
     let mut tizen_backend = WebBackend::new();
     let tizen_tv = WebTvController::install(
         &mut tizen_backend,
-        WebTvConfig::for_platform(WebTvPlatform::Tizen),
+        WebTvConfig {
+            wrap_axis: true,
+            ..WebTvConfig::for_platform(WebTvPlatform::Tizen)
+        },
     );
     tizen_tv.with_engine(|engine| {
         for row in 0..5u32 {
+            let group = SpatialFocusGroupId(row + 1);
             for col in 0..10u32 {
                 let id = NodeId::new(row * 10 + col + 1, 0);
                 let rect = SpatialRect::new(col as f32 * 120.0, row as f32 * 90.0, 100.0, 80.0);
-                engine.register(SpatialFocusNode::new(id, rect));
+                engine.register(SpatialFocusNode::new(id, rect).with_group(group));
             }
         }
     });
     tizen_tv.set_action_handler(|_, _| true);
+
+    // Warm up per-group memory slots before measuring the 0-alloc steady state.
+    for info in [
+        WebKeyEventInfo::new("ArrowRight", "ArrowRight", 39),
+        WebKeyEventInfo::new("ArrowDown", "ArrowDown", 40),
+        WebKeyEventInfo::new("ArrowDown", "ArrowDown", 40),
+        WebKeyEventInfo::new("ArrowDown", "ArrowDown", 40),
+        WebKeyEventInfo::new("ArrowDown", "ArrowDown", 40),
+        WebKeyEventInfo::new("ArrowDown", "ArrowDown", 40),
+    ] {
+        assert_eq!(
+            tizen_backend.intercept_key(&info),
+            WebKeyDisposition::ConsumedPreventDefault
+        );
+    }
 
     let mut webos_backend = WebBackend::new();
     let webos_tv = WebTvController::install(
@@ -82,6 +101,10 @@ fn warm_controller_spatial_and_tizen_webos_dispatch_allocate_nothing() {
 
     let tizen_keys = [
         WebKeyEventInfo::new("ArrowRight", "ArrowRight", 39),
+        WebKeyEventInfo::new("ArrowRight", "ArrowRight", 39),
+        WebKeyEventInfo::new("ArrowDown", "ArrowDown", 40),
+        WebKeyEventInfo::new("ArrowLeft", "ArrowLeft", 37),
+        WebKeyEventInfo::new("ArrowUp", "ArrowUp", 38),
         WebKeyEventInfo::new("ArrowDown", "ArrowDown", 40),
         WebKeyEventInfo::new("Unidentified", "", 10009),
         WebKeyEventInfo::new("Unidentified", "", 10252),
@@ -96,12 +119,19 @@ fn warm_controller_spatial_and_tizen_webos_dispatch_allocate_nothing() {
         WebKeyEventInfo::new("Unidentified", "", 457),
     ];
 
-    let (allocs, consumed) = allocations(|| {
+    let (allocs, (consumed, moves)) = allocations(|| {
         let mut count = 0usize;
+        let mut moved = 0usize;
+        let mut last_focus = tizen_tv.with_engine(|e| e.focused()).flatten();
         for _ in 0..200 {
             for info in &tizen_keys {
                 if tizen_backend.intercept_key(info) == WebKeyDisposition::ConsumedPreventDefault {
                     count += 1;
+                }
+                let next_focus = tizen_tv.with_engine(|e| e.focused()).flatten();
+                if next_focus != last_focus {
+                    moved += 1;
+                    last_focus = next_focus;
                 }
             }
             for info in &webos_keys {
@@ -110,9 +140,13 @@ fn warm_controller_spatial_and_tizen_webos_dispatch_allocate_nothing() {
                 }
             }
         }
-        count
+        (count, moved)
     });
     assert_eq!(consumed, 200 * (tizen_keys.len() + webos_keys.len()));
+    assert!(
+        moves >= 200 * 5,
+        "expected active 4-direction + group-wrap navigation, got only {moves} focus moves"
+    );
     assert_eq!(
         allocs, 0,
         "warm WebTvController spatial + Tizen/webOS dispatch must not allocate"

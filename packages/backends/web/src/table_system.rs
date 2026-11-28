@@ -37,9 +37,9 @@ pub(crate) use ctx::ClickInterceptors;
 pub use ctx::WebSystemCommitCtx;
 #[cfg(target_arch = "wasm32")]
 pub use ctx::ClickInterceptor;
-#[cfg(feature = "ssr")]
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) use ssr::effective_tab_index;
+#[cfg(feature = "ssr")]
 pub(crate) use ssr::write_core_ssr_attrs;
 pub use registry::{WebTableRegistry, WebTableSystem};
 pub use crate::sanitize::{is_safe_custom_tag, is_safe_web_attr, is_safe_web_url};

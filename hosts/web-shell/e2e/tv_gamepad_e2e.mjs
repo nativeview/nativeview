@@ -110,11 +110,10 @@ async function installMockGamepadHarness(cdp, evalJs) {
 }
 
 /**
- * Dispatches one legacy TV remote key event and asserts `keyCode` was delivered intact.
- * Uses trusted CDP `Input.dispatchKeyEvent` when the browser preserves `windowsVirtualKeyCode`
- * (codes <= 255, e.g. 19/33/34), and dispatches a cancelable `KeyboardEvent` with exact
- * `keyCode` for extended CE-HTML/Tizen/webOS codes (> 255, e.g. 403..461, 10009, 10182, 10252)
- * where Chromium's CDP `Input.dispatchKeyEvent` clamps `windowsVirtualKeyCode`.
+ * Dispatches one cancelable synthetic `KeyboardEvent("keydown")` directly on the active element
+ * (or `document.body`) and asserts `keyCode` was preserved intact. Uses `Object.defineProperty`
+ * when needed so extended CE-HTML/Tizen/webOS keyCodes (> 255, e.g. 403..461, 10009, 10182, 10252)
+ * reach the key interceptor without Chromium's `windowsVirtualKeyCode` clamping.
  */
 async function sendTvRemoteKey(cdp, evalJs, { key = "Unidentified", code = "", keyCode }) {
   return evalJs(
@@ -222,8 +221,27 @@ export async function runTvGamepadE2eSuite({
   await pressKey(cdp, { key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 });
   assert((await activeTid()) === "ks-counter-reset", `Expected ks-counter-reset, got ${await activeTid()}`);
   await pressKey(cdp, { key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 });
-  const belowCounter = await activeTid();
-  assert(belowCounter !== "ks-counter-reset" && belowCounter !== "ks-btn-disabled", `Expected downward move off counter shelf, got ${belowCounter}`);
+  const belowCounter = await evalJs(
+    cdp,
+    `({
+      tag: document.activeElement?.tagName || "",
+      nveId: document.activeElement?.getAttribute("data-nve-id") || "",
+      tid: document.activeElement?.getAttribute("data-testid") || document.activeElement?.id || "",
+      text: (document.activeElement?.textContent || "").trim(),
+      disabled: Boolean(document.activeElement?.matches?.(":disabled")),
+      inButtonsShelf: Boolean(document.activeElement?.closest('[data-nve-focus-group="ks-buttons-shelf"]')),
+    })`
+  );
+  assert(
+    belowCounter.inButtonsShelf &&
+      belowCounter.tag === "BUTTON" &&
+      belowCounter.nveId.length > 0 &&
+      belowCounter.text.length > 0 &&
+      !belowCounter.disabled &&
+      belowCounter.tid !== "ks-counter-reset" &&
+      belowCounter.tid !== "ks-btn-disabled",
+    `Expected downward move from counter shelf into an enabled button in ks-buttons-shelf, got ${JSON.stringify(belowCounter)}`
+  );
 
   // Move left from counter-inc back into `ks-sidebar` -> remembers `ks-nav-overview`!
   await evalJs(cdp, `document.getElementById("ks-counter-inc").focus()`);
@@ -244,6 +262,41 @@ export async function runTvGamepadE2eSuite({
     () => Boolean(document.querySelector('[data-testid="section-overlays"]'))
   );
 
+  // Keyboard Escape in TV mode defers to native CloseWatcher for both Modal Dialog and Popover
+  // without popping Overlays back to Overview.
+  await clickElement(cdp, `document.querySelector('[data-testid="ks-open-dialog"]')`, "Open Dialog for TV Escape");
+  await waitForCondition(
+    cdp,
+    "Dialog open for TV keyboard Escape check",
+    () => Boolean(document.querySelector('[data-testid="ks-dialog"]')?.matches(":modal"))
+  );
+  await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await waitForCondition(
+    cdp,
+    "TV keyboard Escape dismissed modal Dialog natively",
+    () => !document.querySelector('[data-testid="ks-dialog"]')
+  );
+  assert(
+    await evalJs(cdp, `Boolean(document.querySelector('[data-testid="section-overlays"]'))`),
+    "Keyboard Escape dismissing modal Dialog must NOT pop Overlays section"
+  );
+  await clickElement(cdp, `document.querySelector('[data-testid="ks-popover-trigger"]')`, "Open Popover for TV Escape");
+  await waitForCondition(
+    cdp,
+    "Popover open for TV keyboard Escape check",
+    () => Boolean(document.querySelector('[data-testid="ks-popover-content"]')?.matches(":popover-open"))
+  );
+  await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await waitForCondition(
+    cdp,
+    "TV keyboard Escape dismissed Popover natively",
+    () => !document.querySelector('[data-testid="ks-popover-content"]')?.matches(":popover-open")
+  );
+  assert(
+    await evalJs(cdp, `Boolean(document.querySelector('[data-testid="section-overlays"]'))`),
+    "Keyboard Escape dismissing Popover must NOT pop Overlays section"
+  );
+
   // Text input safety: typing + ArrowLeft/Right stay inside `ks-search-input`; Escape blurs without popping section!
   await typeIntoInput(cdp, `document.querySelector('[data-testid="ks-search-input"]')`, "dialog", "TV search input");
   await pressKey(cdp, { key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 });
@@ -254,7 +307,7 @@ export async function runTvGamepadE2eSuite({
     await evalJs(cdp, `Boolean(document.querySelector('[data-testid="section-overlays"]'))`),
     "First Escape inside text input must NOT pop section"
   );
-  // Clear search filter and return to Overview via live topbar toggle check.
+  // Clear search filter and return to Overview via Escape.
   await evalJs(cdp, `document.querySelector('[data-testid="ks-search-clear"]')?.click()`);
   await waitForCondition(
     cdp,
@@ -266,6 +319,12 @@ export async function runTvGamepadE2eSuite({
     cdp,
     "Second Escape popped Overlays back to Overview",
     () => Boolean(document.querySelector('[data-testid="section-overview"]'))
+  );
+  // Desktop root Escape at Overview must PassThrough (not prevented) when no overlay/route remains.
+  const desktopRootEsc = await sendTvRemoteKey(cdp, evalJs, { key: "Escape", code: "Escape", keyCode: 27 });
+  assert(
+    !desktopRootEsc.prevented,
+    `Desktop root Escape at Overview must not be swallowed: ${JSON.stringify(desktopRootEsc)}`
   );
 
   // Live topbar toggle OFF -> releases WebTvController cleanly (zero Rc leak) and stops intercepting ArrowRight.
@@ -302,26 +361,47 @@ export async function runTvGamepadE2eSuite({
     await evalJs(cdp, `window.__mockGamepad.connect()`);
     await nextFrames(cdp, evalJs, 2);
 
-    // 1. D-Pad Right (button 15) & Left (button 14) move DOM focus across sidebar -> counter shelf.
+    const pulseGamepadButton = async (btn, desc, cond) => {
+      await evalJs(cdp, `window.__mockGamepad.setButton(${btn}, true)`);
+      await waitForCondition(cdp, desc, cond);
+      await evalJs(cdp, `window.__mockGamepad.setButton(${btn}, false)`);
+      await nextFrames(cdp, evalJs, 2);
+    };
+
+    // 1. D-Pad Right (15), Left (14), Down (13), and Up (12) move DOM focus across sidebar & counter shelf.
     await evalJs(cdp, `document.getElementById("ks-nav-overview").focus()`);
-    await evalJs(cdp, `window.__mockGamepad.setButton(15, true)`);
-    await waitForCondition(
-      cdp,
+    await pulseGamepadButton(
+      15,
       "Gamepad D-Pad Right (btn 15) moved focus to ks-counter-inc",
       () => document.activeElement?.id === "ks-counter-inc"
     );
-    await evalJs(cdp, `window.__mockGamepad.setButton(15, false)`);
-    await nextFrames(cdp, evalJs, 2);
+    await pulseGamepadButton(
+      14,
+      "Gamepad D-Pad Left (btn 14) returned focus to ks-nav-overview",
+      () => document.activeElement?.id === "ks-nav-overview"
+    );
+    await pulseGamepadButton(
+      13,
+      "Gamepad D-Pad Down (btn 13) moved focus to ks-nav-forms",
+      () => document.activeElement?.id === "ks-nav-forms"
+    );
+    await pulseGamepadButton(
+      12,
+      "Gamepad D-Pad Up (btn 12) returned focus to ks-nav-overview",
+      () => document.activeElement?.id === "ks-nav-overview"
+    );
+    await pulseGamepadButton(
+      15,
+      "Gamepad D-Pad Right (btn 15) returned focus to ks-counter-inc",
+      () => document.activeElement?.id === "ks-counter-inc"
+    );
 
     // 2. Gamepad A (button 0) activates focused `#ks-counter-inc` (Count: 1 -> Count: 2).
-    await evalJs(cdp, `window.__mockGamepad.setButton(0, true)`);
-    await waitForCondition(
-      cdp,
+    await pulseGamepadButton(
+      0,
       "Gamepad A (btn 0) incremented Kitchen Sink counter to Count: 2",
       () => (document.getElementById("app")?.innerText || "").includes("Count: 2")
     );
-    await evalJs(cdp, `window.__mockGamepad.setButton(0, false)`);
-    await nextFrames(cdp, evalJs, 2);
 
     // 3. Analog left stick deadzone: small tilt 0.15 MUST NOT move focus even while rAF polls!
     const pollsBeforeDeadzone = await evalJs(cdp, `window.__mockGamepad.pollCount()`);
@@ -363,12 +443,6 @@ export async function runTvGamepadE2eSuite({
     await nextFrames(cdp, evalJs, 2);
 
     // 5. Gamepad RB (button 5 -> ChannelUp) & LB (button 4 -> ChannelDown) switch Kitchen Sink sections!
-    const pulseGamepadButton = async (btn, desc, cond) => {
-      await evalJs(cdp, `window.__mockGamepad.setButton(${btn}, true)`);
-      await waitForCondition(cdp, desc, cond);
-      await evalJs(cdp, `window.__mockGamepad.setButton(${btn}, false)`);
-      await nextFrames(cdp, evalJs, 2);
-    };
     await pulseGamepadButton(5, "RB switched Overview -> Forms", () =>
       Boolean(document.querySelector('[data-testid="section-forms"]'))
     );
@@ -385,16 +459,74 @@ export async function runTvGamepadE2eSuite({
       Boolean(document.querySelector('[data-testid="section-overlays"]'))
     );
 
-    // 6. Gamepad A opens Modal Dialog; D-Pad stays trapped inside modal; Gamepad B dismisses dialog;
-    //    second Gamepad B returns from Overlays to Overview!
+    // 6. Gamepad B inside a focused text input blurs it first (closing OSK) without popping Overlays.
+    await evalJs(cdp, `document.querySelector('[data-testid="ks-search-input"]')?.focus()`);
+    assert(
+      (await activeTid()) === "ks-search-input",
+      "Expected ks-search-input focused before Gamepad B blur check"
+    );
+    await pulseGamepadButton(
+      1,
+      "Gamepad B blurred focused ks-search-input",
+      () => document.activeElement?.getAttribute("data-testid") !== "ks-search-input"
+    );
+    assert(
+      await evalJs(cdp, `Boolean(document.querySelector('[data-testid="section-overlays"]'))`),
+      "Gamepad B blurring text input must NOT pop Overlays section"
+    );
+
+    // 7. Gamepad A opens Popover; Gamepad B dismisses Popover without popping Overlays.
+    await evalJs(cdp, `document.querySelector('[data-testid="ks-popover-trigger"]')?.focus()`);
+    await pulseGamepadButton(0, "Gamepad A opened Popover", () =>
+      Boolean(document.querySelector('[data-testid="ks-popover-content"]')?.matches(":popover-open"))
+    );
+    await pulseGamepadButton(1, "Gamepad B dismissed Popover cleanly", () =>
+      !document.querySelector('[data-testid="ks-popover-content"]')?.matches(":popover-open")
+    );
+    assert(
+      await evalJs(cdp, `Boolean(document.querySelector('[data-testid="section-overlays"]'))`),
+      "Gamepad B dismissing Popover must NOT pop Overlays section"
+    );
+
+    // 8. Gamepad A opens Modal Dialog; held D-Pad Down (13) and Up (12) are actually polled across
+    //    >= 3 rAF ticks and stay trapped inside modal; Gamepad B dismisses dialog; second Gamepad B
+    //    returns from Overlays to Overview!
     await evalJs(cdp, `document.getElementById("ks-open-dialog").focus()`);
     await pulseGamepadButton(0, "Gamepad A opened modal Dialog", () =>
       Boolean(document.querySelector('[data-testid="ks-dialog"]')?.matches(":modal"))
     );
-    await pulseGamepadButton(13, "Gamepad D-Pad Down stays trapped inside modal Dialog", () => {
-      const dlg = document.querySelector('[data-testid="ks-dialog"]');
-      return Boolean(dlg && dlg.contains(document.activeElement));
-    });
+    for (const [btn, label] of [
+      [13, "Down (13)"],
+      [12, "Up (12)"],
+    ]) {
+      const pollsBefore = await evalJs(cdp, `window.__mockGamepad.pollCount()`);
+      await evalJs(
+        cdp,
+        `window.__tvTrapTargetPolls = ${pollsBefore + 3}; window.__mockGamepad.setButton(${btn}, true);`
+      );
+      await waitForCondition(
+        cdp,
+        `Gamepad D-Pad ${label} polled >= 3 frames inside modal Dialog`,
+        () => window.__mockGamepad.pollCount() >= window.__tvTrapTargetPolls
+      );
+      const trapState = await evalJs(
+        cdp,
+        `(() => {
+          const dlg = document.querySelector('[data-testid="ks-dialog"]');
+          return {
+            trapped: Boolean(dlg && dlg.contains(document.activeElement)),
+            polls: window.__mockGamepad.pollCount(),
+            active: document.activeElement?.getAttribute("data-testid") || document.activeElement?.id || "",
+          };
+        })()`
+      );
+      await evalJs(cdp, `window.__mockGamepad.setButton(${btn}, false)`);
+      await nextFrames(cdp, evalJs, 2);
+      assert(
+        trapState.trapped && trapState.polls >= pollsBefore + 3,
+        `Modal focus trap violated for Gamepad D-Pad ${label}: ${JSON.stringify(trapState)}`
+      );
+    }
     await pulseGamepadButton(1, "Gamepad B dismissed modal Dialog cleanly", () =>
       !document.querySelector('[data-testid="ks-dialog"]')
     );
@@ -536,10 +668,27 @@ export async function runTvGamepadE2eSuite({
       Boolean(document.querySelector('[data-testid="section-overview"]'))
     );
 
-    // Navigate to Overlays, open modal dialog, then dismiss via Tizen Return/Back (`10009`),
+    // Navigate to Overlays, dismiss Popover via Tizen 10009, open modal dialog, dismiss via 10009,
     // then pop Overlays back to Overview via second `10009`!
     await clickElement(cdp, `document.querySelector('[data-testid="ks-nav-overlays"]')`, "Nav Overlays for Tizen 10009");
     await waitForCondition(cdp, "Overlays mounted", () => Boolean(document.querySelector('[data-testid="section-overlays"]')));
+    await clickElement(cdp, `document.querySelector('[data-testid="ks-popover-trigger"]')`, "Open Popover for Tizen 10009");
+    await waitForCondition(
+      cdp,
+      "Popover open for Tizen 10009",
+      () => Boolean(document.querySelector('[data-testid="ks-popover-content"]')?.matches(":popover-open"))
+    );
+    const tizenBackPop = await sendTvRemoteKey(cdp, evalJs, { key: "Unidentified", keyCode: 10009 });
+    assert(tizenBackPop.prevented, "Tizen 10009 Back must preventDefault when dismissing popover");
+    await waitForCondition(
+      cdp,
+      "Tizen 10009 closed Popover",
+      () => !document.querySelector('[data-testid="ks-popover-content"]')?.matches(":popover-open")
+    );
+    assert(
+      await evalJs(cdp, `Boolean(document.querySelector('[data-testid="section-overlays"]'))`),
+      "Tizen 10009 dismissing Popover must NOT pop Overlays section"
+    );
     await clickElement(cdp, `document.querySelector('[data-testid="ks-open-dialog"]')`, "Open Dialog for Tizen 10009");
     await waitForCondition(cdp, "Dialog open", () => Boolean(document.querySelector('[data-testid="ks-dialog"]')?.matches(":modal")));
     const tizenBackDlg = await sendTvRemoteKey(cdp, evalJs, { key: "Unidentified", keyCode: 10009 });

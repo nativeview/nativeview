@@ -2,6 +2,7 @@
 //! (`?tv=1`, auto-enabled on TV browsers, or live-toggled via `#nve-tv-toggle` / `set_tv_mode`).
 
 use std::cell::RefCell;
+use std::fmt::Write as _;
 use std::rc::{Rc, Weak};
 
 use nve_example_kitchen_sink::state::next_theme_mode;
@@ -14,6 +15,64 @@ use crate::session::WebAppSession;
 use crate::wasm_api::WebAppController;
 use crate::wasm_snapshot::{window_search, SnapshotTrigger};
 
+const MAX_ACTION_LOG: usize = 64;
+
+/// Fixed-capacity ring buffer of recent [`RemoteAction`]s (zero per-press heap allocation).
+struct ActionRing {
+    buf: [Option<RemoteAction>; MAX_ACTION_LOG],
+    head: usize,
+    len: usize,
+}
+
+impl ActionRing {
+    const fn new() -> Self {
+        Self {
+            buf: [None; MAX_ACTION_LOG],
+            head: 0,
+            len: 0,
+        }
+    }
+
+    fn push(&mut self, action: RemoteAction) {
+        let idx = if self.len < MAX_ACTION_LOG {
+            let i = (self.head + self.len) % MAX_ACTION_LOG;
+            self.len += 1;
+            i
+        } else {
+            let i = self.head;
+            self.head = (self.head + 1) % MAX_ACTION_LOG;
+            i
+        };
+        self.buf[idx] = Some(action);
+    }
+
+    fn last(&self) -> Option<RemoteAction> {
+        if self.len == 0 {
+            None
+        } else {
+            self.buf[(self.head + self.len - 1) % MAX_ACTION_LOG]
+        }
+    }
+
+    fn clear(&mut self) {
+        self.head = 0;
+        self.len = 0;
+    }
+
+    fn format_csv(&self) -> String {
+        let mut out = String::new();
+        for offset in 0..self.len {
+            if let Some(action) = self.buf[(self.head + offset) % MAX_ACTION_LOG] {
+                if !out.is_empty() {
+                    out.push(',');
+                }
+                let _ = write!(&mut out, "{action:?}");
+            }
+        }
+        out
+    }
+}
+
 struct TvInner {
     container: web_sys::Element,
     session: Weak<RefCell<WebAppSession>>,
@@ -21,8 +80,7 @@ struct TvInner {
     controller: Option<WebTvController>,
     last_released: Option<WeakWebTvController>,
     platform: WebTvPlatform,
-    last_action: String,
-    action_log: Vec<String>,
+    action_log: ActionRing,
 }
 
 /// Shared handle to a mounted surface's optional [`WebTvController`].
@@ -62,23 +120,6 @@ fn should_auto_enable_tv(window: &web_sys::Window, platform: WebTvPlatform) -> b
     query_tv_override(window).unwrap_or(platform != WebTvPlatform::Standard)
 }
 
-fn has_open_overlay() -> bool {
-    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
-        return false;
-    };
-    let has_dialog = doc
-        .query_selector("dialog[open]")
-        .ok()
-        .flatten()
-        .is_some();
-    let has_popover = doc
-        .query_selector("[popover]:popover-open")
-        .ok()
-        .flatten()
-        .is_some();
-    has_dialog || has_popover
-}
-
 fn sync_dom_tv_attrs(container: &web_sys::Element, enabled: bool, platform: WebTvPlatform) {
     if enabled {
         let _ = container.set_attribute("data-nve-tv-mode", "1");
@@ -91,6 +132,36 @@ fn sync_dom_tv_attrs(container: &web_sys::Element, enabled: bool, platform: WebT
         .and_then(|d| d.get_element_by_id("nve-tv-toggle"))
     {
         let _ = btn.set_attribute("data-active", if enabled { "true" } else { "false" });
+    }
+}
+
+/// Defers removing the TV key interceptor from `WebBackend` when teardown runs re-entrantly
+/// while `session` is mutably borrowed on the call stack.
+fn defer_tv_uninstall(
+    session: Rc<RefCell<WebAppSession>>,
+    tv: WebTvController,
+    owner_key: usize,
+    attempt: u8,
+) {
+    const MAX_ATTEMPTS: u8 = 16;
+    if attempt >= MAX_ATTEMPTS {
+        return;
+    }
+    let task = move || {
+        let uninstalled = if let Ok(mut guard) = session.try_borrow_mut() {
+            tv.uninstall(guard.backend_mut());
+            true
+        } else {
+            false
+        };
+        if !uninstalled {
+            defer_tv_uninstall(session, tv, owner_key, attempt.saturating_add(1));
+        }
+    };
+    if attempt < 4 {
+        nve_backend_web::microtask::enqueue_microtask(owner_key, task);
+    } else {
+        nve_backend_web::microtask::enqueue_macrotask(owner_key, task);
     }
 }
 
@@ -122,12 +193,47 @@ fn mutate_kitchen_sink(
 
 impl TvHandle {
     fn set_enabled(&self, enabled: bool) -> bool {
+        if !enabled {
+            let (taken, session_opt, container, platform) = {
+                let Ok(mut st) = self.0.try_borrow_mut() else {
+                    return false;
+                };
+                (
+                    st.controller.take(),
+                    st.session.upgrade(),
+                    st.container.clone(),
+                    st.platform,
+                )
+            };
+            if let Some(tv) = taken {
+                let probe = tv.downgrade();
+                // Always halt gamepad rAF polling and release action handler captures immediately,
+                // even if `session` is dropped or re-entrantly borrowed.
+                tv.disable_gamepad();
+                tv.clear_action_handler();
+                if let Some(session) = session_opt {
+                    if let Ok(mut guard) = session.try_borrow_mut() {
+                        tv.uninstall(guard.backend_mut());
+                    } else {
+                        let owner_key = Rc::as_ptr(&self.0) as usize;
+                        defer_tv_uninstall(session, tv.clone(), owner_key, 0);
+                    }
+                }
+                drop(tv);
+                if let Ok(mut st) = self.0.try_borrow_mut() {
+                    st.last_released = Some(probe);
+                }
+            }
+            sync_dom_tv_attrs(&container, false, platform);
+            return false;
+        }
+
         let (session_opt, platform, container, snapshot_trigger) = {
             let Ok(st) = self.0.try_borrow() else {
                 return false;
             };
-            if st.controller.is_some() == enabled {
-                return enabled;
+            if st.controller.is_some() {
+                return true;
             }
             (
                 st.session.upgrade(),
@@ -140,133 +246,103 @@ impl TvHandle {
             return false;
         };
 
-        if enabled {
-            let config = WebTvConfig {
-                gamepad: true,
-                register_platform_keys: true,
-                ..WebTvConfig::for_platform(platform)
+        let config = WebTvConfig {
+            gamepad: true,
+            register_platform_keys: true,
+            ..WebTvConfig::for_platform(platform)
+        };
+        let tv = {
+            let Ok(mut guard) = session.try_borrow_mut() else {
+                return false;
             };
-            let tv = {
-                let Ok(mut guard) = session.try_borrow_mut() else {
-                    return false;
-                };
-                WebTvController::install(guard.backend_mut(), config)
-            };
-            let handle_weak = Rc::downgrade(&self.0);
-            let session_weak = Rc::downgrade(&session);
-            let container_for_cb = container.clone();
-            tv.set_action_handler(move |action, _node| {
-                let name = format!("{action:?}");
-                if let Some(inner_rc) = handle_weak.upgrade()
-                    && let Ok(mut inner) = inner_rc.try_borrow_mut()
-                {
-                    inner.last_action = name.clone();
-                    inner.action_log.push(name.clone());
+            WebTvController::install(guard.backend_mut(), config)
+        };
+        let handle_weak = Rc::downgrade(&self.0);
+        let session_weak = Rc::downgrade(&session);
+        tv.set_action_handler(move |action, _node| {
+            if let Some(inner_rc) = handle_weak.upgrade()
+                && let Ok(mut inner) = inner_rc.try_borrow_mut()
+            {
+                inner.action_log.push(action);
+            }
+            match action {
+                RemoteAction::ChannelUp => {
+                    mutate_kitchen_sink(&session_weak, &snapshot_trigger, |st| {
+                        st.active_section = st.active_section.next();
+                        true
+                    });
+                    true
                 }
-                let _ = container_for_cb.set_attribute("data-nve-tv-last-action", &name);
-                match action {
-                    RemoteAction::ChannelUp => {
-                        mutate_kitchen_sink(&session_weak, &snapshot_trigger, |st| {
-                            st.active_section = st.active_section.next();
-                            true
-                        });
+                RemoteAction::ChannelDown => {
+                    mutate_kitchen_sink(&session_weak, &snapshot_trigger, |st| {
+                        st.active_section = st.active_section.prev();
                         true
-                    }
-                    RemoteAction::ChannelDown => {
-                        mutate_kitchen_sink(&session_weak, &snapshot_trigger, |st| {
-                            st.active_section = st.active_section.prev();
-                            true
-                        });
+                    });
+                    true
+                }
+                RemoteAction::ColorRed => {
+                    mutate_kitchen_sink(&session_weak, &snapshot_trigger, |st| {
+                        st.theme_mode = next_theme_mode(st.theme_mode);
                         true
-                    }
-                    RemoteAction::ColorRed => {
-                        mutate_kitchen_sink(&session_weak, &snapshot_trigger, |st| {
-                            st.theme_mode = next_theme_mode(st.theme_mode);
-                            true
-                        });
+                    });
+                    true
+                }
+                RemoteAction::ColorGreen => {
+                    mutate_kitchen_sink(&session_weak, &snapshot_trigger, |st| {
+                        st.density = st.density.next();
                         true
-                    }
-                    RemoteAction::ColorGreen => {
-                        mutate_kitchen_sink(&session_weak, &snapshot_trigger, |st| {
-                            st.density = st.density.next();
-                            true
-                        });
+                    });
+                    true
+                }
+                RemoteAction::ColorYellow => {
+                    mutate_kitchen_sink(&session_weak, &snapshot_trigger, |st| {
+                        st.locale = st.locale.next();
                         true
-                    }
-                    RemoteAction::ColorYellow => {
-                        mutate_kitchen_sink(&session_weak, &snapshot_trigger, |st| {
-                            st.locale = st.locale.next();
-                            true
-                        });
+                    });
+                    true
+                }
+                RemoteAction::ColorBlue => {
+                    mutate_kitchen_sink(&session_weak, &snapshot_trigger, |st| {
+                        st.reduced_motion = !st.reduced_motion;
                         true
-                    }
-                    RemoteAction::ColorBlue => {
-                        mutate_kitchen_sink(&session_weak, &snapshot_trigger, |st| {
-                            st.reduced_motion = !st.reduced_motion;
-                            true
-                        });
-                        true
-                    }
-                    RemoteAction::Back => {
-                        if has_open_overlay() {
+                    });
+                    true
+                }
+                RemoteAction::Back => {
+                    let popped = mutate_kitchen_sink(&session_weak, &snapshot_trigger, |st| {
+                        if st.active_section == GallerySection::Overview {
                             return false;
                         }
-                        let popped = mutate_kitchen_sink(&session_weak, &snapshot_trigger, |st| {
-                            if st.active_section == GallerySection::Overview {
-                                return false;
-                            }
-                            st.active_section = GallerySection::Overview;
-                            true
-                        });
-                        if !popped {
-                            let _ = nve_tv_web::platform::exit_to_platform(platform);
-                        }
+                        st.active_section = GallerySection::Overview;
                         true
-                    }
-                    RemoteAction::Exit => {
-                        let _ = nve_tv_web::platform::exit_to_platform(platform);
-                        true
-                    }
-                    RemoteAction::Play
-                    | RemoteAction::Pause
-                    | RemoteAction::PlayPause
-                    | RemoteAction::Stop
-                    | RemoteAction::Rewind
-                    | RemoteAction::FastForward
-                    | RemoteAction::TrackNext
-                    | RemoteAction::TrackPrevious
-                    | RemoteAction::Info
-                    | RemoteAction::Guide
-                    | RemoteAction::Menu
-                    | RemoteAction::ContextMenu => true,
-                    RemoteAction::Select | RemoteAction::Digit(_) | RemoteAction::Move(_) => false,
+                    });
+                    popped || nve_tv_web::platform::exit_to_platform(platform)
                 }
-            });
-            if let Ok(mut st) = self.0.try_borrow_mut() {
-                st.controller = Some(tv);
-                st.last_released = None;
+                RemoteAction::Play
+                | RemoteAction::Pause
+                | RemoteAction::PlayPause
+                | RemoteAction::Stop
+                | RemoteAction::Rewind
+                | RemoteAction::FastForward
+                | RemoteAction::TrackNext
+                | RemoteAction::TrackPrevious
+                | RemoteAction::Info
+                | RemoteAction::Guide
+                | RemoteAction::Menu
+                | RemoteAction::ContextMenu => true,
+                // Delegate `Exit` to `nve-tv-web`'s default platform-exit fallback.
+                RemoteAction::Exit
+                | RemoteAction::Select
+                | RemoteAction::Digit(_)
+                | RemoteAction::Move(_) => false,
             }
-            sync_dom_tv_attrs(&container, true, platform);
-            true
-        } else {
-            let taken = self
-                .0
-                .try_borrow_mut()
-                .ok()
-                .and_then(|mut st| st.controller.take());
-            if let Some(tv) = taken {
-                let probe = tv.downgrade();
-                if let Ok(mut guard) = session.try_borrow_mut() {
-                    tv.uninstall(guard.backend_mut());
-                }
-                drop(tv);
-                if let Ok(mut st) = self.0.try_borrow_mut() {
-                    st.last_released = Some(probe);
-                }
-            }
-            sync_dom_tv_attrs(&container, false, platform);
-            false
+        });
+        if let Ok(mut st) = self.0.try_borrow_mut() {
+            st.controller = Some(tv);
+            st.last_released = None;
         }
+        sync_dom_tv_attrs(&container, true, platform);
+        true
     }
 }
 
@@ -289,8 +365,7 @@ pub(crate) fn maybe_attach_tv(
         controller: None,
         last_released: None,
         platform,
-        last_action: String::new(),
-        action_log: Vec::new(),
+        action_log: ActionRing::new(),
     })));
     if should_auto_enable_tv(window, platform) {
         handle.set_enabled(true);
@@ -301,7 +376,7 @@ pub(crate) fn maybe_attach_tv(
 }
 
 /// Cleanly uninstalls any active [`WebTvController`] during surface teardown/unmount.
-pub(crate) fn teardown_tv(tv_state: &Option<TvHandle>, _session: &Rc<RefCell<WebAppSession>>) {
+pub(crate) fn teardown_tv(tv_state: &Option<TvHandle>) {
     if let Some(handle) = tv_state {
         handle.set_enabled(false);
     }
@@ -333,14 +408,18 @@ impl WebAppController {
     pub fn tv_last_action(&self) -> String {
         self.tv_state
             .as_ref()
-            .and_then(|tv| tv.0.try_borrow().ok().map(|st| st.last_action.clone()))
+            .and_then(|tv| {
+                tv.0.try_borrow()
+                    .ok()
+                    .and_then(|st| st.action_log.last().map(|a| format!("{a:?}")))
+            })
             .unwrap_or_default()
     }
 
     pub fn tv_action_log(&self) -> String {
         self.tv_state
             .as_ref()
-            .and_then(|tv| tv.0.try_borrow().ok().map(|st| st.action_log.join(",")))
+            .and_then(|tv| tv.0.try_borrow().ok().map(|st| st.action_log.format_csv()))
             .unwrap_or_default()
     }
 
@@ -348,9 +427,7 @@ impl WebAppController {
         if let Some(tv) = self.tv_state.as_ref()
             && let Ok(mut st) = tv.0.try_borrow_mut()
         {
-            st.last_action.clear();
             st.action_log.clear();
-            let _ = st.container.remove_attribute("data-nve-tv-last-action");
         }
     }
 

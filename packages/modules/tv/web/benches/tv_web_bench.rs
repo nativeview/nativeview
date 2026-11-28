@@ -71,6 +71,7 @@ mod native {
                         black_box("BUTTON"),
                         black_box(""),
                         true,
+                        false,
                     );
                     score += usize::from(act == SelectActivation::Native);
                 }

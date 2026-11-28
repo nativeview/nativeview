@@ -17,10 +17,12 @@ use crate::html::{
 
 /// Resolves the HTML `tabindex` emitted for a node with an [`Interaction`] row: explicit
 /// `tab_index` always wins; otherwise a non-disabled `focusable(true)` node on a non-natively-
-/// focusable HTML tag (such as `<div role="tab">`) gets `tabindex="0"` in both SSR and live DOM.
+/// focusable HTML tag (such as `<div role="tab">` or an `<a>` without a valid non-empty `href`)
+/// gets `tabindex="0"` in both SSR and live DOM.
 #[inline]
 pub(crate) fn effective_tab_index(
     tag: &str,
+    has_href: bool,
     focusable: bool,
     disabled: bool,
     explicit: Option<i16>,
@@ -29,7 +31,7 @@ pub(crate) fn effective_tab_index(
         return explicit;
     }
     let native_focusable = tag.eq_ignore_ascii_case("button")
-        || tag.eq_ignore_ascii_case("a")
+        || (tag.eq_ignore_ascii_case("a") && has_href)
         || tag.eq_ignore_ascii_case("input")
         || tag.eq_ignore_ascii_case("select")
         || tag.eq_ignore_ascii_case("textarea")
@@ -68,9 +70,11 @@ pub(crate) fn write_core_ssr_attrs(store: &NodeStore, id: NodeId, tag: &str, out
             write_attr(NVE_STREAM_SLOT_ROLE_ATTR, role.as_attr(), out);
         }
     }
+    let mut has_href = false;
     if let Some(link) = store.try_row::<Link>(id) {
         let href = link.href();
         if is_safe_web_url(href) {
+            has_href = !href.is_empty();
             write_attr("href", href, out);
         }
         let is_blank = link.target() == LinkTarget::Blank;
@@ -155,9 +159,13 @@ pub(crate) fn write_core_ssr_attrs(store: &NodeStore, id: NodeId, tag: &str, out
         if inter.disabled() {
             out.push_str(" disabled aria-disabled=\"true\"");
         }
-        if let Some(ti_idx) =
-            effective_tab_index(tag, inter.focusable(), inter.disabled(), inter.tab_index())
-        {
+        if let Some(ti_idx) = effective_tab_index(
+            tag,
+            has_href,
+            inter.focusable(),
+            inter.disabled(),
+            inter.tab_index(),
+        ) {
             let _ = write!(out, " tabindex=\"{ti_idx}\"");
         }
         if !inter.disabled() && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown {

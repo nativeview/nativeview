@@ -23,6 +23,8 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+#[cfg(test)]
+mod dispatch_tests;
 #[cfg(target_arch = "wasm32")]
 mod dom;
 #[cfg(target_arch = "wasm32")]
@@ -76,10 +78,18 @@ impl WebTvConfig {
 /// How a Select activates the focused element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectActivation {
-    /// The browser activates it natively (Enter on a focused link / button): let the key through.
+    /// The browser activates the focused native control (`Enter` on a focused link, button,
+    /// summary, or submit/button input): return [`WebKeyDisposition::ConsumedAllowDefault`] so
+    /// the browser fires its single native `click` without also dispatching a duplicate Dioxus
+    /// `KeyDown("Enter")`.
     Native,
+    /// Pass `Enter` all the way through ([`WebKeyDisposition::PassThrough`]) so an expanded
+    /// composite button (`<button aria-expanded="true">`, e.g. an open `DropdownMenu` trigger)
+    /// receives `KeyDown("Enter")` to select its active item.
+    PassThrough,
     /// Dispatch a synthetic `click()` (remote OK keys, gamepad A, non-native focusables, and
-    /// elements that do not hold DOM focus).
+    /// elements that do not hold DOM focus) and return
+    /// [`WebKeyDisposition::ConsumedPreventDefault`].
     SyntheticClick,
     /// Open a native `<select>` picker (`showPicker()`).
     ShowPicker,
@@ -88,8 +98,14 @@ pub enum SelectActivation {
 impl SelectActivation {
     /// `tag_name` is the uppercase DOM tag; `input_type` the `<input type>` (else empty);
     /// `holds_dom_focus` whether the element is `document.activeElement` (only then does the
-    /// browser's own Enter activation reach it).
-    pub fn for_target(key: &str, tag_name: &str, input_type: &str, holds_dom_focus: bool) -> Self {
+    /// browser's own Enter activation reach it); `aria_expanded` whether `aria-expanded="true"`.
+    pub fn for_target(
+        key: &str,
+        tag_name: &str,
+        input_type: &str,
+        holds_dom_focus: bool,
+        aria_expanded: bool,
+    ) -> Self {
         let enter_activates = match tag_name {
             "SELECT" => return Self::ShowPicker,
             "A" | "BUTTON" | "SUMMARY" => true,
@@ -99,7 +115,11 @@ impl SelectActivation {
             _ => false,
         };
         if key == "Enter" && enter_activates && holds_dom_focus {
-            Self::Native
+            if aria_expanded && tag_name == "BUTTON" {
+                Self::PassThrough
+            } else {
+                Self::Native
+            }
         } else {
             Self::SyntheticClick
         }
@@ -420,21 +440,63 @@ impl Inner {
         key: &str,
         target: Option<E>,
     ) -> WebKeyDisposition {
+        #[cfg(target_arch = "wasm32")]
+        let on_back_overlay = dom::handle_back_overlay;
+        #[cfg(not(target_arch = "wasm32"))]
+        let on_back_overlay = |_: &str| rules::BackOverlayOutcome::NoOverlay;
+        self.dispatch_action_with(
+            action,
+            focused,
+            key,
+            target,
+            on_back_overlay,
+            platform::exit_to_platform,
+        )
+    }
+
+    fn dispatch_action_with<E: ActivationTarget>(
+        &self,
+        action: RemoteAction,
+        focused: Option<NodeId>,
+        key: &str,
+        target: Option<E>,
+        on_back_overlay: impl FnOnce(&str) -> rules::BackOverlayOutcome,
+        on_exit_platform: impl FnOnce(WebTvPlatform) -> bool,
+    ) -> WebKeyDisposition {
+        if action == RemoteAction::Back {
+            match on_back_overlay(key) {
+                rules::BackOverlayOutcome::NoOverlay => {}
+                rules::BackOverlayOutcome::Dismissed => {
+                    return WebKeyDisposition::ConsumedPreventDefault;
+                }
+                rules::BackOverlayOutcome::DeferNativeEscape => {
+                    return WebKeyDisposition::PassThrough;
+                }
+                rules::BackOverlayOutcome::BlockedByModal => {
+                    return if rules::should_synthetically_dismiss_back(key) {
+                        WebKeyDisposition::ConsumedPreventDefault
+                    } else {
+                        WebKeyDisposition::PassThrough
+                    };
+                }
+            }
+        }
         if self.call_handler(action, focused) {
             return WebKeyDisposition::ConsumedPreventDefault;
         }
-        #[cfg(target_arch = "wasm32")]
-        if action == RemoteAction::Back
-            && rules::should_synthetically_dismiss_back(key)
-            && dom::dismiss_top_overlay()
-        {
-            return WebKeyDisposition::ConsumedPreventDefault;
+        if action == RemoteAction::Exit {
+            return if on_exit_platform(self.platform) {
+                WebKeyDisposition::ConsumedPreventDefault
+            } else {
+                WebKeyDisposition::PassThrough
+            };
         }
         let (RemoteAction::Select, Some(el)) = (action, target) else {
             return WebKeyDisposition::PassThrough;
         };
         match el.activation(key) {
             SelectActivation::Native => WebKeyDisposition::ConsumedAllowDefault,
+            SelectActivation::PassThrough => WebKeyDisposition::PassThrough,
             SelectActivation::SyntheticClick => {
                 el.click();
                 WebKeyDisposition::ConsumedPreventDefault

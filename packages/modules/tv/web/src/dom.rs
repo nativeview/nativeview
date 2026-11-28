@@ -13,8 +13,9 @@ use nve_tv::{
 use wasm_bindgen::{JsCast, JsValue};
 
 use crate::rules::{
-    ActivationFacts, BackDialogDismissFacts, FocusableFacts, TrapFacts, is_hidden_visibility,
-    is_text_like_input_type,
+    ActivationFacts, BackDialogDismissFacts, BackOverlayOutcome, FocusableFacts, TrapFacts,
+    can_dismiss_popover, is_hidden_visibility, is_text_like_input_type,
+    should_synthetically_dismiss_back,
 };
 use crate::{ActivationTarget, SelectActivation};
 
@@ -269,59 +270,74 @@ pub(crate) fn active_text_input() -> TextInputContext {
     TextInputContext::from_flags(editable, editable)
 }
 
-/// Dismisses the topmost open top-layer overlay (`[popover]:popover-open`, else `<dialog open>`)
-/// for TV remote Back (`10009` / `461` / `GoBack`) and gamepad `B` inputs. Closing via native
-/// `hidePopover()` / `dialog.close()` fires the standard `toggle` / `close` DOM events so NVE's
-/// overlay bridges update framework state identically to keyboard `Escape`.
-pub(crate) fn dismiss_top_overlay() -> bool {
+fn dialog_can_dismiss(dialog: &web_sys::HtmlDialogElement, modal: bool) -> bool {
+    let el: &web_sys::Element = dialog.as_ref();
+    let rect = el.get_bounding_client_rect();
+    let closed_by = el.get_attribute("closedby");
+    BackDialogDismissFacts {
+        open: dialog.open(),
+        modal,
+        closed_by: closed_by.as_deref(),
+        inert_or_hidden: has_ancestor(el, "[inert],[hidden]"),
+        rendered: rect.width() > 0.0 || rect.height() > 0.0,
+    }
+    .can_dismiss()
+}
+
+/// Evaluates top-layer overlays (`[popover]:popover-open`, `<dialog open>`) on `Back` before the
+/// application's action handler runs. For keyboard `Escape`, returns
+/// [`BackOverlayOutcome::DeferNativeEscape`] so the browser's built-in CloseWatcher dismisses the
+/// overlay; for TV remote Back (`10009` / `461` / `GoBack`) and gamepad `B`, calls `hidePopover()`
+/// or `dialog.close()` so NVE's native event bridges update state identically.
+pub(crate) fn handle_back_overlay(key: &str) -> BackOverlayOutcome {
     let Some(doc) = document() else {
-        return false;
+        return BackOverlayOutcome::NoOverlay;
     };
-    let hide_top_popover = |root: Option<&web_sys::Element>| -> bool {
+    let synthetic = should_synthetically_dismiss_back(key);
+    let dismiss_popover_in = |root: Option<&web_sys::Element>| -> Option<BackOverlayOutcome> {
         let list = match root {
             Some(el) => el.query_selector_all("[popover]:popover-open").ok(),
             None => doc.query_selector_all("[popover]:popover-open").ok(),
-        };
-        let Some(popovers) = list else {
-            return false;
-        };
-        for i in (0..popovers.length()).rev() {
-            if let Some(el) = popovers
-                .item(i)
-                .and_then(|n| n.dyn_into::<web_sys::Element>().ok())
-                && !has_ancestor(&el, "[inert],[hidden]")
-                && let Some(hide) = method(&el, "hidePopover")
+        }?;
+        for i in (0..list.length()).rev() {
+            let Some(el) = list.item(i).and_then(|n| n.dyn_into::<web_sys::Element>().ok()) else {
+                continue;
+            };
+            let mode = el.get_attribute("popover");
+            if !can_dismiss_popover(mode.as_deref(), has_ancestor(&el, "[inert],[hidden]")) {
+                continue;
+            }
+            if !synthetic {
+                return Some(BackOverlayOutcome::DeferNativeEscape);
+            }
+            if let Some(hide) = method(&el, "hidePopover")
                 && hide.call0(&el).is_ok()
             {
-                return true;
+                return Some(BackOverlayOutcome::Dismissed);
             }
         }
-        false
+        None
     };
+
     let dialogs = doc.query_selector_all(DIALOG_TRAP_SELECTOR).ok();
     if let Some(modal) = topmost_trap(dialogs.clone()) {
         // When a modal dialog is open, dismiss nested popovers inside it before closing the dialog.
-        if hide_top_popover(Some(&modal)) {
-            return true;
+        if let Some(outcome) = dismiss_popover_in(Some(&modal)) {
+            return outcome;
         }
-        if let Some(dialog) = modal.dyn_ref::<web_sys::HtmlDialogElement>() {
-            let rect = modal.get_bounding_client_rect();
-            let closed_by = modal.get_attribute("closedby");
-            let facts = BackDialogDismissFacts {
-                open: dialog.open(),
-                closed_by: closed_by.as_deref(),
-                inert_or_hidden: has_ancestor(&modal, "[inert],[hidden]"),
-                rendered: rect.width() > 0.0 || rect.height() > 0.0,
-            };
-            if facts.can_dismiss() {
-                dialog.close();
-                return true;
+        if let Some(dialog) = modal.dyn_ref::<web_sys::HtmlDialogElement>()
+            && dialog_can_dismiss(dialog, true)
+        {
+            if !synthetic {
+                return BackOverlayOutcome::DeferNativeEscape;
             }
+            dialog.close();
+            return BackOverlayOutcome::Dismissed;
         }
-        return false;
+        return BackOverlayOutcome::BlockedByModal;
     }
-    if hide_top_popover(None) {
-        return true;
+    if let Some(outcome) = dismiss_popover_in(None) {
+        return outcome;
     }
     if let Some(dialogs) = dialogs {
         for i in (0..dialogs.length()).rev() {
@@ -331,22 +347,16 @@ pub(crate) fn dismiss_top_overlay() -> bool {
             else {
                 continue;
             };
-            let el: &web_sys::Element = dialog.as_ref();
-            let rect = el.get_bounding_client_rect();
-            let closed_by = el.get_attribute("closedby");
-            let facts = BackDialogDismissFacts {
-                open: dialog.open(),
-                closed_by: closed_by.as_deref(),
-                inert_or_hidden: has_ancestor(el, "[inert],[hidden]"),
-                rendered: rect.width() > 0.0 || rect.height() > 0.0,
-            };
-            if facts.can_dismiss() {
+            if dialog_can_dismiss(&dialog, false) {
+                if !synthetic {
+                    return BackOverlayOutcome::DeferNativeEscape;
+                }
                 dialog.close();
-                return true;
+                return BackOverlayOutcome::Dismissed;
             }
         }
     }
-    false
+    BackOverlayOutcome::NoOverlay
 }
 
 fn holds_dom_focus(el: &web_sys::Element) -> bool {
@@ -394,7 +404,16 @@ impl ActivationTarget for web_sys::Element {
             .dyn_ref::<web_sys::HtmlInputElement>()
             .map(web_sys::HtmlInputElement::type_)
             .unwrap_or_default();
-        SelectActivation::for_target(key, &self.tag_name(), &input_type, holds_dom_focus(self))
+        let aria_expanded = self
+            .get_attribute("aria-expanded")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
+        SelectActivation::for_target(
+            key,
+            &self.tag_name(),
+            &input_type,
+            holds_dom_focus(self),
+            aria_expanded,
+        )
     }
 
     fn click(&self) {

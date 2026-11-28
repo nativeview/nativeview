@@ -68,7 +68,7 @@ struct ActiveShell {
 
 fn teardown_active_shell(shell: ActiveShell) {
     #[cfg(feature = "app-kitchen-sink")]
-    crate::wasm_tv::teardown_tv(&shell.tv_state, &shell.session);
+    crate::wasm_tv::teardown_tv(&shell.tv_state);
     if let Ok(mut guard) = shell.session.try_borrow_mut() {
         guard.unbind_host();
     } else {
