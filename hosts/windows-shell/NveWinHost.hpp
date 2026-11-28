@@ -149,7 +149,9 @@ class NveWinHost {
   uint8_t external_drag_enter(float x, float y, std::span<const std::string> file_paths, std::string_view text = {});
   uint8_t external_drag_over(float x, float y);
   void external_drag_leave();
-  bool external_drop(float x, float y, std::span<const std::string> file_paths, std::string_view text = {});
+  /// Dispatches an external drop at `(x, y)` and returns the matched `NVE_DROP_EFFECT_*`
+  /// (`NVE_DROP_EFFECT_NONE` when rejected or dispatch failed).
+  uint8_t external_drop(float x, float y, std::span<const std::string> file_paths, std::string_view text = {});
 
   // --- Surface ------------------------------------------------------------------------------
   void set_surface_size(float width, float height, float scale_factor = 0.0f);

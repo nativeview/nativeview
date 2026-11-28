@@ -56,6 +56,48 @@ fn find_drag_string_literals(block: &syn::Block) -> Vec<(String, usize)> {
     f.hits
 }
 
+const FORBIDDEN_ATTACH_IDENTS: &[&str] = &[
+    "attach_drag_source",
+    "attach_drag_sources",
+    "attach_drop_targets",
+    "attach_drag_move",
+    "attach_dragstart",
+    "attach_dragend",
+    "attach_dragenter",
+    "attach_dragover",
+    "attach_dragleave",
+    "attach_drop",
+];
+
+fn find_forbidden_drag_dom_calls(block: &syn::Block) -> Vec<(String, usize)> {
+    struct DragDomCallFinder {
+        hits: Vec<(String, usize)>,
+    }
+    impl<'ast> Visit<'ast> for DragDomCallFinder {
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(ep) = &*call.func {
+                let segs: Vec<String> = ep.path.segments.iter().map(|s| s.ident.to_string()).collect();
+                let is_drag_dom = segs.iter().any(|s| s == "drag_dom" || s == "drag_dom_targets");
+                let is_state_new = segs.len() >= 2
+                    && segs[segs.len() - 2] == "DragDomState"
+                    && segs[segs.len() - 1] == "new";
+                if is_drag_dom && !is_state_new {
+                    let ln = ep
+                        .path
+                        .segments
+                        .last()
+                        .map_or(1, |s| s.ident.span().start().line);
+                    self.hits.push((segs.join("::"), ln));
+                }
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+    }
+    let mut f = DragDomCallFinder { hits: Vec::new() };
+    f.visit_block(block);
+    f.hits
+}
+
 pub fn scan_drag_drop_lazy_listeners(rel: &str, raw: &str, ast: &syn::File, out: &mut Vec<Violation>) {
     let mut saw_attach = false;
     let mut saw_sync_listeners = false;
@@ -88,7 +130,7 @@ pub fn scan_drag_drop_lazy_listeners(rel: &str, raw: &str, ast: &syn::File, out:
                         ),
                     ));
                 }
-                for forbidden in ["attach_drag_sources", "attach_drop_targets", "attach_drag_move"] {
+                for &forbidden in FORBIDDEN_ATTACH_IDENTS {
                     if fn_contains_ident(&method.block, forbidden) {
                         let ln = method.sig.ident.span().start().line;
                         out.push(Violation::new(
@@ -100,6 +142,16 @@ pub fn scan_drag_drop_lazy_listeners(rel: &str, raw: &str, ast: &syn::File, out:
                             ),
                         ));
                     }
+                }
+                for (call_path, ln) in find_forbidden_drag_dom_calls(&method.block) {
+                    out.push(Violation::new(
+                        rel,
+                        ln,
+                        line_at(raw, ln),
+                        format!(
+                            "RootEventDelegator::attach calls `{call_path}` unconditionally ([INV:drag-drop-zero-idle-listeners])"
+                        ),
+                    ));
                 }
             } else if name == "sync_listeners" {
                 saw_sync_listeners = true;
@@ -166,7 +218,10 @@ mod tests {
             impl RootEventDelegator {
                 pub fn attach() {
                     on("dragover", |_| {});
+                    attach_drag_source();
+                    attach_dragstart();
                     attach_drop_targets();
+                    crate::drag_dom::custom_install();
                 }
                 pub fn sync_listeners() {}
             }
@@ -175,7 +230,10 @@ mod tests {
         let mut out = Vec::new();
         scan_drag_drop_lazy_listeners(EVENTS_DOM_PATH, bad_src, &ast, &mut out);
         assert!(out.iter().any(|v| v.reason.contains("dragover")), "{out:?}");
+        assert!(out.iter().any(|v| v.reason.contains("attach_drag_source")), "{out:?}");
+        assert!(out.iter().any(|v| v.reason.contains("attach_dragstart")), "{out:?}");
         assert!(out.iter().any(|v| v.reason.contains("attach_drop_targets")), "{out:?}");
+        assert!(out.iter().any(|v| v.reason.contains("drag_dom::custom_install")), "{out:?}");
         assert!(out.iter().any(|v| v.reason.contains("want_drag_source_listeners")), "{out:?}");
     }
 
@@ -184,6 +242,7 @@ mod tests {
         let good_src = r#"
             impl RootEventDelegator {
                 pub fn attach() {
+                    let _ = crate::drag_dom::DragDomState::new();
                     on("click", |_| {});
                 }
                 pub fn sync_listeners() {

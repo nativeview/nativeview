@@ -6,16 +6,16 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nve_abi::{
-    DragDropEvent, DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind,
-    EventFlags, NodeId,
+    DragDropEvent, DragEventMeta, DragOutcomeFlags, DragSessionId, DragSourceKind, EventFlags,
+    NodeId,
 };
 use nve_tables::tables::{DragDrop, DropEffect};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 use crate::drag_state::{
-    data_transfer_matches_accept, diff_drag_enter_leave, effect_allowed_web_str, DroppedFileLru,
-    NVE_INTERNAL_DRAG_MIME,
+    build_internal_drag_payload, data_transfer_matches_accept, diff_drag_enter_leave,
+    effect_allowed_web_str, DroppedFileLru, NVE_INTERNAL_DRAG_MIME,
 };
 use crate::events::{collect_ancestors, target_to_element, DomListenerGuard, WebEventState};
 use crate::events_dom::EventSinks;
@@ -37,6 +37,7 @@ pub(crate) struct ActiveWebDrag {
 #[derive(Clone)]
 pub(crate) struct DragDomState {
     pub(crate) session_seq: Rc<Cell<u32>>,
+    pub(crate) external_session: Rc<Cell<u32>>,
     pub(crate) active: Rc<RefCell<Option<ActiveWebDrag>>>,
     pub(crate) entered: Rc<RefCell<Vec<(NodeId, web_sys::Element)>>>,
     pub(crate) files: Rc<RefCell<DroppedFileLru<web_sys::File>>>,
@@ -46,6 +47,7 @@ impl DragDomState {
     pub(crate) fn new(files: Rc<RefCell<DroppedFileLru<web_sys::File>>>) -> Self {
         Self {
             session_seq: Rc::new(Cell::new(0)),
+            external_session: Rc::new(Cell::new(0)),
             active: Rc::new(RefCell::new(None)),
             entered: Rc::new(RefCell::new(Vec::new())),
             files,
@@ -58,6 +60,30 @@ impl DragDomState {
         DragSessionId(next)
     }
 
+    pub(crate) fn active_or_new_external_session(&self) -> DragSessionId {
+        let cur = self.external_session.get();
+        if cur != 0 {
+            DragSessionId(cur)
+        } else {
+            let sid = self.next_session_id();
+            self.external_session.set(sid.raw());
+            sid
+        }
+    }
+
+    pub(crate) fn take_or_new_external_session(&self) -> DragSessionId {
+        let cur = self.external_session.replace(0);
+        if cur != 0 {
+            DragSessionId(cur)
+        } else {
+            self.next_session_id()
+        }
+    }
+
+    pub(crate) fn clear_external_session(&self) {
+        self.external_session.set(0);
+    }
+
     pub(crate) fn clear_entered_attrs(&self) {
         let mut entered = self.entered.borrow_mut();
         for (_, el) in entered.drain(..) {
@@ -67,6 +93,7 @@ impl DragDomState {
 
     pub(crate) fn clear_all(&self) {
         self.clear_entered_attrs();
+        self.external_session.set(0);
         *self.active.borrow_mut() = None;
     }
 
@@ -132,22 +159,14 @@ pub(crate) fn collect_matching_drop_targets(
     dt_types: &[&str],
 ) -> Vec<(NodeId, web_sys::Element, DropEffect)> {
     let mut matched = Vec::new();
-    for (id, el) in chain {
-        if st.is_disabled(*id) {
+    for (idx, (id, el)) in chain.iter().enumerate() {
+        // Reject any drop zone that is itself disabled or sits inside a disabled ancestor.
+        if chain[idx..].iter().any(|(aid, _)| st.is_disabled(*aid)) {
             continue;
         }
         let meta = st.drag_meta(*id);
         let accept = meta.accept();
-        let has_listener = st.listens::<DragDrop>(*id, DragDropEvent::DragEnter)
-            || st.listens::<DragDrop>(*id, DragDropEvent::DragOver)
-            || st.listens::<DragDrop>(*id, DragDropEvent::DragLeave)
-            || st.listens::<DragDrop>(*id, DragDropEvent::Drop);
-        let ok = if !accept.is_empty() {
-            data_transfer_matches_accept(accept, is_internal, has_files, dt_types)
-        } else {
-            has_listener
-        };
-        if ok {
+        if data_transfer_matches_accept(accept, is_internal, has_files, dt_types) {
             let eff = match meta.drop_effect() {
                 DropEffect::None => DropEffect::Copy,
                 other => other,
@@ -302,12 +321,10 @@ fn attach_dragstart(
         let Some(de) = ev.dyn_ref::<web_sys::DragEvent>() else { return };
         let Some(el) = target_to_element(ev.target()) else { return };
         let chain = collect_ancestors(&el, &r);
-        let picked = {
+        let (picked, blocked_disabled) = {
             let st = sinks.state.borrow();
-            chain.iter().find_map(|(id, _)| {
-                if st.is_disabled(*id) {
-                    return None;
-                }
+            let any_disabled = chain.iter().any(|(id, _)| st.is_disabled(*id));
+            let found = chain.iter().find_map(|(id, _)| {
                 let meta = st.drag_meta(*id);
                 if meta.is_draggable() || st.listens::<DragDrop>(*id, DragDropEvent::DragStart) {
                     let (mime, data) = st.drag_payload(*id);
@@ -319,8 +336,17 @@ fn attach_dragstart(
                 } else {
                     None
                 }
-            })
+            });
+            if any_disabled {
+                (None, found.is_some())
+            } else {
+                (found, false)
+            }
         };
+        if blocked_disabled {
+            ev.prevent_default();
+            return;
+        }
         let Some((source_node, mime, data, drop_effect)) = picked else {
             return;
         };
@@ -355,13 +381,7 @@ fn attach_dragstart(
         if !listens {
             return;
         }
-        let payload = DragPayload {
-            mime,
-            text: (!data.is_empty()).then_some(data),
-            uris: Vec::new(),
-            custom: Vec::new(),
-            files: Vec::new(),
-        };
+        let payload = build_internal_drag_payload(&mime, &data);
         let encoded = payload.encode_to_vec_bounded().unwrap_or_default();
         let (x, y) = (de.client_x() as f32, de.client_y() as f32);
         let meta = DragEventMeta {

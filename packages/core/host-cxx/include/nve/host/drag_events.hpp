@@ -72,15 +72,12 @@ struct DragEventMeta {
   return drop_effect == NVE_DROP_EFFECT_NONE ? static_cast<uint8_t>(NVE_DROP_EFFECT_COPY) : drop_effect;
 }
 
-/// Returns true when a node with `accept_mask` and `drag_events` accepts an external OS drop.
-[[nodiscard]] constexpr bool drag_accepts_external_drop(uint8_t accept_mask, uint32_t drag_events,
+/// Returns true when a node with `accept_mask` accepts an external OS drop.
+/// Explicit `accept_mask == 0` (`DragAcceptMask::EMPTY`) always rejects all drops.
+[[nodiscard]] constexpr bool drag_accepts_external_drop(uint8_t accept_mask, uint32_t /*drag_events*/,
                                                         bool has_files, bool has_text,
                                                         bool has_uris) noexcept {
-  constexpr uint32_t kDropTargetListeners = NVE_DRAG_DROP_EVENT_SET_DRAG_ENTER |
-                                            NVE_DRAG_DROP_EVENT_SET_DRAG_OVER |
-                                            NVE_DRAG_DROP_EVENT_SET_DRAG_LEAVE |
-                                            NVE_DRAG_DROP_EVENT_SET_DROP;
-  if (accept_mask == 0u) return (drag_events & kDropTargetListeners) != 0u;
+  if (accept_mask == 0u) return false;
   if (has_files && (accept_mask & NVE_DRAG_ACCEPT_MASK_FILES) != 0u) return true;
   if (has_uris && (accept_mask & NVE_DRAG_ACCEPT_MASK_URI_LIST) != 0u) return true;
   if (has_text && (accept_mask & NVE_DRAG_ACCEPT_MASK_TEXT) != 0u) return true;
@@ -307,13 +304,10 @@ inline bool read_opt_str(std::span<const uint8_t> in, size_t& pos, std::optional
   return p;
 }
 
-/// Appends one `NVE_TABLE_DRAG_DROP` event into `out` (rejecting payloads on hot move/over/leave
-/// events and payloads exceeding `NVE_DRAG_MAX_PAYLOAD_BYTES`).
-[[nodiscard]] inline bool push_drag_event(OwnedEvents& out, uint32_t surface, uint32_t node, uint64_t ts,
-                                          NveDragDropEvent kind, float x, float y, const DragEventMeta& meta,
-                                          uint32_t flags = 0u, std::span<const uint8_t> payload_bytes = {}) {
-  if (drag_event_forbids_payload_bytes(kind) && !payload_bytes.empty()) return false;
-  if (payload_bytes.size() > NVE_DRAG_MAX_PAYLOAD_BYTES) return false;
+/// Builds a stack-allocated 64-byte `NveEvent` header for `NVE_TABLE_DRAG_DROP` (0 heap allocs).
+[[nodiscard]] inline NveEvent make_drag_event(uint32_t surface, uint32_t node, uint64_t ts, NveDragDropEvent kind,
+                                              float x, float y, const DragEventMeta& meta,
+                                              uint32_t flags = 0u) noexcept {
   NveEvent ev{};
   ev.timestamp = ts;
   ev.table = NVE_TABLE_DRAG_DROP;
@@ -330,12 +324,39 @@ inline bool read_opt_str(std::span<const uint8_t> in, size_t& pos, std::optional
                   (static_cast<uint32_t>(meta.outcome_flags) << 24u);
   ev.payload[4] = canonical_event_handle(meta.source_node);
   ev.payload[5] = meta.item_count;
+  return ev;
+}
+
+/// Builds a stack-allocated zero-payload external OS drag event (`DragMove`/`DragOver`/`DragLeave`
+/// or payload-free `DragEnter`/`Drop`) with 0 heap allocations.
+[[nodiscard]] inline NveEvent make_external_drag_event(uint32_t surface, uint32_t node, uint64_t ts,
+                                                       NveDragDropEvent kind, float x, float y, uint32_t session_id,
+                                                       uint8_t drop_effect, uint32_t item_count = 0u) noexcept {
+  DragEventMeta meta;
+  meta.session_id = session_id;
+  meta.source_kind = NVE_DRAG_SOURCE_EXTERNAL_OS;
+  meta.drop_effect = drop_effect;
+  meta.allowed_effects = effective_drop_effect(drop_effect);
+  meta.outcome_flags = kind == NVE_DRAG_DROP_EVENT_DROP ? NVE_DRAG_OUTCOME_DROPPED : 0u;
+  meta.source_node = 0u;
+  meta.item_count = item_count;
+  return make_drag_event(surface, node, ts, kind, x, y, meta);
+}
+
+/// Appends one `NVE_TABLE_DRAG_DROP` event into `out` (rejecting payloads on hot move/over/leave
+/// events and payloads exceeding `NVE_DRAG_MAX_PAYLOAD_BYTES`).
+[[nodiscard]] inline bool push_drag_event(OwnedEvents& out, uint32_t surface, uint32_t node, uint64_t ts,
+                                          NveDragDropEvent kind, float x, float y, const DragEventMeta& meta,
+                                          uint32_t flags = 0u, std::span<const uint8_t> payload_bytes = {}) {
+  if (drag_event_forbids_payload_bytes(kind) && !payload_bytes.empty()) return false;
+  if (payload_bytes.size() > NVE_DRAG_MAX_PAYLOAD_BYTES) return false;
+  const NveEvent ev = make_drag_event(surface, node, ts, kind, x, y, meta, flags);
   return out.push_raw(ev, payload_bytes);
 }
 
 /// Shared external OS drag-and-drop event pusher used by macOS, GTK, Qt, and Windows shells.
 /// Encodes `DragPayload` ONLY on `DragEnter` and `Drop`; hot `DragMove`/`DragOver`/`DragLeave`
-/// events carry 0 arena bytes.
+/// events carry 0 arena bytes. Preserves both `files` and `text` on mixed-MIME OS drags.
 [[nodiscard]] inline bool push_external_drag_event(OwnedEvents& out, uint32_t surface, uint32_t node, uint64_t ts,
                                                    NveDragDropEvent kind, float x, float y, uint32_t session_id,
                                                    uint8_t drop_effect, std::span<const std::string> file_paths,
@@ -353,8 +374,11 @@ inline bool read_opt_str(std::span<const uint8_t> in, size_t& pos, std::optional
   if (drag_event_forbids_payload_bytes(kind) || (file_paths.empty() && text.empty())) {
     return push_drag_event(out, surface, node, ts, kind, x, y, meta);
   }
-  const DragPayload payload = !file_paths.empty() ? build_os_file_drop_payload(file_paths)
-                                                  : build_os_text_drop_payload(text);
+  DragPayload payload = !file_paths.empty() ? build_os_file_drop_payload(file_paths)
+                                            : build_os_text_drop_payload(text);
+  if (!file_paths.empty() && !text.empty()) {
+    payload.text = std::string(text);
+  }
   std::vector<uint8_t> encoded;
   if (!encode_drag_payload(payload, encoded)) return false;
   return push_drag_event(out, surface, node, ts, kind, x, y, meta, 0u, encoded);

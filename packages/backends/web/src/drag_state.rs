@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use nve_abi::{DragDropEvent, NodeId, MAX_DRAG_FILES};
+use nve_abi::{DragDropEvent, DragPayload, NodeId, MAX_DRAG_FILES};
 use nve_tables::tables::{DragAcceptMask, DragDrop, DropEffect};
 
 use crate::events::WebEventState;
@@ -25,13 +25,88 @@ pub const fn drop_effect_web_str(effect: DropEffect) -> &'static str {
     }
 }
 
-/// Canonical W3C `DataTransfer.effectAllowed` keyword.
+/// Canonical W3C `DataTransfer.effectAllowed` keyword for internal drags.
+///
+/// Emits `"all"` (matching `allowed_effects: 0x07` in `DragEventMeta`) so internal `<Draggable>`
+/// sources (default `Move`) can drop cleanly onto `<DropZone>` targets (default `Copy`) without
+/// browsers rejecting the gesture on `effectAllowed`/`dropEffect` mismatch.
 #[inline]
-pub const fn effect_allowed_web_str(effect: DropEffect) -> &'static str {
-    if matches!(effect, DropEffect::None) {
-        "all"
+pub const fn effect_allowed_web_str(_effect: DropEffect) -> &'static str {
+    "all"
+}
+
+/// Aligns a drop zone's preferred `requested` [`DropEffect`] against the browser's active
+/// `DataTransfer.effectAllowed` keyword so `dt.dropEffect` is always permitted by the source.
+///
+/// On synthetic (untrusted) `new DataTransfer()` events, Chromium/WebKit lock `effectAllowed` to
+/// `"none"` and ignore writes to it; when `is_trusted == false` and `effect_allowed == "none"`,
+/// fall back to `requested` while still honoring `"none"` on real trusted browser drags and
+/// constraining any explicit `"copy"`/`"move"`/`"link"` combinations in both modes.
+pub fn resolve_allowed_drop_effect(
+    requested: DropEffect,
+    effect_allowed: &str,
+    is_trusted: bool,
+) -> DropEffect {
+    let want = match requested {
+        DropEffect::None => DropEffect::Copy,
+        other => other,
+    };
+    let s = effect_allowed.trim();
+    if s.is_empty() || s.eq_ignore_ascii_case("all") || s.eq_ignore_ascii_case("uninitialized") {
+        return want;
+    }
+    if s.eq_ignore_ascii_case("none") {
+        return if is_trusted { DropEffect::None } else { want };
+    }
+    let allow_copy = s.eq_ignore_ascii_case("copy")
+        || s.eq_ignore_ascii_case("copyMove")
+        || s.eq_ignore_ascii_case("copyLink");
+    let allow_move = s.eq_ignore_ascii_case("move")
+        || s.eq_ignore_ascii_case("copyMove")
+        || s.eq_ignore_ascii_case("linkMove");
+    let allow_link = s.eq_ignore_ascii_case("link")
+        || s.eq_ignore_ascii_case("copyLink")
+        || s.eq_ignore_ascii_case("linkMove");
+    match want {
+        DropEffect::Copy if allow_copy => DropEffect::Copy,
+        DropEffect::Move if allow_move => DropEffect::Move,
+        DropEffect::Link if allow_link => DropEffect::Link,
+        _ if allow_copy => DropEffect::Copy,
+        _ if allow_move => DropEffect::Move,
+        _ if allow_link => DropEffect::Link,
+        _ => DropEffect::None,
+    }
+}
+
+/// Builds a canonical [`DragPayload`] from an internal draggable node's `(mime, data)` pair,
+/// matching `skia-shell` (`text/uri-list` -> `uris` + `text`, `text/*` -> `text`, custom MIME ->
+/// `custom` bytes) uniformly across `DragStart`, `DragEnter`, and `Drop`.
+pub fn build_internal_drag_payload(mime: &str, data: &str) -> DragPayload {
+    let effective_mime = if mime.is_empty() { "text/plain" } else { mime };
+    let is_uri_list = effective_mime.eq_ignore_ascii_case("text/uri-list");
+    let is_text =
+        effective_mime.len() >= 5 && effective_mime.as_bytes()[..5].eq_ignore_ascii_case(b"text/");
+    let uris = if is_uri_list && !data.is_empty() {
+        parse_uri_list(data, MAX_DRAG_FILES)
     } else {
-        drop_effect_web_str(effect)
+        Vec::new()
+    };
+    let text = if is_text && !data.is_empty() {
+        Some(data.to_owned())
+    } else {
+        None
+    };
+    let custom = if !is_text && !data.is_empty() {
+        data.as_bytes().to_vec()
+    } else {
+        Vec::new()
+    };
+    DragPayload {
+        mime: effective_mime.to_owned(),
+        text,
+        uris,
+        custom,
+        files: Vec::new(),
     }
 }
 
@@ -180,15 +255,11 @@ pub fn want_drag_move_listener(st: &WebEventState) -> bool {
     st.tracker.has_active_of::<DragDrop>(DragDropEvent::DragMove)
 }
 
-/// Returns `true` iff any drop zone (`accept != EMPTY`) or drop-target listener exists on the surface.
+/// Returns `true` iff any drop zone (`accept != EMPTY`) exists on the surface.
 /// Enforces `[INV:drag-drop-zero-idle-listeners]`.
 #[inline]
 pub fn want_drop_target_listeners(st: &WebEventState) -> bool {
     st.drop_target_count > 0
-        || st.tracker.has_active_of::<DragDrop>(DragDropEvent::DragEnter)
-        || st.tracker.has_active_of::<DragDrop>(DragDropEvent::DragOver)
-        || st.tracker.has_active_of::<DragDrop>(DragDropEvent::DragLeave)
-        || st.tracker.has_active_of::<DragDrop>(DragDropEvent::Drop)
 }
 
 /// Synchronous `dragover`/`dragenter`/`drop` accept check against mirrored [`DragAcceptMask`].
@@ -368,5 +439,64 @@ mod tests {
         // URI list parser skips comments and blanks.
         let uris = parse_uri_list("# comment\r\nhttps://example.com/a\n\nfile:///tmp/b\n", 8);
         assert_eq!(uris, vec!["https://example.com/a", "file:///tmp/b"]);
+    }
+
+    #[test]
+    fn effect_allowed_internal_payload_and_lazy_listener_gates() {
+        assert_eq!(effect_allowed_web_str(DropEffect::Move), "all");
+        assert_eq!(effect_allowed_web_str(DropEffect::Copy), "all");
+        assert_eq!(resolve_allowed_drop_effect(DropEffect::Copy, "all", true), DropEffect::Copy);
+        assert_eq!(resolve_allowed_drop_effect(DropEffect::Copy, "move", true), DropEffect::Move);
+        assert_eq!(resolve_allowed_drop_effect(DropEffect::Move, "copyLink", true), DropEffect::Copy);
+        assert_eq!(resolve_allowed_drop_effect(DropEffect::Link, "copyLink", true), DropEffect::Link);
+        assert_eq!(resolve_allowed_drop_effect(DropEffect::Copy, "none", true), DropEffect::None);
+        assert_eq!(resolve_allowed_drop_effect(DropEffect::Copy, "none", false), DropEffect::Copy);
+
+        let custom = build_internal_drag_payload("application/x-nve-ks-item", "Alpha");
+        assert_eq!(custom.mime, "application/x-nve-ks-item");
+        assert_eq!(custom.text, None);
+        assert_eq!(custom.custom, b"Alpha");
+
+        let plain = build_internal_drag_payload("", "hello");
+        assert_eq!(plain.mime, "text/plain");
+        assert_eq!(plain.text.as_deref(), Some("hello"));
+        assert!(plain.custom.is_empty());
+
+        let uris = build_internal_drag_payload("text/uri-list", "# c\nhttps://a.test\n");
+        assert_eq!(uris.uris, vec!["https://a.test"]);
+        assert_eq!(uris.text.as_deref(), Some("# c\nhttps://a.test\n"));
+
+        // `draggable=false` leaves `want_drag_source_listeners == false`, and `accept=EMPTY`
+        // (even with a Drop listener) leaves `want_drop_target_listeners == false`.
+        let mut store = nve_store::NodeStore::new();
+        let mut cs = nve_store::ChangeSet::default();
+        let mut st = WebEventState::new();
+        let (n_off, n_empty, n_disabled) = {
+            let mut tx = store.tx();
+            let a = tx.create();
+            tx.edit::<DragDrop>(a).draggable(false);
+            let b = tx.create();
+            tx.edit::<DragDrop>(b)
+                .accept(DragAcceptMask::EMPTY)
+                .listen(DragDropEvent::Drop);
+            let c = tx.create();
+            tx.edit::<DragDrop>(c).draggable(true);
+            tx.edit::<nve_tables::tables::Interaction>(c).disabled(true);
+            tx.set_children(NodeId::ROOT, &[a, b, c]);
+            tx.commit_into(&mut cs);
+            (a, b, c)
+        };
+        st.sync(&store, &cs, |_, _, _| {});
+        assert!(!want_drop_target_listeners(&st));
+        assert!(!st.drag_meta(n_off).is_draggable());
+        assert!(!st.drag_meta(n_empty).is_drop_target());
+        assert!(st.is_disabled(n_disabled));
+
+        // SSR omits `draggable="true"` when `Interaction::disabled == true`.
+        let html = crate::table_system::WebStoreRenderer::new().render_ssr(&store, NodeId::ROOT);
+        assert!(
+            !html.contains("draggable=\"true\""),
+            "disabled draggable must not emit draggable=\"true\" in SSR: {html}"
+        );
     }
 }

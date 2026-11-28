@@ -446,11 +446,20 @@ void test_external_drag_and_drop() {
   QDropEvent drop(QPointF(30, 25), Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
   QApplication::sendEvent(drop_w, &drop);
   NVE_CHECK(drop.isAccepted() && drop.dropAction() == Qt::CopyAction);
+  // Coordinates are translated from widget-local (30, 25) to root surface coordinates (`kDrop` sits below `kPlain` at y=60).
+  const RecordedEvent* drop_ev = app.last(NVE_DRAG_DROP_EVENT_DROP);
+  NVE_CHECK(drop_ev != nullptr && approx(h::event_payload_f32(drop_ev->ev, 0u), 30.0, 1.0) &&
+            approx(h::event_payload_f32(drop_ev->ev, 1u), 85.0, 1.0));
 
-  QDragEnterEvent enter2(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
-  QApplication::sendEvent(drop_w, &enter2);
+  // Source allowing only MoveAction masks a Copy-preferring drop zone to MoveAction; IgnoreAction rejects.
+  QDragEnterEvent enter_move(QPointF(10, 10), Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+  QApplication::sendEvent(drop_w, &enter_move);
+  NVE_CHECK(enter_move.isAccepted() && enter_move.dropAction() == Qt::MoveAction);
   QDragLeaveEvent leave;
   QApplication::sendEvent(drop_w, &leave);
+  QDragEnterEvent enter_none(QPointF(10, 10), Qt::IgnoreAction, &mime, Qt::LeftButton, Qt::NoModifier);
+  QApplication::sendEvent(drop_w, &enter_none);
+  NVE_CHECK(!enter_none.isAccepted());
 
   NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DRAG_ENTER, kDrop) == 2u);
   NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DRAG_OVER, kDrop) == 1u);

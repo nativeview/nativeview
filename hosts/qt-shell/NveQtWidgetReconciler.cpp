@@ -471,10 +471,6 @@ void NveQtWidget::Impl::update_scroll(QtNodeView& v, const host::NodeData& node)
 }
 
 void NveQtWidget::Impl::update_interaction(QtNodeView& v, const host::NodeData& node) {
-  constexpr uint32_t kDropTargetListeners = NVE_DRAG_DROP_EVENT_SET_DRAG_ENTER |
-                                            NVE_DRAG_DROP_EVENT_SET_DRAG_OVER |
-                                            NVE_DRAG_DROP_EVENT_SET_DRAG_LEAVE |
-                                            NVE_DRAG_DROP_EVENT_SET_DROP;
   v.interaction_events = node.interaction.events;
   v.drag_events = node.drag_drop.events;
   v.drag_accept = node.drag_drop.accept;
@@ -492,8 +488,7 @@ void NveQtWidget::Impl::update_interaction(QtNodeView& v, const host::NodeData& 
   if (v.frame != nullptr) {
     v.frame->setFocusPolicy(node.interaction.focusable && !node.interaction.disabled ? Qt::StrongFocus : Qt::NoFocus);
     v.frame->setMouseTracking(node.wants(NVE_INTERACTION_EVENT_POINTER_MOVE));
-    const bool wants_drop =
-        !node.interaction.disabled && (v.drag_accept != 0u || (v.drag_events & kDropTargetListeners) != 0u);
+    const bool wants_drop = !node.interaction.disabled && v.drag_accept != 0u;
     v.frame->setAcceptDrops(wants_drop);
     if (!wants_drop) v.drag_session_id = 0u;
   }

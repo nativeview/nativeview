@@ -140,6 +140,10 @@ pub struct NodeChunkMeta {
     /// separating CSS 2.1 Appendix E Step 1/3 background/border from Step 7 foreground.
     pub fg_op_offset: u16,
     pub flags: u16,
+    /// Contiguous capacity (shadow + body ops) reserved at `shadow_start` in `ChunkArenas::ops`
+    /// so asymmetric state-rule toggles (e.g. borderless <-> bordered `:drag-over`) reuse the
+    /// slot in-place with zero arena growth or compaction.
+    pub op_cap: u16,
 }
 
 impl Default for NodeChunkMeta {
@@ -156,11 +160,24 @@ impl Default for NodeChunkMeta {
             resolved_text: ResolvedChunkText::default(),
             fg_op_offset: 0,
             flags: 0,
+            op_cap: 0,
         }
     }
 }
 
 impl NodeChunkMeta {
+    /// Clears all op-arena offsets, lengths, and reserved capacity together so no reset path
+    /// (retire, compaction, or `force_reemit_all`) can leave a stale `op_cap` aliasing slot 0.
+    #[inline]
+    pub fn clear_ops(&mut self) {
+        self.shadow_start = 0;
+        self.shadow_len = 0;
+        self.op_start = 0;
+        self.op_len = 0;
+        self.fg_op_offset = 0;
+        self.op_cap = 0;
+    }
+
     #[inline]
     pub const fn is_live(&self) -> bool {
         (self.flags & CHUNK_LIVE) != 0
@@ -352,11 +369,7 @@ impl ChunkArenas {
             self.dead_ops += total_ops;
             self.live_op_count = self.live_op_count.saturating_sub(total_ops);
         }
-        meta.shadow_start = 0;
-        meta.shadow_len = 0;
-        meta.op_start = 0;
-        meta.op_len = 0;
-        meta.fg_op_offset = 0;
+        meta.clear_ops();
     }
 
     /// Compacts dead spans in-place once dead usage exceeds 50% and a minimum floor, keeping
@@ -388,10 +401,7 @@ impl ChunkArenas {
 
         for meta in chunks.iter_mut() {
             if !meta.is_live() {
-                meta.shadow_start = 0;
-                meta.shadow_len = 0;
-                meta.op_start = 0;
-                meta.op_len = 0;
+                meta.clear_ops();
                 continue;
             }
             let sh_start = new_ops.len() as u32;
@@ -479,6 +489,7 @@ impl ChunkArenas {
                 }
             }
             meta.op_start = op_start;
+            meta.op_cap = u16::try_from(meta.shadow_len.saturating_add(meta.op_len)).unwrap_or(u16::MAX);
         }
 
         self.ops = new_ops;

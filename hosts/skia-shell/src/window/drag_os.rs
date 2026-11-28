@@ -5,13 +5,14 @@ use std::path::{Path, PathBuf};
 
 use nve_abi::{
     DragDropEvent, DragEventMeta, DragFileEntry, DragFileHandle, DragOutcomeFlags, DragPayload,
-    DragSourceKind, EventBatchBuf, EventFlags, NodeId, TimestampUs, MAX_DRAG_FILES,
+    DragSourceKind, EventFlags, NodeId, TimestampUs, MAX_DRAG_FILES,
 };
 use nve_store::NodeStore;
 use nve_tables::tables::{DragAcceptMask, DragDrop, DropEffect};
 
 use super::drag::{
-    drag_flags, find_drag_listener_ancestor, has_drag_listener, resolve_drop_target, DragPhase,
+    drag_flags, drag_node_accepts, find_drag_listener_ancestor, has_drag_listener,
+    resolve_drop_target, DragPhase,
 };
 use super::pointer_helpers::is_subtree_disabled;
 use super::session::{now_us, DesktopSession};
@@ -220,7 +221,8 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         let (x, y) = self.cursor_logical;
         let ts = TimestampUs(now_us());
-        let mut events = EventBatchBuf::with_capacity(4, 256);
+        let mut events = std::mem::take(&mut self.drag.events_scratch);
+        events.clear();
         let mut visual_changed = false;
 
         let hovered_paths = std::mem::take(&mut self.drag.pending_hovered_files);
@@ -311,12 +313,14 @@ impl<A: DesktopApp> DesktopSession<A> {
             let hit = self.replica.backend().hit_test_drop_zone(self.replica.store(), x, y);
             let (mut target, mut effect) =
                 resolve_drop_target(self.replica.store(), hit, DragSourceKind::ExternalOs, &payload);
-            if target.is_none() {
-                if let Some(prev_id) = prev_target && self.replica.store().is_live(prev_id) {
+            if target.is_none() && cursor_override.is_none() {
+                if let Some(prev_id) = prev_target
+                    && let Some(acc_eff) =
+                        drag_node_accepts(self.replica.store(), prev_id, DragSourceKind::ExternalOs, &payload)
+                {
                     target = Some(prev_id);
-                    effect = prev_effect;
-                } else if cursor_override.is_none()
-                    && self.cursor_logical == (0.0, 0.0)
+                    effect = if prev_effect == DropEffect::None { acc_eff } else { prev_effect };
+                } else if self.cursor_logical == (0.0, 0.0)
                     && let Some((fb_id, fb_eff)) = find_first_files_drop_zone(self.replica.store())
                 {
                     target = Some(fb_id);
@@ -328,6 +332,30 @@ impl<A: DesktopApp> DesktopSession<A> {
                 if backend.set_drag_over(store, None) {
                     visual_changed = true;
                 }
+            }
+            if let Some(old_id) = prev_target
+                && target != Some(old_id)
+                && self.replica.store().is_live(old_id)
+                && has_drag_listener(self.replica.store(), old_id, DragDropEvent::DragLeave)
+            {
+                let leave_meta = DragEventMeta {
+                    session_id,
+                    source_kind: DragSourceKind::ExternalOs,
+                    drop_effect: DropEffect::None.as_u8(),
+                    allowed_effects: DropEffect::Copy.as_u8(),
+                    outcome_flags: DragOutcomeFlags::EMPTY,
+                    source_node: NodeId::NULL,
+                    item_count: payload.files.len() as u32,
+                };
+                events.push_drag_leave(
+                    self.surface_id,
+                    old_id,
+                    ts,
+                    x,
+                    y,
+                    leave_meta,
+                    drag_flags(self.modifiers, EventFlags::NO_BUBBLE),
+                );
             }
             if let Some(target_id) = target
                 && let Some(drop_node) = find_drag_listener_ancestor(self.replica.store(), target_id, DragDropEvent::Drop)
@@ -345,6 +373,8 @@ impl<A: DesktopApp> DesktopSession<A> {
             }
         }
 
-        self.finalize_input_turn(&events, visual_changed)
+        let res = self.finalize_input_turn(&events, visual_changed);
+        self.drag.events_scratch = events;
+        res
     }
 }

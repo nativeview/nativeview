@@ -172,15 +172,14 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         arenas: &mut ChunkArenas,
         meta: &mut NodeChunkMeta,
     ) {
-        let prev_slot = (meta.shadow_len > 0 || meta.op_len > 0)
-            .then_some((
-                meta.shadow_start as usize,
-                (meta.shadow_len as usize) + (meta.op_len as usize),
-            ))
-            .filter(|&(start, total)| {
+        let prev_total = (meta.shadow_len as usize) + (meta.op_len as usize);
+        let prev_cap = usize::from(meta.op_cap).max(prev_total);
+        let prev_slot = (prev_cap > 0)
+            .then_some((meta.shadow_start as usize, prev_cap))
+            .filter(|&(start, cap)| {
                 (meta.shadow_start as usize).saturating_add(meta.shadow_len as usize)
                     == meta.op_start as usize
-                    && start.saturating_add(total) <= arenas.ops.len()
+                    && start.saturating_add(cap) <= arenas.ops.len()
             });
         arenas.retire_chunk_ops(meta);
 
@@ -396,9 +395,17 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         std::mem::swap(&mut arenas.ops, &mut arenas.ops_scratch);
         let new_total = (shadow_len as usize) + (op_len as usize);
         if new_total == 0 {
-            meta.shadow_start = 0;
+            if let Some((slot_start, slot_cap)) = prev_slot {
+                let base = slot_start as u32;
+                meta.shadow_start = base;
+                meta.op_start = base;
+                meta.op_cap = u16::try_from(slot_cap).unwrap_or(u16::MAX);
+            } else {
+                meta.shadow_start = 0;
+                meta.op_start = 0;
+                meta.op_cap = 0;
+            }
             meta.shadow_len = 0;
-            meta.op_start = 0;
             meta.op_len = 0;
             meta.fg_op_offset = 0;
         } else if let Some((slot_start, slot_cap)) = prev_slot
@@ -412,6 +419,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             meta.op_start = base + shadow_len;
             meta.op_len = op_len;
             meta.fg_op_offset = fg_op_offset;
+            meta.op_cap = u16::try_from(slot_cap).unwrap_or(u16::MAX);
             arenas.dead_ops = arenas.dead_ops.saturating_sub(new_total);
             arenas.live_op_count += new_total;
         } else {
@@ -422,6 +430,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             meta.op_start = base + shadow_len;
             meta.op_len = op_len;
             meta.fg_op_offset = fg_op_offset;
+            meta.op_cap = u16::try_from(new_total).unwrap_or(u16::MAX);
             arenas.live_op_count += new_total;
         }
     }

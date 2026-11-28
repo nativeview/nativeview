@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cwchar>
 #include <utility>
 
 extern "C" {
@@ -58,6 +59,16 @@ DWORD ole_drop_effect(uint8_t effect) noexcept {
   }
 }
 
+DWORD clamp_ole_effect(uint8_t wanted_nve, DWORD allowed) noexcept {
+  if (wanted_nve == NVE_DROP_EFFECT_NONE || allowed == DROPEFFECT_NONE) return DROPEFFECT_NONE;
+  const DWORD pref = ole_drop_effect(wanted_nve);
+  if ((allowed & pref) != 0u) return pref;
+  if ((allowed & DROPEFFECT_COPY) != 0u) return DROPEFFECT_COPY;
+  if ((allowed & DROPEFFECT_MOVE) != 0u) return DROPEFFECT_MOVE;
+  if ((allowed & DROPEFFECT_LINK) != 0u) return DROPEFFECT_LINK;
+  return DROPEFFECT_NONE;
+}
+
 void extract_data_object(IDataObject* data, std::vector<std::string>& files, std::string& text) {
   files.clear();
   text.clear();
@@ -86,9 +97,14 @@ void extract_data_object(IDataObject* data, std::vector<std::string>& files, std
   STGMEDIUM med_text{};
   if (SUCCEEDED(data->GetData(&fmt_text, &med_text))) {
     if (med_text.tymed == TYMED_HGLOBAL && med_text.hGlobal != nullptr) {
-      if (const auto* wptr = static_cast<const wchar_t*>(::GlobalLock(med_text.hGlobal))) {
-        text = narrow(wptr);
-        ::GlobalUnlock(med_text.hGlobal);
+      const SIZE_T byte_size = ::GlobalSize(med_text.hGlobal);
+      const size_t max_wchars = static_cast<size_t>(byte_size) / sizeof(wchar_t);
+      if (max_wchars > 0u) {
+        if (const auto* wptr = static_cast<const wchar_t*>(::GlobalLock(med_text.hGlobal))) {
+          const size_t wlen = ::wcsnlen(wptr, max_wchars);
+          text = narrow(std::wstring_view(wptr, wlen));
+          ::GlobalUnlock(med_text.hGlobal);
+        }
       }
     }
     ::ReleaseStgMedium(&med_text);
@@ -120,17 +136,19 @@ class NveWinDropTarget final : public IDropTarget {
   }
   HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data, DWORD, POINTL pt, DWORD* effect) override {
     if (host_ == nullptr || hwnd_ == nullptr || effect == nullptr) return E_UNEXPECTED;
+    const DWORD allowed = *effect;
     std::vector<std::string> files;
     std::string text;
     extract_data_object(data, files, text);
     const auto [x, y] = to_dips(pt);
-    *effect = ole_drop_effect(host_->external_drag_enter(x, y, files, text));
+    *effect = clamp_ole_effect(host_->external_drag_enter(x, y, files, text), allowed);
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL pt, DWORD* effect) override {
     if (host_ == nullptr || hwnd_ == nullptr || effect == nullptr) return E_UNEXPECTED;
+    const DWORD allowed = *effect;
     const auto [x, y] = to_dips(pt);
-    *effect = ole_drop_effect(host_->external_drag_over(x, y));
+    *effect = clamp_ole_effect(host_->external_drag_over(x, y), allowed);
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE DragLeave() override {
@@ -139,11 +157,12 @@ class NveWinDropTarget final : public IDropTarget {
   }
   HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD, POINTL pt, DWORD* effect) override {
     if (host_ == nullptr || hwnd_ == nullptr || effect == nullptr) return E_UNEXPECTED;
+    const DWORD allowed = *effect;
     std::vector<std::string> files;
     std::string text;
     extract_data_object(data, files, text);
     const auto [x, y] = to_dips(pt);
-    *effect = host_->external_drop(x, y, files, text) ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+    *effect = clamp_ole_effect(host_->external_drop(x, y, files, text), allowed);
     return S_OK;
   }
 

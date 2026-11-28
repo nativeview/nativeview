@@ -253,6 +253,22 @@ class HostSession {
     return pump() || changed;
   }
 
+  /// Dispatches one event batch and pumps; returns `true` iff `dispatch_events` succeeded
+  /// (`NVE_RUNTIME_OK`), regardless of whether the handler mutated the scene.
+  bool dispatch_ok(NveEventBatch batch) {
+    bool changed = false;
+    if (runtime_.dispatch_events(batch, &changed) != NVE_RUNTIME_OK) return false;
+    (void)pump();
+    return true;
+  }
+
+  /// Dispatches one byte-free event stack-aligned (0 heap allocations) and pumps; returns `true`
+  /// iff `dispatch_events` succeeded (`NVE_RUNTIME_OK`).
+  bool dispatch_ok(const NveEvent& ev) {
+    alignas(NVE_EVENT_ALIGN) const NveEvent aligned = ev;
+    return dispatch_ok(NveEventBatch{&aligned, nullptr, 1u, 0u});
+  }
+
   /// Dispatches an `OwnedEvents` batch and pumps; `true` when the scene changed.
   bool dispatch(const OwnedEvents& batch) { return dispatch(batch.batch()); }
 

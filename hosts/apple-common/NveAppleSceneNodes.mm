@@ -168,6 +168,7 @@ NodeView node_view(const NodeData &n, const nve::canvas::CanvasData *canvas) {
     a.value = n.a11y.value_text;
     a.has_explicit_value = !a.value.empty();
     a.hidden = n.a11y.hidden;
+    a.modal = n.a11y.modal;
   }
   return v;
 }

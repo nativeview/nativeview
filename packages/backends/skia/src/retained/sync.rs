@@ -382,11 +382,7 @@ impl CompositorScene {
         if force_reemit_all {
             self.arenas.clear();
             for meta in &mut self.chunks {
-                meta.shadow_start = 0;
-                meta.shadow_len = 0;
-                meta.op_start = 0;
-                meta.op_len = 0;
-                meta.fg_op_offset = 0;
+                meta.clear_ops();
             }
         }
 

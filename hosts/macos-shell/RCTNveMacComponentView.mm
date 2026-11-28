@@ -6,16 +6,12 @@
 #include <nve/host/drag_events.hpp>
 
 #include <unordered_map>
+#include <unordered_set>
 
 using nve::apple::NodeKind;
 using nve::apple::NodeView;
 
 namespace {
-
-constexpr uint32_t kMacDropTargetListeners = NVE_DRAG_DROP_EVENT_SET_DRAG_ENTER |
-                                             NVE_DRAG_DROP_EVENT_SET_DRAG_OVER |
-                                             NVE_DRAG_DROP_EVENT_SET_DRAG_LEAVE |
-                                             NVE_DRAG_DROP_EVENT_SET_DROP;
 
 struct MacDropTargetInfo {
   uint32_t events{0u};
@@ -88,15 +84,29 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
 @implementation RCTNveMacComponentView {
   BOOL _updatingScrollFrame;
   std::unordered_map<uint32_t, MacDropTargetInfo> _dropTargets;
+  std::unordered_set<uint32_t> _disabledNodes;
+  std::unordered_set<uint32_t> _opaqueBlockers;
   BOOL _dragTypesRegistered;
   uint32_t _activeDropNode;
   uint32_t _dragSessionSeq;
   uint32_t _activeDragSession;
+  BOOL _hasCachedDragPayload;
+  NSInteger _cachedDragSeq;
+  NSArray<NSString *> *_cachedDragFiles;
+  NSString *_cachedDragText;
 }
 
 - (void)dealloc {
+  [self _clearCachedDragPayload];
   if (_dragTypesRegistered) [self unregisterDraggedTypes];
   [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)_clearCachedDragPayload {
+  _hasCachedDragPayload = NO;
+  _cachedDragSeq = 0;
+  _cachedDragFiles = nil;
+  _cachedDragText = nil;
 }
 
 - (void)_syncRegisteredDraggedTypes {
@@ -108,7 +118,20 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
     _dragTypesRegistered = NO;
     _activeDropNode = 0u;
     _activeDragSession = 0u;
+    [self _clearCachedDragPayload];
   }
+}
+
+- (BOOL)_isNodeOrAncestorDisabled:(uint32_t)nodeId {
+  if (nodeId == 0u) return NO;
+  if (_disabledNodes.contains(nodeId)) return YES;
+  NSView *cur = [self.nveHost nativeViewForNodeId:nodeId];
+  while (cur != nil && cur != self) {
+    const uint32_t nid = [self.nveHost nodeIdForNativeView:cur];
+    if (nid != 0u && _disabledNodes.contains(nid)) return YES;
+    cur = cur.superview;
+  }
+  return NO;
 }
 
 - (uint32_t)_dropTargetInView:(NSView *)container
@@ -116,6 +139,9 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
                      hasFiles:(BOOL)hasFiles
                       hasText:(BOOL)hasText
                     outEffect:(uint8_t *)outEffect {
+  const uint32_t containerId = container != self ? [self.nveHost nodeIdForNativeView:container] : 0u;
+  if (containerId != 0u && _disabledNodes.contains(containerId)) return 0u;
+
   NSView *childHolder = [self nveChildContainerForParentView:container];
   NSPoint childPt = pt;
   if (childHolder != container && [container isKindOfClass:[NSScrollView class]]) {
@@ -125,7 +151,12 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
   NSArray<NSView *> *subs = childHolder.subviews;
   for (NSInteger i = static_cast<NSInteger>(subs.count) - 1; i >= 0; --i) {
     NSView *sub = subs[static_cast<NSUInteger>(i)];
-    if (sub.hidden || !NSPointInRect(childPt, sub.frame)) continue;
+    if (sub.hidden || sub.alphaValue <= 0.001 || !NSPointInRect(childPt, sub.frame)) continue;
+    const uint32_t subId = [self.nveHost nodeIdForNativeView:sub];
+    if (subId != 0u && _disabledNodes.contains(subId)) {
+      if (_opaqueBlockers.contains(subId)) break;
+      continue;
+    }
     const NSPoint subPt = NSMakePoint(childPt.x - sub.frame.origin.x, childPt.y - sub.frame.origin.y);
     if (const uint32_t hit = [self _dropTargetInView:sub
                                           localPoint:subPt
@@ -135,15 +166,19 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
         hit != 0u) {
       return hit;
     }
+    // Covering opaque views (modals, cards, solid overlays) block drops from falling through to
+    // lower siblings underneath.
+    if (subId != 0u && _opaqueBlockers.contains(subId) && ![sub isKindOfClass:[NveLabelTextField class]]) {
+      break;
+    }
   }
-  if (container != self) {
-    const uint32_t nid = [self.nveHost nodeIdForNativeView:container];
-    if (const auto it = _dropTargets.find(nid); it != _dropTargets.end()) {
+  if (containerId != 0u) {
+    if (const auto it = _dropTargets.find(containerId); it != _dropTargets.end()) {
       const MacDropTargetInfo &info = it->second;
       if (nve::host::drag_accepts_external_drop(info.accept, info.events, hasFiles == YES, hasText == YES,
                                                 hasFiles == YES)) {
         if (outEffect != nullptr) *outEffect = nve::host::effective_drop_effect(info.drop_effect);
-        return nid;
+        return containerId;
       }
     }
   }
@@ -306,8 +341,20 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
     for (NSGestureRecognizer *gr in clicks) [view removeGestureRecognizer:gr];
   }
 
-  const bool wantsDrop = !node.semantics.disabled &&
-                         (node.drag_accept != 0u || (node.drag_events & kMacDropTargetListeners) != 0u);
+  if (node.semantics.disabled) {
+    _disabledNodes.insert(node.node_id);
+  } else {
+    _disabledNodes.erase(node.node_id);
+  }
+  const bool isOpaqueBlocker =
+      ((node.style.background_rgba >> 24u) & 0xFFu) > 0u || node.semantics.modal || node.semantics.disabled;
+  if (isOpaqueBlocker) {
+    _opaqueBlockers.insert(node.node_id);
+  } else {
+    _opaqueBlockers.erase(node.node_id);
+  }
+
+  const bool wantsDrop = !node.semantics.disabled && node.drag_accept != 0u;
   if (wantsDrop) {
     _dropTargets[node.node_id] = MacDropTargetInfo{node.drag_events, node.drag_accept, node.drop_effect};
   } else {
@@ -323,6 +370,8 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
 - (void)nveWillDestroyNativeView:(NSView *)view forNodeId:(uint32_t)nodeId {
   [self.nveHost clearTextInputStateForNodeId:nodeId];
   _dropTargets.erase(nodeId);
+  _disabledNodes.erase(nodeId);
+  _opaqueBlockers.erase(nodeId);
   if (_activeDropNode == nodeId) {
     _activeDropNode = 0u;
     _activeDragSession = 0u;
@@ -453,98 +502,138 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
       const uint32_t prev = _activeDropNode;
       const uint32_t prevSess = _activeDragSession;
       _activeDropNode = 0u;
-      [self.nveHost dispatchExternalDragEvent:NVE_DRAG_DROP_EVENT_DRAG_LEAVE
-                                       nodeId:prev
-                                            x:x
-                                            y:y
-                                    sessionId:prevSess
-                                   dropEffect:NVE_DROP_EFFECT_NONE
-                                    filePaths:nil
-                                         text:nil];
+      (void)[self.nveHost dispatchExternalDragEvent:NVE_DRAG_DROP_EVENT_DRAG_LEAVE
+                                             nodeId:prev
+                                                  x:x
+                                                  y:y
+                                          sessionId:prevSess
+                                         dropEffect:NVE_DROP_EFFECT_NONE
+                                          filePaths:nil
+                                               text:nil];
     }
+    // Re-verify `target` after synchronous `DRAG_LEAVE` dispatch in case the handler unmounted
+    // or disabled it.
     if (target != 0u) {
+      const auto it = _dropTargets.find(target);
+      if (it == _dropTargets.end() || [self _isNodeOrAncestorDisabled:target] ||
+          !nve::host::drag_accepts_external_drop(it->second.accept, it->second.events, hasFiles == YES, hasText == YES,
+                                                 hasFiles == YES)) {
+        _activeDragSession = 0u;
+        return NSDragOperationNone;
+      }
+      effect = nve::host::effective_drop_effect(it->second.drop_effect);
       if (_activeDragSession == 0u) _activeDragSession = ++_dragSessionSeq;
       _activeDropNode = target;
-      [self.nveHost dispatchExternalDragEvent:NVE_DRAG_DROP_EVENT_DRAG_ENTER
-                                       nodeId:target
-                                            x:x
-                                            y:y
-                                    sessionId:_activeDragSession
-                                   dropEffect:effect
-                                    filePaths:filePaths
-                                         text:text];
+      (void)[self.nveHost dispatchExternalDragEvent:NVE_DRAG_DROP_EVENT_DRAG_ENTER
+                                             nodeId:target
+                                                  x:x
+                                                  y:y
+                                          sessionId:_activeDragSession
+                                         dropEffect:effect
+                                          filePaths:filePaths
+                                               text:text];
     } else {
       _activeDragSession = 0u;
     }
   } else if (target != 0u) {
-    [self.nveHost dispatchExternalDragEvent:NVE_DRAG_DROP_EVENT_DRAG_OVER
-                                     nodeId:target
-                                          x:x
-                                          y:y
-                                  sessionId:_activeDragSession
-                                 dropEffect:effect
-                                  filePaths:nil
-                                       text:nil];
+    (void)[self.nveHost dispatchExternalDragEvent:NVE_DRAG_DROP_EVENT_DRAG_OVER
+                                           nodeId:target
+                                                x:x
+                                                y:y
+                                        sessionId:_activeDragSession
+                                       dropEffect:effect
+                                        filePaths:nil
+                                             text:nil];
   }
   return target != 0u ? mac_drag_operation(effect) : NSDragOperationNone;
 }
 
 - (void)handleExternalDragExited {
+  [self _clearCachedDragPayload];
   if (_activeDropNode == 0u) return;
   const uint32_t prev = _activeDropNode;
   const uint32_t prevSess = _activeDragSession;
   _activeDropNode = 0u;
   _activeDragSession = 0u;
-  [self.nveHost dispatchExternalDragEvent:NVE_DRAG_DROP_EVENT_DRAG_LEAVE
-                                   nodeId:prev
-                                        x:-1.0f
-                                        y:-1.0f
-                                sessionId:prevSess
-                               dropEffect:NVE_DROP_EFFECT_NONE
-                                filePaths:nil
-                                     text:nil];
+  (void)[self.nveHost dispatchExternalDragEvent:NVE_DRAG_DROP_EVENT_DRAG_LEAVE
+                                         nodeId:prev
+                                              x:-1.0f
+                                              y:-1.0f
+                                      sessionId:prevSess
+                                     dropEffect:NVE_DROP_EFFECT_NONE
+                                      filePaths:nil
+                                           text:nil];
 }
 
 - (BOOL)handleExternalDropAtPoint:(NSPoint)point
                         filePaths:(nullable NSArray<NSString *> *)filePaths
                              text:(nullable NSString *)text {
+  [self _clearCachedDragPayload];
   const BOOL hasFiles = filePaths.count > 0u;
   const BOOL hasText = text.length > 0u;
   uint8_t effect = NVE_DROP_EFFECT_NONE;
-  const uint32_t target = [self _dropTargetInView:self
-                                       localPoint:point
-                                         hasFiles:hasFiles
-                                          hasText:hasText
-                                        outEffect:&effect];
+  uint32_t target = [self _dropTargetInView:self
+                                 localPoint:point
+                                   hasFiles:hasFiles
+                                    hasText:hasText
+                                  outEffect:&effect];
+  const uint32_t prev = _activeDropNode;
   const uint32_t sess = _activeDragSession != 0u ? _activeDragSession : ++_dragSessionSeq;
   _activeDropNode = 0u;
   _activeDragSession = 0u;
+  const float x = static_cast<float>(point.x);
+  const float y = static_cast<float>(point.y);
+  if (prev != 0u && target != prev) {
+    (void)[self.nveHost dispatchExternalDragEvent:NVE_DRAG_DROP_EVENT_DRAG_LEAVE
+                                           nodeId:prev
+                                                x:x
+                                                y:y
+                                        sessionId:sess
+                                       dropEffect:NVE_DROP_EFFECT_NONE
+                                        filePaths:nil
+                                             text:nil];
+    if (target != 0u) {
+      const auto it = _dropTargets.find(target);
+      if (it == _dropTargets.end() || [self _isNodeOrAncestorDisabled:target] ||
+          !nve::host::drag_accepts_external_drop(it->second.accept, it->second.events, hasFiles == YES, hasText == YES,
+                                                 hasFiles == YES)) {
+        target = 0u;
+      } else {
+        effect = nve::host::effective_drop_effect(it->second.drop_effect);
+      }
+    }
+  }
   if (target == 0u) return NO;
-  [self.nveHost dispatchExternalDragEvent:NVE_DRAG_DROP_EVENT_DROP
-                                   nodeId:target
-                                        x:static_cast<float>(point.x)
-                                        y:static_cast<float>(point.y)
-                                sessionId:sess
-                               dropEffect:effect
-                                filePaths:filePaths
-                                     text:text];
-  return YES;
+  return [self.nveHost dispatchExternalDragEvent:NVE_DRAG_DROP_EVENT_DROP
+                                          nodeId:target
+                                               x:x
+                                               y:y
+                                       sessionId:sess
+                                      dropEffect:effect
+                                       filePaths:filePaths
+                                            text:text];
 }
 
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
   NSPasteboard *pb = sender.draggingPasteboard;
+  _cachedDragSeq = sender.draggingSequenceNumber;
+  _cachedDragFiles = file_paths_from_pasteboard(pb);
+  _cachedDragText = [pb stringForType:NSPasteboardTypeString];
+  _hasCachedDragPayload = YES;
   const NSPoint localPt = [self convertPoint:sender.draggingLocation fromView:nil];
-  return [self handleExternalDragUpdatedAtPoint:localPt
-                                      filePaths:file_paths_from_pasteboard(pb)
-                                           text:[pb stringForType:NSPasteboardTypeString]];
+  return [self handleExternalDragUpdatedAtPoint:localPt filePaths:_cachedDragFiles text:_cachedDragText];
 }
 
 - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
-  NSPasteboard *pb = sender.draggingPasteboard;
+  if (!_hasCachedDragPayload || _cachedDragSeq != sender.draggingSequenceNumber) {
+    NSPasteboard *pb = sender.draggingPasteboard;
+    _cachedDragSeq = sender.draggingSequenceNumber;
+    _cachedDragFiles = file_paths_from_pasteboard(pb);
+    _cachedDragText = [pb stringForType:NSPasteboardTypeString];
+    _hasCachedDragPayload = YES;
+  }
   const NSPoint localPt = [self convertPoint:sender.draggingLocation fromView:nil];
-  return [self handleExternalDragUpdatedAtPoint:localPt
-                                      filePaths:file_paths_from_pasteboard(pb)
-                                           text:[pb stringForType:NSPasteboardTypeString]];
+  return [self handleExternalDragUpdatedAtPoint:localPt filePaths:_cachedDragFiles text:_cachedDragText];
 }
 
 - (void)draggingExited:(id<NSDraggingInfo>)sender {
@@ -554,10 +643,14 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
 
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
   NSPasteboard *pb = sender.draggingPasteboard;
+  NSArray<NSString *> *files = (_hasCachedDragPayload && _cachedDragSeq == sender.draggingSequenceNumber)
+                                   ? _cachedDragFiles
+                                   : file_paths_from_pasteboard(pb);
+  NSString *text = (_hasCachedDragPayload && _cachedDragSeq == sender.draggingSequenceNumber)
+                       ? _cachedDragText
+                       : [pb stringForType:NSPasteboardTypeString];
   const NSPoint localPt = [self convertPoint:sender.draggingLocation fromView:nil];
-  return [self handleExternalDropAtPoint:localPt
-                               filePaths:file_paths_from_pasteboard(pb)
-                                    text:[pb stringForType:NSPasteboardTypeString]];
+  return [self handleExternalDropAtPoint:localPt filePaths:files text:text];
 }
 
 @end

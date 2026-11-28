@@ -291,3 +291,143 @@ fn external_multi_file_drop_coalesces_into_single_drop_with_metadata() {
         ]
     );
 }
+
+#[test]
+fn os_drop_outside_zone_emits_leave_without_falling_back_to_prev_target() {
+    let (mut session, log) = build_session();
+    let (zx, zy) = center_of(&session, "drop-zone");
+
+    let dir = std::env::temp_dir().join(format!("nve_skia_drop_miss_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let f1 = dir.join("outside.txt");
+    std::fs::write(&f1, b"hi").unwrap();
+
+    // Hover inside drop-zone -> DragEnter.
+    session.queue_hovered_file(f1.clone());
+    assert!(session.flush_pending_os_file_events(Some((zx, zy))).unwrap());
+    // Drop OUTSIDE the drop-zone with live cursor coordinates -> DragLeave, ZERO Drop.
+    session.queue_dropped_file(f1);
+    assert!(session.flush_pending_os_file_events(Some((5.0, 5.0))).unwrap());
+
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(log.snapshot(), vec!["enter:ExternalOs:1", "leave"]);
+}
+
+#[test]
+fn accept_empty_rejects_drops_and_mid_drag_source_unmount_or_disabled_target_cancels() {
+    #[derive(Clone, Default)]
+    struct DynFlags {
+        unmount_source: Arc<Mutex<bool>>,
+        disable_zone: Arc<Mutex<bool>>,
+    }
+
+    #[component]
+    fn DynDragApp() -> Element {
+        let log = dioxus_core::consume_context::<DragLog>();
+        let flags = dioxus_core::consume_context::<DynFlags>();
+        let mut tick = use_signal(|| 0u32);
+        let hide_src = *flags.unmount_source.lock().unwrap();
+        let dis_zone = *flags.disable_zone.lock().unwrap();
+        let l_enter = log.clone();
+        let l_leave = log.clone();
+        let l_drop = log.clone();
+        let l_end = log.clone();
+        let l_empty = log.clone();
+
+        rsx! {
+            view {
+                nve_style: TypedStyle::new().width_px(360.0).height_px(280.0).flex_col().gap(8.0).padding(10.0),
+                view {
+                    id: "bump-btn",
+                    nve_style: TypedStyle::new().width_px(40.0).height_px(20.0),
+                    onpress: move |_| { tick.set(tick() + 1); },
+                    text { "{tick}" }
+                }
+                if !hide_src {
+                    view {
+                        id: "dyn-src",
+                        nve_style: TypedStyle::new().width_px(120.0).height_px(40.0),
+                        draggable: true,
+                        drag_mime: "text/plain",
+                        drag_data: "payload",
+                        ondragend: move |ev: DragEvent| {
+                            l_end.push(format!("end:dropped={}:cancelled={}", ev.dropped, ev.cancelled));
+                        },
+                        text { "Src" }
+                    }
+                }
+                view {
+                    id: "dyn-zone",
+                    disabled: dis_zone,
+                    nve_style: TypedStyle::new().width_px(160.0).height_px(60.0),
+                    drop_accept: DropAccept(DragAcceptMask::INTERNAL),
+                    ondragenter: move |_| { l_enter.push("enter"); },
+                    ondragleave: move |_| { l_leave.push("leave"); },
+                    ondrop: move |_| { l_drop.push("drop"); },
+                    text { "Zone" }
+                }
+                view {
+                    id: "empty-zone",
+                    nve_style: TypedStyle::new().width_px(160.0).height_px(60.0),
+                    drop_accept: DropAccept(DragAcceptMask::EMPTY),
+                    ondrop: move |_| { l_empty.push("empty-drop"); },
+                    text { "Empty" }
+                }
+            }
+        }
+    }
+
+    let log = DragLog::default();
+    let flags = DynFlags::default();
+    let surface = DioxusSurface::new(SurfaceId::ROOT, DynDragApp)
+        .with_context(log.clone())
+        .with_context(flags.clone());
+    let app = RuntimeAppDesktopBridge::new(DioxusRuntimeApp::new(surface));
+    let mut session = DesktopSession::new(
+        app,
+        SurfaceId::ROOT,
+        Viewport { width: 360.0, height: 280.0, scale_factor: 1.0 },
+        ColorRgba::rgb(15, 23, 42),
+        false,
+    );
+    session.render_and_rasterize().unwrap();
+
+    let (sx, sy) = center_of(&session, "dyn-src");
+    let (zx, zy) = center_of(&session, "dyn-zone");
+    let (ex, ey) = center_of(&session, "empty-zone");
+    let (bx, by) = center_of(&session, "bump-btn");
+
+    // 1. Dropping onto accept=EMPTY rejects drop and reports dropped=false.
+    session.handle_pointer_down_logical(sx, sy, 0, ModifiersState::empty()).unwrap();
+    session.handle_pointer_move_logical(ex, ey).unwrap();
+    assert_eq!(session.active_cursor(), CursorKind::NotAllowed);
+    session.handle_pointer_up_logical_ex(ex, ey, 0, ModifiersState::empty()).unwrap();
+    assert_eq!(log.snapshot(), vec!["end:dropped=false:cancelled=false"]);
+
+    // 2. Disabling target mid-drag before pointer-up rejects drop & emits DragLeave.
+    session.handle_pointer_down_logical(sx, sy, 0, ModifiersState::empty()).unwrap();
+    session.handle_pointer_move_logical(zx, zy).unwrap();
+    *flags.disable_zone.lock().unwrap() = true;
+    // Trigger recomposition so dyn-zone becomes disabled before pointer-up.
+    let btn_id = find_debug_id(session.store(), "bump-btn");
+    let mut evs = nve_abi::EventBatchBuf::with_capacity(1, 0);
+    evs.push_press(SurfaceId::ROOT, btn_id, nve_abi::TimestampUs(1), bx, by);
+    session.dispatch_and_redraw(&evs).unwrap();
+    session.handle_pointer_up_logical_ex(zx, zy, 0, ModifiersState::empty()).unwrap();
+    assert!(
+        !log.snapshot().iter().any(|e| e == "drop"),
+        "disabled target must not receive drop: {:?}",
+        log.snapshot()
+    );
+    assert!(log.snapshot().ends_with(&["end:dropped=false:cancelled=false".to_owned()]));
+
+    // 3. Unmounting source mid-drag cancels cleanly on next pointer move.
+    *flags.disable_zone.lock().unwrap() = false;
+    session.dispatch_and_redraw(&evs).unwrap();
+    session.handle_pointer_down_logical(sx, sy, 0, ModifiersState::empty()).unwrap();
+    session.handle_pointer_move_logical(zx, zy).unwrap();
+    *flags.unmount_source.lock().unwrap() = true;
+    session.dispatch_and_redraw(&evs).unwrap();
+    session.handle_pointer_move_logical(zx + 2.0, zy + 2.0).unwrap();
+    assert_eq!(session.active_cursor(), CursorKind::Default);
+}

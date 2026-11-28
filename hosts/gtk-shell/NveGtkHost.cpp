@@ -321,16 +321,28 @@ bool NveGtkHost::dispatch_external_drag(uint32_t node_id, NveDragDropEvent kind,
                                         uint8_t drop_effect, std::span<const std::string> file_paths,
                                         std::string_view text) {
   if (syncing_ || node_id == 0u) return false;
-  host::OwnedEvents evs;
-  if (!host::push_external_drag_event(evs, config_.surface_id, node_id, host::EventFactory::now_us(), kind, x, y,
-                                      session_id, drop_effect, file_paths, text)) {
-    return false;
-  }
+  const uint64_t ts = host::EventFactory::now_us();
   const auto alive = alive_;
-  const bool changed = session_->dispatch(evs);
-  if (!alive->load(std::memory_order_acquire)) return changed;
+  bool ok = false;
+  if (host::drag_event_forbids_payload_bytes(kind) || (file_paths.empty() && text.empty())) {
+    const uint32_t count =
+        !file_paths.empty()
+            ? static_cast<uint32_t>(std::min<size_t>(file_paths.size(), size_t{NVE_DRAG_MAX_FILES}))
+            : (!text.empty() ? 1u : 0u);
+    const NveEvent ev =
+        host::make_external_drag_event(config_.surface_id, node_id, ts, kind, x, y, session_id, drop_effect, count);
+    ok = session_->dispatch_ok(ev);
+  } else {
+    host::OwnedEvents evs;
+    if (!host::push_external_drag_event(evs, config_.surface_id, node_id, ts, kind, x, y, session_id, drop_effect,
+                                        file_paths, text)) {
+      return false;
+    }
+    ok = session_->dispatch_ok(evs.batch());
+  }
+  if (!alive->load(std::memory_order_acquire)) return ok;
   sync_views();
-  return changed;
+  return ok;
 }
 
 bool NveGtkHost::simulate_external_file_drop(uint32_t node_id, std::span<const std::string> file_paths, float x,

@@ -225,6 +225,15 @@ struct AlignedAllocator {
     if (nlen > slice.size()) return false;
     if (nlen != 0u && nve_utf8_valid(slice.data(), nlen) == 0) return false;
   }
+  if (ev.table == NVE_TABLE_DRAG_DROP) {
+    if (slice.size() > NVE_DRAG_MAX_PAYLOAD_BYTES) return false;
+    if (!slice.empty() &&
+        (ev.event == static_cast<uint32_t>(NVE_DRAG_DROP_EVENT_DRAG_MOVE) ||
+         ev.event == static_cast<uint32_t>(NVE_DRAG_DROP_EVENT_DRAG_OVER) ||
+         ev.event == static_cast<uint32_t>(NVE_DRAG_DROP_EVENT_DRAG_LEAVE))) {
+      return false;
+    }
+  }
   return true;
 }
 

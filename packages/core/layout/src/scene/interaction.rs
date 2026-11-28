@@ -10,8 +10,8 @@ use nve_tables::interaction::{
 };
 use nve_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
 use nve_tables::tables::{
-    DragDrop, DragDropEvent, InputKind, Interaction, Link, PointerCaptureMode, StateRules,
-    StateRulesView, TextInput, is_node_display_none, paint_of_box,
+    DragDrop, InputKind, Interaction, Link, PointerCaptureMode, StateRules, StateRulesView,
+    TextInput, is_node_display_none, paint_of_box,
 };
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
@@ -95,21 +95,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             || self.interaction.is_disabled(id)
     }
 
-    /// Returns `true` when `id` is an active drop target (non-empty `DragDrop::accept` or any
-    /// drop-target listener).
+    /// Returns `true` when `id` is an active drop target (`DragDrop::accept != EMPTY`).
     #[inline]
     pub fn is_drop_target(store: &NodeStore, id: NodeId) -> bool {
         if !store.is_live(id) || is_node_display_none(store, id) {
             return false;
         }
-        store.try_row::<DragDrop>(id).is_some_and(|d| {
-            let l = d.listeners();
-            !d.accept().is_empty()
-                || l.contains(DragDropEvent::DragEnter)
-                || l.contains(DragDropEvent::DragOver)
-                || l.contains(DragDropEvent::DragLeave)
-                || l.contains(DragDropEvent::Drop)
-        })
+        store.try_row::<DragDrop>(id).is_some_and(|d| !d.accept().is_empty())
     }
 
     /// Returns `true` when `id` is a live visible draggable source (`DragDrop::draggable == true`).

@@ -49,13 +49,36 @@ void extract_qt_mime(const QMimeData* mime, std::vector<std::string>& paths, std
   if (mime->hasText()) text = mime->text().toStdString();
 }
 
-Qt::DropAction qt_drop_action(uint8_t drop_effect) noexcept {
+Qt::DropAction qt_masked_drop_action(uint8_t drop_effect, Qt::DropActions possible) noexcept {
+  Qt::DropAction preferred = Qt::IgnoreAction;
   switch (host::effective_drop_effect(drop_effect)) {
-    case NVE_DROP_EFFECT_MOVE: return Qt::MoveAction;
-    case NVE_DROP_EFFECT_LINK: return Qt::LinkAction;
-    case NVE_DROP_EFFECT_COPY: return Qt::CopyAction;
+    case NVE_DROP_EFFECT_MOVE: preferred = Qt::MoveAction; break;
+    case NVE_DROP_EFFECT_LINK: preferred = Qt::LinkAction; break;
+    case NVE_DROP_EFFECT_COPY: preferred = Qt::CopyAction; break;
     default: return Qt::IgnoreAction;
   }
+  if ((possible & preferred) != 0) return preferred;
+  if ((possible & Qt::CopyAction) != 0) return Qt::CopyAction;
+  if ((possible & Qt::MoveAction) != 0) return Qt::MoveAction;
+  if ((possible & Qt::LinkAction) != 0) return Qt::LinkAction;
+  return Qt::IgnoreAction;
+}
+
+uint8_t nve_drop_effect_from_qt(Qt::DropAction action) noexcept {
+  switch (action) {
+    case Qt::MoveAction: return NVE_DROP_EFFECT_MOVE;
+    case Qt::LinkAction: return NVE_DROP_EFFECT_LINK;
+    case Qt::CopyAction: return NVE_DROP_EFFECT_COPY;
+    default: return NVE_DROP_EFFECT_NONE;
+  }
+}
+
+QPointF qt_surface_point(const QWidget* widget, const QtNodeView* view, const QPointF& local) noexcept {
+  if (widget != nullptr && view != nullptr && view->host != nullptr && view->host->owner_ != nullptr &&
+      view->host->owner_->isAncestorOf(widget)) {
+    return widget->mapTo(view->host->owner_, local);
+  }
+  return local;
 }
 
 }  // namespace
@@ -199,15 +222,18 @@ void NveQtNodeWidget::dragEnterEvent(QDragEnterEvent* event) {
     event->ignore();
     return;
   }
-  const uint8_t eff = host::effective_drop_effect(view_->drop_effect);
+  const Qt::DropAction action = qt_masked_drop_action(view_->drop_effect, event->possibleActions());
+  if (action == Qt::IgnoreAction) {
+    event->ignore();
+    return;
+  }
+  const uint8_t eff = nve_drop_effect_from_qt(action);
   view_->drag_session_id = view_->host->next_drag_session_id();
-  event->setDropAction(qt_drop_action(eff));
+  event->setDropAction(action);
   event->accept();
-  const QPointF p = event->position();
-  const QPointer<NveQtNodeWidget> self(this);
+  const QPointF p = qt_surface_point(this, view_, event->position());
   (void)view_->host->dispatch_external_drag(view_->id, NVE_DRAG_DROP_EVENT_DRAG_ENTER, static_cast<float>(p.x()),
                                             static_cast<float>(p.y()), view_->drag_session_id, eff, paths, text);
-  (void)self;
 }
 
 void NveQtNodeWidget::dragMoveEvent(QDragMoveEvent* event) {
@@ -222,25 +248,26 @@ void NveQtNodeWidget::dragMoveEvent(QDragMoveEvent* event) {
     event->ignore();
     return;
   }
-  const uint8_t eff = host::effective_drop_effect(view_->drop_effect);
+  const Qt::DropAction action = qt_masked_drop_action(view_->drop_effect, event->possibleActions());
+  if (action == Qt::IgnoreAction) {
+    event->ignore();
+    return;
+  }
+  const uint8_t eff = nve_drop_effect_from_qt(action);
   if (view_->drag_session_id == 0u) view_->drag_session_id = view_->host->next_drag_session_id();
-  event->setDropAction(qt_drop_action(eff));
+  event->setDropAction(action);
   event->accept();
-  const QPointF p = event->position();
-  const QPointer<NveQtNodeWidget> self(this);
+  const QPointF p = qt_surface_point(this, view_, event->position());
   (void)view_->host->dispatch_external_drag(view_->id, NVE_DRAG_DROP_EVENT_DRAG_OVER, static_cast<float>(p.x()),
                                             static_cast<float>(p.y()), view_->drag_session_id, eff, {});
-  (void)self;
 }
 
 void NveQtNodeWidget::dragLeaveEvent(QDragLeaveEvent* event) {
   event->accept();
   if (view_ == nullptr || view_->drag_session_id == 0u) return;
   const uint32_t sid = std::exchange(view_->drag_session_id, 0u);
-  const QPointer<NveQtNodeWidget> self(this);
   (void)view_->host->dispatch_external_drag(view_->id, NVE_DRAG_DROP_EVENT_DRAG_LEAVE, -1.0f, -1.0f, sid,
                                             NVE_DROP_EFFECT_NONE, {});
-  (void)self;
 }
 
 void NveQtNodeWidget::dropEvent(QDropEvent* event) {
@@ -257,16 +284,22 @@ void NveQtNodeWidget::dropEvent(QDropEvent* event) {
     event->ignore();
     return;
   }
-  const uint8_t eff = host::effective_drop_effect(view_->drop_effect);
+  const Qt::DropAction action = qt_masked_drop_action(view_->drop_effect, event->possibleActions());
+  if (action == Qt::IgnoreAction) {
+    event->ignore();
+    return;
+  }
+  const uint8_t eff = nve_drop_effect_from_qt(action);
   const uint32_t sid =
       view_->drag_session_id != 0u ? std::exchange(view_->drag_session_id, 0u) : view_->host->next_drag_session_id();
-  event->setDropAction(qt_drop_action(eff));
-  event->accept();
-  const QPointF p = event->position();
-  const QPointer<NveQtNodeWidget> self(this);
-  (void)view_->host->dispatch_external_drag(view_->id, NVE_DRAG_DROP_EVENT_DROP, static_cast<float>(p.x()),
-                                            static_cast<float>(p.y()), sid, eff, paths, text);
-  (void)self;
+  const QPointF p = qt_surface_point(this, view_, event->position());
+  if (view_->host->dispatch_external_drag(view_->id, NVE_DRAG_DROP_EVENT_DROP, static_cast<float>(p.x()),
+                                          static_cast<float>(p.y()), sid, eff, paths, text)) {
+    event->setDropAction(action);
+    event->accept();
+  } else {
+    event->ignore();
+  }
 }
 
 // --- NveQtShadowWidget -------------------------------------------------------------------------

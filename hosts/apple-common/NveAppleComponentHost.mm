@@ -367,7 +367,7 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   [self _dispatchBatch:NveEventBatch{&ev, rawBytes, 1u, byteLen}];
 }
 
-- (void)dispatchExternalDragEvent:(NveDragDropEvent)kind
+- (BOOL)dispatchExternalDragEvent:(NveDragDropEvent)kind
                            nodeId:(uint32_t)nodeId
                                 x:(float)x
                                 y:(float)y
@@ -375,39 +375,54 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
                        dropEffect:(uint8_t)dropEffect
                         filePaths:(nullable NSArray<NSString *> *)filePaths
                              text:(nullable NSString *)text {
-  if (nodeId == 0u) return;
+  if (nodeId == 0u) return NO;
   if (_reconciling) {
     NSArray<NSString *> *pathsCopy = [filePaths copy];
     NSString *textCopy = [text copy];
     [self _deferToNextTurn:^(NveAppleComponentHost *host) {
-      [host dispatchExternalDragEvent:kind
-                               nodeId:nodeId
-                                    x:x
-                                    y:y
-                            sessionId:sessionId
-                           dropEffect:dropEffect
-                            filePaths:pathsCopy
-                                 text:textCopy];
+      (void)[host dispatchExternalDragEvent:kind
+                                     nodeId:nodeId
+                                          x:x
+                                          y:y
+                                  sessionId:sessionId
+                                 dropEffect:dropEffect
+                                  filePaths:pathsCopy
+                                       text:textCopy];
     }];
-    return;
+    return YES;
   }
   const float sx = std::isfinite(x) ? x : 0.0f;
   const float sy = std::isfinite(y) ? y : 0.0f;
+  const uint64_t ts = nve::apple::current_timestamp_us();
+  const bool hasFiles = filePaths != nil && filePaths.count > 0u;
+  const bool hasText = text != nil && text.length > 0u;
+  if (nve::host::drag_event_forbids_payload_bytes(kind) || (!hasFiles && !hasText)) {
+    const uint32_t itemCount =
+        hasFiles ? static_cast<uint32_t>(std::min<NSUInteger>(filePaths.count, NSUInteger{NVE_DRAG_MAX_FILES}))
+                 : (hasText ? 1u : 0u);
+    alignas(NVE_EVENT_ALIGN) const NveEvent ev =
+        nve::host::make_external_drag_event(_surfaceId, nodeId, ts, kind, sx, sy, sessionId, dropEffect, itemCount);
+    const NveRuntimeStatus st = _session.dispatch_events(NveEventBatch{&ev, nullptr, 1u, 0u});
+    [self renderFrame];
+    return st == NVE_RUNTIME_OK ? YES : NO;
+  }
   std::vector<std::string> paths;
-  if (filePaths != nil && filePaths.count > 0u) {
+  if (hasFiles) {
     paths.reserve(filePaths.count);
     for (NSString *p in filePaths) {
       if (const char *utf8 = p.UTF8String; utf8 != nullptr && *utf8 != '\0') paths.emplace_back(utf8);
     }
   }
-  const std::string_view textSv = (text != nil && text.UTF8String != nullptr) ? std::string_view(text.UTF8String)
-                                                                              : std::string_view();
+  const std::string_view textSv = (hasText && text.UTF8String != nullptr) ? std::string_view(text.UTF8String)
+                                                                          : std::string_view();
   nve::host::OwnedEvents evs;
-  if (!nve::host::push_external_drag_event(evs, _surfaceId, nodeId, nve::apple::current_timestamp_us(), kind, sx, sy,
-                                           sessionId, dropEffect, paths, textSv)) {
-    return;
+  if (!nve::host::push_external_drag_event(evs, _surfaceId, nodeId, ts, kind, sx, sy, sessionId, dropEffect, paths,
+                                           textSv)) {
+    return NO;
   }
-  [self _dispatchBatch:evs.batch()];
+  const NveRuntimeStatus st = _session.dispatch_events(evs.batch());
+  [self renderFrame];
+  return st == NVE_RUNTIME_OK ? YES : NO;
 }
 
 - (BOOL)pushHostEvent:(uint32_t)eventId

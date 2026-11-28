@@ -179,6 +179,15 @@ impl DragFileEntry {
     /// Conservative minimum encoded bytes of one [`DragFileEntry`] (`8 + 4 + 1 + 4 + 8 = 25`).
     pub const MIN_WIRE_BYTES: usize = 25;
 
+    /// Exact serialized byte length under `#[derive(NveCodec)]`.
+    #[inline]
+    pub fn encoded_len(&self) -> usize {
+        Self::MIN_WIRE_BYTES
+            .saturating_add(self.name.len())
+            .saturating_add(self.path.as_ref().map_or(0, |p| 4usize.saturating_add(p.len())))
+            .saturating_add(self.mime.len())
+    }
+
     #[inline]
     pub fn decode_bounded(r: &mut ByteReader<'_>) -> Result<Self, CodecError> {
         let handle_id = DragFileHandle(r.read_u64()?);
@@ -230,28 +239,43 @@ impl DragPayload {
             && self.files.is_empty()
     }
 
+    /// Exact serialized byte length under `#[derive(NveCodec)]`.
+    pub fn encoded_len(&self) -> usize {
+        let mut n = 4usize
+            .saturating_add(self.mime.len())
+            .saturating_add(1)
+            .saturating_add(self.text.as_ref().map_or(0, |t| 4usize.saturating_add(t.len())))
+            .saturating_add(4);
+        for u in &self.uris {
+            n = n.saturating_add(4).saturating_add(u.len());
+        }
+        n = n.saturating_add(4).saturating_add(self.custom.len()).saturating_add(4);
+        for f in &self.files {
+            n = n.saturating_add(f.encoded_len());
+        }
+        n
+    }
+
     /// Encodes `self` into `w` while enforcing [`MAX_DRAG_FILES`] and [`MAX_DRAG_PAYLOAD_BYTES`].
+    ///
+    /// Pre-checks exact serialized length before writing so `w` is never grown or partially
+    /// mutated on overflow.
     pub fn encode_bounded(&self, w: &mut ByteWriter) -> Result<(), CodecError> {
         if self.files.len() > MAX_DRAG_FILES {
-            return Err(CodecError::LenOverflow {
-                len: self.files.len(),
-                max: MAX_DRAG_FILES,
-            });
+            return Err(CodecError::LenOverflow { len: self.files.len(), max: MAX_DRAG_FILES });
         }
         if self.uris.len() > MAX_DRAG_FILES {
-            return Err(CodecError::LenOverflow {
-                len: self.uris.len(),
-                max: MAX_DRAG_FILES,
-            });
+            return Err(CodecError::LenOverflow { len: self.uris.len(), max: MAX_DRAG_FILES });
+        }
+        let needed = self.encoded_len();
+        if needed > MAX_DRAG_PAYLOAD_BYTES {
+            return Err(CodecError::LenOverflow { len: needed, max: MAX_DRAG_PAYLOAD_BYTES });
         }
         let start = w.len();
         self.encode(w)?;
         let written = w.len().saturating_sub(start);
         if written > MAX_DRAG_PAYLOAD_BYTES {
-            return Err(CodecError::LenOverflow {
-                len: written,
-                max: MAX_DRAG_PAYLOAD_BYTES,
-            });
+            return Err(CodecError::LenOverflow { len: written, max: MAX_DRAG_PAYLOAD_BYTES });
         }
         Ok(())
     }

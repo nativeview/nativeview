@@ -66,7 +66,7 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
                    payload:(nullable const uint32_t *)payloadWords
               payloadCount:(NSUInteger)payloadCount
                      bytes:(nullable NSData *)bytes;
-- (void)dispatchExternalDragEvent:(NveDragDropEvent)kind
+- (BOOL)dispatchExternalDragEvent:(NveDragDropEvent)kind
                            nodeId:(uint32_t)nodeId
                                 x:(float)x
                                 y:(float)y

@@ -176,7 +176,8 @@ pub(crate) fn write_core_ssr_attrs(store: &NodeStore, id: NodeId, tag: &str, out
             write_attr("data-nve-capture", "primary", out);
         }
     }
-    if store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable()) {
+    let node_disabled = store.try_row::<Interaction>(id).is_some_and(|i| i.disabled());
+    if !node_disabled && store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable()) {
         write_attr("draggable", "true", out);
     }
     if let Some(ov) = store.try_row::<Overlay>(id) {

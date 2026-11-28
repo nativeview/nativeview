@@ -419,7 +419,8 @@ void test_drag_events_codec_and_zero_alloc() {
   CHECK(drag_accepts_external_drop(NVE_DRAG_ACCEPT_MASK_FILES, 0u, true, false, false));
   CHECK(!drag_accepts_external_drop(NVE_DRAG_ACCEPT_MASK_FILES, 0u, false, true, false));
   CHECK(drag_accepts_external_drop(NVE_DRAG_ACCEPT_MASK_TEXT, 0u, false, true, false));
-  CHECK(drag_accepts_external_drop(0u, NVE_DRAG_DROP_EVENT_SET_DROP, true, false, false));
+  // Explicit EMPTY accept mask rejects all drops even when drop listeners exist.
+  CHECK(!drag_accepts_external_drop(0u, NVE_DRAG_DROP_EVENT_SET_DROP, true, true, true));
   CHECK(!drag_accepts_external_drop(0u, 0u, true, true, true));
 
   const std::filesystem::path dir = std::filesystem::temp_directory_path() / "nve_cxx_drag_events_test";
@@ -485,11 +486,31 @@ void test_drag_events_codec_and_zero_alloc() {
   CHECK(!push_drag_event(evs, 1u, 7u, 100u, NVE_DRAG_DROP_EVENT_DRAG_OVER, 10.0f, 20.0f, meta, 0u, encoded));
   CHECK(!push_drag_event(evs, 1u, 7u, 100u, NVE_DRAG_DROP_EVENT_DRAG_LEAVE, 10.0f, 20.0f, meta, 0u, encoded));
   CHECK(push_external_drag_event(evs, 1u, 7u, 101u, NVE_DRAG_DROP_EVENT_DROP, 12.0f, 34.0f, 42u,
-                                 NVE_DROP_EFFECT_COPY, paths));
+                                 NVE_DROP_EFFECT_COPY, paths, "caption text"));
   CHECK(evs.size() == 1u && is_drag_drop_event(evs.events()[0], NVE_DRAG_DROP_EVENT_DROP));
   CHECK(evs.events()[0].payload[2] == 42u && evs.events()[0].payload[5] == 2u);
   const auto drop_payload = decode_drag_payload(event_bytes(evs.events()[0], evs.batch()));
-  CHECK(drop_payload.has_value() && drop_payload->files.size() == 2u);
+  CHECK(drop_payload.has_value() && drop_payload->files.size() == 2u && drop_payload->text == "caption text");
+
+  // `validate_event_record` mirrors Rust `validate_one_event`: rejects hot payloads and > 256 KiB.
+  {
+    const std::array<uint8_t, 4> small{1u, 2u, 3u, 4u};
+    for (NveDragDropEvent hot_kind :
+         {NVE_DRAG_DROP_EVENT_DRAG_MOVE, NVE_DRAG_DROP_EVENT_DRAG_OVER, NVE_DRAG_DROP_EVENT_DRAG_LEAVE}) {
+      NveEvent bad = make_external_drag_event(1u, 7u, 102u, hot_kind, 1.0f, 2.0f, 42u, NVE_DROP_EFFECT_COPY);
+      bad.bytes = RawEventBytes{0u, static_cast<uint32_t>(small.size())};
+      CHECK(!validate_event_record(bad, small));
+      bad.bytes = RawEventBytes{0u, 0u};
+      CHECK(validate_event_record(bad, small));
+    }
+    std::vector<uint8_t> giant(NVE_DRAG_MAX_PAYLOAD_BYTES + 1u, 0u);
+    NveEvent oversized = make_external_drag_event(1u, 7u, 103u, NVE_DRAG_DROP_EVENT_DROP, 1.0f, 2.0f, 42u,
+                                                  NVE_DROP_EFFECT_COPY);
+    oversized.bytes = RawEventBytes{0u, static_cast<uint32_t>(giant.size())};
+    CHECK(!validate_event_record(oversized, giant));
+    oversized.bytes = RawEventBytes{0u, NVE_DRAG_MAX_PAYLOAD_BYTES};
+    CHECK(validate_event_record(oversized, giant));
+  }
 
   // Steady-state hot drag loop (DragMove / DragOver / DragLeave) makes 0 C++ heap allocations & 0 arena bytes.
   OwnedEvents hot;
@@ -501,7 +522,10 @@ void test_drag_events_codec_and_zero_alloc() {
             const bool ok1 = push_drag_event(hot, 1u, 7u, i, NVE_DRAG_DROP_EVENT_DRAG_MOVE, float(i), 2.0f, meta);
             const bool ok2 = push_drag_event(hot, 1u, 7u, i, NVE_DRAG_DROP_EVENT_DRAG_OVER, float(i), 2.0f, meta);
             const bool ok3 = push_drag_event(hot, 1u, 7u, i, NVE_DRAG_DROP_EVENT_DRAG_LEAVE, float(i), 2.0f, meta);
-            if (!ok1 || !ok2 || !ok3 || !hot.bytes().empty()) std::abort();
+            const NveEvent stack_ev =
+                make_external_drag_event(1u, 7u, i, NVE_DRAG_DROP_EVENT_DRAG_OVER, float(i), 2.0f, 42u,
+                                         NVE_DROP_EFFECT_COPY);
+            if (!ok1 || !ok2 || !ok3 || !hot.bytes().empty() || stack_ev.bytes.len != 0u) std::abort();
           }
         }) == 0u);
 

@@ -4,7 +4,7 @@
 
 use nve_abi::{
     DragDropEvent, DragEventMeta, DragFileEntry, DragFileHandle, DragOutcomeFlags, DragPayload,
-    DragSessionId, DragSourceKind, EventFlags, NodeId, MAX_DRAG_FILES,
+    DragSourceKind, EventFlags, NodeId, MAX_DRAG_FILES,
 };
 use nve_tables::tables::{DragDrop, DropEffect};
 use wasm_bindgen::JsCast;
@@ -13,7 +13,10 @@ use crate::drag_dom::{
     collect_matching_drop_targets, drag_flags, extract_dt_types, on_root, reconcile_drag_entered,
     DragDomState, DRAG_OVER_ATTR,
 };
-use crate::drag_state::{drop_effect_web_str, parse_uri_list, NVE_INTERNAL_DRAG_MIME};
+use crate::drag_state::{
+    build_internal_drag_payload, drop_effect_web_str, parse_uri_list, resolve_allowed_drop_effect,
+    NVE_INTERNAL_DRAG_MIME,
+};
 use crate::events::{collect_ancestors, target_to_element, DomListenerGuard};
 use crate::events_dom::EventSinks;
 
@@ -58,36 +61,36 @@ fn attach_dragenter(
             collect_matching_drop_targets(&st, &chain, is_internal, has_files, &type_refs)
         };
         if let Some((_, _, eff)) = matched.first() {
-            ev.prevent_default();
-            if let Some(dt) = de.data_transfer() {
-                dt.set_drop_effect(drop_effect_web_str(*eff));
+            let resolved_eff = de.data_transfer().map_or(*eff, |dt| {
+                resolve_allowed_drop_effect(*eff, &dt.effect_allowed(), ev.is_trusted())
+            });
+            if resolved_eff != DropEffect::None {
+                ev.prevent_default();
+                if let Some(dt) = de.data_transfer() {
+                    dt.set_drop_effect(drop_effect_web_str(resolved_eff));
+                }
             }
         }
 
-        let (session_id, source_kind, source_node, enter_mime, enter_text) = match active_snap {
+        let (session_id, source_kind, source_node, payload) = match active_snap {
             Some(ref a) => (
                 a.session_id,
                 DragSourceKind::Internal,
                 a.source_node,
-                a.mime.clone(),
-                (!a.data.is_empty()).then(|| a.data.clone()),
+                build_internal_drag_payload(&a.mime, &a.data),
             ),
             None => {
-                let sid = if drag.entered.borrow().is_empty() {
-                    drag.next_session_id()
-                } else {
-                    DragSessionId(drag.session_seq.get().max(1))
-                };
+                let sid = drag.active_or_new_external_session();
                 let mime = types_owned.first().cloned().unwrap_or_default();
-                (sid, DragSourceKind::ExternalOs, NodeId::NULL, mime, None)
+                let p = DragPayload {
+                    mime,
+                    text: None,
+                    uris: Vec::new(),
+                    custom: Vec::new(),
+                    files: Vec::new(),
+                };
+                (sid, DragSourceKind::ExternalOs, NodeId::NULL, p)
             }
-        };
-        let payload = DragPayload {
-            mime: enter_mime,
-            text: enter_text,
-            uris: Vec::new(),
-            custom: Vec::new(),
-            files: Vec::new(),
         };
         let encoded = payload.encode_to_vec_bounded().unwrap_or_default();
         let item_count = if source_kind == DragSourceKind::Internal {
@@ -106,6 +109,9 @@ fn attach_dragenter(
             item_count,
             &encoded,
         );
+        if source_kind == DragSourceKind::ExternalOs && drag.entered.borrow().is_empty() {
+            drag.clear_external_session();
+        }
     })
 }
 
@@ -135,18 +141,10 @@ fn attach_dragover(
             let st = sinks.state.borrow();
             collect_matching_drop_targets(&st, &chain, is_internal, has_files, &type_refs)
         };
-        let Some(&(target_id, _, eff)) = matched.first() else {
-            return;
-        };
-        ev.prevent_default();
-        if let Some(dt) = de.data_transfer() {
-            dt.set_drop_effect(drop_effect_web_str(eff));
-        }
-
         let (session_id, source_kind, source_node) = match active_snap {
             Some(ref a) => (a.session_id, DragSourceKind::Internal, a.source_node),
             None => (
-                DragSessionId(drag.session_seq.get().max(1)),
+                drag.active_or_new_external_session(),
                 DragSourceKind::ExternalOs,
                 NodeId::NULL,
             ),
@@ -156,6 +154,45 @@ fn attach_dragover(
         } else {
             dt_count
         };
+        let Some(&(target_id, _, eff)) = matched.first() else {
+            reconcile_drag_entered(
+                &sinks,
+                &drag,
+                de,
+                &[],
+                source_kind,
+                source_node,
+                session_id,
+                item_count,
+                &[],
+            );
+            if source_kind == DragSourceKind::ExternalOs && drag.entered.borrow().is_empty() {
+                drag.clear_external_session();
+            }
+            return;
+        };
+        let resolved_eff = de.data_transfer().map_or(eff, |dt| {
+            resolve_allowed_drop_effect(eff, &dt.effect_allowed(), ev.is_trusted())
+        });
+        if resolved_eff == DropEffect::None {
+            reconcile_drag_entered(
+                &sinks,
+                &drag,
+                de,
+                &[],
+                source_kind,
+                source_node,
+                session_id,
+                item_count,
+                &[],
+            );
+            return;
+        }
+        ev.prevent_default();
+        if let Some(dt) = de.data_transfer() {
+            dt.set_drop_effect(drop_effect_web_str(resolved_eff));
+        }
+
         reconcile_drag_entered(
             &sinks,
             &drag,
@@ -181,7 +218,7 @@ fn attach_dragover(
         let meta = DragEventMeta {
             session_id,
             source_kind,
-            drop_effect: eff.as_u8(),
+            drop_effect: resolved_eff.as_u8(),
             allowed_effects: 0x07,
             outcome_flags: DragOutcomeFlags::EMPTY,
             source_node,
@@ -213,7 +250,7 @@ fn attach_dragleave(
             Vec::new()
         };
 
-        let left_ids: Vec<NodeId> = {
+        let (left_ids, now_empty) = {
             let mut entered = drag.entered.borrow_mut();
             let mut exited = Vec::new();
             entered.retain(|(id, el)| {
@@ -225,7 +262,19 @@ fn attach_dragleave(
                     false
                 }
             });
-            exited
+            (exited, entered.is_empty())
+        };
+        let (session_id, source_kind, source_node) = match drag.active.borrow().as_ref() {
+            Some(a) => (a.session_id, DragSourceKind::Internal, a.source_node),
+            None => (
+                if now_empty {
+                    drag.take_or_new_external_session()
+                } else {
+                    drag.active_or_new_external_session()
+                },
+                DragSourceKind::ExternalOs,
+                NodeId::NULL,
+            ),
         };
         if left_ids.is_empty() {
             return;
@@ -240,14 +289,6 @@ fn attach_dragleave(
         if emit_ids.is_empty() {
             return;
         }
-        let (session_id, source_kind, source_node) = match drag.active.borrow().as_ref() {
-            Some(a) => (a.session_id, DragSourceKind::Internal, a.source_node),
-            None => (
-                DragSessionId(drag.session_seq.get().max(1)),
-                DragSourceKind::ExternalOs,
-                NodeId::NULL,
-            ),
-        };
         let (x, y) = (de.client_x() as f32, de.client_y() as f32);
         let meta = DragEventMeta {
             session_id,
@@ -295,20 +336,44 @@ fn attach_drop(
             collect_matching_drop_targets(&st, &chain, is_internal, has_files, &type_refs)
         };
         let Some(&(target_id, _, eff)) = matched.first() else {
+            drag.clear_external_session();
             return;
         };
+        let resolved_eff = de.data_transfer().map_or(eff, |dt| {
+            resolve_allowed_drop_effect(eff, &dt.effect_allowed(), ev.is_trusted())
+        });
+        if resolved_eff == DropEffect::None {
+            drag.clear_external_session();
+            return;
+        }
         ev.prevent_default();
         if let Some(ref mut a) = *drag.active.borrow_mut() {
             a.dropped_inside = true;
         }
 
-        let mut payload = DragPayload::default();
-        if let Some(ref a) = active_snap {
-            payload.mime = a.mime.clone();
-            if !a.data.is_empty() {
-                payload.text = Some(a.data.clone());
-            }
+        let (session_id, source_kind, source_node) = match active_snap {
+            Some(ref a) => (a.session_id, DragSourceKind::Internal, a.source_node),
+            None => (
+                drag.take_or_new_external_session(),
+                DragSourceKind::ExternalOs,
+                NodeId::NULL,
+            ),
+        };
+
+        let listens = {
+            let st = sinks.state.borrow();
+            matched
+                .iter()
+                .any(|(id, _, _)| st.listens::<DragDrop>(*id, DragDropEvent::Drop))
+        };
+        if !listens {
+            return;
         }
+
+        let mut payload = match active_snap {
+            Some(ref a) => build_internal_drag_payload(&a.mime, &a.data),
+            None => DragPayload::default(),
+        };
         if let Some(dt) = de.data_transfer() {
             if let Some(flist) = dt.files() {
                 let count = (flist.length() as usize).min(MAX_DRAG_FILES);
@@ -331,12 +396,14 @@ fn attach_drop(
                     }
                 }
             }
-            if let Ok(uri_raw) = dt.get_data("text/uri-list")
+            if payload.uris.is_empty()
+                && let Ok(uri_raw) = dt.get_data("text/uri-list")
                 && !uri_raw.is_empty()
             {
                 payload.uris = parse_uri_list(&uri_raw, MAX_DRAG_FILES);
             }
-            if payload.text.is_none()
+            if active_snap.is_none()
+                && payload.text.is_none()
                 && let Ok(txt) = dt.get_data("text/plain")
                 && !txt.is_empty()
             {
@@ -353,7 +420,8 @@ fn attach_drop(
                     payload.mime = first.clone();
                 }
             }
-            if !payload.mime.is_empty()
+            if payload.custom.is_empty()
+                && !payload.mime.is_empty()
                 && !payload.mime.eq_ignore_ascii_case("Files")
                 && !payload.mime.eq_ignore_ascii_case("text/plain")
                 && !payload.mime.eq_ignore_ascii_case("text/uri-list")
@@ -364,15 +432,6 @@ fn attach_drop(
             }
         }
 
-        let listens = {
-            let st = sinks.state.borrow();
-            matched
-                .iter()
-                .any(|(id, _, _)| st.listens::<DragDrop>(*id, DragDropEvent::Drop))
-        };
-        if !listens {
-            return;
-        }
         let item_count = if !payload.files.is_empty() {
             payload.files.len() as u32
         } else if !payload.uris.is_empty() {
@@ -380,20 +439,12 @@ fn attach_drop(
         } else {
             1
         };
-        let (session_id, source_kind, source_node) = match active_snap {
-            Some(a) => (a.session_id, DragSourceKind::Internal, a.source_node),
-            None => (
-                drag.next_session_id(),
-                DragSourceKind::ExternalOs,
-                NodeId::NULL,
-            ),
-        };
         let encoded = payload.encode_to_vec_bounded().unwrap_or_default();
         let (x, y) = (de.client_x() as f32, de.client_y() as f32);
         let meta = DragEventMeta {
             session_id,
             source_kind,
-            drop_effect: eff.as_u8(),
+            drop_effect: resolved_eff.as_u8(),
             allowed_effects: 0x07,
             outcome_flags: DragOutcomeFlags::DROPPED,
             source_node,

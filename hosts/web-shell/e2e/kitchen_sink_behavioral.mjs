@@ -743,20 +743,21 @@ export async function runKitchenSinkBehavioralSuite({
       if (!src || !dst) return { ok: false, reason: 'missing drag elements' };
       const dt = new DataTransfer();
       src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 20, clientY: 20 }));
+      const customMime = dt.getData('application/x-nve-ks-item');
       const overEv = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 200, clientY: 20 });
       dst.dispatchEvent(overEv);
       const hasAttrDuringHover = dst.hasAttribute('data-nve-drag-over');
       const overPrevented = overEv.defaultPrevented;
-      const dropEffect = dt.dropEffect;
       const dropEv = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 200, clientY: 20 });
       dst.dispatchEvent(dropEv);
       const hasAttrAfterDrop = dst.hasAttribute('data-nve-drag-over');
       src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 200, clientY: 20 }));
-      return { ok: true, hasAttrDuringHover, overPrevented, dropEffect, dropPrevented: dropEv.defaultPrevented, hasAttrAfterDrop };
+      return { ok: true, customMime, hasAttrDuringHover, overPrevented, dropPrevented: dropEv.defaultPrevented, hasAttrAfterDrop };
     })()`
   );
   if (
     !internalDragResult.ok ||
+    internalDragResult.customMime !== "Alpha" ||
     !internalDragResult.overPrevented ||
     !internalDragResult.hasAttrDuringHover ||
     !internalDragResult.dropPrevented ||
@@ -768,6 +769,51 @@ export async function runKitchenSinkBehavioralSuite({
     cdp,
     "Internal drag reordered Alpha after Gamma",
     () => (document.querySelector('[data-testid="ks-drag-meta"]')?.textContent || "").includes("order=[Beta, Gamma, Alpha]")
+  );
+
+  // Cross-effect internal drag (Move Draggable -> Copy DropZone) + dragover miss clearing data-nve-drag-over
+  const crossEffectResult = await evalJs(
+    cdp,
+    `(() => {
+      const src = document.querySelector('[data-testid="ks-drag-item-Beta"]');
+      const zone = document.querySelector('[data-testid="ks-file-drop-zone"]');
+      const outside = document.querySelector('[data-testid="ks-drag-reset"]');
+      if (!src || !zone || !outside) return { ok: false };
+      const dt = new DataTransfer();
+      src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 20, clientY: 20 }));
+      const overZone = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 100, clientY: 100 });
+      zone.dispatchEvent(overZone);
+      const attrOnZone = zone.hasAttribute('data-nve-drag-over');
+      // Moving dragover onto a non-drop element must clear stale data-nve-drag-over.
+      outside.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 10, clientY: 10 }));
+      const clearedOnMiss = !zone.hasAttribute('data-nve-drag-over');
+      // Re-enter and drop onto Copy zone.
+      zone.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 100, clientY: 100 }));
+      const dropEv = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 100, clientY: 100 });
+      zone.dispatchEvent(dropEv);
+      src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 100, clientY: 100 }));
+      return { ok: true, attrOnZone, clearedOnMiss, dropPrevented: dropEv.defaultPrevented };
+    })()`
+  );
+  if (
+    !crossEffectResult.ok ||
+    !crossEffectResult.attrOnZone ||
+    !crossEffectResult.clearedOnMiss ||
+    !crossEffectResult.dropPrevented
+  ) {
+    throw new Error(`Cross-effect / dragover-miss check failed: ${JSON.stringify(crossEffectResult)}`);
+  }
+  await waitForCondition(
+    cdp,
+    "Move Draggable dropped onto Copy DropZone",
+    () => (document.querySelector('[data-testid="ks-drop-status"]')?.textContent || "").includes("Dropped: Beta")
+  );
+  // Reset counters before the nested-child external drop check (`leaves=0`).
+  await clickElement(cdp, findByTestId("ks-drag-reset"), "Reset drag showcase after cross-effect test");
+  await waitForCondition(
+    cdp,
+    "Drag showcase reset leaves=0",
+    () => (document.querySelector('[data-testid="ks-drag-meta"]')?.textContent || "").includes("leaves=0")
   );
 
   // Nested-child hover check: entering child label & leaving zone with relatedTarget=child MUST NOT flicker or emit dragleave

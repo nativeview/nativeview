@@ -419,10 +419,21 @@ uint32_t NveWinHost::drop_target(float x, float y, bool has_files, bool has_text
 
 uint8_t NveWinHost::external_drag_enter(float x, float y, std::span<const std::string> file_paths,
                                         std::string_view text) {
+  if (syncing_) return NVE_DROP_EFFECT_NONE;
+  const auto alive = alive_;
+  if (active_drop_node_ != 0u) {
+    const uint32_t prev = std::exchange(active_drop_node_, 0u);
+    const uint32_t prev_sid = std::exchange(active_drag_session_, 0u);
+    const NveEvent leave_ev = host::make_external_drag_event(config_.surface_id, prev, host::EventFactory::now_us(),
+                                                             NVE_DRAG_DROP_EVENT_DRAG_LEAVE, x, y, prev_sid,
+                                                             NVE_DROP_EFFECT_NONE);
+    (void)session_->dispatch_ok(leave_ev);
+    if (!alive->load(std::memory_order_acquire)) return NVE_DROP_EFFECT_NONE;
+    sync_views();
+  }
   active_drag_files_.assign(file_paths.begin(), file_paths.end());
   active_drag_text_.assign(text);
   active_drag_session_ = ++drag_session_seq_;
-  active_drop_node_ = 0u;
   return external_drag_over(x, y);
 }
 
@@ -431,39 +442,48 @@ uint8_t NveWinHost::external_drag_over(float x, float y) {
   const bool has_files = !active_drag_files_.empty();
   const bool has_text = !active_drag_text_.empty();
   uint8_t effect = NVE_DROP_EFFECT_NONE;
-  const uint32_t next = drop_target(x, y, has_files, has_text, has_files, &effect);
+  uint32_t next = drop_target(x, y, has_files, has_text, has_files, &effect);
   const auto alive = alive_;
   if (next != active_drop_node_) {
-    const uint32_t prev = std::exchange(active_drop_node_, next);
+    const uint32_t prev = std::exchange(active_drop_node_, 0u);
     if (prev != 0u) {
-      host::OwnedEvents leave_evs;
-      if (host::push_external_drag_event(leave_evs, config_.surface_id, prev, host::EventFactory::now_us(),
-                                         NVE_DRAG_DROP_EVENT_DRAG_LEAVE, x, y, active_drag_session_,
-                                         NVE_DROP_EFFECT_NONE, {})) {
-        (void)session_->dispatch(leave_evs);
-        if (!alive->load(std::memory_order_acquire)) return NVE_DROP_EFFECT_NONE;
-        sync_views();
-      }
+      const NveEvent leave_ev = host::make_external_drag_event(config_.surface_id, prev, host::EventFactory::now_us(),
+                                                               NVE_DRAG_DROP_EVENT_DRAG_LEAVE, x, y,
+                                                               active_drag_session_, NVE_DROP_EFFECT_NONE);
+      (void)session_->dispatch_ok(leave_ev);
+      if (!alive->load(std::memory_order_acquire)) return NVE_DROP_EFFECT_NONE;
+      sync_views();
     }
     if (next != 0u) {
+      // Re-validate `next` after `DRAG_LEAVE`'s `sync_views()` in case it was removed or disabled.
+      const WinNodeVisual* next_view = tree_.find(next);
+      if (next_view == nullptr || is_node_disabled(next) ||
+          !host::drag_accepts_external_drop(next_view->drag_accept, next_view->drag_events, has_files, has_text,
+                                            has_files)) {
+        return NVE_DROP_EFFECT_NONE;
+      }
+      effect = host::effective_drop_effect(next_view->drop_effect);
       if (active_drag_session_ == 0u) active_drag_session_ = ++drag_session_seq_;
+      active_drop_node_ = next;
       host::OwnedEvents enter_evs;
       if (host::push_external_drag_event(enter_evs, config_.surface_id, next, host::EventFactory::now_us(),
                                          NVE_DRAG_DROP_EVENT_DRAG_ENTER, x, y, active_drag_session_, effect,
                                          active_drag_files_, active_drag_text_)) {
-        (void)session_->dispatch(enter_evs);
+        (void)session_->dispatch_ok(enter_evs.batch());
         if (!alive->load(std::memory_order_acquire)) return NVE_DROP_EFFECT_NONE;
         sync_views();
       }
     }
   } else if (next != 0u) {
-    host::OwnedEvents over_evs;
-    if (host::push_external_drag_event(over_evs, config_.surface_id, next, host::EventFactory::now_us(),
-                                       NVE_DRAG_DROP_EVENT_DRAG_OVER, x, y, active_drag_session_, effect, {})) {
-      (void)session_->dispatch(over_evs);
-      if (!alive->load(std::memory_order_acquire)) return NVE_DROP_EFFECT_NONE;
-      sync_views();
-    }
+    const uint32_t count =
+        has_files ? static_cast<uint32_t>(std::min<size_t>(active_drag_files_.size(), size_t{NVE_DRAG_MAX_FILES}))
+                  : (has_text ? 1u : 0u);
+    const NveEvent over_ev = host::make_external_drag_event(config_.surface_id, next, host::EventFactory::now_us(),
+                                                            NVE_DRAG_DROP_EVENT_DRAG_OVER, x, y, active_drag_session_,
+                                                            effect, count);
+    (void)session_->dispatch_ok(over_ev);
+    if (!alive->load(std::memory_order_acquire)) return NVE_DROP_EFFECT_NONE;
+    sync_views();
   }
   return next != 0u ? effect : static_cast<uint8_t>(NVE_DROP_EFFECT_NONE);
 }
@@ -474,36 +494,50 @@ void NveWinHost::external_drag_leave() {
   active_drag_files_.clear();
   active_drag_text_.clear();
   if (syncing_ || prev == 0u) return;
-  host::OwnedEvents evs;
-  if (!host::push_external_drag_event(evs, config_.surface_id, prev, host::EventFactory::now_us(),
-                                      NVE_DRAG_DROP_EVENT_DRAG_LEAVE, -1.0f, -1.0f, sid, NVE_DROP_EFFECT_NONE, {})) {
-    return;
-  }
+  const NveEvent leave_ev = host::make_external_drag_event(config_.surface_id, prev, host::EventFactory::now_us(),
+                                                           NVE_DRAG_DROP_EVENT_DRAG_LEAVE, -1.0f, -1.0f, sid,
+                                                           NVE_DROP_EFFECT_NONE);
   const auto alive = alive_;
-  (void)session_->dispatch(evs);
+  (void)session_->dispatch_ok(leave_ev);
   if (alive->load(std::memory_order_acquire)) sync_views();
 }
 
-bool NveWinHost::external_drop(float x, float y, std::span<const std::string> file_paths, std::string_view text) {
+uint8_t NveWinHost::external_drop(float x, float y, std::span<const std::string> file_paths, std::string_view text) {
+  const uint32_t prev = std::exchange(active_drop_node_, 0u);
   const uint32_t sid = active_drag_session_ != 0u ? std::exchange(active_drag_session_, 0u) : ++drag_session_seq_;
-  active_drop_node_ = 0u;
   active_drag_files_.clear();
   active_drag_text_.clear();
-  if (syncing_) return false;
+  if (syncing_) return NVE_DROP_EFFECT_NONE;
   const bool has_files = !file_paths.empty();
   const bool has_text = !text.empty();
   uint8_t effect = NVE_DROP_EFFECT_NONE;
-  const uint32_t target = drop_target(x, y, has_files, has_text, has_files, &effect);
-  if (target == 0u) return false;
+  uint32_t target = drop_target(x, y, has_files, has_text, has_files, &effect);
+  const auto alive = alive_;
+  if (prev != 0u && target != prev) {
+    const NveEvent leave_ev = host::make_external_drag_event(config_.surface_id, prev, host::EventFactory::now_us(),
+                                                             NVE_DRAG_DROP_EVENT_DRAG_LEAVE, x, y, sid,
+                                                             NVE_DROP_EFFECT_NONE);
+    (void)session_->dispatch_ok(leave_ev);
+    if (!alive->load(std::memory_order_acquire)) return NVE_DROP_EFFECT_NONE;
+    sync_views();
+    if (target != 0u) {
+      const WinNodeVisual* tv = tree_.find(target);
+      if (tv == nullptr || is_node_disabled(target) ||
+          !host::drag_accepts_external_drop(tv->drag_accept, tv->drag_events, has_files, has_text, has_files)) {
+        return NVE_DROP_EFFECT_NONE;
+      }
+      effect = host::effective_drop_effect(tv->drop_effect);
+    }
+  }
+  if (target == 0u) return NVE_DROP_EFFECT_NONE;
   host::OwnedEvents evs;
   if (!host::push_external_drag_event(evs, config_.surface_id, target, host::EventFactory::now_us(),
                                       NVE_DRAG_DROP_EVENT_DROP, x, y, sid, effect, file_paths, text)) {
-    return false;
+    return NVE_DROP_EFFECT_NONE;
   }
-  const auto alive = alive_;
-  (void)session_->dispatch(evs);
+  const bool ok = session_->dispatch_ok(evs.batch());
   if (alive->load(std::memory_order_acquire)) sync_views();
-  return true;
+  return ok ? effect : static_cast<uint8_t>(NVE_DROP_EFFECT_NONE);
 }
 
 void NveWinHost::pointer_move(float x, float y) {

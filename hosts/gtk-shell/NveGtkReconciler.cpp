@@ -109,10 +109,16 @@ void on_canvas_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointe
   (void)render_draw_list_to_cairo(cr, static_cast<double>(width), static_cast<double>(height), v->draw_list);
 }
 
-constexpr uint32_t kGtkDropTargetListeners = NVE_DRAG_DROP_EVENT_SET_DRAG_ENTER |
-                                             NVE_DRAG_DROP_EVENT_SET_DRAG_OVER |
-                                             NVE_DRAG_DROP_EVENT_SET_DRAG_LEAVE |
-                                             NVE_DRAG_DROP_EVENT_SET_DROP;
+std::pair<float, float> gtk_to_surface_point(GtkWidget* widget, GtkWidget* root, gdouble x, gdouble y) noexcept {
+  if (widget != nullptr && root != nullptr) {
+    graphene_point_t in_pt = GRAPHENE_POINT_INIT(static_cast<float>(x), static_cast<float>(y));
+    graphene_point_t out_pt{};
+    if (gtk_widget_compute_point(widget, root, &in_pt, &out_pt) != FALSE) {
+      return {out_pt.x, out_pt.y};
+    }
+  }
+  return {static_cast<float>(x), static_cast<float>(y)};
+}
 
 GdkDragAction gdk_drag_action_for(uint8_t drop_effect) noexcept {
   switch (host::effective_drop_effect(drop_effect)) {
@@ -145,8 +151,8 @@ GdkDragAction on_drop_enter(GtkDropTarget* target, gdouble x, gdouble y, gpointe
   const uint8_t eff = host::effective_drop_effect(v->drop_effect);
   v->drag_session_id = v->host->next_drag_session_id();
   gtk_widget_add_css_class(v->widget, "nve-drag-over");
-  (void)v->host->dispatch_external_drag(v->id, NVE_DRAG_DROP_EVENT_DRAG_ENTER, static_cast<float>(x),
-                                        static_cast<float>(y), v->drag_session_id, eff, {});
+  const auto [sx, sy] = gtk_to_surface_point(v->widget, v->host->host_widget(), x, y);
+  (void)v->host->dispatch_external_drag(v->id, NVE_DRAG_DROP_EVENT_DRAG_ENTER, sx, sy, v->drag_session_id, eff, {});
   return gdk_drag_action_for(eff);
 }
 
@@ -155,8 +161,8 @@ GdkDragAction on_drop_motion(GtkDropTarget* target, gdouble x, gdouble y, gpoint
   if (!gdk_drop_accepted(target, *v)) return static_cast<GdkDragAction>(0);
   const uint8_t eff = host::effective_drop_effect(v->drop_effect);
   if (v->drag_session_id == 0u) v->drag_session_id = v->host->next_drag_session_id();
-  (void)v->host->dispatch_external_drag(v->id, NVE_DRAG_DROP_EVENT_DRAG_OVER, static_cast<float>(x),
-                                        static_cast<float>(y), v->drag_session_id, eff, {});
+  const auto [sx, sy] = gtk_to_surface_point(v->widget, v->host->host_widget(), x, y);
+  (void)v->host->dispatch_external_drag(v->id, NVE_DRAG_DROP_EVENT_DRAG_OVER, sx, sy, v->drag_session_id, eff, {});
   return gdk_drag_action_for(eff);
 }
 
@@ -207,9 +213,9 @@ gboolean on_drop_value(GtkDropTarget*, const GValue* value, gdouble x, gdouble y
   if (!host::drag_accepts_external_drop(v->drag_accept, v->drag_events, has_files, has_text, has_files)) return FALSE;
   const uint32_t sid = v->drag_session_id != 0u ? std::exchange(v->drag_session_id, 0u) : v->host->next_drag_session_id();
   const uint8_t eff = host::effective_drop_effect(v->drop_effect);
-  (void)v->host->dispatch_external_drag(v->id, NVE_DRAG_DROP_EVENT_DROP, static_cast<float>(x), static_cast<float>(y),
-                                        sid, eff, paths, text);
-  return TRUE;
+  const auto [sx, sy] = gtk_to_surface_point(v->widget, v->host->host_widget(), x, y);
+  return v->host->dispatch_external_drag(v->id, NVE_DRAG_DROP_EVENT_DROP, sx, sy, sid, eff, paths, text) ? TRUE
+                                                                                                         : FALSE;
 }
 
 GtkWidget* new_widget(WidgetKind kind, GtkAccessibleRole role) {
@@ -514,8 +520,7 @@ void NveGtkHost::update_drag_drop(GtkNodeView& v, const host::NodeData& node) {
   v.drag_events = node.drag_drop.events;
   v.drag_accept = node.drag_drop.accept;
   v.drop_effect = node.drag_drop.drop_effect;
-  const bool needs_drop =
-      !node.interaction.disabled && (v.drag_accept != 0u || (v.drag_events & kGtkDropTargetListeners) != 0u);
+  const bool needs_drop = !node.interaction.disabled && v.drag_accept != 0u;
   if (needs_drop && v.drop_target == nullptr) {
     v.drop_target = gtk_drop_target_new(
         G_TYPE_INVALID, static_cast<GdkDragAction>(GDK_ACTION_COPY | GDK_ACTION_MOVE | GDK_ACTION_LINK));

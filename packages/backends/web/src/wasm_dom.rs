@@ -491,7 +491,8 @@ impl WebBackend {
                 let _ = el.remove_attribute(attr);
             }
         }
-        if store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable()) {
+        let node_disabled = store.try_row::<Interaction>(id).is_some_and(|i| i.disabled());
+        if !node_disabled && store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable()) {
             let _ = el.set_attribute("draggable", "true");
         } else {
             let _ = el.remove_attribute("draggable");

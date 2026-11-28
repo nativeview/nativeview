@@ -326,14 +326,21 @@ void test_external_drag_and_drop() {
   host.external_drag_leave();
   NVE_CHECK(host.active_drop_node() == 0u);
 
-  // Re-enter and drop 2 real temp files.
+  // Re-enter and drop 2 real temp files (returns exact matched drop effect).
   NVE_CHECK(host.external_drag_enter(dx, dy, files) == NVE_DROP_EFFECT_COPY);
-  NVE_CHECK(host.external_drop(dx, dy, files));
+  NVE_CHECK(host.external_drop(dx, dy, files) == NVE_DROP_EFFECT_COPY);
   NVE_CHECK(host.active_drop_node() == 0u);
 
-  NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DRAG_ENTER, kDrop) == 2u);
+  // Re-entering while an active drop node is set emits DRAG_LEAVE before the new DRAG_ENTER;
+  // dropping outside emits DRAG_LEAVE and returns NVE_DROP_EFFECT_NONE.
+  NVE_CHECK(host.external_drag_enter(dx, dy, files) == NVE_DROP_EFFECT_COPY);
+  NVE_CHECK(host.external_drag_enter(dx, dy, files) == NVE_DROP_EFFECT_COPY);
+  NVE_CHECK(host.external_drop(500.0f, 350.0f, files) == NVE_DROP_EFFECT_NONE);
+  NVE_CHECK(host.active_drop_node() == 0u);
+
+  NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DRAG_ENTER, kDrop) == 4u);
   NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DRAG_OVER, kDrop) == 1u);
-  NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DRAG_LEAVE, kDrop) == 1u);
+  NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DRAG_LEAVE, kDrop) == 3u);
   NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DROP, kDrop) == 1u);
   NVE_CHECK(app.last(NVE_DRAG_DROP_EVENT_DRAG_OVER)->bytes.empty());
   NVE_CHECK(app.last(NVE_DRAG_DROP_EVENT_DRAG_LEAVE)->bytes.empty());
@@ -344,6 +351,30 @@ void test_external_drag_and_drop() {
             payload->files[0].mime == "text/plain");
   NVE_CHECK(payload->files[1].name == "b.json" && payload->files[1].size_bytes == 2u &&
             payload->files[1].mime == "application/json");
+
+  // Re-entrant DRAG_LEAVE disabling a second drop zone prevents stale DRAG_ENTER onto it.
+  constexpr uint32_t kDropMove = 4u;
+  w.create(kDropMove);
+  sized(w, kDropMove, 200.0f, 80.0f);
+  w.set(kDropMove, NVE_TABLE_DRAG_DROP_DESC, NVE_TABLE_DRAG_DROP_ACCEPT, NVE_DRAG_ACCEPT_MASK_FILES);
+  w.set(kDropMove, NVE_TABLE_DRAG_DROP_DESC, NVE_TABLE_DRAG_DROP_DROP_EFFECT, NVE_DROP_EFFECT_MOVE);
+  w.set_events(kDropMove, NVE_TABLE_DRAG_DROP_DESC, NVE_TABLE_DRAG_DROP_EVENTS_WORD,
+               NVE_DRAG_DROP_EVENT_SET_DRAG_ENTER | NVE_DRAG_DROP_EVENT_SET_DROP);
+  const uint32_t kids2[] = {kDrop, kDisabledDrop, kDropMove};
+  w.set_children(1u, kids2);
+  flush(host);
+  const auto [mx, my] = center(host, kDropMove);
+  NVE_CHECK(host.external_drop(mx, my, files) == NVE_DROP_EFFECT_MOVE);
+  NVE_CHECK(host.external_drag_enter(dx, dy, files) == NVE_DROP_EFFECT_COPY);
+  app.on_event = [](ScriptedApp& a, const h::testing::RecordedEvent& e) {
+    if (h::is_drag_drop_event(e.ev, NVE_DRAG_DROP_EVENT_DRAG_LEAVE) && e.ev.node == kDrop) {
+      a.w.set_bool(kDropMove, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_DISABLED, true);
+    }
+  };
+  NVE_CHECK(host.external_drag_over(mx, my) == NVE_DROP_EFFECT_NONE);
+  NVE_CHECK(host.active_drop_node() == 0u);
+  NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DRAG_ENTER, kDropMove) == 0u);
+  app.on_event = {};
 }
 
 }  // namespace

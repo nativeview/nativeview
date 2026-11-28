@@ -616,15 +616,14 @@ impl<A: DesktopApp> DesktopSession<A> {
                         if prev_inspector.is_enabled() {
                             self.replica.backend_mut().set_inspector_flags(prev_inspector);
                         }
+                        self.drag = super::drag::DragSession::default();
                         self.store_generation = self.store_generation.wrapping_add(1).max(1);
                         self.a11y_synced_wire_frame = 0;
                         self.a11y_dirty_nodes.clear();
                         self.a11y_needs_full_sync = false;
                         self.last_frame_bytes.clear();
                         let swap_ms = t0.elapsed().as_millis();
-                        self.status_banner = Some(format!(
-                            "Hot reload gen #{new_gen} (build {build_ms}ms, swap {swap_ms}ms)"
-                        ));
+                        self.status_banner = Some(format!("Hot reload gen #{new_gen} (build {build_ms}ms, swap {swap_ms}ms)"));
                         self.render_and_rasterize()?;
                         Ok(true)
                     }

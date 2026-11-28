@@ -69,6 +69,7 @@ struct NodeSemantics {
   bool disabled{false};
   bool read_only{false};
   bool hidden{false};
+  bool modal{false};
   std::string placeholder;
   bool secure_text_entry{false};
   bool multiline{false};

@@ -75,28 +75,36 @@ fn set_drag_over_with_state_rules_zero_alloc_guard() {
     let mut changes = ChangeSet::default();
     let mut drag_patch = RowPatch::new();
     drag_patch.set(Visual::BACKGROUND, Rgba::rgb(16, 185, 129));
+    // Add a border ONLY while `:drag-over` is active (borderless 1-op <-> bordered 2-op toggle!)
+    // so this guard also enforces `NodeChunkMeta::op_cap` slot reuse across asymmetric op counts.
+    drag_patch.set(Visual::BORDER_WIDTH, 2.0f32);
+    drag_patch.set(Visual::BORDER_COLOR, Rgba::rgb(56, 189, 248));
     let rules = StateRules::new(vec![StateStyleRule::new(
         InteractionState::DRAG_OVER,
         drag_patch,
     )]);
 
-    let (zone_a, zone_b) = {
+    // Transparent-to-bordered node (`0 -> 2 -> 0 -> 2` op-count toggle).
+    let (zone_a, zone_b, zone_transparent) = {
         let mut tx = store.tx();
-        let make_zone = |tx: &mut nve_store::Transaction<'_>| -> NodeId {
+        let make_zone = |tx: &mut nve_store::Transaction<'_>, with_bg: bool| -> NodeId {
             let id = tx.create();
             tx.edit::<LayoutTable>(id)
                 .width(Length::points(180.0))
                 .height(Length::points(80.0));
-            tx.edit::<Visual>(id).background(Rgba::rgb(30, 41, 59));
+            if with_bg {
+                tx.edit::<Visual>(id).background(Rgba::rgb(30, 41, 59));
+            }
             tx.edit::<Interaction>(id).state_rules(Some(rules.clone()));
             tx.edit::<DragDrop>(id).accept(DragAcceptMask::INTERNAL | DragAcceptMask::FILES);
             id
         };
-        let a = make_zone(&mut tx);
-        let b = make_zone(&mut tx);
-        tx.set_children(NodeId::ROOT, &[a, b]);
+        let a = make_zone(&mut tx, true);
+        let b = make_zone(&mut tx, true);
+        let c = make_zone(&mut tx, false);
+        tx.set_children(NodeId::ROOT, &[a, b, c]);
         tx.commit_into(&mut changes);
-        (a, b)
+        (a, b, c)
     };
 
     let mut backend = SkiaBackend::new();
@@ -110,17 +118,19 @@ fn set_drag_over_with_state_rules_zero_alloc_guard() {
     );
     backend.commit(&store, &changes).expect("initial commit");
 
-    // Warm tracker & scene scratch buffers.
+    // Warm tracker, `op_cap` high-water slots, and scene scratch buffers.
     assert!(backend.set_drag_over(&store, Some(zone_a)));
     assert!(backend.set_drag_over(&store, Some(zone_b)));
+    assert!(backend.set_drag_over(&store, Some(zone_transparent)));
     assert!(backend.set_drag_over(&store, None));
 
     let (allocs, changes_seen) = count_thread_allocs(|| {
         let mut changed = 0usize;
         for i in 0..1_000u32 {
-            let target = match i % 3 {
+            let target = match i % 4 {
                 0 => Some(zone_a),
                 1 => Some(zone_b),
+                2 => Some(zone_transparent),
                 _ => None,
             };
             if backend.set_drag_over(&store, black_box(target)) {
@@ -130,6 +140,9 @@ fn set_drag_over_with_state_rules_zero_alloc_guard() {
         changed
     });
 
-    assert_eq!(allocs, 0, "1,000 warm set_drag_over transitions must perform 0 heap allocations");
+    assert_eq!(
+        allocs, 0,
+        "1,000 warm asymmetric (1<->2 and 0<->2 op) set_drag_over transitions must perform 0 heap allocations"
+    );
     assert_eq!(changes_seen, 1_000);
 }
