@@ -18,7 +18,9 @@ pub use frame::{
     CameraCodecError, CameraFrameDescriptor, CameraFrameProcessor, CameraFrameWireLayout,
     CameraPixelFormat, CAMERA_FRAME_DESCRIPTOR_SIZE, CAMERA_FRAME_MAGIC, CAMERA_FRAME_VERSION,
 };
-pub use table::{CameraPreviewTable, CameraStabilization, CameraTorch};
+pub use table::{
+    CameraPreviewCommand, CameraPreviewEvent, CameraPreviewTable, CameraStabilization, CameraTorch,
+};
 pub use types::CameraFacing;
 
 pub const CAMERA_PREVIEW_KIND: &str = "nve.camera.preview";

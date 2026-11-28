@@ -26,6 +26,7 @@
 #include "nve/host/testing/loopback_pair_server.hpp"
 #endif
 #include "nve/host/nve2_builder.hpp"
+#include "nve/host/nve2_writer.hpp"
 // Include `api.h` BEFORE `runtime_session.hpp` to verify `NVE_RUNTIME_API` and
 // `NVE_STATIC_ASSERT` never clash with `NVE_API` regardless of include order.
 #include "nve/host/api.h"
@@ -240,10 +241,80 @@ void test_live_runtime_session() {
   session.reset();
 }
 
+void test_nve2_writer_commands_roundtrip() {
+  const NveRuntimeApi* api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
+  CHECK(api != nullptr);
+  auto opt_session = RuntimeSession::create(api, RuntimeSession::default_config(1u, 320.0f, 240.0f, 1.0f));
+  CHECK(opt_session.has_value());
+  RuntimeSession session = std::move(*opt_session);
+
+  static constexpr uint32_t kDefaults[1] = {0u};
+  static constexpr uint8_t kEffects[1] = {0x04u};
+  static constexpr char kTableName[] = "cxx.test.cmd_target";
+  static constexpr uint64_t kTableKey = Key64::of(kTableName).value;
+  static constexpr NveTableDesc kDesc = {
+      kTableKey,
+      Key64::of("cxx.test.cmd_target.v1").value,
+      kTableName,
+      sizeof(kTableName) - 1u,
+      1u, /* sparse */
+      2u, /* PUBLISH */
+      1u, /* words */
+      0u, /* dense */
+      0u,
+      0u,
+      kDefaults,
+      kEffects,
+  };
+
+  nve::host::Nve2Writer w;
+  w.create(1u);
+  w.create(2u);
+  const std::array<uint32_t, 1> kids{2u};
+  w.set_children(1u, kids);
+  CHECK(w.set(2u, kDesc, field(0, 0, 32, NVE_FIELD_U32), 7u));
+  const std::array<uint8_t, 4> payload1{0x10u, 0x20u, 0x30u, 0x40u};
+  w.command(2u, kDesc, 3u, payload1);
+  w.command(2u, kDesc, 9u, {});
+  const auto frame1 = w.finish(1u);
+  CHECK(session.submit_nve2(frame1) == NVE_RUNTIME_OK);
+
+  {
+    auto guard = session.acquire_scene();
+    CHECK(guard.has_value());
+    const SceneReader& scene = guard->reader();
+    CHECK(scene.commands().size() == 2u);
+    if (scene.commands().size() == 2u) {
+      const auto& c0 = scene.commands()[0];
+      CHECK(Key64::from_halves(c0.table_key_lo, c0.table_key_hi).value == kTableKey);
+      CHECK(c0.node == 2u && c0.op == 3u && c0.payload_len == 4u);
+      const auto p0 = scene.command_payload(c0);
+      CHECK(p0.size() == 4u && p0[0] == 0x10u && p0[3] == 0x40u);
+
+      const auto& c1 = scene.commands()[1];
+      CHECK(Key64::from_halves(c1.table_key_lo, c1.table_key_hi).value == kTableKey);
+      CHECK(c1.node == 2u && c1.op == 9u && c1.payload_len == 0u);
+      CHECK(scene.command_payload(c1).empty());
+    }
+  }
+
+  // Delta frame with no commands clears the published command slab cleanly.
+  CHECK(w.set(2u, kDesc, field(0, 0, 32, NVE_FIELD_U32), 8u));
+  const auto frame2 = w.finish(2u);
+  CHECK(session.submit_nve2(frame2) == NVE_RUNTIME_OK);
+  {
+    auto guard = session.acquire_scene();
+    CHECK(guard.has_value());
+    CHECK(guard->reader().commands().empty());
+    CHECK(guard->reader().command_bytes().empty());
+  }
+}
+
 }  // namespace
 
 int main() {
   test_live_runtime_session();
+  test_nve2_writer_commands_roundtrip();
   if (g_failures != 0) {
     fprintf(stderr, "nve_host_runtime_session_test: %d failure(s)\n", g_failures);
     return 1;

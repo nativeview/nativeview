@@ -8,6 +8,8 @@ APP_PKG="nve-studio-workspace"
 BUILD_ONLY=0
 HEADLESS=0
 RELEASE=0
+ENABLE_NATIVE_VIEWS="${NVE_ENABLE_NATIVE_VIEWS:-0}"
+ENABLE_CAMERA="${NVE_ENABLE_CAMERA:-0}"
 DEVICE_QUERY=""
 SCREENSHOT_PATH=""
 BUNDLE_ID="dev.nve.ios-shell"
@@ -33,6 +35,10 @@ Options:
   --device <udid-or-name> Target a specific iOS Simulator UDID or device name.
   --screenshot <out.png>  Wait ~2s after launch and capture a Simulator PNG.
   --release               Build the Rust crate in release profile.
+  --enable-native-views   Opt-in native blur, AVPlayer video, and WKWebView adapters
+                          (or set NVE_ENABLE_NATIVE_VIEWS=1).
+  --enable-camera         Opt-in VisionCamera bridge adapter
+                          (or set NVE_ENABLE_CAMERA=1).
   -h, --help              Show this help message.
 EOF
 }
@@ -49,6 +55,14 @@ while [[ $# -gt 0 ]]; do
       ;;
     --release)
       RELEASE=1
+      shift
+      ;;
+    --enable-native-views)
+      ENABLE_NATIVE_VIEWS=1
+      shift
+      ;;
+    --enable-camera)
+      ENABLE_CAMERA=1
       shift
       ;;
     --device)
@@ -138,14 +152,6 @@ COMMON_FLAGS=(
   -I"$REPO_ROOT/hosts/ios-shell"
 )
 
-CONFIG_STAMP="$BUILD_DIR/.build-config"
-CURRENT_CONFIG="${OPT_FLAG}|${IOS_MIN_VERSION}|runtime-canvas-typo"
-if [[ ! -f "$CONFIG_STAMP" ]] || [[ "$(cat "$CONFIG_STAMP")" != "$CURRENT_CONFIG" ]]; then
-  rm -rf "$OBJ_DIR"
-  mkdir -p "$OBJ_DIR"
-  printf '%s' "$CURRENT_CONFIG" > "$CONFIG_STAMP"
-fi
-
 HEADER_DEPS=(
   "$REPO_ROOT"/packages/core/host-cxx/include/nve/generated/*.h
   "$REPO_ROOT"/packages/core/host-cxx/include/nve/host/*.h
@@ -156,6 +162,66 @@ HEADER_DEPS=(
   "$REPO_ROOT"/hosts/apple-common/*.hpp
   "$REPO_ROOT/hosts/ios-shell/RCTNveComponentView.h"
 )
+
+SRC_FILES=(
+  "$REPO_ROOT"/hosts/apple-common/*.mm
+  "$REPO_ROOT/hosts/ios-shell/RCTNveComponentView.mm"
+  "$REPO_ROOT/hosts/ios-shell/main.mm"
+)
+EXTRA_FRAMEWORKS=()
+
+if [[ "$ENABLE_NATIVE_VIEWS" -eq 1 ]]; then
+  COMMON_FLAGS+=(
+    -DNVE_ENABLE_NATIVE_VIEWS=1
+    -I"$REPO_ROOT/packages/modules/blur/cxx/include"
+    -I"$REPO_ROOT/packages/modules/blur/apple"
+    -I"$REPO_ROOT/packages/modules/video/cxx/include"
+    -I"$REPO_ROOT/packages/modules/video/apple"
+    -I"$REPO_ROOT/packages/modules/webview/cxx/include"
+    -I"$REPO_ROOT/packages/modules/webview/apple"
+  )
+  HEADER_DEPS+=(
+    "$REPO_ROOT"/packages/modules/blur/cxx/include/nve/blur/*.h
+    "$REPO_ROOT"/packages/modules/blur/apple/*.h
+    "$REPO_ROOT"/packages/modules/video/cxx/include/nve/video/*.h
+    "$REPO_ROOT"/packages/modules/video/apple/*.h
+    "$REPO_ROOT"/packages/modules/webview/cxx/include/nve/webview/*.h
+    "$REPO_ROOT"/packages/modules/webview/apple/*.h
+  )
+  SRC_FILES+=(
+    "$REPO_ROOT/packages/modules/blur/apple/NveAppleBlurSurfaceView.mm"
+    "$REPO_ROOT/packages/modules/video/apple/NveAppleVideoPlayerView.mm"
+    "$REPO_ROOT/packages/modules/webview/apple/NveAppleWebView.mm"
+  )
+  EXTRA_FRAMEWORKS+=(
+    -framework WebKit
+    -framework AVFoundation
+    -framework CoreMedia
+  )
+fi
+
+if [[ "$ENABLE_CAMERA" -eq 1 ]]; then
+  COMMON_FLAGS+=(
+    -DNVE_ENABLE_CAMERA=1
+    -I"$REPO_ROOT/packages/modules/camera/cxx/include"
+    -I"$REPO_ROOT/packages/modules/camera/apple"
+  )
+  HEADER_DEPS+=(
+    "$REPO_ROOT"/packages/modules/camera/cxx/include/nve/camera/*.h
+    "$REPO_ROOT"/packages/modules/camera/apple/*.h
+  )
+  SRC_FILES+=(
+    "$REPO_ROOT/packages/modules/camera/apple/NveAppleCamera.mm"
+  )
+fi
+
+CONFIG_STAMP="$BUILD_DIR/.build-config"
+CURRENT_CONFIG="${OPT_FLAG}|${IOS_MIN_VERSION}|runtime-canvas-typo|nv=${ENABLE_NATIVE_VIEWS}|cam=${ENABLE_CAMERA}"
+if [[ ! -f "$CONFIG_STAMP" ]] || [[ "$(cat "$CONFIG_STAMP")" != "$CURRENT_CONFIG" ]]; then
+  rm -rf "$OBJ_DIR"
+  mkdir -p "$OBJ_DIR"
+  printf '%s' "$CURRENT_CONFIG" > "$CONFIG_STAMP"
+fi
 
 needs_rebuild() {
   local obj="$1"
@@ -172,10 +238,7 @@ needs_rebuild() {
 }
 
 OBJ_FILES=()
-for src in "$REPO_ROOT"/hosts/apple-common/*.mm \
-  "$REPO_ROOT/hosts/ios-shell/RCTNveComponentView.mm" \
-  "$REPO_ROOT/hosts/ios-shell/main.mm"
-do
+for src in "${SRC_FILES[@]}"; do
   obj="$OBJ_DIR/$(printf '%s' "$src" | tr '/: ' '___').o"
   OBJ_FILES+=("$obj")
   if needs_rebuild "$obj" "$src"; then
@@ -197,6 +260,7 @@ done
   -framework CoreText \
   -framework Security \
   -framework CoreFoundation \
+  ${EXTRA_FRAMEWORKS[@]+"${EXTRA_FRAMEWORKS[@]}"} \
   -liconv \
   -o "$APP_BIN"
 

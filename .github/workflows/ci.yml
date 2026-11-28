@@ -256,6 +256,10 @@ jobs:
         run: |
           cmake -S hosts/macos-shell -B build/macos-shell -G Ninja
           cmake --build build/macos-shell
+          if otool -L build/macos-shell/nve_macos_shell | grep -E 'WebKit|AVFoundation|CoreMedia'; then
+            echo "error: default nve_macos_shell unexpectedly linked optional module frameworks" >&2
+            exit 1
+          fi
           NVE_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnve_example_kitchen_sink.dylib" \
             NVE_TEST_STUDIO_DYLIB="$PWD/target/debug/libnve_studio_workspace.dylib" \
             ctest --test-dir build/macos-shell --output-on-failure
@@ -270,6 +274,27 @@ jobs:
             -Ihosts/ios-shell \
             hosts/apple-common/*.mm \
             hosts/ios-shell/*.mm
+          xcrun --sdk iphonesimulator clang++ \
+            -std=c++20 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
+            -DNVE_ENABLE_NATIVE_VIEWS=1 -DNVE_ENABLE_CAMERA=1 \
+            -Ipackages/core/host-cxx/include \
+            -Ipackages/modules/canvas/cxx/include \
+            -Ipackages/modules/blur/cxx/include \
+            -Ipackages/modules/blur/apple \
+            -Ipackages/modules/video/cxx/include \
+            -Ipackages/modules/video/apple \
+            -Ipackages/modules/webview/cxx/include \
+            -Ipackages/modules/webview/apple \
+            -Ipackages/modules/camera/cxx/include \
+            -Ipackages/modules/camera/apple \
+            -Ihosts/apple-common \
+            -Ihosts/ios-shell \
+            hosts/apple-common/*.mm \
+            hosts/ios-shell/*.mm \
+            packages/modules/blur/apple/*.mm \
+            packages/modules/video/apple/*.mm \
+            packages/modules/webview/apple/*.mm \
+            packages/modules/camera/apple/*.mm
 
       - name: Host runtime Swift (host-swift debug + release, arm64_32)
         run: ./scripts/host-runtimes.sh swift

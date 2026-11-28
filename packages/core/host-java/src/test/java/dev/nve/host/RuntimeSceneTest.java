@@ -41,11 +41,42 @@ final class RuntimeSceneTest {
         nodes(c);
         tablesAndText(c);
         paragraphs(c);
+        commands(c);
         semantics(c);
         deltasAndScroll(c);
         rejects(c);
         detach(c);
         steadyState(c);
+    }
+
+    static void commands(Check c) {
+        final Key64 webKey = Key64.of("nve.web_view");
+        final byte[] urlBytes = "https://nve.dev".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        final PackedSceneBuilder b = builder()
+                .command(webKey, (3 << 24) | 2, 1, urlBytes)
+                .command(webKey, (3 << 24) | 2, 2, new byte[0]);
+        final SceneReader s = b.attach(new SceneReader());
+        c.eq(s.commandCount(), 2, "command count");
+        c.eq(s.commandBytesLen(), urlBytes.length, "command bytes len");
+        c.that(s.commandTableKey(0).equals(webKey), "command 0 table key");
+        c.eq(s.commandNodeId(0), (3 << 24) | 2, "command 0 node");
+        c.eq(s.commandOp(0), 1, "command 0 op");
+        c.that("https://nve.dev".equals(new String(s.commandPayload(0), java.nio.charset.StandardCharsets.UTF_8)),
+                "command 0 payload");
+        c.eq(s.commandPayload(1).length, 0, "command 1 empty payload");
+        c.throwsA(IndexOutOfBoundsException.class, () -> s.commandOp(2), "command oob");
+
+        // Malformed command slabs rejected at attach.
+        c.that(reject(c, b, (h, sl) -> sl[S_COMMANDS] = null, "null commands slab")
+                == SceneException.Kind.MISSING_SLAB, "null commands kind");
+        c.that(reject(c, b, (h, sl) -> sl[S_COMMAND_BYTES] = null, "null command bytes slab")
+                == SceneException.Kind.MISSING_SLAB, "null command bytes kind");
+        c.that(reject(c, b, (h, sl) -> sl[S_COMMANDS].putInt(
+                dev.nve.host.generated.NveRuntimeAbi.TABLE_COMMAND_OFFSET_PAYLOAD_OFF, urlBytes.length), "oob payload")
+                == SceneException.Kind.INVALID_COMMAND, "oob command payload");
+        c.that(reject(c, b, (h, sl) -> sl[S_COMMANDS].putInt(
+                dev.nve.host.generated.NveRuntimeAbi.TABLE_COMMAND_OFFSET_PAYLOAD_OFF, -1), "negative/u32max offset")
+                == SceneException.Kind.INVALID_COMMAND, "negative offset command payload");
     }
 
     static void paragraphs(Check c) {

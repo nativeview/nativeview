@@ -203,6 +203,10 @@ impl ChangeSet {
                 tbl.masks.truncate(tw);
                 tbl.detached.retain(|id| !other.removed.contains(id));
             }
+            self.commands.retain(|c| !other.removed.contains(&c.node));
+            if self.commands.is_empty() {
+                self.command_bytes.clear();
+            }
         }
         self.created.extend_from_slice(&other.created);
         self.children.extend_from_slice(&other.children);
@@ -282,5 +286,54 @@ impl ChangeSet {
         if len > 0 && self.tables[len - 1].is_empty() {
             self.table_len = TableCount((len - 1) as u8);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_from_filters_commands_targeting_removed_nodes() {
+        let n1 = NodeId::new(2, 1);
+        let n2 = NodeId::new(3, 1);
+        let slot = TableSlot(5);
+
+        let mut pump1 = ChangeSet {
+            frame: 1,
+            created: vec![n1, n2],
+            command_bytes: b"deadlive".to_vec(),
+            commands: vec![
+                Command { node: n1, table: slot, op: 1, off: 0, len: 4 },
+                Command { node: n2, table: slot, op: 2, off: 4, len: 4 },
+            ],
+            ..ChangeSet::default()
+        };
+        let pump2 = ChangeSet {
+            frame: 2,
+            removed: vec![n1],
+            command_bytes: b"next".to_vec(),
+            commands: vec![Command { node: n2, table: slot, op: 3, off: 0, len: 4 }],
+            ..ChangeSet::default()
+        };
+
+        pump1.merge_from(&pump2);
+        assert_eq!(pump1.commands.len(), 2);
+        assert_eq!(pump1.commands[0].node, n2);
+        assert_eq!(pump1.commands[0].op, 2);
+        assert_eq!(pump1.command_payload(&pump1.commands[0]), b"live");
+        assert_eq!(pump1.commands[1].node, n2);
+        assert_eq!(pump1.commands[1].op, 3);
+        assert_eq!(pump1.command_payload(&pump1.commands[1]), b"next");
+
+        // Removing the only remaining commanded node clears command_bytes as well.
+        let pump3 = ChangeSet {
+            frame: 3,
+            removed: vec![n2],
+            ..ChangeSet::default()
+        };
+        pump1.merge_from(&pump3);
+        assert!(pump1.commands.is_empty());
+        assert!(pump1.command_bytes.is_empty());
     }
 }

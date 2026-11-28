@@ -6,7 +6,12 @@
 #if !TARGET_OS_TV && !TARGET_OS_WATCH
 #import <WebKit/WebKit.h>
 
+#import "NveAppleTablePlugin.h"
+
 #include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -31,9 +36,18 @@ struct WebViewCommand {
 };
 
 /// Returns `true` if `url` uses a safe scheme (`https://`, `http://`, or `about:blank`).
+/// Rejects `javascript:`, `file:`, `data:`, and all other schemes.
 bool is_safe_apple_webview_url(std::string_view url) noexcept;
 
-} // namespace nve::webview::apple
+/// Decodes a compact `NveTableCommand` payload matching `nve_webview::WebViewCommand`.
+std::optional<WebViewCommand> decode_webview_command(uint32_t op,
+                                                     std::span<const uint8_t> payload) noexcept;
+
+/// Returns a `TablePlugin` binding `nve.web_view` (`NVE_TABLE_WEB_VIEW_DESC`) to
+/// `NveAppleWebView` via `nve::host::BoundTable`.
+std::shared_ptr<nve::apple::TablePlugin> make_webview_table_plugin();
+
+}  // namespace nve::webview::apple
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -41,6 +55,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface NveAppleWebView : WKWebView
 @property (nonatomic, readonly, copy, nullable) NSString *nveLastRequestedUrl;
 @property (nonatomic, readonly) BOOL nveAllowsBackForward;
+@property (nonatomic, readonly) uint32_t nveEventMask;
 @property (nonatomic, readonly) NSUInteger nveNavigationCount;
 @property (nonatomic, readonly) NSUInteger nveReloadCount;
 @property (nonatomic, readonly) NSUInteger nveGoBackCount;
@@ -48,8 +63,12 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, copy, nullable) NSString *nveLastEvaluatedScript;
 
 + (instancetype)makeDefaultWithFrame:(CGRect)frame;
+- (void)configureEventHost:(nullable NveAppleComponentHost *)host
+                    nodeId:(uint32_t)nodeId
+                 eventMask:(uint32_t)eventMask;
 - (void)applyWebViewProps:(const nve::webview::apple::WebViewProps &)props;
 - (BOOL)dispatchWebViewCommand:(const nve::webview::apple::WebViewCommand &)cmd;
+- (void)stopAndCleanup;
 @end
 
 NS_ASSUME_NONNULL_END

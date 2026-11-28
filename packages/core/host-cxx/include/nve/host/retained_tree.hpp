@@ -222,6 +222,10 @@ class RetainedTree {
     last_frame_ = 0u;
   }
 
+  /// Forces the next `sync()` to run a full pass (re-evaluating tags and recreating only views
+  /// whose tag changed while keeping unchanged views intact).
+  void force_resync() noexcept { initialized_ = false; }
+
   /// Every live view (ROOT excluded), attached or not.
   template <class Visit>
   void for_each_view(Visit&& visit) {

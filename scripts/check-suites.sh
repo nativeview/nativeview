@@ -491,6 +491,10 @@ suite_macos_appkit() {
   cmake -S "$REPO_ROOT/hosts/macos-shell" -B "$build_dir" \
     ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"}
   cmake --build "$build_dir"
+  if otool -L "$build_dir/nve_macos_shell" | grep -E 'WebKit|AVFoundation|CoreMedia'; then
+    echo "error: default nve_macos_shell unexpectedly linked optional module frameworks" >&2
+    return 1
+  fi
   if [ ! -f "$KITCHEN_SINK_DYLIB" ]; then
     echo "error: expected kitchen-sink dylib at $KITCHEN_SINK_DYLIB" >&2
     return 1
@@ -506,6 +510,7 @@ suite_macos_appkit() {
 
 suite_ios_simulator_sdk() {
   cd "$REPO_ROOT"
+  # 1. Default build (zero optional module includes / defines — proves zero coupling in apple-common).
   xcrun --sdk iphonesimulator clang++ \
     -std=c++20 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -Ipackages/core/host-cxx/include \
@@ -514,6 +519,28 @@ suite_ios_simulator_sdk() {
     -Ihosts/ios-shell \
     hosts/apple-common/*.mm \
     hosts/ios-shell/*.mm
+  # 2. Opt-in build (`NVE_ENABLE_NATIVE_VIEWS=1` + `NVE_ENABLE_CAMERA=1`).
+  xcrun --sdk iphonesimulator clang++ \
+    -std=c++20 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
+    -DNVE_ENABLE_NATIVE_VIEWS=1 -DNVE_ENABLE_CAMERA=1 \
+    -Ipackages/core/host-cxx/include \
+    -Ipackages/modules/canvas/cxx/include \
+    -Ipackages/modules/blur/cxx/include \
+    -Ipackages/modules/blur/apple \
+    -Ipackages/modules/video/cxx/include \
+    -Ipackages/modules/video/apple \
+    -Ipackages/modules/webview/cxx/include \
+    -Ipackages/modules/webview/apple \
+    -Ipackages/modules/camera/cxx/include \
+    -Ipackages/modules/camera/apple \
+    -Ihosts/apple-common \
+    -Ihosts/ios-shell \
+    hosts/apple-common/*.mm \
+    hosts/ios-shell/*.mm \
+    packages/modules/blur/apple/*.mm \
+    packages/modules/video/apple/*.mm \
+    packages/modules/webview/apple/*.mm \
+    packages/modules/camera/apple/*.mm
 }
 
 # Configures + builds a desktop C++ host (`hosts/<name>`) and runs its CTest with the live

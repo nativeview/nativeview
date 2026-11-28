@@ -47,6 +47,7 @@ public final class SceneReader {
     private static final int SCROLL_SIZE = NveRuntimeAbi.SIZEOF_SCROLL_OFFSET;
     private static final int PARAGRAPH_SPAN_SIZE = NveRuntimeAbi.SIZEOF_PARAGRAPH_SPAN;
     private static final int TEXT_RUN_SIZE = NveRuntimeAbi.SIZEOF_TEXT_RUN;
+    private static final int TABLE_COMMAND_SIZE = NveRuntimeAbi.SIZEOF_TABLE_COMMAND;
 
     private long frameId;
     private int sceneEpoch;
@@ -70,6 +71,12 @@ public final class SceneReader {
     private int scrollBase;
     private int scrollCount;
     private final ParagraphSlabs paragraphs = new ParagraphSlabs();
+    private ByteBuffer commands;
+    private int commandsBase;
+    private int commandCount;
+    private ByteBuffer commandBytes;
+    private int commandBytesBase;
+    private int commandBytesLen;
     private final TableReader[] pool = new TableReader[MAX_TABLES];
     /** Pool readers attached at least once since the last {@link #detach} (all detached there). */
     private int poolUsed;
@@ -133,6 +140,8 @@ public final class SceneReader {
         final int paraN = count(h[H_PARAGRAPH_COUNT], "paragraphCount");
         final int paraRunN = count(h[H_PARAGRAPH_RUN_COUNT], "paragraphRunCount");
         final int paraTextN = count(h[H_PARAGRAPH_TEXT_LEN], "paragraphTextLen");
+        final int cmdN = count(h[H_COMMAND_COUNT], "commandCount");
+        final int cmdBytesN = count(h[H_COMMAND_BYTES_LEN], "commandBytesLen");
         requireBytes(s[S_ROWS], (long) cap * ROW_SIZE, "rows");
         requireBytes(s[S_RECTS], (long) cap * RECT_SIZE, "rects");
         requireBytes(s[S_TEXT], textN, "textSlab");
@@ -146,6 +155,22 @@ public final class SceneReader {
         requireBytes(s[S_PARAGRAPHS], (long) paraN * PARAGRAPH_SPAN_SIZE, "paragraphs");
         requireBytes(s[S_PARAGRAPH_RUNS], (long) paraRunN * TEXT_RUN_SIZE, "paragraphRuns");
         requireBytes(s[S_PARAGRAPH_TEXT], paraTextN, "paragraphText");
+        requireBytes(s[S_COMMANDS], (long) cmdN * TABLE_COMMAND_SIZE, "commands");
+        requireBytes(s[S_COMMAND_BYTES], cmdBytesN, "commandBytes");
+        if (cmdN > 0) {
+            final ByteBuffer cmdBuf = le(s[S_COMMANDS]);
+            final int cmdBase = base(s[S_COMMANDS]);
+            for (int i = 0; i < cmdN; i++) {
+                final int at = cmdBase + i * TABLE_COMMAND_SIZE;
+                final int off = cmdBuf.getInt(at + NveRuntimeAbi.TABLE_COMMAND_OFFSET_PAYLOAD_OFF);
+                final int len = cmdBuf.getInt(at + NveRuntimeAbi.TABLE_COMMAND_OFFSET_PAYLOAD_LEN);
+                if (off < 0 || len < 0 || off > cmdBytesN || len > cmdBytesN - off) {
+                    throw new SceneException(SceneException.Kind.INVALID_COMMAND,
+                            "command " + i + " payload [" + Integer.toUnsignedString(off) + ", +"
+                                    + Integer.toUnsignedString(len) + ") of " + cmdBytesN);
+                }
+            }
+        }
         final int dirtyN = idSlab(s[S_DIRTY], h[H_DIRTY_COUNT], "dirtyIndices");
         final int movedN = idSlab(s[S_MOVED], h[H_MOVED_COUNT], "movedIndices");
         final int removedN = idSlab(s[S_REMOVED], h[H_REMOVED_COUNT], "removedIds");
@@ -207,6 +232,12 @@ public final class SceneReader {
         scroll = le(s[S_SCROLL_OFFSETS]);
         scrollBase = base(s[S_SCROLL_OFFSETS]);
         scrollCount = scrollN;
+        commands = le(s[S_COMMANDS]);
+        commandsBase = base(s[S_COMMANDS]);
+        commandCount = cmdN;
+        commandBytes = le(s[S_COMMAND_BYTES]);
+        commandBytesBase = base(s[S_COMMAND_BYTES]);
+        commandBytesLen = cmdBytesN;
         tableCount = tables;
         return this;
     }
@@ -253,9 +284,9 @@ public final class SceneReader {
         frameId = 0L;
         sceneEpoch = 0;
         capacity = 0;
-        rows = rects = text = textView = children = scroll = null;
-        rowsBase = rectsBase = textBase = childrenBase = scrollBase = 0;
-        textLen = childrenLen = scrollCount = 0;
+        rows = rects = text = textView = children = scroll = commands = commandBytes = null;
+        rowsBase = rectsBase = textBase = childrenBase = scrollBase = commandsBase = commandBytesBase = 0;
+        textLen = childrenLen = scrollCount = commandCount = commandBytesLen = 0;
         paragraphs.detach();
         dirty.bind(null, 0);
         moved.bind(null, 0);
@@ -367,6 +398,54 @@ public final class SceneReader {
     /** Contiguous UTF-8 text of compiled paragraph {@code slot}. */
     public String paragraphText(int slot) {
         return paragraphs.text(slot);
+    }
+
+    // ---- per-frame table commands --------------------------------------------------------------
+
+    public int commandCount() {
+        return commandCount;
+    }
+
+    public int commandBytesLen() {
+        return commandBytesLen;
+    }
+
+    public Key64 commandTableKey(int i) {
+        final int lo = commands.getInt(commandAt(i, NveRuntimeAbi.TABLE_COMMAND_OFFSET_TABLE_KEY_LO));
+        final int hi = commands.getInt(commandAt(i, NveRuntimeAbi.TABLE_COMMAND_OFFSET_TABLE_KEY_HI));
+        return Key64.of((Integer.toUnsignedLong(hi) << 32) | Integer.toUnsignedLong(lo));
+    }
+
+    public int commandNodeId(int i) {
+        return commands.getInt(commandAt(i, NveRuntimeAbi.TABLE_COMMAND_OFFSET_NODE));
+    }
+
+    public int commandOp(int i) {
+        return commands.getInt(commandAt(i, NveRuntimeAbi.TABLE_COMMAND_OFFSET_OP));
+    }
+
+    public int commandPayloadOffset(int i) {
+        return commands.getInt(commandAt(i, NveRuntimeAbi.TABLE_COMMAND_OFFSET_PAYLOAD_OFF));
+    }
+
+    public int commandPayloadLen(int i) {
+        return commands.getInt(commandAt(i, NveRuntimeAbi.TABLE_COMMAND_OFFSET_PAYLOAD_LEN));
+    }
+
+    public byte[] commandPayload(int i) {
+        final int off = commandPayloadOffset(i);
+        final int len = commandPayloadLen(i);
+        if (len == 0) return new byte[0];
+        final byte[] out = new byte[len];
+        final ByteBuffer view = commandBytes.duplicate();
+        ((Buffer) view).position(commandBytesBase + off);
+        view.get(out, 0, len);
+        return out;
+    }
+
+    private int commandAt(int i, int offset) {
+        if (i < 0 || i >= commandCount) throw new IndexOutOfBoundsException("command " + i + " of " + commandCount);
+        return commandsBase + i * TABLE_COMMAND_SIZE + offset;
     }
 
     public int flags(int index) {

@@ -2,7 +2,10 @@
 //! pointer-drift validation, and per-frame publish of rows, rects, slabs, tables, and resources.
 
 use nve_abi::table::NVE_ROW_INDEX_PAGE_LEN;
-use nve_abi::{slab_ptr, NveNodeRow, NveSceneView, NveScrollOffset, NVE_RUNTIME_SCHEMA_HASH};
+use nve_abi::{
+    slab_ptr, ArenaOffset, ByteLen, NveNodeRow, NveSceneView, NveScrollOffset, NveTableCommand,
+    NVE_RUNTIME_SCHEMA_HASH,
+};
 use nve_layout::ScrollOffsets;
 use nve_store::{ChangeSet, NodeStore, TableSlot};
 
@@ -48,6 +51,8 @@ impl SurfaceState {
         self.delta.clear_sets();
         self.published_scroll.clear();
         self.dirty_resources.clear();
+        self.published_commands.clear();
+        self.published_command_bytes.clear();
         self.metrics.dirty_nodes = 0;
     }
 
@@ -64,6 +69,13 @@ impl SurfaceState {
             return false;
         }
         let v = &self.published_view;
+        if v.command_count as usize != self.published_commands.len()
+            || v.commands != slab_ptr(&self.published_commands)
+            || v.command_bytes_len.as_usize() != self.published_command_bytes.len()
+            || v.command_bytes != slab_ptr(&self.published_command_bytes)
+        {
+            return false;
+        }
         if v.node_capacity == 0 && v.table_count == 0 {
             return true;
         }
@@ -175,6 +187,36 @@ impl SurfaceState {
         self.dirty_resources.sort_unstable();
         self.dirty_resources.dedup();
 
+        self.published_commands.clear();
+        self.published_command_bytes.clear();
+        for cmd in &changes.commands {
+            if !store.is_live(cmd.node) {
+                continue;
+            }
+            let Some(key) = store.table_key(cmd.table) else {
+                continue;
+            };
+            let payload = changes.command_payload(cmd);
+            let Ok(payload_off) = u32::try_from(self.published_command_bytes.len()) else {
+                continue;
+            };
+            let Ok(payload_len) = u32::try_from(payload.len()) else {
+                continue;
+            };
+            if payload_off.checked_add(payload_len).is_none() {
+                continue;
+            }
+            self.published_command_bytes.extend_from_slice(payload);
+            self.published_commands.push(NveTableCommand {
+                table_key_lo: key.0 as u32,
+                table_key_hi: (key.0 >> 32) as u32,
+                node: cmd.node,
+                op: cmd.op,
+                payload_off: ArenaOffset(payload_off),
+                payload_len: ByteLen(payload_len),
+            });
+        }
+
         let rows_slice = store.node_rows();
         let text_slab = store.text_slab();
         let children_slab = store.children_slab();
@@ -208,6 +250,8 @@ impl SurfaceState {
             paragraph_count: para_spans.len() as u32,
             paragraph_run_count: para_runs.len() as u32,
             paragraph_text_len: nve_abi::ByteLen(para_text.len() as u32),
+            command_count: self.published_commands.len() as u32,
+            command_bytes_len: ByteLen(self.published_command_bytes.len() as u32),
             _reserved_pad: 0,
             // `NodeRow` and `NveNodeRow` are locked bit-for-bit identical in `nve_store::node_row`.
             rows: slab_ptr(rows_slice).cast::<NveNodeRow>(),
@@ -225,6 +269,8 @@ impl SurfaceState {
             paragraphs: slab_ptr(para_spans),
             paragraph_runs: slab_ptr(para_runs),
             paragraph_text: slab_ptr(para_text),
+            commands: slab_ptr(&self.published_commands),
+            command_bytes: slab_ptr(&self.published_command_bytes),
         };
 
         self.published_resources = resources;

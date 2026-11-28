@@ -93,6 +93,10 @@ typedef void (^NveAppleEventHandler)(NSString *eventName, NSDictionary<NSString 
 - (void)drainNveEmittedEvents;
 - (void)simulatePressOnNodeId:(uint32_t)nodeId atPoint:(CGPoint)point;
 - (nullable NveAppleBasePlatformView *)nativeViewForNodeId:(uint32_t)nodeId;
+#ifdef __cplusplus
+/// Registers (or replaces by `table_key()`) an opt-in `TablePlugin` on `self.nveHost`.
+- (void)registerTablePlugin:(std::shared_ptr<nve::apple::TablePlugin>)plugin;
+#endif
 
 /// Override points.
 - (NSString *)nveErrorDomain;

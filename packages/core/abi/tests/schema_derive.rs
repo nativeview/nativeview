@@ -128,12 +128,12 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.namespace, Some("NveRuntimeAbi"));
-    assert_eq!(rt.consts.len(), 23);
+    assert_eq!(rt.consts.len(), 24);
     assert_eq!(rt.aliases.len(), 1);
     assert_eq!(rt.aliases[0].name, "NveRuntimeHandle");
     assert_eq!(rt.callbacks.len(), 5);
     assert_eq!(rt.enums.len(), 1);
-    assert_eq!(rt.records.len(), 10);
+    assert_eq!(rt.records.len(), 11);
     assert_eq!(rt.vtables.len(), 1);
     assert_eq!(rt.vtables[0].name, "NveRuntimeApi");
     assert_eq!(rt.vtables[0].slots_offset, 16);
@@ -182,9 +182,9 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let view = <NveSceneView as NveStructSchema>::SCHEMA;
     assert_eq!(view.size, size_of::<NveSceneView>());
-    assert_eq!(view.fields[16].name, "rows");
-    assert_eq!(view.fields[16].offset, offset_of!(NveSceneView, rows));
-    assert_eq!(view.fields[16].expected_offset, None);
+    assert_eq!(view.fields[18].name, "rows");
+    assert_eq!(view.fields[18].offset, offset_of!(NveSceneView, rows));
+    assert_eq!(view.fields[18].expected_offset, None);
 
     let union_desc = <NveValueData as NveUnionSchema>::SCHEMA;
     assert_eq!(union_desc.size, size_of::<NveValueData>());

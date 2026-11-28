@@ -21,6 +21,8 @@ import {
   NVE_PARAGRAPH_SPAN_SIZE,
   NVE_ROW_INDEX_PAGE_LEN,
   NVE_SCROLL_OFFSET_LAYOUT,
+  NVE_TABLE_COMMAND_LAYOUT,
+  NVE_TABLE_COMMAND_SIZE,
   NVE_TEXT_RUN_LAYOUT,
   NVE_TEXT_RUN_SIZE,
 } from './generated/nve_abi.generated.ts';
@@ -42,6 +44,7 @@ const RECT = NVE_LAYOUT_RECT_LAYOUT;
 const SCROLL = NVE_SCROLL_OFFSET_LAYOUT;
 const SPAN = NVE_PARAGRAPH_SPAN_LAYOUT;
 const RUN = NVE_TEXT_RUN_LAYOUT;
+const CMD = NVE_TABLE_COMMAND_LAYOUT;
 
 /** Byte offsets of `NveTableView` fields inside wasm32 linear memory (pointers are u32). */
 export interface TableViewLayout {
@@ -78,6 +81,8 @@ export interface SceneLayout {
   readonly paragraphCount: number;
   readonly paragraphRunCount: number;
   readonly paragraphTextLen: number;
+  readonly commandCount: number;
+  readonly commandBytesLen: number;
   readonly reservedPad: number;
   readonly rows: number;
   readonly rects: number;
@@ -93,10 +98,26 @@ export interface SceneLayout {
   readonly paragraphs: number;
   readonly paragraphRuns: number;
   readonly paragraphText: number;
+  readonly commands: number;
+  readonly commandBytes: number;
   readonly tableView: TableViewLayout;
 }
 
-export type SceneErrorKind = 'schemaMismatch' | 'missingSlab' | 'invalidUtf8' | 'invalidTable' | 'invalidParagraph';
+export interface TableCommand {
+  readonly tableKey: Key64;
+  readonly node: number;
+  readonly op: number;
+  readonly payloadOff: number;
+  readonly payloadLen: number;
+}
+
+export type SceneErrorKind =
+  | 'schemaMismatch'
+  | 'missingSlab'
+  | 'invalidUtf8'
+  | 'invalidTable'
+  | 'invalidParagraph'
+  | 'invalidCommand';
 
 export class SceneError extends Error {
   readonly kind: SceneErrorKind;
@@ -129,6 +150,8 @@ export interface SceneSlabs {
   readonly paragraphs?: DataView;
   readonly paragraphRuns?: DataView;
   readonly paragraphText?: Uint8Array;
+  readonly commands?: DataView;
+  readonly commandBytes?: Uint8Array;
 }
 
 const EMPTY = new DataView(new ArrayBuffer(0));
@@ -148,9 +171,11 @@ export class SceneReader {
   readonly scrollCount: number;
   readonly paragraphCount: number;
   readonly paragraphRunCount: number;
+  readonly commandCount: number;
   readonly tables: readonly TableReader[];
   readonly textSlab: Uint8Array;
   readonly paragraphTextSlab: Uint8Array;
+  readonly commandBytesSlab: Uint8Array;
   private readonly rows: DataView;
   private readonly rects: DataView;
   private readonly children: DataView;
@@ -163,6 +188,7 @@ export class SceneReader {
   private readonly nodeToPara: DataView;
   private readonly paras: DataView;
   private readonly paraRuns: DataView;
+  private readonly cmds: DataView;
   private readonly bySlot: (TableReader | undefined)[];
 
   /** Wraps per-slab views; throws `SceneError` when the schema, a slab, a range, or a table is invalid. */
@@ -183,6 +209,7 @@ export class SceneReader {
     this.rects = s.rects;
     this.textSlab = s.textSlab;
     this.paragraphTextSlab = paraText;
+    this.commandBytesSlab = s.commandBytes ?? EMPTY_BYTES;
     this.children = s.childrenSlab;
     this.dirty = s.dirtyIndices;
     this.moved = s.movedIndices ?? EMPTY;
@@ -192,6 +219,7 @@ export class SceneReader {
     this.nodeToPara = s.nodeToParagraph ?? EMPTY;
     this.paras = s.paragraphs ?? EMPTY;
     this.paraRuns = s.paragraphRuns ?? EMPTY;
+    this.cmds = s.commands ?? EMPTY;
     this.dirtyCount = recordCount(this.dirty, 4, 'dirtyIndices');
     this.movedCount = recordCount(this.moved, 4, 'movedIndices');
     this.removedCount = recordCount(this.removed, 4, 'removedIds');
@@ -199,6 +227,7 @@ export class SceneReader {
     this.scrollCount = recordCount(this.scroll, SCROLL.size, 'scrollOffsets');
     this.paragraphCount = recordCount(this.paras, NVE_PARAGRAPH_SPAN_SIZE, 'paragraphs');
     this.paragraphRunCount = recordCount(this.paraRuns, NVE_TEXT_RUN_SIZE, 'paragraphRuns');
+    this.commandCount = recordCount(this.cmds, NVE_TABLE_COMMAND_SIZE, 'commands');
     if (this.paragraphCount > 0 || this.nodeToPara.byteLength > 0) {
       requireRecords(this.nodeToPara, cap, 4, 'nodeToParagraph');
       for (let i = 0; i < cap; i++) {
@@ -265,6 +294,14 @@ export class SceneReader {
     }
     ascending(this.scroll, this.scrollCount, SCROLL.size, 'scroll offset node ids');
     ascending(this.resources, this.dirtyResourceCount, 4, 'dirty resource ids');
+    for (let i = 0; i < this.commandCount; i++) {
+      const at = i * CMD.size;
+      const off = this.cmds.getUint32(at + CMD.payloadOff, true);
+      const len = this.cmds.getUint32(at + CMD.payloadLen, true);
+      if (off > this.commandBytesSlab.length || len > this.commandBytesSlab.length - off) {
+        throw new SceneError('invalidCommand', `command ${i} payload [${off}, +${len}) outside ${this.commandBytesSlab.length}`);
+      }
+    }
   }
 
   /** Reads the `NveSceneView` at `viewPtr` inside wasm32 linear memory (zero copy). */
@@ -329,6 +366,7 @@ export class SceneReader {
     const paraCount = field(layout.paragraphCount);
     const n2pPtr = field(layout.nodeToParagraph);
     const paraText = slab(field(layout.paragraphText), field(layout.paragraphTextLen), 1, 'paragraphText');
+    const cmdBytes = slab(field(layout.commandBytes), field(layout.commandBytesLen), 1, 'commandBytes');
     return new SceneReader({
       expectedSchema,
       schemaHash: schema,
@@ -348,6 +386,8 @@ export class SceneReader {
       paragraphs: slab(field(layout.paragraphs), paraCount, NVE_PARAGRAPH_SPAN_SIZE, 'paragraphs'),
       paragraphRuns: slab(field(layout.paragraphRuns), field(layout.paragraphRunCount), NVE_TEXT_RUN_SIZE, 'paragraphRuns'),
       paragraphText: new Uint8Array(paraText.buffer, paraText.byteOffset, paraText.byteLength),
+      commands: slab(field(layout.commands), field(layout.commandCount), NVE_TABLE_COMMAND_SIZE, 'commands'),
+      commandBytes: new Uint8Array(cmdBytes.buffer, cmdBytes.byteOffset, cmdBytes.byteLength),
       tables,
     });
   }
@@ -409,6 +449,25 @@ export class SceneReader {
   /** Font-family list of `run` from `textSlab` (empty for default UI font). */
   runFontFamily(run: TextRun): string {
     return run.fontFamilyLen === 0 ? '' : this.text(run.fontFamilyOff, run.fontFamilyLen);
+  }
+
+  /** Decoded imperative table command `i`. */
+  command(i: number): TableCommand {
+    if (!isIntIn(i, 0, this.commandCount - 1)) throw new RangeError(`command ${i} outside ${this.commandCount}`);
+    const at = i * CMD.size;
+    return {
+      tableKey: new Key64(this.cmds.getUint32(at + CMD.tableKeyLo, true), this.cmds.getUint32(at + CMD.tableKeyHi, true)),
+      node: this.cmds.getUint32(at + CMD.node, true),
+      op: this.cmds.getUint32(at + CMD.op, true),
+      payloadOff: this.cmds.getUint32(at + CMD.payloadOff, true),
+      payloadLen: this.cmds.getUint32(at + CMD.payloadLen, true),
+    };
+  }
+
+  /** Borrowed payload bytes of imperative table command `i`. */
+  commandPayload(i: number): Uint8Array {
+    const c = this.command(i);
+    return this.commandBytesSlab.subarray(c.payloadOff, c.payloadOff + c.payloadLen);
   }
 
   generation(index: number): number {

@@ -15,7 +15,12 @@ typedef NSView NveVideoPlatformView;
 typedef UIView NveVideoPlatformView;
 #endif
 
+#import "NveAppleTablePlugin.h"
+
 #include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
 #include <string_view>
 
 namespace nve::video::apple {
@@ -44,7 +49,15 @@ struct VideoPlayerCommand {
 /// Returns `true` if `uri` uses a safe media scheme (`https://`, `http://`, or `file://`).
 bool is_safe_apple_media_uri(std::string_view uri) noexcept;
 
-} // namespace nve::video::apple
+/// Decodes a compact LE `NveTableCommand` payload matching `nve_video::VideoPlayerCommand`.
+std::optional<VideoPlayerCommand> decode_video_command(uint32_t op,
+                                                       std::span<const uint8_t> payload) noexcept;
+
+/// Returns a `TablePlugin` binding `nve.video_player` (`NVE_TABLE_VIDEO_PLAYER_DESC`) to
+/// `NveAppleVideoPlayerView` via `nve::host::BoundTable`.
+std::shared_ptr<nve::apple::TablePlugin> make_video_table_plugin();
+
+}  // namespace nve::video::apple
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -60,11 +73,16 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) BOOL nveIsPlaying;
 @property (nonatomic, readonly) uint64_t nvePositionMs;
 @property (nonatomic, readonly) float nveVolume;
+@property (nonatomic, readonly) uint32_t nveEventMask;
+@property (nonatomic, readonly) BOOL nveHasProgressObserver;
 @property (nonatomic, readonly) NSUInteger nvePlayCount;
 @property (nonatomic, readonly) NSUInteger nvePauseCount;
 @property (nonatomic, readonly) NSUInteger nveSeekCount;
 @property (nonatomic, readonly) NSUInteger nveVolumeChangeCount;
 
+- (void)configureEventHost:(nullable NveAppleComponentHost *)host
+                    nodeId:(uint32_t)nodeId
+                 eventMask:(uint32_t)eventMask;
 - (void)applyVideoProps:(const nve::video::apple::VideoPlayerProps &)props;
 - (BOOL)dispatchVideoCommand:(const nve::video::apple::VideoPlayerCommand &)cmd;
 - (void)stopAndCleanup;

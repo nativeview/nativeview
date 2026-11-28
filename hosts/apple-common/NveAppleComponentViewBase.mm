@@ -149,6 +149,10 @@ void update_image_view(NveAppleImageView *view, NvePlatformImage *image, ImageRe
 
 - (nullable NveAppleBasePlatformView *)nativeViewForNodeId:(uint32_t)nodeId { return [_nveHost nativeViewForNodeId:nodeId]; }
 
+- (void)registerTablePlugin:(std::shared_ptr<nve::apple::TablePlugin>)plugin {
+  [_nveHost registerTablePlugin:std::move(plugin)];
+}
+
 - (void)handleNveEvent:(NSString *)eventName payload:(NSDictionary<NSString *, id> *)payload {
   if (self.onNveEvent) self.onNveEvent(eventName, payload);
 }

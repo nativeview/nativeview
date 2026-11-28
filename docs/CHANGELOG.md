@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Track 1B-2 Follow-Up — Apple Opt-In Native-View & Camera Adapters on Runtime ABI v7
+
+- **`NveTableCommand` slab in Runtime ABI v7, dead-node command filtering & 5-language `SceneReader` parity (`nve-abi`, `nve-store`, `nve-runtime`, `nve-codegen`, all 5 `host-*` runtimes, `hosts/android-shell`, `hosts/swiftui-kit`)**:
+  - Added 24-byte `#[repr(C)]` `NveTableCommand` (`NodeId`, `ArenaOffset`, `ByteLen` typed handles) and `command_count` / `command_bytes_len` / `commands` / `command_bytes` slabs onto `NveSceneView` (208 B 64-bit, 144 B 32-bit/wasm32, zero implicit padding), `ChangeSet::merge_from` dead-node command filtering, reusable zero-steady-state-alloc `published_commands`/`published_command_bytes` buffers in `SurfaceRuntime::publish_scene` (with `NodeStore::table_key` supporting dynamic wire-declared tables), `Nve2Writer::command` (`kCommands = 10`), and ingress bounds/overflow validation across C++, Swift, Dart, TypeScript, and Java/JNI `SceneReader`s.
+  - Added `#[derive(EventEnum)]` on `VideoPlayer` & `CameraPreviewTable`, compact LE `CameraPreviewCommand` (`OP_SWITCH_FACING..OP_STOP_RECORDING`), and per-module C/Swift/Java table codegen across `blur`, `video`, `webview`, and `camera` (`codegen abi --check` 34/34).
+- **Zero-coupling `TablePlugin` boundary & opt-in Apple adapters (`hosts/apple-common`, `packages/modules/{blur,video,webview,camera}/apple`, `hosts/{macos,ios}-shell`, `scripts/check-suites.sh`, `.github/workflows/ci.yml`)**:
+  - Added `nve::apple::TablePlugin` + `RetainedTree::force_resync()` + exact-once per-`(scene_epoch, frame_id)` command dispatch + deferred `dispatchTableEvent:` + `dealloc` view teardown in `hosts/apple-common` with zero optional-module `#ifdef`s or framework imports (`WebKit`, `AVFoundation`, `CoreMedia`).
+  - Re-bound `blur` (`NSVisualEffectView`/`UIVisualEffectView`, fixed canonical LE `Rgba` tint byte order, composed `Visual::opacity * intensity` & visibility, click-through macOS tint overlay), `video` (`AVPlayerLayer`, safe KVO + listener-gated periodic progress observer, `Play`/`Pause`/`SeekMs`/`SetVolume`), `webview` (`WKWebView`, weak-proxy `WKNavigationDelegate` + `WKScriptMessageHandler`, strict `https:`/`http:`/`about:blank` filtering rejecting `javascript:`/`file:`), and `camera` (deleted `nve_native_views` dependency, `BoundTable` + compact LE commands, fallback container + dynamic VisionCamera bridge `subtag` swap) behind opt-in `NVE_ENABLE_NATIVE_VIEWS` / `NVE_ENABLE_CAMERA` flags in `macos-shell` and `ios-shell`.
+  - Verified default `nve_macos_shell` and `NveIosShell` binaries link zero `WebKit`/`AVFoundation`/`CoreMedia` (`otool -L` locked in `check-suites.sh` & CI), end-to-end `nve_macos_native_views_test` + `nve_apple_camera_test` under ASan/UBSan (zero retain cycles), dual-mode iOS Simulator SDK syntax + bundle builds, all 5 host runtimes, SwiftUI Kit, Android JNI, `nve-arch-invariants`, and native + `wasm32` Clippy `-D warnings`.
+
 ## Unified SDUI & Multiplayer (`nve-sync`) — Slice 3 (`nve-sync-server`, `nve-wire` Backpressure/CSWSH Hardening & Dead-Code Deletion)
 
 - **`nve-wire` foundation hardening & legacy dead-code deletion (`packages/core/{wire,wire-core,interop}`, `packages/backends/web`, `packages/framework/sync-web`, `hosts/web-shell`)**:

@@ -6,8 +6,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## P1 — Direct Typed Render ABI, Interaction Primitives & Host Parity (from [quality-audit.md](./quality-audit.md))
 
-- [ ] **Track 1B-2 — Host-Owned `packages/core/runtime` Follow-Ups (Platform Adapters; Slices 1–4 — ABI v6 / Android & Compose / Apple / Desktop `gtk-shell` + `qt-shell` + `windows-shell` + `nve-accessibility-windows` — landed)**
-  - **Apple native-view & camera adapters**: re-bind opt-in `NVE_ENABLE_NATIVE_VIEWS` (`NSVisualEffectView`/`WKWebView`/`AVPlayer`) and `NVE_ENABLE_CAMERA` VisionCamera adapters onto `apple-common` / `macos-shell` / `ios-shell` (core ABI v6, Frame-0, `measure_surface`, `draw_list` canvas, CoreText typography, `swiftui-kit` `NveSurfaceRepresentable` & editable `TextInput`/IME, and `--pair-transport` landed in `825c5887`).
+- [ ] **Track 1B-2 — Host-Owned `packages/core/runtime` Follow-Ups (Platform Adapters; Slices 1–4 + Apple opt-in native-view & camera adapters landed)**
   - **Android emulator / Compose instrumentation CI**: add real emulator / Compose instrumentation runs in CI (JNI/Robolectric/Compose JVM suites already run in `check-all.sh`).
   - Dart / TS wasm32 `SceneReader`s read the row-index layout in tests only: wire them to a wasm32 `libnve_runtime` publisher once one exists (the browser shell lays out in the DOM and publishes no scene).
 

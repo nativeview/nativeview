@@ -10,7 +10,7 @@ use core::mem::{align_of, offset_of, size_of};
 
 use nve_abi_macros::{NveAbi, ReprEnum};
 
-use crate::id::{ByteLen, NodeId};
+use crate::id::{ArenaOffset, ByteLen, NodeId};
 use crate::schema::{
     concat_abi_slices, hash_abi_descriptor_into, hash_tag_str, AbiCallbackDescriptor,
     AbiEnumDescriptor, AbiFileDescriptor, AbiRecordDescriptor, AbiVtableDescriptor, NveEnumSchema,
@@ -38,6 +38,8 @@ nve_abi_macros::abi_consts! {
     pub const NVE_TEXT_RUN_SIZE: usize = 48;
     /// Exact byte size of one `NveParagraphSpan` record (32 bytes).
     pub const NVE_PARAGRAPH_SPAN_SIZE: usize = 32;
+    /// Exact byte size of one `NveTableCommand` record (24 bytes).
+    pub const NVE_TABLE_COMMAND_SIZE: usize = 24;
     /// Sentinel value in `NveSceneView::node_to_paragraph` meaning the node is not a paragraph root.
     #[nve_abi(hex)]
     pub const NVE_PARAGRAPH_NONE: u32 = u32::MAX;
@@ -207,6 +209,33 @@ pub struct NveScrollOffset {
     pub x: f32,
     #[nve_abi(offset = 8)]
     pub y: f32,
+}
+
+/// Imperative per-frame table command (e.g. `webview.navigate`, `video.seek_ms`,
+/// `camera.capture_photo`) published in `NveSceneView::commands`, with payload bytes borrowed from
+/// `NveSceneView::command_bytes`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, NveAbi)]
+#[nve_abi(size = 24)]
+pub struct NveTableCommand {
+    /// Low 32 bits of the target table's `Key64`.
+    #[nve_abi(offset = 0)]
+    pub table_key_lo: u32,
+    /// High 32 bits of the target table's `Key64`.
+    #[nve_abi(offset = 4)]
+    pub table_key_hi: u32,
+    /// Raw live `NodeId` (`generation << 24 | index`) of the target node.
+    #[nve_abi(offset = 8, c_type = "NveNodeId")]
+    pub node: NodeId,
+    /// Table-defined command opcode.
+    #[nve_abi(offset = 12)]
+    pub op: u32,
+    /// Byte offset into `NveSceneView::command_bytes`.
+    #[nve_abi(offset = 16, c_type = "NveArenaOffset")]
+    pub payload_off: ArenaOffset,
+    /// Byte length in `NveSceneView::command_bytes`.
+    #[nve_abi(offset = 20, c_type = "NveByteLen")]
+    pub payload_len: ByteLen,
 }
 
 /// Zero-copy 32-byte per-node header mirroring `nve_store::NodeRow` directly across C FFI.
@@ -380,8 +409,14 @@ pub struct NveSceneView {
     /// Byte length of concatenated UTF-8 `paragraph_text`.
     #[nve_abi(offset = 64, c_type = "NveByteLen")]
     pub paragraph_text_len: ByteLen,
-    /// Explicit 8-byte alignment padding before pointer prefix (`0`).
+    /// Count of imperative per-frame [`NveTableCommand`] entries in `commands`.
     #[nve_abi(offset = 68)]
+    pub command_count: u32,
+    /// Byte length of the contiguous command payload slab `command_bytes`.
+    #[nve_abi(offset = 72, c_type = "NveByteLen")]
+    pub command_bytes_len: ByteLen,
+    /// Explicit 8-byte alignment padding before pointer prefix (`0`).
+    #[nve_abi(offset = 76)]
     pub _reserved_pad: u32,
     /// Borrowed slice of `node_capacity` [`NveNodeRow`] headers directly from `NodeStore`.
     pub rows: *const NveNodeRow,
@@ -422,6 +457,10 @@ pub struct NveSceneView {
     pub paragraph_runs: *const NveTextRun,
     /// Borrowed slice of `paragraph_text_len` UTF-8 bytes for multi-run paragraph concatenation.
     pub paragraph_text: *const u8,
+    /// Borrowed slice of `command_count` per-frame [`NveTableCommand`] entries.
+    pub commands: *const NveTableCommand,
+    /// Borrowed contiguous byte slab referenced by `NveTableCommand::{payload_off, payload_len}`.
+    pub command_bytes: *const u8,
 }
 
 impl Default for NveSceneView {
@@ -442,6 +481,8 @@ impl Default for NveSceneView {
             paragraph_count: 0,
             paragraph_run_count: 0,
             paragraph_text_len: ByteLen::ZERO,
+            command_count: 0,
+            command_bytes_len: ByteLen::ZERO,
             _reserved_pad: 0,
             rows: core::ptr::null(),
             rects: core::ptr::null(),
@@ -457,6 +498,8 @@ impl Default for NveSceneView {
             paragraphs: core::ptr::null(),
             paragraph_runs: core::ptr::null(),
             paragraph_text: core::ptr::null(),
+            commands: core::ptr::null(),
+            command_bytes: core::ptr::null(),
         }
     }
 }
@@ -472,6 +515,14 @@ const _: () = {
     assert!(offset_of!(NveSurfaceMeasure, last_baseline) == 12);
     assert!(size_of::<NveScrollOffset>() == 12);
     assert!(align_of::<NveScrollOffset>() == 4);
+    assert!(size_of::<NveTableCommand>() == NVE_TABLE_COMMAND_SIZE);
+    assert!(align_of::<NveTableCommand>() == 4);
+    assert!(offset_of!(NveTableCommand, table_key_lo) == 0);
+    assert!(offset_of!(NveTableCommand, table_key_hi) == 4);
+    assert!(offset_of!(NveTableCommand, node) == 8);
+    assert!(offset_of!(NveTableCommand, op) == 12);
+    assert!(offset_of!(NveTableCommand, payload_off) == 16);
+    assert!(offset_of!(NveTableCommand, payload_len) == 20);
     assert!(size_of::<NveNodeRow>() == NVE_NODE_ROW_SIZE);
     assert!(align_of::<NveNodeRow>() == 4);
     assert!(size_of::<NveTextRun>() == NVE_TEXT_RUN_SIZE);
@@ -485,7 +536,7 @@ const _: () = {
         size_of::<NveTextParagraphView>()
             == 16 + 2 * size_of::<NveStrSlice>() + size_of::<*const NveTextRun>()
     );
-    assert!(offset_of!(NveSceneView, rows) == 72);
+    assert!(offset_of!(NveSceneView, rows) == 80);
     assert!(size_of::<NveRuntimeConfig>() == 24);
     assert!(align_of::<NveRuntimeConfig>() == 4);
     assert!(size_of::<NveRuntimeMetrics>() == 64);
@@ -504,6 +555,7 @@ const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NveLayoutRect as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveSurfaceMeasure as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveScrollOffset as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NveTableCommand as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveNodeRow as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveTextRun as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveParagraphSpan as NveStructSchema>::SCHEMA),

@@ -126,12 +126,23 @@ fn write_or_check_generated(
     Ok(touched)
 }
 
-/// Published `nve.canvas` tables (one mirror per host language; core tables come from
-/// `nve-tables`).
+/// Published capability-module tables (core tables come from `nve-tables`).
 const CANVAS_TABLES: &[&nve_store::TableDesc] = &[&<nve_canvas::Canvas as nve_store::NveTable>::DESC];
+const BLUR_TABLES: &[&nve_store::TableDesc] = &[&<nve_blur::BlurSurface as nve_store::NveTable>::DESC];
+const VIDEO_TABLES: &[&nve_store::TableDesc] = &[&<nve_video::VideoPlayer as nve_store::NveTable>::DESC];
+const WEBVIEW_TABLES: &[&nve_store::TableDesc] = &[&<nve_webview::WebView as nve_store::NveTable>::DESC];
+const CAMERA_TABLES: &[&nve_store::TableDesc] =
+    &[&<nve_camera::CameraPreviewTable as nve_store::NveTable>::DESC];
+const ALL_MODULE_TABLES: &[&nve_store::TableDesc] = &[
+    &<nve_canvas::Canvas as nve_store::NveTable>::DESC,
+    &<nve_blur::BlurSurface as nve_store::NveTable>::DESC,
+    &<nve_video::VideoPlayer as nve_store::NveTable>::DESC,
+    &<nve_webview::WebView as nve_store::NveTable>::DESC,
+    &<nve_camera::CameraPreviewTable as nve_store::NveTable>::DESC,
+];
 
-/// Capability-module table mirrors for C/C++ hosts. They are generated here (tools may link
-/// modules) because core `nve-codegen` stays module-free.
+/// Capability-module table mirrors for C/C++ and Swift hosts. They are generated here (tools may
+/// link pure-spec modules) because core `nve-codegen` stays module-free.
 fn module_table_headers() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen::CodegenError> {
     Ok(vec![
         nve_codegen::generate_module_table_header(
@@ -139,7 +150,27 @@ fn module_table_headers() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen
             CANVAS_TABLES,
             "packages/modules/canvas/cxx/include/nve/canvas/nve_canvas_tables.generated.h".to_owned(),
         )?,
-        nve_codegen::generate_swift_module_tables(CANVAS_TABLES)?,
+        nve_codegen::generate_module_table_header(
+            "blur",
+            BLUR_TABLES,
+            "packages/modules/blur/cxx/include/nve/blur/nve_blur_tables.generated.h".to_owned(),
+        )?,
+        nve_codegen::generate_module_table_header(
+            "video",
+            VIDEO_TABLES,
+            "packages/modules/video/cxx/include/nve/video/nve_video_tables.generated.h".to_owned(),
+        )?,
+        nve_codegen::generate_module_table_header(
+            "webview",
+            WEBVIEW_TABLES,
+            "packages/modules/webview/cxx/include/nve/webview/nve_webview_tables.generated.h".to_owned(),
+        )?,
+        nve_codegen::generate_module_table_header(
+            "camera",
+            CAMERA_TABLES,
+            "packages/modules/camera/cxx/include/nve/camera/nve_camera_tables.generated.h".to_owned(),
+        )?,
+        nve_codegen::generate_swift_module_tables(ALL_MODULE_TABLES)?,
     ])
 }
 
@@ -148,7 +179,10 @@ pub(crate) fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBu
     let mut files = nve_codegen::generate_all_abi_files(CORE_TABLE_DESCS)
         .map_err(|e| format!("ABI codegen failed: {e}"))?;
     files.extend(module_table_headers().map_err(|e| format!("module table codegen failed: {e}"))?);
-    files.extend(nve_codegen::generate_java_host_files(CANVAS_TABLES).map_err(|e| format!("Java host codegen failed: {e}"))?);
+    files.extend(
+        nve_codegen::generate_java_host_files(ALL_MODULE_TABLES)
+            .map_err(|e| format!("Java host codegen failed: {e}"))?,
+    );
     files.extend(
         nve_codegen::generate_flat_op_codec_files(&nve_canvas::DRAW_LIST_CODEC_DESC)
             .map_err(|e| format!("DrawList flat-op codec codegen failed: {e}"))?,
@@ -313,7 +347,7 @@ mod tests {
 
         assert!(run_codegen_abi(&tmp, true).is_err());
         let written = run_codegen_abi(&tmp, false).expect("write every host ABI file");
-        assert_eq!(written.len(), 30, "core + runtime + JNI frame ABI, canvas module mirrors, Swift/Java host files, DrawList flat-op codecs, XXH64 vectors");
+        assert_eq!(written.len(), 34, "core + runtime + JNI frame ABI, 5 module C headers, Swift/Java module mirrors, DrawList flat-op codecs, XXH64 vectors");
         assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveModuleTables.generated.swift").exists());
         assert!(run_codegen_abi(&tmp, true).is_ok());
 

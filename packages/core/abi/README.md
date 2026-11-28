@@ -16,7 +16,7 @@ use nve_abi::{NveNodeRow, NveSceneView, NVE_NODE_ROW_SIZE, NVE_RUNTIME_SCHEMA_HA
 
 // `libnve_runtime` publishes `NodeStore`'s 32-byte rows straight into the scene view.
 assert_eq!(size_of::<NveNodeRow>(), NVE_NODE_ROW_SIZE);
-assert_eq!(offset_of!(NveSceneView, rows), 72);
+assert_eq!(offset_of!(NveSceneView, rows), 80);
 let empty = NveSceneView { schema_hash: NVE_RUNTIME_SCHEMA_HASH, ..NveSceneView::default() };
 assert_eq!(empty.node_capacity, 0);
 ```

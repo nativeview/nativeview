@@ -1,6 +1,6 @@
 #pragma once
 
-#import "NveAppleSceneNodes.h"
+#import "NveAppleTablePlugin.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -27,17 +27,15 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
-/// Returns the canonical payload of a runtime resource (`resource_payload`) whose kind matches
-/// `expectedKind`, or `nil`.
-typedef NSData *_Nullable (^NveAppleResourceProvider)(uint32_t resourceId, uint64_t expectedKind);
-
 /// Apple adapter of host-cxx's `RetainedTree` over the zero-copy runtime scene: one retained
 /// native view per live node, O(changed) per frame (removed, dirty, moved — geometry only — and the
 /// clean views whose resource bytes were rewritten), inherited typography cascades, subviews in
-/// paint order (scene order by `z_index`), scroll content sizes, and `nve.image` sources decoded
-/// once per resource version.
+/// paint order (scene order by `z_index`), scroll content sizes, `nve.image` sources decoded
+/// once per resource version, and opt-in `TablePlugin` module views with exact-once command dispatch.
 @interface NveAppleSceneReconciler : NSObject
 
+/// Weak back-reference to the owning `NveAppleComponentHost` (handed to `TablePlugin` callbacks).
+@property (nonatomic, weak, nullable) NveAppleComponentHost *componentHost;
 /// Views (re)applied by the last sync (`update`s), geometry-only moves, and removals.
 @property (nonatomic, readonly) uint32_t lastReconciledDirtyCount;
 @property (nonatomic, readonly) uint32_t lastReconciledMovedCount;
@@ -51,8 +49,13 @@ typedef NSData *_Nullable (^NveAppleResourceProvider)(uint32_t resourceId, uint6
 - (nullable NvePlatformView *)nativeViewForNodeId:(uint32_t)nodeId;
 - (uint32_t)nodeIdForNativeView:(NvePlatformView *)view;
 - (void)clearNativeNodeViews;
+/// Forces the next `syncFromScene:` to run a full pass (re-evaluating plugin tags without
+/// re-dispatching already delivered frame commands).
+- (void)forceResync;
 
 #ifdef __cplusplus
+/// Registers (or replaces by `table_key()`) an opt-in `TablePlugin` and marks the tree for resync.
+- (void)registerTablePlugin:(std::shared_ptr<nve::apple::TablePlugin>)plugin;
 /// Reconciles the published scene held by `guard`.
 - (void)syncFromScene:(const nve::host::SceneReader &)scene;
 #endif

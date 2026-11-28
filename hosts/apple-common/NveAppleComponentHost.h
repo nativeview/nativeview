@@ -57,6 +57,15 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
                              y:(float)y
                   contentWidth:(float)contentWidth
                  contentHeight:(float)contentHeight;
+/// Dispatches one typed module-table `NveEvent` (`payloadCount` <= 6) and pumps the runtime.
+/// Deferred to the next main-queue turn when invoked during reconcile.
+- (void)dispatchTableEvent:(uint32_t)eventId
+                  forTable:(uint64_t)tableKey
+                    nodeId:(uint32_t)nodeId
+                     flags:(uint32_t)flags
+                   payload:(nullable const uint32_t *)payloadWords
+              payloadCount:(NSUInteger)payloadCount
+                     bytes:(nullable NSData *)bytes;
 
 - (void)updateSurfaceWidth:(float)width height:(float)height scaleFactor:(float)scaleFactor;
 /// Intrinsic size: the laid-out root.
@@ -65,7 +74,12 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
 - (nullable NvePlatformView *)nativeViewForNodeId:(uint32_t)nodeId;
 - (uint32_t)nodeIdForNativeView:(NvePlatformView *)view;
 - (void)clearNativeNodeViews;
+- (void)forceResync;
 - (void)syncNativeViewsFromHost;
+#ifdef __cplusplus
+/// Registers (or replaces by `table_key()`) an opt-in `TablePlugin` on this host's reconciler.
+- (void)registerTablePlugin:(std::shared_ptr<nve::apple::TablePlugin>)plugin;
+#endif
 /// Returns the canonical payload of resource `resourceId` matching `expectedKind`, or `nil`.
 - (nullable NSData *)resourceBytesForId:(uint32_t)resourceId expectedKind:(uint64_t)expectedKind;
 

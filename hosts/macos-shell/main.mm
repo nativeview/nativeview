@@ -4,12 +4,38 @@
 #import "NveMacWindowManager.h"
 #import "RCTNveMacComponentView.h"
 
+#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+#import "NveAppleBlurSurfaceView.h"
+#import "NveAppleVideoPlayerView.h"
+#import "NveAppleWebView.h"
+#endif
+
+#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+#import "NveAppleCamera.h"
+#endif
+
 #include "NveAppleDemoApp.hpp"
 
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+
+namespace {
+
+void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
+  (void)rootView;
+#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+  [rootView registerTablePlugin:nve::blur::apple::make_blur_table_plugin()];
+  [rootView registerTablePlugin:nve::video::apple::make_video_table_plugin()];
+  [rootView registerTablePlugin:nve::webview::apple::make_webview_table_plugin()];
+#endif
+#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+  [rootView registerTablePlugin:nve::apple::make_camera_table_plugin()];
+#endif
+}
+
+}  // namespace
 
 @interface NveMacAppDelegate : NSObject <NSApplicationDelegate>
 @property (nonatomic, copy, nullable) NSString *dylibPath;
@@ -65,6 +91,7 @@
                                                                          present:NO];
   NSWindow *window = [self.windowManager windowForSurfaceId:self.primarySurfaceId];
   if (rootView == nil || window == nil) return;
+  register_opted_in_plugins(rootView);
   [self _installSignalHandlers];
 
   [window center];

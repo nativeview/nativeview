@@ -7,11 +7,30 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+option(NVE_ENABLE_NATIVE_VIEWS "Enable opt-in Apple native views (blur, video, webview)" OFF)
+option(NVE_ENABLE_CAMERA "Enable opt-in Apple VisionCamera adapter" OFF)
+
 # `nve::host_cxx` + `nve::runtime` + `nve::canvas_cxx` (libnve_runtime staticlib + generated ABI /
 # table headers + flat `nve.canvas` draw-list codec).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveHostStack.cmake")
 
 set(NVE_APPLE_COMMON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../apple-common")
+set(NVE_MODULES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules")
+
+# Optional Apple module adapters (always configured as static targets for testing, but NEVER linked
+# into `nve_macos_shell_lib` or the default `nve_macos_shell` executable unless explicitly opted in).
+if(NOT TARGET nve::blur_apple)
+  add_subdirectory("${NVE_MODULES_DIR}/blur/apple" "${CMAKE_CURRENT_BINARY_DIR}/modules/blur_apple")
+endif()
+if(NOT TARGET nve::video_apple)
+  add_subdirectory("${NVE_MODULES_DIR}/video/apple" "${CMAKE_CURRENT_BINARY_DIR}/modules/video_apple")
+endif()
+if(NOT TARGET nve::webview_apple)
+  add_subdirectory("${NVE_MODULES_DIR}/webview/apple" "${CMAKE_CURRENT_BINARY_DIR}/modules/webview_apple")
+endif()
+if(NOT TARGET nve::camera_apple)
+  add_subdirectory("${NVE_MODULES_DIR}/camera/apple" "${CMAKE_CURRENT_BINARY_DIR}/modules/camera_apple")
+endif()
 
 add_library(nve_macos_shell_lib STATIC
   "${NVE_APPLE_COMMON_DIR}/NveAppleImageCache.mm"
@@ -41,6 +60,14 @@ target_link_options(nve_macos_shell_lib INTERFACE -ObjC)
 add_executable(nve_macos_shell main.mm)
 target_compile_options(nve_macos_shell PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nve_macos_shell PRIVATE nve_macos_shell_lib)
+if(NVE_ENABLE_NATIVE_VIEWS)
+  target_compile_definitions(nve_macos_shell PRIVATE NVE_ENABLE_NATIVE_VIEWS=1)
+  target_link_libraries(nve_macos_shell PRIVATE nve::blur_apple nve::video_apple nve::webview_apple)
+endif()
+if(NVE_ENABLE_CAMERA)
+  target_compile_definitions(nve_macos_shell PRIVATE NVE_ENABLE_CAMERA=1)
+  target_link_libraries(nve_macos_shell PRIVATE nve::camera_apple)
+endif()
 
 enable_testing()
 
@@ -76,3 +103,17 @@ add_executable(nve_macos_window_manager_test tests/window_manager_test.mm)
 target_compile_options(nve_macos_window_manager_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nve_macos_window_manager_test PRIVATE nve_macos_shell_lib)
 add_test(NAME macos_window_manager_test COMMAND nve_macos_window_manager_test)
+
+add_executable(nve_macos_native_views_test tests/macos_native_views_test.mm)
+target_compile_options(nve_macos_native_views_test PRIVATE
+  -fobjc-arc -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all
+)
+target_link_options(nve_macos_native_views_test PRIVATE -fsanitize=address,undefined)
+target_link_libraries(nve_macos_native_views_test PRIVATE
+  nve_macos_shell_lib
+  nve::blur_apple
+  nve::video_apple
+  nve::webview_apple
+  nve::camera_apple
+)
+add_test(NAME macos_native_views_test COMMAND nve_macos_native_views_test)

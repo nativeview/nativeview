@@ -32,6 +32,7 @@ enum class SceneError : uint8_t {
   UnsortedScrollOffsets,  ///< `scroll_offsets` node ids are not strictly ascending
   UnsortedDirtyResources,  ///< `dirty_resources` ids are not strictly ascending
   InvalidParagraph,        ///< paragraph mapping, span, or run partition/font-family slice is malformed
+  InvalidCommand,          ///< a table command payload span exceeds `command_bytes_len`
 };
 
 /// Validated zero-copy reader over a borrowed `NveSceneView`.
@@ -109,6 +110,16 @@ class SceneReader {
   [[nodiscard]] std::span<const NveParagraphSpan> paragraphs() const noexcept { return paragraphs_; }
   [[nodiscard]] std::span<const NveTextRun> paragraph_runs() const noexcept { return paragraph_runs_; }
   [[nodiscard]] std::string_view paragraph_text() const noexcept { return paragraph_text_; }
+  [[nodiscard]] std::span<const NveTableCommand> commands() const noexcept { return commands_; }
+  [[nodiscard]] std::span<const uint8_t> command_bytes() const noexcept { return command_bytes_; }
+
+  /// Borrowed payload bytes for `cmd` (validated at `open()`).
+  [[nodiscard]] std::span<const uint8_t> command_payload(const NveTableCommand& cmd) const noexcept {
+    if (cmd.payload_off > command_bytes_.size() || cmd.payload_len > command_bytes_.size() - cmd.payload_off) {
+      return {};
+    }
+    return command_bytes_.subspan(cmd.payload_off, cmd.payload_len);
+  }
 
   /// Compact paragraph span for live paragraph root `index` (`nullptr` when dead, unmapped, or
   /// owner-mismatched).
@@ -226,7 +237,9 @@ class SceneReader {
         paragraph_runs_(span_of(v.paragraph_runs, v.paragraph_run_count)),
         paragraph_text_(v.paragraph_text_len > 0u
                             ? std::string_view(reinterpret_cast<const char*>(v.paragraph_text), v.paragraph_text_len)
-                            : std::string_view()) {}
+                            : std::string_view()),
+        commands_(span_of(v.commands, v.command_count)),
+        command_bytes_(span_of(v.command_bytes, v.command_bytes_len)) {}
 
   template <class T>
   static std::span<const T> span_of(const T* p, uint32_t count) noexcept {
@@ -260,6 +273,8 @@ class SceneReader {
     if (const SceneError e = check_slab(v->paragraphs, v->paragraph_count); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->paragraph_runs, v->paragraph_run_count); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->paragraph_text, v->paragraph_text_len); e != SceneError::None) return e;
+    if (const SceneError e = check_slab(v->commands, v->command_count); e != SceneError::None) return e;
+    if (const SceneError e = check_slab(v->command_bytes, v->command_bytes_len); e != SceneError::None) return e;
     if (v->text_slab_len > 0u && nve_utf8_valid(v->text_slab, v->text_slab_len) == 0) {
       return SceneError::InvalidUtf8;
     }
@@ -331,6 +346,12 @@ class SceneReader {
       }
       if (cursor != span.text_len) return SceneError::InvalidParagraph;
     }
+    for (uint32_t i = 0u; i < v->command_count; ++i) {
+      const NveTableCommand& c = v->commands[i];
+      if (c.payload_off > v->command_bytes_len || c.payload_len > v->command_bytes_len - c.payload_off) {
+        return SceneError::InvalidCommand;
+      }
+    }
     return SceneError::None;
   }
 
@@ -358,6 +379,8 @@ class SceneReader {
   std::span<const NveParagraphSpan> paragraphs_;
   std::span<const NveTextRun> paragraph_runs_;
   std::string_view paragraph_text_;
+  std::span<const NveTableCommand> commands_;
+  std::span<const uint8_t> command_bytes_;
 };
 
 }  // namespace nve::host

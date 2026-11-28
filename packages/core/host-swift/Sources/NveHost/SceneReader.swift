@@ -58,6 +58,20 @@ public protocol TextRunABI {
     var run_flags: UInt8 { get }
 }
 
+/// Shape of the generated C `NveTableCommand` (24 bytes): one imperative per-frame table command.
+public protocol TableCommandABI {
+    var table_key_lo: UInt32 { get }
+    var table_key_hi: UInt32 { get }
+    var node: UInt32 { get }
+    var op: UInt32 { get }
+    var payload_off: UInt32 { get }
+    var payload_len: UInt32 { get }
+}
+
+public extension TableCommandABI {
+    var tableKey: Key64 { Key64(lo: table_key_lo, hi: table_key_hi) }
+}
+
 /// Shape of the generated C `NveParagraphSpan` (32 bytes): compact descriptor for one paragraph root.
 public protocol ParagraphSpanABI {
     var owner_node_id: UInt32 { get }
@@ -82,6 +96,7 @@ public protocol SceneViewABI {
     associatedtype Scroll: ScrollOffsetABI
     associatedtype ParagraphSpan: ParagraphSpanABI
     associatedtype TextRun: TextRunABI
+    associatedtype TableCommand: TableCommandABI
 
     var schema_hash: UInt64 { get }
     var frame_id: UInt64 { get }
@@ -98,6 +113,8 @@ public protocol SceneViewABI {
     var paragraph_count: UInt32 { get }
     var paragraph_run_count: UInt32 { get }
     var paragraph_text_len: UInt32 { get }
+    var command_count: UInt32 { get }
+    var command_bytes_len: UInt32 { get }
     var rows: UnsafePointer<Row>! { get }
     var rects: UnsafePointer<Rect>! { get }
     var text_slab: UnsafePointer<UInt8>! { get }
@@ -112,6 +129,8 @@ public protocol SceneViewABI {
     var paragraphs: UnsafePointer<ParagraphSpan>! { get }
     var paragraph_runs: UnsafePointer<TextRun>! { get }
     var paragraph_text: UnsafePointer<UInt8>! { get }
+    var commands: UnsafePointer<TableCommand>! { get }
+    var command_bytes: UnsafePointer<UInt8>! { get }
 }
 
 public enum SceneError: Error, Equatable, Sendable {
@@ -128,6 +147,8 @@ public enum SceneError: Error, Equatable, Sendable {
     case unsortedIds
     /// Paragraph mapping, span range, run partition, UTF-8 boundary, or font-family slice is invalid.
     case invalidParagraph
+    /// A published table command's payload span exceeds `command_bytes_len`.
+    case invalidCommand
 }
 
 /// Node identity (Rust `nve_store::NodeId`): `index: 24 | generation: 8`; raw `0` is the null node.
@@ -216,6 +237,10 @@ public struct SceneReader<View: SceneViewABI> {
     public let paragraphRuns: UnsafeBufferPointer<View.TextRun>
     /// Compiled multi-run paragraph UTF-8 text slab (`NveSceneView.paragraph_text`).
     public let paragraphText: UnsafeBufferPointer<UInt8>
+    /// Imperative per-frame table commands (`NveSceneView.commands`).
+    public let commands: UnsafeBufferPointer<View.TableCommand>
+    /// Contiguous payload byte slab referenced by `commands` (`NveSceneView.command_bytes`).
+    public let commandBytes: UnsafeBufferPointer<UInt8>
 
     /// Validates the view behind `pointer` (as filled by `scene_acquire`).
     public static func open(_ pointer: UnsafePointer<View>?, expectedSchema: Key64) throws(SceneError) -> Self {
@@ -242,6 +267,8 @@ public struct SceneReader<View: SceneViewABI> {
         let paragraphs = try buffer(v.paragraphs, v.paragraph_count)
         let paragraphRuns = try buffer(v.paragraph_runs, v.paragraph_run_count)
         let paragraphText = try buffer(v.paragraph_text, v.paragraph_text_len)
+        let commands = try buffer(v.commands, v.command_count)
+        let commandBytes = try buffer(v.command_bytes, v.command_bytes_len)
         guard Utf8.isValid(UnsafeRawBufferPointer(text)), Utf8.isValid(UnsafeRawBufferPointer(paragraphText)) else {
             throw .invalidUtf8
         }
@@ -280,11 +307,17 @@ public struct SceneReader<View: SceneViewABI> {
             }
             guard cursor == span.text_len else { throw .invalidParagraph }
         }
+        for cmd in commands {
+            guard Self.range(cmd.payload_off, cmd.payload_len, within: commandBytes.count) != nil else {
+                throw .invalidCommand
+            }
+        }
         return Self(
             frameId: v.frame_id, sceneEpoch: v.scene_epoch, rows: rows, rects: rects, textSlab: text,
             childrenSlab: children, dirtyIndices: dirty, movedIndices: moved, removedIds: removed, tables: tables,
             scrollOffsets: scrolls, dirtyResources: dirtyResources, nodeToParagraph: nodeToParagraph,
-            paragraphs: paragraphs, paragraphRuns: paragraphRuns, paragraphText: paragraphText)
+            paragraphs: paragraphs, paragraphRuns: paragraphRuns, paragraphText: paragraphText,
+            commands: commands, commandBytes: commandBytes)
     }
 
     /// Visual child shift of scroll container `id` (`(0, 0)` when it has none), O(log scroll
@@ -347,6 +380,13 @@ public struct SceneReader<View: SceneViewABI> {
 
     public func runFontFamily(for run: View.TextRun) -> String? {
         run.font_family_len == 0 ? "" : text(offset: run.font_family_off, len: run.font_family_len)
+    }
+
+    public func commandPayload(for cmd: View.TableCommand) -> UnsafeBufferPointer<UInt8>? {
+        guard let (start, end) = Self.range(cmd.payload_off, cmd.payload_len, within: commandBytes.count) else {
+            return nil
+        }
+        return UnsafeBufferPointer(rebasing: commandBytes[start..<end])
     }
 
     /// Current `NodeId` of live slot `index`.

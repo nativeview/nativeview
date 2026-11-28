@@ -134,8 +134,9 @@ fn c_headers_carry_their_schema_hashes_and_no_hand_written_layout_cases() {
         "#define NVE_RUNTIME_SCHEMA_HASH 0x{:016X}ULL",
         nve_abi::NVE_RUNTIME_SCHEMA_HASH
     )));
-    assert!(rt.contains("offsetof(NveSceneView, rows) == 72u"));
-    assert!(rt.contains("offsetof(NveSceneView, tables) == (sizeof(void*) == 8u ? 120u : 96u)"));
+    assert!(rt.contains("sizeof(NveTableCommand) == 24u"));
+    assert!(rt.contains("offsetof(NveSceneView, rows) == 80u"));
+    assert!(rt.contains("offsetof(NveSceneView, tables) == (sizeof(void*) == 8u ? 128u : 104u)"));
 }
 
 const fn field(name: &'static str, kind: FieldKind, word: u8, shift: u8, bits: u8) -> FieldDesc {

@@ -1,8 +1,11 @@
 #import "NveAppleComponentHostInternal.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 using nve::host::RuntimeSession;
 
@@ -40,6 +43,7 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
                                                          resources:^NSData *(uint32_t resourceId, uint64_t expectedKind) {
                                                            return [weakSelf resourceBytesForId:resourceId expectedKind:expectedKind];
                                                          }];
+    _reconciler.componentHost = self;
     (void)_session.set_paragraph_measurer(&nve::apple::native_paragraph_measure,
                                           &nve::apple::native_paragraph_hit_test, nullptr);
     NveAppleHostWakeBox *box = [NveAppleHostWakeBox new];
@@ -63,6 +67,8 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
 }
 
 - (void)dealloc {
+  // Tear down all mounted views (including opt-in plugin observers/delegates) BEFORE resetting `_session`.
+  [_reconciler clearNativeNodeViews];
   // A NULL `set_wake_callback` drains in-flight callbacks; only then may the box die. If clearing
   // fails (e.g. a non-owner thread), the box is leaked rather than freed under a firing worker.
   if (_wakeCtx != nullptr && _session.clear_wake_callback() == NVE_RUNTIME_OK) CFBridgingRelease(_wakeCtx);
@@ -320,6 +326,45 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   [self _dispatchEvent:nve::host::EventFactory{_surfaceId}.scroll(nodeId, sx, sy, scw, sch)];
 }
 
+- (void)dispatchTableEvent:(uint32_t)eventId
+                  forTable:(uint64_t)tableKey
+                    nodeId:(uint32_t)nodeId
+                     flags:(uint32_t)flags
+                   payload:(nullable const uint32_t *)payloadWords
+              payloadCount:(NSUInteger)payloadCount
+                     bytes:(nullable NSData *)bytes {
+  if (nodeId == 0u) return;
+  std::array<uint32_t, 6> words{};
+  const size_t nwords =
+      payloadWords != nullptr ? std::min<size_t>(static_cast<size_t>(payloadCount), words.size()) : 0u;
+  if (nwords > 0u) {
+    std::memcpy(words.data(), payloadWords, nwords * sizeof(uint32_t));
+  }
+  if (_reconciling) {
+    NSData *bytesCopy = bytes != nil ? [bytes copy] : nil;
+    [self _deferToNextTurn:^(NveAppleComponentHost *host) {
+      [host dispatchTableEvent:eventId
+                      forTable:tableKey
+                        nodeId:nodeId
+                         flags:flags
+                       payload:nwords > 0u ? words.data() : nullptr
+                  payloadCount:nwords
+                         bytes:bytesCopy];
+    }];
+    return;
+  }
+  if (bytes != nil && bytes.length > std::numeric_limits<uint32_t>::max()) return;
+  const uint32_t byteLen = bytes != nil ? static_cast<uint32_t>(bytes.length) : 0u;
+  alignas(NVE_EVENT_ALIGN) NveEvent ev =
+      nve::host::EventFactory{_surfaceId}.base(tableKey, nodeId, eventId, flags);
+  static_assert(sizeof(ev.payload) / sizeof(ev.payload[0]) == 6u,
+                "NveEvent::payload must hold 6 u32 words");
+  for (size_t i = 0u; i < nwords; ++i) ev.payload[i] = words[i];
+  ev.bytes = RawEventBytes{0u, byteLen};
+  const uint8_t *rawBytes = byteLen > 0u ? static_cast<const uint8_t *>(bytes.bytes) : nullptr;
+  [self _dispatchBatch:NveEventBatch{&ev, rawBytes, 1u, byteLen}];
+}
+
 - (void)_schedulePump {
   if (_pumpScheduled) return;
   _pumpScheduled = YES;
@@ -386,6 +431,20 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
 - (NvePlatformView *)nativeViewForNodeId:(uint32_t)nodeId { return [_reconciler nativeViewForNodeId:nodeId]; }
 - (uint32_t)nodeIdForNativeView:(NvePlatformView *)view { return [_reconciler nodeIdForNativeView:view]; }
 - (void)clearNativeNodeViews { [_reconciler clearNativeNodeViews]; }
+
+- (void)forceResync {
+  [_reconciler forceResync];
+  if (!_reconciling && _reconciler.mountedViewCount > 0u) {
+    [self syncNativeViewsFromHost];
+  }
+}
+
+- (void)registerTablePlugin:(std::shared_ptr<nve::apple::TablePlugin>)plugin {
+  [_reconciler registerTablePlugin:std::move(plugin)];
+  if (!_reconciling && _reconciler.mountedViewCount > 0u) {
+    [self syncNativeViewsFromHost];
+  }
+}
 
 - (void)syncNativeViewsFromHost {
   if (_reconciling) return;

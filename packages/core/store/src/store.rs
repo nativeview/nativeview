@@ -472,6 +472,12 @@ impl NodeStore {
             .and_then(|c| c.desc.as_static())
     }
 
+    /// Canonical [`nve_abi::table::TableKey`] of any installed table (static or wire-declared).
+    #[inline]
+    pub fn table_key(&self, slot: TableSlot) -> Option<nve_abi::table::TableKey> {
+        self.table_meta(slot).map(TableMeta::key)
+    }
+
     /// Internal metadata for either a static or wire-declared dynamic column in this store.
     #[inline]
     pub(crate) fn table_meta(&self, slot: TableSlot) -> Option<&TableMeta> {

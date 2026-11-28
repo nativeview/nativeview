@@ -30,6 +30,10 @@ function(nve_ensure_abi_codegen)
     "${_nve_repo_root}/packages/core/host-cxx/include/nve/generated/nve_draw_list.generated.hpp"
     "${_nve_repo_root}/packages/core/host-cxx/tests/hash_vectors.generated.h"
     "${_nve_repo_root}/packages/modules/canvas/cxx/include/nve/canvas/nve_canvas_tables.generated.h"
+    "${_nve_repo_root}/packages/modules/blur/cxx/include/nve/blur/nve_blur_tables.generated.h"
+    "${_nve_repo_root}/packages/modules/video/cxx/include/nve/video/nve_video_tables.generated.h"
+    "${_nve_repo_root}/packages/modules/webview/cxx/include/nve/webview/nve_webview_tables.generated.h"
+    "${_nve_repo_root}/packages/modules/camera/cxx/include/nve/camera/nve_camera_tables.generated.h"
   )
   # `codegen abi` leaves unchanged files untouched, so freshness is judged against this stamp,
   # written after every successful run, never against the outputs' timestamps.
@@ -59,6 +63,10 @@ function(nve_ensure_abi_codegen)
       "${_nve_repo_root}/packages/core/store/src/table.rs"
       "${_nve_repo_root}/packages/core/components/src/*.rs"
       "${_nve_repo_root}/packages/modules/canvas/src/*.rs"
+      "${_nve_repo_root}/packages/modules/blur/src/*.rs"
+      "${_nve_repo_root}/packages/modules/video/src/*.rs"
+      "${_nve_repo_root}/packages/modules/webview/src/*.rs"
+      "${_nve_repo_root}/packages/modules/camera/src/*.rs"
       "${_nve_repo_root}/packages/core/codegen/src/*.rs"
       "${_nve_repo_root}/packages/core/codegen/templates/*"
       "${_nve_repo_root}/packages/tools/cli/src/codegen.rs"

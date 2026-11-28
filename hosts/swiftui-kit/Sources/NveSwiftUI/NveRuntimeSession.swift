@@ -11,6 +11,7 @@ extension NveLayoutRect: @retroactive LayoutRectABI {}
 extension NveScrollOffset: @retroactive ScrollOffsetABI {}
 extension NveTextRun: @retroactive TextRunABI {}
 extension NveParagraphSpan: @retroactive ParagraphSpanABI {}
+extension NveTableCommand: @retroactive TableCommandABI {}
 extension NveSceneView: @retroactive SceneViewABI {}
 
 /// Validated zero-copy reader over the scene borrowed from `scene_acquire`.

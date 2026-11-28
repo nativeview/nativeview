@@ -4,7 +4,7 @@
 use nve_abi::table::{effect, NveTableView};
 use nve_abi::{
     FrameId, NveHostEventBatchBuilder, NveLayoutRect, NveNodeRow, NveRuntimeMetrics, NveSceneView,
-    NveScrollOffset,
+    NveScrollOffset, NveTableCommand,
 };
 use nve_engine::LayoutRect;
 use nve_layout::{DynLayoutEngine, LaidOutScene};
@@ -70,6 +70,10 @@ pub(crate) struct SurfaceState {
     pub(crate) published_scroll: Vec<NveScrollOffset>,
     /// Sorted, deduplicated live resource ids (re)defined on the published frame.
     pub(crate) dirty_resources: Vec<u32>,
+    /// Per-frame imperative table commands published through `NveSceneView::commands`.
+    pub(crate) published_commands: Vec<NveTableCommand>,
+    /// Contiguous payload bytes backing `published_commands`.
+    pub(crate) published_command_bytes: Vec<u8>,
     pub(crate) published_view: NveSceneView,
     /// `ResourceStore` of the store `published_view` borrows; lets `resource_payload` serve any
     /// `scene_acquire` thread without touching `!Sync` apps.

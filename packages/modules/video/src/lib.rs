@@ -2,11 +2,27 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+use nve_abi::EventEnum;
 use nve_store::{NodeId, NveTable, Str, Transaction};
+
+/// Typed events emitted back from video player hosts.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum)]
+pub enum VideoPlayerEvent {
+    Ready = 0,
+    Progress = 1,
+    Ended = 2,
+    Error = 3,
+}
 
 /// Native video player table (`nve.video_player`).
 #[derive(NveTable)]
-#[nve_table(name = "nve.video_player", storage = "sparse", flags = "publish")]
+#[nve_table(
+    name = "nve.video_player",
+    storage = "sparse",
+    flags = "publish",
+    events = VideoPlayerEvent
+)]
 pub struct VideoPlayer {
     #[effect(realize, paint)]
     pub source_uri: Str,
@@ -63,14 +79,6 @@ impl VideoPlayerCommand {
     }
 }
 
-/// Typed `TableEvent` IDs emitted back from video player hosts.
-pub mod events {
-    pub const READY: u32 = 1;
-    pub const PROGRESS: u32 = 2;
-    pub const ENDED: u32 = 3;
-    pub const ERROR: u32 = 4;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,6 +103,11 @@ mod tests {
         assert_eq!(row.source_uri(), "https://cdn.nve.dev/demo.mp4");
         assert!(row.controls());
         assert!(row.autoplay());
+        assert_ne!(VideoPlayer::DESC.events_word, nve_abi::table::NO_VAL_WORD);
+        assert_eq!(VideoPlayerEvent::Ready.event_id().raw(), 0);
+        assert_eq!(VideoPlayerEvent::Progress.event_id().raw(), 1);
+        assert_eq!(VideoPlayerEvent::Ended.event_id().raw(), 2);
+        assert_eq!(VideoPlayerEvent::Error.event_id().raw(), 3);
         assert_eq!(
             VideoPlayerCommand::decode(
                 changes.commands[0].op,

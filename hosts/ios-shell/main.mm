@@ -2,10 +2,32 @@
 
 #import "RCTNveComponentView.h"
 
+#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+#import "NveAppleBlurSurfaceView.h"
+#import "NveAppleVideoPlayerView.h"
+#import "NveAppleWebView.h"
+#endif
+
+#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+#import "NveAppleCamera.h"
+#endif
+
 #include <atomic>
 #include <cstdint>
 
 namespace {
+
+void register_opted_in_plugins(RCTNveComponentView *componentView) {
+  (void)componentView;
+#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+  [componentView registerTablePlugin:nve::blur::apple::make_blur_table_plugin()];
+  [componentView registerTablePlugin:nve::video::apple::make_video_table_plugin()];
+  [componentView registerTablePlugin:nve::webview::apple::make_webview_table_plugin()];
+#endif
+#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+  [componentView registerTablePlugin:nve::apple::make_camera_table_plugin()];
+#endif
+}
 
 std::atomic<uint32_t> gNextIosSurfaceId{1u};
 
@@ -119,6 +141,7 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
   }
 
   RCTNveComponentView *componentView = [[RCTNveComponentView alloc] initWithFrame:CGRectZero];
+  register_opted_in_plugins(componentView);
   componentView.translatesAutoresizingMaskIntoConstraints = NO;
   componentView.backgroundColor = NveDarkSlateColor();
   [self.view addSubview:componentView];

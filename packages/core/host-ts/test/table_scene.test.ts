@@ -15,6 +15,7 @@ import {
   NVE_SCENE_LAYOUT_WASM32,
   NVE_SCENE_VIEW_LAYOUT,
   NVE_SCROLL_OFFSET_LAYOUT,
+  NVE_TABLE_COMMAND_LAYOUT,
   NVE_TEXT_RUN_LAYOUT,
   SceneError,
   SceneReader,
@@ -284,6 +285,8 @@ test('wasm32 scene layout offsets are locked', () => {
       WASM32.frameId,
       WASM32.nodeCapacity,
       WASM32.paragraphCount,
+      WASM32.commandCount,
+      WASM32.commandBytesLen,
       WASM32.rows,
       WASM32.rects,
       WASM32.tables,
@@ -292,14 +295,17 @@ test('wasm32 scene layout offsets are locked', () => {
       WASM32.paragraphs,
       WASM32.paragraphRuns,
       WASM32.paragraphText,
+      WASM32.commands,
+      WASM32.commandBytes,
     ],
-    [0, 8, 16, 56, 72, 76, 96, 108, 112, 116, 120, 124],
+    [0, 8, 16, 56, 68, 72, 80, 84, 104, 116, 120, 124, 128, 132, 136, 140],
   );
   assert.deepEqual([WASM32.tableView.stride, WASM32.tableView.rows, WASM32.tableView.rowIndexPages], [52, 32, 48]);
   assert.equal(NODE_ROW_BYTES, 32);
   assert.equal(LAYOUT_RECT_BYTES, 16);
   assert.equal(NVE_SCROLL_OFFSET_LAYOUT.size, 12);
-  assert.equal(NVE_SCENE_VIEW_LAYOUT.size, 128);
+  assert.equal(NVE_TABLE_COMMAND_LAYOUT.size, 24);
+  assert.equal(NVE_SCENE_VIEW_LAYOUT.size, 144);
 });
 
 test('scene from wasm32 linear memory', () => {
@@ -658,4 +664,23 @@ test('multi-run paragraphs and ingress rejections', () => {
   const emptyWithRuns = new DataView(spanBuf.slice(0));
   emptyWithRuns.setUint32(NVE_PARAGRAPH_SPAN_LAYOUT.textLen, 0, true);
   expectScene('invalidParagraph', () => new SceneReader(mkSlabs({ paragraphs: emptyWithRuns })), 'empty text with runs');
+});
+
+test('table commands and ingress rejections', () => {
+  const key = Key64.of('nve.web_view');
+  const payload = new TextEncoder().encode('https://nve.dev');
+  const cmds = words([key.lo, key.hi, NODE_ID(2, 2), 1, 0, payload.length, key.lo, key.hi, NODE_ID(2, 2), 2, payload.length, 0]);
+  const s = new SceneReader(slabs({ commands: cmds, commandBytes: payload }));
+  assert.equal(s.commandCount, 2);
+  assert.ok(s.command(0).tableKey.equals(key));
+  assert.equal(s.command(0).op, 1);
+  assert.equal(new TextDecoder().decode(s.commandPayload(0)), 'https://nve.dev');
+  assert.equal(s.commandPayload(1).length, 0);
+  assert.throws(() => s.command(2), RangeError);
+
+  const oob = words([key.lo, key.hi, NODE_ID(2, 2), 1, payload.length, 1]);
+  expectScene('invalidCommand', () => new SceneReader(slabs({ commands: oob, commandBytes: payload })), 'oob payload');
+  const wrap = words([key.lo, key.hi, NODE_ID(2, 2), 1, 0xffff_ffff, 2]);
+  expectScene('invalidCommand', () => new SceneReader(slabs({ commands: wrap, commandBytes: payload })), 'u32 wrap payload');
+  expectScene('missingSlab', () => new SceneReader(slabs({ commands: new DataView(new ArrayBuffer(20)) })), 'ragged commands slab');
 });

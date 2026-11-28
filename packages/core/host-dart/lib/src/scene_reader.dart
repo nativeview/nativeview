@@ -17,7 +17,7 @@ import 'utf8.dart';
 
 export 'paragraph_slabs.dart';
 
-enum SceneErrorKind { schemaMismatch, missingSlab, invalidUtf8, invalidTable, invalidParagraph }
+enum SceneErrorKind { schemaMismatch, missingSlab, invalidUtf8, invalidTable, invalidParagraph, invalidCommand }
 
 final class SceneException implements Exception {
   const SceneException(this.kind, this.message);
@@ -43,6 +43,26 @@ const int paragraphSpanWords = 8;
 
 /// `u32` words per `NveTextRun` (48 bytes).
 const int textRunWords = 12;
+
+/// `u32` words per `NveTableCommand` (24 bytes).
+const int tableCommandWords = 6;
+
+/// Decoded `NveTableCommand` descriptor.
+final class TableCommand {
+  const TableCommand({
+    required this.tableKey,
+    required this.node,
+    required this.op,
+    required this.payloadOff,
+    required this.payloadLen,
+  });
+
+  final Key64 tableKey;
+  final int node;
+  final int op;
+  final int payloadOff;
+  final int payloadLen;
+}
 
 /// Sentinel in `node_to_paragraph` meaning the node is not a paragraph root.
 const int paragraphNone = 0xFFFFFFFF;
@@ -88,6 +108,8 @@ final class SceneReader {
     Uint32List? paragraphs,
     Uint32List? paragraphRuns,
     Uint8List? paragraphText,
+    Uint32List? commands,
+    Uint8List? commandBytes,
   })  : _rows = rows,
         movedIndices = movedIndices ?? Uint32List(0),
         dirtyResources = dirtyResources ?? Uint32List(0),
@@ -99,6 +121,8 @@ final class SceneReader {
         _paragraphs = paragraphs ?? Uint32List(0),
         _paragraphRuns = paragraphRuns ?? Uint32List(0),
         _paragraphText = paragraphText ?? Uint8List(0),
+        _commands = commands ?? Uint32List(0),
+        _commandBytes = commandBytes ?? Uint8List(0),
         dirtyIndices = dirtyIndices,
         removedIds = removedIds,
         tables = List<TableReader>.unmodifiable(tables),
@@ -209,6 +233,20 @@ final class SceneReader {
             SceneErrorKind.missingSlab, 'dirty resource ids not strictly ascending at ${this.dirtyResources[i]}');
       }
     }
+    if (_commands.length % tableCommandWords != 0) {
+      throw SceneException(
+          SceneErrorKind.missingSlab, 'commands has ${_commands.length} words, not a multiple of $tableCommandWords');
+    }
+    final cmdCount = commandCount;
+    for (var i = 0; i < cmdCount; i++) {
+      final b = i * tableCommandWords;
+      final off = _commands[b + 4];
+      final len = _commands[b + 5];
+      if (off > _commandBytes.length || len > _commandBytes.length - off) {
+        throw SceneException(
+            SceneErrorKind.invalidCommand, 'command $i payload [$off, +$len) outside ${_commandBytes.length}');
+      }
+    }
   }
 
   /// Exact 64-bit frame counter.
@@ -247,12 +285,40 @@ final class SceneReader {
   final Uint32List _paragraphRuns;
   late final Float32List _paragraphRunsF;
   final Uint8List _paragraphText;
+  final Uint32List _commands;
+  final Uint8List _commandBytes;
   final List<TableReader?> _bySlot;
 
   Uint8List get textSlab => _text;
   int get paragraphCount => _paragraphs.length ~/ paragraphSpanWords;
   int get paragraphRunCount => _paragraphRuns.length ~/ textRunWords;
   Uint8List get paragraphTextSlab => _paragraphText;
+  int get commandCount => _commands.length ~/ tableCommandWords;
+  Uint8List get commandBytesSlab => _commandBytes;
+
+  TableCommand commandAt(int index) {
+    if (index < 0 || index >= commandCount) {
+      throw RangeError('command $index outside $commandCount');
+    }
+    final b = index * tableCommandWords;
+    return TableCommand(
+      tableKey: Key64(_commands[b], _commands[b + 1]),
+      node: _commands[b + 2],
+      op: _commands[b + 3],
+      payloadOff: _commands[b + 4],
+      payloadLen: _commands[b + 5],
+    );
+  }
+
+  Uint8List commandPayload(int index) {
+    if (index < 0 || index >= commandCount) {
+      throw RangeError('command $index outside $commandCount');
+    }
+    final b = index * tableCommandWords;
+    final off = _commands[b + 4];
+    final len = _commands[b + 5];
+    return Uint8List.sublistView(_commandBytes, off, off + len);
+  }
 
   // ---- node rows -----------------------------------------------------------------------------
 

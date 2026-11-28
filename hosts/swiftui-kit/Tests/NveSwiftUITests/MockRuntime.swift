@@ -256,12 +256,14 @@ final class MockRuntime: @unchecked Sendable {
             text_slab_len: UInt32(scene.text.count), children_slab_len: UInt32(scene.children.count),
             table_count: UInt32(tableViews.count), scroll_count: UInt32(scrollOffsets.count),
             scene_epoch: sceneEpoch, dirty_resource_count: UInt32(dirtyResources.count), moved_count: 0,
-            paragraph_count: 0, paragraph_run_count: 0, paragraph_text_len: 0, _reserved_pad: 0,
+            paragraph_count: 0, paragraph_run_count: 0, paragraph_text_len: 0,
+            command_count: 0, command_bytes_len: 0, _reserved_pad: 0,
             rows: pin(scene.rows), rects: pin(scene.rects),
             text_slab: pin(scene.text), children_slab: pin(scene.children), dirty_indices: pin(dirty),
             removed_ids: pin(removed), tables: pin(tableViews), scroll_offsets: pin(scrollOffsets),
             dirty_resources: pin(dirtyResources), moved_indices: nil,
-            node_to_paragraph: nil, paragraphs: nil, paragraph_runs: nil, paragraph_text: nil)
+            node_to_paragraph: nil, paragraphs: nil, paragraph_runs: nil, paragraph_text: nil,
+            commands: nil, command_bytes: nil)
         return view
     }
 
