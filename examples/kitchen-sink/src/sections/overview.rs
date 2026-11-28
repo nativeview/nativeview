@@ -204,6 +204,7 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                         .gap(8.0)
                         .align_items(FlexAlign::Center),
                     Button {
+                        test_id: Some("ks-btn-primary".to_owned()),
                         variant: ButtonVariant::Primary,
                         on_press: move |_| last_action.set("Pressed Primary".to_owned()),
                         text { "{copy(\"Primary\", pseudo)}" }
@@ -229,6 +230,7 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                         text { "{copy(\"Destructive\", pseudo)}" }
                     }
                     Button {
+                        test_id: Some("ks-btn-disabled".to_owned()),
                         variant: ButtonVariant::Primary,
                         disabled: true,
                         text { "{copy(\"Disabled\", pseudo)}" }

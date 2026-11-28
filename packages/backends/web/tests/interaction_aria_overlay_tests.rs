@@ -608,3 +608,51 @@ fn p1_1_overlay_exit_preserves_author_inline_styles() {
     assert_eq!(attr, None);
     assert_author_preserved(&style_map.borrow(), "detach Overlay");
 }
+
+#[test]
+fn unanchored_modal_emits_centered_inset_unless_explicit_insets_are_set() {
+    use nve_store::Length;
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (centered_dialog, bottom_sheet) = {
+        let mut tx = store.tx();
+        let dlg = tx.create();
+        tx.edit::<Layout>(dlg).width(Length::points(420.0));
+        tx.edit::<Overlay>(dlg)
+            .layer(OverlayLayer::Modal)
+            .options(OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM);
+
+        let sheet = tx.create();
+        tx.edit::<Layout>(sheet)
+            .position(Position::Fixed)
+            .inset_bottom(Length::points(0.0))
+            .inset_left(Length::points(0.0))
+            .inset_right(Length::points(0.0))
+            .width(Length::percent(100.0))
+            .height(Length::points(360.0));
+        tx.edit::<Overlay>(sheet)
+            .layer(OverlayLayer::Modal)
+            .options(OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM);
+
+        tx.set_children(NodeId::ROOT, &[dlg, sheet]);
+        tx.commit_into(&mut changes);
+        (dlg, sheet)
+    };
+
+    let mut dlg_css = String::new();
+    write_overlay_anchor_css(&store, centered_dialog, &mut dlg_css);
+    assert!(
+        dlg_css.contains("position:fixed;") && dlg_css.contains("inset:16px;margin:auto;"),
+        "unanchored centered modal must emit inset:16px;margin:auto;: {dlg_css}"
+    );
+    assert!(dlg_css.contains("height:fit-content;"), "{dlg_css}");
+    assert!(!dlg_css.contains("width:fit-content;"), "explicit width must not be overridden: {dlg_css}");
+
+    let mut sheet_css = String::new();
+    write_overlay_anchor_css(&store, bottom_sheet, &mut sheet_css);
+    assert_eq!(
+        sheet_css, "position:fixed;",
+        "explicit-inset modal (BottomSheet) must not emit inset:16px;margin:auto;: {sheet_css}"
+    );
+}

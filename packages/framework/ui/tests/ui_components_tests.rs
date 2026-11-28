@@ -132,11 +132,12 @@ fn layout_actions_theme_switching_and_explicit_style_resets() {
     assert_eq!(h.raw_str(btn, "tabIndex"), Some("0"));
     assert!((h.opacity(btn) - 1.0).abs() < 1e-3);
 
-    // Focus -> border_width=2.0, blur -> explicitly resets to the 1px resting boundary (no stale
-    // focus ring).
-    h.focus("primary-btn");
-    assert_eq!(h.border_width(btn), 2.0);
-    h.blur("primary-btn");
+    // Declarative pseudo-states & cursor replace legacy focus-signal hacks.
+    assert_eq!(h.cursor(btn), Some(nve_tables::interaction::CursorKind::Pointer));
+    assert!(h.has_state_rule(btn, nve_tables::interaction::InteractionState::HOVER));
+    assert!(h.has_state_rule(btn, nve_tables::interaction::InteractionState::ACTIVE));
+    assert!(h.has_state_rule(btn, nve_tables::interaction::InteractionState::FOCUS_VISIBLE));
+    assert!(h.has_state_rule(btn, nve_tables::interaction::InteractionState::DISABLED));
     assert_eq!(h.border_width(btn), 1.0);
 
     // Press, Enter, Space, and IconButton Enter activation.
@@ -221,9 +222,13 @@ fn form_controls_aria_events_and_style_resets() {
     assert_eq!(h.raw_str(inp, "ariaDescribedBy"), Some("email-helper"));
     assert_eq!(h.raw_bool(inp, "secureTextEntry"), Some(true));
 
-    h.focus("email-input");
-    assert_eq!(h.border_width(inp), 2.0);
-    h.blur("email-input");
+    assert_eq!(h.raw_str(h.find("email-label"), "id"), Some("email-label"));
+    assert_eq!(h.raw_str(h.find("email-helper"), "id"), Some("email-helper"));
+    assert_eq!(h.cursor(inp), Some(nve_tables::interaction::CursorKind::Text));
+    assert!(h.has_state_rule(inp, nve_tables::interaction::InteractionState::HOVER));
+    assert!(h.has_state_rule(inp, nve_tables::interaction::InteractionState::FOCUS));
+    assert!(h.has_state_rule(inp, nve_tables::interaction::InteractionState::FOCUS_VISIBLE));
+    assert!(h.has_state_rule(inp, nve_tables::interaction::InteractionState::DISABLED));
     assert_eq!(h.border_width(inp), 1.0);
 
     h.press("toggle-err");
@@ -414,11 +419,24 @@ fn tabs_overlays_dropdown_and_toasts_end_to_end() {
     assert_eq!(h.text_of("overlay-log"), "open-dialog|none");
 
     h.press("open-dialog");
-    // A press inside the panel (e.g. on its text field or padding) must not reach the backdrop.
+    // Top-layer Modal overlay carries `OverlayLayer::Modal` + `OPEN | BACKDROP_SCRIM` with zero
+    // in-flow backdrop wrapper; pressing inside the panel stays open, native `close` dismisses.
+    let dlg_open = h.find("confirm-dlg");
+    assert!(h.maybe_find("confirm-dlg-backdrop").is_none());
+    assert_eq!(
+        h.overlay_row(dlg_open),
+        Some((
+            nve_tables::tables::OverlayLayer::Modal,
+            String::new(),
+            nve_tables::tables::OverlayFlags::OPEN
+                | nve_tables::tables::OverlayFlags::BACKDROP_SCRIM,
+        ))
+    );
+    assert_eq!(h.raw_str(h.find("confirm-dlg-title"), "id"), Some("confirm-dlg-title"));
+    assert_eq!(h.raw_str(h.find("confirm-dlg-description"), "id"), Some("confirm-dlg-description"));
     h.press("confirm-dlg");
     assert!(h.maybe_find("confirm-dlg").is_some(), "panel press dismissed the dialog");
-    assert!(h.maybe_find("confirm-dlg-backdrop").is_some());
-    h.press("confirm-dlg-backdrop");
+    h.custom("confirm-dlg", "close", false);
     assert!(h.maybe_find("confirm-dlg").is_none());
 
     // 3. Popover & Tooltip: ariaExpanded + Escape dismiss.

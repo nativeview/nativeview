@@ -7,6 +7,7 @@ use nve_abi::{FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+use crate::components::interactive::with_pressable_states;
 use crate::components::roles::toast_tone;
 use crate::theme::{use_theme, Layer};
 
@@ -278,9 +279,12 @@ pub fn ToastViewport(#[props(default)] test_id: Option<String>) -> Element {
     let base_id = test_id.as_deref().unwrap_or("nve-toast-viewport");
 
     let stack_style = TypedStyle::new()
+        .position_fixed()
+        .inset_bottom_px(16.0)
+        .inset_right_px(16.0)
+        .max_width_px(358.0)
         .flex_col()
         .gap(theme.spacing.sm)
-        .padding(theme.spacing.md)
         .z_index(Layer::Toast.z());
 
     let body_col_style = TypedStyle::new().flex_col().gap(2.0);
@@ -298,16 +302,21 @@ pub fn ToastViewport(#[props(default)] test_id: Option<String>) -> Element {
         text_align: TextAlign::Left,
         opacity: 1.0,
     });
-    let dismiss_style = TypedStyle::new()
-        .padding_xy(theme.spacing.sm, theme.spacing.xs)
-        .surface(TypedSurfaceStyle {
-            background: theme.surface.subtle,
-            border_width: 1.0,
-            border_color: theme.border.default,
-            border_radius: theme.radius.sm,
-            opacity: 1.0,
-            box_shadow: None,
-        });
+    let dismiss_style = with_pressable_states(
+        TypedStyle::new()
+            .padding_xy(theme.spacing.sm, theme.spacing.xs)
+            .surface(TypedSurfaceStyle {
+                background: theme.surface.subtle,
+                border_width: 1.0,
+                border_color: theme.border.default,
+                border_radius: theme.radius.sm,
+                opacity: 1.0,
+                box_shadow: None,
+            }),
+        &theme,
+        theme.surface.subtle,
+        false,
+    );
     let dismiss_text_style = TypedStyle::new().text_style(TypedTextStyle {
         color: theme.text.primary,
         font_size: theme.typography.caption.size,

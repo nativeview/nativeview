@@ -4,12 +4,15 @@
 use std::collections::HashMap;
 
 use nve_abi::{
-    ColorRgba, EdgeInsets, EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs,
+    ColorRgba, EdgeInsets, EventBatchBuf, EventFlags, FrameId, InteractionEvent, NodeId,
+    SurfaceId, TimestampUs, NVE_POINTER_TYPE_MOUSE,
 };
 use nve_backend_headless::HeadlessBackend;
+use nve_tables::interaction::{CursorKind, InteractionState};
 use nve_tables::tables::{
     Accessibility, AriaAutoComplete, AriaLive, AriaOrientation, AriaRelations, AriaTriState,
-    BoxShadows, DebugId, Interaction, Layout, TextContent, TextInput, Visual,
+    BoxShadows, DebugId, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer,
+    PointerCaptureMode, Scroll, StateRules, TextContent, TextInput, Visual,
 };
 use nve_dioxus::elements::backend::{StoreBackend, Viewport};
 use nve_dioxus::prelude::Element;
@@ -351,6 +354,15 @@ impl UiHarness {
         self.dispatch(&batch);
     }
 
+    /// Dispatches a custom event and returns whether any listener handled it, then renders once.
+    pub fn try_custom(&mut self, tid: &str, name: &str, bubbles: bool) -> bool {
+        let mut batch = EventBatchBuf::new();
+        self.push_custom(&mut batch, tid, name, bubbles);
+        let handled = self.surface.dispatch_events(batch.as_validated());
+        self.render();
+        handled
+    }
+
     pub fn push_custom(&mut self, batch: &mut EventBatchBuf, tid: &str, name: &str, bubbles: bool) {
         let id = self.find(tid);
         let ts = TimestampUs(self.next_ts());
@@ -415,6 +427,82 @@ impl UiHarness {
         let ts = TimestampUs(self.next_ts());
         let mut batch = EventBatchBuf::new();
         batch.push_scroll(SurfaceId::ROOT, id, ts, 0.0, y, 800.0, y + 600.0);
+        assert!(self.surface.dispatch_events(batch.as_validated()));
+        self.render();
+    }
+
+    pub fn cursor(&self, id: NodeId) -> Option<CursorKind> {
+        self.surface
+            .store()
+            .try_row::<Interaction>(id)
+            .map(|i| i.cursor())
+    }
+
+    pub fn capture_mode(&self, id: NodeId) -> Option<PointerCaptureMode> {
+        self.surface
+            .store()
+            .try_row::<Interaction>(id)
+            .map(|i| i.capture_mode())
+    }
+
+    pub fn has_state_rule(&self, id: NodeId, state: InteractionState) -> bool {
+        let store = self.surface.store();
+        let Some(inter) = store.try_row::<Interaction>(id) else {
+            return false;
+        };
+        let res = inter.state_rules();
+        if res.is_none() {
+            return false;
+        }
+        store
+            .resource::<StateRules>(res)
+            .is_some_and(|rules| rules.iter().any(|(s, _)| s == state))
+    }
+
+    pub fn overlay_row(&self, id: NodeId) -> Option<(OverlayLayer, String, OverlayFlags)> {
+        self.surface
+            .store()
+            .try_row::<Overlay>(id)
+            .map(|ov| (ov.layer(), ov.anchor_id().to_owned(), ov.options()))
+    }
+
+    pub fn scroll_requested(&self, id: NodeId) -> Option<(Option<f32>, u32)> {
+        self.surface
+            .store()
+            .try_row::<Scroll>(id)
+            .map(|s| (s.requested_scroll_y(), s.requested_scroll_seq()))
+    }
+
+    pub fn pointer_event(
+        &mut self,
+        tid: &str,
+        kind: InteractionEvent,
+        x: f32,
+        y: f32,
+        buttons: u16,
+        captured: bool,
+    ) {
+        let id = self.find(tid);
+        let ts = TimestampUs(self.next_ts());
+        let mut flags = EventFlags::EMPTY.with_pointer_button(0);
+        if captured {
+            flags = flags.union(EventFlags::CAPTURE).union(EventFlags::NO_BUBBLE);
+        } else if matches!(kind, InteractionEvent::PointerEnter | InteractionEvent::PointerLeave) {
+            flags = flags.union(EventFlags::NO_BUBBLE);
+        }
+        let mut batch = EventBatchBuf::new();
+        batch.push_pointer_ex(
+            SurfaceId::ROOT,
+            id,
+            ts,
+            kind,
+            x,
+            y,
+            1,
+            buttons,
+            NVE_POINTER_TYPE_MOUSE,
+            flags,
+        );
         assert!(self.surface.dispatch_events(batch.as_validated()));
         self.render();
     }

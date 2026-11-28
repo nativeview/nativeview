@@ -2,10 +2,84 @@
 //! (`<dialog>`, `<details>`, `<summary>`, `<form>`, `[popover]`, invoker commands, `data-*`).
 
 use nve_dioxus::{table_attr_fn, TableAttr};
+use nve_tables::tables::{Overlay, OverlayFlags, OverlayLayer, OverlayPlacement};
 use nve_web_html::{
     ButtonType, ClosedBy, DataAttrList, FormMethod, HtmlDataAttrs, HtmlForm, HtmlFormControl,
     HtmlInvoker, HtmlSemantics, PopoverAction, PopoverMode, SemanticElement,
 };
+
+use crate::positioning::PositionOptions;
+
+/// Typed `nve.overlay` configuration paired with native HTML5 `<dialog>` / `[popover]` tables so
+/// both Web CSS Anchor Positioning / Top-Layer and Skia `LaidOutScene::overlays` stay in sync.
+#[derive(Clone)]
+pub(crate) struct OverlaySpec {
+    pub layer: OverlayLayer,
+    pub anchor_id: String,
+    pub placement: OverlayPlacement,
+    pub offset_px: f32,
+    pub viewport_padding_px: f32,
+    pub options: OverlayFlags,
+}
+
+impl OverlaySpec {
+    pub(crate) fn modal(open: bool, close_on_backdrop: bool) -> Self {
+        let mut options = OverlayFlags::NONE;
+        if open {
+            options |= OverlayFlags::OPEN;
+        }
+        if close_on_backdrop {
+            options |= OverlayFlags::BACKDROP_SCRIM;
+        }
+        Self {
+            layer: OverlayLayer::Modal,
+            anchor_id: String::new(),
+            placement: OverlayPlacement::Bottom,
+            offset_px: 0.0,
+            viewport_padding_px: 8.0,
+            options,
+        }
+    }
+
+    pub(crate) fn anchored(
+        layer: OverlayLayer,
+        anchor_id: String,
+        open: bool,
+        opts: PositionOptions,
+    ) -> Self {
+        let mut options = OverlayFlags::NONE;
+        if open {
+            options |= OverlayFlags::OPEN;
+        }
+        if opts.flip {
+            options |= OverlayFlags::FLIP;
+        }
+        if opts.shift {
+            options |= OverlayFlags::SHIFT;
+        }
+        if opts.auto_size {
+            options |= OverlayFlags::AUTO_SIZE;
+        }
+        Self {
+            layer,
+            anchor_id,
+            placement: opts.placement,
+            offset_px: opts.offset,
+            viewport_padding_px: opts.viewport_padding,
+            options,
+        }
+    }
+
+    fn apply(&self, tx: &mut nve_store::Transaction<'_>, node: nve_store::NodeId) {
+        tx.edit::<Overlay>(node)
+            .layer(self.layer)
+            .anchor_id(&self.anchor_id)
+            .placement(self.placement)
+            .offset_px(self.offset_px)
+            .viewport_padding_px(self.viewport_padding_px)
+            .options(self.options);
+    }
+}
 
 pub(crate) fn html_invoker_table(
     button_type: Option<String>,
@@ -78,7 +152,12 @@ pub(crate) fn html_summary_table() -> TableAttr {
     })
 }
 
-pub(crate) fn html_dialog_table(open: bool, closed_by: String) -> TableAttr {
+pub(crate) fn html_dialog_table(
+    open: bool,
+    closed_by: String,
+    overlay: OverlaySpec,
+    data_pairs: Vec<(String, String)>,
+) -> TableAttr {
     table_attr_fn(move |tx, node| {
         let cb = match closed_by.trim() {
             "any" => Some(ClosedBy::Any),
@@ -90,6 +169,11 @@ pub(crate) fn html_dialog_table(open: bool, closed_by: String) -> TableAttr {
             .element(Some(SemanticElement::Dialog))
             .open(open)
             .closed_by(cb);
+        overlay.apply(tx, node);
+        if !data_pairs.is_empty() {
+            tx.edit::<HtmlDataAttrs>(node)
+                .entries(Some(DataAttrList::from_pairs(data_pairs.clone())));
+        }
     })
 }
 
@@ -152,6 +236,7 @@ pub(crate) fn html_data_attrs(pairs: Vec<(String, String)>) -> TableAttr {
 pub(crate) fn html_popover_table(
     popover_mode: String,
     open: bool,
+    overlay: OverlaySpec,
     data_pairs: Vec<(String, String)>,
 ) -> TableAttr {
     table_attr_fn(move |tx, node| {
@@ -164,6 +249,7 @@ pub(crate) fn html_popover_table(
         tx.edit::<HtmlSemantics>(node)
             .popover(mode)
             .data_nve_open(open);
+        overlay.apply(tx, node);
         if !data_pairs.is_empty() {
             tx.edit::<HtmlDataAttrs>(node)
                 .entries(Some(DataAttrList::from_pairs(data_pairs.clone())));

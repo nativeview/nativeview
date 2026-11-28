@@ -562,6 +562,9 @@ impl StoreMutationTx<'_, '_> {
     }
 
     fn set_aria_relation(&mut self, node: NodeId, name: &str, value: &str) {
+        if value.is_empty() && !self.tx.store().has::<Accessibility>(node) {
+            return;
+        }
         let mut rel = self
             .tx
             .store()

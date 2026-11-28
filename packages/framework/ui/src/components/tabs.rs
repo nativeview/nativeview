@@ -14,6 +14,7 @@ use nve_dioxus::prelude::*;
 
 use crate::focus::{FocusableEntry, Orientation, RovingFocus};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+use crate::components::interactive::with_pressable_states;
 use crate::components::roles::{tab_colors, ControlColors};
 use crate::theme::use_theme;
 
@@ -168,7 +169,6 @@ pub fn TabTrigger(
     children: Element,
 ) -> Element {
     let theme = use_theme();
-    let mut focused = use_signal(|| false);
     let ctx = try_consume_context::<TabsContext>();
 
     if let Some(ref c) = ctx {
@@ -186,24 +186,29 @@ pub fn TabTrigger(
         .as_ref()
         .map(|c| c.tab_id(&value))
         .unwrap_or_else(|| format!("tabs-tab-{value}"));
-    let resolved_test_id = test_id.unwrap_or(tab_id_default);
+    let resolved_test_id = test_id.unwrap_or_else(|| tab_id_default.clone());
 
     let ControlColors { bg, fg, border_width: bw, border: bc } =
-        tab_colors(&theme, is_selected, focused() && !disabled);
+        tab_colors(&theme, is_selected, false);
 
-    let trigger_style = TypedStyle::new()
-        .padding_xy(theme.spacing.md, theme.spacing.sm)
-        .justify_content(FlexJustify::Center)
-        .align_items(FlexAlign::Center)
-        .surface(TypedSurfaceStyle {
-            background: bg,
-            border_width: bw,
-            border_color: bc,
-            border_radius: theme.radius.sm,
-            opacity: if disabled { 0.45 } else { 1.0 },
-            box_shadow: None,
-        })
-        .merge_opt(nve_style.as_ref());
+    let trigger_style = with_pressable_states(
+        TypedStyle::new()
+            .padding_xy(theme.spacing.md, theme.spacing.sm)
+            .justify_content(FlexJustify::Center)
+            .align_items(FlexAlign::Center)
+            .surface(TypedSurfaceStyle {
+                background: bg,
+                border_width: bw,
+                border_color: bc,
+                border_radius: theme.radius.sm,
+                opacity: if disabled { 0.45 } else { 1.0 },
+                box_shadow: None,
+            }),
+        &theme,
+        bg,
+        disabled,
+    )
+    .merge_opt(nve_style.as_ref());
 
     let text_style = TypedStyle::new().text_style(TypedTextStyle {
         color: fg,
@@ -223,6 +228,7 @@ pub fn TabTrigger(
 
     rsx! {
         pressable {
+            id: "{tab_id_default}",
             test_id: "{resolved_test_id}",
             accessibility_role: "tab",
             aria_selected: "{aria_selected}",
@@ -230,8 +236,6 @@ pub fn TabTrigger(
             disabled: disabled,
             tab_index: tab_index,
             nve_style: trigger_style,
-            onfocus: move |_| focused.set(true),
-            onblur: move |_| focused.set(false),
             onpress: move |_| {
                 if !disabled && let Some(mut c) = ctx_press.clone() {
                     c.select(val_press.clone());
@@ -277,11 +281,11 @@ pub fn TabPanel(
         .as_ref()
         .map(|c| c.tab_id(&value))
         .unwrap_or_else(|| format!("tabs-tab-{value}"));
-    let panel_id = test_id.unwrap_or_else(|| {
-        ctx.as_ref()
-            .map(|c| c.panel_id(&value))
-            .unwrap_or_else(|| format!("tabs-panel-{value}"))
-    });
+    let canonical_panel_id = ctx
+        .as_ref()
+        .map(|c| c.panel_id(&value))
+        .unwrap_or_else(|| format!("tabs-panel-{value}"));
+    let panel_id = test_id.unwrap_or_else(|| canonical_panel_id.clone());
 
     let panel_style = TypedStyle::new()
         .flex_col()
@@ -299,6 +303,7 @@ pub fn TabPanel(
 
     rsx! {
         view {
+            id: "{canonical_panel_id}",
             test_id: "{panel_id}",
             accessibility_role: "tabpanel",
             aria_labelledby: "{labelled_by}",

@@ -4,8 +4,9 @@ use std::collections::BTreeSet;
 
 use nve_arch_invariants::{
     assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, bench, dag,
-    find_files_named, host_runtimes, hot_path, hygiene, is_self_invariant_file, is_test_or_bench_rs, native_build, purity,
-    rel_path, repo_index, rpc_dag, scene_abi_guard, spec_registry, theme_hygiene, inline_style_keys, Stage, Violation,
+    find_files_named, host_runtimes, hot_path, hygiene, inline_style_keys, is_self_invariant_file,
+    is_test_or_bench_rs, native_build, purity, rel_path, repo_index, rpc_dag, scene_abi_guard,
+    spec_registry, theme_hygiene, ui_focus_guard, Stage, Violation,
 };
 
 // ============================================================================
@@ -536,6 +537,16 @@ fn host_runtime_mirrors_match_rust_sources() {
     assert_no_violations(
         "Host runtime mirrors match nve_abi / nve_store",
         &host_runtimes::check_host_runtime_mirrors(idx),
+    );
+}
+
+/// Enforces [INV:ui-controls-no-focus-signal-hack].
+#[test]
+fn ui_controls_zero_focus_signal_hacks() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Zero `use_signal(|| false)` focus-ring state hacks in `packages/framework/ui/src/components/`",
+        &ui_focus_guard::check_ui_controls_no_focus_signal_hack(idx),
     );
 }
 

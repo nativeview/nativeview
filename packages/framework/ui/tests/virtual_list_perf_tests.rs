@@ -113,6 +113,8 @@ fn Live100kVirtualListApp() -> Element {
     let mut heights = use_signal(|| {
         RowHeights::variable_from_fn(100_000, |i| 32 + ((i % 4) as u32) * 8)
     });
+    let mut scroll_target = use_signal(|| Option::<f32>::None);
+    let mut scroll_seq = use_signal(|| 0u32);
 
     rsx! {
         ThemeProvider {
@@ -138,6 +140,25 @@ fn Live100kVirtualListApp() -> Element {
                     "Mutate50k"
                 }
                 Button {
+                    test_id: "jump-500",
+                    on_press: move |_| {
+                        let off = heights.peek().offset_of(500) as f32;
+                        scroll_target.set(Some(off));
+                        let next = scroll_seq().wrapping_add(1);
+                        scroll_seq.set(if next == 0 { 1 } else { next });
+                    },
+                    "Jump500"
+                }
+                Button {
+                    test_id: "jump-0",
+                    on_press: move |_| {
+                        scroll_target.set(Some(0.0));
+                        let next = scroll_seq().wrapping_add(1);
+                        scroll_seq.set(if next == 0 { 1 } else { next });
+                    },
+                    "Jump0"
+                }
+                Button {
                     test_id: "shrink-to-5",
                     on_press: move |_| {
                         heights.set(RowHeights::uniform(5, 40));
@@ -150,6 +171,8 @@ fn Live100kVirtualListApp() -> Element {
                     viewport_height: 300.0,
                     overscan: 2,
                     initial_selected: Some(0),
+                    scroll_to_offset: scroll_target(),
+                    scroll_seq: scroll_seq(),
                     render_row: move |(idx, _sel)| rsx! { text { "Row #{idx}" } },
                 }
             }
@@ -427,7 +450,49 @@ fn virtual_list_zero_allocation_guards() {
         "live mutated row #50,000 must render at updated 76px height, got {row_50k_h}"
     );
 
+    // Controlled programmatic scroll_seq jumps (Jump #500 -> user scroll -> Jump #0 -> repeat Jump #0)
+    // must advance `Scroll::requested_scroll_seq` monotonically without remounting and keep
+    // allocations strictly O(viewport) across 100k rows.
+    let (jump_stats, _) = measure_allocs(|| harness.press("jump-500"));
+    assert!(
+        jump_stats.bytes < 256 * 1024,
+        "100k VirtualList Jump #500 must stay O(viewport), got {jump_stats:?}"
+    );
+    assert!(harness.maybe_find("live-vlist-row-500").is_some());
+    let (req_y1, seq1) = harness
+        .scroll_requested(harness.find("live-vlist"))
+        .expect("Scroll row after Jump #500");
+    assert!(req_y1.is_some_and(|y| y > 20_000.0));
+    assert!(seq1 >= 1);
+
+    // User scroll moves away freely without fighting `scroll_seq`.
+    harness.scroll("live-vlist", 400.0);
+    assert_eq!(
+        harness
+            .scroll_requested(harness.find("live-vlist"))
+            .expect("Scroll row after user scroll")
+            .1,
+        seq1
+    );
+
+    // Jump #0 -> user scroll away -> repeat Jump #0 MUST bump seq again!
+    harness.press("jump-0");
+    let (req_y2, seq2) = harness
+        .scroll_requested(harness.find("live-vlist"))
+        .expect("Scroll row after 1st Jump #0");
+    assert_eq!(req_y2, Some(0.0));
+    assert!(seq2 > seq1);
+    harness.scroll("live-vlist", 800.0);
+    harness.press("jump-0");
+    let (req_y3, seq3) = harness
+        .scroll_requested(harness.find("live-vlist"))
+        .expect("Scroll row after 2nd Jump #0");
+    assert_eq!(req_y3, Some(0.0));
+    assert!(seq3 > seq2);
+    assert!(harness.maybe_find("live-vlist-row-0").is_some());
+
     // Select row #50,000 then shrink list to 5 rows: both scroll_offset and selected_index clamp.
+    harness.scroll("live-vlist", 2_200_000.0);
     harness.press("live-vlist-row-50000");
     assert_eq!(
         harness.raw_str(harness.find("live-vlist-row-50000"), "ariaSelected"),

@@ -15,6 +15,7 @@ import path from "node:path";
 import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { runKitchenSinkBehavioralSuite } from "./kitchen_sink_behavioral.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -253,6 +254,14 @@ class CdpClient {
     this.ws = null;
   }
 
+  _rejectAll(reason) {
+    for (const [, entry] of this.pending) {
+      clearTimeout(entry.timer);
+      entry.reject(new Error(`CDP ${entry.method} aborted: ${reason}`));
+    }
+    this.pending.clear();
+  }
+
   async connect() {
     if (typeof WebSocket !== "function") {
       throw new Error("Node global WebSocket is required (Node 22+).");
@@ -261,13 +270,18 @@ class CdpClient {
       const ws = new WebSocket(this.wsUrl);
       this.ws = ws;
       ws.addEventListener("open", () => resolve());
-      ws.addEventListener("error", (ev) => reject(new Error(`CDP WebSocket error: ${ev.message || "unknown"}`)));
+      ws.addEventListener("error", (ev) => {
+        const msg = `CDP WebSocket error: ${ev.message || "unknown"}`;
+        this._rejectAll(msg);
+        reject(new Error(msg));
+      });
       ws.addEventListener("message", (ev) => {
         const msg = JSON.parse(String(ev.data));
         if (msg.id !== undefined) {
           const entry = this.pending.get(msg.id);
           if (entry) {
             this.pending.delete(msg.id);
+            clearTimeout(entry.timer);
             if (msg.error) {
               entry.reject(new Error(`CDP ${entry.method} failed: ${JSON.stringify(msg.error)}`));
             } else {
@@ -283,11 +297,8 @@ class CdpClient {
           }
         }
       });
-      ws.addEventListener("close", () => {
-        for (const [, entry] of this.pending) {
-          entry.reject(new Error(`CDP WebSocket closed while awaiting ${entry.method}`));
-        }
-        this.pending.clear();
+      ws.addEventListener("close", (ev) => {
+        this._rejectAll(`CDP WebSocket closed (${ev.code})`);
       });
     });
   }
@@ -299,10 +310,18 @@ class CdpClient {
     this.listeners.get(method).push(handler);
   }
 
-  send(method, params = {}) {
+  send(method, params = {}, timeoutMs = 30000) {
     return new Promise((resolve, reject) => {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+        reject(new Error(`CDP ${method}: WebSocket not open`));
+        return;
+      }
       const id = this.nextId++;
-      this.pending.set(id, { resolve, reject, method });
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`CDP ${method} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, method, timer });
       this.ws.send(JSON.stringify({ id, method, params }));
     });
   }
@@ -1214,6 +1233,16 @@ async function main() {
       "Kitchen Sink counter reset to Count: 0",
       () => (document.getElementById("app")?.innerText || "").includes("Count: 0")
     );
+
+    // Run deep behavioral Kitchen Sink suite (pseudo-states, ARIA ID parity, top-layer overlays,
+    // pointer-captured SplitPane & BottomSheet drags, controlled VirtualList scroll).
+    await runKitchenSinkBehavioralSuite({
+      cdp,
+      evalJs,
+      waitForCondition,
+      clickElement,
+      pressKey,
+    });
 
     // Navigate to Overlays & fire a Success toast
     await clickElement(cdp, findByTestId("ks-nav-overlays"), "Navigate to Overlays section");

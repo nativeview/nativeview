@@ -1,0 +1,644 @@
+/**
+ * Deep behavioral Chrome CDP E2E + Desktop (1280x840) / Mobile (390x844) screenshot QA suite
+ * for `KitchenSinkApp` (`/?app=kitchen-sink&ws=off`).
+ *
+ * Called by `run_e2e.mjs` (Section 3) and optionally captures full section + overlay PNGs into
+ * `process.env.NVE_KS_QA_DIR` (e.g. `/tmp/ks-qa`) for visual inspection.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+
+async function setViewport(cdp, width, height, mobile = false) {
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width,
+    height,
+    deviceScaleFactor: mobile ? 2 : 1,
+    mobile,
+  });
+  await new Promise((r) => setTimeout(r, 120));
+}
+
+async function capturePng(cdp, qaDir, name) {
+  if (!qaDir) return;
+  fs.mkdirSync(qaDir, { recursive: true });
+  await new Promise((r) => setTimeout(r, 120));
+  const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
+  fs.writeFileSync(path.join(qaDir, `${name}.png`), Buffer.from(data, "base64"));
+}
+
+async function getRect(evalJs, cdp, tid) {
+  return evalJs(
+    cdp,
+    `(() => {
+      const el = document.querySelector('[data-testid="${tid}"]');
+      if (!el) return null;
+      el.scrollIntoView({ block: 'center', inline: 'nearest' });
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+    })()`
+  );
+}
+
+async function getRawRect(evalJs, cdp, tid) {
+  return evalJs(
+    cdp,
+    `(() => {
+      const el = document.querySelector('[data-testid="${tid}"]');
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+    })()`
+  );
+}
+
+export async function runKitchenSinkBehavioralSuite({
+  cdp,
+  evalJs,
+  waitForCondition,
+  clickElement,
+  pressKey,
+  qaDir = process.env.NVE_KS_QA_DIR || "",
+}) {
+  const findByTestId = (tid) => `document.querySelector('#app [data-testid="${tid}"]')`;
+  await setViewport(cdp, 1280, 840, false);
+
+  // =========================================================================
+  // 1. Overview: :hover / :active / :focus-visible / CursorKind
+  // =========================================================================
+  await capturePng(cdp, qaDir, "desktop-01-overview");
+
+  const restBtn = await evalJs(
+    cdp,
+    `(() => {
+      const el = document.querySelector('[data-testid="ks-btn-primary"]');
+      const dis = document.querySelector('[data-testid="ks-btn-disabled"]');
+      el.scrollIntoView({ block: 'center' });
+      const cs = getComputedStyle(el);
+      const dcs = getComputedStyle(dis);
+      const r = el.getBoundingClientRect();
+      return { bg: cs.backgroundColor, border: cs.borderColor, cursor: cs.cursor, disCursor: dcs.cursor, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+    })()`
+  );
+  if (restBtn.cursor !== "pointer") {
+    throw new Error(`Expected ks-btn-primary cursor=pointer, got ${restBtn.cursor}`);
+  }
+  if (restBtn.disCursor !== "not-allowed") {
+    throw new Error(`Expected ks-btn-disabled cursor=not-allowed, got ${restBtn.disCursor}`);
+  }
+
+  // Hover Primary button -> backgroundColor MUST change.
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: restBtn.cx, y: restBtn.cy, button: "none" });
+  await new Promise((r) => setTimeout(r, 80));
+  const hoverBg = await evalJs(cdp, `getComputedStyle(document.querySelector('[data-testid="ks-btn-primary"]')).backgroundColor`);
+  if (hoverBg === restBtn.bg) {
+    throw new Error(`Expected :hover to change ks-btn-primary backgroundColor (${restBtn.bg} === ${hoverBg})`);
+  }
+
+  // Press Primary button -> :active backgroundColor changes; mouse click must NOT leave :focus-visible.
+  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: restBtn.cx, y: restBtn.cy, button: "left", clickCount: 1 });
+  await new Promise((r) => setTimeout(r, 60));
+  const activeBg = await evalJs(cdp, `getComputedStyle(document.querySelector('[data-testid="ks-btn-primary"]')).backgroundColor`);
+  if (activeBg === restBtn.bg) {
+    throw new Error(`Expected :active to change ks-btn-primary backgroundColor (${restBtn.bg} === ${activeBg})`);
+  }
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: restBtn.cx, y: restBtn.cy, button: "left", clickCount: 1 });
+  await new Promise((r) => setTimeout(r, 60));
+  const pointerFocusVisible = await evalJs(cdp, `document.querySelector('[data-testid="ks-btn-primary"]').matches(':focus-visible')`);
+  if (pointerFocusVisible) {
+    throw new Error("Mouse click on button must NOT trigger :focus-visible");
+  }
+
+  // Keyboard Tab -> next focusable control MUST match :focus-visible with 2px focus border!
+  await pressKey(cdp, { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  await new Promise((r) => setTimeout(r, 80));
+  const tabFocusInfo = await evalJs(
+    cdp,
+    `(() => {
+      const ae = document.activeElement;
+      if (!ae) return null;
+      const cs = getComputedStyle(ae);
+      return { tag: ae.tagName, focusVisible: ae.matches(':focus-visible'), borderWidth: cs.borderTopWidth };
+    })()`
+  );
+  if (!tabFocusInfo || !tabFocusInfo.focusVisible) {
+    throw new Error(`Expected Tab key to activate :focus-visible, got ${JSON.stringify(tabFocusInfo)}`);
+  }
+
+  // =========================================================================
+  // 2. Forms: live ARIA parity (aria-labelledby, aria-describedby, aria-checked)
+  // =========================================================================
+  await clickElement(cdp, findByTestId("ks-nav-forms"), "Navigate to Forms section");
+  await waitForCondition(cdp, "Forms section mounted", () => Boolean(document.querySelector('[data-testid="section-forms"]')));
+  await clickElement(cdp, findByTestId("ks-form-submit"), "Trigger Form validation error");
+  await waitForCondition(cdp, "Email error displayed", () => Boolean(document.getElementById("ks-input-email-error")));
+  await capturePng(cdp, qaDir, "desktop-02-forms");
+
+  const formsAria = await evalJs(
+    cdp,
+    `(() => {
+      const inp = document.querySelector('[data-testid="ks-input-email"]');
+      const lblId = inp.getAttribute('aria-labelledby');
+      const descId = inp.getAttribute('aria-describedby');
+      const cb = document.querySelector('[data-testid="ks-checkbox-terms"]');
+      const sw = document.querySelector('[data-testid="ks-switch-notifications"]');
+      return {
+        lblId,
+        lblExists: Boolean(lblId && document.getElementById(lblId)),
+        descId,
+        descExists: Boolean(descId && document.getElementById(descId)),
+        cbBefore: cb.getAttribute('aria-checked'),
+        swBefore: sw.getAttribute('aria-checked'),
+      };
+    })()`
+  );
+  if (!formsAria.lblExists || !formsAria.descExists) {
+    throw new Error(`Input ARIA ID references broken: ${JSON.stringify(formsAria)}`);
+  }
+  await clickElement(cdp, findByTestId("ks-checkbox-terms"), "Toggle Checkbox");
+  await clickElement(cdp, findByTestId("ks-switch-notifications"), "Toggle Switch");
+  await waitForCondition(
+    cdp,
+    "Checkbox & Switch aria-checked toggled",
+    `() => {
+      const cb = document.querySelector('[data-testid="ks-checkbox-terms"]');
+      const sw = document.querySelector('[data-testid="ks-switch-notifications"]');
+      return cb.getAttribute('aria-checked') !== ${JSON.stringify(formsAria.cbBefore)}
+        && sw.getAttribute('aria-checked') !== ${JSON.stringify(formsAria.swBefore)};
+    }`
+  );
+
+  // =========================================================================
+  // 3. Selection & Dates: Combobox + DatePicker anchored top-layer popovers & ARIA
+  // =========================================================================
+  await clickElement(cdp, findByTestId("ks-nav-selection"), "Navigate to Selection section");
+  await waitForCondition(cdp, "Selection section mounted", () => Boolean(document.querySelector('[data-testid="section-selection"]')));
+  await capturePng(cdp, qaDir, "desktop-03-selection");
+
+  await clickElement(cdp, findByTestId("ks-combobox-single-input"), "Focus single Combobox");
+  await waitForCondition(
+    cdp,
+    "Combobox listbox open in top layer",
+    () => Boolean(document.querySelector('[data-testid="ks-combobox-single-listbox"]')?.matches(":popover-open"))
+  );
+  await capturePng(cdp, qaDir, "desktop-03a-combobox-open");
+  const cbCheck = await evalJs(
+    cdp,
+    `(() => {
+      const inp = document.querySelector('[data-testid="ks-combobox-single-input"]');
+      const lb = document.querySelector('[data-testid="ks-combobox-single-listbox"]');
+      const controls = inp.getAttribute('aria-controls');
+      const activeDesc = inp.getAttribute('aria-activedescendant');
+      const ir = inp.getBoundingClientRect();
+      const lbr = lb.getBoundingClientRect();
+      return {
+        expanded: inp.getAttribute('aria-expanded'),
+        controlsOk: Boolean(controls && document.getElementById(controls)),
+        activeDescOk: Boolean(activeDesc && document.getElementById(activeDesc)),
+        inViewport: lbr.left >= -1 && lbr.top >= -1 && lbr.right <= window.innerWidth + 1 && lbr.bottom <= window.innerHeight + 1,
+        nearAnchor: Math.abs(lbr.top - ir.bottom) < 60 || Math.abs(ir.top - lbr.bottom) < 60,
+      };
+    })()`
+  );
+  if (cbCheck.expanded !== "true" || !cbCheck.controlsOk || !cbCheck.activeDescOk || !cbCheck.inViewport) {
+    throw new Error(`Combobox top-layer/ARIA check failed: ${JSON.stringify(cbCheck)}`);
+  }
+  await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await waitForCondition(
+    cdp,
+    "Combobox closed on Escape",
+    () => document.querySelector('[data-testid="ks-combobox-single-input"]')?.getAttribute("aria-expanded") === "false"
+  );
+  // Click Combobox again -> reopens on 1st click, then outside click light-dismisses cleanly.
+  await clickElement(cdp, findByTestId("ks-combobox-single-input"), "Reopen Combobox on 1st click");
+  await waitForCondition(
+    cdp,
+    "Combobox reopened on 1st click",
+    () => Boolean(document.querySelector('[data-testid="ks-combobox-single-listbox"]')?.matches(":popover-open"))
+  );
+  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 10, button: "left", clickCount: 1 });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 10, y: 10, button: "left", clickCount: 1 });
+  await waitForCondition(
+    cdp,
+    "Combobox closed on outside click",
+    () => document.querySelector('[data-testid="ks-combobox-single-input"]')?.getAttribute("aria-expanded") === "false"
+  );
+
+  await clickElement(cdp, findByTestId("ks-date-picker-trigger"), "Open DatePicker");
+  await waitForCondition(
+    cdp,
+    "DatePicker dialog open in top layer",
+    () => Boolean(document.querySelector('[data-testid="ks-date-picker-dialog"]')?.matches(":popover-open"))
+  );
+  await capturePng(cdp, qaDir, "desktop-03b-datepicker-open");
+  // Outside click light-dismisses DatePicker cleanly.
+  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 10, button: "left", clickCount: 1 });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 10, y: 10, button: "left", clickCount: 1 });
+  await waitForCondition(
+    cdp,
+    "DatePicker closed on outside click",
+    () => document.querySelector('[data-testid="ks-date-picker-trigger"]')?.getAttribute("aria-expanded") === "false"
+  );
+
+  // =========================================================================
+  // 4. Overlays: Popover, DropdownMenu, hover Tooltip, Modal Dialog, BottomSheet drag
+  // =========================================================================
+  await clickElement(cdp, findByTestId("ks-nav-overlays"), "Navigate to Overlays section");
+  await waitForCondition(cdp, "Overlays section mounted", () => Boolean(document.querySelector('[data-testid="section-overlays"]')));
+  await capturePng(cdp, qaDir, "desktop-04-overlays");
+
+  const ddBefore = await getRawRect(evalJs, cdp, "ks-dropdown-trigger");
+  await clickElement(cdp, findByTestId("ks-popover-trigger"), "Open Popover");
+  await waitForCondition(
+    cdp,
+    "Popover open in top layer",
+    () => Boolean(document.querySelector('[data-testid="ks-popover-content"]')?.matches(":popover-open"))
+  );
+  await capturePng(cdp, qaDir, "desktop-04b-popover-open");
+  const popCheck = await evalJs(
+    cdp,
+    `(() => {
+      const trig = document.querySelector('[data-testid="ks-popover-trigger"]');
+      const pop = document.querySelector('[data-testid="ks-popover-content"]');
+      const dd = document.querySelector('[data-testid="ks-dropdown-trigger"]');
+      const tr = trig.getBoundingClientRect();
+      const pr = pop.getBoundingClientRect();
+      const dr = dd.getBoundingClientRect();
+      return {
+        popoverOpen: pop.matches(':popover-open'),
+        expanded: trig.getAttribute('aria-expanded'),
+        inViewport: pr.left >= -1 && pr.top >= -1 && pr.right <= window.innerWidth + 1 && pr.bottom <= window.innerHeight + 1,
+        adjacent: Math.abs(pr.top - tr.bottom) < 60 || Math.abs(tr.top - pr.bottom) < 60,
+        ddLeft: dr.left,
+        ddTop: dr.top,
+      };
+    })()`
+  );
+  if (
+    !popCheck.popoverOpen ||
+    popCheck.expanded !== "true" ||
+    !popCheck.inViewport ||
+    !popCheck.adjacent ||
+    Math.abs(popCheck.ddTop - ddBefore.top) > 2
+  ) {
+    throw new Error(`Popover top-layer/layout-shift check failed: ${JSON.stringify({ popCheck, ddBefore })}`);
+  }
+  // Outside click light-dismisses Popover and syncs aria-expanded="false"; next click reopens on 1st click!
+  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 10, button: "left", clickCount: 1 });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 10, y: 10, button: "left", clickCount: 1 });
+  await waitForCondition(
+    cdp,
+    "Popover light-dismissed on outside click",
+    () => document.querySelector('[data-testid="ks-popover-trigger"]')?.getAttribute("aria-expanded") === "false"
+  );
+  await clickElement(cdp, findByTestId("ks-popover-trigger"), "Reopen Popover on 1st click");
+  await waitForCondition(
+    cdp,
+    "Popover reopened on 1st click (no double-toggle)",
+    () => Boolean(document.querySelector('[data-testid="ks-popover-content"]')?.matches(":popover-open"))
+  );
+  await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await waitForCondition(
+    cdp,
+    "Popover dismissed on Escape",
+    () => document.querySelector('[data-testid="ks-popover-trigger"]')?.getAttribute("aria-expanded") === "false"
+  );
+
+  // DropdownMenu: opens in top layer, selects item & closes cleanly.
+  await clickElement(cdp, findByTestId("ks-dropdown-trigger"), "Open DropdownMenu");
+  await waitForCondition(
+    cdp,
+    "DropdownMenu open in top layer",
+    () => Boolean(document.querySelector('[data-testid="ks-dropdown-menu"]')?.matches(":popover-open"))
+  );
+  await capturePng(cdp, qaDir, "desktop-04c-dropdown-open");
+  await clickElement(cdp, findByTestId("ks-dropdown-item-inspect"), "Select DropdownMenu item");
+  await waitForCondition(
+    cdp,
+    "DropdownMenu closed after selection",
+    () => document.querySelector('[data-testid="ks-dropdown-trigger"]')?.getAttribute("aria-expanded") === "false"
+  );
+  // Verify Toast appeared in ToastViewport and Dismiss button clears it cleanly.
+  await waitForCondition(
+    cdp,
+    "Dropdown selection toast rendered",
+    () => Boolean(document.querySelector('[data-testid="nve-toast-viewport"] [aria-label="Dismiss notification"]'))
+  );
+  await clickElement(
+    cdp,
+    `document.querySelector('[data-testid="nve-toast-viewport"] [aria-label="Dismiss notification"]')`,
+    "Dismiss dropdown selection toast"
+  );
+  await waitForCondition(
+    cdp,
+    "Toast dismissed cleanly",
+    () => !document.querySelector('[data-testid="nve-toast-viewport"]')
+  );
+
+  // Hover Tooltip: pointerenter opens without click, pointerleave closes!
+  const tipTrig = await getRect(evalJs, cdp, "ks-tooltip-trigger");
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: tipTrig.cx, y: tipTrig.cy, button: "none" });
+  await waitForCondition(
+    cdp,
+    "Tooltip appeared on pointer hover",
+    () => Boolean(document.querySelector('[data-testid="ks-tooltip-bubble"]'))
+  );
+  await capturePng(cdp, qaDir, "desktop-04d-tooltip-hover");
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 10, button: "none" });
+  await waitForCondition(
+    cdp,
+    "Tooltip dismissed on pointer leave",
+    () => !document.querySelector('[data-testid="ks-tooltip-bubble"]')
+  );
+
+  // Modal Dialog: :modal, centered in viewport, ARIA IDs valid, backdrop/Esc closes & reopens cleanly.
+  await clickElement(cdp, findByTestId("ks-open-dialog"), "Open Modal Dialog");
+  await waitForCondition(
+    cdp,
+    "Modal Dialog open in :modal top layer",
+    () => Boolean(document.querySelector('[data-testid="ks-dialog"]')?.matches(":modal"))
+  );
+  await capturePng(cdp, qaDir, "desktop-04e-dialog-open");
+  const dlgCheck = await evalJs(
+    cdp,
+    `(() => {
+      const d = document.querySelector('[data-testid="ks-dialog"]');
+      const r = d.getBoundingClientRect();
+      const lbl = d.getAttribute('aria-labelledby');
+      const desc = d.getAttribute('aria-describedby');
+      return {
+        tag: d.tagName,
+        modal: d.matches(':modal'),
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+        centeredX: Math.abs((r.left + r.right) / 2 - window.innerWidth / 2) < 20,
+        centeredY: Math.abs((r.top + r.bottom) / 2 - window.innerHeight / 2) < 40,
+        lblOk: Boolean(lbl && document.getElementById(lbl)),
+        descOk: Boolean(desc && document.getElementById(desc)),
+      };
+    })()`
+  );
+  if (dlgCheck.tag !== "DIALOG" || !dlgCheck.modal || !dlgCheck.centeredX || !dlgCheck.centeredY || !dlgCheck.lblOk || !dlgCheck.descOk) {
+    throw new Error(`Dialog modal/centering/ARIA check failed: ${JSON.stringify(dlgCheck)}`);
+  }
+  await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await waitForCondition(cdp, "Dialog closed on Escape", () => !document.querySelector('[data-testid="ks-dialog"]'));
+
+  // BottomSheet: opens in top layer docked at bottom, grab cursor, downward pointer drag dismisses/snaps!
+  await clickElement(cdp, findByTestId("ks-sheet-half"), "Open BottomSheet Half");
+  await waitForCondition(
+    cdp,
+    "BottomSheet open in :modal top layer",
+    () => Boolean(document.querySelector('[data-testid="ks-bottom-sheet"]')?.matches(":modal"))
+  );
+  await capturePng(cdp, qaDir, "desktop-04f-bottomsheet-open");
+  const sheetInfo = await evalJs(
+    cdp,
+    `(() => {
+      const s = document.querySelector('[data-testid="ks-bottom-sheet"]');
+      const h = document.querySelector('[data-testid="ks-bottom-sheet-handle"]');
+      const sr = s.getBoundingClientRect();
+      const hr = h.getBoundingClientRect();
+      return {
+        bottomDelta: Math.abs(sr.bottom - window.innerHeight),
+        handleCursor: getComputedStyle(h).cursor,
+        hx: hr.left + hr.width / 2,
+        hy: hr.top + hr.height / 2,
+        fracBefore: Number(s.getAttribute('data-detent-fraction')),
+      };
+    })()`
+  );
+  if (sheetInfo.bottomDelta > 8 || sheetInfo.handleCursor !== "grab") {
+    throw new Error(`BottomSheet docking/cursor check failed: ${JSON.stringify(sheetInfo)}`);
+  }
+  // Real pointer drag downward by 280px across 6 steps.
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: sheetInfo.hx, y: sheetInfo.hy, button: "none" });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: sheetInfo.hx, y: sheetInfo.hy, button: "left", buttons: 1, clickCount: 1 });
+  for (let i = 1; i <= 6; i++) {
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: sheetInfo.hx,
+      y: sheetInfo.hy + (i * 280) / 6,
+      button: "left",
+      buttons: 1,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: sheetInfo.hx,
+    y: sheetInfo.hy + 280,
+    button: "left",
+    buttons: 0,
+    clickCount: 1,
+  });
+  await waitForCondition(
+    cdp,
+    "BottomSheet snapped lower or dismissed after downward pointer drag",
+    () => {
+      const s = document.querySelector('[data-testid="ks-bottom-sheet"]');
+      if (!s) return true;
+      return Number(s.getAttribute("data-detent-fraction")) < 0.45;
+    }
+  );
+  // Dismiss if still snapped at Peek so following navigation is unobstructed.
+  const stillSheet = await evalJs(cdp, `Boolean(document.querySelector('[data-testid="ks-bottom-sheet"]'))`);
+  if (stillSheet) {
+    await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await waitForCondition(cdp, "BottomSheet closed", () => !document.querySelector('[data-testid="ks-bottom-sheet"]'));
+  }
+
+  // =========================================================================
+  // 5. Layout & Virtualization: Tabs ARIA, SplitPane drag, VirtualList controlled scroll
+  // =========================================================================
+  await clickElement(cdp, findByTestId("ks-nav-layout"), "Navigate to Layout section");
+  await waitForCondition(cdp, "Layout section mounted", () => Boolean(document.querySelector('[data-testid="section-layout"]')));
+  await capturePng(cdp, qaDir, "desktop-05-layout");
+
+  // Tabs ARIA parity
+  const tabsAria = await evalJs(
+    cdp,
+    `(() => {
+      const tab = document.querySelector('[data-testid="ks-tabs-tab-architecture"]');
+      const controls = tab?.getAttribute('aria-controls');
+      const panel = controls ? document.getElementById(controls) : null;
+      const labelledBy = panel?.getAttribute('aria-labelledby');
+      return {
+        selected: tab?.getAttribute('aria-selected'),
+        controlsOk: Boolean(panel),
+        labelledByOk: Boolean(labelledBy && document.getElementById(labelledBy)),
+      };
+    })()`
+  );
+  if (tabsAria.selected !== "true" || !tabsAria.controlsOk || !tabsAria.labelledByOk) {
+    throw new Error(`Tabs ARIA ID wiring failed: ${JSON.stringify(tabsAria)}`);
+  }
+
+  // SplitPane pointer-captured drag off-strip + no collapse on release!
+  const spInfo = await evalJs(
+    cdp,
+    `(() => {
+      const div = document.querySelector('[data-testid="ks-split-pane-divider"]');
+      const pri = document.querySelector('[data-testid="ks-split-pane-primary"]');
+      div.scrollIntoView({ block: 'center' });
+      const dr = div.getBoundingClientRect();
+      const pr = pri.getBoundingClientRect();
+      return {
+        cursor: getComputedStyle(div).cursor,
+        dx: dr.left + dr.width / 2,
+        dy: dr.top + dr.height / 2,
+        w0: pr.width,
+      };
+    })()`
+  );
+  if (spInfo.cursor !== "col-resize") {
+    throw new Error(`Expected SplitPane divider cursor=col-resize, got ${spInfo.cursor}`);
+  }
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: spInfo.dx, y: spInfo.dy, button: "none" });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: spInfo.dx, y: spInfo.dy, button: "left", buttons: 1, clickCount: 1 });
+  for (let i = 1; i <= 5; i++) {
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: spInfo.dx + (i * 90) / 5,
+      y: spInfo.dy + 120, // deliberately far outside the divider strip!
+      button: "left",
+      buttons: 1,
+    });
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: spInfo.dx + 90,
+    y: spInfo.dy + 120,
+    button: "left",
+    buttons: 0,
+    clickCount: 1,
+  });
+  await new Promise((r) => setTimeout(r, 80));
+  const spAfter = await evalJs(
+    cdp,
+    `(() => {
+      const pri = document.querySelector('[data-testid="ks-split-pane-primary"]');
+      return { w1: pri.getBoundingClientRect().width, collapsed: pri.getAttribute('data-collapsed') };
+    })()`
+  );
+  if (spAfter.collapsed !== "false" || spAfter.w1 < spInfo.w0 + 60) {
+    throw new Error(`SplitPane off-strip drag failed or collapsed on release: before=${spInfo.w0} after=${JSON.stringify(spAfter)}`);
+  }
+
+  // VirtualList controlled scroll: Jump #500 -> wheel -> Jump #0 -> wheel -> repeat Jump #0!
+  await clickElement(cdp, findByTestId("ks-vl-jump-500"), "VirtualList Jump #500");
+  await waitForCondition(
+    cdp,
+    "VirtualList scrolled to Row #500 with scrollTop > 10000",
+    () => {
+      const vl = document.querySelector('[data-testid="ks-virtual-list"]');
+      const row = document.querySelector('[data-testid="ks-virtual-list-row-500"]');
+      return vl && vl.scrollTop > 10000 && Boolean(row);
+    }
+  );
+  const vlAfter500 = await evalJs(
+    cdp,
+    `(() => {
+      const vl = document.querySelector('[data-testid="ks-virtual-list"]');
+      vl.scrollIntoView({ block: 'center' });
+      const r = vl.getBoundingClientRect();
+      return { scrollTop: vl.scrollTop, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+    })()`
+  );
+  await capturePng(cdp, qaDir, "desktop-05b-virtuallist-500");
+
+  // Real CDP compositor mouse scroll gesture moves VirtualList freely (zero snap-back / lock-in).
+  // Uses `Input.synthesizeScrollGesture` (`mouse`) rather than raw `mouseWheel` which is a known
+  // macOS `--headless=new` Chromium compositor-ack hang after screenshot captures.
+  const vlX = Math.round(vlAfter500.cx);
+  const vlY = Math.round(vlAfter500.cy);
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: vlX, y: vlY, button: "none" });
+  await cdp.send("Input.synthesizeScrollGesture", {
+    x: vlX,
+    y: vlY,
+    yDistance: -260,
+    speed: 1200,
+    gestureSourceType: "mouse",
+  });
+  await waitForCondition(
+    cdp,
+    "VirtualList moved freely under real wheel scroll",
+    `() => document.querySelector('[data-testid="ks-virtual-list"]').scrollTop > ${vlAfter500.scrollTop + 80}`
+  );
+
+  // Jump #0 -> wheel down -> repeat Jump #0!
+  await clickElement(cdp, findByTestId("ks-vl-jump-0"), "VirtualList Jump #0 (1st)");
+  await waitForCondition(
+    cdp,
+    "VirtualList returned to scrollTop === 0",
+    () => document.querySelector('[data-testid="ks-virtual-list"]')?.scrollTop === 0
+  );
+  const vlZero = await getRect(evalJs, cdp, "ks-virtual-list");
+  const zX = Math.round(vlZero.cx);
+  const zY = Math.round(vlZero.cy);
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: zX, y: zY, button: "none" });
+  await cdp.send("Input.synthesizeScrollGesture", {
+    x: zX,
+    y: zY,
+    yDistance: -300,
+    speed: 1200,
+    gestureSourceType: "mouse",
+  });
+  await waitForCondition(
+    cdp,
+    "VirtualList scrolled away from 0 under mouseWheel",
+    () => (document.querySelector('[data-testid="ks-virtual-list"]')?.scrollTop || 0) > 100
+  );
+  await clickElement(cdp, findByTestId("ks-vl-jump-0"), "VirtualList Jump #0 (2nd repeat)");
+  await waitForCondition(
+    cdp,
+    "VirtualList repeated Jump #0 returned to scrollTop === 0",
+    () => document.querySelector('[data-testid="ks-virtual-list"]')?.scrollTop === 0
+  );
+
+  // =========================================================================
+  // 6. Motion & Responsive Mobile (390x844) QA & zero horizontal overflow
+  // =========================================================================
+  await clickElement(cdp, findByTestId("ks-nav-motion"), "Navigate to Motion section");
+  await waitForCondition(cdp, "Motion section mounted", () => Boolean(document.querySelector('[data-testid="section-motion"]')));
+  await capturePng(cdp, qaDir, "desktop-06-motion");
+
+  if (qaDir) {
+    await setViewport(cdp, 390, 844, true);
+    for (const [navTid, secTid, shot] of [
+      ["ks-mobile-tab-overview", "section-overview", "mobile-01-overview"],
+      ["ks-mobile-tab-forms", "section-forms", "mobile-02-forms"],
+      ["ks-mobile-tab-selection", "section-selection", "mobile-03-selection"],
+      ["ks-mobile-tab-overlays", "section-overlays", "mobile-04-overlays"],
+      ["ks-mobile-tab-layout", "section-layout", "mobile-05-layout"],
+      ["ks-mobile-tab-motion", "section-motion", "mobile-06-motion"],
+    ]) {
+      await clickElement(cdp, findByTestId(navTid), `Mobile nav ${navTid}`);
+      await waitForCondition(cdp, `Mobile ${secTid} mounted`, `() => Boolean(document.querySelector('[data-testid="${secTid}"]'))`);
+      await capturePng(cdp, qaDir, shot);
+      const ov = await evalJs(cdp, `({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })`);
+      if (ov.sw > ov.iw + 2) {
+        throw new Error(`Mobile horizontal overflow in ${shot}: scrollWidth=${ov.sw} > innerWidth=${ov.iw}`);
+      }
+    }
+    // Capture mobile open Dialog & BottomSheet screenshots too!
+    await clickElement(cdp, findByTestId("ks-mobile-tab-overlays"), "Mobile nav Overlays for Dialog/Sheet");
+    await waitForCondition(cdp, "Mobile overlays mounted", () => Boolean(document.querySelector('[data-testid="section-overlays"]')));
+    await clickElement(cdp, findByTestId("ks-open-dialog"), "Mobile open Dialog");
+    await waitForCondition(cdp, "Mobile Dialog open", () => Boolean(document.querySelector('[data-testid="ks-dialog"]')?.matches(":modal")));
+    await capturePng(cdp, qaDir, "mobile-04b-dialog-open");
+    await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await waitForCondition(cdp, "Mobile Dialog closed", () => !document.querySelector('[data-testid="ks-dialog"]'));
+
+    await clickElement(cdp, findByTestId("ks-sheet-half"), "Mobile open BottomSheet");
+    await waitForCondition(cdp, "Mobile BottomSheet open", () => Boolean(document.querySelector('[data-testid="ks-bottom-sheet"]')?.matches(":modal")));
+    await capturePng(cdp, qaDir, "mobile-04c-bottomsheet-open");
+    await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await waitForCondition(cdp, "Mobile BottomSheet closed", () => !document.querySelector('[data-testid="ks-bottom-sheet"]'));
+
+    await setViewport(cdp, 1280, 840, false);
+  }
+}

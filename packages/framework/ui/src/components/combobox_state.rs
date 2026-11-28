@@ -95,6 +95,12 @@ impl ComboboxState {
     }
 
     pub fn with_selected(mut self, selected: Vec<String>) -> Self {
+        self.set_selected(selected);
+        self
+    }
+
+    /// Replaces the selected values (deduped in multi-select, at most one in single-select).
+    pub fn set_selected(&mut self, selected: Vec<String>) {
         self.selected = if self.multi {
             let mut deduped = Vec::new();
             for val in selected {
@@ -106,7 +112,6 @@ impl ComboboxState {
         } else {
             selected.into_iter().take(1).collect()
         };
-        self
     }
 
     #[inline]

@@ -53,6 +53,7 @@ crossbeam-channel = { workspace = true }
 
 [dev-dependencies]
 nve-dioxus = { workspace = true }
+nve-example-kitchen-sink = { path = "../../examples/kitchen-sink" }
 nve-wire = { workspace = true, features = ["client", "server"] }
 
 [lints]

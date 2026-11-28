@@ -149,14 +149,18 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                     }
                 }
                 view {
-                    nve_style: TypedStyle::new().width_pct(100.0).height_px(150.0),
+                    nve_style: TypedStyle::new()
+                        .width_pct(100.0)
+                        .height_px(150.0)
+                        .overflow_x(Overflow::Auto),
                     SplitPane {
                         test_id: Some("ks-split-pane".to_owned()),
                         orientation: Orientation::Horizontal,
                         initial_ratio: split_ratio(),
-                        container_size: 720.0,
+                        container_size: 640.0,
                         min_primary: SplitBound::Pixels(120.0),
                         min_secondary: SplitBound::Pixels(120.0),
+                        nve_style: Some(TypedStyle::new().width_pct(100.0).min_width_px(640.0)),
                         on_change: move |r: f32| split_ratio.set(r),
                         primary: rsx! {
                             view {
@@ -229,7 +233,8 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                             on_press: move |_| {
                                 target_offset.set(target_off);
                                 selected_row.set(Some(target_idx));
-                                jump_epoch.set(jump_epoch() + 1);
+                                let next_seq = jump_epoch().wrapping_add(1);
+                                jump_epoch.set(if next_seq == 0 { 1 } else { next_seq });
                             },
                             text { "Jump #{target_idx}" }
                         }
@@ -241,45 +246,43 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                     }
                 }
 
-                for epoch in [jump_epoch()] {
-                    VirtualList {
-                        key: "vl-{epoch}",
-                        test_id: Some("ks-virtual-list".to_owned()),
-                        heights: row_heights,
-                        viewport_height: 240.0,
-                        overscan: 3,
-                        initial_scroll_offset: target_offset(),
-                        initial_selected: selected_row(),
-                        on_select: move |idx: usize| selected_row.set(Some(idx)),
-                        render_row: Callback::new(move |(idx, is_sel): (usize, bool)| {
-                            let row_h = match idx % 4 {
-                                0 => 38,
-                                1 => 48,
-                                2 => 58,
-                                _ => 44,
-                            };
-                            let label_col = if is_sel { accent } else { text_primary };
-                            rsx! {
-                                view {
-                                    nve_style: TypedStyle::new()
-                                        .width_pct(100.0)
-                                        .flex_row()
-                                        .align_items(FlexAlign::Center)
-                                        .justify_content(FlexJustify::SpaceBetween)
-                                        .padding_x(12.0)
-                                        .gap(8.0),
-                                    text {
-                                        nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(label_col),
-                                        "Row #{idx} — Variable Height Telemetry Entry"
-                                    }
-                                    text {
-                                        nve_style: TypedStyle::new().font_size(11.0).color(text_muted),
-                                        "{row_h}px"
-                                    }
+                VirtualList {
+                    test_id: Some("ks-virtual-list".to_owned()),
+                    heights: row_heights,
+                    viewport_height: 240.0,
+                    overscan: 3,
+                    initial_selected: selected_row(),
+                    scroll_to_offset: Some(target_offset()),
+                    scroll_seq: jump_epoch(),
+                    on_select: move |idx: usize| selected_row.set(Some(idx)),
+                    render_row: Callback::new(move |(idx, is_sel): (usize, bool)| {
+                        let row_h = match idx % 4 {
+                            0 => 38,
+                            1 => 48,
+                            2 => 58,
+                            _ => 44,
+                        };
+                        let label_col = if is_sel { accent } else { text_primary };
+                        rsx! {
+                            view {
+                                nve_style: TypedStyle::new()
+                                    .width_pct(100.0)
+                                    .flex_row()
+                                    .align_items(FlexAlign::Center)
+                                    .justify_content(FlexJustify::SpaceBetween)
+                                    .padding_x(12.0)
+                                    .gap(8.0),
+                                text {
+                                    nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(label_col),
+                                    "Row #{idx} — Variable Height Telemetry Entry"
+                                }
+                                text {
+                                    nve_style: TypedStyle::new().font_size(11.0).color(text_muted),
+                                    "{row_h}px"
                                 }
                             }
-                        }),
-                    }
+                        }
+                    }),
                 }
             }
 

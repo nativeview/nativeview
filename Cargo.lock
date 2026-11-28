@@ -3630,6 +3630,7 @@ dependencies = [
  "nve-clipboard",
  "nve-dioxus",
  "nve-engine",
+ "nve-example-kitchen-sink",
  "nve-filesystem",
  "nve-haptics",
  "nve-host-services",

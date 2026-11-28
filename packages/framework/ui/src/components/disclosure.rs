@@ -8,6 +8,7 @@ use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 use nve_motion::{MotionPreference, SpringSpec, SpringState};
 
+use crate::components::interactive::with_pressable_states;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
 
@@ -97,7 +98,6 @@ pub fn Disclosure(
     let theme = use_theme();
     let mut internal_open = use_signal(|| default_open);
     let mut spring = use_signal(|| DisclosureSpring::new(open.unwrap_or(default_open)));
-    let mut focused = use_signal(|| false);
 
     let is_open = match open {
         Some(v) => v,
@@ -126,23 +126,24 @@ pub fn Disclosure(
         })
         .merge_opt(nve_style.as_ref());
 
-    let summary_style = TypedStyle::new()
-        .flex_row()
-        .justify_content(FlexJustify::SpaceBetween)
-        .align_items(FlexAlign::Center)
-        .padding_xy(theme.spacing.md, theme.spacing.sm)
-        .surface(TypedSurfaceStyle {
-            background: ColorRgba::TRANSPARENT,
-            border_width: if focused() && !disabled { 2.0 } else { 0.0 },
-            border_color: if focused() && !disabled {
-                theme.border.focus
-            } else {
-                ColorRgba::TRANSPARENT
-            },
-            border_radius: theme.radius.md,
-            opacity: 1.0,
-            box_shadow: None,
-        });
+    let summary_style = with_pressable_states(
+        TypedStyle::new()
+            .flex_row()
+            .justify_content(FlexJustify::SpaceBetween)
+            .align_items(FlexAlign::Center)
+            .padding_xy(theme.spacing.md, theme.spacing.sm)
+            .surface(TypedSurfaceStyle {
+                background: ColorRgba::TRANSPARENT,
+                border_width: 0.0,
+                border_color: ColorRgba::TRANSPARENT,
+                border_radius: theme.radius.md,
+                opacity: 1.0,
+                box_shadow: None,
+            }),
+        &theme,
+        ColorRgba::TRANSPARENT,
+        disabled,
+    );
 
     let summary_text_style = TypedStyle::new().text_style(TypedTextStyle {
         color: theme.text.primary,
@@ -177,8 +178,6 @@ pub fn Disclosure(
                 disabled: disabled,
                 tab_index: tab_index,
                 nve_style: summary_style,
-                onfocus: move |_| focused.set(true),
-                onblur: move |_| focused.set(false),
                 onpress: move |_| {
                     if !disabled {
                         let next = !is_open;

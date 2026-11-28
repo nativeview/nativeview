@@ -1,6 +1,7 @@
 //! Typed per-table listener subscriptions (`EventSet` bits in each table's `events_word`) plus
 //! dense auxiliary flags for listeners without a table (`ontableevent`, custom named events).
 
+use dioxus_core::ElementId;
 use nve_abi::table::TableKey;
 use nve_abi::{EventEnum, EventId, InteractionEvent, LayoutEvent, ScrollEvent, TextInputEvent};
 use nve_tables::tables::{Interaction, Layout, Scroll, TextInput};
@@ -22,6 +23,22 @@ impl NveMutationWriter {
 
     /// Walks up from `node_id` to `NodeId::ROOT` checking if any ancestor listens to `(T, event)`.
     pub fn has_listener_in_chain<T: HasEvents>(&self, node_id: NodeId, event: T::Event) -> bool {
+        self.resolve_listener::<T>(node_id, event, true).is_some()
+    }
+
+    /// Resolves the Dioxus [`ElementId`] that should receive `(T, event)` starting at `node_id`.
+    ///
+    /// `dioxus-core` only populates `runtime.elements[id]` for elements that own an
+    /// `AttributeValue::Listener`, so dispatching a bubbling event with a listener-less child's
+    /// `ElementId` would be silently dropped before reaching listening ancestors. When `bubbles`
+    /// is `true`, this walks up to the nearest live ancestor that listens to `(T, event)` and has
+    /// a bound `ElementId`, preserving full upward bubbling through `dioxus-core`.
+    pub fn resolve_listener<T: HasEvents>(
+        &self,
+        node_id: NodeId,
+        event: T::Event,
+        bubbles: bool,
+    ) -> Option<ElementId> {
         let slot = T::slot();
         let bit = event.bit();
         let mut cur = Some(node_id);
@@ -29,12 +46,39 @@ impl NveMutationWriter {
             if !self.store.is_live(nid) {
                 break;
             }
-            if (self.store.node_events_mask(slot, nid) & bit) != 0 {
-                return true;
+            if (self.store.node_events_mask(slot, nid) & bit) != 0
+                && let Some(el_id) = self.element_id_of(nid)
+            {
+                return Some(el_id);
+            }
+            if !bubbles {
+                break;
             }
             cur = self.store.parent(nid);
         }
-        false
+        None
+    }
+
+    /// Resolves the Dioxus [`ElementId`] for a custom named event (`AUX_CUSTOM_EVENT`), walking
+    /// ancestors when `bubbles` is `true` so listener-less children still reach enclosing handlers.
+    pub fn resolve_custom_listener(&self, node_id: NodeId, bubbles: bool) -> Option<ElementId> {
+        let mut cur = Some(node_id);
+        while let Some(nid) = cur {
+            if !self.store.is_live(nid) {
+                break;
+            }
+            let has_custom =
+                (self.aux_event_flags.get(nid.index()).copied().unwrap_or(0) & AUX_CUSTOM_EVENT)
+                    != 0;
+            if has_custom && let Some(el_id) = self.element_id_of(nid) {
+                return Some(el_id);
+            }
+            if !bubbles {
+                break;
+            }
+            cur = self.store.parent(nid);
+        }
+        None
     }
 
     #[inline]
@@ -58,12 +102,8 @@ impl NveMutationWriter {
         table: TableKey,
         event: EventId,
     ) -> bool {
-        if !self.store.is_live(node_id) {
-            return false;
-        }
-        let slot = nve_store::slot_of(table);
-        let bit = if event.raw() < 32 { 1u32 << event.raw() } else { 0 };
-        self.node_has_table_event_listener(node_id, slot, bit)
+        self.resolve_table_event_listener(node_id, table, event, false)
+            .is_some()
     }
 
     /// Walks up from `node_id` checking for either a generic `ontableevent` handler or a table's
@@ -74,6 +114,18 @@ impl NveMutationWriter {
         table: TableKey,
         event: EventId,
     ) -> bool {
+        self.resolve_table_event_listener(node_id, table, event, true)
+            .is_some()
+    }
+
+    /// Resolves the Dioxus [`ElementId`] for a generic table event (`ontableevent` or table bit).
+    pub fn resolve_table_event_listener(
+        &self,
+        node_id: NodeId,
+        table: TableKey,
+        event: EventId,
+        bubbles: bool,
+    ) -> Option<ElementId> {
         let slot = nve_store::slot_of(table);
         let bit = if event.raw() < 32 { 1u32 << event.raw() } else { 0 };
         let mut cur = Some(node_id);
@@ -81,12 +133,17 @@ impl NveMutationWriter {
             if !self.store.is_live(nid) {
                 break;
             }
-            if self.node_has_table_event_listener(nid, slot, bit) {
-                return true;
+            if self.node_has_table_event_listener(nid, slot, bit)
+                && let Some(el_id) = self.element_id_of(nid)
+            {
+                return Some(el_id);
+            }
+            if !bubbles {
+                break;
             }
             cur = self.store.parent(nid);
         }
-        false
+        None
     }
 }
 

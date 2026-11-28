@@ -1,7 +1,7 @@
 //! Accessible, locale-aware [`DatePicker`] and [`DateRangePicker`] RSX components built
 //! on `nve-i18n`, `nve_ui::Theme` tokens, WAI-ARIA dialog/grid semantics (`role="dialog"`,
-//! `role="grid"`, `role="gridcell"`, `aria-selected`, `aria-disabled`), and `positioning.rs`
-//! collision-flipping geometry.
+//! `role="grid"`, `role="gridcell"`, `aria-selected`, `aria-disabled`), and top-layer anchored
+//! `popover="auto"` + `OverlayLayer::Popover` geometry.
 
 use dioxus_core::EventHandler;
 use dioxus_core_macro::Props;
@@ -24,7 +24,7 @@ use crate::theme::use_theme;
 
 /// Accessible locale-aware single-date picker with segmented keyboard typing, localized
 /// 6×7 calendar grid (`role="dialog"`, `role="grid"`, `role="gridcell"`, `aria-selected`,
-/// `aria-disabled`), and optional `compute_overlay_position` collision-flipping geometry.
+/// `aria-disabled`), and top-layer anchored positioning.
 #[component]
 pub fn DatePicker(
     #[props(default)] value: Option<CalendarDate>,
@@ -49,7 +49,6 @@ pub fn DatePicker(
     #[props(default)] nve_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
-    let mut trigger_focused = use_signal(|| false);
     let constraints = DateConstraints {
         min_date,
         max_date,
@@ -92,16 +91,16 @@ pub fn DatePicker(
     };
 
     let default_opts =
-        position_options.unwrap_or_else(|| PositionOptions::new(Placement::BottomStart));
+        position_options.unwrap_or_else(|| PositionOptions::new(Placement::BottomStart).with_offset(6.0));
     let computed = resolve_anchored_position(
         anchor_rect,
         overlay_size,
         viewport,
-        Some(default_opts),
+        Some(default_opts.clone()),
         Size::new(300.0, 320.0),
     );
     let (wrap_style, label_style, trigger_style, trigger_text_style) =
-        build_trigger_styles(&theme, trigger_focused(), disabled, has_value);
+        build_trigger_styles(&theme, disabled, has_value);
     let wrap_style = wrap_style.merge_opt(nve_style.as_ref());
 
     let aria_expanded = if is_open { "true" } else { "false" };
@@ -137,6 +136,14 @@ pub fn DatePicker(
                 _ => {}
             }
         }),
+        on_hover_date: None,
+        on_close: EventHandler::new(move |_| {
+            if state.write().close() == DatePickerAction::Closed
+                && let Some(h) = on_open_change
+            {
+                h.call(false);
+            }
+        }),
     };
 
     rsx! {
@@ -144,9 +151,10 @@ pub fn DatePicker(
             test_id: "{base_id}",
             nve_style: wrap_style,
             if let Some(ref lbl) = label {
-                text { test_id: label_id.clone(), nve_style: label_style, "{lbl}" }
+                text { id: label_id.clone(), test_id: label_id.clone(), nve_style: label_style, "{lbl}" }
             }
             pressable {
+                id: "{trigger_id}",
                 test_id: "{trigger_id}",
                 accessibility_role: "button",
                 aria_expanded: "{aria_expanded}",
@@ -157,8 +165,6 @@ pub fn DatePicker(
                 tab_index: if disabled { -1 } else { 0 },
                 nve_table: super::html_tables::html_data_attrs(vec![("segments".to_owned(), seg_value.clone())]),
                 nve_style: trigger_style,
-                onfocus: move |_| trigger_focused.set(true),
-                onblur: move |_| trigger_focused.set(false),
                 onpress: move |_| {
                     if !disabled {
                         let act = state.write().toggle();
@@ -193,7 +199,7 @@ pub fn DatePicker(
                 text { test_id: format!("{base_id}-value"), nve_style: trigger_text_style, "{display_text}" }
             }
             if is_open {
-                {render_calendar_dialog(base_id, &grid, weekday_width, computed, &theme, disabled, cbs)}
+                {render_calendar_dialog(base_id, &grid, weekday_width, default_opts, computed, &theme, disabled, cbs)}
             }
         }
     }
@@ -201,7 +207,7 @@ pub fn DatePicker(
 
 /// Accessible locale-aware date-range picker with anchor/hover/normalized-range selection,
 /// localized 6×7 calendar grid (`role="dialog"`, `role="grid"`, `role="gridcell"`,
-/// `aria-selected`, `aria-disabled`), and optional `compute_overlay_position` geometry.
+/// `aria-selected`, `aria-disabled`), and top-layer anchored positioning.
 #[component]
 pub fn DateRangePicker(
     #[props(default)] value: Option<DateRange>,
@@ -226,7 +232,6 @@ pub fn DateRangePicker(
     #[props(default)] nve_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
-    let mut trigger_focused = use_signal(|| false);
     let constraints = DateConstraints {
         min_date,
         max_date,
@@ -276,16 +281,16 @@ pub fn DateRangePicker(
     };
 
     let default_opts =
-        position_options.unwrap_or_else(|| PositionOptions::new(Placement::BottomStart));
+        position_options.unwrap_or_else(|| PositionOptions::new(Placement::BottomStart).with_offset(6.0));
     let computed = resolve_anchored_position(
         anchor_rect,
         overlay_size,
         viewport,
-        Some(default_opts),
+        Some(default_opts.clone()),
         Size::new(300.0, 320.0),
     );
     let (wrap_style, label_style, trigger_style, trigger_text_style) =
-        build_trigger_styles(&theme, trigger_focused(), disabled, has_value);
+        build_trigger_styles(&theme, disabled, has_value);
     let wrap_style = wrap_style.merge_opt(nve_style.as_ref());
 
     let aria_expanded = if is_open { "true" } else { "false" };
@@ -321,6 +326,16 @@ pub fn DateRangePicker(
                 _ => {}
             }
         }),
+        on_hover_date: Some(EventHandler::new(move |d: CalendarDate| {
+            let _ = state.write().hover_date(Some(d));
+        })),
+        on_close: EventHandler::new(move |_| {
+            if state.write().close() == DateRangeAction::Closed
+                && let Some(h) = on_open_change
+            {
+                h.call(false);
+            }
+        }),
     };
 
     rsx! {
@@ -328,9 +343,10 @@ pub fn DateRangePicker(
             test_id: "{base_id}",
             nve_style: wrap_style,
             if let Some(ref lbl) = label {
-                text { test_id: label_id.clone(), nve_style: label_style, "{lbl}" }
+                text { id: label_id.clone(), test_id: label_id.clone(), nve_style: label_style, "{lbl}" }
             }
             pressable {
+                id: "{trigger_id}",
                 test_id: "{trigger_id}",
                 accessibility_role: "button",
                 aria_expanded: "{aria_expanded}",
@@ -340,8 +356,6 @@ pub fn DateRangePicker(
                 disabled: disabled,
                 tab_index: if disabled { -1 } else { 0 },
                 nve_style: trigger_style,
-                onfocus: move |_| trigger_focused.set(true),
-                onblur: move |_| trigger_focused.set(false),
                 onpress: move |_| {
                     if !disabled {
                         let act = state.write().toggle();
@@ -370,7 +384,7 @@ pub fn DateRangePicker(
                 text { test_id: format!("{base_id}-value"), nve_style: trigger_text_style, "{display_text}" }
             }
             if is_open {
-                {render_calendar_dialog(base_id, &grid, weekday_width, computed, &theme, disabled, cbs)}
+                {render_calendar_dialog(base_id, &grid, weekday_width, default_opts, computed, &theme, disabled, cbs)}
             }
         }
     }

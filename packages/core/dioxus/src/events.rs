@@ -108,44 +108,48 @@ impl DioxusSurface {
         let mut handled = false;
         for ev in events.iter() {
             let node = ev.node();
-            let Some(el_id) = self.writer.element_id_of(node) else {
-                continue;
-            };
             match ev.table() {
                 NVE_TABLE_INTERACTION => match ev.interaction() {
                     Some(InteractionEvent::Press) => {
+                        let Some(el_id) = self.writer.resolve_listener::<Interaction>(
+                            node,
+                            InteractionEvent::Press,
+                            ev.bubbles(),
+                        ) else {
+                            continue;
+                        };
                         let data = EventSlots::reuse(&mut self.event_slots.press, |d| {
                             d.x = ev.x();
                             d.y = ev.y();
                         });
                         self.vdom
                             .runtime()
-                            .handle_event("press", Event::new(data, true), el_id);
+                            .handle_event("press", Event::new(data, ev.bubbles()), el_id);
                         handled = true;
                     }
-                    Some(InteractionEvent::LongPress)
-                        if self
-                            .writer
-                            .has_listener_in_chain::<Interaction>(node, InteractionEvent::LongPress) =>
-                    {
+                    Some(InteractionEvent::LongPress) => {
+                        let Some(el_id) = self.writer.resolve_listener::<Interaction>(
+                            node,
+                            InteractionEvent::LongPress,
+                            ev.bubbles(),
+                        ) else {
+                            continue;
+                        };
                         let data = EventSlots::reuse(&mut self.event_slots.press, |d| {
                             d.x = ev.x();
                             d.y = ev.y();
                         });
                         self.vdom
                             .runtime()
-                            .handle_event("longpress", Event::new(data, true), el_id);
+                            .handle_event("longpress", Event::new(data, ev.bubbles()), el_id);
                         handled = true;
                     }
                     Some(kind) if pointer_event_meta(kind).is_some() => {
                         if let Some((name, default_bubbles)) = pointer_event_meta(kind) {
                             let bubbles = default_bubbles && ev.bubbles();
-                            let has_listener = if bubbles {
-                                self.writer.has_listener_in_chain::<Interaction>(node, kind)
-                            } else {
-                                self.writer.has_listener::<Interaction>(node, kind)
-                            };
-                            if has_listener {
+                            if let Some(el_id) =
+                                self.writer.resolve_listener::<Interaction>(node, kind, bubbles)
+                            {
                                 let data = EventSlots::reuse(&mut self.event_slots.pointer, |d| {
                                     d.x = ev.x();
                                     d.y = ev.y();
@@ -166,11 +170,14 @@ impl DioxusSurface {
                             }
                         }
                     }
-                    Some(InteractionEvent::Wheel)
-                        if self
-                            .writer
-                            .has_listener_in_chain::<Interaction>(node, InteractionEvent::Wheel) =>
-                    {
+                    Some(InteractionEvent::Wheel) => {
+                        let Some(el_id) = self.writer.resolve_listener::<Interaction>(
+                            node,
+                            InteractionEvent::Wheel,
+                            ev.bubbles(),
+                        ) else {
+                            continue;
+                        };
                         let data = EventSlots::reuse(&mut self.event_slots.scroll, |d| {
                             d.x = ev.delta_x();
                             d.y = ev.delta_y();
@@ -179,32 +186,43 @@ impl DioxusSurface {
                         });
                         self.vdom
                             .runtime()
-                            .handle_event("wheel", Event::new(data, true), el_id);
+                            .handle_event("wheel", Event::new(data, ev.bubbles()), el_id);
                         handled = true;
                     }
-                    Some(InteractionEvent::Focus)
-                        if self.writer.has_listener::<Interaction>(node, InteractionEvent::Focus) =>
-                    {
+                    Some(InteractionEvent::Focus) => {
+                        let Some(el_id) = self.writer.resolve_listener::<Interaction>(
+                            node,
+                            InteractionEvent::Focus,
+                            false,
+                        ) else {
+                            continue;
+                        };
                         let data = EventSlots::reuse(&mut self.event_slots.focus, |_| {});
                         self.vdom
                             .runtime()
                             .handle_event("focus", Event::new(data, false), el_id);
                         handled = true;
                     }
-                    Some(InteractionEvent::Blur)
-                        if self.writer.has_listener::<Interaction>(node, InteractionEvent::Blur) =>
-                    {
+                    Some(InteractionEvent::Blur) => {
+                        let Some(el_id) = self.writer.resolve_listener::<Interaction>(
+                            node,
+                            InteractionEvent::Blur,
+                            false,
+                        ) else {
+                            continue;
+                        };
                         let data = EventSlots::reuse(&mut self.event_slots.focus, |_| {});
                         self.vdom
                             .runtime()
                             .handle_event("blur", Event::new(data, false), el_id);
                         handled = true;
                     }
-                    Some(kind)
-                        if key_event_name(kind).is_some()
-                            && self.writer.has_listener_in_chain::<Interaction>(node, kind) =>
-                    {
-                        if let Some(name) = key_event_name(kind) {
+                    Some(kind) if key_event_name(kind).is_some() => {
+                        if let Some(name) = key_event_name(kind)
+                            && let Some(el_id) = self
+                                .writer
+                                .resolve_listener::<Interaction>(node, kind, ev.bubbles())
+                        {
                             let data = EventSlots::reuse(&mut self.event_slots.key, |d| {
                                 d.key.clear();
                                 d.key.push_str(ev.key());
@@ -215,7 +233,7 @@ impl DioxusSurface {
                             });
                             self.vdom
                                 .runtime()
-                                .handle_event(name, Event::new(data, true), el_id);
+                                .handle_event(name, Event::new(data, ev.bubbles()), el_id);
                             handled = true;
                         }
                     }
@@ -223,41 +241,52 @@ impl DioxusSurface {
                 },
                 NVE_TABLE_TEXT_INPUT => match ev.text_input() {
                     Some(TextInputEvent::Change) => {
+                        let Some(el_id) = self.writer.resolve_listener::<TextInput>(
+                            node,
+                            TextInputEvent::Change,
+                            ev.bubbles(),
+                        ) else {
+                            continue;
+                        };
                         let data = EventSlots::reuse(&mut self.event_slots.text, |d| {
                             d.value.clear();
                             d.value.push_str(ev.text());
                         });
                         self.vdom
                             .runtime()
-                            .handle_event("change", Event::new(data, true), el_id);
+                            .handle_event("change", Event::new(data, ev.bubbles()), el_id);
                         handled = true;
                     }
-                    Some(TextInputEvent::Submit)
-                        if self
-                            .writer
-                            .has_listener_in_chain::<TextInput>(node, TextInputEvent::Submit) =>
-                    {
+                    Some(TextInputEvent::Submit) => {
+                        let Some(el_id) = self.writer.resolve_listener::<TextInput>(
+                            node,
+                            TextInputEvent::Submit,
+                            ev.bubbles(),
+                        ) else {
+                            continue;
+                        };
                         let data = EventSlots::reuse(&mut self.event_slots.submit, |d| {
                             d.value.clear();
                             d.value.push_str(ev.text());
                         });
                         self.vdom
                             .runtime()
-                            .handle_event("submit", Event::new(data, true), el_id);
+                            .handle_event("submit", Event::new(data, ev.bubbles()), el_id);
                         handled = true;
                     }
-                    Some(kind)
-                        if composition_event_name(kind).is_some()
-                            && self.writer.has_listener_in_chain::<TextInput>(node, kind) =>
-                    {
-                        if let Some(name) = composition_event_name(kind) {
+                    Some(kind) if composition_event_name(kind).is_some() => {
+                        if let Some(name) = composition_event_name(kind)
+                            && let Some(el_id) = self
+                                .writer
+                                .resolve_listener::<TextInput>(node, kind, ev.bubbles())
+                        {
                             let data = EventSlots::reuse(&mut self.event_slots.composition, |d| {
                                 d.text.clear();
                                 d.text.push_str(ev.text());
                             });
                             self.vdom
                                 .runtime()
-                                .handle_event(name, Event::new(data, true), el_id);
+                                .handle_event(name, Event::new(data, ev.bubbles()), el_id);
                             handled = true;
                         }
                     }
@@ -265,7 +294,11 @@ impl DioxusSurface {
                 },
                 NVE_TABLE_SCROLL => {
                     if matches!(ev.scroll_event(), Some(ScrollEvent::Scroll))
-                        && self.writer.has_listener::<Scroll>(node, ScrollEvent::Scroll)
+                        && let Some(el_id) = self.writer.resolve_listener::<Scroll>(
+                            node,
+                            ScrollEvent::Scroll,
+                            false,
+                        )
                     {
                         let data = EventSlots::reuse(&mut self.event_slots.scroll, |d| {
                             d.x = ev.x();
@@ -281,7 +314,11 @@ impl DioxusSurface {
                 }
                 NVE_TABLE_LAYOUT => {
                     if matches!(ev.layout_event(), Some(LayoutEvent::Layout))
-                        && self.writer.has_listener::<Layout>(node, LayoutEvent::Layout)
+                        && let Some(el_id) = self.writer.resolve_listener::<Layout>(
+                            node,
+                            LayoutEvent::Layout,
+                            false,
+                        )
                     {
                         let data = EventSlots::reuse(&mut self.event_slots.raw, |d| {
                             d.raw = ev.raw();
@@ -295,6 +332,10 @@ impl DioxusSurface {
                     }
                 }
                 NVE_TABLE_CUSTOM if ev.is_custom() => {
+                    let Some(el_id) = self.writer.resolve_custom_listener(node, ev.bubbles())
+                    else {
+                        continue;
+                    };
                     let name = ev.custom_name();
                     let data = EventSlots::reuse(&mut self.event_slots.custom, |d| {
                         d.name.clear();
@@ -310,14 +351,10 @@ impl DioxusSurface {
                 }
                 table_key => {
                     let bubbles = ev.bubbles();
-                    let has_listener = if bubbles {
-                        self.writer
-                            .has_table_event_listener_in_chain(node, table_key, ev.event())
-                    } else {
-                        self.writer
-                            .has_table_event_listener(node, table_key, ev.event())
-                    };
-                    if has_listener {
+                    if let Some(el_id) = self
+                        .writer
+                        .resolve_table_event_listener(node, table_key, ev.event(), bubbles)
+                    {
                         let data = EventSlots::reuse(&mut self.event_slots.table, |d| {
                             d.table_key = table_key;
                             d.event_id = ev.event();

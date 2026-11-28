@@ -5,10 +5,9 @@
 use nve_abi::{FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 use nve_ui::{
-    compute_overlay_position, use_theme, use_toast, Alignment, Badge, BadgeVariant, BottomSheet,
-    Button, ButtonSize, ButtonVariant, Card, CardVariant, Dialog, DropdownMenu, MenuItem, Modal,
-    Placement, Popover, PositionOptions, Rect, Separator, SheetDetent, Side, Size, ToastOptions,
-    ToastVariant, Tooltip, Viewport,
+    use_theme, use_toast, Alignment, Badge, BadgeVariant, BottomSheet, Button, ButtonSize,
+    ButtonVariant, Card, CardVariant, Dialog, DropdownMenu, MenuItem, Modal, Placement, Popover,
+    PositionOptions, Separator, SheetDetent, Side, ToastOptions, ToastVariant, Tooltip,
 };
 
 use crate::i18n_copy::copy;
@@ -37,7 +36,6 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
     let mut placement_idx = use_signal(|| 1usize);
     let mut menu_open = use_signal(|| false);
     let mut menu_selected = use_signal(|| "None".to_owned());
-    let mut tooltip_open = use_signal(|| false);
     let mut sheet_open = use_signal(|| false);
     let mut sheet_detent_idx = use_signal(|| 1usize);
     let mut sheet_detent_label = use_signal(|| "Half (50%)".to_owned());
@@ -46,20 +44,6 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
     let text_muted = theme.text.tertiary;
 
     let active_placement = PLACEMENTS[placement_idx() % PLACEMENTS.len()];
-    let anchor = Rect {
-        x: 180.0,
-        y: 120.0,
-        width: 140.0,
-        height: 36.0,
-    };
-    let overlay_sz = Size {
-        width: 220.0,
-        height: 96.0,
-    };
-    let vp = Viewport {
-        width: 640.0,
-        height: 360.0,
-    };
     let pos_opts = PositionOptions {
         placement: active_placement.1,
         offset: 8.0,
@@ -68,7 +52,6 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
         viewport_padding: 8.0,
         ..Default::default()
     };
-    let computed = compute_overlay_position(anchor, overlay_sz, vp, &pos_opts);
 
     let menu_items = vec![
         MenuItem::new("inspect", "Inspect Scene Graph"),
@@ -310,7 +293,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                 text {
                     test_id: "ks-positioning-readout",
                     nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
-                    "compute_overlay_position({active_placement.0}) -> x: {computed.x:.1}px, y: {computed.y:.1}px, flipped: {computed.flipped}"
+                    "Live anchored placement: {active_placement.0} (top-layer CSS Anchor Positioning / Skia overlay with flip & shift)"
                 }
                 Separator {}
                 view {
@@ -323,9 +306,6 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                         test_id: Some("ks-popover".to_owned()),
                         open: popover_open(),
                         trigger_label: copy("Toggle Popover", pseudo),
-                        anchor_rect: Some(anchor),
-                        overlay_size: Some(overlay_sz),
-                        viewport: Some(vp),
                         position_options: Some(pos_opts),
                         on_open_change: move |next: bool| popover_open.set(next),
                         view {
@@ -336,7 +316,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                             }
                             text {
                                 nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
-                                "Collision-aware positioning with flip & shift."
+                                "Anchored live to the trigger with collision flip & shift."
                             }
                         }
                     }
@@ -359,15 +339,20 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
 
                     Tooltip {
                         test_id: Some("ks-tooltip".to_owned()),
-                        content: "Keyboard-accessible tooltip overlay".to_owned(),
-                        open: Some(tooltip_open()),
-                        on_open_change: move |next: bool| tooltip_open.set(next),
-                        Button {
-                            test_id: Some("ks-tooltip-trigger".to_owned()),
-                            variant: ButtonVariant::Outline,
-                            size: ButtonSize::Sm,
-                            on_press: move |_| tooltip_open.set(!tooltip_open()),
-                            text { "{copy(\"Toggle Tooltip\", pseudo)}" }
+                        content: "Hover or focus accessible tooltip overlay".to_owned(),
+                        view {
+                            nve_style: TypedStyle::new()
+                                .padding_xy(theme.spacing.md, theme.spacing.sm)
+                                .radius(theme.radius.md)
+                                .bg(theme.surface.base)
+                                .border(1.0, theme.border.default),
+                            text {
+                                nve_style: TypedStyle::new()
+                                    .font_size(theme.typography.body.size)
+                                    .font_weight(500)
+                                    .color(text_primary),
+                                "{copy(\"Hover / Focus Tooltip\", pseudo)}"
+                            }
                         }
                     }
                 }
@@ -379,6 +364,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                 open: dialog_open(),
                 title: Some(copy("Confirm Deployment", pseudo)),
                 description: Some(copy("Dialog isolates keyboard focus and restores focus on close.", pseudo)),
+                on_open_change: move |next: bool| dialog_open.set(next),
                 on_close: move |_| dialog_open.set(false),
                 view {
                     nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0).padding_top(8.0),
@@ -397,6 +383,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                 open: modal_open(),
                 title: Some(copy("Inspect NVE Surface", pseudo)),
                 description: Some(copy("Modal alias shares the same focus-trapped Dialog surface.", pseudo)),
+                on_open_change: move |next: bool| modal_open.set(next),
                 on_close: move |_| modal_open.set(false),
                 view {
                     nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0).padding_top(8.0),
@@ -410,38 +397,38 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                 }
             }
 
-            for detent_idx in [sheet_detent_idx()] {
-                BottomSheet {
-                    key: "sheet-{detent_idx}",
-                    test_id: Some("ks-bottom-sheet".to_owned()),
-                    open: sheet_open(),
-                    detents: vec![SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full],
-                    initial_detent: detent_idx,
-                    viewport_height: 760.0,
-                    title: Some(copy("Multi-Detent BottomSheet", pseudo)),
-                    on_dismiss: move |_| sheet_open.set(false),
-                    on_detent_change: move |d: SheetDetent| {
-                        let lbl = match d {
-                            SheetDetent::Peek => "Peek (25%)",
-                            SheetDetent::Half => "Half (50%)",
-                            SheetDetent::Full => "Full (92%)",
-                            SheetDetent::Custom(_) => "Custom",
-                        };
-                        sheet_detent_label.set(lbl.to_owned());
-                    },
-                    view {
-                        nve_style: TypedStyle::new().flex_col().gap(10.0),
-                        text {
-                            nve_style: TypedStyle::new().font_size(13.0).color(text_primary),
-                            "Active detent: {sheet_detent_label}"
-                        }
-                        Button {
-                            test_id: Some("ks-sheet-close".to_owned()),
-                            variant: ButtonVariant::Secondary,
-                            size: ButtonSize::Sm,
-                            on_press: move |_| sheet_open.set(false),
-                            text { "{copy(\"Close Sheet\", pseudo)}" }
-                        }
+            BottomSheet {
+                test_id: Some("ks-bottom-sheet".to_owned()),
+                open: sheet_open(),
+                detents: vec![SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full],
+                initial_detent: sheet_detent_idx(),
+                viewport_height: 760.0,
+                title: Some(copy("Multi-Detent BottomSheet", pseudo)),
+                on_dismiss: move |_| sheet_open.set(false),
+                on_detent_change: move |d: SheetDetent| {
+                    let lbl = match d {
+                        SheetDetent::Peek => "Peek (25%)",
+                        SheetDetent::Half => "Half (50%)",
+                        SheetDetent::Full => "Full (92%)",
+                        SheetDetent::Custom(_) => "Custom",
+                    };
+                    sheet_detent_label.set(lbl.to_owned());
+                },
+                view {
+                    nve_style: TypedStyle::new()
+                        .flex_col()
+                        .align_items(FlexAlign::FlexStart)
+                        .gap(10.0),
+                    text {
+                        nve_style: TypedStyle::new().font_size(13.0).color(text_primary),
+                        "Active detent: {sheet_detent_label}"
+                    }
+                    Button {
+                        test_id: Some("ks-sheet-close".to_owned()),
+                        variant: ButtonVariant::Secondary,
+                        size: ButtonSize::Sm,
+                        on_press: move |_| sheet_open.set(false),
+                        text { "{copy(\"Close Sheet\", pseudo)}" }
                     }
                 }
             }

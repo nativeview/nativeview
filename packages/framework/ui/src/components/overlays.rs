@@ -1,22 +1,36 @@
 //! Accessible overlay components: [`Dialog`] / [`Modal`], [`Popover`], [`Tooltip`],
 //! and re-exported [`DropdownMenu`] / [`MenuItem`].
 
-use dioxus_core::EventHandler;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use dioxus_core::{use_drop, use_hook, EventHandler};
 use dioxus_core_macro::Props;
-use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nve_abi::{FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
+use nve_tables::tables::OverlayLayer;
 
 pub use crate::components::dropdown::{DropdownMenu, MenuItem};
+use crate::components::html_tables::OverlaySpec;
+use crate::components::interactive::with_pressable_states;
+use crate::components::overlay_close::use_close_latch;
 pub use crate::components::tooltip::Tooltip;
 use crate::focus::{
-    current_focused_id, notify_focus_scope, FocusTrap, FocusTrapAction, FocusableEntry,
+    current_focused_id, notify_focus_scope, use_focus_scope, FocusScope, FocusTrap,
+    FocusTrapAction, FocusableEntry,
 };
-use crate::components::overlay_close::use_close_latch;
 use crate::positioning::{
     compute_overlay_position, ComputedPosition, PositionOptions, Rect, Size, Viewport,
 };
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Layer};
+
+#[derive(Default)]
+struct DialogTrapCleanup {
+    active: bool,
+    previous_focus: Option<String>,
+    active_focus: Option<String>,
+}
 
 #[inline]
 pub(crate) fn resolve_anchored_position(
@@ -58,10 +72,37 @@ pub fn Dialog(
     children: Element,
 ) -> Element {
     let theme = use_theme();
+    let focus_scope: Option<Signal<FocusScope>> = use_hook(use_focus_scope);
+    let cleanup = use_hook(|| Rc::new(RefCell::new(DialogTrapCleanup::default())));
     let mut trap = use_signal(|| {
         FocusTrap::from_ids(focusable_ids.iter().cloned()).with_close_on_escape(close_on_escape)
     });
     let latch = use_close_latch(open);
+
+    // Release active focus-trap state if the dialog unmounts while open (Pass-4 P2-1).
+    let cleanup_drop = Rc::clone(&cleanup);
+    use_drop(move || {
+        let mut c = cleanup_drop.borrow_mut();
+        if !c.active {
+            return;
+        }
+        c.active = false;
+        let prev = c.previous_focus.take();
+        let active_id = c.active_focus.take();
+        drop(c);
+        if let Some(mut scope_sig) = focus_scope
+            && let Ok(mut scope) = scope_sig.try_write()
+        {
+            if let Some(prev_id) = prev {
+                scope.register(&prev_id);
+                scope.focus(&prev_id);
+            } else if let Some(aid) = active_id
+                && scope.active() == Some(aid.as_str())
+            {
+                scope.blur();
+            }
+        }
+    });
 
     // Sync focusable items and open/close lifecycle without triggering spurious render loops.
     {
@@ -79,8 +120,14 @@ pub fn Dialog(
         let prev = previous_focus.clone().or_else(current_focused_id);
         let initial_focus = {
             let mut t = trap.write_unchecked();
-            t.activate(prev).map(str::to_owned)
+            t.activate(prev.clone()).map(str::to_owned)
         };
+        {
+            let mut c = cleanup.borrow_mut();
+            c.active = true;
+            c.previous_focus = prev;
+            c.active_focus = initial_focus.clone();
+        }
         if let Some(ref fid) = initial_focus {
             notify_focus_scope(fid);
         }
@@ -92,6 +139,12 @@ pub fn Dialog(
             let mut t = trap.write_unchecked();
             t.deactivate()
         };
+        {
+            let mut c = cleanup.borrow_mut();
+            c.active = false;
+            c.previous_focus = None;
+            c.active_focus = None;
+        }
         if let Some(ref fid) = restored {
             notify_focus_scope(fid);
         }
@@ -109,7 +162,6 @@ pub fn Dialog(
     let dialog_id = id.as_deref().unwrap_or(base_id).to_owned();
     let trigger_id = format!("{base_id}-trigger");
     let close_btn_id = format!("{base_id}-close");
-    let backdrop_id = format!("{base_id}-backdrop");
     let title_id = title.as_ref().map(|_| format!("{base_id}-title"));
     let desc_id = description.as_ref().map(|_| format!("{base_id}-description"));
     let closedby = match (close_on_backdrop, close_on_escape) {
@@ -118,18 +170,23 @@ pub fn Dialog(
         _ => "none",
     };
 
-    let trigger_style = TypedStyle::new()
-        .padding_xy(theme.spacing.md, theme.spacing.sm)
-        .justify_content(FlexJustify::Center)
-        .align_items(FlexAlign::Center)
-        .surface(TypedSurfaceStyle {
-            background: theme.surface.base,
-            border_width: 1.0,
-            border_color: theme.border.default,
-            border_radius: theme.radius.md,
-            opacity: 1.0,
-            box_shadow: None,
-        });
+    let trigger_style = with_pressable_states(
+        TypedStyle::new()
+            .padding_xy(theme.spacing.md, theme.spacing.sm)
+            .justify_content(FlexJustify::Center)
+            .align_items(FlexAlign::Center)
+            .surface(TypedSurfaceStyle {
+                background: theme.surface.base,
+                border_width: 1.0,
+                border_color: theme.border.default,
+                border_radius: theme.radius.md,
+                opacity: 1.0,
+                box_shadow: None,
+            }),
+        &theme,
+        theme.surface.base,
+        false,
+    );
     let trigger_text_style = TypedStyle::new().text_style(TypedTextStyle {
         color: theme.text.primary,
         font_size: theme.typography.body.size,
@@ -138,26 +195,10 @@ pub fn Dialog(
         opacity: 1.0,
     });
 
-    let backdrop_style = TypedStyle::new()
-        .width_pct(100.0)
-        .height_pct(100.0)
-        .justify_content(FlexJustify::Center)
-        .align_items(FlexAlign::Center)
-        .padding(theme.spacing.xl)
-        .z_index(Layer::Modal.z())
-        .surface(TypedSurfaceStyle {
-            background: theme.scrim,
-            border_width: 0.0,
-            border_color: ColorRgba::TRANSPARENT,
-            border_radius: 0.0,
-            opacity: 1.0,
-            box_shadow: None,
-        });
-
     let panel_style = TypedStyle::new()
         .flex_col()
-        .min_width_px(320.0)
-        .max_width_px(560.0)
+        .min_width_px(300.0)
+        .max_width_px(520.0)
         .padding(theme.spacing.xl)
         .gap(theme.spacing.md)
         .z_index(Layer::Modal.z() + 1)
@@ -187,10 +228,6 @@ pub fn Dialog(
         opacity: 1.0,
     });
 
-    // Every dismissal path (close button, scrim, `Escape`, native `close`) funnels through here,
-    // gated by `CloseLatch` so same-batch app + native closes fire at most once per open period.
-    // `FocusTrap` deactivation and focus restoration run on `latch.closed` (actual `open: true ->
-    // false`) so a parent that vetoes close preserves active trap focus and `FocusScope` intact.
     let dismiss = move || -> bool {
         if !latch.is_open() {
             return false;
@@ -203,14 +240,19 @@ pub fn Dialog(
     };
 
     let active_focus = trap.read().active().map(str::to_owned);
-    let dialog_id_for_close = dialog_id.clone();
-    let dialog_table = super::html_tables::html_dialog_table(open, closedby.to_owned());
+    let controlled = on_open_change.is_some();
+    let dialog_table = super::html_tables::html_dialog_table(
+        open,
+        closedby.to_owned(),
+        OverlaySpec::modal(open, close_on_backdrop),
+        Vec::new(),
+    );
     let close_invoker = super::html_tables::html_invoker_table(
         Some("button".to_owned()),
         None,
         None,
-        Some("close".to_owned()),
-        Some(dialog_id_for_close),
+        (!controlled).then(|| "close".to_owned()),
+        (!controlled).then(|| dialog_id.clone()),
         None,
         None,
     );
@@ -218,11 +260,12 @@ pub fn Dialog(
         Some("button".to_owned()),
         None,
         None,
-        Some("show-modal".to_owned()),
-        Some(dialog_id.clone()),
+        (!controlled).then(|| "show-modal".to_owned()),
+        (!controlled).then(|| dialog_id.clone()),
         None,
         None,
     );
+    let cleanup_key = Rc::clone(&cleanup);
 
     let dialog_el = rsx! {
         view {
@@ -238,9 +281,6 @@ pub fn Dialog(
             tab_index: -1,
             nve_style: panel_style,
             onpress: move |ev: PressEvent| ev.stop_propagation(),
-            // Browser-initiated close (native `closedby` backdrop/`Esc`, form `method=dialog`),
-            // delivered target-only like the DOM `close`; gated by `CloseLatch` against same-batch
-            // app-driven closes.
             onclose: move |_: CustomEvent| {
                 let _ = dismiss();
             },
@@ -260,6 +300,7 @@ pub fn Dialog(
                             trap.write().handle_key(&data.key, data.shift)
                         {
                             ev.stop_propagation();
+                            cleanup_key.borrow_mut().active_focus = Some(next_id.clone());
                             notify_focus_scope(&next_id);
                             if let Some(handler) = on_focus_change {
                                 handler.call(Some(next_id));
@@ -271,6 +312,7 @@ pub fn Dialog(
             },
             if let Some(ref heading) = title {
                 text {
+                    id: title_id.clone(),
                     test_id: title_id.clone(),
                     nve_style: title_style,
                     "{heading}"
@@ -278,6 +320,7 @@ pub fn Dialog(
             }
             if let Some(ref desc) = description {
                 text {
+                    id: desc_id.clone(),
                     test_id: desc_id.clone(),
                     nve_style: desc_style,
                     "{desc}"
@@ -308,6 +351,7 @@ pub fn Dialog(
             view {
                 if let Some(ref trig) = trigger_label {
                     button {
+                        id: "{trigger_id}",
                         test_id: "{trigger_id}",
                         nve_table: trigger_invoker,
                         accessibility_role: "button",
@@ -329,20 +373,9 @@ pub fn Dialog(
         };
     }
 
-    // Controlled modal scrim wrapper preserving native Skia/Headless backdrop dismissal.
-    rsx! {
-        view {
-            test_id: "{backdrop_id}",
-            accessibility_role: "presentation",
-            nve_style: backdrop_style,
-            onpress: move |_| {
-                if close_on_backdrop {
-                    let _ = dismiss();
-                }
-            },
-            {dialog_el}
-        }
-    }
+    // Native top-layer modal (`OverlayLayer::Modal` + `<dialog>` `::backdrop` on Web,
+    // `LaidOutScene::overlays` scrim + hit-block on Skia) — zero in-flow backdrop wrapper!
+    dialog_el
 }
 
 /// Alias for [`Dialog`] supporting modal dialog ergonomics (`Modal { open: ... }`).
@@ -368,18 +401,18 @@ pub fn Popover(
     children: Element,
 ) -> Element {
     let theme = use_theme();
-    let mut focused = use_signal(|| false);
     let latch = use_close_latch(open);
 
     let base_id = test_id.as_deref().unwrap_or("nve-popover");
     let trigger_id = format!("{base_id}-trigger");
     let content_id = format!("{base_id}-content");
 
+    let resolved_opts = position_options.unwrap_or_default();
     let computed = resolve_anchored_position(
         anchor_rect,
         overlay_size,
         viewport,
-        position_options,
+        Some(resolved_opts.clone()),
         Size::new(240.0, 140.0),
     );
 
@@ -388,22 +421,23 @@ pub fn Popover(
         .gap(theme.spacing.xs)
         .merge_opt(nve_style.as_ref());
 
-    let trigger_style = TypedStyle::new()
-        .padding_xy(theme.spacing.md, theme.spacing.sm)
-        .justify_content(FlexJustify::Center)
-        .align_items(FlexAlign::Center)
-        .surface(TypedSurfaceStyle {
-            background: theme.surface.base,
-            border_width: if focused() { 2.0 } else { 1.0 },
-            border_color: if focused() {
-                theme.border.focus
-            } else {
-                theme.border.default
-            },
-            border_radius: theme.radius.md,
-            opacity: 1.0,
-            box_shadow: None,
-        });
+    let trigger_style = with_pressable_states(
+        TypedStyle::new()
+            .padding_xy(theme.spacing.md, theme.spacing.sm)
+            .justify_content(FlexJustify::Center)
+            .align_items(FlexAlign::Center)
+            .surface(TypedSurfaceStyle {
+                background: theme.surface.base,
+                border_width: 1.0,
+                border_color: theme.border.default,
+                border_radius: theme.radius.md,
+                opacity: 1.0,
+                box_shadow: None,
+            }),
+        &theme,
+        theme.surface.base,
+        false,
+    );
 
     let trigger_text_style = TypedStyle::new().text_style(TypedTextStyle {
         color: theme.text.primary,
@@ -415,6 +449,7 @@ pub fn Popover(
 
     let mut panel_style = TypedStyle::new()
         .flex_col()
+        .min_width_px(220.0)
         .padding(theme.spacing.md)
         .gap(theme.spacing.sm)
         .z_index(Layer::Popover.z())
@@ -435,7 +470,9 @@ pub fn Popover(
         }
     }
 
-    let pos_placement = computed.map(|p| p.placement.to_string());
+    let pos_placement = computed
+        .map(|p| p.placement.to_string())
+        .unwrap_or_else(|| resolved_opts.placement.to_string());
     let pos_x = computed.map(|p| format!("{:.2}", p.x));
     let pos_y = computed.map(|p| format!("{:.2}", p.y));
     let pos_flipped = computed.map(|p| if p.flipped { "true" } else { "false" }.to_owned());
@@ -444,20 +481,18 @@ pub fn Popover(
     let pos_arrow_y = computed.and_then(|p| p.arrow_y).map(|v| format!("{v:.2}"));
 
     let aria_expanded = if open { "true" } else { "false" };
+    let controlled = on_open_change.is_some();
 
     let popover_trigger_invoker = super::html_tables::html_invoker_table(
         Some("button".to_owned()),
         None,
         None,
-        Some("toggle-popover".to_owned()),
-        Some(content_id.clone()),
-        Some(content_id.clone()),
-        Some("toggle".to_owned()),
+        (!controlled).then(|| "toggle-popover".to_owned()),
+        (!controlled).then(|| content_id.clone()),
+        (!controlled).then(|| content_id.clone()),
+        (!controlled).then(|| "toggle".to_owned()),
     );
-    let mut popover_data = Vec::new();
-    if let Some(ref p) = pos_placement {
-        popover_data.push(("placement".to_owned(), p.clone()));
-    }
+    let mut popover_data = vec![("placement".to_owned(), pos_placement)];
     if let Some(ref x) = pos_x {
         popover_data.push(("x".to_owned(), x.clone()));
     }
@@ -476,14 +511,19 @@ pub fn Popover(
     if let Some(ref ay) = pos_arrow_y {
         popover_data.push(("arrow-y".to_owned(), ay.clone()));
     }
-    let popover_table =
-        super::html_tables::html_popover_table(popover_mode.to_owned(), open, popover_data);
+    let popover_table = super::html_tables::html_popover_table(
+        popover_mode.to_owned(),
+        open,
+        OverlaySpec::anchored(OverlayLayer::Popover, trigger_id.clone(), open, resolved_opts),
+        popover_data,
+    );
 
     rsx! {
         view {
             test_id: "{base_id}",
             nve_style: wrap_style,
             pressable {
+                id: "{trigger_id}",
                 test_id: "{trigger_id}",
                 nve_table: popover_trigger_invoker,
                 accessibility_role: "button",
@@ -491,8 +531,6 @@ pub fn Popover(
                 aria_controls: "{content_id}",
                 tab_index: 0,
                 nve_style: trigger_style,
-                onfocus: move |_| focused.set(true),
-                onblur: move |_| focused.set(false),
                 onpress: move |_| latch.toggle(on_open_change),
                 onkeydown: move |ev: KeyEvent| {
                     match ev.data().key.as_str() {

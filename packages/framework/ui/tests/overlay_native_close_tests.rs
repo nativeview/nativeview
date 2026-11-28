@@ -212,7 +212,10 @@ fn dropdown_native_close_syncs_open_and_aria_expanded_inside_dialog() {
 #[test]
 fn onclose_less_nested_overlay_close_never_reaches_enclosing_dialog() {
     let mut h = UiHarness::new(NestedOverlayApp);
-    h.custom("bare", "close", false);
+    assert!(
+        !h.try_custom("bare", "close", false),
+        "target-only close on an onclose-less node must not match any listener"
+    );
     assert_eq!(h.text_of("state"), "true|true|true|0");
     h.custom("bare", "close", true);
     assert_eq!(
@@ -433,12 +436,92 @@ fn dialog_close_latch_dedupes_same_batch_and_nested_escape_dismisses_inner_only(
     h.dispatch(&batch);
     assert_eq!(h.text_of("dlg-state"), "true:1/1|false:2/2|true:0/0");
 
-    // Same-batch backdrop press + native `close` on scrim Dialog: fires once.
+    // Top-layer scrim Dialog carries `OverlayLayer::Modal` + `OPEN | BACKDROP_SCRIM` (no in-flow
+    // backdrop wrapper), and same-batch Escape + native `close` fires once.
+    assert!(h.maybe_find("scrim-dlg-backdrop").is_none());
+    assert_eq!(
+        h.overlay_row(h.find("scrim-dlg")),
+        Some((
+            nve_tables::tables::OverlayLayer::Modal,
+            String::new(),
+            nve_tables::tables::OverlayFlags::OPEN
+                | nve_tables::tables::OverlayFlags::BACKDROP_SCRIM,
+        ))
+    );
     batch.clear();
-    h.push_press(&mut batch, "scrim-dlg-backdrop");
+    h.push_keydown(&mut batch, "scrim-dlg", "Escape", false);
     h.push_custom(&mut batch, "scrim-dlg", "close", false);
     h.dispatch(&batch);
     assert_eq!(h.text_of("dlg-state"), "true:1/1|false:2/2|false:1/1");
+}
+
+#[component]
+fn DialogUnmountDropBody() -> Element {
+    let mut mounted = use_signal(|| true);
+    let mut with_prev = use_signal(|| true);
+    let scope_active = use_focus_scope()
+        .and_then(|s| s.read().active().map(str::to_owned))
+        .unwrap_or_else(|| "none".into());
+    rsx! {
+        Col {
+            if mounted() {
+                Dialog {
+                    open: true,
+                    test_id: "drop-dlg",
+                    focusable_ids: vec!["dlg-first".into(), "dlg-second".into()],
+                    previous_focus: if with_prev() { Some("launcher-btn".into()) } else { None },
+                    text { "Mounted while open" }
+                }
+            }
+            pressable {
+                test_id: "unmount-dlg",
+                onpress: move |_| mounted.set(false),
+                text { "Unmount" }
+            }
+            pressable {
+                test_id: "remount-no-prev",
+                onpress: move |_| {
+                    with_prev.set(false);
+                    mounted.set(true);
+                },
+                text { "RemountNoPrev" }
+            }
+            text { test_id: "drop-scope-active", "{scope_active}" }
+        }
+    }
+}
+
+#[component]
+fn DialogUnmountDropApp() -> Element {
+    rsx! {
+        ThemeProvider {
+            theme: Theme::LIGHT,
+            FocusScopeProvider { DialogUnmountDropBody {} }
+        }
+    }
+}
+
+/// Pass-4 P2-1: unmounting a `Dialog` while `open == true` must clean up `FocusScope` via
+/// `use_drop` (restoring `previous_focus`, or blurring the trap's active ID if none existed).
+#[test]
+fn dialog_unmount_while_open_restores_focus_scope_via_use_drop() {
+    let mut h = UiHarness::new(DialogUnmountDropApp);
+    // Initial render activates trap -> `dlg-first` active in FocusScope.
+    h.render();
+    assert_eq!(h.text_of("drop-scope-active"), "dlg-first");
+
+    // Unmount Dialog WITHOUT closing `open` first -> `use_drop` restores `launcher-btn`!
+    h.press("unmount-dlg");
+    assert!(h.maybe_find("drop-dlg").is_none());
+    assert_eq!(h.text_of("drop-scope-active"), "launcher-btn");
+
+    // Remount with `previous_focus: None` (clears prior focus by blurring first if not set? Note
+    // `current_focused_id()` is `launcher-btn`, so Dialog restores `launcher-btn` on unmount).
+    h.press("remount-no-prev");
+    h.render();
+    assert_eq!(h.text_of("drop-scope-active"), "dlg-first");
+    h.press("unmount-dlg");
+    assert_eq!(h.text_of("drop-scope-active"), "launcher-btn");
 }
 
 #[component]

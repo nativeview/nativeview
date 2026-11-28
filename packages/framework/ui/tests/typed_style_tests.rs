@@ -147,18 +147,17 @@ fn nve_ui_components_merge_style_overrides_and_reset_all_state_transitions_clean
     assert_eq!(h.bg(btn), Theme::LIGHT.status.accent.solid);
     assert_eq!(h.raw_str(btn, "style"), None);
 
-    // 2. Focus -> border_width=2.0 while user override padding=20 & radius=22 stay intact!
-    h.focus("styled-btn");
-    assert_eq!(h.border_width(btn), 2.0);
-    assert_eq!(h.border_color(btn), Theme::LIGHT.border.focus);
-    assert_eq!(h.padding(btn), EdgeInsets::all(20.0));
-    assert_eq!(h.border_radius(btn), 22.0);
-
-    // Blur -> the border resets cleanly to the resting filled-control boundary.
-    h.blur("styled-btn");
+    // 2. Declarative StateRules + CursorKind attach alongside user override padding=20 & radius=22.
+    assert_eq!(h.cursor(btn), Some(nve_tables::interaction::CursorKind::Pointer));
+    assert!(h.has_state_rule(btn, nve_tables::interaction::InteractionState::HOVER));
+    assert!(h.has_state_rule(btn, nve_tables::interaction::InteractionState::ACTIVE));
+    assert!(h.has_state_rule(btn, nve_tables::interaction::InteractionState::FOCUS_VISIBLE));
+    assert!(h.has_state_rule(btn, nve_tables::interaction::InteractionState::DISABLED));
     let resting = nve_ui::button_colors(&Theme::LIGHT, ButtonVariant::Primary, false, false);
     assert_eq!(h.border_width(btn), resting.border_width);
     assert_eq!(h.border_color(btn), resting.border);
+    assert_eq!(h.padding(btn), EdgeInsets::all(20.0));
+    assert_eq!(h.border_radius(btn), 22.0);
 
     // 3. Disabled -> opacity=0.5, re-enable -> opacity=1.0 (override stays intact throughout).
     h.press("toggle-disabled");

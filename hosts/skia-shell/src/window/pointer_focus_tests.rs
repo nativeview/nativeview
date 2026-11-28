@@ -586,3 +586,142 @@ fn unhandled_tab_falls_through_to_keydown_when_no_focusable_nodes() {
     assert!(handled, "Tab with zero focusable nodes must fall through to KeyDown");
     assert_eq!(session.app().keys.as_slice(), &["Tab"]);
 }
+
+#[test]
+fn top_layer_modal_backdrop_and_popover_outside_click_emit_close_events() {
+    use nve_tables::tables::{DebugId, Overlay, OverlayFlags, OverlayLayer, Position};
+
+    struct OverlayDismissApp {
+        store: NodeStore,
+        encoder: WireEncoder,
+        changes: ChangeSet,
+        init: bool,
+        modal_open: bool,
+        popover_open: bool,
+        buf: Vec<u8>,
+        closed_nodes: Vec<(NodeId, bool)>,
+    }
+    impl DesktopApp for OverlayDismissApp {
+        fn generation(&self) -> u64 {
+            1
+        }
+        fn render(&mut self, _: FrameId) -> &[u8] {
+            let mut tx = self.store.tx();
+            let trig = NodeId::new(20, 0);
+            let pop = NodeId::new(21, 0);
+            let dlg = NodeId::new(22, 0);
+            if !self.init {
+                for id in [trig, pop, dlg] {
+                    let _ = tx.create_at(id);
+                }
+                tx.edit::<Layout>(trig)
+                    .position(Position::Absolute)
+                    .inset_left(Length::points(20.0))
+                    .inset_top(Length::points(20.0))
+                    .width(Length::points(80.0))
+                    .height(Length::points(30.0));
+                tx.edit::<DebugId>(trig).id("pop-trig");
+                tx.edit::<Interaction>(trig)
+                    .listeners(EventSet::one(InteractionEvent::Press));
+                tx.edit::<Layout>(pop)
+                    .position(Position::Fixed)
+                    .width(Length::points(100.0))
+                    .height(Length::points(60.0));
+                tx.edit::<Layout>(dlg)
+                    .position(Position::Fixed)
+                    .width(Length::points(120.0))
+                    .height(Length::points(80.0));
+                tx.set_children(NodeId::ROOT, &[trig, pop, dlg]);
+                self.init = true;
+            }
+            tx.edit::<Overlay>(pop)
+                .layer(OverlayLayer::Popover)
+                .anchor_id("pop-trig")
+                .options(if self.popover_open {
+                    OverlayFlags::OPEN | OverlayFlags::FLIP | OverlayFlags::SHIFT
+                } else {
+                    OverlayFlags::NONE
+                });
+            tx.edit::<Overlay>(dlg)
+                .layer(OverlayLayer::Modal)
+                .options(if self.modal_open {
+                    OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM
+                } else {
+                    OverlayFlags::NONE
+                });
+            tx.commit_into(&mut self.changes);
+            self.buf.clear();
+            self.encoder.encode(&self.store, &self.changes, &mut self.buf);
+            &self.buf
+        }
+        fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+            let mut any = false;
+            for ev in events.iter() {
+                if ev.is_custom() && ev.custom_name() == "close" {
+                    self.closed_nodes.push((ev.node(), ev.bubbles()));
+                    if ev.node() == NodeId::new(22, 0) {
+                        self.modal_open = false;
+                    }
+                    if ev.node() == NodeId::new(21, 0) {
+                        self.popover_open = false;
+                    }
+                    any = true;
+                }
+            }
+            any
+        }
+        fn apply_hot_patch(&mut self, _: &[u8]) -> bool {
+            false
+        }
+        fn reload(&mut self, _: &Path, _: SurfaceId) -> Result<u64, DesktopHostError> {
+            Ok(1)
+        }
+    }
+
+    register_core_tables();
+    let mut session = DesktopSession::new(
+        OverlayDismissApp {
+            store: NodeStore::new(),
+            encoder: WireEncoder::default(),
+            changes: ChangeSet::default(),
+            init: false,
+            modal_open: true,
+            popover_open: true,
+            buf: Vec::new(),
+            closed_nodes: Vec::new(),
+        },
+        SurfaceId::ROOT,
+        Viewport {
+            width: 400.0,
+            height: 300.0,
+            scale_factor: 1.0,
+        },
+        ColorRgba::BLACK,
+        false,
+    );
+    session.render_and_rasterize().expect("initial rasterize");
+
+    // 1. Click outside centered modal (400x300, modal 120x80 at 140..260, 110..190) -> closes modal only!
+    session
+        .handle_pointer_down_logical(5.0, 5.0, 0, ModifiersState::empty())
+        .expect("modal backdrop pointer down");
+    assert_eq!(session.app().closed_nodes, vec![(NodeId::new(22, 0), false)]);
+    assert!(!session.app().modal_open);
+    assert!(session.app().popover_open);
+
+    // 2. Click on popover's own anchor trigger (20..100, 20..50) -> does NOT light-dismiss on down.
+    session
+        .handle_pointer_down_logical(40.0, 30.0, 0, ModifiersState::empty())
+        .expect("popover anchor pointer down");
+    assert!(session.app().popover_open);
+
+    // 3. Click outside popover and outside anchor -> light-dismisses popover!
+    session
+        .handle_pointer_down_logical(350.0, 250.0, 0, ModifiersState::empty())
+        .expect("popover outside pointer down");
+    assert_eq!(
+        session.app().closed_nodes,
+        vec![(NodeId::new(22, 0), false), (NodeId::new(21, 0), false)]
+    );
+    assert!(!session.app().popover_open);
+}

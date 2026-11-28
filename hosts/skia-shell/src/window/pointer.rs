@@ -8,7 +8,9 @@ use nve_abi::{
 };
 use nve_backend_skia::FocusModality;
 use nve_store::NodeStore;
-use nve_tables::tables::{Interaction, PointerCaptureMode};
+use nve_tables::tables::{
+    DebugId, Interaction, Overlay, OverlayFlags, OverlayLayer, PointerCaptureMode,
+};
 use winit::event::MouseButton;
 use winit::keyboard::ModifiersState;
 
@@ -103,10 +105,10 @@ fn has_direct_listener(store: &NodeStore, id: NodeId, ev: InteractionEvent) -> b
         .is_some_and(|i| i.listeners().contains(ev))
 }
 
-fn has_ancestor_listener(store: &NodeStore, start: NodeId, ev: InteractionEvent) -> bool {
+fn any_ancestor(store: &NodeStore, start: NodeId, mut pred: impl FnMut(NodeId) -> bool) -> bool {
     let mut cur = start;
     for _ in 0..256 {
-        if has_direct_listener(store, cur, ev) {
+        if pred(cur) {
             return true;
         }
         let Some(parent) = store.parent(cur) else {
@@ -118,6 +120,23 @@ fn has_ancestor_listener(store: &NodeStore, start: NodeId, ev: InteractionEvent)
         cur = parent;
     }
     false
+}
+
+fn has_ancestor_listener(store: &NodeStore, start: NodeId, ev: InteractionEvent) -> bool {
+    any_ancestor(store, start, |cur| has_direct_listener(store, cur, ev))
+}
+
+fn is_node_within(store: &NodeStore, start: NodeId, ancestor: NodeId) -> bool {
+    any_ancestor(store, start, |cur| cur == ancestor)
+}
+
+fn is_within_anchor(store: &NodeStore, start: NodeId, anchor_id: &str) -> bool {
+    !anchor_id.is_empty()
+        && any_ancestor(store, start, |cur| {
+            store
+                .try_row::<DebugId>(cur)
+                .is_some_and(|d| d.id() == anchor_id)
+        })
 }
 
 impl<A: DesktopApp> DesktopSession<A> {
@@ -253,6 +272,51 @@ impl<A: DesktopApp> DesktopSession<A> {
             .backend()
             .hit_test_interaction(self.replica.store(), x, y)
             .or_else(|| self.replica.backend().hit_test(self.replica.store(), x, y));
+
+        // Top-layer overlay dismissal on primary pointer down outside the topmost open overlay:
+        // - Modal with `BACKDROP_SCRIM` when `hit.is_none()` (backdrop hit): target-only `close`.
+        // - `Popover` / `Menu` outside both the overlay and its own anchor trigger: light dismiss.
+        {
+            let store = self.replica.store();
+            let overlays = self.replica.backend().layout_tree().scene().open_overlays();
+            for ro in overlays.iter().rev() {
+                if hit.is_some_and(|h| is_node_within(store, h, ro.node)) {
+                    break;
+                }
+                if ro.is_modal {
+                    if hit.is_none()
+                        && store
+                            .try_row::<Overlay>(ro.node)
+                            .is_some_and(|ov| ov.options().contains(OverlayFlags::BACKDROP_SCRIM))
+                    {
+                        events.push_custom_with_flags(
+                            self.surface_id,
+                            ro.node,
+                            ts,
+                            "close",
+                            &[],
+                            EventFlags::NO_BUBBLE,
+                        );
+                    }
+                    break;
+                }
+                if matches!(ro.layer, OverlayLayer::Popover | OverlayLayer::Menu) {
+                    let on_anchor = store.try_row::<Overlay>(ro.node).is_some_and(|ov| {
+                        hit.is_some_and(|h| is_within_anchor(store, h, ov.anchor_id()))
+                    });
+                    if !on_anchor {
+                        events.push_custom_with_flags(
+                            self.surface_id,
+                            ro.node,
+                            ts,
+                            "close",
+                            &[],
+                            EventFlags::NO_BUBBLE,
+                        );
+                    }
+                }
+            }
+        }
 
         let mut visual_changed = {
             let (store, backend) = self.replica.store_and_backend_mut();

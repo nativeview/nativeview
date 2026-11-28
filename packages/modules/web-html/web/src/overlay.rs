@@ -60,11 +60,21 @@ mod live {
 export function nve_supports_dialog_closedby() {
   return typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype;
 }
-export function nve_sync_popover_state(el, open) {
+export function nve_sync_popover_state(el, open, anchorId) {
   if (!el || !el.isConnected) return;
   try {
-    if (open && typeof el.showPopover === 'function' && !el.matches(':popover-open')) el.showPopover();
-    else if (!open && typeof el.hidePopover === 'function' && el.matches(':popover-open')) el.hidePopover();
+    if (open && typeof el.showPopover === 'function' && !el.matches(':popover-open')) {
+      const src = anchorId ? document.getElementById(anchorId) : null;
+      if (src) {
+        try {
+          el.showPopover({ source: src });
+          return;
+        } catch (_) {}
+      }
+      el.showPopover();
+    } else if (!open && typeof el.hidePopover === 'function' && el.matches(':popover-open')) {
+      el.hidePopover();
+    }
   } catch (_) {}
 }
 export function nve_toggle_event_closed(ev) {
@@ -73,7 +83,7 @@ export function nve_toggle_event_closed(ev) {
 ")]
     extern "C" {
         fn nve_supports_dialog_closedby() -> bool;
-        fn nve_sync_popover_state(el: &web_sys::Element, open: bool);
+        fn nve_sync_popover_state(el: &web_sys::Element, open: bool, anchor_id: &str);
         fn nve_toggle_event_closed(ev: &web_sys::Event) -> bool;
     }
 
@@ -133,7 +143,8 @@ export function nve_toggle_event_closed(ev) {
                     .is_some_and(|ov| ov.layer() == OverlayLayer::Modal);
             sync_dialog_open_state(dialog, overlay_open.unwrap_or(row.open()), modal);
         } else if row.popover().is_some() {
-            nve_sync_popover_state(el, overlay_open.unwrap_or(row.data_nve_open()));
+            let anchor_id = overlay.as_ref().map(|ov| ov.anchor_id()).unwrap_or("");
+            nve_sync_popover_state(el, overlay_open.unwrap_or(row.data_nve_open()), anchor_id);
         }
     }
 

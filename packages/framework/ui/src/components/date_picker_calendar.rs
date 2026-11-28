@@ -5,10 +5,13 @@ use dioxus_core::EventHandler;
 use nve_abi::{FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 use nve_i18n::{CalendarDate, NameWidth};
+use nve_tables::tables::OverlayLayer;
 
 use crate::components::date_picker_grid::CalendarMonthGrid;
-use crate::positioning::ComputedPosition;
+use crate::components::html_tables::OverlaySpec;
+use crate::components::interactive::with_pressable_states;
 use crate::components::roles::{calendar_day_colors, ControlColors};
+use crate::positioning::{ComputedPosition, PositionOptions};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{Layer, Theme};
 
@@ -29,21 +32,25 @@ pub(crate) struct CalendarCallbacks {
     pub on_next: EventHandler<()>,
     pub on_select: EventHandler<CalendarDate>,
     pub on_grid_key: EventHandler<(String, bool)>,
+    pub on_hover_date: Option<EventHandler<CalendarDate>>,
+    pub on_close: EventHandler<()>,
 }
 
 /// Shared accessible calendar dialog renderer (`role="dialog"`, localized header, prev/next
 /// controls, localized weekday headers ordered by `first_day_of_week`, 6×7 `role="grid"` /
-/// `role="gridcell"`, and optional `compute_overlay_position` collision-flipping geometry).
+/// `role="gridcell"`, top-layer `popover="auto"` + `OverlayLayer::Popover` anchoring).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_calendar_dialog(
     base_id: &str,
     grid: &CalendarMonthGrid,
     weekday_width: NameWidth,
+    pos_opts: PositionOptions,
     computed: Option<ComputedPosition>,
     theme: &Theme,
     disabled: bool,
     cb: CalendarCallbacks,
 ) -> Element {
+    let trigger_id = format!("{base_id}-trigger");
     let dialog_id = format!("{base_id}-dialog");
     let month_label_id = format!("{base_id}-month-label");
     let grid_id = format!("{base_id}-grid");
@@ -78,19 +85,24 @@ pub(crate) fn render_calendar_dialog(
         .justify_content(FlexJustify::SpaceBetween)
         .align_items(FlexAlign::Center)
         .gap(theme.spacing.sm);
-    let nav_btn_style = TypedStyle::new()
-        .width_px(30.0)
-        .height_px(30.0)
-        .justify_content(FlexJustify::Center)
-        .align_items(FlexAlign::Center)
-        .surface(TypedSurfaceStyle {
-            background: theme.surface.base,
-            border_width: 1.0,
-            border_color: theme.border.default,
-            border_radius: theme.radius.sm,
-            opacity: if disabled { 0.45 } else { 1.0 },
-            box_shadow: None,
-        });
+    let nav_btn_style = with_pressable_states(
+        TypedStyle::new()
+            .width_px(30.0)
+            .height_px(30.0)
+            .justify_content(FlexJustify::Center)
+            .align_items(FlexAlign::Center)
+            .surface(TypedSurfaceStyle {
+                background: theme.surface.base,
+                border_width: 1.0,
+                border_color: theme.border.default,
+                border_radius: theme.radius.sm,
+                opacity: if disabled { 0.45 } else { 1.0 },
+                box_shadow: None,
+            }),
+        theme,
+        theme.surface.base,
+        disabled,
+    );
     let nav_text_style = TypedStyle::new().text_style(TypedTextStyle {
         color: theme.text.primary,
         font_size: theme.typography.ui.size,
@@ -154,33 +166,39 @@ pub(crate) fn render_calendar_dialog(
                     let cell_date = cell.date;
                     let cell_disabled = disabled || cell.is_disabled;
                     let is_endpoint = cell.is_selected || cell.is_range_start || cell.is_range_end;
-                    let ControlColors { bg, fg, border_width: border_w, border: border_col } = calendar_day_colors(
+                    let ControlColors { bg, fg, border_width: border_w, border: border_col } =
+                        calendar_day_colors(
+                            theme,
+                            is_endpoint,
+                            cell.is_in_range,
+                            cell.is_today,
+                            cell.is_focused,
+                            cell_disabled || !cell.in_current_month,
+                        );
+                    let cell_style = with_pressable_states(
+                        TypedStyle::new()
+                            .width_px(34.0)
+                            .height_px(34.0)
+                            .justify_content(FlexJustify::Center)
+                            .align_items(FlexAlign::Center)
+                            .surface(TypedSurfaceStyle {
+                                background: bg,
+                                border_width: border_w,
+                                border_color: border_col,
+                                border_radius: theme.radius.sm,
+                                opacity: if cell_disabled {
+                                    0.35
+                                } else if !cell.in_current_month {
+                                    0.55
+                                } else {
+                                    1.0
+                                },
+                                box_shadow: None,
+                            }),
                         theme,
-                        is_endpoint,
-                        cell.is_in_range,
-                        cell.is_today,
-                        cell.is_focused,
-                        cell_disabled || !cell.in_current_month,
+                        bg,
+                        cell_disabled,
                     );
-                    let cell_style = TypedStyle::new()
-                        .width_px(34.0)
-                        .height_px(34.0)
-                        .justify_content(FlexJustify::Center)
-                        .align_items(FlexAlign::Center)
-                        .surface(TypedSurfaceStyle {
-                            background: bg,
-                            border_width: border_w,
-                            border_color: border_col,
-                            border_radius: theme.radius.sm,
-                            opacity: if cell_disabled {
-                                0.35
-                            } else if !cell.in_current_month {
-                                0.55
-                            } else {
-                                1.0
-                            },
-                            box_shadow: None,
-                        });
                     let cell_text_style = TypedStyle::new().text_style(TypedTextStyle {
                         color: fg,
                         font_size: theme.typography.ui.size,
@@ -199,6 +217,7 @@ pub(crate) fn render_calendar_dialog(
                     let focused_str = if cell.is_focused { "true" } else { "false" };
                     let on_select = cb.on_select;
                     let on_grid_key = cb.on_grid_key;
+                    let on_hover_date = cb.on_hover_date;
                     let cell_data = super::html_tables::html_data_attrs(vec![
                         ("date".to_owned(), iso.clone()),
                         ("in-month".to_owned(), in_month_str.to_owned()),
@@ -221,6 +240,11 @@ pub(crate) fn render_calendar_dialog(
                             tab_index: if cell.is_focused && !cell_disabled { 0 } else { -1 },
                             nve_table: cell_data,
                             nve_style: cell_style,
+                            onpointerenter: move |_| {
+                                if !cell_disabled && let Some(handler) = on_hover_date {
+                                    handler.call(cell_date);
+                                }
+                            },
                             onpress: move |_| {
                                 if !cell_disabled {
                                     on_select.call(cell_date);
@@ -250,7 +274,9 @@ pub(crate) fn render_calendar_dialog(
         })
         .collect();
 
-    let pos_placement = computed.map(|p| p.placement.to_string());
+    let pos_placement = computed
+        .map(|p| p.placement.to_string())
+        .unwrap_or_else(|| pos_opts.placement.to_string());
     let pos_x = computed.map(|p| format!("{:.2}", p.x));
     let pos_y = computed.map(|p| format!("{:.2}", p.y));
     let pos_flipped = computed.map(|p| if p.flipped { "true" } else { "false" }.to_owned());
@@ -260,24 +286,33 @@ pub(crate) fn render_calendar_dialog(
     let on_prev = cb.on_prev;
     let on_next = cb.on_next;
     let on_grid_key = cb.on_grid_key;
-    let mut cal_data = Vec::new();
-    if let Some(ref p) = pos_placement { cal_data.push(("placement".to_owned(), p.clone())); }
+    let on_close = cb.on_close;
+    let mut cal_data = vec![("placement".to_owned(), pos_placement)];
     if let Some(ref x) = pos_x { cal_data.push(("x".to_owned(), x.clone())); }
     if let Some(ref y) = pos_y { cal_data.push(("y".to_owned(), y.clone())); }
     if let Some(ref f) = pos_flipped { cal_data.push(("flipped".to_owned(), f.clone())); }
     if let Some(ref s) = pos_shifted { cal_data.push(("shifted".to_owned(), s.clone())); }
     if let Some(ref ax) = pos_arrow_x { cal_data.push(("arrow-x".to_owned(), ax.clone())); }
     if let Some(ref ay) = pos_arrow_y { cal_data.push(("arrow-y".to_owned(), ay.clone())); }
-    let cal_table = super::html_tables::html_data_attrs(cal_data);
+    let cal_table = super::html_tables::html_popover_table(
+        "auto".to_owned(),
+        true,
+        OverlaySpec::anchored(OverlayLayer::Popover, trigger_id, true, pos_opts),
+        cal_data,
+    );
 
     rsx! {
         view {
+            id: "{dialog_id}",
             test_id: "{dialog_id}",
             accessibility_role: "dialog",
             aria_labelledby: "{month_label_id}",
             tab_index: -1,
             nve_table: cal_table,
             nve_style: dialog_style,
+            onclose: move |_: CustomEvent| {
+                on_close.call(());
+            },
             view {
                 test_id: format!("{base_id}-header"),
                 nve_style: header_style,
@@ -292,6 +327,7 @@ pub(crate) fn render_calendar_dialog(
                     text { nve_style: nav_text_style.clone(), "<" }
                 }
                 text {
+                    id: "{month_label_id}",
                     test_id: "{month_label_id}",
                     aria_live: "polite",
                     nve_style: title_style,
@@ -309,6 +345,7 @@ pub(crate) fn render_calendar_dialog(
                 }
             }
             view {
+                id: "{grid_id}",
                 test_id: "{grid_id}",
                 accessibility_role: "grid",
                 aria_labelledby: "{month_label_id}",
@@ -334,7 +371,6 @@ pub(crate) fn render_calendar_dialog(
 
 pub(crate) fn build_trigger_styles(
     theme: &Theme,
-    focused: bool,
     disabled: bool,
     has_value: bool,
 ) -> (TypedStyle, TypedStyle, TypedStyle, TypedStyle) {
@@ -346,20 +382,30 @@ pub(crate) fn build_trigger_styles(
         text_align: TextAlign::Left,
         opacity: 1.0,
     });
-    let trigger_style = TypedStyle::new()
-        .flex_row()
-        .justify_content(FlexJustify::SpaceBetween)
-        .align_items(FlexAlign::Center)
-        .min_height_px(38.0)
-        .padding_xy(theme.spacing.md, theme.spacing.sm)
-        .surface(TypedSurfaceStyle {
-            background: if disabled { theme.surface.subtle } else { theme.surface.base },
-            border_width: if focused && !disabled { 2.0 } else { 1.0 },
-            border_color: if focused && !disabled { theme.border.focus } else { theme.border.strong },
-            border_radius: theme.radius.md,
-            opacity: if disabled { 0.55 } else { 1.0 },
-            box_shadow: None,
-        });
+    let trig_bg = if disabled {
+        theme.surface.subtle
+    } else {
+        theme.surface.base
+    };
+    let trigger_style = with_pressable_states(
+        TypedStyle::new()
+            .flex_row()
+            .justify_content(FlexJustify::SpaceBetween)
+            .align_items(FlexAlign::Center)
+            .min_height_px(38.0)
+            .padding_xy(theme.spacing.md, theme.spacing.sm)
+            .surface(TypedSurfaceStyle {
+                background: trig_bg,
+                border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
+                border_color: theme.border.strong,
+                border_radius: theme.radius.md,
+                opacity: if disabled { 0.55 } else { 1.0 },
+                box_shadow: None,
+            }),
+        theme,
+        trig_bg,
+        disabled,
+    );
     let trigger_text_style = TypedStyle::new().text_style(TypedTextStyle {
         color: if has_value { theme.text.primary } else { theme.text.tertiary },
         font_size: theme.typography.body.size,

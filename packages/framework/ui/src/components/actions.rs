@@ -5,6 +5,7 @@ use dioxus_core_macro::Props;
 use nve_abi::{FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 
+use crate::components::interactive::with_pressable_states;
 use crate::components::roles::{badge_colors, button_colors, ControlColors};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Theme};
@@ -94,29 +95,33 @@ pub fn Button(
     children: Element,
 ) -> Element {
     let theme = use_theme();
-    let mut focused = use_signal(|| false);
     let blocked = disabled || loading;
 
     let ControlColors { bg, fg, border_width: bw, border: bc } =
-        button_colors(&theme, variant, focused(), blocked);
+        button_colors(&theme, variant, false, blocked);
     let (min_h, pad_x, pad_y, font_size) = button_metrics(&theme, size);
 
-    let btn_style = TypedStyle::new()
-        .flex_row()
-        .justify_content(FlexJustify::Center)
-        .align_items(FlexAlign::Center)
-        .gap(theme.spacing.xs)
-        .min_height_px(min_h)
-        .padding_xy(pad_x, pad_y)
-        .surface(TypedSurfaceStyle {
-            background: bg,
-            border_width: bw,
-            border_color: bc,
-            border_radius: theme.radius.md,
-            opacity: if blocked { 0.5 } else { 1.0 },
-            box_shadow: None,
-        })
-        .merge_opt(nve_style.as_ref());
+    let btn_style = with_pressable_states(
+        TypedStyle::new()
+            .flex_row()
+            .justify_content(FlexJustify::Center)
+            .align_items(FlexAlign::Center)
+            .gap(theme.spacing.xs)
+            .min_height_px(min_h)
+            .padding_xy(pad_x, pad_y)
+            .surface(TypedSurfaceStyle {
+                background: bg,
+                border_width: bw,
+                border_color: bc,
+                border_radius: theme.radius.md,
+                opacity: if blocked { 0.5 } else { 1.0 },
+                box_shadow: None,
+            }),
+        &theme,
+        bg,
+        blocked,
+    )
+    .merge_opt(nve_style.as_ref());
 
     let text_style = TypedStyle::new().text_style(TypedTextStyle {
         color: fg,
@@ -152,8 +157,6 @@ pub fn Button(
             disabled: blocked,
             tab_index: tab_index,
             nve_style: btn_style,
-            onfocus: move |_| focused.set(true),
-            onblur: move |_| focused.set(false),
             onpress: move |_| {
                 if !blocked && let Some(handler) = on_press_click {
                     handler.call(());
@@ -208,11 +211,10 @@ pub fn IconButton(
     #[props(default)] children: Option<Element>,
 ) -> Element {
     let theme = use_theme();
-    let mut focused = use_signal(|| false);
     let blocked = disabled || loading;
 
     let ControlColors { bg, fg, border_width: bw, border: bc } =
-        button_colors(&theme, variant, focused(), blocked);
+        button_colors(&theme, variant, false, blocked);
     let dim = match size {
         ButtonSize::Sm => 28.0,
         ButtonSize::Md => 36.0,
@@ -224,20 +226,25 @@ pub fn IconButton(
         ButtonSize::Lg => theme.typography.title.size,
     };
 
-    let btn_style = TypedStyle::new()
-        .width_px(dim)
-        .height_px(dim)
-        .justify_content(FlexJustify::Center)
-        .align_items(FlexAlign::Center)
-        .surface(TypedSurfaceStyle {
-            background: bg,
-            border_width: bw,
-            border_color: bc,
-            border_radius: theme.radius.md,
-            opacity: if blocked { 0.5 } else { 1.0 },
-            box_shadow: None,
-        })
-        .merge_opt(nve_style.as_ref());
+    let btn_style = with_pressable_states(
+        TypedStyle::new()
+            .width_px(dim)
+            .height_px(dim)
+            .justify_content(FlexJustify::Center)
+            .align_items(FlexAlign::Center)
+            .surface(TypedSurfaceStyle {
+                background: bg,
+                border_width: bw,
+                border_color: bc,
+                border_radius: theme.radius.md,
+                opacity: if blocked { 0.5 } else { 1.0 },
+                box_shadow: None,
+            }),
+        &theme,
+        bg,
+        blocked,
+    )
+    .merge_opt(nve_style.as_ref());
 
     let text_style = TypedStyle::new().text_style(TypedTextStyle {
         color: fg,
@@ -273,8 +280,6 @@ pub fn IconButton(
             disabled: blocked,
             tab_index: tab_index,
             nve_style: btn_style,
-            onfocus: move |_| focused.set(true),
-            onblur: move |_| focused.set(false),
             onpress: move |_| {
                 if !blocked && let Some(handler) = on_press_click {
                     handler.call(());

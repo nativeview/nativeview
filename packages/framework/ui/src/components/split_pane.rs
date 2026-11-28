@@ -3,14 +3,24 @@
 //! pointer drag deltas, and accessible keyboard (`Arrow`/`Home`/`End`/`Enter`/`Space`)
 //! separator resizing.
 
-use dioxus_core::EventHandler;
+use dioxus_core::{use_hook, EventHandler};
 use dioxus_core_macro::Props;
+use dioxus_signals::CopyValue;
 use nve_abi::{FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 
+use crate::components::interactive::hover_bg;
 use crate::focus::Orientation;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::use_theme;
+
+#[derive(Default, Clone, Copy)]
+struct SplitDragState {
+    dragging: bool,
+    last_axis_pos: f32,
+    total_delta: f32,
+    suppress_next_press: bool,
+}
 
 /// Size constraint expressed either in logical pixels or as a fraction (`0.0..=1.0`) of the
 /// usable split axis.
@@ -380,7 +390,7 @@ pub fn SplitPane(
     secondary: Element,
 ) -> Element {
     let theme = use_theme();
-    let mut divider_focused = use_signal(|| false);
+    let mut drag = use_hook(|| CopyValue::new(SplitDragState::default()));
     let mut state = use_signal(|| {
         let mut s = SplitPaneState::new(orientation, container_size, initial_ratio)
             .with_divider_size(divider_size)
@@ -470,21 +480,28 @@ pub fn SplitPane(
             .width_pct(100.0)
             .height_px(divider_size)
     };
+    let divider_hover = hover_bg(&theme, theme.border.strong);
+    let divider_active = theme.border.focus;
     let divider_style = divider_base
         .justify_content(FlexJustify::Center)
         .align_items(FlexAlign::Center)
+        .capture_on_primary_down()
+        .cursor(if is_horiz {
+            CursorKind::ColResize
+        } else {
+            CursorKind::RowResize
+        })
         .surface(TypedSurfaceStyle {
-            background: if divider_focused() {
-                theme.border.focus
-            } else {
-                theme.border.default
-            },
+            background: theme.border.default,
             border_width: 0.0,
             border_color: theme.border.default,
             border_radius: 0.0,
             opacity: 1.0,
             box_shadow: None,
-        });
+        })
+        .on_hover_with(|p| p.bg(divider_hover))
+        .on_active_with(|p| p.bg(divider_active))
+        .on_focus_visible_with(|p| p.bg(divider_active).border(2.0, divider_active));
 
     let collapsed_attr = if is_collapsed { "true" } else { "false" };
 
@@ -508,9 +525,64 @@ pub fn SplitPane(
                 aria_valuemax: "{val_max}",
                 tab_index: 0,
                 nve_style: divider_style,
-                onfocus: move |_| divider_focused.set(true),
-                onblur: move |_| divider_focused.set(false),
+                onpointerdown: move |ev: PointerEvent| {
+                    let d = ev.data();
+                    if d.button == 0 {
+                        let axis = if is_horiz { d.x } else { d.y };
+                        drag.set(SplitDragState {
+                            dragging: true,
+                            last_axis_pos: axis,
+                            total_delta: 0.0,
+                            suppress_next_press: false,
+                        });
+                    }
+                },
+                onpointermove: move |ev: PointerEvent| {
+                    let cur = *drag.peek();
+                    if !cur.dragging {
+                        return;
+                    }
+                    let d = ev.data();
+                    if !d.captured && (d.buttons & 1) == 0 {
+                        return;
+                    }
+                    let axis = if is_horiz { d.x } else { d.y };
+                    let delta = axis - cur.last_axis_pos;
+                    drag.set(SplitDragState {
+                        dragging: true,
+                        last_axis_pos: axis,
+                        total_delta: cur.total_delta + delta.abs(),
+                        suppress_next_press: false,
+                    });
+                    if delta.abs() > 1e-3 {
+                        let prev = state.peek().primary_px();
+                        let next = state.write().apply_drag_delta(delta);
+                        if (next - prev).abs() > 1e-3 && let Some(handler) = on_change {
+                            handler.call(state.read().primary_ratio());
+                        }
+                    }
+                },
+                onpointerup: move |_: PointerEvent| {
+                    let cur = *drag.peek();
+                    if cur.dragging {
+                        drag.set(SplitDragState {
+                            dragging: false,
+                            last_axis_pos: cur.last_axis_pos,
+                            total_delta: cur.total_delta,
+                            suppress_next_press: cur.total_delta > 2.0,
+                        });
+                    }
+                },
+                onpointercancel: move |_: PointerEvent| {
+                    drag.set(SplitDragState::default());
+                },
                 onpress: move |_| {
+                    if drag.peek().suppress_next_press {
+                        let mut next = *drag.peek();
+                        next.suppress_next_press = false;
+                        drag.set(next);
+                        return;
+                    }
                     if collapsible {
                         let _ = state.write().toggle_collapse();
                         if let Some(handler) = on_change {

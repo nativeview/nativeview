@@ -1,16 +1,22 @@
 //! Accessible searchable single-select & multi-select [`Combobox`] RSX component backed by
 //! [`ComboboxState`] (`role="combobox"`, `aria-expanded`, `aria-activedescendant`,
-//! `role="listbox"`, `role="option"`).
+//! `role="listbox"`, `role="option"`) with top-layer anchored listbox (`popover="auto"` +
+//! `OverlayLayer::Popover`).
 
-use dioxus_core::EventHandler;
+use dioxus_core::{use_hook, EventHandler};
 use dioxus_core_macro::Props;
+use dioxus_signals::CopyValue;
 use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
+use nve_tables::tables::OverlayLayer;
 
 pub use crate::components::combobox_state::{
     default_combobox_filter, ComboboxAction, ComboboxOption, ComboboxState,
 };
+use crate::components::html_tables::OverlaySpec;
+use crate::components::interactive::{with_input_states, with_pressable_states};
 use crate::components::roles::selected_text;
+use crate::positioning::{Placement, PositionOptions};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Layer};
 
@@ -34,7 +40,8 @@ pub fn Combobox(
     #[props(default)] nve_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
-    let mut focused = use_signal(|| false);
+    let mut last_selected_prop = use_hook(|| CopyValue::new(selected.clone()));
+    let mut pointer_down_on_input = use_hook(|| CopyValue::new(false));
     let mut state = use_signal(|| {
         let mut s = ComboboxState::new(options.clone(), multi).with_selected(selected.clone());
         s.set_loading(loading);
@@ -42,11 +49,15 @@ pub fn Combobox(
         s
     });
 
-    // Synchronize prop updates without triggering render loops.
+    // Synchronize prop updates (options, external `selected`, loading, composing) without render loops.
     {
         let mut s = state.write_unchecked();
         if s.options() != options.as_slice() {
             s.set_options(options.clone());
+        }
+        if *last_selected_prop.peek() != selected {
+            last_selected_prop.set(selected.clone());
+            s.set_selected(selected.clone());
         }
         s.set_loading(loading);
         s.set_composing(composing);
@@ -76,36 +87,40 @@ pub fn Combobox(
         .width_pct(100.0)
         .merge_opt(nve_style.as_ref());
 
-    let input_style = TypedStyle::new()
-        .width_pct(100.0)
-        .min_height_px(38.0)
-        .padding_xy(theme.spacing.md, theme.spacing.sm)
-        .surface(TypedSurfaceStyle {
-            background: if disabled {
-                theme.surface.subtle
-            } else {
-                theme.surface.base
-            },
-            border_width: if focused() && !disabled { 2.0 } else { 1.0 },
-            border_color: if focused() && !disabled {
-                theme.border.focus
-            } else {
-                theme.border.strong
-            },
-            border_radius: theme.radius.md,
-            opacity: if disabled { 0.55 } else { 1.0 },
-            box_shadow: None,
-        })
-        .text_style(TypedTextStyle {
-            color: theme.text.primary,
-            font_size: theme.typography.body.size,
-            font_weight: 400,
-            text_align: TextAlign::Left,
-            opacity: if disabled { 0.55 } else { 1.0 },
-        });
+    let input_bg = if disabled {
+        theme.surface.subtle
+    } else {
+        theme.surface.base
+    };
+    let input_style = with_input_states(
+        TypedStyle::new()
+            .width_pct(100.0)
+            .min_height_px(38.0)
+            .padding_xy(theme.spacing.md, theme.spacing.sm)
+            .surface(TypedSurfaceStyle {
+                background: input_bg,
+                border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
+                border_color: theme.border.strong,
+                border_radius: theme.radius.md,
+                opacity: if disabled { 0.55 } else { 1.0 },
+                box_shadow: None,
+            })
+            .text_style(TypedTextStyle {
+                color: theme.text.primary,
+                font_size: theme.typography.body.size,
+                font_weight: 400,
+                text_align: TextAlign::Left,
+                opacity: if disabled { 0.55 } else { 1.0 },
+            }),
+        &theme,
+        input_bg,
+        false,
+        disabled,
+    );
 
     let listbox_style = TypedStyle::new()
         .flex_col()
+        .min_width_px(220.0)
         .padding(theme.spacing.xs)
         .gap(2.0)
         .z_index(Layer::Popover.z())
@@ -138,21 +153,27 @@ pub fn Combobox(
 
     let tags_row_style = TypedStyle::new()
         .flex_row()
+        .flex_wrap(FlexWrap::Wrap)
         .gap(theme.spacing.xs)
         .align_items(FlexAlign::Center);
 
-    let tag_style = TypedStyle::new()
-        .flex_row()
-        .align_items(FlexAlign::Center)
-        .padding_xy(theme.spacing.sm, theme.spacing.xs)
-        .surface(TypedSurfaceStyle {
-            background: theme.surface.subtle,
-            border_width: 1.0,
-            border_color: theme.border.default,
-            border_radius: theme.radius.full,
-            opacity: 1.0,
-            box_shadow: None,
-        });
+    let tag_style = with_pressable_states(
+        TypedStyle::new()
+            .flex_row()
+            .align_items(FlexAlign::Center)
+            .padding_xy(theme.spacing.sm, theme.spacing.xs)
+            .surface(TypedSurfaceStyle {
+                background: theme.surface.subtle,
+                border_width: 1.0,
+                border_color: theme.border.default,
+                border_radius: theme.radius.full,
+                opacity: 1.0,
+                box_shadow: None,
+            }),
+        &theme,
+        theme.surface.subtle,
+        disabled,
+    );
 
     let tag_text_style = TypedStyle::new().text_style(TypedTextStyle {
         color: theme.text.primary,
@@ -179,6 +200,7 @@ pub fn Combobox(
                         test_id: "{tag_tid}",
                         accessibility_role: "button",
                         accessibility_label: format!("Remove {tag_label}"),
+                        disabled: disabled,
                         nve_style: tag_style.clone(),
                         onpress: move |_| {
                             if !disabled {
@@ -209,28 +231,34 @@ pub fn Combobox(
             let opt_val = opt.value.clone();
             let opt_label = opt.label.clone();
             let opt_disabled = opt.disabled;
+            let opt_bg = if is_hl {
+                theme.surface.subtle
+            } else {
+                ColorRgba::TRANSPARENT
+            };
 
-            let opt_style = TypedStyle::new()
-                .flex_row()
-                .justify_content(FlexJustify::SpaceBetween)
-                .align_items(FlexAlign::Center)
-                .padding_xy(theme.spacing.md, theme.spacing.sm)
-                .surface(TypedSurfaceStyle {
-                    background: if is_hl {
-                        theme.surface.subtle
-                    } else {
-                        ColorRgba::TRANSPARENT
-                    },
-                    border_width: if is_hl { 1.0 } else { 0.0 },
-                    border_color: if is_hl {
-                        theme.border.focus
-                    } else {
-                        ColorRgba::TRANSPARENT
-                    },
-                    border_radius: theme.radius.sm,
-                    opacity: if opt_disabled { 0.45 } else { 1.0 },
-                    box_shadow: None,
-                });
+            let opt_style = with_pressable_states(
+                TypedStyle::new()
+                    .flex_row()
+                    .justify_content(FlexJustify::SpaceBetween)
+                    .align_items(FlexAlign::Center)
+                    .padding_xy(theme.spacing.md, theme.spacing.sm)
+                    .surface(TypedSurfaceStyle {
+                        background: opt_bg,
+                        border_width: if is_hl { 1.0 } else { 0.0 },
+                        border_color: if is_hl {
+                            theme.border.focus
+                        } else {
+                            ColorRgba::TRANSPARENT
+                        },
+                        border_radius: theme.radius.sm,
+                        opacity: if opt_disabled { 0.45 } else { 1.0 },
+                        box_shadow: None,
+                    }),
+                &theme,
+                opt_bg,
+                opt_disabled,
+            );
 
             let opt_text_style = TypedStyle::new().text_style(TypedTextStyle {
                 color: if is_sel {
@@ -248,6 +276,7 @@ pub fn Combobox(
             rsx! {
                 pressable {
                     key: "{opt_val}",
+                    id: "{opt_tid}",
                     test_id: "{opt_tid}",
                     accessibility_role: "option",
                     aria_selected: "{aria_sel}",
@@ -276,6 +305,19 @@ pub fn Combobox(
 
     let aria_expanded = if is_open { "true" } else { "false" };
     let aria_multi = if multi { "true" } else { "false" };
+    let listbox_table = super::html_tables::html_popover_table(
+        "auto".to_owned(),
+        is_open,
+        OverlaySpec::anchored(
+            OverlayLayer::Popover,
+            input_id.clone(),
+            is_open,
+            PositionOptions::new(Placement::BottomStart)
+                .with_offset(4.0)
+                .with_auto_size(true),
+        ),
+        Vec::new(),
+    );
 
     rsx! {
         view {
@@ -283,6 +325,7 @@ pub fn Combobox(
             nve_style: wrap_style,
             if let Some(ref lbl) = label {
                 text {
+                    id: label_id.clone(),
                     test_id: label_id.clone(),
                     nve_style: label_style,
                     "{lbl}"
@@ -296,6 +339,7 @@ pub fn Combobox(
                 }
             }
             textinput {
+                id: "{input_id}",
                 test_id: "{input_id}",
                 value: "{query_val}",
                 placeholder: placeholder,
@@ -308,14 +352,30 @@ pub fn Combobox(
                 aria_activedescendant: active_desc,
                 aria_labelledby: label_id,
                 nve_style: input_style,
-                onfocus: move |_| {
-                    focused.set(true);
+                onpointerdown: move |_| {
+                    if !disabled {
+                        pointer_down_on_input.set(true);
+                    }
+                },
+                onpointercancel: move |_| {
+                    pointer_down_on_input.set(false);
+                },
+                onpress: move |_| {
+                    pointer_down_on_input.set(false);
                     if !disabled {
                         state.write().open();
                     }
                 },
-                onblur: move |_| focused.set(false),
+                onfocus: move |_| {
+                    if !disabled && !*pointer_down_on_input.peek() {
+                        state.write().open();
+                    }
+                },
+                onblur: move |_| {
+                    pointer_down_on_input.set(false);
+                },
                 onchange: move |ev: TextEvent| {
+                    pointer_down_on_input.set(false);
                     if !disabled {
                         let next_q = ev.data().value.clone();
                         state.write().set_query(next_q.clone());
@@ -325,6 +385,7 @@ pub fn Combobox(
                     }
                 },
                 onkeydown: move |ev: KeyEvent| {
+                    pointer_down_on_input.set(false);
                     if disabled {
                         return;
                     }
@@ -342,10 +403,15 @@ pub fn Combobox(
             }
             if is_open {
                 view {
+                    id: "{listbox_id}",
                     test_id: "{listbox_id}",
+                    nve_table: listbox_table,
                     accessibility_role: "listbox",
                     aria_multiselectable: "{aria_multi}",
                     nve_style: listbox_style,
+                    onclose: move |_: CustomEvent| {
+                        state.write().close();
+                    },
                     if loading {
                         text {
                             test_id: format!("{base_id}-loading"),

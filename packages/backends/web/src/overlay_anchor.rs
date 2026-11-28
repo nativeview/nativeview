@@ -6,7 +6,7 @@
 use nve_abi::table::effect;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableStorage};
 use nve_tables::tables::{
-    DebugId, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, Side, Transform,
+    DebugId, Layout, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, Side, Transform,
 };
 
 use crate::css::write_px;
@@ -151,7 +151,22 @@ pub fn write_overlay_anchor_css(store: &NodeStore, id: NodeId, out: &mut String)
             out.push_str("position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline;");
         }
     } else if ov.layer() == OverlayLayer::Modal {
-        out.push_str("margin:auto;");
+        let layout = store.try_row::<Layout>(id);
+        let has_explicit_inset = layout.as_ref().is_some_and(|l| {
+            !l.inset_top().is_auto()
+                || !l.inset_right().is_auto()
+                || !l.inset_bottom().is_auto()
+                || !l.inset_left().is_auto()
+        });
+        if !has_explicit_inset {
+            out.push_str("inset:16px;margin:auto;");
+            if layout.as_ref().is_none_or(|l| l.width().is_auto()) {
+                out.push_str("width:fit-content;");
+            }
+            if layout.as_ref().is_none_or(|l| l.height().is_auto()) {
+                out.push_str("height:fit-content;");
+            }
+        }
     }
 }
 

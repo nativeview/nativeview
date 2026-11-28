@@ -274,11 +274,73 @@ fn combobox_headless_e2e_aria_keyboard_tags_and_states() {
     h.press("toggle-loading");
     assert!(h.maybe_find("cb-loading").is_some());
 
-    // Escape closes listbox and blur clears focus ring.
+    // Verify DOM id parity + top-layer Overlay on listbox before closing.
+    assert_eq!(h.raw_str(h.find("cb-input"), "id"), Some("cb-input"));
+    assert_eq!(h.raw_str(h.find("cb-listbox"), "id"), Some("cb-listbox"));
+    assert_eq!(
+        h.overlay_row(h.find("cb-listbox")),
+        Some((
+            nve_tables::tables::OverlayLayer::Popover,
+            "cb-input".to_owned(),
+            nve_tables::tables::OverlayFlags::OPEN
+                | nve_tables::tables::OverlayFlags::FLIP
+                | nve_tables::tables::OverlayFlags::SHIFT
+                | nve_tables::tables::OverlayFlags::AUTO_SIZE,
+        ))
+    );
+
+    // Escape closes listbox; declarative StateRules own focus visuals without focus-signal hacks.
     h.keydown("cb-input", "Escape", false);
     assert!(h.maybe_find("cb-listbox").is_none());
-    h.blur("cb-input");
-    assert_eq!(h.border_width(h.find("cb-input")), 1.0);
+    let cb_input = h.find("cb-input");
+    assert_eq!(h.cursor(cb_input), Some(nve_tables::interaction::CursorKind::Text));
+    assert!(h.has_state_rule(cb_input, nve_tables::interaction::InteractionState::FOCUS));
+    assert_eq!(h.border_width(cb_input), 1.0);
+}
+
+#[component]
+fn ComboboxExternalSyncApp() -> Element {
+    let mut selected = use_signal(|| vec!["rust".to_owned()]);
+    let opts = vec![
+        ComboboxOption::new("rust", "Rust"),
+        ComboboxOption::new("swift", "Swift"),
+    ];
+    rsx! {
+        ThemeProvider {
+            theme: Theme::LIGHT,
+            Col {
+                Combobox {
+                    test_id: "sync-cb",
+                    options: opts,
+                    selected: selected(),
+                    multi: false,
+                }
+                Button {
+                    test_id: "ext-set-swift",
+                    on_press: move |_| selected.set(vec!["swift".to_owned()]),
+                    "SetSwift"
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn combobox_syncs_external_selected_prop_and_real_option_ids() {
+    let mut h = UiHarness::new(ComboboxExternalSyncApp);
+    h.focus("sync-cb-input");
+    assert_eq!(h.raw_str(h.find("sync-cb-option-rust"), "id"), Some("sync-cb-option-rust"));
+    assert_eq!(h.raw_str(h.find("sync-cb-option-rust"), "ariaSelected"), Some("true"));
+    assert_eq!(h.raw_str(h.find("sync-cb-option-swift"), "ariaSelected"), Some("false"));
+
+    h.press("ext-set-swift");
+    assert_eq!(h.raw_str(h.find("sync-cb-option-rust"), "ariaSelected"), Some("false"));
+    assert_eq!(h.raw_str(h.find("sync-cb-option-swift"), "ariaSelected"), Some("true"));
+
+    // Native light-dismiss `close` closes listbox & updates aria-expanded.
+    h.custom("sync-cb-listbox", "close", false);
+    assert!(h.maybe_find("sync-cb-listbox").is_none());
+    assert_eq!(h.raw_str(h.find("sync-cb-input"), "ariaExpanded"), Some("false"));
 }
 
 // ---------------------------------------------------------------------------
@@ -384,8 +446,27 @@ fn split_pane_headless_e2e_separator_aria_and_keyboard_resize() {
     assert_eq!(h.raw_str(h.find("sp-primary"), "data-collapsed"), Some("true"));
     assert_eq!(h.raw_str(h.find("sp-divider"), "ariaValueNow"), Some("0"));
     h.keydown("sp-divider", "Enter", false);
+    // Pointer drag resizes primary pane and suppresses the trailing `Press` collapse!
+    assert_eq!(
+        h.capture_mode(h.find("sp-divider")),
+        Some(nve_tables::tables::PointerCaptureMode::OnPrimaryDown)
+    );
+    assert_eq!(
+        h.cursor(h.find("sp-divider")),
+        Some(nve_tables::interaction::CursorKind::ColResize)
+    );
+    h.pointer_event("sp-divider", nve_abi::InteractionEvent::PointerDown, 440.0, 50.0, 1, true);
+    h.pointer_event("sp-divider", nve_abi::InteractionEvent::PointerMove, 520.0, 50.0, 1, true);
+    h.pointer_event("sp-divider", nve_abi::InteractionEvent::PointerUp, 520.0, 50.0, 0, true);
+    // Trailing Press after a drag (>2px) must NOT toggle collapse!
+    h.press("sp-divider");
     assert_eq!(h.raw_str(h.find("sp-primary"), "data-collapsed"), Some("false"));
-    assert_eq!(h.raw_str(h.find("sp-divider"), "ariaValueNow"), Some("55"));
+    let primary_w2 = h
+        .backend
+        .layout_of(h.find("sp-primary"))
+        .expect("sp-primary layout")
+        .width;
+    assert!((primary_w2 - 520.0).abs() < 1.0, "expected 520px after +80px drag, got {primary_w2}");
 }
 
 // ---------------------------------------------------------------------------
@@ -545,4 +626,90 @@ fn bottom_sheet_headless_e2e_detents_keyboard_and_dismiss() {
     h.keydown("sheet-handle", "ArrowDown", false);
     assert!(h.maybe_find("sheet").is_none());
     assert_eq!(h.text_of("sheet-status"), "false|0.25");
+}
+
+#[test]
+fn bottom_sheet_pointer_drag_snaps_and_dismisses_in_top_layer() {
+    let mut h = UiHarness::new(BottomSheetApp);
+    let sheet = h.find("sheet");
+    assert!(h.maybe_find("sheet-backdrop").is_none());
+    assert_eq!(
+        h.overlay_row(sheet),
+        Some((
+            nve_tables::tables::OverlayLayer::Modal,
+            String::new(),
+            nve_tables::tables::OverlayFlags::OPEN
+                | nve_tables::tables::OverlayFlags::BACKDROP_SCRIM,
+        ))
+    );
+    let handle = h.find("sheet-handle");
+    assert_eq!(
+        h.capture_mode(handle),
+        Some(nve_tables::tables::PointerCaptureMode::OnPrimaryDown)
+    );
+    assert_eq!(h.cursor(handle), Some(nve_tables::interaction::CursorKind::Grab));
+
+    // Drag downward by 260px on a 600px viewport from Half (300px -> 40px < Peek/2) -> dismiss!
+    h.pointer_event("sheet-handle", nve_abi::InteractionEvent::PointerDown, 200.0, 300.0, 1, true);
+    h.pointer_event("sheet-handle", nve_abi::InteractionEvent::PointerMove, 200.0, 560.0, 1, true);
+    h.pointer_event("sheet-handle", nve_abi::InteractionEvent::PointerUp, 200.0, 560.0, 0, true);
+    assert!(h.maybe_find("sheet").is_none());
+    assert_eq!(h.text_of("sheet-status"), "false|half");
+}
+
+#[component]
+fn HoverTooltipAndRangeApp() -> Element {
+    let today = nve_i18n::CalendarDate::new(2026, 6, 15).expect("valid test date");
+    rsx! {
+        ThemeProvider {
+            theme: Theme::LIGHT,
+            Col {
+                Tooltip {
+                    test_id: "hover-tip",
+                    content: "Top-layer hint",
+                    text { "Target" }
+                }
+                DateRangePicker {
+                    test_id: "hover-drp",
+                    today: Some(today),
+                    default_open: true,
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn tooltip_pointer_hover_and_date_range_hover_preview_work() {
+    let mut h = UiHarness::new(HoverTooltipAndRangeApp);
+    assert!(h.maybe_find("hover-tip-bubble").is_none());
+
+    // PointerEnter opens Tooltip in OverlayLayer::Tooltip; PointerLeave closes it.
+    h.pointer_event("hover-tip-trigger", nve_abi::InteractionEvent::PointerEnter, 10.0, 10.0, 0, false);
+    let bubble = h.find("hover-tip-bubble");
+    assert_eq!(h.raw_str(bubble, "id"), Some("hover-tip-bubble"));
+    assert_eq!(
+        h.overlay_row(bubble),
+        Some((
+            nve_tables::tables::OverlayLayer::Tooltip,
+            "hover-tip-trigger".to_owned(),
+            nve_tables::tables::OverlayFlags::OPEN
+                | nve_tables::tables::OverlayFlags::FLIP
+                | nve_tables::tables::OverlayFlags::SHIFT,
+        ))
+    );
+    h.pointer_event("hover-tip-trigger", nve_abi::InteractionEvent::PointerLeave, 50.0, 50.0, 0, false);
+    assert!(h.maybe_find("hover-tip-bubble").is_none());
+
+    // DateRangePicker: clicking anchor (June 10) + hovering June 14 previews June 10..=14!
+    h.press("hover-drp-cell-2026-06-10");
+    h.pointer_event("hover-drp-cell-2026-06-14", nve_abi::InteractionEvent::PointerEnter, 20.0, 20.0, 0, false);
+    assert_eq!(
+        h.raw_str(h.find("hover-drp-cell-2026-06-12"), "data-in-range"),
+        Some("true")
+    );
+    assert_eq!(
+        h.raw_str(h.find("hover-drp-cell-2026-06-14"), "data-range-end"),
+        Some("true")
+    );
 }

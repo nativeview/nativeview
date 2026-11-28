@@ -1,20 +1,22 @@
 //! Accessible [`Tooltip`] component with `accessibilityRole="tooltip"`, `aria-expanded`,
-//! `aria-describedby`, `Escape` dismissal, and anchored collision-flipping via
-//! [`crate::positioning::compute_overlay_position`].
+//! `aria-describedby`, live pointer hover (`onpointerenter`/`onpointerleave`) + focus/blur +
+//! `Escape` dismissal, and top-layer `popover="hint"` + `OverlayLayer::Tooltip` anchoring.
 
 use dioxus_core::EventHandler;
 use dioxus_core_macro::Props;
 use nve_abi::ColorRgba;
 use nve_dioxus::prelude::*;
+use nve_tables::tables::OverlayLayer;
 
+use crate::components::html_tables::OverlaySpec;
 use crate::components::overlays::resolve_anchored_position;
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Layer};
 
 /// Accessible tooltip (`accessibilityRole="tooltip"`, `aria-expanded`, `aria-describedby`,
-/// `Escape` dismiss) with optional anchored collision-flipping via [`crate::positioning::compute_overlay_position`].
-/// Works in both controlled (`open: Some(bool)`) and uncontrolled modes.
+/// pointer hover + keyboard focus + `Escape` dismiss) anchored in the top layer (`popover="hint"` +
+/// `OverlayLayer::Tooltip`). Works in both controlled (`open: Some(bool)`) and uncontrolled modes.
 #[component]
 pub fn Tooltip(
     content: String,
@@ -29,7 +31,7 @@ pub fn Tooltip(
     children: Element,
 ) -> Element {
     let theme = use_theme();
-    let mut internal_open = use_signal(|| false);
+    let internal_open = use_signal(|| false);
     let is_open = match open {
         Some(v) => v,
         None => internal_open(),
@@ -45,7 +47,7 @@ pub fn Tooltip(
         anchor_rect,
         overlay_size,
         viewport,
-        Some(default_tip_opts),
+        Some(default_tip_opts.clone()),
         Size::new(160.0, 32.0),
     );
 
@@ -53,6 +55,12 @@ pub fn Tooltip(
         .flex_col()
         .gap(theme.spacing.xs)
         .merge_opt(nve_style.as_ref());
+
+    let focus_border = theme.border.focus;
+    let trigger_style = TypedStyle::new()
+        .cursor(CursorKind::Pointer)
+        .radius(theme.radius.md)
+        .on_focus_visible_with(|p| p.border(2.0, focus_border));
 
     let mut tip_style = TypedStyle::new()
         .padding_xy(theme.spacing.sm, theme.spacing.xs)
@@ -78,7 +86,9 @@ pub fn Tooltip(
         }
     }
 
-    let pos_placement = computed.map(|p| p.placement.to_string());
+    let pos_placement = computed
+        .map(|p| p.placement.to_string())
+        .unwrap_or_else(|| default_tip_opts.placement.to_string());
     let pos_x = computed.map(|p| format!("{:.2}", p.x));
     let pos_y = computed.map(|p| format!("{:.2}", p.y));
     let pos_flipped = computed.map(|p| if p.flipped { "true" } else { "false" }.to_owned());
@@ -101,56 +111,68 @@ pub fn Tooltip(
         None
     };
 
+    let set_open = move |next: bool| {
+        if open.is_none() {
+            let mut sig = internal_open;
+            sig.set(next);
+        }
+        if let Some(handler) = on_open_change {
+            handler.call(next);
+        }
+    };
+
     rsx! {
         view {
             test_id: "{base_id}",
             nve_style: wrap_style,
             pressable {
+                id: "{trigger_id}",
                 test_id: "{trigger_id}",
                 tab_index: 0,
                 aria_expanded: "{aria_expanded}",
                 aria_describedby: described_by,
-                onfocus: move |_| {
-                    internal_open.set(true);
-                    if let Some(handler) = on_open_change {
-                        handler.call(true);
-                    }
-                },
-                onblur: move |_| {
-                    internal_open.set(false);
-                    if let Some(handler) = on_open_change {
-                        handler.call(false);
-                    }
-                },
+                nve_style: trigger_style,
+                onpointerenter: move |_| set_open(true),
+                onpointerleave: move |_| set_open(false),
+                onfocus: move |_| set_open(true),
+                onblur: move |_| set_open(false),
                 onkeydown: move |ev: KeyEvent| {
                     let data = ev.data();
-                    let key = data.key.as_str();
-                    if is_open && matches!(key, "Escape" | "Esc") {
-                        internal_open.set(false);
-                        if let Some(handler) = on_open_change {
-                            handler.call(false);
-                        }
+                    if is_open && matches!(data.key.as_str(), "Escape" | "Esc") {
+                        ev.stop_propagation();
+                        set_open(false);
                     }
                 },
                 {children}
             }
             if is_open {
                 {
-                    let mut tip_data = Vec::new();
-                    if let Some(ref p) = pos_placement { tip_data.push(("placement".to_owned(), p.clone())); }
+                    let mut tip_data = vec![("placement".to_owned(), pos_placement)];
                     if let Some(ref x) = pos_x { tip_data.push(("x".to_owned(), x.clone())); }
                     if let Some(ref y) = pos_y { tip_data.push(("y".to_owned(), y.clone())); }
                     if let Some(ref f) = pos_flipped { tip_data.push(("flipped".to_owned(), f.clone())); }
                     if let Some(ref s) = pos_shifted { tip_data.push(("shifted".to_owned(), s.clone())); }
                     if let Some(ref ax) = pos_arrow_x { tip_data.push(("arrow-x".to_owned(), ax.clone())); }
                     if let Some(ref ay) = pos_arrow_y { tip_data.push(("arrow-y".to_owned(), ay.clone())); }
-                    let tip_table = super::html_tables::html_data_attrs(tip_data);
+                    let tip_table = super::html_tables::html_popover_table(
+                        "hint".to_owned(),
+                        true,
+                        OverlaySpec::anchored(
+                            OverlayLayer::Tooltip,
+                            trigger_id.clone(),
+                            true,
+                            default_tip_opts,
+                        ),
+                        tip_data,
+                    );
                     rsx! {
                         view {
+                            id: "{bubble_id}",
                             test_id: "{bubble_id}",
                             accessibility_role: "tooltip",
                             nve_table: tip_table,
                             nve_style: tip_style,
+                            onclose: move |_: CustomEvent| set_open(false),
                             text {
                                 nve_style: tip_text_style,
                                 "{content}"

@@ -5,6 +5,7 @@ use dioxus_core_macro::Props;
 use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 
+use crate::components::interactive::{with_input_states, with_pressable_states};
 use crate::components::roles::{checkbox_colors, error_indicator, error_text, switch_colors};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
@@ -37,7 +38,6 @@ pub fn Input(
     #[props(default)] nve_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
-    let mut focused = use_signal(|| false);
 
     let base_id = id
         .as_deref()
@@ -55,8 +55,6 @@ pub fn Input(
     let has_error = error.is_some();
     let (border_width, border_color) = if has_error {
         (2.0, error_indicator(&theme))
-    } else if focused() && !disabled {
-        (2.0, theme.border.focus)
     } else {
         (
             if theme.is_high_contrast() { 2.0 } else { 1.0 },
@@ -75,25 +73,31 @@ pub fn Input(
         .width_pct(100.0)
         .merge_opt(nve_style.as_ref());
 
-    let input_style = TypedStyle::new()
-        .width_pct(100.0)
-        .min_height_px(if multiline { 88.0 } else { 38.0 })
-        .padding_xy(theme.spacing.md, theme.spacing.sm)
-        .surface(TypedSurfaceStyle {
-            background: field_bg,
-            border_width,
-            border_color,
-            border_radius: theme.radius.md,
-            opacity: if disabled { 0.55 } else { 1.0 },
-            box_shadow: None,
-        })
-        .text_style(TypedTextStyle {
-            color: theme.text.primary,
-            font_size: theme.typography.body.size,
-            font_weight: 400,
-            text_align: TextAlign::Left,
-            opacity: if disabled { 0.55 } else { 1.0 },
-        });
+    let input_style = with_input_states(
+        TypedStyle::new()
+            .width_pct(100.0)
+            .min_height_px(if multiline { 88.0 } else { 38.0 })
+            .padding_xy(theme.spacing.md, theme.spacing.sm)
+            .surface(TypedSurfaceStyle {
+                background: field_bg,
+                border_width,
+                border_color,
+                border_radius: theme.radius.md,
+                opacity: if disabled { 0.55 } else { 1.0 },
+                box_shadow: None,
+            })
+            .text_style(TypedTextStyle {
+                color: theme.text.primary,
+                font_size: theme.typography.body.size,
+                font_weight: 400,
+                text_align: TextAlign::Left,
+                opacity: if disabled { 0.55 } else { 1.0 },
+            }),
+        &theme,
+        field_bg,
+        has_error,
+        disabled,
+    );
 
     let label_style = TypedStyle::new().text_style(TypedTextStyle {
         color: theme.text.primary,
@@ -124,6 +128,7 @@ pub fn Input(
             nve_style: wrapper_style,
             if let Some(ref lbl) = label {
                 text {
+                    id: label_id.clone(),
                     test_id: label_id.clone(),
                     nve_style: label_style,
                     "{lbl}"
@@ -150,9 +155,7 @@ pub fn Input(
                 aria_describedby: described_by.clone(),
                 aria_invalid: if has_error { Some("true") } else { None },
                 nve_style: input_style,
-                onfocus: move |_| focused.set(true),
                 onblur: move |_| {
-                    focused.set(false);
                     if let Some(handler) = on_blur {
                         handler.call(());
                     }
@@ -170,6 +173,7 @@ pub fn Input(
             }
             if let Some(ref err_msg) = error {
                 text {
+                    id: described_by.clone(),
                     test_id: described_by.clone(),
                     accessibility_role: "alert",
                     aria_live: "assertive",
@@ -178,6 +182,7 @@ pub fn Input(
                 }
             } else if let Some(ref help_msg) = helper_text {
                 text {
+                    id: described_by.clone(),
                     test_id: described_by.clone(),
                     nve_style: desc_style,
                     "{help_msg}"
@@ -200,7 +205,6 @@ pub fn Checkbox(
     #[props(default)] nve_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
-    let mut focused = use_signal(|| false);
 
     let aria_checked = if indeterminate {
         "mixed"
@@ -211,21 +215,27 @@ pub fn Checkbox(
     };
     let active_fill = checked || indeterminate;
 
-    let row_style = TypedStyle::new()
-        .flex_row()
-        .align_items(FlexAlign::Center)
-        .gap(theme.spacing.sm)
-        .surface(TypedSurfaceStyle {
-            background: ColorRgba::TRANSPARENT,
-            border_width: 0.0,
-            border_color: ColorRgba::TRANSPARENT,
-            border_radius: theme.radius.sm,
-            opacity: if disabled { 0.5 } else { 1.0 },
-            box_shadow: None,
-        })
-        .merge_opt(nve_style.as_ref());
+    let row_style = with_pressable_states(
+        TypedStyle::new()
+            .flex_row()
+            .align_items(FlexAlign::Center)
+            .gap(theme.spacing.sm)
+            .padding_xy(theme.spacing.xs, 2.0)
+            .surface(TypedSurfaceStyle {
+                background: ColorRgba::TRANSPARENT,
+                border_width: 0.0,
+                border_color: ColorRgba::TRANSPARENT,
+                border_radius: theme.radius.sm,
+                opacity: if disabled { 0.5 } else { 1.0 },
+                box_shadow: None,
+            }),
+        &theme,
+        ColorRgba::TRANSPARENT,
+        disabled,
+    )
+    .merge_opt(nve_style.as_ref());
 
-    let boxc = checkbox_colors(&theme, active_fill, focused() && !disabled);
+    let boxc = checkbox_colors(&theme, active_fill, false);
 
     let box_style = TypedStyle::new()
         .width_px(20.0)
@@ -277,8 +287,6 @@ pub fn Checkbox(
             disabled: disabled,
             tab_index: tab_index,
             nve_style: row_style,
-            onfocus: move |_| focused.set(true),
-            onblur: move |_| focused.set(false),
             onpress: move |_| {
                 if !disabled && let Some(handler) = on_change {
                     handler.call(!checked);
@@ -320,25 +328,30 @@ pub fn Switch(
     #[props(default)] nve_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
-    let mut focused = use_signal(|| false);
 
     let aria_checked = if checked { "true" } else { "false" };
 
-    let row_style = TypedStyle::new()
-        .flex_row()
-        .align_items(FlexAlign::Center)
-        .gap(theme.spacing.sm)
-        .surface(TypedSurfaceStyle {
-            background: ColorRgba::TRANSPARENT,
-            border_width: 0.0,
-            border_color: ColorRgba::TRANSPARENT,
-            border_radius: theme.radius.sm,
-            opacity: if disabled { 0.5 } else { 1.0 },
-            box_shadow: None,
-        })
-        .merge_opt(nve_style.as_ref());
+    let row_style = with_pressable_states(
+        TypedStyle::new()
+            .flex_row()
+            .align_items(FlexAlign::Center)
+            .gap(theme.spacing.sm)
+            .padding_xy(theme.spacing.xs, 2.0)
+            .surface(TypedSurfaceStyle {
+                background: ColorRgba::TRANSPARENT,
+                border_width: 0.0,
+                border_color: ColorRgba::TRANSPARENT,
+                border_radius: theme.radius.sm,
+                opacity: if disabled { 0.5 } else { 1.0 },
+                box_shadow: None,
+            }),
+        &theme,
+        ColorRgba::TRANSPARENT,
+        disabled,
+    )
+    .merge_opt(nve_style.as_ref());
 
-    let (track, thumb) = switch_colors(&theme, checked, focused() && !disabled);
+    let (track, thumb) = switch_colors(&theme, checked, false);
 
     let track_style = TypedStyle::new()
         .width_px(44.0)
@@ -392,8 +405,6 @@ pub fn Switch(
             disabled: disabled,
             tab_index: tab_index,
             nve_style: row_style,
-            onfocus: move |_| focused.set(true),
-            onblur: move |_| focused.set(false),
             onpress: move |_| {
                 if !disabled && let Some(handler) = on_change {
                     handler.call(!checked);

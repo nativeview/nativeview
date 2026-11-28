@@ -6,7 +6,10 @@ use dioxus_core::EventHandler;
 use dioxus_core_macro::Props;
 use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
+use nve_tables::tables::OverlayLayer;
 
+use crate::components::html_tables::OverlaySpec;
+use crate::components::interactive::with_pressable_states;
 use crate::components::overlay_close::{use_close_latch, CloseLatch};
 use crate::components::overlays::resolve_anchored_position;
 use crate::focus::{FocusableEntry, Orientation, RovingFocus};
@@ -92,7 +95,6 @@ pub fn DropdownMenu(
     #[props(default)] nve_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
-    let mut trigger_focused = use_signal(|| false);
 
     let entries: Vec<FocusableEntry> = items
         .iter()
@@ -127,7 +129,7 @@ pub fn DropdownMenu(
         anchor_rect,
         overlay_size,
         viewport,
-        Some(default_opts),
+        Some(default_opts.clone()),
         Size::new(200.0, est_height),
     );
 
@@ -136,22 +138,23 @@ pub fn DropdownMenu(
         .gap(theme.spacing.xs)
         .merge_opt(nve_style.as_ref());
 
-    let trigger_style = TypedStyle::new()
-        .padding_xy(theme.spacing.md, theme.spacing.sm)
-        .justify_content(FlexJustify::Center)
-        .align_items(FlexAlign::Center)
-        .surface(TypedSurfaceStyle {
-            background: theme.surface.base,
-            border_width: if trigger_focused() { 2.0 } else { 1.0 },
-            border_color: if trigger_focused() {
-                theme.border.focus
-            } else {
-                theme.border.default
-            },
-            border_radius: theme.radius.md,
-            opacity: 1.0,
-            box_shadow: None,
-        });
+    let trigger_style = with_pressable_states(
+        TypedStyle::new()
+            .padding_xy(theme.spacing.md, theme.spacing.sm)
+            .justify_content(FlexJustify::Center)
+            .align_items(FlexAlign::Center)
+            .surface(TypedSurfaceStyle {
+                background: theme.surface.base,
+                border_width: 1.0,
+                border_color: theme.border.default,
+                border_radius: theme.radius.md,
+                opacity: 1.0,
+                box_shadow: None,
+            }),
+        &theme,
+        theme.surface.base,
+        false,
+    );
 
     let trigger_text_style = TypedStyle::new().text_style(TypedTextStyle {
         color: theme.text.primary,
@@ -217,19 +220,24 @@ pub fn DropdownMenu(
             theme.text.primary
         };
 
-        let item_style = TypedStyle::new()
-            .padding_xy(theme.spacing.md, theme.spacing.sm)
-            .justify_content(FlexJustify::FlexStart)
-            .align_items(FlexAlign::Center)
-            .flex_row()
-            .surface(TypedSurfaceStyle {
-                background: bg,
-                border_width: if is_active { 1.0 } else { 0.0 },
-                border_color: bc,
-                border_radius: theme.radius.sm,
-                opacity: if item.disabled { 0.45 } else { 1.0 },
-                box_shadow: None,
-            });
+        let item_style = with_pressable_states(
+            TypedStyle::new()
+                .padding_xy(theme.spacing.md, theme.spacing.sm)
+                .justify_content(FlexJustify::FlexStart)
+                .align_items(FlexAlign::Center)
+                .flex_row()
+                .surface(TypedSurfaceStyle {
+                    background: bg,
+                    border_width: if is_active { 1.0 } else { 0.0 },
+                    border_color: bc,
+                    border_radius: theme.radius.sm,
+                    opacity: if item.disabled { 0.45 } else { 1.0 },
+                    box_shadow: None,
+                }),
+            &theme,
+            bg,
+            item.disabled,
+        );
 
         let item_text_style = TypedStyle::new().text_style(TypedTextStyle {
             color: fg,
@@ -246,6 +254,7 @@ pub fn DropdownMenu(
         rendered_items.push(rsx! {
             pressable {
                 key: "{item_id}",
+                id: "{item_test_id}",
                 test_id: "{item_test_id}",
                 accessibility_role: "menuitem",
                 disabled: item_disabled,
@@ -271,19 +280,20 @@ pub fn DropdownMenu(
         });
     }
 
+    let controlled = on_open_change.is_some();
     let menu_trigger_invoker = super::html_tables::html_invoker_table(
         Some("button".to_owned()),
         None,
         None,
-        Some("toggle-popover".to_owned()),
-        Some(menu_id.clone()),
-        Some(menu_id.clone()),
-        Some("toggle".to_owned()),
+        (!controlled).then(|| "toggle-popover".to_owned()),
+        (!controlled).then(|| menu_id.clone()),
+        (!controlled).then(|| menu_id.clone()),
+        (!controlled).then(|| "toggle".to_owned()),
     );
-    let mut menu_data = Vec::new();
-    if let Some(ref p) = pos_placement {
-        menu_data.push(("placement".to_owned(), p.clone()));
-    }
+    let mut menu_data = vec![(
+        "placement".to_owned(),
+        pos_placement.unwrap_or_else(|| default_opts.placement.to_string()),
+    )];
     if let Some(ref x) = pos_x {
         menu_data.push(("x".to_owned(), x.clone()));
     }
@@ -302,14 +312,19 @@ pub fn DropdownMenu(
     if let Some(ref ay) = pos_arrow_y {
         menu_data.push(("arrow-y".to_owned(), ay.clone()));
     }
-    let menu_popover_table =
-        super::html_tables::html_popover_table(popover_mode.to_owned(), open, menu_data);
+    let menu_popover_table = super::html_tables::html_popover_table(
+        popover_mode.to_owned(),
+        open,
+        OverlaySpec::anchored(OverlayLayer::Menu, trigger_id.clone(), open, default_opts),
+        menu_data,
+    );
 
     rsx! {
         view {
             test_id: "{base_id}",
             nve_style: wrap_style,
             pressable {
+                id: "{trigger_id}",
                 test_id: "{trigger_id}",
                 nve_table: menu_trigger_invoker,
                 accessibility_role: "button",
@@ -317,8 +332,6 @@ pub fn DropdownMenu(
                 aria_controls: "{menu_id}",
                 tab_index: 0,
                 nve_style: trigger_style,
-                onfocus: move |_| trigger_focused.set(true),
-                onblur: move |_| trigger_focused.set(false),
                 onpress: move |_| latch.toggle(on_open_change),
                 onkeydown: move |ev: KeyEvent| {
                     if !latch.is_open() {

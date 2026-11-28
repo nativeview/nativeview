@@ -642,3 +642,114 @@ fn pointer_event_data_cancel_capture_fixed_and_controlled_scroll_seq() {
         ]
     );
 }
+
+/// Pass-4 P2-3: clearing an ARIA relation (`""`) on a node that owns no `Accessibility` row must
+/// return early without materializing an empty `Accessibility` table row.
+#[test]
+fn set_aria_relation_empty_on_absent_node_skips_creating_accessibility_row() {
+    #[component]
+    fn EmptyAriaRelationApp() -> Element {
+        rsx! {
+            view {
+                test_id: "plain-node",
+                aria_controls: "",
+                aria_labelledby: "",
+                aria_describedby: "",
+                aria_activedescendant: "",
+            }
+        }
+    }
+
+    let mut surface = DioxusSurface::new(SurfaceId::ROOT, EmptyAriaRelationApp);
+    surface.reconcile(FrameId(1));
+    let node = find_by_test_id(surface.store(), "plain-node");
+    assert!(
+        !surface.store().has::<nve_tables::tables::Accessibility>(node),
+        "clearing empty ARIA relations on a node with no Accessibility row must not allocate one"
+    );
+}
+
+/// Bubbling `PointerDown` targeting a listener-less child node (both a dynamically styled child
+/// with an `ElementId` absent from `dioxus-core`'s `runtime.elements`, and a static template
+/// child without an `ElementId`) must resolve to the nearest listening ancestor and continue
+/// bubbling to enclosing handlers.
+#[test]
+fn bubbling_pointer_down_from_listenerless_child_reaches_parent_and_bubbles() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use nve_abi::{EventFlags, NVE_POINTER_TYPE_MOUSE};
+
+    #[derive(Clone, Default)]
+    struct Log(Rc<RefCell<Vec<&'static str>>>);
+    impl PartialEq for Log {
+        fn eq(&self, other: &Self) -> bool {
+            Rc::ptr_eq(&self.0, &other.0)
+        }
+    }
+
+    #[component]
+    fn NestedHandleApp(log: Log) -> Element {
+        let l1 = log.clone();
+        let l2 = log.clone();
+        let bar_style = TypedStyle::new().width_px(44.0).height_px(4.0);
+        rsx! {
+            view {
+                test_id: "outer",
+                onpointerdown: move |_: PointerEvent| l1.0.borrow_mut().push("outer"),
+                pressable {
+                    test_id: "handle",
+                    onpointerdown: move |_: PointerEvent| l2.0.borrow_mut().push("handle"),
+                    view {
+                        test_id: "styled-child",
+                        nve_style: bar_style,
+                        view {
+                            test_id: "static-grandchild",
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let log = Log::default();
+    let mut surface = DioxusSurface::new_with_props(
+        SurfaceId::ROOT,
+        NestedHandleApp,
+        NestedHandleAppProps { log: log.clone() },
+    );
+    surface.reconcile(FrameId(1));
+
+    let styled_child = find_by_test_id(surface.store(), "styled-child");
+    let static_grandchild = find_by_test_id(surface.store(), "static-grandchild");
+
+    let mut evs = EventBatchBuf::with_capacity(4, 0);
+    evs.push_pointer_ex(
+        SurfaceId::ROOT,
+        styled_child,
+        TimestampUs(1),
+        InteractionEvent::PointerDown,
+        10.0,
+        20.0,
+        1,
+        1,
+        NVE_POINTER_TYPE_MOUSE,
+        EventFlags::CAPTURE,
+    );
+    evs.push_pointer_ex(
+        SurfaceId::ROOT,
+        static_grandchild,
+        TimestampUs(2),
+        InteractionEvent::PointerDown,
+        12.0,
+        22.0,
+        1,
+        1,
+        NVE_POINTER_TYPE_MOUSE,
+        EventFlags::EMPTY,
+    );
+    assert!(surface.dispatch_events(evs.as_validated()));
+    assert_eq!(
+        log.0.borrow().as_slice(),
+        &["handle", "outer", "handle", "outer"]
+    );
+}

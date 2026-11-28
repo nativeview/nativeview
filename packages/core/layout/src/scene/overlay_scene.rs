@@ -546,29 +546,77 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             );
         }
 
-        // Unanchored overlay: center modals unless explicit inset overrides are set; clamp to
-        // viewport when `SHIFT` is enabled.
-        let has_explicit_inset = store.try_row::<NveLayout>(id).is_some_and(|l| {
-            !l.inset_top().is_auto()
-                || !l.inset_right().is_auto()
-                || !l.inset_bottom().is_auto()
-                || !l.inset_left().is_auto()
-        });
-        let (mut ox, mut oy) = if is_modal && !has_explicit_inset {
-            (
-                ((vp_w - base_rect.width) * 0.5).max(pad),
-                ((vp_h - base_rect.height) * 0.5).max(pad),
-            )
-        } else {
-            (base_rect.x, base_rect.y)
+        // Unanchored overlay: center modals when no explicit inset overrides are set; resolve
+        // explicit viewport insets (`inset_bottom: 0`, `inset_left: 0`, `inset_right: 0`, …)
+        // directly against the viewport so bottom sheets & corner overlays dock identically to Web.
+        let layout = store.try_row::<NveLayout>(id);
+        let resolve_len = |len: nve_store::Length, ref_size: f32| -> Option<f32> {
+            if len.is_points() {
+                Some(len.value())
+            } else if len.is_percent() {
+                Some(len.value() * 0.01 * ref_size)
+            } else {
+                None
+            }
         };
-        let (w, h) = if opts.contains(OverlayFlags::AUTO_SIZE) {
+        let (inset_top, inset_right, inset_bottom, inset_left) = layout
+            .as_ref()
+            .map_or((None, None, None, None), |l| {
+                (
+                    resolve_len(l.inset_top(), vp_h),
+                    resolve_len(l.inset_right(), vp_w),
+                    resolve_len(l.inset_bottom(), vp_h),
+                    resolve_len(l.inset_left(), vp_w),
+                )
+            });
+        let has_explicit_inset = inset_top.is_some()
+            || inset_right.is_some()
+            || inset_bottom.is_some()
+            || inset_left.is_some();
+
+        let (mut w, mut h) = if opts.contains(OverlayFlags::AUTO_SIZE) {
             (
                 base_rect.width.min((vp_w - 2.0 * pad).max(0.0)),
                 base_rect.height.min((vp_h - 2.0 * pad).max(0.0)),
             )
         } else {
             (base_rect.width, base_rect.height)
+        };
+        if has_explicit_inset {
+            if let (Some(lv), Some(rv)) = (inset_left, inset_right)
+                && layout.as_ref().is_none_or(|l| l.width().is_auto() || l.width().is_percent())
+            {
+                w = (vp_w - lv - rv).max(0.0);
+            }
+            if let (Some(tv), Some(bv)) = (inset_top, inset_bottom)
+                && layout.as_ref().is_none_or(|l| l.height().is_auto() || l.height().is_percent())
+            {
+                h = (vp_h - tv - bv).max(0.0);
+            }
+        }
+        let (mut ox, mut oy) = if has_explicit_inset {
+            let x = if let Some(lv) = inset_left {
+                lv
+            } else if let Some(rv) = inset_right {
+                vp_w - rv - w
+            } else {
+                base_rect.x
+            };
+            let y = if let Some(tv) = inset_top {
+                tv
+            } else if let Some(bv) = inset_bottom {
+                vp_h - bv - h
+            } else {
+                base_rect.y
+            };
+            (x, y)
+        } else if is_modal {
+            (
+                ((vp_w - w) * 0.5).max(pad),
+                ((vp_h - h) * 0.5).max(pad),
+            )
+        } else {
+            (base_rect.x, base_rect.y)
         };
         if opts.contains(OverlayFlags::SHIFT) {
             let max_x = (vp_w - pad - w).max(pad);

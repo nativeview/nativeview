@@ -30,6 +30,8 @@ mod input_selection_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]
+mod kitchen_sink_e2e_tests;
+#[cfg(test)]
 mod multi_window_tests;
 #[cfg(test)]
 mod pair_tests;
