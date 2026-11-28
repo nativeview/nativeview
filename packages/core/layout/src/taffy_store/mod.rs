@@ -24,7 +24,7 @@ use crate::{
     HeuristicTextMeasurer, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, SizeConstraints,
     SurfaceMeasure, TextMeasurer,
 };
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nve_store::{NodeId, NodeStore};
 
 use taffy::compute_root_layout;
 use taffy::geometry::Size;
