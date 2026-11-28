@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Desktop OS Polish Slice A — Live Visual Layout & Recomposition Overlay Inspector
+
+- **Live Visual Layout & Recomposition Overlay Inspector (`3ce3a177`, `packages/core/{abi,layout,dioxus}`, `packages/backends/{skia,web}`, `hosts/{skia-shell,web-shell}`, `examples/kitchen-sink`)**:
+  - Added core `InspectorFlags`, 56-byte `ResolvedBoxEdges`, `StackingReasonFlags`, `LayoutWarningFlags`, `InspectorNodeSnapshot`, unified canonical `SceneDirtyKind` (`#[derive(ReprEnum)]`), 16-byte `NodeHeat` + `InspectorHeatTracker` (`MAX_FLASH_RECTS = 256`), opt-in `TaffyStoreLayout` box-edge capture (`capacity() == 0` when disabled; `UnroundedBox` kept at 16 B), `render_probe::PROBE_ACTIVE` fast check, and `METHOD_WINDOW_SET_INSPECTOR = 2` on `SERVICE_WINDOW`.
+  - Shipped zero-alloc Skia CPU + GPU post-scene `FrameDebugOverlays` (`inspector: Option<Box<InspectorState>>` 8 B when off; decaying paint flashes, stacking-context chips, layout warnings, 4-band box-model overlay + tooltip, HUD pill; Criterion 1,000-node tree: `17.86 µs` OFF / `43.42 µs` ON, `0` steady-state allocs) and `hosts/skia-shell` `--inspector`, `F12` / `Cmd|Ctrl+Shift+I`, `Escape`, and `PICKER_MODE` pointer interception.
+  - Shipped isolated Web `ShadowRoot` overlay mounted outside `#app` (`mount_root`, 0 `NodeStore` mutations, 64-slot flash pool + 32-slot SC badge pool, live `getBoundingClientRect()`/`getComputedStyle()` box-model parity, responsive dark glass HUD pill), `hosts/web-shell` keyboard/JS toggle, and Kitchen Sink `ks-inspector-toggle` button. Verified across `inspector_zero_alloc` (layout 3/3, skia 2/2), Skia GPU parity (`<= 6` L1 RGBA delta), `skia-shell` E2E (2/2), `codegen abi --check` (30/30), native + `wasm32` Clippy `-D warnings`, and all 8 live Chrome CDP E2E suites (`inspector_behavioral.mjs`, Desktop `1280×840` + Mobile `390×844` visual QA).
+
 ## `nve-cli` L2 Decoupling & `nve-sync` Slice 1 Hardening
 
 - **`packages/tools/cli` (`nve-cli`) Upgrade L1 → L2 (`04c2db5d`, `packages/tools/cli`, `examples/nve-docs-site`, `packages/tools/arch-invariants`, `docs/{content/reference/cli.mdx,quality-audit.md}`)**:
