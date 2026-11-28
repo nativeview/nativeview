@@ -22,7 +22,7 @@ pub use nve_layout::{
 
 use crate::WebBackend;
 
-const MAX_SC_CANDIDATES: usize = 64;
+pub(crate) const MAX_SC_CANDIDATES: usize = 64;
 
 fn is_sc_candidate(store: &NodeStore, id: NodeId) -> bool {
     if store.try_row::<Overlay>(id).is_some() || store.try_row::<Transform>(id).is_some() {
@@ -141,6 +141,25 @@ impl WebBackend {
             self.inspector = None;
             return;
         }
+        // If HUD `×` closed the overlay (`flags == NONE`) or the host was detached from the DOM
+        // before the deferred `on_close` microtask ran, drop the stale box so re-enabling
+        // attaches a fresh connected ShadowRoot overlay and listeners.
+        let stale = self.inspector.as_deref().is_some_and(|insp| {
+            let detached = {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    insp.dom.as_ref().is_some_and(|d| !d.is_connected())
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    false
+                }
+            };
+            insp.flags.get().is_empty() || detached
+        });
+        if stale {
+            self.inspector = None;
+        }
         let insp = self
             .inspector
             .get_or_insert_with(|| Box::new(WebInspectorState::new(flags)));
@@ -151,7 +170,12 @@ impl WebBackend {
         #[cfg(target_arch = "wasm32")]
         if let Some(ref mount_root) = self.mount_root {
             if store.is_none() && insp.sc_candidates.is_empty() {
-                insp.sc_candidates.extend(self.live_elements.keys().copied());
+                insp.sc_candidates.extend(
+                    self.live_elements
+                        .keys()
+                        .copied()
+                        .filter(|&id| id != NodeId::ROOT),
+                );
                 insp.sc_candidates.sort_unstable_by_key(|id| id.index());
             }
             let live_count = self.live_elements.len();
@@ -271,6 +295,9 @@ impl WebBackend {
 
         #[cfg(target_arch = "wasm32")]
         if let Some(ref mount_root) = self.mount_root {
+            if insp.dom.as_ref().is_some_and(|d| !d.is_connected()) {
+                insp.dom = None;
+            }
             let on_close = self.inspector_on_close.clone();
             let overlay = insp.dom.get_or_insert_with(|| {
                 crate::inspector_dom::WebInspectorOverlay::attach(
@@ -292,5 +319,65 @@ impl WebBackend {
             // only flash newly dirty nodes while keeping cumulative heat counts intact.
             insp.heat.clear_active_flashes();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nve_engine::StoreBackend;
+    use nve_tables::tables::register_core_tables;
+
+    #[test]
+    fn reenable_after_hud_close_replaces_stale_inspector_state() {
+        register_core_tables();
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let child = {
+            let mut tx = store.tx();
+            let _ = tx.create_at(NodeId::ROOT);
+            let n = tx.create();
+            tx.edit::<Visual>(n).opacity(0.5);
+            tx.set_children(NodeId::ROOT, &[n]);
+            tx.commit_into(&mut changes);
+            n
+        };
+
+        let mut backend = WebBackend::new();
+        backend.commit(&store, &changes).expect("initial commit");
+        backend.set_inspector_flags_with_store(&store, InspectorFlags::ALL);
+        assert_eq!(backend.inspector_flags(), InspectorFlags::ALL);
+        assert_eq!(backend.inspector_state().expect("active").sc_candidates, vec![child]);
+
+        // Mutate child so cumulative heat > 0 on the current inspector box.
+        {
+            let mut tx = store.tx();
+            tx.edit::<Visual>(child).opacity(0.6);
+            tx.commit_into(&mut changes);
+        }
+        backend.commit(&store, &changes).expect("second commit");
+        assert!(
+            backend
+                .inspector_state()
+                .expect("active")
+                .heat
+                .heat_of(child)
+                .is_some_and(|h| h.dirty_commits > 0)
+        );
+
+        // Simulate HUD `×` click clearing shared `flags` BEFORE deferred `on_close` drops the box.
+        backend
+            .inspector_state()
+            .expect("box still allocated before microtask")
+            .flags
+            .set(InspectorFlags::NONE);
+        assert_eq!(backend.inspector_flags(), InspectorFlags::NONE);
+
+        // Re-enabling immediately must drop the stale box and allocate a fresh inspector state.
+        backend.set_inspector_flags_with_store(&store, InspectorFlags::ALL);
+        let fresh = backend.inspector_state().expect("fresh inspector state");
+        assert_eq!(fresh.flags(), InspectorFlags::ALL);
+        assert!(fresh.heat.heat_of(child).is_none(), "stale heat must be dropped on re-enable");
+        assert_eq!(fresh.sc_candidates, vec![child]);
     }
 }

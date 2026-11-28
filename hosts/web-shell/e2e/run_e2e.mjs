@@ -3062,16 +3062,42 @@ async function main() {
       );
     }
 
-    // 7e. A real Rust panic prints its message and file:line (checked last: the trap poisons the
-    //     instance). The trigger exists only in the dev bundle.
+    // 7e. P1-A: Verify no-store `WebBackend::set_inspector_flags` emits live SC badges instead of
+    //     breaking early on `NodeId::ROOT`, before running the deliberate panic probe on `bundle=dev`.
     await cdp.send("Page.navigate", { url: `${baseUrl}/?app=studio&ws=off&bundle=dev` });
     await waitForCondition(
       cdp,
-      "dev bundle remounted for deliberate panic probe",
+      "dev bundle remounted for no-store inspector & deliberate panic probes",
       () =>
         window.__nveBundle === "dev" &&
-        typeof window.__nveWasmMod?.panic_probe === "function"
+        typeof window.__nveWasmMod?.panic_probe === "function" &&
+        typeof window.__nveWasmMod?.start_kitchen_sink_app_on_surface === "function"
     );
+    const noStoreSc = await evalJs(
+      cdp,
+      `(() => {
+        const el = document.createElement('div');
+        el.id = 'nve-nostore-insp-probe';
+        el.style.cssText = 'position:fixed;inset:0;width:1280px;height:840px;z-index:1000;background:#0f172a;';
+        document.body.appendChild(el);
+        const ctrl = window.__nveWasmMod.start_kitchen_sink_app_on_surface(98, 'nve-nostore-insp-probe', null);
+        try {
+          const flags = ctrl.debug_set_inspector_flags_no_store(0x1f);
+          const host = document.querySelector('body > [data-nve-inspector-host]');
+          const activeSc = host?.shadowRoot?.querySelectorAll('[data-role="sc-layer"] [data-active="1"]').length ?? 0;
+          ctrl.unmount();
+          const hostAfterUnmount = Boolean(document.querySelector('[data-nve-inspector-host]'));
+          return { flags, activeSc, hostAfterUnmount };
+        } finally {
+          ctrl.free();
+          el.remove();
+        }
+      })()`
+    );
+    if (noStoreSc.flags !== 0x1f || noStoreSc.activeSc < 1 || noStoreSc.hostAfterUnmount) {
+      throw new Error(`No-store set_inspector_flags SC badge probe (P1-A) failed: ${JSON.stringify(noStoreSc)}`);
+    }
+    console.log(`    PASS No-store WebBackend::set_inspector_flags emitted ${noStoreSc.activeSc} SC badge(s) without breaking on NodeId::ROOT`);
     const panicLine = lineOf(path.join(WEB_SHELL_DIR, "src/wasm_probe.rs"), 'panic!("{message}")');
     const logsBefore = consoleLogs.length;
     const panicOutcome = await evalJs(

@@ -96,6 +96,7 @@ pub(super) struct SharedOverlay {
     pub(super) flashes: Vec<FlashSlot>,
     pub(super) flash_cursor: usize,
     pub(super) sc_pool: Vec<web_sys::HtmlElement>,
+    pub(super) sc_elements: Vec<web_sys::Element>,
     pub(super) hud: web_sys::HtmlElement,
     pub(super) hud_buttons: [(InspectorFlags, web_sys::HtmlElement); 4],
     pub(super) stats_el: web_sys::HtmlElement,
@@ -400,76 +401,150 @@ impl SharedOverlay {
     }
 
     pub(super) fn refresh_box_model(&self) {
-        if !self.flags.get().contains(InspectorFlags::BOX_MODEL) {
-            self.hide_box_model();
-            return;
-        }
-        let target = self.pinned_el.as_ref().or(self.hovered_el.as_ref());
-        if let Some(el) = target
-            && let Some(read) = self.read_box_model(el)
-        {
-            self.write_box_model(&read, None);
-        } else {
-            self.hide_box_model();
+        let read = self
+            .flags
+            .get()
+            .contains(InspectorFlags::BOX_MODEL)
+            .then(|| self.pinned_el.as_ref().or(self.hovered_el.as_ref()).and_then(|e| self.read_box_model(e)))
+            .flatten();
+        match read.as_ref() {
+            Some(b) => self.write_box_model(b, None),
+            None => self.hide_box_model(),
         }
     }
 
-    /// Pure DOM read phase for stacking-context badges over deterministic filtered candidates.
-    pub(super) fn read_sc_badges(
+    /// Two-phase (read-all then write-all) refresh of box-model bands and cached SC badges for
+    /// HUD toggles and `scroll`/`resize` events.
+    pub(super) fn refresh_box_and_sc(&self, include_hover: bool, clear_sc_if_off: bool) {
+        let flags = self.flags.get();
+        let target = if include_hover {
+            self.pinned_el.as_ref().or(self.hovered_el.as_ref())
+        } else {
+            self.pinned_el.as_ref()
+        };
+        let want_box = flags.contains(InspectorFlags::BOX_MODEL);
+        let want_sc = flags.contains(InspectorFlags::STACKING_BADGES);
+        let box_read = want_box.then(|| target.and_then(|el| self.read_box_model(el))).flatten();
+        let mut sc_reads = Vec::new();
+        if want_sc {
+            self.read_sc_badges_from_elements(&self.sc_elements, &mut sc_reads);
+        }
+        if include_hover || target.is_some() {
+            match box_read.as_ref() {
+                Some(b) => self.write_box_model(b, None),
+                None => self.hide_box_model(),
+            }
+        }
+        if want_sc {
+            self.write_sc_badges(&sc_reads);
+        } else if clear_sc_if_off {
+            self.clear_sc_badges();
+        }
+    }
+
+    fn read_sc_badge_for_element(
         &self,
+        win: &web_sys::Window,
+        vw: f64,
+        vh: f64,
+        el: &web_sys::Element,
+    ) -> Option<ScBadgeRead> {
+        if !self.mount_root.contains(Some(el)) {
+            return None;
+        }
+        let r = el.get_bounding_client_rect();
+        if r.width() < 16.0 || r.height() < 16.0 || r.right() <= 0.0 || r.bottom() <= 0.0 || r.left() >= vw || r.top() >= vh {
+            return None;
+        }
+        let cs = win.get_computed_style(el).ok().flatten()?;
+        let pos = cs.get_property_value("position").unwrap_or_default();
+        let z = cs.get_property_value("z-index").unwrap_or_default();
+        let has_eff_z = !z.is_empty() && z != "auto" && (pos != "static" || parent_is_flex_or_grid(win, el));
+        let op = cs.get_property_value("opacity").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
+        let tf = cs.get_property_value("transform").unwrap_or_default();
+        let iso = cs.get_property_value("isolation").unwrap_or_default();
+        let (label, bg) = if el.matches(":popover-open, dialog[open]").unwrap_or(false) {
+            ("TOP".to_string(), "rgba(126,34,206,.92)")
+        } else if has_eff_z {
+            (format!("SC z={z}"), "rgba(55,48,163,.9)")
+        } else if pos == "fixed" {
+            ("FIXED".to_string(), "rgba(30,64,175,.9)")
+        } else if pos == "sticky" {
+            ("STICKY".to_string(), "rgba(15,118,110,.9)")
+        } else if iso == "isolate" {
+            ("SC iso".to_string(), "rgba(55,48,163,.9)")
+        } else if !tf.is_empty() && tf != "none" {
+            ("SC tf".to_string(), "rgba(3,105,161,.9)")
+        } else if op < 0.999 {
+            ("SC op".to_string(), "rgba(71,85,105,.9)")
+        } else {
+            return None;
+        };
+        Some(ScBadgeRead {
+            label,
+            bg,
+            left: (r.right() - 46.0).clamp(4.0, (vw - 52.0).max(4.0)),
+            top: (r.top() - 8.0).clamp(2.0, (vh - 18.0).max(2.0)),
+        })
+    }
+
+    pub(super) fn read_sc_badges_from_elements(&self, elements: &[web_sys::Element], out: &mut Vec<ScBadgeRead>) {
+        out.clear();
+        if !self.flags.get().contains(InspectorFlags::STACKING_BADGES) {
+            return;
+        }
+        let Some((_, win)) = owner_doc_and_win(&self.mount_root) else { return };
+        let (vw, vh) = viewport_size(&win);
+        for el in elements {
+            if out.len() >= MAX_SC_POOL {
+                break;
+            }
+            if let Some(badge) = self.read_sc_badge_for_element(&win, vw, vh, el) {
+                out.push(badge);
+            }
+        }
+    }
+
+    /// Pure DOM read phase for stacking-context badges over deterministic filtered candidates,
+    /// caching `<= MAX_SC_CANDIDATES` live elements for HUD toggles and `scroll`/`resize`.
+    pub(super) fn read_sc_badges(
+        &mut self,
         candidates: &[NodeId],
         live_elements: &HashMap<NodeId, web_sys::Element>,
         out: &mut Vec<ScBadgeRead>,
     ) {
         out.clear();
-        if !self.flags.get().contains(InspectorFlags::STACKING_BADGES) {
+        self.sc_elements.clear();
+        let max_cached = crate::inspector::MAX_SC_CANDIDATES;
+        if candidates.len() <= max_cached || !self.flags.get().contains(InspectorFlags::STACKING_BADGES) {
+            for &id in candidates {
+                if self.sc_elements.len() >= max_cached {
+                    break;
+                }
+                if id != NodeId::ROOT && let Some(el) = live_elements.get(&id) {
+                    self.sc_elements.push(el.clone());
+                }
+            }
+            self.read_sc_badges_from_elements(&self.sc_elements, out);
             return;
         }
-        let Some((_, win)) = owner_doc_and_win(&self.mount_root) else {
-            return;
-        };
+        let Some((_, win)) = owner_doc_and_win(&self.mount_root) else { return };
         let (vw, vh) = viewport_size(&win);
         for &id in candidates {
-            if out.len() >= MAX_SC_POOL || id == NodeId::ROOT {
+            if out.len() >= MAX_SC_POOL {
                 break;
             }
-            let Some(el) = live_elements.get(&id) else { continue };
-            let r = el.get_bounding_client_rect();
-            if r.width() < 16.0 || r.height() < 16.0 || r.right() <= 0.0 || r.bottom() <= 0.0 || r.left() >= vw || r.top() >= vh {
+            if id == NodeId::ROOT {
                 continue;
             }
-            let Ok(Some(cs)) = win.get_computed_style(el) else { continue };
-            let pos = cs.get_property_value("position").unwrap_or_default();
-            let z = cs.get_property_value("z-index").unwrap_or_default();
-            let has_eff_z = !z.is_empty() && z != "auto" && (pos != "static" || parent_is_flex_or_grid(&win, el));
-            let op = cs.get_property_value("opacity").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
-            let tf = cs.get_property_value("transform").unwrap_or_default();
-            let iso = cs.get_property_value("isolation").unwrap_or_default();
-            let is_top = el.matches(":popover-open, dialog[open]").unwrap_or(false);
-
-            let (label, bg) = if is_top {
-                ("TOP".to_string(), "rgba(126,34,206,.92)")
-            } else if has_eff_z {
-                (format!("SC z={z}"), "rgba(55,48,163,.9)")
-            } else if pos == "fixed" {
-                ("FIXED".to_string(), "rgba(30,64,175,.9)")
-            } else if pos == "sticky" {
-                ("STICKY".to_string(), "rgba(15,118,110,.9)")
-            } else if iso == "isolate" {
-                ("SC iso".to_string(), "rgba(55,48,163,.9)")
-            } else if !tf.is_empty() && tf != "none" {
-                ("SC tf".to_string(), "rgba(3,105,161,.9)")
-            } else if op < 0.999 {
-                ("SC op".to_string(), "rgba(71,85,105,.9)")
-            } else {
-                continue;
-            };
-            out.push(ScBadgeRead {
-                label,
-                bg,
-                left: (r.right() - 46.0).clamp(4.0, (vw - 52.0).max(4.0)),
-                top: (r.top() - 8.0).clamp(2.0, (vh - 18.0).max(2.0)),
-            });
+            if let Some(el) = live_elements.get(&id)
+                && let Some(badge) = self.read_sc_badge_for_element(&win, vw, vh, el)
+            {
+                if self.sc_elements.len() < max_cached {
+                    self.sc_elements.push(el.clone());
+                }
+                out.push(badge);
+            }
         }
     }
 
@@ -556,6 +631,7 @@ impl SharedOverlay {
         self.cancel_decay_timer();
         self.clear_flashes();
         self.clear_sc_badges();
+        self.sc_elements.clear();
         self.hide_box_model();
         self.pinned_el = None;
         self.hovered_el = None;

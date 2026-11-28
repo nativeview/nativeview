@@ -45,6 +45,21 @@ fn target_is_in_hud(ev_target: Option<web_sys::EventTarget>, st: &SharedOverlay)
         .is_some_and(|n| st.host.contains(Some(&n)) || st.hud.contains(Some(&n)))
 }
 
+/// Resolves the target NVE element for pointer/mouse/synthetic click events inside `PICKER_MODE`.
+/// Synthetic / keyboard `.click()` events report `(0, 0)` with `detail == 0`, so those resolve via
+/// `ev.target()` first before falling back to `elementFromPoint`.
+fn resolve_picker_target(ev: &web_sys::Event, mount_root: &web_sys::Element) -> Option<web_sys::Element> {
+    if let Some(me) = ev.dyn_ref::<web_sys::MouseEvent>() {
+        if ev.type_() == "click" && me.client_x() == 0 && me.client_y() == 0 && me.detail() == 0 {
+            return find_nve_element(ev.target(), mount_root)
+                .or_else(|| element_at_point(0.0, 0.0, mount_root));
+        }
+        return element_at_point(me.client_x() as f64, me.client_y() as f64, mount_root)
+            .or_else(|| find_nve_element(ev.target(), mount_root));
+    }
+    find_nve_element(ev.target(), mount_root)
+}
+
 fn sync_picker_listeners(inner: &Rc<RefCell<SharedOverlay>>) {
     let (want_picker, has_picker, win) = {
         let st = inner.borrow();
@@ -69,9 +84,7 @@ fn sync_picker_listeners(inner: &Rc<RefCell<SharedOverlay>>) {
         if !st.flags.get().contains(InspectorFlags::PICKER_MODE) || target_is_in_hud(ev.target(), &st) {
             return;
         }
-        let hit = element_at_point(ev.client_x() as f64, ev.client_y() as f64, &st.mount_root)
-            .or_else(|| find_nve_element(ev.target(), &st.mount_root));
-        if let Some(el) = hit {
+        if let Some(el) = resolve_picker_target(ev.unchecked_ref(), &st.mount_root) {
             st.hovered_el = Some(el.clone());
             if st.flags.get().contains(InspectorFlags::BOX_MODEL)
                 && let Some(read) = st.read_box_model(&el)
@@ -87,12 +100,7 @@ fn sync_picker_listeners(inner: &Rc<RefCell<SharedOverlay>>) {
         if !st.flags.get().contains(InspectorFlags::PICKER_MODE) || target_is_in_hud(ev.target(), &st) {
             return;
         }
-        let hits_app = ev
-            .dyn_ref::<web_sys::MouseEvent>()
-            .and_then(|me| element_at_point(me.client_x() as f64, me.client_y() as f64, &st.mount_root))
-            .or_else(|| find_nve_element(ev.target(), &st.mount_root))
-            .is_some();
-        if hits_app {
+        if resolve_picker_target(&ev, &st.mount_root).is_some() {
             ev.prevent_default();
             ev.stop_propagation();
             ev.stop_immediate_propagation();
@@ -106,7 +114,7 @@ fn sync_picker_listeners(inner: &Rc<RefCell<SharedOverlay>>) {
             if !st.flags.get().contains(InspectorFlags::PICKER_MODE) || target_is_in_hud(ev.target(), &st) {
                 return;
             }
-            if let Some(hit) = element_at_point(ev.client_x() as f64, ev.client_y() as f64, &st.mount_root) {
+            if let Some(hit) = resolve_picker_target(ev.unchecked_ref(), &st.mount_root) {
                 ev.prevent_default();
                 ev.stop_propagation();
                 ev.stop_immediate_propagation();
@@ -182,9 +190,8 @@ fn attach_session_guards(inner: &Rc<RefCell<SharedOverlay>>) {
 
     let inner_pos = Rc::clone(inner);
     let reposition_cb = Closure::<dyn FnMut(web_sys::Event)>::new(move |_ev: web_sys::Event| {
-        let Ok(st) = inner_pos.try_borrow() else { return };
-        if st.flags.get().contains(InspectorFlags::BOX_MODEL) && st.pinned_el.is_some() {
-            st.refresh_box_model();
+        if let Ok(st) = inner_pos.try_borrow() {
+            st.refresh_box_and_sc(false, false);
         }
     });
 
@@ -354,6 +361,7 @@ impl WebInspectorOverlay {
             flashes,
             flash_cursor: 0,
             sc_pool,
+            sc_elements: Vec::new(),
             hud: hud.clone(),
             hud_buttons: [
                 (InspectorFlags::BOX_MODEL, btn_box),
@@ -407,10 +415,7 @@ impl WebInspectorOverlay {
                     if !next.contains(InspectorFlags::PAINT_FLASHES) {
                         st.clear_flashes();
                     }
-                    if !next.contains(InspectorFlags::STACKING_BADGES) {
-                        st.clear_sc_badges();
-                    }
-                    st.refresh_box_model();
+                    st.refresh_box_and_sc(true, true);
                     st.refresh_hud();
                     None
                 }
@@ -580,11 +585,16 @@ impl WebInspectorOverlay {
         }
     }
 
+    pub(crate) fn is_connected(&self) -> bool {
+        self.inner.borrow().host.is_connected()
+    }
+
     pub(crate) fn reset_view(&mut self) {
         let mut st = self.inner.borrow_mut();
         st.cancel_decay_timer();
         st.clear_flashes();
         st.clear_sc_badges();
+        st.sc_elements.clear();
         st.hide_box_model();
         st.pinned_el = None;
         st.hovered_el = None;

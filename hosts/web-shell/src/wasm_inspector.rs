@@ -127,4 +127,14 @@ impl WebAppController {
     pub fn toggle_inspector(&self) -> u8 {
         self.session.borrow_mut().toggle_inspector_synced().bits()
     }
+
+    /// Dev/E2E-only probe invoking `WebBackend::set_inspector_flags` directly (no `NodeStore`
+    /// argument) to exercise the live-element fallback path.
+    #[cfg(feature = "dev")]
+    pub fn debug_set_inspector_flags_no_store(&self, flags: u8) -> u8 {
+        let mut session = self.session.borrow_mut();
+        let next = InspectorFlags::from_bits_truncate(flags);
+        session.backend_mut().set_inspector_flags(next);
+        session.backend().inspector_flags().bits()
+    }
 }

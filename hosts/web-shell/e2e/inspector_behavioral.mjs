@@ -202,6 +202,97 @@ export async function runInspectorBehavioralSuite({
     throw new Error(`Inspector box-model geometry/tooltip parity failed: ${JSON.stringify(parity)}`);
   }
 
+  // 4b. P2-A: HUD "SC" toggle OFF -> ON restores badges immediately, and scrolling repositions them.
+  const scToggle = await evalJs(
+    cdp,
+    `(() => {
+      const sr = document.querySelector('[data-nve-inspector-host]').shadowRoot;
+      const scBtn = sr.querySelector('button[data-flag="sc"]');
+      const activeCount = () => sr.querySelectorAll('[data-role="sc-layer"] [data-active="1"]').length;
+      const initialCount = activeCount();
+      scBtn.click(); // OFF
+      const offCount = activeCount();
+      scBtn.click(); // ON (no store commit!)
+      const onCount = activeCount();
+      return { initialCount, offCount, onCount };
+    })()`
+  );
+  if (scToggle.initialCount < 1 || scToggle.offCount !== 0 || scToggle.onCount < 1) {
+    throw new Error(`Inspector HUD SC toggle check failed: ${JSON.stringify(scToggle)}`);
+  }
+  // Temporarily shrink viewport height so the Overview pane overflows and scrolls, exercising
+  // both resize and capture-phase scroll repositioning on active SC badges.
+  await setViewport(cdp, 1280, 560, false);
+  const scScroll = await evalJs(
+    cdp,
+    `(async () => {
+      const sr = document.querySelector('[data-nve-inspector-host]').shadowRoot;
+      const activeChips = () => Array.from(sr.querySelectorAll('[data-role="sc-layer"] [data-active="1"]'));
+      const disabledBtn = Array.from(document.querySelectorAll('#app button')).find((b) => b.disabled);
+      let scroller = disabledBtn?.parentElement || null;
+      while (scroller && scroller !== document.documentElement) {
+        const ov = getComputedStyle(scroller).overflowY;
+        if ((ov === 'auto' || ov === 'scroll') && scroller.scrollHeight > scroller.clientHeight + 20) {
+          break;
+        }
+        scroller = scroller.parentElement;
+      }
+      if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 20) {
+        scroller = document.scrollingElement;
+      }
+      const beforeChips = activeChips();
+      const beforeTop = beforeChips[0] ? parseFloat(beforeChips[0].style.top) : NaN;
+      const prevScrollTop = scroller ? scroller.scrollTop : 0;
+      let deltaScroll = 0;
+      let afterTop = beforeTop;
+      if (scroller && scroller.scrollHeight > scroller.clientHeight + 20) {
+        const targetScroll = prevScrollTop > 40 ? prevScrollTop - 40 : prevScrollTop + 40;
+        scroller.scrollTop = targetScroll;
+        deltaScroll = scroller.scrollTop - prevScrollTop;
+        await new Promise((r) => setTimeout(r, 80));
+        const moved = activeChips();
+        afterTop = moved[0] ? parseFloat(moved[0].style.top) : NaN;
+        scroller.scrollTop = prevScrollTop;
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      return { beforeCount: beforeChips.length, deltaScroll, beforeTop, afterTop };
+    })()`
+  );
+  await setViewport(cdp, 1280, 840, false);
+  if (
+    scScroll.beforeCount < 1 ||
+    scScroll.deltaScroll === 0 ||
+    Math.abs((scScroll.afterTop - scScroll.beforeTop) + scScroll.deltaScroll) > 3
+  ) {
+    throw new Error(`Inspector SC scroll reposition check failed: ${JSON.stringify(scScroll)}`);
+  }
+
+  // 4c. P2-B: Synthetic `.click()` (clientX=0, clientY=0, detail=0) in PICKER_MODE MUST be
+  //     intercepted via target fallback without incrementing the counter, pinning the button.
+  const synthClick = await evalJs(
+    cdp,
+    `(() => {
+      const btn = document.querySelector('[data-testid="ks-counter-inc"]');
+      btn.click();
+      const sr = document.querySelector('[data-nve-inspector-host]').shadowRoot;
+      const counterText = document.querySelector('[data-testid="ks-counter-value"]')?.textContent || '';
+      const pinnedTid = sr.querySelector('[data-role="box-model"]')?.getAttribute('data-test-id') || '';
+      const flagsAfter = window.__nveController.inspector_flags();
+      // Re-enter PICKER_MODE via HUD button for the real pointer-click verification below.
+      sr.querySelector('button[data-flag="pick"]').click();
+      const flagsReentered = window.__nveController.inspector_flags();
+      return { counterText, pinnedTid, flagsAfter, flagsReentered };
+    })()`
+  );
+  if (
+    !synthClick.counterText.includes("Count: 0") ||
+    synthClick.pinnedTid !== "ks-counter-inc" ||
+    (synthClick.flagsAfter & 16) !== 0 ||
+    (synthClick.flagsReentered & 16) === 0
+  ) {
+    throw new Error(`PICKER_MODE synthetic .click() interception failed: ${JSON.stringify(synthClick)}`);
+  }
+
   // 5. DevTools PICKER_MODE semantics: clicking ks-counter-inc button edge pins ks-counter-inc,
   //    exits PICKER_MODE, does NOT increment counter, and stays pinned across subsequent mouse moves!
   const incPt = await evalJs(
@@ -337,22 +428,54 @@ export async function runInspectorBehavioralSuite({
   }
   await capturePng(cdp, qaDir, "mobile-390x844-inspector");
 
-  // 8. Close Inspector via HUD × button -> MUST immediately remove host from document.body & reset flags to 0!
-  await evalJs(
+  // 8. P1-B: Close Inspector via HUD × button -> immediately removes host, AND synchronous
+  //    re-enable BEFORE the deferred `on_close` microtask runs MUST attach a live connected host
+  //    that survives the microtask flush; closing that second host removes it cleanly.
+  const reenableCheck = await evalJs(
     cdp,
-    `(() => {
-      const closeBtn = document.querySelector('[data-nve-inspector-host]')?.shadowRoot?.querySelector('button[data-flag="close"]');
-      closeBtn?.click();
-      return true;
+    `(async () => {
+      const host1 = document.querySelector('body > [data-nve-inspector-host]');
+      host1.shadowRoot.querySelector('button[data-flag="close"]').click();
+      const removedImmediately = !document.querySelector('[data-nve-inspector-host]');
+      const flagsAfterClose = window.__nveController.inspector_flags();
+      // Re-enable synchronously in the SAME JS turn (before on_close microtask executes).
+      const flagsAfterReenable = window.__nveController.set_inspector_flags(0x1f);
+      const host2 = document.querySelector('body > [data-nve-inspector-host]');
+      const connectedImmediate = Boolean(host2 && host2.isConnected && host2 !== host1 && host2.shadowRoot);
+      // Let microtasks & timers flush; stale on_close microtask MUST NOT tear down host2.
+      await new Promise((r) => setTimeout(r, 40));
+      const host2AfterTick = document.querySelector('body > [data-nve-inspector-host]');
+      const survivedMicrotask = Boolean(host2AfterTick && host2AfterTick === host2 && host2AfterTick.isConnected);
+      const flagsAfterTick = window.__nveController.inspector_flags();
+      // Now close host2 normally via HUD × and verify clean teardown.
+      host2AfterTick?.shadowRoot?.querySelector('button[data-flag="close"]')?.click();
+      await new Promise((r) => setTimeout(r, 30));
+      const hostAfterFinalClose = Boolean(document.querySelector('[data-nve-inspector-host]'));
+      const flagsAfterFinalClose = window.__nveController.inspector_flags();
+      return {
+        removedImmediately,
+        flagsAfterClose,
+        flagsAfterReenable,
+        connectedImmediate,
+        survivedMicrotask,
+        flagsAfterTick,
+        hostAfterFinalClose,
+        flagsAfterFinalClose,
+      };
     })()`
   );
-  await waitForCondition(
-    cdp,
-    "HUD close button immediately removed ShadowRoot host and disabled inspector",
-    () =>
-      !document.querySelector("[data-nve-inspector-host]") &&
-      window.__nveController.inspector_flags() === 0
-  );
+  if (
+    !reenableCheck.removedImmediately ||
+    reenableCheck.flagsAfterClose !== 0 ||
+    reenableCheck.flagsAfterReenable !== 0x1f ||
+    !reenableCheck.connectedImmediate ||
+    !reenableCheck.survivedMicrotask ||
+    reenableCheck.flagsAfterTick !== 0x1f ||
+    reenableCheck.hostAfterFinalClose ||
+    reenableCheck.flagsAfterFinalClose !== 0
+  ) {
+    throw new Error(`HUD × close + immediate re-enable check failed: ${JSON.stringify(reenableCheck)}`);
+  }
 
   await setViewport(cdp, 1280, 840, false);
   await clickElement(cdp, findByTestId("ks-counter-reset"), "Reset counter after Inspector E2E");
