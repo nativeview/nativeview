@@ -646,7 +646,6 @@ fn presence_rfc1982_seq_wrap_ttl_sweep_and_reliable_disconnect_peer_left() {
 #[test]
 fn bounded_outbox_backpressure_recovers_via_sync_digest_anti_entropy() {
     let room_id = RoomId::of("backpressure.room");
-    let key = StateKey::of("stream.counter");
     let mut room = Room::new(RoomConfig::new(room_id).with_outbox_cap(4));
 
     let s_fast = SessionId::new(1).unwrap();
@@ -732,7 +731,6 @@ fn bounded_outbox_backpressure_recovers_via_sync_digest_anti_entropy() {
         room.doc().canonical_digest(),
         "stalled peer must recover 100% of dropped state via automatic SyncDigest anti-entropy"
     );
-    let _ = key;
 }
 
 #[test]

@@ -279,12 +279,17 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
                     | "tower"
                     | "tower-service"
                     | "mio"
+                    | "smol"
+                    | "async-std"
+                    | "tungstenite"
+                    | "tokio-tungstenite"
                     | "dioxus-core"
                     | "dioxus"
                     | "web-sys"
                     | "wasm-bindgen"
             );
-            if is_sans_io && (banned_non_edge_runtime || dep_name == "axum") {
+            let banned_sans_io_only = matches!(dep_name, "axum" | "wasip2" | "wasi");
+            if is_sans_io && (banned_non_edge_runtime || banned_sans_io_only) {
                 violations.push(Violation::new(
                     rel_manifest(&pkg),
                     1,
@@ -313,6 +318,14 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
         "expected >= 3 fullstack framework crates under packages/framework/ (rpc, server, http-*), found {scanned_fw}"
     );
     violations
+}
+
+/// Returns `true` iff `packages/framework/sync` is present as a workspace member in `graph`.
+pub fn workspace_has_sync_crate(graph: &PackageGraph) -> bool {
+    graph
+        .workspace()
+        .iter()
+        .any(|pkg| workspace_rel_dir(&pkg).as_deref() == Some("packages/framework/sync"))
 }
 
 /// Ensures zero workspace packages take a direct or transitive runtime/build dependency on `fnv`.

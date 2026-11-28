@@ -110,75 +110,7 @@ pub fn scan_repr_c_abi_locks(
     violations
 }
 
-/// Mechanically verifies compile-time `#[repr(C)]` layout, cache-line alignment, and `offset_of!`
-/// locks for `packages/framework/sync` hot-path & wire header structs (`[INV:sync-layout-locks]`):
-/// - `SyncSlotMeta`: exact `64` bytes, `align == 64`
-/// - `PresenceSlotMeta`: exact `48` bytes
-/// - `PresenceFrameHeader`: exact `16` bytes
-/// - `PresenceEntryHeader`: exact `24` bytes
-pub fn scan_sync_layout_locks(sync_files: &[(String, &syn::File)]) -> Vec<Violation> {
-    let mut structs = Vec::new();
-    let mut const_tokens = Vec::new();
-    let mut usize_consts = BTreeMap::new();
-
-    for (rel, ast) in sync_files {
-        if is_cfg_test_attr(&ast.attrs) {
-            continue;
-        }
-        collect_abi_items(rel, &ast.items, &mut structs, &mut const_tokens, &mut usize_consts);
-    }
-
-    let compact: String = const_tokens
-        .into_iter()
-        .flat_map(|ts| {
-            let mut s = ts.to_string();
-            s.push(';');
-            s.into_bytes()
-        })
-        .map(char::from)
-        .filter(|c| !c.is_whitespace())
-        .collect();
-
-    let mut violations = Vec::new();
-    for (ty, expected_size, expected_align) in [
-        ("SyncSlotMeta", 64usize, Some(64usize)),
-        ("PresenceSlotMeta", 48usize, None),
-        ("PresenceFrameHeader", 16usize, None),
-        ("PresenceEntryHeader", 24usize, None),
-    ] {
-        let Some(st) = structs.iter().find(|st| st.name == ty && st.repr_c) else {
-            violations.push(Violation::new(
-                "packages/framework/sync/src",
-                0,
-                format!("expected #[repr(C)] struct `{ty}`"),
-                format!("Missing #[repr(C)] struct `{ty}` required by [INV:sync-layout-locks]"),
-            ));
-            continue;
-        };
-        let has_size = has_const_size_eq(&compact, &usize_consts, ty, expected_size);
-        let has_align = match expected_align {
-            Some(align) => has_const_align_eq(&compact, &usize_consts, ty, align),
-            None => compact.contains(&format!("align_of::<{ty}>()")),
-        };
-        let missing_offsets: Vec<&str> = st
-            .named_fields
-            .iter()
-            .filter(|f| !compact.contains(&format!("offset_of!({ty},{f})")))
-            .map(String::as_str)
-            .collect();
-        if !(has_size && has_align && missing_offsets.is_empty()) {
-            violations.push(Violation::new(
-                &st.rel,
-                st.line,
-                format!("pub struct {ty}"),
-                format!(
-                    "`{ty}` must declare compile-time size_of=={expected_size}, align_of ({expected_align:?}), and offset_of! locks for every field (size={has_size}, align={has_align}, missing_offsets={missing_offsets:?})"
-                ),
-            ));
-        }
-    }
-    violations
-}
+pub use crate::sync_layout::scan_sync_layout_locks;
 
 fn collect_abi_items(
     rel: &str,
@@ -249,15 +181,6 @@ fn has_const_size_eq(
     expected: usize,
 ) -> bool {
     has_const_metric_eq(compact, usize_consts, "size_of", ty, expected)
-}
-
-fn has_const_align_eq(
-    compact: &str,
-    usize_consts: &BTreeMap<String, usize>,
-    ty: &str,
-    expected: usize,
-) -> bool {
-    has_const_metric_eq(compact, usize_consts, "align_of", ty, expected)
 }
 
 fn has_const_metric_eq(

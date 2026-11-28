@@ -490,8 +490,6 @@ fn rga_list_warm_reads_zero_alloc() {
         for _ in 0..200 {
             let ids = black_box(list.visible_ids());
             acc += ids.len() as u64;
-            let ids_mut = black_box(list.visible_ids_slice());
-            acc += ids_mut.len() as u64;
             acc += black_box(list.all_ids()).len() as u64;
             acc += black_box(list.visible_len()) as u64;
             for node in list.iter_visible() {
@@ -503,6 +501,6 @@ fn rga_list_warm_reads_zero_alloc() {
     black_box(sum);
     assert_eq!(
         read_allocs, 0,
-        "warm RgaList reads (visible_ids, visible_ids_slice, all_ids, visible_len, iter_visible) must perform 0 heap allocations (saw {read_allocs})"
+        "warm RgaList reads (visible_ids, all_ids, visible_len, iter_visible) must perform 0 heap allocations (saw {read_allocs})"
     );
 }

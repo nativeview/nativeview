@@ -397,43 +397,73 @@ impl SyncCounterKey {
     }
 }
 
-/// Pass-through identity hasher for pre-hashed `XXH64` keys (`StateKey`, `RoomId`, `PeerId`)
-/// and dense integer IDs (`SyncSlotId`, `SessionId`).
-#[derive(Default)]
-pub struct IdentityHasher(u64);
+#[inline]
+const fn mix64(mut x: u64) -> u64 {
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
 
-impl Hasher for IdentityHasher {
+/// Per-instance CSPRNG-seeded SplitMix64 mixer for `StateKey`, `RoomId`, `PeerId`, and `SessionId`
+/// hash maps: prevents crafted wire-key HashDoS while staying branchless and zero-allocation.
+pub struct SeededKeyHasher {
+    state: u64,
+    seed: u64,
+}
+
+impl Hasher for SeededKeyHasher {
     #[inline]
     fn finish(&self) -> u64 {
-        self.0
+        self.state
     }
 
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        self.0 = xxh64(bytes, 0);
+        self.state = mix64(self.state ^ xxh64(bytes, self.seed));
     }
 
     #[inline]
     fn write_u32(&mut self, i: u32) {
-        self.0 = u64::from(i);
+        self.state = mix64(self.state ^ u64::from(i));
     }
 
     #[inline]
     fn write_u64(&mut self, i: u64) {
-        self.0 = i;
+        self.state = mix64(self.state ^ i);
     }
 }
 
-/// `BuildHasher` constructing [`IdentityHasher`] with zero runtime state.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct IdentityBuildHasher;
+/// `BuildHasher` creating per-instance CSPRNG-seeded [`SeededKeyHasher`] instances.
+#[derive(Debug, Clone, Copy)]
+pub struct SeededKeyBuildHasher {
+    seed: u64,
+}
 
-impl BuildHasher for IdentityBuildHasher {
-    type Hasher = IdentityHasher;
+impl SeededKeyBuildHasher {
+    /// Draws a fresh per-instance random seed via `std::collections::hash_map::RandomState`.
+    #[inline]
+    pub fn new_random() -> Self {
+        let seed = std::collections::hash_map::RandomState::new().hash_one(0x517C_C1B7_2722_0A95u64);
+        Self { seed }
+    }
+}
+
+impl Default for SeededKeyBuildHasher {
+    #[inline]
+    fn default() -> Self {
+        Self::new_random()
+    }
+}
+
+impl BuildHasher for SeededKeyBuildHasher {
+    type Hasher = SeededKeyHasher;
 
     #[inline]
     fn build_hasher(&self) -> Self::Hasher {
-        IdentityHasher(0)
+        SeededKeyHasher {
+            state: self.seed,
+            seed: self.seed,
+        }
     }
 }
 

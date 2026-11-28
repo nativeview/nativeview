@@ -1,12 +1,64 @@
 //! Causal delta extraction (`delta_since`) and canonical convergence digest for [`SyncDoc`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nve_hash::Xxh64Hasher;
 use nve_interop::crdt::{CrdtRecord, CrdtValue, NveCrdtDelta, OpId, PeerId, VersionVector};
 
-use super::{SyncDoc, SyncSlotData, SLOT_FLAG_HAS_VALUE};
-use crate::handles::StateKey;
+use super::{SyncDoc, SyncSlotData, SyncSlotKind, SLOT_FLAG_HAS_VALUE};
+use crate::error::SyncError;
+use crate::handles::{StateKey, SyncSlotId};
+
+#[inline]
+pub(crate) fn record_state_key(rec: &CrdtRecord) -> StateKey {
+    match rec {
+        CrdtRecord::LwwSet {
+            namespace,
+            entity_id,
+            field_id,
+            ..
+        } => StateKey::scoped(*namespace, *entity_id, *field_id),
+        CrdtRecord::GCounterSet {
+            namespace,
+            entity_id,
+            ..
+        }
+        | CrdtRecord::PnCounterSet {
+            namespace,
+            entity_id,
+            ..
+        } => StateKey::scoped(*namespace, *entity_id, 0),
+        CrdtRecord::OrSetAddU64 { namespace, .. }
+        | CrdtRecord::OrSetAddString { namespace, .. }
+        | CrdtRecord::OrSetRemove { namespace, .. } => StateKey::orset(*namespace),
+        CrdtRecord::RgaInsert {
+            namespace, list_id, ..
+        }
+        | CrdtRecord::RgaDelete {
+            namespace, list_id, ..
+        } => StateKey::scoped(*namespace, *list_id, 0),
+    }
+}
+
+#[inline]
+pub(crate) fn record_op_id(rec: &CrdtRecord) -> OpId {
+    record_slot_kind_and_op(rec).1
+}
+
+#[inline]
+pub(crate) fn record_slot_kind_and_op(rec: &CrdtRecord) -> (SyncSlotKind, OpId) {
+    match rec {
+        CrdtRecord::LwwSet { op_id, .. } => (SyncSlotKind::Lww, *op_id),
+        CrdtRecord::GCounterSet { op_id, .. } => (SyncSlotKind::GCounter, *op_id),
+        CrdtRecord::PnCounterSet { op_id, .. } => (SyncSlotKind::PnCounter, *op_id),
+        CrdtRecord::OrSetAddU64 { op_id, .. } | CrdtRecord::OrSetAddString { op_id, .. } => {
+            (SyncSlotKind::OrSet, *op_id)
+        }
+        CrdtRecord::OrSetRemove { remove_op, .. } => (SyncSlotKind::OrSet, *remove_op),
+        CrdtRecord::RgaInsert { id, .. } => (SyncSlotKind::RgaList, *id),
+        CrdtRecord::RgaDelete { remove_op, .. } => (SyncSlotKind::RgaList, *remove_op),
+    }
+}
 
 impl SyncDoc {
     /// Extracts a minimal causal [`NveCrdtDelta`] containing all slot state not yet observed
@@ -147,19 +199,26 @@ impl SyncDoc {
         let mut h = Xxh64Hasher::new(0);
         for (key, idx) in order {
             let meta = &self.meta[idx];
-            h.update_u64(key.raw());
-            h.update(&[meta.kind as u8]);
+            let has_val = (meta.flags & SLOT_FLAG_HAS_VALUE) != 0;
             match &self.payloads[idx].data {
                 SyncSlotData::Lww { register, .. } => {
-                    if (meta.flags & SLOT_FLAG_HAS_VALUE) != 0 {
-                        let ts = register.timestamp();
-                        h.update_u64(ts.physical_ms);
-                        h.update(&ts.logical.to_le_bytes());
-                        h.update_u64(ts.peer_id);
-                        hash_crdt_value(&mut h, register.value());
+                    if !has_val {
+                        continue;
                     }
+                    h.update_u64(key.raw());
+                    h.update(&[meta.kind as u8]);
+                    let ts = register.timestamp();
+                    h.update_u64(ts.physical_ms);
+                    h.update(&ts.logical.to_le_bytes());
+                    h.update_u64(ts.peer_id);
+                    hash_crdt_value(&mut h, register.value());
                 }
-                SyncSlotData::RgaList { list, .. } => {
+                SyncSlotData::RgaList { list } => {
+                    if list.visible_len() == 0 {
+                        continue;
+                    }
+                    h.update_u64(key.raw());
+                    h.update(&[meta.kind as u8]);
                     h.update_u64(list.visible_len() as u64);
                     for node in list.iter_visible() {
                         h.update_u64(node.id.peer.as_u64());
@@ -168,6 +227,11 @@ impl SyncDoc {
                     }
                 }
                 SyncSlotData::OrSet { u64_set, str_set } => {
+                    if u64_set.is_empty() && str_set.is_empty() {
+                        continue;
+                    }
+                    h.update_u64(key.raw());
+                    h.update(&[meta.kind as u8]);
                     h.update_u64(u64_set.len() as u64);
                     for &k in u64_set.iter() {
                         h.update_u64(k);
@@ -179,6 +243,11 @@ impl SyncDoc {
                     }
                 }
                 SyncSlotData::PnCounter { counter, .. } => {
+                    if !has_val || counter.peer_entries().is_empty() {
+                        continue;
+                    }
+                    h.update_u64(key.raw());
+                    h.update(&[meta.kind as u8]);
                     h.update_u64(counter.value() as u64);
                     for (peer, pos, neg) in counter.peer_entries() {
                         h.update_u64(peer.as_u64());
@@ -187,6 +256,11 @@ impl SyncDoc {
                     }
                 }
                 SyncSlotData::GCounter { counter, .. } => {
+                    if !has_val || counter.iter().next().is_none() {
+                        continue;
+                    }
+                    h.update_u64(key.raw());
+                    h.update(&[meta.kind as u8]);
                     h.update_u64(counter.value());
                     for (peer, count) in counter.iter() {
                         h.update_u64(peer.as_u64());
@@ -196,6 +270,116 @@ impl SyncDoc {
             }
         }
         h.digest()
+    }
+
+    /// Applies a complete causal [`NveCrdtDelta`] idempotently and merges its version vector.
+    /// Returns the number of records that mutated local state.
+    pub fn apply_delta(&mut self, delta: &NveCrdtDelta, now_ms: u64) -> Result<usize, SyncError> {
+        self.apply_delta_with_frontier(delta, now_ms, true)
+    }
+
+    /// Applies an [`NveCrdtDelta`] idempotently, batching multi-record RGA slots so large join
+    /// snapshots trigger at most ONE `RgaList::rebuild_order()` per slot (`O(N log N)` total).
+    /// Merges `delta.version_vector` ONLY when `is_causal_catchup` is `true`.
+    pub fn apply_delta_with_frontier(
+        &mut self,
+        delta: &NveCrdtDelta,
+        now_ms: u64,
+        is_causal_catchup: bool,
+    ) -> Result<usize, SyncError> {
+        let rga_count = delta
+            .records
+            .iter()
+            .filter(|r| matches!(r, CrdtRecord::RgaInsert { .. } | CrdtRecord::RgaDelete { .. }))
+            .count();
+
+        let mut applied = 0usize;
+        if rga_count <= 1 {
+            for rec in &delta.records {
+                if self.apply_record(rec, now_ms)? {
+                    applied += 1;
+                }
+            }
+        } else {
+            let mut rga_groups: BTreeMap<SyncSlotId, Vec<usize>> = BTreeMap::new();
+            for (rec_idx, rec) in delta.records.iter().enumerate() {
+                match rec {
+                    CrdtRecord::RgaInsert {
+                        namespace, list_id, ..
+                    }
+                    | CrdtRecord::RgaDelete {
+                        namespace, list_id, ..
+                    } => {
+                        let key = StateKey::scoped(*namespace, *list_id, 0);
+                        let slot =
+                            self.ensure_slot(key, SyncSlotKind::RgaList, *namespace, *list_id, 0)?;
+                        rga_groups.entry(slot).or_default().push(rec_idx);
+                    }
+                    _ => {
+                        if self.apply_record(rec, now_ms)? {
+                            applied += 1;
+                        }
+                    }
+                }
+            }
+            for (slot, indices) in rga_groups {
+                applied += self.apply_rga_batch_slot(slot, &delta.records, &indices)?;
+            }
+        }
+
+        if is_causal_catchup {
+            self.merge_causal_frontier(&delta.version_vector);
+        }
+        Ok(applied)
+    }
+
+    fn apply_rga_batch_slot(
+        &mut self,
+        slot: SyncSlotId,
+        records: &[CrdtRecord],
+        indices: &[usize],
+    ) -> Result<usize, SyncError> {
+        let idx = slot.index();
+        let mut last_changed_op = None;
+        let mut applied = 0usize;
+
+        for &rec_idx in indices {
+            let (_, op_id) = record_slot_kind_and_op(&records[rec_idx]);
+            self.observe_op(op_id);
+        }
+
+        if let SyncSlotData::RgaList { list } = &mut self.payloads[idx].data {
+            list.apply_batch(|batch| {
+                for &rec_idx in indices {
+                    match &records[rec_idx] {
+                        CrdtRecord::RgaInsert {
+                            id,
+                            after_id,
+                            value,
+                            ..
+                        } => {
+                            if batch.insert_after(*after_id, *id, value.clone()) {
+                                applied += 1;
+                                last_changed_op = Some(*id);
+                            }
+                        }
+                        CrdtRecord::RgaDelete {
+                            target_id,
+                            remove_op,
+                            ..
+                        } if batch.delete_with_op(*target_id, *remove_op) => {
+                            applied += 1;
+                            last_changed_op = Some(*remove_op);
+                        }
+                        _ => {}
+                    }
+                }
+            });
+        }
+        if let Some(op) = last_changed_op {
+            self.finish_slot_op(slot, op);
+        }
+        Ok(applied)
     }
 }
 

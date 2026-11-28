@@ -214,36 +214,41 @@ impl NveCrdtDelta {
 
     pub fn encode_into(&self, out: &mut Vec<u8>) -> Result<(), CrdtWireError> {
         out.clear();
+        ByteWriter::with_buf(out, |w| self.encode_into_writer(w))
+    }
+
+    /// Encodes this delta directly into an existing [`ByteWriter`] without an intermediate buffer.
+    pub fn encode_into_writer(&self, w: &mut ByteWriter) -> Result<(), CrdtWireError> {
         check_limit("version_vector", self.version_vector.len(), MAX_VV_ENTRIES)?;
         check_limit("records", self.records.len(), MAX_RECORDS)?;
 
-        ByteWriter::with_buf(out, |w| {
-            w.write_raw(&NVE_CRDT_DELTA_MAGIC);
-            w.write_u16(NVE_CRDT_DELTA_VERSION);
-            self.sender.encode(w)?;
+        let start = w.len();
+        w.write_raw(&NVE_CRDT_DELTA_MAGIC);
+        w.write_u16(NVE_CRDT_DELTA_VERSION);
+        self.sender.encode(w)?;
 
-            w.write_u32(self.version_vector.len() as u32);
-            for (peer, seq) in self.version_vector.iter() {
-                peer.encode(w)?;
-                w.write_u64(seq);
-            }
+        w.write_u32(self.version_vector.len() as u32);
+        for (peer, seq) in self.version_vector.iter() {
+            peer.encode(w)?;
+            w.write_u64(seq);
+        }
 
-            w.write_u32(self.records.len() as u32);
-            for rec in &self.records {
-                let len_pos = w.len();
-                w.write_u32(0);
-                let body_start = w.len();
-                encode_record(rec, w)?;
-                let body_len = w.len() - body_start;
-                check_limit("record_bytes", body_len, MAX_FIELD_BYTES)?;
-                w.patch_u32(len_pos, body_len as u32)?;
-            }
+        w.write_u32(self.records.len() as u32);
+        for rec in &self.records {
+            let len_pos = w.len();
+            w.write_u32(0);
+            let body_start = w.len();
+            encode_record(rec, w)?;
+            let body_len = w.len() - body_start;
+            check_limit("record_bytes", body_len, MAX_FIELD_BYTES)?;
+            w.patch_u32(len_pos, body_len as u32)?;
+        }
 
-            check_limit("wire_bytes", w.len() + 8, MAX_WIRE_BYTES)?;
-            let checksum = crdt_xxh64(w.as_slice());
-            w.write_u64(checksum);
-            Ok(())
-        })
+        let body_total = w.len() - start;
+        check_limit("wire_bytes", body_total + 8, MAX_WIRE_BYTES)?;
+        let checksum = crdt_xxh64(&w.as_slice()[start..]);
+        w.write_u64(checksum);
+        Ok(())
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, CrdtWireError> {

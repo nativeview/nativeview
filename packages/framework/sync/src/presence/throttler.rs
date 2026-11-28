@@ -17,6 +17,7 @@ use crate::wire::{
 pub struct PresenceThrottler {
     custom_buf: [u8; MAX_PRESENCE_PAYLOAD_BYTES],
     custom_len: u16,
+    max_meta_bytes: u16,
     cursor_x_bits: u32,
     cursor_y_bits: u32,
     flags: u16,
@@ -37,6 +38,7 @@ impl PresenceThrottler {
         Self {
             custom_buf: [0u8; MAX_PRESENCE_PAYLOAD_BYTES],
             custom_len: 0,
+            max_meta_bytes: MAX_PRESENCE_PAYLOAD_BYTES as u16,
             cursor_x_bits: CANONICAL_F32_NAN_BITS,
             cursor_y_bits: CANONICAL_F32_NAN_BITS,
             flags: 0,
@@ -53,6 +55,29 @@ impl PresenceThrottler {
     #[inline]
     pub const fn set_interval_ms(&mut self, interval_ms: u64) {
         self.interval_ms = if interval_ms == 0 { 1 } else { interval_ms };
+    }
+
+    /// Configures the room-negotiated maximum metadata byte length (`<= MAX_PRESENCE_PAYLOAD_BYTES`).
+    /// If existing buffered metadata exceeds the new cap, clears metadata so subsequent flushes
+    /// stay compliant with the room's policy.
+    #[inline]
+    pub const fn set_max_meta_bytes(&mut self, max_bytes: u16) {
+        let cap = if (max_bytes as usize) > MAX_PRESENCE_PAYLOAD_BYTES {
+            MAX_PRESENCE_PAYLOAD_BYTES as u16
+        } else {
+            max_bytes
+        };
+        self.max_meta_bytes = cap;
+        if self.custom_len > cap {
+            self.custom_len = 0;
+            self.flags &= !PRESENCE_FLAG_HAS_META;
+            self.dirty = true;
+        }
+    }
+
+    #[inline]
+    pub const fn max_meta_bytes(&self) -> u16 {
+        self.max_meta_bytes
     }
 
     /// Updates cursor coordinates in place with 0 heap allocations.
@@ -81,13 +106,14 @@ impl PresenceThrottler {
         }
     }
 
-    /// Copies bounded custom metadata (`<= 256 B`) into the inline stack buffer (0 heap allocs).
+    /// Copies bounded custom metadata (`<= max_meta_bytes`) into the inline stack buffer (0 heap allocs).
     pub fn set_meta(&mut self, meta: &[u8]) -> Result<(), SyncError> {
-        if meta.len() > MAX_PRESENCE_PAYLOAD_BYTES {
+        let max_len = usize::from(self.max_meta_bytes);
+        if meta.len() > max_len {
             return Err(SyncError::PayloadTooLarge {
                 kind: "presence_meta",
                 len: meta.len(),
-                max: MAX_PRESENCE_PAYLOAD_BYTES,
+                max: max_len,
             });
         }
         let cur_len = usize::from(self.custom_len);
@@ -123,16 +149,20 @@ impl PresenceThrottler {
         dst: &mut [u8],
     ) -> Result<Option<usize>, SyncError> {
         let elapsed = now_ms.saturating_sub(self.last_flush_ms);
+        let is_leaving = (self.flags & PRESENCE_FLAG_LEAVING) != 0;
         let due_dirty = self.dirty && (!self.has_flushed || elapsed >= self.interval_ms);
-        let due_heartbeat =
-            !self.dirty && self.has_flushed && self.heartbeat_ms > 0 && elapsed >= self.heartbeat_ms;
+        let due_heartbeat = !is_leaving
+            && !self.dirty
+            && self.has_flushed
+            && self.heartbeat_ms > 0
+            && elapsed >= self.heartbeat_ms;
         if !(self.immediate_flush || due_dirty || due_heartbeat) {
             return Ok(None);
         }
 
-        self.seq = self.seq.wrapping_add(1);
+        let next_seq = self.seq.wrapping_add(1);
         let meta = &self.custom_buf[..usize::from(self.custom_len)];
-        let op = if (self.flags & PRESENCE_FLAG_LEAVING) != 0 {
+        let op = if is_leaving {
             PresenceOp::PeerLeft
         } else {
             PresenceOp::Update
@@ -140,7 +170,7 @@ impl PresenceThrottler {
         let entry = PresenceEntryRef {
             header: PresenceEntryHeader {
                 peer_id,
-                seq: self.seq,
+                seq: next_seq,
                 cursor_x_bits: self.cursor_x_bits,
                 cursor_y_bits: self.cursor_y_bits,
                 flags: self.flags,
@@ -149,6 +179,7 @@ impl PresenceThrottler {
             meta,
         };
         let written = encode_single_presence_into(room_id, op, now_ms as u32, entry, dst)?;
+        self.seq = next_seq;
         self.last_flush_ms = now_ms;
         self.has_flushed = true;
         self.dirty = false;

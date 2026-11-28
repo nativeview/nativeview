@@ -258,14 +258,16 @@ macro_rules! impl_sync_value_cbor {
         $(
             impl $crate::SyncValue for $ty {
                 #[inline]
-                fn to_crdt_value(&self) -> Result<nve_interop::crdt::CrdtValue, $crate::SyncError> {
+                fn to_crdt_value(
+                    &self,
+                ) -> ::core::result::Result<$crate::CrdtValue, $crate::SyncError> {
                     $crate::encode_cbor_crdt_value(self)
                 }
 
                 #[inline]
                 fn from_crdt_value(
-                    val: &nve_interop::crdt::CrdtValue,
-                ) -> Result<Self, $crate::SyncError> {
+                    val: &$crate::CrdtValue,
+                ) -> ::core::result::Result<Self, $crate::SyncError> {
                     $crate::decode_cbor_crdt_value(val)
                 }
             }

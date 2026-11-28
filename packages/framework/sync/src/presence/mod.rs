@@ -3,6 +3,7 @@
 //! [`PresenceThrottler`].
 
 mod throttler;
+mod tick;
 
 use core::mem::{align_of, offset_of, size_of};
 use std::collections::HashMap;
@@ -12,13 +13,12 @@ use nve_hash::xxh64;
 use nve_interop::crdt::PeerId;
 
 pub use throttler::PresenceThrottler;
+pub use tick::PresenceTickScratch;
 
 use crate::error::SyncError;
-use crate::handles::{IdentityBuildHasher, RoomId, SessionId};
+use crate::handles::{SeededKeyBuildHasher, SessionId};
 use crate::wire::{
-    encode_presence_frame_into, PresenceEntryHeader, PresenceEntryRef, PresenceFrameHeader,
-    PresenceOp, MAX_PRESENCE_ENTRIES, MAX_PRESENCE_FRAME_BYTES, MAX_PRESENCE_PAYLOAD_BYTES,
-    PRESENCE_ENTRY_HEADER_LEN, PRESENCE_FLAG_HAS_CURSOR, PRESENCE_HEADER_LEN,
+    PresenceEntryHeader, PresenceEntryRef, MAX_PRESENCE_PAYLOAD_BYTES, PRESENCE_FLAG_HAS_CURSOR,
 };
 
 /// Default peer capacity for [`PresenceTable`].
@@ -134,53 +134,26 @@ pub enum PresenceIngestOutcome {
     StaleIgnored,
 }
 
-/// Reusable scratch buffers for zero-allocation presence tick flushing and TTL sweeps.
-#[derive(Debug, Default)]
-pub struct PresenceTickScratch {
-    pub dirty_indices: Vec<usize>,
-    pub expired_peers: Vec<PeerId>,
-    pub wire_buf: Vec<u8>,
-    pub frame_ranges: Vec<(usize, usize)>,
-}
-
-impl PresenceTickScratch {
-    /// Pre-allocates scratch capacity for `max_peers` so steady-state ticks perform 0 heap allocs.
-    pub fn with_capacity(max_peers: usize) -> Self {
-        let cap = max_peers.clamp(1, HARD_MAX_PRESENCE_PEERS);
-        Self {
-            dirty_indices: Vec::with_capacity(cap),
-            expired_peers: Vec::with_capacity(cap),
-            wire_buf: Vec::with_capacity(
-                cap.saturating_mul(PRESENCE_ENTRY_HEADER_LEN + 64) + MAX_PRESENCE_FRAME_BYTES,
-            ),
-            frame_ranges: Vec::with_capacity(cap / 2 + 4),
-        }
-    }
-
-    #[inline]
-    pub fn frame_slice(&self, index: usize) -> Option<&[u8]> {
-        let &(start, end) = self.frame_ranges.get(index)?;
-        self.wire_buf.get(start..end)
-    }
-}
-
 /// Hard-bounded presence store backed by 48-byte POD slots, one flat pre-allocated
 /// `max_peers * 256 B` metadata arena, and a `u64` dirty bitset.
 pub struct PresenceTable {
-    max_peers: usize,
-    ttl_ms: u64,
-    slots: Vec<PresenceSlotMeta>,
-    custom_arena: Vec<u8>,
-    dirty_words: Vec<u64>,
+    pub(crate) max_peers: usize,
+    pub(crate) ttl_ms: u64,
+    pub(crate) slots: Vec<PresenceSlotMeta>,
+    pub(crate) custom_arena: Vec<u8>,
+    pub(crate) dirty_words: Vec<u64>,
     free_slots: Vec<u32>,
-    peer_to_slot: HashMap<PeerId, u32, IdentityBuildHasher>,
-    session_to_slot: HashMap<SessionId, u32, IdentityBuildHasher>,
+    peer_to_slot: HashMap<PeerId, u32, SeededKeyBuildHasher>,
+    session_to_slot: HashMap<SessionId, u32, SeededKeyBuildHasher>,
+    /// Bounded tombstone table `(last_seq, evicted_ms)` blocking stale in-flight UDP updates
+    /// received shortly after reliable `PeerLeft`.
+    recently_left: HashMap<PeerId, (u32, u64), SeededKeyBuildHasher>,
     active_count: usize,
 }
 
 impl PresenceTable {
-    /// Allocates all presence slots, flat custom-payload arena, dirty bitset, and hash maps
-    /// up front so steady-state updates and ticks perform 0 heap allocations.
+    /// Allocates all presence slots, flat custom-payload arena, dirty bitset, and seeded hash
+    /// maps up front so steady-state updates and ticks perform 0 heap allocations.
     pub fn new(max_peers: usize, ttl_ms: u64) -> Self {
         let cap = max_peers.clamp(1, HARD_MAX_PRESENCE_PEERS);
         let word_count = cap.div_ceil(64);
@@ -195,10 +168,31 @@ impl PresenceTable {
             custom_arena: vec![0u8; cap * MAX_PRESENCE_PAYLOAD_BYTES],
             dirty_words: vec![0u64; word_count],
             free_slots,
-            peer_to_slot: HashMap::with_capacity_and_hasher(cap, IdentityBuildHasher),
-            session_to_slot: HashMap::with_capacity_and_hasher(cap, IdentityBuildHasher),
+            peer_to_slot: HashMap::with_capacity_and_hasher(cap, SeededKeyBuildHasher::new_random()),
+            session_to_slot: HashMap::with_capacity_and_hasher(
+                cap,
+                SeededKeyBuildHasher::new_random(),
+            ),
+            recently_left: HashMap::with_capacity_and_hasher(
+                cap,
+                SeededKeyBuildHasher::new_random(),
+            ),
             active_count: 0,
         }
+    }
+
+    /// Clears all active presence entries in place without freeing pre-allocated storage.
+    pub fn clear(&mut self) {
+        self.slots.fill(PresenceSlotMeta::empty());
+        self.dirty_words.fill(0);
+        self.peer_to_slot.clear();
+        self.session_to_slot.clear();
+        self.recently_left.clear();
+        self.free_slots.clear();
+        for idx in (0..self.max_peers).rev() {
+            self.free_slots.push(idx as u32);
+        }
+        self.active_count = 0;
     }
 
     #[inline]
@@ -245,12 +239,31 @@ impl PresenceTable {
             .map(|(idx, slot)| (slot, self.arena_slice(idx, slot.custom_len)))
     }
 
-    /// Ingests one validated [`PresenceEntryRef`] in place (0 heap allocations in steady state).
+    /// Ingests one validated `PresenceOp::Update` entry in place (0 heap allocations in steady state).
     pub fn ingest_update(
         &mut self,
         session_id: Option<SessionId>,
         entry: PresenceEntryRef<'_>,
         now_ms: u64,
+    ) -> Result<PresenceIngestOutcome, SyncError> {
+        self.ingest_entry(session_id, entry, now_ms, false)
+    }
+
+    /// Ingests one authoritative `PresenceOp::BatchSnapshot` entry from the reliable join stream.
+    pub fn ingest_snapshot_entry(
+        &mut self,
+        entry: PresenceEntryRef<'_>,
+        now_ms: u64,
+    ) -> Result<PresenceIngestOutcome, SyncError> {
+        self.ingest_entry(None, entry, now_ms, true)
+    }
+
+    fn ingest_entry(
+        &mut self,
+        session_id: Option<SessionId>,
+        entry: PresenceEntryRef<'_>,
+        now_ms: u64,
+        is_snapshot: bool,
     ) -> Result<PresenceIngestOutcome, SyncError> {
         entry.header.validate()?;
         if entry.meta.len() > MAX_PRESENCE_PAYLOAD_BYTES {
@@ -269,11 +282,11 @@ impl PresenceTable {
         let peer_id = entry.header.peer_id;
         if let Some(&slot_u32) = self.peer_to_slot.get(&peer_id) {
             let idx = slot_u32 as usize;
-            if !seq_is_newer(entry.header.seq, self.slots[idx].seq) {
+            if !is_snapshot && !seq_is_newer(entry.header.seq, self.slots[idx].seq) {
                 return Ok(PresenceIngestOutcome::StaleIgnored);
             }
             if entry.header.is_leaving() {
-                let _ = self.evict_slot(idx);
+                let _ = self.evict_slot(idx, Some(now_ms));
                 return Ok(PresenceIngestOutcome::PeerLeft);
             }
 
@@ -292,7 +305,9 @@ impl PresenceTable {
 
             let old_session = self.slots[idx].session_id;
             if old_session != session_id {
-                if let Some(old_sid) = old_session {
+                if let Some(old_sid) = old_session
+                    && self.session_to_slot.get(&old_sid) == Some(&slot_u32)
+                {
                     self.session_to_slot.remove(&old_sid);
                 }
                 if let Some(new_sid) = session_id {
@@ -325,6 +340,19 @@ impl PresenceTable {
 
         if entry.header.is_leaving() {
             return Ok(PresenceIngestOutcome::StaleIgnored);
+        }
+
+        if !is_snapshot
+            && let Some(&(last_seq, evicted_ms)) = self.recently_left.get(&peer_id)
+        {
+            if now_ms.saturating_sub(evicted_ms) <= self.ttl_ms
+                && !seq_is_newer(entry.header.seq, last_seq)
+            {
+                return Ok(PresenceIngestOutcome::StaleIgnored);
+            }
+            self.recently_left.remove(&peer_id);
+        } else if is_snapshot {
+            self.recently_left.remove(&peer_id);
         }
 
         let Some(slot_u32) = self.free_slots.pop() else {
@@ -362,7 +390,7 @@ impl PresenceTable {
     /// Removes the peer bound to `session_id` in O(1), returning its [`PeerId`] if present.
     pub fn remove_by_session(&mut self, session_id: SessionId) -> Option<PeerId> {
         let slot_u32 = self.session_to_slot.get(&session_id).copied()?;
-        self.evict_slot(slot_u32 as usize)
+        self.evict_slot(slot_u32 as usize, None)
     }
 
     /// Removes `peer_id` in O(1), returning `true` if it was active.
@@ -370,7 +398,16 @@ impl PresenceTable {
         let Some(slot_u32) = self.peer_to_slot.get(&peer_id).copied() else {
             return false;
         };
-        self.evict_slot(slot_u32 as usize).is_some()
+        self.evict_slot(slot_u32 as usize, None).is_some()
+    }
+
+    /// Removes `peer_id` in O(1) and records its last `seq` until `now_ms + ttl_ms` so stale
+    /// in-flight UDP updates arriving after reliable `PeerLeft` are ignored.
+    pub fn remove_peer_at(&mut self, peer_id: PeerId, now_ms: u64) -> bool {
+        let Some(slot_u32) = self.peer_to_slot.get(&peer_id).copied() else {
+            return false;
+        };
+        self.evict_slot(slot_u32 as usize, Some(now_ms)).is_some()
     }
 
     /// Sweeps peers whose `now_ms - last_seen_ms > ttl_ms`, evicting them in O(1) each and
@@ -381,160 +418,36 @@ impl PresenceTable {
             let slot = self.slots[idx];
             if slot.is_active()
                 && now_ms.saturating_sub(slot.last_seen_ms) > self.ttl_ms
-                && let Some(peer_id) = self.evict_slot(idx)
+                && let Some(peer_id) = self.evict_slot(idx, Some(now_ms))
             {
                 expired_out.push(peer_id);
             }
         }
+        let ttl = self.ttl_ms;
+        self.recently_left
+            .retain(|_, &mut (_, evicted_ms)| now_ms.saturating_sub(evicted_ms) <= ttl);
         expired_out.len()
     }
 
-    /// Scans ONLY set bits in `dirty_words` (`trailing_zeros()`), packs dirty entries into one
-    /// or more MTU-bounded (`<= 1,180 B`, `<= 64` entries) `PresenceOp::Update` frames into
-    /// `scratch.wire_buf`, and clears dirty flags (**0 heap allocations** with warm `scratch`).
-    pub fn flush_dirty_frames_into(
-        &mut self,
-        room_id: RoomId,
-        epoch_ms: u32,
-        scratch: &mut PresenceTickScratch,
-    ) -> Result<usize, SyncError> {
-        scratch.dirty_indices.clear();
-        scratch.wire_buf.clear();
-        scratch.frame_ranges.clear();
-
-        for (word_idx, word_slot) in self.dirty_words.iter_mut().enumerate() {
-            let mut word = *word_slot;
-            *word_slot = 0;
-            while word != 0 {
-                let bit = word.trailing_zeros() as usize;
-                word &= word - 1;
-                let idx = (word_idx << 6) + bit;
-                if idx < self.max_peers && self.slots[idx].is_active() {
-                    scratch.dirty_indices.push(idx);
-                }
-            }
-        }
-
-        if scratch.dirty_indices.is_empty() {
-            return Ok(0);
-        }
-
-        let frames = self.pack_indices_into(
-            room_id,
-            PresenceOp::Update,
-            epoch_ms,
-            &scratch.dirty_indices,
-            &mut scratch.wire_buf,
-            &mut scratch.frame_ranges,
-        )?;
-
-        for &idx in &scratch.dirty_indices {
-            self.slots[idx].meta_dirty = 0;
-            self.slots[idx].cursor_dirty = 0;
-        }
-        Ok(frames)
-    }
-
-    /// Packs all active peers into one or more MTU-bounded `PresenceOp::BatchSnapshot` frames.
-    pub fn encode_snapshot_frames_into(
-        &self,
-        room_id: RoomId,
-        epoch_ms: u32,
-        scratch: &mut PresenceTickScratch,
-    ) -> Result<usize, SyncError> {
-        scratch.dirty_indices.clear();
-        scratch.wire_buf.clear();
-        scratch.frame_ranges.clear();
-        for (idx, slot) in self.slots.iter().enumerate() {
-            if slot.is_active() {
-                scratch.dirty_indices.push(idx);
-            }
-        }
-        if scratch.dirty_indices.is_empty() {
-            return Ok(0);
-        }
-        self.pack_indices_into(
-            room_id,
-            PresenceOp::BatchSnapshot,
-            epoch_ms,
-            &scratch.dirty_indices,
-            &mut scratch.wire_buf,
-            &mut scratch.frame_ranges,
-        )
-    }
-
-    fn pack_indices_into(
-        &self,
-        room_id: RoomId,
-        op: PresenceOp,
-        epoch_ms: u32,
-        indices: &[usize],
-        wire_buf: &mut Vec<u8>,
-        frame_ranges: &mut Vec<(usize, usize)>,
-    ) -> Result<usize, SyncError> {
-        let mut batch_entries: [PresenceEntryRef<'_>; MAX_PRESENCE_ENTRIES] = [PresenceEntryRef {
-            header: PresenceEntryHeader::new(PeerId::SEED, 0, None, false, 0),
-            meta: &[],
-        };
-            MAX_PRESENCE_ENTRIES];
-        let mut stack_frame = [0u8; MAX_PRESENCE_FRAME_BYTES];
-        let mut batch_count = 0usize;
-        let mut batch_bytes = PRESENCE_HEADER_LEN;
-
-        for &idx in indices {
-            let slot = &self.slots[idx];
-            let meta = self.arena_slice(idx, slot.custom_len);
-            let entry = PresenceEntryRef {
-                header: slot.to_entry_header(),
-                meta,
-            };
-            let entry_len = entry.encoded_len();
-
-            if batch_count > 0
-                && (batch_count >= MAX_PRESENCE_ENTRIES
-                    || batch_bytes + entry_len > MAX_PRESENCE_FRAME_BYTES)
-            {
-                let hdr = PresenceFrameHeader::new(op, batch_count as u16, room_id, epoch_ms);
-                let written = encode_presence_frame_into(
-                    hdr,
-                    &batch_entries[..batch_count],
-                    &mut stack_frame,
-                )?;
-                let start = wire_buf.len();
-                wire_buf.extend_from_slice(&stack_frame[..written]);
-                frame_ranges.push((start, wire_buf.len()));
-                batch_count = 0;
-                batch_bytes = PRESENCE_HEADER_LEN;
-            }
-
-            batch_entries[batch_count] = entry;
-            batch_count += 1;
-            batch_bytes += entry_len;
-        }
-
-        if batch_count > 0 {
-            let hdr = PresenceFrameHeader::new(op, batch_count as u16, room_id, epoch_ms);
-            let written =
-                encode_presence_frame_into(hdr, &batch_entries[..batch_count], &mut stack_frame)?;
-            let start = wire_buf.len();
-            wire_buf.extend_from_slice(&stack_frame[..written]);
-            frame_ranges.push((start, wire_buf.len()));
-        }
-
-        Ok(frame_ranges.len())
-    }
-
-    fn evict_slot(&mut self, idx: usize) -> Option<PeerId> {
+    fn evict_slot(&mut self, idx: usize, record_left_ms: Option<u64>) -> Option<PeerId> {
         let slot = self.slots.get_mut(idx)?;
         if !slot.is_active() {
             return None;
         }
         let peer_id = slot.peer_id;
         let session_id = slot.session_id;
+        let last_seq = slot.seq;
         *slot = PresenceSlotMeta::empty();
         self.peer_to_slot.remove(&peer_id);
-        if let Some(sid) = session_id {
+        if let Some(sid) = session_id
+            && self.session_to_slot.get(&sid) == Some(&(idx as u32))
+        {
             self.session_to_slot.remove(&sid);
+        }
+        if let Some(now_ms) = record_left_ms
+            && (self.recently_left.len() < self.max_peers || self.recently_left.contains_key(&peer_id))
+        {
+            self.recently_left.insert(peer_id, (last_seq, now_ms));
         }
         self.clear_dirty_bit(idx);
         self.free_slots.push(idx as u32);
@@ -543,7 +456,7 @@ impl PresenceTable {
     }
 
     #[inline]
-    fn arena_slice(&self, idx: usize, len: u16) -> &[u8] {
+    pub(crate) fn arena_slice(&self, idx: usize, len: u16) -> &[u8] {
         let base = idx * MAX_PRESENCE_PAYLOAD_BYTES;
         &self.custom_arena[base..base + usize::from(len)]
     }

@@ -1,0 +1,231 @@
+//! Room configuration, authorization/validation policy trait, outbound packet routing channels,
+//! and per-peer lane-separated bounded outboxes.
+
+use std::collections::VecDeque;
+
+use bytes::Bytes;
+use nve_interop::crdt::{CrdtRecord, MAX_WIRE_BYTES, PeerId};
+
+use crate::doc::{DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER, DEFAULT_MAX_SYNC_SLOTS};
+use crate::handles::{RoomId, SessionId};
+use crate::presence::{DEFAULT_MAX_PRESENCE_PEERS, DEFAULT_PRESENCE_TTL_MS};
+use crate::wire::{AuthorityMode, PeerRole, SyncRejectReason, MAX_PRESENCE_PAYLOAD_BYTES};
+
+/// Default HLC future clock drift tolerance (`60_000 ms` = 60 seconds).
+pub const DEFAULT_MAX_CLOCK_DRIFT_MS: u64 = 60_000;
+
+/// Default bounded reliable delta outbound queue depth per connected peer.
+pub const DEFAULT_PER_PEER_OUTBOX_CAP: usize = 256;
+
+/// Hard cap on the dedicated reliable control lane per connected peer (`JoinAck`, `PeerLeft`,
+/// `SyncReject`, authoritative overrides, initial `BatchSnapshot` — never evicted by delta floods).
+pub const MAX_PER_PEER_CONTROL_QUEUE: usize = 256;
+
+/// Hard cap on queued rejections for unjoined sessions (bounded FIFO ring preventing DoS OOM).
+pub const MAX_UNJOINED_OUTBOX: usize = 256;
+
+/// Hard bounded presence datagram queue per peer (retains multi-datagram chunks of one tick
+/// while evicting stale older ticks on slow transports).
+pub const MAX_PER_PEER_PRESENCE_QUEUE: usize = 16;
+
+/// Configuration for a sans-I/O [`super::Room`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoomConfig {
+    pub room_id: RoomId,
+    pub server_peer_id: PeerId,
+    pub authority_mode: AuthorityMode,
+    pub max_peers: usize,
+    pub max_slots: usize,
+    pub max_out_of_order_gaps: usize,
+    pub presence_hz: u8,
+    pub max_presence_bytes: u16,
+    pub presence_ttl_ms: u64,
+    pub max_clock_drift_ms: u64,
+    pub max_delta_bytes: usize,
+    pub per_peer_outbox_cap: usize,
+}
+
+impl RoomConfig {
+    #[inline]
+    pub const fn new(room_id: RoomId) -> Self {
+        Self {
+            room_id,
+            server_peer_id: PeerId::new(u64::MAX),
+            authority_mode: AuthorityMode::CrdtPeer,
+            max_peers: DEFAULT_MAX_PRESENCE_PEERS,
+            max_slots: DEFAULT_MAX_SYNC_SLOTS,
+            max_out_of_order_gaps: DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER,
+            presence_hz: 30,
+            max_presence_bytes: MAX_PRESENCE_PAYLOAD_BYTES as u16,
+            presence_ttl_ms: DEFAULT_PRESENCE_TTL_MS,
+            max_clock_drift_ms: DEFAULT_MAX_CLOCK_DRIFT_MS,
+            max_delta_bytes: MAX_WIRE_BYTES,
+            per_peer_outbox_cap: DEFAULT_PER_PEER_OUTBOX_CAP,
+        }
+    }
+
+    #[inline]
+    pub const fn with_authority_mode(mut self, mode: AuthorityMode) -> Self {
+        self.authority_mode = mode;
+        self
+    }
+
+    #[inline]
+    pub const fn with_max_peers(mut self, max_peers: usize) -> Self {
+        self.max_peers = max_peers;
+        self
+    }
+
+    #[inline]
+    pub const fn with_outbox_cap(mut self, cap: usize) -> Self {
+        self.per_peer_outbox_cap = cap;
+        self
+    }
+
+    #[inline]
+    pub const fn with_presence_ttl_ms(mut self, ttl_ms: u64) -> Self {
+        self.presence_ttl_ms = ttl_ms;
+        self
+    }
+
+    #[inline]
+    pub const fn with_max_clock_drift_ms(mut self, drift_ms: u64) -> Self {
+        self.max_clock_drift_ms = drift_ms;
+        self
+    }
+
+    #[inline]
+    pub const fn with_max_slots(mut self, max_slots: usize) -> Self {
+        self.max_slots = max_slots;
+        self
+    }
+
+    #[inline]
+    pub const fn with_max_out_of_order_gaps(mut self, max_gaps: usize) -> Self {
+        self.max_out_of_order_gaps = max_gaps;
+        self
+    }
+
+    #[inline]
+    pub const fn with_max_presence_bytes(mut self, max_bytes: u16) -> Self {
+        self.max_presence_bytes = max_bytes;
+        self
+    }
+}
+
+/// Authenticated peer metadata bound to a live [`SessionId`] inside a [`super::Room`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerPrincipal {
+    pub session_id: SessionId,
+    pub peer_id: PeerId,
+    pub role: PeerRole,
+    pub token: String,
+}
+
+/// Pluggable room authorization and record validation policy.
+pub trait RoomPolicy {
+    /// Authorizes a joining peer before admitting it into the room.
+    fn authorize_join(
+        &self,
+        _room_id: RoomId,
+        _peer_id: PeerId,
+        _role: PeerRole,
+        _token: &str,
+    ) -> Result<(), SyncRejectReason> {
+        Ok(())
+    }
+
+    /// Validates an incoming CRDT record before merging into `Room::doc`.
+    ///
+    /// Default policy denies all state mutations from [`PeerRole::ReadOnly`] sessions.
+    fn validate_record(
+        &self,
+        principal: &PeerPrincipal,
+        _record: &CrdtRecord,
+    ) -> Result<(), (SyncRejectReason, &'static str)> {
+        if principal.role == PeerRole::ReadOnly {
+            return Err((SyncRejectReason::Unauthorized, "read-only peer cannot mutate room"));
+        }
+        Ok(())
+    }
+}
+
+/// Default [`RoomPolicy`] allowing joins and enforcing [`PeerRole::ReadOnly`] write restrictions.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct AllowAllPolicy;
+
+impl RoomPolicy for AllowAllPolicy {}
+
+/// Transport delivery class for outbound room packets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutboundChannel {
+    /// Reliable `NveWireChannel::StateSync` payload (`SyncFrame`).
+    ReliableSync,
+    /// Reliable `NveWireChannel::Presence` payload (`BatchSnapshot`, `PeerLeft`).
+    ReliablePresence,
+    /// Ephemeral RFC 9221 datagram `NveWireChannel::Presence` payload (`Update`).
+    PresenceDatagram,
+}
+
+/// Ref-counted encoded packet queued for delivery to a peer session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboundPacket {
+    pub channel: OutboundChannel,
+    pub payload: Bytes,
+}
+
+pub(crate) struct PeerSession {
+    pub(crate) principal: PeerPrincipal,
+    pub(crate) control_outbox: VecDeque<OutboundPacket>,
+    pub(crate) delta_outbox: VecDeque<Bytes>,
+    pub(crate) presence_outbox: VecDeque<Bytes>,
+    pub(crate) latest_ack_seq: Option<u64>,
+    pub(crate) needs_digest: bool,
+    pub(crate) dropped_deltas: u64,
+}
+
+impl PeerSession {
+    pub(crate) fn new(principal: PeerPrincipal, outbox_cap: usize) -> Self {
+        Self {
+            principal,
+            control_outbox: VecDeque::with_capacity(8),
+            delta_outbox: VecDeque::with_capacity(outbox_cap.min(64)),
+            presence_outbox: VecDeque::with_capacity(4),
+            latest_ack_seq: None,
+            needs_digest: false,
+            dropped_deltas: 0,
+        }
+    }
+
+    pub(crate) fn push_reliable_delta(&mut self, payload: Bytes, cap: usize) {
+        if self.delta_outbox.len() >= cap {
+            self.needs_digest = true;
+            self.dropped_deltas = self.dropped_deltas.saturating_add(1);
+            return;
+        }
+        self.delta_outbox.push_back(payload);
+    }
+
+    pub(crate) fn push_reliable_control(&mut self, channel: OutboundChannel, payload: Bytes) {
+        if self.control_outbox.len() >= MAX_PER_PEER_CONTROL_QUEUE {
+            let _ = self.control_outbox.pop_front();
+            self.needs_digest = true;
+        }
+        self.control_outbox
+            .push_back(OutboundPacket { channel, payload });
+    }
+
+    #[inline]
+    pub(crate) fn note_ack(&mut self, acked_seq: u64) {
+        if acked_seq > 0 {
+            self.latest_ack_seq = Some(self.latest_ack_seq.map_or(acked_seq, |c| c.max(acked_seq)));
+        }
+    }
+
+    pub(crate) fn push_presence_datagram(&mut self, payload: Bytes) {
+        if self.presence_outbox.len() >= MAX_PER_PEER_PRESENCE_QUEUE {
+            let _ = self.presence_outbox.pop_front();
+        }
+        self.presence_outbox.push_back(payload);
+    }
+}

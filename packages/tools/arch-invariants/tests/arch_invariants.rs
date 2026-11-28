@@ -94,9 +94,13 @@ fn zero_fnv_crate_dependency_workspace_wide() {
 #[test]
 fn framework_rpc_and_server_layer_purity() {
     let idx = repo_index();
+    assert!(
+        rpc_dag::workspace_has_sync_crate(&idx.graph),
+        "expected `packages/framework/sync` to be registered and scanned by [INV:sync-sans-io-purity]"
+    );
     let violations = rpc_dag::check_framework_rpc_server_purity(&idx.graph);
     assert_no_violations(
-        "Framework RPC/server/sync layer purity (zero serde_json; zero tokio/hyper/axum/dioxus/web-sys in sans-I/O crates; zero core -> framework deps)",
+        "Framework RPC/server/sync layer purity (zero serde_json; zero tokio/hyper/axum/wasip2/smol/tungstenite/dioxus/web-sys in sans-I/O crates; zero core -> framework deps)",
         &violations,
     );
 }

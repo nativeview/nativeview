@@ -1,8 +1,10 @@
 //! Data-oriented `SyncDoc` hot/cold CRDT slab (`SyncSlotMeta` 64-byte cache-line aligned +
-//! cold `SyncSlotPayload`), `IdentityBuildHasher` index, and O(changed) dirty-slot queue.
+//! cold `SyncSlotPayload`), CSPRNG-seeded index, bounded slot & gap caps, and O(changed)
+//! dirty-slot queue.
 
 mod delta;
 mod ops;
+mod snapshot;
 
 use core::mem::{align_of, offset_of, size_of};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -13,19 +15,32 @@ use nve_interop::crdt::{
     RgaList, VersionVector,
 };
 
+pub(crate) use delta::{record_op_id, record_state_key};
+pub(crate) use snapshot::SlotSnapshot;
+
 use crate::error::SyncError;
 use crate::handles::{
-    downcast_shared, IdentityBuildHasher, MaybeSend, MaybeSync, Shared, SharedAny, StateKey,
+    downcast_shared, MaybeSend, MaybeSync, SeededKeyBuildHasher, Shared, SharedAny, StateKey,
     SyncSlotId,
 };
 use crate::value::SyncValue;
+
+/// Default maximum CRDT slots allocated per [`SyncDoc`] (`65,536`).
+pub const DEFAULT_MAX_SYNC_SLOTS: usize = 65_536;
+
+/// Hard upper bound on CRDT slots per [`SyncDoc`] (`1,048,576`, strictly within `u32::MAX`).
+pub const HARD_MAX_SYNC_SLOTS: usize = 1_048_576;
+
+/// Default maximum buffered out-of-order sequence gaps tracked per peer.
+pub const DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER: usize = 1_024;
+
+/// Hard bound on distinct peers tracked in `out_of_order_seqs`.
+pub(crate) const MAX_TRACKED_OUT_OF_ORDER_PEERS: usize = 4_096;
 
 /// Slot flag bit 0: slot is currently queued in `SyncDoc::dirty_slots`.
 pub const SLOT_FLAG_IN_DIRTY_QUEUE: u8 = 1 << 0;
 /// Slot flag bit 1: slot holds at least one committed value/op.
 pub const SLOT_FLAG_HAS_VALUE: u8 = 1 << 1;
-/// Slot flag bit 2: slot has unacknowledged local writes in flight.
-pub const SLOT_FLAG_PENDING_ACK: u8 = 1 << 2;
 /// Slot flag bit 3: slot uses a non-zero `(namespace, field_id)` wire address.
 pub const SLOT_FLAG_SCOPED_KEY: u8 = 1 << 3;
 
@@ -116,7 +131,6 @@ pub enum SyncSlotData {
     },
     RgaList {
         list: RgaList<CrdtValue>,
-        cached: Option<SharedAny>,
     },
     OrSet {
         u64_set: OrSet<u64>,
@@ -132,7 +146,32 @@ pub enum SyncSlotData {
     },
 }
 
+impl Clone for SyncSlotData {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Lww { register, .. } => Self::Lww {
+                register: register.clone(),
+                cached: None,
+            },
+            Self::RgaList { list } => Self::RgaList { list: list.clone() },
+            Self::OrSet { u64_set, str_set } => Self::OrSet {
+                u64_set: u64_set.clone(),
+                str_set: str_set.clone(),
+            },
+            Self::PnCounter { counter, peer_ops } => Self::PnCounter {
+                counter: counter.clone(),
+                peer_ops: peer_ops.clone(),
+            },
+            Self::GCounter { counter, peer_ops } => Self::GCounter {
+                counter: counter.clone(),
+                peer_ops: peer_ops.clone(),
+            },
+        }
+    }
+}
+
 /// Cold slot payload paired 1-to-1 with [`SyncSlotMeta`].
+#[derive(Clone)]
 pub struct SyncSlotPayload {
     /// Wire `entity_id` / `list_id` emitted into `CrdtRecord` (equals `state_key.raw()` when unscoped).
     pub wire_entity_id: u64,
@@ -146,27 +185,45 @@ pub struct SyncDoc {
     pub(crate) next_seq: u64,
     pub(crate) version_vector: VersionVector,
     pub(crate) out_of_order_seqs: BTreeMap<PeerId, BTreeSet<u64>>,
+    pub(crate) max_slots: usize,
+    pub(crate) max_out_of_order_gaps_per_peer: usize,
     pub(crate) room_epoch: u32,
     pub(crate) meta: Vec<SyncSlotMeta>,
     pub(crate) payloads: Vec<SyncSlotPayload>,
-    pub(crate) key_index: HashMap<StateKey, SyncSlotId, IdentityBuildHasher>,
+    pub(crate) key_index: HashMap<StateKey, SyncSlotId, SeededKeyBuildHasher>,
     pub(crate) dirty_slots: Vec<SyncSlotId>,
     pub(crate) dirty_bitset: Vec<u64>,
 }
 
 impl SyncDoc {
-    /// Creates a new empty `SyncDoc` owned by `local_peer`.
+    /// Creates a new empty `SyncDoc` owned by `local_peer` with default resource bounds.
     pub fn new(local_peer: PeerId) -> Self {
+        Self::with_limits(
+            local_peer,
+            DEFAULT_MAX_SYNC_SLOTS,
+            DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER,
+        )
+    }
+
+    /// Creates a new empty `SyncDoc` with explicit `max_slots` (`1..=HARD_MAX_SYNC_SLOTS`) and
+    /// `max_out_of_order_gaps_per_peer` caps.
+    pub fn with_limits(
+        local_peer: PeerId,
+        max_slots: usize,
+        max_out_of_order_gaps_per_peer: usize,
+    ) -> Self {
         Self {
             local_peer,
             hlc: HlcClock::new(local_peer),
             next_seq: 1,
             version_vector: VersionVector::new(),
             out_of_order_seqs: BTreeMap::new(),
+            max_slots: max_slots.clamp(1, HARD_MAX_SYNC_SLOTS),
+            max_out_of_order_gaps_per_peer: max_out_of_order_gaps_per_peer.max(1),
             room_epoch: 0,
             meta: Vec::new(),
             payloads: Vec::new(),
-            key_index: HashMap::with_hasher(IdentityBuildHasher),
+            key_index: HashMap::with_hasher(SeededKeyBuildHasher::new_random()),
             dirty_slots: Vec::new(),
             dirty_bitset: Vec::new(),
         }
@@ -217,70 +274,6 @@ impl SyncDoc {
         op
     }
 
-    /// Observes `op` while keeping `version_vector` a strict contiguous causal prefix
-    /// (`1..=vv[peer]`) so dropped/reordered ops never skip a sequence gap.
-    /// Zero heap allocations on the normal in-order path (`op.seq <= cur + 1`).
-    #[inline]
-    pub(crate) fn observe_op(&mut self, op: OpId) {
-        if op.seq == 0 {
-            return;
-        }
-        let cur = self.version_vector.get(op.peer);
-        if op.seq <= cur {
-            return;
-        }
-        if op.seq == cur.saturating_add(1) {
-            let mut frontier = op.seq;
-            if let Some(pending) = self.out_of_order_seqs.get_mut(&op.peer) {
-                while pending.remove(&frontier.saturating_add(1)) {
-                    frontier = frontier.saturating_add(1);
-                }
-                if pending.is_empty() {
-                    self.out_of_order_seqs.remove(&op.peer);
-                }
-            }
-            self.version_vector.set_max(op.peer, frontier);
-        } else {
-            self.out_of_order_seqs
-                .entry(op.peer)
-                .or_default()
-                .insert(op.seq);
-        }
-    }
-
-    /// Advances `peer`'s causal frontier to at least `seq` after applying a complete causal
-    /// catch-up delta for `peer`, draining any out-of-order entries now covered.
-    pub(crate) fn advance_causal_peer(&mut self, peer: PeerId, seq: u64) {
-        let cur = self.version_vector.get(peer);
-        if seq <= cur {
-            return;
-        }
-        let mut frontier = seq;
-        if let Some(pending) = self.out_of_order_seqs.get_mut(&peer) {
-            while let Some(&first) = pending.first() {
-                if first <= frontier {
-                    let _ = pending.pop_first();
-                } else if first == frontier.saturating_add(1) {
-                    let _ = pending.pop_first();
-                    frontier = first;
-                } else {
-                    break;
-                }
-            }
-            if pending.is_empty() {
-                self.out_of_order_seqs.remove(&peer);
-            }
-        }
-        self.version_vector.set_max(peer, frontier);
-    }
-
-    /// Advances the causal frontier across every peer in `remote_vv` (used after applying a
-    /// complete `SYNC_FLAG_FULL_SNAPSHOT` causal catch-up delta).
-    pub(crate) fn merge_causal_frontier(&mut self, remote_vv: &VersionVector) {
-        for (peer, seq) in remote_vv.iter() {
-            self.advance_causal_peer(peer, seq);
-        }
-    }
 
     #[inline]
     pub fn slot_for_key(&self, key: StateKey) -> Option<SyncSlotId> {
@@ -441,6 +434,9 @@ impl SyncDoc {
     #[inline]
     pub fn read_pn_counter(&self, key: StateKey) -> Option<i64> {
         let slot = self.slot_for_key(key)?;
+        if (self.meta.get(slot.index())?.flags & SLOT_FLAG_HAS_VALUE) == 0 {
+            return None;
+        }
         match &self.payloads.get(slot.index())?.data {
             SyncSlotData::PnCounter { counter, .. } => Some(counter.value()),
             _ => None,
@@ -450,6 +446,9 @@ impl SyncDoc {
     #[inline]
     pub fn read_g_counter(&self, key: StateKey) -> Option<u64> {
         let slot = self.slot_for_key(key)?;
+        if (self.meta.get(slot.index())?.flags & SLOT_FLAG_HAS_VALUE) == 0 {
+            return None;
+        }
         match &self.payloads.get(slot.index())?.data {
             SyncSlotData::GCounter { counter, .. } => Some(counter.value()),
             _ => None,
@@ -491,6 +490,32 @@ impl SyncDoc {
         }
     }
 
+    /// Checks slot kind compatibility and `max_slots` capacity without mutating `self`.
+    #[inline]
+    pub(crate) fn validate_slot_access(
+        &self,
+        key: StateKey,
+        kind: SyncSlotKind,
+    ) -> Result<(), SyncError> {
+        if let Some(&slot) = self.key_index.get(&key) {
+            let actual = self.meta[slot.index()].kind;
+            if actual != kind {
+                return Err(SyncError::SlotKindMismatch {
+                    key,
+                    expected: kind,
+                    actual,
+                });
+            }
+            return Ok(());
+        }
+        if self.meta.len() >= self.max_slots || u32::try_from(self.meta.len()).is_err() {
+            return Err(SyncError::SlotLimitExceeded {
+                max_slots: self.max_slots,
+            });
+        }
+        Ok(())
+    }
+
     pub(crate) fn ensure_slot(
         &mut self,
         key: StateKey,
@@ -511,7 +536,15 @@ impl SyncDoc {
             return Ok(slot);
         }
         let idx = self.meta.len();
-        let slot = SyncSlotId::new(idx as u32);
+        if idx >= self.max_slots {
+            return Err(SyncError::SlotLimitExceeded {
+                max_slots: self.max_slots,
+            });
+        }
+        let slot_raw = u32::try_from(idx).map_err(|_| SyncError::SlotLimitExceeded {
+            max_slots: self.max_slots,
+        })?;
+        let slot = SyncSlotId::new(slot_raw);
         self.meta.push(SyncSlotMeta::new(
             key,
             kind,
@@ -519,32 +552,8 @@ impl SyncDoc {
             field_id,
             self.room_epoch,
         ));
-        let data = match kind {
-            SyncSlotKind::Lww => SyncSlotData::Lww {
-                register: LwwRegister::new(CrdtValue::Unit, HlcTimestamp::ZERO),
-                cached: None,
-            },
-            SyncSlotKind::RgaList => SyncSlotData::RgaList {
-                list: RgaList::new(),
-                cached: None,
-            },
-            SyncSlotKind::OrSet => SyncSlotData::OrSet {
-                u64_set: OrSet::new(),
-                str_set: OrSet::new(),
-            },
-            SyncSlotKind::PnCounter => SyncSlotData::PnCounter {
-                counter: PnCounter::new(),
-                peer_ops: BTreeMap::new(),
-            },
-            SyncSlotKind::GCounter => SyncSlotData::GCounter {
-                counter: GCounter::new(),
-                peer_ops: BTreeMap::new(),
-            },
-        };
-        self.payloads.push(SyncSlotPayload {
-            wire_entity_id,
-            data,
-        });
+        self.payloads
+            .push(SyncSlotPayload::empty(kind, wire_entity_id));
         let needed_words = (idx + 64) >> 6;
         if self.dirty_bitset.len() < needed_words {
             self.dirty_bitset.resize(needed_words, 0);

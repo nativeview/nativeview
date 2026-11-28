@@ -1,14 +1,16 @@
 //! Sans-I/O local-first `SyncClient` state machine combining a local [`SyncDoc`], remote
 //! [`PresenceTable`], client-side 20–30 Hz [`PresenceThrottler`], optimistic delta batching,
-//! pending-ack tracking, and reconnect `JoinRoom`/`SyncDigest` anti-entropy catch-up.
+//! lazy per-slot rollback/rebase on `SyncReject`, and reconnect `JoinRoom`/`SyncDigest` catch-up.
 
-use std::collections::VecDeque;
+mod rollback;
 
-use nve_interop::crdt::{CrdtRecord, NveCrdtDelta, OpId, PeerId};
+use std::collections::{HashMap, VecDeque};
 
-use crate::doc::SyncDoc;
+use nve_interop::crdt::{CrdtRecord, NveCrdtDelta, OpId, PeerId, VersionVector};
+
+use crate::doc::{record_op_id, record_state_key, SlotSnapshot, SyncDoc};
 use crate::error::SyncError;
-use crate::handles::{RoomId, StateKey};
+use crate::handles::{RoomId, SeededKeyBuildHasher, StateKey};
 use crate::presence::{
     PresenceTable, PresenceThrottler, DEFAULT_MAX_PRESENCE_PEERS, DEFAULT_PRESENCE_HEARTBEAT_MS,
     DEFAULT_PRESENCE_INTERVAL_MS, DEFAULT_PRESENCE_TTL_MS,
@@ -38,21 +40,23 @@ pub struct RejectedOp {
 
 /// Sans-I/O local-first multiplayer client state machine.
 pub struct SyncClient {
-    room_id: RoomId,
-    peer_id: PeerId,
-    role: PeerRole,
-    token: String,
-    status: RoomStatus,
-    doc: SyncDoc,
-    presence: PresenceTable,
-    throttler: PresenceThrottler,
-    pending_records: Vec<CrdtRecord>,
-    sync_outbox: VecDeque<SyncFrame>,
-    pending_ops: Vec<OpId>,
-    rejections: Vec<RejectedOp>,
-    authority_mode: AuthorityMode,
-    room_epoch: u32,
-    presence_hz: u8,
+    pub(crate) room_id: RoomId,
+    pub(crate) peer_id: PeerId,
+    pub(crate) role: PeerRole,
+    pub(crate) token: String,
+    pub(crate) status: RoomStatus,
+    pub(crate) doc: SyncDoc,
+    pub(crate) presence: PresenceTable,
+    pub(crate) throttler: PresenceThrottler,
+    pub(crate) pending_records: Vec<CrdtRecord>,
+    pub(crate) unacked_records: Vec<(OpId, CrdtRecord)>,
+    pub(crate) optimistic_backups: HashMap<StateKey, Option<SlotSnapshot>, SeededKeyBuildHasher>,
+    pub(crate) sync_outbox: VecDeque<SyncFrame>,
+    pub(crate) pending_ops: Vec<OpId>,
+    pub(crate) rejections: Vec<RejectedOp>,
+    pub(crate) authority_mode: AuthorityMode,
+    pub(crate) room_epoch: u32,
+    pub(crate) presence_hz: u8,
 }
 
 impl SyncClient {
@@ -89,6 +93,8 @@ impl SyncClient {
                 DEFAULT_PRESENCE_HEARTBEAT_MS,
             ),
             pending_records: Vec::new(),
+            unacked_records: Vec::new(),
+            optimistic_backups: HashMap::with_hasher(SeededKeyBuildHasher::new_random()),
             sync_outbox: VecDeque::new(),
             pending_ops: Vec::new(),
             rejections: Vec::new(),
@@ -178,6 +184,12 @@ impl SyncClient {
         self.rejections.clear();
     }
 
+    /// Sweeps expired remote presence entries locally (0 allocs when `expired_out` has capacity).
+    #[inline]
+    pub fn sweep_presence(&mut self, now_ms: u64, expired_out: &mut Vec<PeerId>) -> usize {
+        self.presence.sweep_expired(now_ms, expired_out)
+    }
+
     /// Initiates or re-initiates a 0-RTT room join carrying the local `VersionVector`.
     pub fn connect(&mut self) {
         self.status = RoomStatus::Connecting;
@@ -192,9 +204,11 @@ impl SyncClient {
         ));
     }
 
-    /// Cleanly leaves the room, queueing `LeaveRoom` and marking presence as leaving.
+    /// Cleanly leaves the room, queueing `LeaveRoom`, marking presence as leaving, and clearing
+    /// remote presence entries so no ghost cursors persist while offline.
     pub fn disconnect(&mut self) {
         self.throttler.mark_leaving();
+        self.presence.clear();
         if self.status != RoomStatus::Offline {
             self.sync_outbox.push_back(SyncFrame::new(
                 self.room_id,
@@ -206,25 +220,54 @@ impl SyncClient {
         self.status = RoomStatus::Offline;
     }
 
-    /// Reconnects after a network drop, resending `JoinRoom` with the current local frontier
-    /// so anti-entropy catches up both local offline edits and missed remote mutations.
+    /// Reconnects after a network drop, clearing stale presence and resending `JoinRoom` with
+    /// the current local frontier so anti-entropy catches up both local offline edits and missed
+    /// remote mutations.
     pub fn on_reconnect(&mut self) {
         self.pending_records.clear();
+        self.presence.clear();
         self.connect();
     }
 
     /// Enqueues an explicit `SyncDigest` anti-entropy probe (useful after packet loss).
     pub fn enqueue_digest(&mut self) {
         if self.status == RoomStatus::Connected || self.status == RoomStatus::Syncing {
-            self.sync_outbox.push_back(SyncFrame::new(
-                self.room_id,
-                SyncBody::SyncDigest {
-                    sender: self.peer_id,
-                    room_epoch: self.room_epoch,
-                    version_vector: self.doc.version_vector().clone(),
-                },
-            ));
+            self.enqueue_digest_frame();
         }
+    }
+
+    fn mutate_optimistic<R>(
+        &mut self,
+        key: StateKey,
+        f: impl FnOnce(&mut SyncDoc) -> Result<R, SyncError>,
+    ) -> Result<R, SyncError> {
+        let had_backup = self.optimistic_backups.contains_key(&key);
+        self.snapshot_confirmed_slot_if_needed(key);
+        match f(&mut self.doc) {
+            Ok(out) => Ok(out),
+            Err(e) => {
+                if !had_backup {
+                    self.optimistic_backups.remove(&key);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    fn mutate_optimistic_many(
+        &mut self,
+        key: StateKey,
+        f: impl FnOnce(&mut SyncDoc) -> Result<Vec<CrdtRecord>, SyncError>,
+    ) -> Result<(), SyncError> {
+        let had_backup = self.optimistic_backups.contains_key(&key);
+        let recs = self.mutate_optimistic(key, f)?;
+        if recs.is_empty() && !had_backup {
+            self.optimistic_backups.remove(&key);
+        }
+        for rec in recs {
+            self.queue_local_record(record_op_id(&rec), rec);
+        }
+        Ok(())
     }
 
     /// Optimistic local LWW write (0 ms local latency; automatically queued for sync).
@@ -234,18 +277,15 @@ impl SyncClient {
         value: &T,
         now_ms: u64,
     ) -> Result<OpId, SyncError> {
-        let rec = self.doc.set_lww(key, value, now_ms)?;
-        let op = match &rec {
-            CrdtRecord::LwwSet { op_id, .. } => *op_id,
-            _ => OpId::ZERO,
-        };
+        let rec = self.mutate_optimistic(key, |d| d.set_lww(key, value, now_ms))?;
+        let op = record_op_id(&rec);
         self.queue_local_record(op, rec);
         Ok(op)
     }
 
     /// Optimistic local RGA list append.
     pub fn rga_push<T: SyncValue>(&mut self, key: StateKey, value: &T) -> Result<OpId, SyncError> {
-        let (op, rec) = self.doc.rga_push(key, value)?;
+        let (op, rec) = self.mutate_optimistic(key, |d| d.rga_push(key, value))?;
         self.queue_local_record(op, rec);
         Ok(op)
     }
@@ -257,80 +297,72 @@ impl SyncClient {
         after_id: Option<OpId>,
         value: &T,
     ) -> Result<OpId, SyncError> {
-        let (op, rec) = self.doc.rga_insert_after(key, after_id, value)?;
+        let (op, rec) =
+            self.mutate_optimistic(key, |d| d.rga_insert_after(key, after_id, value))?;
         self.queue_local_record(op, rec);
         Ok(op)
     }
 
     /// Optimistic local RGA delete.
     pub fn rga_delete(&mut self, key: StateKey, target_id: OpId) -> Result<OpId, SyncError> {
-        let rec = self.doc.rga_delete(key, target_id)?;
-        let op = match &rec {
-            CrdtRecord::RgaDelete { remove_op, .. } => *remove_op,
-            _ => OpId::ZERO,
-        };
+        let rec = self.mutate_optimistic(key, |d| d.rga_delete(key, target_id))?;
+        let op = record_op_id(&rec);
         self.queue_local_record(op, rec);
         Ok(op)
     }
 
     /// Optimistic local `PnCounter` increment.
     pub fn pn_increment(&mut self, key: StateKey, delta: u64) -> Result<OpId, SyncError> {
-        let rec = self.doc.pn_increment(key, delta)?;
-        let op = match &rec {
-            CrdtRecord::PnCounterSet { op_id, .. } => *op_id,
-            _ => OpId::ZERO,
-        };
+        let rec = self.mutate_optimistic(key, |d| d.pn_increment(key, delta))?;
+        let op = record_op_id(&rec);
         self.queue_local_record(op, rec);
         Ok(op)
     }
 
     /// Optimistic local `PnCounter` decrement.
     pub fn pn_decrement(&mut self, key: StateKey, delta: u64) -> Result<OpId, SyncError> {
-        let rec = self.doc.pn_decrement(key, delta)?;
-        let op = match &rec {
-            CrdtRecord::PnCounterSet { op_id, .. } => *op_id,
-            _ => OpId::ZERO,
-        };
+        let rec = self.mutate_optimistic(key, |d| d.pn_decrement(key, delta))?;
+        let op = record_op_id(&rec);
+        self.queue_local_record(op, rec);
+        Ok(op)
+    }
+
+    /// Optimistic local `GCounter` increment.
+    pub fn gcounter_increment(&mut self, key: StateKey, delta: u64) -> Result<OpId, SyncError> {
+        let rec = self.mutate_optimistic(key, |d| d.gcounter_increment(key, delta))?;
+        let op = record_op_id(&rec);
         self.queue_local_record(op, rec);
         Ok(op)
     }
 
     /// Optimistic local `OrSet<u64>` add.
     pub fn orset_add_u64(&mut self, namespace: u16, elem: u64) -> Result<OpId, SyncError> {
-        let (op, rec) = self.doc.orset_add_u64(namespace, elem)?;
+        let key = StateKey::orset(namespace);
+        let (op, rec) = self.mutate_optimistic(key, |d| d.orset_add_u64(namespace, elem))?;
         self.queue_local_record(op, rec);
         Ok(op)
     }
 
     /// Optimistic local `OrSet<u64>` remove.
     pub fn orset_remove_u64(&mut self, namespace: u16, elem: u64) -> Result<(), SyncError> {
-        for rec in self.doc.orset_remove_u64(namespace, elem)? {
-            let op = match &rec {
-                CrdtRecord::OrSetRemove { remove_op, .. } => *remove_op,
-                _ => OpId::ZERO,
-            };
-            self.queue_local_record(op, rec);
-        }
-        Ok(())
+        self.mutate_optimistic_many(StateKey::orset(namespace), |d| {
+            d.orset_remove_u64(namespace, elem)
+        })
     }
 
     /// Optimistic local `OrSet<String>` add.
     pub fn orset_add_string(&mut self, namespace: u16, elem: String) -> Result<OpId, SyncError> {
-        let (op, rec) = self.doc.orset_add_string(namespace, elem)?;
+        let key = StateKey::orset(namespace);
+        let (op, rec) = self.mutate_optimistic(key, |d| d.orset_add_string(namespace, elem))?;
         self.queue_local_record(op, rec);
         Ok(op)
     }
 
     /// Optimistic local `OrSet<String>` remove.
     pub fn orset_remove_string(&mut self, namespace: u16, elem: &str) -> Result<(), SyncError> {
-        for rec in self.doc.orset_remove_string(namespace, elem)? {
-            let op = match &rec {
-                CrdtRecord::OrSetRemove { remove_op, .. } => *remove_op,
-                _ => OpId::ZERO,
-            };
-            self.queue_local_record(op, rec);
-        }
-        Ok(())
+        self.mutate_optimistic_many(StateKey::orset(namespace), |d| {
+            d.orset_remove_string(namespace, elem)
+        })
     }
 
     /// Flushes queued local mutations into a single outbound `SyncDelta` frame when connected.
@@ -341,11 +373,11 @@ impl SyncClient {
             return;
         }
         let records = core::mem::take(&mut self.pending_records);
-        let delta = NveCrdtDelta::new(
-            self.peer_id,
-            self.doc.version_vector().clone(),
-            records,
-        );
+        let mut vv = VersionVector::new();
+        for rec in &records {
+            vv.observe(record_op_id(rec));
+        }
+        let delta = NveCrdtDelta::new(self.peer_id, vv, records);
         self.sync_outbox.push_back(SyncFrame::new(
             self.room_id,
             SyncBody::SyncDelta {
@@ -374,7 +406,7 @@ impl SyncClient {
         self.throttler.clear_cursor();
     }
 
-    /// Updates local custom presence metadata (`<= 256 B`, zero allocs).
+    /// Updates local custom presence metadata (`<= negotiated max_presence_bytes`, zero allocs).
     #[inline]
     pub fn set_presence_meta(&mut self, meta: &[u8]) -> Result<(), SyncError> {
         self.throttler.set_meta(meta)
@@ -405,24 +437,41 @@ impl SyncClient {
                 assigned_peer_id,
                 authority_mode,
                 presence_hz,
+                max_presence_bytes,
                 room_epoch,
                 version_vector: server_vv,
-                ..
             } => {
-                self.peer_id = assigned_peer_id;
+                if assigned_peer_id != self.peer_id {
+                    if self.doc.slot_count() == 0 && self.unacked_records.is_empty() {
+                        self.peer_id = assigned_peer_id;
+                        self.doc = SyncDoc::new(assigned_peer_id);
+                    } else {
+                        return Err(SyncError::PeerSpoofing {
+                            session_peer: self.peer_id,
+                            record_peer: assigned_peer_id,
+                        });
+                    }
+                }
                 self.authority_mode = authority_mode;
                 self.presence_hz = presence_hz.max(1);
                 self.room_epoch = room_epoch;
                 self.doc.set_room_epoch(room_epoch);
+                self.presence.clear();
                 self.throttler
                     .set_interval_ms((1_000u64 / u64::from(self.presence_hz)).max(1));
+                self.throttler.set_max_meta_bytes(max_presence_bytes);
                 self.status = RoomStatus::Connected;
+
+                let server_seen_local = server_vv.get(self.peer_id);
+                if server_seen_local > 0 {
+                    self.confirm_ops_through(server_seen_local);
+                }
 
                 // Push any local offline edits missing from the server's version vector.
                 self.pending_records.clear();
                 let offline_delta = self.doc.delta_since_for_peer(self.peer_id, &server_vv);
                 if !offline_delta.records.is_empty()
-                    || self.doc.version_vector().get(self.peer_id) > server_vv.get(self.peer_id)
+                    || self.doc.version_vector().get(self.peer_id) > server_seen_local
                 {
                     self.sync_outbox.push_back(
                         SyncFrame::new(
@@ -437,12 +486,23 @@ impl SyncClient {
                 }
             }
             SyncBody::SyncDigest {
+                room_epoch,
                 version_vector: remote_vv,
                 ..
             } => {
+                if self.room_epoch != 0 && room_epoch != self.room_epoch {
+                    return Err(SyncError::EpochMismatch {
+                        expected: self.room_epoch,
+                        actual: room_epoch,
+                    });
+                }
+                let server_seen_local = remote_vv.get(self.peer_id);
+                if server_seen_local > 0 {
+                    self.confirm_ops_through(server_seen_local);
+                }
                 let catchup = self.doc.delta_since_for_peer(self.peer_id, &remote_vv);
                 if !catchup.records.is_empty()
-                    || self.doc.version_vector().get(self.peer_id) > remote_vv.get(self.peer_id)
+                    || self.doc.version_vector().get(self.peer_id) > server_seen_local
                 {
                     self.sync_outbox.push_back(
                         SyncFrame::new(
@@ -456,24 +516,32 @@ impl SyncClient {
                     );
                 }
                 if !self.doc.version_vector().dominates(&remote_vv) {
-                    self.sync_outbox.push_back(SyncFrame::new(
-                        self.room_id,
-                        SyncBody::SyncDigest {
-                            sender: self.peer_id,
-                            room_epoch: self.room_epoch,
-                            version_vector: self.doc.version_vector().clone(),
-                        },
-                    ));
+                    self.enqueue_digest_frame();
                 }
             }
-            SyncBody::SyncDelta { delta, .. } => {
+            SyncBody::SyncDelta { room_epoch, delta } => {
+                if self.room_epoch != 0 && room_epoch != self.room_epoch {
+                    return Err(SyncError::EpochMismatch {
+                        expected: self.room_epoch,
+                        actual: room_epoch,
+                    });
+                }
                 let is_catchup = (flags & SYNC_FLAG_FULL_SNAPSHOT) != 0;
-                let _ = self.doc.apply_delta_with_frontier(&delta, now_ms, is_catchup)?;
+                if !self.optimistic_backups.is_empty() {
+                    for rec in &delta.records {
+                        let key = record_state_key(rec);
+                        if self.optimistic_backups.contains_key(&key) {
+                            self.mirror_remote_record_to_backup(rec, now_ms);
+                        }
+                    }
+                }
+                let _ = self
+                    .doc
+                    .apply_delta_with_frontier(&delta, now_ms, is_catchup)?;
             }
             SyncBody::SyncAck { peer_id, acked_seq } => {
                 if peer_id == self.peer_id {
-                    self.pending_ops
-                        .retain(|op| !(op.peer == self.peer_id && op.seq <= acked_seq));
+                    self.confirm_ops_through(acked_seq);
                 }
             }
             SyncBody::SyncReject {
@@ -481,7 +549,7 @@ impl SyncClient {
                 reason,
                 detail,
             } => {
-                self.pending_ops.retain(|&op| op != rejected_op);
+                self.rollback_rejected_op(rejected_op, now_ms);
                 self.rejections.push(RejectedOp {
                     op_id: rejected_op,
                     reason,
@@ -509,11 +577,15 @@ impl SyncClient {
             }
             match view.header.op {
                 PresenceOp::PeerLeft => {
-                    if self.presence.remove_peer(entry.header.peer_id) {
+                    if self.presence.remove_peer_at(entry.header.peer_id, now_ms) {
                         applied += 1;
                     }
                 }
-                PresenceOp::Update | PresenceOp::BatchSnapshot => {
+                PresenceOp::BatchSnapshot => {
+                    let _ = self.presence.ingest_snapshot_entry(entry, now_ms)?;
+                    applied += 1;
+                }
+                PresenceOp::Update => {
                     let _ = self.presence.ingest_update(None, entry, now_ms)?;
                     applied += 1;
                 }
@@ -525,6 +597,7 @@ impl SyncClient {
     fn queue_local_record(&mut self, op: OpId, rec: CrdtRecord) {
         if op.seq > 0 {
             self.pending_ops.push(op);
+            self.unacked_records.push((op, rec.clone()));
         }
         if self.status == RoomStatus::Connected || self.status == RoomStatus::Syncing {
             self.pending_records.push(rec);

@@ -268,8 +268,7 @@ impl SyncFrame {
                 }
                 SyncBody::SyncDelta { room_epoch, delta } => {
                     w.write_u32(*room_epoch);
-                    let raw = delta.encode()?;
-                    w.write_raw(&raw);
+                    delta.encode_into_writer(w)?;
                     SyncOp::SyncDelta as u8
                 }
                 SyncBody::SyncAck { peer_id, acked_seq } => {

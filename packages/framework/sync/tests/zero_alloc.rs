@@ -11,11 +11,23 @@ use std::hint::black_box;
 
 use nve_interop::crdt::RgaList;
 use nve_sync::{
-    encode_presence_frame_into, encode_single_presence_into, OpId, PeerId, PresenceEntryHeader,
-    PresenceEntryRef, PresenceFrameHeader, PresenceFrameView, PresenceOp, PresenceTable,
-    PresenceThrottler, PresenceTickScratch, RoomId, SessionId, StateKey, SyncDoc, SyncSlotId,
-    MAX_PRESENCE_FRAME_BYTES, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    encode_presence_frame_into, encode_single_presence_into, impl_sync_value_cbor, CrdtRecord,
+    CrdtValue, HlcTimestamp, OpId, PeerId, PresenceEntryHeader, PresenceEntryRef,
+    PresenceFrameHeader, PresenceFrameView, PresenceOp, PresenceTable, PresenceThrottler,
+    PresenceTickScratch, RoomId, SessionId, StateKey, SyncDoc, SyncSlotId,
+    MAX_PRESENCE_FRAME_BYTES, MAX_PRESENCE_PAYLOAD_BYTES, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
+#[cbor(map)]
+struct CachedCard {
+    #[n(0)]
+    title: String,
+    #[n(1)]
+    rank: u32,
+}
+
+impl_sync_value_cbor!(CachedCard);
 
 struct CountingAlloc;
 
@@ -236,7 +248,6 @@ fn sync_doc_lww_read_dirty_drain_and_rga_warm_read_zero_alloc() {
             if let Some(vis) = doc.read_rga_visible_ids(black_box(k_list)) {
                 sum = sum.wrapping_add(vis.len() as u64);
             }
-            sum = sum.wrapping_add(black_box(rga.visible_ids_slice()).len() as u64);
             sum = sum.wrapping_add(black_box(rga.visible_ids()).len() as u64);
         }
         sum
@@ -244,6 +255,127 @@ fn sync_doc_lww_read_dirty_drain_and_rga_warm_read_zero_alloc() {
     black_box(acc);
     assert_eq!(
         allocs, 0,
-        "warm SyncDoc LWW scalar read/write, drain_dirty_slots, and RgaList visible_ids_slice must do 0 allocs (saw {allocs})"
+        "warm SyncDoc LWW scalar read/write, drain_dirty_slots, and RgaList visible_ids must do 0 allocs (saw {allocs})"
+    );
+}
+
+#[test]
+fn presence_table_256_peers_full_256b_meta_and_sync_doc_cached_shared_and_remote_apply_zero_alloc() {
+    // 1. Full `max_peers = 256` × maximum `256 B` metadata steady-state ingest + flush = 0 allocs.
+    let room = RoomId::of("bench.zero_alloc.256x256");
+    let mut table = PresenceTable::new(256, 15_000);
+    let mut scratch = PresenceTickScratch::with_capacity(256);
+    let full_meta = [0xABu8; MAX_PRESENCE_PAYLOAD_BYTES];
+
+    for i in 1..=256u32 {
+        let sid = SessionId::new(i).expect("non-zero sid");
+        let entry = PresenceEntryRef::new(
+            PeerId::new(u64::from(i)),
+            1,
+            Some((i as f32, i as f32 * 0.5)),
+            false,
+            &full_meta,
+        )
+        .expect("entry");
+        let _ = table.ingest_update(Some(sid), entry, 1_000).expect("join 256");
+    }
+    let _ = table
+        .flush_dirty_frames_into(room, 1_000, &mut scratch)
+        .expect("warm 256x256 flush");
+
+    let (p_allocs, total_frames) = measure_allocs(|| {
+        let mut frames = 0usize;
+        for step in 2..=12u32 {
+            let now = 1_000 + u64::from(step) * 33;
+            for i in 1..=256u32 {
+                let sid = SessionId::new(i).expect("sid");
+                let entry = PresenceEntryRef {
+                    header: PresenceEntryHeader::new(
+                        PeerId::new(u64::from(i)),
+                        step,
+                        Some((step as f32, i as f32)),
+                        false,
+                        MAX_PRESENCE_PAYLOAD_BYTES as u16,
+                    ),
+                    meta: &full_meta,
+                };
+                let _ = table
+                    .ingest_update(Some(sid), black_box(entry), now)
+                    .expect("ingest 256x256");
+            }
+            frames += table
+                .flush_dirty_frames_into(black_box(room), now as u32, &mut scratch)
+                .expect("flush 256x256");
+        }
+        frames
+    });
+    assert!(total_frames >= 11 * 64);
+    assert_eq!(
+        p_allocs, 0,
+        "256 peers × 256 B metadata ingest + flush_dirty_frames_into must do 0 allocs (saw {p_allocs})"
+    );
+
+    // 2. Warm `SyncDoc::read_lww_typed::<CachedCard>` (`Shared<T>` hit) + steady-state remote
+    //    `SyncDoc::apply_record` (in-order scalar LWW overwrite) must perform 0 heap allocations.
+    let mut doc = SyncDoc::new(PeerId::new(1));
+    let k_card = StateKey::of("card.cached");
+    let k_remote = StateKey::of("remote.scalar");
+    doc.set_lww(
+        k_card,
+        &CachedCard {
+            title: "Alpha".into(),
+            rank: 7,
+        },
+        1_000,
+    )
+    .expect("seed card");
+    // Prime `Shared<CachedCard>` cache once.
+    let first_hit = doc
+        .read_lww_typed::<CachedCard>(k_card)
+        .expect("decode card")
+        .expect("card present");
+    assert_eq!(first_hit.rank, 7);
+
+    // Prime remote peer slot & version vector entry once.
+    let remote_peer = PeerId::new(2);
+    let seed_remote = CrdtRecord::LwwSet {
+        namespace: 0,
+        entity_id: k_remote.raw(),
+        field_id: 0,
+        op_id: OpId::new(remote_peer, 1),
+        timestamp: HlcTimestamp::new(1_000, 0, remote_peer.as_u64()),
+        value: CrdtValue::U64(1),
+    };
+    let _ = doc.apply_record(&seed_remote, 1_000).expect("seed remote");
+    let mut dirty = Vec::with_capacity(8);
+    doc.drain_dirty_slots(&mut dirty);
+
+    let (doc_allocs, acc) = measure_allocs(|| {
+        let mut total = 0u64;
+        for seq in 2..=200u64 {
+            let cached = doc
+                .read_lww_typed::<CachedCard>(black_box(k_card))
+                .expect("cached read")
+                .expect("present");
+            total = total.wrapping_add(u64::from(cached.rank));
+
+            let rec = CrdtRecord::LwwSet {
+                namespace: 0,
+                entity_id: k_remote.raw(),
+                field_id: 0,
+                op_id: OpId::new(remote_peer, seq),
+                timestamp: HlcTimestamp::new(1_000 + seq, 0, remote_peer.as_u64()),
+                value: CrdtValue::U64(seq),
+            };
+            let _ = doc.apply_record(black_box(&rec), 1_000 + seq).expect("apply remote");
+            doc.drain_dirty_slots(&mut dirty);
+            total = total.wrapping_add(doc.read_lww_u64(k_remote).unwrap_or(0));
+        }
+        total
+    });
+    black_box(acc);
+    assert_eq!(
+        doc_allocs, 0,
+        "warm read_lww_typed::<T> Shared<T> cache hit + in-order remote apply_record must do 0 allocs (saw {doc_allocs})"
     );
 }

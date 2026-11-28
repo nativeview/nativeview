@@ -11,7 +11,7 @@ pub use hlc::{
 };
 pub use lww::{GCounter, LwwRegister, PnCounter};
 pub use orset::{OrSet, OrSetDelta};
-pub use rga::{RgaDelta, RgaList, RgaNode};
+pub use rga::{RgaBatch, RgaDelta, RgaList, RgaNode};
 pub use wire::{
     CrdtRecord, CrdtValue, CrdtWireError, MAX_FIELD_BYTES, MAX_RECORDS, MAX_VV_ENTRIES,
     MAX_WIRE_BYTES, NVE_CRDT_DELTA_MAGIC, NVE_CRDT_DELTA_MIN_LEN, NVE_CRDT_DELTA_VERSION,

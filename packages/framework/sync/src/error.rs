@@ -42,6 +42,17 @@ pub enum SyncError {
         expected: SyncSlotKind,
         actual: SyncSlotKind,
     },
+    SlotLimitExceeded {
+        max_slots: usize,
+    },
+    OutOfOrderGapLimitExceeded {
+        peer: PeerId,
+        max_gaps: usize,
+    },
+    EpochMismatch {
+        expected: u32,
+        actual: u32,
+    },
     RoomFull {
         max_peers: usize,
     },
@@ -113,6 +124,15 @@ impl fmt::Display for SyncError {
                 f,
                 "sync slot {key} has kind {actual:?}, expected {expected:?}"
             ),
+            Self::SlotLimitExceeded { max_slots } => {
+                write!(f, "sync document slot limit reached ({max_slots})")
+            }
+            Self::OutOfOrderGapLimitExceeded { peer, max_gaps } => {
+                write!(f, "peer {peer} exceeded out-of-order gap limit ({max_gaps})")
+            }
+            Self::EpochMismatch { expected, actual } => {
+                write!(f, "room epoch mismatch: expected {expected}, got {actual}")
+            }
             Self::RoomFull { max_peers } => {
                 write!(f, "room peer capacity reached ({max_peers})")
             }

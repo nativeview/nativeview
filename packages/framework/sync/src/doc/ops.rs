@@ -1,12 +1,11 @@
 //! Local CRDT mutation builders and idempotent remote record/delta application for [`SyncDoc`].
 
-use nve_interop::crdt::{
-    CrdtRecord, CrdtValue, HlcTimestamp, LwwRegister, NveCrdtDelta, OpId, PeerId,
-};
+use nve_interop::crdt::{CrdtRecord, CrdtValue, HlcTimestamp, LwwRegister, OpId, PeerId};
 
+use super::delta::{record_slot_kind_and_op, record_state_key};
 use super::{SyncDoc, SyncSlotData, SyncSlotKind, SLOT_FLAG_HAS_VALUE};
 use crate::error::SyncError;
-use crate::handles::StateKey;
+use crate::handles::{StateKey, SyncSlotId};
 use crate::value::SyncValue;
 
 impl SyncDoc {
@@ -28,6 +27,7 @@ impl SyncDoc {
         value: CrdtValue,
         now_ms: u64,
     ) -> Result<CrdtRecord, SyncError> {
+        self.validate_slot_access(key, SyncSlotKind::Lww)?;
         let op_id = self.next_op_id();
         let timestamp = self.hlc.tick(now_ms);
         let record = CrdtRecord::LwwSet {
@@ -61,6 +61,7 @@ impl SyncDoc {
         after_id: Option<OpId>,
         value: &T,
     ) -> Result<(OpId, CrdtRecord), SyncError> {
+        self.validate_slot_access(key, SyncSlotKind::RgaList)?;
         let raw = value.to_crdt_value()?;
         let id = self.next_op_id();
         let record = CrdtRecord::RgaInsert {
@@ -97,6 +98,7 @@ impl SyncDoc {
 
     /// Tombstones `target_id` inside an RGA list.
     pub fn rga_delete(&mut self, key: StateKey, target_id: OpId) -> Result<CrdtRecord, SyncError> {
+        self.validate_slot_access(key, SyncSlotKind::RgaList)?;
         let remove_op = self.next_op_id();
         let record = CrdtRecord::RgaDelete {
             namespace: 0,
@@ -185,6 +187,7 @@ impl SyncDoc {
         namespace: u16,
         elem: u64,
     ) -> Result<(OpId, CrdtRecord), SyncError> {
+        self.validate_slot_access(StateKey::orset(namespace), SyncSlotKind::OrSet)?;
         let op_id = self.next_op_id();
         let record = CrdtRecord::OrSetAddU64 {
             namespace,
@@ -215,6 +218,7 @@ impl SyncDoc {
         namespace: u16,
         elem: String,
     ) -> Result<(OpId, CrdtRecord), SyncError> {
+        self.validate_slot_access(StateKey::orset(namespace), SyncSlotKind::OrSet)?;
         let op_id = self.next_op_id();
         let record = CrdtRecord::OrSetAddString {
             namespace,
@@ -245,6 +249,9 @@ impl SyncDoc {
         namespace: u16,
         tags: &[OpId],
     ) -> Result<Vec<CrdtRecord>, SyncError> {
+        if !tags.is_empty() {
+            self.validate_slot_access(StateKey::orset(namespace), SyncSlotKind::OrSet)?;
+        }
         let mut records = Vec::with_capacity(tags.len());
         for &tag in tags {
             let remove_op = self.next_op_id();
@@ -259,9 +266,15 @@ impl SyncDoc {
         Ok(records)
     }
 
-    /// Applies one [`CrdtRecord`] idempotently, updating `version_vector`, HLC, hot metadata,
-    /// and dirty queue. Returns `Ok(true)` if logical state changed.
+    /// Applies one [`CrdtRecord`] idempotently, validating slot kind, slot capacity, and
+    /// out-of-order gap budget atomically BEFORE mutating `version_vector`, HLC, or slab state.
+    /// Returns `Ok(true)` if logical state changed.
     pub fn apply_record(&mut self, record: &CrdtRecord, now_ms: u64) -> Result<bool, SyncError> {
+        let pre_key = record_state_key(record);
+        let (expected_kind, op_id) = record_slot_kind_and_op(record);
+        self.validate_slot_access(pre_key, expected_kind)?;
+        self.can_observe_op(op_id)?;
+
         match record {
             CrdtRecord::LwwSet {
                 namespace,
@@ -479,12 +492,8 @@ impl SyncDoc {
                     self.ensure_slot(key, SyncSlotKind::RgaList, *namespace, *list_id, 0)?;
                 let idx = slot.index();
                 let changed = match &mut self.payloads[idx].data {
-                    SyncSlotData::RgaList { list, cached } => {
-                        let ins = list.insert_after(*after_id, *id, value.clone());
-                        if ins {
-                            *cached = None;
-                        }
-                        ins
+                    SyncSlotData::RgaList { list } => {
+                        list.insert_after(*after_id, *id, value.clone())
                     }
                     _ => {
                         return Err(SyncError::SlotKindMismatch {
@@ -511,13 +520,7 @@ impl SyncDoc {
                     self.ensure_slot(key, SyncSlotKind::RgaList, *namespace, *list_id, 0)?;
                 let idx = slot.index();
                 let changed = match &mut self.payloads[idx].data {
-                    SyncSlotData::RgaList { list, cached } => {
-                        let del = list.delete_with_op(*target_id, *remove_op);
-                        if del {
-                            *cached = None;
-                        }
-                        del
-                    }
+                    SyncSlotData::RgaList { list } => list.delete_with_op(*target_id, *remove_op),
                     _ => {
                         return Err(SyncError::SlotKindMismatch {
                             key,
@@ -534,35 +537,8 @@ impl SyncDoc {
         }
     }
 
-    /// Applies a complete causal [`NveCrdtDelta`] idempotently and merges its version vector.
-    /// Returns the number of records that mutated local state.
-    pub fn apply_delta(&mut self, delta: &NveCrdtDelta, now_ms: u64) -> Result<usize, SyncError> {
-        self.apply_delta_with_frontier(delta, now_ms, true)
-    }
-
-    /// Applies an [`NveCrdtDelta`] idempotently. Merges `delta.version_vector` into the local
-    /// causal frontier ONLY when `is_causal_catchup` is `true` (`SYNC_FLAG_FULL_SNAPSHOT`);
-    /// incremental deltas advance `version_vector` strictly per-record without skipping gaps.
-    pub fn apply_delta_with_frontier(
-        &mut self,
-        delta: &NveCrdtDelta,
-        now_ms: u64,
-        is_causal_catchup: bool,
-    ) -> Result<usize, SyncError> {
-        let mut applied = 0usize;
-        for rec in &delta.records {
-            if self.apply_record(rec, now_ms)? {
-                applied += 1;
-            }
-        }
-        if is_causal_catchup {
-            self.merge_causal_frontier(&delta.version_vector);
-        }
-        Ok(applied)
-    }
-
     #[inline]
-    fn finish_slot_op(&mut self, slot: crate::handles::SyncSlotId, op_id: OpId) {
+    pub(crate) fn finish_slot_op(&mut self, slot: SyncSlotId, op_id: OpId) {
         let m = &mut self.meta[slot.index()];
         m.op_seq = op_id.seq;
         m.op_peer = op_id.peer;

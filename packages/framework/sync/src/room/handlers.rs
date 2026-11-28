@@ -2,17 +2,22 @@
 //! `ServerValidated` monotone compensating CRDT emission, and reliable `PeerLeft` broadcast.
 
 use bytes::Bytes;
-use nve_interop::crdt::{CrdtRecord, CrdtValue, NveCrdtDelta, OpId, PeerId, VersionVector};
+use nve_interop::crdt::{CrdtRecord, NveCrdtDelta, OpId, PeerId, VersionVector};
 
-use super::security::{record_op_id, validate_record_security};
-use super::{OutboundChannel, OutboundPacket, PeerPrincipal, PeerSession, Room, RoomPolicy};
+use super::security::validate_record_security;
+use super::{
+    OutboundChannel, OutboundPacket, PeerPrincipal, PeerSession, Room, RoomPolicy,
+    MAX_UNJOINED_OUTBOX,
+};
+use crate::doc::record_op_id;
 use crate::error::SyncError;
 use crate::handles::{SessionId, StateKey};
 use crate::presence::PresenceTickScratch;
 use crate::wire::{
     encode_single_presence_into, AuthorityMode, PeerRole, PresenceEntryHeader, PresenceEntryRef,
-    PresenceOp, SyncBody, SyncFrame, SyncRejectReason, PRESENCE_FLAG_LEAVING,
-    PRESENCE_SINGLE_UPDATE_BUF_LEN, SYNC_FLAG_AUTHORITATIVE_OVERRIDE, SYNC_FLAG_FULL_SNAPSHOT,
+    PresenceOp, SyncBody, SyncFrame, SyncRejectReason, MAX_REJECT_DETAIL_BYTES,
+    PRESENCE_FLAG_LEAVING, PRESENCE_SINGLE_UPDATE_BUF_LEN, SYNC_FLAG_AUTHORITATIVE_OVERRIDE,
+    SYNC_FLAG_FULL_SNAPSHOT,
 };
 
 impl<P: RoomPolicy> Room<P> {
@@ -25,6 +30,16 @@ impl<P: RoomPolicy> Room<P> {
         client_vv: VersionVector,
         now_ms: u64,
     ) -> Result<(), SyncError> {
+        if peer_id == self.config.server_peer_id || peer_id == PeerId::SEED {
+            self.enqueue_reject_to_session(
+                session_id,
+                OpId::new(peer_id, 0),
+                SyncRejectReason::Unauthorized,
+                "reserved peer_id rejected",
+            )?;
+            return Err(SyncError::Unauthorized(SyncRejectReason::Unauthorized));
+        }
+
         if !self.peers.contains_key(&session_id) && self.peers.len() >= self.config.max_peers {
             self.enqueue_unjoined_reject(
                 session_id,
@@ -40,7 +55,7 @@ impl<P: RoomPolicy> Room<P> {
         if let Some(&owner) = self.peer_id_to_session.get(&peer_id)
             && owner != session_id
         {
-            self.enqueue_unjoined_reject(
+            self.enqueue_reject_to_session(
                 session_id,
                 OpId::new(peer_id, 0),
                 SyncRejectReason::Unauthorized,
@@ -53,13 +68,29 @@ impl<P: RoomPolicy> Room<P> {
             self.policy
                 .authorize_join(self.config.room_id, peer_id, role, &token)
         {
-            self.enqueue_unjoined_reject(
+            self.enqueue_reject_to_session(
                 session_id,
                 OpId::new(peer_id, 0),
                 reason,
                 "join rejected by room policy",
             )?;
             return Err(SyncError::Unauthorized(reason));
+        }
+
+        // If this session is re-joining under a different `peer_id`, cleanly evict the old
+        // `peer_id_to_session` and presence binding so zero stale mappings leak.
+        if let Some(old_session) = self.peers.remove(&session_id) {
+            let old_peer = old_session.principal.peer_id;
+            if old_peer != peer_id {
+                if self.peer_id_to_session.get(&old_peer) == Some(&session_id) {
+                    self.peer_id_to_session.remove(&old_peer);
+                }
+                let evicted_presence = self.presence.remove_by_session(session_id).is_some()
+                    || self.presence.remove_peer_at(old_peer, now_ms);
+                if evicted_presence {
+                    self.broadcast_peer_left(old_peer, Some(session_id), now_ms);
+                }
+            }
         }
 
         let principal = PeerPrincipal {
@@ -70,7 +101,6 @@ impl<P: RoomPolicy> Room<P> {
         };
         let cap = self.config.per_peer_outbox_cap;
         let mut session = PeerSession::new(principal, cap);
-        session.known_vv = client_vv.clone();
 
         let ack = SyncFrame::new(
             self.config.room_id,
@@ -83,7 +113,7 @@ impl<P: RoomPolicy> Room<P> {
                 version_vector: self.doc.version_vector().clone(),
             },
         );
-        session.push_reliable_control(OutboundChannel::ReliableSync, ack.encode_bytes()?, cap);
+        session.push_reliable_control(OutboundChannel::ReliableSync, ack.encode_bytes()?);
 
         let catchup = self.doc.delta_since(&client_vv);
         if !catchup.records.is_empty() || !client_vv.dominates(self.doc.version_vector()) {
@@ -110,7 +140,6 @@ impl<P: RoomPolicy> Room<P> {
                     session.push_reliable_control(
                         OutboundChannel::ReliablePresence,
                         Bytes::copy_from_slice(slice),
-                        cap,
                     );
                 }
             }
@@ -125,6 +154,7 @@ impl<P: RoomPolicy> Room<P> {
         &mut self,
         session_id: SessionId,
         sender: PeerId,
+        room_epoch: u32,
         remote_vv: VersionVector,
     ) -> Result<(), SyncError> {
         let Some(session) = self.peers.get(&session_id) else {
@@ -141,6 +171,18 @@ impl<P: RoomPolicy> Room<P> {
             return Err(SyncError::PeerSpoofing {
                 session_peer,
                 record_peer: sender,
+            });
+        }
+        if room_epoch != self.room_epoch {
+            self.enqueue_reject_to_session(
+                session_id,
+                OpId::new(sender, 0),
+                SyncRejectReason::ConflictRejected,
+                "room epoch mismatch",
+            )?;
+            return Err(SyncError::EpochMismatch {
+                expected: self.room_epoch,
+                actual: room_epoch,
             });
         }
 
@@ -165,29 +207,13 @@ impl<P: RoomPolicy> Room<P> {
                 .encode_bytes()?,
             )
         };
-        let reply_digest_bytes = if server_behind {
-            Some(
-                SyncFrame::new(
-                    self.config.room_id,
-                    SyncBody::SyncDigest {
-                        sender: self.doc.local_peer(),
-                        room_epoch: self.room_epoch,
-                        version_vector: self.doc.version_vector().clone(),
-                    },
-                )
-                .encode_bytes()?,
-            )
-        } else {
-            None
-        };
 
         if let Some(session) = self.peers.get_mut(&session_id) {
-            session.known_vv.merge(&remote_vv);
             if let Some(bytes) = delta_bytes {
                 session.push_reliable_delta(bytes, cap);
             }
-            if let Some(bytes) = reply_digest_bytes {
-                session.push_reliable_control(OutboundChannel::ReliableSync, bytes, cap);
+            if server_behind {
+                session.needs_digest = true;
             }
         }
         Ok(())
@@ -197,6 +223,7 @@ impl<P: RoomPolicy> Room<P> {
         &mut self,
         session_id: SessionId,
         flags: u16,
+        room_epoch: u32,
         delta: NveCrdtDelta,
         now_ms: u64,
     ) -> Result<(), SyncError> {
@@ -216,7 +243,20 @@ impl<P: RoomPolicy> Room<P> {
                 record_peer: delta.sender,
             });
         }
+        if room_epoch != self.room_epoch {
+            self.enqueue_reject_to_session(
+                session_id,
+                OpId::new(session_peer, 0),
+                SyncRejectReason::ConflictRejected,
+                "room epoch mismatch",
+            )?;
+            return Err(SyncError::EpochMismatch {
+                expected: self.room_epoch,
+                actual: room_epoch,
+            });
+        }
 
+        let mut batch_ops = Vec::with_capacity(delta.records.len());
         for rec in &delta.records {
             if let Err((reason, err)) = validate_record_security(
                 session_peer,
@@ -232,33 +272,60 @@ impl<P: RoomPolicy> Room<P> {
                 )?;
                 return Err(err);
             }
+            batch_ops.push(record_op_id(rec));
+        }
+
+        if let Err(err) = self.doc.validate_batch_gap_budget(session_peer, &batch_ops) {
+            self.enqueue_reject_to_session(
+                session_id,
+                OpId::new(session_peer, 0),
+                SyncRejectReason::RateLimited,
+                "out-of-order sequence gap budget exceeded",
+            )?;
+            return Err(err);
         }
 
         let mut accepted_records = Vec::with_capacity(delta.records.len());
         let mut compensating_records = Vec::new();
         let mut max_acked_seq = 0u64;
-        let mut any_rejected = false;
 
         for rec in delta.records {
+            let op = record_op_id(&rec);
             match self.policy.validate_record(&principal, &rec) {
-                Ok(()) => {
-                    let op = record_op_id(&rec);
-                    if op.peer == session_peer && op.seq > max_acked_seq {
-                        max_acked_seq = op.seq;
+                Ok(()) => match self.doc.apply_record(&rec, now_ms) {
+                    Ok(changed) => {
+                        if op.peer == session_peer && op.seq > max_acked_seq {
+                            max_acked_seq = op.seq;
+                        }
+                        if changed {
+                            accepted_records.push(rec);
+                        }
                     }
-                    let changed = self.doc.apply_record(&rec, now_ms)?;
-                    if changed {
-                        accepted_records.push(rec);
+                    Err(SyncError::SlotKindMismatch { .. }) => {
+                        self.doc.observe_op(op);
+                        self.enqueue_reject_to_session(
+                            session_id,
+                            op,
+                            SyncRejectReason::InvalidSchema,
+                            "slot kind mismatch",
+                        )?;
                     }
-                }
+                    Err(SyncError::SlotLimitExceeded { .. }) => {
+                        self.doc.observe_op(op);
+                        self.enqueue_reject_to_session(
+                            session_id,
+                            op,
+                            SyncRejectReason::RateLimited,
+                            "room slot limit exceeded",
+                        )?;
+                    }
+                    Err(other) => return Err(other),
+                },
                 Err((reason, detail)) => {
-                    any_rejected = true;
-                    self.enqueue_reject_to_session(
-                        session_id,
-                        record_op_id(&rec),
-                        reason,
-                        detail,
-                    )?;
+                    // Advance server causal frontier past the rejected op so subsequent valid
+                    // ops from this peer are never frozen in `out_of_order_seqs`.
+                    self.doc.observe_op(op);
+                    self.enqueue_reject_to_session(session_id, op, reason, detail)?;
                     if self.config.authority_mode == AuthorityMode::ServerValidated
                         && let Some(comp) = self.build_compensating_record(&rec, now_ms)
                     {
@@ -269,28 +336,14 @@ impl<P: RoomPolicy> Room<P> {
             }
         }
 
-        if (flags & SYNC_FLAG_FULL_SNAPSHOT) != 0 && !any_rejected {
+        if (flags & SYNC_FLAG_FULL_SNAPSHOT) != 0 {
             self.doc
                 .advance_causal_peer(session_peer, delta.version_vector.get(session_peer));
         }
 
         let cap = self.config.per_peer_outbox_cap;
         if let Some(session) = self.peers.get_mut(&session_id) {
-            session.known_vv.merge(&delta.version_vector);
-            if max_acked_seq > 0 {
-                let ack = SyncFrame::new(
-                    self.config.room_id,
-                    SyncBody::SyncAck {
-                        peer_id: session_peer,
-                        acked_seq: max_acked_seq,
-                    },
-                );
-                session.push_reliable_control(
-                    OutboundChannel::ReliableSync,
-                    ack.encode_bytes()?,
-                    cap,
-                );
-            }
+            session.note_ack(max_acked_seq);
         }
 
         if !accepted_records.is_empty() && self.peers.len() > 1 {
@@ -332,7 +385,7 @@ impl<P: RoomPolicy> Room<P> {
             .with_flags(SYNC_FLAG_AUTHORITATIVE_OVERRIDE);
             let bytes = override_frame.encode_bytes()?;
             for session in self.peers.values_mut() {
-                session.push_reliable_control(OutboundChannel::ReliableSync, bytes.clone(), cap);
+                session.push_reliable_control(OutboundChannel::ReliableSync, bytes.clone());
             }
         }
 
@@ -353,11 +406,10 @@ impl<P: RoomPolicy> Room<P> {
                 ..
             } => {
                 let key = StateKey::scoped(*namespace, *entity_id, *field_id);
-                let auth_value = self
-                    .doc
-                    .read_lww_scalar(key)
-                    .cloned()
-                    .unwrap_or(CrdtValue::Unit);
+                // Never fabricate `CrdtValue::Unit` on an empty slot: emit a compensating LWW
+                // record only when an authoritative value already exists; otherwise the client
+                // rolls the slot back cleanly to empty upon receiving `SyncReject`.
+                let auth_value = self.doc.read_lww_scalar(key).cloned()?;
                 let server_ts = self.doc.hlc_mut().receive(now_ms, *timestamp);
                 let server_op = self.doc.next_op_id();
                 Some(CrdtRecord::LwwSet {
@@ -434,14 +486,9 @@ impl<P: RoomPolicy> Room<P> {
             return;
         };
         let payload = Bytes::copy_from_slice(&stack_buf[..written]);
-        let cap = self.config.per_peer_outbox_cap;
         for (&sid, session) in &mut self.peers {
             if Some(sid) != exclude_session {
-                session.push_reliable_control(
-                    OutboundChannel::ReliablePresence,
-                    payload.clone(),
-                    cap,
-                );
+                session.push_reliable_control(OutboundChannel::ReliablePresence, payload.clone());
             }
         }
     }
@@ -458,21 +505,20 @@ impl<P: RoomPolicy> Room<P> {
             SyncBody::SyncReject {
                 rejected_op,
                 reason,
-                detail: detail.to_owned(),
+                detail: truncate_utf8(detail, MAX_REJECT_DETAIL_BYTES).to_owned(),
             },
         );
         let payload = frame.encode_bytes()?;
-        let cap = self.config.per_peer_outbox_cap;
         if let Some(session) = self.peers.get_mut(&session_id) {
-            session.push_reliable_control(OutboundChannel::ReliableSync, payload, cap);
+            session.push_reliable_control(OutboundChannel::ReliableSync, payload);
         } else {
-            self.unjoined_outbox.push((
+            self.push_unjoined_packet(
                 session_id,
                 OutboundPacket {
                     channel: OutboundChannel::ReliableSync,
                     payload,
                 },
-            ));
+            );
         }
         Ok(())
     }
@@ -489,17 +535,36 @@ impl<P: RoomPolicy> Room<P> {
             SyncBody::SyncReject {
                 rejected_op,
                 reason,
-                detail: detail.to_owned(),
+                detail: truncate_utf8(detail, MAX_REJECT_DETAIL_BYTES).to_owned(),
             },
         );
         let payload = frame.encode_bytes()?;
-        self.unjoined_outbox.push((
+        self.push_unjoined_packet(
             session_id,
             OutboundPacket {
                 channel: OutboundChannel::ReliableSync,
                 payload,
             },
-        ));
+        );
         Ok(())
     }
+
+    fn push_unjoined_packet(&mut self, session_id: SessionId, pkt: OutboundPacket) {
+        if self.unjoined_outbox.len() >= MAX_UNJOINED_OUTBOX {
+            let _ = self.unjoined_outbox.pop_front();
+        }
+        self.unjoined_outbox.push_back((session_id, pkt));
+    }
+}
+
+#[inline]
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
 }

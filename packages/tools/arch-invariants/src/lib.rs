@@ -22,6 +22,7 @@ pub mod native_build;
 pub mod purity;
 pub mod rpc_dag;
 pub mod spec_registry;
+pub mod sync_layout;
 pub mod theme_hygiene;
 pub mod ui_focus_guard;
 

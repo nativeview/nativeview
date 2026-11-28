@@ -1,24 +1,9 @@
 //! Peer-identity binding and HLC future clock-drift validation for incoming CRDT records.
 
-use nve_interop::crdt::{CrdtRecord, OpId, PeerId};
+use nve_interop::crdt::{CrdtRecord, PeerId};
 
 use crate::error::SyncError;
 use crate::wire::SyncRejectReason;
-
-#[inline]
-pub(crate) fn record_op_id(rec: &CrdtRecord) -> OpId {
-    match rec {
-        CrdtRecord::LwwSet { op_id, .. }
-        | CrdtRecord::GCounterSet { op_id, .. }
-        | CrdtRecord::PnCounterSet { op_id, .. }
-        | CrdtRecord::OrSetAddU64 { op_id, .. }
-        | CrdtRecord::OrSetAddString { op_id, .. } => *op_id,
-        CrdtRecord::OrSetRemove { remove_op, .. } | CrdtRecord::RgaDelete { remove_op, .. } => {
-            *remove_op
-        }
-        CrdtRecord::RgaInsert { id, .. } => *id,
-    }
-}
 
 pub(crate) fn validate_record_security(
     session_peer: PeerId,

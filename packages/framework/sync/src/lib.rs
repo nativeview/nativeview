@@ -21,12 +21,13 @@ pub mod wire;
 
 pub use client::{RejectedOp, RoomStatus, SyncClient};
 pub use doc::{
-    SyncDoc, SyncSlotData, SyncSlotKind, SyncSlotMeta, SyncSlotPayload, SLOT_FLAG_HAS_VALUE,
-    SLOT_FLAG_IN_DIRTY_QUEUE, SLOT_FLAG_PENDING_ACK, SLOT_FLAG_SCOPED_KEY,
+    SyncDoc, SyncSlotData, SyncSlotKind, SyncSlotMeta, SyncSlotPayload,
+    DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER, DEFAULT_MAX_SYNC_SLOTS, HARD_MAX_SYNC_SLOTS,
+    SLOT_FLAG_HAS_VALUE, SLOT_FLAG_IN_DIRTY_QUEUE, SLOT_FLAG_SCOPED_KEY,
 };
 pub use error::SyncError;
 pub use handles::{
-    IdentityBuildHasher, IdentityHasher, MaybeSend, MaybeSync, RoomId, SessionId, Shared,
+    MaybeSend, MaybeSync, RoomId, SeededKeyBuildHasher, SeededKeyHasher, SessionId, Shared,
     StateKey, SyncCounterKey, SyncKey, SyncKeyScope, SyncListKey, SyncSlotId, ORSET_KEY_SEED,
     ROOM_ID_SEED, STATE_KEY_SEED,
 };
@@ -41,7 +42,8 @@ pub use presence::{
 };
 pub use room::{
     AllowAllPolicy, OutboundChannel, OutboundPacket, PeerPrincipal, Room, RoomConfig, RoomPolicy,
-    DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_PER_PEER_OUTBOX_CAP, MAX_PER_PEER_PRESENCE_QUEUE,
+    DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_PER_PEER_OUTBOX_CAP, MAX_PER_PEER_CONTROL_QUEUE,
+    MAX_PER_PEER_PRESENCE_QUEUE, MAX_UNJOINED_OUTBOX,
 };
 pub use value::{
     decode_cbor_bounded, decode_cbor_crdt_value, encode_cbor_crdt_value, validate_cbor_slice,

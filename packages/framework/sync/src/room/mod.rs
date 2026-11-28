@@ -1,219 +1,34 @@
 //! Sans-I/O authoritative `Room` state machine: one CRDT [`SyncDoc`] + one hard-bounded
 //! [`PresenceTable`], pluggable [`RoomPolicy`], peer-identity & HLC-drift enforcement,
-//! [`AuthorityMode::ServerValidated`] monotone compensating CRDT records, bounded per-peer
+//! [`crate::wire::AuthorityMode::ServerValidated`] monotone compensating CRDT records, bounded per-peer
 //! outbound queues with `SyncDigest` anti-entropy recovery, and reliable `PeerLeft` cleanup.
 
+mod config;
 mod handlers;
 mod security;
 
 use std::collections::{HashMap, VecDeque};
 
 use bytes::Bytes;
-use nve_interop::crdt::{CrdtRecord, MAX_WIRE_BYTES, NveCrdtDelta, OpId, PeerId, VersionVector};
+use nve_interop::crdt::{CrdtRecord, MAX_WIRE_BYTES, NveCrdtDelta, OpId, PeerId};
 
-use crate::doc::SyncDoc;
+pub use config::{
+    AllowAllPolicy, OutboundChannel, OutboundPacket, PeerPrincipal, RoomConfig, RoomPolicy,
+    DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_PER_PEER_OUTBOX_CAP, MAX_PER_PEER_CONTROL_QUEUE,
+    MAX_PER_PEER_PRESENCE_QUEUE, MAX_UNJOINED_OUTBOX,
+};
+pub(crate) use config::PeerSession;
+
+use crate::doc::{SyncDoc, HARD_MAX_SYNC_SLOTS};
 use crate::error::SyncError;
-use crate::handles::{IdentityBuildHasher, RoomId, SessionId};
+use crate::handles::{RoomId, SeededKeyBuildHasher, SessionId};
 use crate::presence::{
-    PresenceIngestOutcome, PresenceTable, PresenceTickScratch, DEFAULT_MAX_PRESENCE_PEERS,
-    DEFAULT_PRESENCE_TTL_MS, HARD_MAX_PRESENCE_PEERS,
+    PresenceIngestOutcome, PresenceTable, PresenceTickScratch, HARD_MAX_PRESENCE_PEERS,
 };
 use crate::wire::{
-    AuthorityMode, PeerRole, PresenceFrameView, SyncBody, SyncFrame, SyncRejectReason,
+    PresenceFrameView, PresenceOp, SyncBody, SyncFrame, SyncRejectReason,
     MAX_PRESENCE_PAYLOAD_BYTES,
 };
-
-/// Default HLC future clock drift tolerance (`60_000 ms` = 60 seconds).
-pub const DEFAULT_MAX_CLOCK_DRIFT_MS: u64 = 60_000;
-
-/// Default bounded reliable outbound queue depth per connected peer.
-pub const DEFAULT_PER_PEER_OUTBOX_CAP: usize = 256;
-
-/// Hard bounded presence datagram queue per peer (retains multi-datagram chunks of one tick
-/// while evicting stale older ticks on slow transports).
-pub const MAX_PER_PEER_PRESENCE_QUEUE: usize = 16;
-
-/// Configuration for a sans-I/O [`Room`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RoomConfig {
-    pub room_id: RoomId,
-    pub server_peer_id: PeerId,
-    pub authority_mode: AuthorityMode,
-    pub max_peers: usize,
-    pub presence_hz: u8,
-    pub max_presence_bytes: u16,
-    pub presence_ttl_ms: u64,
-    pub max_clock_drift_ms: u64,
-    pub max_delta_bytes: usize,
-    pub per_peer_outbox_cap: usize,
-}
-
-impl RoomConfig {
-    #[inline]
-    pub const fn new(room_id: RoomId) -> Self {
-        Self {
-            room_id,
-            server_peer_id: PeerId::new(u64::MAX),
-            authority_mode: AuthorityMode::CrdtPeer,
-            max_peers: DEFAULT_MAX_PRESENCE_PEERS,
-            presence_hz: 30,
-            max_presence_bytes: MAX_PRESENCE_PAYLOAD_BYTES as u16,
-            presence_ttl_ms: DEFAULT_PRESENCE_TTL_MS,
-            max_clock_drift_ms: DEFAULT_MAX_CLOCK_DRIFT_MS,
-            max_delta_bytes: MAX_WIRE_BYTES,
-            per_peer_outbox_cap: DEFAULT_PER_PEER_OUTBOX_CAP,
-        }
-    }
-
-    #[inline]
-    pub const fn with_authority_mode(mut self, mode: AuthorityMode) -> Self {
-        self.authority_mode = mode;
-        self
-    }
-
-    #[inline]
-    pub const fn with_max_peers(mut self, max_peers: usize) -> Self {
-        self.max_peers = max_peers;
-        self
-    }
-
-    #[inline]
-    pub const fn with_outbox_cap(mut self, cap: usize) -> Self {
-        self.per_peer_outbox_cap = cap;
-        self
-    }
-
-    #[inline]
-    pub const fn with_presence_ttl_ms(mut self, ttl_ms: u64) -> Self {
-        self.presence_ttl_ms = ttl_ms;
-        self
-    }
-
-    #[inline]
-    pub const fn with_max_clock_drift_ms(mut self, drift_ms: u64) -> Self {
-        self.max_clock_drift_ms = drift_ms;
-        self
-    }
-}
-
-/// Authenticated peer metadata bound to a live [`SessionId`] inside a [`Room`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PeerPrincipal {
-    pub session_id: SessionId,
-    pub peer_id: PeerId,
-    pub role: PeerRole,
-    pub token: String,
-}
-
-/// Pluggable room authorization and record validation policy.
-pub trait RoomPolicy {
-    /// Authorizes a joining peer before admitting it into the room.
-    fn authorize_join(
-        &self,
-        _room_id: RoomId,
-        _peer_id: PeerId,
-        _role: PeerRole,
-        _token: &str,
-    ) -> Result<(), SyncRejectReason> {
-        Ok(())
-    }
-
-    /// Validates an incoming CRDT record before merging into `Room::doc`.
-    ///
-    /// Default policy denies all state mutations from [`PeerRole::ReadOnly`] sessions.
-    fn validate_record(
-        &self,
-        principal: &PeerPrincipal,
-        _record: &CrdtRecord,
-    ) -> Result<(), (SyncRejectReason, &'static str)> {
-        if principal.role == PeerRole::ReadOnly {
-            return Err((SyncRejectReason::Unauthorized, "read-only peer cannot mutate room"));
-        }
-        Ok(())
-    }
-}
-
-/// Default [`RoomPolicy`] allowing joins and enforcing [`PeerRole::ReadOnly`] write restrictions.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct AllowAllPolicy;
-
-impl RoomPolicy for AllowAllPolicy {}
-
-/// Transport delivery class for outbound room packets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OutboundChannel {
-    /// Reliable `NveWireChannel::StateSync` payload (`SyncFrame`).
-    ReliableSync,
-    /// Reliable `NveWireChannel::Presence` payload (`BatchSnapshot`, `PeerLeft`).
-    ReliablePresence,
-    /// Ephemeral RFC 9221 datagram `NveWireChannel::Presence` payload (`Update`).
-    PresenceDatagram,
-}
-
-/// Ref-counted encoded packet queued for delivery to a peer session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OutboundPacket {
-    pub channel: OutboundChannel,
-    pub payload: Bytes,
-}
-
-pub(crate) struct PeerSession {
-    pub(crate) principal: PeerPrincipal,
-    pub(crate) known_vv: VersionVector,
-    pub(crate) reliable_outbox: VecDeque<OutboundPacket>,
-    pub(crate) presence_outbox: VecDeque<Bytes>,
-    pub(crate) needs_digest: bool,
-    pub(crate) dropped_deltas: u64,
-}
-
-impl PeerSession {
-    pub(crate) fn new(principal: PeerPrincipal, outbox_cap: usize) -> Self {
-        Self {
-            principal,
-            known_vv: VersionVector::new(),
-            reliable_outbox: VecDeque::with_capacity(outbox_cap.min(64)),
-            presence_outbox: VecDeque::with_capacity(4),
-            needs_digest: false,
-            dropped_deltas: 0,
-        }
-    }
-
-    pub(crate) fn push_reliable_delta(&mut self, payload: Bytes, cap: usize) {
-        if self.reliable_outbox.len() >= cap {
-            self.needs_digest = true;
-            self.dropped_deltas = self.dropped_deltas.saturating_add(1);
-            return;
-        }
-        self.reliable_outbox.push_back(OutboundPacket {
-            channel: OutboundChannel::ReliableSync,
-            payload,
-        });
-    }
-
-    pub(crate) fn push_reliable_control(
-        &mut self,
-        channel: OutboundChannel,
-        payload: Bytes,
-        cap: usize,
-    ) {
-        if self.reliable_outbox.len() >= cap {
-            let _ = self.reliable_outbox.pop_front();
-            self.needs_digest = true;
-            self.dropped_deltas = self.dropped_deltas.saturating_add(1);
-        }
-        if cap > 0 {
-            self.reliable_outbox
-                .push_back(OutboundPacket { channel, payload });
-        }
-    }
-
-    pub(crate) fn push_presence_datagram(&mut self, payload: Bytes) {
-        if self.presence_outbox.len() >= MAX_PER_PEER_PRESENCE_QUEUE {
-            let _ = self.presence_outbox.pop_front();
-        }
-        self.presence_outbox.push_back(payload);
-    }
-}
 
 /// Sans-I/O room engine coordinating CRDT state synchronization and bounded presence across peers.
 pub struct Room<P: RoomPolicy = AllowAllPolicy> {
@@ -221,9 +36,9 @@ pub struct Room<P: RoomPolicy = AllowAllPolicy> {
     pub(crate) policy: P,
     pub(crate) doc: SyncDoc,
     pub(crate) presence: PresenceTable,
-    pub(crate) peers: HashMap<SessionId, PeerSession, IdentityBuildHasher>,
-    pub(crate) peer_id_to_session: HashMap<PeerId, SessionId, IdentityBuildHasher>,
-    pub(crate) unjoined_outbox: Vec<(SessionId, OutboundPacket)>,
+    pub(crate) peers: HashMap<SessionId, PeerSession, SeededKeyBuildHasher>,
+    pub(crate) peer_id_to_session: HashMap<PeerId, SessionId, SeededKeyBuildHasher>,
+    pub(crate) unjoined_outbox: VecDeque<(SessionId, OutboundPacket)>,
     pub(crate) room_epoch: u32,
 }
 
@@ -237,6 +52,8 @@ impl<P: RoomPolicy> Room<P> {
     /// Creates a new sans-I/O `Room` with a custom [`RoomPolicy`].
     pub fn with_policy(mut config: RoomConfig, policy: P) -> Self {
         config.max_peers = config.max_peers.clamp(1, HARD_MAX_PRESENCE_PEERS);
+        config.max_slots = config.max_slots.clamp(1, HARD_MAX_SYNC_SLOTS);
+        config.max_out_of_order_gaps = config.max_out_of_order_gaps.max(1);
         config.presence_hz = config.presence_hz.clamp(1, 60);
         config.max_presence_bytes = config
             .max_presence_bytes
@@ -245,13 +62,20 @@ impl<P: RoomPolicy> Room<P> {
         config.per_peer_outbox_cap = config.per_peer_outbox_cap.max(1);
 
         let cap = config.max_peers;
-        let mut doc = SyncDoc::new(config.server_peer_id);
+        let mut doc = SyncDoc::with_limits(
+            config.server_peer_id,
+            config.max_slots,
+            config.max_out_of_order_gaps,
+        );
         doc.set_room_epoch(1);
         Self {
             presence: PresenceTable::new(cap, config.presence_ttl_ms),
-            peers: HashMap::with_capacity_and_hasher(cap, IdentityBuildHasher),
-            peer_id_to_session: HashMap::with_capacity_and_hasher(cap, IdentityBuildHasher),
-            unjoined_outbox: Vec::new(),
+            peers: HashMap::with_capacity_and_hasher(cap, SeededKeyBuildHasher::new_random()),
+            peer_id_to_session: HashMap::with_capacity_and_hasher(
+                cap,
+                SeededKeyBuildHasher::new_random(),
+            ),
+            unjoined_outbox: VecDeque::with_capacity(16),
             doc,
             config,
             policy,
@@ -305,7 +129,19 @@ impl<P: RoomPolicy> Room<P> {
     pub fn peer_outbox_len(&self, session_id: SessionId) -> usize {
         self.peers
             .get(&session_id)
-            .map_or(0, |s| s.reliable_outbox.len())
+            .map_or(0, |s| s.delta_outbox.len())
+    }
+
+    #[inline]
+    pub fn peer_control_outbox_len(&self, session_id: SessionId) -> usize {
+        self.peers
+            .get(&session_id)
+            .map_or(0, |s| s.control_outbox.len())
+    }
+
+    #[inline]
+    pub fn unjoined_outbox_len(&self) -> usize {
+        self.unjoined_outbox.len()
     }
 
     /// Processes an incoming decoded [`SyncFrame`] from `session_id` at server time `now_ms`.
@@ -350,11 +186,11 @@ impl<P: RoomPolicy> Room<P> {
             }
             SyncBody::SyncDigest {
                 sender,
+                room_epoch,
                 version_vector,
-                ..
-            } => self.handle_digest(session_id, sender, version_vector),
-            SyncBody::SyncDelta { delta, .. } => {
-                self.handle_delta(session_id, frame.flags, delta, now_ms)
+            } => self.handle_digest(session_id, sender, room_epoch, version_vector),
+            SyncBody::SyncDelta { room_epoch, delta } => {
+                self.handle_delta(session_id, frame.flags, room_epoch, delta, now_ms)
             }
             SyncBody::SyncAck { .. } | SyncBody::JoinAck { .. } | SyncBody::SyncReject { .. } => {
                 Ok(())
@@ -380,9 +216,12 @@ impl<P: RoomPolicy> Room<P> {
                 actual: view.header.room_id,
             });
         }
+        if view.header.op == PresenceOp::BatchSnapshot {
+            return Err(SyncError::InvalidOp(view.header.op as u8));
+        }
 
-        let mut accepted = 0usize;
-        let mut leaving_peer = None;
+        // Atomic pre-validation pass before mutating `self.presence`.
+        let max_meta = usize::from(self.config.max_presence_bytes);
         for entry in view.entries() {
             if entry.header.peer_id != session_peer {
                 return Err(SyncError::PeerSpoofing {
@@ -390,12 +229,24 @@ impl<P: RoomPolicy> Room<P> {
                     record_peer: entry.header.peer_id,
                 });
             }
-            if entry.meta.len() > usize::from(self.config.max_presence_bytes) {
+            if entry.meta.len() > max_meta {
                 return Err(SyncError::PayloadTooLarge {
                     kind: "presence_meta",
                     len: entry.meta.len(),
-                    max: usize::from(self.config.max_presence_bytes),
+                    max: max_meta,
                 });
+            }
+        }
+
+        let mut accepted = 0usize;
+        let mut leaving_peer = None;
+        for entry in view.entries() {
+            if view.header.op == PresenceOp::PeerLeft {
+                if self.presence.remove_peer_at(session_peer, now_ms) {
+                    accepted += 1;
+                    leaving_peer = Some(session_peer);
+                }
+                continue;
             }
             match self
                 .presence
@@ -500,20 +351,30 @@ impl<P: RoomPolicy> Room<P> {
     ) -> usize {
         let before = out.len();
 
-        let mut idx = 0;
-        while idx < self.unjoined_outbox.len() {
-            if self.unjoined_outbox[idx].0 == session_id {
-                let (_, pkt) = self.unjoined_outbox.swap_remove(idx);
+        let mut kept = VecDeque::with_capacity(self.unjoined_outbox.len());
+        while let Some((sid, pkt)) = self.unjoined_outbox.pop_front() {
+            if sid == session_id {
                 out.push(pkt);
             } else {
-                idx += 1;
+                kept.push_back((sid, pkt));
             }
         }
+        self.unjoined_outbox = kept;
 
+        let mut emit_ack: Option<(PeerId, u64)> = None;
         let mut emit_digest = false;
         if let Some(session) = self.peers.get_mut(&session_id) {
-            while let Some(pkt) = session.reliable_outbox.pop_front() {
+            while let Some(pkt) = session.control_outbox.pop_front() {
                 out.push(pkt);
+            }
+            if let Some(acked_seq) = session.latest_ack_seq.take() {
+                emit_ack = Some((session.principal.peer_id, acked_seq));
+            }
+            while let Some(payload) = session.delta_outbox.pop_front() {
+                out.push(OutboundPacket {
+                    channel: OutboundChannel::ReliableSync,
+                    payload,
+                });
             }
             while let Some(dgram) = session.presence_outbox.pop_front() {
                 out.push(OutboundPacket {
@@ -524,6 +385,19 @@ impl<P: RoomPolicy> Room<P> {
             if session.needs_digest {
                 session.needs_digest = false;
                 emit_digest = true;
+            }
+        }
+
+        if let Some((peer_id, acked_seq)) = emit_ack {
+            let ack = SyncFrame::new(
+                self.config.room_id,
+                SyncBody::SyncAck { peer_id, acked_seq },
+            );
+            if let Ok(payload) = ack.encode_bytes() {
+                out.push(OutboundPacket {
+                    channel: OutboundChannel::ReliableSync,
+                    payload,
+                });
             }
         }
 
@@ -550,7 +424,9 @@ impl<P: RoomPolicy> Room<P> {
     /// Drains outbound packets for all sessions (including unjoined rejections).
     pub fn drain_all_outbound(&mut self, out: &mut Vec<(SessionId, OutboundPacket)>) -> usize {
         let before = out.len();
-        out.append(&mut self.unjoined_outbox);
+        while let Some(item) = self.unjoined_outbox.pop_front() {
+            out.push(item);
+        }
         let session_ids: Vec<SessionId> = self.peers.keys().copied().collect();
         let mut tmp = Vec::new();
         for sid in session_ids {

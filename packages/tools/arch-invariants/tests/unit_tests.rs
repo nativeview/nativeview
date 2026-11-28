@@ -1407,3 +1407,87 @@ fn unit_no_manual_repr_enum_converters_positive_and_negative() {
     );
     assert!(mod_hits[0].reason.contains("PrivInnerMode"), "{mod_hits:?}");
 }
+
+#[test]
+fn unit_sync_layout_locks_ast_positive_and_negative() {
+    let valid_src = r#"
+        #[repr(C, align(64))]
+        pub struct SyncSlotMeta { pub a: u64, pub b: u64 }
+        #[repr(C)]
+        pub struct PresenceSlotMeta { pub p: u64 }
+        #[repr(C)]
+        pub struct PresenceFrameHeader { pub h: u64 }
+        #[repr(C)]
+        pub struct PresenceEntryHeader { pub e: u64 }
+        #[repr(C)]
+        pub struct ExtraHeader { pub x: u32 }
+
+        const HEADER_LEN: usize = 16;
+        const _: () = {
+            assert!(size_of::<SyncSlotMeta>() == 64 && align_of::<SyncSlotMeta>() == 64);
+            assert!(offset_of!(SyncSlotMeta, a) == 0);
+            assert!(offset_of!(SyncSlotMeta, b) == 8);
+
+            assert!(size_of::<PresenceSlotMeta>() == 48);
+            assert!(align_of::<PresenceSlotMeta>() == 8);
+            assert!(offset_of!(PresenceSlotMeta, p) == 0);
+
+            assert!(size_of::<PresenceFrameHeader>() == HEADER_LEN);
+            assert!(align_of::<PresenceFrameHeader>() == 8);
+            assert!(offset_of!(PresenceFrameHeader, h) == 0);
+
+            assert!(size_of::<PresenceEntryHeader>() == 24);
+            assert!(align_of::<PresenceEntryHeader>() == 8);
+            assert!(offset_of!(PresenceEntryHeader, e) == 0);
+
+            assert!(size_of::<ExtraHeader>() == 4);
+            assert!(align_of::<ExtraHeader>() == 4);
+            assert!(offset_of!(ExtraHeader, x) == 0);
+        };
+    "#;
+    let ast_ok = syn::parse_file(valid_src).unwrap();
+    let v_ok = ast_layout::scan_sync_layout_locks(&[("packages/framework/sync/src/doc.rs".into(), &ast_ok)]);
+    assert!(v_ok.is_empty(), "valid unconditional AST layout locks must pass: {v_ok:?}");
+
+    // Negative 1: `#[cfg(...)]` gated layout lock const block must be rejected.
+    let cfg_gated = valid_src.replace(
+        "const _: () = {",
+        "#[cfg(target_pointer_width = \"64\")]\nconst _: () = {",
+    );
+    let ast_cfg = syn::parse_file(&cfg_gated).unwrap();
+    let v_cfg = ast_layout::scan_sync_layout_locks(&[("packages/framework/sync/src/doc.rs".into(), &ast_cfg)]);
+    assert!(
+        v_cfg.iter().any(|v| v.reason.contains("#[cfg")),
+        "cfg-gated layout const block must be flagged: {v_cfg:?}"
+    );
+
+    // Negative 2: stringify! / non-equality `!=` spoofing must NOT satisfy AST predicate lock.
+    let spoofed = valid_src.replace(
+        "assert!(size_of::<SyncSlotMeta>() == 64 && align_of::<SyncSlotMeta>() == 64);",
+        "let _ = stringify!(size_of::<SyncSlotMeta>() == 64); assert!(size_of::<SyncSlotMeta>() != 0 && align_of::<SyncSlotMeta>() >= 8);",
+    );
+    let ast_spoof = syn::parse_file(&spoofed).unwrap();
+    let v_spoof = ast_layout::scan_sync_layout_locks(&[("packages/framework/sync/src/doc.rs".into(), &ast_spoof)]);
+    assert!(
+        v_spoof.iter().any(|v| v.snippet.contains("SyncSlotMeta")),
+        "stringify! / non-eq predicates must fail SyncSlotMeta check: {v_spoof:?}"
+    );
+
+    // Negative 3: missing offset_of! for one field must fail.
+    let missing_off = valid_src.replace("assert!(offset_of!(SyncSlotMeta, b) == 8);", "");
+    let ast_miss = syn::parse_file(&missing_off).unwrap();
+    let v_miss = ast_layout::scan_sync_layout_locks(&[("packages/framework/sync/src/doc.rs".into(), &ast_miss)]);
+    assert!(
+        v_miss.iter().any(|v| v.reason.contains("missing_offsets=[\"b\"]")),
+        "missing offset_of!(SyncSlotMeta, b) must fail: {v_miss:?}"
+    );
+
+    // Negative 4: extra unlocked `pub #[repr(C)]` struct must fail.
+    let extra_unlocked = format!("{valid_src}\n#[repr(C)]\npub struct RogueWireStruct {{ pub z: u64 }}\n");
+    let ast_extra = syn::parse_file(&extra_unlocked).unwrap();
+    let v_extra = ast_layout::scan_sync_layout_locks(&[("packages/framework/sync/src/wire.rs".into(), &ast_extra)]);
+    assert!(
+        v_extra.iter().any(|v| v.snippet.contains("RogueWireStruct")),
+        "extra unlocked pub #[repr(C)] struct must be caught: {v_extra:?}"
+    );
+}

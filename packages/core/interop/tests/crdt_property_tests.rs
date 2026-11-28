@@ -400,6 +400,125 @@ fn rga_list_concurrent_same_anchor_out_of_order_cycles_and_laws() {
     }
 }
 
+/// Independent from-scratch reference DFS oracle verifying incremental `RgaList` linearization
+/// across unrelated orphans, out-of-order parent arrivals, concurrent same-anchor inserts,
+/// deletes, and adversarial anchor cycles (plus topological `delta_since` emission).
+#[test]
+fn rga_list_incremental_matches_reference_dfs_oracle_under_orphans_and_cycles() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    fn oracle_linearize(
+        nodes: &BTreeMap<OpId, (Option<OpId>, bool)>,
+    ) -> (Vec<OpId>, Vec<OpId>) {
+        let mut children: BTreeMap<Option<OpId>, Vec<OpId>> = BTreeMap::new();
+        for (&id, &(after_id, _)) in nodes {
+            let parent = after_id.filter(|p| nodes.contains_key(p));
+            children.entry(parent).or_default().push(id);
+        }
+        let mut visited = BTreeSet::new();
+        let mut all_order = Vec::with_capacity(nodes.len());
+        let mut visible_order = Vec::with_capacity(nodes.len());
+        let mut stack: Vec<OpId> = Vec::new();
+        if let Some(roots) = children.get(&None) {
+            for &r in roots {
+                stack.push(r);
+            }
+        }
+        let mut drain = |stack: &mut Vec<OpId>, visited: &mut BTreeSet<OpId>| {
+            while let Some(id) = stack.pop() {
+                if !visited.insert(id) {
+                    continue;
+                }
+                all_order.push(id);
+                if !nodes[&id].1 {
+                    visible_order.push(id);
+                }
+                if let Some(ch) = children.get(&Some(id)) {
+                    for &c in ch {
+                        stack.push(c);
+                    }
+                }
+            }
+        };
+        drain(&mut stack, &mut visited);
+        if visited.len() < nodes.len() {
+            for &id in nodes.keys().rev() {
+                if !visited.contains(&id) {
+                    stack.push(id);
+                    drain(&mut stack, &mut visited);
+                }
+            }
+        }
+        (all_order, visible_order)
+    }
+
+    let mut rng = Rng::new(0xC0DE_D00D_1234_5678);
+    for round in 0..16u64 {
+        let mut list = RgaList::<u32>::new();
+        let mut model: BTreeMap<OpId, (Option<OpId>, bool)> = BTreeMap::new();
+        let mut tombstones: BTreeSet<OpId> = BTreeSet::new();
+
+        // Inject an unresolved orphan AND an adversarial 2-node cycle early to ensure
+        // neither corrupts subsequent incremental O(1) inserts or order parity.
+        let orphan_parent = OpId::new(PeerId(99), 1);
+        let orphan_child = OpId::new(PeerId(99), 2);
+        list.insert_after(Some(orphan_parent), orphan_child, 9902);
+        model.insert(orphan_child, (Some(orphan_parent), false));
+
+        let cyc_a = OpId::new(PeerId(88), 1);
+        let cyc_b = OpId::new(PeerId(88), 2);
+        list.insert_after(Some(cyc_b), cyc_a, 8801);
+        model.insert(cyc_a, (Some(cyc_b), false));
+        list.insert_after(Some(cyc_a), cyc_b, 8802);
+        model.insert(cyc_b, (Some(cyc_a), false));
+
+        let mut inserted_ids: Vec<OpId> = vec![orphan_child, cyc_a, cyc_b];
+        for step in 1..=80u64 {
+            let peer = PeerId((rng.range(5) + 1) as u64);
+            let op = OpId::new(peer, step + round * 100);
+
+            if step == 40 {
+                // Late resolution of awaited orphan parent.
+                list.insert_after(None, orphan_parent, 9901);
+                model.insert(orphan_parent, (None, tombstones.contains(&orphan_parent)));
+                inserted_ids.push(orphan_parent);
+            } else if rng.range(5) == 0 && !inserted_ids.is_empty() {
+                let victim = inserted_ids[rng.range(inserted_ids.len())];
+                list.delete_with_op(victim, op);
+                tombstones.insert(victim);
+                if let Some(entry) = model.get_mut(&victim) {
+                    entry.1 = true;
+                }
+            } else {
+                let anchor = match rng.range(6) {
+                    0 => None,
+                    1 => Some(OpId::new(PeerId(77), step + 500)), // permanent unresolved orphan
+                    _ => Some(inserted_ids[rng.range(inserted_ids.len())]),
+                };
+                let sanitized = if anchor == Some(op) { None } else { anchor };
+                list.insert_after(anchor, op, step as u32);
+                model.insert(op, (sanitized, tombstones.contains(&op)));
+                inserted_ids.push(op);
+            }
+
+            let (exp_all, exp_vis) = oracle_linearize(&model);
+            assert_eq!(list.all_ids(), exp_all.as_slice(), "all_ids diverged at round={round} step={step}");
+            assert_eq!(list.visible_ids(), exp_vis.as_slice(), "visible_ids diverged at round={round} step={step}");
+        }
+
+        // Verify `delta_since` emits inserts in exact topological `all_order` and `apply_batch`
+        // reproduces identical state on a fresh replica.
+        let delta = list.delta_since(&VersionVector::new());
+        let delta_ids: Vec<OpId> = delta.inserts.iter().map(|(id, _, _)| *id).collect();
+        assert_eq!(delta_ids, list.all_ids());
+
+        let mut fresh = RgaList::new();
+        fresh.merge_delta(&delta);
+        assert_eq!(fresh.all_ids(), list.all_ids());
+        assert_eq!(fresh.visible_ids(), list.visible_ids());
+    }
+}
+
 #[test]
 fn wire_crdt_delta_roundtrip_and_adversarial_fuzzing() {
     let mut vv = VersionVector::new();

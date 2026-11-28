@@ -3,10 +3,11 @@
 //! Each element is uniquely identified by an [`OpId`] and anchored to `after_id: Option<OpId>`.
 //! Concurrent insertions at the same anchor are ordered by descending [`OpId`]. Linear order
 //! is maintained eagerly in dense `all_order` / `visible_order` vectors (O(1) fast path for
-//! sequential appends and head/leaf inserts; flat-index iterative pre-order DFS rebuild on
-//! out-of-order parent resolution, concurrent lower-`OpId` sibling inserts, or malformed cycles),
-//! guaranteeing strict commutativity, associativity, idempotence, and **0 heap allocations** on
-//! steady-state reads (`visible_ids`, `visible_ids_slice`, `all_ids`, `iter_visible`).
+//! sequential appends and head/leaf inserts; flat-index iterative pre-order DFS rebuild with
+//! reusable scratch buffers on out-of-order parent resolution, concurrent lower-`OpId` sibling
+//! inserts, or cyclic attachments), guaranteeing strict commutativity, associativity,
+//! idempotence, and **0 heap allocations** on steady-state reads (`visible_ids`, `all_ids`,
+//! `iter_visible`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,6 +47,49 @@ impl<T> RgaDelta<T> {
     }
 }
 
+/// Reusable flat-index scratch buffers for [`RgaList::rebuild_order`] (zero heap allocations on
+/// warm rebuilds; stays empty until a rebuild is actually required).
+#[derive(Debug, Clone, Default)]
+struct RgaRebuildScratch {
+    keys: Vec<OpId>,
+    deleted_flags: Vec<bool>,
+    after_ids: Vec<Option<OpId>>,
+    first_child: Vec<usize>,
+    next_sibling: Vec<usize>,
+    is_root: Vec<bool>,
+    visited: Vec<bool>,
+    stack: Vec<usize>,
+}
+
+/// Scoped batch mutator for [`RgaList`] that defers order linearization until the batch completes
+/// (at most one `rebuild_order()` across any number of inserts/deletes).
+pub struct RgaBatch<'a, T> {
+    list: &'a mut RgaList<T>,
+    needs_rebuild: bool,
+}
+
+impl<T> RgaBatch<'_, T> {
+    /// Queues one idempotent insert into the batch; returns `true` if the node was newly added.
+    #[inline]
+    pub fn insert_after(&mut self, after_id: Option<OpId>, id: OpId, value: T) -> bool {
+        let added = self.list.insert_node_only(after_id, id, value);
+        if added {
+            self.needs_rebuild = true;
+        }
+        added
+    }
+
+    /// Queues one idempotent tombstone delete into the batch; returns `true` if newly tombstoned.
+    #[inline]
+    pub fn delete_with_op(&mut self, target_id: OpId, remove_op: OpId) -> bool {
+        let (newly, became_hidden) = self.list.record_delete(target_id, remove_op);
+        if became_hidden {
+            self.needs_rebuild = true;
+        }
+        newly
+    }
+}
+
 /// Replicated Growable Array with tombstoned deletes, descending `OpId` tie-breaking,
 /// and eagerly cached zero-allocation read linearization.
 #[derive(Debug, Clone)]
@@ -58,10 +102,13 @@ pub struct RgaList<T> {
     all_order: Vec<OpId>,
     /// Eagerly maintained visible-only pre-order linearization (`!node.deleted`).
     visible_order: Vec<OpId>,
-    /// Number of nodes whose `after_id` points to a parent not yet present in `nodes`.
-    orphan_count: usize,
-    /// True if any cyclic anchor component required fallback ordering.
-    has_cycle: bool,
+    /// Exact awaited missing parent `OpId`s referenced by currently orphaned nodes.
+    orphan_parents: BTreeSet<OpId>,
+    /// Node `OpId`s belonging to cyclic fallback components (empty in normal acyclic usage).
+    cycle_nodes: BTreeSet<OpId>,
+    /// Lazily allocated reusable flat-index scratch buffers (0 bytes until first rebuild;
+    /// keeps `RgaList` compact in cache and avoids per-rebuild heap allocations once warm).
+    scratch: Option<Box<RgaRebuildScratch>>,
 }
 
 impl<T> Default for RgaList<T> {
@@ -87,8 +134,9 @@ impl<T> RgaList<T> {
             tombstone_ops: BTreeMap::new(),
             all_order: Vec::new(),
             visible_order: Vec::new(),
-            orphan_count: 0,
-            has_cycle: false,
+            orphan_parents: BTreeSet::new(),
+            cycle_nodes: BTreeSet::new(),
+            scratch: None,
         }
     }
 
@@ -103,9 +151,12 @@ impl<T> RgaList<T> {
         let deleted = self.tombstones.contains(&id);
         let parent_exists = sanitized_after.is_some_and(|p| self.nodes.contains_key(&p));
 
-        // Attempt O(1) / exact incremental linearization when there are no pending orphans
-        // or cycles (so `id` cannot be an awaited parent of any existing node).
-        let fast_pos = if self.orphan_count == 0 && !self.has_cycle {
+        // Unrelated orphans or cycles elsewhere in the list must not disable the O(1) fast path:
+        // only fall back to `rebuild_order()` when `id` resolves an awaited orphan parent or
+        // attaches directly onto an existing cyclic component.
+        let resolves_orphan = self.orphan_parents.contains(&id);
+        let attaches_to_cycle = sanitized_after.is_some_and(|p| self.cycle_nodes.contains(&p));
+        let fast_pos = if !resolves_orphan && !attaches_to_cycle {
             self.try_find_fast_insert_pos(sanitized_after, id, parent_exists)
         } else {
             None
@@ -127,6 +178,20 @@ impl<T> RgaList<T> {
             self.rebuild_order();
         }
         true
+    }
+
+    /// Applies multiple insertions and deletes in a scoped batch, running at most one
+    /// [`rebuild_order`](Self::rebuild_order) pass when the closure returns.
+    pub fn apply_batch<R>(&mut self, f: impl FnOnce(&mut RgaBatch<'_, T>) -> R) -> R {
+        let mut batch = RgaBatch {
+            list: self,
+            needs_rebuild: false,
+        };
+        let out = f(&mut batch);
+        if batch.needs_rebuild {
+            batch.list.rebuild_order();
+        }
+        out
     }
 
     /// Inserts `value` at visible position `index` (clamped to the current visible length).
@@ -198,12 +263,6 @@ impl<T> RgaList<T> {
         &self.visible_order
     }
 
-    /// Returns the cached visible node IDs in deterministic RGA order (0 heap allocs).
-    #[inline]
-    pub fn visible_ids_slice(&mut self) -> &[OpId] {
-        &self.visible_order
-    }
-
     /// Returns all cached node IDs (including tombstones) in deterministic RGA order (0 allocs).
     #[inline]
     pub fn all_ids(&self) -> &[OpId] {
@@ -240,7 +299,11 @@ impl<T> RgaList<T> {
     ) -> Option<usize> {
         match after_id {
             None => {
-                if self.all_order.first().is_none_or(|&first_root| id > first_root) {
+                if self
+                    .all_order
+                    .first()
+                    .is_none_or(|&first_root| id > first_root || self.cycle_nodes.contains(&first_root))
+                {
                     Some(0)
                 } else {
                     None
@@ -347,69 +410,87 @@ impl<T> RgaList<T> {
     }
 
     /// Flat-index iterative pre-order DFS over the anchor forest with descending `OpId`
-    /// sibling order. Reuses `all_order` and `visible_order` buffers in place and guarantees
-    /// termination even when out-of-order orphan nodes or malformed anchor cycles exist.
+    /// sibling order. Reuses `all_order`, `visible_order`, and `scratch` buffers in place and
+    /// guarantees termination even when out-of-order orphan nodes or malformed anchor cycles exist.
     fn rebuild_order(&mut self) {
         self.all_order.clear();
         self.visible_order.clear();
-        self.orphan_count = 0;
-        self.has_cycle = false;
+        self.orphan_parents.clear();
+        self.cycle_nodes.clear();
 
         let n = self.nodes.len();
         if n == 0 {
             return;
         }
 
-        let mut keys: Vec<OpId> = Vec::with_capacity(n);
-        let mut deleted_flags: Vec<bool> = Vec::with_capacity(n);
-        let mut after_ids: Vec<Option<OpId>> = Vec::with_capacity(n);
+        const NONE: usize = usize::MAX;
+        let sc = self
+            .scratch
+            .get_or_insert_with(|| Box::new(RgaRebuildScratch::default()));
+        sc.keys.clear();
+        sc.deleted_flags.clear();
+        sc.after_ids.clear();
+        sc.keys.reserve(n.saturating_sub(sc.keys.capacity()));
+        sc.deleted_flags
+            .reserve(n.saturating_sub(sc.deleted_flags.capacity()));
+        sc.after_ids.reserve(n.saturating_sub(sc.after_ids.capacity()));
         for (&id, node) in &self.nodes {
-            keys.push(id);
-            deleted_flags.push(node.deleted);
-            after_ids.push(node.after_id);
+            sc.keys.push(id);
+            sc.deleted_flags.push(node.deleted);
+            sc.after_ids.push(node.after_id);
         }
 
-        const NONE: usize = usize::MAX;
-        let mut first_child = vec![NONE; n];
-        let mut next_sibling = vec![NONE; n];
-        let mut is_root = vec![false; n];
+        sc.first_child.clear();
+        sc.first_child.resize(n, NONE);
+        sc.next_sibling.clear();
+        sc.next_sibling.resize(n, NONE);
+        sc.is_root.clear();
+        sc.is_root.resize(n, false);
+        sc.visited.clear();
+        sc.visited.resize(n, false);
+        sc.stack.clear();
 
         // Iterate descending so prepending to each parent's child list stores children in
         // ascending OpId order; pushing onto the LIFO stack pops highest OpId first.
         for i in (0..n).rev() {
-            match after_ids[i] {
-                Some(parent) => match keys.binary_search(&parent) {
+            match sc.after_ids[i] {
+                Some(parent) => match sc.keys.binary_search(&parent) {
                     Ok(p_idx) => {
-                        next_sibling[i] = first_child[p_idx];
-                        first_child[p_idx] = i;
+                        sc.next_sibling[i] = sc.first_child[p_idx];
+                        sc.first_child[p_idx] = i;
                     }
                     Err(_) => {
-                        self.orphan_count += 1;
-                        is_root[i] = true;
+                        self.orphan_parents.insert(parent);
+                        sc.is_root[i] = true;
                     }
                 },
                 None => {
-                    is_root[i] = true;
+                    sc.is_root[i] = true;
                 }
             }
         }
 
-        let mut visited = vec![false; n];
         let mut visited_count = 0usize;
-        let mut stack: Vec<usize> = Vec::with_capacity(n);
-
-        for (i, &root) in is_root.iter().enumerate() {
+        for (i, &root) in sc.is_root.iter().enumerate() {
             if root {
-                stack.push(i);
+                sc.stack.push(i);
             }
         }
 
-        self.all_order.reserve(n);
+        self.all_order.reserve(n.saturating_sub(self.all_order.capacity()));
+        let keys = &sc.keys;
+        let deleted_flags = &sc.deleted_flags;
+        let first_child = &sc.first_child;
+        let next_sibling = &sc.next_sibling;
+        let stack = &mut sc.stack;
+        let visited = &mut sc.visited;
+
         let drain_stack = |stack: &mut Vec<usize>,
                            visited: &mut [bool],
                            visited_count: &mut usize,
                            all_order: &mut Vec<OpId>,
-                           visible_order: &mut Vec<OpId>| {
+                           visible_order: &mut Vec<OpId>,
+                           mut cycle_sink: Option<&mut BTreeSet<OpId>>| {
             while let Some(idx) = stack.pop() {
                 if visited[idx] {
                     continue;
@@ -417,6 +498,9 @@ impl<T> RgaList<T> {
                 visited[idx] = true;
                 *visited_count += 1;
                 let id = keys[idx];
+                if let Some(sink) = cycle_sink.as_deref_mut() {
+                    sink.insert(id);
+                }
                 all_order.push(id);
                 if !deleted_flags[idx] {
                     visible_order.push(id);
@@ -430,28 +514,29 @@ impl<T> RgaList<T> {
         };
 
         drain_stack(
-            &mut stack,
-            &mut visited,
+            stack,
+            visited,
             &mut visited_count,
             &mut self.all_order,
             &mut self.visible_order,
+            None,
         );
 
         // Defensive fallback: if any cyclic component had no external root, visit remaining
         // nodes deterministically from highest OpId downward.
         if visited_count < n {
-            self.has_cycle = true;
             for i in (0..n).rev() {
                 if visited[i] {
                     continue;
                 }
                 stack.push(i);
                 drain_stack(
-                    &mut stack,
-                    &mut visited,
+                    stack,
+                    visited,
                     &mut visited_count,
                     &mut self.all_order,
                     &mut self.visible_order,
+                    Some(&mut self.cycle_nodes),
                 );
             }
         }
@@ -466,11 +551,14 @@ impl<T: Clone> RgaList<T> {
         out
     }
 
-    /// Extracts all insertions and deletes not yet covered by `since`.
+    /// Extracts all insertions (in topological `all_order` so parents precede descendants) and
+    /// deletes not yet covered by `since`.
     pub fn delta_since(&self, since: &VersionVector) -> RgaDelta<T> {
         let mut delta = RgaDelta::default();
-        for (&id, node) in &self.nodes {
-            if !since.contains(id) {
+        for &id in &self.all_order {
+            if !since.contains(id)
+                && let Some(node) = self.nodes.get(&id)
+            {
                 delta.inserts.push((id, node.after_id, node.value.clone()));
             }
         }
@@ -498,57 +586,43 @@ impl<T: Clone> RgaList<T> {
             return self.delete_with_op(target_id, remove_op);
         }
 
-        let mut changed = false;
-        let mut needs_rebuild = false;
-        for &(target_id, remove_op) in &delta.deletes {
-            let (newly, became_hidden) = self.record_delete(target_id, remove_op);
-            if newly {
-                changed = true;
+        self.apply_batch(|batch| {
+            let mut changed = false;
+            for &(target_id, remove_op) in &delta.deletes {
+                if batch.delete_with_op(target_id, remove_op) {
+                    changed = true;
+                }
             }
-            if became_hidden {
-                needs_rebuild = true;
+            for (id, after_id, value) in &delta.inserts {
+                if batch.insert_after(*after_id, *id, value.clone()) {
+                    changed = true;
+                }
             }
-        }
-        for (id, after_id, value) in &delta.inserts {
-            if self.insert_node_only(*after_id, *id, value.clone()) {
-                changed = true;
-                needs_rebuild = true;
-            }
-        }
-        if needs_rebuild {
-            self.rebuild_order();
-        }
-        changed
+            changed
+        })
     }
 
     /// Full join-semilattice merge with another [`RgaList`].
     /// Commutative, associative, and idempotent.
     pub fn merge(&mut self, other: &Self) -> bool {
-        let mut changed = false;
-        let mut needs_rebuild = false;
-        for &target_id in &other.tombstones {
-            let remove_op = other
-                .tombstone_ops
-                .get(&target_id)
-                .copied()
-                .unwrap_or(OpId::ZERO);
-            let (newly, became_hidden) = self.record_delete(target_id, remove_op);
-            if newly {
-                changed = true;
+        self.apply_batch(|batch| {
+            let mut changed = false;
+            for &target_id in &other.tombstones {
+                let remove_op = other
+                    .tombstone_ops
+                    .get(&target_id)
+                    .copied()
+                    .unwrap_or(OpId::ZERO);
+                if batch.delete_with_op(target_id, remove_op) {
+                    changed = true;
+                }
             }
-            if became_hidden {
-                needs_rebuild = true;
+            for (&id, node) in &other.nodes {
+                if batch.insert_after(node.after_id, id, node.value.clone()) {
+                    changed = true;
+                }
             }
-        }
-        for (&id, node) in &other.nodes {
-            if self.insert_node_only(node.after_id, id, node.value.clone()) {
-                changed = true;
-                needs_rebuild = true;
-            }
-        }
-        if needs_rebuild {
-            self.rebuild_order();
-        }
-        changed
+            changed
+        })
     }
 }
