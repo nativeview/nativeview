@@ -36,13 +36,16 @@ pub struct Interaction {
     pub tab_index: Option<i16>,
     #[effect(semantics, events)]
     pub capture_mode: PointerCaptureMode,
+    /// Requests initial keyboard focus when connected or entering an open modal dialog.
+    #[effect(semantics, events)]
+    pub autofocus: bool,
     #[effect(paint)]
     pub state_rules: Res<StateRules>,
 }
 
 const _: () = {
-    // `capture_mode` (1 bit) packs into the existing `semantics|events` word alongside
-    // `focusable` (1 bit) and `tab_index` (17 bits) — 0 extra words (5 words total).
+    // `capture_mode` (1 bit) and `autofocus` (1 bit) pack into the existing `semantics|events`
+    // word alongside `focusable` (1 bit) and `tab_index` (17 bits) — 0 extra words (5 words total).
     assert!(Interaction::DESC.defaults.len() == 5);
 };
 

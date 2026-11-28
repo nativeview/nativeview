@@ -10,7 +10,7 @@ use crate::theme::{composite, Theme};
 /// Computes an opaque composited hover fill for opaque backgrounds or the translucent hover layer
 /// for transparent backgrounds (so both Web `getComputedStyle` and Skia pixels visibly respond).
 #[inline]
-pub(crate) const fn hover_bg(theme: &Theme, base_bg: ColorRgba) -> ColorRgba {
+pub const fn hover_bg(theme: &Theme, base_bg: ColorRgba) -> ColorRgba {
     if base_bg.a == 0 {
         theme.state.hover
     } else {
@@ -20,7 +20,7 @@ pub(crate) const fn hover_bg(theme: &Theme, base_bg: ColorRgba) -> ColorRgba {
 
 /// Computes an opaque composited active/pressed fill or translucent active layer.
 #[inline]
-pub(crate) const fn active_bg(theme: &Theme, base_bg: ColorRgba) -> ColorRgba {
+pub const fn active_bg(theme: &Theme, base_bg: ColorRgba) -> ColorRgba {
     if base_bg.a == 0 {
         theme.state.active
     } else {
@@ -32,7 +32,7 @@ pub(crate) const fn active_bg(theme: &Theme, base_bg: ColorRgba) -> ColorRgba {
 /// to any pressable control (`Button`, `IconButton`, `Checkbox`, `Switch`, `TabTrigger`, triggers,
 /// menu/list items, calendar cells, disclosure summary, dismiss buttons).
 #[inline]
-pub(crate) fn with_pressable_states(
+pub fn with_pressable_states(
     style: TypedStyle,
     theme: &Theme,
     base_bg: ColorRgba,
@@ -53,10 +53,29 @@ pub(crate) fn with_pressable_states(
         .on_disabled_with(|p| p.opacity(0.5).cursor(CursorKind::NotAllowed))
 }
 
+/// Attaches subtle declarative `:hover`, `:active`, `:focus-visible`, and `CursorKind::Pointer`
+/// rules to navigation links, sidebar items, ToC entries, and inline links.
+#[inline]
+pub fn with_subtle_nav_states(style: TypedStyle, theme: &Theme, active: bool) -> TypedStyle {
+    let base_bg = if active {
+        theme.status.accent.subtle
+    } else {
+        ColorRgba::TRANSPARENT
+    };
+    let hover = hover_bg(theme, base_bg);
+    let pressed = active_bg(theme, base_bg);
+    let focus_border = theme.border.focus;
+    style
+        .cursor(CursorKind::Pointer)
+        .on_hover_with(|p| p.bg(hover))
+        .on_active_with(|p| p.bg(pressed))
+        .on_focus_visible_with(|p| p.border(2.0, focus_border))
+}
+
 /// Attaches declarative `:hover`, `:focus`, `:focus-visible`, `:disabled`, and `CursorKind::Text`
 /// rules to text-input controls (`Input`, `Combobox` input).
 #[inline]
-pub(crate) fn with_input_states(
+pub fn with_input_states(
     style: TypedStyle,
     theme: &Theme,
     base_bg: ColorRgba,

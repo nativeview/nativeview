@@ -1,15 +1,19 @@
 //! Mechanical `syn` AST guard enforcing `[INV:ui-controls-no-focus-signal-hack]`:
-//! UI components under `packages/framework/ui/src/components/` MUST express `:hover`, `:active`,
-//! `:focus`, `:focus-visible`, and `:disabled` visuals declaratively via `TypedStyle` /
-//! `Interaction::state_rules` — never via reactive boolean focus signals/copy-values
-//! (`use_signal(|| false)`, `use_signal(|| true)`, `use_signal(bool::default)`,
-//! `Signal::new(...)`, `CopyValue::new(...)`, or `use_hook(|| CopyValue::new(...))`).
+//! UI and docs components under `packages/framework/ui/src/components/` and
+//! `packages/framework/docs/src/` MUST express `:hover`, `:active`, `:focus`, `:focus-visible`,
+//! and `:disabled` visuals declaratively via `TypedStyle` / `Interaction::state_rules` — never via
+//! reactive boolean focus signals/copy-values (`use_signal(|| false)`, `use_signal(|| true)`,
+//! `use_signal(bool::default)`, `Signal::new(...)`, `CopyValue::new(...)`, or
+//! `use_hook(|| CopyValue::new(...))`).
 
 use syn::visit::{self, Visit};
 
 use crate::{is_cfg_test_attr, is_test_or_bench_rs, line_at, RepoIndex, Violation};
 
-const UI_COMPONENTS_DIR: &str = "packages/framework/ui/src/components";
+const AUDITED_DIRS: [&str; 2] = [
+    "packages/framework/ui/src/components",
+    "packages/framework/docs/src",
+];
 
 fn is_focus_hack_ident(name: &str) -> bool {
     name.eq_ignore_ascii_case("focused")
@@ -163,18 +167,20 @@ pub fn scan_ui_focus_signal_hacks(rel: &str, raw: &str, ast: &syn::File, out: &m
 }
 
 pub fn check_ui_controls_no_focus_signal_hack(idx: &RepoIndex) -> Vec<Violation> {
-    let files = idx.rs_files_under(UI_COMPONENTS_DIR);
-    assert!(
-        !files.is_empty(),
-        "expected production UI component sources under {UI_COMPONENTS_DIR}"
-    );
     let mut violations = Vec::new();
-    for rel in files {
-        if is_test_or_bench_rs(&rel) {
-            continue;
-        }
-        if let Some(parsed) = idx.parse_rust(&rel) {
-            scan_ui_focus_signal_hacks(&rel, &parsed.raw, &parsed.ast, &mut violations);
+    for dir in AUDITED_DIRS {
+        let files = idx.rs_files_under(dir);
+        assert!(
+            !files.is_empty(),
+            "expected production component sources under {dir}"
+        );
+        for rel in files {
+            if is_test_or_bench_rs(&rel) {
+                continue;
+            }
+            if let Some(parsed) = idx.parse_rust(&rel) {
+                scan_ui_focus_signal_hacks(&rel, &parsed.raw, &parsed.ast, &mut violations);
+            }
         }
     }
     violations

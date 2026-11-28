@@ -9,7 +9,7 @@ pub mod hero;
 pub mod progression;
 
 use std::sync::{Arc, OnceLock};
-use nve_ui::Separator;
+use nve_ui::{Separator, with_subtle_nav_states};
 
 use nve_dioxus::prelude::*;
 use nve_docs::{CustomPageRegistry, DocsRoute, navigate_to, use_docs_state};
@@ -232,6 +232,11 @@ pub(crate) fn SiteFooter() -> Element {
                                                 key: "footer-link-{label}",
                                                 accessibility_role: "link",
                                                 "href": "{href}",
+                                                nve_style: with_subtle_nav_states(
+                                                    TypedStyle::new().padding_xy(4.0, 2.0).radius(4.0),
+                                                    &theme,
+                                                    false,
+                                                ),
                                                 nve_table: nve_dioxus::table_attr_fn(move |tx, node| {
                                                     if is_hard {
                                                         tx.edit::<nve_web_html::HtmlDataAttrs>(node).entries(Some(
@@ -272,8 +277,8 @@ pub(crate) fn SiteFooter() -> Element {
                         "Rendered 100% with Native View Engine · Semantic HTML5 SSR + Zero-Flicker WASM Hydration"
                     }
                     text {
-                        nve_style: TypedStyle::new().font_size(12.0).font_family("monospace").color(theme.text.link),
-                        "nve_get_interface(1..=5) · 0 JSON"
+                        nve_style: TypedStyle::new().font_size(12.0).font_family(theme.typography.code.family.css()).color(theme.text.link),
+                        "nve_get_interface(1..=5) · Binary ABI"
                     }
                 }
             }

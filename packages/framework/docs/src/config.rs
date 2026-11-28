@@ -1,6 +1,7 @@
 //! Site configuration and top-bar navigation sections for `nve-docs`.
 
 use nve_mdx::normalize_route;
+use crate::state::DocsStateHandle;
 use crate::theme::ThemeModeCell;
 
 use crate::route::DocsRoute;
@@ -80,6 +81,8 @@ pub struct DocsSiteConfig {
     /// The user's color-scheme preference (`ThemeMode::System` follows the OS), shared with the
     /// host. Hosts that rebuild the surface (route reloads) pass the same cell to keep it.
     pub theme_mode: ThemeModeCell,
+    /// Shared host handle bound to the mounted reactive [`DocsState`](crate::DocsState).
+    pub state_handle: DocsStateHandle,
     /// Top-bar section switcher tabs (e.g. `Docs`, `Examples`, `Benchmarks`).
     pub sections: Vec<DocsNavSection>,
 }
@@ -96,6 +99,7 @@ impl Default for DocsSiteConfig {
             docs_prefix: String::new(),
             default_dark: true,
             theme_mode: ThemeModeCell::default(),
+            state_handle: DocsStateHandle::default(),
             sections: Vec::new(),
         }
     }
@@ -152,6 +156,11 @@ impl DocsSiteConfig {
 
     pub fn with_theme_mode(mut self, theme_mode: ThemeModeCell) -> Self {
         self.theme_mode = theme_mode;
+        self
+    }
+
+    pub fn with_state_handle(mut self, state_handle: DocsStateHandle) -> Self {
+        self.state_handle = state_handle;
         self
     }
 

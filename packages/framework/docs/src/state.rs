@@ -1,28 +1,50 @@
-//! Reactive documentation application state and responsive breakpoints.
+//! Reactive documentation application state, zero-alloc search scratch, and responsive breakpoints.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use dioxus_core::{consume_context, use_drop, use_hook};
-use dioxus_signals::{ReadableExt, SyncSignal, WritableExt};
-use nve_system_env::SystemEnvClient;
 use nve_clipboard::ClipboardClient;
 use nve_host_services::HostServiceProvider;
-use nve_mdx::{CompiledPage, CompiledSite, NavNode, PrevNext, SearchHit, SearchIndex};
-use nve_router::try_use_navigator;
-
-use crate::config::DocsSiteConfig;
-use crate::registry::{CustomPageRegistry, PlaygroundRegistry};
-use crate::route::DocsRoute;
+use nve_mdx::{
+    CompiledPage, CompiledSite, NavNode, PrevNext, SearchHit, SearchHitRef, SearchIndex,
+    SearchIndexError, SearchQueryScratch,
+};
 use nve_ui::{Appearance, Theme, ThemeMode};
 
-use crate::theme::{docs_theme_config, snapshot_appearance, system_appearance};
+use crate::config::DocsSiteConfig;
+pub use crate::hooks::{
+    DocsState, DocsStateHandle, navigate_to, navigate_to_target, sync_route_from_router,
+    use_docs_state, use_follow_os_appearance,
+};
+use crate::registry::{CustomPageRegistry, PlaygroundRegistry};
+use crate::route::DocsRoute;
+use crate::theme::{docs_theme_config, system_appearance};
 
 /// Viewport width threshold (pt) below which the sidebar collapses into a slide-over drawer.
 pub const MOBILE_BREAKPOINT_PT: f32 = 960.0;
 
 /// Viewport width threshold (pt) below which the sticky right "On This Page" TOC hides.
 pub const TOC_BREAKPOINT_PT: f32 = 1200.0;
+
+/// Provenance of the active [`SearchIndex`] backing `⌘K` search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SearchIndexSource {
+    #[default]
+    Embedded,
+    BinaryFetched,
+    Custom,
+}
+
+impl SearchIndexSource {
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Embedded => "embedded",
+            Self::BinaryFetched => "binary-fetched",
+            Self::Custom => "custom",
+        }
+    }
+}
 
 /// Logical viewport dimensions driving the responsive 3-column Fumadocs shell.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -83,6 +105,8 @@ impl DocsViewport {
 pub struct DocsAppState {
     pub site: Arc<CompiledSite>,
     pub search_index: Arc<SearchIndex>,
+    search_index_source: SearchIndexSource,
+    search_scratch: Arc<Mutex<SearchQueryScratch>>,
     pub config: DocsSiteConfig,
     pub playgrounds: Arc<PlaygroundRegistry>,
     pub custom_pages: Arc<CustomPageRegistry>,
@@ -98,7 +122,9 @@ pub struct DocsAppState {
     pub search_selected: usize,
     pub active_tabs: BTreeMap<String, String>,
     pub copied_code_key: Option<String>,
+    pub copied_code_seq: u64,
     pub active_anchor: Option<String>,
+    pub anchor_nav_seq: u64,
 }
 
 impl DocsAppState {
@@ -134,6 +160,7 @@ impl DocsAppState {
     ) -> Self {
         let appearance = system_appearance(host_services.as_ref(), config.default_dark);
         let search_index = Arc::new(site.search_index.clone());
+        let search_scratch = Arc::new(Mutex::new(SearchQueryScratch::for_index(&search_index)));
         let mut collapsed_folders = BTreeSet::new();
         collect_initially_collapsed(&site.nav.items, &mut collapsed_folders);
         let is_known_route = custom_pages.contains(initial_route.as_str())
@@ -148,10 +175,13 @@ impl DocsAppState {
         } else {
             initial_route
         };
+        let active_anchor = first_toc_heading(&site, &config, &resolved_route);
 
         Self {
             site,
             search_index,
+            search_index_source: SearchIndexSource::Embedded,
+            search_scratch,
             config,
             playgrounds,
             custom_pages,
@@ -166,8 +196,38 @@ impl DocsAppState {
             search_selected: 0,
             active_tabs: BTreeMap::new(),
             copied_code_key: None,
-            active_anchor: None,
+            copied_code_seq: 0,
+            active_anchor,
+            anchor_nav_seq: 0,
         }
+    }
+
+    /// Builder that replaces the search index with a caller-supplied [`SearchIndex`].
+    pub fn with_search_index(mut self, index: Arc<SearchIndex>, source: SearchIndexSource) -> Self {
+        self.replace_search_index(index, source);
+        self
+    }
+
+    /// Swap the active [`SearchIndex`] and re-size the reusable query scratch workspace.
+    pub fn replace_search_index(&mut self, index: Arc<SearchIndex>, source: SearchIndexSource) {
+        self.search_scratch = Arc::new(Mutex::new(SearchQueryScratch::for_index(&index)));
+        self.search_index = index;
+        self.search_index_source = source;
+    }
+
+    /// Decode a binary `search.nve-idx` payload, verify its XXH64 checksum, install it as
+    /// [`SearchIndexSource::BinaryFetched`], and return the indexed document count.
+    pub fn load_search_index_bytes(&mut self, bytes: &[u8]) -> Result<usize, SearchIndexError> {
+        let index = SearchIndex::decode(bytes)?;
+        let doc_count = index.docs.len();
+        self.replace_search_index(Arc::new(index), SearchIndexSource::BinaryFetched);
+        Ok(doc_count)
+    }
+
+    /// Returns the provenance of the currently installed search index.
+    #[inline]
+    pub fn search_index_source(&self) -> SearchIndexSource {
+        self.search_index_source
     }
 
     /// Resolve the active Docs-brand [`Theme`] from the user mode and the host appearance.
@@ -202,8 +262,8 @@ impl DocsAppState {
 
     /// Navigate to a new documentation route and reset transient overlays/feedback.
     pub fn navigate(&mut self, route: DocsRoute) {
+        self.active_anchor = first_toc_heading(&self.site, &self.config, &route);
         self.active_route = route;
-        self.active_anchor = None;
         self.mobile_drawer_open = false;
         self.search_open = false;
         self.search_query.clear();
@@ -211,22 +271,31 @@ impl DocsAppState {
         self.copied_code_key = None;
     }
 
-    /// Navigate to an internal route and optional heading anchor.
+    /// Navigate to an internal route and optional heading anchor (bumping `anchor_nav_seq`).
     pub fn navigate_with_anchor(&mut self, route: Option<DocsRoute>, anchor: Option<String>) {
         if let Some(target) = route {
             self.navigate(target);
         }
-        if anchor.is_some() {
-            self.active_anchor = anchor;
+        if let Some(a) = anchor {
+            self.active_anchor = Some(a);
+            self.anchor_nav_seq = self.anchor_nav_seq.wrapping_add(1);
         }
     }
 
-    /// Sets the user's color-scheme preference (the only writer of the shared mode cell, so
-    /// every change also re-renders through the signal write that calls it).
+    /// Update the active ToC heading from scroll-spy without bumping `anchor_nav_seq`.
+    /// Returns `true` when the active anchor actually changed.
+    pub fn set_scroll_spy_anchor(&mut self, anchor: Option<String>) -> bool {
+        if self.active_anchor == anchor {
+            return false;
+        }
+        self.active_anchor = anchor;
+        true
+    }
+
+    /// Sets the user's color-scheme preference.
     pub fn set_theme_mode(&mut self, mode: ThemeMode) {
         self.config.theme_mode.set(mode);
     }
-
 
     /// Toggle the mobile slide-over sidebar drawer.
     pub fn toggle_mobile_drawer(&mut self) {
@@ -280,32 +349,52 @@ impl DocsAppState {
         self.search_selected = 0;
     }
 
-    /// Execute a live query against the binary [`SearchIndex`].
+    /// Zero-allocation full-text query reusing `self.search_scratch` into caller-owned `out`.
     ///
-    /// When the query is empty, returns the first `limit` pages as suggested quick-jumps.
-    pub fn search_hits(&self, limit: usize) -> Vec<SearchHit> {
-        let trimmed = self.search_query.trim();
-        if trimmed.is_empty() {
-            return self
-                .site
-                .pages
-                .iter()
-                .take(limit)
-                .map(|p| SearchHit {
-                    route: p.route.clone(),
-                    title: p.title.clone(),
-                    section: p.title.clone(),
-                    anchor: String::new(),
-                    excerpt: if !p.description.is_empty() {
-                        p.description.clone()
-                    } else {
-                        p.plain_text.chars().take(120).collect()
-                    },
-                    score: 1.0,
-                })
-                .collect();
+    /// When `query` is blank, returns up to `limit` suggested pages from `self.site.pages`.
+    pub fn query_search_into<'a>(
+        &'a self,
+        query: &str,
+        limit: usize,
+        out: &mut Vec<SearchHitRef<'a>>,
+    ) {
+        out.clear();
+        if limit == 0 {
+            return;
         }
-        self.search_index.query(trimmed, limit)
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            for (idx, p) in self.site.pages.iter().take(limit).enumerate() {
+                let excerpt = if !p.description.is_empty() {
+                    p.description.as_str()
+                } else {
+                    truncate_utf8_prefix(&p.plain_text, 120)
+                };
+                out.push(SearchHitRef {
+                    doc_id: idx as u32,
+                    route: p.route.as_str(),
+                    title: p.title.as_str(),
+                    section: p.title.as_str(),
+                    anchor: "",
+                    excerpt,
+                    score: 1.0,
+                });
+            }
+            return;
+        }
+        let mut scratch = self
+            .search_scratch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        self.search_index
+            .query_refs_into(trimmed, limit, &mut scratch, out);
+    }
+
+    /// Execute a live query against the active binary [`SearchIndex`], returning owned hits.
+    pub fn search_hits(&self, limit: usize) -> Vec<SearchHit> {
+        let mut refs = Vec::with_capacity(limit);
+        self.query_search_into(&self.search_query, limit, &mut refs);
+        refs.iter().map(SearchHitRef::to_owned_hit).collect()
     }
 
     /// Move the active search hit cursor by `delta` with wrap-around.
@@ -340,11 +429,23 @@ impl DocsAppState {
         self.active_tabs.insert(group_key.into(), value.into());
     }
 
-    /// Write `code` to the host clipboard via `nve_clipboard::ClipboardClient` and record copied feedback.
+    /// Write `code` to the host clipboard via `nve_clipboard::ClipboardClient` and record feedback.
     pub fn copy_code(&mut self, block_key: &str, code: &str) -> bool {
         let client = ClipboardClient::new(self.host_services.as_ref());
         if client.write_text(code).is_ok() {
             self.copied_code_key = Some(block_key.to_string());
+            self.copied_code_seq = self.copied_code_seq.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Clears `copied_code_key` only if `copied_code_seq` still matches `seq` (guards timed reset
+    /// against racing with a newer copy action).
+    pub fn clear_copied_code_if_seq(&mut self, seq: u64) -> bool {
+        if self.copied_code_seq == seq && self.copied_code_key.is_some() {
+            self.copied_code_key = None;
             true
         } else {
             false
@@ -387,6 +488,27 @@ impl DocsAppState {
             Vec::new()
         }
     }
+}
+
+#[inline]
+fn truncate_utf8_prefix(s: &str, max_chars: usize) -> &str {
+    match s.char_indices().nth(max_chars) {
+        Some((idx, _)) => &s[..idx],
+        None => s,
+    }
+}
+
+fn first_toc_heading(
+    site: &CompiledSite,
+    config: &DocsSiteConfig,
+    route: &DocsRoute,
+) -> Option<String> {
+    let content_route = config.content_route_for(route.as_str())?;
+    let page = site.page(&content_route).or_else(|| site.pages.first())?;
+    page.toc
+        .iter()
+        .find(|h| h.level == 2 || h.level == 3)
+        .map(|h| h.id.clone())
 }
 
 fn collect_initially_collapsed(nodes: &[NavNode], out: &mut BTreeSet<String>) {
@@ -440,71 +562,3 @@ fn find_breadcrumbs(
     false
 }
 
-/// Shared reactive docs state. `Sync` so host-event handlers (OS appearance changes from
-/// `nve-system-env`, delivered on the publisher's thread) can write it directly.
-pub type DocsState = SyncSignal<DocsAppState>;
-
-/// Consume the shared reactive [`DocsAppState`] signal inside any `nve-docs` component.
-pub fn use_docs_state() -> DocsState {
-    consume_context::<DocsState>()
-}
-
-/// Follows live OS appearance changes (`nve-system-env` theme events) into
-/// [`DocsAppState::appearance`] for the lifetime of the calling scope. [`ThemeMode::System`]
-/// then re-resolves the theme; an explicit user mode stays pinned.
-pub fn use_follow_os_appearance(state: DocsState) {
-    let host = use_hook(|| Arc::clone(&state.peek().host_services));
-    let subscription = use_hook(|| {
-        let fallback_dark = state.peek().config.default_dark;
-        SystemEnvClient::new(host.as_ref())
-            .subscribe_theme(false, move |snapshot| {
-                let next = snapshot_appearance(snapshot, fallback_dark);
-                let mut state = state;
-                if state.try_peek().is_ok_and(|s| s.appearance != next)
-                    && let Ok(mut s) = state.try_write()
-                {
-                    s.appearance = next;
-                }
-            })
-            .ok()
-    });
-    use_drop(move || {
-        if let (Some(id), Some(bus)) = (subscription, host.typed_event_bus()) {
-            bus.unsubscribe(id);
-        }
-    });
-}
-
-/// Navigate both [`DocsAppState`] and the surrounding `nve-router` [`Navigator`](nve_router::Navigator).
-pub fn navigate_to(mut state: DocsState, route: DocsRoute) {
-    let nav_route = route.clone();
-    state.write().navigate(route);
-    if let Some(nav) = try_use_navigator::<DocsRoute>()
-        && nav.current_route() != nav_route
-    {
-        let _ = nav.push(nav_route);
-    }
-}
-
-/// Navigate to a route and optional heading anchor across state and router.
-pub fn navigate_to_target(
-    mut state: DocsState,
-    route: Option<DocsRoute>,
-    anchor: Option<String>,
-) {
-    let nav_route = route.clone();
-    state.write().navigate_with_anchor(route, anchor);
-    if let Some(target) = nav_route
-        && let Some(nav) = try_use_navigator::<DocsRoute>()
-        && nav.current_route() != target
-    {
-        let _ = nav.push(target);
-    }
-}
-
-/// Sync `DocsAppState::active_route` when `nve-router` drives navigation externally (e.g. Back/Forward).
-pub fn sync_route_from_router(mut state: DocsState, route: &DocsRoute) {
-    if state.read().active_route != *route {
-        state.write().navigate(route.clone());
-    }
-}

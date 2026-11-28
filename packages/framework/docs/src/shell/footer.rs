@@ -1,6 +1,7 @@
-//! Page breadcrumbs, "Edit this page on GitHub" link, and Prev/Next pagination cards.
+//! Page breadcrumbs, "Edit this page on GitHub" link, and responsive Prev/Next pagination cards.
 
 use nve_dioxus::prelude::*;
+use nve_ui::{with_pressable_states, with_subtle_nav_states, Separator};
 
 use crate::route::DocsRoute;
 use crate::state::{navigate_to, use_docs_state};
@@ -26,7 +27,7 @@ pub fn Breadcrumbs() -> Element {
             test_id: "docs-breadcrumbs",
             accessibility_role: "navigation",
             accessibility_label: "Breadcrumb",
-            nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0),
+            nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(6.0),
             for (idx, (label, route)) in trail.into_iter().enumerate() {
                 {
                     let is_last = idx == last_idx;
@@ -38,6 +39,11 @@ pub fn Breadcrumbs() -> Element {
                         DocsRoute::new(&route).href(&base_path)
                     };
                     let has_route = !route.is_empty() && !is_last;
+                    let crumb_style = with_subtle_nav_states(
+                        TypedStyle::new().padding_xy(4.0, 2.0).radius(4.0),
+                        &theme,
+                        false,
+                    );
 
                     rsx! {
                         view {
@@ -54,6 +60,7 @@ pub fn Breadcrumbs() -> Element {
                                     test_id: "docs-breadcrumb-{idx}",
                                     accessibility_role: "link",
                                     "href": "{href}",
+                                    nve_style: crumb_style,
                                     onpress: move |_| {
                                         navigate_to(state, DocsRoute::new(&route));
                                     },
@@ -76,7 +83,7 @@ pub fn Breadcrumbs() -> Element {
     }
 }
 
-/// Page footer displaying the optional GitHub edit link and Prev/Next pagination cards.
+/// Page footer displaying the optional GitHub edit link and responsive Prev/Next pagination cards.
 #[component]
 pub fn PageFooter() -> Element {
     let state = use_docs_state();
@@ -89,6 +96,55 @@ pub fn PageFooter() -> Element {
         .and_then(|page| snap.config.edit_url_for(&page.source_path));
     drop(snap);
 
+    let edit_style = with_subtle_nav_states(
+        TypedStyle::new()
+            .flex_row()
+            .align_items(FlexAlign::Center)
+            .gap(6.0)
+            .padding_xy(6.0, 4.0)
+            .radius(6.0),
+        &theme,
+        false,
+    );
+
+    let prev_next_style = TypedStyle::new()
+        .width_pct(100.0)
+        .flex_row()
+        .justify_content(FlexJustify::SpaceBetween)
+        .gap(12.0)
+        .at(MediaQuery::max_width(639), RowPatch::new().flex_col());
+
+    let prev_card_style = with_pressable_states(
+        TypedStyle::new()
+            .flex_grow(1.0)
+            .min_width_px(0.0)
+            .flex_col()
+            .gap(4.0)
+            .padding(14.0)
+            .radius(8.0)
+            .bg(theme.surface.base)
+            .border(1.0, theme.border.default),
+        &theme,
+        theme.surface.base,
+        false,
+    );
+
+    let next_card_style = with_pressable_states(
+        TypedStyle::new()
+            .flex_grow(1.0)
+            .min_width_px(0.0)
+            .flex_col()
+            .align_items(FlexAlign::FlexEnd)
+            .gap(4.0)
+            .padding(14.0)
+            .radius(8.0)
+            .bg(theme.surface.base)
+            .border(1.0, theme.border.default),
+        &theme,
+        theme.surface.base,
+        false,
+    );
+
     rsx! {
         view {
             test_id: "docs-page-footer",
@@ -96,21 +152,23 @@ pub fn PageFooter() -> Element {
                 .width_pct(100.0)
                 .flex_col()
                 .gap(16.0)
-                .padding_xy(16.0, 20.0)
-                .border(1.0, theme.border.default)
-                .radius(10.0)
-                .bg(theme.surface.base),
+                .padding_top(12.0),
+
+            Separator {}
 
             if let Some(url) = edit_url {
-                pressable {
-                    test_id: "docs-edit-link",
-                    accessibility_role: "link",
-                    accessibility_label: "Edit this page on GitHub",
-                    "href": "{url}",
-                    nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0),
-                    text {
-                        nve_style: TypedStyle::new().font_size(12.0).font_weight(500).color(theme.text.link),
-                        "Edit this page on GitHub ↗"
+                view {
+                    nve_style: TypedStyle::new().flex_row(),
+                    pressable {
+                        test_id: "docs-edit-link",
+                        accessibility_role: "link",
+                        accessibility_label: "Edit this page on GitHub",
+                        "href": "{url}",
+                        nve_style: edit_style,
+                        text {
+                            nve_style: TypedStyle::new().font_size(12.0).font_weight(500).color(theme.text.link),
+                            "Edit this page on GitHub ↗"
+                        }
                     }
                 }
             }
@@ -118,11 +176,7 @@ pub fn PageFooter() -> Element {
             if prev_next.prev.is_some() || prev_next.next.is_some() {
                 view {
                     test_id: "docs-prev-next",
-                    nve_style: TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_row()
-                        .justify_content(FlexJustify::SpaceBetween)
-                        .gap(12.0),
+                    nve_style: prev_next_style,
 
                     if let Some(prev) = prev_next.prev {
                         {
@@ -134,15 +188,7 @@ pub fn PageFooter() -> Element {
                                     accessibility_role: "link",
                                     accessibility_label: "Previous page: {prev.title}",
                                     "href": "{prev_href}",
-                                    nve_style: TypedStyle::new()
-                                        .flex_grow(1.0)
-                                        .min_width_px(0.0)
-                                        .flex_col()
-                                        .gap(4.0)
-                                        .padding(12.0)
-                                        .radius(8.0)
-                                        .bg(theme.surface.subtle)
-                                        .border(1.0, theme.border.default),
+                                    nve_style: prev_card_style,
                                     onpress: move |_| {
                                         navigate_to(state, prev_route.clone());
                                     },
@@ -158,7 +204,10 @@ pub fn PageFooter() -> Element {
                             }
                         }
                     } else {
-                        view { nve_style: TypedStyle::new().flex_grow(1.0) }
+                        view {
+                            nve_show_on: ShowOn(MediaQuery::min_width(640)),
+                            nve_style: TypedStyle::new().flex_grow(1.0),
+                        }
                     }
 
                     if let Some(next) = prev_next.next {
@@ -171,16 +220,7 @@ pub fn PageFooter() -> Element {
                                     accessibility_role: "link",
                                     accessibility_label: "Next page: {next.title}",
                                     "href": "{next_href}",
-                                    nve_style: TypedStyle::new()
-                                        .flex_grow(1.0)
-                                        .min_width_px(0.0)
-                                        .flex_col()
-                                        .align_items(FlexAlign::FlexEnd)
-                                        .gap(4.0)
-                                        .padding(12.0)
-                                        .radius(8.0)
-                                        .bg(theme.surface.subtle)
-                                        .border(1.0, theme.border.default),
+                                    nve_style: next_card_style,
                                     onpress: move |_| {
                                         navigate_to(state, next_route.clone());
                                     },
@@ -196,7 +236,10 @@ pub fn PageFooter() -> Element {
                             }
                         }
                     } else {
-                        view { nve_style: TypedStyle::new().flex_grow(1.0) }
+                        view {
+                            nve_show_on: ShowOn(MediaQuery::min_width(640)),
+                            nve_style: TypedStyle::new().flex_grow(1.0),
+                        }
                     }
                 }
             }

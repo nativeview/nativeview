@@ -302,11 +302,12 @@ fn desktop_1280x800_three_column_and_mobile_390x844_drawer_collapse() {
     );
 
     mobile.press("docs-mobile-menu-toggle");
-    assert!(mobile.maybe_find("docs-sidebar-drawer").is_some());
+    let drawer = mobile.find("docs-sidebar-drawer");
     assert_eq!(
-        mobile.surface.node_show_on(mobile.find("docs-sidebar-overlay")),
-        Some(MediaQuery::max_width(959))
+        mobile.raw_str(drawer, "accessibilityRole").as_deref(),
+        Some("dialog")
     );
+    assert!(mobile.maybe_find("docs-sidebar-overlay").is_none());
 
     // Navigating via mobile drawer link navigates and closes drawer
     mobile.press("docs-nav-guides-quickstart");
@@ -511,7 +512,125 @@ fn code_block_copy_writes_exact_snippet_to_clipboard() {
     assert_eq!(copied, RUST_SNIPPET);
 
     let copy_btn_after = h.find_prefix("docs-code-copy-");
-    assert_eq!(h.collect_text(copy_btn_after), "Copied");
+    assert_eq!(h.collect_text(copy_btn_after), "✓ Copied");
+    let root = h.find("docs-root");
+    assert_eq!(h.raw_str(root, "data-copied-seq").as_deref(), Some("1"));
+}
+
+#[test]
+fn search_arrow_navigation_is_single_step_and_binary_index_loads_cleanly() {
+    let mut h = DocsHarness::mount("/", DocsViewport::desktop_default());
+    h.press("docs-search-trigger");
+
+    // Empty query lists all 3 pages; ArrowDown moves 0 -> 1 (never 0 -> 2), ArrowUp moves 1 -> 0.
+    let hit0 = h.find("docs-search-hit-0");
+    let hit1 = h.find("docs-search-hit-1");
+    assert_eq!(h.raw_str(hit0, "accessibilityRole").as_deref(), Some("option"));
+    let sel_of = |harness: &DocsHarness, id| {
+        harness
+            .surface
+            .store()
+            .try_row::<nve_tables::tables::Accessibility>(id)
+            .and_then(|a| a.selected())
+    };
+    assert_eq!(sel_of(&h, hit0), Some(nve_tables::tables::AriaTriState::True));
+    assert_eq!(sel_of(&h, hit1), Some(nve_tables::tables::AriaTriState::False));
+
+    h.keydown("docs-search-input", "ArrowDown", false, false, false, false);
+    let hit0 = h.find("docs-search-hit-0");
+    let hit1 = h.find("docs-search-hit-1");
+    assert_eq!(sel_of(&h, hit0), Some(nve_tables::tables::AriaTriState::False));
+    assert_eq!(sel_of(&h, hit1), Some(nve_tables::tables::AriaTriState::True));
+
+    h.keydown("docs-search-input", "ArrowUp", false, false, false, false);
+    let hit0 = h.find("docs-search-hit-0");
+    assert_eq!(sel_of(&h, hit0), Some(nve_tables::tables::AriaTriState::True));
+
+    // Autofocus bit is set on docs-search-input while open.
+    let input_id = h.find("docs-search-input");
+    assert!(
+        h.surface
+            .store()
+            .try_row::<nve_tables::tables::Interaction>(input_id)
+            .is_some_and(|i| i.autofocus())
+    );
+
+    // Binary search index decode + source tracking + corrupt-buffer error handling.
+    let site = build_fixture_site();
+    let encoded = site.search_index.encode().expect("encode search index");
+    let services: Arc<dyn HostServiceProvider> = Arc::new(MemoryHostServices::new());
+    let mut st = DocsAppState::new(
+        build_config(),
+        Arc::clone(&site),
+        build_playgrounds(),
+        services,
+        DocsRoute::root(),
+        DocsViewport::desktop_default(),
+    );
+    assert_eq!(st.search_index_source(), nve_docs::SearchIndexSource::Embedded);
+    let count = st.load_search_index_bytes(&encoded).expect("decode search.nve-idx");
+    assert_eq!(count, site.search_index.docs.len());
+    assert_eq!(st.search_index_source(), nve_docs::SearchIndexSource::BinaryFetched);
+    assert!(st.load_search_index_bytes(&[0u8; 8]).is_err());
+
+    // Scroll-spy anchor update does NOT bump anchor_nav_seq, whereas navigate_with_anchor does.
+    let seq_before = st.anchor_nav_seq;
+    assert!(st.set_scroll_spy_anchor(Some("binary-pipeline".to_owned())));
+    assert_eq!(st.anchor_nav_seq, seq_before);
+    st.navigate_with_anchor(None, Some("architecture-overview".to_owned()));
+    assert_eq!(st.anchor_nav_seq, seq_before + 1);
+
+    // Sequence-gated copied-code reset ignores stale sequences.
+    st.copied_code_key = Some("block-0".to_owned());
+    st.copied_code_seq = 5;
+    assert!(!st.clear_copied_code_if_seq(4));
+    assert!(st.is_code_copied("block-0"));
+    assert!(st.clear_copied_code_if_seq(5));
+    assert!(!st.is_code_copied("block-0"));
+}
+
+#[test]
+fn sidebar_folder_chevron_toggles_and_theme_and_tabs_support_arrow_keys() {
+    let mut h = DocsHarness::mount("/", DocsViewport::desktop_default());
+
+    // Folder chevron collapses/expands child pages independently of navigation.
+    assert!(h.maybe_find("docs-nav-guides-quickstart").is_some());
+    h.press("docs-nav-toggle-guides");
+    assert!(h.maybe_find("docs-nav-guides-quickstart").is_none());
+    h.press("docs-nav-toggle-guides");
+    assert!(h.maybe_find("docs-nav-guides-quickstart").is_some());
+
+    // Theme radiogroup supports ArrowRight/ArrowLeft roving selection.
+    h.keydown("docs-theme-mode-system", "ArrowRight", false, false, false, false);
+    assert_eq!(h.aria_checked(h.find("docs-theme-mode-light")), Some(true));
+    h.keydown("docs-theme-mode-light", "ArrowRight", false, false, false, false);
+    assert_eq!(h.aria_checked(h.find("docs-theme-mode-dark")), Some(true));
+    h.keydown("docs-theme-mode-dark", "ArrowLeft", false, false, false, false);
+    assert_eq!(h.aria_checked(h.find("docs-theme-mode-light")), Some(true));
+
+    // :::tabs uses nve_ui::TabsRoot and switches panels via ArrowRight.
+    let first_tab = h
+        .find_matching(|s| s.starts_with("docs-tab-") && s.ends_with("-0"))
+        .expect("first tab trigger");
+    let first_tid = h
+        .surface
+        .store()
+        .try_row::<nve_tables::tables::DebugId>(first_tab)
+        .expect("tid")
+        .test_id()
+        .to_owned();
+    h.keydown(&first_tid, "ArrowRight", false, false, false, false);
+    let panel_after = h.find_prefix("docs-tab-panel-");
+    assert!(h.collect_text(panel_after).contains("ctest --test-dir cxx/build"));
+
+    // Mobile ToC disclosure renders with headings and jumps + collapses on press.
+    h.press("docs-toc-mobile-summary");
+    let mob_link = h.find("docs-toc-mobile-binary-pipeline");
+    h.press_id(mob_link);
+    assert_eq!(
+        h.raw_str(h.find("docs-root"), "data-anchor").as_deref(),
+        Some("binary-pipeline")
+    );
 }
 
 #[test]

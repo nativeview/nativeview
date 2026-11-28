@@ -1,23 +1,24 @@
 //! Browser `wasm32` zero-flicker SSR hydration entrypoint for `nve-docs-site`.
 //!
-//! Hydrates SSR-rendered HTML in-place via `WebBackend::hydrate_into`, integrates client-side
-//! SPA routing via `nve_router::web::{BrowserHistoryBackend, WebHistoryAdapter}`, intercepts
-//! internal `<a href>` clicks, synchronizes `history.pushState` + `popstate`, adapts responsively
-//! across desktop/tablet/mobile viewports, and enables `⌘K` search, theme toggle, code copy,
-//! and all 5 interactive playgrounds.
+//! Hydrates SSR-rendered HTML in-place via `WebBackend::hydrate_into`, wires real browser host
+//! services (`WebClipboard`, `WebSystemEnv`, `WebThemeWatcher` via `HostServiceRegistry`),
+//! integrates client-side SPA routing, asynchronously fetches binary `search.nve-idx`, drives
+//! deterministic ToC scroll + passive rAF scroll-spy, and resets timed `"✓ Copied"` feedback.
 
-mod appearance;
+mod chrome;
+mod search_index;
+mod toc_scroll;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use nve_abi::{EventBatchBuf, FrameId, InteractionEvent, NodeId, ROOT_NODE_ID, SurfaceId};
 use nve_backend_web::{HydrationReport, WebBackend};
-use nve_tables::tables::DebugId;
 use nve_dioxus::DioxusSurface;
 use nve_docs::{DocsRoute, DocsViewport};
 use nve_engine::{StoreBackend, Viewport};
 use nve_router::web::{BrowserHistoryBackend, WebHistoryAdapter};
+use nve_tables::tables::DebugId;
 use nve_ui::ThemeMode;
 use nve_web_html::{DataAttrList, HtmlDataAttrs};
 use wasm_bindgen::JsCast;
@@ -25,15 +26,17 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 
 use crate::host::DocsHost;
-use crate::site::{embedded_compiled_site, nve_docs_site_config};
-use appearance::{
-    AppearanceListener, browser_theme_snapshot, persist_theme_mode, remove_ssr_appearance_overrides,
-    stored_theme_mode, sync_document_theme,
+use crate::site::embedded_compiled_site;
+use chrome::{
+    persist_theme_mode, remove_ssr_appearance_overrides, reset_scroll_containers,
+    schedule_copy_reset, stored_theme_mode, sync_document_theme, sync_document_title,
 };
+use search_index::fetch_and_install_search_index;
+use toc_scroll::{TocScrollSpy, initial_url_hash, scroll_to_heading_and_sync_hash};
 
 const DOCS_SURFACE_ID: SurfaceId = SurfaceId::ROOT;
 
-struct DocsWebSession {
+pub(super) struct DocsWebSession {
     base_path: String,
     surface: DioxusSurface,
     backend: WebBackend,
@@ -41,12 +44,14 @@ struct DocsWebSession {
     frame_id: FrameId,
     viewport: DocsViewport,
     last_route: String,
-    /// Last persisted user mode (written to `localStorage` when the surface changes it).
+    last_anchor_seq: u64,
+    last_copied_seq: u64,
     persisted_mode: ThemeMode,
+    rendered_dark_mode: bool,
     hydration_report: HydrationReport,
-    /// Browser appearance and user mode, shared with every (re)mounted surface. Also held by the
-    /// appearance listener, which publishes even while the session is busy.
     host: Rc<DocsHost>,
+    programmatic_scroll_target: Rc<Cell<Option<i32>>>,
+    self_weak: Weak<RefCell<DocsWebSession>>,
 }
 
 impl DocsWebSession {
@@ -90,10 +95,9 @@ impl DocsWebSession {
         self.data_attr_of(id, "data-route")
     }
 
-    /// Repaints after a host appearance change was published to the mounted docs.
-    fn repaint_appearance(&mut self) {
+    pub(super) fn repaint_external(&mut self) {
         if let Err(err) = self.render_next_frame() {
-            web_sys::console::error_1(&JsValue::from_str(&format!("[nve-docs-site appearance] {err}")));
+            web_sys::console::error_1(&JsValue::from_str(&format!("[nve-docs-site repaint] {err}")));
         }
         self.sync_browser_chrome(false);
     }
@@ -104,7 +108,21 @@ impl DocsWebSession {
             persist_theme_mode(mode);
             self.persisted_mode = mode;
         }
-        sync_document_theme(mode, &self.host.theme());
+        let active_theme = self
+            .host
+            .state_handle()
+            .read_with(|s| s.theme())
+            .unwrap_or_else(|| self.host.theme());
+        self.rendered_dark_mode = active_theme.is_dark();
+        sync_document_theme(mode, &active_theme);
+
+        let anchor_state = self
+            .host
+            .state_handle()
+            .read_with(|s| (s.anchor_nav_seq, s.active_anchor.clone(), s.copied_code_seq));
+        let (anchor_seq, active_anchor, copied_seq) =
+            anchor_state.unwrap_or((self.last_anchor_seq, None, self.last_copied_seq));
+        let anchor_bumped = anchor_seq != self.last_anchor_seq;
 
         if let Some(route) = self.current_active_route()
             && route != self.last_route
@@ -113,37 +131,50 @@ impl DocsWebSession {
             let parsed = DocsRoute::new(&route);
             if push_history {
                 self.history.sync_push(&parsed);
-                reset_scroll_containers();
+                if !anchor_bumped {
+                    reset_scroll_containers();
+                }
             }
             sync_document_title(&route, &self.base_path);
         }
+
+        if anchor_bumped {
+            self.last_anchor_seq = anchor_seq;
+            if let Some(anchor) = active_anchor {
+                scroll_to_heading_and_sync_hash(&anchor, true, &self.programmatic_scroll_target);
+            }
+        }
+
+        if copied_seq != self.last_copied_seq {
+            self.last_copied_seq = copied_seq;
+            schedule_copy_reset(self.self_weak.clone(), Rc::clone(&self.host), copied_seq);
+        }
     }
 
+    /// Retargets ONLY global `Cmd+K` / `Ctrl+K` on `ROOT_NODE_ID` to `docs-root`.
+    /// Real typing inside the open search dialog goes directly to the focused `<input>` via
+    /// `Interaction::autofocus` + `dialog.show_modal()`.
     fn retarget_root_keydown(&self, src: &EventBatchBuf, dst: &mut EventBatchBuf) {
         dst.clear();
-        let search_input_id = self.find_node_by_test_id("docs-search-input");
         let docs_root_id = self.find_node_by_test_id("docs-root");
 
         for ev in src.as_validated().iter() {
-            if ev.node() == ROOT_NODE_ID && ev.interaction() == Some(InteractionEvent::KeyDown) {
-                let is_cmd_k = ev.has_primary_modifier() && ev.key().eq_ignore_ascii_case("k");
-                let target = if is_cmd_k {
-                    docs_root_id.unwrap_or(ROOT_NODE_ID)
-                } else {
-                    search_input_id.or(docs_root_id).unwrap_or(ROOT_NODE_ID)
-                };
-                if target != ROOT_NODE_ID {
-                    dst.push_key_down(
-                        ev.surface(),
-                        target,
-                        ev.timestamp(),
-                        ev.key(),
-                        ev.code(),
-                        ev.flags(),
-                        ev.key_code(),
-                    );
-                    continue;
-                }
+            if ev.node() == ROOT_NODE_ID
+                && ev.interaction() == Some(InteractionEvent::KeyDown)
+                && ev.has_primary_modifier()
+                && ev.key().eq_ignore_ascii_case("k")
+                && let Some(target) = docs_root_id
+            {
+                dst.push_key_down(
+                    ev.surface(),
+                    target,
+                    ev.timestamp(),
+                    ev.key(),
+                    ev.code(),
+                    ev.flags(),
+                    ev.key_code(),
+                );
+                continue;
             }
             dst.push_validated(ev);
         }
@@ -180,12 +211,44 @@ impl DocsWebSession {
                 scale_factor: device_pixel_ratio(),
             },
         );
-        self.surface = self.host.mount(DOCS_SURFACE_ID, embedded_compiled_site(), route, &self.base_path, viewport);
+        self.last_anchor_seq = 0;
+        self.last_copied_seq = 0;
+        self.surface = self.host.mount(
+            DOCS_SURFACE_ID,
+            embedded_compiled_site(),
+            route,
+            &self.base_path,
+            viewport,
+        );
         self.render_next_frame()?;
-        sync_document_theme(self.host.theme_mode(), &self.host.theme());
+        let active_theme = self
+            .host
+            .state_handle()
+            .read_with(|s| s.theme())
+            .unwrap_or_else(|| self.host.theme());
+        self.rendered_dark_mode = active_theme.is_dark();
+        sync_document_theme(self.host.theme_mode(), &active_theme);
         sync_document_title(&self.last_route, &self.base_path);
         Ok(())
     }
+}
+
+/// Repaints `session` immediately when free, or schedules a 0ms retry if it is currently borrowed.
+pub(super) fn schedule_session_repaint(session: Weak<RefCell<DocsWebSession>>) {
+    let Some(strong) = session.upgrade() else {
+        return;
+    };
+    if let Ok(mut guard) = strong.try_borrow_mut() {
+        guard.repaint_external();
+        return;
+    }
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let retry = Closure::once_into_js(move || {
+        schedule_session_repaint(session);
+    });
+    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(retry.unchecked_ref(), 0);
 }
 
 struct ActiveDocsApp {
@@ -193,7 +256,7 @@ struct ActiveDocsApp {
     container: web_sys::Element,
     link_interceptor: Closure<dyn FnMut(web_sys::MouseEvent)>,
     resize_listener: Closure<dyn FnMut(web_sys::Event)>,
-    _appearance: AppearanceListener,
+    _scroll_spy: TocScrollSpy,
 }
 
 impl Drop for ActiveDocsApp {
@@ -214,6 +277,7 @@ impl Drop for ActiveDocsApp {
 
 thread_local! {
     static ACTIVE_DOCS_APP: RefCell<Option<ActiveDocsApp>> = const { RefCell::new(None) };
+    static REPAINT_SESSION: RefCell<Weak<RefCell<DocsWebSession>>> = const { RefCell::new(Weak::new()) };
 }
 
 /// Handle returned by [`hydrate_docs_app`] for E2E telemetry & programmatic inspection.
@@ -269,13 +333,27 @@ impl DocsWebController {
 
     #[wasm_bindgen(getter)]
     pub fn dark_mode(&self) -> bool {
-        self.session.borrow().host.theme().is_dark()
+        self.session.borrow().rendered_dark_mode
     }
 
-    /// The user's theme mode (`system` / `light` / `dark`).
     #[wasm_bindgen(getter)]
     pub fn theme_mode(&self) -> String {
-        self.session.borrow().host.theme_mode().as_str().to_string()
+        self.session
+            .borrow()
+            .host
+            .theme_mode()
+            .as_str()
+            .to_string()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn search_index_source(&self) -> String {
+        self.session
+            .borrow()
+            .host
+            .state_handle()
+            .read_with(|s| s.search_index_source().as_str().to_owned())
+            .unwrap_or_else(|| "embedded".to_owned())
     }
 
     #[wasm_bindgen(getter)]
@@ -307,7 +385,10 @@ fn device_pixel_ratio() -> f32 {
         .unwrap_or(1.0)
 }
 
-fn measure_browser_viewport(window: &web_sys::Window, container: &web_sys::Element) -> DocsViewport {
+fn measure_browser_viewport(
+    window: &web_sys::Window,
+    container: &web_sys::Element,
+) -> DocsViewport {
     let win_w = window
         .inner_width()
         .ok()
@@ -334,51 +415,6 @@ fn measure_browser_viewport(window: &web_sys::Window, container: &web_sys::Eleme
     DocsViewport::new(w, h)
 }
 
-fn reset_scroll_containers() {
-    if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
-        for sel in [
-            "[data-testid=\"docs-custom-scroll\"]",
-            "[data-testid=\"docs-main-scroll\"]",
-        ] {
-            if let Ok(Some(el)) = doc.query_selector(sel) {
-                el.set_scroll_top(0);
-            }
-        }
-    }
-}
-
-/// Repaints `session` once it is free again (an appearance change arrived mid-dispatch).
-fn schedule_appearance_repaint(session: Weak<RefCell<DocsWebSession>>) {
-    let Some(window) = web_sys::window() else { return };
-    let retry = Closure::once_into_js(move || {
-        let Some(strong) = session.upgrade() else { return };
-        match strong.try_borrow_mut() {
-            Ok(mut s) => s.repaint_appearance(),
-            Err(_) => schedule_appearance_repaint(session),
-        }
-    });
-    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(retry.unchecked_ref(), 0);
-}
-
-fn sync_document_title(route: &str, base_path: &str) {
-    let site = embedded_compiled_site();
-    let cfg = nve_docs_site_config(base_path);
-    let title = match route {
-        "/" => format!("{} — Native-speed UI in Rust", cfg.site_title),
-        "/examples" => format!("Examples & Live Playgrounds — {}", cfg.site_title),
-        other => match cfg
-            .content_route_for(other)
-            .and_then(|cr| site.page(&cr))
-        {
-            Some(page) => format!("{} — {}", page.title, cfg.site_title),
-            None => cfg.site_title,
-        },
-    };
-    if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
-        doc.set_title(&title);
-    }
-}
-
 /// Progressively hydrate the SSR-rendered `nve-docs-site` DOM inside `#<container_id>`.
 #[wasm_bindgen]
 pub fn hydrate_docs_app(container_id: &str, base_path: &str) -> Result<DocsWebController, JsValue> {
@@ -393,13 +429,11 @@ pub fn hydrate_docs_app(container_id: &str, base_path: &str) -> Result<DocsWebCo
         .ok_or_else(|| JsValue::from_str(&format!("container '#{container_id}' not found")))?;
 
     let actual_vp = measure_browser_viewport(&window, &container);
-
     let history_backend = BrowserHistoryBackend::new()
         .map_err(|e| JsValue::from_str(&format!("BrowserHistoryBackend failed: {e}")))?;
-    let history = WebHistoryAdapter::<DocsRoute, BrowserHistoryBackend>::new(base_path, history_backend);
-    let initial_route = history
-        .initial_route()
-        .unwrap_or_else(DocsRoute::root);
+    let history =
+        WebHistoryAdapter::<DocsRoute, BrowserHistoryBackend>::new(base_path, history_backend);
+    let initial_route = history.initial_route().unwrap_or_else(DocsRoute::root);
 
     let mut backend = WebBackend::hydrate_into(container.clone());
     crate::register_web_systems(backend.table_registry_mut());
@@ -413,9 +447,16 @@ pub fn hydrate_docs_app(container_id: &str, base_path: &str) -> Result<DocsWebCo
     );
 
     let persisted_mode = stored_theme_mode();
-    let host = Rc::new(DocsHost::new(browser_theme_snapshot(), persisted_mode, true));
-    let surface = host.mount(DOCS_SURFACE_ID, embedded_compiled_site(), initial_route.as_str(), base_path, actual_vp);
+    let host = Rc::new(DocsHost::web(persisted_mode, true));
+    let surface = host.mount(
+        DOCS_SURFACE_ID,
+        embedded_compiled_site(),
+        initial_route.as_str(),
+        base_path,
+        actual_vp,
+    );
 
+    let programmatic_scroll_target = Rc::new(Cell::new(None));
     let session = Rc::new(RefCell::new(DocsWebSession {
         base_path: base_path.to_string(),
         surface,
@@ -424,13 +465,24 @@ pub fn hydrate_docs_app(container_id: &str, base_path: &str) -> Result<DocsWebCo
         frame_id: FrameId::ZERO,
         viewport: actual_vp,
         last_route: initial_route.as_str().to_string(),
+        last_anchor_seq: 0,
+        last_copied_seq: 0,
         persisted_mode,
+        rendered_dark_mode: host.theme().is_dark(),
         hydration_report: HydrationReport::default(),
         host: Rc::clone(&host),
+        programmatic_scroll_target: Rc::clone(&programmatic_scroll_target),
+        self_weak: Weak::new(),
     }));
+    session.borrow_mut().self_weak = Rc::downgrade(&session);
 
-    // Wire reactive event callback from WebBackend's RootEventDelegator into DioxusSurface
-    // using a Weak reference so `session -> backend -> on_event -> session` never leaks.
+    // Wire WebThemeWatcher repaint callback through a thread-local Weak session slot (zero unsafe).
+    REPAINT_SESSION.with(|slot| *slot.borrow_mut() = Rc::downgrade(&session));
+    host.set_on_theme_change(|| {
+        REPAINT_SESSION.with(|slot| schedule_session_repaint(slot.borrow().clone()));
+    });
+
+    // Wire reactive event callback from WebBackend's RootEventDelegator into DioxusSurface.
     let session_events = Rc::downgrade(&session);
     session
         .borrow_mut()
@@ -444,8 +496,7 @@ pub fn hydrate_docs_app(container_id: &str, base_path: &str) -> Result<DocsWebCo
             }
         });
 
-    // Execute Frame 0 zero-CLS, zero-rebuild hydration directly at `actual_vp`, then immediately
-    // pump any pre-hydration events drained atomically from `window.__nveReplayDrain()`.
+    // Frame 0 zero-CLS hydration + pre-hydration event replay.
     {
         let mut guard = session.borrow_mut();
         guard
@@ -454,12 +505,20 @@ pub fn hydrate_docs_app(container_id: &str, base_path: &str) -> Result<DocsWebCo
         guard.hydration_report = guard.backend.hydration_report().clone();
         remove_ssr_appearance_overrides();
         guard.sync_browser_chrome(false);
-        guard
-            .pump_events()
-            .map_err(|e| JsValue::from_str(&e))?;
+        guard.pump_events().map_err(|e| JsValue::from_str(&e))?;
     }
 
-    // Intercept same-origin internal `<a href>` clicks so Dioxus navigates via pushState without full reload.
+    // Honor any initial `#hash` fragment on deep-linked docs URLs.
+    if let Some(hash) = initial_url_hash() {
+        let _ = host.state_handle().set_scroll_spy_anchor(Some(hash.clone()));
+        scroll_to_heading_and_sync_hash(&hash, false, &programmatic_scroll_target);
+        schedule_session_repaint(Rc::downgrade(&session));
+    }
+
+    // Fetch binary `search.nve-idx` asynchronously and install it with checksum validation.
+    fetch_and_install_search_index(base_path, Rc::clone(&host), Rc::downgrade(&session));
+
+    // Intercept same-origin internal `<a href>` clicks so Dioxus navigates via pushState.
     let session_links = Rc::downgrade(&session);
     let link_interceptor = Closure::<dyn FnMut(web_sys::MouseEvent)>::new(
         move |ev: web_sys::MouseEvent| {
@@ -483,8 +542,6 @@ pub fn hydrate_docs_app(container_id: &str, base_path: &str) -> Result<DocsWebCo
             let Some(href) = anchor.get_attribute("href") else {
                 return;
             };
-            // Standalone lazy-loaded WASM example apps (/examples/studio/, /examples/kitchen-sink/)
-            // must perform a real browser navigation so their independent WASM bundles boot cleanly.
             if anchor.get_attribute("data-nve-hard-nav").as_deref() == Some("true") {
                 return;
             }
@@ -561,17 +618,12 @@ pub fn hydrate_docs_app(container_id: &str, base_path: &str) -> Result<DocsWebCo
         resize_listener.as_ref().unchecked_ref(),
     );
 
-    // Follow live browser appearance changes (OS dark mode / increased contrast). The change is
-    // published to the mounted docs even while the session is busy; the repaint then waits.
-    let session_appearance = Rc::downgrade(&session);
-    let appearance = AppearanceListener::install(move || {
-        host.publish_theme(browser_theme_snapshot());
-        let Some(strong) = session_appearance.upgrade() else { return };
-        match strong.try_borrow_mut() {
-            Ok(mut s) => s.repaint_appearance(),
-            Err(_) => schedule_appearance_repaint(Rc::downgrade(&strong)),
-        }
-    });
+    let scroll_spy = TocScrollSpy::install(
+        &container,
+        Rc::clone(&host),
+        Rc::downgrade(&session),
+        programmatic_scroll_target,
+    );
 
     ACTIVE_DOCS_APP.with(|slot| {
         *slot.borrow_mut() = Some(ActiveDocsApp {
@@ -579,7 +631,7 @@ pub fn hydrate_docs_app(container_id: &str, base_path: &str) -> Result<DocsWebCo
             container,
             link_interceptor,
             resize_listener,
-            _appearance: appearance,
+            _scroll_spy: scroll_spy,
         });
     });
 

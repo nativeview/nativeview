@@ -98,7 +98,7 @@ No per-prop FFI crossings or JSON serialization anywhere on the hot path.
 ::tab{{label="Cargo"}}
 Run `cargo test --workspace` to verify every crate.
 ::tab{{label="CMake"}}
-Run `ctest --test-dir cxx/build` for the C++20 Fabric bridge.
+Run `ctest --test-dir cxx/build` for the C++20 native host suites.
 :::
 
 <LiveDemo id="counter" title="Interactive Counter" hydrate="interaction" height={{160}} />

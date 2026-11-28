@@ -1,0 +1,152 @@
+//! Reactive hooks, router bridge helpers, and thread-safe host handle for [`DocsState`].
+
+use std::fmt;
+use std::sync::{Arc, Mutex};
+
+use dioxus_core::{consume_context, use_drop, use_hook};
+use dioxus_signals::{ReadableExt, SyncSignal, WritableExt};
+use nve_mdx::SearchIndexError;
+use nve_router::try_use_navigator;
+use nve_system_env::SystemEnvClient;
+
+use crate::route::DocsRoute;
+use crate::state::DocsAppState;
+use crate::theme::snapshot_appearance;
+
+/// Shared reactive docs state (`Sync` so host event callbacks can write it directly).
+pub type DocsState = SyncSignal<DocsAppState>;
+
+/// Thread-safe handle bound to the mounted [`DocsState`] so hosts can inject fetched binary
+/// `search.nve-idx` buffers, update scroll-spy active headings, or clear timed copy indicators.
+#[derive(Clone, Default)]
+pub struct DocsStateHandle(Arc<Mutex<Option<DocsState>>>);
+
+impl fmt::Debug for DocsStateHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DocsStateHandle").finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for DocsStateHandle {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for DocsStateHandle {}
+
+impl DocsStateHandle {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn bind(&self, state: DocsState) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(state);
+    }
+
+    pub(crate) fn unbind_if_same(&self, state: DocsState) {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if *slot == Some(state) {
+            *slot = None;
+        }
+    }
+
+    pub fn read_with<R>(&self, f: impl FnOnce(&DocsAppState) -> R) -> Option<R> {
+        let sig = (*self.0.lock().unwrap_or_else(|e| e.into_inner()))?;
+        sig.try_peek().ok().map(|guard| f(&guard))
+    }
+
+    pub fn write_with<R>(&self, f: impl FnOnce(&mut DocsAppState) -> R) -> Option<R> {
+        let mut sig = (*self.0.lock().unwrap_or_else(|e| e.into_inner()))?;
+        sig.try_write().ok().map(|mut guard| f(&mut guard))
+    }
+
+    pub fn load_search_index_bytes(&self, bytes: &[u8]) -> Option<Result<usize, SearchIndexError>> {
+        self.write_with(|s| s.load_search_index_bytes(bytes))
+    }
+
+    pub fn set_scroll_spy_anchor(&self, anchor: Option<String>) -> bool {
+        let changed = self
+            .read_with(|s| s.active_anchor != anchor)
+            .unwrap_or(false);
+        if !changed {
+            return false;
+        }
+        self.write_with(|s| s.set_scroll_spy_anchor(anchor))
+            .unwrap_or(false)
+    }
+
+    pub fn clear_copied_code_if_seq(&self, seq: u64) -> bool {
+        let should_clear = self
+            .read_with(|s| s.copied_code_seq == seq && s.copied_code_key.is_some())
+            .unwrap_or(false);
+        if !should_clear {
+            return false;
+        }
+        self.write_with(|s| s.clear_copied_code_if_seq(seq))
+            .unwrap_or(false)
+    }
+}
+
+/// Consume the shared reactive [`DocsAppState`] signal inside any `nve-docs` component.
+pub fn use_docs_state() -> DocsState {
+    consume_context::<DocsState>()
+}
+
+/// Follows live OS appearance changes (`nve-system-env` theme events) into [`DocsAppState::appearance`].
+pub fn use_follow_os_appearance(state: DocsState) {
+    let host = use_hook(|| Arc::clone(&state.peek().host_services));
+    let subscription = use_hook(|| {
+        let fallback_dark = state.peek().config.default_dark;
+        SystemEnvClient::new(host.as_ref())
+            .subscribe_theme(false, move |snapshot| {
+                let next = snapshot_appearance(snapshot, fallback_dark);
+                let mut state = state;
+                if state.try_peek().is_ok_and(|s| s.appearance != next)
+                    && let Ok(mut s) = state.try_write()
+                {
+                    s.appearance = next;
+                }
+            })
+            .ok()
+    });
+    use_drop(move || {
+        if let (Some(id), Some(bus)) = (subscription, host.typed_event_bus()) {
+            bus.unsubscribe(id);
+        }
+    });
+}
+
+/// Navigate both [`DocsAppState`] and the surrounding `nve-router` [`Navigator`](nve_router::Navigator).
+pub fn navigate_to(mut state: DocsState, route: DocsRoute) {
+    let nav_route = route.clone();
+    state.write().navigate(route);
+    if let Some(nav) = try_use_navigator::<DocsRoute>()
+        && nav.current_route() != nav_route
+    {
+        let _ = nav.push(nav_route);
+    }
+}
+
+/// Navigate to a route and optional heading anchor across state and router.
+pub fn navigate_to_target(
+    mut state: DocsState,
+    route: Option<DocsRoute>,
+    anchor: Option<String>,
+) {
+    let nav_route = route.clone();
+    state.write().navigate_with_anchor(route, anchor);
+    if let Some(target) = nav_route
+        && let Some(nav) = try_use_navigator::<DocsRoute>()
+        && nav.current_route() != target
+    {
+        let _ = nav.push(target);
+    }
+}
+
+/// Sync `DocsAppState::active_route` when `nve-router` drives navigation externally (e.g. Back/Forward).
+pub fn sync_route_from_router(mut state: DocsState, route: &DocsRoute) {
+    if state.read().active_route != *route {
+        state.write().navigate(route.clone());
+    }
+}

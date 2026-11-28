@@ -59,7 +59,7 @@ fn docs_head_chrome() -> String {
         ..light.status.accent.text
     }
     .hex();
-    let focus_ring = dark.border.focus.hex();
+    let code_font = dark.typography.code.family.css();
     format!(
         concat!(
             "<style data-nve-docs-chrome>",
@@ -71,32 +71,26 @@ fn docs_head_chrome() -> String {
             "#app>[data-nve-id=\"1\"]{{width:100%;height:100%;}}",
             "[data-testid=\"docs-root\"]{{width:100%;height:100vh;overflow:hidden;}}",
             "[data-testid=\"docs-body\"]{{min-height:0;overflow:hidden;flex:1 1 0%;}}",
-            "[data-testid=\"docs-navbar\"]{{border-top:0!important;border-left:0!important;border-right:0!important;}}",
-            "[data-testid=\"docs-sidebar-desktop\"]{{border-top:0!important;border-left:0!important;border-bottom:0!important;min-height:0;height:100%;}}",
+            "[data-testid=\"docs-sidebar-desktop\"]{{min-height:0;height:100%;}}",
             "[data-testid=\"docs-sidebar-scroll\"]{{min-height:0;overflow-y:auto;scrollbar-width:thin;}}",
-            "[data-testid=\"docs-toc\"]{{border-top:0!important;border-right:0!important;border-bottom:0!important;min-height:0;height:100%;overflow-y:auto;}}",
-            "[data-testid=\"docs-main-scroll\"]{{min-height:0;height:100%;overflow-y:auto;align-items:center!important;scrollbar-width:thin;}}",
-            "[data-testid=\"docs-custom-scroll\"]{{min-height:0;width:100%;height:100%;overflow-y:auto;overflow-x:hidden;align-items:center!important;scrollbar-width:thin;}}",
-            "[data-testid=\"docs-article-container\"]{{flex-shrink:0!important;padding-bottom:64px!important;}}",
-            "[data-testid=\"landing-page\"],[data-testid=\"examples-gallery-page\"]{{flex-shrink:0!important;}}",
+            "[data-testid=\"docs-toc\"]{{min-height:0;height:100%;overflow-y:auto;}}",
+            "[data-testid=\"docs-main-scroll\"]{{min-height:0;height:100%;overflow-y:auto;align-items:center;scrollbar-width:thin;}}",
+            "[data-testid=\"docs-custom-scroll\"]{{min-height:0;width:100%;height:100%;overflow-y:auto;overflow-x:hidden;align-items:center;scrollbar-width:thin;}}",
+            "[data-testid=\"docs-article-container\"]{{flex-shrink:0;padding-bottom:64px;}}",
+            "[data-testid=\"landing-page\"],[data-testid=\"examples-gallery-page\"]{{flex-shrink:0;}}",
             "[data-testid=\"landing-hero-glow\"]{{background:radial-gradient(ellipse 68% 58% at 50% 0%,{dark_glow},transparent 72%);}}",
             "[data-theme=\"light\"] [data-testid=\"landing-hero-glow\"]{{background:radial-gradient(ellipse 68% 58% at 50% 0%,{light_glow},transparent 72%);}}",
             "[data-testid=\"landing-hero-h1\"] span,[data-testid=\"examples-hero-h1\"] span{{letter-spacing:-0.03em;line-height:1.1;}}",
-            "[data-testid=\"docs-sidebar-overlay\"]{{position:fixed!important;inset:0!important;z-index:400!important;}}",
-            "[data-testid=\"docs-search-dialog-backdrop\"]{{position:fixed!important;inset:0!important;z-index:1000!important;}}",
             "[data-testid=\"docs-inlines\"] a{{text-underline-offset:3px;}}",
-            "[data-testid=\"landing-cta-row\"] a,[data-testid=\"hero-tab-live\"],[data-testid=\"hero-tab-code\"],[data-testid=\"hero-tab-ir\"],[data-testid=\"landing-cli-copy\"],[data-testid^=\"examples-pg-tab-\"],[data-testid^=\"hero-host-\"]{{white-space:nowrap!important;}}",
-            "[data-testid=\"bench-bar-legend\"],[data-testid=\"bento-host-pills\"],[data-testid=\"bench-controls-bar\"]{{flex-wrap:wrap!important;}}",
+            "[data-testid=\"landing-cta-row\"] a,[data-testid=\"hero-tab-live\"],[data-testid=\"hero-tab-code\"],[data-testid=\"hero-tab-ir\"],[data-testid=\"landing-cli-copy\"],[data-testid^=\"examples-pg-tab-\"],[data-testid^=\"hero-host-\"]{{white-space:nowrap;}}",
             "a,button,[role=\"button\"],[role=\"link\"],[role=\"tab\"]{{cursor:pointer;}}",
-            "a:hover,button:hover,[role=\"button\"]:hover,[role=\"link\"]:hover,[role=\"tab\"]:hover{{opacity:0.92;}}",
             "a{{color:inherit;text-decoration:none;}}",
-            "a:focus-visible,button:focus-visible,input:focus-visible{{outline:2px solid {focus_ring};outline-offset:1px;}}",
-            "code,pre{{font-family:ui-monospace,\"SFMono-Regular\",Menlo,Monaco,Consolas,monospace;}}",
+            "code,pre{{font-family:{code_font};}}",
             "</style>"
         ),
         dark_glow = dark_glow,
         light_glow = light_glow,
-        focus_ring = focus_ring,
+        code_font = code_font,
     )
 }
 

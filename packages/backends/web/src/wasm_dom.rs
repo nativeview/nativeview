@@ -44,6 +44,7 @@ impl WebBackend {
         self.live_elements.clear();
         self.last_requested_scroll_seq.clear();
         self.pending_scroll_sync.clear();
+        self.pending_autofocus.clear();
         self.programmatic_scroll_guard.borrow_mut().clear();
         self.overlay_anchors.clear();
         self.overlay_anchor_targets.clear();
@@ -253,8 +254,22 @@ impl WebBackend {
         }
 
         // 8. Imperative state needing connected styled elements (`showModal()`, popovers,
-        //    deferred `requested_scroll_seq` sync BEFORE gated overlay fallback positioning).
+        //    deferred `autofocus` focus(), and `requested_scroll_seq` sync BEFORE gated overlay
+        //    fallback positioning).
         self.renderer.sync_connected_plugins(store, &self.live_elements);
+        let pending_focus = std::mem::take(&mut self.pending_autofocus);
+        for id in pending_focus {
+            if store.is_live(id)
+                && store
+                    .try_row::<Interaction>(id)
+                    .is_some_and(|i| i.autofocus() && !i.disabled())
+                && let Some(el) = self.live_elements.get(&id)
+                && el.is_connected()
+                && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>()
+            {
+                let _ = html_el.focus();
+            }
+        }
         let pending_scroll = std::mem::take(&mut self.pending_scroll_sync);
         let mut scroll_synced = false;
         for id in pending_scroll {
@@ -465,17 +480,12 @@ impl WebBackend {
                 let _ = el.remove_attribute("href");
             }
             let is_blank = link.target() == LinkTarget::Blank;
-            match link.target() {
-                LinkTarget::Default | LinkTarget::Self_ => {
-                    let _ = el.remove_attribute("target");
-                }
-                LinkTarget::Blank => {
-                    let _ = el.set_attribute("target", "_blank");
-                }
-                LinkTarget::Parent => {
-                    let _ = el.set_attribute("target", "_parent");
-                }
-            }
+            let target_str = match link.target() {
+                LinkTarget::Default | LinkTarget::Self_ => "",
+                LinkTarget::Blank => "_blank",
+                LinkTarget::Parent => "_parent",
+            };
+            set_or_remove_attr(el, "target", target_str);
             let rel_flags = if is_blank {
                 link.rel() | LinkRel::NOOPENER | LinkRel::NOREFERRER
             } else {
@@ -544,61 +554,39 @@ impl WebBackend {
                 }
             }
             set_or_remove_attr(el, "placeholder", ti.placeholder());
-            if let Some(ac) = ti.autofill() {
-                let _ = el.set_attribute("autocomplete", ac.whatwg_token());
-            } else {
-                let _ = el.remove_attribute("autocomplete");
-            }
-            if ti.input_mode() != nve_tables::InputMode::Text {
-                let _ = el.set_attribute("inputmode", ti.input_mode().whatwg_token());
-            } else {
-                let _ = el.remove_attribute("inputmode");
-            }
-            if ti.required() {
-                let _ = el.set_attribute("required", "");
-            } else {
-                let _ = el.remove_attribute("required");
-            }
-            if ti.read_only() {
-                let _ = el.set_attribute("readonly", "");
-            } else {
-                let _ = el.remove_attribute("readonly");
-            }
-            if let Some(ml) = ti.max_length() {
-                let _ = el.set_attribute("maxlength", &ml.to_string());
-            } else {
-                let _ = el.remove_attribute("maxlength");
-            }
+            set_or_remove_attr(el, "autocomplete", ti.autofill().map_or("", |a| a.whatwg_token()));
+            let im = if ti.input_mode() != nve_tables::InputMode::Text { ti.input_mode().whatwg_token() } else { "" };
+            set_or_remove_attr(el, "inputmode", im);
+            set_bool_attr(el, "required", ti.required());
+            set_bool_attr(el, "readonly", ti.read_only());
+            let ml_str = ti.max_length().map(|ml| ml.to_string());
+            set_or_remove_attr(el, "maxlength", ml_str.as_deref().unwrap_or(""));
         }
         if let Some(inter) = store.try_row::<Interaction>(id) {
-            if inter.disabled() {
-                let _ = el.set_attribute("disabled", "");
-                let _ = el.set_attribute("aria-disabled", "true");
-            } else {
-                let _ = el.remove_attribute("disabled");
-                let _ = el.remove_attribute("aria-disabled");
-            }
-            if let Some(ti_idx) = crate::table_system::effective_tab_index(
+            set_bool_attr(el, "disabled", inter.disabled());
+            set_or_remove_attr(el, "aria-disabled", if inter.disabled() { "true" } else { "" });
+            let ti_str = crate::table_system::effective_tab_index(
                 &el.tag_name(),
                 el.get_attribute("href").is_some_and(|h| !h.is_empty()),
                 inter.focusable(),
                 inter.disabled(),
                 inter.tab_index(),
-            ) {
-                let _ = el.set_attribute("tabindex", &ti_idx.to_string());
-            } else {
-                let _ = el.remove_attribute("tabindex");
-            }
-            if !inter.disabled() && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown {
-                let _ = el.set_attribute("data-nve-capture", "primary");
-            } else {
-                let _ = el.remove_attribute("data-nve-capture");
+            )
+            .map(|idx| idx.to_string());
+            set_or_remove_attr(el, "tabindex", ti_str.as_deref().unwrap_or(""));
+            let cap = if !inter.disabled() && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown { "primary" } else { "" };
+            set_or_remove_attr(el, "data-nve-capture", cap);
+            let want_autofocus = inter.autofocus() && !inter.disabled();
+            if want_autofocus && !el.has_attribute("autofocus") {
+                let _ = el.set_attribute("autofocus", "");
+                self.pending_autofocus.push(id);
+            } else if !want_autofocus && el.has_attribute("autofocus") {
+                let _ = el.remove_attribute("autofocus");
             }
         } else {
-            let _ = el.remove_attribute("disabled");
-            let _ = el.remove_attribute("aria-disabled");
-            let _ = el.remove_attribute("tabindex");
-            let _ = el.remove_attribute("data-nve-capture");
+            for attr in ["disabled", "aria-disabled", "tabindex", "data-nve-capture", "autofocus"] {
+                let _ = el.remove_attribute(attr);
+            }
         }
         if id != NodeId::ROOT {
             crate::aria::sync_accessibility_dom_attrs(store, id, el);
@@ -621,6 +609,15 @@ fn set_or_remove_attr(el: &web_sys::Element, name: &str, value: &str) {
         let _ = el.remove_attribute(name);
     } else {
         let _ = el.set_attribute(name, value);
+    }
+}
+
+#[inline]
+fn set_bool_attr(el: &web_sys::Element, name: &str, enabled: bool) {
+    if enabled {
+        let _ = el.set_attribute(name, "");
+    } else {
+        let _ = el.remove_attribute(name);
     }
 }
 

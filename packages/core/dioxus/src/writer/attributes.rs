@@ -156,6 +156,9 @@ impl StoreMutationTx<'_, '_> {
             "disabled" | "ariaDisabled" | "aria-disabled" | "aria_disabled" => {
                 self.tx.edit::<Interaction>(node).disabled(b);
             }
+            "autofocus" | "autoFocus" | "auto_focus" => {
+                self.tx.edit::<Interaction>(node).autofocus(b);
+            }
             "ariaChecked" | "aria-checked" | "aria_checked" => {
                 self.tx.edit::<Accessibility>(node).checked(Some(if b {
                     AriaTriState::True
@@ -281,7 +284,7 @@ impl StoreMutationTx<'_, '_> {
                 self.tx.edit::<TextInput>(node).pattern(value);
             }
             "multiline" | "secureTextEntry" | "secure_text_entry" | "readOnly" | "read_only"
-            | "readonly" | "required" | "disabled" => {
+            | "readonly" | "required" | "disabled" | "autofocus" | "autoFocus" | "auto_focus" => {
                 let b = matches!(value.trim(), "" | "true" | "1");
                 self.apply_bool_attr(node, name, b);
             }
@@ -472,6 +475,9 @@ impl StoreMutationTx<'_, '_> {
             }
             "disabled" | "ariaDisabled" | "aria-disabled" | "aria_disabled" => {
                 self.apply_bool_attr(node, "disabled", false);
+            }
+            "autofocus" | "autoFocus" | "auto_focus" if self.tx.store().has::<Interaction>(node) => {
+                self.tx.edit::<Interaction>(node).autofocus(false);
             }
             "tabIndex" | "tab-index" | "tab_index" if self.tx.store().has::<Interaction>(node) => {
                 self.tx.edit::<Interaction>(node).tab_index(None);

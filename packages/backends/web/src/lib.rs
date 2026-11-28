@@ -101,7 +101,7 @@ pub use event_replay::{
     CapturedPreHydrationEvent, PRE_HYDRATION_REPLAY_SCRIPT_TAG,
 };
 pub use events::{
-    find_capture_target_in_chain, is_ancestor_disabled, is_hard_nav_anchor,
+    find_capture_target_in_chain, is_ancestor_disabled, is_hard_nav_anchor, is_same_page_hash_href,
     resolve_pointerdown_dispatch, should_intercept_anchor_click, ImeCompositionGuard,
     InputSyncTracker, WebEventState, NODE_KIND_CAPTURE_PRIMARY, NODE_KIND_DISABLED,
     NODE_KIND_INPUT, NODE_KIND_LINK,
@@ -212,6 +212,8 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_scroll_sync: Vec<NodeId>,
     #[cfg(target_arch = "wasm32")]
+    pub(crate) pending_autofocus: Vec<NodeId>,
+    #[cfg(target_arch = "wasm32")]
     pub(crate) programmatic_scroll_guard: Rc<RefCell<HashMap<NodeId, (i32, i32)>>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager,
@@ -273,6 +275,8 @@ impl WebBackend {
             last_requested_scroll_seq: Vec::new(),
             #[cfg(target_arch = "wasm32")]
             pending_scroll_sync: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            pending_autofocus: Vec::new(),
             #[cfg(target_arch = "wasm32")]
             programmatic_scroll_guard: Rc::new(RefCell::new(HashMap::default())),
             #[cfg(target_arch = "wasm32")]

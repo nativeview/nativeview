@@ -1,12 +1,13 @@
-//! Syntax-highlighted code blocks using `nve_mdx::highlight_code`, line numbers, highlighted-line accent, and clipboard copy.
+//! Syntax-highlighted code blocks using `nve_mdx::highlight_code`, line numbers, highlighted-line
+//! accent, theme code font stack, live-region copy feedback, and clipboard copy.
 
 use dioxus_core_macro::Props;
-use crate::theme::syntax_color;
-use nve_ui::{accent_indicator, Separator};
 use nve_dioxus::prelude::*;
 use nve_mdx::{CodeBlock, HighlightLine, highlight_code};
+use nve_ui::{accent_indicator, with_pressable_states, Separator};
 
 use crate::state::use_docs_state;
+use crate::theme::syntax_color;
 
 /// Renders a compiled [`nve_mdx::CodeBlock`] with syntax tokens, optional title bar, line highlights, and Copy button.
 #[component]
@@ -45,18 +46,35 @@ pub fn HighlightedCodeView(
     let is_copied = snap.is_code_copied(&block_key);
     drop(snap);
 
-    let copy_label = if is_copied { "Copied" } else { "Copy" };
+    let code_font = theme.typography.code.family.css();
+    let copy_label = if is_copied { "✓ Copied" } else { "Copy" };
+    let copy_bg = if is_copied {
+        theme.status.accent.subtle
+    } else {
+        theme.surface.subtle
+    };
     let copy_fg = if is_copied {
-        theme.status.success.text
+        theme.status.accent.text
     } else {
         theme.text.secondary
     };
     let copy_border = if is_copied {
-        theme.status.success.text
+        theme.status.accent.border
     } else {
         theme.border.default
     };
+    let copy_style = with_pressable_states(
+        TypedStyle::new()
+            .padding_xy(9.0, 4.0)
+            .radius(6.0)
+            .bg(copy_bg)
+            .border(1.0, copy_border),
+        &theme,
+        copy_bg,
+        false,
+    );
     let copy_tid = format!("docs-code-copy-{block_key}");
+    let copy_live_tid = format!("docs-copy-status-{block_key}");
     let frame_tid = format!("docs-code-block-{block_key}");
     let code_for_copy = code.clone();
     let key_for_copy = block_key.clone();
@@ -81,8 +99,7 @@ pub fn HighlightedCodeView(
                 .border(1.0, theme.border.default)
                 .bg(theme.surface.sunken),
 
-            // Top bar: optional filename title, language pill, Copy button; one hairline below
-            // (the frame already draws the outer border).
+            // Top bar: optional filename title, language pill, Copy button + polite live status
             view {
                 nve_style: TypedStyle::new()
                     .width_pct(100.0)
@@ -96,7 +113,11 @@ pub fn HighlightedCodeView(
                     nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0),
                     if let Some(ref fname) = title {
                         text {
-                            nve_style: TypedStyle::new().font_size(12.0).font_weight(600).color(theme.text.primary),
+                            nve_style: TypedStyle::new()
+                                .font_size(12.0)
+                                .font_weight(600)
+                                .font_family(code_font)
+                                .color(theme.text.primary),
                             "{fname}"
                         }
                     }
@@ -115,29 +136,40 @@ pub fn HighlightedCodeView(
                     }
                 }
 
-                pressable {
-                    test_id: "{copy_tid}",
-                    accessibility_role: "button",
-                    accessibility_label: "Copy code to clipboard",
-                    nve_table: nve_dioxus::table_attr_fn(|tx, node| {
-                        tx.edit::<nve_web_html::HtmlDataAttrs>(node).entries(Some(
-                            nve_web_html::DataAttrList::from_pairs(vec![(
-                                "data-code-copy".to_owned(),
-                                "true".to_owned(),
-                            )]),
-                        ));
-                    }),
-                    nve_style: TypedStyle::new()
-                        .padding_xy(9.0, 4.0)
-                        .radius(6.0)
-                        .bg(theme.surface.subtle)
-                        .border(1.0, copy_border),
-                    onpress: move |_| {
-                        let _ = state.write().copy_code(&key_for_copy, &code_for_copy);
-                    },
-                    text {
-                        nve_style: TypedStyle::new().font_size(11.0).font_weight(600).color(copy_fg),
-                        "{copy_label}"
+                view {
+                    nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(4.0),
+                    pressable {
+                        test_id: "{copy_tid}",
+                        accessibility_role: "button",
+                        accessibility_label: "Copy code to clipboard",
+                        nve_table: crate::render::html_data_attrs(vec![(
+                            "code-copy".to_owned(),
+                            "true".to_owned(),
+                        )]),
+                        nve_style: copy_style,
+                        onpress: move |_| {
+                            let _ = state.write().copy_code(&key_for_copy, &code_for_copy);
+                        },
+                        text {
+                            nve_style: TypedStyle::new().font_size(11.0).font_weight(600).color(copy_fg),
+                            "{copy_label}"
+                        }
+                    }
+                    view {
+                        test_id: "{copy_live_tid}",
+                        accessibility_role: "status",
+                        aria_live: "polite",
+                        nve_style: TypedStyle::new()
+                            .position_absolute()
+                            .width_px(1.0)
+                            .height_px(1.0)
+                            .overflow_mode(Overflow::Hidden),
+                        if is_copied {
+                            text {
+                                nve_style: TypedStyle::new().font_size(11.0).color(theme.text.primary),
+                                "Copied to clipboard"
+                            }
+                        }
                     }
                 }
             }
@@ -153,8 +185,8 @@ pub fn HighlightedCodeView(
                         nve_style: TypedStyle::new().padding_x(14.0),
                         text {
                             nve_style: TypedStyle::new()
-                                .font_size(13.0)
-                                .font_family("monospace")
+                                .font_size(theme.typography.code.size)
+                                .font_family(code_font)
                                 .white_space(WhiteSpace::Pre)
                                 .color(theme.syntax.plain),
                             "{code}"
@@ -225,7 +257,7 @@ pub fn HighlightedCodeView(
                                                 .min_width_px(26.0)
                                                 .flex_shrink(0.0)
                                                 .font_size(12.0)
-                                                .font_family("monospace")
+                                                .font_family(code_font)
                                                 .color(theme.text.secondary)
                                                 .text_align(TextAlign::Right),
                                             "{line_no_str}"
@@ -239,13 +271,13 @@ pub fn HighlightedCodeView(
                                             .flex_row()
                                             .flex_grow(1.0)
                                             .white_space(WhiteSpace::Pre)
-                                            .line_height_ratio(1.55),
+                                            .line_height_ratio(theme.typography.code.line_height),
                                         if line.tokens.is_empty() {
                                             text {
                                                 nve_style: TypedStyle::new()
                                                     .display(Display::Inline)
-                                                    .font_size(13.0)
-                                                    .font_family("monospace")
+                                                    .font_size(theme.typography.code.size)
+                                                    .font_family(code_font)
                                                     .white_space(WhiteSpace::Pre)
                                                     .color(theme.syntax.plain),
                                                 " "
@@ -276,8 +308,8 @@ pub fn HighlightedCodeView(
                                                             ),
                                                             nve_style: TypedStyle::new()
                                                                 .display(Display::Inline)
-                                                                .font_size(13.0)
-                                                                .font_family("monospace")
+                                                                .font_size(theme.typography.code.size)
+                                                                .font_family(code_font)
                                                                 .white_space(WhiteSpace::Pre)
                                                                 .color(tok_color),
                                                             "{span.text}"

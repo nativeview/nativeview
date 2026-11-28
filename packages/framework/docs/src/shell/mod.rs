@@ -10,11 +10,11 @@ pub use footer::{Breadcrumbs, PageFooter};
 pub use navbar::DocsNavbar;
 pub use search_modal::SearchModal;
 pub use sidebar::{DocsSidebar, route_test_id_slug};
-pub use toc::DocsToc;
+pub use toc::{DocsToc, DocsTocMobile};
 
 use nve_abi::EdgeInsets;
 use nve_dioxus::prelude::*;
-use nve_ui::ThemeProvider;
+use nve_ui::{Separator, ThemeProvider};
 
 use crate::render::DocsArticle;
 use crate::state::use_docs_state;
@@ -27,10 +27,13 @@ pub fn DocsShell() -> Element {
     let theme = snap.theme();
     let ui_theme = theme;
     let viewport = snap.viewport;
-    let mobile_drawer_open = snap.mobile_drawer_open;
     let viewport_mode = viewport.mode_label();
     let site_title = snap.config.site_title.clone();
     let active_route = snap.active_route.as_str().to_string();
+    let active_anchor = snap.active_anchor.clone().unwrap_or_default();
+    let anchor_nav_seq = snap.anchor_nav_seq.to_string();
+    let copied_code_seq = snap.copied_code_seq.to_string();
+    let search_source = snap.search_index_source().as_str();
     let custom_page = snap.custom_pages.get(&active_route).cloned();
     let page = if custom_page.is_none() {
         snap.current_page().cloned()
@@ -64,6 +67,10 @@ pub fn DocsShell() -> Element {
                     ("theme-mode".to_owned(), theme_mode_attr.to_owned()),
                     ("route".to_owned(), active_route.clone()),
                     ("viewport-mode".to_owned(), viewport_mode.to_owned()),
+                    ("anchor".to_owned(), active_anchor),
+                    ("anchor-seq".to_owned(), anchor_nav_seq),
+                    ("copied-seq".to_owned(), copied_code_seq),
+                    ("search-index-source".to_owned(), search_source.to_owned()),
                 ]),
                 nve_style: TypedStyle::new()
                     .width_pct(100.0)
@@ -91,8 +98,9 @@ pub fn DocsShell() -> Element {
                     }
                 },
 
-                // Sticky top navbar
+                // Sticky top navbar + single hairline separator (zero 4-sided border hacks)
                 DocsNavbar {}
+                Separator { nve_style: Some(TypedStyle::new().flex_shrink(0.0)) }
 
                 // Body row: Full-bleed custom page OR 3-column Fumadocs layout
                 view {
@@ -136,11 +144,14 @@ pub fn DocsShell() -> Element {
                                 test_id: "docs-article-container",
                                 nve_style: article_container_style,
 
-                                Breadcrumbs {}
+                                if page_toc_enabled {
+                                    DocsTocMobile {}
+                                }
 
                                 if let Some(compiled_page) = page {
                                     DocsArticle { page: compiled_page }
                                 } else {
+                                    Breadcrumbs {}
                                     view {
                                         test_id: "docs-empty-page",
                                         nve_style: TypedStyle::new()
@@ -165,10 +176,8 @@ pub fn DocsShell() -> Element {
                     }
                 }
 
-                // Mobile slide-over drawer overlay (< 960pt, hidden cleanly via CSS `@media` on desktop)
-                if mobile_drawer_open {
-                    DocsSidebar { mobile_overlay: true }
-                }
+                // Mobile slide-over drawer backed by `nve_ui::Sheet` (top-layer `<dialog>`)
+                DocsSidebar { mobile_overlay: true }
 
                 // Global ⌘K search dialog
                 SearchModal {}

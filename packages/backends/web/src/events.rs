@@ -236,6 +236,13 @@ pub fn is_hard_nav_anchor(hard_nav_attr: Option<&str>) -> bool {
     hard_nav_attr.is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
 }
 
+/// Returns `true` when `href` is a same-page fragment anchor (`#section`, not bare `#` or a path
+/// with a fragment such as `/docs#section`).
+#[inline]
+pub fn is_same_page_hash_href(href: Option<&str>) -> bool {
+    href.is_some_and(|v| v.trim().strip_prefix('#').is_some_and(|frag| !frag.is_empty()))
+}
+
 /// Returns `true` when a hydrated click on an `<a href="...">` inside an interactive
 /// `InteractionEvent::Press` node should call `preventDefault()` and emit `Press` for
 /// zero-reload SPA navigation.
@@ -360,7 +367,7 @@ pub(crate) fn notify_event(on_event: &Rc<RefCell<Option<RenderCallback>>>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_hard_nav_anchor, should_intercept_anchor_click};
+    use super::{is_hard_nav_anchor, is_same_page_hash_href, should_intercept_anchor_click};
 
     #[test]
     fn hard_nav_anchor_attribute_bypasses_spa_interception() {
@@ -372,5 +379,17 @@ mod tests {
         assert!(should_intercept_anchor_click(
             0, false, false, false, false, None, false
         ));
+    }
+
+    #[test]
+    fn same_page_hash_href_detects_non_empty_fragments_only() {
+        assert!(is_same_page_hash_href(Some("#overview")));
+        assert!(is_same_page_hash_href(Some("  #binary-pipeline  ")));
+        assert!(!is_same_page_hash_href(None));
+        assert!(!is_same_page_hash_href(Some("")));
+        assert!(!is_same_page_hash_href(Some("#")));
+        assert!(!is_same_page_hash_href(Some("   #  ")));
+        assert!(!is_same_page_hash_href(Some("/docs#overview")));
+        assert!(!is_same_page_hash_href(Some("https://example.com/#overview")));
     }
 }

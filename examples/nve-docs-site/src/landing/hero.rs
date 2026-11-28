@@ -2,7 +2,7 @@
 
 use nve_abi::{FlexAlign, FlexJustify};
 use nve_docs::syntax_color;
-use nve_ui::accent_indicator;
+use nve_ui::{accent_indicator, with_pressable_states, with_subtle_nav_states};
 use nve_dioxus::prelude::*;
 use nve_docs::{DocsRoute, navigate_to, use_docs_state};
 use nve_mdx::highlight_code;
@@ -56,9 +56,11 @@ pub fn LandingHero() -> Element {
     let cta_style = TypedStyle::new()
         .flex_row().align_items(FlexAlign::Center).flex_wrap(FlexWrap::Wrap).gap(10.0).padding_top(4.0)
         .at(MediaQuery::max_width(959), RowPatch::new().width_pct(100.0).flex_col().align_items(FlexAlign::Stretch));
-    let copy_label = if cli_copied { "Copied ✓" } else { "Copy" };
-    let copy_fg = if cli_copied { theme.status.success.text } else { theme.text.secondary };
-    let copy_border = if cli_copied { theme.status.success.text } else { theme.border.default };
+    let copy_label = if cli_copied { "✓ Copied" } else { "Copy" };
+    let copy_bg = if cli_copied { theme.status.accent.subtle } else { theme.surface.subtle };
+    let copy_fg = if cli_copied { theme.status.accent.text } else { theme.text.secondary };
+    let copy_border = if cli_copied { theme.status.accent.border } else { theme.border.default };
+    let code_font = theme.typography.code.family.css();
 
     rsx! {
         view {
@@ -119,7 +121,12 @@ pub fn LandingHero() -> Element {
                         accessibility_role: "link",
                         accessibility_label: "Read the Docs Quickstart",
                         "href": "{docs_href}",
-                        nve_style: TypedStyle::new().flex_shrink(0.0).justify_content(FlexJustify::Center).align_items(FlexAlign::Center).padding_xy(18.0, 11.0).radius(9.0).bg(theme.status.accent.solid).border(1.0, theme.status.accent.solid),
+                        nve_style: with_pressable_states(
+                            TypedStyle::new().flex_shrink(0.0).justify_content(FlexJustify::Center).align_items(FlexAlign::Center).padding_xy(18.0, 11.0).radius(9.0).bg(theme.status.accent.solid).border(1.0, theme.status.accent.solid),
+                            &theme,
+                            theme.status.accent.solid,
+                            false,
+                        ),
                         onpress: move |_| {
                             navigate_to(state, DocsRoute::new("/docs/getting-started/quickstart"));
                         },
@@ -142,7 +149,12 @@ pub fn LandingHero() -> Element {
                                 )]),
                             ));
                         }),
-                        nve_style: TypedStyle::new().flex_shrink(0.0).justify_content(FlexJustify::Center).align_items(FlexAlign::Center).padding_xy(18.0, 11.0).radius(9.0).bg(theme.surface.base).border(1.0, theme.border.default),
+                        nve_style: with_pressable_states(
+                            TypedStyle::new().flex_shrink(0.0).justify_content(FlexJustify::Center).align_items(FlexAlign::Center).padding_xy(18.0, 11.0).radius(9.0).bg(theme.surface.base).border(1.0, theme.border.default),
+                            &theme,
+                            theme.surface.base,
+                            false,
+                        ),
                         text {
                             nve_style: TypedStyle::new().font_size(14.0).font_weight(600).color(theme.text.primary),
                             "Launch Live Studio →"
@@ -154,7 +166,12 @@ pub fn LandingHero() -> Element {
                         accessibility_role: "link",
                         accessibility_label: "Explore Examples Gallery",
                         "href": "{examples_href}",
-                        nve_style: TypedStyle::new().flex_shrink(0.0).justify_content(FlexJustify::Center).align_items(FlexAlign::Center).padding_xy(14.0, 11.0).radius(9.0).bg(ColorRgba::TRANSPARENT).border(1.0, theme.border.default),
+                        nve_style: with_pressable_states(
+                            TypedStyle::new().flex_shrink(0.0).justify_content(FlexJustify::Center).align_items(FlexAlign::Center).padding_xy(14.0, 11.0).radius(9.0).bg(ColorRgba::TRANSPARENT).border(1.0, theme.border.default),
+                            &theme,
+                            theme.surface.canvas,
+                            false,
+                        ),
                         onpress: move |_| {
                             navigate_to(state, DocsRoute::new("/examples"));
                         },
@@ -172,12 +189,12 @@ pub fn LandingHero() -> Element {
                     view {
                         nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0).min_width_px(0.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(13.0).font_family("monospace").font_weight(700).color(theme.text.link),
+                            nve_style: TypedStyle::new().font_size(13.0).font_family(code_font).font_weight(700).color(theme.text.link),
                             "$"
                         }
                         text {
                             test_id: "landing-cli-text",
-                            nve_style: TypedStyle::new().font_size(13.0).font_family("monospace").color(theme.text.primary),
+                            nve_style: TypedStyle::new().font_size(13.0).font_family(code_font).color(theme.text.primary),
                             "{CLI_DEV_CMD}"
                         }
                     }
@@ -185,7 +202,12 @@ pub fn LandingHero() -> Element {
                         test_id: "landing-cli-copy",
                         accessibility_role: "button",
                         accessibility_label: "Copy cargo dev command",
-                        nve_style: TypedStyle::new().flex_shrink(0.0).padding_xy(10.0, 4.0).radius(6.0).bg(theme.surface.subtle).border(1.0, copy_border),
+                        nve_style: with_pressable_states(
+                            TypedStyle::new().flex_shrink(0.0).padding_xy(10.0, 4.0).radius(6.0).bg(copy_bg).border(1.0, copy_border),
+                            &theme,
+                            copy_bg,
+                            false,
+                        ),
                         onpress: move |_| {
                             let _ = state.write().copy_code("landing-cli", CLI_DEV_CMD);
                         },
@@ -242,7 +264,8 @@ fn HeroInteractiveCard() -> Element {
     let frame_bytes = 64 + payload_text.len() + 28;
     let count_hex = format!("{:02X}", (count_val & 0xff) as u8);
     let seq_hex = format!("{:04X}", seq_val);
-    let mono_12 = |col| TypedStyle::new().font_size(12.0).font_family("monospace").color(col);
+    let code_font = theme.typography.code.family.css();
+    let mono_12 = |col| TypedStyle::new().font_size(12.0).font_family(code_font).color(col);
 
     let tabs: [(&str, &str, &str); 3] = [
         ("live", "Live UI", "hero-tab-live"),
@@ -289,7 +312,11 @@ fn HeroInteractiveCard() -> Element {
                                     test_id: "{tid}",
                                     accessibility_role: "tab",
                                     aria_selected: "{sel_attr}",
-                                    nve_style: TypedStyle::new().padding_xy(10.0, 4.0).radius(6.0).bg(bg).border(1.0, bc),
+                                    nve_style: with_subtle_nav_states(
+                                        TypedStyle::new().padding_xy(10.0, 4.0).radius(6.0).bg(bg).border(1.0, bc),
+                                        &theme,
+                                        selected,
+                                    ),
                                     onpress: move |_| {
                                         active_tab.set(id);
                                     },
@@ -351,8 +378,8 @@ fn HeroInteractiveCard() -> Element {
                             nve_style: TypedStyle::new().flex_row().justify_content(FlexJustify::SpaceBetween).align_items(FlexAlign::Center).flex_wrap(FlexWrap::Wrap).gap(8.0),
                             PillBadge { label: format!("NVE2 Frame #{seq_val}"), accent: true }
                             text {
-                                nve_style: TypedStyle::new().font_size(11.0).font_family("monospace").color(theme.status.success.text),
-                                "{frame_bytes} B · 0 JSON bytes"
+                                nve_style: TypedStyle::new().font_size(11.0).font_family(code_font).color(theme.status.success.text),
+                                "{frame_bytes} B · Binary NVE2"
                             }
                         }
                         view {
@@ -400,7 +427,11 @@ fn HeroInteractiveCard() -> Element {
                                                 key: "hero-host-{h}",
                                                 test_id: "{host_tid}",
                                                 accessibility_role: "button",
-                                                nve_style: TypedStyle::new().flex_shrink(0.0).padding_xy(8.0, 3.0).radius(6.0).bg(bg).border(1.0, bc),
+                                                nve_style: with_subtle_nav_states(
+                                                    TypedStyle::new().flex_shrink(0.0).padding_xy(8.0, 3.0).radius(6.0).bg(bg).border(1.0, bc),
+                                                    &theme,
+                                                    is_sel,
+                                                ),
                                                 onpress: move |_| {
                                                     target_host.set(h);
                                                     frame_seq += 1;
@@ -443,7 +474,12 @@ fn HeroInteractiveCard() -> Element {
                                     test_id: "hero-live-inc",
                                     accessibility_role: "button",
                                     accessibility_label: "Increment hero counter",
-                                    nve_style: TypedStyle::new().padding_xy(14.0, 8.0).radius(8.0).bg(theme.status.accent.solid).border(1.0, theme.status.accent.solid),
+                                    nve_style: with_pressable_states(
+                                        TypedStyle::new().padding_xy(14.0, 8.0).radius(8.0).bg(theme.status.accent.solid).border(1.0, theme.status.accent.solid),
+                                        &theme,
+                                        theme.status.accent.solid,
+                                        false,
+                                    ),
                                     onpress: move |_| {
                                         counter += 1;
                                         frame_seq += 1;
@@ -457,7 +493,12 @@ fn HeroInteractiveCard() -> Element {
                                     test_id: "hero-live-dec",
                                     accessibility_role: "button",
                                     accessibility_label: "Decrement hero counter",
-                                    nve_style: TypedStyle::new().padding_xy(12.0, 8.0).radius(8.0).bg(theme.surface.subtle).border(1.0, theme.border.default),
+                                    nve_style: with_pressable_states(
+                                        TypedStyle::new().padding_xy(12.0, 8.0).radius(8.0).bg(theme.surface.subtle).border(1.0, theme.border.default),
+                                        &theme,
+                                        theme.surface.subtle,
+                                        false,
+                                    ),
                                     onpress: move |_| {
                                         counter -= 1;
                                         frame_seq += 1;
@@ -471,7 +512,12 @@ fn HeroInteractiveCard() -> Element {
                                     test_id: "hero-live-reset",
                                     accessibility_role: "button",
                                     accessibility_label: "Reset hero counter",
-                                    nve_style: TypedStyle::new().padding_xy(12.0, 8.0).radius(8.0).bg(ColorRgba::TRANSPARENT).border(1.0, theme.border.default),
+                                    nve_style: with_pressable_states(
+                                        TypedStyle::new().padding_xy(12.0, 8.0).radius(8.0).bg(ColorRgba::TRANSPARENT).border(1.0, theme.border.default),
+                                        &theme,
+                                        theme.surface.base,
+                                        false,
+                                    ),
                                     onpress: move |_| {
                                         counter.set(0);
                                         frame_seq += 1;

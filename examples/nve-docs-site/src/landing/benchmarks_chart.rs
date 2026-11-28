@@ -2,9 +2,8 @@
 //! using `NVE_DRAW1` `<canvas>` vector charts and `nve-ui` controls — zero external JS/Chart.js.
 
 use nve_dioxus::prelude::*;
-use nve_ui::accent_indicator;
 use nve_docs::use_docs_state;
-use nve_ui::Switch;
+use nve_ui::{Switch, accent_indicator, with_pressable_states, with_subtle_nav_states};
 
 use crate::landing::PillBadge;
 use crate::landing::benchmarks_data::{
@@ -20,7 +19,6 @@ pub fn BenchmarkProgressionDashboard() -> Element {
     let state = use_docs_state();
     let snap = state.read();
     let theme = snap.theme();
-    let is_mobile = snap.viewport.is_mobile();
     drop(snap);
 
     let mut category = use_signal(|| BenchCategory::All);
@@ -42,7 +40,7 @@ pub fn BenchmarkProgressionDashboard() -> Element {
         .filter(|s| active_cat == BenchCategory::All || s.category == active_cat)
         .collect();
 
-    let bar_canvas_w: f32 = if is_mobile { 270.0 } else { 1040.0 };
+    let bar_canvas_w: f32 = 1040.0;
     let bar_canvas_h: f32 = 176.0;
     let bar_values: Vec<(f64, u8)> = filtered_bars
         .iter()
@@ -74,7 +72,7 @@ pub fn BenchmarkProgressionDashboard() -> Element {
 
     let scale_badge = if is_log { "Log10 Y-Axis" } else { "Linear Y-Axis" };
     let view_toggle_label = if is_table { "Chart view" } else { "Table view" };
-    let line_canvas_w: f32 = if is_mobile { 260.0 } else { 446.0 };
+    let line_canvas_w: f32 = 446.0;
     let line_canvas_h: f32 = 148.0;
     let series_rows: Vec<Vec<&ProgressionSeries>> = filtered_series
         .chunks(2)
@@ -144,15 +142,19 @@ pub fn BenchmarkProgressionDashboard() -> Element {
                                     test_id: "{tid}",
                                     accessibility_role: "button",
                                     "aria-pressed": if sel { "true" } else { "false" },
-                                    nve_style: TypedStyle::new()
-                                        .flex_shrink(0.0)
-                                        .flex_row()
-                                        .align_items(FlexAlign::Center)
-                                        .gap(6.0)
-                                        .padding_xy(11.0, 6.0)
-                                        .radius(7.0)
-                                        .bg(bg)
-                                        .border(1.0, bc),
+                                    nve_style: with_subtle_nav_states(
+                                        TypedStyle::new()
+                                            .flex_shrink(0.0)
+                                            .flex_row()
+                                            .align_items(FlexAlign::Center)
+                                            .gap(6.0)
+                                            .padding_xy(11.0, 6.0)
+                                            .radius(7.0)
+                                            .bg(bg)
+                                            .border(1.0, bc),
+                                        &theme,
+                                        sel,
+                                    ),
                                     onpress: move |_| category.set(cat),
                                     if let Some(col) = swatch {
                                         view {
@@ -181,12 +183,17 @@ pub fn BenchmarkProgressionDashboard() -> Element {
                         test_id: "bench-table-toggle",
                         accessibility_role: "button",
                         "aria-pressed": if is_table { "true" } else { "false" },
-                        nve_style: TypedStyle::new()
-                            .flex_shrink(0.0)
-                            .padding_xy(12.0, 6.0)
-                            .radius(7.0)
-                            .bg(theme.surface.subtle)
-                            .border(1.0, theme.border.default),
+                        nve_style: with_pressable_states(
+                            TypedStyle::new()
+                                .flex_shrink(0.0)
+                                .padding_xy(12.0, 6.0)
+                                .radius(7.0)
+                                .bg(theme.surface.subtle)
+                                .border(1.0, theme.border.default),
+                            &theme,
+                            theme.surface.subtle,
+                            false,
+                        ),
                         onpress: move |_| table_view.set(!is_table),
                         text {
                             nve_style: TypedStyle::new().font_size(12.0).font_weight(600).color(theme.text.primary),

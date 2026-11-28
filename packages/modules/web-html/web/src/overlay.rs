@@ -41,7 +41,9 @@ pub fn should_close_dialog_on_backdrop_click(
 #[cfg(target_arch = "wasm32")]
 pub use live::backdrop_fallback_close_count;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use live::{CLOSE_BRIDGES, sync_overlay_state, try_dialog_backdrop_fallback};
+pub(crate) use live::{
+    CLOSE_BRIDGES, cleanup_removed_overlay, sync_overlay_state, try_dialog_backdrop_fallback,
+};
 
 #[cfg(target_arch = "wasm32")]
 mod live {
@@ -148,6 +150,50 @@ export function nve_toggle_event_closed(ev) {
         }
     }
 
+    /// Restores focus to the element referenced by `data-nve-return-focus` when a modal dialog
+    /// closes or unmounts (ensuring deterministic focus return on macOS/WebKit and keyboard
+    /// shortcuts where `previouslyFocusedElement` may not be the trigger).
+    fn restore_dialog_focus(dialog: &web_sys::HtmlDialogElement) {
+        let Some(target_id) = dialog.get_attribute("data-nve-return-focus") else {
+            return;
+        };
+        if target_id.is_empty() {
+            return;
+        }
+        let Some(doc) = dialog.owner_document() else {
+            return;
+        };
+        let target = doc.get_element_by_id(&target_id).or_else(|| {
+            if target_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            {
+                doc.query_selector(&format!("[data-testid=\"{target_id}\"]"))
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            }
+        });
+        if let Some(html_el) = target.and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok()) {
+            let _ = html_el.focus();
+        }
+    }
+
+    /// Closes an open `<dialog>` and restores focus before its DOM node is removed on unmount.
+    pub(crate) fn cleanup_removed_overlay(el: &web_sys::Element) {
+        if let Some(dialog) = el.dyn_ref::<web_sys::HtmlDialogElement>() {
+            let was_opened = dialog.open() || dialog.has_attribute("data-nve-opened");
+            if dialog.open() {
+                dialog.close();
+            }
+            if was_opened {
+                let _ = dialog.remove_attribute("data-nve-opened");
+                restore_dialog_focus(dialog);
+            }
+        }
+    }
+
     /// `showModal()` / `show()` / `close()`. A disconnected dialog is left untouched (an `open`
     /// attribute would show it non-modally once inserted; `showModal()` throws): the commit
     /// re-syncs it in Step 6 once it is connected, moved, or retagged.
@@ -156,8 +202,13 @@ export function nve_toggle_event_closed(ev) {
             return;
         }
         if !open {
+            let was_opened = dialog.open() || dialog.has_attribute("data-nve-opened");
             if dialog.open() {
                 dialog.close();
+            }
+            if was_opened {
+                let _ = dialog.remove_attribute("data-nve-opened");
+                restore_dialog_focus(dialog);
             }
             return;
         }
@@ -168,11 +219,19 @@ export function nve_toggle_event_closed(ev) {
                 dialog.close();
             }
             let _ = dialog.show_modal();
+            let _ = dialog.set_attribute("data-nve-opened", "true");
+            if let Ok(Some(target)) = dialog.query_selector("[autofocus]")
+                && let Some(html_el) = target.dyn_ref::<web_sys::HtmlElement>()
+            {
+                let _ = html_el.focus();
+            }
         } else if !modal && is_modal {
             dialog.close();
             dialog.show();
+            let _ = dialog.set_attribute("data-nve-opened", "true");
         } else if !dialog.open() {
             dialog.show();
+            let _ = dialog.set_attribute("data-nve-opened", "true");
         }
     }
 

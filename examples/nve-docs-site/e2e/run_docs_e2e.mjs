@@ -19,6 +19,7 @@ import path from "node:path";
 import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { runThemeScenarios } from "./theme_e2e.mjs";
+import { runPass2Scenarios } from "./pass2_e2e.mjs";
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -942,6 +943,7 @@ async function run() {
     // -----------------------------------------------------------------------
     // 4. LIVE LAZY-LOADED WASM EXAMPLE APPS (/examples/studio/ & /examples/kitchen-sink/)
     // -----------------------------------------------------------------------
+    await runPass2Scenarios({ createPageCdp, debugPort: chrome.debugPort, origin, shotsDir, path, assert });
     await runThemeScenarios({ createPageCdp, debugPort: chrome.debugPort, origin, shotsDir, path, assert });
 
     console.log("==> [4/5] Verifying lazy-loaded live WASM example apps (/examples/studio/ & /examples/kitchen-sink/)...");

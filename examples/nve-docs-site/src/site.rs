@@ -3,11 +3,23 @@
 use std::sync::{Arc, OnceLock};
 
 use nve_docs::{DocsNavSection, DocsSiteConfig};
-use nve_mdx::{CompileOptions, CompiledSite, SiteSource, compile_site};
+use nve_mdx::{
+    CompiledSite, SearchIndex, SiteSource, build_navigation, compile_document,
+    route_from_source_path,
+};
 
 include!(concat!(
     env!("OUT_DIR"),
     "/embedded_docs_content.generated.rs"
+));
+
+/// Pre-encoded binary `search.nve-idx` generated at compile time by `build.rs` for native/SSR
+/// hosts. Browser `wasm32` builds avoid duplicating the ~489 KiB index inside `.wasm` and fetch
+/// `/search.nve-idx` asynchronously at hydration time instead.
+#[cfg(not(target_arch = "wasm32"))]
+pub const EMBEDDED_SEARCH_INDEX_BYTES: &[u8] = include_bytes!(concat!(
+    env!("OUT_DIR"),
+    "/embedded_search_index.generated.nve-idx"
 ));
 
 /// Official repository URL used by navbar links and "Edit this page" links.
@@ -32,11 +44,33 @@ pub fn embedded_site_source() -> SiteSource {
 }
 
 /// Returns the cached, pre-compiled [`CompiledSite`] for the official `docs/content/` tree.
+///
+/// Decodes the build-time encoded [`EMBEDDED_SEARCH_INDEX_BYTES`] directly so WASM never runs
+/// `SearchIndex::build` on the client main thread.
 pub fn embedded_compiled_site() -> Arc<CompiledSite> {
     static SITE: OnceLock<Arc<CompiledSite>> = OnceLock::new();
     Arc::clone(SITE.get_or_init(|| {
         let source = embedded_site_source();
-        Arc::new(compile_site(&source, &CompileOptions::default()))
+        let mut pages = Vec::new();
+        for (rel_path, content) in source.doc_files() {
+            let route = route_from_source_path(rel_path);
+            let page = compile_document(&route, rel_path, content);
+            if !page.frontmatter.draft {
+                pages.push(page);
+            }
+        }
+        let (nav, prev_next) = build_navigation(&source, &pages);
+        #[cfg(not(target_arch = "wasm32"))]
+        let search_index = SearchIndex::decode(EMBEDDED_SEARCH_INDEX_BYTES)
+            .unwrap_or_default();
+        #[cfg(target_arch = "wasm32")]
+        let search_index = SearchIndex::default();
+        Arc::new(CompiledSite {
+            pages,
+            nav,
+            prev_next,
+            search_index,
+        })
     }))
 }
 

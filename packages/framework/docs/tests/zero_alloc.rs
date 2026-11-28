@@ -10,13 +10,15 @@ use std::sync::{Arc, Mutex};
 use dioxus_core::Element;
 use nve_dioxus::prelude::*;
 use nve_docs::{
-    callout_tone, default_component_registry, docs_theme_config, snapshot_appearance, syntax_color,
-    DocsAppState, DocsRoute, DocsSiteConfig, DocsViewport, PlaygroundMeta, PlaygroundRegistry,
-    ThemeModeCell,
+    active_heading_for_scroll, callout_tone, default_component_registry, docs_theme_config,
+    search_match_segments, snapshot_appearance, syntax_color, DocsAppState, DocsRoute,
+    DocsSiteConfig, DocsViewport, PlaygroundMeta, PlaygroundRegistry, ThemeModeCell,
 };
 use nve_host_services::MemoryHostServices;
 use nve_interop::ContrastLevel;
-use nve_mdx::{compile_site_with_validation, CalloutKind, CompileOptions, SiteSource, TokenKind};
+use nve_mdx::{
+    compile_site_with_validation, CalloutKind, CompileOptions, SearchHitRef, SiteSource, TokenKind,
+};
 use nve_system_env::{ColorScheme, ThemeSnapshot};
 use nve_ui::{Appearance, ThemeMode};
 
@@ -234,5 +236,79 @@ fn docs_state_viewport_search_cursor_and_registry_lookups_are_zero_alloc() {
     assert_eq!(
         allocs, 0,
         "DocsAppState viewport/search-cursor/theme & PlaygroundRegistry lookup must allocate 0 bytes (got {allocs})"
+    );
+}
+
+#[test]
+fn query_search_into_scroll_spy_and_match_segments_are_zero_alloc() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    let mut src = SiteSource::new();
+    src.insert(
+        "index.mdx",
+        "---\ntitle: \"Native View Engine\"\ndescription: \"Binary ABI and interactive Button & Tabs guide.\"\n---\n\n# Native View Engine\n\n## Architecture Overview\n\nBinary ABI frames.\n\n## Interactive Button Guide\n\nComposable Button and Tabs components.\n",
+    );
+    src.insert(
+        "layout.mdx",
+        "---\ntitle: \"Layout Engine\"\ndescription: \"Taffy Flexbox and Grid over NodeStore.\"\n---\n\n# Layout Engine\n\n## Flexbox Pipeline\n\nZero mirror trees.\n",
+    );
+    let (site, diags) = compile_site_with_validation(
+        &src,
+        &CompileOptions::default(),
+        &default_component_registry(),
+    );
+    assert!(diags.is_empty(), "zero-alloc site diagnostics: {diags:?}");
+    let site = Arc::new(site);
+
+    let state = DocsAppState::new(
+        DocsSiteConfig::new("NVE Docs"),
+        site,
+        Arc::new(PlaygroundRegistry::new()),
+        Arc::new(MemoryHostServices::new()),
+        DocsRoute::root(),
+        DocsViewport::desktop_default(),
+    );
+
+    let mut hits: Vec<SearchHitRef<'_>> = Vec::with_capacity(16);
+    let mut segments: Vec<(&str, bool)> = Vec::with_capacity(16);
+    let headings = [
+        ("architecture-overview", -240.0_f32),
+        ("interactive-button-guide", 48.0_f32),
+        ("flexbox-pipeline", 420.0_f32),
+    ];
+
+    // Warm buffers once before measuring steady-state allocations.
+    state.query_search_into("button", 8, &mut hits);
+    search_match_segments("Interactive Button & Tabs Guide", "button tabs", &mut segments);
+
+    let (summary, allocs) = measure_allocs(|| {
+        let mut total_hits = 0usize;
+        let mut total_segs = 0usize;
+        let mut active_len = 0usize;
+        for _ in 0..32 {
+            state.query_search_into(black_box("button"), 8, &mut hits);
+            total_hits += hits.len();
+            state.query_search_into(black_box(""), 8, &mut hits);
+            total_hits += hits.len();
+            search_match_segments(
+                black_box("Interactive Button & Tabs Guide"),
+                black_box("button tabs"),
+                &mut segments,
+            );
+            total_segs += segments.len();
+            if let Some(active) = active_heading_for_scroll(black_box(&headings), 80.0, false) {
+                active_len += active.len();
+            }
+            if let Some(bottom) = active_heading_for_scroll(black_box(&headings), 80.0, true) {
+                active_len += bottom.len();
+            }
+        }
+        black_box((total_hits, total_segs, active_len))
+    });
+
+    assert!(summary.0 > 0 && summary.1 > 0 && summary.2 > 0);
+    assert_eq!(
+        allocs, 0,
+        "query_search_into / active_heading_for_scroll / search_match_segments must allocate 0 bytes (got {allocs})"
     );
 }

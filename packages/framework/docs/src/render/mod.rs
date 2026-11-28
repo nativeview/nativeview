@@ -17,9 +17,10 @@ pub use live_demo::LiveDemoView;
 use dioxus_core_macro::Props;
 use nve_dioxus::prelude::*;
 use nve_mdx::{Block, CompiledPage};
-
+use nve_ui::Separator;
 use nve_web_html::{DataAttrList, HtmlDataAttrs, HtmlSemantics, SemanticElement};
 
+use crate::shell::Breadcrumbs;
 use crate::state::use_docs_state;
 
 #[inline]
@@ -60,6 +61,19 @@ pub fn DocsArticle(page: CompiledPage) -> Element {
 
     let page_badge = page.frontmatter.badge.clone();
     let page_tags = page.frontmatter.tags.clone();
+    let h1_style = TypedStyle::new()
+        .font_size(theme.typography.display_sm.size)
+        .font_weight(700)
+        .line_height_ratio(theme.typography.title.line_height)
+        .color(theme.text.primary)
+        .at(
+            MediaQuery::max_width(639),
+            RowPatch::new().font_size(theme.typography.heading.size),
+        );
+    let lead_style = TypedStyle::new()
+        .font_size(theme.typography.docs_body.size)
+        .line_height_ratio(theme.typography.docs_body.line_height)
+        .color(theme.text.secondary);
 
     rsx! {
         view {
@@ -69,17 +83,15 @@ pub fn DocsArticle(page: CompiledPage) -> Element {
             nve_table: html_data_attrs(vec![("route".to_owned(), public_route.to_string())]),
             nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(18.0),
 
-            // Article header (badge, H1 title, description, tags)
+            // Clean borderless article header: breadcrumb + badge + H1 + lead + Separator
             view {
                 test_id: "docs-article-header",
                 nve_style: TypedStyle::new()
                     .width_pct(100.0)
                     .flex_col()
-                    .gap(10.0)
-                    .padding_xy(18.0, 8.0)
-                    .border(1.0, theme.border.default)
-                    .radius(10.0)
-                    .bg(theme.surface.base),
+                    .gap(10.0),
+
+                Breadcrumbs {}
 
                 if let Some(badge_txt) = page_badge {
                     view {
@@ -103,7 +115,7 @@ pub fn DocsArticle(page: CompiledPage) -> Element {
                     accessibility_role: "heading",
                     "aria-level": "1",
                     text {
-                        nve_style: TypedStyle::new().font_size(32.0).font_weight(700).color(theme.text.primary),
+                        nve_style: h1_style,
                         "{page.title}"
                     }
                 }
@@ -111,14 +123,14 @@ pub fn DocsArticle(page: CompiledPage) -> Element {
                 if !page.description.is_empty() {
                     text {
                         test_id: "docs-page-description",
-                        nve_style: TypedStyle::new().font_size(15.0).color(theme.text.secondary),
+                        nve_style: lead_style,
                         "{page.description}"
                     }
                 }
 
                 if !page_tags.is_empty() {
                     view {
-                        nve_style: TypedStyle::new().flex_row().gap(6.0).padding_y(2.0),
+                        nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0).padding_y(2.0),
                         for tag in page_tags {
                             view {
                                 key: "tag-{tag}",
@@ -135,6 +147,8 @@ pub fn DocsArticle(page: CompiledPage) -> Element {
                         }
                     }
                 }
+
+                Separator {}
             }
 
             // Rendered MDX AST blocks

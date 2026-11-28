@@ -1,9 +1,10 @@
-//! Left navigation sidebar (`accessibility_role: "navigation"`, `260px` desktop / mobile slide-over drawer).
+//! Left navigation sidebar (`accessibility_role: "navigation"`, `260px` desktop / `nve_ui::Sheet`
+//! mobile slide-over drawer).
 
 use dioxus_core_macro::Props;
-use nve_ui::accent_indicator;
 use nve_dioxus::prelude::*;
 use nve_mdx::NavNode;
+use nve_ui::{accent_indicator, with_subtle_nav_states, Orientation, Separator, Sheet, SheetSide};
 
 use crate::route::DocsRoute;
 use crate::state::{navigate_to, use_docs_state};
@@ -26,7 +27,8 @@ pub fn route_test_id_slug(route: &str) -> String {
         .collect()
 }
 
-/// Left sidebar rendered inline at `260px` on desktop (`>= 960pt`) or as a slide-over overlay on mobile.
+/// Left sidebar rendered inline at `260px` on desktop (`>= 960pt`) or as a left-anchored
+/// [`nve_ui::Sheet`] top-layer modal drawer on mobile.
 #[component]
 pub fn DocsSidebar(mobile_overlay: bool) -> Element {
     let mut state = use_docs_state();
@@ -35,143 +37,133 @@ pub fn DocsSidebar(mobile_overlay: bool) -> Element {
     let nav_items = snap.site.nav.items.clone();
     let sections = snap.config.sections.clone();
     let active_route = snap.active_route.as_str().to_string();
+    let active_section_id = snap
+        .config
+        .active_section_for(&active_route)
+        .map(|s| s.id.clone());
     let base_path = snap.config.base_path.clone();
+    let mobile_open = snap.mobile_drawer_open;
     drop(snap);
 
-    let desktop_show_on = (!mobile_overlay).then(|| ShowOn(MediaQuery::min_width(960)));
+    let nav_list = rsx! {
+        // Show section tabs inside mobile drawer
+        if mobile_overlay && !sections.is_empty() {
+            view {
+                nve_style: TypedStyle::new()
+                    .flex_col()
+                    .gap(4.0)
+                    .padding_xy(8.0, 6.0)
+                    .border(1.0, theme.border.default)
+                    .radius(8.0)
+                    .bg(theme.surface.subtle),
+                for sec in sections {
+                    {
+                        let sec_route = DocsRoute::new(&sec.default_route);
+                        let sec_href = sec_route.href(&base_path);
+                        let is_active = active_section_id.as_deref() == Some(sec.id.as_str());
+                        let fg = if is_active { theme.text.link } else { theme.text.primary };
+                        let sec_style = with_subtle_nav_states(
+                            TypedStyle::new()
+                                .flex_row()
+                                .justify_content(FlexJustify::SpaceBetween)
+                                .align_items(FlexAlign::Center)
+                                .padding_xy(6.0, 5.0)
+                                .radius(6.0),
+                            &theme,
+                            is_active,
+                        );
+                        rsx! {
+                            pressable {
+                                key: "mobile-sec-{sec.id}",
+                                test_id: "docs-mobile-section-{sec.id}",
+                                accessibility_role: "link",
+                                "href": "{sec_href}",
+                                nve_style: sec_style,
+                                onpress: move |_| {
+                                    navigate_to(state, sec_route.clone());
+                                },
+                                text {
+                                    nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(fg),
+                                    "{sec.label}"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
-    let panel = rsx! {
+        for (idx, node) in nav_items.into_iter().enumerate() {
+            SidebarNodeView {
+                key: "nav-root-{idx}",
+                node: node,
+                depth: 0,
+            }
+        }
+    };
+
+    if mobile_overlay {
+        return rsx! {
+            Sheet {
+                open: mobile_open,
+                side: SheetSide::Left,
+                width_px: 300.0,
+                title: Some("Navigation".to_owned()),
+                close_label: Some("Close".to_owned()),
+                close_test_id: Some("docs-sidebar-close".to_owned()),
+                accessibility_label: Some("Documentation sidebar".to_owned()),
+                previous_focus: Some("docs-mobile-menu-toggle".to_owned()),
+                close_on_escape: true,
+                close_on_backdrop: true,
+                test_id: Some("docs-sidebar-drawer".to_owned()),
+                on_close: move |_| {
+                    state.write().set_mobile_drawer(false);
+                },
+                view {
+                    accessibility_role: "navigation",
+                    accessibility_label: "Documentation navigation",
+                    nve_style: TypedStyle::new()
+                        .width_pct(100.0)
+                        .flex_col()
+                        .padding(14.0)
+                        .gap(6.0),
+                    {nav_list}
+                }
+            }
+        };
+    }
+
+    rsx! {
         view {
-            test_id: if mobile_overlay { "docs-sidebar-drawer" } else { "docs-sidebar-desktop" },
-            nve_show_on: desktop_show_on,
+            test_id: "docs-sidebar-desktop",
+            nve_show_on: ShowOn(MediaQuery::min_width(960)),
             accessibility_role: "navigation",
             accessibility_label: "Documentation sidebar",
             nve_style: TypedStyle::new()
                 .width_px(260.0)
                 .height_pct(100.0)
                 .flex_shrink(0.0)
-                .flex_col()
-                .bg(theme.surface.base)
-                .border(1.0, theme.border.default),
-
-            if mobile_overlay {
-                view {
-                    nve_style: TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_row()
-                        .justify_content(FlexJustify::SpaceBetween)
-                        .align_items(FlexAlign::Center)
-                        .padding_xy(14.0, 12.0)
-                        .border(1.0, theme.border.default),
-                    text {
-                        nve_style: TypedStyle::new().font_size(13.0).font_weight(700).color(theme.text.primary),
-                        "Navigation"
-                    }
-                    pressable {
-                        test_id: "docs-sidebar-close",
-                        accessibility_role: "button",
-                        accessibility_label: "Close navigation drawer",
-                        nve_style: TypedStyle::new()
-                            .padding_xy(8.0, 4.0)
-                            .radius(6.0)
-                            .bg(theme.surface.subtle)
-                            .border(1.0, theme.border.default),
-                        onpress: move |_| {
-                            state.write().set_mobile_drawer(false);
-                        },
-                        text {
-                            nve_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
-                            "Close"
-                        }
-                    }
-                }
-            }
+                .flex_row()
+                .bg(theme.surface.base),
 
             scrollview {
                 test_id: "docs-sidebar-scroll",
-                nve_style: TypedStyle::new().flex_grow(1.0).width_pct(100.0).flex_col().padding(14.0).gap(6.0),
-
-                // Show section tabs inside mobile drawer
-                if mobile_overlay && !sections.is_empty() {
-                    view {
-                        nve_style: TypedStyle::new()
-                            .flex_col()
-                            .gap(4.0)
-                            .padding_xy(8.0, 6.0)
-                            .border(1.0, theme.border.default)
-                            .radius(8.0)
-                            .bg(theme.surface.subtle),
-                        for sec in sections {
-                            {
-                                let sec_route = DocsRoute::new(&sec.default_route);
-                                let sec_href = sec_route.href(&base_path);
-                                let is_active = sec.matches_route(&active_route);
-                                let fg = if is_active { theme.text.link } else { theme.text.primary };
-                                rsx! {
-                                    pressable {
-                                        key: "mobile-sec-{sec.id}",
-                                        test_id: "docs-mobile-section-{sec.id}",
-                                        accessibility_role: "link",
-                                        "href": "{sec_href}",
-                                        nve_style: TypedStyle::new()
-                                            .flex_row()
-                                            .justify_content(FlexJustify::SpaceBetween)
-                                            .align_items(FlexAlign::Center)
-                                            .padding_xy(6.0, 5.0)
-                                            .radius(6.0),
-                                        onpress: move |_| {
-                                            navigate_to(state, sec_route.clone());
-                                        },
-                                        text {
-                                            nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(fg),
-                                            "{sec.label}"
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                for (idx, node) in nav_items.into_iter().enumerate() {
-                    SidebarNodeView {
-                        key: "nav-root-{idx}",
-                        node: node,
-                        depth: 0,
-                    }
-                }
-            }
-        }
-    };
-
-    if mobile_overlay {
-        rsx! {
-            view {
-                test_id: "docs-sidebar-overlay",
-                nve_show_on: ShowOn(MediaQuery::max_width(959)),
                 nve_style: TypedStyle::new()
-                    .width_pct(100.0)
+                    .flex_grow(1.0)
+                    .flex_shrink(1.0)
+                    .min_width_px(0.0)
                     .height_pct(100.0)
-                    .flex_row()
-                    .z_index(400)
-                    .bg(theme.scrim),
-                {panel}
-                pressable {
-                    test_id: "docs-sidebar-backdrop",
-                    accessibility_role: "presentation",
-                    accessibility_label: "Dismiss navigation drawer",
-                    nve_style: TypedStyle::new()
-                        .flex_grow(1.0)
-                        .height_pct(100.0)
-                        .bg(ColorRgba::TRANSPARENT),
-                    onpress: move |_| {
-                        state.write().set_mobile_drawer(false);
-                    },
-                }
+                    .flex_col()
+                    .padding(14.0)
+                    .gap(6.0),
+                {nav_list}
+            }
+
+            Separator {
+                orientation: Orientation::Vertical,
+                nve_style: Some(TypedStyle::new().flex_shrink(0.0)),
             }
         }
-    } else {
-        panel
     }
 }
 
@@ -191,9 +183,7 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
             rsx! {
                 view {
                     nve_style: TypedStyle::new().width_pct(100.0).padding_y(6.0).gap(4.0),
-                    view {
-                        nve_style: TypedStyle::new().width_pct(100.0).height_px(1.0).bg(theme.border.default),
-                    }
+                    Separator {}
                     if let Some(lbl) = title {
                         text {
                             nve_style: TypedStyle::new()
@@ -231,6 +221,20 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
             } else {
                 ColorRgba::TRANSPARENT
             };
+            let item_style = with_subtle_nav_states(
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .flex_row()
+                    .align_items(FlexAlign::Center)
+                    .justify_content(FlexJustify::SpaceBetween)
+                    .padding_xy(8.0, 6.0)
+                    .gap(8.0)
+                    .radius(6.0)
+                    .bg(bg)
+                    .margin(0.0),
+                &theme,
+                is_active,
+            );
 
             rsx! {
                 pressable {
@@ -238,16 +242,7 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                     accessibility_role: "link",
                     aria_selected: if is_active { Some("true".to_string()) } else { None },
                     "href": "{href}",
-                    nve_style: TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_row()
-                        .align_items(FlexAlign::Center)
-                        .justify_content(FlexJustify::SpaceBetween)
-                        .padding_xy(8.0, 6.0)
-                        .gap(8.0)
-                        .radius(6.0)
-                        .bg(bg)
-                        .margin(0.0),
+                    nve_style: item_style,
                     onpress: move |_| {
                         navigate_to(state, target.clone());
                     },
@@ -287,17 +282,22 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
             title, href, badge, ..
         } => {
             drop(snap);
+            let ext_style = with_subtle_nav_states(
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .flex_row()
+                    .align_items(FlexAlign::Center)
+                    .justify_content(FlexJustify::SpaceBetween)
+                    .padding_xy(10.0, 6.0)
+                    .radius(6.0),
+                &theme,
+                false,
+            );
             rsx! {
                 pressable {
                     accessibility_role: "link",
                     "href": "{href}",
-                    nve_style: TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_row()
-                        .align_items(FlexAlign::Center)
-                        .justify_content(FlexJustify::SpaceBetween)
-                        .padding_xy(10.0, 6.0)
-                        .radius(6.0),
+                    nve_style: ext_style,
                     text {
                         nve_style: TypedStyle::new().font_size(13.0).color(theme.text.secondary),
                         "{title} ↗"
@@ -346,51 +346,118 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                 theme.text.primary
             };
             let folder_tid = format!("docs-sidebar-folder-{slug}");
+            let toggle_tid = format!("docs-nav-toggle-{slug}");
             let slug_for_toggle = slug.clone();
+            let slug_for_title = slug.clone();
+
+            let toggle_btn_style = with_subtle_nav_states(
+                TypedStyle::new()
+                    .padding_xy(6.0, 5.0)
+                    .radius(6.0)
+                    .flex_shrink(0.0)
+                    .justify_content(FlexJustify::Center)
+                    .align_items(FlexAlign::Center),
+                &theme,
+                false,
+            );
+
+            let title_bg = if is_index_active {
+                theme.status.accent.subtle
+            } else {
+                ColorRgba::TRANSPARENT
+            };
+            let title_btn_style = with_subtle_nav_states(
+                TypedStyle::new()
+                    .flex_grow(1.0)
+                    .min_width_px(0.0)
+                    .flex_row()
+                    .align_items(FlexAlign::Center)
+                    .justify_content(FlexJustify::SpaceBetween)
+                    .padding_xy(6.0, 6.0)
+                    .gap(6.0)
+                    .radius(6.0)
+                    .bg(title_bg),
+                &theme,
+                is_index_active,
+            );
 
             rsx! {
                 view {
                     nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(2.0).padding_y(4.0),
-                    pressable {
+                    view {
                         test_id: "{folder_tid}",
-                        accessibility_role: "button",
-                        aria_expanded: "{expanded_str}",
-                        "href": index_href.unwrap_or_default(),
                         nve_style: TypedStyle::new()
                             .width_pct(100.0)
                             .flex_row()
                             .align_items(FlexAlign::Center)
-                            .justify_content(FlexJustify::SpaceBetween)
-                            .padding_xy(8.0, 6.0)
-                            .radius(6.0),
-                        onpress: move |_| {
-                            if let Some(ref route) = mapped_index_route {
-                                navigate_to(state, route.clone());
-                            } else {
+                            .gap(2.0),
+
+                        pressable {
+                            test_id: "{toggle_tid}",
+                            accessibility_role: "button",
+                            accessibility_label: "Toggle {title} section",
+                            aria_expanded: "{expanded_str}",
+                            nve_style: toggle_btn_style,
+                            onpress: move |_| {
                                 state.write().toggle_folder(&slug_for_toggle);
-                            }
-                        },
-                        view {
-                            nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0),
+                            },
                             text {
                                 nve_style: TypedStyle::new().font_size(11.0).color(theme.text.secondary),
                                 "{chevron}"
                             }
-                            text {
-                                nve_style: TypedStyle::new().font_size(12.0).font_weight(700).color(header_fg),
-                                "{title}"
-                            }
                         }
-                        if let Some(badge_text) = badge {
-                            view {
-                                nve_style: TypedStyle::new()
-                                    .padding_xy(6.0, 1.0)
-                                    .radius(999.0)
-                                    .bg(theme.surface.subtle)
-                                    .border(1.0, theme.border.default),
+
+                        if let (Some(route), Some(href)) = (mapped_index_route, index_href) {
+                            pressable {
+                                accessibility_role: "link",
+                                aria_selected: if is_index_active { Some("true".to_string()) } else { None },
+                                "href": "{href}",
+                                nve_style: title_btn_style,
+                                onpress: move |_| {
+                                    navigate_to(state, route.clone());
+                                },
                                 text {
-                                    nve_style: TypedStyle::new().font_size(10.0).font_weight(600).color(theme.status.info.text),
-                                    "{badge_text}"
+                                    nve_style: TypedStyle::new().font_size(12.0).font_weight(700).color(header_fg),
+                                    "{title}"
+                                }
+                                if let Some(badge_text) = badge {
+                                    view {
+                                        nve_style: TypedStyle::new()
+                                            .padding_xy(6.0, 1.0)
+                                            .radius(999.0)
+                                            .bg(theme.surface.subtle)
+                                            .border(1.0, theme.border.default),
+                                        text {
+                                            nve_style: TypedStyle::new().font_size(10.0).font_weight(600).color(theme.status.info.text),
+                                            "{badge_text}"
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            pressable {
+                                accessibility_role: "button",
+                                aria_expanded: "{expanded_str}",
+                                nve_style: title_btn_style,
+                                onpress: move |_| {
+                                    state.write().toggle_folder(&slug_for_title);
+                                },
+                                text {
+                                    nve_style: TypedStyle::new().font_size(12.0).font_weight(700).color(header_fg),
+                                    "{title}"
+                                }
+                                if let Some(badge_text) = badge {
+                                    view {
+                                        nve_style: TypedStyle::new()
+                                            .padding_xy(6.0, 1.0)
+                                            .radius(999.0)
+                                            .bg(theme.surface.subtle)
+                                            .border(1.0, theme.border.default),
+                                        text {
+                                            nve_style: TypedStyle::new().font_size(10.0).font_weight(600).color(theme.status.info.text),
+                                            "{badge_text}"
+                                        }
+                                    }
                                 }
                             }
                         }

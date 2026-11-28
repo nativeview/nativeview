@@ -8,16 +8,18 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod config;
+pub mod hooks;
 pub mod registry;
 pub mod render;
 pub mod route;
+pub mod search_helpers;
 pub mod shell;
 pub mod state;
 pub mod theme;
 
 use std::sync::Arc;
 
-use dioxus_core::{consume_context, provide_context, use_hook};
+use dioxus_core::{consume_context, provide_context, use_drop, use_hook};
 use nve_abi::SurfaceId;
 use nve_dioxus::DioxusSurface;
 use nve_dioxus::prelude::*;
@@ -31,10 +33,14 @@ pub use registry::{
     PlaygroundRenderer, default_component_registry,
 };
 pub use route::DocsRoute;
-pub use shell::{Breadcrumbs, DocsNavbar, DocsShell, DocsSidebar, DocsToc, PageFooter, SearchModal};
+pub use search_helpers::{active_heading_for_scroll, search_match_segments};
+pub use shell::{
+    Breadcrumbs, DocsNavbar, DocsShell, DocsSidebar, DocsToc, DocsTocMobile, PageFooter,
+    SearchModal,
+};
 pub use state::{
-    DocsAppState, DocsState, DocsViewport, MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT, navigate_to,
-    navigate_to_target, use_docs_state,
+    DocsAppState, DocsState, DocsStateHandle, DocsViewport, MOBILE_BREAKPOINT_PT,
+    SearchIndexSource, TOC_BREAKPOINT_PT, navigate_to, navigate_to_target, use_docs_state,
 };
 pub use theme::{
     CalloutTone, ThemeModeCell, callout_tone, docs_theme_config, snapshot_appearance, syntax_color,
@@ -52,7 +58,16 @@ pub use theme::{
 pub fn DocsApp() -> Element {
     let initial = use_hook(consume_context::<DocsAppState>);
     let initial_route = initial.active_route.clone();
-    let state_sig = use_hook(move || provide_context(DocsState::new_maybe_sync(initial)));
+    let state_handle = initial.config.state_handle.clone();
+    let state_sig = use_hook(move || {
+        let sig = provide_context(DocsState::new_maybe_sync(initial));
+        state_handle.bind(sig);
+        sig
+    });
+    let drop_handle = state_sig.peek().config.state_handle.clone();
+    use_drop(move || {
+        drop_handle.unbind_if_same(state_sig);
+    });
     state::use_follow_os_appearance(state_sig);
 
     let renderer = RouteRenderer::new(move |route: &DocsRoute| {

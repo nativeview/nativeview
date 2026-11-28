@@ -256,11 +256,17 @@ pub fn Dialog(
 
     let active_focus = trap.read().active().map(str::to_owned);
     let controlled = on_open_change.is_some();
+    let mut dialog_data = Vec::new();
+    if let Some(ref pf) = previous_focus
+        && !pf.is_empty()
+    {
+        dialog_data.push(("nve-return-focus".to_owned(), pf.clone()));
+    }
     let dialog_table = super::html_tables::html_dialog_table(
         open,
         closedby.to_owned(),
         OverlaySpec::modal(open, close_on_backdrop),
-        Vec::new(),
+        dialog_data,
     );
     let close_invoker = super::html_tables::html_invoker_table(
         Some("button".to_owned()),

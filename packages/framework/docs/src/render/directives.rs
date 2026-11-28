@@ -1,15 +1,15 @@
 //! Fenced `:::` directives (`callout`, `tabs`, `steps`, `cards`, `demo`, and custom directives).
 
 use dioxus_core_macro::Props;
-use crate::theme::callout_tone;
-use nve_ui::accent_indicator;
 use nve_dioxus::prelude::*;
 use nve_mdx::{Block, CalloutKind, CardItem, DirectiveBlock, StepItem, TabItem};
+use nve_ui::{with_pressable_states, TabList, TabPanel, TabTrigger, TabsRoot};
 
 use crate::render::blocks::BlocksView;
 use crate::render::live_demo::LiveDemoView;
 use crate::route::DocsRoute;
 use crate::state::{navigate_to_target, use_docs_state};
+use crate::theme::callout_tone;
 
 /// Renders any fenced `:::` [`DirectiveBlock`].
 #[component]
@@ -110,17 +110,10 @@ pub fn CalloutView(
         view {
             test_id: "docs-callout-{scope_key}",
             accessibility_role: "note",
-            nve_table: {
-                let kind_str = kind.as_str().to_owned();
-                nve_dioxus::table_attr_fn(move |tx, node| {
-                    tx.edit::<nve_web_html::HtmlDataAttrs>(node).entries(Some(
-                        nve_web_html::DataAttrList::from_pairs(vec![(
-                            "data-callout-kind".to_owned(),
-                            kind_str.clone(),
-                        )]),
-                    ));
-                })
-            },
+            nve_table: crate::render::html_data_attrs(vec![(
+                "callout-kind".to_owned(),
+                kind.as_str().to_owned(),
+            )]),
             nve_style: TypedStyle::new()
                 .width_pct(100.0)
                 .flex_row()
@@ -164,7 +157,8 @@ pub fn CalloutView(
     }
 }
 
-/// Interactive tabbed panel shared by `:::tabs`, `<Tabs>`, and `<CodeGroup>`.
+/// Interactive tabbed panel backed by `nve_ui::{TabsRoot, TabList, TabTrigger, TabPanel}`
+/// with full WAI-ARIA `ArrowLeft`/`ArrowRight`/`Home`/`End` roving focus.
 #[component]
 pub fn TabsDirectiveView(
     items: Vec<TabItem>,
@@ -180,101 +174,55 @@ pub fn TabsDirectiveView(
         .filter(|d| items.iter().any(|it| it.label == *d))
         .unwrap_or_else(|| items[0].label.clone());
     let snap = state.read();
-    let theme = snap.theme();
     let active_label = snap.active_tab(&group_key, &fallback_label);
     drop(snap);
 
-    let active_blocks = items
-        .iter()
-        .find(|it| it.label == active_label)
-        .or_else(|| items.first())
-        .map(|it| it.blocks.clone())
-        .unwrap_or_default();
-
     let clean_key = sanitize_tid(&group_key);
+    let group_for_change = group_key.clone();
 
     rsx! {
-        view {
-            test_id: "docs-tabs-{clean_key}",
-            nve_style: TypedStyle::new()
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .flex_col()
-                .radius(10.0)
-                .border(1.0, theme.border.default)
-                .bg(theme.surface.base),
-
-            view {
-                accessibility_role: "tablist",
-                nve_style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_row()
-                    .flex_wrap(FlexWrap::Wrap)
-                    .align_items(FlexAlign::Center)
-                    .gap(4.0)
-                    .padding(6.0)
-                    .bg(theme.surface.subtle)
-                    .border(1.0, theme.border.default),
+        TabsRoot {
+            value: Some(active_label.clone()),
+            default_value: fallback_label,
+            id_prefix: Some(format!("docs-tabs-{clean_key}")),
+            test_id: Some(format!("docs-tabs-{clean_key}")),
+            on_change: move |next: String| {
+                state.write().set_active_tab(group_for_change.clone(), next);
+            },
+            TabList {
+                accessibility_label: Some("Content tabs".to_owned()),
+                nve_style: Some(TypedStyle::new().width_pct(100.0).flex_wrap(FlexWrap::Wrap)),
                 for (idx, item) in items.iter().enumerate() {
                     {
-                        let is_selected = item.label == active_label;
-                        let bg = if is_selected { theme.status.accent.subtle } else { ColorRgba::TRANSPARENT };
-                        let fg = if is_selected { theme.text.link } else { theme.text.secondary };
-                        let border_c = if is_selected { accent_indicator(&theme) } else { ColorRgba::TRANSPARENT };
-                        let sel_attr = if is_selected { "true" } else { "false" };
                         let label = item.label.clone();
-                        let label_for_press = label.clone();
-                        let group_for_press = group_key.clone();
                         let trigger_tid = format!("docs-tab-{clean_key}-{idx}");
-                        let label_tid = format!("docs-tab-label-{}", sanitize_tid(&label));
-
                         rsx! {
-                            pressable {
+                            TabTrigger {
                                 key: "{clean_key}-tab-{idx}",
-                                test_id: "{trigger_tid}",
-                                accessibility_role: "tab",
-                                aria_selected: "{sel_attr}",
-                                nve_table: {
-                                    let lbl = label_tid.clone();
-                                    nve_dioxus::table_attr_fn(move |tx, node| {
-                                        tx.edit::<nve_web_html::HtmlDataAttrs>(node).entries(Some(
-                                            nve_web_html::DataAttrList::from_pairs(vec![(
-                                                "data-tab-label".to_owned(),
-                                                lbl.clone(),
-                                            )]),
-                                        ));
-                                    })
-                                },
-                                nve_style: TypedStyle::new()
-                                    .padding_xy(10.0, 6.0)
-                                    .radius(6.0)
-                                    .bg(bg)
-                                    .border(1.0, border_c),
-                                onpress: move |_| {
-                                    state.write().set_active_tab(group_for_press.clone(), label_for_press.clone());
-                                },
-                                text {
-                                    nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(fg),
-                                    "{label}"
-                                }
+                                value: label.clone(),
+                                test_id: Some(trigger_tid),
+                                "{label}"
                             }
                         }
                     }
                 }
             }
-
-            view {
-                test_id: "docs-tab-panel-{clean_key}",
-                accessibility_role: "tabpanel",
-                nve_style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .min_width_px(0.0)
-                    .flex_col()
-                    .padding(14.0)
-                    .gap(10.0),
-                BlocksView {
-                    blocks: active_blocks,
-                    scope_prefix: format!("{clean_key}-panel-{active_label}"),
+            for (idx, item) in items.into_iter().enumerate() {
+                {
+                    let label = item.label;
+                    let panel_tid = format!("docs-tab-panel-{clean_key}");
+                    let scope_prefix = format!("{clean_key}-panel-{label}");
+                    rsx! {
+                        TabPanel {
+                            key: "{clean_key}-panel-{idx}",
+                            value: label,
+                            test_id: Some(panel_tid),
+                            BlocksView {
+                                blocks: item.blocks,
+                                scope_prefix: scope_prefix,
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -348,20 +296,20 @@ pub fn CardsGridView(items: Vec<CardItem>, scope_key: String) -> Element {
     let state = use_docs_state();
     let snap = state.read();
     let theme = snap.theme();
-    let is_mobile = snap.viewport.is_mobile();
     let config = snap.config.clone();
     drop(snap);
 
-    let dir = if is_mobile { FlexDirection::Column } else { FlexDirection::Row };
+    let grid_style = TypedStyle::new()
+        .width_pct(100.0)
+        .flex_row()
+        .gap(12.0)
+        .flex_wrap(FlexWrap::Wrap)
+        .at(MediaQuery::max_width(767), RowPatch::new().flex_col());
 
     rsx! {
         view {
             test_id: "docs-cards-{scope_key}",
-            nve_style: TypedStyle::new()
-                .width_pct(100.0)
-                .flex_direction(dir)
-                .gap(12.0)
-                .flex_wrap(FlexWrap::Wrap),
+            nve_style: grid_style,
             for (idx, card) in items.into_iter().enumerate() {
                 {
                     let target = card.href.as_deref().and_then(|h| {
@@ -378,6 +326,20 @@ pub fn CardsGridView(items: Vec<CardItem>, scope_key: String) -> Element {
                         _ => h.to_string(),
                     });
                     let has_href = resolved_href.is_some();
+                    let base_card = TypedStyle::new()
+                        .flex_grow(1.0)
+                        .min_width_px(220.0)
+                        .flex_col()
+                        .gap(6.0)
+                        .padding(14.0)
+                        .radius(10.0)
+                        .bg(theme.surface.base)
+                        .border(1.0, theme.border.default);
+                    let card_style = if has_href {
+                        with_pressable_states(base_card, &theme, theme.surface.base, false)
+                    } else {
+                        base_card
+                    };
 
                     rsx! {
                         pressable {
@@ -385,15 +347,7 @@ pub fn CardsGridView(items: Vec<CardItem>, scope_key: String) -> Element {
                             test_id: "docs-card-{scope_key}-{idx}",
                             accessibility_role: if has_href { "link" } else { "region" },
                             "href": resolved_href,
-                            nve_style: TypedStyle::new()
-                                .flex_grow(1.0)
-                                .min_width_px(220.0)
-                                .flex_col()
-                                .gap(6.0)
-                                .padding(14.0)
-                                .radius(10.0)
-                                .bg(theme.surface.base)
-                                .border(1.0, theme.border.default),
+                            nve_style: card_style,
                             onpress: move |_| {
                                 if let Some((route, anchor)) = target.clone() {
                                     navigate_to_target(state, route, anchor);

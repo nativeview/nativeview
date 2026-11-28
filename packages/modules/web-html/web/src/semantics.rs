@@ -134,6 +134,15 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
         overlay::sync_overlay_state(store, node, el);
     }
 
+    fn remove_node(&self, ctx: &mut WebSystemCommitCtx<'_>, _node: NodeId) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(el) = ctx.live_element {
+            overlay::cleanup_removed_overlay(el);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = ctx;
+    }
+
     #[cfg(target_arch = "wasm32")]
     fn click_interceptor(&self) -> Option<nve_backend_web::ClickInterceptor> {
         Some(overlay::try_dialog_backdrop_fallback)

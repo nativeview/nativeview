@@ -41,9 +41,16 @@ dioxus-signals = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 serde_json = { workspace = true }
 
+[build-dependencies]
+nve-mdx = { workspace = true }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+nve-clipboard-web = { workspace = true }
+nve-system-env-web = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
+    "AddEventListenerOptions",
     "Document",
     "DomRect",
     "Element",
@@ -55,7 +62,10 @@ web-sys = { workspace = true, features = [
     "Location",
     "MediaQueryList",
     "MouseEvent",
+    "NodeList",
     "Performance",
+    "Response",
+    "Storage",
     "Window",
     "console",
 ] }

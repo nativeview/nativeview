@@ -47,7 +47,24 @@ fn main() {
     let out_path = out_dir.join("embedded_docs_content.generated.rs");
     fs::write(&out_path, generated).expect("write embedded_docs_content.generated.rs");
 
+    emit_embedded_search_index(&content_root, &files, &out_dir);
     emit_embedded_benchmarks(&manifest_dir, &out_dir);
+}
+
+fn emit_embedded_search_index(content_root: &Path, files: &[String], out_dir: &Path) {
+    let mut source = nve_mdx::SiteSource::new();
+    for rel in files {
+        let full = content_root.join(rel);
+        let text = fs::read_to_string(&full).expect("read embedded docs content file");
+        source.insert(rel.as_str(), text);
+    }
+    let compiled = nve_mdx::compile_site(&source, &nve_mdx::CompileOptions::default());
+    let encoded = compiled
+        .search_index
+        .encode()
+        .expect("encode embedded search.nve-idx");
+    let idx_path = out_dir.join("embedded_search_index.generated.nve-idx");
+    fs::write(&idx_path, encoded).expect("write embedded_search_index.generated.nve-idx");
 }
 
 fn emit_embedded_benchmarks(manifest_dir: &Path, out_dir: &Path) {

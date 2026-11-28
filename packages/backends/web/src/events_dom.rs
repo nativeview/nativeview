@@ -13,8 +13,9 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 use crate::events::{
-    collect_ancestors, is_hard_nav_anchor, notify_event, now_us, read_dom_input_value,
-    should_intercept_anchor_click, target_to_element, DomListenerGuard, WebEventState,
+    collect_ancestors, is_hard_nav_anchor, is_same_page_hash_href, notify_event, now_us,
+    read_dom_input_value, should_intercept_anchor_click, target_to_element, DomListenerGuard,
+    WebEventState,
 };
 use crate::input_attrs::{
     web_composition_cancel_on_blur, web_composition_end, web_composition_start,
@@ -255,11 +256,12 @@ impl RootEventDelegator {
             }
             let Some(el) = target_to_element(ev.target()) else { return };
             let chain = collect_ancestors(&el, &r);
-            let Some(&(id, _)) =
+            let Some((id, press_el)) =
                 sinks.find(&chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::Press))
             else {
                 return;
             };
+            let id = *id;
             if let Ok(Some(anchor)) = el.closest("a[href]")
                 && r.contains(Some(&anchor))
                 && !is_hard_nav_anchor(anchor.get_attribute("data-nve-hard-nav").as_deref())
@@ -272,6 +274,20 @@ impl RootEventDelegator {
                     anchor.get_attribute("target").as_deref(),
                     anchor.has_attribute("download"),
                 )
+            {
+                let href = anchor.get_attribute("href");
+                let same_page_hash = is_same_page_hash_href(href.as_deref());
+                // Non-Press `#hash` anchors nested inside Press-listening ancestors retain native
+                // browser hash scrolling; Press-handled anchors dispatch `Press` cleanly.
+                if !same_page_hash || anchor.contains(Some(press_el)) {
+                    ev.prevent_default();
+                }
+            }
+            // A `Press`-listening `<summary>` (e.g. `nve_ui::Disclosure`) owns `<details open>`
+            // via Rust state; prevent Chromium's default `<summary>` toggle from flipping it back.
+            if let Ok(Some(summary)) = el.closest("summary")
+                && r.contains(Some(&summary))
+                && summary.contains(Some(press_el))
             {
                 ev.prevent_default();
             }

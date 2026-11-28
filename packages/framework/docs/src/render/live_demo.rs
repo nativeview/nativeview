@@ -1,12 +1,13 @@
-//! Interactive `:::demo{id="..."}` / `<LiveDemo id="..." />` playground frame with `Preview | Code` tabs
-//! and `data-nve-island` / `data-nve-hydrate` progressive hydration attributes.
+//! Interactive `:::demo{id="..."}` / `<LiveDemo id="..." />` playground frame with `Preview | Code`
+//! `nve_ui` WAI-ARIA tabs and `data-nve-island` / `data-nve-hydrate` progressive hydration attributes.
 
 use std::sync::Arc;
-use nve_ui::{Separator, tab_colors};
 
 use dioxus_core_macro::Props;
+use nve_abi::ColorRgba;
 use nve_dioxus::prelude::*;
 use nve_mdx::{Block, HydrateStrategy, highlight_code};
+use nve_ui::{Separator, TabList, TabPanel, TabTrigger, TabsRoot};
 
 use crate::registry::PlaygroundRenderer;
 use crate::render::code_block::HighlightedCodeView;
@@ -46,7 +47,7 @@ pub fn LiveDemoView(
     let entry = snap.playgrounds.get(&id).cloned();
     drop(snap);
 
-    let is_preview = mode != "code";
+    let normalized_mode = if mode == "code" { "code" } else { "preview" };
     let display_title = title
         .or_else(|| entry.as_ref().map(|e| e.meta.title.clone()))
         .unwrap_or_else(|| format!("Live Demo: {id}"));
@@ -68,12 +69,8 @@ pub fn LiveDemoView(
         .unwrap_or(140);
     let hydrate_str = hydrate.as_str();
 
-    let prev = tab_colors(&theme, is_preview, false);
-    let code = tab_colors(&theme, !is_preview, false);
-
-    let group_for_preview = tab_group.clone();
-    let group_for_code = tab_group.clone();
-    let highlighted = if !is_preview {
+    let group_for_change = tab_group.clone();
+    let highlighted = if normalized_mode == "code" {
         highlight_code(Some(&source_lang), &source_code, &[])
     } else {
         Vec::new()
@@ -93,97 +90,86 @@ pub fn LiveDemoView(
                 .flex_col()
                 .radius(10.0)
                 .border(1.0, theme.border.default)
-                .bg(theme.surface.base),
+                .bg(theme.surface.base)
+                .overflow_mode(Overflow::Hidden),
 
-            // Header with title, hydration strategy badge, and Preview | Code tabs. It wraps on
-            // narrow viewports (tabs move below the title) and sits on the frame's own surface,
-            // divided from the body by one hairline instead of a second nested border box.
-            view {
-                nve_style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_row()
-                    .flex_wrap(FlexWrap::Wrap)
-                    .justify_content(FlexJustify::SpaceBetween)
-                    .align_items(FlexAlign::Center)
-                    .gap(8.0)
-                    .padding_xy(12.0, 8.0),
+            TabsRoot {
+                value: Some(normalized_mode.to_owned()),
+                default_value: "preview".to_owned(),
+                id_prefix: Some(format!("docs-demo-{id}")),
+                nve_style: Some(TypedStyle::new().width_pct(100.0).gap(0.0)),
+                on_change: move |next: String| {
+                    state.write().set_active_tab(group_for_change.clone(), next);
+                },
 
+                // Header with title, hydration strategy badge, and Preview | Code TabList
                 view {
                     nve_style: TypedStyle::new()
+                        .width_pct(100.0)
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
-                        .flex_shrink(1.0)
-                        .min_width_px(0.0)
+                        .justify_content(FlexJustify::SpaceBetween)
                         .align_items(FlexAlign::Center)
-                        .gap(8.0),
-                    text {
-                        nve_style: TypedStyle::new().font_size(13.0).font_weight(700).color(theme.text.primary),
-                        "{display_title}"
-                    }
+                        .gap(8.0)
+                        .padding_xy(12.0, 8.0),
+
                     view {
                         nve_style: TypedStyle::new()
-                            .padding_xy(6.0, 1.0)
-                            .radius(4.0)
-                            .bg(theme.surface.base)
-                            .border(1.0, theme.border.default),
+                            .flex_row()
+                            .flex_wrap(FlexWrap::Wrap)
+                            .flex_shrink(1.0)
+                            .min_width_px(0.0)
+                            .align_items(FlexAlign::Center)
+                            .gap(8.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(10.0).font_weight(600).color(theme.status.info.text),
-                            "{hydrate_str}"
+                            nve_style: TypedStyle::new().font_size(13.0).font_weight(700).color(theme.text.primary),
+                            "{display_title}"
+                        }
+                        view {
+                            nve_style: TypedStyle::new()
+                                .padding_xy(6.0, 1.0)
+                                .radius(4.0)
+                                .bg(theme.surface.base)
+                                .border(1.0, theme.border.default),
+                            text {
+                                nve_style: TypedStyle::new().font_size(10.0).font_weight(600).color(theme.status.info.text),
+                                "{hydrate_str}"
+                            }
                         }
                     }
-                }
 
-                view {
-                    accessibility_role: "tablist",
-                    nve_style: TypedStyle::new().flex_row().flex_shrink(0.0).gap(4.0),
-                    pressable {
-                        test_id: "docs-demo-tab-preview-{id}",
-                        accessibility_role: "tab",
-                        aria_selected: if is_preview { "true" } else { "false" },
-                        nve_style: TypedStyle::new()
-                            .padding_xy(9.0, 4.0)
-                            .radius(6.0)
-                            .bg(prev.bg)
-                            .border(1.0, prev.border),
-                        onpress: move |_| {
-                            state.write().set_active_tab(group_for_preview.clone(), "preview");
-                        },
-                        text {
-                            nve_style: TypedStyle::new().font_size(12.0).font_weight(600).color(prev.fg),
+                    TabList {
+                        accessibility_label: Some(format!("{display_title} view mode")),
+                        nve_style: Some(TypedStyle::new().flex_shrink(0.0).padding(2.0).gap(4.0)),
+                        TabTrigger {
+                            value: "preview".to_owned(),
+                            test_id: Some(format!("docs-demo-tab-preview-{id}")),
+                            nve_style: Some(TypedStyle::new().padding_xy(9.0, 4.0)),
                             "Preview"
                         }
-                    }
-                    pressable {
-                        test_id: "docs-demo-tab-code-{id}",
-                        accessibility_role: "tab",
-                        aria_selected: if !is_preview { "true" } else { "false" },
-                        nve_style: TypedStyle::new()
-                            .padding_xy(9.0, 4.0)
-                            .radius(6.0)
-                            .bg(code.bg)
-                            .border(1.0, code.border),
-                        onpress: move |_| {
-                            state.write().set_active_tab(group_for_code.clone(), "code");
-                        },
-                        text {
-                            nve_style: TypedStyle::new().font_size(12.0).font_weight(600).color(code.fg),
+                        TabTrigger {
+                            value: "code".to_owned(),
+                            test_id: Some(format!("docs-demo-tab-code-{id}")),
+                            nve_style: Some(TypedStyle::new().padding_xy(9.0, 4.0)),
                             "Code"
                         }
                     }
                 }
-            }
 
-            Separator {}
+                Separator {}
 
-            // Live Playground preview OR syntax-highlighted source code
-            if is_preview {
-                view {
-                    test_id: "docs-demo-preview-{id}",
-                    nve_style: TypedStyle::new()
-                        .width_pct(100.0)
-                        .min_height_px(min_height as f32)
-                        .padding(16.0)
-                        .bg(theme.surface.canvas),
+                TabPanel {
+                    value: "preview".to_owned(),
+                    test_id: Some(format!("docs-demo-preview-{id}")),
+                    nve_style: Some(
+                        TypedStyle::new()
+                            .width_pct(100.0)
+                            .min_height_px(min_height as f32)
+                            .padding(16.0)
+                            .bg(theme.surface.canvas)
+                            .border(0.0, ColorRgba::TRANSPARENT)
+                            .radius(0.0),
+                    ),
                     if let Some(registered) = entry {
                         PlaygroundHost {
                             key: "playground-{id}",
@@ -196,10 +182,18 @@ pub fn LiveDemoView(
                         }
                     }
                 }
-            } else {
-                view {
-                    test_id: "docs-demo-code-{id}",
-                    nve_style: TypedStyle::new().width_pct(100.0).padding(10.0),
+
+                TabPanel {
+                    value: "code".to_owned(),
+                    test_id: Some(format!("docs-demo-code-{id}")),
+                    nve_style: Some(
+                        TypedStyle::new()
+                            .width_pct(100.0)
+                            .padding(10.0)
+                            .bg(theme.surface.base)
+                            .border(0.0, ColorRgba::TRANSPARENT)
+                            .radius(0.0),
+                    ),
                     HighlightedCodeView {
                         code: source_code,
                         lang: Some(source_lang),

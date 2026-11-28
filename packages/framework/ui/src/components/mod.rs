@@ -17,12 +17,13 @@ pub mod error_boundary;
 pub mod form_view;
 pub mod forms;
 pub(crate) mod html_tables;
-pub(crate) mod interactive;
+pub mod interactive;
 pub mod keyboard_avoiding;
 pub mod layout;
 pub(crate) mod overlay_close;
 pub mod overlays;
 pub mod roles;
+pub mod sheet;
 pub mod split_pane;
 pub mod split_pane_state;
 pub mod tabs;
@@ -56,12 +57,16 @@ pub use form_view::{
     FormSubmitPayload,
 };
 pub use forms::{Checkbox, Input, Switch};
+pub use interactive::{
+    active_bg, hover_bg, with_input_states, with_pressable_states, with_subtle_nav_states,
+};
 pub use keyboard_avoiding::{
     effective_bottom_inset, use_effective_bottom_inset, use_keyboard_insets, KeyboardAvoidingView,
     KeyboardInsets,
 };
 pub use layout::{Card, CardVariant, Col, Row, Separator, Stack};
 pub use overlays::{Dialog, Modal, Popover, Tooltip};
+pub use sheet::{Sheet, SheetSide};
 pub use split_pane::{SplitBound, SplitPane, SplitPaneState};
 pub use tabs::{TabList, TabPanel, TabTrigger, TabsRoot};
 pub use toast::{

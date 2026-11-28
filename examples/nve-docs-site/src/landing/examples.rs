@@ -2,8 +2,8 @@
 //! (`/examples/studio/`, `/examples/kitchen-sink/`) and all 5 live interactive docs playgrounds.
 
 use nve_dioxus::prelude::*;
-use nve_ui::accent_indicator;
 use nve_docs::{DocsRoute, navigate_to, use_docs_state};
+use nve_ui::{accent_indicator, with_pressable_states, with_subtle_nav_states};
 
 use crate::landing::{PillBadge, SiteFooter, resolve_example_app_href};
 
@@ -207,7 +207,12 @@ pub fn ExamplesGalleryPage() -> Element {
                                             )]),
                                         ));
                                     }),
-                                    nve_style: TypedStyle::new().padding_xy(18.0, 10.0).radius(9.0).bg(theme.status.accent.solid).border(1.0, theme.status.accent.solid),
+                                    nve_style: with_pressable_states(
+                                        TypedStyle::new().padding_xy(18.0, 10.0).radius(9.0).bg(theme.status.accent.solid).border(1.0, theme.status.accent.solid),
+                                        &theme,
+                                        theme.status.accent.solid,
+                                        false,
+                                    ),
                                     text {
                                         nve_style: TypedStyle::new().font_size(14.0).font_weight(700).color(theme.text.on_accent),
                                         "Launch Live Studio →"
@@ -267,7 +272,12 @@ pub fn ExamplesGalleryPage() -> Element {
                                             )]),
                                         ));
                                     }),
-                                    nve_style: TypedStyle::new().padding_xy(18.0, 10.0).radius(9.0).bg(theme.surface.subtle).border(1.0, theme.border.default),
+                                    nve_style: with_pressable_states(
+                                        TypedStyle::new().padding_xy(18.0, 10.0).radius(9.0).bg(theme.surface.subtle).border(1.0, theme.border.default),
+                                        &theme,
+                                        theme.surface.subtle,
+                                        false,
+                                    ),
                                     text {
                                         nve_style: TypedStyle::new().font_size(14.0).font_weight(700).color(theme.text.primary),
                                         "Launch Kitchen Sink →"
@@ -308,7 +318,12 @@ pub fn ExamplesGalleryPage() -> Element {
                             test_id: "examples-open-guide-link",
                             accessibility_role: "link",
                             "href": "{selected_guide_href}",
-                            nve_style: TypedStyle::new().padding_xy(12.0, 7.0).radius(8.0).bg(theme.surface.base).border(1.0, theme.border.default),
+                            nve_style: with_pressable_states(
+                                TypedStyle::new().padding_xy(12.0, 7.0).radius(8.0).bg(theme.surface.base).border(1.0, theme.border.default),
+                                &theme,
+                                theme.surface.base,
+                                false,
+                            ),
                             onpress: move |_| {
                                 navigate_to(state, selected_guide_route.clone());
                             },
@@ -337,7 +352,11 @@ pub fn ExamplesGalleryPage() -> Element {
                                         test_id: "examples-pg-tab-{spec.id}",
                                         accessibility_role: "tab",
                                         aria_selected: "{sel_attr}",
-                                        nve_style: TypedStyle::new().flex_shrink(0.0).padding_xy(14.0, 8.0).radius(8.0).bg(bg).border(1.0, bc),
+                                        nve_style: with_subtle_nav_states(
+                                            TypedStyle::new().flex_shrink(0.0).padding_xy(14.0, 8.0).radius(8.0).bg(bg).border(1.0, bc),
+                                            &theme,
+                                            is_sel,
+                                        ),
                                         onpress: move |_| {
                                             active_pg_id.set(id_val);
                                         },

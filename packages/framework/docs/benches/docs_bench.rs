@@ -11,11 +11,15 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nve_docs::{
-        callout_tone, default_component_registry, docs_theme_config, syntax_color, DocsAppState,
-        DocsNavSection, DocsRoute, DocsSiteConfig, DocsViewport, PlaygroundRegistry,
+        active_heading_for_scroll, callout_tone, default_component_registry, docs_theme_config,
+        search_match_segments, syntax_color, DocsAppState, DocsNavSection, DocsRoute,
+        DocsSiteConfig, DocsViewport, PlaygroundRegistry,
     };
     use nve_host_services::MemoryHostServices;
-    use nve_mdx::{compile_site_with_validation, CalloutKind, CompileOptions, SiteSource, TokenKind};
+    use nve_mdx::{
+        compile_site_with_validation, CalloutKind, CompileOptions, SearchHitRef, SearchIndex,
+        SiteSource, TokenKind,
+    };
     use nve_ui::{Appearance, ThemeMode};
 
     fn build_bench_site() -> Arc<nve_mdx::CompiledSite> {
@@ -129,6 +133,52 @@ mod native {
 
         c.bench_function("docs_default_component_registry", |b| {
             b.iter(|| black_box(default_component_registry()));
+        });
+
+        let encoded_index = state
+            .search_index
+            .encode()
+            .expect("encode bench search index");
+        c.bench_function("docs_search_index_decode", |b| {
+            b.iter(|| {
+                let decoded = SearchIndex::decode(black_box(&encoded_index))
+                    .expect("decode bench search index");
+                black_box(decoded.docs.len())
+            });
+        });
+
+        let mut hit_refs: Vec<SearchHitRef<'_>> = Vec::with_capacity(16);
+        c.bench_function("docs_query_search_into_zero_alloc", |b| {
+            b.iter(|| {
+                state.query_search_into(black_box("binary ABI"), 8, &mut hit_refs);
+                black_box(hit_refs.len())
+            });
+        });
+
+        let headings = [
+            ("overview", -420.0_f32),
+            ("architecture", -180.0_f32),
+            ("layout-engine", 44.0_f32),
+            ("runtime-abi", 310.0_f32),
+            ("benchmarks", 760.0_f32),
+        ];
+        c.bench_function("docs_active_heading_for_scroll", |b| {
+            b.iter(|| {
+                let id = active_heading_for_scroll(black_box(&headings), 80.0, false);
+                black_box(id.map(str::len))
+            });
+        });
+
+        let mut segs: Vec<(&str, bool)> = Vec::with_capacity(16);
+        c.bench_function("docs_search_match_segments", |b| {
+            b.iter(|| {
+                search_match_segments(
+                    black_box("Single flat NveSceneView and 64-byte NveEvent ring for binary ABI"),
+                    black_box("binary ABI ring"),
+                    &mut segs,
+                );
+                black_box(segs.len())
+            });
         });
     }
 

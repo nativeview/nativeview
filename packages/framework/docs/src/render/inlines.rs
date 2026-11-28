@@ -4,6 +4,7 @@ use dioxus_core_macro::Props;
 use nve_abi::ColorRgba;
 use nve_dioxus::prelude::*;
 use nve_mdx::Inline;
+use nve_ui::with_subtle_nav_states;
 
 use nve_web_html::SemanticElement;
 
@@ -169,6 +170,7 @@ fn InlineNodeView(
         },
         Inline::Code(code) => {
             let code_size = font_size.saturating_sub(1).max(11) as f32;
+            let code_font = theme.typography.code.family.css();
             rsx! {
                 text {
                     test_id: "docs-inline-code",
@@ -176,7 +178,7 @@ fn InlineNodeView(
                     nve_style: TypedStyle::new()
                         .display(Display::Inline)
                         .font_size(code_size)
-                        .font_family("monospace")
+                        .font_family(code_font)
                         .color(theme.text.link)
                         .padding_xy(4.0, 1.0)
                         .radius(4.0)
@@ -213,6 +215,17 @@ fn InlineNodeView(
                     .as_ref()
                     .map(|r| format!("docs-inline-link-{}", crate::shell::route_test_id_slug(r.as_str())))
             });
+            let link_style = with_subtle_nav_states(
+                TypedStyle::new()
+                    .display(Display::Inline)
+                    .font_size(fs)
+                    .font_weight(500)
+                    .color(theme.text.link)
+                    .radius(3.0)
+                    .text_decoration(TextDecoration::UNDERLINE),
+                &theme,
+                false,
+            );
 
             rsx! {
                 pressable {
@@ -220,12 +233,7 @@ fn InlineNodeView(
                     accessibility_role: "link",
                     accessibility_label: title.unwrap_or_else(|| display.clone()),
                     "href": "{href}",
-                    nve_style: TypedStyle::new()
-                        .display(Display::Inline)
-                        .font_size(fs)
-                        .font_weight(500)
-                        .color(theme.text.link)
-                        .text_decoration(TextDecoration::UNDERLINE),
+                    nve_style: link_style,
                     onpress: move |_| {
                         if let Some((route, anchor)) = internal_target.clone() {
                             navigate_to_target(state, route, anchor);
@@ -258,15 +266,21 @@ fn InlineNodeView(
         Inline::Autolink { url, .. } => {
             let internal_target = DocsRoute::parse_link_target(&url);
             let href = url.clone();
+            let link_style = with_subtle_nav_states(
+                TypedStyle::new()
+                    .display(Display::Inline)
+                    .font_size(fs)
+                    .color(theme.text.link)
+                    .radius(3.0)
+                    .text_decoration(TextDecoration::UNDERLINE),
+                &theme,
+                false,
+            );
             rsx! {
                 pressable {
                     accessibility_role: "link",
                     "href": "{href}",
-                    nve_style: TypedStyle::new()
-                        .display(Display::Inline)
-                        .font_size(fs)
-                        .color(theme.text.link)
-                        .text_decoration(TextDecoration::UNDERLINE),
+                    nve_style: link_style,
                     onpress: move |_| {
                         if let Some((route, anchor)) = internal_target.clone() {
                             navigate_to_target(state, route, anchor);

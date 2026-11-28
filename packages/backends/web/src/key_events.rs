@@ -455,8 +455,20 @@ mod wasm {
                 return;
             }
 
-            let target_id = sinks
-                .find(&chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::KeyDown))
+            let key_hit = sinks
+                .find(&chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::KeyDown));
+            // Prevent `<summary>` `Enter`/`Space` from firing a duplicate synthetic `click`
+            // (or scrolling the page) when Rust `KeyDown` already handles the disclosure toggle.
+            if matches!(key.as_str(), "Enter" | " ")
+                && let Some((_, key_el)) = key_hit
+                && let Some(ref target_el) = el
+                && let Ok(Some(summary)) = target_el.closest("summary")
+                && r.contains(Some(&summary))
+                && summary.contains(Some(key_el))
+            {
+                ev.prevent_default();
+            }
+            let target_id = key_hit
                 .or_else(|| chain.first())
                 .map_or(NodeId::ROOT, |&(id, _)| id);
             if ke.is_composing() {

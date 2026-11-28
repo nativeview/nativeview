@@ -7,11 +7,12 @@ use nve_mdx::{Block, ListItem, TableAlign};
 use crate::render::code_block::CodeBlockView;
 use crate::render::components::ComponentBlockView;
 use crate::render::directives::DirectiveBlockView;
+use nve_ui::{with_subtle_nav_states, Separator};
 use nve_web_html::SemanticElement;
 
-use crate::render::html_semantic;
+use crate::render::{html_data_attrs, html_semantic};
 use crate::render::inlines::InlinesView;
-use crate::state::use_docs_state;
+use crate::state::{navigate_to_target, use_docs_state};
 
 /// Renders an ordered list of [`Block`] AST nodes with stable scope keys.
 #[component]
@@ -45,16 +46,36 @@ fn BlockView(block: Block, scope_key: String) -> Element {
         } => {
             let clamped = level.clamp(1, 6);
             let font_size: u32 = match clamped {
-                1 => 30,
-                2 => 23,
-                3 => 19,
-                4 => 16,
+                1 => theme.typography.display_sm.size as u32,
+                2 => theme.typography.heading.size as u32,
+                3 => theme.typography.title.size as u32,
+                4 => theme.typography.docs_body.size as u32,
                 5 => 14,
                 _ => 13,
             };
             let level_str = clamped.to_string();
             let tid = format!("docs-heading-{id}");
             let top_pad = if clamped <= 2 { 10.0 } else { 4.0 };
+            let is_toc_heading = clamped == 2 || clamped == 3;
+            let anchor_href = format!("#{id}");
+            let anchor_id = id.clone();
+            let anchor_tid = format!("docs-heading-anchor-{id}");
+            let heading_attrs = if is_toc_heading {
+                Some(html_data_attrs(vec![(
+                    "docs-heading-id".to_owned(),
+                    id.clone(),
+                )]))
+            } else {
+                None
+            };
+            let anchor_style = with_subtle_nav_states(
+                TypedStyle::new()
+                    .padding_xy(5.0, 2.0)
+                    .radius(4.0)
+                    .flex_shrink(0.0),
+                &theme,
+                false,
+            );
 
             rsx! {
                 view {
@@ -63,16 +84,41 @@ fn BlockView(block: Block, scope_key: String) -> Element {
                     accessibility_label: "{heading_text}",
                     "aria-level": "{level_str}",
                     "id": "{id}",
+                    nve_table: heading_attrs,
                     nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(6.0).padding_y(top_pad),
-                    InlinesView {
-                        inlines: content,
-                        font_size: font_size,
-                        bold: true,
+                    view {
+                        nve_style: TypedStyle::new()
+                            .width_pct(100.0)
+                            .flex_row()
+                            .align_items(FlexAlign::Center)
+                            .gap(6.0),
+                        view {
+                            nve_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0),
+                            InlinesView {
+                                inlines: content,
+                                font_size: font_size,
+                                bold: true,
+                            }
+                        }
+                        if is_toc_heading {
+                            pressable {
+                                test_id: "{anchor_tid}",
+                                accessibility_role: "link",
+                                accessibility_label: "Link to {heading_text}",
+                                "href": "{anchor_href}",
+                                nve_style: anchor_style,
+                                onpress: move |_| {
+                                    navigate_to_target(state, None, Some(anchor_id.clone()));
+                                },
+                                text {
+                                    nve_style: TypedStyle::new().font_size(14.0).font_weight(600).color(theme.text.secondary),
+                                    "#"
+                                }
+                            }
+                        }
                     }
                     if clamped == 2 {
-                        view {
-                            nve_style: TypedStyle::new().width_pct(100.0).height_px(1.0).bg(theme.border.default),
-                        }
+                        Separator {}
                     }
                 }
             }
@@ -82,7 +128,8 @@ fn BlockView(block: Block, scope_key: String) -> Element {
                 nve_style: TypedStyle::new().width_pct(100.0).min_width_px(0.0),
                 InlinesView {
                     inlines: content,
-                    font_size: 15,
+                    font_size: theme.typography.docs_body.size as u32,
+                    line_height: Some(theme.typography.docs_body.line_height),
                 }
             }
         },
@@ -147,14 +194,7 @@ fn BlockView(block: Block, scope_key: String) -> Element {
             }
         },
         Block::ThematicBreak { .. } => rsx! {
-            view {
-                accessibility_role: "separator",
-                nve_style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .height_px(1.0)
-                    .bg(theme.border.default)
-                    .margin(6.0),
-            }
+            Separator { margin: Some(6.0) }
         },
         Block::Directive(dir) => rsx! {
             DirectiveBlockView {

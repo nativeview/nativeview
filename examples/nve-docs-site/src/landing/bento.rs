@@ -2,6 +2,7 @@
 
 use nve_dioxus::prelude::*;
 use nve_docs::{DocsRoute, navigate_to, use_docs_state};
+use nve_ui::{with_pressable_states, with_subtle_nav_states};
 
 use crate::landing::{PillBadge, resolve_example_app_href};
 
@@ -67,7 +68,12 @@ pub fn BentoArchitectureGrid() -> Element {
                     test_id: "landing-bento-bench-link",
                     accessibility_role: "link",
                     "href": "{bench_href}",
-                    nve_style: TypedStyle::new().padding_xy(12.0, 7.0).radius(8.0).bg(theme.surface.base).border(1.0, theme.border.default),
+                    nve_style: with_pressable_states(
+                        TypedStyle::new().padding_xy(12.0, 7.0).radius(8.0).bg(theme.surface.base).border(1.0, theme.border.default),
+                        &theme,
+                        theme.surface.base,
+                        false,
+                    ),
                     onpress: move |_| {
                         navigate_to(state, DocsRoute::new("/docs/reference/benchmarks"));
                     },
@@ -97,7 +103,7 @@ pub fn BentoArchitectureGrid() -> Element {
                     metric: "21.17 µs",
                     title: "CommandBuffer + 32B NveNodeRow",
                     body: "Stack-packed 1,000-node frame encode (18.05 µs streaming decode at ~4.7 GiB/s) paired with a zero-copy NveSceneView over 32-byte NveNodeRow slabs (17.09 ns direct FFI value read).",
-                    tags: vec!["NVE2 Frame", "32-byte rows", "0 JSON"],
+                    tags: vec!["NVE2 Frame", "32-byte rows", "Zero-Copy ABI"],
                 }
 
                 BentoMetricCard {
@@ -294,7 +300,12 @@ pub fn LiveExamplesStrip() -> Element {
                     test_id: "landing-examples-all-link",
                     accessibility_role: "link",
                     "href": "{examples_href}",
-                    nve_style: TypedStyle::new().padding_xy(12.0, 7.0).radius(8.0).bg(theme.surface.base).border(1.0, theme.border.default),
+                    nve_style: with_pressable_states(
+                        TypedStyle::new().padding_xy(12.0, 7.0).radius(8.0).bg(theme.surface.base).border(1.0, theme.border.default),
+                        &theme,
+                        theme.surface.base,
+                        false,
+                    ),
                     onpress: move |_| {
                         navigate_to(state, DocsRoute::new("/examples"));
                     },
@@ -341,10 +352,15 @@ pub fn LiveExamplesStrip() -> Element {
                                 )]),
                             ));
                         }),
-                        nve_style: TypedStyle::new()
-                            .width_pct(100.0).justify_content(FlexJustify::Center).align_items(FlexAlign::Center)
-                            .padding_xy(14.0, 10.0).radius(8.0)
-                            .bg(theme.status.accent.solid).border(1.0, theme.status.accent.solid),
+                        nve_style: with_pressable_states(
+                            TypedStyle::new()
+                                .width_pct(100.0).justify_content(FlexJustify::Center).align_items(FlexAlign::Center)
+                                .padding_xy(14.0, 10.0).radius(8.0)
+                                .bg(theme.status.accent.solid).border(1.0, theme.status.accent.solid),
+                            &theme,
+                            theme.status.accent.solid,
+                            false,
+                        ),
                         text {
                             nve_style: TypedStyle::new().font_size(13.0).font_weight(700).color(theme.text.on_accent),
                             "Launch Studio WASM →"
@@ -385,10 +401,15 @@ pub fn LiveExamplesStrip() -> Element {
                                 )]),
                             ));
                         }),
-                        nve_style: TypedStyle::new()
-                            .width_pct(100.0).justify_content(FlexJustify::Center).align_items(FlexAlign::Center)
-                            .padding_xy(14.0, 10.0).radius(8.0)
-                            .bg(theme.surface.subtle).border(1.0, theme.border.default),
+                        nve_style: with_pressable_states(
+                            TypedStyle::new()
+                                .width_pct(100.0).justify_content(FlexJustify::Center).align_items(FlexAlign::Center)
+                                .padding_xy(14.0, 10.0).radius(8.0)
+                                .bg(theme.surface.subtle).border(1.0, theme.border.default),
+                            &theme,
+                            theme.surface.subtle,
+                            false,
+                        ),
                         text {
                             nve_style: TypedStyle::new().font_size(13.0).font_weight(700).color(theme.text.primary),
                             "Launch Kitchen Sink WASM →"
@@ -427,7 +448,11 @@ pub fn LiveExamplesStrip() -> Element {
                                         key: "showcase-pg-{route}",
                                         accessibility_role: "link",
                                         "href": "{href}",
-                                        nve_style: TypedStyle::new().padding_xy(9.0, 5.0).radius(6.0).bg(theme.surface.subtle).border(1.0, theme.border.default),
+                                        nve_style: with_subtle_nav_states(
+                                            TypedStyle::new().padding_xy(9.0, 5.0).radius(6.0).bg(theme.surface.subtle).border(1.0, theme.border.default),
+                                            &theme,
+                                            false,
+                                        ),
                                         onpress: move |_| {
                                             navigate_to(state, target.clone());
                                         },

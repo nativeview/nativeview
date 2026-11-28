@@ -1,13 +1,18 @@
-//! Sticky top navbar (`accessibility_role: "banner"`) with brand, sections, `⌘K` search, theme toggle, and mobile drawer toggle.
+//! Sticky top navbar (`accessibility_role: "banner"`) with brand, sections, `⌘K` search,
+//! roving-focus 3-state theme control, and compact `< 640px` mobile spacing.
 
+use nve_abi::EdgeInsets;
 use nve_dioxus::prelude::*;
-use nve_ui::{accent_indicator, tab_colors, ThemeMode};
+use nve_ui::{
+    accent_indicator, tab_colors, with_pressable_states, with_subtle_nav_states, FocusableEntry,
+    Orientation, RovingFocus, ThemeMode,
+};
 
 use crate::route::DocsRoute;
 use crate::state::{navigate_to, use_docs_state};
 
-/// One segment of the System / Light / Dark theme control (`role="radio"`); the selected
-/// segment is raised and outlined with the accent indicator (WCAG 1.4.11 boundary).
+/// One segment of the System / Light / Dark theme control (`role="radio"`) with WAI-ARIA roving
+/// focus (`ArrowLeft`/`ArrowRight`/`Home`/`End`) and declarative hover/active/focus-visible rules.
 #[component]
 fn ThemeModeOption(mode: ThemeMode, selected: bool) -> Element {
     let mut state = use_docs_state();
@@ -18,21 +23,80 @@ fn ThemeModeOption(mode: ThemeMode, selected: bool) -> Element {
         ThemeMode::Light => "Light theme",
         ThemeMode::Dark => "Dark theme",
     };
+    let compact_label = match mode {
+        ThemeMode::System => "Sys",
+        ThemeMode::Light => "Light",
+        ThemeMode::Dark => "Dark",
+    };
+    let option_style = with_pressable_states(
+        TypedStyle::new()
+            .padding_xy(8.0, 4.0)
+            .radius(6.0)
+            .bg(c.bg)
+            .border(1.0, c.border)
+            .at(
+                MediaQuery::max_width(639),
+                RowPatch::new().padding_insets(EdgeInsets::symmetric(4.0, 6.0)),
+            ),
+        &theme,
+        c.bg,
+        false,
+    );
+
     rsx! {
         pressable {
             test_id: "docs-theme-mode-{mode.as_str()}",
             accessibility_role: "radio",
             accessibility_label: "{hint}",
             aria_checked: if selected { "true" } else { "false" },
-            nve_style: TypedStyle::new()
-                .padding_xy(8.0, 4.0)
-                .radius(6.0)
-                .bg(c.bg)
-                .border(1.0, c.border),
+            tab_index: if selected { 0 } else { -1 },
+            nve_style: option_style,
             onpress: move |_| state.write().set_theme_mode(mode),
-            text {
-                nve_style: TypedStyle::new().font_size(12.0).font_weight(600).color(c.fg),
-                "{mode.label()}"
+            onkeydown: move |ev: KeyEvent| {
+                let key_data = ev.data();
+                let key = key_data.key.as_str();
+                match key {
+                    "Enter" | " " | "Space" => {
+                        ev.stop_propagation();
+                        state.write().set_theme_mode(mode);
+                    }
+                    "ArrowLeft" | "ArrowRight" | "Home" | "End" => {
+                        let items: Vec<FocusableEntry> = ThemeMode::ALL
+                            .iter()
+                            .map(|m| FocusableEntry::new(m.as_str()))
+                            .collect();
+                        let mut roving = RovingFocus::with_items(Orientation::Horizontal, items);
+                        let _ = roving.set_active_id(mode.as_str());
+                        if let Some(next_idx) = roving.handle_key(key)
+                            && let Some(&next_mode) = ThemeMode::ALL.get(next_idx)
+                        {
+                            ev.stop_propagation();
+                            state.write().set_theme_mode(next_mode);
+                        }
+                    }
+                    _ => {}
+                }
+            },
+            if mode == ThemeMode::System {
+                text {
+                    nve_show_on: ShowOn(MediaQuery::min_width(640)),
+                    nve_style: TypedStyle::new().font_size(12.0).font_weight(600).color(c.fg),
+                    "{mode.label()}"
+                }
+                text {
+                    nve_show_on: ShowOn(MediaQuery::max_width(639)),
+                    nve_style: TypedStyle::new().font_size(11.0).font_weight(600).color(c.fg),
+                    "{compact_label}"
+                }
+            } else {
+                text {
+                    nve_style: TypedStyle::new()
+                        .font_size(12.0)
+                        .font_weight(600)
+                        .color(c.fg)
+                        .at(MediaQuery::max_width(639), RowPatch::new().font_size(11.0)),
+                    "{compact_label}"
+                }
             }
         }
     }
@@ -77,45 +141,123 @@ pub fn DocsNavbar() -> Element {
     let menu_label = if drawer_open { "Close" } else { "Menu" };
     let menu_expanded = if drawer_open { "true" } else { "false" };
 
+    let navbar_style = TypedStyle::new()
+        .width_pct(100.0)
+        .height_px(56.0)
+        .flex_shrink(0.0)
+        .flex_row()
+        .justify_content(FlexJustify::SpaceBetween)
+        .align_items(FlexAlign::Center)
+        .padding_x(16.0)
+        .gap(12.0)
+        .bg(theme.surface.base)
+        .z_index(50)
+        .at(
+            MediaQuery::max_width(639),
+            RowPatch::new()
+                .padding_insets(EdgeInsets::symmetric(0.0, 10.0))
+                .gap(6.0),
+        );
+
+    let cluster_style = TypedStyle::new()
+        .flex_row()
+        .align_items(FlexAlign::Center)
+        .gap(12.0)
+        .at(MediaQuery::max_width(639), RowPatch::new().gap(6.0));
+
+    let right_cluster_style = TypedStyle::new()
+        .flex_row()
+        .align_items(FlexAlign::Center)
+        .gap(8.0)
+        .at(MediaQuery::max_width(639), RowPatch::new().gap(6.0));
+
+    let menu_btn_style = with_pressable_states(
+        TypedStyle::new()
+            .padding_xy(10.0, 6.0)
+            .radius(6.0)
+            .border(1.0, theme.border.default)
+            .bg(theme.surface.subtle)
+            .at(
+                MediaQuery::max_width(639),
+                RowPatch::new().padding_insets(EdgeInsets::symmetric(5.0, 8.0)),
+            ),
+        &theme,
+        theme.surface.subtle,
+        false,
+    );
+
+    let brand_style = with_subtle_nav_states(
+        TypedStyle::new()
+            .flex_row()
+            .align_items(FlexAlign::Center)
+            .gap(8.0)
+            .padding_xy(4.0, 4.0)
+            .radius(6.0),
+        &theme,
+        false,
+    );
+
+    let search_trigger_style = with_pressable_states(
+        TypedStyle::new()
+            .flex_row()
+            .align_items(FlexAlign::Center)
+            .justify_content(FlexJustify::SpaceBetween)
+            .gap(12.0)
+            .padding_xy(10.0, 6.0)
+            .radius(8.0)
+            .bg(theme.surface.subtle)
+            .border(1.0, theme.border.default)
+            .at(
+                MediaQuery::max_width(639),
+                RowPatch::new()
+                    .padding_insets(EdgeInsets::symmetric(5.0, 8.0))
+                    .gap(4.0),
+            ),
+        &theme,
+        theme.surface.subtle,
+        false,
+    );
+
+    let github_style = with_pressable_states(
+        TypedStyle::new()
+            .padding_xy(10.0, 6.0)
+            .radius(8.0)
+            .bg(theme.surface.subtle)
+            .border(1.0, theme.border.default),
+        &theme,
+        theme.surface.subtle,
+        false,
+    );
+
     rsx! {
         view {
             test_id: "docs-navbar",
             accessibility_role: "banner",
             accessibility_label: "{site_title} navigation",
-            nve_style: TypedStyle::new()
-                .width_pct(100.0)
-                .height_px(56.0)
-                .flex_shrink(0.0)
-                .flex_row()
-                .justify_content(FlexJustify::SpaceBetween)
-                .align_items(FlexAlign::Center)
-                .padding_x(16.0)
-                .gap(12.0)
-                .bg(theme.surface.base)
-                .border(1.0, theme.border.default)
-                .z_index(50),
+            nve_style: navbar_style,
 
             // Left cluster: mobile drawer toggle + brand mark + section tabs
             view {
-                nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(12.0),
+                nve_style: cluster_style,
 
                 pressable {
+                    id: "docs-mobile-menu-toggle",
                     test_id: "docs-mobile-menu-toggle",
                     nve_show_on: ShowOn(MediaQuery::max_width(959)),
                     accessibility_role: "button",
                     accessibility_label: "Toggle navigation sidebar",
                     aria_expanded: "{menu_expanded}",
                     aria_controls: "docs-sidebar-drawer",
-                    nve_style: TypedStyle::new()
-                        .padding_xy(10.0, 6.0)
-                        .radius(6.0)
-                        .border(1.0, theme.border.default)
-                        .bg(theme.surface.subtle),
+                    nve_style: menu_btn_style,
                     onpress: move |_| {
                         state.write().toggle_mobile_drawer();
                     },
                     text {
-                        nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(theme.text.primary),
+                        nve_style: TypedStyle::new()
+                            .font_size(13.0)
+                            .font_weight(600)
+                            .color(theme.text.primary)
+                            .at(MediaQuery::max_width(639), RowPatch::new().font_size(12.0)),
                         "{menu_label}"
                     }
                 }
@@ -126,11 +268,7 @@ pub fn DocsNavbar() -> Element {
                     accessibility_role: "link",
                     accessibility_label: "{site_title} home",
                     "href": "{home_href}",
-                    nve_style: TypedStyle::new()
-                        .flex_row()
-                        .align_items(FlexAlign::Center)
-                        .gap(8.0)
-                        .padding_y(4.0),
+                    nve_style: brand_style,
                     onpress: move |_| {
                         navigate_to(state, DocsRoute::root());
                     },
@@ -168,20 +306,26 @@ pub fn DocsNavbar() -> Element {
                                 let border_c = if is_active { accent_indicator(&theme) } else { ColorRgba::TRANSPARENT };
                                 let tid = format!("docs-section-{sec_id}");
                                 let target_route = DocsRoute::new(&sec_route);
+                                let sec_style = with_pressable_states(
+                                    TypedStyle::new()
+                                        .flex_row()
+                                        .align_items(FlexAlign::Center)
+                                        .gap(6.0)
+                                        .padding_xy(10.0, 6.0)
+                                        .radius(6.0)
+                                        .bg(bg)
+                                        .border(1.0, border_c),
+                                    &theme,
+                                    bg,
+                                    false,
+                                );
                                 rsx! {
                                     pressable {
                                         key: "{sec_id}",
                                         test_id: "{tid}",
                                         accessibility_role: "link",
                                         "href": "{sec_href}",
-                                        nve_style: TypedStyle::new()
-                                            .flex_row()
-                                            .align_items(FlexAlign::Center)
-                                            .gap(6.0)
-                                            .padding_xy(10.0, 6.0)
-                                            .radius(6.0)
-                                            .bg(bg)
-                                            .border(1.0, border_c),
+                                        nve_style: sec_style,
                                         onpress: move |_| {
                                             navigate_to(state, target_route.clone());
                                         },
@@ -210,23 +354,16 @@ pub fn DocsNavbar() -> Element {
                 }
             }
 
-            // Right cluster: ⌘K search trigger pill, Dark/Light toggle, GitHub link
+            // Right cluster: ⌘K search trigger pill, System/Light/Dark radiogroup, GitHub link
             view {
-                nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0),
+                nve_style: right_cluster_style,
 
                 pressable {
+                    id: "docs-search-trigger",
                     test_id: "docs-search-trigger",
                     accessibility_role: "button",
                     accessibility_label: "Search documentation (Command K)",
-                    nve_style: TypedStyle::new()
-                        .flex_row()
-                        .align_items(FlexAlign::Center)
-                        .justify_content(FlexJustify::SpaceBetween)
-                        .gap(14.0)
-                        .padding_xy(10.0, 6.0)
-                        .radius(8.0)
-                        .bg(theme.surface.subtle)
-                        .border(1.0, theme.border.default),
+                    nve_style: search_trigger_style,
                     onpress: move |_| {
                         state.write().open_search();
                     },
@@ -237,11 +374,15 @@ pub fn DocsNavbar() -> Element {
                     }
                     text {
                         nve_show_on: ShowOn(MediaQuery::max_width(959)),
-                        nve_style: TypedStyle::new().font_size(13.0).color(theme.text.secondary),
+                        nve_style: TypedStyle::new()
+                            .font_size(13.0)
+                            .color(theme.text.secondary)
+                            .at(MediaQuery::max_width(639), RowPatch::new().font_size(12.0)),
                         "Search"
                     }
                     view {
-                        nve_show_on: ShowOn(MediaQuery::min_width(960)),
+                        test_id: "docs-search-shortcut-kbd",
+                        nve_show_on: ShowOn(MediaQuery::min_width(640)),
                         nve_style: TypedStyle::new()
                             .padding_xy(6.0, 2.0)
                             .radius(4.0)
@@ -277,11 +418,7 @@ pub fn DocsNavbar() -> Element {
                         accessibility_role: "link",
                         accessibility_label: "GitHub repository",
                         "href": "{repo_url}",
-                        nve_style: TypedStyle::new()
-                            .padding_xy(10.0, 6.0)
-                            .radius(8.0)
-                            .bg(theme.surface.subtle)
-                            .border(1.0, theme.border.default),
+                        nve_style: github_style,
                         text {
                             nve_style: TypedStyle::new().font_size(12.0).font_weight(600).color(theme.text.secondary),
                             "GitHub"

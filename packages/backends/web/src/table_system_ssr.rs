@@ -159,6 +159,9 @@ pub(crate) fn write_core_ssr_attrs(store: &NodeStore, id: NodeId, tag: &str, out
         if inter.disabled() {
             out.push_str(" disabled aria-disabled=\"true\"");
         }
+        if inter.autofocus() && !inter.disabled() {
+            out.push_str(" autofocus");
+        }
         if let Some(ti_idx) = effective_tab_index(
             tag,
             has_href,

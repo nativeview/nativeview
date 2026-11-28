@@ -290,6 +290,7 @@ pub fn InlineComponentView(comp: ComponentNode) -> Element {
         }
         "Kbd" => {
             let keys = prop_str(&comp, "keys").unwrap_or("").to_string();
+            let code_font = theme.typography.code.family.css();
             rsx! {
                 view {
                     nve_table: crate::render::html_semantic(nve_web_html::SemanticElement::Kbd),
@@ -305,7 +306,7 @@ pub fn InlineComponentView(comp: ComponentNode) -> Element {
                             .display(Display::Inline)
                             .font_size(11.0)
                             .font_weight(600)
-                            .font_family("monospace")
+                            .font_family(code_font)
                             .color(theme.text.primary),
                         "{keys}"
                     }
