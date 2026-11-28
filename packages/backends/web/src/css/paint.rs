@@ -203,7 +203,7 @@ pub(super) fn write_visual_and_typography_css(
             write_u64(out, u64::from(max_lines.get()));
             out.push(';');
         }
-        if t.is_user_select_explicit() && t.user_select() != UserSelect::Auto {
+        if t.is_user_select_explicit() {
             write_user_select_css(t.user_select(), out);
         }
     }

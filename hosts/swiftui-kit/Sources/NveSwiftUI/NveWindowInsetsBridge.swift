@@ -115,6 +115,7 @@ internal struct NveWindowInsetsBridge: View {
 private final class NveUIKitWindowInsetsHostView: UIView {
     weak var controller: NveSurfaceController?
     private var lastKeyboardPayload: Data?
+    private var lastKeyboardHeight: Float = 0
     private var lastSafeAreaPayload: Data?
     private var observersInstalled = false
 
@@ -176,12 +177,19 @@ private final class NveUIKitWindowInsetsHostView: UIView {
     }
 
     private func processKeyboardNotification(_ note: Notification, isHide: Bool) {
-        guard let window, let info = note.userInfo,
-              let screenEnd = (info[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
-        else { return }
-        let windowEnd = window.convert(screenEnd, from: nil)
-        let localEnd = convert(windowEnd, from: window)
-        let dur = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0
+        guard let window else { return }
+        let info = note.userInfo
+        let localEnd: CGRect
+        if isHide {
+            localEnd = .zero
+        } else {
+            guard let screenEnd = (info?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else {
+                return
+            }
+            let windowEnd = window.convert(screenEnd, from: nil)
+            localEnd = convert(windowEnd, from: window)
+        }
+        let dur = (info?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0
         let payload = NveWindowInsetsGeometry.computeKeyboard(
             viewBounds: bounds,
             keyboardFrameInView: localEnd,
@@ -203,7 +211,9 @@ private final class NveUIKitWindowInsetsHostView: UIView {
             animationDurationSeconds: 0,
             interactiveDismiss: true
         )
-        if payload.height > Float(safeAreaInsets.bottom) + 1.0 {
+        if payload.height > Float(safeAreaInsets.bottom) + 1.0,
+           lastKeyboardPayload == nil || abs(payload.height - lastKeyboardHeight) > 0.5
+        {
             pushKeyboard(payload)
         }
     }
@@ -213,6 +223,7 @@ private final class NveUIKitWindowInsetsHostView: UIView {
         let data = NveWindowInsetsGeometry.encodeKeyboardLE(payload)
         guard data != lastKeyboardPayload else { return }
         lastKeyboardPayload = data
+        lastKeyboardHeight = payload.height
         controller.pushHostEvent(
             serviceId: nveServiceWindow,
             eventId: nveEventWindowKeyboardInsets,

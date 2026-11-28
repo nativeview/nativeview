@@ -42,11 +42,12 @@ enum class ResolvedAutocorrect : uint8_t {
 /// `multiline` behavior — directly unit-testable on macOS without a UIKit runtime.
 struct ResolvedTextInputHints {
   uint8_t effective_input_mode{NVE_INPUT_MODE_TEXT};
-  uint8_t autofill_hint{NVE_AUTOFILL_HINT_OFF};
+  std::optional<uint8_t> autofill_hint{std::nullopt};
   ResolvedKeyboardKind keyboard{ResolvedKeyboardKind::Default};
   ResolvedReturnKey return_key{ResolvedReturnKey::Done};
   ResolvedAutocap autocap{ResolvedAutocap::Sentences};
   ResolvedAutocorrect autocorrect{ResolvedAutocorrect::Default};
+  bool suppress_inline_prediction{false};
 };
 
 /// Resolves canonical `InputMode` / `InputKind` / `AutofillHint` / `secure` / `multiline` rules.
@@ -68,10 +69,10 @@ BOOL should_allow_text_input_replacement(
 
 #if TARGET_OS_OSX
 /// Maps a generated `NVE_AUTOFILL_HINT_*` integer enum to an AppKit `NSTextContentType` (or `nil`).
-NSTextContentType _Nullable mac_content_type_for_autofill(uint8_t autofill_hint);
+NSTextContentType _Nullable mac_content_type_for_autofill(std::optional<uint8_t> autofill_hint);
 #else
 /// Maps a generated `NVE_AUTOFILL_HINT_*` integer enum to a UIKit `UITextContentType` (or `nil`).
-UITextContentType _Nullable ui_content_type_for_autofill(uint8_t autofill_hint);
+UITextContentType _Nullable ui_content_type_for_autofill(std::optional<uint8_t> autofill_hint);
 /// Maps `ResolvedKeyboardKind` to `UIKeyboardType`.
 UIKeyboardType ui_keyboard_type(ResolvedKeyboardKind kind) noexcept;
 /// Maps `ResolvedReturnKey` to `UIReturnKeyType`.

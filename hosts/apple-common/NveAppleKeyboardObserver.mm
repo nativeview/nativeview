@@ -107,6 +107,7 @@ void encode_safe_area_insets_le(
   __weak UIView *_view;
   __weak NveAppleComponentHost *_host;
   bool _hasLastKb;
+  float _lastKeyboardHeight;
   uint8_t _lastKb[NVE_WINDOW_KEYBOARD_INSETS_BYTES];
   bool _hasLastSafeArea;
   uint8_t _lastSafeArea[NVE_WINDOW_SAFE_AREA_INSETS_BYTES];
@@ -154,6 +155,7 @@ void encode_safe_area_insets_le(
   nve::apple::encode_keyboard_insets_le(res.height, res.animation_duration_ms, res.flags, buf);
   if (_hasLastKb && std::memcmp(_lastKb, buf, sizeof(buf)) == 0) return;
   std::memcpy(_lastKb, buf, sizeof(buf));
+  _lastKeyboardHeight = res.height;
   _hasLastKb = true;
   (void)[host pushHostEvent:NVE_EVENT_WINDOW_KEYBOARD_INSETS
                   serviceId:NVE_SERVICE_WINDOW
@@ -173,12 +175,15 @@ void encode_safe_area_insets_le(
   UIView *view = _view;
   if (view == nil || view.window == nil) return;
   NSDictionary *info = note.userInfo;
-  NSValue *endVal = info[UIKeyboardFrameEndUserInfoKey];
-  if (endVal == nil) return;
-  const CGRect screenEnd = endVal.CGRectValue;
-  const CGRect windowEnd = [view.window convertRect:screenEnd fromWindow:nil];
-  const CGRect localEnd = [view convertRect:windowEnd fromView:view.window];
   NSNumber *durNum = info[UIKeyboardAnimationDurationUserInfoKey];
+  CGRect localEnd = CGRectZero;
+  if (!isHide) {
+    NSValue *endVal = info[UIKeyboardFrameEndUserInfoKey];
+    if (endVal == nil) return;
+    const CGRect screenEnd = endVal.CGRectValue;
+    const CGRect windowEnd = [view.window convertRect:screenEnd fromWindow:nil];
+    localEnd = [view convertRect:windowEnd fromView:view.window];
+  }
 
   nve::apple::KeyboardGeometryInput input{};
   input.view_bounds = view.bounds;
@@ -202,13 +207,11 @@ void encode_safe_area_insets_le(
     input.animation_duration_s = 0.0;
     input.interactive_dismiss = true;
     const auto res = nve::apple::compute_keyboard_geometry(input);
-    // Avoid clobbering an explicit hide or initial 0 state when keyboardLayoutGuide collapses to
-    // the bottom safe-area inset on iOS 15+.
+    // Only forward interactive drag height changes beyond the resting bottom safe-area inset so
+    // `layoutSubviews` never clobbers an animated show's `animation_duration_ms` with `0`.
     const CGFloat bottomSafe = view.safeAreaInsets.bottom;
-    if (res.height <= static_cast<float>(bottomSafe) + 1.0f && !_hasLastKb) {
-      return;
-    }
-    if (res.height > static_cast<float>(bottomSafe) + 1.0f) {
+    if (res.height > static_cast<float>(bottomSafe) + 1.0f &&
+        (!_hasLastKb || std::fabs(res.height - _lastKeyboardHeight) > 0.5f)) {
       [self _pushKeyboardResult:res];
     }
   }

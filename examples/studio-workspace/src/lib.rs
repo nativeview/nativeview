@@ -562,10 +562,14 @@ impl NveApp for StudioWorkspaceModule {
 
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
         if !batch.is_empty() {
+            let (insets_changed, has_other) = self.surface.dispatch_window_inset_events(batch);
+            if !has_other {
+                return insets_changed;
+            }
             let Ok(report) = self.host_services.ingest_host_batch(batch) else {
-                return false;
+                return insets_changed;
             };
-            return self.apply_env_report(report);
+            return insets_changed || self.apply_env_report(report);
         }
         let report = self.host_services.drain_system_env_events();
         self.apply_env_report(report)

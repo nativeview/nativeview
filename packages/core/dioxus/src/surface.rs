@@ -15,6 +15,9 @@ use nve_store::{ChangeSet, NodeId, NodeStore};
 
 use crate::hot_patch::PendingHotPatchQueue;
 use crate::signal_archive::{HydrationReport, SignalArchiveError, SignalRegistry};
+use crate::traits::{
+    provide_root_trait_store, KeyboardInsets, ReactiveTraitStore, SafeAreaInsets, TraitStore,
+};
 use crate::writer::NveMutationWriter;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -58,10 +61,15 @@ pub struct DioxusSurface {
     signal_registry: SignalRegistry,
     wire_encoder: WireEncoder,
     wire_buf: Vec<u8>,
+    traits: ReactiveTraitStore,
 }
 
 impl DioxusSurface {
     fn from_vdom(surface_id: SurfaceId, vdom: VirtualDom) -> Self {
+        let traits = ReactiveTraitStore::new_root(TraitStore::new());
+        vdom.in_scope(ScopeId::ROOT, || {
+            provide_root_trait_store(traits.clone());
+        });
         Self {
             surface_id,
             vdom,
@@ -72,6 +80,7 @@ impl DioxusSurface {
             signal_registry: SignalRegistry::new(1),
             wire_encoder: WireEncoder::default(),
             wire_buf: Vec::new(),
+            traits,
         }
     }
 
@@ -109,6 +118,43 @@ impl DioxusSurface {
     #[inline]
     pub fn in_root_scope<R>(&mut self, f: impl FnOnce() -> R) -> R {
         self.vdom.in_scope(ScopeId::ROOT, f)
+    }
+
+    /// Root [`ReactiveTraitStore`] provisioned in `ScopeId::ROOT` and updated surgically by host
+    /// `SERVICE_WINDOW` inset events (`KeyboardInsets`, `SafeAreaInsets`).
+    #[inline]
+    pub fn traits(&self) -> &ReactiveTraitStore {
+        &self.traits
+    }
+
+    /// Dispatches canonical `SERVICE_WINDOW` inset push records (`KeyboardInsets`,
+    /// `SafeAreaInsets`) from `batch` directly into this surface's root [`ReactiveTraitStore`]
+    /// with zero heap allocations and without marking `ScopeId::APP` dirty.
+    ///
+    /// Returns `(any_trait_changed, has_other_records)`. Callers with a host-service bridge only
+    /// need to ingest `batch` into `FfiHostServices` when `has_other_records` is `true`.
+    pub fn dispatch_window_inset_events(&mut self, batch: &[u8]) -> (bool, bool) {
+        if batch.is_empty() {
+            return (false, false);
+        }
+        let traits = &self.traits;
+        let Some(dispatch) = self
+            .vdom
+            .in_scope(ScopeId::ROOT, || crate::window_traits::apply_window_inset_records(batch, traits))
+        else {
+            return (false, false);
+        };
+        (dispatch.any_trait_changed, dispatch.has_other_records)
+    }
+
+    /// Copies live host window insets (`KeyboardInsets`, `SafeAreaInsets`) from `prev` onto this
+    /// surface when an `NveApp` rebuilds its `DioxusSurface` (e.g. on route/prop changes or state
+    /// restoration).
+    pub fn inherit_window_insets_from(&self, prev: &Self) {
+        self.traits
+            .set::<KeyboardInsets>(prev.traits.peek::<KeyboardInsets>());
+        self.traits
+            .set::<SafeAreaInsets>(prev.traits.peek::<SafeAreaInsets>());
     }
 
     /// Polls Dioxus's internal async task/effect scheduler (`VirtualDom::wait_for_work`) once

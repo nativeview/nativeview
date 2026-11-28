@@ -6,6 +6,7 @@ import android.content.ContextWrapper;
 import android.graphics.Insets;
 import android.graphics.Rect;
 import android.os.Build;
+import android.view.DisplayCutout;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.Window;
@@ -42,7 +43,7 @@ final class NveWindowInsetsBridge {
     private final byte[] safeBuf = new byte[NveAbi.WINDOW_SAFE_AREA_INSETS_BYTES];
     private final byte[] lastSafe = new byte[NveAbi.WINDOW_SAFE_AREA_INSETS_BYTES];
     private boolean hasLastSafe;
-    private final int[] locOnScreen = new int[2];
+    private final int[] locInWindow = new int[2];
     private final Rect visibleFrame = new Rect();
     private boolean imeAnimating;
     private int activeImeDurationMs;
@@ -67,10 +68,10 @@ final class NveWindowInsetsBridge {
         return adjust == WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
     }
 
-    /** Clamps a window-bottom IME inset (px) to the portion overlapping {@code target}. */
-    static float clampLocalBottomOcclusionPx(int viewBottomOnScreen, int rootHeightPx, int imeBottomPx) {
+    /** Clamps a window-bottom IME inset (px) to the portion overlapping {@code target} in window coordinates. */
+    static float clampLocalBottomOcclusionPx(int viewBottomInWindow, int rootHeightPx, int imeBottomPx) {
         if (imeBottomPx <= 0 || rootHeightPx <= 0) return 0f;
-        final int belowViewPx = Math.max(0, rootHeightPx - viewBottomOnScreen);
+        final int belowViewPx = Math.max(0, rootHeightPx - viewBottomInWindow);
         return Math.max(0f, imeBottomPx - belowViewPx);
     }
 
@@ -120,7 +121,7 @@ final class NveWindowInsetsBridge {
 
     private void attachApi30() {
         target.setOnApplyWindowInsetsListener((v, insets) -> {
-            applyInsetsApi30(v, insets, imeAnimating ? 0 : activeImeDurationMs);
+            applyInsetsApi30(v, insets, activeImeDurationMs);
             return insets;
         });
         target.setWindowInsetsAnimationCallback(
@@ -128,7 +129,7 @@ final class NveWindowInsetsBridge {
                     @Override
                     public void onPrepare(WindowInsetsAnimation animation) {
                         if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
-                            imeAnimating = true;
+                            onImeAnimationPrepared();
                         }
                     }
 
@@ -161,15 +162,29 @@ final class NveWindowInsetsBridge {
                     @Override
                     public void onEnd(WindowInsetsAnimation animation) {
                         if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
-                            imeAnimating = false;
-                            activeImeDurationMs = 0;
-                            final WindowInsets latest = target.getRootWindowInsets();
-                            if (latest != null) {
-                                applyInsetsApi30(target, latest, 0);
-                            }
+                            onImeAnimationEnded(target.getRootWindowInsets());
                         }
                     }
                 });
+    }
+
+    /** Marks an IME {@link WindowInsetsAnimation} in flight so {@code onApplyWindowInsets} does not jump to final height on frame 0. */
+    void onImeAnimationPrepared() {
+        imeAnimating = true;
+    }
+
+    /** Delivers an intermediate IME animation frame (60/120Hz {@code onProgress}). */
+    void onImeAnimationProgress(View v, WindowInsets insets) {
+        applyImeApi30(v, insets, 0);
+    }
+
+    /** Finishes an IME {@link WindowInsetsAnimation} and latches the settled insets. */
+    void onImeAnimationEnded(WindowInsets latest) {
+        imeAnimating = false;
+        activeImeDurationMs = 0;
+        if (latest != null) {
+            applyInsetsApi30(target, latest, 0);
+        }
     }
 
     /** Package-visible entry point for API 30+ inset delivery (also exercised by Robolectric). */
@@ -177,7 +192,9 @@ final class NveWindowInsetsBridge {
         if (Build.VERSION.SDK_INT < 30 || insets == null) return;
         final Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
         pushSafeArea(safe.top / density, safe.right / density, safe.bottom / density, safe.left / density);
-        applyImeApi30(v, insets, durationMs);
+        if (!imeAnimating) {
+            applyImeApi30(v, insets, durationMs);
+        }
     }
 
     private void applyImeApi30(View v, WindowInsets insets, int durationMs) {
@@ -192,16 +209,30 @@ final class NveWindowInsetsBridge {
         pushKeyboard(effectiveVisible ? heightDp : 0f, durationMs, flags);
     }
 
+    /** Legacy API 24-29 safe-area extraction, merging {@link DisplayCutout} on API 28+. */
+    @SuppressWarnings("deprecation")
+    void applySafeAreaLegacy(WindowInsets insets) {
+        if (insets == null) return;
+        int top = insets.getSystemWindowInsetTop();
+        int right = insets.getSystemWindowInsetRight();
+        int bottom = insets.getSystemWindowInsetBottom();
+        int left = insets.getSystemWindowInsetLeft();
+        if (Build.VERSION.SDK_INT >= 28) {
+            final DisplayCutout cutout = insets.getDisplayCutout();
+            if (cutout != null) {
+                top = Math.max(top, cutout.getSafeInsetTop());
+                right = Math.max(right, cutout.getSafeInsetRight());
+                bottom = Math.max(bottom, cutout.getSafeInsetBottom());
+                left = Math.max(left, cutout.getSafeInsetLeft());
+            }
+        }
+        pushSafeArea(top / density, right / density, bottom / density, left / density);
+    }
+
     @SuppressWarnings("deprecation")
     private void attachLegacy() {
         target.setOnApplyWindowInsetsListener((v, insets) -> {
-            if (insets != null) {
-                pushSafeArea(
-                        insets.getSystemWindowInsetTop() / density,
-                        insets.getSystemWindowInsetRight() / density,
-                        insets.getSystemWindowInsetBottom() / density,
-                        insets.getSystemWindowInsetLeft() / density);
-            }
+            applySafeAreaLegacy(insets);
             return insets;
         });
         legacyListener = () -> {
@@ -227,8 +258,8 @@ final class NveWindowInsetsBridge {
         if (rootHeight <= 0 || v.getHeight() <= 0) {
             return imeBottomPx;
         }
-        v.getLocationOnScreen(locOnScreen);
-        final int viewBottom = locOnScreen[1] + v.getHeight();
+        v.getLocationInWindow(locInWindow);
+        final int viewBottom = locInWindow[1] + v.getHeight();
         return clampLocalBottomOcclusionPx(viewBottom, rootHeight, imeBottomPx);
     }
 

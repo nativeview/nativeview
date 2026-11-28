@@ -20,6 +20,18 @@ final class NveMobileHintsInsetsSelectionTests: XCTestCase {
     }
 
     func testAll16AutofillHintsAndQuickTypeAutocorrectRule() {
+        // Absent autofill (`nil`) on plain text keeps default prose autocorrection and does NOT
+        // suppress inline prediction, whereas explicit `.off` disables both.
+        let absent = NveTextInputProps(
+            value: "", placeholder: "", secure: false, multiline: false,
+            readOnly: false, disabled: false, inputKind: .text,
+            inputMode: .text, autofill: nil, maxLength: 0
+        )
+        let absentResolved = NveTextInputHints.resolve(absent)
+        XCTAssertNil(absentResolved.autofill)
+        XCTAssertEqual(absentResolved.autocorrect, .default)
+        XCTAssertFalse(absentResolved.suppressInlinePrediction)
+
         for hint in NveAutofillHint.allCases {
             let props = NveTextInputProps(
                 value: "", placeholder: "", secure: false, multiline: false,
@@ -29,12 +41,15 @@ final class NveMobileHintsInsetsSelectionTests: XCTestCase {
             let resolved = NveTextInputHints.resolve(props)
             XCTAssertEqual(resolved.autofill, hint)
             if hint == .off {
+                XCTAssertEqual(resolved.autocorrect, .no)
+                XCTAssertTrue(resolved.suppressInlinePrediction)
                 #if os(macOS)
                 XCTAssertNil(NveTextInputHints.macContentType(for: hint))
                 #endif
             } else {
                 // Critical iOS QuickType invariant: NEVER disable autocorrection when autofill is active.
                 XCTAssertEqual(resolved.autocorrect, .default, "autofill \(hint) must keep autocorrect=.default")
+                XCTAssertFalse(resolved.suppressInlinePrediction)
                 #if os(macOS)
                 if #available(macOS 14.0, *) {
                     XCTAssertNotNil(NveTextInputHints.macContentType(for: hint), "hint \(hint) must map to NSTextContentType")
@@ -103,6 +118,14 @@ final class NveMobileHintsInsetsSelectionTests: XCTestCase {
         ))
         XCTAssertFalse(NveTextInputHints.shouldAllowReplacement(
             current: "abc", range: NSRange(location: 3, length: 0), replacement: zwj, maxLength: 3, hasMarkedText: false
+        ))
+        // Multi-grapheme paste / OTP autofill exceeding maxLength is permitted so downstream
+        // `NveControlledTextState.processNativeEdit` truncates cleanly to `maxLength` graphemes.
+        XCTAssertTrue(NveTextInputHints.shouldAllowReplacement(
+            current: "", range: NSRange(location: 0, length: 0), replacement: "12345678", maxLength: 6, hasMarkedText: false
+        ))
+        XCTAssertTrue(NveTextInputHints.shouldAllowReplacement(
+            current: "1234", range: NSRange(location: 4, length: 0), replacement: "5678", maxLength: 6, hasMarkedText: false
         ))
     }
 
@@ -231,5 +254,76 @@ final class NveMobileHintsInsetsSelectionTests: XCTestCase {
         XCTAssertEqual(overlays.selectableTexts[0].id, selTextNode)
         XCTAssertEqual(overlays.selectableTexts[0].text, "Copy this invoice code")
         XCTAssertEqual(overlays.selectableTexts[0].style.userSelect, .text)
+    }
+
+    func testSelectableTextRichAttributesMultiRunAndClippedGeometry() {
+        let baseStyle = NveTextStyle(
+            color: NveColor(Rgba(packed: 0xFF281E14)),
+            fontSize: 16,
+            fontWeight: 400,
+            italic: false,
+            align: .left,
+            maxLines: 0,
+            decoration: NveTextDecoration.underline,
+            fontFamily: "",
+            letterSpacing: 1.5,
+            lineHeight: LengthValue(unit: .points, value: 24),
+            userSelect: .text
+        )
+        let plainDesc = NveSelectableTextDescriptor(
+            id: NodeId(raw: 10),
+            frame: CGRect(x: 10, y: -20, width: 200, height: 60),
+            visibleClip: CGRect(x: 0, y: 0, width: 250, height: 100),
+            text: "Plain selectable",
+            style: baseStyle,
+            opacity: 1.0,
+            accessibilityLabel: "Plain selectable"
+        )
+        let rects = NveSelectableTextGeometry.clippedRects(frame: plainDesc.frame, visibleClip: plainDesc.visibleClip)
+        XCTAssertEqual(rects?.outer, CGRect(x: 10, y: 0, width: 200, height: 40))
+        XCTAssertEqual(rects?.contentRect, CGRect(x: 0, y: -20, width: 200, height: 60))
+
+        let plainAttr = NveSelectableTextBuilder.makeNSAttributedString(for: plainDesc)
+        XCTAssertEqual(plainAttr.string, "Plain selectable")
+        let plainAttrs = plainAttr.attributes(at: 0, effectiveRange: nil)
+        XCTAssertEqual((plainAttrs[.kern] as? NSNumber)?.doubleValue ?? 0, 1.5, accuracy: 0.01)
+        XCTAssertEqual(plainAttrs[.underlineStyle] as? Int, NSUnderlineStyle.single.rawValue)
+        let plainPara = plainAttrs[.paragraphStyle] as? NSParagraphStyle
+        XCTAssertEqual(plainPara?.minimumLineHeight ?? 0, 24, accuracy: 0.01)
+
+        // Multi-run paragraph preserves distinct run attributes (bold/strikethrough + kern).
+        let multiDesc = NveSelectableTextDescriptor(
+            id: NodeId(raw: 11),
+            frame: CGRect(x: 0, y: 0, width: 200, height: 40),
+            visibleClip: nil,
+            text: "Hello World",
+            style: baseStyle,
+            opacity: 1.0,
+            accessibilityLabel: "Hello World",
+            runs: [
+                NveSelectableTextRun(
+                    text: "Hello ", color: NveColor(Rgba(packed: 0xFF0000FF)), background: nil,
+                    fontFamily: "", fontSize: 16, fontWeight: 700, italic: false,
+                    letterSpacing: 0.5, lineHeight: LengthValue(unit: .points, value: 22),
+                    decoration: NveTextDecoration.underline, hidden: false
+                ),
+                NveSelectableTextRun(
+                    text: "World", color: NveColor(Rgba(packed: 0xFFFF0000)), background: nil,
+                    fontFamily: "", fontSize: 18, fontWeight: 400, italic: true,
+                    letterSpacing: 2.0, lineHeight: LengthValue(unit: .points, value: 26),
+                    decoration: NveTextDecoration.lineThrough, hidden: false
+                ),
+            ]
+        )
+        let multiAttr = NveSelectableTextBuilder.makeNSAttributedString(for: multiDesc)
+        XCTAssertEqual(multiAttr.string, "Hello World")
+        let run0 = multiAttr.attributes(at: 0, effectiveRange: nil)
+        let run1 = multiAttr.attributes(at: 6, effectiveRange: nil)
+        XCTAssertEqual((run0[.kern] as? NSNumber)?.doubleValue ?? 0, 0.5, accuracy: 0.01)
+        XCTAssertEqual(run0[.underlineStyle] as? Int, NSUnderlineStyle.single.rawValue)
+        XCTAssertNil(run0[.strikethroughStyle])
+        XCTAssertEqual((run1[.kern] as? NSNumber)?.doubleValue ?? 0, 2.0, accuracy: 0.01)
+        XCTAssertEqual(run1[.strikethroughStyle] as? Int, NSUnderlineStyle.single.rawValue)
+        XCTAssertNil(run1[.underlineStyle])
     }
 }

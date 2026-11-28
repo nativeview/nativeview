@@ -24,6 +24,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
@@ -38,7 +39,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -90,12 +93,17 @@ fun NveSurface(
             onDispose { controller.setHostBridge(null) }
         }
     }
-    NveWindowInsetsObserver(controller)
+    // Updated inside `onGloballyPositioned` and read strictly inside `snapshotFlow` -> 0 recompositions.
+    val surfaceBottomInWindowPx = remember { mutableIntStateOf(0) }
+    NveWindowInsetsObserver(controller, surfaceBottomInWindowPx)
     val scene = controller.scene
     val root = scene.rootBox
     Box(
         modifier
             .onSizeChanged { controller.setViewport(it.width / density.density, it.height / density.density, density.density) }
+            .onGloballyPositioned { coords ->
+                surfaceBottomInWindowPx.intValue = (coords.positionInWindow().y + coords.size.height).roundToInt()
+            }
             .nveLayer(root)
             .nveBox(root),
     ) {
@@ -134,8 +142,10 @@ private fun NveNodeContent(scene: NveSceneState, id: Int, controller: NveSurface
         when (node.kind) {
             NveNodeKind.TEXT -> {
                 val style = node.textStyle.toCompose(density)
-                val selectable = node.textStyle.userSelect == NveTables.Values.UserSelect.TEXT ||
-                    node.textStyle.userSelect == NveTables.Values.UserSelect.ALL
+                val selectable = visible && (
+                    node.textStyle.userSelect == NveTables.Values.UserSelect.TEXT ||
+                        node.textStyle.userSelect == NveTables.Values.UserSelect.ALL
+                    )
                 if (selectable) {
                     SelectionContainer(modifier = base) {
                         if (node.runs.isNotEmpty()) {

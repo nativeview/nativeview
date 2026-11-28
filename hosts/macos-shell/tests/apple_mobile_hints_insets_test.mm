@@ -37,13 +37,25 @@ uint16_t read_u16_le(const uint8_t *p) {
 
 void test_all_16_autofill_hints_and_quicktype_autocorrect() {
   using namespace nve::apple;
+  // Absent autofill hint on plain text keeps default prose autocorrection and does NOT suppress
+  // inline prediction, whereas explicit `NVE_AUTOFILL_HINT_OFF` disables both.
+  {
+    NodeSemantics absent{};
+    const ResolvedTextInputHints h = resolve_text_input_hints(absent);
+    EXPECT(!h.autofill_hint.has_value());
+    EXPECT(h.autocorrect == ResolvedAutocorrect::Default);
+    EXPECT(!h.suppress_inline_prediction);
+    EXPECT(mac_content_type_for_autofill(h.autofill_hint) == nil);
+  }
   for (uint8_t hint = NVE_AUTOFILL_HINT_OFF; hint <= NVE_AUTOFILL_HINT_CC_CSC; ++hint) {
     NodeSemantics sem{};
     sem.autofill = hint;
     const ResolvedTextInputHints h = resolve_text_input_hints(sem);
-    EXPECT(h.autofill_hint == hint);
+    EXPECT(h.autofill_hint.has_value() && *h.autofill_hint == hint);
     if (hint == NVE_AUTOFILL_HINT_OFF) {
       EXPECT(mac_content_type_for_autofill(hint) == nil);
+      EXPECT(h.autocorrect == ResolvedAutocorrect::No);
+      EXPECT(h.suppress_inline_prediction);
     } else {
       // macOS 14+ SDK maps every non-Off autofill hint to a non-nil typed NSTextContentType.
       if (@available(macOS 14.0, *)) {
@@ -51,6 +63,7 @@ void test_all_16_autofill_hints_and_quicktype_autocorrect() {
       }
       // Critical QuickType rule: NEVER disable autocorrection while an autofill hint is set.
       EXPECT(h.autocorrect == ResolvedAutocorrect::Default);
+      EXPECT(!h.suppress_inline_prediction);
     }
   }
 
@@ -167,6 +180,10 @@ void test_max_length_grapheme_guard() {
   NSString *emoji = @"\U0001F468\u200D\U0001F469\u200D\U0001F467";
   EXPECT(should_allow_text_input_replacement(@"ab", NSMakeRange(2, 0), emoji, 3, NO) == YES);
   EXPECT(should_allow_text_input_replacement(@"abc", NSMakeRange(3, 0), emoji, 3, NO) == NO);
+  // Multi-grapheme paste / OTP autofill exceeding maxLength is permitted here so downstream
+  // `clamp_max_length` truncates it cleanly to the first `maxLength` graphemes instead of dropping it.
+  EXPECT(should_allow_text_input_replacement(@"", NSMakeRange(0, 0), @"12345678", 6, NO) == YES);
+  EXPECT(should_allow_text_input_replacement(@"1234", NSMakeRange(4, 0), @"5678", 6, NO) == YES);
 }
 
 void test_keyboard_geometry_and_le_encoding() {

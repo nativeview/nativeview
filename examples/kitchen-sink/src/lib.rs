@@ -134,7 +134,9 @@ impl KitchenSinkModule {
             // The OS appearance is host environment, not snapshot state: keep the live one.
             *guard = KitchenSinkState { os: guard.os, ..restored };
         }
-        self.surface = create_surface(self.surface_id);
+        let next = create_surface(self.surface_id);
+        next.inherit_window_insets_from(&self.surface);
+        self.surface = next;
         self.mounted = false;
         true
     }
@@ -209,8 +211,12 @@ impl NveApp for KitchenSinkModule {
     }
 
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
+        let (insets_changed, has_other) = self.surface.dispatch_window_inset_events(batch);
+        if !has_other {
+            return insets_changed;
+        }
         let Ok(stats) = self.host_services.ingest_batch(batch) else {
-            return false;
+            return insets_changed;
         };
         // Drain push and channel records consumed by this app so repeated host pushes never
         // accumulate unboundedly; apply canonical `SERVICE_SYSTEM_ENV` theme pushes in place.
@@ -234,7 +240,7 @@ impl NveApp for KitchenSinkModule {
                 });
             }
         }
-        appearance_changed || stats.non_cancelled_responses() > 0
+        insets_changed || appearance_changed || stats.non_cancelled_responses() > 0
     }
 
     fn measure(&mut self, constraints: NveSizeConstraints) -> NveIntrinsicSize {
@@ -258,7 +264,9 @@ impl NveApp for KitchenSinkModule {
             if let Ok(mut guard) = self.store.lock() {
                 guard.counter = c as i32;
             }
-            self.surface = create_surface(self.surface_id);
+            let next = create_surface(self.surface_id);
+            next.inherit_window_insets_from(&self.surface);
+            self.surface = next;
             self.mounted = false;
             return true;
         }

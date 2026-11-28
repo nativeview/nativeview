@@ -96,7 +96,7 @@ NodeView node_view(const NodeData &n, const nve::canvas::CanvasData *canvas) {
       a.read_only = n.input.read_only;
       a.input_kind = n.input.input_kind;
       a.input_mode = n.input.input_mode;
-      a.autofill = n.input.autofill.value_or(NVE_AUTOFILL_HINT_OFF);
+      a.autofill = n.input.autofill;
       a.max_length = n.input.max_length;
       a.role = A11yRole::TextBox;
       break;

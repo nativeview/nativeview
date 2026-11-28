@@ -422,3 +422,69 @@ fn hot_reload_reattach_replays_latched_safe_area_and_keyboard_insets_on_tick_zer
         "hot-reloaded app must preserve duration_ms and flags"
     );
 }
+
+thread_local! {
+    static DUAL_SUB_RENDERS: Cell<usize> = const { Cell::new(0) };
+    static CHILD_RENDERS: Cell<usize> = const { Cell::new(0) };
+}
+
+#[component]
+fn DualTraitAndEnvSubscriber() -> Element {
+    let _kb = use_trait::<KeyboardInsets>();
+    let _env = use_environment();
+    DUAL_SUB_RENDERS.with(|c| c.set(c.get() + 1));
+    rsx! { text { "dual" } }
+}
+
+#[component]
+fn EphemeralSubscriber() -> Element {
+    let _kb = use_trait::<KeyboardInsets>();
+    CHILD_RENDERS.with(|c| c.set(c.get() + 1));
+    rsx! { text { "ephemeral" } }
+}
+
+#[component]
+fn OverridePruningApp() -> Element {
+    let show = use_trait::<ReducedMotion>();
+    rsx! {
+        view {
+            DualTraitAndEnvSubscriber {}
+            if !show {
+                EphemeralSubscriber {}
+            }
+        }
+    }
+}
+
+#[test]
+fn trait_subscriber_dedup_and_apply_overrides_prunes_dead_contexts() {
+    DUAL_SUB_RENDERS.with(|c| c.set(0));
+    CHILD_RENDERS.with(|c| c.set(0));
+
+    let mut app = DioxusRuntimeApp::new(DioxusSurface::new(SurfaceId::ROOT, OverridePruningApp));
+    let _ = app.render_frame(nve_abi::FrameId(1));
+    assert_eq!(DUAL_SUB_RENDERS.with(Cell::get), 1);
+    assert_eq!(CHILD_RENDERS.with(Cell::get), 1);
+
+    // Dual subscriber (reading both `KeyboardInsets` and `use_environment`) must be notified
+    // cleanly once per update, and unmounting `EphemeralSubscriber` via `ReducedMotion` followed
+    // by `apply_overrides` must prune its dead `ReactiveContext` without crashing or re-rendering it.
+    app.traits().set::<KeyboardInsets>(KeyboardInsets::new(120.0, 0, KeyboardInsetFlags::VISIBLE));
+    let _ = app.render_frame(nve_abi::FrameId(2));
+    assert_eq!(DUAL_SUB_RENDERS.with(Cell::get), 2);
+    assert_eq!(CHILD_RENDERS.with(Cell::get), 2);
+
+    // Unmount EphemeralSubscriber.
+    app.traits().set::<ReducedMotion>(true);
+    let _ = app.render_frame(nve_abi::FrameId(3));
+    let child_after_unmount = CHILD_RENDERS.with(Cell::get);
+
+    // Apply overrides affecting `KeyboardInsets`: dead EphemeralSubscriber must be pruned from the
+    // builtin subscriber list (not just `any_subs`), and DualSubscriber renders once.
+    let mut ov = TraitOverrides::new();
+    ov.set::<KeyboardInsets>(KeyboardInsets::new(240.0, 0, KeyboardInsetFlags::VISIBLE));
+    app.traits().apply_overrides(&ov);
+    let _ = app.render_frame(nve_abi::FrameId(4));
+    assert_eq!(CHILD_RENDERS.with(Cell::get), child_after_unmount);
+    assert_eq!(DUAL_SUB_RENDERS.with(Cell::get), 4);
+}

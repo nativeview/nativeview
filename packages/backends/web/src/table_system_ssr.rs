@@ -6,7 +6,7 @@ use core::fmt::Write as _;
 use nve_tables::tables::{
     DebugId, DragDrop, Image, ImageSrc, Interaction, Layout, Link, LinkRel, LinkTarget, Overlay,
     OverlayFlags, PointerCaptureMode, Scroll, StreamBoundary, TextContent, TextInput, Transform,
-    Typography, UserSelect, Visibility, Visual, NVE_STREAM_SLOT_ATTR, NVE_STREAM_SLOT_ROLE_ATTR,
+    Typography, Visibility, Visual, NVE_STREAM_SLOT_ATTR, NVE_STREAM_SLOT_ROLE_ATTR,
     NVE_SUSPENSE_ATTR,
 };
 use nve_store::{NodeId, NodeStore};
@@ -229,7 +229,6 @@ impl WebStoreRenderer {
         }
         if let Some(t) = store.try_row::<Typography>(node)
             && t.is_user_select_explicit()
-            && t.user_select() != UserSelect::Auto
         {
             crate::css::write_user_select_css(t.user_select(), &mut style);
         }

@@ -19,7 +19,7 @@ use nve_host_services::FfiHostServices;
 use nve_store::NodeStore;
 
 use crate::signal_archive::SignalArchiveError;
-use crate::traits::{provide_root_trait_store, ReactiveTraitStore, TraitStore};
+use crate::traits::ReactiveTraitStore;
 use crate::DioxusSurface;
 
 /// Embedding-host props snapshot provided in `ScopeId::ROOT` context by [`DioxusRuntimeApp`].
@@ -162,7 +162,6 @@ pub struct DioxusRuntimeApp {
     state_scratch: Vec<u8>,
     last_state_error: Option<SignalArchiveError>,
     host_services: Arc<FfiHostServices>,
-    traits: ReactiveTraitStore,
 }
 
 impl DioxusRuntimeApp {
@@ -171,14 +170,12 @@ impl DioxusRuntimeApp {
         let (waker, wake_token) = wake.detachable_waker();
         let event_emitter = HostEventEmitter::new(surface.surface_id());
         let host_services = Arc::new(FfiHostServices::new());
-        let (host_props, traits) = surface.in_root_scope(|| {
+        let host_props = surface.in_root_scope(|| {
             let props = HostProps::new_reactive(ScopeId::ROOT);
-            let traits = ReactiveTraitStore::new_root(TraitStore::new());
             dioxus_core::provide_context(props.clone());
             dioxus_core::provide_context(event_emitter.clone());
             dioxus_core::provide_context(Arc::clone(&host_services));
-            provide_root_trait_store(traits.clone());
-            (props, traits)
+            props
         });
         Self {
             _wake_token: wake_token,
@@ -192,7 +189,6 @@ impl DioxusRuntimeApp {
             state_scratch: Vec::new(),
             last_state_error: None,
             host_services,
-            traits,
         }
     }
 
@@ -237,7 +233,7 @@ impl DioxusRuntimeApp {
     /// `SERVICE_WINDOW` inset events (`KeyboardInsets`, `SafeAreaInsets`).
     #[inline]
     pub fn traits(&self) -> &ReactiveTraitStore {
-        &self.traits
+        self.surface.traits()
     }
 }
 
@@ -366,23 +362,18 @@ impl RuntimeApp for DioxusRuntimeApp {
         if batch.is_empty() {
             return false;
         }
-        let traits = &self.traits;
+        // Window-inset records surgically notify per-trait `TraitSubscriberList` subscribers
+        // without marking `ScopeId::APP` dirty or allocating; non-inset records fall through to
+        // `FfiHostServices`.
+        let (trait_dirtied, has_other) = self.surface.dispatch_window_inset_events(batch);
+        if !has_other {
+            return trait_dirtied;
+        }
         let host_services = &self.host_services;
-        // Window-inset records surgically update per-trait `Signal<u64>`s without marking
-        // `ScopeId::APP` dirty or allocating; non-inset records fall through to `FfiHostServices`.
-        let (trait_dirtied, other_dirtied) = self.surface.in_root_scope(|| {
-            let Some(dispatch) = crate::window_traits::apply_window_inset_records(batch, traits)
-            else {
-                return (false, false);
-            };
-            let other = if dispatch.has_other_records {
-                host_services
-                    .ingest_batch(batch)
-                    .is_ok_and(|stats| stats.total() > 0)
-            } else {
-                false
-            };
-            (dispatch.any_trait_changed, other)
+        let other_dirtied = self.surface.in_root_scope(|| {
+            host_services
+                .ingest_batch(batch)
+                .is_ok_and(|stats| stats.total() > 0)
         });
         if other_dirtied && self.mounted {
             self.surface.vdom.mark_dirty(ScopeId::APP);

@@ -28,11 +28,12 @@ public enum NveResolvedAutocorrect: Equatable, Sendable {
 /// `NveInputMode`, `NveInputKind`, `secure`, and `multiline` (zero raw string roundtrips).
 public struct NveResolvedInputHints: Equatable, Sendable {
     public let effectiveMode: NveInputMode
-    public let autofill: NveAutofillHint
+    public let autofill: NveAutofillHint?
     public let keyboard: NveResolvedKeyboardKind
     public let returnKey: NveResolvedReturnKey
     public let autocap: NveResolvedAutocap
     public let autocorrect: NveResolvedAutocorrect
+    public let suppressInlinePrediction: Bool
 }
 
 public enum NveTextInputHints {
@@ -82,14 +83,17 @@ public enum NveTextInputHints {
             returnKey = .done
         }
 
+        let explicitOff = props.autofill == .off
+        let hasActiveHint = props.autofill != nil && props.autofill != .off
+
         let autocap: NveResolvedAutocap
         switch props.autofill {
-        case .name, .givenName, .familyName, .streetAddress, .country:
+        case .name?, .givenName?, .familyName?, .streetAddress?, .country?:
             autocap = isSecure ? .none : .words
-        case .email, .username, .currentPassword, .newPassword, .oneTimeCode,
-             .tel, .postalCode, .ccNumber, .ccExp, .ccCsc:
+        case .email?, .username?, .currentPassword?, .newPassword?, .oneTimeCode?,
+             .tel?, .postalCode?, .ccNumber?, .ccExp?, .ccCsc?:
             autocap = .none
-        case .off:
+        case .off?, nil:
             switch mode {
             case .email, .url, .tel, .numeric, .decimal:
                 autocap = .none
@@ -98,12 +102,14 @@ public enum NveTextInputHints {
             }
         }
 
-        // Never disable autocorrection when an autofill hint is active so iOS QuickType suggestions
-        // (SMS OTP, email, credit card, address, name, password) remain visible.
+        // Never disable autocorrection when an active autofill hint is set so iOS QuickType
+        // suggestions (SMS OTP, email, credit card, address, name, password) remain visible.
+        // Explicit `.off` suppresses autocorrect/spellcheck/inline prediction, while absent `nil`
+        // keeps default prose autocorrection on plain text fields.
         let autocorrect: NveResolvedAutocorrect
-        if props.autofill != .off {
+        if hasActiveHint {
             autocorrect = .default
-        } else if isSecure || mode == .email || mode == .url || mode == .tel || mode == .numeric || mode == .decimal {
+        } else if explicitOff || isSecure || mode == .email || mode == .url || mode == .tel || mode == .numeric || mode == .decimal {
             autocorrect = .no
         } else {
             autocorrect = .default
@@ -115,12 +121,15 @@ public enum NveTextInputHints {
             keyboard: keyboard,
             returnKey: returnKey,
             autocap: autocap,
-            autocorrect: autocorrect
+            autocorrect: autocorrect,
+            suppressInlinePrediction: explicitOff
         )
     }
 
     /// Grapheme-safe `maxLength` guard for `shouldChangeCharactersIn` / `shouldChangeTextIn`.
-    /// Always permits active IME marked text, deletion, and shrinking edits.
+    /// Permits active IME marked text, deletion, shrinking edits, and multi-grapheme pastes /
+    /// autofills (which `NveControlledTextState.processNativeEdit` truncates cleanly to
+    /// `maxLength` graphemes).
     public static func shouldAllowReplacement(
         current: String,
         range: NSRange,
@@ -133,6 +142,7 @@ public enum NveTextInputHints {
         guard range.location != NSNotFound, range.location <= ns.length,
               range.length <= ns.length - range.location
         else { return true }
+        if replacement.count > 1 { return true }
         let proposed = ns.replacingCharacters(in: range, with: replacement)
         let nextCount = proposed.count
         if nextCount <= maxLength { return true }
@@ -141,7 +151,8 @@ public enum NveTextInputHints {
 
     #if os(macOS)
     /// Maps generated `NveAutofillHint` to AppKit `NSTextContentType` (availability-guarded for macOS 13+).
-    public static func macContentType(for hint: NveAutofillHint) -> NSTextContentType? {
+    public static func macContentType(for hint: NveAutofillHint?) -> NSTextContentType? {
+        guard let hint else { return nil }
         switch hint {
         case .off: return nil
         case .username: return .username
@@ -170,7 +181,8 @@ public enum NveTextInputHints {
     }
     #elseif canImport(UIKit) && !os(watchOS)
     /// Maps generated `NveAutofillHint` directly to UIKit `UITextContentType` (never raw-string init).
-    public static func uiContentType(for hint: NveAutofillHint) -> UITextContentType? {
+    public static func uiContentType(for hint: NveAutofillHint?) -> UITextContentType? {
+        guard let hint else { return nil }
         switch hint {
         case .off: return nil
         case .name: return .name
@@ -249,6 +261,10 @@ public enum NveTextInputHints {
         if field.autocorrectionType != acorr { field.autocorrectionType = acorr }
         let spell: UITextSpellCheckingType = h.autocorrect == .no ? .no : .default
         if field.spellCheckingType != spell { field.spellCheckingType = spell }
+        if #available(iOS 17.0, tvOS 17.0, visionOS 1.0, *) {
+            let pred: UITextInlinePredictionType = h.suppressInlinePrediction ? .no : .default
+            if field.inlinePredictionType != pred { field.inlinePredictionType = pred }
+        }
     }
 
     public static func apply(props: NveTextInputProps, to tv: UITextView) {
@@ -265,6 +281,10 @@ public enum NveTextInputHints {
         if tv.autocorrectionType != acorr { tv.autocorrectionType = acorr }
         let spell: UITextSpellCheckingType = h.autocorrect == .no ? .no : .default
         if tv.spellCheckingType != spell { tv.spellCheckingType = spell }
+        if #available(iOS 17.0, tvOS 17.0, visionOS 1.0, *) {
+            let pred: UITextInlinePredictionType = h.suppressInlinePrediction ? .no : .default
+            if tv.inlinePredictionType != pred { tv.inlinePredictionType = pred }
+        }
     }
     #endif
     #endif

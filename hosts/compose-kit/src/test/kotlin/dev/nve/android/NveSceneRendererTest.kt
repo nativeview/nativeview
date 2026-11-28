@@ -4,12 +4,15 @@ import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Insets as AndroidInsets
-import android.text.InputFilter
+import android.graphics.Rect as AndroidRect
 import android.text.InputType
+import android.text.SpannableString
+import android.view.DisplayCutout
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -563,9 +566,21 @@ class NveSceneRendererTest {
         val edit = view(s1, 4) as EditText
         assertEquals(EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI, edit.imeOptions)
         assertEquals(1, edit.filters.size)
-        assertEquals(6, (edit.filters[0] as InputFilter.LengthFilter).max)
+        assertEquals(6, (edit.filters[0] as NveViewStyle.GraphemeLengthFilter).max)
         edit.setText("12345678")
-        assertEquals("LengthFilter clamps overlong edits", "123456", edit.text.toString())
+        assertEquals("GraphemeLengthFilter clamps overlong ASCII edits", "123456", edit.text.toString())
+
+        // ZWJ family emoji counts as 1 grapheme cluster (not 5 UTF-16 code units).
+        val zwj = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
+        val sixGraphemes = "$zwj$zwj${zwj}abc"
+        edit.setText("$sixGraphemes$zwj")
+        assertEquals("GraphemeLengthFilter counts ZWJ emoji as 1 grapheme", sixGraphemes, edit.text.toString())
+
+        // Active IME composing span is never truncated mid-composition.
+        val composing = SpannableString("にほんごとてもながい")
+        BaseInputConnection.setComposingSpans(composing)
+        val filteredComposing = edit.filters[0].filter(composing, 0, composing.length, edit.text, 0, edit.text.length)
+        assertEquals("IME composing span passes through untouched", null, filteredComposing)
 
         val s2 = scene(2).also { it.dirty = intArrayOf(4) }
         apply(s2)
@@ -583,16 +598,42 @@ class NveSceneRendererTest {
         val title = view(s1, 3) as TextView
         val label = view(s1, 5) as TextView
         assertTrue("node 3 inherits UserSelect.TEXT from column 2", title.isTextSelectable)
+        assertTrue("non-pressable selectable TextView keeps isClickable=true for Android selection", title.isClickable)
         assertFalse("node 5 overrides to UserSelect.NONE", label.isTextSelectable)
 
-        val s2 = scene(2).also {
+        // Multi-frame reconcile on a non-pressable selectable text MUST keep isClickable=true.
+        val s1b = scene(2).also {
+            val typo = it.table(NveTables.Typography.KEY, NveTables.Typography.WORDS)
+            it.set(typo, 2, NveTables.Typography.USER_SELECT, NveTables.Values.UserSelect.TEXT)
+            it.set(typo, 5, NveTables.Typography.USER_SELECT, NveTables.Values.UserSelect.NONE)
+            it.dirty = intArrayOf(3)
+        }
+        apply(s1b)
+        assertTrue("reconcile preserves isClickable=true on selectable text", title.isClickable)
+
+        // Pressable TextView transitioning TEXT -> NONE must preserve isClickable=true.
+        val s2 = scene(3).also {
             val typo = it.table(NveTables.Typography.KEY, NveTables.Typography.WORDS)
             it.set(typo, 5, NveTables.Typography.USER_SELECT, NveTables.Values.UserSelect.ALL)
+            val inter = it.table(NveTables.Interaction.KEY, NveTables.Interaction.WORDS)
+            it.setEvents(inter, 5, NveTables.Interaction.EVENTS_WORD, NveTables.Values.InteractionEventSet.PRESS)
             it.dirty = intArrayOf(3, 5)
         }
         apply(s2)
         assertFalse("node 3 reverts to Auto (not selectable)", title.isTextSelectable)
         assertTrue("node 5 switches to UserSelect.ALL (selectable)", label.isTextSelectable)
+        assertTrue("pressable selectable text is clickable", label.isClickable)
+
+        val s3 = scene(4).also {
+            val typo = it.table(NveTables.Typography.KEY, NveTables.Typography.WORDS)
+            it.set(typo, 5, NveTables.Typography.USER_SELECT, NveTables.Values.UserSelect.NONE)
+            val inter = it.table(NveTables.Interaction.KEY, NveTables.Interaction.WORDS)
+            it.setEvents(inter, 5, NveTables.Interaction.EVENTS_WORD, NveTables.Values.InteractionEventSet.PRESS)
+            it.dirty = intArrayOf(5)
+        }
+        apply(s3)
+        assertFalse("node 5 switches to NONE", label.isTextSelectable)
+        assertTrue("pressable node transitioning TEXT -> NONE keeps isClickable=true", label.isClickable)
     }
 
     @Test
@@ -653,6 +694,43 @@ class NveSceneRendererTest {
         val hideBb = ByteBuffer.wrap(pushes[2].third).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(0f, hideBb.getFloat(0), 0.01f)
         assertEquals(0, hideBb.getShort(6).toInt() and 0xFFFF)
+
+        // During an active IME animation (`onPrepare` -> `onProgress` -> `onEnd`), `applyInsetsApi30`
+        // must NOT jump to final IME height on frame 0; only `onProgress` and `onEnd` advance IME.
+        bridge.onImeAnimationPrepared()
+        bridge.applyInsetsApi30(root, shown, 250)
+        assertEquals("imeAnimating suppresses frame-0 IME jump in onApplyWindowInsets", 3, pushes.size)
+
+        val midAnim = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.ime(), AndroidInsets.of(0, 0, 0, 320))
+            .setVisible(WindowInsets.Type.ime(), true)
+            .build()
+        bridge.onImeAnimationProgress(root, midAnim)
+        assertEquals(4, pushes.size)
+        val midBb = ByteBuffer.wrap(pushes[3].third).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(160f, midBb.getFloat(0), 0.01f)
+
+        bridge.onImeAnimationEnded(shown)
+        assertEquals(5, pushes.size)
+        val endBb = ByteBuffer.wrap(pushes[4].third).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(320f, endBb.getFloat(0), 0.01f)
+
+        // Legacy API 28+ DisplayCutout merge preserves notch safe-area insets.
+        val legacyPushes = ArrayList<Triple<Int, Int, ByteArray>>()
+        val legacyBridge = NveWindowInsetsBridge(root, 2f, false) { svc, ev, bytes ->
+            legacyPushes.add(Triple(svc, ev, bytes.copyOf()))
+        }
+        val cutout = DisplayCutout(AndroidInsets.of(0, 120, 0, 0), null, null, null, null)
+        @Suppress("DEPRECATION")
+        val legacyInsets = WindowInsets.Builder()
+            .setSystemWindowInsets(AndroidInsets.of(0, 48, 0, 60))
+            .setDisplayCutout(cutout)
+            .build()
+        legacyBridge.applySafeAreaLegacy(legacyInsets)
+        assertEquals(1, legacyPushes.size)
+        val legacyBb = ByteBuffer.wrap(legacyPushes[0].third).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals("DisplayCutout top (120px / 2 = 60dp) merges over 48px system bar", 60f, legacyBb.getFloat(0), 0.01f)
+        assertEquals(30f, legacyBb.getFloat(8), 0.01f)
     }
 
     private fun layout(v: View, w: Int, h: Int) {

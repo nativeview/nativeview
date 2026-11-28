@@ -75,7 +75,7 @@ struct NodeSemantics {
   bool multiline{false};
   uint8_t input_kind{NVE_INPUT_KIND_TEXT};
   uint8_t input_mode{NVE_INPUT_MODE_TEXT};
-  uint8_t autofill{NVE_AUTOFILL_HINT_OFF};
+  std::optional<uint8_t> autofill{std::nullopt};
   uint32_t max_length{0u};
 };
 

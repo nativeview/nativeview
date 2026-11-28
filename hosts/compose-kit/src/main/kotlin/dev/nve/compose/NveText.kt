@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.DeviceFontFamilyName
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -361,10 +363,41 @@ class NveComposeTextMeasurer(private val measurer: TextMeasurer, private val den
  * the field keeps the typing, a late echo of a value it sent never clobbers newer typing, and
  * only a value it never sent (the app rewrote it) replaces the text.
  */
+internal data class TextFieldEditOutcome(
+    val nextValue: TextFieldValue,
+    val committedText: String?,
+)
+
+/**
+ * Pure IME-safe `TextFieldValue` reconciler: preserves active IME composition (`composition != null`)
+ * without clamping `maxLength` or emitting `textChange`, then repairs lone surrogates and clamps
+ * Unicode grapheme clusters (`BreakIterator`) once composition commits.
+ */
+internal fun reconcileTextFieldValue(
+    previousCommittedText: String,
+    incoming: TextFieldValue,
+    maxLength: Int,
+): TextFieldEditOutcome {
+    if (incoming.composition != null) {
+        return TextFieldEditOutcome(nextValue = incoming, committedText = null)
+    }
+    val clamped = NveTextInputHints.clampMaxLength(Utf8.wellFormed(incoming.text), maxLength)
+    val sel = TextRange(
+        incoming.selection.start.coerceIn(0, clamped.length),
+        incoming.selection.end.coerceIn(0, clamped.length),
+    )
+    val next = TextFieldValue(text = clamped, selection = sel, composition = null)
+    return TextFieldEditOutcome(
+        nextValue = next,
+        committedText = if (clamped != previousCommittedText) clamped else null,
+    )
+}
+
 @Composable
 internal fun NveTextField(node: NveNode, base: Modifier, controller: NveSurfaceController, enabled: Boolean) {
     val input = node.input ?: return
-    var text by remember(node.id) { mutableStateOf(input.value) }
+    var fieldValue by remember(node.id) { mutableStateOf(TextFieldValue(input.value, TextRange(input.value.length))) }
+    var lastCommitted by remember(node.id) { mutableStateOf(input.value) }
     // Values sent while paired and not yet echoed, oldest first (capped at 32 like host-cxx `ControlledText`).
     val inFlight = remember(node.id) { ArrayDeque<String>() }
     LaunchedEffect(node.id, input.value) {
@@ -373,7 +406,14 @@ internal fun NveTextField(node: NveNode, base: Modifier, controller: NveSurfaceC
             repeat(echoed + 1) { inFlight.removeFirst() }
         } else {
             inFlight.clear()
-            text = input.value
+            lastCommitted = input.value
+            if (fieldValue.composition == null && fieldValue.text != input.value) {
+                val sel = TextRange(
+                    fieldValue.selection.start.coerceIn(0, input.value.length),
+                    fieldValue.selection.end.coerceIn(0, input.value.length),
+                )
+                fieldValue = TextFieldValue(input.value, sel)
+            }
         }
     }
     // `onFocusChanged` reports the initial (unfocused) state on attach: only transitions are events.
@@ -381,21 +421,34 @@ internal fun NveTextField(node: NveNode, base: Modifier, controller: NveSurfaceC
     val style = node.textStyle.toCompose(LocalDensity.current)
     val autofillManager = LocalAutofillManager.current
     val submitAction: () -> Unit = {
-        autofillManager?.commit()
-        controller.submit(node.id, Utf8.wellFormed(text))
+        if (fieldValue.composition == null) {
+            autofillManager?.commit()
+            controller.submit(node.id, Utf8.wellFormed(fieldValue.text))
+        }
     }
     BasicTextField(
-        value = text,
-        onValueChange = {
-            val typed = NveTextInputHints.clampMaxLength(Utf8.wellFormed(it), input.maxLength)
-            if (typed == text) return@BasicTextField  // selection / composition / clamped no-op
+        value = fieldValue,
+        onValueChange = { incoming ->
+            val outcome = reconcileTextFieldValue(lastCommitted, incoming, input.maxLength)
+            val typed = outcome.committedText
+            if (typed == null) {
+                fieldValue = outcome.nextValue
+                return@BasicTextField
+            }
             if (controller.dispatchIsSynchronous) {
                 controller.textChanged(node.id, typed)
-                text = controller.scene[node.id]?.input?.value ?: typed
+                val verdict = controller.scene[node.id]?.input?.value ?: typed
+                lastCommitted = verdict
+                val sel = TextRange(
+                    outcome.nextValue.selection.start.coerceIn(0, verdict.length),
+                    outcome.nextValue.selection.end.coerceIn(0, verdict.length),
+                )
+                fieldValue = TextFieldValue(verdict, sel)
             } else {
                 if (inFlight.size >= MAX_IN_FLIGHT_ECHOES) inFlight.removeFirst()
                 inFlight.addLast(typed)
-                text = typed
+                lastCommitted = typed
+                fieldValue = outcome.nextValue
                 controller.textChanged(node.id, typed)
             }
         },
@@ -417,7 +470,7 @@ internal fun NveTextField(node: NveNode, base: Modifier, controller: NveSurfaceC
             onSearch = { submitAction() },
         ),
         decorationBox = { field ->
-            if (text.isEmpty() && input.placeholder.isNotEmpty()) {
+            if (fieldValue.text.isEmpty() && input.placeholder.isNotEmpty()) {
                 BasicText(input.placeholder, style = style.copy(color = style.color.copy(alpha = 0.5f)))
             }
             field()

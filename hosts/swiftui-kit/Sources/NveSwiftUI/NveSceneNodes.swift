@@ -75,7 +75,7 @@ public struct NveTextInputProps: Equatable, Sendable {
     public let disabled: Bool
     public let inputKind: NveInputKind
     public let inputMode: NveInputMode
-    public let autofill: NveAutofillHint
+    public let autofill: NveAutofillHint?
     public let maxLength: Int
 
     public init(
@@ -87,7 +87,7 @@ public struct NveTextInputProps: Equatable, Sendable {
         disabled: Bool,
         inputKind: NveInputKind,
         inputMode: NveInputMode = .text,
-        autofill: NveAutofillHint = .off,
+        autofill: NveAutofillHint? = nil,
         maxLength: Int = 0
     ) {
         self.value = value
@@ -246,7 +246,7 @@ public struct NveRuntimeTables {
             disabled: isDisabled(i),
             inputKind: NveInputKind(rawValue: textInput.enumValue(r, NveTables.TextInput.inputKind) ?? 0) ?? .text,
             inputMode: NveInputMode(rawValue: textInput.enumValue(r, NveTables.TextInput.inputMode) ?? 0) ?? .text,
-            autofill: textInput.enumValue(r, NveTables.TextInput.autofill).flatMap(NveAutofillHint.init(rawValue:)) ?? .off,
+            autofill: textInput.enumValue(r, NveTables.TextInput.autofill).flatMap(NveAutofillHint.init(rawValue:)),
             maxLength: Int(textInput.u32(r, NveTables.TextInput.maxLength) ?? 0)
         )
     }

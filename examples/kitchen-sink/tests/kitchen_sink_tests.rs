@@ -263,8 +263,19 @@ fn module_snapshot_and_restore_preserves_full_gallery_state() {
 fn tier2_cdylib_hotswap_preserves_state_across_generations() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace_root = manifest_dir.parent().unwrap().parent().unwrap();
-    let dylib_path = workspace_root.join(format!(
-        "target/debug/{}nve_example_kitchen_sink.{}",
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
+        || workspace_root.join("target"),
+        |raw| {
+            let p = PathBuf::from(raw);
+            if p.is_absolute() {
+                p
+            } else {
+                workspace_root.join(p)
+            }
+        },
+    );
+    let dylib_path = target_dir.join(format!(
+        "debug/{}nve_example_kitchen_sink.{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_EXTENSION
     ));
@@ -328,6 +339,131 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
         rep2.backend().render_ascii_tree(rep2.store()).contains("Count: 2"),
         "restored tree was:\n{}",
         rep2.backend().render_ascii_tree(rep2.store())
+    );
+
+    // End-to-end C ABI check: canonical `SERVICE_WINDOW` inset pushes through `HotAppInstance`
+    // (`export_nve_app!`) must update `KeyboardAvoidingView` and `ks-kb-live-readout` live.
+    use nve_abi::{
+        encode_single_push_into, NVE_EVENT_WINDOW_KEYBOARD_INSETS,
+        NVE_EVENT_WINDOW_SAFE_AREA_INSETS, NVE_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
+    };
+    use nve_tables::tables::Layout;
+
+    let layout_tab = find_node_by_test_id(rep2.store(), "ks-nav-layout");
+    let mut nav_ev = EventBatchBuf::new();
+    nav_ev.push_press(SurfaceId::ROOT, layout_tab, TimestampUs(4_000), 4.0, 4.0);
+    assert!(inst.dispatch_events(nav_ev.as_validated()));
+    rep2.submit_nve2_frame(inst.render(FrameId(5))).unwrap();
+    let kav_before = find_node_by_test_id(rep2.store(), "ks-keyboard-avoiding");
+    assert_eq!(rep2.store().row::<Layout>(kav_before).padding_bottom().value(), 0.0);
+
+    let mut sa_payload = [0u8; 16];
+    sa_payload[0..4].copy_from_slice(&48.0f32.to_le_bytes());
+    sa_payload[8..12].copy_from_slice(&34.0f32.to_le_bytes());
+    let mut sa_batch = [0u8; 64];
+    let sa_wire = encode_single_push_into(
+        &mut sa_batch,
+        SERVICE_WINDOW,
+        NVE_EVENT_WINDOW_SAFE_AREA_INSETS,
+        &sa_payload,
+    )
+    .expect("encode safe-area batch");
+    assert!(inst.dispatch_host_events(sa_wire));
+
+    let mut kb_payload = [0u8; 8];
+    kb_payload[0..4].copy_from_slice(&300.0f32.to_le_bytes());
+    kb_payload[4..6].copy_from_slice(&250u16.to_le_bytes());
+    kb_payload[6..8].copy_from_slice(&(NVE_KEYBOARD_INSET_FLAG_VISIBLE as u16).to_le_bytes());
+    let mut kb_batch = [0u8; 64];
+    let kb_wire = encode_single_push_into(
+        &mut kb_batch,
+        SERVICE_WINDOW,
+        NVE_EVENT_WINDOW_KEYBOARD_INSETS,
+        &kb_payload,
+    )
+    .expect("encode keyboard batch");
+    assert!(inst.dispatch_host_events(kb_wire));
+    assert!(
+        !inst.dispatch_host_events(kb_wire),
+        "identical keyboard inset push must deduplicate"
+    );
+
+    rep2.submit_nve2_frame(inst.render(FrameId(6))).unwrap();
+    let kav_after = find_node_by_test_id(rep2.store(), "ks-keyboard-avoiding");
+    assert_eq!(
+        rep2.store().row::<Layout>(kav_after).padding_bottom().value(),
+        300.0,
+        "KeyboardAvoidingView padding_bottom must track live C ABI KeyboardInsets"
+    );
+    let tree_after = rep2.backend().render_ascii_tree(rep2.store());
+    assert!(
+        tree_after.contains("KB: 300dp")
+            && tree_after.contains("SafeArea: T=48 R=0 B=34 L=0")
+            && tree_after.contains("Effective bottom: 300dp"),
+        "expected live C ABI inset readout in tree:\n{tree_after}"
+    );
+}
+
+#[test]
+fn service_window_insets_reach_kitchen_sink_module_and_survive_state_restore() {
+    use nve_abi::{
+        encode_single_push_into, NVE_EVENT_WINDOW_KEYBOARD_INSETS,
+        NVE_EVENT_WINDOW_SAFE_AREA_INSETS, NVE_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
+    };
+    use nve_tables::tables::Layout;
+
+    let mut module = KitchenSinkModule::create(SurfaceId::ROOT);
+    let mut headless = HeadlessBackend::new();
+    headless.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 1280.0,
+            height: 860.0,
+            scale_factor: 1.0,
+        },
+    );
+    module.commit_to(FrameId(1), &mut headless).expect("frame 1");
+    press_test_id(module.surface_mut(), &mut headless, "ks-nav-layout", 2);
+
+    let mut sa_payload = [0u8; 16];
+    sa_payload[0..4].copy_from_slice(&44.0f32.to_le_bytes());
+    sa_payload[8..12].copy_from_slice(&34.0f32.to_le_bytes());
+    let mut sa_batch = [0u8; 64];
+    let sa_wire = encode_single_push_into(
+        &mut sa_batch,
+        SERVICE_WINDOW,
+        NVE_EVENT_WINDOW_SAFE_AREA_INSETS,
+        &sa_payload,
+    )
+    .expect("safe-area batch");
+    assert!(module.dispatch_host_events(sa_wire));
+
+    let mut kb_payload = [0u8; 8];
+    kb_payload[0..4].copy_from_slice(&280.0f32.to_le_bytes());
+    kb_payload[4..6].copy_from_slice(&200u16.to_le_bytes());
+    kb_payload[6..8].copy_from_slice(&(NVE_KEYBOARD_INSET_FLAG_VISIBLE as u16).to_le_bytes());
+    let mut kb_batch = [0u8; 64];
+    let kb_wire = encode_single_push_into(
+        &mut kb_batch,
+        SERVICE_WINDOW,
+        NVE_EVENT_WINDOW_KEYBOARD_INSETS,
+        &kb_payload,
+    )
+    .expect("keyboard batch");
+    assert!(module.dispatch_host_events(kb_wire));
+
+    module.commit_to(FrameId(3), &mut headless).expect("frame 3");
+    let kav = find_node_by_test_id(module.surface().store(), "ks-keyboard-avoiding");
+    assert_eq!(module.surface().store().row::<Layout>(kav).padding_bottom().value(), 280.0);
+
+    // Restoring state rebuilds `self.surface` while preserving live host insets.
+    let snap = module.snapshot_state().to_vec();
+    assert!(module.try_restore_state(&snap));
+    module.commit_to(FrameId(4), &mut headless).expect("frame 4");
+    let kav_restored = find_node_by_test_id(module.surface().store(), "ks-keyboard-avoiding");
+    assert_eq!(
+        module.surface().store().row::<Layout>(kav_restored).padding_bottom().value(),
+        280.0
     );
 }
 

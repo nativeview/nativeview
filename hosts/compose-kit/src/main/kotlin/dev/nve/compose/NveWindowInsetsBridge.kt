@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.IntState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
@@ -28,6 +29,13 @@ internal object NveWindowInsetsBridge {
     fun detectOsAdjustsResize(softInputMode: Int): Boolean {
         val adjust = softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
         return adjust == WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+    }
+
+    /** Clamps a window-bottom IME inset (px) to the portion overlapping a surface ending at [viewBottomInWindow]. */
+    fun clampLocalBottomOcclusionPx(viewBottomInWindow: Int, rootHeightPx: Int, imeBottomPx: Int): Float {
+        if (imeBottomPx <= 0 || rootHeightPx <= 0) return 0f
+        val belowViewPx = (rootHeightPx - viewBottomInWindow).coerceAtLeast(0)
+        return (imeBottomPx - belowViewPx).toFloat().coerceAtLeast(0f)
     }
 
     /** Encodes canonical 8-byte LE `NVE_EVENT_WINDOW_KEYBOARD_INSETS` payload into [out]. */
@@ -89,7 +97,10 @@ private data class WindowInsetsSample(
  * [NveSurfaceController.pushHostEvent].
  */
 @Composable
-internal fun NveWindowInsetsObserver(controller: NveSurfaceController) {
+internal fun NveWindowInsetsObserver(
+    controller: NveSurfaceController,
+    surfaceBottomInWindowPx: IntState? = null,
+) {
     val view = LocalView.current
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
@@ -99,22 +110,38 @@ internal fun NveWindowInsetsObserver(controller: NveSurfaceController) {
         NveWindowInsetsBridge.detectOsAdjustsResize(NveWindowInsetsBridge.windowSoftInputMode(view.context))
     }
 
-    LaunchedEffect(controller, view, density, layoutDirection, ime, safeArea, osAdjustsResize) {
+    LaunchedEffect(controller, view, density, layoutDirection, ime, safeArea, osAdjustsResize, surfaceBottomInWindowPx) {
         val kbBuf = ByteArray(NveAbi.WINDOW_KEYBOARD_INSETS_BYTES)
         val lastKb = ByteArray(NveAbi.WINDOW_KEYBOARD_INSETS_BYTES)
         var hasLastKb = false
         val safeBuf = ByteArray(NveAbi.WINDOW_SAFE_AREA_INSETS_BYTES)
         val lastSafe = ByteArray(NveAbi.WINDOW_SAFE_AREA_INSETS_BYTES)
         var hasLastSafe = false
+        val locInWindow = IntArray(2)
         val pxScale = if (density.density > 0f) density.density else 1f
 
         snapshotFlow {
+            val rawImePx = ime.getBottom(density)
+            val surfaceBottom = surfaceBottomInWindowPx?.intValue ?: 0
+            val localImePx = if (rawImePx > 0) {
+                val rootHeight = view.rootView?.height ?: 0
+                if (rootHeight > 0 && surfaceBottom > 0) {
+                    NveWindowInsetsBridge.clampLocalBottomOcclusionPx(surfaceBottom, rootHeight, rawImePx)
+                } else if (rootHeight > 0 && view.height > 0) {
+                    view.getLocationInWindow(locInWindow)
+                    NveWindowInsetsBridge.clampLocalBottomOcclusionPx(locInWindow[1] + view.height, rootHeight, rawImePx)
+                } else {
+                    rawImePx.toFloat()
+                }
+            } else {
+                0f
+            }
             WindowInsetsSample(
                 topDp = safeArea.getTop(density) / pxScale,
                 rightDp = safeArea.getRight(density, layoutDirection) / pxScale,
                 bottomDp = safeArea.getBottom(density) / pxScale,
                 leftDp = safeArea.getLeft(density, layoutDirection) / pxScale,
-                imeBottomDp = ime.getBottom(density) / pxScale,
+                imeBottomDp = localImePx / pxScale,
             )
         }.collect { sample ->
             NveWindowInsetsBridge.encodeSafeAreaInsetsLe(sample.topDp, sample.rightDp, sample.bottomDp, sample.leftDp, safeBuf)

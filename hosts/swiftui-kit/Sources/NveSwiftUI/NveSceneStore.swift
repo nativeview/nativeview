@@ -302,22 +302,70 @@ public final class NveSceneStore: ObservableObject {
                         ))
                     }
                 }
-            } else if includeSelectable, !t.isImage(i), !t.isCanvas(i),
-                      let text = t.text(i), !text.isEmpty
-            {
+            } else if includeSelectable, !t.isImage(i), !t.isCanvas(i) {
                 let style = t.textStyle(i)
                 if style.userSelect == .text || style.userSelect == .all {
-                    let a11y = t.accessibility(i)
-                    let label = (a11y?.label?.isEmpty == false ? a11y?.label : nil) ?? text
-                    outSelectable.append(NveSelectableTextDescriptor(
-                        id: id,
-                        frame: rect,
-                        visibleClip: clip,
-                        text: text,
-                        style: style,
-                        opacity: opacity,
-                        accessibilityLabel: label
-                    ))
+                    if let span = t.scene.paragraphSpan(forNode: i), span.text_len > 0,
+                       let paraText = t.scene.paragraphTextString(for: span), !paraText.isEmpty
+                    {
+                        var resolvedStyle = style
+                        if span.max_lines > 0 { resolvedStyle.maxLines = Int(span.max_lines) }
+                        if let align = NveTextAlign(rawValue: UInt32(span.text_align)) { resolvedStyle.align = align }
+                        if let ws = NveWhiteSpace(rawValue: UInt32(span.white_space)) { resolvedStyle.whiteSpace = ws }
+                        if let wb = NveWordBreak(rawValue: UInt32(span.word_break)) { resolvedStyle.wordBreak = wb }
+                        if let ow = NveOverflowWrap(rawValue: UInt32(span.overflow_wrap)) { resolvedStyle.overflowWrap = ow }
+                        var mappedRuns: [NveSelectableTextRun] = []
+                        if let runs = t.scene.paragraphRuns(for: span), !runs.isEmpty {
+                            mappedRuns.reserveCapacity(runs.count)
+                            for run in runs {
+                                guard let piece = t.scene.runTextString(for: run, in: span), !piece.isEmpty else { continue }
+                                let runFamily = t.scene.runFontFamily(for: run) ?? ""
+                                let lhUnit: LengthValue.Unit = switch UInt32(run.line_height_unit) {
+                                case NVE_LINE_HEIGHT_POINTS: .points
+                                case NVE_LINE_HEIGHT_PERCENT: .percent
+                                default: .auto
+                                }
+                                mappedRuns.append(NveSelectableTextRun(
+                                    text: piece,
+                                    color: NveColor(Rgba(packed: run.color)),
+                                    background: NveColor(Rgba(packed: run.background)),
+                                    fontFamily: runFamily.isEmpty ? resolvedStyle.fontFamily : runFamily,
+                                    fontSize: CGFloat(run.font_size > 0 && run.font_size.isFinite ? run.font_size : Float(resolvedStyle.fontSize)),
+                                    fontWeight: run.font_weight,
+                                    italic: UInt32(run.font_style) != NVE_FONT_STYLE_NORMAL,
+                                    letterSpacing: run.letter_spacing.isFinite ? CGFloat(run.letter_spacing) : 0,
+                                    lineHeight: LengthValue(unit: lhUnit, value: run.line_height.isFinite ? run.line_height : 0),
+                                    decoration: UInt32(run.text_decoration),
+                                    hidden: (UInt32(run.run_flags) & NVE_TEXT_RUN_FLAG_HIDDEN) != 0
+                                ))
+                            }
+                        }
+                        let a11y = t.accessibility(i)
+                        let label = (a11y?.label?.isEmpty == false ? a11y?.label : nil) ?? paraText
+                        outSelectable.append(NveSelectableTextDescriptor(
+                            id: id,
+                            frame: rect,
+                            visibleClip: clip,
+                            text: paraText,
+                            style: resolvedStyle,
+                            opacity: opacity,
+                            accessibilityLabel: label,
+                            baseDirection: span.base_direction,
+                            runs: mappedRuns
+                        ))
+                    } else if let text = t.text(i), !text.isEmpty {
+                        let a11y = t.accessibility(i)
+                        let label = (a11y?.label?.isEmpty == false ? a11y?.label : nil) ?? text
+                        outSelectable.append(NveSelectableTextDescriptor(
+                            id: id,
+                            frame: rect,
+                            visibleClip: clip,
+                            text: text,
+                            style: style,
+                            opacity: opacity,
+                            accessibilityLabel: label
+                        ))
+                    }
                 }
             }
         }

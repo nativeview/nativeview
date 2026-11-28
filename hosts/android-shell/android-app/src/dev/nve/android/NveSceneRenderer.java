@@ -294,12 +294,15 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         NveViewStyle.applyBox(n.view, n.style, tables, s, i, density);
         final boolean pressable = SceneSemantics.pressable(s, tables, i);
         NveViewStyle.applyAccessibility(n.view, n.style, tables, s, i, pressable);
+        if (kind == Kind.TEXT) {
+            final TextView tv = (TextView) n.view;
+            NveViewStyle.applyText(tv, textStyle.resolve(s, tables, i));
+            NveViewStyle.applyTextSelectable(tv, n.style, textStyle.userSelect);
+        }
         bindPress(n, pressable, surface);
         switch (kind) {
             case TEXT: {
                 final TextView tv = (TextView) n.view;
-                NveViewStyle.applyText(tv, textStyle.resolve(s, tables, i));
-                NveViewStyle.applyTextSelectable(tv, n.style, textStyle.userSelect);
                 final int pSlot = s.paragraphSlot(i);
                 if (pSlot >= 0) {
                     final ParagraphSlabs ps = s.paragraphs();
@@ -492,7 +495,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (n.kind == Kind.INPUT || n.kind == Kind.SCROLL) return;
         if (!pressable) {
             n.view.setOnClickListener(null);
-            n.view.setClickable(false);
+            if (!n.style.textSelectable) n.view.setClickable(false);
             return;
         }
         n.view.setOnClickListener(v -> surface.send(r -> r.press(n.id, now(), n.w * 0.5f, n.h * 0.5f)));

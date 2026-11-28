@@ -43,7 +43,9 @@ impl DocsSiteModule {
     }
 
     fn rebuild_surface(&mut self) {
-        self.surface = self.host.mount(self.surface_id, embedded_compiled_site(), &self.route, "", self.viewport);
+        let next = self.host.mount(self.surface_id, embedded_compiled_site(), &self.route, "", self.viewport);
+        next.inherit_window_insets_from(&self.surface);
+        self.surface = next;
     }
 }
 
@@ -101,10 +103,14 @@ impl NveApp for DocsSiteModule {
     /// `SERVICE_SYSTEM_ENV` / `EVENT_THEME_CHANGED`) re-theme the mounted docs through
     /// `nve-system-env`, with no rebuild.
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
+        let (insets_changed, has_other) = self.surface.dispatch_window_inset_events(batch);
+        if !has_other {
+            return insets_changed;
+        }
         let Ok(parsed) = NveHostEventBatchRef::parse(batch) else {
-            return false;
+            return insets_changed;
         };
-        let mut applied = false;
+        let mut applied = insets_changed;
         for rec in parsed.iter() {
             if rec.kind == NveHostEventKind::Push
                 && rec.service_id.raw() == SERVICE_SYSTEM_ENV

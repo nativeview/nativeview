@@ -36,6 +36,15 @@ using nve::apple::NodeView;
 /// Read-only, non-scrolling `UITextView` mounted strictly for `NodeKind::Text` nodes with
 /// `user-select: text | all` so iOS provides native touch selection handles, loupe, and Copy/Look Up
 /// without inflating every non-selectable label (`NveIosLabelView`).
+/// Dedicated tap recognizer subclass for NVE interactive nodes so stripping non-interactive tap
+/// recognizers never removes UIKit's internal `UITextInteraction` recognizers on `UITextView` /
+/// `UITextField` / `NveIosSelectableTextView`.
+@interface NveNodeTapGestureRecognizer : UITapGestureRecognizer
+@end
+
+@implementation NveNodeTapGestureRecognizer
+@end
+
 @interface NveIosSelectableTextView : UITextView
 @end
 
@@ -298,10 +307,10 @@ using nve::apple::NodeView;
                                 node.kind == NodeKind::Container || [view isKindOfClass:[NveIosSelectableTextView class]];
   NSArray<UIGestureRecognizer *> *taps = [view.gestureRecognizers
       filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id gr, NSDictionary *) {
-        return [gr isKindOfClass:[UITapGestureRecognizer class]];
+        return [gr isKindOfClass:[NveNodeTapGestureRecognizer class]];
       }]];
   if (node.interactive && taps.count == 0) {
-    [view addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(_handleNodeTap:)]];
+    [view addGestureRecognizer:[[NveNodeTapGestureRecognizer alloc] initWithTarget:self action:@selector(_handleNodeTap:)]];
   } else if (!node.interactive) {
     for (UIGestureRecognizer *gr in taps) [view removeGestureRecognizer:gr];
   }

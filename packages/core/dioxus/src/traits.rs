@@ -46,7 +46,11 @@ impl TraitSubscriberList {
 
     fn collect_into(&self, out: &mut Vec<ReactiveContext>) {
         let guard = self.subs.lock().unwrap_or_else(|e| e.into_inner());
-        out.extend(guard.iter().copied());
+        for &ctx in guard.iter() {
+            if !out.contains(&ctx) {
+                out.push(ctx);
+            }
+        }
     }
 }
 
@@ -79,6 +83,7 @@ struct ReactiveStoreInner {
     custom_subs: HashMap<TypeId, Arc<TraitSubscriberList>>,
     any_subs: Option<Arc<TraitSubscriberList>>,
     notify_scratch: Vec<ReactiveContext>,
+    prune_scratch: Vec<Arc<TraitSubscriberList>>,
 }
 
 /// Dioxus-reactive handle wrapping [`TraitStore`] with per-trait subscriber lists.
@@ -109,6 +114,7 @@ impl ReactiveTraitStore {
                 custom_subs: HashMap::default(),
                 any_subs: None,
                 notify_scratch: Vec::new(),
+                prune_scratch: Vec::new(),
             })),
         }
     }
@@ -145,10 +151,23 @@ impl ReactiveTraitStore {
     /// Subscribes the currently executing Dioxus reactive context strictly to trait `K` and
     /// returns its current value.
     pub fn read_reactive<K: TraitKey>(&self) -> K::Value {
+        let current_ctx = ReactiveContext::current();
         let (subs, value) = {
-            let mut guard = self.inner.borrow_mut();
+            let guard = self.inner.borrow();
             let val = guard.store.get::<K>();
-            let subs = if ReactiveContext::current().is_some() {
+            if current_ctx.is_none() {
+                return val;
+            }
+            let existing = if let Some(slot) = K::BUILTIN_SLOT {
+                guard.builtin_subs[slot.index()].as_ref().map(Arc::clone)
+            } else {
+                guard.custom_subs.get(&TypeId::of::<K>()).map(Arc::clone)
+            };
+            if let Some(list) = existing {
+                (list, val)
+            } else {
+                drop(guard);
+                let mut guard = self.inner.borrow_mut();
                 let list = if let Some(slot) = K::BUILTIN_SLOT {
                     Arc::clone(
                         guard.builtin_subs[slot.index()]
@@ -162,14 +181,11 @@ impl ReactiveTraitStore {
                             .or_insert_with(|| Arc::new(TraitSubscriberList::new())),
                     )
                 };
-                Some(list)
-            } else {
-                None
-            };
-            (subs, val)
+                (list, val)
+            }
         };
-        if let (Some(ctx), Some(list)) = (ReactiveContext::current(), subs) {
-            ctx.subscribe(list);
+        if let Some(ctx) = current_ctx {
+            ctx.subscribe(subs);
         }
         value
     }
@@ -177,44 +193,59 @@ impl ReactiveTraitStore {
     /// Subscribes the currently executing Dioxus reactive context to any environment change and
     /// returns a cloned [`TraitEnvironment`].
     pub fn read_environment_reactive(&self) -> TraitEnvironment {
+        let current_ctx = ReactiveContext::current();
         let (subs, env) = {
-            let mut guard = self.inner.borrow_mut();
-            let subs = if ReactiveContext::current().is_some() {
-                Some(Arc::clone(
+            let guard = self.inner.borrow();
+            let env = guard.store.environment().clone();
+            if current_ctx.is_none() {
+                return env;
+            }
+            if let Some(ref list) = guard.any_subs {
+                (Arc::clone(list), env)
+            } else {
+                drop(guard);
+                let mut guard = self.inner.borrow_mut();
+                let list = Arc::clone(
                     guard
                         .any_subs
                         .get_or_insert_with(|| Arc::new(TraitSubscriberList::new())),
-                ))
-            } else {
-                None
-            };
-            (subs, guard.store.environment().clone())
+                );
+                (list, env)
+            }
         };
-        if let (Some(ctx), Some(list)) = (ReactiveContext::current(), subs) {
-            ctx.subscribe(list);
+        if let Some(ctx) = current_ctx {
+            ctx.subscribe(subs);
         }
         env
     }
 
-    fn finish_notify(&self, mut scratch: Vec<ReactiveContext>, prune_lists: &[Option<Arc<TraitSubscriberList>>]) {
+    fn finish_notify(
+        &self,
+        mut scratch: Vec<ReactiveContext>,
+        mut prune_lists: Vec<Arc<TraitSubscriberList>>,
+    ) {
         for &ctx in &scratch {
             if !ctx.mark_dirty() {
-                for list in prune_lists.iter().flatten() {
+                for list in &prune_lists {
                     list.remove(&ctx);
                 }
             }
         }
         scratch.clear();
+        prune_lists.clear();
         let mut guard = self.inner.borrow_mut();
         if scratch.capacity() >= guard.notify_scratch.capacity() {
             guard.notify_scratch = scratch;
+        }
+        if prune_lists.capacity() >= guard.prune_scratch.capacity() {
+            guard.prune_scratch = prune_lists;
         }
     }
 
     /// Updates trait `K`, notifying ONLY subscribers of `K` (and `use_environment` listeners) iff
     /// the value actually changed. Performs zero NVE-side heap allocations in steady state.
     pub fn set<K: TraitKey>(&self, value: K::Value) -> bool {
-        let (scratch, target_subs, any_subs) = {
+        let (scratch, prune_lists) = {
             let mut guard = self.inner.borrow_mut();
             if !guard.store.set::<K>(value) {
                 return false;
@@ -230,15 +261,19 @@ impl ReactiveTraitStore {
             }
             let mut scratch = std::mem::take(&mut guard.notify_scratch);
             scratch.clear();
-            if let Some(ref list) = target_subs {
+            let mut prune_lists = std::mem::take(&mut guard.prune_scratch);
+            prune_lists.clear();
+            if let Some(list) = target_subs {
                 list.collect_into(&mut scratch);
+                prune_lists.push(list);
             }
-            if let Some(ref list) = any_subs {
+            if let Some(list) = any_subs {
                 list.collect_into(&mut scratch);
+                prune_lists.push(list);
             }
-            (scratch, target_subs, any_subs)
+            (scratch, prune_lists)
         };
-        self.finish_notify(scratch, &[target_subs, any_subs]);
+        self.finish_notify(scratch, prune_lists);
         true
     }
 
@@ -248,7 +283,7 @@ impl ReactiveTraitStore {
     /// - `Orientation` signal fires ONLY on `Portrait <-> Landscape` changes.
     /// - `ContainerSize` signal fires when `(width, height)` changes.
     pub fn update_viewport(&self, width: f32, height: f32) -> ViewportChangeMask {
-        let (mask, scratch, lists) = {
+        let (mask, scratch, prune_lists) = {
             let mut guard = self.inner.borrow_mut();
             let mask = guard.store.update_viewport(width, height);
             if !mask.any_changed() {
@@ -274,18 +309,21 @@ impl ReactiveTraitStore {
             }
             let mut scratch = std::mem::take(&mut guard.notify_scratch);
             scratch.clear();
-            for list in lists.iter().flatten() {
+            let mut prune_lists = std::mem::take(&mut guard.prune_scratch);
+            prune_lists.clear();
+            for list in lists.into_iter().flatten() {
                 list.collect_into(&mut scratch);
+                prune_lists.push(list);
             }
-            (mask, scratch, lists)
+            (mask, scratch, prune_lists)
         };
-        self.finish_notify(scratch, &lists);
+        self.finish_notify(scratch, prune_lists);
         mask
     }
 
     /// Applies a batch of [`TraitOverrides`] onto the store, notifying only changed traits.
     pub fn apply_overrides(&self, overrides: &TraitOverrides) {
-        let (scratch, any_subs) = {
+        let (scratch, prune_lists) = {
             let mut guard = self.inner.borrow_mut();
             let (changed_builtins, changed_custom) = guard.store.apply_overrides(overrides);
             if changed_builtins == 0 && changed_custom.is_empty() {
@@ -293,27 +331,36 @@ impl ReactiveTraitStore {
             }
             let mut scratch = std::mem::take(&mut guard.notify_scratch);
             scratch.clear();
+            let mut prune_lists = std::mem::take(&mut guard.prune_scratch);
+            prune_lists.clear();
             if changed_builtins != 0 {
                 for slot in BuiltinTraitSlot::ALL {
                     if (changed_builtins & slot.bit()) != 0
                         && let Some(ref list) = guard.builtin_subs[slot.index()]
                     {
                         list.collect_into(&mut scratch);
+                        prune_lists.push(Arc::clone(list));
                     }
                 }
             }
             for tid in changed_custom {
                 if let Some(list) = guard.custom_subs.get(&tid) {
                     list.collect_into(&mut scratch);
+                    prune_lists.push(Arc::clone(list));
                 }
             }
             if let Some(ref list) = guard.any_subs {
                 list.collect_into(&mut scratch);
+                prune_lists.push(Arc::clone(list));
             }
-            let any_subs = guard.any_subs.clone();
-            (scratch, any_subs)
+            if prune_lists.is_empty() {
+                guard.notify_scratch = scratch;
+                guard.prune_scratch = prune_lists;
+                return;
+            }
+            (scratch, prune_lists)
         };
-        self.finish_notify(scratch, &[any_subs]);
+        self.finish_notify(scratch, prune_lists);
     }
 }
 

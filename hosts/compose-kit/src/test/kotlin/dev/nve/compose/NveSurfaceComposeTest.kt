@@ -4,6 +4,7 @@ import android.graphics.Insets as AndroidInsets
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -28,9 +29,11 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import dev.nve.host.generated.NveAbi
 import dev.nve.host.generated.NveRuntimeAbi
@@ -601,6 +604,19 @@ class NveSurfaceComposeTest {
         compose.onNodeWithTag("otp").assertTextEquals("123456")
         val lastChange = host.rings.last { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) }
         assertEquals("123456", lastChange.text(0))
+
+        // Active IME composition (`composition != null`) is NEVER clamped mid-preedit; once
+        // composition commits (`composition == null`), grapheme-safe `maxLength` clamping applies.
+        val composing = TextFieldValue(text = "にほんごとてもながい", selection = TextRange(10), composition = TextRange(0, 10))
+        val preeditOutcome = reconcileTextFieldValue("ab", composing, maxLength = 4)
+        assertEquals("IME preedit preserved unclamped", "にほんごとてもながい", preeditOutcome.nextValue.text)
+        assertEquals(TextRange(0, 10), preeditOutcome.nextValue.composition)
+        assertNull("no premature textChange during IME composition", preeditOutcome.committedText)
+
+        val zwj = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
+        val commitOutcome = reconcileTextFieldValue("ab", TextFieldValue("$zwj$zwj${zwj}12", TextRange(17)), maxLength = 4)
+        assertEquals("committed text clamped by grapheme clusters", "$zwj$zwj${zwj}1", commitOutcome.committedText)
+        assertEquals("$zwj$zwj${zwj}1", commitOutcome.nextValue.text)
     }
 
     @Test
@@ -611,20 +627,26 @@ class NveSurfaceComposeTest {
             .node(4, 2, 0f, 40f, 200f, 30f)
             .node(5, 2, 0f, 80f, 200f, 30f)
             .node(6, 2, 0f, 120f, 200f, 30f)
+            .node(7, 2, 0f, 160f, 200f, 30f)
         val text = s.table(NveTables.Text.KEY, NveTables.Text.WORDS)
         s.set(text, 3, NveTables.Text.TEXT, "AutoText")
             .set(text, 4, NveTables.Text.TEXT, "NoneText")
             .set(text, 5, NveTables.Text.TEXT, "SelectableText")
             .set(text, 6, NveTables.Text.TEXT, "AllSelectable")
+            .set(text, 7, NveTables.Text.TEXT, "HiddenSelectable")
         val typo = s.table(NveTables.Typography.KEY, NveTables.Typography.WORDS)
         s.set(typo, 4, NveTables.Typography.USER_SELECT, NveTables.Values.UserSelect.NONE)
             .set(typo, 5, NveTables.Typography.USER_SELECT, NveTables.Values.UserSelect.TEXT)
             .set(typo, 6, NveTables.Typography.USER_SELECT, NveTables.Values.UserSelect.ALL)
+            .set(typo, 7, NveTables.Typography.USER_SELECT, NveTables.Values.UserSelect.TEXT)
+        val vis = s.table(NveTables.Visual.KEY, NveTables.Visual.WORDS)
+        s.set(vis, 7, NveTables.Visual.VISIBILITY, NveTables.Values.Visibility.HIDDEN)
         val dbg = s.table(NveTables.DebugId.KEY, NveTables.DebugId.WORDS)
         s.set(dbg, 3, NveTables.DebugId.TEST_ID, "t-auto")
             .set(dbg, 4, NveTables.DebugId.TEST_ID, "t-none")
             .set(dbg, 5, NveTables.DebugId.TEST_ID, "t-text")
             .set(dbg, 6, NveTables.DebugId.TEST_ID, "t-all")
+            .set(dbg, 7, NveTables.DebugId.TEST_ID, "t-hidden")
 
         val host = FakeRuntimeHost(s)
         val controller = NveSurfaceController(host)
@@ -638,7 +660,7 @@ class NveSurfaceComposeTest {
         assertEquals(NveTables.Values.UserSelect.TEXT, controller.scene.at(s.id(5)).textStyle.userSelect)
         assertEquals(NveTables.Values.UserSelect.ALL, controller.scene.at(s.id(6)).textStyle.userSelect)
 
-        // SelectionContainer wraps ONLY TEXT and ALL nodes (exposing a distinct child BasicText
+        // SelectionContainer wraps ONLY visible TEXT and ALL nodes (exposing a distinct child BasicText
         // under the tagged SelectionContainer vs a single leaf BasicText for AUTO / NONE).
         val autoSem = compose.onNodeWithTag("t-auto", useUnmergedTree = true).fetchSemanticsNode()
         val noneSem = compose.onNodeWithTag("t-none", useUnmergedTree = true).fetchSemanticsNode()
@@ -650,12 +672,21 @@ class NveSurfaceComposeTest {
         assertTrue("ALL mounts SelectionContainer around BasicText", allSem.children.isNotEmpty())
         assertTrue(textSem.children.any { it.config.contains(SemanticsActions.GetTextLayoutResult) })
         assertTrue(allSem.children.any { it.config.contains(SemanticsActions.GetTextLayoutResult) })
+        // Hidden selectable text clears semantics AND does NOT mount a SelectionContainer.
+        assertEquals(
+            "visibility:hidden selectable text must not mount selectable text semantics",
+            0,
+            compose.onAllNodesWithText("HiddenSelectable", useUnmergedTree = true).fetchSemanticsNodes().size,
+        )
     }
 
     @Test
     fun windowInsetsObserverPushesServiceWindowPayloadsWithZeroSiblingRecompositions() {
         assertTrue(NveWindowInsetsBridge.detectOsAdjustsResize(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE))
         assertFalse(NveWindowInsetsBridge.detectOsAdjustsResize(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING))
+        // Partial embedded Compose surface ending 100px above window bottom under 300px IME -> 200px local overlap.
+        assertEquals(200f, NveWindowInsetsBridge.clampLocalBottomOcclusionPx(900, 1000, 300), 0.01f)
+        assertEquals(0f, NveWindowInsetsBridge.clampLocalBottomOcclusionPx(600, 1000, 300), 0.01f)
 
         val s = TestScene()
             .node(2, 1, 0f, 0f, 300f, 400f)
@@ -670,7 +701,7 @@ class NveSurfaceComposeTest {
         compose.setContent {
             hostView = LocalView.current
             CompositionLocalProvider(LocalNodeCompositions provides { id: Int -> counts[id] = (counts[id] ?: 0) + 1 }) {
-                NveSurface(controller, Modifier.size(300.dp, 400.dp))
+                NveSurface(controller, Modifier.fillMaxSize())
             }
         }
         compose.waitForIdle()

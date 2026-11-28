@@ -6,6 +6,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextPaint;
@@ -19,6 +20,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.autofill.AutofillManager;
+import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -37,6 +39,8 @@ import dev.nve.host.SceneSemantics.TextStyle;
 import dev.nve.host.TableReader;
 import dev.nve.host.generated.NveRuntimeAbi;
 import dev.nve.host.generated.NveTables;
+
+import java.text.BreakIterator;
 
 /**
  * Applies the published standard tables of one node to its Android {@link View}. Per-view
@@ -377,10 +381,72 @@ final class NveViewStyle {
         }
         final int maxLen = in.u32(row, NveTables.TextInput.MAX_LENGTH);
         if (st.maxLength != maxLen) {
-            edit.setFilters(maxLen > 0 ? new InputFilter[] { new InputFilter.LengthFilter(maxLen) } : NO_FILTERS);
+            edit.setFilters(maxLen > 0 ? new InputFilter[] { new GraphemeLengthFilter(maxLen) } : NO_FILTERS);
             st.maxLength = maxLen;
         }
         edit.setEnabled(!SceneSemantics.disabled(s, t, index));
+    }
+
+    /**
+     * Pure-SDK Unicode grapheme-cluster {@link InputFilter} that enforces {@code maxLength}
+     * without splitting surrogate pairs or ZWJ emoji sequences and never truncates active IME
+     * composing spans (CJK / Hangul / dead-key preedit).
+     */
+    static final class GraphemeLengthFilter implements InputFilter {
+        private final int maxGraphemes;
+
+        GraphemeLengthFilter(int maxGraphemes) {
+            this.maxGraphemes = Math.max(0, maxGraphemes);
+        }
+
+        int getMax() {
+            return maxGraphemes;
+        }
+
+        @Override
+        public CharSequence filter(CharSequence source, int start, int end, Spanned dest, int dstart, int dend) {
+            if (maxGraphemes <= 0) return null;
+            if (hasComposingSpan(source)) return null;
+            if (dest instanceof Spannable) {
+                final int compStart = BaseInputConnection.getComposingSpanStart((Spannable) dest);
+                final int compEnd = BaseInputConnection.getComposingSpanEnd((Spannable) dest);
+                if (compStart >= 0 && compEnd > compStart && !(dstart <= compStart && dend >= compEnd)) {
+                    return null;
+                }
+            }
+            final int kept = countGraphemes(dest, 0, dstart) + countGraphemes(dest, dend, dest.length());
+            final int keep = maxGraphemes - kept;
+            if (keep <= 0) return "";
+            final int insertEnd = advanceGraphemes(source, start, end, keep);
+            return insertEnd >= end ? null : source.subSequence(start, insertEnd);
+        }
+
+        private static boolean hasComposingSpan(CharSequence cs) {
+            return cs instanceof Spannable && BaseInputConnection.getComposingSpanStart((Spannable) cs) >= 0;
+        }
+
+        private static int countGraphemes(CharSequence cs, int start, int end) {
+            if (end <= start) return 0;
+            final BreakIterator it = BreakIterator.getCharacterInstance();
+            it.setText(cs.subSequence(start, end).toString());
+            int count = 0;
+            while (it.next() != BreakIterator.DONE) count++;
+            return count;
+        }
+
+        private static int advanceGraphemes(CharSequence cs, int start, int end, int limit) {
+            if (limit <= 0 || end <= start) return start;
+            final BreakIterator it = BreakIterator.getCharacterInstance();
+            it.setText(cs.subSequence(start, end).toString());
+            int count = 0;
+            int pos = 0;
+            int next;
+            while (count < limit && (next = it.next()) != BreakIterator.DONE) {
+                pos = next;
+                count++;
+            }
+            return start + pos;
+        }
     }
 
     static ImageView.ScaleType scaleType(int fit) {
