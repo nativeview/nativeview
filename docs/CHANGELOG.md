@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Format Naming Cleanup Batch 2A (`NVNP`, `NVNC`, `NVK2`, `NKCM`) & Web TV Dogfood
+
+- **Format Naming Cleanup Batch 2A — Retire `NVNP`, `NVNC`, `NVK2`, `NKCM` (`33de2570`, `packages/modules/{storage,native-views,camera,nitro-bridge}`, `hosts/swiftui-kit`, `packages/tools/arch-invariants`)**:
+  - Replaced `NVK2`/`NKCM` (`.nvk2`) in `nve-storage` with 8-byte-aligned 32-byte `STORAGE_WAL_MAGIC` (`NVE_STORAGE_WAL\0`) + 24-byte `STORAGE_WAL_COMMIT_MARKER` (`NVE_WAL_COMMIT\0\0`) + `.nve-wal`, preserving zero-`unsafe` torn-tail recovery, rollback poisoning, `CountingAlloc` guards, and Criterion benches.
+  - Replaced `NVNP`/`NVNC` across C++20, ObjC++, Swift, Kotlin, TypeScript/RN, and Rust with 20-byte 4-byte-aligned `"NVE_VIEW_PROPS\0\0"` / `"NVE_VIEW_COMMAND"` codecs (`NativeViewPropsDecoder`/`NativeViewCommandDecoder`), promoted all four to `RETIRED_ZERO_TOLERANCE_ACRONYMS` (`16` acronyms at `0`), and lowered `no_banned_legacy_4_letter_acronyms_ratchet` (`186 → 117`). Verified across Rust, C++20/ObjC++ ASan+UBSan CTests, RN Node (3/3), SwiftUI `-warnings-as-errors` (3/3), and Android Kotlin Gradle (5/5).
+
 ## Web TV D-Pad Dogfood, Live Gamepad E2E & Tizen/webOS Validation
 
 - **Web TV dogfooding, Standard Gamepad E2E & Smart TV key-code hardening (`f08be669`, `packages/modules/tv`, `packages/modules/tv/web`, `packages/backends/web`, `examples/kitchen-sink`, `hosts/web-shell`, `packages/tools/arch-invariants`)**:
