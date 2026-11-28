@@ -1146,8 +1146,8 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
                 "manifest_path": "/repo/packages/framework/sync-web/Cargo.toml",
                 "targets": {t_sw}, "features": {{}},
                 "dependencies": [
-                    {{ "name": "web-sys", "req": "^0.3", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": "cfg(target_arch = \"wasm32\")" }},
-                    {{ "name": "wasm-bindgen", "req": "^0.2", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": "cfg(target_arch = \"wasm32\")" }}
+                    {{ "name": "web-sys", "req": "^0.3", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": "cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))" }},
+                    {{ "name": "wasm-bindgen", "req": "^0.2", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": "cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))" }}
                 ]
             }},
             {p_dioxus}, {p_websys}, {p_wb}
@@ -1168,8 +1168,8 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
                         "registry+https://github.com/rust-lang/crates.io-index#wasm-bindgen@0.2.0"
                     ],
                     "deps": [
-                        {{ "name": "web_sys", "pkg": "registry+https://github.com/rust-lang/crates.io-index#web-sys@0.3.0", "dep_kinds": [{{ "kind": null, "target": "cfg(target_arch = \"wasm32\")" }}] }},
-                        {{ "name": "wasm_bindgen", "pkg": "registry+https://github.com/rust-lang/crates.io-index#wasm-bindgen@0.2.0", "dep_kinds": [{{ "kind": null, "target": "cfg(target_arch = \"wasm32\")" }}] }}
+                        {{ "name": "web_sys", "pkg": "registry+https://github.com/rust-lang/crates.io-index#web-sys@0.3.0", "dep_kinds": [{{ "kind": null, "target": "cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))" }}] }},
+                        {{ "name": "wasm_bindgen", "pkg": "registry+https://github.com/rust-lang/crates.io-index#wasm-bindgen@0.2.0", "dep_kinds": [{{ "kind": null, "target": "cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))" }}] }}
                     ]
                 }},
                 {n_dioxus}, {n_websys}, {n_wb}
@@ -1220,6 +1220,7 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
                 "manifest_path": "/repo/packages/framework/sync-dioxus/Cargo.toml",
                 "targets": {t_sd}, "features": {{}},
                 "dependencies": [
+                    {{ "name": "wstd", "req": "^0.5", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
                     {{ "name": "tokio", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
                     {{ "name": "hyper", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
                     {{ "name": "axum", "req": "^0.8", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
@@ -1234,13 +1235,17 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
                 "manifest_path": "/repo/packages/framework/sync-web/Cargo.toml",
                 "targets": {t_sw}, "features": {{}},
                 "dependencies": [
+                    {{ "name": "wstd", "req": "^0.5", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
                     {{ "name": "tokio", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
                     {{ "name": "hyper", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
                     {{ "name": "axum", "req": "^0.8", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
+                    {{ "name": "web-sys", "req": "^0.3", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
+                    {{ "name": "wasm-bindgen", "req": "^0.2", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": "cfg(target_arch = \"wasm32\")" }},
+                    {{ "name": "js-sys", "req": "^0.3", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
                     {{ "name": "serde_json", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }}
                 ]
             }},
-            {p_tokio}, {p_hyper}, {p_axum}, {p_websys}, {p_wb}, {p_sj}
+            {p_wstd}, {p_tokio}, {p_hyper}, {p_axum}, {p_websys}, {p_wb}, {p_js}, {p_sj}
         ],
         "resolve": {{
             "nodes": [
@@ -1249,6 +1254,7 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
                 {{
                     "id": "path+file:///repo/packages/framework/sync-dioxus#0.1.0",
                     "dependencies": [
+                        "registry+https://github.com/rust-lang/crates.io-index#wstd@0.5.0",
                         "registry+https://github.com/rust-lang/crates.io-index#tokio@1.0.0",
                         "registry+https://github.com/rust-lang/crates.io-index#hyper@1.0.0",
                         "registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0",
@@ -1257,6 +1263,7 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
                         "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0"
                     ],
                     "deps": [
+                        {{ "name": "wstd", "pkg": "registry+https://github.com/rust-lang/crates.io-index#wstd@0.5.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
                         {{ "name": "tokio", "pkg": "registry+https://github.com/rust-lang/crates.io-index#tokio@1.0.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
                         {{ "name": "hyper", "pkg": "registry+https://github.com/rust-lang/crates.io-index#hyper@1.0.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
                         {{ "name": "axum", "pkg": "registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
@@ -1268,19 +1275,27 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
                 {{
                     "id": "path+file:///repo/packages/framework/sync-web#0.1.0",
                     "dependencies": [
+                        "registry+https://github.com/rust-lang/crates.io-index#wstd@0.5.0",
                         "registry+https://github.com/rust-lang/crates.io-index#tokio@1.0.0",
                         "registry+https://github.com/rust-lang/crates.io-index#hyper@1.0.0",
                         "registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0",
+                        "registry+https://github.com/rust-lang/crates.io-index#web-sys@0.3.0",
+                        "registry+https://github.com/rust-lang/crates.io-index#wasm-bindgen@0.2.0",
+                        "registry+https://github.com/rust-lang/crates.io-index#js-sys@0.3.0",
                         "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0"
                     ],
                     "deps": [
+                        {{ "name": "wstd", "pkg": "registry+https://github.com/rust-lang/crates.io-index#wstd@0.5.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
                         {{ "name": "tokio", "pkg": "registry+https://github.com/rust-lang/crates.io-index#tokio@1.0.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
                         {{ "name": "hyper", "pkg": "registry+https://github.com/rust-lang/crates.io-index#hyper@1.0.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
                         {{ "name": "axum", "pkg": "registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
+                        {{ "name": "web_sys", "pkg": "registry+https://github.com/rust-lang/crates.io-index#web-sys@0.3.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
+                        {{ "name": "wasm_bindgen", "pkg": "registry+https://github.com/rust-lang/crates.io-index#wasm-bindgen@0.2.0", "dep_kinds": [{{ "kind": null, "target": "cfg(target_arch = \"wasm32\")" }}] }},
+                        {{ "name": "js_sys", "pkg": "registry+https://github.com/rust-lang/crates.io-index#js-sys@0.3.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
                         {{ "name": "serde_json", "pkg": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "dep_kinds": [{{ "kind": null, "target": null }}] }}
                     ]
                 }},
-                {n_tokio}, {n_hyper}, {n_axum}, {n_websys}, {n_wb}, {n_sj}
+                {n_wstd}, {n_tokio}, {n_hyper}, {n_axum}, {n_websys}, {n_wb}, {n_js}, {n_sj}
             ]
         }}
     }}"#,
@@ -1288,22 +1303,34 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
         t_server = lib_target("nve_server", "/repo/packages/framework/server"),
         t_sd = lib_target("nve_sync_dioxus", "/repo/packages/framework/sync-dioxus"),
         t_sw = lib_target("nve_sync_web", "/repo/packages/framework/sync-web"),
+        p_wstd = ext_pkg("wstd", "0.5.0"),
         p_tokio = ext_pkg("tokio", "1.0.0"),
         p_hyper = ext_pkg("hyper", "1.0.0"),
         p_axum = ext_pkg("axum", "0.8.0"),
         p_websys = ext_pkg("web-sys", "0.3.0"),
         p_wb = ext_pkg("wasm-bindgen", "0.2.0"),
+        p_js = ext_pkg("js-sys", "0.3.0"),
         p_sj = ext_pkg("serde_json", "1.0.0"),
+        n_wstd = ext_node("wstd", "0.5.0"),
         n_tokio = ext_node("tokio", "1.0.0"),
         n_hyper = ext_node("hyper", "1.0.0"),
         n_axum = ext_node("axum", "0.8.0"),
         n_websys = ext_node("web-sys", "0.3.0"),
         n_wb = ext_node("wasm-bindgen", "0.2.0"),
+        n_js = ext_node("js-sys", "0.3.0"),
         n_sj = ext_node("serde_json", "1.0.0"),
     );
     let bad_graph = PackageGraph::from_json(&bad_meta).expect("valid bad sync-dioxus/web graph");
     let bad_v = check_framework_rpc_server_purity(&bad_graph);
-    for banned in ["tokio", "hyper", "axum", "web-sys", "wasm-bindgen", "serde_json"] {
+    for banned in [
+        "wstd",
+        "tokio",
+        "hyper",
+        "axum",
+        "web-sys",
+        "wasm-bindgen",
+        "serde_json",
+    ] {
         assert!(
             bad_v
                 .iter()
@@ -1311,7 +1338,16 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
             "expected sync-dioxus {banned} violation: {bad_v:?}"
         );
     }
-    for banned in ["tokio", "hyper", "axum", "serde_json"] {
+    for banned in [
+        "wstd",
+        "tokio",
+        "hyper",
+        "axum",
+        "web-sys",
+        "wasm-bindgen",
+        "js-sys",
+        "serde_json",
+    ] {
         assert!(
             bad_v
                 .iter()
@@ -1319,4 +1355,19 @@ fn unit_sync_dioxus_and_sync_web_purity_positive_and_negative() {
             "expected sync-web {banned} violation: {bad_v:?}"
         );
     }
+    // Verify `axum` is reported exactly once per crate (no duplicate violation).
+    assert_eq!(
+        bad_v
+            .iter()
+            .filter(|v| v.path.contains("sync-dioxus/Cargo.toml") && v.snippet.contains("axum"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        bad_v
+            .iter()
+            .filter(|v| v.path.contains("sync-web/Cargo.toml") && v.snippet.contains("axum"))
+            .count(),
+        1
+    );
 }

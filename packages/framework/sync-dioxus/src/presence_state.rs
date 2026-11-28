@@ -228,12 +228,14 @@ impl PresenceSnapshotCaches {
 
     pub(crate) fn get_or_build_others<P>(
         &mut self,
+        meta_ver: u32,
         cursor_ver: u32,
         local_peer: PeerId,
+        local: &LocalPresenceState,
         table: &PresenceTable,
     ) -> Shared<[PeerPresence<P>]>
     where
-        P: SyncValue + MaybeSend + MaybeSync + 'static,
+        P: SyncValue + Clone + MaybeSend + MaybeSync + 'static,
     {
         let ty = TypeId::of::<P>();
         if let Some((v, tid, any)) = self.others.as_ref()
@@ -244,19 +246,22 @@ impl PresenceSnapshotCaches {
             return Shared::clone(&*hit);
         }
 
-        let mut list = Vec::with_capacity(table.active_count());
-        for (slot, meta_bytes) in table.iter_active() {
-            if slot.peer_id == local_peer {
+        // Join against cached `peers_meta` so 30 Hz cursor moves perform ZERO CBOR decodes
+        // while `meta_ver` is unchanged (`peers_meta` is already sorted by `(!is_self, peer_id)`).
+        let peers_meta = self.get_or_build_peers_meta::<P>(meta_ver, local_peer, local, table);
+        let mut list = Vec::with_capacity(peers_meta.len());
+        for pm in peers_meta.iter() {
+            if pm.is_self {
                 continue;
             }
+            let cursor = table.get(pm.peer_id).and_then(|(slot, _)| slot.cursor());
             list.push(PeerPresence {
-                peer_id: slot.peer_id,
+                peer_id: pm.peer_id,
                 is_self: false,
-                cursor: slot.cursor(),
-                meta: decode_presence_meta::<P>(meta_bytes),
+                cursor,
+                meta: pm.meta.clone(),
             });
         }
-        list.sort_unstable_by_key(|p| p.peer_id);
         let built: Shared<[PeerPresence<P>]> = Shared::from(list);
         let boxed = Shared::new(Shared::clone(&built));
         let wrapped: SharedAny = boxed;
@@ -266,13 +271,14 @@ impl PresenceSnapshotCaches {
 
     pub(crate) fn get_or_build_all<P>(
         &mut self,
+        meta_ver: u32,
         cursor_ver: u32,
         local_peer: PeerId,
         local: &LocalPresenceState,
         table: &PresenceTable,
     ) -> Shared<[PeerPresence<P>]>
     where
-        P: SyncValue + MaybeSend + MaybeSync + 'static,
+        P: SyncValue + Clone + MaybeSend + MaybeSync + 'static,
     {
         let ty = TypeId::of::<P>();
         if let Some((v, tid, any)) = self.all.as_ref()
@@ -283,27 +289,21 @@ impl PresenceSnapshotCaches {
             return Shared::clone(&*hit);
         }
 
-        let mut list = Vec::with_capacity(table.active_count() + usize::from(local.registered));
-        if local.registered {
+        let peers_meta = self.get_or_build_peers_meta::<P>(meta_ver, local_peer, local, table);
+        let mut list = Vec::with_capacity(peers_meta.len());
+        for pm in peers_meta.iter() {
+            let cursor = if pm.is_self && local.registered {
+                local.cursor()
+            } else {
+                table.get(pm.peer_id).and_then(|(slot, _)| slot.cursor())
+            };
             list.push(PeerPresence {
-                peer_id: local_peer,
-                is_self: true,
-                cursor: local.cursor(),
-                meta: decode_presence_meta::<P>(local.meta_slice()),
+                peer_id: pm.peer_id,
+                is_self: pm.is_self,
+                cursor,
+                meta: pm.meta.clone(),
             });
         }
-        for (slot, meta_bytes) in table.iter_active() {
-            if slot.peer_id == local_peer && local.registered {
-                continue;
-            }
-            list.push(PeerPresence {
-                peer_id: slot.peer_id,
-                is_self: slot.peer_id == local_peer,
-                cursor: slot.cursor(),
-                meta: decode_presence_meta::<P>(meta_bytes),
-            });
-        }
-        list.sort_unstable_by_key(|p| (!p.is_self, p.peer_id));
         let built: Shared<[PeerPresence<P>]> = Shared::from(list);
         let boxed = Shared::new(Shared::clone(&built));
         let wrapped: SharedAny = boxed;

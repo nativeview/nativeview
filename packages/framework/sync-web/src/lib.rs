@@ -10,13 +10,13 @@ pub mod browser;
 pub mod config;
 pub mod deframer;
 pub mod driver;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod js_transport;
 
 pub use browser::{detect_browser_capabilities, BrowserSyncClient, BrowserSyncClock};
 pub use config::{
     ActiveTransportKind, BrowserCapabilities, ReconnectBackoff, WebSyncConfig, WebSyncError,
-    DEFAULT_HEARTBEAT_INTERVAL_MS, DEFAULT_HEARTBEAT_TIMEOUT_MS,
+    DEFAULT_HANDSHAKE_TIMEOUT_MS, DEFAULT_HEARTBEAT_INTERVAL_MS, DEFAULT_HEARTBEAT_TIMEOUT_MS,
     DEFAULT_PRESENCE_SWEEP_INTERVAL_MS, DEFAULT_RECONNECT_BASE_MS, DEFAULT_RECONNECT_MAX_MS,
 };
 pub use deframer::WireStreamDeframer;

@@ -279,6 +279,23 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
         DriverIngestResult::ControlPong
     );
 
+    // Complete JoinAck so client enters Connected and presence updates are permitted.
+    let join_ack = SyncFrame::new(
+        room_id,
+        SyncBody::JoinAck {
+            assigned_peer_id: PeerId::new(9),
+            authority_mode: nve_sync::AuthorityMode::CrdtPeer,
+            presence_hz: 30,
+            max_presence_bytes: 256,
+            room_epoch: 1,
+            version_vector: nve_sync::VersionVector::new(),
+        },
+    );
+    let join_ack_wf = join_ack.to_wire_frame(3).unwrap().encode().unwrap();
+    let _ = driver
+        .on_reliable_bytes(&join_ack_wf, &mut client, 6_120)
+        .unwrap();
+
     // 2. visibilitychange(hidden=true) clears local cursor immediately; hidden=false sends SyncDigest.
     client.set_cursor(50.0, 60.0);
     let _ = driver.poll_presence_wire(&mut client, 6_150).unwrap();
@@ -294,23 +311,6 @@ fn heartbeat_visibility_and_pagehide_emit_clean_leave_and_peer_left() {
     let cleared_wf = NveWireFrameRef::decode(&vis_frames[0], DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
     let cleared_pv = PresenceFrameView::from_wire_frame(cleared_wf).unwrap();
     assert!(!cleared_pv.entries().next().unwrap().header.has_cursor());
-
-    // Mark client Connected so SyncDigest queues on return to foreground.
-    let join_ack = SyncFrame::new(
-        room_id,
-        SyncBody::JoinAck {
-            assigned_peer_id: PeerId::new(9),
-            authority_mode: nve_sync::AuthorityMode::CrdtPeer,
-            presence_hz: 30,
-            max_presence_bytes: 256,
-            room_epoch: 1,
-            version_vector: nve_sync::VersionVector::new(),
-        },
-    );
-    let join_ack_wf = join_ack.to_wire_frame(3).unwrap().encode().unwrap();
-    let _ = driver
-        .on_reliable_bytes(&join_ack_wf, &mut client, 6_200)
-        .unwrap();
 
     let mut fg_frames = Vec::new();
     driver
@@ -495,5 +495,344 @@ fn room_driver_adapter_bridges_web_driver_into_dioxus_room_handle() {
                 .is_some_and(|sf| matches!(sf.body, SyncBody::SyncDelta { .. }))
         }),
         "expected outbound SyncDelta frame from RoomHandle mutation"
+    );
+}
+
+#[test]
+fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use nve_sync::{
+        encode_single_presence_into, PresenceEntryRef, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    };
+
+    // P1-1a: Slow-path coalesced multi-frame chunk after a partial carry whose total length
+    // exceeds `max_frame_bytes` MUST succeed cleanly without spurious `FrameTooLarge`.
+    let mut deframer = WireStreamDeframer::new(256);
+    let mut frames = Vec::new();
+    let mut wire_stream = Vec::new();
+    for seq in 1..=8u32 {
+        let f = NveWireFrame::new(NveWireKind::Ping, seq, vec![seq as u8; 100])
+            .encode()
+            .unwrap();
+        wire_stream.extend_from_slice(&f);
+        frames.push(f);
+    }
+    assert!(wire_stream.len() > 256 + 24);
+    let mut emitted = Vec::new();
+    // Carry first 5 bytes of frame 1 (partial header), then push the entire remaining stream
+    // (~990 bytes > max_frame_bytes=256) in a single chunk!
+    assert_eq!(
+        deframer
+            .push_chunk(&wire_stream[..5], |f| {
+                emitted.push(f.to_vec());
+                Ok(())
+            })
+            .unwrap(),
+        0
+    );
+    assert_eq!(deframer.buffered_len(), 5);
+    assert_eq!(
+        deframer
+            .push_chunk(&wire_stream[5..], |f| {
+                emitted.push(f.to_vec());
+                Ok(())
+            })
+            .unwrap(),
+        8
+    );
+    assert_eq!(emitted, frames);
+    assert_eq!(deframer.buffered_len(), 0);
+
+    // P1-1b: Hostile oversized header split across chunks (4B carry + 12B header + 1 MiB junk)
+    // is rejected IMMEDIATELY at 16B header validation without buffering the 1 MiB body.
+    let mut hostile = Vec::with_capacity(16 + 1024 * 1024);
+    hostile.extend_from_slice(b"NW");
+    hostile.push(2);
+    hostile.push(NveWireChannel::StateSync as u8);
+    hostile.push(NveWireKind::CrdtDelta as u8);
+    hostile.push(0);
+    hostile.extend_from_slice(&[0, 0]);
+    hostile.extend_from_slice(&1u32.to_le_bytes());
+    hostile.extend_from_slice(&(1024u32 * 1024u32).to_le_bytes());
+    hostile.resize(16 + 1024 * 1024, 0xAA);
+    assert_eq!(deframer.push_chunk(&hostile[..4], |_| Ok(())).unwrap(), 0);
+    let err = deframer
+        .push_chunk(&hostile[4..], |_| Ok(()))
+        .expect_err("must reject oversized header immediately");
+    assert!(matches!(
+        err,
+        WebSyncError::Wire(nve_wire_core::NveWireError::FrameTooLarge { .. })
+    ));
+    assert_eq!(
+        deframer.buffered_len(),
+        16,
+        "must not copy payload bytes beyond the 16-byte header"
+    );
+
+    // P1-2 & P2-2 & P2-5: Connecting/Handshaking timeout triggers CloseTransport + WT -> WS
+    // fallback; runtime `has_dgrams = false` disables datagrams; pagehide in Connecting closes.
+    let room_id = RoomId::of("test.web.review_regressions");
+    let cfg = WebSyncConfig::new("wss://sync.example/nve-wire")
+        .with_webtransport_url("https://sync.example:4433/nve-wire")
+        .with_handshake_timeout_ms(500)
+        .with_reconnect_backoff(100, 1_000);
+    let mut d = WebSyncDriver::new(cfg.clone(), BrowserCapabilities::webtransport_and_websocket());
+    let mut c = SyncClient::new(room_id, PeerId::new(1));
+    assert_eq!(d.begin_connect().unwrap(), ActiveTransportKind::WebTransport);
+    // Start Connecting timer at t=1000, expire at t=1500 -> CloseTransport + Reconnecting + WS fallback!
+    let mut closed = false;
+    d.tick(&mut c, 1_000, |act| {
+        if matches!(act, DriverAction::CloseTransport) {
+            closed = true;
+        }
+    })
+    .unwrap();
+    assert!(!closed);
+    d.tick(&mut c, 1_500, |act| {
+        if matches!(act, DriverAction::CloseTransport) {
+            closed = true;
+        }
+    })
+    .unwrap();
+    assert!(closed, "stalled Connecting must emit CloseTransport");
+    assert!(matches!(d.phase(), DriverPhase::Reconnecting { .. }));
+    assert_eq!(c.status(), RoomStatus::Offline);
+    let mut fallback = None;
+    d.tick(&mut c, 2_000, |act| {
+        if let DriverAction::Connect(tr) = act {
+            fallback = Some(tr);
+        }
+    })
+    .unwrap();
+    assert_eq!(fallback, Some(ActiveTransportKind::WebSocket));
+
+    // P2-5: on_pagehide during Connecting emits CloseTransport and enters Closed.
+    let mut closed_on_pagehide = false;
+    d.on_pagehide(&mut c, 2_010, |act| {
+        if matches!(act, DriverAction::CloseTransport) {
+            closed_on_pagehide = true;
+        }
+    })
+    .unwrap();
+    assert!(closed_on_pagehide);
+    assert_eq!(d.phase(), DriverPhase::Closed);
+
+    // P2-2: Runtime WebTransport `has_dgrams = false` disables `uses_datagrams()`.
+    let mut d_nodg =
+        WebSyncDriver::new(cfg.clone(), BrowserCapabilities::webtransport_and_websocket());
+    let mut c_nodg = SyncClient::new(room_id, PeerId::new(2));
+    assert_eq!(
+        d_nodg.begin_connect().unwrap(),
+        ActiveTransportKind::WebTransport
+    );
+    let _ = d_nodg
+        .on_transport_open_with_datagrams(ActiveTransportKind::WebTransport, false, 100)
+        .unwrap();
+    let res = d_nodg
+        .on_reliable_bytes(&build_hello_ack(2, NVE_WIRE_CAP_DATAGRAMS), &mut c_nodg, 110)
+        .unwrap();
+    assert_eq!(
+        res,
+        DriverIngestResult::HandshakeComplete {
+            session_id: 2,
+            server_capabilities: NVE_WIRE_CAP_DATAGRAMS,
+            datagrams_enabled: false,
+        }
+    );
+    assert!(!d_nodg.uses_datagrams());
+
+    // P1-5 & P1-6: Phase/channel/HelloAck validation + presence gated until JoinAck + re-announce!
+    let mut d5 = WebSyncDriver::new(cfg.clone(), BrowserCapabilities::webtransport_and_websocket());
+    let mut c5 = SyncClient::new(room_id, PeerId::new(5));
+    let tr5 = d5.begin_connect().unwrap();
+    let _ = d5.on_transport_open(tr5, 1_000).unwrap();
+
+    // Pre-handshake CrdtDelta & Presence datagram MUST be rejected.
+    let sample_sync = SyncFrame::new(
+        room_id,
+        SyncBody::SyncAck {
+            peer_id: PeerId::new(5),
+            acked_seq: 0,
+        },
+    )
+    .to_wire_frame(1)
+    .unwrap()
+    .encode()
+    .unwrap();
+    assert!(d5.on_reliable_bytes(&sample_sync, &mut c5, 1_005).is_err());
+
+    let mut p_payload = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
+    let p_entry =
+        PresenceEntryRef::new(PeerId::new(6), 1, Some((1.0, 2.0)), false, b"p6").unwrap();
+    let p_len = encode_single_presence_into(
+        room_id,
+        PresenceOp::Update,
+        1_005,
+        p_entry,
+        &mut p_payload,
+    )
+    .unwrap();
+    let dg_frame = NveWireFrame::new(NveWireKind::Presence, 2, p_payload[..p_len].to_vec())
+        .with_channel(NveWireChannel::Presence)
+        .with_datagram(true)
+        .with_xxh64(false)
+        .encode()
+        .unwrap();
+    assert!(d5.on_datagram_bytes(&dg_frame, &mut c5, 1_005).is_err());
+
+    // HelloAck with session_id == 0 or wrong schema_version MUST be rejected.
+    let bad_sid = build_hello_ack(0, NVE_WIRE_CAP_DATAGRAMS);
+    assert!(d5.on_reliable_bytes(&bad_sid, &mut c5, 1_006).is_err());
+    let bad_schema = NveWireFrame::new(
+        NveWireKind::HelloAck,
+        1,
+        NveWireHelloAck {
+            session_id: 5,
+            schema_version: 99,
+            server_capabilities: 0,
+        }
+        .encode()
+        .to_vec(),
+    )
+    .encode()
+    .unwrap();
+    assert!(d5.on_reliable_bytes(&bad_schema, &mut c5, 1_007).is_err());
+
+    // Wrong channel (HelloAck sent on StateSync channel) MUST be rejected.
+    let wrong_ch = NveWireFrame::new(
+        NveWireKind::HelloAck,
+        1,
+        NveWireHelloAck {
+            session_id: 5,
+            schema_version: DEFAULT_WIRE_SCHEMA_VERSION,
+            server_capabilities: 0,
+        }
+        .encode()
+        .to_vec(),
+    )
+    .with_channel(NveWireChannel::StateSync)
+    .encode()
+    .unwrap();
+    assert!(d5.on_reliable_bytes(&wrong_ch, &mut c5, 1_008).is_err());
+
+    // Valid HelloAck transitions to Ready, duplicate HelloAck in Ready MUST be rejected.
+    let _ = d5
+        .on_reliable_bytes(&build_hello_ack(5, NVE_WIRE_CAP_DATAGRAMS), &mut c5, 1_010)
+        .unwrap();
+    assert!(
+        d5.on_reliable_bytes(&build_hello_ack(5, NVE_WIRE_CAP_DATAGRAMS), &mut c5, 1_011)
+            .is_err()
+    );
+
+    // Datagram lane MUST reject a Presence frame lacking `NVE_WIRE_FLAG_DATAGRAM`.
+    let non_dg_presence =
+        NveWireFrame::new(NveWireKind::Presence, 3, p_payload[..p_len].to_vec())
+            .with_channel(NveWireChannel::Presence)
+            .encode()
+            .unwrap();
+    assert!(d5.on_datagram_bytes(&non_dg_presence, &mut c5, 1_012).is_err());
+
+    // P1-6: Before JoinAck (`status == Connecting`), normal PresenceOp::Update is gated (`None`).
+    c5.set_presence_meta(b"alice").unwrap();
+    c5.set_cursor(12.0, 34.0);
+    assert!(
+        d5.poll_presence_wire(&mut c5, 1_020).unwrap().is_none(),
+        "must not emit PresenceOp::Update before RoomStatus::Connected"
+    );
+
+    // After JoinAck -> Connected, presence immediately re-announces!
+    let join_ack = SyncFrame::new(
+        room_id,
+        SyncBody::JoinAck {
+            assigned_peer_id: PeerId::new(5),
+            authority_mode: nve_sync::AuthorityMode::CrdtPeer,
+            presence_hz: 30,
+            max_presence_bytes: 256,
+            room_epoch: 1,
+            version_vector: nve_sync::VersionVector::new(),
+        },
+    )
+    .to_wire_frame(4)
+    .unwrap()
+    .encode()
+    .unwrap();
+    let _ = d5.on_reliable_bytes(&join_ack, &mut c5, 1_025).unwrap();
+    assert_eq!(c5.status(), RoomStatus::Connected);
+    let polled = d5.poll_presence_wire(&mut c5, 1_030).unwrap();
+    assert!(polled.is_some(), "JoinAck must re-announce buffered presence");
+
+    // P1-4: Unexpected `on_transport_closed` transitions client to Offline and clears presence.
+    let _ = d5.on_datagram_bytes(&dg_frame, &mut c5, 1_035).unwrap();
+    assert_eq!(c5.presence().active_count(), 1);
+    let _ = d5.on_transport_closed(&mut c5, 1_040).unwrap();
+    assert_eq!(c5.status(), RoomStatus::Offline);
+    assert_eq!(c5.presence().active_count(), 0);
+
+    // P1-5: Post-Closed frames MUST be rejected and NEVER resurrect Closed.
+    d5.on_pagehide(&mut c5, 1_050, |_| {}).unwrap();
+    assert_eq!(d5.phase(), DriverPhase::Closed);
+    assert!(
+        d5.on_reliable_bytes(&build_hello_ack(5, 0), &mut c5, 1_060)
+            .is_err()
+    );
+    assert!(d5.on_reliable_bytes(&sample_sync, &mut c5, 1_061).is_err());
+    assert!(d5.on_datagram_bytes(&dg_frame, &mut c5, 1_062).is_err());
+    assert_eq!(d5.phase(), DriverPhase::Closed);
+
+    // P1-3 & P1-7: Idle `RoomDriverAdapter::tick` triggers 0 UI wakes; `on_visibility_change(true)`
+    // clears BOTH `LocalPresenceState` (`presence.all()`) and `SyncClient::throttler`.
+    let clock = Shared::new(ManualSyncClock::new(5_000));
+    let room_h = RoomHandle::local_client_with_clock(room_id, PeerId::new(7), clock);
+    let mut adapter = RoomDriverAdapter::new(
+        WebSyncDriver::new(cfg, BrowserCapabilities::websocket_only()),
+        room_h.clone(),
+    );
+    let tr = adapter.driver.begin_connect().unwrap();
+    let _ = adapter.driver.on_transport_open(tr, 5_000).unwrap();
+    let _ = adapter
+        .on_reliable_bytes(&build_hello_ack(7, 0), 5_005)
+        .unwrap();
+    let ja7 = SyncFrame::new(
+        room_id,
+        SyncBody::JoinAck {
+            assigned_peer_id: PeerId::new(7),
+            authority_mode: nve_sync::AuthorityMode::CrdtPeer,
+            presence_hz: 30,
+            max_presence_bytes: 256,
+            room_epoch: 1,
+            version_vector: nve_sync::VersionVector::new(),
+        },
+    )
+    .to_wire_frame(2)
+    .unwrap()
+    .encode()
+    .unwrap();
+    let _ = adapter.on_reliable_bytes(&ja7, 5_010).unwrap();
+    adapter.tick(5_015, |_| {}).unwrap();
+
+    let wakes = Shared::new(AtomicUsize::new(0));
+    let wakes_cb = Shared::clone(&wakes);
+    let _tok = room_h.set_ui_wake_callback(Shared::new(move || {
+        wakes_cb.fetch_add(1, Ordering::Relaxed);
+    }));
+    for step in 0..30u64 {
+        adapter.tick(5_020 + step * 33, |_| {}).unwrap();
+    }
+    assert_eq!(
+        wakes.load(Ordering::Relaxed),
+        0,
+        "idle RoomDriverAdapter::tick must trigger 0 UI wakeups"
+    );
+
+    room_h.set_local_meta(&"local".to_owned()).unwrap();
+    room_h.set_local_cursor(10.0, 20.0);
+    assert_eq!(room_h.all_presence::<String>()[0].cursor, Some((10.0, 20.0)));
+    adapter
+        .on_visibility_change(true, 6_500, |_| {})
+        .unwrap();
+    assert_eq!(
+        room_h.all_presence::<String>()[0].cursor,
+        None,
+        "on_visibility_change(true) must clear LocalPresenceState cursor too"
     );
 }

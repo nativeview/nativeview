@@ -223,6 +223,17 @@ impl SyncClient {
         self.status = RoomStatus::Offline;
     }
 
+    /// Handles an unexpected transport drop: transitions status to [`RoomStatus::Offline`] and
+    /// clears stale remote presence and unsent incremental queues WITHOUT enqueueing `LeaveRoom`
+    /// or setting `PRESENCE_FLAG_LEAVING` (local offline edits remain queued in `doc` /
+    /// `unacked_records` for catch-up on reconnect).
+    pub fn on_transport_lost(&mut self) {
+        self.status = RoomStatus::Offline;
+        self.presence.clear();
+        self.pending_records.clear();
+        self.sync_outbox.clear();
+    }
+
     /// Reconnects after a network drop, clearing stale presence and resending `JoinRoom` with
     /// the current local frontier so anti-entropy catches up both local offline edits and missed
     /// remote mutations.
@@ -463,6 +474,7 @@ impl SyncClient {
                 self.throttler
                     .set_interval_ms((1_000u64 / u64::from(self.presence_hz)).max(1));
                 self.throttler.set_max_meta_bytes(max_presence_bytes);
+                self.throttler.reset_for_join();
                 self.status = RoomStatus::Connected;
 
                 let server_seen_local = server_vv.get(self.peer_id);

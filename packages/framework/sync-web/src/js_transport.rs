@@ -34,14 +34,20 @@ export function nveStartWebTransport(url, certHash, onOpen, onStreamChunk, onDat
   let closed = false;
   let wt = null;
   let streamWriter = null;
+  let streamReader = null;
   let dgramWriter = null;
-  const closeOnce = () => {
+  let dgramReader = null;
+  const teardown = (notifyRemote) => {
     if (closed) return;
     closed = true;
+    try { streamReader?.cancel().catch(() => {}); } catch (_) {}
+    try { dgramReader?.cancel().catch(() => {}); } catch (_) {}
+    try { streamReader?.releaseLock(); } catch (_) {}
+    try { dgramReader?.releaseLock(); } catch (_) {}
     try { streamWriter?.releaseLock(); } catch (_) {}
     try { dgramWriter?.releaseLock(); } catch (_) {}
     try { wt?.close(); } catch (_) {}
-    onClose();
+    if (notifyRemote) onClose();
   };
   (async () => {
     try {
@@ -53,13 +59,18 @@ export function nveStartWebTransport(url, certHash, onOpen, onStreamChunk, onDat
       await wt.ready;
       if (closed) { try { wt.close(); } catch (_) {} return; }
       const bidi = await wt.createBidirectionalStream();
+      if (closed) {
+        try { bidi.readable.cancel().catch(() => {}); } catch (_) {}
+        try { wt.close(); } catch (_) {}
+        return;
+      }
       streamWriter = bidi.writable.getWriter();
-      const streamReader = bidi.readable.getReader();
+      streamReader = bidi.readable.getReader();
       let hasDgrams = false;
       if (wt.datagrams && wt.datagrams.writable && wt.datagrams.readable) {
         hasDgrams = true;
         dgramWriter = wt.datagrams.writable.getWriter();
-        const dgramReader = wt.datagrams.readable.getReader();
+        dgramReader = wt.datagrams.readable.getReader();
         (async () => {
           try {
             for (;;) {
@@ -70,6 +81,7 @@ export function nveStartWebTransport(url, certHash, onOpen, onStreamChunk, onDat
           } catch (_) {}
         })();
       }
+      if (closed) return;
       onOpen(hasDgrams);
       try {
         for (;;) {
@@ -78,16 +90,16 @@ export function nveStartWebTransport(url, certHash, onOpen, onStreamChunk, onDat
           if (value && value.byteLength > 0) onStreamChunk(value);
         }
       } catch (_) {}
-      closeOnce();
+      teardown(true);
     } catch (_) {
-      closeOnce();
+      teardown(true);
     }
   })();
   return {
     sendReliable(bytes) {
       if (closed || !streamWriter) return false;
       const copy = bytes.slice();
-      streamWriter.write(copy).catch(() => closeOnce());
+      streamWriter.write(copy).catch(() => teardown(true));
       return true;
     },
     sendDatagram(bytes) {
@@ -97,7 +109,7 @@ export function nveStartWebTransport(url, certHash, onOpen, onStreamChunk, onDat
       return true;
     },
     close() {
-      closeOnce();
+      teardown(false);
     }
   };
 }
@@ -116,27 +128,13 @@ export function nveWtClose(handle) {
 
 export function nveStartPresenceLoop(intervalMs, onTick) {
   let stopped = false;
-  let rafId = 0;
-  let ivId = 0;
-  const run = () => {
+  const ivId = setInterval(() => {
     if (stopped) return;
     onTick();
-  };
-  if (typeof globalThis.requestAnimationFrame === "function") {
-    const step = () => {
-      if (stopped) return;
-      run();
-      rafId = globalThis.requestAnimationFrame(step);
-    };
-    rafId = globalThis.requestAnimationFrame(step);
-  }
-  ivId = setInterval(run, Math.max(16, intervalMs));
+  }, Math.max(16, intervalMs));
   return () => {
     if (stopped) return;
     stopped = true;
-    if (rafId && typeof globalThis.cancelAnimationFrame === "function") {
-      globalThis.cancelAnimationFrame(rafId);
-    }
     clearInterval(ivId);
   };
 }
@@ -238,12 +236,8 @@ impl LiveBrowserTransport {
 
     pub(crate) fn close(&self) {
         match self {
-            Self::Ws(ws) => {
-                let _ = ws.socket.close();
-            }
-            Self::Wt(wt) => {
-                nve_wt_close(&wt.handle);
-            }
+            Self::Ws(ws) => ws.close_quiet(),
+            Self::Wt(wt) => nve_wt_close(&wt.handle),
         }
     }
 }
@@ -256,13 +250,19 @@ pub(crate) struct WsHandle {
     _on_close: Closure<dyn FnMut(Event)>,
 }
 
-impl Drop for WsHandle {
-    fn drop(&mut self) {
+impl WsHandle {
+    pub(crate) fn close_quiet(&self) {
         self.socket.set_onopen(None);
         self.socket.set_onmessage(None);
         self.socket.set_onerror(None);
         self.socket.set_onclose(None);
         let _ = self.socket.close();
+    }
+}
+
+impl Drop for WsHandle {
+    fn drop(&mut self) {
+        self.close_quiet();
     }
 }
 

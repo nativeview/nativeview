@@ -210,6 +210,44 @@ fn handshake_slot_chunk_uri_and_session_roundtrip() {
         NveWireHelloAck::decode(&bad_ack),
         Err(NveWireError::NonZeroReserved(0x01))
     );
+
+    // Zero session_id or mismatched schema_version in HelloAck must be rejected by session.
+    let mut bad_session = NveWireClientSession::new("tok-xyz", "wasm");
+    let _ = bad_session.build_hello().unwrap();
+    let zero_sid_ack = NveWireFrame::new(
+        NveWireKind::HelloAck,
+        1,
+        NveWireHelloAck {
+            session_id: 0,
+            schema_version: 2,
+            server_capabilities: 0,
+        }
+        .encode()
+        .to_vec(),
+    )
+    .encode()
+    .unwrap();
+    assert!(matches!(
+        bad_session.ingest_frame_bytes(&zero_sid_ack),
+        Err(NveWireError::InvalidPayload(_))
+    ));
+    let bad_schema_ack = NveWireFrame::new(
+        NveWireKind::HelloAck,
+        2,
+        NveWireHelloAck {
+            session_id: 10,
+            schema_version: 99,
+            server_capabilities: 0,
+        }
+        .encode()
+        .to_vec(),
+    )
+    .encode()
+    .unwrap();
+    assert!(matches!(
+        bad_session.ingest_frame_bytes(&bad_schema_ack),
+        Err(NveWireError::InvalidPayload(_))
+    ));
 }
 
 #[test]

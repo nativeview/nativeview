@@ -20,8 +20,7 @@ pub(crate) use snapshot::SlotSnapshot;
 
 use crate::error::SyncError;
 use crate::handles::{
-    downcast_shared, MaybeSend, MaybeSync, SeededKeyBuildHasher, Shared, SharedAny, StateKey,
-    SyncSlotId,
+    MaybeSend, MaybeSync, SeededKeyBuildHasher, Shared, SharedAny, StateKey, SyncSlotId,
 };
 use crate::value::SyncValue;
 
@@ -393,27 +392,7 @@ impl SyncDoc {
         let Some(slot) = self.slot_for_key(key) else {
             return Ok(None);
         };
-        if (self.meta[slot.index()].flags & SLOT_FLAG_HAS_VALUE) == 0 {
-            return Ok(None);
-        }
-        let SyncSlotData::Lww { register, cached } = &mut self.payloads[slot.index()].data else {
-            return Err(SyncError::SlotKindMismatch {
-                key,
-                expected: SyncSlotKind::Lww,
-                actual: self.meta[slot.index()].kind,
-            });
-        };
-        if let Some(any) = cached.as_ref()
-            && let Some(hit) = downcast_shared::<T>(any)
-        {
-            return Ok(Some(hit));
-        }
-        let decoded = T::from_crdt_value(register.value())?;
-        let shared = Shared::new(decoded);
-        let cloned = Shared::clone(&shared);
-        let any: SharedAny = cloned;
-        *cached = Some(any);
-        Ok(Some(shared))
+        self.read_lww_typed_slot(slot)
     }
 
     /// Zero-allocation read of an RGA list's eagerly linearized visible [`OpId`] slice.
@@ -424,23 +403,12 @@ impl SyncDoc {
 
     #[inline]
     pub fn read_rga(&self, key: StateKey) -> Option<&RgaList<CrdtValue>> {
-        let slot = self.slot_for_key(key)?;
-        match &self.payloads.get(slot.index())?.data {
-            SyncSlotData::RgaList { list, .. } => Some(list),
-            _ => None,
-        }
+        self.read_rga_slot(self.slot_for_key(key)?)
     }
 
     #[inline]
     pub fn read_pn_counter(&self, key: StateKey) -> Option<i64> {
-        let slot = self.slot_for_key(key)?;
-        if (self.meta.get(slot.index())?.flags & SLOT_FLAG_HAS_VALUE) == 0 {
-            return None;
-        }
-        match &self.payloads.get(slot.index())?.data {
-            SyncSlotData::PnCounter { counter, .. } => Some(counter.value()),
-            _ => None,
-        }
+        self.read_pn_counter_slot(self.slot_for_key(key)?)
     }
 
     #[inline]
@@ -471,6 +439,12 @@ impl SyncDoc {
             SyncSlotData::OrSet { str_set, .. } => Some(str_set),
             _ => None,
         }
+    }
+
+    /// Returns `true` iff at least one slot has pending changes awaiting [`Self::drain_dirty_slots`].
+    #[inline]
+    pub fn has_dirty_slots(&self) -> bool {
+        !self.dirty_slots.is_empty()
     }
 
     /// Drains all dirty [`SyncSlotId`]s into caller-owned `out` with **0 heap allocations**

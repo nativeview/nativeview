@@ -48,7 +48,10 @@ where
     }
 
     /// Returns all remote peers' presence including cursors (subscribes to `presence_cursor_signal`).
-    pub fn others(&self) -> Shared<[PeerPresence<P>]> {
+    pub fn others(&self) -> Shared<[PeerPresence<P>]>
+    where
+        P: Clone,
+    {
         let bridge = self.bridge.read();
         let _ = *bridge.presence_cursor_signal().read();
         bridge.room().others_presence::<P>()
@@ -56,7 +59,10 @@ where
 
     /// Returns local + remote peers' presence including cursors (subscribes to
     /// `presence_cursor_signal`).
-    pub fn all(&self) -> Shared<[PeerPresence<P>]> {
+    pub fn all(&self) -> Shared<[PeerPresence<P>]>
+    where
+        P: Clone,
+    {
         let bridge = self.bridge.read();
         let _ = *bridge.presence_cursor_signal().read();
         bridge.room().all_presence::<P>()
@@ -138,14 +144,20 @@ where
 
     /// Returns remote peers' presence including cursors (subscribes to `presence_cursor_signal`).
     #[inline]
-    pub fn others(&self) -> Shared<[PeerPresence<P>]> {
+    pub fn others(&self) -> Shared<[PeerPresence<P>]>
+    where
+        P: Clone,
+    {
         self.as_reader().others()
     }
 
     /// Returns local + remote peers' presence including cursors (subscribes to
     /// `presence_cursor_signal`).
     #[inline]
-    pub fn all(&self) -> Shared<[PeerPresence<P>]> {
+    pub fn all(&self) -> Shared<[PeerPresence<P>]>
+    where
+        P: Clone,
+    {
         self.as_reader().all()
     }
 

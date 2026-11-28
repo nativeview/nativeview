@@ -22,8 +22,8 @@ mod native {
         SyncKey, SyncSlotKind, PRESENCE_SINGLE_UPDATE_BUF_LEN,
     };
     use nve_sync_dioxus::{
-        use_presence, use_presence_reader, DioxusSyncBridge, ManualSyncClock, RoomHandle,
-        RoomProvider, Shared, UsePresence,
+        use_presence, use_presence_reader, use_synced_state, DioxusSyncBridge, ManualSyncClock,
+        RoomHandle, RoomProvider, Shared, UsePresence,
     };
 
     fn bench_sync_dioxus_hot_paths(c: &mut Criterion) {
@@ -63,6 +63,16 @@ mod native {
         }
 
         #[component]
+        fn SlotLeaf() -> Element {
+            let st = use_synced_state(
+                SyncKey::<u64>::from_state_key(StateKey::from_raw(0x2000 + 128)),
+                || 0u64,
+            );
+            let _ = st.get();
+            rsx! { text { "s" } }
+        }
+
+        #[component]
         fn BenchInner() -> Element {
             let presence = use_presence(|| ());
             let bridge = consume_context::<DioxusSyncBridge>();
@@ -81,6 +91,7 @@ mod native {
                 view {
                     MetaLeaf {}
                     CursorLeaf {}
+                    SlotLeaf {}
                 }
             }
         }

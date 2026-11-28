@@ -21,8 +21,9 @@ use nve_sync::{
     SyncCounterKey, SyncKey, SyncSlotKind, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
 use nve_sync_dioxus::{
-    use_presence, use_synced_counter, use_synced_state, DioxusSyncBridge, ManualSyncClock,
-    RoomHandle, RoomProvider, Shared, UsePresence, UseSyncedCounter, UseSyncedState,
+    use_presence, use_presence_reader, use_synced_counter, use_synced_state, DioxusSyncBridge,
+    ManualSyncClock, RoomHandle, RoomProvider, Shared, UsePresence, UseSyncedCounter,
+    UseSyncedState,
 };
 
 struct CountingAlloc;
@@ -112,6 +113,13 @@ fn flush_dirty_slots_and_throttled_set_cursor_hot_path_are_zero_alloc() {
     let captured: Rc<RefCell<Option<Captured>>> = Rc::new(RefCell::new(None));
 
     #[component]
+    fn CursorSubscriber() -> Element {
+        let reader = use_presence_reader::<()>();
+        let _ = reader.cursors();
+        rsx! { text { "cursors" } }
+    }
+
+    #[component]
     fn Inner() -> Element {
         let presence = use_presence(|| ());
         let state = use_synced_state(
@@ -137,7 +145,10 @@ fn flush_dirty_slots_and_throttled_set_cursor_hot_path_are_zero_alloc() {
             *cap.borrow_mut() = Some((bridge.clone(), presence, state, counter, raw_sig));
         });
         rsx! {
-            text { "ready" }
+            view {
+                text { "ready" }
+                CursorSubscriber {}
+            }
         }
     }
 
@@ -269,8 +280,9 @@ fn flush_dirty_slots_and_throttled_set_cursor_hot_path_are_zero_alloc() {
         "subscribed DioxusSyncBridge::flush_dirty_slots must add 0 bridge allocs over raw Signal::set (flush={sub_flush_allocs}, raw={raw_sig_allocs})"
     );
 
-    // 2. Throttled `presence.set_cursor(x, y)` + `poll_presence_into` + remote cursor ingest = 0 allocs!
-    let (cursor_allocs, emitted) = vdom.in_runtime(|| {
+    // 2a. Throttled `presence.set_cursor(x, y)` + `poll_presence_into` + remote cursor ingest
+    //     (without subscriber signal notify) = 0 total heap allocations!
+    let (cursor_io_allocs, emitted) = vdom.in_runtime(|| {
         measure_allocs(|| {
             let mut bytes_written = 0usize;
             for step in 2..=120u32 {
@@ -301,15 +313,54 @@ fn flush_dirty_slots_and_throttled_set_cursor_hot_path_are_zero_alloc() {
                 let _ = room
                     .ingest_presence_bytes(black_box(&remote_buf[..rlen]), now)
                     .expect("ingest remote");
-                let _ = bridge.flush_dirty_slots();
             }
             bytes_written
         })
     });
     assert!(emitted > 0);
     assert_eq!(
-        cursor_allocs, 0,
-        "throttled presence.set_cursor + poll_presence_into + remote cursor flush must do 0 allocs (saw {cursor_allocs})"
+        cursor_io_allocs, 0,
+        "throttled presence.set_cursor + poll_presence_into + remote cursor ingest must do 0 allocs (saw {cursor_io_allocs})"
+    );
+
+    // 2b. Flushing dirty `presence_cursor_signal` WITH active `CursorSubscriber` adds EXACTLY 0
+    //     bridge allocations over raw `Signal::set`!
+    vdom.in_runtime(|| {
+        let _ = bridge.flush_dirty_slots();
+    });
+    let (cursor_flush_allocs, cursor_flushed) = vdom.in_runtime(|| {
+        measure_allocs(|| {
+            let mut total = 0usize;
+            for step in 200..300u32 {
+                let now = 30_000 + u64::from(step) * 33;
+                let remote_entry = PresenceEntryRef::new(
+                    PeerId::new(2),
+                    step,
+                    Some((step as f32, step as f32 * 0.25)),
+                    false,
+                    b"peer2",
+                )
+                .expect("remote entry");
+                let rlen = encode_single_presence_into(
+                    room_id,
+                    PresenceOp::Update,
+                    now as u32,
+                    remote_entry,
+                    &mut remote_buf,
+                )
+                .expect("encode remote");
+                let _ = room
+                    .ingest_presence_bytes(black_box(&remote_buf[..rlen]), now)
+                    .expect("ingest remote");
+                total += bridge.flush_dirty_slots();
+            }
+            total
+        })
+    });
+    assert_eq!(cursor_flushed, 100);
+    assert_eq!(
+        cursor_flush_allocs, raw_sig_allocs,
+        "subscribed cursor flush must add 0 bridge allocs over raw Signal::set (flush={cursor_flush_allocs}, raw={raw_sig_allocs})"
     );
 
     // 3. Warm `UseSyncedState::get` (cached `Shared<u64>`) + `UseSyncedCounter::value` = 0 allocs!

@@ -96,7 +96,8 @@ impl RoomHandle {
                 }
             };
             let changed = res.is_ok();
-            let wake = st.sync_versions_and_pick_wake(changed);
+            let dirty = st.backend.doc().has_dirty_slots();
+            let wake = st.sync_versions_and_pick_wake(dirty);
             let outbound = changed.then(|| st.outbound_cb()).flatten();
             (res, wake, outbound)
         });
@@ -220,7 +221,8 @@ impl RoomHandle {
                 }),
             };
             let changed = res.is_ok();
-            let wake = st.sync_versions_and_pick_wake(changed);
+            let dirty = st.backend.doc().has_dirty_slots();
+            let wake = st.sync_versions_and_pick_wake(dirty);
             let outbound = changed.then(|| st.outbound_cb()).flatten();
             (res, wake, outbound)
         });
@@ -272,7 +274,8 @@ impl RoomHandle {
                 }),
             };
             let changed = res.is_ok();
-            let wake = st.sync_versions_and_pick_wake(changed);
+            let dirty = st.backend.doc().has_dirty_slots();
+            let wake = st.sync_versions_and_pick_wake(dirty);
             let outbound = changed.then(|| st.outbound_cb()).flatten();
             (res, wake, outbound)
         });
@@ -335,19 +338,31 @@ impl RoomHandle {
     }
 
     pub(crate) fn unregister_local_presence(&self) {
-        let wake = self.0.state.with(|st| {
+        let (wake, outbound) = self.0.state.with(|st| {
             st.local_presence.holders = st.local_presence.holders.saturating_sub(1);
+            let mut left = false;
             if st.local_presence.holders == 0 && st.local_presence.registered {
                 st.local_presence.registered = false;
                 st.local_presence.has_cursor = false;
+                st.local_presence.cursor_x_bits = 0;
+                st.local_presence.cursor_y_bits = 0;
                 st.local_presence.meta_len = 0;
                 st.local_presence.meta_dirty = true;
                 st.local_presence.cursor_dirty = true;
+                if let SyncRoomBackend::Client(c) = &mut st.backend {
+                    c.throttler_mut().clear_and_leave();
+                }
+                left = true;
             }
-            st.sync_versions_and_pick_wake(false)
+            let wake = st.sync_versions_and_pick_wake(false);
+            let outbound = left.then(|| st.outbound_cb()).flatten();
+            (wake, outbound)
         });
         if let Some(cb) = wake {
             cb();
+        }
+        if let Some(cb) = outbound {
+            cb(OutboundWakeKind::Presence);
         }
     }
 
@@ -461,25 +476,33 @@ impl RoomHandle {
 
     pub fn others_presence<P>(&self) -> Shared<[PeerPresence<P>]>
     where
-        P: SyncValue + MaybeSend + MaybeSync + 'static,
+        P: SyncValue + Clone + MaybeSend + MaybeSync + 'static,
     {
         self.0.state.with(|st| {
-            let ver = st.presence_cursor_version;
+            let meta_ver = st.presence_meta_version;
+            let cursor_ver = st.presence_cursor_version;
             let local_peer = st.backend.peer_id();
-            st.presence_caches
-                .get_or_build_others::<P>(ver, local_peer, st.backend.presence())
+            st.presence_caches.get_or_build_others::<P>(
+                meta_ver,
+                cursor_ver,
+                local_peer,
+                &st.local_presence,
+                st.backend.presence(),
+            )
         })
     }
 
     pub fn all_presence<P>(&self) -> Shared<[PeerPresence<P>]>
     where
-        P: SyncValue + MaybeSend + MaybeSync + 'static,
+        P: SyncValue + Clone + MaybeSend + MaybeSync + 'static,
     {
         self.0.state.with(|st| {
-            let ver = st.presence_cursor_version;
+            let meta_ver = st.presence_meta_version;
+            let cursor_ver = st.presence_cursor_version;
             let local_peer = st.backend.peer_id();
             st.presence_caches.get_or_build_all::<P>(
-                ver,
+                meta_ver,
+                cursor_ver,
                 local_peer,
                 &st.local_presence,
                 st.backend.presence(),

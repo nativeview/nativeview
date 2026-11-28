@@ -16,7 +16,7 @@ pub mod runtime;
 pub use bridge::{
     use_room, use_room_status, DioxusSyncBridge, RoomProvider, RoomProviderProps,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use clock::SystemSyncClock;
 pub use clock::{ManualSyncClock, SyncClock};
 pub use hooks::{
@@ -38,7 +38,7 @@ pub use presence_state::{PeerCursor, PeerMeta, PeerPresence};
 pub use runtime::{DirtyUiSnapshot, OutboundWakeKind, RoomHandle, SyncListItem, SyncRoomRuntime};
 
 pub mod prelude {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub use crate::clock::SystemSyncClock;
     pub use crate::bridge::{use_room, use_room_status, DioxusSyncBridge, RoomProvider};
     pub use crate::clock::{ManualSyncClock, SyncClock};

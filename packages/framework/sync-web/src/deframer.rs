@@ -2,22 +2,20 @@
 //! byte streams (matching `nve-wire/src/framing.rs` self-delimiting wire framing).
 
 use nve_wire_core::{
-    NveWireError, NveWireHeader, DEFAULT_MAX_WIRE_FRAME_BYTES, MAX_WIRE_FRAME_BYTES,
-    NVE_WIRE_HEADER_SIZE, NVE_WIRE_TRAILER_SIZE,
+    NveWireHeader, DEFAULT_MAX_WIRE_FRAME_BYTES, MAX_WIRE_FRAME_BYTES, NVE_WIRE_HEADER_SIZE,
 };
 
 use crate::config::WebSyncError;
 
 /// Incremental bounded `NveWireFrame` v2 deframer for byte-oriented streams (WebTransport).
 ///
-/// Enforces `max_frame_bytes` from the 16-byte header BEFORE buffering full payloads. When an
-/// incoming chunk aligns with complete frames and the internal carry buffer is empty, yields
-/// direct borrowed slices into `chunk` with **0 copies and 0 heap allocations**.
+/// Enforces `max_frame_bytes` from the 16-byte header BEFORE copying full payloads: the internal
+/// carry buffer stores at most ONE incomplete straddling frame. Once that frame completes, all
+/// remaining coalesced frames in `chunk` dispatch directly via the zero-copy fast path.
 #[derive(Debug)]
 pub struct WireStreamDeframer {
     max_frame_bytes: usize,
     buf: Vec<u8>,
-    read_pos: usize,
 }
 
 impl WireStreamDeframer {
@@ -26,19 +24,17 @@ impl WireStreamDeframer {
         Self {
             max_frame_bytes: cap,
             buf: Vec::with_capacity(2048),
-            read_pos: 0,
         }
     }
 
     #[inline]
     pub fn buffered_len(&self) -> usize {
-        self.buf.len().saturating_sub(self.read_pos)
+        self.buf.len()
     }
 
     #[inline]
     pub fn reset(&mut self) {
         self.buf.clear();
-        self.read_pos = 0;
     }
 
     /// Feeds one byte chunk from a stream reader and invokes `on_frame` for each complete
@@ -52,78 +48,52 @@ impl WireStreamDeframer {
             return Ok(0);
         }
         let mut dispatched = 0usize;
+        let mut off = 0usize;
 
-        // Zero-copy fast path when carry buffer is empty.
-        if self.buffered_len() == 0 {
-            let mut off = 0usize;
-            while chunk.len() - off >= NVE_WIRE_HEADER_SIZE {
-                let hdr = NveWireHeader::decode(&chunk[off..], self.max_frame_bytes)?;
-                let total = hdr.total_wire_len();
-                if chunk.len() - off < total {
-                    break;
+        // Slow path: complete the single carried partial frame with header-first validation
+        // BEFORE copying payload bytes, then drop straight into the zero-copy fast path.
+        if !self.buf.is_empty() {
+            if self.buf.len() < NVE_WIRE_HEADER_SIZE {
+                let need_hdr = (NVE_WIRE_HEADER_SIZE - self.buf.len()).min(chunk.len());
+                self.buf.extend_from_slice(&chunk[..need_hdr]);
+                off = need_hdr;
+                if self.buf.len() < NVE_WIRE_HEADER_SIZE {
+                    return Ok(0);
                 }
-                on_frame(&chunk[off..off + total])?;
-                off += total;
-                dispatched += 1;
             }
-            if off < chunk.len() {
-                self.append_bounded(&chunk[off..])?;
-            }
-            return Ok(dispatched);
-        }
-
-        // Slow path: reassemble across chunk boundary.
-        self.append_bounded(chunk)?;
-        while self.buffered_len() >= NVE_WIRE_HEADER_SIZE {
-            let unread = &self.buf[self.read_pos..];
-            let hdr = NveWireHeader::decode(unread, self.max_frame_bytes)?;
+            let hdr = NveWireHeader::decode(&self.buf, self.max_frame_bytes)?;
             let total = hdr.total_wire_len();
-            if unread.len() < total {
-                break;
+            let rem_needed = total.saturating_sub(self.buf.len());
+            let avail = chunk.len() - off;
+            if avail < rem_needed {
+                self.buf.extend_from_slice(&chunk[off..]);
+                return Ok(0);
             }
-            let start = self.read_pos;
-            let end = start + total;
-            self.read_pos = end;
-            on_frame(&self.buf[start..end])?;
+            self.buf.extend_from_slice(&chunk[off..off + rem_needed]);
+            off += rem_needed;
+            let res = on_frame(&self.buf[..total]);
+            self.buf.clear();
+            res?;
             dispatched += 1;
         }
-        self.compact();
-        Ok(dispatched)
-    }
 
-    fn append_bounded(&mut self, tail: &[u8]) -> Result<(), WebSyncError> {
-        let hard_cap = NVE_WIRE_HEADER_SIZE
-            .saturating_add(self.max_frame_bytes)
-            .saturating_add(NVE_WIRE_TRAILER_SIZE);
-        let needed = self.buffered_len().saturating_add(tail.len());
-        if needed > hard_cap {
-            // Check header first if present so oversized frames report the exact `FrameTooLarge`.
-            if self.buffered_len() >= NVE_WIRE_HEADER_SIZE {
-                let _ = NveWireHeader::decode(&self.buf[self.read_pos..], self.max_frame_bytes)?;
+        // Zero-copy fast path for all complete frames remaining in `chunk[off..]`.
+        while chunk.len() - off >= NVE_WIRE_HEADER_SIZE {
+            let hdr = NveWireHeader::decode(&chunk[off..], self.max_frame_bytes)?;
+            let total = hdr.total_wire_len();
+            if chunk.len() - off < total {
+                break;
             }
-            return Err(WebSyncError::Wire(NveWireError::FrameTooLarge {
-                len: needed,
-                max: self.max_frame_bytes,
-            }));
+            on_frame(&chunk[off..off + total])?;
+            off += total;
+            dispatched += 1;
         }
-        self.compact();
-        self.buf.extend_from_slice(tail);
-        Ok(())
-    }
 
-    fn compact(&mut self) {
-        if self.read_pos == 0 {
-            return;
+        // Any leftover bytes are guaranteed strictly smaller than one validated frame (or < 16B).
+        if off < chunk.len() {
+            self.buf.extend_from_slice(&chunk[off..]);
         }
-        if self.read_pos >= self.buf.len() {
-            self.buf.clear();
-            self.read_pos = 0;
-        } else if self.read_pos >= 4096 || self.read_pos * 2 >= self.buf.len() {
-            let rem = self.buf.len() - self.read_pos;
-            self.buf.copy_within(self.read_pos.., 0);
-            self.buf.truncate(rem);
-            self.read_pos = 0;
-        }
+        Ok(dispatched)
     }
 }
 

@@ -83,7 +83,7 @@ fn collect_active_ids<'g>(
     // crates declaring build deps without an explicit `custom-build` target metadata entry still
     // have transitive build chains resolved across native hosts without pulling unenabled optional
     // third-party build-dependencies.
-    let native_specs = &specs[..3];
+    let native_specs = &specs[..specs.len().min(3)];
     let mut expanded_build_roots: BTreeSet<&'g PackageId> = BTreeSet::new();
     loop {
         let mut next_roots: Vec<&'g PackageId> = Vec::new();
@@ -183,6 +183,11 @@ fn resolved_non_dev_chains<'g>(
 ///    `packages/framework/http-wasip2` (edge WASI P2 adapter must stay zero-tokio/hyper/wstd).
 pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation> {
     let specs = rpc_platform_specs();
+    let non_browser_specs: Vec<(PlatformSpec, PlatformSpec)> = RPC_TARGET_HOST_TRIPLES
+        .iter()
+        .filter(|&&(target, _)| target != "wasm32-unknown-unknown")
+        .map(|&(target, host)| (platform_spec(target), platform_spec(host)))
+        .collect();
     let mut violations = Vec::new();
     let mut scanned_fw = 0usize;
 
@@ -314,10 +319,10 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
             } else if is_sync_dioxus
                 && matches!(
                     dep_name,
-                    "tokio"
+                    "wstd"
+                        | "tokio"
                         | "hyper"
                         | "hyper-util"
-                        | "axum"
                         | "tower"
                         | "tower-service"
                         | "mio"
@@ -344,10 +349,10 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
             } else if is_sync_web
                 && matches!(
                     dep_name,
-                    "tokio"
+                    "wstd"
+                        | "tokio"
                         | "hyper"
                         | "hyper-util"
-                        | "axum"
                         | "tower"
                         | "tower-service"
                         | "mio"
@@ -370,6 +375,27 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
                 ));
             }
         }
+
+        // Enforce that browser-WASM crates (`web-sys`, `wasm-bindgen`, `js-sys`) in `nve-sync-web`
+        // stay strictly gated to `wasm32-unknown-unknown` (never pulled on native or `wasm32-wasip2`).
+        if is_sync_web {
+            for (dep_id, chain) in resolved_non_dev_chains(graph, pkg.id(), &non_browser_specs) {
+                if let Ok(dep) = graph.metadata(dep_id)
+                    && matches!(dep.name(), "web-sys" | "wasm-bindgen" | "js-sys")
+                {
+                    violations.push(Violation::new(
+                        rel_manifest(&pkg),
+                        1,
+                        chain.join(" -> "),
+                        format!(
+                            "Browser sync adapter `{}` must gate `{}` strictly to `cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))`",
+                            pkg.name(),
+                            dep.name()
+                        ),
+                    ));
+                }
+            }
+        }
     }
 
     assert!(
@@ -379,8 +405,7 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
     violations
 }
 
-/// Returns `true` iff `packages/framework/sync`, `sync-dioxus`, and `sync-web` are registered
-/// workspace members in `graph`.
+/// Returns `true` iff `packages/framework/sync` is a registered workspace member in `graph`.
 pub fn workspace_has_sync_crate(graph: &PackageGraph) -> bool {
     graph
         .workspace()

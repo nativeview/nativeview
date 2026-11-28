@@ -72,7 +72,10 @@ pub fn encode_presence_meta_into<P: SyncValue>(
 /// falling back cleanly to primitive `SyncValue` representations via `nve_codec::ByteReader`.
 pub fn decode_presence_meta<P: SyncValue>(bytes: &[u8]) -> Option<P> {
     if bytes.is_empty() {
-        return P::from_crdt_value(&CrdtValue::Unit).ok();
+        return P::from_crdt_value(&CrdtValue::Unit)
+            .or_else(|_| P::from_crdt_value(&CrdtValue::Bytes(Vec::new())))
+            .or_else(|_| P::from_crdt_value(&CrdtValue::Utf8(String::new())))
+            .ok();
     }
     if let Ok(v) = P::from_crdt_value(&CrdtValue::Bytes(bytes.to_vec())) {
         return Some(v);

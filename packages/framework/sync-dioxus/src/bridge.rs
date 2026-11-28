@@ -11,7 +11,7 @@ use dioxus_core::{
     ScopeId,
 };
 use dioxus_core_macro::{component, Props};
-use dioxus_signals::{ReadableExt, Signal, WritableExt};
+use dioxus_signals::{CopyValue, ReadableExt, Signal, WritableExt};
 use nve_dioxus::rsx;
 use nve_sync::{RoomStatus, Shared, SyncSlotId};
 
@@ -90,9 +90,12 @@ mod wake_notifier {
 
 use wake_notifier::WakeNotifier;
 
+const MAX_POOLED_SIGNALS: usize = 256;
+
 struct BridgeSlots {
     alive: bool,
     signals: Vec<Option<(Signal<u32>, u32)>>,
+    free_signals: Vec<Signal<u32>>,
     dirty_buf: Vec<(SyncSlotId, u32)>,
     to_update_buf: Vec<(Signal<u32>, u32)>,
 }
@@ -133,6 +136,7 @@ impl DioxusSyncBridge {
             slots: Rc::new(RefCell::new(BridgeSlots {
                 alive: true,
                 signals: Vec::with_capacity(32),
+                free_signals: Vec::new(),
                 dirty_buf: Vec::with_capacity(32),
                 to_update_buf: Vec::with_capacity(32),
             })),
@@ -140,8 +144,15 @@ impl DioxusSyncBridge {
     }
 
     #[inline]
+    pub(crate) fn is_alive(&self) -> bool {
+        self.slots.borrow().alive
+    }
+
+    #[inline]
     pub(crate) fn mark_unmounted(&self) {
-        self.slots.borrow_mut().alive = false;
+        let mut slots = self.slots.borrow_mut();
+        slots.alive = false;
+        slots.free_signals.clear();
     }
 
     #[inline]
@@ -165,24 +176,46 @@ impl DioxusSyncBridge {
     }
 
     /// Acquires (or increments refcount on) the dense `Signal<u32>` for `slot` inside
-    /// `RoomProvider`'s scope so child unmounts never invalidate sibling subscribers.
+    /// `RoomProvider`'s scope, recycling pooled signals to prevent unbounded `OwnerInner.owned`
+    /// tombstone growth across repeated key switches.
     pub fn acquire_slot_signal(&self, slot: SyncSlotId, initial_ver: u32) -> Signal<u32> {
-        let mut slots = self.slots.borrow_mut();
-        let idx = slot.index();
-        if idx >= slots.signals.len() {
-            slots.signals.resize(idx + 1, None);
+        enum SlotAcquire {
+            Existing(Signal<u32>),
+            Recycled(Signal<u32>),
+            Created(Signal<u32>),
         }
-        if let Some((sig, count)) = slots.signals[idx].as_mut() {
-            *count = count.saturating_add(1);
-            return *sig;
+        let outcome = {
+            let mut slots = self.slots.borrow_mut();
+            let idx = slot.index();
+            if idx >= slots.signals.len() {
+                slots.signals.resize(idx + 1, None);
+            }
+            if let Some((sig, count)) = slots.signals[idx].as_mut() {
+                *count = count.saturating_add(1);
+                SlotAcquire::Existing(*sig)
+            } else if let Some(sig) = slots.free_signals.pop() {
+                slots.signals[idx] = Some((sig, 1));
+                SlotAcquire::Recycled(sig)
+            } else {
+                let sig = Signal::new_in_scope(initial_ver, self.provider_scope);
+                slots.signals[idx] = Some((sig, 1));
+                SlotAcquire::Created(sig)
+            }
+        };
+        match outcome {
+            SlotAcquire::Existing(sig) | SlotAcquire::Created(sig) => sig,
+            SlotAcquire::Recycled(mut sig) => {
+                if let Ok(mut w) = sig.try_write() {
+                    *w = initial_ver;
+                }
+                sig
+            }
         }
-        let sig = Signal::new_in_scope(initial_ver, self.provider_scope);
-        slots.signals[idx] = Some((sig, 1));
-        sig
     }
 
-    /// Decrements the UI subscriber refcount for `slot`, calling `manually_drop()` when it
-    /// reaches zero so key switches and component unmounts never leak Dioxus signals.
+    /// Decrements the UI subscriber refcount for `slot`, returning the signal to the bounded pool
+    /// (or calling `manually_drop()` when the pool is full or unmounted) so key switches and
+    /// unmounts never leak Dioxus signals or grow `OwnerInner.owned` unboundedly.
     pub fn release_slot_signal(&self, slot: SyncSlotId) {
         let dropped = {
             let mut slots = self.slots.borrow_mut();
@@ -192,7 +225,12 @@ impl DioxusSyncBridge {
                 if *count == 0 {
                     let sig = *sig;
                     slots.signals[idx] = None;
-                    Some(sig)
+                    if slots.alive && slots.free_signals.len() < MAX_POOLED_SIGNALS {
+                        slots.free_signals.push(sig);
+                        None
+                    } else {
+                        Some(sig)
+                    }
                 } else {
                     None
                 }
@@ -244,7 +282,9 @@ impl DioxusSyncBridge {
 
         let updated = to_update.len();
         for &(mut sig, ver) in &to_update {
-            sig.set(ver);
+            if let Ok(mut w) = sig.try_write() {
+                *w = ver;
+            }
         }
         to_update.clear();
         let mut slots = self.slots.borrow_mut();
@@ -262,6 +302,11 @@ impl DioxusSyncBridge {
             .iter()
             .filter(|entry| entry.is_some())
             .count()
+    }
+
+    /// Returns the number of idle recycled signals waiting in the bounded pool.
+    pub fn pooled_signal_count(&self) -> usize {
+        self.slots.borrow().free_signals.len()
     }
 }
 
@@ -283,35 +328,67 @@ pub fn use_room_status() -> RoomStatus {
     bridge.room().status()
 }
 
-/// Provides a [`RoomHandle`] and its zero-polling dense slot-signal bridge to descendant
-/// components.
 #[component]
-pub fn RoomProvider(room: RoomHandle, children: Element) -> Element {
+fn RoomSubtree(room: RoomHandle, children: Element) -> Element {
     let room_for_drop = room.clone();
-    let (wake_token, bridge_for_drop) = use_hook(move || {
+    let (wake_token, bridge_for_drop, notifier_for_drop) = use_hook(move || {
         let scope = current_scope_id();
         let bridge = DioxusSyncBridge::new_in_scope(room.clone(), scope);
         let notifier = WakeNotifier::default();
         let wake_notifier = notifier.clone();
+        let drop_notifier = notifier.clone();
         let token = room.set_ui_wake_callback(Shared::new(move || {
             wake_notifier.notify();
         }));
         notifier.notify();
         let bridge_for_task = bridge.clone();
         spawn(async move {
-            loop {
+            while bridge_for_task.is_alive() {
                 poll_fn(|cx| notifier.poll_wait(cx)).await;
+                if !bridge_for_task.is_alive() {
+                    break;
+                }
                 let _ = bridge_for_task.flush_dirty_slots();
             }
         });
         provide_context(bridge.clone());
-        (token, bridge)
+        (token, bridge, drop_notifier)
     });
 
     use_drop(move || {
         bridge_for_drop.mark_unmounted();
+        notifier_for_drop.notify();
         room_for_drop.clear_ui_wake_callback(wake_token);
     });
 
     rsx! { {children} }
+}
+
+/// Provides a [`RoomHandle`] and its zero-polling dense slot-signal bridge to descendant
+/// components. Swapping `room` cleanly remounts the subtree with a fresh bridge and detaches the
+/// previous room's wake callback.
+#[component]
+pub fn RoomProvider(room: RoomHandle, children: Element) -> Element {
+    let mut active = use_hook(|| CopyValue::new((room.clone(), 0u64)));
+    let room_gen = {
+        let cur = active.read();
+        if cur.0 == room {
+            cur.1
+        } else {
+            let next_gen = cur.1.wrapping_add(1);
+            drop(cur);
+            *active.write() = (room.clone(), next_gen);
+            next_gen
+        }
+    };
+
+    rsx! {
+        for g in [room_gen] {
+            RoomSubtree {
+                key: "{g}",
+                room: room.clone(),
+                {children.clone()}
+            }
+        }
+    }
 }

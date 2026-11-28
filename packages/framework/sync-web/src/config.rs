@@ -10,6 +10,8 @@ use nve_wire_core::{NveWireError, NveWireRejectReason, DEFAULT_MAX_WIRE_FRAME_BY
 pub const DEFAULT_RECONNECT_BASE_MS: u64 = 250;
 /// Default maximum reconnect backoff cap (`30_000 ms`).
 pub const DEFAULT_RECONNECT_MAX_MS: u64 = 30_000;
+/// Default transport connect / `HelloAck` handshake timeout (`10_000 ms`).
+pub const DEFAULT_HANDSHAKE_TIMEOUT_MS: u64 = 10_000;
 /// Default wire keepalive Ping interval (`15_000 ms`).
 pub const DEFAULT_HEARTBEAT_INTERVAL_MS: u64 = 15_000;
 /// Default wire Pong timeout before triggering reconnect (`10_000 ms`).
@@ -116,6 +118,7 @@ pub struct WebSyncConfig {
     pub reconnect_base_ms: u64,
     pub reconnect_max_ms: u64,
     pub jitter_seed: u64,
+    pub handshake_timeout_ms: u64,
     pub heartbeat_interval_ms: u64,
     pub heartbeat_timeout_ms: u64,
     pub presence_sweep_interval_ms: u64,
@@ -137,6 +140,7 @@ impl WebSyncConfig {
             reconnect_base_ms: DEFAULT_RECONNECT_BASE_MS,
             reconnect_max_ms: DEFAULT_RECONNECT_MAX_MS,
             jitter_seed: 0x9E37_79B9_7F4A_7C15,
+            handshake_timeout_ms: DEFAULT_HANDSHAKE_TIMEOUT_MS,
             heartbeat_interval_ms: DEFAULT_HEARTBEAT_INTERVAL_MS,
             heartbeat_timeout_ms: DEFAULT_HEARTBEAT_TIMEOUT_MS,
             presence_sweep_interval_ms: DEFAULT_PRESENCE_SWEEP_INTERVAL_MS,
@@ -184,6 +188,11 @@ impl WebSyncConfig {
 
     pub fn with_jitter_seed(mut self, seed: u64) -> Self {
         self.jitter_seed = seed.max(1);
+        self
+    }
+
+    pub fn with_handshake_timeout_ms(mut self, timeout_ms: u64) -> Self {
+        self.handshake_timeout_ms = timeout_ms;
         self
     }
 

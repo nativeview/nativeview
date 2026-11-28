@@ -2,6 +2,8 @@
 //! Thread-local `CountingAlloc` zero-allocation steady-state guards for `nve-sync-web`:
 //! - `WebSyncDriver::poll_presence_wire_into` & `poll_presence_wire` (outbound presence datagrams)
 //! - `WebSyncDriver::on_datagram_bytes` & `on_reliable_bytes` (inbound `PresenceFrame` dispatch)
+//! - `WebSyncDriver::tick` steady-state (presence sweep + throttled presence emit + outbound sync)
+//! - `WebSyncDriver::drain_outbound_sync` steady-state (`SyncFrame` wire encoding into warm scratch)
 //! - `WireStreamDeframer::push_chunk` aligned fast-path
 //! - `ReconnectBackoff::next_delay_ms`
 
@@ -11,12 +13,12 @@ use std::alloc::System;
 use std::hint::black_box;
 
 use nve_sync::{
-    encode_single_presence_into, PeerId, PresenceEntryRef, PresenceOp, RoomId, SyncClient,
-    PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    encode_single_presence_into, AuthorityMode, PeerId, PresenceEntryRef, PresenceOp, RoomId,
+    RoomStatus, SyncBody, SyncClient, SyncFrame, VersionVector, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
 use nve_sync_web::{
-    ActiveTransportKind, BrowserCapabilities, DriverIngestResult, ReconnectBackoff, WebSyncConfig,
-    WebSyncDriver, WireStreamDeframer, PRESENCE_WIRE_BUF_LEN,
+    ActiveTransportKind, BrowserCapabilities, DriverAction, DriverIngestResult, ReconnectBackoff,
+    WebSyncConfig, WebSyncDriver, WireStreamDeframer, PRESENCE_WIRE_BUF_LEN,
 };
 use nve_wire_core::{
     encode_wire_frame_into_slice, NveWireChannel, NveWireFrame, NveWireHeader, NveWireHelloAck,
@@ -107,6 +109,26 @@ fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc()
             ..
         }
     ));
+    let _ = driver.drain_outbound_sync(&mut client, |_| {}).expect("drain join");
+    let join_ack = SyncFrame::new(
+        room_id,
+        SyncBody::JoinAck {
+            assigned_peer_id: PeerId::new(1),
+            authority_mode: AuthorityMode::CrdtPeer,
+            presence_hz: 30,
+            max_presence_bytes: 256,
+            room_epoch: 1,
+            version_vector: VersionVector::new(),
+        },
+    )
+    .to_wire_frame(2)
+    .expect("join_ack wire")
+    .encode()
+    .expect("join_ack encode");
+    let _ = driver
+        .on_reliable_bytes(&join_ack, &mut client, 1_008)
+        .expect("join_ack");
+    assert_eq!(client.status(), RoomStatus::Connected);
 
     // Seed remote peer #2 once so steady-state updates hit the pre-allocated PresenceTable slot.
     let mut p_payload = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
@@ -133,12 +155,15 @@ fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc()
         .on_datagram_bytes(&in_wire[..seed_wlen], &mut client, 1_010)
         .expect("seed peer");
 
-    // Warm outbound presence path once.
+    // Warm outbound presence & tick & outbound sync scratch buffers once.
     client.set_presence_meta(meta).expect("meta");
     client.set_cursor(10.0, 20.0);
     let _ = driver
         .poll_presence_wire_into(&mut client, 1_050, &mut out_wire)
         .expect("warm poll");
+    driver.tick(&mut client, 1_100, |_| {}).expect("warm tick");
+    client.enqueue_digest();
+    let _ = driver.drain_outbound_sync(&mut client, |_| {}).expect("warm sync drain");
 
     let mut deframer = WireStreamDeframer::default();
     let mut backoff = ReconnectBackoff::new(250, 30_000, 42);
@@ -152,12 +177,34 @@ fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc()
         for step in 2..=200u32 {
             let now = 2_000 + u64::from(step) * 33;
             client.set_cursor(black_box(step as f32 * 2.0), black_box(step as f32 * 1.5));
-            if let Some((wlen, as_dgram)) = driver
-                .poll_presence_wire_into(&mut client, now, &mut out_wire)
-                .expect("poll into")
-            {
-                assert!(as_dgram);
-                total += wlen;
+            match step % 3 {
+                0 => {
+                    if let Some((wlen, as_dgram)) = driver
+                        .poll_presence_wire_into(&mut client, now, &mut out_wire)
+                        .expect("poll into")
+                    {
+                        assert!(as_dgram);
+                        total += wlen;
+                    }
+                }
+                1 => {
+                    if let Some((wire, as_dgram)) =
+                        driver.poll_presence_wire(&mut client, now).expect("poll")
+                    {
+                        assert!(as_dgram);
+                        total += wire.len();
+                    }
+                }
+                _ => {
+                    driver
+                        .tick(&mut client, now, |act| match act {
+                            DriverAction::SendDatagram(b) | DriverAction::SendReliable(b) => {
+                                total += b.len();
+                            }
+                            _ => {}
+                        })
+                        .expect("tick");
+                }
             }
 
             let entry = PresenceEntryRef::new(
@@ -216,6 +263,27 @@ fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc()
     black_box(acc);
     assert_eq!(
         allocs, 0,
-        "steady-state WebSyncDriver presence datagram encode/decode + dispatch must do 0 allocs (saw {allocs})"
+        "steady-state WebSyncDriver tick + poll_presence_wire(_into) + datagram/deframer dispatch must do 0 allocs (saw {allocs})"
+    );
+
+    // Pre-enqueue 32 SyncDigest frames (outside measurement) and prove `drain_outbound_sync`
+    // encodes every SyncFrame into warm scratch buffers with 0 heap allocations.
+    for _ in 0..32 {
+        client.enqueue_digest();
+    }
+    let (drain_allocs, drained_bytes) = measure_allocs(|| {
+        let mut bytes = 0usize;
+        let sent = driver
+            .drain_outbound_sync(&mut client, |wire| {
+                bytes += wire.len();
+            })
+            .expect("drain sync");
+        assert_eq!(sent, 32);
+        bytes
+    });
+    assert!(drained_bytes > 0);
+    assert_eq!(
+        drain_allocs, 0,
+        "steady-state WebSyncDriver::drain_outbound_sync must do 0 allocs (saw {drain_allocs})"
     );
 }

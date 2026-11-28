@@ -47,12 +47,12 @@ impl SyncClock for ManualSyncClock {
     }
 }
 
-/// Native wall-clock backed by `std::time::SystemTime::UNIX_EPOCH`.
-#[cfg(not(target_arch = "wasm32"))]
+/// Wall-clock backed by `std::time::SystemTime::UNIX_EPOCH` (available on native targets and WASI).
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemSyncClock;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 impl SyncClock for SystemSyncClock {
     #[inline]
     fn now_ms(&self) -> u64 {
@@ -64,11 +64,11 @@ impl SyncClock for SystemSyncClock {
 
 #[inline]
 pub(crate) fn default_sync_clock() -> Shared<dyn SyncClock> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     {
         Shared::new(SystemSyncClock)
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     {
         Shared::new(ManualSyncClock::new(0))
     }

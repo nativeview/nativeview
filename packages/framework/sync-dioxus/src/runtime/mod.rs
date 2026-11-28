@@ -163,6 +163,7 @@ pub(crate) struct RuntimeState {
     pub(crate) backend: SyncRoomBackend,
     pub(crate) clock: Shared<dyn SyncClock>,
     pub(crate) last_status: RoomStatus,
+    pub(crate) last_peer_id: PeerId,
     pub(crate) status_version: u32,
     pub(crate) presence_meta_version: u32,
     pub(crate) presence_cursor_version: u32,
@@ -178,10 +179,12 @@ pub(crate) struct RuntimeState {
 impl RuntimeState {
     fn new(backend: SyncRoomBackend, clock: Shared<dyn SyncClock>) -> Self {
         let initial_status = backend.status();
+        let initial_peer = backend.peer_id();
         Self {
             backend,
             clock,
             last_status: initial_status,
+            last_peer_id: initial_peer,
             status_version: 1,
             presence_meta_version: 1,
             presence_cursor_version: 1,
@@ -206,8 +209,14 @@ impl RuntimeState {
             any_changed = true;
         }
 
+        let cur_peer = self.backend.peer_id();
+        let peer_rebound = cur_peer != self.last_peer_id;
+        if peer_rebound {
+            self.last_peer_id = cur_peer;
+        }
+
         let (remote_meta, remote_cursor) = self.backend.presence_mut().take_ui_dirty();
-        let meta_changed = remote_meta || self.local_presence.take_meta_dirty();
+        let meta_changed = remote_meta || self.local_presence.take_meta_dirty() || peer_rebound;
         let cursor_changed =
             remote_cursor || self.local_presence.take_cursor_dirty() || meta_changed;
 
@@ -409,12 +418,14 @@ impl RoomHandle {
     }
 
     /// Runs a mutable closure over the underlying [`SyncClient`] (`None` for in-process docs),
-    /// automatically reconciling status/presence versions and waking `<RoomProvider>` if needed.
+    /// automatically reconciling status/presence versions and waking `<RoomProvider>` ONLY when
+    /// doc slots, status, peer ID, or presence actually changed.
     pub fn with_client_mut<R>(&self, f: impl FnOnce(&mut SyncClient) -> R) -> Option<R> {
         let (out, wake) = self.0.state.with(|st| match &mut st.backend {
             SyncRoomBackend::Client(c) => {
                 let out = f(c);
-                let wake = st.sync_versions_and_pick_wake(true);
+                let dirty_slots = c.doc().has_dirty_slots();
+                let wake = st.sync_versions_and_pick_wake(dirty_slots);
                 (Some(out), wake)
             }
             SyncRoomBackend::InProcess(_) => (None, None),
@@ -430,11 +441,13 @@ impl RoomHandle {
         self.0.state.with(|st| f(st.backend.doc()))
     }
 
-    /// Runs a mutable closure over the underlying [`SyncDoc`] and wakes `<RoomProvider>`.
+    /// Runs a mutable closure over the underlying [`SyncDoc`] and wakes `<RoomProvider>` iff any
+    /// slot, status, peer ID, or presence became dirty.
     pub fn with_doc_mut<R>(&self, f: impl FnOnce(&mut SyncDoc) -> R) -> R {
         let (out, wake) = self.0.state.with(|st| {
             let out = f(st.backend.doc_mut());
-            let wake = st.sync_versions_and_pick_wake(true);
+            let dirty_slots = st.backend.doc().has_dirty_slots();
+            let wake = st.sync_versions_and_pick_wake(dirty_slots);
             (out, wake)
         });
         if let Some(cb) = wake {
@@ -463,23 +476,41 @@ impl RoomHandle {
             SyncRoomBackend::Client(c) => {
                 let res = c.handle_sync_frame(frame, now_ms);
                 let has_out = c.has_sync_outbound();
-                let wake = st.sync_versions_and_pick_wake(res.is_ok());
+                let dirty_slots = c.doc().has_dirty_slots();
+                let wake = st.sync_versions_and_pick_wake(dirty_slots);
                 let outbound = has_out.then(|| st.outbound_cb()).flatten();
                 (res, wake, outbound)
             }
             SyncRoomBackend::InProcess(ip) => {
-                let res = match frame.body {
-                    SyncBody::SyncDelta { delta, .. } => ip
-                        .doc
-                        .apply_delta_with_frontier(
-                            &delta,
-                            now_ms,
-                            (frame.flags & nve_sync::SYNC_FLAG_FULL_SNAPSHOT) != 0,
-                        )
-                        .map(|_| ()),
-                    _ => Ok(()),
+                let res = if frame.room_id != ip.room_id {
+                    Err(SyncError::RoomMismatch {
+                        expected: ip.room_id,
+                        actual: frame.room_id,
+                    })
+                } else {
+                    match frame.body {
+                        SyncBody::SyncDelta { room_epoch, delta } => {
+                            let expected_epoch = ip.doc.room_epoch();
+                            if expected_epoch != 0 && room_epoch != expected_epoch {
+                                Err(SyncError::EpochMismatch {
+                                    expected: expected_epoch,
+                                    actual: room_epoch,
+                                })
+                            } else {
+                                ip.doc
+                                    .apply_delta_with_frontier(
+                                        &delta,
+                                        now_ms,
+                                        (frame.flags & nve_sync::SYNC_FLAG_FULL_SNAPSHOT) != 0,
+                                    )
+                                    .map(|_| ())
+                            }
+                        }
+                        _ => Ok(()),
+                    }
                 };
-                let wake = st.sync_versions_and_pick_wake(res.is_ok());
+                let dirty_slots = ip.doc.has_dirty_slots();
+                let wake = st.sync_versions_and_pick_wake(dirty_slots);
                 (res, wake, None)
             }
         });

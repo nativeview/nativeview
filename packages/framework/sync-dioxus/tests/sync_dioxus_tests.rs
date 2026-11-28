@@ -693,3 +693,337 @@ fn in_process_doc_room_handle_and_live_slots_emit_stream_boundary_roles() {
     }
     assert!(web.render_html(surface.store()).contains("Connected:Updated Live"));
 }
+
+#[test]
+fn review_regressions_idle_wakes_rebind_unmount_zero_cbor_room_swap_and_rollback() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use nve_sync::{
+        decode_presence_meta, encode_single_presence_into, NveCrdtDelta, PresenceEntryRef,
+        PresenceFrameView, PresenceOp, SyncBody, SyncError, SyncFrame, SyncValue, VersionVector,
+    };
+
+    // P2-3a: Empty `String` and `Vec<u8>` presence metadata decode cleanly.
+    assert_eq!(decode_presence_meta::<String>(b""), Some(String::new()));
+    assert_eq!(decode_presence_meta::<Vec<u8>>(b""), Some(Vec::new()));
+
+    // P1-3: Idle `with_client_mut` / `with_doc_mut` trigger ZERO UI wake callbacks.
+    let room_id = RoomId::of("test.dioxus.review_regressions");
+    let room = RoomHandle::local_client(room_id, PeerId::new(1));
+    let wakes = Shared::new(AtomicUsize::new(0));
+    let wakes_cb = Shared::clone(&wakes);
+    let wake_tok = room.set_ui_wake_callback(Shared::new(move || {
+        wakes_cb.fetch_add(1, Ordering::Relaxed);
+    }));
+    for _ in 0..20 {
+        room.with_client_mut(|_c| {});
+        room.with_doc_mut(|_d| {});
+    }
+    assert_eq!(
+        wakes.load(Ordering::Relaxed),
+        0,
+        "idle with_client_mut / with_doc_mut must trigger 0 UI wakes"
+    );
+
+    // P1-6: `JoinAck` `rebind_local_peer` invalidates cached `peers_meta()` / `all()` and wakes UI.
+    room.set_local_meta(&"Alice".to_owned()).unwrap();
+    let _ = room.drain_dirty_ui(&mut Vec::new());
+    let before_rebind = room.peers_meta::<String>();
+    assert_eq!(before_rebind[0].peer_id, PeerId::new(1));
+    let wakes_before_rebind = wakes.load(Ordering::Relaxed);
+    room.ingest_sync_frame(
+        SyncFrame::new(
+            room_id,
+            SyncBody::JoinAck {
+                assigned_peer_id: PeerId::new(42),
+                authority_mode: AuthorityMode::CrdtPeer,
+                presence_hz: 30,
+                max_presence_bytes: 256,
+                room_epoch: 1,
+                version_vector: VersionVector::new(),
+            },
+        ),
+        1_000,
+    )
+    .unwrap();
+    assert!(
+        wakes.load(Ordering::Relaxed) > wakes_before_rebind,
+        "rebind_local_peer must wake UI"
+    );
+    let after_rebind = room.peers_meta::<String>();
+    assert_eq!(after_rebind[0].peer_id, PeerId::new(42));
+    assert_eq!(room.all_presence::<String>()[0].peer_id, PeerId::new(42));
+    room.clear_ui_wake_callback(wake_tok);
+
+    // P2-3b: 30 Hz remote cursor moves trigger ZERO metadata decodes on `.others()` / `.all()`.
+    static DECODE_COUNT: AtomicUsize = AtomicUsize::new(0);
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
+    struct CountedMeta(String);
+    impl SyncValue for CountedMeta {
+        fn to_crdt_value(&self) -> Result<CrdtValue, SyncError> {
+            Ok(CrdtValue::Utf8(self.0.clone()))
+        }
+        fn from_crdt_value(v: &CrdtValue) -> Result<Self, SyncError> {
+            DECODE_COUNT.fetch_add(1, Ordering::Relaxed);
+            match v {
+                CrdtValue::Utf8(s) => Ok(Self(s.clone())),
+                _ => Err(SyncError::InvalidValue("expected utf8")),
+            }
+        }
+    }
+
+    let cbor_room = RoomHandle::local_client(room_id, PeerId::new(1));
+    cbor_room.set_local_meta(&CountedMeta("self".to_owned())).unwrap();
+    let mut pbuf = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
+    let seed = PresenceEntryRef::new(PeerId::new(2), 1, Some((1.0, 2.0)), false, b"bob").unwrap();
+    let slen = encode_single_presence_into(room_id, PresenceOp::Update, 100, seed, &mut pbuf).unwrap();
+    let _ = cbor_room.ingest_presence_bytes(&pbuf[..slen], 100).unwrap();
+    // Prime peers_meta / others / all once.
+    assert_eq!(cbor_room.others_presence::<CountedMeta>()[0].meta, Some(CountedMeta("bob".to_owned())));
+    assert_eq!(cbor_room.all_presence::<CountedMeta>().len(), 2);
+    let decodes_after_seed = DECODE_COUNT.load(Ordering::Relaxed);
+    // Drive 30 remote cursor updates with unchanged metadata bytes -> 0 additional decodes!
+    for seq in 2..=31u32 {
+        let now = 100 + u64::from(seq) * 33;
+        let entry = PresenceEntryRef::new(
+            PeerId::new(2),
+            seq,
+            Some((seq as f32 * 5.0, seq as f32 * 2.0)),
+            false,
+            b"bob",
+        )
+        .unwrap();
+        let len = encode_single_presence_into(room_id, PresenceOp::Update, now as u32, entry, &mut pbuf)
+            .unwrap();
+        let _ = cbor_room.ingest_presence_bytes(&pbuf[..len], now).unwrap();
+        let others = cbor_room.others_presence::<CountedMeta>();
+        let all = cbor_room.all_presence::<CountedMeta>();
+        assert_eq!(others[0].cursor, Some((seq as f32 * 5.0, seq as f32 * 2.0)));
+        assert_eq!(others[0].meta, Some(CountedMeta("bob".to_owned())));
+        assert_eq!(all.len(), 2);
+    }
+    assert_eq!(
+        DECODE_COUNT.load(Ordering::Relaxed),
+        decodes_after_seed,
+        "30 Hz cursor moves must trigger 0 metadata decodes when meta_version is unchanged"
+    );
+
+    // P2-5: `InProcess` `ingest_sync_frame` validates `room_id` and `room_epoch`.
+    let mut ip_doc = SyncDoc::new(PeerId::new(9));
+    ip_doc.set_room_epoch(3);
+    let ip_room = RoomHandle::from_doc(room_id, ip_doc, PresenceTable::new(16, 15_000));
+    let wrong_room_frame = SyncFrame::new(
+        RoomId::of("wrong.room"),
+        SyncBody::SyncDelta {
+            room_epoch: 3,
+            delta: NveCrdtDelta::new(PeerId::new(8), VersionVector::new(), Vec::new()),
+        },
+    );
+    assert!(matches!(
+        ip_room.ingest_sync_frame(wrong_room_frame, 100),
+        Err(SyncError::RoomMismatch { .. })
+    ));
+    let wrong_epoch_frame = SyncFrame::new(
+        room_id,
+        SyncBody::SyncDelta {
+            room_epoch: 99,
+            delta: NveCrdtDelta::new(PeerId::new(8), VersionVector::new(), Vec::new()),
+        },
+    );
+    assert!(matches!(
+        ip_room.ingest_sync_frame(wrong_epoch_frame, 100),
+        Err(SyncError::EpochMismatch {
+            expected: 3,
+            actual: 99
+        })
+    ));
+
+    // P1-7: Unmounting last `use_presence` fires `OutboundWakeKind::Presence` and schedules
+    // `PresenceOp::PeerLeft`; remounting `use_presence(|| ())` clears leaving flag cleanly.
+    let pres_room = RoomHandle::local_client(room_id, PeerId::new(15));
+    let pres_out = Shared::new(AtomicUsize::new(0));
+    let pres_out_cb = Shared::clone(&pres_out);
+    let _out_tok = pres_room.set_outbound_callback(Shared::new(move |kind| {
+        if kind == OutboundWakeKind::Presence {
+            pres_out_cb.fetch_add(1, Ordering::Relaxed);
+        }
+    }));
+    let toggle_box: Rc<RefCell<Option<Signal<bool>>>> = Rc::new(RefCell::new(None));
+
+    #[component]
+    fn PresenceChild() -> Element {
+        let p = use_presence(|| ());
+        use_hook(move || p.set_cursor(10.0, 20.0));
+        rsx! { text { "p" } }
+    }
+
+    #[component]
+    fn PresenceHost() -> Element {
+        let show = use_signal(|| true);
+        let room = consume_context::<RoomHandle>();
+        let tbox = consume_context::<Rc<RefCell<Option<Signal<bool>>>>>();
+        use_hook(|| *tbox.borrow_mut() = Some(show));
+        rsx! {
+            RoomProvider {
+                room: room,
+                if *show.read() {
+                    PresenceChild {}
+                }
+            }
+        }
+    }
+
+    let mut pvdom = VirtualDom::new(PresenceHost);
+    pvdom.insert_any_root_context(Box::new(pres_room.clone()));
+    pvdom.insert_any_root_context(Box::new(Rc::clone(&toggle_box)));
+    pvdom.rebuild_in_place();
+    let mut show_sig = toggle_box.borrow().expect("show sig");
+    let mut tx_buf = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
+    let _ = pres_room.poll_presence_into(1_000, &mut tx_buf).unwrap();
+
+    let out_before_unmount = pres_out.load(Ordering::Relaxed);
+    pvdom.in_runtime(|| show_sig.set(false));
+    pump_vdom(&mut pvdom);
+    assert!(
+        pres_out.load(Ordering::Relaxed) > out_before_unmount,
+        "unmounting last use_presence must fire OutboundWakeKind::Presence"
+    );
+    let left_len = pres_room
+        .poll_presence_into(1_010, &mut tx_buf)
+        .unwrap()
+        .expect("PeerLeft must be queued on unmount");
+    let left_view = PresenceFrameView::decode(&tx_buf[..left_len]).unwrap();
+    assert_eq!(left_view.header.op, PresenceOp::PeerLeft);
+
+    // Remount `use_presence(|| ())` -> clears `PRESENCE_FLAG_LEAVING` and emits `Update`.
+    pvdom.in_runtime(|| show_sig.set(true));
+    pump_vdom(&mut pvdom);
+    let rejoined_len = pres_room
+        .poll_presence_into(1_060, &mut tx_buf)
+        .unwrap()
+        .expect("remounting use_presence(|| ()) must emit PresenceOp::Update");
+    let rejoined_view = PresenceFrameView::decode(&tx_buf[..rejoined_len]).unwrap();
+    assert_eq!(rejoined_view.header.op, PresenceOp::Update);
+
+    // P2-4 & P2-6: `<RoomProvider room>` prop swap detaches old room & remounts on new room;
+    // pooled signals stay bounded; untracked `SyncReject` triggers `reset_all_slots_keep_clock`
+    // and wakes mounted `use_synced_state` cleanly!
+    let room_a = RoomHandle::local_client(RoomId::of("test.swap.a"), PeerId::new(1));
+    let room_b = RoomHandle::local_client(RoomId::of("test.swap.b"), PeerId::new(1));
+    room_a.set_lww(TITLE_KEY, &"Room A".to_owned()).unwrap();
+    room_b.set_lww(TITLE_KEY, &"Room B".to_owned()).unwrap();
+    // Confirm room_b's local write so `unacked_records` is empty before testing stale SyncReject.
+    room_b
+        .ingest_sync_frame(
+            SyncFrame::new(
+                RoomId::of("test.swap.b"),
+                SyncBody::SyncAck {
+                    peer_id: PeerId::new(1),
+                    acked_seq: 1,
+                },
+            ),
+            2_000,
+        )
+        .unwrap();
+
+    type SwapCap = (Signal<RoomHandle>, Rc<RefCell<String>>, Rc<RefCell<Option<DioxusSyncBridge>>>);
+    let last_title: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    let bridge_cap: Rc<RefCell<Option<DioxusSyncBridge>>> = Rc::new(RefCell::new(None));
+    let swap_sig_box: Rc<RefCell<Option<Signal<RoomHandle>>>> = Rc::new(RefCell::new(None));
+
+    #[component]
+    fn TitleViewer() -> Element {
+        let title = use_synced_state(TITLE_KEY, || "Default".to_owned());
+        let bridge = consume_context::<DioxusSyncBridge>();
+        let out = consume_context::<Rc<RefCell<String>>>();
+        let bcap = consume_context::<Rc<RefCell<Option<DioxusSyncBridge>>>>();
+        *bcap.borrow_mut() = Some(bridge);
+        *out.borrow_mut() = (*title.get()).clone();
+        rsx! { text { "{title.get()}" } }
+    }
+
+    #[component]
+    fn SwapHost() -> Element {
+        let initial = consume_context::<RoomHandle>();
+        let active = use_signal(|| initial.clone());
+        let sbox = consume_context::<Rc<RefCell<Option<Signal<RoomHandle>>>>>();
+        use_hook(|| *sbox.borrow_mut() = Some(active));
+        rsx! {
+            RoomProvider {
+                room: active.read().clone(),
+                TitleViewer {}
+            }
+        }
+    }
+
+    let mut svdom = VirtualDom::new(SwapHost);
+    svdom.insert_any_root_context(Box::new(room_a.clone()));
+    svdom.insert_any_root_context(Box::new(Rc::clone(&last_title)));
+    svdom.insert_any_root_context(Box::new(Rc::clone(&bridge_cap)));
+    svdom.insert_any_root_context(Box::new(Rc::clone(&swap_sig_box)));
+    svdom.rebuild_in_place();
+    let _: Option<SwapCap> = None;
+    assert_eq!(*last_title.borrow(), "Room A");
+
+    // Swap `<RoomProvider room>` from `room_a` -> `room_b`.
+    let mut active_sig = swap_sig_box.borrow().expect("swap sig");
+    svdom.in_runtime(|| active_sig.set(room_b.clone()));
+    pump_vdom(&mut svdom);
+    assert_eq!(*last_title.borrow(), "Room B");
+
+    // Mutating `room_a` must NOT affect UI; mutating `room_b` updates UI to "Room B2".
+    room_a.set_lww(TITLE_KEY, &"Stale A".to_owned()).unwrap();
+    pump_vdom(&mut svdom);
+    assert_eq!(*last_title.borrow(), "Room B");
+    room_b.set_lww(TITLE_KEY, &"Room B2".to_owned()).unwrap();
+    pump_vdom(&mut svdom);
+    assert_eq!(*last_title.borrow(), "Room B2");
+
+    // Confirm op 2 then send an untracked stale `SyncReject` -> triggers `reset_all_slots_keep_clock`
+    // and wakes mounted `TitleViewer` cleanly back to `"Default"` while preserving its `SyncSlotId`!
+    room_b
+        .ingest_sync_frame(
+            SyncFrame::new(
+                RoomId::of("test.swap.b"),
+                SyncBody::SyncAck {
+                    peer_id: PeerId::new(1),
+                    acked_seq: 2,
+                },
+            ),
+            2_100,
+        )
+        .unwrap();
+    room_b
+        .ingest_sync_frame(
+            SyncFrame::new(
+                RoomId::of("test.swap.b"),
+                SyncBody::SyncReject {
+                    rejected_op: OpId::new(PeerId::new(1), 99),
+                    reason: SyncRejectReason::Unauthorized,
+                    detail: "stale op".to_owned(),
+                },
+            ),
+            2_200,
+        )
+        .unwrap();
+    pump_vdom(&mut svdom);
+    assert_eq!(*last_title.borrow(), "Default");
+
+    // Verify slot signal pooling on the live bridge: acquiring/releasing 300 distinct slots
+    // caps `pooled_signal_count()` at `<= 256` and leaves `live_signal_count() == 1` (`TITLE_KEY`).
+    let live_bridge = bridge_cap.borrow().clone().expect("live bridge");
+    svdom.in_runtime(|| {
+        for i in 0..300u64 {
+            let (slot, ver) = room_b
+                .ensure_slot(nve_sync::StateKey::from_raw(9000 + i), nve_sync::SyncSlotKind::Lww)
+                .unwrap();
+            let _ = live_bridge.acquire_slot_signal(slot, ver);
+            live_bridge.release_slot_signal(slot);
+        }
+    });
+    assert_eq!(live_bridge.live_signal_count(), 1);
+    assert_eq!(
+        live_bridge.pooled_signal_count(),
+        1,
+        "sequential key switches must reuse a single pooled signal without growing OwnerInner"
+    );
+}

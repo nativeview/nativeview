@@ -1,0 +1,256 @@
+//! Lifecycle tick scheduling, `visibilitychange` / `pagehide` teardown, unexpected drop recovery,
+//! and [`RoomDriverAdapter`] binding [`WebSyncDriver`] into `nve-sync-dioxus`'s [`RoomHandle`].
+
+use nve_sync::SyncClient;
+use nve_sync_dioxus::RoomHandle;
+
+use super::{DriverAction, DriverIngestResult, DriverPhase, WebSyncDriver};
+use crate::config::{ActiveTransportKind, WebSyncError};
+
+impl WebSyncDriver {
+    /// Advances reconnect timers, handshake/heartbeat timeouts, presence TTL sweeps, reliable sync
+    /// flushing, and 20–30 Hz presence emission (**0 heap allocations** on steady-state ticks).
+    pub fn tick(
+        &mut self,
+        client: &mut SyncClient,
+        now_ms: u64,
+        mut emit: impl FnMut(DriverAction<'_>),
+    ) -> Result<(), WebSyncError> {
+        match self.phase {
+            DriverPhase::Reconnecting { retry_at_ms } => {
+                if now_ms >= retry_at_ms {
+                    let transport = self.begin_connect()?;
+                    self.connect_started_ms = Some(now_ms);
+                    emit(DriverAction::Connect(transport));
+                }
+                return Ok(());
+            }
+            DriverPhase::Connecting { .. } | DriverPhase::Handshaking { .. } => {
+                let started = *self.connect_started_ms.get_or_insert(now_ms);
+                if self.config.handshake_timeout_ms > 0
+                    && now_ms.saturating_sub(started) >= self.config.handshake_timeout_ms
+                {
+                    let _ = self.on_transport_closed(client, now_ms);
+                    emit(DriverAction::CloseTransport);
+                }
+                return Ok(());
+            }
+            DriverPhase::Ready { .. } => {}
+            DriverPhase::Disconnected | DriverPhase::Closed => return Ok(()),
+        }
+
+        // 1. Check heartbeat timeout / send idle Ping.
+        if let Some(ping_ms) = self.last_ping_sent_ms {
+            if now_ms.saturating_sub(ping_ms) >= self.config.heartbeat_timeout_ms {
+                let _ = self.on_transport_closed(client, now_ms);
+                emit(DriverAction::CloseTransport);
+                return Ok(());
+            }
+        } else if self.config.heartbeat_interval_ms > 0
+            && now_ms.saturating_sub(self.last_rx_ms) >= self.config.heartbeat_interval_ms
+        {
+            let plen = self
+                .wire
+                .build_ping_into(&[], &mut self.presence_wire_buf)?;
+            self.last_ping_sent_ms = Some(now_ms);
+            emit(DriverAction::SendReliable(&self.presence_wire_buf[..plen]));
+        }
+
+        // 2. Periodic local presence TTL sweep (0 allocs with warm scratch).
+        if self.config.presence_sweep_interval_ms > 0
+            && now_ms.saturating_sub(self.last_presence_sweep_ms)
+                >= self.config.presence_sweep_interval_ms
+        {
+            self.last_presence_sweep_ms = now_ms;
+            let _ = client.sweep_presence(now_ms, &mut self.expired_peers_buf);
+        }
+
+        // 3. Drain outbound reliable control/sync frames.
+        let _ = self.drain_outbound_sync(client, |bytes| {
+            emit(DriverAction::SendReliable(bytes));
+        })?;
+
+        // 4. Emit throttled presence frame (datagram if negotiated, reliable otherwise).
+        if let Some((bytes, as_dgram)) = self.poll_presence_wire(client, now_ms)? {
+            if as_dgram {
+                emit(DriverAction::SendDatagram(bytes));
+            } else {
+                emit(DriverAction::SendReliable(bytes));
+            }
+        }
+        Ok(())
+    }
+
+    /// Handles browser `document.visibilitychange`: hides stale local cursor when tabbed away and
+    /// triggers fast reconnect / `SyncDigest` anti-entropy catch-up when returning to foreground.
+    pub fn on_visibility_change(
+        &mut self,
+        hidden: bool,
+        client: &mut SyncClient,
+        now_ms: u64,
+        mut emit: impl FnMut(DriverAction<'_>),
+    ) -> Result<(), WebSyncError> {
+        self.page_hidden = hidden;
+        if hidden {
+            client.clear_cursor();
+            if let Some((bytes, as_dgram)) = self.poll_presence_wire(client, now_ms)? {
+                if as_dgram {
+                    emit(DriverAction::SendDatagram(bytes));
+                } else {
+                    emit(DriverAction::SendReliable(bytes));
+                }
+            }
+            return Ok(());
+        }
+
+        match self.phase {
+            DriverPhase::Reconnecting { .. } => {
+                self.backoff.reset();
+                let transport = self.begin_connect()?;
+                self.connect_started_ms = Some(now_ms);
+                emit(DriverAction::Connect(transport));
+            }
+            DriverPhase::Ready { .. } => {
+                client.enqueue_digest();
+                let _ = self.drain_outbound_sync(client, |bytes| {
+                    emit(DriverAction::SendReliable(bytes));
+                })?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Handles browser `window` `pagehide` / explicit shutdown: queues `LeaveRoom` + reliable
+    /// `PresenceOp::PeerLeft` + `NveWireKind::Bye`, flushes all three synchronously, emits
+    /// `CloseTransport` whenever a transport was active (`Connecting` / `Handshaking` / `Ready`),
+    /// and enters `DriverPhase::Closed` so no ghost cursors or reconnect loops linger.
+    pub fn on_pagehide(
+        &mut self,
+        client: &mut SyncClient,
+        now_ms: u64,
+        mut emit: impl FnMut(DriverAction<'_>),
+    ) -> Result<(), WebSyncError> {
+        let was_ready = matches!(self.phase, DriverPhase::Ready { .. });
+        let had_transport = matches!(
+            self.phase,
+            DriverPhase::Connecting { .. }
+                | DriverPhase::Handshaking { .. }
+                | DriverPhase::Ready { .. }
+        );
+        client.disconnect();
+        if was_ready {
+            if let Some((bytes, _)) = self.poll_presence_wire(client, now_ms)? {
+                emit(DriverAction::SendReliable(bytes));
+            }
+            let _ = self.drain_outbound_sync(client, |bytes| {
+                emit(DriverAction::SendReliable(bytes));
+            })?;
+            let bye = self.wire.build_bye()?;
+            emit(DriverAction::SendReliable(&bye));
+        }
+        if had_transport {
+            emit(DriverAction::CloseTransport);
+        }
+        self.connect_started_ms = None;
+        self.phase = DriverPhase::Closed;
+        Ok(())
+    }
+
+    /// Handles an unexpected transport drop or connect failure, transitioning `client` to
+    /// [`nve_sync::RoomStatus::Offline`], falling back from WebTransport to WebSocket if
+    /// WebTransport failed before `HelloAck`, and scheduling exponential-jitter retry.
+    pub fn on_transport_closed(
+        &mut self,
+        client: &mut SyncClient,
+        now_ms: u64,
+    ) -> Option<u64> {
+        if self.phase == DriverPhase::Closed {
+            return None;
+        }
+        if matches!(
+            self.phase,
+            DriverPhase::Connecting {
+                transport: ActiveTransportKind::WebTransport
+            } | DriverPhase::Handshaking {
+                transport: ActiveTransportKind::WebTransport
+            }
+        ) {
+            self.webtransport_failed = true;
+        }
+        client.on_transport_lost();
+        self.connect_started_ms = None;
+        self.last_ping_sent_ms = None;
+        let delay = self.backoff.next_delay_ms();
+        self.phase = DriverPhase::Reconnecting {
+            retry_at_ms: now_ms.saturating_add(delay),
+        };
+        Some(delay)
+    }
+}
+
+/// Target-independent adapter binding a [`WebSyncDriver`] to an `nve-sync-dioxus` [`RoomHandle`],
+/// shared by native integration tests and `wasm32` [`crate::BrowserSyncClient`].
+pub struct RoomDriverAdapter {
+    pub driver: WebSyncDriver,
+    pub room: RoomHandle,
+}
+
+impl RoomDriverAdapter {
+    pub fn new(driver: WebSyncDriver, room: RoomHandle) -> Self {
+        Self { driver, room }
+    }
+
+    pub fn on_reliable_bytes(
+        &mut self,
+        bytes: &[u8],
+        now_ms: u64,
+    ) -> Result<DriverIngestResult, WebSyncError> {
+        self.room
+            .with_client_mut(|c| self.driver.on_reliable_bytes(bytes, c, now_ms))
+            .ok_or(WebSyncError::InvalidConfig(
+                "RoomHandle must wrap a SyncClient for WebSyncDriver",
+            ))?
+    }
+
+    pub fn on_datagram_bytes(
+        &mut self,
+        bytes: &[u8],
+        now_ms: u64,
+    ) -> Result<DriverIngestResult, WebSyncError> {
+        self.room
+            .with_client_mut(|c| self.driver.on_datagram_bytes(bytes, c, now_ms))
+            .ok_or(WebSyncError::InvalidConfig(
+                "RoomHandle must wrap a SyncClient for WebSyncDriver",
+            ))?
+    }
+
+    pub fn tick(
+        &mut self,
+        now_ms: u64,
+        emit: impl FnMut(DriverAction<'_>),
+    ) -> Result<(), WebSyncError> {
+        self.room
+            .with_client_mut(|c| self.driver.tick(c, now_ms, emit))
+            .ok_or(WebSyncError::InvalidConfig(
+                "RoomHandle must wrap a SyncClient for WebSyncDriver",
+            ))?
+    }
+
+    /// Synchronizes `LocalPresenceState` cursor clearing with `WebSyncDriver::on_visibility_change`.
+    pub fn on_visibility_change(
+        &mut self,
+        hidden: bool,
+        now_ms: u64,
+        emit: impl FnMut(DriverAction<'_>),
+    ) -> Result<(), WebSyncError> {
+        if hidden {
+            self.room.clear_local_cursor();
+        }
+        self.room
+            .with_client_mut(|c| self.driver.on_visibility_change(hidden, c, now_ms, emit))
+            .ok_or(WebSyncError::InvalidConfig(
+                "RoomHandle must wrap a SyncClient for WebSyncDriver",
+            ))?
+    }
+}

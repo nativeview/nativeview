@@ -3,13 +3,17 @@
 //! datagrams), exponential-jitter reconnects, Ping/Pong heartbeats, 20–30 Hz presence ticks,
 //! `visibilitychange` / `pagehide` clean teardown, and zero-alloc steady-state presence paths.
 
+mod lifecycle;
+
+pub use lifecycle::RoomDriverAdapter;
+
 use nve_sync::{
-    PeerId, PresenceOp, SyncBody, SyncClient, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    PeerId, PresenceOp, RoomStatus, SyncBody, SyncClient, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
-use nve_sync_dioxus::RoomHandle;
 use nve_wire_core::{
-    NveWireClientSession, NveWireIngestRef, NveWireKind, NveWireRejectReason,
-    NVE_WIRE_CAP_DATAGRAMS, NVE_WIRE_HEADER_SIZE, NVE_WIRE_TRAILER_SIZE,
+    NveWireChannel, NveWireClientSession, NveWireError, NveWireHeader, NveWireIngestRef,
+    NveWireKind, NveWireRejectReason, NVE_WIRE_CAP_DATAGRAMS, NVE_WIRE_HEADER_SIZE,
+    NVE_WIRE_TRAILER_SIZE,
 };
 
 use crate::config::{
@@ -84,7 +88,9 @@ pub struct WebSyncDriver {
     server_capabilities: u32,
     ever_connected: bool,
     webtransport_failed: bool,
+    transport_datagrams: bool,
     page_hidden: bool,
+    connect_started_ms: Option<u64>,
     last_rx_ms: u64,
     last_ping_sent_ms: Option<u64>,
     last_presence_sweep_ms: u64,
@@ -116,7 +122,9 @@ impl WebSyncDriver {
             server_capabilities: 0,
             ever_connected: false,
             webtransport_failed: false,
+            transport_datagrams: false,
             page_hidden: false,
+            connect_started_ms: None,
             last_rx_ms: 0,
             last_ping_sent_ms: None,
             last_presence_sweep_ms: 0,
@@ -177,23 +185,69 @@ impl WebSyncDriver {
         else {
             return Err(WebSyncError::NoSupportedTransport);
         };
+        self.connect_started_ms = None;
+        self.transport_datagrams = false;
         self.phase = DriverPhase::Connecting { transport };
         Ok(transport)
     }
 
-    /// Handles transport open, building the initial `NveWireHello` binary frame.
+    /// Handles transport open using detected capability datagram support, building `NveWireHello`.
     pub fn on_transport_open(
         &mut self,
         transport: ActiveTransportKind,
         now_ms: u64,
     ) -> Result<Vec<u8>, WebSyncError> {
+        self.on_transport_open_with_datagrams(transport, self.caps.has_datagrams, now_ms)
+    }
+
+    /// Handles transport open with runtime-reported datagram availability (e.g. WebTransport
+    /// `hasDgrams`), building the initial `NveWireHello` binary frame.
+    pub fn on_transport_open_with_datagrams(
+        &mut self,
+        transport: ActiveTransportKind,
+        transport_datagrams: bool,
+        now_ms: u64,
+    ) -> Result<Vec<u8>, WebSyncError> {
         self.wire.reset_for_reconnect();
         let hello = self.wire.build_hello()?;
         self.phase = DriverPhase::Handshaking { transport };
+        self.transport_datagrams =
+            transport == ActiveTransportKind::WebTransport && transport_datagrams;
+        self.connect_started_ms = Some(now_ms);
         self.last_rx_ms = now_ms;
         self.last_ping_sent_ms = None;
         self.last_presence_sweep_ms = now_ms;
         Ok(hello)
+    }
+
+    fn validate_reliable_header(&self, bytes: &[u8]) -> Result<(), WebSyncError> {
+        if self.phase == DriverPhase::Closed {
+            return Err(WebSyncError::Wire(NveWireError::InvalidPayload(
+                "frame received after driver closed",
+            )));
+        }
+        let hdr = NveWireHeader::decode(bytes, self.config.max_frame_bytes)?;
+        if hdr.channel != hdr.kind.default_channel() {
+            return Err(WebSyncError::Wire(NveWireError::InvalidPayload(
+                "wire frame channel does not match frame kind",
+            )));
+        }
+        let phase_ok = match hdr.kind {
+            NveWireKind::HelloAck | NveWireKind::Reject => {
+                matches!(self.phase, DriverPhase::Handshaking { .. })
+            }
+            NveWireKind::Ping | NveWireKind::Pong | NveWireKind::Bye => matches!(
+                self.phase,
+                DriverPhase::Handshaking { .. } | DriverPhase::Ready { .. }
+            ),
+            _ => matches!(self.phase, DriverPhase::Ready { .. }),
+        };
+        if !phase_ok {
+            return Err(WebSyncError::Wire(NveWireError::InvalidPayload(
+                "wire frame kind not permitted in current driver phase",
+            )));
+        }
+        Ok(())
     }
 
     /// Processes one complete binary `NveWireFrame` v2 received on the reliable stream
@@ -205,6 +259,7 @@ impl WebSyncDriver {
         client: &mut SyncClient,
         now_ms: u64,
     ) -> Result<DriverIngestResult, WebSyncError> {
+        self.validate_reliable_header(bytes)?;
         let ev = self.wire.ingest_frame_ref(bytes)?;
         self.last_rx_ms = now_ms;
         match ev {
@@ -212,20 +267,20 @@ impl WebSyncDriver {
                 session_id,
                 server_capabilities,
             } => {
-                let transport = match self.phase {
-                    DriverPhase::Handshaking { transport }
-                    | DriverPhase::Connecting { transport }
-                    | DriverPhase::Ready { transport, .. } => transport,
-                    _ => ActiveTransportKind::WebSocket,
+                let DriverPhase::Handshaking { transport } = self.phase else {
+                    return Err(WebSyncError::Wire(NveWireError::InvalidPayload(
+                        "HelloAck outside Handshaking phase",
+                    )));
                 };
                 let datagrams_enabled = transport == ActiveTransportKind::WebTransport
-                    && self.caps.has_datagrams
+                    && self.transport_datagrams
                     && (server_capabilities & NVE_WIRE_CAP_DATAGRAMS) != 0;
                 self.server_capabilities = server_capabilities;
                 self.phase = DriverPhase::Ready {
                     transport,
                     datagrams_enabled,
                 };
+                self.connect_started_ms = None;
                 self.backoff.reset();
                 self.last_ping_sent_ms = None;
                 if transport == ActiveTransportKind::WebTransport {
@@ -304,6 +359,20 @@ impl WebSyncDriver {
         client: &mut SyncClient,
         now_ms: u64,
     ) -> Result<DriverIngestResult, WebSyncError> {
+        if !matches!(self.phase, DriverPhase::Ready { .. }) {
+            return Err(WebSyncError::Wire(NveWireError::InvalidPayload(
+                "datagram received outside Ready phase",
+            )));
+        }
+        let hdr = NveWireHeader::decode(bytes, self.config.max_frame_bytes)?;
+        if hdr.kind != NveWireKind::Presence
+            || hdr.channel != NveWireChannel::Presence
+            || !hdr.is_datagram()
+        {
+            return Err(WebSyncError::Wire(NveWireError::InvalidPayload(
+                "datagram lane requires Presence channel with NVE_WIRE_FLAG_DATAGRAM",
+            )));
+        }
         let ev = self.wire.ingest_frame_ref(bytes)?;
         self.last_rx_ms = now_ms;
         match ev {
@@ -311,7 +380,7 @@ impl WebSyncDriver {
                 let n = client.handle_presence_bytes(payload, now_ms)?;
                 Ok(DriverIngestResult::PresenceApplied(n))
             }
-            _ => Err(WebSyncError::Wire(nve_wire_core::NveWireError::InvalidPayload(
+            _ => Err(WebSyncError::Wire(NveWireError::InvalidPayload(
                 "non-presence frame received on datagram lane",
             ))),
         }
@@ -346,8 +415,26 @@ impl WebSyncDriver {
         Ok(sent)
     }
 
+    fn encode_polled_presence(
+        wire: &mut NveWireClientSession,
+        payload: &[u8],
+        datagrams_enabled: bool,
+        dst: &mut [u8],
+    ) -> Result<(usize, bool), WebSyncError> {
+        let is_leaving = payload.get(1).copied() == Some(PresenceOp::PeerLeft as u8);
+        if is_leaving {
+            Ok((wire.encode_presence_reliable_into(payload, dst)?, false))
+        } else {
+            Ok((
+                wire.encode_presence_datagram_into(payload, dst)?,
+                datagrams_enabled,
+            ))
+        }
+    }
+
     /// Polls `client`'s presence throttler and encodes one `NveWireFrame` v2 packet directly into
     /// `dst` with **0 heap allocations**. Returns `Ok(Some((len, send_as_datagram)))`.
+    /// Normal updates are gated on `RoomStatus::Connected` (still allowing `PeerLeft` on leave).
     pub fn poll_presence_wire_into(
         &mut self,
         client: &mut SyncClient,
@@ -360,18 +447,14 @@ impl WebSyncDriver {
         else {
             return Ok(None);
         };
+        if client.status() != RoomStatus::Connected && !client.throttler().is_leaving() {
+            return Ok(None);
+        }
         let Some(plen) = client.poll_presence_into(now_ms, &mut self.presence_payload_buf)? else {
             return Ok(None);
         };
         let payload = &self.presence_payload_buf[..plen];
-        let is_leaving = payload.get(1).copied() == Some(PresenceOp::PeerLeft as u8);
-        if is_leaving {
-            let wlen = self.wire.encode_presence_reliable_into(payload, dst)?;
-            Ok(Some((wlen, false)))
-        } else {
-            let wlen = self.wire.encode_presence_datagram_into(payload, dst)?;
-            Ok(Some((wlen, datagrams_enabled)))
-        }
+        Self::encode_polled_presence(&mut self.wire, payload, datagrams_enabled, dst).map(Some)
     }
 
     /// Polls presence into the driver's inline 320-byte stack buffer (**0 heap allocations**).
@@ -386,229 +469,19 @@ impl WebSyncDriver {
         else {
             return Ok(None);
         };
+        if client.status() != RoomStatus::Connected && !client.throttler().is_leaving() {
+            return Ok(None);
+        }
         let Some(plen) = client.poll_presence_into(now_ms, &mut self.presence_payload_buf)? else {
             return Ok(None);
         };
         let payload = &self.presence_payload_buf[..plen];
-        let is_leaving = payload.get(1).copied() == Some(PresenceOp::PeerLeft as u8);
-        let (wlen, as_dgram) = if is_leaving {
-            (
-                self.wire
-                    .encode_presence_reliable_into(payload, &mut self.presence_wire_buf)?,
-                false,
-            )
-        } else {
-            (
-                self.wire
-                    .encode_presence_datagram_into(payload, &mut self.presence_wire_buf)?,
-                datagrams_enabled,
-            )
-        };
+        let (wlen, as_dgram) = Self::encode_polled_presence(
+            &mut self.wire,
+            payload,
+            datagrams_enabled,
+            &mut self.presence_wire_buf,
+        )?;
         Ok(Some((&self.presence_wire_buf[..wlen], as_dgram)))
-    }
-
-    /// Advances reconnect timers, heartbeat pings/timeouts, presence TTL sweeps, reliable sync
-    /// flushing, and 20–30 Hz presence emission (**0 heap allocations** on steady-state ticks).
-    pub fn tick(
-        &mut self,
-        client: &mut SyncClient,
-        now_ms: u64,
-        mut emit: impl FnMut(DriverAction<'_>),
-    ) -> Result<(), WebSyncError> {
-        match self.phase {
-            DriverPhase::Reconnecting { retry_at_ms } => {
-                if now_ms >= retry_at_ms {
-                    let transport = self.begin_connect()?;
-                    emit(DriverAction::Connect(transport));
-                }
-                return Ok(());
-            }
-            DriverPhase::Ready { .. } => {}
-            _ => return Ok(()),
-        }
-
-        // 1. Check heartbeat timeout / send idle Ping.
-        if let Some(ping_ms) = self.last_ping_sent_ms {
-            if now_ms.saturating_sub(ping_ms) >= self.config.heartbeat_timeout_ms {
-                let _ = self.on_transport_closed(client, now_ms);
-                emit(DriverAction::CloseTransport);
-                return Ok(());
-            }
-        } else if self.config.heartbeat_interval_ms > 0
-            && now_ms.saturating_sub(self.last_rx_ms) >= self.config.heartbeat_interval_ms
-        {
-            let plen = self
-                .wire
-                .build_ping_into(&[], &mut self.presence_wire_buf)?;
-            self.last_ping_sent_ms = Some(now_ms);
-            emit(DriverAction::SendReliable(&self.presence_wire_buf[..plen]));
-        }
-
-        // 2. Periodic local presence TTL sweep (0 allocs with warm scratch).
-        if self.config.presence_sweep_interval_ms > 0
-            && now_ms.saturating_sub(self.last_presence_sweep_ms)
-                >= self.config.presence_sweep_interval_ms
-        {
-            self.last_presence_sweep_ms = now_ms;
-            let _ = client.sweep_presence(now_ms, &mut self.expired_peers_buf);
-        }
-
-        // 3. Drain outbound reliable control/sync frames.
-        let _ = self.drain_outbound_sync(client, |bytes| {
-            emit(DriverAction::SendReliable(bytes));
-        })?;
-
-        // 4. Emit throttled presence frame (datagram if negotiated, reliable otherwise).
-        if let Some((bytes, as_dgram)) = self.poll_presence_wire(client, now_ms)? {
-            if as_dgram {
-                emit(DriverAction::SendDatagram(bytes));
-            } else {
-                emit(DriverAction::SendReliable(bytes));
-            }
-        }
-        Ok(())
-    }
-
-    /// Handles browser `document.visibilitychange`: hides stale local cursor when tabbed away and
-    /// triggers fast reconnect / `SyncDigest` anti-entropy catch-up when returning to foreground.
-    pub fn on_visibility_change(
-        &mut self,
-        hidden: bool,
-        client: &mut SyncClient,
-        now_ms: u64,
-        mut emit: impl FnMut(DriverAction<'_>),
-    ) -> Result<(), WebSyncError> {
-        self.page_hidden = hidden;
-        if hidden {
-            client.clear_cursor();
-            if let Some((bytes, as_dgram)) = self.poll_presence_wire(client, now_ms)? {
-                if as_dgram {
-                    emit(DriverAction::SendDatagram(bytes));
-                } else {
-                    emit(DriverAction::SendReliable(bytes));
-                }
-            }
-            return Ok(());
-        }
-
-        match self.phase {
-            DriverPhase::Reconnecting { .. } => {
-                self.backoff.reset();
-                let transport = self.begin_connect()?;
-                emit(DriverAction::Connect(transport));
-            }
-            DriverPhase::Ready { .. } => {
-                client.enqueue_digest();
-                let _ = self.drain_outbound_sync(client, |bytes| {
-                    emit(DriverAction::SendReliable(bytes));
-                })?;
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    /// Handles browser `window` `pagehide` / explicit shutdown: queues `LeaveRoom` + reliable
-    /// `PresenceOp::PeerLeft` + `NveWireKind::Bye`, flushes all three synchronously, and enters
-    /// `DriverPhase::Closed` so no ghost cursors or reconnect loops linger.
-    pub fn on_pagehide(
-        &mut self,
-        client: &mut SyncClient,
-        now_ms: u64,
-        mut emit: impl FnMut(DriverAction<'_>),
-    ) -> Result<(), WebSyncError> {
-        let was_ready = matches!(self.phase, DriverPhase::Ready { .. });
-        client.disconnect();
-        if was_ready {
-            if let Some((bytes, _)) = self.poll_presence_wire(client, now_ms)? {
-                emit(DriverAction::SendReliable(bytes));
-            }
-            let _ = self.drain_outbound_sync(client, |bytes| {
-                emit(DriverAction::SendReliable(bytes));
-            })?;
-            let bye = self.wire.build_bye()?;
-            emit(DriverAction::SendReliable(&bye));
-            emit(DriverAction::CloseTransport);
-        }
-        self.phase = DriverPhase::Closed;
-        Ok(())
-    }
-
-    /// Handles an unexpected transport drop or connect failure, falling back from WebTransport to
-    /// WebSocket if WebTransport failed before `HelloAck` and scheduling exponential-jitter retry.
-    pub fn on_transport_closed(
-        &mut self,
-        client: &mut SyncClient,
-        now_ms: u64,
-    ) -> Option<u64> {
-        if self.phase == DriverPhase::Closed {
-            return None;
-        }
-        if matches!(
-            self.phase,
-            DriverPhase::Connecting {
-                transport: ActiveTransportKind::WebTransport
-            } | DriverPhase::Handshaking {
-                transport: ActiveTransportKind::WebTransport
-            }
-        ) {
-            self.webtransport_failed = true;
-        }
-        client.presence_mut().clear();
-        self.last_ping_sent_ms = None;
-        let delay = self.backoff.next_delay_ms();
-        self.phase = DriverPhase::Reconnecting {
-            retry_at_ms: now_ms.saturating_add(delay),
-        };
-        Some(delay)
-    }
-}
-
-/// Target-independent adapter binding a [`WebSyncDriver`] to an `nve-sync-dioxus` [`RoomHandle`],
-/// shared by native integration tests and `wasm32` [`crate::BrowserSyncClient`].
-pub struct RoomDriverAdapter {
-    pub driver: WebSyncDriver,
-    pub room: RoomHandle,
-}
-
-impl RoomDriverAdapter {
-    pub fn new(driver: WebSyncDriver, room: RoomHandle) -> Self {
-        Self { driver, room }
-    }
-
-    pub fn on_reliable_bytes(
-        &mut self,
-        bytes: &[u8],
-        now_ms: u64,
-    ) -> Result<DriverIngestResult, WebSyncError> {
-        self.room
-            .with_client_mut(|c| self.driver.on_reliable_bytes(bytes, c, now_ms))
-            .ok_or(WebSyncError::InvalidConfig(
-                "RoomHandle must wrap a SyncClient for WebSyncDriver",
-            ))?
-    }
-
-    pub fn on_datagram_bytes(
-        &mut self,
-        bytes: &[u8],
-        now_ms: u64,
-    ) -> Result<DriverIngestResult, WebSyncError> {
-        self.room
-            .with_client_mut(|c| self.driver.on_datagram_bytes(bytes, c, now_ms))
-            .ok_or(WebSyncError::InvalidConfig(
-                "RoomHandle must wrap a SyncClient for WebSyncDriver",
-            ))?
-    }
-
-    pub fn tick(
-        &mut self,
-        now_ms: u64,
-        emit: impl FnMut(DriverAction<'_>),
-    ) -> Result<(), WebSyncError> {
-        self.room
-            .with_client_mut(|c| self.driver.tick(c, now_ms, emit))
-            .ok_or(WebSyncError::InvalidConfig(
-                "RoomHandle must wrap a SyncClient for WebSyncDriver",
-            ))?
     }
 }

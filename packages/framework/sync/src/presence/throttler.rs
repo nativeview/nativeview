@@ -26,6 +26,7 @@ pub struct PresenceThrottler {
     heartbeat_ms: u64,
     last_flush_ms: u64,
     has_flushed: bool,
+    configured: bool,
     dirty: bool,
     immediate_flush: bool,
 }
@@ -47,6 +48,7 @@ impl PresenceThrottler {
             heartbeat_ms,
             last_flush_ms: 0,
             has_flushed: false,
+            configured: false,
             dirty: false,
             immediate_flush: false,
         }
@@ -85,8 +87,10 @@ impl PresenceThrottler {
     pub fn set_cursor(&mut self, x: f32, y: f32) {
         let xb = canonical_f32_bits(x);
         let yb = canonical_f32_bits(y);
+        let was_leaving = (self.flags & PRESENCE_FLAG_LEAVING) != 0;
         let had_cursor = (self.flags & PRESENCE_FLAG_HAS_CURSOR) != 0;
-        if !had_cursor || self.cursor_x_bits != xb || self.cursor_y_bits != yb {
+        self.configured = true;
+        if was_leaving || !had_cursor || self.cursor_x_bits != xb || self.cursor_y_bits != yb {
             self.cursor_x_bits = xb;
             self.cursor_y_bits = yb;
             self.flags = (self.flags & !PRESENCE_FLAG_LEAVING) | PRESENCE_FLAG_HAS_CURSOR;
@@ -117,7 +121,11 @@ impl PresenceThrottler {
             });
         }
         let cur_len = usize::from(self.custom_len);
-        if cur_len != meta.len() || &self.custom_buf[..cur_len] != meta {
+        let was_leaving = (self.flags & PRESENCE_FLAG_LEAVING) != 0;
+        let first_config = !self.configured;
+        self.configured = true;
+        if was_leaving || first_config || cur_len != meta.len() || &self.custom_buf[..cur_len] != meta
+        {
             self.custom_buf[..meta.len()].copy_from_slice(meta);
             self.custom_len = meta.len() as u16;
             if meta.is_empty() {
@@ -137,6 +145,42 @@ impl PresenceThrottler {
         self.flags |= PRESENCE_FLAG_LEAVING;
         self.dirty = true;
         self.immediate_flush = true;
+    }
+
+    /// Clears local cursor & metadata and forces an immediate reliable `PeerLeft` flush (used when
+    /// the last local `use_presence` hook unmounts).
+    #[inline]
+    pub fn clear_and_leave(&mut self) {
+        self.cursor_x_bits = CANONICAL_F32_NAN_BITS;
+        self.cursor_y_bits = CANONICAL_F32_NAN_BITS;
+        self.custom_len = 0;
+        self.configured = false;
+        self.flags = PRESENCE_FLAG_LEAVING;
+        self.dirty = true;
+        self.immediate_flush = true;
+    }
+
+    /// Clears `PRESENCE_FLAG_LEAVING` on `JoinAck` / reconnect and marks local presence for
+    /// immediate re-announcement when the local peer has active presence state.
+    #[inline]
+    pub fn reset_for_join(&mut self) {
+        self.flags &= !PRESENCE_FLAG_LEAVING;
+        self.has_flushed = false;
+        if self.configured
+            || (self.flags & (PRESENCE_FLAG_HAS_CURSOR | PRESENCE_FLAG_HAS_META)) != 0
+        {
+            self.dirty = true;
+            self.immediate_flush = true;
+        } else {
+            self.dirty = false;
+            self.immediate_flush = false;
+        }
+    }
+
+    /// Returns `true` iff `PRESENCE_FLAG_LEAVING` is active (pending `PeerLeft` flush).
+    #[inline]
+    pub const fn is_leaving(&self) -> bool {
+        (self.flags & PRESENCE_FLAG_LEAVING) != 0
     }
 
     /// Polls whether a presence frame should be emitted at `now_ms`, encoding directly into

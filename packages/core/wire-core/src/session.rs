@@ -357,6 +357,16 @@ impl NveWireClientSession {
         match frame.header.kind {
             NveWireKind::HelloAck => {
                 let ack = NveWireHelloAck::decode(frame.payload)?;
+                if ack.schema_version != self.schema_version {
+                    return Err(NveWireError::InvalidPayload(
+                        "HelloAck schema_version mismatch",
+                    ));
+                }
+                if ack.session_id == 0 {
+                    return Err(NveWireError::InvalidPayload(
+                        "HelloAck session_id must be non-zero",
+                    ));
+                }
                 self.state = NveWireClientState::Connected {
                     session_id: ack.session_id,
                 };
