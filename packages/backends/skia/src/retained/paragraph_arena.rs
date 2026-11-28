@@ -11,14 +11,14 @@ use nve_layout::{
 };
 use nve_store::NodeStore;
 use nve_tables::tables::{
-    FontStyle, OverflowWrap, TextAlign, VerticalAlign, WhiteSpace, WordBreak,
+    FontStyle, Image, OverflowWrap, TextAlign, VerticalAlign, Visual, WhiteSpace, WordBreak,
 };
 
 use super::chunks::{LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use super::emit::{SceneSyncEnv, compute_inherit_hash};
 use super::sync::SkiaStackingStyleSource;
 use super::CompositorScene;
-use crate::display_list::resolve_node_text_style;
+use crate::display_list::{effective_background_fill_res, resolve_node_text_style};
 use crate::text_cache::normalize_text_align;
 
 /// Self-contained snapshot of a compiled multi-run (or richly styled) paragraph owned by
@@ -32,18 +32,23 @@ pub struct SceneParagraph {
     /// Bitmask of runs (`bit i = run i` for `i < 128`) belonging to the currently focused inline
     /// node (e.g. a keyboard-focused inline `Link`).
     pub focused_run_bits: u128,
-    /// Content + styling + focus hash used as a fast Skia `TextBlob` cache key.
+    /// Sorted run indices `>= 128` belonging to the currently focused inline node (stays empty /
+    /// zero-capacity for normal `< 128`-run paragraphs).
+    pub focused_run_extra: Vec<u32>,
+    /// Content + styling + focus hash used as a fast Skia `TextBlob` / software-paint cache key.
     pub paint_hash: u64,
 }
 
 impl SceneParagraph {
-    /// Updates this snapshot in-place from `view` and `span`, reusing existing `Vec`/`String`
-    /// capacities so steady-state inline `:hover`/`:focus` updates allocate zero bytes.
+    /// Updates this snapshot in-place from `view`, `span`, and focused node state, reusing existing
+    /// `Vec`/`String` capacities so steady-state inline `:hover`/`:focus` updates allocate zero bytes.
     pub fn update_from_view(
         &mut self,
+        store: &NodeStore,
+        owner_para: NodeId,
         view: &NveTextParagraphView,
         span: NveParagraphSpan,
-        focused_run_bits: u128,
+        focused_node: Option<NodeId>,
         root_color_override: Option<(NodeId, ColorRgba)>,
     ) {
         let text = paragraph_text_str(view);
@@ -79,13 +84,15 @@ impl SceneParagraph {
             self.runs.push(run);
         }
         self.span = span;
-        self.focused_run_bits = focused_run_bits;
+        self.focused_run_bits =
+            compute_focused_runs(store, owner_para, &self.runs, focused_node, &mut self.focused_run_extra);
         self.paint_hash = compute_scene_paragraph_hash(
             &self.text,
             &self.families,
             &self.runs,
             &self.span,
-            focused_run_bits,
+            self.focused_run_bits,
+            &self.focused_run_extra,
         );
     }
 
@@ -115,8 +122,12 @@ impl SceneParagraph {
     }
 
     #[inline]
-    pub const fn is_run_focused(&self, run_idx: usize) -> bool {
-        run_idx < 128 && ((self.focused_run_bits >> run_idx) & 1) != 0
+    pub fn is_run_focused(&self, run_idx: usize) -> bool {
+        if run_idx < 128 {
+            ((self.focused_run_bits >> run_idx) & 1) != 0
+        } else {
+            self.focused_run_extra.binary_search(&(run_idx as u32)).is_ok()
+        }
     }
 }
 
@@ -126,6 +137,7 @@ pub(crate) fn compute_scene_paragraph_hash(
     runs: &[NveTextRun],
     span: &NveParagraphSpan,
     focused_run_bits: u128,
+    focused_run_extra: &[u32],
 ) -> u64 {
     let mut h = Xxh64Hasher::new(0x5041_5241);
     h.update(text.as_bytes());
@@ -142,6 +154,10 @@ pub(crate) fn compute_scene_paragraph_hash(
         span.flags,
     ]);
     h.update(&focused_run_bits.to_le_bytes());
+    h.update_u32(focused_run_extra.len() as u32);
+    for &extra in focused_run_extra {
+        h.update_u32(extra);
+    }
     for r in runs {
         h.update_u32(r.text_off.raw());
         h.update_u32(r.text_len.raw());
@@ -190,13 +206,16 @@ pub(crate) fn is_same_or_inline_descendant(
     false
 }
 
-/// Computes the focused-run bitmask for a paragraph root given `focused_node`.
-pub(crate) fn compute_focused_run_bits(
+/// Computes focused-run bitmask (`0..128`) and overflow indices (`>= 128`, sorted ascending) for a
+/// paragraph root given `focused_node`. Zero-alloc when all focused runs have index `< 128`.
+pub(crate) fn compute_focused_runs(
     store: &NodeStore,
     owner_para: NodeId,
     runs: &[NveTextRun],
     focused_node: Option<NodeId>,
+    extra_out: &mut Vec<u32>,
 ) -> u128 {
+    extra_out.clear();
     let Some(fid) = focused_node else {
         return 0;
     };
@@ -204,12 +223,35 @@ pub(crate) fn compute_focused_run_bits(
         return 0;
     }
     let mut bits = 0u128;
-    for (idx, run) in runs.iter().enumerate().take(128) {
+    for (idx, run) in runs.iter().enumerate() {
         if is_same_or_inline_descendant(store, run.node_id, fid) {
-            bits |= 1u128 << idx;
+            if idx < 128 {
+                bits |= 1u128 << idx;
+            } else if let Ok(idx_u32) = u32::try_from(idx) {
+                extra_out.push(idx_u32);
+            }
         }
     }
     bits
+}
+
+/// Returns `true` when `focused_node` is an inline descendant of `owner_para` matching at least one
+/// run in `runs`.
+#[inline]
+pub(crate) fn has_focused_inline_run(
+    store: &NodeStore,
+    owner_para: NodeId,
+    runs: &[NveTextRun],
+    focused_node: Option<NodeId>,
+) -> bool {
+    let Some(fid) = focused_node else {
+        return false;
+    };
+    if fid == owner_para || !store.is_inline(fid) {
+        return false;
+    }
+    runs.iter()
+        .any(|run| is_same_or_inline_descendant(store, run.node_id, fid))
 }
 
 /// Returns `true` when `id` can stay on the fast plain single-run `DrawText` path (no inline
@@ -219,10 +261,10 @@ pub(crate) fn is_plain_single_run_paragraph(
     id: NodeId,
     view: &NveTextParagraphView,
     resolved_text: ResolvedChunkText,
-    focused_run_bits: u128,
+    has_focused_inline: bool,
     text_color_hooked: bool,
 ) -> bool {
-    if focused_run_bits != 0
+    if has_focused_inline
         || !store.children(id).is_empty()
         || view.run_count != 1
         || view.max_lines != 0
@@ -295,23 +337,25 @@ pub(crate) fn build_oracle_paragraph<L: StoreLayoutEngine>(
     if runs.is_empty() || paragraph_text_str(&view).is_empty() {
         return None;
     }
-    let focused_bits = compute_focused_run_bits(store, id, runs, focus.focused_node);
+    let has_focused = has_focused_inline_run(store, id, runs, focus.focused_node);
     let text_color_hooked = frame_hooks.overrides_text_color(id);
     if is_plain_single_run_paragraph(
         store,
         id,
         &view,
         resolved_text,
-        focused_bits,
+        has_focused,
         text_color_hooked,
     ) {
         return None;
     }
     let mut snap = SceneParagraph::default();
     snap.update_from_view(
+        store,
+        id,
         &view,
         span,
-        focused_bits,
+        focus.focused_node,
         text_color_hooked.then_some((id, resolved_text.text_color)),
     );
     Some(snap)
@@ -414,15 +458,56 @@ impl CompositorScene {
             }
             let clips = !style_src.is_display_contents(env.store, id)
                 && style_src.clips_overflow(env.store, id);
-            if style.background.a > 0
-                || style.border_width > 0.0
-                || env.frame_hooks.overrides_text_color(id)
+            let has_shadows = env
+                .store
+                .try_row::<Visual>(id)
+                .is_some_and(|v| !v.box_shadows().is_none());
+            if env.frame_hooks.overrides_text_color(id)
                 || clips != self.props.clips[cidx.index()].clips_children
+                || has_shadows
+                || env.store.has::<Image>(id)
+                || effective_background_fill_res(env.store, env.layout_tree, id).is_some()
             {
                 return false;
             }
             let slice = self.arenas.op_slice(&meta);
-            if slice.len() != 1 || !matches!(slice[0], LocalPaintOp::DrawParagraph { .. }) {
+            if !matches!(slice.last(), Some(LocalPaintOp::DrawParagraph { .. })) {
+                return false;
+            }
+            // Allow background/border prefix ops to stay untouched in-place whenever they still
+            // match current `style` 1-to-1 (e.g. inline `:hover` inside a badged/bordered paragraph).
+            let radius = style.border_radius.max(0.0);
+            let mut prefix_idx = 0usize;
+            let prefix = &slice[..slice.len() - 1];
+            if style.background.a > 0 {
+                match prefix.get(prefix_idx) {
+                    Some(LocalPaintOp::FillRoundedRect {
+                        radius: op_r,
+                        color: op_c,
+                        ..
+                    }) if op_r.to_bits() == radius.to_bits() && *op_c == style.background => {
+                        prefix_idx += 1;
+                    }
+                    _ => return false,
+                }
+            }
+            if style.border_width > 0.0 && style.border_color.a > 0 {
+                match prefix.get(prefix_idx) {
+                    Some(LocalPaintOp::StrokeRoundedRect {
+                        radius: op_r,
+                        width: op_w,
+                        color: op_c,
+                        ..
+                    }) if op_r.to_bits() == radius.to_bits()
+                        && op_w.to_bits() == style.border_width.to_bits()
+                        && *op_c == style.border_color =>
+                    {
+                        prefix_idx += 1;
+                    }
+                    _ => return false,
+                }
+            }
+            if prefix_idx != prefix.len() {
                 return false;
             }
             let Some(view) = paras.paragraph_view(env.store, id) else {
@@ -434,7 +519,8 @@ impl CompositorScene {
             }
         }
 
-        // All dirty nodes are live single-op `DrawParagraph` chunks: update each in-place (0 alloc).
+        // All dirty nodes are live `DrawParagraph` chunks with unchanged box chrome: update each
+        // `SceneParagraph` slot in-place (0 allocations in steady state).
         for i in 0..self.dirty_nodes_scratch.len() {
             let id = self.dirty_nodes_scratch[i];
             let Some(cidx) = self.live_chunk_idx(id) else {
@@ -446,11 +532,8 @@ impl CompositorScene {
             let Some(view) = paras.paragraph_view(env.store, id) else {
                 continue;
             };
-            let runs = paragraph_runs(&view);
-            let focused_bits =
-                compute_focused_run_bits(env.store, id, runs, env.focus.focused_node);
             let meta = self.chunks[cidx.index()];
-            let op_idx = meta.op_start as usize;
+            let op_idx = (meta.op_start + meta.op_len - 1) as usize;
             if let Some(LocalPaintOp::DrawParagraph {
                 para_slot,
                 paint_hash,
@@ -459,7 +542,7 @@ impl CompositorScene {
             {
                 let slot = *para_slot as usize;
                 if let Some(entry) = self.arenas.paragraphs.get_mut(slot) {
-                    entry.update_from_view(&view, span, focused_bits, None);
+                    entry.update_from_view(env.store, id, &view, span, env.focus.focused_node, None);
                     *paint_hash = entry.paint_hash;
                 }
             }

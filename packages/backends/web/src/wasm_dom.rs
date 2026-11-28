@@ -153,10 +153,7 @@ impl WebBackend {
                 .get(&id)
                 .is_some_and(|e| crate::wasm_dom_inline::has_css_class(e, "nve-p"));
             let el = if let Some(existing) = self.live_elements.get(&id).cloned() {
-                if id != NodeId::ROOT
-                    && fx & effect::REALIZE != 0
-                    && !existing.tag_name().eq_ignore_ascii_case(tag)
-                {
+                if id != NodeId::ROOT && !existing.tag_name().eq_ignore_ascii_case(tag) {
                     let fresh = create_dom_element(&doc, id, tag, ns);
                     self.retag_live(store, id, &existing, &fresh);
                     retagged.push(id);

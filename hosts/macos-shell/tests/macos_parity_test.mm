@@ -339,6 +339,42 @@ void test_typography_parity() {
   CHECK([preLbl isKindOfClass:[NSTextField class]]);
   CHECK(!preLbl.usesSingleLineMode && preLbl.maximumNumberOfLines == 0);
   CHECK(preLbl.frame.size.height > 40.0);  // 3 lines tall, not collapsed to 1 line
+
+  // Mixed LTR + RTL BiDi hit-test: clicking the right half of the first RTL glyph MUST hit the
+  // RTL run (node 20), NEVER shift left into the preceding LTR run (node 10).
+  const std::string bidiText = "ABC \xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D";  // "ABC שלום"
+  NveTextRun bidiRuns[2]{};
+  bidiRuns[0].text_off = 0u;
+  bidiRuns[0].text_len = 4u;
+  bidiRuns[0].node_id = 10u;
+  bidiRuns[0].color = 0xFF000000u;
+  bidiRuns[0].font_size = 18.0f;
+  bidiRuns[0].font_weight = 400u;
+  bidiRuns[0].line_height_unit = NVE_LINE_HEIGHT_AUTO;
+  bidiRuns[1].text_off = 4u;
+  bidiRuns[1].text_len = static_cast<uint32_t>(bidiText.size() - 4u);
+  bidiRuns[1].node_id = 20u;
+  bidiRuns[1].color = 0xFF0000FFu;
+  bidiRuns[1].font_size = 18.0f;
+  bidiRuns[1].font_weight = 400u;
+  bidiRuns[1].line_height_unit = NVE_LINE_HEIGHT_AUTO;
+  NveTextParagraphView bidiPv{};
+  bidiPv.text = NveStrSlice{reinterpret_cast<const uint8_t *>(bidiText.data()), bidiText.size()};
+  bidiPv.runs = bidiRuns;
+  bidiPv.run_count = 2u;
+  bidiPv.base_direction = NVE_BASE_DIR_LTR;
+  float bidiW = 0.0f, bidiH = 0.0f;
+  nve::apple::native_paragraph_measure(nullptr, &bidiPv, 300.0f, &bidiW, &bidiH);
+  CHECK(bidiW > 40.0f && bidiH > 12.0f);
+  const float midY = bidiH * 0.5f;
+  CHECK(nve::apple::native_paragraph_hit_test(nullptr, &bidiPv, 300.0f, 4.0f, midY) == 10u);
+  // `native_paragraph_measure` on macOS adds 4pt `NSTextFieldCell` horizontal slack; probing inside
+  // the leading (right) half of the first RTL glyph (`ש`) at `bidiW - 6pt` and `bidiW - 10pt` MUST
+  // hit run 20, never shifting left into the preceding LTR run (10).
+  CHECK(nve::apple::native_paragraph_hit_test(nullptr, &bidiPv, 300.0f, bidiW - 6.0f, midY) == 20u);
+  CHECK(nve::apple::native_paragraph_hit_test(nullptr, &bidiPv, 300.0f, bidiW - 10.0f, midY) == 20u);
+  // Trailing whitespace past the line ink width must miss (0).
+  CHECK(nve::apple::native_paragraph_hit_test(nullptr, &bidiPv, 300.0f, bidiW + 20.0f, midY) == 0u);
 }
 
 void test_frame0_parity() {

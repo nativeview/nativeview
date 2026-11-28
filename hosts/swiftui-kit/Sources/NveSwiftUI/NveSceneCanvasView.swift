@@ -151,9 +151,20 @@ public enum NveSceneRenderer {
             guard let piece = scene.runTextString(for: run, in: span), !piece.isEmpty else { continue }
             var seg = AttributedString(piece)
             let fs = CGFloat(run.font_size > 0 && run.font_size.isFinite ? run.font_size : Float(style.fontSize))
-            var font = Font.system(size: fs, weight: swiftUIWeight(run.font_weight))
-            if UInt32(run.font_style) != NVE_FONT_STYLE_NORMAL { font = font.italic() }
-            seg.font = font
+            let italic = UInt32(run.font_style) != NVE_FONT_STYLE_NORMAL
+            let runFamily = scene.runFontFamily(for: run) ?? ""
+            let effectiveFamily = runFamily.isEmpty ? style.fontFamily : runFamily
+            if !effectiveFamily.isEmpty,
+               let ct = NveTypographyEngine.shared.font(
+                   size: fs, weight: run.font_weight, italic: italic, family: effectiveFamily
+               )
+            {
+                seg.font = Font(ct)
+            } else {
+                var font = Font.system(size: fs, weight: swiftUIWeight(run.font_weight))
+                if italic { font = font.italic() }
+                seg.font = font
+            }
             let hidden = (UInt32(run.run_flags) & NVE_TEXT_RUN_FLAG_HIDDEN) != 0
             seg.foregroundColor = hidden ? .clear : (color(NveColor(Rgba(packed: run.color))) ?? .clear)
             if !hidden, let bg = color(NveColor(Rgba(packed: run.background))) {

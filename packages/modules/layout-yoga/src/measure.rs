@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use nve_layout::{MAX_TREE_DEPTH, ParagraphStore, TextMeasurer};
 use nve_store::{NodeId, NodeStore, NveTable};
 use nve_tables::tables::{
-    FlexDirection, Layout, Overflow, Scroll, ScrollAxes, TextContent, Typography, Visual,
+    FlexDirection, Layout, Overflow, Scroll, ScrollAxes, TextContent, Visual,
 };
 
 use crate::ffi::{
@@ -92,22 +92,6 @@ pub(crate) fn node_depth_within_limit(store: &NodeStore, id: NodeId) -> Option<u
         cur = store.parent(p);
     }
     Some(depth)
-}
-
-/// Bitmask of `Typography` table words whose effects include `LAYOUT` or `MEASURE`.
-#[inline]
-pub(crate) fn typography_measure_word_mask(layout_effect: u8) -> u32 {
-    Typography::DESC
-        .word_effects
-        .iter()
-        .enumerate()
-        .fold(0u32, |acc, (w, &fx)| {
-            if fx & layout_effect != 0 {
-                acc | (1u32 << w)
-            } else {
-                acc
-            }
-        })
 }
 
 const MEASURE_MODE_EXACTLY: u8 = 1;

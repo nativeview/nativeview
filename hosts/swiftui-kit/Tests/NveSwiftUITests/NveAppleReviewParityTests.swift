@@ -517,6 +517,34 @@ final class NveAppleReviewParityTests: XCTestCase {
         let crlfH = measureOne("Line 1\r\nLine 2", size: 14, maxWidth: .infinity) { pv, _ in pv.max_lines = 1 }.height
         XCTAssertEqual(crlfH, singleH, accuracy: 0.5)
 
+        // Mixed LTR + RTL BiDi hit-test: right half of the first RTL character MUST hit the RTL run (20),
+        // never shift left into the preceding LTR run (10).
+        var bidi = "ABC שלום"
+        bidi.withUTF8 { tb in
+            var r0 = NveTextRun.sized(textLen: 4, size: 18)
+            r0.text_off = 0
+            r0.node_id = 10
+            r0.line_height_unit = UInt8(NVE_LINE_HEIGHT_AUTO)
+            var r1 = NveTextRun.sized(textLen: UInt32(tb.count - 4), size: 18)
+            r1.text_off = 4
+            r1.node_id = 20
+            r1.line_height_unit = UInt8(NVE_LINE_HEIGHT_AUTO)
+            let runs = [r0, r1]
+            runs.withUnsafeBufferPointer { rbuf in
+                var pv = NveTextParagraphView()
+                pv.text = NveStrSlice(ptr: tb.baseAddress, len: tb.count)
+                pv.runs = rbuf.baseAddress
+                pv.run_count = 2
+                pv.base_direction = UInt8(NVE_BASE_DIR_LTR)
+                let sz = measurer.measure(paragraph: pv, maxWidth: 300)
+                XCTAssertGreaterThan(sz.width, 40)
+                let midY = sz.height * 0.5
+                XCTAssertEqual(measurer.hitTest(paragraph: pv, boxWidth: 300, point: CGPoint(x: 4, y: midY)), 10)
+                XCTAssertEqual(measurer.hitTest(paragraph: pv, boxWidth: 300, point: CGPoint(x: sz.width - 2, y: midY)), 20)
+                XCTAssertEqual(measurer.hitTest(paragraph: pv, boxWidth: 300, point: CGPoint(x: sz.width + 20, y: midY)), 0)
+            }
+        }
+
         // Helper to paint one text node into a white CGImage.
         func paintText(_ text: String, width: CGFloat, height: CGFloat, spec: NveTypographySpec) throws -> CGImage {
             let black = NveColor(Rgba(packed: packRgba(0, 0, 0)))!

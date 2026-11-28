@@ -4,6 +4,7 @@
 
 use nve_abi::NodeId;
 use nve_backend_headless::HeadlessBackend;
+use nve_engine::LayoutRect;
 use nve_layout::StoreLayoutEngine;
 use nve_store::{ChangeSet, NodeStore};
 use nve_tables::tables::Scroll;
@@ -98,25 +99,65 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         {
             return false;
         }
-        let Some(target_rect) = self.layout_tree.layout_of(node_id) else {
-            return false;
+        let (box_node, target_rect) = if store.is_inline(node_id) {
+            let owner = self.owner_paragraph(node_id).or_else(|| {
+                let mut cur = store.parent(node_id);
+                for _ in 0..MAX_HIT_TEST_DEPTH {
+                    let nid = cur?;
+                    if !store.is_inline(nid) {
+                        return Some(nid);
+                    }
+                    cur = store.parent(nid);
+                }
+                None
+            });
+            let Some(owner_id) = owner else {
+                return false;
+            };
+            let Some(para_rect) = self.layout_tree.layout_of(owner_id) else {
+                return false;
+            };
+            let (cl, ct, cr, _) =
+                nve_layout::paragraph_content_insets(store, owner_id, para_rect.width);
+            let content_w = (para_rect.width - cl - cr).max(0.0);
+            let rect = self
+                .layout_tree
+                .scene()
+                .paragraphs()
+                .and_then(|p| p.paragraph_view(store, owner_id))
+                .and_then(|view| {
+                    self.text_engine
+                        .inline_node_bounds(&view, content_w, node_id, store)
+                })
+                .map_or(para_rect, |local| LayoutRect {
+                    x: para_rect.x + cl + local.x,
+                    y: para_rect.y + ct + local.y,
+                    width: local.width,
+                    height: local.height,
+                });
+            (owner_id, rect)
+        } else {
+            let Some(rect) = self.layout_tree.layout_of(node_id) else {
+                return false;
+            };
+            (node_id, rect)
         };
         let mut changed = false;
-        let (own_stx, own_sty) = self.layout_tree.compute_sticky_delta(store, node_id);
+        let (own_stx, own_sty) = self.layout_tree.compute_sticky_delta(store, box_node);
         let mut cur_x0 = target_rect.x + own_stx;
         let mut cur_y0 = target_rect.y + own_sty;
         let mut cur_x1 = cur_x0 + target_rect.width;
         let mut cur_y1 = cur_y0 + target_rect.height;
         if let Some(tf) = self
             .frame_hooks
-            .resolve_transform(node_id, self.layout_tree.effective_transform(store, node_id))
+            .resolve_transform(box_node, self.layout_tree.effective_transform(store, box_node))
             && !tf.is_identity()
         {
             let m = tf.to_surface_matrix_2d(cur_x0, cur_y0, target_rect.width, target_rect.height);
             (cur_x0, cur_y0, cur_x1, cur_y1) = affine_map_aabb(&m, cur_x0, cur_y0, cur_x1, cur_y1);
         }
 
-        let mut ancestor = store.parent(node_id);
+        let mut ancestor = store.parent(box_node);
         let mut depth = 0usize;
         while let Some(pid) = ancestor {
             if depth > MAX_HIT_TEST_DEPTH {

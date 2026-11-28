@@ -367,3 +367,89 @@ fn link_with_text_content_under_core_realization_order_establishes_paragraph() {
         Some("Read docs")
     );
 }
+
+#[test]
+fn detaching_parent_text_content_promotes_child_paragraph_and_transitions_deep_grandchild_to_box() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut paras = ParagraphStore::new();
+
+    // Case A: `P(TextContent) -> C(TextContent) -> G(TextContent)`
+    // Case B: `P2(TextContent) -> W(plain wrapper) -> G2(box)`
+    let (p, c, g, p2, w, g2) = {
+        let mut tx = store.tx();
+        let p = tx.create();
+        let c = tx.create();
+        let g = tx.create();
+        let p2 = tx.create();
+        let w = tx.create();
+        let g2 = tx.create();
+        tx.set_children(NodeId::ROOT, &[p, p2]);
+        tx.set_children(p, &[c]);
+        tx.set_children(c, &[g]);
+        tx.edit::<TextContent>(p).text("Outer ");
+        tx.edit::<TextContent>(c).text("Inner ");
+        tx.edit::<TextContent>(g).text("Leaf");
+
+        tx.set_children(p2, &[w]);
+        tx.set_children(w, &[g2]);
+        tx.edit::<TextContent>(p2).text("Host ");
+        tx.edit::<TextContent>(g2).text("BoxChild");
+        tx.commit_into(&mut changes);
+        (p, c, g, p2, w, g2)
+    };
+    paras.sync_changes(&store, &changes, &[], &[], None, false);
+    assert!(paras.paragraph_of(p).is_some());
+    assert!(paras.paragraph_of(c).is_none());
+    assert!(paras.paragraph_of(p2).is_some());
+    assert!(paras.paragraph_of(g2).is_none());
+    assert_eq!(paras.owner_paragraph(c), Some(p));
+    assert_eq!(paras.owner_paragraph(g), Some(p));
+    assert_eq!(paras.owner_paragraph(g2), Some(p2));
+
+    // Detach `TextContent` from `p` and `p2` WITHOUT touching `ROOT` direction/children.
+    {
+        let mut tx = store.tx();
+        tx.detach::<TextContent>(p);
+        tx.detach::<TextContent>(p2);
+        tx.commit_into(&mut changes);
+    }
+    paras.sync_changes(&store, &changes, &[], &[], None, false);
+
+    assert!(!store.is_inline_context_root(p));
+    assert!(!store.is_inline(c));
+    assert!(store.is_inline_context_root(c));
+    assert!(store.is_inline(g));
+    assert!(paras.paragraph_of(p).is_none());
+    assert!(
+        paras.paragraph_of(c).is_some(),
+        "promoted child paragraph C must be compiled when P detaches TextContent"
+    );
+    assert_eq!(
+        paras.paragraph_text_str(&store, c),
+        Some("Inner Leaf")
+    );
+    assert_eq!(paras.owner_paragraph(g), Some(c));
+    assert!(
+        paras.inline_to_box_transitions().contains(&c),
+        "promoted paragraph root C must appear in inline_to_box_transitions"
+    );
+
+    assert!(!store.is_inline(w));
+    assert!(!store.is_inline(g2));
+    assert!(store.is_inline_context_root(g2));
+    assert!(
+        paras.inline_to_box_transitions().contains(&w),
+        "direct child W must transition inline -> box"
+    );
+    assert!(
+        paras.inline_to_box_transitions().contains(&g2),
+        "grandchild G2 must NOT remain stuck as was_inline=true"
+    );
+    assert!(
+        paras.paragraph_of(g2).is_some(),
+        "promoted grandchild G2 must be compiled as its own paragraph"
+    );
+    assert_eq!(paras.paragraph_text_str(&store, g2), Some("BoxChild"));
+    assert_run_partition_invariant(&store, &paras);
+}

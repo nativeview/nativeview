@@ -302,11 +302,13 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
                 final int pSlot = s.paragraphSlot(i);
                 if (pSlot >= 0) {
                     final ParagraphSlabs ps = s.paragraphs();
+                    NveViewStyle.applyParagraphLayout(tv, ps.textAlign(pSlot), ps.baseDirection(pSlot));
                     final int rOff = ps.runOffset(pSlot);
                     final int rLen = ps.runCount(pSlot);
                     final boolean rich = rLen > 1 || (rLen == 1 && (
                             (ps.runFlags(rOff) & NveRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0
-                                    || (ps.runBackground(rOff) >>> 24) != 0));
+                                    || (ps.runBackground(rOff) >>> 24) != 0
+                                    || !ps.runFontFamily(rOff).isEmpty()));
                     if (rich) {
                         tv.setText(NveViewStyle.buildParagraphSpannable(ps, pSlot, rOff, rLen, density));
                     } else {

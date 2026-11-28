@@ -189,8 +189,11 @@ pub fn paragraph_content_insets(store: &NodeStore, id: NodeId, box_w: f32) -> (f
 mod tests {
     use nve_abi::InteractionEvent;
     use nve_engine::Viewport;
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-    use nve_tables::tables::{EventSet, Interaction, Layout, Scroll};
+    use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
+    use nve_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
+    use nve_tables::tables::{
+        EventSet, Interaction, Layout, Position, Scroll, StateRules, Visual,
+    };
 
     use crate::{LaidOutScene, TaffyStoreLayout};
 
@@ -235,6 +238,78 @@ mod tests {
         assert_eq!(
             scene.hit_test_scroll_container(&store, 40.0, 40.0),
             Some(scroller)
+        );
+    }
+
+    #[test]
+    fn set_focus_in_store_and_pointer_leave_in_store_invalidate_stacking_cache() {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (back_box, front_box) = {
+            let mut tx = store.tx();
+            let back = tx.create();
+            let front = tx.create();
+            for n in [back, front] {
+                tx.edit::<Layout>(n)
+                    .position(Position::Absolute)
+                    .inset_left(Length::points(0.0))
+                    .inset_top(Length::points(0.0))
+                    .width(Length::points(100.0))
+                    .height(Length::points(100.0));
+                tx.edit::<Interaction>(n)
+                    .listeners(EventSet::one(InteractionEvent::Press))
+                    .focusable(true);
+            }
+            tx.edit::<Visual>(back).z_index(Some(1));
+            tx.edit::<Visual>(front).z_index(Some(2));
+
+            // Focusing or hovering `back` raises its z-index above `front` (z=10 > z=2).
+            let mut z_patch = RowPatch::new();
+            z_patch.set(Visual::Z_INDEX, Some(10));
+            tx.set_resource(
+                back,
+                Interaction::STATE_RULES,
+                Some(StateRules::new(vec![
+                    StateStyleRule::new(InteractionState::FOCUS, z_patch.clone()),
+                    StateStyleRule::new(InteractionState::HOVER, z_patch),
+                ])),
+            );
+
+            tx.set_children(NodeId::ROOT, &[back, front]);
+            tx.commit_into(&mut changes);
+            (back, front)
+        };
+
+        let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+        scene.set_viewport(Viewport {
+            width: 200.0,
+            height: 200.0,
+            scale_factor: 1.0,
+        });
+        assert!(scene.commit(&store, &changes));
+
+        // Baseline: `front` (z=2) wins over `back` (z=1) and populates `stacking_cache`.
+        assert_eq!(scene.hit_test(&store, 50.0, 50.0), Some(front_box));
+
+        // Focus `back` via `set_focus_in_store`: `stacking_cache` MUST invalidate so `back` (z=10) wins!
+        let _ = scene.set_focus_in_store(&store, Some(back_box), FocusModality::Keyboard);
+        assert_eq!(
+            scene.hit_test(&store, 50.0, 50.0),
+            Some(back_box),
+            "set_focus_in_store must invalidate stacking_cache on :focus z-index change"
+        );
+
+        // Hover `back` (now on top) then clear focus via `set_focus_in_store(None)` -> `:hover` keeps `back` on top.
+        let _ = scene.pointer_move_in_store(&store, Some(back_box));
+        let _ = scene.set_focus_in_store(&store, None, FocusModality::Keyboard);
+        assert_eq!(scene.hit_test(&store, 50.0, 50.0), Some(back_box));
+
+        // Leave via `pointer_leave_in_store`: `stacking_cache` MUST invalidate so `front` (z=2) wins again!
+        let _ = scene.pointer_leave_in_store(&store);
+        assert_eq!(
+            scene.hit_test(&store, 50.0, 50.0),
+            Some(front_box),
+            "pointer_leave_in_store must invalidate stacking_cache on :hover exit"
         );
     }
 }

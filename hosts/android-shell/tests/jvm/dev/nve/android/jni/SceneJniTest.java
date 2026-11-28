@@ -413,6 +413,37 @@ public final class SceneJniTest {
         final int row0 = s.resolve(fx.id("row0"));
         c.that(s.height(row0) == 50f, "rows whose measurer throws keep their own fixed layout");
         scene.release();
+        // Verify paragraph-level JNI marshaling carries fontFamilies, textAlign, and baseDirection cleanly under -Xcheck:jni.
+        final int[] seenAlign = {-1};
+        final int[] seenDir = {-1};
+        final int[] seenFamiliesLen = {-1};
+        c.eq(NativeRuntime.setTextMeasurer(h, new NativeRuntime.TextMeasurer() {
+            @Override
+            public void measure(String text, float fontSize, int fontWeight, float maxWidth, float[] out) {
+                out[0] = 40f;
+                out[1] = 20f;
+            }
+
+            @Override
+            public void measureParagraph(
+                    String text, int[] runStarts, int[] runEnds, float[] fontSizes, int[] fontWeights,
+                    int[] fontStyles, String[] fontFamilies, float[] letterSpacings, float[] lineHeights,
+                    int[] lineHeightUnits, int textAlign, int baseDirection, int maxLines, int whiteSpace,
+                    int wordBreak, int overflowWrap, float maxWidth, float[] out) {
+                if ("Hello NVE".equals(text)) {
+                    seenAlign[0] = textAlign;
+                    seenDir[0] = baseDirection;
+                    seenFamiliesLen[0] = fontFamilies != null ? fontFamilies.length : -1;
+                }
+                out[0] = 80f;
+                out[1] = 20f;
+            }
+        }), 0, "install paragraph-aware measurer");
+        c.eq(NativeRuntime.tick(h, 0f, null), 0, "relayout with paragraph-aware measurer");
+        c.eq(seenAlign[0], NveTables.Values.TextAlign.CENTER, "JNI measureParagraph preserves textAlign");
+        c.that(seenDir[0] >= 0, "JNI measureParagraph passes baseDirection (" + seenDir[0] + ")");
+        c.eq(seenFamiliesLen[0], 1, "JNI measureParagraph marshals fontFamilies array");
+
         c.eq(NativeRuntime.setTextMeasurer(h, null), 0, "remove measurer");
         c.eq(NativeRuntime.tick(h, 0f, null), 0, "relayout without the measurer");
         s = scene.acquire();

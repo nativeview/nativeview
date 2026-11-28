@@ -4,6 +4,8 @@
 
 mod paint;
 
+pub(crate) use paint::CachedParagraphPaint;
+
 use cosmic_text::{Align, Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
 use nve_abi::{
     ColorRgba, NodeId, NveTextParagraphView, NveTextRun, TextRunFlags, Xxh64Hasher,

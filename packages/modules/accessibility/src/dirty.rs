@@ -78,6 +78,14 @@ pub(crate) fn can_use_targeted_dirty(
     {
         return false;
     }
+    if let Some(a11y_tc) = changes.table(Accessibility::slot()) {
+        let hidden_bit = 1u32 << Accessibility::HIDDEN.word();
+        if !a11y_tc.detached.is_empty()
+            || a11y_tc.masks.iter().any(|&m| (m & hidden_bit) != 0)
+        {
+            return false;
+        }
+    }
     if (changes.effects_union() & effect::MEASURE) != 0 {
         let text_slot = TextContent::slot();
         return changes.tables().iter().all(|tc| {

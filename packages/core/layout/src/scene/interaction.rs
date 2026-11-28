@@ -301,6 +301,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Zero-alloc pointer leave against `store`, syncing any affected inline paragraphs.
     #[inline]
     pub fn pointer_leave_in_store(&mut self, store: &NodeStore) -> &[NodeId] {
+        self.bump_interaction_epoch();
         let _ = self.interaction.pointer_leave_slice();
         let dirty = self.interaction.last_dirty();
         if !dirty.is_empty() {
@@ -321,6 +322,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Zero-alloc pointer cancel against `store`, syncing any affected inline paragraphs.
     #[inline]
     pub fn pointer_cancel_in_store(&mut self, store: &NodeStore) -> &[NodeId] {
+        self.bump_interaction_epoch();
         let _ = self.interaction.pointer_cancel_slice();
         let dirty = self.interaction.last_dirty();
         if !dirty.is_empty() {
@@ -350,6 +352,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         node_id: Option<NodeId>,
         modality: FocusModality,
     ) -> &[NodeId] {
+        self.bump_interaction_epoch();
         let _ = self.interaction.set_focus(node_id, modality);
         let dirty = self.interaction.last_dirty();
         if !dirty.is_empty() {

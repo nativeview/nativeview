@@ -90,10 +90,22 @@ final class NveViewStyle {
         tv.setTextColor(Rgba.toArgb(st.color));
         tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, st.fontSize);  // sanitized by SceneSemantics
         tv.setTypeface(NveTextMeasurer.typeface(st.fontWeight, st.italic));
+        applyParagraphLayout(tv, st.align, NveRuntimeAbi.BASE_DIR_AUTO);
+    }
+
+    static void applyParagraphLayout(TextView tv, int align, int baseDirection) {
+        if (baseDirection == NveRuntimeAbi.BASE_DIR_RTL) {
+            tv.setTextDirection(View.TEXT_DIRECTION_RTL);
+        } else if (baseDirection == NveRuntimeAbi.BASE_DIR_LTR) {
+            tv.setTextDirection(View.TEXT_DIRECTION_LTR);
+        } else {
+            tv.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+        }
         final int h;
-        switch (st.align) {
+        switch (align) {
             case NveTables.Values.TextAlign.CENTER: h = Gravity.CENTER_HORIZONTAL; break;
-            case NveTables.Values.TextAlign.RIGHT:
+            case NveTables.Values.TextAlign.LEFT: h = Gravity.LEFT; break;
+            case NveTables.Values.TextAlign.RIGHT: h = Gravity.RIGHT; break;
             case NveTables.Values.TextAlign.END: h = Gravity.END; break;
             default: h = Gravity.START; break;
         }
@@ -122,6 +134,7 @@ final class NveViewStyle {
             final float sizePx = (Float.isFinite(rawSize) && rawSize > 0f ? rawSize : SceneSemantics.DEFAULT_FONT_SIZE) * density;
             final int weight = ps.runFontWeight(idx);
             final boolean italic = ps.runFontStyle(idx) != NveTables.Values.FontStyle.NORMAL;
+            final String family = ps.runFontFamily(idx);
             final float ls = SceneSemantics.finite(ps.runLetterSpacing(idx), 0f);
             sb.setSpan(new MetricAffectingSpan() {
                 @Override
@@ -136,7 +149,7 @@ final class NveViewStyle {
 
                 private void apply(TextPaint tp) {
                     tp.setTextSize(sizePx);
-                    tp.setTypeface(NveTextMeasurer.typeface(weight, italic));
+                    tp.setTypeface(NveTextMeasurer.typeface(weight, italic, family));
                     if (ls != 0f && sizePx > 0f) tp.setLetterSpacing((ls * density) / sizePx);
                 }
             }, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);

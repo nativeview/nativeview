@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use cosmic_text::SwashContent;
-use nve_abi::{ColorRgba, NveTextRun, TextRunFlags};
+use nve_abi::{ColorRgba, TextRunFlags, Xxh64Hasher};
 use nve_engine::LayoutRect;
 use nve_tables::tables::TextDecoration;
 
@@ -17,21 +17,43 @@ use crate::raster::{
 use crate::retained::paragraph_arena::SceneParagraph;
 use crate::text::CosmicTextEngine;
 use crate::text_cache::{
-    line_align_offset_logical, sanitize_font_size, sanitize_font_weight, sanitize_scale,
-    wrap_width_from_rect, CachedGlyphImage,
+    canonical_f32, line_align_offset_logical, sanitize_font_size, sanitize_font_weight,
+    sanitize_scale, wrap_width_from_rect, CachedGlyphImage,
 };
 use crate::FOCUS_RING_COLOR;
+
+type PositionedParagraphGlyph = (i32, i32, u32, u32, SwashContent, Arc<[u8]>, ColorRgba);
+
+/// Bounded software-paint cache entry for one shaped & rasterized multi-run [`SceneParagraph`].
+#[derive(Debug, Clone)]
+pub(crate) struct CachedParagraphPaint {
+    paint_hash: u64,
+    width_bits: u32,
+    scale_bits: u32,
+    bg_rects: Vec<(LayoutRect, ColorRgba)>,
+    decor_rects: Vec<(LayoutRect, ColorRgba)>,
+    focus_rects: Vec<LayoutRect>,
+    positioned: Vec<PositionedParagraphGlyph>,
+}
+
+#[inline]
+fn para_paint_cache_key(paint_hash: u64, width_bits: u32, scale_bits: u32) -> u64 {
+    let mut h = Xxh64Hasher::new(0x5041_494E);
+    h.update(&paint_hash.to_le_bytes());
+    h.update_u32(width_bits);
+    h.update_u32(scale_bits);
+    h.digest()
+}
 
 /// Appends background, underline, strikethrough, and focus rects for one laid-out visual line.
 #[allow(clippy::too_many_arguments)]
 fn collect_line_span_rects(
     glyphs: &[cosmic_text::LayoutGlyph],
-    runs: &[NveTextRun],
+    para: &SceneParagraph,
     align_x: f32,
     line_top: f32,
     line_y: f32,
     line_height: f32,
-    focused_run_bits: u128,
     bg_rects: &mut Vec<(LayoutRect, ColorRgba)>,
     decor_rects: &mut Vec<(LayoutRect, ColorRgba)>,
     focus_rects: &mut Vec<LayoutRect>,
@@ -39,7 +61,7 @@ fn collect_line_span_rects(
     let mut i = 0usize;
     while i < glyphs.len() {
         let run_idx = glyphs[i].metadata;
-        let Some(run) = runs.get(run_idx) else {
+        let Some(run) = para.runs.get(run_idx) else {
             i += 1;
             continue;
         };
@@ -97,7 +119,7 @@ fn collect_line_span_rects(
                     ));
                 }
             }
-            if run_idx < 128 && ((focused_run_bits >> run_idx) & 1) != 0 {
+            if para.is_run_focused(run_idx) {
                 focus_rects.push(LayoutRect {
                     x: (x0 - 1.0).max(0.0),
                     y: line_top,
@@ -268,96 +290,148 @@ impl CosmicTextEngine {
             return;
         }
 
-        let view = para.as_view();
-        let wrap_w = wrap_width_from_rect(rect.width);
         let opacity_clamped = opacity.clamp(0.0, 1.0);
         let opacity_u32 = (opacity_clamped * 255.0).round() as u32;
+        let width_bits = canonical_f32(rect.width).to_bits();
+        let scale_bits = canonical_f32(scale).to_bits();
+        let cache_key = para_paint_cache_key(para.paint_hash, width_bits, scale_bits);
 
-        let mut bg_rects = Vec::new();
-        let mut decor_rects = Vec::new();
-        let mut focus_rects = Vec::new();
-        let mut positioned = Vec::new();
-
-        {
-            let mut font_system = self.lock_font_system();
-            let Some(buffer) = build_paragraph_buffer(&mut font_system, &view, wrap_w) else {
-                return;
-            };
-            let mut swash_cache = self
-                .swash_cache
+        let cached = {
+            let mut cache = self
+                .para_paint_cache
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            let mut glyph_images = self
-                .glyph_images
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            cache
+                .get_mut(&cache_key)
+                .filter(|entry| {
+                    entry.paint_hash == para.paint_hash
+                        && entry.width_bits == width_bits
+                        && entry.scale_bits == scale_bits
+                })
+                .cloned()
+        };
 
-            for (line_idx, layout_run) in buffer.layout_runs().enumerate() {
-                if view.max_lines > 0 && line_idx >= view.max_lines as usize {
-                    break;
-                }
-                let align_x = line_align_offset_logical(align, rect.width, layout_run.line_w);
-                collect_line_span_rects(
-                    layout_run.glyphs,
-                    &para.runs,
-                    align_x,
-                    layout_run.line_top,
-                    layout_run.line_y,
-                    layout_run.line_height,
-                    para.focused_run_bits,
-                    &mut bg_rects,
-                    &mut decor_rects,
-                    &mut focus_rects,
-                );
-                for glyph in layout_run.glyphs {
-                    let Some(run) = para.runs.get(glyph.metadata) else {
-                        continue;
-                    };
-                    if run.run_flags.contains(TextRunFlags::HIDDEN) {
-                        continue;
+        let shaped = if let Some(hit) = cached {
+            hit
+        } else {
+            let view = para.as_view();
+            let wrap_w = wrap_width_from_rect(rect.width);
+            let mut bg_rects = Vec::new();
+            let mut decor_rects = Vec::new();
+            let mut focus_rects = Vec::new();
+            let mut positioned = Vec::new();
+
+            {
+                let mut font_system = self.lock_font_system();
+                let Some(buffer) = build_paragraph_buffer(&mut font_system, &view, wrap_w) else {
+                    return;
+                };
+                let mut swash_cache = self
+                    .swash_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let mut glyph_images = self
+                    .glyph_images
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+
+                for (line_idx, layout_run) in buffer.layout_runs().enumerate() {
+                    if view.max_lines > 0 && line_idx >= view.max_lines as usize {
+                        break;
                     }
-                    let color = ColorRgba::from_u32(run.color);
-                    if color.a == 0 {
-                        continue;
-                    }
-                    let vshift =
-                        vertical_align_shift(run.vertical_align, sanitize_font_size(run.font_size));
-                    let origin_px = (align_x * scale, (layout_run.line_y + vshift) * scale);
-                    let physical = glyph.physical(origin_px, scale);
-                    let cached_img = if let Some(hit) = glyph_images.get_mut(&physical.cache_key) {
-                        hit.clone()
-                    } else {
-                        let built = swash_cache
-                            .get_image_uncached(&mut font_system, physical.cache_key)
-                            .filter(|img| img.placement.width > 0 && img.placement.height > 0)
-                            .map(|img| CachedGlyphImage {
-                                left: img.placement.left,
-                                top: img.placement.top,
-                                width: img.placement.width,
-                                height: img.placement.height,
-                                content: img.content,
-                                data: Arc::from(img.data.as_slice()),
-                            });
-                        let bytes = 64 + built.as_ref().map_or(0, |b| b.data.len());
-                        glyph_images.insert(physical.cache_key, built.clone(), bytes);
-                        built
-                    };
-                    if let Some(img) = cached_img {
-                        positioned.push((
-                            physical.x + img.left,
-                            physical.y - img.top,
-                            img.width,
-                            img.height,
-                            img.content,
-                            img.data,
-                            color,
-                        ));
+                    let align_x = line_align_offset_logical(align, rect.width, layout_run.line_w);
+                    collect_line_span_rects(
+                        layout_run.glyphs,
+                        para,
+                        align_x,
+                        layout_run.line_top,
+                        layout_run.line_y,
+                        layout_run.line_height,
+                        &mut bg_rects,
+                        &mut decor_rects,
+                        &mut focus_rects,
+                    );
+                    for glyph in layout_run.glyphs {
+                        let Some(run) = para.runs.get(glyph.metadata) else {
+                            continue;
+                        };
+                        if run.run_flags.contains(TextRunFlags::HIDDEN) {
+                            continue;
+                        }
+                        let color = ColorRgba::from_u32(run.color);
+                        if color.a == 0 {
+                            continue;
+                        }
+                        let vshift = vertical_align_shift(
+                            run.vertical_align,
+                            sanitize_font_size(run.font_size),
+                        );
+                        let origin_px = (align_x * scale, (layout_run.line_y + vshift) * scale);
+                        let physical = glyph.physical(origin_px, scale);
+                        let cached_img =
+                            if let Some(hit) = glyph_images.get_mut(&physical.cache_key) {
+                                hit.clone()
+                            } else {
+                                let built = swash_cache
+                                    .get_image_uncached(&mut font_system, physical.cache_key)
+                                    .filter(|img| {
+                                        img.placement.width > 0 && img.placement.height > 0
+                                    })
+                                    .map(|img| CachedGlyphImage {
+                                        left: img.placement.left,
+                                        top: img.placement.top,
+                                        width: img.placement.width,
+                                        height: img.placement.height,
+                                        content: img.content,
+                                        data: Arc::from(img.data.as_slice()),
+                                    });
+                                let bytes = 64 + built.as_ref().map_or(0, |b| b.data.len());
+                                glyph_images.insert(physical.cache_key, built.clone(), bytes);
+                                built
+                            };
+                        if let Some(img) = cached_img {
+                            positioned.push((
+                                physical.x + img.left,
+                                physical.y - img.top,
+                                img.width,
+                                img.height,
+                                img.content,
+                                img.data,
+                                color,
+                            ));
+                        }
                     }
                 }
             }
-        }
 
-        for &(r, bg) in &bg_rects {
+            let approx_bytes = 96
+                + bg_rects.len() * 24
+                + decor_rects.len() * 24
+                + focus_rects.len() * 16
+                + positioned.len() * 48;
+            let entry = Arc::new(CachedParagraphPaint {
+                paint_hash: para.paint_hash,
+                width_bits,
+                scale_bits,
+                bg_rects,
+                decor_rects,
+                focus_rects,
+                positioned,
+            });
+            let mut cache = self
+                .para_paint_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            cache.insert(cache_key, Arc::clone(&entry), approx_bytes);
+            entry
+        };
+
+        let bg_rects = &shaped.bg_rects;
+        let decor_rects = &shaped.decor_rects;
+        let focus_rects = &shaped.focus_rects;
+        let positioned = &shaped.positioned;
+
+        for &(r, bg) in bg_rects {
             fill_clamped_logical_rect(
                 buf,
                 rect,
@@ -374,7 +448,7 @@ impl CosmicTextEngine {
 
         let stride = buf_w as usize;
         let pixels = buf.pixels_mut();
-        for (px, py, gw_u32, gh_u32, content, data, color) in &positioned {
+        for (px, py, gw_u32, gh_u32, content, data, color) in positioned {
             let base_alpha = ((color.a as f32) * opacity_clamped).round() as u32;
             if base_alpha == 0 && opacity_u32 == 0 {
                 continue;
@@ -438,7 +512,7 @@ impl CosmicTextEngine {
             }
         }
 
-        for &(r, fg) in &decor_rects {
+        for &(r, fg) in decor_rects {
             fill_clamped_logical_rect(
                 buf,
                 rect,
@@ -452,7 +526,7 @@ impl CosmicTextEngine {
                 max_y,
             );
         }
-        for &r in &focus_rects {
+        for &r in focus_rects {
             stroke_focus_box_software(
                 buf,
                 rect,
@@ -494,12 +568,11 @@ impl CosmicTextEngine {
             let align_x = line_align_offset_logical(align, box_width, layout_run.line_w);
             collect_line_span_rects(
                 layout_run.glyphs,
-                &para.runs,
+                para,
                 align_x,
                 layout_run.line_top,
                 layout_run.line_y,
                 layout_run.line_height,
-                para.focused_run_bits,
                 &mut out.bg_rects,
                 &mut out.decor_rects,
                 &mut out.focus_rects,

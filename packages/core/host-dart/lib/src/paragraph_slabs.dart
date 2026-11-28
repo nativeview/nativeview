@@ -22,6 +22,15 @@ const int lineHeightPercent = 1;
 /// `NveTextRun.line_height_unit`: `normal` (the font's own line height).
 const int lineHeightAuto = 2;
 
+/// `NveParagraphSpan.base_direction`: infer from first strong character (`NVE_BASE_DIR_AUTO`).
+const int baseDirAuto = 0;
+
+/// `NveParagraphSpan.base_direction`: explicit left-to-right (`NVE_BASE_DIR_LTR`).
+const int baseDirLtr = 1;
+
+/// `NveParagraphSpan.base_direction`: explicit right-to-left (`NVE_BASE_DIR_RTL`).
+const int baseDirRtl = 2;
+
 /// Decoded `NveParagraphSpan` descriptor.
 final class ParagraphSpan {
   const ParagraphSpan({

@@ -405,12 +405,13 @@ final class NveScenePainter {
     if (runKeys.isEmpty) {
       return;
     }
-    final key = _ParagraphKey(runKeys, align, maxLines, rect.width);
+    final dir = span.baseDirection == baseDirRtl ? TextDirection.rtl : TextDirection.ltr;
+    final key = _ParagraphKey(runKeys, align, dir, maxLines, rect.width);
     _usedParagraphs.add(key);
     final painter = _paragraphs[key] ??= TextPainter(
       text: TextSpan(children: [for (final rk in runKeys) rk.toSpan()]),
       textAlign: align,
-      textDirection: TextDirection.ltr,
+      textDirection: dir,
       maxLines: maxLines == null || maxLines == 0 ? null : maxLines,
       ellipsis: maxLines == null || maxLines == 0 ? null : '…',
     )..layout(maxWidth: math.max(0.0, rect.width + 0.5));
@@ -522,10 +523,11 @@ final class _RunKey {
 }
 
 final class _ParagraphKey {
-  _ParagraphKey(this.runs, this.align, this.maxLines, this.width);
+  _ParagraphKey(this.runs, this.align, this.textDirection, this.maxLines, this.width);
 
   final List<_RunKey> runs;
   final TextAlign align;
+  final TextDirection textDirection;
   final int? maxLines;
   final double width;
 
@@ -533,6 +535,7 @@ final class _ParagraphKey {
   bool operator ==(Object other) {
     if (other is! _ParagraphKey ||
         other.align != align ||
+        other.textDirection != textDirection ||
         other.maxLines != maxLines ||
         other.width != width ||
         other.runs.length != runs.length) {
@@ -545,7 +548,7 @@ final class _ParagraphKey {
   }
 
   @override
-  int get hashCode => Object.hash(Object.hashAll(runs), align, maxLines, width);
+  int get hashCode => Object.hash(Object.hashAll(runs), align, textDirection, maxLines, width);
 }
 
 final class _TextKey {

@@ -146,3 +146,72 @@ fn yoga_attaches_measure_on_late_text_content_and_syncs_inline_to_box_and_direct
         .expect("late_box span");
     assert_eq!(span.base_direction, nve_abi::NVE_BASE_DIR_RTL);
 }
+
+#[test]
+fn yoga_detach_parent_text_content_without_root_direction_change_promotes_child_and_grandchild() {
+    if !YogaLayoutEngine::is_available() {
+        return;
+    }
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut yoga = YogaLayoutEngine::new().expect("yoga engine");
+    let vp = Viewport {
+        width: 400.0,
+        height: 240.0,
+        scale_factor: 1.0,
+    };
+
+    // Tree 1: `p(TextContent) -> c(TextContent) -> g(TextContent)`
+    // Tree 2: `p2(TextContent) -> w(plain wrapper) -> g2(sized box)`
+    let (p, c, g, p2, w, g2) = {
+        let mut tx = store.tx();
+        let p = tx.create();
+        let c = tx.create();
+        let g = tx.create();
+        let p2 = tx.create();
+        let w = tx.create();
+        let g2 = tx.create();
+        tx.set_children(NodeId::ROOT, &[p, p2]);
+        tx.set_children(p, &[c]);
+        tx.set_children(c, &[g]);
+        tx.edit::<TextContent>(p).text("Outer ");
+        tx.edit::<TextContent>(c).text("Promoted ");
+        tx.edit::<TextContent>(g).text("Leaf");
+
+        tx.set_children(p2, &[w]);
+        tx.set_children(w, &[g2]);
+        tx.edit::<TextContent>(p2).text("Host ");
+        tx.edit::<Layout>(g2)
+            .width(Length::points(72.0))
+            .height(Length::points(28.0));
+        tx.commit_into(&mut changes);
+        (p, c, g, p2, w, g2)
+    };
+    yoga.sync_changes(&store, &changes);
+    assert!(yoga.compute_layout(&store, NodeId::ROOT, vp));
+    assert!(yoga.layout_of(c).is_none());
+    assert!(yoga.layout_of(w).is_none());
+    assert!(yoga.layout_of(g2).is_none());
+
+    // Detach `TextContent` from `p` and `p2` WITHOUT mutating `ROOT` direction or children.
+    {
+        let mut tx = store.tx();
+        tx.detach::<TextContent>(p);
+        tx.detach::<TextContent>(p2);
+        tx.commit_into(&mut changes);
+    }
+    yoga.sync_changes(&store, &changes);
+    assert!(yoga.compute_layout(&store, NodeId::ROOT, vp));
+
+    let cr = yoga.layout_of(c).expect("promoted child paragraph C must receive Yoga layout");
+    assert!(cr.width > 30.0 && cr.height > 10.0, "got {cr:?}");
+    assert!(yoga.layout_of(g).is_none(), "G stays inline under promoted paragraph C");
+    assert_eq!(
+        yoga.paragraphs().and_then(|ps| ps.paragraph_text_str(&store, c)),
+        Some("Promoted Leaf")
+    );
+    let wr = yoga.layout_of(w).expect("direct wrapper W must receive Yoga layout");
+    assert!(wr.width >= 72.0 && wr.height >= 28.0, "got {wr:?}");
+    let g2r = yoga.layout_of(g2).expect("grandchild G2 must receive Yoga layout");
+    assert!((g2r.width - 72.0).abs() < 0.5 && (g2r.height - 28.0).abs() < 0.5, "got {g2r:?}");
+}

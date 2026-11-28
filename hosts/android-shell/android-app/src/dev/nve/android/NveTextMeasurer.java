@@ -3,9 +3,12 @@ package dev.nve.android;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.os.Build;
+import android.text.Layout;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.StaticLayout;
+import android.text.TextDirectionHeuristic;
+import android.text.TextDirectionHeuristics;
 import android.text.TextPaint;
 import android.text.style.MetricAffectingSpan;
 
@@ -62,9 +65,12 @@ final class NveTextMeasurer implements NativeRuntime.TextMeasurer {
             float[] fontSizes,
             int[] fontWeights,
             int[] fontStyles,
+            String[] fontFamilies,
             float[] letterSpacings,
             float[] lineHeights,
             int[] lineHeightUnits,
+            int textAlign,
+            int baseDirection,
             int maxLines,
             int whiteSpace,
             int wordBreak,
@@ -76,15 +82,16 @@ final class NveTextMeasurer implements NativeRuntime.TextMeasurer {
             return;
         }
         final float baseSize = Float.isFinite(fontSizes[0]) && fontSizes[0] > 0f ? fontSizes[0] : SceneSemantics.DEFAULT_FONT_SIZE;
+        final String baseFamily = fontFamilies != null && fontFamilies.length > 0 ? fontFamilies[0] : "";
         paint.setTextSize(baseSize);
-        paint.setTypeface(typeface(fontWeights[0], fontStyles[0] != NveTables.Values.FontStyle.NORMAL));
+        paint.setTypeface(typeface(fontWeights[0], fontStyles[0] != NveTables.Values.FontStyle.NORMAL, baseFamily));
         if (text.isEmpty()) {
             out[0] = 0f;
             out[1] = (float) Math.ceil(paint.getFontMetrics(null));
             return;
         }
         final SpannableStringBuilder sb = buildSpannable(
-                text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, letterSpacings);
+                text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, fontFamilies, letterSpacings);
         final boolean noWrap = whiteSpace == NveTables.Values.WhiteSpace.NO_WRAP
                 || whiteSpace == NveTables.Values.WhiteSpace.PRE;
         final float wrapAt;
@@ -97,6 +104,8 @@ final class NveTextMeasurer implements NativeRuntime.TextMeasurer {
         }
         final int wrap = (int) Math.max(1f, Math.min(MAX_WRAP, (float) Math.ceil(wrapAt)));
         final StaticLayout.Builder b = StaticLayout.Builder.obtain(sb, 0, sb.length(), paint, wrap)
+                .setAlignment(layoutAlignment(textAlign, baseDirection))
+                .setTextDirection(textDirection(baseDirection))
                 .setIncludePad(false);
         if (maxLines > 0) b.setMaxLines(maxLines);
         final StaticLayout layout = b.build();
@@ -116,9 +125,12 @@ final class NveTextMeasurer implements NativeRuntime.TextMeasurer {
             float[] fontSizes,
             int[] fontWeights,
             int[] fontStyles,
+            String[] fontFamilies,
             float[] letterSpacings,
             float[] lineHeights,
             int[] lineHeightUnits,
+            int textAlign,
+            int baseDirection,
             int maxLines,
             int whiteSpace,
             int wordBreak,
@@ -130,16 +142,19 @@ final class NveTextMeasurer implements NativeRuntime.TextMeasurer {
             return 0;
         }
         final float baseSize = Float.isFinite(fontSizes[0]) && fontSizes[0] > 0f ? fontSizes[0] : SceneSemantics.DEFAULT_FONT_SIZE;
+        final String baseFamily = fontFamilies != null && fontFamilies.length > 0 ? fontFamilies[0] : "";
         paint.setTextSize(baseSize);
-        paint.setTypeface(typeface(fontWeights[0], fontStyles[0] != NveTables.Values.FontStyle.NORMAL));
+        paint.setTypeface(typeface(fontWeights[0], fontStyles[0] != NveTables.Values.FontStyle.NORMAL, baseFamily));
         final SpannableStringBuilder sb = buildSpannable(
-                text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, letterSpacings);
+                text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, fontFamilies, letterSpacings);
         final boolean noWrap = whiteSpace == NveTables.Values.WhiteSpace.NO_WRAP
                 || whiteSpace == NveTables.Values.WhiteSpace.PRE;
         final float wrapAt = (noWrap || !Float.isFinite(boxWidth) || boxWidth <= 0f || boxWidth >= MAX_WRAP)
                 ? MAX_WRAP : boxWidth;
         final int wrap = (int) Math.max(1f, Math.min(MAX_WRAP, (float) Math.ceil(wrapAt)));
         final StaticLayout.Builder b = StaticLayout.Builder.obtain(sb, 0, sb.length(), paint, wrap)
+                .setAlignment(layoutAlignment(textAlign, baseDirection))
+                .setTextDirection(textDirection(baseDirection))
                 .setIncludePad(false);
         if (maxLines > 0) b.setMaxLines(maxLines);
         final StaticLayout layout = b.build();
@@ -168,6 +183,7 @@ final class NveTextMeasurer implements NativeRuntime.TextMeasurer {
             float[] fontSizes,
             int[] fontWeights,
             int[] fontStyles,
+            String[] fontFamilies,
             float[] letterSpacings) {
         final SpannableStringBuilder sb = new SpannableStringBuilder(text);
         final int len = text.length();
@@ -179,6 +195,7 @@ final class NveTextMeasurer implements NativeRuntime.TextMeasurer {
                     ? fontSizes[k] : SceneSemantics.DEFAULT_FONT_SIZE;
             final int weight = fontWeights[k];
             final boolean italic = fontStyles[k] != NveTables.Values.FontStyle.NORMAL;
+            final String family = fontFamilies != null && k < fontFamilies.length ? fontFamilies[k] : "";
             final float ls = SceneSemantics.finite(letterSpacings[k], 0f);
             sb.setSpan(new MetricAffectingSpan() {
                 @Override
@@ -193,12 +210,34 @@ final class NveTextMeasurer implements NativeRuntime.TextMeasurer {
 
                 private void apply(TextPaint tp) {
                     tp.setTextSize(size);
-                    tp.setTypeface(typeface(weight, italic));
+                    tp.setTypeface(typeface(weight, italic, family));
                     if (ls != 0f && size > 0f) tp.setLetterSpacing(ls / size);
                 }
             }, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return sb;
+    }
+
+    static Layout.Alignment layoutAlignment(int textAlign, int baseDirection) {
+        final boolean rtl = baseDirection == NveRuntimeAbi.BASE_DIR_RTL;
+        switch (textAlign) {
+            case NveTables.Values.TextAlign.CENTER:
+                return Layout.Alignment.ALIGN_CENTER;
+            case NveTables.Values.TextAlign.END:
+                return Layout.Alignment.ALIGN_OPPOSITE;
+            case NveTables.Values.TextAlign.LEFT:
+                return rtl ? Layout.Alignment.ALIGN_OPPOSITE : Layout.Alignment.ALIGN_NORMAL;
+            case NveTables.Values.TextAlign.RIGHT:
+                return rtl ? Layout.Alignment.ALIGN_NORMAL : Layout.Alignment.ALIGN_OPPOSITE;
+            default:
+                return Layout.Alignment.ALIGN_NORMAL;
+        }
+    }
+
+    static TextDirectionHeuristic textDirection(int baseDirection) {
+        if (baseDirection == NveRuntimeAbi.BASE_DIR_RTL) return TextDirectionHeuristics.RTL;
+        if (baseDirection == NveRuntimeAbi.BASE_DIR_LTR) return TextDirectionHeuristics.LTR;
+        return TextDirectionHeuristics.FIRSTSTRONG_LTR;
     }
 
     private float longestWordSpanned(SpannableStringBuilder sb) {
@@ -233,10 +272,42 @@ final class NveTextMeasurer implements NativeRuntime.TextMeasurer {
 
     /** CSS weight ({@code 100..900}) and italic as an Android typeface. */
     static Typeface typeface(int weight, boolean italic) {
+        return typeface(weight, italic, null);
+    }
+
+    /** CSS {@code font-family} list, weight ({@code 100..900}), and italic as an Android typeface. */
+    static Typeface typeface(int weight, boolean italic, String fontFamily) {
+        final Typeface base = baseTypeface(fontFamily);
         if (Build.VERSION.SDK_INT >= 28) {
-            return Typeface.create(Typeface.DEFAULT, Math.max(1, Math.min(1000, weight)), italic);
+            return Typeface.create(base, Math.max(1, Math.min(1000, weight)), italic);
         }
         final int style = (weight >= 600 ? Typeface.BOLD : Typeface.NORMAL) | (italic ? Typeface.ITALIC : 0);
-        return Typeface.create(Typeface.DEFAULT, style);
+        return Typeface.create(base, style);
+    }
+
+    private static Typeface baseTypeface(String fontFamily) {
+        if (fontFamily == null || fontFamily.isEmpty()) return Typeface.DEFAULT;
+        final int comma = fontFamily.indexOf(',');
+        String token = (comma >= 0 ? fontFamily.substring(0, comma) : fontFamily).trim();
+        if (token.length() >= 2 && ((token.startsWith("\"") && token.endsWith("\""))
+                || (token.startsWith("'") && token.endsWith("'")))) {
+            token = token.substring(1, token.length() - 1).trim();
+        }
+        if (token.isEmpty()) return Typeface.DEFAULT;
+        switch (token.toLowerCase(java.util.Locale.ROOT)) {
+            case "monospace":
+            case "ui-monospace":
+                return Typeface.MONOSPACE;
+            case "serif":
+            case "ui-serif":
+                return Typeface.SERIF;
+            case "sans-serif":
+            case "ui-sans-serif":
+                return Typeface.SANS_SERIF;
+            case "system-ui":
+                return Typeface.DEFAULT;
+            default:
+                return Typeface.create(token, Typeface.NORMAL);
+        }
     }
 }

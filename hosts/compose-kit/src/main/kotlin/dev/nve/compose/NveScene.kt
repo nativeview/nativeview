@@ -41,6 +41,8 @@ data class NveTextStyle(
     val fontWeight: Int = SceneSemantics.DEFAULT_FONT_WEIGHT,
     val italic: Boolean = false,
     val align: Int = NveTables.Values.TextAlign.START,
+    val baseDirection: Int = NveRuntimeAbi.BASE_DIR_AUTO,
+    val fontFamily: String = "",
 )
 
 /** One styled run of a compiled multi-run paragraph. */
@@ -54,6 +56,7 @@ data class NveTextRun(
     val letterSpacing: Float,
     val decoration: Int,
     val hidden: Boolean,
+    val fontFamily: String = "",
 )
 
 /** `nve.text_input` state. */
@@ -428,9 +431,16 @@ object NveSceneCapture {
                     text = ps.text(pSlot)
                     val rOff = ps.runOffset(pSlot)
                     val rLen = ps.runCount(pSlot)
+                    val firstFamily = if (rLen > 0) ps.runFontFamily(rOff) else ""
+                    textStyle = textStyle.copy(
+                        align = ps.textAlign(pSlot),
+                        baseDirection = ps.baseDirection(pSlot),
+                        fontFamily = firstFamily,
+                    )
                     val rich = rLen > 1 || (rLen == 1 && (
                         (ps.runFlags(rOff) and NveRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0 ||
-                            (ps.runBackground(rOff) ushr 24) != 0
+                            (ps.runBackground(rOff) ushr 24) != 0 ||
+                            firstFamily.isNotEmpty()
                         ))
                     if (rich) {
                         runs = List(rLen) { k ->
@@ -446,6 +456,7 @@ object NveSceneCapture {
                                 letterSpacing = SceneSemantics.finite(ps.runLetterSpacing(idx), 0f),
                                 decoration = ps.runTextDecoration(idx),
                                 hidden = (ps.runFlags(idx) and NveRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0,
+                                fontFamily = ps.runFontFamily(idx),
                             )
                         }
                     }

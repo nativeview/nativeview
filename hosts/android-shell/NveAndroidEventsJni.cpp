@@ -264,6 +264,7 @@ struct MarshaledParagraph {
   jfloatArray font_sizes = nullptr;
   jintArray font_weights = nullptr;
   jintArray font_styles = nullptr;
+  jobjectArray font_families = nullptr;
   jfloatArray letter_spacings = nullptr;
   jfloatArray line_heights = nullptr;
   jintArray line_height_units = nullptr;
@@ -287,6 +288,16 @@ bool marshal_paragraph(JNIEnv* env, const NveTextParagraphView& para, bool inclu
     node_ids.reserve(run_count);
     flags.reserve(run_count);
   }
+  jclass string_cls = env->FindClass("java/lang/String");
+  if (string_cls == nullptr || env->ExceptionCheck()) return false;
+  jstring empty_str = env->NewString(nullptr, 0);
+  if (empty_str == nullptr || env->ExceptionCheck()) return false;
+  out.font_families = env->NewObjectArray(static_cast<jsize>(run_count), string_cls, empty_str);
+  env->DeleteLocalRef(string_cls);
+  if (out.font_families == nullptr || env->ExceptionCheck()) {
+    env->DeleteLocalRef(empty_str);
+    return false;
+  }
   if (run_count > 0u) {
     for (uint32_t i = 0u; i < run_count; ++i) {
       const NveTextRun& run = para.runs[i];
@@ -306,10 +317,30 @@ bool marshal_paragraph(JNIEnv* env, const NveTextParagraphView& para, bool inclu
         node_ids.push_back(static_cast<jint>(run.node_id));
         flags.push_back(static_cast<jint>(run.run_flags));
       }
+      const std::string_view fam = nve::host::run_font_family_view(para, run);
+      if (!fam.empty()) {
+        const std::u16string fam16 = nve::host::utf8_to_utf16_lossy(fam);
+        if (fam16.size() > static_cast<size_t>(std::numeric_limits<jsize>::max())) {
+          env->DeleteLocalRef(empty_str);
+          return false;
+        }
+        jstring jfam = env->NewString(reinterpret_cast<const jchar*>(fam16.data()), static_cast<jsize>(fam16.size()));
+        if (jfam == nullptr || env->ExceptionCheck()) {
+          env->DeleteLocalRef(empty_str);
+          return false;
+        }
+        env->SetObjectArrayElement(out.font_families, static_cast<jsize>(i), jfam);
+        env->DeleteLocalRef(jfam);
+        if (env->ExceptionCheck()) {
+          env->DeleteLocalRef(empty_str);
+          return false;
+        }
+      }
     }
   } else {
     u16 = nve::host::utf8_to_utf16_lossy(nve::host::str_view(para.text));
   }
+  env->DeleteLocalRef(empty_str);
   if (u16.size() > static_cast<size_t>(std::numeric_limits<jsize>::max())) return false;
   out.text = env->NewString(reinterpret_cast<const jchar*>(u16.data()), static_cast<jsize>(u16.size()));
   const auto make_ints = [&](const std::vector<jint>& v) -> jintArray {
@@ -335,13 +366,14 @@ bool marshal_paragraph(JNIEnv* env, const NveTextParagraphView& para, bool inclu
     out.flags = make_ints(flags);
   }
   return out.text != nullptr && out.starts != nullptr && out.ends != nullptr && out.font_sizes != nullptr &&
-         out.font_weights != nullptr && out.font_styles != nullptr && out.letter_spacings != nullptr &&
-         out.line_heights != nullptr && out.line_height_units != nullptr &&
+         out.font_weights != nullptr && out.font_styles != nullptr && out.font_families != nullptr &&
+         out.letter_spacings != nullptr && out.line_heights != nullptr && out.line_height_units != nullptr &&
          (!include_hit_fields || (out.node_ids != nullptr && out.flags != nullptr)) && !env->ExceptionCheck();
 }
 
 /// `NveRuntimeMeasureParagraphFn` over `NativeRuntime.TextMeasurer#measureParagraph`: preserves
-/// every run's typography (size, weight, style, letter spacing, line height) across JNI.
+/// every run's typography (size, weight, style, family, letter spacing, line height) and paragraph
+/// alignment/direction across JNI.
 void on_measure(void* ctx, const NveTextParagraphView* para, float max_width, float* out_w, float* out_h) {
   if (para == nullptr) return;
   auto* s = static_cast<AndroidSurface*>(ctx);
@@ -350,7 +382,7 @@ void on_measure(void* ctx, const NveTextParagraphView* para, float max_width, fl
     return;
   }
   with_env(s->jvm, [&](JNIEnv* env) {
-    if (env->PushLocalFrame(24) != JNI_OK) {
+    if (env->PushLocalFrame(32) != JNI_OK) {
       nve::android::clear_exception(env);
       return;
     }
@@ -360,8 +392,9 @@ void on_measure(void* ctx, const NveTextParagraphView* para, float max_width, fl
       env->SetFloatArrayRegion(s->measure_out, 0, 2, nan_out);  // a measurer that writes nothing -> 0 x 0
       if (!env->ExceptionCheck()) {
         env->CallVoidMethod(s->measurer.target, s->measurer.measure_paragraph_method, mp.text, mp.starts, mp.ends,
-                            mp.font_sizes, mp.font_weights, mp.font_styles, mp.letter_spacings, mp.line_heights,
-                            mp.line_height_units, static_cast<jint>(para->max_lines),
+                            mp.font_sizes, mp.font_weights, mp.font_styles, mp.font_families, mp.letter_spacings,
+                            mp.line_heights, mp.line_height_units, static_cast<jint>(para->text_align),
+                            static_cast<jint>(para->base_direction), static_cast<jint>(para->max_lines),
                             static_cast<jint>(para->white_space), static_cast<jint>(para->word_break),
                             static_cast<jint>(para->overflow_wrap), max_width, s->measure_out);
         if (!env->ExceptionCheck()) {
@@ -389,7 +422,7 @@ uint32_t on_hit_test(void* ctx, const NveTextParagraphView* para, float box_widt
   }
   uint32_t hit = 0u;
   with_env(s->jvm, [&](JNIEnv* env) {
-    if (env->PushLocalFrame(24) != JNI_OK) {
+    if (env->PushLocalFrame(32) != JNI_OK) {
       nve::android::clear_exception(env);
       return;
     }
@@ -397,9 +430,11 @@ uint32_t on_hit_test(void* ctx, const NveTextParagraphView* para, float box_widt
     if (marshal_paragraph(env, *para, true, mp)) {
       const jint res = env->CallIntMethod(
           s->measurer.target, s->measurer.hit_test_paragraph_method, mp.text, mp.starts, mp.ends, mp.node_ids,
-          mp.flags, mp.font_sizes, mp.font_weights, mp.font_styles, mp.letter_spacings, mp.line_heights,
-          mp.line_height_units, static_cast<jint>(para->max_lines), static_cast<jint>(para->white_space),
-          static_cast<jint>(para->word_break), static_cast<jint>(para->overflow_wrap), box_width, x, y);
+          mp.flags, mp.font_sizes, mp.font_weights, mp.font_styles, mp.font_families, mp.letter_spacings,
+          mp.line_heights, mp.line_height_units, static_cast<jint>(para->text_align),
+          static_cast<jint>(para->base_direction), static_cast<jint>(para->max_lines),
+          static_cast<jint>(para->white_space), static_cast<jint>(para->word_break),
+          static_cast<jint>(para->overflow_wrap), box_width, x, y);
       if (!env->ExceptionCheck()) hit = static_cast<uint32_t>(res);
     }
     nve::android::clear_exception(env);
@@ -493,14 +528,14 @@ JNIEXPORT jint JNICALL Java_dev_nve_host_NativeRuntime_setTextMeasurer(JNIEnv* e
     s->last_error = "failed resolving TextMeasurer class";
     return NVE_RUNTIME_INVALID_ARG;
   }
-  jmethodID measure_mid =
-      env->GetMethodID(cls, "measureParagraph", "(Ljava/lang/String;[I[I[F[I[I[F[F[IIIIIF[F)V");
+  jmethodID measure_mid = env->GetMethodID(
+      cls, "measureParagraph", "(Ljava/lang/String;[I[I[F[I[I[Ljava/lang/String;[F[F[IIIIIIIF[F)V");
   if (measure_mid == nullptr || env->ExceptionCheck()) {
     clear_exception(env);
     measure_mid = nullptr;
   }
-  jmethodID hit_mid =
-      env->GetMethodID(cls, "hitTestParagraph", "(Ljava/lang/String;[I[I[I[I[F[I[I[F[F[IIIIIFFF)I");
+  jmethodID hit_mid = env->GetMethodID(
+      cls, "hitTestParagraph", "(Ljava/lang/String;[I[I[I[I[F[I[I[Ljava/lang/String;[F[F[IIIIIIIFFF)I");
   if (hit_mid == nullptr || env->ExceptionCheck()) {
     clear_exception(env);
     hit_mid = nullptr;

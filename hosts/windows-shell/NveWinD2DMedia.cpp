@@ -116,6 +116,10 @@ void D2DPaintCache::release() noexcept {
   for (auto& [key, b] : bitmaps_) b.bitmap->Release();
   bitmaps_.clear();
   lru_.clear();
+  for (auto& [key, br] : run_brushes_) {
+    if (br != nullptr) br->Release();
+  }
+  run_brushes_.clear();
   for (auto& [id, l] : layouts_) l.layout->Release();
   layouts_.clear();
   if (wic_ != nullptr) wic_->Release();
@@ -125,14 +129,21 @@ void D2DPaintCache::release() noexcept {
   target_ = nullptr;
 }
 
+void D2DPaintCache::bind_target(ID2D1RenderTarget* rt) noexcept {
+  if (rt == target_) return;  // target-owned resources belong to one render target
+  for (auto& [key, b] : bitmaps_) b.bitmap->Release();
+  bitmaps_.clear();
+  lru_.clear();
+  for (auto& [key, br] : run_brushes_) {
+    if (br != nullptr) br->Release();
+  }
+  run_brushes_.clear();
+  target_ = rt;
+}
+
 ID2D1Bitmap* D2DPaintCache::bitmap(ID2D1RenderTarget* rt, const WinImageSource& src) {
   if (rt == nullptr || src.empty()) return nullptr;
-  if (rt != target_) {  // bitmaps belong to one target
-    for (auto& [key, b] : bitmaps_) b.bitmap->Release();
-    bitmaps_.clear();
-    lru_.clear();
-    target_ = rt;
-  }
+  bind_target(rt);
   if (const auto it = bitmaps_.find(src.key); it != bitmaps_.end()) {
     lru_.splice(lru_.begin(), lru_, it->second.at);
     return it->second.bitmap;
@@ -217,6 +228,30 @@ IDWriteTextLayout* D2DPaintCache::layout(const DirectWriteTextMeasurer& m, uint3
   layouts_.emplace(node, Layout{fresh, std::string(text), style, std::vector<WinTextRun>(runs.begin(), runs.end()),
                                 width, height});
   return fresh;
+}
+
+ID2D1SolidColorBrush* D2DPaintCache::solid_brush(ID2D1RenderTarget* rt, uint32_t rgba, float alpha) {
+  if (rt == nullptr) return nullptr;
+  bind_target(rt);
+  const float clamped_alpha = std::clamp(alpha, 0.0f, 1.0f);
+  const uint32_t scaled_a =
+      static_cast<uint32_t>(std::lround(static_cast<float>((rgba >> 24u) & 0xFFu) * clamped_alpha)) & 0xFFu;
+  const uint32_t key = (rgba & 0x00FFFFFFu) | (scaled_a << 24u);
+  if (const auto it = run_brushes_.find(key); it != run_brushes_.end()) {
+    return it->second;
+  }
+  if (run_brushes_.size() >= 256u) {
+    for (auto& [k, br] : run_brushes_) {
+      if (br != nullptr) br->Release();
+    }
+    run_brushes_.clear();
+  }
+  ID2D1SolidColorBrush* br = nullptr;
+  if (FAILED(rt->CreateSolidColorBrush(d2d_internal::to_d2d(rgba, clamped_alpha), &br)) || br == nullptr) {
+    return nullptr;
+  }
+  run_brushes_.emplace(key, br);
+  return br;
 }
 
 void D2DPaintCache::prune(const NveWinVisualTree& tree) {

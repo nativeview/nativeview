@@ -16,7 +16,7 @@ use nve_tables::tables::{
 use nve_tables::transform::Transform2D;
 
 use super::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
-use super::paragraph_arena::{compute_focused_run_bits, is_plain_single_run_paragraph};
+use super::paragraph_arena::{has_focused_inline_run, is_plain_single_run_paragraph};
 use super::property_tree::{
     ClipNode, EffectNode, ScrollPropIdx, ScrollPropertyNode, TransformNode, TF_BACKDROP_SCRIM,
     TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER, TF_SHOW_SCROLLBARS,
@@ -301,7 +301,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             {
                 let runs = paragraph_runs(&view);
                 if !runs.is_empty() && !paragraph_text_str(&view).is_empty() {
-                    let focused_bits = compute_focused_run_bits(
+                    let has_focused = has_focused_inline_run(
                         self.store,
                         id,
                         runs,
@@ -313,7 +313,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
                         id,
                         &view,
                         resolved_text,
-                        focused_bits,
+                        has_focused,
                         text_color_hooked,
                     ) {
                         let (cl, ct, cr, cb) = paragraph_content_insets(self.store, id, width);
@@ -326,9 +326,11 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
                         let para_slot = arenas.alloc_paragraph_slot();
                         let entry = &mut arenas.paragraphs[para_slot as usize];
                         entry.update_from_view(
+                            self.store,
+                            id,
                             &view,
                             span,
-                            focused_bits,
+                            self.focus.focused_node,
                             text_color_hooked.then_some((id, resolved_text.text_color)),
                         );
                         let paint_hash = entry.paint_hash;

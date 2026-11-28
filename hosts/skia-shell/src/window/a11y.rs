@@ -283,12 +283,20 @@ impl<A: DesktopApp> DesktopSession<A> {
                 if is_disabled {
                     return Ok(false);
                 }
-                let (cx, cy) = self
-                    .replica
-                    .backend()
-                    .layout_tree()
-                    .layout_of(target)
-                    .map_or((0.0, 0.0), |r| (r.x + r.width * 0.5, r.y + r.height * 0.5));
+                let store = self.replica.store();
+                let backend = self.replica.backend();
+                let rect = if store.is_inline(target) {
+                    backend.owner_paragraph(target).and_then(|p| {
+                        backend
+                            .inline_node_bounds(store, p, target)
+                            .or_else(|| backend.visual_rect_of(store, p))
+                    })
+                } else {
+                    backend
+                        .visual_rect_of(store, target)
+                        .or_else(|| backend.layout_tree().layout_of(target))
+                };
+                let (cx, cy) = rect.map_or((0.0, 0.0), |r| (r.x + r.width * 0.5, r.y + r.height * 0.5));
                 let mut events = EventBatchBuf::with_capacity(1, 0);
                 events.push_press(self.surface_id, target, TimestampUs(now_us()), cx, cy);
                 self.dispatch_and_redraw(&events)?;

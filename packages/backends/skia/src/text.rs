@@ -35,6 +35,8 @@ const MAX_GLYPH_IMAGE_CACHE_ENTRIES: usize = 4096;
 const MAX_GLYPH_IMAGE_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PARA_HIT_CACHE_ENTRIES: usize = 512;
 const MAX_PARA_HIT_CACHE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_PARA_PAINT_CACHE_ENTRIES: usize = 256;
+const MAX_PARA_PAINT_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
 /// Thread-safe text shaping, measurement, and antialiased glyph rasterization engine
 /// backed by `cosmic-text` (HarfBuzz + `fontdb` + `swash`), with automatic fallback to the
@@ -47,6 +49,8 @@ pub struct CosmicTextEngine {
     shaped_cache: Mutex<SlabLru<u64, ShapedCacheEntry, IdentityU64BuildHasher>>,
     pub(crate) para_hit_cache:
         Mutex<SlabLru<u64, crate::text_paragraph::CachedParagraphHitLayout, IdentityU64BuildHasher>>,
+    pub(crate) para_paint_cache:
+        Mutex<SlabLru<u64, Arc<crate::text_paragraph::CachedParagraphPaint>, IdentityU64BuildHasher>>,
     has_system_fonts: bool,
     loaded_font_count: usize,
     #[cfg(test)]
@@ -116,6 +120,12 @@ impl CosmicTextEngine {
                 64,
                 IdentityU64BuildHasher,
             )),
+            para_paint_cache: Mutex::new(SlabLru::with_initial_capacity_and_hasher(
+                MAX_PARA_PAINT_CACHE_ENTRIES,
+                MAX_PARA_PAINT_CACHE_BYTES,
+                64,
+                IdentityU64BuildHasher,
+            )),
             has_system_fonts,
             loaded_font_count,
             #[cfg(test)]
@@ -132,6 +142,7 @@ impl CosmicTextEngine {
         drop(engine.measure_cache.lock());
         drop(engine.shaped_cache.lock());
         drop(engine.para_hit_cache.lock());
+        drop(engine.para_paint_cache.lock());
         engine
     }
 
@@ -167,6 +178,9 @@ impl CosmicTextEngine {
             guard.image_cache.clear();
         }
         if let Ok(mut guard) = self.para_hit_cache.lock() {
+            guard.clear();
+        }
+        if let Ok(mut guard) = self.para_paint_cache.lock() {
             guard.clear();
         }
     }

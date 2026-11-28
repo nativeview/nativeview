@@ -13,7 +13,11 @@ use super::ParagraphStore;
 impl ParagraphStore {
     /// Unlinks and frees `id`'s compiled paragraph span in O(1) via swap-remove without traversing
     /// descendants (safe to call from inside [`Self::sync_subtree_inline_transitions`]).
-    fn unlink_paragraph_span(&mut self, store: &NodeStore, id: NodeId) -> bool {
+    ///
+    /// Leaves `was_inline` and `inline_to_box` untouched so [`Self::sync_subtree_inline_transitions`]
+    /// remains the single source of truth for subtree `inline -> box` transitions and promoted
+    /// descendant paragraph roots.
+    fn unlink_paragraph_span(&mut self, id: NodeId) -> bool {
         let idx = id.index();
         if idx >= self.node_to_para.len() {
             return false;
@@ -33,14 +37,12 @@ impl ParagraphStore {
         let run_len = old_run_span.len() as usize;
         for k in 0..run_len {
             let rid = self.runs.data()[run_start + k].node_id;
-            if rid != id && !rid.is_null() && rid.index() < self.owner_paragraph.len() {
-                if self.owner_paragraph[rid.index()] == id {
-                    self.owner_paragraph[rid.index()] = NodeId::NULL;
-                }
-                if store.is_live(rid) && !store.is_inline(rid) && self.was_inline[rid.index()] {
-                    self.was_inline[rid.index()] = false;
-                    self.inline_to_box.push(rid);
-                }
+            if rid != id
+                && !rid.is_null()
+                && rid.index() < self.owner_paragraph.len()
+                && self.owner_paragraph[rid.index()] == id
+            {
+                self.owner_paragraph[rid.index()] = NodeId::NULL;
             }
         }
 
@@ -65,7 +67,7 @@ impl ParagraphStore {
     /// Removes `id`'s compiled paragraph span in O(1) via swap-remove and synchronizes any
     /// descendant `inline <-> box` transitions.
     pub(super) fn remove_paragraph_span(&mut self, store: &NodeStore, id: NodeId, push_list: bool) {
-        if !self.unlink_paragraph_span(store, id) {
+        if !self.unlink_paragraph_span(id) {
             return;
         }
         if store.is_live(id) {
@@ -98,7 +100,7 @@ impl ParagraphStore {
                         self.box_to_inline.push(nid);
                     }
                     if self.node_to_para[idx] != NVE_PARAGRAPH_NONE {
-                        self.unlink_paragraph_span(store, nid);
+                        self.unlink_paragraph_span(nid);
                     }
                 } else {
                     self.owner_paragraph[idx] = NodeId::NULL;

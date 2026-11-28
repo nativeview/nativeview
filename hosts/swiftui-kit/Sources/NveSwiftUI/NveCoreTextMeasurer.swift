@@ -363,14 +363,28 @@ public final class NveCoreTextMeasurer: NveTextMeasuring {
             if ctY > origin.y + ascent || ctY < origin.y - descent { continue }
             let relX = Double(point.x - origin.x)
             if relX < 0 || relX >= inkWidth { return 0 }
-            var idx = CTLineGetStringIndexForPosition(line, CGPoint(x: CGFloat(relX), y: 0))
-            if idx == kCFNotFound { return 0 }
-            let lineRange = CTLineGetStringRange(line)
-            if idx > lineRange.location {
-                let charX = CTLineGetOffsetForStringIndex(line, idx, nil)
-                if Double(charX) > relX || idx >= lineRange.location + lineRange.length { idx -= 1 }
+            let glyphRuns = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
+            var hitIdx: CFIndex = kCFNotFound
+            for run in glyphRuns where hitIdx == kCFNotFound {
+                let glyphCount = CTRunGetGlyphCount(run)
+                guard glyphCount > 0 else { continue }
+                var positions = [CGPoint](repeating: .zero, count: glyphCount)
+                var advances = [CGSize](repeating: .zero, count: glyphCount)
+                var indices = [CFIndex](repeating: 0, count: glyphCount)
+                CTRunGetPositions(run, CFRange(location: 0, length: glyphCount), &positions)
+                CTRunGetAdvances(run, CFRange(location: 0, length: glyphCount), &advances)
+                CTRunGetStringIndices(run, CFRange(location: 0, length: glyphCount), &indices)
+                for g in 0..<glyphCount {
+                    let gx0 = Double(positions[g].x)
+                    let gx1 = gx0 + Double(advances[g].width)
+                    if relX >= gx0 && relX < gx1 {
+                        hitIdx = indices[g]
+                        break
+                    }
+                }
             }
-            for r in ranges where idx >= r.start && idx < r.end {
+            guard hitIdx != kCFNotFound, hitIdx >= 0 else { return 0 }
+            for r in ranges where hitIdx >= r.start && hitIdx < r.end {
                 return r.hidden ? 0 : r.nodeId
             }
             return 0

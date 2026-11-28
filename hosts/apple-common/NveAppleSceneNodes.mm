@@ -112,8 +112,14 @@ NodeView node_view(const NodeData &n, const nve::canvas::CanvasData *canvas) {
     case nve::host::NodeKind::Text:
       v.kind = NodeKind::Text;
       v.text = n.text;
-      if (n.paragraph.has_value() && n.paragraph->run_count > 1u) {
-        v.attributed_text = attributed_string_for_paragraph(*n.paragraph);
+      if (n.paragraph.has_value()) {
+        const bool single_run_needs_attr =
+            n.paragraph->run_count == 1u && n.paragraph->runs != nullptr &&
+            (((n.paragraph->runs[0].run_flags & NVE_TEXT_RUN_FLAG_HIDDEN) != 0u) ||
+             ((n.paragraph->runs[0].background >> 24u) != 0u));
+        if (n.paragraph->run_count > 1u || single_run_needs_attr) {
+          v.attributed_text = attributed_string_for_paragraph(*n.paragraph);
+        }
       }
       a.role = s.font_size >= 20.0f ? A11yRole::Header : A11yRole::Text;
       a.label = v.text;

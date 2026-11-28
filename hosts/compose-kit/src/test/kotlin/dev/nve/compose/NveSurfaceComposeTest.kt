@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import dev.nve.host.generated.NveAbi
+import dev.nve.host.generated.NveRuntimeAbi
 import dev.nve.host.generated.NveTables
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -122,18 +123,36 @@ class NveSurfaceComposeTest {
         val rSizes = floatArrayOf(16f, 16f, 24f)
         val rWeights = intArrayOf(400, 400, 700)
         val rStyles = intArrayOf(0, 0, 0)
+        val rFamilies = arrayOf("", "monospace", "serif")
         val rLs = floatArrayOf(0f, 0f, 0f)
         val rLh = floatArrayOf(0f, 0f, 0f)
         val rLhU = intArrayOf(0, 0, 0)
-        measurer.measureParagraph(multiText, rStarts, rEnds, rSizes, rWeights, rStyles, rLs, rLh, rLhU, 0, 0, 0, 0, 400f, multiOut)
+        measurer.measureParagraph(
+            multiText, rStarts, rEnds, rSizes, rWeights, rStyles, rFamilies, rLs, rLh, rLhU,
+            NveTables.Values.TextAlign.START, NveRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, multiOut,
+        )
         assertTrue("multi-run measured ${multiOut.toList()}", multiOut[0] > 0f && multiOut[1] > 0f)
         val midY = multiOut[1] * 0.5f
-        assertEquals(10, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rLs, rLh, rLhU, 0, 0, 0, 0, 400f, 4f, midY))
-        assertEquals(0, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rLs, rLh, rLhU, 0, 0, 0, 0, 400f, multiOut[0] * 0.45f, midY))
-        assertEquals(12, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rLs, rLh, rLhU, 0, 0, 0, 0, 400f, multiOut[0] - 4f, midY))
-        assertEquals(0, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rLs, rLh, rLhU, 0, 0, 0, 0, 400f, multiOut[0] + 40f, midY))
+        assertEquals(10, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rLs, rLh, rLhU, NveTables.Values.TextAlign.START, NveRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, 4f, midY))
+        assertEquals(0, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rLs, rLh, rLhU, NveTables.Values.TextAlign.START, NveRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, multiOut[0] * 0.45f, midY))
+        assertEquals(12, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rLs, rLh, rLhU, NveTables.Values.TextAlign.START, NveRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, multiOut[0] - 4f, midY))
+        assertEquals(0, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rFamilies, rLs, rLh, rLhU, NveTables.Values.TextAlign.START, NveRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, multiOut[0] + 40f, midY))
+        // Right-aligned single run inside 400dp box: left edge misses, right edge hits!
+        val rightStarts = intArrayOf(0)
+        val rightEnds = intArrayOf(5)
+        val rightNodes = intArrayOf(42)
+        val rightFlags = intArrayOf(0)
+        val rightSizes = floatArrayOf(16f)
+        val rightWeights = intArrayOf(400)
+        val rightStyles = intArrayOf(0)
+        val rightFamilies = arrayOf("monospace")
+        val rightLs = floatArrayOf(0f)
+        val rightLh = floatArrayOf(0f)
+        val rightLhU = intArrayOf(0)
+        assertEquals(0, measurer.hitTestParagraph("Hello", rightStarts, rightEnds, rightNodes, rightFlags, rightSizes, rightWeights, rightStyles, rightFamilies, rightLs, rightLh, rightLhU, NveTables.Values.TextAlign.RIGHT, NveRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, 4f, midY))
+        assertEquals(42, measurer.hitTestParagraph("Hello", rightStarts, rightEnds, rightNodes, rightFlags, rightSizes, rightWeights, rightStyles, rightFamilies, rightLs, rightLh, rightLhU, NveTables.Values.TextAlign.RIGHT, NveRuntimeAbi.BASE_DIR_LTR, 0, 0, 0, 0, 400f, 396f, midY))
 
-        // Capture skips inline descendants and populates multi-run paragraph runs on the paragraph root.
+        // Capture skips inline descendants and populates multi-run paragraph runs (incl. fontFamily) on the paragraph root.
         val ps = TestScene()
             .node(2, 1, 0f, 0f, 240f, 30f)
             .node(3, 2, 0f, 0f, 0f, 0f).inline(3)
@@ -141,13 +160,14 @@ class NveSurfaceComposeTest {
             .paragraph(
                 2,
                 dev.nve.host.PackedSceneBuilder.RunSpec("Hi ", 3, 0xFF000000.toInt(), 0, 16f, 0f, 0f, "", 400, 0, 0, 0, 0, 0),
-                dev.nve.host.PackedSceneBuilder.RunSpec("Bold", 4, 0xFF0000FF.toInt(), 0, 20f, 0f, 0f, "", 700, 0, 0, 0, 0, 0),
+                dev.nve.host.PackedSceneBuilder.RunSpec("Bold", 4, 0xFF0000FF.toInt(), 0, 20f, 0f, 0f, "monospace", 700, 0, 0, 0, 0, 0),
             )
         val captured = capture(ps, NveResourceLookup { null })
         val pNode = captured.at(ps.id(2))
         assertEquals(NveNodeKind.TEXT, pNode.kind)
         assertEquals("Hi Bold", pNode.text)
         assertEquals(2, pNode.runs.size)
+        assertEquals("monospace", pNode.runs[1].fontFamily)
         assertTrue("inline children are not box children of paragraph root", pNode.children.isEmpty())
         assertEquals("inline nodes are excluded from captured slots", null, captured[ps.id(3)])
         assertEquals("inline nodes are excluded from captured slots", null, captured[ps.id(4)])

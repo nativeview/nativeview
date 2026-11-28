@@ -475,3 +475,103 @@ fn explicit_rtl_base_direction_orders_mixed_latin_and_arabic_in_rtl_order() {
         "explicit Direction::Rtl must place leading Latin run visually right of trailing Arabic run: latin={lb:?}, arabic={ab:?}"
     );
 }
+
+#[test]
+fn scroll_into_view_scrolls_ancestor_for_inline_link_and_supports_over_128_focused_runs() {
+    use nve_tables::tables::{Scroll, ScrollAxes};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = SkiaBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 240.0,
+            height: 80.0,
+            scale_factor: 1.0,
+        },
+    );
+
+    // 140 inline runs (run 135 is a focusable inline Link placed past y=80 inside a Scroll box,
+    // exercising BOTH `scroll_into_view` on inline nodes AND `focused_run_extra` for idx >= 128).
+    let (scroller, para, deep_link) = {
+        let mut tx = store.tx();
+        let sc = tx.create();
+        let p = tx.create();
+        tx.edit::<Layout>(sc)
+            .width(Length::points(240.0))
+            .height(Length::points(80.0));
+        tx.edit::<Scroll>(sc).axes(ScrollAxes::Vertical);
+        tx.edit::<Layout>(p).width(Length::points(220.0));
+        tx.edit::<Visual>(p)
+            .background(Rgba::rgb(248, 250, 252))
+            .border_width(1.0)
+            .border_color(Rgba::rgb(203, 213, 225));
+        tx.edit::<Typography>(p).font_size(14.0);
+        tx.edit::<TextContent>(p).text("");
+        let mut children = Vec::with_capacity(140);
+        let mut target_link = NodeId::NULL;
+        for i in 0..140usize {
+            let child = tx.create();
+            if i == 135 {
+                tx.edit::<Link>(child).href("/deep-135");
+                tx.edit::<Interaction>(child).focusable(true);
+                tx.edit::<Typography>(child).color(Rgba::rgb(37, 99, 235));
+                tx.edit::<TextContent>(child).text("DeepLink135 ");
+                target_link = child;
+            } else {
+                tx.edit::<TextContent>(child).text("word ");
+            }
+            children.push(child);
+        }
+        tx.set_children(p, &children);
+        tx.set_children(sc, &[p]);
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.commit_into(&mut changes);
+        (sc, p, target_link)
+    };
+
+    backend.commit(&store, &changes).expect("commit 140-run scroll");
+    if !backend.text_engine().has_system_fonts() {
+        return;
+    }
+
+    assert_eq!(backend.scroll_offset(scroller).1, 0.0);
+    assert!(
+        backend.scroll_into_view(&store, deep_link),
+        "scroll_into_view must resolve inline Link bounds and scroll ancestor container"
+    );
+    let sy = backend.scroll_offset(scroller).1;
+    assert!(sy > 40.0, "expected scroll_y > 40 to reveal run 135, got {sy}");
+
+    // Focusing run index 135 (>= 128) inside a background+bordered paragraph MUST take the in-place
+    // focus update path and paint focus-ring pixels cleanly.
+    backend.set_focused_node(&store, Some(deep_link));
+    let link_bounds = backend
+        .inline_node_bounds(&store, para, deep_link)
+        .expect("deep link bounds");
+    assert!(
+        link_bounds.y >= -4.0 && link_bounds.y < 80.0,
+        "after scroll_into_view, deep_link must lie inside 80px viewport: {link_bounds:?}"
+    );
+    let mut buf = PixelBuffer::new(240, 80);
+    backend.rasterize(&mut buf, ColorRgba::WHITE);
+    let ring_px = buf
+        .pixels()
+        .iter()
+        .filter(|&&px| {
+            let r = ((px >> 16) & 0xFF) as u8;
+            let g = ((px >> 8) & 0xFF) as u8;
+            let b = (px & 0xFF) as u8;
+            b > 180 && r < 140 && g < 180
+        })
+        .count();
+    assert!(
+        ring_px > 10,
+        "focused inline link at run index 135 (>= 128) must paint focus ring pixels, got {ring_px}"
+    );
+    // Repeated software rasterize hits `para_paint_cache` cleanly with identical pixels.
+    let mut buf2 = PixelBuffer::new(240, 80);
+    backend.rasterize(&mut buf2, ColorRgba::WHITE);
+    assert_eq!(buf.pixels(), buf2.pixels());
+}

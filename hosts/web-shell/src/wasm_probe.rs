@@ -162,7 +162,9 @@ pub fn run_hostile_frame_probe(mount_id: &str) -> Result<(), JsValue> {
         let n6 = NodeId::new(6, 0);
         let n7 = NodeId::new(7, 0);
         let n8 = NodeId::new(8, 0);
-        for id in [root, n2, n3, n4, n5, n6, n7, n8] {
+        let n9 = NodeId::new(9, 0);
+        let n10 = NodeId::new(10, 0);
+        for id in [root, n2, n3, n4, n5, n6, n7, n8, n9, n10] {
             let _ = tx.create_at(id);
         }
 
@@ -187,10 +189,13 @@ pub fn run_hostile_frame_probe(mount_id: &str) -> Result<(), JsValue> {
         tx.set_str(n5, TextContent::TEXT, "child of two");
         tx.set_str(n6, TextContent::TEXT, "own text");
         tx.set_str(n7, TextContent::TEXT, "kept child");
+        tx.set_str(n9, TextContent::TEXT, "ephemeral");
+        tx.set_str(n10, TextContent::TEXT, "after detach");
 
-        tx.set_children(root, &[n2, n3, n4, n6, n8]);
+        tx.set_children(root, &[n2, n3, n4, n6, n8, n9]);
         tx.set_children(n2, &[n5]);
         tx.set_children(n6, &[n7]);
+        tx.set_children(n9, &[n10]);
         tx.commit_into(&mut changes);
     }
     web.commit(&store, &changes)
@@ -212,6 +217,7 @@ pub fn run_hostile_frame_probe(mount_id: &str) -> Result<(), JsValue> {
         tx.set(NodeId::new(3, 0), TextInput::SECURE, false);
         tx.set_str(NodeId::new(6, 0), TextContent::TEXT, "replaced own text");
         tx.set_str(NodeId::new(2, 0), TextContent::TEXT, "restored text");
+        tx.detach::<TextContent>(NodeId::new(9, 0));
         tx.commit_into(&mut changes);
     }
     web.commit(&store, &changes)

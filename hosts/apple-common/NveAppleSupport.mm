@@ -323,6 +323,17 @@ static NSMutableAttributedString *build_paragraph_attributed_string(
     base_pstyle.lineBreakMode = NSLineBreakByWordWrapping;
   }
   base_pstyle.alignment = text_alignment_for(para.text_align);
+  switch (para.base_direction) {
+    case NVE_BASE_DIR_LTR:
+      base_pstyle.baseWritingDirection = NSWritingDirectionLeftToRight;
+      break;
+    case NVE_BASE_DIR_RTL:
+      base_pstyle.baseWritingDirection = NSWritingDirectionRightToLeft;
+      break;
+    default:
+      base_pstyle.baseWritingDirection = NSWritingDirectionNatural;
+      break;
+  }
 
   NSMutableAttributedString *attrStr = [[NSMutableAttributedString alloc] init];
   if (para.run_count > 0u && para.runs != nullptr) {
@@ -511,13 +522,31 @@ uint32_t native_paragraph_hit_test(void *ctx, const NveTextParagraphView *para, 
           if (ctY > originY + ascent || ctY < originY - descent) continue;
           const double relX = static_cast<double>(x) - static_cast<double>(originX);
           if (relX < 0.0 || relX >= inkWidth) break;  // outside ink bounds / trailing whitespace: miss
-          CFIndex idx = CTLineGetStringIndexForPosition(line, CGPointMake(static_cast<CGFloat>(relX), 0.0));
-          if (idx == kCFNotFound) break;
-          const CFRange lineRange = CTLineGetStringRange(line);
-          if (idx > lineRange.location) {
-            const CGFloat charX = CTLineGetOffsetForStringIndex(line, idx, nullptr);
-            if (static_cast<double>(charX) > relX || idx >= lineRange.location + lineRange.length) --idx;
+          // Walk visual CoreText glyph runs directly so LTR, RTL, and mixed BiDi clicks map to the
+          // exact glyph under `relX` without `CTLineGetStringIndexForPosition` RTL off-by-one shifts.
+          CFArrayRef glyphRuns = CTLineGetGlyphRuns(line);
+          const CFIndex runCount = glyphRuns != nullptr ? CFArrayGetCount(glyphRuns) : 0;
+          CFIndex idx = kCFNotFound;
+          for (CFIndex r = 0; r < runCount && idx == kCFNotFound; ++r) {
+            CTRunRef run = static_cast<CTRunRef>(CFArrayGetValueAtIndex(glyphRuns, r));
+            const CFIndex glyphCount = CTRunGetGlyphCount(run);
+            if (glyphCount <= 0) continue;
+            std::vector<CGPoint> positions(static_cast<size_t>(glyphCount));
+            std::vector<CGSize> advances(static_cast<size_t>(glyphCount));
+            std::vector<CFIndex> indices(static_cast<size_t>(glyphCount));
+            CTRunGetPositions(run, CFRangeMake(0, glyphCount), positions.data());
+            CTRunGetAdvances(run, CFRangeMake(0, glyphCount), advances.data());
+            CTRunGetStringIndices(run, CFRangeMake(0, glyphCount), indices.data());
+            for (CFIndex g = 0; g < glyphCount; ++g) {
+              const double gx0 = static_cast<double>(positions[static_cast<size_t>(g)].x);
+              const double gx1 = gx0 + static_cast<double>(advances[static_cast<size_t>(g)].width);
+              if (relX >= gx0 && relX < gx1) {
+                idx = indices[static_cast<size_t>(g)];
+                break;
+              }
+            }
           }
+          if (idx == kCFNotFound || idx < 0) break;
           const NSUInteger u16 = static_cast<NSUInteger>(idx);
           for (const RunUtf16Range &r : ranges) {
             if (u16 >= r.start && u16 < r.end) {

@@ -14,6 +14,7 @@ use nve_engine::LayoutRect;
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::tables::{Accessibility, Link, TextContent, Typography};
 
+#[derive(Default)]
 struct MockInlineGeo {
     rects: HashMap<NodeId, LayoutRect>,
     inline_bounds: HashMap<(NodeId, NodeId), LayoutRect>,
@@ -352,4 +353,107 @@ fn targeted_inline_update_refreshes_sibling_link_bounds_and_omits_aria_hidden_te
         .expect("sibling inline link must be refreshed on targeted paragraph update");
     let lb = updated_link.1.bounds().expect("updated link bounds");
     assert!((lb.x0 - 140.0).abs() < 0.5, "expected x0=140, got {lb:?}");
+}
+
+#[test]
+fn toggling_aria_hidden_on_non_semantic_inline_wrapper_around_link_never_emits_dangling_child_id() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    // Frame 1: `para(TextContent)` -> `wrapper(non-semantic inline span)` -> `link(Link)`
+    let (para, wrapper, link) = {
+        let mut tx = store.tx();
+        let p = tx.create();
+        let s = tx.create();
+        let l = tx.create();
+        tx.set_children(NodeId::ROOT, &[p]);
+        tx.set_children(p, &[s]);
+        tx.set_children(s, &[l]);
+        tx.edit::<TextContent>(p).text("See ");
+        tx.edit::<TextContent>(l).text("Docs");
+        tx.edit::<Link>(l).href("https://example.com");
+        tx.commit_into(&mut changes);
+        (p, s, l)
+    };
+
+    let mut geo = MockInlineGeo::default();
+    geo.rects.insert(
+        NodeId::ROOT,
+        LayoutRect { x: 0.0, y: 0.0, width: 400.0, height: 100.0 },
+    );
+    geo.rects.insert(
+        para,
+        LayoutRect { x: 0.0, y: 0.0, width: 400.0, height: 24.0 },
+    );
+    geo.inline_bounds.insert(
+        (para, link),
+        LayoutRect { x: 40.0, y: 0.0, width: 48.0, height: 24.0 },
+    );
+    geo.owners.insert(wrapper, para);
+    geo.owners.insert(link, para);
+
+    let mut bridge = AccessKitTreeBridge::new();
+    let init = bridge.build_full_tree_update(&store, &geo, "AriaHiddenToggle");
+    let para_ak = bridge.encode_store_node_id(para);
+    let link_ak = bridge.encode_store_node_id(link);
+
+    // Maintain a strict client-side AccessKit node map simulating `accesskit_consumer::Tree`
+    // (dropping unreachable subtrees on every update, exactly as AccessKit validates).
+    let mut ak_nodes: HashMap<accesskit::NodeId, accesskit::Node> = HashMap::new();
+    let apply_and_validate = |ak_nodes: &mut HashMap<accesskit::NodeId, accesskit::Node>,
+                              root_id: accesskit::NodeId,
+                              upd: &accesskit::TreeUpdate| {
+        for (id, node) in &upd.nodes {
+            ak_nodes.insert(*id, node.clone());
+        }
+        // Walk from root and verify EVERY referenced child exists in `ak_nodes`, then prune unreachable.
+        let mut reachable = std::collections::HashSet::new();
+        let mut stack = vec![root_id];
+        while let Some(id) = stack.pop() {
+            let node = ak_nodes
+                .get(&id)
+                .unwrap_or_else(|| panic!("dangling AccessKit child id {id:?} missing from TreeUpdate"));
+            if reachable.insert(id) {
+                for &cid in node.children() {
+                    stack.push(cid);
+                }
+            }
+        }
+        ak_nodes.retain(|id, _| reachable.contains(id));
+    };
+    let root_ak = bridge.encode_store_node_id(NodeId::ROOT);
+    apply_and_validate(&mut ak_nodes, root_ak, &init);
+    assert!(ak_nodes[&para_ak].children().contains(&link_ak));
+
+    // Frame 2: `wrapper` sets `aria-hidden: true` -> `link` must disappear from `para.children`.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Accessibility>(wrapper).hidden(true);
+        tx.commit_into(&mut changes);
+    }
+    let upd2 = bridge
+        .sync_changes(&store, &changes, &geo, "AriaHiddenToggle", false)
+        .expect("Frame 2 update");
+    apply_and_validate(&mut ak_nodes, root_ak, &upd2);
+    assert!(
+        !ak_nodes[&para_ak].children().contains(&link_ak),
+        "Frame 2 must drop hidden inline link from paragraph children"
+    );
+
+    // Frame 3: `wrapper` sets `aria-hidden: false` -> `para.children` re-adds `link`, and `upd3`
+    // MUST re-emit `link` in `upd3.nodes` (never leaving a dangling child id).
+    {
+        let mut tx = store.tx();
+        tx.edit::<Accessibility>(wrapper).hidden(false);
+        tx.commit_into(&mut changes);
+    }
+    let upd3 = bridge
+        .sync_changes(&store, &changes, &geo, "AriaHiddenToggle", false)
+        .expect("Frame 3 update");
+    assert!(
+        upd3.nodes.iter().any(|(id, _)| *id == link_ak),
+        "Frame 3 must re-emit un-hidden inline link node"
+    );
+    apply_and_validate(&mut ak_nodes, root_ak, &upd3);
+    assert!(ak_nodes[&para_ak].children().contains(&link_ak));
 }

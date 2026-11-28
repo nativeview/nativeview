@@ -65,6 +65,9 @@ class D2DPaintCache {
   IDWriteTextLayout* layout(const DirectWriteTextMeasurer& m, uint32_t node, std::string_view text,
                             const TextPaint& style, float width, float height,
                             std::span<const WinTextRun> runs = {});
+  /// Cached solid color brush owned by `rt` for `rgba` scaled by `alpha` (reused across repaints;
+  /// evicted cleanly on target change or `release()`).
+  ID2D1SolidColorBrush* solid_brush(ID2D1RenderTarget* rt, uint32_t rgba, float alpha = 1.0f);
   /// Drops layouts of nodes `tree` no longer has.
   void prune(const NveWinVisualTree& tree);
   /// Drops everything (the target was lost or is being destroyed).
@@ -83,6 +86,7 @@ class D2DPaintCache {
     float width = 0.0f;
     float height = 0.0f;
   };
+  void bind_target(ID2D1RenderTarget* rt) noexcept;
   ID2D1Bitmap* decode(ID2D1RenderTarget* rt, const WinImageSource& src);
 
   ID2D1RenderTarget* target_ = nullptr;  // the bitmaps' owner
@@ -91,6 +95,7 @@ class D2DPaintCache {
   std::unordered_map<std::string, Bitmap> bitmaps_;
   std::list<std::string> lru_;  // most recent first
   std::unordered_map<uint32_t, Layout> layouts_;
+  std::unordered_map<uint32_t, ID2D1SolidColorBrush*> run_brushes_;
 };
 
 /// Paints all 8 flat `nve.res.draw_list` opcodes into `bounds` (validated first; clip stack

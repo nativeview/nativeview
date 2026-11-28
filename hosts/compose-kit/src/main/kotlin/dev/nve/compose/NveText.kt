@@ -20,6 +20,9 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.DeviceFontFamilyName
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -28,6 +31,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.TextUnit
@@ -39,6 +43,40 @@ import dev.nve.host.generated.NveRuntimeAbi
 import dev.nve.host.generated.NveTables
 import kotlin.math.ceil
 
+internal fun composeTextAlign(align: Int): TextAlign = when (align) {
+    NveTables.Values.TextAlign.CENTER -> TextAlign.Center
+    NveTables.Values.TextAlign.RIGHT -> TextAlign.Right
+    NveTables.Values.TextAlign.LEFT -> TextAlign.Left
+    NveTables.Values.TextAlign.END -> TextAlign.End
+    NveTables.Values.TextAlign.JUSTIFY -> TextAlign.Justify
+    else -> TextAlign.Start
+}
+
+internal fun composeTextDirection(baseDirection: Int): TextDirection = when (baseDirection) {
+    NveRuntimeAbi.BASE_DIR_RTL -> TextDirection.Rtl
+    NveRuntimeAbi.BASE_DIR_LTR -> TextDirection.Ltr
+    else -> TextDirection.Content
+}
+
+internal fun composeFontFamily(fontFamily: String?): FontFamily? {
+    if (fontFamily.isNullOrBlank()) return null
+    val raw = fontFamily.substringBefore(',').trim()
+    val token = if (raw.length >= 2 && ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith('\'') && raw.endsWith('\'')))) {
+        raw.substring(1, raw.length - 1).trim()
+    } else {
+        raw
+    }
+    if (token.isEmpty()) return null
+    return when (token.lowercase()) {
+        "monospace", "ui-monospace" -> FontFamily.Monospace
+        "serif", "ui-serif" -> FontFamily.Serif
+        "sans-serif", "ui-sans-serif" -> FontFamily.SansSerif
+        "cursive" -> FontFamily.Cursive
+        "system-ui" -> FontFamily.Default
+        else -> FontFamily(Font(DeviceFontFamilyName(token)))
+    }
+}
+
 /** Runtime text style → Compose: sizes are dp (logical points), independent of the font scale. */
 internal fun NveTextStyle.toCompose(density: Density): TextStyle = with(density) {
     TextStyle(
@@ -46,14 +84,9 @@ internal fun NveTextStyle.toCompose(density: Density): TextStyle = with(density)
         fontSize = fontSize.dp.toSp(),  // sanitized by SceneSemantics.TextStyle
         fontWeight = FontWeight(fontWeight.coerceIn(1, 1000)),
         fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
-        textAlign = when (align) {
-            NveTables.Values.TextAlign.CENTER -> TextAlign.Center
-            NveTables.Values.TextAlign.RIGHT -> TextAlign.Right
-            NveTables.Values.TextAlign.LEFT -> TextAlign.Left
-            NveTables.Values.TextAlign.END -> TextAlign.End
-            NveTables.Values.TextAlign.JUSTIFY -> TextAlign.Justify
-            else -> TextAlign.Start
-        },
+        fontFamily = composeFontFamily(fontFamily),
+        textAlign = composeTextAlign(align),
+        textDirection = composeTextDirection(baseDirection),
     )
 }
 
@@ -75,6 +108,7 @@ internal fun List<NveTextRun>.toAnnotatedString(density: Density): AnnotatedStri
                     fontSize = run.fontSize.dp.toSp(),
                     fontWeight = FontWeight(run.fontWeight.coerceIn(1, 1000)),
                     fontStyle = if (run.italic) FontStyle.Italic else FontStyle.Normal,
+                    fontFamily = composeFontFamily(run.fontFamily),
                     letterSpacing = if (run.letterSpacing != 0f) run.letterSpacing.dp.toSp() else TextUnit.Unspecified,
                     textDecoration = if (decos.isEmpty()) TextDecoration.None else TextDecoration.combine(decos),
                 ),
@@ -114,9 +148,12 @@ class NveComposeTextMeasurer(private val measurer: TextMeasurer, private val den
         fontSizes: FloatArray,
         fontWeights: IntArray,
         fontStyles: IntArray,
+        fontFamilies: Array<String>,
         letterSpacings: FloatArray,
         lineHeights: FloatArray,
         lineHeightUnits: IntArray,
+        textAlign: Int,
+        baseDirection: Int,
         maxLines: Int,
         whiteSpace: Int,
         wordBreak: Int,
@@ -129,7 +166,8 @@ class NveComposeTextMeasurer(private val measurer: TextMeasurer, private val den
             return
         }
         val (annotated, baseStyle) = buildParagraphAnnotated(
-            text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, letterSpacings, lineHeights, lineHeightUnits,
+            text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, fontFamilies,
+            letterSpacings, lineHeights, lineHeightUnits, textAlign, baseDirection,
         )
         val noWrap = whiteSpace == NveTables.Values.WhiteSpace.NO_WRAP || whiteSpace == NveTables.Values.WhiteSpace.PRE
         val maxPx = when {
@@ -158,9 +196,12 @@ class NveComposeTextMeasurer(private val measurer: TextMeasurer, private val den
         fontSizes: FloatArray,
         fontWeights: IntArray,
         fontStyles: IntArray,
+        fontFamilies: Array<String>,
         letterSpacings: FloatArray,
         lineHeights: FloatArray,
         lineHeightUnits: IntArray,
+        textAlign: Int,
+        baseDirection: Int,
         maxLines: Int,
         whiteSpace: Int,
         wordBreak: Int,
@@ -171,7 +212,8 @@ class NveComposeTextMeasurer(private val measurer: TextMeasurer, private val den
     ): Int {
         if (text.isEmpty() || runStarts.isEmpty() || !x.isFinite() || !y.isFinite() || x < 0f || y < 0f) return 0
         val (annotated, baseStyle) = buildParagraphAnnotated(
-            text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, letterSpacings, lineHeights, lineHeightUnits,
+            text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, fontFamilies,
+            letterSpacings, lineHeights, lineHeightUnits, textAlign, baseDirection,
         )
         val noWrap = whiteSpace == NveTables.Values.WhiteSpace.NO_WRAP || whiteSpace == NveTables.Values.WhiteSpace.PRE
         val maxPx = when {
@@ -179,12 +221,13 @@ class NveComposeTextMeasurer(private val measurer: TextMeasurer, private val den
                 Constraints.Infinity
             else -> ceil(boxWidth * density.density).toInt().coerceAtLeast(1)
         }
+        val minPx = if (maxPx == Constraints.Infinity) 0 else maxPx
         val result = measurer.measure(
             annotated,
             style = baseStyle,
             softWrap = !noWrap,
             maxLines = if (maxLines > 0) maxLines else Int.MAX_VALUE,
-            constraints = Constraints(maxWidth = maxPx),
+            constraints = Constraints(minWidth = minPx, maxWidth = maxPx),
         )
         val xPx = x * density.density
         val yPx = y * density.density
@@ -212,16 +255,23 @@ class NveComposeTextMeasurer(private val measurer: TextMeasurer, private val den
         fontSizes: FloatArray,
         fontWeights: IntArray,
         fontStyles: IntArray,
+        fontFamilies: Array<String>,
         letterSpacings: FloatArray,
         lineHeights: FloatArray,
         lineHeightUnits: IntArray,
+        textAlign: Int,
+        baseDirection: Int,
     ): Pair<AnnotatedString, TextStyle> = with(density) {
         val baseSize = if (fontSizes[0].isFinite() && fontSizes[0] > 0f) fontSizes[0] else SceneSemantics.DEFAULT_FONT_SIZE
         val baseLh = resolvedLineHeight(baseSize, lineHeights[0], lineHeightUnits[0])
+        val baseFamily = if (fontFamilies.isNotEmpty()) composeFontFamily(fontFamilies[0]) else null
         val baseStyle = TextStyle(
             fontSize = baseSize.dp.toSp(),
             fontWeight = FontWeight(fontWeights[0].coerceIn(1, 1000)),
             fontStyle = if (fontStyles[0] != NveTables.Values.FontStyle.NORMAL) FontStyle.Italic else FontStyle.Normal,
+            fontFamily = baseFamily,
+            textAlign = composeTextAlign(textAlign),
+            textDirection = composeTextDirection(baseDirection),
             lineHeight = if (baseLh > 0f) baseLh.dp.toSp() else TextUnit.Unspecified,
         )
         val annotated = buildAnnotatedString {
@@ -231,12 +281,14 @@ class NveComposeTextMeasurer(private val measurer: TextMeasurer, private val den
                 val end = runEnds[k].coerceIn(start, text.length)
                 if (end <= start) continue
                 val fs = if (fontSizes[k].isFinite() && fontSizes[k] > 0f) fontSizes[k] else SceneSemantics.DEFAULT_FONT_SIZE
+                val fam = if (k < fontFamilies.size) composeFontFamily(fontFamilies[k]) else null
                 val ls = if (letterSpacings[k].isFinite() && letterSpacings[k] != 0f) letterSpacings[k].dp.toSp() else TextUnit.Unspecified
                 addStyle(
                     SpanStyle(
                         fontSize = fs.dp.toSp(),
                         fontWeight = FontWeight(fontWeights[k].coerceIn(1, 1000)),
                         fontStyle = if (fontStyles[k] != NveTables.Values.FontStyle.NORMAL) FontStyle.Italic else FontStyle.Normal,
+                        fontFamily = fam,
                         letterSpacing = ls,
                     ),
                     start,
