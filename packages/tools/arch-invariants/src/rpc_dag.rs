@@ -55,12 +55,13 @@ fn non_dev_chains_all_cfgs<'g>(
 
 /// Bans:
 /// 1. `packages/core/*` -> `packages/framework/*` dependencies (direct or transitive).
-/// 2. Runtime/build `serde_json` in fullstack RPC/server/query/ssr/http-*/API crates.
-/// 3. Runtime `axum` coupling in `packages/framework/http-*` and the `packages/framework/ssr`
-///    orchestrator (dev-only allowed).
-/// 4. Runtime/UI/platform crates (`tokio`, `hyper`, `hyper-util`, `axum`, `tower`,
+/// 2. Runtime/build `serde_json` in fullstack RPC/server/query/ssr/rpc-*/http-*/API crates.
+/// 3. Runtime `axum` coupling in `packages/framework/http-*`, `packages/framework/rpc-*`, and the
+///    `packages/framework/ssr` orchestrator (dev-only allowed).
+/// 4. Runtime/UI/platform crates (`wstd`, `tokio`, `hyper`, `hyper-util`, `axum`, `tower`,
 ///    `tower-service`, `mio`, `dioxus-core`, `dioxus`, `web-sys`, `wasm-bindgen`) in sans-I/O
-///    crates (`rpc`, `server`, `query`, `examples/fullstack-issues/api`).
+///    crates (`rpc`, `server`, `query`, `examples/fullstack-issues/api`) and in
+///    `packages/framework/http-wasip2` (edge WASI P2 adapter must stay zero-tokio/hyper/wstd).
 pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation> {
     let mut violations = Vec::new();
     let mut scanned_fw = 0usize;
@@ -87,8 +88,10 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
             }
         }
 
-        // 2. Fullstack RPC/server/query/ssr/http-* and shared example API crates ban runtime serde_json.
+        // 2. Fullstack RPC/server/query/ssr/rpc-*/http-* and shared example API crates ban runtime serde_json.
         let is_http_adapter = dir.starts_with("packages/framework/http-");
+        let is_http_wasip2 = dir == "packages/framework/http-wasip2";
+        let is_rpc_ext = dir.starts_with("packages/framework/rpc-");
         let is_ssr_orchestrator = dir == "packages/framework/ssr";
         let is_query_ui = dir == "packages/framework/query-dioxus";
         let is_sans_io = matches!(
@@ -98,7 +101,12 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
                 | "packages/framework/query"
                 | "examples/fullstack-issues/api"
         );
-        if !is_http_adapter && !is_ssr_orchestrator && !is_query_ui && !is_sans_io {
+        if !is_http_adapter
+            && !is_rpc_ext
+            && !is_ssr_orchestrator
+            && !is_query_ui
+            && !is_sans_io
+        {
             continue;
         }
         if dir.starts_with("packages/framework/") {
@@ -119,44 +127,54 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
                     "Runtime/build `serde_json` dependency is banned in fullstack RPC/server/SSR/API crates",
                 ));
             }
-            // 3. HTTP adapters (`packages/framework/http-*`) and the SSR orchestrator
-            //    (`packages/framework/ssr`) must stay free of runtime `axum` coupling (axum is
-            //    allowed only as a dev-dependency to verify tower_service / Hyper mountability).
-            if (is_http_adapter || is_ssr_orchestrator) && dep_name == "axum" {
+            // 3. HTTP adapters (`packages/framework/http-*`), RPC extensions (`packages/framework/rpc-*`),
+            //    and the SSR orchestrator (`packages/framework/ssr`) must stay free of runtime `axum`
+            //    coupling (axum is allowed only as a dev-dependency to verify mountability).
+            if (is_http_adapter || is_rpc_ext || is_ssr_orchestrator) && dep_name == "axum" {
                 violations.push(Violation::new(
                     rel_manifest(&pkg),
                     1,
                     chain.join(" -> "),
                     format!(
-                        "HTTP/SSR crate `{}` must not take a runtime dependency on `axum`; stay framework-agnostic on `http::Response<HttpBody>` / `tower_service::Service`",
+                        "HTTP/RPC/SSR crate `{}` must not take a runtime dependency on `axum`; stay framework-agnostic on `http::Response` / `tower_service::Service`",
                         pkg.name()
                     ),
                 ));
             }
-            // 4. Sans-I/O crates (`rpc`, `server`, `query`, shared API) must stay runtime- and
-            //    UI-agnostic for native, wasm32-unknown-unknown, and wasm32-wasip2.
-            if is_sans_io
-                && matches!(
-                    dep_name,
-                    "tokio"
-                        | "hyper"
-                        | "hyper-util"
-                        | "axum"
-                        | "tower"
-                        | "tower-service"
-                        | "mio"
-                        | "dioxus-core"
-                        | "dioxus"
-                        | "web-sys"
-                        | "wasm-bindgen"
-                )
-            {
+            // 4. Sans-I/O crates (`rpc`, `server`, `query`, shared API) and the WASI P2 edge
+            //    adapter (`packages/framework/http-wasip2`) must stay free of Tokio/Hyper/Tower/
+            //    WSTD/UI/Browser runtime dependencies.
+            let banned_non_edge_runtime = matches!(
+                dep_name,
+                "wstd"
+                    | "tokio"
+                    | "hyper"
+                    | "hyper-util"
+                    | "tower"
+                    | "tower-service"
+                    | "mio"
+                    | "dioxus-core"
+                    | "dioxus"
+                    | "web-sys"
+                    | "wasm-bindgen"
+            );
+            if is_sans_io && (banned_non_edge_runtime || dep_name == "axum") {
                 violations.push(Violation::new(
                     rel_manifest(&pkg),
                     1,
                     chain.join(" -> "),
                     format!(
                         "Sans-I/O crate `{}` must not depend on `{dep_name}`; place platform/runtime adapters in leaf crates",
+                        pkg.name()
+                    ),
+                ));
+            } else if is_http_wasip2 && banned_non_edge_runtime {
+                violations.push(Violation::new(
+                    rel_manifest(&pkg),
+                    1,
+                    chain.join(" -> "),
+                    format!(
+                        "WASI P2 adapter `{}` must not depend on `{dep_name}`; stay directly on `wasip2` + `nve-server`",
                         pkg.name()
                     ),
                 ));

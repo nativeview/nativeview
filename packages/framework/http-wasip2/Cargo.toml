@@ -1,0 +1,26 @@
+[package]
+name = "nve-http-wasip2"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Thin wasi:http/incoming-handler edge/serverless adapter and compact wasi:io/poll reactor for nve-server."
+
+[dependencies]
+nve-rpc = { workspace = true }
+nve-server = { workspace = true }
+http = { workspace = true }
+bytes = { workspace = true }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "wasi"))'.dependencies]
+wasip2 = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+minicbor = { workspace = true }
+
+[[bench]]
+name = "http_wasip2_bench"
+harness = false
+
+[lints]
+workspace = true

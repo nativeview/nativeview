@@ -21,4 +21,4 @@ pub use csrf::{
 pub use direct::DirectTransport;
 pub use registry::{Cx, ProcMeta, RpcRegistry, RpcRegistryBuilder};
 pub use response::{parse_rpc_http_reply, protocol_error_response, FormOutcome, PreflightError};
-pub use server::{PreparedRequest, Server};
+pub use server::{PreparedCors, PreparedRequest, Server};

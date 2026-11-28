@@ -3270,6 +3270,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-example-issues-wasip2"
+version = "0.1.0"
+dependencies = [
+ "http",
+ "minicbor",
+ "nve-example-issues-api",
+ "nve-http-wasip2",
+ "nve-rpc",
+ "nve-server",
+]
+
+[[package]]
 name = "nve-example-kitchen-sink"
 version = "0.1.0"
 dependencies = [
@@ -3367,6 +3379,19 @@ dependencies = [
  "nve-server",
  "tokio",
  "tower-service",
+]
+
+[[package]]
+name = "nve-http-wasip2"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "http",
+ "minicbor",
+ "nve-rpc",
+ "nve-server",
+ "wasip2",
 ]
 
 [[package]]
@@ -6216,6 +6241,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
+name = "wasip2"
+version = "2.0.1+wasi-0.2.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89aafd4b69fb41a64cfd5d7f214cde92ab422ec4d9bcd55fcc816d3f5f49bbf3"
+dependencies = [
+ "wit-bindgen",
+]
+
+[[package]]
 name = "wasm-bindgen"
 version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6807,6 +6841,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "wit-bindgen"
+version = "0.62.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "53cb4b5556c3a791e86838ea287782bdafa704d55b0e68b5b81a3a16b9ea5f4b"
+dependencies = [
+ "bitflags 2.13.2",
 ]
 
 [[package]]

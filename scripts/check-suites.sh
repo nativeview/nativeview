@@ -267,9 +267,10 @@ suite_rust_rpc_hyper_matrix() {
   cargo check --locked -p nve-backend-web --no-default-features --features ssr --all-targets
   cargo check --locked -p nve-backend-web --no-default-features --features hydrate --all-targets
   RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items \
-    -p nve-hash -p nve-rpc -p nve-server -p nve-http-hyper \
+    -p nve-hash -p nve-rpc -p nve-server -p nve-http-hyper -p nve-http-wasip2 \
     -p nve-query -p nve-http-web -p nve-query-dioxus \
-    -p nve-example-issues-api -p nve-example-issues-client -p nve-example-issues-server
+    -p nve-example-issues-api -p nve-example-issues-client -p nve-example-issues-server \
+    -p nve-example-issues-wasip2
 }
 
 suite_rust_wasm() {
@@ -282,7 +283,170 @@ suite_rust_wasm() {
 
 suite_rust_wasip2() {
   cd "$REPO_ROOT"
-  cargo check --locked -p nve-hash -p nve-rpc -p nve-server -p nve-query -p nve-example-issues-api --target wasm32-wasip2
+  cargo check --locked -p nve-hash -p nve-rpc -p nve-server -p nve-query -p nve-http-wasip2 -p nve-example-issues-api --target wasm32-wasip2
+  cargo clippy --locked -p nve-http-wasip2 -p nve-example-issues-wasip2 --target wasm32-wasip2 -- -D warnings
+  cargo build --locked -p nve-example-issues-wasip2 --target wasm32-wasip2
+
+  local wasm_component="$REPO_ROOT/target/wasm32-wasip2/debug/nve_example_issues_wasip2.wasm"
+  if [ ! -f "$wasm_component" ]; then
+    echo "error: expected WASI P2 component at $wasm_component" >&2
+    return 1
+  fi
+
+  # Verify Component Model binary header (\0asm\x0d\0\x01\0) unconditionally.
+  local header_hex=""
+  header_hex="$(od -An -tx1 -N8 "$wasm_component" | tr -d ' \n')"
+  if [ "$header_hex" != "0061736d0d000100" ]; then
+    echo "error: expected WASI Component Model header 0061736d0d000100 at $wasm_component, got '$header_hex'" >&2
+    return 1
+  fi
+
+  if command -v wasm-tools >/dev/null 2>&1; then
+    wasm-tools validate --features all "$wasm_component"
+    local wit_out=""
+    wit_out="$(wasm-tools component wit "$wasm_component")"
+    if ! printf '%s\n' "$wit_out" | grep -q 'export wasi:http/incoming-handler'; then
+      echo "error: $wasm_component does not export wasi:http/incoming-handler" >&2
+      printf '%s\n' "$wit_out" >&2
+      return 1
+    fi
+  else
+    printf '[SKIP] wasm-tools not installed — verified Component Model binary header only\n'
+  fi
+
+  if command -v wasmtime >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+    python3 - "$wasm_component" <<'PY'
+import http.client
+import socket
+import subprocess
+import sys
+import time
+
+wasm_path = sys.argv[1]
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+
+addr = f"127.0.0.1:{port}"
+proc = subprocess.Popen(
+    ["wasmtime", "serve", "-S", "common", "--addr", addr, wasm_path],
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+)
+try:
+    deadline = time.monotonic() + 10.0
+    ready = False
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            out, err = proc.communicate(timeout=2)
+            raise RuntimeError(f"wasmtime serve exited early ({proc.returncode}): {err.decode('utf-8', 'replace')}")
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                ready = True
+                break
+        except OSError:
+            time.sleep(0.05)
+    if not ready:
+        raise RuntimeError(f"wasmtime serve failed to bind {addr} within 10s")
+
+    # 1. Authenticated CBOR POST /rpc/issues.v1.Issues/List (empty CBOR map 0xa0) -> 200 application/cbor.
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request(
+        "POST",
+        "/rpc/issues.v1.Issues/List",
+        body=b"\xa0",
+        headers={
+            "Content-Type": "application/cbor",
+            "Authorization": "Bearer native-demo-bearer",
+        },
+    )
+    resp = conn.getresponse()
+    body = resp.read()
+    assert resp.status == 200, f"expected 200, got {resp.status}: {body!r}"
+    assert resp.getheader("content-type", "").startswith("application/cbor"), resp.getheaders()
+    assert len(body) > 0, "expected non-empty CBOR issue list"
+
+    # 2. Unauthenticated CBOR POST -> 401 protocol error.
+    conn.request(
+        "POST",
+        "/rpc/issues.v1.Issues/List",
+        body=b"\xa0",
+        headers={
+            "Content-Type": "application/cbor",
+            "Origin": "http://127.0.0.1:8080",
+        },
+    )
+    resp2 = conn.getresponse()
+    _ = resp2.read()
+    assert resp2.status == 401, f"expected 401, got {resp2.status}"
+
+    # 3. OPTIONS CORS preflight -> 204 No Content with Access-Control-Allow-Origin.
+    conn.request(
+        "OPTIONS",
+        "/rpc/issues.v1.Issues/List",
+        headers={
+            "Origin": "http://127.0.0.1:8080",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    resp3 = conn.getresponse()
+    body3 = resp3.read()
+    assert resp3.status == 204, f"expected 204, got {resp3.status}: {body3!r}"
+    assert resp3.getheader("access-control-allow-origin") == "http://127.0.0.1:8080", resp3.getheaders()
+
+    # 4. > 64 KiB response body via stateless FixtureBlob (CBOR u32(98304) = 0x1a00018000) -> 200.
+    conn.request(
+        "POST",
+        "/rpc/wasi.v1.Fixture/Blob",
+        body=b"\x1a\x00\x01\x80\x00",
+        headers={
+            "Content-Type": "application/cbor",
+            "Authorization": "Bearer native-demo-bearer",
+        },
+    )
+    resp4 = conn.getresponse()
+    body4 = resp4.read()
+    assert resp4.status == 200, f"expected 200 for 96 KiB blob, got {resp4.status}"
+    assert len(body4) > 96 * 1024, f"expected > 96 KiB CBOR blob, got {len(body4)} bytes"
+
+    # 5. Chunked request body (Transfer-Encoding: chunked) -> 200.
+    conn.putrequest("POST", "/rpc/issues.v1.Issues/List")
+    conn.putheader("Content-Type", "application/cbor")
+    conn.putheader("Authorization", "Bearer native-demo-bearer")
+    conn.putheader("Transfer-Encoding", "chunked")
+    conn.endheaders()
+    conn.send(b"1\r\n\xa0\r\n0\r\n\r\n")
+    resp5 = conn.getresponse()
+    body5 = resp5.read()
+    assert resp5.status == 200, f"expected 200 for chunked body, got {resp5.status}: {body5!r}"
+    assert len(body5) > 0
+
+    # 6. Oversized body (> 1 MiB ServerConfig::max_body_bytes) -> 413 Payload Too Large + CORS.
+    conn.request(
+        "POST",
+        "/rpc/issues.v1.Issues/List",
+        body=b"\x00" * (1024 * 1024 + 64),
+        headers={
+            "Content-Type": "application/cbor",
+            "Origin": "http://127.0.0.1:8080",
+            "Authorization": "Bearer native-demo-bearer",
+        },
+    )
+    resp6 = conn.getresponse()
+    _ = resp6.read()
+    assert resp6.status == 413, f"expected 413 for oversized body, got {resp6.status}"
+    assert resp6.getheader("access-control-allow-origin") == "http://127.0.0.1:8080", resp6.getheaders()
+    conn.close()
+finally:
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+PY
+  else
+    printf '[SKIP] wasmtime CLI not installed — skipped live wasmtime serve E2E\n'
+  fi
 }
 
 suite_web_wasm_e2e() {
