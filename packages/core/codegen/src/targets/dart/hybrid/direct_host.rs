@@ -11,7 +11,7 @@ use crate::targets::direct_model::{
 };
 use crate::writer::CodeWriter;
 
-use super::direct_wire::{
+use super::direct_codec::{
     dart_direct_c_scalar_dart, dart_direct_c_scalar_native, emit_dart_wire_read,
     emit_dart_wire_write, push_dart_direct_param_types,
 };

@@ -2,7 +2,7 @@
 //! - Erasable TS (`as const`, explicit class fields, 53-bit-safe `Key64`)
 //! - `impl = "rust"`: `Hybrid<Pascal>Spec`, `<Pascal>DirectWasmExports`, `<Pascal>DirectWasmClient`
 //!   using real `wasm32` integer callback IDs via `DirectWasmSinkTable` (zero JS closure params!)
-//! - Delegates host wire dispatchers, wire clients, and event helpers to [`super::direct_host_wire`].
+//! - Delegates host wire dispatchers, wire clients, and event helpers to [`super::direct_host`].
 
 use crate::naming::{to_camel_case, to_pascal_case, to_snake_case};
 use crate::schema::hybrid::{
@@ -17,7 +17,7 @@ use crate::writer::CodeWriter;
 
 use super::bin_emitter::{ts_param_ident, ts_type};
 use super::direct_codec::{emit_ts_wire_read, emit_ts_wire_write};
-use super::direct_host_wire::{
+use super::direct_host::{
     emit_ts_direct_host_dispatcher, emit_ts_module_event, emit_ts_wire_client, ts_direct_method_sig,
 };
 use super::{TsImports, format_key64};

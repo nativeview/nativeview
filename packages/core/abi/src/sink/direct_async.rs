@@ -9,6 +9,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::host::HostRequestId;
+
 use super::async_guard::invoke_async_bytes_done;
 use super::direct::{NveAsyncBytesDone, NveModStatus};
 use super::{sink_bytes, BytesSinkError};
@@ -64,7 +66,7 @@ impl DirectAsyncStartScope {
 pub struct DirectAsyncSender {
     done: NveAsyncBytesDone,
     ctx: SendOpaquePtr,
-    request_id: u64,
+    request_id: HostRequestId,
     sent: Arc<AtomicBool>,
     start_active: Arc<AtomicBool>,
 }
@@ -83,7 +85,7 @@ impl DirectAsyncSender {
         let sender = Self {
             done,
             ctx: SendOpaquePtr(ctx),
-            request_id,
+            request_id: HostRequestId(request_id),
             sent: Arc::clone(&sent),
             start_active: Arc::clone(&start_active),
         };
@@ -97,7 +99,13 @@ impl DirectAsyncSender {
         if !self.sent.swap(true, Ordering::AcqRel) {
             // SAFETY: Caller contract of `NveAsyncBytesDone` passed into `DirectAsyncSender::new`.
             let _ = unsafe {
-                invoke_async_bytes_done(Some(self.done), self.ctx.0, self.request_id, status, bytes)
+                invoke_async_bytes_done(
+                    Some(self.done),
+                    self.ctx.0,
+                    self.request_id.raw(),
+                    status,
+                    bytes,
+                )
             };
         }
     }

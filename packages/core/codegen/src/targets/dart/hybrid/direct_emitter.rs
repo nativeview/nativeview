@@ -3,7 +3,7 @@
 //!   supporting both synchronous calls (via hoisted isolate-local `DirectBytesSink`) and
 //!   asynchronous `Future<T>` calls (via thread-safe `DirectAsyncBridge` + `<method>Cancel`)
 //! - Delegates `impl = "host"` modules to [`super::direct_host`] and wire/event helpers to
-//!   [`super::direct_wire`].
+//!   [`super::direct_codec`].
 
 use crate::naming::{dart_ident, to_camel_case, to_pascal_case, to_snake_case};
 use crate::schema::hybrid::{
@@ -16,12 +16,12 @@ use crate::targets::direct_model::{
 use crate::writer::CodeWriter;
 
 use super::client_emitter::dart_read_ptr_expr;
-use super::direct_host::emit_dart_direct_host_module;
-use super::direct_wire::{
+use super::direct_codec::{
     dart_direct_c_scalar_dart, dart_direct_c_scalar_native, emit_dart_module_event,
     emit_dart_scalar_return, emit_dart_wire_read, emit_dart_wire_write,
     push_dart_direct_param_types,
 };
+use super::direct_host::emit_dart_direct_host_module;
 use super::type_helpers::{dart_direct_method_sig, dart_key64_const, dart_type};
 
 pub(super) fn emit_dart_direct_module(

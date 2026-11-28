@@ -12,17 +12,17 @@
 //!   scoped `HybridArena.using` for leak-free FFI calls.
 
 mod client_emitter;
+mod direct_codec;
 mod direct_emitter;
 mod direct_host;
-mod direct_wire;
 mod pod_abi;
 mod type_helpers;
 
 use crate::targets::direct_model::spec_has_direct_modules;
 use crate::writer::CodeWriter;
 use client_emitter::{emit_dart_client, emit_dart_direct_prop_write};
+use direct_codec::{emit_dart_wire_read, emit_dart_wire_write};
 use direct_emitter::emit_dart_direct_module;
-use direct_wire::{emit_dart_wire_read, emit_dart_wire_write};
 use pod_abi::{dart_ffi_array_annotation, emit_dart_pod_abi_conversions};
 use type_helpers::*;
 

@@ -34,7 +34,7 @@ use nve_runtime::{
 };
 
 const TEST_SERVICE_ID: u32 = 0x10AB_CD01;
-const TEST_SCHEMA_HASH: u64 = 0xDEAD_BEEF_CAFE_0001;
+const TEST_SCHEMA_HASH: u64 = nve_abi::xxh64(b"nve.test.direct_hot_reload_trampoline", 0);
 const TEST_EVENT_THEME: u32 = 1;
 const IN_FLIGHT: usize = 16;
 

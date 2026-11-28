@@ -394,7 +394,7 @@ class MockFileDialogHost final : public HybridFileDialogHost {
       if (!title.has_value()) {
         cb(NVE_MOD_OK_NONE, std::nullopt);
       } else {
-        cb(NVE_MOD_OK, std::string("/Users/test/") + *title);
+        cb(NVE_MOD_OK, std::string("/var/tmp/nve-test/") + *title);
       }
     }).detach();
   }
