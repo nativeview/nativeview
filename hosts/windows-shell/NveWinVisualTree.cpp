@@ -39,21 +39,23 @@ TextPaint TextPaint::from(const host::TextStyle& s) {
   return p;
 }
 
-TextPaint TextPaint::from(const NveRuntimeTextStyle& s) {
+TextPaint TextPaint::from(const NveTextParagraphView& para, const NveTextRun& run) {
   host::TextStyle t;
-  t.font_size = s.font_size;
-  t.line_height = host::LengthValue{s.line_height_unit == NVE_LINE_HEIGHT_POINTS    ? NVE_LENGTH_POINTS
-                                    : s.line_height_unit == NVE_LINE_HEIGHT_PERCENT ? NVE_LENGTH_PERCENT
-                                                                                    : NVE_LENGTH_AUTO,
-                                    s.line_height};
-  t.letter_spacing = s.letter_spacing;
-  t.font_family = host::str_view(s.font_family);
-  t.max_lines = s.max_lines;
-  t.font_weight = s.font_weight;
-  t.font_style = s.font_style;
-  t.white_space = s.white_space;
-  t.word_break = s.word_break;
-  t.overflow_wrap = s.overflow_wrap;
+  t.font_size = run.font_size;
+  t.line_height = host::LengthValue{run.line_height_unit == NVE_LINE_HEIGHT_POINTS    ? NVE_LENGTH_POINTS
+                                    : run.line_height_unit == NVE_LINE_HEIGHT_PERCENT ? NVE_LENGTH_PERCENT
+                                                                                      : NVE_LENGTH_AUTO,
+                                    run.line_height};
+  t.letter_spacing = run.letter_spacing;
+  t.font_family = host::run_font_family_view(para, run);
+  t.max_lines = para.max_lines;
+  t.font_weight = run.font_weight;
+  t.font_style = run.font_style;
+  t.white_space = para.white_space;
+  t.word_break = para.word_break;
+  t.overflow_wrap = para.overflow_wrap;
+  t.text_align = para.text_align;
+  t.text_decoration = run.text_decoration;
   return from(t);
 }
 
@@ -359,6 +361,21 @@ void NveWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& nod
   v.visual = node.visual;
   v.text_style = TextPaint::from(node.text_style);
   v.text.assign(node.text);
+  v.text_runs.clear();
+  if (node.paragraph.has_value() && node.paragraph->runs != nullptr &&
+      (node.paragraph->run_count > 1u ||
+       (node.paragraph->run_count == 1u &&
+        ((node.paragraph->runs[0].run_flags & NVE_TEXT_RUN_FLAG_HIDDEN) != 0u ||
+         (node.paragraph->runs[0].background >> 24u) != 0u)))) {
+    const NveTextParagraphView& pv = *node.paragraph;
+    v.text_runs.reserve(pv.run_count);
+    for (uint32_t i = 0u; i < pv.run_count; ++i) {
+      const NveTextRun& r = pv.runs[i];
+      v.text_runs.push_back(WinTextRun{r.text_off, r.text_len, r.color, r.background, r.font_size, r.letter_spacing,
+                                       r.font_weight, r.font_style, r.text_decoration, r.run_flags,
+                                       std::string(host::run_font_family_view(pv, r))});
+    }
+  }
   if (v.kind == host::NodeKind::Image) {
     v.image_fit = node.image.fit;
     if (tree->reread(v, v.image_res, node.image.src)) {

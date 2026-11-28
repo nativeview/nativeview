@@ -26,10 +26,11 @@ use nve_engine::{LayoutRect, Viewport};
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
 
 use crate::{
-    HeuristicTextMeasurer, SizeConstraints, StoreLayoutEngine, SurfaceMeasure, TaffyStoreLayout,
-    TextMeasurer,
+    HeuristicTextMeasurer, ParagraphStore, SizeConstraints, StoreLayoutEngine, SurfaceMeasure,
+    TaffyStoreLayout, TextMeasurer,
 };
 
+pub use hit_test_helpers::paragraph_content_insets;
 pub use overlay_scene::{
     OverlayState, ResolvedOverlay, is_overlay_closed, is_subtree_closed_overlay,
 };
@@ -169,6 +170,30 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.layout.layout_of(id)
     }
 
+    /// Borrowed compiled [`ParagraphStore`] from the active layout engine.
+    #[inline]
+    pub fn paragraphs(&self) -> Option<&ParagraphStore> {
+        self.layout.paragraphs()
+    }
+
+    /// Mutable borrow of the compiled [`ParagraphStore`] from the active layout engine.
+    #[inline]
+    pub fn paragraphs_mut(&mut self) -> Option<&mut ParagraphStore> {
+        self.layout.paragraphs_mut()
+    }
+
+    /// Recompiles only paragraphs owning `dirty_nodes` after an interactive pseudo-state change.
+    /// Returns `(layout_dirty_paragraphs, paint_dirty_paragraphs)`.
+    #[inline]
+    pub fn sync_interaction_paragraphs(
+        &mut self,
+        store: &NodeStore,
+        dirty_nodes: &[NodeId],
+    ) -> (&[NodeId], &[NodeId]) {
+        self.layout
+            .sync_interaction_paragraphs(store, &self.interaction, dirty_nodes)
+    }
+
     /// Syncs interaction removals/disabled state, scroll removals, and layout changes without
     /// running the layout pass yet (useful when callers time layout separately).
     pub fn sync_changes(&mut self, store: &NodeStore, changes: &ChangeSet) {
@@ -198,7 +223,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.interaction.clear_capture();
             self.bump_interaction_epoch();
         }
-        self.layout.sync_changes(store, changes);
+        self.layout
+            .sync_changes_with_interaction(store, changes, Some(&self.interaction));
     }
 
     /// Applies one committed `ChangeSet` and runs the layout engine's self-gated pass without
@@ -219,7 +245,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// Runs the engine's self-gated layout pass for the store root at the current viewport.
     pub fn recompute_layout(&mut self, store: &NodeStore) -> bool {
-        let ran = self.layout.compute_layout(store, NodeId::ROOT, self.viewport);
+        let ran = self.layout.compute_layout_with_interaction(
+            store,
+            NodeId::ROOT,
+            self.viewport,
+            Some(&self.interaction),
+        );
         self.last_layout_ran = ran;
         ran
     }

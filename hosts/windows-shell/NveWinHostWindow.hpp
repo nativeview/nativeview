@@ -63,7 +63,8 @@ class D2DPaintCache {
   /// Layout of node `node`'s `text` in a `width` x `height` box. Borrowed until the next call
   /// for the node or `prune`.
   IDWriteTextLayout* layout(const DirectWriteTextMeasurer& m, uint32_t node, std::string_view text,
-                            const TextPaint& style, float width, float height);
+                            const TextPaint& style, float width, float height,
+                            std::span<const WinTextRun> runs = {});
   /// Drops layouts of nodes `tree` no longer has.
   void prune(const NveWinVisualTree& tree);
   /// Drops everything (the target was lost or is being destroyed).
@@ -78,6 +79,7 @@ class D2DPaintCache {
     IDWriteTextLayout* layout = nullptr;
     std::string text;
     TextPaint style;
+    std::vector<WinTextRun> runs;
     float width = 0.0f;
     float height = 0.0f;
   };

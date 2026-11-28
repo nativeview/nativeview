@@ -19,6 +19,8 @@ mod measure;
 mod measure_root;
 #[cfg(nve_has_rn_yoga)]
 mod real;
+#[cfg(nve_has_rn_yoga)]
+mod sync;
 
 use std::fmt;
 

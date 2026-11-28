@@ -200,19 +200,22 @@ ID2D1Bitmap* D2DPaintCache::decode(ID2D1RenderTarget* rt, const WinImageSource& 
 }
 
 IDWriteTextLayout* D2DPaintCache::layout(const DirectWriteTextMeasurer& m, uint32_t node, std::string_view text,
-                                         const TextPaint& style, float width, float height) {
+                                         const TextPaint& style, float width, float height,
+                                         std::span<const WinTextRun> runs) {
   auto it = layouts_.find(node);
   if (it != layouts_.end() && it->second.width == width && it->second.height == height && it->second.text == text &&
-      it->second.style == style) {
+      it->second.style == style && std::ranges::equal(it->second.runs, runs)) {
     return it->second.layout;
   }
   IDWriteTextLayout* fresh = m.create_layout(text, style, width, height);
+  if (fresh != nullptr && !runs.empty()) m.apply_owned_runs(fresh, text, runs);
   if (it != layouts_.end()) {
     it->second.layout->Release();
     layouts_.erase(it);
   }
   if (fresh == nullptr) return nullptr;
-  layouts_.emplace(node, Layout{fresh, std::string(text), style, width, height});
+  layouts_.emplace(node, Layout{fresh, std::string(text), style, std::vector<WinTextRun>(runs.begin(), runs.end()),
+                                width, height});
   return fresh;
 }
 

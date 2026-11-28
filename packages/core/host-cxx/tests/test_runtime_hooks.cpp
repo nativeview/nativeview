@@ -28,7 +28,10 @@ using nve::host::Key64;
 using nve::host::line_height_points;
 using nve::host::str_slice;
 using nve::host::str_view;
-using nve::host::text_style;
+using nve::host::make_single_run_paragraph;
+using nve::host::make_text_run;
+using nve::host::run_font_family_view;
+using nve::host::run_text_view;
 using nve::host::GenericFamily;
 using nve::host::generic_font_family;
 using nve::host::text_wrap;
@@ -89,7 +92,7 @@ struct MeasureCtx {
   uint32_t calls = 0u;
 };
 
-void measure_fixed(void* ctx, NveStrSlice, const NveRuntimeTextStyle*, float, float* out_w, float* out_h) {
+void measure_fixed(void* ctx, const NveTextParagraphView*, float, float* out_w, float* out_h) {
   ++static_cast<MeasureCtx*>(ctx)->calls;
   *out_w = 10.0f;
   *out_h = 10.0f;
@@ -98,28 +101,29 @@ void measure_fixed(void* ctx, NveStrSlice, const NveRuntimeTextStyle*, float, fl
 void test_text_measurer() {
   RuntimeSession session = make_session();
   MeasureCtx ctx;
-  CHECK(session.set_text_measurer(&measure_fixed, &ctx) == NVE_RUNTIME_OK);
-  CHECK(session.clear_text_measurer() == NVE_RUNTIME_OK);
-  CHECK(session.set_text_measurer(&measure_fixed, &ctx) == NVE_RUNTIME_OK);
+  CHECK(session.set_paragraph_measurer(&measure_fixed, nullptr, &ctx) == NVE_RUNTIME_OK);
+  CHECK(session.clear_paragraph_measurer() == NVE_RUNTIME_OK);
+  CHECK(session.set_paragraph_measurer(&measure_fixed, nullptr, &ctx) == NVE_RUNTIME_OK);
   {
     std::optional<RuntimeSceneGuard> guard = session.acquire_scene();
     CHECK(guard.has_value());
     // Installing relayouts: a held scene reader blocks it.
-    CHECK(session.set_text_measurer(&measure_fixed, &ctx) == NVE_RUNTIME_BUSY);
-    CHECK(session.clear_text_measurer() == NVE_RUNTIME_BUSY);
+    CHECK(session.set_paragraph_measurer(&measure_fixed, nullptr, &ctx) == NVE_RUNTIME_BUSY);
+    CHECK(session.clear_paragraph_measurer() == NVE_RUNTIME_BUSY);
   }
-  CHECK(session.clear_text_measurer() == NVE_RUNTIME_OK);
-  CHECK(runtime_api()->set_text_measurer(nullptr, &measure_fixed, &ctx) == NVE_RUNTIME_INVALID_ARG);
+  CHECK(session.clear_paragraph_measurer() == NVE_RUNTIME_OK);
+  CHECK(runtime_api()->set_paragraph_measurer(nullptr, &measure_fixed, nullptr, &ctx) == NVE_RUNTIME_INVALID_ARG);
   CHECK(ctx.calls == 0u);  // no text nodes: never invoked
   RuntimeSession empty;
-  CHECK(empty.set_text_measurer(&measure_fixed, &ctx) == NVE_RUNTIME_INVALID_ARG);
+  CHECK(empty.set_paragraph_measurer(&measure_fixed, nullptr, &ctx) == NVE_RUNTIME_INVALID_ARG);
 }
 
 /// The helpers every host measurer and painter share.
 void test_text_style_helpers() {
-  const NveRuntimeTextStyle s = text_style(13.0f, 700u);
-  CHECK(s.font_size == 13.0f && s.font_weight == 700u && s.line_height_unit == NVE_LINE_HEIGHT_AUTO);
-  CHECK(s.font_family.ptr == nullptr && s.font_family.len == 0u && str_view(s.font_family).empty());
+  const NveTextRun r = make_text_run(0u, 4u, 13.0f, 700u);
+  const NveTextParagraphView p = make_single_run_paragraph("test", &r);
+  CHECK(r.font_size == 13.0f && r.font_weight == 700u && r.line_height_unit == NVE_LINE_HEIGHT_AUTO);
+  CHECK(run_text_view(p, r) == "test" && run_font_family_view(p, r).empty());
   CHECK(str_view(str_slice("Menlo")) == "Menlo" && str_view(NveStrSlice{nullptr, 4u}).empty());
   CHECK(line_height_points(NVE_LINE_HEIGHT_POINTS, 22.0f, 13.0f) == 22.0);
   CHECK(line_height_points(NVE_LINE_HEIGHT_PERCENT, 150.0f, 20.0f) == 30.0);  // a multiplier of the size

@@ -206,7 +206,15 @@ impl WebTableRegistry {
                 _ => {}
             }
         }
-        if store.has::<TextContent>(node) && store.children(node).is_empty() {
+        if store.is_inline(node)
+            && store.children(node).is_empty()
+            && store
+                .try_row::<TextContent>(node)
+                .is_some_and(|tc| tc.text() == "\n")
+        {
+            return ("br", None);
+        }
+        if store.has::<TextContent>(node) || store.is_inline(node) {
             return ("span", None);
         }
         ("div", None)

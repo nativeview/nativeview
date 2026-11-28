@@ -124,7 +124,12 @@ pub fn resolve_node_role(store: &NodeStore, id: NodeId) -> Role {
     if store.has::<Scroll>(id) {
         return Role::ScrollView;
     }
-    if store.has::<TextContent>(id) && store.children(id).is_empty() {
+    if store.has::<TextContent>(id) {
+        if store.is_inline_context_root(id)
+            && crate::inline::has_semantic_inline_descendant(store, id)
+        {
+            return Role::Paragraph;
+        }
         return Role::Label;
     }
     if store

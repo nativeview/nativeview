@@ -21,19 +21,47 @@ using nve::host::demo::CounterApp;
 
 /// The measurer sees the node's whole typography: family, style, letter spacing, line height,
 /// white-space, and max lines change Pango's answer exactly as they change the painted label.
+struct GtkMeasureSpec {
+  std::string_view font_family{};
+  float font_size = 16.0f;
+  uint16_t font_weight = 400u;
+  uint8_t font_style = NVE_FONT_STYLE_NORMAL;
+  float letter_spacing = 0.0f;
+  float line_height = 0.0f;
+  uint8_t line_height_unit = NVE_LINE_HEIGHT_AUTO;
+  uint8_t white_space = NVE_WHITE_SPACE_NORMAL;
+  uint8_t word_break = NVE_WORD_BREAK_NORMAL;
+  uint8_t overflow_wrap = NVE_OVERFLOW_WRAP_NORMAL;
+  uint32_t max_lines = 0u;
+};
+
+NveIntrinsicSize measure_single(const NveGtkHost& host, std::string_view text, const GtkMeasureSpec& spec,
+                                float max_w = std::numeric_limits<float>::infinity()) {
+  NveTextRun run = nve::host::make_text_run(0u, static_cast<uint32_t>(text.size()), spec.font_size, spec.font_weight);
+  run.font_style = spec.font_style;
+  run.letter_spacing = spec.letter_spacing;
+  run.line_height = spec.line_height;
+  run.line_height_unit = spec.line_height_unit;
+  run.font_family_len = static_cast<uint32_t>(spec.font_family.size());
+  NveTextParagraphView pv = nve::host::make_single_run_paragraph(text, &run, spec.font_family);
+  pv.white_space = spec.white_space;
+  pv.word_break = spec.word_break;
+  pv.overflow_wrap = spec.overflow_wrap;
+  pv.max_lines = spec.max_lines;
+  return host.measure_paragraph(pv, max_w);
+}
+
 void test_measure_typography(const NveGtkHost& host) {
-  using nve::host::str_slice;
-  using nve::host::text_style;
   const auto with = [](auto edit) {
-    NveRuntimeTextStyle s = text_style(16.0f);
+    GtkMeasureSpec s{};
     edit(s);
     return s;
   };
   constexpr std::string_view kNarrow = "iiiiiiiiiiiiiiii";
-  const NveRuntimeTextStyle sans = with([](NveRuntimeTextStyle& s) { s.font_family = str_slice("sans-serif"); });
-  const NveRuntimeTextStyle mono = with([](NveRuntimeTextStyle& s) { s.font_family = str_slice("monospace"); });
+  const GtkMeasureSpec sans = with([](GtkMeasureSpec& s) { s.font_family = "sans-serif"; });
+  const GtkMeasureSpec mono = with([](GtkMeasureSpec& s) { s.font_family = "monospace"; });
   // Monospace gives `i` a full cell: far wider than a proportional `i`.
-  NVE_CHECK(host.measure_text(kNarrow, mono).width > host.measure_text(kNarrow, sans).width * 1.5f);
+  NVE_CHECK(measure_single(host, kNarrow, mono).width > measure_single(host, kNarrow, sans).width * 1.5f);
   // Painter and measurer share one normalized list: entries trimmed of spaces / quotes, unsafe
   // bytes dropped, empties skipped.
   NVE_CHECK(gtk_internal::font_family_list(" 'Fira Code' , \"x;}\" ,, monospace ") == "Fira Code,x,monospace");
@@ -44,81 +72,73 @@ void test_measure_typography(const NveGtkHost& host) {
             "\"Fira Code\", monospace, \"serif\", \"Inter\"");
   NVE_CHECK(gtk_internal::font_family_list("\"A, B\", SANS-SERIF") == "sans-serif");
   // A family list falls back past unknown names exactly like the label's CSS.
-  const NveRuntimeTextStyle listed =
-      with([](NveRuntimeTextStyle& s) { s.font_family = str_slice("NoSuchFontNve, monospace"); });
-  NVE_CHECK(approx(host.measure_text(kNarrow, listed).width, host.measure_text(kNarrow, mono).width, 0.5));
+  const GtkMeasureSpec listed = with([](GtkMeasureSpec& s) { s.font_family = "NoSuchFontNve, monospace"; });
+  NVE_CHECK(approx(measure_single(host, kNarrow, listed).width, measure_single(host, kNarrow, mono).width, 0.5));
 
   const std::string_view sentence = "Hello wrapping text that is long";
-  const NveIntrinsicSize one_line = host.measure_text(sentence, sans);
+  const NveIntrinsicSize one_line = measure_single(host, sentence, sans);
   // `nowrap` / `pre` ignore the width (no extra lines); `normal` / `pre-wrap` wrap.
   for (const uint8_t ws : {uint8_t{NVE_WHITE_SPACE_NO_WRAP}, uint8_t{NVE_WHITE_SPACE_PRE}}) {
-    NveRuntimeTextStyle s = sans;
+    GtkMeasureSpec s = sans;
     s.white_space = ws;
-    const NveIntrinsicSize m = host.measure_text(sentence, s, 60.0f);
+    const NveIntrinsicSize m = measure_single(host, sentence, s, 60.0f);
     NVE_CHECK(m.width == one_line.width && m.height == one_line.height);
-    NVE_CHECK(host.measure_text(sentence, s, 0.0f).width == one_line.width);  // min-content too
+    NVE_CHECK(measure_single(host, sentence, s, 0.0f).width == one_line.width);  // min-content too
   }
-  // `normal` wraps at words only: a line is at most the width or its longest word, and
-  // min-content is exactly the longest word; only `break-all` / `overflow-wrap: anywhere` may
-  // break between characters.
-  const float longest_word = host.measure_text("wrapping", sans).width;
-  const NveIntrinsicSize wrapped = host.measure_text(sentence, sans, 60.0f);
+  const float longest_word = measure_single(host, "wrapping", sans).width;
+  const NveIntrinsicSize wrapped = measure_single(host, sentence, sans, 60.0f);
   NVE_CHECK(wrapped.width <= std::max(61.0f, longest_word) && wrapped.height > one_line.height * 2.0f);
-  const NveIntrinsicSize min_content = host.measure_text(sentence, sans, 0.0f);
+  const NveIntrinsicSize min_content = measure_single(host, sentence, sans, 0.0f);
   NVE_CHECK(min_content.width == longest_word && min_content.height > wrapped.height);
-  NVE_CHECK(host.measure_text("Supercalifragilistic", sans, 30.0f).width >
-            host.measure_text("Super", sans).width);  // an over-long word overflows
-  // CSS Text 3 min-content parity across `Word`, `BreakWord`, `Anywhere`, `BreakAll`, and `None`.
+  NVE_CHECK(measure_single(host, "Supercalifragilistic", sans, 30.0f).width >
+            measure_single(host, "Super", sans).width);  // an over-long word overflows
   constexpr std::string_view kPhrase = "considerably long";
-  const NveIntrinsicSize phrase_full = host.measure_text(kPhrase, sans);
-  const float phrase_word = host.measure_text("considerably", sans).width;
-  NveRuntimeTextStyle break_word = sans;
+  const NveIntrinsicSize phrase_full = measure_single(host, kPhrase, sans);
+  const float phrase_word = measure_single(host, "considerably", sans).width;
+  GtkMeasureSpec break_word = sans;
   break_word.overflow_wrap = NVE_OVERFLOW_WRAP_BREAK_WORD;
-  NVE_CHECK(host.measure_text(kPhrase, sans, 0.0f).width == phrase_word);
-  NVE_CHECK(host.measure_text(kPhrase, break_word, 0.0f).width == phrase_word);
-  NVE_CHECK(host.measure_text("considerably", break_word, 30.0f).width < phrase_word);
+  NVE_CHECK(measure_single(host, kPhrase, sans, 0.0f).width == phrase_word);
+  NVE_CHECK(measure_single(host, kPhrase, break_word, 0.0f).width == phrase_word);
+  NVE_CHECK(measure_single(host, "considerably", break_word, 30.0f).width < phrase_word);
   for (const auto& [word_break, overflow_wrap] :
        {std::pair{uint8_t{NVE_WORD_BREAK_BREAK_ALL}, uint8_t{NVE_OVERFLOW_WRAP_NORMAL}},
         std::pair{uint8_t{NVE_WORD_BREAK_BREAK_WORD}, uint8_t{NVE_OVERFLOW_WRAP_NORMAL}},
         std::pair{uint8_t{NVE_WORD_BREAK_NORMAL}, uint8_t{NVE_OVERFLOW_WRAP_ANYWHERE}}}) {
-    NveRuntimeTextStyle s = sans;
+    GtkMeasureSpec s = sans;
     s.word_break = word_break;
     s.overflow_wrap = overflow_wrap;
-    NVE_CHECK(host.measure_text(kPhrase, s, 0.0f).width < phrase_word);
+    NVE_CHECK(measure_single(host, kPhrase, s, 0.0f).width < phrase_word);
   }
   for (const uint8_t ws : {uint8_t{NVE_WHITE_SPACE_NO_WRAP}, uint8_t{NVE_WHITE_SPACE_PRE}}) {
-    NveRuntimeTextStyle s = sans;
+    GtkMeasureSpec s = sans;
     s.white_space = ws;
-    NVE_CHECK(host.measure_text(kPhrase, s, 0.0f).width == phrase_full.width &&
-              host.measure_text(kPhrase, s, 0.0f).height == phrase_full.height);
+    NVE_CHECK(measure_single(host, kPhrase, s, 0.0f).width == phrase_full.width &&
+              measure_single(host, kPhrase, s, 0.0f).height == phrase_full.height);
   }
 
-  // Letter spacing widens by about one spacing per character.
-  const NveRuntimeTextStyle spaced = with([](NveRuntimeTextStyle& s) { s.letter_spacing = 3.0f; });
-  NVE_CHECK(approx(host.measure_text(kNarrow, spaced).width - host.measure_text(kNarrow, text_style(16.0f)).width,
+  const GtkMeasureSpec spaced = with([](GtkMeasureSpec& s) { s.letter_spacing = 3.0f; });
+  NVE_CHECK(approx(measure_single(host, kNarrow, spaced).width - measure_single(host, kNarrow, GtkMeasureSpec{}).width,
                    3.0 * kNarrow.size(), 4.0));
-  // Line height: points and percent (a multiplier) set the line box; `max_lines` caps it.
-  const NveRuntimeTextStyle tall = with([](NveRuntimeTextStyle& s) {
+  const GtkMeasureSpec tall = with([](GtkMeasureSpec& s) {
     s.line_height = 40.0f;
     s.line_height_unit = NVE_LINE_HEIGHT_POINTS;
   });
-  const NveRuntimeTextStyle tall_pct = with([](NveRuntimeTextStyle& s) {
+  const GtkMeasureSpec tall_pct = with([](GtkMeasureSpec& s) {
     s.line_height = 250.0f;
     s.line_height_unit = NVE_LINE_HEIGHT_PERCENT;
   });
-  NVE_CHECK(approx(host.measure_text("a\nb", tall).height, 80.0, 2.0));
-  NVE_CHECK(approx(host.measure_text("a\nb", tall_pct).height, 80.0, 2.0));
-  const NveRuntimeTextStyle two_lines = with([](NveRuntimeTextStyle& s) {
+  NVE_CHECK(approx(measure_single(host, "a\nb", tall).height, 80.0, 2.0));
+  NVE_CHECK(approx(measure_single(host, "a\nb", tall_pct).height, 80.0, 2.0));
+  const GtkMeasureSpec two_lines = with([](GtkMeasureSpec& s) {
     s.line_height = 40.0f;
     s.line_height_unit = NVE_LINE_HEIGHT_POINTS;
     s.max_lines = 2u;
   });
-  NVE_CHECK(approx(host.measure_text(sentence, two_lines, 60.0f).height, 80.0, 2.0));
-  NVE_CHECK(host.measure_text(sentence, two_lines, 60.0f).width <= 61.0f);
-  // Italic shapes the same text without collapsing it.
-  NveRuntimeTextStyle italic = sans;
+  NVE_CHECK(approx(measure_single(host, sentence, two_lines, 60.0f).height, 80.0, 2.0));
+  NVE_CHECK(measure_single(host, sentence, two_lines, 60.0f).width <= 61.0f);
+  GtkMeasureSpec italic = sans;
   italic.font_style = NVE_FONT_STYLE_ITALIC;
-  NVE_CHECK(host.measure_text(sentence, italic).width > one_line.width * 0.8f);
+  NVE_CHECK(measure_single(host, sentence, italic).width > one_line.width * 0.8f);
 }
 
 /// GTK's own natural size of `label` (its CSS, wrap, lines, ellipsize) at `for_width`, with the
@@ -197,18 +217,47 @@ void test_counter_widgets_measurement_and_events() {
   NVE_CHECK(GTK_IS_SCROLLED_WINDOW(host.host_widget()));
 
   // Pango measurement: monotonic in size and weight, wraps under a width constraint.
-  using nve::host::text_style;
-  const NveIntrinsicSize small = host.measure_text("Hello NVE", text_style(16.0f));
-  const NveIntrinsicSize big = host.measure_text("Hello NVE", text_style(32.0f));
-  const NveIntrinsicSize bold = host.measure_text("Hello NVE", text_style(16.0f, 800u));
-  const NveIntrinsicSize wrapped = host.measure_text("Hello NVE wrapping text", text_style(16.0f), 40.0f);
+  const auto sized = [](float sz, uint16_t weight = 400u) {
+    GtkMeasureSpec s{};
+    s.font_size = sz;
+    s.font_weight = weight;
+    return s;
+  };
+  const NveIntrinsicSize small = measure_single(host, "Hello NVE", sized(16.0f));
+  const NveIntrinsicSize big = measure_single(host, "Hello NVE", sized(32.0f));
+  const NveIntrinsicSize bold = measure_single(host, "Hello NVE", sized(16.0f, 800u));
+  const NveIntrinsicSize wrapped = measure_single(host, "Hello NVE wrapping text", sized(16.0f), 40.0f);
   NVE_CHECK(small.width > 0.0f && small.height > 0.0f);
   NVE_CHECK(big.width > small.width * 1.5f && big.height > small.height);
   NVE_CHECK(bold.width >= small.width);
   // Wraps at words; "wrapping" alone is wider than 40px and overflows rather than splitting.
-  const float wrapping = host.measure_text("wrapping", text_style(16.0f)).width;
+  const float wrapping = measure_single(host, "wrapping", sized(16.0f)).width;
   NVE_CHECK(wrapping > 41.0f && wrapped.width == wrapping && wrapped.height > small.height * 1.5f);
-  NVE_CHECK(host.measure_text("", text_style(16.0f)).width == 0.0f);
+  NVE_CHECK(measure_single(host, "", sized(16.0f)).width == 0.0f);
+  // Multi-run Pango hit-testing resolves per-run NodeIds, skips HIDDEN runs, and misses trailing space.
+  {
+    const std::string_view multi = "Hello hidden World";
+    NveTextRun runs[3] = {
+        nve::host::make_text_run(0u, 6u, 16.0f, 400u),
+        nve::host::make_text_run(6u, 7u, 16.0f, 400u),
+        nve::host::make_text_run(13u, 5u, 16.0f, 700u),
+    };
+    runs[0].node_id = 10u;
+    runs[1].node_id = 11u;
+    runs[1].run_flags = NVE_TEXT_RUN_FLAG_HIDDEN;
+    runs[2].node_id = 12u;
+    NveTextParagraphView pv{};
+    pv.text = NveStrSlice{reinterpret_cast<const uint8_t*>(multi.data()), multi.size()};
+    pv.runs = runs;
+    pv.run_count = 3u;
+    const NveIntrinsicSize sz = host.measure_paragraph(pv, 400.0f);
+    NVE_CHECK(sz.width > 0.0f && sz.height > 0.0f);
+    const float mid_y = sz.height * 0.5f;
+    NVE_CHECK(host.hit_test_paragraph(pv, 400.0f, 4.0f, mid_y) == 10u);
+    NVE_CHECK(host.hit_test_paragraph(pv, 400.0f, sz.width * 0.5f, mid_y) == 0u);  // HIDDEN run
+    NVE_CHECK(host.hit_test_paragraph(pv, 400.0f, sz.width - 4.0f, mid_y) == 12u);
+    NVE_CHECK(host.hit_test_paragraph(pv, 400.0f, sz.width + 40.0f, mid_y) == 0u);  // trailing whitespace
+  }
   test_measure_typography(host);
 
   std::vector<int64_t> counts;
@@ -244,7 +293,7 @@ void test_counter_widgets_measurement_and_events() {
   NVE_CHECK((order == std::vector<GtkWidget*>{title, inc, count, host.widget_for_node_id(CounterApp::kReset)}));
 
   // The runtime laid out text with Pango: the title's width is its measured width.
-  const NveIntrinsicSize title_size = host.measure_text("NVE native host", text_style(22.0f));
+  const NveIntrinsicSize title_size = measure_single(host, "NVE native host", sized(22.0f));
   NVE_CHECK(approx(request_width(title), title_size.width, 2.0));
   // Column fills the surface; its padding offsets the first child.
   NVE_CHECK(request_width(column) == 480);

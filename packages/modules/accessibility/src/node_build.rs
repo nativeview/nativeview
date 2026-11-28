@@ -13,13 +13,13 @@ use nve_hash::Xxh64Hasher;
 use nve_store::{NodeId, NodeStore};
 use nve_tables::tables::{
     node_clips_overflow, Accessibility, AriaAutoComplete, AriaLive, AriaOrientation, AriaRelations,
-    AriaTriState, DebugId, Image, InputKind, Interaction, Link, Scroll, ScrollAxes, TextContent,
-    TextInput,
+    AriaTriState, DebugId, Image, InputKind, Interaction, Link, Scroll, ScrollAxes, TextInput,
 };
 
 use crate::action::byte_offset_to_char_index;
 use crate::geometry::{A11yGeometryProvider, A11yNodeHash};
 use crate::id::{encode_store_node_id, encode_text_run_id, StoreEpoch};
+use crate::inline::{resolve_a11y_rect, resolve_inline_or_paragraph_text};
 use crate::role::resolve_node_role;
 
 #[inline]
@@ -119,7 +119,7 @@ pub(crate) fn build_a11y_node(
     let sy_delta = if sticky_y.is_finite() { sticky_y } else { 0.0 };
 
     let mut node_bounds: Option<Rect> = None;
-    if let Some(r) = geo.layout_rect(id)
+    if let Some(r) = resolve_a11y_rect(store, geo, id)
         && r.x.is_finite()
         && r.y.is_finite()
         && r.width.is_finite()
@@ -553,17 +553,14 @@ pub(crate) fn build_a11y_node(
     } else if let Some(vt) = explicit_value_text {
         node.set_value(vt);
         hash_str(&mut h, 37, vt);
-    } else if let Some(tc) = store.try_row::<TextContent>(id) {
-        let txt = tc.text();
-        if !txt.is_empty() {
-            if role == Role::Label {
-                // AccessKit contract: `Role::Label` text content lives in `Node::value`.
-                node.set_value(txt);
-                hash_str(&mut h, 38, txt);
-            } else if explicit_label.is_none() {
-                node.set_label(txt);
-                hash_str(&mut h, 30, txt);
-            }
+    } else if let Some(txt) = resolve_inline_or_paragraph_text(store, geo, id) {
+        let s = txt.as_ref();
+        if role == Role::Label || role == Role::Paragraph {
+            node.set_value(s);
+            hash_str(&mut h, 38, s);
+        } else if explicit_label.is_none() {
+            node.set_label(s);
+            hash_str(&mut h, 30, s);
         }
     }
 

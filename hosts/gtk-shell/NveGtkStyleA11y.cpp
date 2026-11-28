@@ -123,7 +123,9 @@ WidgetKind widget_kind(const host::NodeData& node, bool has_canvas) noexcept {
     case host::NodeKind::TextInput: return node.input.multiline ? WidgetKind::TextView : WidgetKind::Entry;
     case host::NodeKind::Scroll: return WidgetKind::Scrolled;
     case host::NodeKind::View:
-    case host::NodeKind::Link: break;
+    case host::NodeKind::Link:
+      if (node.paragraph.has_value()) return WidgetKind::Label;
+      break;
   }
   return node.scrollable() ? WidgetKind::Scrolled : WidgetKind::Fixed;
 }

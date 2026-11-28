@@ -31,6 +31,7 @@ enum class SceneError : uint8_t {
   InvalidIndex,    ///< a `dirty_indices` / `moved_indices` entry is >= `node_capacity`
   UnsortedScrollOffsets,  ///< `scroll_offsets` node ids are not strictly ascending
   UnsortedDirtyResources,  ///< `dirty_resources` ids are not strictly ascending
+  InvalidParagraph,        ///< paragraph mapping, span, or run partition/font-family slice is malformed
 };
 
 /// Validated zero-copy reader over a borrowed `NveSceneView`.
@@ -90,6 +91,72 @@ class SceneReader {
 
   [[nodiscard]] bool is_live(uint32_t index) const noexcept {
     return index < rows_.size() && (rows_[index].flags & NVE_NODE_ROW_FLAG_LIVE) != 0u;
+  }
+
+  /// Raw `NodeId` (`generation << 24 | index`) of live slot `index`, or `0` if free/out of range.
+  [[nodiscard]] uint32_t node_id(uint32_t index) const noexcept {
+    if (!is_live(index) || index > 0x00FFFFFFu) return 0u;
+    return (static_cast<uint32_t>(rows_[index].generation) << 24u) | index;
+  }
+
+  /// `true` when live slot `index` is an inline run/container inside a paragraph root (generates
+  /// zero layout boxes and zero native box views).
+  [[nodiscard]] bool is_inline(uint32_t index) const noexcept {
+    return is_live(index) && (rows_[index].flags & NVE_NODE_ROW_FLAG_INLINE) != 0u;
+  }
+
+  [[nodiscard]] std::span<const uint32_t> node_to_paragraph() const noexcept { return node_to_para_; }
+  [[nodiscard]] std::span<const NveParagraphSpan> paragraphs() const noexcept { return paragraphs_; }
+  [[nodiscard]] std::span<const NveTextRun> paragraph_runs() const noexcept { return paragraph_runs_; }
+  [[nodiscard]] std::string_view paragraph_text() const noexcept { return paragraph_text_; }
+
+  /// Compact paragraph span for live paragraph root `index` (`nullptr` when dead, unmapped, or
+  /// owner-mismatched).
+  [[nodiscard]] const NveParagraphSpan* paragraph_of(uint32_t index) const noexcept {
+    if (paragraphs_.empty() || !is_live(index) || index >= node_to_para_.size()) return nullptr;
+    const uint32_t slot = node_to_para_[index];
+    if (slot == NVE_PARAGRAPH_NONE || slot >= paragraphs_.size()) return nullptr;
+    const NveParagraphSpan& span = paragraphs_[slot];
+    if (span.owner_node_id != node_id(index)) return nullptr;
+    return &span;
+  }
+
+  /// Contiguous UTF-8 text of `span` (borrowed from `text_slab` for 1-run fast path or
+  /// `paragraph_text` for multi-run paragraphs).
+  [[nodiscard]] std::string_view paragraph_text_of(const NveParagraphSpan& span) const noexcept {
+    const std::string_view slab =
+        (span.flags & NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB) != 0u ? text_ : paragraph_text_;
+    if (span.text_off > slab.size() || span.text_len > slab.size() - span.text_off) return {};
+    return slab.substr(span.text_off, span.text_len);
+  }
+
+  /// Styled runs slice of `span`.
+  [[nodiscard]] std::span<const NveTextRun> paragraph_runs_of(const NveParagraphSpan& span) const noexcept {
+    if (span.run_off > paragraph_runs_.size() || span.run_len > paragraph_runs_.size() - span.run_off) return {};
+    return paragraph_runs_.subspan(span.run_off, span.run_len);
+  }
+
+  /// Zero-copy `NveTextParagraphView` for paragraph root `index` (`std::nullopt` when not one).
+  [[nodiscard]] std::optional<NveTextParagraphView> paragraph_view(uint32_t index) const noexcept {
+    const NveParagraphSpan* span = paragraph_of(index);
+    if (span == nullptr) return std::nullopt;
+    const std::string_view txt = paragraph_text_of(*span);
+    const std::span<const NveTextRun> runs = paragraph_runs_of(*span);
+    if (txt.empty() && !runs.empty()) return std::nullopt;
+    return NveTextParagraphView{
+        span->max_lines,
+        static_cast<uint32_t>(runs.size()),
+        span->text_align,
+        span->white_space,
+        span->word_break,
+        span->overflow_wrap,
+        span->base_direction,
+        span->flags,
+        0u,
+        NveStrSlice{txt.empty() ? nullptr : reinterpret_cast<const uint8_t*>(txt.data()), txt.size()},
+        NveStrSlice{text_.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text_.data()), text_.size()},
+        runs.empty() ? nullptr : runs.data(),
+    };
   }
 
   [[nodiscard]] bool has_table(uint32_t index, uint8_t slot) const noexcept {
@@ -152,7 +219,14 @@ class SceneReader {
         removed_(span_of(v.removed_ids, v.removed_count)),
         tables_(span_of(v.tables, v.table_count)),
         scroll_(span_of(v.scroll_offsets, v.scroll_count)),
-        dirty_resources_(span_of(v.dirty_resources, v.dirty_resource_count)) {}
+        dirty_resources_(span_of(v.dirty_resources, v.dirty_resource_count)),
+        node_to_para_(v.node_to_paragraph != nullptr ? span_of(v.node_to_paragraph, v.node_capacity)
+                                                     : std::span<const uint32_t>()),
+        paragraphs_(span_of(v.paragraphs, v.paragraph_count)),
+        paragraph_runs_(span_of(v.paragraph_runs, v.paragraph_run_count)),
+        paragraph_text_(v.paragraph_text_len > 0u
+                            ? std::string_view(reinterpret_cast<const char*>(v.paragraph_text), v.paragraph_text_len)
+                            : std::string_view()) {}
 
   template <class T>
   static std::span<const T> span_of(const T* p, uint32_t count) noexcept {
@@ -180,7 +254,16 @@ class SceneReader {
     if (const SceneError e = check_slab(v->tables, v->table_count); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->scroll_offsets, v->scroll_count); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->dirty_resources, v->dirty_resource_count); e != SceneError::None) return e;
+    if (v->paragraph_count > 0u || v->node_to_paragraph != nullptr) {
+      if (const SceneError e = check_slab(v->node_to_paragraph, v->node_capacity); e != SceneError::None) return e;
+    }
+    if (const SceneError e = check_slab(v->paragraphs, v->paragraph_count); e != SceneError::None) return e;
+    if (const SceneError e = check_slab(v->paragraph_runs, v->paragraph_run_count); e != SceneError::None) return e;
+    if (const SceneError e = check_slab(v->paragraph_text, v->paragraph_text_len); e != SceneError::None) return e;
     if (v->text_slab_len > 0u && nve_utf8_valid(v->text_slab, v->text_slab_len) == 0) {
+      return SceneError::InvalidUtf8;
+    }
+    if (v->paragraph_text_len > 0u && nve_utf8_valid(v->paragraph_text, v->paragraph_text_len) == 0) {
       return SceneError::InvalidUtf8;
     }
     // Slots index the 128-bit `table_set` of every row: in range and published once.
@@ -207,7 +290,52 @@ class SceneReader {
     for (uint32_t i = 1u; i < v->dirty_resource_count; ++i) {
       if (v->dirty_resources[i - 1u] >= v->dirty_resources[i]) return SceneError::UnsortedDirtyResources;
     }
+    // Seal paragraph slabs at ingress: every mapping, span slice, run partition, UTF-8 boundary,
+    // and font-family slice is validated once so hot reads never re-validate.
+    if (v->paragraph_count > 0u || v->node_to_paragraph != nullptr) {
+      for (uint32_t i = 0u; i < v->node_capacity; ++i) {
+        const uint32_t slot = v->node_to_paragraph[i];
+        if (slot != NVE_PARAGRAPH_NONE && slot >= v->paragraph_count) return SceneError::InvalidParagraph;
+      }
+    }
+    for (uint32_t p = 0u; p < v->paragraph_count; ++p) {
+      const NveParagraphSpan& span = v->paragraphs[p];
+      const bool use_store = (span.flags & NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB) != 0u;
+      const uint8_t* slab = use_store ? v->text_slab : v->paragraph_text;
+      const uint32_t slab_len = use_store ? v->text_slab_len : v->paragraph_text_len;
+      if (span.text_off > slab_len || span.text_len > slab_len - span.text_off) return SceneError::InvalidParagraph;
+      const size_t span_end = static_cast<size_t>(span.text_off) + span.text_len;
+      if (!is_utf8_boundary(slab, slab_len, span.text_off) || !is_utf8_boundary(slab, slab_len, span_end)) {
+        return SceneError::InvalidParagraph;
+      }
+      if (span.run_off > v->paragraph_run_count || span.run_len > v->paragraph_run_count - span.run_off) {
+        return SceneError::InvalidParagraph;
+      }
+      if (span.text_len == 0u && span.run_len > 0u) return SceneError::InvalidParagraph;
+      uint32_t cursor = 0u;
+      for (uint32_t k = 0u; k < span.run_len; ++k) {
+        const NveTextRun& r = v->paragraph_runs[span.run_off + k];
+        if (r.text_off != cursor || r.text_len > span.text_len - cursor) return SceneError::InvalidParagraph;
+        cursor += r.text_len;
+        if (!is_utf8_boundary(slab, slab_len, static_cast<size_t>(span.text_off) + cursor)) {
+          return SceneError::InvalidParagraph;
+        }
+        if (r.font_family_off > v->text_slab_len || r.font_family_len > v->text_slab_len - r.font_family_off) {
+          return SceneError::InvalidParagraph;
+        }
+        if (!is_utf8_boundary(v->text_slab, v->text_slab_len, r.font_family_off) ||
+            !is_utf8_boundary(v->text_slab, v->text_slab_len,
+                              static_cast<size_t>(r.font_family_off) + r.font_family_len)) {
+          return SceneError::InvalidParagraph;
+        }
+      }
+      if (cursor != span.text_len) return SceneError::InvalidParagraph;
+    }
     return SceneError::None;
+  }
+
+  static bool is_utf8_boundary(const uint8_t* data, uint32_t len, size_t at) noexcept {
+    return at == len || (data[at] & 0xC0u) != 0x80u;
   }
 
   [[nodiscard]] bool is_boundary(size_t at) const noexcept {
@@ -226,6 +354,10 @@ class SceneReader {
   std::span<const NveTableView> tables_;
   std::span<const NveScrollOffset> scroll_;
   std::span<const uint32_t> dirty_resources_;
+  std::span<const uint32_t> node_to_para_;
+  std::span<const NveParagraphSpan> paragraphs_;
+  std::span<const NveTextRun> paragraph_runs_;
+  std::string_view paragraph_text_;
 };
 
 }  // namespace nve::host

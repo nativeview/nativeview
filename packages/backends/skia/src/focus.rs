@@ -247,13 +247,70 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 push_unique(cur);
             }
         }
-        for &id in self.layout_tree.scene_mut().set_focus_slice(node_id, modality) {
+        for &id in self
+            .layout_tree
+            .scene_mut()
+            .set_focus_in_store(store, node_id, modality)
+        {
             push_unique(id);
         }
         if n > 0 {
-            self.sync_frame_hooks(store, &dirty[..n]);
-            self.update_scene_paint_nodes(store, &dirty[..n]);
+            let needs_para_layout = self
+                .layout_tree
+                .scene()
+                .paragraphs()
+                .is_some_and(|p| !p.dirty_layout_paragraphs().is_empty());
+            if needs_para_layout {
+                let _ = self.layout_tree.scene_mut().recompute_layout(store);
+                self.sync_frame_hooks(store, &dirty[..n]);
+                self.sync_full_scene(store);
+            } else {
+                self.sync_frame_hooks(store, &dirty[..n]);
+                self.update_scene_paint_nodes(store, &dirty[..n]);
+            }
         }
+    }
+
+    /// Returns the owning paragraph root for an inline node `id` (O(1) via `ParagraphStore`).
+    #[inline]
+    pub fn owner_paragraph(&self, id: NodeId) -> Option<NodeId> {
+        self.layout_tree
+            .scene()
+            .paragraphs()
+            .and_then(|p| p.owner_paragraph(id))
+    }
+
+    /// Returns the concatenated UTF-8 text of paragraph root `paragraph_id`.
+    #[inline]
+    pub fn paragraph_text<'a>(&'a self, store: &'a NodeStore, paragraph_id: NodeId) -> Option<&'a str> {
+        self.layout_tree
+            .scene()
+            .paragraphs()
+            .and_then(|p| p.paragraph_text_str(store, paragraph_id))
+    }
+
+    /// Computes the viewport-space visual bounding rectangle of inline node `inline_id` inside
+    /// `paragraph_id` (used by AccessKit and inline focus inspection).
+    pub fn inline_node_bounds(
+        &self,
+        store: &NodeStore,
+        paragraph_id: NodeId,
+        inline_id: NodeId,
+    ) -> Option<LayoutRect> {
+        let para_rect = self.visual_rect_of(store, paragraph_id)?;
+        let (cl, ct, cr, _) = nve_layout::paragraph_content_insets(store, paragraph_id, para_rect.width);
+        let content_w = (para_rect.width - cl - cr).max(0.0);
+        let paras = self.layout_tree.scene().paragraphs()?;
+        let view = paras.paragraph_view(store, paragraph_id)?;
+        let local = self
+            .text_engine
+            .inline_node_bounds(&view, content_w, inline_id, store)?;
+        Some(LayoutRect {
+            x: para_rect.x + cl + local.x,
+            y: para_rect.y + ct + local.y,
+            width: local.width,
+            height: local.height,
+        })
     }
 
     pub fn set_caret_and_selection(
@@ -318,7 +375,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             let _ = self
                 .layout_tree
                 .scene_mut()
-                .set_focus_slice(None, FocusModality::Pointer);
+                .set_focus_in_store(store, None, FocusModality::Pointer);
             if store.is_live(id) {
                 self.sync_frame_hooks(store, &[id]);
                 return Some(id);

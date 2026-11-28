@@ -379,6 +379,7 @@ fn rasterize_display_list_inner(
                 text_align,
                 color,
             } => ctx.draw_text(*rect, text, *font_size, *font_weight, *text_align, *color),
+            PaintOp::DrawParagraph { rect, paragraph } => ctx.draw_paragraph(*rect, paragraph),
             PaintOp::DrawImage {
                 rect,
                 radius,

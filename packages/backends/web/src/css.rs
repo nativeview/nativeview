@@ -44,7 +44,9 @@ pub const NVE_BASE_RESET_CSS: &str = concat!(
     // to the full viewport, like native surfaces, instead of ending where the content does.
     ":where(.nve-r){display:flex;flex-direction:column;flex:1 1 auto;width:100%;min-width:0}",
     ":where(span.nve){display:inline;color:inherit;font-size:inherit;font-weight:inherit;text-align:inherit}",
-    ":where(.nve:is(strong,em,s,kbd)){display:inline}",
+    ":where(.nve-p){display:block}",
+    ":where(.nve-i){display:inline}",
+    ":where(.nve:is(b,strong,i,em,u,s,code,small,sup,sub,kbd,span)){display:inline}",
     ":where(br.nve){display:inline;width:auto;height:auto}",
     ":where(pre.nve>code){display:flex;flex-direction:column;width:100%;min-width:0}",
     ":where(a.nve){color:inherit;text-decoration:none}",

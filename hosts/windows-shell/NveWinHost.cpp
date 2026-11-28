@@ -92,7 +92,8 @@ std::unique_ptr<NveWinHost> NveWinHost::create(WinHostConfig config, std::string
     if (error != nullptr) *error = "DirectWrite is unavailable (DWriteCreateFactory failed)";
     return nullptr;
   }
-  (void)host->session_->runtime().set_text_measurer(&DirectWriteTextMeasurer::measure_trampoline, &host->measurer_);
+  (void)host->session_->runtime().set_paragraph_measurer(&DirectWriteTextMeasurer::measure_trampoline,
+                                                         &DirectWriteTextMeasurer::hit_test_trampoline, &host->measurer_);
 #endif
   return host;
 }
@@ -108,7 +109,7 @@ NveWinHost::~NveWinHost() {
   on_scene_sync_ = {};
   syncing_ = true;
   tree_.clear();
-  (void)session_->runtime().clear_text_measurer();
+  (void)session_->runtime().clear_paragraph_measurer();
   session_.reset();
 }
 

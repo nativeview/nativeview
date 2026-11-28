@@ -167,7 +167,7 @@ void QtHost::create_session() {
     std::fprintf(stderr, "nve-qt-shell: %s\n", error.c_str());
     std::abort();
   }
-  (void)session_->runtime().set_text_measurer(&QtHost::measure_trampoline, this);
+  (void)session_->runtime().set_paragraph_measurer(&QtHost::measure_trampoline, &QtHost::hit_test_trampoline, this);
   session_->set_event_sink(sink_);
   // Runtime wakes (paired frames, timers) arrive on any thread, also the owner thread in the
   // middle of `attach` / `restore_state`: always queue a pump on the UI thread (never run it
@@ -191,7 +191,7 @@ void QtHost::shutdown() noexcept {
   session_->set_event_sink({});
   syncing_ = true;
   clear_views();
-  (void)session_->runtime().clear_text_measurer();
+  (void)session_->runtime().clear_paragraph_measurer();
   session_.reset();
 }
 
@@ -286,9 +286,9 @@ void QtHost::set_event_callback(EventCallback callback) {
   session_->set_event_sink(sink_);
 }
 
-void QtHost::set_text_measurer(TextMeasurer measurer) {
+void QtHost::set_paragraph_measurer(TextMeasurer measurer) {
   measurer_ = std::move(measurer);
-  (void)session_->runtime().set_text_measurer(&QtHost::measure_trampoline, this);  // invalidates measured text
+  (void)session_->runtime().set_paragraph_measurer(&QtHost::measure_trampoline, &QtHost::hit_test_trampoline, this);  // invalidates measured text
   (void)pump();
 }
 
@@ -457,7 +457,10 @@ BoxVisual QtHost::resolve_visual(const host::NodeData& node, AppliedResources& a
 std::optional<NodeContent> QtHost::resolve_content(NodePaint& paint, AppliedResources& ids, const host::NodeData& node,
                                                    const canvas::CanvasTable& canvas) {
   const auto become = [&paint](NodeContent kind) {
-    if (kind != NodeContent::Text) paint.text.clear();
+    if (kind != NodeContent::Text) {
+      paint.text.clear();
+      paint.text_formats.clear();
+    }
     if (kind != NodeContent::Image) paint.image = QImage();
     if (kind != NodeContent::Canvas) paint.draw_list.clear();
     paint.content = kind;
@@ -497,14 +500,30 @@ std::optional<NodeContent> QtHost::resolve_content(NodePaint& paint, AppliedReso
   }
   ids.image_src = 0u;
   ids.image_tint.reset();
-  // Text paints on leaves only (a text wrapper with children is a View holding its runs).
-  if (!node.text.empty() && node.children.empty()) {
-    QString text = display_text(node.text);
+  // Text paints on paragraph nodes (single-run leaves or multi-run paragraph roots).
+  if (!node.text.empty()) {
+    QString text;
+    QList<QTextLayout::FormatRange> formats;
+    const bool rich_para =
+        node.paragraph.has_value() && node.paragraph->runs != nullptr &&
+        (node.paragraph->run_count > 1u ||
+         (node.paragraph->run_count == 1u &&
+          ((node.paragraph->runs[0].run_flags & NVE_TEXT_RUN_FLAG_HIDDEN) != 0u ||
+           (node.paragraph->runs[0].background >> 24u) != 0u)));
+    if (rich_para) {
+      build_paragraph_formats(*node.paragraph, true, text, formats);
+    } else {
+      text = display_text(node.text);
+    }
     QtTextStyle style = text_style(node.text_style);
-    if (paint.content == NodeContent::Text && text == paint.text && style == paint.style) return std::nullopt;
+    if (paint.content == NodeContent::Text && text == paint.text && style == paint.style &&
+        formats_equal(formats, paint.text_formats)) {
+      return std::nullopt;
+    }
     become(NodeContent::Text);
     paint.text = std::move(text);
     paint.style = std::move(style);
+    paint.text_formats = std::move(formats);
     return NodeContent::Text;
   }
   if (paint.content == NodeContent::None) return std::nullopt;
@@ -512,14 +531,19 @@ std::optional<NodeContent> QtHost::resolve_content(NodePaint& paint, AppliedReso
   return NodeContent::None;
 }
 
-void QtHost::measure_trampoline(void* ctx, NveStrSlice text, const NveRuntimeTextStyle* style, float max_width,
+void QtHost::measure_trampoline(void* ctx, const NveTextParagraphView* para, float max_width,
                                 float* out_width, float* out_height) {
+  if (para == nullptr) return;
   const auto* self = static_cast<const QtHost*>(ctx);
-  const std::string_view sv = host::str_view(text);
   const NveIntrinsicSize size =
-      self->measurer_ ? self->measurer_(sv, *style, max_width) : measure_text(sv, *style, max_width);
+      self->measurer_ ? self->measurer_(*para, max_width) : measure_paragraph(*para, max_width);
   *out_width = size.width;
   *out_height = size.height;
+}
+
+uint32_t QtHost::hit_test_trampoline(void*, const NveTextParagraphView* para, float box_width, float x, float y) {
+  if (para == nullptr) return 0u;
+  return hit_test_paragraph(*para, box_width, x, y);
 }
 
 }  // namespace nve::qt

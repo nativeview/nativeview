@@ -17,11 +17,13 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import dev.nve.host.FrameHost;
+import dev.nve.host.ParagraphSlabs;
 import dev.nve.host.SceneReader;
 import dev.nve.host.RuntimeSurface;
 import dev.nve.host.SceneSemantics;
 import dev.nve.host.SceneSemantics.Kind;
 import dev.nve.host.Utf8;
+import dev.nve.host.generated.NveRuntimeAbi;
 import dev.nve.host.generated.NveTables;
 
 import java.util.ArrayList;
@@ -113,19 +115,20 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         }
     }
 
-    /** Every live node: removes views of dead ids, upserts, links, and places all. */
+    /** Every live non-inline node: removes views of dead / inline ids, upserts, links, and places all. */
     private void applyAll(SceneReader s, FrameHost surface) {
         final List<Integer> dead = new ArrayList<>();
         for (NveViewNode n : nodes.values()) {
-            if (s.resolve(n.id) < 0) dead.add(n.id);
+            final int idx = s.resolve(n.id);
+            if (idx < 0 || s.isInline(idx)) dead.add(n.id);
         }
         for (int id : dead) drop(id);
         for (int i = 1; i < s.nodeCapacity(); i++) upsert(s, surface, i, true);
         for (int i = 1; i < s.nodeCapacity(); i++) {
-            if (s.isLive(i)) reconcileChildren(s, i);
+            if (s.isLive(i) && !s.isInline(i)) reconcileChildren(s, i);
         }
         for (int i = 1; i < s.nodeCapacity(); i++) {
-            if (s.isLive(i)) place(s, i);
+            if (s.isLive(i) && !s.isInline(i)) place(s, i);
         }
         sizeScrollContents(s);
     }
@@ -136,6 +139,11 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         relinkCount = 0;
         for (int d = 0; d < s.dirtyCount(); d++) {
             final int i = s.dirtyIndex(d);
+            if (s.isInline(i)) {
+                drop(s.nodeId(i));
+                relink(s, parentIndex(s, i));
+                continue;
+            }
             if (upsert(s, surface, i, false)) relink(s, parentIndex(s, i));  // a re-created view moves into its parent
             relink(s, i);
         }
@@ -267,7 +275,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
 
     /** Creates or restyles node {@code i}; {@code true} when its view was (re-)created. */
     private boolean upsert(SceneReader s, FrameHost surface, int i, boolean full) {
-        if (!s.isLive(i)) return false;
+        if (!s.isLive(i) || s.isInline(i)) return false;
         if (i == SceneSemantics.ROOT_INDEX) {
             NveViewStyle.applyBox(root, rootStyle, tables, s, i, density);
             return false;
@@ -290,9 +298,25 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         switch (kind) {
             case TEXT: {
                 final TextView tv = (TextView) n.view;
-                final String text = s.text(tables.text, s.rowOf(tables.text, i), NveTables.Text.TEXT);
-                if (!text.contentEquals(tv.getText())) tv.setText(text);
                 NveViewStyle.applyText(tv, textStyle.resolve(s, tables, i));
+                final int pSlot = s.paragraphSlot(i);
+                if (pSlot >= 0) {
+                    final ParagraphSlabs ps = s.paragraphs();
+                    final int rOff = ps.runOffset(pSlot);
+                    final int rLen = ps.runCount(pSlot);
+                    final boolean rich = rLen > 1 || (rLen == 1 && (
+                            (ps.runFlags(rOff) & NveRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0
+                                    || (ps.runBackground(rOff) >>> 24) != 0));
+                    if (rich) {
+                        tv.setText(NveViewStyle.buildParagraphSpannable(ps, pSlot, rOff, rLen, density));
+                    } else {
+                        final String text = ps.text(pSlot);
+                        if (!text.contentEquals(tv.getText())) tv.setText(text);
+                    }
+                } else {
+                    final String text = s.text(tables.text, s.rowOf(tables.text, i), NveTables.Text.TEXT);
+                    if (!text.contentEquals(tv.getText())) tv.setText(text);
+                }
                 break;
             }
             case INPUT: {
@@ -478,9 +502,14 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         final ViewGroup host = i == SceneSemantics.ROOT_INDEX ? root : contentOf(s.nodeId(i));
         if (host == null) return;
         desired.clear();
-        for (int k = 0; k < s.childCount(i); k++) {
-            final NveViewNode child = nodes.get(s.childId(i, k));
-            if (child != null) desired.add(child.view);
+        if (s.paragraphSlot(i) < 0) {
+            for (int k = 0; k < s.childCount(i); k++) {
+                final int cid = s.childId(i, k);
+                final int cIdx = s.resolve(cid);
+                if (cIdx < 0 || s.isInline(cIdx)) continue;
+                final NveViewNode child = nodes.get(cid);
+                if (child != null) desired.add(child.view);
+            }
         }
         boolean same = host.getChildCount() == desired.size();
         for (int k = 0; same && k < desired.size(); k++) same = host.getChildAt(k) == desired.get(k);
@@ -504,7 +533,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
      * a scroll node and a scroll parent get their content box re-sized ({@link #sizeScrollContents}).
      */
     private void place(SceneReader s, int i) {
-        if (i == SceneSemantics.ROOT_INDEX || !s.isLive(i)) return;
+        if (i == SceneSemantics.ROOT_INDEX || !s.isLive(i) || s.isInline(i)) return;
         final NveViewNode n = nodes.get(s.nodeId(i));
         if (n == null) return;
         final int parentIndex = parentIndex(s, i);
@@ -557,7 +586,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         float bottom = Math.max(0f, SceneSemantics.finite(s.height(i), 0f));
         for (int k = 0; k < s.childCount(i); k++) {
             final int c = s.resolve(s.childId(i, k));
-            if (c < 0) continue;
+            if (c < 0 || s.isInline(c)) continue;
             right = Math.max(right, SceneSemantics.finite(s.x(c) - s.x(i) + s.width(c), 0f));
             bottom = Math.max(bottom, SceneSemantics.finite(s.y(c) - s.y(i) + s.height(c), 0f));
         }

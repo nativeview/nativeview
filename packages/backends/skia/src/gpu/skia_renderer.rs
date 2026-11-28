@@ -14,6 +14,7 @@ use skia_safe::{Canvas, Color, FontMgr, Matrix, Paint, PaintStyle, RRect, Rect};
 pub(crate) use super::cpu_surface::read_surface_to_pixel_buffer;
 pub use super::cpu_surface::{CpuSkiaSurface, GpuSurfaceBackend};
 pub use super::renderer_cache::RendererCacheStats;
+use super::paragraph_blob::paint_paragraph_cached;
 use super::renderer_cache::SkiaRendererCaches;
 use super::sanitize_scale_factor;
 use super::skia_graphics::draw_rounded_rect_gradient;
@@ -322,6 +323,19 @@ impl SkiaCanvasRenderer {
                         *font_weight,
                         *text_align,
                         *color,
+                    );
+                }
+                PaintOp::DrawParagraph { rect, paragraph } => {
+                    paint_paragraph_cached(
+                        canvas,
+                        &self.font_mgr,
+                        &self.text_engine,
+                        &mut caches,
+                        &mut paints.fill,
+                        &mut paints.stroke,
+                        &mut paints.text,
+                        *rect,
+                        paragraph,
                     );
                 }
                 PaintOp::DrawImage {

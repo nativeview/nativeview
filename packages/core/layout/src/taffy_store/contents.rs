@@ -68,10 +68,18 @@ impl BoxChildren {
     /// Recomputes `parent`'s box children from the live tree.
     pub(super) fn rebuild(&mut self, store: &NodeStore, parent: NodeId) {
         let idx = parent.index();
+        // Paragraph roots are box leaves: their children are inline runs compiled into
+        // `ParagraphStore`, never Taffy boxes (`[INV:inline-zero-boxes]`).
+        if store.is_inline_context_root(parent) {
+            if self.flattened.get(idx).copied().unwrap_or(false) {
+                self.release(idx);
+            }
+            return;
+        }
         let children = store.children(parent);
         let flatten = children
             .iter()
-            .any(|&c| is_display_contents(store, c));
+            .any(|&c| is_display_contents(store, c) || store.is_inline(c));
         if !flatten {
             // Return the capacity: a parent that stops flattening must not pin its peak list.
             if self.flattened.get(idx).copied().unwrap_or(false) {
@@ -87,8 +95,13 @@ impl BoxChildren {
         self.stack.clear();
         self.stack.extend(children.iter().rev());
         while let Some(child) = self.stack.pop() {
+            if store.is_inline(child) {
+                continue;
+            }
             if is_display_contents(store, child) {
-                self.stack.extend(store.children(child).iter().rev());
+                if !store.is_inline_context_root(child) {
+                    self.stack.extend(store.children(child).iter().rev());
+                }
             } else {
                 self.out.push(child);
             }
@@ -111,7 +124,9 @@ impl BoxChildren {
     /// The children Taffy lays out under `parent`.
     #[inline]
     pub(super) fn get<'a>(&'a self, store: &'a NodeStore, parent: NodeId) -> &'a [NodeId] {
-        if self.is_flattened(parent) {
+        if store.is_inline_context_root(parent) {
+            &[]
+        } else if self.is_flattened(parent) {
             self.lists.get(parent.index())
         } else {
             store.children(parent)

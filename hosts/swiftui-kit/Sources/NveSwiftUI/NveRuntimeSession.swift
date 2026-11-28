@@ -9,6 +9,8 @@ extension NveTableView: @retroactive TableViewABI {}
 extension NveNodeRow: @retroactive NodeRowABI {}
 extension NveLayoutRect: @retroactive LayoutRectABI {}
 extension NveScrollOffset: @retroactive ScrollOffsetABI {}
+extension NveTextRun: @retroactive TextRunABI {}
+extension NveParagraphSpan: @retroactive ParagraphSpanABI {}
 extension NveSceneView: @retroactive SceneViewABI {}
 
 /// Validated zero-copy reader over the scene borrowed from `scene_acquire`.
@@ -35,23 +37,37 @@ public enum NveRuntimeError: Error, Equatable {
     }
 }
 
-/// Host text measurement used by runtime layout (`set_text_measurer`). Runs on the owner thread
-/// during `tick`; `maxWidth` is non-finite when unconstrained.
+/// Host paragraph measurement & hit-testing used by runtime layout (`set_paragraph_measurer`).
+/// Runs on the owner thread during `tick` / `hit_test`; `maxWidth` is non-finite when unconstrained.
 public protocol NveTextMeasuring: AnyObject {
-    /// Measures `text` with the node's resolved typography (`style.font_family` is borrowed for
-    /// the call); `maxWidth` is `.infinity` when unconstrained.
-    func measure(text: String, style: NveRuntimeTextStyle, maxWidth: CGFloat) -> CGSize
+    /// Measures `paragraph`'s attributed runs (pointers are borrowed for the call); `maxWidth` is
+    /// `.infinity` when unconstrained.
+    func measure(paragraph: NveTextParagraphView, maxWidth: CGFloat) -> CGSize
+
+    /// Hit-tests `paragraph` at paragraph-local `point` inside `boxWidth`, returning the owning
+    /// run's raw `NodeId` or `0` on miss / trailing whitespace / `HIDDEN` run.
+    func hitTest(paragraph: NveTextParagraphView, boxWidth: CGFloat, point: CGPoint) -> UInt32
 }
 
-public extension NveRuntimeTextStyle {
-    /// Default typography at `size` / CSS `weight` (system font, `normal` line height, wrapping).
-    static func sized(_ size: Float, weight: UInt16 = 400, italic: Bool = false) -> NveRuntimeTextStyle {
-        var s = NveRuntimeTextStyle()
-        s.font_size = size
-        s.font_weight = weight
-        s.font_style = UInt8(italic ? NVE_FONT_STYLE_ITALIC : NVE_FONT_STYLE_NORMAL)
-        s.line_height_unit = UInt8(NVE_LINE_HEIGHT_AUTO)
-        return s
+public extension NveTextMeasuring {
+    func hitTest(paragraph: NveTextParagraphView, boxWidth: CGFloat, point: CGPoint) -> UInt32 { 0 }
+}
+
+public extension NveTextRun {
+    /// Default single run at `size` / CSS `weight` (system font, normal decoration).
+    static func sized(
+        textLen: UInt32,
+        size: Float,
+        weight: UInt16 = 400,
+        italic: Bool = false
+    ) -> NveTextRun {
+        var r = NveTextRun()
+        r.text_len = textLen
+        r.font_size = size
+        r.font_weight = weight
+        r.font_style = UInt8(italic ? NVE_FONT_STYLE_ITALIC : NVE_FONT_STYLE_NORMAL)
+        r.color = 0xFF00_0000
+        return r
     }
 
     var isItalic: Bool { UInt32(font_style) != NVE_FONT_STYLE_NORMAL }
@@ -278,16 +294,19 @@ public final class NveRuntimeSession {
         try swapBox(&wakeBox, next, status)
     }
 
-    /// Installs a host text measurer for layout (`nil` restores the built-in heuristic).
-    public func setTextMeasurer(_ measurer: NveTextMeasuring?) throws {
+    /// Installs a host paragraph measurer & hit-tester for layout (`nil` restores the built-in heuristic).
+    public func setParagraphMeasurer(_ measurer: NveTextMeasuring?) throws {
         let next = measurer.map { Unmanaged.passRetained(MeasurerBox($0)) }
         let status = next == nil
-            ? api.pointee.set_text_measurer(handle, nil, nil)
-            : api.pointee.set_text_measurer(handle, { ctx, text, style, maxWidth, outW, outH in
-                guard let ctx, let style, let outW, let outH else { return }
-                let s = Unmanaged<MeasurerBox>.fromOpaque(ctx).takeUnretainedValue().measure(text, style.pointee, maxWidth)
+            ? api.pointee.set_paragraph_measurer(handle, nil, nil, nil)
+            : api.pointee.set_paragraph_measurer(handle, { ctx, para, maxWidth, outW, outH in
+                guard let ctx, let para, let outW, let outH else { return }
+                let s = Unmanaged<MeasurerBox>.fromOpaque(ctx).takeUnretainedValue().measure(para.pointee, maxWidth)
                 outW.pointee = s.width
                 outH.pointee = s.height
+            }, { ctx, para, boxWidth, x, y in
+                guard let ctx, let para else { return 0 }
+                return Unmanaged<MeasurerBox>.fromOpaque(ctx).takeUnretainedValue().hitTest(para.pointee, boxWidth, x, y)
             }, next?.toOpaque())
         try swapBox(&measurerBox, next, status)
     }
@@ -425,9 +444,13 @@ private final class MeasurerBox {
     let measurer: NveTextMeasuring
     init(_ measurer: NveTextMeasuring) { self.measurer = measurer }
 
-    func measure(_ text: NveStrSlice, _ style: NveRuntimeTextStyle, _ maxWidth: Float) -> (width: Float, height: Float) {
-        let string = text.ptr.map { String(decoding: UnsafeBufferPointer(start: $0, count: text.len), as: UTF8.self) } ?? ""
-        let size = measurer.measure(text: string, style: style, maxWidth: maxWidth.isFinite ? CGFloat(maxWidth) : .infinity)
+    func measure(_ para: NveTextParagraphView, _ maxWidth: Float) -> (width: Float, height: Float) {
+        let size = measurer.measure(paragraph: para, maxWidth: maxWidth.isFinite ? CGFloat(maxWidth) : .infinity)
         return (Float(size.width), Float(size.height))
+    }
+
+    func hitTest(_ para: NveTextParagraphView, _ boxWidth: Float, _ x: Float, _ y: Float) -> UInt32 {
+        let w: CGFloat = boxWidth.isFinite && boxWidth > 0 ? CGFloat(boxWidth) : .infinity
+        return measurer.hitTest(paragraph: para, boxWidth: w, point: CGPoint(x: CGFloat(x), y: CGFloat(y)))
     }
 }

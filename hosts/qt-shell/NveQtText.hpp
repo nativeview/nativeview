@@ -7,6 +7,7 @@
 
 #include <QColor>
 #include <QFont>
+#include <QList>
 #include <QPainter>
 #include <QPointF>
 #include <QSizeF>
@@ -41,9 +42,9 @@ struct QtTextStyle {
 /// Paragraph style of a resolved (inherited) `TextStyle`.
 [[nodiscard]] QtTextStyle text_style(const host::TextStyle& s);
 
-/// Paragraph style the runtime measurer is asked about: the same font and line metrics as the
+/// Paragraph style for a paragraph view + primary run: the same font and line metrics as the
 /// painted `text_style(host::TextStyle)` (colour, alignment and decoration do not change sizes).
-[[nodiscard]] QtTextStyle text_style(const NveRuntimeTextStyle& s);
+[[nodiscard]] QtTextStyle text_style(const NveTextParagraphView& para, const NveTextRun& run);
 
 /// UTF-8 scene text for a Qt setter: C0 / C1 control characters dropped, tabs as spaces, `\r\n` as
 /// `\n`, newlines kept (multi-line inputs) or turned into spaces (names, single-line fields).
@@ -59,8 +60,17 @@ struct QtTextStyle {
 QSizeF layout_text(const QString& text, const QtTextStyle& style, qreal width, QPainter* painter = nullptr,
                    QPointF origin = {});
 
-/// `layout_text` keeping the shaped lines: repaints of the same text, style and width (a node's
-/// widget repainting) reuse them. Copies start empty.
+/// Builds UTF-16 display text and per-run `QTextLayout::FormatRange` list for `para` (`for_paint`:
+/// also applies per-run foreground/background colors and `HIDDEN` transparency).
+void build_paragraph_formats(const NveTextParagraphView& para, bool for_paint, QString& out_text,
+                             QList<QTextLayout::FormatRange>& out_formats);
+
+/// Equality check over two per-run format lists.
+[[nodiscard]] bool formats_equal(const QList<QTextLayout::FormatRange>& a,
+                                 const QList<QTextLayout::FormatRange>& b) noexcept;
+
+/// `layout_text` keeping the shaped lines: repaints of the same text, style, formats and width
+/// (a node's widget repainting) reuse them. Copies start empty.
 class TextLayoutCache {
  public:
   TextLayoutCache() = default;
@@ -71,11 +81,12 @@ class TextLayoutCache {
   }
 
   QSizeF paint(const QString& text, const QtTextStyle& style, qreal width, QPainter* painter = nullptr,
-               QPointF origin = {});
+               QPointF origin = {}, const QList<QTextLayout::FormatRange>& formats = {});
 
  private:
   QString text_;
   QtTextStyle style_;
+  QList<QTextLayout::FormatRange> formats_;
   qreal width_ = 0.0;
   std::optional<QTextLayout> layout_;
   QSizeF size_;
@@ -83,10 +94,14 @@ class TextLayoutCache {
   bool truncated_ = false;
 };
 
-/// Runtime text measurer (`NveRuntimeMeasureTextFn` semantics): `text` laid out exactly as it is
-/// painted with the node's resolved `style`, wrapped at `max_width` (`INFINITY` = unconstrained);
+/// Runtime paragraph measurer (`NveRuntimeMeasureParagraphFn` semantics): `para` laid out with
+/// per-run `QTextLayout::FormatRange` spans wrapped at `max_width` (`INFINITY` = unconstrained);
 /// sizes are ceiled to whole px.
-[[nodiscard]] NveIntrinsicSize measure_text(std::string_view text, const NveRuntimeTextStyle& style,
-                                            float max_width);
+[[nodiscard]] NveIntrinsicSize measure_paragraph(const NveTextParagraphView& para, float max_width);
+
+/// Runtime paragraph hit-tester (`NveRuntimeHitTestParagraphFn` semantics): resolves paragraph-local
+/// `(x, y)` inside `box_width` to the owning run's `NodeId`, or `0` on miss / trailing whitespace /
+/// `HIDDEN` run.
+[[nodiscard]] uint32_t hit_test_paragraph(const NveTextParagraphView& para, float box_width, float x, float y);
 
 }  // namespace nve::qt

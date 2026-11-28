@@ -22,6 +22,8 @@ pub mod d3d12;
 pub mod ganesh;
 pub mod metal;
 #[cfg(feature = "skia")]
+pub(crate) mod paragraph_blob;
+#[cfg(feature = "skia")]
 pub(crate) mod renderer_cache;
 pub mod select;
 #[cfg(feature = "skia")]

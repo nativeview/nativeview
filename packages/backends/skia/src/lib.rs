@@ -28,6 +28,7 @@ pub mod text_bidi;
 mod text_cache;
 pub mod text_grapheme;
 mod text_input;
+pub mod text_paragraph;
 
 #[cfg(test)] mod oracle_display_list;
 #[cfg(test)] mod tests;
@@ -187,22 +188,21 @@ pub enum PaintOp {
         text_align: TextAlign,
         color: ColorRgba,
     },
+    DrawParagraph {
+        rect: LayoutRect,
+        paragraph: Arc<retained::SceneParagraph>,
+    },
     DrawImage {
         rect: LayoutRect,
         radius: f32,
         src: String,
         fit: ImageFit,
-        /// Optional pre-resolved `(slot, decoded_id)` handle from `ImageCache`
-        /// enabling lock-free, zero-hashing warm Skia image lookups without pinning `Arc<DecodedImage>`.
         resolved: Option<ImageSlotHandle>,
     },
-    /// Delegated capability plugin paint op (`nve-svg-skia`, `nve-canvas-skia`, 3P crates).
     Plugin {
         node_id: NodeId,
         rect: LayoutRect,
         inherited_text_color: Rgba,
-        /// Process-wide monotonic mutation epoch bumped when plugin table rows, commands,
-        /// referenced resources, registered systems, or the backend instance change.
         plugin_epoch: u64,
     },
 }

@@ -339,8 +339,9 @@ void test_read_node_seals_floats() {
   CHECK((*shadows)[0] == (BoxShadow{0.0f, 0.0f, 0.0f, -2.0f, 7u, false}));
 }
 
-/// A text node with children (Dioxus `text { "a" {b} }`: empty wrapper + run leaves) is a
-/// container; its leaves are the text views. It becomes text again once childless.
+/// A text node with inline text children (Dioxus `text { "Count: " {b} }`) compiles into one
+/// multi-run paragraph on the root (`NodeKind::Text`), while its inline children carry
+/// `NVE_NODE_ROW_FLAG_INLINE` and own zero layout boxes.
 void test_text_wrappers_are_containers() {
   Harness h;
   CHECK(h.host != nullptr);
@@ -358,9 +359,10 @@ void test_text_wrappers_are_containers() {
     CHECK(guard.has_value());
     SceneTables t;
     t.bind(guard->reader());
-    CHECK(read_node(guard->reader(), t, 2u, TextStyle{}).kind == NodeKind::View);
-    const NodeData run = read_node(guard->reader(), t, 3u, TextStyle{});
-    CHECK(run.kind == NodeKind::Text && run.text == "Count: " && accessible_label(run) == "Count: ");
+    const NodeData root_p = read_node(guard->reader(), t, 2u, TextStyle{});
+    CHECK(root_p.kind == NodeKind::Text && root_p.text == "Count: 3" && accessible_label(root_p) == "Count: 3");
+    CHECK(root_p.paragraph.has_value() && root_p.paragraph->run_count == 2u);
+    CHECK(guard->reader().is_inline(3u) && guard->reader().is_inline(4u));
   }
   const auto node2 = [&]() -> std::pair<NodeKind, std::string> {
     auto g = h.host->runtime().acquire_scene();  // released before the next submit
@@ -373,7 +375,7 @@ void test_text_wrappers_are_containers() {
   w.set_children(2u, std::vector<uint32_t>{});
   CHECK(h.submit());
   CHECK(node2().first == NodeKind::Text);
-  // Own text plus children (NVE2 / C++ apps): stays text, its text is not dropped.
+  // Own text plus inline child: stays text, its text is not dropped.
   CHECK(w.set_str(2u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "own"));
   w.create(5u);
   w.set_children(2u, std::vector<uint32_t>{5u});

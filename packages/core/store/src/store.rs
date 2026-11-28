@@ -10,79 +10,16 @@ use crate::id::{IndexVec, NodeId, NodeIndex, ResourceId, TableSet};
 pub(crate) use crate::node_ref::NodeRef;
 use crate::resource::{FlatResource, ResourceStore};
 use crate::row::{DirtyList, RowRef};
+pub(crate) use crate::node_row::{
+    ANCESTOR_MARK, CHILDREN_DIRTY, CHILD_SEEN, CREATED, DEAD_IN_FREE, DEAD_MASK,
+    DEAD_PENDING_FREE, DEAD_RETIRED,
+};
+pub use crate::node_row::{NodeRow, INLINE, LIVE};
 use crate::span_pool::{ChildSpan, SpanPool, StrArena, StrSpan};
-use crate::store_types::RealizationOrder;
-use crate::table::{self, NveTable, TableMeta, TableSlot};
+use crate::store_types::{RealizationOrder, StoreStats, TableStorage};
+use crate::table::{self, NveTable, OwnedTableDesc, TableMeta, TableSlot};
 use crate::wire::WireError;
 use crate::wire::budget::SessionBudget;
-
-/// Node is allocated (exported as `nve_abi::NVE_NODE_ROW_FLAG_LIVE`).
-pub const LIVE: u8 = 1 << 0;
-
-const _: () = {
-    assert!(LIVE == nve_abi::NVE_NODE_ROW_FLAG_LIVE);
-};
-/// Node was created during the current frame.
-pub(crate) const CREATED: u8 = 1 << 1;
-/// Node's child list changed during the current frame (already queued).
-pub(crate) const CHILDREN_DIRTY: u8 = 1 << 2;
-/// Node slot is queued in `pending_free` for end-of-frame recycling.
-pub(crate) const PENDING_FREE: u8 = 1 << 3;
-/// Node slot is currently queued in the FIFO `free` list.
-pub(crate) const IN_FREE: u8 = 1 << 4;
-/// Node slot reached generation `255` and is permanently retired (prevents ABA wraparound).
-pub(crate) const RETIRED: u8 = 1 << 5;
-/// Scratch flag used during `try_set_children` for O(K) zero-alloc duplicate detection.
-pub(crate) const CHILD_SEEN: u8 = 1 << 6;
-/// Scratch flag used during `try_set_children` for O(K + depth) zero-alloc cycle detection.
-pub(crate) const ANCESTOR_MARK: u8 = 1 << 7;
-
-/// Per-node hot record: exactly 32 bytes, 32-byte aligned (two per cache line, never straddling).
-#[repr(C, align(32))]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct NodeRow {
-    /// Bit `slot` set: table `slot` is attached.
-    pub tables: TableSet,
-    /// Parent `NodeId` (`NodeId::NULL` = detached / root).
-    pub parent: NodeId,
-    /// Ordered child list span in `NodeStore::children`.
-    pub children: ChildSpan,
-    pub generation: u8,
-    /// Highest-priority realizing [`TableSlot`] (`TableSlot::NONE` = plain container), see [`RealizationOrder`].
-    pub primary_slot: TableSlot,
-    /// Union of `nve_abi::table::effect` bits changed this frame.
-    pub effects: u8,
-    pub(crate) flags: u8,
-}
-
-// Complete compile-time proof that `NodeRow` and `nve_abi::NveNodeRow` are bit-for-bit identical
-// in size, alignment compatibility, little-endian `[u32; 4]` bitset encoding, and EVERY field
-// offset (including `pub(crate)` `flags` and `ChildSpan::{off, len}`) for zero-copy C FFI export.
-const _: () = {
-    use core::mem::{align_of, offset_of, size_of};
-    use nve_abi::NveNodeRow;
-    assert!(cfg!(target_endian = "little"));
-    assert!(size_of::<NodeRow>() == 32);
-    assert!(align_of::<NodeRow>() == 32);
-    assert!(size_of::<NodeRow>() == size_of::<NveNodeRow>());
-    assert!(align_of::<NodeRow>() >= align_of::<NveNodeRow>());
-    assert!(size_of::<TableSet>() == size_of::<[u32; 4]>());
-    assert!(offset_of!(NodeRow, tables) == offset_of!(NveNodeRow, table_set));
-    assert!(offset_of!(NodeRow, parent) == offset_of!(NveNodeRow, parent));
-    assert!(
-        offset_of!(NodeRow, children) + offset_of!(ChildSpan, off)
-            == offset_of!(NveNodeRow, child_off)
-    );
-    assert!(
-        offset_of!(NodeRow, children) + offset_of!(ChildSpan, len)
-            == offset_of!(NveNodeRow, child_len)
-    );
-    assert!(offset_of!(NodeRow, generation) == offset_of!(NveNodeRow, generation));
-    assert!(offset_of!(NodeRow, primary_slot) == offset_of!(NveNodeRow, primary_slot));
-    assert!(offset_of!(NodeRow, effects) == offset_of!(NveNodeRow, effects));
-    assert!(offset_of!(NodeRow, flags) == offset_of!(NveNodeRow, flags));
-    assert!(LIVE == nve_abi::NVE_NODE_ROW_FLAG_LIVE);
-};
 
 
 /// The single owner of every node, table row, child list, string, and resource.
@@ -101,9 +38,12 @@ pub struct NodeStore {
     pub(crate) commands: Vec<crate::changes::Command>,
     pub(crate) command_bytes: Vec<u8>,
     pub(crate) scratch_stack: Vec<NodeId>,
+    pub(crate) inline_stack: Vec<(NodeIndex, bool)>,
     pub(crate) realization: RealizationOrder,
     pub(crate) realization_mask: TableSet,
     pub(crate) stacking_context_tables: TableSet,
+    pub(crate) inline_context_slots: TableSet,
+    pub(crate) non_inline_context_slots: TableSet,
     pub(crate) frame: u64,
     pub(crate) commit_epoch: u64,
     /// Process-unique identity of this store (and its [`ResourceStore`], which never leaves it).
@@ -145,9 +85,12 @@ impl NodeStore {
             commands: Vec::new(),
             command_bytes: Vec::new(),
             scratch_stack: Vec::new(),
+            inline_stack: Vec::new(),
             realization: RealizationOrder::default(),
             realization_mask: TableSet::EMPTY,
             stacking_context_tables: TableSet::EMPTY,
+            inline_context_slots: TableSet::EMPTY,
+            non_inline_context_slots: TableSet::EMPTY,
             frame: 0,
             commit_epoch: 0,
             instance: NEXT_STORE_INSTANCE.fetch_add(1, Ordering::Relaxed),
@@ -311,6 +254,16 @@ impl NodeStore {
     /// `NodeRow::primary_slot` at commit.
     pub fn set_realization_order(&mut self, order: RealizationOrder) {
         self.realization_mask = TableSet(order.slots.iter().fold(0u128, |m, &s| m | s.bit()));
+        for &slot in &order.slots {
+            if let Some(d) = table::try_desc(slot) {
+                if (d.flags & nve_abi::table::table_flags::INLINE_CONTEXT) != 0 {
+                    self.inline_context_slots.insert(slot);
+                }
+                if (d.flags & nve_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
+                    self.non_inline_context_slots.insert(slot);
+                }
+            }
+        }
         self.realization = order;
         let n = self.nodes.len();
         for i in 1..n {
@@ -319,6 +272,7 @@ impl NodeStore {
                 row.primary_slot = self.realization.primary_slot(row.tables);
             }
         }
+        self.recompute_all_inline_flags();
     }
 
     /// Frames committed so far.
@@ -413,6 +367,32 @@ impl NodeStore {
         self.get(id).map_or(TableSlot::NONE, NodeRef::primary_slot)
     }
 
+    /// `true` when `id` is live and carries `NVE_NODE_ROW_FLAG_INLINE` (descendant of a paragraph root).
+    #[inline(always)]
+    pub fn is_inline(&self, id: NodeId) -> bool {
+        self.get(id).is_some_and(NodeRef::is_inline)
+    }
+
+    /// Bitset of table slots installed in this store that carry `table_flags::INLINE_CONTEXT`.
+    #[inline(always)]
+    pub fn inline_context_slots(&self) -> TableSet {
+        self.inline_context_slots
+    }
+
+    /// `true` when live non-inline node `id` establishes an inline formatting context (paragraph root).
+    #[inline(always)]
+    pub fn is_inline_context_root(&self, id: NodeId) -> bool {
+        self.get(id).is_some_and(|n| {
+            let r = n.raw_row();
+            (r.flags & INLINE) == 0
+                && crate::commit::row_establishes_inline_context(
+                    r,
+                    self.inline_context_slots,
+                    self.non_inline_context_slots,
+                )
+        })
+    }
+
     #[inline(always)]
     pub fn has<T: NveTable>(&self, id: NodeId) -> bool {
         self.get(id).is_some_and(NodeRef::has::<T>)
@@ -498,20 +478,154 @@ impl NodeStore {
         self.columns[slot.0 as usize].as_ref().map(|c| &c.desc)
     }
 
+    /// Word holding the `EventSet` listener bitmask for `slot`, or [`nve_abi::table::NO_VAL_WORD`]
+    /// when `slot` has no events or is not installed in this store.
+    #[inline]
+    pub fn events_word(&self, slot: TableSlot) -> u8 {
+        self.table_meta(slot)
+            .map_or(nve_abi::table::NO_VAL_WORD, TableMeta::events_word)
+    }
+
+    /// Raw 32-bit `EventSet` listener bitmask on live node `id` for `slot` (`0` if absent or no
+    /// events).
+    #[inline]
+    pub fn node_events_mask(&self, slot: TableSlot, id: NodeId) -> u32 {
+        let ew = self.events_word(slot);
+        if ew == nve_abi::table::NO_VAL_WORD {
+            return 0;
+        }
+        self.words(id, slot)
+            .and_then(|w| w.get(ew as usize).copied())
+            .unwrap_or(0)
+    }
+
+    /// Installs a session-scoped dynamic table column strictly in the dynamic slot partition
+    /// (`MAX_STATIC_TABLE_SLOTS..MAX_TABLE_SLOTS`), returning `false` on slot-range violation or
+    /// schema mismatch against an already-installed column at `slot`.
+    pub(crate) fn install_dynamic_table(
+        &mut self,
+        slot: TableSlot,
+        desc: Arc<OwnedTableDesc>,
+    ) -> bool {
+        let slot_idx = slot.0 as usize;
+        if !(table::MAX_STATIC_TABLE_SLOTS..MAX_TABLE_SLOTS).contains(&slot_idx) {
+            return false;
+        }
+        match &self.columns[slot_idx] {
+            None => {
+                if (desc.flags & nve_abi::table::table_flags::STACKING_CONTEXT) != 0 {
+                    self.stacking_context_tables.insert(slot);
+                }
+                if (desc.flags & nve_abi::table::table_flags::INLINE_CONTEXT) != 0 {
+                    self.inline_context_slots.insert(slot);
+                }
+                if (desc.flags & nve_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
+                    self.non_inline_context_slots.insert(slot);
+                }
+                self.columns[slot_idx] = Some(Column::new(TableMeta::Dynamic(desc)));
+                true
+            }
+            Some(col) => {
+                matches!(&col.desc, TableMeta::Dynamic(existing) if existing.as_ref() == desc.as_ref())
+            }
+        }
+    }
+
+    /// Deterministic 64-bit XXH64 schema digest over `base_descs` unioned with every table
+    /// actually attached to at least one live node in this store (both compiled static and
+    /// wire-declared dynamic tables). Matches [`crate::tables_schema_hash(base_descs)`] when
+    /// only tables in `base_descs` are live.
+    pub fn schema_hash_with_base(&self, base_descs: &[&'static TableDesc]) -> u64 {
+        let mut live_bits = 0u128;
+        for i in 1..self.nodes.len() {
+            let row = self.nodes[NodeIndex(i as u32)];
+            if row.flags & LIVE != 0 {
+                live_bits |= row.tables.0;
+            }
+        }
+        table::hash_table_schema_pairs(
+            base_descs
+                .iter()
+                .map(|d| (d.key.0, d.schema_hash))
+                .chain(
+                    TableSet(live_bits)
+                        .iter_slots()
+                        .filter_map(|slot| self.table_meta(slot))
+                        .map(|meta| (meta.key().0, meta.schema_hash())),
+                ),
+        )
+    }
+
+    /// Slots of every table that has a column in this store.
+    pub fn table_slots(&self) -> impl Iterator<Item = TableSlot> + '_ {
+        self.columns
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.is_some())
+            .map(|(i, _)| TableSlot(i as u8))
+    }
+
+    /// A table's storage exactly as published in `NveTableView`.
+    pub fn table_storage(&self, slot: TableSlot) -> Option<TableStorage<'_>> {
+        let c = self.columns[slot.0 as usize].as_ref()?;
+        let rc = c.published_row_count(self.capacity());
+        if c.is_dense() {
+            return Some(TableStorage {
+                rows: &c.rows[..rc * c.w],
+                owners: &[],
+                row_count: rc,
+                row_index_dir: &[],
+                row_index_pages: &[],
+            });
+        }
+        let (row_index_dir, row_index_pages) = c.row_index();
+        Some(TableStorage {
+            rows: &c.rows,
+            owners: &c.owners,
+            row_count: rc,
+            row_index_dir,
+            row_index_pages,
+        })
+    }
+
+    pub fn stats(&self) -> StoreStats {
+        let live_nodes = (1..self.nodes.len())
+            .filter(|&i| self.nodes[NodeIndex(i as u32)].flags & LIVE != 0)
+            .count();
+        StoreStats {
+            live_nodes,
+            node_capacity: self.nodes.len(),
+            children_live: self.children.live(),
+            children_capacity: self.children.data().len(),
+            text_live: self.text.live(),
+            text_capacity: self.text.data().len(),
+            resources_live: self.resources.live(),
+            table_count: self.columns.iter().filter(|c| c.is_some()).count(),
+        }
+    }
+
     pub(crate) fn column_mut(&mut self, slot: TableSlot) -> &mut Column {
         let slot_idx = slot.0 as usize;
         let sc_tables = &mut self.stacking_context_tables;
+        let inline_slots = &mut self.inline_context_slots;
+        let non_inline_slots = &mut self.non_inline_context_slots;
         self.columns[slot_idx].get_or_insert_with(|| {
             assert!(
                 slot_idx < table::MAX_STATIC_TABLE_SLOTS,
                 "cannot lazily allocate static column in dynamic slot {}",
                 slot.0
             );
-            let desc = table::desc(slot);
-            if (desc.flags & nve_abi::table::table_flags::STACKING_CONTEXT) != 0 {
+            let d = table::desc(slot);
+            if (d.flags & nve_abi::table::table_flags::STACKING_CONTEXT) != 0 {
                 sc_tables.insert(slot);
             }
-            Column::new(TableMeta::Static(desc))
+            if (d.flags & nve_abi::table::table_flags::INLINE_CONTEXT) != 0 {
+                inline_slots.insert(slot);
+            }
+            if (d.flags & nve_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
+                non_inline_slots.insert(slot);
+            }
+            Column::new(TableMeta::Static(d))
         })
     }
 

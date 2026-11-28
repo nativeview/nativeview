@@ -97,7 +97,7 @@ impl ImageFit {
 
 /// Image node table. Presence replaces `ComponentKind::Image`.
 #[derive(NveTable)]
-#[nve_table(name = "nve.image", storage = "sparse", flags = "publish")]
+#[nve_table(name = "nve.image", storage = "sparse", flags = "publish | no_inline_context")]
 pub struct Image {
     #[effect(realize, paint, measure)]
     pub src: Res<ImageSrc>,
@@ -167,7 +167,7 @@ impl InputKind {
 #[nve_table(
     name = "nve.text_input",
     storage = "sparse",
-    flags = "publish",
+    flags = "publish | no_inline_context",
     events = nve_abi::TextInputEvent
 )]
 pub struct TextInput {

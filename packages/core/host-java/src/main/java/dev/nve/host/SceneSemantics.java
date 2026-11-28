@@ -50,6 +50,7 @@ public final class SceneSemantics {
         if (s.rowOf(t.image, index) >= 0) return Kind.IMAGE;
         if (s.rowOf(t.canvas, index) >= 0) return Kind.CANVAS;
         if (s.rowOf(t.scroll, index) >= 0) return Kind.SCROLL;
+        if (s.paragraphSlot(index) >= 0) return Kind.TEXT;
         if (s.rowOf(t.text, index) >= 0 && s.childCount(index) == 0) return Kind.TEXT;
         return Kind.CONTAINER;
     }

@@ -13,6 +13,7 @@ use nve_tables::tables::{Image, Interaction, Position, Visual};
 
 use super::chunks::{LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use super::emit::{compute_inherit_hash, SceneSyncEnv};
+use super::paragraph_arena::lift_inline_to_paragraph;
 use super::property_tree::{ChunkIdx, TF_IS_STICKY};
 use super::sync::SkiaStackingStyleSource;
 use super::{CompositorScene, SceneDirtyKind};
@@ -88,8 +89,10 @@ impl CompositorScene {
         }
         self.begin_dirty_queue();
         for &id in nodes {
-            if env.store.is_live(id) {
-                self.enqueue_dirty(id);
+            if env.store.is_live(id)
+                && let Some(target) = lift_inline_to_paragraph(env, id)
+            {
+                self.enqueue_dirty(target);
             }
         }
         if self.has_display_none_transition(env) {
@@ -107,6 +110,14 @@ impl CompositorScene {
         }
         self.stats.last_dirty_kind = Some(SceneDirtyKind::PaintOnly);
         self.stats.paint_incremental_paths += 1;
+        if self.try_update_paragraphs_in_place(env) {
+            if let Some(heat) = inspector_heat.as_deref_mut() {
+                for &id in &self.dirty_nodes_scratch {
+                    heat.record_paint_reemit(id, SceneDirtyKind::PaintOnly);
+                }
+            }
+            return;
+        }
         self.reemit_dirty_nodes_with_inheritance(env, inspector_heat);
     }
 
@@ -150,19 +161,24 @@ impl CompositorScene {
     ) {
         self.begin_dirty_queue();
 
-        for &id in &changes.touched {
-            if env.store.is_live(id) {
-                self.enqueue_dirty(id);
+        for id in changes
+            .touched
+            .iter()
+            .copied()
+            .chain(changes.commands.iter().map(|c| c.node))
+            .chain(plugin_dirty_nodes.iter().copied())
+        {
+            if env.store.is_live(id)
+                && let Some(target) = lift_inline_to_paragraph(env, id)
+            {
+                self.enqueue_dirty(target);
             }
         }
-        for cmd in &changes.commands {
-            if env.store.is_live(cmd.node) {
-                self.enqueue_dirty(cmd.node);
-            }
-        }
-        for &id in plugin_dirty_nodes {
-            if env.store.is_live(id) {
-                self.enqueue_dirty(id);
+        if let Some(paras) = env.layout_tree.scene().paragraphs() {
+            for &pid in paras.dirty_paint_paragraphs() {
+                if env.store.is_live(pid) {
+                    self.enqueue_dirty(pid);
+                }
             }
         }
 
@@ -219,8 +235,9 @@ impl CompositorScene {
                             .store
                             .try_row::<Interaction>(id)
                             .is_some_and(|inter| res_changed(inter.state_rules()))
+                        && let Some(target) = lift_inline_to_paragraph(env, id)
                     {
-                        self.enqueue_dirty(id);
+                        self.enqueue_dirty(target);
                     }
                 }
             }
@@ -241,7 +258,9 @@ impl CompositorScene {
         }
 
         self.stats.paint_incremental_paths += 1;
-        if self.try_update_plugin_epochs_in_place(env, changes) {
+        if self.try_update_plugin_epochs_in_place(env, changes)
+            || self.try_update_paragraphs_in_place(env)
+        {
             if let Some(heat) = inspector_heat.as_deref_mut() {
                 for &id in &self.dirty_nodes_scratch {
                     heat.record_paint_reemit(id, SceneDirtyKind::PaintOnly);
@@ -425,7 +444,7 @@ impl CompositorScene {
             self.chunks[cidx.index()] = meta;
             self.mark_dirty_done(id);
 
-            if inherit_changed {
+            if inherit_changed && !env.store.is_inline_context_root(id) {
                 for &child_id in env.store.children(id) {
                     if env.layout_tree.scene().resolved_overlay(child_id).is_none() {
                         self.enqueue_dirty_child(child_id);

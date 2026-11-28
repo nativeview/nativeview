@@ -51,21 +51,52 @@ final class SceneBuilder {
 
   final List<Rect> _rects = <Rect>[Rect.zero];
   final List<int> _parents = <int>[0];
+  final List<bool> _inline = <bool>[false];
   final List<List<int>> _children = <List<int>>[<int>[]];
   final Map<Key64, _Table> _tables = <Key64, _Table>{};
   final BytesBuilder _text = BytesBuilder();
+  final BytesBuilder _paragraphText = BytesBuilder();
+  final Map<int, int> _nodeToPara = <int, int>{};
+  final List<int> _paragraphs = <int>[];
+  final List<int> _paragraphRuns = <int>[];
   final List<(int, double, double)> _scroll = <(int, double, double)>[];
 
   /// Adds a node under [parent] (`0` = root) and returns its index (= raw `NodeId`).
-  int node(Rect rect, {int parent = 0}) {
+  int node(Rect rect, {int parent = 0, bool inline = false}) {
     final index = _rects.length;
     _rects.add(rect);
     _parents.add(parent);
+    _inline.add(inline);
     _children.add(<int>[]);
     if (parent != 0) {
       _children[parent].add(index);
     }
     return index;
+  }
+
+  /// Attaches a compiled multi-run paragraph to [ownerIndex].
+  void paragraph(int ownerIndex, String text, List<({int textOff, int textLen, int nodeId, int color, int background, double fontSize, int fontWeight, int runFlags})> runs) {
+    final textOff = _paragraphText.length;
+    final bytes = utf8.encode(text);
+    _paragraphText.add(bytes);
+    final runOff = _paragraphRuns.length ~/ textRunWords;
+    final tmp = Uint32List(textRunWords);
+    final tmpF = Float32List.sublistView(tmp);
+    for (final r in runs) {
+      tmp.fillRange(0, textRunWords, 0);
+      tmp[0] = r.textOff;
+      tmp[1] = r.textLen;
+      tmp[2] = r.nodeId;
+      tmp[3] = r.color;
+      tmp[4] = r.background;
+      tmpF[5] = r.fontSize;
+      tmp[10] = r.fontWeight & 0xFFFF;
+      tmp[11] = (r.runFlags & 0xFF) << 16;
+      _paragraphRuns.addAll(tmp);
+    }
+    final slot = _paragraphs.length ~/ paragraphSpanWords;
+    _nodeToPara[ownerIndex] = slot;
+    _paragraphs.addAll(<int>[ownerIndex, textOff, bytes.length, runOff, runs.length, 0, 0, 0]);
   }
 
   Uint32List _row(TableShape shape, int index) {
@@ -154,7 +185,8 @@ final class SceneBuilder {
       rows[b + 4] = _parents[i];
       rows[b + 5] = kids.length;
       rows[b + 6] = _children[i].length;
-      rows[b + 7] = (0xFF << 8) | (1 << 24);
+      final flags = 1 | (_inline[i] ? 2 : 0);
+      rows[b + 7] = (0xFF << 8) | (flags << 24);
       kids.addAll(_children[i]);
       final r = _rects[i];
       rects.setAll(i * layoutRectFloats, [r.left, r.top, r.width, r.height]);
@@ -185,6 +217,11 @@ final class SceneBuilder {
       scrollF[i * 3 + 1] = sorted[i].$2;
       scrollF[i * 3 + 2] = sorted[i].$3;
     }
+    Uint32List? n2p;
+    if (_paragraphs.isNotEmpty) {
+      n2p = Uint32List(cap)..fillRange(0, cap, paragraphNone);
+      _nodeToPara.forEach((idx, slot) => n2p![idx] = slot);
+    }
     return SceneReader(
       expectedSchema: _schema,
       schemaHash: _schema,
@@ -200,6 +237,10 @@ final class SceneBuilder {
       removedIds: Uint32List(0),
       tables: tables,
       scrollOffsets: scroll,
+      nodeToParagraph: n2p,
+      paragraphs: _paragraphs.isEmpty ? null : Uint32List.fromList(_paragraphs),
+      paragraphRuns: _paragraphRuns.isEmpty ? null : Uint32List.fromList(_paragraphRuns),
+      paragraphText: _paragraphs.isEmpty ? null : _paragraphText.toBytes(),
     );
   }
 

@@ -1,5 +1,5 @@
-// NVE host runtime: CSS `font-family` lists (`nve.typography.font_family`, the measurer's
-// `NveRuntimeTextStyle::font_family`) split into family names, and the CSS generic families.
+// NVE host runtime: CSS `font-family` lists (`nve.typography.font_family`, `NveTextRun`
+// `font_family_off`/`font_family_len`) split into family names, and the CSS generic families.
 //
 // Toolkits differ: Pango splits a list on `,` without trimming, DirectWrite takes one name, GTK
 // CSS needs each name quoted. Every host walks the authored list through `for_each_font_family`,

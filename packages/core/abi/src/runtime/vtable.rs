@@ -7,8 +7,9 @@ use core::ffi::c_void;
 use nve_abi_macros::NveAbi;
 
 use super::{
-    NveRuntimeConfig, NveRuntimeHandle, NveRuntimeIntrinsicSizeInvalidatedFn,
-    NveRuntimeMeasureTextFn, NveRuntimeMetrics, NveRuntimeWakeFn, NveSceneView, NveSurfaceMeasure,
+    NveRuntimeConfig, NveRuntimeHandle, NveRuntimeHitTestParagraphFn,
+    NveRuntimeIntrinsicSizeInvalidatedFn, NveRuntimeMeasureParagraphFn, NveRuntimeMetrics,
+    NveRuntimeWakeFn, NveSceneView, NveSurfaceMeasure,
 };
 use crate::event::NveEventBatch;
 use crate::ffi::{NveBufferSlice, NveGetInterfaceFn, NveSizeConstraints};
@@ -44,10 +45,11 @@ pub struct NveRuntimeApi {
         height: f32,
         scale_factor: f32,
     ) -> i32,
-    /// Owner thread; installs a native text measurer (NULL restores the built-in one) and relayouts; `ctx` must outlive it.
-    pub set_text_measurer: unsafe extern "C" fn(
+    /// Owner thread; installs a native paragraph measurer and optional per-run glyph hit-tester (NULL restores the built-in one) and relayouts; `ctx` must outlive it.
+    pub set_paragraph_measurer: unsafe extern "C" fn(
         handle: NveRuntimeHandle,
-        measure: Option<NveRuntimeMeasureTextFn>,
+        measure: Option<NveRuntimeMeasureParagraphFn>,
+        hit_test: Option<NveRuntimeHitTestParagraphFn>,
         ctx: *mut c_void,
     ) -> i32,
     /// Owner thread; attaches (NULL detaches) an `nve_get_interface` app.

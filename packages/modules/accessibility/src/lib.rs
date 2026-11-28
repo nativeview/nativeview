@@ -6,6 +6,7 @@ pub mod action;
 mod dirty;
 pub mod geometry;
 pub mod id;
+mod inline;
 pub mod node_build;
 pub mod role;
 pub mod tree;

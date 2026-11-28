@@ -14,6 +14,7 @@ import dev.nve.host.Key64
 import dev.nve.host.SceneReader
 import dev.nve.host.SceneSemantics
 import dev.nve.host.generated.NveModuleTables
+import dev.nve.host.generated.NveRuntimeAbi
 import dev.nve.host.generated.NveTables
 import java.nio.ByteBuffer
 
@@ -40,6 +41,19 @@ data class NveTextStyle(
     val fontWeight: Int = SceneSemantics.DEFAULT_FONT_WEIGHT,
     val italic: Boolean = false,
     val align: Int = NveTables.Values.TextAlign.START,
+)
+
+/** One styled run of a compiled multi-run paragraph. */
+data class NveTextRun(
+    val text: String,
+    val color: Int,
+    val background: Int,
+    val fontSize: Float,
+    val fontWeight: Int,
+    val italic: Boolean,
+    val letterSpacing: Float,
+    val decoration: Int,
+    val hidden: Boolean,
 )
 
 /** `nve.text_input` state. */
@@ -83,6 +97,7 @@ data class NveNode(
     val children: List<Int>,
     val text: String = "",
     val textStyle: NveTextStyle = NveTextStyle(),
+    val runs: List<NveTextRun> = emptyList(),
     val input: NveInput? = null,
     val image: NveImage? = null,
     val imageFit: Int = NveTables.Values.ImageFit.COVER,
@@ -263,13 +278,18 @@ object NveSceneCapture {
                     continue
                 }
                 val id = s.nodeId(i)
+                if (s.isInline(i)) {
+                    into.remove(id)
+                    markScrollParent(i)
+                    continue
+                }
                 into.put(node(s, t, i, resources, into[id], reusable, style))
                 rebuilt.add(id)
                 markScrollParent(i)
             }
             for (m in 0 until s.movedCount()) {
                 val i = s.movedIndex(m)
-                if (i == root) continue
+                if (i == root || s.isInline(i)) continue
                 val id = s.nodeId(i)
                 val prev = into[id]
                 into.put(prev?.let { geometry(s, i, it) } ?: node(s, t, i, resources, null, reusable, style))
@@ -280,7 +300,7 @@ object NveSceneCapture {
             for (k in 0 until s.dirtyResourceCount()) {
                 for (id in into.usersOf(s.dirtyResource(k)).toList()) {
                     val i = s.resolve(id)
-                    if (i <= root || !rebuilt.add(id)) continue
+                    if (i <= root || s.isInline(i) || !rebuilt.add(id)) continue
                     into.put(node(s, t, i, resources, into[id], reusable, style))
                 }
             }
@@ -301,7 +321,7 @@ object NveSceneCapture {
             if (s.sceneEpoch() != into.sceneEpoch) into.clear()
             val live = HashSet<Int>(s.nodeCapacity())
             for (i in root + 1 until s.nodeCapacity()) {
-                if (!s.isLive(i)) continue
+                if (!s.isLive(i) || s.isInline(i)) continue
                 val id = s.nodeId(i)
                 into.put(node(s, t, i, resources, into[id], reusable, style))
                 live.add(id)
@@ -317,7 +337,18 @@ object NveSceneCapture {
         into.setFrame(s.frameId(), s.sceneEpoch())
     }
 
-    private fun children(s: SceneReader, i: Int): List<Int> = List(s.childCount(i)) { s.childId(i, it) }
+    private fun children(s: SceneReader, i: Int): List<Int> {
+        if (s.paragraphSlot(i) >= 0) return emptyList()
+        val count = s.childCount(i)
+        if (count == 0) return emptyList()
+        val out = ArrayList<Int>(count)
+        for (k in 0 until count) {
+            val id = s.childId(i, k)
+            val c = s.resolve(id)
+            if (c > 0 && !s.isInline(c)) out.add(id)
+        }
+        return out
+    }
 
     private fun parentRelative(s: SceneReader, i: Int): FloatArray {
         val parentId = s.parent(i)
@@ -340,7 +371,7 @@ object NveSceneCapture {
         val count = s.childCount(i)
         for (k in 0 until count) {
             val c = s.resolve(s.childId(i, k))
-            if (c <= SceneSemantics.ROOT_INDEX) continue
+            if (c <= SceneSemantics.ROOT_INDEX || s.isInline(c)) continue
             val cx = SceneSemantics.finite(s.x(c) - sx, 0f)
             val cy = SceneSemantics.finite(s.y(c) - sy, 0f)
             val cw = maxOf(0f, SceneSemantics.finite(s.width(c), 0f))
@@ -377,6 +408,7 @@ object NveSceneCapture {
         val g = parentRelative(s, i)
         var text = ""
         var textStyle = NveTextStyle()
+        var runs: List<NveTextRun> = emptyList()
         var input: NveInput? = null
         var image: NveImage? = null
         var imageFit = NveTables.Values.ImageFit.COVER
@@ -389,8 +421,37 @@ object NveSceneCapture {
         var scrollContentHeight = g[3]
         when (kind) {
             NveNodeKind.TEXT -> {
-                text = s.text(t.text, s.rowOf(t.text, i), NveTables.Text.TEXT)
                 textStyle = textStyle(s, t, i, style)
+                val pSlot = s.paragraphSlot(i)
+                if (pSlot >= 0) {
+                    val ps = s.paragraphs()
+                    text = ps.text(pSlot)
+                    val rOff = ps.runOffset(pSlot)
+                    val rLen = ps.runCount(pSlot)
+                    val rich = rLen > 1 || (rLen == 1 && (
+                        (ps.runFlags(rOff) and NveRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0 ||
+                            (ps.runBackground(rOff) ushr 24) != 0
+                        ))
+                    if (rich) {
+                        runs = List(rLen) { k ->
+                            val idx = rOff + k
+                            val fs = ps.runFontSize(idx)
+                            NveTextRun(
+                                text = ps.runText(pSlot, idx),
+                                color = ps.runColor(idx),
+                                background = ps.runBackground(idx),
+                                fontSize = if (fs.isFinite() && fs > 0f) fs else SceneSemantics.DEFAULT_FONT_SIZE,
+                                fontWeight = ps.runFontWeight(idx),
+                                italic = ps.runFontStyle(idx) != NveTables.Values.FontStyle.NORMAL,
+                                letterSpacing = SceneSemantics.finite(ps.runLetterSpacing(idx), 0f),
+                                decoration = ps.runTextDecoration(idx),
+                                hidden = (ps.runFlags(idx) and NveRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0,
+                            )
+                        }
+                    }
+                } else {
+                    text = s.text(t.text, s.rowOf(t.text, i), NveTables.Text.TEXT)
+                }
             }
             NveNodeKind.INPUT -> {
                 val r = s.rowOf(t.input, i)
@@ -437,7 +498,7 @@ object NveSceneCapture {
             id = s.nodeId(i), kind = kind, x = g[0], y = g[1], width = g[2], height = g[3],
             box = box(s, t, i), semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i)),
             pressable = SceneSemantics.pressable(s, t, i), children = children(s, i),
-            text = text, textStyle = textStyle, input = input, image = image, imageFit = imageFit,
+            text = text, textStyle = textStyle, runs = runs, input = input, image = image, imageFit = imageFit,
             imageResource = imageResource, drawList = drawList, drawListResource = drawListResource, scrollAxes = scrollAxes,
             scrollOffset = scrollOffset, scrollContentWidth = scrollContentWidth, scrollContentHeight = scrollContentHeight,
         )

@@ -33,16 +33,20 @@ const MAX_SHAPED_CACHE_ENTRIES: usize = 2048;
 const MAX_SHAPED_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_GLYPH_IMAGE_CACHE_ENTRIES: usize = 4096;
 const MAX_GLYPH_IMAGE_CACHE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PARA_HIT_CACHE_ENTRIES: usize = 512;
+const MAX_PARA_HIT_CACHE_BYTES: usize = 4 * 1024 * 1024;
 
 /// Thread-safe text shaping, measurement, and antialiased glyph rasterization engine
 /// backed by `cosmic-text` (HarfBuzz + `fontdb` + `swash`), with automatic fallback to the
 /// embedded 5x7 bitmap font when no system fonts are available.
 pub struct CosmicTextEngine {
     font_system: Mutex<FontSystem>,
-    swash_cache: Mutex<SwashCache>,
-    glyph_images: Mutex<SlabLru<CacheKey, Option<CachedGlyphImage>, FastBuildHasher>>,
+    pub(crate) swash_cache: Mutex<SwashCache>,
+    pub(crate) glyph_images: Mutex<SlabLru<CacheKey, Option<CachedGlyphImage>, FastBuildHasher>>,
     measure_cache: Mutex<SlabLru<u64, MeasureCacheEntry, IdentityU64BuildHasher>>,
     shaped_cache: Mutex<SlabLru<u64, ShapedCacheEntry, IdentityU64BuildHasher>>,
+    pub(crate) para_hit_cache:
+        Mutex<SlabLru<u64, crate::text_paragraph::CachedParagraphHitLayout, IdentityU64BuildHasher>>,
     has_system_fonts: bool,
     loaded_font_count: usize,
     #[cfg(test)]
@@ -106,6 +110,12 @@ impl CosmicTextEngine {
                 256,
                 IdentityU64BuildHasher,
             )),
+            para_hit_cache: Mutex::new(SlabLru::with_initial_capacity_and_hasher(
+                MAX_PARA_HIT_CACHE_ENTRIES,
+                MAX_PARA_HIT_CACHE_BYTES,
+                64,
+                IdentityU64BuildHasher,
+            )),
             has_system_fonts,
             loaded_font_count,
             #[cfg(test)]
@@ -121,6 +131,7 @@ impl CosmicTextEngine {
         drop(engine.glyph_images.lock());
         drop(engine.measure_cache.lock());
         drop(engine.shaped_cache.lock());
+        drop(engine.para_hit_cache.lock());
         engine
     }
 
@@ -154,6 +165,9 @@ impl CosmicTextEngine {
         }
         if let Ok(mut guard) = self.swash_cache.lock() {
             guard.image_cache.clear();
+        }
+        if let Ok(mut guard) = self.para_hit_cache.lock() {
+            guard.clear();
         }
     }
 
@@ -573,5 +587,23 @@ impl TextMeasurer for CosmicTextEngine {
     fn measure(&self, text: &str, style: &TextStyle<&str>, max_width: Option<f32>) -> (f32, f32) {
         let max_width = max_width.filter(|_| style.wraps());
         self.measure_text_with_weight(text, style.font_size, style.font_weight, max_width)
+    }
+
+    fn measure_paragraph(
+        &self,
+        view: &nve_abi::NveTextParagraphView,
+        max_width: Option<f32>,
+    ) -> (f32, f32) {
+        self.measure_paragraph_view(view, max_width)
+    }
+
+    fn hit_test_paragraph(
+        &self,
+        view: &nve_abi::NveTextParagraphView,
+        box_width: f32,
+        local_x: f32,
+        local_y: f32,
+    ) -> Option<nve_abi::NodeId> {
+        self.hit_test_paragraph_view(view, box_width, local_x, local_y)
     }
 }

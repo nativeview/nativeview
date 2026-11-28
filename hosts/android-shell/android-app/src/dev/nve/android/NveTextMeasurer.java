@@ -3,11 +3,16 @@ package dev.nve.android;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.os.Build;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.StaticLayout;
 import android.text.TextPaint;
+import android.text.style.MetricAffectingSpan;
 
 import dev.nve.host.NativeRuntime;
 import dev.nve.host.SceneSemantics;
+import dev.nve.host.generated.NveRuntimeAbi;
+import dev.nve.host.generated.NveTables;
 
 /**
  * Host text measurer backed by Android's text stack ({@link StaticLayout} over a {@link TextPaint}),
@@ -47,6 +52,171 @@ final class NveTextMeasurer implements NativeRuntime.TextMeasurer {
         for (int i = 0; i < layout.getLineCount(); i++) widest = Math.max(widest, layout.getLineWidth(i));
         out[0] = (float) Math.ceil(widest);
         out[1] = (float) Math.ceil(layout.getHeight());
+    }
+
+    @Override
+    public void measureParagraph(
+            String text,
+            int[] runStarts,
+            int[] runEnds,
+            float[] fontSizes,
+            int[] fontWeights,
+            int[] fontStyles,
+            float[] letterSpacings,
+            float[] lineHeights,
+            int[] lineHeightUnits,
+            int maxLines,
+            int whiteSpace,
+            int wordBreak,
+            int overflowWrap,
+            float maxWidth,
+            float[] out) {
+        if (runStarts.length == 0) {
+            measure(text, SceneSemantics.DEFAULT_FONT_SIZE, SceneSemantics.DEFAULT_FONT_WEIGHT, maxWidth, out);
+            return;
+        }
+        final float baseSize = Float.isFinite(fontSizes[0]) && fontSizes[0] > 0f ? fontSizes[0] : SceneSemantics.DEFAULT_FONT_SIZE;
+        paint.setTextSize(baseSize);
+        paint.setTypeface(typeface(fontWeights[0], fontStyles[0] != NveTables.Values.FontStyle.NORMAL));
+        if (text.isEmpty()) {
+            out[0] = 0f;
+            out[1] = (float) Math.ceil(paint.getFontMetrics(null));
+            return;
+        }
+        final SpannableStringBuilder sb = buildSpannable(
+                text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, letterSpacings);
+        final boolean noWrap = whiteSpace == NveTables.Values.WhiteSpace.NO_WRAP
+                || whiteSpace == NveTables.Values.WhiteSpace.PRE;
+        final float wrapAt;
+        if (noWrap || Float.isNaN(maxWidth) || maxWidth >= MAX_WRAP) {
+            wrapAt = MAX_WRAP;
+        } else if (!(maxWidth > 0f)) {
+            wrapAt = longestWordSpanned(sb);
+        } else {
+            wrapAt = maxWidth;
+        }
+        final int wrap = (int) Math.max(1f, Math.min(MAX_WRAP, (float) Math.ceil(wrapAt)));
+        final StaticLayout.Builder b = StaticLayout.Builder.obtain(sb, 0, sb.length(), paint, wrap)
+                .setIncludePad(false);
+        if (maxLines > 0) b.setMaxLines(maxLines);
+        final StaticLayout layout = b.build();
+        float widest = 0f;
+        for (int i = 0; i < layout.getLineCount(); i++) widest = Math.max(widest, layout.getLineWidth(i));
+        out[0] = (float) Math.ceil(widest);
+        out[1] = (float) Math.ceil(layout.getHeight());
+    }
+
+    @Override
+    public int hitTestParagraph(
+            String text,
+            int[] runStarts,
+            int[] runEnds,
+            int[] runNodeIds,
+            int[] runFlags,
+            float[] fontSizes,
+            int[] fontWeights,
+            int[] fontStyles,
+            float[] letterSpacings,
+            float[] lineHeights,
+            int[] lineHeightUnits,
+            int maxLines,
+            int whiteSpace,
+            int wordBreak,
+            int overflowWrap,
+            float boxWidth,
+            float x,
+            float y) {
+        if (text.isEmpty() || runStarts.length == 0 || !Float.isFinite(x) || !Float.isFinite(y) || x < 0f || y < 0f) {
+            return 0;
+        }
+        final float baseSize = Float.isFinite(fontSizes[0]) && fontSizes[0] > 0f ? fontSizes[0] : SceneSemantics.DEFAULT_FONT_SIZE;
+        paint.setTextSize(baseSize);
+        paint.setTypeface(typeface(fontWeights[0], fontStyles[0] != NveTables.Values.FontStyle.NORMAL));
+        final SpannableStringBuilder sb = buildSpannable(
+                text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, letterSpacings);
+        final boolean noWrap = whiteSpace == NveTables.Values.WhiteSpace.NO_WRAP
+                || whiteSpace == NveTables.Values.WhiteSpace.PRE;
+        final float wrapAt = (noWrap || !Float.isFinite(boxWidth) || boxWidth <= 0f || boxWidth >= MAX_WRAP)
+                ? MAX_WRAP : boxWidth;
+        final int wrap = (int) Math.max(1f, Math.min(MAX_WRAP, (float) Math.ceil(wrapAt)));
+        final StaticLayout.Builder b = StaticLayout.Builder.obtain(sb, 0, sb.length(), paint, wrap)
+                .setIncludePad(false);
+        if (maxLines > 0) b.setMaxLines(maxLines);
+        final StaticLayout layout = b.build();
+        if (layout.getLineCount() == 0 || y >= layout.getHeight()) return 0;
+        final int line = layout.getLineForVertical((int) Math.floor(y));
+        if (line < 0 || line >= layout.getLineCount()) return 0;
+        if (y < layout.getLineTop(line) || y >= layout.getLineBottom(line)) return 0;
+        if (x < layout.getLineLeft(line) || x >= layout.getLineRight(line)) return 0;
+        int offset = layout.getOffsetForHorizontal(line, x);
+        final int lineStart = layout.getLineStart(line);
+        final int lineEnd = layout.getLineVisibleEnd(line);
+        if (offset >= lineEnd && offset > lineStart) offset--;
+        if (offset < lineStart || offset >= lineEnd) return 0;
+        for (int k = 0; k < runStarts.length; k++) {
+            if (offset >= runStarts[k] && offset < runEnds[k]) {
+                return (runFlags[k] & NveRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0 ? 0 : runNodeIds[k];
+            }
+        }
+        return 0;
+    }
+
+    private static SpannableStringBuilder buildSpannable(
+            String text,
+            int[] runStarts,
+            int[] runEnds,
+            float[] fontSizes,
+            int[] fontWeights,
+            int[] fontStyles,
+            float[] letterSpacings) {
+        final SpannableStringBuilder sb = new SpannableStringBuilder(text);
+        final int len = text.length();
+        for (int k = 0; k < runStarts.length; k++) {
+            final int start = Math.max(0, Math.min(runStarts[k], len));
+            final int end = Math.max(start, Math.min(runEnds[k], len));
+            if (end <= start) continue;
+            final float size = Float.isFinite(fontSizes[k]) && fontSizes[k] > 0f
+                    ? fontSizes[k] : SceneSemantics.DEFAULT_FONT_SIZE;
+            final int weight = fontWeights[k];
+            final boolean italic = fontStyles[k] != NveTables.Values.FontStyle.NORMAL;
+            final float ls = SceneSemantics.finite(letterSpacings[k], 0f);
+            sb.setSpan(new MetricAffectingSpan() {
+                @Override
+                public void updateDrawState(TextPaint tp) {
+                    apply(tp);
+                }
+
+                @Override
+                public void updateMeasureState(TextPaint tp) {
+                    apply(tp);
+                }
+
+                private void apply(TextPaint tp) {
+                    tp.setTextSize(size);
+                    tp.setTypeface(typeface(weight, italic));
+                    if (ls != 0f && size > 0f) tp.setLetterSpacing(ls / size);
+                }
+            }, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return sb;
+    }
+
+    private float longestWordSpanned(SpannableStringBuilder sb) {
+        float longest = 0f;
+        int start = 0;
+        final int len = sb.length();
+        for (int i = 0; i <= len; i++) {
+            if (i == len || Character.isWhitespace(sb.charAt(i))) {
+                if (i > start) {
+                    final StaticLayout l = StaticLayout.Builder.obtain(sb, start, i, paint, (int) MAX_WRAP)
+                            .setIncludePad(false)
+                            .build();
+                    if (l.getLineCount() > 0) longest = Math.max(longest, l.getLineWidth(0));
+                }
+                start = i + 1;
+            }
+        }
+        return longest;
     }
 
     private float longestWord(String text) {

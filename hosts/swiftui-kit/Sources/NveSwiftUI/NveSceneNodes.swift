@@ -164,7 +164,12 @@ public struct NveRuntimeTables {
 
     // MARK: Content
 
-    public func text(_ i: Int) -> String? { string(text, i, NveTables.Text.text) }
+    public func text(_ i: Int) -> String? {
+        if let span = scene.paragraphSpan(forNode: i) {
+            return scene.paragraphTextString(for: span)
+        }
+        return string(text, i, NveTables.Text.text)
+    }
     public func isScroll(_ i: Int) -> Bool { row(scroll, i) != nil }
     public func isTextInput(_ i: Int) -> Bool { row(textInput, i) != nil }
     public func isImage(_ i: Int) -> Bool { row(image, i) != nil }
@@ -326,15 +331,17 @@ public struct NveRuntimeTables {
 
     // MARK: Tree
 
-    /// Live child slots of `i` in paint order (stable by `z_index`).
+    /// Live non-inline child slots of `i` in paint order (stable by `z_index`).
+    /// Paragraph roots own their inline descendants as compiled runs and return no box children.
     public func paintOrderedChildren(_ i: Int) -> [Int] {
+        if scene.paragraphSpan(forNode: i) != nil { return [] }
         guard let ids = scene.children(of: i) else { return [] }
         var out: [Int] = []
         out.reserveCapacity(ids.count)
         var needsSort = false
         var lastZ: Int32 = .min
         for raw in ids {
-            guard let c = scene.index(of: NodeId(raw: raw)) else { continue }
+            guard let c = scene.index(of: NodeId(raw: raw)), !scene.isInline(c) else { continue }
             let z = zIndex(c)
             needsSort = needsSort || z < lastZ
             lastZ = max(lastZ, z)

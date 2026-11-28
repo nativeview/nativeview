@@ -234,15 +234,35 @@ class Painter {
     } else {
       shown = n.text;
     }
-    if (shown.empty() || (style.color >> 24u) == 0u) return;
-    IDWriteTextLayout* layout = cache_.layout(text_, n.id, shown, style, r.width, r.height);
+    const std::span<const WinTextRun> runs =
+        n.kind == host::NodeKind::TextInput ? std::span<const WinTextRun>() : std::span<const WinTextRun>(n.text_runs);
+    if (shown.empty() || (runs.empty() && (style.color >> 24u) == 0u)) return;
+    IDWriteTextLayout* layout = cache_.layout(text_, n.id, shown, style, r.width, r.height, runs);
     if (layout == nullptr) return;
+    std::vector<ID2D1SolidColorBrush*> run_brushes;
+    if (!runs.empty()) {
+      UINT32 u16_pos = 0u;
+      for (const WinTextRun& run : runs) {
+        if (static_cast<size_t>(run.text_off) + static_cast<size_t>(run.text_len) > shown.size()) continue;
+        const UINT32 len = static_cast<UINT32>(wide(std::string_view(shown).substr(run.text_off, run.text_len)).size());
+        if (len > 0u) {
+          const bool hidden = (run.flags & NVE_TEXT_RUN_FLAG_HIDDEN) != 0u;
+          ID2D1SolidColorBrush* rb = nullptr;
+          if (SUCCEEDED(rt_->CreateSolidColorBrush(to_d2d(hidden ? 0u : run.color, alpha), &rb)) && rb != nullptr) {
+            (void)layout->SetDrawingEffect(rb, DWRITE_TEXT_RANGE{u16_pos, len});
+            run_brushes.push_back(rb);
+          }
+        }
+        u16_pos += len;
+      }
+    }
     brush_->SetColor(to_d2d(style.color, alpha));
     // A line clamp or a clipping box ends at the layout box: lines DirectWrite laid out past
     // its max height must not paint (`CLIP` clips to the layout box).
     const D2D1_DRAW_TEXT_OPTIONS options =
         style.max_lines > 0u || n.clips() ? D2D1_DRAW_TEXT_OPTIONS_CLIP : D2D1_DRAW_TEXT_OPTIONS_NONE;
     rt_->DrawTextLayout(D2D1::Point2F(r.x, r.y), layout, brush_, options);
+    for (ID2D1SolidColorBrush* rb : run_brushes) rb->Release();
   }
 
   ID2D1RenderTarget* rt_;

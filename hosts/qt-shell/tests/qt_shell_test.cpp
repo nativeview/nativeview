@@ -39,29 +39,35 @@ void test_counter_widgets_measurement_and_events() {
   NVE_CHECK(!host.is_loaded() && widget.viewCount() == 0u && host.surface_id() == 7u);
   NVE_CHECK(widget.width() == 480 && widget.height() == 360);
 
+  const auto m_single = [](std::string_view sv, float size, uint16_t weight, float max_w,
+                           uint8_t ws = NVE_WHITE_SPACE_NORMAL, uint8_t wb = NVE_WORD_BREAK_NORMAL,
+                           uint8_t ow = NVE_OVERFLOW_WRAP_NORMAL) {
+    NveTextRun run = host::make_text_run(0u, static_cast<uint32_t>(sv.size()), size, weight);
+    NveTextParagraphView pv = host::make_single_run_paragraph(sv, &run);
+    pv.white_space = ws;
+    pv.word_break = wb;
+    pv.overflow_wrap = ow;
+    return measure_paragraph(pv, max_w);
+  };
   // QTextLayout measurement: monotonic in size and weight, wraps under a width constraint.
-  const NveIntrinsicSize small = measure_text("Hello NVE", host::text_style(16.0f), kInf);
-  const NveIntrinsicSize big = measure_text("Hello NVE", host::text_style(32.0f), kInf);
-  const NveIntrinsicSize bold = measure_text("Hello NVE", host::text_style(16.0f, 800u), kInf);
-  const NveIntrinsicSize wrapped = measure_text("Hello NVE wrapping text", host::text_style(16.0f), 40.0f);
+  const NveIntrinsicSize small = m_single("Hello NVE", 16.0f, 400u, kInf);
+  const NveIntrinsicSize big = m_single("Hello NVE", 32.0f, 400u, kInf);
+  const NveIntrinsicSize bold = m_single("Hello NVE", 16.0f, 800u, kInf);
+  const NveIntrinsicSize wrapped = m_single("Hello NVE wrapping text", 16.0f, 400u, 40.0f);
   NVE_CHECK(small.width > 0.0f && small.height > 0.0f);
   NVE_CHECK(big.width > small.width * 1.5f && big.height > small.height);
   NVE_CHECK(bold.width >= small.width);
-  // Wraps at words; "wrapping" alone is wider than 40px and overflows rather than splitting, so
-  // min-content (width 0) is the longest word.
-  const float wrapping = measure_text("wrapping", host::text_style(16.0f), kInf).width;
+  const float wrapping = m_single("wrapping", 16.0f, 400u, kInf).width;
   NVE_CHECK(wrapping > 41.0f && wrapped.width == wrapping && wrapped.height > small.height * 1.5f);
-  NVE_CHECK(measure_text("Hello NVE wrapping text", host::text_style(16.0f), 0.0f).width == wrapping);
-  NveRuntimeTextStyle anywhere = host::text_style(16.0f);
-  anywhere.overflow_wrap = NVE_OVERFLOW_WRAP_ANYWHERE;
-  NVE_CHECK(measure_text("Hello NVE wrapping text", anywhere, 0.0f).width < wrapping);
-  NveRuntimeTextStyle break_all = host::text_style(16.0f);
-  break_all.word_break = NVE_WORD_BREAK_BREAK_ALL;
-  NVE_CHECK(measure_text("Hello NVE wrapping text", break_all, 40.0f).width <= 41.0f);
-  NVE_CHECK(measure_text("", host::text_style(16.0f), kInf).width == 0.0f);
-  NVE_CHECK(measure_text("a\nb", host::text_style(16.0f), kInf).height > small.height * 1.5f);  // hard breaks
-  NVE_CHECK(measure_text("Hello", host::text_style(16.0f), std::nanf("")).width ==
-            measure_text("Hello", host::text_style(16.0f), kInf).width);  // NaN: unbounded
+  NVE_CHECK(m_single("Hello NVE wrapping text", 16.0f, 400u, 0.0f).width == wrapping);
+  NVE_CHECK(m_single("Hello NVE wrapping text", 16.0f, 400u, 0.0f, NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL,
+                     NVE_OVERFLOW_WRAP_ANYWHERE)
+                .width < wrapping);
+  NVE_CHECK(m_single("Hello NVE wrapping text", 16.0f, 400u, 40.0f, NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_BREAK_ALL)
+                .width <= 41.0f);
+  NVE_CHECK(m_single("", 16.0f, 400u, kInf).width == 0.0f);
+  NVE_CHECK(m_single("a\nb", 16.0f, 400u, kInf).height > small.height * 1.5f);
+  NVE_CHECK(m_single("Hello", 16.0f, 400u, std::nanf("")).width == m_single("Hello", 16.0f, 400u, kInf).width);
 
   std::vector<int64_t> counts;
   host.set_event_callback([&counts](NveEventBatch batch) {
@@ -97,7 +103,7 @@ void test_counter_widgets_measurement_and_events() {
   NVE_CHECK((stack == std::vector<QWidget*>{title, inc, count, reset}));
 
   // The runtime laid out text with this host's measurer: the title is exactly its measured size.
-  const NveIntrinsicSize title_size = measure_text("NVE native host", host::text_style(22.0f), kInf);
+  const NveIntrinsicSize title_size = m_single("NVE native host", 22.0f, 400u, kInf);
   NVE_CHECK(approx(title->width(), title_size.width, 1.0) && approx(title->height(), title_size.height, 1.0));
   NVE_CHECK(column->width() == 480 && column->height() > reset->y() + reset->height());
   NVE_CHECK(title->x() == 24 && title->y() == 24);  // column padding
@@ -173,62 +179,95 @@ void test_counter_widgets_measurement_and_events() {
   widget.hide();
 }
 
+struct QtMeasureSpec {
+  std::string_view font_family{};
+  float font_size = 16.0f;
+  uint16_t font_weight = 400u;
+  uint8_t font_style = NVE_FONT_STYLE_NORMAL;
+  float letter_spacing = 0.0f;
+  float line_height = 0.0f;
+  uint8_t line_height_unit = NVE_LINE_HEIGHT_AUTO;
+  uint8_t white_space = NVE_WHITE_SPACE_NORMAL;
+  uint8_t word_break = NVE_WORD_BREAK_NORMAL;
+  uint8_t overflow_wrap = NVE_OVERFLOW_WRAP_NORMAL;
+  uint32_t max_lines = 0u;
+};
+
+NveIntrinsicSize qt_measure(std::string_view sv, const QtMeasureSpec& spec, float max_w) {
+  NveTextRun run = host::make_text_run(0u, static_cast<uint32_t>(sv.size()), spec.font_size, spec.font_weight);
+  run.font_style = spec.font_style;
+  run.letter_spacing = spec.letter_spacing;
+  run.line_height = spec.line_height;
+  run.line_height_unit = spec.line_height_unit;
+  run.font_family_len = static_cast<uint32_t>(spec.font_family.size());
+  NveTextParagraphView pv = host::make_single_run_paragraph(sv, &run, spec.font_family);
+  pv.white_space = spec.white_space;
+  pv.word_break = spec.word_break;
+  pv.overflow_wrap = spec.overflow_wrap;
+  pv.max_lines = spec.max_lines;
+  return measure_paragraph(pv, max_w);
+}
+
 // The measurer lays text out with exactly the font and paragraph metrics the label paints.
 void test_measurer_typography_matches_paint() {
   NveQtWidget widget(QtHostConfig{.width = 300.0f, .height = 200.0f});
-  const NveRuntimeTextStyle base = host::text_style(16.0f);
+  const QtMeasureSpec base{};
   constexpr std::string_view kNarrow = "iiiiiiiiiiiiiiii";
-  NveRuntimeTextStyle mono = base;
-  mono.font_family = NveStrSlice{reinterpret_cast<const uint8_t*>("NoSuchFontNve, monospace"), 24u};
-  NVE_CHECK(measure_text(kNarrow, mono, kInf).width > measure_text(kNarrow, base, kInf).width * 1.5f);
-  NVE_CHECK(text_style(mono).font.families().size() == 2);  // trimmed, split list (not one bogus name)
-  NveRuntimeTextStyle spaced = base;
+  QtMeasureSpec mono = base;
+  mono.font_family = "NoSuchFontNve, monospace";
+  NVE_CHECK(qt_measure(kNarrow, mono, kInf).width > qt_measure(kNarrow, base, kInf).width * 1.5f);
+  {
+    NveTextRun r = host::make_text_run(0u, static_cast<uint32_t>(kNarrow.size()), 16.0f, 400u);
+    r.font_family_len = static_cast<uint32_t>(mono.font_family.size());
+    NveTextParagraphView pv = host::make_single_run_paragraph(kNarrow, &r, mono.font_family);
+    NVE_CHECK(text_style(pv, r).font.families().size() == 2);  // trimmed, split list (not one bogus name)
+  }
+  QtMeasureSpec spaced = base;
   spaced.letter_spacing = 3.0f;
-  NVE_CHECK(measure_text(kNarrow, spaced, kInf).width > measure_text(kNarrow, base, kInf).width + 30.0f);
+  NVE_CHECK(qt_measure(kNarrow, spaced, kInf).width > qt_measure(kNarrow, base, kInf).width + 30.0f);
   const std::string_view sentence = "Hello wrapping text that is long";
-  const NveIntrinsicSize one_line = measure_text(sentence, base, kInf);
-  NveRuntimeTextStyle nowrap = base;
+  const NveIntrinsicSize one_line = qt_measure(sentence, base, kInf);
+  QtMeasureSpec nowrap = base;
   nowrap.white_space = NVE_WHITE_SPACE_NO_WRAP;
-  NVE_CHECK(measure_text(sentence, nowrap, 60.0f).height == one_line.height);
-  const NveIntrinsicSize min_content = measure_text(sentence, base, 0.0f);  // 0 wraps, it is not "unbounded"
+  NVE_CHECK(qt_measure(sentence, nowrap, 60.0f).height == one_line.height);
+  const NveIntrinsicSize min_content = qt_measure(sentence, base, 0.0f);  // 0 wraps, it is not "unbounded"
   NVE_CHECK(min_content.width < one_line.width && min_content.height > one_line.height);
-  // CSS Text 3 min-content parity across `Word`, `BreakWord`, `Anywhere`, `BreakAll`, and `None`.
   constexpr std::string_view kPhrase = "considerably long";
-  const NveIntrinsicSize phrase_full = measure_text(kPhrase, base, kInf);
-  const float word_w = measure_text("considerably", base, kInf).width;
-  const NveIntrinsicSize mc_word = measure_text(kPhrase, base, 0.0f);
-  NveRuntimeTextStyle break_word = base;
+  const NveIntrinsicSize phrase_full = qt_measure(kPhrase, base, kInf);
+  const float word_w = qt_measure("considerably", base, kInf).width;
+  const NveIntrinsicSize mc_word = qt_measure(kPhrase, base, 0.0f);
+  QtMeasureSpec break_word = base;
   break_word.overflow_wrap = NVE_OVERFLOW_WRAP_BREAK_WORD;
-  const NveIntrinsicSize mc_break_word = measure_text(kPhrase, break_word, 0.0f);
-  NveRuntimeTextStyle anywhere = base;
+  const NveIntrinsicSize mc_break_word = qt_measure(kPhrase, break_word, 0.0f);
+  QtMeasureSpec anywhere = base;
   anywhere.overflow_wrap = NVE_OVERFLOW_WRAP_ANYWHERE;
-  const NveIntrinsicSize mc_anywhere = measure_text(kPhrase, anywhere, 0.0f);
-  NveRuntimeTextStyle word_break_word = base;
+  const NveIntrinsicSize mc_anywhere = qt_measure(kPhrase, anywhere, 0.0f);
+  QtMeasureSpec word_break_word = base;
   word_break_word.word_break = NVE_WORD_BREAK_BREAK_WORD;
-  const NveIntrinsicSize mc_wb_word = measure_text(kPhrase, word_break_word, 0.0f);
-  NveRuntimeTextStyle break_all = base;
+  const NveIntrinsicSize mc_wb_word = qt_measure(kPhrase, word_break_word, 0.0f);
+  QtMeasureSpec break_all = base;
   break_all.word_break = NVE_WORD_BREAK_BREAK_ALL;
-  const NveIntrinsicSize mc_break_all = measure_text(kPhrase, break_all, 0.0f);
-  NveRuntimeTextStyle pre = base;
+  const NveIntrinsicSize mc_break_all = qt_measure(kPhrase, break_all, 0.0f);
+  QtMeasureSpec pre = base;
   pre.white_space = NVE_WHITE_SPACE_PRE;
   NVE_CHECK(approx(mc_word.width, word_w, 1.0) && mc_word.height > phrase_full.height);
   NVE_CHECK(approx(mc_break_word.width, word_w, 1.0) && mc_break_word.height > phrase_full.height);
-  NVE_CHECK(measure_text("considerably", break_word, 30.0f).width < word_w);  // paint/layout still emergency-breaks
+  NVE_CHECK(qt_measure("considerably", break_word, 30.0f).width < word_w);  // paint/layout still emergency-breaks
   NVE_CHECK(mc_anywhere.width > 0.0f && mc_anywhere.width < word_w);
   NVE_CHECK(mc_wb_word.width > 0.0f && mc_wb_word.width < word_w);
   NVE_CHECK(mc_break_all.width > 0.0f && mc_break_all.width < word_w);
-  NVE_CHECK(measure_text(kPhrase, nowrap, 0.0f).width == phrase_full.width &&
-            measure_text(kPhrase, nowrap, 0.0f).height == phrase_full.height);
-  NVE_CHECK(measure_text(kPhrase, pre, 0.0f).width == phrase_full.width &&
-            measure_text(kPhrase, pre, 0.0f).height == phrase_full.height);
-  NveRuntimeTextStyle tall = base;
+  NVE_CHECK(qt_measure(kPhrase, nowrap, 0.0f).width == phrase_full.width &&
+            qt_measure(kPhrase, nowrap, 0.0f).height == phrase_full.height);
+  NVE_CHECK(qt_measure(kPhrase, pre, 0.0f).width == phrase_full.width &&
+            qt_measure(kPhrase, pre, 0.0f).height == phrase_full.height);
+  QtMeasureSpec tall = base;
   tall.line_height = 250.0f;
   tall.line_height_unit = NVE_LINE_HEIGHT_PERCENT;  // 40px line boxes
-  NVE_CHECK(approx(measure_text("a\nb", tall, kInf).height, 80.0, 1.0));
+  NVE_CHECK(approx(qt_measure("a\nb", tall, kInf).height, 80.0, 1.0));
   tall.max_lines = 1u;
-  NVE_CHECK(approx(measure_text(sentence, tall, 60.0f).height, 40.0, 1.0));
+  NVE_CHECK(approx(qt_measure(sentence, tall, 60.0f).height, 40.0, 1.0));
 
-  // Painted (`host::TextStyle`) and measured (`NveRuntimeTextStyle`) map to one Qt style.
+  // Painted (`host::TextStyle`) and measured (`NveTextParagraphView` + `NveTextRun`) map to one Qt style.
   host::TextStyle painted;
   painted.font_size = 18.0f;
   painted.font_weight = 700u;
@@ -238,28 +277,53 @@ void test_measurer_typography_matches_paint() {
   painted.line_height = host::LengthValue{NVE_LENGTH_PERCENT, 150.0f};
   painted.white_space = NVE_WHITE_SPACE_PRE;
   painted.max_lines = 3u;
-  NveRuntimeTextStyle measured = host::text_style(18.0f, 700u);
-  measured.font_style = NVE_FONT_STYLE_ITALIC;
-  measured.font_family = NveStrSlice{reinterpret_cast<const uint8_t*>(painted.font_family.data()),
-                                     painted.font_family.size()};
-  measured.letter_spacing = 1.5f;
-  measured.line_height = 150.0f;
-  measured.line_height_unit = NVE_LINE_HEIGHT_PERCENT;
-  measured.white_space = NVE_WHITE_SPACE_PRE;
-  measured.max_lines = 3u;
+  NveTextRun run = host::make_text_run(0u, 1u, 18.0f, 700u);
+  run.font_style = NVE_FONT_STYLE_ITALIC;
+  run.font_family_len = static_cast<uint32_t>(painted.font_family.size());
+  run.letter_spacing = 1.5f;
+  run.line_height = 150.0f;
+  run.line_height_unit = NVE_LINE_HEIGHT_PERCENT;
+  NveTextParagraphView pv = host::make_single_run_paragraph("x", &run, painted.font_family);
+  pv.white_space = NVE_WHITE_SPACE_PRE;
+  pv.max_lines = 3u;
   const QtTextStyle p = text_style(painted);
-  const QtTextStyle m = text_style(measured);
+  const QtTextStyle m = text_style(pv, run);
   NVE_CHECK(p.font == m.font && p.wrap == m.wrap && m.wrap == nve::host::TextWrap::None && p.max_lines == m.max_lines);
   NVE_CHECK(approx(p.line_height, 27.0, 0.01) && p.line_height == m.line_height);
+
+  // Multi-run hit-testing resolves owning run NodeIds, skips HIDDEN runs, and misses trailing whitespace.
+  {
+    const std::string_view multi = "Hello hidden World";
+    NveTextRun runs[3] = {
+        host::make_text_run(0u, 6u, 16.0f, 400u),
+        host::make_text_run(6u, 7u, 16.0f, 400u),
+        host::make_text_run(13u, 5u, 16.0f, 700u),
+    };
+    runs[0].node_id = 10u;
+    runs[1].node_id = 11u;
+    runs[1].run_flags = NVE_TEXT_RUN_FLAG_HIDDEN;
+    runs[2].node_id = 12u;
+    NveTextParagraphView mpv{};
+    mpv.text = NveStrSlice{reinterpret_cast<const uint8_t*>(multi.data()), multi.size()};
+    mpv.runs = runs;
+    mpv.run_count = 3u;
+    const NveIntrinsicSize sz = measure_paragraph(mpv, 400.0f);
+    NVE_CHECK(sz.width > 0.0f && sz.height > 0.0f);
+    const float mid_y = sz.height * 0.5f;
+    NVE_CHECK(hit_test_paragraph(mpv, 400.0f, 4.0f, mid_y) == 10u);
+    NVE_CHECK(hit_test_paragraph(mpv, 400.0f, sz.width * 0.5f, mid_y) == 0u);  // HIDDEN run
+    NVE_CHECK(hit_test_paragraph(mpv, 400.0f, sz.width - 4.0f, mid_y) == 12u);
+    NVE_CHECK(hit_test_paragraph(mpv, 400.0f, sz.width + 40.0f, mid_y) == 0u);  // trailing whitespace
+  }
 }
 
 void test_custom_measurer_and_surface_id() {
   NveQtWidget widget(QtHostConfig{.width = 300.0f, .height = 200.0f});
   QtHost& host = widget.host();
   int calls = 0;
-  host.set_text_measurer([&calls](std::string_view text, const NveRuntimeTextStyle&, float) {
+  host.set_paragraph_measurer([&calls](const NveTextParagraphView& pv, float) {
     ++calls;
-    return NveIntrinsicSize{static_cast<float>(text.size()) * 10.0f, 17.0f};
+    return NveIntrinsicSize{static_cast<float>(pv.text.len) * 10.0f, 17.0f};
   });
   ScriptedApp app;
   app.w.create(1u);
@@ -269,8 +333,8 @@ void test_custom_measurer_and_surface_id() {
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   QWidget* t = widget.nativeWidgetForNodeId(2u);
   NVE_CHECK(calls > 0 && t->height() == 17);
-  host.set_text_measurer({});  // back to QTextLayout: relayouts
-  NVE_CHECK(approx(t->height(), measure_text("abcd", host::text_style(16.0f), kInf).height, 1.0));
+  host.set_paragraph_measurer({});  // back to QTextLayout: relayouts
+  NVE_CHECK(approx(t->height(), qt_measure("abcd", QtMeasureSpec{}, kInf).height, 1.0));
 
   // A new surface id recreates the session: the app and its views are dropped.
   host.set_surface_id(9u);

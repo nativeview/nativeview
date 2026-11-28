@@ -9,11 +9,21 @@ private func noApp(_ id: UInt32) -> UnsafeRawPointer? { nil }
 
 private final class RecordingMeasurer: NveTextMeasuring {
     var calls: [(String, CGFloat, UInt16, CGFloat, String)] = []
-    func measure(text: String, style: NveRuntimeTextStyle, maxWidth: CGFloat) -> CGSize {
-        let family = style.font_family.ptr.map {
-            String(decoding: UnsafeBufferPointer(start: $0, count: style.font_family.len), as: UTF8.self)
+    func measure(paragraph: NveTextParagraphView, maxWidth: CGFloat) -> CGSize {
+        let text = paragraph.text.ptr.map {
+            String(decoding: UnsafeBufferPointer(start: $0, count: paragraph.text.len), as: UTF8.self)
         } ?? ""
-        calls.append((text, CGFloat(style.font_size), style.font_weight, maxWidth, family))
+        let run = paragraph.run_count > 0 ? paragraph.runs?.pointee : nil
+        let family: String
+        if let run, run.font_family_len > 0, let fp = paragraph.font_families_slab.ptr,
+           Int(run.font_family_off + run.font_family_len) <= paragraph.font_families_slab.len {
+            family = String(
+                decoding: UnsafeBufferPointer(start: fp.advanced(by: Int(run.font_family_off)), count: Int(run.font_family_len)),
+                as: UTF8.self)
+        } else {
+            family = ""
+        }
+        calls.append((text, CGFloat(run?.font_size ?? 16), run?.font_weight ?? 400, maxWidth, family))
         return CGSize(width: 12.5, height: 30)
     }
 }
@@ -99,7 +109,7 @@ final class NveRuntimeHostTests: XCTestCase {
             { (a: inout NveRuntimeApi) in a.schema_hash ^= 1 },
             { (a: inout NveRuntimeApi) in a.struct_size -= 8 },
             { (a: inout NveRuntimeApi) in a.resource_payload = nil },
-            { (a: inout NveRuntimeApi) in a.set_text_measurer = nil },
+            { (a: inout NveRuntimeApi) in a.set_paragraph_measurer = nil },
             { (a: inout NveRuntimeApi) in a.last_error = nil },
         ] {
             var copy = MockRuntime.api.pointee
@@ -175,7 +185,7 @@ final class NveRuntimeHostTests: XCTestCase {
         XCTAssertNil(m.wake.0)
 
         let measurer = RecordingMeasurer()
-        try session.setTextMeasurer(measurer)
+        try session.setParagraphMeasurer(measurer)
         let size = try XCTUnwrap(m.measureText("héllo 🚀", size: 17, weight: 600, maxWidth: .infinity, family: "Menlo"))
         XCTAssertEqual([size.width, size.height], [12.5, 30])
         XCTAssertEqual(measurer.calls.first?.0, "héllo 🚀")
@@ -186,25 +196,60 @@ final class NveRuntimeHostTests: XCTestCase {
         // A refused swap keeps the installed box alive (the runtime still calls it) and frees the new one.
         let rejected = RecordingMeasurer()
         m.failNextWith = Int32(NVE_RUNTIME_INVALID_ARG.rawValue)
-        XCTAssertThrowsError(try session.setTextMeasurer(rejected))
+        XCTAssertThrowsError(try session.setParagraphMeasurer(rejected))
         XCTAssertNotNil(try XCTUnwrap(m.measureText("again", size: 12, weight: 400, maxWidth: 50)))
         XCTAssertEqual(measurer.calls.count, 2)
         XCTAssertTrue(rejected.calls.isEmpty)
         m.failNextWith = Int32(NVE_RUNTIME_INVALID_ARG.rawValue)
         XCTAssertThrowsError(try session.setWakeHandler { XCTFail("never installed") })
         XCTAssertNil(m.wake.0)
-        try session.setTextMeasurer(nil)
+        try session.setParagraphMeasurer(nil)
         XCTAssertNil(m.measurer.0)
         let core = NveCoreTextMeasurer()
-        let real = core.measure(text: "Hello world", style: .sized(16), maxWidth: 30)
-        let wide = core.measure(text: "Hello world", style: .sized(16), maxWidth: .infinity)
+        func measureCore(_ s: String, size: Float = 16, italic: Bool = false, maxWidth: CGFloat) -> CGSize {
+            var s = s
+            return s.withUTF8 { tb in
+                var run = NveTextRun.sized(textLen: UInt32(tb.count), size: size, italic: italic)
+                run.line_height_unit = UInt8(NVE_LINE_HEIGHT_AUTO)
+                return withUnsafePointer(to: &run) { runPtr in
+                    var pv = NveTextParagraphView()
+                    pv.text = NveStrSlice(ptr: tb.baseAddress, len: tb.count)
+                    pv.runs = runPtr
+                    pv.run_count = 1
+                    return core.measure(paragraph: pv, maxWidth: maxWidth)
+                }
+            }
+        }
+        let real = measureCore("Hello world", maxWidth: 30)
+        let wide = measureCore("Hello world", maxWidth: .infinity)
         XCTAssertGreaterThan(real.height, wide.height, "constrained width wraps onto more lines")
-        XCTAssertEqual(core.measure(text: "", style: .sized(16), maxWidth: 10), .zero)
+        XCTAssertEqual(measureCore("", maxWidth: 10), .zero)
         // Italic is painted, so it is measured with the slanted face.
         let traits = { (italic: Bool) in CTFontGetSymbolicTraits(try XCTUnwrap(core.font(size: 16, weight: 400, italic: italic))) }
         XCTAssertTrue(try traits(true).contains(.traitItalic))
         XCTAssertFalse(try traits(false).contains(.traitItalic))
-        XCTAssertGreaterThan(core.measure(text: "Hello world", style: .sized(16, italic: true), maxWidth: .infinity).width, 0)
+        XCTAssertGreaterThan(measureCore("Hello world", italic: true, maxWidth: .infinity).width, 0)
+
+        // Multi-run CoreText hit-testing resolves per-run NodeIds, skips HIDDEN runs, and misses trailing whitespace.
+        var multi = "Hello hidden World"
+        multi.withUTF8 { tb in
+            var r0 = NveTextRun.sized(textLen: 6, size: 16); r0.text_off = 0; r0.node_id = 10
+            var r1 = NveTextRun.sized(textLen: 7, size: 16); r1.text_off = 6; r1.node_id = 11; r1.run_flags = UInt8(NVE_TEXT_RUN_FLAG_HIDDEN)
+            var r2 = NveTextRun.sized(textLen: 5, size: 16, weight: 700); r2.text_off = 13; r2.node_id = 12
+            var runs = [r0, r1, r2]
+            runs.withUnsafeMutableBufferPointer { rp in
+                var pv = NveTextParagraphView()
+                pv.text = NveStrSlice(ptr: tb.baseAddress, len: tb.count)
+                pv.runs = UnsafePointer(rp.baseAddress)
+                pv.run_count = 3
+                let sz = core.measure(paragraph: pv, maxWidth: 400)
+                let midY = sz.height * 0.5
+                XCTAssertEqual(core.hitTest(paragraph: pv, boxWidth: 400, point: CGPoint(x: 4, y: midY)), 10)
+                XCTAssertEqual(core.hitTest(paragraph: pv, boxWidth: 400, point: CGPoint(x: sz.width * 0.5, y: midY)), 0)
+                XCTAssertEqual(core.hitTest(paragraph: pv, boxWidth: 400, point: CGPoint(x: sz.width - 4, y: midY)), 12)
+                XCTAssertEqual(core.hitTest(paragraph: pv, boxWidth: 400, point: CGPoint(x: sz.width + 40, y: midY)), 0)
+            }
+        }
     }
 
     // MARK: Scene tables

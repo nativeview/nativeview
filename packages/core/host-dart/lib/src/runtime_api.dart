@@ -32,7 +32,7 @@ final class RuntimeApi {
         destroy = vtable.ref.destroy.asFunction(),
         setWakeCallback = vtable.ref.setWakeCallback.asFunction(),
         setViewport = vtable.ref.setViewport.asFunction(),
-        setTextMeasurer = vtable.ref.setTextMeasurer.asFunction(),
+        setParagraphMeasurer = vtable.ref.setParagraphMeasurer.asFunction(),
         attachAppInterface = vtable.ref.attachAppInterface.asFunction(),
         loadAppModule = vtable.ref.loadAppModule.asFunction(),
         setProps = vtable.ref.setProps.asFunction(),
@@ -118,7 +118,7 @@ final class RuntimeApi {
   final NveRuntimeDestroyDart destroy;
   final NveRuntimeSetWakeCallbackDart setWakeCallback;
   final NveRuntimeSetViewportDart setViewport;
-  final NveRuntimeSetTextMeasurerDart setTextMeasurer;
+  final NveRuntimeSetParagraphMeasurerDart setParagraphMeasurer;
   final NveRuntimeAttachAppInterfaceDart attachAppInterface;
   final NveRuntimeLoadAppModuleDart loadAppModule;
   final NveRuntimeSetPropsDart setProps;

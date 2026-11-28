@@ -346,6 +346,125 @@ void test_scene_reader_rejects() {
   CHECK(!SceneReader::open(&v, kSchema, &err) && err == SceneError::InvalidTable);
 }
 
+void test_scene_reader_paragraphs() {
+  SceneFixture fx;
+  // Slot 0 = paragraph root (gen 0, id 0? Use slot 1 as live root with gen 2 -> id 0x02000001,
+  // slot 2 as inline child with gen 1 -> id 0x01000002).
+  fx.node_rows[1].generation = 2u;
+  fx.node_rows[2].generation = 1u;
+  fx.node_rows[2].flags = static_cast<uint8_t>(NVE_NODE_ROW_FLAG_LIVE | NVE_NODE_ROW_FLAG_INLINE);
+  const std::string_view para_text = "h\xC3\xA9 world";  // "hé world" (9 bytes: "hé"=3, " world"=6)
+  const std::string_view font_slab = "Inter,h\xC3\xA9";   // "Inter" @0..5, "hé" @6..9
+  fx.text = font_slab;
+  const std::array<uint32_t, 3> n2p = {NVE_PARAGRAPH_NONE, 0u, NVE_PARAGRAPH_NONE};
+  NveTextRun r0 = nve::host::make_text_run(0u, 3u, 16.0f, 400u);
+  r0.node_id = (2u << 24u) | 1u;
+  r0.font_family_off = 0u;
+  r0.font_family_len = 5u;
+  NveTextRun r1 = nve::host::make_text_run(3u, 6u, 20.0f, 700u);
+  r1.node_id = (1u << 24u) | 2u;
+  r1.color = 0xFF0000FFu;
+  const std::array<NveTextRun, 2> runs = {r0, r1};
+  NveParagraphSpan span{};
+  span.owner_node_id = (2u << 24u) | 1u;
+  span.text_off = 0u;
+  span.text_len = static_cast<uint32_t>(para_text.size());
+  span.run_off = 0u;
+  span.run_len = 2u;
+  span.flags = 0u;  // uses `paragraph_text`
+
+  NveSceneView v = fx.view();
+  v.node_to_paragraph = n2p.data();
+  v.paragraphs = &span;
+  v.paragraph_count = 1u;
+  v.paragraph_runs = runs.data();
+  v.paragraph_run_count = static_cast<uint32_t>(runs.size());
+  v.paragraph_text = reinterpret_cast<const uint8_t*>(para_text.data());
+  v.paragraph_text_len = static_cast<uint32_t>(para_text.size());
+
+  SceneError err = SceneError::NullView;
+  const auto scene = SceneReader::open(&v, kSchema, &err);
+  CHECK(scene.has_value() && err == SceneError::None);
+  if (!scene) return;
+  CHECK(!scene->is_inline(1u) && scene->is_inline(2u));
+  CHECK(scene->paragraph_of(0u) == nullptr && scene->paragraph_of(2u) == nullptr);
+  const NveParagraphSpan* got = scene->paragraph_of(1u);
+  CHECK(got != nullptr && scene->paragraph_text_of(*got) == para_text);
+  const auto pv = scene->paragraph_view(1u);
+  CHECK(pv.has_value() && pv->run_count == 2u);
+  CHECK(nve::host::run_text_view(*pv, pv->runs[0]) == "h\xC3\xA9");
+  CHECK(nve::host::run_text_view(*pv, pv->runs[1]) == " world");
+  CHECK(nve::host::run_font_family_view(*pv, pv->runs[0]) == "Inter");
+
+  // Dead or wrong-owner node slot returns nullptr from paragraph_of().
+  {
+    NveParagraphSpan wrong_owner = span;
+    wrong_owner.owner_node_id = (9u << 24u) | 1u;
+    NveSceneView bv = v;
+    bv.paragraphs = &wrong_owner;
+    const auto bs = SceneReader::open(&bv, kSchema, &err);
+    CHECK(bs.has_value() && bs->paragraph_of(1u) == nullptr);
+  }
+
+  // Malformed paragraph slabs MUST be rejected at ingress.
+  const std::array<uint32_t, 3> bad_n2p = {NVE_PARAGRAPH_NONE, 1u, NVE_PARAGRAPH_NONE};
+  {
+    NveSceneView bv = v;
+    bv.node_to_paragraph = bad_n2p.data();
+    CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidParagraph);
+  }
+  {
+    NveParagraphSpan bad_span = span;
+    bad_span.text_len = 99u;
+    NveSceneView bv = v;
+    bv.paragraphs = &bad_span;
+    CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidParagraph);
+  }
+  {
+    NveParagraphSpan mid_utf8 = span;
+    mid_utf8.text_off = 2u;  // splits "é"
+    mid_utf8.text_len = 1u;
+    NveTextRun r = nve::host::make_text_run(0u, 1u, 16.0f);
+    NveSceneView bv = v;
+    bv.paragraphs = &mid_utf8;
+    bv.paragraph_runs = &r;
+    bv.paragraph_run_count = 1u;
+    CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidParagraph);
+  }
+  {
+    std::array<NveTextRun, 2> gapped = runs;
+    gapped[1].text_off = 4u;  // gap at byte 3
+    gapped[1].text_len = 5u;
+    NveSceneView bv = v;
+    bv.paragraph_runs = gapped.data();
+    CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidParagraph);
+  }
+  {
+    std::array<NveTextRun, 2> split_run = runs;
+    split_run[0].text_len = 2u;  // splits "é"
+    split_run[1].text_off = 2u;
+    split_run[1].text_len = 7u;
+    NveSceneView bv = v;
+    bv.paragraph_runs = split_run.data();
+    CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidParagraph);
+  }
+  {
+    std::array<NveTextRun, 2> bad_ff = runs;
+    bad_ff[0].font_family_off = 7u;  // splits "é" in font_slab
+    bad_ff[0].font_family_len = 1u;
+    NveSceneView bv = v;
+    bv.paragraph_runs = bad_ff.data();
+    CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidParagraph);
+  }
+  {
+    NveParagraphSpan empty_with_runs = span;
+    empty_with_runs.text_len = 0u;
+    NveSceneView bv = v;
+    bv.paragraphs = &empty_with_runs;
+    CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidParagraph);
+  }
+}
+
 void test_count_fits_with_32_bit_limits() {
   // The address-space guard is parameterized, so this 64-bit run exercises 32-bit limits directly.
   constexpr uint64_t kPtrdiff32 = 0x7FFFFFFFu;  // PTRDIFF_MAX on a 32-bit host
@@ -460,7 +579,8 @@ void test_scene_reader_and_session_mock() {
   mock_api.last_error = [](uint8_t*, size_t) -> size_t { return 0u; };
   // An incomplete vtable (any NULL slot) is refused before `create` runs.
   CHECK(!nve::host::RuntimeSession::create(&mock_api).has_value());
-  mock_api.set_text_measurer = [](NveRuntimeHandle, NveRuntimeMeasureTextFn, void*) -> int32_t {
+  mock_api.set_paragraph_measurer = [](NveRuntimeHandle, NveRuntimeMeasureParagraphFn, NveRuntimeHitTestParagraphFn,
+                                       void*) -> int32_t {
     return NVE_RUNTIME_OK;
   };
   mock_api.set_props = [](NveRuntimeHandle, const NveMapEntry*, uint32_t, uint32_t*) -> int32_t {
@@ -636,6 +756,7 @@ int main() {
   test_count_fits_with_32_bit_limits();
   test_scene_reader();
   test_scene_reader_rejects();
+  test_scene_reader_paragraphs();
   test_scene_reader_and_session_mock();
   if (g_failures != 0) {
     fprintf(stderr, "nve_host_table_scene_test: %d failure(s)\n", g_failures);

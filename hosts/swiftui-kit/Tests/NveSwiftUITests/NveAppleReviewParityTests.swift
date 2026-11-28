@@ -70,7 +70,7 @@ final class NveAppleReviewParityTests: XCTestCase {
 
     func testOffThreadDeinitDoesNotUseAfterFreeWhenCallbacksFireLater() throws {
         var savedWake: (NveRuntimeWakeFn?, UnsafeMutableRawPointer?) = (nil, nil)
-        var savedMeasurer: (NveRuntimeMeasureTextFn?, UnsafeMutableRawPointer?) = (nil, nil)
+        var savedMeasurer: (NveRuntimeMeasureParagraphFn?, NveRuntimeHitTestParagraphFn?, UnsafeMutableRawPointer?) = (nil, nil, nil)
         var savedIntrinsic: (NveRuntimeIntrinsicSizeInvalidatedFn?, UnsafeMutableRawPointer?) = (nil, nil)
 
         weak var weakController: NveSurfaceController?
@@ -94,9 +94,16 @@ final class NveAppleReviewParityTests: XCTestCase {
         savedWake.0?(savedWake.1)
         var outW: Float = -1, outH: Float = -1
         var text = "Safe"
-        var style = NveRuntimeTextStyle.sized(14)
         text.withUTF8 { buf in
-            savedMeasurer.0?(savedMeasurer.1, NveStrSlice(ptr: buf.baseAddress, len: buf.count), &style, 100, &outW, &outH)
+            var run = NveTextRun.sized(textLen: UInt32(buf.count), size: 14)
+            run.line_height_unit = UInt8(NVE_LINE_HEIGHT_AUTO)
+            withUnsafePointer(to: &run) { rptr in
+                var pv = NveTextParagraphView()
+                pv.text = NveStrSlice(ptr: buf.baseAddress, len: buf.count)
+                pv.runs = rptr
+                pv.run_count = 1
+                savedMeasurer.0?(savedMeasurer.2, &pv, 100, &outW, &outH)
+            }
         }
         XCTAssertGreaterThan(outW, 0)
         XCTAssertGreaterThan(outH, 0)
@@ -473,22 +480,41 @@ final class NveAppleReviewParityTests: XCTestCase {
         XCTAssertTrue(CTFontGetSymbolicTraits(bold).contains(.traitBold), "Menlo weight 700 resolves bold trait")
         XCTAssertNotEqual(CTFontCopyPostScriptName(bold) as String, CTFontCopyPostScriptName(reg) as String)
 
+        func measureOne(
+            _ text: String,
+            size: Float,
+            maxWidth: CGFloat,
+            configure: (inout NveTextParagraphView, inout NveTextRun) -> Void = { _, _ in }
+        ) -> CGSize {
+            var s = text
+            return s.withUTF8 { tb in
+                var run = NveTextRun.sized(textLen: UInt32(tb.count), size: size)
+                run.line_height_unit = UInt8(NVE_LINE_HEIGHT_AUTO)
+                var pv = NveTextParagraphView()
+                pv.text = NveStrSlice(ptr: tb.baseAddress, len: tb.count)
+                pv.run_count = 1
+                configure(&pv, &run)
+                return withUnsafePointer(to: &run) { rptr in
+                    pv.runs = rptr
+                    return measurer.measure(paragraph: pv, maxWidth: maxWidth)
+                }
+            }
+        }
+
         // NVE_LINE_HEIGHT_PERCENT (250% of 16pt == 40pt points).
-        var pctStyle = NveRuntimeTextStyle.sized(16)
-        pctStyle.line_height_unit = UInt8(NVE_LINE_HEIGHT_PERCENT)
-        pctStyle.line_height = 250.0
-        var ptStyle = NveRuntimeTextStyle.sized(16)
-        ptStyle.line_height_unit = UInt8(NVE_LINE_HEIGHT_POINTS)
-        ptStyle.line_height = 40.0
-        let pctH = measurer.measure(text: "One\nTwo\nThree", style: pctStyle, maxWidth: .infinity).height
-        let ptH = measurer.measure(text: "One\nTwo\nThree", style: ptStyle, maxWidth: .infinity).height
+        let pctH = measureOne("One\nTwo\nThree", size: 16, maxWidth: .infinity) { _, r in
+            r.line_height_unit = UInt8(NVE_LINE_HEIGHT_PERCENT)
+            r.line_height = 250.0
+        }.height
+        let ptH = measureOne("One\nTwo\nThree", size: 16, maxWidth: .infinity) { _, r in
+            r.line_height_unit = UInt8(NVE_LINE_HEIGHT_POINTS)
+            r.line_height = 40.0
+        }.height
         XCTAssertEqual(pctH, ptH, accuracy: 0.5)
 
         // CRLF with max_lines = 1 produces single-line height (no spurious blank line from \r).
-        var oneLine = NveRuntimeTextStyle.sized(14)
-        oneLine.max_lines = 1
-        let singleH = measurer.measure(text: "Line 1", style: oneLine, maxWidth: .infinity).height
-        let crlfH = measurer.measure(text: "Line 1\r\nLine 2", style: oneLine, maxWidth: .infinity).height
+        let singleH = measureOne("Line 1", size: 14, maxWidth: .infinity) { pv, _ in pv.max_lines = 1 }.height
+        let crlfH = measureOne("Line 1\r\nLine 2", size: 14, maxWidth: .infinity) { pv, _ in pv.max_lines = 1 }.height
         XCTAssertEqual(crlfH, singleH, accuracy: 0.5)
 
         // Helper to paint one text node into a white CGImage.

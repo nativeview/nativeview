@@ -132,6 +132,21 @@ pub trait A11yGeometryProvider {
     fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
         is_display_contents(store, id)
     }
+
+    /// Visual bounding box of inline descendant `inline_id` inside paragraph `paragraph_id`.
+    fn inline_node_bounds(&self, _paragraph_id: NodeId, _inline_id: NodeId) -> Option<LayoutRect> {
+        None
+    }
+
+    /// Resolved concatenated UTF-8 text of paragraph root `paragraph_id`.
+    fn paragraph_text(&self, _paragraph_id: NodeId) -> Option<&str> {
+        None
+    }
+
+    /// O(1) owning paragraph root for inline node `id`, if known by the backend.
+    fn owner_paragraph(&self, _id: NodeId) -> Option<NodeId> {
+        None
+    }
 }
 
 /// Returns `true` when `id` (and its subtree) must be omitted from the accessibility tree because

@@ -11,10 +11,13 @@ library;
 import 'dart:typed_data';
 
 import 'key64.dart';
+import 'paragraph_slabs.dart';
 import 'table_reader.dart';
 import 'utf8.dart';
 
-enum SceneErrorKind { schemaMismatch, missingSlab, invalidUtf8, invalidTable }
+export 'paragraph_slabs.dart';
+
+enum SceneErrorKind { schemaMismatch, missingSlab, invalidUtf8, invalidTable, invalidParagraph }
 
 final class SceneException implements Exception {
   const SceneException(this.kind, this.message);
@@ -35,6 +38,18 @@ const int layoutRectFloats = 4;
 /// `u32` words per `NveScrollOffset` (`node_id`, `x` bits, `y` bits; 12 bytes).
 const int scrollOffsetWords = 3;
 
+/// `u32` words per `NveParagraphSpan` (32 bytes).
+const int paragraphSpanWords = 8;
+
+/// `u32` words per `NveTextRun` (48 bytes).
+const int textRunWords = 12;
+
+/// Sentinel in `node_to_paragraph` meaning the node is not a paragraph root.
+const int paragraphNone = 0xFFFFFFFF;
+
+/// `NveParagraphSpan.flags`: text slice lives zero-copy in `text_slab`.
+const int paragraphFlagStoreTextSlab = 1 << 0;
+
 /// Raw `NodeId` of every surface root (index 1, generation 0).
 const int rootNodeId = 1;
 
@@ -49,6 +64,7 @@ const int _childOffWord = 5;
 const int _childLenWord = 6;
 const int _packedWord = 7; // generation | primary_slot << 8 | effects << 16 | flags << 24
 const int _flagLive = 1;
+const int _flagInline = 2;
 
 final class SceneReader {
   /// Throws [SceneException] when any slab, dirty / moved index, scroll order, or table is invalid.
@@ -68,6 +84,10 @@ final class SceneReader {
     this.sceneEpoch = 0,
     Uint32List? dirtyResources,
     Uint32List? movedIndices,
+    Uint32List? nodeToParagraph,
+    Uint32List? paragraphs,
+    Uint32List? paragraphRuns,
+    Uint8List? paragraphText,
   })  : _rows = rows,
         movedIndices = movedIndices ?? Uint32List(0),
         dirtyResources = dirtyResources ?? Uint32List(0),
@@ -75,6 +95,10 @@ final class SceneReader {
         _scroll = scrollOffsets ?? Uint32List(0),
         _text = textSlab,
         _children = childrenSlab,
+        _nodeToParagraph = nodeToParagraph ?? Uint32List(0),
+        _paragraphs = paragraphs ?? Uint32List(0),
+        _paragraphRuns = paragraphRuns ?? Uint32List(0),
+        _paragraphText = paragraphText ?? Uint8List(0),
         dirtyIndices = dirtyIndices,
         removedIds = removedIds,
         tables = List<TableReader>.unmodifiable(tables),
@@ -93,6 +117,66 @@ final class SceneReader {
     }
     if (!isValidUtf8(textSlab)) {
       throw const SceneException(SceneErrorKind.invalidUtf8, 'textSlab');
+    }
+    if (_paragraphText.isNotEmpty && !isValidUtf8(_paragraphText)) {
+      throw const SceneException(SceneErrorKind.invalidUtf8, 'paragraphText');
+    }
+    if (_paragraphs.length % paragraphSpanWords != 0) {
+      throw SceneException(
+          SceneErrorKind.missingSlab, 'paragraphs has ${_paragraphs.length} words, not a multiple of $paragraphSpanWords');
+    }
+    if (_paragraphRuns.length % textRunWords != 0) {
+      throw SceneException(
+          SceneErrorKind.missingSlab, 'paragraphRuns has ${_paragraphRuns.length} words, not a multiple of $textRunWords');
+    }
+    if (_paragraphs.isNotEmpty && _nodeToParagraph.length < nodeCapacity) {
+      throw SceneException(SceneErrorKind.missingSlab,
+          'nodeToParagraph (${_nodeToParagraph.length}) shorter than capacity $nodeCapacity');
+    }
+    _paragraphRunsF = Float32List.sublistView(_paragraphRuns);
+    final pCount = paragraphCount;
+    final rCount = paragraphRunCount;
+    for (var i = 0; i < _nodeToParagraph.length && i < nodeCapacity; i++) {
+      final slot = _nodeToParagraph[i];
+      if (slot != paragraphNone && slot >= pCount) {
+        throw SceneException(SceneErrorKind.invalidParagraph, 'nodeToParagraph[$i] = $slot >= $pCount');
+      }
+    }
+    for (var p = 0; p < pCount; p++) {
+      final pb = p * paragraphSpanWords;
+      final tOff = _paragraphs[pb + 1];
+      final tLen = _paragraphs[pb + 2];
+      final rOff = _paragraphs[pb + 3];
+      final rLen = _paragraphs[pb + 4];
+      final flags = (_paragraphs[pb + 7] >>> 8) & 0xFF;
+      final slab = (flags & paragraphFlagStoreTextSlab) != 0 ? _text : _paragraphText;
+      if (tOff > slab.length || tLen > slab.length - tOff || !_isBoundaryIn(slab, tOff) || !_isBoundaryIn(slab, tOff + tLen)) {
+        throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p text [$tOff, +$tLen) outside ${slab.length}');
+      }
+      if (rOff > rCount || rLen > rCount - rOff || (tLen == 0 && rLen > 0)) {
+        throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p runs [$rOff, +$rLen) outside $rCount');
+      }
+      var cursor = 0;
+      for (var k = 0; k < rLen; k++) {
+        final rb = (rOff + k) * textRunWords;
+        final rtOff = _paragraphRuns[rb];
+        final rtLen = _paragraphRuns[rb + 1];
+        if (rtOff != cursor || rtLen > tLen - cursor) {
+          throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p run $k non-contiguous [$rtOff, +$rtLen)');
+        }
+        cursor += rtLen;
+        if (!_isBoundaryIn(slab, tOff + cursor)) {
+          throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p run $k splits UTF-8 code point');
+        }
+        final ffOff = _paragraphRuns[rb + 8];
+        final ffLen = _paragraphRuns[rb + 9];
+        if (ffOff > _text.length || ffLen > _text.length - ffOff || !_isBoundary(ffOff) || !_isBoundary(ffOff + ffLen)) {
+          throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p run $k fontFamily [$ffOff, +$ffLen)');
+        }
+      }
+      if (cursor != tLen) {
+        throw SceneException(SceneErrorKind.invalidParagraph, 'paragraph $p runs cover $cursor of $tLen bytes');
+      }
     }
     for (final (what, indices) in [('dirty', dirtyIndices), ('moved', this.movedIndices)]) {
       for (final index in indices) {
@@ -158,15 +242,133 @@ final class SceneReader {
   final Uint32List _children;
   final Uint32List _scroll;
   late final Float32List _scrollF;
+  final Uint32List _nodeToParagraph;
+  final Uint32List _paragraphs;
+  final Uint32List _paragraphRuns;
+  late final Float32List _paragraphRunsF;
+  final Uint8List _paragraphText;
   final List<TableReader?> _bySlot;
 
   Uint8List get textSlab => _text;
+  int get paragraphCount => _paragraphs.length ~/ paragraphSpanWords;
+  int get paragraphRunCount => _paragraphRuns.length ~/ textRunWords;
+  Uint8List get paragraphTextSlab => _paragraphText;
 
   // ---- node rows -----------------------------------------------------------------------------
 
   int _packed(int index) => _rows[index * nodeRowWords + _packedWord];
 
   bool isLive(int index) => index > 0 && index < nodeCapacity && (_packed(index) >>> 24) & _flagLive != 0;
+  bool isInline(int index) => isLive(index) && (_packed(index) >>> 24) & _flagInline != 0;
+
+  /// Compact paragraph slot for live node [index], or `-1` when dead, unmapped, or owner-mismatched.
+  int paragraphSlot(int index) {
+    if (paragraphCount == 0 || !isLive(index) || index >= _nodeToParagraph.length) return -1;
+    final slot = _nodeToParagraph[index];
+    if (slot == paragraphNone || slot >= paragraphCount) return -1;
+    return _paragraphs[slot * paragraphSpanWords] == nodeId(index) ? slot : -1;
+  }
+
+  /// Decoded span descriptor of compiled paragraph [slot].
+  ParagraphSpan paragraphSpan(int slot) {
+    if (slot < 0 || slot >= paragraphCount) {
+      throw RangeError('paragraph $slot outside $paragraphCount');
+    }
+    final b = slot * paragraphSpanWords;
+    final w6 = _paragraphs[b + 6];
+    final w7 = _paragraphs[b + 7];
+    return ParagraphSpan(
+      ownerNodeId: _paragraphs[b],
+      textOff: _paragraphs[b + 1],
+      textLen: _paragraphs[b + 2],
+      runOff: _paragraphs[b + 3],
+      runLen: _paragraphs[b + 4],
+      maxLines: _paragraphs[b + 5],
+      textAlign: w6 & 0xFF,
+      whiteSpace: (w6 >>> 8) & 0xFF,
+      wordBreak: (w6 >>> 16) & 0xFF,
+      overflowWrap: (w6 >>> 24) & 0xFF,
+      baseDirection: w7 & 0xFF,
+      flags: (w7 >>> 8) & 0xFF,
+    );
+  }
+
+  /// Contiguous UTF-8 text of compiled paragraph [slot].
+  String paragraphText(int slot) {
+    if (slot < 0 || slot >= paragraphCount) {
+      throw RangeError('paragraph $slot outside $paragraphCount');
+    }
+    final base = slot * paragraphSpanWords;
+    final off = _paragraphs[base + 1];
+    final len = _paragraphs[base + 2];
+    final flags = (_paragraphs[base + 7] >>> 8) & 0xFF;
+    if ((flags & paragraphFlagStoreTextSlab) != 0) {
+      return text(off, len);
+    }
+    if (off < 0 || len < 0 || off > _paragraphText.length || len > _paragraphText.length - off) {
+      throw RangeError('paragraphText [$off, +$len) outside ${_paragraphText.length}');
+    }
+    return len == 0 ? '' : decodeUtf8PreserveBom(Uint8List.sublistView(_paragraphText, off, off + len));
+  }
+
+  int paragraphRunOffset(int slot) {
+    if (slot < 0 || slot >= paragraphCount) throw RangeError('paragraph $slot outside $paragraphCount');
+    return _paragraphs[slot * paragraphSpanWords + 3];
+  }
+
+  int paragraphRunCountOf(int slot) {
+    if (slot < 0 || slot >= paragraphCount) throw RangeError('paragraph $slot outside $paragraphCount');
+    return _paragraphs[slot * paragraphSpanWords + 4];
+  }
+
+  /// Decoded styled run at global index [runIndex].
+  TextRun runAt(int runIndex) {
+    if (runIndex < 0 || runIndex >= paragraphRunCount) {
+      throw RangeError('run $runIndex outside $paragraphRunCount');
+    }
+    final b = runIndex * textRunWords;
+    final w10 = _paragraphRuns[b + 10];
+    final w11 = _paragraphRuns[b + 11];
+    return TextRun(
+      textOff: _paragraphRuns[b],
+      textLen: _paragraphRuns[b + 1],
+      nodeId: _paragraphRuns[b + 2],
+      color: _paragraphRuns[b + 3],
+      background: _paragraphRuns[b + 4],
+      fontSize: _paragraphRunsF[b + 5],
+      letterSpacing: _paragraphRunsF[b + 6],
+      lineHeight: _paragraphRunsF[b + 7],
+      fontFamilyOff: _paragraphRuns[b + 8],
+      fontFamilyLen: _paragraphRuns[b + 9],
+      fontWeight: w10 & 0xFFFF,
+      lineHeightUnit: (w10 >>> 16) & 0xFF,
+      fontStyle: (w10 >>> 24) & 0xFF,
+      textDecoration: w11 & 0xFF,
+      verticalAlign: (w11 >>> 8) & 0xFF,
+      runFlags: (w11 >>> 16) & 0xFF,
+    );
+  }
+
+  /// Styled runs of paragraph [slot].
+  List<TextRun> paragraphRuns(int slot) {
+    final off = paragraphRunOffset(slot);
+    final len = paragraphRunCountOf(slot);
+    return List<TextRun>.generate(len, (i) => runAt(off + i), growable: false);
+  }
+
+  /// UTF-8 text of [run] within paragraph [slot].
+  String runText(int slot, TextRun run) {
+    if (slot < 0 || slot >= paragraphCount) throw RangeError('paragraph $slot outside $paragraphCount');
+    final pb = slot * paragraphSpanWords;
+    final off = _paragraphs[pb + 1] + run.textOff;
+    final len = run.textLen;
+    final flags = (_paragraphs[pb + 7] >>> 8) & 0xFF;
+    if ((flags & paragraphFlagStoreTextSlab) != 0) return text(off, len);
+    return len == 0 ? '' : decodeUtf8PreserveBom(Uint8List.sublistView(_paragraphText, off, off + len));
+  }
+
+  /// Font-family list of [run] from `textSlab` (empty for default UI font).
+  String runFontFamily(TextRun run) => run.fontFamilyLen == 0 ? '' : text(run.fontFamilyOff, run.fontFamilyLen);
 
   int generation(int index) => _packed(index) & 0xFF;
   int primarySlot(int index) => (_packed(index) >>> 8) & 0xFF;
@@ -277,7 +479,9 @@ final class SceneReader {
   /// Text at `[offset, offset + len)`; a leading U+FEFF is kept (never stripped).
   String text(int offset, int len) => len == 0 ? '' : decodeUtf8PreserveBom(textBytes(offset, len));
 
-  bool _isBoundary(int at) => at == _text.length || (_text[at] & 0xC0) != 0x80;
+  static bool _isBoundaryIn(Uint8List slab, int at) => at == slab.length || (slab[at] & 0xC0) != 0x80;
+
+  bool _isBoundary(int at) => _isBoundaryIn(_text, at);
 
   // ---- tables --------------------------------------------------------------------------------
 

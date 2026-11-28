@@ -91,6 +91,13 @@ pub mod table_flags {
     pub const HAS_EVENTS: u8 = 1 << 4;
     /// Presence of this table on a box establishes a CSS stacking context (e.g. `nve.blur_surface`).
     pub const STACKING_CONTEXT: u8 = 1 << 5;
+    /// Table establishes an inline formatting context for its descendants (e.g. `nve.text`):
+    /// children of a live node carrying this table (and no [`NO_INLINE_CONTEXT`] table) receive
+    /// `NVE_NODE_ROW_FLAG_INLINE`.
+    pub const INLINE_CONTEXT: u8 = 1 << 6;
+    /// Replaced/non-paragraph host table (e.g. `nve.text_input`, `nve.image`): prevents the node
+    /// from establishing an inline formatting context even when `nve.text` is also attached.
+    pub const NO_INLINE_CONTEXT: u8 = 1 << 7;
 }
 
 /// Sentinel `FieldDesc::val_word` / `TableDesc::events_word` meaning "not applicable".

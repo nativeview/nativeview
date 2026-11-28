@@ -253,43 +253,62 @@ final class NveAppleParityTests: XCTestCase {
         let familyName = CTFontCopyFamilyName(font) as String
         XCTAssertEqual(familyName, "Menlo")
 
+        func measureOne(
+            _ text: String,
+            size: Float,
+            maxWidth: CGFloat,
+            configure: (inout NveTextParagraphView, inout NveTextRun) -> Void = { _, _ in }
+        ) -> CGSize {
+            var s = text
+            return s.withUTF8 { tb in
+                var run = NveTextRun.sized(textLen: UInt32(tb.count), size: size)
+                run.line_height_unit = UInt8(NVE_LINE_HEIGHT_AUTO)
+                var pv = NveTextParagraphView()
+                pv.text = NveStrSlice(ptr: tb.baseAddress, len: tb.count)
+                pv.run_count = 1
+                configure(&pv, &run)
+                return withUnsafePointer(to: &run) { rptr in
+                    pv.runs = rptr
+                    return measurer.measure(paragraph: pv, maxWidth: maxWidth)
+                }
+            }
+        }
+
         // Positive letter_spacing widens measured text monotonically.
-        let tight = NveRuntimeTextStyle.sized(16)
-        var wide = NveRuntimeTextStyle.sized(16)
-        wide.letter_spacing = 6.0
-        let tightSize = measurer.measure(text: "Typography", style: tight, maxWidth: .infinity)
-        let wideSize = measurer.measure(text: "Typography", style: wide, maxWidth: .infinity)
+        let tightSize = measureOne("Typography", size: 16, maxWidth: .infinity)
+        let wideSize = measureOne("Typography", size: 16, maxWidth: .infinity) { _, r in
+            r.letter_spacing = 6.0
+        }
         XCTAssertGreaterThan(wideSize.width, tightSize.width + 30)
 
         // Explicit line_height increases multi-line height.
-        let normalLH = NveRuntimeTextStyle.sized(14)
-        var tallLH = NveRuntimeTextStyle.sized(14)
-        tallLH.line_height_unit = UInt8(NVE_LINE_HEIGHT_POINTS)
-        tallLH.line_height = 40.0
         let multiText = "Line one\nLine two\nLine three"
-        let normalSize = measurer.measure(text: multiText, style: normalLH, maxWidth: .infinity)
-        let tallSize = measurer.measure(text: multiText, style: tallLH, maxWidth: .infinity)
+        let normalSize = measureOne(multiText, size: 14, maxWidth: .infinity)
+        let tallSize = measureOne(multiText, size: 14, maxWidth: .infinity) { _, r in
+            r.line_height_unit = UInt8(NVE_LINE_HEIGHT_POINTS)
+            r.line_height = 40.0
+        }
         XCTAssertGreaterThan(tallSize.height, normalSize.height + 40)
 
         // max_lines caps multi-line height cleanly.
-        var capped = normalLH
-        capped.max_lines = 1
-        let cappedSize = measurer.measure(text: multiText, style: capped, maxWidth: .infinity)
+        let cappedSize = measureOne(multiText, size: 14, maxWidth: .infinity) { pv, _ in
+            pv.max_lines = 1
+        }
         XCTAssertLessThan(cappedSize.height, normalSize.height)
 
         // white_space: nowrap never wraps even at narrow maxWidth; word_break: breakAll min-content < longest word.
         let phrase = "considerably long"
-        let fullW = measurer.measure(text: phrase, style: normalLH, maxWidth: .infinity)
-        var noWrap = normalLH
-        noWrap.white_space = UInt8(NVE_WHITE_SPACE_NO_WRAP)
-        let nwNarrow = measurer.measure(text: phrase, style: noWrap, maxWidth: 30)
+        let fullW = measureOne(phrase, size: 14, maxWidth: .infinity)
+        let nwNarrow = measureOne(phrase, size: 14, maxWidth: 30) { pv, _ in
+            pv.white_space = UInt8(NVE_WHITE_SPACE_NO_WRAP)
+        }
         XCTAssertEqual(nwNarrow.width, fullW.width, accuracy: 1.0)
         XCTAssertEqual(nwNarrow.height, fullW.height, accuracy: 1.0)
 
-        let wordMin = measurer.measure(text: phrase, style: normalLH, maxWidth: 0)
-        var breakAll = normalLH
-        breakAll.word_break = UInt8(NVE_WORD_BREAK_BREAK_ALL)
-        let charMin = measurer.measure(text: phrase, style: breakAll, maxWidth: 0)
+        let wordMin = measureOne(phrase, size: 14, maxWidth: 0)
+        let charMin = measureOne(phrase, size: 14, maxWidth: 0) { pv, _ in
+            pv.word_break = UInt8(NVE_WORD_BREAK_BREAK_ALL)
+        }
         XCTAssertGreaterThan(wordMin.width, charMin.width)
         XCTAssertLessThan(wordMin.width, fullW.width)
 

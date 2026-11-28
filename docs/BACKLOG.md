@@ -16,13 +16,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - **Phase 4 — Wire all hosts & delete legacy 4 KiB retry plumbing**: wire generated direct-FFI stubs into `ios-shell`, `android-shell`, `macos-shell`, `windows-shell`, `gtk-shell`, `qt-shell`, `skia-shell`, `web-shell`, and `nve pair` (`ByteTransport`); delete `SERVICE_CLIPBOARD..SERVICE_HAPTICS`, `OversizedRetryCache`, and legacy 4 KiB retry plumbing; lock with `nve-arch-invariants`.
   - **Phase 5 — `#[batchable]` command-buffer codegen**: emit flat `u32`/byte command-buffer encoders/decoders directly from `.nve.rs` traits.
 
-- [ ] **Option A — Multi-Run Inline Attributed `text {}` (converged hybrid design)**
-  - **Authoring & store**: `text { "Hello " b { "bold" } a { href, "link" } }` keeps reactive inline children as ordinary `NodeStore` nodes marked `NVE_NODE_ROW_FLAG_INLINE` (no layout box, no host view) so signals, events, and hot patches address each run by `NodeId`.
-  - **Single producer, compiled runs**: the owning paragraph compiles its inline subtree into one contiguous slab of 48-byte POD `NveTextRun` records (`text_off`, `text_len`, `node`, resolved typography words, decoration / link flags) — one producer, zero per-run heap, republished only when a run is dirty.
-  - **Unboxed inline nodes + 1-hop dirty lift**: inline nodes get no rect and no `dirty_indices` entry of their own; a content change on an inline node lifts exactly one hop to its paragraph, so hosts restyle one paragraph instead of walking runs.
-  - **Unified measurer**: replace the single-style `NveRuntimeMeasureTextFn` call with one `NveTextParagraphView` (text slab span + run slab + max width) callback so CoreText / `StaticLayout` / Pango / `QTextLayout` / DirectWrite measure and paint the same attributed paragraph, with per-run hit-testing for links and selection.
-  - Invariants: zero per-run allocation after warm-up, `NveTextRun` locked with `offset_of!` / `static_assert`, byte-identical runs on every host.
-
 - [ ] **Track 3B — Native Host Linkage, Hardware Vulkan/D3D12 Verification & OS Parity (Post-Track 1B-2)**
   - Run live MSVC `/W4 /WX` & native Win32 keyboard/IME/UIA (`nve_accessibility_windows.dll`) verification on Windows (`samuel-pc`; implementation + portable/zero-alloc tests landed in `75d4dbb1`), bind direct-FFI host services (Direct-First Phase 4) across native hosts directly against `libnve_runtime` (zero throwaway C++/JNI/Swift rewrites), and run real hardware Vulkan/D3D12 Skia parity tests on Linux/Windows GPUs (`samuel-pc`).
 

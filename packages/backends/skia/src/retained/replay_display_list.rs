@@ -172,6 +172,18 @@ impl ReplaySink for DisplayListSink<'_> {
                 text_align,
                 color,
             }),
+            LocalPaintOp::DrawParagraph {
+                local_rect,
+                para_slot,
+                ..
+            } => {
+                if let Some(paragraph) = scene.arenas.paragraph(para_slot) {
+                    self.ops.push(PaintOp::DrawParagraph {
+                        rect: translate_rect(local_rect, wx, wy),
+                        paragraph: std::sync::Arc::new(paragraph.clone()),
+                    });
+                }
+            }
             LocalPaintOp::DrawImage {
                 local_rect,
                 radius,

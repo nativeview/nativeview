@@ -111,6 +111,29 @@ void main() {
       expect((r, g, bl) != (255, 255, 255) && bl > r, isTrue, reason: 'placeholder slate color ($r,$g,$bl)');
     });
 
+    testWidgets('multi-run paragraph paints per-run colors and skips inline children as boxes', (tester) async {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final para = b.node(const Rect.fromLTWH(0, 0, 100, 20), parent: root);
+      // Inline child carries a solid green background that must NOT be painted as a separate box.
+      final childRed = b.node(const Rect.fromLTWH(0, 50, 100, 50), parent: para, inline: true);
+      final childBlue = b.node(const Rect.fromLTWH(0, 50, 100, 50), parent: para, inline: true);
+      _fill(b, root, packRgba(255, 255, 255));
+      _fill(b, childRed, packRgba(0, 255, 0));
+      b.paragraph(para, 'MMNN', [
+        (textOff: 0, textLen: 2, nodeId: childRed, color: packRgba(255, 0, 0), background: 0, fontSize: 10.0, fontWeight: 400, runFlags: 0),
+        (textOff: 2, textLen: 2, nodeId: childBlue, color: packRgba(0, 0, 255), background: 0, fontSize: 10.0, fontWeight: 400, runFlags: 0),
+      ]);
+      final tree = b.tree();
+      expect(tree.paintOrder(para), isEmpty, reason: 'paragraph root skips inline box children');
+      final px = (await tester.runAsync(() => _paint(b)))!;
+      expect(pixelAt(px, 100, 5, 5), _red, reason: 'first run painted red');
+      expect(pixelAt(px, 100, 25, 5), _blue, reason: 'second run painted blue');
+      expect(pixelAt(px, 100, 50, 75), _white, reason: 'inline descendant box not painted separately');
+      final sem = NveCanvasSemanticsAssembler().build(tree, const Rect.fromLTWH(0, 0, 100, 100), (_, __) {});
+      expect(sem.map((n) => n.label), contains('MMNN'));
+    });
+
     test('canvas table painter draws the draw-list payload from scene resources', () async {
       final b = SceneBuilder();
       final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));

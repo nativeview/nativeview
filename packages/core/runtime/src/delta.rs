@@ -16,6 +16,7 @@
 
 use nve_abi::NveLayoutRect;
 use nve_abi::table::effect;
+use nve_layout::ParagraphStore;
 use nve_tables::tables::{TextContent, TextInput, Typography};
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
 
@@ -61,6 +62,7 @@ impl SceneDelta {
         &mut self,
         store: &NodeStore,
         changes: &ChangeSet,
+        paragraphs: Option<&ParagraphStore>,
         laid_out: bool,
         layout_of: impl Fn(NodeId) -> Option<NveLayoutRect>,
     ) {
@@ -84,12 +86,28 @@ impl SceneDelta {
             .chain(&changes.touched)
             .chain(&changes.children)
         {
-            if id.index() < cap && store.is_live(id) {
+            if id.index() < cap && store.is_live(id) && !store.is_inline(id) {
                 self.mark(id.index(), true);
             }
         }
         self.mark_inherited_typography(store, changes);
         self.removed.extend(changes.removed.iter().map(|id| id.raw()));
+
+        if let Some(paras) = paragraphs {
+            for &pid in paras
+                .dirty_paint_paragraphs()
+                .iter()
+                .chain(paras.dirty_layout_paragraphs())
+                .chain(paras.inline_to_box_transitions())
+            {
+                if pid.index() < cap && store.is_live(pid) && !store.is_inline(pid) {
+                    self.mark(pid.index(), true);
+                }
+            }
+            for &id in paras.box_to_inline_transitions() {
+                self.removed.push(id.raw());
+            }
+        }
 
         if !laid_out {
             return;
@@ -97,10 +115,11 @@ impl SceneDelta {
         // One pass: the parent's new rect comes from `layout_of` (a parent may sit at a higher
         // slot than its child, so `rects` may not hold it yet).
         for idx in 1..cap {
-            let id = store.id_at(idx);
+            let id = store.id_at(idx).filter(|&nid| !store.is_inline(nid));
             let r = id.and_then(&layout_of).unwrap_or_default();
             self.rects[idx] = r;
-            // Dead slots reset to the default box, so a reused slot compares against nothing.
+            // Dead and inline slots reset to the default box, so reused or promoted slots compare
+            // against nothing.
             let local = match id {
                 None => NveLayoutRect::default(),
                 Some(id) => match store.parent(id).and_then(&layout_of) {
@@ -136,12 +155,22 @@ impl SceneDelta {
             .touched
             .iter()
             .zip(&changes.effects)
-            .filter(|&(&id, &fx)| fx & effect::MEASURE != 0 && !store.children(id).is_empty())
+            .filter(|&(&id, &fx)| {
+                fx & effect::MEASURE != 0
+                    && !store.is_inline(id)
+                    && !store.is_inline_context_root(id)
+                    && !store.children(id).is_empty()
+            })
             .map(|(&id, _)| id);
         self.inherit_roots.clear();
         for id in typo.0.iter().chain(typo.1).copied().chain(moved) {
             let idx = id.index();
-            if idx < cap && store.is_live(id) && self.inherit_stamp[idx] != epoch {
+            if idx < cap
+                && store.is_live(id)
+                && !store.is_inline(id)
+                && !store.is_inline_context_root(id)
+                && self.inherit_stamp[idx] != epoch
+            {
                 self.inherit_stamp[idx] = epoch;
                 self.inherit_roots.push(id);
             }
@@ -153,14 +182,20 @@ impl SceneDelta {
             self.inherit_stack.extend_from_slice(store.children(root));
             while let Some(id) = self.inherit_stack.pop() {
                 let idx = id.index();
-                if idx >= cap || !store.is_live(id) || self.inherit_stamp[idx] == epoch {
+                if idx >= cap
+                    || !store.is_live(id)
+                    || store.is_inline(id)
+                    || self.inherit_stamp[idx] == epoch
+                {
                     continue;
                 }
                 self.inherit_stamp[idx] = epoch;
                 if store.has_slot(id, text) || store.has_slot(id, input) {
                     self.mark(idx, true);
                 }
-                self.inherit_stack.extend_from_slice(store.children(id));
+                if !store.is_inline_context_root(id) {
+                    self.inherit_stack.extend_from_slice(store.children(id));
+                }
             }
         }
         self.inherit_roots = roots;

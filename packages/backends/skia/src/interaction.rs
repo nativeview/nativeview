@@ -7,8 +7,39 @@ use nve_engine::InteractionTracker;
 use nve_layout::StoreLayoutEngine;
 use nve_store::NodeStore;
 use nve_tables::interaction::{CursorKind, FocusModality, InteractionState};
+use nve_tables::tables::{Interaction, Link, TextInput};
 
 use crate::SkiaBackend;
+
+/// Returns `true` when an interaction state change (`:hover`/`:active`/`:focus`/`:disabled`) on
+/// `id` can actually alter painted output (either `id` is an inline node lifted to a paragraph,
+/// a dirty paragraph root, carries `StateRules`, or can draw a focus ring / text caret).
+///
+/// Filtering out plain ancestor containers (e.g. `NodeId::ROOT` or wrapper `view {}` nodes with no
+/// `StateRules`) keeps inline `:hover` toggles strictly on the O(1) zero-allocation
+/// `try_update_paragraphs_in_place` fast path.
+#[inline]
+fn has_visual_interaction_effect(
+    store: &NodeStore,
+    id: NodeId,
+    dirty_paint_paras: &[NodeId],
+) -> bool {
+    if !store.is_live(id) {
+        return false;
+    }
+    if dirty_paint_paras.contains(&id) {
+        return true;
+    }
+    if store.is_inline(id) {
+        return !dirty_paint_paras.is_empty();
+    }
+    if store.has::<TextInput>(id) || store.has::<Link>(id) {
+        return true;
+    }
+    store.try_row::<Interaction>(id).is_some_and(|i| {
+        !i.state_rules().is_none() || i.focusable() || i.tab_index().is_some()
+    })
+}
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
     #[inline]
@@ -51,20 +82,66 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     fn apply_last_interaction_dirty(&mut self, store: &NodeStore) -> bool {
-        let dirty = self.layout_tree.interaction_tracker().last_dirty();
-        if dirty.is_empty() {
+        let dirty_len = self.layout_tree.interaction_tracker().last_dirty().len();
+        if dirty_len == 0 {
             return false;
         }
-        if dirty.len() <= 32 {
+        let needs_para_layout = self
+            .layout_tree
+            .scene()
+            .paragraphs()
+            .is_some_and(|p| !p.dirty_layout_paragraphs().is_empty());
+        if dirty_len <= 32 {
             let mut buf = [NodeId::ROOT; 32];
-            let n = dirty.len();
-            buf[..n].copy_from_slice(dirty);
-            self.sync_frame_hooks(store, &buf[..n]);
-            self.update_scene_paint_nodes(store, &buf[..n]);
+            buf[..dirty_len]
+                .copy_from_slice(self.layout_tree.interaction_tracker().last_dirty());
+            if needs_para_layout {
+                let _ = self.layout_tree.scene_mut().recompute_layout(store);
+            }
+            self.sync_frame_hooks(store, &buf[..dirty_len]);
+            if needs_para_layout {
+                self.sync_full_scene(store);
+            } else {
+                let dirty_paras = self
+                    .layout_tree
+                    .scene()
+                    .paragraphs()
+                    .map_or(&[][..], |p| p.dirty_paint_paragraphs());
+                let mut paint_buf = [NodeId::ROOT; 32];
+                let mut paint_len = 0usize;
+                for &id in &buf[..dirty_len] {
+                    if has_visual_interaction_effect(store, id, dirty_paras) {
+                        paint_buf[paint_len] = id;
+                        paint_len += 1;
+                    }
+                }
+                if paint_len > 0 {
+                    self.update_scene_paint_nodes(store, &paint_buf[..paint_len]);
+                }
+            }
         } else {
-            let owned = dirty.to_vec();
+            let owned = self.layout_tree.interaction_tracker().last_dirty().to_vec();
+            if needs_para_layout {
+                let _ = self.layout_tree.scene_mut().recompute_layout(store);
+            }
             self.sync_frame_hooks(store, &owned);
-            self.update_scene_paint_nodes(store, &owned);
+            if needs_para_layout {
+                self.sync_full_scene(store);
+            } else {
+                let dirty_paras = self
+                    .layout_tree
+                    .scene()
+                    .paragraphs()
+                    .map_or(&[][..], |p| p.dirty_paint_paragraphs());
+                let paint_nodes: Vec<NodeId> = owned
+                    .iter()
+                    .copied()
+                    .filter(|&id| has_visual_interaction_effect(store, id, dirty_paras))
+                    .collect();
+                if !paint_nodes.is_empty() {
+                    self.update_scene_paint_nodes(store, &paint_nodes);
+                }
+            }
         }
         true
     }
@@ -76,12 +153,12 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     pub fn pointer_leave(&mut self, store: &NodeStore) -> bool {
-        let _ = self.layout_tree.scene_mut().pointer_leave_slice();
+        let _ = self.layout_tree.scene_mut().pointer_leave_in_store(store);
         self.apply_last_interaction_dirty(store)
     }
 
     pub fn pointer_cancel(&mut self, store: &NodeStore) -> bool {
-        let _ = self.layout_tree.scene_mut().pointer_cancel_slice();
+        let _ = self.layout_tree.scene_mut().pointer_cancel_in_store(store);
         self.apply_last_interaction_dirty(store)
     }
 
@@ -118,7 +195,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let _ = self
             .layout_tree
             .scene_mut()
-            .set_focus_slice(node_id, modality);
+            .set_focus_in_store(store, node_id, modality);
         self.apply_last_interaction_dirty(store)
     }
 }

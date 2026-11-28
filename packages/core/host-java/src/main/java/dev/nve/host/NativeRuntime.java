@@ -36,7 +36,8 @@ import java.nio.ByteBuffer;
 public final class NativeRuntime {
     private NativeRuntime() {}
 
-    /** Host text measurer installed with {@link #setTextMeasurer}; called during layout. */
+    /** Host text / paragraph measurer installed with {@link #setTextMeasurer}; called during layout and hit-testing. */
+    @FunctionalInterface
     public interface TextMeasurer {
         /**
          * Writes the size of {@code text} at {@code fontSize} logical points and CSS
@@ -45,6 +46,61 @@ public final class NativeRuntime {
          * wrapped at {@code maxWidth}. Non-finite or negative sizes count as 0.
          */
         void measure(String text, float fontSize, int fontWeight, float maxWidth, float[] out);
+
+        /**
+         * Measures an attributed multi-run paragraph into {@code out[0..2)}.
+         * Per-run arrays use UTF-16 char indices {@code [runStarts[i], runEnds[i])} into {@code text}.
+         */
+        default void measureParagraph(
+                String text,
+                int[] runStarts,
+                int[] runEnds,
+                float[] fontSizes,
+                int[] fontWeights,
+                int[] fontStyles,
+                float[] letterSpacings,
+                float[] lineHeights,
+                int[] lineHeightUnits,
+                int maxLines,
+                int whiteSpace,
+                int wordBreak,
+                int overflowWrap,
+                float maxWidth,
+                float[] out) {
+            float maxSize = fontSizes.length > 0 ? fontSizes[0] : SceneSemantics.DEFAULT_FONT_SIZE;
+            final int weight = fontWeights.length > 0 ? fontWeights[0] : SceneSemantics.DEFAULT_FONT_WEIGHT;
+            for (int i = 1; i < fontSizes.length; i++) {
+                if (fontSizes[i] > maxSize) maxSize = fontSizes[i];
+            }
+            measure(text, maxSize, weight, maxWidth, out);
+        }
+
+        /**
+         * Hit-tests an attributed paragraph at paragraph-local {@code (x, y)} inside {@code boxWidth}.
+         * Returns the owning run's {@code runNodeIds[i]}, or {@code 0} on miss / trailing whitespace /
+         * {@code HIDDEN} run.
+         */
+        default int hitTestParagraph(
+                String text,
+                int[] runStarts,
+                int[] runEnds,
+                int[] runNodeIds,
+                int[] runFlags,
+                float[] fontSizes,
+                int[] fontWeights,
+                int[] fontStyles,
+                float[] letterSpacings,
+                float[] lineHeights,
+                int[] lineHeightUnits,
+                int maxLines,
+                int whiteSpace,
+                int wordBreak,
+                int overflowWrap,
+                float boxWidth,
+                float x,
+                float y) {
+            return 0;
+        }
     }
 
     /**

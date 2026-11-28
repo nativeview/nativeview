@@ -89,11 +89,12 @@ NVE_STATIC_ASSERT(
  * - `drain_emitted_events` / `snapshot_state` outputs borrow app memory until the next
  *   owner-thread call into the runtime.
  * - `NveRuntimeWakeFn(ctx)` may run on ANY thread (including inside `tick`, `dispatch_events`,
- *   `set_wake_callback`, `set_text_measurer`, `restore_state`). It MUST be lightweight,
+ *   `set_wake_callback`, `set_paragraph_measurer`, `restore_state`). It MUST be lightweight,
  *   non-re-entrant, and never block on the owner thread (post a message / signal). NULL
  *   `set_wake_callback` and `destroy` drain in-flight calls so `ctx` may be freed afterward.
- * - `NveRuntimeMeasureTextFn(ctx, ..)` runs synchronously on the owner thread during layout and
- *   MUST NOT call back into the runtime; `ctx` must outlive its installation.
+ * - `NveRuntimeMeasureParagraphFn(ctx, ..)` and `NveRuntimeHitTestParagraphFn(ctx, ..)` run
+ *   synchronously on the owner thread during layout / hit-testing and MUST NOT call back into
+ *   the runtime; `ctx` must outlive their installation.
  */
 /* 1 when `api` is non-NULL and every required slot is set (version / hash checked separately). */
 static inline int nve_runtime_api_slots_complete(const NveRuntimeApi* api) {

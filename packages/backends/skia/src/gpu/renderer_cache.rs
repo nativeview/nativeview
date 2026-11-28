@@ -4,6 +4,8 @@
 //! mutex/URI hashing), `SkiaPluginCache` (keyed by `(node_id, context_tag)` checking both
 //! `plugin_epoch` and `SkiaTableRegistry::generation()`), and `MaskFilter` blur cache.
 
+use std::sync::Arc;
+
 use nve_abi::EventBatchBuf;
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore, Rgba};
@@ -15,6 +17,7 @@ use skia_safe::{
 #[cfg(test)]
 use skia_safe::Typeface;
 
+use super::paragraph_blob::{CachedParagraphBlobs, MAX_PARAGRAPH_BLOBS, MAX_PARAGRAPH_BLOB_BYTES};
 use super::skia_graphics::GradientScratch;
 use super::text_blob::{
     build_transient_text_blob, get_or_build_text_blob, BaseTypefaceEntry, CachedTextBlob,
@@ -26,6 +29,7 @@ use crate::slab_lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
 use crate::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry};
 use crate::text::{CosmicTextEngine, SkiaShapedRuns, TextAlign};
 use crate::text_cache::canonical_f32;
+use crate::text_paragraph::SkiaShapedParagraph;
 
 pub(crate) const MAX_BASE_TYPEFACES: usize = 128;
 /// Heap byte budget for in-memory (`Binary`) typefaces in `base_typefaces`; OS-mmap faces charge
@@ -113,12 +117,14 @@ struct CachedPluginImage {
 /// All per-presenter Skia caches and reusable scratch buffers. Owned inside a `RefCell` on
 /// `!Send` `SkiaCanvasRenderer` so warm frames incur zero locking and zero heap churn.
 pub(crate) struct SkiaRendererCaches {
-    base_typefaces: SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
+    pub(crate) base_typefaces: SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
     text_blobs: SlabLru<TextBlobKey, CachedTextBlob, IdentityU64BuildHasher>,
+    pub(crate) paragraph_blobs: SlabLru<u64, Arc<CachedParagraphBlobs>, IdentityU64BuildHasher>,
     images: SlabLru<SkiaImageKey, CachedSkiaImage, FastBuildHasher>,
     plugins: SlabLru<SkiaPluginKey, CachedPluginImage, FastBuildHasher>,
     mask_filters: SlabLru<u32, MaskFilter, FastBuildHasher>,
     shaped_scratch: SkiaShapedRuns,
+    pub(crate) para_shaped_scratch: SkiaShapedParagraph,
     plugin_buf: PixelBuffer,
     plugin_rgba: Vec<u8>,
     pub(crate) grad_scratch: GradientScratch,
@@ -128,45 +134,32 @@ pub(crate) struct SkiaRendererCaches {
     active_context_tag: u32,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     next_context_tag: u32,
-    stats: RendererCacheStats,
+    pub(crate) stats: RendererCacheStats,
 }
 
 impl SkiaRendererCaches {
     pub(crate) fn new() -> Self {
         Self {
-            // Mmap faces charge 0 bytes toward `MAX_COPIED_TYPEFACE_BYTES` (bounded by
-            // `MAX_BASE_TYPEFACES`), while heap-backed `Binary` faces are strictly bounded by both.
             base_typefaces: SlabLru::with_initial_capacity_and_hasher(
-                MAX_BASE_TYPEFACES,
-                MAX_COPIED_TYPEFACE_BYTES,
-                16,
-                FastBuildHasher,
+                MAX_BASE_TYPEFACES, MAX_COPIED_TYPEFACE_BYTES, 16, FastBuildHasher,
             ),
             text_blobs: SlabLru::with_initial_capacity_and_hasher(
-                MAX_TEXT_BLOBS,
-                MAX_TEXT_BLOB_BYTES,
-                64,
-                IdentityU64BuildHasher,
+                MAX_TEXT_BLOBS, MAX_TEXT_BLOB_BYTES, 64, IdentityU64BuildHasher,
+            ),
+            paragraph_blobs: SlabLru::with_initial_capacity_and_hasher(
+                MAX_PARAGRAPH_BLOBS, MAX_PARAGRAPH_BLOB_BYTES, 16, IdentityU64BuildHasher,
             ),
             images: SlabLru::with_initial_capacity_and_hasher(
-                MAX_SKIA_IMAGES,
-                MAX_SKIA_IMAGE_BYTES,
-                32,
-                FastBuildHasher,
+                MAX_SKIA_IMAGES, MAX_SKIA_IMAGE_BYTES, 32, FastBuildHasher,
             ),
             plugins: SlabLru::with_initial_capacity_and_hasher(
-                MAX_SKIA_PLUGINS,
-                MAX_SKIA_PLUGIN_BYTES,
-                32,
-                FastBuildHasher,
+                MAX_SKIA_PLUGINS, MAX_SKIA_PLUGIN_BYTES, 32, FastBuildHasher,
             ),
             mask_filters: SlabLru::with_initial_capacity_and_hasher(
-                MAX_MASK_FILTERS,
-                MAX_MASK_FILTER_BYTES,
-                16,
-                FastBuildHasher,
+                MAX_MASK_FILTERS, MAX_MASK_FILTER_BYTES, 16, FastBuildHasher,
             ),
             shaped_scratch: SkiaShapedRuns::default(),
+            para_shaped_scratch: SkiaShapedParagraph::default(),
             plugin_buf: PixelBuffer::new_transparent_rgba(0, 0),
             plugin_rgba: Vec::new(),
             grad_scratch: GradientScratch::default(),
@@ -247,6 +240,7 @@ impl SkiaRendererCaches {
     pub(crate) fn clear_all(&mut self) {
         self.base_typefaces.clear();
         self.text_blobs.clear();
+        self.paragraph_blobs.clear();
         self.images.clear();
         self.plugins.clear();
         self.mask_filters.clear();

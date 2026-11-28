@@ -27,6 +27,7 @@ nve-backend-skia = { workspace = true }
 nve-backend-web = { workspace = true }
 nve-interop = { workspace = true }
 nve-layout-yoga = { workspace = true }
+nve-runtime = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
@@ -48,6 +49,10 @@ harness = false
 
 [[bench]]
 name = "render_sink_handoff"
+harness = false
+
+[[bench]]
+name = "paragraphs"
 harness = false
 
 [lints]

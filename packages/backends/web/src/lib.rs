@@ -69,6 +69,8 @@ pub mod table_system;
 pub mod visual_viewport;
 #[cfg(target_arch = "wasm32")]
 mod wasm_dom;
+#[cfg(target_arch = "wasm32")]
+mod wasm_dom_inline;
 
 #[cfg(test)]
 mod key_events_tests;

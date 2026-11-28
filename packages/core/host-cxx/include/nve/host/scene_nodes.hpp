@@ -27,10 +27,9 @@
 
 namespace nve::host {
 
-/// Realized view kind: the node's `primary_slot` table (`RealizationOrder`), else `View`. An
-/// empty text node with children is a `View`: a Dioxus `text { "Count: " {n} }` publishes an
-/// empty wrapper whose runs are child text leaves, so only leaves are realized as text (labels
-/// hold no children). A text node with its own text stays `Text`.
+/// Realized view kind: the node's `primary_slot` table (`RealizationOrder`), else `View`.
+/// Inline descendants inside a `Text` paragraph root have `NVE_NODE_ROW_FLAG_INLINE` set and are
+/// compiled into the parent's `NodeData::paragraph` instead of separate views.
 enum class NodeKind : uint8_t { View, Text, Image, TextInput, Scroll, Link };
 
 /// Listener bit of one per-table event in its table's `EventSet` word (`1u << event_id`).
@@ -212,6 +211,7 @@ struct NodeData : NodeGeometry {
   VisualStyle visual;
   TextStyle text_style;
   std::string_view text;
+  std::optional<NveTextParagraphView> paragraph;
   ImageData image;
   TextInputData input;
   ScrollData scroll;
@@ -259,10 +259,10 @@ struct NodeData : NodeGeometry {
   return node.wants(NVE_INTERACTION_EVENT_PRESS) ? std::optional<uint8_t>(NVE_ARIA_ROLE_BUTTON) : std::nullopt;
 }
 
-/// Accessible name of `node`: its explicit label, else its text (Text) or alt text (Image).
+/// Accessible name of `node`: its explicit label, else its text (Text / paragraph) or alt text (Image).
 [[nodiscard]] inline std::string_view accessible_label(const NodeData& node) noexcept {
   if (!node.a11y.label.empty()) return node.a11y.label;
-  if (node.kind == NodeKind::Text) return node.text;
+  if (node.kind == NodeKind::Text || node.paragraph.has_value()) return node.text;
   if (node.kind == NodeKind::Image) return node.image.alt;
   return {};
 }
@@ -387,11 +387,6 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                             std::max(0.0f, g.rect.height - top - bottom)};
 }
 
-/// An empty text wrapper of run leaves realizes as a container (see `NodeKind`).
-[[nodiscard]] constexpr NodeKind realized_kind(NodeKind kind, bool has_children, std::string_view text) noexcept {
-  return kind == NodeKind::Text && has_children && text.empty() ? NodeKind::View : kind;
-}
-
 [[nodiscard]] inline std::optional<uint8_t> opt_u8(const RowRef& r, FieldSpec f) noexcept {
   const std::optional<uint32_t> v = r.opt_bits(f);
   return v ? std::optional<uint8_t>(static_cast<uint8_t>(*v)) : std::nullopt;
@@ -410,9 +405,6 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   if (row == nullptr) return std::nullopt;
   NodeGeometry g;
   detail::read_geometry_row(scene, t, index, *row, g);
-  if (g.kind == NodeKind::Text && !scene.node_children(index).value_or(std::span<const uint32_t>()).empty()) {
-    g.kind = detail::realized_kind(g.kind, true, t.text.at(index).str(NVE_TABLE_TEXT_TEXT, scene));
-  }
   return g;
 }
 
@@ -426,8 +418,8 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   detail::read_geometry_row(scene, t, index, *row, n);
   n.children = scene.node_children(index).value_or(std::span<const uint32_t>());
   n.layout_events = t.layout.at(index).events(NVE_TABLE_LAYOUT_EVENTS_WORD);
-  n.text = t.text.at(index).str(NVE_TABLE_TEXT_TEXT, scene);
-  n.kind = detail::realized_kind(n.kind, !n.children.empty(), n.text);
+  n.paragraph = scene.paragraph_view(index);
+  n.text = n.paragraph ? str_view(n.paragraph->text) : t.text.at(index).str(NVE_TABLE_TEXT_TEXT, scene);
   n.text_style = text_style;
 
   const RowRef v = t.visual.at(index);

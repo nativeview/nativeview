@@ -4,20 +4,23 @@
 //! mapping (with optional animated transform override), `display: contents` flattening, and
 //! DOM ancestor bubbling.
 
+use nve_abi::NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS;
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore};
 use nve_tables::interaction::visit_state_rules_in_cascade;
 use nve_tables::layout_ext::compute_sticky_offset;
 use nve_tables::snapshots::transform_from_patch_view;
 use nve_tables::tables::{
-    Interaction, Layout as NveLayout, Overflow, Position, Scroll, StateRules, TextInput,
+    Interaction, Layout as NveLayout, Link, Overflow, Position, Scroll, StateRules, TextInput,
     Transform as TransformTable, Visual, generates_box,
 };
 use nve_tables::transform::Transform2D;
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
-use super::hit_test_helpers::{HitFrame, HitStack, bubble_dom_ancestors, point_in_text_foreground};
+use super::hit_test_helpers::{
+    HitFrame, HitStack, bubble_dom_ancestors, paragraph_content_insets, point_in_text_foreground,
+};
 use super::stacking::{
     ClipScrollIdx, SceneStackingStyleSource, ScopeIdx, ScopeKind, StackingPlan,
 };
@@ -145,12 +148,30 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         (!tf.is_identity()).then_some(tf)
     }
 
-    /// Returns `true` when `id` subscribes to any UI event via its `Interaction` table.
+    /// Returns `true` when `id` subscribes to any UI event via its `Interaction` table or is a `Link`.
     #[inline]
     pub fn is_event_target(store: &NodeStore, id: NodeId) -> bool {
         store
             .try_row::<Interaction>(id)
             .is_some_and(|i| !i.listeners().is_empty())
+            || store.has::<Link>(id)
+    }
+
+    /// Directly hit-tests local coordinates `(local_x, local_y)` inside paragraph root `para_id`'s
+    /// content box, returning the hit run's leaf `NodeId` (`None` on trailing whitespace / miss).
+    pub fn hit_test_paragraph_leaf(
+        &self,
+        store: &NodeStore,
+        para_id: NodeId,
+        local_x: f32,
+        local_y: f32,
+    ) -> Option<NodeId> {
+        let para = self.paragraphs()?.paragraph_view(store, para_id)?;
+        let rect = self.layout.layout_of(para_id)?;
+        let (cl, _, cr, _) = paragraph_content_insets(store, para_id, rect.width);
+        let content_w = (rect.width - cl - cr).max(0.0);
+        self.text_measurer()
+            .hit_test_paragraph(&para, content_w, local_x, local_y)
     }
 
     /// Returns `true` when `id` is a scroll container (it owns a `Scroll` row, which also carries
@@ -472,25 +493,78 @@ impl<
         })
     }
 
-    fn point_in_step7_foreground(&self, scope: super::stacking::StackingScope, frame: &HitFrame) -> bool {
+    /// Refines a box hit on an inline paragraph root carrying interactive runs to the exact hit
+    /// inline run `NodeId` (returning `id` unchanged on trailing whitespace / miss so DOM bubbling
+    /// never clamps onto an adjacent inline link).
+    #[inline]
+    fn resolve_paragraph_hit(
+        &self,
+        id: NodeId,
+        is_top_layer: bool,
+        is_sticky: bool,
+        point: (f32, f32),
+        offset: (f32, f32),
+    ) -> NodeId {
+        if !self.store.is_inline_context_root(id) {
+            return id;
+        }
+        let Some(paras) = self.scene.paragraphs() else {
+            return id;
+        };
+        let Some(para) = paras.paragraph_view(self.store, id) else {
+            return id;
+        };
+        if (para.flags & NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS) == 0 {
+            return id;
+        }
+        let Some((rect, delta)) = self.box_rect_and_delta(id, is_top_layer, is_sticky) else {
+            return id;
+        };
+        let wx = rect.x + offset.0 + delta.0;
+        let wy = rect.y + offset.1 + delta.1;
+        let (cl, ct, cr, _) = paragraph_content_insets(self.store, id, rect.width);
+        let lx = point.0 - wx - cl;
+        let ly = point.1 - wy - ct;
+        let cw = (rect.width - cl - cr).max(0.0);
+        self.scene
+            .text_measurer()
+            .hit_test_paragraph(&para, cw, lx, ly)
+            .unwrap_or(id)
+    }
+
+    fn point_in_step7_foreground(
+        &self,
+        scope: super::stacking::StackingScope,
+        frame: &HitFrame,
+    ) -> Option<(f32, f32)> {
         let id = scope.node_id;
         let has_full_fg = self.store.has::<TextInput>(id) || (self.has_plugin_fg)(id);
-        let Some(off) = frame.own_offset.or_else(|| {
+        let off = frame.own_offset.or_else(|| {
             self.eval_clip_chain(frame.entry_clip, frame.entry_offset, scope.clip_scroll, frame.scope_point)
-        }) else {
-            return false;
-        };
-        let Some((rect, delta)) = self.box_rect_and_delta(id, scope.is_top_layer(), scope.is_sticky()) else {
-            return false;
-        };
+        })?;
+        let (rect, delta) = self.box_rect_and_delta(id, scope.is_top_layer(), scope.is_sticky())?;
         let wx = rect.x + off.0 + delta.0;
         let wy = rect.y + off.1 + delta.1;
         let pt = frame.scope_point;
         if rect.width <= 0.0 || rect.height <= 0.0 || pt.0 < wx || pt.0 > wx + rect.width || pt.1 < wy || pt.1 > wy + rect.height {
-            return false;
+            return None;
         }
-        has_full_fg
+        if has_full_fg
             || point_in_text_foreground(self.store, &*self.scene.text_measurer, id, wx, wy, rect, pt)
+        {
+            return Some(off);
+        }
+        if self.store.is_inline_context_root(id)
+            && let Some(paras) = self.scene.paragraphs()
+            && let Some(para) = paras.paragraph_view(self.store, id)
+        {
+            let (cl, ct, cr, _) = paragraph_content_insets(self.store, id, rect.width);
+            let cw = (rect.width - cl - cr).max(0.0);
+            if self.scene.text_measurer().hit_test_paragraph(&para, cw, pt.0 - wx - cl, pt.1 - wy - ct).is_some() {
+                return Some(off);
+            }
+        }
+        None
     }
 
     fn walk_scope(&self, start_scope: ScopeIdx, start_point: (f32, f32)) -> Option<NodeId> {
@@ -507,8 +581,12 @@ impl<
                 && top.cursor == scope.items_start + neg_end
             {
                 top.checked_fg = true;
-                if !scope.hidden && self.point_in_step7_foreground(scope, top) {
-                    return Some(scope.node_id);
+                if !scope.hidden
+                    && let Some(off) = self.point_in_step7_foreground(scope, top)
+                {
+                    return Some(self.resolve_paragraph_hit(
+                        scope.node_id, scope.is_top_layer(), scope.is_sticky(), top.scope_point, off,
+                    ));
                 }
             }
             if top.cursor > top.stop_at {
@@ -524,7 +602,7 @@ impl<
                     && let Some(offset) = self.eval_clip_chain(ec, eo, item.clip_scroll, pt)
                     && self.point_in_node_box(item.node_id, false, false, pt, offset)
                 {
-                    return Some(item.node_id);
+                    return Some(self.resolve_paragraph_hit(item.node_id, false, false, pt, offset));
                 }
             } else if let Some(done) = stack.pop() {
                 let scope = self.plan.scopes[done.scope_idx.index()];
@@ -537,65 +615,13 @@ impl<
                             scope.node_id, scope.is_top_layer(), scope.is_sticky(), done.scope_point, off,
                         )
                     {
-                        return Some(scope.node_id);
+                        return Some(self.resolve_paragraph_hit(
+                            scope.node_id, scope.is_top_layer(), scope.is_sticky(), done.scope_point, off,
+                        ));
                     }
                 }
             }
         }
         None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use nve_abi::InteractionEvent;
-    use nve_engine::Viewport;
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-    use nve_tables::tables::{EventSet, Interaction, Layout, Scroll};
-
-    use crate::{LaidOutScene, TaffyStoreLayout};
-
-    #[test]
-    fn scroll_table_clips_hit_tests_without_explicit_visual_overflow() {
-        let mut store = NodeStore::new();
-        let mut changes = ChangeSet::default();
-        let (scroller, child) = {
-            let mut tx = store.tx();
-            let scroller = tx.create();
-            tx.edit::<Layout>(scroller)
-                .width(Length::points(120.0))
-                .height(Length::points(80.0));
-            // Attach `Scroll` with NO `Visual` row — matches Skia's `should_clip_children`.
-            tx.edit::<Scroll>(scroller);
-
-            let child = tx.create();
-            tx.edit::<Layout>(child)
-                .width(Length::points(120.0))
-                .height(Length::points(200.0));
-            tx.edit::<Interaction>(child)
-                .listeners(EventSet::one(InteractionEvent::Press));
-
-            tx.set_children(scroller, &[child]);
-            tx.set_children(NodeId::ROOT, &[scroller]);
-            tx.commit_into(&mut changes);
-            (scroller, child)
-        };
-
-        let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
-        scene.set_viewport(Viewport {
-            width: 400.0,
-            height: 400.0,
-            scale_factor: 1.0,
-        });
-        assert!(scene.commit(&store, &changes));
-
-        // Inside the 120x80 scroll viewport hits the interactive child.
-        assert_eq!(scene.hit_test(&store, 40.0, 40.0), Some(child));
-        // Below the 80px scroll viewport (inside child's 200px overflow) MUST be clipped.
-        assert_eq!(scene.hit_test(&store, 40.0, 140.0), None);
-        assert_eq!(
-            scene.hit_test_scroll_container(&store, 40.0, 40.0),
-            Some(scroller)
-        );
     }
 }

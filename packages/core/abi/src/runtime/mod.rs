@@ -2,6 +2,7 @@
 //! `NveSceneView`, `NveNodeRow`, `NveLayoutRect`, `NveRuntimeConfig`,
 //! `NveRuntimeMetrics`, `NveRuntimeStatus`): the one scene ABI every host reads.
 
+mod paragraph;
 mod vtable;
 
 use core::ffi::c_void;
@@ -9,6 +10,7 @@ use core::mem::{align_of, offset_of, size_of};
 
 use nve_abi_macros::{NveAbi, ReprEnum};
 
+use crate::id::{ByteLen, NodeId};
 use crate::schema::{
     concat_abi_slices, hash_abi_descriptor_into, hash_tag_str, AbiCallbackDescriptor,
     AbiEnumDescriptor, AbiFileDescriptor, AbiRecordDescriptor, AbiVtableDescriptor, NveEnumSchema,
@@ -17,24 +19,57 @@ use crate::schema::{
 use crate::table::NveTableView;
 use crate::value::NveStrSlice;
 
+pub use paragraph::{
+    NveParagraphSpan, NveTextParagraphView, NveTextRun, ParagraphRunCount, ParagraphRunIndex,
+    TextRunFlags,
+};
 pub use vtable::{NveRuntimeApi, NveRuntimeGetInterfaceFn};
 
 nve_abi_macros::abi_consts! {
     const RUNTIME_CONSTS;
 
     /// Current C ABI version expected by `nve_runtime_get_interface(uint32_t abi_version)`.
-    pub const NVE_RUNTIME_ABI_VERSION: u32 = 6;
+    pub const NVE_RUNTIME_ABI_VERSION: u32 = 7;
     /// Exact byte size of one `NveLayoutRect` record (16 bytes).
     pub const NVE_LAYOUT_RECT_SIZE: usize = 16;
     /// Exact byte size of one `NveNodeRow` record (32 bytes, matching `nve_store::NodeRow`).
     pub const NVE_NODE_ROW_SIZE: usize = 32;
+    /// Exact byte size of one `NveTextRun` record (48 bytes).
+    pub const NVE_TEXT_RUN_SIZE: usize = 48;
+    /// Exact byte size of one `NveParagraphSpan` record (32 bytes).
+    pub const NVE_PARAGRAPH_SPAN_SIZE: usize = 32;
+    /// Sentinel value in `NveSceneView::node_to_paragraph` meaning the node is not a paragraph root.
+    #[nve_abi(hex)]
+    pub const NVE_PARAGRAPH_NONE: u32 = u32::MAX;
     /// Flag bit in `NveNodeRow::flags` indicating an allocated live node slot (`nve_store::LIVE`).
     pub const NVE_NODE_ROW_FLAG_LIVE: u8 = 1 << 0;
-    /// `NveRuntimeTextStyle::line_height_unit`: absolute line height in points.
+    /// Flag bit in `NveNodeRow::flags` indicating an inline run/container inside a paragraph root (`nve_store::INLINE`).
+    pub const NVE_NODE_ROW_FLAG_INLINE: u8 = 1 << 1;
+    /// `NveParagraphSpan::flags`: text slice lives zero-copy in `NveSceneView::text_slab`.
+    pub const NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB: u8 = 1 << 0;
+    /// `NveParagraphSpan::flags`: at least one run has `LINK` or `INTERACTIVE` (gates per-run hit-testing).
+    pub const NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS: u8 = 1 << 1;
+    /// `NveParagraphSpan::flags`: paragraph has `run_len > 1` or non-trivial run background/decoration.
+    pub const NVE_PARAGRAPH_FLAG_MULTI_STYLE: u8 = 1 << 2;
+    /// `NveTextRun::run_flags`: run has an inline `Link` ancestor inside its paragraph.
+    pub const NVE_TEXT_RUN_FLAG_LINK: u8 = 1 << 0;
+    /// `NveTextRun::run_flags`: run has an inline `Interaction` listener/cursor/`StateRules` inside its paragraph.
+    pub const NVE_TEXT_RUN_FLAG_INTERACTIVE: u8 = 1 << 1;
+    /// `NveTextRun::run_flags`: run has `white_space` = `NoWrap` or `Pre`.
+    pub const NVE_TEXT_RUN_FLAG_NOWRAP: u8 = 1 << 2;
+    /// `NveTextRun::run_flags`: run has `Visibility::Hidden` (occupies layout space, skipped during paint).
+    pub const NVE_TEXT_RUN_FLAG_HIDDEN: u8 = 1 << 3;
+    /// `NveParagraphSpan::base_direction`: infer base direction from strong BiDi characters.
+    pub const NVE_BASE_DIR_AUTO: u8 = 0;
+    /// `NveParagraphSpan::base_direction`: force left-to-right base direction.
+    pub const NVE_BASE_DIR_LTR: u8 = 1;
+    /// `NveParagraphSpan::base_direction`: force right-to-left base direction.
+    pub const NVE_BASE_DIR_RTL: u8 = 2;
+    /// `NveTextRun::line_height_unit`: absolute line height in points.
     pub const NVE_LINE_HEIGHT_POINTS: u8 = 0;
-    /// `NveRuntimeTextStyle::line_height_unit`: multiplier × 100 of `font_size`.
+    /// `NveTextRun::line_height_unit`: multiplier × 100 of `font_size`.
     pub const NVE_LINE_HEIGHT_PERCENT: u8 = 1;
-    /// `NveRuntimeTextStyle::line_height_unit`: `normal` (the font's own line height).
+    /// `NveTextRun::line_height_unit`: `normal` (the font's own line height).
     pub const NVE_LINE_HEIGHT_AUTO: u8 = 2;
     /// Flag bit in `measure_surface`: pure sizing pass; never mutates committed viewport/rects or publishes.
     pub const NVE_MEASURE_FLAG_DRY_RUN: u32 = 1 << 0;
@@ -55,61 +90,32 @@ nve_abi_macros::abi_callbacks! {
     /// Wake callback; may fire on any thread.
     pub type NveRuntimeWakeFn = unsafe extern "C" fn(ctx: *mut c_void);
 
-    /// Native text measurer; owner thread, during layout; measures `text` with the node's resolved
-    /// typography (`style`, borrowed for the call); `max_width` is INFINITY when unconstrained.
-    pub type NveRuntimeMeasureTextFn = unsafe extern "C" fn(
+    /// Native multi-run paragraph measurer; owner thread, during layout; measures `paragraph`
+    /// (borrowed for the call); `max_width` is INFINITY when unconstrained.
+    pub type NveRuntimeMeasureParagraphFn = unsafe extern "C" fn(
         ctx: *mut c_void,
-        text: NveStrSlice,
-        style: *const NveRuntimeTextStyle,
+        paragraph: *const NveTextParagraphView,
         max_width: f32,
         out_width: *mut f32,
         out_height: *mut f32,
     );
+
+    /// Optional native per-run glyph hit-tester; owner thread; given content-box local `(local_x,
+    /// local_y)` inside a paragraph of width `box_width`, returns the hit run's owning `NodeId`
+    /// (`NodeId::NULL` = 0 when clicking trailing whitespace / no glyph hit).
+    pub type NveRuntimeHitTestParagraphFn = unsafe extern "C" fn(
+        ctx: *mut c_void,
+        paragraph: *const NveTextParagraphView,
+        box_width: f32,
+        local_x: f32,
+        local_y: f32,
+    ) -> NodeId;
 
     /// Intrinsic-size-invalidated callback; owner thread, invoked outside internal locks after
     /// layout-affecting commits.
     pub type NveRuntimeIntrinsicSizeInvalidatedFn = unsafe extern "C" fn(ctx: *mut c_void);
 }
 
-/// Fully resolved (inherited) typography of one text node, handed to the host text measurer so
-/// it measures exactly what it paints. Enum fields carry the `nve.typography` values
-/// (`NVE_FONT_STYLE_*`, `NVE_WHITE_SPACE_*`, `NVE_WORD_BREAK_*`, `NVE_OVERFLOW_WRAP_*`).
-#[repr(C)]
-#[derive(Debug, Clone, Copy, NveAbi)]
-pub struct NveRuntimeTextStyle {
-    /// Logical points, finite and `> 0`.
-    #[nve_abi(offset = 0)]
-    pub font_size: f32,
-    /// Extra advance after every character, logical points (`0` = none).
-    #[nve_abi(offset = 4)]
-    pub letter_spacing: f32,
-    /// Meaning per `line_height_unit`: points (absolute line height), percent (multiplier × 100
-    /// of `font_size`, i.e. CSS unit-less `line-height`), or auto (`normal`, value `0`).
-    #[nve_abi(offset = 8)]
-    pub line_height: f32,
-    /// Maximum painted lines, ellipsized after the last (`0` = unlimited).
-    #[nve_abi(offset = 12)]
-    pub max_lines: u32,
-    /// CSS weight, `100..=900`.
-    #[nve_abi(offset = 16)]
-    pub font_weight: u16,
-    /// `NveLengthUnit` of `line_height`: `0` points, `1` percent, `2` auto.
-    #[nve_abi(offset = 18)]
-    pub line_height_unit: u8,
-    #[nve_abi(offset = 19)]
-    pub font_style: u8,
-    /// `NoWrap` / `Pre` never wrap at `max_width`; `Pre*` / `BreakSpaces` keep spaces.
-    #[nve_abi(offset = 20)]
-    pub white_space: u8,
-    #[nve_abi(offset = 21)]
-    pub word_break: u8,
-    #[nve_abi(offset = 22)]
-    pub overflow_wrap: u8,
-    #[nve_abi(offset = 23)]
-    pub _reserved: u8,
-    /// CSS font-family list as authored (UTF-8, may be empty = the host's default UI font).
-    pub font_family: NveStrSlice,
-}
 
 /// Status codes returned by [`NveRuntimeApi`] entry points.
 #[repr(i32)]
@@ -232,7 +238,7 @@ pub struct NveNodeRow {
     /// Union of `effect::*` bits dirtied on this node during the latest frame.
     #[nve_abi(offset = 30)]
     pub effects: u8,
-    /// Node row flags (`NVE_NODE_ROW_FLAG_LIVE` = bit 0).
+    /// Node row flags (`NVE_NODE_ROW_FLAG_LIVE` = bit 0, `NVE_NODE_ROW_FLAG_INLINE` = bit 1).
     #[nve_abi(offset = 31)]
     pub flags: u8,
 }
@@ -241,6 +247,11 @@ impl NveNodeRow {
     #[inline]
     pub const fn is_live(&self) -> bool {
         (self.flags & NVE_NODE_ROW_FLAG_LIVE) != 0
+    }
+
+    #[inline]
+    pub const fn is_inline(&self) -> bool {
+        (self.flags & NVE_NODE_ROW_FLAG_INLINE) != 0
     }
 
     #[inline]
@@ -360,6 +371,18 @@ pub struct NveSceneView {
     /// Count of moved node slot indices in `moved_indices`.
     #[nve_abi(offset = 52)]
     pub moved_count: u32,
+    /// Number of compact live [`NveParagraphSpan`] entries in `paragraphs`.
+    #[nve_abi(offset = 56)]
+    pub paragraph_count: u32,
+    /// Element count of `paragraph_runs`.
+    #[nve_abi(offset = 60)]
+    pub paragraph_run_count: u32,
+    /// Byte length of concatenated UTF-8 `paragraph_text`.
+    #[nve_abi(offset = 64, c_type = "NveByteLen")]
+    pub paragraph_text_len: ByteLen,
+    /// Explicit 8-byte alignment padding before pointer prefix (`0`).
+    #[nve_abi(offset = 68)]
+    pub _reserved_pad: u32,
     /// Borrowed slice of `node_capacity` [`NveNodeRow`] headers directly from `NodeStore`.
     pub rows: *const NveNodeRow,
     /// Borrowed slice of `node_capacity` [`NveLayoutRect`] boxes indexed by `NodeIndex`.
@@ -390,6 +413,15 @@ pub struct NveSceneView {
     /// parent-relative boxes and are not listed, though their absolute `rects` change: hosts
     /// position views relative to their parent (or recompute absolute rects from `rects`).
     pub moved_indices: *const u32,
+    /// Borrowed slice of `node_capacity` paragraph slot indices (`NVE_PARAGRAPH_NONE` = not a
+    /// paragraph root) for O(1) node-index → paragraph lookup.
+    pub node_to_paragraph: *const u32,
+    /// Borrowed slice of `paragraph_count` compact live [`NveParagraphSpan`] entries.
+    pub paragraphs: *const NveParagraphSpan,
+    /// Borrowed slice of `paragraph_run_count` [`NveTextRun`] entries.
+    pub paragraph_runs: *const NveTextRun,
+    /// Borrowed slice of `paragraph_text_len` UTF-8 bytes for multi-run paragraph concatenation.
+    pub paragraph_text: *const u8,
 }
 
 impl Default for NveSceneView {
@@ -407,6 +439,10 @@ impl Default for NveSceneView {
             scene_epoch: 0,
             dirty_resource_count: 0,
             moved_count: 0,
+            paragraph_count: 0,
+            paragraph_run_count: 0,
+            paragraph_text_len: ByteLen::ZERO,
+            _reserved_pad: 0,
             rows: core::ptr::null(),
             rects: core::ptr::null(),
             text_slab: core::ptr::null(),
@@ -417,6 +453,10 @@ impl Default for NveSceneView {
             scroll_offsets: core::ptr::null(),
             dirty_resources: core::ptr::null(),
             moved_indices: core::ptr::null(),
+            node_to_paragraph: core::ptr::null(),
+            paragraphs: core::ptr::null(),
+            paragraph_runs: core::ptr::null(),
+            paragraph_text: core::ptr::null(),
         }
     }
 }
@@ -434,11 +474,20 @@ const _: () = {
     assert!(align_of::<NveScrollOffset>() == 4);
     assert!(size_of::<NveNodeRow>() == NVE_NODE_ROW_SIZE);
     assert!(align_of::<NveNodeRow>() == 4);
+    assert!(size_of::<NveTextRun>() == NVE_TEXT_RUN_SIZE);
+    assert!(align_of::<NveTextRun>() == 4);
+    assert!(size_of::<NveParagraphSpan>() == NVE_PARAGRAPH_SPAN_SIZE);
+    assert!(align_of::<NveParagraphSpan>() == 4);
+    assert!(offset_of!(NveTextParagraphView, text) == 16);
+    assert!(offset_of!(NveTextParagraphView, font_families_slab) == 16 + size_of::<NveStrSlice>());
+    assert!(offset_of!(NveTextParagraphView, runs) == 16 + 2 * size_of::<NveStrSlice>());
+    assert!(
+        size_of::<NveTextParagraphView>()
+            == 16 + 2 * size_of::<NveStrSlice>() + size_of::<*const NveTextRun>()
+    );
+    assert!(offset_of!(NveSceneView, rows) == 72);
     assert!(size_of::<NveRuntimeConfig>() == 24);
     assert!(align_of::<NveRuntimeConfig>() == 4);
-    // Scalars sit at fixed offsets; the trailing slice starts at 24 on every data model.
-    assert!(offset_of!(NveRuntimeTextStyle, font_family) == 24);
-    assert!(size_of::<NveRuntimeTextStyle>() == 24 + size_of::<NveStrSlice>());
     assert!(size_of::<NveRuntimeMetrics>() == 64);
     // 8 on every data model except i386 System V, where `u64` fields are 4-byte aligned.
     assert!(align_of::<NveRuntimeMetrics>() == align_of::<u64>());
@@ -456,9 +505,11 @@ const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NveSurfaceMeasure as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveScrollOffset as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveNodeRow as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NveTextRun as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NveParagraphSpan as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NveTextParagraphView as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveRuntimeConfig as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveRuntimeMetrics as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveRuntimeTextStyle as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveSceneView as NveStructSchema>::SCHEMA),
 ];
 

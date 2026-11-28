@@ -45,6 +45,8 @@ public final class SceneReader {
     private static final int ROW_SIZE = NveRuntimeAbi.SIZEOF_NODE_ROW;
     private static final int RECT_SIZE = NveRuntimeAbi.SIZEOF_LAYOUT_RECT;
     private static final int SCROLL_SIZE = NveRuntimeAbi.SIZEOF_SCROLL_OFFSET;
+    private static final int PARAGRAPH_SPAN_SIZE = NveRuntimeAbi.SIZEOF_PARAGRAPH_SPAN;
+    private static final int TEXT_RUN_SIZE = NveRuntimeAbi.SIZEOF_TEXT_RUN;
 
     private long frameId;
     private int sceneEpoch;
@@ -67,6 +69,7 @@ public final class SceneReader {
     private ByteBuffer scroll;
     private int scrollBase;
     private int scrollCount;
+    private final ParagraphSlabs paragraphs = new ParagraphSlabs();
     private final TableReader[] pool = new TableReader[MAX_TABLES];
     /** Pool readers attached at least once since the last {@link #detach} (all detached there). */
     private int poolUsed;
@@ -127,11 +130,22 @@ public final class SceneReader {
         final int textN = count(h[H_TEXT_LEN], "textLen");
         final int childrenN = count(h[H_CHILDREN_LEN], "childrenLen");
         final int scrollN = count(h[H_SCROLL_COUNT], "scrollCount");
+        final int paraN = count(h[H_PARAGRAPH_COUNT], "paragraphCount");
+        final int paraRunN = count(h[H_PARAGRAPH_RUN_COUNT], "paragraphRunCount");
+        final int paraTextN = count(h[H_PARAGRAPH_TEXT_LEN], "paragraphTextLen");
         requireBytes(s[S_ROWS], (long) cap * ROW_SIZE, "rows");
         requireBytes(s[S_RECTS], (long) cap * RECT_SIZE, "rects");
         requireBytes(s[S_TEXT], textN, "textSlab");
+        if (textN > 0 && !Utf8.isValid(s[S_TEXT], base(s[S_TEXT]), textN)) {
+            throw new SceneException(SceneException.Kind.INVALID_UTF8, "textSlab");
+        }
         requireBytes(s[S_CHILDREN], (long) childrenN * 4, "childrenSlab");
         requireBytes(s[S_SCROLL_OFFSETS], (long) scrollN * SCROLL_SIZE, "scrollOffsets");
+        final int n2pN = (paraN > 0 || s[S_NODE_TO_PARAGRAPH] != null) ? cap : 0;
+        if (n2pN > 0) requireBytes(s[S_NODE_TO_PARAGRAPH], (long) n2pN * 4, "nodeToParagraph");
+        requireBytes(s[S_PARAGRAPHS], (long) paraN * PARAGRAPH_SPAN_SIZE, "paragraphs");
+        requireBytes(s[S_PARAGRAPH_RUNS], (long) paraRunN * TEXT_RUN_SIZE, "paragraphRuns");
+        requireBytes(s[S_PARAGRAPH_TEXT], paraTextN, "paragraphText");
         final int dirtyN = idSlab(s[S_DIRTY], h[H_DIRTY_COUNT], "dirtyIndices");
         final int movedN = idSlab(s[S_MOVED], h[H_MOVED_COUNT], "movedIndices");
         final int removedN = idSlab(s[S_REMOVED], h[H_REMOVED_COUNT], "removedIds");
@@ -141,6 +155,8 @@ public final class SceneReader {
         requireAscending(s[S_DIRTY_RESOURCES], 0, 4, dirtyResN, "dirty resource ids");
         requireAscending(s[S_SCROLL_OFFSETS], NveRuntimeAbi.SCROLL_OFFSET_OFFSET_NODE_ID, SCROLL_SIZE, scrollN,
                 "scroll offset node ids");
+        paragraphs.attach(s[S_NODE_TO_PARAGRAPH], n2pN, s[S_PARAGRAPHS], paraN, s[S_PARAGRAPH_RUNS], paraRunN,
+                s[S_PARAGRAPH_TEXT], paraTextN, le(s[S_TEXT]), base(s[S_TEXT]), textN);
 
         java.util.Arrays.fill(bySlot, -1);
         for (int t = 0; t < tables; t++) {
@@ -240,6 +256,7 @@ public final class SceneReader {
         rows = rects = text = textView = children = scroll = null;
         rowsBase = rectsBase = textBase = childrenBase = scrollBase = 0;
         textLen = childrenLen = scrollCount = 0;
+        paragraphs.detach();
         dirty.bind(null, 0);
         moved.bind(null, 0);
         removed.bind(null, 0);
@@ -328,6 +345,28 @@ public final class SceneReader {
 
     public boolean isLive(int index) {
         return index > 0 && index < capacity && (rowU8(index, NveRuntimeAbi.NODE_ROW_OFFSET_FLAGS) & NveRuntimeAbi.NODE_ROW_FLAG_LIVE) != 0;
+    }
+
+    public boolean isInline(int index) {
+        return isLive(index) && (rowU8(index, NveRuntimeAbi.NODE_ROW_OFFSET_FLAGS) & NveRuntimeAbi.NODE_ROW_FLAG_INLINE) != 0;
+    }
+
+    public ParagraphSlabs paragraphs() {
+        return paragraphs;
+    }
+
+    public int paragraphCount() {
+        return paragraphs.count();
+    }
+
+    /** Compact paragraph slot for live node {@code index}, or {@code -1} when not a paragraph root. */
+    public int paragraphSlot(int index) {
+        return isLive(index) ? paragraphs.slotOf(index, nodeId(index)) : -1;
+    }
+
+    /** Contiguous UTF-8 text of compiled paragraph {@code slot}. */
+    public String paragraphText(int slot) {
+        return paragraphs.text(slot);
     }
 
     public int flags(int index) {

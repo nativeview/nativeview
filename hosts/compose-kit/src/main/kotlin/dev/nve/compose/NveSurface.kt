@@ -129,7 +129,14 @@ private fun NveNodeContent(scene: NveSceneState, id: Int, controller: NveSurface
             .then(if (visible && node.pressable) Modifier.clickable { controller.press(id, node.width / 2f, node.height / 2f) } else Modifier)
             .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
         when (node.kind) {
-            NveNodeKind.TEXT -> BasicText(node.text, base, style = node.textStyle.toCompose(density))
+            NveNodeKind.TEXT -> {
+                val style = node.textStyle.toCompose(density)
+                if (node.runs.isNotEmpty()) {
+                    BasicText(node.runs.toAnnotatedString(density), base, style = style)
+                } else {
+                    BasicText(node.text, base, style = style)
+                }
+            }
             NveNodeKind.INPUT -> NveTextField(node, base, controller, enabled = visible && !node.semantics.disabled)
             NveNodeKind.IMAGE -> NveImageContent(node, base)
             NveNodeKind.CANVAS -> {

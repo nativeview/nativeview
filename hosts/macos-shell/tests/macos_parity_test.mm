@@ -233,9 +233,16 @@ void test_canvas_parity() {
 }
 
 void test_typography_parity() {
-  const auto measure = [](std::string_view sv, const NveRuntimeTextStyle &st, float max_w) {
+  const auto measure = [](std::string_view sv, NveTextRun run, uint32_t max_lines, float max_w) {
+    run.text_off = 0u;
+    run.text_len = static_cast<uint32_t>(sv.size());
+    NveTextParagraphView pv{};
+    pv.max_lines = max_lines;
+    pv.run_count = 1u;
+    pv.text = NveStrSlice{reinterpret_cast<const uint8_t *>(sv.data()), sv.size()};
+    pv.runs = &run;
     float w = 0.0f, h = 0.0f;
-    nve::apple::native_text_measure(nullptr, NveStrSlice{reinterpret_cast<const uint8_t *>(sv.data()), sv.size()}, &st, max_w, &w, &h);
+    nve::apple::native_paragraph_measure(nullptr, &pv, max_w, &w, &h);
     return std::pair{w, h};
   };
 
@@ -252,26 +259,25 @@ void test_typography_parity() {
   CHECK((menloBoldItalic.fontDescriptor.symbolicTraits & NSFontDescriptorTraitItalic) != 0u);
 
   // Letter spacing, line height (points & percent), and max_lines.
-  NveRuntimeTextStyle base{};
+  NveTextRun base{};
   base.font_size = 14.0f;
   base.font_weight = 400u;
-  NveRuntimeTextStyle wide = base;
+  base.line_height_unit = NVE_LINE_HEIGHT_AUTO;
+  NveTextRun wide = base;
   wide.letter_spacing = 6.0f;
-  CHECK(measure("Typography", wide, INFINITY).first > measure("Typography", base, INFINITY).first + 30.0f);
+  CHECK(measure("Typography", wide, 0u, INFINITY).first > measure("Typography", base, 0u, INFINITY).first + 30.0f);
 
-  NveRuntimeTextStyle ptsLH = base;
+  NveTextRun ptsLH = base;
   ptsLH.line_height_unit = NVE_LINE_HEIGHT_POINTS;
   ptsLH.line_height = 40.0f;
-  NveRuntimeTextStyle pctLH = base;
+  NveTextRun pctLH = base;
   pctLH.line_height_unit = NVE_LINE_HEIGHT_PERCENT;
   pctLH.line_height = 250.0f;
-  NveRuntimeTextStyle capLH = base;
-  capLH.max_lines = 1u;
   constexpr std::string_view kMulti = "Line one\nLine two\nLine three";
-  const float bh = measure(kMulti, base, INFINITY).second;
-  CHECK(measure(kMulti, ptsLH, INFINITY).second > bh + 40.0f);
-  CHECK(measure(kMulti, pctLH, INFINITY).second > bh + 20.0f);
-  CHECK(measure(kMulti, capLH, INFINITY).second > 0.0f && measure(kMulti, capLH, INFINITY).second < bh);
+  const float bh = measure(kMulti, base, 0u, INFINITY).second;
+  CHECK(measure(kMulti, ptsLH, 0u, INFINITY).second > bh + 40.0f);
+  CHECK(measure(kMulti, pctLH, 0u, INFINITY).second > bh + 20.0f);
+  CHECK(measure(kMulti, base, 1u, INFINITY).second > 0.0f && measure(kMulti, base, 1u, INFINITY).second < bh);
 
   // Live mounted NSTextField: bold Menlo, kern, line_height, max_lines, underline + strikethrough + overline,
   // AND a second label testing `white_space: pre` (must preserve multiple lines, NOT collapse to 1!).

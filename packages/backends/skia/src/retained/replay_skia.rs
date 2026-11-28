@@ -18,6 +18,7 @@ use skia_safe::{Canvas, FontMgr, Matrix};
 use super::chunks::LocalPaintOp;
 use super::replay::{replay_scene_into, snap_world_rect, translate_rect, ReplaySink};
 use super::CompositorScene;
+use crate::gpu::paragraph_blob::paint_paragraph_cached;
 use crate::gpu::renderer_cache::SkiaRendererCaches;
 use crate::gpu::skia_graphics::draw_rounded_rect_gradient;
 use crate::gpu::skia_primitives::{
@@ -328,6 +329,25 @@ impl ReplaySink for SkiaReplaySink<'_> {
                     text_align,
                     color,
                 );
+            }
+            LocalPaintOp::DrawParagraph {
+                local_rect,
+                para_slot,
+                ..
+            } => {
+                if let Some(para) = scene.arenas.paragraph(para_slot) {
+                    paint_paragraph_cached(
+                        self.canvas,
+                        self.font_mgr,
+                        self.text_engine,
+                        self.caches,
+                        &mut self.paints.fill,
+                        &mut self.paints.stroke,
+                        &mut self.paints.text,
+                        translate_rect(local_rect, wx, wy),
+                        para,
+                    );
+                }
             }
             LocalPaintOp::DrawImage {
                 local_rect,

@@ -435,23 +435,44 @@ public final class EventsJniTest {
                 }
 
                 // 5. Frame-0 save / boot file & boot bytes
+                // 5a. A surface carrying optional module tables (`nve.canvas`) encodes their schema hash
+                //     so a core-only cold boot refuses it (`STATUS_NOT_FOUND`) instead of misreading rows.
+                final Path modF0Path = tmp.resolve("frame0_mod.nve2");
+                c.eq(sf.saveFrame0File(modF0Path.toString(), 0x1234L, 0x5678L), NveRuntimeAbi.STATUS_OK, "saveFrame0File (module tables)");
+                try (RuntimeSurface modBooter = new RuntimeSurface(9, 360f, 800f, 2f, Runnable::run)) {
+                    c.eq(modBooter.bootFrame0File(modF0Path.toString(), 0x1234L, 0x5678L),
+                            NveRuntimeAbi.STATUS_NOT_FOUND, "bootFrame0File rejects non-core module schema hash");
+                }
+                // 5b. A core-only surface (`hot_v1.nve2`) round-trips through file and in-memory bytes.
                 final Path f0Path = tmp.resolve("frame0.nve2");
-                c.eq(sf.saveFrame0File(f0Path.toString(), 0x1234L, 0x5678L), NveRuntimeAbi.STATUS_OK, "saveFrame0File");
+                final ByteBuffer hotV1 = fx.frame("hot_v1.nve2");
+                try (RuntimeSurface coreSf = new RuntimeSurface(10, 360f, 800f, 2f, Runnable::run)) {
+                    c.eq(coreSf.submitFrame(hotV1, hotV1.remaining()), NveRuntimeAbi.STATUS_OK, "submit core-only frame");
+                    c.eq(coreSf.saveFrame0File(f0Path.toString(), 0x1234L, 0x5678L), NveRuntimeAbi.STATUS_OK, "saveFrame0File");
+                }
                 final byte[] f0Bytes = Files.readAllBytes(f0Path);
                 c.that(f0Bytes.length > 0, "frame0.nve2 non-empty");
                 try (RuntimeSurface booter = new RuntimeSurface(8, 360f, 800f, 2f, ownerQueue::add)) {
                     final String[] bootedTitle = new String[1];
                     booter.setFrameConsumer((s, surface) -> {
                         final TableReader text = s.findTable(NveTables.Text.KEY);
-                        final int r = text == null ? -1 : s.rowOf(text, s.resolve(fx.id("title")));
-                        bootedTitle[0] = r < 0 ? null : s.text(text, r, NveTables.Text.TEXT);
+                        if (text != null) {
+                            for (int i = 1; i < s.nodeCapacity(); i++) {
+                                if (!s.isLive(i)) continue;
+                                final int r = s.rowOf(text, i);
+                                if (r >= 0) {
+                                    bootedTitle[0] = s.text(text, r, NveTables.Text.TEXT);
+                                    break;
+                                }
+                            }
+                        }
                     });
                     booter.setEmittedEventConsumer(nvev -> { /* listener active on Frame-0 surface */ });
                     c.eq(booter.bootFrame0File(f0Path.toString(), 0x1234L, 0x5678L),
                             NveRuntimeAbi.STATUS_OK, "bootFrame0File matching metadata");
                     c.that(booter.render(), "render booted Frame-0 file");
                     c.eq(booter.lastError(), "", "Frame-0 render leaves lastError empty");
-                    c.that(bootedTitle[0] != null && !bootedTitle[0].isEmpty(), "Frame-0 file scene live");
+                    c.eq(bootedTitle[0], "generation one", "Frame-0 file scene live");
                     c.eq(booter.bootFrame0Bytes(f0Bytes, 0x9999L, 0x5678L),
                             NveRuntimeAbi.STATUS_NOT_FOUND, "bootFrame0Bytes rejects mismatched buildId");
                     c.eq(booter.bootFrame0Bytes(f0Bytes, 0x1234L, 0x5678L),

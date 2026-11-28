@@ -12,9 +12,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -22,12 +27,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import dev.nve.host.NativeRuntime
 import dev.nve.host.SceneSemantics
 import dev.nve.host.Utf8
+import dev.nve.host.generated.NveRuntimeAbi
 import dev.nve.host.generated.NveTables
 import kotlin.math.ceil
 
@@ -49,9 +57,37 @@ internal fun NveTextStyle.toCompose(density: Density): TextStyle = with(density)
     )
 }
 
+/** Compiled multi-run paragraph → Compose [AnnotatedString] with per-run colors, backgrounds, fonts, and decorations. */
+internal fun List<NveTextRun>.toAnnotatedString(density: Density): AnnotatedString = with(density) {
+    buildAnnotatedString {
+        for (run in this@toAnnotatedString) {
+            val start = length
+            append(run.text)
+            val end = length
+            if (end <= start) continue
+            val decos = ArrayList<TextDecoration>(2)
+            if ((run.decoration and NveTables.Values.TextDecoration.UNDERLINE) != 0) decos.add(TextDecoration.Underline)
+            if ((run.decoration and NveTables.Values.TextDecoration.LINE_THROUGH) != 0) decos.add(TextDecoration.LineThrough)
+            addStyle(
+                SpanStyle(
+                    color = if (run.hidden) Color.Transparent else argb(run.color),
+                    background = if (!run.hidden && (run.background ushr 24) != 0) argb(run.background) else Color.Unspecified,
+                    fontSize = run.fontSize.dp.toSp(),
+                    fontWeight = FontWeight(run.fontWeight.coerceIn(1, 1000)),
+                    fontStyle = if (run.italic) FontStyle.Italic else FontStyle.Normal,
+                    letterSpacing = if (run.letterSpacing != 0f) run.letterSpacing.dp.toSp() else TextUnit.Unspecified,
+                    textDecoration = if (decos.isEmpty()) TextDecoration.None else TextDecoration.combine(decos),
+                ),
+                start,
+                end,
+            )
+        }
+    }
+}
+
 /**
- * Host text measurer over Compose's [TextMeasurer], so runtime layout sizes text exactly as the
- * [androidx.compose.foundation.text.BasicText]s that draw it.
+ * Host text / paragraph measurer over Compose's [TextMeasurer], so runtime layout sizes and
+ * hit-tests single- and multi-run paragraphs identically to the [BasicText]s that draw them.
  */
 class NveComposeTextMeasurer(private val measurer: TextMeasurer, private val density: Density) : NativeRuntime.TextMeasurer {
     override fun measure(text: String, fontSize: Float, fontWeight: Int, maxWidth: Float, out: FloatArray) {
@@ -69,6 +105,169 @@ class NveComposeTextMeasurer(private val measurer: TextMeasurer, private val den
         val widest = (0 until result.lineCount).maxOfOrNull { result.getLineRight(it) - result.getLineLeft(it) } ?: 0f
         out[0] = ceil(widest / density.density)
         out[1] = ceil(result.size.height / density.density)
+    }
+
+    override fun measureParagraph(
+        text: String,
+        runStarts: IntArray,
+        runEnds: IntArray,
+        fontSizes: FloatArray,
+        fontWeights: IntArray,
+        fontStyles: IntArray,
+        letterSpacings: FloatArray,
+        lineHeights: FloatArray,
+        lineHeightUnits: IntArray,
+        maxLines: Int,
+        whiteSpace: Int,
+        wordBreak: Int,
+        overflowWrap: Int,
+        maxWidth: Float,
+        out: FloatArray,
+    ) {
+        if (runStarts.isEmpty()) {
+            measure(text, SceneSemantics.DEFAULT_FONT_SIZE, SceneSemantics.DEFAULT_FONT_WEIGHT, maxWidth, out)
+            return
+        }
+        val (annotated, baseStyle) = buildParagraphAnnotated(
+            text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, letterSpacings, lineHeights, lineHeightUnits,
+        )
+        val noWrap = whiteSpace == NveTables.Values.WhiteSpace.NO_WRAP || whiteSpace == NveTables.Values.WhiteSpace.PRE
+        val maxPx = when {
+            noWrap || maxWidth.isNaN() || maxWidth * density.density >= MAX_CONSTRAINT_PX -> Constraints.Infinity
+            maxWidth <= 0f -> minContentAnnotatedPx(annotated, baseStyle)
+            else -> ceil(maxWidth * density.density).toInt().coerceAtLeast(1)
+        }
+        val result = measurer.measure(
+            annotated,
+            style = baseStyle,
+            softWrap = !noWrap,
+            maxLines = if (maxLines > 0) maxLines else Int.MAX_VALUE,
+            constraints = Constraints(maxWidth = maxPx),
+        )
+        val widest = (0 until result.lineCount).maxOfOrNull { result.getLineRight(it) - result.getLineLeft(it) } ?: 0f
+        out[0] = ceil(widest / density.density)
+        out[1] = ceil(result.size.height / density.density)
+    }
+
+    override fun hitTestParagraph(
+        text: String,
+        runStarts: IntArray,
+        runEnds: IntArray,
+        runNodeIds: IntArray,
+        runFlags: IntArray,
+        fontSizes: FloatArray,
+        fontWeights: IntArray,
+        fontStyles: IntArray,
+        letterSpacings: FloatArray,
+        lineHeights: FloatArray,
+        lineHeightUnits: IntArray,
+        maxLines: Int,
+        whiteSpace: Int,
+        wordBreak: Int,
+        overflowWrap: Int,
+        boxWidth: Float,
+        x: Float,
+        y: Float,
+    ): Int {
+        if (text.isEmpty() || runStarts.isEmpty() || !x.isFinite() || !y.isFinite() || x < 0f || y < 0f) return 0
+        val (annotated, baseStyle) = buildParagraphAnnotated(
+            text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, letterSpacings, lineHeights, lineHeightUnits,
+        )
+        val noWrap = whiteSpace == NveTables.Values.WhiteSpace.NO_WRAP || whiteSpace == NveTables.Values.WhiteSpace.PRE
+        val maxPx = when {
+            noWrap || !boxWidth.isFinite() || boxWidth <= 0f || boxWidth * density.density >= MAX_CONSTRAINT_PX ->
+                Constraints.Infinity
+            else -> ceil(boxWidth * density.density).toInt().coerceAtLeast(1)
+        }
+        val result = measurer.measure(
+            annotated,
+            style = baseStyle,
+            softWrap = !noWrap,
+            maxLines = if (maxLines > 0) maxLines else Int.MAX_VALUE,
+            constraints = Constraints(maxWidth = maxPx),
+        )
+        val xPx = x * density.density
+        val yPx = y * density.density
+        if (result.lineCount == 0 || yPx >= result.size.height.toFloat()) return 0
+        val line = result.getLineForVerticalPosition(yPx)
+        if (line < 0 || line >= result.lineCount) return 0
+        if (yPx < result.getLineTop(line) || yPx >= result.getLineBottom(line)) return 0
+        if (xPx < result.getLineLeft(line) || xPx >= result.getLineRight(line)) return 0
+        var offset = result.getOffsetForPosition(Offset(xPx, yPx))
+        val lineEnd = result.getLineEnd(line, visibleEnd = true)
+        if (offset >= lineEnd && offset > result.getLineStart(line)) offset -= 1
+        if (offset < result.getLineStart(line) || offset >= lineEnd) return 0
+        for (k in runStarts.indices) {
+            if (offset >= runStarts[k] && offset < runEnds[k]) {
+                return if ((runFlags[k] and NveRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0) 0 else runNodeIds[k]
+            }
+        }
+        return 0
+    }
+
+    private fun buildParagraphAnnotated(
+        text: String,
+        runStarts: IntArray,
+        runEnds: IntArray,
+        fontSizes: FloatArray,
+        fontWeights: IntArray,
+        fontStyles: IntArray,
+        letterSpacings: FloatArray,
+        lineHeights: FloatArray,
+        lineHeightUnits: IntArray,
+    ): Pair<AnnotatedString, TextStyle> = with(density) {
+        val baseSize = if (fontSizes[0].isFinite() && fontSizes[0] > 0f) fontSizes[0] else SceneSemantics.DEFAULT_FONT_SIZE
+        val baseLh = resolvedLineHeight(baseSize, lineHeights[0], lineHeightUnits[0])
+        val baseStyle = TextStyle(
+            fontSize = baseSize.dp.toSp(),
+            fontWeight = FontWeight(fontWeights[0].coerceIn(1, 1000)),
+            fontStyle = if (fontStyles[0] != NveTables.Values.FontStyle.NORMAL) FontStyle.Italic else FontStyle.Normal,
+            lineHeight = if (baseLh > 0f) baseLh.dp.toSp() else TextUnit.Unspecified,
+        )
+        val annotated = buildAnnotatedString {
+            append(text)
+            for (k in runStarts.indices) {
+                val start = runStarts[k].coerceIn(0, text.length)
+                val end = runEnds[k].coerceIn(start, text.length)
+                if (end <= start) continue
+                val fs = if (fontSizes[k].isFinite() && fontSizes[k] > 0f) fontSizes[k] else SceneSemantics.DEFAULT_FONT_SIZE
+                val ls = if (letterSpacings[k].isFinite() && letterSpacings[k] != 0f) letterSpacings[k].dp.toSp() else TextUnit.Unspecified
+                addStyle(
+                    SpanStyle(
+                        fontSize = fs.dp.toSp(),
+                        fontWeight = FontWeight(fontWeights[k].coerceIn(1, 1000)),
+                        fontStyle = if (fontStyles[k] != NveTables.Values.FontStyle.NORMAL) FontStyle.Italic else FontStyle.Normal,
+                        letterSpacing = ls,
+                    ),
+                    start,
+                    end,
+                )
+            }
+        }
+        annotated to baseStyle
+    }
+
+    private fun resolvedLineHeight(fontSize: Float, lh: Float, unit: Int): Float {
+        if (!lh.isFinite() || lh <= 0f) return 0f
+        return when (unit) {
+            NveRuntimeAbi.LINE_HEIGHT_POINTS -> lh
+            NveRuntimeAbi.LINE_HEIGHT_PERCENT -> fontSize * lh / 100f
+            else -> 0f
+        }
+    }
+
+    private fun minContentAnnotatedPx(text: AnnotatedString, style: TextStyle): Int {
+        var widest = 1
+        var start = 0
+        for (i in 0..text.length) {
+            if (i == text.length || text[i].isWhitespace()) {
+                if (i > start) {
+                    widest = maxOf(widest, measurer.measure(text.subSequence(start, i), style).size.width)
+                }
+                start = i + 1
+            }
+        }
+        return widest
     }
 
     private fun minContentPx(text: String, style: TextStyle): Int {

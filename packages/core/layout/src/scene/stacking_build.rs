@@ -155,6 +155,7 @@ impl StackingPlan {
             let id = frame.id;
             if frame.depth as usize > MAX_TREE_DEPTH
                 || !store.is_live(id)
+                || store.is_inline(id)
                 || style.is_display_none(store, id)
             {
                 continue;
@@ -269,7 +270,11 @@ impl StackingPlan {
                 scope_flags |= SCOPE_IS_STICKY;
             }
 
-            let children = store.children(id);
+            let children = if store.is_inline_context_root(id) {
+                &[][..]
+            } else {
+                store.children(id)
+            };
             let (next_sc, next_inflow) = if frame.is_root_of_pass {
                 let s = self.alloc_scope(StackingScope {
                     node_id: id,

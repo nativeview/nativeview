@@ -23,6 +23,7 @@ mod id;
 mod inherited;
 mod node_mut;
 mod node_ref;
+mod node_row;
 mod resource;
 mod resource_ingress;
 mod row;
@@ -63,7 +64,8 @@ pub use row_patch::{
     WordOpsIter, MAX_PATCH_TABLES, WORD_OP_RESOURCE, WORD_OP_SCALAR,
 };
 pub use span_pool::{class_cap, ChildSpan, Span, SpanPool, StrArena, StrSpan};
-pub use store::{NodeRow, NodeStore};
+pub use node_row::{NodeRow, INLINE, LIVE};
+pub use store::NodeStore;
 pub use store_types::{RealizationOrder, StoreStats, TableStorage};
 pub use table::{
     desc, slot_of, tables_schema_hash, HasEvents, NveTable, Prop, RegistryError, Res, ResProp,

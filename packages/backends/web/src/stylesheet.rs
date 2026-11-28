@@ -309,6 +309,11 @@ pub fn resolve_store_node_style(
         out.classes.push_str("nve nve-r");
     } else {
         out.classes.push_str("nve");
+        if store.is_inline(id) {
+            out.classes.push_str(" nve-i");
+        } else if store.is_inline_context_root(id) && !store.children(id).is_empty() {
+            out.classes.push_str(" nve-p");
+        }
     }
     // Scroll-container marker: snapshot restore, hydration DSD promotion, and `wasm_snapshot`
     // locate scroll offsets via `.nve-s` in DOM order. `nve-sy` / `nve-sx` name the scrolling

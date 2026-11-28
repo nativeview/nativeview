@@ -1,17 +1,18 @@
-//! Aliasing-sound FFI measure context (`RawMeasureState`), panic-safe `rust_measure_callback`,
-//! and CSS Flexbox §4.5 scroll-container intrinsic-size helper for [`crate::YogaLayoutEngine`].
+//! Zero-copy scoped FFI measure hook (`YogaMeasureHook` + `ActiveYogaMeasureScope`), panic-safe
+//! `rust_measure_callback`, and CSS Flexbox §4.5 scroll-container intrinsic-size helper for
+//! [`crate::YogaLayoutEngine`].
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::ptr::{NonNull, addr_of, addr_of_mut};
-use std::sync::Arc;
+use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use nve_layout::{MAX_TREE_DEPTH, ParagraphStore, TextMeasurer};
+use nve_store::{NodeId, NodeStore, NveTable};
 use nve_tables::tables::{
     FlexDirection, Layout, Overflow, Scroll, ScrollAxes, TextContent, Typography, Visual,
 };
-use nve_layout::{MAX_TREE_DEPTH, TextMeasurer, TextStyle};
-use nve_store::{NodeId, NodeStore, NveTable};
 
 use crate::ffi::{
     NveYogaMeasureHook, YGNodeRef, nve_yg_node_detach_and_clear, nve_yg_node_free,
@@ -20,64 +21,60 @@ use crate::ffi::{
 
 pub(crate) struct YogaNodeEntry {
     pub(crate) yg_node: YGNodeRef,
-    pub(crate) is_text: bool,
+    pub(crate) is_paragraph: bool,
     pub(crate) measure_attached: bool,
     pub(crate) shrink_preserved: bool,
     pub(crate) synced_epoch: u32,
     pub(crate) children_synced_epoch: u32,
-    pub(crate) measure_state: Option<RawMeasureState>,
+    pub(crate) measure_hook: Option<YogaMeasureHook>,
 }
 
 impl YogaNodeEntry {
     pub(crate) fn new(yg_node: YGNodeRef) -> Self {
         Self {
             yg_node,
-            is_text: false,
+            is_paragraph: false,
             measure_attached: false,
             shrink_preserved: false,
             synced_epoch: 0,
             children_synced_epoch: 0,
-            measure_state: None,
+            measure_hook: None,
         }
     }
 
-    pub(crate) fn attach_measure_hook(
-        &mut self,
-        measurer: &Arc<dyn TextMeasurer>,
-        panicked: &Arc<AtomicBool>,
-    ) {
-        let state = self
-            .measure_state
-            .get_or_insert_with(|| RawMeasureState::new(Arc::clone(measurer), Arc::clone(panicked)));
-        let hook_ptr = state.hook_ptr();
-        // SAFETY: `self.yg_node` is a live owned Yoga node and `hook_ptr` points into the
-        // heap-allocated `RawMeasureState` owned by `self` (detached before free).
+    pub(crate) fn attach_measure_hook(&mut self, id: NodeId) {
+        let hook = self
+            .measure_hook
+            .get_or_insert_with(|| YogaMeasureHook::new(id));
+        let hook_ptr = hook.hook_ptr();
+        // SAFETY: `self.yg_node` is a live owned Yoga node and `hook_ptr` points to a stable
+        // `NveYogaMeasureHook` owned by `self` (detached before free).
         self.measure_attached = unsafe { nve_yg_node_set_measure_hook(self.yg_node, hook_ptr) };
     }
 
     pub(crate) fn detach_and_free_measure_state(&mut self) {
         // SAFETY: `self.yg_node` is a live owned Yoga node; clearing hook before freeing
-        // `measure_state` ensures Yoga never dereferences freed user_data.
+        // `measure_hook` ensures Yoga never dereferences freed memory.
         unsafe {
             let _ = nve_yg_node_set_measure_hook(self.yg_node, std::ptr::null_mut());
         }
         self.measure_attached = false;
-        if let Some(state) = self.measure_state.take() {
+        if let Some(hook) = self.measure_hook.take() {
             // SAFETY: Hook and context were cleared above.
-            unsafe { state.free_after_detach() };
+            unsafe { hook.free_after_detach() };
         }
     }
 
     pub(crate) fn detach_and_free_node(mut self) {
         // SAFETY: `self.yg_node` is exclusively owned, detached before free, and freed before
-        // `self.measure_state` is reclaimed.
+        // `self.measure_hook` is reclaimed.
         unsafe {
             nve_yg_node_detach_and_clear(self.yg_node);
             nve_yg_node_free(self.yg_node);
         }
-        if let Some(state) = self.measure_state.take() {
+        if let Some(hook) = self.measure_hook.take() {
             // SAFETY: `yg_node` was detached and freed above.
-            unsafe { state.free_after_detach() };
+            unsafe { hook.free_after_detach() };
         }
     }
 }
@@ -116,75 +113,82 @@ pub(crate) fn typography_measure_word_mask(layout_effect: u8) -> u32 {
 const MEASURE_MODE_EXACTLY: u8 = 1;
 const MEASURE_MODE_AT_MOST: u8 = 2;
 
-pub(crate) struct MeasurePayload {
-    pub(crate) text: String,
-    /// The node's resolved typography (owned family: the store may change between passes).
-    pub(crate) style: TextStyle<String>,
-    pub(crate) measurer: Arc<dyn TextMeasurer>,
-    pub(crate) panicked: Arc<AtomicBool>,
-}
+/// Heap-pinned 16-byte Yoga measure hook carrying only the paragraph root's raw `NodeId` in
+/// `user_data` (zero per-node `String`, `TextStyle`, or `Arc` allocations).
+pub(crate) struct YogaMeasureHook(NonNull<NveYogaMeasureHook>);
 
-#[repr(C)]
-struct BoxedMeasureState {
-    hook: NveYogaMeasureHook,
-    payload: MeasurePayload,
-}
-
-/// Raw-pointer owned measure context stored beside each text `YGNodeRef`.
-///
-/// Allocated once via `Box::into_raw` and never re-wrapped in `Box`/`&mut BoxedMeasureState`
-/// while Yoga holds `hook_ptr()` in `YGNodeSetContext`. Every Rust mutation derives its pointer
-/// from `hook.user_data` (the exact same `SharedReadWrite` tag handed to Yoga), keeping both
-/// Stacked Borrows and Tree Borrows sound across FFI callbacks. Reclaimed via `Box::from_raw`
-/// strictly in [`Self::free_after_detach`] after Yoga's hook/context has been cleared.
-pub(crate) struct RawMeasureState(NonNull<BoxedMeasureState>);
-
-impl RawMeasureState {
-    pub(crate) fn new(measurer: Arc<dyn TextMeasurer>, panicked: Arc<AtomicBool>) -> Self {
-        let raw = Box::into_raw(Box::new(BoxedMeasureState {
-            hook: NveYogaMeasureHook {
-                callback: rust_measure_callback,
-                user_data: std::ptr::null_mut(),
-            },
-            payload: MeasurePayload {
-                text: String::new(),
-                style: TextStyle::default(),
-                measurer,
-                panicked,
-            },
+impl YogaMeasureHook {
+    pub(crate) fn new(id: NodeId) -> Self {
+        let raw = Box::into_raw(Box::new(NveYogaMeasureHook {
+            callback: rust_measure_callback,
+            user_data: (id.raw() as usize) as *mut c_void,
         }));
-        // SAFETY: `raw` is a fresh unique heap allocation; deriving `payload_ptr` via
-        // `addr_of_mut!` after `Box::into_raw` avoids creating any `&mut BoxedMeasureState`.
-        unsafe {
-            let payload_ptr = addr_of_mut!((*raw).payload).cast::<c_void>();
-            addr_of_mut!((*raw).hook.user_data).write(payload_ptr);
-            Self(NonNull::new_unchecked(raw))
-        }
+        // SAFETY: `Box::into_raw` always returns a non-null aligned pointer.
+        Self(unsafe { NonNull::new_unchecked(raw) })
     }
 
     #[inline]
     pub(crate) fn hook_ptr(&self) -> *mut NveYogaMeasureHook {
-        // SAFETY: `self.0` points to a live allocation; `addr_of_mut!` only projects to `hook`.
-        unsafe { addr_of_mut!((*self.0.as_ptr()).hook) }
-    }
-
-    /// Runs `f` on the payload while Yoga is NOT inside `calculate_layout`.
-    #[inline]
-    pub(crate) fn with_payload_mut<R>(&mut self, f: impl FnOnce(&mut MeasurePayload) -> R) -> R {
-        // SAFETY: No Yoga layout call is active (`&mut self` on `YogaLayoutEngine`). Reading
-        // `hook.user_data` via `addr_of!` and deriving `&mut MeasurePayload` from it preserves
-        // `user_data`'s `SharedReadWrite` tag in Stacked Borrows without touching `hook`.
-        let payload = unsafe {
-            let ptr = addr_of!((*self.0.as_ptr()).hook.user_data).read();
-            &mut *(ptr.cast::<MeasurePayload>())
-        };
-        f(payload)
+        self.0.as_ptr()
     }
 
     /// Reclaims the allocation ONLY after Yoga's measure hook/context has been detached.
     pub(crate) unsafe fn free_after_detach(self) {
-        // SAFETY: Caller guarantees Yoga no longer references `hook` or `user_data`.
+        // SAFETY: Caller guarantees Yoga no longer references `self.0`.
         unsafe { drop(Box::from_raw(self.0.as_ptr())) };
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ActiveMeasureCtx {
+    store: *const NodeStore,
+    paragraphs: *const ParagraphStore,
+    measurer: *const dyn TextMeasurer,
+    panicked: *const AtomicBool,
+}
+
+thread_local! {
+    static ACTIVE_MEASURE_CTX: Cell<Option<ActiveMeasureCtx>> = const { Cell::new(None) };
+}
+
+/// Scoped RAII guard installing zero-copy `&NodeStore` + `&ParagraphStore` + `&dyn TextMeasurer`
+/// for the synchronous duration of `nve_yg_node_calculate_layout` / `nve_yg_node_measure_layout`.
+pub(crate) struct ActiveYogaMeasureScope<'a> {
+    prev: Option<ActiveMeasureCtx>,
+    _lifetime: core::marker::PhantomData<&'a ()>,
+}
+
+impl<'a> ActiveYogaMeasureScope<'a> {
+    #[inline]
+    pub(crate) fn enter(
+        store: &'a NodeStore,
+        paragraphs: &'a ParagraphStore,
+        measurer: &'a dyn TextMeasurer,
+        panicked: &'a AtomicBool,
+    ) -> Self {
+        // Transmute trait object lifetime to `'static` strictly for the duration of this guard;
+        // `Drop` unconditionally restores `prev` before `'a` ends.
+        // SAFETY: `ActiveMeasureCtx` is never observed after `Drop` of `ActiveYogaMeasureScope<'a>`,
+        // which is bound to `'a`.
+        let measurer_ptr: *const (dyn TextMeasurer + 'static) =
+            unsafe { core::mem::transmute::<*const (dyn TextMeasurer + 'a), _>(measurer) };
+        let ctx = ActiveMeasureCtx {
+            store: store as *const NodeStore,
+            paragraphs: paragraphs as *const ParagraphStore,
+            measurer: measurer_ptr,
+            panicked: panicked as *const AtomicBool,
+        };
+        let prev = ACTIVE_MEASURE_CTX.with(|cell| cell.replace(Some(ctx)));
+        Self {
+            prev,
+            _lifetime: core::marker::PhantomData,
+        }
+    }
+}
+
+impl Drop for ActiveYogaMeasureScope<'_> {
+    fn drop(&mut self) {
+        ACTIVE_MEASURE_CTX.with(|cell| cell.set(self.prev));
     }
 }
 
@@ -197,37 +201,67 @@ extern "C" fn rust_measure_callback(
     out_width: *mut f32,
     out_height: *mut f32,
 ) {
-    if user_data.is_null() || out_width.is_null() || out_height.is_null() {
+    if out_width.is_null() || out_height.is_null() {
         return;
     }
-    // SAFETY: `user_data` points to `MeasurePayload` inside a live `RawMeasureState` owned by
-    // the attached `YGNode`, and no mutable access runs concurrently during `calculate_layout`.
-    let payload = unsafe { &*(user_data.cast::<MeasurePayload>()) };
+    let Some(ctx) = ACTIVE_MEASURE_CTX.with(Cell::get) else {
+        // SAFETY: `out_width` and `out_height` are non-null pointers checked above.
+        unsafe {
+            *out_width = 0.0;
+            *out_height = 0.0;
+        }
+        return;
+    };
+    let id = NodeId::from_raw_or_null(user_data as usize as u32);
+    // SAFETY: `ActiveYogaMeasureScope` holds shared borrows of `store`, `paragraphs`, `measurer`,
+    // and `panicked` for the entire synchronous Yoga layout call on this thread.
+    let (store, paragraphs, measurer, panicked) = unsafe {
+        (
+            &*ctx.store,
+            &*ctx.paragraphs,
+            &*ctx.measurer,
+            &*ctx.panicked,
+        )
+    };
+
     let result = catch_unwind(AssertUnwindSafe(|| {
+        let Some(para_view) = paragraphs.paragraph_view(store, id) else {
+            return (0.0f32, 0.0f32);
+        };
+        if para_view.text.len == 0 || para_view.run_count == 0 {
+            return (0.0f32, 0.0f32);
+        }
         let max_width = match width_mode {
             MEASURE_MODE_EXACTLY | MEASURE_MODE_AT_MOST if width.is_finite() => {
                 Some(width.max(0.0))
             }
             _ => None,
         };
-        let (measured_w, measured_h) =
-            payload
-                .measurer
-                .measure(&payload.text, &payload.style.borrowed(), max_width);
+        let (measured_w, measured_h) = measurer.measure_paragraph(&para_view, max_width);
+        let safe_w = if measured_w.is_finite() && measured_w >= 0.0 {
+            measured_w
+        } else {
+            0.0
+        };
+        let safe_h = if measured_h.is_finite() && measured_h >= 0.0 {
+            measured_h
+        } else {
+            0.0
+        };
         let final_w = match width_mode {
             MEASURE_MODE_EXACTLY if width.is_finite() => width.max(0.0),
-            _ => measured_w,
+            _ => safe_w,
         };
         let final_h = match height_mode {
             MEASURE_MODE_EXACTLY if height.is_finite() => height.max(0.0),
-            _ => measured_h,
+            _ => safe_h,
         };
         (final_w, final_h)
     }));
     let (w, h) = match result {
         Ok(dims) => dims,
         Err(_) => {
-            payload.panicked.store(true, Ordering::Release);
+            panicked.store(true, Ordering::Release);
             (0.0, 0.0)
         }
     };
@@ -240,10 +274,7 @@ extern "C" fn rust_measure_callback(
 }
 
 /// Returns `true` when `id` is an auto-sized, visible-overflow child along a scroll container's
-/// scrolling main axis. Per CSS Flexbox §4.5, such an item's automatic minimum size equals its
-/// wrapped content size so it must not shrink inside the scroll viewport; Yoga's vertical
-/// min-content walk omits cross-axis wrapping and gaps, so we preserve CSS semantics via
-/// `flex_shrink = 0.0` (matching React Native `<ScrollView>` content containers).
+/// scrolling main axis.
 pub(crate) fn preserve_scroll_child_intrinsic_size(store: &NodeStore, id: NodeId) -> bool {
     let Some(parent) = store.parent(id) else {
         return false;
@@ -253,16 +284,14 @@ pub(crate) fn preserve_scroll_child_intrinsic_size(store: &NodeStore, id: NodeId
         .map_or(FlexDirection::Column, |l| l.flex_direction());
     let is_col = matches!(p_dir, FlexDirection::Column | FlexDirection::ColumnReverse);
     // Avoid disabling shrink on wrapping text children inside horizontal `Row` containers.
-    if !is_col && store.has::<TextContent>(id) {
+    if !is_col && (store.is_inline_context_root(id) || store.has::<TextContent>(id)) {
         return false;
     }
-    let has_scroll_table = store.try_row::<Scroll>(parent).is_some_and(|s| {
-        match s.axes() {
-            ScrollAxes::Vertical => is_col,
-            ScrollAxes::Horizontal => !is_col,
-            ScrollAxes::Both => true,
-            ScrollAxes::None => false,
-        }
+    let has_scroll_table = store.try_row::<Scroll>(parent).is_some_and(|s| match s.axes() {
+        ScrollAxes::Vertical => is_col,
+        ScrollAxes::Horizontal => !is_col,
+        ScrollAxes::Both => true,
+        ScrollAxes::None => false,
     });
     let scroll_main = has_scroll_table
         || store.try_row::<Visual>(parent).is_some_and(|p_vis| {

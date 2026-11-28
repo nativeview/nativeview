@@ -57,15 +57,11 @@ void runRuntimeIngress(Check c) {
   c.eq(batchOffset((b) => b.eventCount = 1), 2 * _ptr, 'NveEventBatch.eventCount');
   c.eq(batchOffset((b) => b.bytesLen = 1), 2 * _ptr + 4, 'NveEventBatch.bytesLen');
   final viewSize = ffi.sizeOf<NveSceneView>();
-  // 56 + 10 pointers is a multiple of 8 on both data models: no tail padding after `moved_indices`.
-  c.eq(viewSize, 56 + 10 * _ptr, 'NveSceneView size (136 on 64-bit, 96 on 32-bit)');
-  // The measurer's style: fixed scalars, then the family slice at 24 on every data model.
-  c.eq(ffi.sizeOf<NveRuntimeTextStyle>(), 24 + ffi.sizeOf<NveStrSlice>(), 'NveRuntimeTextStyle size');
-  c.eq(
-      _offsetOf<NveRuntimeTextStyle>(
-          ffi.sizeOf<NveRuntimeTextStyle>(), (s) => s.ref.fontFamily.ptr = ffi.Pointer.fromAddress(0x10), _ptr),
-      24,
-      'NveRuntimeTextStyle.font_family @24');
+  // 72 + 14 pointers is a multiple of 8 on both data models: no tail padding after `paragraph_text`.
+  c.eq(viewSize, 72 + 14 * _ptr, 'NveSceneView size (184 on 64-bit, 128 on 32-bit)');
+  c.eq(ffi.sizeOf<NveTextRun>(), nveTextRunSize, 'NveTextRun size (48 B)');
+  c.eq(ffi.sizeOf<NveParagraphSpan>(), nveParagraphSpanSize, 'NveParagraphSpan size (32 B)');
+  c.eq(ffi.sizeOf<NveTextParagraphView>(), 16 + 2 * ffi.sizeOf<NveStrSlice>() + _ptr, 'NveTextParagraphView size');
   int viewOffset(void Function(NveSceneView v) write, [int width = 4]) =>
       _offsetOf<NveSceneView>(viewSize, (p) => write(p.ref), width);
   c.eq(viewOffset((v) => v.schemaHash = 1, 8), 0, 'schema_hash @0');
@@ -76,12 +72,19 @@ void runRuntimeIngress(Check c) {
   c.eq(viewOffset((v) => v.sceneEpoch = 1), 44, 'scene_epoch @44');
   c.eq(viewOffset((v) => v.dirtyResourceCount = 1), 48, 'dirty_resource_count @48');
   c.eq(viewOffset((v) => v.movedCount = 1), 52, 'moved_count @52');
+  c.eq(viewOffset((v) => v.paragraphCount = 1), 56, 'paragraph_count @56');
+  c.eq(viewOffset((v) => v.paragraphRunCount = 1), 60, 'paragraph_run_count @60');
+  c.eq(viewOffset((v) => v.paragraphTextLen = 1), 64, 'paragraph_text_len @64');
   final p = ffi.Pointer<ffi.Uint32>.fromAddress(0x10);
-  c.eq(viewOffset((v) => v.rows = p.cast(), _ptr), 56, 'rows @56');
-  c.eq(viewOffset((v) => v.tables = p.cast(), _ptr), 56 + 6 * _ptr, 'tables');
-  c.eq(viewOffset((v) => v.scrollOffsets = p.cast(), _ptr), 56 + 7 * _ptr, 'scroll_offsets');
-  c.eq(viewOffset((v) => v.dirtyResources = p.cast(), _ptr), 56 + 8 * _ptr, 'dirty_resources');
-  c.eq(viewOffset((v) => v.movedIndices = p.cast(), _ptr), 56 + 9 * _ptr, 'moved_indices is last');
+  c.eq(viewOffset((v) => v.rows = p.cast(), _ptr), 72, 'rows @72');
+  c.eq(viewOffset((v) => v.tables = p.cast(), _ptr), 72 + 6 * _ptr, 'tables');
+  c.eq(viewOffset((v) => v.scrollOffsets = p.cast(), _ptr), 72 + 7 * _ptr, 'scroll_offsets');
+  c.eq(viewOffset((v) => v.dirtyResources = p.cast(), _ptr), 72 + 8 * _ptr, 'dirty_resources');
+  c.eq(viewOffset((v) => v.movedIndices = p.cast(), _ptr), 72 + 9 * _ptr, 'moved_indices');
+  c.eq(viewOffset((v) => v.nodeToParagraph = p.cast(), _ptr), 72 + 10 * _ptr, 'node_to_paragraph');
+  c.eq(viewOffset((v) => v.paragraphs = p.cast(), _ptr), 72 + 11 * _ptr, 'paragraphs');
+  c.eq(viewOffset((v) => v.paragraphRuns = p.cast(), _ptr), 72 + 12 * _ptr, 'paragraph_runs');
+  c.eq(viewOffset((v) => v.paragraphText = p.cast(), _ptr), 72 + 13 * _ptr, 'paragraph_text is last');
   c.eq(_offsetOf<NveScrollOffset>(12, (s) => s.ref.y = 1, 4), 8, 'NveScrollOffset.y @8');
   int tableOffset(void Function(NveTableView t) write, [int width = 4]) =>
       _offsetOf<NveTableView>(ffi.sizeOf<NveTableView>(), (t) => write(t.ref), width);
@@ -131,7 +134,7 @@ void runRuntimeIngress(Check c) {
   c.eq(measureOffset((m) => m.firstBaseline = 1), 8, 'measure.first_baseline @8');
   c.eq(measureOffset((m) => m.lastBaseline = 1), 12, 'measure.last_baseline @12');
   c.eq(apiOffset((a) => a.create = p.cast()), 16, 'api.create is slot 0');
-  c.eq(apiOffset((a) => a.setTextMeasurer = p.cast()), 16 + 4 * _ptr, 'api.set_text_measurer is slot 4');
+  c.eq(apiOffset((a) => a.setParagraphMeasurer = p.cast()), 16 + 4 * _ptr, 'api.set_paragraph_measurer is slot 4');
   c.eq(apiOffset((a) => a.lastError = p.cast()), 16 + 27 * _ptr, 'api.last_error is slot 27');
   c.eq(apiOffset((a) => a.measureSurface = p.cast()), 16 + 28 * _ptr, 'api.measure_surface is slot 28');
   c.eq(apiOffset((a) => a.publishHostChannel = p.cast()), 16 + (nveRuntimeApiSlotCount - 1) * _ptr, 'api.publish_host_channel is last');

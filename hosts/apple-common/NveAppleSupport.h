@@ -127,6 +127,7 @@ struct NodeView {
   NodeStyle style{};
   NodeSemantics semantics{};
   std::string text;      // leaf text, or the text-input value
+  NSAttributedString * _Nullable attributed_text{nil};  // multi-run / styled paragraph text when present
   bool interactive{false};
   uint32_t image_resource{0u};
   ImageResizeMode image_fit{ImageResizeMode::Cover};
@@ -148,9 +149,8 @@ NvePlatformFont *_Nonnull platform_font(
     bool italic,
     std::string_view font_family = {});
 
-/// Converts `NodeStyle` or `NveRuntimeTextStyle` into the shared `TextSpec`.
+/// Converts `NodeStyle` into the shared `TextSpec`.
 TextSpec text_spec_from_style(const NodeStyle &style) noexcept;
-TextSpec text_spec_from_runtime_style(const NveRuntimeTextStyle &style) noexcept;
 
 /// Resolved `NSLineBreakMode` for `spec` (matching `nve::host::text_wrap` / `min_content_wrap`).
 NSLineBreakMode line_break_mode_for(const TextSpec &spec, bool for_min_content = false) noexcept;
@@ -162,13 +162,25 @@ NSDictionary<NSAttributedStringKey, id> *_Nonnull text_attributes(
     bool include_color,
     bool for_min_content = false);
 
-/// Shared attributed string for painting labels identically to `native_text_measure`.
+/// Shared attributed string for painting single-style labels identically to `native_paragraph_measure`.
 NSAttributedString *_Nonnull attributed_text(std::string_view text, const TextSpec &spec);
 
-/// `NveRuntimeMeasureTextFn` for runtime layout using the exact same `text_attributes` /
-/// `platform_font` / `NSLayoutManager` (`max_lines`) / wrap rules as AppKit & UIKit labels.
-void native_text_measure(void *_Nullable ctx, NveStrSlice text, const NveRuntimeTextStyle *_Nonnull style,
-                         float max_width, float *_Nonnull out_width, float *_Nonnull out_height);
+/// Builds a painted `NSAttributedString` for `para` with per-run font/family, color, background,
+/// decoration, kerning, line height, and alignment (`HIDDEN` runs render transparent).
+NSAttributedString * _Nullable attributed_string_for_paragraph(const NveTextParagraphView &para);
+
+/// `NveRuntimeMeasureParagraphFn` for runtime layout: builds an attributed string from
+/// `NveTextParagraphView`'s runs with per-run fonts (`font_family`, size, CSS weight, italic via
+/// `platform_font`), kerning, line heights, `max_lines` (`NSLayoutManager`), and CSS wrap rules
+/// (`nve::host::text_wrap` / `min_content_wrap`; macOS adds `NSTextFieldCell`'s 4pt inset).
+void native_paragraph_measure(void *_Nullable ctx, const NveTextParagraphView *_Nonnull para,
+                              float max_width, float *_Nonnull out_width, float *_Nonnull out_height);
+
+/// `NveRuntimeHitTestParagraphFn` for runtime hit-testing: resolves `(x, y)` (paragraph-local)
+/// to the owning inline run's `NodeId` via CoreText line hit-testing, skipping `HIDDEN` runs and
+/// returning `0` on trailing whitespace or outside ink bounds.
+uint32_t native_paragraph_hit_test(void *_Nullable ctx, const NveTextParagraphView *_Nonnull para,
+                                   float box_width, float x, float y);
 
 /// Parsed components of an `nve://pair?...` deep link (preserving canonical TLS `cert_hash` and
 /// `quic`/`wss` query parameters intact in `endpoint`).

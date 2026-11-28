@@ -596,6 +596,26 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                     self.text_engine,
                     self.ops,
                 );
+            } else if let Some(para) = crate::retained::paragraph_arena::build_oracle_paragraph(
+                self.store,
+                self.layout_tree,
+                self.focus,
+                self.frame_hooks,
+                id,
+                rt,
+            ) {
+                let (cl, ct, cr, cb) =
+                    nve_layout::paragraph_content_insets(self.store, id, rect.width);
+                let content_rect = LayoutRect {
+                    x: rect.x + cl,
+                    y: rect.y + ct,
+                    width: (rect.width - cl - cr).max(0.0),
+                    height: (rect.height - ct - cb).max(0.0),
+                };
+                self.ops.push(PaintOp::DrawParagraph {
+                    rect: content_rect,
+                    paragraph: std::sync::Arc::new(para),
+                });
             } else if let Some(tc) = self.store.try_row::<TextContent>(id) {
                 let text = tc.text();
                 if !text.is_empty() && rt.font_size > 0.0 && rt.text_color.a > 0 {

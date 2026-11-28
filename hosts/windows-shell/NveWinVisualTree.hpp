@@ -70,11 +70,27 @@ struct TextPaint {
   uint8_t text_decoration = 0u;
 
   [[nodiscard]] static TextPaint from(const host::TextStyle& s);
-  /// The runtime measurer's resolved typography (no colour / alignment / decoration: they do
-  /// not change the measured size).
-  [[nodiscard]] static TextPaint from(const NveRuntimeTextStyle& s);
+  /// Resolved typography from a paragraph view + primary run (no colour / alignment / decoration).
+  [[nodiscard]] static TextPaint from(const NveTextParagraphView& para, const NveTextRun& run);
   [[nodiscard]] host::TextWrap wrap() const noexcept { return host::text_wrap(white_space, word_break, overflow_wrap); }
   friend bool operator==(const TextPaint&, const TextPaint&) = default;
+};
+
+/// Owned per-run style of a multi-run paragraph (copied while the scene guard is held).
+struct WinTextRun {
+  uint32_t text_off = 0u;
+  uint32_t text_len = 0u;
+  uint32_t color = 0xFF000000u;
+  uint32_t bg_color = 0u;
+  float font_size = 16.0f;
+  float letter_spacing = 0.0f;
+  uint16_t font_weight = 400u;
+  uint8_t font_style = NVE_FONT_STYLE_NORMAL;
+  uint8_t text_decoration = 0u;
+  uint8_t flags = 0u;
+  std::string font_family;
+
+  friend bool operator==(const WinTextRun&, const WinTextRun&) = default;
 };
 
 /// Owned `nve.res.image_src`: a URL or encoded bytes, plus a stable cache key (the URL, or
@@ -114,6 +130,7 @@ struct WinNodeVisual {
   float shadow_reach = 0.0f;  // how far outer shadows paint beyond the rect
   TextPaint text_style;
   std::string text;
+  std::vector<WinTextRun> text_runs;  // non-empty for multi-run / richly-styled paragraphs
   uint32_t shadows_res = 0u;  // resource ids last decoded (re-read only when changed or republished)
   uint32_t image_res = 0u;
   uint32_t canvas_res = 0u;

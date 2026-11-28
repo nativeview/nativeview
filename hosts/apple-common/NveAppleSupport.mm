@@ -13,6 +13,7 @@
 #include <cmath>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace nve::apple {
 
@@ -163,15 +164,17 @@ NSTextAlignment text_alignment_for(uint32_t align) noexcept {
   }
 }
 
-CGSize text_bounds(NSString *str, NSDictionary<NSAttributedStringKey, id> *attrs, CGFloat limit, uint32_t max_lines) {
+CGSize attr_text_bounds(NSAttributedString *attrStr, CGFloat limit, uint32_t max_lines) {
   if (max_lines > 0u) {
-    NSTextStorage *storage = [[NSTextStorage alloc] initWithString:str attributes:attrs];
+    NSTextStorage *storage = [[NSTextStorage alloc] initWithAttributedString:attrStr];
     NSLayoutManager *lm = [[NSLayoutManager alloc] init];
     NSTextContainer *tc = [[NSTextContainer alloc] initWithSize:CGSizeMake(limit, CGFLOAT_MAX)];
     tc.lineFragmentPadding = 0.0;
     tc.maximumNumberOfLines = static_cast<NSUInteger>(max_lines);
-    NSParagraphStyle *para = attrs[NSParagraphStyleAttributeName];
-    if (para != nil) tc.lineBreakMode = para.lineBreakMode;
+    if (attrStr.length > 0u) {
+      NSParagraphStyle *para = [attrStr attribute:NSParagraphStyleAttributeName atIndex:0u effectiveRange:nil];
+      if (para != nil) tc.lineBreakMode = para.lineBreakMode;
+    }
     [lm addTextContainer:tc];
     [storage addLayoutManager:lm];
     [lm ensureLayoutForTextContainer:tc];
@@ -179,9 +182,9 @@ CGSize text_bounds(NSString *str, NSDictionary<NSAttributedStringKey, id> *attrs
   }
   constexpr NSStringDrawingOptions kOptions = NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading;
 #if TARGET_OS_OSX
-  return [str boundingRectWithSize:NSMakeSize(limit, CGFLOAT_MAX) options:kOptions attributes:attrs].size;
+  return [attrStr boundingRectWithSize:NSMakeSize(limit, CGFLOAT_MAX) options:kOptions].size;
 #else
-  return [str boundingRectWithSize:CGSizeMake(limit, CGFLOAT_MAX) options:kOptions attributes:attrs context:nil].size;
+  return [attrStr boundingRectWithSize:CGSizeMake(limit, CGFLOAT_MAX) options:kOptions context:nil].size;
 #endif
 }
 
@@ -259,25 +262,6 @@ TextSpec text_spec_from_style(const NodeStyle &style) noexcept {
   };
 }
 
-TextSpec text_spec_from_runtime_style(const NveRuntimeTextStyle &style) noexcept {
-  return TextSpec{
-      .font_family = host::str_view(style.font_family),
-      .font_size = style.font_size,
-      .font_weight = style.font_weight,
-      .italic = style.font_style != NVE_FONT_STYLE_NORMAL,
-      .letter_spacing = style.letter_spacing,
-      .line_height_unit = style.line_height_unit,
-      .line_height = style.line_height,
-      .max_lines = style.max_lines,
-      .text_align = NVE_TEXT_ALIGN_START,
-      .text_decoration = 0u,
-      .white_space = style.white_space,
-      .word_break = style.word_break,
-      .overflow_wrap = style.overflow_wrap,
-      .text_rgba = 0xFF000000u,
-  };
-}
-
 NSLineBreakMode line_break_mode_for(const TextSpec &spec, bool for_min_content) noexcept {
   const host::TextWrap wrap = host::text_wrap(spec.white_space, spec.word_break, spec.overflow_wrap);
   const host::TextWrap probe = for_min_content ? host::min_content_wrap(wrap) : wrap;
@@ -320,46 +304,153 @@ NSAttributedString *attributed_text(std::string_view text, const TextSpec &spec)
   return [[NSAttributedString alloc] initWithString:str attributes:text_attributes(spec, true, false)];
 }
 
-void native_text_measure(void *ctx, NveStrSlice text, const NveRuntimeTextStyle *style, float max_width,
-                         float *out_width, float *out_height) {
+struct RunUtf16Range {
+  NSUInteger start;
+  NSUInteger end;
+  uint32_t node_id;
+  bool hidden;
+};
+
+static NSMutableAttributedString *build_paragraph_attributed_string(
+    const NveTextParagraphView &para, host::TextWrap probe, float max_width, BOOL include_paint_attrs,
+    std::vector<RunUtf16Range> *out_ranges) {
+  NSMutableParagraphStyle *base_pstyle = [[NSMutableParagraphStyle alloc] init];
+  if (probe == host::TextWrap::None) {
+    base_pstyle.lineBreakMode = NSLineBreakByClipping;
+  } else if (probe == host::TextWrap::BreakAll || (max_width == 0.0f && probe == host::TextWrap::Anywhere)) {
+    base_pstyle.lineBreakMode = NSLineBreakByCharWrapping;
+  } else {
+    base_pstyle.lineBreakMode = NSLineBreakByWordWrapping;
+  }
+  base_pstyle.alignment = text_alignment_for(para.text_align);
+
+  NSMutableAttributedString *attrStr = [[NSMutableAttributedString alloc] init];
+  if (para.run_count > 0u && para.runs != nullptr) {
+    if (out_ranges != nullptr) out_ranges->reserve(para.run_count);
+    for (uint32_t i = 0u; i < para.run_count; ++i) {
+      const NveTextRun &run = para.runs[i];
+      const size_t start = static_cast<size_t>(run.text_off);
+      const size_t end = start + static_cast<size_t>(run.text_len);
+      if (end > para.text.len || run.text_len == 0u) continue;
+      NSString *piece = [[NSString alloc] initWithBytes:para.text.ptr + start
+                                                 length:run.text_len
+                                               encoding:NSUTF8StringEncoding];
+      if (piece == nil || piece.length == 0u) continue;
+      std::string_view family;
+      if (para.font_families_slab.ptr != nullptr && run.font_family_len > 0u) {
+        const size_t fstart = static_cast<size_t>(run.font_family_off);
+        const size_t fend = fstart + static_cast<size_t>(run.font_family_len);
+        if (fend <= para.font_families_slab.len) {
+          family = std::string_view(reinterpret_cast<const char *>(para.font_families_slab.ptr + fstart),
+                                    run.font_family_len);
+        }
+      }
+      const float fs = run.font_size > 0.0f && std::isfinite(run.font_size) ? run.font_size : 16.0f;
+      NSMutableParagraphStyle *pstyle = base_pstyle;
+      const double lh = host::line_height_points(run.line_height_unit, run.line_height, fs);
+      if (lh > 0.0) {
+        pstyle = [base_pstyle mutableCopy];
+        pstyle.minimumLineHeight = static_cast<CGFloat>(lh);
+        pstyle.maximumLineHeight = static_cast<CGFloat>(lh);
+      }
+      NSMutableDictionary<NSAttributedStringKey, id> *attrs = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+          platform_font(fs, run.font_weight, run.font_style != NVE_FONT_STYLE_NORMAL, family), NSFontAttributeName,
+          pstyle, NSParagraphStyleAttributeName, nil];
+      if (run.letter_spacing != 0.0f && std::isfinite(run.letter_spacing)) {
+        attrs[NSKernAttributeName] = @(run.letter_spacing);
+      }
+      const bool hidden = (run.run_flags & NVE_TEXT_RUN_FLAG_HIDDEN) != 0u;
+      if (include_paint_attrs) {
+        attrs[NSForegroundColorAttributeName] = color_from_rgba(hidden ? 0u : run.color);
+        if (!hidden && (run.background >> 24u) != 0u) {
+          attrs[NSBackgroundColorAttributeName] = color_from_rgba(run.background);
+        }
+        if ((run.text_decoration & NVE_TEXT_DECORATION_UNDERLINE) != 0u) {
+          attrs[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
+        }
+        if ((run.text_decoration & NVE_TEXT_DECORATION_LINE_THROUGH) != 0u) {
+          attrs[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
+        }
+      }
+      const NSUInteger u16_start = attrStr.length;
+      [attrStr appendAttributedString:[[NSAttributedString alloc] initWithString:piece attributes:attrs]];
+      if (out_ranges != nullptr) {
+        out_ranges->push_back(RunUtf16Range{u16_start, attrStr.length, run.node_id, hidden});
+      }
+    }
+  } else {
+    NSString *str = [[NSString alloc] initWithBytes:para.text.ptr length:para.text.len encoding:NSUTF8StringEncoding];
+    if (str == nil) return attrStr;
+    NSDictionary *attrs = @{
+      NSFontAttributeName : platform_font(16.0f, 400u, false),
+      NSParagraphStyleAttributeName : base_pstyle,
+    };
+    [attrStr appendAttributedString:[[NSAttributedString alloc] initWithString:str attributes:attrs]];
+  }
+  return attrStr;
+}
+
+NSAttributedString *attributed_string_for_paragraph(const NveTextParagraphView &para) {
+  if (para.text.ptr == nullptr || para.text.len == 0u) return nil;
+  const host::TextWrap wrap = host::text_wrap(para.white_space, para.word_break, para.overflow_wrap);
+  NSMutableAttributedString *out = build_paragraph_attributed_string(para, wrap, INFINITY, YES, nullptr);
+  return out.length > 0u ? out : nil;
+}
+
+void native_paragraph_measure(void *ctx, const NveTextParagraphView *para, float max_width,
+                              float *out_width, float *out_height) {
   (void)ctx;
   *out_width = 0.0f;
   *out_height = 0.0f;
-  if (text.ptr == nullptr || text.len == 0u || style == nullptr) return;
+  if (para == nullptr || para->text.ptr == nullptr || para->text.len == 0u) return;
   @autoreleasepool {
-    NSString *str = [[NSString alloc] initWithBytes:text.ptr length:text.len encoding:NSUTF8StringEncoding];
-    if (str == nil) return;
-    const TextSpec spec = text_spec_from_runtime_style(*style);
-    const host::TextWrap wrap = host::text_wrap(spec.white_space, spec.word_break, spec.overflow_wrap);
+    const host::TextWrap wrap = host::text_wrap(para->white_space, para->word_break, para->overflow_wrap);
     const bool is_min_content = max_width == 0.0f;
     const host::TextWrap probe = is_min_content ? host::min_content_wrap(wrap) : wrap;
-    NSDictionary<NSAttributedStringKey, id> *attrs = text_attributes(spec, false, is_min_content);
-
+    NSMutableAttributedString *attrStr = build_paragraph_attributed_string(*para, probe, max_width, NO, nullptr);
+    NSString *str = attrStr.string;
+    if (str.length == 0u) return;
     CGFloat limit = CGFLOAT_MAX;
     if (probe != host::TextWrap::None) {
       if (is_min_content) {
         // Min-content probe (CSS Text 3 §5.5): `Word`/`BreakWord` use the widest word;
         // `Anywhere`/`BreakAll` use the widest non-whitespace composed character sequence.
         __block CGFloat widest = 0.0;
-        NSMutableSet<NSString *> *seen = [NSMutableSet set];
+        const BOOL singleRun = para->run_count <= 1u;
+        NSMutableSet<NSString *> *seen = singleRun ? [NSMutableSet set] : nil;
         if (probe == host::TextWrap::Anywhere || probe == host::TextWrap::BreakAll) {
           static NSCharacterSet *const kNonWhitespace = NSCharacterSet.whitespaceAndNewlineCharacterSet.invertedSet;
           [str enumerateSubstringsInRange:NSMakeRange(0u, str.length)
                                   options:NSStringEnumerationByComposedCharacterSequences
-                               usingBlock:^(NSString *cluster, NSRange, NSRange, BOOL *) {
+                               usingBlock:^(NSString *cluster, NSRange range, NSRange, BOOL *) {
                                  if (cluster.length == 0u ||
                                      [cluster rangeOfCharacterFromSet:kNonWhitespace].location == NSNotFound ||
-                                     [seen containsObject:cluster]) {
+                                     (seen != nil && [seen containsObject:cluster])) {
                                    return;
                                  }
-                                 [seen addObject:cluster];
-                                 widest = std::max(widest, std::ceil(text_bounds(cluster, attrs, CGFLOAT_MAX, 0u).width));
+                                 if (seen != nil) [seen addObject:cluster];
+                                 widest = std::max(
+                                     widest, std::ceil(attr_text_bounds([attrStr attributedSubstringFromRange:range],
+                                                                        CGFLOAT_MAX, 0u)
+                                                           .width));
                                }];
         } else {
-          for (NSString *word in [str componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]) {
-            if (word.length == 0u || [seen containsObject:word]) continue;
-            [seen addObject:word];
-            widest = std::max(widest, std::ceil(text_bounds(word, attrs, CGFLOAT_MAX, 0u).width));
+          static NSCharacterSet *const kWhitespace = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+          NSUInteger pos = 0u;
+          const NSUInteger total = str.length;
+          while (pos < total) {
+            const NSRange ws = [str rangeOfCharacterFromSet:kWhitespace options:0 range:NSMakeRange(pos, total - pos)];
+            const NSUInteger end = ws.location == NSNotFound ? total : ws.location;
+            if (end > pos) {
+              const NSRange range = NSMakeRange(pos, end - pos);
+              NSString *word = [str substringWithRange:range];
+              if (seen == nil || ![seen containsObject:word]) {
+                if (seen != nil) [seen addObject:word];
+                widest = std::max(
+                    widest, std::ceil(attr_text_bounds([attrStr attributedSubstringFromRange:range], CGFLOAT_MAX, 0u).width));
+              }
+            }
+            pos = ws.location == NSNotFound ? total : NSMaxRange(ws);
           }
         }
         limit = widest > 0.0 ? widest : CGFLOAT_MAX;
@@ -367,7 +458,7 @@ void native_text_measure(void *ctx, NveStrSlice text, const NveRuntimeTextStyle 
         limit = static_cast<CGFloat>(max_width);
       }
     }
-    const CGSize bounds = text_bounds(str, attrs, limit, spec.max_lines);
+    const CGSize bounds = attr_text_bounds(attrStr, limit, para->max_lines);
 #if TARGET_OS_OSX
     constexpr double kHorizontalSlack = 4.0;  // NSTextFieldCell 2pt leading + trailing inset
 #else
@@ -375,6 +466,73 @@ void native_text_measure(void *ctx, NveStrSlice text, const NveRuntimeTextStyle 
 #endif
     *out_width = static_cast<float>(std::ceil(bounds.width) + kHorizontalSlack);
     *out_height = static_cast<float>(std::ceil(bounds.height));
+  }
+}
+
+uint32_t native_paragraph_hit_test(void *ctx, const NveTextParagraphView *para, float box_width, float x, float y) {
+  (void)ctx;
+  if (para == nullptr || para->text.ptr == nullptr || para->text.len == 0u || para->runs == nullptr ||
+      para->run_count == 0u || !std::isfinite(x) || !std::isfinite(y) || x < 0.0f || y < 0.0f) {
+    return 0u;
+  }
+  @autoreleasepool {
+    const host::TextWrap wrap = host::text_wrap(para->white_space, para->word_break, para->overflow_wrap);
+    std::vector<RunUtf16Range> ranges;
+    NSMutableAttributedString *attrStr = build_paragraph_attributed_string(*para, wrap, box_width, NO, &ranges);
+    if (attrStr.length == 0u || ranges.empty()) return 0u;
+
+    CTFramesetterRef framesetter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)attrStr);
+    if (framesetter == nullptr) return 0u;
+    const CGFloat constraintW =
+        (wrap != host::TextWrap::None && std::isfinite(box_width) && box_width > 0.0f) ? static_cast<CGFloat>(box_width)
+                                                                                       : CGFLOAT_MAX;
+    const CGSize suggested = CTFramesetterSuggestFrameSizeWithConstraints(
+        framesetter, CFRangeMake(0, 0), nullptr, CGSizeMake(constraintW, CGFLOAT_MAX), nullptr);
+    const CGFloat frameW = std::max<CGFloat>(constraintW < 1e6 ? constraintW : suggested.width + 4.0, 1.0);
+    const CGFloat frameH = std::max<CGFloat>(suggested.height + 4.0, 1.0);
+    CGPathRef path = CGPathCreateWithRect(CGRectMake(0.0, 0.0, frameW, frameH), nullptr);
+    CTFrameRef frame = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, 0), path, nullptr);
+    uint32_t hit = 0u;
+    if (frame != nullptr) {
+      CFArrayRef lines = CTFrameGetLines(frame);
+      const CFIndex count = CFArrayGetCount(lines);
+      if (count > 0) {
+        std::vector<CGPoint> origins(static_cast<size_t>(count));
+        CTFrameGetLineOrigins(frame, CFRangeMake(0, 0), origins.data());
+        const CGFloat ctY = frameH - static_cast<CGFloat>(y);
+        for (CFIndex i = 0; i < count; ++i) {
+          CTLineRef line = static_cast<CTLineRef>(CFArrayGetValueAtIndex(lines, i));
+          CGFloat ascent = 0.0, descent = 0.0, leading = 0.0;
+          const double lineWidth = CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
+          const double trailingWs = CTLineGetTrailingWhitespaceWidth(line);
+          const double inkWidth = std::max(0.0, lineWidth - trailingWs);
+          const CGFloat originX = origins[static_cast<size_t>(i)].x;
+          const CGFloat originY = origins[static_cast<size_t>(i)].y;
+          if (ctY > originY + ascent || ctY < originY - descent) continue;
+          const double relX = static_cast<double>(x) - static_cast<double>(originX);
+          if (relX < 0.0 || relX >= inkWidth) break;  // outside ink bounds / trailing whitespace: miss
+          CFIndex idx = CTLineGetStringIndexForPosition(line, CGPointMake(static_cast<CGFloat>(relX), 0.0));
+          if (idx == kCFNotFound) break;
+          const CFRange lineRange = CTLineGetStringRange(line);
+          if (idx > lineRange.location) {
+            const CGFloat charX = CTLineGetOffsetForStringIndex(line, idx, nullptr);
+            if (static_cast<double>(charX) > relX || idx >= lineRange.location + lineRange.length) --idx;
+          }
+          const NSUInteger u16 = static_cast<NSUInteger>(idx);
+          for (const RunUtf16Range &r : ranges) {
+            if (u16 >= r.start && u16 < r.end) {
+              hit = r.hidden ? 0u : r.node_id;
+              break;
+            }
+          }
+          break;
+        }
+      }
+      CFRelease(frame);
+    }
+    CGPathRelease(path);
+    CFRelease(framesetter);
+    return hit;
   }
 }
 

@@ -190,7 +190,7 @@ final class MockRuntime: @unchecked Sendable {
     var patches: [Int] = []
     var wake: (NveRuntimeWakeFn?, UnsafeMutableRawPointer?) = (nil, nil)
     var intrinsicSize: (NveRuntimeIntrinsicSizeInvalidatedFn?, UnsafeMutableRawPointer?) = (nil, nil)
-    var measurer: (NveRuntimeMeasureTextFn?, UnsafeMutableRawPointer?) = (nil, nil)
+    var measurer: (NveRuntimeMeasureParagraphFn?, NveRuntimeHitTestParagraphFn?, UnsafeMutableRawPointer?) = (nil, nil, nil)
     var measuredConstraints: [(NveSizeConstraints, UInt32)] = []
     var frame0Saves: [(String, UInt64, UInt64)] = []
     var frame0FileBoots: [(String, UInt64, UInt64)] = []
@@ -221,7 +221,7 @@ final class MockRuntime: @unchecked Sendable {
         state = []; emitted = EventBatchBuilder()
         creates = 0; destroys = 0; acquires = 0; releases = 0; ticks = 0; attaches = 0; detaches = 0; loads = []
         propCounts = []; dispatched = []; viewports = []; pairedUri = ""; paired = false; restored = []; patches = []
-        wake = (nil, nil); intrinsicSize = (nil, nil); measurer = (nil, nil)
+        wake = (nil, nil); intrinsicSize = (nil, nil); measurer = (nil, nil, nil)
         measuredConstraints = []; frame0Saves = []; frame0FileBoots = []; frame0BytesBoots = []
         frame0DefaultStatus = Int32(NVE_RUNTIME_NOT_FOUND.rawValue)
         hostCallbackSets = []; completedRequests = []; pushedEvents = []; publishedChannels = []
@@ -256,10 +256,12 @@ final class MockRuntime: @unchecked Sendable {
             text_slab_len: UInt32(scene.text.count), children_slab_len: UInt32(scene.children.count),
             table_count: UInt32(tableViews.count), scroll_count: UInt32(scrollOffsets.count),
             scene_epoch: sceneEpoch, dirty_resource_count: UInt32(dirtyResources.count), moved_count: 0,
+            paragraph_count: 0, paragraph_run_count: 0, paragraph_text_len: 0, _reserved_pad: 0,
             rows: pin(scene.rows), rects: pin(scene.rects),
             text_slab: pin(scene.text), children_slab: pin(scene.children), dirty_indices: pin(dirty),
             removed_ids: pin(removed), tables: pin(tableViews), scroll_offsets: pin(scrollOffsets),
-            dirty_resources: pin(dirtyResources), moved_indices: nil)
+            dirty_resources: pin(dirtyResources), moved_indices: nil,
+            node_to_paragraph: nil, paragraphs: nil, paragraph_runs: nil, paragraph_text: nil)
         return view
     }
 
@@ -286,15 +288,26 @@ final class MockRuntime: @unchecked Sendable {
         )
     }
 
-    /// Fires the installed text measurer like runtime layout would.
+    /// Fires the installed paragraph measurer like runtime layout would.
     func measureText(_ s: String, size: Float, weight: UInt16, maxWidth: Float, family: String = "") -> (width: Float, height: Float)? {
         guard let fn = measurer.0 else { return nil }
         var s = s, family = family
         var w: Float = -1, h: Float = -1
         family.withUTF8 { f in
-            var style = NveRuntimeTextStyle.sized(size, weight: weight)
-            style.font_family = NveStrSlice(ptr: f.baseAddress, len: f.count)
-            s.withUTF8 { fn(measurer.1, NveStrSlice(ptr: $0.baseAddress, len: $0.count), &style, maxWidth, &w, &h) }
+            s.withUTF8 { tb in
+                var run = NveTextRun.sized(textLen: UInt32(tb.count), size: size, weight: weight)
+                run.font_family_off = 0
+                run.font_family_len = UInt32(f.count)
+                run.line_height_unit = UInt8(NVE_LINE_HEIGHT_AUTO)
+                withUnsafePointer(to: &run) { runPtr in
+                    var pv = NveTextParagraphView()
+                    pv.text = NveStrSlice(ptr: tb.baseAddress, len: tb.count)
+                    pv.runs = runPtr
+                    pv.run_count = 1
+                    pv.font_families_slab = NveStrSlice(ptr: f.baseAddress, len: f.count)
+                    fn(measurer.2, &pv, maxWidth, &w, &h)
+                }
+            }
         }
         return (w, h)
     }
@@ -382,10 +395,10 @@ final class MockRuntime: @unchecked Sendable {
             MockRuntime.shared.restored = Array(UnsafeBufferPointer(start: s.ptr, count: s.len))
             return 0
         }
-        a.set_text_measurer = { _, cb, ctx in
+        a.set_paragraph_measurer = { _, cb, ht, ctx in
             let m = MockRuntime.shared
             let st = (cb == nil ? m.failCallbackClearWith : nil) ?? m.status()
-            if st == 0 { m.measurer = (cb, ctx) }
+            if st == 0 { m.measurer = (cb, ht, ctx) }
             return st
         }
         a.resource_payload = { _, id, kind, out in

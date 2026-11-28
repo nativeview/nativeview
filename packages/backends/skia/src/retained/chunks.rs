@@ -12,6 +12,7 @@ use nve_store::{NodeId, Rgba};
 use nve_tables::paint::BackgroundFill;
 use nve_tables::tables::{Display, ImageFit, Position};
 
+use super::paragraph_arena::SceneParagraph;
 use super::property_tree::ChunkIdx;
 use crate::image_cache::ImageSlotHandle;
 use crate::text::TextAlign;
@@ -95,6 +96,12 @@ pub enum LocalPaintOp {
         font_weight: u16,
         text_align: TextAlign,
         color: ColorRgba,
+    },
+    /// Rich multi-run (or styled/decorated/focused) paragraph backed by [`ChunkArenas::paragraphs`].
+    DrawParagraph {
+        local_rect: LayoutRect,
+        para_slot: u32,
+        paint_hash: u64,
     },
     DrawImage {
         local_rect: LayoutRect,
@@ -181,16 +188,18 @@ impl NodeChunkMeta {
     }
 }
 
-const _: () = assert!(std::mem::size_of::<LocalPaintOp>() <= 44);
+const _: () = assert!(std::mem::size_of::<LocalPaintOp>() == 40);
 const _: () = assert!(std::mem::size_of::<NodeChunkMeta>() <= 64);
 
-/// Contiguous backing arenas for all retained node-local paint ops, strings, gradients, and
-/// self-healing image slot handles, with amortized dead-space compaction.
+/// Contiguous backing arenas for all retained node-local paint ops, strings, gradients,
+/// pooled multi-run paragraphs, and self-healing image slot handles, with amortized compaction.
 #[derive(Debug, Clone, Default)]
 pub struct ChunkArenas {
     pub ops: Vec<LocalPaintOp>,
     pub str_arena: String,
     pub grad_arena: Vec<Option<BackgroundFill>>,
+    pub paragraphs: Vec<SceneParagraph>,
+    pub paragraph_free: Vec<u32>,
     pub image_handles: Vec<Cell<Option<ImageSlotHandle>>>,
     pub dead_ops: usize,
     pub dead_str_bytes: usize,
@@ -205,6 +214,8 @@ impl ChunkArenas {
         self.ops.clear();
         self.str_arena.clear();
         self.grad_arena.clear();
+        self.paragraphs.clear();
+        self.paragraph_free.clear();
         self.image_handles.clear();
         self.dead_ops = 0;
         self.dead_str_bytes = 0;
@@ -213,6 +224,21 @@ impl ChunkArenas {
         self.live_op_count = 0;
     }
 
+    #[inline]
+    pub fn alloc_paragraph_slot(&mut self) -> u32 {
+        if let Some(reused) = self.paragraph_free.pop() {
+            reused
+        } else {
+            let slot = self.paragraphs.len() as u32;
+            self.paragraphs.push(SceneParagraph::default());
+            slot
+        }
+    }
+
+    #[inline]
+    pub fn paragraph(&self, slot: u32) -> Option<&SceneParagraph> {
+        self.paragraphs.get(slot as usize)
+    }
     #[inline]
     pub fn push_str(&mut self, s: &str) -> (u32, u32) {
         let off = self.str_arena.len() as u32;
@@ -300,6 +326,11 @@ impl ChunkArenas {
                     match *op {
                         LocalPaintOp::DrawText { str_len, .. } => {
                             self.dead_str_bytes += str_len as usize;
+                        }
+                        LocalPaintOp::DrawParagraph { para_slot, .. } => {
+                            if (para_slot as usize) < self.paragraphs.len() {
+                                self.paragraph_free.push(para_slot);
+                            }
                         }
                         LocalPaintOp::DrawImage { str_len, .. } => {
                             self.dead_str_bytes += str_len as usize;

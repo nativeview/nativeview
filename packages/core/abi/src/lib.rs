@@ -61,13 +61,19 @@ pub use host::{
 };
 pub use table::NVE_PRIMARY_SLOT_NONE;
 pub use runtime::{
-    NveLayoutRect, NveNodeRow, NveRuntimeApi, NveRuntimeConfig, NveRuntimeGetInterfaceFn,
-    NveRuntimeHandle, NveRuntimeIntrinsicSizeInvalidatedFn, NveRuntimeMeasureTextFn,
-    NveRuntimeMetrics, NveRuntimeStatus, NveRuntimeTextStyle, NveRuntimeWakeFn, NveSceneView,
-    NveScrollOffset, NveSurfaceMeasure, NVE_LAYOUT_RECT_SIZE, NVE_LINE_HEIGHT_AUTO,
-    NVE_LINE_HEIGHT_PERCENT, NVE_LINE_HEIGHT_POINTS, NVE_MEASURE_FLAG_DRY_RUN,
-    NVE_MEASURE_FLAG_IDEAL, NVE_NODE_ROW_FLAG_LIVE, NVE_NODE_ROW_SIZE, NVE_RUNTIME_ABI_VERSION,
-    NVE_RUNTIME_SCHEMA_HASH,
+    NveLayoutRect, NveNodeRow, NveParagraphSpan, NveRuntimeApi, NveRuntimeConfig,
+    NveRuntimeGetInterfaceFn, NveRuntimeHandle, NveRuntimeHitTestParagraphFn,
+    NveRuntimeIntrinsicSizeInvalidatedFn, NveRuntimeMeasureParagraphFn, NveRuntimeMetrics,
+    NveRuntimeStatus, NveRuntimeWakeFn, NveSceneView, NveScrollOffset, NveSurfaceMeasure,
+    NveTextParagraphView, NveTextRun, ParagraphRunCount, ParagraphRunIndex, TextRunFlags,
+    NVE_BASE_DIR_AUTO, NVE_BASE_DIR_LTR, NVE_BASE_DIR_RTL,
+    NVE_LAYOUT_RECT_SIZE, NVE_LINE_HEIGHT_AUTO, NVE_LINE_HEIGHT_PERCENT, NVE_LINE_HEIGHT_POINTS,
+    NVE_MEASURE_FLAG_DRY_RUN, NVE_MEASURE_FLAG_IDEAL, NVE_NODE_ROW_FLAG_INLINE,
+    NVE_NODE_ROW_FLAG_LIVE, NVE_NODE_ROW_SIZE, NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS,
+    NVE_PARAGRAPH_FLAG_MULTI_STYLE, NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB, NVE_PARAGRAPH_NONE,
+    NVE_PARAGRAPH_SPAN_SIZE, NVE_RUNTIME_ABI_VERSION, NVE_RUNTIME_SCHEMA_HASH,
+    NVE_TEXT_RUN_FLAG_HIDDEN, NVE_TEXT_RUN_FLAG_INTERACTIVE, NVE_TEXT_RUN_FLAG_LINK,
+    NVE_TEXT_RUN_FLAG_NOWRAP, NVE_TEXT_RUN_SIZE,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use sink::{

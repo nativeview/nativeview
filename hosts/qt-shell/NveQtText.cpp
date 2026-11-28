@@ -8,7 +8,9 @@
 #include <QFontInfo>
 #include <QFontMetricsF>
 #include <QGuiApplication>
+#include <QList>
 #include <QStringList>
+#include <QTextCharFormat>
 #include <QTextOption>
 
 #include <algorithm>
@@ -108,10 +110,13 @@ QtTextStyle text_style(const host::TextStyle& s) {
   return out;
 }
 
-QtTextStyle text_style(const NveRuntimeTextStyle& s) {
-  QtTextStyle out = paragraph(s.font_size, host::text_wrap(s.white_space, s.word_break, s.overflow_wrap), s.max_lines,
-                              s.line_height_unit, s.line_height);
-  out.font = make_font(s.font_size, s.font_weight, s.font_style, host::str_view(s.font_family), s.letter_spacing);
+QtTextStyle text_style(const NveTextParagraphView& para, const NveTextRun& run) {
+  QtTextStyle out = paragraph(run.font_size, host::text_wrap(para.white_space, para.word_break, para.overflow_wrap),
+                              para.max_lines, run.line_height_unit, run.line_height);
+  out.font = make_font(run.font_size, run.font_weight, run.font_style, host::run_font_family_view(para, run),
+                       run.letter_spacing, run.text_decoration);
+  out.align = alignment(para.text_align);
+  out.justify = para.text_align == NVE_TEXT_ALIGN_JUSTIFY;
   return out;
 }
 
@@ -229,14 +234,54 @@ QSizeF layout_text(const QString& text, const QtTextStyle& style, qreal width, Q
   return laid.size;
 }
 
+bool formats_equal(const QList<QTextLayout::FormatRange>& a, const QList<QTextLayout::FormatRange>& b) noexcept {
+  if (a.size() != b.size()) return false;
+  for (qsizetype i = 0; i < a.size(); ++i) {
+    if (a[i].start != b[i].start || a[i].length != b[i].length || !(a[i].format == b[i].format)) return false;
+  }
+  return true;
+}
+
+void build_paragraph_formats(const NveTextParagraphView& para, bool for_paint, QString& out_text,
+                             QList<QTextLayout::FormatRange>& out_formats) {
+  out_text.clear();
+  out_formats.clear();
+  if (para.runs == nullptr || para.run_count == 0u) {
+    out_text = display_text(host::str_view(para.text));
+    return;
+  }
+  out_formats.reserve(static_cast<qsizetype>(para.run_count));
+  for (uint32_t i = 0u; i < para.run_count; ++i) {
+    const NveTextRun& run = para.runs[i];
+    const QString piece = display_text(host::run_text_view(para, run));
+    if (piece.isEmpty()) continue;
+    QTextLayout::FormatRange fr;
+    fr.start = static_cast<int>(out_text.size());
+    fr.length = static_cast<int>(piece.size());
+    fr.format.setFont(make_font(run.font_size, run.font_weight, run.font_style,
+                                host::run_font_family_view(para, run), run.letter_spacing, run.text_decoration));
+    if (for_paint) {
+      const bool hidden = (run.run_flags & NVE_TEXT_RUN_FLAG_HIDDEN) != 0u;
+      fr.format.setForeground(QBrush(hidden ? QColor(Qt::transparent) : qcolor(run.color)));
+      if (!hidden && (run.background >> 24u) != 0u) {
+        fr.format.setBackground(QBrush(qcolor(run.background)));
+      }
+    }
+    out_formats.push_back(std::move(fr));
+    out_text.append(piece);
+  }
+}
+
 QSizeF TextLayoutCache::paint(const QString& text, const QtTextStyle& style, qreal width, QPainter* painter,
-                              QPointF origin) {
+                              QPointF origin, const QList<QTextLayout::FormatRange>& formats) {
   if (text.isEmpty()) return QSizeF(0.0, 0.0);
-  if (!layout_ || text != text_ || !(style == style_) || width != width_) {
+  if (!layout_ || text != text_ || !(style == style_) || width != width_ || !formats_equal(formats, formats_)) {
     text_ = text;
     style_ = style;
+    formats_ = formats;
     width_ = width;
     layout_.emplace(text);
+    if (!formats_.isEmpty()) layout_->setFormats(formats_);
     const LaidOut laid = lay_out(*layout_, style, width);
     size_ = laid.size;
     visible_ = laid.visible;
@@ -248,12 +293,80 @@ QSizeF TextLayoutCache::paint(const QString& text, const QtTextStyle& style, qre
   return size_;
 }
 
-NveIntrinsicSize measure_text(std::string_view text, const NveRuntimeTextStyle& style, float max_width) {
+NveIntrinsicSize measure_paragraph(const NveTextParagraphView& para, float max_width) {
+  const std::string_view text = host::str_view(para.text);
   if (text.empty()) return NveIntrinsicSize{0.0f, 0.0f};
-  QtTextStyle resolved = text_style(style);
+  const NveTextRun fallback = host::make_text_run(0u, static_cast<uint32_t>(text.size()), 16.0f, 400u);
+  const NveTextRun& first = (para.run_count > 0u && para.runs != nullptr) ? para.runs[0] : fallback;
+  QtTextStyle resolved = text_style(para, first);
   if (max_width == 0.0f) resolved.wrap = host::min_content_wrap(resolved.wrap);
-  const QSizeF size = layout_text(display_text(text), resolved, max_width);
-  return NveIntrinsicSize{static_cast<float>(std::ceil(size.width())), static_cast<float>(std::ceil(size.height()))};
+  if (para.run_count <= 1u || para.runs == nullptr) {
+    const QSizeF size = layout_text(display_text(text), resolved, max_width);
+    return NveIntrinsicSize{static_cast<float>(std::ceil(size.width())), static_cast<float>(std::ceil(size.height()))};
+  }
+  QString full;
+  QList<QTextLayout::FormatRange> formats;
+  build_paragraph_formats(para, false, full, formats);
+  if (full.isEmpty()) return NveIntrinsicSize{0.0f, 0.0f};
+  QTextLayout layout(full);
+  layout.setFormats(formats);
+  const LaidOut laid = lay_out(layout, resolved, max_width);
+  return NveIntrinsicSize{static_cast<float>(std::ceil(laid.size.width())),
+                          static_cast<float>(std::ceil(laid.size.height()))};
+}
+
+uint32_t hit_test_paragraph(const NveTextParagraphView& para, float box_width, float x, float y) {
+  if (para.text.ptr == nullptr || para.text.len == 0u || para.runs == nullptr || para.run_count == 0u ||
+      !std::isfinite(x) || !std::isfinite(y) || x < 0.0f || y < 0.0f) {
+    return 0u;
+  }
+  struct RunRange {
+    int start;
+    int end;
+    uint32_t node_id;
+    bool hidden;
+  };
+  QString full;
+  QList<QTextLayout::FormatRange> formats;
+  std::vector<RunRange> ranges;
+  ranges.reserve(para.run_count);
+  formats.reserve(static_cast<qsizetype>(para.run_count));
+  for (uint32_t i = 0u; i < para.run_count; ++i) {
+    const NveTextRun& run = para.runs[i];
+    const QString piece = display_text(host::run_text_view(para, run));
+    if (piece.isEmpty()) continue;
+    const int start = static_cast<int>(full.size());
+    const int len = static_cast<int>(piece.size());
+    QTextLayout::FormatRange fr;
+    fr.start = start;
+    fr.length = len;
+    fr.format.setFont(make_font(run.font_size, run.font_weight, run.font_style,
+                                host::run_font_family_view(para, run), run.letter_spacing, run.text_decoration));
+    formats.push_back(std::move(fr));
+    ranges.push_back(RunRange{start, start + len, run.node_id, (run.run_flags & NVE_TEXT_RUN_FLAG_HIDDEN) != 0u});
+    full.append(piece);
+  }
+  if (full.isEmpty() || ranges.empty()) return 0u;
+  QtTextStyle resolved = text_style(para, para.runs[0]);
+  const qreal width = (resolved.wrap != host::TextWrap::None && std::isfinite(box_width) && box_width > 0.0f)
+                          ? static_cast<qreal>(box_width)
+                          : std::numeric_limits<qreal>::infinity();
+  QTextLayout layout(full);
+  layout.setFormats(formats);
+  const LaidOut laid = lay_out(layout, resolved, width);
+  for (int i = 0; i < laid.visible; ++i) {
+    const QTextLine line = layout.lineAt(i);
+    const QRectF nr = line.naturalTextRect();
+    if (static_cast<qreal>(y) < nr.top() || static_cast<qreal>(y) > nr.bottom()) continue;
+    if (static_cast<qreal>(x) < nr.left() || static_cast<qreal>(x) >= nr.right()) return 0u;
+    const int cursor = line.xToCursor(static_cast<qreal>(x), QTextLine::CursorOnCharacter);
+    if (cursor < line.textStart() || cursor >= line.textStart() + line.textLength()) return 0u;
+    for (const RunRange& r : ranges) {
+      if (cursor >= r.start && cursor < r.end) return r.hidden ? 0u : r.node_id;
+    }
+    return 0u;
+  }
+  return 0u;
 }
 
 }  // namespace nve::qt

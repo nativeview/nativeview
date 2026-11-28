@@ -130,6 +130,7 @@ struct NodePaint {
   NodeContent content = NodeContent::None;
   QString text;
   QtTextStyle style;
+  QList<QTextLayout::FormatRange> text_formats;
   QImage image;
   uint8_t fit = NVE_IMAGE_FIT_COVER;
   std::vector<uint8_t> draw_list;  // owned: painted after the scene is released

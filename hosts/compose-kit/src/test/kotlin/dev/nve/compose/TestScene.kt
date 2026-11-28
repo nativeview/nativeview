@@ -34,6 +34,16 @@ class TestScene(capacity: Int = 16, var frameId: Long = 1L, var epoch: Int = 0) 
         return this
     }
 
+    fun inline(index: Int): TestScene {
+        builder.inline(index)
+        return this
+    }
+
+    fun paragraph(ownerIndex: Int, vararg runs: PackedSceneBuilder.RunSpec): TestScene {
+        builder.paragraph(ownerIndex, *runs)
+        return this
+    }
+
     /** The table with [key], with the storage its generated descriptor declares. */
     fun table(key: Key64, words: Int): PackedSceneBuilder.Table = tables.getOrPut(key) {
         val dense = NveTables.all().firstOrNull { it.key == key }?.dense

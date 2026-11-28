@@ -1,0 +1,89 @@
+/**
+ * Decoded compiled-paragraph descriptors (`ParagraphSpan`, `TextRun`) and slab decoding helpers
+ * shared by `SceneReader`.
+ */
+import {
+  NVE_PARAGRAPH_SPAN_LAYOUT,
+  NVE_TEXT_RUN_LAYOUT,
+} from './generated/nve_abi.generated.ts';
+
+const SPAN = NVE_PARAGRAPH_SPAN_LAYOUT;
+const RUN = NVE_TEXT_RUN_LAYOUT;
+
+export interface ParagraphSpan {
+  readonly ownerNodeId: number;
+  readonly textOff: number;
+  readonly textLen: number;
+  readonly runOff: number;
+  readonly runLen: number;
+  readonly maxLines: number;
+  readonly textAlign: number;
+  readonly whiteSpace: number;
+  readonly wordBreak: number;
+  readonly overflowWrap: number;
+  readonly baseDirection: number;
+  readonly flags: number;
+}
+
+export interface TextRun {
+  readonly textOff: number;
+  readonly textLen: number;
+  readonly nodeId: number;
+  readonly color: number;
+  readonly background: number;
+  readonly fontSize: number;
+  readonly letterSpacing: number;
+  readonly lineHeight: number;
+  readonly fontFamilyOff: number;
+  readonly fontFamilyLen: number;
+  readonly fontWeight: number;
+  readonly lineHeightUnit: number;
+  readonly fontStyle: number;
+  readonly textDecoration: number;
+  readonly verticalAlign: number;
+  readonly runFlags: number;
+}
+
+export function decodeParagraphSpan(paras: DataView, slot: number): ParagraphSpan {
+  const at = slot * SPAN.size;
+  return {
+    ownerNodeId: paras.getUint32(at + SPAN.ownerNodeId, true),
+    textOff: paras.getUint32(at + SPAN.textOff, true),
+    textLen: paras.getUint32(at + SPAN.textLen, true),
+    runOff: paras.getUint32(at + SPAN.runOff, true),
+    runLen: paras.getUint32(at + SPAN.runLen, true),
+    maxLines: paras.getUint32(at + SPAN.maxLines, true),
+    textAlign: paras.getUint8(at + SPAN.textAlign),
+    whiteSpace: paras.getUint8(at + SPAN.whiteSpace),
+    wordBreak: paras.getUint8(at + SPAN.wordBreak),
+    overflowWrap: paras.getUint8(at + SPAN.overflowWrap),
+    baseDirection: paras.getUint8(at + SPAN.baseDirection),
+    flags: paras.getUint8(at + SPAN.flags),
+  };
+}
+
+export function decodeParagraphRuns(paraRuns: DataView, runOff: number, runLen: number): TextRun[] {
+  const out: TextRun[] = [];
+  for (let k = 0; k < runLen; k++) {
+    const at = (runOff + k) * RUN.size;
+    out.push({
+      textOff: paraRuns.getUint32(at + RUN.textOff, true),
+      textLen: paraRuns.getUint32(at + RUN.textLen, true),
+      nodeId: paraRuns.getUint32(at + RUN.nodeId, true),
+      color: paraRuns.getUint32(at + RUN.color, true),
+      background: paraRuns.getUint32(at + RUN.background, true),
+      fontSize: paraRuns.getFloat32(at + RUN.fontSize, true),
+      letterSpacing: paraRuns.getFloat32(at + RUN.letterSpacing, true),
+      lineHeight: paraRuns.getFloat32(at + RUN.lineHeight, true),
+      fontFamilyOff: paraRuns.getUint32(at + RUN.fontFamilyOff, true),
+      fontFamilyLen: paraRuns.getUint32(at + RUN.fontFamilyLen, true),
+      fontWeight: paraRuns.getUint16(at + RUN.fontWeight, true),
+      lineHeightUnit: paraRuns.getUint8(at + RUN.lineHeightUnit),
+      fontStyle: paraRuns.getUint8(at + RUN.fontStyle),
+      textDecoration: paraRuns.getUint8(at + RUN.textDecoration),
+      verticalAlign: paraRuns.getUint8(at + RUN.verticalAlign),
+      runFlags: paraRuns.getUint8(at + RUN.runFlags),
+    });
+  }
+  return out;
+}

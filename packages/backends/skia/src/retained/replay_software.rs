@@ -157,6 +157,16 @@ impl ReplaySink for SoftwareReplaySink<'_> {
                     color,
                 );
             }
+            LocalPaintOp::DrawParagraph {
+                local_rect,
+                para_slot,
+                ..
+            } => {
+                if let Some(para) = scene.arenas.paragraph(para_slot) {
+                    self.ctx
+                        .draw_paragraph(translate_rect(local_rect, wx, wy), para);
+                }
+            }
             LocalPaintOp::DrawImage {
                 local_rect,
                 radius,

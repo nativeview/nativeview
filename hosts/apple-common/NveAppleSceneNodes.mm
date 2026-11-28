@@ -49,7 +49,7 @@ NodeKind node_kind(const NodeData &n, bool has_canvas) noexcept {
     case nve::host::NodeKind::Text: return NodeKind::Text;
     case nve::host::NodeKind::View:
       return has_canvas ? NodeKind::Canvas : NodeKind::Container;
-    case nve::host::NodeKind::Link: return NodeKind::Container;
+    case nve::host::NodeKind::Link: return n.paragraph.has_value() ? NodeKind::Text : NodeKind::Container;
   }
   return NodeKind::Container;
 }
@@ -112,6 +112,9 @@ NodeView node_view(const NodeData &n, const nve::canvas::CanvasData *canvas) {
     case nve::host::NodeKind::Text:
       v.kind = NodeKind::Text;
       v.text = n.text;
+      if (n.paragraph.has_value() && n.paragraph->run_count > 1u) {
+        v.attributed_text = attributed_string_for_paragraph(*n.paragraph);
+      }
       a.role = s.font_size >= 20.0f ? A11yRole::Header : A11yRole::Text;
       a.label = v.text;
       break;
@@ -123,11 +126,23 @@ NodeView node_view(const NodeData &n, const nve::canvas::CanvasData *canvas) {
       }
       break;
     case nve::host::NodeKind::Link:
+      if (n.paragraph.has_value()) {
+        v.kind = NodeKind::Text;
+        v.text = n.text;
+        v.attributed_text = attributed_string_for_paragraph(*n.paragraph);
+        a.role = n.kind == nve::host::NodeKind::Link ? A11yRole::Link
+                                                     : (s.font_size >= 20.0f ? A11yRole::Header : A11yRole::Text);
+        a.label = v.text;
+      }
       break;
   }
   const bool link = n.kind == nve::host::NodeKind::Link;
   v.interactive = link || n.wants(NVE_INTERACTION_EVENT_PRESS);
-  if (v.interactive && v.kind == NodeKind::Container) a.role = link ? A11yRole::Link : A11yRole::Button;
+  if (link) {
+    a.role = A11yRole::Link;
+  } else if (v.interactive && v.kind == NodeKind::Container) {
+    a.role = A11yRole::Button;
+  }
   a.disabled = a.disabled || n.interaction.disabled;
 
   if (n.a11y.present) {

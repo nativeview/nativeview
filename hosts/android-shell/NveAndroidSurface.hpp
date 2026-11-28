@@ -1,4 +1,4 @@
-// Per-surface JNI state of `dev.nve.host.NativeRuntime` over `libnve_runtime` (ABI v6).
+// Per-surface JNI state of `dev.nve.host.NativeRuntime` over `libnve_runtime` (ABI v7).
 #pragma once
 
 #include <jni.h>
@@ -48,6 +48,14 @@ struct JavaCallback {
   void release(JNIEnv* env) noexcept;
 };
 
+/// A Java `NativeRuntime.TextMeasurer` held as a `GlobalRef` with resolved paragraph measure & hit-test methods.
+struct JavaMeasurer {
+  jobject target = nullptr;
+  jmethodID measure_paragraph_method = nullptr;
+  jmethodID hit_test_paragraph_method = nullptr;
+  void release(JNIEnv* env) noexcept;
+};
+
 /// A Java `NativeRuntime.HostCallbackBridge` held as a `GlobalRef` with resolved methods.
 struct JavaHostBridge {
   jobject target = nullptr;
@@ -78,7 +86,7 @@ struct AndroidSurface {
   std::vector<NveEvent, nve::host::AlignedAllocator<NveEvent, NVE_EVENT_ALIGN>> events;
   /// Reusable scratch storage for decoding `setProps` binary `NveBinValue` maps with zero steady-state allocs.
   nve::host::NveValueTree props_tree;
-  JavaCallback measurer;
+  JavaMeasurer measurer;
   jfloatArray measure_out = nullptr;
   JavaCallback wake;
   JavaCallback intrinsic_size_invalidated;

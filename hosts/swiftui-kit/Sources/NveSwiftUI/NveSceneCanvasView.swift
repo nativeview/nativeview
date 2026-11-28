@@ -1,3 +1,4 @@
+import CNveAbi
 import Foundation
 import NveHost
 import SwiftUI
@@ -62,6 +63,8 @@ public enum NveSceneRenderer {
                 if !skipTextInputIds.contains(id) {
                     drawTextInput(input, style: t.textStyle(i), in: rect, into: &ctx)
                 }
+            } else if let span = t.scene.paragraphSpan(forNode: i) {
+                drawParagraph(t.scene, span: span, style: t.textStyle(i), in: rect, into: &ctx)
             } else if let text = t.text(i), !text.isEmpty {
                 drawText(text, style: t.textStyle(i), in: rect, into: &ctx)
             }
@@ -101,6 +104,81 @@ public enum NveSceneRenderer {
                 try? NveDrawListRenderer.draw(raw, into: &layerCtx, in: rect, cornerRadius: cornerRadius)
             }
         }
+    }
+
+    /// Horizontal position of a text block in its box: `0` leading, `0.5` center, `1` trailing.
+    private static func alignFraction(_ align: NveTextAlign) -> CGFloat {
+        switch align {
+        case .center: return 0.5
+        case .end, .right: return 1
+        default: return 0
+        }
+    }
+
+    private static func swiftUIWeight(_ w: UInt16) -> Font.Weight {
+        switch w {
+        case ..<150: return .ultraLight
+        case ..<250: return .thin
+        case ..<350: return .light
+        case ..<450: return .regular
+        case ..<550: return .medium
+        case ..<650: return .semibold
+        case ..<750: return .bold
+        case ..<850: return .heavy
+        default: return .black
+        }
+    }
+
+    private static func drawParagraph(
+        _ scene: NveScene, span: NveParagraphSpan, style: NveTextStyle, in rect: CGRect, into ctx: inout GraphicsContext
+    ) {
+        guard rect.width > 0, rect.height > 0, span.text_len > 0 else { return }
+        guard let runs = scene.paragraphRuns(for: span), !runs.isEmpty else {
+            if let text = scene.paragraphTextString(for: span), !text.isEmpty {
+                drawText(text, style: style, in: rect, into: &ctx)
+            }
+            return
+        }
+        if runs.count == 1, let piece = scene.runTextString(for: runs[0], in: span), !piece.isEmpty,
+           (UInt32(runs[0].run_flags) & NVE_TEXT_RUN_FLAG_HIDDEN) == 0,
+           (runs[0].background >> 24) == 0
+        {
+            drawText(piece, style: style, in: rect, into: &ctx)
+            return
+        }
+        var attributed = AttributedString()
+        for run in runs {
+            guard let piece = scene.runTextString(for: run, in: span), !piece.isEmpty else { continue }
+            var seg = AttributedString(piece)
+            let fs = CGFloat(run.font_size > 0 && run.font_size.isFinite ? run.font_size : Float(style.fontSize))
+            var font = Font.system(size: fs, weight: swiftUIWeight(run.font_weight))
+            if UInt32(run.font_style) != NVE_FONT_STYLE_NORMAL { font = font.italic() }
+            seg.font = font
+            let hidden = (UInt32(run.run_flags) & NVE_TEXT_RUN_FLAG_HIDDEN) != 0
+            seg.foregroundColor = hidden ? .clear : (color(NveColor(Rgba(packed: run.color))) ?? .clear)
+            if !hidden, let bg = color(NveColor(Rgba(packed: run.background))) {
+                seg.backgroundColor = bg
+            }
+            if UInt32(run.text_decoration) & NveTextDecoration.underline != 0 { seg.underlineStyle = .single }
+            if UInt32(run.text_decoration) & NveTextDecoration.lineThrough != 0 { seg.strikethroughStyle = .single }
+            if run.letter_spacing != 0 && run.letter_spacing.isFinite { seg.kern = CGFloat(run.letter_spacing) }
+            attributed.append(seg)
+        }
+        guard !attributed.characters.isEmpty else { return }
+        let resolved = ctx.resolve(Text(attributed))
+        var box = rect
+        let maxLines = span.max_lines > 0 ? Int(span.max_lines) : style.maxLines
+        if maxLines > 0 {
+            let lineH = max(style.fontSize * 1.25, NveTypographyEngine.shared.measure(
+                text: "Ag", spec: NveTypographySpec(textStyle: style), maxWidth: .infinity
+            ).height)
+            box.size.height = min(box.height, lineH * CGFloat(maxLines))
+        }
+        let align = NveTextAlign(rawValue: UInt32(span.text_align)) ?? style.align
+        let used = resolved.measure(in: box.size)
+        box.origin.x += max(0, box.width - used.width) * alignFraction(align)
+        box.size.width = min(box.width, max(used.width, 1))
+        ctx.draw(resolved, in: box)
     }
 
     /// Paints text through the exact `NveTypographyEngine` CoreText pipeline used by

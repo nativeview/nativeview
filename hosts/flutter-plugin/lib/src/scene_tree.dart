@@ -110,13 +110,18 @@ final class NveSceneTree {
   }
 
   /// Live child slot indices of [index] in paint order (stable `z_index` sort when any is set).
+  /// Paragraph roots own their inline subtree through compiled runs, so they expose no box children,
+  /// and inline descendants are never traversed as separate boxes.
   List<int> paintOrder(int index) {
+    if (s.paragraphSlot(index) >= 0) {
+      return const <int>[];
+    }
     final ids = s.children(index);
     final out = <int>[];
     var anyZ = false;
     for (final id in ids) {
       final i = s.indexOf(id);
-      if (i > 0) {
+      if (i > 0 && !s.isInline(i)) {
         out.add(i);
         anyZ = anyZ || zIndex(i) != 0;
       }

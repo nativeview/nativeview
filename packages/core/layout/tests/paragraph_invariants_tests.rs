@@ -1,0 +1,369 @@
+//! Core layout & store invariants for multi-run inline attributed paragraphs:
+//! - `[INV:inline-zero-boxes]`: Inline nodes have zero Taffy boxes and zero layout rects.
+//! - `[INV:inline-wire-determinism]`: Direct vs `NVE2` wire replay produces bit-identical
+//!   `NodeRow::flags`, `NveParagraphSpan`s, and `NveTextRun`s across `box <-> inline` reparenting.
+//! - `[INV:paragraph-run-partition]`: Every live paragraph's runs partition `0..text_len` on UTF-8
+//!   char boundaries with live `node_id`s and valid `font_family` ranges.
+
+use nve_engine::Viewport;
+use nve_layout::{paragraph_runs, paragraph_text_str, ParagraphStore, TaffyStoreLayout};
+use nve_store::wire::{WireDecoder, WireEncoder};
+use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nve_tables::tables::{Display, Layout, Link, TextContent, Typography, Visibility, Visual};
+
+fn assert_run_partition_invariant(store: &NodeStore, paras: &ParagraphStore) {
+    let text_slab_len = store.text_slab().len();
+    for span in paras.spans() {
+        assert!(
+            store.is_live(span.owner_node_id),
+            "paragraph owner {:?} must be live",
+            span.owner_node_id
+        );
+        let view = paras
+            .paragraph_view(store, span.owner_node_id)
+            .expect("view exists");
+        let full_text = paragraph_text_str(&view);
+        assert_eq!(full_text.len() as u32, span.text_len.raw());
+        let runs = paragraph_runs(&view);
+        assert_eq!(runs.len() as u32, span.run_len.raw());
+
+        let mut cursor = 0u32;
+        for run in runs {
+            assert!(
+                store.is_live(run.node_id),
+                "run node {:?} must be live",
+                run.node_id
+            );
+            assert_eq!(run.text_off.raw(), cursor, "runs must be contiguous & monotonic");
+            let end = run
+                .text_off
+                .raw()
+                .checked_add(run.text_len.raw())
+                .expect("no overflow");
+            assert!(
+                (end as usize) <= full_text.len(),
+                "run end exceeds paragraph text"
+            );
+            assert!(
+                full_text.is_char_boundary(run.text_off.as_usize())
+                    && full_text.is_char_boundary(end as usize),
+                "run range must align to UTF-8 char boundaries"
+            );
+            let fam_end = run
+                .font_family_off
+                .as_usize()
+                .checked_add(run.font_family_len.as_usize())
+                .expect("family range overflow");
+            assert!(
+                fam_end <= text_slab_len,
+                "font_family span out of bounds: {fam_end} > {text_slab_len}"
+            );
+            cursor = end;
+        }
+        assert_eq!(
+            cursor,
+            span.text_len.raw(),
+            "runs must cover entire 0..text_len without trailing gap"
+        );
+    }
+}
+
+#[test]
+fn inline_nodes_have_zero_taffy_boxes_and_valid_run_partition() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut layout = TaffyStoreLayout::new();
+    let vp = Viewport {
+        width: 400.0,
+        height: 300.0,
+        scale_factor: 1.0,
+    };
+
+    let (para, inline_a, inline_b, inline_hidden, inline_none) = {
+        let mut tx = store.tx();
+        let p = tx.create();
+        let a = tx.create();
+        let b = tx.create();
+        let hid = tx.create();
+        let none = tx.create();
+        tx.set_children(NodeId::ROOT, &[p]);
+        tx.set_children(p, &[a, hid, none]);
+        tx.set_children(a, &[b]);
+        tx.edit::<Layout>(p).width(Length::points(320.0));
+        tx.edit::<TextContent>(p).text("");
+        tx.edit::<Link>(a).href("/docs");
+        tx.edit::<Typography>(a).font_family("JetBrains Mono, monospace");
+        tx.edit::<TextContent>(b).text("Café 🚀 ");
+        tx.edit::<Visual>(hid).visibility(Visibility::Hidden);
+        tx.edit::<TextContent>(hid).text("ghost ");
+        tx.edit::<Layout>(none).display(Display::None);
+        tx.edit::<TextContent>(none).text("SKIPPED");
+        tx.commit_into(&mut changes);
+        (p, a, b, hid, none)
+    };
+
+    layout.sync_changes(&store, &changes);
+    assert!(layout.compute_layout(&store, NodeId::ROOT, vp));
+
+    assert!(layout.layout_of(para).is_some(), "paragraph root gets a box");
+    for inline_id in [inline_a, inline_b, inline_hidden, inline_none] {
+        assert!(store.is_inline(inline_id));
+        assert!(
+            layout.layout_of(inline_id).is_none(),
+            "[INV:inline-zero-boxes] inline node {inline_id:?} must not have a layout box"
+        );
+    }
+    let paras = layout.paragraphs();
+    assert_eq!(paras.paragraph_text_str(&store, para), Some("Café 🚀 ghost "));
+    assert_run_partition_invariant(&store, paras);
+}
+
+#[test]
+fn inline_wire_determinism_across_box_and_inline_reparenting() {
+    let mut src_store = NodeStore::new();
+    let mut dst_store = NodeStore::replica();
+    let mut src_changes = ChangeSet::default();
+    let mut dst_changes = ChangeSet::default();
+    let mut src_paras = ParagraphStore::new();
+    let mut dst_paras = ParagraphStore::new();
+    let mut enc = WireEncoder::default();
+    let mut dec = WireDecoder::default();
+    let mut wire_buf = Vec::new();
+
+    let mut sync_both = |src_store: &NodeStore,
+                         src_changes: &ChangeSet,
+                         dst_store: &mut NodeStore,
+                         dst_changes: &mut ChangeSet,
+                         src_paras: &mut ParagraphStore,
+                         dst_paras: &mut ParagraphStore,
+                         enc: &mut WireEncoder,
+                         dec: &mut WireDecoder,
+                         frame: u64| {
+        wire_buf.clear();
+        enc.encode(src_store, src_changes, &mut wire_buf);
+        {
+            let mut tx = dst_store.tx();
+            dec.apply(&mut tx, &wire_buf).expect("NVE2 decode");
+            tx.commit_into(dst_changes);
+        }
+        src_paras.sync_changes(src_store, src_changes, &[], &[], None, false);
+        dst_paras.sync_changes(dst_store, dst_changes, &[], &[], None, false);
+
+        assert_eq!(src_store.capacity(), dst_store.capacity());
+        for idx in 0..src_store.capacity() {
+            assert_eq!(
+                src_store.id_at(idx).is_some_and(|id| src_store.is_inline(id)),
+                dst_store.id_at(idx).is_some_and(|id| dst_store.is_inline(id)),
+                "frame {frame} slot {idx} INLINE flag diverged across NVE2"
+            );
+        }
+        assert_eq!(src_paras.spans(), dst_paras.spans());
+        for span in src_paras.spans() {
+            assert_eq!(
+                src_paras.paragraph_runs_slice(span.owner_node_id),
+                dst_paras.paragraph_runs_slice(span.owner_node_id),
+                "frame {frame} runs diverged for {:?}",
+                span.owner_node_id
+            );
+            assert_eq!(
+                src_paras.paragraph_text_str(src_store, span.owner_node_id),
+                dst_paras.paragraph_text_str(dst_store, span.owner_node_id),
+            );
+        }
+        assert_run_partition_invariant(src_store, src_paras);
+        assert_run_partition_invariant(dst_store, dst_paras);
+    };
+
+    // Frame 1: create box container, paragraph root, and movable child (starts as box).
+    let (box_holder, para, movable, leaf) = {
+        let mut tx = src_store.tx();
+        let holder = tx.create();
+        let p = tx.create();
+        let m = tx.create();
+        let l = tx.create();
+        tx.set_children(NodeId::ROOT, &[holder, p]);
+        tx.set_children(holder, &[m]);
+        tx.set_children(m, &[l]);
+        tx.edit::<TextContent>(p).text("");
+        tx.edit::<Typography>(m).color(Rgba::rgb(12, 34, 56));
+        tx.edit::<TextContent>(l).text("movable");
+        tx.commit_into(&mut src_changes);
+        (holder, p, m, l)
+    };
+    sync_both(
+        &src_store, &src_changes, &mut dst_store, &mut dst_changes,
+        &mut src_paras, &mut dst_paras, &mut enc, &mut dec, 1,
+    );
+    assert!(!src_store.is_inline(movable));
+    assert!(!src_store.is_inline(leaf));
+
+    // Frame 2: reparent `movable` from box container into paragraph root (`box -> inline`).
+    {
+        let mut tx = src_store.tx();
+        tx.set_children(box_holder, &[]);
+        tx.set_children(para, &[movable]);
+        tx.commit_into(&mut src_changes);
+    }
+    sync_both(
+        &src_store, &src_changes, &mut dst_store, &mut dst_changes,
+        &mut src_paras, &mut dst_paras, &mut enc, &mut dec, 2,
+    );
+    assert!(src_store.is_inline(movable));
+    assert!(src_store.is_inline(leaf));
+    assert_eq!(src_paras.paragraph_text_str(&src_store, para), Some("movable"));
+
+    // Frame 3: reparent `movable` back out to box container (`inline -> box`).
+    {
+        let mut tx = src_store.tx();
+        tx.set_children(para, &[]);
+        tx.set_children(box_holder, &[movable]);
+        tx.commit_into(&mut src_changes);
+    }
+    sync_both(
+        &src_store, &src_changes, &mut dst_store, &mut dst_changes,
+        &mut src_paras, &mut dst_paras, &mut enc, &mut dec, 3,
+    );
+    assert!(!src_store.is_inline(movable));
+    assert!(!src_store.is_inline(leaf));
+}
+
+#[test]
+fn reparenting_container_with_multiple_paragraphs_into_outer_paragraph_unlinks_all_spans() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut paras = ParagraphStore::new();
+
+    let (outer_para, holder, container, p1, p2) = {
+        let mut tx = store.tx();
+        let outer = tx.create();
+        let h = tx.create();
+        let cont = tx.create();
+        let c1 = tx.create();
+        let c2 = tx.create();
+        tx.set_children(NodeId::ROOT, &[outer, h]);
+        tx.set_children(h, &[cont]);
+        tx.set_children(cont, &[c1, c2]);
+        tx.edit::<TextContent>(outer).text("Outer: ");
+        tx.edit::<TextContent>(c1).text("first ");
+        tx.edit::<TextContent>(c2).text("second");
+        tx.commit_into(&mut changes);
+        (outer, h, cont, c1, c2)
+    };
+    paras.sync_changes(&store, &changes, &[], &[], None, false);
+    assert!(paras.paragraph_of(p1).is_some());
+    assert!(paras.paragraph_of(p2).is_some());
+    assert_eq!(paras.spans().len(), 3);
+
+    // Reparent `container` (with 2 paragraph children) into `outer_para`: neither sibling may be
+    // dropped by re-entrant `subtree_stack` clears.
+    {
+        let mut tx = store.tx();
+        tx.set_children(holder, &[]);
+        tx.set_children(outer_para, &[container]);
+        tx.commit_into(&mut changes);
+    }
+    paras.sync_changes(&store, &changes, &[], &[], None, false);
+    assert!(store.is_inline(container));
+    assert!(store.is_inline(p1));
+    assert!(store.is_inline(p2));
+    assert!(paras.paragraph_of(p1).is_none(), "p1 span must be unlinked");
+    assert!(paras.paragraph_of(p2).is_none(), "p2 span must be unlinked");
+    assert_eq!(paras.spans().len(), 1);
+    assert_eq!(
+        paras.paragraph_text_str(&store, outer_para),
+        Some("Outer: first second")
+    );
+    assert_run_partition_invariant(&store, &paras);
+}
+
+#[test]
+fn compile_paragraph_refreshes_relocated_str_arena_offsets_when_hashes_match() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut paras = ParagraphStore::new();
+
+    let (para, decoy) = {
+        let mut tx = store.tx();
+        let p = tx.create();
+        let d = tx.create();
+        tx.set_children(NodeId::ROOT, &[p, d]);
+        tx.edit::<TextContent>(p).text("a");
+        tx.edit::<Typography>(p).font_family("Mono");
+        tx.edit::<TextContent>(d).text("x");
+        tx.commit_into(&mut changes);
+        (p, d)
+    };
+    paras.sync_changes(&store, &changes, &[], &[], None, false);
+    assert_eq!(paras.paragraph_text_str(&store, para), Some("a"));
+
+    // Within one commit, grow then revert `para`'s text & font_family while letting `decoy`
+    // recycle the old `StrArena` slots with unrelated bytes (`ZZZZ` / `XXXX`).
+    {
+        let mut tx = store.tx();
+        tx.edit::<TextContent>(para).text("much longer string here");
+        tx.edit::<Typography>(para).font_family("VeryLongFontFamilyName");
+        tx.edit::<TextContent>(decoy).text("ZZZZ");
+        tx.edit::<Typography>(decoy).font_family("XXXX");
+        tx.edit::<TextContent>(para).text("a");
+        tx.edit::<Typography>(para).font_family("Mono");
+        tx.commit_into(&mut changes);
+    }
+    paras.sync_changes(&store, &changes, &[], &[], None, false);
+
+    let view = paras.paragraph_view(&store, para).expect("paragraph view");
+    assert_eq!(paragraph_text_str(&view), "a");
+    let runs = paragraph_runs(&view);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(nve_layout::run_font_family(&view, &runs[0]), "Mono");
+    assert_run_partition_invariant(&store, &paras);
+}
+
+#[test]
+fn link_with_text_content_under_core_realization_order_establishes_paragraph() {
+    let mut store = NodeStore::new();
+    store.set_realization_order(nve_tables::tables::core_realization_order());
+    let mut changes = ChangeSet::default();
+
+    let (link_text_box, link_child, text_input_box) = {
+        let mut tx = store.tx();
+        let a = tx.create();
+        let b = tx.create();
+        let ti = tx.create();
+        tx.set_children(NodeId::ROOT, &[a, ti]);
+        tx.set_children(a, &[b]);
+        tx.edit::<Link>(a).href("/docs");
+        tx.edit::<TextContent>(a).text("Read ");
+        tx.edit::<Typography>(b).font_weight(700);
+        tx.edit::<TextContent>(b).text("docs");
+        tx.edit::<nve_tables::tables::TextInput>(ti).value("input");
+        tx.edit::<TextContent>(ti).text("should-not-inline");
+        tx.commit_into(&mut changes);
+        (a, b, ti)
+    };
+
+    assert!(store.is_inline_context_root(link_text_box));
+    assert!(store.is_inline(link_child));
+    assert!(
+        !store.is_inline_context_root(text_input_box),
+        "TextInput must remain excluded from inline context"
+    );
+
+    let mut taffy = TaffyStoreLayout::new();
+    taffy.sync_changes(&store, &changes);
+    taffy.compute_layout(
+        &store,
+        NodeId::ROOT,
+        Viewport {
+            width: 320.0,
+            height: 200.0,
+            scale_factor: 1.0,
+        },
+    );
+    let r = taffy.layout_of(link_text_box).expect("link+text rect");
+    assert!(r.width > 30.0 && r.height > 10.0, "got {r:?}");
+    assert!(taffy.layout_of(link_child).is_none());
+    assert_eq!(
+        taffy.paragraphs().paragraph_text_str(&store, link_text_box),
+        Some("Read docs")
+    );
+}

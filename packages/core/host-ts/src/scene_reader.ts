@@ -12,15 +12,26 @@
  */
 import {
   NVE_LAYOUT_RECT_LAYOUT,
+  NVE_NODE_ROW_FLAG_INLINE,
   NVE_NODE_ROW_FLAG_LIVE,
   NVE_NODE_ROW_LAYOUT,
+  NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
+  NVE_PARAGRAPH_NONE,
+  NVE_PARAGRAPH_SPAN_LAYOUT,
+  NVE_PARAGRAPH_SPAN_SIZE,
   NVE_ROW_INDEX_PAGE_LEN,
   NVE_SCROLL_OFFSET_LAYOUT,
+  NVE_TEXT_RUN_LAYOUT,
+  NVE_TEXT_RUN_SIZE,
 } from './generated/nve_abi.generated.ts';
 import { Key64 } from './key64.ts';
+import { decodeParagraphRuns, decodeParagraphSpan } from './paragraph_slabs.ts';
+import type { ParagraphSpan, TextRun } from './paragraph_slabs.ts';
 import { MAX_TABLE_WORDS, NO_VAL_WORD, NODE_INDEX_MASK, TableReader, isIntIn } from './table_reader.ts';
 import type { FieldSpec } from './table_reader.ts';
 import { UTF8_DECODER, isValidUtf8 } from './utf8.ts';
+
+export type { ParagraphSpan, TextRun };
 
 /** Highest table slot a 128-bit `table_set` can address. */
 export const MAX_TABLE_SLOTS = 128;
@@ -29,6 +40,8 @@ export const MAX_TABLE_SLOTS = 128;
 const ROW = NVE_NODE_ROW_LAYOUT;
 const RECT = NVE_LAYOUT_RECT_LAYOUT;
 const SCROLL = NVE_SCROLL_OFFSET_LAYOUT;
+const SPAN = NVE_PARAGRAPH_SPAN_LAYOUT;
+const RUN = NVE_TEXT_RUN_LAYOUT;
 
 /** Byte offsets of `NveTableView` fields inside wasm32 linear memory (pointers are u32). */
 export interface TableViewLayout {
@@ -62,6 +75,10 @@ export interface SceneLayout {
   readonly sceneEpoch: number;
   readonly dirtyResourceCount: number;
   readonly movedCount: number;
+  readonly paragraphCount: number;
+  readonly paragraphRunCount: number;
+  readonly paragraphTextLen: number;
+  readonly reservedPad: number;
   readonly rows: number;
   readonly rects: number;
   readonly textSlab: number;
@@ -72,10 +89,14 @@ export interface SceneLayout {
   readonly scrollOffsets: number;
   readonly dirtyResources: number;
   readonly movedIndices: number;
+  readonly nodeToParagraph: number;
+  readonly paragraphs: number;
+  readonly paragraphRuns: number;
+  readonly paragraphText: number;
   readonly tableView: TableViewLayout;
 }
 
-export type SceneErrorKind = 'schemaMismatch' | 'missingSlab' | 'invalidUtf8' | 'invalidTable';
+export type SceneErrorKind = 'schemaMismatch' | 'missingSlab' | 'invalidUtf8' | 'invalidTable' | 'invalidParagraph';
 
 export class SceneError extends Error {
   readonly kind: SceneErrorKind;
@@ -104,9 +125,14 @@ export interface SceneSlabs {
   readonly sceneEpoch?: number;
   readonly dirtyResources?: DataView;
   readonly movedIndices?: DataView;
+  readonly nodeToParagraph?: DataView;
+  readonly paragraphs?: DataView;
+  readonly paragraphRuns?: DataView;
+  readonly paragraphText?: Uint8Array;
 }
 
 const EMPTY = new DataView(new ArrayBuffer(0));
+const EMPTY_BYTES = new Uint8Array(0);
 
 export class SceneReader {
   /** Exact 64-bit frame counter. */
@@ -120,8 +146,11 @@ export class SceneReader {
   readonly removedCount: number;
   readonly dirtyResourceCount: number;
   readonly scrollCount: number;
+  readonly paragraphCount: number;
+  readonly paragraphRunCount: number;
   readonly tables: readonly TableReader[];
   readonly textSlab: Uint8Array;
+  readonly paragraphTextSlab: Uint8Array;
   private readonly rows: DataView;
   private readonly rects: DataView;
   private readonly children: DataView;
@@ -131,6 +160,9 @@ export class SceneReader {
   private readonly removed: DataView;
   private readonly resources: DataView;
   private readonly scroll: DataView;
+  private readonly nodeToPara: DataView;
+  private readonly paras: DataView;
+  private readonly paraRuns: DataView;
   private readonly bySlot: (TableReader | undefined)[];
 
   /** Wraps per-slab views; throws `SceneError` when the schema, a slab, a range, or a table is invalid. */
@@ -142,23 +174,76 @@ export class SceneReader {
     requireRecords(s.rows, cap, ROW.size, 'rows');
     requireRecords(s.rects, cap, RECT.size, 'rects');
     if (!isValidUtf8(s.textSlab)) throw new SceneError('invalidUtf8', 'textSlab');
+    const paraText = s.paragraphText ?? EMPTY_BYTES;
+    if (paraText.length > 0 && !isValidUtf8(paraText)) throw new SceneError('invalidUtf8', 'paragraphText');
     this.frameId = s.frameId;
     this.nodeCapacity = cap;
     this.sceneEpoch = s.sceneEpoch ?? 0;
     this.rows = s.rows;
     this.rects = s.rects;
     this.textSlab = s.textSlab;
+    this.paragraphTextSlab = paraText;
     this.children = s.childrenSlab;
     this.dirty = s.dirtyIndices;
     this.moved = s.movedIndices ?? EMPTY;
     this.removed = s.removedIds;
     this.resources = s.dirtyResources ?? EMPTY;
     this.scroll = s.scrollOffsets ?? EMPTY;
+    this.nodeToPara = s.nodeToParagraph ?? EMPTY;
+    this.paras = s.paragraphs ?? EMPTY;
+    this.paraRuns = s.paragraphRuns ?? EMPTY;
     this.dirtyCount = recordCount(this.dirty, 4, 'dirtyIndices');
     this.movedCount = recordCount(this.moved, 4, 'movedIndices');
     this.removedCount = recordCount(this.removed, 4, 'removedIds');
     this.dirtyResourceCount = recordCount(this.resources, 4, 'dirtyResources');
     this.scrollCount = recordCount(this.scroll, SCROLL.size, 'scrollOffsets');
+    this.paragraphCount = recordCount(this.paras, NVE_PARAGRAPH_SPAN_SIZE, 'paragraphs');
+    this.paragraphRunCount = recordCount(this.paraRuns, NVE_TEXT_RUN_SIZE, 'paragraphRuns');
+    if (this.paragraphCount > 0 || this.nodeToPara.byteLength > 0) {
+      requireRecords(this.nodeToPara, cap, 4, 'nodeToParagraph');
+      for (let i = 0; i < cap; i++) {
+        const slot = this.nodeToPara.getUint32(i * 4, true);
+        if (slot !== NVE_PARAGRAPH_NONE && slot >= this.paragraphCount) {
+          throw new SceneError('invalidParagraph', `nodeToParagraph[${i}] = ${slot} >= ${this.paragraphCount}`);
+        }
+      }
+    }
+    for (let p = 0; p < this.paragraphCount; p++) {
+      const at = p * SPAN.size;
+      const tOff = this.paras.getUint32(at + SPAN.textOff, true);
+      const tLen = this.paras.getUint32(at + SPAN.textLen, true);
+      const rOff = this.paras.getUint32(at + SPAN.runOff, true);
+      const rLen = this.paras.getUint32(at + SPAN.runLen, true);
+      const flags = this.paras.getUint8(at + SPAN.flags);
+      const slab = (flags & NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB) !== 0 ? this.textSlab : this.paragraphTextSlab;
+      if (tOff > slab.length || tLen > slab.length - tOff || !isBoundaryIn(slab, tOff) || !isBoundaryIn(slab, tOff + tLen)) {
+        throw new SceneError('invalidParagraph', `paragraph ${p} text [${tOff}, +${tLen}) outside ${slab.length}`);
+      }
+      if (rOff > this.paragraphRunCount || rLen > this.paragraphRunCount - rOff || (tLen === 0 && rLen > 0)) {
+        throw new SceneError('invalidParagraph', `paragraph ${p} runs [${rOff}, +${rLen}) outside ${this.paragraphRunCount}`);
+      }
+      let cursor = 0;
+      for (let k = 0; k < rLen; k++) {
+        const rat = (rOff + k) * RUN.size;
+        const rtOff = this.paraRuns.getUint32(rat + RUN.textOff, true);
+        const rtLen = this.paraRuns.getUint32(rat + RUN.textLen, true);
+        if (rtOff !== cursor || rtLen > tLen - cursor) {
+          throw new SceneError('invalidParagraph', `paragraph ${p} run ${k} non-contiguous [${rtOff}, +${rtLen})`);
+        }
+        cursor += rtLen;
+        if (!isBoundaryIn(slab, tOff + cursor)) {
+          throw new SceneError('invalidParagraph', `paragraph ${p} run ${k} splits UTF-8 code point`);
+        }
+        const ffOff = this.paraRuns.getUint32(rat + RUN.fontFamilyOff, true);
+        const ffLen = this.paraRuns.getUint32(rat + RUN.fontFamilyLen, true);
+        if (ffOff > this.textSlab.length || ffLen > this.textSlab.length - ffOff || !isBoundaryIn(this.textSlab, ffOff) || !isBoundaryIn(this.textSlab, ffOff + ffLen)) {
+          throw new SceneError('invalidParagraph', `paragraph ${p} run ${k} fontFamily [${ffOff}, +${ffLen})`);
+        }
+      }
+      if (cursor !== tLen) {
+        throw new SceneError('invalidParagraph', `paragraph ${p} runs cover ${cursor} of ${tLen} bytes`);
+      }
+    }
     // Child ranges are checked when read (`childCount`), never by an O(capacity) walk here.
     this.childLen = recordCount(this.children, 4, 'childrenSlab');
     for (const [what, view, count] of [
@@ -241,6 +326,9 @@ export class SceneReader {
     }
     const cap = field(layout.nodeCapacity);
     const text = slab(field(layout.textSlab), field(layout.textSlabLen), 1, 'textSlab');
+    const paraCount = field(layout.paragraphCount);
+    const n2pPtr = field(layout.nodeToParagraph);
+    const paraText = slab(field(layout.paragraphText), field(layout.paragraphTextLen), 1, 'paragraphText');
     return new SceneReader({
       expectedSchema,
       schemaHash: schema,
@@ -256,6 +344,10 @@ export class SceneReader {
       dirtyResources: slab(field(layout.dirtyResources), field(layout.dirtyResourceCount), 4, 'dirtyResources'),
       scrollOffsets: slab(field(layout.scrollOffsets), field(layout.scrollCount), SCROLL.size, 'scrollOffsets'),
       sceneEpoch: field(layout.sceneEpoch),
+      nodeToParagraph: paraCount > 0 || n2pPtr !== 0 ? slab(n2pPtr, cap, 4, 'nodeToParagraph') : EMPTY,
+      paragraphs: slab(field(layout.paragraphs), paraCount, NVE_PARAGRAPH_SPAN_SIZE, 'paragraphs'),
+      paragraphRuns: slab(field(layout.paragraphRuns), field(layout.paragraphRunCount), NVE_TEXT_RUN_SIZE, 'paragraphRuns'),
+      paragraphText: new Uint8Array(paraText.buffer, paraText.byteOffset, paraText.byteLength),
       tables,
     });
   }
@@ -264,6 +356,59 @@ export class SceneReader {
 
   isLive(index: number): boolean {
     return isIntIn(index, 1, this.nodeCapacity - 1) && (this.rows.getUint8(index * ROW.size + ROW.flags) & NVE_NODE_ROW_FLAG_LIVE) !== 0;
+  }
+
+  isInline(index: number): boolean {
+    return this.isLive(index) && (this.rows.getUint8(index * ROW.size + ROW.flags) & NVE_NODE_ROW_FLAG_INLINE) !== 0;
+  }
+
+  /** Compact paragraph slot for live node `index`, or `-1` when dead, unmapped, or owner-mismatched. */
+  paragraphSlot(index: number): number {
+    if (this.paragraphCount === 0 || !this.isLive(index) || this.nodeToPara.byteLength < (index + 1) * 4) return -1;
+    const slot = this.nodeToPara.getUint32(index * 4, true);
+    if (slot === NVE_PARAGRAPH_NONE || slot >= this.paragraphCount) return -1;
+    const owner = this.paras.getUint32(slot * SPAN.size + SPAN.ownerNodeId, true);
+    return owner === this.nodeId(index) ? slot : -1;
+  }
+
+  /** Decoded span descriptor of compiled paragraph `slot`. */
+  paragraphSpan(slot: number): ParagraphSpan {
+    if (!isIntIn(slot, 0, this.paragraphCount - 1)) throw new RangeError(`paragraph ${slot} outside ${this.paragraphCount}`);
+    return decodeParagraphSpan(this.paras, slot);
+  }
+
+  /** Contiguous UTF-8 text of compiled paragraph `slot`. */
+  paragraphText(slot: number): string {
+    if (!isIntIn(slot, 0, this.paragraphCount - 1)) throw new RangeError(`paragraph ${slot} outside ${this.paragraphCount}`);
+    const at = slot * SPAN.size;
+    const off = this.paras.getUint32(at + SPAN.textOff, true);
+    const len = this.paras.getUint32(at + SPAN.textLen, true);
+    const flags = this.paras.getUint8(at + SPAN.flags);
+    if ((flags & NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB) !== 0) return this.text(off, len);
+    const size = this.paragraphTextSlab.length;
+    if (!(isIntIn(off, 0, size) && isIntIn(len, 0, size - off))) {
+      throw new RangeError(`paragraphText [${off}, +${len}) outside (${size})`);
+    }
+    return UTF8_DECODER.decode(this.paragraphTextSlab.subarray(off, off + len));
+  }
+
+  /** Styled runs of compiled paragraph `slot`. */
+  paragraphRuns(slot: number): TextRun[] {
+    const sp = this.paragraphSpan(slot);
+    return decodeParagraphRuns(this.paraRuns, sp.runOff, sp.runLen);
+  }
+
+  /** UTF-8 slice of `run` inside compiled paragraph `slot`. */
+  runText(slot: number, run: TextRun): string {
+    const sp = this.paragraphSpan(slot);
+    const off = sp.textOff + run.textOff;
+    if ((sp.flags & NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB) !== 0) return this.text(off, run.textLen);
+    return UTF8_DECODER.decode(this.paragraphTextSlab.subarray(off, off + run.textLen));
+  }
+
+  /** Font-family list of `run` from `textSlab` (empty for default UI font). */
+  runFontFamily(run: TextRun): string {
+    return run.fontFamilyLen === 0 ? '' : this.text(run.fontFamilyOff, run.fontFamilyLen);
   }
 
   generation(index: number): number {
@@ -392,7 +537,7 @@ export class SceneReader {
   }
 
   private isBoundary(at: number): boolean {
-    return at === this.textSlab.length || (this.textSlab[at]! & 0xc0) !== 0x80;
+    return isBoundaryIn(this.textSlab, at);
   }
 
   // ---- tables --------------------------------------------------------------------------------
@@ -488,4 +633,8 @@ function ascending(view: DataView, count: number, size: number, what: string): v
 function u32At(view: DataView, i: number, count: number, what: string): number {
   if (!isIntIn(i, 0, count - 1)) throw new RangeError(`${what} ${i} outside ${count}`);
   return view.getUint32(i * 4, true);
+}
+
+function isBoundaryIn(slab: Uint8Array, at: number): boolean {
+  return at === slab.length || (slab[at]! & 0xc0) !== 0x80;
 }

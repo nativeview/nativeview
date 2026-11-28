@@ -4,9 +4,16 @@
 
 use std::sync::Arc;
 
-use nve_abi::xxh64;
-use nve_tables::tables::{FontStyle, OverflowWrap, Typography, WhiteSpace, WordBreak};
+use nve_abi::{NveTextParagraphView, xxh64};
 use nve_store::{Length, NodeId, NodeStore, Rgba, StrSpan};
+use nve_tables::tables::{
+    FontStyle, OverflowWrap, TextAlign, TextDecoration, Typography, VerticalAlign, WhiteSpace,
+    WordBreak,
+};
+
+use crate::paragraph_measure::{
+    default_measure_paragraph, heuristic_hit_test_paragraph, heuristic_measure_paragraph,
+};
 
 /// Fully resolved, inherited typography of one node: everything a host needs to measure text
 /// exactly as it paints it. `F` is the family: a [`ResolvedFamily`] into the store while layout
@@ -28,6 +35,9 @@ pub struct TextStyle<F> {
     pub white_space: WhiteSpace,
     pub word_break: WordBreak,
     pub overflow_wrap: OverflowWrap,
+    pub text_align: TextAlign,
+    pub text_decoration: TextDecoration,
+    pub vertical_align: VerticalAlign,
     /// Maximum painted lines (`0` = unlimited); measured height never exceeds them.
     pub max_lines: u32,
 }
@@ -73,6 +83,9 @@ impl<F: Default> Default for TextStyle<F> {
             white_space: WhiteSpace::Normal,
             word_break: WordBreak::Normal,
             overflow_wrap: OverflowWrap::Normal,
+            text_align: TextAlign::Start,
+            text_decoration: TextDecoration::EMPTY,
+            vertical_align: VerticalAlign::Baseline,
             max_lines: 0,
         }
     }
@@ -93,6 +106,9 @@ impl<F> TextStyle<F> {
             white_space: self.white_space,
             word_break: self.word_break,
             overflow_wrap: self.overflow_wrap,
+            text_align: self.text_align,
+            text_decoration: self.text_decoration,
+            vertical_align: self.vertical_align,
             max_lines: self.max_lines,
         }
     }
@@ -129,7 +145,18 @@ impl<F: PartialEq> TextStyle<F> {
             && self.white_space == other.white_space
             && self.word_break == other.word_break
             && self.overflow_wrap == other.overflow_wrap
+            && self.vertical_align == other.vertical_align
             && self.max_lines == other.max_lines
+    }
+
+    /// `true` when all typography fields (including paint-only `color`, `text_align`,
+    /// `text_decoration`) match bitwise.
+    #[inline]
+    pub fn style_eq(&self, other: &Self) -> bool {
+        self.measure_eq(other)
+            && self.color == other.color
+            && self.text_align == other.text_align
+            && self.text_decoration == other.text_decoration
     }
 }
 
@@ -208,16 +235,45 @@ pub fn resolve_inherited_text(
     if t.is_overflow_wrap_explicit() {
         parent.overflow_wrap = t.overflow_wrap();
     }
+    if t.is_text_align_explicit() {
+        parent.text_align = t.text_align();
+    }
+    if t.is_text_decoration_explicit() {
+        parent.text_decoration = t.text_decoration();
+    }
+    if t.is_vertical_align_explicit() {
+        parent.vertical_align = t.vertical_align();
+    }
     parent
 }
 
-/// Pluggable text measurement provider used by layout engines to size intrinsic text nodes
-/// (including multi-line and width-constrained wrapping).
+/// Pluggable text & multi-run paragraph measurement / hit-test provider used by layout engines.
 pub trait TextMeasurer: Send + Sync {
-    /// Measures `text` with the node's resolved typography under an optional `max_width`
+    /// Measures single-run `text` with resolved typography under an optional `max_width`
     /// constraint (`Some(0.0)` is a min-content probe). Returns `(width, height)` in logical
     /// points.
     fn measure(&self, text: &str, style: &TextStyle<&str>, max_width: Option<f32>) -> (f32, f32);
+
+    /// Measures a compiled multi-run paragraph (`NveTextParagraphView`) under optional `max_width`.
+    fn measure_paragraph(
+        &self,
+        paragraph: &NveTextParagraphView,
+        max_width: Option<f32>,
+    ) -> (f32, f32) {
+        default_measure_paragraph(self, paragraph, max_width)
+    }
+
+    /// Hit-tests content-box local `(local_x, local_y)` inside a paragraph laid out to
+    /// `box_width`, returning the hit run's owning `NodeId` (`None` on trailing whitespace/miss).
+    fn hit_test_paragraph(
+        &self,
+        paragraph: &NveTextParagraphView,
+        box_width: f32,
+        local_x: f32,
+        local_y: f32,
+    ) -> Option<NodeId> {
+        heuristic_hit_test_paragraph(paragraph, box_width, local_x, local_y)
+    }
 }
 
 /// Default deterministic text measurer matching NVE's cross-platform heuristic
@@ -282,6 +338,24 @@ impl TextMeasurer for HeuristicTextMeasurer {
             }
         }
     }
+
+    fn measure_paragraph(
+        &self,
+        paragraph: &NveTextParagraphView,
+        max_width: Option<f32>,
+    ) -> (f32, f32) {
+        heuristic_measure_paragraph(paragraph, max_width)
+    }
+
+    fn hit_test_paragraph(
+        &self,
+        paragraph: &NveTextParagraphView,
+        box_width: f32,
+        local_x: f32,
+        local_y: f32,
+    ) -> Option<NodeId> {
+        heuristic_hit_test_paragraph(paragraph, box_width, local_x, local_y)
+    }
 }
 
 impl<F> TextMeasurer for F
@@ -296,6 +370,24 @@ where
 impl<T: TextMeasurer + ?Sized> TextMeasurer for Arc<T> {
     fn measure(&self, text: &str, style: &TextStyle<&str>, max_width: Option<f32>) -> (f32, f32) {
         (**self).measure(text, style, max_width)
+    }
+
+    fn measure_paragraph(
+        &self,
+        paragraph: &NveTextParagraphView,
+        max_width: Option<f32>,
+    ) -> (f32, f32) {
+        (**self).measure_paragraph(paragraph, max_width)
+    }
+
+    fn hit_test_paragraph(
+        &self,
+        paragraph: &NveTextParagraphView,
+        box_width: f32,
+        local_x: f32,
+        local_y: f32,
+    ) -> Option<NodeId> {
+        (**self).hit_test_paragraph(paragraph, box_width, local_x, local_y)
     }
 }
 

@@ -38,12 +38,50 @@ public protocol ScrollOffsetABI {
     var y: Float { get }
 }
 
+/// Shape of the generated C `NveTextRun` (48 bytes): one styled UTF-8 run inside a compiled paragraph.
+public protocol TextRunABI {
+    var text_off: UInt32 { get }
+    var text_len: UInt32 { get }
+    var node_id: UInt32 { get }
+    var color: UInt32 { get }
+    var background: UInt32 { get }
+    var font_size: Float { get }
+    var letter_spacing: Float { get }
+    var line_height: Float { get }
+    var font_family_off: UInt32 { get }
+    var font_family_len: UInt32 { get }
+    var font_weight: UInt16 { get }
+    var line_height_unit: UInt8 { get }
+    var font_style: UInt8 { get }
+    var text_decoration: UInt8 { get }
+    var vertical_align: UInt8 { get }
+    var run_flags: UInt8 { get }
+}
+
+/// Shape of the generated C `NveParagraphSpan` (32 bytes): compact descriptor for one paragraph root.
+public protocol ParagraphSpanABI {
+    var owner_node_id: UInt32 { get }
+    var text_off: UInt32 { get }
+    var text_len: UInt32 { get }
+    var run_off: UInt32 { get }
+    var run_len: UInt32 { get }
+    var max_lines: UInt32 { get }
+    var text_align: UInt8 { get }
+    var white_space: UInt8 { get }
+    var word_break: UInt8 { get }
+    var overflow_wrap: UInt8 { get }
+    var base_direction: UInt8 { get }
+    var flags: UInt8 { get }
+}
+
 /// Shape of the generated C `NveSceneView` (pointers implicitly unwrapped, as Swift imports C).
 public protocol SceneViewABI {
     associatedtype Row: NodeRowABI
     associatedtype Rect: LayoutRectABI
     associatedtype Table: TableViewABI
     associatedtype Scroll: ScrollOffsetABI
+    associatedtype ParagraphSpan: ParagraphSpanABI
+    associatedtype TextRun: TextRunABI
 
     var schema_hash: UInt64 { get }
     var frame_id: UInt64 { get }
@@ -57,6 +95,9 @@ public protocol SceneViewABI {
     var scene_epoch: UInt32 { get }
     var dirty_resource_count: UInt32 { get }
     var moved_count: UInt32 { get }
+    var paragraph_count: UInt32 { get }
+    var paragraph_run_count: UInt32 { get }
+    var paragraph_text_len: UInt32 { get }
     var rows: UnsafePointer<Row>! { get }
     var rects: UnsafePointer<Rect>! { get }
     var text_slab: UnsafePointer<UInt8>! { get }
@@ -67,6 +108,10 @@ public protocol SceneViewABI {
     var scroll_offsets: UnsafePointer<Scroll>! { get }
     var dirty_resources: UnsafePointer<UInt32>! { get }
     var moved_indices: UnsafePointer<UInt32>! { get }
+    var node_to_paragraph: UnsafePointer<UInt32>! { get }
+    var paragraphs: UnsafePointer<ParagraphSpan>! { get }
+    var paragraph_runs: UnsafePointer<TextRun>! { get }
+    var paragraph_text: UnsafePointer<UInt8>! { get }
 }
 
 public enum SceneError: Error, Equatable, Sendable {
@@ -81,6 +126,8 @@ public enum SceneError: Error, Equatable, Sendable {
     case nodeIndexOutOfRange
     /// Scroll-offset node ids or dirty resource ids are not strictly ascending.
     case unsortedIds
+    /// Paragraph mapping, span range, run partition, UTF-8 boundary, or font-family slice is invalid.
+    case invalidParagraph
 }
 
 /// Node identity (Rust `nve_store::NodeId`): `index: 24 | generation: 8`; raw `0` is the null node.
@@ -109,11 +156,18 @@ public struct NodeId: Hashable, Sendable, CustomStringConvertible {
 
 /// `NveNodeRow.flags` bit of an allocated live slot (`NVE_NODE_ROW_FLAG_LIVE`).
 public let nodeRowFlagLive: UInt8 = 1 << 0
+/// `NveNodeRow.flags` bit of an inline run/container inside a paragraph (`NVE_NODE_ROW_FLAG_INLINE`).
+public let nodeRowFlagInline: UInt8 = 1 << 1
+/// `NveParagraphSpan.flags`: text slice lives zero-copy in `text_slab`.
+public let paragraphFlagStoreTextSlab: UInt8 = 1 << 0
+/// Sentinel value in `node_to_paragraph` meaning the node is not a paragraph root.
+public let paragraphNone: UInt32 = UInt32.max
 /// `NveNodeRow.primary_slot` of a plain container (no realizing table).
 public let primarySlotNone: UInt8 = 0xFF
 
 public extension NodeRowABI {
     var isLive: Bool { flags & nodeRowFlagLive != 0 }
+    var isInline: Bool { isLive && (flags & nodeRowFlagInline != 0) }
     var parentId: NodeId { NodeId(raw: parent) }
 
     /// `true` when table `slot` (`0..<128`) is attached to this node.
@@ -154,6 +208,14 @@ public struct SceneReader<View: SceneViewABI> {
     /// Live resource ids (re)defined on `frameId` (created, recycled, rewritten): caches keyed by
     /// resource id drop exactly these.
     public let dirtyResources: UnsafeBufferPointer<UInt32>
+    /// Dense `NodeIndex -> paragraph slot` (`paragraphNone` = not a paragraph root).
+    public let nodeToParagraph: UnsafeBufferPointer<UInt32>
+    /// Compiled paragraph spans (`NveSceneView.paragraphs`).
+    public let paragraphs: UnsafeBufferPointer<View.ParagraphSpan>
+    /// Compiled text runs (`NveSceneView.paragraph_runs`).
+    public let paragraphRuns: UnsafeBufferPointer<View.TextRun>
+    /// Compiled multi-run paragraph UTF-8 text slab (`NveSceneView.paragraph_text`).
+    public let paragraphText: UnsafeBufferPointer<UInt8>
 
     /// Validates the view behind `pointer` (as filled by `scene_acquire`).
     public static func open(_ pointer: UnsafePointer<View>?, expectedSchema: Key64) throws(SceneError) -> Self {
@@ -175,7 +237,14 @@ public struct SceneReader<View: SceneViewABI> {
         let tables = try buffer(v.tables, v.table_count)
         let scrolls = try buffer(v.scroll_offsets, v.scroll_count)
         let dirtyResources = try buffer(v.dirty_resources, v.dirty_resource_count)
-        guard Utf8.isValid(UnsafeRawBufferPointer(text)) else { throw .invalidUtf8 }
+        let nodeToParaCount = (v.paragraph_count > 0 || v.node_to_paragraph != nil) ? v.node_capacity : 0
+        let nodeToParagraph = try buffer(v.node_to_paragraph, nodeToParaCount)
+        let paragraphs = try buffer(v.paragraphs, v.paragraph_count)
+        let paragraphRuns = try buffer(v.paragraph_runs, v.paragraph_run_count)
+        let paragraphText = try buffer(v.paragraph_text, v.paragraph_text_len)
+        guard Utf8.isValid(UnsafeRawBufferPointer(text)), Utf8.isValid(UnsafeRawBufferPointer(paragraphText)) else {
+            throw .invalidUtf8
+        }
         let outOfRange = { (index: UInt32) in index >= v.node_capacity }
         guard !dirty.contains(where: outOfRange), !moved.contains(where: outOfRange) else { throw .nodeIndexOutOfRange }
         guard strictlyAscending(scrolls, \.node_id), strictlyAscending(dirtyResources, \.self) else { throw .unsortedIds }
@@ -187,10 +256,35 @@ public struct SceneReader<View: SceneViewABI> {
             guard taken == 0 else { throw .invalidTable(index: i) }
             if t.slot < 64 { seen.lo |= bit } else { seen.hi |= bit }
         }
+        // Seal paragraph slabs at ingress: mapping indices, span slices, monotonic UTF-8 run
+        // partitions, and run font-family slices are verified once here.
+        for slot in nodeToParagraph where slot != paragraphNone {
+            guard UInt64(slot) < UInt64(paragraphs.count) else { throw .invalidParagraph }
+        }
+        for span in paragraphs {
+            let slab = (span.flags & paragraphFlagStoreTextSlab) != 0 ? text : paragraphText
+            guard let (tStart, tEnd) = Self.range(span.text_off, span.text_len, within: slab.count),
+                  Self.isBoundary(tStart, in: slab), Self.isBoundary(tEnd, in: slab),
+                  let (rStart, rEnd) = Self.range(span.run_off, span.run_len, within: paragraphRuns.count)
+            else { throw .invalidParagraph }
+            if span.text_len == 0 && span.run_len > 0 { throw .invalidParagraph }
+            var cursor: UInt32 = 0
+            for idx in rStart..<rEnd {
+                let run = paragraphRuns[idx]
+                guard run.text_off == cursor, run.text_len <= span.text_len - cursor else { throw .invalidParagraph }
+                cursor += run.text_len
+                guard Self.isBoundary(tStart + Int(cursor), in: slab),
+                      let (ffStart, ffEnd) = Self.range(run.font_family_off, run.font_family_len, within: text.count),
+                      Self.isBoundary(ffStart, in: text), Self.isBoundary(ffEnd, in: text)
+                else { throw .invalidParagraph }
+            }
+            guard cursor == span.text_len else { throw .invalidParagraph }
+        }
         return Self(
             frameId: v.frame_id, sceneEpoch: v.scene_epoch, rows: rows, rects: rects, textSlab: text,
             childrenSlab: children, dirtyIndices: dirty, movedIndices: moved, removedIds: removed, tables: tables,
-            scrollOffsets: scrolls, dirtyResources: dirtyResources)
+            scrollOffsets: scrolls, dirtyResources: dirtyResources, nodeToParagraph: nodeToParagraph,
+            paragraphs: paragraphs, paragraphRuns: paragraphRuns, paragraphText: paragraphText)
     }
 
     /// Visual child shift of scroll container `id` (`(0, 0)` when it has none), O(log scroll
@@ -212,6 +306,48 @@ public struct SceneReader<View: SceneViewABI> {
     public func row(_ index: Int) -> View.Row? { rows.indices.contains(index) ? rows[index] : nil }
     public func rect(_ index: Int) -> View.Rect? { rects.indices.contains(index) ? rects[index] : nil }
     public func isLive(_ index: Int) -> Bool { row(index)?.isLive ?? false }
+    public func isInline(_ index: Int) -> Bool { row(index)?.isInline ?? false }
+
+    public func paragraphSpan(forNode index: Int) -> View.ParagraphSpan? {
+        guard !paragraphs.isEmpty, let nid = nodeId(at: index), nodeToParagraph.indices.contains(index) else {
+            return nil
+        }
+        let slot = nodeToParagraph[index]
+        guard slot != paragraphNone, Int(slot) < paragraphs.count else { return nil }
+        let span = paragraphs[Int(slot)]
+        guard span.owner_node_id == nid.raw else { return nil }
+        return span
+    }
+
+    public func paragraphTextBytes(for span: View.ParagraphSpan) -> UnsafeBufferPointer<UInt8>? {
+        let slab = (span.flags & paragraphFlagStoreTextSlab) != 0 ? textSlab : paragraphText
+        guard let (start, end) = Self.range(span.text_off, span.text_len, within: slab.count) else { return nil }
+        return UnsafeBufferPointer(rebasing: slab[start..<end])
+    }
+
+    public func paragraphTextString(for span: View.ParagraphSpan) -> String? {
+        paragraphTextBytes(for: span).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    public func paragraphRuns(for span: View.ParagraphSpan) -> UnsafeBufferPointer<View.TextRun>? {
+        guard let (start, end) = Self.range(span.run_off, span.run_len, within: paragraphRuns.count) else { return nil }
+        return UnsafeBufferPointer(rebasing: paragraphRuns[start..<end])
+    }
+
+    public func runTextBytes(for run: View.TextRun, in span: View.ParagraphSpan) -> UnsafeBufferPointer<UInt8>? {
+        guard let pbytes = paragraphTextBytes(for: span),
+              let (start, end) = Self.range(run.text_off, run.text_len, within: pbytes.count)
+        else { return nil }
+        return UnsafeBufferPointer(rebasing: pbytes[start..<end])
+    }
+
+    public func runTextString(for run: View.TextRun, in span: View.ParagraphSpan) -> String? {
+        runTextBytes(for: run, in: span).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    public func runFontFamily(for run: View.TextRun) -> String? {
+        run.font_family_len == 0 ? "" : text(offset: run.font_family_off, len: run.font_family_len)
+    }
 
     /// Current `NodeId` of live slot `index`.
     public func nodeId(at index: Int) -> NodeId? {
@@ -355,7 +491,11 @@ public struct SceneReader<View: SceneViewABI> {
         return (Int(offset), Int(end))
     }
 
-    private func isBoundary(_ at: Int) -> Bool { at == textSlab.count || textSlab[at] & 0xC0 != 0x80 }
+    private static func isBoundary(_ at: Int, in slab: UnsafeBufferPointer<UInt8>) -> Bool {
+        at == slab.count || slab[at] & 0xC0 != 0x80
+    }
+
+    private func isBoundary(_ at: Int) -> Bool { Self.isBoundary(at, in: textSlab) }
 
     private static func strictlyAscending<T>(_ items: UnsafeBufferPointer<T>, _ id: KeyPath<T, UInt32>) -> Bool {
         var previous: UInt32?

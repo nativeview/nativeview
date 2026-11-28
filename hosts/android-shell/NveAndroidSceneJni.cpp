@@ -89,6 +89,11 @@ bool pack(JNIEnv* env, AndroidSurface& s, jlongArray header, jobjectArray slabs)
   h[frame::H_SCROLL_COUNT] = v.scroll_count;
   h[frame::H_SCENE_EPOCH] = v.scene_epoch;
   h[frame::H_DIRTY_RESOURCE_COUNT] = v.dirty_resource_count;
+  h[frame::H_PARAGRAPH_COUNT] = v.paragraph_count;
+  h[frame::H_PARAGRAPH_RUN_COUNT] = v.paragraph_run_count;
+  h[frame::H_PARAGRAPH_TEXT_LEN] = v.paragraph_text_len;
+  const size_t n2p_bytes =
+      v.node_to_paragraph != nullptr ? static_cast<size_t>(v.node_capacity) * sizeof(uint32_t) : 0u;
   const bool slabs_ok =
       set_slab(env, s, slabs, frame::S_ROWS, r.rows().data(), bytes_of(r.rows())) &&
       set_slab(env, s, slabs, frame::S_RECTS, r.rects().data(), bytes_of(r.rects())) &&
@@ -98,7 +103,13 @@ bool pack(JNIEnv* env, AndroidSurface& s, jlongArray header, jobjectArray slabs)
       set_slab(env, s, slabs, frame::S_MOVED, r.moved_indices().data(), bytes_of(r.moved_indices())) &&
       set_slab(env, s, slabs, frame::S_REMOVED, r.removed_ids().data(), bytes_of(r.removed_ids())) &&
       set_slab(env, s, slabs, frame::S_DIRTY_RESOURCES, r.dirty_resources().data(), bytes_of(r.dirty_resources())) &&
-      set_slab(env, s, slabs, frame::S_SCROLL_OFFSETS, r.scroll_offsets().data(), bytes_of(r.scroll_offsets()));
+      set_slab(env, s, slabs, frame::S_SCROLL_OFFSETS, r.scroll_offsets().data(), bytes_of(r.scroll_offsets())) &&
+      set_slab(env, s, slabs, frame::S_NODE_TO_PARAGRAPH, v.node_to_paragraph, n2p_bytes) &&
+      set_slab(env, s, slabs, frame::S_PARAGRAPHS, v.paragraphs,
+               static_cast<size_t>(v.paragraph_count) * sizeof(NveParagraphSpan)) &&
+      set_slab(env, s, slabs, frame::S_PARAGRAPH_RUNS, v.paragraph_runs,
+               static_cast<size_t>(v.paragraph_run_count) * sizeof(NveTextRun)) &&
+      set_slab(env, s, slabs, frame::S_PARAGRAPH_TEXT, v.paragraph_text, v.paragraph_text_len);
   if (!slabs_ok) return false;
   for (uint32_t t = 0u; t < v.table_count; ++t) {
     const NveTableView& tv = v.tables[t];

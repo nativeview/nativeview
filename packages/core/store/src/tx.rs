@@ -14,7 +14,9 @@ use crate::resource::FlatResource;
 use crate::row::{DirtyList, RowWriter};
 use crate::row_patch::{RowPatchView, WordMask, WordOp};
 use crate::span_pool::StrSpan;
-use crate::store::{NodeRow, NodeStore, CREATED, IN_FREE, LIVE, PENDING_FREE};
+use crate::store::{
+    NodeRow, NodeStore, CREATED, DEAD_IN_FREE, DEAD_MASK, DEAD_PENDING_FREE, LIVE,
+};
 use crate::table::{NveTable, Prop, ResProp, ScalarField, StrProp, TableSlot};
 
 /// Non-committing mutation handle: every node, table, and resource edit of a frame. Reached through
@@ -211,7 +213,7 @@ impl TxCore<'_> {
         let s = &mut *self.store;
         let mut reused = None;
         while let Some(i) = s.free.pop_front() {
-            if s.nodes[i].flags & IN_FREE != 0 {
+            if (s.nodes[i].flags & DEAD_MASK) == DEAD_IN_FREE {
                 reused = Some(i);
                 break;
             }
@@ -291,7 +293,7 @@ impl TxCore<'_> {
         }
         s.nodes[index] = NodeRow {
             generation: row.generation,
-            flags: PENDING_FREE,
+            flags: DEAD_PENDING_FREE,
             ..NodeRow::default()
         };
         s.pending_free.push(index);

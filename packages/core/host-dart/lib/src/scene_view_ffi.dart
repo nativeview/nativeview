@@ -131,5 +131,21 @@ SceneReader readScene(NveSceneView v) {
     sceneEpoch: v.sceneEpoch,
     dirtyResources: u32s(v.dirtyResources, v.dirtyResourceCount, 'dirtyResources'),
     movedIndices: u32s(v.movedIndices, v.movedCount, 'movedIndices'),
+    nodeToParagraph: (v.paragraphCount == 0 && v.nodeToParagraph.address == 0)
+        ? null
+        : u32s(v.nodeToParagraph, cap, 'nodeToParagraph'),
+    paragraphs: v.paragraphCount == 0
+        ? null
+        : require(v.paragraphs, v.paragraphCount, paragraphSpanWords * 4, 'paragraphs')
+            .cast<ffi.Uint32>()
+            .asTypedList(v.paragraphCount * paragraphSpanWords),
+    paragraphRuns: v.paragraphRunCount == 0
+        ? null
+        : require(v.paragraphRuns, v.paragraphRunCount, textRunWords * 4, 'paragraphRuns')
+            .cast<ffi.Uint32>()
+            .asTypedList(v.paragraphRunCount * textRunWords),
+    paragraphText: v.paragraphTextLen == 0
+        ? null
+        : require(v.paragraphText, v.paragraphTextLen, 1, 'paragraphText', align: 1).asTypedList(v.paragraphTextLen),
   );
 }

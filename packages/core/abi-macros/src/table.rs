@@ -351,10 +351,12 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
                                         "host" => 1,
                                         "publish" => 2,
                                         "layout" => 4,
-                                        "stacking_context" => 32,
+                                        "stacking_context" => 1 << 5,
+                                        "inline_context" => 1 << 6,
+                                        "no_inline_context" => 1 << 7,
                                         o => {
                                             return Err(format!(
-                                                "unknown table flag `{o}` (host|publish|layout|stacking_context)"
+                                                "unknown table flag `{o}` (host|publish|layout|stacking_context|inline_context|no_inline_context)"
                                             ))
                                         }
                                     };

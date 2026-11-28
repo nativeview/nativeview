@@ -2,7 +2,7 @@
 //! [`crate::AccessKitTreeBridge`].
 
 use nve_abi::table::effect;
-use nve_store::{ChangeSet, NodeId, NveTable, TableSlot};
+use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableSlot};
 use nve_tables::tables::{
     Accessibility, DebugId, Image, Interaction, Link, Scroll, TextContent, TextInput, Transform,
 };
@@ -57,16 +57,37 @@ pub(crate) fn for_each_a11y_dirty_node(changes: &ChangeSet, mut f: impl FnMut(No
 
 /// Returns `true` when `changes` can be applied via O(dirty) targeted node rebuilds without a
 /// full reachable-tree diff.
+///
+/// Allows `TextContent`-only `effect::MEASURE` updates to enter the targeted path so
+/// `try_targeted_dirty_update` can verify whether every affected paragraph's bounding box stayed
+/// unchanged (skipping full-tree diffs on constant-box dynamic text counters like `{n}`).
 #[inline]
-pub(crate) fn can_use_targeted_dirty(changes: &ChangeSet, force_full_diff: bool) -> bool {
-    !force_full_diff
-        && changes.created.is_empty()
-        && changes.removed.is_empty()
-        && changes.children.is_empty()
-        && changes.resources_defined.is_empty()
-        && changes.resources_released.is_empty()
-        && (changes.effects_union() & (effect::LAYOUT | effect::MEASURE)) == 0
-        && changes.table(DebugId::slot()).is_none()
+pub(crate) fn can_use_targeted_dirty(
+    store: &NodeStore,
+    changes: &ChangeSet,
+    force_full_diff: bool,
+) -> bool {
+    if force_full_diff
+        || !changes.created.is_empty()
+        || !changes.removed.is_empty()
+        || !changes.children.is_empty()
+        || !changes.resources_defined.is_empty()
+        || !changes.resources_released.is_empty()
+        || (changes.effects_union() & effect::LAYOUT) != 0
+        || changes.table(DebugId::slot()).is_some()
+    {
+        return false;
+    }
+    if (changes.effects_union() & effect::MEASURE) != 0 {
+        let text_slot = TextContent::slot();
+        return changes.tables().iter().all(|tc| {
+            tc.slot == text_slot
+                || store
+                    .table_desc(tc.slot)
+                    .is_some_and(|desc| (desc.effects() & effect::MEASURE) == 0)
+        });
+    }
+    true
 }
 
 /// Returns `true` when `changes` touches zero accessibility-relevant structure, layout, scroll,

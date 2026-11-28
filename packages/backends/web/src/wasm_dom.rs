@@ -5,8 +5,8 @@
 use crate::css::Keyword;
 use nve_abi::table::effect;
 use nve_tables::tables::{
-    DebugId, Image, ImageSrc, Interaction, Link, LinkRel, LinkTarget, Overlay, PointerCaptureMode,
-    Scroll, StreamBoundary, TextContent, TextInput, NVE_STREAM_SLOT_ATTR,
+    DebugId, Image, ImageSrc, Interaction, Link, LinkRel, LinkTarget, Overlay, OverlayFlags,
+    PointerCaptureMode, Scroll, StreamBoundary, TextContent, TextInput, NVE_STREAM_SLOT_ATTR,
     NVE_STREAM_SLOT_ROLE_ATTR, NVE_SUSPENSE_ATTR,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableStorage};
@@ -148,6 +148,10 @@ impl WebBackend {
             } else {
                 self.renderer.registry().resolve_tag(store, id)
             };
+            let had_inline_cls = self
+                .live_elements
+                .get(&id)
+                .is_some_and(|e| crate::wasm_dom_inline::has_css_class(e, "nve-p"));
             let el = if let Some(existing) = self.live_elements.get(&id).cloned() {
                 if id != NodeId::ROOT
                     && fx & effect::REALIZE != 0
@@ -166,6 +170,12 @@ impl WebBackend {
                 fresh
             };
             self.sync_full_element(store, id, &el);
+            if !store.children(id).is_empty()
+                && (had_inline_cls != store.is_inline_context_root(id)
+                    || fx & effect::REALIZE != 0)
+            {
+                self.resync_inline_subtree(&doc, store, id, &mut retagged);
+            }
         }
 
         // 4. Sync plugin live elements (`WebTableRegistry`), commands, and retagged nodes ONCE.
@@ -191,16 +201,6 @@ impl WebBackend {
                 continue;
             };
             let wanted = store.children(parent);
-            if !wanted.is_empty() {
-                // Strip any orphaned non-element Text nodes left over from an earlier leaf TextContent.
-                let mut child_node = parent_el.first_child();
-                while let Some(cn) = child_node {
-                    child_node = cn.next_sibling();
-                    if cn.node_type() != web_sys::Node::ELEMENT_NODE {
-                        let _ = parent_el.remove_child(&cn);
-                    }
-                }
-            }
             let mut cursor = parent_el.first_element_child();
             for &cid in wanted {
                 let Some(child_el) = self.live_elements.get(&cid) else {
@@ -210,10 +210,6 @@ impl WebBackend {
                     cursor = cursor.and_then(|c| c.next_element_sibling());
                 } else {
                     let ref_node: Option<&web_sys::Node> = cursor.as_deref().map(AsRef::as_ref);
-                    // A fallback move (removes/reinserts subtree -> top layer exits) or attaching
-                    // a previously unparented subtree into a connected parent needs Step-6 sync
-                    // across the whole subtree so unchanged open overlays enter the top layer.
-                    // Childless newly created leaves already committed in Step 4 and are skipped.
                     if !crate::dom_move::place_child(&parent_el, child_el, ref_node)
                         && parent_el.is_connected()
                         && crate::table_system::needs_connected_sync_on_place(
@@ -230,14 +226,20 @@ impl WebBackend {
                 cursor = extra.next_element_sibling();
                 extra.remove();
             }
-            if wanted.is_empty()
-                && !store.has::<TextInput>(parent)
-                && let Some(tc) = store.try_row::<TextContent>(parent)
-            {
-                let txt = tc.text();
-                if parent_el.text_content().as_deref() != Some(txt) {
-                    parent_el.set_text_content(Some(txt));
-                }
+            let (ptag, _) = if parent == NodeId::ROOT {
+                ("div", None)
+            } else {
+                self.renderer.registry().resolve_tag(store, parent)
+            };
+            self.sync_own_text_node(&doc, store, parent, &parent_el, ptag);
+            // Recursively resync `.nve-p` / `.nve-i` and `div <-> span` tags across transitions.
+            let mut inline_retagged = Vec::new();
+            self.resync_inline_subtree(&doc, store, parent, &mut inline_retagged);
+            for &cid in wanted {
+                self.resync_inline_subtree(&doc, store, cid, &mut inline_retagged);
+            }
+            for id in inline_retagged {
+                self.renderer.queue_connected_sync_node(store, id);
             }
         }
 
@@ -390,7 +392,7 @@ impl WebBackend {
     /// Swaps `id`'s live element for `fresh` (a tag change). The retagged node itself is
     /// re-synced after plugin commit; a fallback (non-`moveBefore`) child move also ran the
     /// removing steps on every descendant, so their subtrees re-sync too.
-    fn retag_live(&mut self, store: &NodeStore, id: NodeId, old: &web_sys::Element, fresh: &web_sys::Element) {
+    pub(crate) fn retag_live(&mut self, store: &NodeStore, id: NodeId, old: &web_sys::Element, fresh: &web_sys::Element) {
         if !crate::dom_move::retag_element(old, fresh) {
             for &child in store.children(id) {
                 let _ = self.renderer.queue_connected_sync_subtree(store, child);
@@ -605,15 +607,13 @@ impl WebBackend {
             crate::aria::sync_accessibility_dom_attrs(store, id, el);
         }
         self.sync_requested_scroll(store, id, el, true);
-        if store.children(id).is_empty()
-            && !store.has::<TextInput>(id)
-            && self.renderer.plugin_inner_html(id).is_none()
-            && let Some(tc) = store.try_row::<TextContent>(id)
-        {
-            let txt = tc.text();
-            if el.text_content().as_deref() != Some(txt) {
-                el.set_text_content(Some(txt));
-            }
+        if let Some(doc) = el.owner_document() {
+            let (tag, _) = if id == NodeId::ROOT {
+                ("div", None)
+            } else {
+                self.renderer.registry().resolve_tag(store, id)
+            };
+            self.sync_own_text_node(&doc, store, id, el, tag);
         }
     }
 }
@@ -627,7 +627,7 @@ fn set_or_remove_attr(el: &web_sys::Element, name: &str, value: &str) {
     }
 }
 
-fn create_dom_element(
+pub(crate) fn create_dom_element(
     doc: &web_sys::Document,
     id: NodeId,
     tag: &str,

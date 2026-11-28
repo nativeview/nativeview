@@ -53,22 +53,30 @@ pub(crate) fn measure_root_dry_run(
     }
     scratch.sync_subtree_if_unseen(store, root);
     scratch.typo_dirty = true;
-    scratch.propagate_typography(store, root);
+    scratch.propagate_typography(store, root, None);
     let Some(root_yg) = scratch.nodes.get(&root).map(|e| e.yg_node) else {
         return empty;
     };
     scratch.measurer_panicked.store(false, Ordering::Release);
-    // SAFETY: `root_yg` and all descendants live inside `scratch` for the duration of this call;
-    // `scratch` is dropped immediately after so any caught measurer panic never poisons `engine`.
-    let raw = unsafe {
-        nve_yg_node_measure_layout(
-            root_yg,
-            constraints.min_w,
-            constraints.max_w,
-            constraints.min_h,
-            constraints.max_h,
-            u8::from(ideal),
-        )
+    let raw = {
+        let _scope = crate::measure::ActiveYogaMeasureScope::enter(
+            store,
+            &scratch.paragraphs,
+            &*scratch.text_measurer,
+            &scratch.measurer_panicked,
+        );
+        // SAFETY: `root_yg` and all descendants live inside `scratch` for the duration of this
+        // call; `_scope` holds shared borrows until after `nve_yg_node_measure_layout` returns.
+        unsafe {
+            nve_yg_node_measure_layout(
+                root_yg,
+                constraints.min_w,
+                constraints.max_w,
+                constraints.min_h,
+                constraints.max_h,
+                u8::from(ideal),
+            )
+        }
     };
     let _panicked = scratch.measurer_panicked.swap(false, Ordering::AcqRel);
     let clamp = |v: f32, lo: f32, hi: f32| {

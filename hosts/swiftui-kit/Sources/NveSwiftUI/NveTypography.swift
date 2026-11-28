@@ -82,29 +82,34 @@ public struct NveTypographySpec: Equatable, Sendable {
         self.overflowWrap = overflowWrap
     }
 
-    public init(runtimeStyle s: NveRuntimeTextStyle) {
-        let family = s.font_family.ptr.map {
-            String(decoding: UnsafeBufferPointer(start: $0, count: s.font_family.len), as: UTF8.self)
-        } ?? ""
-        let lhUnit: LengthValue.Unit = switch UInt32(s.line_height_unit) {
+    public init(paragraph p: NveTextParagraphView, run: NveTextRun) {
+        var family = ""
+        if let fptr = p.font_families_slab.ptr, run.font_family_len > 0 {
+            let off = Int(run.font_family_off)
+            let len = Int(run.font_family_len)
+            if off + len <= p.font_families_slab.len {
+                family = String(decoding: UnsafeBufferPointer(start: fptr.advanced(by: off), count: len), as: UTF8.self)
+            }
+        }
+        let lhUnit: LengthValue.Unit = switch UInt32(run.line_height_unit) {
         case NVE_LINE_HEIGHT_POINTS: .points
         case NVE_LINE_HEIGHT_PERCENT: .percent
         default: .auto
         }
         self.init(
             fontFamily: family,
-            fontSize: CGFloat(s.font_size),
-            fontWeight: s.font_weight,
-            italic: s.isItalic,
-            letterSpacing: s.letter_spacing.isFinite ? CGFloat(s.letter_spacing) : 0,
+            fontSize: CGFloat(run.font_size > 0 && run.font_size.isFinite ? run.font_size : 16),
+            fontWeight: run.font_weight,
+            italic: run.isItalic,
+            letterSpacing: run.letter_spacing.isFinite ? CGFloat(run.letter_spacing) : 0,
             lineHeightUnit: lhUnit,
-            lineHeight: s.line_height.isFinite ? s.line_height : 0,
-            maxLines: Int(s.max_lines),
-            align: .start,
-            decoration: 0,
-            whiteSpace: NveWhiteSpace(rawValue: UInt32(s.white_space)) ?? .normal,
-            wordBreak: NveWordBreak(rawValue: UInt32(s.word_break)) ?? .normal,
-            overflowWrap: NveOverflowWrap(rawValue: UInt32(s.overflow_wrap)) ?? .normal
+            lineHeight: run.line_height.isFinite ? run.line_height : 0,
+            maxLines: Int(p.max_lines),
+            align: NveTextAlign(rawValue: UInt32(p.text_align)) ?? .start,
+            decoration: UInt32(run.text_decoration),
+            whiteSpace: NveWhiteSpace(rawValue: UInt32(p.white_space)) ?? .normal,
+            wordBreak: NveWordBreak(rawValue: UInt32(p.word_break)) ?? .normal,
+            overflowWrap: NveOverflowWrap(rawValue: UInt32(p.overflow_wrap)) ?? .normal
         )
     }
 

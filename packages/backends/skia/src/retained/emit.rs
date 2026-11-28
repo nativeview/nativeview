@@ -3,7 +3,10 @@
 use nve_abi::{xxh64, ColorRgba, NodeId};
 use nve_backend_headless::HeadlessBackend;
 use nve_engine::LayoutRect;
-use nve_layout::{StackingStyleSource, StoreLayoutEngine};
+use nve_layout::{
+    paragraph_content_insets, paragraph_runs, paragraph_text_str, StackingStyleSource,
+    StoreLayoutEngine,
+};
 use nve_store::{NodeStore, Rgba};
 use nve_tables::snapshots::VisualSnapshot;
 use nve_tables::tables::{
@@ -13,6 +16,7 @@ use nve_tables::tables::{
 use nve_tables::transform::Transform2D;
 
 use super::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
+use super::paragraph_arena::{compute_focused_run_bits, is_plain_single_run_paragraph};
 use super::property_tree::{
     ClipNode, EffectNode, ScrollPropIdx, ScrollPropertyNode, TransformNode, TF_BACKDROP_SCRIM,
     TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER, TF_SHOW_SCROLLBARS,
@@ -289,19 +293,70 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
                 resolved_text.font_weight,
                 arenas,
             );
-        } else if let Some(tc) = self.store.try_row::<TextContent>(id) {
-            let text = tc.text();
-            if !text.is_empty() && resolved_text.font_size > 0.0 && resolved_text.text_color.a > 0 {
-                let (str_off, str_len) = arenas.push_str(text);
-                arenas.ops.push(LocalPaintOp::DrawText {
-                    local_rect,
-                    str_off,
-                    str_len,
-                    font_size: resolved_text.font_size,
-                    font_weight: resolved_text.font_weight,
-                    text_align: resolved_text.text_align,
-                    color: resolved_text.text_color,
-                });
+        } else if self.store.has::<TextContent>(id) {
+            let mut emitted_paragraph = false;
+            if let Some(paras) = self.layout_tree.scene().paragraphs()
+                && let Some(&span) = paras.paragraph_of(id)
+                && let Some(view) = paras.paragraph_view(self.store, id)
+            {
+                let runs = paragraph_runs(&view);
+                if !runs.is_empty() && !paragraph_text_str(&view).is_empty() {
+                    let focused_bits = compute_focused_run_bits(
+                        self.store,
+                        id,
+                        runs,
+                        self.focus.focused_node,
+                    );
+                    let text_color_hooked = self.frame_hooks.overrides_text_color(id);
+                    if !is_plain_single_run_paragraph(
+                        self.store,
+                        id,
+                        &view,
+                        resolved_text,
+                        focused_bits,
+                        text_color_hooked,
+                    ) {
+                        let (cl, ct, cr, cb) = paragraph_content_insets(self.store, id, width);
+                        let content_rect = LayoutRect {
+                            x: cl,
+                            y: ct,
+                            width: (width - cl - cr).max(0.0),
+                            height: (height - ct - cb).max(0.0),
+                        };
+                        let para_slot = arenas.alloc_paragraph_slot();
+                        let entry = &mut arenas.paragraphs[para_slot as usize];
+                        entry.update_from_view(
+                            &view,
+                            span,
+                            focused_bits,
+                            text_color_hooked.then_some((id, resolved_text.text_color)),
+                        );
+                        let paint_hash = entry.paint_hash;
+                        arenas.ops.push(LocalPaintOp::DrawParagraph {
+                            local_rect: content_rect,
+                            para_slot,
+                            paint_hash,
+                        });
+                        emitted_paragraph = true;
+                    }
+                }
+            }
+            if !emitted_paragraph
+                && let Some(tc) = self.store.try_row::<TextContent>(id)
+            {
+                let text = tc.text();
+                if !text.is_empty() && resolved_text.font_size > 0.0 && resolved_text.text_color.a > 0 {
+                    let (str_off, str_len) = arenas.push_str(text);
+                    arenas.ops.push(LocalPaintOp::DrawText {
+                        local_rect,
+                        str_off,
+                        str_len,
+                        font_size: resolved_text.font_size,
+                        font_weight: resolved_text.font_weight,
+                        text_align: resolved_text.text_align,
+                        color: resolved_text.text_color,
+                    });
+                }
             }
         }
 

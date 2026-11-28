@@ -40,7 +40,8 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
                                                          resources:^NSData *(uint32_t resourceId, uint64_t expectedKind) {
                                                            return [weakSelf resourceBytesForId:resourceId expectedKind:expectedKind];
                                                          }];
-    (void)_session.set_text_measurer(&nve::apple::native_text_measure, nullptr);
+    (void)_session.set_paragraph_measurer(&nve::apple::native_paragraph_measure,
+                                          &nve::apple::native_paragraph_hit_test, nullptr);
     NveAppleHostWakeBox *box = [NveAppleHostWakeBox new];
     box.host = self;
     _wakeCtx = (void *)CFBridgingRetain(box);

@@ -7,12 +7,15 @@ import {
   LengthUnit,
   NVE_LAYOUT_RECT_LAYOUT,
   NVE_NODE_ROW_LAYOUT,
+  NVE_PARAGRAPH_NONE,
+  NVE_PARAGRAPH_SPAN_LAYOUT,
   NVE_PRIMARY_SLOT_NONE,
   NVE_ROW_INDEX_NO_PAGE,
   NVE_ROW_INDEX_PAGE_LEN,
   NVE_SCENE_LAYOUT_WASM32,
   NVE_SCENE_VIEW_LAYOUT,
   NVE_SCROLL_OFFSET_LAYOUT,
+  NVE_TEXT_RUN_LAYOUT,
   SceneError,
   SceneReader,
   TableReader,
@@ -276,14 +279,27 @@ test('dense and sparse tables, bounds and invalid shapes', () => {
 
 test('wasm32 scene layout offsets are locked', () => {
   assert.deepEqual(
-    [WASM32.schemaHash, WASM32.frameId, WASM32.nodeCapacity, WASM32.rows, WASM32.rects, WASM32.tables, WASM32.movedIndices],
-    [0, 8, 16, 56, 60, 80, 92],
+    [
+      WASM32.schemaHash,
+      WASM32.frameId,
+      WASM32.nodeCapacity,
+      WASM32.paragraphCount,
+      WASM32.rows,
+      WASM32.rects,
+      WASM32.tables,
+      WASM32.movedIndices,
+      WASM32.nodeToParagraph,
+      WASM32.paragraphs,
+      WASM32.paragraphRuns,
+      WASM32.paragraphText,
+    ],
+    [0, 8, 16, 56, 72, 76, 96, 108, 112, 116, 120, 124],
   );
   assert.deepEqual([WASM32.tableView.stride, WASM32.tableView.rows, WASM32.tableView.rowIndexPages], [52, 32, 48]);
   assert.equal(NODE_ROW_BYTES, 32);
   assert.equal(LAYOUT_RECT_BYTES, 16);
   assert.equal(NVE_SCROLL_OFFSET_LAYOUT.size, 12);
-  assert.equal(NVE_SCENE_VIEW_LAYOUT.size, 96);
+  assert.equal(NVE_SCENE_VIEW_LAYOUT.size, 128);
 });
 
 test('scene from wasm32 linear memory', () => {
@@ -547,4 +563,99 @@ test('hardening: specs, NaN / fractional / Infinity arguments, hostile tables, B
   const b = open(bom);
   assert.equal(b.text(0, 7), '\ufeff\ufeffx');
   assert.equal(b.text(0, 3), '\ufeff');
+});
+
+test('multi-run paragraphs and ingress rejections', () => {
+  const f = linearMemory();
+  const owner2 = NODE_ID(2, 2);
+  const paraText = new TextEncoder().encode('hé bold'); // 8 bytes
+  const n2p = words([NVE_PARAGRAPH_NONE, NVE_PARAGRAPH_NONE, 0, NVE_PARAGRAPH_NONE]);
+  const spanBuf = new ArrayBuffer(NVE_PARAGRAPH_SPAN_LAYOUT.size);
+  const sp = new DataView(spanBuf);
+  sp.setUint32(NVE_PARAGRAPH_SPAN_LAYOUT.ownerNodeId, owner2, true);
+  sp.setUint32(NVE_PARAGRAPH_SPAN_LAYOUT.textOff, 0, true);
+  sp.setUint32(NVE_PARAGRAPH_SPAN_LAYOUT.textLen, paraText.length, true);
+  sp.setUint32(NVE_PARAGRAPH_SPAN_LAYOUT.runOff, 0, true);
+  sp.setUint32(NVE_PARAGRAPH_SPAN_LAYOUT.runLen, 2, true);
+  sp.setUint32(NVE_PARAGRAPH_SPAN_LAYOUT.maxLines, 4, true);
+
+  const runsBuf = new ArrayBuffer(2 * NVE_TEXT_RUN_LAYOUT.size);
+  const rd = new DataView(runsBuf);
+  rd.setUint32(NVE_TEXT_RUN_LAYOUT.textOff, 0, true);
+  rd.setUint32(NVE_TEXT_RUN_LAYOUT.textLen, 3, true);
+  rd.setUint32(NVE_TEXT_RUN_LAYOUT.nodeId, owner2, true);
+  rd.setFloat32(NVE_TEXT_RUN_LAYOUT.fontSize, 16, true);
+  rd.setUint32(NVE_TEXT_RUN_LAYOUT.fontFamilyOff, 0, true);
+  rd.setUint32(NVE_TEXT_RUN_LAYOUT.fontFamilyLen, 3, true); // "hé" from TEXT
+  rd.setUint16(NVE_TEXT_RUN_LAYOUT.fontWeight, 400, true);
+
+  const r1 = NVE_TEXT_RUN_LAYOUT.size;
+  rd.setUint32(r1 + NVE_TEXT_RUN_LAYOUT.textOff, 3, true);
+  rd.setUint32(r1 + NVE_TEXT_RUN_LAYOUT.textLen, 5, true);
+  rd.setUint32(r1 + NVE_TEXT_RUN_LAYOUT.nodeId, owner2, true);
+  rd.setUint32(r1 + NVE_TEXT_RUN_LAYOUT.color, 0xff0000ff, true);
+  rd.setFloat32(r1 + NVE_TEXT_RUN_LAYOUT.fontSize, 20, true);
+  rd.setUint16(r1 + NVE_TEXT_RUN_LAYOUT.fontWeight, 700, true);
+  rd.setUint8(r1 + NVE_TEXT_RUN_LAYOUT.fontStyle, 1);
+
+  const mkSlabs = (over: Partial<SceneSlabs> = {}): SceneSlabs => ({
+    expectedSchema: SCHEMA,
+    schemaHash: SCHEMA,
+    frameId: Key64.ZERO,
+    nodeCapacity: CAP,
+    rows: new DataView(f.memory, f.at.rows!, CAP * NODE_ROW_BYTES),
+    rects: new DataView(f.memory, f.at.rects!, CAP * LAYOUT_RECT_BYTES),
+    textSlab: new Uint8Array(f.memory, f.at.text!, TEXT.length),
+    childrenSlab: new DataView(f.memory, f.at.children!, 8),
+    dirtyIndices: new DataView(f.memory, f.at.dirty!, 8),
+    removedIds: new DataView(f.memory, f.at.removed!, 4),
+    nodeToParagraph: new DataView(n2p.buffer.slice(0)),
+    paragraphs: new DataView(spanBuf.slice(0)),
+    paragraphRuns: new DataView(runsBuf.slice(0)),
+    paragraphText: paraText.slice(),
+    ...over,
+  });
+
+  const s = new SceneReader(mkSlabs());
+  assert.equal(s.paragraphSlot(2), 0);
+  assert.equal(s.paragraphSlot(1), -1);
+  assert.equal(s.paragraphText(0), 'hé bold');
+  assert.equal(s.paragraphSpan(0).maxLines, 4);
+  const runs = s.paragraphRuns(0);
+  assert.equal(runs.length, 2);
+  assert.equal(s.runText(0, runs[0]!), 'hé');
+  assert.equal(s.runFontFamily(runs[0]!), 'hé');
+  assert.equal(s.runText(0, runs[1]!), ' bold');
+  assert.equal(runs[1]!.fontWeight, 700);
+  assert.equal(runs[1]!.fontSize, 20);
+
+  // Wrong owner_node_id returns -1 from paragraphSlot.
+  const wrongOwner = new DataView(spanBuf.slice(0));
+  wrongOwner.setUint32(NVE_PARAGRAPH_SPAN_LAYOUT.ownerNodeId, NODE_ID(2, 9), true);
+  assert.equal(new SceneReader(mkSlabs({ paragraphs: wrongOwner })).paragraphSlot(2), -1);
+
+  // Malformed slabs rejected at construction.
+  const badMap = new DataView(n2p.buffer.slice(0));
+  badMap.setUint32(2 * 4, 1, true);
+  expectScene('invalidParagraph', () => new SceneReader(mkSlabs({ nodeToParagraph: badMap })), 'oob mapping');
+
+  const midUtf8 = new DataView(runsBuf.slice(0));
+  midUtf8.setUint32(NVE_TEXT_RUN_LAYOUT.textLen, 2, true);
+  midUtf8.setUint32(r1 + NVE_TEXT_RUN_LAYOUT.textOff, 2, true);
+  midUtf8.setUint32(r1 + NVE_TEXT_RUN_LAYOUT.textLen, 6, true);
+  expectScene('invalidParagraph', () => new SceneReader(mkSlabs({ paragraphRuns: midUtf8 })), 'mid-utf8 run');
+
+  const gapped = new DataView(runsBuf.slice(0));
+  gapped.setUint32(r1 + NVE_TEXT_RUN_LAYOUT.textOff, 4, true);
+  gapped.setUint32(r1 + NVE_TEXT_RUN_LAYOUT.textLen, 4, true);
+  expectScene('invalidParagraph', () => new SceneReader(mkSlabs({ paragraphRuns: gapped })), 'gapped run');
+
+  const badFf = new DataView(runsBuf.slice(0));
+  badFf.setUint32(NVE_TEXT_RUN_LAYOUT.fontFamilyOff, 2, true);
+  badFf.setUint32(NVE_TEXT_RUN_LAYOUT.fontFamilyLen, 1, true);
+  expectScene('invalidParagraph', () => new SceneReader(mkSlabs({ paragraphRuns: badFf })), 'mid-utf8 fontFamily');
+
+  const emptyWithRuns = new DataView(spanBuf.slice(0));
+  emptyWithRuns.setUint32(NVE_PARAGRAPH_SPAN_LAYOUT.textLen, 0, true);
+  expectScene('invalidParagraph', () => new SceneReader(mkSlabs({ paragraphs: emptyWithRuns })), 'empty text with runs');
 });

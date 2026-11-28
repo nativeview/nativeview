@@ -185,7 +185,8 @@ using nve::apple::NodeView;
           [lbl setNeedsDisplay:YES];
         }
       }
-      NSAttributedString *attributed = nve::apple::attributed_text(node.text, spec);
+      NSAttributedString *attributed =
+          node.attributed_text != nil ? node.attributed_text : nve::apple::attributed_text(node.text, spec);
       if (![field.attributedStringValue isEqualToAttributedString:attributed]) {
         field.attributedStringValue = attributed;
       }

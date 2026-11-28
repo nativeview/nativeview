@@ -6,10 +6,13 @@
 
 use std::sync::Arc;
 
-use nve_engine::{LayoutRect, Viewport};
+use nve_engine::{InteractionTracker, LayoutRect, Viewport};
 use nve_store::{ChangeSet, NodeId, NodeStore};
 
-use crate::{ResolvedBoxEdges, SizeConstraints, StoreLayoutEngine, SurfaceMeasure, TextMeasurer};
+use crate::{
+    ParagraphStore, ResolvedBoxEdges, SizeConstraints, StoreLayoutEngine, SurfaceMeasure,
+    TextMeasurer,
+};
 
 use super::TaffyStoreLayout;
 
@@ -74,8 +77,44 @@ impl StoreLayoutEngine for TaffyStoreLayout {
         TaffyStoreLayout::sync_changes(self, store, changes);
     }
 
+    fn sync_changes_with_interaction(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        interaction: Option<&InteractionTracker>,
+    ) {
+        TaffyStoreLayout::sync_changes_with_interaction(self, store, changes, interaction);
+    }
+
     fn compute_layout(&mut self, store: &NodeStore, root: NodeId, viewport: Viewport) -> bool {
         TaffyStoreLayout::compute_layout(self, store, root, viewport)
+    }
+
+    fn compute_layout_with_interaction(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        viewport: Viewport,
+        interaction: Option<&InteractionTracker>,
+    ) -> bool {
+        TaffyStoreLayout::compute_layout_with_interaction(self, store, root, viewport, interaction)
+    }
+
+    fn sync_interaction_paragraphs(
+        &mut self,
+        store: &NodeStore,
+        interaction: &InteractionTracker,
+        dirty_nodes: &[NodeId],
+    ) -> (&[NodeId], &[NodeId]) {
+        TaffyStoreLayout::sync_interaction_paragraphs(self, store, interaction, dirty_nodes)
+    }
+
+    fn paragraphs(&self) -> Option<&ParagraphStore> {
+        Some(TaffyStoreLayout::paragraphs(self))
+    }
+
+    fn paragraphs_mut(&mut self) -> Option<&mut ParagraphStore> {
+        Some(&mut self.paragraphs)
     }
 
     fn measure_root(

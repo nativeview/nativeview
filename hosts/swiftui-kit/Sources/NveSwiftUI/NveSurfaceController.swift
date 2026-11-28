@@ -79,7 +79,7 @@ public final class NveSurfaceController: ObservableObject {
         }
         session = try NveRuntimeSession(api: runtimeApi, surfaceId: self.surfaceId)
         store = NveSceneStore(session: session)
-        try session.setTextMeasurer(textMeasurer)
+        try session.setParagraphMeasurer(textMeasurer)
         let weakSelf = WeakController(self)
         try session.setWakeHandler { DispatchQueue.main.async { weakSelf.value?.schedulePump() } }
         try installIntrinsicSizeInvalidationCallback()

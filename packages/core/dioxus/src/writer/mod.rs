@@ -21,7 +21,8 @@ use dioxus_core::{AnyValue, ElementId, TemplateAttribute, TemplateNode};
 use nve_abi::SurfaceId;
 use nve_tables::interaction::CursorKind;
 use nve_tables::tables::{
-    self, AriaRole, Image, Interaction, Link, Scroll, TextContent, TextInput,
+    self, AriaRole, FontStyle, Image, Interaction, Link, Scroll, TextContent, TextDecoration,
+    TextInput, Typography, VerticalAlign,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore, Transaction};
 
@@ -428,6 +429,43 @@ impl StoreMutationTx<'_, '_> {
                     .edit::<Interaction>(node)
                     .cursor(CursorKind::Pointer);
                 self.default_pointer_nodes.insert(node, ());
+            }
+            "b" | "strong" => {
+                self.tx.edit::<Typography>(node).font_weight(700);
+            }
+            "i" | "em" => {
+                self.tx
+                    .edit::<Typography>(node)
+                    .font_style(FontStyle::Italic);
+            }
+            "u" => {
+                self.tx
+                    .edit::<Typography>(node)
+                    .text_decoration(TextDecoration::UNDERLINE);
+            }
+            "s" => {
+                self.tx
+                    .edit::<Typography>(node)
+                    .text_decoration(TextDecoration::LINE_THROUGH);
+            }
+            "code" => {
+                self.tx.edit::<Typography>(node).font_family("monospace");
+            }
+            "small" => {
+                self.tx.edit::<Typography>(node).font_size(13.0);
+            }
+            "sup" => {
+                self.tx
+                    .edit::<Typography>(node)
+                    .vertical_align(VerticalAlign::Super);
+            }
+            "sub" => {
+                self.tx
+                    .edit::<Typography>(node)
+                    .vertical_align(VerticalAlign::Sub);
+            }
+            "br" => {
+                self.tx.edit::<TextContent>(node).text("\n");
             }
             _ => {}
         }

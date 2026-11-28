@@ -137,6 +137,130 @@ public final class PackedSceneBuilder {
         }
     }
 
+    /** One styled run passed to {@link #paragraph}. */
+    public static final class RunSpec {
+        public final String text;
+        public final int nodeIndex;
+        public final int color;
+        public final int background;
+        public final float fontSize;
+        public final float letterSpacing;
+        public final float lineHeight;
+        public final String fontFamily;
+        public final int fontWeight;
+        public final int lineHeightUnit;
+        public final int fontStyle;
+        public final int textDecoration;
+        public final int verticalAlign;
+        public final int runFlags;
+
+        public RunSpec(
+                String text,
+                int nodeIndex,
+                int color,
+                int background,
+                float fontSize,
+                float letterSpacing,
+                float lineHeight,
+                String fontFamily,
+                int fontWeight,
+                int lineHeightUnit,
+                int fontStyle,
+                int textDecoration,
+                int verticalAlign,
+                int runFlags) {
+            this.text = text;
+            this.nodeIndex = nodeIndex;
+            this.color = color;
+            this.background = background;
+            this.fontSize = fontSize;
+            this.letterSpacing = letterSpacing;
+            this.lineHeight = lineHeight;
+            this.fontFamily = fontFamily == null ? "" : fontFamily;
+            this.fontWeight = fontWeight;
+            this.lineHeightUnit = lineHeightUnit;
+            this.fontStyle = fontStyle;
+            this.textDecoration = textDecoration;
+            this.verticalAlign = verticalAlign;
+            this.runFlags = runFlags;
+        }
+
+        public static RunSpec simple(String text, int nodeIndex, int color, float fontSize, int fontWeight) {
+            return new RunSpec(text, nodeIndex, color, 0, fontSize, 0f, 0f, "", fontWeight, 0, 0, 0, 0, 0);
+        }
+    }
+
+    private static final class ParagraphSpec {
+        final int ownerIndex;
+        final int textOff;
+        final int textLen;
+        final int runOff;
+        final int runLen;
+        final int maxLines;
+        final int textAlign;
+        final int whiteSpace;
+        final int wordBreak;
+        final int overflowWrap;
+        final int baseDirection;
+        final int flags;
+
+        ParagraphSpec(int ownerIndex, int textOff, int textLen, int runOff, int runLen, int maxLines, int textAlign,
+                int whiteSpace, int wordBreak, int overflowWrap, int baseDirection, int flags) {
+            this.ownerIndex = ownerIndex;
+            this.textOff = textOff;
+            this.textLen = textLen;
+            this.runOff = runOff;
+            this.runLen = runLen;
+            this.maxLines = maxLines;
+            this.textAlign = textAlign;
+            this.whiteSpace = whiteSpace;
+            this.wordBreak = wordBreak;
+            this.overflowWrap = overflowWrap;
+            this.baseDirection = baseDirection;
+            this.flags = flags;
+        }
+    }
+
+    private static final class BuiltRun {
+        final int textOff;
+        final int textLen;
+        final int nodeIndex;
+        final int color;
+        final int background;
+        final float fontSize;
+        final float letterSpacing;
+        final float lineHeight;
+        final int ffOff;
+        final int ffLen;
+        final int fontWeight;
+        final int lineHeightUnit;
+        final int fontStyle;
+        final int textDecoration;
+        final int verticalAlign;
+        final int runFlags;
+
+        BuiltRun(int textOff, int textLen, int nodeIndex, int color, int background, float fontSize,
+                float letterSpacing, float lineHeight, int ffOff, int ffLen, int fontWeight, int lineHeightUnit,
+                int fontStyle, int textDecoration, int verticalAlign, int runFlags) {
+            this.textOff = textOff;
+            this.textLen = textLen;
+            this.nodeIndex = nodeIndex;
+            this.color = color;
+            this.background = background;
+            this.fontSize = fontSize;
+            this.letterSpacing = letterSpacing;
+            this.lineHeight = lineHeight;
+            this.ffOff = ffOff;
+            this.ffLen = ffLen;
+            this.fontWeight = fontWeight;
+            this.lineHeightUnit = lineHeightUnit;
+            this.fontStyle = fontStyle;
+            this.textDecoration = textDecoration;
+            this.verticalAlign = verticalAlign;
+            this.runFlags = runFlags;
+        }
+    }
+
     private final int capacity;
     private long frameId;
     private int epoch;
@@ -145,10 +269,15 @@ public final class PackedSceneBuilder {
     private final int[] primary;
     private final int[] effects;
     private final boolean[] live;
+    private final boolean[] inline;
     private final float[] rects;
     private final List<List<Integer>> children = new ArrayList<>();
     private final List<Table> tables = new ArrayList<>();
     private final ByteArrayOutputStream text = new ByteArrayOutputStream();
+    private final ByteArrayOutputStream paragraphText = new ByteArrayOutputStream();
+    private final List<ParagraphSpec> paragraphs = new ArrayList<>();
+    private final List<BuiltRun> paragraphRuns = new ArrayList<>();
+    private final int[] nodeToParagraph;
     private int[] dirty;
     private int[] moved = new int[0];
     private int[] removed = new int[0];
@@ -164,9 +293,12 @@ public final class PackedSceneBuilder {
         primary = new int[capacity];
         effects = new int[capacity];
         live = new boolean[capacity];
+        inline = new boolean[capacity];
+        nodeToParagraph = new int[capacity];
         rects = new float[capacity * 4];
         java.util.Arrays.fill(generation, 1);
         java.util.Arrays.fill(primary, NveAbi.PRIMARY_SLOT_NONE);
+        java.util.Arrays.fill(nodeToParagraph, NveRuntimeAbi.PARAGRAPH_NONE);
         for (int i = 0; i < capacity; i++) children.add(new ArrayList<>());
         if (capacity > 1) live[1] = true;
     }
@@ -210,6 +342,48 @@ public final class PackedSceneBuilder {
 
     public PackedSceneBuilder effects(int index, int bits) {
         effects[index] = bits;
+        return this;
+    }
+
+    /** Marks live slot {@code index} with {@code NODE_ROW_FLAG_INLINE}. */
+    public PackedSceneBuilder inline(int index) {
+        inline[index] = true;
+        return this;
+    }
+
+    /** Adds a compiled multi-run paragraph owned by {@code ownerIndex} into {@code paragraphText}. */
+    public PackedSceneBuilder paragraph(int ownerIndex, RunSpec... runs) {
+        return paragraph(ownerIndex, false, 0, 0, 0, 0, 0, 0, runs);
+    }
+
+    /** Adds a compiled paragraph owned by {@code ownerIndex} (single-run store slab or multi-run slab). */
+    public PackedSceneBuilder paragraph(int ownerIndex, boolean storeTextSlab, int maxLines, int textAlign,
+            int whiteSpace, int wordBreak, int overflowWrap, int baseDirection, RunSpec... runs) {
+        final int slot = paragraphs.size();
+        final ByteArrayOutputStream target = storeTextSlab ? text : paragraphText;
+        final int tOff = target.size();
+        final int rOff = paragraphRuns.size();
+        int cursor = 0;
+        for (RunSpec r : runs) {
+            final byte[] bytes = r.text.getBytes(StandardCharsets.UTF_8);
+            target.write(bytes, 0, bytes.length);
+            int ffOff = 0;
+            int ffLen = 0;
+            if (!r.fontFamily.isEmpty()) {
+                final byte[] ffBytes = r.fontFamily.getBytes(StandardCharsets.UTF_8);
+                ffOff = text.size();
+                ffLen = ffBytes.length;
+                text.write(ffBytes, 0, ffBytes.length);
+            }
+            paragraphRuns.add(new BuiltRun(cursor, bytes.length, r.nodeIndex, r.color, r.background, r.fontSize,
+                    r.letterSpacing, r.lineHeight, ffOff, ffLen, r.fontWeight, r.lineHeightUnit, r.fontStyle,
+                    r.textDecoration, r.verticalAlign, r.runFlags));
+            cursor += bytes.length;
+        }
+        final int flags = storeTextSlab ? NveRuntimeAbi.PARAGRAPH_FLAG_STORE_TEXT_SLAB : 0;
+        paragraphs.add(new ParagraphSpec(ownerIndex, tOff, cursor, rOff, runs.length, maxLines, textAlign, whiteSpace,
+                wordBreak, overflowWrap, baseDirection, flags));
+        nodeToParagraph[ownerIndex] = slot;
         return this;
     }
 
@@ -278,6 +452,9 @@ public final class PackedSceneBuilder {
         h[H_SCROLL_COUNT] = scroll.size();
         h[H_SCENE_EPOCH] = epoch;
         h[H_DIRTY_RESOURCE_COUNT] = dirtyResources.length;
+        h[H_PARAGRAPH_COUNT] = paragraphs.size();
+        h[H_PARAGRAPH_RUN_COUNT] = paragraphRuns.size();
+        h[H_PARAGRAPH_TEXT_LEN] = paragraphText.size();
         for (int t = 0; t < tables.size(); t++) {
             final Table tb = tables.get(t);
             final int at = H_TABLES + t * TABLE_HEADER_STRIDE;
@@ -316,7 +493,9 @@ public final class PackedSceneBuilder {
             rows.put(at + NveRuntimeAbi.NODE_ROW_OFFSET_GENERATION, (byte) generation[i]);
             rows.put(at + NveRuntimeAbi.NODE_ROW_OFFSET_PRIMARY_SLOT, (byte) primary[i]);
             rows.put(at + NveRuntimeAbi.NODE_ROW_OFFSET_EFFECTS, (byte) effects[i]);
-            rows.put(at + NveRuntimeAbi.NODE_ROW_OFFSET_FLAGS, (byte) NveRuntimeAbi.NODE_ROW_FLAG_LIVE);
+            int rowFlags = NveRuntimeAbi.NODE_ROW_FLAG_LIVE;
+            if (inline[i]) rowFlags |= NveRuntimeAbi.NODE_ROW_FLAG_INLINE;
+            rows.put(at + NveRuntimeAbi.NODE_ROW_OFFSET_FLAGS, (byte) rowFlags);
         }
         final ByteBuffer rectBuf = buf(capacity * NveRuntimeAbi.SIZEOF_LAYOUT_RECT);
         for (int k = 0; k < rects.length; k++) rectBuf.putFloat(k * 4, rects[k]);
@@ -340,6 +519,51 @@ public final class PackedSceneBuilder {
         s[S_REMOVED] = ints(removed);
         s[S_DIRTY_RESOURCES] = ints(dirtyResources);
         s[S_SCROLL_OFFSETS] = scrollBuf;
+        s[S_NODE_TO_PARAGRAPH] = paragraphs.isEmpty() ? null : ints(nodeToParagraph);
+        final ByteBuffer paraBuf = buf(paragraphs.size() * NveRuntimeAbi.SIZEOF_PARAGRAPH_SPAN);
+        for (int p = 0; p < paragraphs.size(); p++) {
+            final ParagraphSpec sp = paragraphs.get(p);
+            final int at = p * NveRuntimeAbi.SIZEOF_PARAGRAPH_SPAN;
+            paraBuf.putInt(at + NveRuntimeAbi.PARAGRAPH_SPAN_OFFSET_OWNER_NODE_ID, nodeId(sp.ownerIndex));
+            paraBuf.putInt(at + NveRuntimeAbi.PARAGRAPH_SPAN_OFFSET_TEXT_OFF, sp.textOff);
+            paraBuf.putInt(at + NveRuntimeAbi.PARAGRAPH_SPAN_OFFSET_TEXT_LEN, sp.textLen);
+            paraBuf.putInt(at + NveRuntimeAbi.PARAGRAPH_SPAN_OFFSET_RUN_OFF, sp.runOff);
+            paraBuf.putInt(at + NveRuntimeAbi.PARAGRAPH_SPAN_OFFSET_RUN_LEN, sp.runLen);
+            paraBuf.putInt(at + NveRuntimeAbi.PARAGRAPH_SPAN_OFFSET_MAX_LINES, sp.maxLines);
+            paraBuf.put(at + NveRuntimeAbi.PARAGRAPH_SPAN_OFFSET_TEXT_ALIGN, (byte) sp.textAlign);
+            paraBuf.put(at + NveRuntimeAbi.PARAGRAPH_SPAN_OFFSET_WHITE_SPACE, (byte) sp.whiteSpace);
+            paraBuf.put(at + NveRuntimeAbi.PARAGRAPH_SPAN_OFFSET_WORD_BREAK, (byte) sp.wordBreak);
+            paraBuf.put(at + NveRuntimeAbi.PARAGRAPH_SPAN_OFFSET_OVERFLOW_WRAP, (byte) sp.overflowWrap);
+            paraBuf.put(at + NveRuntimeAbi.PARAGRAPH_SPAN_OFFSET_BASE_DIRECTION, (byte) sp.baseDirection);
+            paraBuf.put(at + NveRuntimeAbi.PARAGRAPH_SPAN_OFFSET_FLAGS, (byte) sp.flags);
+        }
+        final ByteBuffer runsBuf = buf(paragraphRuns.size() * NveRuntimeAbi.SIZEOF_TEXT_RUN);
+        for (int k = 0; k < paragraphRuns.size(); k++) {
+            final BuiltRun r = paragraphRuns.get(k);
+            final int at = k * NveRuntimeAbi.SIZEOF_TEXT_RUN;
+            runsBuf.putInt(at + NveRuntimeAbi.TEXT_RUN_OFFSET_TEXT_OFF, r.textOff);
+            runsBuf.putInt(at + NveRuntimeAbi.TEXT_RUN_OFFSET_TEXT_LEN, r.textLen);
+            runsBuf.putInt(at + NveRuntimeAbi.TEXT_RUN_OFFSET_NODE_ID, r.nodeIndex > 0 ? nodeId(r.nodeIndex) : 0);
+            runsBuf.putInt(at + NveRuntimeAbi.TEXT_RUN_OFFSET_COLOR, r.color);
+            runsBuf.putInt(at + NveRuntimeAbi.TEXT_RUN_OFFSET_BACKGROUND, r.background);
+            runsBuf.putFloat(at + NveRuntimeAbi.TEXT_RUN_OFFSET_FONT_SIZE, r.fontSize);
+            runsBuf.putFloat(at + NveRuntimeAbi.TEXT_RUN_OFFSET_LETTER_SPACING, r.letterSpacing);
+            runsBuf.putFloat(at + NveRuntimeAbi.TEXT_RUN_OFFSET_LINE_HEIGHT, r.lineHeight);
+            runsBuf.putInt(at + NveRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY_OFF, r.ffOff);
+            runsBuf.putInt(at + NveRuntimeAbi.TEXT_RUN_OFFSET_FONT_FAMILY_LEN, r.ffLen);
+            runsBuf.putShort(at + NveRuntimeAbi.TEXT_RUN_OFFSET_FONT_WEIGHT, (short) r.fontWeight);
+            runsBuf.put(at + NveRuntimeAbi.TEXT_RUN_OFFSET_LINE_HEIGHT_UNIT, (byte) r.lineHeightUnit);
+            runsBuf.put(at + NveRuntimeAbi.TEXT_RUN_OFFSET_FONT_STYLE, (byte) r.fontStyle);
+            runsBuf.put(at + NveRuntimeAbi.TEXT_RUN_OFFSET_TEXT_DECORATION, (byte) r.textDecoration);
+            runsBuf.put(at + NveRuntimeAbi.TEXT_RUN_OFFSET_VERTICAL_ALIGN, (byte) r.verticalAlign);
+            runsBuf.put(at + NveRuntimeAbi.TEXT_RUN_OFFSET_RUN_FLAGS, (byte) r.runFlags);
+        }
+        final byte[] pTextBytes = paragraphText.toByteArray();
+        final ByteBuffer pTextBuf = buf(pTextBytes.length);
+        for (int k = 0; k < pTextBytes.length; k++) pTextBuf.put(k, pTextBytes[k]);
+        s[S_PARAGRAPHS] = paraBuf;
+        s[S_PARAGRAPH_RUNS] = runsBuf;
+        s[S_PARAGRAPH_TEXT] = pTextBuf;
         for (int t = 0; t < tables.size(); t++) {
             final Table tb = tables.get(t);
             final int at = S_TABLES + t * TABLE_SLAB_STRIDE;

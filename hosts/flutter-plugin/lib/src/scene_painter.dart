@@ -64,6 +64,8 @@ final class NveScenePainter {
   final List<NveTablePainter> tablePainters;
   final Map<_TextKey, TextPainter> _text = <_TextKey, TextPainter>{};
   final Set<_TextKey> _usedText = <_TextKey>{};
+  final Map<_ParagraphKey, TextPainter> _paragraphs = <_ParagraphKey, TextPainter>{};
+  final Set<_ParagraphKey> _usedParagraphs = <_ParagraphKey>{};
 
   /// Visit marks reused by every paint walk (epoch-stamped, no per-paint allocation).
   final NveTreeWalk _walk = NveTreeWalk();
@@ -130,9 +132,17 @@ final class NveScenePainter {
           if (s.findTable(p.tableKey) case final t?) (p, t)
       ]);
     _usedText.clear();
+    _usedParagraphs.clear();
     _node(root, Offset.zero, false, NveTextStyle(fontFamily: defaultFontFamily));
     _text.removeWhere((k, p) {
       final stale = !_usedText.contains(k);
+      if (stale) {
+        p.dispose();
+      }
+      return stale;
+    });
+    _paragraphs.removeWhere((k, p) {
+      final stale = !_usedParagraphs.contains(k);
       if (stale) {
         p.dispose();
       }
@@ -246,6 +256,8 @@ final class NveScenePainter {
     final inputRow = s.rowOf(_input, index);
     if (inputRow >= 0) {
       _paintInput(_input!, inputRow, index, rect, style);
+    } else if (s.paragraphSlot(index) case final pSlot when pSlot >= 0) {
+      _paintParagraph(pSlot, rect, style);
     } else if (s.rowOf(_textTable, index) case final tr when tr >= 0) {
       final text = s.str(_textTable!, tr, TextTable.text);
       if (text.isNotEmpty && style.fontSize > 0 && (style.color >>> 24) != 0) {
@@ -344,6 +356,67 @@ final class NveScenePainter {
       ..restore();
   }
 
+  void _paintParagraph(int pSlot, Rect rect, NveTextStyle style) {
+    final s = _tree.s;
+    final span = s.paragraphSpan(pSlot);
+    if (span.textLen == 0) {
+      return;
+    }
+    final maxLines = span.maxLines > 0 ? span.maxLines : style.maxLines;
+    final align = switch (span.textAlign) {
+      NveTextAlign.end => TextAlign.end,
+      NveTextAlign.left => TextAlign.left,
+      NveTextAlign.right => TextAlign.right,
+      NveTextAlign.center => TextAlign.center,
+      NveTextAlign.justify => TextAlign.justify,
+      _ => TextAlign.start,
+    };
+    final runs = s.paragraphRuns(pSlot);
+    if (runs.isEmpty) {
+      final text = s.paragraphText(pSlot);
+      if (text.isNotEmpty && style.fontSize > 0 && (style.color >>> 24) != 0) {
+        _layout(text, style, rect.width, maxLines).paint(_canvas, rect.topLeft);
+      }
+      return;
+    }
+    final runKeys = <_RunKey>[];
+    for (var k = 0; k < runs.length; k++) {
+      final r = runs[k];
+      final runText = s.runText(pSlot, r);
+      if (runText.isEmpty) {
+        continue;
+      }
+      final family = s.runFontFamily(r);
+      runKeys.add(_RunKey(
+        runText,
+        r.color,
+        r.background,
+        r.fontSize.isFinite && r.fontSize > 0 ? r.fontSize : style.fontSize,
+        r.fontWeight,
+        r.fontStyle != NveFontStyle.normal,
+        family.isEmpty ? style.fontFamily : family,
+        r.letterSpacing.isFinite ? r.letterSpacing : 0.0,
+        r.lineHeight.isFinite ? r.lineHeight : 0.0,
+        r.lineHeightUnit,
+        r.textDecoration,
+        (r.runFlags & textRunFlagHidden) != 0,
+      ));
+    }
+    if (runKeys.isEmpty) {
+      return;
+    }
+    final key = _ParagraphKey(runKeys, align, maxLines, rect.width);
+    _usedParagraphs.add(key);
+    final painter = _paragraphs[key] ??= TextPainter(
+      text: TextSpan(children: [for (final rk in runKeys) rk.toSpan()]),
+      textAlign: align,
+      textDirection: TextDirection.ltr,
+      maxLines: maxLines == null || maxLines == 0 ? null : maxLines,
+      ellipsis: maxLines == null || maxLines == 0 ? null : '…',
+    )..layout(maxWidth: math.max(0.0, rect.width + 0.5));
+    painter.paint(_canvas, rect.topLeft);
+  }
+
   TextPainter _layout(String text, NveTextStyle style, double width, int? maxLines, {int? colorOverride}) {
     // Runtime text measurement and Flutter shaping can differ by sub-pixel amounts: half a point of
     // slack keeps a line the runtime measured as fitting from wrapping here.
@@ -364,8 +437,115 @@ final class NveScenePainter {
       p.dispose();
     }
     _text.clear();
+    for (final p in _paragraphs.values) {
+      p.dispose();
+    }
+    _paragraphs.clear();
     imageCache.dispose();
   }
+}
+
+final class _RunKey {
+  const _RunKey(
+    this.text,
+    this.color,
+    this.background,
+    this.fontSize,
+    this.fontWeight,
+    this.italic,
+    this.fontFamily,
+    this.letterSpacing,
+    this.lineHeight,
+    this.lineHeightUnit,
+    this.decoration,
+    this.hidden,
+  );
+
+  final String text;
+  final int color;
+  final int background;
+  final double fontSize;
+  final int fontWeight;
+  final bool italic;
+  final String? fontFamily;
+  final double letterSpacing;
+  final double lineHeight;
+  final int lineHeightUnit;
+  final int decoration;
+  final bool hidden;
+
+  TextSpan toSpan() {
+    final lhPts = switch (lineHeightUnit) {
+      lineHeightPoints when lineHeight > 0 => lineHeight,
+      lineHeightPercent when lineHeight > 0 => fontSize * lineHeight / 100.0,
+      _ => null,
+    };
+    return TextSpan(
+      text: text,
+      style: TextStyle(
+        color: hidden ? const Color(0x00000000) : nveColor(color),
+        backgroundColor: !hidden && (background >>> 24) != 0 ? nveColor(background) : null,
+        fontSize: fontSize,
+        fontWeight: FontWeight.values[((fontWeight.clamp(100, 900) + 50) ~/ 100) - 1],
+        fontStyle: italic ? FontStyle.italic : FontStyle.normal,
+        fontFamily: fontFamily,
+        letterSpacing: letterSpacing != 0.0 ? letterSpacing : null,
+        height: lhPts != null && fontSize > 0 ? lhPts / fontSize : null,
+        decoration: TextDecoration.combine([
+          if (decoration & NveTextDecoration.underline != 0) TextDecoration.underline,
+          if (decoration & NveTextDecoration.overline != 0) TextDecoration.overline,
+          if (decoration & NveTextDecoration.lineThrough != 0) TextDecoration.lineThrough,
+        ]),
+      ),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _RunKey &&
+      other.text == text &&
+      other.color == color &&
+      other.background == background &&
+      other.fontSize == fontSize &&
+      other.fontWeight == fontWeight &&
+      other.italic == italic &&
+      other.fontFamily == fontFamily &&
+      other.letterSpacing == letterSpacing &&
+      other.lineHeight == lineHeight &&
+      other.lineHeightUnit == lineHeightUnit &&
+      other.decoration == decoration &&
+      other.hidden == hidden;
+
+  @override
+  int get hashCode => Object.hash(text, color, background, fontSize, fontWeight, italic, fontFamily, letterSpacing,
+      lineHeight, lineHeightUnit, decoration, hidden);
+}
+
+final class _ParagraphKey {
+  _ParagraphKey(this.runs, this.align, this.maxLines, this.width);
+
+  final List<_RunKey> runs;
+  final TextAlign align;
+  final int? maxLines;
+  final double width;
+
+  @override
+  bool operator ==(Object other) {
+    if (other is! _ParagraphKey ||
+        other.align != align ||
+        other.maxLines != maxLines ||
+        other.width != width ||
+        other.runs.length != runs.length) {
+      return false;
+    }
+    for (var i = 0; i < runs.length; i++) {
+      if (other.runs[i] != runs[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(Object.hashAll(runs), align, maxLines, width);
 }
 
 final class _TextKey {

@@ -52,7 +52,7 @@ public extension NveTypographyEngine {
         return widest > 0 ? widest : .greatestFiniteMagnitude
     }
 
-    private func suggestSize(attributed: CFAttributedString, limit: CGFloat, maxLines: Int) -> CGSize {
+    internal func suggestSize(attributed: CFAttributedString, limit: CGFloat, maxLines: Int) -> CGSize {
         let framesetter = CTFramesetterCreateWithAttributedString(attributed)
         let boundedWidth = min(limit, 1_000_000)
         var range = CFRange(location: 0, length: 0)
@@ -218,8 +218,164 @@ public final class NveCoreTextMeasurer: NveTextMeasuring {
         engine.font(size: size, weight: weight, italic: italic, family: family)
     }
 
-    public func measure(text: String, style: NveRuntimeTextStyle, maxWidth: CGFloat) -> CGSize {
-        engine.measure(text: text, spec: NveTypographySpec(runtimeStyle: style), maxWidth: maxWidth)
+    private struct RunUtf16Range {
+        let start: Int
+        let end: Int
+        let nodeId: UInt32
+        let hidden: Bool
+    }
+
+    private func buildAttributed(
+        _ paragraph: NveTextParagraphView,
+        forMinContent: Bool
+    ) -> (NSMutableAttributedString, [RunUtf16Range]) {
+        let attributed = NSMutableAttributedString()
+        var ranges: [RunUtf16Range] = []
+        guard let textPtr = paragraph.text.ptr, paragraph.text.len > 0 else { return (attributed, ranges) }
+        if paragraph.run_count > 0, let runsPtr = paragraph.runs {
+            let runs = UnsafeBufferPointer(start: runsPtr, count: Int(paragraph.run_count))
+            ranges.reserveCapacity(runs.count)
+            for run in runs {
+                let start = Int(run.text_off)
+                let len = Int(run.text_len)
+                guard len > 0, start + len <= paragraph.text.len else { continue }
+                let piece = String(decoding: UnsafeBufferPointer(start: textPtr.advanced(by: start), count: len), as: UTF8.self)
+                let spec = NveTypographySpec(paragraph: paragraph, run: run)
+                var attrs: [NSAttributedString.Key: Any] = [
+                    NSAttributedString.Key(kCTParagraphStyleAttributeName as String):
+                        engine.makeParagraphStyle(spec: spec, forMinContent: forMinContent),
+                ]
+                if let f = engine.font(size: spec.fontSize, weight: spec.fontWeight, italic: spec.italic, family: spec.fontFamily) {
+                    attrs[NSAttributedString.Key(kCTFontAttributeName as String)] = f
+                }
+                if spec.letterSpacing.isFinite && spec.letterSpacing != 0 {
+                    attrs[NSAttributedString.Key(kCTKernAttributeName as String)] = NSNumber(value: Double(spec.letterSpacing))
+                }
+                let u16Start = attributed.length
+                attributed.append(NSAttributedString(string: piece, attributes: attrs))
+                let u16End = attributed.length
+                ranges.append(RunUtf16Range(
+                    start: u16Start,
+                    end: u16End,
+                    nodeId: run.node_id,
+                    hidden: (UInt32(run.run_flags) & NVE_TEXT_RUN_FLAG_HIDDEN) != 0
+                ))
+            }
+        } else {
+            let text = String(decoding: UnsafeBufferPointer(start: textPtr, count: paragraph.text.len), as: UTF8.self)
+            var spec = NveTypographySpec()
+            spec.whiteSpace = NveWhiteSpace(rawValue: UInt32(paragraph.white_space)) ?? .normal
+            spec.wordBreak = NveWordBreak(rawValue: UInt32(paragraph.word_break)) ?? .normal
+            spec.overflowWrap = NveOverflowWrap(rawValue: UInt32(paragraph.overflow_wrap)) ?? .normal
+            spec.maxLines = Int(paragraph.max_lines)
+            if let built = engine.attributedString(text: text, spec: spec, color: nil, forMinContent: forMinContent) {
+                attributed.append(built.attributed as NSAttributedString)
+            }
+        }
+        return (attributed, ranges)
+    }
+
+    public func measure(paragraph: NveTextParagraphView, maxWidth: CGFloat) -> CGSize {
+        let wrap = NveTextWrap.resolve(
+            whiteSpace: NveWhiteSpace(rawValue: UInt32(paragraph.white_space)) ?? .normal,
+            wordBreak: NveWordBreak(rawValue: UInt32(paragraph.word_break)) ?? .normal,
+            overflowWrap: NveOverflowWrap(rawValue: UInt32(paragraph.overflow_wrap)) ?? .normal
+        )
+        let isMinContent = maxWidth == 0
+        let probe = isMinContent ? wrap.minContent : wrap
+        let (attributed, _) = buildAttributed(paragraph, forMinContent: isMinContent)
+        guard attributed.length > 0 else { return .zero }
+
+        var limit: CGFloat = .greatestFiniteMagnitude
+        if probe != .none {
+            if isMinContent {
+                let ns = attributed.string as NSString
+                let total = ns.length
+                var widest: CGFloat = 0
+                let singleRun = paragraph.run_count <= 1
+                var seen = Set<String>()
+                if probe == .anywhere || probe == .breakAll {
+                    let nonWs = CharacterSet.whitespacesAndNewlines.inverted
+                    ns.enumerateSubstrings(in: NSRange(location: 0, length: total), options: .byComposedCharacterSequences) { cluster, range, _, _ in
+                        guard let cluster, !cluster.isEmpty, cluster.rangeOfCharacter(from: nonWs) != nil else { return }
+                        if singleRun && !seen.insert(cluster).inserted { return }
+                        let sub = attributed.attributedSubstring(from: range)
+                        let w = self.engine.suggestSize(attributed: sub as CFAttributedString, limit: .greatestFiniteMagnitude, maxLines: 0).width
+                        widest = max(widest, w)
+                    }
+                } else {
+                    let ws = CharacterSet.whitespacesAndNewlines
+                    var pos = 0
+                    while pos < total {
+                        let found = ns.rangeOfCharacter(from: ws, options: [], range: NSRange(location: pos, length: total - pos))
+                        let end = found.location == NSNotFound ? total : found.location
+                        if end > pos {
+                            let range = NSRange(location: pos, length: end - pos)
+                            let word = ns.substring(with: range)
+                            if !singleRun || seen.insert(word).inserted {
+                                let sub = attributed.attributedSubstring(from: range)
+                                let w = engine.suggestSize(attributed: sub as CFAttributedString, limit: .greatestFiniteMagnitude, maxLines: 0).width
+                                widest = max(widest, w)
+                            }
+                        }
+                        pos = found.location == NSNotFound ? total : NSMaxRange(found)
+                    }
+                }
+                if widest > 0 { limit = widest }
+            } else if maxWidth.isFinite && maxWidth > 0 {
+                limit = maxWidth
+            }
+        }
+        return engine.suggestSize(attributed: attributed as CFAttributedString, limit: limit, maxLines: Int(paragraph.max_lines))
+    }
+
+    public func hitTest(paragraph: NveTextParagraphView, boxWidth: CGFloat, point: CGPoint) -> UInt32 {
+        guard point.x.isFinite, point.y.isFinite, point.x >= 0, point.y >= 0 else { return 0 }
+        let wrap = NveTextWrap.resolve(
+            whiteSpace: NveWhiteSpace(rawValue: UInt32(paragraph.white_space)) ?? .normal,
+            wordBreak: NveWordBreak(rawValue: UInt32(paragraph.word_break)) ?? .normal,
+            overflowWrap: NveOverflowWrap(rawValue: UInt32(paragraph.overflow_wrap)) ?? .normal
+        )
+        let (attributed, ranges) = buildAttributed(paragraph, forMinContent: false)
+        guard attributed.length > 0, !ranges.isEmpty else { return 0 }
+        let framesetter = CTFramesetterCreateWithAttributedString(attributed as CFAttributedString)
+        let constraintW = wrap != .none && boxWidth.isFinite && boxWidth > 0 ? boxWidth : .greatestFiniteMagnitude
+        let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
+            framesetter, CFRange(location: 0, length: 0), nil, CGSize(width: constraintW, height: .greatestFiniteMagnitude), nil)
+        let frameW = max(constraintW < 1e6 ? constraintW : suggested.width + 4, 1)
+        let frameH = max(suggested.height + 4, 1)
+        let path = CGPath(rect: CGRect(x: 0, y: 0, width: frameW, height: frameH), transform: nil)
+        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
+        guard let lines = CTFrameGetLines(frame) as? [CTLine], !lines.isEmpty else { return 0 }
+        let visibleCount = paragraph.max_lines > 0 ? min(lines.count, Int(paragraph.max_lines)) : lines.count
+        var origins = [CGPoint](repeating: .zero, count: visibleCount)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: visibleCount), &origins)
+        let ctY = frameH - point.y
+        for i in 0..<visibleCount {
+            let line = lines[i]
+            var ascent: CGFloat = 0
+            var descent: CGFloat = 0
+            var leading: CGFloat = 0
+            let lineWidth = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+            let trailingWs = CTLineGetTrailingWhitespaceWidth(line)
+            let inkWidth = max(0, lineWidth - trailingWs)
+            let origin = origins[i]
+            if ctY > origin.y + ascent || ctY < origin.y - descent { continue }
+            let relX = Double(point.x - origin.x)
+            if relX < 0 || relX >= inkWidth { return 0 }
+            var idx = CTLineGetStringIndexForPosition(line, CGPoint(x: CGFloat(relX), y: 0))
+            if idx == kCFNotFound { return 0 }
+            let lineRange = CTLineGetStringRange(line)
+            if idx > lineRange.location {
+                let charX = CTLineGetOffsetForStringIndex(line, idx, nil)
+                if Double(charX) > relX || idx >= lineRange.location + lineRange.length { idx -= 1 }
+            }
+            for r in ranges where idx >= r.start && idx < r.end {
+                return r.hidden ? 0 : r.nodeId
+            }
+            return 0
+        }
+        return 0
     }
 
     /// CSS `100...900` → CoreText weight trait (`-1...1`).

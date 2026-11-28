@@ -78,6 +78,25 @@ impl SurfaceState {
         if !(rows_ok && text_ok && children_ok) {
             return false;
         }
+        let (node_to_para, para_spans, para_runs, para_text) = match self.scene.paragraphs() {
+            Some(p) if p.node_to_paragraph_slice().len() >= rows.len() => (
+                p.node_to_paragraph_slice(),
+                p.spans(),
+                p.runs_slab(),
+                p.text_slab(),
+            ),
+            _ => (&[][..], &[][..], &[][..], &[][..]),
+        };
+        if v.paragraph_count as usize != para_spans.len()
+            || v.paragraph_run_count as usize != para_runs.len()
+            || v.paragraph_text_len.as_usize() != para_text.len()
+            || v.node_to_paragraph != slab_ptr(node_to_para)
+            || v.paragraphs != slab_ptr(para_spans)
+            || v.paragraph_runs != slab_ptr(para_runs)
+            || v.paragraph_text != slab_ptr(para_text)
+        {
+            return false;
+        }
         if v.table_count as usize != self.published_tables.len() {
             return false;
         }
@@ -119,9 +138,10 @@ impl SurfaceState {
     ) {
         let t_pub = Timer::start();
         let scene = &self.scene;
-        self.delta.record(store, changes, laid_out, |id| {
-            scene.layout_of(id).map(layout_rect_to_abi)
-        });
+        self.delta
+            .record(store, changes, scene.paragraphs(), laid_out, |id| {
+                scene.layout_of(id).map(layout_rect_to_abi)
+            });
 
         store.publish_table_views(
             changes,
@@ -158,6 +178,19 @@ impl SurfaceState {
         let rows_slice = store.node_rows();
         let text_slab = store.text_slab();
         let children_slab = store.children_slab();
+        if let Some(p) = self.scene.paragraphs_mut() {
+            p.ensure_capacity(rows_slice.len());
+        }
+        let (node_to_para, para_spans, para_runs, para_text) = match self.scene.paragraphs() {
+            Some(p) if p.node_to_paragraph_slice().len() >= rows_slice.len() => (
+                p.node_to_paragraph_slice(),
+                p.spans(),
+                p.runs_slab(),
+                p.text_slab(),
+            ),
+            _ => (&[][..], &[][..], &[][..], &[][..]),
+        };
+        let node_to_paragraph = slab_ptr(node_to_para);
 
         self.published_view = NveSceneView {
             schema_hash: NVE_RUNTIME_SCHEMA_HASH,
@@ -172,7 +205,11 @@ impl SurfaceState {
             scene_epoch: self.scene_epoch,
             dirty_resource_count: self.dirty_resources.len() as u32,
             moved_count: self.delta.moved.len() as u32,
-            // `NodeRow` and `NveNodeRow` are locked bit-for-bit identical in `nve_store::store`.
+            paragraph_count: para_spans.len() as u32,
+            paragraph_run_count: para_runs.len() as u32,
+            paragraph_text_len: nve_abi::ByteLen(para_text.len() as u32),
+            _reserved_pad: 0,
+            // `NodeRow` and `NveNodeRow` are locked bit-for-bit identical in `nve_store::node_row`.
             rows: slab_ptr(rows_slice).cast::<NveNodeRow>(),
             rects: slab_ptr(&self.delta.rects),
             text_slab: slab_ptr(text_slab),
@@ -184,6 +221,10 @@ impl SurfaceState {
             scroll_offsets: slab_ptr(&self.published_scroll),
             dirty_resources: slab_ptr(&self.dirty_resources),
             moved_indices: slab_ptr(&self.delta.moved),
+            node_to_paragraph,
+            paragraphs: slab_ptr(para_spans),
+            paragraph_runs: slab_ptr(para_runs),
+            paragraph_text: slab_ptr(para_text),
         };
 
         self.published_resources = resources;

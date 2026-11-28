@@ -283,4 +283,94 @@ final class SceneReaderTests: XCTestCase {
         XCTAssertGreaterThan(sum, 0)
         XCTAssertEqual(allocs, 0, "SceneReader reads allocated \(allocs) times in 64 passes")
     }
+
+    func testParagraphSpansAndRejections() throws {
+        let base = try XCTUnwrap(nve_test_scene()).pointee
+        // Live node 2 has NodeId(index: 2, generation: 1).
+        let ownerId = NodeId(index: 2, generation: 1).raw
+        let paraBytes = Array("hé world".utf8)
+        let fontBytes = Array("Inter,hé".utf8)
+        let n2p: [UInt32] = [paragraphNone, paragraphNone, 0, paragraphNone]
+        var r0 = NveTestTextRun()
+        r0.text_off = 0; r0.text_len = 3; r0.node_id = ownerId; r0.font_size = 16; r0.font_weight = 400
+        r0.font_family_off = 0; r0.font_family_len = 5
+        var r1 = NveTestTextRun()
+        r1.text_off = 3; r1.text_len = 6; r1.node_id = ownerId; r1.font_size = 20; r1.font_weight = 700
+        let runs = [r0, r1]
+        var span = NveTestParagraphSpan()
+        span.owner_node_id = ownerId; span.text_off = 0; span.text_len = UInt32(paraBytes.count)
+        span.run_off = 0; span.run_len = 2
+
+        try paraBytes.withUnsafeBufferPointer { pt in
+            try fontBytes.withUnsafeBufferPointer { ff in
+                try n2p.withUnsafeBufferPointer { map in
+                    try runs.withUnsafeBufferPointer { rp in
+                        try withUnsafePointer(to: span) { sp in
+                            var v = base
+                            v.text_slab = ff.baseAddress; v.text_slab_len = UInt32(ff.count)
+                            v.node_to_paragraph = map.baseAddress
+                            v.paragraphs = sp; v.paragraph_count = 1
+                            v.paragraph_runs = rp.baseAddress; v.paragraph_run_count = 2
+                            v.paragraph_text = pt.baseAddress; v.paragraph_text_len = UInt32(pt.count)
+
+                            let s = try SceneReader.open(v, expectedSchema: schema)
+                            let got = try XCTUnwrap(s.paragraphSpan(forNode: 2))
+                            XCTAssertEqual(s.paragraphTextString(for: got), "hé world")
+                            let gotRuns = try XCTUnwrap(s.paragraphRuns(for: got))
+                            XCTAssertEqual(gotRuns.count, 2)
+                            XCTAssertEqual(s.runTextString(for: gotRuns[0], in: got), "hé")
+                            XCTAssertEqual(s.runTextString(for: gotRuns[1], in: got), " world")
+                            XCTAssertEqual(s.runFontFamily(for: gotRuns[0]), "Inter")
+                            XCTAssertNil(s.paragraphSpan(forNode: 1))
+                            XCTAssertNil(s.paragraphSpan(forNode: 3))  // dead slot
+
+                            // Owner mismatch yields nil from paragraphSpan(forNode:).
+                            var wrongOwner = span
+                            wrongOwner.owner_node_id = NodeId(index: 2, generation: 9).raw
+                            try withUnsafePointer(to: wrongOwner) { wsp in
+                                var wv = v; wv.paragraphs = wsp
+                                let ws = try SceneReader.open(wv, expectedSchema: schema)
+                                XCTAssertNil(ws.paragraphSpan(forNode: 2))
+                            }
+
+                            // Out-of-bounds mapping rejected at open.
+                            let badMap: [UInt32] = [paragraphNone, paragraphNone, 1, paragraphNone]
+                            badMap.withUnsafeBufferPointer { bmp in
+                                var bv = v; bv.node_to_paragraph = bmp.baseAddress
+                                assertRejects(bv, .invalidParagraph)
+                            }
+                            // Mid-UTF-8 run split rejected at open.
+                            var badRuns = runs
+                            badRuns[0].text_len = 2; badRuns[1].text_off = 2; badRuns[1].text_len = 7
+                            badRuns.withUnsafeBufferPointer { brp in
+                                var bv = v; bv.paragraph_runs = brp.baseAddress
+                                assertRejects(bv, .invalidParagraph)
+                            }
+                            // Gapped runs rejected at open.
+                            var gapRuns = runs
+                            gapRuns[1].text_off = 4; gapRuns[1].text_len = 5
+                            gapRuns.withUnsafeBufferPointer { grp in
+                                var bv = v; bv.paragraph_runs = grp.baseAddress
+                                assertRejects(bv, .invalidParagraph)
+                            }
+                            // Mid-UTF-8 font_family slice rejected at open.
+                            var badFf = runs
+                            badFf[0].font_family_off = 7; badFf[0].font_family_len = 1
+                            badFf.withUnsafeBufferPointer { bfp in
+                                var bv = v; bv.paragraph_runs = bfp.baseAddress
+                                assertRejects(bv, .invalidParagraph)
+                            }
+                            // Empty text with non-empty runs rejected at open.
+                            var emptySpan = span
+                            emptySpan.text_len = 0
+                            withUnsafePointer(to: emptySpan) { esp in
+                                var bv = v; bv.paragraphs = esp
+                                assertRejects(bv, .invalidParagraph)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

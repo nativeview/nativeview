@@ -228,19 +228,33 @@ fn skia_inherited_typography_and_explicit_default_resets() {
     let mut seen_inherits = None;
     let mut seen_resets = None;
     for op in &backend.materialize_display_list().ops {
-        if let PaintOp::DrawText {
-            text,
-            font_size,
-            font_weight,
-            color,
-            ..
-        } = op
-        {
-            if text == "inherits" {
-                seen_inherits = Some((*font_size, *font_weight, *color));
-            } else if text == "resets" {
-                seen_resets = Some((*font_size, *font_weight, *color));
+        match op {
+            PaintOp::DrawText {
+                text,
+                font_size,
+                font_weight,
+                color,
+                ..
+            } => {
+                if text == "inherits" {
+                    seen_inherits = Some((*font_size, *font_weight, *color));
+                } else if text == "resets" {
+                    seen_resets = Some((*font_size, *font_weight, *color));
+                }
             }
+            PaintOp::DrawParagraph { paragraph, .. } => {
+                if let Some(run) = paragraph.runs.first() {
+                    let color = ColorRgba::from_u32(run.color);
+                    if paragraph.text == "inherits" {
+                        assert_eq!(paragraph.span.max_lines, 2);
+                        seen_inherits = Some((run.font_size, run.font_weight, color));
+                    } else if paragraph.text == "resets" {
+                        assert_eq!(paragraph.span.max_lines, 0);
+                        seen_resets = Some((run.font_size, run.font_weight, color));
+                    }
+                }
+            }
+            _ => {}
         }
     }
     assert_eq!(

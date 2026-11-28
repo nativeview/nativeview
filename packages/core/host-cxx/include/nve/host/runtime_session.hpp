@@ -58,14 +58,46 @@ struct RuntimeResource {
                                         : std::string_view();
 }
 
-/// The default typography at `font_size` / `font_weight` (host font, `normal` line height,
-/// wrapping): what a node without `nve.typography` is measured with.
-[[nodiscard]] inline NveRuntimeTextStyle text_style(float font_size, uint16_t font_weight = 400u) noexcept {
-  NveRuntimeTextStyle s{};
-  s.font_size = font_size;
-  s.font_weight = font_weight;
-  s.line_height_unit = NVE_LINE_HEIGHT_AUTO;
-  return s;
+/// Extracts `run`'s UTF-8 slice from `paragraph` (empty if out of bounds).
+[[nodiscard]] inline std::string_view run_text_view(const NveTextParagraphView& p, const NveTextRun& r) noexcept {
+  const std::string_view full = str_view(p.text);
+  if (r.text_off > full.size() || r.text_len > full.size() - r.text_off) return {};
+  return full.substr(r.text_off, r.text_len);
+}
+
+/// Extracts `run`'s font-family list from `paragraph` (empty for host default UI font).
+[[nodiscard]] inline std::string_view run_font_family_view(const NveTextParagraphView& p,
+                                                           const NveTextRun& r) noexcept {
+  const std::string_view slab = str_view(p.font_families_slab);
+  if (r.font_family_off > slab.size() || r.font_family_len > slab.size() - r.font_family_off) return {};
+  return slab.substr(r.font_family_off, r.font_family_len);
+}
+
+/// Builds a default single-run `NveTextRun` at `text_off`..`text_off + text_len` and `font_size` /
+/// `font_weight` (host font, `normal` line height) for host measurer tests and single-run helpers.
+[[nodiscard]] inline NveTextRun make_text_run(uint32_t text_off, uint32_t text_len, float font_size,
+                                              uint16_t font_weight = 400u) noexcept {
+  NveTextRun r{};
+  r.text_off = text_off;
+  r.text_len = text_len;
+  r.color = 0xFF000000u;
+  r.font_size = font_size;
+  r.font_weight = font_weight;
+  r.line_height_unit = NVE_LINE_HEIGHT_AUTO;
+  return r;
+}
+
+/// Builds a single-run `NveTextParagraphView` over `text`, caller-owned `run`, and optional
+/// `font_family`. `run` is passed by pointer so temporary rvalues cannot dangle in `p.runs`.
+[[nodiscard]] inline NveTextParagraphView make_single_run_paragraph(std::string_view text, const NveTextRun* run,
+                                                                    std::string_view font_family = {}) noexcept {
+  NveTextParagraphView p{};
+  p.run_count = (text.empty() || run == nullptr) ? 0u : 1u;
+  p.flags = NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB;
+  p.text = str_slice(text);
+  p.font_families_slab = str_slice(font_family);
+  p.runs = p.run_count == 0u ? nullptr : run;
+  return p;
 }
 
 /// Absolute line height in points (`0` for `normal`): points as is, percent as a multiplier of
@@ -232,15 +264,18 @@ class RuntimeSession {
         api_->load_app_module(handle_, str_slice(utf8_path), carry_state ? 1u : 0u));
   }
 
-  /// Installs a native text measurer (`ctx` must outlive it); the next `tick` relayouts.
-  [[nodiscard]] NveRuntimeStatus set_text_measurer(NveRuntimeMeasureTextFn measure, void* ctx) noexcept {
+  /// Installs a native multi-run paragraph measurer (and optional glyph hit-tester; `ctx` must
+  /// outlive it); the next `tick` relayouts.
+  [[nodiscard]] NveRuntimeStatus set_paragraph_measurer(NveRuntimeMeasureParagraphFn measure,
+                                                        NveRuntimeHitTestParagraphFn hit_test,
+                                                        void* ctx) noexcept {
     if (!valid()) return NVE_RUNTIME_INVALID_ARG;
-    return static_cast<NveRuntimeStatus>(api_->set_text_measurer(handle_, measure, ctx));
+    return static_cast<NveRuntimeStatus>(api_->set_paragraph_measurer(handle_, measure, hit_test, ctx));
   }
 
-  /// Restores the built-in heuristic text measurer.
-  [[nodiscard]] NveRuntimeStatus clear_text_measurer() noexcept {
-    return set_text_measurer(nullptr, nullptr);
+  /// Restores the built-in heuristic paragraph measurer.
+  [[nodiscard]] NveRuntimeStatus clear_paragraph_measurer() noexcept {
+    return set_paragraph_measurer(nullptr, nullptr, nullptr);
   }
 
   /// Forwards `count` embedding-host props (`NVE_RUNTIME_UNSUPPORTED` without

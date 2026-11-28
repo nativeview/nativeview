@@ -8,10 +8,10 @@
 use std::sync::Arc;
 
 pub use nve_abi::{NveSizeConstraints as SizeConstraints, NveSurfaceMeasure as SurfaceMeasure};
-use nve_engine::{LayoutRect, Viewport};
+use nve_engine::{InteractionTracker, LayoutRect, Viewport};
 use nve_store::{ChangeSet, NodeId, NodeStore};
 
-use crate::{ResolvedBoxEdges, TextMeasurer};
+use crate::{ParagraphStore, ResolvedBoxEdges, TextMeasurer};
 
 /// Direct `NodeStore` layout engine trait implemented by [`crate::TaffyStoreLayout`], real
 /// React Native Yoga (`packages/modules/layout-yoga`), custom layout engines,
@@ -26,6 +26,17 @@ pub trait StoreLayoutEngine: Send {
     /// Invalidates cached layout entries for every layout/measure/structural change in `changes`.
     fn sync_changes(&mut self, store: &NodeStore, changes: &ChangeSet);
 
+    /// Variant of [`Self::sync_changes`] that also resolves active `:hover`/`:active` state rules
+    /// on inline paragraph runs.
+    fn sync_changes_with_interaction(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        _interaction: Option<&InteractionTracker>,
+    ) {
+        self.sync_changes(store, changes);
+    }
+
     /// Computes layout for `root` at `viewport` directly from `store` word columns.
     ///
     /// **Self-gating contract**: the engine is the single owner of the clean-frame gate. Callers
@@ -36,6 +47,39 @@ pub trait StoreLayoutEngine: Send {
     /// `true` when a pass ran (layout results may have changed). A pass that unwinds (e.g. a
     /// panicking host `TextMeasurer`) must leave the engine dirty so the next call retries.
     fn compute_layout(&mut self, store: &NodeStore, root: NodeId, viewport: Viewport) -> bool;
+
+    /// Variant of [`Self::compute_layout`] that threads active `InteractionTracker` state into
+    /// compiled paragraph runs when deferred inheritance runs.
+    fn compute_layout_with_interaction(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        viewport: Viewport,
+        _interaction: Option<&InteractionTracker>,
+    ) -> bool {
+        self.compute_layout(store, root, viewport)
+    }
+
+    /// Recompiles only paragraphs owning `dirty_nodes` after an interactive pseudo-state change
+    /// (`:hover`/`:active`/`:focus`). Returns `(layout_dirty_paragraphs, paint_dirty_paragraphs)`.
+    fn sync_interaction_paragraphs(
+        &mut self,
+        _store: &NodeStore,
+        _interaction: &InteractionTracker,
+        _dirty_nodes: &[NodeId],
+    ) -> (&[NodeId], &[NodeId]) {
+        (&[], &[])
+    }
+
+    /// Borrowed compiled [`ParagraphStore`] shared with `nve-runtime`, `SkiaBackend`, and a11y.
+    fn paragraphs(&self) -> Option<&ParagraphStore> {
+        None
+    }
+
+    /// Mutable borrow of the compiled [`ParagraphStore`] (used to lock capacity before publish).
+    fn paragraphs_mut(&mut self) -> Option<&mut ParagraphStore> {
+        None
+    }
 
     /// Measures `root` under `constraints` (or unconstrained intrinsic sizing when `ideal` is
     /// `true`) without mutating committed layout boxes, published rects, or viewport state.
@@ -91,8 +135,44 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
         (**self).sync_changes(store, changes);
     }
 
+    fn sync_changes_with_interaction(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        interaction: Option<&InteractionTracker>,
+    ) {
+        (**self).sync_changes_with_interaction(store, changes, interaction);
+    }
+
     fn compute_layout(&mut self, store: &NodeStore, root: NodeId, viewport: Viewport) -> bool {
         (**self).compute_layout(store, root, viewport)
+    }
+
+    fn compute_layout_with_interaction(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        viewport: Viewport,
+        interaction: Option<&InteractionTracker>,
+    ) -> bool {
+        (**self).compute_layout_with_interaction(store, root, viewport, interaction)
+    }
+
+    fn sync_interaction_paragraphs(
+        &mut self,
+        store: &NodeStore,
+        interaction: &InteractionTracker,
+        dirty_nodes: &[NodeId],
+    ) -> (&[NodeId], &[NodeId]) {
+        (**self).sync_interaction_paragraphs(store, interaction, dirty_nodes)
+    }
+
+    fn paragraphs(&self) -> Option<&ParagraphStore> {
+        (**self).paragraphs()
+    }
+
+    fn paragraphs_mut(&mut self) -> Option<&mut ParagraphStore> {
+        (**self).paragraphs_mut()
     }
 
     fn measure_root(

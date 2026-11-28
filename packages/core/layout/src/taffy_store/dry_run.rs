@@ -11,7 +11,8 @@ use nve_tables::tables::{
 use taffy::tree::Cache;
 
 use crate::{
-    ResolvedTextStyle, SizeConstraints, SurfaceMeasure, TextMeasurer, resolve_inherited_text,
+    ParagraphStore, ResolvedTextStyle, SizeConstraints, SurfaceMeasure, TextMeasurer,
+    resolve_inherited_text,
 };
 
 use super::contents::BoxChildren;
@@ -65,6 +66,7 @@ pub(super) struct DryRunScratch {
     root_next_slot: usize,
     resolved_rtl: Vec<bool>,
     resolved_text: Vec<ResolvedTextStyle>,
+    paragraphs: ParagraphStore,
     box_children: BoxChildren,
     inherit_stack: Vec<(NodeId, bool, ResolvedTextStyle)>,
 }
@@ -83,6 +85,7 @@ impl DryRunScratch {
         self.store_rev = None;
         self.resolved_rtl.clear();
         self.resolved_text.clear();
+        self.paragraphs.reset();
         self.box_children.reset();
         self.inherit_stack.clear();
     }
@@ -110,12 +113,13 @@ impl DryRunScratch {
             self.resolved_rtl.resize(cap, false);
             self.resolved_text.resize(cap, ResolvedTextStyle::default());
         }
+        self.paragraphs.reset();
         self.box_children.ensure_len(cap);
         self.inherit_stack.clear();
         self.inherit_stack
             .push((root, false, ResolvedTextStyle::default()));
         while let Some((id, parent_rtl, parent_text)) = self.inherit_stack.pop() {
-            if !store.is_live(id) {
+            if !store.is_live(id) || store.is_inline(id) {
                 continue;
             }
             let idx = id.index();
@@ -131,6 +135,13 @@ impl DryRunScratch {
             let text = resolve_inherited_text(store, id, parent_text);
             self.resolved_rtl[idx] = rtl;
             self.resolved_text[idx] = text;
+            if store.is_inline_context_root(id) {
+                let _ = self
+                    .paragraphs
+                    .sync_inherited_paragraph(store, id, parent_text, parent_rtl, None);
+                self.box_children.release(idx);
+                continue;
+            }
             if id != root && is_display_contents(store, id) {
                 self.box_children.release(idx);
             } else {
@@ -149,7 +160,7 @@ impl DryRunScratch {
         root: NodeId,
         constraints: SizeConstraints,
         ideal: bool,
-        committed_inherit: Option<(&[bool], &[ResolvedTextStyle], &BoxChildren)>,
+        committed_inherit: Option<(&[bool], &ParagraphStore, &BoxChildren)>,
         measurer: &dyn TextMeasurer,
     ) -> SurfaceMeasure {
         let empty = SurfaceMeasure {
@@ -181,12 +192,12 @@ impl DryRunScratch {
             self.populate_inheritance(store, root);
         }
         let pass_gen = self.next_pass_gen();
-        let (resolved_rtl, resolved_text, box_children) = if let Some(c) = committed_inherit {
+        let (resolved_rtl, paragraphs, box_children) = if let Some(c) = committed_inherit {
             c
         } else {
             (
                 self.resolved_rtl.as_slice(),
-                self.resolved_text.as_slice(),
+                &self.paragraphs,
                 &self.box_children,
             )
         };
@@ -197,7 +208,7 @@ impl DryRunScratch {
             dry_run: true,
             viewport: (0.0, 0.0),
             resolved_rtl,
-            resolved_text,
+            paragraphs,
             caches: &mut self.caches,
             cache_gen: Some((&mut self.cache_gen, pass_gen)),
             boxes: &mut [],

@@ -1,9 +1,7 @@
 //! Taffy tree adapter (`LayoutView`) over disjoint borrows of `NodeStore` and `TaffyStoreLayout`.
 
-use nve_tables::tables::{
-    Display as NveDisplay, Layout as NveLayout, TextContent, is_node_display_none,
-};
 use nve_store::{NodeId, NodeStore};
+use nve_tables::tables::{Display as NveDisplay, Layout as NveLayout, is_node_display_none};
 
 use taffy::geometry::{Line, Size};
 use taffy::style::{AvailableSpace, BoxSizing};
@@ -16,7 +14,7 @@ use taffy::{
     compute_oof_layout,
 };
 
-use crate::{ResolvedBoxEdges, ResolvedTextStyle, SizeConstraints, SurfaceMeasure, TextMeasurer};
+use crate::{ParagraphStore, ResolvedBoxEdges, SizeConstraints, SurfaceMeasure, TextMeasurer};
 
 use super::contents::BoxChildren;
 use super::node_lists::NodeLists;
@@ -30,7 +28,7 @@ pub(super) struct LayoutView<'s> {
     pub(super) dry_run: bool,
     pub(super) viewport: (f32, f32),
     pub(super) resolved_rtl: &'s [bool],
-    pub(super) resolved_text: &'s [ResolvedTextStyle],
+    pub(super) paragraphs: &'s ParagraphStore,
     pub(super) caches: &'s mut [Cache],
     pub(super) cache_gen: Option<(&'s mut [u64], u64)>,
     pub(super) boxes: &'s mut [UnroundedBox],
@@ -191,19 +189,17 @@ impl<'s> LayoutView<'s> {
         parent_width: Option<f32>,
     ) -> Size<f32> {
         let id = self.id_of(n);
-        let Some(tc) = self.store.try_row::<TextContent>(id) else {
+        let Some(para_view) = self.paragraphs.paragraph_view(self.store, id) else {
             return self
                 .aspect_ratio_content_size(n, known, parent_width)
                 .unwrap_or(Size::ZERO);
         };
-        let text = tc.text();
-        if text.is_empty() {
-            // An empty text node sizes like any other empty leaf (e.g. an `aspect-ratio` box).
+        if para_view.text.len == 0 || para_view.run_count == 0 {
+            // An empty paragraph sizes like any other empty leaf (e.g. an `aspect-ratio` box).
             return self
                 .aspect_ratio_content_size(n, known, parent_width)
                 .unwrap_or(Size::ZERO);
         }
-        let resolved = self.resolved_text[ix(n)];
         // `aspect-ratio` is a floor for text too (Taffy drops it here, see below): the ratio's
         // transferred size wins until wrapped text needs more. A width transferred from a known
         // height also bounds the line length, so text wraps inside the ratio box.
@@ -218,9 +214,7 @@ impl<'s> LayoutView<'s> {
                 AvailableSpace::MinContent => Some(0.0),
                 AvailableSpace::MaxContent => None,
             });
-        let (mw, mh) = self
-            .measurer
-            .measure(text, &resolved.in_store(self.store), max_width);
+        let (mw, mh) = self.measurer.measure_paragraph(&para_view, max_width);
         let safe_w = if mw.is_finite() && mw >= 0.0 { mw } else { 0.0 };
         let safe_h = if mh.is_finite() && mh >= 0.0 { mh } else { 0.0 };
         let floor = ratio.unwrap_or(Size::ZERO);

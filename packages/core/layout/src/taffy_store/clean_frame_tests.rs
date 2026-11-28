@@ -357,7 +357,8 @@ fn a_fault_while_measuring_a_fixed_box_never_drops_fixed_subtrees() {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let mut f = Fixture::new();
-    let label = f.label;
+    let boxed = f.boxed;
+    let existing = f.store.children(boxed).to_vec();
     let (fixed, fixed_text) = {
         let mut tx = f.store.tx();
         let [fixed, fixed_text] = [(); 2].map(|_| tx.create());
@@ -367,7 +368,9 @@ fn a_fault_while_measuring_a_fixed_box_never_drops_fixed_subtrees() {
             .inset_bottom(Length::points(6.0));
         tx.edit::<TextContent>(fixed_text).text("FIXED toast");
         tx.set_children(fixed, &[fixed_text]);
-        tx.set_children(label, &[fixed]);
+        let mut kids = existing;
+        kids.push(fixed);
+        tx.set_children(boxed, &kids);
         tx.commit_into(&mut f.changes);
         (fixed, fixed_text)
     };

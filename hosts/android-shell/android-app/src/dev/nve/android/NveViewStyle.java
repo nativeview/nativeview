@@ -1,8 +1,17 @@
 package dev.nve.android;
 
+import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.text.InputType;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.TextPaint;
+import android.text.style.BackgroundColorSpan;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.MetricAffectingSpan;
+import android.text.style.StrikethroughSpan;
+import android.text.style.UnderlineSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -15,12 +24,14 @@ import android.widget.RadioButton;
 import android.widget.Switch;
 import android.widget.TextView;
 
+import dev.nve.host.ParagraphSlabs;
 import dev.nve.host.Rgba;
 import dev.nve.host.SceneReader;
 import dev.nve.host.SceneSemantics;
 import dev.nve.host.SceneSemantics.Tables;
 import dev.nve.host.SceneSemantics.TextStyle;
 import dev.nve.host.TableReader;
+import dev.nve.host.generated.NveRuntimeAbi;
 import dev.nve.host.generated.NveTables;
 
 /**
@@ -87,6 +98,57 @@ final class NveViewStyle {
             default: h = Gravity.START; break;
         }
         tv.setGravity(Gravity.TOP | h);
+    }
+
+    /** Multi-run paragraph {@link SpannableStringBuilder} with per-run colors, backgrounds, fonts, and decorations. */
+    static SpannableStringBuilder buildParagraphSpannable(
+            ParagraphSlabs ps, int pSlot, int rOff, int rLen, float density) {
+        final SpannableStringBuilder sb = new SpannableStringBuilder();
+        for (int k = 0; k < rLen; k++) {
+            final int idx = rOff + k;
+            final String piece = ps.runText(pSlot, idx);
+            if (piece.isEmpty()) continue;
+            final int start = sb.length();
+            sb.append(piece);
+            final int end = sb.length();
+            final boolean hidden = (ps.runFlags(idx) & NveRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0;
+            final int fg = hidden ? Color.TRANSPARENT : Rgba.toArgb(ps.runColor(idx));
+            sb.setSpan(new ForegroundColorSpan(fg), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            final int bg = ps.runBackground(idx);
+            if (!hidden && (bg >>> 24) != 0) {
+                sb.setSpan(new BackgroundColorSpan(Rgba.toArgb(bg)), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            final float rawSize = ps.runFontSize(idx);
+            final float sizePx = (Float.isFinite(rawSize) && rawSize > 0f ? rawSize : SceneSemantics.DEFAULT_FONT_SIZE) * density;
+            final int weight = ps.runFontWeight(idx);
+            final boolean italic = ps.runFontStyle(idx) != NveTables.Values.FontStyle.NORMAL;
+            final float ls = SceneSemantics.finite(ps.runLetterSpacing(idx), 0f);
+            sb.setSpan(new MetricAffectingSpan() {
+                @Override
+                public void updateDrawState(TextPaint tp) {
+                    apply(tp);
+                }
+
+                @Override
+                public void updateMeasureState(TextPaint tp) {
+                    apply(tp);
+                }
+
+                private void apply(TextPaint tp) {
+                    tp.setTextSize(sizePx);
+                    tp.setTypeface(NveTextMeasurer.typeface(weight, italic));
+                    if (ls != 0f && sizePx > 0f) tp.setLetterSpacing((ls * density) / sizePx);
+                }
+            }, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            final int deco = ps.runTextDecoration(idx);
+            if ((deco & NveTables.Values.TextDecoration.UNDERLINE) != 0) {
+                sb.setSpan(new UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if ((deco & NveTables.Values.TextDecoration.LINE_THROUGH) != 0) {
+                sb.setSpan(new StrikethroughSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        return sb;
     }
 
     /**

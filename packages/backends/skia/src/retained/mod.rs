@@ -13,6 +13,7 @@ mod bridge;
 pub mod chunks;
 mod emit;
 pub(crate) mod emit_helpers;
+pub mod paragraph_arena;
 pub mod property_tree;
 pub mod replay;
 mod replay_clips;
@@ -45,6 +46,7 @@ use nve_tables::tables::{DebugId, Responsive, Scroll, Transform, Typography};
 
 pub use chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use emit::SceneSyncEnv;
+pub use paragraph_arena::SceneParagraph;
 pub use property_tree::{
     ChunkIdx, ClipNode, EffectNode, PropertyTrees, ScrollPropIdx, ScrollPropertyNode, TransformNode,
 };

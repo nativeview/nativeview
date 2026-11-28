@@ -1,75 +1,116 @@
-//! Embedding-host entry points: native text measurement, scene-guarded resource payloads, and
-//! the optional app capabilities (props, outbound events, state snapshots, hot patches).
+//! Embedding-host entry points: native paragraph measurement/hit-test, scene-guarded resource
+//! payloads, and optional app capabilities (props, outbound events, state snapshots, hot patches).
 
 use std::sync::Arc;
 
 use nve_abi::{
-    NveBufferSlice, NveEventBatch, NveMapEntry, NvePropsRef, NveRuntimeHandle,
-    NveRuntimeMeasureTextFn, NveRuntimeTextStyle, NveStrSlice, NVE_LINE_HEIGHT_AUTO,
-    NVE_LINE_HEIGHT_PERCENT, NVE_LINE_HEIGHT_POINTS,
+    ArenaOffset, ByteLen, NodeId, NveBufferSlice, NveEventBatch, NveMapEntry, NvePropsRef,
+    NveRuntimeHandle, NveRuntimeHitTestParagraphFn, NveRuntimeMeasureParagraphFn, NveStrSlice,
+    NveTextParagraphView, NveTextRun, TextRunFlags, NVE_BASE_DIR_AUTO, NVE_LINE_HEIGHT_AUTO,
+    NVE_LINE_HEIGHT_PERCENT, NVE_LINE_HEIGHT_POINTS, NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
 };
 use nve_engine::HotPatchMsg;
-use nve_layout::{TextMeasurer, TextStyle};
+use nve_layout::{TextMeasurer, TextStyle, heuristic_hit_test_paragraph};
 use nve_store::ResourceId;
+use nve_tables::tables::WhiteSpace;
 
 use super::{host_bytes, required, with_runtime, write_opt, SendPtr};
 use crate::builder::RuntimeError;
 
-/// [`TextMeasurer`] calling a host `NveRuntimeMeasureTextFn` (owner thread, during layout).
-struct HostTextMeasurer {
-    measure: NveRuntimeMeasureTextFn,
+/// [`TextMeasurer`] calling a host `NveRuntimeMeasureParagraphFn` (+ optional
+/// `NveRuntimeHitTestParagraphFn`) on the owner thread during layout / hit-testing.
+struct HostParagraphMeasurer {
+    measure: NveRuntimeMeasureParagraphFn,
+    hit_test: Option<NveRuntimeHitTestParagraphFn>,
     ctx: SendPtr,
 }
 
 /// Host sizes that are negative, NaN, or infinite collapse to `0` so layout stays finite.
+#[inline]
 fn finite_size(v: f32) -> f32 {
     if v.is_finite() && v > 0.0 { v } else { 0.0 }
 }
 
-/// The C view of a resolved style: weights inside CSS `100..=900`, a line height that is
-/// finite and positive or `auto`, finite letter spacing.
-fn abi_text_style(style: &TextStyle<&str>) -> NveRuntimeTextStyle {
-    let lh = style.line_height;
-    let (line_height, line_height_unit) = match lh.value() {
-        v if lh.is_auto() || !v.is_finite() || v <= 0.0 => (0.0, NVE_LINE_HEIGHT_AUTO),
-        v if lh.is_percent() => (v, NVE_LINE_HEIGHT_PERCENT),
-        v => (v, NVE_LINE_HEIGHT_POINTS),
-    };
-    NveRuntimeTextStyle {
-        font_size: style.font_size,
-        letter_spacing: if style.letter_spacing.is_finite() { style.letter_spacing } else { 0.0 },
-        line_height,
-        max_lines: style.max_lines,
-        font_weight: style.font_weight.clamp(100, 900),
-        line_height_unit,
-        font_style: style.font_style as u8,
-        white_space: style.white_space as u8,
-        word_break: style.word_break as u8,
-        overflow_wrap: style.overflow_wrap as u8,
-        _reserved: 0,
-        font_family: NveStrSlice::from_str(style.font_family),
-    }
-}
-
-impl TextMeasurer for HostTextMeasurer {
+impl TextMeasurer for HostParagraphMeasurer {
     fn measure(&self, text: &str, style: &TextStyle<&str>, max_width: Option<f32>) -> (f32, f32) {
-        // Degenerate sizes measure as empty without a host round trip.
-        if !style.font_size.is_finite() || style.font_size <= 0.0 {
+        if text.is_empty() || !style.font_size.is_finite() || style.font_size <= 0.0 {
             return (0.0, 0.0);
         }
-        let abi_style = abi_text_style(style);
-        // `nowrap` / `pre` never wrap: the host gets an unconstrained width (also for the
-        // min-content probe) whatever its own `white_space` handling.
-        let max_width = max_width.filter(|_| style.wraps()).unwrap_or(f32::INFINITY);
+        let lh = style.line_height;
+        let (line_height, line_height_unit) = match lh.value() {
+            v if lh.is_auto() || !v.is_finite() || v <= 0.0 => (0.0, NVE_LINE_HEIGHT_AUTO),
+            v if lh.is_percent() => (v, NVE_LINE_HEIGHT_PERCENT),
+            v => (v, NVE_LINE_HEIGHT_POINTS),
+        };
+        let run = NveTextRun {
+            text_off: ArenaOffset::ZERO,
+            text_len: ByteLen(text.len() as u32),
+            node_id: NodeId::NULL,
+            color: style.color.0,
+            background: 0,
+            font_size: style.font_size,
+            letter_spacing: if style.letter_spacing.is_finite() {
+                style.letter_spacing
+            } else {
+                0.0
+            },
+            line_height,
+            font_family_off: ArenaOffset::ZERO,
+            font_family_len: ByteLen(style.font_family.len() as u32),
+            font_weight: style.font_weight.clamp(100, 900),
+            line_height_unit,
+            font_style: style.font_style as u8,
+            text_decoration: style.text_decoration.bits(),
+            vertical_align: style.vertical_align as u8,
+            run_flags: if style.wraps() {
+                TextRunFlags::EMPTY
+            } else {
+                TextRunFlags::NOWRAP
+            },
+            _reserved: 0,
+        };
+        let view = NveTextParagraphView {
+            max_lines: style.max_lines,
+            run_count: 1,
+            text_align: style.text_align as u8,
+            white_space: style.white_space as u8,
+            word_break: style.word_break as u8,
+            overflow_wrap: style.overflow_wrap as u8,
+            base_direction: NVE_BASE_DIR_AUTO,
+            flags: NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
+            _reserved: 0,
+            text: NveStrSlice::from_str(text),
+            font_families_slab: NveStrSlice::from_str(style.font_family),
+            runs: &raw const run,
+        };
+        self.measure_paragraph(&view, max_width)
+    }
+
+    fn measure_paragraph(
+        &self,
+        paragraph: &NveTextParagraphView,
+        max_width: Option<f32>,
+    ) -> (f32, f32) {
+        let runs = nve_layout::paragraph_runs(paragraph);
+        if runs.is_empty()
+            || paragraph.text.len == 0
+            || runs
+                .iter()
+                .any(|r| !r.font_size.is_finite() || r.font_size <= 0.0)
+        {
+            return (0.0, 0.0);
+        }
+        // `nowrap` / `pre` never wrap: the host gets an unconstrained width regardless of probe.
+        let wraps = paragraph.white_space != WhiteSpace::NoWrap as u8
+            && paragraph.white_space != WhiteSpace::Pre as u8;
+        let max_width = max_width.filter(|_| wraps).unwrap_or(f32::INFINITY);
         let (mut width, mut height) = (0.0f32, 0.0f32);
-        // SAFETY: The host guarantees `measure(ctx, ..)` stays callable until it is replaced or the
-        // runtime is destroyed; `text`, `abi_style` (and its family), and both out slots outlive
-        // the synchronous call.
+        // SAFETY: The host guarantees `measure(ctx, ..)` stays callable until replaced or destroyed;
+        // `paragraph` and both out slots outlive the synchronous call.
         unsafe {
             (self.measure)(
                 self.ctx.as_ptr(),
-                NveStrSlice::from_str(text),
-                &raw const abi_style,
+                paragraph,
                 max_width,
                 &raw mut width,
                 &raw mut height,
@@ -77,17 +118,41 @@ impl TextMeasurer for HostTextMeasurer {
         }
         (finite_size(width), finite_size(height))
     }
+
+    fn hit_test_paragraph(
+        &self,
+        paragraph: &NveTextParagraphView,
+        box_width: f32,
+        local_x: f32,
+        local_y: f32,
+    ) -> Option<NodeId> {
+        if let Some(ht) = self.hit_test {
+            // SAFETY: The host guarantees `hit_test(ctx, ..)` stays callable until replaced or
+            // destroyed; `paragraph` outlives the synchronous call.
+            let id = unsafe { ht(self.ctx.as_ptr(), paragraph, box_width, local_x, local_y) };
+            (!id.is_null()).then_some(id)
+        } else {
+            heuristic_hit_test_paragraph(paragraph, box_width, local_x, local_y)
+        }
+    }
 }
 
-pub(super) unsafe extern "C" fn rt_set_text_measurer(
+pub(super) unsafe extern "C" fn rt_set_paragraph_measurer(
     handle: NveRuntimeHandle,
-    measure: Option<NveRuntimeMeasureTextFn>,
+    measure: Option<NveRuntimeMeasureParagraphFn>,
+    hit_test: Option<NveRuntimeHitTestParagraphFn>,
     ctx: *mut core::ffi::c_void,
 ) -> i32 {
-    with_runtime("nve_runtime::set_text_measurer", handle, |rt| {
+    with_runtime("nve_runtime::set_paragraph_measurer", handle, |rt| {
+        if measure.is_none() && hit_test.is_some() {
+            return Err(RuntimeError::InvalidArg(
+                "set_paragraph_measurer: hit_test requires a non-null measure callback",
+            ));
+        }
         let measurer = measure.map(|measure| {
-            Arc::new(HostTextMeasurer {
+            Arc::new(HostParagraphMeasurer {
                 measure,
+                hit_test,
                 ctx: SendPtr(ctx),
             }) as Arc<dyn TextMeasurer>
         });
@@ -199,29 +264,27 @@ mod tests {
 
     use super::*;
 
-    /// What the host saw: size, weight, line height (value, unit), letter spacing, family,
-    /// max width.
     type Seen = (f32, u16, f32, u8, f32, String, f32);
     static SEEN: Mutex<Vec<Seen>> = Mutex::new(Vec::new());
 
     unsafe extern "C" fn record(
         _ctx: *mut core::ffi::c_void,
-        _text: NveStrSlice,
-        style: *const NveRuntimeTextStyle,
+        paragraph: *const NveTextParagraphView,
         max_width: f32,
         out_width: *mut f32,
         out_height: *mut f32,
     ) {
-        // SAFETY: The runtime passes a live style whose family is borrowed for the call.
-        let s = unsafe { &*style };
-        // SAFETY: As above.
-        let family = unsafe { s.font_family.as_str() }.unwrap().to_owned();
+        // SAFETY: The runtime passes a live paragraph view whose slices are borrowed for the call.
+        let view = unsafe { &*paragraph };
+        let runs = nve_layout::paragraph_runs(view);
+        let r = &runs[0];
+        let family = nve_layout::run_font_family(view, r).to_owned();
         SEEN.lock().unwrap().push((
-            s.font_size,
-            s.font_weight,
-            s.line_height,
-            s.line_height_unit,
-            s.letter_spacing,
+            r.font_size,
+            r.font_weight,
+            r.line_height,
+            r.line_height_unit,
+            r.letter_spacing,
             family,
             max_width,
         ));
@@ -234,11 +297,11 @@ mod tests {
 
     #[test]
     fn host_measurer_sanitizes_the_style_and_skips_degenerate_sizes() {
-        use nve_tables::tables::WhiteSpace;
         use nve_store::Length;
 
-        let m = HostTextMeasurer {
+        let m = HostParagraphMeasurer {
             measure: record,
+            hit_test: None,
             ctx: SendPtr(core::ptr::null_mut()),
         };
         for size in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
@@ -265,7 +328,7 @@ mod tests {
                 (12.0, 900, 0.0, NVE_LINE_HEIGHT_AUTO, 0.0, mono(), 10.0),
                 (12.0, 650, 150.0, NVE_LINE_HEIGHT_PERCENT, 0.0, mono(), 10.0),
                 (12.0, 400, 20.0, NVE_LINE_HEIGHT_POINTS, 1.5, mono(), 10.0),
-                (12.0, 400, 0.0, NVE_LINE_HEIGHT_AUTO, 0.0, mono(), inf), // nowrap: unconstrained
+                (12.0, 400, 0.0, NVE_LINE_HEIGHT_AUTO, 0.0, mono(), inf),
             ]
         );
     }

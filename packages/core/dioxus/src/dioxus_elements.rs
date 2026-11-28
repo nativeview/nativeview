@@ -282,6 +282,17 @@ pub mod elements {
     define_element!(text, "text");
     define_element!(span, "span");
     define_element!(p, "p");
+    define_element!(b, "b");
+    define_element!(strong, "strong");
+    define_element!(i, "i");
+    define_element!(em, "em");
+    define_element!(u, "u");
+    define_element!(s, "s");
+    define_element!(code, "code");
+    define_element!(small, "small");
+    define_element!(sup, "sup");
+    define_element!(sub, "sub");
+    define_element!(br, "br");
     define_element!(a, "a", {
         href => "href",
         target => "target",

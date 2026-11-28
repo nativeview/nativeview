@@ -3,7 +3,7 @@
 
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{TextAlign, TextContent, Typography};
+use nve_tables::tables::{Layout as NveLayout, TextAlign, TextContent, Typography, Visual};
 
 use crate::{MAX_TREE_DEPTH, ResolvedTextStyle, TextMeasurer, resolve_inherited_text};
 
@@ -161,4 +161,80 @@ pub(super) fn point_in_text_foreground(
         _ => wx,
     };
     pt.0 >= tx && pt.0 <= tx + cw && pt.1 >= wy && pt.1 <= wy + ch
+}
+
+/// Returns `(left, top, right, bottom)` content insets (`padding + border_width`) of paragraph
+/// box `id` at width `box_w`, shared identically across hit-testing, Skia paint, and a11y bounds.
+#[inline]
+pub fn paragraph_content_insets(store: &NodeStore, id: NodeId, box_w: f32) -> (f32, f32, f32, f32) {
+    let bw = store.try_row::<Visual>(id).map_or(0.0, |v| {
+        let w = v.border_width();
+        if w.is_finite() && w > 0.0 { w } else { 0.0 }
+    });
+    let (pl, pt, pr, pb) = store
+        .try_row::<NveLayout>(id)
+        .map_or((0.0, 0.0, 0.0, 0.0), |l| {
+            let res = |len: nve_store::Length| len.resolve(box_w).unwrap_or(0.0).max(0.0);
+            (
+                res(l.padding_left()),
+                res(l.padding_top()),
+                res(l.padding_right()),
+                res(l.padding_bottom()),
+            )
+        });
+    (pl + bw, pt + bw, pr + bw, pb + bw)
+}
+
+#[cfg(test)]
+mod tests {
+    use nve_abi::InteractionEvent;
+    use nve_engine::Viewport;
+    use nve_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nve_tables::tables::{EventSet, Interaction, Layout, Scroll};
+
+    use crate::{LaidOutScene, TaffyStoreLayout};
+
+    #[test]
+    fn scroll_table_clips_hit_tests_without_explicit_visual_overflow() {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (scroller, child) = {
+            let mut tx = store.tx();
+            let scroller = tx.create();
+            tx.edit::<Layout>(scroller)
+                .width(Length::points(120.0))
+                .height(Length::points(80.0));
+            // Attach `Scroll` with NO `Visual` row — matches Skia's `should_clip_children`.
+            tx.edit::<Scroll>(scroller);
+
+            let child = tx.create();
+            tx.edit::<Layout>(child)
+                .width(Length::points(120.0))
+                .height(Length::points(200.0));
+            tx.edit::<Interaction>(child)
+                .listeners(EventSet::one(InteractionEvent::Press));
+
+            tx.set_children(scroller, &[child]);
+            tx.set_children(NodeId::ROOT, &[scroller]);
+            tx.commit_into(&mut changes);
+            (scroller, child)
+        };
+
+        let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+        scene.set_viewport(Viewport {
+            width: 400.0,
+            height: 400.0,
+            scale_factor: 1.0,
+        });
+        assert!(scene.commit(&store, &changes));
+
+        // Inside the 120x80 scroll viewport hits the interactive child.
+        assert_eq!(scene.hit_test(&store, 40.0, 40.0), Some(child));
+        // Below the 80px scroll viewport (inside child's 200px overflow) MUST be clipped.
+        assert_eq!(scene.hit_test(&store, 40.0, 140.0), None);
+        assert_eq!(
+            scene.hit_test_scroll_container(&store, 40.0, 40.0),
+            Some(scroller)
+        );
+    }
 }

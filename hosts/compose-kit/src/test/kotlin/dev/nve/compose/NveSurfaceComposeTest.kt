@@ -111,6 +111,46 @@ class NveSurfaceComposeTest {
         val narrow = FloatArray(2)
         measurer.measure("Hello NVE", 16f, 400, 0f, narrow)
         assertTrue("min-content wraps: ${narrow.toList()} vs ${out.toList()}", narrow[0] < out[0] && narrow[1] > out[1])
+
+        // Multi-run paragraph measurement and hit-testing: per-run sizing, HIDDEN skip, trailing whitespace miss.
+        val multiOut = FloatArray(2)
+        val multiText = "Hello hidden World"
+        val rStarts = intArrayOf(0, 6, 13)
+        val rEnds = intArrayOf(6, 13, 18)
+        val rNodes = intArrayOf(10, 11, 12)
+        val rFlags = intArrayOf(0, dev.nve.host.generated.NveRuntimeAbi.TEXT_RUN_FLAG_HIDDEN, 0)
+        val rSizes = floatArrayOf(16f, 16f, 24f)
+        val rWeights = intArrayOf(400, 400, 700)
+        val rStyles = intArrayOf(0, 0, 0)
+        val rLs = floatArrayOf(0f, 0f, 0f)
+        val rLh = floatArrayOf(0f, 0f, 0f)
+        val rLhU = intArrayOf(0, 0, 0)
+        measurer.measureParagraph(multiText, rStarts, rEnds, rSizes, rWeights, rStyles, rLs, rLh, rLhU, 0, 0, 0, 0, 400f, multiOut)
+        assertTrue("multi-run measured ${multiOut.toList()}", multiOut[0] > 0f && multiOut[1] > 0f)
+        val midY = multiOut[1] * 0.5f
+        assertEquals(10, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rLs, rLh, rLhU, 0, 0, 0, 0, 400f, 4f, midY))
+        assertEquals(0, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rLs, rLh, rLhU, 0, 0, 0, 0, 400f, multiOut[0] * 0.45f, midY))
+        assertEquals(12, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rLs, rLh, rLhU, 0, 0, 0, 0, 400f, multiOut[0] - 4f, midY))
+        assertEquals(0, measurer.hitTestParagraph(multiText, rStarts, rEnds, rNodes, rFlags, rSizes, rWeights, rStyles, rLs, rLh, rLhU, 0, 0, 0, 0, 400f, multiOut[0] + 40f, midY))
+
+        // Capture skips inline descendants and populates multi-run paragraph runs on the paragraph root.
+        val ps = TestScene()
+            .node(2, 1, 0f, 0f, 240f, 30f)
+            .node(3, 2, 0f, 0f, 0f, 0f).inline(3)
+            .node(4, 2, 0f, 0f, 0f, 0f).inline(4)
+            .paragraph(
+                2,
+                dev.nve.host.PackedSceneBuilder.RunSpec("Hi ", 3, 0xFF000000.toInt(), 0, 16f, 0f, 0f, "", 400, 0, 0, 0, 0, 0),
+                dev.nve.host.PackedSceneBuilder.RunSpec("Bold", 4, 0xFF0000FF.toInt(), 0, 20f, 0f, 0f, "", 700, 0, 0, 0, 0, 0),
+            )
+        val captured = capture(ps, NveResourceLookup { null })
+        val pNode = captured.at(ps.id(2))
+        assertEquals(NveNodeKind.TEXT, pNode.kind)
+        assertEquals("Hi Bold", pNode.text)
+        assertEquals(2, pNode.runs.size)
+        assertTrue("inline children are not box children of paragraph root", pNode.children.isEmpty())
+        assertEquals("inline nodes are excluded from captured slots", null, captured[ps.id(3)])
+        assertEquals("inline nodes are excluded from captured slots", null, captured[ps.id(4)])
     }
 
     /** Column(2) → [scroll(3) → [rows 4, 5], image(6), canvas(7), disabled input(8), hidden button(9)]. */

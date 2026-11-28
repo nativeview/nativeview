@@ -330,17 +330,26 @@ impl CompositorScene {
             }
             marks[idx] = epoch;
         };
-        for &id in &changes.touched {
-            mark_touched(&mut self.touched_epoch_marks, id, cur_touched);
+        for id in changes
+            .touched
+            .iter()
+            .copied()
+            .chain(changes.created.iter().copied())
+            .chain(changes.commands.iter().map(|c| c.node))
+            .chain(plugin_dirty_nodes.iter().copied())
+        {
+            if let Some(t) = lift_inline_to_paragraph(env, id) {
+                mark_touched(&mut self.touched_epoch_marks, t, cur_touched);
+            }
         }
-        for &id in &changes.created {
-            mark_touched(&mut self.touched_epoch_marks, id, cur_touched);
-        }
-        for cmd in &changes.commands {
-            mark_touched(&mut self.touched_epoch_marks, cmd.node, cur_touched);
-        }
-        for &id in plugin_dirty_nodes {
-            mark_touched(&mut self.touched_epoch_marks, id, cur_touched);
+        if let Some(paras) = env.layout_tree.scene().paragraphs() {
+            for &pid in paras
+                .dirty_layout_paragraphs()
+                .iter()
+                .chain(paras.dirty_paint_paragraphs())
+            {
+                mark_touched(&mut self.touched_epoch_marks, pid, cur_touched);
+            }
         }
         if include_dirty_scratch {
             for i in 0..self.dirty_nodes_scratch.len() {
@@ -389,7 +398,8 @@ impl CompositorScene {
         while let Some((id, mut parent_chunk, mut inherited_hidden, mut parent_text)) =
             self.walk_scratch.pop()
         {
-            if is_node_display_none_effective(env.store, env.layout_tree, id)
+            if env.store.is_inline(id)
+                || is_node_display_none_effective(env.store, env.layout_tree, id)
                 || is_overlay_closed(env.store, id)
             {
                 continue;
@@ -538,13 +548,15 @@ impl CompositorScene {
             }
             self.chunks[cidx.index()] = meta;
 
-            for &child_id in env.store.children(id).iter().rev() {
-                self.walk_scratch.push((
-                    child_id,
-                    cidx,
-                    effect_node.effective_hidden,
-                    Some(resolved_text),
-                ));
+            if !env.store.is_inline_context_root(id) {
+                for &child_id in env.store.children(id).iter().rev() {
+                    self.walk_scratch.push((
+                        child_id,
+                        cidx,
+                        effect_node.effective_hidden,
+                        Some(resolved_text),
+                    ));
+                }
             }
         }
 

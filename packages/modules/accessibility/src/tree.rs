@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 
 use accesskit::{ActionRequest, Node, NodeId as AccessKitNodeId, TreeId, TreeInfo, TreeUpdate};
+use nve_abi::table::effect;
+use nve_engine::LayoutRect;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
 use nve_tables::tables::{DebugId, Layout, Position, Scroll};
 
@@ -18,6 +20,7 @@ use crate::geometry::{
     A11yGeometryProvider, A11yNodeHash,
 };
 use crate::id::{decode_store_node_id, encode_store_node_id, StoreEpoch};
+use crate::inline::{is_semantic_inline_node, resolve_a11y_rect, resolve_owner_paragraph};
 use crate::node_build::build_a11y_node;
 
 const MAX_A11Y_DEPTH: usize = 256;
@@ -42,6 +45,9 @@ pub struct AccessKitTreeBridge {
     node_hashes: Vec<A11yNodeHash>,
     /// Dense per-`NodeId::index()` exact [`NodeId`] (generation-checked) currently in tree.
     live_ids: Vec<NodeId>,
+    /// Dense per-`NodeId::index()` last emitted layout rect (used to prove `TextContent`-only
+    /// `effect::MEASURE` updates did not change box geometry or shift siblings).
+    node_rects: Vec<Option<LayoutRect>>,
     /// Reusable visit marks for structural diff walks.
     visit_marks: Vec<MarkEpoch>,
     visit_epoch: MarkEpoch,
@@ -82,6 +88,7 @@ impl AccessKitTreeBridge {
             epoch: StoreEpoch::INITIAL,
             node_hashes: Vec::new(),
             live_ids: Vec::new(),
+            node_rects: Vec::new(),
             visit_marks: Vec::new(),
             visit_epoch: MarkEpoch::ZERO,
             dirty_marks: Vec::new(),
@@ -130,6 +137,7 @@ impl AccessKitTreeBridge {
         self.has_full_tree = false;
         self.node_hashes.clear();
         self.live_ids.clear();
+        self.node_rects.clear();
         self.id_map.clear();
         self.sticky_nodes.clear();
         self.last_focus_store = None;
@@ -144,6 +152,7 @@ impl AccessKitTreeBridge {
         self.has_full_tree = false;
         self.node_hashes.clear();
         self.live_ids.clear();
+        self.node_rects.clear();
         self.id_map.clear();
         self.sticky_nodes.clear();
         self.last_focus_store = None;
@@ -178,6 +187,7 @@ impl AccessKitTreeBridge {
             let new_len = idx + 1;
             self.node_hashes.resize(new_len, A11yNodeHash::EMPTY);
             self.live_ids.resize(new_len, NodeId::NULL);
+            self.node_rects.resize(new_len, None);
             self.visit_marks.resize(new_len, MarkEpoch::ZERO);
             self.dirty_marks.resize(new_len, MarkEpoch::ZERO);
         }
@@ -217,7 +227,9 @@ impl AccessKitTreeBridge {
             if is_node_excluded(store, geo, child) {
                 continue;
             }
-            if is_node_display_contents_transparent(store, geo, child) {
+            if is_node_display_contents_transparent(store, geo, child)
+                || (store.is_inline(child) && !is_semantic_inline_node(store, child))
+            {
                 self.collect_visible_children_rec(store, geo, child, depth + 1);
             } else {
                 self.visible_child_ids.push(child);
@@ -306,6 +318,7 @@ impl AccessKitTreeBridge {
         self.active = true;
         self.node_hashes.fill(A11yNodeHash::EMPTY);
         self.live_ids.fill(NodeId::NULL);
+        self.node_rects.fill(None);
         self.last_sync_nodes_built = 0;
 
         let scale = geo.scale_factor();
@@ -357,6 +370,7 @@ impl AccessKitTreeBridge {
         let changed = always_emit || self.live_ids[idx] != id || self.node_hashes[idx] != built.hash;
         self.live_ids[idx] = id;
         self.node_hashes[idx] = built.hash;
+        self.node_rects[idx] = resolve_a11y_rect(store, geo, id);
         if changed {
             nodes.push((encode_store_node_id(self.epoch, id), built.node));
             if let Some((run_id, run_node)) = built.text_run {
@@ -470,7 +484,7 @@ impl AccessKitTreeBridge {
             return None;
         }
 
-        if can_use_targeted_dirty(changes, force_full_diff)
+        if can_use_targeted_dirty(store, changes, force_full_diff)
             && let Some(targeted) = self.try_targeted_dirty_update(
                 store, changes, extra_dirty, geo, window_title, scale,
                 scale_changed || title_changed, raw_focus,
@@ -496,16 +510,71 @@ impl AccessKitTreeBridge {
     ) -> Option<Option<TreeUpdate>> {
         let mark = self.dirty_epoch.bump(&mut self.dirty_marks);
         self.dirty_list.clear();
+        let mut structural_bail = false;
 
-        for_each_a11y_dirty_node(changes, |id| self.push_dirty_unique(id, mark));
+        let mut queue_dirty = |bridge: &mut Self, id: NodeId| {
+            if store.is_inline(id) {
+                if let Some(owner) = resolve_owner_paragraph(store, geo, id) {
+                    bridge.push_dirty_unique(owner, mark);
+                } else {
+                    structural_bail = true;
+                    return;
+                }
+                let semantic = is_semantic_inline_node(store, id);
+                let tracked = bridge.is_tracked_live(id);
+                if semantic != tracked {
+                    structural_bail = true;
+                    return;
+                }
+                if semantic {
+                    bridge.push_dirty_unique(id, mark);
+                }
+            } else {
+                bridge.push_dirty_unique(id, mark);
+            }
+        };
+
+        for_each_a11y_dirty_node(changes, |id| queue_dirty(self, id));
         for &id in extra_dirty {
-            self.push_dirty_unique(id, mark);
+            queue_dirty(self, id);
         }
         for fid in [self.last_focus_store, raw_focus].into_iter().flatten() {
-            self.push_dirty_unique(fid, mark);
+            queue_dirty(self, fid);
         }
         if root_dirty {
             self.push_dirty_unique(NodeId::ROOT, mark);
+        }
+        if structural_bail {
+            return None;
+        }
+
+        // A paragraph text edit can shift sibling inline link bounds even when the paragraph box
+        // rect stays unchanged (`prev_rect == cur_rect`), so mark tracked semantic inline children.
+        let initial_dirty = self.dirty_list.len();
+        for i in 0..initial_dirty {
+            let pid = self.dirty_list[i];
+            if !store.is_inline(pid) && store.is_inline_context_root(pid) {
+                crate::inline::for_each_semantic_inline_descendant(store, pid, |cid| {
+                    if self.is_tracked_live(cid) {
+                        self.push_dirty_unique(cid, mark);
+                    }
+                });
+            }
+        }
+
+        // If `TextContent`-only `effect::MEASURE` fired, verify every dirty box node kept its
+        // exact previous layout rect; if any paragraph resized (e.g. wrapped onto another line),
+        // fall back to `diff_full_tree` so shifted sibling rects stay accurate.
+        if (changes.effects_union() & effect::MEASURE) != 0 {
+            for &id in &self.dirty_list {
+                if !store.is_inline(id) && self.is_tracked_live(id) {
+                    let prev_rect = self.node_rects.get(id.index()).copied().flatten();
+                    let cur_rect = resolve_a11y_rect(store, geo, id);
+                    if prev_rect != cur_rect {
+                        return None;
+                    }
+                }
+            }
         }
 
         // Scrolling may alter `sticky_delta` on tracked `position: sticky` nodes: include them

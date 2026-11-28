@@ -414,7 +414,7 @@ static RUNTIME_API: NveRuntimeApi = NveRuntimeApi {
     destroy: rt_destroy,
     set_wake_callback: rt_set_wake_callback,
     set_viewport: rt_set_viewport,
-    set_text_measurer: hooks::rt_set_text_measurer,
+    set_paragraph_measurer: hooks::rt_set_paragraph_measurer,
     attach_app_interface: rt_attach_app_interface,
     load_app_module: app_files::rt_load_app_module,
     set_props: hooks::rt_set_props,

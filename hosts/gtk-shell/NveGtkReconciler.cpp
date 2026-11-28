@@ -225,6 +225,19 @@ void NveGtkHost::Adapter::update(GtkNodeView*& v, const host::NodeData& node) {
       const std::string text(node.text);
       const char* current = gtk_label_get_text(GTK_LABEL(w));
       if (current == nullptr || text != current) gtk_label_set_text(GTK_LABEL(w), text.c_str());
+      const bool rich_para =
+          node.paragraph.has_value() && node.paragraph->runs != nullptr &&
+          (node.paragraph->run_count > 1u ||
+           (node.paragraph->run_count == 1u &&
+            ((node.paragraph->runs[0].run_flags & NVE_TEXT_RUN_FLAG_HIDDEN) != 0u ||
+             (node.paragraph->runs[0].background >> 24u) != 0u)));
+      if (rich_para) {
+        PangoAttrList* attrs = host->build_paragraph_attrs(gtk_widget_get_pango_context(w), *node.paragraph, true);
+        gtk_label_set_attributes(GTK_LABEL(w), attrs);
+        pango_attr_list_unref(attrs);
+      } else {
+        gtk_label_set_attributes(GTK_LABEL(w), nullptr);
+      }
       const host::TextStyle& t = node.text_style;
       gtk_label_set_wrap(GTK_LABEL(w), t.wrap() != host::TextWrap::None ? TRUE : FALSE);
       gtk_label_set_wrap_mode(GTK_LABEL(w), gtk_internal::pango_wrap(t.wrap()));

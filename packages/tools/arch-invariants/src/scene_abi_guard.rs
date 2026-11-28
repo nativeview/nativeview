@@ -124,6 +124,68 @@ pub fn detect_retired_scene_reference(line: &str) -> Option<&'static str> {
         })
 }
 
+/// Retired single-run text measurement ABI symbols replaced by `NveTextParagraphView` /
+/// `NveRuntimeMeasureParagraphFn` (`[INV:no-legacy-single-run-text-abi]`).
+pub const RETIRED_SINGLE_RUN_TEXT_ABI_SYMBOLS: &[&str] = &[
+    "NveRuntimeMeasureTextFn",
+    "NveRuntimeTextStyle",
+    "realized_kind",
+];
+
+/// Scans every tracked file and live workspace tree (`packages/`, `hosts/`, `cxx/`, `examples/`)
+/// for retired single-run text ABI symbols (`[INV:no-legacy-single-run-text-abi]`).
+pub fn check_no_legacy_single_run_text_abi(idx: &RepoIndex) -> Vec<Violation> {
+    let mut seen = BTreeSet::new();
+    for rel in &idx.tracked {
+        if idx.root.join(rel).exists() {
+            seen.insert(rel.clone());
+        }
+    }
+    for dir in ["packages", "hosts", "cxx", "examples"] {
+        let root_dir = idx.root.join(dir);
+        if root_dir.exists() {
+            let mut files = Vec::new();
+            walk_files_no_symlinks(&root_dir, &mut files);
+            for path in files {
+                seen.insert(rel_path(&idx.root, &path));
+            }
+        }
+    }
+
+    let mut violations = Vec::new();
+    let mut scanned = 0usize;
+    for rel in &seen {
+        if exempt(rel) || is_binary_ext(rel) || rel == "Cargo.lock" || rel == "docs/architecture.md"
+        {
+            continue;
+        }
+        let Some(content) = idx.read_text(rel) else {
+            continue;
+        };
+        scanned += 1;
+        for (i, line) in content.lines().enumerate() {
+            if let Some(&sym) = RETIRED_SINGLE_RUN_TEXT_ABI_SYMBOLS
+                .iter()
+                .find(|&&s| contains_ident_word(line, s))
+            {
+                violations.push(Violation::new(
+                    rel,
+                    i + 1,
+                    line,
+                    format!(
+                        "`{sym}` is retired [INV:no-legacy-single-run-text-abi]: use `NveTextParagraphView` / `NveRuntimeMeasureParagraphFn`"
+                    ),
+                ));
+            }
+        }
+    }
+    assert!(
+        scanned > 0,
+        "no-legacy-single-run-text-abi scanner must scan > 0 files"
+    );
+    violations
+}
+
 /// Scans every tracked file and live workspace tree (`packages/`, `hosts/`, `cxx/`, `examples/`)
 /// for retired scene / bridge paths and references.
 pub fn check_single_scene_abi(idx: &RepoIndex) -> Vec<Violation> {

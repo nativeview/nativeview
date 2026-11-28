@@ -397,61 +397,78 @@ int main() {
     // 7a. CSS Text 3 min-content parity across `Word`, `BreakWord`, `Anywhere`, `BreakAll`, and
     //     `None` (`white-space: nowrap | pre` never collapses to single words).
     {
-      NveRuntimeTextStyle base{};
-      base.font_size = 14.0f;
-      base.font_weight = 400u;
-      const auto measure = [](std::string_view sv, const NveRuntimeTextStyle &st, float max_w) {
+      const auto measure = [](std::string_view sv, uint8_t white_space, uint8_t word_break, uint8_t overflow_wrap,
+                              float max_w) {
+        NveTextRun run = nve::host::make_text_run(0u, static_cast<uint32_t>(sv.size()), 14.0f, 400u);
+        NveTextParagraphView pv = nve::host::make_single_run_paragraph(sv, &run);
+        pv.white_space = white_space;
+        pv.word_break = word_break;
+        pv.overflow_wrap = overflow_wrap;
         float w = 0.0f, h = 0.0f;
-        nve::apple::native_text_measure(nullptr, NveStrSlice{reinterpret_cast<const uint8_t *>(sv.data()), sv.size()},
-                                        &st, max_w, &w, &h);
+        nve::apple::native_paragraph_measure(nullptr, &pv, max_w, &w, &h);
         return std::pair{w, h};
       };
       constexpr std::string_view kPhrase = "considerably long";
-      const auto [lw, lh] = measure(kPhrase, base, INFINITY);
-      const auto [ww, wh] = measure("considerably", base, INFINITY);
-      const auto [mw_word, mh_word] = measure(kPhrase, base, 0.0f);
+      const auto [lw, lh] = measure(kPhrase, NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_NORMAL, INFINITY);
+      const auto [ww, wh] = measure("considerably", NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_NORMAL, INFINITY);
+      const auto [mw_word, mh_word] = measure(kPhrase, NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_NORMAL, 0.0f);
       CHECK(mw_word > 0.0f && mw_word < lw && mh_word > lh && std::fabs(mw_word - ww) <= 1.0f);
 
-      NveRuntimeTextStyle break_word = base;
-      break_word.overflow_wrap = NVE_OVERFLOW_WRAP_BREAK_WORD;
-      const auto [mw_bw, mh_bw] = measure(kPhrase, break_word, 0.0f);
+      const auto [mw_bw, mh_bw] = measure(kPhrase, NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_BREAK_WORD, 0.0f);
       CHECK(std::fabs(mw_bw - ww) <= 1.0f && mh_bw > lh);
 
-      NveRuntimeTextStyle anywhere = base;
-      anywhere.overflow_wrap = NVE_OVERFLOW_WRAP_ANYWHERE;
-      const auto [mw_any, mh_any] = measure(kPhrase, anywhere, 0.0f);
+      const auto [mw_any, mh_any] = measure(kPhrase, NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_ANYWHERE, 0.0f);
       CHECK(mw_any > 0.0f && mw_any < ww && mh_any > mh_word);
 
-      NveRuntimeTextStyle wb_word = base;
-      wb_word.word_break = NVE_WORD_BREAK_BREAK_WORD;
-      const auto [mw_wbw, mh_wbw] = measure(kPhrase, wb_word, 0.0f);
+      const auto [mw_wbw, mh_wbw] = measure(kPhrase, NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_BREAK_WORD, NVE_OVERFLOW_WRAP_NORMAL, 0.0f);
       CHECK(mw_wbw > 0.0f && mw_wbw < ww && mh_wbw > mh_word);
 
-      NveRuntimeTextStyle break_all = base;
-      break_all.word_break = NVE_WORD_BREAK_BREAK_ALL;
-      const auto [mw_ba, mh_ba] = measure(kPhrase, break_all, 0.0f);
+      const auto [mw_ba, mh_ba] = measure(kPhrase, NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_BREAK_ALL, NVE_OVERFLOW_WRAP_NORMAL, 0.0f);
       CHECK(mw_ba > 0.0f && mw_ba < ww && mh_ba > mh_word);
 
       // Whitespace-only min-content parity: `Anywhere` and `BreakAll` skip whitespace clusters
       // just like `Word`/`BreakWord` (falling back to unconstrained layout instead of space-width wrapping).
-      const auto [ws_word_w, ws_word_h] = measure("   ", base, 0.0f);
-      const auto [ws_any_w, ws_any_h] = measure("   ", anywhere, 0.0f);
-      const auto [ws_ba_w, ws_ba_h] = measure("   ", break_all, 0.0f);
+      const auto [ws_word_w, ws_word_h] = measure("   ", NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_NORMAL, 0.0f);
+      const auto [ws_any_w, ws_any_h] = measure("   ", NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_ANYWHERE, 0.0f);
+      const auto [ws_ba_w, ws_ba_h] = measure("   ", NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_BREAK_ALL, NVE_OVERFLOW_WRAP_NORMAL, 0.0f);
       CHECK(near(ws_any_w, ws_word_w) && near(ws_any_h, ws_word_h));
       CHECK(near(ws_ba_w, ws_word_w) && near(ws_ba_h, ws_word_h));
 
       // Long repeated-character string exercises per-call cluster deduplication.
       const std::string repeated = std::string(1000u, 'i') + "W";
-      const auto [rep_w, rep_h] = measure(repeated, anywhere, 0.0f);
-      const auto [single_w, single_h] = measure("W", anywhere, INFINITY);
+      const auto [rep_w, rep_h] = measure(repeated, NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_ANYWHERE, 0.0f);
+      const auto [single_w, single_h] = measure("W", NVE_WHITE_SPACE_NORMAL, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_ANYWHERE, INFINITY);
       CHECK(std::fabs(rep_w - single_w) <= 1.0f && rep_h > single_h);
 
       for (const uint8_t ws : {uint8_t{NVE_WHITE_SPACE_NO_WRAP}, uint8_t{NVE_WHITE_SPACE_PRE}}) {
-        NveRuntimeTextStyle nw = base;
-        nw.white_space = ws;
-        const auto [nw0, nh0] = measure(kPhrase, nw, 0.0f);
-        const auto [nw40, nh40] = measure(kPhrase, nw, 40.0f);
+        const auto [nw0, nh0] = measure(kPhrase, ws, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_NORMAL, 0.0f);
+        const auto [nw40, nh40] = measure(kPhrase, ws, NVE_WORD_BREAK_NORMAL, NVE_OVERFLOW_WRAP_NORMAL, 40.0f);
         CHECK(near(nw0, lw) && near(nh0, lh) && near(nw40, lw) && near(nh40, lh));
+      }
+      // Multi-run CoreText hit-testing resolves per-run NodeIds, skips HIDDEN runs, and misses trailing whitespace.
+      {
+        const std::string_view multi = "Hello hidden World";
+        NveTextRun runs[3] = {
+            nve::host::make_text_run(0u, 6u, 16.0f, 400u),
+            nve::host::make_text_run(6u, 7u, 16.0f, 400u),
+            nve::host::make_text_run(13u, 5u, 16.0f, 700u),
+        };
+        runs[0].node_id = 10u;
+        runs[1].node_id = 11u;
+        runs[1].run_flags = NVE_TEXT_RUN_FLAG_HIDDEN;
+        runs[2].node_id = 12u;
+        NveTextParagraphView mpv{};
+        mpv.text = NveStrSlice{reinterpret_cast<const uint8_t *>(multi.data()), multi.size()};
+        mpv.runs = runs;
+        mpv.run_count = 3u;
+        float mw = 0.0f, mh = 0.0f;
+        nve::apple::native_paragraph_measure(nullptr, &mpv, 400.0f, &mw, &mh);
+        CHECK(mw > 0.0f && mh > 0.0f);
+        const float mid_y = mh * 0.5f;
+        CHECK(nve::apple::native_paragraph_hit_test(nullptr, &mpv, 400.0f, 4.0f, mid_y) == 10u);
+        CHECK(nve::apple::native_paragraph_hit_test(nullptr, &mpv, 400.0f, mw * 0.5f, mid_y) == 0u);  // HIDDEN
+        CHECK(nve::apple::native_paragraph_hit_test(nullptr, &mpv, 400.0f, mw - 10.0f, mid_y) == 12u);
+        CHECK(nve::apple::native_paragraph_hit_test(nullptr, &mpv, 400.0f, mw + 40.0f, mid_y) == 0u);  // trailing space
       }
       (void)wh;
     }

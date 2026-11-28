@@ -10,33 +10,31 @@ mod dry_run;
 mod layout_view;
 mod node_lists;
 mod style_view;
+mod sync;
 mod transform_cb;
 
 use std::sync::Arc;
 
-use nve_abi::table::effect;
+use nve_engine::{InteractionTracker, LayoutRect, Viewport};
 use nve_tables::tables::{
-    Direction as NveDirection, Layout as NveLayout, Position as NvePosition, TextContent,
-    TextInput, Transform as TransformTable, Typography, is_display_contents, is_node_display_none,
+    Layout as NveLayout, Position as NvePosition, is_display_contents, is_node_display_none,
 };
-use nve_engine::{LayoutRect, Viewport};
 
 use crate::{
-    HeuristicTextMeasurer, ResolvedBoxEdges, ResolvedTextStyle, SizeConstraints, SurfaceMeasure,
-    TextMeasurer, resolve_inherited_text,
+    HeuristicTextMeasurer, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, SizeConstraints,
+    SurfaceMeasure, TextMeasurer,
 };
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
+use nve_store::{ChangeSet, NodeId, NodeStore};
 
 use taffy::compute_root_layout;
 use taffy::geometry::Size;
 use taffy::style::AvailableSpace;
-use taffy::tree::{Cache, ClearState};
+use taffy::tree::Cache;
 
 use contents::BoxChildren;
 use dry_run::DryRunScratch;
 use layout_view::LayoutView;
 use node_lists::NodeLists;
-use transform_cb::{has_store_transform, subtree_has_out_of_flow};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct UnroundedBox {
@@ -60,6 +58,7 @@ pub struct TaffyStoreLayout {
     node_gens: Vec<u8>,
     resolved_rtl: Vec<bool>,
     resolved_text: Vec<ResolvedTextStyle>,
+    paragraphs: ParagraphStore,
     /// Per slot: was `display: contents` at the last inheritance walk. A `display` / hidden-input
     /// change reshapes flattened box-children lists only when this flips.
     was_contents: Vec<bool>,
@@ -124,6 +123,7 @@ impl TaffyStoreLayout {
             node_gens: Vec::new(),
             resolved_rtl: Vec::new(),
             resolved_text: Vec::new(),
+            paragraphs: ParagraphStore::new(),
             was_contents: Vec::new(),
             was_transformed: Vec::new(),
             hoisted: NodeLists::default(),
@@ -166,6 +166,7 @@ impl TaffyStoreLayout {
         self.node_gens.clear();
         self.resolved_rtl.clear();
         self.resolved_text.clear();
+        self.paragraphs.reset();
         self.was_contents.clear();
         self.was_transformed.clear();
         self.pass_root = None;
@@ -179,7 +180,7 @@ impl TaffyStoreLayout {
         self.layout_dirty = true;
     }
 
-    fn ensure_capacity(&mut self, cap: usize) {
+    pub(super) fn ensure_capacity(&mut self, cap: usize) {
         if self.caches.len() < cap {
             self.caches.resize_with(cap, Cache::new);
             self.boxes.resize(cap, UnroundedBox::default());
@@ -194,253 +195,30 @@ impl TaffyStoreLayout {
         if self.capture_box_edges && self.box_edges.len() < cap {
             self.box_edges.resize(cap, ResolvedBoxEdges::default());
         }
+        self.paragraphs.ensure_capacity(cap);
         self.hoisted.ensure_len(cap);
         self.box_children.ensure_len(cap);
     }
 
-    /// Invalidates cached Taffy entries for all layout/measure/structural changes in `changes`.
-    pub fn sync_changes(&mut self, store: &NodeStore, changes: &ChangeSet) {
-        self.ensure_capacity(store.capacity());
-
-        // Direction is inherited; `display` / hidden-input changes reshape flattened box-children
-        // lists only where `display: contents` is involved (a plain `display: none` toggle needs
-        // no inheritance walk).
-        // `direction` and `display` share one packed column word (one change-mask bit), so
-        // the changed values decide.
-        let layout_bits =
-            (1u32 << NveLayout::DIRECTION.word()) | (1u32 << NveLayout::DISPLAY.word());
-        let layout_reshaped = changes.table(NveLayout::slot()).is_some_and(|td| {
-            // A detached `Layout` row may reset `direction` and `display` alike.
-            !td.detached.is_empty()
-                || td.nodes.iter().zip(&td.masks).any(|(&id, &m)| {
-                    m & layout_bits != 0
-                        && (self.direction_changed(store, id)
-                            || self.display_change_reshapes_boxes(store, id))
-                })
-        });
-        let input_kind_bit = 1u32 << TextInput::INPUT_KIND.word();
-        let input_reshaped = changes.table(TextInput::slot()).is_some_and(|td| {
-            td.nodes
-                .iter()
-                .zip(&td.masks)
-                .filter(|&(_, &m)| m & input_kind_bit != 0)
-                .map(|(&id, _)| id)
-                .chain(td.detached.iter().copied())
-                .any(|id| self.display_change_reshapes_boxes(store, id))
-        });
-        if !changes.created.is_empty()
-            || !changes.removed.is_empty()
-            || !changes.children.is_empty()
-            || changes.table(Typography::slot()).is_some()
-            || layout_reshaped
-            || input_reshaped
-        {
-            self.inherit_dirty = true;
-            self.committed_store_rev = None;
-        }
-
-        for &id in &changes.removed {
-            let idx = id.index();
-            if idx < self.caches.len() {
-                self.layout_dirty = true;
-                self.caches[idx].clear();
-                self.boxes[idx] = UnroundedBox::default();
-                if self.capture_box_edges && idx < self.box_edges.len() {
-                    self.box_edges[idx] = ResolvedBoxEdges::default();
-                }
-                self.rects[idx] = LayoutRect::default();
-                self.rect_gen[idx] = 0;
-                self.node_gens[idx] = 0;
-                self.resolved_rtl[idx] = false;
-                self.was_contents[idx] = false;
-                self.was_transformed[idx] = false;
-                self.resolved_text[idx] = ResolvedTextStyle::default();
-                self.hoisted.release(idx);
-                self.box_children.release(idx);
-            }
-        }
-        for &id in &changes.created {
-            if !store.is_live(id) {
-                continue;
-            }
-            let idx = id.index();
-            self.caches[idx].clear();
-            self.boxes[idx] = UnroundedBox::default();
-            if self.capture_box_edges && idx < self.box_edges.len() {
-                self.box_edges[idx] = ResolvedBoxEdges::default();
-            }
-            self.rects[idx] = LayoutRect::default();
-            self.rect_gen[idx] = 0;
-            self.node_gens[idx] = id.generation();
-            self.was_contents[idx] = false;
-            self.was_transformed[idx] = has_store_transform(store, id);
-            self.hoisted.release(idx);
-            self.box_children.release(idx);
-            self.mark_dirty(store, id);
-        }
-        for &id in &changes.children {
-            self.mark_dirty(store, id);
-        }
-        for (&id, &fx) in changes.touched.iter().zip(changes.effects.iter()) {
-            if fx & (effect::LAYOUT | effect::MEASURE) != 0 {
-                self.mark_dirty(store, id);
-            }
-        }
-        if let Some(tf_td) = changes.table(TransformTable::slot()) {
-            for &id in tf_td.nodes.iter().chain(&tf_td.detached) {
-                if store.is_live(id) {
-                    let now_tf = has_store_transform(store, id);
-                    if self.was_transformed[id.index()] != now_tf {
-                        self.was_transformed[id.index()] = now_tf;
-                        if subtree_has_out_of_flow(store, id) {
-                            self.mark_dirty(store, id);
-                        }
-                    }
-                }
-            }
-        }
-        if self.inherit_dirty || self.layout_dirty {
-            self.dry.invalidate();
-        }
-    }
-
-    /// Whether `id`'s resolved direction differs from the one recorded by the last inheritance
-    /// walk (its parent's recorded direction stands in for `inherit`; a parent whose own
-    /// direction changed in the same frame triggers the walk itself).
-    fn direction_changed(&self, store: &NodeStore, id: NodeId) -> bool {
-        let parent_rtl = store
-            .parent(id)
-            .is_some_and(|p| self.resolved_rtl.get(p.index()).copied().unwrap_or(false));
-        let rtl = match store.try_row::<NveLayout>(id).map(|l| l.direction()) {
-            Some(NveDirection::Ltr) => false,
-            Some(NveDirection::Rtl) => true,
-            _ => parent_rtl,
-        };
-        self.resolved_rtl.get(id.index()).copied() != Some(rtl)
-    }
-
-    /// A `display` / hidden-input change on `id` reshapes box children only when it flips
-    /// whether `id` is `display: contents` (any other value only changes how its own box lays
-    /// out, which `mark_dirty` already covers).
-    fn display_change_reshapes_boxes(&self, store: &NodeStore, id: NodeId) -> bool {
-        is_display_contents(store, id)
-            != self.was_contents.get(id.index()).copied().unwrap_or(false)
-    }
-
-    /// Marks every live node dirty (used after full replica load or measurer swap).
-    pub fn invalidate_all(&mut self, store: &NodeStore) {
-        // Full replica load: drop every per-node list so no dead span outlives its node; the
-        // full pass below re-records hoisted lists and the inheritance walk rebuilds box children.
-        self.hoisted.reset();
-        self.box_children.reset();
-        self.ensure_capacity(store.capacity());
-        for c in &mut self.caches {
-            c.clear();
-        }
-        // Inherited state restarts from defaults: the walk below the (possibly new) root
-        // re-resolves its subtree, and slots outside it read like a fresh engine's.
-        self.resolved_rtl.fill(false);
-        self.resolved_text.fill(ResolvedTextStyle::default());
-        self.was_contents.fill(false);
-        self.was_transformed.fill(false);
-        // Every cache was dropped: nothing an unwound pass left behind can be hit.
-        self.pass_root = None;
-        self.dry.invalidate();
-        self.inherit_dirty = true;
-        self.layout_dirty = true;
-    }
-
     #[inline]
-    fn mark_dirty(&mut self, store: &NodeStore, mut id: NodeId) {
-        self.layout_dirty = true;
-        let mut steps = 0usize;
-        while store.is_live(id) {
-            steps += 1;
-            debug_assert!(
-                steps <= crate::MAX_TREE_DEPTH + 1,
-                "parent cycle detected in mark_dirty at node {:?}",
-                id
-            );
-            if steps > crate::MAX_TREE_DEPTH + 1 {
-                break;
-            }
-            let idx = id.index();
-            if idx >= self.caches.len() {
-                break;
-            }
-            // An empty cache normally means every ancestor is already dirty, except on the
-            // starting node (e.g. a former `display: contents` node, never laid out) and on
-            // `display: contents` ancestors (never laid out, so always empty).
-            if matches!(self.caches[idx].clear(), ClearState::AlreadyEmpty)
-                && steps > 1
-                && !is_display_contents(store, id)
-            {
-                break;
-            }
-            let Some(p) = store.parent(id) else {
-                break;
-            };
-            id = p;
-        }
-    }
-
-    fn propagate_inheritance(&mut self, store: &NodeStore, root: NodeId) {
-        if !self.inherit_dirty {
-            return;
-        }
-        self.inherit_dirty = false;
-        self.inherit_stack.clear();
-        self.inherit_stack
-            .push((root, false, ResolvedTextStyle::default()));
-
-        while let Some((id, parent_rtl, parent_text)) = self.inherit_stack.pop() {
-            let idx = id.index();
-            let rtl = if let Some(l) = store.try_row::<NveLayout>(id) {
-                match l.direction() {
-                    NveDirection::Inherit => parent_rtl,
-                    NveDirection::Ltr => false,
-                    NveDirection::Rtl => true,
-                }
-            } else {
-                parent_rtl
-            };
-
-            let text = resolve_inherited_text(store, id, parent_text);
-
-            let dir_changed = self.resolved_rtl[idx] != rtl;
-            let text_measure_changed = !self.resolved_text[idx].measure_eq(&text);
-
-            self.node_gens[idx] = id.generation();
-            self.resolved_rtl[idx] = rtl;
-            let contents = is_display_contents(store, id);
-            self.was_contents[idx] = contents;
-            self.was_transformed[idx] = has_store_transform(store, id);
-            self.resolved_text[idx] = text;
-
-            if dir_changed || (text_measure_changed && store.has::<TextContent>(id)) {
-                self.mark_dirty(store, id);
-            }
-            if id != root && contents {
-                // Never laid out (Taffy only sees its nearest box ancestor's flattened list):
-                // return any list recorded while it still generated a box.
-                self.hoisted.release(idx);
-                self.box_children.release(idx);
-            } else {
-                self.box_children.rebuild(store, id);
-            }
-
-            for &child in store.children(id).iter().rev() {
-                self.inherit_stack.push((child, rtl, text));
-            }
-        }
-        self.box_children.compact_if_fragmented();
-        self.committed_store_rev = Some((store.instance_id(), store.frame()));
+    pub fn paragraphs(&self) -> &ParagraphStore {
+        &self.paragraphs
     }
 
     /// Computes layout for `root` at `viewport` directly from `store` columns, self-gated per the
     /// [`StoreLayoutEngine::compute_layout`] contract: returns `false` without a pass when
     /// nothing was invalidated since the last one, `true` when rects may have changed.
     pub fn compute_layout(&mut self, store: &NodeStore, root: NodeId, viewport: Viewport) -> bool {
+        self.compute_layout_with_interaction(store, root, viewport, None)
+    }
+
+    pub fn compute_layout_with_interaction(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        viewport: Viewport,
+        interaction: Option<&InteractionTracker>,
+    ) -> bool {
         self.ensure_capacity(store.capacity());
         if !store.is_live(root) {
             // Every rect becomes stale; stay dirty so a live root recomputes.
@@ -476,7 +254,7 @@ impl TaffyStoreLayout {
             self.layout_dirty = true;
         }
 
-        self.propagate_inheritance(store, root);
+        self.propagate_inheritance(store, root, interaction);
         if !self.layout_dirty {
             // Nothing was invalidated since the last pass: every box and rounded rect is current.
             return false;
@@ -489,7 +267,7 @@ impl TaffyStoreLayout {
             dry_run: false,
             viewport: (viewport.width, viewport.height),
             resolved_rtl: &self.resolved_rtl,
-            resolved_text: &self.resolved_text,
+            paragraphs: &self.paragraphs,
             caches: &mut self.caches,
             cache_gen: None,
             boxes: &mut self.boxes,
@@ -519,7 +297,7 @@ impl TaffyStoreLayout {
         self.round_stack.clear();
         self.round_stack.push((root, 0.0, 0.0, false));
         while let Some((id, px, py, ancestor_hidden)) = self.round_stack.pop() {
-            if !store.is_live(id) {
+            if !store.is_live(id) || store.is_inline(id) {
                 continue;
             }
             let idx = id.index();
@@ -557,11 +335,13 @@ impl TaffyStoreLayout {
                     }
                 }
             }
-            for &child in store.children(id).iter().rev() {
-                if !self_hidden && is_out_of_flow(store, child) {
-                    continue;
+            if !store.is_inline_context_root(id) {
+                for &child in store.children(id).iter().rev() {
+                    if !self_hidden && is_out_of_flow(store, child) {
+                        continue;
+                    }
+                    self.round_stack.push((child, cx, cy, self_hidden));
                 }
-                self.round_stack.push((child, cx, cy, self_hidden));
             }
         }
         // Cleared only once the pass completed: a pass unwinding out of a host `TextMeasurer`
@@ -587,7 +367,7 @@ impl TaffyStoreLayout {
             && self.last_viewport.is_some_and(|(r, _, _)| r == root))
         .then_some((
             self.resolved_rtl.as_slice(),
-            self.resolved_text.as_slice(),
+            &self.paragraphs,
             &self.box_children,
         ));
         self.dry.measure_root(

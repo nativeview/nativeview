@@ -8,6 +8,8 @@ extension NveTestTableView: TableViewABI {}
 extension NveTestNodeRow: NodeRowABI {}
 extension NveTestLayoutRect: LayoutRectABI {}
 extension NveTestScrollOffset: ScrollOffsetABI {}
+extension NveTestTextRun: TextRunABI {}
+extension NveTestParagraphSpan: ParagraphSpanABI {}
 extension NveTestSceneView: SceneViewABI {}
 
 final class TableSceneTests: XCTestCase {

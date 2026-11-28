@@ -12,6 +12,8 @@ mod engine;
 pub mod inspector;
 mod measure;
 pub mod overlay;
+mod paragraph;
+mod paragraph_measure;
 pub mod scene;
 mod taffy_store;
 
@@ -26,6 +28,12 @@ pub use measure::{
     HeuristicTextMeasurer, ResolvedFamily, ResolvedTextStyle, TextMeasurer, TextStyle,
     resolve_inherited_text,
 };
+pub use paragraph::ParagraphStore;
+pub use paragraph_measure::{
+    default_measure_paragraph, heuristic_hit_test_paragraph, heuristic_measure_paragraph,
+    paragraph_runs, paragraph_text_str, paragraph_wraps, run_font_family, run_line_height_points,
+    run_text_slice, sanitize_run_font_size, single_run_text_style,
+};
 pub use scene::{
     CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx,
     ClipScrollNode, ItemCount, ItemPaintPhase, LaidOutScene, OverlayState, ResolvedOverlay,
@@ -34,7 +42,7 @@ pub use scene::{
     StackingBucket, StackingItem, StackingPlan, StackingScope, StackingStyleSource, TopLayerScope,
     ZOrder, bucket_for_sc_z, classify_node_sc_with_parent_display, compute_scroll_content_size,
     is_overlay_closed, is_subtree_closed_overlay, layout_snapshot_of, length_to_dim,
-    resolve_node_sc_state, visual_snapshot_of,
+    paragraph_content_insets, resolve_node_sc_state, visual_snapshot_of,
 };
 pub use taffy_store::TaffyStoreLayout;
 

@@ -1,4 +1,4 @@
-//! Native text-measurer contracts through the C vtable and the Rust `SurfaceRuntime` API.
+//! Native paragraph-measurer contracts through the C vtable and the Rust `SurfaceRuntime` API.
 
 use std::ffi::c_void;
 use std::num::NonZeroU16;
@@ -6,16 +6,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nve_abi::{
-    NveRuntimeTextStyle, NveStrSlice, SurfaceId, NVE_LINE_HEIGHT_PERCENT,
-    NVE_LINE_HEIGHT_POINTS,
+    NveTextParagraphView, SurfaceId, NVE_LINE_HEIGHT_PERCENT, NVE_LINE_HEIGHT_POINTS,
 };
 use nve_tables::tables::{
     FontStyle, Layout, OverflowWrap, TextContent, Typography, WhiteSpace, WordBreak,
 };
 use nve_engine::Viewport;
-use nve_layout::{TextMeasurer, TextStyle};
-use nve_runtime::{SurfaceRuntime};
-use nve_store::{Length, NodeId, NodeStore, ChangeSet, Rgba, Transaction, wire::WireEncoder};
+use nve_layout::{TextMeasurer, TextStyle, paragraph_runs, paragraph_text_str, run_font_family};
+use nve_runtime::SurfaceRuntime;
+use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction, wire::WireEncoder};
 
 mod common;
 use common::*;
@@ -24,17 +23,19 @@ static MEASURE_CALLS: AtomicUsize = AtomicUsize::new(0);
 
 unsafe extern "C" fn fixed_measure(
     ctx: *mut c_void,
-    text: NveStrSlice,
-    style: *const NveRuntimeTextStyle,
+    paragraph: *const NveTextParagraphView,
     max_width: f32,
     out_width: *mut f32,
     out_height: *mut f32,
 ) {
-    // SAFETY: `ctx` is the `f32` height the test registered; `style` and out slots are
+    // SAFETY: `ctx` is the `f32` height the test registered; `paragraph` and out slots are
     // runtime-owned for the call.
     unsafe {
-        assert_eq!(text.as_str(), Ok("hello native text"));
-        assert!((100..=900).contains(&(*style).font_weight));
+        let view = &*paragraph;
+        assert_eq!(paragraph_text_str(view), "hello native text");
+        let runs = paragraph_runs(view);
+        assert_eq!(runs.len(), 1);
+        assert!((100..=900).contains(&runs[0].font_weight));
         assert!(max_width.is_infinite() || max_width >= 0.0);
         MEASURE_CALLS.fetch_add(1, Ordering::Relaxed);
         *out_width = 40.0;
@@ -44,8 +45,7 @@ unsafe extern "C" fn fixed_measure(
 
 unsafe extern "C" fn nan_measure(
     _ctx: *mut c_void,
-    _text: NveStrSlice,
-    _style: *const NveRuntimeTextStyle,
+    _paragraph: *const NveTextParagraphView,
     _max_width: f32,
     out_width: *mut f32,
     out_height: *mut f32,
@@ -58,7 +58,7 @@ unsafe extern "C" fn nan_measure(
 }
 
 #[test]
-fn c_abi_text_measurer_drives_layout_sanitizes_and_restores_builtin() {
+fn c_abi_paragraph_measurer_drives_layout_sanitizes_and_restores_builtin() {
     let s = Surface::new();
     let (frame, text) = text_frame();
     s.submit(&frame);
@@ -68,33 +68,40 @@ fn c_abi_text_measurer_drives_layout_sanitizes_and_restores_builtin() {
     let mut native_height = 37.0f32;
     let ctx = (&raw mut native_height).cast::<c_void>();
     // SAFETY: Live handle; `ctx` outlives the measurer (cleared below).
-    assert_eq!(unsafe { (s.api.set_text_measurer)(s.h, Some(fixed_measure), ctx) }, OK);
+    let rc = unsafe { (s.api.set_paragraph_measurer)(s.h, Some(fixed_measure), None, ctx) };
+    assert_eq!(rc, OK);
     s.tick();
     assert!(MEASURE_CALLS.load(Ordering::Relaxed) > 0, "native measurer invoked during layout");
     assert_eq!(s.rect_height(text), 37.0);
 
     // Hostile sizes collapse to zero instead of poisoning layout with NaN / negatives.
     // SAFETY: Live handle.
-    assert_eq!(unsafe { (s.api.set_text_measurer)(s.h, Some(nan_measure), std::ptr::null_mut()) }, OK);
+    let rc = unsafe {
+        (s.api.set_paragraph_measurer)(s.h, Some(nan_measure), None, std::ptr::null_mut())
+    };
+    assert_eq!(rc, OK);
     s.tick();
     assert_eq!(s.rect_height(text), 0.0);
 
     // SAFETY: Live handle; NULL restores the built-in measurer.
-    assert_eq!(unsafe { (s.api.set_text_measurer)(s.h, None, std::ptr::null_mut()) }, OK);
+    let rc = unsafe { (s.api.set_paragraph_measurer)(s.h, None, None, std::ptr::null_mut()) };
+    assert_eq!(rc, OK);
     s.tick();
     assert_eq!(s.rect_height(text), builtin);
 
     // Writers are refused while a host holds the scene.
     let _ = s.acquire();
     // SAFETY: Live handle.
-    assert_eq!(unsafe { (s.api.set_text_measurer)(s.h, None, std::ptr::null_mut()) }, BUSY);
+    let rc = unsafe { (s.api.set_paragraph_measurer)(s.h, None, None, std::ptr::null_mut()) };
+    assert_eq!(rc, BUSY);
     s.release();
     // SAFETY: Null handle is rejected.
-    assert_eq!(unsafe { (s.api.set_text_measurer)(std::ptr::null_mut(), None, std::ptr::null_mut()) }, INVALID);
+    let rc = unsafe {
+        (s.api.set_paragraph_measurer)(std::ptr::null_mut(), None, None, std::ptr::null_mut())
+    };
+    assert_eq!(rc, INVALID);
 }
 
-/// One host measurement: text, family, size, weight, style, letter spacing, line height
-/// (value, unit), white-space, max lines, max width.
 #[derive(Debug, Clone, PartialEq)]
 struct Measured {
     text: String,
@@ -113,28 +120,28 @@ struct Measured {
 
 unsafe extern "C" fn recording_measure(
     ctx: *mut c_void,
-    text: NveStrSlice,
-    style: *const NveRuntimeTextStyle,
+    paragraph: *const NveTextParagraphView,
     max_width: f32,
     out_width: *mut f32,
     out_height: *mut f32,
 ) {
-    // SAFETY: `ctx` is the test's `Vec<Measured>`; `text`, `style` (and its family) and the out
-    // slots are runtime-owned for the call.
+    // SAFETY: `ctx` is the test's `Vec<Measured>`; `paragraph` and out slots are runtime-owned.
     unsafe {
-        let s = &*style;
+        let view = &*paragraph;
+        let runs = paragraph_runs(view);
+        let r = &runs[0];
         (*ctx.cast::<Vec<Measured>>()).push(Measured {
-            text: text.as_str().expect("UTF-8 text").to_owned(),
-            family: s.font_family.as_str().expect("UTF-8 family").to_owned(),
-            size: s.font_size,
-            weight: s.font_weight,
-            font_style: s.font_style,
-            letter_spacing: s.letter_spacing,
-            line_height: (s.line_height, s.line_height_unit),
-            white_space: s.white_space,
-            word_break: s.word_break,
-            overflow_wrap: s.overflow_wrap,
-            max_lines: s.max_lines,
+            text: paragraph_text_str(view).to_owned(),
+            family: run_font_family(view, r).to_owned(),
+            size: r.font_size,
+            weight: r.font_weight,
+            font_style: r.font_style,
+            letter_spacing: r.letter_spacing,
+            line_height: (r.line_height, r.line_height_unit),
+            white_space: view.white_space,
+            word_break: view.word_break,
+            overflow_wrap: view.overflow_wrap,
+            max_lines: view.max_lines,
             max_width,
         });
         *out_width = 10.0;
@@ -142,11 +149,8 @@ unsafe extern "C" fn recording_measure(
     }
 }
 
-/// The host measures each text leaf with its fully resolved, inherited typography: a parent
-/// column sets family, size, style, letter spacing, a unit-less line height, `nowrap`, and
-/// `max_lines`; one leaf inherits all of it, its sibling overrides some fields.
 #[test]
-fn c_abi_text_measurer_receives_the_resolved_inherited_typography() {
+fn c_abi_paragraph_measurer_receives_the_resolved_inherited_typography() {
     let s = Surface::new();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -176,10 +180,12 @@ fn c_abi_text_measurer_receives_the_resolved_inherited_typography() {
     let mut seen: Vec<Measured> = Vec::new();
     let ctx = (&raw mut seen).cast::<c_void>();
     // SAFETY: Live handle; `seen` outlives the measurer (cleared below).
-    assert_eq!(unsafe { (s.api.set_text_measurer)(s.h, Some(recording_measure), ctx) }, OK);
+    let rc = unsafe { (s.api.set_paragraph_measurer)(s.h, Some(recording_measure), None, ctx) };
+    assert_eq!(rc, OK);
     s.submit(&encode(&store, &changes, &mut WireEncoder::default()));
     // SAFETY: Live handle.
-    assert_eq!(unsafe { (s.api.set_text_measurer)(s.h, None, std::ptr::null_mut()) }, OK);
+    let rc = unsafe { (s.api.set_paragraph_measurer)(s.h, None, None, std::ptr::null_mut()) };
+    assert_eq!(rc, OK);
 
     let of = |text: &str| {
         let calls: Vec<&Measured> = seen.iter().filter(|m| m.text == text).collect();
@@ -198,7 +204,7 @@ fn c_abi_text_measurer_receives_the_resolved_inherited_typography() {
         word_break: 0,
         overflow_wrap: 0,
         max_lines: 2,
-        max_width: f32::INFINITY, // `nowrap` never wraps, whatever the probe
+        max_width: f32::INFINITY,
     };
     for m in of("inherits") {
         assert_eq!(*m, expected_inherits);
@@ -219,9 +225,6 @@ fn c_abi_text_measurer_receives_the_resolved_inherited_typography() {
     assert!(of("overrides").iter().any(|m| m.max_width == 120.0), "wrapping text gets its width");
 }
 
-/// Every measure-affecting field edited on an ancestor alone re-measures the inheriting leaf
-/// with the new value (also a same-length family the string arena replaces in place); a
-/// paint-only `color` edit on the ancestor measures nothing.
 #[test]
 fn ancestor_typography_edits_remeasure_descendants_and_color_does_not() {
     type Edit = fn(&mut Transaction<'_>, NodeId);
@@ -243,7 +246,10 @@ fn ancestor_typography_edits_remeasure_descendants_and_color_does_not() {
     };
     let seen: *mut Vec<Measured> = Box::into_raw(Box::default());
     // SAFETY: Live handle; `seen` outlives the measurer (cleared below, then freed).
-    assert_eq!(unsafe { (s.api.set_text_measurer)(s.h, Some(recording_measure), seen.cast()) }, OK);
+    let rc = unsafe {
+        (s.api.set_paragraph_measurer)(s.h, Some(recording_measure), None, seen.cast())
+    };
+    assert_eq!(rc, OK);
     let mut frame = |store: &mut NodeStore, edit: &dyn Fn(&mut Transaction<'_>)| -> Vec<Measured> {
         let mut changes = ChangeSet::default();
         let mut tx = store.tx();
@@ -278,7 +284,6 @@ fn ancestor_typography_edits_remeasure_descendants_and_color_does_not() {
         ("overflow_wrap", |tx, c| {
             tx.edit::<Typography>(c).overflow_wrap(OverflowWrap::Anywhere);
         }, |m| m.overflow_wrap == OverflowWrap::Anywhere as u8),
-        // Same length as "Arial": replaced in place under the same arena span.
         ("same-length font_family", |tx, c| {
             tx.edit::<Typography>(c).font_family("Inter");
         }, |m| m.family == "Inter"),
@@ -294,9 +299,11 @@ fn ancestor_typography_edits_remeasure_descendants_and_color_does_not() {
     assert!(measured.is_empty(), "inherited color never re-measures: {measured:?}");
 
     // SAFETY: Live handle; restoring the built-in measurer releases `seen`.
-    assert_eq!(unsafe { (s.api.set_text_measurer)(s.h, None, std::ptr::null_mut()) }, OK);
+    let rc = unsafe { (s.api.set_paragraph_measurer)(s.h, None, None, std::ptr::null_mut()) };
+    assert_eq!(rc, OK);
     // SAFETY: Allocated above; no longer referenced by the runtime.
-    drop(unsafe { Box::from_raw(seen) });
+    let boxed = unsafe { Box::from_raw(seen) };
+    drop(boxed);
 }
 
 struct HalfMeasurer;

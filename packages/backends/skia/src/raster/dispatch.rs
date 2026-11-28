@@ -346,6 +346,53 @@ impl<'a> SoftwareRasterCtx<'a> {
     }
 
     #[inline]
+    pub(crate) fn draw_paragraph(
+        &mut self,
+        rect: LayoutRect,
+        para: &crate::retained::SceneParagraph,
+    ) {
+        if self.clip_stack.is_empty() || para.text.is_empty() || para.runs.is_empty() {
+            return;
+        }
+        let cur_opacity = self.opacity_stack.current();
+        let scale = self.scale;
+        let eff = if !self.transform_stack.is_identity() {
+            map_logical_rect_approx(self.transform_stack.current(), rect, scale)
+        } else {
+            rect
+        };
+        let phys_clip = Some(self.clip_stack.bounds());
+        if let Some(engine) = self.text_engine {
+            engine.rasterize_paragraph_software(
+                self.buffer,
+                eff,
+                para,
+                scale,
+                cur_opacity,
+                phys_clip,
+            );
+        } else {
+            let r0 = &para.runs[0];
+            let align = crate::text_paragraph::effective_paragraph_align(
+                para.span.text_align,
+                para.span.base_direction,
+            );
+            draw_bitmap_text(
+                self.buffer,
+                eff,
+                &para.text,
+                crate::text_cache::sanitize_font_size(r0.font_size),
+                crate::text_cache::sanitize_font_weight(r0.font_weight),
+                align,
+                scale,
+                ColorRgba::from_u32(r0.color),
+                cur_opacity,
+                phys_clip,
+            );
+        }
+    }
+
+    #[inline]
     pub(crate) fn draw_image(&mut self, rect: LayoutRect, radius: f32, src: &str, fit: ImageFit) {
         let cur_opacity = self.opacity_stack.current();
         let scale = self.scale;

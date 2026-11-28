@@ -55,8 +55,8 @@ struct QtHostConfig {
 class QtHost {
  public:
   using EventCallback = host::HostSession::EventSink;
-  /// Custom text measurer (`text`, the node's resolved typography, max width: `INFINITY` = unbounded).
-  using TextMeasurer = std::function<NveIntrinsicSize(std::string_view, const NveRuntimeTextStyle&, float)>;
+  /// Custom paragraph measurer (`para`, max width: `INFINITY` = unbounded).
+  using TextMeasurer = std::function<NveIntrinsicSize(const NveTextParagraphView&, float)>;
 
   virtual ~QtHost();
   QtHost(const QtHost&) = delete;
@@ -88,8 +88,8 @@ class QtHost {
   bool apply_props(std::span<const NveMapEntry> props);
   bool apply_hot_patch(std::span<const uint8_t> patch_nvp1);
   void set_event_callback(EventCallback callback);
-  /// Replaces the `QFontMetrics` measurer (`{}` restores it); the next pump relayouts.
-  void set_text_measurer(TextMeasurer measurer);
+  /// Replaces the `QTextLayout` paragraph measurer (`{}` restores it); the next pump relayouts.
+  void set_paragraph_measurer(TextMeasurer measurer);
 
   /// Ticks the runtime and mirrors the scene; returns the views created or updated.
   size_t pump();
@@ -182,8 +182,9 @@ class QtHost {
 
  private:
   void create_session();
-  static void measure_trampoline(void* ctx, NveStrSlice text, const NveRuntimeTextStyle* style, float max_width,
+  static void measure_trampoline(void* ctx, const NveTextParagraphView* para, float max_width,
                                  float* out_width, float* out_height);
+  static uint32_t hit_test_trampoline(void* ctx, const NveTextParagraphView* para, float box_width, float x, float y);
 
   QObject* ui_;
   QtHostConfig config_;

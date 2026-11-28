@@ -47,6 +47,42 @@ typedef struct NveTestScrollOffset {
   float y;
 } NveTestScrollOffset;
 
+typedef struct NveTestTextRun {
+  uint32_t text_off;
+  uint32_t text_len;
+  uint32_t node_id;
+  uint32_t color;
+  uint32_t background;
+  float font_size;
+  float letter_spacing;
+  float line_height;
+  uint32_t font_family_off;
+  uint32_t font_family_len;
+  uint16_t font_weight;
+  uint8_t line_height_unit;
+  uint8_t font_style;
+  uint8_t text_decoration;
+  uint8_t vertical_align;
+  uint8_t run_flags;
+  uint8_t _reserved;
+} NveTestTextRun;
+
+typedef struct NveTestParagraphSpan {
+  uint32_t owner_node_id;
+  uint32_t text_off;
+  uint32_t text_len;
+  uint32_t run_off;
+  uint32_t run_len;
+  uint32_t max_lines;
+  uint8_t text_align;
+  uint8_t white_space;
+  uint8_t word_break;
+  uint8_t overflow_wrap;
+  uint8_t base_direction;
+  uint8_t flags;
+  uint16_t _reserved;
+} NveTestParagraphSpan;
+
 typedef struct NveTestSceneView {
   uint64_t schema_hash;
   uint64_t frame_id;
@@ -60,6 +96,10 @@ typedef struct NveTestSceneView {
   uint32_t scene_epoch;
   uint32_t dirty_resource_count;
   uint32_t moved_count;
+  uint32_t paragraph_count;
+  uint32_t paragraph_run_count;
+  uint32_t paragraph_text_len;
+  uint32_t _reserved_pad;
   const NveTestNodeRow* rows;
   const NveTestLayoutRect* rects;
   const uint8_t* text_slab;
@@ -70,22 +110,33 @@ typedef struct NveTestSceneView {
   const NveTestScrollOffset* scroll_offsets;
   const uint32_t* dirty_resources;
   const uint32_t* moved_indices;
+  const uint32_t* node_to_paragraph;
+  const NveTestParagraphSpan* paragraphs;
+  const NveTestTextRun* paragraph_runs;
+  const uint8_t* paragraph_text;
 } NveTestSceneView;
 
 _Static_assert(sizeof(NveTestNodeRow) == 32, "NveNodeRow is 32 bytes");
 _Static_assert(offsetof(NveTestNodeRow, parent) == 16, "NveNodeRow.parent @16");
 _Static_assert(offsetof(NveTestNodeRow, flags) == 31, "NveNodeRow.flags @31");
 _Static_assert(sizeof(NveTestLayoutRect) == 16, "NveLayoutRect is 16 bytes");
+_Static_assert(sizeof(NveTestTextRun) == 48, "NveTextRun is 48 bytes");
+_Static_assert(sizeof(NveTestParagraphSpan) == 32, "NveParagraphSpan is 32 bytes");
 _Static_assert(offsetof(NveTestSceneView, table_count) == 36, "NveSceneView.table_count @36");
 _Static_assert(offsetof(NveTestSceneView, scene_epoch) == 44, "NveSceneView.scene_epoch @44");
 _Static_assert(offsetof(NveTestSceneView, dirty_resource_count) == 48, "NveSceneView.dirty_resource_count @48");
 _Static_assert(offsetof(NveTestSceneView, moved_count) == 52, "NveSceneView.moved_count @52");
-_Static_assert(offsetof(NveTestSceneView, rows) == 56, "NveSceneView.rows @56");
-_Static_assert(offsetof(NveTestSceneView, tables) == 104, "NveSceneView.tables @104");
-_Static_assert(offsetof(NveTestSceneView, scroll_offsets) == 112, "NveSceneView.scroll_offsets @112");
-_Static_assert(offsetof(NveTestSceneView, dirty_resources) == 120, "NveSceneView.dirty_resources @120");
-_Static_assert(offsetof(NveTestSceneView, moved_indices) == 128, "NveSceneView.moved_indices @128");
-_Static_assert(sizeof(NveTestSceneView) == 136, "NveSceneView is 136 bytes");
+_Static_assert(offsetof(NveTestSceneView, paragraph_count) == 56, "NveSceneView.paragraph_count @56");
+_Static_assert(offsetof(NveTestSceneView, rows) == 72, "NveSceneView.rows @72");
+_Static_assert(offsetof(NveTestSceneView, tables) == 120, "NveSceneView.tables @120");
+_Static_assert(offsetof(NveTestSceneView, scroll_offsets) == 128, "NveSceneView.scroll_offsets @128");
+_Static_assert(offsetof(NveTestSceneView, dirty_resources) == 136, "NveSceneView.dirty_resources @136");
+_Static_assert(offsetof(NveTestSceneView, moved_indices) == 144, "NveSceneView.moved_indices @144");
+_Static_assert(offsetof(NveTestSceneView, node_to_paragraph) == 152, "NveSceneView.node_to_paragraph @152");
+_Static_assert(offsetof(NveTestSceneView, paragraphs) == 160, "NveSceneView.paragraphs @160");
+_Static_assert(offsetof(NveTestSceneView, paragraph_runs) == 168, "NveSceneView.paragraph_runs @168");
+_Static_assert(offsetof(NveTestSceneView, paragraph_text) == 176, "NveSceneView.paragraph_text @176");
+_Static_assert(sizeof(NveTestSceneView) == 184, "NveSceneView is 184 bytes");
 _Static_assert(offsetof(NveTestTableView, row_index_dir_len) == 24, "NveTableView.row_index_dir_len @24");
 _Static_assert(offsetof(NveTestTableView, rows) == 32, "NveTableView.rows @32");
 _Static_assert(offsetof(NveTestTableView, row_index_pages) == 64, "NveTableView.row_index_pages @64");

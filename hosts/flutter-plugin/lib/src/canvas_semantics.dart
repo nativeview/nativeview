@@ -96,8 +96,13 @@ final class _Collector {
       if (label.isEmpty) {
         label = s.str(input!, ir, TextInputTable.placeholder);
       }
-    } else if (label.isEmpty && tr >= 0) {
-      label = s.str(text!, tr, TextTable.text);
+    } else if (label.isEmpty) {
+      final pSlot = s.paragraphSlot(index);
+      if (pSlot >= 0) {
+        label = s.paragraphText(pSlot);
+      } else if (tr >= 0) {
+        label = s.str(text!, tr, TextTable.text);
+      }
     }
     if (label.isEmpty && value.isEmpty && hint.isEmpty && !pressable && ar < 0 && !isImage) {
       return;

@@ -367,7 +367,7 @@ void paint_node(QPainter& p, const QRectF& box, const NodePaint& n, ShadowCache*
     case NodeContent::Text:
       p.save();
       p.setClipPath(rounded_path(box, n.visual.radius), Qt::IntersectClip);
-      (void)n.text_layout.paint(n.text, n.style, content.width(), &p, content.topLeft());
+      (void)n.text_layout.paint(n.text, n.style, content.width(), &p, content.topLeft(), n.text_formats);
       p.restore();
       break;
     case NodeContent::Image: paint_image(p, content, n.visual.radius, n.image, n.fit); break;

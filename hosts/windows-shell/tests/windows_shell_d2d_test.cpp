@@ -73,82 +73,114 @@ struct Offscreen {
   }
 };
 
+struct DwMeasureSpec {
+  std::string_view font_family{};
+  float font_size = 16.0f;
+  uint16_t font_weight = 400u;
+  uint8_t font_style = NVE_FONT_STYLE_NORMAL;
+  float letter_spacing = 0.0f;
+  float line_height = 0.0f;
+  uint8_t line_height_unit = NVE_LINE_HEIGHT_AUTO;
+  uint8_t white_space = NVE_WHITE_SPACE_NORMAL;
+  uint8_t word_break = NVE_WORD_BREAK_NORMAL;
+  uint8_t overflow_wrap = NVE_OVERFLOW_WRAP_NORMAL;
+  uint32_t max_lines = 0u;
+};
+
+NveIntrinsicSize dw_measure(const DirectWriteTextMeasurer& m, std::string_view sv, const DwMeasureSpec& spec, float max_w) {
+  NveTextRun run = nve::host::make_text_run(0u, static_cast<uint32_t>(sv.size()), spec.font_size, spec.font_weight);
+  run.font_style = spec.font_style;
+  run.letter_spacing = spec.letter_spacing;
+  run.line_height = spec.line_height;
+  run.line_height_unit = spec.line_height_unit;
+  run.font_family_len = static_cast<uint32_t>(spec.font_family.size());
+  NveTextParagraphView pv = nve::host::make_single_run_paragraph(sv, &run, spec.font_family);
+  pv.white_space = spec.white_space;
+  pv.word_break = spec.word_break;
+  pv.overflow_wrap = spec.overflow_wrap;
+  pv.max_lines = spec.max_lines;
+  return m.measure_paragraph(pv, max_w);
+}
+
 void test_directwrite_measurer() {
-  using nve::host::str_slice;
-  using nve::host::text_style;
   constexpr float kInf = std::numeric_limits<float>::infinity();
   DirectWriteTextMeasurer m;
   NVE_CHECK(m.valid());
-  const NveIntrinsicSize regular = m.measure("Hello NVE", text_style(16.0f), kInf);
-  const NveIntrinsicSize big = m.measure("Hello NVE", text_style(32.0f), kInf);
-  const NveIntrinsicSize bold = m.measure("Hello NVE", text_style(16.0f, 800u), kInf);
-  const NveIntrinsicSize wrapped = m.measure("Hello NVE wrapping text", text_style(16.0f), 40.0f);
+  const DwMeasureSpec base{};
+  DwMeasureSpec s32 = base;
+  s32.font_size = 32.0f;
+  DwMeasureSpec sbold = base;
+  sbold.font_weight = 800u;
+  DwMeasureSpec shuge = base;
+  shuge.font_size = 1.0e30f;
+  const NveIntrinsicSize regular = dw_measure(m, "Hello NVE", base, kInf);
+  const NveIntrinsicSize big = dw_measure(m, "Hello NVE", s32, kInf);
+  const NveIntrinsicSize bold = dw_measure(m, "Hello NVE", sbold, kInf);
+  const NveIntrinsicSize wrapped = dw_measure(m, "Hello NVE wrapping text", base, 40.0f);
   NVE_CHECK(regular.width > 0.0f && regular.height > 0.0f);
   NVE_CHECK(big.width > regular.width * 1.5f && big.height > regular.height);
   NVE_CHECK(bold.width >= regular.width);
   NVE_CHECK(wrapped.width <= 40.0f && wrapped.height > regular.height * 1.5f);
-  NVE_CHECK(m.measure("", text_style(16.0f), kInf).width == 0.0f);
-  NVE_CHECK(m.measure("x", text_style(1.0e30f), 1.0e30f).width > 0.0f);  // huge sizes clamp, never overflow
+  NVE_CHECK(dw_measure(m, "", base, kInf).width == 0.0f);
+  NVE_CHECK(dw_measure(m, "x", shuge, 1.0e30f).width > 0.0f);  // huge sizes clamp, never overflow
   float w = 0.0f, ht = 0.0f;
   const std::string_view text = "\xC3\xA9t\xC3\xA9";  // UTF-8 through the C trampoline
-  const NveRuntimeTextStyle base = text_style(16.0f);
-  DirectWriteTextMeasurer::measure_trampoline(&m, str_slice(text), &base, kInf, &w, &ht);
+  NveTextRun tr = nve::host::make_text_run(0u, static_cast<uint32_t>(text.size()), 16.0f, 400u);
+  NveTextParagraphView tpv = nve::host::make_single_run_paragraph(text, &tr);
+  DirectWriteTextMeasurer::measure_trampoline(&m, &tpv, kInf, &w, &ht);
   NVE_CHECK(w > 0.0f && ht > 0.0f);
 
   // The node's typography reaches DirectWrite exactly as the painter applies it.
   constexpr std::string_view kNarrow = "iiiiiiiiiiiiiiii";
-  NveRuntimeTextStyle mono = base;
-  mono.font_family = str_slice("NoSuchFontNve, monospace");  // first installed: Consolas
-  NVE_CHECK(m.measure(kNarrow, mono, kInf).width > m.measure(kNarrow, base, kInf).width * 1.5f);
-  NveRuntimeTextStyle spaced = base;
+  DwMeasureSpec mono = base;
+  mono.font_family = "NoSuchFontNve, monospace";  // first installed: Consolas
+  NVE_CHECK(dw_measure(m, kNarrow, mono, kInf).width > dw_measure(m, kNarrow, base, kInf).width * 1.5f);
+  DwMeasureSpec spaced = base;
   spaced.letter_spacing = 3.0f;
-  NVE_CHECK(m.measure(kNarrow, spaced, kInf).width > m.measure(kNarrow, base, kInf).width + 30.0f);
+  NVE_CHECK(dw_measure(m, kNarrow, spaced, kInf).width > dw_measure(m, kNarrow, base, kInf).width + 30.0f);
   const std::string_view sentence = "Hello wrapping text that is long";
-  const NveIntrinsicSize one_line = m.measure(sentence, base, kInf);
-  NveRuntimeTextStyle nowrap = base;
+  const NveIntrinsicSize one_line = dw_measure(m, sentence, base, kInf);
+  DwMeasureSpec nowrap = base;
   nowrap.white_space = NVE_WHITE_SPACE_NO_WRAP;
-  NVE_CHECK(m.measure(sentence, nowrap, 60.0f).height == one_line.height);
-  const NveIntrinsicSize min_content = m.measure(sentence, base, 0.0f);
+  NVE_CHECK(dw_measure(m, sentence, nowrap, 60.0f).height == one_line.height);
+  const NveIntrinsicSize min_content = dw_measure(m, sentence, base, 0.0f);
   NVE_CHECK(min_content.width > 0.0f && min_content.width < one_line.width && min_content.height > one_line.height);
-  // CSS Text 3 min-content parity across `Word`, `BreakWord`, `Anywhere`, `BreakAll`, and `None`.
   constexpr std::string_view kPhrase = "considerably long";
-  const float full_w = m.measure(kPhrase, base, kInf).width;
-  const float word_w = m.measure("considerably", base, kInf).width;
-  const float word_h = m.measure("considerably", base, kInf).height;
-  const NveIntrinsicSize mc_word = m.measure(kPhrase, base, 0.0f);
-  NveRuntimeTextStyle break_word = base;
+  const float full_w = dw_measure(m, kPhrase, base, kInf).width;
+  const float word_w = dw_measure(m, "considerably", base, kInf).width;
+  const float word_h = dw_measure(m, "considerably", base, kInf).height;
+  const NveIntrinsicSize mc_word = dw_measure(m, kPhrase, base, 0.0f);
+  DwMeasureSpec break_word = base;
   break_word.overflow_wrap = NVE_OVERFLOW_WRAP_BREAK_WORD;
-  const NveIntrinsicSize mc_break_word = m.measure(kPhrase, break_word, 0.0f);
-  NveRuntimeTextStyle word_break_word = base;
+  const NveIntrinsicSize mc_break_word = dw_measure(m, kPhrase, break_word, 0.0f);
+  DwMeasureSpec word_break_word = base;
   word_break_word.word_break = NVE_WORD_BREAK_BREAK_WORD;
-  const NveIntrinsicSize mc_wb_word = m.measure(kPhrase, word_break_word, 0.0f);
-  NveRuntimeTextStyle anywhere = base;
+  const NveIntrinsicSize mc_wb_word = dw_measure(m, kPhrase, word_break_word, 0.0f);
+  DwMeasureSpec anywhere = base;
   anywhere.overflow_wrap = NVE_OVERFLOW_WRAP_ANYWHERE;
-  const NveIntrinsicSize mc_anywhere = m.measure(kPhrase, anywhere, 0.0f);
-  NveRuntimeTextStyle break_all = base;
+  const NveIntrinsicSize mc_anywhere = dw_measure(m, kPhrase, anywhere, 0.0f);
+  DwMeasureSpec break_all = base;
   break_all.word_break = NVE_WORD_BREAK_BREAK_ALL;
-  const NveIntrinsicSize mc_break_all = m.measure(kPhrase, break_all, 0.0f);
-  NveRuntimeTextStyle pre = base;
+  const NveIntrinsicSize mc_break_all = dw_measure(m, kPhrase, break_all, 0.0f);
+  DwMeasureSpec pre = base;
   pre.white_space = NVE_WHITE_SPACE_PRE;
   NVE_CHECK(std::fabs(mc_word.width - word_w) <= 1.0f);
   NVE_CHECK(std::fabs(mc_break_word.width - word_w) <= 1.0f);
-  // At a positive narrow width, `overflow-wrap: break-word` emergency-breaks onto multiple lines
-  // while `normal` (`Word`) keeps the single over-long word on one line.
-  const NveIntrinsicSize narrow_normal = m.measure("considerably", base, 30.0f);
-  const NveIntrinsicSize narrow_break_word = m.measure("considerably", break_word, 30.0f);
+  const NveIntrinsicSize narrow_normal = dw_measure(m, "considerably", base, 30.0f);
+  const NveIntrinsicSize narrow_break_word = dw_measure(m, "considerably", break_word, 30.0f);
   NVE_CHECK(narrow_normal.height <= word_h + 1.0f);
   NVE_CHECK(narrow_break_word.width <= 30.0f && narrow_break_word.height > word_h * 1.5f);
   NVE_CHECK(mc_wb_word.width > 0.0f && mc_wb_word.width < word_w);
   NVE_CHECK(mc_anywhere.width > 0.0f && mc_anywhere.width < word_w);
   NVE_CHECK(mc_break_all.width > 0.0f && mc_break_all.width < word_w);
-  NVE_CHECK(std::fabs(m.measure(kPhrase, nowrap, 0.0f).width - full_w) <= 1.0f);
-  NVE_CHECK(std::fabs(m.measure(kPhrase, pre, 0.0f).width - full_w) <= 1.0f);
-  NveRuntimeTextStyle tall = base;
+  NVE_CHECK(std::fabs(dw_measure(m, kPhrase, nowrap, 0.0f).width - full_w) <= 1.0f);
+  NVE_CHECK(std::fabs(dw_measure(m, kPhrase, pre, 0.0f).width - full_w) <= 1.0f);
+  DwMeasureSpec tall = base;
   tall.line_height = 250.0f;
   tall.line_height_unit = NVE_LINE_HEIGHT_PERCENT;  // 40pt lines
-  NVE_CHECK(std::fabs(m.measure("a\nb", tall, kInf).height - 80.0f) <= 1.0f);
+  NVE_CHECK(std::fabs(dw_measure(m, "a\nb", tall, kInf).height - 80.0f) <= 1.0f);
   tall.max_lines = 1u;
-  NVE_CHECK(std::fabs(m.measure(sentence, tall, 60.0f).height - 40.0f) <= 1.0f);
+  NVE_CHECK(std::fabs(dw_measure(m, sentence, tall, 60.0f).height - 40.0f) <= 1.0f);
   TextPaint clamped;
   clamped.max_lines = 1u;
   IDWriteTextLayout* layout = m.create_layout("one two three four five six", clamped, 40.0f, 0.0f);

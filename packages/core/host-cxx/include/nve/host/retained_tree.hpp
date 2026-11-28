@@ -133,7 +133,7 @@ class RetainedTree {
     if (full) {
       users_.reset();  // every live view re-registers below; stale epochs' ids are dropped
       for (uint32_t i = 0; i < entries_.size(); ++i) {
-        const NveNodeRow* row = scene.is_live(i) ? scene.row(i) : nullptr;
+        const NveNodeRow* row = (scene.is_live(i) && !scene.is_inline(i)) ? scene.row(i) : nullptr;
         if (entries_[i].live && (row == nullptr || node_generation(entries_[i].id) != row->generation)) {
           destroy(i, adapter);
         }
@@ -145,7 +145,16 @@ class RetainedTree {
         if (i < entries_.size() && entries_[i].live && entries_[i].id == id) destroy(i, adapter);
       }
       for (const uint32_t i : scene.dirty_indices()) {
-        if (i < entries_.size() && scene.is_live(i)) work_.push_back(i);
+        if (i >= entries_.size()) continue;
+        if (scene.is_live(i) && !scene.is_inline(i)) {
+          work_.push_back(i);
+        } else if (entries_[i].live) {
+          // A box node that transitioned into an inline run keeps its slot live without a removed_id:
+          // destroy its stale native view and relink its parent.
+          const uint32_t parent = scene.row(i) != nullptr ? scene.row(i)->parent : 0u;
+          destroy(i, adapter);
+          if (parent != 0u) relink_.push_back(node_index(parent));
+        }
       }
     }
 
@@ -157,7 +166,8 @@ class RetainedTree {
         users_.for_each_user(id, [&](uint32_t i) { resource_work_.push_back(i); });
       }
       for (const uint32_t i : resource_work_) {
-        if (i < entries_.size() && entries_[i].live && entries_[i].stamp != epoch_ && scene.is_live(i)) {
+        if (i < entries_.size() && entries_[i].live && entries_[i].stamp != epoch_ && scene.is_live(i) &&
+            !scene.is_inline(i)) {
           visit(scene, tables, adapter, i);
         }
       }
@@ -166,12 +176,16 @@ class RetainedTree {
     // Inherited typography: a changed resolved style re-renders descendants until it stops changing.
     for (size_t q = 0; q < cascade_.size(); ++q) {
       const uint32_t i = cascade_[q];
-      if (i < entries_.size() && entries_[i].stamp != epoch_ && scene.is_live(i)) visit(scene, tables, adapter, i);
+      if (i < entries_.size() && entries_[i].stamp != epoch_ && scene.is_live(i) && !scene.is_inline(i)) {
+        visit(scene, tables, adapter, i);
+      }
     }
     cascade_.clear();
     if (!full) {
       for (const uint32_t i : scene.moved_indices()) {
-        if (i < entries_.size() && entries_[i].stamp != epoch_ && scene.is_live(i)) move(scene, tables, adapter, i);
+        if (i < entries_.size() && entries_[i].stamp != epoch_ && scene.is_live(i) && !scene.is_inline(i)) {
+          move(scene, tables, adapter, i);
+        }
       }
     }
     // Children of every dirty node, plus the parents of views (re)created under a clean parent.
@@ -320,7 +334,7 @@ class RetainedTree {
     users_.set(i, node_resources(adapter, node));
     store_applied(e, style);
     ++updated_;
-    if (style_changed) {
+    if (style_changed && !node.paragraph.has_value()) {
       for (const uint32_t child : node.children) cascade_.push_back(node_index(child));  // bounds-checked on pop
     }
   }
@@ -343,13 +357,15 @@ class RetainedTree {
   /// Hands live node `i`'s child views to the adapter (`relink_` may name dead or recycled slots).
   void sync_children(const SceneReader& scene, const SceneTables& tables, Adapter& adapter, uint32_t i) {
     Entry& e = entries_[i];
-    if (!e.live || !scene.is_live(i)) return;
+    if (!e.live || !scene.is_live(i) || scene.is_inline(i)) return;
     const std::optional<NodeGeometry> g = read_geometry(scene, tables, i);
     if (!g || g->id != e.id) return;
     kids_.clear();
-    const std::span<const uint32_t> children = scene.node_children(i).value_or(std::span<const uint32_t>());
-    for (const uint32_t child : children) {
-      if (Handle* h = find(child)) kids_.push_back(h);
+    if (scene.paragraph_of(i) == nullptr) {
+      const std::span<const uint32_t> children = scene.node_children(i).value_or(std::span<const uint32_t>());
+      for (const uint32_t child : children) {
+        if (Handle* h = find(child)) kids_.push_back(h);
+      }
     }
     adapter.set_children(*g, i == kRootIndex ? nullptr : &e.handle, std::span<Handle* const>(kids_));
   }

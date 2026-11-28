@@ -54,7 +54,7 @@ impl Drop for SceneReadGuard<'_> {
 /// # Threading Contract
 /// - **Owner-thread only**: mutating, layout, and app/pairing operations (`attach_app`,
 ///   `detach_app`, `pair_connect`, `pair_disconnect`, `add_tick_hook`, `set_viewport`,
-///   `swap_layout_engine`, `set_text_measurer`, `set_props`, `drain_emitted_events`,
+///   `swap_layout_engine`, `set_paragraph_measurer`, `set_props`, `drain_emitted_events`,
 ///   `snapshot_state`, `restore_state`, `submit_nve2`, `tick`, `dispatch_events`, `apply_hot_patch`,
 ///   `hit_test`, `hit_test_interaction`, `scroll_by`, and FFI `destroy`) MUST execute on the
 ///   thread that created the runtime. Cross-thread calls fail with [`RuntimeError::InvalidArg`].

@@ -10,7 +10,7 @@ use nve_tables::interaction::{
 };
 use nve_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
 use nve_tables::tables::{
-    InputKind, Interaction, PointerCaptureMode, StateRules, StateRulesView, TextInput,
+    InputKind, Interaction, Link, PointerCaptureMode, StateRules, StateRulesView, TextInput,
     is_node_display_none, paint_of_box,
 };
 
@@ -85,7 +85,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let has_visible_input = store
             .try_row::<TextInput>(id)
             .is_some_and(|t| t.input_kind() != InputKind::Hidden);
-        has_inter || has_visible_input || self.interaction.is_disabled(id)
+        has_inter || has_visible_input || store.has::<Link>(id) || self.interaction.is_disabled(id)
     }
 
     /// Hit-tests `(x, y)` in reverse paint order for the deepest interaction-eligible node.
@@ -148,6 +148,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .is_some_and(|t| t.input_kind() != InputKind::Hidden);
         let base = if base_cursor == CursorKind::Auto && has_visible_input {
             CursorKind::Text
+        } else if base_cursor == CursorKind::Auto && store.has::<Link>(id) {
+            CursorKind::Pointer
         } else {
             base_cursor
         };
@@ -237,8 +239,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         target: Option<NodeId>,
     ) -> &[NodeId] {
         self.bump_interaction_epoch();
-        self.interaction
-            .pointer_move_with(target, |id| store.parent(id))
+        let _ = self
+            .interaction
+            .pointer_move_with(target, |id| store.parent(id));
+        let dirty = self.interaction.last_dirty();
+        if !dirty.is_empty() {
+            let _ = self
+                .layout
+                .sync_interaction_paragraphs(store, &self.interaction, dirty);
+        }
+        self.interaction.last_dirty()
     }
 
     /// Zero-alloc ancestor-chain pointer down against `store`.
@@ -249,8 +259,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         target: Option<NodeId>,
     ) -> &[NodeId] {
         self.bump_interaction_epoch();
-        self.interaction
-            .pointer_down_with(target, |id| store.parent(id))
+        let _ = self
+            .interaction
+            .pointer_down_with(target, |id| store.parent(id));
+        let dirty = self.interaction.last_dirty();
+        if !dirty.is_empty() {
+            let _ = self
+                .layout
+                .sync_interaction_paragraphs(store, &self.interaction, dirty);
+        }
+        self.interaction.last_dirty()
     }
 
     /// Zero-alloc ancestor-chain pointer up against `store`, returning `(clicked_node, dirty)`.
@@ -261,8 +279,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         target: Option<NodeId>,
     ) -> (Option<NodeId>, &[NodeId]) {
         self.bump_interaction_epoch();
-        self.interaction
-            .pointer_up_with(target, |id| store.parent(id))
+        let (clicked, _) = self
+            .interaction
+            .pointer_up_with(target, |id| store.parent(id));
+        let dirty = self.interaction.last_dirty();
+        if !dirty.is_empty() {
+            let _ = self
+                .layout
+                .sync_interaction_paragraphs(store, &self.interaction, dirty);
+        }
+        (clicked, self.interaction.last_dirty())
     }
 
     /// Zero-alloc pointer leave (preserves active capture).
@@ -272,11 +298,37 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.interaction.pointer_leave_slice()
     }
 
+    /// Zero-alloc pointer leave against `store`, syncing any affected inline paragraphs.
+    #[inline]
+    pub fn pointer_leave_in_store(&mut self, store: &NodeStore) -> &[NodeId] {
+        let _ = self.interaction.pointer_leave_slice();
+        let dirty = self.interaction.last_dirty();
+        if !dirty.is_empty() {
+            let _ = self
+                .layout
+                .sync_interaction_paragraphs(store, &self.interaction, dirty);
+        }
+        self.interaction.last_dirty()
+    }
+
     /// Zero-alloc pointer cancel (clears capture, active, and hover).
     #[inline]
     pub fn pointer_cancel_slice(&mut self) -> &[NodeId] {
         self.bump_interaction_epoch();
         self.interaction.pointer_cancel_slice()
+    }
+
+    /// Zero-alloc pointer cancel against `store`, syncing any affected inline paragraphs.
+    #[inline]
+    pub fn pointer_cancel_in_store(&mut self, store: &NodeStore) -> &[NodeId] {
+        let _ = self.interaction.pointer_cancel_slice();
+        let dirty = self.interaction.last_dirty();
+        if !dirty.is_empty() {
+            let _ = self
+                .layout
+                .sync_interaction_paragraphs(store, &self.interaction, dirty);
+        }
+        self.interaction.last_dirty()
     }
 
     /// Zero-alloc focus update with explicit modality (`Pointer` vs `Keyboard`).
@@ -288,6 +340,24 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     ) -> &[NodeId] {
         self.bump_interaction_epoch();
         self.interaction.set_focus(node_id, modality)
+    }
+
+    /// Zero-alloc focus update against `store`, syncing any affected inline paragraphs.
+    #[inline]
+    pub fn set_focus_in_store(
+        &mut self,
+        store: &NodeStore,
+        node_id: Option<NodeId>,
+        modality: FocusModality,
+    ) -> &[NodeId] {
+        let _ = self.interaction.set_focus(node_id, modality);
+        let dirty = self.interaction.last_dirty();
+        if !dirty.is_empty() {
+            let _ = self
+                .layout
+                .sync_interaction_paragraphs(store, &self.interaction, dirty);
+        }
+        self.interaction.last_dirty()
     }
 
     #[inline]

@@ -276,6 +276,12 @@ impl WebBackend {
                         push_text_escaped(txt, out);
                     }
                 } else {
+                    if let Some(tc) = store.try_row::<TextContent>(id) {
+                        let txt = tc.text();
+                        if !txt.is_empty() {
+                            push_text_escaped(txt, out);
+                        }
+                    }
                     for &cid in store.children(id) {
                         self.emit_ssr_node(store, cid, root_hash, sheet, out, stream.as_deref_mut())?;
                     }

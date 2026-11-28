@@ -188,12 +188,15 @@ class NveGtkHost {
   void set_surface_size(float width, float height, float scale_factor = 0.0f);
   void sync_surface_size_from_widget();
   void attach_window_resize(GtkWindow* window);
-  /// Pango measurement of `text` with exactly what a label paints (`build_css_rule` + the
-  /// label's wrap / lines / ellipsize): family, size, weight, style, letter spacing, line
-  /// height, and `white-space`; also the runtime's text measurer. `max_width` is INFINITY when
+  /// Pango measurement of an attributed paragraph (`NveTextParagraphView`) with per-run font
+  /// family, size, weight, style, letter spacing, and line height, plus paragraph `white-space` and
+  /// `max_lines`; also the runtime's paragraph measurer. `max_width` is INFINITY when
   /// unconstrained (`0` measures min-content).
-  [[nodiscard]] NveIntrinsicSize measure_text(std::string_view text, const NveRuntimeTextStyle& style,
-                                              float max_width = std::numeric_limits<float>::infinity()) const;
+  [[nodiscard]] NveIntrinsicSize measure_paragraph(const NveTextParagraphView& para,
+                                                   float max_width = std::numeric_limits<float>::infinity()) const;
+  /// Pango hit-test of an attributed paragraph at paragraph-local `(x, y)` inside `box_width`;
+  /// returns the hit run's `NodeId`, or `0` on miss / trailing whitespace / `HIDDEN` run.
+  [[nodiscard]] uint32_t hit_test_paragraph(const NveTextParagraphView& para, float box_width, float x, float y) const;
 
   // --- Introspection ------------------------------------------------------------------------
   [[nodiscard]] std::optional<GtkNodeSemantics> accessibility_info_for_node_id(uint32_t node_id) const;
@@ -294,8 +297,15 @@ class NveGtkHost {
   static gboolean on_tick(GtkWidget* widget, GdkFrameClock* clock, gpointer user_data);
   static void on_window_size_notify(GObject* object, GParamSpec* pspec, gpointer user_data);
   static void on_window_destroy(GtkWidget* widget, gpointer user_data);
-  static void measure_trampoline(void* ctx, NveStrSlice text, const NveRuntimeTextStyle* style, float max_width,
+  static void measure_trampoline(void* ctx, const NveTextParagraphView* para, float max_width,
                                  float* out_width, float* out_height);
+  static uint32_t hit_test_trampoline(void* ctx, const NveTextParagraphView* para, float box_width, float x, float y);
+  /// Configures `measure_layout_` for `para` at `max_width` (`false` when empty).
+  [[nodiscard]] bool configure_measure_layout(const NveTextParagraphView& para, float max_width) const;
+  /// Builds a `PangoAttrList` for `para` (`for_paint`: includes colors, backgrounds, decorations,
+  /// and `HIDDEN` transparency). Caller owns the returned list via `pango_attr_list_unref`.
+  [[nodiscard]] PangoAttrList* build_paragraph_attrs(PangoContext* ctx, const NveTextParagraphView& para,
+                                                     bool for_paint) const;
   /// Payload of published resource `id` of `kind` (empty when absent); valid only while
   /// `sync_views` holds the scene.
   [[nodiscard]] std::span<const uint8_t> scene_resource(uint32_t id, host::Key64 kind) const noexcept;

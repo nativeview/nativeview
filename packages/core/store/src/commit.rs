@@ -4,10 +4,52 @@
 use nve_abi::table::effect;
 
 use crate::changes::ChangeSet;
-use crate::id::NodeId;
-use crate::store::{CHILDREN_DIRTY, CREATED, IN_FREE, LIVE, PENDING_FREE, RETIRED};
+use crate::id::{IndexVec, NodeId, NodeIndex, TableSet};
+use crate::store::{
+    NodeRow, NodeStore, CHILDREN_DIRTY, CREATED, DEAD_IN_FREE, DEAD_MASK, DEAD_PENDING_FREE,
+    DEAD_RETIRED, INLINE, LIVE,
+};
 use crate::table::TableSlot;
 use crate::tx::Transaction;
+
+/// `true` when `row` establishes an inline formatting context (carries an `INLINE_CONTEXT` table
+/// such as `TextContent` and does not carry a `NO_INLINE_CONTEXT` replaced-host table such as
+/// `TextInput` or `Image`). Independent of `primary_slot` so `Link` + `TextContent` boxes work.
+#[inline(always)]
+pub(crate) fn row_establishes_inline_context(
+    row: &NodeRow,
+    inline_slots: TableSet,
+    non_inline_slots: TableSet,
+) -> bool {
+    (row.tables.0 & inline_slots.0) != 0 && (row.tables.0 & non_inline_slots.0) == 0
+}
+
+#[inline]
+fn has_inline_ancestor(
+    nodes: &IndexVec<NodeIndex, NodeRow>,
+    inline_slots: TableSet,
+    non_inline_slots: TableSet,
+    index: NodeIndex,
+) -> bool {
+    let mut cur = nodes[index].parent;
+    let limit = nodes.len();
+    let mut hops = 0usize;
+    while !cur.is_null() && hops < limit {
+        let p_idx = cur.node_index();
+        let Some(prow) = nodes.get(p_idx) else {
+            break;
+        };
+        if (prow.flags & LIVE) == 0 || prow.generation != cur.generation() {
+            break;
+        }
+        if row_establishes_inline_context(prow, inline_slots, non_inline_slots) {
+            return true;
+        }
+        cur = prow.parent;
+        hops += 1;
+    }
+    false
+}
 
 impl Transaction<'_> {
     /// Closes the frame: refills `changes` in place (zero steady-state allocations) and clears all
@@ -120,6 +162,8 @@ impl Transaction<'_> {
             changes.pop_empty_table();
         }
 
+        s.sync_inline_flags(changes);
+
         let res = &mut s.resources;
         changes
             .resources_defined
@@ -144,15 +188,164 @@ impl Transaction<'_> {
 
         for index in s.pending_free.drain(..) {
             let row = &mut s.nodes[index];
-            if row.flags & LIVE == 0 && row.flags & PENDING_FREE != 0 {
+            if row.flags & LIVE == 0 && (row.flags & DEAD_MASK) == DEAD_PENDING_FREE {
                 if row.generation == u8::MAX {
                     // Permanently retire slot at generation 255 to prevent 8-bit ABA wraparound.
-                    row.flags = RETIRED;
+                    row.flags = DEAD_RETIRED;
                 } else {
                     row.generation += 1;
-                    row.flags = IN_FREE;
+                    row.flags = DEAD_IN_FREE;
                     s.free.push_back(index);
                 }
+            }
+        }
+    }
+}
+
+impl NodeStore {
+    /// Propagates updated `INLINE` bits down from `(parent_idx, child_want)` through `inline_stack`
+    /// with zero heap allocations once warm. Stops descending whenever a child already matches.
+    fn drain_inline_stack(&mut self) {
+        let inline_slots = self.inline_context_slots;
+        let non_inline_slots = self.non_inline_context_slots;
+        while let Some((parent_idx, child_want)) = self.inline_stack.pop() {
+            let span = self.nodes[parent_idx].children;
+            let len = span.len as usize;
+            let off = span.off as usize;
+            for k in 0..len {
+                let cid = self.children.data()[off + k];
+                let cidx = cid.node_index();
+                let crow = &mut self.nodes[cidx];
+                if (crow.flags & LIVE) == 0 || crow.generation != cid.generation() {
+                    continue;
+                }
+                let was_inline = (crow.flags & INLINE) != 0;
+                if was_inline != child_want {
+                    if child_want {
+                        crow.flags |= INLINE;
+                    } else {
+                        crow.flags &= !INLINE;
+                    }
+                    if crow.children.len > 0 {
+                        let next_want = child_want
+                            || row_establishes_inline_context(crow, inline_slots, non_inline_slots);
+                        self.inline_stack.push((cidx, next_want));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Deterministically updates `NVE_NODE_ROW_FLAG_INLINE` for every node affected by `changes`
+    /// (O(dirty + flipped subtree), zero steady-state allocations, bit-identical across NVE2).
+    pub(crate) fn sync_inline_flags(&mut self, changes: &ChangeSet) {
+        let inline_slots = self.inline_context_slots;
+        let non_inline_slots = self.non_inline_context_slots;
+        if inline_slots.is_empty() {
+            return;
+        }
+        self.inline_stack.clear();
+
+        // 1. Newly created nodes: compute exact ancestor-derived `INLINE`.
+        for &id in &changes.created {
+            let idx = id.node_index();
+            let Some(row) = self.nodes.get(idx) else {
+                continue;
+            };
+            if (row.flags & LIVE) == 0 || row.generation != id.generation() {
+                continue;
+            }
+            let want = has_inline_ancestor(&self.nodes, inline_slots, non_inline_slots, idx);
+            let row = &mut self.nodes[idx];
+            if ((row.flags & INLINE) != 0) != want {
+                if want {
+                    row.flags |= INLINE;
+                } else {
+                    row.flags &= !INLINE;
+                }
+                if row.children.len > 0 {
+                    let child_want = want
+                        || row_establishes_inline_context(row, inline_slots, non_inline_slots);
+                    self.inline_stack.push((idx, child_want));
+                }
+            }
+        }
+        self.drain_inline_stack();
+
+        // 2. Parents whose child list changed: check every direct child (covers attach/reparent).
+        for &parent in &changes.children {
+            let pidx = parent.node_index();
+            let Some(prow) = self.nodes.get(pidx) else {
+                continue;
+            };
+            if (prow.flags & LIVE) == 0 || prow.generation != parent.generation() {
+                continue;
+            }
+            let self_inline =
+                has_inline_ancestor(&self.nodes, inline_slots, non_inline_slots, pidx);
+            let prow = &mut self.nodes[pidx];
+            if self_inline {
+                prow.flags |= INLINE;
+            } else {
+                prow.flags &= !INLINE;
+            }
+            if prow.children.len > 0 {
+                let child_want = self_inline
+                    || row_establishes_inline_context(prow, inline_slots, non_inline_slots);
+                self.inline_stack.push((pidx, child_want));
+            }
+        }
+        self.drain_inline_stack();
+
+        // 3. Touched nodes: detached inline subtrees (`parent == NULL`) and existing parents whose
+        //    `INLINE_CONTEXT` / `NO_INLINE_CONTEXT` table attachment changed without child edits.
+        for &id in &changes.touched {
+            let idx = id.node_index();
+            let Some(row) = self.nodes.get(idx) else {
+                continue;
+            };
+            if (row.flags & LIVE) == 0 || row.generation != id.generation() {
+                continue;
+            }
+            if row.parent.is_null() && (row.flags & INLINE) != 0 {
+                let row = &mut self.nodes[idx];
+                row.flags &= !INLINE;
+                if row.children.len > 0 {
+                    let child_want =
+                        row_establishes_inline_context(row, inline_slots, non_inline_slots);
+                    self.inline_stack.push((idx, child_want));
+                }
+            } else if row.children.len > 0 {
+                let child_want = (row.flags & INLINE) != 0
+                    || row_establishes_inline_context(row, inline_slots, non_inline_slots);
+                let first_cid = self.children.data()[row.children.off as usize];
+                if let Some(first_row) = self.nodes.get(first_cid.node_index())
+                    && (first_row.flags & LIVE) != 0
+                    && ((first_row.flags & INLINE) != 0) != child_want
+                {
+                    self.inline_stack.push((idx, child_want));
+                }
+            }
+        }
+        self.drain_inline_stack();
+    }
+
+    /// Recomputes `INLINE` across all live nodes (called only when `set_realization_order` changes).
+    pub(crate) fn recompute_all_inline_flags(&mut self) {
+        let inline_slots = self.inline_context_slots;
+        let non_inline_slots = self.non_inline_context_slots;
+        let n = self.nodes.len();
+        for i in 1..n {
+            let idx = NodeIndex(i as u32);
+            if (self.nodes[idx].flags & LIVE) == 0 {
+                continue;
+            }
+            let want = !inline_slots.is_empty()
+                && has_inline_ancestor(&self.nodes, inline_slots, non_inline_slots, idx);
+            if want {
+                self.nodes[idx].flags |= INLINE;
+            } else {
+                self.nodes[idx].flags &= !INLINE;
             }
         }
     }

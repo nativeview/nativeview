@@ -148,7 +148,7 @@ impl A11yGeometryProvider for SkiaA11yGeometry<'_> {
         if self.backend.is_node_display_none_effective(store, id) {
             return true;
         }
-        if self.backend.is_node_display_contents_effective(store, id) {
+        if self.backend.is_node_display_contents_effective(store, id) || store.is_inline(id) {
             return false;
         }
         self.root_has_layout && self.backend.layout_tree().layout_of(id).is_none()
@@ -157,6 +157,22 @@ impl A11yGeometryProvider for SkiaA11yGeometry<'_> {
     #[inline]
     fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
         self.backend.is_node_display_contents_effective(store, id)
+    }
+
+    #[inline]
+    fn inline_node_bounds(&self, paragraph_id: NodeId, inline_id: NodeId) -> Option<LayoutRect> {
+        self.backend
+            .inline_node_bounds(self.store, paragraph_id, inline_id)
+    }
+
+    #[inline]
+    fn paragraph_text(&self, paragraph_id: NodeId) -> Option<&str> {
+        self.backend.paragraph_text(self.store, paragraph_id)
+    }
+
+    #[inline]
+    fn owner_paragraph(&self, id: NodeId) -> Option<NodeId> {
+        self.backend.owner_paragraph(id)
     }
 }
 

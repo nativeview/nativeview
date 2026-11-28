@@ -40,11 +40,57 @@ final class RuntimeSceneTest {
     static void run(Check c) {
         nodes(c);
         tablesAndText(c);
+        paragraphs(c);
         semantics(c);
         deltasAndScroll(c);
         rejects(c);
         detach(c);
         steadyState(c);
+    }
+
+    static void paragraphs(Check c) {
+        final PackedSceneBuilder b = new PackedSceneBuilder(5, 1L, 1)
+                .node(2, 1, 0, 0, 200, 40)
+                .node(3, 2, 0, 0, 0, 0).inline(3)
+                .paragraph(2,
+                        new PackedSceneBuilder.RunSpec("h\u00e9", 2, 0xFF112233, 0, 16f, 0.5f, 22f, "Inter", 400, 1, 0, 0, 0, 0),
+                        new PackedSceneBuilder.RunSpec(" bold", 3, 0xFF0000FF, 0xFFEEEEEE, 20f, 0f, 0f, "", 700, 0, 1, 1, 0, 1));
+        final SceneReader s = b.attach(new SceneReader());
+        c.that(!s.isInline(2) && s.isInline(3), "inline flag");
+        final int slot = s.paragraphSlot(2);
+        c.eq(slot, 0, "paragraph slot");
+        c.eq(s.paragraphSlot(3), -1, "inline child is not paragraph root");
+        c.eq(s.paragraphSlot(4), -1, "dead slot has no paragraph");
+        c.that("h\u00e9 bold".equals(s.paragraphText(slot)), "multi-run paragraph text");
+        final ParagraphSlabs p = s.paragraphs();
+        c.eq(p.runCount(slot), 2, "run count");
+        final int r0 = p.runOffset(slot);
+        c.that("h\u00e9".equals(p.runText(slot, r0)) && "Inter".equals(p.runFontFamily(r0)), "run 0 text + font");
+        c.that(" bold".equals(p.runText(slot, r0 + 1)) && p.runFontWeight(r0 + 1) == 700 && p.runColor(r0 + 1) == 0xFF0000FF,
+                "run 1 text + style");
+
+        // Owner mismatch yields -1 from paragraphSlot().
+        final long[] mh = b.header();
+        final ByteBuffer[] ms = b.slabs();
+        ms[S_PARAGRAPHS].putInt(dev.nve.host.generated.NveRuntimeAbi.PARAGRAPH_SPAN_OFFSET_OWNER_NODE_ID, (9 << 24) | 2);
+        c.eq(new SceneReader().attach(mh, ms).paragraphSlot(2), -1, "owner mismatch yields -1");
+
+        // Malformed paragraph slabs rejected at attach.
+        c.that(reject(c, b, (h, sl) -> sl[S_NODE_TO_PARAGRAPH].putInt(2 * 4, 1), "oob paragraph slot")
+                == SceneException.Kind.INVALID_PARAGRAPH, "oob mapping");
+        c.that(reject(c, b, (h, sl) -> {
+            sl[S_PARAGRAPH_RUNS].putInt(dev.nve.host.generated.NveRuntimeAbi.TEXT_RUN_OFFSET_TEXT_LEN, 2);
+            sl[S_PARAGRAPH_RUNS].putInt(dev.nve.host.generated.NveRuntimeAbi.SIZEOF_TEXT_RUN
+                    + dev.nve.host.generated.NveRuntimeAbi.TEXT_RUN_OFFSET_TEXT_OFF, 2);
+            sl[S_PARAGRAPH_RUNS].putInt(dev.nve.host.generated.NveRuntimeAbi.SIZEOF_TEXT_RUN
+                    + dev.nve.host.generated.NveRuntimeAbi.TEXT_RUN_OFFSET_TEXT_LEN, 6);
+        }, "mid-utf8 run split") == SceneException.Kind.INVALID_PARAGRAPH, "mid-utf8 run");
+        c.that(reject(c, b, (h, sl) -> sl[S_PARAGRAPH_RUNS].putInt(
+                dev.nve.host.generated.NveRuntimeAbi.SIZEOF_TEXT_RUN
+                        + dev.nve.host.generated.NveRuntimeAbi.TEXT_RUN_OFFSET_TEXT_OFF, 4),
+                "gapped run") == SceneException.Kind.INVALID_PARAGRAPH, "gapped run");
+        c.that(reject(c, b, (h, sl) -> sl[S_PARAGRAPH_TEXT].put(0, (byte) 0xFF), "invalid utf8 paraText")
+                == SceneException.Kind.INVALID_UTF8, "invalid utf8 paragraphText");
     }
 
     static void semantics(Check c) {

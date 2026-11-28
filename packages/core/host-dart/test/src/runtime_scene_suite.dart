@@ -70,6 +70,10 @@ final class _Frame {
     List<TableReader>? tables,
     Uint32List? scroll,
     Uint32List? dirtyResources,
+    Uint32List? nodeToParagraph,
+    Uint32List? paragraphs,
+    Uint32List? paragraphRuns,
+    Uint8List? paragraphText,
   }) =>
       SceneReader(
         expectedSchema: _schema,
@@ -85,6 +89,10 @@ final class _Frame {
         tables: tables ?? [visual(), textTable()],
         scrollOffsets: scroll,
         dirtyResources: dirtyResources,
+        nodeToParagraph: nodeToParagraph,
+        paragraphs: paragraphs,
+        paragraphRuns: paragraphRuns,
+        paragraphText: paragraphText,
       );
 }
 
@@ -160,10 +168,73 @@ void _runResourceVersions(Check c) {
   c.eq((retired..sort()).join(','), ([r7b, r9]..sort()).join(','), 'new epoch retires every version');
 }
 
+void _runParagraphs(Check c, _Frame f) {
+  final owner2 = 2 | (5 << 24);
+  final paraText = Uint8List.fromList([0x68, 0xC3, 0xA9, 0x20, 0x62, 0x6F, 0x6C, 0x64]); // "hé bold" (8 B)
+  final fontText = Uint8List.fromList([0x49, 0x6E, 0x74, 0x65, 0x72, 0x2C, 0x68, 0xC3, 0xA9]); // "Inter,hé"
+  final n2p = Uint32List.fromList([paragraphNone, paragraphNone, 0, paragraphNone]);
+  final spans = Uint32List(paragraphSpanWords)
+    ..[0] = owner2
+    ..[1] = 0
+    ..[2] = paraText.length
+    ..[3] = 0
+    ..[4] = 2
+    ..[5] = 3;
+  final runs = Uint32List(2 * textRunWords);
+  final runsF = Float32List.sublistView(runs);
+  // run 0: "hé" (0..3), fontFamily "Inter" (0..5), 16pt, weight 400
+  runs[0] = 0; runs[1] = 3; runs[2] = owner2; runs[3] = 0xFF112233;
+  runsF[5] = 16.0; runs[8] = 0; runs[9] = 5; runs[10] = 400;
+  // run 1: " bold" (3..8), 20pt, weight 700, italic, underline
+  runs[textRunWords + 0] = 3; runs[textRunWords + 1] = 5; runs[textRunWords + 2] = owner2; runs[textRunWords + 3] = 0xFF0000FF;
+  runsF[textRunWords + 5] = 20.0; runs[textRunWords + 10] = 700 | (1 << 24); runs[textRunWords + 11] = 1;
+
+  final s = f.open(text: fontText, nodeToParagraph: n2p, paragraphs: spans, paragraphRuns: runs, paragraphText: paraText);
+  c.eq(s.paragraphSlot(2), 0, 'paragraph slot');
+  c.eq(s.paragraphSlot(1), -1, 'non-paragraph root');
+  c.eq(s.paragraphSlot(3), -1, 'dead node has no paragraph');
+  c.eq(s.paragraphText(0), 'hé bold', 'multi-run paragraph text');
+  final sp = s.paragraphSpan(0);
+  c.eq(sp.maxLines, 3, 'paragraph maxLines');
+  final rs = s.paragraphRuns(0);
+  c.eq(rs.length, 2, 'run count');
+  c.eq(s.runText(0, rs[0]), 'hé', 'run 0 text');
+  c.eq(s.runFontFamily(rs[0]), 'Inter', 'run 0 fontFamily');
+  c.eq(s.runText(0, rs[1]), ' bold', 'run 1 text');
+  c.that(rs[1].fontSize == 20.0 && rs[1].fontWeight == 700 && rs[1].fontStyle == 1 && rs[1].textDecoration == 1, 'run 1 style');
+
+  // Owner mismatch yields -1.
+  final wrongOwner = Uint32List.fromList(spans)..[0] = 2 | (6 << 24);
+  c.eq(f.open(text: fontText, nodeToParagraph: n2p, paragraphs: wrongOwner, paragraphRuns: runs, paragraphText: paraText).paragraphSlot(2),
+      -1, 'owner mismatch yields -1');
+
+  // Malformed paragraph slabs rejected at construction.
+  expectScene(c, SceneErrorKind.invalidParagraph,
+      () => f.open(text: fontText, nodeToParagraph: Uint32List.fromList([paragraphNone, paragraphNone, 1, paragraphNone]),
+          paragraphs: spans, paragraphRuns: runs, paragraphText: paraText), 'oob nodeToParagraph');
+  final splitRun = Uint32List.fromList(runs)..[1] = 2..[textRunWords] = 2..[textRunWords + 1] = 6;
+  expectScene(c, SceneErrorKind.invalidParagraph,
+      () => f.open(text: fontText, nodeToParagraph: n2p, paragraphs: spans, paragraphRuns: splitRun, paragraphText: paraText),
+      'mid-utf8 run split');
+  final gapRun = Uint32List.fromList(runs)..[textRunWords] = 4..[textRunWords + 1] = 4;
+  expectScene(c, SceneErrorKind.invalidParagraph,
+      () => f.open(text: fontText, nodeToParagraph: n2p, paragraphs: spans, paragraphRuns: gapRun, paragraphText: paraText),
+      'gapped run');
+  final badFf = Uint32List.fromList(runs)..[8] = 8..[9] = 1;
+  expectScene(c, SceneErrorKind.invalidParagraph,
+      () => f.open(text: fontText, nodeToParagraph: n2p, paragraphs: spans, paragraphRuns: badFf, paragraphText: paraText),
+      'mid-utf8 fontFamily');
+  final emptyWithRuns = Uint32List.fromList(spans)..[2] = 0;
+  expectScene(c, SceneErrorKind.invalidParagraph,
+      () => f.open(text: fontText, nodeToParagraph: n2p, paragraphs: emptyWithRuns, paragraphRuns: runs, paragraphText: paraText),
+      'empty text with non-empty runs');
+}
+
 void runRuntimeScene(Check c) {
   final f = _Frame();
   _runScrollOffsets(c, f);
   _runResourceVersions(c);
+  _runParagraphs(c, f);
   final s = f.open();
 
   c.eq(s.frameId, const Key64(7, 0xFFFF0000), 'frameId exact above 2^53');

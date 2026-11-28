@@ -211,7 +211,7 @@ pub struct Typography {
 /// Text run content. Presence makes a node a text leaf (DOM inline text, `UILabel`, measured
 /// leaf in layout).
 #[derive(NveTable)]
-#[nve_table(name = "nve.text", storage = "sparse", flags = "publish")]
+#[nve_table(name = "nve.text", storage = "sparse", flags = "publish|inline_context")]
 pub struct TextContent {
     #[effect(measure, paint, semantics)]
     pub text: Str,
