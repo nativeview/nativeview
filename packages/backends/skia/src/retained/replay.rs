@@ -333,26 +333,28 @@ fn replay_scope_tree<S: ReplaySink>(
                 );
             }
         } else if let Some(done) = stack.pop() {
-            active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
             let cidx = done.chunk_idx.index();
             let tf = &scene.props.transforms[cidx];
             let eff = &scene.props.effects[cidx];
-            if !eff.effective_hidden
+            let draw_scrollbars = !eff.effective_hidden
                 && done.in_clip
                 && (tf.flags & TF_SHOW_SCROLLBARS) != 0
-                && tf.scroll_idx.is_some()
-                && let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index())
-            {
-                for_each_scrollbar_thumb(
-                    done.world_rect,
-                    sc.scroll_raw_x,
-                    sc.scroll_raw_y,
-                    sc.content_w,
-                    sc.content_h,
-                    |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
-                );
+                && tf.scroll_idx.is_some();
+            if draw_scrollbars {
+                active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
+                if let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index()) {
+                    for_each_scrollbar_thumb(
+                        done.world_rect,
+                        sc.scroll_raw_x,
+                        sc.scroll_raw_y,
+                        sc.content_w,
+                        sc.content_h,
+                        |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
+                    );
+                }
             }
             if done.pushed_tf {
+                active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
                 sink.pop_transform();
             }
             if done.pushed_opacity {

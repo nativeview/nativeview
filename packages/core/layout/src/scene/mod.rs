@@ -7,6 +7,7 @@
 //! zero-copy `NveSceneView` publisher (the only one) and C ABI.
 
 mod hit_test;
+mod hit_test_helpers;
 mod interaction;
 mod overlay_scene;
 mod scroll;
@@ -48,7 +49,7 @@ pub use stacking::{
 pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) layout: L,
     pub(crate) viewport: Viewport,
-    text_measurer: Arc<dyn TextMeasurer>,
+    pub(crate) text_measurer: Arc<dyn TextMeasurer>,
     pub(crate) interaction: InteractionTracker,
     pub(crate) interaction_epoch: u64,
     pub(crate) scroll: ScrollOffsets,
@@ -58,6 +59,8 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     /// interaction_epoch, overlay_gen)`.
     pub(crate) stacking_cache: Cell<StackingPlan>,
     pub(crate) stacking_cache_key: Cell<(u64, u64, u64, u64)>,
+    pub(crate) stacking_cache_has_tf_override: Cell<bool>,
+    pub(crate) last_layout_ran: bool,
 }
 
 impl Default for LaidOutScene<TaffyStoreLayout> {
@@ -85,6 +88,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             overlays: OverlayState::default(),
             stacking_cache: Cell::new(StackingPlan::default()),
             stacking_cache_key: Cell::new((0, 0, 0, 0)),
+            stacking_cache_has_tf_override: Cell::new(false),
+            last_layout_ran: false,
         }
     }
 
@@ -139,7 +144,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             overlays: self.overlays,
             stacking_cache: self.stacking_cache,
             stacking_cache_key: self.stacking_cache_key,
+            stacking_cache_has_tf_override: self.stacking_cache_has_tf_override,
+            last_layout_ran: self.last_layout_ran,
         }
+    }
+
+    /// Whether the most recent [`Self::recompute_layout`] / commit actually ran a layout pass.
+    #[inline]
+    pub fn last_layout_ran(&self) -> bool {
+        self.last_layout_ran
     }
 
     /// Replaces the layout engine in-place when keeping the same engine type `L` (e.g.,
@@ -205,7 +218,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// Runs the engine's self-gated layout pass for the store root at the current viewport.
     pub fn recompute_layout(&mut self, store: &NodeStore) -> bool {
-        self.layout.compute_layout(store, NodeId::ROOT, self.viewport)
+        let ran = self.layout.compute_layout(store, NodeId::ROOT, self.viewport);
+        self.last_layout_ran = ran;
+        ran
     }
 
     /// Pure sizing pass over the store root without mutating committed layout boxes or rects.
@@ -230,6 +245,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         plan.clear();
         self.stacking_cache.set(plan);
         self.stacking_cache_key.set((0, 0, 0, 0));
+        self.stacking_cache_has_tf_override.set(false);
+        self.last_layout_ran = false;
     }
 
     /// Current length and high-water capacity of the reusable stacking-plan item buffer.

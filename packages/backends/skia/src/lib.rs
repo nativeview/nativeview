@@ -470,8 +470,9 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         changes: &ChangeSet,
     ) -> Result<BackendApplyStats, BackendError> {
         let vp_dirty = self.viewport_dirty;
-        let needs_layout = vp_dirty || changes.needs_layout();
         let mut stats = self.layout_tree.commit_without_overlays(store, changes)?;
+        let layout_ran = self.layout_tree.scene().last_layout_ran();
+        let needs_layout = vp_dirty || layout_ran || changes.needs_layout();
         self.viewport_dirty = false;
         let t_mount = Instant::now();
         let scroll_changed = self.reconcile_scroll_offsets(store, changes, needs_layout);
@@ -551,8 +552,13 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         }
         let base_dirty = std::mem::replace(&mut self.plugin_base_epoch_dirty, false);
         let chunks_before = self.scene.stats().chunks_emitted;
-        let dirty_kind =
-            self.sync_scene_for_commit(store, changes, vp_dirty, &plugin_dirty, base_dirty);
+        let dirty_kind = self.sync_scene_for_commit(
+            store,
+            changes,
+            vp_dirty || layout_ran,
+            &plugin_dirty,
+            base_dirty,
+        );
         let chunks_delta = self
             .scene
             .stats()

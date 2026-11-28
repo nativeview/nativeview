@@ -8,7 +8,7 @@ use nve_layout::{
 };
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::snapshots::VisualSnapshot;
-use nve_tables::tables::{Display, Isolation, Position, TextInput, Visual};
+use nve_tables::tables::{Display, Isolation, Position, TextInput};
 
 use super::chunks::{CHUNK_IS_REAL_SC, CHUNK_LIVE};
 use super::emit::{compute_inherit_hash, SceneSyncEnv};
@@ -284,12 +284,15 @@ impl CompositorScene {
         &mut self,
         env: &SceneSyncEnv<'_, L>,
         nodes: &[NodeId],
+        refresh_overlays: bool,
     ) {
         if !self.initialized || nodes.is_empty() {
             return;
         }
         self.apply_composite_nodes_inner(env, nodes);
-        let _ = self.refresh_top_layer_overlays(env);
+        if refresh_overlays {
+            let _ = self.refresh_top_layer_overlays(env);
+        }
         self.stacking_store_key = (env.store.instance_id(), env.store.commit_epoch());
         self.stats.last_dirty_kind = Some(SceneDirtyKind::CompositeOnly);
         self.stats.composite_fast_paths += 1;
@@ -380,6 +383,7 @@ impl CompositorScene {
             .push((NodeId::ROOT, ChunkIdx::NONE, false, None));
 
         let mut root_chunk = ChunkIdx::NONE;
+        let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
 
         while let Some((id, mut parent_chunk, mut inherited_hidden, mut parent_text)) =
             self.walk_scratch.pop()
@@ -399,10 +403,8 @@ impl CompositorScene {
             if !is_top_layer && is_node_display_contents_effective(env.store, env.layout_tree, id) {
                 let mut style = env.layout_tree.effective_visual(env.store, id);
                 env.frame_hooks.apply_visual(id, &mut style);
-                let effective_hidden = env
-                    .store
-                    .try_row::<Visual>(id)
-                    .map_or(inherited_hidden, |v| v.visibility().resolve(inherited_hidden));
+                let effective_hidden =
+                    style_src.visibility_hidden(env.store, id, inherited_hidden);
                 let resolved_text = resolve_node_text_style(
                     env.store,
                     env.layout_tree,
@@ -447,6 +449,10 @@ impl CompositorScene {
             let mut meta = self.chunks[cidx.index()];
             let was_live = meta.is_live();
             meta.flags |= CHUNK_LIVE;
+            meta.set_pos_display(
+                style_src.position_of(env.store, id),
+                style_src.display_of(env.store, id),
+            );
 
             let prev_tf = self.props.transforms[cidx.index()];
             let prev_hidden = self.props.effects[cidx.index()].effective_hidden;

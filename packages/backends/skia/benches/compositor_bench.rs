@@ -7,10 +7,11 @@ mod native_bench {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::{ColorRgba, SurfaceId};
+    use nve_abi::{ColorRgba, EventSet, InteractionEvent, SurfaceId};
     use nve_engine::{StoreBackend, Viewport};
     use nve_tables::tables::{
-        FlexDirection, Layout, Overflow, Position, Scroll, Transform, Visual,
+        FlexDirection, Interaction, Isolation, Layout, Overflow, Position, Scroll, Transform,
+        Visual,
     };
     use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
@@ -241,13 +242,26 @@ mod native_bench {
             });
         });
 
-        // 6. 1,000-node COMPOSITE z_index in-place resort, Non-SC <-> Real-SC flip, and Skia hit_test.
+        // 6. Honest 1,000-item scope z_index in-place resort, Non-SC <-> Real-SC flip, and real-hit Skia hit_test.
         {
             let mut tx = store.tx();
-            tx.edit::<Visual>(target).z_index(Some(2));
+            tx.edit::<Visual>(scroll).isolation(Isolation::Isolate);
+            for (i, &card) in cards.iter().enumerate() {
+                tx.edit::<Visual>(card).z_index(Some(((i * 7) % 13) as i32 - 6));
+                tx.edit::<Interaction>(card).listeners(EventSet::one(InteractionEvent::Press));
+            }
             tx.commit_into(&mut changes);
-            backend.commit(&store, &changes).expect("prep z bench");
+            backend.commit(&store, &changes).expect("prep honest 1000-item z/hit bench");
         }
+        let scroll_scope = backend.scene().stacking_plan().node_to_scope[scroll.index()];
+        assert!(
+            backend.scene().stacking_plan().scopes[scroll_scope.index()].items_len.get() >= 1000,
+            "z_index resort bench must sort a >=1000-item stacking scope"
+        );
+        assert!(
+            backend.hit_test(&store, 100.0, 80.0).is_some(),
+            "hit_test bench must exercise a real Some(...) hit"
+        );
         c.bench_function("compositor_z_index_inplace_resort_1000_nodes", |b| {
             b.iter(|| {
                 tick = tick.wrapping_add(1);

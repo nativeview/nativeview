@@ -8,8 +8,7 @@ use nve_layout::StoreLayoutEngine;
 use nve_store::{NodeStore, ResolvedRow, ResourceId, Rgba};
 use nve_tables::snapshots::VisualSnapshot;
 use nve_tables::tables::{
-    generates_box, is_hidden_text_input, Display, Layout, Overflow, Scroll, TextAlign, Typography,
-    Visual,
+    is_hidden_text_input, Display, Layout, TextAlign, Typography, Visual,
 };
 
 use crate::frame_hook::SkiaFrameHooks;
@@ -46,25 +45,6 @@ pub(crate) fn intersects_clip(clip: LayoutRect, r: LayoutRect, pad: f32) -> bool
     let x1 = r.x + r.width + pad;
     let y1 = r.y + r.height + pad;
     x1 > clip.x && x0 < clip.x + clip.width && y1 > clip.y && y0 < clip.y + clip.height
-}
-
-#[inline]
-pub(crate) fn should_clip_children(store: &NodeStore, id: NodeId) -> bool {
-    if !generates_box(store, id) {
-        return false;
-    }
-    if store.has::<Scroll>(id) {
-        return true;
-    }
-    store.try_row::<Visual>(id).is_some_and(|v| {
-        matches!(
-            v.overflow_x(),
-            Overflow::Hidden | Overflow::Scroll | Overflow::Auto
-        ) || matches!(
-            v.overflow_y(),
-            Overflow::Hidden | Overflow::Scroll | Overflow::Auto
-        )
-    })
 }
 
 /// Computes overlay vertical & horizontal scrollbar thumb geometry for a `Scroll` container and

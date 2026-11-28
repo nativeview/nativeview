@@ -10,71 +10,20 @@ use nve_tables::interaction::visit_state_rules_in_cascade;
 use nve_tables::layout_ext::compute_sticky_offset;
 use nve_tables::snapshots::transform_from_patch_view;
 use nve_tables::tables::{
-    Interaction, Layout as NveLayout, Overflow, Position, Scroll, StateRules,
+    Interaction, Layout as NveLayout, Overflow, Position, Scroll, StateRules, TextInput,
     Transform as TransformTable, Visual, generates_box,
 };
 use nve_tables::transform::Transform2D;
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
+use super::hit_test_helpers::{HitFrame, HitStack, bubble_dom_ancestors, point_in_text_foreground};
 use super::stacking::{
     ClipScrollIdx, SceneStackingStyleSource, ScopeIdx, ScopeKind, StackingPlan,
 };
 use super::{LaidOutScene, length_to_dim};
 
 const MAX_INLINE_CLIP_CHAIN: usize = 64;
-const MAX_INLINE_HIT_DEPTH: usize = 64;
-
-#[derive(Clone, Copy)]
-struct HitFrame {
-    scope_idx: ScopeIdx,
-    cursor: u32,
-    stop_at: u32,
-    entry_clip: ClipScrollIdx,
-    entry_offset: (f32, f32),
-    scope_point: (f32, f32),
-    own_offset: Option<(f32, f32)>,
-    depth: u16,
-}
-
-const EMPTY_HIT_FRAME: HitFrame = HitFrame {
-    scope_idx: ScopeIdx::NONE,
-    cursor: 0,
-    stop_at: 0,
-    entry_clip: ClipScrollIdx::NONE,
-    entry_offset: (0.0, 0.0),
-    scope_point: (0.0, 0.0),
-    own_offset: None,
-    depth: 0,
-};
-
-struct HitStack {
-    inline: [HitFrame; MAX_INLINE_HIT_DEPTH],
-    len: usize,
-    overflow: Vec<HitFrame>,
-}
-
-impl HitStack {
-    #[inline]
-    fn new() -> Self {
-        Self { inline: [EMPTY_HIT_FRAME; MAX_INLINE_HIT_DEPTH], len: 0, overflow: Vec::new() }
-    }
-    #[inline]
-    fn push(&mut self, f: HitFrame) {
-        if self.len < MAX_INLINE_HIT_DEPTH { self.inline[self.len] = f; } else { self.overflow.push(f); }
-        self.len += 1;
-    }
-    #[inline]
-    fn top_mut(&mut self) -> Option<&mut HitFrame> {
-        if self.len == 0 { None } else if self.len <= MAX_INLINE_HIT_DEPTH { Some(&mut self.inline[self.len - 1]) } else { self.overflow.last_mut() }
-    }
-    #[inline]
-    fn pop(&mut self) -> Option<HitFrame> {
-        if self.len == 0 { return None; }
-        self.len -= 1;
-        if self.len < MAX_INLINE_HIT_DEPTH { Some(self.inline[self.len]) } else { self.overflow.pop() }
-    }
-}
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Nearest ancestor of `id` that generates a box (skips `display: contents` ancestors).
@@ -229,7 +178,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Hit-tests `(x, y)` in reverse CSS 2.1 Appendix E paint order for the deepest node
-    /// `accepts` admits.
+    /// `accepts` admits (O(1) cached `StackingPlan`, 0 steady-state heap allocations).
     pub fn hit_test_where(
         &self,
         store: &NodeStore,
@@ -237,7 +186,28 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         y: f32,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
-        self.hit_test_where_with_transform(store, x, y, |_, base| base, accepts)
+        let key = (
+            store.instance_id(),
+            store.commit_epoch(),
+            self.interaction_epoch,
+            self.overlays.generation(),
+        );
+        let mut plan = self.stacking_cache.take();
+        if self.stacking_cache_has_tf_override.get()
+            || self.stacking_cache_key.get() != key
+            || plan.is_empty()
+        {
+            let style = SceneStackingStyleSource {
+                interaction: &self.interaction,
+                resolve_transform: |_, base| base,
+            };
+            plan.build(store, self.overlays.open_overlays(), &style);
+            self.stacking_cache_key.set(key);
+            self.stacking_cache_has_tf_override.set(false);
+        }
+        let result = self.hit_test_with_plan(store, &plan, x, y, |_, base| base, accepts);
+        self.stacking_cache.set(plan);
+        result
     }
 
     /// Hit-tests `(x, y)` using a caller-supplied pre-built [`StackingPlan`] (such as
@@ -252,14 +222,29 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
+        self.hit_test_with_plan_and_fg(store, plan, x, y, resolve_transform, |_| false, accepts)
+    }
+
+    /// Like [`Self::hit_test_with_plan`], also accepting a predicate reporting backend-specific
+    /// Step 7 foreground content (such as registered plugin tables) painted above `NegSc` children.
+    #[allow(clippy::too_many_arguments)]
+    pub fn hit_test_with_plan_and_fg(
+        &self,
+        store: &NodeStore,
+        plan: &StackingPlan,
+        x: f32,
+        y: f32,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        has_plugin_fg: impl Fn(NodeId) -> bool,
+        accepts: impl Fn(NodeId) -> bool,
+    ) -> Option<NodeId> {
         let walk = PlanHitWalk {
             scene: self,
             store,
             plan,
             resolve_transform,
+            has_plugin_fg,
         };
-
-        // 1. Open top-layer overlays in reverse paint order (topmost first).
         for tl in plan.top_layers.iter().rev() {
             if let Some(hit_box) = walk.walk_scope(tl.scope, (x, y)) {
                 return bubble_dom_ancestors(store, hit_box, Some(tl.node_id), &accepts);
@@ -268,15 +253,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 return None;
             }
         }
-
-        // 2. Document root tree.
         let root_scope = plan.root?;
         let hit_box = walk.walk_scope(root_scope, (x, y))?;
         bubble_dom_ancestors(store, hit_box, None, &accepts)
     }
 
     /// Hit-tests `(x, y)` allowing backends to supply an animated `Transform2D` override per node
-    /// while reusing the cached zero-alloc [`StackingPlan`].
+    /// while reusing the cached zero-alloc [`StackingPlan`] and detecting live `identity <->
+    /// non-identity` animated transform transitions even without a store commit.
     pub fn hit_test_where_with_transform(
         &self,
         store: &NodeStore,
@@ -291,14 +275,18 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.interaction_epoch,
             self.overlays.generation(),
         );
+        let style = SceneStackingStyleSource {
+            interaction: &self.interaction,
+            resolve_transform: &resolve_transform,
+        };
         let mut plan = self.stacking_cache.take();
-        if self.stacking_cache_key.get() != key || plan.is_empty() {
-            let style = SceneStackingStyleSource {
-                interaction: &self.interaction,
-                resolve_transform: &resolve_transform,
-            };
+        let needs_rebuild = self.stacking_cache_key.get() != key
+            || plan.is_empty()
+            || plan.has_transform_mismatch(store, &style);
+        if needs_rebuild {
             plan.build(store, self.overlays.open_overlays(), &style);
             self.stacking_cache_key.set(key);
+            self.stacking_cache_has_tf_override.set(true);
         }
         let result = self.hit_test_with_plan(store, &plan, x, y, resolve_transform, accepts);
         self.stacking_cache.set(plan);
@@ -306,38 +294,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 }
 
-/// Walks DOM ancestors from `hit_box` up to `stop_inclusive` (or `NodeId::ROOT` when `None`),
-/// returning the first node accepted by `accepts` (`display: contents` wrappers are included!).
-#[inline]
-fn bubble_dom_ancestors(
-    store: &NodeStore,
-    hit_box: NodeId,
-    stop_inclusive: Option<NodeId>,
-    accepts: &impl Fn(NodeId) -> bool,
-) -> Option<NodeId> {
-    let mut cur = Some(hit_box);
-    for _ in 0..=MAX_TREE_DEPTH {
-        let id = cur?;
-        if accepts(id) {
-            return Some(id);
-        }
-        if stop_inclusive == Some(id) {
-            return None;
-        }
-        cur = store.parent(id).filter(|&p| p != id);
-    }
-    None
-}
 
-struct PlanHitWalk<'a, L: StoreLayoutEngine, T> {
+struct PlanHitWalk<'a, L: StoreLayoutEngine, T, F> {
     scene: &'a LaidOutScene<L>,
     store: &'a NodeStore,
     plan: &'a StackingPlan,
     resolve_transform: T,
+    has_plugin_fg: F,
 }
 
-impl<L: StoreLayoutEngine, T: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>>
-    PlanHitWalk<'_, L, T>
+impl<
+    L: StoreLayoutEngine,
+    T: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+    F: Fn(NodeId) -> bool,
+> PlanHitWalk<'_, L, T, F>
 {
     #[inline]
     fn box_rect_and_delta(&self, id: NodeId, is_top_layer: bool, is_sticky: bool) -> Option<(LayoutRect, (f32, f32))> {
@@ -498,7 +468,29 @@ impl<L: StoreLayoutEngine, T: Fn(NodeId, Option<Transform2D>) -> Option<Transfor
             scope_point,
             own_offset,
             depth,
+            checked_fg: false,
         })
+    }
+
+    fn point_in_step7_foreground(&self, scope: super::stacking::StackingScope, frame: &HitFrame) -> bool {
+        let id = scope.node_id;
+        let has_full_fg = self.store.has::<TextInput>(id) || (self.has_plugin_fg)(id);
+        let Some(off) = frame.own_offset.or_else(|| {
+            self.eval_clip_chain(frame.entry_clip, frame.entry_offset, scope.clip_scroll, frame.scope_point)
+        }) else {
+            return false;
+        };
+        let Some((rect, delta)) = self.box_rect_and_delta(id, scope.is_top_layer(), scope.is_sticky()) else {
+            return false;
+        };
+        let wx = rect.x + off.0 + delta.0;
+        let wy = rect.y + off.1 + delta.1;
+        let pt = frame.scope_point;
+        if rect.width <= 0.0 || rect.height <= 0.0 || pt.0 < wx || pt.0 > wx + rect.width || pt.1 < wy || pt.1 > wy + rect.height {
+            return false;
+        }
+        has_full_fg
+            || point_in_text_foreground(self.store, &*self.scene.text_measurer, id, wx, wy, rect, pt)
     }
 
     fn walk_scope(&self, start_scope: ScopeIdx, start_point: (f32, f32)) -> Option<NodeId> {
@@ -507,6 +499,18 @@ impl<L: StoreLayoutEngine, T: Fn(NodeId, Option<Transform2D>) -> Option<Transfor
         let mut stack = HitStack::new();
         stack.push(root_frame);
         while let Some(top) = stack.top_mut() {
+            let scope = self.plan.scopes[top.scope_idx.index()];
+            let neg_end = scope.neg_end.min(scope.items_len.get());
+            if !top.checked_fg
+                && scope.kind == ScopeKind::RealStackingContext
+                && neg_end > 0
+                && top.cursor == scope.items_start + neg_end
+            {
+                top.checked_fg = true;
+                if !scope.hidden && self.point_in_step7_foreground(scope, top) {
+                    return Some(scope.node_id);
+                }
+            }
             if top.cursor > top.stop_at {
                 top.cursor -= 1;
                 let item = self.plan.ordered_items[top.cursor as usize];

@@ -48,6 +48,11 @@ pub struct OverlayState {
     /// Reusable `xxh64(DebugId::id) -> NodeId` index rebuilt in O(D) only when open anchored
     /// overlays exist (0 steady-state allocations).
     anchor_index: HashMap<u64, NodeId>,
+    /// Resolved anchor `NodeId`s for currently open anchored overlays (empty when only unanchored
+    /// modals or zero overlays are open), enabling O(1) composite-frame gating.
+    anchored_nodes: Vec<NodeId>,
+    /// Monotonic count of completed full overlay reconcile passes (diagnostic & regression guard).
+    reconcile_count: u64,
     /// Monotonic generation bumped whenever open overlay state changes (invalidates `stacking_cache`).
     generation: u64,
 }
@@ -56,6 +61,16 @@ impl OverlayState {
     #[inline]
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    #[inline]
+    pub fn reconcile_count(&self) -> u64 {
+        self.reconcile_count
+    }
+
+    #[inline]
+    pub fn anchored_nodes(&self) -> &[NodeId] {
+        &self.anchored_nodes
     }
 
     #[inline]
@@ -94,6 +109,7 @@ impl OverlayState {
         self.resolved.clear();
         self.walk_scratch.clear();
         self.anchor_index.clear();
+        self.anchored_nodes.clear();
         self.bump_generation();
     }
 
@@ -106,6 +122,7 @@ impl OverlayState {
             }
         }
         self.resolved.clear();
+        self.anchored_nodes.clear();
         if had {
             self.bump_generation();
         }
@@ -187,6 +204,35 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     #[inline]
     pub fn resolved_overlay(&self, id: NodeId) -> Option<ResolvedOverlay> {
         self.overlays.get(id)
+    }
+
+    /// Monotonic count of completed full overlay reconcile passes.
+    #[inline]
+    pub fn overlay_reconcile_count(&self) -> u64 {
+        self.overlays.reconcile_count()
+    }
+
+    /// Returns `true` iff any open anchored overlay's resolved anchor (or one of its DOM
+    /// ancestors) is present in `dirty_nodes`. O(1) `false` when no anchored overlays are open
+    /// (e.g., no overlays or only unanchored modals).
+    pub fn any_overlay_anchor_affected(&self, store: &NodeStore, dirty_nodes: &[NodeId]) -> bool {
+        let anchors = self.overlays.anchored_nodes();
+        if anchors.is_empty() || dirty_nodes.is_empty() {
+            return false;
+        }
+        for &anchor_id in anchors {
+            let mut cur = Some(anchor_id);
+            for _ in 0..MAX_TREE_DEPTH {
+                let Some(nid) = cur else {
+                    break;
+                };
+                if dirty_nodes.contains(&nid) {
+                    return true;
+                }
+                cur = store.parent(nid).filter(|&p| p != nid);
+            }
+        }
+        false
     }
 
     /// Computes the visual (scroll-shifted, sticky-clamped, `Transform2D`-mapped,
@@ -376,6 +422,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if !any_open {
             return;
         }
+        self.overlays.reconcile_count = self.overlays.reconcile_count.wrapping_add(1);
 
         let mut anchor_index = core::mem::take(&mut self.overlays.anchor_index);
         anchor_index.clear();
@@ -411,13 +458,18 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 if !opts.contains(OverlayFlags::OPEN) {
                     continue;
                 }
-                let ro = self.compute_resolved_overlay(
+                let (ro, anchor_node) = self.compute_resolved_overlay(
                     store,
                     id,
                     ov,
                     &anchor_index,
                     &resolve_transform,
                 );
+                if let Some(aid) = anchor_node
+                    && !self.overlays.anchored_nodes.contains(&aid)
+                {
+                    self.overlays.anchored_nodes.push(aid);
+                }
                 let slot_idx = self.overlays.resolved.len() as u32;
                 self.overlays.resolved.push(ro);
                 self.overlays.set_index(id, slot_idx);
@@ -441,7 +493,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         ov: nve_tables::tables::OverlayRef<'_>,
         anchor_index: &HashMap<u64, NodeId>,
         resolve_transform: &impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
-    ) -> ResolvedOverlay {
+    ) -> (ResolvedOverlay, Option<NodeId>) {
         let base_rect = self.layout.layout_of(id).unwrap_or_default();
         let opts = ov.options();
         let layer = ov.layer();
@@ -478,17 +530,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             let height = computed
                 .max_height
                 .map_or(base_rect.height, |mh| base_rect.height.min(mh));
-            return ResolvedOverlay {
-                node: id,
-                origin_x: computed.x,
-                origin_y: computed.y,
-                width,
-                height,
-                placement: computed.placement,
-                layer,
-                is_modal,
-                has_backdrop_scrim,
-            };
+            return (
+                ResolvedOverlay {
+                    node: id,
+                    origin_x: computed.x,
+                    origin_y: computed.y,
+                    width,
+                    height,
+                    placement: computed.placement,
+                    layer,
+                    is_modal,
+                    has_backdrop_scrim,
+                },
+                Some(aid),
+            );
         }
 
         // Unanchored overlay: center modals unless explicit inset overrides are set; clamp to
@@ -521,16 +576,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             ox = ox.clamp(pad, max_x);
             oy = oy.clamp(pad, max_y);
         }
-        ResolvedOverlay {
-            node: id,
-            origin_x: ox,
-            origin_y: oy,
-            width: w,
-            height: h,
-            placement: ov.placement(),
-            layer,
-            is_modal,
-            has_backdrop_scrim,
-        }
+        (
+            ResolvedOverlay {
+                node: id,
+                origin_x: ox,
+                origin_y: oy,
+                width: w,
+                height: h,
+                placement: ov.placement(),
+                layer,
+                is_modal,
+                has_backdrop_scrim,
+            },
+            None,
+        )
     }
 }

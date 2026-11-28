@@ -9,13 +9,14 @@ mod dry_run;
 mod layout_view;
 mod node_lists;
 mod style_view;
+mod transform_cb;
 
 use std::sync::Arc;
 
 use nve_abi::table::effect;
 use nve_tables::tables::{
     Direction as NveDirection, Layout as NveLayout, Position as NvePosition, TextContent,
-    TextInput, Typography, is_display_contents, is_node_display_none,
+    TextInput, Transform as TransformTable, Typography, is_display_contents, is_node_display_none,
 };
 use nve_engine::{LayoutRect, Viewport};
 
@@ -34,6 +35,7 @@ use contents::BoxChildren;
 use dry_run::DryRunScratch;
 use layout_view::LayoutView;
 use node_lists::NodeLists;
+use transform_cb::{has_store_transform, subtree_has_out_of_flow};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct UnroundedBox {
@@ -55,6 +57,8 @@ pub struct TaffyStoreLayout {
     /// Per slot: was `display: contents` at the last inheritance walk. A `display` / hidden-input
     /// change reshapes flattened box-children lists only when this flips.
     was_contents: Vec<bool>,
+    /// Per slot: had a non-identity `Transform` row (CSS Transforms Level 1 containing block).
+    was_transformed: Vec<bool>,
     /// Out-of-flow boxes per containing block, in one flat pooled-CSR buffer.
     hoisted: NodeLists,
     /// Taffy-visible children of parents with `display: contents` children.
@@ -113,6 +117,7 @@ impl TaffyStoreLayout {
             resolved_rtl: Vec::new(),
             resolved_text: Vec::new(),
             was_contents: Vec::new(),
+            was_transformed: Vec::new(),
             hoisted: NodeLists::default(),
             box_children: BoxChildren::default(),
             layout_gen: 0,
@@ -150,6 +155,7 @@ impl TaffyStoreLayout {
         self.resolved_rtl.clear();
         self.resolved_text.clear();
         self.was_contents.clear();
+        self.was_transformed.clear();
         self.pass_root = None;
         self.hoisted.reset();
         self.box_children.reset();
@@ -170,6 +176,7 @@ impl TaffyStoreLayout {
             self.node_gens.resize(cap, 0);
             self.resolved_rtl.resize(cap, false);
             self.was_contents.resize(cap, false);
+            self.was_transformed.resize(cap, false);
             self.resolved_text.resize(cap, ResolvedTextStyle::default());
         }
         self.hoisted.ensure_len(cap);
@@ -228,6 +235,7 @@ impl TaffyStoreLayout {
                 self.node_gens[idx] = 0;
                 self.resolved_rtl[idx] = false;
                 self.was_contents[idx] = false;
+                self.was_transformed[idx] = false;
                 self.resolved_text[idx] = ResolvedTextStyle::default();
                 self.hoisted.release(idx);
                 self.box_children.release(idx);
@@ -244,6 +252,7 @@ impl TaffyStoreLayout {
             self.rect_gen[idx] = 0;
             self.node_gens[idx] = id.generation();
             self.was_contents[idx] = false;
+            self.was_transformed[idx] = has_store_transform(store, id);
             self.hoisted.release(idx);
             self.box_children.release(idx);
             self.mark_dirty(store, id);
@@ -254,6 +263,19 @@ impl TaffyStoreLayout {
         for (&id, &fx) in changes.touched.iter().zip(changes.effects.iter()) {
             if fx & (effect::LAYOUT | effect::MEASURE) != 0 {
                 self.mark_dirty(store, id);
+            }
+        }
+        if let Some(tf_td) = changes.table(TransformTable::slot()) {
+            for &id in tf_td.nodes.iter().chain(&tf_td.detached) {
+                if store.is_live(id) {
+                    let now_tf = has_store_transform(store, id);
+                    if self.was_transformed[id.index()] != now_tf {
+                        self.was_transformed[id.index()] = now_tf;
+                        if subtree_has_out_of_flow(store, id) {
+                            self.mark_dirty(store, id);
+                        }
+                    }
+                }
             }
         }
         if self.inherit_dirty || self.layout_dirty {
@@ -299,6 +321,7 @@ impl TaffyStoreLayout {
         self.resolved_rtl.fill(false);
         self.resolved_text.fill(ResolvedTextStyle::default());
         self.was_contents.fill(false);
+        self.was_transformed.fill(false);
         // Every cache was dropped: nothing an unwound pass left behind can be hit.
         self.pass_root = None;
         self.dry.invalidate();
@@ -370,6 +393,7 @@ impl TaffyStoreLayout {
             self.resolved_rtl[idx] = rtl;
             let contents = is_display_contents(store, id);
             self.was_contents[idx] = contents;
+            self.was_transformed[idx] = has_store_transform(store, id);
             self.resolved_text[idx] = text;
 
             if dir_changed || (text_measure_changed && store.has::<TextContent>(id)) {

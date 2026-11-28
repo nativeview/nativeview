@@ -237,7 +237,6 @@ pub(crate) fn get_or_alloc_chunk(
             return (existing, false);
         }
         // ABA recycled index: retire old generation's ops and reset property slot.
-        // (`sync_full_tree` clears `ordered_children` and all `children_len` before walking.)
         arenas.retire_chunk_ops(meta);
         *meta = NodeChunkMeta {
             node_id: id,

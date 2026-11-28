@@ -5,8 +5,8 @@
 use crate::css::Keyword;
 use nve_abi::table::effect;
 use nve_tables::tables::{
-    DebugId, Image, ImageSrc, Interaction, Link, LinkRel, LinkTarget, Overlay, OverlayFlags,
-    PointerCaptureMode, Scroll, StreamBoundary, TextContent, TextInput, NVE_STREAM_SLOT_ATTR,
+    DebugId, Image, ImageSrc, Interaction, Link, LinkRel, LinkTarget, Overlay, PointerCaptureMode,
+    Scroll, StreamBoundary, TextContent, TextInput, NVE_STREAM_SLOT_ATTR,
     NVE_STREAM_SLOT_ROLE_ATTR, NVE_SUSPENSE_ATTR,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableStorage};
@@ -400,8 +400,6 @@ impl WebBackend {
     }
 
     pub(crate) fn sync_full_element(&mut self, store: &NodeStore, id: NodeId, el: &web_sys::Element) {
-        // Sync overlay fallback state BEFORE rewriting `style` so `clear_fallback_styles` never
-        // strips freshly written inline styles while active fallback entries mark dirty for Step 8.
         let resolved = self.stylesheet.resolve_node(store, id, self.renderer.registry());
         if el.class_name() != resolved.classes {
             el.set_class_name(&resolved.classes);
@@ -416,11 +414,32 @@ impl WebBackend {
                 sys.write_inline_css(store, id, &mut inline);
             }
         }
-        if inline.is_empty() {
-            let _ = el.remove_attribute("style");
-        } else {
-            let _ = el.set_attribute("style", &inline);
-        }
+        crate::overlay_anchor::apply_overlay_and_inline_style(
+            store,
+            id,
+            &inline,
+            |ov| {
+                if ov.is_some() {
+                    self.overlay_anchors.sync_node(store, id, el);
+                } else {
+                    self.overlay_anchors.remove(id);
+                }
+            },
+            |style| {
+                if style.is_empty() {
+                    let _ = el.remove_attribute("style");
+                } else {
+                    let _ = el.set_attribute("style", style);
+                }
+            },
+            |state| {
+                if let Some(s) = state {
+                    let _ = el.set_attribute("data-nve-overlay", s);
+                } else {
+                    let _ = el.remove_attribute("data-nve-overlay");
+                }
+            },
+        );
 
         let dbg = store.try_row::<DebugId>(id);
         let dom_id = dbg.map_or("", |d| d.id());
@@ -575,18 +594,6 @@ impl WebBackend {
             let _ = el.remove_attribute("aria-disabled");
             let _ = el.remove_attribute("tabindex");
             let _ = el.remove_attribute("data-nve-capture");
-        }
-        if let Some(ov) = store.try_row::<Overlay>(id) {
-            let state = if ov.options().contains(OverlayFlags::OPEN) {
-                "open"
-            } else {
-                "closed"
-            };
-            let _ = el.set_attribute("data-nve-overlay", state);
-            self.overlay_anchors.sync_node(store, id, el);
-        } else {
-            let _ = el.remove_attribute("data-nve-overlay");
-            self.overlay_anchors.remove(id);
         }
         if id != NodeId::ROOT {
             crate::aria::sync_accessibility_dom_attrs(store, id, el);

@@ -352,7 +352,10 @@ impl StackingPlan {
                     Display::Flex | Display::InlineFlex | Display::Grid
                 );
                 let is_atomic_inline = parent_is_flex_or_grid
-                    || matches!(display, Display::InlineBlock | Display::InlineFlex);
+                    || matches!(
+                        display,
+                        Display::Inline | Display::InlineBlock | Display::InlineFlex
+                    );
                 if is_atomic_inline || has_scroll {
                     let bucket = if is_atomic_inline {
                         StackingBucket::InFlowInline
@@ -390,21 +393,6 @@ impl StackingPlan {
                         },
                     );
                     (frame.cur_sc, child_scope)
-                } else if display == Display::Inline {
-                    self.push_item(
-                        frame.cur_inflow_owner,
-                        StackingItem {
-                            node_id: id,
-                            child_scope: ScopeIdx::NONE,
-                            clip_scroll: cb_clip,
-                            z_index: ZOrder(0),
-                            tree_order,
-                            bucket: StackingBucket::InFlowInline,
-                            paint_phase: ItemPaintPhase::Full,
-                            hidden: effective_hidden,
-                        },
-                    );
-                    (frame.cur_sc, frame.cur_inflow_owner)
                 } else if store.has::<TextContent>(id) || store.has::<TextInput>(id) {
                     self.push_item(
                         frame.cur_inflow_owner,

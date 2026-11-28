@@ -13,13 +13,15 @@ use nve_store::{Length, NodeId, NodeStore};
 
 use taffy::geometry::{Line, MinMax, Point, Rect, Size};
 use taffy::style::{
-    AlignContent, AlignItems, AlignSelf, BoxGenerationMode, BoxSizing, CoreStyle, Dimension,
-    Direction, FlexDirection, FlexWrap, FlexboxContainerStyle, FlexboxItemStyle,
-    GenericGridTemplateComponent, GenericRepetition, GridContainerStyle, GridItemStyle,
-    GridPlacement, GridTemplateArea, LengthPercentage, LengthPercentageAuto,
+    AlignContent, AlignItems, AlignSelf, BoxGenerationMode, BoxSizing, ContainingBlockClaims,
+    CoreStyle, Dimension, Direction, FlexDirection, FlexWrap, FlexboxContainerStyle,
+    FlexboxItemStyle, GenericGridTemplateComponent, GenericRepetition, GridContainerStyle,
+    GridItemStyle, GridPlacement, GridTemplateArea, LengthPercentage, LengthPercentageAuto,
     MaxTrackSizingFunction, MinTrackSizingFunction, OofItemStyle, Overflow, Position,
     RepetitionCount, TrackSizingFunction,
 };
+
+use super::transform_cb::has_store_transform;
 
 #[derive(Clone, Copy)]
 pub(super) struct StyleView<'a> {
@@ -274,6 +276,15 @@ impl CoreStyle for StyleView<'_> {
             NvePosition::Absolute => Position::Absolute,
             NvePosition::Sticky => Position::Sticky,
             NvePosition::Fixed => Position::Fixed,
+        }
+    }
+
+    #[inline]
+    fn is_containing_block(&self) -> ContainingBlockClaims {
+        let has_tf = has_store_transform(self.store, self.id);
+        ContainingBlockClaims {
+            absolute: has_tf || self.position().is_positioned(),
+            fixed: has_tf,
         }
     }
 

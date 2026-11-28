@@ -11,6 +11,47 @@ use nve_tables::tables::{
 
 use crate::css::write_px;
 
+/// Inline CSS properties managed by the JS anchor positioning fallback.
+pub const FALLBACK_STYLE_PROPS: [&str; 7] = [
+    "position",
+    "position-area",
+    "margin",
+    "left",
+    "top",
+    "max-width",
+    "max-height",
+];
+
+/// Applies the canonical overlay fallback sync + inline `style` + `data-nve-overlay` update
+/// sequence in strict order:
+/// 1. Sync/remove JS anchor fallback state FIRST so exiting fallback clears old positioning
+///    properties before fresh author inline styles are written.
+/// 2. Write (or remove) the element's freshly computed `style` attribute.
+/// 3. Sync the `data-nve-overlay` attribute.
+#[inline]
+pub fn apply_overlay_and_inline_style(
+    store: &NodeStore,
+    id: NodeId,
+    inline_style: &str,
+    sync_fallback: impl FnOnce(Option<&nve_tables::tables::OverlayRef<'_>>),
+    set_inline_style: impl FnOnce(&str),
+    set_overlay_attr: impl FnOnce(Option<&'static str>),
+) {
+    let ov = store.try_row::<Overlay>(id);
+    sync_fallback(ov.as_ref());
+    set_inline_style(inline_style);
+    if let Some(ov) = ov {
+        let state = if ov.options().contains(OverlayFlags::OPEN) {
+            "open"
+        } else {
+            "closed"
+        };
+        set_overlay_attr(Some(state));
+    } else {
+        set_overlay_attr(None);
+    }
+}
+
 /// Sanitizes an arbitrary DOM `id` into a valid CSS `<dashed-ident>` (`--nve-a-<ident>`).
 pub fn write_anchor_ident(raw_id: &str, out: &mut String) {
     out.push_str("--nve-a-");
@@ -206,15 +247,7 @@ export function nve_supports_css_anchor() {
         fn nve_supports_css_anchor() -> bool;
     }
 
-    const FALLBACK_STYLE_PROPS: [&str; 7] = [
-        "position",
-        "position-area",
-        "margin",
-        "left",
-        "top",
-        "max-width",
-        "max-height",
-    ];
+    use super::FALLBACK_STYLE_PROPS;
 
     fn clear_fallback_styles(el: &web_sys::Element) {
         if let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {

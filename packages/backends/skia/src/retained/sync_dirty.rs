@@ -8,16 +8,16 @@ use nve_layout::{
     is_subtree_closed_overlay, resolve_node_sc_state, StackingStyleSource, StoreLayoutEngine,
 };
 use nve_store::{ChangeSet, NodeId, NveTable, ResourceId, TableStorage};
-use nve_tables::tables::{Image, Interaction, Visual};
+use nve_tables::tables::{Image, Interaction, Position, Visual};
 
-use super::chunks::{LocalPaintOp, ResolvedChunkText};
+use super::chunks::{LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use super::emit::{compute_inherit_hash, SceneSyncEnv};
-use super::property_tree::ChunkIdx;
+use super::property_tree::{ChunkIdx, TF_IS_STICKY};
 use super::sync::SkiaStackingStyleSource;
 use super::{CompositorScene, SceneDirtyKind};
 use crate::display_list::{
     is_node_display_contents_effective, is_subtree_display_none_effective,
-    resolve_node_text_style, should_clip_children,
+    resolve_node_text_style,
 };
 use crate::slab_lru::FastBuildHasher;
 
@@ -108,6 +108,7 @@ impl CompositorScene {
         &self,
         env: &SceneSyncEnv<'_, L>,
     ) -> bool {
+        let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
         for &id in &self.dirty_nodes_scratch {
             let is_top_layer = env.layout_tree.scene().resolved_overlay(id).is_some();
             let now_absent = is_subtree_display_none_effective(env.store, env.layout_tree, id)
@@ -115,9 +116,17 @@ impl CompositorScene {
                 || (!is_top_layer
                     && is_node_display_contents_effective(env.store, env.layout_tree, id))
                 || env.layout_tree.layout_of(id).is_none();
-            let prev_absent = self.live_chunk_idx(id).is_none();
+            let live = self.live_chunk_idx(id);
+            let prev_absent = live.is_none();
             if now_absent != prev_absent {
                 return true;
+            }
+            if let Some(cidx) = live {
+                let now_scrollable = style_src.is_scrollable(env.store, id);
+                let prev_scrollable = self.props.transforms[cidx.index()].scroll_idx.is_some();
+                if now_scrollable != prev_scrollable {
+                    return true;
+                }
             }
         }
         false
@@ -255,13 +264,11 @@ impl CompositorScene {
             len += 1;
             cur = env.store.parent(anc).filter(|&p| p != anc);
         }
+        let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
         for &anc in chain[..len].iter().rev() {
             let mut style = env.layout_tree.effective_visual(env.store, anc);
             env.frame_hooks.apply_visual(anc, &mut style);
-            hidden = env
-                .store
-                .try_row::<Visual>(anc)
-                .map_or(hidden, |v| v.visibility().resolve(hidden));
+            hidden = style_src.visibility_hidden(env.store, anc, hidden);
             text = Some(resolve_node_text_style(
                 env.store,
                 env.layout_tree,
@@ -320,13 +327,34 @@ impl CompositorScene {
             let clip = &mut self.props.clips[cidx.index()];
             let prev_clips = clip.clips_children;
             clip.radius = style.border_radius.max(0.0);
-            clip.clips_children = should_clip_children(env.store, id);
+            clip.clips_children = !style_src.is_display_contents(env.store, id)
+                && style_src.clips_overflow(env.store, id);
 
             let effective_hidden = style_src.visibility_hidden(env.store, id, parent_hidden);
             let eff = &mut self.props.effects[cidx.index()];
             let prev_hidden = eff.effective_hidden;
             eff.opacity = style.opacity;
             eff.effective_hidden = effective_hidden;
+
+            let cur_pos = style_src.position_of(env.store, id);
+            let cur_disp = style_src.display_of(env.store, id);
+            let pos_disp_changed =
+                meta.pos_display_bits() != NodeChunkMeta::encode_pos_display(cur_pos, cur_disp);
+            if pos_disp_changed {
+                meta.set_pos_display(cur_pos, cur_disp);
+                if !is_top_layer {
+                    if cur_pos == Position::Sticky {
+                        tf.flags |= TF_IS_STICKY;
+                        let (sx, sy) = env.layout_tree.compute_sticky_delta(env.store, id);
+                        tf.sticky_x = sx;
+                        tf.sticky_y = sy;
+                    } else {
+                        tf.flags &= !TF_IS_STICKY;
+                        tf.sticky_x = 0.0;
+                        tf.sticky_y = 0.0;
+                    }
+                }
+            }
 
             let was_real_sc = meta.is_real_sc();
             let (is_real_sc, sc_z, has_tf) =
@@ -335,6 +363,7 @@ impl CompositorScene {
                 || was_has_tf != has_tf
                 || prev_clips != clip.clips_children
                 || prev_hidden != effective_hidden
+                || pos_disp_changed
             {
                 needs_stacking_rebuild = true;
             } else if is_real_sc

@@ -11,14 +11,15 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use nve_abi::{ColorRgba, SurfaceId};
+use nve_abi::{ColorRgba, EventSet, InteractionEvent, SurfaceId};
 use nve_engine::{StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot};
 use nve_tables::paint::{BackgroundFill, GradientStop};
 use nve_tables::snapshots::VisualSnapshot;
 use nve_tables::tables::{
-    BackgroundFillRes, BoxShadow, BoxShadows, FlexDirection, Image, ImageFit, ImageSrc, Layout,
-    Overflow, Position, Scroll, TextContent, Transform, Typography, Visual,
+    BackgroundFillRes, BoxShadow, BoxShadows, FlexDirection, Image, ImageFit, ImageSrc,
+    Interaction, Isolation, Layout, Overflow, Position, Scroll, TextContent, Transform, Typography,
+    Visual,
 };
 use nve_tables::transform::Transform2D;
 
@@ -306,16 +307,26 @@ fn composite_only_opacity_transform_and_hook_node_commit_zero_allocs() {
 #[test]
 fn composite_only_z_index_reorder_1000_nodes_zero_allocs() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut store, mut changes, mut backend, _scroll, _sticky, _anim_node, cards) =
+    let (mut store, mut changes, mut backend, scroll, _sticky, _anim_node, cards) =
         build_1000_node_rich_scroll_scene();
     let target = cards[0];
 
+    // Make `scroll` a real SC with 1,000 mixed-z cards so in-place resort genuinely sorts 1,000+ items.
     {
         let mut tx = store.tx();
+        tx.edit::<Visual>(scroll).isolation(Isolation::Isolate);
+        for (i, &c) in cards.iter().enumerate() {
+            tx.edit::<Visual>(c).z_index(Some(((i * 7) % 13) as i32 - 6));
+        }
         tx.edit::<Visual>(target).z_index(Some(2));
         tx.commit_into(&mut changes);
     }
-    backend.commit(&store, &changes).expect("warmup z_index");
+    backend.commit(&store, &changes).expect("warmup 1000-item z_index scope");
+    let sc_idx = backend.scene().stacking_plan().node_to_scope[scroll.index()];
+    assert!(
+        backend.scene().stacking_plan().scopes[sc_idx.index()].items_len.get() >= 1000,
+        "z_index zero-alloc test must resort a >=1000-item scope"
+    );
     let emitted_before = backend.scene().stats().chunks_emitted;
     let items_len_before = backend.scene().ordered_items_len();
 
@@ -615,8 +626,16 @@ fn composite_sc_flip_and_skia_hit_test_1000_nodes_zero_allocs() {
         build_1000_node_rich_scroll_scene();
     let target = cards[0];
     let mut buf = PixelBuffer::new(320, 240);
+    {
+        let mut tx = store.tx();
+        for &c in &cards {
+            tx.edit::<Interaction>(c).listeners(EventSet::one(InteractionEvent::Press));
+        }
+        tx.commit_into(&mut changes);
+        backend.commit(&store, &changes).expect("attach hit listeners");
+    }
 
-    // Warm up both Non-SC <-> Real-SC rebuild path, software replay, and Skia hit_test.
+    // Warm up both Non-SC <-> Real-SC rebuild path, software replay, and real-hit Skia hit_test.
     for op in [0.5f32, 1.0f32] {
         let mut tx = store.tx();
         tx.edit::<Visual>(target)
@@ -625,10 +644,14 @@ fn composite_sc_flip_and_skia_hit_test_1000_nodes_zero_allocs() {
         tx.commit_into(&mut changes);
         backend.commit(&store, &changes).expect("warmup sc flip");
         backend.rasterize_with_store(&store, &mut buf, ColorRgba::BLACK);
-        let _ = backend.hit_test(&store, 20.0, 30.0);
+        assert!(
+            backend.hit_test(&store, 20.0, 30.0).is_some(),
+            "hit_test zero-alloc guard must resolve a real Some(...) target"
+        );
     }
 
     let emitted_before = backend.scene().stats().chunks_emitted;
+    let mut all_hit = true;
     let allocs = measure_allocs(|| {
         for step in 0..10u32 {
             let mut tx = store.tx();
@@ -639,10 +662,11 @@ fn composite_sc_flip_and_skia_hit_test_1000_nodes_zero_allocs() {
             }
             tx.commit_into(&mut changes);
             backend.commit(&store, &changes).expect("sc flip commit");
-            let _ = black_box(backend.hit_test(&store, 20.0, 30.0));
+            all_hit &= black_box(backend.hit_test(&store, 20.0, 30.0)).is_some();
             backend.rasterize_with_store(&store, &mut buf, ColorRgba::BLACK);
         }
     });
+    assert!(all_hit, "every hit_test iteration must return Some(...)");
 
     assert_eq!(
         backend.scene().stats().last_dirty_kind,

@@ -88,16 +88,33 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         if !self.scene.is_initialized() {
             return;
         }
-        if !self.layout_tree.scene().open_overlays().is_empty() {
-            let frame_hooks = &self.frame_hooks;
-            self.layout_tree
-                .scene_mut()
-                .reconcile_overlays_with_transform(store, |id, base| {
-                    frame_hooks.resolve_transform(id, base)
-                });
+        let mut refresh_overlays = false;
+        if self.layout_tree.scene().any_overlay_anchor_affected(store, nodes) {
+            let any_tf_changed = nodes.iter().any(|&id| {
+                let eff_tf = self
+                    .frame_hooks
+                    .resolve_transform(id, self.layout_tree.effective_transform(store, id))
+                    .filter(|t| !t.is_identity());
+                match self.scene.transform_for_node(id) {
+                    Some(prev) => {
+                        let prev_tf = prev.has_transform().then_some(prev.local_transform);
+                        prev_tf != eff_tf
+                    }
+                    None => eff_tf.is_some(),
+                }
+            });
+            if any_tf_changed {
+                let frame_hooks = &self.frame_hooks;
+                self.layout_tree
+                    .scene_mut()
+                    .reconcile_overlays_with_transform(store, |id, base| {
+                        frame_hooks.resolve_transform(id, base)
+                    });
+                refresh_overlays = true;
+            }
         }
         let env = sync_env!(self, store);
-        self.scene.update_composite_nodes(&env, nodes);
+        self.scene.update_composite_nodes(&env, nodes, refresh_overlays);
     }
 
     pub(crate) fn update_scene_paint_nodes(&mut self, store: &NodeStore, nodes: &[NodeId]) {

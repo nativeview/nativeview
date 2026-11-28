@@ -460,3 +460,151 @@ fn p1_5_overlay_anchor_reposition_gate_skips_unrelated_120hz_composite_and_css_s
     assert!(pcss.contains("z-index:auto;"), "patch z-index:auto: {pcss}");
     assert!(pcss.contains("isolation:auto;"), "patch isolation:auto: {pcss}");
 }
+
+#[test]
+fn p1_1_overlay_exit_preserves_author_inline_styles() {
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    use nve_backend_web::overlay_anchor::{
+        FALLBACK_STYLE_PROPS, apply_overlay_and_inline_style, needs_js_anchor_fallback,
+    };
+
+    register_core_tables();
+    let parse_style = |raw: &str| -> BTreeMap<String, String> {
+        let mut m = BTreeMap::new();
+        for decl in raw.split(';') {
+            let decl = decl.trim();
+            if let Some((k, v)) = decl.split_once(':') {
+                m.insert(k.trim().to_owned(), v.trim().to_owned());
+            }
+        }
+        m
+    };
+
+    let seed_fallback = |m: &mut BTreeMap<String, String>| {
+        m.insert("position".into(), "fixed".into());
+        m.insert("position-area".into(), "none".into());
+        m.insert("margin".into(), "0".into());
+        m.insert("left".into(), "40px".into());
+        m.insert("top".into(), "80px".into());
+        m.insert("max-width".into(), "300px".into());
+        m.insert("max-height".into(), "200px".into());
+    };
+
+    let author_inline =
+        "position:relative;margin:12px;left:10px;top:20px;max-width:480px;max-height:320px;";
+
+    let run_sync = |store: &NodeStore,
+                    id: NodeId,
+                    supports_css_anchor: bool,
+                    fallback_active: &mut bool,
+                    style_map: &RefCell<BTreeMap<String, String>>,
+                    overlay_attr: &mut Option<&'static str>| {
+        apply_overlay_and_inline_style(
+            store,
+            id,
+            author_inline,
+            |ov| {
+                let keep = ov.is_some_and(|o| {
+                    needs_js_anchor_fallback(
+                        supports_css_anchor,
+                        !o.anchor_id().is_empty(),
+                        o.options(),
+                    )
+                });
+                if !keep && *fallback_active {
+                    let mut m = style_map.borrow_mut();
+                    for prop in FALLBACK_STYLE_PROPS {
+                        m.remove(prop);
+                    }
+                    *fallback_active = false;
+                } else if keep {
+                    *fallback_active = true;
+                }
+            },
+            |inline| {
+                *style_map.borrow_mut() = parse_style(inline);
+            },
+            |attr| {
+                *overlay_attr = attr;
+            },
+        );
+    };
+
+    let assert_author_preserved = |style_map: &BTreeMap<String, String>, case: &str| {
+        assert_eq!(style_map.get("position").map(String::as_str), Some("relative"), "{case}: position");
+        assert_eq!(style_map.get("margin").map(String::as_str), Some("12px"), "{case}: margin");
+        assert_eq!(style_map.get("left").map(String::as_str), Some("10px"), "{case}: left");
+        assert_eq!(style_map.get("top").map(String::as_str), Some("20px"), "{case}: top");
+        assert_eq!(style_map.get("max-width").map(String::as_str), Some("480px"), "{case}: max-width");
+        assert_eq!(style_map.get("max-height").map(String::as_str), Some("320px"), "{case}: max-height");
+    };
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let ov = {
+        let mut tx = store.tx();
+        let ov = tx.create();
+        tx.edit::<Overlay>(ov)
+            .anchor_id("btn-1")
+            .options(OverlayFlags::OPEN | OverlayFlags::AUTO_SIZE);
+        tx.set_children(NodeId::ROOT, &[ov]);
+        tx.commit_into(&mut changes);
+        ov
+    };
+
+    let mut fallback_active = true;
+    let style_map = RefCell::new(BTreeMap::new());
+    let mut attr = Some("open");
+
+    // 1. Exiting AUTO_SIZE on a CSS-Anchor-capable browser preserves author inline styles.
+    seed_fallback(&mut style_map.borrow_mut());
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(ov).options(OverlayFlags::OPEN);
+        tx.commit_into(&mut changes);
+    }
+    run_sync(&store, ov, true, &mut fallback_active, &style_map, &mut attr);
+    assert!(!fallback_active);
+    assert_eq!(attr, Some("open"));
+    assert_author_preserved(&style_map.borrow(), "exit AUTO_SIZE");
+
+    // 2. Closing overlay preserves author inline styles.
+    fallback_active = true;
+    seed_fallback(&mut style_map.borrow_mut());
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(ov).options(OverlayFlags::NONE);
+        tx.commit_into(&mut changes);
+    }
+    run_sync(&store, ov, false, &mut fallback_active, &style_map, &mut attr);
+    assert!(!fallback_active);
+    assert_eq!(attr, Some("closed"));
+    assert_author_preserved(&style_map.borrow(), "close overlay");
+
+    // 3. Clearing anchor_id preserves author inline styles.
+    fallback_active = true;
+    seed_fallback(&mut style_map.borrow_mut());
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(ov).anchor_id("").options(OverlayFlags::OPEN);
+        tx.commit_into(&mut changes);
+    }
+    run_sync(&store, ov, false, &mut fallback_active, &style_map, &mut attr);
+    assert!(!fallback_active);
+    assert_eq!(attr, Some("open"));
+    assert_author_preserved(&style_map.borrow(), "clear anchor_id");
+
+    // 4. Detaching Overlay table preserves author inline styles and removes data-nve-overlay.
+    fallback_active = true;
+    seed_fallback(&mut style_map.borrow_mut());
+    {
+        let mut tx = store.tx();
+        tx.detach::<Overlay>(ov);
+        tx.commit_into(&mut changes);
+    }
+    run_sync(&store, ov, false, &mut fallback_active, &style_map, &mut attr);
+    assert!(!fallback_active);
+    assert_eq!(attr, None);
+    assert_author_preserved(&style_map.borrow(), "detach Overlay");
+}

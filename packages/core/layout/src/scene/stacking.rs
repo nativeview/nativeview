@@ -4,7 +4,7 @@
 //! Every node/item/scope/clip record is a strictly `Copy` POD stored in flat, capacity-retaining
 //! `Vec`s so rebuilding or in-place z-resorting performs **0 heap allocations** in steady state.
 
-use nve_store::NodeId;
+use nve_store::{NodeId, NodeStore};
 use nve_tables::tables::Display;
 
 pub use super::stacking_style::{
@@ -458,6 +458,27 @@ impl StackingPlan {
             .get(child_scope.index())
             .map(|sc| sc.parent_scope)
             .filter(|s| s.is_some())
+    }
+
+    /// Returns `true` iff any live box in this plan disagrees with `style.has_transform(store, id)`.
+    /// Used by `LaidOutScene::hit_test_where_with_transform` to detect live animated transform
+    /// transitions (`identity <-> non-identity`) without a store commit while staying 0-alloc.
+    pub fn has_transform_mismatch<S: StackingStyleSource>(
+        &self,
+        store: &NodeStore,
+        style: &S,
+    ) -> bool {
+        for sc in &self.scopes {
+            if sc.has_transform != style.has_transform(store, sc.node_id) {
+                return true;
+            }
+        }
+        for item in &self.ordered_items {
+            if item.child_scope.is_none() && style.has_transform(store, item.node_id) {
+                return true;
+            }
+        }
+        false
     }
 
     #[inline]

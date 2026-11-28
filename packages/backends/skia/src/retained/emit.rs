@@ -3,12 +3,12 @@
 use nve_abi::{xxh64, ColorRgba, NodeId};
 use nve_backend_headless::HeadlessBackend;
 use nve_engine::LayoutRect;
-use nve_layout::StoreLayoutEngine;
+use nve_layout::{StackingStyleSource, StoreLayoutEngine};
 use nve_store::{NodeStore, Rgba};
 use nve_tables::snapshots::VisualSnapshot;
 use nve_tables::tables::{
-    BackgroundFillRes, BoxShadows, Image, ImageSrc, ImageSrcView, Layout, Overflow, Position,
-    Scroll, TextContent, TextInput, Visual,
+    BackgroundFillRes, BoxShadows, Image, ImageSrc, ImageSrcView, Position, Scroll, TextContent,
+    TextInput, Visual,
 };
 use nve_tables::transform::Transform2D;
 
@@ -17,7 +17,8 @@ use super::property_tree::{
     ClipNode, EffectNode, ScrollPropIdx, ScrollPropertyNode, TransformNode, TF_BACKDROP_SCRIM,
     TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER, TF_SHOW_SCROLLBARS,
 };
-use crate::display_list::{effective_background_fill_res, should_clip_children};
+use super::sync::SkiaStackingStyleSource;
+use crate::display_list::effective_background_fill_res;
 use crate::frame_hook::SkiaFrameHooks;
 use crate::image_cache::ImageCache;
 use crate::scroll::compute_scroll_content_size;
@@ -75,6 +76,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         effect_node: &mut EffectNode,
         scrolls: &mut Vec<ScrollPropertyNode>,
     ) {
+        let style_src = SkiaStackingStyleSource::new(self.layout_tree, self.frame_hooks);
         let resolved_overlay = self.layout_tree.scene().resolved_overlay(id);
         let (stx, sty, eff_w, eff_h, is_sticky) = if let Some(ro) = resolved_overlay {
             (
@@ -86,10 +88,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             )
         } else {
             let (sx, sy) = self.layout_tree.compute_sticky_delta(self.store, id);
-            let sticky = self
-                .store
-                .try_row::<Layout>(id)
-                .is_some_and(|l| l.position() == Position::Sticky);
+            let sticky = style_src.position_of(self.store, id) == Position::Sticky;
             (sx, sy, base_rect.width, base_rect.height, sticky)
         };
         let effective_tf = self
@@ -97,11 +96,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             .resolve_transform(id, self.layout_tree.effective_transform(self.store, id));
 
         let has_scroll_table = self.store.has::<Scroll>(id);
-        let is_scrollable = has_scroll_table
-            || self.store.try_row::<Visual>(id).is_some_and(|v| {
-                matches!(v.overflow_x(), Overflow::Scroll | Overflow::Auto)
-                    || matches!(v.overflow_y(), Overflow::Scroll | Overflow::Auto)
-            });
+        let is_scrollable = has_scroll_table || style_src.is_scrollable(self.store, id);
         let scroll_idx = if is_scrollable {
             let (scroll_shift_x, scroll_shift_y) =
                 self.layout_tree.scene().visual_scroll_shift(self.store, id);
@@ -151,13 +146,11 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             }
         }
 
-        clip_node.clips_children = should_clip_children(self.store, id);
+        clip_node.clips_children = !style_src.is_display_contents(self.store, id)
+            && style_src.clips_overflow(self.store, id);
         clip_node.radius = style.border_radius.max(0.0);
 
-        let effective_hidden = self
-            .store
-            .try_row::<Visual>(id)
-            .map_or(inherited_hidden, |v| v.visibility().resolve(inherited_hidden));
+        let effective_hidden = style_src.visibility_hidden(self.store, id, inherited_hidden);
         effect_node.opacity = style.opacity;
         effect_node.effective_hidden = effective_hidden;
     }

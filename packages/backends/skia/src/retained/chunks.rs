@@ -10,7 +10,7 @@ use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, Rgba};
 use nve_tables::paint::BackgroundFill;
-use nve_tables::tables::ImageFit;
+use nve_tables::tables::{Display, ImageFit, Position};
 
 use super::property_tree::ChunkIdx;
 use crate::image_cache::ImageSlotHandle;
@@ -18,6 +18,8 @@ use crate::text::TextAlign;
 
 pub(crate) const CHUNK_LIVE: u16 = 1 << 0;
 pub(crate) const CHUNK_IS_REAL_SC: u16 = 1 << 1;
+const CHUNK_POS_DISP_SHIFT: u16 = 2;
+const CHUNK_POS_DISP_MASK: u16 = 0x7F;
 
 /// Resolved typography fields cached per chunk for inherited-typography stop-pruning.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -160,6 +162,22 @@ impl NodeChunkMeta {
     #[inline]
     pub const fn is_real_sc(&self) -> bool {
         (self.flags & CHUNK_IS_REAL_SC) != 0
+    }
+
+    #[inline]
+    pub const fn encode_pos_display(pos: Position, display: Display) -> u16 {
+        ((pos as u16) & 0x7) | (((display as u16) & 0xF) << 3)
+    }
+
+    #[inline]
+    pub const fn pos_display_bits(&self) -> u16 {
+        (self.flags >> CHUNK_POS_DISP_SHIFT) & CHUNK_POS_DISP_MASK
+    }
+
+    #[inline]
+    pub fn set_pos_display(&mut self, pos: Position, display: Display) {
+        self.flags = (self.flags & !(CHUNK_POS_DISP_MASK << CHUNK_POS_DISP_SHIFT))
+            | (Self::encode_pos_display(pos, display) << CHUNK_POS_DISP_SHIFT);
     }
 }
 
