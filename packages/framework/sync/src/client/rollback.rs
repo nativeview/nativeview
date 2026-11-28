@@ -9,7 +9,7 @@
 use nve_interop::crdt::{CrdtRecord, OpId};
 
 use super::SyncClient;
-use crate::doc::{record_op_id, record_state_key, SlotSnapshot, SyncDoc};
+use crate::doc::{record_op_id, record_state_key, SlotSnapshot};
 use crate::handles::StateKey;
 use crate::wire::{SyncBody, SyncFrame};
 
@@ -21,20 +21,14 @@ impl SyncClient {
             .or_insert_with(|| self.doc.snapshot_slot(key));
     }
 
-    /// Mirrors an authoritative remote record onto any active confirmed backup for its slot so
-    /// concurrent remote mutations are preserved if a local op on the same slot is rejected.
-    pub(crate) fn mirror_remote_record_to_backup(&mut self, rec: &CrdtRecord, now_ms: u64) {
+    /// Mirrors an authoritative remote record directly onto any active confirmed slot backup
+    /// in place (zero temporary `SyncDoc`/`HashMap` allocation).
+    pub(crate) fn mirror_remote_record_to_backup(&mut self, rec: &CrdtRecord) {
         let key = record_state_key(rec);
         let Some(backup_entry) = self.optimistic_backups.get_mut(&key) else {
             return;
         };
-        let mut temp = SyncDoc::new(self.peer_id);
-        temp.set_room_epoch(self.room_epoch);
-        if let Some(existing) = backup_entry.take() {
-            temp.insert_snapshot(existing);
-        }
-        let _ = temp.apply_record(rec, now_ms);
-        *backup_entry = temp.snapshot_slot(key);
+        SlotSnapshot::apply_record_in_place(backup_entry, rec, self.room_epoch);
     }
 
     /// Drops confirmed `unacked_records` with `op.seq <= acked_seq` and frees any slot backups

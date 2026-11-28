@@ -1490,4 +1490,36 @@ fn unit_sync_layout_locks_ast_positive_and_negative() {
         v_extra.iter().any(|v| v.snippet.contains("RogueWireStruct")),
         "extra unlocked pub #[repr(C)] struct must be caught: {v_extra:?}"
     );
+
+    // Negative 5: inner `#[cfg(any())]` block inside an unconditional `const _: () = { ... };`
+    // referencing a named `usize` const (`HEADER_LEN`) must trigger a direct `#[cfg` violation
+    // AND fail the `PresenceFrameHeader` layout lock check.
+    let inner_cfg_block = valid_src.replace(
+        "assert!(size_of::<PresenceFrameHeader>() == HEADER_LEN);",
+        "#[cfg(any())] { assert!(size_of::<PresenceFrameHeader>() == HEADER_LEN); }",
+    );
+    let ast_inner_cfg = syn::parse_file(&inner_cfg_block).unwrap();
+    let v_inner_cfg =
+        ast_layout::scan_sync_layout_locks(&[("packages/framework/sync/src/wire.rs".into(), &ast_inner_cfg)]);
+    assert!(
+        v_inner_cfg.iter().any(|v| v.reason.contains("#[cfg")),
+        "inner #[cfg(any())] block with named usize const must emit direct cfg violation: {v_inner_cfg:?}"
+    );
+    assert!(
+        v_inner_cfg.iter().any(|v| v.snippet.contains("PresenceFrameHeader")),
+        "cfg-gated inner block must not satisfy PresenceFrameHeader size lock: {v_inner_cfg:?}"
+    );
+
+    // Negative 6: outer `#[cfg(any())]` const block whose assert compares against a named `usize`
+    // const (`HEADER_LEN`) must still emit a direct `#[cfg` violation.
+    let outer_cfg_named_const = format!(
+        "{valid_src}\n#[cfg(any())]\nconst _: () = {{ assert!(size_of::<PresenceFrameHeader>() == HEADER_LEN); }};\n"
+    );
+    let ast_outer_named = syn::parse_file(&outer_cfg_named_const).unwrap();
+    let v_outer_named =
+        ast_layout::scan_sync_layout_locks(&[("packages/framework/sync/src/wire.rs".into(), &ast_outer_named)]);
+    assert!(
+        v_outer_named.iter().any(|v| v.reason.contains("#[cfg")),
+        "outer #[cfg] const referencing named usize const HEADER_LEN must emit direct cfg violation: {v_outer_named:?}"
+    );
 }

@@ -2,11 +2,203 @@
 
 use nve_interop::crdt::{CrdtRecord, CrdtValue, HlcTimestamp, LwwRegister, OpId, PeerId};
 
-use super::delta::{record_slot_kind_and_op, record_state_key};
-use super::{SyncDoc, SyncSlotData, SyncSlotKind, SLOT_FLAG_HAS_VALUE};
+use super::delta::record_slot_spec;
+use super::{
+    SyncDoc, SyncSlotData, SyncSlotKind, SyncSlotMeta, SyncSlotPayload, SLOT_FLAG_HAS_VALUE,
+};
 use crate::error::SyncError;
 use crate::handles::{StateKey, SyncSlotId};
 use crate::value::SyncValue;
+
+#[inline]
+fn stamp_slot_op(meta: &mut SyncSlotMeta, op_id: OpId) {
+    meta.op_seq = op_id.seq;
+    meta.op_peer = op_id.peer;
+    meta.flags |= SLOT_FLAG_HAS_VALUE;
+}
+
+/// Applies `record` directly into a validated `(meta, payload)` slot pair without touching
+/// `version_vector`, `hlc`, or dirty queues. Shared by [`SyncDoc::apply_record_data`] and
+/// [`super::SlotSnapshot::apply_record_in_place`].
+pub(crate) fn apply_record_to_slot_inner(
+    meta: &mut SyncSlotMeta,
+    payload: &mut SyncSlotPayload,
+    record: &CrdtRecord,
+) -> Result<bool, SyncError> {
+    let key = meta.state_key;
+    match record {
+        CrdtRecord::LwwSet {
+            op_id,
+            timestamp,
+            value,
+            ..
+        } => {
+            let SyncSlotData::Lww { register, cached } = &mut payload.data else {
+                return Err(SyncError::SlotKindMismatch {
+                    key,
+                    expected: SyncSlotKind::Lww,
+                    actual: meta.kind,
+                });
+            };
+            let first = (meta.flags & SLOT_FLAG_HAS_VALUE) == 0;
+            let changed = if first && *timestamp == HlcTimestamp::ZERO {
+                *register = LwwRegister::new(value.clone(), *timestamp);
+                true
+            } else {
+                register.set(value.clone(), *timestamp)
+            };
+            if changed {
+                *cached = None;
+                meta.hlc_ms = timestamp.physical_ms;
+                meta.hlc_logical = timestamp.logical;
+                meta.hlc_peer = PeerId::new(timestamp.peer_id);
+                stamp_slot_op(meta, *op_id);
+            }
+            Ok(changed)
+        }
+        CrdtRecord::GCounterSet {
+            peer, op_id, count, ..
+        } => {
+            let SyncSlotData::GCounter { counter, peer_ops } = &mut payload.data else {
+                return Err(SyncError::SlotKindMismatch {
+                    key,
+                    expected: SyncSlotKind::GCounter,
+                    actual: meta.kind,
+                });
+            };
+            let changed = counter.set_peer_count(*peer, *count);
+            peer_ops
+                .entry(*peer)
+                .and_modify(|cur| {
+                    if *op_id > *cur {
+                        *cur = *op_id;
+                    }
+                })
+                .or_insert(*op_id);
+            if changed {
+                stamp_slot_op(meta, *op_id);
+            }
+            Ok(changed)
+        }
+        CrdtRecord::PnCounterSet {
+            peer,
+            op_id,
+            pos,
+            neg,
+            ..
+        } => {
+            let SyncSlotData::PnCounter { counter, peer_ops } = &mut payload.data else {
+                return Err(SyncError::SlotKindMismatch {
+                    key,
+                    expected: SyncSlotKind::PnCounter,
+                    actual: meta.kind,
+                });
+            };
+            let changed = counter.merge_peer(*peer, *pos, *neg);
+            peer_ops
+                .entry(*peer)
+                .and_modify(|cur| {
+                    if *op_id > *cur {
+                        *cur = *op_id;
+                    }
+                })
+                .or_insert(*op_id);
+            if changed {
+                stamp_slot_op(meta, *op_id);
+            }
+            Ok(changed)
+        }
+        CrdtRecord::OrSetAddU64 {
+            key: elem, op_id, ..
+        } => {
+            let SyncSlotData::OrSet { u64_set, .. } = &mut payload.data else {
+                return Err(SyncError::SlotKindMismatch {
+                    key,
+                    expected: SyncSlotKind::OrSet,
+                    actual: meta.kind,
+                });
+            };
+            let changed = u64_set.add(*elem, *op_id);
+            if changed {
+                stamp_slot_op(meta, *op_id);
+            }
+            Ok(changed)
+        }
+        CrdtRecord::OrSetAddString {
+            key: elem, op_id, ..
+        } => {
+            let SyncSlotData::OrSet { str_set, .. } = &mut payload.data else {
+                return Err(SyncError::SlotKindMismatch {
+                    key,
+                    expected: SyncSlotKind::OrSet,
+                    actual: meta.kind,
+                });
+            };
+            let changed = str_set.add(elem.clone(), *op_id);
+            if changed {
+                stamp_slot_op(meta, *op_id);
+            }
+            Ok(changed)
+        }
+        CrdtRecord::OrSetRemove {
+            removed_tag,
+            remove_op,
+            ..
+        } => {
+            let SyncSlotData::OrSet { u64_set, str_set } = &mut payload.data else {
+                return Err(SyncError::SlotKindMismatch {
+                    key,
+                    expected: SyncSlotKind::OrSet,
+                    actual: meta.kind,
+                });
+            };
+            let a = u64_set.remove_tag(*removed_tag, *remove_op);
+            let b = str_set.remove_tag(*removed_tag, *remove_op);
+            let changed = a || b;
+            if changed {
+                stamp_slot_op(meta, *remove_op);
+            }
+            Ok(changed)
+        }
+        CrdtRecord::RgaInsert {
+            id,
+            after_id,
+            value,
+            ..
+        } => {
+            let SyncSlotData::RgaList { list } = &mut payload.data else {
+                return Err(SyncError::SlotKindMismatch {
+                    key,
+                    expected: SyncSlotKind::RgaList,
+                    actual: meta.kind,
+                });
+            };
+            let changed = list.insert_after(*after_id, *id, value.clone());
+            if changed {
+                stamp_slot_op(meta, *id);
+            }
+            Ok(changed)
+        }
+        CrdtRecord::RgaDelete {
+            target_id,
+            remove_op,
+            ..
+        } => {
+            let SyncSlotData::RgaList { list } = &mut payload.data else {
+                return Err(SyncError::SlotKindMismatch {
+                    key,
+                    expected: SyncSlotKind::RgaList,
+                    actual: meta.kind,
+                });
+            };
+            let changed = list.delete_with_op(*target_id, *remove_op);
+            if changed {
+                stamp_slot_op(meta, *remove_op);
+            }
+            Ok(changed)
+        }
+    }
+}
 
 impl SyncDoc {
     /// Local LWW write encoding `value` via [`SyncValue`]; returns the emitted [`CrdtRecord`].
@@ -266,283 +458,46 @@ impl SyncDoc {
         Ok(records)
     }
 
+    /// Applies CRDT slot data and HLC clock update for `record` WITHOUT checking or mutating
+    /// `version_vector` / `out_of_order_seqs`. Batch callers must preflight and commit causal
+    /// tracking via `validate_batch_gap_budget_multi` and `observe_ops_batch`.
+    pub(crate) fn apply_record_data(
+        &mut self,
+        record: &CrdtRecord,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let (key, kind, ns, wire_entity_id, field_id, _) = record_slot_spec(record);
+        self.validate_slot_access(key, kind)?;
+        if let CrdtRecord::LwwSet { timestamp, .. } = record
+            && timestamp.peer_id != self.local_peer.as_u64()
+        {
+            let _ = self.hlc.receive(now_ms, *timestamp);
+        }
+        let slot = self.ensure_slot(key, kind, ns, wire_entity_id, field_id)?;
+        let idx = slot.index();
+        let changed =
+            apply_record_to_slot_inner(&mut self.meta[idx], &mut self.payloads[idx], record)?;
+        if changed {
+            self.mark_slot_dirty(slot);
+        }
+        Ok(changed)
+    }
+
     /// Applies one [`CrdtRecord`] idempotently, validating slot kind, slot capacity, and
     /// out-of-order gap budget atomically BEFORE mutating `version_vector`, HLC, or slab state.
     /// Returns `Ok(true)` if logical state changed.
     pub fn apply_record(&mut self, record: &CrdtRecord, now_ms: u64) -> Result<bool, SyncError> {
-        let pre_key = record_state_key(record);
-        let (expected_kind, op_id) = record_slot_kind_and_op(record);
-        self.validate_slot_access(pre_key, expected_kind)?;
+        let (key, kind, _, _, _, op_id) = record_slot_spec(record);
+        self.validate_slot_access(key, kind)?;
         self.can_observe_op(op_id)?;
-
-        match record {
-            CrdtRecord::LwwSet {
-                namespace,
-                entity_id,
-                field_id,
-                op_id,
-                timestamp,
-                value,
-            } => {
-                self.observe_op(*op_id);
-                if timestamp.peer_id != self.local_peer.as_u64() {
-                    let _ = self.hlc.receive(now_ms, *timestamp);
-                }
-                let key = StateKey::scoped(*namespace, *entity_id, *field_id);
-                let slot =
-                    self.ensure_slot(key, SyncSlotKind::Lww, *namespace, *entity_id, *field_id)?;
-                let idx = slot.index();
-                let changed = match &mut self.payloads[idx].data {
-                    SyncSlotData::Lww { register, cached } => {
-                        let first = (self.meta[idx].flags & SLOT_FLAG_HAS_VALUE) == 0;
-                        let updated = if first && *timestamp == HlcTimestamp::ZERO {
-                            *register = LwwRegister::new(value.clone(), *timestamp);
-                            true
-                        } else {
-                            register.set(value.clone(), *timestamp)
-                        };
-                        if updated {
-                            *cached = None;
-                        }
-                        updated
-                    }
-                    _ => {
-                        return Err(SyncError::SlotKindMismatch {
-                            key,
-                            expected: SyncSlotKind::Lww,
-                            actual: self.meta[idx].kind,
-                        });
-                    }
-                };
-                if changed {
-                    let m = &mut self.meta[idx];
-                    m.hlc_ms = timestamp.physical_ms;
-                    m.hlc_logical = timestamp.logical;
-                    m.hlc_peer = PeerId::new(timestamp.peer_id);
-                    m.op_seq = op_id.seq;
-                    m.op_peer = op_id.peer;
-                    m.flags |= SLOT_FLAG_HAS_VALUE;
-                    self.mark_slot_dirty(slot);
-                }
-                Ok(changed)
-            }
-            CrdtRecord::GCounterSet {
-                namespace,
-                entity_id,
-                peer,
-                op_id,
-                count,
-            } => {
-                self.observe_op(*op_id);
-                let key = StateKey::scoped(*namespace, *entity_id, 0);
-                let slot =
-                    self.ensure_slot(key, SyncSlotKind::GCounter, *namespace, *entity_id, 0)?;
-                let idx = slot.index();
-                let changed = match &mut self.payloads[idx].data {
-                    SyncSlotData::GCounter { counter, peer_ops } => {
-                        let raised = counter.set_peer_count(*peer, *count);
-                        peer_ops
-                            .entry(*peer)
-                            .and_modify(|cur| {
-                                if *op_id > *cur {
-                                    *cur = *op_id;
-                                }
-                            })
-                            .or_insert(*op_id);
-                        raised
-                    }
-                    _ => {
-                        return Err(SyncError::SlotKindMismatch {
-                            key,
-                            expected: SyncSlotKind::GCounter,
-                            actual: self.meta[idx].kind,
-                        });
-                    }
-                };
-                if changed {
-                    self.finish_slot_op(slot, *op_id);
-                }
-                Ok(changed)
-            }
-            CrdtRecord::PnCounterSet {
-                namespace,
-                entity_id,
-                peer,
-                op_id,
-                pos,
-                neg,
-            } => {
-                self.observe_op(*op_id);
-                let key = StateKey::scoped(*namespace, *entity_id, 0);
-                let slot =
-                    self.ensure_slot(key, SyncSlotKind::PnCounter, *namespace, *entity_id, 0)?;
-                let idx = slot.index();
-                let changed = match &mut self.payloads[idx].data {
-                    SyncSlotData::PnCounter { counter, peer_ops } => {
-                        let raised = counter.merge_peer(*peer, *pos, *neg);
-                        peer_ops
-                            .entry(*peer)
-                            .and_modify(|cur| {
-                                if *op_id > *cur {
-                                    *cur = *op_id;
-                                }
-                            })
-                            .or_insert(*op_id);
-                        raised
-                    }
-                    _ => {
-                        return Err(SyncError::SlotKindMismatch {
-                            key,
-                            expected: SyncSlotKind::PnCounter,
-                            actual: self.meta[idx].kind,
-                        });
-                    }
-                };
-                if changed {
-                    self.finish_slot_op(slot, *op_id);
-                }
-                Ok(changed)
-            }
-            CrdtRecord::OrSetAddU64 {
-                namespace,
-                key: elem,
-                op_id,
-            } => {
-                self.observe_op(*op_id);
-                let key = StateKey::orset(*namespace);
-                let slot = self.ensure_slot(key, SyncSlotKind::OrSet, *namespace, 0, 0)?;
-                let idx = slot.index();
-                let changed = match &mut self.payloads[idx].data {
-                    SyncSlotData::OrSet { u64_set, .. } => u64_set.add(*elem, *op_id),
-                    _ => {
-                        return Err(SyncError::SlotKindMismatch {
-                            key,
-                            expected: SyncSlotKind::OrSet,
-                            actual: self.meta[idx].kind,
-                        });
-                    }
-                };
-                if changed {
-                    self.finish_slot_op(slot, *op_id);
-                }
-                Ok(changed)
-            }
-            CrdtRecord::OrSetAddString {
-                namespace,
-                key: elem,
-                op_id,
-            } => {
-                self.observe_op(*op_id);
-                let key = StateKey::orset(*namespace);
-                let slot = self.ensure_slot(key, SyncSlotKind::OrSet, *namespace, 0, 0)?;
-                let idx = slot.index();
-                let changed = match &mut self.payloads[idx].data {
-                    SyncSlotData::OrSet { str_set, .. } => str_set.add(elem.clone(), *op_id),
-                    _ => {
-                        return Err(SyncError::SlotKindMismatch {
-                            key,
-                            expected: SyncSlotKind::OrSet,
-                            actual: self.meta[idx].kind,
-                        });
-                    }
-                };
-                if changed {
-                    self.finish_slot_op(slot, *op_id);
-                }
-                Ok(changed)
-            }
-            CrdtRecord::OrSetRemove {
-                namespace,
-                removed_tag,
-                remove_op,
-            } => {
-                self.observe_op(*remove_op);
-                let key = StateKey::orset(*namespace);
-                let slot = self.ensure_slot(key, SyncSlotKind::OrSet, *namespace, 0, 0)?;
-                let idx = slot.index();
-                let changed = match &mut self.payloads[idx].data {
-                    SyncSlotData::OrSet { u64_set, str_set } => {
-                        let a = u64_set.remove_tag(*removed_tag, *remove_op);
-                        let b = str_set.remove_tag(*removed_tag, *remove_op);
-                        a || b
-                    }
-                    _ => {
-                        return Err(SyncError::SlotKindMismatch {
-                            key,
-                            expected: SyncSlotKind::OrSet,
-                            actual: self.meta[idx].kind,
-                        });
-                    }
-                };
-                if changed {
-                    self.finish_slot_op(slot, *remove_op);
-                }
-                Ok(changed)
-            }
-            CrdtRecord::RgaInsert {
-                namespace,
-                list_id,
-                id,
-                after_id,
-                value,
-            } => {
-                self.observe_op(*id);
-                let key = StateKey::scoped(*namespace, *list_id, 0);
-                let slot =
-                    self.ensure_slot(key, SyncSlotKind::RgaList, *namespace, *list_id, 0)?;
-                let idx = slot.index();
-                let changed = match &mut self.payloads[idx].data {
-                    SyncSlotData::RgaList { list } => {
-                        list.insert_after(*after_id, *id, value.clone())
-                    }
-                    _ => {
-                        return Err(SyncError::SlotKindMismatch {
-                            key,
-                            expected: SyncSlotKind::RgaList,
-                            actual: self.meta[idx].kind,
-                        });
-                    }
-                };
-                if changed {
-                    self.finish_slot_op(slot, *id);
-                }
-                Ok(changed)
-            }
-            CrdtRecord::RgaDelete {
-                namespace,
-                list_id,
-                target_id,
-                remove_op,
-            } => {
-                self.observe_op(*remove_op);
-                let key = StateKey::scoped(*namespace, *list_id, 0);
-                let slot =
-                    self.ensure_slot(key, SyncSlotKind::RgaList, *namespace, *list_id, 0)?;
-                let idx = slot.index();
-                let changed = match &mut self.payloads[idx].data {
-                    SyncSlotData::RgaList { list } => list.delete_with_op(*target_id, *remove_op),
-                    _ => {
-                        return Err(SyncError::SlotKindMismatch {
-                            key,
-                            expected: SyncSlotKind::RgaList,
-                            actual: self.meta[idx].kind,
-                        });
-                    }
-                };
-                if changed {
-                    self.finish_slot_op(slot, *remove_op);
-                }
-                Ok(changed)
-            }
-        }
+        let changed = self.apply_record_data(record, now_ms)?;
+        self.observe_op(op_id);
+        Ok(changed)
     }
 
     #[inline]
     pub(crate) fn finish_slot_op(&mut self, slot: SyncSlotId, op_id: OpId) {
-        let m = &mut self.meta[slot.index()];
-        m.op_seq = op_id.seq;
-        m.op_peer = op_id.peer;
-        m.flags |= SLOT_FLAG_HAS_VALUE;
+        stamp_slot_op(&mut self.meta[slot.index()], op_id);
         self.mark_slot_dirty(slot);
     }
 }

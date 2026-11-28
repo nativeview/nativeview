@@ -430,10 +430,9 @@ impl<T> RgaList<T> {
         sc.keys.clear();
         sc.deleted_flags.clear();
         sc.after_ids.clear();
-        sc.keys.reserve(n.saturating_sub(sc.keys.capacity()));
-        sc.deleted_flags
-            .reserve(n.saturating_sub(sc.deleted_flags.capacity()));
-        sc.after_ids.reserve(n.saturating_sub(sc.after_ids.capacity()));
+        sc.keys.reserve(n);
+        sc.deleted_flags.reserve(n);
+        sc.after_ids.reserve(n);
         for (&id, node) in &self.nodes {
             sc.keys.push(id);
             sc.deleted_flags.push(node.deleted);
@@ -477,7 +476,7 @@ impl<T> RgaList<T> {
             }
         }
 
-        self.all_order.reserve(n.saturating_sub(self.all_order.capacity()));
+        self.all_order.reserve(n);
         let keys = &sc.keys;
         let deleted_flags = &sc.deleted_flags;
         let first_child = &sc.first_child;

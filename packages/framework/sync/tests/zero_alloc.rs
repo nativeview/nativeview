@@ -3,7 +3,7 @@
 //! - `PresenceTable::ingest_update` & `PresenceTable::flush_dirty_frames_into`
 //! - `PresenceThrottler::set_cursor` & `poll_flush_into`
 //! - `SyncDoc::read_lww_scalar` & `SyncDoc::drain_dirty_slots`
-//! - Warm `RgaList` reads (`SyncDoc::read_rga_visible_ids` & `RgaList::visible_ids_slice`)
+//! - Warm `RgaList` reads (`SyncDoc::read_rga_visible_ids` & `RgaList::visible_ids`)
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

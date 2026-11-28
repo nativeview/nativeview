@@ -410,6 +410,13 @@ impl PresenceTable {
         self.evict_slot(slot_u32 as usize, Some(now_ms)).is_some()
     }
 
+    /// Clears any `recently_left` tombstone for `peer_id` when the peer is re-admitted on an
+    /// authenticated `JoinRoom` so fresh presence sequences (`seq = 1`) are accepted immediately.
+    #[inline]
+    pub fn clear_recently_left(&mut self, peer_id: PeerId) {
+        self.recently_left.remove(&peer_id);
+    }
+
     /// Sweeps peers whose `now_ms - last_seen_ms > ttl_ms`, evicting them in O(1) each and
     /// appending their [`PeerId`]s to `expired_out` (0 allocs when `expired_out` has capacity).
     pub fn sweep_expired(&mut self, now_ms: u64, expired_out: &mut Vec<PeerId>) -> usize {

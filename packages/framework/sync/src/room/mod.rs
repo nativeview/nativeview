@@ -26,8 +26,9 @@ use crate::presence::{
     PresenceIngestOutcome, PresenceTable, PresenceTickScratch, HARD_MAX_PRESENCE_PEERS,
 };
 use crate::wire::{
-    PresenceFrameView, PresenceOp, SyncBody, SyncFrame, SyncRejectReason,
-    MAX_PRESENCE_PAYLOAD_BYTES,
+    encode_single_presence_into, PresenceEntryHeader, PresenceEntryRef, PresenceFrameView,
+    PresenceOp, SyncBody, SyncFrame, SyncRejectReason, MAX_PRESENCE_PAYLOAD_BYTES,
+    PRESENCE_FLAG_LEAVING, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
 
 /// Sans-I/O room engine coordinating CRDT state synchronization and bounded presence across peers.
@@ -240,11 +241,13 @@ impl<P: RoomPolicy> Room<P> {
 
         let mut accepted = 0usize;
         let mut leaving_peer = None;
+        let mut joined_entry = None;
         for entry in view.entries() {
             if view.header.op == PresenceOp::PeerLeft {
                 if self.presence.remove_peer_at(session_peer, now_ms) {
                     accepted += 1;
                     leaving_peer = Some(session_peer);
+                    joined_entry = None;
                 }
                 continue;
             }
@@ -252,15 +255,26 @@ impl<P: RoomPolicy> Room<P> {
                 .presence
                 .ingest_update(Some(session_id), entry, now_ms)?
             {
-                PresenceIngestOutcome::Joined | PresenceIngestOutcome::Updated { .. } => {
+                PresenceIngestOutcome::Joined => {
                     accepted += 1;
+                    joined_entry = Some(entry);
+                }
+                PresenceIngestOutcome::Updated { .. } => {
+                    accepted += 1;
+                    if joined_entry.is_some() {
+                        joined_entry = Some(entry);
+                    }
                 }
                 PresenceIngestOutcome::PeerLeft => {
                     accepted += 1;
                     leaving_peer = Some(session_peer);
+                    joined_entry = None;
                 }
                 PresenceIngestOutcome::StaleIgnored => {}
             }
+        }
+        if let Some(entry) = joined_entry {
+            self.broadcast_peer_joined_snapshot(entry, Some(session_id), now_ms);
         }
         if let Some(peer_id) = leaving_peer {
             self.broadcast_peer_left(peer_id, Some(session_id), now_ms);
@@ -437,5 +451,75 @@ impl<P: RoomPolicy> Room<P> {
             }
         }
         out.len() - before
+    }
+
+    pub(crate) fn broadcast_peer_left(
+        &mut self,
+        peer_id: PeerId,
+        exclude_session: Option<SessionId>,
+        now_ms: u64,
+    ) {
+        let entry = PresenceEntryRef {
+            header: PresenceEntryHeader {
+                peer_id,
+                seq: 0,
+                cursor_x_bits: nve_codec::CANONICAL_F32_NAN_BITS,
+                cursor_y_bits: nve_codec::CANONICAL_F32_NAN_BITS,
+                flags: PRESENCE_FLAG_LEAVING,
+                meta_len: 0,
+            },
+            meta: &[],
+        };
+        self.broadcast_reliable_presence_entry(
+            PresenceOp::PeerLeft,
+            entry,
+            exclude_session,
+            now_ms,
+        );
+    }
+
+    /// Broadcasts one authoritative `PresenceOp::BatchSnapshot` entry on `ReliablePresence` when
+    /// a peer newly acquires a presence slot, clearing any remote `recently_left` tombstone from
+    /// an earlier `PeerLeft` so quick reloads (`seq = 1`) propagate immediately.
+    pub(crate) fn broadcast_peer_joined_snapshot(
+        &mut self,
+        entry: PresenceEntryRef<'_>,
+        exclude_session: Option<SessionId>,
+        now_ms: u64,
+    ) {
+        self.broadcast_reliable_presence_entry(
+            PresenceOp::BatchSnapshot,
+            entry,
+            exclude_session,
+            now_ms,
+        );
+    }
+
+    fn broadcast_reliable_presence_entry(
+        &mut self,
+        op: PresenceOp,
+        entry: PresenceEntryRef<'_>,
+        exclude_session: Option<SessionId>,
+        now_ms: u64,
+    ) {
+        if !self.peers.keys().any(|&sid| Some(sid) != exclude_session) {
+            return;
+        }
+        let mut stack_buf = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
+        let Ok(written) = encode_single_presence_into(
+            self.config.room_id,
+            op,
+            now_ms as u32,
+            entry,
+            &mut stack_buf,
+        ) else {
+            return;
+        };
+        let payload = Bytes::copy_from_slice(&stack_buf[..written]);
+        for (&sid, session) in &mut self.peers {
+            if Some(sid) != exclude_session {
+                session.push_reliable_control(OutboundChannel::ReliablePresence, payload.clone());
+            }
+        }
     }
 }

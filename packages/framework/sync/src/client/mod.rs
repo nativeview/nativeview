@@ -527,17 +527,17 @@ impl SyncClient {
                     });
                 }
                 let is_catchup = (flags & SYNC_FLAG_FULL_SNAPSHOT) != 0;
+                let _ = self
+                    .doc
+                    .apply_delta_with_frontier(&delta, now_ms, is_catchup)?;
                 if !self.optimistic_backups.is_empty() {
                     for rec in &delta.records {
                         let key = record_state_key(rec);
                         if self.optimistic_backups.contains_key(&key) {
-                            self.mirror_remote_record_to_backup(rec, now_ms);
+                            self.mirror_remote_record_to_backup(rec);
                         }
                     }
                 }
-                let _ = self
-                    .doc
-                    .apply_delta_with_frontier(&delta, now_ms, is_catchup)?;
             }
             SyncBody::SyncAck { peer_id, acked_seq } => {
                 if peer_id == self.peer_id {

@@ -9,55 +9,113 @@ use super::{SyncDoc, SyncSlotData, SyncSlotKind, SLOT_FLAG_HAS_VALUE};
 use crate::error::SyncError;
 use crate::handles::{StateKey, SyncSlotId};
 
+/// Extracts `(state_key, slot_kind, namespace, wire_entity_id, field_id, op_id)` from any
+/// [`CrdtRecord`] in one canonical match table.
 #[inline]
-pub(crate) fn record_state_key(rec: &CrdtRecord) -> StateKey {
+pub(crate) fn record_slot_spec(rec: &CrdtRecord) -> (StateKey, SyncSlotKind, u16, u64, u16, OpId) {
     match rec {
         CrdtRecord::LwwSet {
             namespace,
             entity_id,
             field_id,
+            op_id,
             ..
-        } => StateKey::scoped(*namespace, *entity_id, *field_id),
+        } => (
+            StateKey::scoped(*namespace, *entity_id, *field_id),
+            SyncSlotKind::Lww,
+            *namespace,
+            *entity_id,
+            *field_id,
+            *op_id,
+        ),
         CrdtRecord::GCounterSet {
             namespace,
             entity_id,
+            op_id,
             ..
-        }
-        | CrdtRecord::PnCounterSet {
+        } => (
+            StateKey::scoped(*namespace, *entity_id, 0),
+            SyncSlotKind::GCounter,
+            *namespace,
+            *entity_id,
+            0,
+            *op_id,
+        ),
+        CrdtRecord::PnCounterSet {
             namespace,
             entity_id,
+            op_id,
             ..
-        } => StateKey::scoped(*namespace, *entity_id, 0),
-        CrdtRecord::OrSetAddU64 { namespace, .. }
-        | CrdtRecord::OrSetAddString { namespace, .. }
-        | CrdtRecord::OrSetRemove { namespace, .. } => StateKey::orset(*namespace),
-        CrdtRecord::RgaInsert {
-            namespace, list_id, ..
+        } => (
+            StateKey::scoped(*namespace, *entity_id, 0),
+            SyncSlotKind::PnCounter,
+            *namespace,
+            *entity_id,
+            0,
+            *op_id,
+        ),
+        CrdtRecord::OrSetAddU64 {
+            namespace, op_id, ..
         }
-        | CrdtRecord::RgaDelete {
-            namespace, list_id, ..
-        } => StateKey::scoped(*namespace, *list_id, 0),
+        | CrdtRecord::OrSetAddString {
+            namespace, op_id, ..
+        } => (
+            StateKey::orset(*namespace),
+            SyncSlotKind::OrSet,
+            *namespace,
+            0,
+            0,
+            *op_id,
+        ),
+        CrdtRecord::OrSetRemove {
+            namespace,
+            remove_op,
+            ..
+        } => (
+            StateKey::orset(*namespace),
+            SyncSlotKind::OrSet,
+            *namespace,
+            0,
+            0,
+            *remove_op,
+        ),
+        CrdtRecord::RgaInsert {
+            namespace,
+            list_id,
+            id,
+            ..
+        } => (
+            StateKey::scoped(*namespace, *list_id, 0),
+            SyncSlotKind::RgaList,
+            *namespace,
+            *list_id,
+            0,
+            *id,
+        ),
+        CrdtRecord::RgaDelete {
+            namespace,
+            list_id,
+            remove_op,
+            ..
+        } => (
+            StateKey::scoped(*namespace, *list_id, 0),
+            SyncSlotKind::RgaList,
+            *namespace,
+            *list_id,
+            0,
+            *remove_op,
+        ),
     }
+}
+
+#[inline]
+pub(crate) fn record_state_key(rec: &CrdtRecord) -> StateKey {
+    record_slot_spec(rec).0
 }
 
 #[inline]
 pub(crate) fn record_op_id(rec: &CrdtRecord) -> OpId {
-    record_slot_kind_and_op(rec).1
-}
-
-#[inline]
-pub(crate) fn record_slot_kind_and_op(rec: &CrdtRecord) -> (SyncSlotKind, OpId) {
-    match rec {
-        CrdtRecord::LwwSet { op_id, .. } => (SyncSlotKind::Lww, *op_id),
-        CrdtRecord::GCounterSet { op_id, .. } => (SyncSlotKind::GCounter, *op_id),
-        CrdtRecord::PnCounterSet { op_id, .. } => (SyncSlotKind::PnCounter, *op_id),
-        CrdtRecord::OrSetAddU64 { op_id, .. } | CrdtRecord::OrSetAddString { op_id, .. } => {
-            (SyncSlotKind::OrSet, *op_id)
-        }
-        CrdtRecord::OrSetRemove { remove_op, .. } => (SyncSlotKind::OrSet, *remove_op),
-        CrdtRecord::RgaInsert { id, .. } => (SyncSlotKind::RgaList, *id),
-        CrdtRecord::RgaDelete { remove_op, .. } => (SyncSlotKind::RgaList, *remove_op),
-    }
+    record_slot_spec(rec).5
 }
 
 impl SyncDoc {
@@ -278,15 +336,40 @@ impl SyncDoc {
         self.apply_delta_with_frontier(delta, now_ms, true)
     }
 
-    /// Applies an [`NveCrdtDelta`] idempotently, batching multi-record RGA slots so large join
-    /// snapshots trigger at most ONE `RgaList::rebuild_order()` per slot (`O(N log N)` total).
-    /// Merges `delta.version_vector` ONLY when `is_causal_catchup` is `true`.
+    /// Applies an [`NveCrdtDelta`] atomically and idempotently:
+    /// 1. Preflights every slot kind, cumulative `max_slots` cap, and multi-peer out-of-order gap
+    ///    budget (incorporating `delta.version_vector` when `is_causal_catchup` is `true`) BEFORE
+    ///    mutating any slot or causal frontier.
+    /// 2. Batches multi-record RGA slots into one `RgaList::apply_batch` per slot (`O(N log N)`).
+    /// 3. Commits all observed ops + optional causal cover in one pass (handling reverse-ordered
+    ///    contiguous batches without transient gap-cap aborts).
     pub fn apply_delta_with_frontier(
         &mut self,
         delta: &NveCrdtDelta,
         now_ms: u64,
         is_causal_catchup: bool,
     ) -> Result<usize, SyncError> {
+        let causal_cover = is_causal_catchup.then_some(&delta.version_vector);
+        if delta.records.is_empty() {
+            if let Some(cover) = causal_cover {
+                self.merge_causal_frontier(cover);
+            }
+            return Ok(0);
+        }
+
+        self.validate_delta_slots_preflight(&delta.records)?;
+
+        if let [rec] = delta.records.as_slice() {
+            let op = [record_op_id(rec)];
+            self.validate_batch_gap_budget_multi(&op, causal_cover)?;
+            let changed = self.apply_record_data(rec, now_ms)?;
+            self.observe_ops_batch(&op, causal_cover);
+            return Ok(usize::from(changed));
+        }
+
+        let ops: Vec<OpId> = delta.records.iter().map(record_op_id).collect();
+        self.validate_batch_gap_budget_multi(&ops, causal_cover)?;
+
         let rga_count = delta
             .records
             .iter()
@@ -296,7 +379,7 @@ impl SyncDoc {
         let mut applied = 0usize;
         if rga_count <= 1 {
             for rec in &delta.records {
-                if self.apply_record(rec, now_ms)? {
+                if self.apply_record_data(rec, now_ms)? {
                     applied += 1;
                 }
             }
@@ -316,70 +399,95 @@ impl SyncDoc {
                         rga_groups.entry(slot).or_default().push(rec_idx);
                     }
                     _ => {
-                        if self.apply_record(rec, now_ms)? {
+                        if self.apply_record_data(rec, now_ms)? {
                             applied += 1;
                         }
                     }
                 }
             }
             for (slot, indices) in rga_groups {
-                applied += self.apply_rga_batch_slot(slot, &delta.records, &indices)?;
+                applied += self.apply_rga_batch_slot_data(slot, &delta.records, &indices, |_| {});
             }
         }
 
-        if is_causal_catchup {
-            self.merge_causal_frontier(&delta.version_vector);
-        }
+        self.observe_ops_batch(&ops, causal_cover);
         Ok(applied)
     }
 
-    fn apply_rga_batch_slot(
+    /// Applies one or more pre-validated RGA records targeting `slot` WITHOUT touching
+    /// `version_vector` / `out_of_order_seqs`. Uses the O(1) append fast path for a single record
+    /// and a single `RgaList::apply_batch` rebuild (`O(N log N)`) for multi-record bursts.
+    pub(crate) fn apply_rga_batch_slot_data(
         &mut self,
         slot: SyncSlotId,
         records: &[CrdtRecord],
         indices: &[usize],
-    ) -> Result<usize, SyncError> {
+        mut on_changed: impl FnMut(usize),
+    ) -> usize {
+        if indices.is_empty() {
+            return 0;
+        }
         let idx = slot.index();
         let mut last_changed_op = None;
         let mut applied = 0usize;
 
-        for &rec_idx in indices {
-            let (_, op_id) = record_slot_kind_and_op(&records[rec_idx]);
-            self.observe_op(op_id);
-        }
-
         if let SyncSlotData::RgaList { list } = &mut self.payloads[idx].data {
-            list.apply_batch(|batch| {
-                for &rec_idx in indices {
-                    match &records[rec_idx] {
-                        CrdtRecord::RgaInsert {
-                            id,
-                            after_id,
-                            value,
-                            ..
-                        } => {
-                            if batch.insert_after(*after_id, *id, value.clone()) {
+            if let &[rec_idx] = indices {
+                match &records[rec_idx] {
+                    CrdtRecord::RgaInsert {
+                        id,
+                        after_id,
+                        value,
+                        ..
+                    } if list.insert_after(*after_id, *id, value.clone()) => {
+                        applied = 1;
+                        last_changed_op = Some(*id);
+                        on_changed(rec_idx);
+                    }
+                    CrdtRecord::RgaDelete {
+                        target_id,
+                        remove_op,
+                        ..
+                    } if list.delete_with_op(*target_id, *remove_op) => {
+                        applied = 1;
+                        last_changed_op = Some(*remove_op);
+                        on_changed(rec_idx);
+                    }
+                    _ => {}
+                }
+            } else {
+                list.apply_batch(|batch| {
+                    for &rec_idx in indices {
+                        match &records[rec_idx] {
+                            CrdtRecord::RgaInsert {
+                                id,
+                                after_id,
+                                value,
+                                ..
+                            } if batch.insert_after(*after_id, *id, value.clone()) => {
                                 applied += 1;
                                 last_changed_op = Some(*id);
+                                on_changed(rec_idx);
                             }
+                            CrdtRecord::RgaDelete {
+                                target_id,
+                                remove_op,
+                                ..
+                            } if batch.delete_with_op(*target_id, *remove_op) => {
+                                applied += 1;
+                                last_changed_op = Some(*remove_op);
+                                on_changed(rec_idx);
+                            }
+                            _ => {}
                         }
-                        CrdtRecord::RgaDelete {
-                            target_id,
-                            remove_op,
-                            ..
-                        } if batch.delete_with_op(*target_id, *remove_op) => {
-                            applied += 1;
-                            last_changed_op = Some(*remove_op);
-                        }
-                        _ => {}
                     }
-                }
-            });
+                });
+            }
         }
         if let Some(op) = last_changed_op {
             self.finish_slot_op(slot, op);
         }
-        Ok(applied)
+        applied
     }
 }
 

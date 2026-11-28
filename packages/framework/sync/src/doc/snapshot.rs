@@ -4,10 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nve_interop::crdt::{
-    CrdtValue, GCounter, HlcTimestamp, LwwRegister, OpId, OrSet, PeerId, PnCounter, RgaList,
-    VersionVector,
+    CrdtRecord, CrdtValue, GCounter, HlcTimestamp, LwwRegister, OpId, OrSet, PeerId, PnCounter,
+    RgaList, VersionVector,
 };
 
+use super::delta::record_slot_spec;
+use super::ops::apply_record_to_slot_inner;
 use super::{
     SyncDoc, SyncSlotData, SyncSlotKind, SyncSlotMeta, SyncSlotPayload, SLOT_FLAG_HAS_VALUE,
     SLOT_FLAG_IN_DIRTY_QUEUE,
@@ -21,6 +23,31 @@ use crate::handles::StateKey;
 pub(crate) struct SlotSnapshot {
     pub(crate) meta: SyncSlotMeta,
     pub(crate) payload: SyncSlotPayload,
+}
+
+impl SlotSnapshot {
+    /// Applies `rec` directly onto a single-slot backup in place without constructing a
+    /// temporary `SyncDoc` or `HashMap`. Initializes the snapshot when `backup` is `None`.
+    pub(crate) fn apply_record_in_place(
+        backup: &mut Option<Self>,
+        rec: &CrdtRecord,
+        room_epoch: u32,
+    ) {
+        let (key, kind, ns, wire_entity_id, field_id, _) = record_slot_spec(rec);
+        if backup.is_none() {
+            let mut meta = SyncSlotMeta::new(key, kind, ns, field_id, room_epoch);
+            let mut payload = SyncSlotPayload::empty(kind, wire_entity_id);
+            if apply_record_to_slot_inner(&mut meta, &mut payload, rec).is_ok()
+                && (meta.flags & SLOT_FLAG_HAS_VALUE) != 0
+            {
+                *backup = Some(Self { meta, payload });
+            }
+            return;
+        }
+        if let Some(snap) = backup.as_mut() {
+            let _ = apply_record_to_slot_inner(&mut snap.meta, &mut snap.payload, rec);
+        }
+    }
 }
 
 impl SyncDoc {
@@ -39,9 +66,8 @@ impl SyncDoc {
         })
     }
 
-    /// Inserts or overwrites a slot directly from `snapshot` (used when mirroring remote records
-    /// into a temporary single-slot backup doc).
-    pub(crate) fn insert_snapshot(&mut self, snapshot: SlotSnapshot) {
+    /// Inserts or overwrites a slot directly from `snapshot` during rollback restore.
+    fn insert_snapshot(&mut self, snapshot: SlotSnapshot) {
         let key = snapshot.meta.state_key;
         if let Ok(slot) = self.ensure_slot(
             key,
@@ -213,47 +239,242 @@ impl SyncDoc {
         }
     }
 
-    /// Atomically verifies that observing every op in `ops` (authored by `peer`) will not cause
-    /// `out_of_order_seqs[peer]` to exceed `max_out_of_order_gaps_per_peer`.
-    pub(crate) fn validate_batch_gap_budget(
+    /// Atomically validates slot kind compatibility (against existing slots and intra-delta
+    /// duplicates) and cumulative `max_slots` capacity BEFORE any slot allocation or mutation.
+    /// Zero heap allocations for single-record deltas.
+    pub(crate) fn validate_delta_slots_preflight(
         &self,
-        peer: PeerId,
-        ops: &[OpId],
+        records: &[CrdtRecord],
     ) -> Result<(), SyncError> {
-        let cur = self.version_vector.get(peer);
-        let existing = self.out_of_order_seqs.get(&peer);
-        let mut candidate: BTreeSet<u64> = existing.cloned().unwrap_or_default();
-        let mut any_future = false;
-        for &op in ops {
-            if op.peer != peer || op.seq <= cur {
-                continue;
+        if records.len() <= 1 {
+            if let Some(rec) = records.first() {
+                let (key, kind, _, _, _, _) = record_slot_spec(rec);
+                self.validate_slot_access(key, kind)?;
             }
-            candidate.insert(op.seq);
-            any_future = true;
-        }
-        if !any_future {
             return Ok(());
         }
-        let mut frontier = cur;
-        while candidate.remove(&frontier.saturating_add(1)) {
-            frontier = frontier.saturating_add(1);
+        let mut pending_new: BTreeMap<StateKey, SyncSlotKind> = BTreeMap::new();
+        for rec in records {
+            let (key, kind, _, _, _, _) = record_slot_spec(rec);
+            if let Some(&slot) = self.key_index.get(&key) {
+                let actual = self.meta[slot.index()].kind;
+                if actual != kind {
+                    return Err(SyncError::SlotKindMismatch {
+                        key,
+                        expected: kind,
+                        actual,
+                    });
+                }
+            } else if let Some(&actual) = pending_new.get(&key) {
+                if actual != kind {
+                    return Err(SyncError::SlotKindMismatch {
+                        key,
+                        expected: kind,
+                        actual,
+                    });
+                }
+            } else {
+                let total = self.meta.len().saturating_add(pending_new.len());
+                if total >= self.max_slots || u32::try_from(total).is_err() {
+                    return Err(SyncError::SlotLimitExceeded {
+                        max_slots: self.max_slots,
+                    });
+                }
+                pending_new.insert(key, kind);
+            }
         }
-        if !candidate.is_empty()
-            && existing.is_none()
-            && self.out_of_order_seqs.len() >= super::MAX_TRACKED_OUT_OF_ORDER_PEERS
-        {
-            return Err(SyncError::OutOfOrderGapLimitExceeded {
-                peer,
-                max_gaps: self.max_out_of_order_gaps_per_peer,
-            });
+        Ok(())
+    }
+
+    /// Atomically verifies across ALL peers represented in `ops` that committing `causal_cover`
+    /// (if present, e.g. `SYNC_FLAG_FULL_SNAPSHOT`) plus every op in `ops` will leave every peer
+    /// within `max_out_of_order_gaps_per_peer` and total tracked peers within
+    /// `MAX_TRACKED_OUT_OF_ORDER_PEERS`. Zero heap allocations on in-order or fully covered deltas.
+    pub(crate) fn validate_batch_gap_budget_multi(
+        &self,
+        ops: &[OpId],
+        causal_cover: Option<&VersionVector>,
+    ) -> Result<(), SyncError> {
+        if ops.is_empty() {
+            return Ok(());
         }
-        if candidate.len() > self.max_out_of_order_gaps_per_peer {
+        // Fast path (0 heap allocs): single-peer strictly monotonic batch or fully covered catch-up.
+        let mut fast_peer: Option<(PeerId, u64)> = None;
+        let mut all_in_order = true;
+        for &op in ops {
+            if op.seq == 0 {
+                continue;
+            }
+            let cover = causal_cover.map_or(0, |vv| vv.get(op.peer));
+            let base = self.version_vector.get(op.peer).max(cover);
+            match fast_peer {
+                None => {
+                    if op.seq <= base {
+                        fast_peer = Some((op.peer, base));
+                    } else if op.seq == base.saturating_add(1) {
+                        fast_peer = Some((op.peer, op.seq));
+                    } else {
+                        all_in_order = false;
+                        break;
+                    }
+                }
+                Some((p, ref mut frontier)) if p == op.peer => {
+                    if op.seq <= *frontier {
+                        // Covered or duplicate.
+                    } else if op.seq == frontier.saturating_add(1) {
+                        *frontier = op.seq;
+                    } else {
+                        all_in_order = false;
+                        break;
+                    }
+                }
+                Some(_) => {
+                    if op.seq > base {
+                        all_in_order = false;
+                        break;
+                    }
+                }
+            }
+        }
+        if all_in_order {
+            return Ok(());
+        }
+
+        let mut per_peer: BTreeMap<PeerId, BTreeSet<u64>> = BTreeMap::new();
+        for &op in ops {
+            if op.seq == 0 {
+                continue;
+            }
+            let cover = causal_cover.map_or(0, |vv| vv.get(op.peer));
+            let base = self.version_vector.get(op.peer).max(cover);
+            if op.seq > base {
+                per_peer.entry(op.peer).or_default().insert(op.seq);
+            }
+        }
+        if per_peer.is_empty() {
+            return Ok(());
+        }
+
+        let mut final_tracked = self.out_of_order_seqs.len();
+        if let Some(cover_vv) = causal_cover {
+            for (&peer, pending) in &self.out_of_order_seqs {
+                if per_peer.contains_key(&peer) {
+                    continue;
+                }
+                let cov = cover_vv.get(peer);
+                if cov > self.version_vector.get(peer) {
+                    let mut frontier = cov;
+                    let mut remaining = pending.len();
+                    for &s in pending {
+                        if s <= frontier {
+                            remaining -= 1;
+                        } else if s == frontier.saturating_add(1) {
+                            frontier = s;
+                            remaining -= 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if remaining == 0 {
+                        final_tracked = final_tracked.saturating_sub(1);
+                    }
+                }
+            }
+        }
+
+        let mut first_new_peer = None;
+        for (peer, incoming) in per_peer {
+            let cover = causal_cover.map_or(0, |vv| vv.get(peer));
+            let mut frontier = self.version_vector.get(peer).max(cover);
+            let existing = self.out_of_order_seqs.get(&peer);
+            let mut candidate: BTreeSet<u64> = existing
+                .into_iter()
+                .flat_map(|s| s.iter().copied())
+                .filter(|&s| s > frontier)
+                .chain(incoming)
+                .collect();
+            while candidate.remove(&frontier.saturating_add(1)) {
+                frontier = frontier.saturating_add(1);
+            }
+            if candidate.len() > self.max_out_of_order_gaps_per_peer {
+                return Err(SyncError::OutOfOrderGapLimitExceeded {
+                    peer,
+                    max_gaps: self.max_out_of_order_gaps_per_peer,
+                });
+            }
+            if !candidate.is_empty() && existing.is_none() {
+                final_tracked += 1;
+                if first_new_peer.is_none() {
+                    first_new_peer = Some(peer);
+                }
+            } else if candidate.is_empty() && existing.is_some() {
+                final_tracked = final_tracked.saturating_sub(1);
+            }
+        }
+
+        if final_tracked > super::MAX_TRACKED_OUT_OF_ORDER_PEERS {
             return Err(SyncError::OutOfOrderGapLimitExceeded {
-                peer,
+                peer: first_new_peer.unwrap_or(self.local_peer),
                 max_gaps: self.max_out_of_order_gaps_per_peer,
             });
         }
         Ok(())
+    }
+
+    /// Commits `causal_cover` (if present) and every op in `ops` to `version_vector` /
+    /// `out_of_order_seqs` in one unified pass. Handles reverse-ordered contiguous batches
+    /// (`[N, N-1, ..., 1]`) without hitting transient intermediate gap caps, and uses 0 heap
+    /// allocations on the normal in-order / covered path.
+    pub(crate) fn observe_ops_batch(
+        &mut self,
+        ops: &[OpId],
+        causal_cover: Option<&VersionVector>,
+    ) {
+        if let Some(cover) = causal_cover {
+            self.merge_causal_frontier(cover);
+        }
+        let mut idx = 0usize;
+        while idx < ops.len() {
+            let op = ops[idx];
+            if op.seq == 0 || op.seq <= self.version_vector.get(op.peer).saturating_add(1) {
+                self.observe_op(op);
+                idx += 1;
+            } else {
+                break;
+            }
+        }
+        if idx == ops.len() {
+            return;
+        }
+        let mut grouped: BTreeMap<PeerId, BTreeSet<u64>> = BTreeMap::new();
+        for &op in &ops[idx..] {
+            if op.seq > self.version_vector.get(op.peer) {
+                grouped.entry(op.peer).or_default().insert(op.seq);
+            }
+        }
+        for (peer, mut incoming) in grouped {
+            let mut frontier = self.version_vector.get(peer);
+            if let Some(existing) = self.out_of_order_seqs.remove(&peer) {
+                incoming.extend(existing);
+            }
+            while let Some(&first) = incoming.first() {
+                if first <= frontier {
+                    let _ = incoming.pop_first();
+                } else if first == frontier.saturating_add(1) {
+                    let _ = incoming.pop_first();
+                    frontier = first;
+                } else {
+                    break;
+                }
+            }
+            self.version_vector.set_max(peer, frontier);
+            if !incoming.is_empty()
+                && incoming.len() <= self.max_out_of_order_gaps_per_peer
+                && self.out_of_order_seqs.len() < super::MAX_TRACKED_OUT_OF_ORDER_PEERS
+            {
+                self.out_of_order_seqs.insert(peer, incoming);
+            }
+        }
     }
 }
 

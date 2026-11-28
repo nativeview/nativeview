@@ -30,10 +30,18 @@ struct SyncLayoutLocks {
     offsets: BTreeMap<(String, String), BTreeSet<usize>>,
 }
 
+struct CollectedAssert {
+    rel: String,
+    line: usize,
+    cond: Expr,
+    is_cfg_gated: bool,
+    snippet: String,
+}
+
 /// Mechanically verifies compile-time `#[repr(C)]` layout, cache-line alignment, and `offset_of!`
 /// locks for EVERY `pub #[repr(C)]` struct in `packages/framework/sync/src` (`[INV:sync-layout-locks]`):
-/// - Rejects any `#[cfg(...)]` / `#[cfg_attr(...)]` attribute on layout-lock `const` blocks or
-///   enclosing modules (locks must compile unconditionally on every target).
+/// - Rejects any `#[cfg(...)]` / `#[cfg_attr(...)]` attribute on layout-lock `const` blocks,
+///   inner blocks/statements, or enclosing modules (locks must compile unconditionally).
 /// - Parses real `assert!` / `const_assert!` AST equality predicates (`size_of::<T>() == N`,
 ///   `align_of::<T>() == M`, `offset_of!(T, field) == K`) rather than raw token substrings.
 /// - Enforces exact required sizes/alignments on `SyncSlotMeta` (64B, align 64),
@@ -42,7 +50,7 @@ struct SyncLayoutLocks {
 pub fn scan_sync_layout_locks(sync_files: &[(String, &syn::File)]) -> Vec<Violation> {
     let mut structs = Vec::new();
     let mut usize_consts = BTreeMap::new();
-    let mut raw_assert_exprs: Vec<Expr> = Vec::new();
+    let mut collected_asserts: Vec<CollectedAssert> = Vec::new();
     let mut violations = Vec::new();
 
     for (rel, ast) in sync_files {
@@ -56,14 +64,26 @@ pub fn scan_sync_layout_locks(sync_files: &[(String, &syn::File)]) -> Vec<Violat
             file_has_cfg,
             &mut structs,
             &mut usize_consts,
-            &mut raw_assert_exprs,
-            &mut violations,
+            &mut collected_asserts,
         );
     }
 
+    // Pass 2 (with all `usize_consts` resolved across all files): reject any cfg-gated layout
+    // assert directly, and accumulate unconditional layout predicates into `locks`.
     let mut locks = SyncLayoutLocks::default();
-    for expr in &raw_assert_exprs {
-        extract_layout_predicates(expr, &usize_consts, &mut locks);
+    for item in &collected_asserts {
+        if item.is_cfg_gated {
+            if expr_mentions_layout_metric(&item.cond, &usize_consts) {
+                violations.push(Violation::new(
+                    &item.rel,
+                    item.line,
+                    item.snippet.clone(),
+                    "Layout-lock assert must be unconditional (zero #[cfg(...)] attributes)",
+                ));
+            }
+        } else {
+            extract_layout_predicates(&item.cond, &usize_consts, &mut locks);
+        }
     }
 
     // 1. Verify the 4 core named structs exist with exact required size/alignment & field locks.
@@ -138,15 +158,14 @@ fn collect_sync_items(
     in_cfg_scope: bool,
     structs: &mut Vec<SyncReprCStruct>,
     usize_consts: &mut BTreeMap<String, usize>,
-    assert_exprs: &mut Vec<Expr>,
-    violations: &mut Vec<Violation>,
+    collected_asserts: &mut Vec<CollectedAssert>,
 ) {
     for item in items {
         match item {
             Item::Mod(m) if !is_cfg_test_attr(&m.attrs) => {
                 if let Some((_, sub)) = &m.content {
                     let next_cfg = in_cfg_scope || has_any_cfg_attr(&m.attrs);
-                    collect_sync_items(rel, sub, next_cfg, structs, usize_consts, assert_exprs, violations);
+                    collect_sync_items(rel, sub, next_cfg, structs, usize_consts, collected_asserts);
                 }
             }
             Item::Struct(st) if !is_cfg_test_attr(&st.attrs) => {
@@ -179,41 +198,27 @@ fn collect_sync_items(
                 {
                     usize_consts.insert(c.ident.to_string(), v);
                 }
-
-                let mut found_exprs = Vec::new();
-                collect_assert_exprs_in_const_expr(&c.expr, &mut found_exprs);
-                if item_cfg {
-                    if found_exprs.iter().any(expr_mentions_layout_metric) {
-                        let ln = c.const_token.span.start().line;
-                        violations.push(Violation::new(
-                            rel,
-                            ln,
-                            format!("const {} = ...", c.ident),
-                            "Layout-lock const block must be unconditional (zero #[cfg(...)] attributes)",
-                        ));
-                    }
-                } else {
-                    assert_exprs.extend(found_exprs);
-                }
+                collect_assert_exprs_in_const_expr(
+                    rel,
+                    &c.expr,
+                    item_cfg,
+                    structs,
+                    usize_consts,
+                    collected_asserts,
+                );
             }
             Item::Macro(m) if !is_cfg_test_attr(&m.attrs) => {
                 if is_assert_macro_path(&m.mac.path)
                     && let Some(cond) = parse_assert_cond(&m.mac.tokens)
                 {
                     let item_cfg = in_cfg_scope || has_any_cfg_attr(&m.attrs);
-                    if item_cfg {
-                        if expr_mentions_layout_metric(&cond) {
-                            let ln = m.mac.bang_token.span.start().line;
-                            violations.push(Violation::new(
-                                rel,
-                                ln,
-                                "const_assert!(...)",
-                                "Layout-lock const_assert! must be unconditional (zero #[cfg(...)] attributes)",
-                            ));
-                        }
-                    } else {
-                        assert_exprs.push(cond);
-                    }
+                    collected_asserts.push(CollectedAssert {
+                        rel: rel.to_string(),
+                        line: m.mac.bang_token.span.start().line,
+                        cond,
+                        is_cfg_gated: item_cfg,
+                        snippet: "const_assert!(...)".to_string(),
+                    });
                 }
             }
             _ => {}
@@ -239,17 +244,49 @@ fn parse_assert_cond(tokens: &proc_macro2::TokenStream) -> Option<Expr> {
     args.into_iter().next()
 }
 
-fn collect_assert_exprs_in_const_expr(expr: &Expr, out: &mut Vec<Expr>) {
+fn collect_assert_exprs_in_const_expr(
+    rel: &str,
+    expr: &Expr,
+    in_cfg_scope: bool,
+    structs: &mut Vec<SyncReprCStruct>,
+    usize_consts: &mut BTreeMap<String, usize>,
+    out: &mut Vec<CollectedAssert>,
+) {
     match expr {
         Expr::Block(b) => {
+            let next_cfg = in_cfg_scope || has_any_cfg_attr(&b.attrs);
             for stmt in &b.block.stmts {
                 match stmt {
-                    Stmt::Expr(e, _) => collect_assert_exprs_in_const_expr(e, out),
+                    Stmt::Expr(e, _) => {
+                        collect_assert_exprs_in_const_expr(
+                            rel,
+                            e,
+                            next_cfg,
+                            structs,
+                            usize_consts,
+                            out,
+                        );
+                    }
+                    Stmt::Item(it) => {
+                        collect_sync_items(
+                            rel,
+                            std::slice::from_ref(it),
+                            next_cfg,
+                            structs,
+                            usize_consts,
+                            out,
+                        );
+                    }
                     Stmt::Macro(m) if is_assert_macro_path(&m.mac.path) => {
-                        if !has_any_cfg_attr(&m.attrs)
-                            && let Some(cond) = parse_assert_cond(&m.mac.tokens)
-                        {
-                            out.push(cond);
+                        if let Some(cond) = parse_assert_cond(&m.mac.tokens) {
+                            let stmt_cfg = next_cfg || has_any_cfg_attr(&m.attrs);
+                            out.push(CollectedAssert {
+                                rel: rel.to_string(),
+                                line: m.mac.bang_token.span.start().line,
+                                cond,
+                                is_cfg_gated: stmt_cfg,
+                                snippet: "assert!(...)".to_string(),
+                            });
                         }
                     }
                     _ => {}
@@ -257,23 +294,50 @@ fn collect_assert_exprs_in_const_expr(expr: &Expr, out: &mut Vec<Expr>) {
             }
         }
         Expr::Macro(m) if is_assert_macro_path(&m.mac.path) => {
-            if !has_any_cfg_attr(&m.attrs)
-                && let Some(cond) = parse_assert_cond(&m.mac.tokens)
-            {
-                out.push(cond);
+            if let Some(cond) = parse_assert_cond(&m.mac.tokens) {
+                let mac_cfg = in_cfg_scope || has_any_cfg_attr(&m.attrs);
+                out.push(CollectedAssert {
+                    rel: rel.to_string(),
+                    line: m.mac.bang_token.span.start().line,
+                    cond,
+                    is_cfg_gated: mac_cfg,
+                    snippet: "assert!(...)".to_string(),
+                });
             }
         }
-        Expr::Group(g) => collect_assert_exprs_in_const_expr(&g.expr, out),
-        Expr::Paren(p) => collect_assert_exprs_in_const_expr(&p.expr, out),
+        Expr::Group(g) => {
+            let next_cfg = in_cfg_scope || has_any_cfg_attr(&g.attrs);
+            collect_assert_exprs_in_const_expr(rel, &g.expr, next_cfg, structs, usize_consts, out);
+        }
+        Expr::Paren(p) => {
+            let next_cfg = in_cfg_scope || has_any_cfg_attr(&p.attrs);
+            collect_assert_exprs_in_const_expr(rel, &p.expr, next_cfg, structs, usize_consts, out);
+        }
         _ => {}
     }
 }
 
-fn expr_mentions_layout_metric(expr: &Expr) -> bool {
+fn expr_mentions_layout_metric(expr: &Expr, usize_consts: &BTreeMap<String, usize>) -> bool {
     let mut tmp = SyncLayoutLocks::default();
-    let empty = BTreeMap::new();
-    extract_layout_predicates(expr, &empty, &mut tmp);
-    !tmp.sizes.is_empty() || !tmp.aligns.is_empty() || !tmp.offsets.is_empty()
+    extract_layout_predicates(expr, usize_consts, &mut tmp);
+    if !tmp.sizes.is_empty() || !tmp.aligns.is_empty() || !tmp.offsets.is_empty() {
+        return true;
+    }
+    expr_mentions_layout_metric_syntactic(expr)
+}
+
+fn expr_mentions_layout_metric_syntactic(expr: &Expr) -> bool {
+    match unwrap_groups(expr) {
+        Expr::Binary(b) => {
+            expr_mentions_layout_metric_syntactic(&b.left)
+                || expr_mentions_layout_metric_syntactic(&b.right)
+        }
+        other => {
+            match_metric_call(other, "size_of").is_some()
+                || match_metric_call(other, "align_of").is_some()
+                || match_offset_of_macro(other).is_some()
+        }
+    }
 }
 
 fn extract_layout_predicates(

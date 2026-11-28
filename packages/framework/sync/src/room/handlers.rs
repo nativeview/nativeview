@@ -1,6 +1,8 @@
 //! `Room` protocol handlers: join admission, anti-entropy digest, delta validation &
 //! `ServerValidated` monotone compensating CRDT emission, and reliable `PeerLeft` broadcast.
 
+use std::collections::BTreeMap;
+
 use bytes::Bytes;
 use nve_interop::crdt::{CrdtRecord, NveCrdtDelta, OpId, PeerId, VersionVector};
 
@@ -9,15 +11,13 @@ use super::{
     OutboundChannel, OutboundPacket, PeerPrincipal, PeerSession, Room, RoomPolicy,
     MAX_UNJOINED_OUTBOX,
 };
-use crate::doc::record_op_id;
+use crate::doc::{record_op_id, SyncSlotKind};
 use crate::error::SyncError;
-use crate::handles::{SessionId, StateKey};
+use crate::handles::{SessionId, StateKey, SyncSlotId};
 use crate::presence::PresenceTickScratch;
 use crate::wire::{
-    encode_single_presence_into, AuthorityMode, PeerRole, PresenceEntryHeader, PresenceEntryRef,
-    PresenceOp, SyncBody, SyncFrame, SyncRejectReason, MAX_REJECT_DETAIL_BYTES,
-    PRESENCE_FLAG_LEAVING, PRESENCE_SINGLE_UPDATE_BUF_LEN, SYNC_FLAG_AUTHORITATIVE_OVERRIDE,
-    SYNC_FLAG_FULL_SNAPSHOT,
+    AuthorityMode, PeerRole, SyncBody, SyncFrame, SyncRejectReason, MAX_REJECT_DETAIL_BYTES,
+    SYNC_FLAG_AUTHORITATIVE_OVERRIDE, SYNC_FLAG_FULL_SNAPSHOT,
 };
 
 impl<P: RoomPolicy> Room<P> {
@@ -92,6 +92,10 @@ impl<P: RoomPolicy> Room<P> {
                 }
             }
         }
+
+        // Clear any stale post-`PeerLeft` tombstone for this authenticated peer so a quick reload
+        // with a fresh `SyncClient` (`seq = 1`) propagates immediately without a 15s stall.
+        self.presence.clear_recently_left(peer_id);
 
         let principal = PeerPrincipal {
             session_id,
@@ -275,7 +279,23 @@ impl<P: RoomPolicy> Room<P> {
             batch_ops.push(record_op_id(rec));
         }
 
-        if let Err(err) = self.doc.validate_batch_gap_budget(session_peer, &batch_ops) {
+        // When the peer sends a causal catch-up snapshot (`SYNC_FLAG_FULL_SNAPSHOT`), trust only
+        // its own peer frontier so coalesced CRDT overwrites pass the gap-budget preflight cleanly.
+        let session_cover = if (flags & SYNC_FLAG_FULL_SNAPSHOT) != 0 {
+            let mut vv = VersionVector::new();
+            let seq = delta.version_vector.get(session_peer);
+            if seq > 0 {
+                vv.set_max(session_peer, seq);
+            }
+            Some(vv)
+        } else {
+            None
+        };
+
+        if let Err(err) = self
+            .doc
+            .validate_batch_gap_budget_multi(&batch_ops, session_cover.as_ref())
+        {
             self.enqueue_reject_to_session(
                 session_id,
                 OpId::new(session_peer, 0),
@@ -285,61 +305,79 @@ impl<P: RoomPolicy> Room<P> {
             return Err(err);
         }
 
-        let mut accepted_records = Vec::with_capacity(delta.records.len());
+        let mut is_accepted_changed = vec![false; delta.records.len()];
+        let mut rga_groups: BTreeMap<SyncSlotId, Vec<usize>> = BTreeMap::new();
         let mut compensating_records = Vec::new();
         let mut max_acked_seq = 0u64;
 
-        for rec in delta.records {
-            let op = record_op_id(&rec);
-            match self.policy.validate_record(&principal, &rec) {
-                Ok(()) => match self.doc.apply_record(&rec, now_ms) {
-                    Ok(changed) => {
-                        if op.peer == session_peer && op.seq > max_acked_seq {
-                            max_acked_seq = op.seq;
+        for (rec_idx, rec) in delta.records.iter().enumerate() {
+            let op = record_op_id(rec);
+            match self.policy.validate_record(&principal, rec) {
+                Ok(()) => match rec {
+                    CrdtRecord::RgaInsert {
+                        namespace, list_id, ..
+                    }
+                    | CrdtRecord::RgaDelete {
+                        namespace, list_id, ..
+                    } => {
+                        let key = StateKey::scoped(*namespace, *list_id, 0);
+                        match self
+                            .doc
+                            .ensure_slot(key, SyncSlotKind::RgaList, *namespace, *list_id, 0)
+                        {
+                            Ok(slot) => {
+                                if op.peer == session_peer && op.seq > max_acked_seq {
+                                    max_acked_seq = op.seq;
+                                }
+                                rga_groups.entry(slot).or_default().push(rec_idx);
+                            }
+                            Err(err) => self.handle_slot_apply_err(session_id, op, err)?,
                         }
-                        if changed {
-                            accepted_records.push(rec);
+                    }
+                    _ => match self.doc.apply_record_data(rec, now_ms) {
+                        Ok(changed) => {
+                            if op.peer == session_peer && op.seq > max_acked_seq {
+                                max_acked_seq = op.seq;
+                            }
+                            if changed {
+                                is_accepted_changed[rec_idx] = true;
+                            }
                         }
-                    }
-                    Err(SyncError::SlotKindMismatch { .. }) => {
-                        self.doc.observe_op(op);
-                        self.enqueue_reject_to_session(
-                            session_id,
-                            op,
-                            SyncRejectReason::InvalidSchema,
-                            "slot kind mismatch",
-                        )?;
-                    }
-                    Err(SyncError::SlotLimitExceeded { .. }) => {
-                        self.doc.observe_op(op);
-                        self.enqueue_reject_to_session(
-                            session_id,
-                            op,
-                            SyncRejectReason::RateLimited,
-                            "room slot limit exceeded",
-                        )?;
-                    }
-                    Err(other) => return Err(other),
+                        Err(err) => self.handle_slot_apply_err(session_id, op, err)?,
+                    },
                 },
                 Err((reason, detail)) => {
-                    // Advance server causal frontier past the rejected op so subsequent valid
-                    // ops from this peer are never frozen in `out_of_order_seqs`.
-                    self.doc.observe_op(op);
                     self.enqueue_reject_to_session(session_id, op, reason, detail)?;
                     if self.config.authority_mode == AuthorityMode::ServerValidated
-                        && let Some(comp) = self.build_compensating_record(&rec, now_ms)
+                        && let Some(comp) = self.build_compensating_record(rec, now_ms)
                     {
-                        let _ = self.doc.apply_record(&comp, now_ms)?;
+                        let _ = self.doc.apply_record_data(&comp, now_ms)?;
                         compensating_records.push(comp);
                     }
                 }
             }
         }
 
-        if (flags & SYNC_FLAG_FULL_SNAPSHOT) != 0 {
-            self.doc
-                .advance_causal_peer(session_peer, delta.version_vector.get(session_peer));
+        // Batch multi-record RGA bursts into one `RgaList::apply_batch` per slot (`O(N log N)`).
+        for (slot, indices) in rga_groups {
+            let _ =
+                self.doc
+                    .apply_rga_batch_slot_data(slot, &delta.records, &indices, |rec_idx| {
+                        is_accepted_changed[rec_idx] = true;
+                    });
         }
+
+        // Commit all validated batch ops (accepted and rejected) + single-peer catch-up cover in
+        // one unified pass so reverse-ordered batches and policy rejections never freeze the peer.
+        self.doc
+            .observe_ops_batch(&batch_ops, session_cover.as_ref());
+
+        let accepted_records: Vec<CrdtRecord> = delta
+            .records
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, rec)| is_accepted_changed[i].then_some(rec))
+            .collect();
 
         let cap = self.config.per_peer_outbox_cap;
         if let Some(session) = self.peers.get_mut(&session_id) {
@@ -427,6 +465,10 @@ impl<P: RoomPolicy> Room<P> {
                 id,
                 ..
             } => {
+                // Only emit a compensating tombstone when an RGA slot already exists at this key:
+                // prevents SlotKindMismatch/SlotLimitExceeded aborts and stops unauthorized peers
+                // from allocating new room slots or burning server `next_op_id()` sequences.
+                let _ = self.doc.read_rga(StateKey::scoped(*namespace, *list_id, 0))?;
                 let server_op = self.doc.next_op_id();
                 Some(CrdtRecord::RgaDelete {
                     namespace: *namespace,
@@ -441,6 +483,7 @@ impl<P: RoomPolicy> Room<P> {
             | CrdtRecord::OrSetAddString {
                 namespace, op_id, ..
             } => {
+                let _ = self.doc.read_orset_u64(*namespace)?;
                 let server_op = self.doc.next_op_id();
                 Some(CrdtRecord::OrSetRemove {
                     namespace: *namespace,
@@ -455,41 +498,26 @@ impl<P: RoomPolicy> Room<P> {
         }
     }
 
-    pub(crate) fn broadcast_peer_left(
+    fn handle_slot_apply_err(
         &mut self,
-        peer_id: PeerId,
-        exclude_session: Option<SessionId>,
-        now_ms: u64,
-    ) {
-        if self.peers.is_empty() {
-            return;
-        }
-        let mut stack_buf = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
-        let entry = PresenceEntryRef {
-            header: PresenceEntryHeader {
-                peer_id,
-                seq: 0,
-                cursor_x_bits: nve_codec::CANONICAL_F32_NAN_BITS,
-                cursor_y_bits: nve_codec::CANONICAL_F32_NAN_BITS,
-                flags: PRESENCE_FLAG_LEAVING,
-                meta_len: 0,
-            },
-            meta: &[],
-        };
-        let Ok(written) = encode_single_presence_into(
-            self.config.room_id,
-            PresenceOp::PeerLeft,
-            now_ms as u32,
-            entry,
-            &mut stack_buf,
-        ) else {
-            return;
-        };
-        let payload = Bytes::copy_from_slice(&stack_buf[..written]);
-        for (&sid, session) in &mut self.peers {
-            if Some(sid) != exclude_session {
-                session.push_reliable_control(OutboundChannel::ReliablePresence, payload.clone());
-            }
+        session_id: SessionId,
+        op: OpId,
+        err: SyncError,
+    ) -> Result<(), SyncError> {
+        match err {
+            SyncError::SlotKindMismatch { .. } => self.enqueue_reject_to_session(
+                session_id,
+                op,
+                SyncRejectReason::InvalidSchema,
+                "slot kind mismatch",
+            ),
+            SyncError::SlotLimitExceeded { .. } => self.enqueue_reject_to_session(
+                session_id,
+                op,
+                SyncRejectReason::RateLimited,
+                "room slot limit exceeded",
+            ),
+            other => Err(other),
         }
     }
 
