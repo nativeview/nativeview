@@ -6,7 +6,7 @@ Standalone opt-in clipboard capability module (`packages/modules/clipboard`, **C
 
 - `SERVICE_CLIPBOARD`, `ClipboardBackend`, `ClipboardClient`, `MemoryClipboard`, `NativeClipboard`
 - `METHOD_READ_TEXT`, `METHOD_WRITE_TEXT`, `METHOD_HAS_TEXT`, `METHOD_CLEAR`
-- `dispatch_clipboard_wire`, `encode_write_text_request`, `decode_read_text_response`
+- `dispatch_host_service`, `DirectClipboardClient`, `NveModClipboardHostOps`, `box_clipboard_backend_host_ops`
 
 ```rust
 use nve_clipboard::{ClipboardBackend, MemoryClipboard};

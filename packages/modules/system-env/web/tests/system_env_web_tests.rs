@@ -8,8 +8,8 @@ use nve_abi::{
 };
 use nve_host_services::{CompletionSink, HandlerReply, HostServiceHandler};
 use nve_system_env::{
-    unpack_locale_ffi, SystemEnvBackend, ThemeSnapshot, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
-    METHOD_GET_THEME,
+    decode_locale_changed_event, SystemEnvBackend, ThemeSnapshot, EVENT_LOCALE_CHANGED,
+    EVENT_THEME_CHANGED, METHOD_GET_THEME,
 };
 use nve_system_env_web::{
     locale_from_browser_fields, theme_from_media_flags, WebSystemEnv, WebThemeWatcher,
@@ -109,5 +109,8 @@ fn web_system_env_get_theme_is_zero_alloc_and_watcher_emits_batch_push() {
         300
     );
     assert_eq!(recs2[1].method_or_event_or_channel, EVENT_LOCALE_CHANGED);
-    assert_eq!(unpack_locale_ffi(recs2[1].payload).unwrap(), de_locale);
+    assert_eq!(
+        decode_locale_changed_event(recs2[1].payload).unwrap(),
+        de_locale
+    );
 }

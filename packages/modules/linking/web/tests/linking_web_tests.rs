@@ -7,8 +7,7 @@ use std::cell::Cell;
 use nve_abi::SERVICE_LINKING;
 use nve_host_services::{CompletionSink, HandlerReply, HostServiceHandler, ServiceError};
 use nve_linking::{
-    decode_can_open_response, decode_initial_url_response, encode_url_request, LinkingBackend,
-    METHOD_CAN_OPEN_URL, METHOD_INITIAL_URL, METHOD_OPEN_URL,
+    LinkingBackend, METHOD_CAN_OPEN_URL, METHOD_INITIAL_URL, METHOD_OPEN_URL,
 };
 use nve_linking_web::{is_allowed_web_url_scheme, validate_web_url, WebLinking};
 
@@ -107,44 +106,44 @@ fn web_linking_host_service_handler_wire_dispatch_validates_all_methods() {
     let sink = CompletionSink::new();
     assert_eq!(handler.service_id(), SERVICE_LINKING);
 
-    // METHOD_CAN_OPEN_URL -> allowed true, dangerous false.
-    let ok_req = encode_url_request("https://nve.dev/docs").expect("encode allowed");
+    // METHOD_CAN_OPEN_URL -> allowed true ([1]), dangerous false ([0]) using zero-waste RawStr wire.
+    let ok_req = b"https://nve.dev/docs";
     let HandlerReply::Ready(ok_resp) = handler
-        .handle(METHOD_CAN_OPEN_URL, 1, &ok_req, &sink)
+        .handle(METHOD_CAN_OPEN_URL, 1, ok_req, &sink)
         .expect("can_open_url allowed")
     else {
         panic!("expected Ready");
     };
-    assert!(decode_can_open_response(ok_resp.as_slice()).unwrap());
+    assert_eq!(ok_resp.as_slice(), &[1u8]);
 
-    let bad_req = encode_url_request("javascript:alert(1)").expect("encode scheme");
+    let bad_req = b"javascript:alert(1)";
     let HandlerReply::Ready(bad_resp) = handler
-        .handle(METHOD_CAN_OPEN_URL, 2, &bad_req, &sink)
+        .handle(METHOD_CAN_OPEN_URL, 2, bad_req, &sink)
         .expect("can_open_url denied")
     else {
         panic!("expected Ready");
     };
-    assert!(!decode_can_open_response(bad_resp.as_slice()).unwrap());
+    assert_eq!(bad_resp.as_slice(), &[0u8]);
 
     // METHOD_OPEN_URL -> dangerous scheme rejected with InvalidArg before platform call;
     // valid scheme returns Unsupported on non-wasm32 hosts.
     assert!(matches!(
-        handler.handle(METHOD_OPEN_URL, 3, &bad_req, &sink),
+        handler.handle(METHOD_OPEN_URL, 3, bad_req, &sink),
         Err(ServiceError::InvalidArg(_))
     ));
     assert_eq!(
-        handler.handle(METHOD_OPEN_URL, 4, &ok_req, &sink),
+        handler.handle(METHOD_OPEN_URL, 4, ok_req, &sink),
         Err(ServiceError::Unsupported)
     );
 
-    // METHOD_INITIAL_URL -> None on non-wasm32 hosts.
+    // METHOD_INITIAL_URL -> None ([0]) on non-wasm32 hosts.
     let HandlerReply::Ready(init_resp) = handler
         .handle(METHOD_INITIAL_URL, 5, &[], &sink)
         .expect("initial_url")
     else {
         panic!("expected Ready");
     };
-    assert_eq!(decode_initial_url_response(init_resp.as_slice()).unwrap(), None);
+    assert_eq!(init_resp.as_slice(), &[0u8]);
 
     // Unknown method -> Unsupported.
     assert_eq!(

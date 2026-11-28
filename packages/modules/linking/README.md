@@ -6,7 +6,7 @@ Standalone opt-in deep linking and external URL opening capability module (`pack
 
 - `SERVICE_LINKING`, `LinkingBackend`, `LinkingClient`, `MemoryLinking`, `NativeLinking`, `LinkingEvent`
 - `METHOD_OPEN_URL`, `METHOD_CAN_OPEN_URL`, `METHOD_INITIAL_URL`, `EVENT_URL_RECEIVED`
-- `validate_url`, `dispatch_linking_wire`, `encode_url_request`, `decode_url_request`
+- `validate_url`, `dispatch_host_service`, `DirectLinkingClient`, `NveModLinkingHostOps`, `emit_linking_url_received`, `decode_linking_url_received`
 
 ```rust
 use nve_linking::{LinkingBackend, MemoryLinking};

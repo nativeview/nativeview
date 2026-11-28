@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Direct-First Hybrid FFI Phase 3 — Migrate All 6 OS Capability Modules & Zero-Tolerance Workspace Benchmark Coverage (`all_crate_benches: 6 → 0`)
+
+- **All 6 OS capability modules on `.nve.rs` specs (`packages/modules/{clipboard,filesystem,secure-store,linking,system-env,haptics}`, `*/web`, `packages/core/{codegen,host-services}`, `hosts/{skia,web}-shell`, `examples/studio-workspace`, `packages/tools/arch-invariants`)**:
+  - Migrated `clipboard` (`0x0010`), `filesystem` (`0x0011`), `secure-store` (`0x0012`), `linking` (`0x0013`, `#[event] url_received`), `system-env` (`0x0014`, 12 B POD `RawThemeSnapshot`, `LocaleSnapshot`, `#[event(retained)]` `theme_changed`/`locale_changed`), and `haptics` (`0x0016`) onto declarative `spec/<cap>.nve.rs` files compiled into `OUT_DIR` via zero-panic `build.rs` (`nve-codegen` in `[build-dependencies]` only; zero tracked `.generated.rs`).
+  - Deleted all hand-written `ByteWriter`/`ByteReader` codecs and `dispatch_*_wire` / `dispatch_system_env_ffi` / `pack_locale_ffi` / `unpack_locale_ffi` boilerplate across all 6 modules, preserving all domain invariants (`validate_url` + `ALLOWED_WEB_SCHEMES`, `validate_key` + `NotFound` normalization, 12 B POD `RawThemeSnapshot` / `ThemeSnapshot` / `LocaleSnapshot::default()`, `clipboard/web` async `Pending` + `ReentrantSlotSlab`), splitting 623-line `system-env/web/src/lib.rs` into `lib.rs` + `wasm.rs`, and removing the unused `nve-interop` dependency from `packages/modules/system-env/Cargo.toml`.
+  - Extended `nve-codegen` with `#[nve_hybrid_struct(default = false)]`, cycle-safe `Eq`/`Hash` derivation, outer `GENERATED_ALLOW_ATTR`, and `// SAFETY:` comments for clean `OUT_DIR` `include!()` compilation under `clippy --all-targets -- -D warnings`, and added `HostServiceByteTransport` + `dispatch_wire_to_reply` + single-source `NveModStatus`/`TransportError` conversions in `nve-host-services`.
+  - Added per-thread `CountingAlloc` zero-alloc guards (`tests/zero_alloc.rs`, 6/6 zero heap allocs) and 3-tier Criterion benchmarks (`ServiceSlots` / Direct C-ABI / Zero-Waste Wire) across all 6 modules, promoting `nve-arch-invariants` `all_crate_benches` from staged ratchet `6` to hard zero-tolerance (`6 → 0`), lowering `spec_invariant_ids_have_mechanical_guards` (`4 → 3`, `[INV:bench-and-alloc-guards]` now `Enforced`) and `cross_file_enums_converters_and_match_tables` (`65 → 63`).
+
 ## `nve-sync` Slice 2 (`nve-sync-dioxus` & `nve-sync-web`), Slice 1 R4 PASS & Direct-First Phase 2 R3 PASS
 
 - **Unified SDUI & Multiplayer (`nve-sync`) — Slice 2 (`6b6a1ecd`, `packages/framework/{sync,sync-dioxus,sync-web}`, `packages/core/wire-core`, `packages/tools/arch-invariants`)**:

@@ -11,8 +11,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - **Android emulator / Compose instrumentation CI**: add real emulator / Compose instrumentation runs in CI (JNI/Robolectric/Compose JVM suites already run in `check-all.sh`).
   - Dart / TS wasm32 `SceneReader`s read the row-index layout in tests only: wire them to a wasm32 `libnve_runtime` publisher once one exists (the browser shell lays out in the DOM and publishes no scene).
 
-- [ ] **Direct-First Hybrid FFI, Generic `ByteTransport`, Lock-Free `ServiceSlots` & Host-Service Decoupling (Phases 3–5; Phase 1 `8e0e535d` & Phase 2 `faf5fcc6` landed)**
-  - **Phase 3 — Migrate 6 OS capability modules**: move `clipboard`, `haptics`, `linking`, `secure-store`, `filesystem`, and `system-env` onto `.nve.rs` specs and delete hand-written `ByteWriter`/`ByteReader` codecs and `dispatch_*_wire`.
+- [ ] **Direct-First Hybrid FFI, Generic `ByteTransport`, Lock-Free `ServiceSlots` & Host-Service Decoupling (Phases 4–5; Phase 1 `8e0e535d`, Phase 2 `faf5fcc6` & Phase 3 landed)**
   - **Phase 4 — Wire all hosts & delete legacy 4 KiB retry plumbing**: wire generated direct-FFI stubs into `ios-shell`, `android-shell`, `macos-shell`, `windows-shell`, `gtk-shell`, `qt-shell`, `skia-shell`, `web-shell`, and `nve pair` (`ByteTransport`); delete `SERVICE_CLIPBOARD..SERVICE_HAPTICS`, `OversizedRetryCache`, and legacy 4 KiB retry plumbing; lock with `nve-arch-invariants`.
   - **Phase 5 — `#[batchable]` command-buffer codegen**: emit flat `u32`/byte command-buffer encoders/decoders directly from `.nve.rs` traits.
 

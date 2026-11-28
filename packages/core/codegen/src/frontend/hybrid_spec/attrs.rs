@@ -24,7 +24,7 @@ const MARKERS: &[&str] = &[
 /// Value-taking keys accepted by each attribute (`key = value`).
 pub(super) mod keys {
     pub const ENUM: &[&str] = &["c_prefix", "dart_fallback"];
-    pub const RECORD: &[&str] = &["size", "size_64", "align"];
+    pub const RECORD: &[&str] = &["size", "size_64", "align", "default"];
     pub const MODULE: &[&str] = &[
         "name",
         "binding",

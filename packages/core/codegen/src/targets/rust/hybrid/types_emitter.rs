@@ -5,7 +5,7 @@ use crate::naming::{escape_c_like_string, rust_ident};
 use crate::schema::hybrid::{HybridEnumSpec, HybridFileSpec, HybridStructSpec, HybridType, PodOptionScope};
 use crate::writer::CodeWriter;
 
-use super::emit_doc_comments;
+use super::{emit_doc_comments, GENERATED_ALLOW_ATTR};
 use super::type_map::{
     CodecSupport, DEFAULT, FROM, RESULT, default_expr, needs_manual_default, needs_raw, raw_c_type,
     raw_decode_expr, raw_encode_expr, rust_owned_type,
@@ -29,11 +29,23 @@ pub(super) fn emit_record(
     name: &str,
     fields: &[RecordField<'_>],
 ) {
-    let manual_default = fields.iter().any(|f| needs_manual_default(f.hybrid));
+    emit_record_with_default(out, attrs, derives, name, fields, true);
+}
+
+/// Same as [`emit_record`], optionally suppressing `Default` generation (`default = false`).
+pub(super) fn emit_record_with_default(
+    out: &mut CodeWriter,
+    attrs: &[&str],
+    derives: &str,
+    name: &str,
+    fields: &[RecordField<'_>],
+    emit_default: bool,
+) {
+    let manual_default = emit_default && fields.iter().any(|f| needs_manual_default(f.hybrid));
     for attr in attrs {
         writeln!(out, "{attr}");
     }
-    if manual_default {
+    if !emit_default || manual_default {
         writeln!(out, "#[derive({derives})]");
     } else {
         writeln!(out, "#[derive({derives}, Default)]");
@@ -196,17 +208,15 @@ pub(super) fn emit_rust_struct(
         })
         .collect();
     let is_pod = s.is_pod(spec);
-    if is_pod {
-        emit_record(
-            out,
-            &["#[repr(C)]"],
-            "Debug, Clone, Copy, PartialEq",
-            name,
-            &fields,
-        );
-    } else {
-        emit_record(out, &[], "Debug, Clone, PartialEq", name, &fields);
-    }
+    let eq_hash = s.supports_eq_and_hash(spec);
+    let derives = match (is_pod, eq_hash) {
+        (true, true) => "Debug, Clone, Copy, PartialEq, Eq, Hash",
+        (true, false) => "Debug, Clone, Copy, PartialEq",
+        (false, true) => "Debug, Clone, PartialEq, Eq, Hash",
+        (false, false) => "Debug, Clone, PartialEq",
+    };
+    let attrs: &[&str] = if is_pod { &["#[repr(C)]"] } else { &[] };
+    emit_record_with_default(out, attrs, derives, name, &fields, !s.no_default);
     let struct_ty = HybridType::Struct(name.clone());
     if is_pod && needs_raw(&struct_ty, spec) {
         emit_raw_carrier(out, s, spec);
@@ -215,6 +225,7 @@ pub(super) fn emit_rust_struct(
     if has_direct {
         let w_arg = if s.fields.is_empty() { "_nve_w" } else { "w" };
         let r_arg = if s.fields.is_empty() { "_nve_r" } else { "r" };
+        writeln!(out, "{GENERATED_ALLOW_ATTR}");
         writeln!(out, "impl {name} {{");
         writeln!(
             out,

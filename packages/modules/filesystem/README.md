@@ -6,7 +6,7 @@ Standalone opt-in file picker and standard OS paths capability module (`packages
 
 - `SERVICE_FILESYSTEM`, `StandardPathKind`, `FileFilter`, `FilePickerOptions`, `SaveFileOptions`
 - `NativeFilesystem`, `native_standard_path`, `MemoryFilesystem`, `FilesystemBackend`, `FilesystemClient`
-- `METHOD_STANDARD_PATH`, `METHOD_PICK_FILES`, `METHOD_SAVE_FILE`, binary request/response codecs
+- `METHOD_STANDARD_PATH`, `METHOD_PICK_FILES`, `METHOD_SAVE_FILE`, `dispatch_host_service`, `DirectFilesystemClient`, `NveModFilesystemHostOps`
 
 ```rust
 use nve_filesystem::{FileFilter, FilePickerOptions};

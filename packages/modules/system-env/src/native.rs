@@ -9,7 +9,7 @@ use nve_host_services::{
     pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
 };
 
-use crate::{dispatch_system_env_ffi, LocaleSnapshot, SystemEnvBackend, TextDirection, ThemeSnapshot};
+use crate::{dispatch_host_service, LocaleSnapshot, SystemEnvBackend, TextDirection, ThemeSnapshot};
 
 /// Parses a POSIX (`en_US.UTF-8`, `ar_EG@euro`) or BCP-47 (`en-US`, `he-IL`) locale string
 /// into a normalized [`LocaleSnapshot`].
@@ -113,7 +113,7 @@ impl HostServiceHandler for NativeSystemEnv {
         request: &[u8],
         _done: &CompletionSink,
     ) -> Result<HandlerReply, ServiceError> {
-        dispatch_system_env_ffi(self, method_id, request).map(HandlerReply::ready)
+        dispatch_host_service(self, method_id, request)
     }
 
     fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {

@@ -13,13 +13,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nve_abi::SERVICE_CLIPBOARD;
-pub use nve_clipboard::decode_read_text_response;
-use nve_clipboard::{
-    decode_write_text_request, encode_read_text_response, ClipboardBackend, METHOD_CLEAR,
-    METHOD_HAS_TEXT, METHOD_READ_TEXT, METHOD_WRITE_TEXT,
-};
+pub use nve_clipboard::decode_read_text_wire_reply;
+use nve_clipboard::{dispatch_host_service, ClipboardBackend, METHOD_READ_TEXT};
 use nve_host_services::{
-    pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ResponseBuf, ServiceError,
+    pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
 };
 
 static NEXT_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
@@ -203,58 +200,40 @@ impl HostServiceHandler for WebClipboard {
         #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(unused_variables))]
         done: &CompletionSink,
     ) -> Result<HandlerReply, ServiceError> {
-        match method_id {
-            METHOD_WRITE_TEXT => {
-                let text = decode_write_text_request(request)?;
-                self.write_text(&text)?;
-                Ok(HandlerReply::empty())
+        if method_id == METHOD_READ_TEXT {
+            #[cfg(target_arch = "wasm32")]
+            {
+                let token = NEXT_READ_TOKEN.fetch_add(1, Ordering::Relaxed);
+                let owner_tag = done.owner_tag_for_in_flight(request_id).unwrap_or(0);
+                if wasm_impl::start_async_read(
+                    token,
+                    self.instance_id,
+                    owner_tag,
+                    request_id,
+                    Arc::clone(&self.shadow),
+                    done.clone(),
+                ) {
+                    return Ok(HandlerReply::Pending);
+                }
             }
-            METHOD_HAS_TEXT => {
-                let flag = [u8::from(self.has_shadow_text())];
-                Ok(HandlerReply::Ready(ResponseBuf::from_slice_or_vec(&flag)))
-            }
-            METHOD_CLEAR => {
-                self.clear()?;
-                Ok(HandlerReply::empty())
-            }
-            METHOD_READ_TEXT => {
-                #[cfg(target_arch = "wasm32")]
-                {
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            {
+                if self.force_async_read.load(Ordering::Acquire) {
                     let token = NEXT_READ_TOKEN.fetch_add(1, Ordering::Relaxed);
                     let owner_tag = done.owner_tag_for_in_flight(request_id).unwrap_or(0);
-                    if wasm_impl::start_async_read(
+                    native_test_slab::insert(
                         token,
                         self.instance_id,
                         owner_tag,
                         request_id,
                         Arc::clone(&self.shadow),
                         done.clone(),
-                    ) {
-                        return Ok(HandlerReply::Pending);
-                    }
+                    );
+                    return Ok(HandlerReply::Pending);
                 }
-                #[cfg(all(test, not(target_arch = "wasm32")))]
-                {
-                    if self.force_async_read.load(Ordering::Acquire) {
-                        let token = NEXT_READ_TOKEN.fetch_add(1, Ordering::Relaxed);
-                        let owner_tag = done.owner_tag_for_in_flight(request_id).unwrap_or(0);
-                        native_test_slab::insert(
-                            token,
-                            self.instance_id,
-                            owner_tag,
-                            request_id,
-                            Arc::clone(&self.shadow),
-                            done.clone(),
-                        );
-                        return Ok(HandlerReply::Pending);
-                    }
-                }
-                let text = self.shadow_text();
-                let bytes = encode_read_text_response(text.as_deref())?;
-                Ok(HandlerReply::ready(bytes))
             }
-            _ => Err(ServiceError::Unsupported),
         }
+        dispatch_host_service(self, method_id, request)
     }
 
     fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {
@@ -272,7 +251,7 @@ mod native_test_slab {
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
 
-    use nve_clipboard::{decode_read_text_response, encode_read_text_response, METHOD_READ_TEXT};
+    use nve_clipboard::{decode_read_text_wire_reply, encode_read_text_wire_reply, METHOD_READ_TEXT};
     use nve_host_services::{
         CompletionSink, HandlerReply, HostServiceHandler, ReentrantSlotSlab, ServiceError,
     };
@@ -388,7 +367,7 @@ mod native_test_slab {
         match text {
             Ok(txt) => {
                 *entry.shadow.lock().unwrap_or_else(|e| e.into_inner()) = Some(txt.to_owned());
-                match encode_read_text_response(Some(txt)) {
+                match encode_read_text_wire_reply(Some(txt)) {
                     Ok(payload) => {
                         let _ = entry.done.complete_ok(entry.request_id, payload);
                     }
@@ -446,11 +425,11 @@ mod native_test_slab {
         let res_a = sink_a.take_completed_response(1).unwrap().unwrap();
         let res_b = sink_b.take_completed_response(1).unwrap().unwrap();
         assert_eq!(
-            decode_read_text_response(&res_a).unwrap().as_deref(),
+            decode_read_text_wire_reply(&res_a).unwrap().as_deref(),
             Some("from-surface-A")
         );
         assert_eq!(
-            decode_read_text_response(&res_b).unwrap().as_deref(),
+            decode_read_text_wire_reply(&res_b).unwrap().as_deref(),
             Some("from-surface-B")
         );
         assert!(tokens_for(clip_a.instance_id()).is_empty());
@@ -497,7 +476,7 @@ mod native_test_slab {
         let rec20 = parsed20.iter().next().unwrap();
         assert_eq!(rec20.status, nve_abi::NveHostStatus::Ok);
         assert_eq!(
-            decode_read_text_response(rec20.payload).unwrap().as_deref(),
+            decode_read_text_wire_reply(rec20.payload).unwrap().as_deref(),
             Some("sibling-intact")
         );
 

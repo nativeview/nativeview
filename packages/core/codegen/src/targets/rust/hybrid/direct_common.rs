@@ -12,7 +12,7 @@ use crate::targets::direct_model::{
 };
 use crate::writer::CodeWriter;
 
-use super::emit_doc_comments;
+use super::{emit_doc_comments, GENERATED_ALLOW_ATTR};
 use super::type_map::{
     RESULT, raw_c_type_with_prefix, raw_decode_expr_with_prefix, raw_encode_expr_with_prefix,
     rust_owned_type, rust_param_type,
@@ -43,8 +43,15 @@ pub(super) fn emit_direct_module_event(
             doc: None,
         })
         .collect();
-    emit_record(out, &[], "Debug, Clone, PartialEq", &ev_struct, &fields);
+    let eq_hash = ev.params.iter().all(|p| p.ty.supports_eq_and_hash(spec));
+    let derives = if eq_hash {
+        "Debug, Clone, PartialEq, Eq, Hash"
+    } else {
+        "Debug, Clone, PartialEq"
+    };
+    emit_record(out, &[], derives, &ev_struct, &fields);
 
+    writeln!(out, "{GENERATED_ALLOW_ATTR}");
     writeln!(out, "impl {ev_struct} {{");
     let w_arg = if ev.params.is_empty() { "_nve_w" } else { "w" };
     writeln!(
@@ -92,6 +99,7 @@ pub(super) fn emit_direct_module_event(
         "/// Emits `{pascal}::{}` directly into `sink` (zero heap allocation on small/fixed payloads).",
         sanitize_single_line_comment(&ev.name)
     );
+    writeln!(out, "{GENERATED_ALLOW_ATTR}");
     write!(
         out,
         "pub fn emit_{mod_snake}_{ev_snake}(_nve_sink: nve_abi::NveDirectEventSink, _nve_target: nve_abi::SurfaceToken"
@@ -109,6 +117,7 @@ pub(super) fn emit_direct_module_event(
         "/// Decodes a direct push event payload for `{pascal}::{}`.",
         sanitize_single_line_comment(&ev.name)
     );
+    writeln!(out, "{GENERATED_ALLOW_ATTR}");
     writeln!(
         out,
         "pub fn decode_{mod_snake}_{ev_snake}(_nve_bytes: &[u8]) -> {RESULT}<{ev_struct}, nve_abi::codec::CodecError> {{"

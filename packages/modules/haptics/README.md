@@ -6,7 +6,7 @@ Standalone opt-in tactile haptic feedback capability module (`packages/modules/h
 
 - `SERVICE_HAPTICS`, `HapticsBackend`, `HapticsClient`, `MemoryHaptics`, `NativeHaptics`
 - `ImpactStyle`, `NotificationHaptic`, `RecordedHaptic`
-- `METHOD_IMPACT`, `METHOD_NOTIFICATION`, `METHOD_SELECTION`, `dispatch_haptics_wire`
+- `METHOD_IMPACT`, `METHOD_NOTIFICATION`, `METHOD_SELECTION`, `dispatch_host_service`, `DirectHapticsClient`, `NveModHapticsHostOps`
 
 ```rust
 use nve_haptics::{HapticsBackend, ImpactStyle, MemoryHaptics};

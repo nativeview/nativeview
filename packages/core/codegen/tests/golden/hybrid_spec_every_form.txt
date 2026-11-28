@@ -122,6 +122,7 @@ HybridFileSpec {
             expected_size_64: Some(
                 24,
             ),
+            no_default: false,
         },
         HybridStructSpec {
             name: "Num",
@@ -148,6 +149,7 @@ HybridFileSpec {
             ),
             expected_size: None,
             expected_size_64: None,
+            no_default: false,
         },
     ],
     modules: [

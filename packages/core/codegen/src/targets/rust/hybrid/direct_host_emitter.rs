@@ -15,7 +15,7 @@ use crate::writer::CodeWriter;
 
 use super::direct_common::push_rust_direct_c_params;
 use super::direct_host_box::emit_box_host_ops;
-use super::emit_doc_comments;
+use super::{emit_doc_comments, GENERATED_ALLOW_ATTR};
 use super::type_map::{RESULT, raw_c_type, raw_decode_expr, raw_encode_expr, rust_owned_type, rust_param_type};
 use super::wire_codec_gen::{ValAccess, emit_wire_encode_stmt, wire_decode_exact_expr};
 
@@ -130,7 +130,9 @@ fn emit_host_ops_struct(
     }
     writeln!(out, "}}");
     writeln!(out);
+    writeln!(out, "// SAFETY: Generated host-ops C ABI table carries thread-safe host context and static extern \"C\" function pointers.");
     writeln!(out, "unsafe impl ::core::marker::Send for {ops} {{}}");
+    writeln!(out, "// SAFETY: Generated host-ops C ABI table is immutable after construction and safe to invoke concurrently.");
     writeln!(out, "unsafe impl ::core::marker::Sync for {ops} {{}}");
     writeln!(out, "const _: () = {{");
     writeln!(out, "    ::core::assert!(::core::mem::offset_of!({ops}, abi_version) == 0);");
@@ -177,10 +179,13 @@ fn emit_direct_client(
     }
     writeln!(out, "}}");
     writeln!(out);
+    writeln!(out, "// SAFETY: Direct client holds a validated host-ops pointer kept alive by `_keep_alive` or static host lifetime.");
     writeln!(out, "unsafe impl ::core::marker::Send for {client} {{}}");
+    writeln!(out, "// SAFETY: Direct client invokes thread-safe C ABI host ops through an immutable pointer.");
     writeln!(out, "unsafe impl ::core::marker::Sync for {client} {{}}");
     writeln!(out);
 
+    writeln!(out, "{GENERATED_ALLOW_ATTR}");
     writeln!(out, "impl {client} {{");
     writeln!(out, "    fn validate_ops(ops: *const {ops}) -> bool {{");
     writeln!(out, "        if ops.is_null() || !ops.is_aligned() {{ return false; }}");
@@ -279,6 +284,7 @@ fn emit_direct_client(
     writeln!(out);
 
     if !sync_methods.is_empty() {
+        writeln!(out, "{GENERATED_ALLOW_ATTR}");
         writeln!(out, "impl {pascal}Backend for {client} {{");
         for method in sync_methods {
             emit_direct_client_sync_method(out, method, spec);
@@ -287,6 +293,7 @@ fn emit_direct_client(
         writeln!(out);
     }
     if has_async {
+        writeln!(out, "{GENERATED_ALLOW_ATTR}");
         writeln!(out, "impl {pascal}AsyncBackend for {client} {{");
         for method in async_methods {
             emit_direct_client_async_method(out, &pascal, method, spec);

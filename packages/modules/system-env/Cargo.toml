@@ -8,7 +8,16 @@ description = "Standalone opt-in NVE live system theme & locale capability modul
 [dependencies]
 nve-abi = { workspace = true }
 nve-host-services = { workspace = true }
-nve-interop = { version = "0.1.0", path = "../../core/interop", default-features = false, features = ["channel"] }
+
+[build-dependencies]
+nve-codegen = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "system_env_bench"
+harness = false
 
 [lints]
 workspace = true

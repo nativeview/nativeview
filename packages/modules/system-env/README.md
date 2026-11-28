@@ -6,7 +6,7 @@ Standalone opt-in live system theme and locale capability module (`packages/modu
 
 - `SERVICE_SYSTEM_ENV`, `SystemEnvBackend`, `SystemEnvClient`, `SystemEnvBridge`, `MemorySystemEnv`, `NativeSystemEnv`
 - `ThemeSnapshot`, `ColorScheme`, `ContrastLevel`, `LocaleSnapshot`, `TextDirection`, `SystemEnvEvent`
-- `parse_locale_tag`, `dispatch_system_env_ffi`, `METHOD_GET_THEME`, `METHOD_GET_LOCALE`
+- `parse_locale_tag`, `dispatch_host_service`, `DirectSystemEnvClient`, `NveModSystemEnvHostOps`, `METHOD_GET_THEME`, `METHOD_GET_LOCALE`
 
 ```rust
 use nve_system_env::{MemorySystemEnv, SystemEnvBackend};
@@ -18,7 +18,7 @@ let _locale = env.get_locale().unwrap();
 
 ## Dependency Invariants
 
-- **Depends on**: `nve-abi`, `nve-host-services`, `nve-interop` (`channel` feature only).
+- **Depends on**: `nve-abi`, `nve-host-services`.
 - **Must NOT depend on**: `nve-backend-*`, `web-sys`, `skia-safe`, `dioxus*`, `serde_json`, or `hosts/*`.
 
 ## Verification

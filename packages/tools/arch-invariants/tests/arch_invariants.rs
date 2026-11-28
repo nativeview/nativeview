@@ -176,7 +176,7 @@ fn cross_file_enums_converters_and_match_tables() {
     assert_staged_ratchet(
         Stage::Post1B1D,
         "Cross-file duplicate enums, redundant NVE->NVE converters, discriminant matches, core str tables",
-        65,
+        63,
         &violations,
     );
 }
@@ -378,7 +378,7 @@ fn repo_hygiene_backlog_artifacts_buzzwords_personal_paths_readmes_and_650_line_
         if is_self_invariant_file(rel) {
             continue;
         }
-        if rel.ends_with(".rs") {
+        if rel.ends_with(".rs") && !nve_arch_invariants::is_nve_spec_rs(rel) {
             if let Some(parsed) = idx.parse_rust_if_contains(rel, "SCHEMA_HASH") {
                 ast_layout::scan_hardcoded_schema_hashes(rel, &parsed.raw, &parsed.ast, &mut v_hashes);
             }
@@ -512,10 +512,8 @@ fn benchmarks_and_counting_alloc_coverage() {
         "Core & backend crates ship colocated benchmarks",
         &report.core_backend_benches,
     );
-    assert_staged_ratchet(
-        Stage::Post1B1D,
+    assert_no_violations(
         "All non-proc-macro packages/* crates ship colocated benchmarks",
-        6,
         &report.all_crate_benches,
     );
     assert_no_violations(
@@ -560,7 +558,7 @@ fn spec_invariant_ids_have_mechanical_guards() {
     assert_staged_ratchet(
         Stage::Post1B1D,
         "Spec invariants backed by a staged ratchet instead of zero-tolerance Enforced",
-        4,
+        3,
         &ratcheted_violations,
     );
 }

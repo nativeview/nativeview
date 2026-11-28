@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::sync::{Arc, Mutex};
 
-use nve_clipboard::encode_read_text_response;
+use nve_clipboard::encode_read_text_wire_reply;
 use nve_host_services::{CompletionSink, ReentrantSlotSlab, ServiceError};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
@@ -238,7 +238,7 @@ pub(crate) fn start_async_read(
         PENDING_READS.with(|slab| slab.borrow_mut().enter(token));
         let _guard = ActiveReadGuard(token);
         *shadow_ok.lock().unwrap_or_else(|e| e.into_inner()) = Some(text.clone());
-        match encode_read_text_response(Some(&text)) {
+        match encode_read_text_wire_reply(Some(&text)) {
             Ok(payload) => {
                 let _ = done_ok.complete_ok(request_id, payload);
             }
@@ -257,7 +257,7 @@ pub(crate) fn start_async_read(
         {
             let _ = done_err.complete_err(request_id, &ServiceError::PermissionDenied);
         } else if let Some(cached) = shadow.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-            match encode_read_text_response(Some(&cached)) {
+            match encode_read_text_wire_reply(Some(&cached)) {
                 Ok(payload) => {
                     let _ = done_err.complete_ok(request_id, payload);
                 }

@@ -7,7 +7,7 @@ use std::ops::Deref;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use nve_codec::{NveCodec, NveDecode};
+use nve_codec::{ByteTransport, NveCodec, NveDecode, TransportDoneFn, TransportError};
 
 use crate::completion::{CompletionSink, HandlerReply};
 use crate::error::ServiceError;
@@ -532,4 +532,86 @@ impl<T: HostServiceProvider + ?Sized> HostServiceProvider for Arc<T> {
     fn discard_pending_for_owner(&self, owner_tag: u64) -> usize {
         (**self).discard_pending_for_owner(owner_tag)
     }
+}
+
+/// Thin zero-copy [`ByteTransport`] adapter over any [`HostServiceProvider`].
+///
+/// Synchronous calls invoke [`HostServiceProvider::invoke_sync`] and pass the inline
+/// [`ResponseBuf`] slice directly to `on_reply` with zero extra copies or heap allocations on
+/// replies `<= FFI_STACK_BUF_SIZE` (4096 B).
+#[derive(Debug)]
+pub struct HostServiceByteTransport<'a, P: HostServiceProvider + ?Sized> {
+    provider: &'a P,
+}
+
+impl<'a, P: HostServiceProvider + ?Sized> HostServiceByteTransport<'a, P> {
+    #[inline]
+    pub const fn new(provider: &'a P) -> Self {
+        Self { provider }
+    }
+
+    #[inline]
+    pub const fn provider(&self) -> &'a P {
+        self.provider
+    }
+}
+
+impl<P: HostServiceProvider + ?Sized> Copy for HostServiceByteTransport<'_, P> {}
+
+impl<P: HostServiceProvider + ?Sized> Clone for HostServiceByteTransport<'_, P> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<P: HostServiceProvider + ?Sized> ByteTransport for HostServiceByteTransport<'_, P> {
+    #[inline]
+    fn call_sync(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        req: &[u8],
+        on_reply: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), TransportError> {
+        let resp = self
+            .provider
+            .invoke_sync(service_id, method_id, req)
+            .map_err(TransportError::from)?;
+        on_reply(resp.as_slice());
+        Ok(())
+    }
+
+    fn call_async(&self, service_id: u32, method_id: u32, req: &[u8], on_done: TransportDoneFn) {
+        match self.provider.invoke_raw(service_id, method_id, req) {
+            Ok(InvokeResult::Ready(resp)) => on_done(Ok(resp.as_slice())),
+            Ok(InvokeResult::Pending { request_id }) => {
+                on_done(Err(TransportError::from(ServiceError::Pending {
+                    request_id,
+                })));
+            }
+            Err(err) => on_done(Err(TransportError::from(err))),
+        }
+    }
+}
+
+/// Adapts a generated `wire::dispatch_<mod>_wire` call into a [`HandlerReply`], keeping replies
+/// `<= FFI_STACK_BUF_SIZE` (4096 B) inline with zero heap allocation.
+#[inline]
+pub fn dispatch_wire_to_reply<F>(dispatch: F) -> Result<HandlerReply, ServiceError>
+where
+    F: FnOnce(&mut dyn FnMut(&[u8])) -> Result<(), TransportError>,
+{
+    let mut reply: Option<ResponseBuf> = None;
+    dispatch(&mut |bytes| {
+        reply = Some(if bytes.is_empty() {
+            ResponseBuf::empty()
+        } else {
+            ResponseBuf::from_slice_or_vec(bytes)
+        });
+    })
+    .map_err(ServiceError::from)?;
+    Ok(HandlerReply::Ready(
+        reply.unwrap_or_else(ResponseBuf::empty),
+    ))
 }

@@ -9,8 +9,7 @@ use nve_host_services::{
 };
 
 use crate::{
-    dispatch_filesystem_wire, FilePickerOptions, FilesystemBackend, SaveFileOptions,
-    StandardPathKind,
+    dispatch_host_service, FilePickerOptions, FilesystemBackend, SaveFileOptions, StandardPathKind,
 };
 
 /// Resolves a well-known OS directory directly for callers that need native paths in-process.
@@ -54,7 +53,7 @@ impl HostServiceHandler for NativeFilesystem {
         request: &[u8],
         _done: &CompletionSink,
     ) -> Result<HandlerReply, ServiceError> {
-        dispatch_filesystem_wire(self, method_id, request).map(HandlerReply::ready)
+        dispatch_host_service(self, method_id, request)
     }
 
     fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {

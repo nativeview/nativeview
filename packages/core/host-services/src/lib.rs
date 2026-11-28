@@ -41,8 +41,9 @@ pub use ffi_client::{
 };
 pub use memory::MemoryHostServices;
 pub use provider::{
-    next_host_request_id, pack_typed, resolve_typed, HostChannelEvent, HostEvent, HostPushEvent,
-    HostServiceHandler, HostServiceProvider, InvokeResult, PermissionStatus, ResponseBuf,
+    dispatch_wire_to_reply, next_host_request_id, pack_typed, resolve_typed, HostChannelEvent,
+    HostEvent, HostPushEvent, HostServiceByteTransport, HostServiceHandler, HostServiceProvider,
+    InvokeResult, PermissionStatus, ResponseBuf,
 };
 pub use reentrant_slab::ReentrantSlotSlab;
 pub use registry::HostServiceRegistry;

@@ -8,7 +8,7 @@ use nve_host_services::{
     pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
 };
 
-use crate::{dispatch_haptics_wire, HapticsBackend, ImpactStyle, NotificationHaptic};
+use crate::{dispatch_host_service, HapticsBackend, ImpactStyle, NotificationHaptic};
 
 /// Native OS [`HostServiceHandler`] for [`SERVICE_HAPTICS`].
 #[derive(Debug, Default, Clone, Copy)]
@@ -46,7 +46,7 @@ impl HostServiceHandler for NativeHaptics {
         request: &[u8],
         _done: &CompletionSink,
     ) -> Result<HandlerReply, ServiceError> {
-        dispatch_haptics_wire(self, method_id, request).map(HandlerReply::ready)
+        dispatch_host_service(self, method_id, request)
     }
 
     fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {

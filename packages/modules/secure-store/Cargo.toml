@@ -9,5 +9,15 @@ description = "Standalone opt-in NVE secure credential store capability module (
 nve-abi = { workspace = true }
 nve-host-services = { workspace = true }
 
+[build-dependencies]
+nve-codegen = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "secure_store_bench"
+harness = false
+
 [lints]
 workspace = true

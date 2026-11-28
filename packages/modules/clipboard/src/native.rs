@@ -9,7 +9,7 @@ use nve_host_services::{
     pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
 };
 
-use crate::{dispatch_clipboard_wire, ClipboardBackend};
+use crate::{dispatch_host_service, ClipboardBackend};
 
 /// Native OS [`ClipboardBackend`] & [`HostServiceHandler`] for [`SERVICE_CLIPBOARD`].
 #[derive(Debug, Default, Clone, Copy)]
@@ -51,7 +51,7 @@ impl HostServiceHandler for NativeClipboard {
         request: &[u8],
         _done: &CompletionSink,
     ) -> Result<HandlerReply, ServiceError> {
-        dispatch_clipboard_wire(self, method_id, request).map(HandlerReply::ready)
+        dispatch_host_service(self, method_id, request)
     }
 
     fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {

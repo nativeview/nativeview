@@ -17,7 +17,7 @@ use nve_host_services::{
     MemoryHostServices, ServiceError, TypedEventBus,
 };
 use nve_system_env::{
-    unpack_locale_ffi, ColorScheme, LocaleSnapshot, MemorySystemEnv, NativeSystemEnv,
+    decode_locale_changed_event, ColorScheme, LocaleSnapshot, MemorySystemEnv, NativeSystemEnv,
     SystemEnvBackend, SystemEnvBridge, SystemEnvClient, SystemEnvEvent, ThemeSnapshot,
     EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
 };
@@ -220,7 +220,7 @@ impl StudioHostServices {
                     }
                 }
                 EVENT_LOCALE_CHANGED => {
-                    if let Ok(locale) = unpack_locale_ffi(&ev.payload) {
+                    if let Ok(locale) = decode_locale_changed_event(&ev.payload) {
                         report.updated_locale = Some(locale.clone());
                         if let Some(bus) = bus {
                             let _ =

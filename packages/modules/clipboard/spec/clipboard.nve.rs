@@ -1,0 +1,19 @@
+#![nve_hybrid_namespace(name = "clipboard")]
+
+/// OS clipboard host capability (`SERVICE_CLIPBOARD = 0x0010`).
+#[nve_hybrid_module(
+    name = "Clipboard",
+    binding = "direct",
+    impl = "host",
+    interface_id = 0x0010
+)]
+pub trait ClipboardSpec {
+    /// Reads the current UTF-8 text from the system clipboard (`Ok(None)` when empty).
+    fn read_text(&self) -> Result<Option<String>, NveModStatus>;
+    /// Writes UTF-8 text into the system clipboard.
+    fn write_text(&self, text: String) -> Result<(), NveModStatus>;
+    /// Returns whether the system clipboard currently holds non-empty text.
+    fn has_text(&self) -> Result<bool, NveModStatus>;
+    /// Clears the system clipboard contents.
+    fn clear(&self) -> Result<(), NveModStatus>;
+}

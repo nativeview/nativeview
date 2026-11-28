@@ -12,6 +12,7 @@ use super::type_map::{
     DEFAULT, c_param_type, c_return_type, c_zero_value, is_by_value, raw_decode_expr,
     raw_encode_expr, returns_owned_bytes,
 };
+use super::GENERATED_ALLOW_ATTR;
 
 const HANDLE: &str = "nve_abi::NveAppHandle";
 
@@ -126,6 +127,7 @@ fn emit_vtable_builder(
         out,
         "/// The C-ABI vtable of `NveHybridImpl`; every instance it creates is a boxed `NveHybridImpl`."
     );
+    writeln!(out, "{GENERATED_ALLOW_ATTR}");
     writeln!(
         out,
         "pub const fn build_{snake}_vtable<{bound}>() -> NveHybrid{pascal}VTable {{"

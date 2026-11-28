@@ -1,28 +1,42 @@
-//! Secure credential store capability (`SERVICE_SECURE_STORE = 0x0012`) with direct zero-serialization
-//! in-process dispatch ([`SecureStoreBackend`]), cross-language `NVE_IFACE_HOST` C ABI codecs,
-//! deterministic [`MemorySecureStore`], and OS Keychain / Credential Manager [`NativeSecureStore`].
+//! Secure credential store capability (`SERVICE_SECURE_STORE = 0x0012`) backed by
+//! `spec/secure_store.nve.rs`.
+//!
+//! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
+//! (`SLOT_SECURE_STORE`), wire-free Direct-First C-ABI ops ([`NveModSecureStoreHostOps`] /
+//! [`DirectSecureStoreClient`]), deterministic [`MemorySecureStore`], and OS Keychain / Credential
+//! Manager [`NativeSecureStore`].
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+pub mod generated {
+    include!(concat!(env!("OUT_DIR"), "/secure_store_hybrid.generated.rs"));
+}
 pub mod native;
 
 use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+pub use generated::{
+    box_secure_store_host_ops, DirectSecureStoreClient, NveModSecureStoreHostOps,
+    NVE_MOD_SECURE_STORE_SCHEMA_HASH, NVE_MOD_SECURE_STORE_SERVICE_ID,
+};
 pub use nve_abi::SERVICE_SECURE_STORE;
+use nve_abi::{NveModStatus, OwnedHostOps};
 use nve_host_services::{
-    pack_typed, resolve_typed, ByteReader, ByteWriter, CompletionSink, HandlerReply,
-    HostServiceHandler, HostServiceProvider, ServiceError, MAX_PAYLOAD_BYTES,
+    dispatch_wire_to_reply, pack_typed, resolve_typed, CompletionSink, HandlerReply,
+    HostServiceByteTransport, HostServiceHandler, HostServiceProvider, ServiceError, ServiceSlot,
+    ServiceSlotId, SLOT_SECURE_STORE,
 };
 
 pub use native::NativeSecureStore;
 
-pub const METHOD_GET: u32 = 1;
-pub const METHOD_SET: u32 = 2;
-pub const METHOD_DELETE: u32 = 3;
+pub const METHOD_GET: u32 = generated::NVE_MOD_SECURE_STORE_METHOD_GET;
+pub const METHOD_SET: u32 = generated::NVE_MOD_SECURE_STORE_METHOD_SET;
+pub const METHOD_DELETE: u32 = generated::NVE_MOD_SECURE_STORE_METHOD_DELETE;
 
-fn validate_key(service: &str, account: &str) -> Result<(), ServiceError> {
+/// Rejects empty `service` or `account` keys with [`ServiceError::InvalidArg`].
+pub fn validate_key(service: &str, account: &str) -> Result<(), ServiceError> {
     if service.is_empty() {
         return Err(ServiceError::InvalidArg(
             "secure store service must not be empty".into(),
@@ -36,103 +50,90 @@ fn validate_key(service: &str, account: &str) -> Result<(), ServiceError> {
     Ok(())
 }
 
-pub fn encode_key_request(service: &str, account: &str) -> Result<Vec<u8>, ServiceError> {
-    validate_key(service, account)?;
-    let mut w = ByteWriter::with_capacity(8 + service.len() + account.len());
-    w.write_str(service)?;
-    w.write_str(account)?;
-    Ok(w.into_bytes())
-}
-
-pub fn decode_key_request(bytes: &[u8]) -> Result<(String, String), ServiceError> {
-    let mut r = ByteReader::new(bytes);
-    let service = r.read_string(MAX_PAYLOAD_BYTES)?;
-    let account = r.read_string(MAX_PAYLOAD_BYTES)?;
-    r.finish()?;
-    validate_key(&service, &account)?;
-    Ok((service, account))
-}
-
-pub fn encode_set_request(
-    service: &str,
-    account: &str,
-    secret: &[u8],
-) -> Result<Vec<u8>, ServiceError> {
-    validate_key(service, account)?;
-    let mut w = ByteWriter::with_capacity(12 + service.len() + account.len() + secret.len());
-    w.write_str(service)?;
-    w.write_str(account)?;
-    w.write_bytes(secret)?;
-    Ok(w.into_bytes())
-}
-
-pub fn decode_set_request(bytes: &[u8]) -> Result<(String, String, Vec<u8>), ServiceError> {
-    let mut r = ByteReader::new(bytes);
-    let service = r.read_string(MAX_PAYLOAD_BYTES)?;
-    let account = r.read_string(MAX_PAYLOAD_BYTES)?;
-    let secret = r.read_bytes(MAX_PAYLOAD_BYTES)?.to_vec();
-    r.finish()?;
-    validate_key(&service, &account)?;
-    Ok((service, account, secret))
-}
-
-pub fn encode_get_response(secret: Option<&[u8]>) -> Result<Vec<u8>, ServiceError> {
-    let mut w = ByteWriter::with_capacity(secret.map_or(1, |s| 5 + s.len()));
-    w.write_opt(secret, ByteWriter::write_bytes)?;
-    Ok(w.into_bytes())
-}
-
-pub fn decode_get_response(bytes: &[u8]) -> Result<Option<Vec<u8>>, ServiceError> {
-    let mut r = ByteReader::new(bytes);
-    let secret = r.read_opt(|r| Ok(r.read_bytes(MAX_PAYLOAD_BYTES)?.to_vec()))?;
-    r.finish()?;
-    Ok(secret)
-}
-
-pub fn encode_delete_response(deleted: bool) -> Vec<u8> {
-    vec![u8::from(deleted)]
-}
-
-pub fn decode_delete_response(bytes: &[u8]) -> Result<bool, ServiceError> {
-    let mut r = ByteReader::new(bytes);
-    let deleted = r.read_bool()?;
-    r.finish()?;
-    Ok(deleted)
-}
-
 /// Direct typed in-process backend for [`SERVICE_SECURE_STORE`].
 ///
 /// In-process Rust callers bypass binary wire encoding completely via
-/// [`nve_host_services::resolve_typed`].
+/// [`nve_host_services::resolve_typed`] or [`nve_host_services::ServiceSlots`].
 pub trait SecureStoreBackend: Send + Sync {
     fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, ServiceError>;
     fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), ServiceError>;
     fn delete(&self, service: &str, account: &str) -> Result<bool, ServiceError>;
 }
 
-/// Bridges a [`SecureStoreBackend`] onto the cross-language `NVE_IFACE_HOST = 5` binary wire ABI.
-pub fn dispatch_secure_store_wire<B: SecureStoreBackend + ?Sized>(
+impl ServiceSlot for dyn SecureStoreBackend {
+    const SLOT: ServiceSlotId = SLOT_SECURE_STORE;
+}
+
+struct WireAdapter<'a, B: SecureStoreBackend + ?Sized>(&'a B);
+
+impl<B: SecureStoreBackend + ?Sized> generated::SecureStoreBackend for WireAdapter<'_, B> {
+    #[inline]
+    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
+        validate_key(service, account).map_err(NveModStatus::from)?;
+        self.0.get(service, account).map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), NveModStatus> {
+        validate_key(service, account).map_err(NveModStatus::from)?;
+        self.0
+            .set(service, account, secret)
+            .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn delete(&self, service: &str, account: &str) -> Result<bool, NveModStatus> {
+        validate_key(service, account).map_err(NveModStatus::from)?;
+        self.0.delete(service, account).map_err(NveModStatus::from)
+    }
+}
+
+struct OwnedBackendAdapter<B: SecureStoreBackend + ?Sized>(Arc<B>);
+
+impl<B: SecureStoreBackend + ?Sized> generated::SecureStoreBackend for OwnedBackendAdapter<B> {
+    #[inline]
+    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
+        validate_key(service, account).map_err(NveModStatus::from)?;
+        self.0.get(service, account).map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), NveModStatus> {
+        validate_key(service, account).map_err(NveModStatus::from)?;
+        self.0
+            .set(service, account, secret)
+            .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn delete(&self, service: &str, account: &str) -> Result<bool, NveModStatus> {
+        validate_key(service, account).map_err(NveModStatus::from)?;
+        self.0.delete(service, account).map_err(NveModStatus::from)
+    }
+}
+
+/// Boxes any [`SecureStoreBackend`] into a Direct-First C-ABI [`NveModSecureStoreHostOps`] table.
+pub fn box_secure_store_backend_host_ops<B: SecureStoreBackend + 'static>(
+    backend: Arc<B>,
+) -> OwnedHostOps<NveModSecureStoreHostOps> {
+    box_secure_store_host_ops(Arc::new(OwnedBackendAdapter(backend)))
+}
+
+/// Dispatches a `SERVICE_SECURE_STORE` binary request via the generated zero-waste wire dispatcher.
+#[inline]
+pub fn dispatch_host_service<B: SecureStoreBackend + ?Sized>(
     backend: &B,
     method_id: u32,
     request: &[u8],
-) -> Result<Vec<u8>, ServiceError> {
-    match method_id {
-        METHOD_GET => {
-            let (svc, acc) = decode_key_request(request)?;
-            let secret = backend.get(&svc, &acc)?;
-            encode_get_response(secret.as_deref())
-        }
-        METHOD_SET => {
-            let (svc, acc, secret) = decode_set_request(request)?;
-            backend.set(&svc, &acc, &secret)?;
-            Ok(Vec::new())
-        }
-        METHOD_DELETE => {
-            let (svc, acc) = decode_key_request(request)?;
-            Ok(encode_delete_response(backend.delete(&svc, &acc)?))
-        }
-        _ => Err(ServiceError::Unsupported),
-    }
+) -> Result<HandlerReply, ServiceError> {
+    dispatch_wire_to_reply(|on_reply| {
+        generated::wire::dispatch_secure_store_wire(
+            &WireAdapter(backend),
+            method_id,
+            request,
+            on_reply,
+        )
+    })
 }
 
 /// Typed ergonomic client for OS Keychain / Credential Manager storage.
@@ -147,6 +148,7 @@ impl<'a, P: HostServiceProvider + ?Sized> SecureStoreClient<'a, P> {
     }
 
     pub fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, ServiceError> {
+        use generated::SecureStoreBackend as _;
         validate_key(service, account)?;
         if let Some(backend) =
             resolve_typed::<dyn SecureStoreBackend>(self.provider, SERVICE_SECURE_STORE, METHOD_GET)
@@ -157,14 +159,14 @@ impl<'a, P: HostServiceProvider + ?Sized> SecureStoreClient<'a, P> {
                 Err(err) => Err(err),
             };
         }
-        let req = encode_key_request(service, account)?;
-        match self
-            .provider
-            .invoke_sync(SERVICE_SECURE_STORE, METHOD_GET, &req)
+        match generated::wire::WireSecureStoreClient::new(HostServiceByteTransport::new(
+            self.provider,
+        ))
+        .get(service, account)
         {
-            Ok(resp) => decode_get_response(&resp),
-            Err(ServiceError::NotFound) => Ok(None),
-            Err(err) => Err(err),
+            Ok(secret) => Ok(secret),
+            Err(NveModStatus::NotFound) => Ok(None),
+            Err(status) => Err(ServiceError::from(status)),
         }
     }
 
@@ -178,22 +180,16 @@ impl<'a, P: HostServiceProvider + ?Sized> SecureStoreClient<'a, P> {
     }
 
     pub fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), ServiceError> {
+        use generated::SecureStoreBackend as _;
         validate_key(service, account)?;
         if let Some(backend) =
             resolve_typed::<dyn SecureStoreBackend>(self.provider, SERVICE_SECURE_STORE, METHOD_SET)
         {
             return backend.set(service, account, secret);
         }
-        let req = encode_set_request(service, account, secret)?;
-        let resp = self
-            .provider
-            .invoke_sync(SERVICE_SECURE_STORE, METHOD_SET, &req)?;
-        if !resp.is_empty() {
-            return Err(ServiceError::Codec(
-                "unexpected non-empty secure_store::set response".into(),
-            ));
-        }
-        Ok(())
+        generated::wire::WireSecureStoreClient::new(HostServiceByteTransport::new(self.provider))
+            .set(service, account, secret)
+            .map_err(ServiceError::from)
     }
 
     pub fn set_string(
@@ -206,6 +202,7 @@ impl<'a, P: HostServiceProvider + ?Sized> SecureStoreClient<'a, P> {
     }
 
     pub fn delete(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
+        use generated::SecureStoreBackend as _;
         validate_key(service, account)?;
         if let Some(backend) = resolve_typed::<dyn SecureStoreBackend>(
             self.provider,
@@ -218,14 +215,14 @@ impl<'a, P: HostServiceProvider + ?Sized> SecureStoreClient<'a, P> {
                 Err(err) => Err(err),
             };
         }
-        let req = encode_key_request(service, account)?;
-        match self
-            .provider
-            .invoke_sync(SERVICE_SECURE_STORE, METHOD_DELETE, &req)
+        match generated::wire::WireSecureStoreClient::new(HostServiceByteTransport::new(
+            self.provider,
+        ))
+        .delete(service, account)
         {
-            Ok(resp) => decode_delete_response(&resp),
-            Err(ServiceError::NotFound) => Ok(false),
-            Err(err) => Err(err),
+            Ok(deleted) => Ok(deleted),
+            Err(NveModStatus::NotFound) => Ok(false),
+            Err(status) => Err(ServiceError::from(status)),
         }
     }
 }
@@ -277,7 +274,7 @@ impl HostServiceHandler for MemorySecureStore {
         request: &[u8],
         _done: &CompletionSink,
     ) -> Result<HandlerReply, ServiceError> {
-        dispatch_secure_store_wire(self, method_id, request).map(HandlerReply::ready)
+        dispatch_host_service(self, method_id, request)
     }
 
     fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {

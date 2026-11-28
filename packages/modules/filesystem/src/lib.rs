@@ -1,47 +1,39 @@
-//! File Picker & Standard Paths capability (`SERVICE_FILESYSTEM = 0x0011`) with binary codecs,
-//! deterministic [`MemoryFilesystem`], and OS [`NativeFilesystem`] handlers.
+//! File Picker & Standard Paths capability (`SERVICE_FILESYSTEM = 0x0011`) backed by
+//! `spec/filesystem.nve.rs`.
+//!
+//! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
+//! (`SLOT_FILESYSTEM`), wire-free Direct-First C-ABI ops ([`NveModFilesystemHostOps`] /
+//! [`DirectFilesystemClient`]), deterministic [`MemoryFilesystem`], and OS [`NativeFilesystem`].
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+pub mod generated {
+    include!(concat!(env!("OUT_DIR"), "/filesystem_hybrid.generated.rs"));
+}
 pub mod native;
 
 use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+pub use generated::{
+    box_filesystem_host_ops, DirectFilesystemClient, FileFilter, FilePickerOptions,
+    NveModFilesystemHostOps, SaveFileOptions, StandardPathKind, NVE_MOD_FILESYSTEM_SCHEMA_HASH,
+    NVE_MOD_FILESYSTEM_SERVICE_ID,
+};
 pub use nve_abi::SERVICE_FILESYSTEM;
+use nve_abi::{NveModStatus, OwnedHostOps};
 use nve_host_services::{
-    pack_typed, resolve_typed, ByteReader, ByteWriter, CompletionSink, HandlerReply,
-    HostServiceHandler, HostServiceProvider, NveCodec, NveDecode, NveEncode, ServiceError,
-    MAX_PAYLOAD_BYTES, MAX_SEQ_ITEMS,
+    dispatch_wire_to_reply, pack_typed, resolve_typed, CompletionSink, HandlerReply,
+    HostServiceByteTransport, HostServiceHandler, HostServiceProvider, ServiceError, ServiceSlot,
+    ServiceSlotId, SLOT_FILESYSTEM,
 };
 
 pub use native::{native_standard_path, NativeFilesystem};
 
-pub const METHOD_STANDARD_PATH: u32 = 1;
-pub const METHOD_PICK_FILES: u32 = 2;
-pub const METHOD_SAVE_FILE: u32 = 3;
-
-/// Well-known platform directory categories.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveCodec)]
-#[nve_codec(crate_path = "::nve_host_services")]
-pub enum StandardPathKind {
-    Data = 1,
-    Cache = 2,
-    Config = 3,
-    Temp = 4,
-    Documents = 5,
-    Downloads = 6,
-}
-
-
-/// Extension filter displayed by native open/save file dialogs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileFilter {
-    pub name: String,
-    pub extensions: Vec<String>,
-}
+pub const METHOD_STANDARD_PATH: u32 = generated::NVE_MOD_FILESYSTEM_METHOD_STANDARD_PATH;
+pub const METHOD_PICK_FILES: u32 = generated::NVE_MOD_FILESYSTEM_METHOD_PICK_FILES;
+pub const METHOD_SAVE_FILE: u32 = generated::NVE_MOD_FILESYSTEM_METHOD_SAVE_FILE;
 
 impl FileFilter {
     pub fn new(
@@ -55,145 +47,6 @@ impl FileFilter {
     }
 }
 
-/// Options for [`FilesystemClient::pick_files`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FilePickerOptions {
-    pub title: Option<String>,
-    pub initial_dir: Option<String>,
-    pub filters: Vec<FileFilter>,
-    pub allow_multiple: bool,
-    pub pick_directories: bool,
-}
-
-/// Options for [`FilesystemClient::save_file`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SaveFileOptions {
-    pub title: Option<String>,
-    pub default_name: Option<String>,
-    pub initial_dir: Option<String>,
-    pub filters: Vec<FileFilter>,
-}
-
-pub fn encode_standard_path_request(kind: StandardPathKind) -> Vec<u8> {
-    vec![kind as u8]
-}
-
-pub fn decode_standard_path_request(bytes: &[u8]) -> Result<StandardPathKind, ServiceError> {
-    Ok(StandardPathKind::decode_exact(bytes)?)
-}
-
-pub fn encode_standard_path_response(path: &str) -> Result<Vec<u8>, ServiceError> {
-    let mut w = ByteWriter::with_capacity(4 + path.len());
-    w.write_str(path)?;
-    Ok(w.into_bytes())
-}
-
-pub fn decode_standard_path_response(bytes: &[u8]) -> Result<String, ServiceError> {
-    let mut r = ByteReader::new(bytes);
-    let path = r.read_string(MAX_PAYLOAD_BYTES)?;
-    r.finish()?;
-    Ok(path)
-}
-
-fn write_filters(w: &mut ByteWriter, filters: &[FileFilter]) -> Result<(), ServiceError> {
-    let count = u32::try_from(filters.len())
-        .map_err(|_| ServiceError::InvalidArg("filter count exceeds u32::MAX".into()))?;
-    w.write_u32(count);
-    for filter in filters {
-        w.write_str(&filter.name)?;
-        filter.extensions.encode(w)?;
-    }
-    Ok(())
-}
-
-fn read_filters(r: &mut ByteReader<'_>) -> Result<Vec<FileFilter>, ServiceError> {
-    let count = r.read_len(MAX_SEQ_ITEMS, 8)?;
-    let mut filters = Vec::with_capacity(count);
-    for _ in 0..count {
-        let name = r.read_string(MAX_PAYLOAD_BYTES)?;
-        let extensions = Vec::<String>::decode(r)?;
-        filters.push(FileFilter { name, extensions });
-    }
-    Ok(filters)
-}
-
-pub fn encode_file_picker_options(opts: &FilePickerOptions) -> Result<Vec<u8>, ServiceError> {
-    let mut w = ByteWriter::new();
-    w.write_opt(opts.title.as_deref(), ByteWriter::write_str)?;
-    w.write_opt(opts.initial_dir.as_deref(), ByteWriter::write_str)?;
-    write_filters(&mut w, &opts.filters)?;
-    w.write_bool(opts.allow_multiple);
-    w.write_bool(opts.pick_directories);
-    Ok(w.into_bytes())
-}
-
-pub fn decode_file_picker_options(bytes: &[u8]) -> Result<FilePickerOptions, ServiceError> {
-    let mut r = ByteReader::new(bytes);
-    let title = r.read_opt(|r| r.read_string(MAX_PAYLOAD_BYTES))?;
-    let initial_dir = r.read_opt(|r| r.read_string(MAX_PAYLOAD_BYTES))?;
-    let filters = read_filters(&mut r)?;
-    let allow_multiple = r.read_bool()?;
-    let pick_directories = r.read_bool()?;
-    r.finish()?;
-    Ok(FilePickerOptions {
-        title,
-        initial_dir,
-        filters,
-        allow_multiple,
-        pick_directories,
-    })
-}
-
-pub fn encode_pick_files_response(paths: &[String]) -> Result<Vec<u8>, ServiceError> {
-    let mut w = ByteWriter::new();
-    paths.encode(&mut w)?;
-    Ok(w.into_bytes())
-}
-
-pub fn decode_pick_files_response(bytes: &[u8]) -> Result<Vec<String>, ServiceError> {
-    let mut r = ByteReader::new(bytes);
-    let paths = Vec::<String>::decode(&mut r)?;
-    r.finish()?;
-    Ok(paths)
-}
-
-pub fn encode_save_file_options(opts: &SaveFileOptions) -> Result<Vec<u8>, ServiceError> {
-    let mut w = ByteWriter::new();
-    w.write_opt(opts.title.as_deref(), ByteWriter::write_str)?;
-    w.write_opt(opts.default_name.as_deref(), ByteWriter::write_str)?;
-    w.write_opt(opts.initial_dir.as_deref(), ByteWriter::write_str)?;
-    write_filters(&mut w, &opts.filters)?;
-    Ok(w.into_bytes())
-}
-
-pub fn decode_save_file_options(bytes: &[u8]) -> Result<SaveFileOptions, ServiceError> {
-    let mut r = ByteReader::new(bytes);
-    let title = r.read_opt(|r| r.read_string(MAX_PAYLOAD_BYTES))?;
-    let default_name = r.read_opt(|r| r.read_string(MAX_PAYLOAD_BYTES))?;
-    let initial_dir = r.read_opt(|r| r.read_string(MAX_PAYLOAD_BYTES))?;
-    let filters = read_filters(&mut r)?;
-    r.finish()?;
-    Ok(SaveFileOptions {
-        title,
-        default_name,
-        initial_dir,
-        filters,
-    })
-}
-
-pub fn encode_save_file_response(path: Option<&str>) -> Result<Vec<u8>, ServiceError> {
-    let mut w = ByteWriter::new();
-    w.write_opt(path, ByteWriter::write_str)?;
-    Ok(w.into_bytes())
-}
-
-pub fn decode_save_file_response(bytes: &[u8]) -> Result<Option<String>, ServiceError> {
-    let mut r = ByteReader::new(bytes);
-    let path = r.read_opt(|r| r.read_string(MAX_PAYLOAD_BYTES))?;
-    r.finish()?;
-    Ok(path)
-}
-
 /// Direct zero-serialization in-process backend trait for [`SERVICE_FILESYSTEM`].
 pub trait FilesystemBackend: Send + Sync {
     fn standard_path(&self, kind: StandardPathKind) -> Result<String, ServiceError>;
@@ -201,27 +54,70 @@ pub trait FilesystemBackend: Send + Sync {
     fn save_file(&self, opts: &SaveFileOptions) -> Result<Option<String>, ServiceError>;
 }
 
-/// Shared C-ABI wire dispatcher for any [`FilesystemBackend`].
-pub fn dispatch_filesystem_wire(
-    backend: &dyn FilesystemBackend,
+impl ServiceSlot for dyn FilesystemBackend {
+    const SLOT: ServiceSlotId = SLOT_FILESYSTEM;
+}
+
+struct WireAdapter<'a, B: FilesystemBackend + ?Sized>(&'a B);
+
+impl<B: FilesystemBackend + ?Sized> generated::FilesystemBackend for WireAdapter<'_, B> {
+    #[inline]
+    fn standard_path(&self, kind: StandardPathKind) -> Result<String, NveModStatus> {
+        self.0.standard_path(kind).map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn pick_files(&self, opts: FilePickerOptions) -> Result<Vec<String>, NveModStatus> {
+        self.0.pick_files(&opts).map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn save_file(&self, opts: SaveFileOptions) -> Result<Option<String>, NveModStatus> {
+        self.0.save_file(&opts).map_err(NveModStatus::from)
+    }
+}
+
+struct OwnedBackendAdapter<B: FilesystemBackend + ?Sized>(Arc<B>);
+
+impl<B: FilesystemBackend + ?Sized> generated::FilesystemBackend for OwnedBackendAdapter<B> {
+    #[inline]
+    fn standard_path(&self, kind: StandardPathKind) -> Result<String, NveModStatus> {
+        self.0.standard_path(kind).map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn pick_files(&self, opts: FilePickerOptions) -> Result<Vec<String>, NveModStatus> {
+        self.0.pick_files(&opts).map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn save_file(&self, opts: SaveFileOptions) -> Result<Option<String>, NveModStatus> {
+        self.0.save_file(&opts).map_err(NveModStatus::from)
+    }
+}
+
+/// Boxes any [`FilesystemBackend`] into a Direct-First C-ABI [`NveModFilesystemHostOps`] table.
+pub fn box_filesystem_backend_host_ops<B: FilesystemBackend + 'static>(
+    backend: Arc<B>,
+) -> OwnedHostOps<NveModFilesystemHostOps> {
+    box_filesystem_host_ops(Arc::new(OwnedBackendAdapter(backend)))
+}
+
+/// Dispatches a `SERVICE_FILESYSTEM` binary request via the generated zero-waste wire dispatcher.
+#[inline]
+pub fn dispatch_host_service<B: FilesystemBackend + ?Sized>(
+    backend: &B,
     method_id: u32,
     request: &[u8],
-) -> Result<Vec<u8>, ServiceError> {
-    match method_id {
-        METHOD_STANDARD_PATH => {
-            let kind = decode_standard_path_request(request)?;
-            encode_standard_path_response(&backend.standard_path(kind)?)
-        }
-        METHOD_PICK_FILES => {
-            let opts = decode_file_picker_options(request)?;
-            encode_pick_files_response(&backend.pick_files(&opts)?)
-        }
-        METHOD_SAVE_FILE => {
-            let opts = decode_save_file_options(request)?;
-            encode_save_file_response(backend.save_file(&opts)?.as_deref())
-        }
-        _ => Err(ServiceError::Unsupported),
-    }
+) -> Result<HandlerReply, ServiceError> {
+    dispatch_wire_to_reply(|on_reply| {
+        generated::wire::dispatch_filesystem_wire(
+            &WireAdapter(backend),
+            method_id,
+            request,
+            on_reply,
+        )
+    })
 }
 
 /// Typed ergonomic client for standard platform directories and native file pickers.
@@ -236,6 +132,7 @@ impl<'a, P: HostServiceProvider + ?Sized> FilesystemClient<'a, P> {
     }
 
     pub fn standard_path(&self, kind: StandardPathKind) -> Result<String, ServiceError> {
+        use generated::FilesystemBackend as _;
         if let Some(b) = resolve_typed::<dyn FilesystemBackend>(
             self.provider,
             SERVICE_FILESYSTEM,
@@ -243,14 +140,13 @@ impl<'a, P: HostServiceProvider + ?Sized> FilesystemClient<'a, P> {
         ) {
             return b.standard_path(kind);
         }
-        let req = encode_standard_path_request(kind);
-        let resp = self
-            .provider
-            .invoke_sync(SERVICE_FILESYSTEM, METHOD_STANDARD_PATH, &req)?;
-        decode_standard_path_response(&resp)
+        generated::wire::WireFilesystemClient::new(HostServiceByteTransport::new(self.provider))
+            .standard_path(kind)
+            .map_err(ServiceError::from)
     }
 
     pub fn pick_files(&self, opts: &FilePickerOptions) -> Result<Vec<String>, ServiceError> {
+        use generated::FilesystemBackend as _;
         if let Some(b) = resolve_typed::<dyn FilesystemBackend>(
             self.provider,
             SERVICE_FILESYSTEM,
@@ -258,14 +154,13 @@ impl<'a, P: HostServiceProvider + ?Sized> FilesystemClient<'a, P> {
         ) {
             return b.pick_files(opts);
         }
-        let req = encode_file_picker_options(opts)?;
-        let resp = self
-            .provider
-            .invoke_sync(SERVICE_FILESYSTEM, METHOD_PICK_FILES, &req)?;
-        decode_pick_files_response(&resp)
+        generated::wire::WireFilesystemClient::new(HostServiceByteTransport::new(self.provider))
+            .pick_files(opts.clone())
+            .map_err(ServiceError::from)
     }
 
     pub fn save_file(&self, opts: &SaveFileOptions) -> Result<Option<String>, ServiceError> {
+        use generated::FilesystemBackend as _;
         if let Some(b) = resolve_typed::<dyn FilesystemBackend>(
             self.provider,
             SERVICE_FILESYSTEM,
@@ -273,11 +168,9 @@ impl<'a, P: HostServiceProvider + ?Sized> FilesystemClient<'a, P> {
         ) {
             return b.save_file(opts);
         }
-        let req = encode_save_file_options(opts)?;
-        let resp = self
-            .provider
-            .invoke_sync(SERVICE_FILESYSTEM, METHOD_SAVE_FILE, &req)?;
-        decode_save_file_response(&resp)
+        generated::wire::WireFilesystemClient::new(HostServiceByteTransport::new(self.provider))
+            .save_file(opts.clone())
+            .map_err(ServiceError::from)
     }
 }
 
@@ -379,7 +272,7 @@ impl HostServiceHandler for MemoryFilesystem {
         request: &[u8],
         _done: &CompletionSink,
     ) -> Result<HandlerReply, ServiceError> {
-        dispatch_filesystem_wire(self, method_id, request).map(HandlerReply::ready)
+        dispatch_host_service(self, method_id, request)
     }
 
     fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {

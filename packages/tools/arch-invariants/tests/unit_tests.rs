@@ -1523,3 +1523,30 @@ fn unit_sync_layout_locks_ast_positive_and_negative() {
         "outer #[cfg] const referencing named usize const HEADER_LEN must emit direct cfg violation: {v_outer_named:?}"
     );
 }
+
+#[test]
+fn unit_nve_spec_rs_files_are_excluded_from_prod_walkers_while_regular_rs_are_checked() {
+    assert!(nve_arch_invariants::is_nve_spec_rs(
+        "packages/modules/clipboard/spec/clipboard.nve.rs"
+    ));
+    assert!(!nve_arch_invariants::is_nve_spec_rs(
+        "packages/modules/clipboard/src/lib.rs"
+    ));
+    assert!(!ast_enums::is_workspace_prod_rs_path(
+        "packages/modules/system-env/spec/system_env.nve.rs"
+    ));
+    assert!(ast_enums::is_workspace_prod_rs_path(
+        "packages/modules/system-env/src/lib.rs"
+    ));
+
+    let idx = nve_arch_invariants::repo_index();
+    let files = idx.rs_files_under("packages/modules/system-env");
+    assert!(
+        files.iter().any(|p| p == "packages/modules/system-env/src/lib.rs"),
+        "regular .rs sources must still be scanned: {files:?}"
+    );
+    assert!(
+        !files.iter().any(|p| p.ends_with(".nve.rs")),
+        ".nve.rs codegen specs must be skipped by rs_files_under: {files:?}"
+    );
+}

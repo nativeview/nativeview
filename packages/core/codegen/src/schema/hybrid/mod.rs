@@ -251,6 +251,10 @@ pub struct HybridStructSpec {
     /// Optional exact 64-bit byte size (`#[nve_hybrid_struct(size_64 = N)]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_size_64: Option<usize>,
+    /// When true (`#[nve_hybrid_struct(default = false)]`), omit Rust `Default` derive/impl so
+    /// the owning crate can supply a domain-specific `Default` implementation.
+    #[serde(default)]
+    pub no_default: bool,
 }
 
 impl HybridStructSpec {
@@ -260,6 +264,31 @@ impl HybridStructSpec {
             return false;
         }
         self.is_pod_inner(file, &mut BTreeSet::new())
+    }
+
+    /// Returns true if every field (transitively) implements Rust `Eq` and `Hash`
+    /// (i.e. contains no `f32`, `f64`, dynamic `Value`, raw pointer, handle, or union).
+    pub fn supports_eq_and_hash(&self, file: &HybridFileSpec) -> bool {
+        if self.is_union {
+            return false;
+        }
+        self.supports_eq_and_hash_inner(file, &mut BTreeSet::new())
+    }
+
+    pub(crate) fn supports_eq_and_hash_inner<'a>(
+        &'a self,
+        file: &'a HybridFileSpec,
+        visited: &mut BTreeSet<&'a str>,
+    ) -> bool {
+        if self.is_union || !visited.insert(&self.name) {
+            return false;
+        }
+        let ok = self
+            .fields
+            .iter()
+            .all(|f| f.ty.supports_eq_and_hash_inner(file, visited));
+        visited.remove(self.name.as_str());
+        ok
     }
 
     /// `visited` holds the structs on the current path, so a cycle (only possible in an

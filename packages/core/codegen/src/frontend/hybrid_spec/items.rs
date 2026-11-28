@@ -126,6 +126,14 @@ pub(super) fn parse_record<'a>(
         }
         (a, b) => a.or(b),
     };
+    let default_opt = args.bool("default")?;
+    if is_union && default_opt.is_some() {
+        return Err(error_at(
+            name.span(),
+            "`default` is only valid on `#[nve_hybrid_struct]`, not `#[nve_hybrid_union]`",
+        ));
+    }
+    let no_default = default_opt.is_some_and(|v| !v);
     let mut out = Vec::new();
     for f in fields {
         attrs::check_member_attrs(&f.attrs, &["offset", "offset64"], &[], "a record field")?;
@@ -148,6 +156,7 @@ pub(super) fn parse_record<'a>(
         align,
         expected_size: args.usize("size")?,
         expected_size_64: args.usize("size_64")?,
+        no_default,
     })
 }
 

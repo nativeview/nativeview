@@ -290,13 +290,13 @@ pub(crate) mod wasm_drain {
         /// Starts a clipboard read without letting `wasm_drain` consume it, or returns sync text.
         #[cfg(feature = "dev")]
         pub(crate) fn debug_clipboard_read_probe(&self) -> String {
-            use nve_clipboard_web::decode_read_text_response;
+            use nve_clipboard_web::decode_read_text_wire_reply;
             use nve_host_services::{HostServiceProvider, InvokeResult};
             match self
                 .services
                 .invoke_raw(nve_abi::SERVICE_CLIPBOARD, 1, &[])
             {
-                Ok(InvokeResult::Ready(bytes)) => match decode_read_text_response(&bytes) {
+                Ok(InvokeResult::Ready(bytes)) => match decode_read_text_wire_reply(&bytes) {
                     Ok(Some(t)) => format!("sync:{t}"),
                     Ok(None) => "sync-none".to_owned(),
                     Err(e) => format!("decode-err:{e}"),
@@ -312,14 +312,14 @@ pub(crate) mod wasm_drain {
 
         #[cfg(feature = "dev")]
         pub(crate) fn debug_take_clipboard_result(&self, request_id: u64) -> String {
-            use nve_clipboard_web::decode_read_text_response;
+            use nve_clipboard_web::decode_read_text_wire_reply;
             match self
                 .services
                 .completion_sink()
                 .take_completed_response(request_id)
             {
                 None => "none".to_owned(),
-                Some(Ok(bytes)) => match decode_read_text_response(&bytes) {
+                Some(Ok(bytes)) => match decode_read_text_wire_reply(&bytes) {
                     Ok(Some(t)) => format!("ok:{t}"),
                     Ok(None) => "ok-none".to_owned(),
                     Err(e) => format!("decode-err:{e}"),

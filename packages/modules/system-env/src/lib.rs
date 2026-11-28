@@ -1,37 +1,52 @@
 //! Live System Theme ([`ThemeSnapshot`]) and Locale ([`LocaleSnapshot`]) capability
-//! (`SERVICE_SYSTEM_ENV = 0x0014`) with direct zero-serialization in-process dispatch
-//! ([`SystemEnvBackend`]) and direct typed event delivery ([`SystemEnvEvent`] / [`SystemEnvBridge`]).
+//! (`SERVICE_SYSTEM_ENV = 0x0014`) backed by `spec/system_env.nve.rs`.
+//!
+//! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
+//! (`SLOT_SYSTEM_ENV`), wire-free Direct-First C-ABI ops ([`NveModSystemEnvHostOps`] /
+//! [`DirectSystemEnvClient`]), generated retained snapshot events (`theme_changed`,
+//! `locale_changed`), and direct typed in-process delivery ([`SystemEnvEvent`] / [`SystemEnvBridge`]).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+pub mod generated {
+    include!(concat!(env!("OUT_DIR"), "/system_env_hybrid.generated.rs"));
+}
 pub mod native;
 
 use std::any::{Any, TypeId};
 use std::mem::{offset_of, size_of};
 use std::sync::{Arc, Mutex};
 
+pub use generated::{
+    box_system_env_host_ops, decode_system_env_locale_changed, decode_system_env_theme_changed,
+    emit_system_env_locale_changed, emit_system_env_theme_changed, DirectSystemEnvClient,
+    LocaleSnapshot, NveModSystemEnvHostOps, RawColorScheme, RawContrastLevel, RawThemeSnapshot,
+    SystemEnvLocaleChangedEvent, SystemEnvThemeChangedEvent, TextDirection,
+    NVE_MOD_SYSTEM_ENV_SCHEMA_HASH, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+};
 pub use nve_abi::{ColorScheme, ContrastLevel, SERVICE_SYSTEM_ENV};
+use nve_abi::{NveModStatus, OwnedHostOps};
 use nve_host_services::{
-    pack_typed, resolve_typed, ByteReader, ByteWriter, CompletionSink, HandlerReply,
-    HostServiceHandler, HostServiceProvider, ServiceError, TypedEventBus, TypedEventSubscription,
-    MAX_PAYLOAD_BYTES,
+    dispatch_wire_to_reply, pack_typed, resolve_typed, CompletionSink, HandlerReply,
+    HostServiceByteTransport, HostServiceHandler, HostServiceProvider, ServiceError, ServiceSlot,
+    ServiceSlotId, TypedEventBus, TypedEventSubscription, SLOT_SYSTEM_ENV,
 };
 
 pub use native::{parse_locale_tag, NativeSystemEnv};
 
-pub const METHOD_GET_THEME: u32 = 1;
-pub const METHOD_GET_LOCALE: u32 = 2;
+pub const METHOD_GET_THEME: u32 = generated::NVE_MOD_SYSTEM_ENV_METHOD_GET_THEME;
+pub const METHOD_GET_LOCALE: u32 = generated::NVE_MOD_SYSTEM_ENV_METHOD_GET_LOCALE;
 
-pub const EVENT_THEME_CHANGED: u32 = 1;
-pub const EVENT_LOCALE_CHANGED: u32 = 2;
+pub const EVENT_THEME_CHANGED: u32 = generated::NVE_MOD_SYSTEM_ENV_EVENT_THEME_CHANGED;
+pub const EVENT_LOCALE_CHANGED: u32 = generated::NVE_MOD_SYSTEM_ENV_EVENT_LOCALE_CHANGED;
 
-/// Exact C-ABI POD size in bytes of [`ThemeSnapshot`].
+/// Exact C-ABI POD size in bytes of [`ThemeSnapshot`] and [`RawThemeSnapshot`].
 pub const THEME_SNAPSHOT_REPR_C_LEN: usize = 12;
 
 /// Direct `#[repr(C)]` system theme & display accessibility snapshot.
 ///
 /// `color_scheme: Option<ColorScheme>` uses niche optimization (`size_of == 1`: `None = 0`,
-/// `Some(Light) = 1`, `Some(Dark) = 2`), preserving the exact 12-byte C-ABI layout.
+/// `Some(Light) = 1`, `Some(Dark) = 2`), matching [`RawThemeSnapshot`]'s 12-byte C-ABI layout.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ThemeSnapshot {
@@ -53,6 +68,15 @@ const _: () = {
     assert!(offset_of!(ThemeSnapshot, accent_rgba) == 4);
     assert!(offset_of!(ThemeSnapshot, font_scale_x1000) == 8);
     assert!(offset_of!(ThemeSnapshot, scale_factor_x100) == 10);
+
+    assert!(size_of::<RawThemeSnapshot>() == THEME_SNAPSHOT_REPR_C_LEN);
+    assert!(offset_of!(RawThemeSnapshot, color_scheme) == 0);
+    assert!(offset_of!(RawThemeSnapshot, contrast) == 1);
+    assert!(offset_of!(RawThemeSnapshot, reduced_motion) == 2);
+    assert!(offset_of!(RawThemeSnapshot, reduced_transparency) == 3);
+    assert!(offset_of!(RawThemeSnapshot, accent_rgba) == 4);
+    assert!(offset_of!(RawThemeSnapshot, font_scale_x1000) == 8);
+    assert!(offset_of!(RawThemeSnapshot, scale_factor_x100) == 10);
 };
 
 impl Default for ThemeSnapshot {
@@ -69,6 +93,50 @@ impl Default for ThemeSnapshot {
     }
 }
 
+impl From<ThemeSnapshot> for RawThemeSnapshot {
+    #[inline]
+    fn from(s: ThemeSnapshot) -> Self {
+        Self {
+            color_scheme: match s.color_scheme {
+                None => RawColorScheme::Unspecified,
+                Some(ColorScheme::Light) => RawColorScheme::Light,
+                Some(ColorScheme::Dark) => RawColorScheme::Dark,
+            },
+            contrast: match s.contrast {
+                ContrastLevel::Standard => RawContrastLevel::Standard,
+                ContrastLevel::High => RawContrastLevel::High,
+            },
+            reduced_motion: s.reduced_motion,
+            reduced_transparency: s.reduced_transparency,
+            accent_rgba: s.accent_rgba,
+            font_scale_x1000: s.font_scale_x1000,
+            scale_factor_x100: s.scale_factor_x100,
+        }
+    }
+}
+
+impl From<RawThemeSnapshot> for ThemeSnapshot {
+    #[inline]
+    fn from(r: RawThemeSnapshot) -> Self {
+        Self {
+            color_scheme: match r.color_scheme {
+                RawColorScheme::Unspecified => None,
+                RawColorScheme::Light => Some(ColorScheme::Light),
+                RawColorScheme::Dark => Some(ColorScheme::Dark),
+            },
+            contrast: match r.contrast {
+                RawContrastLevel::Standard => ContrastLevel::Standard,
+                RawContrastLevel::High => ContrastLevel::High,
+            },
+            reduced_motion: r.reduced_motion,
+            reduced_transparency: r.reduced_transparency,
+            accent_rgba: r.accent_rgba,
+            font_scale_x1000: r.font_scale_x1000,
+            scale_factor_x100: r.scale_factor_x100,
+        }
+    }
+}
+
 impl ThemeSnapshot {
     pub fn font_scale(&self) -> f32 {
         f32::from(self.font_scale_x1000) / 1000.0
@@ -78,90 +146,21 @@ impl ThemeSnapshot {
         f32::from(self.scale_factor_x100) / 100.0
     }
 
-    /// Packs this `#[repr(C)]` POD snapshot directly into its 12-byte C-ABI representation
-    /// for cross-`cdylib` `NVE_IFACE_HOST = 5` boundaries.
-    pub const fn to_repr_c_bytes(&self) -> [u8; THEME_SNAPSHOT_REPR_C_LEN] {
-        let accent = self.accent_rgba.to_ne_bytes();
-        let font = self.font_scale_x1000.to_ne_bytes();
-        let scale = self.scale_factor_x100.to_ne_bytes();
-        [
-            ColorScheme::opt_to_u8(self.color_scheme),
-            self.contrast as u8,
-            self.reduced_motion as u8,
-            self.reduced_transparency as u8,
-            accent[0],
-            accent[1],
-            accent[2],
-            accent[3],
-            font[0],
-            font[1],
-            scale[0],
-            scale[1],
-        ]
+    /// Encodes this 12-byte POD snapshot via the generated [`RawThemeSnapshot`] wire codec with
+    /// zero heap allocation.
+    #[inline]
+    pub fn to_repr_c_bytes(&self) -> [u8; THEME_SNAPSHOT_REPR_C_LEN] {
+        let raw = RawThemeSnapshot::from(*self);
+        nve_abi::codec::try_write_fixed::<THEME_SNAPSHOT_REPR_C_LEN>(|w| raw.encode_wire(w))
+            .unwrap_or([0u8; THEME_SNAPSHOT_REPR_C_LEN])
     }
 
-    /// Reads a validated [`ThemeSnapshot`] from a 12-byte `#[repr(C)]` C-ABI slice.
+    /// Decodes a validated 12-byte [`ThemeSnapshot`] via [`decode_system_env_theme_changed`].
+    #[inline]
     pub fn from_repr_c_bytes(bytes: &[u8]) -> Result<Self, ServiceError> {
-        if bytes.len() != THEME_SNAPSHOT_REPR_C_LEN {
-            return Err(ServiceError::Codec(format!(
-                "ThemeSnapshot C-ABI payload must be {THEME_SNAPSHOT_REPR_C_LEN} bytes, got {}",
-                bytes.len()
-            )));
-        }
-        let color_scheme = ColorScheme::opt_from_u8(bytes[0])
-            .map_err(|raw| ServiceError::Codec(format!("invalid color_scheme {raw}")))?;
-        let contrast = ContrastLevel::try_from_u8(bytes[1])
-            .ok_or_else(|| ServiceError::Codec(format!("invalid contrast {}", bytes[1])))?;
-        let reduced_motion = match bytes[2] {
-            0 => false,
-            1 => true,
-            v => {
-                return Err(ServiceError::Codec(format!(
-                    "invalid reduced_motion bool {v}"
-                )))
-            }
-        };
-        let reduced_transparency = match bytes[3] {
-            0 => false,
-            1 => true,
-            v => {
-                return Err(ServiceError::Codec(format!(
-                    "invalid reduced_transparency bool {v}"
-                )))
-            }
-        };
-        let accent_rgba = u32::from_ne_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
-        let font_scale_x1000 = u16::from_ne_bytes([bytes[8], bytes[9]]);
-        let scale_factor_x100 = u16::from_ne_bytes([bytes[10], bytes[11]]);
-        Ok(Self {
-            color_scheme,
-            contrast,
-            reduced_motion,
-            reduced_transparency,
-            accent_rgba,
-            font_scale_x1000,
-            scale_factor_x100,
-        })
+        let ev = decode_system_env_theme_changed(bytes)?;
+        Ok(Self::from(ev.snapshot))
     }
-}
-
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_abi::ReprEnum)]
-pub enum TextDirection {
-    #[default]
-    Ltr = 0,
-    Rtl = 1,
-}
-
-/// System locale & regional formatting snapshot.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct LocaleSnapshot {
-    pub tag: String,
-    pub language: String,
-    pub region: String,
-    pub text_direction: TextDirection,
-    pub uses_24h_clock: bool,
-    pub timezone: String,
 }
 
 /// Ergonomic alias for [`LocaleSnapshot`].
@@ -180,6 +179,19 @@ impl Default for LocaleSnapshot {
     }
 }
 
+/// Encodes a [`LocaleSnapshot`] push-event payload via the generated wire codec (stack-first).
+#[inline]
+pub fn encode_locale_changed_event(locale: &LocaleSnapshot) -> Result<Vec<u8>, ServiceError> {
+    nve_abi::codec::with_stack_writer::<512, _>(|w| locale.encode_wire(w), |b| b.to_vec())
+        .map_err(ServiceError::from)
+}
+
+/// Decodes a [`LocaleSnapshot`] push-event payload via [`decode_system_env_locale_changed`].
+#[inline]
+pub fn decode_locale_changed_event(bytes: &[u8]) -> Result<LocaleSnapshot, ServiceError> {
+    Ok(decode_system_env_locale_changed(bytes)?.locale)
+}
+
 /// Direct typed system environment update event delivered with zero serialization.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SystemEnvEvent {
@@ -187,63 +199,76 @@ pub enum SystemEnvEvent {
     LocaleChanged(LocaleSnapshot),
 }
 
-pub fn pack_locale_ffi(locale: &LocaleSnapshot) -> Result<Vec<u8>, ServiceError> {
-    let mut w = ByteWriter::with_capacity(
-        18 + locale.tag.len()
-            + locale.language.len()
-            + locale.region.len()
-            + locale.timezone.len(),
-    );
-    w.write_u8(locale.text_direction as u8);
-    w.write_bool(locale.uses_24h_clock);
-    w.write_str(&locale.tag)?;
-    w.write_str(&locale.language)?;
-    w.write_str(&locale.region)?;
-    w.write_str(&locale.timezone)?;
-    Ok(w.into_bytes())
-}
-
-pub fn unpack_locale_ffi(bytes: &[u8]) -> Result<LocaleSnapshot, ServiceError> {
-    let mut r = ByteReader::new(bytes);
-    let dir_raw = r.read_u8()?;
-    let text_direction = TextDirection::try_from_u8(dir_raw)
-        .ok_or_else(|| ServiceError::Codec(format!("invalid text_direction {dir_raw}")))?;
-    let uses_24h_clock = r.read_bool()?;
-    let tag = r.read_string(MAX_PAYLOAD_BYTES)?;
-    let language = r.read_string(MAX_PAYLOAD_BYTES)?;
-    let region = r.read_string(MAX_PAYLOAD_BYTES)?;
-    let timezone = r.read_string(MAX_PAYLOAD_BYTES)?;
-    r.finish()?;
-    Ok(LocaleSnapshot {
-        tag,
-        language,
-        region,
-        text_direction,
-        uses_24h_clock,
-        timezone,
-    })
-}
-
 /// Direct typed in-process backend for [`SERVICE_SYSTEM_ENV`].
 ///
 /// In-process Rust callers invoke this trait directly via [`nve_host_services::resolve_typed`]
-/// with zero serialization and zero byte allocation.
+/// or [`nve_host_services::ServiceSlots`] with zero serialization and zero byte allocation.
 pub trait SystemEnvBackend: Send + Sync {
     fn get_theme(&self) -> Result<ThemeSnapshot, ServiceError>;
     fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError>;
 }
 
-/// Bridges a [`SystemEnvBackend`] across a cross-`cdylib` `NVE_IFACE_HOST = 5` C-ABI boundary.
-pub fn dispatch_system_env_ffi<B: SystemEnvBackend + ?Sized>(
+impl ServiceSlot for dyn SystemEnvBackend {
+    const SLOT: ServiceSlotId = SLOT_SYSTEM_ENV;
+}
+
+struct WireAdapter<'a, B: SystemEnvBackend + ?Sized>(&'a B);
+
+impl<B: SystemEnvBackend + ?Sized> generated::SystemEnvBackend for WireAdapter<'_, B> {
+    #[inline]
+    fn get_theme(&self) -> Result<RawThemeSnapshot, NveModStatus> {
+        self.0
+            .get_theme()
+            .map(RawThemeSnapshot::from)
+            .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn get_locale(&self) -> Result<LocaleSnapshot, NveModStatus> {
+        self.0.get_locale().map_err(NveModStatus::from)
+    }
+}
+
+struct OwnedBackendAdapter<B: SystemEnvBackend + ?Sized>(Arc<B>);
+
+impl<B: SystemEnvBackend + ?Sized> generated::SystemEnvBackend for OwnedBackendAdapter<B> {
+    #[inline]
+    fn get_theme(&self) -> Result<RawThemeSnapshot, NveModStatus> {
+        self.0
+            .get_theme()
+            .map(RawThemeSnapshot::from)
+            .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn get_locale(&self) -> Result<LocaleSnapshot, NveModStatus> {
+        self.0.get_locale().map_err(NveModStatus::from)
+    }
+}
+
+/// Boxes any [`SystemEnvBackend`] into a Direct-First C-ABI [`NveModSystemEnvHostOps`] table.
+pub fn box_system_env_backend_host_ops<B: SystemEnvBackend + 'static>(
+    backend: Arc<B>,
+) -> OwnedHostOps<NveModSystemEnvHostOps> {
+    box_system_env_host_ops(Arc::new(OwnedBackendAdapter(backend)))
+}
+
+/// Dispatches a `SERVICE_SYSTEM_ENV` binary request via the generated zero-waste wire dispatcher,
+/// keeping replies `<= 4096` bytes inline with zero heap allocation.
+#[inline]
+pub fn dispatch_host_service<B: SystemEnvBackend + ?Sized>(
     backend: &B,
     method_id: u32,
-    _request: &[u8],
-) -> Result<Vec<u8>, ServiceError> {
-    match method_id {
-        METHOD_GET_THEME => Ok(backend.get_theme()?.to_repr_c_bytes().to_vec()),
-        METHOD_GET_LOCALE => pack_locale_ffi(&backend.get_locale()?),
-        _ => Err(ServiceError::Unsupported),
-    }
+    request: &[u8],
+) -> Result<HandlerReply, ServiceError> {
+    dispatch_wire_to_reply(|on_reply| {
+        generated::wire::dispatch_system_env_wire(
+            &WireAdapter(backend),
+            method_id,
+            request,
+            on_reply,
+        )
+    })
 }
 
 /// Typed ergonomic client for querying and subscribing to live system theme and locale updates.
@@ -258,6 +283,7 @@ impl<'a, P: HostServiceProvider + ?Sized> SystemEnvClient<'a, P> {
     }
 
     pub fn get_theme(&self) -> Result<ThemeSnapshot, ServiceError> {
+        use generated::SystemEnvBackend as _;
         if let Some(backend) = resolve_typed::<dyn SystemEnvBackend>(
             self.provider,
             SERVICE_SYSTEM_ENV,
@@ -265,13 +291,14 @@ impl<'a, P: HostServiceProvider + ?Sized> SystemEnvClient<'a, P> {
         ) {
             return backend.get_theme();
         }
-        let resp = self
-            .provider
-            .invoke_sync(SERVICE_SYSTEM_ENV, METHOD_GET_THEME, &[])?;
-        ThemeSnapshot::from_repr_c_bytes(&resp)
+        generated::wire::WireSystemEnvClient::new(HostServiceByteTransport::new(self.provider))
+            .get_theme()
+            .map(ThemeSnapshot::from)
+            .map_err(ServiceError::from)
     }
 
     pub fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError> {
+        use generated::SystemEnvBackend as _;
         if let Some(backend) = resolve_typed::<dyn SystemEnvBackend>(
             self.provider,
             SERVICE_SYSTEM_ENV,
@@ -279,10 +306,9 @@ impl<'a, P: HostServiceProvider + ?Sized> SystemEnvClient<'a, P> {
         ) {
             return backend.get_locale();
         }
-        let resp = self
-            .provider
-            .invoke_sync(SERVICE_SYSTEM_ENV, METHOD_GET_LOCALE, &[])?;
-        unpack_locale_ffi(&resp)
+        generated::wire::WireSystemEnvClient::new(HostServiceByteTransport::new(self.provider))
+            .get_locale()
+            .map_err(ServiceError::from)
     }
 
     /// Subscribes directly to typed [`ThemeSnapshot`] updates on the provider's [`TypedEventBus`].
@@ -361,8 +387,7 @@ impl SystemEnvBridge {
     }
 
     /// Updates retained [`ThemeSnapshot`] & [`SystemEnvEvent::ThemeChanged`] and notifies live
-    /// subscribers without appending to the pull queue (for host-side caches whose pull queue is
-    /// not drained).
+    /// subscribers without appending to the pull queue.
     pub fn publish_theme_snapshot(bus: &TypedEventBus, theme: ThemeSnapshot) -> usize {
         let notified_snap = bus.publish_retained_notify(theme);
         let notified_ev = bus.publish_retained_notify(SystemEnvEvent::ThemeChanged(theme));
@@ -548,7 +573,7 @@ impl HostServiceHandler for MemorySystemEnv {
         request: &[u8],
         _done: &CompletionSink,
     ) -> Result<HandlerReply, ServiceError> {
-        dispatch_system_env_ffi(self, method_id, request).map(HandlerReply::ready)
+        dispatch_host_service(self, method_id, request)
     }
 
     fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {

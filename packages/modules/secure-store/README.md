@@ -6,7 +6,7 @@ Standalone opt-in secure credential store capability module (`packages/modules/s
 
 - `SERVICE_SECURE_STORE`, `SecureStoreBackend`, `SecureStoreClient`, `MemorySecureStore`, `NativeSecureStore`
 - `METHOD_GET`, `METHOD_SET`, `METHOD_DELETE`
-- `dispatch_secure_store_wire`, `encode_key_request`, `encode_set_request`, `decode_get_response`
+- `dispatch_host_service`, `DirectSecureStoreClient`, `NveModSecureStoreHostOps`, `box_secure_store_backend_host_ops`
 
 ```rust
 use nve_secure_store::{MemorySecureStore, SecureStoreBackend};

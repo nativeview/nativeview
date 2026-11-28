@@ -3,8 +3,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 
 use nve_clipboard::{
-    decode_has_text_response, decode_read_text_response, encode_write_text_request, METHOD_CLEAR,
-    METHOD_HAS_TEXT, METHOD_READ_TEXT, METHOD_WRITE_TEXT,
+    decode_read_text_wire_reply, METHOD_CLEAR, METHOD_HAS_TEXT, METHOD_READ_TEXT, METHOD_WRITE_TEXT,
 };
 use nve_clipboard_web::WebClipboard;
 use nve_host_services::{CompletionSink, HandlerReply, HostServiceHandler};
@@ -47,12 +46,19 @@ fn count_thread_allocs<F: FnOnce() -> R, R>(f: F) -> (R, usize) {
 
 #[test]
 fn web_clipboard_has_text_is_zero_alloc_and_shadow_roundtrips() {
+    let (_, probe_allocs) = count_thread_allocs(|| std::hint::black_box(Box::new(1u8)));
+    assert!(
+        probe_allocs >= 1,
+        "CountingAlloc positive control must observe at least 1 allocation"
+    );
+
     let clip = WebClipboard::headless();
     let sink = CompletionSink::new();
 
-    let req = encode_write_text_request("hello-web").expect("encode write");
+    // Zero-waste RawStr wire payload for METHOD_WRITE_TEXT.
     assert_eq!(
-        clip.handle(METHOD_WRITE_TEXT, 1, &req, &sink).unwrap(),
+        clip.handle(METHOD_WRITE_TEXT, 1, b"hello-web", &sink)
+            .unwrap(),
         HandlerReply::empty()
     );
 
@@ -63,14 +69,14 @@ fn web_clipboard_has_text_is_zero_alloc_and_shadow_roundtrips() {
         panic!("expected Ready");
     };
     assert!(buf.is_inline());
-    assert!(decode_has_text_response(&buf).unwrap());
+    assert_eq!(buf.as_slice(), &[1u8]);
 
     let HandlerReply::Ready(read_buf) = clip.handle(METHOD_READ_TEXT, 3, &[], &sink).unwrap()
     else {
         panic!("expected Ready");
     };
     assert_eq!(
-        decode_read_text_response(&read_buf).unwrap().as_deref(),
+        decode_read_text_wire_reply(&read_buf).unwrap().as_deref(),
         Some("hello-web")
     );
 

@@ -698,7 +698,59 @@ fn parses_direct_services_fixture_and_validates_direct_rules() {
         r#"#[nve_hybrid_module(name = "A", binding = "vtable")] pub trait ASpec { #[event] fn on_x(&self); }"#,
         r#"#[nve_hybrid_module(name = "A", binding = "direct", c_name = "Foo")] pub trait ASpec { fn f(&self); }"#,
         r#"#[nve_hybrid_module(name = "A", binding = "direct", impl = "rust")] pub trait ASpec { #[optional] fn f(&self); }"#,
+        r#"#[nve_hybrid_union(default = false)] pub union BadUnion { a: u32, b: f32 }"#,
     ] {
         assert!(parse_hybrid_rust_spec(bad).is_err(), "expected error for: {bad}");
     }
+}
+
+#[test]
+fn struct_derives_eq_hash_when_supported_and_respects_default_false() {
+    let spec = parse_hybrid_rust_spec(
+        r#"
+        #[nve_hybrid_struct(default = false)]
+        pub struct LocaleCfg {
+            pub tag: String,
+            pub tz: String,
+        }
+
+        #[nve_hybrid_struct]
+        pub struct FilterCfg {
+            pub label: String,
+            pub exts: Vec<String>,
+        }
+
+        #[nve_hybrid_struct]
+        pub struct ThemeMetrics {
+            pub scale: f32,
+            pub dark: bool,
+        }
+
+        #[nve_hybrid_module(name = "Sample", binding = "direct", impl = "host", interface_id = 0x0099)]
+        pub trait SampleSpec {
+            fn get_locale(&self) -> Result<LocaleCfg, NveModStatus>;
+            fn get_filter(&self) -> Result<FilterCfg, NveModStatus>;
+            fn get_theme(&self) -> Result<ThemeMetrics, NveModStatus>;
+        }
+        "#,
+    )
+    .expect("valid spec");
+
+    assert!(spec.find_struct("LocaleCfg").unwrap().no_default);
+    assert!(!spec.find_struct("FilterCfg").unwrap().no_default);
+
+    let files = nve_codegen::generate_hybrid_rust(&spec).expect("generate rust");
+    let generated = &files[0].content;
+    assert!(
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct LocaleCfg"),
+        "LocaleCfg must derive Eq+Hash and omit Default:\n{generated}"
+    );
+    assert!(
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]\npub struct FilterCfg"),
+        "FilterCfg must derive Eq+Hash+Default:\n{generated}"
+    );
+    assert!(
+        generated.contains("#[derive(Debug, Clone, Copy, PartialEq, Default)]\npub struct ThemeMetrics"),
+        "ThemeMetrics (contains f32) must omit Eq+Hash:\n{generated}"
+    );
 }

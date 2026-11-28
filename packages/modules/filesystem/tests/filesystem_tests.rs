@@ -1,15 +1,19 @@
 use std::sync::Arc;
 
+use nve_abi::SurfaceToken;
+use nve_filesystem::generated::FilesystemBackend as GeneratedFilesystemBackend;
 use nve_filesystem::{
-    decode_file_picker_options, decode_pick_files_response, decode_save_file_options,
-    decode_save_file_response, decode_standard_path_request, decode_standard_path_response,
-    encode_file_picker_options, FileFilter, FilePickerOptions, FilesystemClient, MemoryFilesystem,
-    NativeFilesystem, SaveFileOptions, StandardPathKind,
+    box_filesystem_backend_host_ops, dispatch_host_service, DirectFilesystemClient, FileFilter,
+    FilePickerOptions, FilesystemBackend, FilesystemClient, MemoryFilesystem, NativeFilesystem,
+    SaveFileOptions, StandardPathKind, METHOD_PICK_FILES, METHOD_SAVE_FILE, METHOD_STANDARD_PATH,
 };
-use nve_host_services::{HostServiceRegistry, MemoryHostServices, ServiceError};
+use nve_host_services::{
+    FfiHostServices, HostCallbackBridge, HostServiceRegistry, MemoryHostServices, ServiceError,
+    ServiceSlotsBuilder,
+};
 
 #[test]
-fn filesystem_memory_native_and_truncation_fuzz() {
+fn filesystem_memory_native_direct_c_abi_and_truncation_fuzz() {
     let fs_mem = Arc::new(MemoryFilesystem::new());
     let host = MemoryHostServices::new().with_handler_arc(fs_mem.clone());
     let client = FilesystemClient::new(&host);
@@ -38,6 +42,7 @@ fn filesystem_memory_native_and_truncation_fuzz() {
     );
     fs_mem.set_pick_files_result(Err(ServiceError::Cancelled));
     assert_eq!(client.pick_files(&pick_opts), Err(ServiceError::Cancelled));
+    fs_mem.set_pick_files_result(Ok(vec!["/mem/documents/sample.txt".into()]));
 
     let save_opts = SaveFileOptions {
         title: Some("Export Scene".into()),
@@ -47,6 +52,48 @@ fn filesystem_memory_native_and_truncation_fuzz() {
     };
     assert_eq!(
         client.save_file(&save_opts).unwrap().as_deref(),
+        Some("/mem/documents/output.bin")
+    );
+
+    // Wire roundtrip across HostCallbackBridge + FfiHostServices.
+    let bridge = HostCallbackBridge::new(host);
+    let ffi = FfiHostServices::with_callbacks(bridge.callbacks());
+    let ffi_client = FilesystemClient::new(&ffi);
+    assert_eq!(
+        ffi_client.standard_path(StandardPathKind::Cache).unwrap(),
+        "/mem/cache"
+    );
+    assert_eq!(
+        ffi_client.pick_files(&pick_opts).unwrap(),
+        vec!["/mem/documents/sample.txt".to_string()]
+    );
+    assert_eq!(
+        ffi_client.save_file(&save_opts).unwrap().as_deref(),
+        Some("/mem/documents/output.bin")
+    );
+
+    // ServiceSlots + Direct C-ABI host ops.
+    let slots = ServiceSlotsBuilder::new()
+        .set::<dyn FilesystemBackend>(fs_mem.clone())
+        .build();
+    let handle = slots.get::<dyn FilesystemBackend>().expect("fs slot");
+    assert_eq!(
+        handle.standard_path(StandardPathKind::Temp).unwrap(),
+        "/mem/tmp"
+    );
+    let owned_ops = box_filesystem_backend_host_ops(fs_mem.clone());
+    let direct = DirectFilesystemClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
+        .expect("valid host ops");
+    assert_eq!(
+        direct.standard_path(StandardPathKind::Config).unwrap(),
+        "/mem/config"
+    );
+    assert_eq!(
+        direct.pick_files(pick_opts.clone()).unwrap(),
+        vec!["/mem/documents/sample.txt".to_string()]
+    );
+    assert_eq!(
+        direct.save_file(save_opts.clone()).unwrap().as_deref(),
         Some("/mem/documents/output.bin")
     );
 
@@ -64,10 +111,13 @@ fn filesystem_memory_native_and_truncation_fuzz() {
         assert!(!native_client.standard_path(kind).unwrap().is_empty());
     }
 
-    // Prefix truncation + PRNG fuzz.
-    let valid_picker = encode_file_picker_options(&pick_opts).unwrap();
+    // Prefix truncation + PRNG fuzz on generated wire codecs and dispatcher.
+    let valid_picker =
+        nve_abi::codec::with_stack_writer::<512, _>(|w| pick_opts.encode_wire(w), |b| b.to_vec())
+            .unwrap();
     for len in 0..valid_picker.len() {
-        assert!(decode_file_picker_options(&valid_picker[..len]).is_err());
+        let mut r = nve_abi::codec::ByteReader::new(&valid_picker[..len]);
+        assert!(FilePickerOptions::decode_wire(&mut r).is_err());
     }
     let mut seed: u64 = 0xF11E_5757_5EED_0002;
     let mut next_u8 = || {
@@ -79,11 +129,13 @@ fn filesystem_memory_native_and_truncation_fuzz() {
     for i in 0..512 {
         let len = i % 64;
         let buf: Vec<u8> = (0..len).map(|_| next_u8()).collect();
-        let _ = decode_standard_path_request(&buf);
-        let _ = decode_standard_path_response(&buf);
-        let _ = decode_file_picker_options(&buf);
-        let _ = decode_pick_files_response(&buf);
-        let _ = decode_save_file_options(&buf);
-        let _ = decode_save_file_response(&buf);
+        for method in [
+            METHOD_STANDARD_PATH,
+            METHOD_PICK_FILES,
+            METHOD_SAVE_FILE,
+            99,
+        ] {
+            let _ = dispatch_host_service(fs_mem.as_ref(), method, &buf);
+        }
     }
 }

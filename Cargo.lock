@@ -3072,7 +3072,9 @@ dependencies = [
 name = "nve-clipboard"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nve-abi",
+ "nve-codegen",
  "nve-host-services",
 ]
 
@@ -3310,7 +3312,9 @@ dependencies = [
 name = "nve-filesystem"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nve-abi",
+ "nve-codegen",
  "nve-host-services",
 ]
 
@@ -3318,7 +3322,9 @@ dependencies = [
 name = "nve-haptics"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nve-abi",
+ "nve-codegen",
  "nve-host-services",
 ]
 
@@ -3456,7 +3462,9 @@ dependencies = [
 name = "nve-linking"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nve-abi",
+ "nve-codegen",
  "nve-host-services",
 ]
 
@@ -3618,7 +3626,9 @@ dependencies = [
 name = "nve-secure-store"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nve-abi",
+ "nve-codegen",
  "nve-host-services",
 ]
 
@@ -3834,9 +3844,10 @@ dependencies = [
 name = "nve-system-env"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nve-abi",
+ "nve-codegen",
  "nve-host-services",
- "nve-interop",
 ]
 
 [[package]]

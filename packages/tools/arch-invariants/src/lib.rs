@@ -220,6 +220,7 @@ impl RepoIndex {
         all.into_iter()
             .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("rs"))
             .map(|p| rel_path(&self.root, &p))
+            .filter(|rel| !is_nve_spec_rs(rel))
             .collect()
     }
 }
@@ -243,6 +244,10 @@ pub fn rel_path(root: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/")
+}
+
+pub fn is_nve_spec_rs(rel: &str) -> bool {
+    rel.ends_with(".nve.rs")
 }
 
 pub fn is_self_invariant_file(rel: &str) -> bool {

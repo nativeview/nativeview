@@ -9,7 +9,7 @@ use nve_host_services::{
     pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
 };
 
-use crate::{dispatch_linking_wire, LinkingBackend};
+use crate::{dispatch_host_service, LinkingBackend};
 
 /// Native OS [`HostServiceHandler`] for [`SERVICE_LINKING`].
 #[derive(Debug, Default, Clone, Copy)]
@@ -47,7 +47,7 @@ impl HostServiceHandler for NativeLinking {
         request: &[u8],
         _done: &CompletionSink,
     ) -> Result<HandlerReply, ServiceError> {
-        dispatch_linking_wire(self, method_id, request).map(HandlerReply::ready)
+        dispatch_host_service(self, method_id, request)
     }
 
     fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {

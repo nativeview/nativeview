@@ -14,7 +14,7 @@ use nve_host_services::{
     pack_typed, validate_url, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
 };
 pub use nve_linking::LinkingClient;
-use nve_linking::{dispatch_linking_wire, LinkingBackend};
+use nve_linking::{dispatch_host_service, LinkingBackend};
 
 /// Allowed external URL schemes in a browser context (case-insensitive ASCII).
 pub const ALLOWED_WEB_SCHEMES: &[&str] = &["http", "https", "mailto", "tel"];
@@ -103,7 +103,7 @@ impl HostServiceHandler for WebLinking {
         request: &[u8],
         _done: &CompletionSink,
     ) -> Result<HandlerReply, ServiceError> {
-        dispatch_linking_wire(self, method_id, request).map(HandlerReply::ready)
+        dispatch_host_service(self, method_id, request)
     }
 
     fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {

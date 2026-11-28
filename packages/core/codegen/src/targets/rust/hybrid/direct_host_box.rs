@@ -13,6 +13,7 @@ use super::direct_common::{
     emit_sync_ok_delivery, push_rust_direct_c_params,
 };
 use super::type_map::{RESULT, raw_c_type, rust_owned_type};
+use super::GENERATED_ALLOW_ATTR;
 
 pub(super) fn emit_box_host_ops(
     out: &mut CodeWriter,
@@ -42,6 +43,7 @@ pub(super) fn emit_box_host_ops(
         out,
         "/// hosts bridge services to hot-reloaded `cdylib` apps without crossing `ServiceSlots`)."
     );
+    writeln!(out, "{GENERATED_ALLOW_ATTR}");
     writeln!(
         out,
         "pub fn box_{snake}_host_ops<B: {trait_bound}>(backend: ::std::sync::Arc<B>) -> nve_abi::OwnedHostOps<{ops}> {{"

@@ -6,9 +6,7 @@ use std::any::{Any, TypeId};
 use std::sync::Arc;
 
 use nve_abi::SERVICE_HAPTICS;
-use nve_haptics::{
-    dispatch_haptics_wire, HapticsBackend, ImpactStyle, NotificationHaptic,
-};
+use nve_haptics::{dispatch_host_service, HapticsBackend, ImpactStyle, NotificationHaptic};
 use nve_host_services::{
     pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
 };
@@ -90,7 +88,7 @@ impl HostServiceHandler for WebHaptics {
         request: &[u8],
         _done: &CompletionSink,
     ) -> Result<HandlerReply, ServiceError> {
-        dispatch_haptics_wire(self, method_id, request).map(HandlerReply::ready)
+        dispatch_host_service(self, method_id, request)
     }
 
     fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {

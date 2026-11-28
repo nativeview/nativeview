@@ -136,4 +136,36 @@ fn system_env_direct_typed_bridge_retained_replay_listeners_and_native() {
     let mut bad = repr_c;
     bad[0] = 99;
     assert!(ThemeSnapshot::from_repr_c_bytes(&bad).is_err());
+
+    // Generated locale event payload + wire FFI + Direct C-ABI + ServiceSlots.
+    let encoded_locale = nve_system_env::encode_locale_changed_event(&ja_locale).unwrap();
+    assert_eq!(
+        nve_system_env::decode_locale_changed_event(&encoded_locale).unwrap(),
+        ja_locale
+    );
+
+    let bridge = nve_host_services::HostCallbackBridge::new(mem);
+    let ffi = nve_host_services::FfiHostServices::with_callbacks(bridge.callbacks());
+    let ffi_client = SystemEnvClient::new(&ffi);
+    assert_eq!(ffi_client.get_theme().unwrap(), updated_theme);
+    assert_eq!(ffi_client.get_locale().unwrap(), ja_locale);
+
+    let slots = nve_host_services::ServiceSlotsBuilder::new()
+        .set::<dyn nve_system_env::SystemEnvBackend>(sys_mem.clone())
+        .build();
+    let handle = slots
+        .get::<dyn nve_system_env::SystemEnvBackend>()
+        .expect("system_env slot");
+    assert_eq!(handle.get_theme().unwrap(), updated_theme);
+
+    let owned_ops = nve_system_env::box_system_env_backend_host_ops(sys_mem.clone());
+    let direct =
+        nve_system_env::DirectSystemEnvClient::from_owned_ops(&owned_ops, nve_abi::SurfaceToken::NULL)
+            .expect("valid host ops");
+    use nve_system_env::generated::SystemEnvBackend as _;
+    assert_eq!(
+        ThemeSnapshot::from(direct.get_theme().unwrap()),
+        updated_theme
+    );
+    assert_eq!(direct.get_locale().unwrap(), ja_locale);
 }

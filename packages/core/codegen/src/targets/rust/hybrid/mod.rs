@@ -33,6 +33,10 @@ use types_emitter::{emit_pod_option_structs, emit_rust_enum, emit_rust_struct};
 use view_emitter::{emit_rust_module, emit_rust_view};
 use wire_emitter::emit_wire_module;
 
+/// Outer Clippy allow attribute emitted onto generated Rust `impl`/`fn`/`mod` blocks so
+/// generated files pass `-D warnings` both standalone and when `include!`-ed from `OUT_DIR`.
+pub(super) const GENERATED_ALLOW_ATTR: &str = "#[allow(clippy::too_many_arguments, clippy::undocumented_unsafe_blocks, clippy::missing_safety_doc, clippy::redundant_closure, clippy::needless_borrow, clippy::needless_question_mark, clippy::deref_addrof, clippy::let_unit_value)]";
+
 /// Emits the Rust hybrid bindings of `spec` (Direct-First wire-free by default, or `nve_abi::hybrid`
 /// when `binding = "vtable"`, views, or `HybridType::Value` are used).
 pub fn generate_hybrid_rust(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, CodegenError> {
@@ -86,7 +90,11 @@ pub fn generate_hybrid_rust(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
     );
     writeln!(
         out,
-        "#![allow(clippy::too_many_arguments, clippy::undocumented_unsafe_blocks)]"
+        "// Uses outer `#[allow(...)]` on generated blocks (no inner `#![...]`) so this file"
+    );
+    writeln!(
+        out,
+        "// compiles both standalone and via `include!(concat!(env!(\"OUT_DIR\"), \"/...\"))`."
     );
     writeln!(out);
     if uses_legacy {

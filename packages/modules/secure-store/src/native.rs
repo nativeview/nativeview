@@ -9,7 +9,7 @@ use nve_host_services::{
     pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
 };
 
-use crate::{dispatch_secure_store_wire, SecureStoreBackend};
+use crate::{dispatch_host_service, SecureStoreBackend};
 
 #[cfg(target_os = "macos")]
 #[path = "macos_keychain.rs"]
@@ -51,7 +51,7 @@ impl HostServiceHandler for NativeSecureStore {
         request: &[u8],
         _done: &CompletionSink,
     ) -> Result<HandlerReply, ServiceError> {
-        dispatch_secure_store_wire(self, method_id, request).map(HandlerReply::ready)
+        dispatch_host_service(self, method_id, request)
     }
 
     fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {

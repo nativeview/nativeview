@@ -34,8 +34,8 @@ use nve_interop::{WindowCommand, WindowHandleId, WindowLifecycleEvent};
 use nve_linking::NativeLinking;
 use nve_secure_store::NativeSecureStore;
 use nve_system_env::{
-    dispatch_system_env_ffi, ColorScheme, LocaleSnapshot, NativeSystemEnv, SystemEnvBackend,
-    SystemEnvBridge, SystemEnvClient, ThemeSnapshot,
+    dispatch_host_service as dispatch_system_env_host_service, ColorScheme, LocaleSnapshot,
+    NativeSystemEnv, SystemEnvBackend, SystemEnvBridge, SystemEnvClient, ThemeSnapshot,
 };
 use winit::event_loop::EventLoopProxy;
 use winit::window::Theme as WinitTheme;
@@ -557,8 +557,14 @@ impl HostServiceProvider for SkiaHostServices {
             return Err(ServiceError::Unsupported);
         }
         if service_id == SERVICE_SYSTEM_ENV {
-            return dispatch_system_env_ffi(&*self.cached_env, method_id, request)
-                .map(|bytes| InvokeResult::Ready(bytes.into()));
+            return dispatch_system_env_host_service(&*self.cached_env, method_id, request).map(
+                |reply| match reply {
+                    nve_host_services::HandlerReply::Ready(buf) => InvokeResult::Ready(buf),
+                    nve_host_services::HandlerReply::Pending => {
+                        InvokeResult::Pending { request_id }
+                    }
+                },
+            );
         }
         self.inner
             .invoke_raw_with_id_for_owner(owner_tag, service_id, method_id, request_id, request)

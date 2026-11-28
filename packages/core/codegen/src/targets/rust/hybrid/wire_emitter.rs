@@ -15,6 +15,7 @@ use crate::writer::CodeWriter;
 
 use super::type_map::{RESULT, rust_owned_type_with_prefix};
 use super::wire_codec_gen::{ValAccess, emit_wire_encode_stmt, wire_decode_expr_with_prefix};
+use super::GENERATED_ALLOW_ATTR;
 
 /// Emits `pub mod wire { ... }` for every `binding = "direct"` module with `emit_wire == true`.
 pub(super) fn emit_wire_module(out: &mut CodeWriter, spec: &HybridFileSpec) {
@@ -37,6 +38,7 @@ pub(super) fn emit_wire_module(out: &mut CodeWriter, spec: &HybridFileSpec) {
         "// ==========================================================================="
     );
     writeln!(out);
+    writeln!(out, "{GENERATED_ALLOW_ATTR}");
     writeln!(out, "pub mod wire {{");
     for m in wire_mods {
         emit_module_wire_bindings(out, m, spec);
