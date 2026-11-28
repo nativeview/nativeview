@@ -116,6 +116,7 @@ fn verify_frame0_boots_into_skia(
     assert!(!dl.ops.is_empty(), "expected non-empty Skia DisplayList");
     let has_text = dl.ops.iter().any(|op| match op {
         PaintOp::DrawText { text, .. } => text.contains(expected_text),
+        PaintOp::DrawParagraph { paragraph, .. } => paragraph.text.contains(expected_text),
         _ => false,
     });
     assert!(
