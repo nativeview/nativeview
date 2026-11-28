@@ -69,9 +69,21 @@ pub(super) fn emit_cpp_direct_host(
         writeln!(out, "    ops_.cancel = &thunk_cancel;");
     }
     writeln!(out, "  }}");
+    writeln!(out, "  {pascal}HostRegistration(const {pascal}HostRegistration&) = delete;");
+    writeln!(out, "  {pascal}HostRegistration& operator=(const {pascal}HostRegistration&) = delete;");
+    writeln!(out, "  {pascal}HostRegistration({pascal}HostRegistration&&) = delete;");
+    writeln!(out, "  {pascal}HostRegistration& operator=({pascal}HostRegistration&&) = delete;");
+    writeln!(out, "  ~{pascal}HostRegistration() noexcept {{ unregister(); }}");
     writeln!(out, "  const {ops}* ops() const noexcept {{ return &ops_; }}");
-    writeln!(out, "  int32_t register_with(NveDirectRegisterOpsFn reg_fn) const noexcept {{");
-    writeln!(out, "    return nve_mod_{snake}_register(reg_fn, &ops_);");
+    writeln!(out, "  int32_t register_with(NveDirectRegisterOpsFn reg_fn, NveDirectUnregisterOpsFn unreg_fn = nullptr) noexcept {{");
+    writeln!(out, "    const int32_t rc = nve_mod_{snake}_register(reg_fn, &ops_);");
+    writeln!(out, "    if (rc >= 0) {{ unreg_fn_ = unreg_fn; registered_ = true; }}");
+    writeln!(out, "    return rc;");
+    writeln!(out, "  }}");
+    writeln!(out, "  void unregister() noexcept {{");
+    writeln!(out, "    if (registered_ && unreg_fn_) {{ (void)nve_mod_{snake}_unregister(unreg_fn_, &ops_); }}");
+    writeln!(out, "    registered_ = false;");
+    writeln!(out, "    unreg_fn_ = nullptr;");
     writeln!(out, "  }}");
 
     for ev in &m.events {
@@ -96,13 +108,35 @@ pub(super) fn emit_cpp_direct_host(
                 let pn = cpp_ident(&ev.params[0].name);
                 writeln!(out, "    return nve::host::push_direct_event(sink, target, {svc_const}, {ev_const}, {retained}, {pn});");
             }
+            WirePayloadShape::OptRawStr => {
+                let pn = cpp_ident(&ev.params[0].name);
+                writeln!(out, "    try {{");
+                writeln!(out, "      if (!{pn}.has_value()) {{ static constexpr uint8_t kNone = 0u; return nve::host::push_direct_event(sink, target, {svc_const}, {ev_const}, {retained}, {{&kNone, 1u}}); }}");
+                writeln!(out, "      std::vector<uint8_t> _buf(1u + {pn}->size());");
+                writeln!(out, "      _buf[0] = 1u;");
+                writeln!(out, "      if (!{pn}->empty()) std::memcpy(_buf.data() + 1u, {pn}->data(), {pn}->size());");
+                writeln!(out, "      return nve::host::push_direct_event(sink, target, {svc_const}, {ev_const}, {retained}, _buf);");
+                writeln!(out, "    }} catch (...) {{ return NVE_MOD_INTERNAL_ERROR; }}");
+            }
+            WirePayloadShape::OptRawBytes => {
+                let pn = cpp_ident(&ev.params[0].name);
+                writeln!(out, "    try {{");
+                writeln!(out, "      if (!{pn}.has_value()) {{ static constexpr uint8_t kNone = 0u; return nve::host::push_direct_event(sink, target, {svc_const}, {ev_const}, {retained}, {{&kNone, 1u}}); }}");
+                writeln!(out, "      std::vector<uint8_t> _buf(1u + {pn}->size());");
+                writeln!(out, "      _buf[0] = 1u;");
+                writeln!(out, "      if (!{pn}->empty()) std::memcpy(_buf.data() + 1u, {pn}->data(), {pn}->size());");
+                writeln!(out, "      return nve::host::push_direct_event(sink, target, {svc_const}, {ev_const}, {retained}, _buf);");
+                writeln!(out, "    }} catch (...) {{ return NVE_MOD_INTERNAL_ERROR; }}");
+            }
             _ => {
-                writeln!(out, "    WireWriter w;");
+                writeln!(out, "    try {{");
+                writeln!(out, "      WireWriter w;");
                 for p in &ev.params {
-                    emit_cpp_wire_write(out, "    ", "w", &cpp_ident(&p.name), &p.ty, spec);
+                    emit_cpp_wire_write(out, "      ", "w", &cpp_ident(&p.name), &p.ty, spec);
                 }
-                writeln!(out, "    if (!w.ok()) return NVE_MOD_CODEC;");
-                writeln!(out, "    return nve::host::push_direct_event(sink, target, {svc_const}, {ev_const}, {retained}, w.bytes());");
+                writeln!(out, "      if (!w.ok()) return NVE_MOD_CODEC;");
+                writeln!(out, "      return nve::host::push_direct_event(sink, target, {svc_const}, {ev_const}, {retained}, w.bytes());");
+                writeln!(out, "    }} catch (...) {{ return NVE_MOD_INTERNAL_ERROR; }}");
             }
         }
         writeln!(out, "  }}");
@@ -119,6 +153,8 @@ pub(super) fn emit_cpp_direct_host(
         writeln!(out, "  }}");
     }
     writeln!(out, "  {ops} ops_;");
+    writeln!(out, "  NveDirectUnregisterOpsFn unreg_fn_ = nullptr;");
+    writeln!(out, "  bool registered_ = false;");
     writeln!(out, "}};");
     writeln!(out);
 }
@@ -167,39 +203,49 @@ fn emit_cpp_host_thunk(
         let pn = c_field_ident(&p.name);
         match classify_direct_param(&p.ty, spec) {
             DirectParamKind::Scalar => {
-                if p.ty == HybridType::Bool {
-                    writeln!(out, "      if ({pn} > 1u) return NVE_MOD_INVALID_ARG;");
+                match &p.ty {
+                    HybridType::Bool => writeln!(out, "      if ({pn} > 1u) return NVE_MOD_INVALID_ARG;"),
+                    HybridType::Enum(e) => writeln!(out, "      if (!is_valid_{e}({pn})) return NVE_MOD_INVALID_ARG;"),
+                    HybridType::ModStatus => writeln!(out, "      if (!nve::host::is_valid_mod_status({pn})) return NVE_MOD_INVALID_ARG;"),
+                    _ => {}
                 }
                 call_args.push(cpp_from_c11_scalar(&pn, &p.ty));
             }
             DirectParamKind::OptPod { inner, .. } => {
+                writeln!(out, "      if ({pn}.is_some > 1u) return NVE_MOD_INVALID_ARG;");
+                match &inner {
+                    HybridType::Bool => writeln!(out, "      if ({pn}.is_some && {pn}.value > 1u) return NVE_MOD_INVALID_ARG;"),
+                    HybridType::Enum(e) => writeln!(out, "      if ({pn}.is_some && !is_valid_{e}({pn}.value)) return NVE_MOD_INVALID_ARG;"),
+                    HybridType::ModStatus => writeln!(out, "      if ({pn}.is_some && !nve::host::is_valid_mod_status({pn}.value)) return NVE_MOD_INVALID_ARG;"),
+                    _ => {}
+                }
                 writeln!(out, "      std::optional<{}> _a{idx} = {pn}.is_some ? std::optional<{}>({}) : std::nullopt;", cpp_owned_type(&inner), cpp_owned_type(&inner), cpp_from_c11_scalar(&format!("{pn}.value"), &inner));
                 call_args.push(format!("_a{idx}"));
             }
             DirectParamKind::Str => {
-                writeln!(out, "      if ({pn}_len > 0u && (!{pn}_ptr || !nve_utf8_valid({pn}_ptr, {pn}_len))) return NVE_MOD_INVALID_ARG;");
+                writeln!(out, "      if (!nve::host::valid_slice({pn}_ptr, {pn}_len) || ({pn}_len > 0u && !nve_utf8_valid({pn}_ptr, {pn}_len))) return NVE_MOD_INVALID_ARG;");
                 writeln!(out, "      std::string_view _a{idx}({pn}_len ? reinterpret_cast<const char*>({pn}_ptr) : \"\", {pn}_len);");
                 call_args.push(format!("_a{idx}"));
             }
             DirectParamKind::Bytes => {
-                writeln!(out, "      if ({pn}_len > 0u && !{pn}_ptr) return NVE_MOD_INVALID_ARG;");
+                writeln!(out, "      if (!nve::host::valid_slice({pn}_ptr, {pn}_len)) return NVE_MOD_INVALID_ARG;");
                 writeln!(out, "      std::span<const uint8_t> _a{idx}({pn}_len ? {pn}_ptr : nullptr, {pn}_len);");
                 call_args.push(format!("_a{idx}"));
             }
             DirectParamKind::OptStr => {
                 writeln!(out, "      if ({pn}_is_some > 1u) return NVE_MOD_INVALID_ARG;");
                 writeln!(out, "      std::optional<std::string> _a{idx};");
-                writeln!(out, "      if ({pn}_is_some) {{ if ({pn}_len > 0u && (!{pn}_ptr || !nve_utf8_valid({pn}_ptr, {pn}_len))) return NVE_MOD_INVALID_ARG; _a{idx}.emplace({pn}_len ? reinterpret_cast<const char*>({pn}_ptr) : \"\", {pn}_len); }}");
+                writeln!(out, "      if ({pn}_is_some) {{ if (!nve::host::valid_slice({pn}_ptr, {pn}_len) || ({pn}_len > 0u && !nve_utf8_valid({pn}_ptr, {pn}_len))) return NVE_MOD_INVALID_ARG; _a{idx}.emplace({pn}_len ? reinterpret_cast<const char*>({pn}_ptr) : \"\", {pn}_len); }}");
                 call_args.push(format!("_a{idx}"));
             }
             DirectParamKind::OptBytes => {
                 writeln!(out, "      if ({pn}_is_some > 1u) return NVE_MOD_INVALID_ARG;");
                 writeln!(out, "      std::optional<std::vector<uint8_t>> _a{idx};");
-                writeln!(out, "      if ({pn}_is_some) {{ if ({pn}_len > 0u && !{pn}_ptr) return NVE_MOD_INVALID_ARG; _a{idx}.emplace({pn}_len ? std::vector<uint8_t>({pn}_ptr, {pn}_ptr + {pn}_len) : std::vector<uint8_t>{{}}); }}");
+                writeln!(out, "      if ({pn}_is_some) {{ if (!nve::host::valid_slice({pn}_ptr, {pn}_len)) return NVE_MOD_INVALID_ARG; _a{idx}.emplace({pn}_len ? std::vector<uint8_t>({pn}_ptr, {pn}_ptr + {pn}_len) : std::vector<uint8_t>{{}}); }}");
                 call_args.push(format!("_a{idx}"));
             }
             DirectParamKind::WireEncoded => {
-                writeln!(out, "      if ({pn}_len > 0u && !{pn}_ptr) return NVE_MOD_INVALID_ARG;");
+                writeln!(out, "      if (!nve::host::valid_slice({pn}_ptr, {pn}_len)) return NVE_MOD_INVALID_ARG;");
                 writeln!(out, "      WireReader _r{idx}({pn}_len ? std::span<const uint8_t>({pn}_ptr, {pn}_len) : std::span<const uint8_t>{{}});");
                 writeln!(out, "      {} _a{idx}{{}};", cpp_owned_type(&p.ty));
                 emit_cpp_wire_read(out, "      ", &format!("_r{idx}"), &format!("_a{idx}"), &p.ty, spec);

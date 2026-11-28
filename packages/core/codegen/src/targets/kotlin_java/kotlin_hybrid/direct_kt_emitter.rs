@@ -279,15 +279,14 @@ fn emit_kotlin_direct_host(
         out,
         "class {pascal}HostRegistration internal constructor(private val impl: Hybrid{pascal}Host) : AutoCloseable {{"
     );
-    writeln!(out, "    private var nativePtr: Long = 0L");
+    writeln!(out, "    @Volatile private var nativePtr: Long = 0L");
     writeln!(out);
     writeln!(out, "    internal fun attachNative(ptr: Long) {{ this.nativePtr = ptr }}");
-    writeln!(out, "    val opsPointer: Long get() = if (nativePtr == 0L) 0L else {pascal}HostBridge.nativeOpsPtr(nativePtr)");
-    writeln!(out, "    fun registerWith(regFnPtr: Long): Int = {pascal}HostBridge.nativeRegisterHost(regFnPtr, nativePtr)");
+    writeln!(out, "    val opsPointer: Long get() {{ val _p = this.nativePtr; return if (_p == 0L) 0L else {pascal}HostBridge.nativeOpsPtr(_p) }}");
+    writeln!(out, "    fun registerWith(regFnPtr: Long, unregFnPtr: Long = 0L): Int = {pascal}HostBridge.nativeRegisterHost(regFnPtr, unregFnPtr, this.nativePtr)");
     writeln!(out);
     writeln!(out, "    override fun close() {{");
-    writeln!(out, "        val _p = this.nativePtr");
-    writeln!(out, "        this.nativePtr = 0L");
+    writeln!(out, "        val _p = synchronized(this) {{ val cur = this.nativePtr; this.nativePtr = 0L; cur }}");
     writeln!(out, "        if (_p != 0L) {pascal}HostBridge.nativeDestroyHost(_p)");
     writeln!(out, "    }}");
     writeln!(out);
@@ -309,9 +308,9 @@ fn emit_kotlin_direct_host(
     writeln!(out, "        reg.attachNative(nativeCreateHost(reg))");
     writeln!(out, "        return reg");
     writeln!(out, "    }}");
-    writeln!(out, "    fun register(regFnPtr: Long, impl: Hybrid{pascal}Host): {pascal}HostRegistration {{");
+    writeln!(out, "    fun register(regFnPtr: Long, impl: Hybrid{pascal}Host, unregFnPtr: Long = 0L): {pascal}HostRegistration {{");
     writeln!(out, "        val reg = create(impl)");
-    writeln!(out, "        val st = reg.registerWith(regFnPtr)");
+    writeln!(out, "        val st = reg.registerWith(regFnPtr, unregFnPtr)");
     writeln!(out, "        if (st < 0) {{ reg.close(); throw WireCodec.DirectException(st, \"failed to register {pascal} host\") }}");
     writeln!(out, "        return reg");
     writeln!(out, "    }}");
@@ -320,7 +319,7 @@ fn emit_kotlin_direct_host(
     }
     writeln!(out, "    @JvmStatic internal external fun nativeCreateHost(reg: {pascal}HostRegistration): Long");
     writeln!(out, "    @JvmStatic internal external fun nativeOpsPtr(bridgePtr: Long): Long");
-    writeln!(out, "    @JvmStatic internal external fun nativeRegisterHost(regFnPtr: Long, bridgePtr: Long): Int");
+    writeln!(out, "    @JvmStatic internal external fun nativeRegisterHost(regFnPtr: Long, unregFnPtr: Long, bridgePtr: Long): Int");
     writeln!(out, "    @JvmStatic internal external fun nativeDestroyHost(bridgePtr: Long)");
     if has_async {
         writeln!(out, "    @JvmStatic internal external fun nativeCompleteAsync(bridgePtr: Long, requestId: Long, status: Int, payload: ByteArray?)");
@@ -448,7 +447,7 @@ fn emit_kotlin_host_dispatch_method(
         writeln!(out, "            _nveW.clear()");
         writeln!(out, "            _nveW.putI32(if (e.statusCode() < 0) e.statusCode() else WireCodec.ModStatus.INTERNAL_ERROR.code)");
         if ret.err == DirectErrKind::String {
-            writeln!(out, "            val _em = (e.message ?: \"\").toByteArray(Charsets.UTF_8)");
+            writeln!(out, "            val _em = WireCodec.utf8BytesStrict(e.message ?: \"\")");
             writeln!(out, "            _nveW.putRaw(_em, 0, _em.size)");
         }
         writeln!(out, "            return _nveW.toByteArray()");
@@ -456,7 +455,7 @@ fn emit_kotlin_host_dispatch_method(
         writeln!(out, "            _nveW.clear()");
         if ret.err == DirectErrKind::String {
             writeln!(out, "            _nveW.putI32(WireCodec.ModStatus.ERR_MESSAGE.code)");
-            writeln!(out, "            val _em = (e.message ?: \"host error\").toByteArray(Charsets.UTF_8)");
+            writeln!(out, "            val _em = WireCodec.utf8BytesStrict(e.message ?: \"host error\")");
             writeln!(out, "            _nveW.putRaw(_em, 0, _em.size)");
         } else {
             writeln!(out, "            _nveW.putI32(WireCodec.ModStatus.INTERNAL_ERROR.code)");
@@ -478,7 +477,7 @@ fn emit_kotlin_ok_append(
     match ok {
         DirectOkKind::Void => {}
         DirectOkKind::Str | DirectOkKind::OptStr => {
-            writeln!(out, "{indent}val _utf8 = {val}.toByteArray(Charsets.UTF_8)");
+            writeln!(out, "{indent}val _utf8 = WireCodec.utf8BytesStrict({val})");
             writeln!(out, "{indent}{w}.putRaw(_utf8, 0, _utf8.size)");
         }
         DirectOkKind::Bytes | DirectOkKind::OptBytes => {
@@ -504,7 +503,7 @@ fn emit_kotlin_ok_bytes(
     match ok {
         DirectOkKind::Void => writeln!(out, "{indent}val {dst} = ByteArray(0)"),
         DirectOkKind::Str | DirectOkKind::OptStr => {
-            writeln!(out, "{indent}val {dst} = {val}.toByteArray(Charsets.UTF_8)");
+            writeln!(out, "{indent}val {dst} = WireCodec.utf8BytesStrict({val})");
         }
         DirectOkKind::Bytes | DirectOkKind::OptBytes => writeln!(out, "{indent}val {dst} = {val}"),
         DirectOkKind::Scalar(ty)
@@ -539,10 +538,18 @@ fn emit_kotlin_host_event_fn(
     match classify_wire_params(&ev.params, spec) {
         WirePayloadShape::Empty => writeln!(out, "        val _pay = ByteArray(0)"),
         WirePayloadShape::RawStr => {
-            writeln!(out, "        val _pay = {}.toByteArray(Charsets.UTF_8)", kotlin_ident(&ev.params[0].name));
+            writeln!(out, "        val _pay = WireCodec.utf8BytesStrict({})", kotlin_ident(&ev.params[0].name));
         }
         WirePayloadShape::RawBytes => {
             writeln!(out, "        val _pay = {}", kotlin_ident(&ev.params[0].name));
+        }
+        WirePayloadShape::OptRawStr => {
+            let pn = kotlin_ident(&ev.params[0].name);
+            writeln!(out, "        val _pay = if ({pn} == null) byteArrayOf(0) else {{ val _s = WireCodec.utf8BytesStrict({pn}); val _b = ByteArray(1 + _s.size); _b[0] = 1; System.arraycopy(_s, 0, _b, 1, _s.size); _b }}");
+        }
+        WirePayloadShape::OptRawBytes => {
+            let pn = kotlin_ident(&ev.params[0].name);
+            writeln!(out, "        val _pay = if ({pn} == null) byteArrayOf(0) else {{ val _b = ByteArray(1 + {pn}.size); _b[0] = 1; System.arraycopy({pn}, 0, _b, 1, {pn}.size); _b }}");
         }
         _ => {
             writeln!(out, "        val _w = WireCodec.Writer()");

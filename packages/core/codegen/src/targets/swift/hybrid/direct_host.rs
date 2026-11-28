@@ -4,8 +4,8 @@
 use crate::naming::{c_field_ident, swift_ident, to_camel_case, to_pascal_case};
 use crate::schema::hybrid::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
 use crate::targets::direct_model::{
-    DirectOkKind, DirectParamKind, DirectReturnSpec, WirePayloadShape, classify_direct_param,
-    classify_wire_params, mod_host_ops_name,
+    DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, WirePayloadShape,
+    classify_direct_param, classify_wire_params, mod_host_ops_name,
 };
 use crate::writer::CodeWriter;
 
@@ -48,13 +48,15 @@ pub(super) fn emit_swift_direct_host(
     writeln!(out, "    private final class _Box: @unchecked Sendable {{ let impl: any Hybrid{pascal}Host; init(_ impl: any Hybrid{pascal}Host) {{ self.impl = impl }} }}");
     writeln!(out, "    private let opsPtr: UnsafeMutablePointer<{ops}>");
     writeln!(out, "    private var boxPtr: UnsafeMutableRawPointer?");
+    writeln!(out, "    private var unregFn: NveDirectUnregisterOpsFn? = nil");
+    writeln!(out, "    private var isRegistered: Bool = false");
     writeln!(out, "    public init(_ host: any Hybrid{pascal}Host) {{");
     writeln!(out, "        let _box = Unmanaged.passRetained(_Box(host)).toOpaque()");
     writeln!(out, "        self.boxPtr = _box");
     writeln!(out, "        let _ops = UnsafeMutablePointer<{ops}>.allocate(capacity: 1)");
     writeln!(out, "        var _v = {ops}()");
     writeln!(out, "        _v.abi_version = UInt32(NVE_DIRECT_ABI_VERSION)");
-    writeln!(out, "        _v.struct_size = UInt32(MemoryLayout<{ops}>.size)");
+    writeln!(out, "        _v.struct_size = UInt32(MemoryLayout<{ops}>.stride)");
     writeln!(out, "        _v.interface_id = {pascal}DirectConstants.serviceId");
     writeln!(out, "        _v.reserved = 0");
     writeln!(out, "        _v.schema_hash = {pascal}DirectConstants.schemaHash");
@@ -73,13 +75,21 @@ pub(super) fn emit_swift_direct_host(
     writeln!(out, "        self.opsPtr = _ops");
     writeln!(out, "    }}");
     writeln!(out, "    deinit {{");
+    writeln!(out, "        unregister()");
     writeln!(out, "        opsPtr.deinitialize(count: 1)");
     writeln!(out, "        opsPtr.deallocate()");
     writeln!(out, "        if let b = boxPtr {{ Unmanaged<_Box>.fromOpaque(b).release(); boxPtr = nil }}");
     writeln!(out, "    }}");
     writeln!(out, "    public var opsPointer: UnsafePointer<{ops}> {{ UnsafePointer(opsPtr) }}");
-    writeln!(out, "    public func register(with regFn: NveDirectRegisterOpsFn) -> Int32 {{");
-    writeln!(out, "        regFn({pascal}DirectConstants.serviceId, {pascal}DirectConstants.schemaHash, UnsafeRawPointer(opsPtr), MemoryLayout<{ops}>.size)");
+    writeln!(out, "    public func register(with regFn: NveDirectRegisterOpsFn, unregister unregFn: NveDirectUnregisterOpsFn? = nil) -> Int32 {{");
+    writeln!(out, "        let _rc = regFn({pascal}DirectConstants.serviceId, {pascal}DirectConstants.schemaHash, UnsafeRawPointer(opsPtr), MemoryLayout<{ops}>.stride)");
+    writeln!(out, "        if _rc >= 0 {{ self.unregFn = unregFn; self.isRegistered = true }}");
+    writeln!(out, "        return _rc");
+    writeln!(out, "    }}");
+    writeln!(out, "    public func unregister() {{");
+    writeln!(out, "        if isRegistered, let _u = unregFn {{ _ = _u({pascal}DirectConstants.serviceId, {pascal}DirectConstants.schemaHash, UnsafeRawPointer(opsPtr)) }}");
+    writeln!(out, "        isRegistered = false");
+    writeln!(out, "        unregFn = nil");
     writeln!(out, "    }}");
 
     for ev in &m.events {
@@ -111,6 +121,26 @@ pub(super) fn emit_swift_direct_host(
                 let pn = swift_ident(&ev.params[0].name);
                 writeln!(out, "        return {pn}.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event_{ev_camel}, {flags}, _b.isEmpty ? nil : _b.baseAddress, _b.count) }}");
             }
+            WirePayloadShape::OptRawStr => {
+                let pn = swift_ident(&ev.params[0].name);
+                writeln!(out, "        guard let _v = {pn} else {{");
+                writeln!(out, "            let _none: [UInt8] = [0]");
+                writeln!(out, "            return _none.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event_{ev_camel}, {flags}, _b.baseAddress, 1) }}");
+                writeln!(out, "        }}");
+                writeln!(out, "        var _buf: [UInt8] = [1]");
+                writeln!(out, "        _buf.append(contentsOf: _v.utf8)");
+                writeln!(out, "        return _buf.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event_{ev_camel}, {flags}, _b.baseAddress, _b.count) }}");
+            }
+            WirePayloadShape::OptRawBytes => {
+                let pn = swift_ident(&ev.params[0].name);
+                writeln!(out, "        guard let _v = {pn} else {{");
+                writeln!(out, "            let _none: [UInt8] = [0]");
+                writeln!(out, "            return _none.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event_{ev_camel}, {flags}, _b.baseAddress, 1) }}");
+                writeln!(out, "        }}");
+                writeln!(out, "        var _buf: [UInt8] = [1]");
+                writeln!(out, "        _buf.append(contentsOf: _v)");
+                writeln!(out, "        return _buf.withUnsafeBufferPointer {{ _b in _fn(sink.sink_ctx, _t, {pascal}DirectConstants.serviceId, {pascal}DirectConstants.event_{ev_camel}, {flags}, _b.baseAddress, _b.count) }}");
+            }
             _ => {
                 writeln!(out, "        var _w = WireWriter()");
                 let throws_wire = ev.params.iter().any(|p| swift_wire_write_can_throw(&p.ty));
@@ -136,9 +166,9 @@ pub(super) fn emit_swift_direct_host(
 
 fn swift_host_param_decode_throws(ty: &HybridType, spec: &HybridFileSpec) -> bool {
     match classify_direct_param(ty, spec) {
-        DirectParamKind::Scalar => matches!(ty, HybridType::Enum(_) | HybridType::Struct(_)),
+        DirectParamKind::Scalar => matches!(ty, HybridType::Enum(_) | HybridType::Struct(_) | HybridType::ModStatus),
         DirectParamKind::OptPod { inner, .. } => {
-            matches!(inner, HybridType::Enum(_) | HybridType::Struct(_))
+            matches!(inner, HybridType::Enum(_) | HybridType::Struct(_) | HybridType::ModStatus)
         }
         DirectParamKind::WireEncoded => true,
         _ => false,
@@ -216,35 +246,39 @@ fn emit_swift_host_thunk_assign(
                 call_args.push(format!("{label}: _a{idx}"));
             }
             DirectParamKind::OptPod { inner, .. } => {
-                writeln!(out, "{bi}let _a{idx}: {} = _p{idx}.is_some ? {} : nil", swift_type(&p.ty), swift_from_c_scalar(&format!("_p{idx}.value"), &inner));
+                writeln!(out, "{bi}guard _p{idx}.is_some <= 1 else {{ return ModStatus.invalidArg.rawValue }}");
+                if inner == HybridType::Bool {
+                    writeln!(out, "{bi}if _p{idx}.is_some != 0 {{ guard _p{idx}.value <= 1 else {{ return ModStatus.invalidArg.rawValue }} }}");
+                }
+                writeln!(out, "{bi}let _a{idx}: {} = (_p{idx}.is_some != 0) ? {} : nil", swift_type(&p.ty), swift_from_c_scalar(&format!("_p{idx}.value"), &inner));
                 call_args.push(format!("{label}: _a{idx}"));
             }
             DirectParamKind::Str => {
-                writeln!(out, "{bi}if _p{idx}Len > 0 && _p{idx}Ptr == nil {{ return ModStatus.invalidArg.rawValue }}");
+                writeln!(out, "{bi}if _p{idx}Len < 0 || (_p{idx}Len > 0 && _p{idx}Ptr == nil) {{ return ModStatus.invalidArg.rawValue }}");
                 writeln!(out, "{bi}let _b{idx}: [UInt8] = _p{idx}Len > 0 ? Array(UnsafeBufferPointer(start: _p{idx}Ptr!, count: _p{idx}Len)) : []");
                 writeln!(out, "{bi}guard Utf8.isValid(_b{idx}) else {{ return ModStatus.invalidArg.rawValue }}");
                 writeln!(out, "{bi}let _a{idx} = String(decoding: _b{idx}, as: UTF8.self)");
                 call_args.push(format!("{label}: _a{idx}"));
             }
             DirectParamKind::Bytes => {
-                writeln!(out, "{bi}if _p{idx}Len > 0 && _p{idx}Ptr == nil {{ return ModStatus.invalidArg.rawValue }}");
+                writeln!(out, "{bi}if _p{idx}Len < 0 || (_p{idx}Len > 0 && _p{idx}Ptr == nil) {{ return ModStatus.invalidArg.rawValue }}");
                 writeln!(out, "{bi}let _a{idx}: [UInt8] = (_p{idx}Len > 0) ? Array(UnsafeBufferPointer(start: _p{idx}Ptr!, count: _p{idx}Len)) : []");
                 call_args.push(format!("{label}: _a{idx}"));
             }
             DirectParamKind::OptStr => {
                 writeln!(out, "{bi}guard _p{idx}IsSome <= 1 else {{ return ModStatus.invalidArg.rawValue }}");
                 writeln!(out, "{bi}let _a{idx}: String?");
-                writeln!(out, "{bi}if _p{idx}IsSome == 0 {{ _a{idx} = nil }} else {{ if _p{idx}Len > 0 && _p{idx}Ptr == nil {{ return ModStatus.invalidArg.rawValue }}; let _b{idx}: [UInt8] = _p{idx}Len > 0 ? Array(UnsafeBufferPointer(start: _p{idx}Ptr!, count: _p{idx}Len)) : []; guard Utf8.isValid(_b{idx}) else {{ return ModStatus.invalidArg.rawValue }}; _a{idx} = String(decoding: _b{idx}, as: UTF8.self) }}");
+                writeln!(out, "{bi}if _p{idx}IsSome == 0 {{ _a{idx} = nil }} else {{ if _p{idx}Len < 0 || (_p{idx}Len > 0 && _p{idx}Ptr == nil) {{ return ModStatus.invalidArg.rawValue }}; let _b{idx}: [UInt8] = _p{idx}Len > 0 ? Array(UnsafeBufferPointer(start: _p{idx}Ptr!, count: _p{idx}Len)) : []; guard Utf8.isValid(_b{idx}) else {{ return ModStatus.invalidArg.rawValue }}; _a{idx} = String(decoding: _b{idx}, as: UTF8.self) }}");
                 call_args.push(format!("{label}: _a{idx}"));
             }
             DirectParamKind::OptBytes => {
                 writeln!(out, "{bi}guard _p{idx}IsSome <= 1 else {{ return ModStatus.invalidArg.rawValue }}");
                 writeln!(out, "{bi}let _a{idx}: [UInt8]?");
-                writeln!(out, "{bi}if _p{idx}IsSome == 0 {{ _a{idx} = nil }} else {{ if _p{idx}Len > 0 && _p{idx}Ptr == nil {{ return ModStatus.invalidArg.rawValue }}; _a{idx} = _p{idx}Len > 0 ? Array(UnsafeBufferPointer(start: _p{idx}Ptr!, count: _p{idx}Len)) : [] }}");
+                writeln!(out, "{bi}if _p{idx}IsSome == 0 {{ _a{idx} = nil }} else {{ if _p{idx}Len < 0 || (_p{idx}Len > 0 && _p{idx}Ptr == nil) {{ return ModStatus.invalidArg.rawValue }}; _a{idx} = _p{idx}Len > 0 ? Array(UnsafeBufferPointer(start: _p{idx}Ptr!, count: _p{idx}Len)) : [] }}");
                 call_args.push(format!("{label}: _a{idx}"));
             }
             DirectParamKind::WireEncoded => {
-                writeln!(out, "{bi}if _p{idx}Len > 0 && _p{idx}Ptr == nil {{ return ModStatus.invalidArg.rawValue }}");
+                writeln!(out, "{bi}if _p{idx}Len < 0 || (_p{idx}Len > 0 && _p{idx}Ptr == nil) {{ return ModStatus.invalidArg.rawValue }}");
                 writeln!(out, "{bi}let _raw{idx}: [UInt8] = _p{idx}Len > 0 ? Array(UnsafeBufferPointer(start: _p{idx}Ptr!, count: _p{idx}Len)) : []");
                 writeln!(out, "{bi}var _r{idx} = WireReader(_raw{idx})");
                 writeln!(out, "{bi}let _a{idx}: {}", swift_type(&p.ty));
@@ -366,10 +400,20 @@ fn emit_swift_host_thunk_assign(
     }
     if body_throws {
         writeln!(out, "            }} catch let _e as DirectError {{");
+        if ret.err == DirectErrKind::String && !method.is_async {
+            writeln!(out, "                if case .remote(var _msg) = _e {{ if let _ef = _onErr {{ _msg.withUTF8 {{ _b in _ef(_errCtx, _b.isEmpty ? nil : _b.baseAddress, _b.count) }} }}; return ModStatus.errMessage.rawValue }}");
+        }
         writeln!(out, "                if case .status(let c) = _e {{ return c < 0 ? c : ModStatus.internalError.rawValue }}");
+        writeln!(out, "                if case .invalidEnum = _e {{ return ModStatus.invalidArg.rawValue }}");
         writeln!(out, "                return ModStatus.internalError.rawValue");
-        writeln!(out, "            }} catch {{");
-        writeln!(out, "                return ModStatus.internalError.rawValue");
+        writeln!(out, "            }} catch let _e {{");
+        if ret.err == DirectErrKind::String && !method.is_async {
+            writeln!(out, "                if let _ef = _onErr {{ var _msg = String(describing: _e); _msg.withUTF8 {{ _b in _ef(_errCtx, _b.isEmpty ? nil : _b.baseAddress, _b.count) }} }}");
+            writeln!(out, "                return ModStatus.errMessage.rawValue");
+        } else {
+            writeln!(out, "                _ = _e");
+            writeln!(out, "                return ModStatus.internalError.rawValue");
+        }
         writeln!(out, "            }}");
     }
     writeln!(out, "        }}");

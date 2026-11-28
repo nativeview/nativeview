@@ -2,9 +2,11 @@
 // `BytesSinkCollector`, `invoke_bytes_sink`, `push_direct_event`, and `SurfaceToken` helpers).
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -22,6 +24,17 @@ namespace nve::host {
   return token.surface_id == 0u ? NveSurfaceToken{0u, 0u} : token;
 }
 
+/// Validates a foreign `(ptr, len)` byte slice against null-with-nonzero-length and `PTRDIFF_MAX`.
+[[nodiscard]] constexpr bool valid_slice(const uint8_t* ptr, size_t len) noexcept {
+  return (len == 0u || ptr != nullptr) &&
+         len <= static_cast<size_t>(std::numeric_limits<ptrdiff_t>::max());
+}
+
+/// Returns `true` iff `raw` is a valid `NveModStatus` discriminant.
+[[nodiscard]] constexpr bool is_valid_mod_status(int32_t raw) noexcept {
+  return raw >= NVE_MOD_CODEC && raw <= NVE_MOD_OK_NONE;
+}
+
 /// Exception thrown by generated C++20 direct-FFI clients on negative status or protocol violations.
 class DirectError : public std::runtime_error {
  public:
@@ -32,6 +45,82 @@ class DirectError : public std::runtime_error {
 
  private:
   int32_t code_;
+};
+
+/// Decodes a raw `uint8_t` boolean across FFI, rejecting values `> 1`.
+[[nodiscard]] inline bool decode_bool_abi(uint8_t raw) {
+  if (raw > 1u) {
+    throw DirectError(NVE_MOD_CODEC, "direct FFI received invalid bool byte");
+  }
+  return raw != 0u;
+}
+
+/// Decodes a raw `int32_t` into `NveModStatus`, rejecting unknown discriminants.
+[[nodiscard]] inline NveModStatus decode_mod_status_abi(int32_t raw) {
+  if (!is_valid_mod_status(raw)) {
+    throw DirectError(NVE_MOD_CODEC, "direct FFI received invalid NveModStatus");
+  }
+  return static_cast<NveModStatus>(raw);
+}
+
+/// Thread-safe, single-shot, exception-safe async completion owner for C++20 direct-FFI clients.
+/// Guarantees at-most-once callback invocation and zero double-free/leak across synchronous
+/// completions, background-thread completions, throwing user callbacks, and non-zero start codes.
+template <typename Fn>
+class DirectAsyncBox final {
+ public:
+  explicit DirectAsyncBox(Fn fn) : fn_(std::move(fn)) {}
+
+  [[nodiscard]] static std::shared_ptr<DirectAsyncBox> create(Fn fn) {
+    return std::make_shared<DirectAsyncBox>(std::move(fn));
+  }
+
+  /// Allocates a retained raw handle to pass as `done_ctx` to an async C-ABI entry point.
+  [[nodiscard]] static void* retain_raw(const std::shared_ptr<DirectAsyncBox>& box) {
+    return new std::shared_ptr<DirectAsyncBox>(box);
+  }
+
+  /// C-ABI `NveAsyncBytesDone` trampoline: frees the retained handle and delivers at most once.
+  static void trampoline(
+      void* raw_ctx, uint64_t req_id, int32_t status, const uint8_t* ptr, size_t len) noexcept {
+    if (raw_ctx == nullptr) return;
+    std::unique_ptr<std::shared_ptr<DirectAsyncBox>> holder(
+        static_cast<std::shared_ptr<DirectAsyncBox>*>(raw_ctx));
+    if (*holder) {
+      (*holder)->deliver(req_id, status, ptr, len);
+    }
+  }
+
+  /// Finishes the synchronous start call: if `start_rc != NVE_MOD_OK`, maps positive invalid
+  /// statuses to `NVE_MOD_CODEC`, reclaims `raw_ctx` iff `trampoline` did not already run, and
+  /// delivers the error at most once.
+  void finish_start(void* raw_ctx, uint64_t req_id, int32_t start_rc) noexcept {
+    if (start_rc == NVE_MOD_OK) return;
+    const int32_t err_st = start_rc < 0 ? start_rc : NVE_MOD_CODEC;
+    if (!done_.test_and_set(std::memory_order_acq_rel)) {
+      std::unique_ptr<std::shared_ptr<DirectAsyncBox>> holder(
+          static_cast<std::shared_ptr<DirectAsyncBox>*>(raw_ctx));
+      invoke_safe(req_id, err_st, nullptr, 0u);
+    }
+  }
+
+ private:
+  void deliver(uint64_t req_id, int32_t status, const uint8_t* ptr, size_t len) noexcept {
+    if (!done_.test_and_set(std::memory_order_acq_rel)) {
+      invoke_safe(req_id, status, ptr, len);
+    }
+  }
+
+  void invoke_safe(uint64_t req_id, int32_t status, const uint8_t* ptr, size_t len) noexcept {
+    try {
+      auto fn = std::move(fn_);
+      fn(req_id, status, ptr, len);
+    } catch (...) {
+    }
+  }
+
+  std::atomic_flag done_ = ATOMIC_FLAG_INIT;
+  Fn fn_;
 };
 
 /// Single-shot C-ABI `NveBytesSink` receiver enforcing the Delta 2.1 strict protocol matrix:
@@ -51,8 +140,7 @@ class BytesSinkCollector {
     }
     self->in_flight_ = true;
     self->called_ = true;
-    if ((len > 0u && ptr == nullptr) ||
-        len > static_cast<size_t>(std::numeric_limits<ptrdiff_t>::max())) {
+    if (!valid_slice(ptr, len)) {
       self->violated_ = true;
       self->in_flight_ = false;
       return;
@@ -73,11 +161,13 @@ class BytesSinkCollector {
 
   [[nodiscard]] std::vector<uint8_t> take_bytes() noexcept { return std::move(buf_); }
 
-  [[nodiscard]] std::string take_string() const {
+  [[nodiscard]] std::string take_string() {
     if (!buf_.empty() && !nve_utf8_valid(buf_.data(), buf_.size())) {
       throw DirectError(NVE_MOD_CODEC, "direct FFI sink returned invalid UTF-8");
     }
-    return std::string(reinterpret_cast<const char*>(buf_.data()), buf_.size());
+    std::string out(reinterpret_cast<const char*>(buf_.data()), buf_.size());
+    buf_.clear();
+    return out;
   }
 
  private:

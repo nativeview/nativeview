@@ -14,11 +14,12 @@ use crate::writer::CodeWriter;
 
 use super::emit_doc_comments;
 use super::type_map::{
-    RESULT, raw_c_type, raw_decode_expr, raw_encode_expr, rust_owned_type, rust_param_type,
+    RESULT, raw_c_type_with_prefix, raw_decode_expr_with_prefix, raw_encode_expr_with_prefix,
+    rust_owned_type, rust_param_type,
 };
 use super::types_emitter::{RecordField, emit_record};
 use super::wire_codec_gen::{
-    ValAccess, emit_wire_encode_stmt, wire_decode_exact_expr, wire_decode_expr,
+    ValAccess, emit_wire_encode_stmt, wire_decode_exact_expr_with_prefix, wire_decode_expr,
 };
 
 pub(super) fn emit_direct_module_event(
@@ -336,13 +337,7 @@ pub(super) fn push_rust_direct_c_params(
     let pn = rust_ident(name);
     match classify_direct_param(ty, spec) {
         DirectParamKind::Scalar => {
-            let c_ty = raw_c_type(ty, spec);
-            let q_ty = if !crate_prefix.is_empty() && c_ty.starts_with("NveHybridRaw") {
-                format!("{crate_prefix}{c_ty}")
-            } else {
-                c_ty
-            };
-            out.push(format!("{pn}: {q_ty}"));
+            out.push(format!("{pn}: {}", raw_c_type_with_prefix(ty, spec, crate_prefix)));
         }
         DirectParamKind::OptPod { suffix, .. } => {
             out.push(format!("{pn}: {crate_prefix}NveHybridOpt{suffix}"));
@@ -371,33 +366,16 @@ pub(super) fn emit_rust_direct_param_decode(
     let ty = &param.ty;
     let pn = rust_ident(&param.name);
     let var = format!("_nve_arg_{idx}");
-    let qualify = |expr: String| -> String {
-        if crate_prefix.is_empty() {
-            return expr;
-        }
-        let mut s = expr;
-        for e in &spec.enums {
-            s = s.replace(&format!("{}::from_", e.name), &format!("{crate_prefix}{}::from_", e.name));
-            s = s.replace(&format!("{}::decode_wire(", e.name), &format!("{crate_prefix}{}::decode_wire(", e.name));
-        }
-        for st in &spec.structs {
-            s = s.replace(&format!("{}::decode_wire(", st.name), &format!("{crate_prefix}{}::decode_wire(", st.name));
-            s = s.replace(&format!("Result<{}, ", st.name), &format!("Result<{crate_prefix}{}, ", st.name));
-        }
-        s
-    };
     match classify_direct_param(ty, spec) {
-        DirectParamKind::Scalar => match raw_decode_expr(&pn, ty, spec) {
+        DirectParamKind::Scalar => match raw_decode_expr_with_prefix(&pn, ty, spec, crate_prefix) {
             Some(expr) => {
-                let expr = qualify(expr);
                 writeln!(out, "{indent}let {var} = match {expr} {{ {RESULT}::Ok(_nve_v) => _nve_v, {RESULT}::Err(_) => {{ {bail_stmt} }} }};");
                 var
             }
             None => pn,
         },
         DirectParamKind::OptPod { inner, .. } => {
-            let dec = raw_decode_expr(&format!("{pn}.value"), &inner, spec)
-                .map(qualify)
+            let dec = raw_decode_expr_with_prefix(&format!("{pn}.value"), &inner, spec, crate_prefix)
                 .unwrap_or_else(|| format!("{RESULT}::<_, nve_abi::DecodeError>::Ok({pn}.value)"));
             writeln!(out, "{indent}let {var} = match {pn}.is_some {{");
             writeln!(out, "{indent}    0 => ::core::option::Option::None,");
@@ -432,7 +410,7 @@ pub(super) fn emit_rust_direct_param_decode(
         }
         DirectParamKind::WireEncoded => {
             writeln!(out, "{indent}let _nve_raw_{idx} = match unsafe {{ nve_abi::direct_bytes_arg({pn}_ptr, {pn}_len) }} {{ {RESULT}::Ok(_nve_b) => _nve_b, {RESULT}::Err(_) => {{ {bail_stmt} }} }};");
-            let dec = qualify(wire_decode_exact_expr(&format!("_nve_raw_{idx}"), ty, spec));
+            let dec = wire_decode_exact_expr_with_prefix(&format!("_nve_raw_{idx}"), ty, spec, crate_prefix);
             writeln!(out, "{indent}let {var} = match {dec} {{ {RESULT}::Ok(_nve_v) => _nve_v, {RESULT}::Err(_) => {{ {bail_stmt} }} }};");
             var
         }
@@ -450,13 +428,13 @@ pub(super) fn emit_sync_ok_delivery(
     match ok {
         DirectOkKind::Void => writeln!(out, "{indent}nve_abi::NveModStatus::Ok.as_i32()"),
         DirectOkKind::Scalar(ty) => {
-            let enc = qualify_raw_encode(raw_encode_expr(var, ty, spec), spec, crate_prefix);
+            let enc = raw_encode_expr_with_prefix(var, ty, spec, crate_prefix);
             writeln!(out, "{indent}if _nve_out_ok.is_null() {{ return nve_abi::NveModStatus::InvalidArg.as_i32(); }}");
             writeln!(out, "{indent}unsafe {{ *_nve_out_ok = {enc}; }}");
             writeln!(out, "{indent}nve_abi::NveModStatus::Ok.as_i32()");
         }
         DirectOkKind::OptPod { inner, .. } => {
-            let enc = qualify_raw_encode(raw_encode_expr("_nve_v", inner, spec), spec, crate_prefix);
+            let enc = raw_encode_expr_with_prefix("_nve_v", inner, spec, crate_prefix);
             writeln!(out, "{indent}match {var} {{");
             writeln!(out, "{indent}    ::core::option::Option::Some(_nve_v) => {{");
             writeln!(out, "{indent}        if _nve_out_ok.is_null() {{ return nve_abi::NveModStatus::InvalidArg.as_i32(); }}");
@@ -512,17 +490,6 @@ pub(super) fn emit_sync_ok_delivery(
     }
 }
 
-pub(super) fn qualify_raw_encode(expr: String, spec: &HybridFileSpec, crate_prefix: &str) -> String {
-    if crate_prefix.is_empty() {
-        return expr;
-    }
-    let mut s = expr.replace("<NveHybridRaw", &format!("<{crate_prefix}NveHybridRaw"));
-    for st in &spec.structs {
-        s = s.replace(&format!("From<{}>", st.name), &format!("From<{crate_prefix}{}>", st.name));
-    }
-    s
-}
-
 pub(super) fn emit_sync_err_delivery(
     out: &mut CodeWriter,
     indent: &str,
@@ -531,8 +498,11 @@ pub(super) fn emit_sync_err_delivery(
 ) {
     match err {
         DirectErrKind::None => writeln!(out, "{indent}nve_abi::NveModStatus::InternalError.as_i32()"),
-        DirectErrKind::ModStatus => writeln!(out, "{indent}{var}.as_i32()"),
-        DirectErrKind::CustomEnum(_) => writeln!(out, "{indent}{var}.to_i32()"),
+        DirectErrKind::ModStatus => writeln!(out, "{indent}{var}.or_codec_err().as_i32()"),
+        DirectErrKind::CustomEnum(_) => writeln!(
+            out,
+            "{indent}{{ let _nve_ec = {var}.to_i32(); if _nve_ec < 0 {{ _nve_ec }} else {{ nve_abi::NveModStatus::Codec.as_i32() }} }}"
+        ),
         DirectErrKind::String => {
             writeln!(out, "{indent}let _ = unsafe {{ nve_abi::invoke_bytes_sink(_nve_on_err, _nve_err_ctx, {var}.as_bytes()) }};");
             writeln!(out, "{indent}nve_abi::NveModStatus::ErrMessage.as_i32()");
@@ -557,8 +527,11 @@ pub(super) fn emit_async_send_result(
     writeln!(out, "{indent}    }}");
     writeln!(out, "{indent}    {RESULT}::Err(_nve_err) => {{");
     match &ret.err {
-        DirectErrKind::ModStatus => writeln!(out, "{indent}        {sender}.send(_nve_err.as_i32(), &[]);"),
-        DirectErrKind::CustomEnum(_) => writeln!(out, "{indent}        {sender}.send(_nve_err.to_i32(), &[]);"),
+        DirectErrKind::ModStatus => writeln!(out, "{indent}        {sender}.send(_nve_err.or_codec_err().as_i32(), &[]);"),
+        DirectErrKind::CustomEnum(_) => writeln!(
+            out,
+            "{indent}        {{ let _nve_ec = _nve_err.to_i32(); {sender}.send(if _nve_ec < 0 {{ _nve_ec }} else {{ nve_abi::NveModStatus::Codec.as_i32() }}, &[]); }}"
+        ),
         DirectErrKind::String => writeln!(out, "{indent}        {sender}.send(nve_abi::NveModStatus::ErrMessage.as_i32(), _nve_err.as_bytes());"),
         DirectErrKind::None => writeln!(out, "{indent}        {sender}.send(nve_abi::NveModStatus::InternalError.as_i32(), &[]);"),
     }

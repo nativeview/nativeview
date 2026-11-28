@@ -15,12 +15,13 @@ use crate::writer::CodeWriter;
 
 use super::direct_common::{
     emit_async_send_result, emit_direct_module_event, emit_rust_direct_param_decode,
-    emit_sync_err_delivery, emit_sync_ok_delivery, push_rust_direct_c_params, qualify_raw_encode,
+    emit_sync_err_delivery, emit_sync_ok_delivery, push_rust_direct_c_params,
 };
 use super::direct_host_emitter::emit_direct_host_module;
 use super::emit_doc_comments;
 use super::type_map::{
-    DEFAULT, RESULT, c_zero_value, raw_c_type, raw_encode_expr, rust_owned_type, rust_param_type,
+    DEFAULT, RESULT, c_zero_value, raw_c_type_with_prefix, raw_encode_expr_with_prefix,
+    rust_owned_type, rust_owned_type_with_prefix, rust_param_type,
 };
 
 pub(super) fn emit_direct_rust_module(
@@ -168,15 +169,6 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
     writeln!(out);
 }
 
-fn qualify_crate_raw_ty(ty: &HybridType, spec: &HybridFileSpec) -> String {
-    let raw = raw_c_type(ty, spec);
-    if raw.starts_with("NveHybridRaw") {
-        format!("$crate::{raw}")
-    } else {
-        raw
-    }
-}
-
 fn emit_direct_rust_export_fn(
     out: &mut CodeWriter,
     m: &HybridModuleSpec,
@@ -201,7 +193,7 @@ fn emit_direct_rust_export_fn(
         c_params.push("_nve_done_ctx: *mut ::core::ffi::c_void".to_owned());
     } else {
         if let Some(pod) = ret.sync_out_pod() {
-            c_params.push(format!("_nve_out_ok: *mut {}", qualify_crate_raw_ty(pod, spec)));
+            c_params.push(format!("_nve_out_ok: *mut {}", raw_c_type_with_prefix(pod, spec, "$crate::")));
         }
         if ret.uses_sync_ok_sink() {
             c_params.push("_nve_on_ok: ::core::option::Option<nve_abi::NveBytesSink>".to_owned());
@@ -217,7 +209,7 @@ fn emit_direct_rust_export_fn(
     } else {
         match &ret.ok {
             DirectOkKind::Void => String::new(),
-            DirectOkKind::Scalar(ty) => format!(" -> {}", qualify_crate_raw_ty(ty, spec)),
+            DirectOkKind::Scalar(ty) => format!(" -> {}", raw_c_type_with_prefix(ty, spec, "$crate::")),
             DirectOkKind::OptPod { suffix, .. } => format!(" -> $crate::NveHybridOpt{suffix}"),
             _ => " -> i32".to_owned(),
         }
@@ -267,17 +259,17 @@ fn emit_direct_rust_export_fn(
 
     let trait_fn = format!("<$impl_ty as $crate::{pascal}Hybrid>::{}", rust_ident(&method.name));
     if method.is_async {
-        let cb_ty = qualify_crate_owned_ty(&method.return_type);
-        writeln!(out, "                struct _NveAsyncSender {{ done: nve_abi::NveAsyncBytesDone, ctx: usize, req: u64, sent: bool }}");
-        writeln!(out, "                impl _NveAsyncSender {{ fn send(&mut self, status: i32, bytes: &[u8]) {{ if !self.sent {{ self.sent = true; let _ = unsafe {{ nve_abi::invoke_async_bytes_done(::core::option::Option::Some(self.done), self.ctx as *mut ::core::ffi::c_void, self.req, status, bytes) }}; }} }} }}");
-        writeln!(out, "                impl ::core::ops::Drop for _NveAsyncSender {{ fn drop(&mut self) {{ if !self.sent {{ self.send(nve_abi::NveModStatus::Cancelled.as_i32(), &[]); }} }} }}");
-        writeln!(out, "                let mut _nve_sender = _NveAsyncSender {{ done: _nve_done_fn, ctx: _nve_done_ctx as usize, req: _nve_request_id, sent: false }};");
+        let cb_ty = rust_owned_type_with_prefix(&method.return_type, "$crate::");
+        writeln!(out, "                let (mut _nve_sender, _nve_scope) = nve_abi::DirectAsyncSender::new(_nve_done_fn, _nve_done_ctx, _nve_request_id);");
         call_args.push("_nve_cb".to_owned());
         writeln!(out, "                let _nve_cb = move |_nve_res: {cb_ty}| {{");
         emit_async_send_result(out, "                    ", "_nve_sender", "_nve_res", &ret);
         writeln!(out, "                }};");
-        writeln!(out, "                {trait_fn}({});", call_args.join(", "));
-        writeln!(out, "                nve_abi::NveModStatus::Ok.as_i32()");
+        writeln!(out, "                let _nve_call = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
+        writeln!(out, "                    {trait_fn}({});", call_args.join(", "));
+        writeln!(out, "                    nve_abi::NveModStatus::Ok.as_i32()");
+        writeln!(out, "                }}));");
+        writeln!(out, "                _nve_scope.finish(_nve_call)");
     } else {
         emit_sync_rust_export_call(out, &trait_fn, &call_args, &ret, spec);
     }
@@ -317,29 +309,6 @@ fn emit_direct_rust_export_fn(
     }
 }
 
-fn qualify_crate_owned_ty(ty: &HybridType) -> String {
-    match ty {
-        HybridType::Struct(n) | HybridType::Enum(n) | HybridType::Handle(n) => {
-            format!("$crate::{n}")
-        }
-        HybridType::Optional(i) => {
-            format!("::core::option::Option<{}>", qualify_crate_owned_ty(i))
-        }
-        HybridType::Vec(i) => format!("::std::vec::Vec<{}>", qualify_crate_owned_ty(i)),
-        HybridType::FixedArray { elem, len } => {
-            format!("[{}; {len}]", qualify_crate_owned_ty(elem))
-        }
-        HybridType::Result { ok, err } => {
-            format!(
-                "{RESULT}<{}, {}>",
-                qualify_crate_owned_ty(ok),
-                qualify_crate_owned_ty(err)
-            )
-        }
-        other => rust_owned_type(other),
-    }
-}
-
 fn qualify_crate_zero(ty: &HybridType, spec: &HybridFileSpec) -> String {
     let z = c_zero_value(ty, spec);
     z.replace("NveHybridOpt", "$crate::NveHybridOpt")
@@ -357,12 +326,12 @@ fn emit_sync_rust_export_call(
         match &ret.ok {
             DirectOkKind::Void => writeln!(out, "                {call};"),
             DirectOkKind::Scalar(ty) => {
-                let enc = qualify_raw_encode(raw_encode_expr("_nve_ok", ty, spec), spec, "$crate::");
+                let enc = raw_encode_expr_with_prefix("_nve_ok", ty, spec, "$crate::");
                 writeln!(out, "                let _nve_ok = {call};");
                 writeln!(out, "                {enc}");
             }
             DirectOkKind::OptPod { suffix, inner } => {
-                let enc = qualify_raw_encode(raw_encode_expr("_nve_v", inner, spec), spec, "$crate::");
+                let enc = raw_encode_expr_with_prefix("_nve_v", inner, spec, "$crate::");
                 writeln!(out, "                match {call} {{");
                 writeln!(out, "                    ::core::option::Option::Some(_nve_v) => $crate::NveHybridOpt{suffix} {{ is_some: 1, value: {enc} }},");
                 writeln!(out, "                    ::core::option::Option::None => <$crate::NveHybridOpt{suffix} as {DEFAULT}>::default(),");

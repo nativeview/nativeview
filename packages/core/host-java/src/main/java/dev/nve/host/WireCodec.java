@@ -69,6 +69,14 @@ public final class WireCodec {
         return Double.doubleToRawLongBits(v);
     }
 
+    /** Strictly encodes {@code s} to UTF-8 bytes, rejecting lone UTF-16 surrogates. */
+    public static byte[] utf8BytesStrict(CharSequence s) {
+        final int len = Utf8.encodedLength(s);
+        final byte[] out = new byte[len];
+        Utf8.encode(s, out, 0);
+        return out;
+    }
+
     public static final class Writer {
         private byte[] buf;
         private int len;

@@ -85,11 +85,25 @@ pub(crate) fn emit_cpp_wire_read(
         HybridType::I32 => writeln!(out, "{indent}{dst} = {r}.read_i32();"),
         HybridType::U64 => writeln!(out, "{indent}{dst} = {r}.read_u64();"),
         HybridType::I64 => writeln!(out, "{indent}{dst} = {r}.read_i64();"),
-        HybridType::Usize => writeln!(out, "{indent}{dst} = static_cast<size_t>({r}.read_u64());"),
+        HybridType::Usize => {
+            writeln!(out, "{indent}{{");
+            writeln!(out, "{indent}  const uint64_t _sz{d} = {r}.read_u64();");
+            writeln!(
+                out,
+                "{indent}  if ({r}.ok() && _sz{d} > static_cast<uint64_t>(std::numeric_limits<size_t>::max())) {{ {r}.fail(nve::host::WireError::LenOverflow); }} else {{ {dst} = static_cast<size_t>(_sz{d}); }}"
+            );
+            writeln!(out, "{indent}}}");
+        }
         HybridType::F32 => writeln!(out, "{indent}{dst} = {r}.read_f32();"),
         HybridType::F64 => writeln!(out, "{indent}{dst} = {r}.read_f64();"),
         HybridType::ModStatus => {
-            writeln!(out, "{indent}{dst} = static_cast<NveModStatus>({r}.read_i32());");
+            writeln!(out, "{indent}{{");
+            writeln!(out, "{indent}  const int32_t _ms{d} = {r}.read_i32();");
+            writeln!(
+                out,
+                "{indent}  if ({r}.ok() && !nve::host::is_valid_mod_status(_ms{d})) {{ {r}.fail(nve::host::WireError::InvalidEnum); }} else {{ {dst} = static_cast<NveModStatus>(_ms{d}); }}"
+            );
+            writeln!(out, "{indent}}}");
         }
         HybridType::Enum(name) => {
             let repr = enum_repr(spec, name);

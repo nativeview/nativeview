@@ -229,6 +229,11 @@ fn emit_c11_direct_host_ops(
         out,
         "NVE_STATIC_ASSERT(offsetof({ops}, host_ctx) == 24u, \"{ops}::host_ctx offset\");"
     );
+    let ptr_fields = 1usize + m.methods.len() + usize::from(has_async);
+    writeln!(
+        out,
+        "NVE_STATIC_ASSERT(sizeof({ops}) == 24u + {ptr_fields}u * sizeof(void*), \"{ops} total size\");"
+    );
     writeln!(out);
 
     writeln!(
@@ -243,6 +248,17 @@ fn emit_c11_direct_host_ops(
     writeln!(
         out,
         "  return reg_fn({svc_const}, {hash_const}, (const void*)ops, sizeof({ops}));"
+    );
+    writeln!(out, "}}");
+    writeln!(out);
+    writeln!(
+        out,
+        "static inline int32_t nve_mod_{snake}_unregister(NveDirectUnregisterOpsFn unreg_fn, const {ops}* ops) {{"
+    );
+    writeln!(out, "  if (!unreg_fn || !ops) return NVE_MOD_INVALID_ARG;");
+    writeln!(
+        out,
+        "  return unreg_fn({svc_const}, {hash_const}, (const void*)ops);"
     );
     writeln!(out, "}}");
     writeln!(out);

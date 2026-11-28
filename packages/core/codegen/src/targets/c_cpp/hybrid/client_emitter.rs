@@ -6,7 +6,7 @@ use super::direct_codec::emit_cpp_struct_wire_methods;
 use super::type_helpers::*;
 use super::*;
 
-pub(super) fn emit_cpp_enum(out: &mut CodeWriter, e: &HybridEnumSpec) {
+pub(super) fn emit_cpp_enum(out: &mut CodeWriter, e: &HybridEnumSpec, has_direct: bool) {
     let c_repr = enum_repr_c_type(e.repr_str());
     let suffix = if e.repr_str() == "i32" { "" } else { "u" };
     writeln!(out, "enum class {} : {c_repr} {{", e.name);
@@ -14,6 +14,41 @@ pub(super) fn emit_cpp_enum(out: &mut CodeWriter, e: &HybridEnumSpec) {
         writeln!(out, "  {} = {}{suffix},", v.name, v.value);
     }
     writeln!(out, "}};");
+    writeln!(out);
+    writeln!(
+        out,
+        "[[nodiscard]] inline bool is_valid_{}(NveHybrid{} raw) noexcept {{",
+        e.name, e.name
+    );
+    writeln!(out, "  switch (raw) {{");
+    for v in &e.variants {
+        writeln!(out, "    case {}{suffix}:", v.value);
+    }
+    writeln!(out, "      return true;");
+    writeln!(out, "    default: return false;");
+    writeln!(out, "  }}");
+    writeln!(out, "}}");
+    writeln!(out);
+    writeln!(
+        out,
+        "[[nodiscard]] inline {} decode_{}(NveHybrid{} raw) {{",
+        e.name, e.name, e.name
+    );
+    if has_direct {
+        writeln!(
+            out,
+            "  if (!is_valid_{}(raw)) throw nve::host::DirectError(NVE_MOD_CODEC, \"invalid enum discriminant for {}\");",
+            e.name, e.name
+        );
+    } else {
+        writeln!(
+            out,
+            "  if (!is_valid_{}(raw)) throw std::invalid_argument(\"invalid enum discriminant for {}\");",
+            e.name, e.name
+        );
+    }
+    writeln!(out, "  return static_cast<{}>(raw);", e.name);
+    writeln!(out, "}}");
     writeln!(out);
 }
 
@@ -41,7 +76,7 @@ pub(super) fn emit_cpp_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec: 
 
         writeln!(
             out,
-            "  static {} from_abi(const NveHybrid{}& raw) noexcept {{",
+            "  static {} from_abi(const NveHybrid{}& raw) {{",
             s.name, s.name
         );
         writeln!(out, "    {} out{{}};", s.name);
@@ -395,10 +430,10 @@ pub(super) fn emit_cpp_client_method(
         {
             writeln!(
                 out,
-                "    NveHybridOpt{suffix} _nve_arg_{idx}{{false, {{}}}};"
+                "    NveHybridOpt{suffix} _nve_arg_{idx}{{0u, {{}}}};"
             );
             writeln!(out, "    if ({pname}.has_value()) {{");
-            writeln!(out, "      _nve_arg_{idx}.is_some = true;");
+            writeln!(out, "      _nve_arg_{idx}.is_some = 1u;");
             match inner.as_ref() {
                 HybridType::Enum(_) => {
                     writeln!(
@@ -558,11 +593,15 @@ pub(super) fn emit_cpp_return_decode(
         HybridType::Optional(inner) if ty.optional_pod_suffix(spec).is_some() => {
             writeln!(
                 out,
-                "{indent}if (!{var}.is_some) {{ return std::nullopt; }}"
+                "{indent}if ({var}.is_some > 1u) {{ throw std::invalid_argument(\"invalid OptPod is_some byte\"); }}"
+            );
+            writeln!(
+                out,
+                "{indent}if ({var}.is_some == 0u) {{ return std::nullopt; }}"
             );
             match inner.as_ref() {
                 HybridType::Enum(e) => {
-                    writeln!(out, "{indent}return static_cast<{e}>({var}.value);");
+                    writeln!(out, "{indent}return decode_{e}({var}.value);");
                 }
                 HybridType::Struct(s) => {
                     writeln!(out, "{indent}return {s}::from_abi({var}.value);");

@@ -8,8 +8,8 @@ use crate::schema::hybrid::{
     HybridEventSpec, HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridType,
 };
 use crate::targets::direct_model::{
-    DirectOkKind, DirectParamKind, DirectReturnSpec, classify_direct_param, enum_repr,
-    enum_repr_swift_type, mod_c_fn_name,
+    DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, classify_direct_param,
+    enum_repr, enum_repr_swift_type, mod_c_fn_name,
 };
 use crate::writer::CodeWriter;
 
@@ -174,7 +174,7 @@ pub(super) fn swift_to_c_scalar(expr: &str, ty: &HybridType) -> String {
 pub(super) fn swift_from_c_scalar(expr: &str, ty: &HybridType) -> String {
     match ty {
         HybridType::Bool => format!("({expr} != 0)"),
-        HybridType::ModStatus => format!("ModStatus.fromCode({expr})"),
+        HybridType::ModStatus => format!("try ModStatus.decodeRaw({expr})"),
         HybridType::Enum(e) => format!("try {e}.decodeRaw({expr})"),
         HybridType::Struct(s) => format!("try {s}.fromAbi({expr})"),
         _ => expr.to_owned(),
@@ -238,26 +238,46 @@ fn emit_swift_direct_client_method(
     let ret = DirectReturnSpec::classify(method, spec);
     if method.is_async {
         let ok_ty = swift_type(&method.return_type);
+        let mname_camel = swift_ident(&to_camel_case(&method.name));
         writeln!(out, "    public {} {{", swift_direct_async_sig(method, false));
-        writeln!(out, "        final class _AsyncBox: @unchecked Sendable {{ let cb: @Sendable (Result<{ok_ty}, DirectError>) -> Void; init(_ cb: @escaping @Sendable (Result<{ok_ty}, DirectError>) -> Void) {{ self.cb = cb }} }}");
-        writeln!(out, "        let _box = Unmanaged.passRetained(_AsyncBox(completion)).toOpaque()");
+        let mut base_args = Vec::new();
+        if !m.stateless {
+            writeln!(out, "        guard let _h = self.handle else {{ completion(.failure(.status(ModStatus.nullHandle.rawValue))); return }}");
+            base_args.push("_h".to_owned());
+        }
+        base_args.push("requestId".to_owned());
+        let invoke_throws = method
+            .params
+            .iter()
+            .any(|p| swift_param_encode_throws(&p.ty, spec));
         writeln!(out, "        let _tramp: @convention(c) (UnsafeMutableRawPointer?, UInt64, Int32, UnsafePointer<UInt8>?, Int) -> Void = {{ ctx, _, st, ptr, len in");
         writeln!(out, "            guard let ctx else {{ return }}");
-        writeln!(out, "            let b = Unmanaged<_AsyncBox>.fromOpaque(ctx).takeRetainedValue()");
-        writeln!(out, "            if len > 0 && ptr == nil {{ b.cb(.failure(.status(ModStatus.codec.rawValue))); return }}");
-        writeln!(out, "            if st < 0 {{ b.cb(.failure(.status(st))); return }}");
-        if ret.is_option_ok() {
-            writeln!(out, "            if st == ModStatus.okNone.rawValue {{ b.cb(.success(nil)); return }}");
-        }
-        writeln!(out, "            guard st == ModStatus.ok.rawValue else {{ b.cb(.failure(.status(ModStatus.codec.rawValue))); return }}");
+        writeln!(out, "            let b = DirectAsyncBox<{ok_ty}>.takeFromRaw(ctx)");
+        writeln!(out, "            if len < 0 || (len > 0 && ptr == nil) {{ b.resolve(.failure(.status(ModStatus.codec.rawValue))); return }}");
         writeln!(out, "            let _bytes: [UInt8] = (len > 0 && ptr != nil) ? Array(UnsafeBufferPointer(start: ptr!, count: len)) : []");
+        if ret.err == DirectErrKind::String {
+            writeln!(out, "            if st < 0 {{ if !_bytes.isEmpty && Utf8.isValid(_bytes) {{ b.resolve(.failure(.remote(String(decoding: _bytes, as: UTF8.self)))) }} else {{ b.resolve(.failure(.status(st))) }}; return }}");
+        } else {
+            writeln!(out, "            if st < 0 {{ b.resolve(.failure(.status(st))); return }}");
+        }
+        if ret.is_option_ok() {
+            writeln!(out, "            if st == ModStatus.okNone.rawValue {{");
+            writeln!(out, "                if len != 0 {{ b.resolve(.failure(.status(ModStatus.codec.rawValue))); return }}");
+            writeln!(out, "                b.resolve(.success(nil))");
+            writeln!(out, "                return");
+            writeln!(out, "            }}");
+        }
+        writeln!(out, "            guard st == ModStatus.ok.rawValue else {{ b.resolve(.failure(.status(ModStatus.codec.rawValue))); return }}");
         match &ret.ok {
-            DirectOkKind::Void => writeln!(out, "            b.cb(.success(()))"),
-            DirectOkKind::Str | DirectOkKind::OptStr => {
-                writeln!(out, "            guard Utf8.isValid(_bytes) else {{ b.cb(.failure(.status(ModStatus.codec.rawValue))); return }}");
-                writeln!(out, "            b.cb(.success(String(decoding: _bytes, as: UTF8.self)))");
+            DirectOkKind::Void => {
+                writeln!(out, "            guard len == 0 else {{ b.resolve(.failure(.status(ModStatus.codec.rawValue))); return }}");
+                writeln!(out, "            b.resolve(.success(()))");
             }
-            DirectOkKind::Bytes | DirectOkKind::OptBytes => writeln!(out, "            b.cb(.success(_bytes))"),
+            DirectOkKind::Str | DirectOkKind::OptStr => {
+                writeln!(out, "            guard Utf8.isValid(_bytes) else {{ b.resolve(.failure(.status(ModStatus.codec.rawValue))); return }}");
+                writeln!(out, "            b.resolve(.success(String(decoding: _bytes, as: UTF8.self)))");
+            }
+            DirectOkKind::Bytes | DirectOkKind::OptBytes => writeln!(out, "            b.resolve(.success(_bytes))"),
             DirectOkKind::Scalar(ty)
             | DirectOkKind::WireEncoded(ty)
             | DirectOkKind::OptPod { inner: ty, .. }
@@ -267,33 +287,43 @@ fn emit_swift_direct_client_method(
                 writeln!(out, "                let _v: {}", swift_type(ty));
                 emit_swift_wire_read(out, "                ", "_r", "_v", ty, spec, 0);
                 writeln!(out, "                try _r.requireEnd()");
-                writeln!(out, "                b.cb(.success(_v))");
-                writeln!(out, "            }} catch {{ b.cb(.failure(.status(ModStatus.codec.rawValue))) }}");
+                writeln!(out, "                b.resolve(.success(_v))");
+                writeln!(out, "            }} catch {{ b.resolve(.failure(.status(ModStatus.codec.rawValue))) }}");
             }
         }
         writeln!(out, "        }}");
-        let mut base_args = Vec::new();
-        if !m.stateless {
-            writeln!(out, "        guard let _h = self.handle else {{ _tramp(_box, requestId, ModStatus.nullHandle.rawValue, nil, 0); return }}");
-            base_args.push("_h".to_owned());
+        if invoke_throws {
+            writeln!(out, "        do {{");
         }
-        base_args.push("requestId".to_owned());
+        let ii = if invoke_throws { "            " } else { "        " };
         emit_swift_direct_invoke(
             out,
-            "        ",
+            ii,
             &method.params,
             base_args,
             spec,
-            false,
+            invoke_throws,
             false,
             false,
             |out, indent, mut call_args| {
+                writeln!(out, "{indent}let _box = DirectAsyncBox<{ok_ty}>(completion)");
+                writeln!(out, "{indent}let _rawCtx = _box.retainRaw()");
                 call_args.push("_tramp".to_owned());
-                call_args.push("_box".to_owned());
+                call_args.push("_rawCtx".to_owned());
                 writeln!(out, "{indent}let _st = {c_fn}({})", call_args.join(", "));
-                writeln!(out, "{indent}if _st < 0 {{ _tramp(_box, requestId, _st, nil, 0) }}");
+                writeln!(out, "{indent}_box.finishStart(rawCtx: _rawCtx, status: _st)");
             },
         );
+        if invoke_throws {
+            writeln!(out, "        }} catch {{ completion(.failure(.codec(\"direct async argument encode failed\"))) }}");
+        }
+        writeln!(out, "    }}");
+        writeln!(out, "    public func {mname_camel}Cancel(requestId: UInt64) {{");
+        if m.stateless {
+            writeln!(out, "        {c_fn}_cancel(requestId)");
+        } else {
+            writeln!(out, "        if let _h = self.handle {{ {c_fn}_cancel(_h, requestId) }}");
+        }
         writeln!(out, "    }}");
         return;
     }
@@ -306,9 +336,10 @@ fn emit_swift_direct_client_method(
     }
     if !ret.returns_status_i32() {
         let ret_decode_throws = match &ret.ok {
-            DirectOkKind::Scalar(ty) | DirectOkKind::OptPod { inner: ty, .. } => {
-                matches!(ty, HybridType::Enum(_) | HybridType::Struct(_))
+            DirectOkKind::Scalar(ty) => {
+                matches!(ty, HybridType::Enum(_) | HybridType::Struct(_) | HybridType::ModStatus | HybridType::Bool)
             }
+            DirectOkKind::OptPod { .. } => true,
             _ => false,
         };
         emit_swift_direct_invoke(
@@ -325,11 +356,18 @@ fn emit_swift_direct_client_method(
                     DirectOkKind::Void => writeln!(out, "{indent}{c_fn}({})", call_args.join(", ")),
                     DirectOkKind::Scalar(ty) => {
                         writeln!(out, "{indent}let _raw = {c_fn}({})", call_args.join(", "));
+                        if *ty == HybridType::Bool {
+                            writeln!(out, "{indent}guard _raw <= 1 else {{ throw DirectError.status(ModStatus.codec.rawValue) }}");
+                        }
                         writeln!(out, "{indent}return {}", swift_from_c_scalar("_raw", ty));
                     }
                     DirectOkKind::OptPod { inner, .. } => {
                         writeln!(out, "{indent}let _raw = {c_fn}({})", call_args.join(", "));
-                        writeln!(out, "{indent}if !_raw.is_some {{ return nil }}");
+                        writeln!(out, "{indent}guard _raw.is_some <= 1 else {{ throw DirectError.status(ModStatus.codec.rawValue) }}");
+                        writeln!(out, "{indent}if _raw.is_some == 0 {{ return nil }}");
+                        if *inner == HybridType::Bool {
+                            writeln!(out, "{indent}guard _raw.value <= 1 else {{ throw DirectError.status(ModStatus.codec.rawValue) }}");
+                        }
                         writeln!(out, "{indent}return {}", swift_from_c_scalar("_raw.value", inner));
                     }
                     _ => {}
@@ -453,20 +491,11 @@ fn emit_swift_direct_invoke(
         let try_kw = if inner_throws { "try " } else { "" };
         match classify_direct_param(&p.ty, spec) {
             DirectParamKind::Scalar => {
-                if matches!(p.ty, HybridType::Struct(_)) {
-                    if can_throw {
-                        args.push(swift_to_c_scalar(&pn, &p.ty));
-                    } else {
-                        writeln!(out, "{cur_indent}let _p{idx} = (try? {pn}.toAbi()) ?? {}", swift_c_zero(&p.ty));
-                        args.push(format!("_p{idx}"));
-                    }
-                } else {
-                    args.push(swift_to_c_scalar(&pn, &p.ty));
-                }
+                args.push(swift_to_c_scalar(&pn, &p.ty));
             }
             DirectParamKind::OptPod { suffix, inner } => {
                 writeln!(out, "{cur_indent}var _opt{idx} = NveHybridOpt{suffix}()");
-                writeln!(out, "{cur_indent}if let _v{idx} = {pn} {{ _opt{idx}.is_some = true; _opt{idx}.value = {} }}", if can_throw { swift_to_c_scalar(&format!("_v{idx}"), &inner) } else if matches!(inner, HybridType::Struct(_)) { format!("(try? {}) ?? {}", swift_to_c_scalar(&format!("_v{idx}"), &inner).trim_start_matches("try "), swift_c_zero(&inner)) } else { swift_to_c_scalar(&format!("_v{idx}"), &inner) });
+                writeln!(out, "{cur_indent}if let _v{idx} = {pn} {{ _opt{idx}.is_some = 1; _opt{idx}.value = {} }}", swift_to_c_scalar(&format!("_v{idx}"), &inner));
                 args.push(format!("_opt{idx}"));
             }
             DirectParamKind::Str => {
@@ -506,13 +535,7 @@ fn emit_swift_direct_invoke(
             }
             DirectParamKind::WireEncoded => {
                 writeln!(out, "{cur_indent}var _w{idx} = WireWriter()");
-                if can_throw || !swift_wire_write_can_throw(&p.ty) {
-                    emit_swift_wire_write(out, &cur_indent, &format!("_w{idx}"), &pn, &p.ty, spec, 0);
-                } else {
-                    writeln!(out, "{cur_indent}do {{");
-                    emit_swift_wire_write(out, &format!("{cur_indent}    "), &format!("_w{idx}"), &pn, &p.ty, spec, 0);
-                    writeln!(out, "{cur_indent}}} catch {{}}");
-                }
+                emit_swift_wire_write(out, &cur_indent, &format!("_w{idx}"), &pn, &p.ty, spec, 0);
                 writeln!(out, "{cur_indent}{ret_kw}{try_kw}_w{idx}.bytes.withUnsafeBufferPointer {{ _b{idx} in");
                 cur_indent.push_str("    ");
                 closes.push(cur_indent.len() - 4);

@@ -47,7 +47,7 @@ pub(super) fn emit_swift_client_method(
             };
             writeln!(
                 out,
-                "        let {arg} = {try_}{pname}.map {{ _nveSome in NveHybridOpt{suffix}(is_some: true, value: {value}) }} ?? NveHybridOpt{suffix}(is_some: false, value: {zero})"
+                "        let {arg} = {try_}{pname}.map {{ _nveSome in NveHybridOpt{suffix}(is_some: 1, value: {value}) }} ?? NveHybridOpt{suffix}(is_some: 0, value: {zero})"
             );
             call_args.push(arg);
             continue;
@@ -220,7 +220,7 @@ fn emit_swift_return_decode(
             writeln!(out, "{indent}return try DynamicValue(bytes: self.takeBytes({var}))");
         }
         HybridType::Optional(inner) if ty.optional_pod_suffix(spec).is_some() => {
-            writeln!(out, "{indent}guard {var}.is_some else {{ return nil }}");
+            writeln!(out, "{indent}guard {var}.is_some != 0 else {{ return nil }}");
             match inner.as_ref() {
                 HybridType::Enum(e) => writeln!(out, "{indent}return try {e}.decode({var}.value)"),
                 HybridType::Struct(s) => {

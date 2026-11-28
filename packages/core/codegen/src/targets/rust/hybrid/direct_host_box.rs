@@ -46,13 +46,24 @@ pub(super) fn emit_box_host_ops(
         out,
         "pub fn box_{snake}_host_ops<B: {trait_bound}>(backend: ::std::sync::Arc<B>) -> nve_abi::OwnedHostOps<{ops}> {{"
     );
+    let boxed_ctx_ty = if has_async {
+        "::std::sync::Arc<_NveBoxedHost<B>>"
+    } else {
+        "::std::sync::Arc<B>"
+    };
+    if has_async {
+        writeln!(out, "    struct _NveBoxedHost<B> {{");
+        writeln!(out, "        backend: ::std::sync::Arc<B>,");
+        writeln!(out, "        active_ids: ::std::sync::Mutex<::std::collections::HashMap<u64, u64>>,");
+        writeln!(out, "    }}");
+    }
     writeln!(
         out,
         "    unsafe fn _nve_drop_ctx<B: {trait_bound}>(ctx: *mut ::core::ffi::c_void) {{"
     );
     writeln!(
         out,
-        "        ::core::mem::drop(unsafe {{ ::std::boxed::Box::from_raw(ctx.cast::<::std::sync::Arc<B>>()) }});"
+        "        ::core::mem::drop(unsafe {{ ::std::boxed::Box::from_raw(ctx.cast::<{boxed_ctx_ty}>()) }});"
     );
     writeln!(out, "    }}");
 
@@ -90,7 +101,6 @@ pub(super) fn emit_box_host_ops(
             "    unsafe extern \"C\" fn _nve_op_{mn}<B: {trait_bound}>({}) -> i32 {{",
             params.join(", ")
         );
-        writeln!(out, "        let _ = _nve_surface.canonicalize();");
         writeln!(
             out,
             "        if _nve_host_ctx.is_null() {{ return nve_abi::NveModStatus::NullHandle.as_i32(); }}"
@@ -99,10 +109,18 @@ pub(super) fn emit_box_host_ops(
             out,
             "        let _nve_caught = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{"
         );
-        writeln!(
-            out,
-            "            let _nve_backend = unsafe {{ &*_nve_host_ctx.cast::<::std::sync::Arc<B>>() }};"
-        );
+        if has_async {
+            writeln!(
+                out,
+                "            let _nve_holder = unsafe {{ &*_nve_host_ctx.cast::<::std::sync::Arc<_NveBoxedHost<B>>>() }};"
+            );
+            writeln!(out, "            let _nve_backend = &_nve_holder.backend;");
+        } else {
+            writeln!(
+                out,
+                "            let _nve_backend = unsafe {{ &*_nve_host_ctx.cast::<::std::sync::Arc<B>>() }};"
+            );
+        }
         let mut args = Vec::new();
         for (idx, p) in method.params.iter().enumerate() {
             let a = emit_rust_direct_param_decode(
@@ -118,21 +136,28 @@ pub(super) fn emit_box_host_ops(
         }
         if method.is_async {
             writeln!(out, "            let ::core::option::Option::Some(_nve_done_fn) = _nve_on_done else {{ return nve_abi::NveModStatus::InvalidArg.as_i32(); }};");
-            writeln!(out, "            struct _NveHostAsyncSender {{ done: nve_abi::NveAsyncBytesDone, ctx: usize, req: u64, sent: bool }}");
-            writeln!(out, "            impl _NveHostAsyncSender {{ fn send(&mut self, status: i32, bytes: &[u8]) {{ if !self.sent {{ self.sent = true; let _ = unsafe {{ nve_abi::invoke_async_bytes_done(::core::option::Option::Some(self.done), self.ctx as *mut ::core::ffi::c_void, self.req, status, bytes) }}; }} }} }}");
-            writeln!(out, "            impl ::core::ops::Drop for _NveHostAsyncSender {{ fn drop(&mut self) {{ if !self.sent {{ self.send(nve_abi::NveModStatus::Cancelled.as_i32(), &[]); }} }} }}");
-            writeln!(out, "            let mut _nve_sender = _NveHostAsyncSender {{ done: _nve_done_fn, ctx: _nve_done_ctx as usize, req: _nve_request_id, sent: false }};");
+            writeln!(out, "            let (mut _nve_sender, _nve_scope) = nve_abi::DirectAsyncSender::new(_nve_done_fn, _nve_done_ctx, _nve_request_id);");
+            writeln!(out, "            let _nve_holder_cb = ::std::sync::Arc::clone(_nve_holder);");
+            writeln!(out, "            let _nve_finished = ::std::sync::Arc::new(::core::sync::atomic::AtomicBool::new(false));");
+            writeln!(out, "            let _nve_finished_cb = ::std::sync::Arc::clone(&_nve_finished);");
             let ret_ty = rust_owned_type(&method.return_type);
             writeln!(out, "            let _nve_cb = ::std::boxed::Box::new(move |_nve_res: {ret_ty}| {{");
+            writeln!(out, "                {{ let mut _nve_m = _nve_holder_cb.active_ids.lock().unwrap_or_else(|e| e.into_inner()); _nve_finished_cb.store(true, ::core::sync::atomic::Ordering::Release); _nve_m.remove(&_nve_request_id); }}");
             emit_async_send_result(out, "                ", "_nve_sender", "_nve_res", &ret);
             writeln!(out, "            }});");
             args.push("_nve_cb".to_owned());
+            writeln!(out, "            let _nve_call = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
             writeln!(
                 out,
-                "            let _ = <B as {pascal}AsyncBackend>::{mn}(_nve_backend.as_ref(), {});",
+                "                if let ::core::option::Option::Some(_nve_bid) = <B as {pascal}AsyncBackend>::{mn}(_nve_backend.as_ref(), {}) {{",
                 args.join(", ")
             );
-            writeln!(out, "            nve_abi::NveModStatus::Ok.as_i32()");
+            writeln!(out, "                    let mut _nve_m = _nve_holder.active_ids.lock().unwrap_or_else(|e| e.into_inner());");
+            writeln!(out, "                    if !_nve_finished.load(::core::sync::atomic::Ordering::Acquire) {{ _nve_m.insert(_nve_request_id, _nve_bid); }}");
+            writeln!(out, "                }}");
+            writeln!(out, "                nve_abi::NveModStatus::Ok.as_i32()");
+            writeln!(out, "            }}));");
+            writeln!(out, "            _nve_scope.finish(_nve_call)");
         } else {
             let call = if args.is_empty() {
                 format!("<B as {pascal}Backend>::{mn}(_nve_backend.as_ref())")
@@ -161,19 +186,30 @@ pub(super) fn emit_box_host_ops(
 
     if has_async {
         writeln!(out, "    unsafe extern \"C\" fn _nve_op_cancel<B: {trait_bound}>(_nve_host_ctx: *mut ::core::ffi::c_void, _nve_surface: nve_abi::SurfaceToken, _nve_request_id: u64) {{");
-        writeln!(out, "        let _ = _nve_surface.canonicalize();");
         writeln!(out, "        if _nve_host_ctx.is_null() {{ return; }}");
         writeln!(out, "        let _ = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
-        writeln!(out, "            let _nve_backend = unsafe {{ &*_nve_host_ctx.cast::<::std::sync::Arc<B>>() }};");
-        writeln!(out, "            <B as {pascal}AsyncBackend>::cancel(_nve_backend.as_ref(), _nve_request_id);");
+        writeln!(out, "            let _nve_holder = unsafe {{ &*_nve_host_ctx.cast::<::std::sync::Arc<_NveBoxedHost<B>>>() }};");
+        writeln!(out, "            let _nve_bid = _nve_holder.active_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&_nve_request_id).unwrap_or(_nve_request_id);");
+        writeln!(out, "            <B as {pascal}AsyncBackend>::cancel(_nve_holder.backend.as_ref(), _nve_bid);");
         writeln!(out, "        }}));");
         writeln!(out, "    }}");
     }
 
-    writeln!(
-        out,
-        "    let _nve_ctx = ::std::boxed::Box::into_raw(::std::boxed::Box::new(backend)).cast::<::core::ffi::c_void>();"
-    );
+    if has_async {
+        writeln!(
+            out,
+            "    let _nve_boxed = ::std::sync::Arc::new(_NveBoxedHost {{ backend, active_ids: ::std::sync::Mutex::new(::std::collections::HashMap::new()) }});"
+        );
+        writeln!(
+            out,
+            "    let _nve_ctx = ::std::boxed::Box::into_raw(::std::boxed::Box::new(_nve_boxed)).cast::<::core::ffi::c_void>();"
+        );
+    } else {
+        writeln!(
+            out,
+            "    let _nve_ctx = ::std::boxed::Box::into_raw(::std::boxed::Box::new(backend)).cast::<::core::ffi::c_void>();"
+        );
+    }
     writeln!(out, "    let _nve_ops = {ops} {{");
     writeln!(out, "        abi_version: nve_abi::NVE_DIRECT_ABI_VERSION,");
     writeln!(out, "        struct_size: ::core::mem::size_of::<{ops}>() as u32,");

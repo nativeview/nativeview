@@ -159,10 +159,7 @@ fn emit_direct_client(
 
     if has_async {
         writeln!(out, "enum _Nve{pascal}AsyncRoute {{");
-        writeln!(out, "    Static {{");
-        writeln!(out, "        next_id: ::core::sync::atomic::AtomicU64,");
-        writeln!(out, "        guards: ::std::sync::Mutex<::std::vec::Vec<(u64, nve_abi::AsyncBytesDoneGuard<::std::boxed::Box<dyn ::core::ops::FnOnce(u64, i32, {RESULT}<&[u8], nve_abi::BytesSinkError>) + ::core::marker::Send>>)>>,");
-        writeln!(out, "    }},");
+        writeln!(out, "    Static,");
         writeln!(out, "    Env {{");
         writeln!(out, "        env: nve_abi::NveDirectHostEnv,");
         writeln!(out, "        local_async: ::std::sync::Arc<nve_abi::LocalAsyncTable>,");
@@ -173,6 +170,7 @@ fn emit_direct_client(
 
     writeln!(out, "pub struct {client} {{");
     writeln!(out, "    ops: *const {ops},");
+    writeln!(out, "    _keep_alive: ::core::option::Option<nve_abi::HostOpsKeepAlive>,");
     writeln!(out, "    surface: nve_abi::SurfaceToken,");
     if has_async {
         writeln!(out, "    async_route: _Nve{pascal}AsyncRoute,");
@@ -186,11 +184,10 @@ fn emit_direct_client(
     writeln!(out, "impl {client} {{");
     writeln!(out, "    fn validate_ops(ops: *const {ops}) -> bool {{");
     writeln!(out, "        if ops.is_null() || !ops.is_aligned() {{ return false; }}");
-    writeln!(out, "        let _nve_o = unsafe {{ &*ops }};");
-    writeln!(out, "        _nve_o.abi_version == nve_abi::NVE_DIRECT_ABI_VERSION");
-    writeln!(out, "            && (_nve_o.struct_size as usize) >= ::core::mem::size_of::<{ops}>()");
-    writeln!(out, "            && _nve_o.interface_id == nve_abi::InterfaceId({svc_const}.0)");
-    writeln!(out, "            && _nve_o.schema_hash == {hash_const}");
+    writeln!(
+        out,
+        "        unsafe {{ nve_abi::DirectOpsHeader::validate_prefix(ops.cast(), nve_abi::InterfaceId({svc_const}.0), {hash_const}, ::core::mem::size_of::<{ops}>()) }}"
+    );
     writeln!(out, "    }}");
     writeln!(out);
     writeln!(
@@ -200,28 +197,69 @@ fn emit_direct_client(
     writeln!(out, "        if !Self::validate_ops(ops) {{ return ::core::option::Option::None; }}");
     writeln!(out, "        ::core::option::Option::Some(Self {{");
     writeln!(out, "            ops,");
+    writeln!(out, "            _keep_alive: ::core::option::Option::None,");
     writeln!(out, "            surface: surface.canonicalize(),");
     if has_async {
-        writeln!(out, "            async_route: _Nve{pascal}AsyncRoute::Static {{ next_id: ::core::sync::atomic::AtomicU64::new(1), guards: ::std::sync::Mutex::new(::std::vec::Vec::new()) }},");
+        writeln!(out, "            async_route: _Nve{pascal}AsyncRoute::Static,");
     }
     writeln!(out, "        }})");
     writeln!(out, "    }}");
     writeln!(out);
     writeln!(
         out,
+        "    /// Safely constructs a client pinned to an owned Rust host-ops table (zero raw pointers)."
+    );
+    writeln!(
+        out,
+        "    pub fn from_owned_ops(owned: &nve_abi::OwnedHostOps<{ops}>, surface: nve_abi::SurfaceToken) -> ::core::option::Option<Self> {{"
+    );
+    writeln!(out, "        let (_nve_ptr, _nve_ka) = owned.lease().into_parts();");
+    writeln!(out, "        if !Self::validate_ops(_nve_ptr) {{ return ::core::option::Option::None; }}");
+    writeln!(out, "        ::core::option::Option::Some(Self {{");
+    writeln!(out, "            ops: _nve_ptr,");
+    writeln!(out, "            _keep_alive: ::core::option::Option::Some(_nve_ka),");
+    writeln!(out, "            surface: surface.canonicalize(),");
+    if has_async {
+        writeln!(out, "            async_route: _Nve{pascal}AsyncRoute::Static,");
+    }
+    writeln!(out, "        }})");
+    writeln!(out, "    }}");
+    writeln!(out);
+    writeln!(
+        out,
+        "    /// Resolves from the process-global registry with a ref-counted keep-alive lease."
+    );
+    writeln!(
+        out,
+        "    /// Hot-reloaded `cdylib` apps must use [`Self::from_env`] instead of `from_global`."
+    );
+    writeln!(
+        out,
         "    pub fn from_global(surface: nve_abi::SurfaceToken) -> ::core::option::Option<Self> {{"
     );
     writeln!(
         out,
-        "        let _nve_ptr = nve_abi::DirectHostRegistry::global().get::<{ops}>(nve_abi::InterfaceId({svc_const}.0), {hash_const})?;"
+        "        let (_nve_ptr, _nve_ka) = nve_abi::DirectHostRegistry::global().acquire::<{ops}>(nve_abi::InterfaceId({svc_const}.0), {hash_const})?.into_parts();"
     );
-    writeln!(out, "        unsafe {{ Self::from_static_ops(_nve_ptr, surface) }}");
+    writeln!(out, "        if !Self::validate_ops(_nve_ptr) {{ return ::core::option::Option::None; }}");
+    writeln!(out, "        ::core::option::Option::Some(Self {{");
+    writeln!(out, "            ops: _nve_ptr,");
+    writeln!(out, "            _keep_alive: ::core::option::Option::Some(_nve_ka),");
+    writeln!(out, "            surface: surface.canonicalize(),");
+    if has_async {
+        writeln!(out, "            async_route: _Nve{pascal}AsyncRoute::Static,");
+    }
+    writeln!(out, "        }})");
     writeln!(out, "    }}");
     writeln!(out);
     let la_arg = if has_async { "local_async" } else { "_local_async" };
     writeln!(
         out,
-        "    pub fn from_env(env: nve_abi::NveDirectHostEnv, {la_arg}: ::std::sync::Arc<nve_abi::LocalAsyncTable>) -> ::core::option::Option<Self> {{"
+        "    /// # Safety\n    /// `env` must be a valid [`nve_abi::NveDirectHostEnv`] bound to the active host runtime for\n    /// at least the lifetime of the returned client."
+    );
+    writeln!(
+        out,
+        "    pub unsafe fn from_env(env: nve_abi::NveDirectHostEnv, {la_arg}: ::std::sync::Arc<nve_abi::LocalAsyncTable>) -> ::core::option::Option<Self> {{"
     );
     writeln!(
         out,
@@ -230,6 +268,7 @@ fn emit_direct_client(
     writeln!(out, "        if !Self::validate_ops(_nve_ops) {{ return ::core::option::Option::None; }}");
     writeln!(out, "        ::core::option::Option::Some(Self {{");
     writeln!(out, "            ops: _nve_ops,");
+    writeln!(out, "            _keep_alive: ::core::option::Option::None,");
     writeln!(out, "            surface: env.surface.canonicalize(),");
     if has_async {
         writeln!(out, "            async_route: _Nve{pascal}AsyncRoute::Env {{ env, local_async }},");
@@ -255,11 +294,13 @@ fn emit_direct_client(
         writeln!(out, "    fn cancel(&self, request_id: u64) {{");
         writeln!(out, "        let _nve_ops = unsafe {{ &*self.ops }};");
         writeln!(out, "        match &self.async_route {{");
-        writeln!(out, "            _Nve{pascal}AsyncRoute::Env {{ env, .. }} => {{ if let ::core::option::Option::Some(_nve_c) = env.cancel_async_slot {{ let _ = unsafe {{ _nve_c(env.env_ctx, request_id) }}; }} }}");
-        writeln!(out, "            _Nve{pascal}AsyncRoute::Static {{ guards, .. }} => {{");
+        writeln!(out, "            _Nve{pascal}AsyncRoute::Env {{ env, local_async }} => {{");
+        writeln!(out, "                if let ::core::option::Option::Some(_nve_c) = env.cancel_async_slot {{ let _ = unsafe {{ _nve_c(env.env_ctx, request_id) }}; }}");
+        writeln!(out, "                let _ = local_async.remove_by_slab_id(request_id);");
+        writeln!(out, "            }}");
+        writeln!(out, "            _Nve{pascal}AsyncRoute::Static => {{");
         writeln!(out, "                if let ::core::option::Option::Some(_nve_c) = _nve_ops.cancel {{ unsafe {{ _nve_c(_nve_ops.host_ctx, self.surface, request_id) }}; }}");
-        writeln!(out, "                let mut _nve_g = guards.lock().unwrap_or_else(|e| e.into_inner());");
-        writeln!(out, "                for (_nve_id, _nve_guard) in _nve_g.iter() {{ if *_nve_id == request_id {{ let _ = _nve_guard.cancel(); }} }}");
+        writeln!(out, "                let _ = nve_abi::DirectStaticAsyncHub::global().cancel(request_id);");
         writeln!(out, "            }}");
         writeln!(out, "        }}");
         writeln!(out, "    }}");
@@ -364,9 +405,10 @@ fn emit_direct_client_sync_method(
         }
     }
 
-    // Encode any WireEncoded params into a Vec (rare on sync host ops; stack-first for 1 param).
+    // Encode any WireEncoded params stack-first (0 alloc <= 512 bytes, spills seamlessly to Vec).
     for (idx, pn, ty) in &wire_params {
-        writeln!(out, "        let mut _nve_wb_{idx} = nve_abi::codec::ByteWriter::new();");
+        writeln!(out, "        let mut _nve_sb_{idx} = [0u8; 512];");
+        writeln!(out, "        let mut _nve_wb_{idx} = nve_abi::codec::StackWriter::new(&mut _nve_sb_{idx});");
         writeln!(out, "        let _nve_enc_{idx} = (|| -> {RESULT}<(), nve_abi::codec::CodecError> {{");
         writeln!(out, "            let _nve_wr_{idx} = &mut _nve_wb_{idx};");
         emit_wire_encode_stmt(out, "            ", &format!("_nve_wr_{idx}"), pn, ty, ValAccess::Param);
@@ -524,7 +566,8 @@ fn emit_direct_client_async_method(
                 call_args.push(format!("_nve_len_{idx}"));
             }
             DirectParamKind::WireEncoded => {
-                writeln!(out, "        let mut _nve_wb_{idx} = nve_abi::codec::ByteWriter::new();");
+                writeln!(out, "        let mut _nve_sb_{idx} = [0u8; 512];");
+                writeln!(out, "        let mut _nve_wb_{idx} = nve_abi::codec::StackWriter::new(&mut _nve_sb_{idx});");
                 writeln!(out, "        let _nve_enc_{idx} = (|| -> {RESULT}<(), nve_abi::codec::CodecError> {{");
                 writeln!(out, "            let _nve_wr_{idx} = &mut _nve_wb_{idx};");
                 emit_wire_encode_stmt(out, "            ", &format!("_nve_wr_{idx}"), &pn, &p.ty, ValAccess::Param);
@@ -553,34 +596,33 @@ fn emit_direct_client_async_method(
     writeln!(out, "                }}));");
     writeln!(out, "                let _nve_req_id = unsafe {{ _nve_alloc(env.env_ctx, self.surface, _nve_local_id, _nve_ops.cancel, _nve_ops.host_ctx) }};");
     writeln!(out, "                if _nve_req_id == 0 {{ let _ = local_async.complete(_nve_local_id, nve_abi::NveModStatus::InternalError.as_i32(), &[]); return ::core::option::Option::None; }}");
+    writeln!(out, "                local_async.bind_slab_id(_nve_local_id, _nve_req_id);");
     writeln!(out, "                let _nve_done_ctx = ::core::ptr::null_mut();");
     writeln!(out, "                let _nve_rc = unsafe {{ _nve_fn({}) }};", call_args.join(", "));
-    writeln!(out, "                if _nve_rc < 0 {{");
+    writeln!(out, "                if _nve_rc != 0 {{");
+    writeln!(out, "                    let _nve_err_st = if _nve_rc < 0 {{ _nve_rc }} else {{ nve_abi::NveModStatus::Codec.as_i32() }};");
     writeln!(out, "                    if let ::core::option::Option::Some(_nve_c) = env.cancel_async_slot {{ let _ = unsafe {{ _nve_c(env.env_ctx, _nve_req_id) }}; }}");
-    writeln!(out, "                    let _ = local_async.complete(_nve_local_id, _nve_rc, &[]);");
+    writeln!(out, "                    let _ = local_async.complete(_nve_local_id, _nve_err_st, &[]);");
     writeln!(out, "                    return ::core::option::Option::None;");
     writeln!(out, "                }}");
     writeln!(out, "                ::core::option::Option::Some(_nve_req_id)");
     writeln!(out, "            }}");
-    // Static mode (direct AsyncBytesDoneGuard from nve-abi)
-    writeln!(out, "            _Nve{pascal}AsyncRoute::Static {{ next_id, guards }} => {{");
-    writeln!(out, "                let _nve_req_id = next_id.fetch_add(1, ::core::sync::atomic::Ordering::Relaxed);");
-    writeln!(out, "                let _nve_guard = nve_abi::into_async_bytes_done(::std::boxed::Box::new(move |_nve_id: u64, _nve_st: i32, _nve_payload: {RESULT}<&[u8], nve_abi::BytesSinkError>| {{");
+    // Static mode (generation-tagged integer-ID DirectStaticAsyncHub; ZERO raw pointers across FFI!)
+    writeln!(out, "            _Nve{pascal}AsyncRoute::Static => {{");
+    writeln!(out, "                let _nve_req_id = nve_abi::DirectStaticAsyncHub::global().alloc(::std::boxed::Box::new(move |_nve_id: u64, _nve_st: i32, _nve_payload: {RESULT}<&[u8], nve_abi::BytesSinkError>| {{");
     if ret.err == DirectErrKind::String {
         writeln!(out, "                    if _nve_st < 0 {{ let _nve_msg = match _nve_payload {{ {RESULT}::Ok(_nve_b) if !_nve_b.is_empty() => ::std::string::String::from_utf8_lossy(_nve_b).into_owned(), _ => nve_abi::NveModStatus::from_i32(_nve_st).or_codec_err().to_string() }}; on_done({RESULT}::Err(_nve_msg)); return; }}");
     }
     writeln!(out, "                    let _nve_res = nve_abi::{helper}(_nve_st, _nve_payload, |_nve_b| {decode_body}, {map_status_fn}, || {codec_e});");
     writeln!(out, "                    on_done(_nve_res);");
-    writeln!(out, "                }}) as ::std::boxed::Box<dyn ::core::ops::FnOnce(u64, i32, {RESULT}<&[u8], nve_abi::BytesSinkError>) + ::core::marker::Send>);");
-    writeln!(out, "                let (_nve_done_cb, _nve_done_ctx) = _nve_guard.as_raw();");
-    writeln!(out, "                {{");
-    writeln!(out, "                    let mut _nve_g = guards.lock().unwrap_or_else(|e| e.into_inner());");
-    writeln!(out, "                    if _nve_g.len() > 64 {{ _nve_g.retain(|(_, g)| !g.is_completed()); }}");
-    writeln!(out, "                    _nve_g.push((_nve_req_id, _nve_guard));");
-    writeln!(out, "                }}");
+    writeln!(out, "                }}));");
+    writeln!(out, "                if _nve_req_id == 0 {{ return ::core::option::Option::None; }}");
+    writeln!(out, "                let _nve_done_cb: nve_abi::NveAsyncBytesDone = nve_abi::direct_static_async_done;");
+    writeln!(out, "                let _nve_done_ctx = ::core::ptr::null_mut();");
     writeln!(out, "                let _nve_rc = unsafe {{ _nve_fn({}) }};", call_args.join(", "));
-    writeln!(out, "                if _nve_rc < 0 {{");
-    writeln!(out, "                    unsafe {{ _nve_done_cb(_nve_done_ctx, _nve_req_id, _nve_rc, ::core::ptr::null(), 0); }}");
+    writeln!(out, "                if _nve_rc != 0 {{");
+    writeln!(out, "                    let _nve_err_st = if _nve_rc < 0 {{ _nve_rc }} else {{ nve_abi::NveModStatus::Codec.as_i32() }};");
+    writeln!(out, "                    let _ = nve_abi::DirectStaticAsyncHub::global().complete(_nve_req_id, _nve_err_st, {RESULT}::Ok(&[]));");
     writeln!(out, "                    return ::core::option::Option::None;");
     writeln!(out, "                }}");
     writeln!(out, "                ::core::option::Option::Some(_nve_req_id)");

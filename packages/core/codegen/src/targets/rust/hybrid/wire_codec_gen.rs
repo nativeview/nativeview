@@ -5,7 +5,7 @@ use crate::schema::hybrid::{HybridFileSpec, HybridType};
 use crate::targets::direct_model::fixed_wire_size;
 use crate::writer::CodeWriter;
 
-use super::type_map::{RESULT, rust_owned_type};
+use super::type_map::RESULT;
 
 /// How an expression being encoded is held in Rust scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,6 +131,18 @@ pub(super) fn wire_decode_expr(
     spec: &HybridFileSpec,
     borrow_leaf: bool,
 ) -> String {
+    wire_decode_expr_with_prefix(r, ty, spec, borrow_leaf, "")
+}
+
+/// Like [`wire_decode_expr`], prefixing user-defined struct/enum names with `ty_prefix` (e.g.
+/// `"$crate::"` or `"super::"`) without substring replacement.
+pub(super) fn wire_decode_expr_with_prefix(
+    r: &str,
+    ty: &HybridType,
+    spec: &HybridFileSpec,
+    borrow_leaf: bool,
+    ty_prefix: &str,
+) -> String {
     match ty {
         HybridType::Void => "()".to_owned(),
         HybridType::Bool => format!("{r}.read_bool()?"),
@@ -160,25 +172,26 @@ pub(super) fn wire_decode_expr(
         HybridType::Bytes => {
             format!("{r}.read_bytes(nve_abi::codec::DEFAULT_MAX_BYTES)?.to_vec()")
         }
-        HybridType::Enum(name) | HybridType::Struct(name) => format!("{name}::decode_wire({r})?"),
+        HybridType::Enum(name) | HybridType::Struct(name) => {
+            format!("{ty_prefix}{name}::decode_wire({r})?")
+        }
         HybridType::Optional(inner) => {
-            let inner_expr = wire_decode_expr("_nve_ir", inner, spec, false);
+            let inner_expr = wire_decode_expr_with_prefix("_nve_ir", inner, spec, false, ty_prefix);
             format!(
                 "{r}.read_opt(|_nve_ir| {RESULT}::<_, nve_abi::codec::CodecError>::Ok({inner_expr}))?"
             )
         }
         HybridType::Vec(inner) => {
             let min_bytes = wire_min_bytes(inner, spec);
-            let inner_expr = wire_decode_expr("_nve_ir", inner, spec, false);
+            let inner_expr = wire_decode_expr_with_prefix("_nve_ir", inner, spec, false, ty_prefix);
             format!(
                 "{r}.read_vec(nve_abi::codec::DEFAULT_MAX_ITEMS, {min_bytes}, |_nve_ir| {RESULT}::<_, nve_abi::codec::CodecError>::Ok({inner_expr}))?"
             )
         }
         HybridType::FixedArray { elem, len } => {
-            let elem_ty = rust_owned_type(elem);
-            let inner_expr = wire_decode_expr(r, elem, spec, false);
+            let inner_expr = wire_decode_expr_with_prefix("_nve_ir", elem, spec, false, ty_prefix);
             format!(
-                "{{ let mut _nve_arr: ::std::vec::Vec<{elem_ty}> = ::std::vec::Vec::with_capacity({len}); for _ in 0..{len} {{ _nve_arr.push({inner_expr}); }} <[{elem_ty}; {len}] as ::core::convert::TryFrom<::std::vec::Vec<{elem_ty}>>>::try_from(_nve_arr).map_err(|_| nve_abi::codec::CodecError::Truncated {{ needed: {len}, remaining: 0 }})? }}"
+                "nve_abi::read_fixed_array::<_, {len}>({r}, |_nve_ir| {RESULT}::<_, nve_abi::codec::CodecError>::Ok({inner_expr}))?"
             )
         }
         _ => "()".to_owned(),
@@ -192,9 +205,19 @@ pub(super) fn wire_decode_exact_expr(
     ty: &HybridType,
     spec: &HybridFileSpec,
 ) -> String {
-    let inner = wire_decode_expr("_nve_r", ty, spec, false);
+    wire_decode_exact_expr_with_prefix(bytes_expr, ty, spec, "")
+}
+
+/// Like [`wire_decode_exact_expr`], prefixing user-defined struct/enum names with `ty_prefix`.
+pub(super) fn wire_decode_exact_expr_with_prefix(
+    bytes_expr: &str,
+    ty: &HybridType,
+    spec: &HybridFileSpec,
+    ty_prefix: &str,
+) -> String {
+    let inner = wire_decode_expr_with_prefix("_nve_r", ty, spec, false, ty_prefix);
     format!(
         "(|| -> {RESULT}<{}, nve_abi::codec::CodecError> {{ let mut _nve_rb = nve_abi::codec::ByteReader::new({bytes_expr}); let _nve_r = &mut _nve_rb; let _nve_v = {inner}; _nve_rb.finish()?; {RESULT}::Ok(_nve_v) }})()",
-        rust_owned_type(ty)
+        super::type_map::rust_owned_type_with_prefix(ty, ty_prefix)
     )
 }

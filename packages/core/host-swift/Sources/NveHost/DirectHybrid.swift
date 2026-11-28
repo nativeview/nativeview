@@ -1,5 +1,7 @@
 /// Direct-First Hybrid FFI Swift 6 runtime prelude (`ModStatus`, `DirectError`, `HybridRawEnum`,
-/// and strict single-shot `DirectBytesSinkCollector`).
+/// single-shot `DirectAsyncBox`, and strict single-shot `DirectBytesSinkCollector`).
+
+import Foundation
 
 /// Signed status codes returned by Direct-First Hybrid FFI functions (`NveModStatus`, `#[repr(i32)]`).
 public enum ModStatus: Int32, Hashable, Sendable {
@@ -19,6 +21,13 @@ public enum ModStatus: Int32, Hashable, Sendable {
 
     public static func fromCode(_ raw: Int32) -> ModStatus {
         ModStatus(rawValue: raw) ?? .internalError
+    }
+
+    public static func decodeRaw(_ raw: Int32) throws(DirectError) -> ModStatus {
+        guard let value = ModStatus(rawValue: raw) else {
+            throw .invalidEnum("ModStatus", Int64(raw))
+        }
+        return value
     }
 }
 
@@ -49,8 +58,61 @@ extension HybridRawEnum {
     }
 }
 
-/// Strict single-shot receiver for C `NveBytesSink` callbacks enforcing Delta 2.1.
-public final class DirectBytesSinkCollector: @unchecked Sendable {
+/// Thread-safe, single-shot async completion owner for Swift 6 direct-FFI clients.
+/// Prevents double-release, double-delivery, and memory leaks across synchronous completion,
+/// background-thread completion, and non-zero (`< 0` or invalid `> 0`) start return codes.
+public final class DirectAsyncBox<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cb: (@Sendable (Result<T, DirectError>) -> Void)?
+    private var rawConsumed = false
+
+    public init(_ completion: @escaping @Sendable (Result<T, DirectError>) -> Void) {
+        self.cb = completion
+    }
+
+    /// Retains `self` as an opaque pointer to pass into C `done_ctx`.
+    public func retainRaw() -> UnsafeMutableRawPointer {
+        Unmanaged.passRetained(self).toOpaque()
+    }
+
+    /// Consumes the retained C `done_ctx` reference at most once inside the `@convention(c)` trampoline.
+    public static func takeFromRaw(_ ctx: UnsafeMutableRawPointer) -> DirectAsyncBox<T> {
+        let box = Unmanaged<DirectAsyncBox<T>>.fromOpaque(ctx).takeRetainedValue()
+        box.lock.lock()
+        box.rawConsumed = true
+        box.lock.unlock()
+        return box
+    }
+
+    /// Delivers `result` to the completion handler at most once.
+    public func resolve(_ result: Result<T, DirectError>) {
+        lock.lock()
+        let fn = cb
+        cb = nil
+        lock.unlock()
+        fn?(result)
+    }
+
+    /// Finishes the synchronous start call: if `status != 0`, releases `rawCtx` iff the C trampoline
+    /// did not already consume it, and resolves the error (`status < 0 ? status : .codec`) once.
+    public func finishStart(rawCtx: UnsafeMutableRawPointer, status: Int32) {
+        guard status != ModStatus.ok.rawValue else { return }
+        let errCode = status < 0 ? status : ModStatus.codec.rawValue
+        lock.lock()
+        let needRelease = !rawConsumed
+        rawConsumed = true
+        let fn = cb
+        cb = nil
+        lock.unlock()
+        if needRelease {
+            Unmanaged<DirectAsyncBox<T>>.fromOpaque(rawCtx).release()
+        }
+        fn?(.failure(.status(errCode)))
+    }
+}
+
+/// Strict single-shot synchronous receiver for C `NveBytesSink` callbacks enforcing Delta 2.1.
+public final class DirectBytesSinkCollector {
     public private(set) var bytes: [UInt8] = []
     public private(set) var called: Bool = false
     public private(set) var violated: Bool = false

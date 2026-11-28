@@ -87,28 +87,36 @@ fn emit_c11_header(spec: &HybridFileSpec) -> Result<String, CodegenError> {
     writeln!(out, "#endif");
     writeln!(out);
 
-    writeln!(out, "#ifndef NVE_HYBRID_ABI_COMMON_DEFINED");
-    writeln!(out, "#define NVE_HYBRID_ABI_COMMON_DEFINED 1");
-    writeln!(
-        out,
-        "#define NVE_HYBRID_ABI_VERSION {NVE_HYBRID_ABI_VERSION}u"
-    );
-    writeln!(out);
-    writeln!(out, "typedef enum NveHybridStatus {{");
-    writeln!(out, "  NVE_HYBRID_OK = 0,");
-    writeln!(out, "  NVE_HYBRID_ERR = 1,");
-    writeln!(out, "  NVE_HYBRID_ERR_INVALID_ARG = 2,");
-    writeln!(out, "  NVE_HYBRID_ERR_SCHEMA_MISMATCH = 3,");
-    writeln!(out, "  NVE_HYBRID_ERR_NULL_HANDLE = 4,");
-    writeln!(out, "}} NveHybridStatus;");
-    writeln!(out);
-    writeln!(out, "typedef struct NveHybridOwnedBytes {{");
-    writeln!(out, "  uint8_t* ptr;");
-    writeln!(out, "  size_t len;");
-    writeln!(out, "  size_t cap;");
-    writeln!(out, "}} NveHybridOwnedBytes;");
-    writeln!(out, "#endif /* NVE_HYBRID_ABI_COMMON_DEFINED */");
-    writeln!(out);
+    let has_legacy = spec
+        .modules
+        .iter()
+        .any(|m| m.binding != HybridBinding::Direct)
+        || !spec.views.is_empty()
+        || !spec.c_functions.is_empty();
+    if has_legacy {
+        writeln!(out, "#ifndef NVE_HYBRID_ABI_COMMON_DEFINED");
+        writeln!(out, "#define NVE_HYBRID_ABI_COMMON_DEFINED 1");
+        writeln!(
+            out,
+            "#define NVE_HYBRID_ABI_VERSION {NVE_HYBRID_ABI_VERSION}u"
+        );
+        writeln!(out);
+        writeln!(out, "typedef enum NveHybridStatus {{");
+        writeln!(out, "  NVE_HYBRID_OK = 0,");
+        writeln!(out, "  NVE_HYBRID_ERR = 1,");
+        writeln!(out, "  NVE_HYBRID_ERR_INVALID_ARG = 2,");
+        writeln!(out, "  NVE_HYBRID_ERR_SCHEMA_MISMATCH = 3,");
+        writeln!(out, "  NVE_HYBRID_ERR_NULL_HANDLE = 4,");
+        writeln!(out, "}} NveHybridStatus;");
+        writeln!(out);
+        writeln!(out, "typedef struct NveHybridOwnedBytes {{");
+        writeln!(out, "  uint8_t* ptr;");
+        writeln!(out, "  size_t len;");
+        writeln!(out, "  size_t cap;");
+        writeln!(out, "}} NveHybridOwnedBytes;");
+        writeln!(out, "#endif /* NVE_HYBRID_ABI_COMMON_DEFINED */");
+        writeln!(out);
+    }
 
     writeln!(
         out,
@@ -177,10 +185,10 @@ fn emit_c11_header(spec: &HybridFileSpec) -> Result<String, CodegenError> {
         writeln!(out);
     }
 
-    // POD Optional<T> structs
+    // POD Optional<T> structs (uint8_t tag matches Rust #[repr(C)] u8 and avoids C _Bool / Swift Bool UB)
     for (suffix, inner) in spec.collect_pod_option_types(PodOptionScope::WithCFunctions) {
         writeln!(out, "typedef struct NveHybridOpt{suffix} {{");
-        writeln!(out, "  bool is_some;");
+        writeln!(out, "  uint8_t is_some;");
         writeln!(out, "  {} value;", require_c_value_type(&inner, spec)?);
         writeln!(out, "}} NveHybridOpt{suffix};");
         writeln!(out);

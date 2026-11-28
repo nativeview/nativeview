@@ -177,7 +177,8 @@ fn emit_cpp_direct_client_method(
             }
             DirectOkKind::OptPod { inner, .. } => {
                 writeln!(out, "    const auto _raw = {c_fn}({});", args.join(", "));
-                writeln!(out, "    if (!_raw.is_some) return std::nullopt;");
+                writeln!(out, "    if (_raw.is_some > 1u) throw DirectError(NVE_MOD_CODEC, \"invalid OptPod is_some byte\");");
+                writeln!(out, "    if (_raw.is_some == 0u) return std::nullopt;");
                 writeln!(out, "    return {};", cpp_from_c11_scalar("_raw.value", inner));
             }
             _ => {}
@@ -250,28 +251,36 @@ fn emit_cpp_direct_async_client_body(
     spec: &HybridFileSpec,
 ) {
     let ok_ty = cpp_owned_type(ret.ok_hybrid_type(method));
-    let cb_ty = if ok_ty == "void" {
-        "std::function<void(int32_t)>".to_owned()
-    } else {
-        format!("std::function<void(int32_t, {ok_ty})>")
-    };
-    writeln!(out, "    struct _AsyncCtx {{ {cb_ty} cb; }};");
-    writeln!(out, "    auto* _ctx = new _AsyncCtx{{std::move(on_done)}};");
-    writeln!(out, "    auto _tramp = [](void* raw_ctx, uint64_t, int32_t st, const uint8_t* ptr, size_t len) noexcept {{");
-    writeln!(out, "      auto* c = static_cast<_AsyncCtx*>(raw_ctx);");
-    writeln!(out, "      if (!c) return;");
-    writeln!(out, "      auto cb = std::move(c->cb);");
-    writeln!(out, "      delete c;");
+    let mut args = Vec::new();
+    if !m.stateless {
+        args.push("handle_".to_owned());
+    }
+    args.push("request_id".to_owned());
+    // Encode all arguments BEFORE allocating DirectAsyncBox so encode errors throw cleanly with zero leaks.
+    emit_cpp_direct_call_args(out, "    ", &method.params, &mut args, spec);
+    writeln!(
+        out,
+        "    auto _deliver = [cb = std::move(on_done)](uint64_t, int32_t st, const uint8_t* ptr, size_t len) mutable {{"
+    );
     writeln!(out, "      if (!cb) return;");
-    writeln!(out, "      if (len > 0u && ptr == nullptr) {{ st = NVE_MOD_CODEC; len = 0u; }}");
+    writeln!(out, "      if (!nve::host::valid_slice(ptr, len)) {{ st = NVE_MOD_CODEC; len = 0u; ptr = nullptr; }}");
     if ok_ty == "void" {
+        writeln!(out, "      if (st == NVE_MOD_OK && len != 0u) {{ st = NVE_MOD_CODEC; }}");
+        writeln!(out, "      else if (st > 0) {{ st = NVE_MOD_CODEC; }}");
         writeln!(out, "      cb(st);");
     } else {
         writeln!(out, "      {ok_ty} val{{}};");
+        if ret.is_option_ok() {
+            writeln!(out, "      if (st == NVE_MOD_OK_NONE) {{");
+            writeln!(out, "        if (len != 0u) {{ st = NVE_MOD_CODEC; }}");
+            writeln!(out, "        cb(st, std::nullopt);");
+            writeln!(out, "        return;");
+            writeln!(out, "      }}");
+        }
         writeln!(out, "      if (st == NVE_MOD_OK) {{");
         match &ret.ok {
             DirectOkKind::Str | DirectOkKind::OptStr => {
-                writeln!(out, "        if (len > 0u && !nve_utf8_valid(ptr, len)) {{ st = NVE_MOD_CODEC; }} else {{ val = std::string(reinterpret_cast<const char*>(ptr), len); }}");
+                writeln!(out, "        if (len > 0u && !nve_utf8_valid(ptr, len)) {{ st = NVE_MOD_CODEC; }} else {{ val = std::string(len ? reinterpret_cast<const char*>(ptr) : \"\", len); }}");
             }
             DirectOkKind::Bytes | DirectOkKind::OptBytes => {
                 writeln!(out, "        if (len > 0u) val = std::vector<uint8_t>(ptr, ptr + len);");
@@ -287,20 +296,19 @@ fn emit_cpp_direct_async_client_body(
             }
             DirectOkKind::Void => {}
         }
+        writeln!(out, "      }} else if (st > 0) {{");
+        writeln!(out, "        st = NVE_MOD_CODEC;");
         writeln!(out, "      }}");
         writeln!(out, "      cb(st, std::move(val));");
     }
     writeln!(out, "    }};");
-    let mut args = Vec::new();
-    if !m.stateless {
-        args.push("handle_".to_owned());
-    }
-    args.push("request_id".to_owned());
-    emit_cpp_direct_call_args(out, "    ", &method.params, &mut args, spec);
-    args.push("+_tramp".to_owned());
-    args.push("_ctx".to_owned());
+    writeln!(out, "    using _BoxTy = DirectAsyncBox<decltype(_deliver)>;");
+    writeln!(out, "    auto _box = _BoxTy::create(std::move(_deliver));");
+    writeln!(out, "    void* _raw_ctx = _BoxTy::retain_raw(_box);");
+    args.push("&_BoxTy::trampoline".to_owned());
+    args.push("_raw_ctx".to_owned());
     writeln!(out, "    const int32_t _st = {c_fn}({});", args.join(", "));
-    writeln!(out, "    if (_st < 0) {{ _tramp(_ctx, request_id, _st, nullptr, 0u); }}");
+    writeln!(out, "    _box->finish_start(_raw_ctx, request_id, _st);");
 }
 
 pub(crate) fn c11_pod_type(ty: &HybridType) -> String {
@@ -315,9 +323,9 @@ pub(crate) fn c11_pod_type(ty: &HybridType) -> String {
 
 pub(super) fn cpp_from_c11_scalar(expr: &str, ty: &HybridType) -> String {
     match ty {
-        HybridType::Bool => format!("({expr} != 0u)"),
-        HybridType::Enum(e) => format!("static_cast<{e}>({expr})"),
-        HybridType::ModStatus => format!("static_cast<NveModStatus>({expr})"),
+        HybridType::Bool => format!("nve::host::decode_bool_abi({expr})"),
+        HybridType::Enum(e) => format!("decode_{e}({expr})"),
+        HybridType::ModStatus => format!("nve::host::decode_mod_status_abi({expr})"),
         HybridType::Struct(s) => format!("{s}::from_abi({expr})"),
         _ => expr.to_owned(),
     }
@@ -346,7 +354,7 @@ fn emit_cpp_direct_call_args(
             DirectParamKind::Scalar => args.push(cpp_to_c11_scalar(&pn, &p.ty)),
             DirectParamKind::OptPod { suffix, inner } => {
                 writeln!(out, "{indent}NveHybridOpt{suffix} _opt{idx}{{}};");
-                writeln!(out, "{indent}if ({pn}.has_value()) {{ _opt{idx}.is_some = true; _opt{idx}.value = {}; }}", cpp_to_c11_scalar(&format!("(*{pn})"), &inner));
+                writeln!(out, "{indent}if ({pn}.has_value()) {{ _opt{idx}.is_some = 1u; _opt{idx}.value = {}; }}", cpp_to_c11_scalar(&format!("(*{pn})"), &inner));
                 args.push(format!("_opt{idx}"));
             }
             DirectParamKind::Str => {

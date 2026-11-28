@@ -4,19 +4,65 @@
 
 #include <jni.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 
 #include "utf16.hpp"
 
 namespace nve::host::jni {
+
+/// Move-only RAII wrapper around a JNI local reference (`jobject`, `jclass`, `jstring`,
+/// `jbyteArray`, ...) ensuring zero local-ref leaks on early returns or thrown exceptions.
+template <typename T>
+class JniLocalRef final {
+ public:
+  JniLocalRef() noexcept = default;
+  JniLocalRef(JNIEnv* env, T ref) noexcept : env_(env), ref_(ref) {}
+  ~JniLocalRef() noexcept { reset(); }
+
+  JniLocalRef(const JniLocalRef&) = delete;
+  JniLocalRef& operator=(const JniLocalRef&) = delete;
+
+  JniLocalRef(JniLocalRef&& other) noexcept : env_(other.env_), ref_(other.ref_) {
+    other.env_ = nullptr;
+    other.ref_ = nullptr;
+  }
+  JniLocalRef& operator=(JniLocalRef&& other) noexcept {
+    if (this != &other) {
+      reset();
+      env_ = other.env_;
+      ref_ = other.ref_;
+      other.env_ = nullptr;
+      other.ref_ = nullptr;
+    }
+    return *this;
+  }
+
+  void reset(T next = nullptr) noexcept {
+    if (env_ != nullptr && ref_ != nullptr) {
+      env_->DeleteLocalRef(ref_);
+    }
+    ref_ = next;
+  }
+
+  [[nodiscard]] T get() const noexcept { return ref_; }
+  [[nodiscard]] explicit operator bool() const noexcept { return ref_ != nullptr; }
+
+ private:
+  JNIEnv* env_ = nullptr;
+  T ref_ = nullptr;
+};
 
 /// The bytes of a direct `ByteBuffer`, borrowed for the call. Throws for a null or non-direct
 /// buffer (only a valid empty buffer is empty).
@@ -38,8 +84,17 @@ inline jbyteArray to_jbyte_array(JNIEnv* env, std::span<const uint8_t> data) {
   }
   const auto len = static_cast<jsize>(data.size());
   jbyteArray array = env->NewByteArray(len);
-  if (array == nullptr || env->ExceptionCheck()) return nullptr;
-  if (len > 0) env->SetByteArrayRegion(array, 0, len, reinterpret_cast<const jbyte*>(data.data()));
+  if (array == nullptr || env->ExceptionCheck()) {
+    if (array != nullptr) env->DeleteLocalRef(array);
+    return nullptr;
+  }
+  if (len > 0) {
+    env->SetByteArrayRegion(array, 0, len, reinterpret_cast<const jbyte*>(data.data()));
+    if (env->ExceptionCheck()) {
+      env->DeleteLocalRef(array);
+      return nullptr;
+    }
+  }
   return array;
 }
 
@@ -65,7 +120,12 @@ inline jstring java_string(JNIEnv* env, std::string_view s) {
   if (units->size() > static_cast<size_t>(std::numeric_limits<jsize>::max())) {
     throw std::length_error("result exceeds a Java string");
   }
-  return env->NewString(reinterpret_cast<const jchar*>(units->data()), static_cast<jsize>(units->size()));
+  jstring out = env->NewString(reinterpret_cast<const jchar*>(units->data()), static_cast<jsize>(units->size()));
+  if (out == nullptr || env->ExceptionCheck()) {
+    if (out != nullptr) env->DeleteLocalRef(out);
+    return nullptr;
+  }
+  return out;
 }
 
 /// Raises `IllegalStateException(msg)` unless a Java exception is already pending (it wins).

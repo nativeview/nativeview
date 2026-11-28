@@ -13,8 +13,8 @@ use crate::targets::direct_model::{
 };
 use crate::writer::CodeWriter;
 
-use super::type_map::{RESULT, rust_owned_type};
-use super::wire_codec_gen::{ValAccess, emit_wire_encode_stmt, wire_decode_expr};
+use super::type_map::{RESULT, rust_owned_type_with_prefix};
+use super::wire_codec_gen::{ValAccess, emit_wire_encode_stmt, wire_decode_expr_with_prefix};
 
 /// Emits `pub mod wire { ... }` for every `binding = "direct"` module with `emit_wire == true`.
 pub(super) fn emit_wire_module(out: &mut CodeWriter, spec: &HybridFileSpec) {
@@ -112,16 +112,7 @@ fn emit_module_wire_bindings(
 }
 
 fn qualify_super_type(ty: &HybridType) -> String {
-    match ty {
-        HybridType::Struct(n) | HybridType::Enum(n) | HybridType::Handle(n) => format!("super::{n}"),
-        HybridType::Optional(i) => format!("::core::option::Option<{}>", qualify_super_type(i)),
-        HybridType::Vec(i) => format!("::std::vec::Vec<{}>", qualify_super_type(i)),
-        HybridType::FixedArray { elem, len } => format!("[{}; {len}]", qualify_super_type(elem)),
-        HybridType::Result { ok, err } => {
-            format!("{RESULT}<{}, {}>", qualify_super_type(ok), qualify_super_type(err))
-        }
-        other => rust_owned_type(other),
-    }
+    rust_owned_type_with_prefix(ty, "super::")
 }
 
 fn qualify_super_param_type(ty: &HybridType) -> String {
@@ -133,20 +124,7 @@ fn qualify_super_param_type(ty: &HybridType) -> String {
 }
 
 fn wire_decode_super_expr(r: &str, ty: &HybridType, spec: &HybridFileSpec, borrow_leaf: bool) -> String {
-    let raw = wire_decode_expr(r, ty, spec, borrow_leaf);
-    // Qualify user enum/struct names with `super::` inside `pub mod wire`.
-    let mut out = raw;
-    for e in &spec.enums {
-        let needle = format!("{}::decode_wire(", e.name);
-        let repl = format!("super::{}::decode_wire(", e.name);
-        out = out.replace(&needle, &repl);
-    }
-    for s in &spec.structs {
-        let needle = format!("{}::decode_wire(", s.name);
-        let repl = format!("super::{}::decode_wire(", s.name);
-        out = out.replace(&needle, &repl);
-    }
-    out
+    wire_decode_expr_with_prefix(r, ty, spec, borrow_leaf, "super::")
 }
 
 fn map_transport_err_expr(err: &DirectErrKind, e: &str) -> String {
@@ -232,20 +210,25 @@ fn emit_wire_client_async_method(
     let reply_decode = build_wire_slice_decode("_nve_reply", ok_ty, &reply_shape, spec);
     let map_e = map_transport_err_expr(&ret.err, "_nve_te");
 
-    writeln!(out, "            let _nve_cb: nve_abi::codec::TransportDoneFn = ::std::boxed::Box::new(move |_nve_r| {{");
-    if for_rust_impl && ret.err == DirectErrKind::None {
-        writeln!(out, "                let _nve_v = _nve_r.and_then(|_nve_reply| {{ {reply_decode} }});");
+    writeln!(out, "            let mut _nve_on_done = ::core::option::Option::Some(on_done);");
+    let map_cb_err = if for_rust_impl && ret.err == DirectErrKind::None {
+        "_nve_r.and_then(|_nve_reply| {{ {reply_decode} }})".replace("{reply_decode}", &reply_decode)
     } else {
-        writeln!(out, "                let _nve_v = _nve_r.and_then(|_nve_reply| {{ {reply_decode} }}).map_err(|_nve_te| {map_e});");
-    }
-    writeln!(out, "                on_done(_nve_v);");
-    writeln!(out, "            }});");
-
+        format!("_nve_r.and_then(|_nve_reply| {{ {reply_decode} }}).map_err(|_nve_te| {map_e})")
+    };
     let send_call = format!(
-        "{{ self.transport.call_async({svc}, {mid}, _nve_req_buf, _nve_cb); {RESULT}::<(), nve_abi::codec::TransportError>::Ok(()) }}"
+        "{{ if let ::core::option::Option::Some(_nve_done) = _nve_on_done.take() {{ let _nve_cb: nve_abi::codec::TransportDoneFn = ::std::boxed::Box::new(move |_nve_r| {{ let _nve_v = {map_cb_err}; _nve_done(_nve_v); }}); self.transport.call_async({svc}, {mid}, _nve_req_buf, _nve_cb); }} {RESULT}::<(), nve_abi::codec::TransportError>::Ok(()) }}"
     );
     emit_encode_params_into(out, "            ", &method.params, &req_shape, spec, &send_call, "_nve_send");
-    writeln!(out, "            if let {RESULT}::Err(_nve_te) = _nve_send {{ let _ = _nve_te; }}");
+    writeln!(out, "            if let {RESULT}::Err(_nve_te) = _nve_send {{");
+    writeln!(out, "                if let ::core::option::Option::Some(_nve_done) = _nve_on_done.take() {{");
+    if for_rust_impl && ret.err == DirectErrKind::None {
+        writeln!(out, "                    _nve_done({RESULT}::Err(_nve_te));");
+    } else {
+        writeln!(out, "                    _nve_done({RESULT}::Err({map_e}));");
+    }
+    writeln!(out, "                }}");
+    writeln!(out, "            }}");
     writeln!(out, "            ::core::option::Option::None");
     writeln!(out, "        }}");
 }
@@ -468,9 +451,13 @@ fn emit_wire_async_dispatcher(
         let ret_ty = qualify_super_type(&method.return_type);
         writeln!(out, "                let _nve_cb = ::std::boxed::Box::new(move |_nve_res: {ret_ty}| {{");
         writeln!(out, "                    match _nve_res {{");
-        writeln!(out, "                        {RESULT}::Ok(_nve_ok) => {{ let _ = (|| -> {RESULT}<(), nve_abi::codec::TransportError> {{");
-        emit_dispatch_async_reply_encode(out, "                            ", "_nve_ok", ok_ty, &reply_shape, spec);
-        writeln!(out, "                        }})(); }}");
+        writeln!(out, "                        {RESULT}::Ok(_nve_ok) => {{");
+        writeln!(out, "                            let mut _nve_done = ::core::option::Option::Some(on_done);");
+        writeln!(out, "                            let _nve_enc = (|| -> {RESULT}<(), nve_abi::codec::TransportError> {{");
+        emit_dispatch_async_reply_encode(out, "                                ", "_nve_ok", ok_ty, &reply_shape, spec);
+        writeln!(out, "                            }})();");
+        writeln!(out, "                            if let {RESULT}::Err(_nve_err) = _nve_enc {{ if let ::core::option::Option::Some(_nve_f) = _nve_done.take() {{ _nve_f({RESULT}::Err(_nve_err)); }} }}");
+        writeln!(out, "                        }}");
         writeln!(out, "                        {RESULT}::Err(_nve_e) => on_done({RESULT}::Err({map_e})),");
         writeln!(out, "                    }}");
         writeln!(out, "                }});");
@@ -589,26 +576,26 @@ fn emit_dispatch_async_reply_encode(
 ) {
     match shape {
         WirePayloadShape::Empty => {
-            writeln!(out, "{indent}on_done({RESULT}::Ok(&[])); {RESULT}::Ok(())");
+            writeln!(out, "{indent}if let ::core::option::Option::Some(_nve_f) = _nve_done.take() {{ _nve_f({RESULT}::Ok(&[])); }} {RESULT}::Ok(())");
         }
         WirePayloadShape::RawStr => {
-            writeln!(out, "{indent}on_done({RESULT}::Ok({var}.as_bytes())); {RESULT}::Ok(())");
+            writeln!(out, "{indent}if let ::core::option::Option::Some(_nve_f) = _nve_done.take() {{ _nve_f({RESULT}::Ok({var}.as_bytes())); }} {RESULT}::Ok(())");
         }
         WirePayloadShape::RawBytes => {
-            writeln!(out, "{indent}on_done({RESULT}::Ok({var}.as_slice())); {RESULT}::Ok(())");
+            writeln!(out, "{indent}if let ::core::option::Option::Some(_nve_f) = _nve_done.take() {{ _nve_f({RESULT}::Ok({var}.as_slice())); }} {RESULT}::Ok(())");
         }
         WirePayloadShape::OptRawStr | WirePayloadShape::OptRawBytes => {
             let s = if matches!(shape, WirePayloadShape::OptRawStr) { "_nve_v.as_bytes()" } else { "_nve_v.as_slice()" };
             writeln!(out, "{indent}match {var} {{");
-            writeln!(out, "{indent}    ::core::option::Option::None => {{ on_done({RESULT}::Ok(&[0u8])); {RESULT}::Ok(()) }}");
-            writeln!(out, "{indent}    ::core::option::Option::Some(_nve_v) => {{ nve_abi::codec::with_stack_writer::<512, _>(|_nve_w| {{ nve_abi::codec::ByteSink::put_u8(_nve_w, 1)?; nve_abi::codec::ByteSink::put_raw(_nve_w, {s}) }}, |_nve_b| on_done({RESULT}::Ok(_nve_b)))?; {RESULT}::Ok(()) }}");
+            writeln!(out, "{indent}    ::core::option::Option::None => {{ if let ::core::option::Option::Some(_nve_f) = _nve_done.take() {{ _nve_f({RESULT}::Ok(&[0u8])); }} {RESULT}::Ok(()) }}");
+            writeln!(out, "{indent}    ::core::option::Option::Some(_nve_v) => {{ nve_abi::codec::with_stack_writer::<512, _>(|_nve_w| {{ nve_abi::codec::ByteSink::put_u8(_nve_w, 1)?; nve_abi::codec::ByteSink::put_raw(_nve_w, {s}) }}, |_nve_b| {{ if let ::core::option::Option::Some(_nve_f) = _nve_done.take() {{ _nve_f({RESULT}::Ok(_nve_b)); }} }})?; {RESULT}::Ok(()) }}");
             writeln!(out, "{indent}}}");
         }
         _ => {
             writeln!(out, "{indent}nve_abi::codec::with_stack_writer::<512, _>(|_nve_w| {{");
             emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", var, ty, ValAccess::Owned);
             writeln!(out, "{indent}    {RESULT}::Ok(())");
-            writeln!(out, "{indent}}}, |_nve_b| on_done({RESULT}::Ok(_nve_b)))?;");
+            writeln!(out, "{indent}}}, |_nve_b| {{ if let ::core::option::Option::Some(_nve_f) = _nve_done.take() {{ _nve_f({RESULT}::Ok(_nve_b)); }} }})?;");
             writeln!(out, "{indent}{RESULT}::Ok(())");
         }
     }

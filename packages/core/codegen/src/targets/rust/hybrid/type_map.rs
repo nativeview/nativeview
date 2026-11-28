@@ -14,6 +14,10 @@ pub(super) const DEFAULT: &str = "::core::default::Default";
 pub(super) const FROM: &str = "::core::convert::From";
 
 pub(super) fn rust_owned_type(ty: &HybridType) -> String {
+    rust_owned_type_with_prefix(ty, "")
+}
+
+pub(super) fn rust_owned_type_with_prefix(ty: &HybridType, prefix: &str) -> String {
     match ty {
         HybridType::Void => "()".to_owned(),
         HybridType::Bool => "bool".to_owned(),
@@ -28,32 +32,34 @@ pub(super) fn rust_owned_type(ty: &HybridType) -> String {
         HybridType::F64 => "f64".to_owned(),
         HybridType::String => "::std::string::String".to_owned(),
         HybridType::Bytes => "::std::vec::Vec<u8>".to_owned(),
-        HybridType::Value => "NveHybridValue".to_owned(),
+        HybridType::Value => format!("{prefix}NveHybridValue"),
         HybridType::ModStatus => "nve_abi::NveModStatus".to_owned(),
         HybridType::Optional(inner) => {
-            format!("::core::option::Option<{}>", rust_owned_type(inner))
+            format!("::core::option::Option<{}>", rust_owned_type_with_prefix(inner, prefix))
         }
-        HybridType::Vec(inner) => format!("::std::vec::Vec<{}>", rust_owned_type(inner)),
+        HybridType::Vec(inner) => format!("::std::vec::Vec<{}>", rust_owned_type_with_prefix(inner, prefix)),
         HybridType::Result { ok, err } => {
             format!(
                 "{RESULT}<{}, {}>",
-                rust_owned_type(ok),
-                rust_owned_type(err)
+                rust_owned_type_with_prefix(ok, prefix),
+                rust_owned_type_with_prefix(err, prefix)
             )
         }
         HybridType::Struct(name) | HybridType::Enum(name) | HybridType::Handle(name) => {
-            name.clone()
+            format!("{prefix}{name}")
         }
-        HybridType::ConstPtr(inner) => format!("*const {}", pointee(inner)),
-        HybridType::MutPtr(inner) => format!("*mut {}", pointee(inner)),
-        HybridType::FixedArray { elem, len } => format!("[{}; {len}]", rust_owned_type(elem)),
+        HybridType::ConstPtr(inner) => format!("*const {}", pointee_with_prefix(inner, prefix)),
+        HybridType::MutPtr(inner) => format!("*mut {}", pointee_with_prefix(inner, prefix)),
+        HybridType::FixedArray { elem, len } => {
+            format!("[{}; {len}]", rust_owned_type_with_prefix(elem, prefix))
+        }
     }
 }
 
-fn pointee(ty: &HybridType) -> String {
+fn pointee_with_prefix(ty: &HybridType, prefix: &str) -> String {
     match ty {
         HybridType::Void => "std::ffi::c_void".to_owned(),
-        other => rust_owned_type(other),
+        other => rust_owned_type_with_prefix(other, prefix),
     }
 }
 
@@ -82,6 +88,14 @@ pub(super) fn needs_raw(ty: &HybridType, spec: &HybridFileSpec) -> bool {
 /// C-ABI carrier of a POD type: `bool` as `u8`, enums as their `u32` discriminant, structs that
 /// hold either as their generated `NveHybridRaw<Name>`.
 pub(super) fn raw_c_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
+    raw_c_type_with_prefix(ty, spec, "")
+}
+
+pub(super) fn raw_c_type_with_prefix(
+    ty: &HybridType,
+    spec: &HybridFileSpec,
+    prefix: &str,
+) -> String {
     match ty {
         HybridType::Bool => "u8".to_owned(),
         HybridType::ModStatus => "i32".to_owned(),
@@ -89,9 +103,11 @@ pub(super) fn raw_c_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
             .find_enum(name)
             .map_or("u32", |e| e.repr_str())
             .to_owned(),
-        HybridType::Struct(name) if needs_raw(ty, spec) => format!("NveHybridRaw{name}"),
-        HybridType::FixedArray { elem, len } => format!("[{}; {len}]", raw_c_type(elem, spec)),
-        other => rust_owned_type(other),
+        HybridType::Struct(name) if needs_raw(ty, spec) => format!("{prefix}NveHybridRaw{name}"),
+        HybridType::FixedArray { elem, len } => {
+            format!("[{}; {len}]", raw_c_type_with_prefix(elem, spec, prefix))
+        }
+        other => rust_owned_type_with_prefix(other, prefix),
     }
 }
 
@@ -101,6 +117,15 @@ pub(super) fn raw_decode_expr(
     expr: &str,
     ty: &HybridType,
     spec: &HybridFileSpec,
+) -> Option<String> {
+    raw_decode_expr_with_prefix(expr, ty, spec, "")
+}
+
+pub(super) fn raw_decode_expr_with_prefix(
+    expr: &str,
+    ty: &HybridType,
+    spec: &HybridFileSpec,
+    prefix: &str,
 ) -> Option<String> {
     if !needs_raw(ty, spec) {
         return None;
@@ -115,12 +140,12 @@ pub(super) fn raw_decode_expr(
         HybridType::Enum(e) => {
             let repr = spec.find_enum(e).map_or("u32", |en| en.repr_str());
             format!(
-                "{e}::from_{repr}({expr}).ok_or(nve_abi::DecodeError::InvalidEnum(\"{e}\", ({expr}) as u32))"
+                "{prefix}{e}::from_{repr}({expr}).ok_or(nve_abi::DecodeError::InvalidEnum(\"{e}\", ({expr}) as u32))"
             )
         }
         HybridType::FixedArray { elem, len } => {
             let elem_def = default_expr(elem);
-            let elem_dec = raw_decode_expr("_nve_e", elem, spec)?;
+            let elem_dec = raw_decode_expr_with_prefix("_nve_e", elem, spec, prefix)?;
             format!(
                 "{{ let mut _nve_out = [{elem_def}; {len}]; let mut _nve_err: ::core::option::Option<nve_abi::DecodeError> = ::core::option::Option::None; let mut _nve_i = 0usize; while _nve_i < {len} {{ let _nve_e = {expr}[_nve_i]; match {elem_dec} {{ {RESULT}::Ok(_nve_v) => _nve_out[_nve_i] = _nve_v, {RESULT}::Err(_nve_er) => {{ _nve_err = ::core::option::Option::Some(_nve_er); break; }} }} _nve_i += 1; }} match _nve_err {{ ::core::option::Option::Some(_nve_er) => {RESULT}::Err(_nve_er), ::core::option::Option::None => {RESULT}::Ok(_nve_out) }} }}"
             )
@@ -131,6 +156,15 @@ pub(super) fn raw_decode_expr(
 
 /// Carrier of Rust value `expr` (infallible: Rust values are always valid).
 pub(super) fn raw_encode_expr(expr: &str, ty: &HybridType, spec: &HybridFileSpec) -> String {
+    raw_encode_expr_with_prefix(expr, ty, spec, "")
+}
+
+pub(super) fn raw_encode_expr_with_prefix(
+    expr: &str,
+    ty: &HybridType,
+    spec: &HybridFileSpec,
+    prefix: &str,
+) -> String {
     if !needs_raw(ty, spec) {
         return expr.to_owned();
     }
@@ -143,12 +177,12 @@ pub(super) fn raw_encode_expr(expr: &str, ty: &HybridType, spec: &HybridFileSpec
         }
         HybridType::FixedArray { elem, .. } => format!(
             "{expr}.map(|_nve_e| {})",
-            raw_encode_expr("_nve_e", elem, spec)
+            raw_encode_expr_with_prefix("_nve_e", elem, spec, prefix)
         ),
         _ => format!(
             "<{} as {FROM}<{}>>::from({expr})",
-            raw_c_type(ty, spec),
-            rust_owned_type(ty)
+            raw_c_type_with_prefix(ty, spec, prefix),
+            rust_owned_type_with_prefix(ty, prefix)
         ),
     }
 }

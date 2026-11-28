@@ -445,3 +445,38 @@ impl LocalAsyncTable {
         self.len() == 0
     }
 }
+
+/// Decodes a fixed-size `[T; N]` array in place from a [`crate::codec::ByteReader`] without
+/// temporary `Vec` heap allocation, dropping any already-decoded prefix cleanly on error or panic.
+pub fn read_fixed_array<T, const N: usize>(
+    r: &mut crate::codec::ByteReader<'_>,
+    mut decode: impl FnMut(&mut crate::codec::ByteReader<'_>) -> Result<T, crate::codec::CodecError>,
+) -> Result<[T; N], crate::codec::CodecError> {
+    struct InitGuard<T, const N: usize> {
+        arr: [core::mem::MaybeUninit<T>; N],
+        init: usize,
+    }
+    impl<T, const N: usize> Drop for InitGuard<T, N> {
+        fn drop(&mut self) {
+            for slot in &mut self.arr[..self.init] {
+                // SAFETY: `self.arr[..self.init]` were initialized sequentially in the loop below.
+                unsafe { slot.assume_init_drop() };
+            }
+        }
+    }
+    let mut guard = InitGuard::<T, N> {
+        arr: [const { core::mem::MaybeUninit::uninit() }; N],
+        init: 0,
+    };
+    while guard.init < N {
+        let item = decode(r)?;
+        guard.arr[guard.init].write(item);
+        guard.init += 1;
+    }
+    let arr = core::mem::ManuallyDrop::new(guard);
+    // SAFETY: All `N` elements are initialized (`arr.init == N`), `ManuallyDrop` suppresses
+    // `InitGuard::drop`, and `[MaybeUninit<T>; N]` has identical layout to `[T; N]`.
+    Ok(unsafe {
+        core::ptr::read((&arr.arr as *const [core::mem::MaybeUninit<T>; N]).cast::<[T; N]>())
+    })
+}

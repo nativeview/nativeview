@@ -137,7 +137,13 @@ pub(super) fn emit_cpp_abi_copy(
             writeln!(out, "{indent}{dst} = static_cast<NveHybrid{e}>({src});");
         }
         (HybridType::Enum(e), AbiDirection::FromAbi) => {
-            writeln!(out, "{indent}{dst} = static_cast<{e}>({src});");
+            writeln!(out, "{indent}{dst} = decode_{e}({src});");
+        }
+        (HybridType::ModStatus, AbiDirection::ToAbi) => {
+            writeln!(out, "{indent}{dst} = static_cast<int32_t>({src});");
+        }
+        (HybridType::ModStatus, AbiDirection::FromAbi) => {
+            writeln!(out, "{indent}{dst} = nve::host::decode_mod_status_abi({src});");
         }
         (HybridType::Struct(_), AbiDirection::ToAbi) => {
             writeln!(out, "{indent}{dst} = {src}.to_abi();");

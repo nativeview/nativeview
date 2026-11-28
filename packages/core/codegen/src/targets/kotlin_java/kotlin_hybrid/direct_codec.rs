@@ -82,11 +82,30 @@ pub(super) fn emit_kotlin_wire_write(
             writeln!(out, "{indent}    }}");
             writeln!(out, "{indent}}}");
         }
+        HybridType::FixedArray { elem, len } => {
+            writeln!(out, "{indent}run {{");
+            writeln!(out, "{indent}    val _nveArr{depth} = {expr}");
+            writeln!(
+                out,
+                "{indent}    if (_nveArr{depth}.size != {len}) throw WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, \"fixed array length mismatch\")"
+            );
+            writeln!(out, "{indent}    for (_nveEl{depth} in _nveArr{depth}) {{");
+            emit_kotlin_wire_write(
+                out,
+                &format!("{indent}        "),
+                w,
+                &format!("_nveEl{depth}"),
+                elem,
+                spec,
+                depth + 1,
+            );
+            writeln!(out, "{indent}    }}");
+            writeln!(out, "{indent}}}");
+        }
         HybridType::Void
         | HybridType::Result { .. }
         | HybridType::ConstPtr(_)
         | HybridType::MutPtr(_)
-        | HybridType::FixedArray { .. }
         | HybridType::Handle(_) => {}
     }
 }
@@ -147,7 +166,7 @@ pub(super) fn emit_kotlin_wire_read(
             writeln!(out, "{indent}    val _nveN{depth} = {r}.readU32()");
             writeln!(
                 out,
-                "{indent}    if (_nveN{depth} < 0) throw WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, \"negative list length\")"
+                "{indent}    if (_nveN{depth} < 0 || _nveN{depth} > 65536) throw WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, \"list length out of bounds\")"
             );
             writeln!(
                 out,
@@ -169,11 +188,30 @@ pub(super) fn emit_kotlin_wire_read(
             writeln!(out, "{indent}    {dst} = _nveList{depth}");
             writeln!(out, "{indent}}}");
         }
+        HybridType::FixedArray { elem, len } => {
+            let elem_kt = kotlin_type(elem);
+            writeln!(out, "{indent}run {{");
+            writeln!(out, "{indent}    val _nveList{depth} = ArrayList<{elem_kt}>({len})");
+            writeln!(out, "{indent}    repeat({len}) {{");
+            writeln!(out, "{indent}        val _nveEl{depth}: {elem_kt}");
+            emit_kotlin_wire_read(
+                out,
+                &format!("{indent}        "),
+                r,
+                &format!("_nveEl{depth}"),
+                elem,
+                spec,
+                depth + 1,
+            );
+            writeln!(out, "{indent}        _nveList{depth}.add(_nveEl{depth})");
+            writeln!(out, "{indent}    }}");
+            writeln!(out, "{indent}    {dst} = _nveList{depth}");
+            writeln!(out, "{indent}}}");
+        }
         HybridType::Void
         | HybridType::Result { .. }
         | HybridType::ConstPtr(_)
         | HybridType::MutPtr(_)
-        | HybridType::FixedArray { .. }
         | HybridType::Handle(_) => {}
     }
 }

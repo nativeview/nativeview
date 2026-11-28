@@ -10,7 +10,8 @@ use super::codec_emitter::swift_type;
 
 pub(super) fn swift_wire_write_can_throw(ty: &HybridType) -> bool {
     match ty {
-        HybridType::String
+        HybridType::Usize
+        | HybridType::String
         | HybridType::Bytes
         | HybridType::Struct(_)
         | HybridType::Vec(_)
@@ -38,7 +39,10 @@ pub(super) fn emit_swift_wire_write(
         HybridType::I32 => writeln!(out, "{indent}{w}.putI32({expr})"),
         HybridType::U64 => writeln!(out, "{indent}{w}.putU64({expr})"),
         HybridType::I64 => writeln!(out, "{indent}{w}.putI64({expr})"),
-        HybridType::Usize => writeln!(out, "{indent}{w}.putU64(UInt64({expr}))"),
+        HybridType::Usize => {
+            writeln!(out, "{indent}guard let _nveUsz{depth} = UInt64(exactly: {expr}) else {{ throw WireCodecError.lenOverflow }}");
+            writeln!(out, "{indent}{w}.putU64(_nveUsz{depth})");
+        }
         HybridType::F32 => writeln!(out, "{indent}{w}.putF32({expr})"),
         HybridType::F64 => writeln!(out, "{indent}{w}.putF64({expr})"),
         HybridType::ModStatus => writeln!(out, "{indent}{w}.putI32({expr}.rawValue)"),
@@ -120,10 +124,21 @@ pub(super) fn emit_swift_wire_read(
         HybridType::I32 => writeln!(out, "{indent}{dst} = try {r}.readI32()"),
         HybridType::U64 => writeln!(out, "{indent}{dst} = try {r}.readU64()"),
         HybridType::I64 => writeln!(out, "{indent}{dst} = try {r}.readI64()"),
-        HybridType::Usize => writeln!(out, "{indent}{dst} = Int(try {r}.readU64())"),
+        HybridType::Usize => {
+            writeln!(out, "{indent}do {{");
+            writeln!(out, "{indent}    guard let _nveUsz{depth} = Int(exactly: try {r}.readU64()) else {{ throw WireCodecError.lenOverflow }}");
+            writeln!(out, "{indent}    {dst} = _nveUsz{depth}");
+            writeln!(out, "{indent}}}");
+        }
         HybridType::F32 => writeln!(out, "{indent}{dst} = try {r}.readF32()"),
         HybridType::F64 => writeln!(out, "{indent}{dst} = try {r}.readF64()"),
-        HybridType::ModStatus => writeln!(out, "{indent}{dst} = ModStatus.fromCode(try {r}.readI32())"),
+        HybridType::ModStatus => {
+            writeln!(out, "{indent}do {{");
+            writeln!(out, "{indent}    let _nveMs{depth} = try {r}.readI32()");
+            writeln!(out, "{indent}    guard let _nveSt{depth} = ModStatus(rawValue: _nveMs{depth}) else {{ throw WireCodecError.invalidEnum(\"ModStatus\", Int64(_nveMs{depth})) }}");
+            writeln!(out, "{indent}    {dst} = _nveSt{depth}");
+            writeln!(out, "{indent}}}");
+        }
         HybridType::Enum(name) => {
             let read = match enum_repr(spec, name) {
                 "u8" => "readU8",
