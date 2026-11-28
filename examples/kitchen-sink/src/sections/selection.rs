@@ -159,18 +159,15 @@ pub fn SelectionSection(handle: AppHandle) -> Element {
                             nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
                             "{snap.locale.week_note()}"
                         }
-                        for loc_key in [locale_tag] {
-                            DatePicker {
-                                key: "dp-{loc_key}",
-                                test_id: Some("ks-date-picker".to_owned()),
-                                value: snap.selected_date,
-                                locale: locale_id.clone(),
-                                today: CalendarDate::new(2026, 11, 25).ok(),
-                                label: Some(copy("Release Date", pseudo)),
-                                on_change: move |next: Option<CalendarDate>| {
-                                    handle.update(|st| st.selected_date = next);
-                                },
-                            }
+                        DatePicker {
+                            test_id: Some("ks-date-picker".to_owned()),
+                            value: snap.selected_date,
+                            locale: locale_id.clone(),
+                            today: CalendarDate::new(2026, 11, 25).ok(),
+                            label: Some(copy("Release Date", pseudo)),
+                            on_change: move |next: Option<CalendarDate>| {
+                                handle.update(|st| st.selected_date = next);
+                            },
                         }
                     }
                 }
@@ -190,18 +187,15 @@ pub fn SelectionSection(handle: AppHandle) -> Element {
                             nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
                             "Automatically flips week start & direction per locale"
                         }
-                        for loc_key in [locale_tag] {
-                            DateRangePicker {
-                                key: "drp-{loc_key}",
-                                test_id: Some("ks-date-range-picker".to_owned()),
-                                value: snap.selected_range,
-                                locale: locale_id.clone(),
-                                today: CalendarDate::new(2026, 11, 25).ok(),
-                                label: Some(copy("Sprint Window", pseudo)),
-                                on_change: move |next: Option<DateRange>| {
-                                    handle.update(|st| st.selected_range = next);
-                                },
-                            }
+                        DateRangePicker {
+                            test_id: Some("ks-date-range-picker".to_owned()),
+                            value: snap.selected_range,
+                            locale: locale_id.clone(),
+                            today: CalendarDate::new(2026, 11, 25).ok(),
+                            label: Some(copy("Sprint Window", pseudo)),
+                            on_change: move |next: Option<DateRange>| {
+                                handle.update(|st| st.selected_range = next);
+                            },
                         }
                     }
                 }

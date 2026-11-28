@@ -12,6 +12,7 @@ pub mod input;
 mod keyboard;
 pub mod multi_window;
 mod pointer;
+mod pointer_helpers;
 pub mod session;
 pub mod text_edit;
 mod window_commands;

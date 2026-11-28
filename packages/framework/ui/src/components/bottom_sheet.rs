@@ -12,7 +12,7 @@ pub use crate::components::bottom_sheet_state::{
     BottomSheetState, DragHandoff, SheetDetent, SheetSnapOutcome,
 };
 use crate::components::html_tables::OverlaySpec;
-use crate::components::interactive::{active_bg, hover_bg, monotonic_now_ms};
+use crate::components::interactive::{active_bg, hover_bg, monotonic_now_ms, use_instance_id};
 use crate::components::overlay_close::use_close_latch;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Layer};
@@ -20,6 +20,8 @@ use crate::theme::{use_theme, Layer};
 #[derive(Default, Clone, Copy)]
 struct SheetDragState {
     dragging: bool,
+    start_y: f32,
+    start_fraction: f32,
     last_y: f32,
     last_ms: f64,
     velocity_px_per_sec: f32,
@@ -44,6 +46,7 @@ pub fn BottomSheet(
     children: Element,
 ) -> Element {
     let theme = use_theme();
+    let base_id = use_instance_id("nve-bottom-sheet", test_id.as_deref());
     let mut inner_scroll_top = use_signal(|| 0.0f32);
     let mut drag = use_hook(|| CopyValue::new(SheetDragState::default()));
     let mut state = use_signal(|| {
@@ -52,6 +55,10 @@ pub fn BottomSheet(
             .with_open(open)
     });
     let latch = use_close_latch(open);
+
+    state
+        .write_unchecked()
+        .sync_config(&detents, viewport_height, dismissible);
 
     if latch.opened {
         state.write_unchecked().open_at(initial_detent);
@@ -63,15 +70,11 @@ pub fn BottomSheet(
         s.dragging = false;
         drag.set(SheetDragState::default());
     }
-    if (state.peek().viewport_height() - viewport_height).abs() > 1e-3 {
-        state.write_unchecked().set_viewport_height(viewport_height);
-    }
 
     if !open {
         return rsx! {};
     }
 
-    let base_id = test_id.as_deref().unwrap_or("nve-bottom-sheet");
     let handle_id = format!("{base_id}-handle");
     let scroll_id = format!("{base_id}-scroll");
     let title_id = title.as_ref().map(|_| format!("{base_id}-title"));
@@ -211,8 +214,11 @@ pub fn BottomSheet(
                 onpointerdown: move |ev: PointerEvent| {
                     let d = ev.data();
                     if d.button == 0 {
+                        let start_frac = state.peek().height_fraction();
                         drag.set(SheetDragState {
                             dragging: true,
+                            start_y: d.y,
+                            start_fraction: start_frac,
                             last_y: d.y,
                             last_ms: monotonic_now_ms(),
                             velocity_px_per_sec: 0.0,
@@ -226,9 +232,13 @@ pub fn BottomSheet(
                     }
                     let d = ev.data();
                     if !d.captured && (d.buttons & 1) == 0 {
+                        drag.set(SheetDragState::default());
+                        let outcome = state.write().end_drag(0.0);
+                        apply_outcome(outcome);
                         return;
                     }
                     let dy = d.y - cur.last_y;
+                    let total_dy = d.y - cur.start_y;
                     let now = monotonic_now_ms();
                     let dt_s = ((now - cur.last_ms) * 0.001).max(0.008) as f32;
                     let vel = if dy.abs() > 1e-3 {
@@ -238,12 +248,18 @@ pub fn BottomSheet(
                     };
                     drag.set(SheetDragState {
                         dragging: true,
+                        start_y: cur.start_y,
+                        start_fraction: cur.start_fraction,
                         last_y: d.y,
                         last_ms: now,
                         velocity_px_per_sec: vel,
                     });
                     if dy.abs() > 1e-3 {
-                        let _ = state.write().handle_drag_delta(dy, inner_scroll_top());
+                        let _ = state.write().set_drag_from_start(
+                            cur.start_fraction,
+                            total_dy,
+                            inner_scroll_top(),
+                        );
                     }
                 },
                 onpointerup: move |_: PointerEvent| {

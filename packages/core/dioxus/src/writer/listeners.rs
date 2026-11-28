@@ -13,6 +13,8 @@ use super::{NveMutationWriter, StoreMutationTx};
 const AUX_TABLE_EVENT: u8 = 1 << 0;
 /// [`NveMutationWriter::aux_event_flags`] bit of any custom named (`CustomEvent`) handler.
 const AUX_CUSTOM_EVENT: u8 = 1 << 1;
+/// Upper bound on ancestor-chain traversal to guard against corrupt cyclic parent pointers.
+const MAX_TREE_DEPTH: usize = 512;
 
 impl NveMutationWriter {
     #[inline]
@@ -42,7 +44,10 @@ impl NveMutationWriter {
         let slot = T::slot();
         let bit = event.bit();
         let mut cur = Some(node_id);
-        while let Some(nid) = cur {
+        for _ in 0..MAX_TREE_DEPTH {
+            let Some(nid) = cur else {
+                break;
+            };
             if !self.store.is_live(nid) {
                 break;
             }
@@ -54,7 +59,7 @@ impl NveMutationWriter {
             if !bubbles {
                 break;
             }
-            cur = self.store.parent(nid);
+            cur = self.store.parent(nid).filter(|&p| p != nid);
         }
         None
     }
@@ -63,7 +68,10 @@ impl NveMutationWriter {
     /// ancestors when `bubbles` is `true` so listener-less children still reach enclosing handlers.
     pub fn resolve_custom_listener(&self, node_id: NodeId, bubbles: bool) -> Option<ElementId> {
         let mut cur = Some(node_id);
-        while let Some(nid) = cur {
+        for _ in 0..MAX_TREE_DEPTH {
+            let Some(nid) = cur else {
+                break;
+            };
             if !self.store.is_live(nid) {
                 break;
             }
@@ -76,7 +84,7 @@ impl NveMutationWriter {
             if !bubbles {
                 break;
             }
-            cur = self.store.parent(nid);
+            cur = self.store.parent(nid).filter(|&p| p != nid);
         }
         None
     }
@@ -129,7 +137,10 @@ impl NveMutationWriter {
         let slot = nve_store::slot_of(table);
         let bit = if event.raw() < 32 { 1u32 << event.raw() } else { 0 };
         let mut cur = Some(node_id);
-        while let Some(nid) = cur {
+        for _ in 0..MAX_TREE_DEPTH {
+            let Some(nid) = cur else {
+                break;
+            };
             if !self.store.is_live(nid) {
                 break;
             }
@@ -141,7 +152,7 @@ impl NveMutationWriter {
             if !bubbles {
                 break;
             }
-            cur = self.store.parent(nid);
+            cur = self.store.parent(nid).filter(|&p| p != nid);
         }
         None
     }

@@ -12,7 +12,7 @@ use nve_tables::tables::OverlayLayer;
 
 pub use crate::components::dropdown::{DropdownMenu, MenuItem};
 use crate::components::html_tables::OverlaySpec;
-use crate::components::interactive::with_pressable_states;
+use crate::components::interactive::{use_instance_id, with_pressable_states};
 use crate::components::overlay_close::use_close_latch;
 pub use crate::components::tooltip::Tooltip;
 use crate::focus::{
@@ -72,6 +72,7 @@ pub fn Dialog(
     children: Element,
 ) -> Element {
     let theme = use_theme();
+    let base_id = use_instance_id("nve-dialog", test_id.as_deref());
     let focus_scope: Option<Signal<FocusScope>> = use_hook(use_focus_scope);
     let cleanup = use_hook(|| Rc::new(RefCell::new(DialogTrapCleanup::default())));
     let mut trap = use_signal(|| {
@@ -104,16 +105,27 @@ pub fn Dialog(
         }
     });
 
-    // Sync focusable items and open/close lifecycle without triggering spurious render loops.
+    // Sync focusable items only when changed (zero steady-state Vec/String allocations).
     {
-        let mut t = trap.write_unchecked();
-        t.scope_mut().set_items(
-            focusable_ids
-                .iter()
-                .cloned()
-                .map(FocusableEntry::new)
-                .collect(),
-        );
+        let needs_sync = {
+            let t = trap.peek();
+            let existing = t.scope().items();
+            existing.len() != focusable_ids.len()
+                || existing
+                    .iter()
+                    .zip(focusable_ids.iter())
+                    .any(|(entry, fid)| entry.disabled || entry.id != *fid)
+        };
+        if needs_sync {
+            let mut t = trap.write_unchecked();
+            t.scope_mut().set_items(
+                focusable_ids
+                    .iter()
+                    .cloned()
+                    .map(FocusableEntry::new)
+                    .collect(),
+            );
+        }
     }
 
     if latch.opened {
@@ -158,8 +170,7 @@ pub fn Dialog(
         return rsx! {};
     }
 
-    let base_id = test_id.as_deref().unwrap_or("nve-dialog");
-    let dialog_id = id.as_deref().unwrap_or(base_id).to_owned();
+    let dialog_id = id.as_deref().unwrap_or(&base_id).to_owned();
     let trigger_id = format!("{base_id}-trigger");
     let close_btn_id = format!("{base_id}-close");
     let title_id = title.as_ref().map(|_| format!("{base_id}-title"));
@@ -403,7 +414,7 @@ pub fn Popover(
     let theme = use_theme();
     let latch = use_close_latch(open);
 
-    let base_id = test_id.as_deref().unwrap_or("nve-popover");
+    let base_id = use_instance_id("nve-popover", test_id.as_deref());
     let trigger_id = format!("{base_id}-trigger");
     let content_id = format!("{base_id}-content");
 

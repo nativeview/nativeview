@@ -12,12 +12,13 @@ use nve_tables::tables::{
 use crate::css::write_px;
 
 /// Inline CSS properties managed by the JS anchor positioning fallback.
-pub const FALLBACK_STYLE_PROPS: [&str; 7] = [
+pub const FALLBACK_STYLE_PROPS: [&str; 8] = [
     "position",
     "position-area",
     "margin",
     "left",
     "top",
+    "min-width",
     "max-width",
     "max-height",
 ];
@@ -149,6 +150,9 @@ pub fn write_overlay_anchor_css(store: &NodeStore, id: NodeId, out: &mut String)
         }
         if opts.contains(OverlayFlags::FLIP) {
             out.push_str("position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline;");
+        }
+        if opts.contains(OverlayFlags::AUTO_SIZE) {
+            out.push_str("min-width:anchor-size(width);");
         }
     } else if ov.layer() == OverlayLayer::Modal {
         let layout = store.try_row::<Layout>(id);
@@ -408,13 +412,14 @@ export function nve_supports_css_anchor() {
             return;
         };
 
-        // Phase 0: clear stale `AUTO_SIZE` `max-width`/`max-height` before reading natural rects.
+        // Phase 0: clear stale `AUTO_SIZE` `min-width`/`max-width`/`max-height` before reading natural rects.
         for entry in entries.values() {
             if entry.opts.auto_size
                 && entry.el.is_connected()
                 && let Some(html_el) = entry.el.dyn_ref::<web_sys::HtmlElement>()
             {
                 let style = html_el.style();
+                let _ = style.remove_property("min-width");
                 let _ = style.remove_property("max-width");
                 let _ = style.remove_property("max-height");
             }
@@ -437,23 +442,31 @@ export function nve_supports_css_anchor() {
             };
             let ar = anchor_el.get_bounding_client_rect();
             let or = entry.el.get_bounding_client_rect();
+            let anchor_w = (ar.width() as f32).max(0.0);
+            let eff_overlay_w = if entry.opts.auto_size {
+                (or.width() as f32).max(anchor_w)
+            } else {
+                or.width() as f32
+            };
             let pos = compute_overlay_position(
                 Rect::new(
                     ar.left() as f32,
                     ar.top() as f32,
-                    ar.width() as f32,
+                    anchor_w,
                     ar.height() as f32,
                 ),
-                Size::new(or.width() as f32, or.height() as f32),
+                Size::new(eff_overlay_w, or.height() as f32),
                 viewport,
                 &entry.opts,
             );
-            updates.push((html_el.clone(), pos));
+            let min_w = (entry.opts.auto_size && anchor_w > 0.0)
+                .then(|| pos.max_width.map_or(anchor_w, |mw| anchor_w.min(mw)));
+            updates.push((html_el.clone(), pos, min_w));
         }
 
         // Phase 2: write-all inline positioning styles in one batch.
         let mut buf = String::with_capacity(16);
-        for (html_el, pos) in updates {
+        for (html_el, pos, min_w) in updates {
             let style = html_el.style();
             let _ = style.set_property("position", "fixed");
             let _ = style.set_property("position-area", "none");
@@ -464,6 +477,13 @@ export function nve_supports_css_anchor() {
             buf.clear();
             write_px(pos.y, &mut buf);
             let _ = style.set_property("top", &buf);
+            if let Some(mw) = min_w {
+                buf.clear();
+                write_px(mw, &mut buf);
+                let _ = style.set_property("min-width", &buf);
+            } else {
+                let _ = style.remove_property("min-width");
+            }
             if let Some(mw) = pos.max_width {
                 buf.clear();
                 write_px(mw, &mut buf);
@@ -479,5 +499,51 @@ export function nve_supports_css_anchor() {
                 let _ = style.remove_property("max-height");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nve_tables::tables::{Overlay, OverlayFlags, OverlayLayer, OverlayPlacement};
+
+    use super::write_overlay_anchor_css;
+
+    #[test]
+    fn auto_size_anchored_overlay_emits_min_width_anchor_size_css() {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (auto_node, plain_node) = {
+            let mut tx = store.tx();
+            let auto_node = tx.create();
+            tx.edit::<Overlay>(auto_node)
+                .layer(OverlayLayer::Popover)
+                .placement(OverlayPlacement::BottomStart)
+                .anchor_id("cb-input")
+                .options(OverlayFlags::OPEN | OverlayFlags::FLIP | OverlayFlags::AUTO_SIZE);
+            let plain_node = tx.create();
+            tx.edit::<Overlay>(plain_node)
+                .layer(OverlayLayer::Popover)
+                .placement(OverlayPlacement::BottomStart)
+                .anchor_id("pop-trig")
+                .options(OverlayFlags::OPEN | OverlayFlags::FLIP);
+            tx.set_children(NodeId::ROOT, &[auto_node, plain_node]);
+            tx.commit_into(&mut changes);
+            (auto_node, plain_node)
+        };
+
+        let mut css_auto = String::new();
+        write_overlay_anchor_css(&store, auto_node, &mut css_auto);
+        assert!(
+            css_auto.contains("min-width:anchor-size(width);"),
+            "AUTO_SIZE anchored overlay must emit min-width:anchor-size(width), got: {css_auto}"
+        );
+
+        let mut css_plain = String::new();
+        write_overlay_anchor_css(&store, plain_node, &mut css_plain);
+        assert!(
+            !css_plain.contains("min-width:anchor-size(width);"),
+            "non-AUTO_SIZE overlay must not emit min-width:anchor-size(width), got: {css_plain}"
+        );
     }
 }

@@ -7,137 +7,19 @@ use nve_abi::{
     NVE_POINTER_TYPE_MOUSE,
 };
 use nve_backend_skia::FocusModality;
-use nve_store::NodeStore;
-use nve_tables::tables::{
-    DebugId, Interaction, Overlay, OverlayFlags, OverlayLayer, PointerCaptureMode,
-};
-use winit::event::MouseButton;
+use nve_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
 use winit::keyboard::ModifiersState;
 
 use super::input::hit_test_focusable;
+pub(super) use super::pointer_helpers::mouse_button_code;
+use super::pointer_helpers::{
+    button_mask, find_capture_target, has_ancestor_listener, has_direct_listener, is_node_within,
+    is_subtree_disabled, is_within_anchor, pointer_flags,
+};
 use super::session::{now_us, DesktopSession};
 use super::{DesktopApp, DesktopHostError};
 
 const PRIMARY_POINTER_ID: u32 = 1;
-
-#[inline]
-pub(super) fn mouse_button_code(button: MouseButton) -> u8 {
-    match button {
-        MouseButton::Left => 0,
-        MouseButton::Middle => 1,
-        MouseButton::Right => 2,
-        MouseButton::Back => 3,
-        MouseButton::Forward => 4,
-        MouseButton::Other(n) => n.min(u16::from(u8::MAX)) as u8,
-    }
-}
-
-#[inline]
-fn button_mask(button: u8) -> u16 {
-    match button {
-        0 => 1 << 0,
-        1 => 1 << 2,
-        2 => 1 << 1,
-        3 => 1 << 3,
-        4 => 1 << 4,
-        _ => 0,
-    }
-}
-
-#[inline]
-fn pointer_flags(mods: ModifiersState, button: u8, extra: EventFlags) -> EventFlags {
-    (EventFlags::from_modifiers(
-        mods.super_key(),
-        mods.control_key(),
-        mods.shift_key(),
-        mods.alt_key(),
-        false,
-    ) | extra)
-        .with_pointer_button(button)
-}
-
-fn is_subtree_disabled(store: &NodeStore, start: NodeId) -> bool {
-    let mut cur = start;
-    for _ in 0..256 {
-        if store
-            .try_row::<Interaction>(cur)
-            .is_some_and(|i| i.disabled())
-        {
-            return true;
-        }
-        let Some(parent) = store.parent(cur) else {
-            break;
-        };
-        if parent == cur {
-            break;
-        }
-        cur = parent;
-    }
-    false
-}
-
-fn find_capture_target(store: &NodeStore, start: NodeId) -> Option<NodeId> {
-    if is_subtree_disabled(store, start) {
-        return None;
-    }
-    let mut cur = start;
-    for _ in 0..256 {
-        if let Some(inter) = store.try_row::<Interaction>(cur)
-            && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown
-        {
-            return Some(cur);
-        }
-        let Some(parent) = store.parent(cur) else {
-            break;
-        };
-        if parent == cur {
-            break;
-        }
-        cur = parent;
-    }
-    None
-}
-
-#[inline]
-fn has_direct_listener(store: &NodeStore, id: NodeId, ev: InteractionEvent) -> bool {
-    store
-        .try_row::<Interaction>(id)
-        .is_some_and(|i| i.listeners().contains(ev))
-}
-
-fn any_ancestor(store: &NodeStore, start: NodeId, mut pred: impl FnMut(NodeId) -> bool) -> bool {
-    let mut cur = start;
-    for _ in 0..256 {
-        if pred(cur) {
-            return true;
-        }
-        let Some(parent) = store.parent(cur) else {
-            break;
-        };
-        if parent == cur {
-            break;
-        }
-        cur = parent;
-    }
-    false
-}
-
-fn has_ancestor_listener(store: &NodeStore, start: NodeId, ev: InteractionEvent) -> bool {
-    any_ancestor(store, start, |cur| has_direct_listener(store, cur, ev))
-}
-
-fn is_node_within(store: &NodeStore, start: NodeId, ancestor: NodeId) -> bool {
-    any_ancestor(store, start, |cur| cur == ancestor)
-}
-
-fn is_within_anchor(store: &NodeStore, start: NodeId, anchor_id: &str) -> bool {
-    !anchor_id.is_empty()
-        && any_ancestor(store, start, |cur| {
-            store
-                .try_row::<DebugId>(cur)
-                .is_some_and(|d| d.id() == anchor_id)
-        })
-}
 
 impl<A: DesktopApp> DesktopSession<A> {
     fn active_captured_node(&mut self) -> Option<NodeId> {
@@ -274,20 +156,23 @@ impl<A: DesktopApp> DesktopSession<A> {
             .or_else(|| self.replica.backend().hit_test(self.replica.store(), x, y));
 
         // Top-layer overlay dismissal on primary pointer down outside the topmost open overlay:
-        // - Modal with `BACKDROP_SCRIM` when `hit.is_none()` (backdrop hit): target-only `close`.
-        // - `Popover` / `Menu` outside both the overlay and its own anchor trigger: light dismiss.
+        // - Geometric (transform-aware) containment prevents false dismissal on non-interactive
+        //   padding/gaps inside a `Modal`, `Popover`, `Menu`, or `Combobox` listbox.
+        // - Light-dismissing a `Popover`/`Menu` breaks immediately so an enclosing `Modal` is not
+        //   also dismissed on the same pointerdown.
         {
             let store = self.replica.store();
-            let overlays = self.replica.backend().layout_tree().scene().open_overlays();
-            for ro in overlays.iter().rev() {
-                if hit.is_some_and(|h| is_node_within(store, h, ro.node)) {
+            let scene = self.replica.backend().layout_tree().scene();
+            for &ro in scene.open_overlays().iter().rev() {
+                let inside_overlay = hit.is_some_and(|h| is_node_within(store, h, ro.node))
+                    || scene.overlay_contains_point(store, ro, x, y);
+                if inside_overlay {
                     break;
                 }
                 if ro.is_modal {
-                    if hit.is_none()
-                        && store
-                            .try_row::<Overlay>(ro.node)
-                            .is_some_and(|ov| ov.options().contains(OverlayFlags::BACKDROP_SCRIM))
+                    if store
+                        .try_row::<Overlay>(ro.node)
+                        .is_some_and(|ov| ov.options().contains(OverlayFlags::BACKDROP_SCRIM))
                     {
                         events.push_custom_with_flags(
                             self.surface_id,
@@ -302,7 +187,9 @@ impl<A: DesktopApp> DesktopSession<A> {
                 }
                 if matches!(ro.layer, OverlayLayer::Popover | OverlayLayer::Menu) {
                     let on_anchor = store.try_row::<Overlay>(ro.node).is_some_and(|ov| {
-                        hit.is_some_and(|h| is_within_anchor(store, h, ov.anchor_id()))
+                        let aid = ov.anchor_id();
+                        hit.is_some_and(|h| is_within_anchor(store, h, aid))
+                            || scene.anchor_contains_point(store, aid, x, y)
                     });
                     if !on_anchor {
                         events.push_custom_with_flags(
@@ -314,6 +201,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                             EventFlags::NO_BUBBLE,
                         );
                     }
+                    break;
                 }
             }
         }

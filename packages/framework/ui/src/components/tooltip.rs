@@ -2,17 +2,27 @@
 //! `aria-describedby`, live pointer hover (`onpointerenter`/`onpointerleave`) + focus/blur +
 //! `Escape` dismissal, and top-layer `popover="hint"` + `OverlayLayer::Tooltip` anchoring.
 
-use dioxus_core::EventHandler;
+use dioxus_core::{use_hook, EventHandler};
 use dioxus_core_macro::Props;
+use dioxus_signals::CopyValue;
 use nve_abi::ColorRgba;
 use nve_dioxus::prelude::*;
 use nve_tables::tables::OverlayLayer;
 
 use crate::components::html_tables::OverlaySpec;
+use crate::components::interactive::use_instance_id;
 use crate::components::overlays::resolve_anchored_position;
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Layer};
+
+/// Coordinates pointer hover and keyboard focus reasons for showing a [`Tooltip`] so pointer leave
+/// does not hide an actively focused trigger (and blur does not hide an actively hovered trigger).
+#[derive(Default, Clone, Copy)]
+struct TooltipTriggerState {
+    pointer_over: bool,
+    keyboard_focus: bool,
+}
 
 /// Accessible tooltip (`accessibilityRole="tooltip"`, `aria-expanded`, `aria-describedby`,
 /// pointer hover + keyboard focus + `Escape` dismiss) anchored in the top layer (`popover="hint"` +
@@ -31,13 +41,14 @@ pub fn Tooltip(
     children: Element,
 ) -> Element {
     let theme = use_theme();
+    let base_id = use_instance_id("nve-tooltip", test_id.as_deref());
+    let mut trigger_state = use_hook(|| CopyValue::new(TooltipTriggerState::default()));
     let internal_open = use_signal(|| false);
     let is_open = match open {
         Some(v) => v,
         None => internal_open(),
     };
 
-    let base_id = test_id.as_deref().unwrap_or("nve-tooltip");
     let trigger_id = format!("{base_id}-trigger");
     let bubble_id = format!("{base_id}-bubble");
 
@@ -112,6 +123,10 @@ pub fn Tooltip(
     };
 
     let set_open = move |next: bool| {
+        let cur = open.unwrap_or_else(|| *internal_open.peek());
+        if cur == next {
+            return;
+        }
         if open.is_none() {
             let mut sig = internal_open;
             sig.set(next);
@@ -119,6 +134,12 @@ pub fn Tooltip(
         if let Some(handler) = on_open_change {
             handler.call(next);
         }
+    };
+
+    let sync_trigger = move |next_state: TooltipTriggerState| {
+        let mut ts = trigger_state;
+        ts.set(next_state);
+        set_open(next_state.pointer_over || next_state.keyboard_focus);
     };
 
     rsx! {
@@ -132,14 +153,31 @@ pub fn Tooltip(
                 aria_expanded: "{aria_expanded}",
                 aria_describedby: described_by,
                 nve_style: trigger_style,
-                onpointerenter: move |_| set_open(true),
-                onpointerleave: move |_| set_open(false),
-                onfocus: move |_| set_open(true),
-                onblur: move |_| set_open(false),
+                onpointerenter: move |_| {
+                    let mut st = *trigger_state.peek();
+                    st.pointer_over = true;
+                    sync_trigger(st);
+                },
+                onpointerleave: move |_| {
+                    let mut st = *trigger_state.peek();
+                    st.pointer_over = false;
+                    sync_trigger(st);
+                },
+                onfocus: move |_| {
+                    let mut st = *trigger_state.peek();
+                    st.keyboard_focus = true;
+                    sync_trigger(st);
+                },
+                onblur: move |_| {
+                    let mut st = *trigger_state.peek();
+                    st.keyboard_focus = false;
+                    sync_trigger(st);
+                },
                 onkeydown: move |ev: KeyEvent| {
                     let data = ev.data();
                     if is_open && matches!(data.key.as_str(), "Escape" | "Esc") {
                         ev.stop_propagation();
+                        trigger_state.set(TooltipTriggerState::default());
                         set_open(false);
                     }
                 },
@@ -172,7 +210,10 @@ pub fn Tooltip(
                             accessibility_role: "tooltip",
                             nve_table: tip_table,
                             nve_style: tip_style,
-                            onclose: move |_: CustomEvent| set_open(false),
+                            onclose: move |_: CustomEvent| {
+                                trigger_state.set(TooltipTriggerState::default());
+                                set_open(false);
+                            },
                             text {
                                 nve_style: tip_text_style,
                                 "{content}"

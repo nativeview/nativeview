@@ -275,11 +275,12 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
     );
 
     // -------------------------------------------------------------------------
-    // 5. Overlays: Popover renders in top layer anchored to trigger & light-dismisses
-    //    on outside click; Dialog renders in top layer, blocks background, & dismisses
-    //    cleanly on backdrop click.
+    // 5. Overlays: Popover anchored proximity & light-dismiss, Tooltip hover,
+    //    Dialog backdrop blocking underlying clicks & dismissal, and BottomSheet
+    //    viewport docking & pointer-captured drag.
     // -------------------------------------------------------------------------
     click_test_id(&mut session, "ks-nav-overlays");
+    let (_, pop_trig_rect) = ensure_visible_in_viewport(&mut session, "ks-popover-trigger");
     click_test_id(&mut session, "ks-popover-trigger");
     let pop_id = find_by_test_id(session.store(), "ks-popover-content")
         .expect("clicking Popover trigger must open ks-popover-content");
@@ -296,6 +297,13 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
             && ro_pop.origin_y + ro_pop.height <= 900.0 + 1.0,
         "anchored Popover must sit within viewport: {ro_pop:?}"
     );
+    let pop_vertical_gap = (ro_pop.origin_y - (pop_trig_rect.y + pop_trig_rect.height))
+        .abs()
+        .min((pop_trig_rect.y - (ro_pop.origin_y + ro_pop.height)).abs());
+    assert!(
+        pop_vertical_gap < 40.0 && (ro_pop.origin_x - pop_trig_rect.x).abs() < 40.0,
+        "BottomStart Popover must anchor close to its trigger (trig={pop_trig_rect:?}, ro={ro_pop:?})"
+    );
     // Outside click light-dismisses Popover cleanly.
     session
         .handle_click_logical(8.0, 8.0)
@@ -305,7 +313,36 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
         "outside click must light-dismiss Popover"
     );
 
-    // Open Dialog -> centered modal overlay with backdrop scrim; outside click dismisses it!
+    // Tooltip hover opens top-layer bubble near trigger and pointer leave dismisses it.
+    let (_, tip_rect) = ensure_visible_in_viewport(&mut session, "ks-tooltip-trigger");
+    session
+        .handle_pointer_move_logical(
+            tip_rect.x + tip_rect.width * 0.5,
+            tip_rect.y + tip_rect.height * 0.5,
+        )
+        .expect("hover tooltip trigger");
+    let tip_id = find_by_test_id(session.store(), "ks-tooltip-bubble")
+        .expect("hovering Tooltip trigger must open ks-tooltip-bubble");
+    let ro_tip = session
+        .backend()
+        .layout_tree()
+        .scene()
+        .resolved_overlay(tip_id)
+        .expect("Tooltip bubble must resolve in top-layer overlays");
+    assert_eq!(ro_tip.layer, nve_tables::tables::OverlayLayer::Tooltip);
+    session
+        .handle_pointer_move_logical(8.0, 8.0)
+        .expect("leave tooltip trigger");
+    assert!(
+        find_by_test_id(session.store(), "ks-tooltip-bubble").is_none(),
+        "leaving Tooltip trigger must dismiss ks-tooltip-bubble"
+    );
+
+    // Open Dialog -> centered modal overlay with backdrop scrim:
+    // 1. Clicking non-interactive interior padding keeps Dialog open.
+    // 2. Clicking directly over underlying sidebar button `ks-nav-overview` (strictly outside
+    //    Dialog box) dismisses Dialog AND blocks sidebar navigation!
+    let (_, nav_ov_rect) = visual_rect(&session, "ks-nav-overview");
     click_test_id(&mut session, "ks-open-dialog");
     let dlg_id = find_by_test_id(session.store(), "ks-dialog")
         .expect("clicking ks-open-dialog must open ks-dialog");
@@ -320,12 +357,67 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
         ro_dlg.origin_x > 100.0 && ro_dlg.origin_y > 50.0,
         "unanchored modal Dialog must be viewport-centered, got {ro_dlg:?}"
     );
-    // Click on modal backdrop outside dialog panel -> dismisses Dialog without triggering background!
+    // Clicking non-interactive padding inside Dialog panel must NOT dismiss Dialog.
     session
-        .handle_click_logical(8.0, 8.0)
-        .expect("dialog backdrop click");
+        .handle_click_logical(ro_dlg.origin_x + 4.0, ro_dlg.origin_y + 4.0)
+        .expect("dialog interior padding click");
+    assert!(
+        find_by_test_id(session.store(), "ks-dialog").is_some(),
+        "clicking interior padding of Dialog must keep it open"
+    );
+    // Click on underlying `ks-nav-overview` sidebar button (strictly outside centered Dialog) ->
+    // must dismiss Dialog WITHOUT navigating away from `section-overlays`!
+    let nav_cx = nav_ov_rect.x + nav_ov_rect.width * 0.5;
+    let nav_cy = nav_ov_rect.y + nav_ov_rect.height * 0.5;
+    assert!(
+        !session
+            .backend()
+            .layout_tree()
+            .scene()
+            .overlay_contains_point(session.store(), ro_dlg, nav_cx, nav_cy),
+        "ks-nav-overview ({nav_cx}, {nav_cy}) must lie outside centered Dialog {ro_dlg:?}"
+    );
+    session
+        .handle_click_logical(nav_cx, nav_cy)
+        .expect("dialog backdrop click over ks-nav-overview");
     assert!(
         find_by_test_id(session.store(), "ks-dialog").is_none(),
         "backdrop click must dismiss modal Dialog cleanly"
+    );
+    assert!(
+        find_by_test_id(session.store(), "section-overlays").is_some(),
+        "Dialog backdrop must block clicks from activating underlying ks-nav-overview button"
+    );
+
+    // BottomSheet: docks at bottom of full viewport and pointer-captured drag downward dismisses/snaps.
+    click_test_id(&mut session, "ks-sheet-half");
+    let sheet_id = find_by_test_id(session.store(), "ks-bottom-sheet")
+        .expect("clicking ks-sheet-half must open ks-bottom-sheet");
+    let ro_sheet = session
+        .backend()
+        .layout_tree()
+        .scene()
+        .resolved_overlay(sheet_id)
+        .expect("BottomSheet must resolve in top-layer overlays");
+    assert!(
+        (ro_sheet.origin_y + ro_sheet.height - 900.0).abs() < 2.0 && ro_sheet.width >= 1278.0,
+        "BottomSheet must dock flush at full viewport bottom, got {ro_sheet:?}"
+    );
+    let (handle_id, handle_rect) = visual_rect(&session, "ks-bottom-sheet-handle");
+    let hx = handle_rect.x + handle_rect.width * 0.5;
+    let hy = handle_rect.y + handle_rect.height * 0.5;
+    session
+        .handle_pointer_down_logical(hx, hy, 0, none)
+        .expect("sheet handle down");
+    assert_eq!(session.backend().captured_node(), Some(handle_id));
+    session
+        .handle_pointer_move_logical(hx, hy + 320.0)
+        .expect("sheet handle drag down");
+    session
+        .handle_pointer_up_logical_ex(hx, hy + 320.0, 0, none)
+        .expect("sheet handle up");
+    assert!(
+        find_by_test_id(session.store(), "ks-bottom-sheet").is_none(),
+        "dragging BottomSheet handle downward by 320px must dismiss it cleanly"
     );
 }

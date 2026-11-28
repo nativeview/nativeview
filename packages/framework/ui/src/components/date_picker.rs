@@ -3,8 +3,9 @@
 //! `role="grid"`, `role="gridcell"`, `aria-selected`, `aria-disabled`), and top-layer anchored
 //! `popover="auto"` + `OverlayLayer::Popover` geometry.
 
-use dioxus_core::EventHandler;
+use dioxus_core::{use_hook, EventHandler};
 use dioxus_core_macro::Props;
+use dioxus_signals::CopyValue;
 use nve_dioxus::prelude::*;
 use nve_i18n::{CalendarDate, DateStyle, LocaleId, NameWidth};
 
@@ -18,6 +19,7 @@ pub use crate::components::date_picker_state::{
     DateSegment, DateSegmentInput, DateSegmentOrder, DisabledDatePredicate, HourCycle,
     RangeEndpoint, SegmentKeyOutcome, TimeOfDay,
 };
+use crate::components::interactive::use_instance_id;
 use crate::components::overlays::resolve_anchored_position;
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 use crate::theme::use_theme;
@@ -49,6 +51,8 @@ pub fn DatePicker(
     #[props(default)] nve_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
+    let base_id = use_instance_id("nve-date-picker", test_id.as_deref());
+    let mut last_value_prop = use_hook(|| CopyValue::new(value));
     let constraints = DateConstraints {
         min_date,
         max_date,
@@ -68,6 +72,10 @@ pub fn DatePicker(
         if s.locale() != &locale {
             s.set_locale(locale.clone());
         }
+        if *last_value_prop.peek() != value {
+            last_value_prop.set(value);
+            s.set_selected(value);
+        }
         if let Some(ctrl_open) = open {
             if ctrl_open && !s.is_open() {
                 s.open();
@@ -77,7 +85,6 @@ pub fn DatePicker(
         }
     }
 
-    let base_id = test_id.as_deref().unwrap_or("nve-date-picker");
     let trigger_id = format!("{base_id}-trigger");
     let dialog_id = format!("{base_id}-dialog");
     let label_id = label.as_ref().map(|_| format!("{base_id}-label"));
@@ -118,8 +125,13 @@ pub fn DatePicker(
                 }
             }
         }),
-        on_grid_key: EventHandler::new(move |(key, shift): (String, bool)| {
-            match state.write().handle_grid_key(&key, shift) {
+        on_grid_key: EventHandler::new(move |ev: KeyEvent| {
+            let d = ev.data();
+            let act = state.write().handle_grid_key(d.key.as_str(), d.shift);
+            if act != DatePickerAction::None {
+                ev.stop_propagation();
+            }
+            match act {
                 DatePickerAction::Selected(sel) => {
                     if let Some(h) = on_change {
                         h.call(Some(sel));
@@ -137,6 +149,7 @@ pub fn DatePicker(
             }
         }),
         on_hover_date: None,
+        on_leave_grid: None,
         on_close: EventHandler::new(move |_| {
             if state.write().close() == DatePickerAction::Closed
                 && let Some(h) = on_open_change
@@ -179,27 +192,34 @@ pub fn DatePicker(
                     }
                     let d = ev.data();
                     if matches!(d.key.as_str(), "Enter" | " " | "Space") {
+                        ev.stop_propagation();
                         let act = state.write().toggle();
                         if let Some(h) = on_open_change {
                             h.call(matches!(act, DatePickerAction::Opened));
                         }
                     } else if matches!(d.key.as_str(), "Escape" | "Esc") {
-                        if state.write().close() == DatePickerAction::Closed
-                            && let Some(h) = on_open_change
-                        {
-                            h.call(false);
+                        if state.write().close() == DatePickerAction::Closed {
+                            ev.stop_propagation();
+                            if let Some(h) = on_open_change {
+                                h.call(false);
+                            }
                         }
-                    } else if let DatePickerAction::Selected(sel) =
-                        state.write().handle_segment_key(&d.key, d.shift)
-                        && let Some(h) = on_change
-                    {
-                        h.call(Some(sel));
+                    } else {
+                        let act = state.write().handle_segment_key(&d.key, d.shift);
+                        if act != DatePickerAction::None {
+                            ev.stop_propagation();
+                        }
+                        if let DatePickerAction::Selected(sel) = act
+                            && let Some(h) = on_change
+                        {
+                            h.call(Some(sel));
+                        }
                     }
                 },
                 text { test_id: format!("{base_id}-value"), nve_style: trigger_text_style, "{display_text}" }
             }
             if is_open {
-                {render_calendar_dialog(base_id, &grid, weekday_width, default_opts, computed, &theme, disabled, cbs)}
+                {render_calendar_dialog(&base_id, &grid, weekday_width, default_opts, computed, &theme, disabled, cbs)}
             }
         }
     }
@@ -232,6 +252,8 @@ pub fn DateRangePicker(
     #[props(default)] nve_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
+    let base_id = use_instance_id("nve-date-range-picker", test_id.as_deref());
+    let mut last_value_prop = use_hook(|| CopyValue::new(value));
     let constraints = DateConstraints {
         min_date,
         max_date,
@@ -254,6 +276,10 @@ pub fn DateRangePicker(
         if s.locale() != &locale {
             s.set_locale(locale.clone());
         }
+        if *last_value_prop.peek() != value {
+            last_value_prop.set(value);
+            s.set_selected(value);
+        }
         if let Some(ctrl_open) = open {
             if ctrl_open && !s.is_open() {
                 s.open();
@@ -263,7 +289,6 @@ pub fn DateRangePicker(
         }
     }
 
-    let base_id = test_id.as_deref().unwrap_or("nve-date-range-picker");
     let trigger_id = format!("{base_id}-trigger");
     let dialog_id = format!("{base_id}-dialog");
     let label_id = label.as_ref().map(|_| format!("{base_id}-label"));
@@ -308,8 +333,13 @@ pub fn DateRangePicker(
                 }
             }
         }),
-        on_grid_key: EventHandler::new(move |(key, shift): (String, bool)| {
-            match state.write().handle_grid_key(&key, shift) {
+        on_grid_key: EventHandler::new(move |ev: KeyEvent| {
+            let d = ev.data();
+            let act = state.write().handle_grid_key(d.key.as_str(), d.shift);
+            if act != DateRangeAction::None {
+                ev.stop_propagation();
+            }
+            match act {
                 DateRangeAction::Selected(range) => {
                     if let Some(h) = on_change {
                         h.call(Some(range));
@@ -327,7 +357,18 @@ pub fn DateRangePicker(
             }
         }),
         on_hover_date: Some(EventHandler::new(move |d: CalendarDate| {
-            let _ = state.write().hover_date(Some(d));
+            let should_update = {
+                let s = state.peek();
+                s.anchor().is_some() && s.hovered() != Some(d)
+            };
+            if should_update {
+                let _ = state.write().hover_date(Some(d));
+            }
+        })),
+        on_leave_grid: Some(EventHandler::new(move |_| {
+            if state.peek().hovered().is_some() {
+                let _ = state.write().hover_date(None);
+            }
         })),
         on_close: EventHandler::new(move |_| {
             if state.write().close() == DateRangeAction::Closed
@@ -370,21 +411,24 @@ pub fn DateRangePicker(
                     }
                     let d = ev.data();
                     if matches!(d.key.as_str(), "Enter" | " " | "Space") {
+                        ev.stop_propagation();
                         let act = state.write().toggle();
                         if let Some(h) = on_open_change {
                             h.call(matches!(act, DateRangeAction::Opened));
                         }
                     } else if matches!(d.key.as_str(), "Escape" | "Esc")
                         && state.write().close() == DateRangeAction::Closed
-                        && let Some(h) = on_open_change
                     {
-                        h.call(false);
+                        ev.stop_propagation();
+                        if let Some(h) = on_open_change {
+                            h.call(false);
+                        }
                     }
                 },
                 text { test_id: format!("{base_id}-value"), nve_style: trigger_text_style, "{display_text}" }
             }
             if is_open {
-                {render_calendar_dialog(base_id, &grid, weekday_width, default_opts, computed, &theme, disabled, cbs)}
+                {render_calendar_dialog(&base_id, &grid, weekday_width, default_opts, computed, &theme, disabled, cbs)}
             }
         }
     }

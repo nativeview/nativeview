@@ -33,7 +33,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
     let mut dialog_open = use_signal(|| false);
     let mut modal_open = use_signal(|| false);
     let mut popover_open = use_signal(|| false);
-    let mut placement_idx = use_signal(|| 1usize);
+    let mut placement_idx = use_signal(|| 4usize);
     let mut menu_open = use_signal(|| false);
     let mut menu_selected = use_signal(|| "None".to_owned());
     let mut sheet_open = use_signal(|| false);
@@ -223,7 +223,11 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                             nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
                             Button {
                                 test_id: Some("ks-sheet-peek".to_owned()),
-                                variant: ButtonVariant::Outline,
+                                variant: if sheet_detent_idx() == 0 {
+                                    ButtonVariant::Primary
+                                } else {
+                                    ButtonVariant::Outline
+                                },
                                 size: ButtonSize::Sm,
                                 on_press: move |_| {
                                     sheet_detent_idx.set(0);
@@ -234,7 +238,11 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                             }
                             Button {
                                 test_id: Some("ks-sheet-half".to_owned()),
-                                variant: ButtonVariant::Secondary,
+                                variant: if sheet_detent_idx() == 1 {
+                                    ButtonVariant::Primary
+                                } else {
+                                    ButtonVariant::Outline
+                                },
                                 size: ButtonSize::Sm,
                                 on_press: move |_| {
                                     sheet_detent_idx.set(1);
@@ -245,7 +253,11 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                             }
                             Button {
                                 test_id: Some("ks-sheet-full".to_owned()),
-                                variant: ButtonVariant::Primary,
+                                variant: if sheet_detent_idx() == 2 {
+                                    ButtonVariant::Primary
+                                } else {
+                                    ButtonVariant::Outline
+                                },
                                 size: ButtonSize::Sm,
                                 on_press: move |_| {
                                     sheet_detent_idx.set(2);
@@ -406,12 +418,15 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                 title: Some(copy("Multi-Detent BottomSheet", pseudo)),
                 on_dismiss: move |_| sheet_open.set(false),
                 on_detent_change: move |d: SheetDetent| {
-                    let lbl = match d {
-                        SheetDetent::Peek => "Peek (25%)",
-                        SheetDetent::Half => "Half (50%)",
-                        SheetDetent::Full => "Full (92%)",
-                        SheetDetent::Custom(_) => "Custom",
+                    let (idx, lbl) = match d {
+                        SheetDetent::Peek => (Some(0), "Peek (25%)"),
+                        SheetDetent::Half => (Some(1), "Half (50%)"),
+                        SheetDetent::Full => (Some(2), "Full (92%)"),
+                        SheetDetent::Custom(_) => (None, "Custom"),
                     };
+                    if let Some(i) = idx {
+                        sheet_detent_idx.set(i);
+                    }
                     sheet_detent_label.set(lbl.to_owned());
                 },
                 view {

@@ -124,6 +124,9 @@ pub fn VirtualList(
                 || sync.last_len != cur_len
                 || (sync.last_viewport - sanitized_vp).abs() > f64::EPSILON
                 || sync.last_overscan != overscan;
+            if scroll_seq == 0 && sync.last_prop_seq != 0 {
+                sync.last_prop_seq = 0;
+            }
             let prop_jump = scroll_seq != 0 && scroll_seq != sync.last_prop_seq;
 
             if geom_changed || prop_jump {

@@ -268,7 +268,7 @@ pub fn MotionSection(handle: AppHandle) -> Element {
                                 .gap(6.0),
                             text {
                                 nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
-                                "{copy(\"Canvas (NVE_DRAW1)\", pseudo)}"
+                                "{copy(\"Canvas (DrawList)\", pseudo)}"
                             }
                             Badge {
                                 label: if bar_mode() { "Bar Chart".to_owned() } else { "Sparkline".to_owned() },
@@ -278,7 +278,7 @@ pub fn MotionSection(handle: AppHandle) -> Element {
 
                         view {
                             test_id: "ks-draw1-canvas",
-                            accessibility_label: "Live NVE_DRAW1 telemetry visualization",
+                            accessibility_label: "Live DrawList telemetry visualization",
                             accessibility_role: "image",
                             nve_table: canvas_table,
                             nve_style: TypedStyle::new().width_pct(100.0).height_px(100.0).radius(8.0),

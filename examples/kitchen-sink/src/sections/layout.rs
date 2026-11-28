@@ -151,16 +151,15 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                 view {
                     nve_style: TypedStyle::new()
                         .width_pct(100.0)
-                        .height_px(150.0)
-                        .overflow_x(Overflow::Auto),
+                        .height_px(164.0),
                     SplitPane {
                         test_id: Some("ks-split-pane".to_owned()),
                         orientation: Orientation::Horizontal,
                         initial_ratio: split_ratio(),
-                        container_size: 640.0,
-                        min_primary: SplitBound::Pixels(120.0),
-                        min_secondary: SplitBound::Pixels(120.0),
-                        nve_style: Some(TypedStyle::new().width_pct(100.0).min_width_px(640.0)),
+                        container_size: 800.0,
+                        min_primary: SplitBound::Ratio(0.2),
+                        min_secondary: SplitBound::Ratio(0.2),
+                        nve_style: Some(TypedStyle::new().width_pct(100.0)),
                         on_change: move |r: f32| split_ratio.set(r),
                         primary: rsx! {
                             view {

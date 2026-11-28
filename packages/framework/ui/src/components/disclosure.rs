@@ -8,7 +8,7 @@ use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 use nve_motion::{MotionPreference, SpringSpec, SpringState};
 
-use crate::components::interactive::with_pressable_states;
+use crate::components::interactive::{use_instance_id, with_pressable_states};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
 
@@ -107,8 +107,8 @@ pub fn Disclosure(
         spring.write_unchecked().set_open(is_open);
     }
 
-    let base_id = test_id.as_deref().unwrap_or("nve-disclosure");
-    let details_id = id.as_deref().unwrap_or(base_id).to_owned();
+    let base_id = use_instance_id("nve-disclosure", id.as_deref().or(test_id.as_deref()));
+    let details_id = id.as_deref().unwrap_or(&base_id).to_owned();
     let summary_id = format!("{base_id}-summary");
     let content_id = format!("{base_id}-content");
     let aria_expanded = if is_open { "true" } else { "false" };
@@ -272,7 +272,7 @@ pub fn Accordion(
             .unwrap_or_default()
     });
 
-    let base_id = test_id.as_deref().unwrap_or("nve-accordion");
+    let base_id = use_instance_id("nve-accordion", test_id.as_deref());
     let resolved_group = if exclusive {
         Some(group_name.unwrap_or_else(|| format!("{base_id}-group")))
     } else {

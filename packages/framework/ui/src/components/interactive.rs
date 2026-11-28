@@ -81,6 +81,18 @@ pub(crate) fn with_input_states(
         .on_disabled_with(|p| p.opacity(0.55).cursor(CursorKind::NotAllowed))
 }
 
+/// Returns `explicit` when provided and non-empty, or a deterministic per-component-instance ID
+/// scoped by Dioxus's `ScopeId` (`"{prefix}-s{id}"`) so multiple unnamed instances never collide
+/// on DOM `id`, `anchor-name`, or ARIA IDREFs across SSR and client hydration.
+#[inline]
+pub(crate) fn use_instance_id(prefix: &str, explicit: Option<&str>) -> String {
+    let scope_idx = dioxus_core::use_hook(|| dioxus_core::current_scope_id().0);
+    match explicit {
+        Some(id) if !id.is_empty() => id.to_owned(),
+        _ => format!("{prefix}-s{scope_idx}"),
+    }
+}
+
 /// Monotonic timestamp in milliseconds, safe on both native targets and `wasm32-unknown-unknown`.
 pub(crate) fn monotonic_now_ms() -> f64 {
     #[cfg(target_arch = "wasm32")]

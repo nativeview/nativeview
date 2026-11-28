@@ -459,7 +459,8 @@ fn dialog_close_latch_dedupes_same_batch_and_nested_escape_dismisses_inner_only(
 fn DialogUnmountDropBody() -> Element {
     let mut mounted = use_signal(|| true);
     let mut with_prev = use_signal(|| true);
-    let scope_active = use_focus_scope()
+    let focus_scope = use_focus_scope();
+    let scope_active = focus_scope
         .and_then(|s| s.read().active().map(str::to_owned))
         .unwrap_or_else(|| "none".into());
     rsx! {
@@ -481,6 +482,9 @@ fn DialogUnmountDropBody() -> Element {
             pressable {
                 test_id: "remount-no-prev",
                 onpress: move |_| {
+                    if let Some(mut s) = focus_scope {
+                        s.write().blur();
+                    }
                     with_prev.set(false);
                     mounted.set(true);
                 },
@@ -515,13 +519,18 @@ fn dialog_unmount_while_open_restores_focus_scope_via_use_drop() {
     assert!(h.maybe_find("drop-dlg").is_none());
     assert_eq!(h.text_of("drop-scope-active"), "launcher-btn");
 
-    // Remount with `previous_focus: None` (clears prior focus by blurring first if not set? Note
-    // `current_focused_id()` is `launcher-btn`, so Dialog restores `launcher-btn` on unmount).
+    // Remount with `FocusScope` blurred and `previous_focus: None` -> unmounting must hit the
+    // `scope.blur()` fallback branch in `Dialog::use_drop`, clearing `drop-scope-active` to "none"!
     h.press("remount-no-prev");
     h.render();
     assert_eq!(h.text_of("drop-scope-active"), "dlg-first");
     h.press("unmount-dlg");
-    assert_eq!(h.text_of("drop-scope-active"), "launcher-btn");
+    assert!(h.maybe_find("drop-dlg").is_none());
+    assert_eq!(
+        h.text_of("drop-scope-active"),
+        "none",
+        "unmounting Dialog with no prior focus must blur FocusScope cleanly via use_drop"
+    );
 }
 
 #[component]

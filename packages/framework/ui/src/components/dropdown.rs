@@ -9,7 +9,7 @@ use nve_dioxus::prelude::*;
 use nve_tables::tables::OverlayLayer;
 
 use crate::components::html_tables::OverlaySpec;
-use crate::components::interactive::with_pressable_states;
+use crate::components::interactive::{use_instance_id, with_pressable_states};
 use crate::components::overlay_close::{use_close_latch, CloseLatch};
 use crate::components::overlays::resolve_anchored_position;
 use crate::focus::{FocusableEntry, Orientation, RovingFocus};
@@ -117,7 +117,7 @@ pub fn DropdownMenu(
         }
     }
 
-    let base_id = test_id.as_deref().unwrap_or("nve-dropdown");
+    let base_id = use_instance_id("nve-dropdown", test_id.as_deref());
     let trigger_id = format!("{base_id}-trigger");
     let menu_id = format!("{base_id}-menu");
 

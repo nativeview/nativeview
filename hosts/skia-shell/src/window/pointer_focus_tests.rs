@@ -725,3 +725,171 @@ fn top_layer_modal_backdrop_and_popover_outside_click_emit_close_events() {
     );
     assert!(!session.app().popover_open);
 }
+
+#[test]
+fn top_layer_non_interactive_interior_click_keeps_overlay_open_and_nested_popover_dismisses_alone() {
+    use nve_tables::tables::{DebugId, Overlay, OverlayFlags, OverlayLayer, Position};
+
+    struct NestedOverlayApp {
+        store: NodeStore,
+        encoder: WireEncoder,
+        changes: ChangeSet,
+        init: bool,
+        modal_open: bool,
+        popover_open: bool,
+        buf: Vec<u8>,
+        closed_nodes: Vec<NodeId>,
+    }
+    impl DesktopApp for NestedOverlayApp {
+        fn generation(&self) -> u64 {
+            1
+        }
+        fn render(&mut self, _: FrameId) -> &[u8] {
+            let mut tx = self.store.tx();
+            let dlg = NodeId::new(30, 0);
+            let trig = NodeId::new(31, 0);
+            let pop = NodeId::new(32, 0);
+            if !self.init {
+                for id in [dlg, trig, pop] {
+                    let _ = tx.create_at(id);
+                }
+                // Modal (NO Interaction listeners on modal itself — tests geometric containment!)
+                tx.edit::<Layout>(dlg)
+                    .position(Position::Fixed)
+                    .width(Length::points(220.0))
+                    .height(Length::points(180.0));
+                tx.edit::<Layout>(trig)
+                    .width(Length::points(80.0))
+                    .height(Length::points(28.0));
+                tx.edit::<DebugId>(trig).id("nested-pop-trig");
+                // Nested Popover (also NO Interaction listeners on root — tests Combobox/Popover padding!)
+                tx.edit::<Layout>(pop)
+                    .position(Position::Fixed)
+                    .width(Length::points(120.0))
+                    .height(Length::points(60.0));
+                tx.set_children(dlg, &[trig, pop]);
+                tx.set_children(NodeId::ROOT, &[dlg]);
+                self.init = true;
+            }
+            tx.edit::<Overlay>(dlg)
+                .layer(OverlayLayer::Modal)
+                .options(if self.modal_open {
+                    OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM
+                } else {
+                    OverlayFlags::NONE
+                });
+            tx.edit::<Overlay>(pop)
+                .layer(OverlayLayer::Popover)
+                .anchor_id("nested-pop-trig")
+                .options(if self.popover_open {
+                    OverlayFlags::OPEN | OverlayFlags::FLIP | OverlayFlags::SHIFT
+                } else {
+                    OverlayFlags::NONE
+                });
+            tx.commit_into(&mut self.changes);
+            self.buf.clear();
+            self.encoder.encode(&self.store, &self.changes, &mut self.buf);
+            &self.buf
+        }
+        fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+            let mut any = false;
+            for ev in events.iter() {
+                if ev.is_custom() && ev.custom_name() == "close" {
+                    self.closed_nodes.push(ev.node());
+                    if ev.node() == NodeId::new(30, 0) {
+                        self.modal_open = false;
+                    }
+                    if ev.node() == NodeId::new(32, 0) {
+                        self.popover_open = false;
+                    }
+                    any = true;
+                }
+            }
+            any
+        }
+        fn apply_hot_patch(&mut self, _: &[u8]) -> bool {
+            false
+        }
+        fn reload(&mut self, _: &Path, _: SurfaceId) -> Result<u64, DesktopHostError> {
+            Ok(1)
+        }
+    }
+
+    register_core_tables();
+    let mut session = DesktopSession::new(
+        NestedOverlayApp {
+            store: NodeStore::new(),
+            encoder: WireEncoder::default(),
+            changes: ChangeSet::default(),
+            init: false,
+            modal_open: true,
+            popover_open: true,
+            buf: Vec::new(),
+            closed_nodes: Vec::new(),
+        },
+        SurfaceId::ROOT,
+        Viewport {
+            width: 400.0,
+            height: 300.0,
+            scale_factor: 1.0,
+        },
+        ColorRgba::BLACK,
+        false,
+    );
+    session.render_and_rasterize().expect("initial rasterize");
+
+    let ro_pop = session
+        .backend()
+        .layout_tree()
+        .scene()
+        .resolved_overlay(NodeId::new(32, 0))
+        .expect("popover resolved");
+    let ro_dlg = session
+        .backend()
+        .layout_tree()
+        .scene()
+        .resolved_overlay(NodeId::new(30, 0))
+        .expect("modal resolved");
+
+    // 1. Clicking non-interactive padding inside Popover must NOT dismiss Popover or Modal!
+    session
+        .handle_pointer_down_logical(
+            ro_pop.origin_x + 10.0,
+            ro_pop.origin_y + 10.0,
+            0,
+            ModifiersState::empty(),
+        )
+        .expect("popover interior down");
+    assert!(session.app().closed_nodes.is_empty());
+    assert!(session.app().popover_open && session.app().modal_open);
+
+    // 2. Clicking outside Popover (even on backdrop at 5,5) must dismiss ONLY Popover, NOT Modal!
+    session
+        .handle_pointer_down_logical(5.0, 5.0, 0, ModifiersState::empty())
+        .expect("nested popover outside down");
+    assert_eq!(session.app().closed_nodes, vec![NodeId::new(32, 0)]);
+    assert!(!session.app().popover_open);
+    assert!(session.app().modal_open, "enclosing Modal must stay open when nested Popover dismisses");
+
+    // 3. Clicking non-interactive interior of Modal must NOT dismiss Modal!
+    session
+        .handle_pointer_down_logical(
+            ro_dlg.origin_x + ro_dlg.width - 10.0,
+            ro_dlg.origin_y + ro_dlg.height - 10.0,
+            0,
+            ModifiersState::empty(),
+        )
+        .expect("modal non-interactive interior down");
+    assert!(session.app().modal_open);
+    assert_eq!(session.app().closed_nodes, vec![NodeId::new(32, 0)]);
+
+    // 4. Clicking Modal backdrop (5, 5) now dismisses Modal cleanly!
+    session
+        .handle_pointer_down_logical(5.0, 5.0, 0, ModifiersState::empty())
+        .expect("modal backdrop down");
+    assert!(!session.app().modal_open);
+    assert_eq!(
+        session.app().closed_nodes,
+        vec![NodeId::new(32, 0), NodeId::new(30, 0)]
+    );
+}

@@ -6,13 +6,12 @@
 
 use nve_abi::hash::HashMap;
 use nve_abi::xxh64;
-use nve_engine::LayoutRect;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableStorage};
 use nve_tables::tables::{
     DebugId, Layout as NveLayout, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
     Transform as TransformTable, is_node_display_none,
 };
-use nve_tables::transform::{Transform2D, affine_map_aabb};
+use nve_tables::transform::Transform2D;
 
 use crate::overlay::{PositionOptions, Rect, Size, Viewport as OverlayViewport, compute_overlay_position};
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
@@ -71,6 +70,11 @@ impl OverlayState {
     #[inline]
     pub fn anchored_nodes(&self) -> &[NodeId] {
         &self.anchored_nodes
+    }
+
+    #[inline]
+    pub(super) fn anchor_index(&self) -> &HashMap<u64, NodeId> {
+        &self.anchor_index
     }
 
     #[inline]
@@ -176,7 +180,7 @@ fn find_anchor_node_linear(store: &NodeStore, anchor_id: &str) -> Option<NodeId>
     None
 }
 
-fn lookup_anchor_node(
+pub(super) fn lookup_anchor_node(
     store: &NodeStore,
     anchor_index: &HashMap<u64, NodeId>,
     anchor_id: &str,
@@ -233,102 +237,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
         }
         false
-    }
-
-    /// Computes the visual (scroll-shifted, sticky-clamped, `Transform2D`-mapped,
-    /// top-layer-adjusted) bounding rectangle of `node_id` in logical viewport coordinates.
-    pub fn visual_rect_of(&self, store: &NodeStore, node_id: NodeId) -> Option<LayoutRect> {
-        self.visual_rect_of_with_transform(store, node_id, |_, base| base)
-    }
-
-    /// Like [`Self::visual_rect_of`], allowing backends with live animated transforms (such as
-    /// `SkiaBackend`'s `MotionDriver`) to supply the effective [`Transform2D`] per node.
-    pub fn visual_rect_of_with_transform(
-        &self,
-        store: &NodeStore,
-        node_id: NodeId,
-        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
-    ) -> Option<LayoutRect> {
-        if let Some(ro) = self.overlays.get(node_id) {
-            let (mut x0, mut y0) = (ro.origin_x, ro.origin_y);
-            let (mut x1, mut y1) = (x0 + ro.width, y0 + ro.height);
-            if let Some(tf) = resolve_transform(node_id, self.effective_transform(store, node_id))
-                && !tf.is_identity()
-            {
-                let m = tf.to_surface_matrix_2d(ro.origin_x, ro.origin_y, ro.width, ro.height);
-                (x0, y0, x1, y1) = affine_map_aabb(&m, x0, y0, x1, y1);
-            }
-            return Some(LayoutRect {
-                x: x0,
-                y: y0,
-                width: (x1 - x0).max(0.0),
-                height: (y1 - y0).max(0.0),
-            });
-        }
-        let base_rect = self.layout.layout_of(node_id)?;
-        let (own_sx, own_sy) = self.compute_sticky_delta(store, node_id);
-        let mut x0 = base_rect.x + own_sx;
-        let mut y0 = base_rect.y + own_sy;
-        let mut x1 = x0 + base_rect.width;
-        let mut y1 = y0 + base_rect.height;
-        if let Some(tf) = resolve_transform(node_id, self.effective_transform(store, node_id))
-            && !tf.is_identity()
-        {
-            let m = tf.to_surface_matrix_2d(x0, y0, base_rect.width, base_rect.height);
-            (x0, y0, x1, y1) = affine_map_aabb(&m, x0, y0, x1, y1);
-        }
-        let mut ancestor = store.parent(node_id);
-        for _ in 0..MAX_TREE_DEPTH {
-            let Some(pid) = ancestor else {
-                break;
-            };
-            let (sx, sy) = self.scroll.visual_shift(store, pid);
-            x0 -= sx;
-            x1 -= sx;
-            y0 -= sy;
-            y1 -= sy;
-            if let Some(ro) = self.overlays.get(pid) {
-                if let Some(base) = self.layout.layout_of(pid) {
-                    let dx = ro.origin_x - base.x;
-                    let dy = ro.origin_y - base.y;
-                    x0 += dx;
-                    x1 += dx;
-                    y0 += dy;
-                    y1 += dy;
-                }
-                if let Some(tf) = resolve_transform(pid, self.effective_transform(store, pid))
-                    && !tf.is_identity()
-                {
-                    let m = tf.to_surface_matrix_2d(ro.origin_x, ro.origin_y, ro.width, ro.height);
-                    (x0, y0, x1, y1) = affine_map_aabb(&m, x0, y0, x1, y1);
-                }
-                break;
-            }
-            let (stx, sty) = self.compute_sticky_delta(store, pid);
-            x0 += stx;
-            x1 += stx;
-            y0 += sty;
-            y1 += sty;
-            if let Some(tf) = resolve_transform(pid, self.effective_transform(store, pid))
-                && !tf.is_identity()
-                && let Some(p_rect) = self.layout.layout_of(pid)
-            {
-                let m = tf.to_surface_matrix_2d(
-                    p_rect.x + stx,
-                    p_rect.y + sty,
-                    p_rect.width,
-                    p_rect.height,
-                );
-                (x0, y0, x1, y1) = affine_map_aabb(&m, x0, y0, x1, y1);
-            }
-            ancestor = store.parent(pid).filter(|&p| p != pid);
-        }
-        Some(LayoutRect {
-            x: x0,
-            y: y0,
-            width: (x1 - x0).max(0.0),
-            height: (y1 - y0).max(0.0),
-        })
     }
 
     /// Fast-path guard around [`Self::reconcile_overlays`]: skips all work in `O(1)` when no
@@ -499,9 +407,21 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let layer = ov.layer();
         let is_modal = layer == OverlayLayer::Modal;
         let has_backdrop_scrim = is_modal || opts.contains(OverlayFlags::BACKDROP_SCRIM);
-        let pad = ov.viewport_padding_px().max(0.0);
-        let vp_w = self.viewport.width.max(0.0);
-        let vp_h = self.viewport.height.max(0.0);
+        let pad = if ov.viewport_padding_px().is_finite() {
+            ov.viewport_padding_px().max(0.0)
+        } else {
+            0.0
+        };
+        let vp_w = if self.viewport.width.is_finite() {
+            self.viewport.width.max(0.0)
+        } else {
+            0.0
+        };
+        let vp_h = if self.viewport.height.is_finite() {
+            self.viewport.height.max(0.0)
+        } else {
+            0.0
+        };
 
         let anchor_id = ov.anchor_id();
         if !anchor_id.is_empty()
@@ -509,24 +429,30 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             && aid != id
             && let Some(ar) = self.visual_rect_of_with_transform(store, aid, resolve_transform)
         {
+            let auto_size = opts.contains(OverlayFlags::AUTO_SIZE);
             let pos_opts = PositionOptions {
                 placement: ov.placement(),
                 offset: ov.offset_px(),
                 viewport_padding: pad,
                 flip: opts.contains(OverlayFlags::FLIP),
                 shift: opts.contains(OverlayFlags::SHIFT),
-                auto_size: opts.contains(OverlayFlags::AUTO_SIZE),
+                auto_size,
                 fallback_placements: Vec::new(),
+            };
+            let effective_base_w = if auto_size {
+                base_rect.width.max(ar.width)
+            } else {
+                base_rect.width
             };
             let computed = compute_overlay_position(
                 Rect::new(ar.x, ar.y, ar.width, ar.height),
-                Size::new(base_rect.width, base_rect.height),
+                Size::new(effective_base_w, base_rect.height),
                 OverlayViewport::new(vp_w, vp_h),
                 &pos_opts,
             );
             let width = computed
                 .max_width
-                .map_or(base_rect.width, |mw| base_rect.width.min(mw));
+                .map_or(effective_base_w, |mw| effective_base_w.min(mw));
             let height = computed
                 .max_height
                 .map_or(base_rect.height, |mh| base_rect.height.min(mh));
@@ -551,10 +477,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         // directly against the viewport so bottom sheets & corner overlays dock identically to Web.
         let layout = store.try_row::<NveLayout>(id);
         let resolve_len = |len: nve_store::Length, ref_size: f32| -> Option<f32> {
+            let v = len.value();
+            if !v.is_finite() {
+                return None;
+            }
             if len.is_points() {
-                Some(len.value())
+                Some(v)
             } else if len.is_percent() {
-                Some(len.value() * 0.01 * ref_size)
+                Some(v * 0.01 * ref_size)
             } else {
                 None
             }
@@ -574,25 +504,29 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             || inset_bottom.is_some()
             || inset_left.is_some();
 
-        let (mut w, mut h) = if opts.contains(OverlayFlags::AUTO_SIZE) {
-            (
-                base_rect.width.min((vp_w - 2.0 * pad).max(0.0)),
-                base_rect.height.min((vp_h - 2.0 * pad).max(0.0)),
-            )
-        } else {
-            (base_rect.width, base_rect.height)
-        };
+        let mut w = layout
+            .as_ref()
+            .and_then(|l| l.width().is_percent().then(|| resolve_len(l.width(), vp_w)).flatten())
+            .map_or(base_rect.width, |pw| pw.max(0.0));
+        let mut h = layout
+            .as_ref()
+            .and_then(|l| l.height().is_percent().then(|| resolve_len(l.height(), vp_h)).flatten())
+            .map_or(base_rect.height, |ph| ph.max(0.0));
         if has_explicit_inset {
             if let (Some(lv), Some(rv)) = (inset_left, inset_right)
-                && layout.as_ref().is_none_or(|l| l.width().is_auto() || l.width().is_percent())
+                && layout.as_ref().is_none_or(|l| l.width().is_auto())
             {
                 w = (vp_w - lv - rv).max(0.0);
             }
             if let (Some(tv), Some(bv)) = (inset_top, inset_bottom)
-                && layout.as_ref().is_none_or(|l| l.height().is_auto() || l.height().is_percent())
+                && layout.as_ref().is_none_or(|l| l.height().is_auto())
             {
                 h = (vp_h - tv - bv).max(0.0);
             }
+        }
+        if opts.contains(OverlayFlags::AUTO_SIZE) {
+            w = w.min((vp_w - 2.0 * pad).max(0.0));
+            h = h.min((vp_h - 2.0 * pad).max(0.0));
         }
         let (mut ox, mut oy) = if has_explicit_inset {
             let x = if let Some(lv) = inset_left {

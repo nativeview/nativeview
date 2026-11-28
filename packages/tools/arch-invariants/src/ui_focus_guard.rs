@@ -1,7 +1,9 @@
 //! Mechanical `syn` AST guard enforcing `[INV:ui-controls-no-focus-signal-hack]`:
 //! UI components under `packages/framework/ui/src/components/` MUST express `:hover`, `:active`,
 //! `:focus`, `:focus-visible`, and `:disabled` visuals declaratively via `TypedStyle` /
-//! `Interaction::state_rules` — never via `let mut *focused* = use_signal(|| false)` state hacks.
+//! `Interaction::state_rules` — never via reactive boolean focus signals/copy-values
+//! (`use_signal(|| false)`, `use_signal(|| true)`, `use_signal(bool::default)`,
+//! `Signal::new(...)`, `CopyValue::new(...)`, or `use_hook(|| CopyValue::new(...))`).
 
 use syn::visit::{self, Visit};
 
@@ -20,37 +22,88 @@ fn is_focus_hack_ident(name: &str) -> bool {
             .is_some_and(|head| head.eq_ignore_ascii_case("is_focused"))
 }
 
-fn is_bool_false_signal_init(expr: &syn::Expr) -> bool {
-    let syn::Expr::Call(call) = expr else {
+fn unwrap_single_expr_block(expr: &syn::Expr) -> &syn::Expr {
+    let mut cur = expr;
+    loop {
+        match cur {
+            syn::Expr::Block(b) if b.block.stmts.len() == 1 => {
+                if let syn::Stmt::Expr(inner, None) = &b.block.stmts[0] {
+                    cur = inner;
+                    continue;
+                }
+                return cur;
+            }
+            syn::Expr::Group(g) => cur = &g.expr,
+            syn::Expr::Paren(p) => cur = &p.expr,
+            _ => return cur,
+        }
+    }
+}
+
+fn is_bool_default_path(path: &syn::Path) -> bool {
+    let mut iter = path.segments.iter().rev();
+    let Some(last) = iter.next() else {
         return false;
     };
-    let callee = match &*call.func {
-        syn::Expr::Path(p) => p
-            .path
-            .segments
-            .last()
-            .map(|s| s.ident.to_string())
-            .unwrap_or_default(),
-        _ => return false,
+    let Some(prev) = iter.next() else {
+        return false;
     };
-    if callee == "use_signal" {
-        if let Some(syn::Expr::Closure(cl)) = call.args.first()
-            && let syn::Expr::Lit(syn::ExprLit {
-                lit: syn::Lit::Bool(b),
-                ..
-            }) = &*cl.body
-        {
-            return !b.value;
-        }
-    } else if callee == "new"
-        && let syn::Expr::Path(p) = &*call.func
-        && p.path.segments.iter().any(|s| s.ident == "Signal")
-        && let Some(syn::Expr::Lit(syn::ExprLit {
-            lit: syn::Lit::Bool(b),
+    last.ident == "default" && prev.ident == "bool"
+}
+
+fn is_bool_value_expr(expr: &syn::Expr) -> bool {
+    match unwrap_single_expr_block(expr) {
+        syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Bool(_),
             ..
-        })) = call.args.first()
+        }) => true,
+        syn::Expr::Call(call) => match &*call.func {
+            syn::Expr::Path(p) => is_bool_default_path(&p.path) && call.args.is_empty(),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn is_bool_signal_init(expr: &syn::Expr) -> bool {
+    let syn::Expr::Call(call) = unwrap_single_expr_block(expr) else {
+        return false;
+    };
+    let syn::Expr::Path(p) = &*call.func else {
+        return false;
+    };
+    let callee = p
+        .path
+        .segments
+        .last()
+        .map(|s| s.ident.to_string())
+        .unwrap_or_default();
+    if callee == "use_signal" {
+        let Some(arg) = call.args.first() else {
+            return false;
+        };
+        return match unwrap_single_expr_block(arg) {
+            syn::Expr::Closure(cl) => is_bool_value_expr(&cl.body),
+            syn::Expr::Path(arg_path) => is_bool_default_path(&arg_path.path),
+            _ => false,
+        };
+    }
+    if callee == "use_hook" {
+        if let Some(arg) = call.args.first()
+            && let syn::Expr::Closure(cl) = unwrap_single_expr_block(arg)
+        {
+            return is_bool_signal_init(&cl.body);
+        }
+        return false;
+    }
+    if callee == "new"
+        && p.path
+            .segments
+            .iter()
+            .any(|s| s.ident == "Signal" || s.ident == "CopyValue")
+        && let Some(arg) = call.args.first()
     {
-        return !b.value;
+        return is_bool_value_expr(arg);
     }
     false
 }
@@ -91,14 +144,14 @@ pub fn scan_ui_focus_signal_hacks(rel: &str, raw: &str, ast: &syn::File, out: &m
             if let Some(init) = &local.init
                 && let Some((name, ln)) = pat_ident_name(&local.pat)
                 && is_focus_hack_ident(&name)
-                && is_bool_false_signal_init(&init.expr)
+                && is_bool_signal_init(&init.expr)
             {
                 self.out.push(Violation::new(
                     self.rel,
                     ln,
                     line_at(self.raw, ln),
                     format!(
-                        "Component focus signal hack `{name} = use_signal(|| false)` is banned ([INV:ui-controls-no-focus-signal-hack]); use declarative TypedStyle StateRules (`on_focus_visible_with` / `on_focus_with`)"
+                        "Component focus signal hack `{name}` is banned ([INV:ui-controls-no-focus-signal-hack]); use declarative TypedStyle StateRules (`on_focus_visible_with` / `on_focus_with`)"
                     ),
                 ));
             }
@@ -132,19 +185,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catches_focus_signal_hack_and_allows_legitimate_open_signal() {
-        let bad = r#"
+    fn catches_all_focus_signal_hack_forms_and_skips_legitimate_and_test_code() {
+        let src = r#"
             fn FakeButton() {
                 let mut focused = use_signal(|| false);
-                let mut trigger_focused = use_signal(|| false);
+                let mut trigger_focused = use_signal(|| true);
+                let mut has_focus: Signal<bool> = use_signal(bool::default);
+                let is_focused_row = use_signal(|| { false });
+                let mut input_focused = Signal::new(false);
+                let mut btn_focused = CopyValue::new(true);
+                let mut hook_focused = use_hook(|| CopyValue::new(false));
+                let mut def_focused = use_signal(|| bool::default());
+                // Allowed: non-focus open state & structured non-bool CopyValue
                 let mut internal_open = use_signal(|| false);
+                let mut trigger_state = use_hook(|| CopyValue::new(TriggerState::default()));
+            }
+
+            #[cfg(test)]
+            fn test_only_helper() {
+                let mut focused = use_signal(|| false);
+            }
+
+            #[cfg(test)]
+            mod inner_tests {
+                fn helper() {
+                    let mut has_focus = CopyValue::new(false);
+                }
             }
         "#;
-        let ast = syn::parse_file(bad).expect("parse synthetic");
+        let ast = syn::parse_file(src).expect("parse synthetic");
         let mut out = Vec::new();
-        scan_ui_focus_signal_hacks("packages/framework/ui/src/components/fake.rs", bad, &ast, &mut out);
-        assert_eq!(out.len(), 2, "expected 2 focus-signal violations, got {out:?}");
-        assert!(out[0].reason.contains("focused"));
-        assert!(out[1].reason.contains("trigger_focused"));
+        scan_ui_focus_signal_hacks("packages/framework/ui/src/components/fake.rs", src, &ast, &mut out);
+        assert_eq!(out.len(), 8, "expected 8 focus-signal violations, got {out:?}");
+        for expected in [
+            "focused",
+            "trigger_focused",
+            "has_focus",
+            "is_focused_row",
+            "input_focused",
+            "btn_focused",
+            "hook_focused",
+            "def_focused",
+        ] {
+            assert!(
+                out.iter().any(|v| v.reason.contains(expected)),
+                "expected violation mentioning `{expected}`, got {out:?}"
+            );
+        }
     }
 }

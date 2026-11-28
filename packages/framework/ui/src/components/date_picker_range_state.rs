@@ -77,10 +77,18 @@ impl DateRangePickerState {
     }
 
     pub fn with_selected(mut self, range: Option<DateRange>) -> Self {
+        self.set_selected(range);
+        self
+    }
+
+    /// Synchronizes an external controlled `selected` range without toggling open state.
+    pub fn set_selected(&mut self, range: Option<DateRange>) {
         let valid = range.map(DateRange::normalized).filter(|r| {
             !self.constraints.is_disabled(r.start) && !self.constraints.is_disabled(r.end)
         });
         self.selected = valid;
+        self.anchor = None;
+        self.hovered = None;
         if let Some(r) = valid {
             self.focused = r.start;
             self.view_year = r.start.year;
@@ -91,7 +99,6 @@ impl DateRangePickerState {
             self.start_segments.set_date(None);
             self.end_segments.set_date(None);
         }
-        self
     }
 
     pub fn with_min_date(mut self, min_date: CalendarDate) -> Self {

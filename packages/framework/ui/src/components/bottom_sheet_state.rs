@@ -168,9 +168,88 @@ impl BottomSheetState {
         self.viewport_height
     }
 
+    #[inline]
+    pub fn is_dismissible(&self) -> bool {
+        self.dismissible
+    }
+
     pub fn set_viewport_height(&mut self, viewport_height: f32) {
         if viewport_height.is_finite() && viewport_height > 0.0 {
             self.viewport_height = viewport_height;
+        }
+    }
+
+    pub fn set_dismissible(&mut self, dismissible: bool) {
+        self.dismissible = dismissible;
+    }
+
+    /// Synchronizes `detents`, `viewport_height`, and `dismissible` when component props change
+    /// without resetting an active drag or open state.
+    pub fn sync_config(&mut self, detents: &[SheetDetent], viewport_height: f32, dismissible: bool) {
+        self.set_viewport_height(viewport_height);
+        self.dismissible = dismissible;
+
+        let mut sorted = if detents.is_empty() {
+            vec![SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full]
+        } else {
+            detents.to_vec()
+        };
+        sorted.sort_by(|a, b| a.fraction().total_cmp(&b.fraction()));
+        sorted.dedup_by(|a, b| (a.fraction() - b.fraction()).abs() <= EPS);
+
+        if sorted != self.detents {
+            self.detents = sorted;
+            self.active_index = self.active_index.min(self.detents.len() - 1);
+            if !self.dragging {
+                self.height_fraction = self.detents[self.active_index].fraction();
+            } else {
+                let min_drag_f = if self.dismissible {
+                    0.0
+                } else {
+                    self.min_fraction() * 0.5
+                };
+                self.height_fraction = self.height_fraction.clamp(min_drag_f, self.max_fraction());
+            }
+        }
+    }
+
+    /// Drift-free vertical drag update computed directly from `(start_fraction, total_dy)` so
+    /// dragging past `min`/`max` detents and reversing never accumulates clamping drift.
+    pub fn set_drag_from_start(
+        &mut self,
+        start_fraction: f32,
+        total_dy: f32,
+        inner_scroll_top: f32,
+    ) -> DragHandoff {
+        if !self.open || !start_fraction.is_finite() || !total_dy.is_finite() {
+            return DragHandoff::InnerScroll { delta_y: 0.0 };
+        }
+        let scroll_top = if inner_scroll_top.is_finite() {
+            inner_scroll_top.max(0.0)
+        } else {
+            0.0
+        };
+        let max_f = self.max_fraction();
+        let min_drag_f = if self.dismissible {
+            0.0
+        } else {
+            self.min_fraction() * 0.5
+        };
+        if total_dy > 0.0 && scroll_top >= total_dy {
+            return DragHandoff::InnerScroll { delta_y: total_dy };
+        }
+        let effective_dy = if total_dy > 0.0 {
+            total_dy - scroll_top
+        } else {
+            total_dy
+        };
+        self.dragging = true;
+        self.height_fraction =
+            (start_fraction - effective_dy / self.viewport_height).clamp(min_drag_f, max_f);
+        DragHandoff::SheetMoved {
+            height_fraction: self.height_fraction,
+            consumed_dy: effective_dy,
+            remaining_scroll_dy: if total_dy > 0.0 { scroll_top } else { 0.0 },
         }
     }
 

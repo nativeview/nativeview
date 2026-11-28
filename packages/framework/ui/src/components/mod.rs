@@ -24,6 +24,7 @@ pub(crate) mod overlay_close;
 pub mod overlays;
 pub mod roles;
 pub mod split_pane;
+pub mod split_pane_state;
 pub mod tabs;
 pub mod toast;
 pub mod tooltip;

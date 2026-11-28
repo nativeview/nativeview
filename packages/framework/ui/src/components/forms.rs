@@ -5,7 +5,7 @@ use dioxus_core_macro::Props;
 use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 
-use crate::components::interactive::{with_input_states, with_pressable_states};
+use crate::components::interactive::{use_instance_id, with_input_states, with_pressable_states};
 use crate::components::roles::{checkbox_colors, error_indicator, error_text, switch_colors};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
@@ -39,10 +39,7 @@ pub fn Input(
 ) -> Element {
     let theme = use_theme();
 
-    let base_id = id
-        .as_deref()
-        .or(test_id.as_deref())
-        .unwrap_or("nve-input");
+    let base_id = use_instance_id("nve-input", id.as_deref().or(test_id.as_deref()));
     let label_id = label.as_ref().map(|_| format!("{base_id}-label"));
     let described_by = if error.is_some() {
         Some(format!("{base_id}-error"))

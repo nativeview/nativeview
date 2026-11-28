@@ -14,7 +14,7 @@ use nve_dioxus::prelude::*;
 
 use crate::focus::{FocusableEntry, Orientation, RovingFocus};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
-use crate::components::interactive::with_pressable_states;
+use crate::components::interactive::{use_instance_id, with_pressable_states};
 use crate::components::roles::{tab_colors, ControlColors};
 use crate::theme::use_theme;
 
@@ -80,7 +80,7 @@ pub fn TabsRoot(
     children: Element,
 ) -> Element {
     let initial = value.clone().unwrap_or_else(|| default_value.clone());
-    let prefix = id_prefix.unwrap_or_else(|| "tabs".to_owned());
+    let prefix = use_instance_id("tabs", id_prefix.as_deref().or(test_id.as_deref()));
 
     let mut ctx = use_hook(|| {
         let active = Signal::new(initial.clone());

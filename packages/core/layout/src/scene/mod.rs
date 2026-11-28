@@ -9,6 +9,7 @@
 mod hit_test;
 mod hit_test_helpers;
 mod interaction;
+mod overlay_geometry;
 mod overlay_scene;
 mod scroll;
 mod snapshot;

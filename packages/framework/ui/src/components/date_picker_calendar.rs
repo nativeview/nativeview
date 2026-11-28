@@ -31,8 +31,9 @@ pub(crate) struct CalendarCallbacks {
     pub on_prev: EventHandler<()>,
     pub on_next: EventHandler<()>,
     pub on_select: EventHandler<CalendarDate>,
-    pub on_grid_key: EventHandler<(String, bool)>,
+    pub on_grid_key: EventHandler<KeyEvent>,
     pub on_hover_date: Option<EventHandler<CalendarDate>>,
+    pub on_leave_grid: Option<EventHandler<()>>,
     pub on_close: EventHandler<()>,
 }
 
@@ -216,7 +217,6 @@ pub(crate) fn render_calendar_dialog(
                     let range_end_str = if cell.is_range_end { "true" } else { "false" };
                     let focused_str = if cell.is_focused { "true" } else { "false" };
                     let on_select = cb.on_select;
-                    let on_grid_key = cb.on_grid_key;
                     let on_hover_date = cb.on_hover_date;
                     let cell_data = super::html_tables::html_data_attrs(vec![
                         ("date".to_owned(), iso.clone()),
@@ -250,12 +250,6 @@ pub(crate) fn render_calendar_dialog(
                                     on_select.call(cell_date);
                                 }
                             },
-                            onkeydown: move |ev: KeyEvent| {
-                                if !disabled {
-                                    let d = ev.data();
-                                    on_grid_key.call((d.key.clone(), d.shift));
-                                }
-                            },
                             text { nve_style: cell_text_style, "{day_num}" }
                         }
                     }
@@ -286,6 +280,7 @@ pub(crate) fn render_calendar_dialog(
     let on_prev = cb.on_prev;
     let on_next = cb.on_next;
     let on_grid_key = cb.on_grid_key;
+    let on_leave_grid = cb.on_leave_grid;
     let on_close = cb.on_close;
     let mut cal_data = vec![("placement".to_owned(), pos_placement)];
     if let Some(ref x) = pos_x { cal_data.push(("x".to_owned(), x.clone())); }
@@ -351,10 +346,14 @@ pub(crate) fn render_calendar_dialog(
                 aria_labelledby: "{month_label_id}",
                 tab_index: 0,
                 nve_style: grid_style,
+                onpointerleave: move |_| {
+                    if let Some(handler) = on_leave_grid {
+                        handler.call(());
+                    }
+                },
                 onkeydown: move |ev: KeyEvent| {
                     if !disabled {
-                        let d = ev.data();
-                        on_grid_key.call((d.key.clone(), d.shift));
+                        on_grid_key.call(ev);
                     }
                 },
                 view {

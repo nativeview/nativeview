@@ -70,6 +70,12 @@ impl DatePickerState {
     }
 
     pub fn with_selected(mut self, selected: Option<CalendarDate>) -> Self {
+        self.set_selected(selected);
+        self
+    }
+
+    /// Synchronizes an external controlled `selected` value without toggling open state.
+    pub fn set_selected(&mut self, selected: Option<CalendarDate>) {
         self.selected = selected.filter(|&d| !self.constraints.is_disabled(d));
         if let Some(d) = self.selected {
             self.focused = d;
@@ -77,7 +83,6 @@ impl DatePickerState {
             self.view_month = d.month;
         }
         self.segments.set_date(self.selected);
-        self
     }
 
     pub fn with_min_date(mut self, min_date: CalendarDate) -> Self {

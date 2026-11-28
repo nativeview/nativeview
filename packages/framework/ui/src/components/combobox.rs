@@ -14,7 +14,7 @@ pub use crate::components::combobox_state::{
     default_combobox_filter, ComboboxAction, ComboboxOption, ComboboxState,
 };
 use crate::components::html_tables::OverlaySpec;
-use crate::components::interactive::{with_input_states, with_pressable_states};
+use crate::components::interactive::{use_instance_id, with_input_states, with_pressable_states};
 use crate::components::roles::selected_text;
 use crate::positioning::{Placement, PositionOptions};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
@@ -63,7 +63,7 @@ pub fn Combobox(
         s.set_composing(composing);
     }
 
-    let base_id = test_id.as_deref().unwrap_or("nve-combobox");
+    let base_id = use_instance_id("nve-combobox", test_id.as_deref());
     let input_id = format!("{base_id}-input");
     let listbox_id = format!("{base_id}-listbox");
     let label_id = label.as_ref().map(|_| format!("{base_id}-label"));
@@ -73,12 +73,21 @@ pub fn Combobox(
         (
             s.is_open(),
             s.query().to_owned(),
-            s.active_option_id(base_id),
+            s.active_option_id(&base_id),
             s.selected().to_vec(),
             s.is_empty(),
             s.filtered_options().into_iter().cloned().collect::<Vec<_>>(),
             s.highlighted_option().map(|o| o.value.clone()),
         )
+    };
+    let display_value = if !multi && !is_open {
+        selected_vals
+            .first()
+            .and_then(|v| options.iter().find(|o| o.value == *v))
+            .map(|o| o.label.clone())
+            .unwrap_or_else(|| query_val.clone())
+    } else {
+        query_val.clone()
     };
 
     let wrap_style = TypedStyle::new()
@@ -341,7 +350,7 @@ pub fn Combobox(
             textinput {
                 id: "{input_id}",
                 test_id: "{input_id}",
-                value: "{query_val}",
+                value: "{display_value}",
                 placeholder: placeholder,
                 disabled: disabled,
                 tab_index: if disabled { -1 } else { 0 },
@@ -356,6 +365,9 @@ pub fn Combobox(
                     if !disabled {
                         pointer_down_on_input.set(true);
                     }
+                },
+                onpointerup: move |_| {
+                    pointer_down_on_input.set(false);
                 },
                 onpointercancel: move |_| {
                     pointer_down_on_input.set(false);
@@ -390,6 +402,9 @@ pub fn Combobox(
                         return;
                     }
                     let act = state.write().handle_key(ev.data().key.as_str());
+                    if act != ComboboxAction::None {
+                        ev.stop_propagation();
+                    }
                     if matches!(
                         act,
                         ComboboxAction::Selected(_)
@@ -408,6 +423,7 @@ pub fn Combobox(
                     nve_table: listbox_table,
                     accessibility_role: "listbox",
                     aria_multiselectable: "{aria_multi}",
+                    tab_index: -1,
                     nve_style: listbox_style,
                     onclose: move |_: CustomEvent| {
                         state.write().close();
