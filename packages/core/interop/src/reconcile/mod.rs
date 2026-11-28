@@ -8,15 +8,9 @@
 //! 3. Offline / network CRDT & optimistic UI synchronization with deterministic conflict
 //!    resolution and in-flight acknowledgement race protection.
 
-#[cfg(feature = "crdt")]
-mod crdt;
-
 use std::hash::Hash;
 
 use nve_abi::hash::HashMap;
-
-#[cfg(feature = "crdt")]
-pub use crdt::{hlc_to_logical_clock, CrdtReconcileAdapter};
 
 /// Lamport logical clock with deterministic peer tie-breaker.
 ///

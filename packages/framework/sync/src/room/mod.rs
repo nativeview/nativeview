@@ -120,6 +120,31 @@ impl<P: RoomPolicy> Room<P> {
     }
 
     #[inline]
+    pub fn is_peer_joined(&self, session_id: SessionId) -> bool {
+        self.peers.contains_key(&session_id)
+    }
+
+    #[inline]
+    pub fn joined_sessions(&self) -> impl Iterator<Item = SessionId> + '_ {
+        self.peers.keys().copied()
+    }
+
+    /// Marks `session_id` as needing a catch-up `SyncDigest` on the next outbound drain (e.g.
+    /// when a transport-layer bounded queue shed an intermediate `StateSync` frame).
+    #[inline]
+    pub fn mark_peer_needs_digest(&mut self, session_id: SessionId) {
+        if let Some(session) = self.peers.get_mut(&session_id) {
+            session.needs_digest = true;
+        }
+    }
+
+    /// Returns and clears `(meta_dirty, cursor_dirty)` on the room's `PresenceTable` (0 allocs).
+    #[inline]
+    pub fn take_presence_ui_dirty(&mut self) -> (bool, bool) {
+        self.presence.take_ui_dirty()
+    }
+
+    #[inline]
     pub fn peer_dropped_deltas(&self, session_id: SessionId) -> u64 {
         self.peers
             .get(&session_id)
@@ -283,8 +308,9 @@ impl<P: RoomPolicy> Room<P> {
     }
 
     /// Sweeps expired peers (broadcasting reliable `PeerLeft`) and packs all dirty presence
-    /// entries into MTU-bounded (`<= 1,180 B`) datagrams pushed to every connected peer.
-    pub fn flush_presence_tick(
+    /// entries into MTU-bounded (`<= 1,180 B`) frames inside caller-owned `scratch` with
+    /// **0 heap allocations** in steady state (when no peers expired and `scratch` is warm).
+    pub fn flush_presence_tick_into(
         &mut self,
         now_ms: u64,
         scratch: &mut PresenceTickScratch,
@@ -295,10 +321,18 @@ impl<P: RoomPolicy> Room<P> {
             let expired_peer = scratch.expired_peers[i];
             self.broadcast_peer_left(expired_peer, None, now_ms);
         }
+        self.presence
+            .flush_dirty_frames_into(self.config.room_id, now_ms as u32, scratch)
+    }
 
-        let frame_count =
-            self.presence
-                .flush_dirty_frames_into(self.config.room_id, now_ms as u32, scratch)?;
+    /// Sweeps expired peers (broadcasting reliable `PeerLeft`) and packs all dirty presence
+    /// entries into MTU-bounded (`<= 1,180 B`) datagrams pushed to every connected peer.
+    pub fn flush_presence_tick(
+        &mut self,
+        now_ms: u64,
+        scratch: &mut PresenceTickScratch,
+    ) -> Result<usize, SyncError> {
+        let frame_count = self.flush_presence_tick_into(now_ms, scratch)?;
         if frame_count == 0 || self.peers.is_empty() {
             return Ok(frame_count);
         }

@@ -29,8 +29,6 @@ pub struct NveWireMetrics {
     pub frames_received: u64,
     pub keyframes_received: u64,
     pub command_deltas_received: u64,
-    pub node_patch_deltas_received: u64,
-    pub slot_chunks_received: u64,
     pub crdt_deltas_received: u64,
     pub presence_received: u64,
     pub rpc_frames_received: u64,
@@ -48,8 +46,6 @@ pub enum NveWireIngestEvent<P> {
     Rejected { reason: NveWireRejectReason, detail: String },
     SceneKeyframe(P),
     CommandDelta(P),
-    NodePatchDelta(P),
-    SlotChunk(P),
     CrdtDelta(P),
     Presence(P),
     HotPatch(P),
@@ -79,7 +75,6 @@ pub struct NveWireClientSession {
     metrics: NveWireMetrics,
     next_sequence: u32,
     outbound: VecDeque<Vec<u8>>,
-    latest_frame_payload: Vec<u8>,
 }
 
 impl NveWireClientSession {
@@ -93,7 +88,6 @@ impl NveWireClientSession {
             metrics: NveWireMetrics::default(),
             next_sequence: 1,
             outbound: VecDeque::new(),
-            latest_frame_payload: Vec::new(),
         }
     }
 
@@ -123,11 +117,6 @@ impl NveWireClientSession {
     #[inline]
     pub fn metrics(&self) -> NveWireMetrics {
         self.metrics
-    }
-
-    #[inline]
-    pub fn latest_frame_payload(&self) -> &[u8] {
-        &self.latest_frame_payload
     }
 
     #[inline]
@@ -347,7 +336,6 @@ impl NveWireClientSession {
     fn ingest_frame_with<'a, P>(
         &mut self,
         bytes: &'a [u8],
-        cache_latest_scene: bool,
         map_payload: impl FnOnce(&'a [u8]) -> P,
     ) -> Result<NveWireIngestEvent<P>, NveWireError> {
         let frame = NveWireFrameRef::decode(bytes, self.max_frame_bytes)?;
@@ -387,31 +375,12 @@ impl NveWireClientSession {
             NveWireKind::SceneKeyframe => {
                 self.metrics.frames_received += 1;
                 self.metrics.keyframes_received += 1;
-                if cache_latest_scene {
-                    self.latest_frame_payload.clear();
-                    self.latest_frame_payload.extend_from_slice(frame.payload);
-                }
                 Ok(NveWireIngestEvent::SceneKeyframe(map_payload(frame.payload)))
             }
             NveWireKind::CommandDelta => {
                 self.metrics.frames_received += 1;
                 self.metrics.command_deltas_received += 1;
-                if cache_latest_scene {
-                    self.latest_frame_payload.clear();
-                    self.latest_frame_payload.extend_from_slice(frame.payload);
-                }
                 Ok(NveWireIngestEvent::CommandDelta(map_payload(frame.payload)))
-            }
-            NveWireKind::NodePatchDelta => {
-                self.metrics.frames_received += 1;
-                self.metrics.node_patch_deltas_received += 1;
-                Ok(NveWireIngestEvent::NodePatchDelta(map_payload(
-                    frame.payload,
-                )))
-            }
-            NveWireKind::SlotChunk => {
-                self.metrics.slot_chunks_received += 1;
-                Ok(NveWireIngestEvent::SlotChunk(map_payload(frame.payload)))
             }
             NveWireKind::CrdtDelta => {
                 self.metrics.crdt_deltas_received += 1;
@@ -451,14 +420,12 @@ impl NveWireClientSession {
         }
     }
 
-    /// Processes one incoming `NveWireFrame` v2 binary message with zero payload copies for
-    /// `Presence`, `CrdtDelta`, `Pong`, `Bye`, `Rpc`, `Push`, `SlotChunk`, `NodePatchDelta`, and
-    /// `HotPatch`.
+    /// Processes one incoming `NveWireFrame` v2 binary message with zero payload copies.
     pub fn ingest_frame_ref<'a>(
         &mut self,
         bytes: &'a [u8],
     ) -> Result<NveWireIngestRef<'a>, NveWireError> {
-        self.ingest_frame_with(bytes, false, |p| p)
+        self.ingest_frame_with(bytes, |p| p)
     }
 
     /// Processes one incoming `NveWireFrame` v2 binary message into an owned [`NveWireIngestOutcome`].
@@ -466,6 +433,6 @@ impl NveWireClientSession {
         &mut self,
         bytes: &[u8],
     ) -> Result<NveWireIngestOutcome, NveWireError> {
-        self.ingest_frame_with(bytes, true, <[u8]>::to_vec)
+        self.ingest_frame_with(bytes, <[u8]>::to_vec)
     }
 }

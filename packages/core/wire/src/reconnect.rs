@@ -182,12 +182,6 @@ impl SharedState {
             command_deltas_received: base
                 .command_deltas_received
                 .saturating_add(cur.command_deltas_received),
-            node_patch_deltas_received: base
-                .node_patch_deltas_received
-                .saturating_add(cur.node_patch_deltas_received),
-            slot_chunks_received: base
-                .slot_chunks_received
-                .saturating_add(cur.slot_chunks_received),
             crdt_deltas_received: base
                 .crdt_deltas_received
                 .saturating_add(cur.crdt_deltas_received),
@@ -542,31 +536,30 @@ impl ReconnectingWireClient {
         }
     }
 
-    /// Queues an upstream `EventBatch` tagged with the active session ID.
-    ///
-    /// Immediately rejects and counts drops when disconnected or when the bounded outbound queue
-    /// is full so stale pre-connect / offline events are never queued for a later session.
-    pub fn send_events(
+    fn try_enqueue_outbound(
         &self,
-        event_ring_bytes: impl Into<Vec<u8>>,
+        count_drop: bool,
+        make_cmd: impl FnOnce(u64) -> OutboundCmd,
     ) -> Result<(), NveWireTransportError> {
         let sid = self.shared.active_session_id.load(Ordering::Acquire);
         if sid == 0 || !self.is_connected() {
-            self.shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
+            if count_drop {
+                self.shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
+            }
             return Err(NveWireTransportError::Io(
                 "wire client not connected".to_owned(),
             ));
         }
         let Some(tx) = self.outbound_tx.as_ref() else {
-            self.shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
+            if count_drop {
+                self.shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
+            }
             return Err(NveWireTransportError::Io("wire client shut down".to_owned()));
         };
-        tx.try_send(OutboundCmd::Events {
-            session_id: sid,
-            bytes: event_ring_bytes.into(),
-        })
-        .map_err(|e| {
-            self.shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
+        tx.try_send(make_cmd(sid)).map_err(|e| {
+            if count_drop {
+                self.shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
+            }
             match e {
                 mpsc::error::TrySendError::Full(_) => {
                     NveWireTransportError::Backpressure("wire client outbound queue full".to_owned())
@@ -578,25 +571,39 @@ impl ReconnectingWireClient {
         })
     }
 
+    /// Queues an upstream `EventBatch` tagged with the active session ID.
+    pub fn send_events(
+        &self,
+        event_ring_bytes: impl Into<Vec<u8>>,
+    ) -> Result<(), NveWireTransportError> {
+        self.try_enqueue_outbound(true, |session_id| OutboundCmd::Events {
+            session_id,
+            bytes: event_ring_bytes.into(),
+        })
+    }
+
+    /// Queues an arbitrary reliable [`NveWireFrame`] (e.g. `StateSync` `CrdtDelta` or reliable
+    /// `Presence`) tagged with the active session ID.
+    pub fn send_frame(&self, frame: NveWireFrame) -> Result<(), NveWireTransportError> {
+        self.try_enqueue_outbound(true, |session_id| OutboundCmd::Frame {
+            session_id,
+            frame,
+        })
+    }
+
+    /// Queues an unreliable RFC 9221 datagram [`NveWireFrame`] (e.g. 30 Hz `Presence`) tagged with
+    /// the active session ID (falls back to stream on WSS/WS).
+    pub fn send_datagram(&self, frame: NveWireFrame) -> Result<(), NveWireTransportError> {
+        self.try_enqueue_outbound(true, |session_id| OutboundCmd::Datagram {
+            session_id,
+            frame,
+        })
+    }
+
     pub fn request_keyframe(&self) -> Result<(), NveWireTransportError> {
-        let sid = self.shared.active_session_id.load(Ordering::Acquire);
-        if sid == 0 || !self.is_connected() {
-            return Err(NveWireTransportError::Io(
-                "wire client not connected".to_owned(),
-            ));
-        }
-        let Some(tx) = self.outbound_tx.as_ref() else {
-            return Err(NveWireTransportError::Io("wire client shut down".to_owned()));
-        };
-        tx.try_send(OutboundCmd::RequestKeyframe { session_id: sid })
-            .map_err(|e| match e {
-                mpsc::error::TrySendError::Full(_) => {
-                    NveWireTransportError::Backpressure("wire client outbound queue full".to_owned())
-                }
-                mpsc::error::TrySendError::Closed(_) => {
-                    NveWireTransportError::Io("wire worker channel unavailable".to_owned())
-                }
-            })
+        self.try_enqueue_outbound(false, |session_id| OutboundCmd::RequestKeyframe {
+            session_id,
+        })
     }
 
     /// Installs or clears the wake callback, draining any in-flight invocation, dropping the

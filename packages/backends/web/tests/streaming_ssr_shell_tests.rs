@@ -11,8 +11,8 @@ mod support;
 
 use nve_backend_web::{
     NVE_BASE_RESET_CSS, PRE_HYDRATION_REPLAY_SCRIPT_TAG, SsrDocumentOptions,
-    StreamingDocumentOptions, StreamingError, StreamingSsrSession, ZeroJsLiveConfig,
-    ZeroJsLiveSession, streaming_http_headers,
+    StreamingDocumentOptions, StreamingError, StreamingSsrSession, format_light_dom_slot_chunk,
+    scoped_slot_hiding_css, streaming_http_headers, write_document_head,
 };
 use nve_tables::tables::{Accessibility, AriaRole, Typography};
 use nve_store::{NodeId, NodeStore, Rgba, Transaction};
@@ -142,17 +142,19 @@ fn csp_style_nonce_breakout_escaping_reset_css_and_composed_path_replay() {
 
     // 4. Live mode `<style data-nve-live-slots>` and `<style data-nve-live-slot>` also receive `nonce`.
     let live_opts = StreamingDocumentOptions::default().with_style_nonce("live-nonce");
-    let cfg = ZeroJsLiveConfig::negotiated(true, true).with_output_slot("feed");
-    let mut live = ZeroJsLiveSession::new(live_opts, cfg);
-    let live_shell = live.begin_shell("<div data-nve-id=\"1\"></div>").unwrap();
-    assert!(live_shell.contains("<style data-nve-live-slots nonce=\"live-nonce\">"));
-    let upd = live
-        .push_slot_update("dynamic", "<span>hi</span>", None)
-        .unwrap();
-    assert!(
-        upd.slot_html
-            .contains("<style data-nve-live-slot=\"dynamic\" nonce=\"live-nonce\">")
+    let live_css = scoped_slot_hiding_css(["feed"]);
+    let mut live_head = String::new();
+    write_document_head(&live_opts, &live_css, None, &mut live_head);
+    assert!(live_head.contains("<style data-nve-live-slots nonce=\"live-nonce\">"));
+    let upd = format_light_dom_slot_chunk(
+        "dynamic",
+        "<span>hi</span>",
+        None,
+        &[],
+        Some("live-nonce"),
+        true,
     );
+    assert!(upd.contains("<style data-nve-live-slot=\"dynamic\" nonce=\"live-nonce\">"));
 }
 
 #[test]

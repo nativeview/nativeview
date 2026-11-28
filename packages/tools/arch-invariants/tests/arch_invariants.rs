@@ -102,6 +102,10 @@ fn framework_rpc_and_server_layer_purity() {
         rpc_dag::workspace_has_sync_dioxus_and_web_crates(&idx.graph),
         "expected `packages/framework/sync-dioxus` and `packages/framework/sync-web` to be registered and scanned by purity guards"
     );
+    assert!(
+        rpc_dag::workspace_has_sync_server_crate(&idx.graph),
+        "expected `packages/framework/sync-server` to be registered and scanned by purity guards (zero axum + zero serde_json)"
+    );
     let violations = rpc_dag::check_framework_rpc_server_purity(&idx.graph);
     assert_no_violations(
         "Framework RPC/server/sync layer purity (zero serde_json; zero tokio/hyper/axum/wasip2/smol/tungstenite/dioxus/web-sys in sans-I/O crates; zero core -> framework deps)",
@@ -332,7 +336,7 @@ fn bare_primitive_domain_fields_in_core_and_module_roots() {
     assert_staged_ratchet(
         Stage::Post1B1D,
         "Zero bare primitive domain fields in core/{abi,engine,tables,codec} & modules/<cap>",
-        61,
+        59,
         &v_1b1d,
     );
 }

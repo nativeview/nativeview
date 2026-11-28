@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, TrySendError};
-use nve_wire_core::{NveWireKind, NveWireUri};
+use nve_wire_core::{NveWireFrame, NveWireKind, NveWireUri};
 use tokio::sync::mpsc;
 
 use crate::client_inbound::ClientInboundEvent;
@@ -19,6 +19,8 @@ const GRACEFUL_CLOSE_TIMEOUT: Duration = Duration::from_millis(100);
 
 pub(crate) enum OutboundCmd {
     Events { session_id: u64, bytes: Vec<u8> },
+    Frame { session_id: u64, frame: NveWireFrame },
+    Datagram { session_id: u64, frame: NveWireFrame },
     RequestKeyframe { session_id: u64 },
 }
 
@@ -406,6 +408,36 @@ async fn drive_session(
                             }
                         }
                     }
+                    Some(OutboundCmd::Frame { session_id: cmd_sid, frame }) => {
+                        if cmd_sid != session_id {
+                            shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
+                            continue;
+                        }
+                        match client.send_frame(&frame) {
+                            Ok(()) => shared.update_metrics_from(client),
+                            Err(NveWireTransportError::Backpressure(_)) => {
+                                shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
+                            }
+                            Err(_) => {
+                                return drain_buffered_client_rpc(client, &mut client_rpc_rx, shared).await;
+                            }
+                        }
+                    }
+                    Some(OutboundCmd::Datagram { session_id: cmd_sid, frame }) => {
+                        if cmd_sid != session_id {
+                            shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
+                            continue;
+                        }
+                        match client.send_datagram(&frame) {
+                            Ok(()) => shared.update_metrics_from(client),
+                            Err(NveWireTransportError::Backpressure(_)) => {
+                                shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
+                            }
+                            Err(_) => {
+                                return drain_buffered_client_rpc(client, &mut client_rpc_rx, shared).await;
+                            }
+                        }
+                    }
                     Some(OutboundCmd::RequestKeyframe { session_id: cmd_sid }) => {
                         if cmd_sid != session_id {
                             continue;
@@ -457,7 +489,10 @@ async fn drive_session(
 
 fn drain_stale_outbound(outbound_rx: &mut mpsc::Receiver<OutboundCmd>, shared: &SharedState) {
     while let Ok(cmd) = outbound_rx.try_recv() {
-        if matches!(cmd, OutboundCmd::Events { .. }) {
+        if matches!(
+            cmd,
+            OutboundCmd::Events { .. } | OutboundCmd::Frame { .. } | OutboundCmd::Datagram { .. }
+        ) {
             shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
         }
     }

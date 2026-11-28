@@ -1,5 +1,4 @@
-//! Bearer-token TLS 1.3 handshake messages (`Hello`, `HelloAck`, `Reject`) and out-of-order
-//! `AsyncSlot` chunk payloads for `NveWireFrame` v2.
+//! Bearer-token TLS 1.3 handshake messages (`Hello`, `HelloAck`, `Reject`) for `NveWireFrame` v2.
 
 use nve_codec::{write_fixed, ByteReader, ByteSink, ByteWriter, CodecError, NveCodec, SliceWriter};
 
@@ -10,12 +9,8 @@ pub const DEFAULT_WIRE_SCHEMA_VERSION: u16 = 2;
 
 /// Capability flag: peer supports full `NVE2` `SceneKeyframe` frames.
 pub const NVE_WIRE_CAP_SCENE_ARCHIVE: u32 = 1 << 0;
-/// Capability flag: peer supports compact `NodePatchDelta` frames.
-pub const NVE_WIRE_CAP_NODE_PATCHES: u32 = 1 << 1;
 /// Capability flag: peer supports RFC 9221 unreliable datagrams.
 pub const NVE_WIRE_CAP_DATAGRAMS: u32 = 1 << 2;
-/// Capability flag: peer supports out-of-order `SlotChunk` async/GenUI streaming.
-pub const NVE_WIRE_CAP_SLOT_CHUNKS: u32 = 1 << 3;
 /// Capability flag: peer speaks the opaque `NveWireKind::Rpc` request/reply lane.
 pub const NVE_WIRE_CAP_RPC: u32 = 1 << 4;
 /// Capability flag: peer speaks the opaque `NveWireKind::Push` server-push lane.
@@ -101,9 +96,7 @@ impl NveWireHello {
         Self {
             schema_version: DEFAULT_WIRE_SCHEMA_VERSION,
             capabilities: NVE_WIRE_CAP_SCENE_ARCHIVE
-                | NVE_WIRE_CAP_NODE_PATCHES
                 | NVE_WIRE_CAP_DATAGRAMS
-                | NVE_WIRE_CAP_SLOT_CHUNKS
                 | NVE_WIRE_CAP_RPC
                 | NVE_WIRE_CAP_PUSH,
             bearer_token: bearer_token.into(),
@@ -211,48 +204,6 @@ impl NveWireHelloAck {
             session_id,
             schema_version,
             server_capabilities,
-        })
-    }
-}
-
-/// Out-of-order async / GenUI slot chunk payload carried in `NveWireKind::SlotChunk`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NveWireSlotChunk<'a> {
-    pub slot_id: u32,
-    pub chunk_index: u32,
-    pub total_chunks: u32,
-    pub data: &'a [u8],
-}
-
-impl<'a> NveWireSlotChunk<'a> {
-    pub const HEADER_LEN: usize = 12;
-
-    pub fn encode(&self) -> Vec<u8> {
-        let mut w = ByteWriter::with_capacity(Self::HEADER_LEN + self.data.len());
-        w.write_u32(self.slot_id);
-        w.write_u32(self.chunk_index);
-        w.write_u32(self.total_chunks);
-        w.write_raw(self.data);
-        w.into_bytes()
-    }
-
-    pub fn decode(bytes: &'a [u8]) -> Result<Self, NveWireError> {
-        if bytes.len() < Self::HEADER_LEN {
-            return Err(NveWireError::Truncated {
-                expected: Self::HEADER_LEN,
-                actual: bytes.len(),
-            });
-        }
-        let mut r = ByteReader::new(bytes);
-        let slot_id = r.read_u32()?;
-        let chunk_index = r.read_u32()?;
-        let total_chunks = r.read_u32()?;
-        let data = r.remaining_slice();
-        Ok(Self {
-            slot_id,
-            chunk_index,
-            total_chunks,
-            data,
         })
     }
 }

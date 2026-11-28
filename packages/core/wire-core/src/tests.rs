@@ -1,11 +1,9 @@
-use nve_abi::{DurationMs, NodeId};
-
 use crate::{
     constant_time_eq, format_cert_hash_hex, format_wire_uri, parse_cert_hash_hex, parse_wire_uri,
-    NveNodePatchDeltaBuilder, NveNodePatchDeltaView, NveWireChannel, NveWireClientSession,
-    NveWireClientState, NveWireError, NveWireFrame, NveWireFrameRef, NveWireHeader, NveWireHello,
-    NveWireHelloAck, NveWireIngestOutcome, NveWireKind, NveWireRejectReason, NveWireSlotChunk,
-    NveWireTransportKind, DEFAULT_MAX_WIRE_FRAME_BYTES, NVE_WIRE_FLAG_XXH64, NVE_WIRE_HEADER_SIZE,
+    NveWireChannel, NveWireClientSession, NveWireClientState, NveWireError, NveWireFrame,
+    NveWireFrameRef, NveWireHeader, NveWireHello, NveWireHelloAck, NveWireIngestOutcome,
+    NveWireKind, NveWireRejectReason, NveWireTransportKind, DEFAULT_MAX_WIRE_FRAME_BYTES,
+    NVE_WIRE_FLAG_XXH64, NVE_WIRE_HEADER_SIZE,
 };
 
 #[test]
@@ -63,49 +61,7 @@ fn wire_header_enforces_max_frame_bytes_before_allocation() {
 }
 
 #[test]
-fn realistic_eight_node_live_score_patch_encodes_under_512_bytes() {
-    // Realistic 8-node Live Activity sports score & status update:
-    // well under Apple's 4 KB APNs push budget (< 512 B total wire frame including header + XXH64).
-    let mut builder = NveNodePatchDeltaBuilder::with_capacity(8, 64);
-    builder
-        .set_text(NodeId::new(101, 0), "LAL 108")
-        .set_text(NodeId::new(102, 0), "BOS 104")
-        .set_text(NodeId::new(103, 0), "Q4 01:42")
-        .set_text(NodeId::new(104, 0), "3PT MADE")
-        .set_bg_rgba(NodeId::new(105, 0), 0x16A34AFF)
-        .set_text_rgba(NodeId::new(106, 0), 0xF8FAFCFF)
-        .set_opacity(NodeId::new(107, 0), 0.95, DurationMs(180))
-        .set_rect_width(NodeId::new(108, 0), 284.5, DurationMs(240));
-
-    let patch_payload = builder.encode().expect("encode 8-node patch");
-    let wire_frame = NveWireFrame::new(NveWireKind::NodePatchDelta, 7, patch_payload)
-        .encode()
-        .expect("encode wire frame");
-
-    assert!(
-        wire_frame.len() < 512,
-        "8-node live score patch wire frame must be < 512 B (got {} B)",
-        wire_frame.len()
-    );
-
-    let decoded_frame =
-        NveWireFrameRef::decode(&wire_frame, DEFAULT_MAX_WIRE_FRAME_BYTES).expect("decode frame");
-    assert_eq!(decoded_frame.header.kind, NveWireKind::NodePatchDelta);
-
-    let view = NveNodePatchDeltaView::decode(decoded_frame.payload).expect("decode patch view");
-    assert_eq!(view.patches().len(), 8);
-    assert_eq!(view.patch_str(&view.patches()[0]).unwrap(), "LAL 108");
-    assert_eq!(view.patch_str(&view.patches()[1]).unwrap(), "BOS 104");
-    assert_eq!(view.patch_str(&view.patches()[2]).unwrap(), "Q4 01:42");
-    assert_eq!(view.patch_str(&view.patches()[3]).unwrap(), "3PT MADE");
-    assert_eq!(view.patches()[4].value_lo, 0x16A34AFF);
-    assert_eq!(view.patches()[6].as_f32(), 0.95);
-    assert_eq!(view.patches()[7].as_f32(), 284.5);
-    assert_eq!(view.patches()[7].transition_ms, DurationMs(240));
-}
-
-#[test]
-fn handshake_slot_chunk_uri_and_session_roundtrip() {
+fn handshake_uri_and_session_roundtrip() {
     let hello = NveWireHello::new("nve_secret_bearer_token", "ios-test-client");
     let encoded_hello = hello.encode().unwrap();
     let decoded_hello = NveWireHello::decode(&encoded_hello).unwrap();
@@ -113,15 +69,6 @@ fn handshake_slot_chunk_uri_and_session_roundtrip() {
     assert!(constant_time_eq(b"secret-123", b"secret-123"));
     assert!(!constant_time_eq(b"secret-123", b"secret-124"));
     assert!(!constant_time_eq(b"short", b"longer"));
-
-    let chunk = NveWireSlotChunk {
-        slot_id: 9,
-        chunk_index: 2,
-        total_chunks: 4,
-        data: b"streaming-genui-fragment",
-    };
-    let chunk_bytes = chunk.encode();
-    assert_eq!(NveWireSlotChunk::decode(&chunk_bytes).unwrap(), chunk);
 
     let hash = [0xABu8; 32];
     let hex = format_cert_hash_hex(&hash);

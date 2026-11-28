@@ -1,5 +1,5 @@
-//! Sans-I/O core wire framing (`NveWireFrame` v2), Bearer-token handshake, compact
-//! `NveNodePatchDelta` codec, URI parser, and client state machine.
+//! Sans-I/O core wire framing (`NveWireFrame` v2), Bearer-token handshake, URI parser, and
+//! client state machine.
 //!
 //! Zero async/runtime dependencies (`tokio`/`quinn`/`rustls`-free) and 100% `wasm32`-clean so
 //! browser WebTransport/WebSocket clients, native QUIC/WSS peers, and C/Swift/Dart FFI adapters
@@ -9,7 +9,6 @@
 
 pub mod frame;
 pub mod handshake;
-pub mod patch;
 pub mod session;
 #[cfg(test)]
 mod tests;
@@ -18,19 +17,13 @@ pub mod uri;
 pub use frame::{
     encode_wire_frame_into_slice, encode_wire_frame_into_vec, NveWireChannel, NveWireError,
     NveWireFrame, NveWireFrameRef, NveWireHeader, NveWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES,
-    MAX_WIRE_FRAME_BYTES, NVE_WIRE_FLAG_DATAGRAM, NVE_WIRE_FLAG_FINAL_CHUNK, NVE_WIRE_FLAG_XXH64,
-    NVE_WIRE_HEADER_SIZE, NVE_WIRE_MAGIC, NVE_WIRE_TRAILER_SIZE, NVE_WIRE_VERSION,
-    NVE_WIRE_XXH64_SEED,
+    MAX_WIRE_FRAME_BYTES, NVE_WIRE_FLAG_DATAGRAM, NVE_WIRE_FLAG_XXH64, NVE_WIRE_HEADER_SIZE,
+    NVE_WIRE_MAGIC, NVE_WIRE_TRAILER_SIZE, NVE_WIRE_VERSION, NVE_WIRE_XXH64_SEED,
 };
 pub use handshake::{
-    constant_time_eq, NveWireHello, NveWireHelloAck, NveWireRejectReason, NveWireSlotChunk,
+    constant_time_eq, NveWireHello, NveWireHelloAck, NveWireRejectReason,
     DEFAULT_WIRE_SCHEMA_VERSION, NVE_WIRE_CAP_DATAGRAMS, NVE_WIRE_CAP_DEDICATED_RPC_STREAM,
-    NVE_WIRE_CAP_NODE_PATCHES, NVE_WIRE_CAP_PUSH, NVE_WIRE_CAP_RPC, NVE_WIRE_CAP_SCENE_ARCHIVE,
-    NVE_WIRE_CAP_SLOT_CHUNKS,
-};
-pub use patch::{
-    NveNodePatch, NveNodePatchDeltaBuilder, NveNodePatchDeltaView, NveNodePatchField,
-    NVE_NODE_PATCH_DELTA_HEADER_SIZE, NVE_NODE_PATCH_FLAG_STRING_SPAN,
+    NVE_WIRE_CAP_PUSH, NVE_WIRE_CAP_RPC, NVE_WIRE_CAP_SCENE_ARCHIVE,
 };
 pub use session::{
     NveWireClientSession, NveWireClientState, NveWireIngestEvent, NveWireIngestOutcome,

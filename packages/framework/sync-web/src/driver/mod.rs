@@ -71,7 +71,7 @@ pub enum DriverIngestResult {
     ControlPing,
     ControlPong,
     ServerBye,
-    /// Non-sync frame (e.g. `SceneKeyframe`, `NodePatchDelta`, `Rpc`, `Push`) sharing the wire.
+    /// Non-sync frame (e.g. `SceneKeyframe`, `CommandDelta`, `Rpc`, `Push`) sharing the wire.
     PassThrough {
         kind: NveWireKind,
         payload_len: usize,
@@ -327,14 +327,6 @@ impl WebSyncDriver {
             }),
             NveWireIngestRef::CommandDelta(p) => Ok(DriverIngestResult::PassThrough {
                 kind: NveWireKind::CommandDelta,
-                payload_len: p.len(),
-            }),
-            NveWireIngestRef::NodePatchDelta(p) => Ok(DriverIngestResult::PassThrough {
-                kind: NveWireKind::NodePatchDelta,
-                payload_len: p.len(),
-            }),
-            NveWireIngestRef::SlotChunk(p) => Ok(DriverIngestResult::PassThrough {
-                kind: NveWireKind::SlotChunk,
                 payload_len: p.len(),
             }),
             NveWireIngestRef::HotPatch(p) => Ok(DriverIngestResult::PassThrough {

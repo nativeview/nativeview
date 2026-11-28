@@ -7,11 +7,12 @@
 //!   chunks stream in any completion order, optionally interleaved with Option B mid-stream query
 //!   payloads (`<script type="application/x-nve-query">`) and async module boot scripts, then the
 //!   document closes cleanly (`<template data-nve-stream-end></template></div></div></body></html>`).
-//! - **Stage 2 ([`ZeroJsLiveSession`])**: Opt-in zero-JS interactive live mode over HTTP/2+
-//!   chunked DSD using a hidden `<iframe name="nve-sink">` (`204 No Content` form actions),
-//!   strictly per-slot scoped `[data-nve-slot="X"]:has(~ [data-nve-slot="X"]){display:none!important}`,
-//!   enforced input/output slot separation, hard compaction cap (`DEFAULT_MAX_LIVE_UPDATES = 150`),
-//!   and automatic HTTP/1.1 degradation to Stage-1 SSR + PRG `303 See Other`.
+//! - **Stage 2 (`nve-sync-server::HtmlDsdProjection`)**: Opt-in zero-JS interactive live mode
+//!   over HTTP/2+ chunked DSD using a hidden `<iframe name="nve-sink">` (`204 No Content` form
+//!   actions), strictly per-slot scoped
+//!   `[data-nve-slot="X"]:has(~ [data-nve-slot="X"]){display:none!important}`, enforced
+//!   input/output slot separation, hard compaction cap (`DEFAULT_MAX_LIVE_UPDATES = 150`), and
+//!   automatic HTTP/1.1 degradation to Stage-1 SSR + PRG `303 See Other`.
 
 use core::fmt::{self, Write as _};
 use std::collections::BTreeSet;
@@ -25,9 +26,18 @@ use crate::ssr::push_hashes_csv;
 use crate::ssr_stream::{SsrDeltaChunk, StreamingShellOutput};
 use crate::WebBackend;
 
-pub use crate::streaming_live::{
-    FormActionResponse, LiveUpdateChunk, ZeroJsLiveConfig, ZeroJsLiveSession,
-};
+/// Closing trailer ending an open Declarative Shadow DOM host and HTML document cleanly.
+pub const NVE_STREAM_END_TRAILER: &str =
+    "<template data-nve-stream-end></template></div></div>\n</body>\n</html>\n";
+
+/// HTTP response action a server should send for a zero-JS form POST.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FormActionResponse {
+    /// Live stream is active below compaction cap: respond `204 No Content` to `target="nve-sink"`.
+    NoContent204,
+    /// HTTP/1.1 fallback or compaction cap reached: respond `303 See Other` PRG reload.
+    SeeOther303 { location: String },
+}
 
 /// Prefix applied to Declarative Shadow DOM `<slot name="nve-slot-{id}">` markers.
 pub const NVE_STREAM_SLOT_PREFIX: &str = "nve-slot-";
@@ -86,8 +96,7 @@ pub const fn streaming_http_headers() -> [(&'static str, &'static str); 5] {
     ]
 }
 
-/// Errors produced by [`StreamingSsrSession`], [`ZeroJsLiveSession`], and
-/// [`WebBackend::render_ssr_streaming_shell`].
+/// Errors produced by [`StreamingSsrSession`] and [`WebBackend::render_ssr_streaming_shell`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamingError {
     ShellNotStarted,
@@ -233,7 +242,7 @@ impl StreamingDocumentOptions {
     }
 }
 
-pub(crate) fn write_shared_styles(opts: &StreamingDocumentOptions, out: &mut String) {
+pub fn write_shared_styles(opts: &StreamingDocumentOptions, out: &mut String) {
     let nonce = opts.style_nonce.as_deref();
     out.push_str("<style data-nve-base");
     write_style_nonce_attr(nonce, out);
@@ -249,7 +258,7 @@ pub(crate) fn write_shared_styles(opts: &StreamingDocumentOptions, out: &mut Str
     push_stylesheet_links(&opts.stylesheet_links, out);
 }
 
-pub(crate) fn write_document_head(
+pub fn write_document_head(
     opts: &StreamingDocumentOptions,
     live_slot_css: &str,
     head_scripts: Option<&str>,
@@ -294,7 +303,7 @@ pub(crate) fn write_document_head(
     out.push_str("</head>\n<body>\n");
 }
 
-pub(crate) fn format_light_dom_slot_chunk(
+pub fn format_light_dom_slot_chunk(
     clean_id: &str,
     resolved_html: &str,
     extra_style_css: Option<&str>,

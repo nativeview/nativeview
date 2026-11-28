@@ -1,0 +1,60 @@
+[package]
+name = "nve-sync-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Live multiplayer & unified SDUI server (`SyncWireServer`, `RoomRegistry`, `UiHostSession`, `NveWireProjection`, `HtmlDsdProjection`, and `WireSyncTransport`)"
+
+[lib]
+name = "nve_sync_server"
+crate-type = ["rlib"]
+
+[dependencies]
+bytes = { workspace = true }
+dioxus-core = { workspace = true }
+http = { workspace = true }
+hyper = { workspace = true, features = ["server", "http1"] }
+nve-abi = { workspace = true }
+nve-backend-web = { workspace = true, features = ["ssr"] }
+nve-codec = { workspace = true }
+nve-dioxus = { workspace = true }
+nve-engine = { workspace = true }
+nve-http-hyper = { workspace = true, features = ["server"] }
+nve-interop = { workspace = true }
+nve-rpc = { workspace = true }
+nve-server = { workspace = true }
+nve-store = { workspace = true }
+nve-sync = { workspace = true }
+nve-sync-dioxus = { workspace = true }
+nve-tables = { workspace = true }
+nve-wire = { workspace = true, features = ["client", "server"] }
+nve-wire-core = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+dioxus-core-macro = { workspace = true }
+dioxus-signals = { workspace = true }
+futures-util = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["client", "server", "http1", "http2"] }
+hyper-util = { workspace = true, features = ["tokio", "http1", "http2", "client-legacy"] }
+minicbor = { workspace = true }
+nve-backend-headless = { workspace = true }
+nve-http-hyper = { workspace = true, features = ["server", "client"] }
+tokio-tungstenite = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[test]]
+name = "zero_alloc"
+
+[[test]]
+name = "three_tier_e2e"
+
+[[bench]]
+name = "sync_server_bench"
+harness = false
+
+[lints]
+workspace = true

@@ -1,20 +1,18 @@
 # `nve-wire-core`
 
-Sans-I/O binary wire framing (`NveWireFrame` v2), Bearer-token handshake, compact `NveNodePatchDelta` codec, URI parser, and client session state machine (`packages/core/wire-core`, **Core Wire layer**).
+Sans-I/O binary wire framing (`NveWireFrame` v2), Bearer-token handshake, URI parser, and client session state machine (`packages/core/wire-core`, **Core Wire layer**).
 
 ## Key Public API
 
 - `frame::{NveWireFrame, NveWireFrameRef, NveWireHeader, NveWireChannel, NveWireKind, NveWireError}`, `handshake`, `session`
-- `patch::{NveNodePatchDeltaBuilder, NveNodePatchDeltaView, NVE_NODE_PATCH_DELTA_HEADER_SIZE}`
-- `uri`, `NveCommandBatch`
+- `uri`, `NveCommandBatch`, `NveEventBatch`
 
 ```rust
-use nve_abi::NodeId;
-use nve_wire_core::NveNodePatchDeltaBuilder;
+use nve_wire_core::{NveWireFrame, NveWireKind};
 
-let mut builder = NveNodePatchDeltaBuilder::new();
-builder.set_text(NodeId::ROOT, "hello");
-let bytes = builder.encode().unwrap();
+let frame = NveWireFrame::new(NveWireKind::CommandDelta, 1, b"delta".to_vec());
+let bytes = frame.encode().unwrap();
+assert!(!bytes.is_empty());
 ```
 
 ## Dependency Invariants

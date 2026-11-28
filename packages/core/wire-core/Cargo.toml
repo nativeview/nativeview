@@ -3,7 +3,7 @@ name = "nve-wire-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Sans-I/O NveWireFrame v2 protocol, compact NodePatchDelta codec, and URI/session state machine (wasm32-clean)"
+description = "Sans-I/O NveWireFrame v2 protocol, Bearer-token handshake, and URI/session state machine (wasm32-clean)"
 
 [dependencies]
 nve-abi = { workspace = true }

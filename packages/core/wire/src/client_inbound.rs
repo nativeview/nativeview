@@ -37,8 +37,6 @@ pub(crate) struct ClientStats {
     frames_received: AtomicU64,
     keyframes_received: AtomicU64,
     command_deltas_received: AtomicU64,
-    node_patch_deltas_received: AtomicU64,
-    slot_chunks_received: AtomicU64,
     crdt_deltas_received: AtomicU64,
     presence_received: AtomicU64,
     rpc_frames_received: AtomicU64,
@@ -71,11 +69,6 @@ impl ClientStats {
                 self.frames_received.fetch_add(1, Ordering::Relaxed);
                 &self.command_deltas_received
             }
-            NveWireKind::NodePatchDelta => {
-                self.frames_received.fetch_add(1, Ordering::Relaxed);
-                &self.node_patch_deltas_received
-            }
-            NveWireKind::SlotChunk => &self.slot_chunks_received,
             NveWireKind::CrdtDelta => &self.crdt_deltas_received,
             NveWireKind::Presence => &self.presence_received,
             NveWireKind::Rpc | NveWireKind::Push => &self.rpc_frames_received,
@@ -90,8 +83,6 @@ impl ClientStats {
             frames_received: self.frames_received.load(Ordering::Relaxed),
             keyframes_received: self.keyframes_received.load(Ordering::Relaxed),
             command_deltas_received: self.command_deltas_received.load(Ordering::Relaxed),
-            node_patch_deltas_received: self.node_patch_deltas_received.load(Ordering::Relaxed),
-            slot_chunks_received: self.slot_chunks_received.load(Ordering::Relaxed),
             crdt_deltas_received: self.crdt_deltas_received.load(Ordering::Relaxed),
             presence_received: self.presence_received.load(Ordering::Relaxed),
             rpc_frames_received: self.rpc_frames_received.load(Ordering::Relaxed),

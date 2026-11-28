@@ -428,6 +428,14 @@ pub fn workspace_has_sync_dioxus_and_web_crates(graph: &PackageGraph) -> bool {
     has_dioxus && has_web
 }
 
+/// Returns `true` iff `packages/framework/sync-server` is a registered workspace member in `graph`.
+pub fn workspace_has_sync_server_crate(graph: &PackageGraph) -> bool {
+    graph
+        .workspace()
+        .iter()
+        .any(|pkg| workspace_rel_dir(&pkg).as_deref() == Some("packages/framework/sync-server"))
+}
+
 /// Ensures zero workspace packages take a direct or transitive runtime/build dependency on `fnv`.
 pub fn check_zero_fnv_crate_dep(graph: &PackageGraph) -> Vec<Violation> {
     let specs = rpc_platform_specs();

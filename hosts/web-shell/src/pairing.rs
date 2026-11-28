@@ -123,9 +123,7 @@ impl PairClientMachine {
                 self.raw_bytes_rx = self.raw_bytes_rx.saturating_add(payload.len() as u64);
                 out.frames.push((seq, payload));
             }
-            NveWireIngestOutcome::NodePatchDelta(_)
-            | NveWireIngestOutcome::SlotChunk(_)
-            | NveWireIngestOutcome::CrdtDelta(_)
+            NveWireIngestOutcome::CrdtDelta(_)
             | NveWireIngestOutcome::Presence(_)
             | NveWireIngestOutcome::HotPatch(_)
             | NveWireIngestOutcome::Rpc(_)

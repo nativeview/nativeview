@@ -51,10 +51,6 @@ name = "traits_tests"
 required-features = ["traits"]
 
 [[test]]
-name = "reconcile_crdt_tests"
-required-features = ["reconcile", "crdt"]
-
-[[test]]
 name = "window_manager_tests"
 required-features = ["window"]
 

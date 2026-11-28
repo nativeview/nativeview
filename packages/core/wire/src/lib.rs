@@ -36,6 +36,8 @@ pub mod server;
 #[cfg(feature = "server")]
 mod server_peers;
 #[cfg(feature = "server")]
+pub mod server_policy;
+#[cfg(feature = "server")]
 mod server_state;
 pub mod tls;
 
@@ -63,7 +65,14 @@ pub use rpc_lane::{RpcLane, RpcLaneEvent, RpcLaneSender, RPC_LANE_EVENTS_CAP, RP
 #[cfg(feature = "server")]
 pub use server::{NveWireRpcHandle, NveWireServer, MIN_WIRE_FRAME_BYTES};
 #[cfg(feature = "server")]
-pub use server_state::{PEER_EVENTS_CAP, PEER_RPC_OUTBOUND_CAP};
+pub use server_policy::{
+    ws_http, LatestBytesSlot, WsUpgradeDecision, WsUpgradePolicy, WsUpgradeVerifyFuture,
+};
+#[cfg(feature = "server")]
+pub use server_state::{
+    DEFAULT_PEER_OUTBOUND_CAP, DEFAULT_SLOW_PEER_TIMEOUT, PEER_EVENTS_CAP, PEER_RPC_OUTBOUND_CAP,
+    SERVER_EVENTS_CAP,
+};
 #[cfg(feature = "server")]
 pub use tls::NveDevCertificate;
 pub use tls::{
@@ -129,6 +138,13 @@ pub struct NveWireServerConfig {
     /// Allow plain `ws://` strictly on loopback peers (`127.0.0.1` / `::1`) for local browser dev
     /// when a self-signed WSS certificate is not trusted in the OS store.
     pub allow_plain_loopback_ws: bool,
+    /// Bounded per-peer reliable outbound channel capacity (default `256`).
+    pub peer_outbound_cap: usize,
+    /// Evict peers whose reliable writer or full outbound queue stays stalled longer than this.
+    pub slow_peer_timeout: Duration,
+    /// Optional WebSocket HTTP Upgrade policy (enforces `Origin` / `Sec-Fetch-Site` CSWSH checks
+    /// and cookie/Bearer auth via `accept_hdr_async`).
+    pub ws_upgrade_policy: Option<Arc<dyn WsUpgradePolicy>>,
 }
 
 #[cfg(feature = "server")]
@@ -138,8 +154,11 @@ impl fmt::Debug for NveWireServerConfig {
             .field("quic_bind_addr", &self.quic_bind_addr)
             .field("wss_bind_addr", &self.wss_bind_addr)
             .field("has_token_verifier", &self.token_verifier.is_some())
+            .field("has_ws_upgrade_policy", &self.ws_upgrade_policy.is_some())
             .field("cert_sans", &self.cert_sans)
             .field("max_frame_bytes", &self.max_frame_bytes)
+            .field("peer_outbound_cap", &self.peer_outbound_cap)
+            .field("slow_peer_timeout", &self.slow_peer_timeout)
             .field("allow_plain_loopback_ws", &self.allow_plain_loopback_ws)
             .finish_non_exhaustive()
     }
@@ -160,6 +179,9 @@ impl NveWireServerConfig {
             cert_sans: Vec::new(),
             max_frame_bytes: DEFAULT_MAX_WIRE_FRAME_BYTES,
             allow_plain_loopback_ws: true,
+            peer_outbound_cap: DEFAULT_PEER_OUTBOUND_CAP,
+            slow_peer_timeout: DEFAULT_SLOW_PEER_TIMEOUT,
+            ws_upgrade_policy: None,
         }
     }
 
@@ -168,6 +190,47 @@ impl NveWireServerConfig {
         self.token_verifier = Some(verifier);
         self
     }
+
+    /// Sets the bounded per-peer reliable outbound channel capacity (minimum `1`).
+    pub fn with_peer_outbound_cap(mut self, cap: usize) -> Self {
+        self.peer_outbound_cap = cap.max(1);
+        self
+    }
+
+    /// Sets the slow-peer eviction deadline for stalled outbound queues and socket writes.
+    pub fn with_slow_peer_timeout(mut self, timeout: Duration) -> Self {
+        self.slow_peer_timeout = timeout;
+        self
+    }
+
+    /// Installs a WebSocket HTTP Upgrade security policy (`CsrfPolicy` + `AuthResolver`).
+    pub fn with_ws_upgrade_policy(mut self, policy: Arc<dyn WsUpgradePolicy>) -> Self {
+        self.ws_upgrade_policy = Some(policy);
+        self
+    }
+}
+
+/// Peer lifecycle and non-RPC frame event from [`NveWireServer::take_server_events`].
+#[cfg(feature = "server")]
+#[derive(Debug, Clone)]
+pub enum NveWireServerEvent {
+    /// A peer completed the `Hello` / `HelloAck` handshake (always precedes its frames).
+    PeerConnected {
+        session_id: u32,
+        transport: NveWireTransportKind,
+        bearer_token: String,
+        client_capabilities: u32,
+        /// Optional auth principal / metadata attached by [`WsUpgradePolicy`].
+        upgrade_context: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    },
+    /// One authenticated non-RPC frame (`UiScene`, `InputEvents`, `StateSync`, `Presence`, `Control`).
+    Frame {
+        session_id: u32,
+        transport: NveWireTransportKind,
+        frame: NveWireFrame,
+    },
+    /// The peer disconnected (clean `Bye`, abrupt drop, or `slow_peer_timeout` eviction).
+    PeerDisconnected { session_id: u32 },
 }
 
 /// Lossless peer lifecycle and `Rpc | Push` frame event from [`NveWireServer::take_peer_events`].
@@ -199,6 +262,9 @@ pub struct NveWireClientConfig {
     pub max_frame_bytes: usize,
     pub connect_timeout: Duration,
     pub fallback_delay: Duration,
+    /// Optional extra HTTP headers attached on WebSocket (`ws://`/`wss://`) upgrade requests
+    /// (e.g. `Origin`, `Sec-Fetch-Site`, `Cookie`).
+    pub ws_extra_headers: Vec<(String, String)>,
 }
 
 #[cfg(feature = "client")]
@@ -212,11 +278,21 @@ impl NveWireClientConfig {
             max_frame_bytes: DEFAULT_MAX_WIRE_FRAME_BYTES,
             connect_timeout: Duration::from_secs(5),
             fallback_delay: DEFAULT_HAPPY_EYEBALLS_DELAY,
+            ws_extra_headers: Vec::new(),
         }
     }
 
     pub fn with_cert_sha256(mut self, sha256: [u8; 32]) -> Self {
         self.cert_sha256 = Some(sha256);
+        self
+    }
+
+    pub fn with_ws_header(
+        mut self,
+        name: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Self {
+        self.ws_extra_headers.push((name.into(), value.into()));
         self
     }
 }
@@ -241,6 +317,9 @@ pub struct NveWireServerMetrics {
     pub wire_bytes_tx: u64,
     pub wire_bytes_rx: u64,
     pub rejected_handshakes: u64,
+    pub dropped_outbound: u64,
+    pub coalesced_presence: u64,
+    pub slow_peers_evicted: u64,
 }
 
 /// Validates a pairing hostname or bracketed IPv6 literal.

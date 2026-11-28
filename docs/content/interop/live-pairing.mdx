@@ -1,6 +1,6 @@
 ---
 title: "Live Pairing (NveWireFrame v2)"
-description: "Stream live NVE2 keyframes, incremental deltas, and compact 24-byte NveNodePatch deltas over dual-ALPN QUIC/WebTransport (h3 + nve-wire-2) with Happy-Eyeballs wss:// fallback."
+description: "Stream live NVE2 keyframes and incremental deltas over dual-ALPN QUIC/WebTransport (h3 + nve-wire-2) with Happy-Eyeballs wss:// fallback."
 order: 3
 ---
 
@@ -16,8 +16,6 @@ Every packet on the wire uses a fixed 16-byte little-endian, 8-byte aligned **`N
 
 - **`SceneKeyframe`** — Ships an `NVE2` keyframe payload verified by `NveWireFrame`'s `XXH64` integrity trailer.
 - **`CommandDelta`** — Ships direct incremental `CommandBuffer` batches with zero reverse-parsing.
-- **`NodePatchDelta`** — Ships compact 24-byte `NveNodePatch` slices (also used by `NveTimelineArchive` for sub-512B widget/Live Activity updates).
-- **`SlotChunk`** — Streams out-of-order async / GenUI slot chunks on `NveWireChannel::AsyncSlot`.
 - **`EventBatch` / `CrdtDelta` / `Presence` / `HotPatch`** — Multiplexes native binary `EventRing` batches, `NveCrdtDelta` (`XXH64`-verified) state updates, unreliable RFC 9221 presence datagrams, and Tier-1 hot patches over one connection.
 
 ### 2. Dual-ALPN QUIC + WebTransport + Happy-Eyeballs `wss://` (`packages/core/wire`)
@@ -27,8 +25,7 @@ Every packet on the wire uses a fixed 16-byte little-endian, 8-byte aligned **`N
 | `NveWireKind` | Channel | Direction | Purpose |
 | :--- | :--- | :--- | :--- |
 | `Hello` / `HelloAck` / `Reject` | `Control (0)` | Bidirectional | Constant-time Bearer token auth + `schema_version` + `session_id` negotiation |
-| `SceneKeyframe` / `CommandDelta` / `NodePatchDelta` | `UiScene (1)` | Host → Client | Full `NVE2` keyframe, incremental delta, or 24-byte `NveNodePatch` updates |
-| `SlotChunk` | `AsyncSlot (2)` | Host → Client | Out-of-order async / GenUI slot streaming |
+| `SceneKeyframe` / `CommandDelta` | `UiScene (1)` | Host → Client | Full `NVE2` keyframe or incremental `NVE2` delta |
 | `EventBatch` | `InputEvents (3)` | Client → Host | Raw binary `EventRing` batch |
 | `CrdtDelta` | `StateSync (4)` | Bidirectional | `NveCrdtDelta` (`XXH64`) state synchronization |
 | `Presence` | `Presence (5)` | Bidirectional | Unreliable RFC 9221 QUIC/WebTransport datagrams |

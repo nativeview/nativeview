@@ -47,8 +47,6 @@ pub use plugin_host::{
     NvePluginHost, NvePluginSlot, PluginCapabilities, PluginError, PluginId, PluginMetadata,
     PluginRequirement, PluginSlotMut, PluginSourceKind,
 };
-#[cfg(all(feature = "reconcile", feature = "crdt"))]
-pub use reconcile::{CrdtReconcileAdapter, hlc_to_logical_clock};
 #[cfg(feature = "reconcile")]
 pub use reconcile::{
     ConflictPolicy, DivergenceKind, LogicalClock, ReconcileBatch, ReconcileDecision,

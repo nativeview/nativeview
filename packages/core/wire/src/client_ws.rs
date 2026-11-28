@@ -10,6 +10,8 @@ use futures_util::{SinkExt, StreamExt};
 use rustls::pki_types::ServerName;
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::header::{HeaderName, HeaderValue};
 use tokio_tungstenite::tungstenite::Message;
 
 use nve_wire_core::{NveWireFrame, NveWireTransportKind, NveWireUri};
@@ -82,6 +84,19 @@ impl NveWireClient {
                 .map_err(|e| NveWireTransportError::Connect(e.to_string()))?;
             let _ = tcp.set_nodelay(true);
 
+            let mut ws_req = url_str
+                .into_client_request()
+                .map_err(|e| NveWireTransportError::Connect(format!("WS request build failed: {e}")))?;
+            for (k, v) in &config.ws_extra_headers {
+                let name = HeaderName::from_bytes(k.as_bytes()).map_err(|e| {
+                    NveWireTransportError::Connect(format!("invalid WS header name {k:?}: {e}"))
+                })?;
+                let val = HeaderValue::from_str(v).map_err(|e| {
+                    NveWireTransportError::Connect(format!("invalid WS header value for {k:?}: {e}"))
+                })?;
+                ws_req.headers_mut().append(name, val);
+            }
+
             if is_tls {
                 let cert_hash = config.cert_sha256.ok_or_else(|| {
                     NveWireTransportError::Tls("WSS connect requires pinned cert_sha256".to_owned())
@@ -95,12 +110,12 @@ impl NveWireClient {
                     .connect(sni, tcp)
                     .await
                     .map_err(|e| NveWireTransportError::Tls(e.to_string()))?;
-                let (ws, _) = tokio_tungstenite::client_async(url_str, tls_stream)
+                let (ws, _) = tokio_tungstenite::client_async(ws_req, tls_stream)
                     .await
                     .map_err(|e| NveWireTransportError::Connect(e.to_string()))?;
                 Self::finish_ws_handshake(ws, NveWireTransportKind::Wss, config).await
             } else {
-                let (ws, _) = tokio_tungstenite::client_async(url_str, tcp)
+                let (ws, _) = tokio_tungstenite::client_async(ws_req, tcp)
                     .await
                     .map_err(|e| NveWireTransportError::Connect(e.to_string()))?;
                 Self::finish_ws_handshake(ws, NveWireTransportKind::Ws, config).await

@@ -1,6 +1,6 @@
 //! Live loopback integration tests for `nve-wire`:
 //! - Raw QUIC (`nve-wire-2` ALPN) handshake, `NVE2` `SceneKeyframe` (`XXH64`), `CommandDelta`,
-//!   `NodePatchDelta` (< 512 B), `EventBatch` backchannel, and RFC 9221 datagram round-trip
+//!   `EventBatch` backchannel, and RFC 9221 datagram round-trip
 //! - Real HTTP/3 WebTransport (`h3` ALPN) handshake on the SAME UDP socket with 13-day ECDSA P-256
 //!   SHA-256 cert pinning + full stream & datagram round-trip
 //! - Happy-Eyeballs automatic fallback: UDP/QUIC blocked (dead port) -> connects via `wss://`
@@ -17,10 +17,10 @@ use nve_store::wire::{WireDecoder, WireEncoder};
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::tables::{register_core_tables, TextContent};
 use nve_wire::{
-    generate_bearer_token, parse_wire_uri, NveNodePatchDeltaBuilder, NveNodePatchDeltaView,
-    NveWireChannel, NveWireClient, NveWireClientConfig, NveWireFrame, NveWireKind, NveWireServer,
-    NveWireServerConfig, NveWireTransportError, NveWireTransportKind, ReconnectConfig,
-    ReconnectingWireClient, WireInboundItem, NVE_WIRE_FLAG_XXH64,
+    generate_bearer_token, parse_wire_uri, NveWireChannel, NveWireClient, NveWireClientConfig,
+    NveWireFrame, NveWireKind, NveWireServer, NveWireServerConfig, NveWireTransportError,
+    NveWireTransportKind, ReconnectConfig, ReconnectingWireClient, WireInboundItem,
+    NVE_WIRE_FLAG_XXH64,
 };
 
 fn build_sample_nve2_keyframe() -> Vec<u8> {
@@ -89,28 +89,7 @@ async fn live_quic_nve_wire_2_roundtrip_scene_command_patch_events_and_datagram(
     assert_eq!(cd.kind, NveWireKind::CommandDelta);
     assert_eq!(cd.payload, cmd_bytes);
 
-    // 3. Compact 8-node NodePatchDelta (< 512 B).
-    let mut pb = NveNodePatchDeltaBuilder::new();
-    for i in 0..4u32 {
-        pb.set_text(NodeId::new(10 + i, 0), "SCORE 42");
-    }
-    for i in 0..4u32 {
-        pb.set_bg_rgba(NodeId::new(20 + i, 0), 0x22C55EFF);
-    }
-    let patch_payload = pb.encode().unwrap();
-    let patch_frame = NveWireFrame::new(NveWireKind::NodePatchDelta, 3, patch_payload);
-    assert!(patch_frame.encode().unwrap().len() < 512);
-    server.broadcast_frame(&patch_frame).unwrap();
-    let rx_patch = client
-        .recv_frame_async(Duration::from_secs(2))
-        .await
-        .expect("receive NodePatchDelta");
-    assert_eq!(rx_patch.kind, NveWireKind::NodePatchDelta);
-    let patch_view = NveNodePatchDeltaView::decode(&rx_patch.payload).unwrap();
-    assert_eq!(patch_view.patches().len(), 8);
-    assert_eq!(patch_view.patch_str(&patch_view.patches()[0]).unwrap(), "SCORE 42");
-
-    // 4. Upstream EventBatch backchannel.
+    // 3. Upstream EventBatch backchannel.
     let mut ev_buf = EventBatchBuf::new();
     ev_buf.push_press(SurfaceId::ROOT, NodeId::new(2, 0), TimestampUs(1234), 10.0, 20.0);
     let event_bytes = ev_buf.to_wire_bytes();
@@ -628,10 +607,10 @@ fn same_server_reconnect_targets_keyframe_reply_without_resetting_healthy_peer()
         "cached keyframe reply must not forward KeyframeRequest to producer"
     );
 
-    // NodePatchDelta also invalidates `latest_keyframe` so a late-joining peer triggers a producer
+    // CommandDelta invalidates `latest_keyframe` so a late-joining peer triggers a producer
     // KeyframeRequest instead of receiving stale `cached-keyframe-v5`!
-    let patch_frame = NveWireFrame::new(NveWireKind::NodePatchDelta, 6, b"patch-6".to_vec());
-    assert_eq!(server.broadcast_frame(&patch_frame).unwrap(), 3);
+    let delta_frame = NveWireFrame::new(NveWireKind::CommandDelta, 6, b"delta-6".to_vec());
+    assert_eq!(server.broadcast_frame(&delta_frame).unwrap(), 3);
     let _ = peer_a.recv_frame_timeout(Duration::from_secs(2)).unwrap();
     let _ = peer_b.recv_item_timeout(Duration::from_secs(2)).unwrap();
     let _ = peer_c.recv_frame_timeout(Duration::from_secs(2)).unwrap();
@@ -643,11 +622,11 @@ fn same_server_reconnect_targets_keyframe_reply_without_resetting_healthy_peer()
     .expect("connect peer D");
     let d_req = server
         .recv_inbound_timeout(Duration::from_secs(2))
-        .expect("NodePatchDelta must invalidate cached keyframe and emit KeyframeRequest for late peer");
+        .expect("CommandDelta must invalidate cached keyframe and emit KeyframeRequest for late peer");
     assert_eq!(d_req.frame.kind, NveWireKind::KeyframeRequest);
     assert!(
         peer_d.recv_frame_timeout(Duration::from_millis(80)).is_none(),
-        "stale cached-keyframe-v5 must not be replayed after NodePatchDelta"
+        "stale cached-keyframe-v5 must not be replayed after CommandDelta"
     );
 
     peer_d.close();
@@ -976,11 +955,12 @@ fn inbound_queue_overflow_emits_overflowed_counts_dropped_and_preserves_control_
     let ws_addr = probe.local_addr().unwrap();
     drop(probe);
 
-    let server1 = NveWireServer::bind_sync(NveWireServerConfig::new(
-        "127.0.0.1:0".parse().unwrap(),
-        ws_addr,
-        token.clone(),
-    ))
+    // Raise server outbound cap above the 320-frame burst so this test specifically exercises
+    // client-side `RECONNECT_INBOUND_CAP` (256) overflow rather than server-side backpressure.
+    let server1 = NveWireServer::bind_sync(
+        NveWireServerConfig::new("127.0.0.1:0".parse().unwrap(), ws_addr, token.clone())
+            .with_peer_outbound_cap(1024),
+    )
     .expect("bind server1");
 
     let uri = parse_wire_uri(&format!("ws://{ws_addr}/nve-wire")).unwrap();

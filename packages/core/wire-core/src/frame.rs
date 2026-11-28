@@ -36,16 +36,12 @@ pub const NVE_WIRE_FLAG_XXH64: u8 = 1 << 0;
 /// Header flag: frame is intended for RFC 9221 unreliable QUIC/WebTransport datagrams.
 pub const NVE_WIRE_FLAG_DATAGRAM: u8 = 1 << 1;
 
-/// Header flag: final chunk of a streaming `AsyncSlot` (`SlotChunk`) sequence.
-pub const NVE_WIRE_FLAG_FINAL_CHUNK: u8 = 1 << 2;
-
 /// Logical multiplexed channel identifier for `NveWireFrame`.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveCodec)]
 pub enum NveWireChannel {
     Control = 0,
     UiScene = 1,
-    AsyncSlot = 2,
     InputEvents = 3,
     StateSync = 4,
     Presence = 5,
@@ -54,7 +50,6 @@ pub enum NveWireChannel {
     /// Lossless server-push lane (opaque payload owned by framework adapters).
     Push = 7,
 }
-
 
 /// Frame message kind discriminator for `NveWireFrame` v2.
 #[repr(u8)]
@@ -67,10 +62,6 @@ pub enum NveWireKind {
     SceneKeyframe = 4,
     /// Direct incremental `NVE2` frame batch (zero reverse-parsing).
     CommandDelta = 5,
-    /// Compact 24-byte `NveNodePatch` slice + UTF-8 string table.
-    NodePatchDelta = 6,
-    /// Out-of-order async / GenUI slot chunk.
-    SlotChunk = 7,
     /// Raw binary `EventRing` (`NveEventBatch`) sent upstream from client to host.
     EventBatch = 8,
     /// `NveCrdtDelta` binary state synchronization delta.
@@ -102,10 +93,7 @@ impl NveWireKind {
             | Self::KeyframeRequest
             | Self::Bye
             | Self::HotPatch => NveWireChannel::Control,
-            Self::SceneKeyframe | Self::CommandDelta | Self::NodePatchDelta => {
-                NveWireChannel::UiScene
-            }
-            Self::SlotChunk => NveWireChannel::AsyncSlot,
+            Self::SceneKeyframe | Self::CommandDelta => NveWireChannel::UiScene,
             Self::EventBatch => NveWireChannel::InputEvents,
             Self::CrdtDelta => NveWireChannel::StateSync,
             Self::Presence => NveWireChannel::Presence,
@@ -206,11 +194,6 @@ impl NveWireHeader {
     #[inline]
     pub const fn is_datagram(&self) -> bool {
         (self.flags & NVE_WIRE_FLAG_DATAGRAM) != 0
-    }
-
-    #[inline]
-    pub const fn is_final_chunk(&self) -> bool {
-        (self.flags & NVE_WIRE_FLAG_FINAL_CHUNK) != 0
     }
 
     /// Total wire byte length (header + payload + optional 8-byte `XXH64` trailer).
