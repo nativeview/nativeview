@@ -73,6 +73,8 @@ pub mod visual_viewport;
 #[cfg(target_arch = "wasm32")]
 mod wasm_dom;
 #[cfg(target_arch = "wasm32")]
+mod wasm_dom_anchors;
+#[cfg(target_arch = "wasm32")]
 mod wasm_dom_inline;
 
 #[cfg(test)]
