@@ -81,6 +81,32 @@ fn docs_check_fails_non_zero_on_broken_link_and_unknown_demo() {
 }
 
 #[test]
+fn docs_check_generic_validates_standalone_external_mdx_without_site_package() {
+    let dir = temp_test_dir("generic-mdx");
+    fs::write(dir.join("_meta.toml"), "index = \"Home\"\n").unwrap();
+    fs::write(
+        dir.join("index.mdx"),
+        "---\ntitle: External Docs\n---\n\n# External Docs\n\nStandalone MDX check.\n",
+    )
+    .unwrap();
+
+    let output = Command::new(nve_bin())
+        .args(["docs", "check", "--generic", "--content"])
+        .arg(&dir)
+        .output()
+        .expect("run nve docs check --generic");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "docs check --generic failed:\nstdout: {stdout}\nstderr: {stderr}"
+    );
+    assert!(stdout.contains("1 pages"), "unexpected stdout: {stdout}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_search_index() {
     let out_dir = temp_test_dir("build-base");
     let output = Command::new(nve_bin())

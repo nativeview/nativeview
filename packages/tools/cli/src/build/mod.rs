@@ -7,6 +7,7 @@ mod tests;
 
 use std::collections::HashSet;
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,6 +17,8 @@ use apple_tier3::{
     DEFAULT_HEADERS_REL_PATH,
 };
 use probe::{check_prerequisites, EnvironmentProbe, PrerequisiteIssue, SystemProbe};
+
+use crate::cargo_env;
 
 pub(crate) struct BuildOptions {
     pub targets: Vec<String>,
@@ -30,46 +33,15 @@ pub(crate) struct BuildOptions {
 }
 
 pub(crate) fn find_workspace_root() -> PathBuf {
-    if let Ok(mut cur) = env::current_dir() {
-        loop {
-            let candidate = cur.join("Cargo.toml");
-            if candidate.is_file()
-                && fs::read_to_string(&candidate)
-                    .map(|s| s.contains("[workspace]"))
-                    .unwrap_or(false)
-            {
-                return cur;
-            }
-            if !cur.pop() {
-                break;
-            }
-        }
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("..")
+    cargo_env::find_workspace_root()
 }
 
-fn resolve_target_dir(repo_root: &Path, override_dir: Option<PathBuf>) -> PathBuf {
-    if let Some(dir) = override_dir {
-        return if dir.is_absolute() {
-            dir
-        } else {
-            repo_root.join(dir)
-        };
-    }
-    match env::var("CARGO_TARGET_DIR") {
-        Ok(dir) if !dir.trim().is_empty() => {
-            let p = PathBuf::from(dir.trim());
-            if p.is_absolute() {
-                p
-            } else {
-                repo_root.join(p)
-            }
-        }
-        _ => repo_root.join("target"),
-    }
+fn resolve_target_dir_with_env(
+    repo_root: &Path,
+    override_dir: Option<PathBuf>,
+    env_target_dir: Option<&OsStr>,
+) -> PathBuf {
+    cargo_env::resolve_target_dir_with_env(repo_root, override_dir, env_target_dir)
 }
 
 fn resolve_headers_dir(repo_root: &Path, override_dir: Option<PathBuf>) -> PathBuf {
@@ -151,13 +123,22 @@ pub(crate) fn build_request_from_options(
     opts: &BuildOptions,
     repo_root: &Path,
 ) -> Result<Tier3BuildRequest, apple_tier3::Tier3Error> {
+    let env_target_dir = env::var_os("CARGO_TARGET_DIR");
+    build_request_from_options_with_env(opts, repo_root, env_target_dir.as_deref())
+}
+
+pub(crate) fn build_request_from_options_with_env(
+    opts: &BuildOptions,
+    repo_root: &Path,
+    env_target_dir: Option<&OsStr>,
+) -> Result<Tier3BuildRequest, apple_tier3::Tier3Error> {
     let targets = parse_targets(&opts.targets)?;
     let lib_name = opts
         .lib_name
         .clone()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| opts.package.replace('-', "_"));
-    let target_dir = resolve_target_dir(repo_root, opts.target_dir.clone());
+    let target_dir = resolve_target_dir_with_env(repo_root, opts.target_dir.clone(), env_target_dir);
     let headers_dir = resolve_headers_dir(repo_root, opts.headers.clone());
     let xcframework_out = opts.xcframework.as_ref().map(|p| {
         if p.as_os_str().is_empty() || p == Path::new("auto") {

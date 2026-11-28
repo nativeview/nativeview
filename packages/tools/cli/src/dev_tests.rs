@@ -23,13 +23,13 @@ fn hot_reload_helpers_cover_platform_paths_and_filters() {
 
     assert_eq!(ws_url_for_port(8089), "ws://127.0.0.1:8089");
     assert_eq!(ws_bind_addr("0.0.0.0", 8089), "0.0.0.0:8089");
-    assert_eq!(
-        default_watch_dir_for_package("nve-studio-workspace"),
-        PathBuf::from("examples/studio-workspace/src")
+    assert!(
+        default_watch_dir_for_package("nve-studio-workspace")
+            .ends_with("examples/studio-workspace/src")
     );
-    assert_eq!(
-        default_watch_dir_for_package("nve-example-kitchen-sink"),
-        PathBuf::from("examples/kitchen-sink/src")
+    assert!(
+        default_watch_dir_for_package("nve-example-kitchen-sink")
+            .ends_with("examples/kitchen-sink/src")
     );
     assert!(is_relevant_source_path(Path::new(
         "examples/studio-workspace/src/ui.rs"
@@ -66,10 +66,11 @@ fn skia_shell_subprocess_resolution_and_args_reject_missing_override() {
     assert!(err.contains("NVE_SKIA_SHELL_BIN"), "unexpected err: {err}");
     assert!(resolve_explicit_skia_shell_bin(OsStr::new("")).is_err());
 
-    let parsed = parse_cargo_target_dir(br#"{"target_directory":"/tmp/custom target"}"#).unwrap();
+    let parsed =
+        cargo_env::parse_cargo_target_dir(br#"{"target_directory":"/tmp/custom target"}"#).unwrap();
     assert_eq!(parsed, PathBuf::from("/tmp/custom target"));
-    assert!(parse_cargo_target_dir(br#"{"target_directory":""}"#).is_err());
-    assert!(parse_cargo_target_dir(b"{}").is_err());
+    assert!(cargo_env::parse_cargo_target_dir(br#"{"target_directory":""}"#).is_err());
+    assert!(cargo_env::parse_cargo_target_dir(b"{}").is_err());
 
     let args = skia_shell_args(Path::new("target/debug/libapp.dylib"), "ws://127.0.0.1:8089");
     assert_eq!(

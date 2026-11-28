@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use nve_arch_invariants::{
-    assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, bench, dag,
+    assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, bench, dag, examples_dag,
     find_files_named, host_runtimes, hot_path, hygiene, inline_style_keys, is_self_invariant_file,
     is_test_or_bench_rs, native_build, purity, rel_path, repo_index, rpc_dag, scene_abi_guard,
     spec_registry, theme_hygiene, ui_focus_guard, Stage, Violation,
@@ -32,7 +32,11 @@ fn no_sdk_library_crates_in_hosts_and_zero_packages_to_hosts_deps() {
         })
         .collect();
     violations.extend(dag::check_packages_to_hosts_deps(&idx.graph));
-    assert_no_violations("No SDK library crates in hosts/ & no packages/** -> hosts/**", &violations);
+    violations.extend(examples_dag::check_packages_zero_example_deps(&idx.graph));
+    assert_no_violations(
+        "No SDK library crates in hosts/, no packages/** -> hosts/**, and no packages/** -> examples/** (or nve-cli -> nve-docs/nve-ui)",
+        &violations,
+    );
 }
 
 /// Enforces [INV:core-zero-dioxus].

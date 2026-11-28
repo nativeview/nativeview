@@ -1,17 +1,19 @@
 //! `nve` — Best-in-class developer CLI for `native-view-engine`.
 //!
 //! Subcommands:
-//! - `nve doctor`  — verifies Rust targets, caches (kache/ccache), CMake/Ninja, Xcode/Android/Flutter/Swift SDKs, and RN checkout.
-//! - `nve inspect` — runs a Dioxus `rsx!` app headlessly, simulates native press events, and dumps ShadowTrees + Flexbox rects.
-//! - `nve bench`   — runs 1,000-node initial + incremental multi-backend benchmarks and exports Perfetto/Chrome JSON traces.
-//! - `nve dev`     — starts the 2-tier hot-reload daemon (`--skia` desktop preview, `--pair` live `NveWireFrame` device pairing).
-//! - `nve pair`    — streams live `NveWireFrame` binary deltas over UDP + TCP/WS and ingests remote `InputEvents`.
-//! - `nve build`   — builds Apple Tier-3 staticlib targets (`tvos`, `visionos`, `watchos`) and `.xcframework` bundles.
-//! - `nve codegen` — bi-directional RN <-> NVE + Flutter/SwiftUI/Compose/Web component code generation.
-//! - `nve docs`    — validates, statically builds (SSR + WASM), and serves `nve-docs` documentation sites.
+//! - `nve doctor`    — verifies Rust targets, caches (kache/ccache), CMake/Ninja, Xcode/Android/Flutter/Swift SDKs, and RN checkout.
+//! - `nve inspect`   — runs a Dioxus `rsx!` app headlessly, simulates native press events, and dumps ShadowTrees + Flexbox rects.
+//! - `nve bench`     — runs 1,000-node initial + incremental multi-backend benchmarks and exports Perfetto/Chrome JSON traces.
+//! - `nve dev`       — starts the 2-tier hot-reload daemon (`--skia` desktop preview, `--web` portable WASM rebuilds, `--pair` live `NveWireFrame` device pairing).
+//! - `nve pair`      — streams live `NveWireFrame` binary deltas over UDP + TCP/WS and ingests remote `InputEvents`.
+//! - `nve build`     — builds Apple Tier-3 staticlib targets (`tvos`, `visionos`, `watchos`) and `.xcframework` bundles.
+//! - `nve codegen`   — bi-directional RN <-> NVE + Flutter/SwiftUI/Compose/Web component code generation.
+//! - `nve docs`      — validates, statically builds (SSR + WASM), and serves NVE documentation sites.
+//! - `nve prerender` — pre-bakes a Frame-0 `frame0.nve2` keyframe for any native NVE `cdylib` app (`--dylib`, `--package`, or `--manifest-path`).
 
 mod bench;
 mod build;
+mod cargo_env;
 mod codegen;
 mod dev;
 mod docs;
@@ -20,6 +22,7 @@ mod pair;
 mod prerender;
 mod rsx_diff;
 mod static_http;
+mod web_shell;
 
 use std::path::PathBuf;
 
@@ -59,7 +62,7 @@ pub(crate) enum Commands {
     },
     /// Run the 2-tier hot-reload daemon (WebSocket server + incremental cdylib rebuild on save).
     Dev {
-        /// Crate/package name of the cdylib example to watch and hot-rebuild.
+        /// Crate/package name of the cdylib app to watch and hot-rebuild.
         #[arg(long, default_value = "nve-studio-workspace")]
         package: String,
         /// Directory to watch for Rust source changes (defaults to the package's `src/` directory).
@@ -71,17 +74,17 @@ pub(crate) enum Commands {
         /// WebSocket port for Tier-1/Tier-2 hot-reload clients.
         #[arg(long, default_value_t = 8089)]
         port: u16,
-        /// Rebuild the Web WASM dev bundle (`hosts/web-shell/build.sh --dev dev`) on save and
+        /// Rebuild the `nve-web-shell` WASM dev bundle (`hosts/web-shell/pkg/dev/`) on save and
         /// serve `hosts/web-shell` on `--web-port` (bare URLs open the dev bundle wired to `--port`).
         #[arg(long, default_value_t = false)]
         web: bool,
         /// HTTP port serving `hosts/web-shell` while the Web WASM dev bundle is rebuilt.
         #[arg(long, default_value_t = 8088)]
         web_port: u16,
-        /// Skip rebuilding the Web WASM dev bundle (`hosts/web-shell/build.sh --dev dev`) on save.
+        /// Skip rebuilding the `nve-web-shell` WASM dev bundle (`hosts/web-shell/pkg/dev/`) on save.
         #[arg(long, default_value_t = false)]
         no_web: bool,
-        /// Launch the live cross-platform desktop preview window (`winit` + `softbuffer`) connected to this daemon.
+        /// Launch the live cross-platform desktop preview window (`nve-skia-shell`) connected to this daemon.
         #[arg(long, default_value_t = false)]
         skia: bool,
         /// Enable live `NveWireFrame` device pairing (UDP + TCP/WebSocket delta streaming + remote input backchannel).
@@ -167,11 +170,24 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         action: DocsAction,
     },
-    /// Pre-bake a Frame-0 `frame0.nve2` keyframe for any native NVE app.
+    /// Pre-bake a Frame-0 `frame0.nve2` keyframe for any native NVE `cdylib` app.
     Prerender {
-        /// App to prerender (`studio` or `kitchen-sink`).
-        #[arg(long, default_value = "studio")]
-        app: String,
+        /// Direct path to an already-built NVE app `cdylib` exporting `nve_get_interface`.
+        #[arg(
+            long,
+            conflicts_with_all = ["package", "manifest_path", "release"],
+            required_unless_present_any = ["package", "manifest_path"]
+        )]
+        dylib: Option<PathBuf>,
+        /// Cargo package name of a `cdylib` app to build and prerender.
+        #[arg(long, short = 'p')]
+        package: Option<String>,
+        /// Path to an external app's `Cargo.toml` (auto-selects its `cdylib` package, or pair with `--package`).
+        #[arg(long)]
+        manifest_path: Option<PathBuf>,
+        /// Build the `cdylib` with `--release` (used with `--package` / `--manifest-path`).
+        #[arg(long, default_value_t = false)]
+        release: bool,
         /// Output file path for the pre-baked `frame0.nve2` binary.
         #[arg(long)]
         out: PathBuf,
@@ -184,6 +200,12 @@ pub(crate) enum Commands {
         /// Target HiDPI scale factor.
         #[arg(long, default_value_t = 1.0)]
         scale: f32,
+        /// Optional `app_build_id` tag written into the `frame0.nve2` footer (default `0`).
+        #[arg(long, default_value_t = 0)]
+        app_build_id: u64,
+        /// Optional `env_hash` tag written into the `frame0.nve2` footer (default `0`).
+        #[arg(long, default_value_t = 0)]
+        env_hash: u64,
     },
 }
 
@@ -269,313 +291,31 @@ fn main() {
         Commands::Codegen { action } => codegen::cmd_codegen(action),
         Commands::Docs { action } => docs::cmd_docs(action),
         Commands::Prerender {
-            app,
+            dylib,
+            package,
+            manifest_path,
+            release,
             out,
             width,
             height,
             scale,
+            app_build_id,
+            env_hash,
         } => prerender::cmd_prerender(PrerenderOptions {
-            app,
+            dylib,
+            package,
+            manifest_path,
+            release,
             out,
             width,
             height,
             scale,
+            app_build_id,
+            env_hash,
         }),
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cli_parses_all_subcommands_defaults_and_flags() {
-        assert!(matches!(
-            Cli::try_parse_from(["nve", "doctor"]).unwrap().command,
-            Commands::Doctor
-        ));
-        assert!(matches!(
-            Cli::try_parse_from(["nve", "inspect"]).unwrap().command,
-            Commands::Inspect
-        ));
-
-        match Cli::try_parse_from(["nve", "bench"]).unwrap().command {
-            Commands::Bench {
-                rows,
-                frames,
-                trace,
-            } => {
-                assert_eq!(rows, 1000);
-                assert_eq!(frames, 50);
-                assert!(trace.is_none());
-            }
-            _ => panic!("expected Bench"),
-        }
-
-        match Cli::try_parse_from([
-            "nve",
-            "bench",
-            "--rows",
-            "250",
-            "--frames",
-            "12",
-            "--trace",
-            "out.trace.json",
-        ])
-        .unwrap()
-        .command
-        {
-            Commands::Bench {
-                rows,
-                frames,
-                trace,
-            } => {
-                assert_eq!(rows, 250);
-                assert_eq!(frames, 12);
-                assert_eq!(trace, Some(PathBuf::from("out.trace.json")));
-            }
-            _ => panic!("expected Bench"),
-        }
-
-        match Cli::try_parse_from([
-            "nve",
-            "dev",
-            "--package",
-            "my-app",
-            "--watch",
-            "src",
-            "--port",
-            "9001",
-            "--skia",
-            "--pair",
-            "--pair-udp-port",
-            "9101",
-            "--pair-ws-port",
-            "9102",
-            "--pair-token",
-            "secret-dev-token",
-        ])
-        .unwrap()
-        .command
-        {
-            Commands::Dev {
-                package,
-                watch,
-                host,
-                port,
-                web,
-                web_port,
-                no_web,
-                skia,
-                pair,
-                pair_udp_port,
-                pair_ws_port,
-                pair_token,
-            } => {
-                assert_eq!(package, "my-app");
-                assert_eq!(watch, Some(PathBuf::from("src")));
-                assert_eq!(host, "0.0.0.0");
-                assert_eq!(port, 9001);
-                assert!(!web);
-                assert_eq!(web_port, 8088);
-                assert!(!no_web);
-                assert!(skia);
-                assert!(pair);
-                assert_eq!(pair_udp_port, 9101);
-                assert_eq!(pair_ws_port, 9102);
-                assert_eq!(pair_token.as_deref(), Some("secret-dev-token"));
-            }
-            _ => panic!("expected Dev"),
-        }
-
-        match Cli::try_parse_from(["nve", "pair"]).unwrap().command {
-            Commands::Pair {
-                dylib,
-                package,
-                host,
-                udp_port,
-                ws_port,
-                token,
-                width,
-                height,
-                fps,
-            } => {
-                assert!(dylib.is_none());
-                assert!(package.is_none());
-                assert_eq!(host, "0.0.0.0");
-                assert_eq!(udp_port, 8091);
-                assert_eq!(ws_port, 8092);
-                assert!(token.is_none());
-                assert_eq!(width, 393.0);
-                assert_eq!(height, 852.0);
-                assert_eq!(fps, 60);
-            }
-            _ => panic!("expected Pair defaults"),
-        }
-
-        match Cli::try_parse_from([
-            "nve",
-            "pair",
-            "--dylib",
-            "target/debug/libnve_example_kitchen_sink.dylib",
-            "--host",
-            "127.0.0.1",
-            "--udp-port",
-            "9091",
-            "--ws-port",
-            "9092",
-            "--token",
-            "pair-secret",
-            "--width",
-            "430",
-            "--height",
-            "932",
-            "--fps",
-            "120",
-        ])
-        .unwrap()
-        .command
-        {
-            Commands::Pair {
-                dylib,
-                package,
-                host,
-                udp_port,
-                ws_port,
-                token,
-                width,
-                height,
-                fps,
-            } => {
-                assert_eq!(
-                    dylib,
-                    Some(PathBuf::from("target/debug/libnve_example_kitchen_sink.dylib"))
-                );
-                assert!(package.is_none());
-                assert_eq!(host, "127.0.0.1");
-                assert_eq!(udp_port, 9091);
-                assert_eq!(ws_port, 9092);
-                assert_eq!(token.as_deref(), Some("pair-secret"));
-                assert_eq!(width, 430.0);
-                assert_eq!(height, 932.0);
-                assert_eq!(fps, 120);
-            }
-            _ => panic!("expected Pair custom flags"),
-        }
-
-        match Cli::try_parse_from(["nve", "codegen", "abi", "--check", "--out", "/tmp/abi"])
-            .unwrap()
-            .command
-        {
-            Commands::Codegen {
-                action: CodegenAction::Abi { check, out },
-            } => {
-                assert!(check);
-                assert_eq!(out, PathBuf::from("/tmp/abi"));
-            }
-            _ => panic!("expected Codegen Abi --check"),
-        }
-
-        match Cli::try_parse_from(["nve", "codegen", "hybrid", "specs/crypto.nve.rs"])
-            .unwrap()
-            .command
-        {
-            Commands::Codegen {
-                action: CodegenAction::Hybrid { spec, target, out },
-            } => {
-                assert_eq!(spec, PathBuf::from("specs/crypto.nve.rs"));
-                assert_eq!(target, "all");
-                assert_eq!(out, PathBuf::from("generated/hybrid"));
-            }
-            _ => panic!("expected Codegen Hybrid defaults"),
-        }
-
-        match Cli::try_parse_from([
-            "nve",
-            "docs",
-            "build",
-            "--content",
-            "docs/content",
-            "--out",
-            "/tmp/docs-out",
-            "--base-path",
-            "/native-view-engine",
-            "--skip-wasm",
-        ])
-        .unwrap()
-        .command
-        {
-            Commands::Docs {
-                action:
-                    DocsAction::Build {
-                        content,
-                        out,
-                        base_path,
-                        skip_wasm,
-                        ..
-                    },
-            } => {
-                assert_eq!(content, PathBuf::from("docs/content"));
-                assert_eq!(out, PathBuf::from("/tmp/docs-out"));
-                assert_eq!(base_path, "/native-view-engine");
-                assert!(skip_wasm);
-            }
-            _ => panic!("expected Docs Build"),
-        }
-
-        assert!(matches!(
-            Cli::try_parse_from(["nve", "docs", "check"]).unwrap().command,
-            Commands::Docs {
-                action: DocsAction::Check { .. }
-            }
-        ));
-        assert!(matches!(
-            Cli::try_parse_from(["nve", "docs", "dev", "--port", "4173"])
-                .unwrap()
-                .command,
-            Commands::Docs {
-                action: DocsAction::Dev { port: 4173, .. }
-            }
-        ));
-
-        match Cli::try_parse_from([
-            "nve",
-            "prerender",
-            "--app",
-            "studio",
-            "--out",
-            "/tmp/frame0.nve2",
-            "--width",
-            "1280",
-            "--height",
-            "800",
-        ])
-        .unwrap()
-        .command
-        {
-            Commands::Prerender {
-                app,
-                out,
-                width,
-                height,
-                scale,
-            } => {
-                assert_eq!(app, "studio");
-                assert_eq!(out, PathBuf::from("/tmp/frame0.nve2"));
-                assert_eq!(width, 1280.0);
-                assert_eq!(height, 800.0);
-                assert_eq!(scale, 1.0);
-            }
-            _ => panic!("expected Prerender"),
-        }
-
-        // Invalid invocations must be rejected cleanly.
-        assert!(Cli::try_parse_from(["nve"]).is_err());
-        assert!(Cli::try_parse_from(["nve", "unknown"]).is_err());
-        assert!(Cli::try_parse_from(["nve", "bench", "--rows", "not_a_num"]).is_err());
-        assert!(Cli::try_parse_from(["nve", "dev", "--port", "99999"]).is_err());
-        assert!(Cli::try_parse_from(["nve", "pair", "--udp-port", "99999"]).is_err());
-        assert!(Cli::try_parse_from(["nve", "codegen", "import-rn"]).is_err());
-        assert!(Cli::try_parse_from(["nve", "codegen", "hybrid"]).is_err());
-    }
-}
+#[path = "main_tests.rs"]
+mod tests;

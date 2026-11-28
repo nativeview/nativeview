@@ -1,6 +1,6 @@
 ---
 title: "CLI Reference (cargo nve)"
-description: "Complete flag-by-flag reference for the nve developer CLI: doctor, inspect, bench, dev, pair, codegen, and docs."
+description: "Complete flag-by-flag reference for the nve developer CLI: doctor, inspect, bench, dev, pair, build, codegen, docs, and prerender."
 order: 1
 ---
 
@@ -10,7 +10,7 @@ order: 1
 
 ## `cargo nve doctor`
 
-Inspects your local workstation for Rust targets (`wasm32-unknown-unknown`, `aarch64-apple-ios-sim`, `aarch64-linux-android`), compiler caches (`kache`, `ccache`), CMake/Ninja, Xcode/Simulator SDKs, Android SDK/NDK, Flutter/Swift toolchains, and optional `RN_REACT_COMMON_DIR` React Native Fabric sources.
+Inspects your local workstation for Rust targets (`wasm32-unknown-unknown`, `aarch64-apple-ios-sim`, `aarch64-linux-android`), compiler caches (`kache`, `ccache`), CMake/Ninja, Xcode/Simulator SDKs, Android SDK/NDK, Flutter/Swift toolchains, Apple Tier-3 SDKs, and optional `RN_REACT_COMMON_DIR` React Native Fabric sources.
 
 ```bash title="Run environment diagnostics"
 cargo nve doctor
@@ -40,15 +40,16 @@ cargo nve bench --rows 1000 --frames 50 --trace /tmp/nve-bench.trace.json
 
 ## `cargo nve dev`
 
-Starts the 2-tier hot-reload daemon (`NVP1` Tier-1 RSX/style patching `< 50 ms` + Tier-2 incremental `cdylib` hot-swap `150–400 ms`), with optional Skia desktop preview, Web WASM rebuilds, and live `NveWireFrame` device pairing.
+Starts the 2-tier hot-reload daemon (`NVP1` Tier-1 RSX/style patching `< 50 ms` + Tier-2 incremental `cdylib` hot-swap `150–400 ms`), with optional Skia desktop preview, portable Rust Web WASM dev rebuilds (`cargo rustc --target wasm32-unknown-unknown` + `wasm-bindgen` into `hosts/web-shell/pkg/dev/`), and live `NveWireFrame` device pairing. Target directories and watch roots resolve dynamically via `cargo metadata` (honoring `CARGO_TARGET_DIR`).
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `--package <NAME>` | `nve-studio-workspace` | Workspace crate name of the `cdylib` to watch and rebuild |
+| `--package <NAME>` | `nve-studio-workspace` | Cargo package name of the `cdylib` app to watch and hot-rebuild |
 | `--watch <DIR>` | `<pkg>/src` | Directory to watch for `.rs` edits |
 | `--host <ADDR>` | `0.0.0.0` | Bind address for the WebSocket server (`0.0.0.0` allows LAN/phone clients) |
 | `--port <PORT>` | `8089` | WebSocket port for Tier-1/Tier-2 hot-reload clients |
-| `--web` / `--no-web` | `false` | Enable or skip rebuilding `hosts/web-shell/build.sh --dev` on save |
+| `--web` / `--no-web` | `false` | Enable or skip rebuilding the `nve-web-shell` WASM dev bundle on save and serving `hosts/web-shell` |
+| `--web-port <PORT>` | `8088` | HTTP port serving `hosts/web-shell` while the Web WASM dev bundle is rebuilt |
 | `--skia` | `false` | Launch live `nve-skia-shell` desktop window connected to the daemon |
 | `--pair` | `false` | Enable live `NveWireFrame` delta pairing (QUIC/UDP + TCP/WS + remote `EventBatch`) |
 | `--pair-udp-port <PORT>` | `8091` | UDP/QUIC port for live `NveWireFrame` pairing when `--pair` is active |
@@ -75,19 +76,62 @@ Loads a compiled NVE `cdylib` (building it automatically if `--package` is given
 | `--height <PX>` | `852.0` | Initial logical viewport height |
 | `--fps <HZ>` | `60` | Target frame and poll cadence |
 
+## `cargo nve build`
+
+Builds Apple Tier-3 `staticlib` targets (`tvos`, `tvos-sim`, `visionos`, `visionos-sim`, `watchos`, `watchos-sim`) with `-Z build-std=std,panic_abort` and optionally bundles slices + generated C headers into an `.xcframework`.
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--target <LIST>` (`-t`) | *(required)* | Repeatable or comma-separated targets: `tvos`, `tvos-sim`, `visionos`, `visionos-sim`, `watchos`, `watchos-sim` |
+| `--package <NAME>` (`-p`) | `nve-studio-workspace` | Workspace crate name to compile as a staticlib |
+| `--lib-name <NAME>` | `<package>` (`-` → `_`) | Optional Rust library name override |
+| `--release` | `false` | Build with `--release` (`profile.release.panic="abort"`) |
+| `--toolchain <NAME>` | `nightly` | Rustup toolchain for Tier-3 `-Z build-std=std,panic_abort` builds |
+| `--xcframework [PATH]` | *(none)* | Bundle built `.a` slices + generated headers into an `.xcframework` |
+| `--headers <DIR>` | `packages/core/host-cxx/include` | Directory containing `nve_abi.generated.h` |
+| `--target-dir <DIR>` | `$CARGO_TARGET_DIR` / `<repo>/target` | Override Cargo target directory |
+| `--dry-run` | `false` | Print deterministic Cargo + `xcodebuild` commands and prerequisite checks without executing |
+
+```bash title="Inspect a tvOS + tvOS Simulator XCFramework build plan"
+cargo nve build --target tvos,tvos-sim --release --xcframework --dry-run
+```
+
+## `cargo nve prerender`
+
+Pre-bakes a Frame-0 `frame0.nve2` keyframe (`NVE2` keyframe + 40-byte `XXH64`-verified footer) for **any** native NVE `cdylib` app exporting `nve_get_interface` — workspace packages, already-built `.dylib`/`.so`/`.dll` binaries, or external user projects via `--manifest-path`. Dispatches the initial viewport layout event, renders Frame 0, validates the output via `Frame0File::read_and_validate_bytes` and a cold headless boot, and writes the file atomically.
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--dylib <PATH>` | *(none)* | Direct path to an already-built NVE app `cdylib` exporting `nve_get_interface` (conflicts with `--package`/`--manifest-path`/`--release`) |
+| `--package <NAME>` (`-p`) | *(none)* | Cargo package name of a `cdylib` app to build (honoring `CARGO_TARGET_DIR`) and prerender |
+| `--manifest-path <PATH>` | *(none)* | Path to an external app's `Cargo.toml` (auto-selects its `cdylib` package, or pair with `--package`) |
+| `--release` | `false` | Build the `cdylib` with `--release` when using `--package` or `--manifest-path` |
+| `--out <PATH>` | *(required)* | Output file path for the pre-baked `frame0.nve2` binary |
+| `--width <PX>` | `1280.0` | Target logical viewport width in points |
+| `--height <PX>` | `800.0` | Target logical viewport height in points |
+| `--scale <FACTOR>` | `1.0` | Target HiDPI scale factor |
+| `--app-build-id <U64>` | `0` | Optional `app_build_id` tag stored in the `frame0.nve2` footer |
+| `--env-hash <U64>` | `0` | Optional `env_hash` tag stored in the `frame0.nve2` footer |
+
+```bash title="Prerender a workspace package, external Cargo project, or prebuilt cdylib"
+cargo nve prerender --package nve-example-kitchen-sink --out /tmp/kitchen-sink.frame0.nve2
+cargo nve prerender --manifest-path /path/to/my-app/Cargo.toml --release --out /tmp/my-app.frame0.nve2
+cargo nve prerender --dylib /path/to/libmy_app.dylib --out /tmp/my-app.frame0.nve2 --width 393 --height 852
+```
+
 ## `cargo nve codegen`
 
 Unified code generator with four subcommands (see [Bi-Directional Codegen](/interop/codegen)):
 
 - `cargo nve codegen abi [--check] [--out <DIR>]` — Generate or verify every host file in `packages/core/host-*` (`nve_abi.generated.h`, `nve_tables.generated.h`, `NveAbiConsts.generated.swift`, `NveTables.generated.swift`, `dev.nve.host.generated.{NveAbi,NveTables}`, `nve_abi_{const,ffi}.generated.dart`, `nve_abi.generated.ts`, and the golden XXH64 vectors).
 - `cargo nve codegen hybrid <SPEC> [--target rust,cpp,swift,kotlin,dart,ts|all] [--out generated/hybrid]` — Emit binary hybrid FFI bindings from a declarative `.nve.rs` spec.
-- `cargo nve codegen import-rn <SPEC> [--out generated/import-rn]` — Parse a React Native `*NativeComponent.{ts,js}` or `Native*.{ts,js}` spec into zero-JS Rust + C++20 adapters.
+- `cargo nve codegen import-rn <SPEC> [--out generated/import-rn]` — Parse a React Native `*NativeComponent.{ts,js}` or `Native*.{ts,js}` spec into Rust + C++20 adapters.
 - `cargo nve codegen export <SPEC_JSON> [--target rn,flutter,swiftui,compose,web|all] [--out generated/export]` — Export one `NveExportSpec` to 5 native host targets.
 
-## `cargo nve docs` *(Planned — `nve-docs` CLI)*
+## `cargo nve docs`
 
-As the reusable `packages/framework/docs` documentation framework lands (Docs Phase 2–4 in `docs/BACKLOG.md`), `cargo nve docs` adds three subcommands backed by `packages/framework/mdx` and `packages/backends/web`:
+Validates, builds static SSR + WASM documentation sites, and serves them locally with live rebuilds. Standalone MDX validation runs directly via `nve-mdx` (`--generic`), while full site builds delegate cleanly to a site package binary (`--site-package`, auto-detecting `nve-docs-site` inside the workspace):
 
-- `cargo nve docs check` — Compiles `docs/content/` with `nve-mdx`, validates frontmatter, component schemas, internal routes, and heading anchors with zero browser dependency.
-- `cargo nve docs build` — Emits static semantic HTML5 SSR pages, deterministic `<style>` sheets, `sitemap.xml`, `search.nve-idx` binary search index, and the progressive-hydration WASM bundle.
-- `cargo nve docs dev` — Launches a live-reloading local docs server with instant `.mdx` recompilation.
+- `cargo nve docs check [--content docs/content] [--site-package <PKG>] [--generic]` — Compiles content with `nve-mdx`, validates frontmatter, internal links, heading anchors, `_meta.toml` manifests, and (when a site package is active) `<LiveDemo>` IDs.
+- `cargo nve docs build [--content docs/content] [--out dist/docs] [--base-path ""] [--site-url <URL>] [--skip-wasm] [--web-shell-dist <DIR>] [--with-examples] [--site-package <PKG>]` — Emits static semantic HTML5 SSR pages, deterministic `<style>` sheets, `sitemap.xml`, `search.nve-idx`, and the progressive-hydration WASM bundle.
+- `cargo nve docs dev [--content docs/content] [--port 4173] [--skip-wasm] [--site-package <PKG>]` — Builds once, serves over HTTP, watches content, and incrementally rebuilds on save.

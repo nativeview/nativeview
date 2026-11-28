@@ -1,10 +1,13 @@
 //! `cargo nve docs` subcommand (`check`, `build`, `dev`).
+//!
+//! Keeps `nve-cli` free of compile-time dependencies on `examples/*`, `nve-docs`, and `nve-ui`:
+//! standalone MDX validation runs directly via `nve-mdx`, while site-specific SSR builds and
+//! playground checks delegate to the site crate's native binary (`--site-package`, defaulting to
+//! auto-detecting `nve-docs-site` when present in the active Cargo workspace).
 
 pub(crate) mod build;
 pub(crate) mod check;
 pub(crate) mod dev;
-pub(crate) mod examples;
-mod portal;
 
 use std::path::PathBuf;
 
@@ -17,6 +20,12 @@ pub(crate) enum DocsAction {
         /// Path to the documentation content directory.
         #[arg(long, default_value = "docs/content")]
         content: PathBuf,
+        /// Optional Cargo site package exposing a `check` binary (auto-detects `nve-docs-site` in workspace).
+        #[arg(long)]
+        site_package: Option<String>,
+        /// Force standalone generic `nve-mdx` validation without delegating to a site package.
+        #[arg(long, default_value_t = false)]
+        generic: bool,
     },
     /// Build static semantic HTML5 + Option 5 CSS pages, search.nve-idx, sitemap.xml, and WASM hydration bundle.
     Build {
@@ -39,13 +48,15 @@ pub(crate) enum DocsAction {
         #[arg(long, default_value_t = false)]
         skip_wasm: bool,
         /// Optional path to a prebuilt `hosts/web-shell` bundle directory (supports both unified
-        /// `index.html` + `pkg/` and per-app `studio/` + `counter/` layouts).
+        /// `index.html` + `pkg/` and per-app `studio/` + `kitchen-sink/` layouts).
         #[arg(long)]
         web_shell_dist: Option<PathBuf>,
-        /// Automatically build `hosts/web-shell` via `./hosts/web-shell/build.sh` if no prebuilt
-        /// bundle is found at `--web-shell-dist`.
+        /// Automatically build `hosts/web-shell` bundles if no prebuilt bundle is found at `--web-shell-dist`.
         #[arg(long, default_value_t = false)]
         with_examples: bool,
+        /// Cargo site package exposing the static site builder binary (auto-detects `nve-docs-site` in workspace).
+        #[arg(long)]
+        site_package: Option<String>,
     },
     /// Build once, serve over HTTP, watch docs/content/, and incrementally rebuild on change.
     Dev {
@@ -58,12 +69,19 @@ pub(crate) enum DocsAction {
         /// Skip compiling the wasm32 progressive hydration bundle.
         #[arg(long, default_value_t = false)]
         skip_wasm: bool,
+        /// Cargo site package exposing the static site builder binary (auto-detects `nve-docs-site` in workspace).
+        #[arg(long)]
+        site_package: Option<String>,
     },
 }
 
 pub(crate) fn cmd_docs(action: DocsAction) {
     let result = match action {
-        DocsAction::Check { content } => check::run_check(&content),
+        DocsAction::Check {
+            content,
+            site_package,
+            generic,
+        } => check::run_check(&content, site_package.as_deref(), generic),
         DocsAction::Build {
             content,
             out,
@@ -72,6 +90,7 @@ pub(crate) fn cmd_docs(action: DocsAction) {
             skip_wasm,
             web_shell_dist,
             with_examples,
+            site_package,
         } => build::run_build(&build::BuildOptions {
             content,
             out,
@@ -80,13 +99,14 @@ pub(crate) fn cmd_docs(action: DocsAction) {
             skip_wasm,
             web_shell_dist,
             with_examples,
-        })
-        .map(|_| ()),
+            site_package,
+        }),
         DocsAction::Dev {
             content,
             port,
             skip_wasm,
-        } => dev::run_dev(&content, port, skip_wasm),
+            site_package,
+        } => dev::run_dev(&content, port, skip_wasm, site_package),
     };
 
     if let Err(err) = result {

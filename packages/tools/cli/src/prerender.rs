@@ -1,73 +1,154 @@
-//! `nve prerender` — Build-time / cold Frame-0 `frame0.nve2` pre-baker for native NVE apps.
+//! `nve prerender` — Generic build-time Frame-0 `frame0.nve2` pre-baker for any native NVE `cdylib`.
 //!
-//! Executes Frame 0 of the selected `NveApp` (`studio` or `kitchen-sink`), encodes its `NodeStore`
-//! into a `Frame0File` (`frame0.nve2` = `NVE2` keyframe + 40-byte footer), validates it by booting
-//! a cold `StoreWireReplica<HeadlessBackend>` at the requested viewport, and writes it atomically.
+//! Loads **any** `NveApp` `cdylib` exporting `nve_get_interface` — either directly via `--dylib`
+//! or built via Cargo (`--package` / `--manifest-path`) — dispatches the target viewport layout,
+//! renders Frame 0 (`FrameId(1)`), encodes its `NodeStore` into a `Frame0File` (`frame0.nve2` =
+//! `NVE2` keyframe + 40-byte footer), validates it via both `Frame0File::read_and_validate_bytes`
+//! and a cold `StoreWireReplica<HeadlessBackend>` boot, and writes it atomically.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use nve_abi::{FrameId, SurfaceId};
+use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
 use nve_backend_headless::HeadlessBackend;
 use nve_backend_skia::CosmicTextEngine;
-use nve_tables::tables::{core_realization_order, register_core_tables};
-use nve_engine::{Frame0File, Frame0Meta, NveApp, StoreBackend, StoreWireReplica, Viewport};
+use nve_engine::loader::HotAppInstance;
+use nve_engine::{Frame0File, Frame0Meta, StoreBackend, StoreWireReplica, Viewport};
 use nve_layout::TextMeasurer;
-use nve_example_kitchen_sink::{KITCHEN_SINK_STATE_VERSION, KitchenSinkModule};
-use nve_studio_workspace::{STUDIO_SNAPSHOT_SCHEMA_VERSION, StudioWorkspaceModule};
+use nve_tables::tables::{core_realization_order, core_tables_schema_hash, register_core_tables};
+
+use crate::cargo_env;
 
 /// Options passed to `nve prerender`.
 #[derive(Debug, Clone)]
 pub struct PrerenderOptions {
-    pub app: String,
-    pub out: std::path::PathBuf,
+    pub dylib: Option<PathBuf>,
+    pub package: Option<String>,
+    pub manifest_path: Option<PathBuf>,
+    pub release: bool,
+    pub out: PathBuf,
     pub width: f32,
     pub height: f32,
     pub scale: f32,
+    pub app_build_id: u64,
+    pub env_hash: u64,
 }
 
 /// Summary returned after pre-baking a `frame0.nve2` file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrerenderReport {
-    pub app: String,
-    pub schema_version: u32,
+    pub source: String,
+    pub dylib_path: PathBuf,
+    pub table_schema_hash: u64,
+    pub app_build_id: u64,
+    pub env_hash: u64,
     pub node_count: usize,
     pub byte_len: usize,
     pub elapsed_us: u64,
 }
 
-fn prerender_module<A: NveApp>(
-    app: &mut A,
+fn resolve_prerender_dylib(opts: &PrerenderOptions) -> Result<(String, PathBuf), String> {
+    if let Some(path) = &opts.dylib {
+        if opts.package.is_some() || opts.manifest_path.is_some() {
+            return Err(
+                "--dylib cannot be combined with --package or --manifest-path".to_owned(),
+            );
+        }
+        if !path.is_file() {
+            return Err(format!(
+                "specified --dylib does not exist or is not a file: '{}'",
+                path.display()
+            ));
+        }
+        let label = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| path.display().to_string());
+        return Ok((label, path.clone()));
+    }
+
+    let built = cargo_env::build_package_cdylib(
+        opts.package.as_deref(),
+        opts.manifest_path.as_deref(),
+        opts.release,
+        false,
+    )?;
+    Ok((built.package_name, built.dylib_path))
+}
+
+/// Loads `dylib_path` via [`HotAppInstance`], renders Frame 0 at `viewport`, encodes `Frame0File`
+/// with `meta`, and round-trip validates the encoded bytes into a cold [`HeadlessBackend`].
+pub fn prerender_dylib_bytes(
+    dylib_path: &Path,
     viewport: Viewport,
+    meta: Frame0Meta,
     measurer: Arc<dyn TextMeasurer>,
 ) -> Result<(Vec<u8>, usize), String> {
     register_core_tables();
+    let mut app = HotAppInstance::load(dylib_path, SurfaceId::ROOT, 1, None)
+        .map_err(|e| format!("failed to load cdylib '{}': {e}", dylib_path.display()))?;
+
+    let mut layout_ev = EventBatchBuf::with_capacity(1, 0);
+    layout_ev.push_layout(
+        SurfaceId::ROOT,
+        ROOT_NODE_ID,
+        TimestampUs::ZERO,
+        0.0,
+        0.0,
+        viewport.width,
+        viewport.height,
+    );
+    let _ = app.dispatch_events(layout_ev.as_validated());
+
     let mut backend = HeadlessBackend::new();
     backend.set_text_measurer(measurer);
     backend.set_viewport(SurfaceId::ROOT, viewport);
     let mut replica = StoreWireReplica::new(backend, core_realization_order());
 
     let frame1 = app.render(FrameId(1));
+    if frame1.is_empty() {
+        return Err(format!(
+            "app cdylib '{}' rendered an empty Frame-0 payload",
+            dylib_path.display()
+        ));
+    }
     replica
         .submit_nve2_frame(frame1)
         .map_err(|e| format!("failed to render Frame-0 NVE2: {e}"))?;
 
-    let meta = Frame0Meta::default_core();
     let buf = Frame0File::encode(replica.store(), meta)
         .map_err(|e| format!("failed to encode Frame-0 NVE2: {e}"))?;
+
+    // Validate envelope header, XXH64 checksum, and metadata first.
+    let (validated_footer, _) = Frame0File::read_and_validate_bytes(
+        &buf,
+        meta.table_schema_hash,
+        meta.app_build_id,
+        meta.env_hash,
+    )
+    .map_err(|e| format!("generated frame0.nve2 failed byte validation: {e}"))?;
 
     // Round-trip validate into a cold replica before writing to disk.
     let mut verify_backend = HeadlessBackend::new();
     verify_backend.set_viewport(SurfaceId::ROOT, viewport);
     let mut verify_replica = StoreWireReplica::new(verify_backend, core_realization_order());
-    let (footer, _) = Frame0File::boot_bytes_into_replica(&buf, meta, &mut verify_replica)
-        .map_err(|e| format!("generated frame0.nve2 failed validation: {e}"))?;
+    let (boot_footer, _) = Frame0File::boot_bytes_into_replica(&buf, meta, &mut verify_replica)
+        .map_err(|e| format!("generated frame0.nve2 failed cold replica boot: {e}"))?;
+    if boot_footer.node_count != validated_footer.node_count {
+        return Err(format!(
+            "frame0 node_count mismatch after validation ({} != {})",
+            boot_footer.node_count, validated_footer.node_count
+        ));
+    }
 
-    Ok((buf, footer.node_count as usize))
+    Ok((buf, boot_footer.node_count as usize))
 }
 
-/// Prerenders Frame 0 for `opts.app` (`studio` | `kitchen-sink`), validates it via a cold
-/// `Frame0File::boot_bytes_into_replica`, and atomically writes `frame0.nve2` to `opts.out`.
+/// Prerenders Frame 0 for any native NVE `cdylib` (`--dylib`, `--package`, or `--manifest-path`),
+/// validates it via `Frame0File::read_and_validate_bytes` + cold replica boot, and atomically
+/// writes `frame0.nve2` to `opts.out`.
 pub fn prerender_app_to_file(opts: &PrerenderOptions) -> Result<PrerenderReport, String> {
     if !opts.width.is_finite() || opts.width <= 0.0 {
         return Err(format!("invalid --width: {}", opts.width));
@@ -84,35 +165,26 @@ pub fn prerender_app_to_file(opts: &PrerenderOptions) -> Result<PrerenderReport,
         height: opts.height,
         scale_factor: opts.scale,
     };
-    let measurer: Arc<dyn TextMeasurer> = CosmicTextEngine::shared();
-    let t0 = Instant::now();
-
-    let app_arg = opts.app.trim();
-    let (slug, schema_version, (buf, node_count)) = if app_arg.eq_ignore_ascii_case("studio")
-        || app_arg.eq_ignore_ascii_case("studio-workspace")
-        || app_arg.eq_ignore_ascii_case("nve-studio-workspace")
-    {
-        let mut app = StudioWorkspaceModule::create(SurfaceId::ROOT);
-        let res = prerender_module(&mut app, viewport, measurer)?;
-        ("studio".to_string(), STUDIO_SNAPSHOT_SCHEMA_VERSION, res)
-    } else if app_arg.eq_ignore_ascii_case("kitchen-sink")
-        || app_arg.eq_ignore_ascii_case("nve-example-kitchen-sink")
-    {
-        let mut app = KitchenSinkModule::create(SurfaceId::ROOT);
-        let res = prerender_module(&mut app, viewport, measurer)?;
-        ("kitchen-sink".to_string(), KITCHEN_SINK_STATE_VERSION, res)
-    } else {
-        return Err(format!(
-            "unsupported --app '{app_arg}' (expected 'studio' or 'kitchen-sink')"
-        ));
+    let (source, dylib_path) = resolve_prerender_dylib(opts)?;
+    let meta = Frame0Meta {
+        table_schema_hash: core_tables_schema_hash(),
+        app_build_id: opts.app_build_id,
+        env_hash: opts.env_hash,
     };
+
+    let t0 = Instant::now();
+    let (buf, node_count) =
+        prerender_dylib_bytes(&dylib_path, viewport, meta, CosmicTextEngine::shared())?;
 
     Frame0File::save_bytes(&opts.out, &buf)
         .map_err(|e| format!("failed to write '{}': {e}", opts.out.display()))?;
 
     Ok(PrerenderReport {
-        app: slug,
-        schema_version,
+        source,
+        dylib_path,
+        table_schema_hash: meta.table_schema_hash,
+        app_build_id: meta.app_build_id,
+        env_hash: meta.env_hash,
         node_count,
         byte_len: buf.len(),
         elapsed_us: t0.elapsed().as_micros() as u64,
@@ -123,12 +195,14 @@ pub fn cmd_prerender(opts: PrerenderOptions) {
     match prerender_app_to_file(&opts) {
         Ok(report) => {
             println!(
-                "Prerendered {} Frame-0 NVE2 -> {} ({} nodes, {} bytes, schema v{}, {} us)",
-                report.app,
+                "Prerendered {} ({}) Frame-0 NVE2 -> {} ({} nodes, {} bytes, build_id={}, env_hash={}, {} us)",
+                report.source,
+                report.dylib_path.display(),
                 opts.out.display(),
                 report.node_count,
                 report.byte_len,
-                report.schema_version,
+                report.app_build_id,
+                report.env_hash,
                 report.elapsed_us
             );
         }
@@ -141,74 +215,72 @@ pub fn cmd_prerender(opts: PrerenderOptions) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
-    use nve_backend_skia::SkiaBackend;
 
-    fn temp_out(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "nve_cli_prerender_{name}_{}.nve2",
-            std::process::id()
-        ))
+    fn base_opts() -> PrerenderOptions {
+        PrerenderOptions {
+            dylib: None,
+            package: None,
+            manifest_path: None,
+            release: false,
+            out: std::env::temp_dir().join(format!(
+                "nve_cli_prerender_unit_{}.nve2",
+                std::process::id()
+            )),
+            width: 1280.0,
+            height: 800.0,
+            scale: 1.0,
+            app_build_id: 0,
+            env_hash: 0,
+        }
     }
 
     #[test]
-    fn prerender_studio_and_kitchen_sink_roundtrip_into_skia_backend() {
-        for (app_name, w, h, expected_text) in [
-            ("studio", 1280.0, 800.0, "AETHER"),
-            ("kitchen-sink", 1280.0, 800.0, "NVE Kitchen Sink"),
+    fn prerender_rejects_invalid_dimensions_missing_sources_and_non_dylib_files() {
+        for (w, h, s, needle) in [
+            (0.0, 800.0, 1.0, "--width"),
+            (-10.0, 800.0, 1.0, "--width"),
+            (f32::NAN, 800.0, 1.0, "--width"),
+            (1280.0, 0.0, 1.0, "--height"),
+            (1280.0, f32::INFINITY, 1.0, "--height"),
+            (1280.0, 800.0, 0.0, "--scale"),
+            (1280.0, 800.0, -2.0, "--scale"),
         ] {
-            let out = temp_out(app_name);
-            let report = prerender_app_to_file(&PrerenderOptions {
-                app: app_name.into(),
-                out: out.clone(),
-                width: w,
-                height: h,
-                scale: 1.0,
-            })
-            .expect("prerender succeeds");
-            assert!(report.node_count >= 5);
-            assert!(report.byte_len >= 64);
-
-            let meta = Frame0Meta::default_core();
-            let mut skia = SkiaBackend::new();
-            skia.set_viewport(
-                SurfaceId::ROOT,
-                Viewport {
-                    width: w,
-                    height: h,
-                    scale_factor: 1.0,
-                },
-            );
-            let mut replica = StoreWireReplica::new(skia, core_realization_order());
-            let (footer, _) = Frame0File::boot_into_replica(&out, meta, &mut replica)
-                .expect("skia boot_into_replica");
-            assert_eq!(footer.node_count as usize, report.node_count);
-            let dl = replica.backend_mut().materialize_display_list();
-            assert!(!dl.ops.is_empty());
-
-            let has_text = dl.ops.iter().any(|op| match op {
-                nve_backend_skia::PaintOp::DrawText { text, .. } => text.contains(expected_text),
-                _ => false,
-            });
-            assert!(
-                has_text,
-                "expected '{expected_text}' in prerendered {app_name} DisplayList"
-            );
-
-            let _ = std::fs::remove_file(Path::new(&out));
+            let mut opts = base_opts();
+            opts.width = w;
+            opts.height = h;
+            opts.scale = s;
+            let err = prerender_app_to_file(&opts).unwrap_err();
+            assert!(err.contains(needle), "expected {needle} in '{err}'");
         }
 
-        assert!(
-            prerender_app_to_file(&PrerenderOptions {
-                app: "unknown-app".into(),
-                out: temp_out("bad"),
-                width: 800.0,
-                height: 600.0,
-                scale: 1.0,
-            })
-            .is_err()
-        );
+        // Missing source selection.
+        let err = prerender_app_to_file(&base_opts()).unwrap_err();
+        assert!(err.contains("--dylib") && err.contains("--package"), "{err}");
+
+        // Missing dylib file.
+        let mut missing_dylib = base_opts();
+        missing_dylib.dylib = Some(PathBuf::from("/nonexistent/libfake_nve_app.dylib"));
+        let err = prerender_app_to_file(&missing_dylib).unwrap_err();
+        assert!(err.contains("does not exist"), "{err}");
+
+        // Conflicting --dylib + --package.
+        let mut conflict = base_opts();
+        conflict.dylib = Some(PathBuf::from("/tmp/libfoo.dylib"));
+        conflict.package = Some("foo".into());
+        let err = prerender_app_to_file(&conflict).unwrap_err();
+        assert!(err.contains("cannot be combined"), "{err}");
+
+        // Existing file that is not a valid shared library returns a clean load error.
+        let bogus = std::env::temp_dir().join(format!(
+            "nve_cli_prerender_bogus_{}.dylib",
+            std::process::id()
+        ));
+        std::fs::write(&bogus, b"not a real shared library").unwrap();
+        let mut bogus_opts = base_opts();
+        bogus_opts.dylib = Some(bogus.clone());
+        let err = prerender_app_to_file(&bogus_opts).unwrap_err();
+        let _ = std::fs::remove_file(&bogus);
+        assert!(err.contains("failed to load cdylib"), "{err}");
     }
 }

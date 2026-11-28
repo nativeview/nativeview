@@ -8,12 +8,13 @@
 use nve_docs_site::GITHUB_REPO_URL;
 use nve_ui::{tab_colors, AppBrand, ColorHex, Polarity, Theme};
 
-use super::examples::{join_base, ExampleAppSpec};
+use crate::examples::{join_base, ExampleAppSpec};
 
 /// Portal color custom properties for one polarity.
 fn polarity_vars(polarity: Polarity) -> String {
     let t = Theme::preset(polarity, AppBrand::Docs);
     let tab = tab_colors(&t, true, false);
+    let btn_bg = t.status.accent.solid.hex();
     format!(
         "--bg:{};--bar:{};--sunken:{};--hover:{};--border:{};--text:{};--muted:{};--link:{};\
          --ok:{};--tab-bg:{};--tab-fg:{};--tab-border:{};--solid:{};--on-solid:{};",
@@ -29,13 +30,13 @@ fn polarity_vars(polarity: Polarity) -> String {
         tab.bg.hex(),
         tab.fg.hex(),
         tab.border.hex(),
-        t.status.accent.solid.hex(),
+        btn_bg,
         t.status.accent.on_solid.hex(),
     )
 }
 
 /// `:root` custom properties: Dark first (also the no-preference default), then OS overrides.
-pub(super) fn portal_theme_css() -> String {
+pub(crate) fn portal_theme_css() -> String {
     format!(
         ":root{{color-scheme:dark;{dark}}}\
          @media (prefers-color-scheme: light){{:root{{color-scheme:light;{light}}}}}\
@@ -48,7 +49,7 @@ pub(super) fn portal_theme_css() -> String {
     )
 }
 
-pub(super) fn render_portal_wrapper_html(
+pub(crate) fn render_portal_wrapper_html(
     spec: ExampleAppSpec,
     base_path: &str,
     iframe_src: Option<&str>,
@@ -61,7 +62,11 @@ pub(super) fn render_portal_wrapper_html(
     let kitchen_sink_href = join_base(base_path, "examples/kitchen-sink/");
 
     let studio_active = if spec.slug == "studio" { "true" } else { "false" };
-    let kitchen_sink_active = if spec.slug == "kitchen-sink" { "true" } else { "false" };
+    let kitchen_sink_active = if spec.slug == "kitchen-sink" {
+        "true"
+    } else {
+        "false"
+    };
     let initial_status = if iframe_src.is_some() {
         "Booting WASM…"
     } else {
@@ -69,7 +74,10 @@ pub(super) fn render_portal_wrapper_html(
     };
     let theme_css = portal_theme_css();
     let dark_canvas = Theme::preset(Polarity::Dark, AppBrand::Docs).surface.canvas.hex();
-    let light_canvas = Theme::preset(Polarity::Light, AppBrand::Docs).surface.canvas.hex();
+    let light_canvas = Theme::preset(Polarity::Light, AppBrand::Docs)
+        .surface
+        .canvas
+        .hex();
 
     let main_body = match iframe_src {
         Some(src) => format!(
@@ -224,13 +232,22 @@ mod tests {
     #[test]
     fn portal_chrome_defines_every_polarity_from_theme_tokens() {
         let css = portal_theme_css();
-        let polarities = [Polarity::Dark, Polarity::Light, Polarity::HighContrastDark, Polarity::HighContrastLight];
+        let polarities = [
+            Polarity::Dark,
+            Polarity::Light,
+            Polarity::HighContrastDark,
+            Polarity::HighContrastLight,
+        ];
         for p in polarities {
             assert!(css.contains(&polarity_vars(p)), "{p:?} block missing");
         }
-        let blocks: std::collections::HashSet<String> = polarities.into_iter().map(polarity_vars).collect();
+        let blocks: std::collections::HashSet<String> =
+            polarities.into_iter().map(polarity_vars).collect();
         assert_eq!(blocks.len(), 4, "every polarity resolves distinct chrome colors");
-        assert!(css.starts_with(":root{color-scheme:dark;"), "dark is the no-preference base");
+        assert!(
+            css.starts_with(":root{color-scheme:dark;"),
+            "dark is the no-preference base"
+        );
         assert!(css.contains("@media (prefers-color-scheme: light) and (prefers-contrast: more)"));
     }
 }

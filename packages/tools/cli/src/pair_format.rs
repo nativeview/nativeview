@@ -2,13 +2,12 @@
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::process::Command as ProcessCommand;
 use std::time::Duration;
 
 use nve_abi::{NveMapEntry, NveValue};
 use nve_wire::{format_wire_uri, generate_bearer_token, NveWireServerMetrics};
 
-use crate::dev::{dylib_path_for_package_in, resolve_cargo_target_dir};
+use crate::cargo_env;
 
 pub(crate) const TELEMETRY_PUSH_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -146,26 +145,17 @@ pub(crate) fn resolve_dylib_path(
         };
     }
     let pkg = package.unwrap_or("nve-studio-workspace");
-    let target_dir = resolve_cargo_target_dir().unwrap_or_else(|_| PathBuf::from("target"));
-    let path = dylib_path_for_package_in(&target_dir, pkg);
-    if !path.exists() {
-        println!("[pair] building {pkg} -> {}...", path.display());
-        let status = ProcessCommand::new("cargo")
-            .args(["build", "-p", pkg])
-            .status()
-            .map_err(|e| format!("failed to invoke cargo build -p {pkg}: {e}"))?;
-        if !status.success() {
-            return Err(format!("cargo build -p {pkg} failed"));
+    if let Ok(meta) = cargo_env::load_cargo_metadata(None)
+        && let Some(info) = cargo_env::find_package(&meta, pkg)
+        && let Some(lib_name) = info.cdylib_name.as_deref()
+    {
+        let existing = cargo_env::dylib_path_in(&meta.target_directory, lib_name, false);
+        if existing.is_file() {
+            return Ok(existing);
         }
     }
-    if path.exists() {
-        Ok(path)
-    } else {
-        Err(format!(
-            "expected cdylib at {} after building {pkg}",
-            path.display()
-        ))
-    }
+    println!("[pair] building {pkg}...");
+    cargo_env::build_package_cdylib(Some(pkg), None, false, true).map(|b| b.dylib_path)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

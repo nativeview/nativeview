@@ -13,7 +13,9 @@ use super::probe::{
     check_prerequisites, format_tier3_doctor_section, probe_all_tier3_sdks, EnvironmentProbe,
     MissingPrerequisite,
 };
-use super::{build_request_from_options, format_build_plan, run_build_with_probe, BuildOptions};
+use super::{
+    build_request_from_options_with_env, format_build_plan, run_build_with_probe, BuildOptions,
+};
 use crate::{Cli, Commands};
 
 #[derive(Default)]
@@ -536,21 +538,19 @@ fn cli_parses_nve_build_flags_and_rejects_missing_target() {
             target_dir,
             dry_run,
         } => {
-            let req = build_request_from_options(
-                &BuildOptions {
-                    targets,
-                    package,
-                    lib_name,
-                    release,
-                    toolchain,
-                    xcframework,
-                    headers,
-                    target_dir,
-                    dry_run,
-                },
-                Path::new("/repo"),
-            )
-            .unwrap();
+            let opts = BuildOptions {
+                targets,
+                package,
+                lib_name,
+                release,
+                toolchain,
+                xcframework,
+                headers,
+                target_dir,
+                dry_run,
+            };
+            let req =
+                build_request_from_options_with_env(&opts, Path::new("/repo"), None).unwrap();
             assert_eq!(
                 req.targets,
                 vec![AppleTier3Target::WatchOs, AppleTier3Target::WatchOsSim]
@@ -559,6 +559,18 @@ fn cli_parses_nve_build_flags_and_rejects_missing_target() {
                 req.xcframework_out,
                 Some(PathBuf::from(
                     "/repo/target/xcframework/nve_studio_workspace.xcframework"
+                ))
+            );
+            let custom_env_req = build_request_from_options_with_env(
+                &opts,
+                Path::new("/repo"),
+                Some(std::ffi::OsStr::new("/tmp/custom-target")),
+            )
+            .unwrap();
+            assert_eq!(
+                custom_env_req.xcframework_out,
+                Some(PathBuf::from(
+                    "/tmp/custom-target/xcframework/nve_studio_workspace.xcframework"
                 ))
             );
             let plan = plan_tier3_build(&req, &FakeProbe::all_ready(&req.headers_dir)).unwrap();

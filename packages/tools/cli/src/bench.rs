@@ -18,6 +18,8 @@ use nve_engine::{FrameProfiler, FrameTiming, StoreBackend, StoreWireReplica, Vie
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
+use crate::cargo_env::{dylib_filename, exe_filename, resolve_cargo_target_dir_or_fallback};
+
 #[cfg(unix)]
 const RUSAGE_SELF: c_int = 0;
 
@@ -170,28 +172,11 @@ pub(crate) fn measure_cold_init_latencies() -> Vec<ColdInitSample> {
     ]
 }
 
-fn dylib_filename(stem: &str) -> String {
-    if cfg!(target_os = "macos") {
-        format!("lib{stem}.dylib")
-    } else if cfg!(target_os = "windows") {
-        format!("{stem}.dll")
-    } else {
-        format!("lib{stem}.so")
-    }
-}
-
-fn exe_filename(stem: &str) -> String {
-    if cfg!(target_os = "windows") {
-        format!("{stem}.exe")
-    } else {
-        stem.to_owned()
-    }
-}
-
 /// Collects on-disk byte sizes for the running CLI binary and any built workspace cdylibs / WASM
-/// bundles discovered under `workspace_root`.
+/// bundles discovered under `workspace_root` and `target_dir`.
 pub(crate) fn collect_artifact_sizes(
     workspace_root: &Path,
+    target_dir: &Path,
     current_exe: Option<&Path>,
 ) -> Vec<ArtifactSize> {
     let mut results = Vec::new();
@@ -216,17 +201,6 @@ pub(crate) fn collect_artifact_sizes(
     if let Some(exe) = current_exe {
         push_if_exists("nve-cli (current exe)".to_owned(), exe.to_path_buf());
     }
-
-    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .map(|p| {
-            if p.is_absolute() {
-                p
-            } else {
-                workspace_root.join(p)
-            }
-        })
-        .unwrap_or_else(|| workspace_root.join("target"));
 
     for profile in ["release", "debug"] {
         for (label, fname) in [
@@ -473,9 +447,10 @@ pub(crate) fn cmd_bench(rows: usize, frames: usize, trace: Option<PathBuf>) {
         }
     }
 
-    let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let workspace_root = crate::cargo_env::find_workspace_root();
+    let target_dir = resolve_cargo_target_dir_or_fallback(&workspace_root);
     let current_exe = std::env::current_exe().ok();
-    let artifacts = collect_artifact_sizes(&workspace_root, current_exe.as_deref());
+    let artifacts = collect_artifact_sizes(&workspace_root, &target_dir, current_exe.as_deref());
     println!("\nMeasured Binary / Artifact Sizes:");
     if artifacts.is_empty() {
         println!("  (no workspace binaries or cdylibs found)");
@@ -614,12 +589,22 @@ mod tests {
         std::fs::create_dir_all(root.join("hosts/web-shell/pkg/counter")).unwrap();
         std::fs::write(root.join("hosts/web-shell/pkg/counter/nve_web_shell_bg.wasm"), vec![3u8; 1024]).unwrap();
 
-        let found = collect_artifact_sizes(&root, Some(&fake_exe));
-        let _ = std::fs::remove_dir_all(&root);
-
+        let found = collect_artifact_sizes(&root, &root.join("target"), Some(&fake_exe));
         assert_eq!(found.len(), 3);
         assert_eq!(found[0].bytes, 4096);
         assert!(found.iter().any(|a| a.bytes == 8192));
         assert!(found.iter().any(|a| a.bytes == 2048));
+
+        // Explicit custom target directory works independently of `<root>/target`.
+        let custom_target = root.join("custom-target");
+        let custom_debug = custom_target.join("debug");
+        std::fs::create_dir_all(&custom_debug).unwrap();
+        let custom_dylib = custom_debug.join(dylib_filename("nve_studio_workspace"));
+        std::fs::write(&custom_dylib, vec![4u8; 12_288]).unwrap();
+        let custom_found = collect_artifact_sizes(&root, &custom_target, Some(&fake_exe));
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(custom_found.len(), 3);
+        assert!(custom_found.iter().any(|a| a.bytes == 12_288));
     }
 }

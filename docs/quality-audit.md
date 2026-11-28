@@ -29,10 +29,10 @@ Default posture is skepticism: nothing is graded above L1 without verified real 
 | `packages/backends/*` | 3 | 0 | 0 | 3 (`headless`, `skia`, `web`) | 0 | 0 |
 | `packages/framework/*` | 15 | 0 | 1 (`docs`) | 14 (`http-hyper`, `http-wasip2`, `http-web`, `i18n`, `mdx`, `query`, `query-dioxus`, `router`, `rpc`, `rpc-wire`, `server`, `ssr`, `sync`, `ui`) | 0 | 0 |
 | `packages/modules/*` | 21 | **0** *(7 L0 crates + `pair` deleted)* | **19** *(added `clipboard/web`, `haptics/web`, `linking/web`, `system-env/web`; extracted `motion` + `motion/{web,skia}` out of core; trimmed `camera` & `native-views`; moved `layout-yoga` out of core; extracted standalone `blur`, `canvas`, `svg`, `video`, `webview`, `web-element`, `web-html`)* | 2 (`accessibility`, `tv` + `tv/web`) | 0 | 0 |
-| `packages/tools/*` | 4 | 0 | 1 (`cli`) | 3 (`arch-invariants`, `bench`, `host-fixtures`) | 0 | 0 |
+| `packages/tools/*` | 4 | 0 | 0 | 4 (`arch-invariants`, `bench`, `cli`, `host-fixtures`) | 0 | 0 |
 | `hosts/*` | 12 | 0 | 2 (`ios-shell`, `windows-shell`) | 10 (`android-shell`, `apple-common`, `compose-kit`, `flutter-plugin`, `gtk-shell`, `macos-shell`, `qt-shell`, `skia-shell`, `swiftui-kit`, `web-shell`) | 0 | 0 |
 | `examples/*` | 4 | 0 | 0 | 4 (`fullstack-issues`, `kitchen-sink`, `nve-docs-site`, `studio-workspace`) | 0 | 0 |
-| **Total** | **79** | **0** | **24** | **55** | **0** | **0** |
+| **Total** | **79** | **0** | **23** | **56** | **0** | **0** |
 
 ### Five Systemic Root Causes Across the Repo
 
@@ -159,7 +159,7 @@ In **Step 1 Part B**, all half-baked standalone platform stubs (`src/host_servic
 | :--- | ---: | :---: | :--- | :--- |
 | `packages/tools/arch-invariants` | ~3,600 | **L2** | Standalone `syn` + `guppy` + `target-spec` L2 architectural invariant suite (workspace DAG, 8-triple `CargoSet` RPC/server purity, `[INV:<id>]` spec registry, 16 zero-tolerance retired acronyms, `#[repr(C)]` locks, 650-line ratchet, README doctest & benchmark guards) with synthetic positive/negative unit tests. | **Keep** |
 | `packages/tools/bench` | 2,500 | **L2** | Real Criterion suites (`abi`, `dioxus`, `backends`, `interop`) + WASM/Brotli budget checker (`arena_and_mmap`, `rkyv`, and `musli-zerocopy` deleted in Track 1B-2 Slice 2A-2). | Zero GPU Skia or real browser DOM benchmarks. | **Keep & Harden API** |
-| `packages/tools/cli` | 7,526 | **L1** | Working `codegen`, `dev` (spawning binary-only `nve-skia-shell` subprocess), `pair`, `docs`, `prerender` (Frame-0 `frame0.nve2`), `build`, `bench`, `doctor`. Hardcodes internal example crates in `Cargo.toml` (cannot prerender external apps); `main.rs:172` docs mismatch `prerender.rs`; `dev.rs` hardcodes `target/debug` and `./hosts/web-shell/build.sh` (broken on Windows). | **Refactor / Simplify** |
+| `packages/tools/cli` | ~7,300 | **L2** | Working `codegen`, `dev` (spawning binary-only `nve-skia-shell` subprocess + portable Rust `nve-web-shell` WASM dev builds via `web_shell.rs`, dynamic `cargo metadata` target/watch resolution honoring `CARGO_TARGET_DIR`), `pair`, `docs` (standalone `nve-mdx` `--generic` check + site-package delegation to `nve-docs-site` binary), generic `prerender` (Frame-0 `frame0.nve2` for ANY workspace or external `NveApp` `cdylib` via `--dylib`, `--package`, or `--manifest-path`, verified end-to-end with external temp-dir `cdylib` + `Frame0File::read_and_validate_bytes` + Skia boot), `build`, `bench`, `doctor`; zero `examples/*`, `nve-docs`, or `nve-ui` dependencies (enforced by `nve-arch-invariants::examples_dag`), 100% `CARGO_TARGET_DIR`-safe tests, and 1-to-1 aligned CLI help & `cli.mdx`. Remaining: `docs build --with-examples` release pipeline still invokes `hosts/web-shell/build.sh` for brotli/terser/wasm-opt sizing. | **Keep & Harden** |
 | `packages/tools/host-fixtures` | ~600 | **L2** | Deterministic `NVE2` / `NVEV` v2 / resource fixture generator used by native host CTests (`android-shell`, `apple-common`, `qt-shell`, `gtk-shell`, `windows-shell`, `flutter-plugin`, `swiftui-kit`). | **Keep** |
 
 ---

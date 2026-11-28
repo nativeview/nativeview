@@ -7,6 +7,10 @@ license.workspace = true
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[[bin]]
+name = "nve-docs-site"
+path = "src/bin/nve_docs_site/main.rs"
+
 [features]
 default = ["cdylib-export"]
 cdylib-export = []

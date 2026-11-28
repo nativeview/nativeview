@@ -1,28 +1,27 @@
-//! Pluggable `hosts/web-shell` WASM example bundle discovery and NVE Portal Bar wrapper emission
-//! for `/examples/studio/` and `/examples/kitchen-sink/`.
-//!
-//! Supports BOTH:
-//! - Unified `hosts/web-shell` bundles (`index.html` + `pkg/<slug>/manifest.json`, which names the
-//!   entry files in the content-hashed `pkg/<slug>/<hash>/` directory `build.sh` publishes)
-//! - Future per-app bundles (`<dist>/studio/` and `<dist>/kitchen-sink/`) with zero code changes.
+//! Pluggable `hosts/web-shell` WASM example bundle discovery, dynamic `cdylib` Frame-0 SSG
+//! prerendering, and NVE Portal Bar wrapper emission for `/examples/studio/` and
+//! `/examples/kitchen-sink/`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_abi::{FrameId, SurfaceId};
+use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
 use nve_backend_web::{
-    inject_ssg_with_scripts_into_shell_html, prerender_nve_app_frame0, SsrOutput,
+    inject_ssg_with_scripts_into_shell_html, SsrOutput, WebBackend,
     PRE_HYDRATION_REPLAY_SCRIPT_TAG, WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG,
 };
-use super::portal::render_portal_wrapper_html;
-use nve_engine::Viewport;
-use nve_example_kitchen_sink::KitchenSinkModule;
-use nve_studio_workspace::StudioWorkspaceModule;
+use nve_engine::loader::HotAppInstance;
+use nve_engine::{StoreBackend, StoreWireReplica, Viewport};
+use nve_tables::tables::{core_realization_order, register_core_tables};
+
+use crate::portal::render_portal_wrapper_html;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ExampleAppSpec {
     pub slug: &'static str,
+    pub package: &'static str,
+    pub lib_name: &'static str,
     pub title: &'static str,
     pub description: &'static str,
 }
@@ -30,11 +29,15 @@ pub(crate) struct ExampleAppSpec {
 pub(crate) const EXAMPLE_APPS: [ExampleAppSpec; 2] = [
     ExampleAppSpec {
         slug: "studio",
+        package: "nve-studio-workspace",
+        lib_name: "nve_studio_workspace",
         title: "Aether Workspace + NVE Studio",
         description: "Multi-pane workspace, 100k Fenwick VirtualList, X-Ray inspector, and NveCrdtDelta CRDTs in WASM.",
     },
     ExampleAppSpec {
         slug: "kitchen-sink",
+        package: "nve-example-kitchen-sink",
+        lib_name: "nve_example_kitchen_sink",
         title: "NVE Kitchen Sink Gallery",
         description: "Interactive showcase of every nve-ui component, theme/density/i18n switching, Canvas draw lists, and ErrorBoundary recovery.",
     },
@@ -42,11 +45,8 @@ pub(crate) const EXAMPLE_APPS: [ExampleAppSpec; 2] = [
 
 #[derive(Debug, Clone)]
 pub(crate) enum DiscoveredBundle {
-    /// Future per-app layout: `<dir>/<slug>/` holds its own standalone bundle.
     PerApp { app_dir: PathBuf, shared_root: PathBuf },
-    /// Unified layout: `<dir>/index.html` + `<dir>/pkg/` serves `?app=<slug>`.
     Unified { root_dir: PathBuf },
-    /// No prebuilt WASM bundle available (e.g. `--skip-wasm` in fast CI/unit tests).
     Fallback,
 }
 
@@ -60,6 +60,7 @@ pub(crate) struct ExamplesStageSummary {
 /// Discover, stage, and wrap `/examples/studio/` and `/examples/kitchen-sink/` in the NVE Portal Bar.
 pub(crate) fn stage_example_apps(
     repo_root: &Path,
+    target_dir: &Path,
     out_dir: &Path,
     base_path: &str,
     web_shell_dist: Option<&Path>,
@@ -68,28 +69,28 @@ pub(crate) fn stage_example_apps(
 ) -> Result<ExamplesStageSummary, String> {
     let mut resolved = resolve_all_bundles(repo_root, web_shell_dist, skip_wasm);
     let missing = |resolved: &[(ExampleAppSpec, DiscoveredBundle)]| -> Vec<&'static str> {
-        resolved.iter().filter(|(_, b)| matches!(b, DiscoveredBundle::Fallback)).map(|(s, _)| s.slug).collect()
+        resolved
+            .iter()
+            .filter(|(_, b)| matches!(b, DiscoveredBundle::Fallback))
+            .map(|(s, _)| s.slug)
+            .collect()
     };
 
-    // Build whenever any app lacks a bundle (a partial `pkg/` must not leave fallback pages).
     if with_examples && !missing(&resolved).is_empty() {
         run_web_shell_build(repo_root)?;
         resolved = resolve_all_bundles(repo_root, web_shell_dist, false);
     }
-    // An explicit `--web-shell-dist` promises live apps: a missing bundle is an error, not a
-    // silent fallback page (those are for `--skip-wasm` / bundle-less builds).
     let unbuilt = missing(&resolved);
     if let Some(dist) = web_shell_dist.filter(|_| !unbuilt.is_empty()) {
         return Err(format!(
             "--web-shell-dist {} has no WASM bundle for {unbuilt:?}; run `./hosts/web-shell/build.sh --dev {}` first",
-            dist.display(), unbuilt.join(" ")
+            dist.display(),
+            unbuilt.join(" ")
         ));
     }
 
-    // If any app uses the Unified bundle, stage it once under `<out>/examples/_runtime/`.
     let mut staged_unified = false;
     let runtime_dir = out_dir.join("examples").join("_runtime");
-
     let mut summary = ExamplesStageSummary::default();
 
     for (spec, bundle) in resolved {
@@ -107,7 +108,7 @@ pub(crate) fn stage_example_apps(
                 copy_top_level_shared_assets(&shared_root, &app_out)?;
                 let app_index = inner_dir.join("index.html");
                 inject_embed_topbar_hider(&app_index)?;
-                inject_cold_ssr_and_bootstrap(&app_index, spec.slug)?;
+                inject_cold_ssr_and_bootstrap(repo_root, target_dir, &app_index, spec)?;
                 ("per-app", Some("./app/index.html?ws=off&embed=1".to_string()))
             }
             DiscoveredBundle::Unified { root_dir } => {
@@ -123,7 +124,7 @@ pub(crate) fn stage_example_apps(
                         app_html_path.display()
                     )
                 })?;
-                inject_cold_ssr_and_bootstrap(&app_html_path, spec.slug)?;
+                inject_cold_ssr_and_bootstrap(repo_root, target_dir, &app_html_path, spec)?;
                 (
                     "unified",
                     Some(format!(
@@ -135,7 +136,8 @@ pub(crate) fn stage_example_apps(
             DiscoveredBundle::Fallback => ("fallback", None),
         };
 
-        let wrapper_html = render_portal_wrapper_html(spec, base_path, iframe_src.as_deref(), mode_label);
+        let wrapper_html =
+            render_portal_wrapper_html(spec, base_path, iframe_src.as_deref(), mode_label);
         fs::write(app_out.join("index.html"), wrapper_html)
             .map_err(|e| format!("failed to write {}/index.html: {e}", app_out.display()))?;
 
@@ -163,9 +165,6 @@ fn resolve_all_bundles(
             repo_root.join(explicit)
         };
         candidates.push(abs.clone());
-        // Today's `./hosts/web-shell/build.sh` outputs `hosts/web-shell/pkg/` directly next to
-        // `hosts/web-shell/index.html`. When `--web-shell-dist hosts/web-shell/dist` is passed
-        // before per-app `dist/` exists, automatically check the parent `hosts/web-shell/`.
         if let Some(parent) = abs.parent()
             && abs.file_name().and_then(|n| n.to_str()) == Some("dist")
         {
@@ -186,7 +185,6 @@ fn resolve_all_bundles(
 }
 
 fn discover_for_app(candidates: &[PathBuf], slug: &str) -> DiscoveredBundle {
-    // 1. Prefer per-app bundles (`<dir>/<slug>/`) across all candidates.
     for dir in candidates {
         let per_app = dir.join(slug);
         if is_per_app_bundle_dir(&per_app) {
@@ -196,7 +194,6 @@ fn discover_for_app(candidates: &[PathBuf], slug: &str) -> DiscoveredBundle {
             };
         }
     }
-    // 2. Fall back to the unified bundle (`<dir>/index.html` + `<dir>/pkg/<slug>/manifest.json`).
     for dir in candidates {
         if is_unified_bundle_dir(dir, slug) {
             return DiscoveredBundle::Unified {
@@ -261,7 +258,12 @@ fn run_web_shell_build(repo_root: &Path) -> Result<(), String> {
         .arg(&script)
         .args(["studio", "kitchen-sink"])
         .status()
-        .map_err(|e| format!("failed to execute {}: {e}", script.display()))?;
+        .map_err(|e| {
+            format!(
+                "failed to execute {} with `bash` ({e}); build hosts/web-shell bundles first and pass --web-shell-dist hosts/web-shell",
+                script.display()
+            )
+        })?;
     if !status.success() {
         return Err(format!("hosts/web-shell/build.sh failed with status {status}"));
     }
@@ -295,8 +297,6 @@ fn stage_unified_runtime(root_dir: &Path, runtime_dir: &Path) -> Result<(), Stri
     Ok(())
 }
 
-/// Copies `hosts/web-shell/pkg/` while excluding the dev-only `pkg/dev/` bundle from production
-/// static site outputs (saving ~310 KiB when `hosts/web-shell/build.sh` built all 3 bundles).
 fn copy_pkg_runtime_dir(src_pkg: &Path, dst_pkg: &Path) -> Result<(), String> {
     fs::create_dir_all(dst_pkg)
         .map_err(|e| format!("failed to create {}: {e}", dst_pkg.display()))?;
@@ -335,8 +335,9 @@ fn copy_top_level_shared_assets(src_dir: &Path, dst_dir: &Path) -> Result<(), St
         };
         if matches!(ext, "js" | "mjs" | "css" | "wasm") {
             let dest = dst_dir.join(entry.file_name());
-            fs::copy(&path, &dest)
-                .map_err(|e| format!("failed to copy {} -> {}: {e}", path.display(), dest.display()))?;
+            fs::copy(&path, &dest).map_err(|e| {
+                format!("failed to copy {} -> {}: {e}", path.display(), dest.display())
+            })?;
         }
     }
     Ok(())
@@ -344,8 +345,7 @@ fn copy_top_level_shared_assets(src_dir: &Path, dst_dir: &Path) -> Result<(), St
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| format!("failed to create {}: {e}", dst.display()))?;
-    let entries = fs::read_dir(src)
-        .map_err(|e| format!("failed to read {}: {e}", src.display()))?;
+    let entries = fs::read_dir(src).map_err(|e| format!("failed to read {}: {e}", src.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("failed to iterate {}: {e}", src.display()))?;
         let path = entry.path();
@@ -362,8 +362,6 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// When a staged `index.html` is hosted inside our Portal Bar with `?embed=1`, suppress any
-/// duplicate inner `.topbar` so only the single sleek NVE Portal Bar is visible.
 fn inject_embed_topbar_hider(index_path: &Path) -> Result<(), String> {
     if !index_path.is_file() {
         return Ok(());
@@ -391,72 +389,113 @@ fn inject_embed_topbar_hider(index_path: &Path) -> Result<(), String> {
         .map_err(|e| format!("failed to write {}: {e}", index_path.display()))
 }
 
-/// A web backend with an app family's shared plugin set registered BEFORE the first commit, so
-/// Frame-0 tags and placement checks match the browser shell.
-fn example_web_backend(
-    register: fn(&mut nve_backend_web::WebTableRegistry),
-) -> nve_backend_web::WebBackend {
-    let mut web = nve_backend_web::WebBackend::new();
-    register(web.table_registry_mut());
-    web
+fn dylib_filename(lib_name: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("lib{lib_name}.dylib")
+    } else if cfg!(target_os = "windows") {
+        format!("{lib_name}.dll")
+    } else {
+        format!("lib{lib_name}.so")
+    }
 }
 
-/// Pre-renders default Frame-0 SSG HTML + Option 5 CSS for any example `NveApp` via the generic
-/// engine-level [`prerender_nve_app_frame0`] helper so brand-new cold visitors paint at 0ms.
-fn render_example_default_ssr(slug: &str) -> Result<Option<SsrOutput>, String> {
-    use nve_engine::{NveApp, StoreBackend};
+fn resolve_or_build_example_cdylib(
+    repo_root: &Path,
+    target_dir: &Path,
+    package: &str,
+    lib_name: &str,
+) -> Result<PathBuf, String> {
+    let path = target_dir.join("debug").join(dylib_filename(lib_name));
+    let mut cmd = Command::new("cargo");
+    cmd.current_dir(repo_root)
+        .env("CARGO_TARGET_DIR", target_dir)
+        .arg("build");
+    if repo_root.join("Cargo.lock").is_file() {
+        cmd.arg("--locked");
+    }
+    cmd.args(["-p", package, "--lib"]);
+    let status = cmd
+        .status()
+        .map_err(|e| format!("failed to build example cdylib '{package}': {e}"))?;
+    if !status.success() {
+        return Err(format!("`cargo build -p {package} --lib` failed with {status}"));
+    }
+    if path.is_file() {
+        Ok(path)
+    } else {
+        Err(format!(
+            "built '{package}' but expected cdylib at '{}'",
+            path.display()
+        ))
+    }
+}
 
+/// Pre-renders default Frame-0 SSG HTML + Option 5 CSS for an example app by loading its
+/// compiled `cdylib` via [`HotAppInstance`] (zero compile-time dependency on example crates).
+fn render_example_default_ssr(
+    repo_root: &Path,
+    target_dir: &Path,
+    spec: ExampleAppSpec,
+) -> Result<SsrOutput, String> {
+    let dylib_path =
+        resolve_or_build_example_cdylib(repo_root, target_dir, spec.package, spec.lib_name)?;
+    register_core_tables();
+    let mut app = HotAppInstance::load(&dylib_path, SurfaceId::ROOT, 1, None).map_err(|e| {
+        format!(
+            "failed to load {} cdylib '{}': {e}",
+            spec.slug,
+            dylib_path.display()
+        )
+    })?;
     let vp = Viewport {
         width: 1280.0,
         height: 800.0,
         scale_factor: 1.0,
     };
-    let ssr = match slug {
-        "studio" => {
-            let (store, backend) =
-                prerender_nve_app_frame0::<StudioWorkspaceModule>(
-                    example_web_backend(nve_studio_workspace::register_web_systems),
-                    vp,
-                )
-                    .map_err(|e| {
-                        format!("failed to prerender Frame-0 SSG for example '{slug}': {e}")
-                    })?;
-            backend.render_ssr(&store)
-        }
-        "kitchen-sink" => {
-            let mut app = KitchenSinkModule::create(SurfaceId::ROOT);
-            let mut web = example_web_backend(nve_example_kitchen_sink::register_web_systems);
-            web.set_viewport(SurfaceId::ROOT, vp);
-            app.commit_to(FrameId(1), &mut web)
-                .map_err(|e| format!("failed to commit kitchen-sink Frame-0 SSG: {e}"))?;
-            web.render_ssr(app.surface().store())
-        }
-        _ => return Ok(None),
-    };
-    Ok(Some(ssr))
+    let mut layout_ev = EventBatchBuf::with_capacity(1, 0);
+    layout_ev.push_layout(
+        SurfaceId::ROOT,
+        ROOT_NODE_ID,
+        TimestampUs::ZERO,
+        0.0,
+        0.0,
+        vp.width,
+        vp.height,
+    );
+    let _ = app.dispatch_events(layout_ev.as_validated());
+
+    let mut web = WebBackend::new();
+    nve_docs_site::register_web_systems(web.table_registry_mut());
+    web.set_viewport(SurfaceId::ROOT, vp);
+    let mut replica = StoreWireReplica::new(web, core_realization_order());
+    let frame = app.render(FrameId(1));
+    if !frame.is_empty() {
+        replica.submit_nve2_frame(frame).map_err(|e| {
+            format!("failed to prerender Frame-0 SSG for example '{}': {e}", spec.slug)
+        })?;
+    }
+    Ok(replica.backend().render_ssr(replica.store()))
 }
 
-/// Injects pre-rendered default Frame-0 SSG plus `<script data-nve-snapshot-boot>` and
-/// `<script data-nve-replay>` into a staged example HTML file.
-fn inject_cold_ssr_and_bootstrap(index_path: &Path, slug: &str) -> Result<(), String> {
+fn inject_cold_ssr_and_bootstrap(
+    repo_root: &Path,
+    target_dir: &Path,
+    index_path: &Path,
+    spec: ExampleAppSpec,
+) -> Result<(), String> {
     if !index_path.is_file() {
         return Ok(());
     }
     let html = fs::read_to_string(index_path)
         .map_err(|e| format!("failed to read {}: {e}", index_path.display()))?;
-    let scripts = format!(
-        "{WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG}\n{PRE_HYDRATION_REPLAY_SCRIPT_TAG}"
-    );
-    let patched = if let Some(ssr) = render_example_default_ssr(slug)? {
-        inject_ssg_with_scripts_into_shell_html(&html, "app", &ssr, &scripts)
-    } else {
-        html
-    };
+    let scripts = format!("{WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG}\n{PRE_HYDRATION_REPLAY_SCRIPT_TAG}");
+    let ssr = render_example_default_ssr(repo_root, target_dir, spec)?;
+    let patched = inject_ssg_with_scripts_into_shell_html(&html, "app", &ssr, &scripts);
     fs::write(index_path, patched)
         .map_err(|e| format!("failed to write {}: {e}", index_path.display()))
 }
 
-pub(super) fn join_base(base_path: &str, path: &str) -> String {
+pub(crate) fn join_base(base_path: &str, path: &str) -> String {
     let b = base_path.trim().trim_matches('/');
     let p = path.trim().trim_start_matches('/');
     if b.is_empty() {
