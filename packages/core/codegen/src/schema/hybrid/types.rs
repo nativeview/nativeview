@@ -1,0 +1,250 @@
+//! Hybrid FFI type system (`HybridType`, `HybridDefaultValue`, `DefaultLiteral`).
+
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::naming::{format_float_literal, to_pascal_case};
+
+use super::HybridFileSpec;
+
+/// Rich typed system shared across Hybrid modules, views, structs, enums, and events.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HybridType {
+    Void,
+    Bool,
+    U8,
+    U16,
+    Usize,
+    I32,
+    U32,
+    I64,
+    U64,
+    F32,
+    F64,
+    String,
+    Bytes,
+    Optional(Box<HybridType>),
+    Vec(Box<HybridType>),
+    Result {
+        ok: Box<HybridType>,
+        err: Box<HybridType>,
+    },
+    Struct(String),
+    Enum(String),
+    Value,
+    ModStatus,
+    ConstPtr(Box<HybridType>),
+    MutPtr(Box<HybridType>),
+    FixedArray {
+        elem: Box<HybridType>,
+        len: usize,
+    },
+    Handle(String),
+}
+
+impl HybridType {
+    /// Canonical deterministic type signature used for XXH64 schema hashing.
+    pub fn canonical_signature(&self) -> String {
+        match self {
+            Self::Void => "void".to_string(),
+            Self::Bool => "bool".to_string(),
+            Self::U8 => "u8".to_string(),
+            Self::U16 => "u16".to_string(),
+            Self::Usize => "usize".to_string(),
+            Self::I32 => "i32".to_string(),
+            Self::U32 => "u32".to_string(),
+            Self::I64 => "i64".to_string(),
+            Self::U64 => "u64".to_string(),
+            Self::F32 => "f32".to_string(),
+            Self::F64 => "f64".to_string(),
+            Self::String => "string".to_string(),
+            Self::Bytes => "bytes".to_string(),
+            Self::Optional(inner) => format!("opt<{}>", inner.canonical_signature()),
+            Self::Vec(inner) => format!("vec<{}>", inner.canonical_signature()),
+            Self::Result { ok, err } => {
+                format!(
+                    "result<{},{}>",
+                    ok.canonical_signature(),
+                    err.canonical_signature()
+                )
+            }
+            Self::Struct(name) => format!("struct:{name}"),
+            Self::Enum(name) => format!("enum:{name}"),
+            Self::Value => "nve_value".to_string(),
+            Self::ModStatus => "nve_mod_status".to_string(),
+            Self::ConstPtr(inner) => format!("*const {}", inner.canonical_signature()),
+            Self::MutPtr(inner) => format!("*mut {}", inner.canonical_signature()),
+            Self::FixedArray { elem, len } => format!("[{};{len}]", elem.canonical_signature()),
+            Self::Handle(name) => format!("handle:{name}"),
+        }
+    }
+
+    /// True if this type is a fixed-size C-ABI scalar or POD struct that can be passed
+    /// directly by value across C11/C++20/Rust/Swift/Dart FFI without serialization.
+    pub fn is_pod(&self, file: &HybridFileSpec) -> bool {
+        match self {
+            Self::Bool
+            | Self::U8
+            | Self::U16
+            | Self::Usize
+            | Self::I32
+            | Self::U32
+            | Self::I64
+            | Self::U64
+            | Self::F32
+            | Self::F64
+            | Self::Enum(_)
+            | Self::ModStatus => true,
+            Self::Struct(name) => file.find_struct(name).is_some_and(|s| s.is_pod(file)),
+            Self::FixedArray { elem, .. } => elem.is_pod(file),
+            Self::Void
+            | Self::String
+            | Self::Bytes
+            | Self::Optional(_)
+            | Self::Vec(_)
+            | Self::Result { .. }
+            | Self::Value
+            | Self::ConstPtr(_)
+            | Self::MutPtr(_)
+            | Self::Handle(_) => false,
+        }
+    }
+
+    /// The dimensions of a (nested) `[T; N]`, outermost first, and its innermost element:
+    /// `[[u32; 2]; 3]` is `([3, 2], u32)`; any other type is `([], self)`.
+    pub fn fixed_array_dims(&self) -> (Vec<usize>, &HybridType) {
+        let mut dims = Vec::new();
+        let mut elem = self;
+        while let Self::FixedArray { elem: inner, len } = elem {
+            dims.push(*len);
+            elem = inner;
+        }
+        (dims, elem)
+    }
+
+    /// True if this type is a `Result<_, _>`.
+    pub fn is_result(&self) -> bool {
+        matches!(self, Self::Result { .. })
+    }
+
+    /// Collects all referenced user struct and enum names into `structs` and `enums`.
+    pub fn collect_refs(&self, structs: &mut BTreeSet<String>, enums: &mut BTreeSet<String>) {
+        match self {
+            Self::Struct(name) => {
+                structs.insert(name.clone());
+            }
+            Self::Enum(name) => {
+                enums.insert(name.clone());
+            }
+            Self::Optional(inner)
+            | Self::Vec(inner)
+            | Self::ConstPtr(inner)
+            | Self::MutPtr(inner)
+            | Self::FixedArray { elem: inner, .. } => inner.collect_refs(structs, enums),
+            Self::Result { ok, err } => {
+                ok.collect_refs(structs, enums);
+                err.collect_refs(structs, enums);
+            }
+            _ => {}
+        }
+    }
+
+    /// Deterministic C-ABI option wrapper suffix for POD optional types (`Optional<T>`).
+    /// Returns `Some("I64")`, `Some("Vec2")`, etc. when `self` is a POD inner type.
+    pub fn pod_opt_suffix(&self) -> Option<Cow<'static, str>> {
+        match self {
+            Self::Bool => Some(Cow::Borrowed("Bool")),
+            Self::U8 => Some(Cow::Borrowed("U8")),
+            Self::U16 => Some(Cow::Borrowed("U16")),
+            Self::Usize => Some(Cow::Borrowed("Usize")),
+            Self::I32 => Some(Cow::Borrowed("I32")),
+            Self::U32 => Some(Cow::Borrowed("U32")),
+            Self::I64 => Some(Cow::Borrowed("I64")),
+            Self::U64 => Some(Cow::Borrowed("U64")),
+            Self::F32 => Some(Cow::Borrowed("F32")),
+            Self::F64 => Some(Cow::Borrowed("F64")),
+            Self::ModStatus => Some(Cow::Borrowed("ModStatus")),
+            Self::Enum(name) | Self::Struct(name) => Some(Cow::Owned(to_pascal_case(name))),
+            _ => None,
+        }
+    }
+
+    /// Returns the deterministic C-ABI option wrapper suffix if and only if `self` is a valid
+    /// POD type in `file` with a direct `NveHybridOpt<Suffix>` representation.
+    pub fn pod_opt_suffix_for(&self, file: &HybridFileSpec) -> Option<Cow<'static, str>> {
+        self.is_pod(file).then(|| self.pod_opt_suffix()).flatten()
+    }
+
+    /// Returns the deterministic C-ABI option wrapper suffix if and only if `self` is
+    /// `HybridType::Optional(inner)` where `inner` is a valid POD type in `file`.
+    pub fn optional_pod_suffix(&self, file: &HybridFileSpec) -> Option<Cow<'static, str>> {
+        match self {
+            Self::Optional(inner) => inner.pod_opt_suffix_for(file),
+            _ => None,
+        }
+    }
+}
+
+/// Typed literal default value for a `#[prop(default = ...)]` on a `HybridView`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum HybridDefaultValue {
+    Bool(bool),
+    Int(i64),
+    UInt(u64),
+    Float(f64),
+    String(String),
+    EnumVariant { enum_name: String, variant: String },
+    None,
+}
+
+impl HybridDefaultValue {
+    pub fn canonical_signature(&self) -> String {
+        match self {
+            Self::Bool(v) => format!("bool:{v}"),
+            Self::Int(v) => format!("int:{v}"),
+            Self::UInt(v) => format!("uint:{v}"),
+            Self::Float(v) => format!("float:{:016x}", v.to_bits()),
+            Self::String(v) => format!("str:{v}"),
+            Self::EnumVariant { enum_name, variant } => format!("enum:{enum_name}::{variant}"),
+            Self::None => "none".to_string(),
+        }
+    }
+
+    /// The default as a [`DefaultLiteral`] of the prop type `ty`.
+    pub(crate) fn literal(&self, ty: &HybridType) -> DefaultLiteral<'_> {
+        match (self, ty) {
+            (Self::Bool(b), _) => DefaultLiteral::Scalar(b.to_string()),
+            (Self::Int(i), HybridType::F32 | HybridType::F64) => {
+                DefaultLiteral::Scalar(format!("{i}.0"))
+            }
+            (Self::Int(i), _) => DefaultLiteral::Scalar(i.to_string()),
+            (Self::UInt(u), HybridType::F32 | HybridType::F64) => {
+                DefaultLiteral::Scalar(format!("{u}.0"))
+            }
+            (Self::UInt(u), _) => DefaultLiteral::Scalar(u.to_string()),
+            (Self::Float(f), _) => DefaultLiteral::Scalar(format_float_literal(*f)),
+            (Self::String(s), _) => DefaultLiteral::String(s),
+            (Self::EnumVariant { enum_name, variant }, _) => {
+                DefaultLiteral::EnumVariant { enum_name, variant }
+            }
+            (Self::None, _) => DefaultLiteral::None,
+        }
+    }
+}
+
+/// A prop default: a `Scalar` literal shared by the Dart, Rust, and Swift targets (`true`, bare
+/// integers, `.0` for an integer default of a float, `format_float_literal`), or a kind each
+/// target spells itself.
+pub(crate) enum DefaultLiteral<'a> {
+    Scalar(String),
+    String(&'a str),
+    EnumVariant {
+        enum_name: &'a str,
+        variant: &'a str,
+    },
+    None,
+}

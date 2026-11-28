@@ -96,7 +96,7 @@ pub(super) fn raw_c_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
 }
 
 /// `Result<T, DecodeError>` expression validating carrier `expr` into its Rust type, or `None`
-/// when the carrier already is the Rust type.
+/// when the carrier already is the Rust type. 100% wire-free (zero `nve_abi::hybrid` dependency).
 pub(super) fn raw_decode_expr(
     expr: &str,
     ty: &HybridType,
@@ -106,20 +106,25 @@ pub(super) fn raw_decode_expr(
         return None;
     }
     Some(match ty {
-        HybridType::Bool => format!("nve_abi::hybrid::decode_bool({expr})"),
+        HybridType::Bool => format!(
+            "match {expr} {{ 0 => {RESULT}::Ok(false), 1 => {RESULT}::Ok(true), _ => {RESULT}::Err(nve_abi::DecodeError::OutOfRange(\"bool\")) }}"
+        ),
         HybridType::ModStatus => format!(
-            "nve_abi::NveModStatus::try_from_i32({expr}).ok_or(nve_abi::DecodeError::Malformed)"
+            "nve_abi::NveModStatus::try_from_i32({expr}).ok_or(nve_abi::DecodeError::InvalidEnum(\"NveModStatus\", ({expr}) as u32))"
         ),
         HybridType::Enum(e) => {
             let repr = spec.find_enum(e).map_or("u32", |en| en.repr_str());
             format!(
-                "{e}::from_{repr}({expr}).ok_or(nve_abi::DecodeError::Malformed)"
+                "{e}::from_{repr}({expr}).ok_or(nve_abi::DecodeError::InvalidEnum(\"{e}\", ({expr}) as u32))"
             )
         }
-        HybridType::FixedArray { elem, .. } => format!(
-            "nve_abi::hybrid::decode_array({expr}, |_nve_e| {})",
-            raw_decode_expr("_nve_e", elem, spec)?
-        ),
+        HybridType::FixedArray { elem, len } => {
+            let elem_def = default_expr(elem);
+            let elem_dec = raw_decode_expr("_nve_e", elem, spec)?;
+            format!(
+                "{{ let mut _nve_out = [{elem_def}; {len}]; let mut _nve_err: ::core::option::Option<nve_abi::DecodeError> = ::core::option::Option::None; let mut _nve_i = 0usize; while _nve_i < {len} {{ let _nve_e = {expr}[_nve_i]; match {elem_dec} {{ {RESULT}::Ok(_nve_v) => _nve_out[_nve_i] = _nve_v, {RESULT}::Err(_nve_er) => {{ _nve_err = ::core::option::Option::Some(_nve_er); break; }} }} _nve_i += 1; }} match _nve_err {{ ::core::option::Option::Some(_nve_er) => {RESULT}::Err(_nve_er), ::core::option::Option::None => {RESULT}::Ok(_nve_out) }} }}"
+            )
+        }
         _ => format!("{expr}.decode()"),
     })
 }
@@ -270,7 +275,16 @@ impl<'a> CodecSupport<'a> {
     /// vtable by value or as `NveBinValue`.
     pub(super) fn check_members(&self, spec: &HybridFileSpec) -> Result<(), CodegenError> {
         for m in &spec.modules {
-            self.check_methods(&m.methods, &format!("module '{}'", m.name))?;
+            let owner = format!("module '{}'", m.name);
+            for ev in &m.events {
+                for p in &ev.params {
+                    self.check(
+                        &p.ty,
+                        &format!("{owner} event '{}' param '{}'", ev.name, p.name),
+                    )?;
+                }
+            }
+            self.check_methods(&m.methods, &owner)?;
         }
         for v in &spec.views {
             let owner = format!("view '{}'", v.name);

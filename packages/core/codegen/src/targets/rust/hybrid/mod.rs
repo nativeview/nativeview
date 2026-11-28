@@ -9,26 +9,38 @@
 //! Generated code names every `nve_abi` item by its path and imports nothing, so no spec can make
 //! it emit an unused (or shadowed) import.
 
+mod direct_common;
+mod direct_emitter;
+mod direct_host_box;
+mod direct_host_emitter;
 mod type_map;
 mod types_emitter;
 mod view_emitter;
 mod vtable_emitter;
+mod wire_codec_gen;
+mod wire_emitter;
 
 use crate::error::CodegenError;
 use crate::naming::sanitize_single_line_comment;
 use crate::schema::export::GeneratedFile;
 use crate::schema::hybrid::HybridFileSpec;
+use crate::targets::direct_model::{spec_has_direct_modules, spec_uses_legacy_hybrid_runtime};
 use crate::writer::CodeWriter;
 
 use type_map::CodecSupport;
 use types_emitter::{emit_pod_option_structs, emit_rust_enum, emit_rust_struct};
 use view_emitter::{emit_rust_module, emit_rust_view};
+use wire_emitter::emit_wire_module;
 
-/// Emits the Rust hybrid bindings of `spec` over the `nve_abi::hybrid` runtime.
+/// Emits the Rust hybrid bindings of `spec` (Direct-First wire-free by default, or `nve_abi::hybrid`
+/// when `binding = "vtable"`, views, or `HybridType::Value` are used).
 pub fn generate_hybrid_rust(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, CodegenError> {
     spec.validate()?;
     let codec = CodecSupport::new(spec);
     codec.check_members(spec)?;
+
+    let uses_legacy = spec_uses_legacy_hybrid_runtime(spec);
+    let has_direct = spec_has_direct_modules(spec);
 
     let mut body = CodeWriter::with_capacity(16 * 1024);
     writeln!(
@@ -42,10 +54,10 @@ pub fn generate_hybrid_rust(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
     );
     writeln!(body);
     for e in &spec.enums {
-        emit_rust_enum(&mut body, e);
+        emit_rust_enum(&mut body, e, uses_legacy, has_direct);
     }
     for s in spec.structs_topological() {
-        emit_rust_struct(&mut body, s, spec, &codec);
+        emit_rust_struct(&mut body, s, spec, &codec, uses_legacy, has_direct);
     }
     emit_pod_option_structs(&mut body, spec);
     for m in &spec.modules {
@@ -53,6 +65,9 @@ pub fn generate_hybrid_rust(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
     }
     for v in &spec.views {
         emit_rust_view(&mut body, v, spec);
+    }
+    if has_direct {
+        emit_wire_module(&mut body, spec);
     }
 
     let mut out = CodeWriter::with_capacity(body.len() + 1024);
@@ -62,24 +77,26 @@ pub fn generate_hybrid_rust(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
     );
     writeln!(
         out,
-        "// Spec-specific bindings over the static `nve_abi::hybrid` runtime. Trampolines rely on the"
+        "// Spec-specific bindings over `nve_abi`. Trampolines rely on the C ABI contract"
     );
     writeln!(
         out,
-        "// vtable's C contract (live handles, valid slices) rather than per-block safety comments."
+        "// (live handles, valid slices) rather than per-block safety comments."
     );
     writeln!(
         out,
         "#![allow(clippy::too_many_arguments, clippy::undocumented_unsafe_blocks)]"
     );
     writeln!(out);
-    writeln!(out, "pub use nve_abi::hybrid::{{");
-    writeln!(
-        out,
-        "    NveHybridOwnedBytes, NveHybridStatus, NveHybridValue, NVE_HYBRID_ABI_VERSION,"
-    );
-    writeln!(out, "}};");
-    writeln!(out);
+    if uses_legacy {
+        writeln!(out, "pub use nve_abi::hybrid::{{");
+        writeln!(
+            out,
+            "    NveHybridOwnedBytes, NveHybridStatus, NveHybridValue, NVE_HYBRID_ABI_VERSION,"
+        );
+        writeln!(out, "}};");
+        writeln!(out);
+    }
     out.push_str(&body);
 
     Ok(vec![GeneratedFile {

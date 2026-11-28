@@ -209,11 +209,8 @@ impl DirectReturnSpec {
         }
     }
 
-    /// True when the C function returns `i32` (`NveModStatus` / negative custom error code).
-    pub fn returns_status_i32(&self) -> bool {
-        if self.is_async || self.err != DirectErrKind::None {
-            return true;
-        }
+    /// True when the Ok payload crosses via a byte-sink callback (`NveBytesSink`).
+    pub fn ok_uses_sink(&self) -> bool {
         matches!(
             self.ok,
             DirectOkKind::Str
@@ -225,18 +222,14 @@ impl DirectReturnSpec {
         )
     }
 
+    /// True when the C function returns `i32` (`NveModStatus` / negative custom error code).
+    pub fn returns_status_i32(&self) -> bool {
+        self.is_async || self.err != DirectErrKind::None || self.ok_uses_sink()
+    }
+
     /// True when a synchronous call takes an `(on_ok: NveBytesSink, ok_ctx: *mut c_void)` pair.
     pub fn uses_sync_ok_sink(&self) -> bool {
-        !self.is_async
-            && matches!(
-                self.ok,
-                DirectOkKind::Str
-                    | DirectOkKind::Bytes
-                    | DirectOkKind::OptStr
-                    | DirectOkKind::OptBytes
-                    | DirectOkKind::WireEncoded(_)
-                    | DirectOkKind::OptWireEncoded(_)
-            )
+        !self.is_async && self.ok_uses_sink()
     }
 
     /// True when a synchronous call takes an `(on_err: NveBytesSink, err_ctx: *mut c_void)` pair.
@@ -366,11 +359,10 @@ pub fn classify_wire_params(params: &[HybridParamSpec], spec: &HybridFileSpec) -
     }
 }
 
-/// Returns `true` iff any module or view in `spec` uses `binding = "vtable"` or `HybridType::Value`.
+/// Returns `true` iff any module uses `binding = "vtable"`, any view is present (views use
+/// `nve_abi::hybrid` props/events), or any signature references `HybridType::Value`.
 pub fn spec_uses_legacy_hybrid_runtime(spec: &HybridFileSpec) -> bool {
-    if spec.modules.iter().any(|m| m.binding == HybridBinding::Vtable)
-        || spec.views.iter().any(|v| v.binding == HybridBinding::Vtable)
-    {
+    if spec.modules.iter().any(|m| m.binding == HybridBinding::Vtable) || !spec.views.is_empty() {
         return true;
     }
     fn has_value(ty: &HybridType) -> bool {

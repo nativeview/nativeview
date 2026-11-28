@@ -4,10 +4,12 @@ use crate::naming::{
     escape_c_like_string, rust_ident, sanitize_single_line_comment, to_pascal_case, to_snake_case,
 };
 use crate::schema::hybrid::{
-    HybridEventSpec, HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType, HybridViewSpec,
+    HybridBinding, HybridEventSpec, HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType,
+    HybridViewSpec,
 };
 use crate::writer::CodeWriter;
 
+use super::direct_emitter::emit_direct_rust_module;
 use super::emit_doc_comments;
 use super::type_map::{
     DEFAULT, RESULT, rust_owned_type, rust_param_type, rust_prop_default_expr,
@@ -16,6 +18,10 @@ use super::types_emitter::{RecordField, emit_record, emit_struct_codec};
 use super::vtable_emitter::{VtableOwner, emit_rust_vtable};
 
 pub(super) fn emit_rust_module(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec) {
+    if m.binding == HybridBinding::Direct {
+        emit_direct_rust_module(out, m, spec);
+        return;
+    }
     let owner = VtableOwner::new(&m.name, false);
     emit_section_header(out, "Module", &owner, m.interface_id(), m.schema_hash(spec));
     emit_doc_comments(out, "", m.doc.as_deref());
