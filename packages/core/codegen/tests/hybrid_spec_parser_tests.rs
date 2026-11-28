@@ -658,8 +658,11 @@ fn parses_direct_services_fixture_and_validates_direct_rules() {
 
     let clipboard = &spec.modules[3];
     assert!(clipboard.methods.iter().any(|m| m.name == "clear" && m.optional));
-    assert_eq!(clipboard.events.len(), 1);
+    assert_eq!(clipboard.events.len(), 2);
+    assert_eq!(clipboard.events[0].name, "on_changed");
     assert!(!clipboard.events[0].retained);
+    assert_eq!(clipboard.events[1].name, "on_text_changed");
+    assert!(!clipboard.events[1].retained);
 
     // Host module method MUST return Result<T, E> (Delta 2.1).
     let err = parse_hybrid_rust_spec(

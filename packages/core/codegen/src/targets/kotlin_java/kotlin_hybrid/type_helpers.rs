@@ -324,10 +324,20 @@ pub(super) fn emit_kotlin_bin_write(
         HybridType::Struct(_) => writeln!(out, "{indent}{expr}.encodeBin({w})"),
         HybridType::Value => writeln!(out, "{indent}{expr}.writeTo({w})"),
         HybridType::Optional(inner) => {
-            writeln!(out, "{indent}if ({expr} != null) {{");
-            emit_kotlin_bin_write(out, &format!("{indent}    "), w, expr, inner, depth + 1);
-            writeln!(out, "{indent}}} else {{");
-            writeln!(out, "{indent}    {w}.writeNull()");
+            writeln!(out, "{indent}run {{");
+            writeln!(out, "{indent}    val _nveOv{depth} = {expr}");
+            writeln!(out, "{indent}    if (_nveOv{depth} != null) {{");
+            emit_kotlin_bin_write(
+                out,
+                &format!("{indent}        "),
+                w,
+                &format!("_nveOv{depth}"),
+                inner,
+                depth + 1,
+            );
+            writeln!(out, "{indent}    }} else {{");
+            writeln!(out, "{indent}        {w}.writeNull()");
+            writeln!(out, "{indent}    }}");
             writeln!(out, "{indent}}}");
         }
         HybridType::Vec(inner) => {

@@ -298,14 +298,106 @@ fn tsc_check(dir: &Path) {
     common::ts::run_tsc_no_emit(&tsconfig);
 }
 
-/// Kotlin / JNI has no fixed-array form: the target rejects `[T; N]` instead of emitting a lossy codec.
+/// Kotlin / JNI supports `[T; N]` as `List<T>` with exact length enforcement in both `BinWriter`
+/// and `BinReader`, compiling cleanly with `kotlinc -Werror`.
 #[test]
-fn kotlin_rejects_fixed_arrays() {
-    let spec = parse_hybrid_rust_spec(SPEC).expect("parse fixed-array spec");
-    let err = generate_hybrid_target(&spec, HybridTarget::Kotlin)
-        .expect_err("Kotlin must reject `[T; N]`")
-        .to_string();
-    assert!(err.contains("Kotlin / JNI cannot carry"), "unexpected Kotlin error: {err}");
+fn kotlin_fixed_arrays_compile_with_werror_and_enforce_exact_lengths() {
+    let dir = temp_test_dir("kotlin");
+    generate(SPEC, &[HybridTarget::Kotlin], &dir);
+    let kt = std::fs::read_to_string(dir.join("FixedCodecHybridSpec.generated.kt"))
+        .expect("read generated Kotlin");
+    assert!(!kt.contains("Nothing"), "Kotlin must not emit Nothing for FixedArray");
+    assert!(kt.contains("val coords: List<Int>"), "coords is List<Int>");
+    assert!(kt.contains("val matrix: List<List<Int>>"), "2D fixed array is nested List");
+
+    if common::require_tool("kotlinc")
+        && common::require_tool("javac")
+        && common::require_tool("java")
+    {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let mut host_sources = Vec::new();
+        fn walk_java(d: &Path, out: &mut Vec<PathBuf>) {
+            for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk_java(&p, out);
+                } else if p.extension().and_then(|s| s.to_str()) == Some("java") {
+                    out.push(p);
+                }
+            }
+        }
+        walk_java(&root.join("packages/core/host-java/src/main"), &mut host_sources);
+        host_sources.sort();
+        let host_classes = dir.join("host-java");
+        run_ok(
+            Command::new("javac")
+                .args(["--release", "11", "-Xlint:all", "-Werror", "-d"])
+                .arg(&host_classes)
+                .args(&host_sources),
+            "javac host-java",
+        );
+
+        let driver = dir.join("FixedMain.kt");
+        std::fs::write(
+            &driver,
+            r#"
+package dev.nve.hybrid
+import dev.nve.host.BinReader
+import dev.nve.host.BinWriter
+
+fun main() {
+    val bundle = FixedBundle(
+        label = "kt-fixed",
+        coords = listOf(1, 2, 3, 4),
+        points = listOf(FixedPoint(1, -2), FixedPoint(3, 4)),
+        matrix = listOf(listOf(10, 20), listOf(30, 40), listOf(50, 60)),
+        tag = listOf(7, 8, 9),
+    )
+    val w = BinWriter()
+    bundle.encodeBin(w)
+    val r = BinReader(w.toByteArray())
+    val decoded = FixedBundle.decodeBin(r)
+    r.expectEnd()
+    check(decoded == bundle) { "FixedBundle roundtrip mismatch: $decoded" }
+
+    val bad = bundle.copy(coords = listOf(1, 2, 3))
+    var caught = false
+    try {
+        bad.encodeBin(BinWriter())
+    } catch (_: IllegalArgumentException) {
+        caught = true
+    }
+    check(caught) { "wrong fixed-array length must throw IllegalArgumentException" }
+    println("KOTLIN_FIXED_ARRAY_OK")
+}
+"#,
+        )
+        .expect("write Kotlin fixed-array driver");
+
+        let jar = dir.join("fixed-kt.jar");
+        run_ok(
+            Command::new("kotlinc")
+                .args(["-Werror", "-jvm-target", "11", "-cp"])
+                .arg(&host_classes)
+                .arg(dir.join("FixedCodecHybridSpec.generated.kt"))
+                .arg(&driver)
+                .args(["-include-runtime", "-d"])
+                .arg(&jar),
+            "kotlinc fixed-array",
+        );
+        let cp = format!(
+            "{}{}{}",
+            jar.display(),
+            if cfg!(windows) { ";" } else { ":" },
+            host_classes.display()
+        );
+        let out = run_ok(
+            Command::new("java").args(["-cp", &cp, "dev.nve.hybrid.FixedMainKt"]),
+            "java fixed-array",
+        );
+        assert!(out.contains("KOTLIN_FIXED_ARRAY_OK"), "unexpected output: {out}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `[T; 0]` and arrays of more than 4,096 elements (all dimensions multiplied) fail validation on
