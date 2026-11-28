@@ -145,6 +145,26 @@ pub struct WorkspaceStats {
     pub total_comments: u32,
 }
 
+impl WorkspaceStats {
+    /// Computes aggregate issue and comment counters across any slice or iterator of [`Issue`]s
+    /// (single source of truth shared by native Hyper and WASI P2 edge servers).
+    #[must_use]
+    pub fn from_issues<'a>(issues: impl IntoIterator<Item = &'a Issue>) -> Self {
+        let mut out = Self::default();
+        for issue in issues {
+            out.total = out.total.saturating_add(1);
+            match issue.state {
+                IssueState::Open => out.open = out.open.saturating_add(1),
+                IssueState::InProgress => out.in_progress = out.in_progress.saturating_add(1),
+                IssueState::Closed => out.closed = out.closed.saturating_add(1),
+                IssueState::Unknown(_) => {}
+            }
+            out.total_comments = out.total_comments.saturating_add(issue.comment_count);
+        }
+        out
+    }
+}
+
 /// Parses `?comments_issue=<u64>` from a URL query string (with or without leading `?`),
 /// defaulting to `IssueId(1)` so SSR and WASM hydration share one canonical parser.
 #[must_use]

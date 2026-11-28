@@ -269,7 +269,7 @@ fi
 
 # 1c2. Rust WASI P2 check
 if command -v cargo >/dev/null 2>&1 && rustup target list --installed 2>/dev/null | grep -q '^wasm32-wasip2$'; then
-  run_suite "Rust WASI P2 check" suite_rust_wasip2 "wasm32-wasip2 (nve-hash/rpc/server/issues-api)"
+  run_suite "Rust WASI P2 check" suite_rust_wasip2 "wasm32-wasip2 (nve-http-wasip2 + component fixture + wasm-tools)"
 else
   skip_suite "Rust WASI P2 check" "wasm32-wasip2 target not installed"
 fi

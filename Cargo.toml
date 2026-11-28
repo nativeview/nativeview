@@ -27,6 +27,7 @@ members = [
     "packages/framework/ssr",
     "packages/framework/http-hyper",
     "packages/framework/http-web",
+    "packages/framework/http-wasip2",
     "packages/framework/query",
     "packages/framework/query-dioxus",
     "packages/framework/i18n",
@@ -79,6 +80,7 @@ members = [
     "examples/fullstack-issues/api",
     "examples/fullstack-issues/client",
     "examples/fullstack-issues/server",
+    "examples/fullstack-issues/wasip2",
     "hosts/skia-shell",
     "hosts/web-shell",
 ]
@@ -124,6 +126,7 @@ nve-server = { version = "0.1.0", path = "packages/framework/server" }
 nve-ssr = { version = "0.1.0", path = "packages/framework/ssr" }
 nve-http-hyper = { version = "0.1.0", path = "packages/framework/http-hyper" }
 nve-http-web = { version = "0.1.0", path = "packages/framework/http-web" }
+nve-http-wasip2 = { version = "0.1.0", path = "packages/framework/http-wasip2" }
 nve-query = { version = "0.1.0", path = "packages/framework/query" }
 nve-query-dioxus = { version = "0.1.0", path = "packages/framework/query-dioxus" }
 nve-i18n = { version = "0.1.0", path = "packages/framework/i18n" }
@@ -220,6 +223,7 @@ accesskit_winit = "0.34.2"
 accesskit_windows = "0.35.2"
 softbuffer = "0.4.8"
 wasm-bindgen = "0.2.130"
+wasip2 = "2.0.1"
 js-sys = "0.3.107"
 web-sys = { version = "0.3.107", features = ["Document", "Element", "HtmlElement", "CssStyleDeclaration", "Window", "Text", "Node", "MouseEvent", "EventTarget", "Event", "WebSocket", "MessageEvent", "console"] }
 criterion = "0.8.2"

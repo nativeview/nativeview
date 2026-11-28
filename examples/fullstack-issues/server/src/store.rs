@@ -175,18 +175,7 @@ impl IssueStore {
     #[must_use]
     pub fn stats(&self) -> WorkspaceStats {
         let guard = self.inner.read().expect("issue store lock poisoned");
-        let mut out = WorkspaceStats::default();
-        for issue in guard.issues.values() {
-            out.total = out.total.saturating_add(1);
-            match issue.state {
-                IssueState::Open => out.open = out.open.saturating_add(1),
-                IssueState::InProgress => out.in_progress = out.in_progress.saturating_add(1),
-                IssueState::Closed => out.closed = out.closed.saturating_add(1),
-                IssueState::Unknown(_) => {}
-            }
-            out.total_comments = out.total_comments.saturating_add(issue.comment_count);
-        }
-        out
+        WorkspaceStats::from_issues(guard.issues.values())
     }
 
     pub fn list(&self, filter: &IssueFilter) -> Vec<Issue> {
