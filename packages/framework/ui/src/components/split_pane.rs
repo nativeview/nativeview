@@ -247,15 +247,16 @@ pub fn SplitPane(
                     }
                     let axis = if is_horiz { d.x } else { d.y };
                     let total_delta = axis - cur.start_axis_pos;
+                    let next_max_excursion = cur.max_excursion.max(total_delta.abs());
                     drag.set(SplitDragState {
                         dragging: true,
                         start_axis_pos: cur.start_axis_pos,
                         start_primary_px: cur.start_primary_px,
                         started_collapsed: cur.started_collapsed,
-                        max_excursion: cur.max_excursion.max(total_delta.abs()),
+                        max_excursion: next_max_excursion,
                         suppress_next_press: false,
                     });
-                    if cur.started_collapsed && total_delta <= 0.0 {
+                    if next_max_excursion <= 2.0 || (cur.started_collapsed && total_delta <= 0.0) {
                         return;
                     }
                     let target_px = cur.start_primary_px + total_delta;
@@ -265,7 +266,10 @@ pub fn SplitPane(
                         handler.call(state.read().primary_ratio());
                     }
                 },
-                onpointerup: move |_: PointerEvent| {
+                onpointerup: move |ev: PointerEvent| {
+                    if ev.data().button != 0 {
+                        return;
+                    }
                     let cur = *drag.peek();
                     if cur.dragging {
                         drag.set(SplitDragState {

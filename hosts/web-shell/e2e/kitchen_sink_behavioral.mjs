@@ -286,7 +286,19 @@ export async function runKitchenSinkBehavioralSuite({
   if (dayDelta !== 1) {
     throw new Error(`Expected DatePicker ArrowRight to advance by 1 day, got ${dpFocusedBefore} -> ${dpFocusedAfter} (delta=${dayDelta})`);
   }
-  // Outside click light-dismisses DatePicker cleanly.
+  // Click a day cell to select & close, then reopen and verify outside-click light-dismisses.
+  await clickElement(cdp, findByTestId("ks-date-picker-cell-2026-11-18"), "Select DatePicker day");
+  await waitForCondition(
+    cdp,
+    "DatePicker closed after day click",
+    () => document.querySelector('[data-testid="ks-date-picker-trigger"]')?.getAttribute("aria-expanded") === "false"
+  );
+  await clickElement(cdp, findByTestId("ks-date-picker-trigger"), "Reopen DatePicker for outside-click test");
+  await waitForCondition(
+    cdp,
+    "DatePicker reopened in top layer",
+    () => Boolean(document.querySelector('[data-testid="ks-date-picker-dialog"]')?.matches(":popover-open"))
+  );
   await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 10, button: "left", clickCount: 1 });
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 10, y: 10, button: "left", clickCount: 1 });
   await waitForCondition(
@@ -764,12 +776,26 @@ export async function runKitchenSinkBehavioralSuite({
   await waitForCondition(cdp, "Mobile overlays mounted", () => Boolean(document.querySelector('[data-testid="section-overlays"]')));
   await clickElement(cdp, findByTestId("ks-open-dialog"), "Mobile open Dialog");
   await waitForCondition(cdp, "Mobile Dialog open", () => Boolean(document.querySelector('[data-testid="ks-dialog"]')?.matches(":modal")));
+  const mobileDlgRect = await evalJs(
+    cdp,
+    `(() => { const r = document.querySelector('[data-testid="ks-dialog"]')?.getBoundingClientRect(); return r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null; })()`
+  );
+  if (!mobileDlgRect || mobileDlgRect.left < -1 || mobileDlgRect.right > 391 || mobileDlgRect.top < -1 || mobileDlgRect.bottom > 845) {
+    throw new Error(`Mobile Dialog exceeds 390x844 viewport: ${JSON.stringify(mobileDlgRect)}`);
+  }
   await capturePng(cdp, qaDir, "mobile-04b-dialog-open");
   await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await waitForCondition(cdp, "Mobile Dialog closed", () => !document.querySelector('[data-testid="ks-dialog"]'));
 
   await clickElement(cdp, findByTestId("ks-sheet-half"), "Mobile open BottomSheet");
   await waitForCondition(cdp, "Mobile BottomSheet open", () => Boolean(document.querySelector('[data-testid="ks-bottom-sheet"]')?.matches(":modal")));
+  const mobileSheetRect = await evalJs(
+    cdp,
+    `(() => { const r = document.querySelector('[data-testid="ks-bottom-sheet"]')?.getBoundingClientRect(); return r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null; })()`
+  );
+  if (!mobileSheetRect || mobileSheetRect.left < -1 || mobileSheetRect.right > 391 || mobileSheetRect.bottom > 845) {
+    throw new Error(`Mobile BottomSheet exceeds 390x844 viewport: ${JSON.stringify(mobileSheetRect)}`);
+  }
   await capturePng(cdp, qaDir, "mobile-04c-bottomsheet-open");
   await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await waitForCondition(cdp, "Mobile BottomSheet closed", () => !document.querySelector('[data-testid="ks-bottom-sheet"]'));

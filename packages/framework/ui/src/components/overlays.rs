@@ -170,7 +170,11 @@ pub fn Dialog(
         return rsx! {};
     }
 
-    let dialog_id = id.as_deref().unwrap_or(&base_id).to_owned();
+    let dialog_id = id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&base_id)
+        .to_owned();
     let trigger_id = format!("{base_id}-trigger");
     let close_btn_id = format!("{base_id}-close");
     let title_id = title.as_ref().map(|_| format!("{base_id}-title"));

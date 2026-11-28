@@ -383,6 +383,32 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             })
     }
 
+    /// Returns `true` when viewport-space `(x, y)` lies inside open top-layer overlay `ro`,
+    /// incorporating live animated transforms from registered [`SkiaFrameHook`]s.
+    pub fn overlay_contains_point(
+        &self,
+        store: &NodeStore,
+        ro: nve_layout::ResolvedOverlay,
+        x: f32,
+        y: f32,
+    ) -> bool {
+        self.layout_tree
+            .scene()
+            .overlay_contains_point_with_transform(store, ro, x, y, |id, base| {
+                self.frame_hooks.resolve_transform(id, base)
+            })
+    }
+
+    /// Returns `true` when viewport-space `(x, y)` lies inside the live, scroll-clipped visual box
+    /// of the anchor node with `DebugId::id == anchor_id`, incorporating live animated transforms.
+    pub fn anchor_contains_point(&self, store: &NodeStore, anchor_id: &str, x: f32, y: f32) -> bool {
+        self.layout_tree
+            .scene()
+            .anchor_contains_point_with_transform(store, anchor_id, x, y, |id, base| {
+                self.frame_hooks.resolve_transform(id, base)
+            })
+    }
+
     /// Compiles a fresh ground-truth [`DisplayList`] directly from `store` (test oracle only).
     #[cfg(test)]
     pub(crate) fn rebuild_display_list(&mut self, store: &NodeStore) -> &DisplayList {

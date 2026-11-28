@@ -262,11 +262,20 @@ pub fn BottomSheet(
                         );
                     }
                 },
-                onpointerup: move |_: PointerEvent| {
+                onpointerup: move |ev: PointerEvent| {
+                    if ev.data().button != 0 {
+                        return;
+                    }
                     let cur = *drag.peek();
                     if cur.dragging {
                         drag.set(SheetDragState::default());
-                        let outcome = state.write().end_drag(cur.velocity_px_per_sec);
+                        let idle_ms = (monotonic_now_ms() - cur.last_ms).max(0.0);
+                        let release_vel = if idle_ms > 100.0 {
+                            0.0
+                        } else {
+                            cur.velocity_px_per_sec
+                        };
+                        let outcome = state.write().end_drag(release_vel);
                         apply_outcome(outcome);
                     }
                 },

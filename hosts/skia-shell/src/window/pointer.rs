@@ -162,10 +162,11 @@ impl<A: DesktopApp> DesktopSession<A> {
         //   also dismissed on the same pointerdown.
         {
             let store = self.replica.store();
-            let scene = self.replica.backend().layout_tree().scene();
+            let backend = self.replica.backend();
+            let scene = backend.layout_tree().scene();
             for &ro in scene.open_overlays().iter().rev() {
                 let inside_overlay = hit.is_some_and(|h| is_node_within(store, h, ro.node))
-                    || scene.overlay_contains_point(store, ro, x, y);
+                    || backend.overlay_contains_point(store, ro, x, y);
                 if inside_overlay {
                     break;
                 }
@@ -189,7 +190,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                     let on_anchor = store.try_row::<Overlay>(ro.node).is_some_and(|ov| {
                         let aid = ov.anchor_id();
                         hit.is_some_and(|h| is_within_anchor(store, h, aid))
-                            || scene.anchor_contains_point(store, aid, x, y)
+                            || backend.anchor_contains_point(store, aid, x, y)
                     });
                     if !on_anchor {
                         events.push_custom_with_flags(

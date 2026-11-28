@@ -175,7 +175,8 @@ pub fn Tooltip(
                 },
                 onkeydown: move |ev: KeyEvent| {
                     let data = ev.data();
-                    if is_open && matches!(data.key.as_str(), "Escape" | "Esc") {
+                    let cur_open = open.unwrap_or_else(|| *internal_open.peek());
+                    if cur_open && matches!(data.key.as_str(), "Escape" | "Esc") {
                         ev.stop_propagation();
                         trigger_state.set(TooltipTriggerState::default());
                         set_open(false);

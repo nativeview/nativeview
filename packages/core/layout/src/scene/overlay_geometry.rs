@@ -9,6 +9,12 @@ use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::LaidOutScene;
 use super::overlay_scene::{ResolvedOverlay, lookup_anchor_node};
+use super::stacking_style::{SceneStackingStyleSource, StackingStyleSource};
+
+#[inline]
+fn rect_contains(r: LayoutRect, x: f32, y: f32) -> bool {
+    r.width > 0.0 && r.height > 0.0 && x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height
+}
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Returns `true` when viewport-space `(x, y)` lies inside the transform-aware visual box of
@@ -20,10 +26,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         x: f32,
         y: f32,
     ) -> bool {
+        self.overlay_contains_point_with_transform(store, ro, x, y, |_, base| base)
+    }
+
+    /// Like [`Self::overlay_contains_point`], resolving live animated transforms through
+    /// `resolve_transform` (e.g., `SkiaBackend`'s `MotionDriver`).
+    pub fn overlay_contains_point_with_transform(
+        &self,
+        store: &NodeStore,
+        ro: ResolvedOverlay,
+        x: f32,
+        y: f32,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+    ) -> bool {
         if ro.width <= 0.0 || ro.height <= 0.0 || !x.is_finite() || !y.is_finite() {
             return false;
         }
-        let (px, py) = match self.effective_transform(store, ro.node) {
+        let (px, py) = match resolve_transform(ro.node, self.effective_transform(store, ro.node)) {
             Some(tf) if !tf.is_identity() => {
                 let Some(p) = tf.inverse_map_surface_point(
                     x,
@@ -45,8 +64,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             && py <= ro.origin_y + ro.height
     }
 
-    /// Returns `true` when viewport-space `(x, y)` lies inside the visual bounding box of the live
-    /// anchor node whose `DebugId::id` equals `anchor_id`.
+    /// Returns `true` when viewport-space `(x, y)` lies inside the unclipped visual bounding box
+    /// of the live anchor node whose `DebugId::id` equals `anchor_id`.
     pub fn anchor_contains_point(
         &self,
         store: &NodeStore,
@@ -54,20 +73,57 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         x: f32,
         y: f32,
     ) -> bool {
+        self.anchor_contains_point_with_transform(store, anchor_id, x, y, |_, base| base)
+    }
+
+    /// Like [`Self::anchor_contains_point`], resolving live animated transforms and clipping
+    /// against every enclosing scroll/overflow-clipping ancestor so an off-viewport scrolled
+    /// anchor never falsely suppresses Popover light-dismissal.
+    pub fn anchor_contains_point_with_transform(
+        &self,
+        store: &NodeStore,
+        anchor_id: &str,
+        x: f32,
+        y: f32,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+    ) -> bool {
         if anchor_id.is_empty() || !x.is_finite() || !y.is_finite() {
             return false;
         }
         let Some(aid) = lookup_anchor_node(store, self.overlays.anchor_index(), anchor_id) else {
             return false;
         };
-        self.visual_rect_of(store, aid).is_some_and(|r| {
-            r.width > 0.0
-                && r.height > 0.0
-                && x >= r.x
-                && x <= r.x + r.width
-                && y >= r.y
-                && y <= r.y + r.height
-        })
+        let Some(r) = self.visual_rect_of_with_transform(store, aid, &resolve_transform) else {
+            return false;
+        };
+        if !rect_contains(r, x, y) {
+            return false;
+        }
+        let style_src = SceneStackingStyleSource {
+            interaction: &self.interaction,
+            resolve_transform: &resolve_transform,
+        };
+        let mut ancestor = store.parent(aid).filter(|&p| p != aid);
+        for _ in 0..MAX_TREE_DEPTH {
+            let Some(pid) = ancestor else {
+                break;
+            };
+            if !style_src.is_display_contents(store, pid) && style_src.clips_overflow(store, pid) {
+                let Some(clip_r) =
+                    self.visual_rect_of_with_transform(store, pid, &resolve_transform)
+                else {
+                    return false;
+                };
+                if !rect_contains(clip_r, x, y) {
+                    return false;
+                }
+            }
+            if self.overlays.get(pid).is_some() {
+                break;
+            }
+            ancestor = store.parent(pid).filter(|&p| p != pid);
+        }
+        true
     }
 
     /// Computes the visual (scroll-shifted, sticky-clamped, `Transform2D`-mapped,

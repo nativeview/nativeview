@@ -189,11 +189,17 @@ impl BottomSheetState {
         self.set_viewport_height(viewport_height);
         self.dismissible = dismissible;
 
-        let mut sorted = if detents.is_empty() {
-            vec![SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full]
+        const DEFAULT_DETENTS: [SheetDetent; 3] =
+            [SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full];
+        let target_slice = if detents.is_empty() {
+            &DEFAULT_DETENTS[..]
         } else {
-            detents.to_vec()
+            detents
         };
+        if target_slice == self.detents.as_slice() {
+            return;
+        }
+        let mut sorted = target_slice.to_vec();
         sorted.sort_by(|a, b| a.fraction().total_cmp(&b.fraction()));
         sorted.dedup_by(|a, b| (a.fraction() - b.fraction()).abs() <= EPS);
 
@@ -236,6 +242,9 @@ impl BottomSheetState {
             self.min_fraction() * 0.5
         };
         if total_dy > 0.0 && scroll_top >= total_dy {
+            if self.dragging {
+                self.height_fraction = start_fraction.clamp(min_drag_f, max_f);
+            }
             return DragHandoff::InnerScroll { delta_y: total_dy };
         }
         let effective_dy = if total_dy > 0.0 {

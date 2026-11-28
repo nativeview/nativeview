@@ -39,7 +39,12 @@ pub fn Input(
 ) -> Element {
     let theme = use_theme();
 
-    let base_id = use_instance_id("nve-input", id.as_deref().or(test_id.as_deref()));
+    let base_id = use_instance_id(
+        "nve-input",
+        id.as_deref()
+            .filter(|s| !s.is_empty())
+            .or(test_id.as_deref()),
+    );
     let label_id = label.as_ref().map(|_| format!("{base_id}-label"));
     let described_by = if error.is_some() {
         Some(format!("{base_id}-error"))

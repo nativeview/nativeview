@@ -129,7 +129,11 @@ impl MultiBackendHarness {
             self.ascii()
         );
         let node_id = node_id.expect("checked above");
-        let rect = self.headless.layout_of(node_id);
+        let rect = self
+            .headless
+            .scene()
+            .visual_rect_of(self.surface.store(), node_id)
+            .or_else(|| self.headless.layout_of(node_id));
         assert!(rect.is_some(), "missing layout rect for testID='{test_id}'");
         let rect = rect.expect("checked above");
         assert!(

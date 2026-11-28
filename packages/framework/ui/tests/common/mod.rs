@@ -309,7 +309,7 @@ impl UiHarness {
         out
     }
 
-    fn next_ts(&mut self) -> u64 {
+    pub fn next_ts(&mut self) -> u64 {
         self.timestamp_us += 16_000;
         self.timestamp_us
     }
@@ -482,9 +482,23 @@ impl UiHarness {
         buttons: u16,
         captured: bool,
     ) {
+        self.pointer_event_button(tid, kind, x, y, 0, buttons, captured);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn pointer_event_button(
+        &mut self,
+        tid: &str,
+        kind: InteractionEvent,
+        x: f32,
+        y: f32,
+        button: u8,
+        buttons: u16,
+        captured: bool,
+    ) {
         let id = self.find(tid);
         let ts = TimestampUs(self.next_ts());
-        let mut flags = EventFlags::EMPTY.with_pointer_button(0);
+        let mut flags = EventFlags::EMPTY.with_pointer_button(button);
         if captured {
             flags = flags.union(EventFlags::CAPTURE).union(EventFlags::NO_BUBBLE);
         } else if matches!(kind, InteractionEvent::PointerEnter | InteractionEvent::PointerLeave) {

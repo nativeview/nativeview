@@ -80,7 +80,13 @@ pub fn TabsRoot(
     children: Element,
 ) -> Element {
     let initial = value.clone().unwrap_or_else(|| default_value.clone());
-    let prefix = use_instance_id("tabs", id_prefix.as_deref().or(test_id.as_deref()));
+    let prefix = use_instance_id(
+        "tabs",
+        id_prefix
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or(test_id.as_deref()),
+    );
 
     let mut ctx = use_hook(|| {
         let active = Signal::new(initial.clone());

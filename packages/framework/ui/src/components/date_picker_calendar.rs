@@ -305,6 +305,12 @@ pub(crate) fn render_calendar_dialog(
             tab_index: -1,
             nve_table: cal_table,
             nve_style: dialog_style,
+            onkeydown: move |ev: KeyEvent| {
+                if !disabled && matches!(ev.data().key.as_str(), "Escape" | "Esc") {
+                    ev.stop_propagation();
+                    on_close.call(());
+                }
+            },
             onclose: move |_: CustomEvent| {
                 on_close.call(());
             },

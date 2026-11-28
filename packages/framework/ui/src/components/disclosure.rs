@@ -107,8 +107,17 @@ pub fn Disclosure(
         spring.write_unchecked().set_open(is_open);
     }
 
-    let base_id = use_instance_id("nve-disclosure", id.as_deref().or(test_id.as_deref()));
-    let details_id = id.as_deref().unwrap_or(&base_id).to_owned();
+    let base_id = use_instance_id(
+        "nve-disclosure",
+        id.as_deref()
+            .filter(|s| !s.is_empty())
+            .or(test_id.as_deref()),
+    );
+    let details_id = id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&base_id)
+        .to_owned();
     let summary_id = format!("{base_id}-summary");
     let content_id = format!("{base_id}-content");
     let aria_expanded = if is_open { "true" } else { "false" };

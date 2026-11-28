@@ -369,8 +369,36 @@ fn split_pane_and_bottom_sheet_are_drift_free_and_sync_props() {
         Some("0.92"),
         "BottomSheet drag must remain clamped at Full without drift while cursor stays above top"
     );
-    // Uncaptured move with buttons == 0 must end drag cleanly without getting stuck!
-    h.pointer_event("drift-bs-handle", InteractionEvent::PointerMove, 100.0, -20.0, 0, false);
+    // Drag to an intermediate height (between Half=0.50 and Full=0.92), then deliver an uncaptured
+    // move with buttons == 0 -> MUST snap cleanly AND ignore subsequent moves (not stuck dragging!).
+    h.pointer_event("drift-bs-handle", InteractionEvent::PointerMove, 100.0, 260.0, 1, true);
+    let mid_frac = h.raw_str(h.find("drift-bs"), "data-detent-fraction").map(str::to_owned);
+    assert_ne!(mid_frac.as_deref(), Some("0.50"));
+    assert_ne!(mid_frac.as_deref(), Some("0.92"));
+    h.pointer_event("drift-bs-handle", InteractionEvent::PointerMove, 100.0, 260.0, 0, false);
+    let snapped = h.raw_str(h.find("drift-bs"), "data-detent-fraction").map(str::to_owned);
+    assert!(
+        matches!(snapped.as_deref(), Some("0.50" | "0.92")),
+        "uncaptured buttons=0 move must end drag and snap to a detent, got {snapped:?}"
+    );
+    // Subsequent move without PointerDown must be ignored because drag ended.
+    h.pointer_event("drift-bs-handle", InteractionEvent::PointerMove, 100.0, 100.0, 1, true);
+    assert_eq!(
+        h.raw_str(h.find("drift-bs"), "data-detent-fraction"),
+        snapped.as_deref(),
+        "subsequent PointerMove after uncaptured end_drag must not move the sheet"
+    );
+
+    // Chorded non-primary PointerUp (button = 2) mid-drag must NOT abort an active primary drag.
+    h.pointer_event("drift-bs-handle", InteractionEvent::PointerDown, 100.0, 400.0, 1, true);
+    h.pointer_event_button("drift-bs-handle", InteractionEvent::PointerUp, 100.0, 400.0, 2, 1, true);
+    h.pointer_event("drift-bs-handle", InteractionEvent::PointerMove, 100.0, 250.0, 1, true);
+    assert_ne!(
+        h.raw_str(h.find("drift-bs"), "data-detent-fraction"),
+        snapped.as_deref(),
+        "chorded right-button PointerUp must not terminate active primary BottomSheet drag"
+    );
+    h.pointer_event("drift-bs-handle", InteractionEvent::PointerUp, 100.0, 250.0, 0, true);
 
     // Flipping `dismissible` prop to `false` syncs into state so Escape does NOT dismiss.
     h.press("disable-dismiss");
@@ -435,5 +463,144 @@ fn virtual_list_scroll_seq_resets_when_zero_so_one_zero_one_retriggers_jump() {
     assert!(
         h.maybe_find("reset-vl-row-20").is_some(),
         "VirtualList scroll_seq 1 -> 0 -> 1 must re-trigger programmatic scroll jump"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 6. Round-2 regressions: header Escape, collapsed SplitPane jitter, chorded
+//    PointerUp, Tooltip same-batch Escape, empty id fallback, scroll reversal
+// ---------------------------------------------------------------------------
+
+#[component]
+fn Round2UiRegressionApp() -> Element {
+    let mut dlg_open = use_signal(|| true);
+    let today = CalendarDate::new(2026, 6, 15).expect("valid date");
+    rsx! {
+        ThemeProvider {
+            theme: Theme::LIGHT,
+            Col {
+                Dialog {
+                    open: dlg_open(),
+                    id: Some(String::new()),
+                    test_id: Some("r2-outer-dialog".to_owned()),
+                    on_close: move |_| dlg_open.set(false),
+                    DatePicker {
+                        default_open: true,
+                        today: Some(today),
+                        test_id: Some("r2-dp".to_owned()),
+                    }
+                    Disclosure {
+                        id: Some(String::new()),
+                        test_id: Some("r2-disc".to_owned()),
+                        summary: "Details".to_owned(),
+                        text { "Body" }
+                    }
+                    Tooltip {
+                        test_id: Some("r2-tip".to_owned()),
+                        content: "Tip body",
+                        text { "Trigger" }
+                    }
+                }
+                SplitPane {
+                    test_id: Some("r2-sp".to_owned()),
+                    initial_ratio: 0.5,
+                    container_size: 1000.0,
+                    min_primary: SplitBound::Pixels(120.0),
+                    min_secondary: SplitBound::Pixels(120.0),
+                    collapsible: true,
+                    primary: rsx! { text { "P" } },
+                    secondary: rsx! { text { "S" } },
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn round2_header_escape_collapsed_jitter_chorded_up_tooltip_batch_and_empty_id() {
+    let mut h = UiHarness::new(Round2UiRegressionApp);
+
+    // P2-4: empty id: Some("") falls back to non-empty generated base_id on Dialog & Disclosure.
+    assert!(h.raw_str(h.find("r2-outer-dialog"), "id").is_some_and(|s| !s.is_empty()));
+    assert!(h.raw_str(h.find("r2-disc"), "id").is_some_and(|s| !s.is_empty()));
+
+    // P1-1: Escape from DatePicker header prev-month button closes calendar WITHOUT dismissing Dialog.
+    assert!(h.maybe_find("r2-dp-dialog").is_some());
+    h.keydown("r2-dp-prev-month", "Escape", false);
+    assert!(
+        h.maybe_find("r2-dp-dialog").is_none(),
+        "Escape from calendar header button must close DatePicker"
+    );
+    assert!(
+        h.maybe_find("r2-outer-dialog").is_some(),
+        "Escape from calendar header button must stop propagation and not dismiss outer Dialog"
+    );
+
+    // P2-4: Same-batch PointerEnter + Escape on Tooltip closes it and never leaks Escape to Dialog.
+    {
+        let tip_tid = "r2-tip-trigger";
+        let tip_id = h.find(tip_tid);
+        let mut batch = nve_abi::EventBatchBuf::new();
+        let ts1 = nve_abi::TimestampUs(h.next_ts());
+        batch.push_pointer_ex(
+            nve_abi::SurfaceId::ROOT,
+            tip_id,
+            ts1,
+            InteractionEvent::PointerEnter,
+            10.0,
+            10.0,
+            1,
+            0,
+            nve_abi::NVE_POINTER_TYPE_MOUSE,
+            nve_abi::EventFlags::NO_BUBBLE,
+        );
+        h.push_keydown(&mut batch, tip_tid, "Escape", false);
+        h.dispatch(&batch);
+    }
+    assert!(h.maybe_find("r2-tip-bubble").is_none());
+    assert!(
+        h.maybe_find("r2-outer-dialog").is_some(),
+        "same-batch Tooltip PointerEnter + Escape must stop propagation and keep outer Dialog open"
+    );
+
+    // P1-2: Collapsed SplitPane click with <= 2px rightward jitter restores saved 50% ratio.
+    h.press("r2-sp-divider");
+    assert_eq!(h.raw_str(h.find("r2-sp-primary"), "data-collapsed"), Some("true"));
+    h.pointer_event("r2-sp-divider", InteractionEvent::PointerDown, 100.0, 20.0, 1, true);
+    h.pointer_event("r2-sp-divider", InteractionEvent::PointerMove, 101.0, 20.0, 1, true);
+    h.pointer_event("r2-sp-divider", InteractionEvent::PointerUp, 101.0, 20.0, 0, true);
+    h.press("r2-sp-divider");
+    assert_eq!(h.raw_str(h.find("r2-sp-primary"), "data-collapsed"), Some("false"));
+    assert_eq!(
+        h.raw_str(h.find("r2-sp-divider"), "ariaValueNow"),
+        Some("50"),
+        "1px jitter click on collapsed SplitPane must restore saved 50% ratio"
+    );
+
+    // P2-1: Chorded right-button PointerUp mid-drag must not abort active SplitPane primary drag.
+    h.pointer_event("r2-sp-divider", InteractionEvent::PointerDown, 500.0, 20.0, 1, true);
+    h.pointer_event_button("r2-sp-divider", InteractionEvent::PointerUp, 500.0, 20.0, 2, 1, true);
+    h.pointer_event("r2-sp-divider", InteractionEvent::PointerMove, 600.0, 20.0, 1, true);
+    assert_eq!(
+        h.raw_str(h.find("r2-sp-divider"), "ariaValueNow"),
+        Some("60"),
+        "chorded non-primary PointerUp must not abort primary SplitPane drag"
+    );
+    h.pointer_event("r2-sp-divider", InteractionEvent::PointerUp, 600.0, 20.0, 0, true);
+
+    // P2-2: BottomSheetState::set_drag_from_start resets height_fraction when reversing below scroll_top.
+    let mut bs = BottomSheetState::new(
+        vec![SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full],
+        1,
+        800.0,
+    )
+    .with_open(true);
+    let _ = bs.set_drag_from_start(0.5, 200.0, 100.0);
+    assert!(bs.height_fraction() < 0.5);
+    let handoff = bs.set_drag_from_start(0.5, 50.0, 100.0);
+    assert!(matches!(handoff, DragHandoff::InnerScroll { .. }));
+    assert!(
+        (bs.height_fraction() - 0.5).abs() < 1e-4,
+        "reversing total_dy back below inner_scroll_top must reset height_fraction to start_fraction"
     );
 }
