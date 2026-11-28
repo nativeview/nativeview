@@ -405,6 +405,10 @@ void NveWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& nod
   }
   v.scroll = node.scroll;
   v.interaction = node.interaction;
+  v.drag_events = node.drag_drop.events;
+  v.draggable = node.drag_drop.draggable;
+  v.drag_accept = node.drag_drop.accept;
+  v.drop_effect = node.drag_drop.drop_effect;
   v.layout_events = node.layout_events;
   v.modal = node.a11y.modal;
   v.href.assign(node.href);

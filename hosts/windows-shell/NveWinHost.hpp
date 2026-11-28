@@ -142,6 +142,14 @@ class NveWinHost {
                        uint32_t key_code = 0u, bool from_text_input = false);
   /// Scrolls `node_id` to the absolute offset (runtime-clamped) and reports it to the app.
   bool dispatch_scroll(uint32_t node_id, float offset_x, float offset_y);
+  /// Nearest non-disabled drop target at surface `(x, y)` accepting the advertised OS payload.
+  [[nodiscard]] uint32_t drop_target(float x, float y, bool has_files, bool has_text, bool has_uris,
+                                     uint8_t* out_effect = nullptr) const;
+  /// External OS drag entry points (`IDropTarget` delegates here; portable & testable on all OSes).
+  uint8_t external_drag_enter(float x, float y, std::span<const std::string> file_paths, std::string_view text = {});
+  uint8_t external_drag_over(float x, float y);
+  void external_drag_leave();
+  bool external_drop(float x, float y, std::span<const std::string> file_paths, std::string_view text = {});
 
   // --- Surface ------------------------------------------------------------------------------
   void set_surface_size(float width, float height, float scale_factor = 0.0f);
@@ -158,6 +166,7 @@ class NveWinHost {
   [[nodiscard]] std::string last_error() const { return session_->last_error(); }
   [[nodiscard]] uint32_t hovered_node() const noexcept { return hovered_; }
   [[nodiscard]] uint32_t focused_node() const noexcept { return focused_; }
+  [[nodiscard]] uint32_t active_drop_node() const noexcept { return active_drop_node_; }
   [[nodiscard]] host::HostSession& session() noexcept { return *session_; }
 #if defined(_WIN32)
   [[nodiscard]] const DirectWriteTextMeasurer& text_measurer() const noexcept { return measurer_; }
@@ -190,6 +199,11 @@ class NveWinHost {
   uint32_t hovered_ = 0u;
   uint32_t pressed_ = 0u;  // `pointer_down` target
   uint32_t focused_ = 0u;  // logical keyboard / UIA focus target
+  uint32_t active_drop_node_ = 0u;
+  uint32_t drag_session_seq_ = 0u;
+  uint32_t active_drag_session_ = 0u;
+  std::vector<std::string> active_drag_files_;
+  std::string active_drag_text_;
   bool syncing_ = false;
   /// False once destruction began: a pump / dispatch whose event sink destroyed the host stops
   /// before touching it again.

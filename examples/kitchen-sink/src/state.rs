@@ -86,7 +86,7 @@ impl GallerySection {
             Self::Forms => "inputs forms input autofill inputmode otp checkbox switch formstate validation password undoredostack history notes",
             Self::Selection => "selection dates combobox multi tags datepicker daterangepicker calendar locale i18n icu plural currency number rtl",
             Self::Overlays => "overlays feedback dialog modal popover placement positioning dropdown menu tooltip toast bottomsheet detent peek half full",
-            Self::Layout => "layout virtualization splitpane tabs tablist tabtrigger tabpanel virtuallist fenwick 1000 rows keyboardavoidingview",
+            Self::Layout => "layout virtualization splitpane tabs tablist tabtrigger tabpanel virtuallist fenwick 1000 rows keyboardavoidingview drag drop draggable dropzone files",
             Self::Motion => "motion graphics resilience spring snappy gentle bouncy stiff transition reduced canvas draw1 sparkline bar chart errorboundary fallback retry",
         }
     }

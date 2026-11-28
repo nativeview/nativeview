@@ -196,6 +196,8 @@ const _: () = assert!(std::mem::size_of::<NodeChunkMeta>() <= 64);
 #[derive(Debug, Clone, Default)]
 pub struct ChunkArenas {
     pub ops: Vec<LocalPaintOp>,
+    /// Reusable scratch buffer for emitting one chunk's ops before committing in-place or appending.
+    pub(crate) ops_scratch: Vec<LocalPaintOp>,
     pub str_arena: String,
     pub grad_arena: Vec<Option<BackgroundFill>>,
     pub paragraphs: Vec<SceneParagraph>,
@@ -212,6 +214,7 @@ pub struct ChunkArenas {
 impl ChunkArenas {
     pub fn clear(&mut self) {
         self.ops.clear();
+        self.ops_scratch.clear();
         self.str_arena.clear();
         self.grad_arena.clear();
         self.paragraphs.clear();

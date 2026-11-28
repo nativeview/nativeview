@@ -1,0 +1,433 @@
+//! `wasm32` root-delegated HTML5 drag-source listeners (`dragstart`, `drag`, `dragend`),
+//! shared [`DragDomState`], and target-chain helpers (drop target listeners live in
+//! `drag_dom_targets.rs`).
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use nve_abi::{
+    DragDropEvent, DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind,
+    EventFlags, NodeId,
+};
+use nve_tables::tables::{DragDrop, DropEffect};
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::JsCast;
+
+use crate::drag_state::{
+    data_transfer_matches_accept, diff_drag_enter_leave, effect_allowed_web_str, DroppedFileLru,
+    NVE_INTERNAL_DRAG_MIME,
+};
+use crate::events::{collect_ancestors, target_to_element, DomListenerGuard, WebEventState};
+use crate::events_dom::EventSinks;
+
+pub(crate) use crate::drag_dom_targets::attach_drop_targets;
+
+pub(crate) const DRAG_OVER_ATTR: &str = "data-nve-drag-over";
+
+#[derive(Debug, Clone)]
+pub(crate) struct ActiveWebDrag {
+    pub(crate) session_id: DragSessionId,
+    pub(crate) source_node: NodeId,
+    pub(crate) mime: String,
+    pub(crate) data: String,
+    pub(crate) drop_effect: DropEffect,
+    pub(crate) dropped_inside: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct DragDomState {
+    pub(crate) session_seq: Rc<Cell<u32>>,
+    pub(crate) active: Rc<RefCell<Option<ActiveWebDrag>>>,
+    pub(crate) entered: Rc<RefCell<Vec<(NodeId, web_sys::Element)>>>,
+    pub(crate) files: Rc<RefCell<DroppedFileLru<web_sys::File>>>,
+}
+
+impl DragDomState {
+    pub(crate) fn new(files: Rc<RefCell<DroppedFileLru<web_sys::File>>>) -> Self {
+        Self {
+            session_seq: Rc::new(Cell::new(0)),
+            active: Rc::new(RefCell::new(None)),
+            entered: Rc::new(RefCell::new(Vec::new())),
+            files,
+        }
+    }
+
+    pub(crate) fn next_session_id(&self) -> DragSessionId {
+        let next = self.session_seq.get().wrapping_add(1).max(1);
+        self.session_seq.set(next);
+        DragSessionId(next)
+    }
+
+    pub(crate) fn clear_entered_attrs(&self) {
+        let mut entered = self.entered.borrow_mut();
+        for (_, el) in entered.drain(..) {
+            let _ = el.remove_attribute(DRAG_OVER_ATTR);
+        }
+    }
+
+    pub(crate) fn clear_all(&self) {
+        self.clear_entered_attrs();
+        *self.active.borrow_mut() = None;
+    }
+
+    pub(crate) fn prune_removed(&self, store: &nve_store::NodeStore) {
+        let mut entered = self.entered.borrow_mut();
+        entered.retain(|(id, el)| {
+            if store.is_live(*id) {
+                true
+            } else {
+                let _ = el.remove_attribute(DRAG_OVER_ATTR);
+                false
+            }
+        });
+        let mut active = self.active.borrow_mut();
+        if let Some(ref cur) = *active
+            && !store.is_live(cur.source_node)
+        {
+            *active = None;
+        }
+    }
+}
+
+pub(crate) fn on_root(
+    root: &web_sys::Element,
+    name: &'static str,
+    cb: impl Fn(web_sys::Event) + 'static,
+) -> DomListenerGuard {
+    let cb = Closure::<dyn Fn(web_sys::Event)>::new(cb);
+    DomListenerGuard::attach(root.clone().into(), name, false, cb)
+}
+
+#[inline]
+pub(crate) fn drag_flags(de: &web_sys::DragEvent, extra: EventFlags) -> EventFlags {
+    EventFlags::from_modifiers(
+        de.meta_key(),
+        de.ctrl_key(),
+        de.shift_key(),
+        de.alt_key(),
+        false,
+    ) | extra
+}
+
+pub(crate) fn extract_dt_types(dt: &web_sys::DataTransfer) -> (Vec<String>, bool, u32) {
+    let types_arr = dt.types();
+    let mut types = Vec::with_capacity(types_arr.length() as usize);
+    for i in 0..types_arr.length() {
+        if let Some(s) = types_arr.get(i).as_string() {
+            types.push(s);
+        }
+    }
+    let files_len = dt.files().map_or(0, |f| f.length());
+    let items_len = dt.items().length();
+    let has_files = files_len > 0 || types.iter().any(|t| t.eq_ignore_ascii_case("Files"));
+    let count = files_len.max(items_len).max(u32::from(!types.is_empty()));
+    (types, has_files, count)
+}
+
+pub(crate) fn collect_matching_drop_targets(
+    st: &WebEventState,
+    chain: &[(NodeId, web_sys::Element)],
+    is_internal: bool,
+    has_files: bool,
+    dt_types: &[&str],
+) -> Vec<(NodeId, web_sys::Element, DropEffect)> {
+    let mut matched = Vec::new();
+    for (id, el) in chain {
+        if st.is_disabled(*id) {
+            continue;
+        }
+        let meta = st.drag_meta(*id);
+        let accept = meta.accept();
+        let has_listener = st.listens::<DragDrop>(*id, DragDropEvent::DragEnter)
+            || st.listens::<DragDrop>(*id, DragDropEvent::DragOver)
+            || st.listens::<DragDrop>(*id, DragDropEvent::DragLeave)
+            || st.listens::<DragDrop>(*id, DragDropEvent::Drop);
+        let ok = if !accept.is_empty() {
+            data_transfer_matches_accept(accept, is_internal, has_files, dt_types)
+        } else {
+            has_listener
+        };
+        if ok {
+            let eff = match meta.drop_effect() {
+                DropEffect::None => DropEffect::Copy,
+                other => other,
+            };
+            matched.push((*id, el.clone(), eff));
+        }
+    }
+    matched
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn reconcile_drag_entered(
+    sinks: &EventSinks,
+    drag: &DragDomState,
+    de: &web_sys::DragEvent,
+    matched: &[(NodeId, web_sys::Element, DropEffect)],
+    source_kind: DragSourceKind,
+    source_node: NodeId,
+    session_id: DragSessionId,
+    item_count: u32,
+    enter_payload_bytes: &[u8],
+) {
+    let next_ids: Vec<NodeId> = matched.iter().map(|(id, _, _)| *id).collect();
+    let (exited_ids, entered_ids, effect_of_first) = {
+        let mut prev_entries = drag.entered.borrow_mut();
+        let prev_ids: Vec<NodeId> = prev_entries.iter().map(|(id, _)| *id).collect();
+        let (exited, entered) = diff_drag_enter_leave(&prev_ids, &next_ids);
+        if !exited.is_empty() || !entered.is_empty() {
+            for (id, el) in prev_entries.iter() {
+                if exited.contains(id) {
+                    let _ = el.remove_attribute(DRAG_OVER_ATTR);
+                }
+            }
+            for (id, el, _) in matched {
+                if entered.contains(id) {
+                    let _ = el.set_attribute(DRAG_OVER_ATTR, "");
+                }
+            }
+            prev_entries.clear();
+            for (id, el, _) in matched {
+                prev_entries.push((*id, el.clone()));
+            }
+        }
+        let eff = matched.first().map_or(DropEffect::None, |(_, _, e)| *e);
+        (exited, entered, eff)
+    };
+
+    if exited_ids.is_empty() && entered_ids.is_empty() {
+        return;
+    }
+
+    let (emit_leave, emit_enter): (Vec<NodeId>, Vec<NodeId>) = {
+        let st = sinks.state.borrow();
+        (
+            exited_ids
+                .into_iter()
+                .filter(|&id| st.listens::<DragDrop>(id, DragDropEvent::DragLeave))
+                .collect(),
+            entered_ids
+                .into_iter()
+                .filter(|&id| st.listens::<DragDrop>(id, DragDropEvent::DragEnter))
+                .collect(),
+        )
+    };
+    if emit_leave.is_empty() && emit_enter.is_empty() {
+        return;
+    }
+
+    let (x, y) = (de.client_x() as f32, de.client_y() as f32);
+    let flags = drag_flags(de, EventFlags::NO_BUBBLE);
+    let meta = DragEventMeta {
+        session_id,
+        source_kind,
+        drop_effect: effect_of_first.as_u8(),
+        allowed_effects: 0x07,
+        outcome_flags: DragOutcomeFlags::EMPTY,
+        source_node,
+        item_count,
+    };
+    sinks.emit(|q, sid, ts| {
+        for id in emit_leave {
+            q.push_drag_leave(sid, id, ts, x, y, meta, flags);
+        }
+        for id in emit_enter {
+            q.push_drag_enter(sid, id, ts, x, y, meta, flags, enter_payload_bytes);
+        }
+    });
+}
+
+/// Attaches `dragstart` and `dragend` on `root` lazily.
+pub(crate) fn attach_drag_source(
+    root: &web_sys::Element,
+    sinks: &EventSinks,
+    drag: &DragDomState,
+) -> [DomListenerGuard; 2] {
+    [
+        attach_dragstart(root, sinks, drag),
+        attach_dragend(root, sinks, drag),
+    ]
+}
+
+/// Attaches `drag` (`DragMove`) on `root` lazily only when a `DragMove` listener exists.
+pub(crate) fn attach_drag_move(
+    root: &web_sys::Element,
+    sinks: &EventSinks,
+    drag: &DragDomState,
+) -> DomListenerGuard {
+    let sinks = sinks.clone();
+    let drag = drag.clone();
+    on_root(root, "drag", move |ev| {
+        let Some(de) = ev.dyn_ref::<web_sys::DragEvent>() else { return };
+        let Some((session_id, source_node, drop_effect)) = drag
+            .active
+            .borrow()
+            .as_ref()
+            .map(|a| (a.session_id, a.source_node, a.drop_effect))
+        else {
+            return;
+        };
+        if !sinks
+            .state
+            .borrow()
+            .tracker
+            .has_active_of::<DragDrop>(DragDropEvent::DragMove)
+        {
+            return;
+        }
+        let (x, y) = (de.client_x() as f32, de.client_y() as f32);
+        let meta = DragEventMeta {
+            session_id,
+            source_kind: DragSourceKind::Internal,
+            drop_effect: drop_effect.as_u8(),
+            allowed_effects: 0x07,
+            outcome_flags: DragOutcomeFlags::EMPTY,
+            source_node,
+            item_count: 1,
+        };
+        let flags = drag_flags(de, EventFlags::EMPTY);
+        sinks.emit(|q, sid, ts| q.push_drag_move(sid, source_node, ts, x, y, meta, flags));
+    })
+}
+
+fn attach_dragstart(
+    root: &web_sys::Element,
+    sinks: &EventSinks,
+    drag: &DragDomState,
+) -> DomListenerGuard {
+    let r = root.clone();
+    let sinks = sinks.clone();
+    let drag = drag.clone();
+    on_root(root, "dragstart", move |ev| {
+        let Some(de) = ev.dyn_ref::<web_sys::DragEvent>() else { return };
+        let Some(el) = target_to_element(ev.target()) else { return };
+        let chain = collect_ancestors(&el, &r);
+        let picked = {
+            let st = sinks.state.borrow();
+            chain.iter().find_map(|(id, _)| {
+                if st.is_disabled(*id) {
+                    return None;
+                }
+                let meta = st.drag_meta(*id);
+                if meta.is_draggable() || st.listens::<DragDrop>(*id, DragDropEvent::DragStart) {
+                    let (mime, data) = st.drag_payload(*id);
+                    let effect = match meta.drop_effect() {
+                        DropEffect::None => DropEffect::Move,
+                        other => other,
+                    };
+                    Some((*id, mime.to_owned(), data.to_owned(), effect))
+                } else {
+                    None
+                }
+            })
+        };
+        let Some((source_node, mime, data, drop_effect)) = picked else {
+            return;
+        };
+
+        let session_id = drag.next_session_id();
+        if let Some(dt) = de.data_transfer() {
+            dt.set_effect_allowed(effect_allowed_web_str(drop_effect));
+            let _ = dt.set_data(
+                NVE_INTERNAL_DRAG_MIME,
+                &format!("{}:{}", source_node.raw(), mime),
+            );
+            if !mime.is_empty() && !mime.eq_ignore_ascii_case("text/plain") {
+                let _ = dt.set_data(&mime, &data);
+            }
+            let _ = dt.set_data("text/plain", &data);
+        }
+
+        *drag.active.borrow_mut() = Some(ActiveWebDrag {
+            session_id,
+            source_node,
+            mime: mime.clone(),
+            data: data.clone(),
+            drop_effect,
+            dropped_inside: false,
+        });
+
+        let listens = sinks
+            .find(&chain, |st, id| {
+                st.listens::<DragDrop>(id, DragDropEvent::DragStart)
+            })
+            .is_some();
+        if !listens {
+            return;
+        }
+        let payload = DragPayload {
+            mime,
+            text: (!data.is_empty()).then_some(data),
+            uris: Vec::new(),
+            custom: Vec::new(),
+            files: Vec::new(),
+        };
+        let encoded = payload.encode_to_vec_bounded().unwrap_or_default();
+        let (x, y) = (de.client_x() as f32, de.client_y() as f32);
+        let meta = DragEventMeta {
+            session_id,
+            source_kind: DragSourceKind::Internal,
+            drop_effect: drop_effect.as_u8(),
+            allowed_effects: 0x07,
+            outcome_flags: DragOutcomeFlags::EMPTY,
+            source_node,
+            item_count: 1,
+        };
+        let flags = drag_flags(de, EventFlags::EMPTY);
+        sinks.emit(|q, sid, ts| q.push_drag_start(sid, source_node, ts, x, y, meta, flags, &encoded));
+    })
+}
+
+fn attach_dragend(
+    root: &web_sys::Element,
+    sinks: &EventSinks,
+    drag: &DragDomState,
+) -> DomListenerGuard {
+    let r = root.clone();
+    let sinks = sinks.clone();
+    let drag = drag.clone();
+    on_root(root, "dragend", move |ev| {
+        let Some(de) = ev.dyn_ref::<web_sys::DragEvent>() else { return };
+        drag.clear_entered_attrs();
+        let active = drag.active.borrow_mut().take();
+        let (session_id, source_node, dropped_inside) = match active {
+            Some(a) => (a.session_id, a.source_node, a.dropped_inside),
+            None => {
+                let Some(el) = target_to_element(ev.target()) else { return };
+                let chain = collect_ancestors(&el, &r);
+                let Some(&(id, _)) = chain.first() else { return };
+                (DragSessionId(drag.session_seq.get()), id, false)
+            }
+        };
+        let dt_effect = de
+            .data_transfer()
+            .and_then(|dt| DropEffect::parse(&dt.drop_effect()))
+            .unwrap_or(DropEffect::None);
+        let dropped = dropped_inside || dt_effect != DropEffect::None;
+        let outcome = if dropped {
+            DragOutcomeFlags::DROPPED
+        } else {
+            DragOutcomeFlags::CANCELLED
+        };
+        let listens = sinks
+            .state
+            .borrow()
+            .tracker
+            .has_active_of::<DragDrop>(DragDropEvent::DragEnd);
+        if !listens {
+            return;
+        }
+        let (x, y) = (de.client_x() as f32, de.client_y() as f32);
+        let meta = DragEventMeta {
+            session_id,
+            source_kind: DragSourceKind::Internal,
+            drop_effect: dt_effect.as_u8(),
+            allowed_effects: 0x07,
+            outcome_flags: outcome,
+            source_node,
+            item_count: 1,
+        };
+        let flags = drag_flags(de, EventFlags::EMPTY);
+        sinks.emit(|q, sid, ts| q.push_drag_end(sid, source_node, ts, x, y, meta, flags));
+    })
+}

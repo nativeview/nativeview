@@ -10,8 +10,8 @@ use nve_tables::interaction::{
 };
 use nve_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
 use nve_tables::tables::{
-    InputKind, Interaction, Link, PointerCaptureMode, StateRules, StateRulesView, TextInput,
-    is_node_display_none, paint_of_box,
+    DragDrop, DragDropEvent, InputKind, Interaction, Link, PointerCaptureMode, StateRules,
+    StateRulesView, TextInput, is_node_display_none, paint_of_box,
 };
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
@@ -82,15 +82,58 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 || !i.state_rules().is_none()
                 || i.tab_index().is_some()
         });
+        let has_drag = store.try_row::<DragDrop>(id).is_some_and(|d| {
+            d.draggable() || !d.accept().is_empty() || !d.listeners().is_empty()
+        });
         let has_visible_input = store
             .try_row::<TextInput>(id)
             .is_some_and(|t| t.input_kind() != InputKind::Hidden);
-        has_inter || has_visible_input || store.has::<Link>(id) || self.interaction.is_disabled(id)
+        has_inter
+            || has_drag
+            || has_visible_input
+            || store.has::<Link>(id)
+            || self.interaction.is_disabled(id)
+    }
+
+    /// Returns `true` when `id` is an active drop target (non-empty `DragDrop::accept` or any
+    /// drop-target listener).
+    #[inline]
+    pub fn is_drop_target(store: &NodeStore, id: NodeId) -> bool {
+        if !store.is_live(id) || is_node_display_none(store, id) {
+            return false;
+        }
+        store.try_row::<DragDrop>(id).is_some_and(|d| {
+            let l = d.listeners();
+            !d.accept().is_empty()
+                || l.contains(DragDropEvent::DragEnter)
+                || l.contains(DragDropEvent::DragOver)
+                || l.contains(DragDropEvent::DragLeave)
+                || l.contains(DragDropEvent::Drop)
+        })
+    }
+
+    /// Returns `true` when `id` is a live visible draggable source (`DragDrop::draggable == true`).
+    #[inline]
+    pub fn is_draggable_target(store: &NodeStore, id: NodeId) -> bool {
+        if !store.is_live(id) || is_node_display_none(store, id) {
+            return false;
+        }
+        store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable())
     }
 
     /// Hit-tests `(x, y)` in reverse paint order for the deepest interaction-eligible node.
     pub fn hit_test_interaction(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
         self.hit_test_where(store, x, y, |id| self.is_interaction_target(store, id))
+    }
+
+    /// Hit-tests `(x, y)` in reverse paint order for the deepest drop-zone target.
+    pub fn hit_test_drop_zone(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
+        self.hit_test_where(store, x, y, |id| Self::is_drop_target(store, id))
+    }
+
+    /// Hit-tests `(x, y)` in reverse paint order for the deepest draggable source node.
+    pub fn hit_test_draggable(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
+        self.hit_test_where(store, x, y, |id| Self::is_draggable_target(store, id))
     }
 
     fn state_rules_of<'a>(&self, store: &'a NodeStore, id: NodeId) -> StateRulesView<'a> {
@@ -324,6 +367,40 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn pointer_cancel_in_store(&mut self, store: &NodeStore) -> &[NodeId] {
         self.bump_interaction_epoch();
         let _ = self.interaction.pointer_cancel_slice();
+        let dirty = self.interaction.last_dirty();
+        if !dirty.is_empty() {
+            let _ = self
+                .layout
+                .sync_interaction_paragraphs(store, &self.interaction, dirty);
+        }
+        self.interaction.last_dirty()
+    }
+
+    /// Zero-alloc `:drag-over` ancestor-chain update against `store`, syncing inline paragraphs.
+    #[inline]
+    pub fn set_drag_over_in_store(
+        &mut self,
+        store: &NodeStore,
+        target: Option<NodeId>,
+    ) -> &[NodeId] {
+        self.bump_interaction_epoch();
+        let _ = self
+            .interaction
+            .set_drag_over_with(target, |id| store.parent(id));
+        let dirty = self.interaction.last_dirty();
+        if !dirty.is_empty() {
+            let _ = self
+                .layout
+                .sync_interaction_paragraphs(store, &self.interaction, dirty);
+        }
+        self.interaction.last_dirty()
+    }
+
+    /// Zero-alloc `:active` press clear against `store` (used on drag activation).
+    #[inline]
+    pub fn clear_active_in_store(&mut self, store: &NodeStore) -> &[NodeId] {
+        self.bump_interaction_epoch();
+        let _ = self.interaction.clear_active_slice();
         let dirty = self.interaction.last_dirty();
         if !dirty.is_empty() {
             let _ = self

@@ -2951,6 +2951,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "criterion",
+ "js-sys",
  "nve-abi",
  "nve-codec",
  "nve-engine",
@@ -4064,6 +4065,7 @@ dependencies = [
  "bytes",
  "dioxus-core",
  "dioxus-core-macro",
+ "js-sys",
  "nve-abi",
  "nve-backend-web",
  "nve-canvas",

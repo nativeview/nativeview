@@ -31,10 +31,10 @@ pub mod typed_style;
 mod writer;
 
 pub use elements::{
-    ComponentView, CompositionEvent, CompositionEventData, FocusEvent, FocusEventData, KeyEvent,
-    KeyEventData, NveEventData, PointerEvent, PointerEventData, PointerId, PressEvent,
-    PressEventData, RawNveEvent, ScrollEvent, ScrollEventData, SubmitEvent, SubmitEventData,
-    TableEvent, TableEventData, TextEvent, TextEventData,
+    ComponentView, CompositionEvent, CompositionEventData, DragEvent, DragEventData, FocusEvent,
+    FocusEventData, KeyEvent, KeyEventData, NveEventData, PointerEvent, PointerEventData,
+    PointerId, PressEvent, PressEventData, RawNveEvent, ScrollEvent, ScrollEventData, SubmitEvent,
+    SubmitEventData, TableEvent, TableEventData, TextEvent, TextEventData,
 };
 pub use error_boundary::{
     throw_error, throw_ui_error, ui_error, CapturedError, ErrorBoundary, ErrorBoundaryProps,
@@ -53,10 +53,13 @@ pub use nve_tables::media::{
     MediaEnv, MediaPointer, MediaQuery, ResponsiveRule, MEDIA_FLAG_HAS_MAX_WIDTH,
     MEDIA_FLAG_HAS_MIN_WIDTH, MEDIA_FLAG_HAS_REDUCED_MOTION, MEDIA_FLAG_REDUCED_MOTION_VAL,
 };
+pub use nve_abi::{
+    DragFileEntry, DragFileHandle, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind,
+};
 pub use nve_tables::tables::{
-    Alignment, Display, FlexWrap, FontStyle, ImageFit, Overflow, OverflowWrap, Overlay,
-    OverlayFlags, OverlayLayer, OverlayPlacement, PointerCaptureMode, Side, TextAlign,
-    TextDecoration, WhiteSpace, WordBreak,
+    Alignment, Display, DragAcceptMask, DragDrop, DragDropEvent, DropEffect, FlexWrap, FontStyle,
+    ImageFit, Overflow, OverflowWrap, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
+    PointerCaptureMode, Side, TextAlign, TextDecoration, WhiteSpace, WordBreak,
 };
 pub use nve_tables::{LayoutSnapshot, StylePatchExt, VisualSnapshot};
 pub use nve_store::{Length, RowPatch};
@@ -99,7 +102,7 @@ pub use typed_style::{
     PendingStateRule, PendingStylePatch, ShowOn, TypedStyle, NVE_SHOW_ON_ATTR,
     NVE_TYPED_STYLE_ATTR,
 };
-pub use writer::{NveMutationWriter, StoreMutationTx};
+pub use writer::{DropAccept, DropEffectAttr, NveMutationWriter, StoreMutationTx};
 
 /// Alias matching `elements::events::onblur` (`FocusEvent`) so blur listeners share one canonical payload type.
 pub type BlurEventData = FocusEventData;
@@ -123,10 +126,11 @@ pub type CustomEvent = dioxus_core::Event<CustomEventData>;
 pub mod prelude {
     pub use crate::dioxus_elements;
     pub use crate::elements::{
-        events::*, ComponentView, CompositionEvent, CompositionEventData, FocusEvent,
-        FocusEventData, KeyEvent, KeyEventData, NveEventData, PointerEvent, PointerEventData,
-        PointerId, PressEvent, PressEventData, RawNveEvent, ScrollEvent, ScrollEventData,
-        SubmitEvent, SubmitEventData, TableEvent, TableEventData, TextEvent, TextEventData,
+        events::*, ComponentView, CompositionEvent, CompositionEventData, DragEvent, DragEventData,
+        FocusEvent, FocusEventData, KeyEvent, KeyEventData, NveEventData, PointerEvent,
+        PointerEventData, PointerId, PressEvent, PressEventData, RawNveEvent, ScrollEvent,
+        ScrollEventData, SubmitEvent, SubmitEventData, TableEvent, TableEventData, TextEvent,
+        TextEventData,
     };
     pub use crate::error_boundary::{
         throw_error, throw_ui_error, ui_error, CapturedError, ErrorBoundary, ErrorBoundaryProps,
@@ -159,7 +163,11 @@ pub mod prelude {
     pub use crate::use_signal;
     pub use dioxus_signals;
     pub use dioxus_signals::{ReadableExt, Signal, WritableExt};
-    pub use nve_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
+    pub use crate::writer::{DropAccept, DropEffectAttr};
+    pub use nve_abi::{
+        ColorRgba, Dimension, DragFileEntry, DragFileHandle, DragOutcomeFlags, DragPayload,
+        DragSessionId, DragSourceKind, EdgeInsets, FlexAlign, FlexDirection, FlexJustify,
+    };
     pub use nve_tables::interaction::{CursorKind, InteractionState, StateStyleRule};
     pub use nve_tables::layout_ext::{
         GridLine, GridSingleTrack, GridTrack, GridTrackPlacement, GridTrackUnit, LayoutDirection,
@@ -167,9 +175,10 @@ pub mod prelude {
     };
     pub use nve_tables::media::{MediaQuery, ResponsiveRule};
     pub use nve_tables::tables::{
-        AlignSelf, Alignment, Display, FlexWrap, FontStyle, ImageFit, Overflow, OverflowWrap,
-        Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, PointerCaptureMode, Side, TextAlign,
-        TextDecoration, WhiteSpace, WordBreak,
+        AlignSelf, Alignment, Display, DragAcceptMask, DragDrop, DragDropEvent, DropEffect,
+        FlexWrap, FontStyle, ImageFit, Overflow, OverflowWrap, Overlay, OverlayFlags,
+        OverlayLayer, OverlayPlacement, PointerCaptureMode, Side, TextAlign, TextDecoration,
+        WhiteSpace, WordBreak,
     };
     pub use nve_tables::StylePatchExt;
     pub use nve_store::{Length, RowPatch};

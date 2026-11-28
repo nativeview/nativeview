@@ -8,8 +8,9 @@
 //! and TypeScript ABI bindings with zero duplicated spec files.
 
 use crate::event::{
-    InteractionEvent, LayoutEvent, NveEvent, NveEventBatch, RawEventBytes, ScrollEvent,
-    TextInputEvent, EVENT_ABI_CONSTS, EVENT_FLAG_ABI_CONSTS, EVENT_TABLE_ABI_CONSTS,
+    DragDropEvent, InteractionEvent, LayoutEvent, NveEvent, NveEventBatch, RawEventBytes,
+    ScrollEvent, TextInputEvent, DRAG_ABI_CONSTS, EVENT_ABI_CONSTS, EVENT_FLAG_ABI_CONSTS,
+    EVENT_TABLE_ABI_CONSTS,
 };
 use crate::ffi::{
     NveBufferSlice, NveComponentApi, NveDevApi, NveGestureDisposition, NveIntrinsicSize,
@@ -296,6 +297,7 @@ concat_abi_slices!(CORE_CONSTS: [AbiConstDescriptor] = [
     EVENT_ABI_CONSTS,
     EVENT_FLAG_ABI_CONSTS,
     EVENT_TABLE_ABI_CONSTS,
+    DRAG_ABI_CONSTS,
 ]);
 
 const CORE_HANDLE_ALIASES_PRE: &[AbiAliasDescriptor] = &[
@@ -336,6 +338,7 @@ const CORE_ENUMS: &[AbiEnumDescriptor] = &[
     <TextInputEvent as NveEnumSchema>::SCHEMA,
     <ScrollEvent as NveEnumSchema>::SCHEMA,
     <LayoutEvent as NveEnumSchema>::SCHEMA,
+    <DragDropEvent as NveEnumSchema>::SCHEMA,
     <NveHostStatus as NveEnumSchema>::SCHEMA,
     <NveModStatus as NveEnumSchema>::SCHEMA,
 ];

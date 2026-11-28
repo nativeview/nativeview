@@ -1,10 +1,14 @@
 //! Direct typed keyboard/pointer/input event routing, CJK IME composition guards, and
 //! refcounted lazy single-root `wasm32` DOM event delegation backed by [`SurfaceEventTracker`].
 
+use nve_abi::hash::HashMap;
 use nve_abi::{EventFlags, EventId, InteractionEvent, NodeId};
-use nve_tables::tables::{Interaction, Layout, Link, PointerCaptureMode, Scroll, TextInput};
+use nve_tables::tables::{
+    DragDrop, Interaction, Layout, Link, PointerCaptureMode, Scroll, TextInput,
+};
 use nve_store::{ChangeSet, HasEvents, NodeStore, SurfaceEventTracker, TableSlot};
 
+use crate::drag_state::DragNodeMeta;
 pub use crate::input_attrs::{ImeCompositionGuard, InputSyncTracker, IME_PROCESS_KEY_CODE};
 
 #[cfg(target_arch = "wasm32")]
@@ -32,13 +36,17 @@ pub const NODE_KIND_CAPTURE_PRIMARY: u8 = 1 << 2;
 /// Dense node-kind flag: node carries `Interaction::disabled() == true`.
 pub const NODE_KIND_DISABLED: u8 = 1 << 3;
 
-/// Per-surface event subscription tracker + dense node-index kind flags (zero `HashMap`).
+/// Per-surface event subscription tracker + dense node-index kind flags.
 #[derive(Debug, Clone)]
 pub struct WebEventState {
     pub tracker: SurfaceEventTracker,
     pub node_kinds: Vec<u8>,
+    pub drag_meta: Vec<DragNodeMeta>,
+    pub drag_payloads: HashMap<NodeId, (String, String)>,
     pub input_count: u32,
     pub capture_count: u32,
+    pub draggable_count: u32,
+    pub drop_target_count: u32,
 }
 
 impl Default for WebEventState {
@@ -54,11 +62,16 @@ impl WebEventState {
         tracker.track::<TextInput>();
         tracker.track::<Scroll>();
         tracker.track::<Layout>();
+        tracker.track::<DragDrop>();
         Self {
             tracker,
             node_kinds: Vec::new(),
+            drag_meta: Vec::new(),
+            drag_payloads: HashMap::default(),
             input_count: 0,
             capture_count: 0,
+            draggable_count: 0,
+            drop_target_count: 0,
         }
     }
 
@@ -80,6 +93,26 @@ impl WebEventState {
     #[inline]
     pub fn is_disabled(&self, id: NodeId) -> bool {
         (self.node_kinds.get(id.index()).copied().unwrap_or(0) & NODE_KIND_DISABLED) != 0
+    }
+
+    #[inline]
+    pub fn drag_meta(&self, id: NodeId) -> DragNodeMeta {
+        self.drag_meta
+            .get(id.index())
+            .copied()
+            .unwrap_or(DragNodeMeta::EMPTY)
+    }
+
+    #[inline]
+    pub fn is_draggable(&self, id: NodeId) -> bool {
+        self.drag_meta(id).is_draggable()
+    }
+
+    #[inline]
+    pub fn drag_payload(&self, id: NodeId) -> (&str, &str) {
+        self.drag_payloads
+            .get(&id)
+            .map_or(("", ""), |(m, d)| (m.as_str(), d.as_str()))
     }
 
     #[inline]
@@ -105,6 +138,17 @@ impl WebEventState {
                 }
                 self.node_kinds[idx] = 0;
             }
+            if idx < self.drag_meta.len() {
+                let prev = self.drag_meta[idx];
+                if prev.is_draggable() {
+                    self.draggable_count = self.draggable_count.saturating_sub(1);
+                }
+                if prev.is_drop_target() {
+                    self.drop_target_count = self.drop_target_count.saturating_sub(1);
+                }
+                self.drag_meta[idx] = DragNodeMeta::EMPTY;
+            }
+            self.drag_payloads.remove(&removed);
         }
         for &id in changes.created.iter().chain(changes.touched.iter()) {
             if !store.is_live(id) {
@@ -147,6 +191,55 @@ impl WebEventState {
                     _ => {}
                 }
             }
+            let next_drag = if let Some(dd) = store.try_row::<DragDrop>(id) {
+                let mime = dd.drag_mime();
+                let data = dd.drag_data();
+                if mime.is_empty() && data.is_empty() {
+                    self.drag_payloads.remove(&id);
+                } else {
+                    match self.drag_payloads.get_mut(&id) {
+                        Some((m, d)) => {
+                            if m != mime {
+                                m.clear();
+                                m.push_str(mime);
+                            }
+                            if d != data {
+                                d.clear();
+                                d.push_str(data);
+                            }
+                        }
+                        None => {
+                            self.drag_payloads
+                                .insert(id, (mime.to_owned(), data.to_owned()));
+                        }
+                    }
+                }
+                DragNodeMeta::from_parts(dd.draggable(), dd.accept(), dd.drop_effect())
+            } else {
+                self.drag_payloads.remove(&id);
+                DragNodeMeta::EMPTY
+            };
+            let prev_drag = self.drag_meta.get(idx).copied().unwrap_or(DragNodeMeta::EMPTY);
+            if prev_drag != next_drag {
+                if !next_drag.is_empty() && idx >= self.drag_meta.len() {
+                    self.drag_meta.resize(idx + 1, DragNodeMeta::EMPTY);
+                }
+                if idx < self.drag_meta.len() {
+                    self.drag_meta[idx] = next_drag;
+                }
+                match (prev_drag.is_draggable(), next_drag.is_draggable()) {
+                    (false, true) => self.draggable_count += 1,
+                    (true, false) => self.draggable_count = self.draggable_count.saturating_sub(1),
+                    _ => {}
+                }
+                match (prev_drag.is_drop_target(), next_drag.is_drop_target()) {
+                    (false, true) => self.drop_target_count += 1,
+                    (true, false) => {
+                        self.drop_target_count = self.drop_target_count.saturating_sub(1);
+                    }
+                    _ => {}
+                }
+            }
         }
         self.tracker.sync(store, changes, on_transition);
     }
@@ -154,8 +247,12 @@ impl WebEventState {
     pub fn reset(&mut self) {
         self.tracker.reset();
         self.node_kinds.fill(0);
+        self.drag_meta.fill(DragNodeMeta::EMPTY);
+        self.drag_payloads.clear();
         self.input_count = 0;
         self.capture_count = 0;
+        self.draggable_count = 0;
+        self.drop_target_count = 0;
     }
 }
 

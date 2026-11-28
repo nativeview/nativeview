@@ -98,6 +98,7 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) pointer_buttons: u16,
     pub(super) modifiers: winit::keyboard::ModifiersState,
     pub(super) dragging_text_node: Option<NodeId>,
+    pub(super) drag: super::drag::DragSession,
     pub(super) picker_suppress_up: bool,
     pub(super) last_click_time: Option<Instant>,
     pub(super) last_click_pos: (f32, f32),
@@ -201,6 +202,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             pointer_buttons: 0,
             modifiers: winit::keyboard::ModifiersState::empty(),
             dragging_text_node: None,
+            drag: super::drag::DragSession::default(),
             picker_suppress_up: false,
             last_click_time: None,
             last_click_pos: (0.0, 0.0),
@@ -246,7 +248,9 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     pub fn active_cursor(&self) -> CursorKind {
-        self.replica.backend().current_cursor(self.replica.store())
+        self.drag
+            .active_cursor()
+            .unwrap_or_else(|| self.replica.backend().current_cursor(self.replica.store()))
     }
 
     pub fn pixel_buffer(&self) -> &PixelBuffer {
@@ -396,9 +400,10 @@ impl<A: DesktopApp> DesktopSession<A> {
     ) -> Result<FrameTelemetry, GpuSurfaceError> {
         self.prepare_inspector_overlays();
         let hud = self.show_hud.then_some(self.status_banner.as_deref()).flatten();
+        let ghost = self.drag.ghost_overlay();
         let (store, backend) = self.replica.store_and_backend_mut();
         let (scene, inspector, registry, events) = backend.scene_and_inspector_parts_mut();
-        let overlays = nve_backend_skia::FrameDebugOverlays::new(hud, inspector);
+        let overlays = nve_backend_skia::FrameDebugOverlays::new(hud, inspector).with_drag_ghost(ghost);
         let telemetry = swapchain.execute_scene_with_debug_overlays(
             scene, self.viewport.scale_factor, self.clear_color, overlays,
             Some((store, registry, events)),
@@ -532,9 +537,10 @@ impl<A: DesktopApp> DesktopSession<A> {
             if let Some(surface) = self.gpu_surface.as_mut() {
                 let pw = self.pixel_buffer.width();
                 let ph = self.pixel_buffer.height();
+                let ghost = self.drag.ghost_overlay();
                 let (store, backend) = self.replica.store_and_backend_mut();
                 let (scene, inspector, registry, events) = backend.scene_and_inspector_parts_mut();
-                let overlays = nve_backend_skia::FrameDebugOverlays::inspector(inspector);
+                let overlays = nve_backend_skia::FrameDebugOverlays::inspector(inspector).with_drag_ghost(ghost);
                 let ok = surface.resize(pw, ph).is_ok()
                     && surface.render_scene_cached_with_overlays(
                         scene, self.viewport.scale_factor, self.clear_color, overlays,

@@ -188,6 +188,10 @@ impl CpuSkiaSurface {
             self.renderer
                 .paint_inspector_overlays(canvas, scale_factor, inspector);
         }
+        if let Some(ghost) = overlays.drag_ghost {
+            self.renderer
+                .paint_inspector_overlays(canvas, scale_factor, ghost);
+        }
         if let Some(banner) = overlays.hud_banner {
             self.renderer.paint_hud_banner(canvas, scale_factor, banner);
         }
@@ -376,6 +380,10 @@ impl GpuFramePresenter for CpuSkiaSurface {
         if let Some(inspector) = overlays.inspector {
             self.renderer
                 .paint_inspector_overlays(canvas, scale_factor, inspector);
+        }
+        if let Some(ghost) = overlays.drag_ghost {
+            self.renderer
+                .paint_inspector_overlays(canvas, scale_factor, ghost);
         }
         if let Some(banner) = overlays.hud_banner {
             self.renderer.paint_hud_banner(canvas, scale_factor, banner);

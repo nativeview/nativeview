@@ -26,6 +26,8 @@ pub fn cursor_kind_to_winit(kind: CursorKind) -> CursorIcon {
         CursorKind::Crosshair => CursorIcon::Crosshair,
         CursorKind::Progress => CursorIcon::Progress,
         CursorKind::Wait => CursorIcon::Wait,
+        CursorKind::Copy => CursorIcon::Copy,
+        CursorKind::Alias => CursorIcon::Alias,
     }
 }
 

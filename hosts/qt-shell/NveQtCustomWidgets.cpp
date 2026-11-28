@@ -2,15 +2,24 @@
 // sibling, and the two text inputs.
 #include "NveQtWidgetInternal.hpp"
 
+#include <nve/host/drag_events.hpp>
+
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QFocusEvent>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPointer>
 #include <QRegion>
+#include <QUrl>
 
 #include <algorithm>
+#include <utility>
 
 namespace nve::qt {
 
@@ -23,6 +32,30 @@ const NodeSemantics& no_semantics() {
 
 bool wants(const QtNodeView* view, NveInteractionEvent kind) noexcept {
   return view != nullptr && !view->sem.disabled && (view->interaction_events & host::event_set_bit(kind)) != 0u;
+}
+
+void extract_qt_mime(const QMimeData* mime, std::vector<std::string>& paths, std::string& text) {
+  paths.clear();
+  text.clear();
+  if (mime == nullptr) return;
+  if (mime->hasUrls()) {
+    for (const QUrl& u : mime->urls()) {
+      if (u.isLocalFile()) {
+        const std::string local = u.toLocalFile().toStdString();
+        if (!local.empty()) paths.push_back(local);
+      }
+    }
+  }
+  if (mime->hasText()) text = mime->text().toStdString();
+}
+
+Qt::DropAction qt_drop_action(uint8_t drop_effect) noexcept {
+  switch (host::effective_drop_effect(drop_effect)) {
+    case NVE_DROP_EFFECT_MOVE: return Qt::MoveAction;
+    case NVE_DROP_EFFECT_LINK: return Qt::LinkAction;
+    case NVE_DROP_EFFECT_COPY: return Qt::CopyAction;
+    default: return Qt::IgnoreAction;
+  }
 }
 
 }  // namespace
@@ -150,6 +183,90 @@ void NveQtNodeWidget::keyReleaseEvent(QKeyEvent* event) {
   if (view_ != nullptr) view_key(view_, NVE_INTERACTION_EVENT_KEY_UP, *event, false);
   if (self.isNull()) return;
   QWidget::keyReleaseEvent(event);
+}
+
+void NveQtNodeWidget::dragEnterEvent(QDragEnterEvent* event) {
+  if (view_ == nullptr || view_->sem.disabled) {
+    event->ignore();
+    return;
+  }
+  std::vector<std::string> paths;
+  std::string text;
+  extract_qt_mime(event->mimeData(), paths, text);
+  const bool has_files = !paths.empty();
+  const bool has_text = !text.empty();
+  if (!host::drag_accepts_external_drop(view_->drag_accept, view_->drag_events, has_files, has_text, has_files)) {
+    event->ignore();
+    return;
+  }
+  const uint8_t eff = host::effective_drop_effect(view_->drop_effect);
+  view_->drag_session_id = view_->host->next_drag_session_id();
+  event->setDropAction(qt_drop_action(eff));
+  event->accept();
+  const QPointF p = event->position();
+  const QPointer<NveQtNodeWidget> self(this);
+  (void)view_->host->dispatch_external_drag(view_->id, NVE_DRAG_DROP_EVENT_DRAG_ENTER, static_cast<float>(p.x()),
+                                            static_cast<float>(p.y()), view_->drag_session_id, eff, paths, text);
+  (void)self;
+}
+
+void NveQtNodeWidget::dragMoveEvent(QDragMoveEvent* event) {
+  if (view_ == nullptr || view_->sem.disabled) {
+    event->ignore();
+    return;
+  }
+  const QMimeData* mime = event->mimeData();
+  const bool has_files = mime != nullptr && mime->hasUrls();
+  const bool has_text = mime != nullptr && mime->hasText();
+  if (!host::drag_accepts_external_drop(view_->drag_accept, view_->drag_events, has_files, has_text, has_files)) {
+    event->ignore();
+    return;
+  }
+  const uint8_t eff = host::effective_drop_effect(view_->drop_effect);
+  if (view_->drag_session_id == 0u) view_->drag_session_id = view_->host->next_drag_session_id();
+  event->setDropAction(qt_drop_action(eff));
+  event->accept();
+  const QPointF p = event->position();
+  const QPointer<NveQtNodeWidget> self(this);
+  (void)view_->host->dispatch_external_drag(view_->id, NVE_DRAG_DROP_EVENT_DRAG_OVER, static_cast<float>(p.x()),
+                                            static_cast<float>(p.y()), view_->drag_session_id, eff, {});
+  (void)self;
+}
+
+void NveQtNodeWidget::dragLeaveEvent(QDragLeaveEvent* event) {
+  event->accept();
+  if (view_ == nullptr || view_->drag_session_id == 0u) return;
+  const uint32_t sid = std::exchange(view_->drag_session_id, 0u);
+  const QPointer<NveQtNodeWidget> self(this);
+  (void)view_->host->dispatch_external_drag(view_->id, NVE_DRAG_DROP_EVENT_DRAG_LEAVE, -1.0f, -1.0f, sid,
+                                            NVE_DROP_EFFECT_NONE, {});
+  (void)self;
+}
+
+void NveQtNodeWidget::dropEvent(QDropEvent* event) {
+  if (view_ == nullptr || view_->sem.disabled) {
+    event->ignore();
+    return;
+  }
+  std::vector<std::string> paths;
+  std::string text;
+  extract_qt_mime(event->mimeData(), paths, text);
+  const bool has_files = !paths.empty();
+  const bool has_text = !text.empty();
+  if (!host::drag_accepts_external_drop(view_->drag_accept, view_->drag_events, has_files, has_text, has_files)) {
+    event->ignore();
+    return;
+  }
+  const uint8_t eff = host::effective_drop_effect(view_->drop_effect);
+  const uint32_t sid =
+      view_->drag_session_id != 0u ? std::exchange(view_->drag_session_id, 0u) : view_->host->next_drag_session_id();
+  event->setDropAction(qt_drop_action(eff));
+  event->accept();
+  const QPointF p = event->position();
+  const QPointer<NveQtNodeWidget> self(this);
+  (void)view_->host->dispatch_external_drag(view_->id, NVE_DRAG_DROP_EVENT_DROP, static_cast<float>(p.x()),
+                                            static_cast<float>(p.y()), sid, eff, paths, text);
+  (void)self;
 }
 
 // --- NveQtShadowWidget -------------------------------------------------------------------------

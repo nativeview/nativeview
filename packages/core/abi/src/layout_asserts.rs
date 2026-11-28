@@ -8,8 +8,8 @@
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::event::{
-    InteractionEvent, LayoutEvent, NveEvent, NveEventBatch, RawEventBytes, ScrollEvent,
-    TextInputEvent, NVE_EVENT_ALIGN, NVE_EVENT_SIZE,
+    DragDropEvent, InteractionEvent, LayoutEvent, NveEvent, NveEventBatch, RawEventBytes,
+    ScrollEvent, TextInputEvent, NVE_EVENT_ALIGN, NVE_EVENT_SIZE,
 };
 use crate::ffi::{NveBufferSlice, NveGestureDisposition, NveIntrinsicSize, NveSizeConstraints};
 use crate::host::{
@@ -47,6 +47,8 @@ const _: () = {
     assert!(align_of::<ScrollEvent>() == 1);
     assert!(size_of::<LayoutEvent>() == 1);
     assert!(align_of::<LayoutEvent>() == 1);
+    assert!(size_of::<DragDropEvent>() == 1);
+    assert!(align_of::<DragDropEvent>() == 1);
     assert!(size_of::<NveHostStatus>() == 4);
     assert!(align_of::<NveHostStatus>() == 4);
     assert!(size_of::<NveValueTag>() == 4);

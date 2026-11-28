@@ -25,6 +25,7 @@
 #include <unordered_map>
 #include <vector>
 
+struct IDropTarget;
 struct IWICImagingFactory;
 struct NveA11yWinHandle;
 struct NveA11yWinAction;
@@ -186,6 +187,7 @@ class NveWinHostWindow {
   void execute_a11y_action(const QueuedA11yAction& action);
   void drain_a11y_actions();
   void destroy_a11y() noexcept;
+  void revoke_drop_target() noexcept;
   void open_link(const std::string& href);
   [[nodiscard]] float dip(int device_px) const noexcept { return static_cast<float>(device_px) / dpi_scale(); }
   [[nodiscard]] RECT outer_rect(int width_dips, int height_dips) const noexcept;
@@ -203,6 +205,8 @@ class NveWinHostWindow {
   std::vector<QueuedA11yAction> a11y_actions_;
   ID2D1Factory* d2d_factory_ = nullptr;
   ID2D1HwndRenderTarget* render_target_ = nullptr;
+  IDropTarget* drop_target_ = nullptr;
+  bool ole_initialized_ = false;
   bool tracking_leave_ = false;
   bool input_sync_posted_ = false;
   std::function<bool(uint32_t)> on_close_request_;

@@ -141,6 +141,10 @@ struct WinNodeVisual {
   WinTextInput input;
   host::ScrollData scroll;
   host::InteractionData interaction;
+  uint32_t drag_events = 0u;  // `NVE_DRAG_DROP_EVENT_SET_*` bits
+  bool draggable = false;
+  uint8_t drag_accept = 0u;   // `NVE_DRAG_ACCEPT_MASK_*` bits
+  uint8_t drop_effect = 0u;   // `NVE_DROP_EFFECT_*`
   uint32_t layout_events = 0u;  // `NVE_LAYOUT_EVENT_SET_*` bits
   bool modal = false;           // `nve.accessibility.modal` (scopes Tab traversal)
   std::string href;
@@ -164,6 +168,9 @@ struct WinNodeVisual {
   }
   [[nodiscard]] bool wants(NveLayoutEvent ev) const noexcept {
     return !interaction.disabled && (layout_events & host::event_set_bit(ev)) != 0u;
+  }
+  [[nodiscard]] bool wants(NveDragDropEvent ev) const noexcept {
+    return !interaction.disabled && (drag_events & host::event_set_bit(ev)) != 0u;
   }
   [[nodiscard]] bool scrollable() const noexcept {
     return kind == host::NodeKind::Scroll || visual.overflow_x >= NVE_OVERFLOW_SCROLL ||

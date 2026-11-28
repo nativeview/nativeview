@@ -163,14 +163,9 @@ impl DesktopWindowHost<PairReplicaClient> {
 }
 
 impl<A: DesktopApp> DesktopWindowHost<A> {
-    pub(crate) fn from_primary_session(
-        options: DesktopPreviewOptions,
-        mut session: DesktopSession<A>,
-    ) -> Self {
+    pub(crate) fn from_primary_session(options: DesktopPreviewOptions, mut session: DesktopSession<A>) -> Self {
         let host_services = SkiaHostServices::new();
-        let _ = session
-            .app_mut()
-            .bind_host_services(Some(Arc::clone(&host_services)));
+        let _ = session.app_mut().bind_host_services(Some(Arc::clone(&host_services)));
         Self::from_primary_session_with_host_services(options, session, host_services)
     }
 
@@ -637,12 +632,11 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
         }
     }
 
-    fn window_event(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        window_id: WindowId,
-        event: WindowEvent,
-    ) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
         self.dispatch_window_event(event_loop, window_id, event);
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        self.flush_pending_os_file_events();
     }
 }

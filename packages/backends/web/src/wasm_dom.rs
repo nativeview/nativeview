@@ -5,8 +5,8 @@
 use crate::css::Keyword;
 use nve_abi::table::effect;
 use nve_tables::tables::{
-    DebugId, Image, ImageSrc, Interaction, Link, LinkRel, LinkTarget, Overlay, PointerCaptureMode,
-    Scroll, StreamBoundary, TextInput, NVE_STREAM_SLOT_ATTR,
+    DebugId, DragDrop, Image, ImageSrc, Interaction, Link, LinkRel, LinkTarget, Overlay,
+    PointerCaptureMode, Scroll, StreamBoundary, TextInput, NVE_STREAM_SLOT_ATTR,
     NVE_STREAM_SLOT_ROLE_ATTR, NVE_SUSPENSE_ATTR,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableStorage};
@@ -49,6 +49,7 @@ impl WebBackend {
         self.programmatic_scroll_guard.borrow_mut().clear();
         self.overlay_anchors.clear();
         self.overlay_anchor_targets.clear();
+        self.dropped_files.borrow_mut().clear();
         if let Some(ref mut delegator) = self.delegated_events {
             delegator.clear_pointer_state();
         }
@@ -595,6 +596,11 @@ impl WebBackend {
             for attr in ["disabled", "aria-disabled", "tabindex", "data-nve-capture", "autofocus"] {
                 let _ = el.remove_attribute(attr);
             }
+        }
+        if store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable()) {
+            let _ = el.set_attribute("draggable", "true");
+        } else {
+            let _ = el.remove_attribute("draggable");
         }
         if id != NodeId::ROOT {
             crate::aria::sync_accessibility_dom_attrs(store, id, el);

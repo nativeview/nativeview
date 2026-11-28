@@ -183,6 +183,11 @@ class NveGtkHost {
   bool dispatch_submit(uint32_t node_id, std::string_view text);
   bool dispatch_focus(uint32_t node_id, bool focused);
   bool dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, float content_width, float content_height);
+  bool dispatch_external_drag(uint32_t node_id, NveDragDropEvent kind, float x, float y, uint32_t session_id,
+                              uint8_t drop_effect, std::span<const std::string> file_paths, std::string_view text = {});
+  bool simulate_external_file_drop(uint32_t node_id, std::span<const std::string> file_paths, float x = 0.0f,
+                                   float y = 0.0f);
+  [[nodiscard]] uint32_t next_drag_session_id() noexcept { return ++drag_session_seq_; }
 
   // --- Surface ------------------------------------------------------------------------------
   void set_surface_size(float width, float height, float scale_factor = 0.0f);
@@ -203,6 +208,7 @@ class NveGtkHost {
   [[nodiscard]] std::vector<GtkWidget*> accessible_relation_targets(uint32_t node_id,
                                                                     GtkAccessibleRelation rel) const;
   [[nodiscard]] GtkWidget* widget_for_node_id(uint32_t node_id) const noexcept;
+  [[nodiscard]] bool has_drop_target_for_node_id(uint32_t node_id) const noexcept;
   [[nodiscard]] GtkIMContext* im_context_for_node_id(uint32_t node_id) const noexcept;
   [[nodiscard]] bool is_composing_node(uint32_t node_id) const noexcept;
   [[nodiscard]] uint32_t focused_node_id() const noexcept { return focused_node_id_; }
@@ -267,6 +273,7 @@ class NveGtkHost {
   void update_scroll(GtkNodeView& view, const host::NodeData& node);
   void update_text_input(GtkNodeView& view, const host::NodeData& node);
   void update_press(GtkNodeView& view, const host::NodeData& node);
+  void update_drag_drop(GtkNodeView& view, const host::NodeData& node);
   void update_scroll_extents();
   void sync_aria_relations();
   void announce_live_region(GtkWidget* widget, const GtkNodeSemantics& before, const GtkNodeSemantics& after,
@@ -338,6 +345,7 @@ class NveGtkHost {
   uint32_t focused_node_id_ = 0u;
   uint32_t pending_blur_id_ = 0u;
   uint32_t pending_compose_end_id_ = 0u;
+  uint32_t drag_session_seq_ = 0u;
   bool relations_dirty_ = false;
   uint64_t live_announcement_count_ = 0u;
   std::string last_live_announcement_;

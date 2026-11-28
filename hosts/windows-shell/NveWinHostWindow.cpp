@@ -5,6 +5,7 @@
 #include <nve_a11y_win.h>
 #include <nve/host/urls.hpp>
 
+#include <ole2.h>
 #include <shellapi.h>
 #include <windowsx.h>
 
@@ -48,6 +49,117 @@ UINT wheel_units(bool horizontal) noexcept {
 
 LONG px(float dips, float scale) noexcept { return static_cast<LONG>(std::lround(dips * scale)); }
 
+DWORD ole_drop_effect(uint8_t effect) noexcept {
+  switch (effect) {
+    case NVE_DROP_EFFECT_COPY: return DROPEFFECT_COPY;
+    case NVE_DROP_EFFECT_MOVE: return DROPEFFECT_MOVE;
+    case NVE_DROP_EFFECT_LINK: return DROPEFFECT_LINK;
+    default: return DROPEFFECT_NONE;
+  }
+}
+
+void extract_data_object(IDataObject* data, std::vector<std::string>& files, std::string& text) {
+  files.clear();
+  text.clear();
+  if (data == nullptr) return;
+  FORMATETC fmt_drop{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+  STGMEDIUM med{};
+  if (SUCCEEDED(data->GetData(&fmt_drop, &med))) {
+    if (med.tymed == TYMED_HGLOBAL && med.hGlobal != nullptr) {
+      if (auto* hdrop = static_cast<HDROP>(::GlobalLock(med.hGlobal))) {
+        const UINT count = ::DragQueryFileW(hdrop, 0xFFFFFFFFu, nullptr, 0u);
+        for (UINT i = 0u; i < count && i < NVE_DRAG_MAX_FILES; ++i) {
+          const UINT len = ::DragQueryFileW(hdrop, i, nullptr, 0u);
+          if (len == 0u) continue;
+          std::wstring buf(len + 1u, L'\0');
+          if (::DragQueryFileW(hdrop, i, buf.data(), len + 1u) > 0u) {
+            buf.resize(len);
+            files.push_back(narrow(buf));
+          }
+        }
+        ::GlobalUnlock(med.hGlobal);
+      }
+    }
+    ::ReleaseStgMedium(&med);
+  }
+  FORMATETC fmt_text{CF_UNICODETEXT, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+  STGMEDIUM med_text{};
+  if (SUCCEEDED(data->GetData(&fmt_text, &med_text))) {
+    if (med_text.tymed == TYMED_HGLOBAL && med_text.hGlobal != nullptr) {
+      if (const auto* wptr = static_cast<const wchar_t*>(::GlobalLock(med_text.hGlobal))) {
+        text = narrow(wptr);
+        ::GlobalUnlock(med_text.hGlobal);
+      }
+    }
+    ::ReleaseStgMedium(&med_text);
+  }
+}
+
+class NveWinDropTarget final : public IDropTarget {
+ public:
+  NveWinDropTarget(HWND hwnd, NveWinHost* host) noexcept : hwnd_(hwnd), host_(host) {}
+  void detach() noexcept {
+    hwnd_ = nullptr;
+    host_ = nullptr;
+  }
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+    if (ppv == nullptr) return E_POINTER;
+    if (riid == IID_IUnknown || riid == IID_IDropTarget) {
+      *ppv = static_cast<IDropTarget*>(this);
+      AddRef();
+      return S_OK;
+    }
+    *ppv = nullptr;
+    return E_NOINTERFACE;
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(ref_.fetch_add(1u, std::memory_order_relaxed) + 1u); }
+  ULONG STDMETHODCALLTYPE Release() override {
+    const ULONG next = static_cast<ULONG>(ref_.fetch_sub(1u, std::memory_order_acq_rel) - 1u);
+    if (next == 0u) delete this;
+    return next;
+  }
+  HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data, DWORD, POINTL pt, DWORD* effect) override {
+    if (host_ == nullptr || hwnd_ == nullptr || effect == nullptr) return E_UNEXPECTED;
+    std::vector<std::string> files;
+    std::string text;
+    extract_data_object(data, files, text);
+    const auto [x, y] = to_dips(pt);
+    *effect = ole_drop_effect(host_->external_drag_enter(x, y, files, text));
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL pt, DWORD* effect) override {
+    if (host_ == nullptr || hwnd_ == nullptr || effect == nullptr) return E_UNEXPECTED;
+    const auto [x, y] = to_dips(pt);
+    *effect = ole_drop_effect(host_->external_drag_over(x, y));
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE DragLeave() override {
+    if (host_ != nullptr) host_->external_drag_leave();
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD, POINTL pt, DWORD* effect) override {
+    if (host_ == nullptr || hwnd_ == nullptr || effect == nullptr) return E_UNEXPECTED;
+    std::vector<std::string> files;
+    std::string text;
+    extract_data_object(data, files, text);
+    const auto [x, y] = to_dips(pt);
+    *effect = host_->external_drop(x, y, files, text) ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+    return S_OK;
+  }
+
+ private:
+  std::pair<float, float> to_dips(POINTL pt) const noexcept {
+    POINT client{pt.x, pt.y};
+    ::ScreenToClient(hwnd_, &client);
+    const UINT dpi = ::GetDpiForWindow(hwnd_);
+    const float scale = dpi > 0u ? static_cast<float>(dpi) / 96.0f : 1.0f;
+    return {static_cast<float>(client.x) / scale, static_cast<float>(client.y) / scale};
+  }
+  std::atomic<uint32_t> ref_{1u};
+  HWND hwnd_ = nullptr;
+  NveWinHost* host_ = nullptr;
+};
+
 }  // namespace
 
 LPCWSTR system_cursor(uint8_t kind) noexcept {
@@ -63,6 +175,8 @@ LPCWSTR system_cursor(uint8_t kind) noexcept {
     case NVE_CURSOR_KIND_CROSSHAIR: return IDC_CROSS;
     case NVE_CURSOR_KIND_PROGRESS: return IDC_APPSTARTING;
     case NVE_CURSOR_KIND_WAIT: return IDC_WAIT;
+    case NVE_CURSOR_KIND_COPY: return IDC_ARROW;
+    case NVE_CURSOR_KIND_ALIAS: return IDC_HAND;
     default: return IDC_ARROW;  // auto / default
   }
 }
@@ -78,11 +192,24 @@ NveWinHostWindow::~NveWinHostWindow() {
     host_->set_on_change({});
     host_->set_on_scene_sync({});
   }
+  revoke_drop_target();
   destroy_a11y();
   inputs_.detach();
   discard_render_target();
   if (hwnd_ != nullptr && ::IsWindow(hwnd_)) ::DestroyWindow(hwnd_);
   if (d2d_factory_ != nullptr) d2d_factory_->Release();
+  if (ole_initialized_) {
+    ::OleUninitialize();
+    ole_initialized_ = false;
+  }
+}
+
+void NveWinHostWindow::revoke_drop_target() noexcept {
+  if (drop_target_ == nullptr) return;
+  static_cast<NveWinDropTarget*>(drop_target_)->detach();
+  if (hwnd_ != nullptr && ::IsWindow(hwnd_)) (void)::RevokeDragDrop(hwnd_);
+  drop_target_->Release();
+  drop_target_ = nullptr;
 }
 
 RECT NveWinHostWindow::outer_rect(int width_dips, int height_dips) const noexcept {
@@ -144,6 +271,17 @@ bool NveWinHostWindow::create(HINSTANCE instance, std::string* error) {
     if (!alive->load(std::memory_order_acquire)) return;
     sync_a11y_now();
   });
+  const HRESULT ole_hr = ::OleInitialize(nullptr);
+  if (ole_hr == S_OK || ole_hr == S_FALSE) {
+    ole_initialized_ = true;
+    auto* target = new NveWinDropTarget(hwnd_, host_.get());
+    if (SUCCEEDED(::RegisterDragDrop(hwnd_, target))) {
+      drop_target_ = target;
+    } else {
+      target->detach();
+      target->Release();
+    }
+  }
   sync_surface_size();
   return true;
 }
@@ -609,6 +747,7 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       wake_hwnd_.store(nullptr, std::memory_order_release);  // later wakes are dropped
       host_->set_on_change({});      // no repaint / overlay resync from here on
       host_->set_on_scene_sync({});  // no UIA sync during teardown
+      revoke_drop_target();          // revoke OLE IDropTarget before destroying HWND
       destroy_a11y();                // detach UIA action callbacks before destroying HWND
       inputs_.detach();              // destroying EDITs raises EN_KILLFOCUS: ignored once detached
       discard_render_target();

@@ -69,6 +69,12 @@ export async function runKitchenSinkBehavioralSuite({
   // =========================================================================
   await capturePng(cdp, qaDir, "desktop-01-overview");
 
+  // [INV:drag-drop-zero-idle-listeners]: Overview mounts zero drag sources or drop targets.
+  const idleDragListeners = await evalJs(cdp, `window.__nveController?.has_any_drag_listeners()`);
+  if (idleDragListeners !== false) {
+    throw new Error(`Expected zero idle drag listeners on Overview, got ${JSON.stringify(idleDragListeners)}`);
+  }
+
   const restBtn = await evalJs(
     cdp,
     `(() => {
@@ -715,12 +721,137 @@ export async function runKitchenSinkBehavioralSuite({
     () => document.querySelector('[data-testid="ks-virtual-list"]')?.scrollTop === 0
   );
 
+  // 5b. Drag & Drop: lazy listeners, internal reorder, nested-child dragleave, external OS multi-file drop
+  const layoutDragAttached = await evalJs(
+    cdp,
+    `({
+      any: window.__nveController?.has_any_drag_listeners(),
+      src: window.__nveController?.has_drag_source_listeners(),
+      dst: window.__nveController?.has_drop_target_listeners(),
+    })`
+  );
+  if (!layoutDragAttached.any || !layoutDragAttached.src || !layoutDragAttached.dst) {
+    throw new Error(`Expected lazy drag source & drop target listeners on Layout, got ${JSON.stringify(layoutDragAttached)}`);
+  }
+
+  // Internal drag Alpha -> slot-2 (Gamma): dragstart -> dragover (preventDefault + data-nve-drag-over) -> drop -> dragend
+  const internalDragResult = await evalJs(
+    cdp,
+    `(() => {
+      const src = document.querySelector('[data-testid="ks-drag-item-Alpha"]');
+      const dst = document.querySelector('[data-testid="ks-drag-slot-2"]');
+      if (!src || !dst) return { ok: false, reason: 'missing drag elements' };
+      const dt = new DataTransfer();
+      src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 20, clientY: 20 }));
+      const overEv = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 200, clientY: 20 });
+      dst.dispatchEvent(overEv);
+      const hasAttrDuringHover = dst.hasAttribute('data-nve-drag-over');
+      const overPrevented = overEv.defaultPrevented;
+      const dropEffect = dt.dropEffect;
+      const dropEv = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 200, clientY: 20 });
+      dst.dispatchEvent(dropEv);
+      const hasAttrAfterDrop = dst.hasAttribute('data-nve-drag-over');
+      src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 200, clientY: 20 }));
+      return { ok: true, hasAttrDuringHover, overPrevented, dropEffect, dropPrevented: dropEv.defaultPrevented, hasAttrAfterDrop };
+    })()`
+  );
+  if (
+    !internalDragResult.ok ||
+    !internalDragResult.overPrevented ||
+    !internalDragResult.hasAttrDuringHover ||
+    !internalDragResult.dropPrevented ||
+    internalDragResult.hasAttrAfterDrop
+  ) {
+    throw new Error(`Internal drag check failed: ${JSON.stringify(internalDragResult)}`);
+  }
+  await waitForCondition(
+    cdp,
+    "Internal drag reordered Alpha after Gamma",
+    () => (document.querySelector('[data-testid="ks-drag-meta"]')?.textContent || "").includes("order=[Beta, Gamma, Alpha]")
+  );
+
+  // Nested-child hover check: entering child label & leaving zone with relatedTarget=child MUST NOT flicker or emit dragleave
+  const nestedHoverResult = await evalJs(
+    cdp,
+    `(() => {
+      const zone = document.querySelector('[data-testid="ks-file-drop-zone"]');
+      const child = document.querySelector('[data-testid="ks-file-drop-child-label"]');
+      const dt = new DataTransfer();
+      dt.items.add(new File(['hello'], 'demo.txt', { type: 'text/plain' }));
+      dt.items.add(new File(['{}'], 'meta.json', { type: 'application/json' }));
+      zone.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 100, clientY: 100 }));
+      const enteredAttr = zone.hasAttribute('data-nve-drag-over');
+      child.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 105, clientY: 105 }));
+      zone.dispatchEvent(new DragEvent('dragleave', { bubbles: true, cancelable: true, dataTransfer: dt, relatedTarget: child, clientX: 105, clientY: 105 }));
+      const retainedAttr = zone.hasAttribute('data-nve-drag-over');
+      const overEv = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 105, clientY: 105 });
+      child.dispatchEvent(overEv);
+      const dropEv = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 105, clientY: 105 });
+      child.dispatchEvent(dropEv);
+      const clearedAttr = !zone.hasAttribute('data-nve-drag-over');
+      return { enteredAttr, retainedAttr, overPrevented: overEv.defaultPrevented, dropPrevented: dropEv.defaultPrevented, clearedAttr };
+    })()`
+  );
+  if (
+    !nestedHoverResult.enteredAttr ||
+    !nestedHoverResult.retainedAttr ||
+    !nestedHoverResult.overPrevented ||
+    !nestedHoverResult.dropPrevented ||
+    !nestedHoverResult.clearedAttr
+  ) {
+    throw new Error(`External multi-file / nested-child drop check failed: ${JSON.stringify(nestedHoverResult)}`);
+  }
+  await waitForCondition(
+    cdp,
+    "External multi-file drop rendered metadata with 0 spurious leaves",
+    () => {
+      const status = document.querySelector('[data-testid="ks-drop-status"]')?.textContent || "";
+      const meta = document.querySelector('[data-testid="ks-drag-meta"]')?.textContent || "";
+      return (
+        status.includes("Files[2]:") &&
+        status.includes("demo.txt (5B, text/plain)") &&
+        status.includes("meta.json (2B, application/json)") &&
+        meta.includes("kind=external") &&
+        meta.includes("leaves=0")
+      );
+    }
+  );
+  // Read sandboxed File handle bytes back via WebAppController.read_dropped_file(handleId)
+  const droppedRead = await evalJs(
+    cdp,
+    `(async () => {
+      const meta = document.querySelector('[data-testid="ks-drag-meta"]')?.textContent || "";
+      const m = meta.match(/handles=\\[([^\\]]+)\\]/);
+      if (!m) return { ok: false, reason: 'missing handles in ' + meta };
+      const handles = m[1].split(',').map((s) => s.trim()).filter(Boolean);
+      if (handles.length !== 2) return { ok: false, reason: 'expected 2 handles, got ' + handles.length };
+      const bytes0 = await window.__nveController.read_dropped_file(BigInt(handles[0]));
+      const bytes1 = await window.__nveController.read_dropped_file(BigInt(handles[1]));
+      const dec = new TextDecoder();
+      return {
+        ok: true,
+        count: window.__nveController.dropped_file_count(),
+        text0: dec.decode(bytes0),
+        text1: dec.decode(bytes1),
+      };
+    })()`
+  );
+  if (!droppedRead.ok || droppedRead.text0 !== "hello" || droppedRead.text1 !== "{}" || droppedRead.count < 2) {
+    throw new Error(`Sandboxed read_dropped_file check failed: ${JSON.stringify(droppedRead)}`);
+  }
+
   // =========================================================================
   // 6. Motion & Responsive Mobile (390x844) QA & zero horizontal overflow
   // =========================================================================
   await clickElement(cdp, findByTestId("ks-nav-motion"), "Navigate to Motion section");
   await waitForCondition(cdp, "Motion section mounted", () => Boolean(document.querySelector('[data-testid="section-motion"]')));
   await capturePng(cdp, qaDir, "desktop-06-motion");
+
+  // [INV:drag-drop-zero-idle-listeners]: Leaving Layout detaches every drag listener cleanly.
+  const postLayoutDragListeners = await evalJs(cdp, `window.__nveController?.has_any_drag_listeners()`);
+  if (postLayoutDragListeners !== false) {
+    throw new Error(`Expected drag listeners to detach after leaving Layout, got ${JSON.stringify(postLayoutDragListeners)}`);
+  }
 
   // Responsive Mobile (390x844) behavioral + zero-overflow + SplitPane + Dialog/BottomSheet
   // checks run UNCONDITIONALLY (only `capturePng` is gated on `qaDir`).

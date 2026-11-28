@@ -257,9 +257,13 @@ impl<A: DesktopApp> DesktopSession<A> {
         if matches!(key, Key::Named(NamedKey::Escape))
             && !is_repeat
             && !ime_composing
-            && self.inspector_escape()
         {
-            return Ok(true);
+            if self.cancel_active_drag()? {
+                return Ok(true);
+            }
+            if self.inspector_escape() {
+                return Ok(true);
+            }
         }
 
         if matches!(key, Key::Named(NamedKey::Tab)) && !meta && !ctrl && !alt

@@ -141,6 +141,9 @@ NodeView node_view(const NodeData &n, const nve::canvas::CanvasData *canvas) {
   }
   const bool link = n.kind == nve::host::NodeKind::Link;
   v.interactive = link || n.wants(NVE_INTERACTION_EVENT_PRESS);
+  v.drag_events = n.drag_drop.events;
+  v.drag_accept = n.drag_drop.accept;
+  v.drop_effect = n.drag_drop.drop_effect;
   if (link) {
     a.role = A11yRole::Link;
   } else if (v.interactive && v.kind == NodeKind::Container) {

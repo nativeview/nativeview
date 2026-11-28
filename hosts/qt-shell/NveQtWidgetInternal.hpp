@@ -80,6 +80,10 @@ class NveQtNodeWidget final : public QWidget, public SemanticsCarrier {
   void focusOutEvent(QFocusEvent* event) override;
   void keyPressEvent(QKeyEvent* event) override;
   void keyReleaseEvent(QKeyEvent* event) override;
+  void dragEnterEvent(QDragEnterEvent* event) override;
+  void dragMoveEvent(QDragMoveEvent* event) override;
+  void dragLeaveEvent(QDragLeaveEvent* event) override;
+  void dropEvent(QDropEvent* event) override;
 
  private:
   void update_mask();
@@ -175,6 +179,10 @@ struct QtNodeView {
   std::string dom_id;
   std::string href;
   uint32_t interaction_events = 0u;
+  uint32_t drag_events = 0u;
+  uint8_t drag_accept = 0u;
+  uint8_t drop_effect = 0u;
+  uint32_t drag_session_id = 0u;
   bool wants_press = false;
   bool hovered = false;
   BoxVisual visual;
@@ -227,6 +235,7 @@ class NveQtWidget::Impl final : public QtHost {
   void on_native_scroll(QtNodeView& view);
   void on_text_edited(QtNodeView& view);
   void on_submit(QtNodeView& view);
+  [[nodiscard]] uint32_t next_drag_session_id() noexcept { return ++drag_session_seq_; }
 
   NveQtWidget* owner_;
   host::SceneTables tables_;
@@ -242,6 +251,7 @@ class NveQtWidget::Impl final : public QtHost {
   QColor root_background_{Qt::transparent};
   uint64_t reconcile_update_count_ = 0u;
   uint64_t reconcile_move_count_ = 0u;
+  uint32_t drag_session_seq_ = 0u;
   bool tearing_down_ = false;
 
  protected:

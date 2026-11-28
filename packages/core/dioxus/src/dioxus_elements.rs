@@ -10,8 +10,12 @@ use core::marker::PhantomData;
 
 use dioxus_core::{Attribute, AttributeValue, Event};
 use nve_abi::table::TableKey;
-use nve_abi::{EventFlags, EventId, EventSet, NveEvent, SurfaceId, TimestampUs};
+use nve_abi::{
+    DragPayload, DragSessionId, DragSourceKind, EventFlags, EventId, EventSet, NveEvent,
+    SurfaceId, TimestampUs,
+};
 use nve_store::{HasEvents, NodeId, NodeRef, NodeStore};
+use nve_tables::tables::DropEffect;
 
 pub type AttributeDescription = (&'static str, Option<&'static str>, bool);
 
@@ -91,6 +95,27 @@ pub struct SubmitEventData {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CompositionEventData {
     pub text: String,
+}
+
+/// Unified internal and external OS drag-and-drop event payload (`ondragstart`, `ondragmove`,
+/// `ondragend`, `ondragenter`, `ondragover`, `ondragleave`, `ondrop`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DragEventData {
+    pub x: f32,
+    pub y: f32,
+    pub session_id: DragSessionId,
+    pub source_kind: DragSourceKind,
+    pub drop_effect: DropEffect,
+    pub allowed_effects: u8,
+    pub dropped: bool,
+    pub cancelled: bool,
+    pub source_node: NodeId,
+    pub item_count: u32,
+    pub payload: DragPayload,
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub meta: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -188,6 +213,7 @@ pub type FocusEvent = Event<FocusEventData>;
 pub type KeyEvent = Event<KeyEventData>;
 pub type SubmitEvent = Event<SubmitEventData>;
 pub type CompositionEvent = Event<CompositionEventData>;
+pub type DragEvent = Event<DragEventData>;
 pub type TableEvent = Event<TableEventData>;
 pub type RawNveEvent = Event<NveEventData>;
 
@@ -268,6 +294,11 @@ macro_rules! define_element {
                 opacity => "opacity",
                 font_size => "font-size",
                 z_index => "z-index",
+                draggable => "draggable",
+                drop_accept => "dropAccept",
+                drop_effect => "dropEffect",
+                drag_mime => "dragMime",
+                drag_data => "dragData",
                 $($( $extra_ident => $extra_name, )*)?
             }
             define_a11y_attrs!();
@@ -407,6 +438,13 @@ rsx_events! {
     oncompositionstart => ("oncompositionstart", CompositionEvent),
     oncompositionupdate => ("oncompositionupdate", CompositionEvent),
     oncompositionend => ("oncompositionend", CompositionEvent),
+    ondragstart => ("ondragstart", DragEvent),
+    ondragmove => ("ondragmove", DragEvent),
+    ondragend => ("ondragend", DragEvent),
+    ondragenter => ("ondragenter", DragEvent),
+    ondragover => ("ondragover", DragEvent),
+    ondragleave => ("ondragleave", DragEvent),
+    ondrop => ("ondrop", DragEvent),
     onlayout => ("onlayout", RawNveEvent),
     ontableevent => ("ontableevent", TableEvent),
     // User/browser-initiated `<dialog>` / `[popover]` closes (bridged by capability plugins).
@@ -419,6 +457,11 @@ pub mod GlobalAttributes {
         nve_style => "nve_style",
         nve_show_on => "nve-show-on",
         nve_table => "nve_table",
+        draggable => "draggable",
+        drop_accept => "dropAccept",
+        drop_effect => "dropEffect",
+        drag_mime => "dragMime",
+        drag_data => "dragData",
     }
     define_a11y_attrs!();
 }

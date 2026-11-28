@@ -233,6 +233,14 @@ impl GpuFramePresenter for SoftwareFramePresenter {
                 self.text_engine.as_ref(),
             );
         }
+        if let Some(ghost) = overlays.drag_ghost {
+            draw_inspector_overlays(
+                &mut self.pixel_buffer,
+                scale,
+                ghost,
+                self.text_engine.as_ref(),
+            );
+        }
         if let Some(banner) = overlays.hud_banner {
             draw_hud_banner(&mut self.pixel_buffer, scale, banner);
         }

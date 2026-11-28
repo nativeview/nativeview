@@ -12,6 +12,11 @@ pub mod aria;
 pub mod css;
 #[cfg(target_arch = "wasm32")]
 mod dom_move;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod drag_dom;
+#[cfg(target_arch = "wasm32")]
+mod drag_dom_targets;
+pub mod drag_state;
 pub mod event_replay;
 pub mod events;
 #[cfg(target_arch = "wasm32")]
@@ -99,6 +104,11 @@ pub use css::{canonical_f32_bits, write_compositor_css, write_store_node_css, NV
 pub use event_replay::{
     drain_valid_pre_hydration_events, pre_hydration_replay_script_tag, push_pre_hydration_event,
     CapturedPreHydrationEvent, PRE_HYDRATION_REPLAY_SCRIPT_TAG,
+};
+pub use drag_state::{
+    data_transfer_matches_accept, diff_drag_enter_leave, parse_uri_list, want_drag_move_listener,
+    want_drag_source_listeners, want_drop_target_listeners, DragNodeMeta, DroppedFileLru,
+    MAX_DROPPED_FILES, NVE_INTERNAL_DRAG_MIME,
 };
 pub use events::{
     find_capture_target_in_chain, is_ancestor_disabled, is_hard_nav_anchor,
@@ -198,6 +208,8 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")]
     pub(crate) delegated_events: Option<events::RootEventDelegator>,
     #[cfg(target_arch = "wasm32")]
+    pub(crate) dropped_files: Rc<RefCell<drag_state::DroppedFileLru<web_sys::File>>>,
+    #[cfg(target_arch = "wasm32")]
     pub(crate) click_interceptors: Rc<RefCell<table_system::ClickInterceptors>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) native_event_bridges: native_events::NativeEventBridges,
@@ -263,6 +275,8 @@ impl WebBackend {
             live_elements: HashMap::default(),
             #[cfg(target_arch = "wasm32")]
             delegated_events: None,
+            #[cfg(target_arch = "wasm32")]
+            dropped_files: Rc::new(RefCell::new(drag_state::DroppedFileLru::new())),
             #[cfg(target_arch = "wasm32")]
             click_interceptors: Rc::default(),
             #[cfg(target_arch = "wasm32")]
@@ -367,6 +381,45 @@ impl WebBackend {
     #[inline]
     pub fn mount_root(&self) -> Option<&web_sys::Element> {
         self.mount_root.as_ref()
+    }
+
+    /// Returns the sandboxed browser `File` registered under `handle_id`, promoting it in the LRU.
+    #[cfg(target_arch = "wasm32")]
+    pub fn dropped_file(&self, handle_id: u64) -> Option<web_sys::File> {
+        self.dropped_files.borrow_mut().get(handle_id).cloned()
+    }
+
+    /// Starts an async `File.arrayBuffer()` read for a dropped file handle (`Promise<ArrayBuffer>`).
+    #[cfg(target_arch = "wasm32")]
+    pub fn read_dropped_file(&self, handle_id: u64) -> Option<js_sys::Promise> {
+        let file = self.dropped_file(handle_id)?;
+        let blob: &web_sys::Blob = file.as_ref();
+        Some(blob.array_buffer())
+    }
+
+    /// Number of currently cached dropped browser `File` handles (bounded to `MAX_DROPPED_FILES`).
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    pub fn dropped_file_count(&self) -> usize {
+        self.dropped_files.borrow().len()
+    }
+
+    /// Returns `true` when lazy drag-source DOM listeners (`dragstart`/`dragend`/`drag`) are attached.
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    pub fn has_drag_source_listeners(&self) -> bool {
+        self.delegated_events
+            .as_ref()
+            .is_some_and(events_dom::RootEventDelegator::has_drag_source_listeners)
+    }
+
+    /// Returns `true` when lazy drop-target DOM listeners (`dragenter`/`dragover`/`dragleave`/`drop`) are attached.
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    pub fn has_drop_target_listeners(&self) -> bool {
+        self.delegated_events
+            .as_ref()
+            .is_some_and(events_dom::RootEventDelegator::has_drop_target_listeners)
     }
 
     #[inline]

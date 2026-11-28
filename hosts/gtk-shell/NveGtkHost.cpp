@@ -1,5 +1,7 @@
 #include "NveGtkInternal.hpp"
 
+#include <nve/host/drag_events.hpp>
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -315,6 +317,42 @@ bool NveGtkHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_
   return dispatch(session_->events().scroll(node_id, offset_x, offset_y, content_width, content_height));
 }
 
+bool NveGtkHost::dispatch_external_drag(uint32_t node_id, NveDragDropEvent kind, float x, float y, uint32_t session_id,
+                                        uint8_t drop_effect, std::span<const std::string> file_paths,
+                                        std::string_view text) {
+  if (syncing_ || node_id == 0u) return false;
+  host::OwnedEvents evs;
+  if (!host::push_external_drag_event(evs, config_.surface_id, node_id, host::EventFactory::now_us(), kind, x, y,
+                                      session_id, drop_effect, file_paths, text)) {
+    return false;
+  }
+  const auto alive = alive_;
+  const bool changed = session_->dispatch(evs);
+  if (!alive->load(std::memory_order_acquire)) return changed;
+  sync_views();
+  return changed;
+}
+
+bool NveGtkHost::simulate_external_file_drop(uint32_t node_id, std::span<const std::string> file_paths, float x,
+                                             float y) {
+  GtkNodeView* const* found = tree_.find(node_id);
+  if (found == nullptr || *found == nullptr) return false;
+  const GtkNodeView& v = **found;
+  if (v.sem.disabled || !host::drag_accepts_external_drop(v.drag_accept, v.drag_events, !file_paths.empty(), false,
+                                                          !file_paths.empty())) {
+    return false;
+  }
+  const uint32_t sid = next_drag_session_id();
+  const uint8_t eff = host::effective_drop_effect(v.drop_effect);
+  const auto alive = alive_;
+  (void)dispatch_external_drag(node_id, NVE_DRAG_DROP_EVENT_DRAG_ENTER, x, y, sid, eff, file_paths);
+  if (!alive->load(std::memory_order_acquire)) return true;
+  (void)dispatch_external_drag(node_id, NVE_DRAG_DROP_EVENT_DRAG_OVER, x, y, sid, eff, {});
+  if (!alive->load(std::memory_order_acquire)) return true;
+  (void)dispatch_external_drag(node_id, NVE_DRAG_DROP_EVENT_DROP, x, y, sid, eff, file_paths);
+  return true;
+}
+
 // --- Surface -----------------------------------------------------------------------------------
 
 void NveGtkHost::set_surface_size(float width, float height, float scale_factor) {
@@ -556,6 +594,11 @@ GtkWidget* NveGtkHost::widget_for_node_id(uint32_t node_id) const noexcept {
   if (host::node_index(node_id) == host::kRootIndex) return root_widget_;
   GtkNodeView* const* v = const_cast<host::RetainedTree<Adapter>&>(tree_).find(node_id);
   return v != nullptr && *v != nullptr ? (*v)->widget : nullptr;
+}
+
+bool NveGtkHost::has_drop_target_for_node_id(uint32_t node_id) const noexcept {
+  GtkNodeView* const* v = const_cast<host::RetainedTree<Adapter>&>(tree_).find(node_id);
+  return v != nullptr && *v != nullptr && (*v)->drop_target != nullptr;
 }
 
 gboolean NveGtkHost::on_tick(GtkWidget*, GdkFrameClock*, gpointer user_data) {

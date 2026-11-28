@@ -1,5 +1,7 @@
 #import "NveAppleComponentHostInternal.h"
 
+#include <nve/host/drag_events.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -363,6 +365,49 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   ev.bytes = RawEventBytes{0u, byteLen};
   const uint8_t *rawBytes = byteLen > 0u ? static_cast<const uint8_t *>(bytes.bytes) : nullptr;
   [self _dispatchBatch:NveEventBatch{&ev, rawBytes, 1u, byteLen}];
+}
+
+- (void)dispatchExternalDragEvent:(NveDragDropEvent)kind
+                           nodeId:(uint32_t)nodeId
+                                x:(float)x
+                                y:(float)y
+                        sessionId:(uint32_t)sessionId
+                       dropEffect:(uint8_t)dropEffect
+                        filePaths:(nullable NSArray<NSString *> *)filePaths
+                             text:(nullable NSString *)text {
+  if (nodeId == 0u) return;
+  if (_reconciling) {
+    NSArray<NSString *> *pathsCopy = [filePaths copy];
+    NSString *textCopy = [text copy];
+    [self _deferToNextTurn:^(NveAppleComponentHost *host) {
+      [host dispatchExternalDragEvent:kind
+                               nodeId:nodeId
+                                    x:x
+                                    y:y
+                            sessionId:sessionId
+                           dropEffect:dropEffect
+                            filePaths:pathsCopy
+                                 text:textCopy];
+    }];
+    return;
+  }
+  const float sx = std::isfinite(x) ? x : 0.0f;
+  const float sy = std::isfinite(y) ? y : 0.0f;
+  std::vector<std::string> paths;
+  if (filePaths != nil && filePaths.count > 0u) {
+    paths.reserve(filePaths.count);
+    for (NSString *p in filePaths) {
+      if (const char *utf8 = p.UTF8String; utf8 != nullptr && *utf8 != '\0') paths.emplace_back(utf8);
+    }
+  }
+  const std::string_view textSv = (text != nil && text.UTF8String != nullptr) ? std::string_view(text.UTF8String)
+                                                                              : std::string_view();
+  nve::host::OwnedEvents evs;
+  if (!nve::host::push_external_drag_event(evs, _surfaceId, nodeId, nve::apple::current_timestamp_us(), kind, sx, sy,
+                                           sessionId, dropEffect, paths, textSv)) {
+    return;
+  }
+  [self _dispatchBatch:evs.batch()];
 }
 
 - (void)_schedulePump {

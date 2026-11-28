@@ -2,6 +2,7 @@
 
 #include "NveQtText.hpp"
 
+#include <nve/host/drag_events.hpp>
 #include <nve/host/urls.hpp>
 
 #include <QDesktopServices>
@@ -383,6 +384,18 @@ bool QtHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, f
 
 bool QtHost::dispatch_pointer(uint32_t node_id, NveInteractionEvent kind, float x, float y) {
   return dispatch(session_->events().pointer(node_id, kind, x, y));
+}
+
+bool QtHost::dispatch_external_drag(uint32_t node_id, NveDragDropEvent kind, float x, float y, uint32_t session_id,
+                                    uint8_t drop_effect, std::span<const std::string> file_paths,
+                                    std::string_view text) {
+  if (syncing_ || node_id == 0u) return false;
+  host::OwnedEvents evs;
+  if (!host::push_external_drag_event(evs, config_.surface_id, node_id, host::EventFactory::now_us(), kind, x, y,
+                                      session_id, drop_effect, file_paths, text)) {
+    return false;
+  }
+  return dispatch(evs.batch());
 }
 
 bool QtHost::activate(uint32_t node_id, bool wants_press, std::string_view href, float x, float y) {

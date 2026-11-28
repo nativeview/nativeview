@@ -82,6 +82,13 @@ pub(crate) struct RootEventDelegator {
     pointer_move: Option<DomListenerGuard>,
     /// `pointerover` + `pointerout` synthesizing non-bubbling `PointerLeave`/`PointerEnter`.
     pointer_hover: Option<[DomListenerGuard; 2]>,
+    drag_state: crate::drag_dom::DragDomState,
+    /// Lazy `dragstart` + `dragend` (attached iff draggable or DragStart/DragEnd listeners exist).
+    drag_source: Option<[DomListenerGuard; 2]>,
+    /// Lazy `drag` listener (attached iff a DragMove listener exists).
+    drag_move: Option<DomListenerGuard>,
+    /// Lazy `dragenter` + `dragover` + `dragleave` + `drop` (attached iff drop zones/listeners exist).
+    drop_target: Option<[DomListenerGuard; 4]>,
 }
 
 /// Attaches `$make` on `false -> true` of `$want`, drops (detaches) it on `true -> false`.
@@ -117,12 +124,27 @@ impl RootEventDelegator {
             pointer_core: None,
             pointer_move: None,
             pointer_hover: None,
+            drag_state: crate::drag_dom::DragDomState::new(Rc::clone(&backend.dropped_files)),
+            drag_source: None,
+            drag_move: None,
+            drop_target: None,
         }
+    }
+
+    #[inline]
+    pub(crate) fn has_drag_source_listeners(&self) -> bool {
+        self.drag_source.is_some() || self.drag_move.is_some()
+    }
+
+    #[inline]
+    pub(crate) fn has_drop_target_listeners(&self) -> bool {
+        self.drop_target.is_some()
     }
 
     pub(crate) fn clear_pointer_state(&mut self) {
         *self.active_capture.borrow_mut() = None;
         self.entered_chain.borrow_mut().clear();
+        self.drag_state.clear_all();
     }
 
     /// Prunes removed or capture-ineligible nodes from `active_capture` and `entered_chain`.
@@ -134,6 +156,7 @@ impl RootEventDelegator {
         st: &WebEventState,
     ) -> Option<(i32, NodeId)> {
         self.entered_chain.borrow_mut().retain(|&id| store.is_live(id));
+        self.drag_state.prune_removed(store);
         let mut cap = self.active_capture.borrow_mut();
         if let Some((pid, cap_id)) = *cap
             && (!store.is_live(cap_id)
@@ -229,6 +252,30 @@ impl RootEventDelegator {
             self.pointer_hover,
             want_pointer_hover,
             crate::pointer_dom::attach_pointer_hover(&self.root, &self.sinks, &self.entered_chain)
+        );
+        let want_drag_source = crate::drag_state::want_drag_source_listeners(st);
+        let want_drag_move = crate::drag_state::want_drag_move_listener(st);
+        let want_drop_target = crate::drag_state::want_drop_target_listeners(st);
+        if !want_drag_source {
+            *self.drag_state.active.borrow_mut() = None;
+        }
+        if !want_drop_target {
+            self.drag_state.clear_entered_attrs();
+        }
+        toggle_slot!(
+            self.drag_source,
+            want_drag_source,
+            crate::drag_dom::attach_drag_source(&self.root, &self.sinks, &self.drag_state)
+        );
+        toggle_slot!(
+            self.drag_move,
+            want_drag_move,
+            crate::drag_dom::attach_drag_move(&self.root, &self.sinks, &self.drag_state)
+        );
+        toggle_slot!(
+            self.drop_target,
+            want_drop_target,
+            crate::drag_dom::attach_drop_targets(&self.root, &self.sinks, &self.drag_state)
         );
     }
 

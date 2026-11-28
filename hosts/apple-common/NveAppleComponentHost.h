@@ -66,6 +66,14 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
                    payload:(nullable const uint32_t *)payloadWords
               payloadCount:(NSUInteger)payloadCount
                      bytes:(nullable NSData *)bytes;
+- (void)dispatchExternalDragEvent:(NveDragDropEvent)kind
+                           nodeId:(uint32_t)nodeId
+                                x:(float)x
+                                y:(float)y
+                        sessionId:(uint32_t)sessionId
+                       dropEffect:(uint8_t)dropEffect
+                        filePaths:(nullable NSArray<NSString *> *)filePaths
+                             text:(nullable NSString *)text;
 
 - (void)updateSurfaceWidth:(float)width height:(float)height scaleFactor:(float)scaleFactor;
 /// Intrinsic size: the laid-out root.

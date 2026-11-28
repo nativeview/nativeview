@@ -4,6 +4,7 @@
 
 mod attributes;
 mod attributes_num;
+mod drag_attrs;
 mod element_map;
 mod identity_attrs;
 mod listeners;
@@ -25,6 +26,8 @@ use nve_tables::tables::{
     TextInput, Typography, VerticalAlign,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore, Transaction};
+
+pub use drag_attrs::{DropAccept, DropEffectAttr};
 
 use crate::hot_patch::{HotPatchIndex, NVE_TEMPLATE_ATTR};
 use crate::typed_style::TypedStyle;

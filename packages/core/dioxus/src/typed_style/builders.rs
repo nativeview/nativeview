@@ -470,6 +470,32 @@ impl TypedStyle {
     }
 
     #[inline]
+    pub fn on_drag_over(self, patch: impl Into<PendingStylePatch>) -> Self {
+        self.on_state(InteractionState::DRAG_OVER, patch)
+    }
+
+    #[inline]
+    pub fn on_drag_over_with(
+        self,
+        build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
+    ) -> Self {
+        self.on_state_with(InteractionState::DRAG_OVER, build)
+    }
+
+    #[inline]
+    pub fn drag_over(self, patch: impl Into<PendingStylePatch>) -> Self {
+        self.on_drag_over(patch)
+    }
+
+    #[inline]
+    pub fn drag_over_with(
+        self,
+        build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
+    ) -> Self {
+        self.on_drag_over_with(build)
+    }
+
+    #[inline]
     pub fn on_disabled_with(
         self,
         build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,

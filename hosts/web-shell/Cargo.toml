@@ -91,6 +91,7 @@ nve-wire = { workspace = true, features = ["client", "server"] }
 tungstenite = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "CloseEvent", "ErrorEvent", "History", "Location", "MediaQueryList", "MutationObserver", "MutationObserverInit", "NodeList", "Performance", "ResizeObserver", "Storage", "VisibilityState"] }
 # Global allocator on wasm32: smaller (-2.5 KB brotli) and faster than std's dlmalloc

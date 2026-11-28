@@ -230,6 +230,35 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
     }
 
+    pub(crate) fn flush_pending_os_file_events(&mut self) {
+        let mut reschedule = false;
+        for sw in self.windows.values_mut() {
+            if !sw.session.has_pending_os_file_events() {
+                continue;
+            }
+            let cursor = super::drag_os::query_macos_cursor_logical(
+                &sw.window,
+                sw.session.viewport().height,
+            );
+            match sw.session.flush_pending_os_file_events(cursor) {
+                Ok(true) => {
+                    let (_, exhausted) = Self::pump_window_async(sw, false);
+                    reschedule |= exhausted;
+                    sw.sync_cursor_state();
+                    if sw.session.has_pending_a11y_dirty() {
+                        sw.sync_a11y_state(false);
+                    }
+                    sw.window.request_redraw();
+                }
+                Ok(false) => sw.sync_cursor_state(),
+                Err(err) => eprintln!("[nve-skia-shell] OS file drop error: {err}"),
+            }
+        }
+        if reschedule {
+            self.host_services.request_frame_wake();
+        }
+    }
+
     pub(crate) fn dispatch_window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -238,6 +267,12 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     ) {
         if let Some(sw) = self.windows.get_mut(&window_id) {
             sw.a11y_adapter.process_event(&sw.window, &event);
+        }
+        if !matches!(
+            event,
+            WindowEvent::HoveredFile(_) | WindowEvent::DroppedFile(_)
+        ) {
+            self.flush_pending_os_file_events();
         }
         match event {
             WindowEvent::CloseRequested => {
@@ -550,6 +585,34 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                         }
                         Ok(false) => {}
                         Err(err) => eprintln!("[nve-skia-shell] IME dispatch error: {err}"),
+                    }
+                }
+                if reschedule {
+                    self.host_services.request_frame_wake();
+                }
+            }
+            WindowEvent::HoveredFile(path) => {
+                if let Some(sw) = self.windows.get_mut(&window_id) {
+                    sw.session.queue_hovered_file(path);
+                }
+            }
+            WindowEvent::DroppedFile(path) => {
+                if let Some(sw) = self.windows.get_mut(&window_id) {
+                    sw.session.queue_dropped_file(path);
+                }
+            }
+            WindowEvent::HoveredFileCancelled => {
+                let mut reschedule = false;
+                if let Some(sw) = self.windows.get_mut(&window_id) {
+                    match sw.session.handle_hovered_file_cancelled() {
+                        Ok(true) => {
+                            let (_, exhausted) = Self::pump_window_async(sw, false);
+                            reschedule = exhausted;
+                            sw.sync_cursor_state();
+                            sw.window.request_redraw();
+                        }
+                        Ok(false) => sw.sync_cursor_state(),
+                        Err(err) => eprintln!("[nve-skia-shell] hovered file cancel error: {err}"),
                     }
                 }
                 if reschedule {

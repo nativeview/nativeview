@@ -129,6 +129,9 @@ struct NodeView {
   std::string text;      // leaf text, or the text-input value
   NSAttributedString * _Nullable attributed_text{nil};  // multi-run / styled paragraph text when present
   bool interactive{false};
+  uint32_t drag_events{0u};
+  uint8_t drag_accept{0u};
+  uint8_t drop_effect{0u};
   uint32_t image_resource{0u};
   ImageResizeMode image_fit{ImageResizeMode::Cover};
   uint32_t image_tint_rgba{0u};

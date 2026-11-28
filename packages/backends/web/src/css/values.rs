@@ -39,6 +39,7 @@ css_keywords! {
         Grab => "grab", Grabbing => "grabbing", NotAllowed => "not-allowed",
         ColResize => "col-resize", RowResize => "row-resize", Move => "move",
         Crosshair => "crosshair", Progress => "progress", Wait => "wait",
+        Copy => "copy", Alias => "alias",
     }
     Display {
         Flex => "flex", None => "none", Grid => "grid", Block => "block",

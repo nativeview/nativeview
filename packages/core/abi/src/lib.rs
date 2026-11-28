@@ -27,12 +27,18 @@ pub mod value;
 
 pub use appearance::{ColorScheme, ContrastLevel};
 pub use event::{
-    EventBatchBuf, EventEnum, EventSet, EventSetIter, EventValidationError, InteractionEvent,
-    LayoutEvent, NveEvent, NveEventBatch, RawEventBytes, ScrollEvent, TextInputEvent,
-    ValidatedEvent, ValidatedEvents, ValidatedEventsIter, NVE_EVENT_ALIGN,
-    NVE_EVENT_INLINE_KEY_CAP, NVE_EVENT_SIZE, NVE_EVENT_WIRE_HEADER_SIZE, NVE_EVENT_WIRE_MAGIC,
-    NVE_EVENT_WIRE_VERSION, NVE_POINTER_TYPE_MOUSE, NVE_POINTER_TYPE_PEN, NVE_POINTER_TYPE_TOUCH,
-    NVE_TABLE_CUSTOM, NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL,
+    drag_event_forbids_payload_bytes, DragDropEvent, DragEventMeta, DragFileEntry, DragFileHandle,
+    DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind, EventBatchBuf, EventEnum,
+    EventSet, EventSetIter, EventValidationError,
+    InteractionEvent, LayoutEvent, NveEvent, NveEventBatch, RawEventBytes, ScrollEvent,
+    TextInputEvent, ValidatedEvent, ValidatedEvents, ValidatedEventsIter, MAX_DRAG_FILES,
+    MAX_DRAG_PAYLOAD_BYTES, NVE_DRAG_MAX_FILES, NVE_DRAG_MAX_PAYLOAD_BYTES,
+    NVE_DRAG_OUTCOME_CANCELLED, NVE_DRAG_OUTCOME_DROPPED, NVE_DRAG_SOURCE_EXTERNAL_OS,
+    NVE_DRAG_SOURCE_INTERNAL, NVE_DROP_EFFECT_COPY, NVE_DROP_EFFECT_LINK, NVE_DROP_EFFECT_MOVE,
+    NVE_DROP_EFFECT_NONE, NVE_EVENT_ALIGN, NVE_EVENT_INLINE_KEY_CAP, NVE_EVENT_SIZE,
+    NVE_EVENT_WIRE_HEADER_SIZE, NVE_EVENT_WIRE_MAGIC, NVE_EVENT_WIRE_VERSION,
+    NVE_POINTER_TYPE_MOUSE, NVE_POINTER_TYPE_PEN, NVE_POINTER_TYPE_TOUCH, NVE_TABLE_CUSTOM,
+    NVE_TABLE_DRAG_DROP, NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL,
     NVE_TABLE_TEXT_INPUT,
 };
 pub use nve_abi_macros::{EventEnum, NveAbi, ReprEnum};

@@ -288,6 +288,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         if self.update_text_click_selection(x, y, next_focus) {
             visual_changed = true;
         }
+        if captured_id.is_none() && self.dragging_text_node.is_none() {
+            self.maybe_begin_pending_drag(x, y);
+        }
 
         self.finalize_input_turn(&events, visual_changed)
     }
@@ -323,6 +326,9 @@ impl<A: DesktopApp> DesktopSession<A> {
                 .and_then(|s| s.hovered_node);
             let next = self.inspector_pick_at(x, y);
             return Ok(next != prev);
+        }
+        if let Some(changed) = self.handle_drag_pointer_move(x, y, modifiers)? {
+            return Ok(changed);
         }
         let captured = self.active_captured_node();
         let mut visual_changed = if captured.is_some() {
@@ -420,6 +426,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// Aborts any active pointer capture, drag, or `:active` state when entering `PICKER_MODE`.
     pub(super) fn cancel_active_pointer_for_picker(&mut self) -> Result<bool, DesktopHostError> {
         self.picker_suppress_up = false;
+        let drag_cancelled = self.cancel_active_drag()?;
         let (x, y) = self.cursor_logical;
         self.dragging_text_node = None;
         self.pointer_buttons = 0;
@@ -448,7 +455,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             );
         }
         self.push_hover_transitions(&mut events, ts, x, y, 0, self.modifiers);
-        self.finalize_input_turn(&events, visual_changed)
+        Ok(self.finalize_input_turn(&events, visual_changed)? || drag_cancelled)
     }
 
     /// Cancels active pointer capture and hover on OS window blur (`WindowEvent::Focused(false)`),
@@ -534,6 +541,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
 
         self.dragging_text_node = None;
+        if let Some(changed) = self.handle_drag_pointer_up(x, y, modifiers)? {
+            return Ok(changed);
+        }
         let hit = self
             .replica
             .backend()

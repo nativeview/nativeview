@@ -25,6 +25,15 @@ typedef NveAppleEventHandler RCTNveMacEventHandler;
 
 @property (nonatomic, weak, nullable) id<RCTNveMacComponentViewDelegate> delegate;
 
+/// External OS drag-and-drop entry points (`<NSDraggingDestination>` delegates here; also testable headlessly).
+- (NSDragOperation)handleExternalDragUpdatedAtPoint:(NSPoint)point
+                                          filePaths:(nullable NSArray<NSString *> *)filePaths
+                                               text:(nullable NSString *)text;
+- (void)handleExternalDragExited;
+- (BOOL)handleExternalDropAtPoint:(NSPoint)point
+                        filePaths:(nullable NSArray<NSString *> *)filePaths
+                             text:(nullable NSString *)text;
+
 @end
 
 NS_ASSUME_NONNULL_END

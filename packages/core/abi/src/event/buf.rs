@@ -120,7 +120,7 @@ impl EventBatchBuf {
         Ok(RawEventBytes::new(ArenaOffset(off), ByteLen(total)))
     }
 
-    fn try_push_sealed(
+    pub(super) fn try_push_sealed(
         &mut self,
         mut ev: NveEvent,
         data: &[u8],

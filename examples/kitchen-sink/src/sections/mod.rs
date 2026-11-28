@@ -1,5 +1,6 @@
 //! Modular Kitchen Sink gallery sections.
 
+pub mod drag_drop;
 pub mod forms;
 pub mod layout;
 pub mod motion;

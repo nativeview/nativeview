@@ -4,7 +4,7 @@ use crate::css::Keyword;
 use core::fmt::Write as _;
 
 use nve_tables::tables::{
-    DebugId, Image, ImageSrc, Interaction, Layout, Link, LinkRel, LinkTarget, Overlay,
+    DebugId, DragDrop, Image, ImageSrc, Interaction, Layout, Link, LinkRel, LinkTarget, Overlay,
     OverlayFlags, PointerCaptureMode, Scroll, StreamBoundary, TextContent, TextInput, Transform,
     Visibility, Visual, NVE_STREAM_SLOT_ATTR, NVE_STREAM_SLOT_ROLE_ATTR, NVE_SUSPENSE_ATTR,
 };
@@ -174,6 +174,9 @@ pub(crate) fn write_core_ssr_attrs(store: &NodeStore, id: NodeId, tag: &str, out
         if !inter.disabled() && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown {
             write_attr("data-nve-capture", "primary", out);
         }
+    }
+    if store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable()) {
+        write_attr("draggable", "true", out);
     }
     if let Some(ov) = store.try_row::<Overlay>(id) {
         let state = if ov.options().contains(OverlayFlags::OPEN) {

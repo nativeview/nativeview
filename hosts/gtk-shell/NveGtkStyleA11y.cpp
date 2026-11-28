@@ -366,6 +366,8 @@ const char* cursor_name(uint8_t cursor) noexcept {
     case NVE_CURSOR_KIND_CROSSHAIR: return "crosshair";
     case NVE_CURSOR_KIND_PROGRESS: return "progress";
     case NVE_CURSOR_KIND_WAIT: return "wait";
+    case NVE_CURSOR_KIND_COPY: return "copy";
+    case NVE_CURSOR_KIND_ALIAS: return "alias";
     default: return nullptr;  // auto: inherit
   }
 }

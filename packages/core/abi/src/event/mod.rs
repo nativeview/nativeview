@@ -2,6 +2,7 @@
 //! ingress-validated [`ValidatedEvents`], and reusable [`EventBatchBuf`].
 
 mod buf;
+mod drag;
 mod set;
 #[cfg(test)]
 mod tests;
@@ -15,6 +16,15 @@ use crate::id::{ArenaOffset, ByteLen, EventFlags, EventId, NodeId, SurfaceId, Ti
 use crate::table::{TableKey, Word};
 
 pub use buf::EventBatchBuf;
+pub use drag::{
+    drag_event_forbids_payload_bytes, DragEventMeta, DragFileEntry, DragFileHandle,
+    DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind, MAX_DRAG_FILES,
+    MAX_DRAG_PAYLOAD_BYTES, NVE_DRAG_MAX_FILES, NVE_DRAG_MAX_PAYLOAD_BYTES,
+    NVE_DRAG_OUTCOME_CANCELLED, NVE_DRAG_OUTCOME_DROPPED, NVE_DRAG_SOURCE_EXTERNAL_OS,
+    NVE_DRAG_SOURCE_INTERNAL, NVE_DROP_EFFECT_COPY, NVE_DROP_EFFECT_LINK, NVE_DROP_EFFECT_MOVE,
+    NVE_DROP_EFFECT_NONE,
+};
+pub(crate) use drag::DRAG_ABI_CONSTS;
 pub use wire::{NVE_EVENT_WIRE_HEADER_SIZE, NVE_EVENT_WIRE_MAGIC, NVE_EVENT_WIRE_VERSION};
 pub use set::{EventEnum, EventSet, EventSetIter};
 pub use validated::{
@@ -52,6 +62,9 @@ nve_abi_macros::abi_consts! {
     /// Canonical compile-time table key for `Layout` (`nve.layout`).
     #[nve_abi(hex)]
     pub const NVE_TABLE_LAYOUT: TableKey = Key64::of("nve.layout");
+    /// Canonical compile-time table key for `DragDrop` (`nve.drag_drop`).
+    #[nve_abi(hex)]
+    pub const NVE_TABLE_DRAG_DROP: TableKey = Key64::of("nve.drag_drop");
     /// Canonical compile-time table key for ad-hoc named custom host events (`nve.custom`).
     #[nve_abi(hex)]
     pub const NVE_TABLE_CUSTOM: TableKey = Key64::of("nve.custom");
@@ -264,6 +277,21 @@ pub enum ScrollEvent {
 #[nve_abi(name = "NveLayoutEvent", c_prefix = "NVE_LAYOUT_EVENT_")]
 pub enum LayoutEvent {
     Layout = 0,
+}
+
+/// Events emitted by the `DragDrop` table (`nve.drag_drop`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NveAbi)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[nve_abi(name = "NveDragDropEvent", c_prefix = "NVE_DRAG_DROP_EVENT_")]
+pub enum DragDropEvent {
+    DragStart = 0,
+    DragMove = 1,
+    DragEnd = 2,
+    DragEnter = 3,
+    DragOver = 4,
+    DragLeave = 5,
+    Drop = 6,
 }
 
 /// Byte span inside an [`NveEventBatch`] byte arena (8 bytes, pointer-free).

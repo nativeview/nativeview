@@ -5,6 +5,8 @@
 
 pub mod a11y;
 pub mod clipboard;
+mod drag;
+mod drag_os;
 mod hot_app_slot;
 pub mod hot_reload_client;
 mod ime;
@@ -23,6 +25,8 @@ pub mod window_host;
 mod a11y_tests;
 #[cfg(test)]
 mod dioxus_app_tests;
+#[cfg(test)]
+mod drag_tests;
 #[cfg(test)]
 mod host_reload_tests;
 #[cfg(test)]

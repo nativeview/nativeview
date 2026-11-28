@@ -33,12 +33,13 @@ fn interaction_state_layout_bitops_and_cascade_ordering() {
     assert!(!InteractionState::NONE.matches(InteractionState::NONE));
     assert_eq!(InteractionState::from_bits_truncate(0xFF), InteractionState::ALL);
 
-    // Strict base cascade priority: Hover < Focus < FocusVisible < Active < Disabled.
+    // Strict base cascade priority: Hover < Focus < FocusVisible < Active < DragOver < Disabled.
     let ordered = [
         InteractionState::HOVER,
         InteractionState::FOCUS,
         InteractionState::FOCUS_VISIBLE,
         InteractionState::ACTIVE,
+        InteractionState::DRAG_OVER,
         InteractionState::DISABLED,
     ];
     for pair in ordered.windows(2) {
@@ -54,7 +55,8 @@ fn interaction_state_layout_bitops_and_cascade_ordering() {
     assert_eq!(InteractionState::FOCUS.cascade_tier(), Some(1));
     assert_eq!(InteractionState::FOCUS_VISIBLE.cascade_tier(), Some(2));
     assert_eq!(InteractionState::ACTIVE.cascade_tier(), Some(3));
-    assert_eq!(InteractionState::DISABLED.cascade_tier(), Some(4));
+    assert_eq!(InteractionState::DRAG_OVER.cascade_tier(), Some(4));
+    assert_eq!(InteractionState::DISABLED.cascade_tier(), Some(5));
 
     // Compound matching & cascade priority over constituents.
     let hf = InteractionState::HOVER | InteractionState::FOCUS_VISIBLE;
@@ -95,6 +97,8 @@ fn cursor_kind_roundtrips_u8_and_css_keywords() {
         (10, CursorKind::Crosshair, "crosshair"),
         (11, CursorKind::Progress, "progress"),
         (12, CursorKind::Wait, "wait"),
+        (13, CursorKind::Copy, "copy"),
+        (14, CursorKind::Alias, "alias"),
     ];
     for (raw, kind, kw) in expected {
         assert_eq!(kind as u8, raw);
@@ -102,7 +106,7 @@ fn cursor_kind_roundtrips_u8_and_css_keywords() {
         assert_eq!(CursorKind::parse_css(kw), Some(kind));
         assert_eq!(CursorKind::parse_css(&format!("  {}  ", kw.to_ascii_uppercase())), Some(kind));
     }
-    assert_eq!(CursorKind::try_from_word(13), None);
+    assert_eq!(CursorKind::try_from_word(15), None);
     assert_eq!(CursorKind::try_from_word(255), None);
     assert_eq!(CursorKind::parse_css("invalid-cursor"), None);
 }

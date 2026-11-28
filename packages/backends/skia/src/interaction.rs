@@ -198,4 +198,20 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             .set_focus_in_store(store, node_id, modality);
         self.apply_last_interaction_dirty(store)
     }
+
+    /// Updates `:drag-over` pseudo-state on `target`'s ancestor chain with zero recomposition and
+    /// zero steady-state heap allocations.
+    pub fn set_drag_over(&mut self, store: &NodeStore, target: Option<NodeId>) -> bool {
+        let _ = self
+            .layout_tree
+            .scene_mut()
+            .set_drag_over_in_store(store, target);
+        self.apply_last_interaction_dirty(store)
+    }
+
+    /// Clears `:active` press state without disturbing hover (prevents stray `Press` on drag end).
+    pub fn clear_active_press(&mut self, store: &NodeStore) -> bool {
+        let _ = self.layout_tree.scene_mut().clear_active_in_store(store);
+        self.apply_last_interaction_dirty(store)
+    }
 }

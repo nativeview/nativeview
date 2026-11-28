@@ -97,6 +97,9 @@ class ScriptedApp {
   [[nodiscard]] size_t count(NveLayoutEvent kind, uint32_t node = 0u) const noexcept {
     return count(NVE_TABLE_LAYOUT, static_cast<uint32_t>(kind), node);
   }
+  [[nodiscard]] size_t count(NveDragDropEvent kind, uint32_t node = 0u) const noexcept {
+    return count(NVE_TABLE_DRAG_DROP, static_cast<uint32_t>(kind), node);
+  }
 
   [[nodiscard]] const RecordedEvent* last(uint64_t table, uint32_t event_id) const noexcept {
     for (auto it = events.rbegin(); it != events.rend(); ++it) {
@@ -115,6 +118,9 @@ class ScriptedApp {
   }
   [[nodiscard]] const RecordedEvent* last(NveLayoutEvent kind) const noexcept {
     return last(NVE_TABLE_LAYOUT, static_cast<uint32_t>(kind));
+  }
+  [[nodiscard]] const RecordedEvent* last(NveDragDropEvent kind) const noexcept {
+    return last(NVE_TABLE_DRAG_DROP, static_cast<uint32_t>(kind));
   }
 
  private:

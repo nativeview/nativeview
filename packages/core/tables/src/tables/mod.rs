@@ -6,6 +6,7 @@
 //! tables in standalone crates under `packages/modules/<cap>/`.
 
 pub mod box_shadow;
+pub mod drag_drop;
 pub mod interaction;
 pub mod layout;
 pub mod media;
@@ -17,6 +18,7 @@ pub mod visual;
 mod tests;
 
 pub use box_shadow::BoxShadow;
+pub use drag_drop::{DragAcceptMask, DragDrop, DragDropMut, DragDropRef, DropEffect};
 pub use interaction::{
     Accessibility, AccessibilityMut, AccessibilityRef, AriaAutoComplete, AriaLive, AriaOrientation,
     AriaRole, AriaTriState, CursorKind, DebugId, DebugIdMut, DebugIdRef, Interaction, InteractionMut,
@@ -49,7 +51,9 @@ pub use visual::{
     is_translucent_opacity,
 };
 
-pub use nve_abi::{EventSet, InteractionEvent, LayoutEvent, ScrollEvent, TextInputEvent};
+pub use nve_abi::{
+    DragDropEvent, EventSet, InteractionEvent, LayoutEvent, ScrollEvent, TextInputEvent,
+};
 use nve_store::{NveTable, RealizationOrder};
 
 const _: () = {
@@ -57,6 +61,7 @@ const _: () = {
     assert!(TextInput::KEY.0 == nve_abi::NVE_TABLE_TEXT_INPUT.0);
     assert!(Scroll::KEY.0 == nve_abi::NVE_TABLE_SCROLL.0);
     assert!(Layout::KEY.0 == nve_abi::NVE_TABLE_LAYOUT.0);
+    assert!(DragDrop::KEY.0 == nve_abi::NVE_TABLE_DRAG_DROP.0);
 };
 
 macro_rules! define_core_tables {
@@ -82,6 +87,7 @@ define_core_tables!(
     Transform,
     Responsive,
     Interaction,
+    DragDrop,
     Accessibility,
     DebugId,
     StreamBoundary,

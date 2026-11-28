@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <new>
 #include <span>
@@ -19,6 +21,7 @@
 
 #include "check.h"
 #include "nve/host/bin_codec.hpp"
+#include "nve/host/drag_events.hpp"
 #include "nve/host/host_session.hpp"
 #include "nve/host/owned_events.hpp"
 
@@ -405,6 +408,106 @@ void test_host_session_dispatch_custom_flags() {
   }
 }
 
+void test_drag_events_codec_and_zero_alloc() {
+  CHECK(infer_mime_from_path("/tmp/notes.TXT") == "text/plain");
+  CHECK(infer_mime_from_path("data/config.json") == "application/json");
+  CHECK(infer_mime_from_path("photo.png") == "image/png");
+  CHECK(infer_mime_from_path("noext") == "application/octet-stream");
+  CHECK(effective_drop_effect(NVE_DROP_EFFECT_NONE) == NVE_DROP_EFFECT_COPY);
+  CHECK(effective_drop_effect(NVE_DROP_EFFECT_MOVE) == NVE_DROP_EFFECT_MOVE);
+
+  CHECK(drag_accepts_external_drop(NVE_DRAG_ACCEPT_MASK_FILES, 0u, true, false, false));
+  CHECK(!drag_accepts_external_drop(NVE_DRAG_ACCEPT_MASK_FILES, 0u, false, true, false));
+  CHECK(drag_accepts_external_drop(NVE_DRAG_ACCEPT_MASK_TEXT, 0u, false, true, false));
+  CHECK(drag_accepts_external_drop(0u, NVE_DRAG_DROP_EVENT_SET_DROP, true, false, false));
+  CHECK(!drag_accepts_external_drop(0u, 0u, true, true, true));
+
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / "nve_cxx_drag_events_test";
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  const std::filesystem::path f1 = dir / "demo.txt";
+  const std::filesystem::path f2 = dir / "meta.json";
+  {
+    std::ofstream(f1, std::ios::binary) << "hello";
+    std::ofstream(f2, std::ios::binary) << "{}";
+  }
+
+  const std::vector<std::string> paths{f1.string(), f2.string()};
+  const DragPayload file_payload = build_os_file_drop_payload(paths);
+  std::vector<uint8_t> encoded;
+  CHECK(encode_drag_payload(file_payload, encoded));
+  const auto decoded = decode_drag_payload(encoded);
+  CHECK(decoded.has_value());
+  if (decoded) {
+    CHECK(decoded->mime == "text/uri-list");
+    CHECK(decoded->uris.size() == 2u && decoded->files.size() == 2u);
+    CHECK(decoded->files[0].name == "demo.txt" && decoded->files[0].mime == "text/plain" &&
+          decoded->files[0].size_bytes == 5u && decoded->files[0].path == f1.string());
+    CHECK(decoded->files[1].name == "meta.json" && decoded->files[1].mime == "application/json" &&
+          decoded->files[1].size_bytes == 2u && decoded->files[1].path == f2.string());
+  }
+
+  const DragPayload text_payload = build_os_text_drop_payload("hello world");
+  std::vector<uint8_t> encoded_text;
+  CHECK(encode_drag_payload(text_payload, encoded_text));
+  const auto decoded_text = decode_drag_payload(encoded_text);
+  CHECK(decoded_text.has_value() && decoded_text->mime == "text/plain" && decoded_text->text == "hello world");
+
+  // Hard bounds and invalid-input rejections.
+  DragPayload too_many_files;
+  too_many_files.files.resize(NVE_DRAG_MAX_FILES + 1u);
+  std::vector<uint8_t> bad_out;
+  CHECK(!encode_drag_payload(too_many_files, bad_out));
+
+  DragPayload too_large;
+  too_large.custom.assign(NVE_DRAG_MAX_PAYLOAD_BYTES, 0xABu);
+  CHECK(!encode_drag_payload(too_large, bad_out));
+
+  DragPayload bad_utf8;
+  bad_utf8.mime = std::string("\xFF", 1u);
+  CHECK(!encode_drag_payload(bad_utf8, bad_out));
+
+  CHECK(!decode_drag_payload({}).has_value());
+  CHECK(!decode_drag_payload(std::span<const uint8_t>(encoded.data(), encoded.size() - 1u)).has_value());
+  std::vector<uint8_t> with_trailing = encoded;
+  with_trailing.push_back(0u);
+  CHECK(!decode_drag_payload(with_trailing).has_value());
+
+  // Hot drag events forbid payload bytes; Drop/DragEnter carry them cleanly.
+  OwnedEvents evs;
+  DragEventMeta meta{};
+  meta.session_id = 42u;
+  meta.source_kind = NVE_DRAG_SOURCE_EXTERNAL_OS;
+  meta.drop_effect = NVE_DROP_EFFECT_COPY;
+  meta.allowed_effects = NVE_DROP_EFFECT_COPY;
+  meta.item_count = 2u;
+  CHECK(!push_drag_event(evs, 1u, 7u, 100u, NVE_DRAG_DROP_EVENT_DRAG_MOVE, 10.0f, 20.0f, meta, 0u, encoded));
+  CHECK(!push_drag_event(evs, 1u, 7u, 100u, NVE_DRAG_DROP_EVENT_DRAG_OVER, 10.0f, 20.0f, meta, 0u, encoded));
+  CHECK(!push_drag_event(evs, 1u, 7u, 100u, NVE_DRAG_DROP_EVENT_DRAG_LEAVE, 10.0f, 20.0f, meta, 0u, encoded));
+  CHECK(push_external_drag_event(evs, 1u, 7u, 101u, NVE_DRAG_DROP_EVENT_DROP, 12.0f, 34.0f, 42u,
+                                 NVE_DROP_EFFECT_COPY, paths));
+  CHECK(evs.size() == 1u && is_drag_drop_event(evs.events()[0], NVE_DRAG_DROP_EVENT_DROP));
+  CHECK(evs.events()[0].payload[2] == 42u && evs.events()[0].payload[5] == 2u);
+  const auto drop_payload = decode_drag_payload(event_bytes(evs.events()[0], evs.batch()));
+  CHECK(drop_payload.has_value() && drop_payload->files.size() == 2u);
+
+  // Steady-state hot drag loop (DragMove / DragOver / DragLeave) makes 0 C++ heap allocations & 0 arena bytes.
+  OwnedEvents hot;
+  hot.reserve(4u, 0u);
+  CHECK(push_drag_event(hot, 1u, 7u, 1u, NVE_DRAG_DROP_EVENT_DRAG_OVER, 1.0f, 2.0f, meta));
+  CHECK(allocations([&] {
+          for (uint32_t i = 0u; i < 1000u; ++i) {
+            hot.clear();
+            const bool ok1 = push_drag_event(hot, 1u, 7u, i, NVE_DRAG_DROP_EVENT_DRAG_MOVE, float(i), 2.0f, meta);
+            const bool ok2 = push_drag_event(hot, 1u, 7u, i, NVE_DRAG_DROP_EVENT_DRAG_OVER, float(i), 2.0f, meta);
+            const bool ok3 = push_drag_event(hot, 1u, 7u, i, NVE_DRAG_DROP_EVENT_DRAG_LEAVE, float(i), 2.0f, meta);
+            if (!ok1 || !ok2 || !ok3 || !hot.bytes().empty()) std::abort();
+          }
+        }) == 0u);
+
+  std::filesystem::remove_all(dir, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -414,6 +517,7 @@ int main() {
   test_steady_state_pump_allocates_nothing();
   test_sink_destroying_the_session();
   test_host_session_dispatch_custom_flags();
+  test_drag_events_codec_and_zero_alloc();
   if (g_failures != 0) {
     fprintf(stderr, "nve_host_events_test: %d failure(s)\n", g_failures);
     return 1;

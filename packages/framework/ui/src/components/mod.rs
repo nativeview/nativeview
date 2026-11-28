@@ -12,6 +12,7 @@ pub mod date_picker_input;
 pub mod date_picker_range_state;
 pub mod date_picker_state;
 pub mod disclosure;
+pub mod drag_drop;
 pub mod dropdown;
 pub mod error_boundary;
 pub mod form_view;
@@ -47,6 +48,7 @@ pub use date_picker::{
     HourCycle, RangeEndpoint, SegmentKeyOutcome, TimeOfDay,
 };
 pub use disclosure::{Accordion, AccordionItem, Disclosure, DisclosureSpring};
+pub use drag_drop::{Draggable, DropZone};
 pub use dropdown::{DropdownMenu, MenuItem};
 pub use error_boundary::{
     throw_error, throw_ui_error, ui_error, CapturedError, ErrorBoundary, ErrorBoundaryReset,

@@ -14,19 +14,20 @@ const STACK_RULE_CAP: usize = 16;
 
 define_bitflags! {
     /// Compact 1-byte interactive pseudo-state bitflags with built-in deterministic cascade priority:
-    /// `Hover (bit 0) < Focus (bit 1) < FocusVisible (bit 2) < Active (bit 3) < Disabled (bit 4)`.
+    /// `Hover (bit 0) < Focus (bit 1) < FocusVisible (bit 2) < Active (bit 3) < DragOver (bit 4) < Disabled (bit 5)`.
     ///
     /// Because bit positions ascend strictly in cascade order, `self.cascade_order()` places every
-    /// single state in exact priority order (`Hover < Focus < FocusVisible < Active < Disabled`) and
+    /// single state in exact priority order (`Hover < Focus < FocusVisible < Active < DragOver < Disabled`) and
     /// places any compound selector (e.g. `HOVER | FOCUS_VISIBLE`) strictly above every constituent
-    /// subset while remaining below higher-priority tiers (`ACTIVE`, `DISABLED`).
+    /// subset while remaining below higher-priority tiers (`ACTIVE`, `DRAG_OVER`, `DISABLED`).
     #[derive(Default)]
     pub struct InteractionState(u8) {
         const HOVER = 1 << 0;
         const FOCUS = 1 << 1;
         const FOCUS_VISIBLE = 1 << 2;
         const ACTIVE = 1 << 3;
-        const DISABLED = 1 << 4;
+        const DRAG_OVER = 1 << 4;
+        const DISABLED = 1 << 5;
     }
 }
 
@@ -38,20 +39,22 @@ impl InteractionState {
         !self.is_empty() && current.contains(self)
     }
 
-    /// Deterministic cascade sort key (`Hover < Focus < FocusVisible < Active < Disabled`,
+    /// Deterministic cascade sort key (`Hover < Focus < FocusVisible < Active < DragOver < Disabled`,
     /// with compound combinations strictly after every constituent subset).
     #[inline]
     pub const fn cascade_order(self) -> u8 {
         self.bits()
     }
 
-    /// Returns the 0..=4 cascade tier index (`0=Hover`, `1=Focus`, `2=FocusVisible`,
-    /// `3=Active`, `4=Disabled`), or `None` for [`Self::NONE`].
+    /// Returns the 0..=5 cascade tier index (`0=Hover`, `1=Focus`, `2=FocusVisible`,
+    /// `3=Active`, `4=DragOver`, `5=Disabled`), or `None` for [`Self::NONE`].
     #[inline]
     pub const fn cascade_tier(self) -> Option<usize> {
         if self.is_empty() {
             None
         } else if self.intersects(Self::DISABLED) {
+            Some(5)
+        } else if self.intersects(Self::DRAG_OVER) {
             Some(4)
         } else if self.intersects(Self::ACTIVE) {
             Some(3)
@@ -83,6 +86,8 @@ pub enum CursorKind {
     Crosshair = 10,
     Progress = 11,
     Wait = 12,
+    Copy = 13,
+    Alias = 14,
 }
 
 impl CursorKind {
@@ -116,6 +121,10 @@ impl CursorKind {
             Some(Self::Progress)
         } else if s.eq_ignore_ascii_case("wait") {
             Some(Self::Wait)
+        } else if s.eq_ignore_ascii_case("copy") {
+            Some(Self::Copy)
+        } else if s.eq_ignore_ascii_case("alias") {
+            Some(Self::Alias)
         } else {
             None
         }

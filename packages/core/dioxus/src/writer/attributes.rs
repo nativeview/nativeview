@@ -79,6 +79,9 @@ impl StoreMutationTx<'_, '_> {
                         .show_on_env(env);
                     return;
                 }
+                if self.apply_drag_any_attr(node, name, any) {
+                    return;
+                }
                 if let Some(table_attr) = any.as_any().downcast_ref::<TableAttr>() {
                     let pool = &mut *self.buffer_pool;
                     if let Some(list) =
@@ -214,12 +217,16 @@ impl StoreMutationTx<'_, '_> {
             "required" => {
                 self.tx.edit::<TextInput>(node).required(b);
             }
-            _ => {}
+            _ => {
+                let _ = self.apply_drag_bool_attr(node, name, b);
+            }
         }
     }
 
     pub(crate) fn apply_str_attr(&mut self, node: NodeId, name: &str, value: &str) {
-        if self.apply_identity_attr(node, name, Some(value)) {
+        if self.apply_identity_attr(node, name, Some(value))
+            || self.apply_drag_str_attr(node, name, value)
+        {
             return;
         }
         match name {
@@ -417,7 +424,7 @@ impl StoreMutationTx<'_, '_> {
             }
             return;
         }
-        if self.apply_identity_attr(node, name, None) {
+        if self.apply_identity_attr(node, name, None) || self.clear_drag_attr(node, name) {
             return;
         }
         match name {

@@ -7,14 +7,16 @@ use std::rc::Rc;
 
 use dioxus_core::Event;
 use nve_abi::{
-    InteractionEvent, LayoutEvent, ScrollEvent, TextInputEvent, ValidatedEvents, NVE_TABLE_CUSTOM,
-    NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL, NVE_TABLE_TEXT_INPUT,
+    DragDropEvent, InteractionEvent, LayoutEvent, ScrollEvent, TextInputEvent, ValidatedEvents,
+    NVE_TABLE_CUSTOM, NVE_TABLE_DRAG_DROP, NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT,
+    NVE_TABLE_SCROLL, NVE_TABLE_TEXT_INPUT,
 };
-use nve_tables::tables::{Interaction, Layout, Scroll, TextInput};
+use nve_tables::tables::{DragDrop, DropEffect, Interaction, Layout, Scroll, TextInput};
 
 use crate::elements::{
-    CompositionEventData, FocusEventData, KeyEventData, NveEventData, PointerEventData,
-    PressEventData, ScrollEventData, SubmitEventData, TableEventData, TextEventData,
+    CompositionEventData, DragEventData, FocusEventData, KeyEventData, NveEventData,
+    PointerEventData, PressEventData, ScrollEventData, SubmitEventData, TableEventData,
+    TextEventData,
 };
 use crate::surface::DioxusSurface;
 use crate::CustomEventData;
@@ -34,6 +36,7 @@ pub(crate) struct EventSlots {
     key: Rc<KeyEventData>,
     submit: Rc<SubmitEventData>,
     composition: Rc<CompositionEventData>,
+    drag: Rc<DragEventData>,
     table: Rc<TableEventData>,
     custom: Rc<CustomEventData>,
     raw: Rc<NveEventData>,
@@ -50,6 +53,7 @@ impl EventSlots {
             key: Rc::new(KeyEventData::default()),
             submit: Rc::new(SubmitEventData::default()),
             composition: Rc::new(CompositionEventData::default()),
+            drag: Rc::new(DragEventData::default()),
             table: Rc::new(TableEventData::default()),
             custom: Rc::new(CustomEventData::default()),
             raw: Rc::new(NveEventData::default()),
@@ -98,6 +102,19 @@ const fn composition_event_name(kind: TextInputEvent) -> Option<&'static str> {
         TextInputEvent::CompositionUpdate => Some("compositionupdate"),
         TextInputEvent::CompositionEnd => Some("compositionend"),
         _ => None,
+    }
+}
+
+#[inline(always)]
+const fn drag_event_meta(kind: DragDropEvent) -> (&'static str, bool) {
+    match kind {
+        DragDropEvent::DragStart => ("dragstart", true),
+        DragDropEvent::DragMove => ("dragmove", true),
+        DragDropEvent::DragEnd => ("dragend", true),
+        DragDropEvent::DragEnter => ("dragenter", false),
+        DragDropEvent::DragOver => ("dragover", true),
+        DragDropEvent::DragLeave => ("dragleave", false),
+        DragDropEvent::Drop => ("drop", true),
     }
 }
 
@@ -330,6 +347,45 @@ impl DioxusSurface {
                             .handle_event("layout", Event::new(data, false), el_id);
                         handled = true;
                     }
+                }
+                NVE_TABLE_DRAG_DROP => {
+                    let Some(kind) = ev.drag_drop() else {
+                        continue;
+                    };
+                    let (name, default_bubbles) = drag_event_meta(kind);
+                    let bubbles = default_bubbles && ev.bubbles();
+                    let Some(el_id) =
+                        self.writer.resolve_listener::<DragDrop>(node, kind, bubbles)
+                    else {
+                        continue;
+                    };
+                    let data = EventSlots::reuse(&mut self.event_slots.drag, |d| {
+                        let meta = ev.drag_meta();
+                        d.x = ev.x();
+                        d.y = ev.y();
+                        d.session_id = meta.session_id;
+                        d.source_kind = meta.source_kind;
+                        d.drop_effect = DropEffect::try_from_word(meta.drop_effect as u32)
+                            .unwrap_or(DropEffect::None);
+                        d.allowed_effects = meta.allowed_effects;
+                        d.dropped = meta.dropped();
+                        d.cancelled = meta.cancelled();
+                        d.source_node = meta.source_node;
+                        d.item_count = meta.item_count;
+                        d.shift = ev.shift();
+                        d.ctrl = ev.ctrl();
+                        d.alt = ev.alt();
+                        d.meta = ev.meta();
+                        if ev.bytes().is_empty()
+                            || ev.decode_drag_payload_into(&mut d.payload).is_err()
+                        {
+                            d.payload.clear();
+                        }
+                    });
+                    self.vdom
+                        .runtime()
+                        .handle_event(name, Event::new(data, bubbles), el_id);
+                    handled = true;
                 }
                 NVE_TABLE_CUSTOM if ev.is_custom() => {
                     let Some(el_id) = self.writer.resolve_custom_listener(node, ev.bubbles())

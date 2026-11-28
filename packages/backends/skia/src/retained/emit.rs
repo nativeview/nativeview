@@ -172,6 +172,16 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         arenas: &mut ChunkArenas,
         meta: &mut NodeChunkMeta,
     ) {
+        let prev_slot = (meta.shadow_len > 0 || meta.op_len > 0)
+            .then_some((
+                meta.shadow_start as usize,
+                (meta.shadow_len as usize) + (meta.op_len as usize),
+            ))
+            .filter(|&(start, total)| {
+                (meta.shadow_start as usize).saturating_add(meta.shadow_len as usize)
+                    == meta.op_start as usize
+                    && start.saturating_add(total) <= arenas.ops.len()
+            });
         arenas.retire_chunk_ops(meta);
 
         let local_rect = LayoutRect {
@@ -194,6 +204,12 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             .map(|v| v.box_shadows())
             .filter(|rid| !rid.is_none())
             .and_then(|rid| self.store.resource::<BoxShadows>(rid));
+
+        // Emit into `ops_scratch` by swapping with `ops`, then overwrite the chunk's prior slot
+        // in-place when `new_total <= prev_total` so `:hover`/`:active`/`:focus`/`:drag-over`
+        // transitions incur 0 arena churn and 0 heap allocations in steady state.
+        arenas.ops_scratch.clear();
+        std::mem::swap(&mut arenas.ops, &mut arenas.ops_scratch);
 
         // 1. Outer box shadows (separate span so replay culls shadows with blur/spread padding).
         let shadow_start = arenas.ops.len() as u32;
@@ -377,11 +393,36 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         }
 
         let op_len = (arenas.ops.len() as u32) - op_start;
-        meta.shadow_start = shadow_start;
-        meta.shadow_len = shadow_len;
-        meta.op_start = op_start;
-        meta.op_len = op_len;
-        meta.fg_op_offset = fg_op_offset;
-        arenas.live_op_count += (shadow_len as usize) + (op_len as usize);
+        std::mem::swap(&mut arenas.ops, &mut arenas.ops_scratch);
+        let new_total = (shadow_len as usize) + (op_len as usize);
+        if new_total == 0 {
+            meta.shadow_start = 0;
+            meta.shadow_len = 0;
+            meta.op_start = 0;
+            meta.op_len = 0;
+            meta.fg_op_offset = 0;
+        } else if let Some((slot_start, slot_cap)) = prev_slot
+            && new_total <= slot_cap
+        {
+            arenas.ops[slot_start..slot_start + new_total]
+                .copy_from_slice(&arenas.ops_scratch[..new_total]);
+            let base = slot_start as u32;
+            meta.shadow_start = base;
+            meta.shadow_len = shadow_len;
+            meta.op_start = base + shadow_len;
+            meta.op_len = op_len;
+            meta.fg_op_offset = fg_op_offset;
+            arenas.dead_ops = arenas.dead_ops.saturating_sub(new_total);
+            arenas.live_op_count += new_total;
+        } else {
+            let base = arenas.ops.len() as u32;
+            arenas.ops.extend_from_slice(&arenas.ops_scratch[..new_total]);
+            meta.shadow_start = base;
+            meta.shadow_len = shadow_len;
+            meta.op_start = base + shadow_len;
+            meta.op_len = op_len;
+            meta.fg_op_offset = fg_op_offset;
+            arenas.live_op_count += new_total;
+        }
     }
 }

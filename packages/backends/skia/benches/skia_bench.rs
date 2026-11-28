@@ -16,7 +16,7 @@ mod native {
     use nve_backend_skia::{decode_image_uri, SkiaBackend};
     use nve_engine::{StoreBackend, Viewport};
     use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-    use nve_tables::tables::{Layout, TextContent, Visual};
+    use nve_tables::tables::{DragAcceptMask, DragDrop, Layout, TextContent, Visual};
 
     const SAMPLE_PNG_DATA_URI: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJElEQVR42mOQ07T+jw8zgAgerzysGEWBxd4fKHggFOB1JD4MAKjRfBnTmv6zAAAAAElFTkSuQmCC";
 
@@ -269,7 +269,54 @@ mod native {
         }
     }
 
-    criterion_group!(benches, bench_skia_backend);
+    #[inline(never)]
+    fn hit_test_drop_zone_bench(backend: &SkiaBackend, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
+        backend.hit_test_drop_zone(store, x, y)
+    }
+
+    fn bench_hit_test_drop_zone_1000_nodes(c: &mut Criterion) {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        {
+            let mut tx = store.tx();
+            let nodes: Vec<NodeId> = (0..1_000)
+                .map(|i| {
+                    let mut nm = tx.spawn();
+                    nm.edit::<Layout>()
+                        .width(Length::points(120.0))
+                        .height(Length::points(24.0));
+                    nm.edit::<Visual>().background(Rgba::rgb(30, 41, 59));
+                    if i % 25 == 0 {
+                        nm.edit::<DragDrop>().accept(DragAcceptMask::INTERNAL | DragAcceptMask::FILES);
+                    }
+                    nm.id()
+                })
+                .collect();
+            tx.set_children(NodeId::ROOT, &nodes);
+            tx.commit_into(&mut changes);
+        }
+        let mut backend = SkiaBackend::new();
+        backend.set_viewport(
+            SurfaceId::ROOT,
+            Viewport {
+                width: 400.0,
+                height: 24_000.0,
+                scale_factor: 1.0,
+            },
+        );
+        backend.commit(&store, &changes).expect("commit 1000 nodes");
+
+        let mut step = 0u32;
+        c.bench_function("skia_hit_test_drop_zone_1000_nodes", |b| {
+            b.iter(|| {
+                step = (step + 1) % 40;
+                let y = black_box((step * 25) as f32 * 24.0 + 12.0);
+                black_box(hit_test_drop_zone_bench(&backend, &store, black_box(60.0), y))
+            });
+        });
+    }
+
+    criterion_group!(benches, bench_skia_backend, bench_hit_test_drop_zone_1000_nodes);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

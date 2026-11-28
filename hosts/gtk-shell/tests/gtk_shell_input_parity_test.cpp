@@ -7,6 +7,7 @@
 #include <gdk/gdkkeysyms.h>
 
 #include <nve/host/core_resources.hpp>
+#include <nve/host/drag_events.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -335,6 +336,59 @@ void test_a11y_relations_live_modal_and_frame0() {
   NVE_CHECK(!mismatch_file.boot_frame0_file(f0_path, 41u, 99u));
 }
 
+void test_external_drag_and_drop() {
+  constexpr uint32_t kPlain = 2u, kDrop = 3u;
+  ScriptedApp app;
+  auto& w = app.w;
+  w.create(1u);
+  w.create(kPlain);
+  w.create(kDrop);
+  w.set(kDrop, NVE_TABLE_DRAG_DROP_DESC, NVE_TABLE_DRAG_DROP_ACCEPT, NVE_DRAG_ACCEPT_MASK_FILES);
+  w.set(kDrop, NVE_TABLE_DRAG_DROP_DESC, NVE_TABLE_DRAG_DROP_DROP_EFFECT, NVE_DROP_EFFECT_COPY);
+  w.set_events(kDrop, NVE_TABLE_DRAG_DROP_DESC, NVE_TABLE_DRAG_DROP_EVENTS_WORD,
+               NVE_DRAG_DROP_EVENT_SET_DRAG_ENTER | NVE_DRAG_DROP_EVENT_SET_DRAG_OVER |
+                   NVE_DRAG_DROP_EVENT_SET_DRAG_LEAVE | NVE_DRAG_DROP_EVENT_SET_DROP);
+  const uint32_t kids[] = {kPlain, kDrop};
+  w.set_children(1u, kids);
+
+  NveGtkHost host;
+  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  // Lazy GtkDropTarget attachment: plain node has no drop controller; drop zone has one.
+  NVE_CHECK(!host.has_drop_target_for_node_id(kPlain));
+  NVE_CHECK(host.has_drop_target_for_node_id(kDrop));
+
+  const ScratchDir scratch("nve-gtk-dnd");
+  const std::string f1 = scratch.file("report.txt");
+  const std::string f2 = scratch.file("spec.json");
+  {
+    std::ofstream(f1, std::ios::binary) << "alpha";
+    std::ofstream(f2, std::ios::binary) << "{\"ok\":1}";
+  }
+  const std::vector<std::string> files{f1, f2};
+  NVE_CHECK(!host.simulate_external_file_drop(kPlain, files, 10.0f, 10.0f));
+  NVE_CHECK(host.simulate_external_file_drop(kDrop, files, 24.0f, 36.0f));
+
+  NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DRAG_ENTER, kDrop) == 1u);
+  NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DRAG_OVER, kDrop) == 1u);
+  NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DROP, kDrop) == 1u);
+  NVE_CHECK(app.last(NVE_DRAG_DROP_EVENT_DRAG_OVER)->bytes.empty());
+
+  const auto* drop_ev = app.last(NVE_DRAG_DROP_EVENT_DROP);
+  NVE_CHECK(drop_ev != nullptr);
+  const auto payload = h::decode_drag_payload(drop_ev->bytes);
+  NVE_CHECK(payload.has_value() && payload->files.size() == 2u);
+  NVE_CHECK(payload->files[0].name == "report.txt" && payload->files[0].size_bytes == 5u &&
+            payload->files[0].mime == "text/plain");
+  NVE_CHECK(payload->files[1].name == "spec.json" && payload->files[1].size_bytes == 8u &&
+            payload->files[1].mime == "application/json");
+
+  // Disabling or detaching DragDrop removes the GtkDropTarget controller cleanly.
+  w.set_bool(kDrop, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_DISABLED, true);
+  flush(host);
+  NVE_CHECK(!host.has_drop_target_for_node_id(kDrop));
+  NVE_CHECK(!host.simulate_external_file_drop(kDrop, files, 24.0f, 36.0f));
+}
+
 }  // namespace
 
 void nve_test_gtk_input_parity() {
@@ -342,4 +396,5 @@ void nve_test_gtk_input_parity() {
   test_ime_preedit_and_controlled_text_guard();
   test_tab_index_order_and_modal_trap();
   test_a11y_relations_live_modal_and_frame0();
+  test_external_drag_and_drop();
 }

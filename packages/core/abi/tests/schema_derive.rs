@@ -90,7 +90,7 @@ fn derive_nve_abi_handles_downstream_struct_union_and_signed_enum() {
 fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     let core = core_abi_descriptor();
     assert_eq!(core.namespace, Some("NveCoreAbi"));
-    assert_eq!(core.consts.len(), 33);
+    assert_eq!(core.consts.len(), 44);
     assert_eq!(core.aliases.len(), 14);
     assert_eq!(core.aliases[0].name, "NveNodeId");
     assert_eq!(core.aliases[0].rust_name, Some("NodeId"));
@@ -101,10 +101,18 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert_eq!(core.aliases[11].name, "NveHostServiceId");
     assert_eq!(core.aliases[12].name, "NveHostRequestId");
     assert_eq!(core.callbacks.len(), 13);
-    assert_eq!(core.enums.len(), 8);
+    assert_eq!(core.enums.len(), 9);
     assert_eq!(core.records.len(), 21);
     assert_eq!(core.vtables.len(), 6);
 
+    assert!(core
+        .enums
+        .iter()
+        .any(|e| e.name == "NveDragDropEvent" && e.repr == "u8" && e.variants.len() == 7));
+    assert!(core
+        .consts
+        .iter()
+        .any(|c| c.name == "NVE_TABLE_DRAG_DROP"));
     assert!(core
         .enums
         .iter()

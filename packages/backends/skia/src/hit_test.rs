@@ -59,4 +59,16 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             LaidOutScene::<L>::is_scroll_container(store, id)
         })
     }
+
+    pub fn hit_test_drop_zone(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
+        self.hit_test_impl(store, x, y, |id| {
+            LaidOutScene::<L>::is_drop_target(store, id)
+        })
+    }
+
+    pub fn hit_test_draggable(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
+        self.hit_test_impl(store, x, y, |id| {
+            LaidOutScene::<L>::is_draggable_target(store, id)
+        })
+    }
 }

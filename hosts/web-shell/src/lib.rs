@@ -40,6 +40,8 @@ pub(crate) mod query_stream_state;
 pub(crate) mod wake_sched;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm_api;
+#[cfg(target_arch = "wasm32")]
+mod wasm_drag;
 #[cfg(all(target_arch = "wasm32", feature = "dev"))]
 mod wasm_hotreload;
 #[cfg(target_arch = "wasm32")]

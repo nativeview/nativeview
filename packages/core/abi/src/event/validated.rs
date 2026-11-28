@@ -7,9 +7,10 @@ use crate::id::{ByteLen, EventFlags, EventId, NodeId, SurfaceId, TimestampUs};
 use crate::table::{TableKey, Word};
 
 use super::{
-    EventEnum, InteractionEvent, LayoutEvent, NveEvent, NveEventBatch, ScrollEvent, TextInputEvent,
-    NVE_EVENT_INLINE_KEY_CAP, NVE_EVENT_SIZE, NVE_TABLE_CUSTOM, NVE_TABLE_INTERACTION,
-    NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL, NVE_TABLE_TEXT_INPUT,
+    drag_event_forbids_payload_bytes, DragDropEvent, EventEnum, InteractionEvent, LayoutEvent,
+    NveEvent, NveEventBatch, ScrollEvent, TextInputEvent, MAX_DRAG_PAYLOAD_BYTES,
+    NVE_EVENT_INLINE_KEY_CAP, NVE_EVENT_SIZE, NVE_TABLE_CUSTOM, NVE_TABLE_DRAG_DROP,
+    NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL, NVE_TABLE_TEXT_INPUT,
 };
 
 /// Validation errors returned at [`ValidatedEvents`] FFI/wire ingress.
@@ -44,6 +45,16 @@ pub enum EventValidationError {
     },
     ConflictingFlags {
         index: usize,
+    },
+    DragPayloadTooLarge {
+        index: usize,
+        len: usize,
+        max: usize,
+    },
+    UnexpectedDragPayload {
+        index: usize,
+        event: u32,
+        len: usize,
     },
 }
 
@@ -187,6 +198,25 @@ pub(super) fn validate_one_event(
         }
         if core::str::from_utf8(&slice[..nlen]).is_err() {
             return Err(EventValidationError::InvalidUtf8 { index });
+        }
+    }
+    if ev.table == NVE_TABLE_DRAG_DROP {
+        if slice.len() > MAX_DRAG_PAYLOAD_BYTES {
+            return Err(EventValidationError::DragPayloadTooLarge {
+                index,
+                len: slice.len(),
+                max: MAX_DRAG_PAYLOAD_BYTES,
+            });
+        }
+        if !slice.is_empty()
+            && DragDropEvent::from_event_id(ev.event)
+                .is_some_and(drag_event_forbids_payload_bytes)
+        {
+            return Err(EventValidationError::UnexpectedDragPayload {
+                index,
+                event: ev.event.raw(),
+                len: slice.len(),
+            });
         }
     }
     Ok(())

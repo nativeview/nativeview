@@ -6,16 +6,25 @@
 #include "NveQtWidgetInternal.hpp"
 #include "qt_test_helpers.hpp"
 
+#include <nve/host/drag_events.hpp>
+#include <nve/host/testing/scratch_dir.hpp>
+
 #include <QDesktopServices>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QEnterEvent>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QMimeData>
 #include <QPointer>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QUrl>
 
 #include <cctype>
+#include <fstream>
 #include <vector>
 
 namespace {
@@ -387,12 +396,90 @@ void test_pointer_cursor_links_and_removal() {
   widget.hide();
 }
 
+void test_external_drag_and_drop() {
+  constexpr uint32_t kPlain = 2u, kDrop = 3u;
+  ScriptedApp app;
+  h::Nve2Writer& w = app.w;
+  w.create(1u);
+  w.create(kPlain);
+  size_node(w, kPlain, 100.0f, 60.0f);
+  w.create(kDrop);
+  size_node(w, kDrop, 160.0f, 80.0f);
+  w.set(kDrop, NVE_TABLE_DRAG_DROP_DESC, NVE_TABLE_DRAG_DROP_ACCEPT, NVE_DRAG_ACCEPT_MASK_FILES);
+  w.set(kDrop, NVE_TABLE_DRAG_DROP_DESC, NVE_TABLE_DRAG_DROP_DROP_EFFECT, NVE_DROP_EFFECT_COPY);
+  w.set_events(kDrop, NVE_TABLE_DRAG_DROP_DESC, NVE_TABLE_DRAG_DROP_EVENTS_WORD,
+               NVE_DRAG_DROP_EVENT_SET_DRAG_ENTER | NVE_DRAG_DROP_EVENT_SET_DRAG_OVER |
+                   NVE_DRAG_DROP_EVENT_SET_DRAG_LEAVE | NVE_DRAG_DROP_EVENT_SET_DROP);
+  const uint32_t kids[] = {kPlain, kDrop};
+  w.set_children(1u, kids);
+
+  NveQtWidget widget(QtHostConfig{.width = 400.0f, .height = 240.0f});
+  QtHost& host = widget.host();
+  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  widget.show();
+
+  QWidget* plain_w = widget.nativeWidgetForNodeId(kPlain);
+  QWidget* drop_w = widget.nativeWidgetForNodeId(kDrop);
+  NVE_CHECK(plain_w != nullptr && drop_w != nullptr);
+  NVE_CHECK(!plain_w->acceptDrops());
+  NVE_CHECK(drop_w->acceptDrops());
+
+  const h::testing::ScratchDir scratch("nve-qt-dnd");
+  const std::string f1 = scratch.file("hello.txt");
+  const std::string f2 = scratch.file("meta.json");
+  {
+    std::ofstream(f1, std::ios::binary) << "world";
+    std::ofstream(f2, std::ios::binary) << "{}";
+  }
+
+  QMimeData mime;
+  mime.setUrls({QUrl::fromLocalFile(QString::fromStdString(f1)), QUrl::fromLocalFile(QString::fromStdString(f2))});
+
+  QDragEnterEvent enter(QPointF(20, 20), Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+  QApplication::sendEvent(drop_w, &enter);
+  NVE_CHECK(enter.isAccepted() && enter.dropAction() == Qt::CopyAction);
+
+  QDragMoveEvent move(QPointF(30, 25), Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+  QApplication::sendEvent(drop_w, &move);
+  NVE_CHECK(move.isAccepted() && move.dropAction() == Qt::CopyAction);
+
+  QDropEvent drop(QPointF(30, 25), Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+  QApplication::sendEvent(drop_w, &drop);
+  NVE_CHECK(drop.isAccepted() && drop.dropAction() == Qt::CopyAction);
+
+  QDragEnterEvent enter2(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+  QApplication::sendEvent(drop_w, &enter2);
+  QDragLeaveEvent leave;
+  QApplication::sendEvent(drop_w, &leave);
+
+  NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DRAG_ENTER, kDrop) == 2u);
+  NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DRAG_OVER, kDrop) == 1u);
+  NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DROP, kDrop) == 1u);
+  NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DRAG_LEAVE, kDrop) == 1u);
+  NVE_CHECK(app.last(NVE_DRAG_DROP_EVENT_DRAG_OVER)->bytes.empty());
+  NVE_CHECK(app.last(NVE_DRAG_DROP_EVENT_DRAG_LEAVE)->bytes.empty());
+
+  const auto payload = h::decode_drag_payload(app.last(NVE_DRAG_DROP_EVENT_DROP)->bytes);
+  NVE_CHECK(payload.has_value() && payload->files.size() == 2u);
+  NVE_CHECK(payload->files[0].name == "hello.txt" && payload->files[0].size_bytes == 5u &&
+            payload->files[0].mime == "text/plain");
+  NVE_CHECK(payload->files[1].name == "meta.json" && payload->files[1].size_bytes == 2u &&
+            payload->files[1].mime == "application/json");
+
+  // Disabling drop zone clears acceptDrops lazily.
+  w.set_bool(kDrop, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_DISABLED, true);
+  flush(host);
+  NVE_CHECK(!drop_w->acceptDrops());
+  widget.hide();
+}
+
 }  // namespace
 
 void nve_test_qt_input_and_scroll() {
   test_controlled_text_inputs();
   test_scroll_views();
   test_pointer_cursor_links_and_removal();
+  test_external_drag_and_drop();
 }
 
 #include "qt_shell_input_scroll_test.moc"

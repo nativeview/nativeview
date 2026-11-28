@@ -6,6 +6,7 @@
 #include "windows_test_helpers.hpp"
 
 #include <nve/host/demo_counter_app.hpp>
+#include <nve/host/drag_events.hpp>
 
 #include <cmath>
 #include <filesystem>
@@ -277,6 +278,74 @@ void test_multiline_crlf_utf16_offsets_and_numeric_formatting() {
   NVE_CHECK(sanitize_single_line("a\r\nb\nc") == "abc");
 }
 
+void test_external_drag_and_drop() {
+  constexpr uint32_t kDrop = 2u, kDisabledDrop = 3u;
+  ScriptedApp app;
+  h::Nve2Writer& w = app.w;
+  w.create(1u);
+  w.create(kDrop);
+  sized(w, kDrop, 200.0f, 100.0f);
+  w.set(kDrop, NVE_TABLE_DRAG_DROP_DESC, NVE_TABLE_DRAG_DROP_ACCEPT, NVE_DRAG_ACCEPT_MASK_FILES);
+  w.set(kDrop, NVE_TABLE_DRAG_DROP_DESC, NVE_TABLE_DRAG_DROP_DROP_EFFECT, NVE_DROP_EFFECT_COPY);
+  w.set_events(kDrop, NVE_TABLE_DRAG_DROP_DESC, NVE_TABLE_DRAG_DROP_EVENTS_WORD,
+               NVE_DRAG_DROP_EVENT_SET_DRAG_ENTER | NVE_DRAG_DROP_EVENT_SET_DRAG_OVER |
+                   NVE_DRAG_DROP_EVENT_SET_DRAG_LEAVE | NVE_DRAG_DROP_EVENT_SET_DROP);
+  w.create(kDisabledDrop);
+  sized(w, kDisabledDrop, 200.0f, 80.0f);
+  w.set_bool(kDisabledDrop, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_DISABLED, true);
+  w.set(kDisabledDrop, NVE_TABLE_DRAG_DROP_DESC, NVE_TABLE_DRAG_DROP_ACCEPT, NVE_DRAG_ACCEPT_MASK_FILES);
+  const uint32_t kids[] = {kDrop, kDisabledDrop};
+  w.set_children(1u, kids);
+
+  const auto host_owner = make_host();
+  NveWinHost& host = *host_owner;
+  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+
+  const auto [dx, dy] = center(host, kDrop);
+  const auto [bx, by] = center(host, kDisabledDrop);
+  uint8_t eff = NVE_DROP_EFFECT_NONE;
+  NVE_CHECK(host.drop_target(dx, dy, true, false, true, &eff) == kDrop && eff == NVE_DROP_EFFECT_COPY);
+  NVE_CHECK(host.drop_target(dx, dy, false, true, false, &eff) == 0u && eff == NVE_DROP_EFFECT_NONE);
+  NVE_CHECK(host.drop_target(bx, by, true, false, true, &eff) == 0u);
+
+  const ScratchDir scratch("nve_win_dnd");
+  const std::string f1 = (scratch.path() / "a.txt").string();
+  const std::string f2 = (scratch.path() / "b.json").string();
+  {
+    std::ofstream(f1, std::ios::binary) << "hello";
+    std::ofstream(f2, std::ios::binary) << "{}";
+  }
+  const std::vector<std::string> files{f1, f2};
+
+  // Enter outside, move inside -> DragEnter; move inside again -> DragOver (0 bytes); leave -> DragLeave (0 bytes).
+  NVE_CHECK(host.external_drag_enter(500.0f, 350.0f, files) == NVE_DROP_EFFECT_NONE);
+  NVE_CHECK(host.active_drop_node() == 0u);
+  NVE_CHECK(host.external_drag_over(dx, dy) == NVE_DROP_EFFECT_COPY);
+  NVE_CHECK(host.active_drop_node() == kDrop);
+  NVE_CHECK(host.external_drag_over(dx + 5.0f, dy + 5.0f) == NVE_DROP_EFFECT_COPY);
+  host.external_drag_leave();
+  NVE_CHECK(host.active_drop_node() == 0u);
+
+  // Re-enter and drop 2 real temp files.
+  NVE_CHECK(host.external_drag_enter(dx, dy, files) == NVE_DROP_EFFECT_COPY);
+  NVE_CHECK(host.external_drop(dx, dy, files));
+  NVE_CHECK(host.active_drop_node() == 0u);
+
+  NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DRAG_ENTER, kDrop) == 2u);
+  NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DRAG_OVER, kDrop) == 1u);
+  NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DRAG_LEAVE, kDrop) == 1u);
+  NVE_CHECK(app.count(NVE_DRAG_DROP_EVENT_DROP, kDrop) == 1u);
+  NVE_CHECK(app.last(NVE_DRAG_DROP_EVENT_DRAG_OVER)->bytes.empty());
+  NVE_CHECK(app.last(NVE_DRAG_DROP_EVENT_DRAG_LEAVE)->bytes.empty());
+
+  const auto payload = h::decode_drag_payload(app.last(NVE_DRAG_DROP_EVENT_DROP)->bytes);
+  NVE_CHECK(payload.has_value() && payload->files.size() == 2u);
+  NVE_CHECK(payload->files[0].name == "a.txt" && payload->files[0].size_bytes == 5u &&
+            payload->files[0].mime == "text/plain");
+  NVE_CHECK(payload->files[1].name == "b.json" && payload->files[1].size_bytes == 2u &&
+            payload->files[1].mime == "application/json");
+}
+
 }  // namespace
 
 void nve_test_win_keyboard_ime_and_frame0() {
@@ -284,4 +353,5 @@ void nve_test_win_keyboard_ime_and_frame0() {
   test_scroll_into_view_and_key_destroy_safety();
   test_multiline_crlf_utf16_offsets_and_numeric_formatting();
   test_frame0_file_and_bytes_boot();
+  test_external_drag_and_drop();
 }

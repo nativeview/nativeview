@@ -28,8 +28,13 @@ struct GtkNodeView {
   GtkNodeSemantics sem;
   std::string href;
 
-  // Press / link activation / keyboard & focus.
+  // Press / link activation / keyboard & focus / drag-and-drop.
   GtkGesture* click = nullptr;
+  GtkDropTarget* drop_target = nullptr;
+  uint32_t drag_events = 0u;
+  uint8_t drag_accept = 0u;
+  uint8_t drop_effect = 0u;
+  uint32_t drag_session_id = 0u;
   bool wants_press = false;
   bool wants_key_down = false;
   bool wants_key_up = false;

@@ -37,6 +37,9 @@ impl CompiledStateRule {
         if non_disabled.contains(InteractionState::ACTIVE) {
             out.push_str(":active");
         }
+        if non_disabled.contains(InteractionState::DRAG_OVER) {
+            out.push_str("[data-nve-drag-over]");
+        }
     }
 
     /// Writes the pseudo-class selector list (e.g. `.nve-s-01234567:hover:focus-visible` or
@@ -114,6 +117,8 @@ pub const fn format_cursor_rule(cursor: CursorKind) -> Option<(&'static str, &'s
         CursorKind::Crosshair => Some(("nve-c-crosshair", "cursor:crosshair;")),
         CursorKind::Progress => Some(("nve-c-progress", "cursor:progress;")),
         CursorKind::Wait => Some(("nve-c-wait", "cursor:wait;")),
+        CursorKind::Copy => Some(("nve-c-copy", "cursor:copy;")),
+        CursorKind::Alias => Some(("nve-c-alias", "cursor:alias;")),
     }
 }
 

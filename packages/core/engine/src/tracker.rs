@@ -22,6 +22,8 @@ pub struct InteractionTracker {
     hovered_chain: Vec<NodeId>,
     /// Leaf-to-root active (non-disabled) ancestor chain.
     active_chain: Vec<NodeId>,
+    /// Leaf-to-root `:drag-over` ancestor chain (zero recomposition on drag hover).
+    drag_over_chain: Vec<NodeId>,
     /// Active pointer capture `(pointer_id, captured_node)`.
     captured: Option<(u32, NodeId)>,
     focused: Option<NodeId>,
@@ -31,6 +33,10 @@ pub struct InteractionTracker {
     entered_scratch: Vec<NodeId>,
     /// Bottom-up (`leaf -> root`) nodes that exited hover on the latest move/down/up/leave/cancel.
     exited_scratch: Vec<NodeId>,
+    /// Top-down (`root -> leaf`) nodes that entered `:drag-over` on the latest drag-over update.
+    drag_entered_scratch: Vec<NodeId>,
+    /// Bottom-up (`leaf -> root`) nodes that exited `:drag-over` on the latest drag-over update.
+    drag_exited_scratch: Vec<NodeId>,
     /// Sorted deduplicated dirty `NodeId`s produced by the latest transition.
     prev_dirty_scratch: Vec<NodeId>,
     /// Reusable buffer for assembling the next leaf-to-root ancestor chain.
@@ -62,6 +68,28 @@ impl InteractionTracker {
     #[inline]
     pub fn active_chain(&self) -> &[NodeId] {
         &self.active_chain
+    }
+
+    #[inline]
+    pub fn drag_over(&self) -> Option<NodeId> {
+        self.drag_over_chain.first().copied()
+    }
+
+    #[inline]
+    pub fn drag_over_chain(&self) -> &[NodeId] {
+        &self.drag_over_chain
+    }
+
+    /// Top-down (`root -> leaf`) nodes that entered `:drag-over` on the latest drag-over update.
+    #[inline]
+    pub fn drag_entered(&self) -> &[NodeId] {
+        &self.drag_entered_scratch
+    }
+
+    /// Bottom-up (`leaf -> root`) nodes that exited `:drag-over` on the latest drag-over update.
+    #[inline]
+    pub fn drag_exited(&self) -> &[NodeId] {
+        &self.drag_exited_scratch
     }
 
     #[inline]
@@ -157,6 +185,9 @@ impl InteractionTracker {
         }
         if self.active_chain.contains(&id) {
             s |= InteractionState::ACTIVE;
+        }
+        if self.drag_over_chain.contains(&id) {
+            s |= InteractionState::DRAG_OVER;
         }
         if self.disabled.contains(&id) {
             s |= InteractionState::DISABLED;
@@ -279,6 +310,71 @@ impl InteractionTracker {
         self.captured = None;
         self.hovered_chain.clear();
         self.active_chain.clear();
+        self.drag_exited_scratch.clear();
+        self.drag_exited_scratch.extend_from_slice(&self.drag_over_chain);
+        self.drag_entered_scratch.clear();
+        for i in 0..self.drag_over_chain.len() {
+            let id = self.drag_over_chain[i];
+            self.push_candidate_id(id);
+        }
+        self.drag_over_chain.clear();
+        self.finalize_dirty()
+    }
+
+    /// Updates `:drag-over` ancestor chain to `target` with zero steady-state heap allocations.
+    ///
+    /// Populates [`Self::drag_exited`] (bottom-up) and [`Self::drag_entered`] (top-down) so
+    /// hosts can emit non-flickering `DragLeave`/`DragEnter` transitions without recomposition.
+    pub fn set_drag_over_with(
+        &mut self,
+        target: Option<NodeId>,
+        parent_of: impl Fn(NodeId) -> Option<NodeId>,
+    ) -> &[NodeId] {
+        self.build_chain(target, parent_of);
+        self.candidate_scratch.clear();
+        for i in 0..self.drag_over_chain.len() {
+            let id = self.drag_over_chain[i];
+            self.push_candidate_id(id);
+        }
+        for i in 0..self.next_chain_scratch.len() {
+            let id = self.next_chain_scratch[i];
+            self.push_candidate_id(id);
+        }
+        self.drag_exited_scratch.clear();
+        for &id in &self.drag_over_chain {
+            if !self.next_chain_scratch.contains(&id) {
+                self.drag_exited_scratch.push(id);
+            }
+        }
+        self.drag_entered_scratch.clear();
+        for &id in self.next_chain_scratch.iter().rev() {
+            if !self.drag_over_chain.contains(&id) {
+                self.drag_entered_scratch.push(id);
+            }
+        }
+        core::mem::swap(&mut self.drag_over_chain, &mut self.next_chain_scratch);
+        self.finalize_dirty()
+    }
+
+    /// Clears `:drag-over` on every node (zero-alloc steady state).
+    pub fn clear_drag_over_slice(&mut self) -> &[NodeId] {
+        self.set_drag_over_with(None, |_| None)
+    }
+
+    /// Single-node convenience wrapper for [`Self::set_drag_over_with`].
+    pub fn set_drag_over(&mut self, target: Option<NodeId>) -> Vec<NodeId> {
+        self.set_drag_over_with(target, |_| None).to_vec()
+    }
+
+    /// Clears `:active` without disturbing hover (used when a pointer press promotes into an
+    /// active drag so `PointerUp` never synthesizes a stray `Press`).
+    pub fn clear_active_slice(&mut self) -> &[NodeId] {
+        self.candidate_scratch.clear();
+        for i in 0..self.active_chain.len() {
+            let id = self.active_chain[i];
+            self.push_candidate_id(id);
+        }
+        self.active_chain.clear();
         self.finalize_dirty()
     }
 
@@ -354,6 +450,7 @@ impl InteractionTracker {
         if disabled {
             self.disabled.insert(id);
             self.active_chain.retain(|&n| n != id);
+            self.drag_over_chain.retain(|&n| n != id);
             if self.focused == Some(id) {
                 self.focused = None;
             }
@@ -371,6 +468,7 @@ impl InteractionTracker {
         let prev = self.state(id);
         self.hovered_chain.retain(|&n| n != id);
         self.active_chain.retain(|&n| n != id);
+        self.drag_over_chain.retain(|&n| n != id);
         if self.focused == Some(id) {
             self.focused = None;
         }
@@ -476,12 +574,15 @@ impl InteractionTracker {
     pub fn clear(&mut self) {
         self.hovered_chain.clear();
         self.active_chain.clear();
+        self.drag_over_chain.clear();
         self.captured = None;
         self.focused = None;
         self.focus_modality = FocusModality::Pointer;
         self.disabled.clear();
         self.entered_scratch.clear();
         self.exited_scratch.clear();
+        self.drag_entered_scratch.clear();
+        self.drag_exited_scratch.clear();
         self.prev_dirty_scratch.clear();
         self.next_chain_scratch.clear();
         self.candidate_scratch.clear();

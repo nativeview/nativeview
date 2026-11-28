@@ -12,6 +12,7 @@ use nve_ui::{
 };
 
 use crate::i18n_copy::copy;
+use crate::sections::drag_drop::DragDropShowcase;
 use crate::sections::SectionHeader;
 use crate::shell::AppHandle;
 
@@ -345,6 +346,9 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                     }
                 }
             }
+
+            // Drag & Drop Showcase (internal reorder + multi-file OS drop)
+            DragDropShowcase { pseudo }
         }
     }
 }

@@ -3,8 +3,10 @@
 
 use dioxus_core::ElementId;
 use nve_abi::table::TableKey;
-use nve_abi::{EventEnum, EventId, InteractionEvent, LayoutEvent, ScrollEvent, TextInputEvent};
-use nve_tables::tables::{Interaction, Layout, Scroll, TextInput};
+use nve_abi::{
+    DragDropEvent, EventEnum, EventId, InteractionEvent, LayoutEvent, ScrollEvent, TextInputEvent,
+};
+use nve_tables::tables::{DragDrop, Interaction, Layout, Scroll, TextInput};
 use nve_store::{HasEvents, NodeId};
 
 use super::{NveMutationWriter, StoreMutationTx};
@@ -210,6 +212,13 @@ impl StoreMutationTx<'_, '_> {
             }
             "scroll" | "onscroll" => toggle!(Scroll, ScrollEvent::Scroll),
             "layout" | "onlayout" => toggle!(Layout, LayoutEvent::Layout),
+            "dragstart" | "ondragstart" => toggle!(DragDrop, DragDropEvent::DragStart),
+            "dragmove" | "ondragmove" => toggle!(DragDrop, DragDropEvent::DragMove),
+            "dragend" | "ondragend" => toggle!(DragDrop, DragDropEvent::DragEnd),
+            "dragenter" | "ondragenter" => toggle!(DragDrop, DragDropEvent::DragEnter),
+            "dragover" | "ondragover" => toggle!(DragDrop, DragDropEvent::DragOver),
+            "dragleave" | "ondragleave" => toggle!(DragDrop, DragDropEvent::DragLeave),
+            "drop" | "ondrop" => toggle!(DragDrop, DragDropEvent::Drop),
             "tableevent" | "ontableevent" => self.set_aux_event_flag(node, AUX_TABLE_EVENT, listen),
             _ => self.set_aux_event_flag(node, AUX_CUSTOM_EVENT, listen),
         }

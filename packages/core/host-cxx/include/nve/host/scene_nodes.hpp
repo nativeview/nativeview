@@ -49,6 +49,10 @@ enum class NodeKind : uint8_t { View, Text, Image, TextInput, Scroll, Link };
   const auto id = static_cast<uint32_t>(ev);
   return id <= static_cast<uint32_t>(NVE_LAYOUT_EVENT_LAYOUT) ? (uint32_t{1} << id) : 0u;
 }
+[[nodiscard]] constexpr uint32_t event_set_bit(NveDragDropEvent ev) noexcept {
+  const auto id = static_cast<uint32_t>(ev);
+  return id <= static_cast<uint32_t>(NVE_DRAG_DROP_EVENT_DROP) ? (uint32_t{1} << id) : 0u;
+}
 
 /// `v` when finite, else `fallback`.
 [[nodiscard]] inline float finite_or(float v, float fallback) noexcept { return std::isfinite(v) ? v : fallback; }
@@ -160,6 +164,15 @@ struct InteractionData {
   std::optional<int16_t> tab_index;
 };
 
+struct DragDropData {
+  uint32_t events = 0u;  // `NVE_DRAG_DROP_EVENT_SET_*` bits
+  bool draggable = false;
+  uint8_t accept = 0u;       // `NVE_DRAG_ACCEPT_MASK_*` bits
+  uint8_t drop_effect = 0u;  // `NVE_DROP_EFFECT_*`
+  std::string_view drag_mime;
+  std::string_view drag_data;
+};
+
 struct AccessibilityData {
   bool present = false;
   std::optional<uint8_t> role;  // `NVE_ARIA_ROLE_*` when set
@@ -216,6 +229,7 @@ struct NodeData : NodeGeometry {
   TextInputData input;
   ScrollData scroll;
   InteractionData interaction;
+  DragDropData drag_drop;
   AccessibilityData a11y;
   DebugIdData debug_id;
   std::string_view href;
@@ -235,6 +249,9 @@ struct NodeData : NodeGeometry {
   }
   [[nodiscard]] bool wants(NveLayoutEvent ev) const noexcept {
     return !interaction.disabled && (layout_events & event_set_bit(ev)) != 0u;
+  }
+  [[nodiscard]] bool wants(NveDragDropEvent ev) const noexcept {
+    return !interaction.disabled && (drag_drop.events & event_set_bit(ev)) != 0u;
   }
   [[nodiscard]] bool scrollable() const noexcept {
     return kind == NodeKind::Scroll || visual.overflow_x >= NVE_OVERFLOW_SCROLL ||
@@ -269,7 +286,8 @@ struct NodeData : NodeGeometry {
 
 /// Every core table a retained-view host renders, bound to one scene.
 struct SceneTables {
-  BoundTable layout, visual, typography, text, image, text_input, scroll, accessibility, interaction, link, debug_id;
+  BoundTable layout, visual, typography, text, image, text_input, scroll, accessibility, interaction, drag_drop, link,
+      debug_id;
 
   void bind(const SceneReader& scene) {
     layout.bind(scene, NVE_TABLE_LAYOUT_DESC);
@@ -281,6 +299,7 @@ struct SceneTables {
     scroll.bind(scene, NVE_TABLE_SCROLL_DESC);
     accessibility.bind(scene, NVE_TABLE_ACCESSIBILITY_DESC);
     interaction.bind(scene, NVE_TABLE_INTERACTION_DESC);
+    drag_drop.bind(scene, NVE_TABLE_DRAG_DROP_DESC);
     link.bind(scene, NVE_TABLE_LINK_DESC);
     debug_id.bind(scene, NVE_TABLE_DEBUG_ID_DESC);
   }
@@ -475,6 +494,15 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                                     r.boolean(NVE_TABLE_INTERACTION_DISABLED),
                                     r.boolean(NVE_TABLE_INTERACTION_FOCUSABLE),
                                     tab ? std::optional<int16_t>(static_cast<int16_t>(*tab)) : std::nullopt};
+  }
+  if (t.drag_drop.has(index)) {
+    const RowRef r = t.drag_drop.at(index);
+    n.drag_drop = DragDropData{r.events(NVE_TABLE_DRAG_DROP_EVENTS_WORD),
+                               r.boolean(NVE_TABLE_DRAG_DROP_DRAGGABLE),
+                               static_cast<uint8_t>(r.bits(NVE_TABLE_DRAG_DROP_ACCEPT)),
+                               static_cast<uint8_t>(r.bits(NVE_TABLE_DRAG_DROP_DROP_EFFECT)),
+                               r.str(NVE_TABLE_DRAG_DROP_DRAG_MIME, scene),
+                               r.str(NVE_TABLE_DRAG_DROP_DRAG_DATA, scene)};
   }
   if (t.accessibility.has(index)) {
     const RowRef r = t.accessibility.at(index);

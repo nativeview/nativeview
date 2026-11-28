@@ -217,11 +217,12 @@ pub(crate) fn layout_label_pill(
     })
 }
 
-/// Optional post-scene debug overlays passed as one value to Skia software & GPU presenters.
+/// Optional post-scene debug & drag-ghost overlays passed as one value to Skia software & GPU presenters.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FrameDebugOverlays<'a> {
     pub hud_banner: Option<&'a str>,
     pub inspector: Option<&'a InspectorOverlayList>,
+    pub drag_ghost: Option<&'a InspectorOverlayList>,
 }
 
 impl<'a> FrameDebugOverlays<'a> {
@@ -233,7 +234,14 @@ impl<'a> FrameDebugOverlays<'a> {
         Self {
             hud_banner,
             inspector,
+            drag_ghost: None,
         }
+    }
+
+    #[inline]
+    pub const fn with_drag_ghost(mut self, drag_ghost: Option<&'a InspectorOverlayList>) -> Self {
+        self.drag_ghost = drag_ghost;
+        self
     }
 
     #[inline]
@@ -241,6 +249,7 @@ impl<'a> FrameDebugOverlays<'a> {
         Self {
             hud_banner,
             inspector: None,
+            drag_ghost: None,
         }
     }
 
@@ -249,9 +258,9 @@ impl<'a> FrameDebugOverlays<'a> {
         Self {
             hud_banner: None,
             inspector,
+            drag_ghost: None,
         }
     }
-
 }
 
 /// Cache key invalidating per-epoch layout warnings `(store_id, commit_epoch, vp_w, vp_h, scroll_seq)`.
