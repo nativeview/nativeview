@@ -1,12 +1,14 @@
 //! Small-buffer-optimized byte storage (`SmallBytes<N>`) for Direct-First completions and push
 //! events: payloads up to `N` bytes (default `64`) stay inline on the stack/ring with **zero heap
-//! allocations**, spilling to `Box<[u8]>` only for larger payloads.
+//! allocations**, spilling to refcounted `Arc<[u8]>` so multi-surface fan-out and retained replay
+//! share large buffers with O(1) clones and zero extra copies.
 
 use core::fmt;
 use core::ops::Deref;
+use std::sync::Arc;
 
 /// Inline-first byte container: stores up to `N` bytes inline (0 heap allocations) and spills to
-/// `Box<[u8]>` when `len > N`.
+/// `Arc<[u8]>` when `len > N` (1 allocation, zero-copy `Clone`).
 #[derive(Clone)]
 pub struct SmallBytes<const N: usize = 64> {
     inner: SmallBytesInner<N>,
@@ -15,7 +17,7 @@ pub struct SmallBytes<const N: usize = 64> {
 #[derive(Clone)]
 enum SmallBytesInner<const N: usize> {
     Inline { count: u8, data: [u8; N] },
-    Heap(Box<[u8]>),
+    Heap(Arc<[u8]>),
 }
 
 impl<const N: usize> SmallBytes<N> {
@@ -27,7 +29,7 @@ impl<const N: usize> SmallBytes<N> {
         },
     };
 
-    /// Copies `bytes` inline when `bytes.len() <= N`, otherwise into a `Box<[u8]>`.
+    /// Copies `bytes` inline when `bytes.len() <= N`, otherwise into one shared `Arc<[u8]>`.
     #[inline]
     pub fn from_slice(bytes: &[u8]) -> Self {
         const {
@@ -44,7 +46,7 @@ impl<const N: usize> SmallBytes<N> {
             }
         } else {
             Self {
-                inner: SmallBytesInner::Heap(bytes.into()),
+                inner: SmallBytesInner::Heap(Arc::from(bytes)),
             }
         }
     }
@@ -53,7 +55,7 @@ impl<const N: usize> SmallBytes<N> {
     pub fn as_slice(&self) -> &[u8] {
         match &self.inner {
             SmallBytesInner::Inline { count, data } => &data[..usize::from(*count)],
-            SmallBytesInner::Heap(boxed) => boxed,
+            SmallBytesInner::Heap(shared) => shared,
         }
     }
 
@@ -61,7 +63,7 @@ impl<const N: usize> SmallBytes<N> {
     pub fn len(&self) -> usize {
         match &self.inner {
             SmallBytesInner::Inline { count, .. } => usize::from(*count),
-            SmallBytesInner::Heap(boxed) => boxed.len(),
+            SmallBytesInner::Heap(shared) => shared.len(),
         }
     }
 
@@ -123,7 +125,7 @@ mod tests {
     use super::SmallBytes;
 
     #[test]
-    fn inline_boundary_and_heap_spill() {
+    fn inline_boundary_and_arc_spill_zero_copy_clone() {
         let empty = SmallBytes::<64>::from_slice(&[]);
         assert!(empty.is_inline());
         assert!(empty.is_empty());
@@ -135,7 +137,8 @@ mod tests {
 
         let spilled = SmallBytes::<64>::from_slice(&[0xCDu8; 65]);
         assert!(!spilled.is_inline());
-        assert_eq!(spilled.len(), 65);
-        assert_eq!(spilled.as_slice(), &[0xCDu8; 65]);
+        let cloned = spilled.clone();
+        assert_eq!(spilled.as_slice().as_ptr(), cloned.as_slice().as_ptr());
+        assert_eq!(cloned.as_slice(), &[0xCDu8; 65]);
     }
 }

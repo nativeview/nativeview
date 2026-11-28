@@ -1,32 +1,203 @@
-//! Process-wide non-reloaded Direct-First `HostOps` registry ([`DirectHostRegistry`]) and RAII
-//! Rust-host ops owner ([`OwnedHostOps`]) for bridging Rust `Arc<dyn Backend>` implementations
-//! across `cdylib` / `dlopen` boundaries without ever exposing `ServiceSlots` or `TypeId`s.
+//! Process-wide non-reloaded Direct-First `HostOps` registry ([`DirectHostRegistry`]),
+//! lifetime-sound refcounted leases ([`HostOpsKeepAlive`], [`HostOpsLease`]), and RAII Rust-host
+//! ops owner ([`OwnedHostOps`]) for bridging Rust `Arc<dyn Backend>` implementations across
+//! `cdylib` / `dlopen` boundaries without ever exposing `ServiceSlots` or `TypeId`s.
 
 use core::ffi::c_void;
 use core::mem::{align_of, size_of};
 use core::ptr::NonNull;
-use core::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{OnceLock, RwLock};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 
 use super::direct::{DirectOpsHeader, NveModStatus, NVE_DIRECT_ABI_VERSION};
 use crate::id::InterfaceId;
 
-#[derive(Clone, Copy)]
+struct OwnedOpsPin {
+    ops: *const c_void,
+    host_ctx: *mut c_void,
+    drop_all: unsafe fn(*const c_void, *mut c_void),
+}
+
+// SAFETY: `OwnedHostOps::new` guarantees `ops` is an immutable `Send + Sync` C fn-pointer table
+// and `host_ctx` is a `Send + Sync` erased context released once by `drop_all`.
+unsafe impl Send for OwnedOpsPin {}
+// SAFETY: Shared references never mutate `ops` or `host_ctx`; `drop_all` runs only when the final
+// `Arc<OwnedOpsPin>` drops.
+unsafe impl Sync for OwnedOpsPin {}
+
+impl Drop for OwnedOpsPin {
+    fn drop(&mut self) {
+        // SAFETY: `OwnedHostOps::new` guarantees `drop_all` frees `ops` and `host_ctx` once after
+        // all `Arc<OwnedOpsPin>` clones have been dropped.
+        unsafe { (self.drop_all)(self.ops, self.host_ctx) };
+    }
+}
+
+struct RegistryLeaseState {
+    active: AtomicUsize,
+    unregistered: AtomicBool,
+    wait_mu: Mutex<()>,
+    wait_cv: Condvar,
+}
+
+impl RegistryLeaseState {
+    fn new() -> Self {
+        Self {
+            active: AtomicUsize::new(0),
+            unregistered: AtomicBool::new(false),
+            wait_mu: Mutex::new(()),
+            wait_cv: Condvar::new(),
+        }
+    }
+
+    #[inline]
+    fn acquire_count(&self) {
+        self.active.fetch_add(1, Ordering::AcqRel);
+    }
+
+    #[inline]
+    fn release_count(&self) {
+        if self.active.fetch_sub(1, Ordering::AcqRel) == 1
+            && self.unregistered.load(Ordering::Acquire)
+        {
+            let _guard = self.wait_mu.lock().unwrap_or_else(|e| e.into_inner());
+            self.wait_cv.notify_all();
+        }
+    }
+
+    fn mark_unregistered_and_wait(&self) {
+        self.unregistered.store(true, Ordering::Release);
+        if self.active.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let mut guard = self.wait_mu.lock().unwrap_or_else(|e| e.into_inner());
+        while self.active.load(Ordering::Acquire) > 0 {
+            guard = self.wait_cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+/// Refcounted keep-alive handle pinning a registered `NveMod<Name>HostOps` table (and its
+/// `host_ctx`) in memory for the lifetime of a client, surface binding, or in-flight async cancel.
+///
+/// - For Rust [`OwnedHostOps`] entries: retains an `Arc` keeping both `Box<Ops>` and `host_ctx`
+///   alive even after `OwnedHostOps` is dropped and unregistered (100% sound in safe Rust).
+/// - For foreign raw entries registered via [`DirectHostRegistry::register`]: tracks active lease
+///   count so [`DirectHostRegistry::unregister_and_wait`] quiesces concurrent readers before
+///   foreign memory is freed.
+pub struct HostOpsKeepAlive {
+    pin: Option<Arc<OwnedOpsPin>>,
+    lease: Option<Arc<RegistryLeaseState>>,
+}
+
+impl HostOpsKeepAlive {
+    #[inline]
+    fn from_owned_pin(pin: Arc<OwnedOpsPin>) -> Self {
+        Self {
+            pin: Some(pin),
+            lease: None,
+        }
+    }
+
+    #[inline]
+    fn from_registry_slot(pin: Option<Arc<OwnedOpsPin>>, lease: Arc<RegistryLeaseState>) -> Self {
+        lease.acquire_count();
+        Self {
+            pin,
+            lease: Some(lease),
+        }
+    }
+}
+
+impl Clone for HostOpsKeepAlive {
+    #[inline]
+    fn clone(&self) -> Self {
+        if let Some(ref lease) = self.lease {
+            lease.acquire_count();
+        }
+        Self {
+            pin: self.pin.as_ref().map(Arc::clone),
+            lease: self.lease.as_ref().map(Arc::clone),
+        }
+    }
+}
+
+impl Drop for HostOpsKeepAlive {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(lease) = self.lease.take() {
+            lease.release_count();
+        }
+        drop(self.pin.take());
+    }
+}
+
+/// Typed, lifetime-sound lease over a registered `NveMod<Name>HostOps` table.
+pub struct HostOpsLease<T> {
+    ops: NonNull<T>,
+    keep_alive: HostOpsKeepAlive,
+}
+
+// SAFETY: `ops` points to an immutable `Send + Sync` ops table kept alive by `keep_alive`.
+unsafe impl<T: Send + Sync> Send for HostOpsLease<T> {}
+// SAFETY: Shared references expose only `&T` over the immutable ops table kept alive by `keep_alive`.
+unsafe impl<T: Send + Sync> Sync for HostOpsLease<T> {}
+
+impl<T> Clone for HostOpsLease<T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self {
+            ops: self.ops,
+            keep_alive: self.keep_alive.clone(),
+        }
+    }
+}
+
+impl<T> HostOpsLease<T> {
+    #[must_use]
+    #[inline]
+    pub fn as_ptr(&self) -> *const T {
+        self.ops.as_ptr()
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn ops(&self) -> &T {
+        // SAFETY: `self.keep_alive` pins the underlying ops table for the lifetime of `&self`.
+        unsafe { self.ops.as_ref() }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn keep_alive(&self) -> HostOpsKeepAlive {
+        self.keep_alive.clone()
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn into_parts(self) -> (*const T, HostOpsKeepAlive) {
+        (self.ops.as_ptr(), self.keep_alive)
+    }
+}
+
 struct RegisteredOps {
     interface_id: InterfaceId,
     schema_hash: u64,
     ops: *const c_void,
     ops_size: usize,
+    host_ctx: *const c_void,
+    pin: Option<Arc<OwnedOpsPin>>,
+    lease: Arc<RegistryLeaseState>,
 }
 
 // SAFETY: Registered `NveMod<Name>HostOps` structs are immutable C function-pointer tables
-// guaranteed to remain valid until unregistered.
+// guaranteed to remain valid until unregistered and all active leases release.
 unsafe impl Send for RegisteredOps {}
-// SAFETY: Shared read access across threads only reads immutable C function pointers.
+// SAFETY: Shared read access across threads only reads immutable metadata and bumps refcounts.
 unsafe impl Sync for RegisteredOps {}
 
 /// Non-reloaded process-global registry mapping `(InterfaceId, schema_hash)` to registered
-/// `NveMod<Name>HostOps` pointers.
+/// `NveMod<Name>HostOps` tables with refcounted lease tracking.
 pub struct DirectHostRegistry {
     entries: RwLock<Vec<RegisteredOps>>,
 }
@@ -47,12 +218,68 @@ impl DirectHostRegistry {
         Self { entries }
     }
 
+    fn insert_entry(
+        &self,
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        ops: *const c_void,
+        ops_size: usize,
+        host_ctx: *const c_void,
+        pin: Option<Arc<OwnedOpsPin>>,
+    ) -> NveModStatus {
+        let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
+        let entry = RegisteredOps {
+            interface_id,
+            schema_hash,
+            ops,
+            ops_size,
+            host_ctx,
+            pin,
+            lease: Arc::new(RegistryLeaseState::new()),
+        };
+        if let Some(existing) = guard
+            .iter_mut()
+            .find(|e| e.interface_id == interface_id && e.schema_hash == schema_hash)
+        {
+            existing.lease.unregistered.store(true, Ordering::Release);
+            *existing = entry;
+        } else {
+            guard.push(entry);
+        }
+        NveModStatus::Ok
+    }
+
+    /// Safely registers an [`OwnedHostOps<T>`] backed by an `Arc` keep-alive pin.
+    pub fn register_owned<T>(&self, owned: &OwnedHostOps<T>) -> NveModStatus {
+        let ops = owned.ops.as_ptr().cast::<c_void>();
+        let ops_size = size_of::<T>();
+        // SAFETY: `OwnedHostOps::new` guarantees `ops` is initialized and starts with `DirectOpsHeader`.
+        let hdr = unsafe { *ops.cast::<DirectOpsHeader>() };
+        if hdr.abi_version != NVE_DIRECT_ABI_VERSION
+            || hdr.interface_id != owned.interface_id
+            || hdr.schema_hash != owned.schema_hash
+        {
+            return NveModStatus::SchemaMismatch;
+        }
+        if (hdr.struct_size as usize) != ops_size {
+            return NveModStatus::InvalidArg;
+        }
+        self.insert_entry(
+            owned.interface_id,
+            owned.schema_hash,
+            ops,
+            ops_size,
+            owned.pin.host_ctx.cast_const(),
+            Some(Arc::clone(&owned.pin)),
+        )
+    }
+
     /// Validates `ops`'s [`DirectOpsHeader`] and registers (or replaces) `(interface_id, schema_hash)`.
     ///
     /// # Safety
     /// When `ops` is non-null and `ops_size >= size_of::<DirectOpsHeader>()`, `ops` must point to
     /// an initialized, properly aligned `NveMod<Name>HostOps` struct of `ops_size` bytes that stays
-    /// valid until unregistered.
+    /// valid until [`Self::unregister_and_wait`] returns.
     pub unsafe fn register(
         &self,
         interface_id: InterfaceId,
@@ -77,40 +304,123 @@ impl DirectHostRegistry {
         if (hdr.struct_size as usize) != ops_size {
             return NveModStatus::InvalidArg;
         }
-        let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
-        let entry = RegisteredOps {
-            interface_id,
-            schema_hash,
-            ops,
-            ops_size,
-        };
-        if let Some(existing) = guard
-            .iter_mut()
-            .find(|e| e.interface_id == interface_id && e.schema_hash == schema_hash)
-        {
-            *existing = entry;
+        let host_ctx = if ops_size >= size_of::<DirectOpsHeader>() + size_of::<*const c_void>() {
+            // SAFETY: Every `NveMod<Name>HostOps` places `host_ctx: *mut c_void` immediately at
+            // offset 24 (aligned to pointer size because 24 is a multiple of 8).
+            let ctx_ptr = unsafe { ops.cast::<u8>().add(size_of::<DirectOpsHeader>()) };
+            if ctx_ptr.cast::<*const c_void>().is_aligned() {
+                // SAFETY: Checked bounds and pointer alignment above.
+                unsafe { *ctx_ptr.cast::<*const c_void>() }
+            } else {
+                core::ptr::null()
+            }
         } else {
-            guard.push(entry);
-        }
-        NveModStatus::Ok
+            core::ptr::null()
+        };
+        self.insert_entry(interface_id, schema_hash, ops, ops_size, host_ctx, None)
     }
 
     /// Unregisters `(interface_id, schema_hash)` iff the currently registered pointer equals `ops`
-    /// (preventing a stale RAII guard from clobbering a newer replacement).
+    /// without blocking (existing [`HostOpsKeepAlive`] leases continue keeping Rust-owned ops alive).
     pub fn unregister(&self, interface_id: InterfaceId, schema_hash: u64, ops: *const c_void) -> bool {
-        let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
-        if let Some(pos) = guard.iter().position(|e| {
-            e.interface_id == interface_id && e.schema_hash == schema_hash && e.ops == ops
-        }) {
-            guard.swap_remove(pos);
+        let removed = {
+            let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
+            guard
+                .iter()
+                .position(|e| e.interface_id == interface_id && e.schema_hash == schema_hash && e.ops == ops)
+                .map(|pos| guard.swap_remove(pos))
+        };
+        if let Some(entry) = removed {
+            entry.lease.unregistered.store(true, Ordering::Release);
             true
         } else {
             false
         }
     }
 
-    /// Resolves a registered `NveMod<Name>HostOps` pointer matching `(interface_id, schema_hash)`
-    /// and `ops_size >= expected_size`, or `NULL` when absent.
+    /// Unregisters `(interface_id, schema_hash)` iff the currently registered pointer equals `ops`,
+    /// and for non-Rust raw foreign entries waits until every active [`HostOpsKeepAlive`] lease has
+    /// been released so foreign host teardown cannot UAF concurrent callers.
+    pub fn unregister_and_wait(
+        &self,
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        ops: *const c_void,
+    ) -> bool {
+        let removed = {
+            let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
+            guard
+                .iter()
+                .position(|e| e.interface_id == interface_id && e.schema_hash == schema_hash && e.ops == ops)
+                .map(|pos| guard.swap_remove(pos))
+        };
+        let Some(entry) = removed else {
+            return false;
+        };
+        if entry.pin.is_none() {
+            entry.lease.mark_unregistered_and_wait();
+        } else {
+            entry.lease.unregistered.store(true, Ordering::Release);
+        }
+        true
+    }
+
+    /// Resolves `(interface_id, schema_hash)` with `ops_size >= expected_size` and atomically
+    /// acquires a [`HostOpsKeepAlive`] lease before releasing the registry lock.
+    #[must_use]
+    pub fn acquire_raw(
+        &self,
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        expected_size: usize,
+    ) -> Option<(*const c_void, HostOpsKeepAlive)> {
+        let guard = self.entries.read().unwrap_or_else(|e| e.into_inner());
+        for e in guard.iter() {
+            if e.interface_id == interface_id
+                && e.schema_hash == schema_hash
+                && e.ops_size >= expected_size
+            {
+                let keep_alive =
+                    HostOpsKeepAlive::from_registry_slot(e.pin.as_ref().map(Arc::clone), Arc::clone(&e.lease));
+                return Some((e.ops, keep_alive));
+            }
+        }
+        None
+    }
+
+    /// Resolves a typed [`HostOpsLease<T>`] keeping the ops table and `host_ctx` valid for the
+    /// lifetime of the returned lease.
+    #[must_use]
+    pub fn acquire<T>(&self, interface_id: InterfaceId, schema_hash: u64) -> Option<HostOpsLease<T>> {
+        let (ptr, keep_alive) = self.acquire_raw(interface_id, schema_hash, size_of::<T>())?;
+        let typed = ptr.cast::<T>();
+        if typed.is_null() || !typed.is_aligned() {
+            return None;
+        }
+        let ops = NonNull::new(typed.cast_mut())?;
+        Some(HostOpsLease { ops, keep_alive })
+    }
+
+    /// Acquires a [`HostOpsKeepAlive`] matching `host_ctx` (used by `DirectAsyncSlab` to pin a
+    /// registered backend's `cancel_ctx` across reload cancellation).
+    #[must_use]
+    pub fn acquire_keep_alive_for_host_ctx(&self, host_ctx: *const c_void) -> Option<HostOpsKeepAlive> {
+        if host_ctx.is_null() {
+            return None;
+        }
+        let guard = self.entries.read().unwrap_or_else(|e| e.into_inner());
+        for e in guard.iter() {
+            if e.host_ctx == host_ctx {
+                return Some(HostOpsKeepAlive::from_registry_slot(
+                    e.pin.as_ref().map(Arc::clone),
+                    Arc::clone(&e.lease),
+                ));
+            }
+        }
+        None
+    }
+
+    /// Raw lookup without acquiring a lease (prefer [`Self::acquire`] / [`Self::acquire_raw`]).
     #[must_use]
     pub fn get_raw(
         &self,
@@ -130,7 +440,7 @@ impl DirectHostRegistry {
         core::ptr::null()
     }
 
-    /// Typed convenience wrapper over [`Self::get_raw`].
+    /// Typed convenience wrapper over [`Self::get_raw`] (prefer [`Self::acquire`]).
     #[must_use]
     pub fn get<T>(&self, interface_id: InterfaceId, schema_hash: u64) -> Option<*const T> {
         let ptr = self.get_raw(interface_id, schema_hash, size_of::<T>());
@@ -174,34 +484,33 @@ pub extern "C" fn get_direct_host_ops(
     DirectHostRegistry::global().get_raw(interface_id, schema_hash, expected_size)
 }
 
-/// RAII owner of a heap-pinned `NveMod<Name>HostOps` table wrapping a Rust `Arc<B>` backend
-/// (emitted by generated `box_<snake>_host_ops` for `impl = "host"` modules).
+/// RAII owner of a heap-pinned, reference-counted `NveMod<Name>HostOps` table wrapping a Rust
+/// `Arc<B>` backend (emitted by generated `box_<snake>_host_ops` for `impl = "host"` modules).
 ///
-/// Automatically unregisters from [`DirectHostRegistry::global`] on drop before freeing `ops` and
-/// the erased `Arc<B>` host context.
+/// Dropping `OwnedHostOps<T>` unregisters the table from [`DirectHostRegistry::global`], while any
+/// live [`HostOpsLease<T>`] or [`HostOpsKeepAlive`] keeps both the ops table and `host_ctx` valid
+/// until the final lease drops (guaranteeing zero UAF in safe Rust).
 pub struct OwnedHostOps<T> {
     ops: NonNull<T>,
     interface_id: InterfaceId,
     schema_hash: u64,
-    host_ctx: *mut c_void,
-    drop_ctx: unsafe fn(*mut c_void),
+    pin: Arc<OwnedOpsPin>,
     registered_global: AtomicBool,
 }
 
-// SAFETY: `OwnedHostOps<T>` owns a pinned immutable `T` ops table and a `Send + Sync` `Arc<B>`
-// context released by `drop_ctx`.
+// SAFETY: `OwnedHostOps<T>` owns a refcounted immutable `T` ops table and a `Send + Sync` context.
 unsafe impl<T: Send> Send for OwnedHostOps<T> {}
-// SAFETY: Shared references only expose `&T` / `*const T` and atomic registration state.
+// SAFETY: Shared references only expose `&T` / `*const T`, `HostOpsKeepAlive`, and atomic state.
 unsafe impl<T: Sync> Sync for OwnedHostOps<T> {}
 
 impl<T> OwnedHostOps<T> {
     /// Wraps a freshly constructed `ops` table and its owned erased `host_ctx` (freed by
-    /// `drop_ctx` on drop).
+    /// `drop_ctx` once the final [`OwnedHostOps`] / [`HostOpsKeepAlive`] drops).
     ///
     /// # Safety
     /// - `T` must start with a valid [`DirectOpsHeader`] at offset 0 (`size_of::<T>() >= 24`,
     ///   `align_of::<T>() >= align_of::<DirectOpsHeader>()`).
-    /// - `drop_ctx(host_ctx)` must safely release `host_ctx` exactly once when `OwnedHostOps` drops.
+    /// - `drop_ctx(host_ctx)` must safely release `host_ctx` exactly once when invoked.
     pub unsafe fn new(
         ops: T,
         interface_id: InterfaceId,
@@ -213,15 +522,44 @@ impl<T> OwnedHostOps<T> {
             assert!(size_of::<T>() >= size_of::<DirectOpsHeader>());
             assert!(align_of::<T>() >= align_of::<DirectOpsHeader>());
         }
-        let boxed = Box::new(ops);
+        // Store the boxed `ops` alongside `(host_ctx, drop_ctx)` inside one `#[repr(C)]`
+        // allocation so `ops` is at offset 0 and freed once when the final `Arc<OwnedOpsPin>` drops.
+        #[repr(C)]
+        struct ReprCOpsAndCtx<T> {
+            ops: T,
+            host_ctx: *mut c_void,
+            drop_ctx: unsafe fn(*mut c_void),
+        }
+        unsafe fn drop_repr_c<T>(ops_ptr: *const c_void, _ctx: *mut c_void) {
+            // SAFETY: `ops` is field 0 of `#[repr(C)] ReprCOpsAndCtx<T>`, so `ops_ptr` is the
+            // exact allocation base returned by `Box::into_raw`.
+            let container = unsafe { Box::from_raw(ops_ptr.cast_mut().cast::<ReprCOpsAndCtx<T>>()) };
+            let ctx = container.host_ctx;
+            let drop_ctx = container.drop_ctx;
+            drop(container);
+            if !ctx.is_null() {
+                // SAFETY: Caller contract of `OwnedHostOps::new`.
+                unsafe { drop_ctx(ctx) };
+            }
+        }
+        let raw_box = Box::into_raw(Box::new(ReprCOpsAndCtx {
+            ops,
+            host_ctx,
+            drop_ctx,
+        }));
+        let ops_ptr = raw_box.cast::<T>();
         // SAFETY: `Box::into_raw` is always non-null.
-        let ops = unsafe { NonNull::new_unchecked(Box::into_raw(boxed)) };
+        let ops = unsafe { NonNull::new_unchecked(ops_ptr) };
+        let pin = Arc::new(OwnedOpsPin {
+            ops: ops_ptr.cast::<c_void>(),
+            host_ctx,
+            drop_all: drop_repr_c::<T>,
+        });
         Self {
             ops,
             interface_id,
             schema_hash,
-            host_ctx,
-            drop_ctx,
+            pin,
             registered_global: AtomicBool::new(false),
         }
     }
@@ -229,7 +567,7 @@ impl<T> OwnedHostOps<T> {
     #[must_use]
     #[inline]
     pub fn ops(&self) -> &T {
-        // SAFETY: Pinned for the lifetime of `self`.
+        // SAFETY: Pinned for the lifetime of `self.pin`.
         unsafe { self.ops.as_ref() }
     }
 
@@ -237,6 +575,21 @@ impl<T> OwnedHostOps<T> {
     #[inline]
     pub fn as_ptr(&self) -> *const T {
         self.ops.as_ptr()
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn keep_alive(&self) -> HostOpsKeepAlive {
+        HostOpsKeepAlive::from_owned_pin(Arc::clone(&self.pin))
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn lease(&self) -> HostOpsLease<T> {
+        HostOpsLease {
+            ops: self.ops,
+            keep_alive: self.keep_alive(),
+        }
     }
 
     #[must_use]
@@ -251,17 +604,9 @@ impl<T> OwnedHostOps<T> {
         self.schema_hash
     }
 
-    /// Registers this ops table in [`DirectHostRegistry::global`] (auto-unregistered on drop).
+    /// Safely registers this ops table in [`DirectHostRegistry::global`] (auto-unregistered on drop).
     pub fn register_global(&self) -> NveModStatus {
-        // SAFETY: `self.ops` is pinned and valid until `Drop`, which unregisters first.
-        let status = unsafe {
-            DirectHostRegistry::global().register(
-                self.interface_id,
-                self.schema_hash,
-                self.ops.as_ptr().cast::<c_void>(),
-                size_of::<T>(),
-            )
-        };
+        let status = DirectHostRegistry::global().register_owned(self);
         if status.is_ok() {
             self.registered_global.store(true, Ordering::Release);
         }
@@ -290,12 +635,5 @@ impl<T> AsRef<T> for OwnedHostOps<T> {
 impl<T> Drop for OwnedHostOps<T> {
     fn drop(&mut self) {
         self.unregister_global();
-        // SAFETY: `self.ops` came from `Box::into_raw` and is freed once after unregistering.
-        drop(unsafe { Box::from_raw(self.ops.as_ptr()) });
-        if !self.host_ctx.is_null() {
-            // SAFETY: Caller contract of `OwnedHostOps::new`: `drop_ctx` frees `host_ctx` once.
-            unsafe { (self.drop_ctx)(self.host_ctx) };
-            self.host_ctx = core::ptr::null_mut();
-        }
     }
 }

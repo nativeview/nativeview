@@ -9,6 +9,7 @@
 
 mod async_guard;
 mod direct;
+mod direct_async;
 mod protocol;
 mod registry;
 
@@ -29,8 +30,12 @@ pub use direct::{
     DirectOpsHeader, NveAsyncBytesDone, NveBytesSink, NveDirectAllocAsyncFn,
     NveDirectCancelAsyncFn, NveDirectCancelFn, NveDirectEventSink, NveDirectEventSinkFn,
     NveDirectGetHostOpsFn, NveDirectHostApi, NveDirectHostEnv, NveDirectRegisterOpsFn,
-    NveDirectWakeFn, NveModStatus, NVE_DIRECT_ABI_VERSION, NVE_DIRECT_EVENT_FLAG_RETAINED,
-    NVE_IFACE_DIRECT_HOST,
+    NveDirectUnregisterOpsFn, NveDirectWakeFn, NveModStatus, NVE_DIRECT_ABI_VERSION,
+    NVE_DIRECT_EVENT_FLAG_RETAINED, NVE_IFACE_DIRECT_HOST,
+};
+pub use direct_async::{
+    direct_static_async_done, DirectAsyncSender, DirectAsyncStartScope, DirectStaticAsyncHub,
+    StaticAsyncCallback,
 };
 pub use protocol::{
     decode_async_opt_payload, decode_async_payload, direct_bool_arg, direct_bytes_arg,
@@ -39,7 +44,8 @@ pub use protocol::{
     direct_str_arg, LocalAsyncCallback, LocalAsyncTable,
 };
 pub use registry::{
-    get_direct_host_ops, register_direct_host_ops, DirectHostRegistry, OwnedHostOps,
+    get_direct_host_ops, register_direct_host_ops, DirectHostRegistry, HostOpsKeepAlive,
+    HostOpsLease, OwnedHostOps,
 };
 
 /// Reload-safe 8-byte C-ABI POD token binding a [`SurfaceId`] to its monotonic `reload_gen`.

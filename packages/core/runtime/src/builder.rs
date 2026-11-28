@@ -18,11 +18,9 @@ use nve_store::{ChangeSet, NodeStore, RealizationOrder};
 
 use crate::app::{FrameTickHook, RuntimeApp};
 use crate::delta::SceneDelta;
-use crate::direct::{
-    unbind_and_drop_app_with_direct, DirectDrainScratch, DirectEventHub, DirectSurfaceBinding,
-};
+use crate::direct::{DirectDrainScratch, DirectSurfaceBinding};
 use crate::hooks::IntrinsicSizeNotifier;
-use crate::host_router::{OwnerBindingHandle, RuntimeHostRouter};
+use crate::host_router::RuntimeHostRouter;
 use crate::lock::SceneLock;
 use crate::state::{PublishedResources, RuntimeInner, SurfaceState};
 use crate::surface::SurfaceRuntime;
@@ -195,28 +193,7 @@ impl RuntimeBuilder {
         let host_router = RuntimeHostRouter::new(Arc::clone(&wake));
         // Unwind guard ensures `app` is unbound and dropped BEFORE `host_binding` if either
         // `bind_host` or `install_wake_bridge` panics during `build()`.
-        struct BuildAppGuard<'a> {
-            host_binding: Option<OwnerBindingHandle>,
-            direct_binding: Option<DirectSurfaceBinding>,
-            app: Option<Box<dyn RuntimeApp>>,
-            router: &'a RuntimeHostRouter,
-        }
-        impl Drop for BuildAppGuard<'_> {
-            fn drop(&mut self) {
-                if self.app.is_some()
-                    || self.host_binding.is_some()
-                    || self.direct_binding.is_some()
-                {
-                    unbind_and_drop_app_with_direct(
-                        self.app.take(),
-                        self.host_binding.take(),
-                        self.direct_binding.take(),
-                        self.router,
-                    );
-                }
-            }
-        }
-        let mut init_guard = BuildAppGuard {
+        let mut init_guard = crate::direct::AttachAppGuard {
             host_binding: None,
             direct_binding: None,
             app: self.app,
@@ -229,15 +206,14 @@ impl RuntimeBuilder {
             active_host_owner_tag = binding.owner_tag();
             let callbacks = binding.callbacks();
             init_guard.host_binding = Some(binding);
-            direct_reload_gen = 1;
+            direct_reload_gen = crate::direct::next_global_reload_gen();
             let token = SurfaceToken::new(self.surface_id, direct_reload_gen);
-            let direct = DirectSurfaceBinding::new(token, Arc::clone(&wake));
+            let (direct, seeded) = DirectSurfaceBinding::new(token, Arc::clone(&wake));
             let direct_env = direct.env();
             init_guard.direct_binding = Some(direct);
             a.bind_host(Some(callbacks));
             a.bind_direct_host(Some(direct_env));
-            let _ = DirectEventHub::global().replay_retained_into(token);
-            if a.install_wake_bridge(Arc::clone(&wake)) {
+            if a.install_wake_bridge(Arc::clone(&wake)) || seeded > 0 {
                 wake.trigger();
             }
         }

@@ -430,12 +430,9 @@ macro_rules! export_nve_app {
                 $crate::app::ffi_catch_unwind("NveDirectHostApi::bind_direct_host", (), || {
                     // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
                     let app = unsafe { &mut *(handle as *mut $app_ty) };
-                    let bound = if env.is_null() {
-                        None
-                    } else {
-                        // SAFETY: Non-null `env` points to a readable `NveDirectHostEnv` struct.
-                        Some(unsafe { *env })
-                    };
+                    // SAFETY: `from_raw_checked` validates non-null, alignment, `abi_version`, and
+                    // `struct_size >= size_of::<NveDirectHostEnv>()` before reading the full struct.
+                    let bound = unsafe { NveDirectHostEnv::from_raw_checked(env) };
                     app.bind_direct_host(bound);
                 });
             }

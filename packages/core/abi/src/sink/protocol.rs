@@ -328,6 +328,7 @@ pub type LocalAsyncCallback = Box<dyn FnOnce(i32, &[u8]) + Send>;
 pub struct LocalAsyncTable {
     next_id: AtomicU64,
     pending: Mutex<HashMap<u64, LocalAsyncCallback>>,
+    slab_to_local: Mutex<HashMap<u64, u64>>,
 }
 
 impl LocalAsyncTable {
@@ -336,6 +337,7 @@ impl LocalAsyncTable {
         Self {
             next_id: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
+            slab_to_local: Mutex::new(HashMap::new()),
         }
     }
 
@@ -354,6 +356,17 @@ impl LocalAsyncTable {
         id
     }
 
+    /// Associates an allocated runtime slab `slab_req_id` with `local_req_id` so
+    /// [`Self::remove_by_slab_id`] can reap the local continuation on explicit `cancel(slab_req_id)`.
+    pub fn bind_slab_id(&self, local_req_id: u64, slab_req_id: u64) {
+        if slab_req_id != 0 {
+            self.slab_to_local
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(slab_req_id, local_req_id);
+        }
+    }
+
     /// Removes and invokes the callback for `local_req_id` strictly outside the table lock.
     /// Returns `true` iff a matching pending continuation existed.
     pub fn complete(&self, local_req_id: u64, status: i32, payload: &[u8]) -> bool {
@@ -362,6 +375,10 @@ impl LocalAsyncTable {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&local_req_id);
+        self.slab_to_local
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|_, v| *v != local_req_id);
         match cb {
             Some(f) => {
                 f(status, payload);
@@ -371,8 +388,12 @@ impl LocalAsyncTable {
         }
     }
 
-    /// Removes a pending continuation without invoking it.
+    /// Removes a pending continuation by its `local_req_id` without invoking it.
     pub fn remove(&self, local_req_id: u64) -> bool {
+        self.slab_to_local
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|_, v| *v != local_req_id);
         self.pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -380,8 +401,30 @@ impl LocalAsyncTable {
             .is_some()
     }
 
+    /// Removes a pending continuation by its runtime `slab_req_id` without invoking it.
+    pub fn remove_by_slab_id(&self, slab_req_id: u64) -> bool {
+        let local_id = self
+            .slab_to_local
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&slab_req_id);
+        match local_id {
+            Some(id) => self
+                .pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&id)
+                .is_some(),
+            None => false,
+        }
+    }
+
     /// Drops all pending continuations (invoked during app teardown before `dlclose`).
     pub fn clear(&self) {
+        self.slab_to_local
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         let drained: Vec<_> = {
             let mut guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
             guard.drain().map(|(_, cb)| cb).collect()

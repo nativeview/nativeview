@@ -1,18 +1,19 @@
 //! Non-reloaded, generation-tagged Direct-First async completion slab ([`DirectAsyncSlab`]).
 //!
 //! - Stores **zero pointers into reloaded app `.dylib`s** when routing to a `SurfaceRuntime` —
-//!   only POD metadata (`SurfaceToken`, `local_req_id`, host `cancel_fn`/`cancel_ctx`) and an
-//!   `Arc<DirectSurfaceQueue>`.
+//!   only POD metadata (`SurfaceToken`, `local_req_id`, host `cancel_fn`/`cancel_ctx`), an
+//!   `Arc<DirectSurfaceQueue>`, and an optional [`HostOpsKeepAlive`] lease pinning the host ops
+//!   table across async cancellation.
 //! - Encodes `request_id: u64 = (generation << 20) | (slot_idx + 1)` (never `0`), guaranteeing
-//!   O(1) exactly-once completion, atomic stale/duplicate rejection, and lock-free host
-//!   cancellation strictly outside the slab mutex.
+//!   O(1) exactly-once completion, atomic stale/duplicate rejection, TOCTOU-free surface-token
+//!   allocation gating, and host cancellation strictly outside the slab mutex.
 //! - Enforces Delta 2.2: a corrupt `(NULL, len > 0)` or `len > isize::MAX` slice from a foreign
 //!   host is rewritten to `(NveModStatus::Codec, &[])` instead of silently becoming an empty `Ok`.
 
 use core::ffi::c_void;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use nve_abi::{BytesSinkError, NveDirectCancelFn, NveModStatus, SurfaceToken};
+use nve_abi::{BytesSinkError, HostOpsKeepAlive, NveDirectCancelFn, NveModStatus, SurfaceToken};
 
 use crate::direct::event_hub::{DirectCompletion, DirectSurfaceQueue};
 use crate::direct::small_bytes::SmallBytes;
@@ -41,7 +42,7 @@ const fn decode_request_id(request_id: u64) -> Option<(usize, u64)> {
 struct SendCancelCtx(*mut c_void);
 
 // SAFETY: Host `cancel_ctx` pointers belong to non-reloaded host backends and are synchronized by
-// the host across threads per `NveDirectCancelFn`.
+// the host across threads per `NveDirectCancelFn` (and pinned by `HostOpsKeepAlive` when registered).
 unsafe impl Send for SendCancelCtx {}
 // SAFETY: Shared references never dereference the opaque pointer.
 unsafe impl Sync for SendCancelCtx {}
@@ -69,11 +70,13 @@ struct AsyncSlot {
     target: Option<DirectTarget>,
     cancel_fn: Option<NveDirectCancelFn>,
     cancel_ctx: SendCancelCtx,
+    keep_alive: Option<HostOpsKeepAlive>,
 }
 
 struct SlabInner {
     slots: Vec<AsyncSlot>,
     free_list: Vec<usize>,
+    active_surfaces: Vec<SurfaceToken>,
     next_gen: u64,
     live_count: usize,
 }
@@ -83,6 +86,7 @@ impl SlabInner {
         Self {
             slots: Vec::with_capacity(64),
             free_list: Vec::with_capacity(64),
+            active_surfaces: Vec::with_capacity(8),
             next_gen: 1,
             live_count: 0,
         }
@@ -99,6 +103,7 @@ impl SlabInner {
         target: DirectTarget,
         cancel_fn: Option<NveDirectCancelFn>,
         cancel_ctx: *mut c_void,
+        keep_alive: Option<HostOpsKeepAlive>,
     ) -> u64 {
         let generation = self.bump_gen();
         let slot_idx = if let Some(idx) = self.free_list.pop() {
@@ -108,6 +113,7 @@ impl SlabInner {
             slot.target = Some(target);
             slot.cancel_fn = cancel_fn;
             slot.cancel_ctx = SendCancelCtx(cancel_ctx);
+            slot.keep_alive = keep_alive;
             idx
         } else {
             if self.slots.len() >= MAX_SLOTS {
@@ -120,6 +126,7 @@ impl SlabInner {
                 target: Some(target),
                 cancel_fn,
                 cancel_ctx: SendCancelCtx(cancel_ctx),
+                keep_alive,
             });
             idx
         };
@@ -127,14 +134,16 @@ impl SlabInner {
         encode_request_id(slot_idx, generation)
     }
 
-    fn free_slot(&mut self, slot_idx: usize) {
+    fn free_slot(&mut self, slot_idx: usize) -> Option<HostOpsKeepAlive> {
         let slot = &mut self.slots[slot_idx];
         slot.state = SlotState::Free;
         slot.target = None;
         slot.cancel_fn = None;
         slot.cancel_ctx = SendCancelCtx(core::ptr::null_mut());
+        let ka = slot.keep_alive.take();
         self.free_list.push(slot_idx);
         self.live_count = self.live_count.saturating_sub(1);
+        ka
     }
 }
 
@@ -143,15 +152,18 @@ struct PendingCancel {
     cancel_ctx: SendCancelCtx,
     token: SurfaceToken,
     request_id: u64,
+    _keep_alive: Option<HostOpsKeepAlive>,
 }
 
 impl PendingCancel {
     #[inline]
     fn invoke(self) {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            // SAFETY: Non-reloaded host registered `cancel_fn` + `cancel_ctx` for this request.
+            // SAFETY: Non-reloaded host registered `cancel_fn` + `cancel_ctx`, and `_keep_alive`
+            // keeps registered Rust-owned / leased host ops alive across this invocation.
             unsafe { (self.cancel_fn)(self.cancel_ctx.0, self.token, self.request_id) };
         }));
+        drop(self._keep_alive);
     }
 }
 
@@ -176,8 +188,22 @@ impl DirectAsyncSlab {
         Self { inner }
     }
 
-    /// Allocates a generation-tagged `request_id` for a reload-safe surface app (`0` on invalid
-    /// null token or slab exhaustion).
+    /// Marks `token` as an active surface generation eligible to allocate async slots.
+    pub fn register_surface(&self, token: SurfaceToken) -> bool {
+        let token = token.canonicalize();
+        if token.is_null() {
+            return false;
+        }
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !guard.active_surfaces.contains(&token) {
+            guard.active_surfaces.push(token);
+        }
+        true
+    }
+
+    /// Atomically verifies `token` is still registered and allocates a generation-tagged
+    /// `request_id` (`0` on null/invalidated token or slab exhaustion), closing any TOCTOU window
+    /// with concurrent [`Self::invalidate_surface`].
     pub fn alloc_surface_slot(
         &self,
         token: SurfaceToken,
@@ -185,12 +211,16 @@ impl DirectAsyncSlab {
         local_req_id: u64,
         cancel_fn: Option<NveDirectCancelFn>,
         cancel_ctx: *mut c_void,
+        keep_alive: Option<HostOpsKeepAlive>,
     ) -> u64 {
         let token = token.canonicalize();
         if token.is_null() {
             return 0;
         }
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !guard.active_surfaces.contains(&token) {
+            return 0;
+        }
         guard.alloc_slot(
             DirectTarget::Surface {
                 token,
@@ -199,6 +229,7 @@ impl DirectAsyncSlab {
             },
             cancel_fn,
             cancel_ctx,
+            keep_alive,
         )
     }
 
@@ -214,6 +245,7 @@ impl DirectAsyncSlab {
             DirectTarget::Inline(Box::new(on_done)),
             cancel_fn,
             cancel_ctx,
+            None,
         )
     }
 
@@ -230,7 +262,7 @@ impl DirectAsyncSlab {
         let Some((slot_idx, generation)) = decode_request_id(request_id) else {
             return false;
         };
-        let target = {
+        let (target, keep_alive) = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(slot) = guard.slots.get_mut(slot_idx) else {
                 return false;
@@ -239,11 +271,12 @@ impl DirectAsyncSlab {
                 return false;
             }
             let target = slot.target.take();
-            guard.free_slot(slot_idx);
-            target
+            let ka = guard.free_slot(slot_idx);
+            (target, ka)
         };
 
         let Some(target) = target else {
+            drop(keep_alive);
             return false;
         };
         match target {
@@ -269,46 +302,84 @@ impl DirectAsyncSlab {
                 }));
             }
         }
+        drop(keep_alive);
         true
     }
 
     /// Cancels `request_id` if still live, invoking its host `cancel_fn` strictly OUTSIDE the slab
     /// mutex. Returns `true` iff the slot was live.
     pub fn cancel(&self, request_id: u64) -> bool {
+        self.cancel_inner(None, request_id)
+    }
+
+    /// Cancels `request_id` iff `expected_token` is currently active and owns `request_id`
+    /// (preventing cross-surface or post-deactivation cancellation).
+    pub fn cancel_for_surface(&self, expected_token: SurfaceToken, request_id: u64) -> bool {
+        let token = expected_token.canonicalize();
+        if token.is_null() {
+            return false;
+        }
+        self.cancel_inner(Some(token), request_id)
+    }
+
+    fn cancel_inner(&self, required_owner: Option<SurfaceToken>, request_id: u64) -> bool {
         let Some((slot_idx, generation)) = decode_request_id(request_id) else {
             return false;
         };
-        let (pending, dropped_target) = {
+        let (pending, dropped_target, dropped_ka) = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(owner) = required_owner
+                && !guard.active_surfaces.contains(&owner)
+            {
+                return false;
+            }
             let Some(slot) = guard.slots.get_mut(slot_idx) else {
                 return false;
             };
             if slot.state != SlotState::Live || slot.generation != generation {
                 return false;
             }
+            if let Some(owner) = required_owner {
+                let matches_owner =
+                    matches!(slot.target, Some(DirectTarget::Surface { token: t, .. }) if t == owner);
+                if !matches_owner {
+                    return false;
+                }
+            }
             let target = slot.target.take();
             let token = match &target {
                 Some(DirectTarget::Surface { token, .. }) => *token,
                 _ => SurfaceToken::NULL,
             };
-            let pending = slot.cancel_fn.map(|cancel_fn| PendingCancel {
-                cancel_fn,
-                cancel_ctx: slot.cancel_ctx,
-                token,
-                request_id,
-            });
-            guard.free_slot(slot_idx);
-            (pending, target)
+            let cancel_fn = slot.cancel_fn;
+            let cancel_ctx = slot.cancel_ctx;
+            let ka = guard.free_slot(slot_idx);
+            let (pending, leftover_ka) = match cancel_fn {
+                Some(f) => (
+                    Some(PendingCancel {
+                        cancel_fn: f,
+                        cancel_ctx,
+                        token,
+                        request_id,
+                        _keep_alive: ka,
+                    }),
+                    None,
+                ),
+                None => (None, ka),
+            };
+            (pending, target, leftover_ka)
         };
         drop(dropped_target);
         if let Some(cancel) = pending {
             cancel.invoke();
         }
+        drop(dropped_ka);
         true
     }
 
-    /// Invalidates every live slot belonging to `token`, releasing the slab mutex BEFORE invoking
-    /// every collected host `cancel_fn(host_ctx, token, request_id)`.
+    /// Removes `token` from active surfaces and invalidates every live slot belonging to `token`,
+    /// releasing the slab mutex BEFORE invoking every collected host `cancel_fn` while holding any
+    /// associated [`HostOpsKeepAlive`] lease.
     ///
     /// Returns the number of live slots invalidated.
     pub fn invalidate_surface(&self, token: SurfaceToken) -> usize {
@@ -318,8 +389,10 @@ impl DirectAsyncSlab {
         }
         let mut cancels = Vec::new();
         let mut dropped_targets = Vec::new();
+        let mut dropped_kas = Vec::new();
         let invalidated = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.active_surfaces.retain(|&t| t != token);
             let mut matched = Vec::new();
             for (idx, slot) in guard.slots.iter().enumerate() {
                 if slot.state == SlotState::Live
@@ -329,20 +402,30 @@ impl DirectAsyncSlab {
                 }
             }
             for idx in &matched {
-                let slot = &mut guard.slots[*idx];
-                let req_id = encode_request_id(*idx, slot.generation);
-                if let Some(cancel_fn) = slot.cancel_fn {
+                let (req_id, cancel_fn, cancel_ctx, target) = {
+                    let slot = &mut guard.slots[*idx];
+                    (
+                        encode_request_id(*idx, slot.generation),
+                        slot.cancel_fn,
+                        slot.cancel_ctx,
+                        slot.target.take(),
+                    )
+                };
+                let ka = guard.free_slot(*idx);
+                if let Some(cancel_fn) = cancel_fn {
                     cancels.push(PendingCancel {
                         cancel_fn,
-                        cancel_ctx: slot.cancel_ctx,
+                        cancel_ctx,
                         token,
                         request_id: req_id,
+                        _keep_alive: ka,
                     });
+                } else if let Some(ka) = ka {
+                    dropped_kas.push(ka);
                 }
-                if let Some(t) = slot.target.take() {
+                if let Some(t) = target {
                     dropped_targets.push(t);
                 }
-                guard.free_slot(*idx);
             }
             matched.len()
         };
@@ -350,6 +433,7 @@ impl DirectAsyncSlab {
         for cancel in cancels {
             cancel.invoke();
         }
+        drop(dropped_kas);
         invalidated
     }
 
@@ -404,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn invalidate_surface_fires_cancel_outside_lock_and_blocks_late_complete() {
+    fn invalidate_surface_blocks_post_invalidation_alloc_and_cross_surface_cancel() {
         static CANCEL_COUNT: AtomicUsize = AtomicUsize::new(0);
         unsafe extern "C" fn on_cancel(
             ctx: *mut core::ffi::c_void,
@@ -423,14 +507,26 @@ mod tests {
         let slab_ptr = (&*slab as *const DirectAsyncSlab).cast_mut().cast();
         let wake = Arc::new(WakeBridge::new());
         let q = Arc::new(DirectSurfaceQueue::new(wake));
-        let token = SurfaceToken::new(SurfaceId::ROOT, 1);
+        let tok_a = SurfaceToken::new(SurfaceId::ROOT, 1);
+        let tok_b = SurfaceToken::new(SurfaceId::ROOT, 2);
+        assert!(slab.register_surface(tok_a));
+        assert!(slab.register_surface(tok_b));
 
-        let r1 = slab.alloc_surface_slot(token, Arc::clone(&q), 10, Some(on_cancel), slab_ptr);
-        let r2 = slab.alloc_surface_slot(token, Arc::clone(&q), 11, Some(on_cancel), slab_ptr);
+        let r1 = slab.alloc_surface_slot(tok_a, Arc::clone(&q), 10, Some(on_cancel), slab_ptr, None);
+        let r2 = slab.alloc_surface_slot(tok_a, Arc::clone(&q), 11, Some(on_cancel), slab_ptr, None);
         assert_ne!(r1, 0);
         assert_ne!(r2, 0);
-        assert_eq!(slab.invalidate_surface(token), 2);
+        // Cross-surface cancel MUST be rejected.
+        assert!(!slab.cancel_for_surface(tok_b, r1));
+        assert_eq!(slab.live_count(), 2);
+
+        assert_eq!(slab.invalidate_surface(tok_a), 2);
         assert_eq!(CANCEL_COUNT.load(Ordering::Relaxed), 2);
+        // Post-invalidation alloc for `tok_a` MUST be rejected atomically (TOCTOU closed).
+        assert_eq!(
+            slab.alloc_surface_slot(tok_a, Arc::clone(&q), 12, Some(on_cancel), slab_ptr, None),
+            0
+        );
         assert!(!slab.complete(r1, 0, Ok(b"too-late")));
         assert!(!slab.complete(r2, 0, Err(BytesSinkError::CorruptSlice { len: 4 })));
         assert_eq!(slab.live_count(), 0);
@@ -441,11 +537,11 @@ mod tests {
         let slab = DirectAsyncSlab::new();
         let wake = Arc::new(WakeBridge::new());
         let q = Arc::new(DirectSurfaceQueue::new(wake));
-        let token = SurfaceToken::new(SurfaceId::ROOT, 2);
-        let req_id = slab.alloc_surface_slot(token, Arc::clone(&q), 77, None, core::ptr::null_mut());
+        let token = SurfaceToken::new(SurfaceId::ROOT, 3);
+        assert!(slab.register_surface(token));
+        let req_id = slab.alloc_surface_slot(token, Arc::clone(&q), 77, None, core::ptr::null_mut(), None);
         assert!(slab.complete(req_id, 0, Err(BytesSinkError::CorruptSlice { len: 16 })));
         assert!(q.has_queued());
-        // Verify via a minimal mock app
         struct Probe(Option<(u64, i32, Vec<u8>)>);
         impl crate::app::RuntimeApp for Probe {
             fn render_frame(&mut self, _: nve_abi::FrameId) -> crate::app::AppFrame<'_> {

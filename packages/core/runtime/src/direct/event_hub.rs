@@ -1,12 +1,12 @@
-//! Non-reloaded Direct-First per-surface completion/event queue ([`DirectSurfaceQueue`]) and
-//! process-wide push-event & retained-snapshot hub ([`DirectEventHub`]).
+//! Non-reloaded Direct-First per-surface bounded completion/event queue ([`DirectSurfaceQueue`])
+//! and process-wide push-event & retained-snapshot hub ([`DirectEventHub`]).
 
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use nve_abi::{
-    HostServiceId, NveModStatus, SurfaceToken, NVE_DIRECT_EVENT_FLAG_RETAINED,
+    HostServiceId, NveModStatus, SurfaceId, SurfaceToken, NVE_DIRECT_EVENT_FLAG_RETAINED,
 };
 
 use crate::app::RuntimeApp;
@@ -16,6 +16,11 @@ use crate::wake::WakeBridge;
 /// Upper bound on direct completions + events drained per `SurfaceRuntime::tick` so a flood cannot
 /// starve rendering.
 const MAX_DIRECT_ITEMS_PER_TICK: usize = 256;
+/// Per-surface ring cap for queued push events (coalesces retained events in-place, evicts oldest
+/// non-retained event on overflow so event floods cannot grow memory unboundedly).
+const MAX_QUEUED_EVENTS: usize = 1024;
+/// Per-surface ring cap for queued async completions.
+const MAX_QUEUED_COMPLETIONS: usize = 4096;
 
 /// One queued direct async completion routed to an app's `LocalAsyncTable` on the owner thread.
 #[derive(Debug, Clone)]
@@ -31,26 +36,37 @@ pub(crate) struct DirectEvent {
     pub(crate) service_id: HostServiceId,
     pub(crate) event_id: u32,
     pub(crate) flags: u32,
+    pub(crate) retained_version: u64,
     pub(crate) payload: SmallBytes<64>,
 }
 
 struct QueueInner {
     completions: VecDeque<DirectCompletion>,
     events: VecDeque<DirectEvent>,
+    retained_versions: Vec<((HostServiceId, u32), u64)>,
 }
 
-/// Reusable owner-thread scratch buffers stored in `SurfaceState` so steady-state draining
-/// allocates zero heap memory.
-#[derive(Default)]
+/// Reusable owner-thread scratch buffers stored in `SurfaceState` (pre-sized so steady-state
+/// draining allocates zero heap memory even on the first drain).
 pub(crate) struct DirectDrainScratch {
     pub(crate) completions: Vec<DirectCompletion>,
     pub(crate) events: Vec<DirectEvent>,
 }
 
-/// Per-surface queue of direct async completions and push events, paired with a lock-free
+impl Default for DirectDrainScratch {
+    fn default() -> Self {
+        Self {
+            completions: Vec::with_capacity(32),
+            events: Vec::with_capacity(32),
+        }
+    }
+}
+
+/// Per-surface bounded queue of direct async completions and push events, paired with a lock-free
 /// [`AtomicBool`] fast path so idle ticks incur zero locks and zero heap allocations.
 pub struct DirectSurfaceQueue {
     has_queued: AtomicBool,
+    dropped_events: AtomicU64,
     inner: Mutex<QueueInner>,
     wake: Arc<WakeBridge>,
 }
@@ -63,33 +79,92 @@ impl DirectSurfaceQueue {
         let inner = Mutex::new(QueueInner {
             completions: VecDeque::with_capacity(32),
             events: VecDeque::with_capacity(32),
+            retained_versions: Vec::with_capacity(8),
         });
         drop(inner.lock());
         Self {
             has_queued: AtomicBool::new(false),
+            dropped_events: AtomicU64::new(0),
             inner,
             wake,
         }
     }
 
     #[inline]
+    pub(crate) fn trigger_wake(&self) {
+        self.wake.trigger();
+    }
+
+    #[inline]
     pub(crate) fn push_completion(&self, item: DirectCompletion) {
         {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.completions.len() >= MAX_QUEUED_COMPLETIONS {
+                let _ = guard.completions.pop_front();
+            }
             guard.completions.push_back(item);
             self.has_queued.store(true, Ordering::SeqCst);
         }
         self.wake.trigger();
     }
 
+    /// Enqueues an event without triggering wake (used while holding hub locks; caller wakes after
+    /// unlocking). Returns `true` if enqueued/coalesced or `false` if dropped as a stale retained version.
+    pub(crate) fn push_event_no_wake(&self, item: DirectEvent) -> bool {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let is_retained = (item.flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0;
+        if is_retained && item.retained_version != 0 {
+            let key = (item.service_id, item.event_id);
+            if let Some((_, ver)) = guard.retained_versions.iter_mut().find(|(k, _)| *k == key) {
+                if *ver >= item.retained_version {
+                    return false;
+                }
+                *ver = item.retained_version;
+            } else {
+                guard.retained_versions.push((key, item.retained_version));
+            }
+            // Coalesce an already-queued retained snapshot for the same `(service_id, event_id)`.
+            if let Some(existing) = guard.events.iter_mut().find(|e| {
+                (e.flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0
+                    && e.service_id == item.service_id
+                    && e.event_id == item.event_id
+            }) {
+                existing.retained_version = item.retained_version;
+                existing.flags = item.flags;
+                existing.payload = item.payload;
+                self.has_queued.store(true, Ordering::SeqCst);
+                return true;
+            }
+        }
+        if guard.events.len() >= MAX_QUEUED_EVENTS {
+            if let Some(pos) = guard
+                .events
+                .iter()
+                .position(|e| (e.flags & NVE_DIRECT_EVENT_FLAG_RETAINED) == 0)
+            {
+                let _ = guard.events.remove(pos);
+            } else {
+                let _ = guard.events.pop_front();
+            }
+            self.dropped_events.fetch_add(1, Ordering::Relaxed);
+        }
+        guard.events.push_back(item);
+        self.has_queued.store(true, Ordering::SeqCst);
+        true
+    }
+
     #[inline]
     pub(crate) fn push_event(&self, item: DirectEvent) {
-        {
-            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            guard.events.push_back(item);
-            self.has_queued.store(true, Ordering::SeqCst);
+        if self.push_event_no_wake(item) {
+            self.wake.trigger();
         }
-        self.wake.trigger();
+    }
+
+    /// Number of events evicted due to exceeding [`MAX_QUEUED_EVENTS`].
+    #[must_use]
+    #[inline]
+    pub fn dropped_events(&self) -> u64 {
+        self.dropped_events.load(Ordering::Relaxed)
     }
 
     /// Drops all queued completions and events (used on reload/teardown of a dead generation).
@@ -97,6 +172,7 @@ impl DirectSurfaceQueue {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.completions.clear();
         guard.events.clear();
+        guard.retained_versions.clear();
         self.has_queued.store(false, Ordering::SeqCst);
     }
 
@@ -165,16 +241,24 @@ struct RegisteredSurface {
 }
 
 struct RetainedSnapshot {
+    /// `None` = broadcast retained event (replayed to all surfaces); `Some(id)` = surface-scoped
+    /// retained event (replayed only to generations of surface `id`).
+    target_surface: Option<SurfaceId>,
     service_id: HostServiceId,
     event_id: u32,
+    version: u64,
     payload: SmallBytes<64>,
 }
 
 /// Non-reloaded push-event router & retained-snapshot store shared across all surfaces and host
 /// threads.
+///
+/// Canonical lock order is always `retained` -> `surfaces` -> `queue.inner` to guarantee
+/// deadlock-free atomic surface registration + retained snapshot seeding with zero ordering races.
 pub struct DirectEventHub {
-    surfaces: RwLock<Vec<RegisteredSurface>>,
     retained: RwLock<Vec<RetainedSnapshot>>,
+    surfaces: RwLock<Vec<RegisteredSurface>>,
+    next_retained_version: AtomicU64,
 }
 
 impl DirectEventHub {
@@ -190,12 +274,16 @@ impl DirectEventHub {
         let surfaces = RwLock::new(Vec::with_capacity(8));
         let retained = RwLock::new(Vec::with_capacity(16));
         // Eagerly prime OS rwlock storage so steady-state `emit` never lazily allocates.
-        drop(surfaces.read());
         drop(retained.read());
-        Self { surfaces, retained }
+        drop(surfaces.read());
+        Self {
+            retained,
+            surfaces,
+            next_retained_version: AtomicU64::new(1),
+        }
     }
 
-    /// Registers a surface generation's queue for direct event delivery.
+    /// Registers a surface generation's queue without seeding retained snapshots.
     pub fn register_surface(&self, token: SurfaceToken, queue: Arc<DirectSurfaceQueue>) -> bool {
         let token = token.canonicalize();
         if token.is_null() {
@@ -208,6 +296,55 @@ impl DirectEventHub {
             guard.push(RegisteredSurface { token, queue });
         }
         true
+    }
+
+    /// Atomically registers `token`'s queue AND seeds every matching retained snapshot (`None`
+    /// broadcast or `Some(token.surface_id)`) in monotonic version order before any concurrent
+    /// `emit(RETAINED, ...)` can observe `token`, eliminating register-before-replay races.
+    pub fn register_surface_and_seed_retained(
+        &self,
+        token: SurfaceToken,
+        queue: Arc<DirectSurfaceQueue>,
+    ) -> usize {
+        let token = token.canonicalize();
+        if token.is_null() {
+            return 0;
+        }
+        let seeded = {
+            // Canonical lock order: `retained` -> `surfaces` -> `queue.inner`.
+            let ret_guard = self.retained.read().unwrap_or_else(|e| e.into_inner());
+            let mut surf_guard = self.surfaces.write().unwrap_or_else(|e| e.into_inner());
+            if let Some(existing) = surf_guard.iter_mut().find(|s| s.token == token) {
+                existing.queue = Arc::clone(&queue);
+            } else {
+                surf_guard.push(RegisteredSurface {
+                    token,
+                    queue: Arc::clone(&queue),
+                });
+            }
+            let mut matched: Vec<&RetainedSnapshot> = ret_guard
+                .iter()
+                .filter(|r| r.target_surface.is_none() || r.target_surface == Some(token.surface_id))
+                .collect();
+            matched.sort_by_key(|r| r.version);
+            let mut count = 0usize;
+            for r in matched {
+                if queue.push_event_no_wake(DirectEvent {
+                    service_id: r.service_id,
+                    event_id: r.event_id,
+                    flags: NVE_DIRECT_EVENT_FLAG_RETAINED,
+                    retained_version: r.version,
+                    payload: r.payload.clone(),
+                }) {
+                    count += 1;
+                }
+            }
+            count
+        };
+        if seeded > 0 {
+            queue.trigger_wake();
+        }
+        seeded
     }
 
     /// Unregisters a surface generation's queue (returns the removed queue if present).
@@ -226,9 +363,10 @@ impl DirectEventHub {
     /// - `target` is canonicalized at ingress (`SurfaceToken::NULL` broadcasts to all live
     ///   surfaces; non-null targets the exact `(surface_id, reload_gen)`).
     /// - When `flags & NVE_DIRECT_EVENT_FLAG_RETAINED != 0`, updates the retained snapshot keyed
-    ///   by `(service_id, event_id)` (0 heap allocations on updates when `payload.len() <= 64`).
-    /// - Enqueues into matching surface queues strictly outside the hub's `RwLock` (0 heap
-    ///   allocations for `<= 8` live surfaces and `<= 64 B` payloads).
+    ///   by `(Option<SurfaceId>, service_id, event_id)` with a monotonic version and captures
+    ///   matching target queues atomically under canonical `retained -> surfaces` lock order.
+    /// - Enqueues into matching surface queues strictly outside the hub locks (0 heap allocations
+    ///   for `<= 8` live surfaces and `<= 64 B` payloads).
     pub fn emit(
         &self,
         target: SurfaceToken,
@@ -239,41 +377,70 @@ impl DirectEventHub {
     ) -> NveModStatus {
         let target = target.canonicalize();
         let small = SmallBytes::<64>::from_slice(payload);
-
-        if (flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0 {
-            let mut guard = self.retained.write().unwrap_or_else(|e| e.into_inner());
-            if let Some(slot) = guard
-                .iter_mut()
-                .find(|r| r.service_id == service_id && r.event_id == event_id)
-            {
-                slot.payload = small.clone();
-            } else {
-                guard.push(RetainedSnapshot {
-                    service_id,
-                    event_id,
-                    payload: small.clone(),
-                });
-            }
-        }
+        let is_retained = (flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0;
 
         // Collect target queues on the stack for up to 8 surfaces so steady-state emit is 0-alloc.
         let mut inline_targets: [Option<Arc<DirectSurfaceQueue>>; 8] =
             [None, None, None, None, None, None, None, None];
         let mut inline_len = 0usize;
         let mut overflow_targets: Vec<Arc<DirectSurfaceQueue>> = Vec::new();
-        {
-            let guard = self.surfaces.read().unwrap_or_else(|e| e.into_inner());
-            for entry in guard.iter() {
+        let mut retained_version = 0u64;
+
+        let collect_targets = |surf_guard: &[RegisteredSurface],
+                               inline_targets: &mut [Option<Arc<DirectSurfaceQueue>>; 8],
+                               inline_len: &mut usize,
+                               overflow_targets: &mut Vec<Arc<DirectSurfaceQueue>>| {
+            for entry in surf_guard.iter() {
                 if target.is_null() || entry.token == target {
                     let q = Arc::clone(&entry.queue);
-                    if inline_len < inline_targets.len() {
-                        inline_targets[inline_len] = Some(q);
-                        inline_len += 1;
+                    if *inline_len < inline_targets.len() {
+                        inline_targets[*inline_len] = Some(q);
+                        *inline_len += 1;
                     } else {
                         overflow_targets.push(q);
                     }
                 }
             }
+        };
+
+        if is_retained {
+            let scope = if target.is_null() {
+                None
+            } else {
+                Some(target.surface_id)
+            };
+            let mut ret_guard = self.retained.write().unwrap_or_else(|e| e.into_inner());
+            let ver = self.next_retained_version.fetch_add(1, Ordering::Relaxed);
+            retained_version = ver;
+            if let Some(slot) = ret_guard.iter_mut().find(|r| {
+                r.target_surface == scope && r.service_id == service_id && r.event_id == event_id
+            }) {
+                slot.version = ver;
+                slot.payload = small.clone();
+            } else {
+                ret_guard.push(RetainedSnapshot {
+                    target_surface: scope,
+                    service_id,
+                    event_id,
+                    version: ver,
+                    payload: small.clone(),
+                });
+            }
+            let surf_guard = self.surfaces.read().unwrap_or_else(|e| e.into_inner());
+            collect_targets(
+                &surf_guard,
+                &mut inline_targets,
+                &mut inline_len,
+                &mut overflow_targets,
+            );
+        } else {
+            let surf_guard = self.surfaces.read().unwrap_or_else(|e| e.into_inner());
+            collect_targets(
+                &surf_guard,
+                &mut inline_targets,
+                &mut inline_len,
+                &mut overflow_targets,
+            );
         }
 
         for q in inline_targets.iter_mut().take(inline_len) {
@@ -282,6 +449,7 @@ impl DirectEventHub {
                     service_id,
                     event_id,
                     flags,
+                    retained_version,
                     payload: small.clone(),
                 });
             }
@@ -291,49 +459,57 @@ impl DirectEventHub {
                 service_id,
                 event_id,
                 flags,
+                retained_version,
                 payload: small.clone(),
             });
         }
         NveModStatus::Ok
     }
 
-    /// Replays every stored `#[event(retained)]` snapshot into `target`'s queue (called on initial
-    /// attach and after every hot reload so Gen2 receives current state immediately).
+    /// Replays every matching stored `#[event(retained)]` snapshot (`None` broadcast or
+    /// `Some(target.surface_id)`) into `target`'s queue in monotonic version order.
     pub fn replay_retained_into(&self, target: SurfaceToken) -> usize {
         let target = target.canonicalize();
         if target.is_null() {
             return 0;
         }
-        let queue = {
-            let guard = self.surfaces.read().unwrap_or_else(|e| e.into_inner());
-            guard
+        let (queue, seeded) = {
+            // Canonical lock order: `retained` -> `surfaces` -> `queue.inner`.
+            let ret_guard = self.retained.read().unwrap_or_else(|e| e.into_inner());
+            if ret_guard.is_empty() {
+                return 0;
+            }
+            let surf_guard = self.surfaces.read().unwrap_or_else(|e| e.into_inner());
+            let Some(queue) = surf_guard
                 .iter()
                 .find(|s| s.token == target)
                 .map(|s| Arc::clone(&s.queue))
-        };
-        let Some(queue) = queue else {
-            return 0;
-        };
-        let snapshots: Vec<(HostServiceId, u32, SmallBytes<64>)> = {
-            let guard = self.retained.read().unwrap_or_else(|e| e.into_inner());
-            if guard.is_empty() {
+            else {
                 return 0;
-            }
-            guard
+            };
+            let mut matched: Vec<&RetainedSnapshot> = ret_guard
                 .iter()
-                .map(|r| (r.service_id, r.event_id, r.payload.clone()))
-                .collect()
+                .filter(|r| r.target_surface.is_none() || r.target_surface == Some(target.surface_id))
+                .collect();
+            matched.sort_by_key(|r| r.version);
+            let mut count = 0usize;
+            for r in matched {
+                if queue.push_event_no_wake(DirectEvent {
+                    service_id: r.service_id,
+                    event_id: r.event_id,
+                    flags: NVE_DIRECT_EVENT_FLAG_RETAINED,
+                    retained_version: r.version,
+                    payload: r.payload.clone(),
+                }) {
+                    count += 1;
+                }
+            }
+            (queue, count)
         };
-        let count = snapshots.len();
-        for (service_id, event_id, payload) in snapshots {
-            queue.push_event(DirectEvent {
-                service_id,
-                event_id,
-                flags: NVE_DIRECT_EVENT_FLAG_RETAINED,
-                payload,
-            });
+        if seeded > 0 {
+            queue.trigger_wake();
         }
-        count
+        seeded
     }
 
     /// Clears all stored retained snapshots (primarily for test isolation).
@@ -357,5 +533,86 @@ impl DirectEventHub {
 impl Default for DirectEventHub {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use nve_abi::{HostServiceId, SurfaceId, SurfaceToken, NVE_DIRECT_EVENT_FLAG_RETAINED};
+
+    use super::{DirectDrainScratch, DirectEventHub, DirectSurfaceQueue, MAX_QUEUED_EVENTS};
+    use crate::app::{AppFrame, RuntimeApp};
+    use crate::wake::WakeBridge;
+
+    struct EventCollector(Vec<(u32, Vec<u8>)>);
+    impl RuntimeApp for EventCollector {
+        fn render_frame(&mut self, _: nve_abi::FrameId) -> AppFrame<'_> {
+            AppFrame::Clean
+        }
+        fn dispatch_events(&mut self, _: nve_abi::ValidatedEvents<'_>) -> bool {
+            false
+        }
+        fn dispatch_direct_event(&mut self, _: HostServiceId, event_id: u32, _: u32, payload: &[u8]) -> bool {
+            self.0.push((event_id, payload.to_vec()));
+            true
+        }
+    }
+
+    #[test]
+    fn surface_scoped_retained_events_do_not_leak_across_surfaces() {
+        let hub = DirectEventHub::new();
+        let svc = HostServiceId(0x10AA_0001);
+        let tok_a = SurfaceToken::new(SurfaceId::new(2, 1), 10);
+        let tok_b = SurfaceToken::new(SurfaceId::new(3, 1), 11);
+
+        // Broadcast retained event + Surface-A-scoped retained event.
+        hub.emit(SurfaceToken::NULL, svc, 1, NVE_DIRECT_EVENT_FLAG_RETAINED, b"global");
+        hub.emit(tok_a, svc, 2, NVE_DIRECT_EVENT_FLAG_RETAINED, b"only-a");
+
+        let qa = Arc::new(DirectSurfaceQueue::new(Arc::new(WakeBridge::new())));
+        let qb = Arc::new(DirectSurfaceQueue::new(Arc::new(WakeBridge::new())));
+        assert_eq!(hub.register_surface_and_seed_retained(tok_a, Arc::clone(&qa)), 2);
+        assert_eq!(hub.register_surface_and_seed_retained(tok_b, Arc::clone(&qb)), 1);
+
+        let mut scratch = DirectDrainScratch::default();
+        let mut ca = EventCollector(Vec::new());
+        let mut cb = EventCollector(Vec::new());
+        let _ = qa.drain_into_app(&mut scratch, &mut ca);
+        let _ = qb.drain_into_app(&mut scratch, &mut cb);
+        assert_eq!(ca.0, vec![(1, b"global".to_vec()), (2, b"only-a".to_vec())]);
+        assert_eq!(cb.0, vec![(1, b"global".to_vec())]);
+    }
+
+    #[test]
+    fn stale_retained_version_is_dropped_and_queue_stays_bounded() {
+        let q = DirectSurfaceQueue::new(Arc::new(WakeBridge::new()));
+        let svc = HostServiceId(0x10AA_0002);
+        assert!(q.push_event_no_wake(super::DirectEvent {
+            service_id: svc,
+            event_id: 1,
+            flags: NVE_DIRECT_EVENT_FLAG_RETAINED,
+            retained_version: 5,
+            payload: crate::direct::small_bytes::SmallBytes::from_slice(b"v5"),
+        }));
+        assert!(!q.push_event_no_wake(super::DirectEvent {
+            service_id: svc,
+            event_id: 1,
+            flags: NVE_DIRECT_EVENT_FLAG_RETAINED,
+            retained_version: 4,
+            payload: crate::direct::small_bytes::SmallBytes::from_slice(b"v4-stale"),
+        }));
+        // Flood with non-retained events beyond MAX_QUEUED_EVENTS -> bounded & retained preserved.
+        for i in 0..(MAX_QUEUED_EVENTS + 32) {
+            q.push_event_no_wake(super::DirectEvent {
+                service_id: svc,
+                event_id: 9,
+                flags: 0,
+                retained_version: 0,
+                payload: crate::direct::small_bytes::SmallBytes::from_slice(&(i as u32).to_le_bytes()),
+            });
+        }
+        assert!(q.dropped_events() >= 32);
     }
 }

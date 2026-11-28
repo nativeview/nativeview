@@ -215,6 +215,16 @@ where
         )
     }
 
+    /// Returns `true` once the guard has reached any terminal state (completed, panicked, or cancelled).
+    #[must_use]
+    #[inline]
+    pub fn is_finished(&self) -> bool {
+        matches!(
+            self.inner().state.load(Ordering::Acquire) & PHASE_MASK,
+            PHASE_DONE_OK | PHASE_DONE_PANICKED | PHASE_CANCELLED
+        )
+    }
+
     /// Returns `true` iff the trampoline reached the terminal panicked state (guaranteeing
     /// [`Self::take_panic`] observes the stored panic payload until taken).
     #[must_use]

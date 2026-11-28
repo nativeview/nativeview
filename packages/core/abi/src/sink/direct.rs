@@ -226,6 +226,14 @@ nve_abi_macros::abi_callbacks! {
         ops_size: usize,
     ) -> i32;
 
+    /// Unregisters a previously registered `NveMod<Name>HostOps` table from the non-reloaded
+    /// host registry (returns `1` if removed, `0` otherwise).
+    pub type NveDirectUnregisterOpsFn = unsafe extern "C" fn(
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        ops: *const c_void,
+    ) -> u32;
+
     /// Resolves a registered `NveMod<Name>HostOps` pointer by `(interface_id, schema_hash)`.
     pub type NveDirectGetHostOpsFn = unsafe extern "C" fn(
         env_ctx: *mut c_void,
@@ -266,6 +274,34 @@ pub struct DirectOpsHeader {
     pub reserved: u32,
     #[nve_abi(offset = 16)]
     pub schema_hash: u64,
+}
+
+impl DirectOpsHeader {
+    /// Safely reads only the 24-byte [`DirectOpsHeader`] prefix of `ops` (after verifying non-null
+    /// and header alignment) and checks `abi_version`, `struct_size >= expected_size`,
+    /// `interface_id`, and `schema_hash` before any caller dereferences the full ops struct.
+    ///
+    /// # Safety
+    /// When `ops` is non-null and aligned to [`DirectOpsHeader`], at least 24 bytes at `ops` must
+    /// be readable.
+    #[must_use]
+    #[inline]
+    pub unsafe fn validate_prefix(
+        ops: *const c_void,
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        expected_size: usize,
+    ) -> bool {
+        if ops.is_null() || !ops.cast::<Self>().is_aligned() {
+            return false;
+        }
+        // SAFETY: Caller guarantees at least `size_of::<DirectOpsHeader>()` readable bytes.
+        let hdr = unsafe { *ops.cast::<Self>() };
+        hdr.abi_version == NVE_DIRECT_ABI_VERSION
+            && (hdr.struct_size as usize) >= expected_size
+            && hdr.interface_id == interface_id
+            && hdr.schema_hash == schema_hash
+    }
 }
 
 /// Non-reloaded push-event sink handed to native hosts to emit typed `#[event]` payloads.
@@ -373,6 +409,28 @@ impl NveDirectHostEnv {
         async_done: None,
         wake: None,
     };
+
+    /// Validates alignment and the 8-byte `(abi_version, struct_size)` prefix BEFORE reading the
+    /// full [`NveDirectHostEnv`] struct from a foreign C pointer.
+    ///
+    /// # Safety
+    /// When `env` is non-null and properly aligned, at least the 8-byte `(abi_version, struct_size)`
+    /// prefix must be readable, and when `struct_size >= size_of::<Self>()` the full struct must
+    /// be readable.
+    #[must_use]
+    #[inline]
+    pub unsafe fn from_raw_checked(env: *const Self) -> Option<Self> {
+        if env.is_null() || !env.is_aligned() {
+            return None;
+        }
+        // SAFETY: Alignment of `Self` >= alignment of `u32`, and caller guarantees the 8-byte prefix is readable.
+        let prefix = unsafe { *env.cast::<[u32; 2]>() };
+        if prefix[0] != NVE_DIRECT_ABI_VERSION || (prefix[1] as usize) < size_of::<Self>() {
+            return None;
+        }
+        // SAFETY: Prefix confirmed `struct_size >= size_of::<Self>()` and pointer is aligned.
+        Some(unsafe { *env })
+    }
 
     /// Resolves a registered `NveMod<Name>HostOps` pointer matching `(interface_id, schema_hash)`
     /// and `size_of::<T>()` from this environment.
