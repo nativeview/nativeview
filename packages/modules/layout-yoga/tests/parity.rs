@@ -5,7 +5,7 @@
 //! fallback path so `cargo test --workspace` always succeeds on every machine.
 //! When compiled with `RN_REACT_COMMON_DIR`, every Flexbox parity, text wrapping, and mutation
 //! assertion executes against real RN Yoga (`examples/kitchen-sink` + live engine swaps live in
-//! `parity_kitchen_sink.rs`).
+//! `examples/kitchen-sink/tests/parity_yoga.rs`).
 
 #[path = "support/rect_parity.rs"]
 mod rect_parity;

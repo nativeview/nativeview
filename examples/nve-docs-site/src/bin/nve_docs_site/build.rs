@@ -3,10 +3,11 @@
 //! progressive hydration bundle.
 
 use std::env;
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use nve_backend_web::SsrDocumentOptions;
@@ -15,10 +16,12 @@ use nve_mdx::{CompiledSite, SEARCH_INDEX_FILE_NAME};
 use nve_ui::{AppBrand, ColorHex, Polarity, Theme};
 
 use crate::check::validate_content_dir;
-use crate::examples::{EXAMPLE_APPS, ExamplesStageSummary, stage_example_apps};
+use crate::examples::{
+    EXAMPLE_APPS, ExamplesStageSummary, parse_cdylib_artifact_from_json, stage_example_apps,
+};
 
 /// Build configuration for `nve-docs-site build`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BuildOptions {
     pub content: PathBuf,
     pub out: PathBuf,
@@ -435,25 +438,37 @@ fn find_workspace_root() -> PathBuf {
         .join("..")
 }
 
-fn resolve_target_dir(repo_root: &Path, explicit: Option<&Path>) -> PathBuf {
+fn resolve_target_dir_with_env(
+    repo_root: &Path,
+    cwd: &Path,
+    explicit: Option<&Path>,
+    env_target_dir: Option<&OsStr>,
+) -> PathBuf {
     if let Some(dir) = explicit {
         return if dir.is_absolute() {
             dir.to_path_buf()
         } else {
-            repo_root.join(dir)
+            cwd.join(dir)
         };
     }
-    match env::var("CARGO_TARGET_DIR") {
-        Ok(dir) if !dir.trim().is_empty() => {
-            let p = PathBuf::from(dir.trim());
-            if p.is_absolute() {
-                p
-            } else {
-                repo_root.join(p)
+    if let Some(raw) = env_target_dir {
+        if let Some(trimmed) = raw.to_str().map(str::trim) {
+            if !trimmed.is_empty() {
+                let p = PathBuf::from(trimmed);
+                return if p.is_absolute() { p } else { cwd.join(p) };
             }
+        } else if !raw.is_empty() {
+            let p = PathBuf::from(raw);
+            return if p.is_absolute() { p } else { cwd.join(p) };
         }
-        _ => repo_root.join("target"),
     }
+    repo_root.join("target")
+}
+
+fn resolve_target_dir(repo_root: &Path, explicit: Option<&Path>) -> PathBuf {
+    let cwd = env::current_dir().unwrap_or_else(|_| repo_root.to_path_buf());
+    let env_target = env::var_os("CARGO_TARGET_DIR");
+    resolve_target_dir_with_env(repo_root, &cwd, explicit, env_target.as_deref())
 }
 
 fn build_wasm_hydration_bundle(
@@ -462,7 +477,7 @@ fn build_wasm_hydration_bundle(
     out_dir: &Path,
 ) -> Result<(usize, Option<usize>), String> {
     println!("==> Compiling nve-docs-site (wasm32-unknown-unknown, wasm-release)...");
-    let status = Command::new("cargo")
+    let out = Command::new("cargo")
         .current_dir(repo_root)
         .env("CARGO_TARGET_DIR", target_dir)
         .args([
@@ -478,17 +493,17 @@ fn build_wasm_hydration_bundle(
             "wasm32-unknown-unknown",
             "--profile",
             "wasm-release",
+            "--message-format=json-render-diagnostics",
         ])
-        .status()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .output()
         .map_err(|e| format!("failed to invoke cargo for wasm32 build: {e}"))?;
-    if !status.success() {
-        return Err(format!("cargo wasm32 build failed with status {status}"));
+    if !out.status.success() {
+        return Err(format!("cargo wasm32 build failed with status {}", out.status));
     }
 
-    let wasm_input = target_dir
-        .join("wasm32-unknown-unknown")
-        .join("wasm-release")
-        .join("nve_docs_site.wasm");
+    let wasm_input = parse_cdylib_artifact_from_json(&out.stdout, "nve_docs_site", ".wasm")?;
     if !wasm_input.is_file() {
         return Err(format!(
             "expected compiled WASM artifact at {}",
@@ -555,4 +570,27 @@ fn build_wasm_hydration_bundle(
         .map(|o| o.stdout.len());
 
     Ok((raw_bytes, gzip_bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_target_dir_resolves_relative_cargo_target_dir_against_cwd() {
+        let root = Path::new("/repo");
+        let cwd = Path::new("/work/sub");
+        assert_eq!(
+            resolve_target_dir_with_env(root, cwd, None, None),
+            PathBuf::from("/repo/target")
+        );
+        assert_eq!(
+            resolve_target_dir_with_env(root, cwd, None, Some(OsStr::new("rel-target"))),
+            PathBuf::from("/work/sub/rel-target")
+        );
+        assert_eq!(
+            resolve_target_dir_with_env(root, cwd, Some(Path::new("cli-target")), Some(OsStr::new("/ignored"))),
+            PathBuf::from("/work/sub/cli-target")
+        );
+    }
 }

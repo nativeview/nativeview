@@ -2,33 +2,14 @@
 //! ordering entries, duplicate routes, and `<LiveDemo>` IDs against `PlaygroundRegistry`.
 
 use std::collections::BTreeSet;
-use std::fmt;
 use std::path::Path;
 
 use nve_docs::{PlaygroundRegistry, default_component_registry};
 use nve_mdx::{
-    Block, CompileOptions, CompiledPage, CompiledSite, Diagnostic, DiagnosticSeverity,
-    DirectiveBlock, Inline, PropValue, SiteSource, compile_site_with_validation, parse_meta_toml,
+    Block, CompileOptions, CompiledPage, CompiledSite, DiagnosticSeverity, DirectiveBlock,
+    DocsDiagnostic, Inline, PropValue, SiteSource, compile_site_with_validation,
+    validate_meta_manifests,
 };
-
-/// Unified diagnostic emitted by `nve-docs-site check`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DocsDiagnostic {
-    pub file: String,
-    pub line: usize,
-    pub column: usize,
-    pub message: String,
-}
-
-impl fmt::Display for DocsDiagnostic {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}:{}:{}: {}",
-            self.file, self.line, self.column, self.message
-        )
-    }
-}
 
 /// Complete validation summary returned by [`validate_content_dir`].
 pub(crate) struct CheckResult {
@@ -54,7 +35,7 @@ pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, St
     let meta_count = source
         .files
         .keys()
-        .filter(|k| k.ends_with("_meta.toml"))
+        .filter(|k| k.as_str() == "_meta.toml" || k.ends_with("/_meta.toml"))
         .count();
 
     let registry = default_component_registry();
@@ -64,7 +45,7 @@ pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, St
     let mut diagnostics: Vec<DocsDiagnostic> = mdx_diags
         .into_iter()
         .filter(|d| d.severity == DiagnosticSeverity::Error)
-        .map(from_mdx_diag)
+        .map(DocsDiagnostic::from)
         .collect();
 
     validate_meta_manifests(&source, &mut diagnostics);
@@ -122,64 +103,6 @@ pub(crate) fn run_check(content_dir: &Path) -> Result<(), String> {
         report.search_bytes as f64 / 1024.0
     );
     Ok(())
-}
-
-fn from_mdx_diag(d: Diagnostic) -> DocsDiagnostic {
-    DocsDiagnostic {
-        file: d.file,
-        line: d.line,
-        column: d.column,
-        message: d.message,
-    }
-}
-
-fn validate_meta_manifests(source: &SiteSource, out: &mut Vec<DocsDiagnostic>) {
-    for (rel_path, content) in &source.files {
-        if !rel_path.ends_with("_meta.toml") {
-            continue;
-        }
-        let dir_prefix = rel_path
-            .strip_suffix("_meta.toml")
-            .unwrap_or("")
-            .trim_end_matches('/');
-
-        let mut direct_stems = BTreeSet::new();
-        let mut child_dirs = BTreeSet::new();
-        let search_prefix = if dir_prefix.is_empty() {
-            String::new()
-        } else {
-            format!("{dir_prefix}/")
-        };
-
-        for file_key in source.files.keys() {
-            let Some(rest) = file_key.strip_prefix(&search_prefix) else {
-                continue;
-            };
-            if let Some((sub, _)) = rest.split_once('/') {
-                child_dirs.insert(sub.to_string());
-            } else if let Some(stem) = rest.strip_suffix(".mdx").or_else(|| rest.strip_suffix(".md"))
-            {
-                direct_stems.insert(stem.to_string());
-            }
-        }
-
-        for entry in parse_meta_toml(content) {
-            if entry.separator || entry.href.is_some() || entry.hidden {
-                continue;
-            }
-            if !direct_stems.contains(&entry.key) && !child_dirs.contains(&entry.key) {
-                out.push(DocsDiagnostic {
-                    file: rel_path.clone(),
-                    line: 1,
-                    column: 1,
-                    message: format!(
-                        "_meta.toml references missing page or directory '{}'",
-                        entry.key
-                    ),
-                });
-            }
-        }
-    }
 }
 
 fn validate_page_demos(

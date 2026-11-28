@@ -44,5 +44,9 @@ nve-canvas-skia = { workspace = true }
 nve-canvas-web = { workspace = true }
 nve-web-html-web = { workspace = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nve-layout = { workspace = true }
+nve-layout-yoga = { workspace = true }
+
 [lints]
 workspace = true

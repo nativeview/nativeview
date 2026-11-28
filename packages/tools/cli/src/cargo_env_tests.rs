@@ -1,0 +1,178 @@
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+use super::*;
+
+const SAMPLE_META: &[u8] = br#"{
+    "target_directory": "/tmp/custom target",
+    "workspace_root": "/repo",
+    "packages": [
+        {
+            "id": "path+file:///ext#my-ext-app@0.1.0",
+            "name": "my-ext-app",
+            "manifest_path": "/ext/Cargo.toml",
+            "features": { "default": ["cdylib-export"], "cdylib-export": [] },
+            "targets": [
+                { "name": "custom_lib", "kind": ["rlib", "cdylib"] }
+            ]
+        },
+        {
+            "id": "path+file:///ext/rlib#my-rlib-only@0.1.0",
+            "name": "my-rlib-only",
+            "manifest_path": "/ext/rlib/Cargo.toml",
+            "features": {},
+            "targets": [
+                { "name": "my-rlib-only", "kind": ["rlib"] },
+                { "name": "my-tool", "kind": ["bin"] }
+            ]
+        }
+    ]
+}"#;
+
+#[test]
+fn parses_metadata_targets_features_and_selects_cdylib_packages() {
+    let meta = parse_cargo_metadata(SAMPLE_META).expect("parse sample metadata");
+    assert_eq!(meta.target_directory, PathBuf::from("/tmp/custom target"));
+    assert_eq!(meta.workspace_root, PathBuf::from("/repo"));
+    assert_eq!(meta.packages.len(), 2);
+    assert_eq!(meta.packages[0].id, "path+file:///ext#my-ext-app@0.1.0");
+    assert_eq!(meta.packages[0].cdylib_name.as_deref(), Some("custom_lib"));
+    assert!(meta.packages[0].has_feature("cdylib-export"));
+    assert!(!meta.packages[1].has_feature("cdylib-export"));
+    assert_eq!(meta.packages[1].cdylib_name, None);
+    assert_eq!(meta.packages[1].bin_names, vec!["my-tool"]);
+
+    let selected = select_cdylib_package(&meta, Some("my-ext-app"), None).unwrap();
+    assert_eq!(selected.name, "my-ext-app");
+
+    let by_manifest =
+        select_cdylib_package(&meta, None, Some(Path::new("/ext/Cargo.toml"))).unwrap();
+    assert_eq!(by_manifest.name, "my-ext-app");
+
+    let rlib_err = select_cdylib_package(&meta, Some("my-rlib-only"), None).unwrap_err();
+    assert!(rlib_err.contains("cdylib"), "got: {rlib_err}");
+
+    let missing_err = select_cdylib_package(&meta, Some("does-not-exist"), None).unwrap_err();
+    assert!(missing_err.contains("my-ext-app"), "got: {missing_err}");
+
+    assert!(select_cdylib_package(&meta, None, None).is_err());
+}
+
+#[test]
+fn resolves_target_dir_with_cwd_relative_cargo_target_dir_semantics() {
+    let root = Path::new("/repo");
+    let cwd = Path::new("/work/subdir");
+    assert_eq!(
+        resolve_target_dir_with_env(root, cwd, None, None),
+        PathBuf::from("/repo/target")
+    );
+    assert_eq!(
+        resolve_target_dir_with_env(root, cwd, None, Some(OsStr::new("  "))),
+        PathBuf::from("/repo/target")
+    );
+    assert_eq!(
+        resolve_target_dir_with_env(root, cwd, None, Some(OsStr::new("/tmp/custom-target"))),
+        PathBuf::from("/tmp/custom-target")
+    );
+    // Relative CARGO_TARGET_DIR MUST resolve against cwd (matching Cargo), NOT workspace_root.
+    assert_eq!(
+        resolve_target_dir_with_env(root, cwd, None, Some(OsStr::new("rel-target"))),
+        PathBuf::from("/work/subdir/rel-target")
+    );
+    assert_eq!(
+        resolve_target_dir_with_env(
+            root,
+            cwd,
+            Some(PathBuf::from("/override")),
+            Some(OsStr::new("/tmp/ignored"))
+        ),
+        PathBuf::from("/override")
+    );
+    assert_eq!(
+        resolve_target_dir_with_env(
+            root,
+            cwd,
+            Some(PathBuf::from("rel-override")),
+            Some(OsStr::new("/tmp/ignored"))
+        ),
+        PathBuf::from("/repo/rel-override")
+    );
+}
+
+#[test]
+fn parses_cargo_json_artifacts_under_custom_build_target_and_windows_import_libs() {
+    let json_stream = br#"
+{"reason":"compiler-message","message":{"rendered":"warning"}}
+{"reason":"compiler-artifact","package_id":"path+file:///dep#dep@0.1.0","target":{"kind":["lib"],"crate_types":["rlib"],"name":"dep"},"filenames":["/t/x86_64-unknown-linux-gnu/debug/libdep.rlib"],"executable":null}
+{"reason":"compiler-artifact","package_id":"path+file:///ext#my-ext-app@0.1.0","target":{"kind":["rlib","cdylib"],"crate_types":["rlib","cdylib"],"name":"custom_lib"},"filenames":["/t/aarch64-apple-darwin/release/libcustom_lib.rlib","/t/aarch64-apple-darwin/release/libcustom_lib.dylib"],"executable":null}
+{"reason":"compiler-artifact","package_id":"path+file:///win#win-app@0.1.0","target":{"kind":["cdylib"],"crate_types":["cdylib"],"name":"win_app"},"filenames":["C:\\t\\x86_64-pc-windows-msvc\\debug\\win_app.dll.lib","C:\\t\\x86_64-pc-windows-msvc\\debug\\win_app.dll","C:\\t\\x86_64-pc-windows-msvc\\debug\\win_app.pdb"],"executable":null}
+{"reason":"compiler-artifact","package_id":"path+file:///ext/rlib#my-rlib-only@0.1.0","target":{"kind":["bin"],"crate_types":["bin"],"name":"my-tool"},"filenames":["/t/x86_64-unknown-linux-gnu/debug/my-tool"],"executable":"/t/x86_64-unknown-linux-gnu/debug/my-tool"}
+{"reason":"build-finished","success":true}
+"#;
+
+    let dylib = parse_cdylib_artifact_from_json(
+        json_stream,
+        "path+file:///ext#my-ext-app@0.1.0",
+        "custom_lib",
+        ".dylib",
+    )
+    .expect("parse macos cdylib");
+    assert_eq!(
+        dylib,
+        PathBuf::from("/t/aarch64-apple-darwin/release/libcustom_lib.dylib")
+    );
+
+    let dll = parse_cdylib_artifact_from_json(
+        json_stream,
+        "path+file:///win#win-app@0.1.0",
+        "win_app",
+        ".dll",
+    )
+    .expect("parse windows dll, skipping .dll.lib and .pdb");
+    assert_eq!(
+        dll,
+        PathBuf::from(r"C:\t\x86_64-pc-windows-msvc\debug\win_app.dll")
+    );
+
+    let bin = parse_bin_artifact_from_json(
+        json_stream,
+        "path+file:///ext/rlib#my-rlib-only@0.1.0",
+        "my-tool",
+    )
+    .expect("parse bin executable");
+    assert_eq!(
+        bin,
+        PathBuf::from("/t/x86_64-unknown-linux-gnu/debug/my-tool")
+    );
+
+    assert!(
+        parse_cdylib_artifact_from_json(
+            json_stream,
+            "path+file:///ext#missing@0.1.0",
+            "missing",
+            ".dylib"
+        )
+        .is_err()
+    );
+    assert!(
+        parse_bin_artifact_from_json(
+            json_stream,
+            "path+file:///ext/rlib#my-rlib-only@0.1.0",
+            "other-bin"
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn dylib_and_exe_paths_cover_profiles_and_hyphens() {
+    let dbg = dylib_path_in(Path::new("/cache/target"), "my-cool-app", false);
+    let rel = dylib_path_in(Path::new("/cache/target"), "my-cool-app", true);
+    let expected_name = dylib_filename("my_cool_app");
+    assert_eq!(dbg, PathBuf::from("/cache/target/debug").join(&expected_name));
+    assert_eq!(rel, PathBuf::from("/cache/target/release").join(&expected_name));
+    assert_eq!(
+        exe_filename("nve-skia-shell"),
+        format!("nve-skia-shell{}", std::env::consts::EXE_SUFFIX)
+    );
+}

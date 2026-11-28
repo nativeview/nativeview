@@ -24,7 +24,7 @@ pub(crate) enum DocsAction {
         #[arg(long)]
         site_package: Option<String>,
         /// Force standalone generic `nve-mdx` validation without delegating to a site package.
-        #[arg(long, default_value_t = false)]
+        #[arg(long, default_value_t = false, conflicts_with = "site_package")]
         generic: bool,
     },
     /// Build static semantic HTML5 + Option 5 CSS pages, search.nve-idx, sitemap.xml, and WASM hydration bundle.

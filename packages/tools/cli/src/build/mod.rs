@@ -38,10 +38,11 @@ pub(crate) fn find_workspace_root() -> PathBuf {
 
 fn resolve_target_dir_with_env(
     repo_root: &Path,
+    cwd: &Path,
     override_dir: Option<PathBuf>,
     env_target_dir: Option<&OsStr>,
 ) -> PathBuf {
-    cargo_env::resolve_target_dir_with_env(repo_root, override_dir, env_target_dir)
+    cargo_env::resolve_target_dir_with_env(repo_root, cwd, override_dir, env_target_dir)
 }
 
 fn resolve_headers_dir(repo_root: &Path, override_dir: Option<PathBuf>) -> PathBuf {
@@ -123,13 +124,15 @@ pub(crate) fn build_request_from_options(
     opts: &BuildOptions,
     repo_root: &Path,
 ) -> Result<Tier3BuildRequest, apple_tier3::Tier3Error> {
+    let cwd = env::current_dir().unwrap_or_else(|_| repo_root.to_path_buf());
     let env_target_dir = env::var_os("CARGO_TARGET_DIR");
-    build_request_from_options_with_env(opts, repo_root, env_target_dir.as_deref())
+    build_request_from_options_with_env(opts, repo_root, &cwd, env_target_dir.as_deref())
 }
 
 pub(crate) fn build_request_from_options_with_env(
     opts: &BuildOptions,
     repo_root: &Path,
+    cwd: &Path,
     env_target_dir: Option<&OsStr>,
 ) -> Result<Tier3BuildRequest, apple_tier3::Tier3Error> {
     let targets = parse_targets(&opts.targets)?;
@@ -138,7 +141,8 @@ pub(crate) fn build_request_from_options_with_env(
         .clone()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| opts.package.replace('-', "_"));
-    let target_dir = resolve_target_dir_with_env(repo_root, opts.target_dir.clone(), env_target_dir);
+    let target_dir =
+        resolve_target_dir_with_env(repo_root, cwd, opts.target_dir.clone(), env_target_dir);
     let headers_dir = resolve_headers_dir(repo_root, opts.headers.clone());
     let xcframework_out = opts.xcframework.as_ref().map(|p| {
         if p.as_os_str().is_empty() || p == Path::new("auto") {

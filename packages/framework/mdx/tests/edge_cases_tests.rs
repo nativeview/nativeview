@@ -4,9 +4,9 @@
 use std::time::Instant;
 
 use nve_mdx::{
-    CompileOptions, ComponentRegistry, DiagnosticKind, SEARCH_INDEX_MAGIC, SEARCH_INDEX_VERSION,
-    SearchIndex, SearchIndexError, SiteSource, TokenKind, compile_site,
-    compile_site_with_validation, highlight_code,
+    CompileOptions, ComponentRegistry, DiagnosticKind, DocsDiagnostic, SEARCH_INDEX_MAGIC,
+    SEARCH_INDEX_VERSION, SearchIndex, SearchIndexError, SiteSource, TokenKind, compile_site,
+    compile_site_with_validation, highlight_code, validate_meta_manifests,
 };
 
 #[test]
@@ -128,5 +128,46 @@ fn search_index_query_stays_sub_millisecond_on_100_page_site() {
     assert!(
         elapsed_us < 10_000,
         "100-page query exceeded budget: {elapsed_us}us"
+    );
+}
+
+#[test]
+fn validate_meta_manifests_detects_missing_targets_and_skips_external_hidden_separators() {
+    let mut src = SiteSource::new();
+    src.insert(
+        "_meta.toml",
+        r#"
+index = "Home"
+guides = "Guides"
+missing_page = "Ghost"
+[sep]
+type = "separator"
+title = "Links"
+[ext]
+title = "GitHub"
+href = "https://example.com"
+[secret]
+title = "Hidden"
+hidden = true
+"#,
+    );
+    src.insert("index.mdx", "---\ntitle: Home\n---\n# Home\n");
+    src.insert("guides/_meta.toml", "intro = \"Intro\"\nmissing_sub = \"Nope\"\n");
+    src.insert("guides/intro.md", "---\ntitle: Intro\n---\n# Intro\n");
+    // Unrelated filename ending with `_meta.toml` must not be treated as a directory manifest.
+    src.insert("custom_meta.toml", "orphan = \"Ignored\"\n");
+
+    let mut diags: Vec<DocsDiagnostic> = Vec::new();
+    validate_meta_manifests(&src, &mut diags);
+    assert_eq!(diags.len(), 2, "expected 2 missing-entry diagnostics, got {diags:?}");
+    assert!(diags.iter().any(|d| d.file == "_meta.toml" && d.message.contains("missing_page")));
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.file == "guides/_meta.toml" && d.message.contains("missing_sub"))
+    );
+    assert_eq!(
+        diags[0].to_string(),
+        format!("{}:{}:{}: {}", diags[0].file, diags[0].line, diags[0].column, diags[0].message)
     );
 }

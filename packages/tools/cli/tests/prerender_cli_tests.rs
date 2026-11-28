@@ -1,10 +1,14 @@
 //! End-to-end integration tests for generic `nve prerender`:
 //! 1. Builds and prerenders an external standalone temp-dir `NveApp` `cdylib` outside the NVE
-//!    workspace via BOTH `--manifest-path` and `--dylib`.
-//! 2. Prerenders workspace example apps (`nve-example-kitchen-sink`, `nve-studio-workspace`) via
+//!    workspace from an unrelated `cwd` (verifying external `.cargo/config.toml` resolution),
+//!    via direct `--dylib`, AND with an explicit isolated custom `CARGO_TARGET_DIR` + `--release`.
+//! 2. Verifies failure paths against REAL compiled `cdylib`s: missing `nve_get_interface` entry
+//!    (`MissingEntry`) and an `NveApp::render()` panic (empty Frame-0 payload rejected).
+//! 3. Prerenders workspace example apps (`nve-example-kitchen-sink`, `nve-studio-workspace`) via
 //!    `--package` with zero compile-time dependency from `nve-cli` on `examples/*`.
-//! 3. Validates every emitted `frame0.nve2` via `Frame0File::read_and_validate_bytes` and a cold
-//!    `SkiaBackend` `Frame0File::boot_into_replica` DisplayList round-trip.
+//! 4. Validates every emitted `frame0.nve2` via `Frame0File::read_and_validate_bytes` and a cold
+//!    `SkiaBackend` `Frame0File::boot_into_replica` DisplayList round-trip (including both
+//!    `PaintOp::DrawText` and `PaintOp::DrawParagraph`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -39,24 +43,20 @@ fn temp_test_dir(tag: &str) -> PathBuf {
 }
 
 fn dylib_filename(lib_name: &str) -> String {
-    if cfg!(target_os = "macos") {
-        format!("lib{lib_name}.dylib")
-    } else if cfg!(target_os = "windows") {
-        format!("{lib_name}.dll")
-    } else {
-        format!("lib{lib_name}.so")
-    }
+    let normalized = lib_name.replace('-', "_");
+    format!(
+        "{}{normalized}{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    )
 }
 
 fn active_target_dir(root: &Path) -> PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| root.to_path_buf());
     match std::env::var_os("CARGO_TARGET_DIR") {
         Some(val) if !val.is_empty() => {
             let p = PathBuf::from(val);
-            if p.is_absolute() {
-                p
-            } else {
-                root.join(p)
-            }
+            if p.is_absolute() { p } else { cwd.join(p) }
         }
         _ => root.join("target"),
     }
@@ -79,7 +79,11 @@ fn verify_frame0_boots_into_skia(
         env_hash,
     )
     .expect("Frame0File::read_and_validate_bytes must succeed");
-    assert!(footer.node_count >= 2, "expected >= 2 nodes, got {}", footer.node_count);
+    assert!(
+        footer.node_count >= 2,
+        "expected >= 2 nodes, got {}",
+        footer.node_count
+    );
     assert!(!payload.is_empty());
 
     // Mismatched metadata must be rejected.
@@ -126,14 +130,7 @@ fn verify_frame0_boots_into_skia(
     );
 }
 
-#[test]
-fn prerender_external_temp_dir_cdylib_via_manifest_path_and_direct_dylib() {
-    let root = repo_root();
-    let ext_dir = temp_test_dir("external-app");
-    fs::create_dir_all(ext_dir.join("src")).unwrap();
-
-    // Standalone external Cargo project outside the workspace (own `[workspace]` table) using
-    // path dependencies to core NVE crates and exporting `nve_get_interface` via `export_nve_app!`.
+fn write_external_nve_app_manifest(root: &Path, dir: &Path, pkg_name: &str, lib_name: &str) {
     let abi_path = root.join("packages/core/abi").display().to_string().replace('\\', "/");
     let store_path = root.join("packages/core/store").display().to_string().replace('\\', "/");
     let tables_path = root.join("packages/core/tables").display().to_string().replace('\\', "/");
@@ -143,12 +140,12 @@ fn prerender_external_temp_dir_cdylib_via_manifest_path_and_direct_dylib() {
         r#"[workspace]
 
 [package]
-name = "ext-nve-prerender-fixture"
+name = "{pkg_name}"
 version = "0.1.0"
 edition = "2024"
 
 [lib]
-name = "ext_prerender_fixture_lib"
+name = "{lib_name}"
 crate-type = ["cdylib"]
 
 [dependencies]
@@ -164,11 +161,38 @@ debug = 1
 [profile.dev.package."*"]
 opt-level = 2
 debug = 0
+
+[profile.release]
+opt-level = 1
+debug = 0
+lto = false
+codegen-units = 16
 "#
     );
-    fs::write(ext_dir.join("Cargo.toml"), manifest).unwrap();
-    // Share the workspace's lockfile and target dir so Cargo reuses already-compiled core crates.
-    let _ = fs::copy(root.join("Cargo.lock"), ext_dir.join("Cargo.lock"));
+    fs::write(dir.join("Cargo.toml"), manifest).expect("write external fixture Cargo.toml");
+    let _ = fs::copy(root.join("Cargo.lock"), dir.join("Cargo.lock"));
+}
+
+#[test]
+fn prerender_external_cdylib_from_outside_cwd_config_toml_isolated_target_release_and_dylib() {
+    let root = repo_root();
+    let ext_dir = temp_test_dir("external-app");
+    let outside_cwd = temp_test_dir("outside-cwd");
+    fs::create_dir_all(ext_dir.join("src")).unwrap();
+    fs::create_dir_all(ext_dir.join(".cargo")).unwrap();
+    write_external_nve_app_manifest(
+        &root,
+        &ext_dir,
+        "ext-nve-prerender-fixture",
+        "ext_prerender_fixture_lib",
+    );
+    // External project `.cargo/config.toml` redirects target-dir to `cfg-target`; invoking from
+    // `outside_cwd` proves `nve prerender --manifest-path` sets `.current_dir(manifest_dir)`.
+    fs::write(
+        ext_dir.join(".cargo/config.toml"),
+        "[build]\ntarget-dir = \"cfg-target\"\n",
+    )
+    .unwrap();
 
     let lib_rs = r#"use nve_abi::{FrameId, LayoutEvent, SurfaceId, ValidatedEvents, ROOT_NODE_ID};
 use nve_engine::NveApp;
@@ -241,19 +265,19 @@ nve_engine::export_nve_app!(ExternalFixtureApp);
 "#;
     fs::write(ext_dir.join("src/lib.rs"), lib_rs).unwrap();
 
-    let shared_target = active_target_dir(&root);
-    let out_manifest = ext_dir.join("frame0-manifest.nve2");
     let manifest_path = ext_dir.join("Cargo.toml");
+    let out_config = outside_cwd.join("frame0-outside-cwd.nve2");
 
-    // 1. Prerender external app via `--manifest-path` (custom `[lib] name` differs from package name!).
+    // 1. Invoke `--manifest-path` from `outside_cwd` (outside the external project!) with
+    //    `CARGO_TARGET_DIR` unset so `<ext_dir>/.cargo/config.toml` (`cfg-target`) must apply.
     let output = Command::new(nve_bin())
-        .current_dir(&ext_dir)
-        .env("CARGO_TARGET_DIR", &shared_target)
+        .current_dir(&outside_cwd)
+        .env_remove("CARGO_TARGET_DIR")
         .args(["prerender", "--manifest-path"])
         .arg(&manifest_path)
         .args([
             "--out",
-            out_manifest.to_str().expect("utf8 out path"),
+            out_config.to_str().expect("utf8 out path"),
             "--width",
             "640",
             "--height",
@@ -266,15 +290,24 @@ nve_engine::export_nve_app!(ExternalFixtureApp);
             "99",
         ])
         .output()
-        .expect("run nve prerender --manifest-path");
+        .expect("run nve prerender --manifest-path from outside cwd");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "nve prerender --manifest-path failed:\nstdout: {stdout}\nstderr: {stderr}"
+        "nve prerender --manifest-path from outside cwd failed:\nstdout: {stdout}\nstderr: {stderr}"
+    );
+    let cfg_dylib = ext_dir
+        .join("cfg-target")
+        .join("debug")
+        .join(dylib_filename("ext_prerender_fixture_lib"));
+    assert!(
+        cfg_dylib.is_file(),
+        "expected external .cargo/config.toml target-dir artifact at {}",
+        cfg_dylib.display()
     );
     verify_frame0_boots_into_skia(
-        &out_manifest,
+        &out_config,
         640.0,
         480.0,
         77,
@@ -282,20 +315,12 @@ nve_engine::export_nve_app!(ExternalFixtureApp);
         "External App Frame 0 (640x480)",
     );
 
-    // 2. Prerender the exact same compiled external `cdylib` directly via `--dylib` (zero Cargo build).
-    let built_dylib = shared_target
-        .join("debug")
-        .join(dylib_filename("ext_prerender_fixture_lib"));
-    assert!(
-        built_dylib.is_file(),
-        "expected built external cdylib at {}",
-        built_dylib.display()
-    );
-    let out_direct = ext_dir.join("frame0-direct.nve2");
+    // 2. Direct `--dylib` against the built external cdylib (zero Cargo build).
+    let out_direct = outside_cwd.join("frame0-direct.nve2");
     let output2 = Command::new(nve_bin())
-        .current_dir(&ext_dir)
+        .current_dir(&outside_cwd)
         .args(["prerender", "--dylib"])
-        .arg(&built_dylib)
+        .arg(&cfg_dylib)
         .args([
             "--out",
             out_direct.to_str().expect("utf8 out path"),
@@ -306,11 +331,10 @@ nve_engine::export_nve_app!(ExternalFixtureApp);
         ])
         .output()
         .expect("run nve prerender --dylib");
-    let stdout2 = String::from_utf8_lossy(&output2.stdout);
-    let stderr2 = String::from_utf8_lossy(&output2.stderr);
     assert!(
         output2.status.success(),
-        "nve prerender --dylib failed:\nstdout: {stdout2}\nstderr: {stderr2}"
+        "nve prerender --dylib failed:\nstderr: {}",
+        String::from_utf8_lossy(&output2.stderr)
     );
     verify_frame0_boots_into_skia(
         &out_direct,
@@ -321,7 +345,163 @@ nve_engine::export_nve_app!(ExternalFixtureApp);
         "External App Frame 0 (393x852)",
     );
 
+    // 3. Explicit isolated custom `CARGO_TARGET_DIR` (distinct from workspace target dir) + `--release`.
+    let isolated_target = outside_cwd.join("isolated-release-target");
+    let out_release = outside_cwd.join("frame0-release.nve2");
+    let output3 = Command::new(nve_bin())
+        .current_dir(&outside_cwd)
+        .env("CARGO_TARGET_DIR", &isolated_target)
+        .args(["prerender", "--manifest-path"])
+        .arg(&manifest_path)
+        .args([
+            "--release",
+            "--out",
+            out_release.to_str().expect("utf8 out path"),
+            "--width",
+            "800",
+            "--height",
+            "600",
+            "--app-build-id",
+            "42",
+            "--env-hash",
+            "84",
+        ])
+        .output()
+        .expect("run nve prerender --release with isolated CARGO_TARGET_DIR");
+    let stdout3 = String::from_utf8_lossy(&output3.stdout);
+    let stderr3 = String::from_utf8_lossy(&output3.stderr);
+    assert!(
+        output3.status.success(),
+        "nve prerender --release with isolated CARGO_TARGET_DIR failed:\nstdout: {stdout3}\nstderr: {stderr3}"
+    );
+    let release_dylib = isolated_target
+        .join("release")
+        .join(dylib_filename("ext_prerender_fixture_lib"));
+    assert!(
+        release_dylib.is_file(),
+        "expected release cdylib in isolated target dir at {}",
+        release_dylib.display()
+    );
+    verify_frame0_boots_into_skia(
+        &out_release,
+        800.0,
+        600.0,
+        42,
+        84,
+        "External App Frame 0 (800x600)",
+    );
+
     let _ = fs::remove_dir_all(&ext_dir);
+    let _ = fs::remove_dir_all(&outside_cwd);
+}
+
+#[test]
+fn prerender_rejects_cdylib_missing_entry_and_panicking_render_cleanly() {
+    let root = repo_root();
+    let shared_target = active_target_dir(&root);
+
+    // (c) Real cdylib missing `nve_get_interface` (`MissingEntry`).
+    let no_entry_dir = temp_test_dir("missing-entry");
+    fs::create_dir_all(no_entry_dir.join("src")).unwrap();
+    fs::write(
+        no_entry_dir.join("Cargo.toml"),
+        r#"[workspace]
+
+[package]
+name = "ext-missing-entry"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "ext_missing_entry"
+crate-type = ["cdylib"]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        no_entry_dir.join("src/lib.rs"),
+        "#[unsafe(no_mangle)]\npub extern \"C\" fn unrelated_symbol() -> u32 { 42 }\n",
+    )
+    .unwrap();
+
+    let out_missing = no_entry_dir.join("should-not-exist.nve2");
+    let missing_out = Command::new(nve_bin())
+        .current_dir(&no_entry_dir)
+        .env("CARGO_TARGET_DIR", &shared_target)
+        .args(["prerender", "--manifest-path"])
+        .arg(no_entry_dir.join("Cargo.toml"))
+        .args(["--out", out_missing.to_str().expect("utf8 out path")])
+        .output()
+        .expect("run prerender on missing-entry cdylib");
+    let missing_stderr = String::from_utf8_lossy(&missing_out.stderr);
+    assert!(
+        !missing_out.status.success(),
+        "cdylib without nve_get_interface must fail"
+    );
+    assert!(
+        missing_stderr.contains("failed to load cdylib")
+            && missing_stderr.contains("nve_get_interface"),
+        "expected MissingEntry / nve_get_interface diagnostic, got:\n{missing_stderr}"
+    );
+    assert!(!out_missing.exists(), "failed prerender must not write output");
+
+    // (d) Real cdylib that panics inside `NveApp::render()` (caught at FFI -> empty payload -> Err).
+    let panic_dir = temp_test_dir("panic-render");
+    fs::create_dir_all(panic_dir.join("src")).unwrap();
+    write_external_nve_app_manifest(
+        &root,
+        &panic_dir,
+        "ext-panic-render",
+        "ext_panic_render",
+    );
+    fs::write(
+        panic_dir.join("src/lib.rs"),
+        r#"use nve_abi::{FrameId, SurfaceId, ValidatedEvents};
+use nve_engine::NveApp;
+
+pub struct PanickingApp;
+
+impl NveApp for PanickingApp {
+    fn create(_surface_id: SurfaceId) -> Self {
+        Self
+    }
+
+    fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> bool {
+        false
+    }
+
+    fn render(&mut self, _frame_id: FrameId) -> &[u8] {
+        panic!("intentional render panic for prerender error-path test");
+    }
+}
+
+nve_engine::export_nve_app!(PanickingApp);
+"#,
+    )
+    .unwrap();
+
+    let out_panic = panic_dir.join("panic-out.nve2");
+    let panic_out = Command::new(nve_bin())
+        .current_dir(&panic_dir)
+        .env("CARGO_TARGET_DIR", &shared_target)
+        .args(["prerender", "--manifest-path"])
+        .arg(panic_dir.join("Cargo.toml"))
+        .args(["--out", out_panic.to_str().expect("utf8 out path")])
+        .output()
+        .expect("run prerender on panicking cdylib");
+    let panic_stderr = String::from_utf8_lossy(&panic_out.stderr);
+    assert!(
+        !panic_out.status.success(),
+        "cdylib panicking in render() must fail prerender"
+    );
+    assert!(
+        panic_stderr.contains("empty Frame-0 payload"),
+        "expected empty Frame-0 payload diagnostic after FFI catch_unwind, got:\n{panic_stderr}"
+    );
+    assert!(!out_panic.exists(), "panicking render must not write output");
+
+    let _ = fs::remove_dir_all(&no_entry_dir);
+    let _ = fs::remove_dir_all(&panic_dir);
 }
 
 #[test]

@@ -1,51 +1,83 @@
 //! Portable cross-platform Rust builder for `hosts/web-shell` WASM dev bundles.
 //!
 //! Replaces Unix-only `./hosts/web-shell/build.sh --dev` spawning inside `nve dev` with direct
-//! `cargo rustc --target wasm32-unknown-unknown` + `wasm-bindgen` + content-hashed staging and
-//! `manifest.json` publishing so Windows, macOS, and Linux behave identically without `bash`,
-//! `awk`, `find`, `xargs`, or `shasum`.
+//! `cargo rustc --target wasm32-unknown-unknown --message-format=json-render-diagnostics` +
+//! `wasm-bindgen` + lock-free content-hashed staging + atomic `manifest.json` publishing so
+//! Windows, macOS, and Linux behave identically without `bash`, `awk`, `find`, `xargs`, or
+//! `shasum`, and HTTP readers are never blocked across `cargo rustc` / `wasm-bindgen`.
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use nve_abi::xxh64;
 
+use crate::cargo_env;
+
 const WASM_TARGET: &str = "wasm32-unknown-unknown";
 const HASH_SEED: u64 = 0x4E56_4557_4542_3031;
+static STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
 
-/// Supported `hosts/web-shell` bundle variants (matching `hosts/web-shell/Cargo.toml`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub(crate) enum WebShellBundle {
-    Dev,
-    Studio,
-    KitchenSink,
-    Issues,
+/// Verified `wasm-bindgen` + `wasm32-unknown-unknown` toolchain state prepared once at startup.
+#[derive(Debug, Clone)]
+pub(crate) struct WebShellToolchain {
+    pub(crate) wasm_bindgen: String,
 }
 
-impl WebShellBundle {
-    pub(crate) fn dir_name(self) -> &'static str {
-        match self {
-            Self::Dev => "dev",
-            Self::Studio => "studio",
-            Self::KitchenSink => "kitchen-sink",
-            Self::Issues => "issues",
-        }
+/// Content-hashed staging directory ready for atomic publication into `<out_dir>/<hash>/`.
+///
+/// Dropping an unpublished bundle automatically removes its temporary staging directory so build
+/// or publish failures never leave orphaned staging directories or touch the live bundle.
+#[derive(Debug)]
+pub(crate) struct StagedWebShellBundle {
+    stage_dir: Option<PathBuf>,
+    hash: String,
+}
+
+impl StagedWebShellBundle {
+    /// Deterministic 16-hex content hash of the staged bundle.
+    #[cfg(test)]
+    pub(crate) fn hash(&self) -> &str {
+        &self.hash
     }
 
-    pub(crate) fn cargo_feature_args(self, issues_probes: bool) -> &'static [&'static str] {
-        match self {
-            Self::Dev => &[],
-            Self::Studio => &["--no-default-features", "--features", "app-studio"],
-            Self::KitchenSink => &["--no-default-features", "--features", "app-kitchen-sink"],
-            Self::Issues if issues_probes => &[
-                "--no-default-features",
-                "--features",
-                "app-issues,issues-probes",
-            ],
-            Self::Issues => &["--no-default-features", "--features", "app-issues"],
+    #[cfg(test)]
+    pub(crate) fn from_existing_stage_dir(stage_dir: PathBuf) -> Result<Self, String> {
+        let guard = StageDirGuard(Some(stage_dir));
+        let hash = hash_staged_bundle_dir(guard.path())?;
+        Ok(Self {
+            stage_dir: guard.disarm(),
+            hash,
+        })
+    }
+}
+
+impl Drop for StagedWebShellBundle {
+    fn drop(&mut self) {
+        if let Some(dir) = self.stage_dir.take() {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
+
+struct StageDirGuard(Option<PathBuf>);
+
+impl StageDirGuard {
+    fn path(&self) -> &Path {
+        self.0.as_deref().unwrap_or_else(|| Path::new(""))
+    }
+
+    fn disarm(mut self) -> Option<PathBuf> {
+        self.0.take()
+    }
+}
+
+impl Drop for StageDirGuard {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.take() {
+            let _ = fs::remove_dir_all(dir);
         }
     }
 }
@@ -89,14 +121,18 @@ pub(crate) fn verify_wasm_bindgen(repo_root: &Path) -> Result<String, String> {
         .ok()
         .and_then(|s| parse_cargo_lock_version(&s, "wasm-bindgen"));
 
-    let out = ProcessCommand::new(&bin).arg("--version").output().map_err(|e| {
-        match locked_ver.as_deref() {
+    let out = ProcessCommand::new(&bin)
+        .current_dir(repo_root)
+        .arg("--version")
+        .output()
+        .map_err(|e| match locked_ver.as_deref() {
             Some(ver) => format!(
                 "'{bin}' not found ({e}). Install with: cargo install --locked wasm-bindgen-cli --version {ver}"
             ),
-            None => format!("'{bin}' not found ({e}). Install with: cargo install wasm-bindgen-cli"),
-        }
-    })?;
+            None => {
+                format!("'{bin}' not found ({e}). Install with: cargo install wasm-bindgen-cli")
+            }
+        })?;
     if !out.status.success() {
         return Err(format!("'{bin} --version' failed with {}", out.status));
     }
@@ -118,9 +154,11 @@ pub(crate) fn verify_wasm_bindgen(repo_root: &Path) -> Result<String, String> {
     Ok(bin)
 }
 
-/// Ensures the `wasm32-unknown-unknown` rustc target is installed when `rustup` is available.
-fn ensure_wasm32_target() -> Result<(), String> {
+/// Ensures the `wasm32-unknown-unknown` rustc target is installed for `repo_root`'s active
+/// toolchain (sets `.current_dir(repo_root)` so `rust-toolchain.toml` is honored).
+fn ensure_wasm32_target(repo_root: &Path) -> Result<(), String> {
     let Ok(out) = ProcessCommand::new("rustup")
+        .current_dir(repo_root)
         .args(["target", "list", "--installed"])
         .output()
     else {
@@ -137,6 +175,7 @@ fn ensure_wasm32_target() -> Result<(), String> {
         return Ok(());
     }
     let status = ProcessCommand::new("rustup")
+        .current_dir(repo_root)
         .args(["target", "add", WASM_TARGET])
         .status()
         .map_err(|e| format!("failed to run `rustup target add {WASM_TARGET}`: {e}"))?;
@@ -146,6 +185,14 @@ fn ensure_wasm32_target() -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Performs one-time toolchain validation (`wasm-bindgen` + `wasm32-unknown-unknown` target) so
+/// Tier-2 rebuilds do not repeatedly spawn `rustup` or `wasm-bindgen --version`.
+pub(crate) fn prepare_web_shell_toolchain(repo_root: &Path) -> Result<WebShellToolchain, String> {
+    let wasm_bindgen = verify_wasm_bindgen(repo_root)?;
+    ensure_wasm32_target(repo_root)?;
+    Ok(WebShellToolchain { wasm_bindgen })
 }
 
 /// Computes a deterministic 16-hex content hash over every non-precompressed file under `stage_dir`.
@@ -196,39 +243,15 @@ fn collect_files_sorted(
     Ok(())
 }
 
-/// Publishes a finished staging directory as `<out_dir>/<hash>/` + `<out_dir>/manifest.json`.
-pub(crate) fn publish_staged_bundle(stage_dir: &Path, out_dir: &Path) -> Result<String, String> {
-    let hash = hash_staged_bundle_dir(stage_dir)?;
-    if out_dir.exists() {
-        fs::remove_dir_all(out_dir)
-            .map_err(|e| format!("failed to clean '{}': {e}", out_dir.display()))?;
-    }
-    fs::create_dir_all(out_dir)
-        .map_err(|e| format!("failed to create '{}': {e}", out_dir.display()))?;
-    let dest = out_dir.join(&hash);
-    fs::rename(stage_dir, &dest).map_err(|e| {
-        format!(
-            "failed to publish staged bundle '{}' -> '{}': {e}",
-            stage_dir.display(),
-            dest.display()
-        )
-    })?;
-    let manifest = format!(
-        "{{\"js\":\"{hash}/nve_web_shell.js\",\"wasm\":\"{hash}/nve_web_shell_bg.wasm\"}}\n"
-    );
-    let manifest_path = out_dir.join("manifest.json");
-    fs::write(&manifest_path, manifest)
-        .map_err(|e| format!("failed to write '{}': {e}", manifest_path.display()))?;
-    Ok(hash)
-}
-
-/// Builds a debug `nve-web-shell` WASM bundle in pure Rust and publishes it into
-/// `<repo_root>/hosts/web-shell/pkg/<bundle>/<hash>/` + `manifest.json`.
-pub(crate) fn build_web_shell_dev_bundle(
+/// Lock-free stage phase: compiles `nve-web-shell` (`dev` bundle) to `wasm32-unknown-unknown`,
+/// runs `wasm-bindgen` into a unique sibling staging directory under `out_dir.parent()`, and
+/// hashes the staged bundle. Never touches live files under `out_dir`.
+pub(crate) fn stage_web_shell_dev_bundle(
     repo_root: &Path,
     target_dir: &Path,
-    bundle: WebShellBundle,
-) -> Result<PathBuf, String> {
+    out_dir: &Path,
+    toolchain: &WebShellToolchain,
+) -> Result<StagedWebShellBundle, String> {
     let web_shell_dir = repo_root.join("hosts").join("web-shell");
     if !web_shell_dir.join("Cargo.toml").is_file() {
         return Err(format!(
@@ -237,10 +260,6 @@ pub(crate) fn build_web_shell_dev_bundle(
         ));
     }
 
-    let wasm_bindgen = verify_wasm_bindgen(repo_root)?;
-    ensure_wasm32_target()?;
-
-    let issues_probes = env::var("NVE_ISSUES_PROBES").is_ok_and(|v| v.trim() == "1");
     let mut cmd = ProcessCommand::new("cargo");
     cmd.current_dir(repo_root)
         .env("CARGO_TARGET_DIR", target_dir)
@@ -248,24 +267,19 @@ pub(crate) fn build_web_shell_dev_bundle(
     if repo_root.join("Cargo.lock").is_file() {
         cmd.arg("--locked");
     }
-    cmd.args(["-p", "nve-web-shell"])
-        .args(bundle.cargo_feature_args(issues_probes))
-        .args(["--lib", "--crate-type", "cdylib", "--target", WASM_TARGET]);
+    cmd.args([
+        "-p",
+        "nve-web-shell",
+        "--lib",
+        "--crate-type",
+        "cdylib",
+        "--target",
+        WASM_TARGET,
+    ]);
 
-    let status = cmd
-        .status()
-        .map_err(|e| format!("failed to invoke `cargo rustc -p nve-web-shell`: {e}"))?;
-    if !status.success() {
-        return Err(format!(
-            "`cargo rustc -p nve-web-shell` ({}) failed with {status}",
-            bundle.dir_name()
-        ));
-    }
-
-    let wasm_input = target_dir
-        .join(WASM_TARGET)
-        .join("debug")
-        .join("nve_web_shell.wasm");
+    let stdout = cargo_env::run_cargo_json_command(&mut cmd, "cargo rustc -p nve-web-shell")?;
+    let wasm_input =
+        cargo_env::parse_cdylib_artifact_from_json(&stdout, "", "nve_web_shell", ".wasm")?;
     if !wasm_input.is_file() {
         return Err(format!(
             "expected compiled WASM artifact at '{}'",
@@ -273,141 +287,123 @@ pub(crate) fn build_web_shell_dev_bundle(
         ));
     }
 
-    let pkg_root = web_shell_dir.join("pkg");
-    fs::create_dir_all(&pkg_root)
-        .map_err(|e| format!("failed to create '{}': {e}", pkg_root.display()))?;
-    let stage_dir = pkg_root.join(format!(".{}.staging", bundle.dir_name()));
+    let stage_parent = out_dir.parent().unwrap_or(out_dir);
+    fs::create_dir_all(stage_parent)
+        .map_err(|e| format!("failed to create '{}': {e}", stage_parent.display()))?;
+    let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let stage_dir = stage_parent.join(format!(".dev.staging-{}-{seq}", std::process::id()));
     if stage_dir.exists() {
         fs::remove_dir_all(&stage_dir)
             .map_err(|e| format!("failed to clean '{}': {e}", stage_dir.display()))?;
     }
     fs::create_dir_all(&stage_dir)
         .map_err(|e| format!("failed to create '{}': {e}", stage_dir.display()))?;
+    let stage_guard = StageDirGuard(Some(stage_dir));
 
-    let bg_status = ProcessCommand::new(&wasm_bindgen)
+    let bg_status = ProcessCommand::new(&toolchain.wasm_bindgen)
         .args(["--target", "web", "--no-typescript", "--out-dir"])
-        .arg(&stage_dir)
+        .arg(stage_guard.path())
         .arg(&wasm_input)
         .status()
-        .map_err(|e| format!("failed to run '{wasm_bindgen}': {e}"))?;
+        .map_err(|e| format!("failed to run '{}': {e}", toolchain.wasm_bindgen))?;
     if !bg_status.success() {
-        let _ = fs::remove_dir_all(&stage_dir);
-        return Err(format!("'{wasm_bindgen}' failed with {bg_status}"));
+        return Err(format!(
+            "'{}' failed with {bg_status}",
+            toolchain.wasm_bindgen
+        ));
     }
 
-    let out_dir = pkg_root.join(bundle.dir_name());
-    let hash = publish_staged_bundle(&stage_dir, &out_dir)?;
-    Ok(out_dir.join(hash))
+    let hash = hash_staged_bundle_dir(stage_guard.path())?;
+    Ok(StagedWebShellBundle {
+        stage_dir: stage_guard.disarm(),
+        hash,
+    })
+}
+
+fn atomic_replace_file(src: &Path, dst: &Path) -> Result<(), String> {
+    if let Err(first_err) = fs::rename(src, dst) {
+        #[cfg(windows)]
+        if dst.exists() {
+            let _ = fs::remove_file(dst);
+            if fs::rename(src, dst).is_ok() {
+                return Ok(());
+            }
+        }
+        let _ = fs::remove_file(src);
+        return Err(format!(
+            "failed to replace '{}' with '{}': {first_err}",
+            dst.display(),
+            src.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Non-destructive atomic publish phase (intended to run under the short HTTP `web_lock.write()`):
+/// 1. Moves `<stage_dir>` into `<out_dir>/<hash>` alongside any existing live bundle.
+/// 2. Atomically swaps `<out_dir>/manifest.json` via temp file + rename.
+/// 3. Prunes stale hash directories AFTER `manifest.json` is live.
+pub(crate) fn publish_staged_bundle(
+    mut staged: StagedWebShellBundle,
+    out_dir: &Path,
+) -> Result<PathBuf, String> {
+    let stage_dir = staged
+        .stage_dir
+        .take()
+        .ok_or_else(|| "staged web-shell bundle already consumed".to_owned())?;
+    let stage_guard = StageDirGuard(Some(stage_dir));
+
+    fs::create_dir_all(out_dir)
+        .map_err(|e| format!("failed to create '{}': {e}", out_dir.display()))?;
+    let dest = out_dir.join(&staged.hash);
+    if !dest.exists() {
+        let src = stage_guard.path();
+        fs::rename(src, &dest).map_err(|e| {
+            format!(
+                "failed to publish staged bundle '{}' -> '{}': {e}",
+                src.display(),
+                dest.display()
+            )
+        })?;
+        // Rename succeeded; disarm so Drop does not touch anything.
+        let _ = stage_guard.disarm();
+    } else {
+        // Identical content hash already exists live; drop `stage_guard` to clean up staging dir.
+        drop(stage_guard);
+    }
+
+    let manifest = format!(
+        "{{\"js\":\"{}/nve_web_shell.js\",\"wasm\":\"{}/nve_web_shell_bg.wasm\"}}\n",
+        staged.hash, staged.hash
+    );
+    let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let manifest_tmp = out_dir.join(format!(".manifest.json.tmp-{}-{seq}", std::process::id()));
+    fs::write(&manifest_tmp, manifest)
+        .map_err(|e| format!("failed to write '{}': {e}", manifest_tmp.display()))?;
+    let manifest_path = out_dir.join("manifest.json");
+    atomic_replace_file(&manifest_tmp, &manifest_path)?;
+
+    // Prune stale hash directories strictly AFTER `manifest.json` is live.
+    if let Ok(entries) = fs::read_dir(out_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else {
+                continue;
+            };
+            if name_str == staged.hash || name_str.starts_with('.') {
+                continue;
+            }
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+
+    Ok(dest)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_cargo_lock_and_wasm_bindgen_versions() {
-        let lock = r#"
-[[package]]
-name = "other"
-version = "1.0.0"
-
-[[package]]
-name = "wasm-bindgen"
-version = "0.2.130"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-
-[[package]]
-name = "wasm-bindgen-backend"
-version = "0.2.130"
-"#;
-        assert_eq!(
-            parse_cargo_lock_version(lock, "wasm-bindgen").as_deref(),
-            Some("0.2.130")
-        );
-        assert_eq!(parse_cargo_lock_version(lock, "missing-crate"), None);
-        assert_eq!(
-            parse_wasm_bindgen_version("wasm-bindgen 0.2.130\n").as_deref(),
-            Some("0.2.130")
-        );
-        assert_eq!(parse_wasm_bindgen_version("wasm-bindgen"), None);
-    }
-
-    #[test]
-    fn bundle_feature_flags_match_web_shell_manifest() {
-        assert!(WebShellBundle::Dev.cargo_feature_args(false).is_empty());
-        assert_eq!(
-            WebShellBundle::Studio.cargo_feature_args(false),
-            &["--no-default-features", "--features", "app-studio"]
-        );
-        assert_eq!(
-            WebShellBundle::KitchenSink.cargo_feature_args(false),
-            &["--no-default-features", "--features", "app-kitchen-sink"]
-        );
-        assert_eq!(
-            WebShellBundle::Issues.cargo_feature_args(false),
-            &["--no-default-features", "--features", "app-issues"]
-        );
-        assert_eq!(
-            WebShellBundle::Issues.cargo_feature_args(true),
-            &[
-                "--no-default-features",
-                "--features",
-                "app-issues,issues-probes"
-            ]
-        );
-    }
-
-    #[test]
-    fn publish_staged_bundle_hashes_deterministically_and_writes_manifest() {
-        let root = std::env::temp_dir().join(format!(
-            "nve-cli-web-shell-stage-test-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        let stage1 = root.join(".dev.staging");
-        let stage2 = root.join(".dev2.staging");
-        for stage in [&stage1, &stage2] {
-            fs::create_dir_all(stage.join("snippets/s1")).unwrap();
-            fs::write(stage.join("nve_web_shell.js"), "export default 1;\n").unwrap();
-            fs::write(stage.join("nve_web_shell_bg.wasm"), b"\0asm\x01\0\0\0").unwrap();
-            fs::write(stage.join("snippets/s1/a.js"), "export const x = 2;\n").unwrap();
-        }
-        // Precompressed derivatives must not alter the bundle hash.
-        fs::write(stage2.join("nve_web_shell_bg.wasm.br"), b"compressed").unwrap();
-        fs::write(stage2.join("nve_web_shell_bg.wasm.gz"), b"gzipped").unwrap();
-
-        let h1 = hash_staged_bundle_dir(&stage1).unwrap();
-        let h2 = hash_staged_bundle_dir(&stage2).unwrap();
-        assert_eq!(h1.len(), 16);
-        assert_eq!(h1, h2);
-
-        // Changing any shipped file changes the hash.
-        fs::write(stage2.join("snippets/s1/a.js"), "export const x = 3;\n").unwrap();
-        let h3 = hash_staged_bundle_dir(&stage2).unwrap();
-        assert_ne!(h1, h3);
-
-        let out_dir = root.join("pkg/dev");
-        let published = publish_staged_bundle(&stage1, &out_dir).unwrap();
-        assert_eq!(published, h1);
-        assert!(!stage1.exists(), "staging dir renamed into out_dir/<hash>");
-        assert!(out_dir.join(&published).join("nve_web_shell.js").is_file());
-        assert!(
-            out_dir
-                .join(&published)
-                .join("nve_web_shell_bg.wasm")
-                .is_file()
-        );
-        let manifest_raw = fs::read_to_string(out_dir.join("manifest.json")).unwrap();
-        let manifest: serde_json::Value = serde_json::from_str(&manifest_raw).unwrap();
-        assert_eq!(
-            manifest["js"].as_str(),
-            Some(format!("{published}/nve_web_shell.js").as_str())
-        );
-        assert_eq!(
-            manifest["wasm"].as_str(),
-            Some(format!("{published}/nve_web_shell_bg.wasm").as_str())
-        );
-
-        let _ = fs::remove_dir_all(&root);
-    }
-}
+#[path = "web_shell_tests.rs"]
+mod tests;

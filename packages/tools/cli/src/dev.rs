@@ -7,15 +7,21 @@ use std::process::Command as ProcessCommand;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
+use crossbeam_channel::{bounded, unbounded, Sender};
 use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
 use nve_engine::HotPatchMsg;
 
-use crate::cargo_env;
+#[path = "dev_skia.rs"]
+mod dev_skia;
+
+use crate::cargo_env::{self, CargoMetadata};
 use crate::pair::{self, PairControlMsg};
 use crate::rsx_diff;
 use crate::static_http;
-use crate::web_shell::{self, WebShellBundle};
+use crate::web_shell::{self, WebShellToolchain};
+#[cfg(test)]
+use dev_skia::{resolve_explicit_skia_shell_bin, skia_shell_args, ChildProcessGuard};
+use dev_skia::{run_skia_shell_subprocess, wait_for_skia_launch_ready};
 
 pub(crate) struct DevOptions {
     pub package: String,
@@ -36,8 +42,13 @@ pub(crate) fn dylib_path_for_package_in(target_dir: &Path, package: &str) -> Pat
     cargo_env::dylib_path_in(target_dir, package, false)
 }
 
-pub(crate) fn default_watch_dir_for_package(package: &str) -> PathBuf {
-    if let Some(src) = cargo_env::package_src_dir(package) {
+pub(crate) fn default_watch_dir_for_package_in(
+    meta: Option<&CargoMetadata>,
+    package: &str,
+) -> PathBuf {
+    if let Some(m) = meta
+        && let Some(src) = cargo_env::package_src_dir_in(m, package)
+    {
         return src;
     }
     match package {
@@ -65,6 +76,12 @@ pub(crate) fn default_watch_dir_for_package(package: &str) -> PathBuf {
             PathBuf::from("examples")
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn default_watch_dir_for_package(package: &str) -> PathBuf {
+    let meta = cargo_env::load_cargo_metadata(None).ok();
+    default_watch_dir_for_package_in(meta.as_ref(), package)
 }
 
 pub(crate) fn ws_url_for_port(port: u16) -> String {
@@ -134,11 +151,12 @@ pub(crate) fn make_dylib_reload_msg(
 }
 
 pub(crate) fn cmd_dev(opts: DevOptions) {
-    let repo_root = cargo_env::find_workspace_root();
+    let meta = cargo_env::load_cargo_metadata(None).ok();
+    let repo_root = cargo_env::workspace_root_from_meta(meta.as_ref());
     let web_shell_dir = repo_root.join("hosts").join("web-shell");
     let watch_dir = opts
         .watch
-        .unwrap_or_else(|| default_watch_dir_for_package(&opts.package));
+        .unwrap_or_else(|| default_watch_dir_for_package_in(meta.as_ref(), &opts.package));
     let rebuild_web = !opts.no_web && (opts.web || web_shell_dir.join("Cargo.toml").is_file());
     let bind_addr = ws_bind_addr(&opts.host, opts.port);
     let client_ws_url = if opts.host == "0.0.0.0" || opts.host == "::" {
@@ -233,46 +251,98 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         guard.retain_mut(|ws| ws.send(payload.clone()).is_ok());
     };
 
-    let (target_dir, dylib_lib_name) = match cargo_env::load_cargo_metadata(None) {
-        Ok(meta) => {
-            let lib = cargo_env::find_package(&meta, &opts.package)
+    let (target_dir, dylib_lib_name) = match meta.as_ref() {
+        Some(m) => {
+            let lib = cargo_env::find_package(m, &opts.package)
                 .and_then(|p| p.cdylib_name.clone())
                 .unwrap_or_else(|| opts.package.replace('-', "_"));
-            (meta.target_directory, lib)
+            (m.target_directory.clone(), lib)
         }
-        Err(_) => (
+        None => (
             cargo_env::resolve_cargo_target_dir_or_fallback(&repo_root),
             opts.package.replace('-', "_"),
         ),
     };
-    let dylib_path = dylib_path_for_package_in(&target_dir, &dylib_lib_name);
+    let dylib_path = Arc::new(Mutex::new(dylib_path_for_package_in(
+        &target_dir,
+        &dylib_lib_name,
+    )));
+    let web_out_dir = web_shell_dir.join("pkg").join("dev");
+    let web_toolchain_slot: Arc<Mutex<Option<WebShellToolchain>>> = Arc::new(Mutex::new(None));
     let pair_tx_slot: Arc<Mutex<Option<Sender<PairControlMsg>>>> = Arc::new(Mutex::new(None));
     let (skia_ready_tx, skia_ready_rx) = bounded::<()>(1);
 
     let build_once = {
         let package = opts.package.clone();
-        let dylib_for_build = dylib_path.clone();
+        let meta_for_build = meta.clone();
+        let dylib_for_build = Arc::clone(&dylib_path);
         let repo_root_for_build = repo_root.clone();
         let target_dir_for_build = target_dir.clone();
+        let web_out_for_build = web_out_dir.clone();
+        let web_toolchain_slot = Arc::clone(&web_toolchain_slot);
         let clients = Arc::clone(&clients);
         let pair_tx_slot = Arc::clone(&pair_tx_slot);
         let web_lock = Arc::clone(&web_lock);
         move |generation: u64| -> bool {
             let t0 = Instant::now();
-            let status = ProcessCommand::new("cargo")
-                .current_dir(&repo_root_for_build)
-                .env("CARGO_TARGET_DIR", &target_dir_for_build)
-                .args(["build", "-p", &package, "--lib"])
-                .status();
-            let web_ok = if rebuild_web && status.as_ref().is_ok_and(|s| s.success()) {
-                // Only the dev bundle carries the NVP1 hot-reload client. The write lock keeps the
-                // HTTP server from serving a half-written `pkg/dev`.
-                let _serving_paused = web_lock.write();
-                match web_shell::build_web_shell_dev_bundle(
-                    &repo_root_for_build,
-                    &target_dir_for_build,
-                    WebShellBundle::Dev,
-                ) {
+            let build_res: Result<PathBuf, String> = match meta_for_build.as_ref() {
+                Some(m) => cargo_env::build_package_cdylib_in(m, Some(&package), None, false, false)
+                    .map(|b| b.dylib_path),
+                None => {
+                    let mut cmd = ProcessCommand::new("cargo");
+                    cmd.current_dir(&repo_root_for_build)
+                        .env("CARGO_TARGET_DIR", &target_dir_for_build)
+                        .args(["build", "-p", &package, "--lib"]);
+                    cargo_env::run_cargo_json_command(&mut cmd, &format!("cargo build -p {package} --lib"))
+                        .and_then(|out| {
+                            cargo_env::parse_cdylib_artifact_from_json(
+                                &out,
+                                "",
+                                &package,
+                                std::env::consts::DLL_SUFFIX,
+                            )
+                        })
+                }
+            };
+            let built_dylib = match build_res {
+                Ok(path) => {
+                    *dylib_for_build.lock().unwrap_or_else(|e| e.into_inner()) = path.clone();
+                    Some(path)
+                }
+                Err(err) => {
+                    eprintln!("[dev] {err}");
+                    None
+                }
+            };
+            let web_ok = if rebuild_web && built_dylib.is_some() {
+                let toolchain_res = {
+                    let mut guard = web_toolchain_slot
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    if let Some(tc) = guard.clone() {
+                        Ok(tc)
+                    } else {
+                        match web_shell::prepare_web_shell_toolchain(&repo_root_for_build) {
+                            Ok(tc) => {
+                                *guard = Some(tc.clone());
+                                Ok(tc)
+                            }
+                            Err(err) => Err(err),
+                        }
+                    }
+                };
+                match toolchain_res.and_then(|tc| {
+                    // Lock-free build + wasm-bindgen staging; HTTP readers remain unblocked.
+                    let staged = web_shell::stage_web_shell_dev_bundle(
+                        &repo_root_for_build,
+                        &target_dir_for_build,
+                        &web_out_for_build,
+                        &tc,
+                    )?;
+                    // Hold `web_lock.write()` strictly around atomic publish.
+                    let _serving_paused = web_lock.write();
+                    web_shell::publish_staged_bundle(staged, &web_out_for_build)
+                }) {
                     Ok(_) => true,
                     Err(err) => {
                         eprintln!("[dev] web-shell WASM dev build failed: {err}");
@@ -283,13 +353,13 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 true
             };
             let elapsed_ms = t0.elapsed().as_millis() as u64;
-            match status {
-                Ok(s) if s.success() && web_ok => {
-                    let msg = make_dylib_reload_msg(generation, &dylib_for_build, elapsed_ms);
+            match built_dylib {
+                Some(ref built_path) if web_ok => {
+                    let msg = make_dylib_reload_msg(generation, built_path, elapsed_ms);
                     println!(
                         "[gen {generation}] rebuilt {package}{} in {elapsed_ms}ms -> {}",
                         if rebuild_web { " + web-wasm" } else { "" },
-                        dylib_for_build.display()
+                        built_path.display()
                     );
                     broadcast_msg(&clients, &msg);
                     if let Some(tx) = pair_tx_slot
@@ -297,7 +367,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                         .unwrap_or_else(|e| e.into_inner())
                         .as_ref()
                     {
-                        let _ = tx.send(PairControlMsg::DylibReload(dylib_for_build.clone()));
+                        let _ = tx.send(PairControlMsg::DylibReload(built_path.clone()));
                     }
                     true
                 }
@@ -315,7 +385,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         let pair_udp_port = opts.pair_udp_port;
         let pair_ws_port = opts.pair_ws_port;
         let pair_token = opts.pair_token.clone();
-        let dylib_for_pair = dylib_path.clone();
+        let dylib_for_pair = Arc::clone(&dylib_path);
         let pair_tx_slot = Arc::clone(&pair_tx_slot);
         move || {
             if !pair_enabled
@@ -327,8 +397,9 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 return;
             }
             let token = pair::resolve_or_generate_token(pair_token.clone());
+            let live_dylib = dylib_for_pair.lock().unwrap_or_else(|e| e.into_inner()).clone();
             match pair::spawn_dylib_pair_thread(
-                dylib_for_pair.clone(),
+                live_dylib,
                 pair_host.clone(),
                 pair_udp_port,
                 pair_ws_port,
@@ -491,7 +562,8 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             eprintln!("[dev] {err}");
             std::process::exit(1);
         }
-        let preview_res = run_skia_shell_subprocess(&dylib_path, &client_ws_url);
+        let live_dylib = dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let preview_res = run_skia_shell_subprocess(meta.as_ref(), &live_dylib, &client_ws_url);
         if let Some(tx) = pair_tx_slot
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -548,88 +620,6 @@ fn classify_watch_changes(
         println!("[tier-1] {change}");
     }
     (tier1_patches, None)
-}
-
-fn wait_for_skia_launch_ready(
-    initial_ok: bool,
-    ready_rx: &Receiver<()>,
-) -> Result<(), &'static str> {
-    if initial_ok {
-        return Ok(());
-    }
-    ready_rx
-        .recv()
-        .map_err(|_| "watch loop terminated before first successful rebuild")
-}
-
-fn resolve_explicit_skia_shell_bin(explicit: &std::ffi::OsStr) -> Result<PathBuf, String> {
-    let p = PathBuf::from(explicit);
-    if !p.as_os_str().is_empty() && p.is_file() {
-        Ok(p)
-    } else {
-        Err(format!(
-            "NVE_SKIA_SHELL_BIN='{}' does not exist or is not a regular file",
-            p.display()
-        ))
-    }
-}
-
-fn resolve_skia_shell_binary() -> Result<PathBuf, String> {
-    if let Some(explicit) = std::env::var_os("NVE_SKIA_SHELL_BIN") {
-        return resolve_explicit_skia_shell_bin(&explicit);
-    }
-    println!("[dev] ensuring binary-only host `nve-skia-shell` is up to date...");
-    cargo_env::build_workspace_bin("nve-skia-shell", "nve-skia-shell", false)
-}
-
-fn skia_shell_args(dylib_path: &Path, ws_url: &str) -> [std::ffi::OsString; 4] {
-    [
-        "--dylib".into(),
-        dylib_path.as_os_str().to_os_string(),
-        "--ws".into(),
-        ws_url.into(),
-    ]
-}
-
-struct ChildProcessGuard(Option<std::process::Child>);
-
-impl ChildProcessGuard {
-    fn wait(mut self) -> std::io::Result<std::process::ExitStatus> {
-        let res = self.0.as_mut().expect("ChildProcessGuard active").wait();
-        if res.is_ok() {
-            self.0 = None;
-        }
-        res
-    }
-}
-
-impl Drop for ChildProcessGuard {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-fn run_skia_shell_subprocess(dylib_path: &Path, ws_url: &str) -> Result<(), String> {
-    let bin = resolve_skia_shell_binary()?;
-    let child = ProcessCommand::new(&bin)
-        .args(skia_shell_args(dylib_path, ws_url))
-        .spawn()
-        .map_err(|e| format!("failed to launch '{}': {e}", bin.display()))?;
-    let guard = ChildProcessGuard(Some(child));
-    let status = guard
-        .wait()
-        .map_err(|e| format!("failed waiting for '{}': {e}", bin.display()))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "`{}` exited with status {status}",
-            bin.display()
-        ))
-    }
 }
 
 #[cfg(test)]

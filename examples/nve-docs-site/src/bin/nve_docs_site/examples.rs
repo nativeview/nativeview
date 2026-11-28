@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
 use nve_backend_web::{
@@ -77,7 +77,7 @@ pub(crate) fn stage_example_apps(
     };
 
     if with_examples && !missing(&resolved).is_empty() {
-        run_web_shell_build(repo_root)?;
+        run_web_shell_build(repo_root, target_dir)?;
         resolved = resolve_all_bundles(repo_root, web_shell_dist, false);
     }
     let unbuilt = missing(&resolved);
@@ -241,7 +241,7 @@ fn dir_has_wasm_or_js_depth(dir: &Path, max_depth: usize) -> bool {
     })
 }
 
-fn run_web_shell_build(repo_root: &Path) -> Result<(), String> {
+fn run_web_shell_build(repo_root: &Path, target_dir: &Path) -> Result<(), String> {
     let script = repo_root.join("hosts/web-shell/build.sh");
     if !script.is_file() {
         return Err(format!(
@@ -255,6 +255,7 @@ fn run_web_shell_build(repo_root: &Path) -> Result<(), String> {
     );
     let status = Command::new("bash")
         .current_dir(repo_root)
+        .env("CARGO_TARGET_DIR", target_dir)
         .arg(&script)
         .args(["studio", "kitchen-sink"])
         .status()
@@ -389,14 +390,55 @@ fn inject_embed_topbar_hider(index_path: &Path) -> Result<(), String> {
         .map_err(|e| format!("failed to write {}: {e}", index_path.display()))
 }
 
-fn dylib_filename(lib_name: &str) -> String {
-    if cfg!(target_os = "macos") {
-        format!("lib{lib_name}.dylib")
-    } else if cfg!(target_os = "windows") {
-        format!("{lib_name}.dll")
-    } else {
-        format!("lib{lib_name}.so")
+/// Extracts the authoritative `cdylib` artifact path ending with `suffix` from
+/// `cargo build --message-format=json-render-diagnostics` stdout (handles `CARGO_BUILD_TARGET`
+/// and `[build] target` without hardcoding `target/debug/<lib>`).
+pub(crate) fn parse_cdylib_artifact_from_json(
+    stdout: &[u8],
+    lib_name: &str,
+    suffix: &str,
+) -> Result<PathBuf, String> {
+    let normalized = lib_name.replace('-', "_");
+    let mut found: Option<PathBuf> = None;
+    for line in stdout.split(|&b| b == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(msg) = serde_json::from_slice::<serde_json::Value>(line) else {
+            continue;
+        };
+        if msg.get("reason").and_then(serde_json::Value::as_str) != Some("compiler-artifact") {
+            continue;
+        }
+        let matches_target = msg
+            .pointer("/target/name")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|n| n.replace('-', "_") == normalized);
+        if !matches_target {
+            continue;
+        }
+        let is_cdylib = msg
+            .pointer("/target/crate_types")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|a| a.iter().any(|v| v.as_str() == Some("cdylib")))
+            || msg
+                .pointer("/target/kind")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|a| a.iter().any(|v| v.as_str() == Some("cdylib")));
+        if !is_cdylib {
+            continue;
+        }
+        if let Some(files) = msg.get("filenames").and_then(serde_json::Value::as_array) {
+            for f in files.iter().filter_map(serde_json::Value::as_str) {
+                if f.ends_with(suffix) {
+                    found = Some(PathBuf::from(f));
+                }
+            }
+        }
     }
+    found.ok_or_else(|| {
+        format!("cargo JSON output contained no `cdylib` artifact ending with '{suffix}' for '{lib_name}'")
+    })
 }
 
 fn resolve_or_build_example_cdylib(
@@ -405,7 +447,6 @@ fn resolve_or_build_example_cdylib(
     package: &str,
     lib_name: &str,
 ) -> Result<PathBuf, String> {
-    let path = target_dir.join("debug").join(dylib_filename(lib_name));
     let mut cmd = Command::new("cargo");
     cmd.current_dir(repo_root)
         .env("CARGO_TARGET_DIR", target_dir)
@@ -413,18 +454,30 @@ fn resolve_or_build_example_cdylib(
     if repo_root.join("Cargo.lock").is_file() {
         cmd.arg("--locked");
     }
-    cmd.args(["-p", package, "--lib"]);
-    let status = cmd
-        .status()
+    cmd.args([
+        "-p",
+        package,
+        "--lib",
+        "--message-format=json-render-diagnostics",
+    ])
+    .stdout(Stdio::piped())
+    .stderr(Stdio::inherit());
+
+    let out = cmd
+        .output()
         .map_err(|e| format!("failed to build example cdylib '{package}': {e}"))?;
-    if !status.success() {
-        return Err(format!("`cargo build -p {package} --lib` failed with {status}"));
+    if !out.status.success() {
+        return Err(format!(
+            "`cargo build -p {package} --lib` failed with {}",
+            out.status
+        ));
     }
+    let path = parse_cdylib_artifact_from_json(&out.stdout, lib_name, std::env::consts::DLL_SUFFIX)?;
     if path.is_file() {
         Ok(path)
     } else {
         Err(format!(
-            "built '{package}' but expected cdylib at '{}'",
+            "built '{package}' but Cargo-reported cdylib '{}' does not exist",
             path.display()
         ))
     }
@@ -469,11 +522,19 @@ fn render_example_default_ssr(
     web.set_viewport(SurfaceId::ROOT, vp);
     let mut replica = StoreWireReplica::new(web, core_realization_order());
     let frame = app.render(FrameId(1));
-    if !frame.is_empty() {
-        replica.submit_nve2_frame(frame).map_err(|e| {
-            format!("failed to prerender Frame-0 SSG for example '{}': {e}", spec.slug)
-        })?;
+    if frame.is_empty() {
+        return Err(format!(
+            "example '{}' cdylib '{}' rendered an empty Frame-0 payload",
+            spec.slug,
+            dylib_path.display()
+        ));
     }
+    replica.submit_nve2_frame(frame).map_err(|e| {
+        format!(
+            "failed to prerender Frame-0 SSG for example '{}': {e}",
+            spec.slug
+        )
+    })?;
     Ok(replica.backend().render_ssr(replica.store()))
 }
 
@@ -508,5 +569,27 @@ pub(crate) fn join_base(base_path: &str, path: &str) -> String {
         format!("/{b}/")
     } else {
         format!("/{b}/{p}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_cdylib_artifact_from_json_handles_custom_target_and_windows_import_libs() {
+        let json = br#"
+{"reason":"compiler-artifact","target":{"kind":["cdylib"],"crate_types":["cdylib"],"name":"nve_studio_workspace"},"filenames":["/t/aarch64-apple-darwin/debug/libnve_studio_workspace.dylib"]}
+{"reason":"compiler-artifact","target":{"kind":["cdylib"],"crate_types":["cdylib"],"name":"nve_example_kitchen_sink"},"filenames":["C:\\t\\x86_64-pc-windows-msvc\\debug\\nve_example_kitchen_sink.dll.lib","C:\\t\\x86_64-pc-windows-msvc\\debug\\nve_example_kitchen_sink.dll"]}
+"#;
+        assert_eq!(
+            parse_cdylib_artifact_from_json(json, "nve-studio-workspace", ".dylib").unwrap(),
+            PathBuf::from("/t/aarch64-apple-darwin/debug/libnve_studio_workspace.dylib")
+        );
+        assert_eq!(
+            parse_cdylib_artifact_from_json(json, "nve_example_kitchen_sink", ".dll").unwrap(),
+            PathBuf::from(r"C:\t\x86_64-pc-windows-msvc\debug\nve_example_kitchen_sink.dll")
+        );
+        assert!(parse_cdylib_artifact_from_json(json, "missing", ".dylib").is_err());
     }
 }

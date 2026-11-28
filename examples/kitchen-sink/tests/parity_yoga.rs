@@ -2,22 +2,41 @@
 //! [`TaffyStoreLayout`]: desktop + mobile viewports, responsive `show_on` hiding, and live layout
 //! engine swaps. Skips without `RN_REACT_COMMON_DIR` (fails with `NVE_REQUIRE_YOGA=1`).
 
-#[path = "support/rect_parity.rs"]
-mod rect_parity;
-#[path = "support/require_yoga.rs"]
-mod require_yoga;
+#![cfg(not(target_arch = "wasm32"))]
 
 use std::collections::HashSet;
 
 use nve_abi::{FrameId, SurfaceId};
 use nve_backend_headless::HeadlessBackend;
-use nve_engine::{StoreBackend, Viewport};
+use nve_engine::{LayoutRect, StoreBackend, Viewport};
 use nve_layout::{DynLayoutEngine, StoreLayoutEngine, TaffyStoreLayout};
 use nve_layout_yoga::YogaLayoutEngine;
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::tables::{Display, Layout, TextContent};
-use rect_parity::{PARITY_TOLERANCE_PX, assert_rect_parity};
-use require_yoga::require_yoga_or_skip;
+
+const PARITY_TOLERANCE_PX: f32 = 1.0;
+
+fn assert_rect_parity(label: &str, id: NodeId, taffy: LayoutRect, yoga: LayoutRect) {
+    assert!(
+        (taffy.x - yoga.x).abs() <= PARITY_TOLERANCE_PX
+            && (taffy.y - yoga.y).abs() <= PARITY_TOLERANCE_PX
+            && (taffy.width - yoga.width).abs() <= PARITY_TOLERANCE_PX
+            && (taffy.height - yoga.height).abs() <= PARITY_TOLERANCE_PX,
+        "[{label}] node #{} diverged beyond {PARITY_TOLERANCE_PX}px:\n  taffy: {taffy:?}\n  yoga : {yoga:?}",
+        id.raw()
+    );
+}
+
+fn require_yoga_or_skip() -> bool {
+    if YogaLayoutEngine::is_available() {
+        return true;
+    }
+    assert!(
+        std::env::var_os("NVE_REQUIRE_YOGA").is_none(),
+        "NVE_REQUIRE_YOGA is set but real React Native Yoga was not compiled in (set RN_REACT_COMMON_DIR)"
+    );
+    false
+}
 
 fn collect_subtree(store: &NodeStore, root: NodeId) -> HashSet<NodeId> {
     let mut out = HashSet::new();

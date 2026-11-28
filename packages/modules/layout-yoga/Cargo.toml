@@ -17,7 +17,6 @@ cc = { workspace = true }
 
 [dev-dependencies]
 nve-backend-headless = { workspace = true }
-nve-example-kitchen-sink = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

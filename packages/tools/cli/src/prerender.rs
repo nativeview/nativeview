@@ -103,7 +103,7 @@ pub fn prerender_dylib_bytes(
     let _ = app.dispatch_events(layout_ev.as_validated());
 
     let mut backend = HeadlessBackend::new();
-    backend.set_text_measurer(measurer);
+    backend.set_text_measurer(Arc::clone(&measurer));
     backend.set_viewport(SurfaceId::ROOT, viewport);
     let mut replica = StoreWireReplica::new(backend, core_realization_order());
 
@@ -118,32 +118,28 @@ pub fn prerender_dylib_bytes(
         .submit_nve2_frame(frame1)
         .map_err(|e| format!("failed to render Frame-0 NVE2: {e}"))?;
 
+    let expected_live_nodes = replica.store().stats().live_nodes;
     let buf = Frame0File::encode(replica.store(), meta)
         .map_err(|e| format!("failed to encode Frame-0 NVE2: {e}"))?;
 
-    // Validate envelope header, XXH64 checksum, and metadata first.
-    let (validated_footer, _) = Frame0File::read_and_validate_bytes(
-        &buf,
-        meta.table_schema_hash,
-        meta.app_build_id,
-        meta.env_hash,
-    )
-    .map_err(|e| format!("generated frame0.nve2 failed byte validation: {e}"))?;
-
-    // Round-trip validate into a cold replica before writing to disk.
+    // Single-pass XXH64 + envelope validation and cold replica boot before writing to disk.
     let mut verify_backend = HeadlessBackend::new();
+    verify_backend.set_text_measurer(measurer);
     verify_backend.set_viewport(SurfaceId::ROOT, viewport);
     let mut verify_replica = StoreWireReplica::new(verify_backend, core_realization_order());
     let (boot_footer, _) = Frame0File::boot_bytes_into_replica(&buf, meta, &mut verify_replica)
         .map_err(|e| format!("generated frame0.nve2 failed cold replica boot: {e}"))?;
-    if boot_footer.node_count != validated_footer.node_count {
+    let booted_live_nodes = verify_replica.store().stats().live_nodes;
+    if boot_footer.node_count as usize != booted_live_nodes
+        || boot_footer.node_count as usize != expected_live_nodes
+    {
         return Err(format!(
-            "frame0 node_count mismatch after validation ({} != {})",
-            boot_footer.node_count, validated_footer.node_count
+            "frame0 node_count mismatch after cold boot (footer={}, booted={}, encoded={})",
+            boot_footer.node_count, booted_live_nodes, expected_live_nodes
         ));
     }
 
-    Ok((buf, boot_footer.node_count as usize))
+    Ok((buf, booted_live_nodes))
 }
 
 /// Prerenders Frame 0 for any native NVE `cdylib` (`--dylib`, `--package`, or `--manifest-path`),

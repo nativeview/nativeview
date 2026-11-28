@@ -42,8 +42,8 @@ pub use search::{
     SearchHit, SearchHitRef, SearchIndex, SearchIndexError, SearchQueryScratch,
 };
 pub use validate::{
-    ComponentRegistry, ComponentSchema, Diagnostic, DiagnosticKind, DiagnosticSeverity, PropSchema,
-    PropType, validate_site,
+    ComponentRegistry, ComponentSchema, Diagnostic, DiagnosticKind, DiagnosticSeverity,
+    DocsDiagnostic, PropSchema, PropType, validate_meta_manifests, validate_site,
 };
 
 /// Compilation options for [`compile_site`].

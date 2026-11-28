@@ -1,18 +1,72 @@
 //! Ensures `packages/*` library/tool crates stay decoupled from internal `examples/*` apps.
 //!
 //! Specifically:
-//! - `packages/tools/cli` (`nve-cli`) MUST have zero direct or transitive dependencies (including
-//!   dev-dependencies) on `examples/*`, `nve-docs`, or `nve-ui` so `nve prerender` stays generic
-//!   and `cargo run -p nve-cli -- codegen abi` never compiles example apps or UI kits.
-//! - No crate under `packages/` may have a non-dev dependency on `examples/*`.
+//! - No crate under `packages/` may depend (directly or transitively, normal, build, or
+//!   dev-dependency, on ANY target `cfg(...)` triple) on any `examples/*` crate.
+//! - `packages/tools/cli` (`nve-cli`) additionally MUST have zero direct or transitive
+//!   dependencies (including dev-dependencies and arbitrary `cfg(...)` target-gated edges) on
+//!   `nve-docs` or `nve-ui` so `nve prerender` stays generic and `codegen abi` stays fast.
+//!
+//! Walks `PackageGraph` links target-agnostically (catching `ios`, `android`, `tvos`,
+//! `wasm32-wasip2`, renamed dependencies, and arbitrary `cfg(...)` edges) and asserts a
+//! non-vacuous workspace scan (`saw_cli && scanned > 0`).
+
+use std::collections::{BTreeMap, VecDeque};
 
 use guppy::graph::PackageGraph;
+use guppy::PackageId;
 
-use crate::dag::{rel_manifest, transitive_chains, workspace_rel_dir, TARGET_TRIPLES_ALL};
+use crate::dag::{rel_manifest, workspace_rel_dir};
 use crate::Violation;
+
+/// Target-agnostic BFS across all resolved links from `root_id` with `include_dev = true` at the
+/// root and all non-dev-only links (`normal` + `build`) on transitive hops.
+fn target_agnostic_chains<'g>(
+    graph: &'g PackageGraph,
+    root_id: &'g PackageId,
+) -> BTreeMap<&'g PackageId, Vec<String>> {
+    let Ok(root_pkg) = graph.metadata(root_id) else {
+        return BTreeMap::new();
+    };
+
+    let mut visited: BTreeMap<&'g PackageId, Vec<String>> = BTreeMap::new();
+    let mut queue: VecDeque<&'g PackageId> = VecDeque::new();
+    visited.insert(root_pkg.id(), vec![root_pkg.name().to_owned()]);
+    queue.push_back(root_pkg.id());
+
+    while let Some(curr_id) = queue.pop_front() {
+        let Some(curr_chain) = visited.get(curr_id).cloned() else {
+            continue;
+        };
+        let Ok(curr_pkg) = graph.metadata(curr_id) else {
+            continue;
+        };
+        for link in curr_pkg.direct_links() {
+            // Root checks ALL edge kinds (normal, build, dev) across ALL target cfg(...) predicates;
+            // transitive hops follow all normal + build edges (dev-deps of a transitive dep are
+            // never compiled when building `root_pkg`).
+            let allow_edge = curr_id == root_id || !link.dev_only();
+            if !allow_edge {
+                continue;
+            }
+            let next = link.to();
+            if !visited.contains_key(next.id()) {
+                let mut next_chain = curr_chain.clone();
+                next_chain.push(next.name().to_owned());
+                visited.insert(next.id(), next_chain);
+                queue.push_back(next.id());
+            }
+        }
+    }
+
+    visited.remove(root_id);
+    visited
+}
 
 pub fn check_packages_zero_example_deps(graph: &PackageGraph) -> Vec<Violation> {
     let mut violations = Vec::new();
+    let mut scanned = 0usize;
+    let mut saw_cli = false;
 
     for pkg in graph.workspace().iter() {
         let Some(dir) = workspace_rel_dir(&pkg) else {
@@ -21,8 +75,13 @@ pub fn check_packages_zero_example_deps(graph: &PackageGraph) -> Vec<Violation> 
         if !dir.starts_with("packages/") {
             continue;
         }
+        scanned += 1;
         let is_cli = dir == "packages/tools/cli";
-        for (dep_id, chain) in transitive_chains(graph, pkg.id(), is_cli, TARGET_TRIPLES_ALL) {
+        if is_cli {
+            saw_cli = true;
+        }
+
+        for (dep_id, chain) in target_agnostic_chains(graph, pkg.id()) {
             let Ok(dep) = graph.metadata(dep_id) else {
                 continue;
             };
@@ -52,6 +111,23 @@ pub fn check_packages_zero_example_deps(graph: &PackageGraph) -> Vec<Violation> 
                 ));
             }
         }
+    }
+
+    if scanned == 0 {
+        violations.push(Violation::new(
+            "Cargo.toml",
+            1,
+            "packages/*",
+            "vacuous pass guard: zero workspace crates matched `packages/*`",
+        ));
+    }
+    if !saw_cli {
+        violations.push(Violation::new(
+            "Cargo.toml",
+            1,
+            "packages/tools/cli",
+            "vacuous pass guard: `packages/tools/cli` was not found in workspace metadata",
+        ));
     }
 
     violations

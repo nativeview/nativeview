@@ -357,6 +357,17 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     assert!(
         Cli::try_parse_from([
             "nve",
+            "docs",
+            "check",
+            "--generic",
+            "--site-package",
+            "nve-docs-site",
+        ])
+        .is_err()
+    );
+    assert!(
+        Cli::try_parse_from([
+            "nve",
             "prerender",
             "--dylib",
             "/tmp/a.dylib",

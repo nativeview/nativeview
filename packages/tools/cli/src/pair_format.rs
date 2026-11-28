@@ -145,7 +145,10 @@ pub(crate) fn resolve_dylib_path(
         };
     }
     let pkg = package.unwrap_or("nve-studio-workspace");
-    if let Ok(meta) = cargo_env::load_cargo_metadata(None)
+    let meta = cargo_env::load_cargo_metadata(None)?;
+    let has_explicit_build_target = std::env::var_os("CARGO_BUILD_TARGET")
+        .is_some_and(|v| !v.is_empty());
+    if !has_explicit_build_target
         && let Some(info) = cargo_env::find_package(&meta, pkg)
         && let Some(lib_name) = info.cdylib_name.as_deref()
     {
@@ -155,7 +158,7 @@ pub(crate) fn resolve_dylib_path(
         }
     }
     println!("[pair] building {pkg}...");
-    cargo_env::build_package_cdylib(Some(pkg), None, false, true).map(|b| b.dylib_path)
+    cargo_env::build_package_cdylib_in(&meta, Some(pkg), None, false, true).map(|b| b.dylib_path)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

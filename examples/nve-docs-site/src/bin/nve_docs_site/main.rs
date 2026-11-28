@@ -19,20 +19,49 @@ fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    if let Err(err) = run(std::env::args().skip(1).collect()) {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let Err(err) = run(&args) {
         eprintln!("error: {err}");
         std::process::exit(1);
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn run(args: Vec<String>) -> Result<(), String> {
+#[derive(Debug, PartialEq, Eq)]
+enum ParsedCommand {
+    Check { content: std::path::PathBuf },
+    Build(build::BuildOptions),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn require_os_arg<'a>(args: &'a [std::ffi::OsString], idx: usize, flag: &str) -> Result<&'a std::ffi::OsStr, String> {
+    args.get(idx)
+        .map(std::ffi::OsString::as_os_str)
+        .ok_or_else(|| format!("missing value for {flag}"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn require_utf8_arg(args: &[std::ffi::OsString], idx: usize, flag: &str) -> Result<String, String> {
+    let raw = require_os_arg(args, idx, flag)?;
+    raw.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("value for {flag} must be valid UTF-8"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_args(args: &[std::ffi::OsString]) -> Result<ParsedCommand, String> {
     use std::path::PathBuf;
 
-    let Some(cmd) = args.first().map(String::as_str) else {
+    let Some(cmd_raw) = args.first() else {
         return Err(
             "usage: nve-docs-site <check|build> [--content <DIR>] [--out <DIR>] ...".to_owned(),
         );
+    };
+    let Some(cmd) = cmd_raw.to_str() else {
+        return Err(format!(
+            "unknown subcommand '{}' (expected `check` or `build`)",
+            cmd_raw.to_string_lossy()
+        ));
     };
 
     match cmd {
@@ -40,19 +69,21 @@ fn run(args: Vec<String>) -> Result<(), String> {
             let mut content = PathBuf::from("docs/content");
             let mut i = 1;
             while i < args.len() {
-                match args[i].as_str() {
-                    "--content" => {
+                match args[i].to_str() {
+                    Some("--content") => {
                         i += 1;
-                        let val = args
-                            .get(i)
-                            .ok_or_else(|| "missing value for --content".to_owned())?;
-                        content = PathBuf::from(val);
+                        content = PathBuf::from(require_os_arg(args, i, "--content")?);
                     }
-                    other => return Err(format!("unknown flag for `check`: {other}")),
+                    _ => {
+                        return Err(format!(
+                            "unknown flag for `check`: {}",
+                            args[i].to_string_lossy()
+                        ));
+                    }
                 }
                 i += 1;
             }
-            check::run_check(&content)
+            Ok(ParsedCommand::Check { content })
         }
         "build" => {
             let mut opts = build::BuildOptions {
@@ -67,57 +98,110 @@ fn run(args: Vec<String>) -> Result<(), String> {
             };
             let mut i = 1;
             while i < args.len() {
-                match args[i].as_str() {
-                    "--content" => {
+                match args[i].to_str() {
+                    Some("--content") => {
                         i += 1;
-                        opts.content = PathBuf::from(
-                            args.get(i)
-                                .ok_or_else(|| "missing value for --content".to_owned())?,
-                        );
+                        opts.content = PathBuf::from(require_os_arg(args, i, "--content")?);
                     }
-                    "--out" => {
+                    Some("--out") => {
                         i += 1;
-                        opts.out = PathBuf::from(
-                            args.get(i)
-                                .ok_or_else(|| "missing value for --out".to_owned())?,
-                        );
+                        opts.out = PathBuf::from(require_os_arg(args, i, "--out")?);
                     }
-                    "--base-path" => {
+                    Some("--base-path") => {
                         i += 1;
-                        opts.base_path = args
-                            .get(i)
-                            .ok_or_else(|| "missing value for --base-path".to_owned())?
-                            .clone();
+                        opts.base_path = require_utf8_arg(args, i, "--base-path")?;
                     }
-                    "--site-url" => {
+                    Some("--site-url") => {
                         i += 1;
-                        opts.site_url = args
-                            .get(i)
-                            .ok_or_else(|| "missing value for --site-url".to_owned())?
-                            .clone();
+                        opts.site_url = require_utf8_arg(args, i, "--site-url")?;
                     }
-                    "--skip-wasm" => opts.skip_wasm = true,
-                    "--web-shell-dist" => {
+                    Some("--skip-wasm") => opts.skip_wasm = true,
+                    Some("--web-shell-dist") => {
                         i += 1;
-                        opts.web_shell_dist = Some(PathBuf::from(
-                            args.get(i)
-                                .ok_or_else(|| "missing value for --web-shell-dist".to_owned())?,
+                        opts.web_shell_dist =
+                            Some(PathBuf::from(require_os_arg(args, i, "--web-shell-dist")?));
+                    }
+                    Some("--with-examples") => opts.with_examples = true,
+                    Some("--target-dir") => {
+                        i += 1;
+                        opts.target_dir =
+                            Some(PathBuf::from(require_os_arg(args, i, "--target-dir")?));
+                    }
+                    _ => {
+                        return Err(format!(
+                            "unknown flag for `build`: {}",
+                            args[i].to_string_lossy()
                         ));
                     }
-                    "--with-examples" => opts.with_examples = true,
-                    "--target-dir" => {
-                        i += 1;
-                        opts.target_dir = Some(PathBuf::from(
-                            args.get(i)
-                                .ok_or_else(|| "missing value for --target-dir".to_owned())?,
-                        ));
-                    }
-                    other => return Err(format!("unknown flag for `build`: {other}")),
                 }
                 i += 1;
             }
-            build::run_build(&opts).map(|_| ())
+            Ok(ParsedCommand::Build(opts))
         }
-        other => Err(format!("unknown subcommand '{other}' (expected `check` or `build`)")),
+        other => Err(format!(
+            "unknown subcommand '{other}' (expected `check` or `build`)"
+        )),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
+    match parse_args(args)? {
+        ParsedCommand::Check { content } => check::run_check(&content),
+        ParsedCommand::Build(opts) => build::run_build(&opts).map(|_| ()),
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    use super::*;
+
+    #[test]
+    fn parse_args_preserves_os_paths_including_non_utf8_unix_bytes() {
+        #[cfg(unix)]
+        let exotic_path = {
+            use std::os::unix::ffi::OsStringExt;
+            OsString::from_vec(b"/tmp/docs-\xff-dir".to_vec())
+        };
+        #[cfg(not(unix))]
+        let exotic_path = OsString::from("/tmp/docs-dir");
+
+        let check_cmd = parse_args(&[
+            OsString::from("check"),
+            OsString::from("--content"),
+            exotic_path.clone(),
+        ])
+        .expect("parse check with OsString path");
+        assert_eq!(
+            check_cmd,
+            ParsedCommand::Check {
+                content: PathBuf::from(&exotic_path),
+            }
+        );
+
+        let build_cmd = parse_args(&[
+            OsString::from("build"),
+            OsString::from("--out"),
+            exotic_path.clone(),
+            OsString::from("--target-dir"),
+            exotic_path.clone(),
+            OsString::from("--skip-wasm"),
+        ])
+        .expect("parse build with OsString paths");
+        match build_cmd {
+            ParsedCommand::Build(opts) => {
+                assert_eq!(opts.out, PathBuf::from(&exotic_path));
+                assert_eq!(opts.target_dir, Some(PathBuf::from(&exotic_path)));
+                assert!(opts.skip_wasm);
+            }
+            other => panic!("expected Build, got {other:?}"),
+        }
+
+        assert!(parse_args(&[]).is_err());
+        assert!(parse_args(&[OsString::from("bogus")]).is_err());
+        assert!(parse_args(&[OsString::from("check"), OsString::from("--content")]).is_err());
     }
 }

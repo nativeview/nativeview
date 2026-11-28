@@ -549,8 +549,13 @@ fn cli_parses_nve_build_flags_and_rejects_missing_target() {
                 target_dir,
                 dry_run,
             };
-            let req =
-                build_request_from_options_with_env(&opts, Path::new("/repo"), None).unwrap();
+            let req = build_request_from_options_with_env(
+                &opts,
+                Path::new("/repo"),
+                Path::new("/work/sub"),
+                None,
+            )
+            .unwrap();
             assert_eq!(
                 req.targets,
                 vec![AppleTier3Target::WatchOs, AppleTier3Target::WatchOsSim]
@@ -564,6 +569,7 @@ fn cli_parses_nve_build_flags_and_rejects_missing_target() {
             let custom_env_req = build_request_from_options_with_env(
                 &opts,
                 Path::new("/repo"),
+                Path::new("/work/sub"),
                 Some(std::ffi::OsStr::new("/tmp/custom-target")),
             )
             .unwrap();
@@ -571,6 +577,20 @@ fn cli_parses_nve_build_flags_and_rejects_missing_target() {
                 custom_env_req.xcframework_out,
                 Some(PathBuf::from(
                     "/tmp/custom-target/xcframework/nve_studio_workspace.xcframework"
+                ))
+            );
+            // Relative CARGO_TARGET_DIR resolves against cwd, matching Cargo's exact rule.
+            let rel_env_req = build_request_from_options_with_env(
+                &opts,
+                Path::new("/repo"),
+                Path::new("/work/sub"),
+                Some(std::ffi::OsStr::new("rel-target")),
+            )
+            .unwrap();
+            assert_eq!(
+                rel_env_req.xcframework_out,
+                Some(PathBuf::from(
+                    "/work/sub/rel-target/xcframework/nve_studio_workspace.xcframework"
                 ))
             );
             let plan = plan_tier3_build(&req, &FakeProbe::all_ready(&req.headers_dir)).unwrap();
