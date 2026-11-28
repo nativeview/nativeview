@@ -69,7 +69,7 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
 
 @implementation NveLabelTextField
 - (NSView *)hitTest:(NSPoint)point {
-  return self.gestureRecognizers.count > 0 ? [super hitTest:point] : nil;
+  return (self.selectable || self.gestureRecognizers.count > 0) ? [super hitTest:point] : nil;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -273,6 +273,10 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
                         : (node.style.text_align == NVE_TEXT_ALIGN_RIGHT || node.style.text_align == NVE_TEXT_ALIGN_END)
                             ? NSTextAlignmentRight
                             : NSTextAlignmentLeft;
+      field.selectable = (node.style.user_select == NVE_USER_SELECT_TEXT ||
+                          node.style.user_select == NVE_USER_SELECT_ALL)
+                             ? YES
+                             : NO;
       field.textColor = color;
       field.font = font;
       if ([field isKindOfClass:[NveLabelTextField class]]) {

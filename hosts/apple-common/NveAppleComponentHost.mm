@@ -410,6 +410,16 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   [self _dispatchBatch:evs.batch()];
 }
 
+- (BOOL)pushHostEvent:(uint32_t)eventId
+            serviceId:(uint32_t)serviceId
+                bytes:(nullable const uint8_t *)bytes
+               length:(size_t)length {
+  const std::span<const uint8_t> payload =
+      (bytes != nullptr && length > 0u) ? std::span<const uint8_t>(bytes, length)
+                                        : std::span<const uint8_t>();
+  return _session.push_host_event(serviceId, eventId, payload) == NVE_RUNTIME_OK ? YES : NO;
+}
+
 - (void)_schedulePump {
   if (_pumpScheduled) return;
   _pumpScheduled = YES;

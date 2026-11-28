@@ -75,6 +75,13 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
                         filePaths:(nullable NSArray<NSString *> *)filePaths
                              text:(nullable NSString *)text;
 
+/// Enqueues an unsolicited host push event (e.g. `NVE_SERVICE_WINDOW` insets) directly into
+/// `libnve_runtime` with zero ObjC heap allocations and wakes the runtime.
+- (BOOL)pushHostEvent:(uint32_t)eventId
+            serviceId:(uint32_t)serviceId
+                bytes:(nullable const uint8_t *)bytes
+               length:(size_t)length;
+
 - (void)updateSurfaceWidth:(float)width height:(float)height scaleFactor:(float)scaleFactor;
 /// Intrinsic size: the laid-out root.
 - (BOOL)getRootLayoutSize:(CGSize *)outSize;

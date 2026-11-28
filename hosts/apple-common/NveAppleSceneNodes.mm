@@ -83,6 +83,7 @@ NodeView node_view(const NodeData &n, const nve::canvas::CanvasData *canvas) {
   s.white_space = n.text_style.white_space;
   s.word_break = n.text_style.word_break;
   s.overflow_wrap = n.text_style.overflow_wrap;
+  s.user_select = n.text_style.user_select;
 
   NodeSemantics &a = v.semantics;
   switch (n.kind) {
@@ -93,6 +94,9 @@ NodeView node_view(const NodeData &n, const nve::canvas::CanvasData *canvas) {
       a.secure_text_entry = n.input.secure;
       a.multiline = n.input.multiline;
       a.read_only = n.input.read_only;
+      a.input_kind = n.input.input_kind;
+      a.input_mode = n.input.input_mode;
+      a.autofill = n.input.autofill.value_or(NVE_AUTOFILL_HINT_OFF);
       a.max_length = n.input.max_length;
       a.role = A11yRole::TextBox;
       break;

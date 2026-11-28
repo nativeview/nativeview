@@ -251,6 +251,7 @@ internal struct NveMacTextInputRepresentable: NSViewRepresentable {
         field.isEnabled = !props.disabled
         field.isEditable = !props.readOnly && !props.disabled
         field.isSelectable = !props.disabled
+        field.contentType = NveTextInputHints.macContentType(for: props.autofill)
         field.font = macFont(for: descriptor.style)
         field.textColor = macColor(for: descriptor.style.color)
         field.alignment = macAlignment(descriptor.style.align)

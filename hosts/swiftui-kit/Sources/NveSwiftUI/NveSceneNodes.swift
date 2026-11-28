@@ -30,6 +30,7 @@ public struct NveTextStyle: Equatable, Sendable {
     public var whiteSpace: NveWhiteSpace
     public var wordBreak: NveWordBreak
     public var overflowWrap: NveOverflowWrap
+    public var userSelect: NveUserSelect
 
     public init(
         color: NveColor?,
@@ -44,7 +45,8 @@ public struct NveTextStyle: Equatable, Sendable {
         lineHeight: LengthValue = LengthValue(unit: .auto, value: 0),
         whiteSpace: NveWhiteSpace = .normal,
         wordBreak: NveWordBreak = .normal,
-        overflowWrap: NveOverflowWrap = .normal
+        overflowWrap: NveOverflowWrap = .normal,
+        userSelect: NveUserSelect = .auto
     ) {
         self.color = color
         self.fontSize = fontSize
@@ -59,6 +61,7 @@ public struct NveTextStyle: Equatable, Sendable {
         self.whiteSpace = whiteSpace
         self.wordBreak = wordBreak
         self.overflowWrap = overflowWrap
+        self.userSelect = userSelect
     }
 }
 
@@ -71,7 +74,33 @@ public struct NveTextInputProps: Equatable, Sendable {
     public let readOnly: Bool
     public let disabled: Bool
     public let inputKind: NveInputKind
+    public let inputMode: NveInputMode
+    public let autofill: NveAutofillHint
     public let maxLength: Int
+
+    public init(
+        value: String,
+        placeholder: String,
+        secure: Bool,
+        multiline: Bool,
+        readOnly: Bool,
+        disabled: Bool,
+        inputKind: NveInputKind,
+        inputMode: NveInputMode = .text,
+        autofill: NveAutofillHint = .off,
+        maxLength: Int = 0
+    ) {
+        self.value = value
+        self.placeholder = placeholder
+        self.secure = secure
+        self.multiline = multiline
+        self.readOnly = readOnly
+        self.disabled = disabled
+        self.inputKind = inputKind
+        self.inputMode = inputMode
+        self.autofill = autofill
+        self.maxLength = maxLength
+    }
 }
 
 /// Generated capability-module table descriptor for `nve.canvas` (`NveModuleTables.generated.swift`).
@@ -216,6 +245,8 @@ public struct NveRuntimeTables {
             readOnly: textInput.bool(r, NveTables.TextInput.readOnly) == true,
             disabled: isDisabled(i),
             inputKind: NveInputKind(rawValue: textInput.enumValue(r, NveTables.TextInput.inputKind) ?? 0) ?? .text,
+            inputMode: NveInputMode(rawValue: textInput.enumValue(r, NveTables.TextInput.inputMode) ?? 0) ?? .text,
+            autofill: textInput.enumValue(r, NveTables.TextInput.autofill).flatMap(NveAutofillHint.init(rawValue:)) ?? .off,
             maxLength: Int(textInput.u32(r, NveTables.TextInput.maxLength) ?? 0)
         )
     }
@@ -302,6 +333,10 @@ public struct NveRuntimeTables {
                     }
                     take(NveTables.Typography.textDecoration) {
                         style.decoration = typography.u32(r, NveTables.Typography.textDecoration) ?? 0
+                        return true
+                    }
+                    take(NveTables.Typography.userSelect) {
+                        style.userSelect = NveUserSelect(rawValue: typography.enumValue(r, NveTables.Typography.userSelect) ?? 0) ?? .auto
                         return true
                     }
                 }

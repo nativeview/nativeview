@@ -717,6 +717,7 @@ void apply_text_input_props(NvePlatformView *view, std::string_view text, const 
     field.cell.wraps = sem.multiline ? YES : NO;
     field.cell.scrollable = sem.multiline ? NO : YES;
   }
+  apply_text_input_hints(field, sem);
   if (apply_text && !is_text_input_composing_ime(field) && ![field.stringValue isEqualToString:nextText]) {
     write_text_input_preserving_selection(field, nextText);
   }
@@ -726,6 +727,7 @@ void apply_text_input_props(NvePlatformView *view, std::string_view text, const 
     field.placeholder = placeholderStr;
     field.secureTextEntry = sem.secure_text_entry ? YES : NO;
     field.enabled = !sem.disabled;
+    apply_text_input_hints(field, sem);
     if (apply_text && field.markedTextRange == nil && ![(field.text ?: @"") isEqualToString:nextText]) {
       write_text_input_preserving_selection(field, nextText);
     }
@@ -733,6 +735,7 @@ void apply_text_input_props(NvePlatformView *view, std::string_view text, const 
     UITextView *tv = (UITextView *)view;
     tv.editable = !sem.read_only && !sem.disabled;
     tv.selectable = !sem.disabled;
+    apply_text_input_hints(tv, sem);
     if (apply_text && tv.markedTextRange == nil && ![(tv.text ?: @"") isEqualToString:nextText]) {
       write_text_input_preserving_selection(tv, nextText);
     }

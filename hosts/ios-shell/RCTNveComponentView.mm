@@ -1,9 +1,12 @@
 #import "RCTNveComponentView.h"
 #import "NveAppleCanvasView.h"
 #import "NveAppleComponentHost.h"
+#import "NveAppleKeyboardObserver.h"
+#import "NveAppleTextInputHints.h"
 
 #include <nve/generated/nve_tables.generated.h>
 
+#include <unordered_map>
 #include <unordered_set>
 
 using nve::apple::NodeKind;
@@ -27,6 +30,30 @@ using nve::apple::NodeView;
       CGContextRestoreGState(ctx);
     }
   }
+}
+@end
+
+/// Read-only, non-scrolling `UITextView` mounted strictly for `NodeKind::Text` nodes with
+/// `user-select: text | all` so iOS provides native touch selection handles, loupe, and Copy/Look Up
+/// without inflating every non-selectable label (`NveIosLabelView`).
+@interface NveIosSelectableTextView : UITextView
+@end
+
+@implementation NveIosSelectableTextView
+- (instancetype)initWithFrame:(CGRect)frame textContainer:(NSTextContainer *)textContainer {
+  if ((self = [super initWithFrame:frame textContainer:textContainer])) {
+    self.editable = NO;
+    self.selectable = YES;
+    self.scrollEnabled = NO;
+    self.backgroundColor = UIColor.clearColor;
+    self.textContainerInset = UIEdgeInsetsZero;
+    self.textContainer.lineFragmentPadding = 0.0;
+    self.contentInset = UIEdgeInsetsZero;
+    self.showsVerticalScrollIndicator = NO;
+    self.showsHorizontalScrollIndicator = NO;
+    self.dataDetectorTypes = UIDataDetectorTypeNone;
+  }
+  return self;
 }
 @end
 
@@ -70,6 +97,39 @@ using nve::apple::NodeView;
 @implementation RCTNveComponentView {
   BOOL _updatingScrollFrame;
   std::unordered_set<uint32_t> _readOnlyInputs;
+  std::unordered_map<uint32_t, uint32_t> _maxLengthByNode;
+  NveAppleKeyboardObserver *_windowInsetsObserver;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    if (self.nveHost != nil) {
+      _windowInsetsObserver = [[NveAppleKeyboardObserver alloc] initWithView:self host:self.nveHost];
+    }
+  }
+  return self;
+}
+
+- (void)dealloc {
+  [_windowInsetsObserver invalidate];
+}
+
+- (void)didMoveToWindow {
+  [super didMoveToWindow];
+  if (self.window != nil) {
+    [_windowInsetsObserver pushSafeAreaInsets:self.safeAreaInsets];
+  }
+}
+
+- (void)safeAreaInsetsDidChange {
+  [super safeAreaInsetsDidChange];
+  [_windowInsetsObserver pushSafeAreaInsets:self.safeAreaInsets];
+}
+
+- (void)layoutSubviews {
+  [super layoutSubviews];
+  [_windowInsetsObserver pushSafeAreaInsets:self.safeAreaInsets];
+  [_windowInsetsObserver syncInteractiveKeyboardLayoutGuide];
 }
 
 - (void)handleNveEvent:(NSString *)eventName payload:(NSDictionary<NSString *, id> *)payload {
@@ -91,9 +151,15 @@ using nve::apple::NodeView;
   UIView *view = nil;
   switch (node.kind) {
     case NodeKind::Text: {
-      NveIosLabelView *label = [[NveIosLabelView alloc] initWithFrame:CGRectZero];
-      label.numberOfLines = 0;
-      view = label;
+      const bool selectable = (node.style.user_select == NVE_USER_SELECT_TEXT ||
+                               node.style.user_select == NVE_USER_SELECT_ALL);
+      if (selectable) {
+        view = [[NveIosSelectableTextView alloc] initWithFrame:CGRectZero textContainer:nil];
+      } else {
+        NveIosLabelView *label = [[NveIosLabelView alloc] initWithFrame:CGRectZero];
+        label.numberOfLines = 0;
+        view = label;
+      }
       break;
     }
     case NodeKind::Image:
@@ -132,13 +198,16 @@ using nve::apple::NodeView;
 
 - (void)nveWillDestroyNativeView:(UIView *)view forNodeId:(uint32_t)nodeId {
   _readOnlyInputs.erase(nodeId);
+  _maxLengthByNode.erase(nodeId);
   [self.nveHost clearTextInputStateForNodeId:nodeId];
-  if ([view isKindOfClass:[UIScrollView class]]) ((UIScrollView *)view).delegate = nil;
+  if ([view isKindOfClass:[UIScrollView class]] && ![view isKindOfClass:[NveIosSelectableTextView class]]) {
+    ((UIScrollView *)view).delegate = nil;
+  }
   if ([view isKindOfClass:[UITextField class]]) {
     UITextField *f = (UITextField *)view;
     [f removeTarget:self action:@selector(_handleTextFieldChanged:) forControlEvents:UIControlEventEditingChanged];
     f.delegate = nil;
-  } else if ([view isKindOfClass:[UITextView class]]) {
+  } else if ([view isKindOfClass:[UITextView class]] && ![view isKindOfClass:[NveIosSelectableTextView class]]) {
     ((UITextView *)view).delegate = nil;
   }
 }
@@ -178,11 +247,27 @@ using nve::apple::NodeView;
     if (![label.attributedText isEqualToAttributedString:attributed]) {
       label.attributedText = attributed;
     }
+  } else if ([view isKindOfClass:[NveIosSelectableTextView class]]) {
+    NveIosSelectableTextView *tv = (NveIosSelectableTextView *)view;
+    const nve::apple::TextSpec spec = nve::apple::text_spec_from_style(node.style);
+    const bool singleLineNoWrap = node.style.white_space == NVE_WHITE_SPACE_NO_WRAP;
+    tv.textContainer.lineBreakMode = nve::apple::line_break_mode_for(spec, false);
+    tv.textContainer.maximumNumberOfLines = singleLineNoWrap ? 1u : static_cast<NSUInteger>(node.style.max_lines);
+    NSAttributedString *attributed =
+        node.attributed_text != nil ? node.attributed_text : nve::apple::attributed_text(node.text, spec);
+    if (![tv.attributedText isEqualToAttributedString:attributed]) {
+      tv.attributedText = attributed;
+    }
   } else if ([view isKindOfClass:[UITextField class]] || [view isKindOfClass:[UITextView class]]) {
     if (node.semantics.read_only || node.semantics.disabled) {
       _readOnlyInputs.insert(node.node_id);
     } else {
       _readOnlyInputs.erase(node.node_id);
+    }
+    if (node.semantics.max_length > 0u) {
+      _maxLengthByNode[node.node_id] = node.semantics.max_length;
+    } else {
+      _maxLengthByNode.erase(node.node_id);
     }
     [self.nveHost setTextInputMaxLength:node.semantics.max_length forNodeId:node.node_id];
     NSString *nextVal = nve::apple::nsstring_from_sv(node.text);
@@ -210,7 +295,7 @@ using nve::apple::NodeView;
   }
 
   view.userInteractionEnabled = node.interactive || node.kind == NodeKind::Scroll || node.kind == NodeKind::TextInput ||
-                                node.kind == NodeKind::Container;
+                                node.kind == NodeKind::Container || [view isKindOfClass:[NveIosSelectableTextView class]];
   NSArray<UIGestureRecognizer *> *taps = [view.gestureRecognizers
       filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id gr, NSDictionary *) {
         return [gr isKindOfClass:[UITapGestureRecognizer class]];
@@ -249,9 +334,12 @@ using nve::apple::NodeView;
 }
 
 - (BOOL)textField:(UITextField *)textField shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)string {
-  (void)range;
-  (void)string;
-  return _readOnlyInputs.count(static_cast<uint32_t>(textField.tag)) == 0u;
+  const auto nodeId = static_cast<uint32_t>(textField.tag);
+  if (_readOnlyInputs.count(nodeId) != 0u) return NO;
+  const auto it = _maxLengthByNode.find(nodeId);
+  const uint32_t maxLen = it != _maxLengthByNode.end() ? it->second : 0u;
+  return nve::apple::should_allow_text_input_replacement(
+      textField.text, range, string, maxLen, textField.markedTextRange != nil);
 }
 
 - (void)_handleTextFieldChanged:(UITextField *)field {
@@ -290,9 +378,12 @@ using nve::apple::NodeView;
 }
 
 - (BOOL)textView:(UITextView *)textView shouldChangeTextInRange:(NSRange)range replacementText:(NSString *)text {
-  (void)range;
-  (void)text;
-  return _readOnlyInputs.count(static_cast<uint32_t>(textView.tag)) == 0u;
+  const auto nodeId = static_cast<uint32_t>(textView.tag);
+  if (_readOnlyInputs.count(nodeId) != 0u) return NO;
+  const auto it = _maxLengthByNode.find(nodeId);
+  const uint32_t maxLen = it != _maxLengthByNode.end() ? it->second : 0u;
+  return nve::apple::should_allow_text_input_replacement(
+      textView.text, range, text, maxLen, textView.markedTextRange != nil);
 }
 
 - (void)textViewDidBeginEditing:(UITextView *)textView {

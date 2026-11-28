@@ -147,12 +147,13 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
   [self.view addSubview:componentView];
   self.componentView = componentView;
 
-  UILayoutGuide *safeArea = self.view.safeAreaLayoutGuide;
+  // Full-bleed edge-to-edge root bounds: safe-area & keyboard insets are pushed dynamically to the
+  // runtime via `NVE_SERVICE_WINDOW` so backgrounds bleed behind system bars while chrome avoids them.
   [NSLayoutConstraint activateConstraints:@[
-    [componentView.topAnchor constraintEqualToAnchor:safeArea.topAnchor],
-    [componentView.leadingAnchor constraintEqualToAnchor:safeArea.leadingAnchor],
-    [componentView.trailingAnchor constraintEqualToAnchor:safeArea.trailingAnchor],
-    [componentView.bottomAnchor constraintEqualToAnchor:safeArea.bottomAnchor],
+    [componentView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+    [componentView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+    [componentView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+    [componentView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
   ]];
 }
 

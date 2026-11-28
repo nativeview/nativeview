@@ -259,6 +259,12 @@ public final class NveSurfaceController: ObservableObject {
         return changed
     }
 
+    /// Pushes an unsolicited host event (e.g. `NVE_SERVICE_WINDOW` insets) directly to
+    /// `libnve_runtime` without mutating any `@Published` SwiftUI property.
+    public func pushHostEvent(serviceId: UInt32, eventId: UInt32, payload: Data) {
+        _ = try? session.pushHostEvent(serviceId: serviceId, eventId: eventId, payload: payload)
+    }
+
     // MARK: Model A Layout Measurement & Baselines (ABI v6)
 
     /// Fallback intrinsic size used only when `measure_surface` fails or no scene is laid out yet.

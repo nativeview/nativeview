@@ -17,13 +17,14 @@ public enum NveSceneRenderer {
     public static func draw(
         store: NveSceneStore,
         into context: inout GraphicsContext,
-        skipTextInputIds: Set<NodeId> = []
+        skipTextInputIds: Set<NodeId> = [],
+        skipTextIds: Set<NodeId> = []
     ) {
         _ = store.withTables { tables in
             if let root = tables.scene.index(of: .root) {
                 drawNode(
                     tables, root, store: store, inheritedVisible: true,
-                    skipTextInputIds: skipTextInputIds, into: &context
+                    skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds, into: &context
                 )
             }
         }
@@ -35,6 +36,7 @@ public enum NveSceneRenderer {
         store: NveSceneStore,
         inheritedVisible: Bool,
         skipTextInputIds: Set<NodeId>,
+        skipTextIds: Set<NodeId>,
         into context: inout GraphicsContext
     ) {
         let opacity = t.opacity(i)
@@ -64,9 +66,13 @@ public enum NveSceneRenderer {
                     drawTextInput(input, style: t.textStyle(i), in: rect, into: &ctx)
                 }
             } else if let span = t.scene.paragraphSpan(forNode: i) {
-                drawParagraph(t.scene, span: span, style: t.textStyle(i), in: rect, into: &ctx)
+                if !skipTextIds.contains(id) {
+                    drawParagraph(t.scene, span: span, style: t.textStyle(i), in: rect, into: &ctx)
+                }
             } else if let text = t.text(i), !text.isEmpty {
-                drawText(text, style: t.textStyle(i), in: rect, into: &ctx)
+                if !skipTextIds.contains(id) {
+                    drawText(text, style: t.textStyle(i), in: rect, into: &ctx)
+                }
             }
             let bw = t.borderWidth(i)
             if bw > 0, let border = color(t.borderColor(i)) {
@@ -86,7 +92,7 @@ public enum NveSceneRenderer {
             if offset != .zero { childCtx.translateBy(x: -offset.x, y: -offset.y) }
         }
         for c in children {
-            drawNode(t, c, store: store, inheritedVisible: visible, skipTextInputIds: skipTextInputIds, into: &childCtx)
+            drawNode(t, c, store: store, inheritedVisible: visible, skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds, into: &childCtx)
         }
     }
 
@@ -316,12 +322,17 @@ public struct NveSceneCanvasView: View {
     }
 
     public var body: some View {
-        let overlays = store.sceneOverlays(includeTextInputs: NvePlatformTextInputSupport.usesNativeOverlays)
-        let skipIds = Set(overlays.inputs.map(\.id))
+        let overlays = store.sceneOverlays(
+            includeTextInputs: NvePlatformTextInputSupport.usesNativeOverlays,
+            includeSelectableText: NveSelectableTextSupport.usesNativeOverlays
+        )
+        let skipInputIds = Set(overlays.inputs.map(\.id))
+        let skipTextIds = Set(overlays.selectableTexts.map(\.id))
+        let skipA11yIds = skipInputIds.union(skipTextIds)
 
         ZStack(alignment: .topLeading) {
-            interactiveCanvas(skipTextInputIds: skipIds)
-            ForEach(overlays.accessibility.filter { !skipIds.contains($0.id) }) { elem in
+            interactiveCanvas(skipTextInputIds: skipInputIds, skipTextIds: skipTextIds)
+            ForEach(overlays.accessibility.filter { !skipA11yIds.contains($0.id) }) { elem in
                 Color.clear
                     .frame(width: elem.frame.width, height: elem.frame.height)
                     .position(x: elem.frame.midX, y: elem.frame.midY)
@@ -336,10 +347,14 @@ public struct NveSceneCanvasView: View {
                         if elem.isInteractive { press(elem.id, at: CGPoint(x: elem.frame.midX, y: elem.frame.midY)) }
                     }
             }
+            if !overlays.selectableTexts.isEmpty {
+                NveSelectableTextOverlayLayer(items: overlays.selectableTexts)
+            }
             if !overlays.inputs.isEmpty {
                 NveTextInputOverlayLayer(controller: controller, inputs: overlays.inputs)
             }
         }
+        .background(NveWindowInsetsBridge(controller: controller))
         .background(GeometryReader { geo in
             Color.clear.onAppear { controller.resize(geo.size) }.onChange(of: geo.size) { controller.resize($0) }
         })
@@ -351,12 +366,14 @@ public struct NveSceneCanvasView: View {
     }
 
     @ViewBuilder
-    private func interactiveCanvas(skipTextInputIds: Set<NodeId>) -> some View {
+    private func interactiveCanvas(skipTextInputIds: Set<NodeId>, skipTextIds: Set<NodeId>) -> some View {
         let canvas = Canvas { context, size in
             if let backgroundColor {
                 context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(backgroundColor))
             }
-            NveSceneRenderer.draw(store: store, into: &context, skipTextInputIds: skipTextInputIds)
+            NveSceneRenderer.draw(
+                store: store, into: &context, skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds
+            )
         }
         .accessibilityHidden(true)
         .contentShape(Rectangle())

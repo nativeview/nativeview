@@ -31,17 +31,6 @@ private func uiColor(for c: NveColor?) -> UIColor {
     return UIColor(red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
 }
 
-private func uiKeyboardType(for kind: NveInputKind) -> UIKeyboardType {
-    switch kind {
-    case .email: .emailAddress
-    case .tel: .phonePad
-    case .url: .URL
-    case .number: .decimalPad
-    case .search: .webSearch
-    default: .default
-    }
-}
-
 /// UIKit host container enforcing true visual AND hit-test clipping (`clipsToBounds`) to
 /// scroll/overflow viewports while positioning the full-size input control at its scrolled offset.
 internal final class NveUIKitClippedInputHostView: UIView {
@@ -144,8 +133,7 @@ internal struct NveUIKitTextInputRepresentable: UIViewRepresentable {
         field.font = uiFont(for: descriptor.style)
         field.textColor = uiColor(for: descriptor.style.color)
         field.textAlignment = uiAlignment(descriptor.style.align)
-        field.keyboardType = uiKeyboardType(for: props.inputKind)
-        field.returnKeyType = props.inputKind == .search ? .search : .done
+        NveTextInputHints.apply(props: props, to: field)
         field.accessibilityLabel = descriptor.accessibilityLabel
         field.accessibilityHint = descriptor.accessibilityHint
 
@@ -168,7 +156,7 @@ internal struct NveUIKitTextInputRepresentable: UIViewRepresentable {
         tv.font = uiFont(for: descriptor.style)
         tv.textColor = fg
         tv.textAlignment = uiAlignment(descriptor.style.align)
-        tv.keyboardType = uiKeyboardType(for: props.inputKind)
+        NveTextInputHints.apply(props: props, to: tv)
         tv.accessibilityLabel = descriptor.accessibilityLabel
         tv.accessibilityHint = descriptor.accessibilityHint
 
@@ -280,7 +268,14 @@ internal struct NveUIKitTextInputRepresentable: UIViewRepresentable {
         func textFieldDidEndEditing(_ textField: UITextField) { emit(state.handleFocusChange(false)) }
 
         func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
-            !descriptor.props.readOnly && !descriptor.props.disabled
+            guard !descriptor.props.readOnly, !descriptor.props.disabled else { return false }
+            return NveTextInputHints.shouldAllowReplacement(
+                current: textField.text ?? "",
+                range: range,
+                replacement: string,
+                maxLength: descriptor.props.maxLength,
+                hasMarkedText: textField.markedTextRange != nil
+            )
         }
 
         @objc func onTextFieldEditingChanged(_ field: UITextField) {
@@ -313,7 +308,14 @@ internal struct NveUIKitTextInputRepresentable: UIViewRepresentable {
         func textViewDidEndEditing(_ textView: UITextView) { emit(state.handleFocusChange(false)) }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-            !descriptor.props.readOnly && !descriptor.props.disabled
+            guard !descriptor.props.readOnly, !descriptor.props.disabled else { return false }
+            return NveTextInputHints.shouldAllowReplacement(
+                current: textView.text ?? "",
+                range: range,
+                replacement: text,
+                maxLength: descriptor.props.maxLength,
+                hasMarkedText: textView.markedTextRange != nil
+            )
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {

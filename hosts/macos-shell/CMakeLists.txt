@@ -36,6 +36,8 @@ add_library(nve_macos_shell_lib STATIC
   "${NVE_APPLE_COMMON_DIR}/NveAppleImageCache.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleValueBridge.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleSupport.mm"
+  "${NVE_APPLE_COMMON_DIR}/NveAppleTextInputHints.mm"
+  "${NVE_APPLE_COMMON_DIR}/NveAppleKeyboardObserver.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleCanvasView.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleSceneNodes.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleSceneReconciler.mm"
@@ -115,6 +117,11 @@ target_link_libraries(nve_macos_native_views_test PRIVATE
 )
 add_test(NAME macos_native_views_test COMMAND nve_macos_native_views_test)
 
+add_executable(nve_apple_mobile_hints_insets_test tests/apple_mobile_hints_insets_test.mm)
+target_compile_options(nve_apple_mobile_hints_insets_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nve_apple_mobile_hints_insets_test PRIVATE nve_macos_shell_lib)
+add_test(NAME apple_mobile_hints_insets_test COMMAND nve_apple_mobile_hints_insets_test)
+
 nve_host_sanitize(
   nve_macos_shell_lib
   nve_blur_apple
@@ -126,4 +133,5 @@ nve_host_sanitize(
   nve_macos_parity_test
   nve_macos_window_manager_test
   nve_macos_native_views_test
+  nve_apple_mobile_hints_insets_test
 )

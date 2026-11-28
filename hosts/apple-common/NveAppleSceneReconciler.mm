@@ -189,10 +189,18 @@ struct NveAppleAdapter {
       return (static_cast<uint32_t>(p->tag_id) << 16u) |
              static_cast<uint32_t>(p->plugin->subtag(n.index));
     }
-    // AppKit realizes secure inputs as `NSSecureTextField`, and UIKit realizes multiline inputs
-    // as `UITextView` vs `UITextField`: toggling either recreates the native control cleanly.
-    return static_cast<uint32_t>(nve::apple::node_kind(n, canvas.has(n.index))) |
-           (n.input.secure ? 0x100u : 0u) | (n.input.multiline ? 0x200u : 0u);
+    // AppKit realizes secure inputs as `NSSecureTextField`, UIKit realizes multiline inputs as
+    // `UITextView` vs `UITextField`, and UIKit realizes selectable non-editable text
+    // (`user-select: text | all`) as a read-only `UITextView` vs `UILabel`: toggling any recreates
+    // the native view cleanly.
+    const NodeKind kind = nve::apple::node_kind(n, canvas.has(n.index));
+    const bool selectable_text =
+        (kind == NodeKind::Text) &&
+        (n.text_style.user_select == NVE_USER_SELECT_TEXT || n.text_style.user_select == NVE_USER_SELECT_ALL);
+    return static_cast<uint32_t>(kind) |
+           (n.input.secure ? 0x100u : 0u) |
+           (n.input.multiline ? 0x200u : 0u) |
+           (selectable_text ? 0x400u : 0u);
   }
 
   Handle create(const NodeData &n) {

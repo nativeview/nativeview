@@ -72,6 +72,9 @@ struct NodeSemantics {
   std::string placeholder;
   bool secure_text_entry{false};
   bool multiline{false};
+  uint8_t input_kind{NVE_INPUT_KIND_TEXT};
+  uint8_t input_mode{NVE_INPUT_MODE_TEXT};
+  uint8_t autofill{NVE_AUTOFILL_HINT_OFF};
   uint32_t max_length{0u};
 };
 
@@ -99,6 +102,7 @@ struct NodeStyle {
   uint8_t white_space{NVE_WHITE_SPACE_NORMAL};
   uint8_t word_break{NVE_WORD_BREAK_NORMAL};
   uint8_t overflow_wrap{NVE_OVERFLOW_WRAP_NORMAL};
+  uint8_t user_select{NVE_USER_SELECT_AUTO};
 };
 
 /// Unified typography specification shared by `native_text_measure` and AppKit/UIKit label painting.
@@ -254,5 +258,9 @@ void write_text_input_preserving_selection(NvePlatformView *_Nullable view, NSSt
 /// Placeholder, secure entry, multiline, read-only, enabled state, and optional IME-safe text write.
 void apply_text_input_props(NvePlatformView *_Nullable view, std::string_view text, const NodeSemantics &sem,
                             bool apply_text = true);
+
+/// Applies native autofill (`UITextContentType`/`NSTextContentType`), keyboard, return-key,
+/// autocapitalization, and autocorrection traits from `sem` (`NveAppleTextInputHints.mm`).
+void apply_text_input_hints(NvePlatformView *_Nullable view, const NodeSemantics &sem);
 
 }  // namespace nve::apple

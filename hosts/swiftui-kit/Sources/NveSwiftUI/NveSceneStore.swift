@@ -202,25 +202,49 @@ public final class NveSceneStore: ObservableObject {
     public func sceneOverlays(
         includeTextInputs: Bool
     ) -> (inputs: [NveTextInputDescriptor], accessibility: [NveSceneAccessibilityElement]) {
+        let full = sceneOverlays(includeTextInputs: includeTextInputs, includeSelectableText: false)
+        return (full.inputs, full.accessibility)
+    }
+
+    /// Collects mounted editable text inputs, selectable read-only text nodes (`user-select: text|all`),
+    /// and VoiceOver accessibility elements in a single `SceneReader.open()` pass.
+    public func sceneOverlays(
+        includeTextInputs: Bool,
+        includeSelectableText: Bool
+    ) -> (
+        inputs: [NveTextInputDescriptor],
+        selectableTexts: [NveSelectableTextDescriptor],
+        accessibility: [NveSceneAccessibilityElement]
+    ) {
         withTables { tables in
             var inputs: [NveTextInputDescriptor] = []
+            var selectable: [NveSelectableTextDescriptor] = []
             var a11y: [NveSceneAccessibilityElement] = []
             if let root = tables.scene.index(of: .root) {
-                if includeTextInputs {
-                    collectTextInputs(tables, root, inheritedVisible: true, opacity: 1, translate: .zero, clip: nil, into: &inputs)
+                if includeTextInputs || includeSelectableText {
+                    collectOverlays(
+                        tables, root, inheritedVisible: true, opacity: 1, translate: .zero, clip: nil,
+                        includeInputs: includeTextInputs, includeSelectable: includeSelectableText,
+                        inputs: &inputs, selectable: &selectable
+                    )
                 }
                 collect(tables, root, translate: .zero, clip: nil, into: &a11y)
             }
-            return (inputs, a11y)
-        } ?? ([], [])
+            return (inputs, selectable, a11y)
+        } ?? ([], [], [])
     }
 
     /// Returns every live visible `nve.text_input` node in paint order with surface-space bounds.
     public func textInputs() -> [NveTextInputDescriptor] {
         withTables { tables in
             var out: [NveTextInputDescriptor] = []
+            var unusedSelectable: [NveSelectableTextDescriptor] = []
             if let root = tables.scene.index(of: .root) {
-                collectTextInputs(tables, root, inheritedVisible: true, opacity: 1, translate: .zero, clip: nil, into: &out)
+                collectOverlays(
+                    tables, root, inheritedVisible: true, opacity: 1, translate: .zero, clip: nil,
+                    includeInputs: true, includeSelectable: false,
+                    inputs: &out, selectable: &unusedSelectable
+                )
             }
             return out
         } ?? []
@@ -234,14 +258,17 @@ public final class NveSceneStore: ObservableObject {
         } ?? nil
     }
 
-    private func collectTextInputs(
+    private func collectOverlays(
         _ t: NveRuntimeTables,
         _ i: Int,
         inheritedVisible: Bool,
         opacity inheritedOpacity: Double,
         translate: CGPoint,
         clip: CGRect?,
-        into out: inout [NveTextInputDescriptor]
+        includeInputs: Bool,
+        includeSelectable: Bool,
+        inputs outInputs: inout [NveTextInputDescriptor],
+        selectable outSelectable: inout [NveSelectableTextDescriptor]
     ) {
         let opacity = inheritedOpacity * t.opacity(i)
         guard opacity > 0, let id = t.scene.nodeId(at: i) else { return }
@@ -254,23 +281,44 @@ public final class NveSceneStore: ObservableObject {
         let clipped = clip.map { rect.intersection($0) } ?? rect
         let hasArea = !clipped.isNull && clipped.width > 0 && clipped.height > 0
 
-        if visible && hasArea, let input = t.textInput(i) {
-            let contentFrame = t.contentRect(i, borderBox: rect)
-            let contentClipped = clip.map { contentFrame.intersection($0) } ?? contentFrame
-            if !contentClipped.isNull, contentClipped.width > 0, contentClipped.height > 0 {
-                let a11y = t.accessibility(i)
-                let label = (a11y?.label?.isEmpty == false ? a11y?.label : nil) ?? input.placeholder
-                let hint = a11y?.hint?.isEmpty == true ? nil : a11y?.hint
-                out.append(NveTextInputDescriptor(
-                    id: id,
-                    frame: contentFrame,
-                    visibleClip: clip,
-                    props: input,
-                    style: t.textStyle(i),
-                    opacity: opacity,
-                    accessibilityLabel: label,
-                    accessibilityHint: hint
-                ))
+        if visible && hasArea {
+            if let input = t.textInput(i) {
+                if includeInputs {
+                    let contentFrame = t.contentRect(i, borderBox: rect)
+                    let contentClipped = clip.map { contentFrame.intersection($0) } ?? contentFrame
+                    if !contentClipped.isNull, contentClipped.width > 0, contentClipped.height > 0 {
+                        let a11y = t.accessibility(i)
+                        let label = (a11y?.label?.isEmpty == false ? a11y?.label : nil) ?? input.placeholder
+                        let hint = a11y?.hint?.isEmpty == true ? nil : a11y?.hint
+                        outInputs.append(NveTextInputDescriptor(
+                            id: id,
+                            frame: contentFrame,
+                            visibleClip: clip,
+                            props: input,
+                            style: t.textStyle(i),
+                            opacity: opacity,
+                            accessibilityLabel: label,
+                            accessibilityHint: hint
+                        ))
+                    }
+                }
+            } else if includeSelectable, !t.isImage(i), !t.isCanvas(i),
+                      let text = t.text(i), !text.isEmpty
+            {
+                let style = t.textStyle(i)
+                if style.userSelect == .text || style.userSelect == .all {
+                    let a11y = t.accessibility(i)
+                    let label = (a11y?.label?.isEmpty == false ? a11y?.label : nil) ?? text
+                    outSelectable.append(NveSelectableTextDescriptor(
+                        id: id,
+                        frame: rect,
+                        visibleClip: clip,
+                        text: text,
+                        style: style,
+                        opacity: opacity,
+                        accessibilityLabel: label
+                    ))
+                }
             }
         }
 
@@ -282,9 +330,11 @@ public final class NveSceneStore: ObservableObject {
             next.y -= o.y
         }
         for c in t.paintOrderedChildren(i) {
-            collectTextInputs(
+            collectOverlays(
                 t, c, inheritedVisible: visible, opacity: opacity, translate: next,
-                clip: clipsChildren ? clipped : clip, into: &out)
+                clip: clipsChildren ? clipped : clip,
+                includeInputs: includeInputs, includeSelectable: includeSelectable,
+                inputs: &outInputs, selectable: &outSelectable)
         }
     }
 
