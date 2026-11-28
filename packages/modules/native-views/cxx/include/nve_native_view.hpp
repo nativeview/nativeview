@@ -1,8 +1,9 @@
 #pragma once
 
-// Host-agnostic `NVNP` (props) / `NVNC` (command) codecs and the `NativeViewRegistry` that mounts
-// platform views (`<NativeView>`, camera, web view, video, blur) by kind. Pure C++20 + std: every
-// C++ host and capability module (`packages/modules/camera`) shares it.
+// Host-agnostic binary native-view props (`NVE_VIEW_PROPS`) and command (`NVE_VIEW_COMMAND`)
+// codecs plus the `NativeViewRegistry` that mounts platform views (`<NativeView>`, camera,
+// web view, video, blur) by kind. Pure C++20 + std: every C++ host and capability module
+// (`packages/modules/camera`) shares it.
 
 #include <nve/host/utf8.h>
 
@@ -24,15 +25,26 @@
 
 namespace nve {
 
-inline constexpr std::array<uint8_t, 4> kNativePropsMagic = {'N', 'V', 'N', 'P'};
+/// 20-byte 4-byte-aligned native-view props header:
+/// `[0..16]` magic (`NVE_VIEW_PROPS\0\0`), `[16]` version (`1`), `[17]` reserved (`0`),
+/// `[18..20]` field_count (u16 LE).
+inline constexpr std::array<uint8_t, 16> kNativePropsMagic = {
+    'N', 'V', 'E', '_', 'V', 'I', 'E', 'W', '_', 'P', 'R', 'O', 'P', 'S', '\0', '\0'};
 inline constexpr uint8_t kNativePropsVersion = 1u;
-inline constexpr size_t kNativePropsHeaderSize = 7u;
+inline constexpr size_t kNativePropsHeaderSize = 20u;
 inline constexpr size_t kMaxNativePropFields = 1024u;
 
-inline constexpr std::array<uint8_t, 4> kNativeCmdMagic = {'N', 'V', 'N', 'C'};
+/// 20-byte 4-byte-aligned native-view command header:
+/// `[0..16]` magic (`NVE_VIEW_COMMAND`), `[16]` version (`1`), `[17]` arg_count (u8),
+/// `[18..20]` opcode (u16 LE).
+inline constexpr std::array<uint8_t, 16> kNativeCmdMagic = {
+    'N', 'V', 'E', '_', 'V', 'I', 'E', 'W', '_', 'C', 'O', 'M', 'M', 'A', 'N', 'D'};
 inline constexpr uint8_t kNativeCmdVersion = 1u;
-inline constexpr size_t kNativeCmdHeaderSize = 8u;
+inline constexpr size_t kNativeCmdHeaderSize = 20u;
 inline constexpr size_t kMaxNativeCmdArgs = 64u;
+
+static_assert(kNativePropsMagic.size() == 16u && (kNativePropsHeaderSize % 4u) == 0u);
+static_assert(kNativeCmdMagic.size() == 16u && (kNativeCmdHeaderSize % 4u) == 0u);
 
 inline constexpr std::string_view kNativeKindBlurSurface = "nve.blur_surface";
 inline constexpr std::string_view kNativeKindBlurAlias = "nve.blur";
@@ -75,7 +87,7 @@ inline std::string_view trim_ws(std::string_view s) noexcept {
 
 } // namespace detail
 
-/// Zero-copy borrowed scalar/string/bytes value decoded from `NVNP` or `NVNC`.
+/// Zero-copy borrowed scalar/string/bytes value decoded from native-view props or commands.
 struct NativeValueView {
   NativeValueTag tag{NativeValueTag::Null};
   union { bool bool_val; uint32_t u32_val; int64_t i64_val; uint64_t u64_val; float f32_val; double f64_val; } scalar{};
@@ -168,15 +180,18 @@ inline NativeViewCodecError read_len_utf8(std::span<const uint8_t> raw, size_t& 
 
 } // namespace detail
 
-/// Zero-allocation validated decoder for binary `NVNP` native view prop buffers.
-class NvnpDecoder {
+/// Zero-allocation validated decoder for binary `NVE_VIEW_PROPS` native-view prop buffers.
+class NativeViewPropsDecoder {
  public:
-  static NativeViewCodecError parse(std::span<const uint8_t> bytes, NvnpDecoder& out) noexcept {
-    out = NvnpDecoder{};
+  static NativeViewCodecError parse(std::span<const uint8_t> bytes, NativeViewPropsDecoder& out) noexcept {
+    out = NativeViewPropsDecoder{};
     if (bytes.size() < kNativePropsHeaderSize) return NativeViewCodecError::Truncated;
-    if (std::memcmp(bytes.data(), kNativePropsMagic.data(), 4u) != 0) return NativeViewCodecError::InvalidMagic;
-    if (bytes[4] != kNativePropsVersion) return NativeViewCodecError::UnsupportedVersion;
-    const uint16_t count = detail::read_u16_le(bytes.data() + 5u);
+    if (std::memcmp(bytes.data(), kNativePropsMagic.data(), kNativePropsMagic.size()) != 0) {
+      return NativeViewCodecError::InvalidMagic;
+    }
+    if (bytes[16] != kNativePropsVersion) return NativeViewCodecError::UnsupportedVersion;
+    if (bytes[17] != 0u) return NativeViewCodecError::InvalidEnum;
+    const uint16_t count = detail::read_u16_le(bytes.data() + 18u);
     if (count > kMaxNativePropFields) return NativeViewCodecError::TooManyFields;
     size_t pos = kNativePropsHeaderSize;
     if (static_cast<size_t>(count) > (bytes.size() - pos) / 3u) return NativeViewCodecError::Truncated;
@@ -253,16 +268,18 @@ class NvnpDecoder {
   uint16_t field_count_{0u};
 };
 
-/// Zero-allocation validated decoder for binary `NVNC` imperative command payloads.
-class NvncDecoder {
+/// Zero-allocation validated decoder for binary `NVE_VIEW_COMMAND` imperative command payloads.
+class NativeViewCommandDecoder {
  public:
-  static NativeViewCodecError parse(std::span<const uint8_t> bytes, NvncDecoder& out) noexcept {
-    out = NvncDecoder{};
+  static NativeViewCodecError parse(std::span<const uint8_t> bytes, NativeViewCommandDecoder& out) noexcept {
+    out = NativeViewCommandDecoder{};
     if (bytes.size() < kNativeCmdHeaderSize) return NativeViewCodecError::Truncated;
-    if (std::memcmp(bytes.data(), kNativeCmdMagic.data(), 4u) != 0) return NativeViewCodecError::InvalidMagic;
-    if (bytes[4] != kNativeCmdVersion) return NativeViewCodecError::UnsupportedVersion;
-    const uint16_t op = detail::read_u16_le(bytes.data() + 5u);
-    const uint8_t count = bytes[7];
+    if (std::memcmp(bytes.data(), kNativeCmdMagic.data(), kNativeCmdMagic.size()) != 0) {
+      return NativeViewCodecError::InvalidMagic;
+    }
+    if (bytes[16] != kNativeCmdVersion) return NativeViewCodecError::UnsupportedVersion;
+    const uint8_t count = bytes[17];
+    const uint16_t op = detail::read_u16_le(bytes.data() + 18u);
     if (count > kMaxNativeCmdArgs) return NativeViewCodecError::TooManyFields;
     size_t pos = kNativeCmdHeaderSize;
     if (static_cast<size_t>(count) > bytes.size() - pos) return NativeViewCodecError::Truncated;
@@ -318,7 +335,7 @@ class NvncDecoder {
 enum class BlurMaterial : uint8_t { UltraThin = 0, Thin = 1, Regular = 2, Thick = 3, Chrome = 4, SystemMaterial = 5 };
 struct BlurSurfaceProps { BlurMaterial material{BlurMaterial::Regular}; float intensity{1.0f}; std::optional<uint32_t> tint{}; };
 
-inline NativeViewCodecError decode_blur_surface_props(const NvnpDecoder& dec, BlurSurfaceProps& out) noexcept {
+inline NativeViewCodecError decode_blur_surface_props(const NativeViewPropsDecoder& dec, BlurSurfaceProps& out) noexcept {
   uint32_t mat = 0u;
   if (auto e = dec.require_u32(1u, mat); e != NativeViewCodecError::Ok) return e;
   if (mat > static_cast<uint32_t>(BlurMaterial::SystemMaterial)) return NativeViewCodecError::InvalidEnum;
@@ -331,12 +348,12 @@ struct WebViewProps { std::string_view url; bool allows_back_forward{true}; };
 enum class WebViewCommandKind : uint16_t { Navigate = 1, Reload = 2, GoBack = 3, GoForward = 4, EvaluateScript = 5 };
 struct WebViewCommand { WebViewCommandKind kind{WebViewCommandKind::Reload}; std::string_view text; };
 
-inline NativeViewCodecError decode_web_view_props(const NvnpDecoder& dec, WebViewProps& out) noexcept {
+inline NativeViewCodecError decode_web_view_props(const NativeViewPropsDecoder& dec, WebViewProps& out) noexcept {
   if (auto e = dec.require_str(1u, out.url); e != NativeViewCodecError::Ok) return e;
   return dec.require_bool(2u, out.allows_back_forward);
 }
 
-inline NativeViewCodecError decode_web_view_command(const NvncDecoder& dec, WebViewCommand& out) noexcept {
+inline NativeViewCodecError decode_web_view_command(const NativeViewCommandDecoder& dec, WebViewCommand& out) noexcept {
   out = WebViewCommand{};
   switch (dec.opcode()) {
     case 1u:
@@ -356,7 +373,7 @@ struct VideoPlayerProps { std::string_view source_uri; bool autoplay{false}; boo
 enum class VideoPlayerCommandKind : uint16_t { Play = 1, Pause = 2, SeekMs = 3, SetVolume = 4 };
 struct VideoPlayerCommand { VideoPlayerCommandKind kind{VideoPlayerCommandKind::Play}; uint64_t seek_ms{0u}; float volume{1.0f}; };
 
-inline NativeViewCodecError decode_video_player_props(const NvnpDecoder& dec, VideoPlayerProps& out) noexcept {
+inline NativeViewCodecError decode_video_player_props(const NativeViewPropsDecoder& dec, VideoPlayerProps& out) noexcept {
   if (auto e = dec.require_str(1u, out.source_uri); e != NativeViewCodecError::Ok) return e;
   if (auto e = dec.require_bool(2u, out.autoplay); e != NativeViewCodecError::Ok) return e;
   if (auto e = dec.require_bool(3u, out.muted); e != NativeViewCodecError::Ok) return e;
@@ -364,7 +381,7 @@ inline NativeViewCodecError decode_video_player_props(const NvnpDecoder& dec, Vi
   return dec.require_bool(5u, out.controls);
 }
 
-inline NativeViewCodecError decode_video_player_command(const NvncDecoder& dec, VideoPlayerCommand& out) noexcept {
+inline NativeViewCodecError decode_video_player_command(const NativeViewCommandDecoder& dec, VideoPlayerCommand& out) noexcept {
   out = VideoPlayerCommand{};
   switch (dec.opcode()) {
     case 1u: out.kind = VideoPlayerCommandKind::Play; return dec.expect_arg_count(0u);
@@ -380,7 +397,7 @@ inline NativeViewCodecError decode_video_player_command(const NvncDecoder& dec, 
 }
 
 template <typename AttrFn>
-inline NativeViewCodecError decode_web_element_props(const NvnpDecoder& dec, std::string_view& out_tag, AttrFn&& on_attr) {
+inline NativeViewCodecError decode_web_element_props(const NativeViewPropsDecoder& dec, std::string_view& out_tag, AttrFn&& on_attr) {
   if (auto e = dec.require_str(1u, out_tag); e != NativeViewCodecError::Ok) return e;
   uint32_t count = 0u;
   if (auto e = dec.require_u32(2u, count); e != NativeViewCodecError::Ok) return e;
@@ -402,9 +419,9 @@ inline NativeViewCodecError decode_web_element_props(const NvnpDecoder& dec, std
 // =============================================================================
 
 struct NativeViewAdapter {
-  std::function<void*(uint32_t node_id, std::string_view kind, const NvnpDecoder* initial_props)> create;
-  std::function<void(void* instance, uint32_t node_id, const NvnpDecoder& props)> update_props;
-  std::function<bool(void* instance, uint32_t node_id, std::string_view command_name, const NvncDecoder& cmd)> dispatch_command;
+  std::function<void*(uint32_t node_id, std::string_view kind, const NativeViewPropsDecoder* initial_props)> create;
+  std::function<void(void* instance, uint32_t node_id, const NativeViewPropsDecoder& props)> update_props;
+  std::function<bool(void* instance, uint32_t node_id, std::string_view command_name, const NativeViewCommandDecoder& cmd)> dispatch_command;
   std::function<void(void* instance, uint32_t node_id)> unmount;
 };
 
@@ -466,17 +483,17 @@ class NativeViewRegistry {
 
   bool supports(std::string_view kind) const noexcept { return find_adapter(kind) != nullptr; }
 
-  void* mount_or_update(uint32_t node_id, std::string_view kind, std::span<const uint8_t> nvnp_bytes,
+  void* mount_or_update(uint32_t node_id, std::string_view kind, std::span<const uint8_t> props_bytes,
                         NativeViewCodecError* out_err = nullptr) {
     auto it = mounted_.find(node_id);
     if (it != mounted_.end() && it->second.kind != kind) { unmount(node_id); it = mounted_.end(); }
     std::shared_ptr<const NativeViewAdapter> adapter =
         it != mounted_.end() ? it->second.adapter : find_adapter_shared(kind);
     if (!adapter) { if (out_err) *out_err = NativeViewCodecError::Ok; return nullptr; }
-    NvnpDecoder dec{};
-    const bool has_props = !nvnp_bytes.empty();
+    NativeViewPropsDecoder dec{};
+    const bool has_props = !props_bytes.empty();
     if (has_props) {
-      const auto err = NvnpDecoder::parse(nvnp_bytes, dec);
+      const auto err = NativeViewPropsDecoder::parse(props_bytes, dec);
       if (out_err) *out_err = err;
       if (err != NativeViewCodecError::Ok) return nullptr;
     } else if (out_err) { *out_err = NativeViewCodecError::Ok; }
@@ -493,15 +510,15 @@ class NativeViewRegistry {
     return inst;
   }
 
-  bool dispatch_command(uint32_t node_id, std::string_view command_name, std::span<const uint8_t> nvnc_bytes,
+  bool dispatch_command(uint32_t node_id, std::string_view command_name, std::span<const uint8_t> cmd_bytes,
                         NativeViewCodecError* out_err = nullptr) {
     auto it = mounted_.find(node_id);
     if (it == mounted_.end() || !it->second.adapter || !it->second.adapter->dispatch_command) {
       if (out_err) *out_err = NativeViewCodecError::Ok;
       return false;
     }
-    NvncDecoder dec{};
-    const auto err = NvncDecoder::parse(nvnc_bytes, dec);
+    NativeViewCommandDecoder dec{};
+    const auto err = NativeViewCommandDecoder::parse(cmd_bytes, dec);
     if (out_err) *out_err = err;
     if (err != NativeViewCodecError::Ok) return false;
     const auto adapter = it->second.adapter;

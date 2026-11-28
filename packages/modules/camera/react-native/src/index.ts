@@ -1,6 +1,6 @@
 /**
  * `@nve/camera` — Optional React Native VisionCamera v5 adapter and typed `CameraPreview`
- * binary wire codec (`NVNP`/`NVNC`/`NVCF`) for NVE.
+ * binary wire codec (`NVE_VIEW_PROPS`/`NVE_VIEW_COMMAND`/`NVCF`) for NVE.
  *
  * Routes directly to the installed native C++20 JSI `HostObject` / Nitro `HybridObjectRegistry`
  * (`global.__nveCameraInstall` / `global.__nveCamera` / `NitroModules.createHybridObject("CameraSession")`).
@@ -155,9 +155,9 @@ export interface NativeJsiCameraSessionHost {
   readonly isDisposed: boolean;
   listDevices(): CameraDevice[];
   applyProps(props: CameraPreviewProps | CameraPropsInput | ArrayBuffer): boolean;
-  applyEncodedProps(nvnp: ArrayBuffer): boolean;
+  applyEncodedProps(propsBytes: ArrayBuffer): boolean;
   dispatchCommand(cmd: CameraCommandInput | ArrayBuffer): boolean;
-  dispatchEncodedCommand?(nvnc: ArrayBuffer): boolean;
+  dispatchEncodedCommand?(commandBytes: ArrayBuffer): boolean;
   start(): boolean;
   stop(): void;
   takePhoto(options?: TakePhotoOptions): CapturedPhoto | Promise<CapturedPhoto>;
@@ -304,15 +304,15 @@ export class CameraSession {
           ? props
           : toArrayBufferCopy(new Uint8Array(props.buffer, props.byteOffset, props.byteLength));
       const ok = this.nativeHost.applyEncodedProps(ab);
-      if (!ok) throw new Error("NVNP_APPLY_FAILED");
+      if (!ok) throw new Error("PROPS_APPLY_FAILED");
       this.currentProps = decoded;
       return { ...decoded };
     }
 
     const normalized = normalizeCameraProps(props, this.currentProps);
-    const nvnp = encodeCameraProps(normalized);
-    const ok = this.nativeHost.applyEncodedProps(toArrayBufferCopy(nvnp));
-    if (!ok) throw new Error("NVNP_APPLY_FAILED");
+    const encodedProps = encodeCameraProps(normalized);
+    const ok = this.nativeHost.applyEncodedProps(toArrayBufferCopy(encodedProps));
+    if (!ok) throw new Error("PROPS_APPLY_FAILED");
     this.currentProps = normalized;
     return { ...normalized };
   }
@@ -326,7 +326,7 @@ export class CameraSession {
       const ok = this.nativeHost.dispatchEncodedCommand
         ? this.nativeHost.dispatchEncodedCommand(ab)
         : this.nativeHost.dispatchCommand(ab);
-      if (!ok) throw new Error("NVNC_DISPATCH_FAILED");
+      if (!ok) throw new Error("COMMAND_DISPATCH_FAILED");
       return true;
     }
     const normalized: CameraPreviewCommand =
@@ -335,11 +335,11 @@ export class CameraSession {
         : cmd.kind === "set_torch"
           ? { kind: "set_torch", torch: parseTorchMode(cmd.torch) }
           : cmd;
-    const nvnc = encodeCameraCommand(normalized);
+    const encodedCmd = encodeCameraCommand(normalized);
     const ok = this.nativeHost.dispatchEncodedCommand
-      ? this.nativeHost.dispatchEncodedCommand(toArrayBufferCopy(nvnc))
-      : this.nativeHost.dispatchCommand(toArrayBufferCopy(nvnc));
-    if (!ok) throw new Error("NVNC_DISPATCH_FAILED");
+      ? this.nativeHost.dispatchEncodedCommand(toArrayBufferCopy(encodedCmd))
+      : this.nativeHost.dispatchCommand(toArrayBufferCopy(encodedCmd));
+    if (!ok) throw new Error("COMMAND_DISPATCH_FAILED");
     return true;
   }
 
@@ -454,17 +454,17 @@ export function useCameraSession(
 }
 
 /**
- * React Native `<Camera />` element descriptor encoding declarative props into binary `NVNP` bytes
- * for `"NveCameraPreview"` backed by VisionCamera v5.
+ * React Native `<Camera />` element descriptor encoding declarative props into binary
+ * `NVE_VIEW_PROPS` bytes for `"NveCameraPreview"` backed by VisionCamera v5.
  */
 export function Camera(
   props: CameraProps & { react?: ReactLikeHooks },
 ): unknown {
   const normalized = normalizeCameraProps(props, defaultCameraPreviewProps());
-  const nvnpProps = encodeCameraProps(normalized);
+  const encodedProps = encodeCameraProps(normalized);
   const elementProps: Record<string, unknown> = {
     nativeViewKind: CAMERA_PREVIEW_KIND,
-    nvnpProps,
+    encodedProps,
     style: props.style,
   };
   if (props.react?.createElement) {

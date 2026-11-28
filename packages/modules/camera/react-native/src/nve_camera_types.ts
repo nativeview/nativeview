@@ -5,14 +5,18 @@
 
 export const CAMERA_PREVIEW_KIND = "nve.camera.preview" as const;
 
-export const NATIVE_PROPS_MAGIC = [0x4e, 0x56, 0x4e, 0x50] as const; // "NVNP"
+export const NATIVE_PROPS_MAGIC = [
+  0x4e, 0x56, 0x45, 0x5f, 0x56, 0x49, 0x45, 0x57, 0x5f, 0x50, 0x52, 0x4f, 0x50, 0x53, 0x00, 0x00,
+] as const; // "NVE_VIEW_PROPS\0\0"
 export const NATIVE_PROPS_VERSION = 1;
-export const NATIVE_PROPS_HEADER_SIZE = 7;
+export const NATIVE_PROPS_HEADER_SIZE = 20;
 export const MAX_NATIVE_PROP_FIELDS = 1024;
 
-export const NATIVE_CMD_MAGIC = [0x4e, 0x56, 0x4e, 0x43] as const; // "NVNC"
+export const NATIVE_CMD_MAGIC = [
+  0x4e, 0x56, 0x45, 0x5f, 0x56, 0x49, 0x45, 0x57, 0x5f, 0x43, 0x4f, 0x4d, 0x4d, 0x41, 0x4e, 0x44,
+] as const; // "NVE_VIEW_COMMAND"
 export const NATIVE_CMD_VERSION = 1;
-export const NATIVE_CMD_HEADER_SIZE = 8;
+export const NATIVE_CMD_HEADER_SIZE = 20;
 export const MAX_NATIVE_CMD_ARGS = 64;
 
 export const CAMERA_FRAME_MAGIC = [0x4e, 0x56, 0x43, 0x46] as const; // "NVCF"

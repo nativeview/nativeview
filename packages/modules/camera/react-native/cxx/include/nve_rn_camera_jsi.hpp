@@ -34,19 +34,19 @@ class RnCameraBridge final {
     return session_ && session_->configure(props);
   }
 
-  nve::NativeViewCodecError apply_encoded_props(std::span<const uint8_t> nvnp_bytes) const {
-    return session_ ? session_->apply_encoded_props(nvnp_bytes) : nve::NativeViewCodecError::InvalidEnum;
+  nve::NativeViewCodecError apply_encoded_props(std::span<const uint8_t> props_bytes) const {
+    return session_ ? session_->apply_encoded_props(props_bytes) : nve::NativeViewCodecError::InvalidEnum;
   }
 
   bool dispatch_command(const nve::CameraPreviewCommand& cmd) const {
     if (!session_ || session_->is_disposed()) return false;
-    std::vector<uint8_t> nvnc;
-    if (nve::encode_camera_command(cmd, nvnc) != nve::NativeViewCodecError::Ok) return false;
-    return session_->dispatch_encoded_command(nvnc) == nve::NativeViewCodecError::Ok;
+    std::vector<uint8_t> encoded_cmd;
+    if (nve::encode_camera_command(cmd, encoded_cmd) != nve::NativeViewCodecError::Ok) return false;
+    return session_->dispatch_encoded_command(encoded_cmd) == nve::NativeViewCodecError::Ok;
   }
 
-  nve::NativeViewCodecError dispatch_encoded_command(std::span<const uint8_t> nvnc_bytes) const {
-    return session_ ? session_->dispatch_encoded_command(nvnc_bytes) : nve::NativeViewCodecError::InvalidEnum;
+  nve::NativeViewCodecError dispatch_encoded_command(std::span<const uint8_t> cmd_bytes) const {
+    return session_ ? session_->dispatch_encoded_command(cmd_bytes) : nve::NativeViewCodecError::InvalidEnum;
   }
 
   bool start() const { return session_ && session_->start(); }
@@ -158,7 +158,7 @@ class RnCameraSessionHostObject final : public facebook::jsi::HostObject {
         if (detail::extract_jsi_bytes(r, args[0], bytes)) {
           const auto err = self->apply_encoded_props(bytes);
           if (err != nve::NativeViewCodecError::Ok) {
-            throw facebook::jsi::JSError(r, "NVNP_APPLY_FAILED: " + std::string(codec_error_name(err)));
+            throw facebook::jsi::JSError(r, "PROPS_APPLY_FAILED: " + std::string(codec_error_name(err)));
           }
           return facebook::jsi::Value(true);
         }
@@ -177,7 +177,7 @@ class RnCameraSessionHostObject final : public facebook::jsi::HostObject {
         if (detail::extract_jsi_bytes(r, args[0], bytes)) {
           const auto err = self->dispatch_encoded_command(bytes);
           if (err != nve::NativeViewCodecError::Ok) {
-            throw facebook::jsi::JSError(r, "NVNC_DISPATCH_FAILED: " + std::string(codec_error_name(err)));
+            throw facebook::jsi::JSError(r, "COMMAND_DISPATCH_FAILED: " + std::string(codec_error_name(err)));
           }
           return facebook::jsi::Value(true);
         }
@@ -185,11 +185,11 @@ class RnCameraSessionHostObject final : public facebook::jsi::HostObject {
         std::vector<uint8_t> encoded;
         const auto enc_err = nve::encode_camera_command(detail::jsi_object_to_command(r, args[0].getObject(r)), encoded);
         if (enc_err != nve::NativeViewCodecError::Ok) {
-          throw facebook::jsi::JSError(r, "NVNC_ENCODE_FAILED: " + std::string(codec_error_name(enc_err)));
+          throw facebook::jsi::JSError(r, "COMMAND_ENCODE_FAILED: " + std::string(codec_error_name(enc_err)));
         }
         const auto err = self->dispatch_encoded_command(encoded);
         if (err != nve::NativeViewCodecError::Ok) {
-          throw facebook::jsi::JSError(r, "NVNC_DISPATCH_FAILED: " + std::string(codec_error_name(err)));
+          throw facebook::jsi::JSError(r, "COMMAND_DISPATCH_FAILED: " + std::string(codec_error_name(err)));
         }
         return facebook::jsi::Value(true);
       });

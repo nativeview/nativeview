@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Header-only `NVNP` / `NVNC` codecs + `NativeViewRegistry` (`nve_native_view.hpp`).
+# Header-only native-view props / command codecs + `NativeViewRegistry` (`nve_native_view.hpp`).
 if(NOT TARGET nve_host_cxx)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../core/host-cxx" "${CMAKE_CURRENT_BINARY_DIR}/nve_host_cxx")
 endif()

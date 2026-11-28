@@ -90,8 +90,8 @@ interface NveCameraEventListener {
  * Pluggable Android camera backend contract backing `<NativeView<CameraPreview>>`
  * (`"nve.camera.preview"`).
  *
- * Accepts typed Kotlin props/commands as well as raw binary `NVNP` / `NVNC` byte arrays
- * straight from the NVE `CommandBuffer`.
+ * Accepts typed Kotlin props/commands as well as raw binary `NVE_VIEW_PROPS` / `NVE_VIEW_COMMAND`
+ * byte arrays straight from the NVE host runtime.
  */
 interface NveCameraBackend {
     val backendKind: NveCameraBackendKind
@@ -106,14 +106,14 @@ interface NveCameraBackend {
 
     fun applyProps(props: NveCameraPreviewProps)
 
-    fun applyEncodedProps(nvnpBytes: ByteArray) {
-        applyProps(NveCameraCodec.decodeProps(nvnpBytes))
+    fun applyEncodedProps(propsBytes: ByteArray) {
+        applyProps(NveCameraCodec.decodeProps(propsBytes))
     }
 
     fun dispatchCommand(command: NveCameraCommand)
 
-    fun dispatchEncodedCommand(nvncBytes: ByteArray) {
-        dispatchCommand(NveCameraCodec.decodeCommand(nvncBytes))
+    fun dispatchEncodedCommand(commandBytes: ByteArray) {
+        dispatchCommand(NveCameraCodec.decodeCommand(commandBytes))
     }
 
     fun start()

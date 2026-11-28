@@ -1,5 +1,5 @@
-//! Criterion micro-benchmarks for `nve-storage` (`NVK2` WAL put, batch, zero-copy `get_ref`,
-//! prefix scan, full `XXH64`+`NKCM` WAL replay, and compaction).
+//! Criterion micro-benchmarks for `nve-storage` (storage WAL put, batch, zero-copy `get_ref`,
+//! prefix scan, full `XXH64` + commit-marker WAL replay, and compaction).
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}

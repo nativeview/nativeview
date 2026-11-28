@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use nve_storage::{
     KvStore, MemoryStorage, NativeStorage, StorageBackend, StorageEntry, StorageError,
-    StorageWriteOp, MAX_BATCH_OPS, MAX_KEY_LEN, MAX_NAMESPACE_LEN, MAX_VALUE_LEN, NVK2_MAGIC,
+    StorageWriteOp, MAX_BATCH_OPS, MAX_KEY_LEN, MAX_NAMESPACE_LEN, MAX_VALUE_LEN,
+    STORAGE_WAL_COMMIT_MARKER, STORAGE_WAL_FILE_EXT, STORAGE_WAL_HEADER_LEN, STORAGE_WAL_MAGIC,
 };
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(1);
@@ -23,7 +24,7 @@ fn unique_temp_dir(label: &str) -> PathBuf {
 }
 
 #[test]
-fn nvk2_storage_persistence_atomic_batch_rollback_prefix_scan_and_compaction() {
+fn wal_storage_persistence_atomic_batch_rollback_prefix_scan_and_compaction() {
     let root = unique_temp_dir("kv_persist");
 
     {
@@ -138,7 +139,7 @@ fn nvk2_storage_persistence_atomic_batch_rollback_prefix_scan_and_compaction() {
         let stats = backend.compact("app_state").unwrap();
         assert_eq!(stats.live_keys, 5);
         assert!(stats.bytes_after < stats.bytes_before);
-        assert!(!root.join("app_state.nvk2.compact.tmp").exists());
+        assert!(!root.join(format!("app_state.{STORAGE_WAL_FILE_EXT}.compact.tmp")).exists());
 
         // Write AFTER compaction and verify persistence on reopen.
         backend
@@ -147,8 +148,8 @@ fn nvk2_storage_persistence_atomic_batch_rollback_prefix_scan_and_compaction() {
         backend.delete("app_state", b"user:05").unwrap();
     }
 
-    let raw = fs::read(root.join("app_state.nvk2")).unwrap();
-    assert_eq!(&raw[0..4], &NVK2_MAGIC);
+    let raw = fs::read(root.join(format!("app_state.{STORAGE_WAL_FILE_EXT}"))).unwrap();
+    assert_eq!(&raw[0..STORAGE_WAL_MAGIC.len()], &STORAGE_WAL_MAGIC);
 
     {
         let native = NativeStorage::with_root_dir(&root);
@@ -171,9 +172,9 @@ fn nvk2_storage_persistence_atomic_batch_rollback_prefix_scan_and_compaction() {
 }
 
 #[test]
-fn nvk2_crash_recovery_torn_tail_mid_log_corruption_and_valid_wal_fuzz() {
+fn wal_crash_recovery_torn_tail_mid_log_corruption_and_valid_wal_fuzz() {
     let root = unique_temp_dir("kv_crash");
-    let log_path = root.join("wal.nvk2");
+    let log_path = root.join(format!("wal.{STORAGE_WAL_FILE_EXT}"));
 
     {
         let mut store = KvStore::open(&log_path).unwrap();
@@ -245,9 +246,9 @@ fn nvk2_crash_recovery_torn_tail_mid_log_corruption_and_valid_wal_fuzz() {
         mid_store.put(b"r3", b"third").unwrap();
         let good = mid_store.memory_log_bytes().unwrap().to_vec();
 
-        // 1. Corrupt payload byte in record 1 (after 16B header + 16B record header).
+        // 1. Corrupt payload byte in record 1 (after 32B header + 16B record header).
         let mut bad_mid_crc = good.clone();
-        bad_mid_crc[16 + 16 + 4] ^= 0x01;
+        bad_mid_crc[STORAGE_WAL_HEADER_LEN + 16 + 4] ^= 0x01;
         assert!(
             matches!(
                 KvStore::open_from_memory_log(bad_mid_crc),
@@ -256,9 +257,10 @@ fn nvk2_crash_recovery_torn_tail_mid_log_corruption_and_valid_wal_fuzz() {
             "mid-log checksum corruption must error instead of truncating committed records"
         );
 
-        // 2. Corrupt payload_len in record 1 so it claims to extend past EOF before trailing NKCM.
+        // 2. Corrupt payload_len in record 1 so it claims to extend past EOF before committed tail.
         let mut bad_mid_len = good.clone();
-        bad_mid_len[16 + 12..16 + 16].copy_from_slice(&999_999u32.to_le_bytes());
+        bad_mid_len[STORAGE_WAL_HEADER_LEN + 12..STORAGE_WAL_HEADER_LEN + 16]
+            .copy_from_slice(&999_999u32.to_le_bytes());
         assert!(
             matches!(
                 KvStore::open_from_memory_log(bad_mid_len),
@@ -269,32 +271,32 @@ fn nvk2_crash_recovery_torn_tail_mid_log_corruption_and_valid_wal_fuzz() {
 
         // 3. Non-zero header reserved bytes (even with recomputed header CRC) must error.
         let mut bad_hdr_res = good.clone();
-        bad_hdr_res[6] = 1;
-        let crc = nve_hash::xxh64(&bad_hdr_res[0..8], 0);
-        bad_hdr_res[8..16].copy_from_slice(&crc.to_le_bytes());
+        bad_hdr_res[18] = 1;
+        let crc = nve_hash::xxh64(&bad_hdr_res[0..24], 0);
+        bad_hdr_res[24..32].copy_from_slice(&crc.to_le_bytes());
         assert!(matches!(
             KvStore::open_from_memory_log(bad_hdr_res),
             Err(StorageError::Corrupt(_))
         ));
 
-        // 4. Non-zero record reserved byte with valid CRC + NKCM must error.
+        // 4. Non-zero record reserved byte with valid CRC + commit marker must error.
         let mut bad_rec_res = good;
-        bad_rec_res[16 + 1] = 0x55;
-        // Record 1: 16B hdr + (4+2 + 4+5 = 15B payload) => payload_end = 16 + 16 + 15 = 47.
-        let rec1_crc = nve_hash::xxh64(&bad_rec_res[16..47], 0);
-        bad_rec_res[47..55].copy_from_slice(&rec1_crc.to_le_bytes());
+        bad_rec_res[STORAGE_WAL_HEADER_LEN + 1] = 0x55;
+        // Record 1: 32B file hdr + 16B rec hdr + (4+2 + 4+5 = 15B payload) => payload_end = 63.
+        let payload_end = STORAGE_WAL_HEADER_LEN + 16 + 15;
+        let rec1_crc = nve_hash::xxh64(&bad_rec_res[STORAGE_WAL_HEADER_LEN..payload_end], 0);
+        bad_rec_res[payload_end..payload_end + 8].copy_from_slice(&rec1_crc.to_le_bytes());
         assert!(matches!(
             KvStore::open_from_memory_log(bad_rec_res),
             Err(StorageError::Corrupt(_))
         ));
     }
 
-    let bad_hdr_path = root.join("bad_hdr.nvk2");
-    fs::write(
-        &bad_hdr_path,
-        b"NOPE\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
-    )
-    .unwrap();
+    let bad_hdr_path = root.join(format!("bad_hdr.{STORAGE_WAL_FILE_EXT}"));
+    let mut bad_hdr = [0u8; STORAGE_WAL_HEADER_LEN];
+    bad_hdr[0..4].copy_from_slice(b"NOPE");
+    bad_hdr[16] = 1;
+    fs::write(&bad_hdr_path, bad_hdr).unwrap();
     assert!(matches!(
         KvStore::open(&bad_hdr_path),
         Err(StorageError::Corrupt(_))
@@ -312,34 +314,46 @@ fn nvk2_crash_recovery_torn_tail_mid_log_corruption_and_valid_wal_fuzz() {
     assert_eq!(recovered.get(b"m1"), Ok(Some(b"one".to_vec())));
     assert_eq!(recovered.get_ref(b"m1"), Ok(Some(b"one".as_slice())));
 
-    // Torn-tail recovery when torn final record's key/value contains `b"NKCM"` MUST recover cleanly
-    // (both short <28B fragments and mid-payload truncations past the record header).
+    // Torn-tail recovery when torn final record's key/value literally contains
+    // `STORAGE_WAL_COMMIT_MARKER` MUST recover cleanly (both short <40B fragments and
+    // mid-payload truncations past the record header).
     {
-        let mut nkcm_store = KvStore::in_memory();
-        nkcm_store.put(b"committed", b"NKCM-inside-committed-val").unwrap();
-        let committed_len = nkcm_store.log_bytes() as usize;
-        nkcm_store
-            .put(b"NKCM-key", b"prefix-NKCM-middle-NKCM-suffix")
-            .unwrap();
-        let full_log = nkcm_store.memory_log_bytes().unwrap().to_vec();
+        let mut marker_val = Vec::from(&b"before-"[..]);
+        marker_val.extend_from_slice(&STORAGE_WAL_COMMIT_MARKER);
+        marker_val.extend_from_slice(b"-after");
+        let mut torn_key = Vec::from(&STORAGE_WAL_COMMIT_MARKER[..]);
+        torn_key.extend_from_slice(b"-key");
+        let mut torn_val = Vec::from(&b"prefix-"[..]);
+        torn_val.extend_from_slice(&STORAGE_WAL_COMMIT_MARKER);
+        torn_val.extend_from_slice(b"-mid-");
+        torn_val.extend_from_slice(&STORAGE_WAL_COMMIT_MARKER);
+        torn_val.extend_from_slice(b"-suffix");
+
+        let mut marker_store = KvStore::in_memory();
+        marker_store.put(b"committed", &marker_val).unwrap();
+        let committed_len = marker_store.log_bytes() as usize;
+        marker_store.put(&torn_key, &torn_val).unwrap();
+        let full_log = marker_store.memory_log_bytes().unwrap().to_vec();
 
         // Cut every possible torn-tail point inside the second record (from +1 to full_len - 1),
-        // including cuts that include `b"NKCM"` in both `< 28 B` and `>= 28 B` torn tails.
+        // including cuts that include the commit marker in both `< 40 B` and `>= 40 B` torn tails.
         for cut in (committed_len + 1)..full_log.len() {
             let torn = full_log[..cut].to_vec();
             let rec = KvStore::open_from_memory_log(torn).unwrap_or_else(|e| {
-                panic!("torn final record containing NKCM cut at {cut} must recover, got {e:?}")
+                panic!(
+                    "torn final record containing commit marker cut at {cut} must recover, got {e:?}"
+                )
             });
             assert!(rec.open_info().recovered_torn_tail);
             assert_eq!(rec.log_bytes() as usize, committed_len);
             assert_eq!(
                 rec.get_ref(b"committed").unwrap(),
-                Some(b"NKCM-inside-committed-val".as_slice())
+                Some(marker_val.as_slice())
             );
-            assert_eq!(rec.get_ref(b"NKCM-key").unwrap(), None);
+            assert_eq!(rec.get_ref(&torn_key).unwrap(), None);
         }
 
-        // Also test a mid-log record whose NKCM marker is corrupted while followed by a genuinely
+        // Also test a mid-log record whose commit marker is corrupted while followed by a genuinely
         // committed record -> MUST still return Err(StorageError::Corrupt).
         let mut mid_bad_marker = full_log;
         mid_bad_marker[committed_len - 1] ^= 0xFF;
@@ -363,7 +377,7 @@ fn nvk2_crash_recovery_torn_tail_mid_log_corruption_and_valid_wal_fuzz() {
             buf.extend_from_slice(payload);
             let crc = nve_hash::xxh64(&buf[start..], 0);
             buf.extend_from_slice(&crc.to_le_bytes());
-            buf.extend_from_slice(&nve_storage::NVK2_COMMIT_MARKER);
+            buf.extend_from_slice(&STORAGE_WAL_COMMIT_MARKER);
             buf
         };
         // KIND_PUT with empty key (`len=0`, value=`b"v"`).
@@ -389,8 +403,8 @@ fn nvk2_crash_recovery_torn_tail_mid_log_corruption_and_valid_wal_fuzz() {
     // Compaction failure (blocked temp path) leaves the live disk handle usable and uncorrupted.
     {
         let compact_dir = unique_temp_dir("kv_compact_fail");
-        let db_path = compact_dir.join("db.nvk2");
-        let tmp_blocker = compact_dir.join("db.nvk2.compact.tmp");
+        let db_path = compact_dir.join(format!("db.{STORAGE_WAL_FILE_EXT}"));
+        let tmp_blocker = compact_dir.join(format!("db.{STORAGE_WAL_FILE_EXT}.compact.tmp"));
         let mut store = KvStore::open(&db_path).unwrap();
         store.put(b"a", b"1").unwrap();
         fs::create_dir_all(&tmp_blocker).unwrap();
@@ -413,7 +427,7 @@ fn nvk2_crash_recovery_torn_tail_mid_log_corruption_and_valid_wal_fuzz() {
         Some(large_val.as_slice())
     );
 
-    // Deterministic WAL replay fuzzing mutating a REAL valid-NVK2-header WAL (PUT, DELETE, BATCH)
+    // Deterministic WAL replay fuzzing mutating a REAL valid-header WAL (PUT, DELETE, BATCH)
     // plus random truncations/bitflips never panics and preserves roundtrip consistency.
     let mut seed_store = KvStore::in_memory();
     seed_store.put(b"a", b"111").unwrap();
@@ -440,8 +454,8 @@ fn nvk2_crash_recovery_torn_tail_mid_log_corruption_and_valid_wal_fuzz() {
         seed
     };
 
-    // Every prefix truncation past the 16B header must replay cleanly without panic.
-    for cut in 16..=valid_wal.len() {
+    // Every prefix truncation past the 32B header must replay cleanly without panic.
+    for cut in STORAGE_WAL_HEADER_LEN..=valid_wal.len() {
         let mut slice = valid_wal[..cut].to_vec();
         let res = KvStore::open_from_memory_log(slice.clone());
         if let Ok(replayed) = res {
@@ -465,13 +479,14 @@ fn nvk2_crash_recovery_torn_tail_mid_log_corruption_and_valid_wal_fuzz() {
             let mut mutated = valid_wal.clone();
             let flips = 1 + ((next_u64() as usize) % 3);
             for _ in 0..flips {
-                // Keep NVK2 header intact on most rounds so record/batch decoding is stressed.
-                let start = if i % 4 == 1 { 0 } else { 16 };
+                // Keep WAL header intact on most rounds so record/batch decoding is stressed.
+                let start = if i % 4 == 1 { 0 } else { STORAGE_WAL_HEADER_LEN };
                 let idx = start + ((next_u64() as usize) % (mutated.len() - start));
                 mutated[idx] ^= (next_u64() as u8) | 1;
             }
             if i % 4 == 3 {
-                let cut = 16 + ((next_u64() as usize) % (mutated.len() - 15));
+                let cut = STORAGE_WAL_HEADER_LEN
+                    + ((next_u64() as usize) % (mutated.len() - STORAGE_WAL_HEADER_LEN + 1));
                 mutated.truncate(cut);
             }
             mutated
@@ -483,7 +498,7 @@ fn nvk2_crash_recovery_torn_tail_mid_log_corruption_and_valid_wal_fuzz() {
 }
 
 #[test]
-fn nvk2_limits_windows_reserved_namespaces_and_multithreaded_access() {
+fn wal_limits_windows_reserved_namespaces_and_multithreaded_access() {
     let root = unique_temp_dir("kv_limits");
     let native = Arc::new(NativeStorage::with_root_dir(&root));
     let memory = Arc::new(MemoryStorage::new());

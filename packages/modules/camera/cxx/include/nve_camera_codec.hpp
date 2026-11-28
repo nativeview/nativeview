@@ -84,7 +84,7 @@ inline std::optional<CameraPixelFormat> camera_pixel_format_from_u32(uint32_t v)
 }
 
 // =============================================================================
-// CameraPreviewProps (`NVNP`), CameraPreviewCommand (`NVNC`), NVCF Descriptor
+// CameraPreviewProps (`NVE_VIEW_PROPS`), CameraPreviewCommand (`NVE_VIEW_COMMAND`), NVCF Descriptor
 // =============================================================================
 
 struct CameraPreviewProps {
@@ -243,7 +243,7 @@ inline bool valid_zoom(float z) noexcept { return std::isfinite(z) && z > 0.0f; 
 inline bool valid_unit_coord(float c) noexcept { return std::isfinite(c) && c >= 0.0f && c <= 1.0f; }
 inline bool valid_rotation(uint16_t deg) noexcept { return deg == 0u || deg == 90u || deg == 180u || deg == 270u; }
 
-inline NativeViewCodecError require_cmd_u32(const NvncDecoder& dec, size_t idx, uint32_t& out) noexcept {
+inline NativeViewCodecError require_cmd_u32(const NativeViewCommandDecoder& dec, size_t idx, uint32_t& out) noexcept {
   const auto v = dec.arg(idx);
   if (!v) return NativeViewCodecError::MissingArg;
   const auto n = v->as_u32();
@@ -255,7 +255,7 @@ inline NativeViewCodecError require_cmd_u32(const NvncDecoder& dec, size_t idx, 
 } // namespace camera_detail
 
 // =============================================================================
-// NVNP / NVNC / NVCF Binary Codecs
+// Native-View Props / Command / NVCF Binary Codecs
 // =============================================================================
 
 inline NativeViewCodecError validate_camera_props(const CameraPreviewProps& p) noexcept {
@@ -270,9 +270,10 @@ inline NativeViewCodecError validate_camera_props(const CameraPreviewProps& p) n
 inline NativeViewCodecError encode_camera_props(const CameraPreviewProps& p, std::vector<uint8_t>& out) {
   if (auto err = validate_camera_props(p); err != NativeViewCodecError::Ok) return err;
   out.clear();
-  out.reserve(96u);
+  out.reserve(112u);
   out.insert(out.end(), kNativePropsMagic.begin(), kNativePropsMagic.end());
   out.push_back(kNativePropsVersion);
+  out.push_back(0u); // reserved
   camera_detail::append_u16_le(out, 10u);
 
   auto field_hdr = [&](uint16_t id, NativeValueTag tag) {
@@ -308,8 +309,8 @@ inline NativeViewCodecError encode_camera_props(const CameraPreviewProps& p, std
 }
 
 inline NativeViewCodecError decode_camera_props(std::span<const uint8_t> bytes, CameraPreviewProps& out) {
-  NvnpDecoder dec{};
-  if (auto err = NvnpDecoder::parse(bytes, dec); err != NativeViewCodecError::Ok) return err;
+  NativeViewPropsDecoder dec{};
+  if (auto err = NativeViewPropsDecoder::parse(bytes, dec); err != NativeViewCodecError::Ok) return err;
   CameraPreviewProps p{};
   const auto dev = dec.find(CameraPreviewProps::kFieldDeviceId);
   if (!dev) return NativeViewCodecError::MissingField;
@@ -341,35 +342,41 @@ inline NativeViewCodecError decode_camera_props(std::span<const uint8_t> bytes, 
 
 inline NativeViewCodecError encode_camera_command(const CameraPreviewCommand& cmd, std::vector<uint8_t>& out) {
   out.clear();
-  out.reserve(32u);
-  out.insert(out.end(), kNativeCmdMagic.begin(), kNativeCmdMagic.end());
-  out.push_back(kNativeCmdVersion);
-  camera_detail::append_u16_le(out, static_cast<uint16_t>(cmd.kind));
+  auto write_header = [&](uint8_t argc) {
+    out.reserve(48u);
+    out.insert(out.end(), kNativeCmdMagic.begin(), kNativeCmdMagic.end());
+    out.push_back(kNativeCmdVersion);
+    out.push_back(argc);
+    camera_detail::append_u16_le(out, static_cast<uint16_t>(cmd.kind));
+  };
   switch (cmd.kind) {
     case CameraCommandKind::SwitchFacing:
-      out.push_back(1u); out.push_back(static_cast<uint8_t>(NativeValueTag::U32));
+      write_header(1u);
+      out.push_back(static_cast<uint8_t>(NativeValueTag::U32));
       camera_detail::append_u32_le(out, static_cast<uint32_t>(cmd.facing));
       return NativeViewCodecError::Ok;
     case CameraCommandKind::SetTorch:
-      out.push_back(1u); out.push_back(static_cast<uint8_t>(NativeValueTag::U32));
+      write_header(1u);
+      out.push_back(static_cast<uint8_t>(NativeValueTag::U32));
       camera_detail::append_u32_le(out, static_cast<uint32_t>(cmd.torch));
       return NativeViewCodecError::Ok;
     case CameraCommandKind::SetZoom:
       if (!camera_detail::valid_zoom(cmd.zoom)) return NativeViewCodecError::TypeMismatch;
-      out.push_back(1u); out.push_back(static_cast<uint8_t>(NativeValueTag::F32));
+      write_header(1u);
+      out.push_back(static_cast<uint8_t>(NativeValueTag::F32));
       camera_detail::append_f32_le(out, cmd.zoom);
       return NativeViewCodecError::Ok;
     case CameraCommandKind::FocusPoint:
       if (!camera_detail::valid_unit_coord(cmd.focus_x) || !camera_detail::valid_unit_coord(cmd.focus_y)) {
         return NativeViewCodecError::TypeMismatch;
       }
-      out.push_back(2u);
+      write_header(2u);
       out.push_back(static_cast<uint8_t>(NativeValueTag::F32)); camera_detail::append_f32_le(out, cmd.focus_x);
       out.push_back(static_cast<uint8_t>(NativeValueTag::F32)); camera_detail::append_f32_le(out, cmd.focus_y);
       return NativeViewCodecError::Ok;
     case CameraCommandKind::CapturePhoto:
       if (cmd.quality > 100u || cmd.flash > 2u) return NativeViewCodecError::InvalidEnum;
-      out.push_back(2u);
+      write_header(2u);
       out.push_back(static_cast<uint8_t>(NativeValueTag::U32)); camera_detail::append_u32_le(out, cmd.quality);
       out.push_back(static_cast<uint8_t>(NativeValueTag::U32)); camera_detail::append_u32_le(out, cmd.flash);
       return NativeViewCodecError::Ok;
@@ -377,19 +384,20 @@ inline NativeViewCodecError encode_camera_command(const CameraPreviewCommand& cm
       if (!nve_utf8_valid(reinterpret_cast<const uint8_t*>(cmd.output_path.data()), cmd.output_path.size())) {
         return NativeViewCodecError::InvalidUtf8;
       }
-      out.push_back(1u); out.push_back(static_cast<uint8_t>(NativeValueTag::Str));
+      write_header(1u);
+      out.push_back(static_cast<uint8_t>(NativeValueTag::Str));
       camera_detail::append_str(out, cmd.output_path);
       return NativeViewCodecError::Ok;
     case CameraCommandKind::StopRecording:
-      out.push_back(0u);
+      write_header(0u);
       return NativeViewCodecError::Ok;
   }
   return NativeViewCodecError::UnknownCommandOpcode;
 }
 
 inline NativeViewCodecError decode_camera_command(std::span<const uint8_t> bytes, CameraPreviewCommand& out) {
-  NvncDecoder dec{};
-  if (auto err = NvncDecoder::parse(bytes, dec); err != NativeViewCodecError::Ok) return err;
+  NativeViewCommandDecoder dec{};
+  if (auto err = NativeViewCommandDecoder::parse(bytes, dec); err != NativeViewCodecError::Ok) return err;
   switch (dec.opcode()) {
     case static_cast<uint16_t>(CameraCommandKind::SwitchFacing): {
       if (dec.arg_count() != 1u) return NativeViewCodecError::UnexpectedArgCount;

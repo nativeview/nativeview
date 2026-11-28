@@ -51,7 +51,7 @@ enum class NveCameraPixelFormat(val wireCode: Int, val bytesPerPrimarySample: Lo
     }
 }
 
-/** Declarative `CameraPreview` props (`NVNP`) matching `CameraPreviewProps` in Rust. */
+/** Declarative `CameraPreview` props (`NVE_VIEW_PROPS`) matching `CameraPreviewProps` in C++. */
 data class NveCameraPreviewProps(
     val deviceId: String? = null,
     val facing: NveCameraFacing = NveCameraFacing.BACK,
@@ -70,7 +70,7 @@ data class NveCameraPreviewProps(
     }
 }
 
-/** Typed imperative `CameraPreview` commands (`NVNC`) matching `CameraPreviewCommand` in Rust. */
+/** Typed imperative `CameraPreview` commands (`NVE_VIEW_COMMAND`) matching `CameraPreviewCommand` in C++. */
 sealed interface NveCameraCommand {
     val opcode: Int
     val commandName: String
@@ -155,16 +155,16 @@ sealed class NveCameraCodecException(message: String) : IllegalArgumentException
 }
 
 /**
- * Pure-Kotlin binary `NVNP` / `NVNC` / `NVCF` codec matching
- * `packages/core/interop/src/native_view/{wire,codec,camera}.rs` byte-for-byte.
+ * Pure-Kotlin binary `NVE_VIEW_PROPS` / `NVE_VIEW_COMMAND` / `NVCF` codec matching
+ * `packages/modules/camera/cxx/include/nve_camera_codec.hpp` byte-for-byte.
  */
 object NveCameraCodec {
     const val KIND: String = "nve.camera.preview"
-    const val NVNP_VERSION: Int = 1
-    const val NVNP_HEADER_SIZE: Int = 7
+    const val PROPS_VERSION: Int = 1
+    const val PROPS_HEADER_SIZE: Int = 20
     const val MAX_PROP_FIELDS: Int = 1024
-    const val NVNC_VERSION: Int = 1
-    const val NVNC_HEADER_SIZE: Int = 8
+    const val COMMAND_VERSION: Int = 1
+    const val COMMAND_HEADER_SIZE: Int = 20
     const val MAX_CMD_ARGS: Int = 64
     const val NVCF_VERSION: Int = 1
     const val NVCF_SIZE: Int = 40
@@ -191,8 +191,8 @@ object NveCameraCodec {
     private const val TAG_STR = 7
     private const val TAG_BYTES = 8
 
-    private val MAGIC_NVNP = "NVNP".toByteArray(StandardCharsets.US_ASCII)
-    private val MAGIC_NVNC = "NVNC".toByteArray(StandardCharsets.US_ASCII)
+    private val MAGIC_VIEW_PROPS = "NVE_VIEW_PROPS\u0000\u0000".toByteArray(StandardCharsets.US_ASCII)
+    private val MAGIC_VIEW_COMMAND = "NVE_VIEW_COMMAND".toByteArray(StandardCharsets.US_ASCII)
     private val MAGIC_NVCF = "NVCF".toByteArray(StandardCharsets.US_ASCII)
 
     private sealed interface WireValue {
@@ -209,8 +209,8 @@ object NveCameraCodec {
 
     fun encodeProps(props: NveCameraPreviewProps): ByteArray {
         props.validate()
-        val out = ByteArrayOutputStream(96)
-        out.write(MAGIC_NVNP); out.write(NVNP_VERSION); writeU16Le(out, 10)
+        val out = ByteArrayOutputStream(112)
+        out.write(MAGIC_VIEW_PROPS); out.write(PROPS_VERSION); out.write(0); writeU16Le(out, 10)
         if (props.deviceId == null) {
             writeFieldHdr(out, FIELD_DEVICE_ID, TAG_NULL)
         } else {
@@ -229,12 +229,14 @@ object NveCameraCodec {
     }
 
     fun decodeProps(bytes: ByteArray): NveCameraPreviewProps {
-        if (bytes.size < NVNP_HEADER_SIZE) throw NveCameraCodecException.Truncated("NVNP header")
-        checkMagic(bytes, MAGIC_NVNP)
-        val version = bytes[4].toInt() and 0xFF
-        if (version != NVNP_VERSION) throw NveCameraCodecException.UnsupportedVersion(version)
+        if (bytes.size < PROPS_HEADER_SIZE) throw NveCameraCodecException.Truncated("native-view props header")
+        checkMagic(bytes, MAGIC_VIEW_PROPS)
+        val version = bytes[16].toInt() and 0xFF
+        if (version != PROPS_VERSION) throw NveCameraCodecException.UnsupportedVersion(version)
+        val reserved = bytes[17].toInt() and 0xFF
+        if (reserved != 0) throw NveCameraCodecException.InvalidEnum("PropsReserved", reserved)
 
-        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply { position(5) }
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply { position(18) }
         val count = buf.short.toInt() and 0xFFFF
         if (count > MAX_PROP_FIELDS) throw NveCameraCodecException.TooManyFields(count)
         if (count > buf.remaining() / 3) throw NveCameraCodecException.Truncated("field count")
@@ -273,48 +275,50 @@ object NveCameraCodec {
     }
 
     fun encodeCommand(command: NveCameraCommand): ByteArray {
-        val out = ByteArrayOutputStream(32)
-        out.write(MAGIC_NVNC); out.write(NVNC_VERSION); writeU16Le(out, command.opcode)
+        val out = ByteArrayOutputStream(48)
+        fun writeCmdHeader(argCount: Int) {
+            out.write(MAGIC_VIEW_COMMAND); out.write(COMMAND_VERSION); out.write(argCount); writeU16Le(out, command.opcode)
+        }
         when (command) {
             is NveCameraCommand.SwitchFacing -> {
-                out.write(1); out.write(TAG_U32); writeI32Le(out, command.facing.wireCode)
+                writeCmdHeader(1); out.write(TAG_U32); writeI32Le(out, command.facing.wireCode)
             }
             is NveCameraCommand.SetTorch -> {
-                out.write(1); out.write(TAG_U32); writeI32Le(out, command.mode.wireCode)
+                writeCmdHeader(1); out.write(TAG_U32); writeI32Le(out, command.mode.wireCode)
             }
             is NveCameraCommand.SetZoom -> {
                 validateZoom(command.zoom)
-                out.write(1); out.write(TAG_F32); writeI32Le(out, command.zoom.toRawBits())
+                writeCmdHeader(1); out.write(TAG_F32); writeI32Le(out, command.zoom.toRawBits())
             }
             is NveCameraCommand.FocusPoint -> {
                 validateUnitCoord(command.x, "focus_point.x"); validateUnitCoord(command.y, "focus_point.y")
-                out.write(2)
+                writeCmdHeader(2)
                 out.write(TAG_F32); writeI32Le(out, command.x.toRawBits())
                 out.write(TAG_F32); writeI32Le(out, command.y.toRawBits())
             }
             is NveCameraCommand.CapturePhoto -> {
                 validateQuality(command.quality); validateFlash(command.flash)
-                out.write(2)
+                writeCmdHeader(2)
                 out.write(TAG_U32); writeI32Le(out, command.quality)
                 out.write(TAG_U32); writeI32Le(out, command.flash)
             }
             is NveCameraCommand.StartRecording -> {
-                out.write(1); out.write(TAG_STR); writeUtf8(out, command.outputPath)
+                writeCmdHeader(1); out.write(TAG_STR); writeUtf8(out, command.outputPath)
             }
-            NveCameraCommand.StopRecording -> out.write(0)
+            NveCameraCommand.StopRecording -> writeCmdHeader(0)
         }
         return out.toByteArray()
     }
 
     fun decodeCommand(bytes: ByteArray): NveCameraCommand {
-        if (bytes.size < NVNC_HEADER_SIZE) throw NveCameraCodecException.Truncated("NVNC header")
-        checkMagic(bytes, MAGIC_NVNC)
-        val version = bytes[4].toInt() and 0xFF
-        if (version != NVNC_VERSION) throw NveCameraCodecException.UnsupportedVersion(version)
+        if (bytes.size < COMMAND_HEADER_SIZE) throw NveCameraCodecException.Truncated("native-view command header")
+        checkMagic(bytes, MAGIC_VIEW_COMMAND)
+        val version = bytes[16].toInt() and 0xFF
+        if (version != COMMAND_VERSION) throw NveCameraCodecException.UnsupportedVersion(version)
+        val argCount = bytes[17].toInt() and 0xFF
 
-        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply { position(5) }
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply { position(18) }
         val opcode = buf.short.toInt() and 0xFFFF
-        val argCount = buf.get().toInt() and 0xFF
         if (argCount > MAX_CMD_ARGS) throw NveCameraCodecException.TooManyFields(argCount)
         if (argCount > buf.remaining()) throw NveCameraCodecException.Truncated("arg count")
 
@@ -419,9 +423,11 @@ object NveCameraCodec {
     }
 
     private fun checkMagic(bytes: ByteArray, expected: ByteArray) {
-        for (i in 0 until 4) {
+        for (i in expected.indices) {
             if (bytes[i] != expected[i]) {
-                throw NveCameraCodecException.InvalidMagic(String(bytes, 0, 4, StandardCharsets.ISO_8859_1))
+                throw NveCameraCodecException.InvalidMagic(
+                    String(bytes, 0, expected.size, StandardCharsets.ISO_8859_1),
+                )
             }
         }
     }

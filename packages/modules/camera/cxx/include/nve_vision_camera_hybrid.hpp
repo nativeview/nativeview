@@ -86,16 +86,16 @@ class HybridCameraSession final : public nve::nitro::HybridObject, private nve::
     return backend_->apply_props(props);
   }
 
-  nve::NativeViewCodecError apply_encoded_props(std::span<const uint8_t> nvnp_bytes) {
+  nve::NativeViewCodecError apply_encoded_props(std::span<const uint8_t> props_bytes) {
     std::lock_guard<std::mutex> lock(mu_);
     if (is_disposed() || !backend_) return nve::NativeViewCodecError::InvalidEnum;
-    return backend_->apply_encoded_props(nvnp_bytes);
+    return backend_->apply_encoded_props(props_bytes);
   }
 
-  nve::NativeViewCodecError dispatch_encoded_command(std::span<const uint8_t> nvnc_bytes) {
+  nve::NativeViewCodecError dispatch_encoded_command(std::span<const uint8_t> cmd_bytes) {
     std::lock_guard<std::mutex> lock(mu_);
     if (is_disposed() || !backend_) return nve::NativeViewCodecError::InvalidEnum;
-    return backend_->dispatch_encoded_command(nvnc_bytes);
+    return backend_->dispatch_encoded_command(cmd_bytes);
   }
 
   bool start() {
@@ -222,22 +222,22 @@ class HybridCameraSession final : public nve::nitro::HybridObject, private nve::
       std::span<const nve::nitro::NitroVariant> args) override {
     if (is_disposed()) return nve::nitro::NitroVariant::from_error("SESSION_DISPOSED");
     if (method == "applyProps") {
-      if (args.empty()) return nve::nitro::NitroVariant::from_error("MISSING_NVNP_BYTES");
+      if (args.empty()) return nve::nitro::NitroVariant::from_error("MISSING_PROPS_BYTES");
       auto ab = args[0].as_array_buffer();
       if (!ab) return nve::nitro::NitroVariant::from_error("EXPECTED_ARRAY_BUFFER");
       const auto err = apply_encoded_props(ab->span());
       return err == nve::NativeViewCodecError::Ok
                  ? nve::nitro::NitroVariant::from_bool(true)
-                 : nve::nitro::NitroVariant::from_error("NVNP_APPLY_FAILED");
+                 : nve::nitro::NitroVariant::from_error("PROPS_APPLY_FAILED");
     }
     if (method == "dispatchCommand") {
-      if (args.empty()) return nve::nitro::NitroVariant::from_error("MISSING_NVNC_BYTES");
+      if (args.empty()) return nve::nitro::NitroVariant::from_error("MISSING_COMMAND_BYTES");
       auto ab = args[0].as_array_buffer();
       if (!ab) return nve::nitro::NitroVariant::from_error("EXPECTED_ARRAY_BUFFER");
       const auto err = dispatch_encoded_command(ab->span());
       return err == nve::NativeViewCodecError::Ok
                  ? nve::nitro::NitroVariant::from_bool(true)
-                 : nve::nitro::NitroVariant::from_error("NVNC_DISPATCH_FAILED");
+                 : nve::nitro::NitroVariant::from_error("COMMAND_DISPATCH_FAILED");
     }
     if (method == "start") {
       return nve::nitro::NitroVariant::from_bool(start());

@@ -1,7 +1,7 @@
 {
   "name": "@nve/camera",
   "version": "0.1.0",
-  "description": "Optional React Native VisionCamera v5 adapter and typed CameraPreview binary codec (NVNP/NVNC/NVCF) for NVE.",
+  "description": "Optional React Native VisionCamera v5 adapter and typed CameraPreview binary codec (NVE_VIEW_PROPS/NVE_VIEW_COMMAND/NVCF) for NVE.",
   "license": "MIT",
   "sideEffects": false,
   "main": "./src/index.ts",

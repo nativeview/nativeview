@@ -1,4 +1,4 @@
-//! `NVK2` append-only WAL wire framing, streaming compaction writer, and crash-safe replay
+//! Append-only storage WAL wire framing, streaming compaction writer, and crash-safe replay
 //! distinguishing genuine torn tails at EOF from mid-log corruption.
 
 use std::collections::BTreeMap;
@@ -9,28 +9,32 @@ use nve_hash::xxh64;
 
 use crate::{validate_key, validate_value, StorageError, MAX_BATCH_OPS, MAX_KEY_LEN, MAX_VALUE_LEN};
 
-/// File magic for the crash-safe append-only KV log.
-pub const NVK2_MAGIC: [u8; 4] = *b"NVK2";
-/// Current binary log wire version.
-pub const NVK2_VERSION: u16 = 1;
-/// Atomic record commit marker placed after the per-record XXH64 checksum.
-pub const NVK2_COMMIT_MARKER: [u8; 4] = *b"NKCM";
+/// File magic for the crash-safe append-only storage WAL (`16` bytes, 8-byte aligned).
+pub const STORAGE_WAL_MAGIC: [u8; 16] = *b"NVE_STORAGE_WAL\0";
+/// Current storage WAL binary wire version.
+pub const STORAGE_WAL_VERSION: u16 = 1;
+/// Atomic record commit marker placed after the per-record XXH64 checksum (`16` bytes).
+pub const STORAGE_WAL_COMMIT_MARKER: [u8; 16] = *b"NVE_WAL_COMMIT\0\0";
+/// Fixed 32-byte 8-byte-aligned WAL file header:
+/// `[0..16]` magic, `[16..18]` version (LE), `[18..24]` reserved zero bytes, `[24..32]` XXH64.
+pub const STORAGE_WAL_HEADER_LEN: usize = 32;
+/// Canonical on-disk file extension for namespaced storage WAL files.
+pub const STORAGE_WAL_FILE_EXT: &str = "nve-wal";
 
-pub(crate) const HEADER_LEN: usize = 16;
 pub(crate) const RECORD_HEADER_LEN: usize = 16;
-pub(crate) const RECORD_TRAILER_LEN: usize = 12;
+pub(crate) const RECORD_TRAILER_LEN: usize = 8 + STORAGE_WAL_COMMIT_MARKER.len();
 const MIN_RECORD_LEN: usize = RECORD_HEADER_LEN + RECORD_TRAILER_LEN;
 
 pub(crate) const KIND_PUT: u8 = 1;
 pub(crate) const KIND_DELETE: u8 = 2;
 pub(crate) const KIND_BATCH: u8 = 3;
 
-pub(crate) fn encode_file_header() -> [u8; HEADER_LEN] {
-    let mut hdr = [0u8; HEADER_LEN];
-    hdr[0..4].copy_from_slice(&NVK2_MAGIC);
-    hdr[4..6].copy_from_slice(&NVK2_VERSION.to_le_bytes());
-    let checksum = xxh64(&hdr[0..8], 0);
-    hdr[8..16].copy_from_slice(&checksum.to_le_bytes());
+pub(crate) fn encode_file_header() -> [u8; STORAGE_WAL_HEADER_LEN] {
+    let mut hdr = [0u8; STORAGE_WAL_HEADER_LEN];
+    hdr[0..16].copy_from_slice(&STORAGE_WAL_MAGIC);
+    hdr[16..18].copy_from_slice(&STORAGE_WAL_VERSION.to_le_bytes());
+    let checksum = xxh64(&hdr[0..24], 0);
+    hdr[24..32].copy_from_slice(&checksum.to_le_bytes());
     hdr
 }
 
@@ -47,16 +51,17 @@ pub(crate) fn encode_record_frame_into(
         w.write_u8(kind);
         w.write_raw(&[0u8; 3]);
         w.write_u64(seq_no);
-        w.write_bytes(payload)
-            .map_err(|_| StorageError::InvalidArg("NVK2 record payload exceeds u32::MAX".into()))?;
+        w.write_bytes(payload).map_err(|_| {
+            StorageError::InvalidArg("storage WAL record payload exceeds u32::MAX".into())
+        })?;
         let checksum = xxh64(w.as_slice(), 0);
         w.write_u64(checksum);
-        w.write_raw(&NVK2_COMMIT_MARKER);
+        w.write_raw(&STORAGE_WAL_COMMIT_MARKER);
         Ok(())
     })
 }
 
-/// Streams a freshly compacted `NVK2` image directly into `writer` using a single reused scratch
+/// Streams a freshly compacted storage WAL image directly into `writer` using a single reused scratch
 /// buffer (zero full-database `Vec<u8>` amplification), returning `(next_seq, bytes_written)`.
 pub(crate) fn stream_compacted_entries<W: Write>(
     entries: &BTreeMap<Vec<u8>, Vec<u8>>,
@@ -87,13 +92,13 @@ pub(crate) struct ReplayResult {
     pub(crate) recovered_torn_tail: bool,
 }
 
-/// Scans `bytes[search_start..]` for any genuinely framed and XXH64-authenticated `NVK2` record
-/// (valid `kind`, zero reserved bytes, non-zero `seq_no`, in-bounds `payload_len`, `NKCM` trailer,
-/// and matching XXH64 checksum).
+/// Scans `bytes[search_start..]` for any genuinely framed and XXH64-authenticated WAL record
+/// (valid `kind`, zero reserved bytes, non-zero `seq_no`, in-bounds `payload_len`,
+/// [`STORAGE_WAL_COMMIT_MARKER`] trailer, and matching XXH64 checksum).
 ///
-/// Unlike a raw `b"NKCM"` substring search, arbitrary user binary payloads containing `b"NKCM"`
-/// inside a torn final record will NOT trigger a false positive. Bounded by a cumulative hash byte
-/// budget so crafted inputs cannot cause quadratic work.
+/// Unlike a raw commit-marker substring search, arbitrary user binary payloads containing
+/// [`STORAGE_WAL_COMMIT_MARKER`] inside a torn final record will NOT trigger a false positive.
+/// Bounded by a cumulative hash byte budget so crafted inputs cannot cause quadratic work.
 fn has_valid_committed_frame_after(bytes: &[u8], search_start: usize) -> bool {
     if bytes.len().saturating_sub(search_start) < MIN_RECORD_LEN {
         return false;
@@ -127,7 +132,8 @@ fn has_valid_committed_frame_after(bytes: &[u8], search_start: usize) -> bool {
         }
         let payload_end = pos + RECORD_HEADER_LEN + payload_len;
         let frame_end = payload_end + RECORD_TRAILER_LEN;
-        if bytes[frame_end - 4..frame_end] != NVK2_COMMIT_MARKER {
+        let marker_start = frame_end - STORAGE_WAL_COMMIT_MARKER.len();
+        if bytes[marker_start..frame_end] != STORAGE_WAL_COMMIT_MARKER {
             continue;
         }
         let hashed_len = payload_end - pos;
@@ -154,41 +160,41 @@ fn map_replay_corrupt(err: StorageError) -> StorageError {
     }
 }
 
-pub(crate) fn replay_nvk2_buffer(bytes: &[u8]) -> Result<ReplayResult, StorageError> {
-    if bytes.len() < HEADER_LEN {
-        return Err(StorageError::Corrupt("NVK2 header truncated".into()));
+pub(crate) fn replay_wal_buffer(bytes: &[u8]) -> Result<ReplayResult, StorageError> {
+    if bytes.len() < STORAGE_WAL_HEADER_LEN {
+        return Err(StorageError::Corrupt("storage WAL header truncated".into()));
     }
     let mut r = ByteReader::new(bytes);
-    r.expect_magic(&NVK2_MAGIC)
-        .map_err(|_| StorageError::Corrupt("invalid NVK2 file magic".into()))?;
+    r.expect_magic(&STORAGE_WAL_MAGIC)
+        .map_err(|_| StorageError::Corrupt("invalid storage WAL file magic".into()))?;
     let version = r.read_u16()?;
-    if version != NVK2_VERSION {
+    if version != STORAGE_WAL_VERSION {
         return Err(StorageError::Corrupt(format!(
-            "unsupported NVK2 version {version}"
+            "unsupported storage WAL version {version}"
         )));
     }
-    let reserved = r.read_u16()?;
-    if reserved != 0 {
-        return Err(StorageError::Corrupt(format!(
-            "non-zero NVK2 file header reserved field {reserved:#x}"
-        )));
+    let reserved = r.read_array::<6>()?;
+    if reserved != [0u8; 6] {
+        return Err(StorageError::Corrupt(
+            "non-zero storage WAL file header reserved bytes".into(),
+        ));
     }
     let stored_hdr_crc = r.read_u64()?;
-    if xxh64(&bytes[0..8], 0) != stored_hdr_crc {
+    if xxh64(&bytes[0..24], 0) != stored_hdr_crc {
         return Err(StorageError::Corrupt(
-            "corrupt NVK2 file header checksum".into(),
+            "corrupt storage WAL file header checksum".into(),
         ));
     }
 
     let mut entries = BTreeMap::new();
-    let mut valid_len = HEADER_LEN;
+    let mut valid_len = STORAGE_WAL_HEADER_LEN;
     let mut last_seq = 0u64;
     let mut recovered_torn_tail = false;
 
     while r.remaining() > 0 {
         let frame_start = r.pos();
-        // Fewer than MIN_RECORD_LEN (28) bytes remaining at EOF can never hold a committed record,
-        // so this is unconditionally a torn tail even if the fragment contains `b"NKCM"`.
+        // Fewer than MIN_RECORD_LEN (40) bytes remaining at EOF can never hold a committed record,
+        // so this is unconditionally a torn tail even if the fragment contains the commit marker.
         if r.remaining() < MIN_RECORD_LEN {
             recovered_torn_tail = true;
             break;
@@ -204,7 +210,7 @@ pub(crate) fn replay_nvk2_buffer(bytes: &[u8]) -> Result<ReplayResult, StorageEr
         {
             if has_valid_committed_frame_after(bytes, frame_start + 1) {
                 return Err(StorageError::Corrupt(
-                    "mid-log NVK2 record length corruption before committed tail".into(),
+                    "mid-log storage WAL record length corruption before committed tail".into(),
                 ));
             }
             recovered_torn_tail = true;
@@ -214,17 +220,17 @@ pub(crate) fn replay_nvk2_buffer(bytes: &[u8]) -> Result<ReplayResult, StorageEr
         let payload = r.read_exact(payload_len)?;
         let payload_end = r.pos();
         let stored_crc = r.read_u64()?;
-        let marker = r.read_array::<4>()?;
+        let marker = r.read_array::<16>()?;
         let has_trailing = r.remaining() > 0;
         let computed_crc = xxh64(&bytes[frame_start..payload_end], 0);
 
-        if marker != NVK2_COMMIT_MARKER || stored_crc != computed_crc {
+        if marker != STORAGE_WAL_COMMIT_MARKER || stored_crc != computed_crc {
             if has_trailing
-                && (marker == NVK2_COMMIT_MARKER
+                && (marker == STORAGE_WAL_COMMIT_MARKER
                     || has_valid_committed_frame_after(bytes, frame_start + 1))
             {
                 return Err(StorageError::Corrupt(format!(
-                    "mid-log NVK2 record corruption at byte offset {frame_start}"
+                    "mid-log storage WAL record corruption at byte offset {frame_start}"
                 )));
             }
             recovered_torn_tail = true;
@@ -235,7 +241,7 @@ pub(crate) fn replay_nvk2_buffer(bytes: &[u8]) -> Result<ReplayResult, StorageEr
         // represents genuine data corruption (not an incomplete crash write).
         if rec_reserved != [0u8; 3] {
             return Err(StorageError::Corrupt(format!(
-                "non-zero NVK2 record reserved bytes at offset {frame_start}"
+                "non-zero storage WAL record reserved bytes at offset {frame_start}"
             )));
         }
         apply_record_payload(kind, payload, &mut entries)?;
@@ -316,7 +322,7 @@ fn apply_record_payload(
         }
         other => {
             return Err(StorageError::Corrupt(format!(
-                "unknown NVK2 record kind {other}"
+                "unknown storage WAL record kind {other}"
             )));
         }
     }

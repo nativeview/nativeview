@@ -3,20 +3,61 @@ import assert from "node:assert/strict";
 
 import {
   Camera,
+  CameraCodecError,
   CameraFacing,
   CameraPixelFormat,
   CameraSession,
   TorchMode,
   decodeCameraCommand,
   decodeCameraProps,
+  defaultCameraPreviewProps,
+  encodeCameraCommand,
   encodeCameraFrame,
+  encodeCameraProps,
   getAvailableCameraDevices,
   useCameraDevice,
 } from "../src/index.ts";
 
-test("@nve/camera routes to global.__nveCameraInstall native JSI host with binary NVNP/NVNC/NVCF buffers", async () => {
-  const receivedNvnp = [];
-  const receivedNvnc = [];
+test("@nve/camera golden NVE_VIEW_PROPS & NVE_VIEW_COMMAND byte parity and header validation", () => {
+  const expectedProps = new Uint8Array([
+    ...new TextEncoder().encode("NVE_VIEW_PROPS\0\0"),
+    1, 0, 10, 0,
+    1, 0, 0,
+    2, 0, 2, 1, 0, 0, 0,
+    3, 0, 2, 0, 0, 0, 0,
+    4, 0, 5, 0x00, 0x00, 0x80, 0x3f,
+    5, 0, 2, 30, 0, 0, 0,
+    6, 0, 1, 0,
+    7, 0, 2, 0, 0, 0, 0,
+    8, 0, 1, 0,
+    9, 0, 1, 0,
+    10, 0, 1, 1,
+  ]);
+  const encodedProps = encodeCameraProps(defaultCameraPreviewProps());
+  assert.deepEqual(encodedProps, expectedProps);
+  assert.deepEqual(decodeCameraProps(expectedProps), defaultCameraPreviewProps());
+
+  const badReserved = new Uint8Array(expectedProps);
+  badReserved[17] = 1;
+  assert.throws(
+    () => decodeCameraProps(badReserved),
+    (err) => err instanceof CameraCodecError && err.code === "INVALID_ENUM",
+  );
+
+  const expectedFocus = new Uint8Array([
+    ...new TextEncoder().encode("NVE_VIEW_COMMAND"),
+    1, 2, 4, 0,
+    5, 0x00, 0x00, 0x80, 0x3e,
+    5, 0x00, 0x00, 0x40, 0x3f,
+  ]);
+  const encodedFocus = encodeCameraCommand({ kind: "focus_point", x: 0.25, y: 0.75 });
+  assert.deepEqual(encodedFocus, expectedFocus);
+  assert.deepEqual(decodeCameraCommand(expectedFocus), { kind: "focus_point", x: 0.25, y: 0.75 });
+});
+
+test("@nve/camera routes to global.__nveCameraInstall native JSI host with binary props/command/NVCF buffers", async () => {
+  const receivedProps = [];
+  const receivedCommands = [];
   let disposed = false;
 
   const sampleNvcf = encodeCameraFrame({
@@ -71,17 +112,17 @@ test("@nve/camera routes to global.__nveCameraInstall native JSI host with binar
         applyProps: () => true,
         applyEncodedProps(ab) {
           assert.ok(ab instanceof ArrayBuffer);
-          receivedNvnp.push(decodeCameraProps(ab));
+          receivedProps.push(decodeCameraProps(ab));
           return true;
         },
         dispatchCommand(ab) {
           assert.ok(ab instanceof ArrayBuffer);
-          receivedNvnc.push(decodeCameraCommand(ab));
+          receivedCommands.push(decodeCameraCommand(ab));
           return true;
         },
         dispatchEncodedCommand(ab) {
           assert.ok(ab instanceof ArrayBuffer);
-          receivedNvnc.push(decodeCameraCommand(ab));
+          receivedCommands.push(decodeCameraCommand(ab));
           return true;
         },
         start: () => true,
@@ -125,15 +166,15 @@ test("@nve/camera routes to global.__nveCameraInstall native JSI host with binar
       audio: true,
       isActive: true,
     });
-    assert.equal(receivedNvnp.length, 1);
-    assert.equal(receivedNvnp[0].deviceId, "ios-back-0");
-    assert.equal(receivedNvnp[0].torch, TorchMode.On);
-    assert.equal(receivedNvnp[0].zoom, 2.5);
-    assert.equal(receivedNvnp[0].audioEnabled, true);
+    assert.equal(receivedProps.length, 1);
+    assert.equal(receivedProps[0].deviceId, "ios-back-0");
+    assert.equal(receivedProps[0].torch, TorchMode.On);
+    assert.equal(receivedProps[0].zoom, 2.5);
+    assert.equal(receivedProps[0].audioEnabled, true);
 
     await session.dispatchCommand({ kind: "focus_point", x: 0.5, y: 0.5 });
-    assert.equal(receivedNvnc.length, 1);
-    assert.deepEqual(receivedNvnc[0], { kind: "focus_point", x: 0.5, y: 0.5 });
+    assert.equal(receivedCommands.length, 1);
+    assert.deepEqual(receivedCommands[0], { kind: "focus_point", x: 0.5, y: 0.5 });
 
     const photo = await session.takePhoto({ quality: 95, flash: "on" });
     assert.equal(photo.filePath, "/tmp/native.jpg");
@@ -145,7 +186,7 @@ test("@nve/camera routes to global.__nveCameraInstall native JSI host with binar
 
     const el = Camera({ device: devices[0], zoom: 1.5, isActive: true });
     assert.equal(el.type, "NveCameraPreview");
-    assert.equal(decodeCameraProps(el.props.nvnpProps).zoom, 1.5);
+    assert.equal(decodeCameraProps(el.props.encodedProps).zoom, 1.5);
 
     await session.dispose();
     assert.equal(session.isDisposed, true);

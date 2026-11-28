@@ -3,7 +3,7 @@ name = "nve-storage"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone pure-Rust crash-safe NVK2 binary KV store library"
+description = "Standalone pure-Rust crash-safe WAL binary KV store library"
 
 [dependencies]
 nve-codec = { workspace = true }

@@ -1,6 +1,6 @@
 # `nve-storage`
 
-Standalone opt-in pure-Rust crash-safe `NVK2` binary key-value / record store library (`packages/modules/storage`, **Capability Module layer**) with atomic WAL persistence, torn-tail recovery, and compaction.
+Standalone opt-in pure-Rust crash-safe WAL binary key-value / record store library (`packages/modules/storage`, **Capability Module layer**) with atomic `NVE_STORAGE_WAL` persistence, torn-tail recovery, and compaction.
 
 ## Key Public API
 

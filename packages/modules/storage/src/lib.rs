@@ -1,4 +1,4 @@
-//! Standalone embedded crash-safe binary KV / record store (`NVK2` append-only WAL) with
+//! Standalone embedded crash-safe binary KV / record store (`NVE_STORAGE_WAL` append-only WAL) with
 //! direct [`KvStore`], [`KvStoreManager`], [`StorageBackend`], [`NativeStorage`], and
 //! [`MemoryStorage`] APIs.
 //!
@@ -16,7 +16,10 @@ use nve_codec::{CodecError, DEFAULT_MAX_ITEMS};
 
 pub use backend::{MemoryStorage, NativeStorage, StorageBackend};
 pub use engine::{KvStore, KvStoreManager};
-pub use wal::{NVK2_COMMIT_MARKER, NVK2_MAGIC, NVK2_VERSION};
+pub use wal::{
+    STORAGE_WAL_COMMIT_MARKER, STORAGE_WAL_FILE_EXT, STORAGE_WAL_HEADER_LEN, STORAGE_WAL_MAGIC,
+    STORAGE_WAL_VERSION,
+};
 
 /// Maximum allowed namespace identifier length in bytes.
 pub const MAX_NAMESPACE_LEN: usize = 128;
@@ -34,7 +37,7 @@ pub enum StorageError {
     InvalidArg(String),
     /// Underlying filesystem I/O error.
     Io(String),
-    /// Corrupt or malformed `NVK2` WAL header or record payload.
+    /// Corrupt or malformed storage WAL header or record payload.
     Corrupt(String),
     /// Internal storage manager failure.
     Internal(String),
@@ -59,7 +62,7 @@ impl fmt::Display for StorageError {
         match self {
             Self::InvalidArg(msg) => write!(f, "invalid storage argument: {msg}"),
             Self::Io(msg) => write!(f, "storage I/O error: {msg}"),
-            Self::Corrupt(msg) => write!(f, "corrupt NVK2 storage log: {msg}"),
+            Self::Corrupt(msg) => write!(f, "corrupt storage WAL log: {msg}"),
             Self::Internal(msg) => write!(f, "internal storage error: {msg}"),
         }
     }

@@ -10,10 +10,10 @@ import UIKit
 #endif
 
 public enum NveNativeViewConstants {
-    public static let nvnpMagic: [UInt8] = [0x4E, 0x56, 0x4E, 0x50]
-    public static let nvnpVersion: UInt8 = 1, nvnpHeaderSize = 7, maxPropFields = 1024
-    public static let nvncMagic: [UInt8] = [0x4E, 0x56, 0x4E, 0x43]
-    public static let nvncVersion: UInt8 = 1, nvncHeaderSize = 8, maxCmdArgs = 64
+    public static let propsMagic: [UInt8] = Array("NVE_VIEW_PROPS\0\0".utf8)
+    public static let propsVersion: UInt8 = 1, propsHeaderSize = 20, maxPropFields = 1024
+    public static let commandMagic: [UInt8] = Array("NVE_VIEW_COMMAND".utf8)
+    public static let commandVersion: UInt8 = 1, commandHeaderSize = 20, maxCmdArgs = 64
     public static let kindPropKey = "nve.native_kind", kindPropKeyAlias = "nve.native.kind"
     public static let propsPropKey = "nve.native_props", propsPropKeyAlias = "nve.native.props"
     public static let kindBlurSurface = "nve.blur_surface", kindBlurAlias = "nve.blur"
@@ -104,20 +104,23 @@ private func decodeWireValue(_ b: UnsafeBufferPointer<UInt8>, pos: inout Int) th
     }
 }
 
-public struct NvnpDecoder: Sendable {
+public struct NveNativeViewPropsDecoder: Sendable {
     public let fields: [(id: UInt16, value: NveNativeValue)]
     public var fieldCount: Int { fields.count }
     public var isEmpty: Bool { fields.isEmpty }
 
-    public static func parse(_ data: Data) throws -> NvnpDecoder {
+    public static func parse(_ data: Data) throws -> NveNativeViewPropsDecoder {
         try data.withUnsafeBytes { raw in
             let b = raw.bindMemory(to: UInt8.self)
-            guard b.count >= NveNativeViewConstants.nvnpHeaderSize else { throw NveNativeViewCodecError.truncated }
-            for i in 0..<4 where b[i] != NveNativeViewConstants.nvnpMagic[i] { throw NveNativeViewCodecError.invalidMagic }
-            guard b[4] == NveNativeViewConstants.nvnpVersion else { throw NveNativeViewCodecError.unsupportedVersion }
-            let count = Int(readU16LE(b, 5))
+            guard b.count >= NveNativeViewConstants.propsHeaderSize else { throw NveNativeViewCodecError.truncated }
+            for i in 0..<NveNativeViewConstants.propsMagic.count where b[i] != NveNativeViewConstants.propsMagic[i] {
+                throw NveNativeViewCodecError.invalidMagic
+            }
+            guard b[16] == NveNativeViewConstants.propsVersion else { throw NveNativeViewCodecError.unsupportedVersion }
+            guard b[17] == 0 else { throw NveNativeViewCodecError.invalidEnum }
+            let count = Int(readU16LE(b, 18))
             guard count <= NveNativeViewConstants.maxPropFields else { throw NveNativeViewCodecError.tooManyFields }
-            var pos = NveNativeViewConstants.nvnpHeaderSize
+            var pos = NveNativeViewConstants.propsHeaderSize
             guard count <= (b.count - pos) / 3 else { throw NveNativeViewCodecError.truncated }
             var out: [(UInt16, NveNativeValue)] = []; out.reserveCapacity(count)
             for _ in 0..<count {
@@ -125,7 +128,7 @@ public struct NvnpDecoder: Sendable {
                 let id = readU16LE(b, pos); pos += 2; out.append((id, try decodeWireValue(b, pos: &pos)))
             }
             guard pos == b.count else { throw NveNativeViewCodecError.trailingBytes }
-            return NvnpDecoder(fields: out)
+            return NveNativeViewPropsDecoder(fields: out)
         }
     }
 
@@ -141,25 +144,27 @@ public struct NvnpDecoder: Sendable {
     public func requireBytes(_ id: UInt16) throws -> Data { guard let v = try req(id).asBytes else { throw NveNativeViewCodecError.typeMismatch }; return v }
 }
 
-public struct NvncDecoder: Sendable {
+public struct NveNativeViewCommandDecoder: Sendable {
     public let opcode: UInt16
     public let args: [NveNativeValue]
     public var argCount: Int { args.count }
 
-    public static func parse(_ data: Data) throws -> NvncDecoder {
+    public static func parse(_ data: Data) throws -> NveNativeViewCommandDecoder {
         try data.withUnsafeBytes { raw in
             let b = raw.bindMemory(to: UInt8.self)
-            guard b.count >= NveNativeViewConstants.nvncHeaderSize else { throw NveNativeViewCodecError.truncated }
-            for i in 0..<4 where b[i] != NveNativeViewConstants.nvncMagic[i] { throw NveNativeViewCodecError.invalidMagic }
-            guard b[4] == NveNativeViewConstants.nvncVersion else { throw NveNativeViewCodecError.unsupportedVersion }
-            let op = readU16LE(b, 5), count = Int(b[7])
+            guard b.count >= NveNativeViewConstants.commandHeaderSize else { throw NveNativeViewCodecError.truncated }
+            for i in 0..<NveNativeViewConstants.commandMagic.count where b[i] != NveNativeViewConstants.commandMagic[i] {
+                throw NveNativeViewCodecError.invalidMagic
+            }
+            guard b[16] == NveNativeViewConstants.commandVersion else { throw NveNativeViewCodecError.unsupportedVersion }
+            let count = Int(b[17]), op = readU16LE(b, 18)
             guard count <= NveNativeViewConstants.maxCmdArgs else { throw NveNativeViewCodecError.tooManyFields }
-            var pos = NveNativeViewConstants.nvncHeaderSize
+            var pos = NveNativeViewConstants.commandHeaderSize
             guard count <= b.count - pos else { throw NveNativeViewCodecError.truncated }
             var out: [NveNativeValue] = []; out.reserveCapacity(count)
             for _ in 0..<count { out.append(try decodeWireValue(b, pos: &pos)) }
             guard pos == b.count else { throw NveNativeViewCodecError.trailingBytes }
-            return NvncDecoder(opcode: op, args: out)
+            return NveNativeViewCommandDecoder(opcode: op, args: out)
         }
     }
 
@@ -211,7 +216,7 @@ public struct NveBlurSurfaceProps: Equatable, Sendable {
     public var material: NveBlurMaterial; public var intensity: Float; public var tint: UInt32?
     public init(material: NveBlurMaterial = .regular, intensity: Float = 1.0, tint: UInt32? = nil) { self.material = material; self.intensity = intensity; self.tint = tint }
     public var clampedIntensity: Float { intensity.isFinite ? min(max(intensity, 0.0), 1.0) : 1.0 }
-    public static func decode(from d: NvnpDecoder) throws -> NveBlurSurfaceProps {
+    public static func decode(from d: NveNativeViewPropsDecoder) throws -> NveBlurSurfaceProps {
         guard let m = NveBlurMaterial(rawValue: try d.requireU32(1)) else { throw NveNativeViewCodecError.invalidEnum }
         return NveBlurSurfaceProps(material: m, intensity: try d.requireF32(2), tint: try d.requireOptU32(3))
     }
@@ -220,12 +225,12 @@ public struct NveBlurSurfaceProps: Equatable, Sendable {
 public struct NveWebViewProps: Equatable, Sendable {
     public var url: String; public var allowsBackForward: Bool
     public init(url: String = "", allowsBackForward: Bool = true) { self.url = url; self.allowsBackForward = allowsBackForward }
-    public static func decode(from d: NvnpDecoder) throws -> NveWebViewProps { NveWebViewProps(url: try d.requireStr(1), allowsBackForward: try d.requireBool(2)) }
+    public static func decode(from d: NveNativeViewPropsDecoder) throws -> NveWebViewProps { NveWebViewProps(url: try d.requireStr(1), allowsBackForward: try d.requireBool(2)) }
 }
 
 public enum NveWebViewCommand: Equatable, Sendable {
     case navigate(String), reload, goBack, goForward, evaluateScript(String)
-    public static func decode(from d: NvncDecoder) throws -> NveWebViewCommand {
+    public static func decode(from d: NveNativeViewCommandDecoder) throws -> NveWebViewCommand {
         switch d.opcode {
         case 1: try d.expectArgCount(1); return .navigate(try d.requireStr(0))
         case 2: try d.expectArgCount(0); return .reload
@@ -242,14 +247,14 @@ public struct NveVideoPlayerProps: Equatable, Sendable {
     public init(sourceUri: String = "", autoplay: Bool = false, muted: Bool = false, looping: Bool = false, controls: Bool = true) {
         self.sourceUri = sourceUri; self.autoplay = autoplay; self.muted = muted; self.looping = looping; self.controls = controls
     }
-    public static func decode(from d: NvnpDecoder) throws -> NveVideoPlayerProps {
+    public static func decode(from d: NveNativeViewPropsDecoder) throws -> NveVideoPlayerProps {
         NveVideoPlayerProps(sourceUri: try d.requireStr(1), autoplay: try d.requireBool(2), muted: try d.requireBool(3), looping: try d.requireBool(4), controls: try d.requireBool(5))
     }
 }
 
 public enum NveVideoPlayerCommand: Equatable, Sendable {
     case play, pause, seekMs(UInt64), setVolume(Float)
-    public static func decode(from d: NvncDecoder) throws -> NveVideoPlayerCommand {
+    public static func decode(from d: NveNativeViewCommandDecoder) throws -> NveVideoPlayerCommand {
         switch d.opcode {
         case 1: try d.expectArgCount(0); return .play
         case 2: try d.expectArgCount(0); return .pause
@@ -265,7 +270,7 @@ public struct NveWebElementProps: Equatable, Sendable {
     public static func == (l: Self, r: Self) -> Bool {
         l.tag == r.tag && l.attrs.count == r.attrs.count && zip(l.attrs, r.attrs).allSatisfy { $0.key == $1.key && $0.value == $1.value }
     }
-    public static func decode(from d: NvnpDecoder) throws -> NveWebElementProps {
+    public static func decode(from d: NveNativeViewPropsDecoder) throws -> NveWebElementProps {
         let tag = try d.requireStr(1), count = Int(try d.requireU32(2)), raw = try d.requireBytes(3)
         guard count <= raw.count / 8 else { throw NveNativeViewCodecError.truncated }
         var attrs: [(String, String)] = []; attrs.reserveCapacity(count)
@@ -287,15 +292,15 @@ public struct NveWebElementProps: Equatable, Sendable {
 }
 
 public struct NveNativeViewAdapter {
-    public var create: (UInt32, String, NvnpDecoder?) -> AnyObject
-    public var updateProps: ((AnyObject, UInt32, NvnpDecoder) -> Void)?
-    public var dispatchCommand: ((AnyObject, UInt32, String, NvncDecoder) -> Bool)?
+    public var create: (UInt32, String, NveNativeViewPropsDecoder?) -> AnyObject
+    public var updateProps: ((AnyObject, UInt32, NveNativeViewPropsDecoder) -> Void)?
+    public var dispatchCommand: ((AnyObject, UInt32, String, NveNativeViewCommandDecoder) -> Bool)?
     public var unmount: ((AnyObject, UInt32) -> Void)?
     public var makeView: ((AnyObject) -> AnyView)?
     public init(
-        create: @escaping (UInt32, String, NvnpDecoder?) -> AnyObject,
-        updateProps: ((AnyObject, UInt32, NvnpDecoder) -> Void)? = nil,
-        dispatchCommand: ((AnyObject, UInt32, String, NvncDecoder) -> Bool)? = nil,
+        create: @escaping (UInt32, String, NveNativeViewPropsDecoder?) -> AnyObject,
+        updateProps: ((AnyObject, UInt32, NveNativeViewPropsDecoder) -> Void)? = nil,
+        dispatchCommand: ((AnyObject, UInt32, String, NveNativeViewCommandDecoder) -> Bool)? = nil,
         unmount: ((AnyObject, UInt32) -> Void)? = nil,
         makeView: ((AnyObject) -> AnyView)? = nil
     ) { self.create = create; self.updateProps = updateProps; self.dispatchCommand = dispatchCommand; self.unmount = unmount; self.makeView = makeView }
@@ -343,18 +348,18 @@ public final class NveNativeViewRegistry {
     public func supports(_ kind: String) -> Bool { findAdapter(for: kind) != nil }
 
     @discardableResult
-    public func mountOrUpdate(nodeId: UInt32, kind: String, nvnpData: Data = Data()) throws -> AnyObject? {
+    public func mountOrUpdate(nodeId: UInt32, kind: String, propsData: Data = Data()) throws -> AnyObject? {
         guard let adapter = findAdapter(for: kind) else { return nil }
-        let dec: NvnpDecoder? = nvnpData.isEmpty ? nil : try NvnpDecoder.parse(nvnpData)
+        let dec: NveNativeViewPropsDecoder? = propsData.isEmpty ? nil : try NveNativeViewPropsDecoder.parse(propsData)
         if let prev = mounted[nodeId], prev.kind != kind { unmount(nodeId: nodeId) }
         let entry = mounted[nodeId] ?? { let e = Entry(kind: kind, instance: adapter.create(nodeId, kind, dec), adapter: adapter); mounted[nodeId] = e; return e }()
         if let dec { entry.adapter.updateProps?(entry.instance, nodeId, dec) }
         return entry.instance
     }
     @discardableResult
-    public func dispatchCommand(nodeId: UInt32, commandName: String, nvncData: Data) throws -> Bool {
+    public func dispatchCommand(nodeId: UInt32, commandName: String, commandData: Data) throws -> Bool {
         guard let e = mounted[nodeId], let fn = e.adapter.dispatchCommand else { return false }
-        return fn(e.instance, nodeId, commandName, try NvncDecoder.parse(nvncData))
+        return fn(e.instance, nodeId, commandName, try NveNativeViewCommandDecoder.parse(commandData))
     }
     @discardableResult public func unmount(nodeId: UInt32) -> Bool {
         guard let e = mounted.removeValue(forKey: nodeId) else { return false }

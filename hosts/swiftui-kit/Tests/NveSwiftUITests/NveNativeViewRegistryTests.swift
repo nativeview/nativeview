@@ -3,8 +3,8 @@ import SwiftUI
 import XCTest
 @testable import NveSwiftUI
 
-private struct NvnpTestBuilder {
-    var data = Data([0x4E, 0x56, 0x4E, 0x50, 1, 0, 0])
+private struct PropsTestBuilder {
+    var data = Data(NveNativeViewConstants.propsMagic + [NveNativeViewConstants.propsVersion, 0, 0, 0])
     var count: UInt16 = 0
 
     private mutating func appendLE(_ v: UInt16) {
@@ -34,18 +34,21 @@ private struct NvnpTestBuilder {
 
     func finish() -> Data {
         var out = data
-        out[5] = UInt8(count & 0xFF)
-        out[6] = UInt8((count >> 8) & 0xFF)
+        out[18] = UInt8(count & 0xFF)
+        out[19] = UInt8((count >> 8) & 0xFF)
         return out
     }
 }
 
-private struct NvncTestBuilder {
+private struct CommandTestBuilder {
     var data: Data
     var count: UInt8 = 0
 
     init(opcode: UInt16) {
-        data = Data([0x4E, 0x56, 0x4E, 0x43, 1, UInt8(opcode & 0xFF), UInt8((opcode >> 8) & 0xFF), 0])
+        data = Data(
+            NveNativeViewConstants.commandMagic
+                + [NveNativeViewConstants.commandVersion, 0, UInt8(opcode & 0xFF), UInt8((opcode >> 8) & 0xFF)]
+        )
     }
 
     private mutating func appendLE(_ v: UInt32) {
@@ -64,14 +67,30 @@ private struct NvncTestBuilder {
 
     func finish() -> Data {
         var out = data
-        out[7] = count
+        out[17] = count
         return out
     }
 }
 
+private func makeRawProps(version: UInt8, reserved: UInt8, count: UInt16, body: [UInt8] = []) -> Data {
+    Data(
+        NveNativeViewConstants.propsMagic
+            + [version, reserved, UInt8(count & 0xFF), UInt8((count >> 8) & 0xFF)]
+            + body
+    )
+}
+
+private func makeRawCommand(version: UInt8, argc: UInt8, opcode: UInt16, body: [UInt8] = []) -> Data {
+    Data(
+        NveNativeViewConstants.commandMagic
+            + [version, argc, UInt8(opcode & 0xFF), UInt8((opcode >> 8) & 0xFF)]
+            + body
+    )
+}
+
 final class NveNativeViewRegistryTests: XCTestCase {
-    func testNvnpAllValueTypesAndStarterSpecs() throws {
-        var all = NvnpTestBuilder()
+    func testPropsAllValueTypesAndStarterSpecs() throws {
+        var all = PropsTestBuilder()
         all.addNull(1)
         all.addBool(2, true)
         all.addU32(3, 0xDEAD_BEEF)
@@ -82,7 +101,7 @@ final class NveNativeViewRegistryTests: XCTestCase {
         all.addStr(8, "hello UTF-8 ✓ 🚀")
         all.addBytes(9, Data([0xAA, 0xBB, 0xCC]))
 
-        let dec = try NvnpDecoder.parse(all.finish())
+        let dec = try NveNativeViewPropsDecoder.parse(all.finish())
         XCTAssertEqual(dec.fieldCount, 9)
         XCTAssertEqual(dec.find(1)?.isNull, true)
         XCTAssertEqual(dec.find(2)?.asBool, true)
@@ -104,11 +123,11 @@ final class NveNativeViewRegistryTests: XCTestCase {
         }
         pushStr("viewBox"); pushStr("0 0 24 24")
         pushStr("aria-hidden"); pushStr("true")
-        var webElem = NvnpTestBuilder()
+        var webElem = PropsTestBuilder()
         webElem.addStr(1, "svg")
         webElem.addU32(2, 2)
         webElem.addBytes(3, packed)
-        let webElemProps = try NveWebElementProps.decode(from: try NvnpDecoder.parse(webElem.finish()))
+        let webElemProps = try NveWebElementProps.decode(from: try NveNativeViewPropsDecoder.parse(webElem.finish()))
         XCTAssertEqual(webElemProps.tag, "svg")
         XCTAssertEqual(webElemProps.attrs.count, 2)
         XCTAssertEqual(webElemProps.attrs[0].key, "viewBox")
@@ -116,51 +135,56 @@ final class NveNativeViewRegistryTests: XCTestCase {
     }
 
     func testCorruptAndAdversarialBuffersRejected() {
-        XCTAssertThrowsError(try NvnpDecoder.parse(Data([0x4E, 0x56, 0x4E]))) {
+        XCTAssertThrowsError(try NveNativeViewPropsDecoder.parse(Data([0x4E, 0x56, 0x45]))) {
             XCTAssertEqual($0 as? NveNativeViewCodecError, .truncated)
         }
-        XCTAssertThrowsError(try NvncDecoder.parse(Data([0x4E, 0x56, 0x4E]))) {
+        XCTAssertThrowsError(try NveNativeViewCommandDecoder.parse(Data([0x4E, 0x56, 0x45]))) {
             XCTAssertEqual($0 as? NveNativeViewCodecError, .truncated)
         }
-        XCTAssertThrowsError(try NvnpDecoder.parse(Data([0x42, 0x41, 0x44, 0x21, 1, 0, 0]))) {
+        let badMagic = Data([0x42, 0x41, 0x44, 0x21] + Array(repeating: UInt8(0), count: 16))
+        XCTAssertThrowsError(try NveNativeViewPropsDecoder.parse(badMagic)) {
             XCTAssertEqual($0 as? NveNativeViewCodecError, .invalidMagic)
         }
-        XCTAssertThrowsError(try NvncDecoder.parse(Data([0x42, 0x41, 0x44, 0x21, 1, 0, 0, 0]))) {
+        XCTAssertThrowsError(try NveNativeViewCommandDecoder.parse(badMagic)) {
             XCTAssertEqual($0 as? NveNativeViewCodecError, .invalidMagic)
         }
-        XCTAssertThrowsError(try NvnpDecoder.parse(Data([0x4E, 0x56, 0x4E, 0x50, 2, 0, 0]))) {
+        XCTAssertThrowsError(try NveNativeViewPropsDecoder.parse(makeRawProps(version: 2, reserved: 0, count: 0))) {
             XCTAssertEqual($0 as? NveNativeViewCodecError, .unsupportedVersion)
         }
-        XCTAssertThrowsError(try NvncDecoder.parse(Data([0x4E, 0x56, 0x4E, 0x43, 9, 1, 0, 0]))) {
+        XCTAssertThrowsError(try NveNativeViewCommandDecoder.parse(makeRawCommand(version: 9, argc: 0, opcode: 1))) {
             XCTAssertEqual($0 as? NveNativeViewCodecError, .unsupportedVersion)
+        }
+        // Non-zero props reserved byte rejected
+        XCTAssertThrowsError(try NveNativeViewPropsDecoder.parse(makeRawProps(version: 1, reserved: 1, count: 0))) {
+            XCTAssertEqual($0 as? NveNativeViewCodecError, .invalidEnum)
         }
         // Invalid bool byte (2)
-        XCTAssertThrowsError(try NvnpDecoder.parse(Data([0x4E, 0x56, 0x4E, 0x50, 1, 1, 0, 1, 0, 1, 2]))) {
+        XCTAssertThrowsError(try NveNativeViewPropsDecoder.parse(makeRawProps(version: 1, reserved: 0, count: 1, body: [1, 0, 1, 2]))) {
             XCTAssertEqual($0 as? NveNativeViewCodecError, .invalidBool)
         }
         // Invalid tag (99)
-        XCTAssertThrowsError(try NvnpDecoder.parse(Data([0x4E, 0x56, 0x4E, 0x50, 1, 1, 0, 1, 0, 99]))) {
+        XCTAssertThrowsError(try NveNativeViewPropsDecoder.parse(makeRawProps(version: 1, reserved: 0, count: 1, body: [1, 0, 99]))) {
             XCTAssertEqual($0 as? NveNativeViewCodecError, .invalidTag)
         }
         // Invalid UTF-8: overlong 0xC0 0xAF and surrogate 0xED 0xA0 0x80
-        XCTAssertThrowsError(try NvnpDecoder.parse(Data([0x4E, 0x56, 0x4E, 0x50, 1, 1, 0, 1, 0, 7, 2, 0, 0, 0, 0xC0, 0xAF]))) {
+        XCTAssertThrowsError(try NveNativeViewPropsDecoder.parse(makeRawProps(version: 1, reserved: 0, count: 1, body: [1, 0, 7, 2, 0, 0, 0, 0xC0, 0xAF]))) {
             XCTAssertEqual($0 as? NveNativeViewCodecError, .invalidUtf8)
         }
-        XCTAssertThrowsError(try NvncDecoder.parse(Data([0x4E, 0x56, 0x4E, 0x43, 1, 1, 0, 1, 7, 3, 0, 0, 0, 0xED, 0xA0, 0x80]))) {
+        XCTAssertThrowsError(try NveNativeViewCommandDecoder.parse(makeRawCommand(version: 1, argc: 1, opcode: 1, body: [7, 3, 0, 0, 0, 0xED, 0xA0, 0x80]))) {
             XCTAssertEqual($0 as? NveNativeViewCodecError, .invalidUtf8)
         }
         // Trailing bytes
-        XCTAssertThrowsError(try NvnpDecoder.parse(Data([0x4E, 0x56, 0x4E, 0x50, 1, 0, 0, 0xFF]))) {
+        XCTAssertThrowsError(try NveNativeViewPropsDecoder.parse(makeRawProps(version: 1, reserved: 0, count: 0, body: [0xFF]))) {
             XCTAssertEqual($0 as? NveNativeViewCodecError, .trailingBytes)
         }
-        XCTAssertThrowsError(try NvncDecoder.parse(Data([0x4E, 0x56, 0x4E, 0x43, 1, 2, 0, 0, 0x00]))) {
+        XCTAssertThrowsError(try NveNativeViewCommandDecoder.parse(makeRawCommand(version: 1, argc: 0, opcode: 2, body: [0x00]))) {
             XCTAssertEqual($0 as? NveNativeViewCodecError, .trailingBytes)
         }
         // OOM count bombs
-        XCTAssertThrowsError(try NvnpDecoder.parse(Data([0x4E, 0x56, 0x4E, 0x50, 1, 0xFF, 0x7F]))) {
+        XCTAssertThrowsError(try NveNativeViewPropsDecoder.parse(makeRawProps(version: 1, reserved: 0, count: 0x7FFF))) {
             XCTAssertEqual($0 as? NveNativeViewCodecError, .tooManyFields)
         }
-        XCTAssertThrowsError(try NvncDecoder.parse(Data([0x4E, 0x56, 0x4E, 0x43, 1, 1, 0, 200]))) {
+        XCTAssertThrowsError(try NveNativeViewCommandDecoder.parse(makeRawCommand(version: 1, argc: 200, opcode: 1))) {
             XCTAssertEqual($0 as? NveNativeViewCodecError, .tooManyFields)
         }
     }
@@ -191,52 +215,52 @@ final class NveNativeViewRegistryTests: XCTestCase {
         XCTAssertEqual((try registry.mountOrUpdate(nodeId: 3, kind: "web.media.audio") as? TagBox)?.label, "exact-audio")
 
         // BlurSurface (canonical + alias)
-        var blur = NvnpTestBuilder()
+        var blur = PropsTestBuilder()
         blur.addU32(1, NveBlurMaterial.ultraThin.rawValue)
         blur.addF32(2, 0.65)
         blur.addU32(3, 0x11223388)
-        let blurState = try registry.mountOrUpdate(nodeId: 10, kind: NveNativeViewConstants.kindBlurAlias, nvnpData: blur.finish()) as? NveSwiftUIBlurSurfaceState
+        let blurState = try registry.mountOrUpdate(nodeId: 10, kind: NveNativeViewConstants.kindBlurAlias, propsData: blur.finish()) as? NveSwiftUIBlurSurfaceState
         XCTAssertNotNil(blurState)
         XCTAssertEqual(blurState?.props.material, .ultraThin)
         XCTAssertEqual(blurState?.props.clampedIntensity ?? 0, 0.65, accuracy: 1e-5)
         XCTAssertEqual(blurState?.props.tint, 0x11223388)
         XCTAssertNotNil(registry.view(for: 10))
 
-        // WebView + NVNC commands + unsafe URL rejection
-        var wv = NvnpTestBuilder()
+        // WebView + binary commands + unsafe URL rejection
+        var wv = PropsTestBuilder()
         wv.addStr(1, "https://swiftui.nve.dev")
         wv.addBool(2, true)
-        let wvState = try registry.mountOrUpdate(nodeId: 11, kind: NveNativeViewConstants.kindWebView, nvnpData: wv.finish()) as? NveSwiftUIWebViewState
+        let wvState = try registry.mountOrUpdate(nodeId: 11, kind: NveNativeViewConstants.kindWebView, propsData: wv.finish()) as? NveSwiftUIWebViewState
         XCTAssertEqual(wvState?.lastRequestedUrl, "https://swiftui.nve.dev")
         XCTAssertNotNil(registry.view(for: 11))
 
-        var badNav = NvncTestBuilder(opcode: 1); badNav.argStr("javascript:alert(1)")
-        XCTAssertFalse(try registry.dispatchCommand(nodeId: 11, commandName: "navigate", nvncData: badNav.finish()))
+        var badNav = CommandTestBuilder(opcode: 1); badNav.argStr("javascript:alert(1)")
+        XCTAssertFalse(try registry.dispatchCommand(nodeId: 11, commandName: "navigate", commandData: badNav.finish()))
         XCTAssertEqual(wvState?.lastRequestedUrl, "https://swiftui.nve.dev")
 
-        var okNav = NvncTestBuilder(opcode: 1); okNav.argStr("https://guide.nve.dev")
-        XCTAssertTrue(try registry.dispatchCommand(nodeId: 11, commandName: "navigate", nvncData: okNav.finish()))
-        XCTAssertTrue(try registry.dispatchCommand(nodeId: 11, commandName: "reload", nvncData: NvncTestBuilder(opcode: 2).finish()))
-        XCTAssertTrue(try registry.dispatchCommand(nodeId: 11, commandName: "go_back", nvncData: NvncTestBuilder(opcode: 3).finish()))
-        var eval = NvncTestBuilder(opcode: 5); eval.argStr("document.title")
-        XCTAssertTrue(try registry.dispatchCommand(nodeId: 11, commandName: "evaluate_script", nvncData: eval.finish()))
+        var okNav = CommandTestBuilder(opcode: 1); okNav.argStr("https://guide.nve.dev")
+        XCTAssertTrue(try registry.dispatchCommand(nodeId: 11, commandName: "navigate", commandData: okNav.finish()))
+        XCTAssertTrue(try registry.dispatchCommand(nodeId: 11, commandName: "reload", commandData: CommandTestBuilder(opcode: 2).finish()))
+        XCTAssertTrue(try registry.dispatchCommand(nodeId: 11, commandName: "go_back", commandData: CommandTestBuilder(opcode: 3).finish()))
+        var eval = CommandTestBuilder(opcode: 5); eval.argStr("document.title")
+        XCTAssertTrue(try registry.dispatchCommand(nodeId: 11, commandName: "evaluate_script", commandData: eval.finish()))
         XCTAssertEqual(wvState?.lastRequestedUrl, "https://guide.nve.dev")
         XCTAssertEqual(wvState?.reloadCount, 1)
         XCTAssertEqual(wvState?.goBackCount, 1)
         XCTAssertEqual(wvState?.lastEvaluatedScript, "document.title")
 
-        // VideoPlayer + NVNC commands
-        var vid = NvnpTestBuilder()
+        // VideoPlayer + binary commands
+        var vid = PropsTestBuilder()
         vid.addStr(1, "https://cdn.nve.dev/clip.mp4")
         vid.addBool(2, false); vid.addBool(3, true); vid.addBool(4, true); vid.addBool(5, true)
-        let vidState = try registry.mountOrUpdate(nodeId: 12, kind: NveNativeViewConstants.kindVideoAlias, nvnpData: vid.finish()) as? NveSwiftUIVideoPlayerState
+        let vidState = try registry.mountOrUpdate(nodeId: 12, kind: NveNativeViewConstants.kindVideoAlias, propsData: vid.finish()) as? NveSwiftUIVideoPlayerState
         XCTAssertEqual(vidState?.props.sourceUri, "https://cdn.nve.dev/clip.mp4")
         XCTAssertNotNil(registry.view(for: 12))
-        XCTAssertTrue(try registry.dispatchCommand(nodeId: 12, commandName: "play", nvncData: NvncTestBuilder(opcode: 1).finish()))
-        var seek = NvncTestBuilder(opcode: 3); seek.argU64(42_500)
-        XCTAssertTrue(try registry.dispatchCommand(nodeId: 12, commandName: "seek_ms", nvncData: seek.finish()))
-        var vol = NvncTestBuilder(opcode: 4); vol.argF32(0.4)
-        XCTAssertTrue(try registry.dispatchCommand(nodeId: 12, commandName: "set_volume", nvncData: vol.finish()))
+        XCTAssertTrue(try registry.dispatchCommand(nodeId: 12, commandName: "play", commandData: CommandTestBuilder(opcode: 1).finish()))
+        var seek = CommandTestBuilder(opcode: 3); seek.argU64(42_500)
+        XCTAssertTrue(try registry.dispatchCommand(nodeId: 12, commandName: "seek_ms", commandData: seek.finish()))
+        var vol = CommandTestBuilder(opcode: 4); vol.argF32(0.4)
+        XCTAssertTrue(try registry.dispatchCommand(nodeId: 12, commandName: "set_volume", commandData: vol.finish()))
         XCTAssertEqual(vidState?.isPlaying, true)
         XCTAssertEqual(vidState?.positionMs, 42_500)
         XCTAssertEqual(vidState?.volume ?? 0, 0.4, accuracy: 1e-5)

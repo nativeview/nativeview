@@ -1,4 +1,4 @@
-//! Unified camera types shared between `NVNP`/`NVNC` native-view specs and the
+//! Unified camera types shared between binary native-view props/command specs and the
 //! `SERVICE_CAMERA = 0x0023` host service.
 
 /// Unified physical lens facing direction for camera enumeration and live previews.

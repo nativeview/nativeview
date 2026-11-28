@@ -150,14 +150,16 @@ void test_standalone_hybrid_camera_bridge() {
   props.audio_enabled = true;
   props.active = true;
 
-  std::vector<uint8_t> nvnp;
-  NVE_CHECK(nve::encode_camera_props(props, nvnp) == nve::NativeViewCodecError::Ok);
-  NVE_CHECK(bridge.apply_encoded_props(nvnp) == nve::NativeViewCodecError::Ok);
+  std::vector<uint8_t> props_bytes;
+  NVE_CHECK(nve::encode_camera_props(props, props_bytes) == nve::NativeViewCodecError::Ok);
+  NVE_CHECK(bridge.apply_encoded_props(props_bytes) == nve::NativeViewCodecError::Ok);
   NVE_CHECK(bridge.state() == nve::CameraSessionState::Running);
   NVE_CHECK(std::abs(bridge.active_props().zoom - 2.5f) < 1e-5f);
 
-  const std::vector<uint8_t> bad_nvnp = {'B', 'A', 'D', '!', 1, 0, 0};
-  NVE_CHECK(bridge.apply_encoded_props(bad_nvnp) == nve::NativeViewCodecError::InvalidMagic);
+  std::vector<uint8_t> bad_props(nve::kNativePropsHeaderSize, 0u);
+  bad_props[0] = 'B'; bad_props[1] = 'A'; bad_props[2] = 'D'; bad_props[3] = '!';
+  bad_props[16] = 1u;
+  NVE_CHECK(bridge.apply_encoded_props(bad_props) == nve::NativeViewCodecError::InvalidMagic);
 
   NVE_CHECK(captured != nullptr);
   const nve::CameraFrameDescriptor frame{1920u, 1080u, 1920u, nve::CameraPixelFormat::Nv12, 0u, 9001ull, 0xBEEF1234ull};
@@ -169,10 +171,10 @@ void test_standalone_hybrid_camera_bridge() {
   NVE_CHECK(nve::decode_camera_frame(*last, decoded) == nve::NativeViewCodecError::Ok);
   NVE_CHECK(decoded == frame);
 
-  std::vector<uint8_t> nvnc;
-  NVE_CHECK(nve::encode_camera_command(nve::CameraPreviewCommand::set_zoom(3.5f), nvnc) ==
+  std::vector<uint8_t> cmd_bytes;
+  NVE_CHECK(nve::encode_camera_command(nve::CameraPreviewCommand::set_zoom(3.5f), cmd_bytes) ==
             nve::NativeViewCodecError::Ok);
-  NVE_CHECK(bridge.dispatch_encoded_command(nvnc) == nve::NativeViewCodecError::Ok);
+  NVE_CHECK(bridge.dispatch_encoded_command(cmd_bytes) == nve::NativeViewCodecError::Ok);
   NVE_CHECK(std::abs(bridge.active_props().zoom - 3.5f) < 1e-5f);
 
   auto photo = bridge.take_photo(94u, 1u).await_result();

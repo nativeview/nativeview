@@ -12,14 +12,14 @@ import org.junit.jupiter.api.Test
 class NveCameraBackendTest {
 
     // =========================================================================
-    // 1. Cross-language NVNP / NVNC / NVCF byte parity with packages/core/interop
+    // 1. Cross-language native-view props / command / NVCF byte parity with C++ & TS
     // =========================================================================
 
     @Test
-    fun matchesExactRustGoldenWireVectorsForNvnpNvncAndNvcf() {
-        // Golden NVNP bytes for default NveCameraPreviewProps (must match Rust test byte-for-byte)
-        val expectedDefaultProps = byteArrayOf(
-            'N'.code.toByte(), 'V'.code.toByte(), 'N'.code.toByte(), 'P'.code.toByte(), 1, 10, 0,
+    fun matchesExactGoldenWireVectorsForPropsCommandAndFrame() {
+        // Golden NVE_VIEW_PROPS bytes for default NveCameraPreviewProps (must match C++ & TS byte-for-byte)
+        val expectedDefaultProps = "NVE_VIEW_PROPS\u0000\u0000".toByteArray(Charsets.US_ASCII) + byteArrayOf(
+            1, 0, 10, 0,
             1, 0, 0, // field 1: device_id = Null
             2, 0, 2, 1, 0, 0, 0, // field 2: facing = U32(1 = BACK)
             3, 0, 2, 0, 0, 0, 0, // field 3: torch = U32(0 = OFF)
@@ -35,9 +35,9 @@ class NveCameraBackendTest {
         assertArrayEquals(expectedDefaultProps, encodedDefault)
         assertEquals(NveCameraPreviewProps(), NveCameraCodec.decodeProps(expectedDefaultProps))
 
-        // Golden NVNC bytes for FocusPoint(0.25f, 0.75f)
-        val expectedFocus = byteArrayOf(
-            'N'.code.toByte(), 'V'.code.toByte(), 'N'.code.toByte(), 'C'.code.toByte(), 1, 4, 0, 2,
+        // Golden NVE_VIEW_COMMAND bytes for FocusPoint(0.25f, 0.75f)
+        val expectedFocus = "NVE_VIEW_COMMAND".toByteArray(Charsets.US_ASCII) + byteArrayOf(
+            1, 2, 4, 0,
             5, 0x00, 0x00, 0x80.toByte(), 0x3E, // F32(0.25)
             5, 0x00, 0x00, 0x40, 0x3F, // F32(0.75)
         )
@@ -138,7 +138,7 @@ class NveCameraBackendTest {
             NveCameraCodec.encodeProps(NveCameraPreviewProps(fps = 241))
         }
 
-        // Truncated NVNP at every prefix + trailing byte
+        // Truncated props at every prefix + trailing byte
         val validProps = NveCameraCodec.encodeProps(NveCameraPreviewProps(deviceId = "cam0"))
         for (cut in 0 until validProps.size) {
             assertThrows(NveCameraCodecException::class.java) {
@@ -149,26 +149,27 @@ class NveCameraBackendTest {
             NveCameraCodec.decodeProps(validProps + byteArrayOf(0))
         }
 
-        // Bad magic, unsupported version, invalid UTF-8, invalid bool, unknown opcode
+        // Bad magic, unsupported version, non-zero reserved, invalid UTF-8, unknown opcode
         val badMagic = validProps.copyOf().also { it[0] = 'X'.code.toByte() }
         assertThrows(NveCameraCodecException.InvalidMagic::class.java) {
             NveCameraCodec.decodeProps(badMagic)
         }
-        val badVer = validProps.copyOf().also { it[4] = 9 }
+        val badVer = validProps.copyOf().also { it[16] = 9 }
         assertThrows(NveCameraCodecException.UnsupportedVersion::class.java) {
             NveCameraCodec.decodeProps(badVer)
         }
-        val badUtf8Cmd = byteArrayOf(
-            'N'.code.toByte(), 'V'.code.toByte(), 'N'.code.toByte(), 'C'.code.toByte(),
-            1, 6, 0, 1, 7, 2, 0, 0, 0, 0xFF.toByte(), 0xFE.toByte(),
+        val badPropsReserved = validProps.copyOf().also { it[17] = 1 }
+        assertThrows(NveCameraCodecException.InvalidEnum::class.java) {
+            NveCameraCodec.decodeProps(badPropsReserved)
+        }
+        val cmdMagic = "NVE_VIEW_COMMAND".toByteArray(Charsets.US_ASCII)
+        val badUtf8Cmd = cmdMagic + byteArrayOf(
+            1, 1, 6, 0, 7, 2, 0, 0, 0, 0xFF.toByte(), 0xFE.toByte(),
         )
         assertThrows(NveCameraCodecException.InvalidUtf8::class.java) {
             NveCameraCodec.decodeCommand(badUtf8Cmd)
         }
-        val unknownOp = byteArrayOf(
-            'N'.code.toByte(), 'V'.code.toByte(), 'N'.code.toByte(), 'C'.code.toByte(),
-            1, 42, 0, 0,
-        )
+        val unknownOp = cmdMagic + byteArrayOf(1, 0, 42, 0)
         assertThrows(NveCameraCodecException.UnknownCommandOpcode::class.java) {
             NveCameraCodec.decodeCommand(unknownOp)
         }
@@ -229,7 +230,7 @@ class NveCameraBackendTest {
         assertEquals(NveCameraBackendKind.VISION_CAMERA_V5, adapter.backendKind)
         assertEquals(NveCameraSessionState.IDLE, adapter.state)
 
-        // Apply encoded NVNP props requesting 240fps, HDR, Cinematic, zoom 99x -> clamped to device caps
+        // Apply encoded native-view props requesting 240fps, HDR, Cinematic, zoom 99x -> clamped to device caps
         val rawProps = NveCameraCodec.encodeProps(
             NveCameraPreviewProps(
                 facing = NveCameraFacing.FRONT,
@@ -283,7 +284,7 @@ class NveCameraBackendTest {
         assertEquals(frame, events.frames[0].first)
         assertEquals(frame, NveCameraCodec.decodeFrameDescriptor(events.frames[0].second))
 
-        // Dispatch encoded NVNC commands: switch to BACK, enable torch, zoom, focus, photo, record
+        // Dispatch encoded native-view commands: switch to BACK, enable torch, zoom, focus, photo, record
         adapter.dispatchEncodedCommand(
             NveCameraCodec.encodeCommand(NveCameraCommand.SwitchFacing(NveCameraFacing.BACK)),
         )

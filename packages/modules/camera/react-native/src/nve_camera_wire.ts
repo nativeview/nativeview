@@ -1,6 +1,6 @@
 /**
- * Binary wire codecs (`NVNP`, `NVNC`, 40-byte `NVCF`) byte-for-byte aligned with
- * `packages/modules/camera/src/{spec,frame}.rs` and `packages/modules/camera/cxx/include/nve_camera_codec.hpp`.
+ * Binary wire codecs (`NVE_VIEW_PROPS`, `NVE_VIEW_COMMAND`, 40-byte `NVCF`) byte-for-byte aligned
+ * with `packages/modules/camera/cxx/include/nve_camera_codec.hpp`.
  */
 
 import {
@@ -141,7 +141,7 @@ function decodeNativeValue(bytes: Uint8Array, view: DataView, cursor: { pos: num
       try {
         return { tag: NativeValueTag.Str, value: textDecoder.decode(slice) };
       } catch {
-        throw new CameraCodecError("INVALID_UTF8", "Invalid UTF-8 in NVNP/NVNC string");
+        throw new CameraCodecError("INVALID_UTF8", "Invalid UTF-8 in native-view wire string");
       }
     }
     case NativeValueTag.Bytes: {
@@ -160,9 +160,10 @@ function decodeNativeValue(bytes: Uint8Array, view: DataView, cursor: { pos: num
 
 export function encodeCameraProps(props: CameraPreviewProps): Uint8Array {
   validateCameraProps(props);
-  const w = new ByteWriter(96);
+  const w = new ByteWriter(112);
   w.bytes(NATIVE_PROPS_MAGIC);
   w.u8(NATIVE_PROPS_VERSION);
+  w.u8(0); // reserved
   w.u16(10);
   w.u16(CameraPropField.DeviceId);
   if (props.deviceId !== null) { w.u8(NativeValueTag.Str); w.str(props.deviceId); } else { w.u8(NativeValueTag.Null); }
@@ -180,30 +181,43 @@ export function encodeCameraProps(props: CameraPreviewProps): Uint8Array {
 
 export function decodeCameraProps(input: ArrayBuffer | ArrayBufferView): CameraPreviewProps {
   const bytes = toUint8Array(input);
-  if (bytes.length < NATIVE_PROPS_HEADER_SIZE) throw new CameraCodecError("TRUNCATED", "NVNP header truncated");
-  for (let i = 0; i < 4; i++) {
-    if (bytes[i] !== NATIVE_PROPS_MAGIC[i]) throw new CameraCodecError("INVALID_MAGIC", "Expected NVNP magic");
+  if (bytes.length < NATIVE_PROPS_HEADER_SIZE) {
+    throw new CameraCodecError("TRUNCATED", "Native-view props header truncated");
   }
-  if (bytes[4] !== NATIVE_PROPS_VERSION) throw new CameraCodecError("UNSUPPORTED_VERSION", `NVNP v${bytes[4]}`);
+  for (let i = 0; i < NATIVE_PROPS_MAGIC.length; i++) {
+    if (bytes[i] !== NATIVE_PROPS_MAGIC[i]) {
+      throw new CameraCodecError("INVALID_MAGIC", "Expected NVE_VIEW_PROPS magic");
+    }
+  }
+  if (bytes[16] !== NATIVE_PROPS_VERSION) {
+    throw new CameraCodecError("UNSUPPORTED_VERSION", `Native-view props v${bytes[16]}`);
+  }
+  if (bytes[17] !== 0) {
+    throw new CameraCodecError("INVALID_ENUM", `Non-zero native-view props reserved byte: ${bytes[17]}`);
+  }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const count = view.getUint16(5, true);
-  if (count > MAX_NATIVE_PROP_FIELDS) throw new CameraCodecError("TOO_MANY_FIELDS", `NVNP fields ${count}`);
+  const count = view.getUint16(18, true);
+  if (count > MAX_NATIVE_PROP_FIELDS) {
+    throw new CameraCodecError("TOO_MANY_FIELDS", `Native-view props fields ${count}`);
+  }
 
   const cursor = { pos: NATIVE_PROPS_HEADER_SIZE };
   const fields = new Map<number, DecodedNativeValue>();
   for (let i = 0; i < count; i++) {
-    if (bytes.length - cursor.pos < 2) throw new CameraCodecError("TRUNCATED", "Truncated NVNP field id");
+    if (bytes.length - cursor.pos < 2) {
+      throw new CameraCodecError("TRUNCATED", "Truncated native-view props field id");
+    }
     const id = view.getUint16(cursor.pos, true);
     cursor.pos += 2;
     fields.set(id, decodeNativeValue(bytes, view, cursor));
   }
   if (cursor.pos !== bytes.length) {
-    throw new CameraCodecError("TRAILING_BYTES", `${bytes.length - cursor.pos} trailing NVNP bytes`);
+    throw new CameraCodecError("TRAILING_BYTES", `${bytes.length - cursor.pos} trailing native-view props bytes`);
   }
 
   const req = (id: number): DecodedNativeValue => {
     const v = fields.get(id);
-    if (!v) throw new CameraCodecError("MISSING_FIELD", `Missing NVNP field ${id}`);
+    if (!v) throw new CameraCodecError("MISSING_FIELD", `Missing native-view props field ${id}`);
     return v;
   };
   const reqU32 = (id: number): number => {
@@ -244,60 +258,80 @@ export function decodeCameraProps(input: ArrayBuffer | ArrayBufferView): CameraP
 }
 
 export function encodeCameraCommand(cmd: CameraPreviewCommand): Uint8Array {
-  const w = new ByteWriter(32);
-  w.bytes(NATIVE_CMD_MAGIC);
-  w.u8(NATIVE_CMD_VERSION);
+  const w = new ByteWriter(48);
+  const writeHeader = (opcode: number, argc: number): void => {
+    w.bytes(NATIVE_CMD_MAGIC);
+    w.u8(NATIVE_CMD_VERSION);
+    w.u8(argc);
+    w.u16(opcode);
+  };
   switch (cmd.kind) {
-    case "switch_facing":
-      w.u16(CameraCommandOp.SwitchFacing); w.u8(1); w.u8(NativeValueTag.U32); w.u32(parseFacing(cmd.facing));
+    case "switch_facing": {
+      const facing = parseFacing(cmd.facing);
+      writeHeader(CameraCommandOp.SwitchFacing, 1);
+      w.u8(NativeValueTag.U32); w.u32(facing);
       return w.finish();
-    case "set_torch":
-      w.u16(CameraCommandOp.SetTorch); w.u8(1); w.u8(NativeValueTag.U32); w.u32(parseTorchMode(cmd.torch));
+    }
+    case "set_torch": {
+      const torch = parseTorchMode(cmd.torch);
+      writeHeader(CameraCommandOp.SetTorch, 1);
+      w.u8(NativeValueTag.U32); w.u32(torch);
       return w.finish();
+    }
     case "set_zoom":
       validateZoom(cmd.zoom);
-      w.u16(CameraCommandOp.SetZoom); w.u8(1); w.u8(NativeValueTag.F32); w.f32(cmd.zoom);
+      writeHeader(CameraCommandOp.SetZoom, 1);
+      w.u8(NativeValueTag.F32); w.f32(cmd.zoom);
       return w.finish();
     case "focus_point":
       validateUnitCoord(cmd.x, "focus_point.x");
       validateUnitCoord(cmd.y, "focus_point.y");
-      w.u16(CameraCommandOp.FocusPoint); w.u8(2);
+      writeHeader(CameraCommandOp.FocusPoint, 2);
       w.u8(NativeValueTag.F32); w.f32(cmd.x);
       w.u8(NativeValueTag.F32); w.f32(cmd.y);
       return w.finish();
     case "capture_photo":
       validateQuality(cmd.quality);
       validateFlash(cmd.flash);
-      w.u16(CameraCommandOp.CapturePhoto); w.u8(2);
+      writeHeader(CameraCommandOp.CapturePhoto, 2);
       w.u8(NativeValueTag.U32); w.u32(cmd.quality);
       w.u8(NativeValueTag.U32); w.u32(cmd.flash);
       return w.finish();
     case "start_recording":
-      w.u16(CameraCommandOp.StartRecording); w.u8(1); w.u8(NativeValueTag.Str); w.str(cmd.outputPath);
+      writeHeader(CameraCommandOp.StartRecording, 1);
+      w.u8(NativeValueTag.Str); w.str(cmd.outputPath);
       return w.finish();
     case "stop_recording":
-      w.u16(CameraCommandOp.StopRecording); w.u8(0);
+      writeHeader(CameraCommandOp.StopRecording, 0);
       return w.finish();
   }
 }
 
 export function decodeCameraCommand(input: ArrayBuffer | ArrayBufferView): CameraPreviewCommand {
   const bytes = toUint8Array(input);
-  if (bytes.length < NATIVE_CMD_HEADER_SIZE) throw new CameraCodecError("TRUNCATED", "NVNC header truncated");
-  for (let i = 0; i < 4; i++) {
-    if (bytes[i] !== NATIVE_CMD_MAGIC[i]) throw new CameraCodecError("INVALID_MAGIC", "Expected NVNC magic");
+  if (bytes.length < NATIVE_CMD_HEADER_SIZE) {
+    throw new CameraCodecError("TRUNCATED", "Native-view command header truncated");
   }
-  if (bytes[4] !== NATIVE_CMD_VERSION) throw new CameraCodecError("UNSUPPORTED_VERSION", `NVNC v${bytes[4]}`);
+  for (let i = 0; i < NATIVE_CMD_MAGIC.length; i++) {
+    if (bytes[i] !== NATIVE_CMD_MAGIC[i]) {
+      throw new CameraCodecError("INVALID_MAGIC", "Expected NVE_VIEW_COMMAND magic");
+    }
+  }
+  if (bytes[16] !== NATIVE_CMD_VERSION) {
+    throw new CameraCodecError("UNSUPPORTED_VERSION", `Native-view command v${bytes[16]}`);
+  }
+  const argc = bytes[17];
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const opcode = view.getUint16(5, true);
-  const argc = bytes[7];
-  if (argc > MAX_NATIVE_CMD_ARGS) throw new CameraCodecError("TOO_MANY_FIELDS", `NVNC argc ${argc}`);
+  const opcode = view.getUint16(18, true);
+  if (argc > MAX_NATIVE_CMD_ARGS) {
+    throw new CameraCodecError("TOO_MANY_FIELDS", `Native-view command argc ${argc}`);
+  }
 
   const cursor = { pos: NATIVE_CMD_HEADER_SIZE };
   const args: DecodedNativeValue[] = [];
   for (let i = 0; i < argc; i++) args.push(decodeNativeValue(bytes, view, cursor));
   if (cursor.pos !== bytes.length) {
-    throw new CameraCodecError("TRAILING_BYTES", `${bytes.length - cursor.pos} trailing NVNC bytes`);
+    throw new CameraCodecError("TRAILING_BYTES", `${bytes.length - cursor.pos} trailing native-view command bytes`);
   }
 
   const expectArgc = (n: number): void => {
@@ -349,7 +383,7 @@ export function decodeCameraCommand(input: ArrayBuffer | ArrayBufferView): Camer
       expectArgc(0);
       return { kind: "stop_recording" };
     default:
-      throw new CameraCodecError("UNKNOWN_COMMAND_OPCODE", `Unknown NVNC opcode ${opcode}`);
+      throw new CameraCodecError("UNKNOWN_COMMAND_OPCODE", `Unknown native-view command opcode ${opcode}`);
   }
 }
 

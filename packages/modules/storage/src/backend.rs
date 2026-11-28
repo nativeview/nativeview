@@ -1,5 +1,5 @@
 //! Direct [`StorageBackend`] trait plus thread-safe [`NativeStorage`] (file-backed or in-memory
-//! `NVK2`) and deterministic in-memory [`MemoryStorage`] implementations.
+//! WAL) and deterministic in-memory [`MemoryStorage`] implementations.
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
@@ -76,7 +76,7 @@ impl StorageBackend for LockedKvStorage {
     }
 }
 
-/// Thread-safe file-backed (or in-memory) `NVK2` [`StorageBackend`].
+/// Thread-safe file-backed (or in-memory) WAL [`StorageBackend`].
 pub struct NativeStorage {
     inner: LockedKvStorage,
 }
@@ -104,7 +104,7 @@ impl NativeStorage {
     }
 }
 
-/// Deterministic in-memory `NVK2` [`StorageBackend`] ideal for parallel unit tests and `wasm32`.
+/// Deterministic in-memory WAL [`StorageBackend`] ideal for parallel unit tests and `wasm32`.
 pub struct MemoryStorage {
     inner: LockedKvStorage,
 }

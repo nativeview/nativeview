@@ -1,4 +1,4 @@
-//! Crash-safe `NVK2` append-only binary KV persistence engine backed by `nve-codec` and `nve-hash`.
+//! Crash-safe append-only binary KV WAL persistence engine backed by `nve-codec` and `nve-hash`.
 
 use std::collections::BTreeMap;
 use std::ops::Bound;
@@ -12,10 +12,13 @@ use std::path::{Path, PathBuf};
 
 use nve_codec::ByteWriter;
 
-pub use crate::wal::{NVK2_COMMIT_MARKER, NVK2_MAGIC, NVK2_VERSION};
+pub use crate::wal::{
+    STORAGE_WAL_COMMIT_MARKER, STORAGE_WAL_FILE_EXT, STORAGE_WAL_HEADER_LEN, STORAGE_WAL_MAGIC,
+    STORAGE_WAL_VERSION,
+};
 use crate::wal::{
-    encode_file_header, encode_record_frame_into, replay_nvk2_buffer, stream_compacted_entries,
-    HEADER_LEN, KIND_BATCH, KIND_DELETE, KIND_PUT,
+    encode_file_header, encode_record_frame_into, replay_wal_buffer, stream_compacted_entries,
+    KIND_BATCH, KIND_DELETE, KIND_PUT,
 };
 use crate::{
     validate_batch, validate_key, validate_namespace, validate_value, CompactStats, StorageEntry,
@@ -32,7 +35,7 @@ enum LogBackend {
     },
 }
 
-/// Crash-safe append-only `NVK2` binary KV store supporting both disk and in-memory modes.
+/// Crash-safe append-only WAL binary KV store supporting both disk and in-memory modes.
 pub struct KvStore {
     next_seq: u64,
     recovered_torn_tail: bool,
@@ -41,7 +44,7 @@ pub struct KvStore {
 }
 
 impl KvStore {
-    /// Opens a fresh in-memory `NVK2` KV store.
+    /// Opens a fresh in-memory WAL KV store.
     #[must_use]
     pub fn in_memory() -> Self {
         Self {
@@ -52,12 +55,12 @@ impl KvStore {
         }
     }
 
-    /// Replays and opens an in-memory `NVK2` KV store from an existing WAL byte buffer.
+    /// Replays and opens an in-memory WAL KV store from an existing WAL byte buffer.
     pub fn open_from_memory_log(mut bytes: Vec<u8>) -> Result<Self, StorageError> {
         if bytes.is_empty() {
             return Ok(Self::in_memory());
         }
-        let replay = replay_nvk2_buffer(&bytes)?;
+        let replay = replay_wal_buffer(&bytes)?;
         if replay.valid_len < bytes.len() {
             bytes.truncate(replay.valid_len);
         }
@@ -69,7 +72,7 @@ impl KvStore {
         })
     }
 
-    /// Opens or creates a crash-safe `NVK2` KV store directly at `path`.
+    /// Opens or creates a crash-safe WAL KV store directly at `path`.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StorageError> {
         let path = path.as_ref().to_path_buf();
@@ -102,12 +105,12 @@ impl KvStore {
                 backend: LogBackend::Disk {
                     path,
                     file: Some(file),
-                    byte_len: HEADER_LEN as u64,
+                    byte_len: STORAGE_WAL_HEADER_LEN as u64,
                 },
             });
         }
 
-        let replay = replay_nvk2_buffer(&bytes)?;
+        let replay = replay_wal_buffer(&bytes)?;
         let valid_len = replay.valid_len as u64;
         if replay.recovered_torn_tail {
             file.set_len(valid_len)?;
@@ -263,7 +266,8 @@ impl KvStore {
         let bytes_before = self.log_bytes();
         let (next_seq, bytes_after) = match &mut self.backend {
             LogBackend::Memory(buf) => {
-                let mut compacted = Vec::with_capacity(HEADER_LEN + self.entries.len() * 32);
+                let mut compacted =
+                    Vec::with_capacity(STORAGE_WAL_HEADER_LEN + self.entries.len() * 48);
                 let (seq, written) = stream_compacted_entries(&self.entries, &mut compacted)?;
                 *buf = compacted;
                 (seq, written)
@@ -358,7 +362,7 @@ impl KvStore {
     }
 }
 
-/// Manages named `NVK2` namespaces either in-memory or under a root directory on disk.
+/// Manages named storage WAL namespaces either in-memory or under a root directory on disk.
 pub struct KvStoreManager {
     #[cfg(not(target_arch = "wasm32"))]
     root_dir: Option<PathBuf>,
@@ -408,7 +412,7 @@ impl KvStoreManager {
     fn create_store(&self, namespace: &str) -> Result<KvStore, StorageError> {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(root) = &self.root_dir {
-            let path = root.join(format!("{namespace}.nvk2"));
+            let path = root.join(format!("{namespace}.{STORAGE_WAL_FILE_EXT}"));
             return KvStore::open(path);
         }
         let _ = namespace;
@@ -462,7 +466,7 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("rollback.nvk2");
+        let path = dir.join(format!("rollback.{STORAGE_WAL_FILE_EXT}"));
 
         // 1. Poison path: swap live writable File with a read-only File so both write_all and
         // rollback set_len fail -> handle MUST become None and reject subsequent writes.

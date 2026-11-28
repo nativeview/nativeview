@@ -127,9 +127,10 @@ class MockCameraBackend final : public NveCameraBackend {
   std::string recording_path_{};
 };
 
-void test_golden_wire_parity_with_rust_and_kotlin() {
+void test_golden_wire_parity_with_kotlin_and_ts() {
   const std::vector<uint8_t> expected_default_props = {
-      'N', 'V', 'N', 'P', 1, 10, 0,
+      'N', 'V', 'E', '_', 'V', 'I', 'E', 'W', '_', 'P', 'R', 'O', 'P', 'S', '\0', '\0',
+      1, 0, 10, 0,
       1, 0, 0,
       2, 0, 2, 1, 0, 0, 0,
       3, 0, 2, 0, 0, 0, 0,
@@ -149,7 +150,8 @@ void test_golden_wire_parity_with_rust_and_kotlin() {
   NVE_CHECK(decoded_props == CameraPreviewProps{});
 
   const std::vector<uint8_t> expected_focus = {
-      'N', 'V', 'N', 'C', 1, 4, 0, 2,
+      'N', 'V', 'E', '_', 'V', 'I', 'E', 'W', '_', 'C', 'O', 'M', 'M', 'A', 'N', 'D',
+      1, 2, 4, 0,
       5, 0x00, 0x00, 0x80, 0x3E,
       5, 0x00, 0x00, 0x40, 0x3F,
   };
@@ -234,10 +236,18 @@ void test_corrupt_nan_truncated_and_fuzz_rejection() {
     const size_t len = static_cast<size_t>((i * 11) % 72);
     std::vector<uint8_t> fuzz(len);
     for (auto& b : fuzz) b = next_u8();
-    if (len >= 8u) {
-      if (i % 3 == 0) { std::memcpy(fuzz.data(), kNativePropsMagic.data(), 4u); fuzz[4] = 1u; }
-      else if (i % 3 == 1) { std::memcpy(fuzz.data(), kNativeCmdMagic.data(), 4u); fuzz[4] = 1u; }
-      else { std::memcpy(fuzz.data(), kCameraFrameMagic.data(), 4u); fuzz[4] = 1u; }
+    if (len >= 20u) {
+      if (i % 3 == 0) {
+        std::memcpy(fuzz.data(), kNativePropsMagic.data(), kNativePropsMagic.size());
+        fuzz[16] = 1u;
+        fuzz[17] = 0u;
+      } else if (i % 3 == 1) {
+        std::memcpy(fuzz.data(), kNativeCmdMagic.data(), kNativeCmdMagic.size());
+        fuzz[16] = 1u;
+      } else {
+        std::memcpy(fuzz.data(), kCameraFrameMagic.data(), 4u);
+        fuzz[4] = 1u;
+      }
     }
     CameraPreviewProps p{};
     CameraPreviewCommand c{};
@@ -296,9 +306,9 @@ void test_registry_and_vision_camera_v5_nitro_hybrid() {
   props.enable_frame_processor = true;
   props.audio_enabled = true;
   props.active = true;
-  std::vector<uint8_t> nvnp;
-  NVE_CHECK(encode_camera_props(props, nvnp) == NativeViewCodecError::Ok);
-  NVE_CHECK(session->apply_encoded_props(nvnp) == NativeViewCodecError::Ok);
+  std::vector<uint8_t> encoded_props;
+  NVE_CHECK(encode_camera_props(props, encoded_props) == NativeViewCodecError::Ok);
+  NVE_CHECK(session->apply_encoded_props(encoded_props) == NativeViewCodecError::Ok);
   NVE_CHECK(session->state() == CameraSessionState::Running);
 
   const CameraFrameDescriptor frame{1920u, 1080u, 1920u, CameraPixelFormat::Nv12, 90u, 424242ull, 0xABCD1234ull};
@@ -334,7 +344,7 @@ void test_registry_and_vision_camera_v5_nitro_hybrid() {
   NVE_CHECK(std::string_view(nve_nitro_get_name(handle)) == "CameraSession");
   uint8_t out_buf[64]{};
   size_t out_len = 0u;
-  NVE_CHECK(nve_nitro_invoke_bytes(handle, "applyProps", nvnp.data(), nvnp.size(), out_buf, sizeof(out_buf), &out_len) ==
+  NVE_CHECK(nve_nitro_invoke_bytes(handle, "applyProps", encoded_props.data(), encoded_props.size(), out_buf, sizeof(out_buf), &out_len) ==
             NVE_NITRO_OK);
   NVE_CHECK(out_len == 1u && out_buf[0] == 1u);
 
@@ -360,7 +370,7 @@ void test_registry_and_vision_camera_v5_nitro_hybrid() {
 } // namespace
 
 int main() {
-  test_golden_wire_parity_with_rust_and_kotlin();
+  test_golden_wire_parity_with_kotlin_and_ts();
   test_corrupt_nan_truncated_and_fuzz_rejection();
   test_registry_and_vision_camera_v5_nitro_hybrid();
   std::puts("nve_camera_test: ALL PASSED");

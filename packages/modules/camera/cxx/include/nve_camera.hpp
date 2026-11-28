@@ -132,15 +132,15 @@ class NveCameraBackend {
   virtual void stop() = 0;
   virtual void release() = 0;
 
-  NativeViewCodecError apply_encoded_props(std::span<const uint8_t> nvnp_bytes) {
+  NativeViewCodecError apply_encoded_props(std::span<const uint8_t> props_bytes) {
     CameraPreviewProps props{};
-    if (auto err = decode_camera_props(nvnp_bytes, props); err != NativeViewCodecError::Ok) return err;
+    if (auto err = decode_camera_props(props_bytes, props); err != NativeViewCodecError::Ok) return err;
     return apply_props(props) ? NativeViewCodecError::Ok : NativeViewCodecError::InvalidEnum;
   }
 
-  NativeViewCodecError dispatch_encoded_command(std::span<const uint8_t> nvnc_bytes) {
+  NativeViewCodecError dispatch_encoded_command(std::span<const uint8_t> cmd_bytes) {
     CameraPreviewCommand cmd{};
-    if (auto err = decode_camera_command(nvnc_bytes, cmd); err != NativeViewCodecError::Ok) return err;
+    if (auto err = decode_camera_command(cmd_bytes, cmd); err != NativeViewCodecError::Ok) return err;
     return dispatch_command(cmd) ? NativeViewCodecError::Ok : NativeViewCodecError::InvalidEnum;
   }
 };

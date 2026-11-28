@@ -51,7 +51,7 @@ char kVisionBridgeAssocKey = 0;
 
 #define NVE_CAM_TRY(expr) do { if (const auto _e = (expr); _e != nve::NativeViewCodecError::Ok) return _e; } while (0)
 
-nve::NativeViewCodecError decode_camera_preview_props(const nve::NvnpDecoder &dec, CameraPreviewProps &out) noexcept {
+nve::NativeViewCodecError decode_camera_preview_props(const nve::NativeViewPropsDecoder &dec, CameraPreviewProps &out) noexcept {
   out = CameraPreviewProps{};
   const auto dev = dec.find(1u);
   if (!dev) return nve::NativeViewCodecError::MissingField;
@@ -80,7 +80,7 @@ nve::NativeViewCodecError decode_camera_preview_props(const nve::NvnpDecoder &de
   return dec.require_bool(10u, out.active);
 }
 
-nve::NativeViewCodecError decode_camera_preview_command(const nve::NvncDecoder &dec, CameraPreviewCommand &out) noexcept {
+nve::NativeViewCodecError decode_camera_preview_command(const nve::NativeViewCommandDecoder &dec, CameraPreviewCommand &out) noexcept {
   out = CameraPreviewCommand{};
   auto req_u32 = [&](size_t idx, uint32_t &v) -> nve::NativeViewCodecError {
     const auto a = dec.arg(idx);
@@ -179,7 +179,7 @@ namespace {
 
 nve::NativeViewAdapter make_camera_adapter() {
   nve::NativeViewAdapter a{};
-  a.create = [](uint32_t node_id, std::string_view, const nve::NvnpDecoder *) -> void * {
+  a.create = [](uint32_t node_id, std::string_view, const nve::NativeViewPropsDecoder *) -> void * {
     id<NveVisionCameraAppleBridge> b = get_vision_camera_apple_bridge();
     if (b == nil) return nullptr;
     NvePlatformView *v = [b createVisionCameraViewForNodeId:node_id frame:CGRectZero];
@@ -187,7 +187,7 @@ nve::NativeViewAdapter make_camera_adapter() {
     objc_setAssociatedObject(v, &kVisionBridgeAssocKey, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return (__bridge_retained void *)v;
   };
-  a.update_props = [](void *inst, uint32_t, const nve::NvnpDecoder &dec) {
+  a.update_props = [](void *inst, uint32_t, const nve::NativeViewPropsDecoder &dec) {
     CameraPreviewProps props{};
     if (inst == nullptr || decode_camera_preview_props(dec, props) != nve::NativeViewCodecError::Ok) return;
     NvePlatformView *v = (__bridge NvePlatformView *)inst;
@@ -195,7 +195,7 @@ nve::NativeViewAdapter make_camera_adapter() {
       [b updateVisionCameraView:v props:props];
     }
   };
-  a.dispatch_command = [](void *inst, uint32_t, std::string_view, const nve::NvncDecoder &dec) -> bool {
+  a.dispatch_command = [](void *inst, uint32_t, std::string_view, const nve::NativeViewCommandDecoder &dec) -> bool {
     CameraPreviewCommand cmd{};
     if (inst == nullptr || decode_camera_preview_command(dec, cmd) != nve::NativeViewCodecError::Ok) return false;
     NvePlatformView *v = (__bridge NvePlatformView *)inst;

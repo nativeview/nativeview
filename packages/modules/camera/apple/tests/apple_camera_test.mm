@@ -95,7 +95,10 @@ std::vector<uint8_t> encode_camera_props(
     bool enable_fp,
     bool audio,
     bool active) {
-  std::vector<uint8_t> buf = {'N', 'V', 'N', 'P', 1u, 10u, 0u};
+  std::vector<uint8_t> buf(nve::kNativePropsMagic.begin(), nve::kNativePropsMagic.end());
+  buf.push_back(nve::kNativePropsVersion);
+  buf.push_back(0u);
+  push_u16(buf, 10u);
   push_u16(buf, 1u);
   if (device_id.has_value()) {
     buf.push_back(7u);
@@ -116,46 +119,50 @@ std::vector<uint8_t> encode_camera_props(
   return buf;
 }
 
+std::vector<uint8_t> make_cmd_header(uint16_t op, uint8_t argc) {
+  std::vector<uint8_t> buf(nve::kNativeCmdMagic.begin(), nve::kNativeCmdMagic.end());
+  buf.push_back(nve::kNativeCmdVersion);
+  buf.push_back(argc);
+  push_u16(buf, op);
+  return buf;
+}
+
 std::vector<uint8_t> encode_cmd_u32(uint16_t op, uint32_t a0) {
-  std::vector<uint8_t> buf = {'N', 'V', 'N', 'C', 1u};
-  push_u16(buf, op); buf.push_back(1u); buf.push_back(2u); push_u32(buf, a0);
+  auto buf = make_cmd_header(op, 1u);
+  buf.push_back(2u); push_u32(buf, a0);
   return buf;
 }
 
 std::vector<uint8_t> encode_cmd_u32_u32(uint16_t op, uint32_t a0, uint32_t a1) {
-  std::vector<uint8_t> buf = {'N', 'V', 'N', 'C', 1u};
-  push_u16(buf, op); buf.push_back(2u);
+  auto buf = make_cmd_header(op, 2u);
   buf.push_back(2u); push_u32(buf, a0);
   buf.push_back(2u); push_u32(buf, a1);
   return buf;
 }
 
 std::vector<uint8_t> encode_cmd_f32(uint16_t op, float a0) {
-  std::vector<uint8_t> buf = {'N', 'V', 'N', 'C', 1u};
-  push_u16(buf, op); buf.push_back(1u); buf.push_back(5u); push_f32(buf, a0);
+  auto buf = make_cmd_header(op, 1u);
+  buf.push_back(5u); push_f32(buf, a0);
   return buf;
 }
 
 std::vector<uint8_t> encode_cmd_f32_f32(uint16_t op, float a0, float a1) {
-  std::vector<uint8_t> buf = {'N', 'V', 'N', 'C', 1u};
-  push_u16(buf, op); buf.push_back(2u);
+  auto buf = make_cmd_header(op, 2u);
   buf.push_back(5u); push_f32(buf, a0);
   buf.push_back(5u); push_f32(buf, a1);
   return buf;
 }
 
 std::vector<uint8_t> encode_cmd_str(uint16_t op, std::string_view s) {
-  std::vector<uint8_t> buf = {'N', 'V', 'N', 'C', 1u};
-  push_u16(buf, op); buf.push_back(1u); buf.push_back(7u);
+  auto buf = make_cmd_header(op, 1u);
+  buf.push_back(7u);
   push_u32(buf, static_cast<uint32_t>(s.size()));
   buf.insert(buf.end(), s.begin(), s.end());
   return buf;
 }
 
 std::vector<uint8_t> encode_cmd_empty(uint16_t op) {
-  std::vector<uint8_t> buf = {'N', 'V', 'N', 'C', 1u};
-  push_u16(buf, op); buf.push_back(0u);
-  return buf;
+  return make_cmd_header(op, 0u);
 }
 
 } // namespace
@@ -191,18 +198,18 @@ int main() {
     NVE_CHECK(nve::apple::decode_camera_frame_descriptor(std::span<const uint8_t>(wire.data(), 39u), parsedFd) ==
               nve::NativeViewCodecError::Truncated);
 
-    // Invalid NVNP props (facing=0, fps=241, zoom=0.0f) rejected cleanly.
+    // Invalid native-view props (facing=0, fps=241, zoom=0.0f) rejected cleanly.
     {
-      nve::NvnpDecoder badDec{};
+      nve::NativeViewPropsDecoder badDec{};
       nve::apple::CameraPreviewProps badProps{};
       const auto badFacing = encode_camera_props(std::nullopt, 0u, 0u, 1.0f, 30u, false, 0u, false, false, true);
-      NVE_CHECK(nve::NvnpDecoder::parse(badFacing, badDec) == nve::NativeViewCodecError::Ok);
+      NVE_CHECK(nve::NativeViewPropsDecoder::parse(badFacing, badDec) == nve::NativeViewCodecError::Ok);
       NVE_CHECK(nve::apple::decode_camera_preview_props(badDec, badProps) == nve::NativeViewCodecError::InvalidEnum);
       const auto badFps = encode_camera_props(std::nullopt, 1u, 0u, 1.0f, 241u, false, 0u, false, false, true);
-      NVE_CHECK(nve::NvnpDecoder::parse(badFps, badDec) == nve::NativeViewCodecError::Ok);
+      NVE_CHECK(nve::NativeViewPropsDecoder::parse(badFps, badDec) == nve::NativeViewCodecError::Ok);
       NVE_CHECK(nve::apple::decode_camera_preview_props(badDec, badProps) == nve::NativeViewCodecError::InvalidEnum);
       const auto badZoom = encode_camera_props(std::nullopt, 1u, 0u, 0.0f, 30u, false, 0u, false, false, true);
-      NVE_CHECK(nve::NvnpDecoder::parse(badZoom, badDec) == nve::NativeViewCodecError::Ok);
+      NVE_CHECK(nve::NativeViewPropsDecoder::parse(badZoom, badDec) == nve::NativeViewCodecError::Ok);
       NVE_CHECK(nve::apple::decode_camera_preview_props(badDec, badProps) == nve::NativeViewCodecError::TypeMismatch);
     }
 

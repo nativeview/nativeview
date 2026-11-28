@@ -66,9 +66,9 @@ struct CameraFrameDescriptor {
 };
 
 nve::NativeViewCodecError decode_camera_preview_props(
-    const nve::NvnpDecoder &dec, CameraPreviewProps &out) noexcept;
+    const nve::NativeViewPropsDecoder &dec, CameraPreviewProps &out) noexcept;
 nve::NativeViewCodecError decode_camera_preview_command(
-    const nve::NvncDecoder &dec, CameraPreviewCommand &out) noexcept;
+    const nve::NativeViewCommandDecoder &dec, CameraPreviewCommand &out) noexcept;
 nve::NativeViewCodecError encode_camera_frame_descriptor(
     const CameraFrameDescriptor &desc,
     std::array<uint8_t, kCameraFrameDescriptorSize> &out) noexcept;
