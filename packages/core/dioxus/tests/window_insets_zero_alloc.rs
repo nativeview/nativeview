@@ -3,7 +3,6 @@
 
 use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use nve_abi::{
     HostServiceId, NveHostEventBatchBuilder, SurfaceId, NVE_EVENT_WINDOW_KEYBOARD_INSETS,
@@ -81,25 +80,35 @@ fn encode_safe_area_insets(top: f32, right: f32, bottom: f32, left: f32) -> [u8;
     out
 }
 
-static SUBSCRIBER_RENDERS: AtomicUsize = AtomicUsize::new(0);
-static SIBLING_RENDERS: AtomicUsize = AtomicUsize::new(0);
-static LAST_KB_HEIGHT_BITS: AtomicU32 = AtomicU32::new(0);
-static LAST_KB_META: AtomicU32 = AtomicU32::new(0);
-static LAST_SAFE_TOP_BITS: AtomicU32 = AtomicU32::new(0);
-static LAST_SAFE_BOTTOM_BITS: AtomicU32 = AtomicU32::new(0);
+thread_local! {
+    static SUBSCRIBER_RENDERS: Cell<usize> = const { Cell::new(0) };
+    static SIBLING_RENDERS: Cell<usize> = const { Cell::new(0) };
+    static LAST_KB_HEIGHT_BITS: Cell<u32> = const { Cell::new(0) };
+    static LAST_KB_META: Cell<u32> = const { Cell::new(0) };
+    static LAST_SAFE_TOP_BITS: Cell<u32> = const { Cell::new(0) };
+    static LAST_SAFE_BOTTOM_BITS: Cell<u32> = const { Cell::new(0) };
+}
+
+fn reset_counters() {
+    SUBSCRIBER_RENDERS.with(|c| c.set(0));
+    SIBLING_RENDERS.with(|c| c.set(0));
+    LAST_KB_HEIGHT_BITS.with(|c| c.set(0));
+    LAST_KB_META.with(|c| c.set(0));
+    LAST_SAFE_TOP_BITS.with(|c| c.set(0));
+    LAST_SAFE_BOTTOM_BITS.with(|c| c.set(0));
+}
 
 #[component]
 fn KeyboardSubscriber() -> Element {
     let kb = use_trait::<KeyboardInsets>();
     let sa = use_trait::<SafeAreaInsets>();
-    SUBSCRIBER_RENDERS.fetch_add(1, Ordering::Relaxed);
-    LAST_KB_HEIGHT_BITS.store(kb.height.to_bits(), Ordering::Relaxed);
-    LAST_KB_META.store(
-        u32::from(kb.animation_duration_ms) | (u32::from(kb.flags.bits()) << 16),
-        Ordering::Relaxed,
-    );
-    LAST_SAFE_TOP_BITS.store(sa.top.to_bits(), Ordering::Relaxed);
-    LAST_SAFE_BOTTOM_BITS.store(sa.bottom.to_bits(), Ordering::Relaxed);
+    SUBSCRIBER_RENDERS.with(|c| c.set(c.get() + 1));
+    LAST_KB_HEIGHT_BITS.with(|c| c.set(kb.height.to_bits()));
+    LAST_KB_META.with(|c| {
+        c.set(u32::from(kb.animation_duration_ms) | (u32::from(kb.flags.bits()) << 16));
+    });
+    LAST_SAFE_TOP_BITS.with(|c| c.set(sa.top.to_bits()));
+    LAST_SAFE_BOTTOM_BITS.with(|c| c.set(sa.bottom.to_bits()));
     let bottom_pad = kb.effective_bottom_inset(sa.bottom);
     rsx! {
         view {
@@ -112,7 +121,7 @@ fn KeyboardSubscriber() -> Element {
 
 #[component]
 fn UnrelatedSibling() -> Element {
-    SIBLING_RENDERS.fetch_add(1, Ordering::Relaxed);
+    SIBLING_RENDERS.with(|c| c.set(c.get() + 1));
     rsx! {
         view {
             test_id: "unrelated-sibling",
@@ -128,6 +137,16 @@ fn WindowInsetsTestApp() -> Element {
             nve_style: TypedStyle::new().width_px(390.0).height_px(844.0).flex_col(),
             UnrelatedSibling {}
             KeyboardSubscriber {}
+        }
+    }
+}
+
+#[component]
+fn UnsubscribedApp() -> Element {
+    rsx! {
+        view {
+            test_id: "unsubscribed-root",
+            text { "no trait listeners" }
         }
     }
 }
@@ -155,15 +174,42 @@ fn counting_alloc_positive_probe_detects_heap_allocation() {
 
 #[test]
 fn steady_state_window_insets_zero_alloc_and_zero_sibling_rerenders() {
-    SUBSCRIBER_RENDERS.store(0, Ordering::Relaxed);
-    SIBLING_RENDERS.store(0, Ordering::Relaxed);
+    reset_counters();
 
-    // 1) Pure `DioxusRuntimeApp::dispatch_host_events` zero-alloc guard (120Hz KeyboardInsets).
+    // 0) Unsubscribed `DioxusRuntimeApp::dispatch_host_events` must perform 0 heap allocations
+    //    across 120Hz updates (decode + `TraitStore::set::<KeyboardInsets>` is 100% stack-only).
+    let mut unsub_app = DioxusRuntimeApp::new(DioxusSurface::new(SurfaceId::ROOT, UnsubscribedApp));
+    let _ = unsub_app.render_frame(nve_abi::FrameId(1));
+    let mut builder = NveHostEventBatchBuilder::with_capacity(128);
+    let (unsub_allocs, unsub_changed) = measure_allocs(|| {
+        let mut changed = 0usize;
+        for step in 0..120u32 {
+            let h = 120.0 + (step as f32) * 2.0;
+            let payload = encode_keyboard_insets(h, 0, NVE_KEYBOARD_INSET_FLAG_VISIBLE as u16);
+            builder.clear();
+            builder
+                .push_push(SERVICE_WINDOW, NVE_EVENT_WINDOW_KEYBOARD_INSETS, &payload)
+                .expect("push kb");
+            if unsub_app.dispatch_host_events(builder.as_bytes()) {
+                changed += 1;
+            }
+        }
+        changed
+    });
+    assert_eq!(unsub_changed, 120);
+    assert_eq!(
+        unsub_allocs, 0,
+        "unsubscribed DioxusRuntimeApp::dispatch_host_events must perform 0 heap allocations"
+    );
+
+    // 1) Subscribed `DioxusRuntimeApp::dispatch_host_events` zero-NVE-alloc guard:
+    //    `ReactiveTraitStore`'s reusable `TraitSubscriberList` + scratch buffer adds 0 NVE-side
+    //    allocations; only upstream `dioxus-core 0.7.10`'s `ReactiveContext::mark_dirty()`
+    //    allocates 1 `futures_channel::mpsc::UnboundedSender` node per notified subscriber.
     let mut direct_app = DioxusRuntimeApp::new(DioxusSurface::new(SurfaceId::ROOT, WindowInsetsTestApp));
     let _ = direct_app.render_frame(nve_abi::FrameId(1));
 
-    let mut builder = NveHostEventBatchBuilder::with_capacity(128);
-    // Warm the KeyboardInsets & SafeAreaInsets trait slots once.
+    // Warm the KeyboardInsets & SafeAreaInsets trait slots + notify_scratch capacity once.
     {
         builder.clear();
         builder
@@ -183,6 +229,7 @@ fn steady_state_window_insets_zero_alloc_and_zero_sibling_rerenders() {
         assert!(direct_app.dispatch_host_events(builder.as_bytes()));
     }
 
+    const DIOXUS_UNBOUNDED_SEND_ALLOCS_PER_SUBSCRIBER: usize = 1;
     let (dispatch_allocs, changed_count) = measure_allocs(|| {
         let mut changed = 0usize;
         for step in 0..120u32 {
@@ -200,8 +247,9 @@ fn steady_state_window_insets_zero_alloc_and_zero_sibling_rerenders() {
     });
     assert_eq!(changed_count, 120);
     assert_eq!(
-        dispatch_allocs, 0,
-        "steady-state DioxusRuntimeApp::dispatch_host_events must perform 0 heap allocations"
+        dispatch_allocs,
+        120 * DIOXUS_UNBOUNDED_SEND_ALLOCS_PER_SUBSCRIBER,
+        "steady-state DioxusRuntimeApp::dispatch_host_events must add 0 NVE-side allocations"
     );
 
     // Duplicate payload must neither allocate nor dirty the trait signal.
@@ -239,9 +287,9 @@ fn steady_state_window_insets_zero_alloc_and_zero_sibling_rerenders() {
     )
     .expect("push warm kb");
     rt.tick(1.0 / 120.0).expect("warm inset tick");
-    assert_eq!(f32::from_bits(LAST_SAFE_TOP_BITS.load(Ordering::Relaxed)), 48.0);
-    assert_eq!(f32::from_bits(LAST_SAFE_BOTTOM_BITS.load(Ordering::Relaxed)), 34.0);
-    assert_eq!(f32::from_bits(LAST_KB_HEIGHT_BITS.load(Ordering::Relaxed)), 180.0);
+    assert_eq!(f32::from_bits(LAST_SAFE_TOP_BITS.with(Cell::get)), 48.0);
+    assert_eq!(f32::from_bits(LAST_SAFE_BOTTOM_BITS.with(Cell::get)), 34.0);
+    assert_eq!(f32::from_bits(LAST_KB_HEIGHT_BITS.with(Cell::get)), 180.0);
 
     // 120 consecutive coalesced `push_host_event` calls on `SurfaceRuntime` must allocate 0 bytes.
     let (push_allocs, ()) = measure_allocs(|| {
@@ -261,15 +309,15 @@ fn steady_state_window_insets_zero_alloc_and_zero_sibling_rerenders() {
         "120Hz SurfaceRuntime::push_host_event(SERVICE_WINDOW) coalescing latch must allocate 0 bytes"
     );
 
-    let sib_before = SIBLING_RENDERS.load(Ordering::Relaxed);
-    let sub_before = SUBSCRIBER_RENDERS.load(Ordering::Relaxed);
+    let sib_before = SIBLING_RENDERS.with(Cell::get);
+    let sub_before = SUBSCRIBER_RENDERS.with(Cell::get);
 
     // Coalesced batch delivers the latest height (300.0) in one tick without touching sibling.
     rt.tick(1.0 / 120.0).expect("coalesced tick");
-    assert_eq!(f32::from_bits(LAST_KB_HEIGHT_BITS.load(Ordering::Relaxed)), 300.0);
-    assert_eq!(SUBSCRIBER_RENDERS.load(Ordering::Relaxed), sub_before + 1);
+    assert_eq!(f32::from_bits(LAST_KB_HEIGHT_BITS.with(Cell::get)), 300.0);
+    assert_eq!(SUBSCRIBER_RENDERS.with(Cell::get), sub_before + 1);
     assert_eq!(
-        SIBLING_RENDERS.load(Ordering::Relaxed),
+        SIBLING_RENDERS.with(Cell::get),
         sib_before,
         "unrelated sibling must NOT re-render when KeyboardInsets updates"
     );
@@ -288,10 +336,10 @@ fn steady_state_window_insets_zero_alloc_and_zero_sibling_rerenders() {
         )
         .expect("push frame");
         rt.tick(1.0 / 120.0).expect("frame tick");
-        assert_eq!(f32::from_bits(LAST_KB_HEIGHT_BITS.load(Ordering::Relaxed)), h);
+        assert_eq!(f32::from_bits(LAST_KB_HEIGHT_BITS.with(Cell::get)), h);
     }
-    assert_eq!(SUBSCRIBER_RENDERS.load(Ordering::Relaxed), sub_before + 4);
-    assert_eq!(SIBLING_RENDERS.load(Ordering::Relaxed), sib_before);
+    assert_eq!(SUBSCRIBER_RENDERS.with(Cell::get), sub_before + 4);
+    assert_eq!(SIBLING_RENDERS.with(Cell::get), sib_before);
 
     // Duplicate hide push must cause 0 subscriber re-renders and 0 sibling re-renders.
     rt.push_host_event(
@@ -301,12 +349,13 @@ fn steady_state_window_insets_zero_alloc_and_zero_sibling_rerenders() {
     )
     .expect("push duplicate hide");
     rt.tick(1.0 / 120.0).expect("dup tick");
-    assert_eq!(SUBSCRIBER_RENDERS.load(Ordering::Relaxed), sub_before + 4);
-    assert_eq!(SIBLING_RENDERS.load(Ordering::Relaxed), sib_before);
+    assert_eq!(SUBSCRIBER_RENDERS.with(Cell::get), sub_before + 4);
+    assert_eq!(SIBLING_RENDERS.with(Cell::get), sib_before);
 }
 
 #[test]
 fn hot_reload_reattach_replays_latched_safe_area_and_keyboard_insets_on_tick_zero() {
+    reset_counters();
     let mut rt = new_test_runtime();
     let expected_flags = (NVE_KEYBOARD_INSET_FLAG_VISIBLE | NVE_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS) as u16;
 
@@ -325,10 +374,7 @@ fn hot_reload_reattach_replays_latched_safe_area_and_keyboard_insets_on_tick_zer
     .expect("cold push kb");
 
     // App A attaches and receives both latched traits immediately on tick 0.
-    LAST_KB_HEIGHT_BITS.store(0, Ordering::Relaxed);
-    LAST_KB_META.store(0, Ordering::Relaxed);
-    LAST_SAFE_TOP_BITS.store(0, Ordering::Relaxed);
-    LAST_SAFE_BOTTOM_BITS.store(0, Ordering::Relaxed);
+    reset_counters();
 
     rt.attach_app(Box::new(DioxusRuntimeApp::new(DioxusSurface::new(
         SurfaceId::ROOT,
@@ -337,19 +383,16 @@ fn hot_reload_reattach_replays_latched_safe_area_and_keyboard_insets_on_tick_zer
     .expect("attach app A");
     rt.tick(1.0 / 60.0).expect("app A tick 0");
 
-    assert_eq!(f32::from_bits(LAST_SAFE_TOP_BITS.load(Ordering::Relaxed)), 54.0);
-    assert_eq!(f32::from_bits(LAST_SAFE_BOTTOM_BITS.load(Ordering::Relaxed)), 34.0);
-    assert_eq!(f32::from_bits(LAST_KB_HEIGHT_BITS.load(Ordering::Relaxed)), 316.0);
+    assert_eq!(f32::from_bits(LAST_SAFE_TOP_BITS.with(Cell::get)), 54.0);
+    assert_eq!(f32::from_bits(LAST_SAFE_BOTTOM_BITS.with(Cell::get)), 34.0);
+    assert_eq!(f32::from_bits(LAST_KB_HEIGHT_BITS.with(Cell::get)), 316.0);
     assert_eq!(
-        LAST_KB_META.load(Ordering::Relaxed),
+        LAST_KB_META.with(Cell::get),
         250u32 | (u32::from(expected_flags) << 16)
     );
 
     // Hot-reload: swap to brand-new App B WITHOUT the host re-pushing anything.
-    LAST_KB_HEIGHT_BITS.store(0, Ordering::Relaxed);
-    LAST_KB_META.store(0, Ordering::Relaxed);
-    LAST_SAFE_TOP_BITS.store(0, Ordering::Relaxed);
-    LAST_SAFE_BOTTOM_BITS.store(0, Ordering::Relaxed);
+    reset_counters();
 
     rt.attach_app(Box::new(DioxusRuntimeApp::new(DioxusSurface::new(
         SurfaceId::ROOT,
@@ -359,22 +402,22 @@ fn hot_reload_reattach_replays_latched_safe_area_and_keyboard_insets_on_tick_zer
     rt.tick(1.0 / 60.0).expect("app B tick 0");
 
     assert_eq!(
-        f32::from_bits(LAST_SAFE_TOP_BITS.load(Ordering::Relaxed)),
+        f32::from_bits(LAST_SAFE_TOP_BITS.with(Cell::get)),
         54.0,
         "hot-reloaded app must receive re-armed SafeAreaInsets on tick 0"
     );
     assert_eq!(
-        f32::from_bits(LAST_SAFE_BOTTOM_BITS.load(Ordering::Relaxed)),
+        f32::from_bits(LAST_SAFE_BOTTOM_BITS.with(Cell::get)),
         34.0,
         "hot-reloaded app must receive re-armed SafeAreaInsets bottom on tick 0"
     );
     assert_eq!(
-        f32::from_bits(LAST_KB_HEIGHT_BITS.load(Ordering::Relaxed)),
+        f32::from_bits(LAST_KB_HEIGHT_BITS.with(Cell::get)),
         316.0,
         "hot-reloaded app must receive re-armed KeyboardInsets on tick 0"
     );
     assert_eq!(
-        LAST_KB_META.load(Ordering::Relaxed),
+        LAST_KB_META.with(Cell::get),
         250u32 | (u32::from(expected_flags) << 16),
         "hot-reloaded app must preserve duration_ms and flags"
     );

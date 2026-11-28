@@ -359,7 +359,7 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                                 "Live host insets — KB: {live_kb.height:.0}dp (os_resize={live_os_resize}, interactive={live_interactive}) · SafeArea: T={live_safe_area.top:.0} R={live_safe_area.right:.0} B={live_safe_area.bottom:.0} L={live_safe_area.left:.0} · Effective bottom: {effective_kb:.0}dp"
                             }
                             view {
-                                nve_style: TypedStyle::new().flex_row().gap(8.0).align_items(FlexAlign::End).width_pct(100.0),
+                                nve_style: TypedStyle::new().flex_row().gap(8.0).align_items(FlexAlign::FlexEnd).width_pct(100.0),
                                 view {
                                     nve_style: TypedStyle::new().flex_grow(1.0),
                                     Input {

@@ -10,11 +10,13 @@
 
 use std::any::TypeId;
 use std::cell::RefCell;
-use nve_abi::hash::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use nve_abi::hash::HashMap;
 
 use dioxus_core::{
-    current_scope_id, provide_context, try_consume_context, use_hook, Element, ScopeId, VNode,
+    current_scope_id, provide_context, try_consume_context, use_hook, Element, ReactiveContext,
+    ScopeId, SubscriberList, VNode,
 };
 use crate::rsx;
 use dioxus_core_macro::{component, Props};
@@ -29,19 +31,61 @@ pub use nve_interop::traits::{
     BUILTIN_TRAIT_COUNT, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
 };
 
-struct ReactiveStoreInner {
-    store: TraitStore,
-    owner_scope: ScopeId,
-    builtin_signals: [Option<Signal<u64>>; BUILTIN_TRAIT_COUNT],
-    custom_signals: HashMap<TypeId, Signal<u64>>,
-    any_signal: Option<Signal<u64>>,
+/// Reusable zero-allocation subscriber list for a single trait slot. Avoids `dioxus-signals`'s
+/// `std::mem::take(&mut HashSet)` + `.extend()` heap reallocation on every `Signal::set`.
+struct TraitSubscriberList {
+    subs: Mutex<Vec<ReactiveContext>>,
 }
 
-/// Dioxus-reactive handle wrapping [`TraitStore`] with per-trait revision signals.
+impl TraitSubscriberList {
+    fn new() -> Self {
+        Self {
+            subs: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn collect_into(&self, out: &mut Vec<ReactiveContext>) {
+        let guard = self.subs.lock().unwrap_or_else(|e| e.into_inner());
+        out.extend(guard.iter().copied());
+    }
+}
+
+impl SubscriberList for TraitSubscriberList {
+    fn add(&self, subscriber: ReactiveContext) {
+        let mut guard = self.subs.lock().unwrap_or_else(|e| e.into_inner());
+        if !guard.contains(&subscriber) {
+            guard.push(subscriber);
+        }
+    }
+
+    fn remove(&self, subscriber: &ReactiveContext) {
+        let mut guard = self.subs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = guard.iter().position(|c| c == subscriber) {
+            guard.swap_remove(pos);
+        }
+    }
+
+    fn visit(&self, f: &mut dyn FnMut(&ReactiveContext)) {
+        let guard = self.subs.lock().unwrap_or_else(|e| e.into_inner());
+        for ctx in guard.iter() {
+            f(ctx);
+        }
+    }
+}
+
+struct ReactiveStoreInner {
+    store: TraitStore,
+    builtin_subs: [Option<Arc<TraitSubscriberList>>; BUILTIN_TRAIT_COUNT],
+    custom_subs: HashMap<TypeId, Arc<TraitSubscriberList>>,
+    any_subs: Option<Arc<TraitSubscriberList>>,
+    notify_scratch: Vec<ReactiveContext>,
+}
+
+/// Dioxus-reactive handle wrapping [`TraitStore`] with per-trait subscriber lists.
 ///
-/// Updating a trait only writes to the single Dioxus [`Signal`] corresponding to that trait, so
-/// components reading other traits (or reading `SizeClass`/`Orientation` during a 1px drag inside
-/// the same breakpoint) are never marked dirty.
+/// Updating a trait notifies ONLY subscribers of that single trait (plus `use_environment`
+/// readers), so components reading unrelated traits (or reading `SizeClass`/`Orientation` during
+/// a 1px drag inside the same breakpoint) are never marked dirty.
 #[derive(Clone)]
 pub struct ReactiveTraitStore {
     inner: Rc<RefCell<ReactiveStoreInner>>,
@@ -57,14 +101,14 @@ impl PartialEq for ReactiveTraitStore {
 impl ReactiveTraitStore {
     /// Creates a reactive trait store anchored to `owner_scope` (typically [`ScopeId::ROOT`] or
     /// `current_scope_id()`).
-    pub fn new_in_scope(store: TraitStore, owner_scope: ScopeId) -> Self {
+    pub fn new_in_scope(store: TraitStore, _owner_scope: ScopeId) -> Self {
         Self {
             inner: Rc::new(RefCell::new(ReactiveStoreInner {
                 store,
-                owner_scope,
-                builtin_signals: [None; BUILTIN_TRAIT_COUNT],
-                custom_signals: HashMap::default(),
-                any_signal: None,
+                builtin_subs: [const { None }; BUILTIN_TRAIT_COUNT],
+                custom_subs: HashMap::default(),
+                any_subs: None,
+                notify_scratch: Vec::new(),
             })),
         }
     }
@@ -98,71 +142,104 @@ impl ReactiveTraitStore {
         self.inner.borrow().store.revision::<K>()
     }
 
-    /// Subscribes the currently executing Dioxus component strictly to trait `K` and returns its
-    /// current value.
+    /// Subscribes the currently executing Dioxus reactive context strictly to trait `K` and
+    /// returns its current value.
     pub fn read_reactive<K: TraitKey>(&self) -> K::Value {
-        let (signal, value) = {
+        let (subs, value) = {
             let mut guard = self.inner.borrow_mut();
-            let owner = guard.owner_scope;
             let val = guard.store.get::<K>();
-            let rev = guard.store.revision::<K>();
-            let sig = if let Some(slot) = K::BUILTIN_SLOT {
-                let idx = slot.index();
-                *guard.builtin_signals[idx].get_or_insert_with(|| Signal::new_in_scope(rev, owner))
+            let subs = if ReactiveContext::current().is_some() {
+                let list = if let Some(slot) = K::BUILTIN_SLOT {
+                    Arc::clone(
+                        guard.builtin_subs[slot.index()]
+                            .get_or_insert_with(|| Arc::new(TraitSubscriberList::new())),
+                    )
+                } else {
+                    Arc::clone(
+                        guard
+                            .custom_subs
+                            .entry(TypeId::of::<K>())
+                            .or_insert_with(|| Arc::new(TraitSubscriberList::new())),
+                    )
+                };
+                Some(list)
             } else {
-                let tid = TypeId::of::<K>();
-                *guard
-                    .custom_signals
-                    .entry(tid)
-                    .or_insert_with(|| Signal::new_in_scope(rev, owner))
+                None
             };
-            (sig, val)
+            (subs, val)
         };
-        let _ = signal.read();
+        if let (Some(ctx), Some(list)) = (ReactiveContext::current(), subs) {
+            ctx.subscribe(list);
+        }
         value
     }
 
-    /// Subscribes the currently executing Dioxus component to any environment change and returns a
-    /// cloned [`TraitEnvironment`].
+    /// Subscribes the currently executing Dioxus reactive context to any environment change and
+    /// returns a cloned [`TraitEnvironment`].
     pub fn read_environment_reactive(&self) -> TraitEnvironment {
-        let (signal, env) = {
+        let (subs, env) = {
             let mut guard = self.inner.borrow_mut();
-            let owner = guard.owner_scope;
-            let rev = guard.store.global_revision();
-            let sig = *guard
-                .any_signal
-                .get_or_insert_with(|| Signal::new_in_scope(rev, owner));
-            (sig, guard.store.environment().clone())
+            let subs = if ReactiveContext::current().is_some() {
+                Some(Arc::clone(
+                    guard
+                        .any_subs
+                        .get_or_insert_with(|| Arc::new(TraitSubscriberList::new())),
+                ))
+            } else {
+                None
+            };
+            (subs, guard.store.environment().clone())
         };
-        let _ = signal.read();
+        if let (Some(ctx), Some(list)) = (ReactiveContext::current(), subs) {
+            ctx.subscribe(list);
+        }
         env
     }
 
+    fn finish_notify(&self, mut scratch: Vec<ReactiveContext>, prune_lists: &[Option<Arc<TraitSubscriberList>>]) {
+        for &ctx in &scratch {
+            if !ctx.mark_dirty() {
+                for list in prune_lists.iter().flatten() {
+                    list.remove(&ctx);
+                }
+            }
+        }
+        scratch.clear();
+        let mut guard = self.inner.borrow_mut();
+        if scratch.capacity() >= guard.notify_scratch.capacity() {
+            guard.notify_scratch = scratch;
+        }
+    }
+
     /// Updates trait `K`, notifying ONLY subscribers of `K` (and `use_environment` listeners) iff
-    /// the value actually changed.
+    /// the value actually changed. Performs zero NVE-side heap allocations in steady state.
     pub fn set<K: TraitKey>(&self, value: K::Value) -> bool {
-        let (changed, target_sig, any_sig, rev, global_rev) = {
+        let (scratch, target_subs, any_subs) = {
             let mut guard = self.inner.borrow_mut();
-            let changed = guard.store.set::<K>(value);
-            if !changed {
+            if !guard.store.set::<K>(value) {
                 return false;
             }
-            let rev = guard.store.revision::<K>();
-            let global_rev = guard.store.global_revision();
-            let target_sig = if let Some(slot) = K::BUILTIN_SLOT {
-                guard.builtin_signals[slot.index()]
+            let target_subs = if let Some(slot) = K::BUILTIN_SLOT {
+                guard.builtin_subs[slot.index()].as_ref().map(Arc::clone)
             } else {
-                guard.custom_signals.get(&TypeId::of::<K>()).copied()
+                guard.custom_subs.get(&TypeId::of::<K>()).map(Arc::clone)
             };
-            (changed, target_sig, guard.any_signal, rev, global_rev)
+            let any_subs = guard.any_subs.as_ref().map(Arc::clone);
+            if target_subs.is_none() && any_subs.is_none() {
+                return true;
+            }
+            let mut scratch = std::mem::take(&mut guard.notify_scratch);
+            scratch.clear();
+            if let Some(ref list) = target_subs {
+                list.collect_into(&mut scratch);
+            }
+            if let Some(ref list) = any_subs {
+                list.collect_into(&mut scratch);
+            }
+            (scratch, target_subs, any_subs)
         };
-        if let Some(mut sig) = target_sig {
-            sig.set(rev);
-        }
-        if let Some(mut any) = any_sig {
-            any.set(global_rev);
-        }
-        changed
+        self.finish_notify(scratch, &[target_subs, any_subs]);
+        true
     }
 
     /// Updates viewport dimensions with breakpoint-only reactivity:
@@ -171,92 +248,72 @@ impl ReactiveTraitStore {
     /// - `Orientation` signal fires ONLY on `Portrait <-> Landscape` changes.
     /// - `ContainerSize` signal fires when `(width, height)` changes.
     pub fn update_viewport(&self, width: f32, height: f32) -> ViewportChangeMask {
-        let (mask, to_notify, any_sig, global_rev) = {
+        let (mask, scratch, lists) = {
             let mut guard = self.inner.borrow_mut();
             let mask = guard.store.update_viewport(width, height);
             if !mask.any_changed() {
                 return mask;
             }
-            let mut notify = Vec::with_capacity(4);
-            if mask.size_class_changed
-                && let Some(sig) = guard.builtin_signals[BuiltinTraitSlot::SizeClass.index()]
-            {
-                notify.push((
-                    sig,
-                    guard.store.builtin_revision(BuiltinTraitSlot::SizeClass),
-                ));
+            let lists = [
+                mask.size_class_changed
+                    .then(|| guard.builtin_subs[BuiltinTraitSlot::SizeClass.index()].clone())
+                    .flatten(),
+                mask.vertical_size_class_changed
+                    .then(|| guard.builtin_subs[BuiltinTraitSlot::VerticalSizeClass.index()].clone())
+                    .flatten(),
+                mask.orientation_changed
+                    .then(|| guard.builtin_subs[BuiltinTraitSlot::Orientation.index()].clone())
+                    .flatten(),
+                mask.container_size_changed
+                    .then(|| guard.builtin_subs[BuiltinTraitSlot::ContainerSize.index()].clone())
+                    .flatten(),
+                guard.any_subs.clone(),
+            ];
+            if lists.iter().all(Option::is_none) {
+                return mask;
             }
-            if mask.vertical_size_class_changed
-                && let Some(sig) =
-                    guard.builtin_signals[BuiltinTraitSlot::VerticalSizeClass.index()]
-            {
-                notify.push((
-                    sig,
-                    guard
-                        .store
-                        .builtin_revision(BuiltinTraitSlot::VerticalSizeClass),
-                ));
+            let mut scratch = std::mem::take(&mut guard.notify_scratch);
+            scratch.clear();
+            for list in lists.iter().flatten() {
+                list.collect_into(&mut scratch);
             }
-            if mask.orientation_changed
-                && let Some(sig) = guard.builtin_signals[BuiltinTraitSlot::Orientation.index()]
-            {
-                notify.push((
-                    sig,
-                    guard.store.builtin_revision(BuiltinTraitSlot::Orientation),
-                ));
-            }
-            if mask.container_size_changed
-                && let Some(sig) = guard.builtin_signals[BuiltinTraitSlot::ContainerSize.index()]
-            {
-                notify.push((
-                    sig,
-                    guard
-                        .store
-                        .builtin_revision(BuiltinTraitSlot::ContainerSize),
-                ));
-            }
-            (mask, notify, guard.any_signal, guard.store.global_revision())
+            (mask, scratch, lists)
         };
-        for (mut sig, rev) in to_notify {
-            sig.set(rev);
-        }
-        if let Some(mut any) = any_sig {
-            any.set(global_rev);
-        }
+        self.finish_notify(scratch, &lists);
         mask
     }
 
     /// Applies a batch of [`TraitOverrides`] onto the store, notifying only changed traits.
     pub fn apply_overrides(&self, overrides: &TraitOverrides) {
-        let (to_notify, any_sig, global_rev) = {
+        let (scratch, any_subs) = {
             let mut guard = self.inner.borrow_mut();
             let (changed_builtins, changed_custom) = guard.store.apply_overrides(overrides);
             if changed_builtins == 0 && changed_custom.is_empty() {
                 return;
             }
-            let mut notify = Vec::new();
+            let mut scratch = std::mem::take(&mut guard.notify_scratch);
+            scratch.clear();
             if changed_builtins != 0 {
                 for slot in BuiltinTraitSlot::ALL {
                     if (changed_builtins & slot.bit()) != 0
-                        && let Some(sig) = guard.builtin_signals[slot.index()]
+                        && let Some(ref list) = guard.builtin_subs[slot.index()]
                     {
-                        notify.push((sig, guard.store.builtin_revision(slot)));
+                        list.collect_into(&mut scratch);
                     }
                 }
             }
             for tid in changed_custom {
-                if let Some(&sig) = guard.custom_signals.get(&tid) {
-                    notify.push((sig, guard.store.custom_revision(tid)));
+                if let Some(list) = guard.custom_subs.get(&tid) {
+                    list.collect_into(&mut scratch);
                 }
             }
-            (notify, guard.any_signal, guard.store.global_revision())
+            if let Some(ref list) = guard.any_subs {
+                list.collect_into(&mut scratch);
+            }
+            let any_subs = guard.any_subs.clone();
+            (scratch, any_subs)
         };
-        for (mut sig, rev) in to_notify {
-            sig.set(rev);
-        }
-        if let Some(mut any) = any_sig {
-            any.set(global_rev);
-        }
+        self.finish_notify(scratch, &[any_subs]);
     }
 }
 
