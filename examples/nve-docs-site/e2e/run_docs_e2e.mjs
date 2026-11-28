@@ -30,7 +30,7 @@ const MIME_TYPES = {
   ".xml": "application/xml; charset=utf-8",
   ".png": "image/png",
   ".svg": "image/svg+xml",
-  ".nvs2": "application/octet-stream",
+  ".nve-idx": "application/octet-stream",
 };
 
 function parseArgs(argv) {
@@ -591,7 +591,7 @@ async function run() {
     );
     console.log("    ✓ Docs /docs/guides/ui-components + UI Playground + 100k VirtualList verified");
 
-    // ⌘K Search Modal + real NVS2 query -> /docs/guides/local-first-crdt
+    // ⌘K Search Modal + real binary SearchIndex query -> /docs/guides/local-first-crdt
     await cdp.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }))`);
     await cdp.waitFor(`!!document.querySelector('[data-testid="docs-search-dialog"]')`, 4000, "⌘K search modal open");
     await cdp.eval(`(() => {
@@ -603,7 +603,7 @@ async function run() {
     await cdp.waitFor(
       `document.querySelector('[data-testid="docs-search-hit-0"]')?.textContent?.toLowerCase()?.includes("crdt")`,
       4000,
-      "NVS2 search filtering for CRDT"
+      "SearchIndex filtering for CRDT"
     );
     await cdp.eval(`document.querySelector('[data-testid="docs-search-hit-0"]').click()`);
     await cdp.waitFor(
@@ -621,7 +621,7 @@ async function run() {
       4000,
       "CRDT simulator NveCrdtDelta sync"
     );
-    console.log("    ✓ ⌘K NVS2 search + CRDT binary NveCrdtDelta convergence passed with 0 reloads");
+    console.log("    ✓ ⌘K SearchIndex + CRDT binary NveCrdtDelta convergence passed with 0 reloads");
 
     assert(cdp.consoleErrors.length === 0, `Desktop console errors: ${cdp.consoleErrors.join(" | ")}`);
     assert(cdp.pageErrors.length === 0, `Desktop page errors: ${cdp.pageErrors.join(" | ")}`);

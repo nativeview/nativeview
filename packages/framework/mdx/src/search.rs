@@ -1,10 +1,12 @@
-//! Zero-server compact binary full-text search index (`NVS2`).
+//! Zero-server compact binary full-text search index (`search.nve-idx`).
 
 use std::collections::BTreeMap;
 
 use crate::ast::{Block, CompiledPage, DirectiveBlock, Inline};
 use crate::inline::append_inline_plain_text;
-pub use crate::search_codec::{NVS2_MAGIC, NVS2_VERSION, SearchIndexError};
+pub use crate::search_codec::{
+    SEARCH_INDEX_FILE_NAME, SEARCH_INDEX_MAGIC, SEARCH_INDEX_VERSION, SearchIndexError,
+};
 pub use crate::search_query::{SearchHitRef, SearchQueryScratch};
 
 /// Field weights stored in tenths (`weight * 10`).
@@ -41,7 +43,7 @@ pub struct SearchHit {
     pub score: f32,
 }
 
-/// In-memory & binary-serializable full-text search index (`NVS2`).
+/// In-memory & binary-serializable full-text search index.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchIndex {
     pub docs: Vec<SearchDoc>,
@@ -174,12 +176,12 @@ impl SearchIndex {
         }
     }
 
-    /// Encode this index into the compact little-endian `NVS2` binary format with XXH64 trailer.
+    /// Encode this index into the compact little-endian binary search index format with XXH64 trailer.
     pub fn encode(&self) -> Result<Vec<u8>, nve_codec::CodecError> {
         crate::search_codec::encode_index(self)
     }
 
-    /// Decode an `NVS2` binary buffer with strict bounds & checksum verification (zero panics).
+    /// Decode a binary search index buffer with strict bounds & checksum verification (zero panics).
     pub fn decode(bytes: &[u8]) -> Result<Self, SearchIndexError> {
         crate::search_codec::decode_index(bytes)
     }

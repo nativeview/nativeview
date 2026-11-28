@@ -14,7 +14,7 @@ use nve_store::{ChangeSet, FlatResource, NodeStore, ValidatedWords};
 use nve_studio_workspace::{
     AccentTheme, ActiveView, ChannelKind, CornerRadiusMode, DensityMode, DocBlockKind,
     HOST_SURFACES, PersistConfig, STATE_FILE_NAME, StudioWorkspaceModule,
-    WORKSPACE_STATE_BIN_MAGIC, WORKSPACE_STATE_BIN_VERSION, WorkbenchPreset, WorkspaceState,
+    WORKSPACE_SNAPSHOT_MAGIC, WORKSPACE_SNAPSHOT_VERSION, WorkbenchPreset, WorkspaceState,
     WorkspaceStore,
 };
 
@@ -122,10 +122,10 @@ fn command_buffer_emits_real_image_text_input_and_skia_canvas_with_flat_draw_lis
 }
 
 #[test]
-fn nws1_v3_xxh64_corruption_rejection_bitflips_truncation_and_v1_rejection() {
+fn workspace_snapshot_v3_xxh64_corruption_rejection_bitflips_truncation_and_v1_rejection() {
     let mut state = WorkspaceState::default();
     assert!(state.create_custom_task("Verify XXH64 persistence"));
-    state.send_quick_reply(ChannelKind::Engineering, "NWS1 v3 integrity gate");
+    state.send_quick_reply(ChannelKind::Engineering, "WorkspaceSnapshot v3 integrity gate");
     state.select_view(ActiveView::Docs);
     assert!(state.toggle_doc_checklist(7));
     let added = state
@@ -143,18 +143,30 @@ fn nws1_v3_xxh64_corruption_rejection_bitflips_truncation_and_v1_rejection() {
     state.cycle_sync_transport();
 
     let encoded = state.to_bytes();
-    assert!(encoded.starts_with(&WORKSPACE_STATE_BIN_MAGIC));
+    let ver_off = WORKSPACE_SNAPSHOT_MAGIC.len();
+    assert!(encoded.starts_with(&WORKSPACE_SNAPSHOT_MAGIC));
     assert_eq!(
-        u16::from_le_bytes([encoded[4], encoded[5]]),
-        WORKSPACE_STATE_BIN_VERSION
+        u16::from_le_bytes([encoded[ver_off], encoded[ver_off + 1]]),
+        WORKSPACE_SNAPSHOT_VERSION
     );
-    assert_eq!(WORKSPACE_STATE_BIN_VERSION, 3);
+    assert_eq!(WORKSPACE_SNAPSHOT_VERSION, 3);
 
-    let decoded = WorkspaceState::from_bytes(&encoded).expect("valid NWS1 v3 decode");
+    let decoded =
+        WorkspaceState::from_bytes(&encoded).expect("valid WorkspaceSnapshot v3 decode");
     assert_eq!(decoded, state);
 
     let len = encoded.len();
-    let mut flip_positions = vec![0, 1, 3, 4, 5, 6, 16, len / 4, len / 2, (len * 3) / 4];
+    let mut flip_positions = vec![
+        0,
+        1,
+        ver_off - 1,
+        ver_off,
+        ver_off + 1,
+        ver_off + 2,
+        len / 4,
+        len / 2,
+        (len * 3) / 4,
+    ];
     for tail in (len - 8)..len {
         flip_positions.push(tail);
     }
@@ -167,10 +179,10 @@ fn nws1_v3_xxh64_corruption_rejection_bitflips_truncation_and_v1_rejection() {
         );
     }
 
-    for cut in [0, 1, 4, 6, 13, 14, len / 2, len - 9, len - 8, len - 1] {
+    for cut in [0, 1, 4, 16, 18, 25, len / 2, len - 9, len - 8, len - 1] {
         assert!(
             WorkspaceState::from_bytes(&encoded[..cut]).is_none(),
-            "truncated NWS1 v3 slice of len {cut} must be rejected"
+            "truncated WorkspaceSnapshot v3 slice of len {cut} must be rejected"
         );
     }
 
@@ -179,7 +191,7 @@ fn nws1_v3_xxh64_corruption_rejection_bitflips_truncation_and_v1_rejection() {
     assert!(WorkspaceState::from_bytes(&with_extra).is_none());
 
     let mut forged_v1 = encoded.clone();
-    forged_v1[4..6].copy_from_slice(&1u16.to_le_bytes());
+    forged_v1[ver_off..ver_off + 2].copy_from_slice(&1u16.to_le_bytes());
     let crc = xxh64(&forged_v1[..len - 8], 0);
     forged_v1[len - 8..].copy_from_slice(&crc.to_le_bytes());
     assert!(

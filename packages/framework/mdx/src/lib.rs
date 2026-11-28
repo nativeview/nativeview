@@ -1,6 +1,6 @@
 //! Zero-dependency pure-Rust Markdown & declarative `.mdx` compiler, syntax highlighter,
 //! `_meta.toml` navigation builder, compile-time validator, and binary full-text search index
-//! (`NVS2`) for `native-view-engine`.
+//! (`SearchIndex`) for `native-view-engine`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -38,8 +38,8 @@ pub use nav::{
 };
 pub use parser::{ParsedBody, parse_markdown_body};
 pub use search::{
-    NVS2_MAGIC, NVS2_VERSION, Posting, SearchDoc, SearchHit, SearchHitRef, SearchIndex,
-    SearchIndexError, SearchQueryScratch,
+    Posting, SEARCH_INDEX_FILE_NAME, SEARCH_INDEX_MAGIC, SEARCH_INDEX_VERSION, SearchDoc,
+    SearchHit, SearchHitRef, SearchIndex, SearchIndexError, SearchQueryScratch,
 };
 pub use validate::{
     ComponentRegistry, ComponentSchema, Diagnostic, DiagnosticKind, DiagnosticSeverity, PropSchema,
@@ -99,7 +99,7 @@ pub fn compile_document(route: &str, source_path: &str, source: &str) -> Compile
 }
 
 /// Compile an entire [`SiteSource`] into a [`CompiledSite`] (pages, navigation, pagination, and
-/// `NVS2` search index).
+/// binary [`SearchIndex`]).
 pub fn compile_site(source: &SiteSource, options: &CompileOptions) -> CompiledSite {
     let mut pages = Vec::new();
     for (rel_path, content) in source.doc_files() {

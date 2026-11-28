@@ -18,7 +18,7 @@ use nve_studio_workspace::theme::{XRayPalette, studio_radius, studio_theme};
 use nve_studio_workspace::ui::store::{DomainMask, DomainValues};
 use nve_studio_workspace::{
     AccentTheme, ActiveView, ChannelKind, CornerRadiusMode, DensityMode, MAX_HISTORY,
-    SyncTransportMode, TaskStatus, WORKSPACE_STATE_BIN_MAGIC,
+    SyncTransportMode, TaskStatus, WORKSPACE_SNAPSHOT_MAGIC,
     WorkspaceState,
 };
 use nve_ui::{Appearance, ColorHex, Theme};
@@ -393,8 +393,8 @@ fn history_is_bounded_and_nve_app_snapshot_restore_roundtrips_cleanly() {
     let saved = app.snapshot_state().to_vec();
     assert!(!saved.is_empty());
     assert!(
-        saved.starts_with(&WORKSPACE_STATE_BIN_MAGIC),
-        "snapshot_state must emit binary NWS1 binary format"
+        saved.starts_with(&WORKSPACE_SNAPSHOT_MAGIC),
+        "snapshot_state must emit binary WorkspaceSnapshot format"
     );
 
     let mut restored_app = common::headless_module(SurfaceId::ROOT);
@@ -449,7 +449,7 @@ fn history_is_bounded_and_nve_app_snapshot_restore_roundtrips_cleanly() {
     s2.toggle_xray();
     s2.send_quick_reply(ChannelKind::Engineering, "Checking roundtrip");
     let raw = s2.to_bytes();
-    assert!(raw.starts_with(&WORKSPACE_STATE_BIN_MAGIC));
+    assert!(raw.starts_with(&WORKSPACE_SNAPSHOT_MAGIC));
     let decoded = WorkspaceState::from_bytes(&raw).expect("roundtrip state");
     assert_eq!(decoded, s2);
 }

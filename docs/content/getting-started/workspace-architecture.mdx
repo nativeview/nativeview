@@ -33,7 +33,7 @@ The `native-view-engine` monorepo enforces a strict, layered dependency DAG. Low
      ▼              ▼             ▼           ▼
 ┌──────────┐  ┌──────────┐  ┌──────────┐ ┌────────────────────────────┐
 │  nve-ui  │  │nve-router│  │ nve-mdx  │ │ Hosts & Shells             │
-│15 comps  │  │NVN1 + web│  │NVS2 index│ │ libnve_runtime + host-*    │
+│15 comps  │  │Nav + web │  │SearchIdx │ │ libnve_runtime + host-*    │
 └────┬─────┘  └────┬─────┘  └────┬─────┘ │ hosts/{apple,win,qt,gtk,   │
      └─────────────┴─────────────┘       │ android,compose,swiftui,   │
                    ▼                     │ flutter,skia,web}          │
@@ -60,11 +60,11 @@ The root `Cargo.toml` defines 33 workspace members split into core runtime (`pac
 | `nve-layout-yoga` | `packages/modules/layout-yoga` | Opt-in real C++20 React Native Yoga (`yogacore`) `StoreLayoutEngine` module with `YGNodeSetMeasureFunc` callbacks to Rust `TextMeasurer` (gracefully degrades when `RN_REACT_COMMON_DIR` is unset). |
 | `nve-dioxus` | `packages/core/dioxus` | Dioxus `0.7.10` `WriteMutations` adapter emitting `CommandBuffer`s, native-first `dioxus_elements` (`view`, `text`, `pressable`, `scrollview`, `image`, `textinput`, `skia_canvas`), 12 ARIA/`tabIndex` attributes, Tier-1 RSX hot-patcher, and `SignalArchive` (`NVE_SIG1`/`NVE_SGD1`). |
 | `nve-ui` | `packages/framework/ui` | 15 accessible, zero-external-CSS Dioxus UI components, OKLCH `Theme` / `ThemeProvider`, direct `TypedStyle` (`SurfaceStyleExt`), `FocusTrap` / `RovingFocus`, and 100k-row `FenwickHeightTree` `VirtualList`. |
-| `nve-router` | `packages/framework/router` | Zero-proc-macro `define_routes!`, stack/tab/modal/guard/deep-link state machines, `NVN1` channel bridge (`CHANNEL_ID_NAVIGATION = 4`), Dioxus `RouterProvider`/`Outlet`/`Link`, and `nve-router::web` History API adapter. |
+| `nve-router` | `packages/framework/router` | Zero-proc-macro `define_routes!`, stack/tab/modal/guard/deep-link state machines, `NavPacket` channel bridge (`CHANNEL_ID_NAVIGATION = 4`), Dioxus `RouterProvider`/`Outlet`/`Link`, and `nve-router::web` History API adapter. |
 | `nve-host-services` | `packages/core/host-services` | Minimal host-capability dispatch core: `HostServiceProvider`, `HostServiceHandler`, direct zero-serialization typed lookup (`resolve_typed`), `FfiHostServices` over `NVE_IFACE_HOST = 5`, `HostCallbackBridge`, `HostServiceRegistry`, and `MemoryHostServices`. |
 | `nve-interop` | `packages/core/interop` | `SurfaceOrchestrator`, `LayoutNegotiator`, `GestureArbitrator`, `NveChannelBus`, `WindowManager` (`WindowCommand` / `WindowLifecycleEvent`), panic-isolated `NvePluginHost`, `NveCrdtDelta` binary CRDT engine, and `NveWireFrame` live delta transport. |
 | `nve-codegen` | `packages/core/codegen` | Askama-templated host ABI data for `packages/core/host-*` (15 generated files: Core + Scene ABI, word tables, XXH64 vectors), Nitro-style `#[nve_hybrid_*]` 6-target codegen, React Native `import-rn`, and 5-target `NveExportSpec` exporters (RN, Flutter, SwiftUI, Compose, Web). |
-| `nve-mdx` | `packages/framework/mdx` | Zero-dependency pure-Rust `.md`/`.mdx` parser, Nextra-style `_meta.toml` nav builder, compile-time schema/link/anchor validator, multi-language syntax highlighter, and binary `NVS2` full-text search index. |
+| `nve-mdx` | `packages/framework/mdx` | Zero-dependency pure-Rust `.md`/`.mdx` parser, Nextra-style `_meta.toml` nav builder, compile-time schema/link/anchor validator, multi-language syntax highlighter, and binary `SearchIndex` (`search.nve-idx`) full-text search index. |
 | `nve-docs` | `packages/framework/docs` | Reusable Fumadocs × Linear documentation site framework built entirely on `nve-ui`, `nve-router`, `nve-host-services` (`nve-clipboard`, `nve-system-env`), and `nve-mdx`. |
 | `nve-backend-headless` | `packages/backends/headless` | Pure-Rust `taffy 0.16` Flexbox layout + mutation recorder + ASCII/JSON tree inspector for sub-millisecond unit/integration tests. |
 | `nve-backend-skia` | `packages/backends/skia` | Cross-platform retained display list, `cosmic-text 0.19` text shaping, `PixelBuffer` software rasterizer, and opt-in `skia-safe` GPU swapchains (`skia`, `skia-metal`, `skia-vulkan`, `skia-d3d`). |

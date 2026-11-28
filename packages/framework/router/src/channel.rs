@@ -1,5 +1,5 @@
 //! Bidirectional [`RouterChannelBridge`] synchronizing `nve-router` with
-//! `nve-interop::NveChannelBus` (`CHANNEL_ID_NAVIGATION = 4`) via binary `NVN1` packets.
+//! `nve-interop::NveChannelBus` (`CHANNEL_ID_NAVIGATION = 4`) via binary navigation packets.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -12,10 +12,11 @@ use nve_interop::{
 };
 
 use crate::deeplink::DeepLinkConfig;
-pub use crate::nvn1::{
+pub use crate::nav_codec::{
     decode_nav_packet, decode_nav_packet_ref, encode_nav_packet, encode_nav_packet_into,
-    NavPacket, NavPacketRef, Nvn1DecodeError, Nvn1EncodeError, NVN1_FLAG_CAN_GO_BACK,
-    NVN1_FLAG_CAN_GO_FORWARD, NVN1_FLAG_IS_MODAL, NVN1_MAGIC, NVN1_MIN_PACKET_BYTES, NVN1_VERSION,
+    NavDecodeError, NavEncodeError, NavPacket, NavPacketRef, NAV_FLAG_CAN_GO_BACK,
+    NAV_FLAG_CAN_GO_FORWARD, NAV_FLAG_IS_MODAL, NAV_PACKET_MAGIC, NAV_PACKET_MIN_BYTES,
+    NAV_PACKET_VERSION,
 };
 use crate::route::Routable;
 use crate::stack::{NavigationAction, NavigationError, NavigationTransition, RouterState};
@@ -24,14 +25,14 @@ use crate::tabs::TabRouterState;
 /// Error returned by [`RouterChannelBridge`] publish/attach operations.
 #[derive(Debug)]
 pub enum BridgeError {
-    Encode(Nvn1EncodeError),
+    Encode(NavEncodeError),
     Interop(InteropError),
 }
 
 impl fmt::Display for BridgeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Encode(e) => write!(f, "NVN1 encode error: {e}"),
+            Self::Encode(e) => write!(f, "navigation packet encode error: {e}"),
             Self::Interop(e) => write!(f, "NveChannelBus error: {e}"),
         }
     }
@@ -39,8 +40,8 @@ impl fmt::Display for BridgeError {
 
 impl std::error::Error for BridgeError {}
 
-impl From<Nvn1EncodeError> for BridgeError {
-    fn from(value: Nvn1EncodeError) -> Self {
+impl From<NavEncodeError> for BridgeError {
+    fn from(value: NavEncodeError) -> Self {
         Self::Encode(value)
     }
 }
@@ -189,7 +190,7 @@ impl RouterChannelBridge {
         self.published_count
     }
 
-    /// Encodes `transition` as `NVN1` and publishes it on `CHANNEL_ID_NAVIGATION` with `retain = true`.
+    /// Encodes `transition` as a binary [`NavPacket`] and publishes it on `CHANNEL_ID_NAVIGATION` with `retain = true`.
     pub fn publish_transition<R: Routable>(
         &mut self,
         bus: &mut NveChannelBus,
@@ -199,7 +200,7 @@ impl RouterChannelBridge {
         self.publish_packet(bus, &packet)
     }
 
-    /// Encodes `packet` as `NVN1` and publishes it on `CHANNEL_ID_NAVIGATION` with `retain = true`.
+    /// Encodes `packet` as a binary [`NavPacket`] and publishes it on `CHANNEL_ID_NAVIGATION` with `retain = true`.
     pub fn publish_packet(
         &mut self,
         bus: &mut NveChannelBus,

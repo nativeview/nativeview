@@ -341,7 +341,7 @@ fn sidebar_and_prev_next_navigation_updates_rendered_page() {
 }
 
 #[test]
-fn cmd_k_search_modal_filters_nvs2_index_and_navigates() {
+fn cmd_k_search_modal_filters_search_index_and_navigates() {
     let mut h = DocsHarness::mount("/", DocsViewport::desktop_default());
     assert!(h.maybe_find("docs-search-dialog").is_none());
 
@@ -363,7 +363,7 @@ fn cmd_k_search_modal_filters_nvs2_index_and_navigates() {
     let hit0_text = h.text_of("docs-search-hit-0");
     assert!(
         hit0_text.contains("Interactive Components"),
-        "expected NVS2 search hit for Interactive Components, got: {hit0_text}"
+        "expected SearchIndex hit for Interactive Components, got: {hit0_text}"
     );
 
     // Press Enter on selected hit -> navigates directly to /guides/components & closes modal

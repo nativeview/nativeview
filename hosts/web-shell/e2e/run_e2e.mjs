@@ -2294,7 +2294,7 @@ async function main() {
         `    PASS Cold First-Visit SSG Hydration (Studio adopted=${coldStudioStats.adopted} mismatches=0 rootId=true; Kitchen Sink adopted=${coldKitchenSinkStats.adopted} mismatches=0 rootId=true)`
       );
 
-      // 8c. RETURNING USER VISIT: Mutate Studio on the SSG page, persist NVWS1 + NWS1,
+      // 8c. RETURNING USER VISIT: Mutate Studio on the SSG page, persist NVWS1 + WorkspaceState,
       //     then block .wasm and assert <script data-nve-snapshot-boot> overrides default Board SSG with mutated Docs at 0ms!
       await typeIntoInput(
         cdp,
@@ -2322,7 +2322,7 @@ async function main() {
       );
       await waitForCondition(
         cdp,
-        "Studio NVWS1 frame snapshot and NVB1 NWS1 state persisted automatically to localStorage",
+        "Studio NVWS1 frame snapshot and NVB1 WorkspaceState persisted automatically to localStorage",
         () => {
           const snap = localStorage.getItem("nve:snap:studio:v3") || "";
           const state = localStorage.getItem("nve:state:studio:v3") || "";
@@ -2446,14 +2446,14 @@ async function main() {
       await clickElement(cdp, `document.querySelector('[data-testid="nav-board"]')`, "restored nav-board");
       await waitForCondition(
         cdp,
-        "Restored Studio NWS1 preserved Board task AET-105 and Done (2)",
+        "Restored Studio WorkspaceState preserved Board task AET-105 and Done (2)",
         () => {
           const text = document.getElementById("app")?.innerText || "";
           return text.includes("Zero-MS Snapshot Task") && text.includes("Done (2)");
         }
       );
       console.log(
-        `    PASS Returning-User Studio Hydration + Replay (adopted=${snapHydrateStats.adopted}, mismatches=0, replayed=${snapHydrateStats.replayed}, rootIdentity=true, NWS1 Board intact)`
+        `    PASS Returning-User Studio Hydration + Replay (adopted=${snapHydrateStats.adopted}, mismatches=0, replayed=${snapHydrateStats.replayed}, rootIdentity=true, WorkspaceState Board intact)`
       );
 
       // 8e. Kitchen Sink Returning-User 0ms Snapshot + Binary State Restore + Zero-Mismatch Hydration.

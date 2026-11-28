@@ -1,12 +1,13 @@
 //! Comprehensive tests for `nve-mdx`: Markdown/GFM/MDX parsing, frontmatter, `_meta.toml`,
-//! directives, compile-time validation, syntax highlighting, `NVS2` search, codegen, and fuzzing.
+//! directives, compile-time validation, syntax highlighting, binary search index, codegen, and fuzzing.
 
 use std::time::Instant;
 
 use nve_mdx::{
     Block, CalloutKind, CompileOptions, ComponentRegistry, ComponentSchema, DiagnosticKind,
-    DirectiveBlock, HydrateStrategy, Inline, NVS2_MAGIC, NVS2_VERSION, NavNode, PropSchema,
-    PropType, PropValue, SearchIndex, SearchIndexError, SiteCodegenOptions, SiteSource, TableAlign,
+    DirectiveBlock, HydrateStrategy, Inline, NavNode, PropSchema, PropType, PropValue,
+    SEARCH_INDEX_MAGIC, SEARCH_INDEX_VERSION, SearchIndex, SearchIndexError, SiteCodegenOptions,
+    SiteSource, TableAlign,
     TokenKind, compile_document, compile_site, compile_site_with_validation,
     generate_rust_module, highlight_code, parse_frontmatter, parse_meta_toml,
 };
@@ -440,7 +441,7 @@ fn syntax_highlighter_covers_all_required_languages() {
 }
 
 #[test]
-fn nvs2_search_roundtrip_ranking_trigrams_speed_and_fuzzing() {
+fn search_index_roundtrip_ranking_trigrams_speed_and_fuzzing() {
     let mut src = SiteSource::new();
     src.insert(
         "title-hit.mdx",
@@ -460,11 +461,15 @@ fn nvs2_search_roundtrip_ranking_trigrams_speed_and_fuzzing() {
     );
 
     let site = compile_site(&src, &CompileOptions::default());
-    let encoded = site.search_index.encode().expect("encode NVS2");
-    assert_eq!(&encoded[..4], NVS2_MAGIC);
-    assert_eq!(u16::from_le_bytes([encoded[4], encoded[5]]), NVS2_VERSION);
+    let encoded = site.search_index.encode().expect("encode search index");
+    let magic_len = SEARCH_INDEX_MAGIC.len();
+    assert_eq!(&encoded[..magic_len], SEARCH_INDEX_MAGIC);
+    assert_eq!(
+        u16::from_le_bytes([encoded[magic_len], encoded[magic_len + 1]]),
+        SEARCH_INDEX_VERSION
+    );
 
-    let decoded = SearchIndex::decode(&encoded).expect("valid NVS2 decode");
+    let decoded = SearchIndex::decode(&encoded).expect("valid search index decode");
     assert_eq!(decoded, site.search_index);
 
     // Ranking accuracy: title (4.0) > heading (2.5) > code (2.0) > body (1.0).
@@ -490,7 +495,7 @@ fn nvs2_search_roundtrip_ranking_trigrams_speed_and_fuzzing() {
 
     // Non-zero reserved header bytes must be strictly rejected.
     let mut bad_reserved = encoded.clone();
-    bad_reserved[6] = 0x55;
+    bad_reserved[magic_len + 2] = 0x55;
     let payload_len = bad_reserved.len() - 8;
     let new_ck = nve_hash::xxh64(&bad_reserved[..payload_len], 0);
     bad_reserved[payload_len..].copy_from_slice(&new_ck.to_le_bytes());
@@ -509,7 +514,7 @@ fn nvs2_search_roundtrip_ranking_trigrams_speed_and_fuzzing() {
 
     // Bit-flipped payload -> ChecksumMismatch.
     let mut flipped = encoded.clone();
-    flipped[12] ^= 0x01;
+    flipped[magic_len + 8] ^= 0x01;
     assert!(matches!(
         SearchIndex::decode(&flipped),
         Err(SearchIndexError::ChecksumMismatch { .. })
@@ -517,8 +522,8 @@ fn nvs2_search_roundtrip_ranking_trigrams_speed_and_fuzzing() {
 
     // Forged huge `doc_count = u32::MAX` with valid recomputed XXH64 checksum -> UnexpectedEof (no OOM!).
     let mut forged = Vec::new();
-    forged.extend_from_slice(NVS2_MAGIC);
-    forged.extend_from_slice(&NVS2_VERSION.to_le_bytes());
+    forged.extend_from_slice(SEARCH_INDEX_MAGIC);
+    forged.extend_from_slice(&SEARCH_INDEX_VERSION.to_le_bytes());
     forged.extend_from_slice(&0u16.to_le_bytes());
     forged.extend_from_slice(&u32::MAX.to_le_bytes()); // doc_count
     forged.extend_from_slice(&0u32.to_le_bytes()); // token_count

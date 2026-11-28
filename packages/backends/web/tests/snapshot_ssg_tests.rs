@@ -170,7 +170,7 @@ fn binary_state_envelope_roundtrips_arbitrary_bytes_and_rejects_corrupt_or_wrong
     let encoded = encode_state_envelope(2, &sample);
     assert!(encoded.starts_with("NVB1|2|"));
     assert_eq!(decode_state_envelope(&encoded, 2), Some(sample));
-    for bytes in [&b""[..], b"A", b"AB", b"ABC", b"NWS1\x02\x00\xff\x00"] {
+    for bytes in [&b""[..], b"A", b"AB", b"ABC", b"NVE_STUDIO_STATE\x03\x00\xff\x00"] {
         let env = encode_state_envelope(1, bytes);
         assert_eq!(decode_state_envelope(&env, 1).as_deref(), Some(bytes));
     }
@@ -183,7 +183,7 @@ fn binary_state_envelope_roundtrips_arbitrary_bytes_and_rejects_corrupt_or_wrong
 #[test]
 fn snapshot_store_save_load_schema_invalidation_reset_and_quota_guards() {
     let payload = WebSnapshotPayload::from_ssr(&sample_ssr(), 2, vec![(0, 64)]);
-    let state_bytes = b"NWS1\x02\x00hello-binary-state".to_vec();
+    let state_bytes = b"NVE_STUDIO_STATE\x03\x00hello-binary-state".to_vec();
 
     let mut store = WebSnapshotStore::new(MemorySnapshotStorage::new(), "studio", 2);
     let (frame_len, state_len) = store

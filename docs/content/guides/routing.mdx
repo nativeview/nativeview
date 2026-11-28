@@ -1,12 +1,12 @@
 ---
 title: "Routing (nve-router)"
-description: "Type-safe zero-proc-macro define_routes!, stack/tab/modal navigation, guards, deep links, binary NVN1 channel sync, and nve-router::web History API integration."
+description: "Type-safe zero-proc-macro define_routes!, stack/tab/modal navigation, guards, deep links, binary NavPacket channel sync, and nve-router::web History API integration."
 order: 3
 ---
 
 # Routing (`nve-router`)
 
-`packages/framework/router` provides type-safe stack, tab, modal, and deep-link navigation for `nve-dioxus` with **zero proc-macro compile tax**, a compact binary **`NVN1`** host bridge on `NveChannelBus`, and a portable **Web History API** adapter (`nve-router::web`).
+`packages/framework/router` provides type-safe stack, tab, modal, and deep-link navigation for `nve-dioxus` with **zero proc-macro compile tax**, a compact binary **`NavPacket`** host bridge on `NveChannelBus`, and a portable **Web History API** adapter (`nve-router::web`).
 
 ## Defining Routes With `define_routes!`
 
@@ -70,11 +70,11 @@ Experiment with stack pushes, pops, modal sheets, guarded redirects, and deep-li
 
 <LiveDemo id="router-sandbox" hydrate="visible" height={340} />
 
-## Binary `NVN1` Host Channel Bridge
+## Binary `NavPacket` Host Channel Bridge
 
-`RouterChannelBridge` binds `RouterState` / `TabRouterState` onto `nve_interop::NveChannelBus` (`CHANNEL_ID_NAVIGATION = 4`, topic `"navigation"`) using the binary **`NVN1`** binary packet format (`packages/framework/router/src/nvn1.rs`, minimum 20 bytes):
+`RouterChannelBridge` binds `RouterState` / `TabRouterState` onto `nve_interop::NveChannelBus` (`CHANNEL_ID_NAVIGATION = 4`, topic `"navigation"`) using the binary **`NavPacket`** wire codec (`packages/framework/router/src/nav_codec.rs`, minimum 24 bytes):
 
-- **Header:** `magic("NVN1")` (4 B) + `version(u8 = 1)` + `action(u8)` + `flags(u8: CAN_GO_BACK | CAN_GO_FORWARD | IS_MODAL)` + `reserved(u8 = 0)` + `stack_depth(u32)` + `active_tab_index(u32)` + `uri_len(u16)` + `uri_utf8` + `tab_id_len(u16)` + `tab_id_utf8`.
+- **Header:** `magic("NVE_NAV\0")` (8 B) + `version(u8 = 1)` + `action(u8)` + `flags(u8: CAN_GO_BACK | CAN_GO_FORWARD | IS_MODAL)` + `reserved(u8 = 0)` + `stack_depth(u32)` + `active_tab_index(u32)` + `uri_len(u16)` + `uri_utf8` + `tab_id_len(u16)` + `tab_id_utf8`.
 - **Zero-copy decode (`NavPacketRef<'a>`)** — Native hosts (iOS `UINavigationController`, Android predictive back gesture, desktop title bars, or browser shells) inspect `can_go_back` and the current URI without allocating strings, and push inbound hardware-back or deep-link commands back into Rust over the same channel.
 
 ## Web History API Adapter (`nve-router::web`)

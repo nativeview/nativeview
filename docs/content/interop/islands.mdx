@@ -49,7 +49,7 @@ Binary pub/sub and retained shared-state bus connecting Rust surfaces and native
 | `1` | `CHANNEL_ID_THEME` | `"theme"` | `ThemeSnapshot` / binary |
 | `2` | `CHANNEL_ID_LOCALE` | `"locale"` | Binary |
 | `3` | `CHANNEL_ID_AUTH` | `"auth"` | Binary / `NveBinValue` |
-| `4` | `CHANNEL_ID_NAVIGATION` | `"navigation"` | `NVN1` |
+| `4` | `CHANNEL_ID_NAVIGATION` | `"navigation"` | `NavPacket` (`NVE_NAV\0`) |
 
 - **Publish to 1 subscriber:** **47.49 ns**
 - **Publish to 8 subscribers:** **66.69 ns**

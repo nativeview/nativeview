@@ -67,7 +67,7 @@ pub use state::{
     InMemoryMeshHub, InMemoryMeshTransport, LayoutEngineMode, MAX_HISTORY, MAX_TELEMETRY_SAMPLES,
     MOBILE_BREAKPOINT_PT, MeshFaultConfig, Priority, Stream100kState, StudioConfig, StudioCrdtDoc,
     SyncTelemetryState, SyncTransportMode, TOPIC_CRDT_DELTA, TaskItem, TaskStatus,
-    WORKSPACE_STATE_BIN_MAGIC, WORKSPACE_STATE_BIN_VERSION, WorkbenchPreset, WorkbenchState,
+    WORKSPACE_SNAPSHOT_MAGIC, WORKSPACE_SNAPSHOT_VERSION, WorkbenchPreset, WorkbenchState,
     WorkspaceDoc, WorkspaceSnapshot, WorkspaceState, default_seed_docs,
     version_vector_has_unseen_ops,
 };
@@ -381,7 +381,7 @@ impl StudioWorkspaceModule {
         self.update_state(|state| state.sync_system_env(&services))
     }
 
-    /// Restores workspace state from binary `NWS1` bytes; returns `false` if corrupt or
+    /// Restores workspace state from binary [`WorkspaceState`] snapshot bytes; returns `false` if corrupt or
     /// version-mismatched. The whole state is replaced, so the surface remounts from it.
     pub fn try_restore_state(&mut self, state: &[u8]) -> bool {
         let Some(restored) = WorkspaceState::from_bytes(state) else {

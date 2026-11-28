@@ -11,7 +11,7 @@ use nve_tables::tables::{register_core_tables, DebugId};
 use nve_engine::Viewport;
 use nve_example_kitchen_sink::{KITCHEN_SINK_STATE_MAGIC, KITCHEN_SINK_STATE_VERSION};
 use nve_store::{ChangeSet, NodeStore};
-use nve_studio_workspace::STUDIO_SNAPSHOT_SCHEMA_VERSION;
+use nve_studio_workspace::{STUDIO_SNAPSHOT_SCHEMA_VERSION, WORKSPACE_SNAPSHOT_MAGIC};
 use nve_web_html::{register_web_html_tables, HtmlDataAttrs};
 
 use crate::hydrate::{CapturedInteraction, HydrateTrigger, IslandHydrationScheduler};
@@ -237,11 +237,11 @@ fn mutated_studio_canonical_snapshot_roundtrips_with_zero_mismatch_hydration_and
     session1.pump_events().unwrap();
     assert!(session1.render_html().contains("RFC-042: Zero-Copy NveSceneView"));
 
-    // 3. Persist canonical Frame-0 snapshot + binary NWS1 state into WebSnapshotStore.
+    // 3. Persist canonical Frame-0 snapshot + binary WorkspaceState into WebSnapshotStore.
     let (state_bytes, payload) = session1
         .capture_canonical_snapshot(vec![(0, 120)])
-        .expect("Studio must produce canonical snapshot + NWS1 state");
-    assert!(state_bytes.starts_with(b"NWS1"));
+        .expect("Studio must produce canonical snapshot + binary WorkspaceState");
+    assert!(state_bytes.starts_with(&WORKSPACE_SNAPSHOT_MAGIC));
     assert!(payload.html.contains("RFC-042: Zero-Copy NveSceneView"));
 
     let mut store = WebSnapshotStore::new(
@@ -253,9 +253,9 @@ fn mutated_studio_canonical_snapshot_roundtrips_with_zero_mismatch_hydration_and
         .save_all(&payload, &state_bytes)
         .expect("save_all succeeds");
 
-    // 4. Reload: Layer 1 loads cached snapshot; Layer 2 loads NWS1 state & hydrates with 0 mismatches!
+    // 4. Reload: Layer 1 loads cached snapshot; Layer 2 loads binary WorkspaceState & hydrates with 0 mismatches!
     let cached_frame = store.load_frame().expect("frame snapshot loaded");
-    let cached_state = store.load_state().expect("NWS1 state loaded");
+    let cached_state = store.load_state().expect("WorkspaceState loaded");
     assert_eq!(cached_frame.scroll_offsets, vec![(0, 120)]);
 
     let mut hydrated_backend = WebBackend::hydrate_from_ssr(&cached_frame.to_ssr_output());
@@ -302,7 +302,7 @@ fn mutated_studio_canonical_snapshot_roundtrips_with_zero_mismatch_hydration_and
         SurfaceId::ROOT,
         WebBackend::new(),
         vp,
-        Some(b"NWS1-corrupt-truncated"),
+        Some(b"NVE_STUDIO_STATE-corrupt-truncated"),
     );
     assert!(!corrupt_restored);
     corrupt_session.render_initial().unwrap();

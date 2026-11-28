@@ -86,7 +86,7 @@ pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, St
     let search_bytes = site
         .search_index
         .encode()
-        .map_err(|e| format!("failed to encode search.nvs2: {e}"))?
+        .map_err(|e| format!("failed to encode {}: {e}", nve_mdx::SEARCH_INDEX_FILE_NAME))?
         .len();
 
     Ok(CheckResult {
@@ -114,10 +114,11 @@ pub(crate) fn run_check(content_dir: &Path) -> Result<(), String> {
     }
 
     println!(
-        "✓ docs check passed: {} pages, {} _meta.toml manifests, {} live demos, search.nvs2 ({:.1} KiB)",
+        "✓ docs check passed: {} pages, {} _meta.toml manifests, {} live demos, {} ({:.1} KiB)",
         report.page_count,
         report.meta_count,
         report.demo_count,
+        nve_mdx::SEARCH_INDEX_FILE_NAME,
         report.search_bytes as f64 / 1024.0
     );
     Ok(())

@@ -57,7 +57,7 @@ Cross FFI boundaries via flat binary scenes only.
             );
         }
         let site = compile_site(&src, &CompileOptions::default());
-        let encoded = site.search_index.encode().expect("encode bench NVS2");
+        let encoded = site.search_index.encode().expect("encode bench search index");
         (site.search_index, encoded)
     }
 
@@ -79,14 +79,14 @@ Cross FFI boundaries via flat binary scenes only.
 
         g.bench_function("search_index_encode_80_pages", |b| {
             b.iter(|| {
-                let bytes = black_box(&index).encode().expect("encode NVS2");
+                let bytes = black_box(&index).encode().expect("encode search index");
                 black_box(bytes.len())
             });
         });
 
         g.bench_function("search_index_decode_80_pages", |b| {
             b.iter(|| {
-                let decoded = SearchIndex::decode(black_box(&encoded)).expect("decode NVS2");
+                let decoded = SearchIndex::decode(black_box(&encoded)).expect("decode search index");
                 black_box(decoded.docs.len())
             });
         });

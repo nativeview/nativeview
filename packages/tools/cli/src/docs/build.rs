@@ -1,5 +1,5 @@
 //! `cargo nve docs build` — emits static Semantic HTML5 + Option 5 CSS pages for every route,
-//! binary `search.nvs2`, `sitemap.xml`, `.nojekyll`, `404.html`, and optional `wasm32`
+//! binary `search.nve-idx`, `sitemap.xml`, `.nojekyll`, `404.html`, and optional `wasm32`
 //! progressive hydration bundle.
 
 use std::env;
@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use nve_backend_web::SsrDocumentOptions;
 use nve_docs::DocsViewport;
-use nve_mdx::CompiledSite;
+use nve_mdx::{CompiledSite, SEARCH_INDEX_FILE_NAME};
 
 use crate::docs::check::validate_content_dir;
 use crate::docs::examples::{EXAMPLE_APPS, ExamplesStageSummary, stage_example_apps};
@@ -106,13 +106,13 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let site_cfg = nve_docs_site::nve_docs_site_config(&base_path);
     let has_wasm = !opts.skip_wasm;
 
-    // 1. Emit binary NVS2 search index.
+    // 1. Emit binary full-text search index.
     let search_bytes = site
         .search_index
         .encode()
-        .map_err(|e| format!("failed to encode search.nvs2: {e}"))?;
-    fs::write(opts.out.join("search.nvs2"), &search_bytes)
-        .map_err(|e| format!("failed to write search.nvs2: {e}"))?;
+        .map_err(|e| format!("failed to encode {SEARCH_INDEX_FILE_NAME}: {e}"))?;
+    fs::write(opts.out.join(SEARCH_INDEX_FILE_NAME), &search_bytes)
+        .map_err(|e| format!("failed to write {SEARCH_INDEX_FILE_NAME}: {e}"))?;
 
     // 2. Emit .nojekyll for GitHub Pages.
     fs::write(opts.out.join(".nojekyll"), b"")
@@ -261,7 +261,7 @@ fn print_build_summary(out: &Path, s: &BuildSummary) {
         s.examples.kitchen_sink_mode,
     );
     println!(
-        "  HTML: {:.1} KiB | CSS (inlined across pages): {:.1} KiB | search.nvs2: {:.1} KiB",
+        "  HTML: {:.1} KiB | CSS (inlined across pages): {:.1} KiB | {SEARCH_INDEX_FILE_NAME}: {:.1} KiB",
         s.total_html_bytes as f64 / 1024.0,
         s.total_css_bytes as f64 / 1024.0,
         s.search_index_bytes as f64 / 1024.0

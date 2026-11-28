@@ -1,5 +1,5 @@
 //! Low-level little-endian binary reader/writer primitives and sub-record encoders/decoders
-//! for the `NWS1` v2 workspace codec.
+//! for the binary [`super::WorkspaceState`] snapshot codec.
 
 use nve_abi::SurfaceId;
 

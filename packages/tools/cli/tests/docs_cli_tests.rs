@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_mdx::{NVS2_MAGIC, SearchIndex};
+use nve_mdx::{SEARCH_INDEX_FILE_NAME, SEARCH_INDEX_MAGIC, SearchIndex};
 
 fn nve_bin() -> &'static str {
     env!("CARGO_BIN_EXE_nve")
@@ -81,7 +81,7 @@ fn docs_check_fails_non_zero_on_broken_link_and_unknown_demo() {
 }
 
 #[test]
-fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_nvs2() {
+fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_search_index() {
     let out_dir = temp_test_dir("build-base");
     let output = Command::new(nve_bin())
         .current_dir(repo_root())
@@ -112,12 +112,13 @@ fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_nvs2() {
     assert!(out_dir.join(".nojekyll").is_file());
     assert!(out_dir.join("404.html").is_file());
     assert!(out_dir.join("sitemap.xml").is_file());
-    assert!(out_dir.join("search.nvs2").is_file());
+    assert!(out_dir.join(SEARCH_INDEX_FILE_NAME).is_file());
 
-    // Verify NVS2 binary search index decodes and answers queries
-    let nvs2_bytes = fs::read(out_dir.join("search.nvs2")).expect("read search.nvs2");
-    assert_eq!(&nvs2_bytes[..4], NVS2_MAGIC);
-    let index = SearchIndex::decode(&nvs2_bytes).expect("decode NVS2 index");
+    // Verify binary search index decodes and answers queries
+    let idx_bytes =
+        fs::read(out_dir.join(SEARCH_INDEX_FILE_NAME)).expect("read search.nve-idx");
+    assert_eq!(&idx_bytes[..SEARCH_INDEX_MAGIC.len()], SEARCH_INDEX_MAGIC);
+    let index = SearchIndex::decode(&idx_bytes).expect("decode search index");
     let hits = index.query("VirtualList", 5);
     assert!(!hits.is_empty(), "expected search hits for VirtualList");
 

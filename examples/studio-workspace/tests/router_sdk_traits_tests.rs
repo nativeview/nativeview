@@ -294,10 +294,11 @@ fn typed_studio_route_deep_links_and_back_forward_navigation_sync() {
     );
     assert_eq!(h.store.lock().unwrap().current.active_doc_id, 2);
 
-    // 3. Verify `NWS1` v2 binary codec preserves the complete router stack, cursor, and focused task.
+    // 3. Verify binary WorkspaceState codec preserves the complete router stack, cursor, and focused task.
     let snapshot_state = h.store.lock().unwrap().clone();
     let encoded = snapshot_state.to_bytes();
-    let restored = WorkspaceState::from_bytes(&encoded).expect("decode NWS1 with router stack");
+    let restored =
+        WorkspaceState::from_bytes(&encoded).expect("decode WorkspaceSnapshot with router stack");
     assert_eq!(restored, snapshot_state);
     assert!(restored.can_navigate_back());
     assert!(restored.can_navigate_forward());

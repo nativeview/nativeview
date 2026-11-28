@@ -11,7 +11,7 @@ pub use nve_engine::{
     StateRecoveryStats as PersistRecoveryStats, StateSaveOutcome as PersistOutcome,
 };
 
-use crate::state::WORKSPACE_STATE_BIN_VERSION;
+use crate::state::WORKSPACE_SNAPSHOT_VERSION;
 
 /// Opt-in environment variable enabling local-first persistence for `StudioWorkspaceModule`.
 pub const STUDIO_PERSIST_ENV_VAR: &str = "NVE_STUDIO_DATA_DIR";
@@ -23,7 +23,7 @@ pub const STATE_FILE_NAME: &str = DEFAULT_STATE_FILE_NAME;
 pub const USER_FRAME0_FILE_NAME: &str = DEFAULT_FRAME0_FILE_NAME;
 
 /// Application schema version embedded in Studio `state.nve` and `frame0.nve2` headers.
-pub const STUDIO_SNAPSHOT_SCHEMA_VERSION: u32 = WORKSPACE_STATE_BIN_VERSION as u32;
+pub const STUDIO_SNAPSHOT_SCHEMA_VERSION: u32 = WORKSPACE_SNAPSHOT_VERSION as u32;
 
 /// Durability configuration for [`WorkspaceStore`] (durable `sync_on_save: true` by default).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,7 +211,7 @@ mod imp {
                 return Ok(WorkspaceState::default());
             };
             WorkspaceState::from_bytes(&bytes)
-                .ok_or(PersistError::CorruptState("NWS1 v3 decode failed"))
+                .ok_or(PersistError::CorruptState("WorkspaceState snapshot v3 decode failed"))
         }
 
         /// Resets persisted state and deletes any cached `frame0.nve2`.

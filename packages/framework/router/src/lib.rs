@@ -1,6 +1,6 @@
 //! Type-safe stack, tab, modal, and deep-link router (`nve-router`) for `nve-dioxus`, natively
-//! bridged to `nve-interop::NveChannelBus` (`CHANNEL_ID_NAVIGATION = 4`) via the compact binary
-//! `NVN1` wire format.
+//! bridged to `nve-interop::NveChannelBus` (`CHANNEL_ID_NAVIGATION = 4`) via compact binary
+//! navigation packets (`nav_codec`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -8,7 +8,7 @@ pub mod channel;
 pub mod deeplink;
 pub mod dioxus_ui;
 pub mod guard;
-pub mod nvn1;
+pub mod nav_codec;
 pub mod query;
 pub mod route;
 mod route_macro;
@@ -18,9 +18,9 @@ pub mod web;
 
 pub use channel::{
     decode_nav_packet, decode_nav_packet_ref, encode_nav_packet, encode_nav_packet_into,
-    BridgeError, InboundApplyOutcome, InboundNavCommand, NavPacket, NavPacketRef, Nvn1DecodeError,
-    Nvn1EncodeError, RouterChannelBridge, NVN1_FLAG_CAN_GO_BACK, NVN1_FLAG_CAN_GO_FORWARD,
-    NVN1_FLAG_IS_MODAL, NVN1_MAGIC, NVN1_MIN_PACKET_BYTES, NVN1_VERSION,
+    BridgeError, InboundApplyOutcome, InboundNavCommand, NavDecodeError, NavEncodeError, NavPacket,
+    NavPacketRef, RouterChannelBridge, NAV_FLAG_CAN_GO_BACK, NAV_FLAG_CAN_GO_FORWARD,
+    NAV_FLAG_IS_MODAL, NAV_PACKET_MAGIC, NAV_PACKET_MIN_BYTES, NAV_PACKET_VERSION,
 };
 pub use deeplink::{DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin};
 pub use dioxus_ui::{

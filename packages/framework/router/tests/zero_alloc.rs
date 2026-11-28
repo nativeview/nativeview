@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use nve_router::{
     decode_nav_packet_ref, encode_nav_packet_into, is_unreserved, percent_decode, percent_encode,
-    percent_encode_into, split_uri, NavPacketRef, NavigationAction, Nvn1DecodeError, RawQueryIter,
+    percent_encode_into, split_uri, NavDecodeError, NavPacketRef, NavigationAction, RawQueryIter,
 };
 
 struct CountingAlloc;
@@ -87,7 +87,7 @@ fn counting_alloc_positive_probe() {
 }
 
 #[test]
-fn nvn1_encode_into_and_decode_ref_are_zero_alloc_in_steady_state() {
+fn nav_packet_encode_into_and_decode_ref_are_zero_alloc_in_steady_state() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
     let pkt = NavPacketRef {
@@ -112,8 +112,8 @@ fn nvn1_encode_into_and_decode_ref_are_zero_alloc_in_steady_state() {
         assert_eq!(rt, pkt);
 
         let bad_err = matches!(
-            decode_nav_packet_ref(black_box(b"NOPE0123456789012345")),
-            Err(Nvn1DecodeError::InvalidMagic(_))
+            decode_nav_packet_ref(black_box(b"NOPE01234567890123456789")),
+            Err(NavDecodeError::InvalidMagic(_))
         );
         (rt.stack_depth, rt.uri.len(), rt.tab_id.len(), bad_err)
     });

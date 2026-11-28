@@ -190,7 +190,7 @@ impl WorkspaceState {
         );
     }
 
-    /// Rebuilds the [`StudioTraitBox`] from scratch (used on `NWS1` state restore).
+    /// Rebuilds the [`StudioTraitBox`] from scratch (used on binary snapshot state restore).
     pub(crate) fn rebuild_trait_box(
         snapshot: &super::WorkspaceSnapshot,
         system_env: &StudioSystemEnv,

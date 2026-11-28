@@ -1,12 +1,12 @@
-//! Additional deep edge-case tests for `nve-mdx`: NVS2 error paths, duplicate routes,
+//! Additional deep edge-case tests for `nve-mdx`: search index codec error paths, duplicate routes,
 //! nested multiline highlighting, directive closers, and sub-millisecond search scale.
 
 use std::time::Instant;
 
 use nve_mdx::{
-    CompileOptions, ComponentRegistry, DiagnosticKind, NVS2_MAGIC, NVS2_VERSION, SearchIndex,
-    SearchIndexError, SiteSource, TokenKind, compile_site, compile_site_with_validation,
-    highlight_code,
+    CompileOptions, ComponentRegistry, DiagnosticKind, SEARCH_INDEX_MAGIC, SEARCH_INDEX_VERSION,
+    SearchIndex, SearchIndexError, SiteSource, TokenKind, compile_site,
+    compile_site_with_validation, highlight_code,
 };
 
 #[test]
@@ -33,22 +33,22 @@ fn validator_detects_duplicate_routes_and_disallowed_children() {
 }
 
 #[test]
-fn nvs2_codec_rejects_all_malformed_variants_cleanly() {
+fn search_index_codec_rejects_all_malformed_variants_cleanly() {
     // 1. Too short
     assert_eq!(SearchIndex::decode(&[0u8; 10]), Err(SearchIndexError::TooShort));
 
     // 2. Invalid magic
-    let mut bad_magic = vec![0u8; 28];
-    bad_magic[0..4].copy_from_slice(b"NOPE");
+    let mut bad_magic = vec![0u8; 40];
+    bad_magic[0..16].copy_from_slice(b"NOT_A_VALID_HEAD");
     assert_eq!(
         SearchIndex::decode(&bad_magic),
-        Err(SearchIndexError::InvalidMagic(*b"NOPE"))
+        Err(SearchIndexError::InvalidMagic(*b"NOT_A_VALID_HEAD"))
     );
 
     // 3. Unsupported version
-    let mut bad_ver = vec![0u8; 28];
-    bad_ver[0..4].copy_from_slice(NVS2_MAGIC);
-    bad_ver[4..6].copy_from_slice(&99u16.to_le_bytes());
+    let mut bad_ver = vec![0u8; 40];
+    bad_ver[0..16].copy_from_slice(SEARCH_INDEX_MAGIC);
+    bad_ver[16..18].copy_from_slice(&99u16.to_le_bytes());
     assert_eq!(
         SearchIndex::decode(&bad_ver),
         Err(SearchIndexError::UnsupportedVersion(99))
@@ -56,8 +56,8 @@ fn nvs2_codec_rejects_all_malformed_variants_cleanly() {
 
     // 4. Trailing bytes with valid checksum
     let mut trailing = Vec::new();
-    trailing.extend_from_slice(NVS2_MAGIC);
-    trailing.extend_from_slice(&NVS2_VERSION.to_le_bytes());
+    trailing.extend_from_slice(SEARCH_INDEX_MAGIC);
+    trailing.extend_from_slice(&SEARCH_INDEX_VERSION.to_le_bytes());
     trailing.extend_from_slice(&0u16.to_le_bytes());
     trailing.extend_from_slice(&0u32.to_le_bytes()); // doc_count
     trailing.extend_from_slice(&0u32.to_le_bytes()); // token_count
@@ -72,8 +72,8 @@ fn nvs2_codec_rejects_all_malformed_variants_cleanly() {
 
     // 5. Out-of-bounds posting doc_id with valid checksum
     let mut bad_doc = Vec::new();
-    bad_doc.extend_from_slice(NVS2_MAGIC);
-    bad_doc.extend_from_slice(&NVS2_VERSION.to_le_bytes());
+    bad_doc.extend_from_slice(SEARCH_INDEX_MAGIC);
+    bad_doc.extend_from_slice(&SEARCH_INDEX_VERSION.to_le_bytes());
     bad_doc.extend_from_slice(&0u16.to_le_bytes());
     bad_doc.extend_from_slice(&0u32.to_le_bytes()); // doc_count = 0
     bad_doc.extend_from_slice(&1u32.to_le_bytes()); // token_count = 1
@@ -105,7 +105,7 @@ fn syntax_highlighter_tracks_multiline_comments_and_raw_strings() {
 }
 
 #[test]
-fn nvs2_query_stays_sub_millisecond_on_100_page_site() {
+fn search_index_query_stays_sub_millisecond_on_100_page_site() {
     let mut src = SiteSource::new();
     for i in 0..100 {
         src.insert(

@@ -133,7 +133,7 @@ impl WebAppSession {
         Self::new_studio_workspace_with_state(surface_id, backend, viewport, None).0
     }
 
-    /// Boots `nve-studio-workspace` and optionally restores binary `NWS1` state bytes BEFORE
+    /// Boots `nve-studio-workspace` and optionally restores binary `WorkspaceState` bytes BEFORE
     /// applying the active viewport layout and rendering Frame 0. Returns `(session, restored)`.
     #[cfg(feature = "app-studio")]
     pub fn new_studio_workspace_with_state(

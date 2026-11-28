@@ -510,7 +510,7 @@ fn in_memory_mesh_handles_packet_drops_reordering_and_partition_heal() {
 }
 
 #[test]
-fn studio_ui_crdt_sync_panel_interactive_sync_partition_heal_and_nws1_roundtrip() {
+fn studio_ui_crdt_sync_panel_interactive_sync_partition_heal_and_snapshot_roundtrip() {
     let mut surface = create_surface_for_viewport(SurfaceId::ROOT, 960.0, 640.0);
     let mut headless = HeadlessBackend::new();
     headless.set_viewport(
@@ -601,12 +601,13 @@ fn studio_ui_crdt_sync_panel_interactive_sync_partition_heal_and_nws1_roundtrip(
     assert!(healed_tree.contains("CRDT 2/2d |"));
     assert!(healed_tree.contains("CRDT Sync ("));
 
-    // 4. Verify NWS1 v2 binary codec preserves CRDT sync telemetry fields identically.
+    // 4. Verify binary WorkspaceState codec preserves CRDT sync telemetry fields identically.
     let mut state = WorkspaceState::default();
     state.sync_crdt_now();
     state.toggle_crdt_partition();
     let encoded = state.to_bytes();
-    let decoded = WorkspaceState::from_bytes(&encoded).expect("decode NWS1 v2 with CRDT telemetry");
+    let decoded = WorkspaceState::from_bytes(&encoded)
+        .expect("decode WorkspaceSnapshot with CRDT telemetry");
     assert_eq!(decoded, state);
     assert!(decoded.sync_telemetry.crdt_partitioned);
     assert_eq!(decoded.sync_telemetry.crdt_deltas_sent, 1);

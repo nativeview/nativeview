@@ -5,7 +5,7 @@ use std::fmt;
 use crate::guard::{guard_fn, GuardChain, GuardDecision, NavigationContext, NavigationGuard};
 use crate::route::Routable;
 
-/// Wire-compatible navigation transition kind (matches `NVN1` byte `[5]`).
+/// Wire-compatible navigation transition kind (matches navigation packet byte `[9]`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nve_codec::ReprEnum)]
 pub enum NavigationAction {
@@ -75,7 +75,7 @@ pub struct RouteEntry<R> {
     pub route: R,
 }
 
-/// Summary of a committed router transition, ready for `NVN1` channel broadcast or UI sync.
+/// Summary of a committed router transition, ready for [`crate::NavPacket`] channel broadcast or UI sync.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NavigationTransition<R> {
     pub action: NavigationAction,

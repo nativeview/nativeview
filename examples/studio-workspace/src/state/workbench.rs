@@ -46,7 +46,7 @@ impl WorkbenchPreset {
     }
 }
 
-/// Persistent Meta Workbench configuration serialized in `NWS1` v2 snapshots.
+/// Persistent Meta Workbench configuration serialized in [`super::WorkspaceState`] snapshots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkbenchState {
     pub preset: WorkbenchPreset,

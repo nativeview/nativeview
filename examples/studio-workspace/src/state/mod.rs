@@ -14,7 +14,7 @@ mod shared;
 pub use shared::Shared;
 mod workbench;
 
-pub use codec::{WORKSPACE_STATE_BIN_MAGIC, WORKSPACE_STATE_BIN_VERSION};
+pub use codec::{WORKSPACE_SNAPSHOT_MAGIC, WORKSPACE_SNAPSHOT_VERSION};
 pub use crdt_sync::{
     CRDT_DIGEST_MAGIC, CRDT_DIGEST_MIN_LEN, CRDT_DIGEST_VERSION, CrdtMergeSummary, CrdtPeerNode,
     CrdtPeerTransport, CrdtPumpReport, CrdtSyncMetrics, CrdtTransportError, CrdtWireFrame,

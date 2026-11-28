@@ -1,4 +1,4 @@
-//! Little-endian `NVS2` binary encoder and bounds-checked decoder with an XXH64 trailer.
+//! Little-endian binary [`SearchIndex`] encoder and bounds-checked decoder with an XXH64 trailer.
 
 use std::fmt;
 
@@ -7,21 +7,25 @@ use nve_hash::xxh64;
 
 use crate::search::{Posting, SearchDoc, SearchIndex};
 
-pub const NVS2_MAGIC: &[u8; 4] = b"NVS2";
-pub const NVS2_VERSION: u16 = 1;
+/// 16-byte ASCII magic header identifying a binary [`SearchIndex`] artifact.
+pub const SEARCH_INDEX_MAGIC: &[u8; 16] = b"NVE_SEARCH_INDEX";
+/// Current binary [`SearchIndex`] wire format version.
+pub const SEARCH_INDEX_VERSION: u16 = 1;
+/// Canonical static-site filename for the compiled binary search index.
+pub const SEARCH_INDEX_FILE_NAME: &str = "search.nve-idx";
 
-const HEADER_BYTES: usize = 20;
+const HEADER_BYTES: usize = SEARCH_INDEX_MAGIC.len() + 2 + 2 + 4 + 4 + 4;
 const CHECKSUM_BYTES: usize = 8;
 const MIN_DOC_BYTES: usize = 20;
 const MIN_TOKEN_BYTES: usize = 8;
 const MIN_TRIGRAM_BYTES: usize = 5;
 const POSTING_BYTES: usize = 6;
 
-/// Typed decoding error for `NVS2` binary buffers (never panics).
+/// Typed decoding error for binary [`SearchIndex`] buffers (never panics).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SearchIndexError {
     TooShort,
-    InvalidMagic([u8; 4]),
+    InvalidMagic([u8; 16]),
     UnsupportedVersion(u16),
     ChecksumMismatch { expected: u64, actual: u64 },
     UnexpectedEof,
@@ -52,20 +56,24 @@ impl From<CodecError> for SearchIndexError {
 impl fmt::Display for SearchIndexError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TooShort => write!(f, "NVS2 buffer too short"),
-            Self::InvalidMagic(m) => write!(f, "invalid NVS2 magic: {m:?}"),
-            Self::UnsupportedVersion(v) => write!(f, "unsupported NVS2 version: {v}"),
+            Self::TooShort => write!(f, "search index buffer too short"),
+            Self::InvalidMagic(m) => write!(f, "invalid search index magic: {m:?}"),
+            Self::UnsupportedVersion(v) => write!(f, "unsupported search index version: {v}"),
             Self::ChecksumMismatch { expected, actual } => write!(
                 f,
-                "NVS2 checksum mismatch: expected {expected:#018x}, got {actual:#018x}"
+                "search index checksum mismatch: expected {expected:#018x}, got {actual:#018x}"
             ),
-            Self::UnexpectedEof => write!(f, "unexpected end of NVS2 buffer"),
-            Self::InvalidUtf8 => write!(f, "invalid UTF-8 string in NVS2 buffer"),
+            Self::UnexpectedEof => write!(f, "unexpected end of search index buffer"),
+            Self::InvalidUtf8 => write!(f, "invalid UTF-8 string in search index buffer"),
             Self::InvalidDocId { doc_id, doc_count } => {
                 write!(f, "posting doc_id {doc_id} out of range (doc_count={doc_count})")
             }
-            Self::NonZeroReserved(v) => write!(f, "NVS2 reserved header bytes must be 0, got {v}"),
-            Self::TrailingBytes(n) => write!(f, "NVS2 buffer has {n} unexpected trailing bytes"),
+            Self::NonZeroReserved(v) => {
+                write!(f, "search index reserved header bytes must be 0, got {v}")
+            }
+            Self::TrailingBytes(n) => {
+                write!(f, "search index buffer has {n} unexpected trailing bytes")
+            }
         }
     }
 }
@@ -76,8 +84,8 @@ pub(crate) fn encode_index(index: &SearchIndex) -> Result<Vec<u8>, CodecError> {
     let mut w = ByteWriter::with_capacity(
         HEADER_BYTES + index.docs.len() * 64 + index.tokens.len() * 16 + CHECKSUM_BYTES,
     );
-    w.write_raw(NVS2_MAGIC);
-    w.write_u16(NVS2_VERSION);
+    w.write_raw(SEARCH_INDEX_MAGIC);
+    w.write_u16(SEARCH_INDEX_VERSION);
     w.write_u16(0);
     w.write_len(index.docs.len())?;
     w.write_len(index.tokens.len())?;
@@ -114,12 +122,12 @@ pub(crate) fn decode_index(bytes: &[u8]) -> Result<SearchIndex, SearchIndexError
     let payload = &bytes[..payload_len];
     let mut r = ByteReader::new(payload);
 
-    let magic = r.read_array::<4>()?;
-    if &magic != NVS2_MAGIC {
+    let magic = r.read_array::<16>()?;
+    if &magic != SEARCH_INDEX_MAGIC {
         return Err(SearchIndexError::InvalidMagic(magic));
     }
     let version = r.read_u16()?;
-    if version != NVS2_VERSION {
+    if version != SEARCH_INDEX_VERSION {
         return Err(SearchIndexError::UnsupportedVersion(version));
     }
     r.expect_zero(2)?;

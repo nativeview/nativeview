@@ -1,4 +1,4 @@
-//! Compact binary little-endian binary codec (`NWS1` v2) for [`WorkspaceState`]
+//! Compact little-endian binary snapshot codec (`NVE_STUDIO_STATE`) for [`WorkspaceState`]
 //! with trailing XXH64 integrity checksum for Tier-2 hot-swaps and `StateFile`.
 
 use nve_abi::xxh64;
@@ -20,13 +20,14 @@ use super::models::{
     Stream100kState, StudioConfig, SyncTelemetryState, SyncTransportMode, WorkspaceSnapshot,
 };
 
-/// 4-byte ASCII magic identifying a binary `WorkspaceState` snapshot (`NWS1`).
-pub const WORKSPACE_STATE_BIN_MAGIC: [u8; 4] = *b"NWS1";
+/// 16-byte ASCII magic identifying a binary [`WorkspaceState`] snapshot.
+pub const WORKSPACE_SNAPSHOT_MAGIC: [u8; 16] = *b"NVE_STUDIO_STATE";
 
-/// Current binary schema version for `NWS1` (v2: Docs + Workbench + trailing XXH64 checksum).
-pub const WORKSPACE_STATE_BIN_VERSION: u16 = 3;
+/// Current binary schema version for [`WorkspaceState`] snapshots (v3: Docs + Workbench +
+/// `commit_seq` + trailing XXH64 checksum).
+pub const WORKSPACE_SNAPSHOT_VERSION: u16 = 3;
 
-const HEADER_LEN: usize = 4 + 2;
+const HEADER_LEN: usize = WORKSPACE_SNAPSHOT_MAGIC.len() + 2;
 const CHECKSUM_LEN: usize = 8;
 
 fn encode_snapshot(w: &mut BinWriter, s: &WorkspaceSnapshot) {
@@ -235,12 +236,12 @@ fn decode_snapshot(r: &mut BinReader<'_>) -> Option<WorkspaceSnapshot> {
 }
 
 impl WorkspaceState {
-    /// Encodes the full workspace state into compact binary `NWS1` v2 binary format
+    /// Encodes the full workspace state into the compact binary snapshot format
     /// terminated by an 8-byte little-endian XXH64 integrity checksum.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = BinWriter::with_capacity(2048 + self.history.len() * 768);
-        w.buf.extend_from_slice(&WORKSPACE_STATE_BIN_MAGIC);
-        w.push_u16(WORKSPACE_STATE_BIN_VERSION);
+        w.buf.extend_from_slice(&WORKSPACE_SNAPSHOT_MAGIC);
+        w.push_u16(WORKSPACE_SNAPSHOT_VERSION);
         encode_snapshot(&mut w, &self.current);
 
         w.push_u32(self.history.len() as u32);
@@ -311,8 +312,8 @@ impl WorkspaceState {
         w.buf
     }
 
-    /// Decodes a compact binary `NWS1` v2 snapshot back into [`WorkspaceState`],
-    /// strictly verifying the trailing XXH64 checksum and rejecting v1 or corrupt payloads.
+    /// Decodes a compact binary snapshot back into [`WorkspaceState`],
+    /// strictly verifying the trailing XXH64 checksum and rejecting outdated or corrupt payloads.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         if bytes.len() < HEADER_LEN + CHECKSUM_LEN {
             return None;
@@ -324,10 +325,10 @@ impl WorkspaceState {
         }
 
         let mut r = BinReader::new(payload);
-        if r.take(4)? != WORKSPACE_STATE_BIN_MAGIC {
+        if r.take(WORKSPACE_SNAPSHOT_MAGIC.len())? != WORKSPACE_SNAPSHOT_MAGIC {
             return None;
         }
-        if r.read_u16()? != WORKSPACE_STATE_BIN_VERSION {
+        if r.read_u16()? != WORKSPACE_SNAPSHOT_VERSION {
             return None;
         }
 
@@ -435,13 +436,13 @@ mod tests {
     use crate::state::{ChannelKind, DocBlockKind, WorkbenchPreset};
 
     #[test]
-    fn binary_nws1_v3_roundtrip_and_xxh64_corruption_rejection() {
+    fn binary_workspace_snapshot_v3_roundtrip_and_xxh64_corruption_rejection() {
         let mut state = WorkspaceState::default();
         state.set_accent(AccentTheme::Violet);
         state.set_radius(CornerRadiusMode::Pill);
         state.set_density(DensityMode::Compact);
         state.toggle_xray();
-        state.send_quick_reply(ChannelKind::Engineering, "Binary NWS1 v3 snapshot");
+        state.send_quick_reply(ChannelKind::Engineering, "Binary WorkspaceSnapshot v3");
         state.toggle_doc_checklist(7);
         state.add_doc_block(DocBlockKind::Callout, "Persisted block callout");
         state.set_workbench_preset(WorkbenchPreset::Tablet);
@@ -451,16 +452,26 @@ mod tests {
         state.cycle_sync_transport();
 
         let bytes = state.to_bytes();
-        assert!(bytes.starts_with(&WORKSPACE_STATE_BIN_MAGIC));
+        let ver_off = WORKSPACE_SNAPSHOT_MAGIC.len();
+        assert!(bytes.starts_with(&WORKSPACE_SNAPSHOT_MAGIC));
         assert_eq!(
-            u16::from_le_bytes([bytes[4], bytes[5]]),
-            WORKSPACE_STATE_BIN_VERSION
+            u16::from_le_bytes([bytes[ver_off], bytes[ver_off + 1]]),
+            WORKSPACE_SNAPSHOT_VERSION
         );
-        let restored = WorkspaceState::from_bytes(&bytes).expect("valid NWS1 v3 roundtrip");
+        let restored =
+            WorkspaceState::from_bytes(&bytes).expect("valid WorkspaceSnapshot v3 roundtrip");
         assert_eq!(restored, state);
 
         // Single-bit flips anywhere in header, payload, or trailing checksum must fail.
-        for pos in [0, 4, 6, bytes.len() / 2, bytes.len() - 9, bytes.len() - 1] {
+        for pos in [
+            0,
+            ver_off - 1,
+            ver_off,
+            ver_off + 2,
+            bytes.len() / 2,
+            bytes.len() - 9,
+            bytes.len() - 1,
+        ] {
             let mut flipped = bytes.clone();
             flipped[pos] ^= 0x01;
             assert!(
@@ -470,7 +481,7 @@ mod tests {
         }
 
         // Truncated prefixes fail cleanly without panicking.
-        for cut in [0, 1, 4, 6, 14, 32, bytes.len() - 8, bytes.len() - 1] {
+        for cut in [0, 1, 4, 16, 18, 25, 32, bytes.len() - 8, bytes.len() - 1] {
             assert!(WorkspaceState::from_bytes(&bytes[..cut]).is_none());
         }
 
@@ -481,13 +492,20 @@ mod tests {
 
         // Legacy v1 version rejected (zero backwards compatibility).
         let mut v1_forged = bytes.clone();
-        v1_forged[4..6].copy_from_slice(&1u16.to_le_bytes());
+        v1_forged[ver_off..ver_off + 2].copy_from_slice(&1u16.to_le_bytes());
         let len = v1_forged.len();
         let forged_crc = xxh64(&v1_forged[..len - 8], 0);
         v1_forged[len - 8..].copy_from_slice(&forged_crc.to_le_bytes());
         assert!(WorkspaceState::from_bytes(&v1_forged).is_none());
 
-        // JSON or wrong magic rejected.
+        // Wrong magic with valid checksum rejected.
+        let mut bad_magic = bytes.clone();
+        bad_magic[0] = b'X';
+        let bad_magic_crc = xxh64(&bad_magic[..len - 8], 0);
+        bad_magic[len - 8..].copy_from_slice(&bad_magic_crc.to_le_bytes());
+        assert!(WorkspaceState::from_bytes(&bad_magic).is_none());
+
+        // JSON or short wrong magic rejected.
         assert!(WorkspaceState::from_bytes(b"{}").is_none());
         assert!(WorkspaceState::from_bytes(b"BAD!\x02\x0000000000").is_none());
     }

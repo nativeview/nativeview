@@ -98,8 +98,8 @@ fn build_corpus() -> SearchIndex {
         );
     }
     let site = compile_site(&src, &CompileOptions::default());
-    let encoded = site.search_index.encode().expect("encode corpus NVS2");
-    SearchIndex::decode(&encoded).expect("decode corpus NVS2")
+    let encoded = site.search_index.encode().expect("encode corpus search index");
+    SearchIndex::decode(&encoded).expect("decode corpus search index")
 }
 
 #[test]

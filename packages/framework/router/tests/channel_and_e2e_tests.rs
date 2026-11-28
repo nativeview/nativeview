@@ -1,4 +1,4 @@
-//! Binary `NVN1` fuzz tests, `NveChannelBus` bidirectional sync tests, and live Dioxus + `NVE2`
+//! Binary navigation packet fuzz tests, `NveChannelBus` bidirectional sync tests, and live Dioxus + `NVE2`
 //! wire scene E2E tests for `nve-router`.
 
 use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
@@ -12,9 +12,9 @@ use nve_interop::{
 };
 use nve_router::prelude::*;
 use nve_router::{
-    decode_nav_packet, decode_nav_packet_ref, encode_nav_packet, InboundApplyOutcome, NavPacketRef,
-    Nvn1DecodeError, Nvn1EncodeError, NVN1_FLAG_CAN_GO_BACK, NVN1_FLAG_CAN_GO_FORWARD,
-    NVN1_FLAG_IS_MODAL, NVN1_MAGIC, NVN1_VERSION,
+    decode_nav_packet, decode_nav_packet_ref, encode_nav_packet, InboundApplyOutcome,
+    NavDecodeError, NavEncodeError, NavPacketRef, NAV_FLAG_CAN_GO_BACK, NAV_FLAG_CAN_GO_FORWARD,
+    NAV_FLAG_IS_MODAL, NAV_PACKET_MAGIC, NAV_PACKET_VERSION,
 };
 
 define_routes! {
@@ -43,11 +43,11 @@ enum E2eTab {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Binary NVN1 exact wire layout, truncation, corruption & fuzzing
+// 1. Binary navigation packet exact wire layout, truncation, corruption & fuzzing
 // ---------------------------------------------------------------------------
 
 #[test]
-fn nvn1_wire_layout_roundtrip_and_adversarial_fuzz() {
+fn nav_packet_wire_layout_roundtrip_and_adversarial_fuzz() {
     let packet = NavPacket {
         action: NavigationAction::Push,
         can_go_back: true,
@@ -60,61 +60,61 @@ fn nvn1_wire_layout_roundtrip_and_adversarial_fuzz() {
     };
 
     let bytes = packet.encode().unwrap();
-    assert_eq!(&bytes[0..4], &NVN1_MAGIC);
-    assert_eq!(bytes[4], NVN1_VERSION);
-    assert_eq!(bytes[5], NavigationAction::Push as u8);
-    assert_eq!(bytes[6], NVN1_FLAG_CAN_GO_BACK | NVN1_FLAG_IS_MODAL);
-    assert_eq!(bytes[7], 0);
-    assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), 5);
-    assert_eq!(u32::from_le_bytes(bytes[12..16].try_into().unwrap()), 2);
+    assert_eq!(&bytes[0..8], &NAV_PACKET_MAGIC);
+    assert_eq!(bytes[8], NAV_PACKET_VERSION);
+    assert_eq!(bytes[9], NavigationAction::Push as u8);
+    assert_eq!(bytes[10], NAV_FLAG_CAN_GO_BACK | NAV_FLAG_IS_MODAL);
+    assert_eq!(bytes[11], 0);
+    assert_eq!(u32::from_le_bytes(bytes[12..16].try_into().unwrap()), 5);
+    assert_eq!(u32::from_le_bytes(bytes[16..20].try_into().unwrap()), 2);
     assert_eq!(
-        u16::from_le_bytes(bytes[16..18].try_into().unwrap()) as usize,
+        u16::from_le_bytes(bytes[20..22].try_into().unwrap()) as usize,
         packet.uri.len()
     );
     assert_eq!(decode_nav_packet_ref(&bytes).unwrap().to_owned(), packet);
 
     // Every truncation prefix returns Truncated cleanly.
     for cut in 0..bytes.len() {
-        assert_eq!(decode_nav_packet(&bytes[..cut]), Err(Nvn1DecodeError::Truncated));
+        assert_eq!(decode_nav_packet(&bytes[..cut]), Err(NavDecodeError::Truncated));
     }
 
     let mut trailing = bytes.clone();
     trailing.push(0x99);
-    assert_eq!(decode_nav_packet(&trailing), Err(Nvn1DecodeError::TrailingBytes(1)));
+    assert_eq!(decode_nav_packet(&trailing), Err(NavDecodeError::TrailingBytes(1)));
 
     let mut bad = bytes.clone();
     bad[0] = b'X';
-    assert!(matches!(decode_nav_packet(&bad), Err(Nvn1DecodeError::InvalidMagic(_))));
+    assert!(matches!(decode_nav_packet(&bad), Err(NavDecodeError::InvalidMagic(_))));
 
     let mut bad = bytes.clone();
-    bad[4] = 99;
-    assert_eq!(decode_nav_packet(&bad), Err(Nvn1DecodeError::UnsupportedVersion(99)));
+    bad[8] = 99;
+    assert_eq!(decode_nav_packet(&bad), Err(NavDecodeError::UnsupportedVersion(99)));
 
     for invalid_action in 9u8..=255 {
         let mut bad = bytes.clone();
-        bad[5] = invalid_action;
+        bad[9] = invalid_action;
         assert_eq!(
             decode_nav_packet(&bad),
-            Err(Nvn1DecodeError::InvalidAction(invalid_action))
+            Err(NavDecodeError::InvalidAction(invalid_action))
         );
     }
 
     let mut bad = bytes.clone();
-    bad[6] = NVN1_FLAG_CAN_GO_FORWARD | 0x80;
-    assert_eq!(decode_nav_packet(&bad), Err(Nvn1DecodeError::InvalidFlags(0x82)));
+    bad[10] = NAV_FLAG_CAN_GO_FORWARD | 0x80;
+    assert_eq!(decode_nav_packet(&bad), Err(NavDecodeError::InvalidFlags(0x82)));
 
     let mut bad = bytes.clone();
-    bad[7] = 1;
-    assert_eq!(decode_nav_packet(&bad), Err(Nvn1DecodeError::NonZeroReserved(1)));
+    bad[11] = 1;
+    assert_eq!(decode_nav_packet(&bad), Err(NavDecodeError::NonZeroReserved(1)));
 
     let mut bad = bytes.clone();
-    bad[18] = 0xFF;
-    assert_eq!(decode_nav_packet(&bad), Err(Nvn1DecodeError::InvalidUtf8("uri")));
+    bad[22] = 0xFF;
+    assert_eq!(decode_nav_packet(&bad), Err(NavDecodeError::InvalidUtf8("uri")));
 
     let mut bad = bytes.clone();
     let last = bad.len() - 1;
     bad[last] = 0xFF;
-    assert_eq!(decode_nav_packet(&bad), Err(Nvn1DecodeError::InvalidUtf8("tab_id")));
+    assert_eq!(decode_nav_packet(&bad), Err(NavDecodeError::InvalidUtf8("tab_id")));
 
     let huge = "a".repeat(u16::MAX as usize + 1);
     assert_eq!(
@@ -128,7 +128,7 @@ fn nvn1_wire_layout_roundtrip_and_adversarial_fuzz() {
             uri: &huge,
             tab_id: "",
         }),
-        Err(Nvn1EncodeError::UriTooLong(u16::MAX as usize + 1))
+        Err(NavEncodeError::UriTooLong(u16::MAX as usize + 1))
     );
 
     // Deterministic xorshift fuzzing -> zero panics.
@@ -143,8 +143,8 @@ fn nvn1_wire_layout_roundtrip_and_adversarial_fuzz() {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
             *b = (seed >> 24) as u8;
         }
-        if iter % 4 == 0 && buf.len() >= 4 {
-            buf[0..4].copy_from_slice(&NVN1_MAGIC);
+        if iter % 4 == 0 && buf.len() >= 8 {
+            buf[0..8].copy_from_slice(&NAV_PACKET_MAGIC);
         }
         let _ = decode_nav_packet_ref(&buf);
     }
@@ -173,7 +173,7 @@ fn channel_bus_bidirectional_sync_retain_and_loop_prevention() {
     assert_eq!(retained_pkt.uri, "/settings/profile");
     assert!(retained_pkt.can_go_back);
 
-    // Late joiner replays retained NVN1 state.
+    // Late joiner replays retained navigation packet state.
     let bridge_b = RouterChannelBridge::attach(&mut bus, SurfaceId::new(20, 0), true).unwrap();
     let mut router_b = RouterState::new(E2eRoute::Home);
     let outcomes = bridge_b.apply_inbound_to_router(&mut router_b, None);

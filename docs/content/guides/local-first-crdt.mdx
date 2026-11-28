@@ -25,7 +25,7 @@ Booting `frame0.nve2` decodes directly into a pre-sized `StoreWireReplica` and c
 
 ## Crash-Atomic State Persistence (`StateFile` / `state.nve`)
 
-Application state (`WorkspaceState` `NWS1`, `SignalArchive` `NVE_SIG1`, `FormDraftStore`) persists via `StateFile`, which wraps an arbitrary binary payload in a 24-byte `NVESTATE` header (`magic: 8B | schema_version: u32 | payload_len: u32 | xxh64: u64` covering header prefix + payload) and writes via exclusive `create_new` sibling temp file → `sync_all()` → atomic `rename()` → parent-directory `sync_all()`. Corrupt files are quarantined to `<file>.corrupt`; I/O and schema-version mismatches never delete user data.
+Application state (`WorkspaceState` `NVE_STUDIO_STATE`, `SignalArchive` `NVE_SIG1`, `FormDraftStore`) persists via `StateFile`, which wraps an arbitrary binary payload in a 24-byte `NVESTATE` header (`magic: 8B | schema_version: u32 | payload_len: u32 | xxh64: u64` covering header prefix + payload) and writes via exclusive `create_new` sibling temp file → `sync_all()` → atomic `rename()` → parent-directory `sync_all()`. Corrupt files are quarantined to `<file>.corrupt`; I/O and schema-version mismatches never delete user data.
 
 ## Zero-Dependency Binary CRDT Engine (`NveCrdtDelta`)
 

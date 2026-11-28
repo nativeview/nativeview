@@ -1,5 +1,5 @@
 //! Criterion benchmarks for `nve-router`: typed route parsing/formatting, deep-link matching,
-//! `NVN1` packet codec, `split_uri`, `RawQueryIter`, and RFC 3986 percent encoding/decoding.
+//! binary navigation packet codec, `split_uri`, `RawQueryIter`, and RFC 3986 percent encoding/decoding.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -83,19 +83,19 @@ mod native {
             tab_id: "issues",
         };
         let mut wire = Vec::with_capacity(128);
-        encode_nav_packet_into(pkt, &mut wire).expect("encode bench NVN1");
+        encode_nav_packet_into(pkt, &mut wire).expect("encode bench nav packet");
 
-        g.bench_function("nvn1_encode_nav_packet_into_warm", |b| {
+        g.bench_function("nav_packet_encode_into_warm", |b| {
             b.iter(|| {
                 wire.clear();
-                encode_nav_packet_into(black_box(pkt), &mut wire).expect("encode NVN1");
+                encode_nav_packet_into(black_box(pkt), &mut wire).expect("encode nav packet");
                 black_box(wire.len())
             });
         });
 
-        g.bench_function("nvn1_decode_nav_packet_ref", |b| {
+        g.bench_function("nav_packet_decode_ref", |b| {
             b.iter(|| {
-                let decoded = decode_nav_packet_ref(black_box(&wire)).expect("decode NVN1");
+                let decoded = decode_nav_packet_ref(black_box(&wire)).expect("decode nav packet");
                 black_box(decoded.uri.len())
             });
         });
