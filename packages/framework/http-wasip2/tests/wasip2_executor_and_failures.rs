@@ -396,7 +396,7 @@ fn stalled_handler_preserves_cors_headers_and_self_wake_limits_work() {
     let reentrant = block_on(async { block_on(async { 1u8 }) }).unwrap();
     assert_eq!(reentrant, Err(ExecutorError::ReentrantBlockOn));
 
-    // 5. Multi-pollable race outcomes (First, Second, Both) + >4 pollable overflow path.
+    // 5. Multi-pollable race outcomes (First, Second, Both).
     let races = block_on(async {
         let r1 = wait_either_pollable(Pollable::after_polls(1), Pollable::after_polls(4))
             .await
@@ -411,6 +411,53 @@ fn stalled_handler_preserves_cors_headers_and_self_wake_limits_work() {
     })
     .unwrap();
     assert_eq!(races, (PollRace::First, PollRace::Second, PollRace::Both));
+
+    // 6. Concurrent >4 pollables exercising waiting_overflow, PollIndices::overflow, and ready_overflow.
+    struct JoinAllPollables<F> {
+        futures: Vec<Option<F>>,
+        done: usize,
+    }
+    impl<F: Future<Output = Result<(), ExecutorError>> + Unpin> Future for JoinAllPollables<F> {
+        type Output = Result<usize, ExecutorError>;
+        fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+            let mut newly_done = 0usize;
+            for slot in &mut self.futures {
+                let Some(fut) = slot.as_mut() else {
+                    continue;
+                };
+                match Pin::new(fut).poll(cx) {
+                    Poll::Ready(Ok(())) => {
+                        *slot = None;
+                        newly_done += 1;
+                    }
+                    Poll::Ready(Err(err)) => return Poll::Ready(Err(err)),
+                    Poll::Pending => {}
+                }
+            }
+            self.done += newly_done;
+            if self.done == self.futures.len() {
+                Poll::Ready(Ok(self.done))
+            } else {
+                Poll::Pending
+            }
+        }
+    }
+
+    let staggered = block_on(JoinAllPollables {
+        futures: (1usize..=6).map(|n| Some(wait_pollable(Pollable::after_polls(n)))).collect(),
+        done: 0,
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(staggered, 6);
+
+    let simultaneous = block_on(JoinAllPollables {
+        futures: (0..6).map(|_| Some(wait_pollable(Pollable::after_polls(2)))).collect(),
+        done: 0,
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(simultaneous, 6);
 }
 
 #[test]
