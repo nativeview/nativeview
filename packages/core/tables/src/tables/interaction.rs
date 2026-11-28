@@ -102,6 +102,7 @@ pub enum AriaRole {
     ComboBox = 45,
     Grid = 46,
     GridCell = 47,
+    RadioGroup = 48,
 }
 
 impl AriaRole {
@@ -157,6 +158,7 @@ impl AriaRole {
             Self::ComboBox => "combobox",
             Self::Grid => "grid",
             Self::GridCell => "gridcell",
+            Self::RadioGroup => "radiogroup",
         }
     }
 
@@ -220,6 +222,7 @@ impl AriaRole {
             ("combobox", AriaRole::ComboBox),
             ("grid", AriaRole::Grid),
             ("gridcell", AriaRole::GridCell),
+            ("radiogroup", AriaRole::RadioGroup),
         ];
         TABLE
             .iter()

@@ -409,9 +409,9 @@ mod wasm {
                 ke.repeat(),
             );
 
+            let (in_text_input, is_multiline_input) =
+                el.as_ref().map_or((false, false), text_input_kind);
             if in_this_surface {
-                let (in_text_input, is_multiline_input) =
-                    el.as_ref().map_or((false, false), text_input_kind);
                 let info = WebKeyEventInfo {
                     modifiers: flags,
                     repeat: ke.repeat(),
@@ -458,13 +458,20 @@ mod wasm {
             let key_hit = sinks
                 .find(&chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::KeyDown));
             // Prevent `<summary>` `Enter`/`Space` from firing a duplicate synthetic `click`
-            // (or scrolling the page) when Rust `KeyDown` already handles the disclosure toggle.
+            // (or scrolling the page) only when the `<summary>` itself handles unmodified
+            // `KeyDown` (never inside nested `<input>`/`<a href>`/`<button>` or with modifiers).
             if matches!(key.as_str(), "Enter" | " ")
+                && !in_text_input
+                && !ke.meta_key()
+                && !ke.ctrl_key()
+                && !ke.alt_key()
                 && let Some((_, key_el)) = key_hit
                 && let Some(ref target_el) = el
-                && let Ok(Some(summary)) = target_el.closest("summary")
-                && r.contains(Some(&summary))
-                && summary.contains(Some(key_el))
+                && let Ok(Some(nearest)) =
+                    target_el.closest("a[href],button,input,select,textarea,summary")
+                && nearest.tag_name().eq_ignore_ascii_case("SUMMARY")
+                && r.contains(Some(&nearest))
+                && key_el.is_same_node(Some(&nearest))
             {
                 ev.prevent_default();
             }

@@ -2,11 +2,13 @@
 //! SSR override cleanup, document title, scroll container reset, and timed `"✓ Copied"` auto-reset.
 
 use std::cell::RefCell;
-use std::rc::{Rc, Weak};
+use std::rc::Weak;
 
+use nve_docs::DocsViewport;
 use nve_ui::{ColorHex, Theme, ThemeMode};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
+use wasm_bindgen::prelude::JsValue;
 
 use crate::THEME_MODE_STORAGE_KEY;
 use crate::host::DocsHost;
@@ -101,23 +103,89 @@ pub(super) fn sync_document_title(route: &str, base_path: &str) {
     }
 }
 
-/// Schedules a 2-second auto-reset of the active `"✓ Copied"` button state keyed by `seq`
-/// (so rapid re-copies never reset prematurely).
+/// Cancels any previously scheduled copy-feedback reset timer.
+pub(super) fn cancel_copy_reset(timer: &mut Option<i32>) {
+    if let Some(handle) = timer.take()
+        && let Some(window) = web_sys::window()
+    {
+        window.clear_timeout_with_handle(handle);
+    }
+}
+
+/// Schedules a 2-second auto-reset of the active `"✓ Copied"` button state keyed by `seq`,
+/// capturing `Weak<DocsHost>` and returning the timeout handle so rapid re-copies or session
+/// teardown cancel stale timers cleanly.
 pub(super) fn schedule_copy_reset(
     session: Weak<RefCell<DocsWebSession>>,
-    host: Rc<DocsHost>,
+    host: Weak<DocsHost>,
     seq: u64,
-) {
-    let Some(window) = web_sys::window() else {
-        return;
-    };
+) -> Option<i32> {
+    let window = web_sys::window()?;
     let cb = Closure::once_into_js(move || {
-        if host.state_handle().clear_copied_code_if_seq(seq) {
+        if let Some(strong_session) = session.upgrade()
+            && let Ok(mut guard) = strong_session.try_borrow_mut()
+        {
+            guard.copy_reset_timer = None;
+        }
+        if let Some(strong_host) = host.upgrade()
+            && strong_host.state_handle().clear_copied_code_if_seq(seq)
+        {
             schedule_session_repaint(session);
         }
     });
-    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
-        cb.unchecked_ref(),
-        COPY_FEEDBACK_RESET_MS,
-    );
+    window
+        .set_timeout_with_callback_and_timeout_and_arguments_0(
+            cb.unchecked_ref(),
+            COPY_FEEDBACK_RESET_MS,
+        )
+        .ok()
+}
+
+pub(super) fn install_panic_hook() {
+    use std::sync::Once;
+    static HOOK: Once = Once::new();
+    HOOK.call_once(|| {
+        std::panic::set_hook(Box::new(|info| {
+            web_sys::console::error_1(&JsValue::from_str(&format!(
+                "[nve-docs-site panic] {info}"
+            )));
+        }));
+    });
+}
+
+pub(super) fn device_pixel_ratio() -> f32 {
+    web_sys::window()
+        .map(|w| w.device_pixel_ratio() as f32)
+        .filter(|d| d.is_finite() && *d > 0.0)
+        .unwrap_or(1.0)
+}
+
+pub(super) fn measure_browser_viewport(
+    window: &web_sys::Window,
+    container: &web_sys::Element,
+) -> DocsViewport {
+    let win_w = window
+        .inner_width()
+        .ok()
+        .and_then(|v| v.as_f64())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(1280.0);
+    let win_h = window
+        .inner_height()
+        .ok()
+        .and_then(|v| v.as_f64())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(800.0);
+    let rect = container.get_bounding_client_rect();
+    let w = if rect.width().is_finite() && rect.width() > 0.0 {
+        rect.width().min(win_w) as f32
+    } else {
+        win_w as f32
+    };
+    let h = if rect.height().is_finite() && rect.height() > 0.0 {
+        rect.height().max(win_h) as f32
+    } else {
+        win_h as f32
+    };
+    DocsViewport::new(w, h)
 }

@@ -15,8 +15,8 @@ use nve_clipboard::MemoryClipboard;
 use nve_clipboard::NativeClipboard;
 use nve_dioxus::DioxusSurface;
 use nve_docs::{
-    DocsStateHandle, DocsViewport, ThemeModeCell, create_docs_surface_with_pages,
-    docs_theme_config, system_appearance,
+    DocsAppState, DocsRoute, DocsStateHandle, DocsViewport, SearchIndexSource, ThemeModeCell,
+    create_docs_surface_with_state, docs_theme_config, system_appearance,
 };
 #[cfg(target_arch = "wasm32")]
 use nve_host_services::{HostEvent, HostServiceProvider};
@@ -25,7 +25,7 @@ use nve_host_services::HostServiceRegistry;
 use nve_host_services::{
     CompletionSink, HandlerReply, HostServiceHandler, ServiceError, pack_typed,
 };
-use nve_mdx::CompiledSite;
+use nve_mdx::{CompiledSite, SearchIndex, SearchIndexError};
 #[cfg(not(target_arch = "wasm32"))]
 use nve_system_env::{NativeSystemEnv, SERVICE_SYSTEM_ENV, dispatch_host_service};
 use nve_system_env::{LocaleSnapshot, MemorySystemEnv, SystemEnvBridge, ThemeSnapshot};
@@ -118,6 +118,7 @@ pub struct DocsHost {
     services: Arc<HostServiceRegistry>,
     theme_mode: ThemeModeCell,
     state_handle: DocsStateHandle,
+    cached_search_index: Mutex<Option<Arc<SearchIndex>>>,
     default_dark: bool,
     #[cfg(target_arch = "wasm32")]
     _theme_watcher: Option<nve_system_env_web::WebThemeWatcher>,
@@ -137,6 +138,7 @@ impl DocsHost {
             services,
             theme_mode: ThemeModeCell::new(mode),
             state_handle: DocsStateHandle::new(),
+            cached_search_index: Mutex::new(None),
             default_dark,
             #[cfg(target_arch = "wasm32")]
             _theme_watcher: None,
@@ -172,6 +174,7 @@ impl DocsHost {
                 services,
                 theme_mode: ThemeModeCell::new(ThemeMode::System),
                 state_handle: DocsStateHandle::new(),
+                cached_search_index: Mutex::new(None),
                 default_dark: true,
             }
         }
@@ -229,6 +232,7 @@ impl DocsHost {
             services,
             theme_mode: ThemeModeCell::new(mode),
             state_handle: DocsStateHandle::new(),
+            cached_search_index: Mutex::new(None),
             default_dark,
             _theme_watcher: Some(watcher),
             on_theme_change,
@@ -282,7 +286,23 @@ impl DocsHost {
         &self.state_handle
     }
 
-    /// Mounts the official docs app for `site` at `route` on this host.
+    /// Decodes a binary `search.nve-idx` payload, caches the resulting `Arc<SearchIndex>` across
+    /// future [`Self::mount`] / `popstate` rebuilds, and installs it into the live docs state.
+    pub fn install_search_index_bytes(&self, bytes: &[u8]) -> Result<usize, SearchIndexError> {
+        let index = Arc::new(SearchIndex::decode(bytes)?);
+        let doc_count = index.docs.len();
+        *self
+            .cached_search_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&index));
+        let _ = self
+            .state_handle
+            .replace_search_index(index, SearchIndexSource::BinaryFetched);
+        Ok(doc_count)
+    }
+
+    /// Mounts the official docs app for `site` at `route` on this host, preserving any cached
+    /// binary-fetched [`SearchIndex`].
     pub fn mount(
         &self,
         surface_id: SurfaceId,
@@ -291,10 +311,7 @@ impl DocsHost {
         base_path: &str,
         viewport: DocsViewport,
     ) -> DioxusSurface {
-        create_docs_surface_with_pages(
-            surface_id,
-            route,
-            viewport,
+        let mut initial_state = DocsAppState::new_with_pages(
             nve_docs_site_config_with_theme(base_path, self.default_dark)
                 .with_theme_mode(self.theme_mode.clone())
                 .with_state_handle(self.state_handle.clone()),
@@ -302,6 +319,17 @@ impl DocsHost {
             nve_docs_playground_registry(),
             nve_site_custom_pages(),
             Arc::clone(&self.services) as _,
-        )
+            DocsRoute::new(route),
+            viewport,
+        );
+        if let Some(cached) = self
+            .cached_search_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            initial_state = initial_state.with_search_index(cached, SearchIndexSource::BinaryFetched);
+        }
+        create_docs_surface_with_state(surface_id, initial_state)
     }
 }

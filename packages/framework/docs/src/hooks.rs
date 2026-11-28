@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex};
 
 use dioxus_core::{consume_context, use_drop, use_hook};
 use dioxus_signals::{ReadableExt, SyncSignal, WritableExt};
-use nve_mdx::SearchIndexError;
+use nve_mdx::{SearchIndex, SearchIndexError};
 use nve_router::try_use_navigator;
 use nve_system_env::SystemEnvClient;
 
 use crate::route::DocsRoute;
-use crate::state::DocsAppState;
+use crate::state::{DocsAppState, SearchIndexSource};
 use crate::theme::snapshot_appearance;
 
 /// Shared reactive docs state (`Sync` so host event callbacks can write it directly).
@@ -63,6 +63,11 @@ impl DocsStateHandle {
 
     pub fn load_search_index_bytes(&self, bytes: &[u8]) -> Option<Result<usize, SearchIndexError>> {
         self.write_with(|s| s.load_search_index_bytes(bytes))
+    }
+
+    pub fn replace_search_index(&self, index: Arc<SearchIndex>, source: SearchIndexSource) -> bool {
+        self.write_with(|s| s.replace_search_index(index, source))
+            .is_some()
     }
 
     pub fn set_scroll_spy_anchor(&self, anchor: Option<String>) -> bool {

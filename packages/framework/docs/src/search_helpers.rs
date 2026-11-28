@@ -100,20 +100,72 @@ pub fn search_match_segments<'a>(text: &'a str, query: &str, out: &mut Vec<(&'a 
 fn match_token_ci_prefix(haystack: &str, token: &str) -> Option<usize> {
     let mut h_chars = haystack.char_indices();
     let mut t_chars = token.chars();
+    let mut h_lower: Option<std::char::ToLowercase> = None;
+    let mut t_lower: Option<std::char::ToLowercase> = None;
     let mut matched_end = 0usize;
+
     loop {
-        let Some(tc) = t_chars.next() else {
-            return Some(matched_end);
+        // Fast path when neither side has pending multi-char lowercase expansion.
+        if h_lower.is_none() && t_lower.is_none() {
+            let Some(tc) = t_chars.next() else {
+                return Some(matched_end);
+            };
+            let (idx, hc) = h_chars.next()?;
+            if hc.is_ascii() && tc.is_ascii() {
+                if !hc.eq_ignore_ascii_case(&tc) {
+                    return None;
+                }
+                matched_end = idx + 1;
+                continue;
+            }
+            matched_end = idx + hc.len_utf8();
+            h_lower = Some(hc.to_lowercase());
+            t_lower = Some(tc.to_lowercase());
+        }
+
+        let next_tc = loop {
+            if let Some(ref mut iter) = t_lower {
+                if let Some(c) = iter.next() {
+                    break Some(c);
+                }
+                t_lower = None;
+            }
+            match t_chars.next() {
+                Some(tc) => t_lower = Some(tc.to_lowercase()),
+                None => break None,
+            }
         };
-        let (idx, hc) = h_chars.next()?;
-        if hc.is_ascii() && tc.is_ascii() {
-            if !hc.eq_ignore_ascii_case(&tc) {
+
+        let Some(tc) = next_tc else {
+            // Reject partial matches inside a multi-char lowered haystack codepoint (e.g. "i" vs "İ")
+            // so returned byte offsets always land on whole source character boundaries.
+            if let Some(ref mut iter) = h_lower
+                && iter.next().is_some()
+            {
                 return None;
             }
-        } else if !hc.to_lowercase().eq(tc.to_lowercase()) {
+            return Some(matched_end);
+        };
+
+        let next_hc = loop {
+            if let Some(ref mut iter) = h_lower {
+                if let Some(c) = iter.next() {
+                    break Some(c);
+                }
+                h_lower = None;
+            }
+            match h_chars.next() {
+                Some((idx, hc)) => {
+                    matched_end = idx + hc.len_utf8();
+                    h_lower = Some(hc.to_lowercase());
+                }
+                None => break None,
+            }
+        };
+
+        if next_hc != Some(tc) {
             return None;
         }
-        matched_end = idx + hc.len_utf8();
     }
 }
 
@@ -169,6 +221,29 @@ mod tests {
                 ("Button", true),
             ]
         );
+
+        // Multi-char Unicode case-folding: Turkish `İ` (`U+0130` -> "i\u{0307}") and German `ẞ`/`ß`.
+        search_match_segments("İstanbul Straße", "i\u{0307}stan straẞe", &mut out);
+        assert_eq!(
+            out,
+            vec![
+                ("İstan", true),
+                ("bul ", false),
+                ("Straße", true),
+            ]
+        );
+        search_match_segments("i\u{0307}stanbul STRAẞE", "İstan straße", &mut out);
+        assert_eq!(
+            out,
+            vec![
+                ("i\u{0307}stan", true),
+                ("bul ", false),
+                ("STRAẞE", true),
+            ]
+        );
+        // Partial match against a multi-char expansion (`"i"` vs `"İ"`) does not split/panic.
+        search_match_segments("İstanbul", "i", &mut out);
+        assert_eq!(out, vec![("İstanbul", false)]);
 
         // Empty query emits whole string unmatched.
         search_match_segments("Hello World", "   ", &mut out);

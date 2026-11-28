@@ -503,3 +503,73 @@ fn native_docs_site_module_renders_on_skia_backend_and_preserves_route_snapshot(
     restored.restore_state(&snap);
     assert!(!restored.render(FrameId(1)).is_empty());
 }
+
+#[test]
+fn docs_host_preserves_binary_fetched_search_index_across_remounts_and_marks_external_links() {
+    use std::sync::Arc;
+    use nve_backend_headless::HeadlessBackend;
+    use nve_docs::SearchIndexSource;
+    use nve_docs_site::host::DocsHost;
+
+    // 1. Landing SSR marks external footer link ("GitHub Repository") with data-nve-hard-nav="true".
+    let landing_ssr =
+        render_nve_docs_ssr("/", "", DocsViewport::desktop_default()).expect("landing SSR");
+    assert!(
+        landing_ssr.html.contains("data-nve-hard-nav=\"true\""),
+        "expected external/hard-nav links to carry data-nve-hard-nav=\"true\""
+    );
+
+    // 2. Simulate wasm32: a CompiledSite whose embedded search_index is empty, upgraded via
+    //    `DocsHost::install_search_index_bytes`, then remounted (as on `popstate`).
+    let full_site = embedded_compiled_site();
+    let encoded = full_site
+        .search_index
+        .encode()
+        .expect("encode search.nve-idx");
+    let mut slim_site = (*full_site).clone();
+    slim_site.search_index = nve_mdx::SearchIndex::default();
+    let slim_site = Arc::new(slim_site);
+
+    let host = DocsHost::headless(true);
+    let mut backend = HeadlessBackend::new();
+    let mut s1 = host.mount(
+        SurfaceId::ROOT,
+        Arc::clone(&slim_site),
+        "/docs/getting-started/quickstart",
+        "",
+        DocsViewport::desktop_default(),
+    );
+    s1.commit_to(FrameId(1), &mut backend).expect("mount 1");
+    assert_eq!(
+        host.state_handle().read_with(|s| s.search_index_source()),
+        Some(SearchIndexSource::Embedded)
+    );
+
+    let count = host
+        .install_search_index_bytes(&encoded)
+        .expect("install binary index");
+    assert!(count > 0);
+    assert_eq!(
+        host.state_handle().read_with(|s| s.search_index_source()),
+        Some(SearchIndexSource::BinaryFetched)
+    );
+
+    // Remount on a new route (simulating `popstate` rebuild) -> cached index survives.
+    let mut s2 = host.mount(
+        SurfaceId::ROOT,
+        Arc::clone(&slim_site),
+        "/",
+        "",
+        DocsViewport::desktop_default(),
+    );
+    s2.commit_to(FrameId(1), &mut backend).expect("mount 2");
+    assert_eq!(
+        host.state_handle().read_with(|s| s.search_index_source()),
+        Some(SearchIndexSource::BinaryFetched)
+    );
+    let hits = host
+        .state_handle()
+        .read_with(|s| s.search_hits(5).len())
+        .unwrap_or(0);
+    assert!(hits > 0, "expected cached binary search hits after remount");
+}

@@ -45,6 +45,7 @@ impl WebBackend {
         self.last_requested_scroll_seq.clear();
         self.pending_scroll_sync.clear();
         self.pending_autofocus.clear();
+        self.pending_roving_focus.clear();
         self.programmatic_scroll_guard.borrow_mut().clear();
         self.overlay_anchors.clear();
         self.overlay_anchor_targets.clear();
@@ -261,6 +262,7 @@ impl WebBackend {
         //    deferred `autofocus` focus(), and `requested_scroll_seq` sync BEFORE gated overlay
         //    fallback positioning).
         self.renderer.sync_connected_plugins(store, &self.live_elements);
+        self.sync_roving_tabindex_focus(&doc, store);
         let pending_focus = std::mem::take(&mut self.pending_autofocus);
         for id in pending_focus {
             if store.is_live(id)
@@ -269,6 +271,7 @@ impl WebBackend {
                     .is_some_and(|i| i.autofocus() && !i.disabled())
                 && let Some(el) = self.live_elements.get(&id)
                 && el.is_connected()
+                && !el.has_attribute("hidden")
                 && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>()
             {
                 let _ = html_el.focus();
@@ -577,6 +580,7 @@ impl WebBackend {
                 inter.tab_index(),
             )
             .map(|idx| idx.to_string());
+            self.record_roving_tabindex_loss(id, el, ti_str.as_deref());
             set_or_remove_attr(el, "tabindex", ti_str.as_deref().unwrap_or(""));
             let cap = if !inter.disabled() && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown { "primary" } else { "" };
             set_or_remove_attr(el, "data-nve-capture", cap);

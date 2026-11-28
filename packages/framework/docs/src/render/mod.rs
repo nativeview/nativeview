@@ -36,8 +36,21 @@ pub(crate) fn html_data_attrs(pairs: Vec<(String, String)>) -> TableAttr {
         if !pairs.is_empty() {
             tx.edit::<HtmlDataAttrs>(node)
                 .entries(Some(DataAttrList::from_pairs(pairs.clone())));
+        } else {
+            tx.detach::<HtmlDataAttrs>(node);
         }
     })
+}
+
+/// Emits `data-nve-hard-nav="true"` when `hard_nav` is `true` so external/non-SPA links retain
+/// native browser navigation without being swallowed by hydrated `Press` click interception.
+#[inline]
+pub(crate) fn html_hard_nav_attr(hard_nav: bool) -> TableAttr {
+    if hard_nav {
+        html_data_attrs(vec![("nve-hard-nav".to_owned(), "true".to_owned())])
+    } else {
+        html_data_attrs(Vec::new())
+    }
 }
 
 /// Renders a compiled MDX page inside an `accessibility_role: "article"` semantic container.

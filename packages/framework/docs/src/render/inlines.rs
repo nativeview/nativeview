@@ -227,12 +227,14 @@ fn InlineNodeView(
                 false,
             );
 
+            let is_hard_nav = internal_target.is_none();
             rsx! {
                 pressable {
                     test_id: tid,
                     accessibility_role: "link",
                     accessibility_label: title.unwrap_or_else(|| display.clone()),
                     "href": "{href}",
+                    nve_table: crate::render::html_hard_nav_attr(is_hard_nav),
                     nve_style: link_style,
                     onpress: move |_| {
                         if let Some((route, anchor)) = internal_target.clone() {
@@ -276,10 +278,12 @@ fn InlineNodeView(
                 &theme,
                 false,
             );
+            let is_hard_nav = internal_target.is_none();
             rsx! {
                 pressable {
                     accessibility_role: "link",
                     "href": "{href}",
+                    nve_table: crate::render::html_hard_nav_attr(is_hard_nav),
                     nve_style: link_style,
                     onpress: move |_| {
                         if let Some((route, anchor)) = internal_target.clone() {

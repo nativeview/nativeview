@@ -166,5 +166,14 @@ pub fn create_docs_surface_with_pages(
         DocsRoute::new(initial_route),
         viewport,
     );
+    create_docs_surface_with_state(surface_id, initial_state)
+}
+
+/// Create a [`DioxusSurface`] directly from a pre-configured [`DocsAppState`] (e.g. carrying a
+/// cached `SearchIndex` across `popstate` remounts).
+pub fn create_docs_surface_with_state(
+    surface_id: SurfaceId,
+    initial_state: DocsAppState,
+) -> DioxusSurface {
     DioxusSurface::new_with_context(surface_id, DocsApp, initial_state)
 }

@@ -58,6 +58,7 @@ pub fn Sheet(
     #[props(default)] id: Option<String>,
     #[props(default)] title: Option<String>,
     #[props(default)] close_label: Option<String>,
+    #[props(default)] close_accessibility_label: Option<String>,
     #[props(default)] close_test_id: Option<String>,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] focusable_ids: Vec<String>,
@@ -340,18 +341,33 @@ pub fn Sheet(
                         view {}
                     }
                     if let Some(ref close_txt) = close_label {
-                        pressable {
-                            test_id: "{resolved_close_tid}",
-                            accessibility_role: "button",
-                            accessibility_label: "Close panel",
-                            tab_index: 0,
-                            nve_style: close_style,
-                            onpress: move |_| {
-                                let _ = dismiss();
-                            },
-                            text {
-                                nve_style: close_text_style,
-                                "{close_txt}"
+                        {
+                            let close_a11y = close_accessibility_label
+                                .clone()
+                                .unwrap_or_else(|| close_txt.clone());
+                            rsx! {
+                                pressable {
+                                    test_id: "{resolved_close_tid}",
+                                    accessibility_role: "button",
+                                    accessibility_label: "{close_a11y}",
+                                    tab_index: 0,
+                                    nve_style: close_style,
+                                    onpress: move |_| {
+                                        let _ = dismiss();
+                                    },
+                                    onkeydown: move |ev: KeyEvent| {
+                                        let key_data = ev.data();
+                                        if matches!(key_data.key.as_str(), "Enter" | " " | "Space")
+                                            && dismiss()
+                                        {
+                                            ev.stop_propagation();
+                                        }
+                                    },
+                                    text {
+                                        nve_style: close_text_style,
+                                        "{close_txt}"
+                                    }
+                                }
                             }
                         }
                     }
@@ -376,7 +392,9 @@ mod tests {
     use nve_dioxus::DioxusSurface;
     use nve_dioxus::prelude::*;
     use nve_store::Length;
-    use nve_tables::tables::{DebugId, Layout, Overlay, OverlayFlags, OverlayLayer, Position};
+    use nve_tables::tables::{
+        Accessibility, DebugId, Layout, Overlay, OverlayFlags, OverlayLayer, Position,
+    };
     use nve_web_html_web::register_web_html_systems;
 
     use super::{Sheet, SheetSide};
@@ -447,6 +465,13 @@ mod tests {
         assert!(ssr.html.contains("data-sheet-side=\"left\""), "expected side attr: {}", ssr.html);
         assert!(!ssr.style_css.contains("inset:16px;margin:auto;"), "side sheet must not get centered modal fallback");
 
+        let close_btn = find_by_tid(surface.store(), "test-sheet-close").expect("close button");
+        let close_a11y = surface
+            .store()
+            .try_row::<Accessibility>(close_btn)
+            .expect("close a11y");
+        assert_eq!(close_a11y.label(), "Close");
+
         let mut batch = EventBatchBuf::new();
         batch.push_key_down(
             SurfaceId::ROOT,
@@ -460,5 +485,99 @@ mod tests {
         assert!(surface.dispatch_events(batch.as_validated()));
         surface.commit_to(FrameId(2), &mut headless).unwrap();
         assert!(find_by_tid(surface.store(), "test-sheet").is_none());
+    }
+
+    #[test]
+    fn sheet_close_button_supports_custom_a11y_label_and_enter_keydown() {
+        #[component]
+        fn Harness() -> Element {
+            let mut open = use_signal(|| true);
+            rsx! {
+                ThemeProvider {
+                    theme: Theme::preset(Polarity::Dark, AppBrand::Docs),
+                    Sheet {
+                        open: open(),
+                        side: SheetSide::Right,
+                        close_label: Some("×".to_owned()),
+                        close_accessibility_label: Some("Dismiss navigation drawer".to_owned()),
+                        test_id: Some("right-sheet".to_owned()),
+                        on_close: move |_| open.set(false),
+                        text { "Right drawer" }
+                    }
+                }
+            }
+        }
+
+        let mut surface = DioxusSurface::new(SurfaceId::ROOT, Harness);
+        let mut headless = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut headless).unwrap();
+
+        let close_btn = find_by_tid(surface.store(), "right-sheet-close").expect("close btn");
+        let close_a11y = surface
+            .store()
+            .try_row::<Accessibility>(close_btn)
+            .expect("close a11y");
+        assert_eq!(close_a11y.label(), "Dismiss navigation drawer");
+
+        let mut batch = EventBatchBuf::new();
+        batch.push_key_down(
+            SurfaceId::ROOT,
+            close_btn,
+            TimestampUs(2000),
+            "Enter",
+            "Enter",
+            EventFlags::EMPTY,
+            13,
+        );
+        assert!(surface.dispatch_events(batch.as_validated()));
+        surface.commit_to(FrameId(2), &mut headless).unwrap();
+        assert!(find_by_tid(surface.store(), "right-sheet").is_none());
+    }
+
+    #[test]
+    fn dialog_keep_mounted_clearing_previous_focus_detaches_return_focus_attr() {
+        use crate::components::overlays::Dialog;
+        use nve_web_html::HtmlDataAttrs;
+
+        #[component]
+        fn Harness() -> Element {
+            let mut prev = use_signal(|| Some("trigger-btn".to_owned()));
+            rsx! {
+                ThemeProvider {
+                    theme: Theme::preset(Polarity::Dark, AppBrand::Docs),
+                    pressable {
+                        test_id: "clear-prev",
+                        onpress: move |_| prev.set(None),
+                        text { "Clear" }
+                    }
+                    Dialog {
+                        open: true,
+                        keep_mounted: true,
+                        previous_focus: prev(),
+                        test_id: Some("km-dialog".to_owned()),
+                        text { "Body" }
+                    }
+                }
+            }
+        }
+
+        let mut surface = DioxusSurface::new(SurfaceId::ROOT, Harness);
+        let mut headless = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut headless).unwrap();
+
+        let dlg = find_by_tid(surface.store(), "km-dialog").expect("dialog");
+        assert!(surface.store().has::<HtmlDataAttrs>(dlg));
+
+        let clear_btn = find_by_tid(surface.store(), "clear-prev").expect("clear-prev");
+        let mut batch = EventBatchBuf::new();
+        batch.push_press(SurfaceId::ROOT, clear_btn, TimestampUs(100), 1.0, 1.0);
+        assert!(surface.dispatch_events(batch.as_validated()));
+        surface.commit_to(FrameId(2), &mut headless).unwrap();
+
+        let dlg = find_by_tid(surface.store(), "km-dialog").expect("dialog still mounted");
+        assert!(
+            !surface.store().has::<HtmlDataAttrs>(dlg),
+            "clearing previous_focus on keep_mounted Dialog must detach HtmlDataAttrs"
+        );
     }
 }

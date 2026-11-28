@@ -133,8 +133,9 @@ fn all_48_aria_roles_map_exhaustively_and_deterministically() {
         (AriaRole::ComboBox, Role::ComboBox),
         (AriaRole::Grid, Role::Grid),
         (AriaRole::GridCell, Role::GridCell),
+        (AriaRole::RadioGroup, Role::RadioGroup),
     ];
-    assert_eq!(all_roles.len(), 48);
+    assert_eq!(all_roles.len(), 49);
     for (aria, expected) in all_roles {
         assert_eq!(aria_role_to_accesskit(aria), expected);
     }

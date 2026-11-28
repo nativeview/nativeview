@@ -150,9 +150,19 @@ export function nve_toggle_event_closed(ev) {
         }
     }
 
-    /// Restores focus to the element referenced by `data-nve-return-focus` when a modal dialog
-    /// closes or unmounts (ensuring deterministic focus return on macOS/WebKit and keyboard
-    /// shortcuts where `previouslyFocusedElement` may not be the trigger).
+    const AUTOFOCUS_SELECTOR: &str = "[autofocus]:not([disabled]):not([hidden])";
+
+    fn focus_dialog_autofocus(dialog: &web_sys::HtmlDialogElement) {
+        if let Ok(Some(target)) = dialog.query_selector(AUTOFOCUS_SELECTOR)
+            && let Some(html_el) = target.dyn_ref::<web_sys::HtmlElement>()
+        {
+            let _ = html_el.focus();
+        }
+    }
+
+    /// Restores focus to the element referenced by `data-nve-return-focus` when a dialog closes
+    /// or unmounts, unless focus has already intentionally moved to another interactive element
+    /// outside `dialog` (e.g., a second dialog opened in the same commit).
     fn restore_dialog_focus(dialog: &web_sys::HtmlDialogElement) {
         let Some(target_id) = dialog.get_attribute("data-nve-return-focus") else {
             return;
@@ -163,6 +173,14 @@ export function nve_toggle_event_closed(ev) {
         let Some(doc) = dialog.owner_document() else {
             return;
         };
+        let active = doc.active_element();
+        let active_tag = active.as_ref().map(|el| el.tag_name());
+        let active_inside = active
+            .as_ref()
+            .is_some_and(|el| dialog.contains(Some(el)));
+        if !super::should_restore_focus_from_active(active_tag.as_deref(), active_inside) {
+            return;
+        }
         let target = doc.get_element_by_id(&target_id).or_else(|| {
             if target_id
                 .bytes()
@@ -220,18 +238,16 @@ export function nve_toggle_event_closed(ev) {
             }
             let _ = dialog.show_modal();
             let _ = dialog.set_attribute("data-nve-opened", "true");
-            if let Ok(Some(target)) = dialog.query_selector("[autofocus]")
-                && let Some(html_el) = target.dyn_ref::<web_sys::HtmlElement>()
-            {
-                let _ = html_el.focus();
-            }
+            focus_dialog_autofocus(dialog);
         } else if !modal && is_modal {
             dialog.close();
             dialog.show();
             let _ = dialog.set_attribute("data-nve-opened", "true");
+            focus_dialog_autofocus(dialog);
         } else if !dialog.open() {
             dialog.show();
             let _ = dialog.set_attribute("data-nve-opened", "true");
+            focus_dialog_autofocus(dialog);
         }
     }
 
@@ -279,9 +295,28 @@ export function nve_toggle_event_closed(ev) {
     }
 }
 
+/// Returns `true` when closing `dialog` should restore focus to `data-nve-return-focus`:
+/// only when document focus is absent, fell back to `<body>`/`<html>`, or is still inside `dialog`.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn should_restore_focus_from_active(
+    active_tag: Option<&str>,
+    active_inside_dialog: bool,
+) -> bool {
+    if active_inside_dialog {
+        return true;
+    }
+    match active_tag {
+        None => true,
+        Some(tag) => tag.eq_ignore_ascii_case("BODY") || tag.eq_ignore_ascii_case("HTML"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{DialogRect, should_close_dialog_on_backdrop_click as close};
+    use super::{
+        DialogRect, should_close_dialog_on_backdrop_click as close,
+        should_restore_focus_from_active,
+    };
 
     const RECT: DialogRect = DialogRect {
         left: 100.0,
@@ -309,5 +344,16 @@ mod tests {
                 "{closedby:?}"
             );
         }
+    }
+
+    #[test]
+    fn restore_dialog_focus_never_clobbers_focus_moved_to_another_element() {
+        assert!(should_restore_focus_from_active(None, false));
+        assert!(should_restore_focus_from_active(Some("BODY"), false));
+        assert!(should_restore_focus_from_active(Some("html"), false));
+        assert!(should_restore_focus_from_active(Some("INPUT"), true));
+        assert!(!should_restore_focus_from_active(Some("INPUT"), false));
+        assert!(!should_restore_focus_from_active(Some("BUTTON"), false));
+        assert!(!should_restore_focus_from_active(Some("DIALOG"), false));
     }
 }

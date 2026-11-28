@@ -173,6 +173,8 @@ pub(crate) fn html_dialog_table(
         if !data_pairs.is_empty() {
             tx.edit::<HtmlDataAttrs>(node)
                 .entries(Some(DataAttrList::from_pairs(data_pairs.clone())));
+        } else {
+            tx.detach::<HtmlDataAttrs>(node);
         }
     })
 }

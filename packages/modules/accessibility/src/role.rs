@@ -8,7 +8,7 @@ use nve_tables::tables::{
     TextInputRef,
 };
 
-/// Exhaustive 48-variant mapping from [`AriaRole`] to [`accesskit::Role`].
+/// Exhaustive 49-variant mapping from [`AriaRole`] to [`accesskit::Role`].
 #[inline]
 pub const fn aria_role_to_accesskit(role: AriaRole) -> Role {
     match role {
@@ -59,6 +59,7 @@ pub const fn aria_role_to_accesskit(role: AriaRole) -> Role {
         AriaRole::ComboBox => Role::ComboBox,
         AriaRole::Grid => Role::Grid,
         AriaRole::GridCell => Role::GridCell,
+        AriaRole::RadioGroup => Role::RadioGroup,
     }
 }
 

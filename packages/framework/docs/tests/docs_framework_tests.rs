@@ -600,12 +600,17 @@ fn sidebar_folder_chevron_toggles_and_theme_and_tabs_support_arrow_keys() {
     h.press("docs-nav-toggle-guides");
     assert!(h.maybe_find("docs-nav-guides-quickstart").is_some());
 
-    // Theme radiogroup supports ArrowRight/ArrowLeft roving selection.
+    // Theme radiogroup supports consecutive ArrowRight/ArrowLeft roving selection without
+    // manually retargeting each key event (verifies active mode is read dynamically from state).
     h.keydown("docs-theme-mode-system", "ArrowRight", false, false, false, false);
     assert_eq!(h.aria_checked(h.find("docs-theme-mode-light")), Some(true));
-    h.keydown("docs-theme-mode-light", "ArrowRight", false, false, false, false);
+    h.keydown("docs-theme-mode-system", "ArrowRight", false, false, false, false);
     assert_eq!(h.aria_checked(h.find("docs-theme-mode-dark")), Some(true));
-    h.keydown("docs-theme-mode-dark", "ArrowLeft", false, false, false, false);
+    h.keydown("docs-theme-mode-system", "ArrowRight", false, false, false, false);
+    assert_eq!(h.aria_checked(h.find("docs-theme-mode-system")), Some(true));
+    h.keydown("docs-theme-mode-system", "ArrowLeft", false, false, false, false);
+    assert_eq!(h.aria_checked(h.find("docs-theme-mode-dark")), Some(true));
+    h.keydown("docs-theme-mode-system", "ArrowLeft", false, false, false, false);
     assert_eq!(h.aria_checked(h.find("docs-theme-mode-light")), Some(true));
 
     // :::tabs uses nve_ui::TabsRoot and switches panels via ArrowRight.

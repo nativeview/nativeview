@@ -23,10 +23,6 @@ fn HighlightedSearchText(
 
     let mut raw_segments = Vec::with_capacity(8);
     search_match_segments(&text_value, &query, &mut raw_segments);
-    let segments: Vec<(String, bool)> = raw_segments
-        .into_iter()
-        .map(|(s, m)| (s.to_owned(), m))
-        .collect();
 
     rsx! {
         view {
@@ -36,7 +32,7 @@ fn HighlightedSearchText(
                 .flex_wrap(FlexWrap::Wrap)
                 .min_width_px(0.0)
                 .overflow_wrap(OverflowWrap::BreakWord),
-            for (seg_idx, (seg, is_match)) in segments.into_iter().enumerate() {
+            for (seg_idx, (seg, is_match)) in raw_segments.into_iter().enumerate() {
                 if is_match {
                     text {
                         key: "seg-{seg_idx}",

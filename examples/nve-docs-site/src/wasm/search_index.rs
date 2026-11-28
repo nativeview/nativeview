@@ -1,7 +1,7 @@
 //! Asynchronous binary `search.nve-idx` fetcher that upgrades the mounted docs search index from
 //! `SearchIndexSource::Embedded` to `SearchIndexSource::BinaryFetched` with zero extra crates.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use nve_mdx::SEARCH_INDEX_FILE_NAME;
@@ -13,33 +13,33 @@ use crate::host::DocsHost;
 
 use super::{DocsWebSession, schedule_session_repaint};
 
-type FetchClosure = Closure<dyn FnMut(JsValue)>;
-
-thread_local! {
-    static IN_FLIGHT_FETCH: RefCell<Vec<FetchClosure>> = const { RefCell::new(Vec::new()) };
+fn promise_then2(promise: &js_sys::Promise, on_fulfilled: &JsValue, on_rejected: &JsValue) {
+    if let Ok(then_val) = js_sys::Reflect::get(promise, &JsValue::from_str("then"))
+        && let Ok(then_fn) = then_val.dyn_into::<js_sys::Function>()
+    {
+        let _ = then_fn.call2(promise, on_fulfilled, on_rejected);
+    }
 }
 
-fn retain_fetch_closure(cb: FetchClosure) {
-    IN_FLIGHT_FETCH.with(|slot| slot.borrow_mut().push(cb));
+fn warn_fetch(msg: &str) {
+    web_sys::console::warn_1(&JsValue::from_str(&format!("[nve-docs-site search-index] {msg}")));
 }
 
-fn clear_fetch_closures_deferred() {
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let cleanup = Closure::once_into_js(|| {
-        IN_FLIGHT_FETCH.with(|slot| slot.borrow_mut().clear());
-    });
-    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(cleanup.unchecked_ref(), 0);
-}
-
-/// Fetches `{base_path}/search.nve-idx`, verifies its XXH64 checksum via
-/// `DocsStateHandle::load_search_index_bytes`, and repaints the mounted surface.
+/// Fetches `{base_path}/search.nve-idx`, verifies its XXH64 checksum, caches the decoded
+/// `Arc<SearchIndex>` on [`DocsHost`], installs it into the active session, and repaints.
+///
+/// Uses `Closure::once_into_js` + `Weak` session/host guards so remounts or teardowns can never
+/// invoke a dropped closure, logs failures cleanly, and clears `in_flight` on every exit path so
+/// opening search can retry after transient errors.
 pub(super) fn fetch_and_install_search_index(
     base_path: &str,
-    host: Rc<DocsHost>,
+    host: Weak<DocsHost>,
     session: Weak<RefCell<DocsWebSession>>,
+    in_flight: Rc<Cell<bool>>,
 ) {
+    if in_flight.get() {
+        return;
+    }
     let Some(window) = web_sys::window() else {
         return;
     };
@@ -50,43 +50,64 @@ pub(super) fn fetch_and_install_search_index(
         format!("/{trimmed}/{SEARCH_INDEX_FILE_NAME}")
     };
 
-    IN_FLIGHT_FETCH.with(|slot| slot.borrow_mut().clear());
+    in_flight.set(true);
 
-    let on_err = Closure::<dyn FnMut(JsValue)>::new(|_err: JsValue| {
-        clear_fetch_closures_deferred();
+    let in_flight_err = Rc::clone(&in_flight);
+    let url_err = url.clone();
+    let on_err = Closure::once_into_js(move |err: JsValue| {
+        in_flight_err.set(false);
+        warn_fetch(&format!("fetch '{url_err}' rejected: {err:?}"));
     });
-    let on_resp = Closure::<dyn FnMut(JsValue)>::new(move |val: JsValue| {
+
+    let in_flight_resp = Rc::clone(&in_flight);
+    let url_resp = url.clone();
+    let on_resp = Closure::once_into_js(move |val: JsValue| {
+        if session.upgrade().is_none() {
+            in_flight_resp.set(false);
+            return;
+        }
         let Ok(resp) = val.dyn_into::<web_sys::Response>() else {
-            clear_fetch_closures_deferred();
+            in_flight_resp.set(false);
+            warn_fetch(&format!("unexpected non-Response payload from '{url_resp}'"));
             return;
         };
         if !resp.ok() {
-            clear_fetch_closures_deferred();
+            in_flight_resp.set(false);
+            warn_fetch(&format!("GET '{url_resp}' returned HTTP {}", resp.status()));
             return;
         }
         let Ok(buf_promise) = resp.array_buffer() else {
-            clear_fetch_closures_deferred();
+            in_flight_resp.set(false);
+            warn_fetch(&format!("failed to read ArrayBuffer from '{url_resp}'"));
             return;
         };
-        let host_buf = Rc::clone(&host);
-        let session_buf = session.clone();
-        let on_buf_err = Closure::<dyn FnMut(JsValue)>::new(|_err: JsValue| {
-            clear_fetch_closures_deferred();
+
+        let in_flight_buf_err = Rc::clone(&in_flight_resp);
+        let url_buf_err = url_resp.clone();
+        let on_buf_err = Closure::once_into_js(move |err: JsValue| {
+            in_flight_buf_err.set(false);
+            warn_fetch(&format!("arrayBuffer() for '{url_buf_err}' rejected: {err:?}"));
         });
-        let on_buf = Closure::<dyn FnMut(JsValue)>::new(move |buf: JsValue| {
-            let bytes = js_sys::Uint8Array::new(&buf).to_vec();
-            if let Some(Ok(_)) = host_buf.state_handle().load_search_index_bytes(&bytes) {
-                schedule_session_repaint(session_buf.clone());
+
+        let in_flight_buf = Rc::clone(&in_flight_resp);
+        let on_buf = Closure::once_into_js(move |buf: JsValue| {
+            in_flight_buf.set(false);
+            if session.upgrade().is_none() {
+                return;
             }
-            clear_fetch_closures_deferred();
+            let Some(host_strong) = host.upgrade() else {
+                return;
+            };
+            let bytes = js_sys::Uint8Array::new(&buf).to_vec();
+            match host_strong.install_search_index_bytes(&bytes) {
+                Ok(_) => schedule_session_repaint(session),
+                Err(err) => warn_fetch(&format!("failed to decode '{url_resp}': {err}")),
+            }
         });
-        let _ = buf_promise.then2(&on_buf, &on_buf_err);
-        retain_fetch_closure(on_buf);
-        retain_fetch_closure(on_buf_err);
+
+        promise_then2(&buf_promise, &on_buf, &on_buf_err);
     });
 
     let promise = window.fetch_with_str(&url);
-    let _ = promise.then2(&on_resp, &on_err);
-    retain_fetch_closure(on_resp);
-    retain_fetch_closure(on_err);
+    promise_then2(&promise, &on_resp, &on_err);
 }

@@ -226,7 +226,7 @@ pub(crate) fn SiteFooter() -> Element {
                                         };
                                         let spa_target = (!is_ext && !*hard_nav)
                                             .then(|| DocsRoute::new(raw_target));
-                                        let is_hard = *hard_nav && !is_ext;
+                                        let is_hard = *hard_nav || is_ext;
                                         rsx! {
                                             pressable {
                                                 key: "footer-link-{label}",
@@ -245,6 +245,8 @@ pub(crate) fn SiteFooter() -> Element {
                                                                 "true".to_owned(),
                                                             )]),
                                                         ));
+                                                    } else {
+                                                        tx.detach::<nve_web_html::HtmlDataAttrs>(node);
                                                     }
                                                 }),
                                                 onpress: move |_| {

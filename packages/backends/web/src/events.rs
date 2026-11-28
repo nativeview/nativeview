@@ -243,6 +243,62 @@ pub fn is_same_page_hash_href(href: Option<&str>) -> bool {
     href.is_some_and(|v| v.trim().strip_prefix('#').is_some_and(|frag| !frag.is_empty()))
 }
 
+/// Returns `true` when `href` resolves to a same-origin HTTP(S) destination (relative path/query/
+/// hash, or an absolute/protocol-relative URL matching `page_origin`). Returns `false` for
+/// cross-origin URLs and non-HTTP(S) schemes (`mailto:`, `tel:`, `javascript:`, etc.) so SPA
+/// `Press` click handlers never silently swallow external or protocol navigation.
+pub fn is_same_origin_http_href(href: Option<&str>, page_origin: Option<&str>) -> bool {
+    let raw = match href.map(str::trim) {
+        Some(v) if !v.is_empty() => v,
+        _ => return false,
+    };
+    if let Some(rest) = raw.strip_prefix("//") {
+        let Some(origin) = page_origin.map(str::trim).filter(|o| !o.is_empty()) else {
+            return false;
+        };
+        let Some(origin_auth) = origin
+            .strip_prefix("https://")
+            .or_else(|| origin.strip_prefix("http://"))
+            .or_else(|| origin.split_once("://").map(|(_, a)| a))
+            .map(|a| a.trim_end_matches('/'))
+        else {
+            return false;
+        };
+        let href_auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+        return !href_auth.is_empty() && href_auth.eq_ignore_ascii_case(origin_auth);
+    }
+    if raw.starts_with('/') || raw.starts_with('#') || raw.starts_with('?') {
+        return true;
+    }
+    // Detect RFC 3986 URI scheme before any `/`, `?`, or `#`.
+    let head = raw.split(['/', '?', '#']).next().unwrap_or("");
+    if let Some((scheme, after_colon)) = head.split_once(':')
+        && !scheme.is_empty()
+        && scheme.as_bytes()[0].is_ascii_alphabetic()
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    {
+        if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+            return false;
+        }
+        let Some(origin) = page_origin.map(str::trim).filter(|o| !o.is_empty()) else {
+            return false;
+        };
+        let Some(rest) = raw[scheme.len() + 1..].strip_prefix("//") else {
+            let _ = after_colon;
+            return false;
+        };
+        let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if auth.is_empty() {
+            return false;
+        }
+        let href_origin = format!("{scheme}://{auth}");
+        return href_origin.eq_ignore_ascii_case(origin.trim_end_matches('/'));
+    }
+    true
+}
+
 /// Returns `true` when a hydrated click on an `<a href="...">` inside an interactive
 /// `InteractionEvent::Press` node should call `preventDefault()` and emit `Press` for
 /// zero-reload SPA navigation.
@@ -367,7 +423,10 @@ pub(crate) fn notify_event(on_event: &Rc<RefCell<Option<RenderCallback>>>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_hard_nav_anchor, is_same_page_hash_href, should_intercept_anchor_click};
+    use super::{
+        is_hard_nav_anchor, is_same_origin_http_href, is_same_page_hash_href,
+        should_intercept_anchor_click,
+    };
 
     #[test]
     fn hard_nav_anchor_attribute_bypasses_spa_interception() {
@@ -391,5 +450,50 @@ mod tests {
         assert!(!is_same_page_hash_href(Some("   #  ")));
         assert!(!is_same_page_hash_href(Some("/docs#overview")));
         assert!(!is_same_page_hash_href(Some("https://example.com/#overview")));
+    }
+
+    #[test]
+    fn same_origin_http_href_allows_internal_and_rejects_external_or_non_http() {
+        let orig = Some("https://docs.example.com");
+        assert!(is_same_origin_http_href(Some("/docs/quickstart"), orig));
+        assert!(is_same_origin_http_href(Some("guides/routing"), orig));
+        assert!(is_same_origin_http_href(Some("#intro"), orig));
+        assert!(is_same_origin_http_href(Some("?tab=api"), orig));
+        assert!(is_same_origin_http_href(
+            Some("https://docs.example.com/docs/intro"),
+            orig
+        ));
+        assert!(is_same_origin_http_href(
+            Some("HTTPS://DOCS.EXAMPLE.COM/docs"),
+            orig
+        ));
+        assert!(is_same_origin_http_href(
+            Some("//docs.example.com/docs"),
+            orig
+        ));
+
+        // Cross-origin, scheme-mismatch, port-mismatch, and non-HTTP(S) schemes must NOT be intercepted.
+        assert!(!is_same_origin_http_href(
+            Some("https://github.com/org/repo"),
+            orig
+        ));
+        assert!(!is_same_origin_http_href(
+            Some("http://docs.example.com/docs"),
+            orig
+        ));
+        assert!(!is_same_origin_http_href(
+            Some("https://docs.example.com:8443/docs"),
+            orig
+        ));
+        assert!(!is_same_origin_http_href(Some("//github.com/org/repo"), orig));
+        assert!(!is_same_origin_http_href(Some("mailto:hi@example.com"), orig));
+        assert!(!is_same_origin_http_href(Some("tel:+15551234567"), orig));
+        assert!(!is_same_origin_http_href(Some("javascript:void(0)"), orig));
+        assert!(!is_same_origin_http_href(
+            Some("https://docs.example.com/docs"),
+            None
+        ));
+        assert!(!is_same_origin_http_href(None, orig));
+        assert!(!is_same_origin_http_href(Some("   "), orig));
     }
 }

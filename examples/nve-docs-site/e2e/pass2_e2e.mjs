@@ -208,24 +208,23 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   await cdp.capturePng(path.join(shotsDir, "desktop-1280-search-open.png"));
 
   const hasSecondHit = await cdp.eval(`!!document.querySelector('[data-testid="docs-search-hit-1"]')`);
-  if (hasSecondHit) {
-    assert(
-      (await cdp.eval(`document.querySelector('[data-testid="docs-search-hit-0"]')?.getAttribute("aria-selected")`)) === "true",
-      "Expected hit-0 initially selected"
-    );
-    await realKey(cdp, { key: "ArrowDown", code: "ArrowDown", keyCode: 40 });
-    await cdp.waitFor(
-      `document.querySelector('[data-testid="docs-search-hit-1"]')?.getAttribute("aria-selected") === "true" && document.querySelector('[data-testid="docs-search-hit-0"]')?.getAttribute("aria-selected") === "false"`,
-      3000,
-      "single-step ArrowDown 0 -> 1"
-    );
-    await realKey(cdp, { key: "ArrowUp", code: "ArrowUp", keyCode: 38 });
-    await cdp.waitFor(
-      `document.querySelector('[data-testid="docs-search-hit-0"]')?.getAttribute("aria-selected") === "true"`,
-      3000,
-      "single-step ArrowUp 1 -> 0"
-    );
-  }
+  assert(hasSecondHit, "Expected >=2 search hits for 'button' so single-step ArrowDown/ArrowUp is exercised");
+  assert(
+    (await cdp.eval(`document.querySelector('[data-testid="docs-search-hit-0"]')?.getAttribute("aria-selected")`)) === "true",
+    "Expected hit-0 initially selected"
+  );
+  await realKey(cdp, { key: "ArrowDown", code: "ArrowDown", keyCode: 40 });
+  await cdp.waitFor(
+    `document.querySelector('[data-testid="docs-search-hit-1"]')?.getAttribute("aria-selected") === "true" && document.querySelector('[data-testid="docs-search-hit-0"]')?.getAttribute("aria-selected") === "false"`,
+    3000,
+    "single-step ArrowDown 0 -> 1"
+  );
+  await realKey(cdp, { key: "ArrowUp", code: "ArrowUp", keyCode: 38 });
+  await cdp.waitFor(
+    `document.querySelector('[data-testid="docs-search-hit-0"]')?.getAttribute("aria-selected") === "true"`,
+    3000,
+    "single-step ArrowUp 1 -> 0"
+  );
 
   // Empty state (use nonsense query with zero English/Rust trigrams)
   await cdp.eval(`(() => {
@@ -377,23 +376,58 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
     ":::tabs ArrowLeft"
   );
 
-  // Theme roving ArrowRight -> Light -> capture desktop-1280-docs-light.png -> back to System
+  // Theme roving: 2x ArrowRight (system -> light -> dark) + ArrowLeft (-> light) without manual refocus
   await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-system"]').focus()`);
   await realKey(cdp, { key: "ArrowRight", code: "ArrowRight", keyCode: 39 });
-  await cdp.waitFor(`window.__NVE_DOCS__.theme_mode === "light" && window.__NVE_DOCS__.dark_mode === false`, 3000, "Theme ArrowRight -> Light");
+  await cdp.waitFor(
+    `window.__NVE_DOCS__.theme_mode === "light" && window.__NVE_DOCS__.dark_mode === false && document.activeElement === document.querySelector('[data-testid="docs-theme-mode-light"]')`,
+    3000,
+    "Theme 1st ArrowRight -> Light + DOM focus"
+  );
+  await realKey(cdp, { key: "ArrowRight", code: "ArrowRight", keyCode: 39 });
+  await cdp.waitFor(
+    `window.__NVE_DOCS__.theme_mode === "dark" && window.__NVE_DOCS__.dark_mode === true && document.activeElement === document.querySelector('[data-testid="docs-theme-mode-dark"]')`,
+    3000,
+    "Theme 2nd ArrowRight -> Dark + DOM focus"
+  );
+  await realKey(cdp, { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 });
+  await cdp.waitFor(
+    `window.__NVE_DOCS__.theme_mode === "light" && window.__NVE_DOCS__.dark_mode === false && document.activeElement === document.querySelector('[data-testid="docs-theme-mode-light"]')`,
+    3000,
+    "Theme ArrowLeft -> Light + DOM focus"
+  );
   await cdp.eval(`document.activeElement?.blur()`);
   await cdp.capturePng(path.join(shotsDir, "desktop-1280-docs-light.png"));
   await realClick(cdp, '[data-testid="docs-theme-mode-system"]');
   await cdp.waitFor(`window.__NVE_DOCS__.theme_mode === "system" && window.__NVE_DOCS__.dark_mode === true`, 3000, "Theme restore System");
 
-  // Prev/Next navigation
+  // Prev/Next navigation + history.back() (popstate) preserves binary search.nve-idx
   const beforeNext = await cdp.eval(`location.pathname`);
   await realClick(cdp, '[data-testid="docs-next-link"]');
   await cdp.waitFor(`location.pathname !== ${JSON.stringify(beforeNext)}`, 4000, "Next page navigation");
-  await realClick(cdp, '[data-testid="docs-prev-link"]');
-  await cdp.waitFor(`location.pathname === ${JSON.stringify(beforeNext)}`, 4000, "Prev page navigation back");
+  await cdp.eval(`history.back()`);
+  await cdp.waitFor(`location.pathname === ${JSON.stringify(beforeNext)}`, 4000, "history.back() popstate to quickstart");
+  await cdp.waitFor(
+    `window.__NVE_DOCS__.search_index_source === "binary-fetched" && document.querySelector('[data-testid="docs-root"]')?.getAttribute("data-search-index-source") === "binary-fetched"`,
+    3000,
+    "binary search.nve-idx preserved across popstate"
+  );
+  await realKey(cdp, { key: "k", code: "KeyK", keyCode: 75, modifiers: 2 });
+  await cdp.waitFor(
+    `document.querySelector('[data-testid="docs-search-dialog"]')?.matches(":modal") === true && document.activeElement === document.querySelector('[data-testid="docs-search-input"]')`,
+    4000,
+    "Ctrl+K opens search after popstate"
+  );
+  await cdp.send("Input.insertText", { text: "button" });
+  await cdp.waitFor(`!!document.querySelector('[data-testid="docs-search-hit-0"]')`, 4000, "binary search hits after popstate");
+  await realKey(cdp, { key: "Escape", code: "Escape", keyCode: 27 });
+  await cdp.waitFor(
+    `(() => { const d = document.querySelector('[data-testid="docs-search-dialog"]'); return !d || !d.matches(":modal"); })()`,
+    3000,
+    "Escape closes post-popstate search modal"
+  );
 
-  // 8. Landing `landing-cli-copy` real clipboard + 2s auto-reset
+  // 8. Landing `landing-cli-copy` real clipboard + 2s auto-reset + external link NOT defaultPrevented
   await realClick(cdp, '[data-testid="docs-brand-link"]');
   await cdp.waitFor(`!!document.querySelector('[data-testid="landing-cli-copy"]')`, 4000, "SPA back to landing");
   await realClick(cdp, '[data-testid="landing-cli-copy"]');
@@ -409,7 +443,31 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
     4000,
     "landing-cli-copy auto-resets to Copy"
   );
-  console.log("    ✓ Folder chevron, :::tabs arrows, Theme roving focus, Prev/Next, and landing-cli-copy verified");
+
+  const extSel = '[data-testid="landing-footer"] a[href^="https://github.com"]';
+  const extInfo = await cdp.eval(`(() => {
+    const a = document.querySelector(${JSON.stringify(extSel)});
+    if (!a) return null;
+    window.__EXT_LINK_RESULT__ = null;
+    const onDocClick = (ev) => {
+      if (a.contains(ev.target)) {
+        window.__EXT_LINK_RESULT__ = { seen: true, preventedByApp: ev.defaultPrevented };
+        ev.preventDefault();
+        document.removeEventListener("click", onDocClick, false);
+      }
+    };
+    document.addEventListener("click", onDocClick, false);
+    return { href: a.getAttribute("href"), hardNav: a.getAttribute("data-nve-hard-nav") };
+  })()`);
+  assert(extInfo && extInfo.hardNav === "true", `Expected external footer link with data-nve-hard-nav="true", got ${JSON.stringify(extInfo)}`);
+  await realClick(cdp, extSel);
+  await cdp.waitFor(`!!window.__EXT_LINK_RESULT__`, 3000, "external footer link click observed");
+  const extResult = await cdp.eval(`window.__EXT_LINK_RESULT__`);
+  assert(
+    extResult && extResult.seen && extResult.preventedByApp === false,
+    `External link click was swallowed (defaultPrevented=true): ${JSON.stringify(extResult)}`
+  );
+  console.log("    ✓ Folder chevron, :::tabs arrows, Theme 2x roving focus, popstate search, external link, and landing-cli-copy verified");
 
   assert(cdp.consoleErrors.length === 0, `Pass-2 desktop console errors: ${cdp.consoleErrors.join(" | ")}`);
   assert(cdp.pageErrors.length === 0, `Pass-2 desktop page errors: ${cdp.pageErrors.join(" | ")}`);
@@ -485,6 +543,11 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
     3000,
     "Escape closes mobile Sheet drawer"
   );
+  await mob.waitFor(
+    `document.activeElement === document.querySelector('[data-testid="docs-mobile-menu-toggle"]')`,
+    3000,
+    "mobile Sheet drawer Escape restores focus to menu toggle"
+  );
 
   // Mobile DocsTocMobile disclosure expand -> jump -> collapse
   await realClick(mob, '[data-testid="docs-toc-mobile"] summary');
@@ -512,6 +575,11 @@ export async function runPass2Scenarios({ createPageCdp, debugPort, origin, shot
   assert(mobSearchRect.left >= 0 && mobSearchRect.right <= 390.5, `Mobile search modal overflows 390px: ${JSON.stringify(mobSearchRect)}`);
   await mob.capturePng(path.join(shotsDir, "mobile-390-search-open.png"));
   await realKey(mob, { key: "Escape", code: "Escape", keyCode: 27 });
+  await mob.waitFor(
+    `(() => { const d = document.querySelector('[data-testid="docs-search-dialog"]'); return (!d || !d.matches(":modal")) && document.activeElement === document.querySelector('[data-testid="docs-search-trigger"]'); })()`,
+    3000,
+    "mobile search Escape closes modal and restores focus to trigger"
+  );
 
   const badHttpMob = netMob.filter((r) => r.status >= 400);
   assert(badHttpMob.length === 0, `Mobile HTTP >= 400 responses: ${JSON.stringify(badHttpMob)}`);

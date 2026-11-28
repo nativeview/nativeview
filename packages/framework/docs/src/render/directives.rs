@@ -341,12 +341,14 @@ pub fn CardsGridView(items: Vec<CardItem>, scope_key: String) -> Element {
                         base_card
                     };
 
+                    let is_hard_nav = has_href && target.is_none();
                     rsx! {
                         pressable {
                             key: "{scope_key}-card-{idx}",
                             test_id: "docs-card-{scope_key}-{idx}",
                             accessibility_role: if has_href { "link" } else { "region" },
                             "href": resolved_href,
+                            nve_table: crate::render::html_hard_nav_attr(is_hard_nav),
                             nve_style: card_style,
                             onpress: move |_| {
                                 if let Some((route, anchor)) = target.clone() {

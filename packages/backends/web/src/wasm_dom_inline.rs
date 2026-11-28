@@ -7,6 +7,7 @@
 
 use nve_store::{NodeId, NodeStore};
 use nve_tables::tables::{TextContent, TextInput};
+use wasm_bindgen::JsCast;
 
 use crate::html::is_void_html_tag;
 use crate::wasm_dom::create_dom_element;
@@ -131,6 +132,59 @@ impl WebBackend {
                         stack.push(child);
                     }
                 }
+            }
+        }
+    }
+
+    /// Records when the currently focused DOM element's `tabindex` transitions from `"0"` to
+    /// `"-1"` (roving tabindex in composite ARIA widgets such as `radiogroup`/`tablist`).
+    pub(crate) fn record_roving_tabindex_loss(
+        &mut self,
+        id: NodeId,
+        el: &web_sys::Element,
+        next_tabindex: Option<&str>,
+    ) {
+        if next_tabindex == Some("-1")
+            && el.get_attribute("tabindex").as_deref() == Some("0")
+            && el
+                .owner_document()
+                .and_then(|d| d.active_element())
+                .is_some_and(|active| active.is_same_node(Some(el)))
+        {
+            self.pending_roving_focus.push(id);
+        }
+    }
+
+    /// Moves DOM focus to the newly active `[tabindex="0"]` sibling inside the same composite
+    /// ARIA container (`radiogroup`, `tablist`, `menu`, `listbox`) whenever a focused item lost
+    /// roving `tabindex="0"` in this commit and focus has not already moved elsewhere.
+    pub(crate) fn sync_roving_tabindex_focus(&mut self, doc: &web_sys::Document, store: &NodeStore) {
+        let pending = std::mem::take(&mut self.pending_roving_focus);
+        for id in pending {
+            if !store.is_live(id) {
+                continue;
+            }
+            let Some(lost_el) = self.live_elements.get(&id) else {
+                continue;
+            };
+            if !lost_el.is_connected()
+                || !doc
+                    .active_element()
+                    .is_some_and(|active| active.is_same_node(Some(lost_el)))
+            {
+                continue;
+            }
+            let Ok(Some(group)) =
+                lost_el.closest("[role=\"radiogroup\"],[role=\"tablist\"],[role=\"menu\"],[role=\"listbox\"]")
+            else {
+                continue;
+            };
+            if let Ok(Some(next)) =
+                group.query_selector("[tabindex=\"0\"]:not([disabled]):not([aria-disabled=\"true\"])")
+                && !next.is_same_node(Some(lost_el))
+                && let Some(html_el) = next.dyn_ref::<web_sys::HtmlElement>()
+            {
+                let _ = html_el.focus();
             }
         }
     }

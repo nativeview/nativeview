@@ -15,7 +15,7 @@ use std::rc::{Rc, Weak};
 use nve_abi::{EventBatchBuf, FrameId, InteractionEvent, NodeId, ROOT_NODE_ID, SurfaceId};
 use nve_backend_web::{HydrationReport, WebBackend};
 use nve_dioxus::DioxusSurface;
-use nve_docs::{DocsRoute, DocsViewport};
+use nve_docs::{DocsRoute, DocsViewport, SearchIndexSource};
 use nve_engine::{StoreBackend, Viewport};
 use nve_router::web::{BrowserHistoryBackend, WebHistoryAdapter};
 use nve_tables::tables::DebugId;
@@ -28,6 +28,7 @@ use wasm_bindgen::prelude::*;
 use crate::host::DocsHost;
 use crate::site::embedded_compiled_site;
 use chrome::{
+    cancel_copy_reset, device_pixel_ratio, install_panic_hook, measure_browser_viewport,
     persist_theme_mode, remove_ssr_appearance_overrides, reset_scroll_containers,
     schedule_copy_reset, stored_theme_mode, sync_document_theme, sync_document_title,
 };
@@ -46,12 +47,20 @@ pub(super) struct DocsWebSession {
     last_route: String,
     last_anchor_seq: u64,
     last_copied_seq: u64,
+    pub(super) copy_reset_timer: Option<i32>,
+    search_fetch_in_flight: Rc<Cell<bool>>,
     persisted_mode: ThemeMode,
     rendered_dark_mode: bool,
     hydration_report: HydrationReport,
     host: Rc<DocsHost>,
     programmatic_scroll_target: Rc<Cell<Option<i32>>>,
     self_weak: Weak<RefCell<DocsWebSession>>,
+}
+
+impl Drop for DocsWebSession {
+    fn drop(&mut self) {
+        cancel_copy_reset(&mut self.copy_reset_timer);
+    }
 }
 
 impl DocsWebSession {
@@ -116,12 +125,23 @@ impl DocsWebSession {
         self.rendered_dark_mode = active_theme.is_dark();
         sync_document_theme(mode, &active_theme);
 
-        let anchor_state = self
-            .host
-            .state_handle()
-            .read_with(|s| (s.anchor_nav_seq, s.active_anchor.clone(), s.copied_code_seq));
-        let (anchor_seq, active_anchor, copied_seq) =
-            anchor_state.unwrap_or((self.last_anchor_seq, None, self.last_copied_seq));
+        let snap_state = self.host.state_handle().read_with(|s| {
+            (
+                s.anchor_nav_seq,
+                s.active_anchor.clone(),
+                s.copied_code_seq,
+                s.search_open,
+                s.search_index_source(),
+            )
+        });
+        let (anchor_seq, active_anchor, copied_seq, search_open, search_source) = snap_state
+            .unwrap_or((
+                self.last_anchor_seq,
+                None,
+                self.last_copied_seq,
+                false,
+                SearchIndexSource::Embedded,
+            ));
         let anchor_bumped = anchor_seq != self.last_anchor_seq;
 
         if let Some(route) = self.current_active_route()
@@ -147,7 +167,21 @@ impl DocsWebSession {
 
         if copied_seq != self.last_copied_seq {
             self.last_copied_seq = copied_seq;
-            schedule_copy_reset(self.self_weak.clone(), Rc::clone(&self.host), copied_seq);
+            cancel_copy_reset(&mut self.copy_reset_timer);
+            self.copy_reset_timer =
+                schedule_copy_reset(self.self_weak.clone(), Rc::downgrade(&self.host), copied_seq);
+        }
+
+        if search_open
+            && search_source != SearchIndexSource::BinaryFetched
+            && !self.search_fetch_in_flight.get()
+        {
+            fetch_and_install_search_index(
+                &self.base_path,
+                Rc::downgrade(&self.host),
+                self.self_weak.clone(),
+                Rc::clone(&self.search_fetch_in_flight),
+            );
         }
     }
 
@@ -366,55 +400,6 @@ impl DocsWebController {
     }
 }
 
-fn install_panic_hook() {
-    use std::sync::Once;
-    static HOOK: Once = Once::new();
-    HOOK.call_once(|| {
-        std::panic::set_hook(Box::new(|info| {
-            web_sys::console::error_1(&JsValue::from_str(&format!(
-                "[nve-docs-site panic] {info}"
-            )));
-        }));
-    });
-}
-
-fn device_pixel_ratio() -> f32 {
-    web_sys::window()
-        .map(|w| w.device_pixel_ratio() as f32)
-        .filter(|d| d.is_finite() && *d > 0.0)
-        .unwrap_or(1.0)
-}
-
-fn measure_browser_viewport(
-    window: &web_sys::Window,
-    container: &web_sys::Element,
-) -> DocsViewport {
-    let win_w = window
-        .inner_width()
-        .ok()
-        .and_then(|v| v.as_f64())
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .unwrap_or(1280.0);
-    let win_h = window
-        .inner_height()
-        .ok()
-        .and_then(|v| v.as_f64())
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .unwrap_or(800.0);
-    let rect = container.get_bounding_client_rect();
-    let w = if rect.width().is_finite() && rect.width() > 0.0 {
-        rect.width().min(win_w) as f32
-    } else {
-        win_w as f32
-    };
-    let h = if rect.height().is_finite() && rect.height() > 0.0 {
-        rect.height().max(win_h) as f32
-    } else {
-        win_h as f32
-    };
-    DocsViewport::new(w, h)
-}
-
 /// Progressively hydrate the SSR-rendered `nve-docs-site` DOM inside `#<container_id>`.
 #[wasm_bindgen]
 pub fn hydrate_docs_app(container_id: &str, base_path: &str) -> Result<DocsWebController, JsValue> {
@@ -457,6 +442,7 @@ pub fn hydrate_docs_app(container_id: &str, base_path: &str) -> Result<DocsWebCo
     );
 
     let programmatic_scroll_target = Rc::new(Cell::new(None));
+    let search_fetch_in_flight = Rc::new(Cell::new(false));
     let session = Rc::new(RefCell::new(DocsWebSession {
         base_path: base_path.to_string(),
         surface,
@@ -467,6 +453,8 @@ pub fn hydrate_docs_app(container_id: &str, base_path: &str) -> Result<DocsWebCo
         last_route: initial_route.as_str().to_string(),
         last_anchor_seq: 0,
         last_copied_seq: 0,
+        copy_reset_timer: None,
+        search_fetch_in_flight: Rc::clone(&search_fetch_in_flight),
         persisted_mode,
         rendered_dark_mode: host.theme().is_dark(),
         hydration_report: HydrationReport::default(),
@@ -516,7 +504,12 @@ pub fn hydrate_docs_app(container_id: &str, base_path: &str) -> Result<DocsWebCo
     }
 
     // Fetch binary `search.nve-idx` asynchronously and install it with checksum validation.
-    fetch_and_install_search_index(base_path, Rc::clone(&host), Rc::downgrade(&session));
+    fetch_and_install_search_index(
+        base_path,
+        Rc::downgrade(&host),
+        Rc::downgrade(&session),
+        search_fetch_in_flight,
+    );
 
     // Intercept same-origin internal `<a href>` clicks so Dioxus navigates via pushState.
     let session_links = Rc::downgrade(&session);

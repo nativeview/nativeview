@@ -66,7 +66,8 @@ fn ThemeModeOption(mode: ThemeMode, selected: bool) -> Element {
                             .map(|m| FocusableEntry::new(m.as_str()))
                             .collect();
                         let mut roving = RovingFocus::with_items(Orientation::Horizontal, items);
-                        let _ = roving.set_active_id(mode.as_str());
+                        let current_mode = state.read().theme_mode();
+                        let _ = roving.set_active_id(current_mode.as_str());
                         if let Some(next_idx) = roving.handle_key(key)
                             && let Some(&next_mode) = ThemeMode::ALL.get(next_idx)
                         {

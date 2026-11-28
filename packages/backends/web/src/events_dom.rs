@@ -13,9 +13,9 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 use crate::events::{
-    collect_ancestors, is_hard_nav_anchor, is_same_page_hash_href, notify_event, now_us,
-    read_dom_input_value, should_intercept_anchor_click, target_to_element, DomListenerGuard,
-    WebEventState,
+    collect_ancestors, is_hard_nav_anchor, is_same_origin_http_href, is_same_page_hash_href,
+    notify_event, now_us, read_dom_input_value, should_intercept_anchor_click, target_to_element,
+    DomListenerGuard, WebEventState,
 };
 use crate::input_attrs::{
     web_composition_cancel_on_blur, web_composition_end, web_composition_start,
@@ -276,18 +276,23 @@ impl RootEventDelegator {
                 )
             {
                 let href = anchor.get_attribute("href");
+                let page_origin = web_sys::window().and_then(|w| w.location().origin().ok());
+                let same_origin = is_same_origin_http_href(href.as_deref(), page_origin.as_deref());
                 let same_page_hash = is_same_page_hash_href(href.as_deref());
-                // Non-Press `#hash` anchors nested inside Press-listening ancestors retain native
-                // browser hash scrolling; Press-handled anchors dispatch `Press` cleanly.
-                if !same_page_hash || anchor.contains(Some(press_el)) {
+                // Only prevent default for same-origin HTTP(S) anchors (cross-origin and `mailto:`/
+                // `tel:` keep native browser navigation). Non-Press `#hash` anchors nested inside
+                // Press-listening ancestors retain native hash scrolling.
+                if same_origin && (!same_page_hash || anchor.contains(Some(press_el))) {
                     ev.prevent_default();
                 }
             }
             // A `Press`-listening `<summary>` (e.g. `nve_ui::Disclosure`) owns `<details open>`
-            // via Rust state; prevent Chromium's default `<summary>` toggle from flipping it back.
-            if let Ok(Some(summary)) = el.closest("summary")
-                && r.contains(Some(&summary))
-                && summary.contains(Some(press_el))
+            // via Rust state; only prevent Chromium's default `<summary>` toggle when the click
+            // targets the `<summary>` itself (never nested `<a href>`/`<button>`/`<input>`).
+            if let Ok(Some(nearest)) = el.closest("a[href],button,input,select,textarea,summary")
+                && nearest.tag_name().eq_ignore_ascii_case("SUMMARY")
+                && r.contains(Some(&nearest))
+                && press_el.is_same_node(Some(&nearest))
             {
                 ev.prevent_default();
             }
