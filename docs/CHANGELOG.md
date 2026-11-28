@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Direct-First Hybrid FFI Phase 2 — All-6-Target Direct Codegen & Runtime Plumbing
+
+- **Typed direct-FFI `.nve.rs` codegen, runtime plumbing & 6-language live verification (`e9657342..faf5fcc6`, `packages/core/{abi,codegen,runtime,host-cxx,host-swift,host-java,host-dart,host-ts}`, `packages/tools/arch-invariants`)**:
+  - Shipped `#[nve_host_module]` direct-FFI codegen across Rust, C11/C++20, Swift 6, Kotlin/JVM JNI (incl. `FixedArray` and `$module`-mangled JNI names), wasm32 TypeScript, and Dart FFI over lock-free `ServiceSlots`, `AsyncBytesDoneGuard`, `HostRequestId`, `DirectAsyncSender`, and `nve_runtime::direct` (`async_slab`, `event_hub`, `small_bytes`), plus `xxh64` direct schema hashing and `DirectHybrid`/`WireCodec` static host runtime modules across all 5 `host-*` packages (`codegen abi --check` 30/30, `core_hash=0x2A359217E38DBA2F`, `runtime_hash=0xC60813D06F812766`).
+  - Measured **15×–34× speedups** over legacy `NveBinValue` in real compiled generated `cdylib` Criterion benchmarks (`direct_ffi_bench`: `clear` `2.95 ns` vs `44.14 ns`, `set_preferred_scheme` `3.53 ns` vs `108.84 ns`, `current_pod_12b` `9.50 ns` vs `324.55 ns`) with 0 steady-state allocations (`direct_alloc_guards`).
+  - Verified live across all 6 targets: Rust (`3/3` re-entrancy/panic/hot-reload), C11/C++20 (ASan/UBSan + Qt macro guards), Swift 6 strict concurrency (`56/56`), live JVM `java -Xcheck:jni` `System.load` + CheckJNI ASan/UBSan leak/OOM harness (`4,541/4,541`), real `wasm32-unknown-unknown` `.wasm` + `tsc --strict --erasableSyntaxOnly` + Node (`44/44`), Dart VM (`2,776/2,776`, `dart analyze --fatal-infos`), native + `wasm32` Clippy `-D warnings`, `ast-grep`, and `nve-arch-invariants` (`25/25`).
+
 ## `nve-sync` Slice 1 (Sans-I/O Core & `RgaList` 0-Alloc) & Slice 2A Round-2 Hardening
 
 - **Unified SDUI & Multiplayer (`nve-sync`) — Slice 1 (`bd770977`, `packages/framework/sync`, `packages/core/interop`, `packages/tools/arch-invariants`, `docs/architecture.md`)**:
