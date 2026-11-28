@@ -4,13 +4,14 @@
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
-use nve_abi::SERVICE_SYSTEM_ENV;
-use nve_host_services::{CompletionSink, ReentrantSlotSlab};
-use nve_system_env::{encode_locale_changed_event, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED};
+use nve_host_services::ReentrantSlotSlab;
+use nve_system_env::SystemEnvEvent;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 
-use crate::{query_live_locale, query_live_theme, SystemEnvSlabCounts, WebSystemEnv};
+use crate::{
+    query_live_locale, query_live_theme, SystemEnvObserver, SystemEnvSlabCounts, WebSystemEnv,
+};
 
 #[wasm_bindgen(inline_js = "
 const QUERIES = [
@@ -258,29 +259,23 @@ pub(crate) fn reap_deferred() {
     drop(evicted);
 }
 
-pub(crate) fn install_watcher(id: u64, env: Arc<WebSystemEnv>, sink: CompletionSink) {
+pub(crate) fn install_watcher(id: u64, env: Arc<WebSystemEnv>, on_event: SystemEnvObserver) {
     reap_deferred();
     let env_theme = Arc::clone(&env);
-    let sink_theme = sink.clone();
+    let obs_theme = Arc::clone(&on_event);
     let on_theme = Closure::<dyn FnMut()>::new(move || {
         WATCHER_SLAB.with(|slab| slab.borrow_mut().enter(id));
         let _guard = ActiveWatcherGuard(id);
         let next = query_live_theme();
         env_theme.set_theme(next);
-        sink_theme.push_event(
-            SERVICE_SYSTEM_ENV,
-            EVENT_THEME_CHANGED,
-            next.to_repr_c_bytes().to_vec(),
-        );
+        obs_theme(SystemEnvEvent::ThemeChanged(next));
     });
     let on_locale = Closure::<dyn FnMut()>::new(move || {
         WATCHER_SLAB.with(|slab| slab.borrow_mut().enter(id));
         let _guard = ActiveWatcherGuard(id);
         let next = query_live_locale();
         env.set_locale(next.clone());
-        if let Ok(payload) = encode_locale_changed_event(&next) {
-            sink.push_event(SERVICE_SYSTEM_ENV, EVENT_LOCALE_CHANGED, payload);
-        }
+        on_event(SystemEnvEvent::LocaleChanged(next));
     });
     nve_web_sysenv_watch(id as f64, on_theme.as_ref(), on_locale.as_ref());
     let evicted = WATCHER_SLAB.with(|slab| {

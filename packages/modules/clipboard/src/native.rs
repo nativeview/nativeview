@@ -1,17 +1,11 @@
 //! Zero-dependency native OS clipboard backends (macOS `NSPasteboard`, Windows Win32 Clipboard,
 //! Unix/WASM safe fallback).
 
-use std::any::{Any, TypeId};
-use std::sync::Arc;
+use nve_host_services::ServiceError;
 
-use nve_abi::SERVICE_CLIPBOARD;
-use nve_host_services::{
-    pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
-};
+use crate::ClipboardBackend;
 
-use crate::{dispatch_host_service, ClipboardBackend};
-
-/// Native OS [`ClipboardBackend`] & [`HostServiceHandler`] for [`SERVICE_CLIPBOARD`].
+/// Native OS [`ClipboardBackend`] (macOS `NSPasteboard`, Windows Win32 Clipboard).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NativeClipboard;
 
@@ -36,26 +30,6 @@ impl ClipboardBackend for NativeClipboard {
 
     fn clear(&self) -> Result<(), ServiceError> {
         platform::clear()
-    }
-}
-
-impl HostServiceHandler for NativeClipboard {
-    fn service_id(&self) -> u32 {
-        SERVICE_CLIPBOARD
-    }
-
-    fn handle(
-        &self,
-        method_id: u32,
-        _request_id: u64,
-        request: &[u8],
-        _done: &CompletionSink,
-    ) -> Result<HandlerReply, ServiceError> {
-        dispatch_host_service(self, method_id, request)
-    }
-
-    fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {
-        Some(pack_typed::<dyn ClipboardBackend>(self))
     }
 }
 

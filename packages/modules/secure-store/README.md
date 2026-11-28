@@ -1,12 +1,12 @@
 # `nve-secure-store`
 
-Standalone opt-in secure credential store capability module (`packages/modules/secure-store`, **Capability Module layer**, `SERVICE_SECURE_STORE = 0x0012`) with direct in-process `SecureStoreBackend` dispatch and OS keychain adapters.
+Standalone opt-in secure credential store capability module (`packages/modules/secure-store`, **Capability Module layer**) with lock-free `ServiceSlots` dispatch, wire-free Direct-First C-ABI ops, and OS keychain adapters.
 
 ## Key Public API
 
-- `SERVICE_SECURE_STORE`, `SecureStoreBackend`, `SecureStoreClient`, `MemorySecureStore`, `NativeSecureStore`
+- `NVE_MOD_SECURE_STORE_SERVICE_ID`, `SecureStoreBackend`, `MemorySecureStore`, `NativeSecureStore`
 - `METHOD_GET`, `METHOD_SET`, `METHOD_DELETE`
-- `dispatch_host_service`, `DirectSecureStoreClient`, `NveModSecureStoreHostOps`, `box_secure_store_backend_host_ops`
+- `DirectSecureStoreClient`, `NveModSecureStoreHostOps`, `box_secure_store_host_ops`, `box_secure_store_backend_host_ops`
 
 ```rust
 use nve_secure_store::{MemorySecureStore, SecureStoreBackend};

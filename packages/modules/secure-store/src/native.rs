@@ -1,21 +1,15 @@
 //! Zero-dependency native OS secure credential backends (macOS `Security.framework` Keychain,
 //! Windows Credential Manager `advapi32`, Unix/WASM fallback).
 
-use std::any::{Any, TypeId};
-use std::sync::Arc;
+use nve_host_services::ServiceError;
 
-use nve_abi::SERVICE_SECURE_STORE;
-use nve_host_services::{
-    pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
-};
-
-use crate::{dispatch_host_service, validate_key, SecureStoreBackend};
+use crate::{validate_key, SecureStoreBackend};
 
 #[cfg(target_os = "macos")]
 #[path = "macos_keychain.rs"]
 mod platform;
 
-/// Native OS [`HostServiceHandler`] for [`SERVICE_SECURE_STORE`].
+/// Native OS [`SecureStoreBackend`] (macOS Keychain, Windows Credential Manager).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NativeSecureStore;
 
@@ -39,26 +33,6 @@ impl SecureStoreBackend for NativeSecureStore {
     fn delete(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
         validate_key(service, account)?;
         platform::delete(service, account)
-    }
-}
-
-impl HostServiceHandler for NativeSecureStore {
-    fn service_id(&self) -> u32 {
-        SERVICE_SECURE_STORE
-    }
-
-    fn handle(
-        &self,
-        method_id: u32,
-        _request_id: u64,
-        request: &[u8],
-        _done: &CompletionSink,
-    ) -> Result<HandlerReply, ServiceError> {
-        dispatch_host_service(self, method_id, request)
-    }
-
-    fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {
-        Some(pack_typed::<dyn SecureStoreBackend>(self))
     }
 }
 

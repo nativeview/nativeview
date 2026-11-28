@@ -1,15 +1,9 @@
 //! Zero-dependency native OS system theme & locale backends (macOS AppKit/Foundation,
 //! Windows Registry/Win32, Unix/GTK/POSIX, WASM fallback) + pure POSIX/BCP-47 parser.
 
-use std::any::{Any, TypeId};
-use std::sync::Arc;
+use nve_host_services::ServiceError;
 
-use nve_abi::SERVICE_SYSTEM_ENV;
-use nve_host_services::{
-    pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
-};
-
-use crate::{dispatch_host_service, LocaleSnapshot, SystemEnvBackend, TextDirection, ThemeSnapshot};
+use crate::{LocaleSnapshot, SystemEnvBackend, TextDirection, ThemeSnapshot};
 
 /// Parses a POSIX (`en_US.UTF-8`, `ar_EG@euro`) or BCP-47 (`en-US`, `he-IL`) locale string
 /// into a normalized [`LocaleSnapshot`].
@@ -81,7 +75,7 @@ pub fn parse_locale_tag(
     }
 }
 
-/// Native OS [`HostServiceHandler`] for [`SERVICE_SYSTEM_ENV`].
+/// Native OS [`SystemEnvBackend`] (macOS AppKit/Foundation, Windows Registry/Win32, Unix/GTK).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NativeSystemEnv;
 
@@ -98,26 +92,6 @@ impl SystemEnvBackend for NativeSystemEnv {
 
     fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError> {
         platform::get_locale()
-    }
-}
-
-impl HostServiceHandler for NativeSystemEnv {
-    fn service_id(&self) -> u32 {
-        SERVICE_SYSTEM_ENV
-    }
-
-    fn handle(
-        &self,
-        method_id: u32,
-        _request_id: u64,
-        request: &[u8],
-        _done: &CompletionSink,
-    ) -> Result<HandlerReply, ServiceError> {
-        dispatch_host_service(self, method_id, request)
-    }
-
-    fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {
-        Some(pack_typed::<dyn SystemEnvBackend>(self))
     }
 }
 

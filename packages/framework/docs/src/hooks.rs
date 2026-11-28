@@ -7,7 +7,7 @@ use dioxus_core::{consume_context, use_drop, use_hook};
 use dioxus_signals::{ReadableExt, SyncSignal, WritableExt};
 use nve_mdx::{SearchIndex, SearchIndexError};
 use nve_router::try_use_navigator;
-use nve_system_env::SystemEnvClient;
+use nve_system_env::SystemEnvBridge;
 
 use crate::route::DocsRoute;
 use crate::state::{DocsAppState, SearchIndexSource};
@@ -100,25 +100,21 @@ pub fn use_docs_state() -> DocsState {
 
 /// Follows live OS appearance changes (`nve-system-env` theme events) into [`DocsAppState::appearance`].
 pub fn use_follow_os_appearance(state: DocsState) {
-    let host = use_hook(|| Arc::clone(&state.peek().host_services));
+    let host = use_hook(|| state.peek().host_services.clone());
     let subscription = use_hook(|| {
         let fallback_dark = state.peek().config.default_dark;
-        SystemEnvClient::new(host.as_ref())
-            .subscribe_theme(false, move |snapshot| {
-                let next = snapshot_appearance(snapshot, fallback_dark);
-                let mut state = state;
-                if state.try_peek().is_ok_and(|s| s.appearance != next)
-                    && let Ok(mut s) = state.try_write()
-                {
-                    s.appearance = next;
-                }
-            })
-            .ok()
+        SystemEnvBridge::subscribe_theme(host.typed_events(), false, move |snapshot| {
+            let next = snapshot_appearance(snapshot, fallback_dark);
+            let mut state = state;
+            if state.try_peek().is_ok_and(|s| s.appearance != next)
+                && let Ok(mut s) = state.try_write()
+            {
+                s.appearance = next;
+            }
+        })
     });
     use_drop(move || {
-        if let (Some(id), Some(bus)) = (subscription, host.typed_event_bus()) {
-            bus.unsubscribe(id);
-        }
+        host.typed_events().unsubscribe(subscription);
     });
 }
 

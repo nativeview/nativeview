@@ -1,10 +1,9 @@
-//! Runtime-owned `NVE_IFACE_HOST = 5` router (`RuntimeHostRouter`).
+//! Runtime-owned lean `NVE_IFACE_HOST = 5` router (`RuntimeHostRouter`).
 //!
-//! Owns one [`CompletionSink`], one [`OversizedRetryCache`], monotonic per-attach `owner_tag`
-//! generation isolation across Tier-2 `cdylib` reloads, central handling of
-//! `SERVICE_WINDOW::METHOD_WINDOW_REQUEST_FRAME -> WakeBridge`, cross-thread host completion /
-//! push / channel ingress, and zero-allocation idle steady-state batch draining inside
-//! `SurfaceRuntime::tick`.
+//! Owns one [`CompletionSink`], monotonic per-attach `owner_tag` generation isolation across
+//! Tier-2 `cdylib` reloads, central handling of `SERVICE_WINDOW::METHOD_WINDOW_REQUEST_FRAME ->
+//! WakeBridge`, cross-thread host completion / push / channel ingress, and zero-allocation idle
+//! steady-state batch draining inside `SurfaceRuntime::tick`.
 
 mod slots;
 mod window_latch;
@@ -18,13 +17,13 @@ use nve_abi::{
     HostRequestId, HostServiceId, NveBufferSlice, NveHostCallbacks, NveHostEventBatchBuilder,
     NveHostStatus, METHOD_WINDOW_REQUEST_FRAME, NVE_CHANNEL_FLAG_RETAIN, SERVICE_WINDOW,
 };
-use nve_host_services::{CompletionSink, HostServiceProvider, InvokeResult, OversizedRetryCache};
+use nve_host_services::{CompletionSink, HostServiceProvider, InvokeResult};
 
 use crate::app::RuntimeApp;
 use crate::wake::WakeBridge;
 
 pub(crate) use slots::OwnerBindingHandle;
-use slots::{lookup_owner_binding, CallbackRetryIds, CallbacksSlot, SlotCallGuard};
+use slots::{lookup_owner_binding, CallbacksSlot, SlotCallGuard};
 use window_latch::{LatchIntercept, WindowInsetsLatch};
 
 enum HostBackend {
@@ -74,8 +73,6 @@ impl Drop for InFlightGuard<'_> {
 pub(crate) struct HostRouterShared {
     sink: CompletionSink,
     window_latch: WindowInsetsLatch,
-    retry_cache: OversizedRetryCache,
-    callback_retry_ids: CallbackRetryIds,
     backend: RwLock<HostBackend>,
     wake: Arc<WakeBridge>,
     has_queued: Arc<AtomicBool>,
@@ -104,8 +101,6 @@ impl HostRouterShared {
         Self {
             sink,
             window_latch: WindowInsetsLatch::new(),
-            retry_cache: OversizedRetryCache::new(),
-            callback_retry_ids: CallbackRetryIds::new(),
             backend,
             wake,
             has_queued,
@@ -137,8 +132,6 @@ impl HostRouterShared {
             let mut guard = self.backend.write().unwrap_or_else(|e| e.into_inner());
             std::mem::replace(&mut *guard, next)
         };
-        self.retry_cache.clear();
-        self.callback_retry_ids.clear();
         if let HostBackend::Callbacks(old_slot) = prev {
             old_slot.drain_other_threads();
         }
@@ -189,7 +182,7 @@ impl RuntimeHostRouter {
         self.set_callbacks(None);
     }
 
-    /// Clears `on_ready`, callbacks, retry caches, latched insets, and pending sink state on drop.
+    /// Clears `on_ready`, callbacks, latched insets, and pending sink state on drop.
     pub(crate) fn shutdown(&self) {
         self.shared.sink.set_on_ready(None);
         self.set_callbacks(None);
@@ -210,11 +203,9 @@ impl RuntimeHostRouter {
         }
     }
 
-    /// Discards all in-flight and queued `Response` records belonging to `owner_tag` and clears
-    /// cached oversized sync retries so a reloaded generation never sees stale responses.
+    /// Discards all in-flight and queued `Response` records belonging to `owner_tag` so a reloaded
+    /// generation never sees stale responses.
     pub(crate) fn discard_pending_for_owner(&self, owner_tag: u64) -> usize {
-        self.shared.retry_cache.clear();
-        self.shared.callback_retry_ids.clear_owner(owner_tag);
         self.shared.sink.discard_pending_for_owner(owner_tag)
     }
 
@@ -367,35 +358,6 @@ pub(super) unsafe extern "C" fn router_invoke(
             return NveHostStatus::Cancelled.as_i32();
         }
 
-        // Fast-path cached oversized synchronous retry (`BufferTooSmall` retry for Provider).
-        if let Some(cached) = binding
-            .shared
-            .retry_cache
-            .take(caller_request_id, service_id, method_id)
-        {
-            if !out_len.is_null() {
-                // SAFETY: Caller supplied a writable `out_len` pointer.
-                unsafe { *out_len = cached.len() };
-            }
-            if cached.len() > out_cap {
-                binding
-                    .shared
-                    .retry_cache
-                    .store(caller_request_id, service_id, method_id, cached);
-                return NveHostStatus::BufferTooSmall.as_i32();
-            }
-            if !cached.is_empty() {
-                if out_buf.is_null() {
-                    return NveHostStatus::InvalidArg.as_i32();
-                }
-                // SAFETY: `out_buf` is non-null with capacity `out_cap >= cached.len()`.
-                unsafe {
-                    std::ptr::copy_nonoverlapping(cached.as_ptr(), out_buf, cached.len());
-                }
-            }
-            return NveHostStatus::Ok.as_i32();
-        }
-
         // Acquire backend and immediately release `backend.read()` BEFORE running host callbacks so
         // re-entrant `set_callbacks`/`set_provider` calls never deadlock.
         match binding.shared.acquire_backend() {
@@ -405,16 +367,9 @@ pub(super) unsafe extern "C" fn router_invoke(
                 let Some(invoke_fn) = cb.invoke else {
                     return NveHostStatus::Unsupported.as_i32();
                 };
-                let retry_host_id = binding.shared.callback_retry_ids.take(
+                let Some(host_req_id) = binding.shared.sink.register_in_flight_for_owner(
                     binding.owner_tag,
                     caller_request_id,
-                    service_id,
-                    method_id,
-                );
-                let Some(host_req_id) = binding.shared.sink.register_in_flight_for_owner_with_id(
-                    binding.owner_tag,
-                    caller_request_id,
-                    retry_host_id,
                     service_id,
                     method_id,
                 ) else {
@@ -438,18 +393,8 @@ pub(super) unsafe extern "C" fn router_invoke(
                         out_len,
                     )
                 };
-                match NveHostStatus::from_i32(rc) {
-                    NveHostStatus::Pending => in_flight.disarm(),
-                    NveHostStatus::BufferTooSmall => {
-                        binding.shared.callback_retry_ids.store(
-                            binding.owner_tag,
-                            caller_request_id,
-                            service_id,
-                            method_id,
-                            host_req_id,
-                        );
-                    }
-                    _ => {}
+                if NveHostStatus::from_i32(rc) == NveHostStatus::Pending {
+                    in_flight.disarm();
                 }
                 rc
             }
@@ -474,12 +419,6 @@ pub(super) unsafe extern "C" fn router_invoke(
                             unsafe { *out_len = bytes.len() };
                         }
                         if bytes.len() > out_cap {
-                            binding.shared.retry_cache.store(
-                                caller_request_id,
-                                service_id,
-                                method_id,
-                                bytes.into_vec(),
-                            );
                             return NveHostStatus::BufferTooSmall.as_i32();
                         }
                         if !bytes.is_empty() {

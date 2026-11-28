@@ -3,8 +3,8 @@
 //! static SSR, and rendered text contrast on real pages in all four polarities.
 
 use nve_abi::{
-    encode_single_push_into, EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs,
-    SERVICE_SYSTEM_ENV,
+    EventBatchBuf, FrameId, HostServiceId, NodeId, SurfaceId, TimestampUs,
+    NVE_DIRECT_EVENT_FLAG_RETAINED,
 };
 use nve_backend_headless::HeadlessBackend;
 use nve_tables::tables::DebugId;
@@ -16,7 +16,9 @@ use nve_docs_site::{
     render_docs_ssr,
 };
 use nve_engine::NveApp;
-use nve_system_env::{ColorScheme, ContrastLevel, ThemeSnapshot, EVENT_THEME_CHANGED};
+use nve_system_env::{
+    ColorScheme, ContrastLevel, ThemeSnapshot, EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+};
 use nve_ui::audit::text_contrast_violations;
 use nve_ui::{AppBrand, Appearance, ColorHex, Polarity, Theme, ThemeMode};
 use nve_web_html::{DataAttrList, HtmlDataAttrs};
@@ -124,7 +126,7 @@ fn live_os_changes_retheme_and_rebuilds_keep_the_user_mode() {
     assert_eq!(rebuilt.theme_attr().as_deref(), Some("light"), "pinned mode beats the dark OS");
 }
 
-/// The native module re-themes on host `ThemeChanged` payloads (Skia shell, `NVE_IFACE_HOST`)
+/// The native module re-themes on Direct-FFI `ThemeChanged` events (`NVE_IFACE_DIRECT_HOST = 6`)
 /// through `nve-system-env`, in place: no rebuild, same route, across all four appearances.
 #[test]
 fn native_module_follows_host_theme_events_without_rebuilding() {
@@ -142,23 +144,39 @@ fn native_module_follows_host_theme_events_without_rebuilding() {
     .enumerate()
     {
         let raw = os_theme(scheme, contrast).to_repr_c_bytes();
-        let mut batch = [0u8; 56];
-        let payload = encode_single_push_into(
-            &mut batch,
-            SERVICE_SYSTEM_ENV,
-            EVENT_THEME_CHANGED,
-            &raw,
-        )
-        .expect("canonical 56B theme push batch");
-        assert!(module.dispatch_host_events(payload), "{polarity:?} payload accepted");
+        assert!(
+            module.dispatch_direct_event(
+                NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+                EVENT_THEME_CHANGED,
+                NVE_DIRECT_EVENT_FLAG_RETAINED,
+                &raw,
+            ),
+            "{polarity:?} direct theme event accepted"
+        );
         let _ = module.render(FrameId(frame as u64 + 2));
         assert_eq!(rendered_root_attr(module.surface(), "theme").as_deref(), Some(attr), "{polarity:?}");
         assert_eq!(find(module.surface(), "docs-root"), root, "{polarity:?}: re-themed in place, not rebuilt");
         assert_eq!(module.host().theme(), Theme::preset(polarity, AppBrand::Docs), "{polarity:?}");
     }
-    assert!(!module.dispatch_host_events(b"not a theme"), "foreign payloads are ignored");
-    let raw_unframed = os_theme(ColorScheme::Dark, ContrastLevel::Standard).to_repr_c_bytes();
-    assert!(!module.dispatch_host_events(&raw_unframed), "unframed legacy 12B theme payload is rejected");
+    assert!(
+        !module.dispatch_direct_event(
+            NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+            EVENT_THEME_CHANGED,
+            0,
+            b"not a theme",
+        ),
+        "malformed payloads are ignored"
+    );
+    let raw_valid = os_theme(ColorScheme::Dark, ContrastLevel::Standard).to_repr_c_bytes();
+    assert!(
+        !module.dispatch_direct_event(
+            HostServiceId(0xDEAD_BEEF),
+            EVENT_THEME_CHANGED,
+            0,
+            &raw_valid,
+        ),
+        "unrelated service IDs are ignored"
+    );
 }
 
 /// Static pages paint the visitor's appearance before hydration: every non-base appearance

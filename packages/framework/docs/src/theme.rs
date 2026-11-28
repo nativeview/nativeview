@@ -5,10 +5,58 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use nve_abi::ColorRgba;
-use nve_host_services::HostServiceProvider;
+use nve_clipboard::ClipboardBackend;
+use nve_host_services::{ServiceSlots, TypedEventBus};
 use nve_mdx::{CalloutKind, TokenKind};
-use nve_system_env::{SystemEnvClient, ThemeSnapshot};
+use nve_system_env::{SystemEnvBackend, ThemeSnapshot};
 use nve_ui::{AppBrand, Appearance, Syntax, Theme, ThemeConfig, ThemeMode, Tone};
+
+/// Direct zero-serialization host-service bundle (`ServiceSlots` + `TypedEventBus`) for `nve-docs`.
+#[derive(Clone, Default)]
+pub struct DocsHostServices {
+    slots: ServiceSlots,
+    typed_events: Arc<TypedEventBus>,
+}
+
+impl DocsHostServices {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn from_slots(slots: ServiceSlots) -> Self {
+        Self {
+            slots,
+            typed_events: Arc::new(TypedEventBus::new()),
+        }
+    }
+
+    pub fn from_parts(slots: ServiceSlots, typed_events: Arc<TypedEventBus>) -> Self {
+        Self {
+            slots,
+            typed_events,
+        }
+    }
+
+    #[inline]
+    pub fn slots(&self) -> &ServiceSlots {
+        &self.slots
+    }
+
+    #[inline]
+    pub fn typed_events(&self) -> &TypedEventBus {
+        &self.typed_events
+    }
+
+    #[inline]
+    pub fn clipboard(&self) -> Option<&dyn ClipboardBackend> {
+        self.slots.get::<dyn ClipboardBackend>()
+    }
+
+    #[inline]
+    pub fn system_env(&self) -> Option<&dyn SystemEnvBackend> {
+        self.slots.get::<dyn SystemEnvBackend>()
+    }
+}
 
 /// The user's [`ThemeMode`], shared between a mounted docs surface and its host: the surface
 /// writes it (through [`crate::DocsAppState::set_theme_mode`]), hosts read it to persist the
@@ -46,10 +94,10 @@ pub const fn docs_theme_config(mode: ThemeMode) -> ThemeConfig {
 
 /// Reads the host appearance from `nve-system-env`; `fallback_dark` applies when the host
 /// does not report a color scheme.
-pub fn system_appearance(provider: &dyn HostServiceProvider, fallback_dark: bool) -> Appearance {
-    match SystemEnvClient::new(provider).get_theme() {
-        Ok(snapshot) => snapshot_appearance(&snapshot, fallback_dark),
-        Err(_) => fallback_appearance(fallback_dark),
+pub fn system_appearance(services: &DocsHostServices, fallback_dark: bool) -> Appearance {
+    match services.system_env().and_then(|env| env.get_theme().ok()) {
+        Some(snapshot) => snapshot_appearance(&snapshot, fallback_dark),
+        None => fallback_appearance(fallback_dark),
     }
 }
 

@@ -1,12 +1,12 @@
 # `nve-clipboard`
 
-Standalone opt-in clipboard capability module (`packages/modules/clipboard`, **Capability Module layer**, `SERVICE_CLIPBOARD = 0x0010`) with direct in-process `ClipboardBackend` dispatch and compact binary wire codecs.
+Standalone opt-in clipboard capability module (`packages/modules/clipboard`, **Capability Module layer**) with lock-free `ServiceSlots` dispatch, wire-free Direct-First C-ABI ops, and generated `ByteTransport` wire codecs.
 
 ## Key Public API
 
-- `SERVICE_CLIPBOARD`, `ClipboardBackend`, `ClipboardClient`, `MemoryClipboard`, `NativeClipboard`
-- `METHOD_READ_TEXT`, `METHOD_WRITE_TEXT`, `METHOD_HAS_TEXT`, `METHOD_CLEAR`
-- `dispatch_host_service`, `DirectClipboardClient`, `NveModClipboardHostOps`, `box_clipboard_backend_host_ops`
+- `NVE_MOD_CLIPBOARD_SERVICE_ID`, `ClipboardBackend`, `ClipboardAsyncBackend`, `MemoryClipboard`, `NativeClipboard`
+- `METHOD_READ_TEXT`, `METHOD_READ_TEXT_ASYNC`, `METHOD_WRITE_TEXT`, `METHOD_HAS_TEXT`, `METHOD_CLEAR`
+- `DirectClipboardClient`, `NveModClipboardHostOps`, `box_clipboard_host_ops`, `box_clipboard_backend_host_ops`
 
 ```rust
 use nve_clipboard::{ClipboardBackend, MemoryClipboard};

@@ -4,12 +4,12 @@
 use std::cell::{Cell, RefCell};
 use std::sync::{Arc, Mutex};
 
-use nve_clipboard::encode_read_text_wire_reply;
-use nve_host_services::{CompletionSink, ReentrantSlotSlab, ServiceError};
+use nve_abi::NveModStatus;
+use nve_host_services::ReentrantSlotSlab;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 
-use crate::ClipboardSlabCounts;
+use crate::{AsyncReadDone, ClipboardSlabCounts};
 
 #[wasm_bindgen(inline_js = "
 const pendingReads = new Map();
@@ -121,9 +121,7 @@ type TextClosure = Closure<dyn FnMut(String)>;
 
 struct PendingReadSlot {
     instance_id: u64,
-    owner_tag: u64,
-    request_id: u64,
-    done: CompletionSink,
+    on_done: Arc<Mutex<Option<AsyncReadDone>>>,
     _on_ok: TextClosure,
     _on_err: TextClosure,
 }
@@ -198,75 +196,67 @@ pub(crate) fn reap_settled() {
     drop(evicted_listeners);
 }
 
-fn cancel_matching(mut pred: impl FnMut(&PendingReadSlot) -> bool) {
-    let mut to_cancel: Vec<(u64, CompletionSink)> = Vec::new();
+fn cancel_matching(mut pred: impl FnMut(u64, &PendingReadSlot) -> bool) {
+    let mut to_cancel: Vec<AsyncReadDone> = Vec::new();
     let (_keys, evicted) = PENDING_READS.with(|slab| {
         slab.borrow_mut().remove_where(
-            |_, slot| pred(slot),
+            |tok, slot| pred(tok, slot),
             |token, slot| {
                 nve_web_clip_cancel(token as f64);
-                to_cancel.push((slot.request_id, slot.done.clone()));
+                if let Some(cb) = slot.on_done.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    to_cancel.push(cb);
+                }
             },
         )
     });
     drop(evicted);
-    for (req_id, done) in to_cancel {
-        let _ = done.complete_err(req_id, &ServiceError::Cancelled);
+    for cb in to_cancel {
+        cb(Err(NveModStatus::Cancelled));
     }
 }
 
 pub(crate) fn cancel_for_instance(instance_id: u64) {
-    cancel_matching(|slot| slot.instance_id == instance_id);
+    cancel_matching(|_, slot| slot.instance_id == instance_id);
 }
 
-pub(crate) fn cancel_for_owner(instance_id: u64, owner_tag: u64) {
-    cancel_matching(|slot| slot.instance_id == instance_id && slot.owner_tag == owner_tag);
+pub(crate) fn cancel_token(token: u64) {
+    cancel_matching(|tok, _| tok == token);
 }
 
 pub(crate) fn start_async_read(
     token: u64,
     instance_id: u64,
-    owner_tag: u64,
-    request_id: u64,
     shadow: Arc<Mutex<Option<String>>>,
-    done: CompletionSink,
-) -> bool {
+    on_done: AsyncReadDone,
+) -> Result<u64, AsyncReadDone> {
     reap_settled();
+    let shared_done = Arc::new(Mutex::new(Some(on_done)));
     let shadow_ok = Arc::clone(&shadow);
-    let done_ok = done.clone();
+    let done_ok = Arc::clone(&shared_done);
     let on_ok = Closure::<dyn FnMut(String)>::new(move |text: String| {
         PENDING_READS.with(|slab| slab.borrow_mut().enter(token));
         let _guard = ActiveReadGuard(token);
         *shadow_ok.lock().unwrap_or_else(|e| e.into_inner()) = Some(text.clone());
-        match encode_read_text_wire_reply(Some(&text)) {
-            Ok(payload) => {
-                let _ = done_ok.complete_ok(request_id, payload);
-            }
-            Err(err) => {
-                let _ = done_ok.complete_err(request_id, &err);
-            }
+        if let Some(cb) = done_ok.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            cb(Ok(Some(text)));
         }
     });
 
-    let done_err = done.clone();
+    let done_err = Arc::clone(&shared_done);
     let on_err = Closure::<dyn FnMut(String)>::new(move |name: String| {
         PENDING_READS.with(|slab| slab.borrow_mut().enter(token));
         let _guard = ActiveReadGuard(token);
-        if name.eq_ignore_ascii_case("NotAllowedError")
+        let outcome = if name.eq_ignore_ascii_case("NotAllowedError")
             || name.eq_ignore_ascii_case("SecurityError")
         {
-            let _ = done_err.complete_err(request_id, &ServiceError::PermissionDenied);
+            Err(NveModStatus::PermissionDenied)
         } else if let Some(cached) = shadow.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-            match encode_read_text_wire_reply(Some(&cached)) {
-                Ok(payload) => {
-                    let _ = done_err.complete_ok(request_id, payload);
-                }
-                Err(err) => {
-                    let _ = done_err.complete_err(request_id, &err);
-                }
-            }
+            Ok(Some(cached))
         } else {
-            let _ = done_err.complete_err(request_id, &ServiceError::Unsupported);
+            Err(NveModStatus::Unsupported)
+        };
+        if let Some(cb) = done_err.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            cb(outcome);
         }
     });
 
@@ -277,17 +267,22 @@ pub(crate) fn start_async_read(
                 token,
                 PendingReadSlot {
                     instance_id,
-                    owner_tag,
-                    request_id,
-                    done,
+                    on_done: shared_done,
                     _on_ok: on_ok,
                     _on_err: on_err,
                 },
             )
         });
         drop(evicted);
+        Ok(token)
+    } else {
+        let recovered = shared_done
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .expect("unstarted clipboard callback must still exist");
+        Err(recovered)
     }
-    started
 }
 
 pub(crate) fn debug_slab_counts() -> ClipboardSlabCounts {

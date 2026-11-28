@@ -358,6 +358,11 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.app.dispatch_host_batch(batch)
     }
 
+    /// Drains queued Direct-First (`NVE_IFACE_DIRECT_HOST = 6`) completions and push events.
+    pub fn drain_direct_host_events(&mut self) -> bool {
+        self.app.drain_direct_host_events()
+    }
+
     /// Returns this session's active host-services owner tag (0 when unbound).
     pub fn host_owner_tag(&self) -> u64 {
         self.app.host_owner_tag()

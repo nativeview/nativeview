@@ -12,13 +12,13 @@ use nve_dioxus::dioxus_elements::backend::{StoreBackend, Viewport};
 use nve_dioxus::prelude::*;
 use nve_web_html::{DataAttrList, HtmlDataAttrs};
 use nve_docs::{
-    DocsNavSection, DocsSiteConfig, DocsViewport, PlaygroundMeta, PlaygroundRegistry,
-    create_docs_surface_with_viewport, default_component_registry,
+    DocsHostServices, DocsNavSection, DocsSiteConfig, DocsViewport, PlaygroundMeta,
+    PlaygroundRegistry, create_docs_surface_with_viewport, default_component_registry,
 };
-use nve_clipboard::MemoryClipboard;
-use nve_host_services::{HostServiceProvider, MemoryHostServices};
+use nve_clipboard::{ClipboardBackend, MemoryClipboard};
+use nve_host_services::ServiceSlots;
 use nve_mdx::{CompileOptions, CompiledSite, SiteSource, compile_site_with_validation};
-use nve_system_env::{ColorScheme, ContrastLevel, MemorySystemEnv, ThemeSnapshot};
+use nve_system_env::{ColorScheme, ContrastLevel, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot};
 use nve_ui::audit::{indicator_contrast_violations, text_contrast_violations};
 
 pub const RUST_SNIPPET: &str =
@@ -193,7 +193,8 @@ pub fn build_playgrounds() -> Arc<PlaygroundRegistry> {
 pub struct DocsHarness {
     pub surface: DioxusSurface,
     pub backend: HeadlessBackend,
-    pub services: Arc<MemoryHostServices>,
+    pub services: DocsHostServices,
+    pub clipboard: Arc<MemoryClipboard>,
     pub sys_env: Arc<MemorySystemEnv>,
     frame_id: u64,
     ts: u64,
@@ -201,11 +202,13 @@ pub struct DocsHarness {
 
 impl DocsHarness {
     pub fn mount(route: &str, viewport: DocsViewport) -> Self {
-        let services = Arc::new(MemoryHostServices::new());
-        services.register(MemoryClipboard::new());
+        let clipboard = Arc::new(MemoryClipboard::new());
         let sys_env = Arc::new(MemorySystemEnv::new());
-        services.register_arc(sys_env.clone());
-        let host: Arc<dyn HostServiceProvider> = services.clone();
+        let slots = ServiceSlots::builder()
+            .set::<dyn ClipboardBackend>(Arc::clone(&clipboard) as _)
+            .set::<dyn SystemEnvBackend>(Arc::clone(&sys_env) as _)
+            .build();
+        let services = DocsHostServices::from_slots(slots);
         let surface = create_docs_surface_with_viewport(
             SurfaceId::ROOT,
             route,
@@ -213,7 +216,7 @@ impl DocsHarness {
             build_config(),
             build_fixture_site(),
             build_playgrounds(),
-            host,
+            services.clone(),
         );
         let mut backend = HeadlessBackend::new();
         backend.set_viewport(
@@ -228,6 +231,7 @@ impl DocsHarness {
             surface,
             backend,
             services,
+            clipboard,
             sys_env,
             frame_id: 0,
             ts: 0,

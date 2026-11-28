@@ -11,7 +11,6 @@ use crate::completion::{CompletionSink, HandlerReply};
 use crate::error::ServiceError;
 use crate::events::TypedEventBus;
 pub use crate::response_buf::{ResponseBuf, FFI_STACK_BUF_SIZE};
-pub use crate::wire_transport::{dispatch_wire_to_reply, HostServiceByteTransport};
 
 static NEXT_PROVIDER_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -183,31 +182,6 @@ pub trait HostServiceProvider: Send + Sync {
         }
     }
 
-    /// Object-safe callback-driven async invocation bridging [`HostServiceByteTransport::call_async`].
-    ///
-    /// Providers backed by an async callback table (such as [`crate::FfiHostServices`]) retain
-    /// `on_done` directly on the pending `request_id` (zero double-boxing and zero `ResponseBuf`
-    /// heap copy on synchronous replies), ensuring pending slots are never leaked. Providers
-    /// without an async callback table fall back to [`Self::invoke_raw`] and deliver the immediate
-    /// outcome (or `TransportError::from(ServiceError::Pending)`) synchronously.
-    fn invoke_with_transport_callback(
-        &self,
-        service_id: u32,
-        method_id: u32,
-        request: &[u8],
-        on_done: nve_codec::TransportDoneFn,
-    ) {
-        match self.invoke_raw(service_id, method_id, request) {
-            Ok(InvokeResult::Ready(resp)) => on_done(Ok(resp.as_slice())),
-            Ok(InvokeResult::Pending { request_id }) => {
-                on_done(Err(nve_codec::TransportError::from(
-                    ServiceError::Pending { request_id },
-                )));
-            }
-            Err(err) => on_done(Err(nve_codec::TransportError::from(err))),
-        }
-    }
-
     /// Zero-serialization in-process lookup returning the typed backend `Arc<dyn Any + Send + Sync>`
     /// (containing `Arc<dyn SomeBackend>`) registered under `service_id`.
     ///
@@ -288,16 +262,6 @@ impl<T: HostServiceProvider + ?Sized> HostServiceProvider for &T {
         (**self).invoke_raw_with_id_for_owner(owner_tag, service_id, method_id, request_id, request)
     }
 
-    fn invoke_with_transport_callback(
-        &self,
-        service_id: u32,
-        method_id: u32,
-        request: &[u8],
-        on_done: nve_codec::TransportDoneFn,
-    ) {
-        (**self).invoke_with_transport_callback(service_id, method_id, request, on_done);
-    }
-
     fn typed_service(
         &self,
         service_id: u32,
@@ -365,16 +329,6 @@ impl<T: HostServiceProvider + ?Sized> HostServiceProvider for Arc<T> {
         request: &[u8],
     ) -> Result<InvokeResult, ServiceError> {
         (**self).invoke_raw_with_id_for_owner(owner_tag, service_id, method_id, request_id, request)
-    }
-
-    fn invoke_with_transport_callback(
-        &self,
-        service_id: u32,
-        method_id: u32,
-        request: &[u8],
-        on_done: nve_codec::TransportDoneFn,
-    ) {
-        (**self).invoke_with_transport_callback(service_id, method_id, request, on_done);
     }
 
     fn typed_service(

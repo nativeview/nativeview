@@ -1,4 +1,4 @@
-//! Criterion micro-benchmark for `nve-clipboard-web` shadow buffer dispatch.
+//! Criterion micro-benchmark for `nve-clipboard-web` Direct-FFI shadow buffer dispatch.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -6,23 +6,21 @@ fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use std::hint::black_box;
+    use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nve_clipboard::METHOD_HAS_TEXT;
+    use nve_abi::SurfaceToken;
+    use nve_clipboard::generated::ClipboardBackend as GeneratedClipboardBackend;
+    use nve_clipboard::{box_clipboard_host_ops, DirectClipboardClient};
     use nve_clipboard_web::WebClipboard;
-    use nve_host_services::{CompletionSink, HostServiceHandler};
 
     fn bench_web_clipboard(c: &mut Criterion) {
-        let clip = WebClipboard::headless();
+        let clip = Arc::new(WebClipboard::headless());
         clip.set_shadow_text(Some("benchmark-payload".into()));
-        let sink = CompletionSink::new();
-        c.bench_function("clipboard_web_has_text_inline", |b| {
-            b.iter(|| {
-                let reply = clip
-                    .handle(black_box(METHOD_HAS_TEXT), 1, black_box(&[]), &sink)
-                    .expect("has_text succeeds");
-                black_box(reply)
-            });
+        let ops = box_clipboard_host_ops(clip);
+        let direct = DirectClipboardClient::from_owned_ops(&ops, SurfaceToken::NULL).unwrap();
+        c.bench_function("clipboard_web_has_text_direct", |b| {
+            b.iter(|| black_box(direct.has_text().expect("has_text succeeds")));
         });
     }
 

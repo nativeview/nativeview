@@ -1,14 +1,14 @@
-//! Zero-allocation thread-local `CountingAlloc` and wire/scheme-allowlist security tests for
+//! Zero-allocation thread-local `CountingAlloc` and Direct-FFI scheme-allowlist security tests for
 //! `nve-linking-web`.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::sync::Arc;
 
-use nve_abi::SERVICE_LINKING;
-use nve_host_services::{CompletionSink, HandlerReply, HostServiceHandler, ServiceError};
-use nve_linking::{
-    LinkingBackend, METHOD_CAN_OPEN_URL, METHOD_INITIAL_URL, METHOD_OPEN_URL,
-};
+use nve_abi::{NveModStatus, SurfaceToken};
+use nve_host_services::ServiceError;
+use nve_linking::generated::LinkingBackend as GeneratedLinkingBackend;
+use nve_linking::{box_linking_backend_host_ops, DirectLinkingClient, LinkingBackend};
 use nve_linking_web::{is_allowed_web_url_scheme, validate_web_url, WebLinking};
 
 struct CountingAlloc;
@@ -60,7 +60,7 @@ fn counting_alloc_positive_probe_detects_heap_allocations() {
 }
 
 #[test]
-fn web_linking_allowlist_is_zero_alloc_and_rejects_dangerous_schemes() {
+fn web_linking_allowlist_and_direct_ops_are_zero_alloc_and_reject_dangerous_schemes() {
     let allowed = [
         "https://nve.dev/docs",
         "HTTP://example.com",
@@ -76,20 +76,31 @@ fn web_linking_allowlist_is_zero_alloc_and_rejects_dangerous_schemes() {
         "blob:https://example.com/123",
     ];
 
+    let linking = Arc::new(WebLinking::new());
+    let owned_ops = box_linking_backend_host_ops(Arc::clone(&linking));
+    let direct = DirectLinkingClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
+        .expect("valid host ops");
+
     let allocs = count_thread_allocs(|| {
         for u in allowed {
             assert!(is_allowed_web_url_scheme(u), "must allow {u}");
             assert!(validate_web_url(u).is_ok(), "must validate {u}");
+            assert!(direct.can_open_url(u).unwrap());
         }
         for u in denied {
             assert!(!is_allowed_web_url_scheme(u), "must reject {u}");
+            assert!(!direct.can_open_url(u).unwrap());
         }
+        assert_eq!(direct.initial_url().unwrap(), None);
     });
-    assert_eq!(allocs, 0, "allowlist validation must perform 0 heap allocations");
+    assert_eq!(
+        allocs, 0,
+        "allowlist validation and DirectLinkingClient queries must perform 0 heap allocations"
+    );
 
-    let linking = WebLinking::new();
     for u in allowed {
         assert!(linking.can_open_url(u).unwrap());
+        assert_eq!(direct.open_url(u), Err(NveModStatus::Unsupported));
     }
     for u in denied {
         assert!(!linking.can_open_url(u).unwrap());
@@ -97,57 +108,6 @@ fn web_linking_allowlist_is_zero_alloc_and_rejects_dangerous_schemes() {
             linking.open_url(u),
             Err(ServiceError::InvalidArg(_))
         ));
+        assert_eq!(direct.open_url(u), Err(NveModStatus::InvalidArg));
     }
-}
-
-#[test]
-fn web_linking_host_service_handler_wire_dispatch_validates_all_methods() {
-    let handler = WebLinking::new();
-    let sink = CompletionSink::new();
-    assert_eq!(handler.service_id(), SERVICE_LINKING);
-
-    // METHOD_CAN_OPEN_URL -> allowed true ([1]), dangerous false ([0]) using zero-waste RawStr wire.
-    let ok_req = b"https://nve.dev/docs";
-    let HandlerReply::Ready(ok_resp) = handler
-        .handle(METHOD_CAN_OPEN_URL, 1, ok_req, &sink)
-        .expect("can_open_url allowed")
-    else {
-        panic!("expected Ready");
-    };
-    assert_eq!(ok_resp.as_slice(), &[1u8]);
-
-    let bad_req = b"javascript:alert(1)";
-    let HandlerReply::Ready(bad_resp) = handler
-        .handle(METHOD_CAN_OPEN_URL, 2, bad_req, &sink)
-        .expect("can_open_url denied")
-    else {
-        panic!("expected Ready");
-    };
-    assert_eq!(bad_resp.as_slice(), &[0u8]);
-
-    // METHOD_OPEN_URL -> dangerous scheme rejected with InvalidArg before platform call;
-    // valid scheme returns Unsupported on non-wasm32 hosts.
-    assert!(matches!(
-        handler.handle(METHOD_OPEN_URL, 3, bad_req, &sink),
-        Err(ServiceError::InvalidArg(_))
-    ));
-    assert_eq!(
-        handler.handle(METHOD_OPEN_URL, 4, ok_req, &sink),
-        Err(ServiceError::Unsupported)
-    );
-
-    // METHOD_INITIAL_URL -> None ([0]) on non-wasm32 hosts.
-    let HandlerReply::Ready(init_resp) = handler
-        .handle(METHOD_INITIAL_URL, 5, &[], &sink)
-        .expect("initial_url")
-    else {
-        panic!("expected Ready");
-    };
-    assert_eq!(init_resp.as_slice(), &[0u8]);
-
-    // Unknown method -> Unsupported.
-    assert_eq!(
-        handler.handle(999, 6, &[], &sink),
-        Err(ServiceError::Unsupported)
-    );
 }

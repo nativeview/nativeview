@@ -17,13 +17,13 @@ use nve_abi::{
     ROOT_NODE_ID,
 };
 use nve_backend_headless::HeadlessBackend;
-use nve_clipboard::{ClipboardClient, MemoryClipboard};
+use nve_clipboard::{ClipboardBackend, MemoryClipboard};
 use nve_tables::tables::DebugId;
 use nve_dioxus::DioxusSurface;
 use nve_dioxus::prelude::*;
 use nve_dioxus::traits::{ReactiveTraitStore, TraitProvider, TraitScope};
 use nve_engine::{NveApp, StoreBackend, StoreWireReplica, Viewport};
-use nve_host_services::MemoryHostServices;
+use nve_host_services::ServiceSlots;
 use nve_interop::traits::{ColorScheme, Locale, SizeClass, TraitStore, UiDensity};
 use nve_router::Routable;
 use nve_studio_workspace::theme::LayoutMetrics;
@@ -32,13 +32,13 @@ use nve_studio_workspace::{
     StudioHostServices, StudioRoute, StudioTraitPreviewChip, StudioWorkspaceModule, WorkspaceState,
     create_surface_with_services, resolve_studio_layout, studio_accent_override,
 };
-use nve_system_env::{LocaleSnapshot, MemorySystemEnv, ThemeSnapshot};
+use nve_system_env::{LocaleSnapshot, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot};
 
 struct StudioHarness {
     surface: DioxusSurface,
     headless: HeadlessBackend,
     store: Arc<Mutex<WorkspaceState>>,
-    memory: Arc<MemoryHostServices>,
+    clipboard: Arc<MemoryClipboard>,
     viewport: Viewport,
     next_frame: u64,
 }
@@ -49,16 +49,19 @@ impl StudioHarness {
         initial.set_viewport_size(width, height);
         let store = Arc::new(Mutex::new(initial));
 
-        let memory = Arc::new(MemoryHostServices::new());
-        memory.register(MemoryClipboard::new());
-        memory.register(MemorySystemEnv::with_initial(
+        let clipboard = Arc::new(MemoryClipboard::new());
+        let sys_env = Arc::new(MemorySystemEnv::with_initial(
             ThemeSnapshot {
                 color_scheme: Some(ColorScheme::Dark),
                 ..ThemeSnapshot::default()
             },
             LocaleSnapshot::default(),
         ));
-        let host_services = Arc::new(StudioHostServices::with_memory(Arc::clone(&memory)));
+        let slots = ServiceSlots::builder()
+            .set::<dyn ClipboardBackend>(Arc::clone(&clipboard) as _)
+            .set::<dyn SystemEnvBackend>(sys_env)
+            .build();
+        let host_services = Arc::new(StudioHostServices::with_slots(slots));
 
         let viewport = Viewport {
             width,
@@ -72,7 +75,7 @@ impl StudioHarness {
             surface: create_surface_with_services(SurfaceId::ROOT, Arc::clone(&store), host_services),
             headless,
             store,
-            memory,
+            clipboard,
             viewport,
             next_frame: 1,
         };
@@ -548,11 +551,9 @@ fn custom_trait_key_and_trait_scope_override_isolation() {
 #[test]
 fn clipboard_client_markdown_export_and_deep_link_url_roundtrip() {
     let mut h = StudioHarness::new(1280.0, 800.0);
-    let mem = Arc::clone(&h.memory);
-    let clip = ClipboardClient::new(&*mem);
-    assert!(!clip.has_text().unwrap());
+    assert!(!h.clipboard.has_text().unwrap());
 
-    // Navigate to Docs -> switch to Doc #2 -> click "Copy MD" button wired to `ClipboardClient`.
+    // Navigate to Docs -> switch to Doc #2 -> click "Copy MD" button wired to `ServiceSlots`.
     h.press("nav-docs");
     h.press("doc-tab-2");
     h.press("doc-copy-md");
@@ -560,16 +561,17 @@ fn clipboard_client_markdown_export_and_deep_link_url_roundtrip() {
 
     let expected_md = h.store.lock().unwrap().active_doc_markdown();
     assert!(expected_md.starts_with("# Release Checklist: v1.0"));
-    assert!(clip.has_text().unwrap());
+    assert!(h.clipboard.has_text().unwrap());
     assert_eq!(
-        clip.read_text().unwrap().as_deref(),
+        h.clipboard.read_text().unwrap().as_deref(),
         Some(expected_md.as_str())
     );
 
-    // Click route bar "Copy URL" -> verify `ClipboardClient` receives canonical deep-link URL
+    // Click route bar "Copy URL" -> verify clipboard receives canonical deep-link URL
     // that round-trips cleanly back into `StudioRoute::Doc { id: 2 }`.
     h.press("btn-copy-route-url");
-    let copied_url = clip
+    let copied_url = h
+        .clipboard
         .read_text()
         .unwrap()
         .expect("clipboard must contain copied deep-link URL");

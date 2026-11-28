@@ -1,4 +1,5 @@
-//! Browser `wasm32` leaf provider for `SERVICE_SYSTEM_ENV` (`0x0014`) and live [`WebThemeWatcher`].
+//! Browser `wasm32` leaf provider for `nve-system-env` (`NVE_MOD_SYSTEM_ENV_SERVICE_ID`) and
+//! live [`WebThemeWatcher`].
 //!
 //! Queries `matchMedia`, `devicePixelRatio`, `navigator.language`, and `Intl` timezone using
 //! compact `#[wasm_bindgen(inline_js = ...)]` bindings in [`wasm`], watches media queries,
@@ -13,22 +14,23 @@ mod wasm;
 #[cfg(target_arch = "wasm32")]
 use wasm as wasm_impl;
 
-use std::any::{Any, TypeId};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{ColorScheme, ContrastLevel, SERVICE_SYSTEM_ENV};
-use nve_host_services::{
-    pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
-};
+use nve_abi::{ColorScheme, ContrastLevel, NveDirectEventSink, SurfaceToken};
+use nve_host_services::ServiceError;
 pub use nve_system_env::{
     LocaleSnapshot, SystemEnvEvent, ThemeSnapshot, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
 };
 use nve_system_env::{
-    dispatch_host_service, encode_locale_changed_event, parse_locale_tag, SystemEnvBackend,
+    emit_system_env_locale_changed, emit_system_env_theme_changed, parse_locale_tag,
+    RawThemeSnapshot, SystemEnvBackend,
 };
 
 static NEXT_WATCHER_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Typed observer invoked whenever [`WebThemeWatcher`] detects a live theme or locale change.
+pub type SystemEnvObserver = Arc<dyn Fn(SystemEnvEvent) + Send + Sync>;
 
 /// Snapshot of live system-env watcher counts (for leak regression guards).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -84,7 +86,7 @@ pub fn locale_from_browser_fields(
     parse_locale_tag(lang_tag, tz, uses_24h_clock)
 }
 
-/// Browser [`SystemEnvBackend`] & [`HostServiceHandler`] for [`SERVICE_SYSTEM_ENV`].
+/// Browser [`SystemEnvBackend`] for Direct-FFI and `ServiceSlots`.
 pub struct WebSystemEnv {
     theme: Mutex<ThemeSnapshot>,
     locale: Mutex<LocaleSnapshot>,
@@ -174,68 +176,57 @@ impl SystemEnvBackend for WebSystemEnv {
     }
 }
 
-impl HostServiceHandler for WebSystemEnv {
-    fn service_id(&self) -> u32 {
-        SERVICE_SYSTEM_ENV
-    }
-
-    fn handle(
-        &self,
-        method_id: u32,
-        _request_id: u64,
-        request: &[u8],
-        _done: &CompletionSink,
-    ) -> Result<HandlerReply, ServiceError> {
-        dispatch_host_service(self, method_id, request)
-    }
-
-    fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {
-        Some(pack_typed::<dyn SystemEnvBackend>(self))
-    }
-}
-
 /// Live browser `matchMedia` (color scheme, contrast, reduced motion, reduced transparency,
-/// re-arming DPR `resolution: <dpr>dppx`) and `languagechange` watcher pushing
-/// `SERVICE_SYSTEM_ENV` `Push` records into a [`CompletionSink`].
+/// re-arming DPR `resolution: <dpr>dppx`) and `languagechange` watcher emitting retained
+/// Direct-FFI `theme_changed`/`locale_changed` events or invoking a typed observer callback.
 pub struct WebThemeWatcher {
     watcher_id: u64,
     env: Arc<WebSystemEnv>,
-    sink: CompletionSink,
+    on_event: SystemEnvObserver,
 }
 
 impl WebThemeWatcher {
-    /// Installs live browser `matchMedia`, DPR, and `languagechange` listeners pushing updates
-    /// onto `sink`.
-    pub fn install(env: Arc<WebSystemEnv>, sink: CompletionSink) -> Self {
+    /// Installs live browser `matchMedia`, DPR, and `languagechange` listeners emitting retained
+    /// `theme_changed` / `locale_changed` events directly into `sink` (e.g. `DirectEventHub`).
+    pub fn install(env: Arc<WebSystemEnv>, sink: NveDirectEventSink) -> Self {
+        let on_event: SystemEnvObserver = Arc::new(move |ev| match ev {
+            SystemEnvEvent::ThemeChanged(theme) => {
+                let _ = emit_system_env_theme_changed(
+                    sink,
+                    SurfaceToken::NULL,
+                    RawThemeSnapshot::from(theme),
+                );
+            }
+            SystemEnvEvent::LocaleChanged(locale) => {
+                let _ = emit_system_env_locale_changed(sink, SurfaceToken::NULL, locale);
+            }
+        });
+        Self::install_observer(env, on_event)
+    }
+
+    /// Installs live browser `matchMedia`, DPR, and `languagechange` listeners delivering typed
+    /// [`SystemEnvEvent`]s directly to `on_event` (zero byte encoding).
+    pub fn install_observer(env: Arc<WebSystemEnv>, on_event: SystemEnvObserver) -> Self {
         let watcher_id = NEXT_WATCHER_ID.fetch_add(1, Ordering::Relaxed);
         #[cfg(target_arch = "wasm32")]
-        wasm_impl::install_watcher(watcher_id, Arc::clone(&env), sink.clone());
+        wasm_impl::install_watcher(watcher_id, Arc::clone(&env), Arc::clone(&on_event));
         Self {
             watcher_id,
             env,
-            sink,
+            on_event,
         }
     }
 
-    /// Pushes a `ThemeSnapshot` update through the watcher's [`CompletionSink`] as a canonical
-    /// `SERVICE_SYSTEM_ENV` `EVENT_THEME_CHANGED` `Push` record.
+    /// Updates the cached [`ThemeSnapshot`] and emits [`SystemEnvEvent::ThemeChanged`].
     pub fn notify_theme_change(&self, theme: ThemeSnapshot) {
         self.env.set_theme(theme);
-        self.sink.push_event(
-            SERVICE_SYSTEM_ENV,
-            EVENT_THEME_CHANGED,
-            theme.to_repr_c_bytes().to_vec(),
-        );
+        (self.on_event)(SystemEnvEvent::ThemeChanged(theme));
     }
 
-    /// Pushes a `LocaleSnapshot` update through the watcher's [`CompletionSink`] as a canonical
-    /// `SERVICE_SYSTEM_ENV` `EVENT_LOCALE_CHANGED` `Push` record.
+    /// Updates the cached [`LocaleSnapshot`] and emits [`SystemEnvEvent::LocaleChanged`].
     pub fn notify_locale_change(&self, locale: LocaleSnapshot) {
         self.env.set_locale(locale.clone());
-        if let Ok(payload) = encode_locale_changed_event(&locale) {
-            self.sink
-                .push_event(SERVICE_SYSTEM_ENV, EVENT_LOCALE_CHANGED, payload);
-        }
+        (self.on_event)(SystemEnvEvent::LocaleChanged(locale));
     }
 
     /// Returns raw live Rust and JS watcher slab counts WITHOUT triggering a hidden reap so leak

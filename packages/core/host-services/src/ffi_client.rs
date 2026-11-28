@@ -1,8 +1,10 @@
-//! Binary C-ABI client (`FfiHostServices`) backing `NVE_IFACE_HOST = 5`.
+//! Binary C-ABI client (`FfiHostServices`) backing lean `NVE_IFACE_HOST = 5`
+//! (`SERVICE_CHANNEL` / `SERVICE_WINDOW`).
 //!
-//! Uses a 4 KiB stack buffer fast-path on every `NveHostCallbacks::invoke` call, automatically
-//! retries once with an exact-sized heap buffer on `NVE_HOST_BUFFER_TOO_SMALL`, and resolves
-//! async requests and host events directly via [`RequestTable`] and [`TypedEventBus`].
+//! Performs single-shot 4 KiB stack-buffered `NveHostCallbacks::invoke` calls (returning
+//! `ServiceError::BufferTooSmall` if exceeded — variable-length OS capabilities belong on
+//! Direct-First `NveBytesSink` instead) and resolves async requests and host events via
+//! [`RequestTable`] and [`TypedEventBus`].
 
 use std::sync::{Arc, Mutex};
 
@@ -251,7 +253,7 @@ impl FfiHostServices {
             (cb, invoke_fn, request_id)
         };
 
-        match self.exec_invoke_with_retry(
+        match self.exec_invoke(
             cb.host_ctx,
             invoke_fn,
             service_id,
@@ -339,7 +341,7 @@ impl FfiHostServices {
         }
     }
 
-    fn exec_invoke_with_retry(
+    fn exec_invoke(
         &self,
         host_ctx: *mut std::ffi::c_void,
         invoke_fn: nve_abi::NveHostInvokeFn,
@@ -382,43 +384,7 @@ impl FfiHostServices {
             }
             NveHostStatus::Pending => Ok(InvokeResult::Pending { request_id }),
             NveHostStatus::BufferTooSmall => {
-                let required = out_len;
-                if required == 0 || required > FFI_MAX_RESPONSE_BYTES {
-                    return Err(ServiceError::BufferTooSmall { required });
-                }
-                let mut heap_buf = vec![0u8; required];
-                let mut retry_len: usize = 0;
-                // SAFETY: `invoke_fn` and `host_ctx` were supplied via `bind_host`; `req_slice`,
-                // `heap_buf`, and `retry_len` remain valid for the synchronous retry invocation.
-                let retry_status = unsafe {
-                    invoke_fn(
-                        host_ctx,
-                        service_id,
-                        method_id,
-                        request_id,
-                        req_slice,
-                        heap_buf.as_mut_ptr(),
-                        heap_buf.len(),
-                        &mut retry_len,
-                    )
-                };
-                match NveHostStatus::from_i32(retry_status) {
-                    NveHostStatus::Ok => {
-                        if retry_len > heap_buf.len() {
-                            return Err(ServiceError::InternalError(format!(
-                                "host reported retry out_len {retry_len} > heap cap {}",
-                                heap_buf.len()
-                            )));
-                        }
-                        heap_buf.truncate(retry_len);
-                        Ok(InvokeResult::Ready(ResponseBuf::from_vec(heap_buf)))
-                    }
-                    NveHostStatus::Pending => Ok(InvokeResult::Pending { request_id }),
-                    NveHostStatus::BufferTooSmall => Err(ServiceError::BufferTooSmall {
-                        required: retry_len,
-                    }),
-                    other => Err(ServiceError::from_status(other)),
-                }
+                Err(ServiceError::BufferTooSmall { required: out_len })
             }
             other => Err(ServiceError::from_status(other)),
         }
@@ -462,7 +428,7 @@ impl HostServiceProvider for FfiHostServices {
             }
             (cb, invoke_fn)
         };
-        let res = self.exec_invoke_with_retry(
+        let res = self.exec_invoke(
             cb.host_ctx,
             invoke_fn,
             service_id,
@@ -475,22 +441,6 @@ impl HostServiceProvider for FfiHostServices {
             let _ = guard.requests.remove_sync_slot(request_id);
         }
         res
-    }
-
-    fn invoke_with_transport_callback(
-        &self,
-        service_id: u32,
-        method_id: u32,
-        request: &[u8],
-        on_done: nve_codec::TransportDoneFn,
-    ) {
-        let _ = self.invoke_with_async_callback(
-            service_id,
-            method_id,
-            request,
-            AsyncCallback::Transport(on_done),
-            true,
-        );
     }
 
     fn channel_publish(
@@ -550,44 +500,5 @@ impl HostServiceProvider for FfiHostServices {
 
     fn cancel_pending(&self) -> usize {
         self.cancel_all_pending()
-    }
-}
-
-impl nve_codec::ByteTransport for FfiHostServices {
-    fn call_sync(
-        &self,
-        service_id: u32,
-        method_id: u32,
-        req: &[u8],
-        on_reply: &mut dyn FnMut(&[u8]),
-    ) -> Result<(), nve_codec::TransportError> {
-        match self.invoke_sync(service_id, method_id, req) {
-            Ok(resp) => {
-                on_reply(resp.as_slice());
-                Ok(())
-            }
-            Err(ServiceError::Pending { request_id }) => {
-                let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                let _ = guard.requests.remove_sync_slot(request_id);
-                Err(ServiceError::Pending { request_id }.into())
-            }
-            Err(err) => Err(err.into()),
-        }
-    }
-
-    fn call_async(
-        &self,
-        service_id: u32,
-        method_id: u32,
-        req: &[u8],
-        on_done: nve_codec::TransportDoneFn,
-    ) {
-        let _ = self.invoke_with_async_callback(
-            service_id,
-            method_id,
-            req,
-            AsyncCallback::Transport(on_done),
-            true,
-        );
     }
 }

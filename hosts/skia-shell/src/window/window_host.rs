@@ -495,21 +495,29 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             }
         }
         for sw in self.windows.values_mut() {
+            let mut window_dirty = sw.session.drain_direct_host_events();
             let owner_tag = sw.session.host_owner_tag();
             self.host_batch_builder.clear();
             if self.host_services.drain_batch_for_owner_into(owner_tag, &mut self.host_batch_builder) > 0
                 && sw.session.dispatch_host_batch(self.host_batch_builder.as_bytes())
             {
+                window_dirty = true;
+            }
+            if window_dirty {
                 any_handled = true;
                 Self::refresh_window_after_host_batch(sw);
             }
         }
         if let Some(primary) = self.primary_session.as_mut() {
+            let mut primary_dirty = primary.drain_direct_host_events();
             let owner_tag = primary.host_owner_tag();
             self.host_batch_builder.clear();
             if self.host_services.drain_batch_for_owner_into(owner_tag, &mut self.host_batch_builder) > 0
                 && primary.dispatch_host_batch(self.host_batch_builder.as_bytes())
             {
+                primary_dirty = true;
+            }
+            if primary_dirty {
                 any_handled = true;
                 let _ = primary.render_and_rasterize();
             }
@@ -591,33 +599,17 @@ impl<A: DesktopApp> Drop for DesktopWindowHost<A> {
 
 impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if !self.windows.is_empty() {
-            return;
-        }
-        let Some(session) = self.primary_session.take() else {
-            return;
-        };
+        if !self.windows.is_empty() { return; }
+        let Some(session) = self.primary_session.take() else { return; };
         let mut flags = WindowFlags::standard();
-        if self.exit_on_primary_close {
-            flags.set(WindowFlags::EXIT_ON_CLOSE, true);
-        }
-        let desc = WindowDescriptor::new(
-            self.options.title.clone(),
-            self.options.width,
-            self.options.height,
-        )
-        .with_flags(flags);
-        if let Err(err) = self.spawn_os_window(
-            event_loop,
-            self.options.surface_id,
-            SurfacePresentation::PrimaryWindow(desc),
-            session,
-        ) {
+        if self.exit_on_primary_close { flags.set(WindowFlags::EXIT_ON_CLOSE, true); }
+        let desc = WindowDescriptor::new(self.options.title.clone(), self.options.width, self.options.height)
+            .with_flags(flags);
+        if let Err(err) = self.spawn_os_window(event_loop, self.options.surface_id, SurfacePresentation::PrimaryWindow(desc), session) {
             eprintln!("[nve-skia-shell] failed to create primary window: {err}");
             event_loop.exit();
             return;
         }
-        // Pump initial async tasks spawned during mount and arm host wakers immediately.
         self.process_app_wakes();
     }
 

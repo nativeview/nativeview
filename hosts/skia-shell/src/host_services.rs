@@ -1,10 +1,10 @@
-//! Direct zero-serialization host-capability bridge for `hosts/skia-shell`.
+//! Direct-First Hybrid FFI & lean `NVE_IFACE_HOST = 5` host-capability bridge for `hosts/skia-shell`.
 //!
-//! Combines `nve_host_services::HostServiceRegistry` with modular OS capability handlers
-//! (`nve-clipboard`, `nve-filesystem`, `nve-secure-store`, `nve-linking`, `nve-system-env`,
-//! `nve-haptics`), direct typed [`WindowCommand`] submission
-//! ([`WindowServiceBackend`]), and zero-serialization [`TypedEventBus`] / [`SkiaHostEvent`]
-//! delivery for live theme, locale, and multi-window lifecycle updates.
+//! Registers all 6 OS capability modules (`nve-clipboard`, `nve-filesystem`, `nve-secure-store`,
+//! `nve-linking`, `nve-system-env`, `nve-haptics`) into [`nve_abi::DirectHostRegistry::global`]
+//! and single-binary [`ServiceSlots`], emits retained theme/locale events into
+//! [`nve_runtime::direct::DirectEventHub::global`] and [`TypedEventBus`], and keeps lean
+//! `NVE_IFACE_HOST = 5` strictly for [`SERVICE_WINDOW`] and `NveChannelBus`.
 
 use std::any::{Any, TypeId};
 use std::collections::{BTreeSet, VecDeque};
@@ -13,29 +13,26 @@ use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 use nve_abi::NveHostCallbacks;
-use nve_abi::{
-    NveHostEventBatchBuilder, METHOD_WINDOW_REQUEST_FRAME, METHOD_WINDOW_SET_INSPECTOR,
-    SERVICE_SYSTEM_ENV, SERVICE_WINDOW,
-};
-use nve_clipboard::NativeClipboard;
-use nve_filesystem::NativeFilesystem;
-use nve_haptics::NativeHaptics;
-#[cfg(test)]
-use nve_host_services::OversizedRetryCache;
+use nve_abi::{NveHostEventBatchBuilder, SurfaceToken};
+use nve_clipboard::{ClipboardBackend, NativeClipboard};
+use nve_filesystem::{FilesystemBackend, NativeFilesystem};
+use nve_haptics::{HapticsBackend, NativeHaptics};
 use nve_host_services::{
-    pack_typed, CompletionSink, HostEvent, HostServiceProvider, HostServiceRegistry, InvokeResult,
-    ServiceError, TypedEventBus,
+    pack_typed, HostServiceProvider, HostServiceRegistry, ServiceError, ServiceSlots,
+    TypedEventBus,
 };
 
 #[path = "host_services_ffi.rs"]
 mod ffi;
+use ffi::DirectOpsRegistrations;
 pub use ffi::SkiaSlotHostBinding;
 use nve_interop::{WindowCommand, WindowHandleId, WindowLifecycleEvent};
-use nve_linking::NativeLinking;
-use nve_secure_store::NativeSecureStore;
+use nve_linking::{LinkingBackend, NativeLinking};
+use nve_runtime::direct::nve_runtime_direct_event_sink;
+use nve_secure_store::{NativeSecureStore, SecureStoreBackend};
 use nve_system_env::{
-    dispatch_host_service as dispatch_system_env_host_service, ColorScheme, LocaleSnapshot,
-    NativeSystemEnv, SystemEnvBackend, SystemEnvBridge, SystemEnvClient, ThemeSnapshot,
+    emit_system_env_locale_changed, emit_system_env_theme_changed, ColorScheme, LocaleSnapshot,
+    NativeSystemEnv, RawThemeSnapshot, SystemEnvBackend, SystemEnvBridge, ThemeSnapshot,
 };
 use winit::event_loop::EventLoopProxy;
 use winit::window::Theme as WinitTheme;
@@ -163,17 +160,16 @@ type InspectorSink = Arc<dyn Fn(u64, Option<u8>) + Send + Sync>;
 /// remains valid and immovable across Tier-2 `cdylib` reloads and secondary window spawns.
 pub struct SkiaHostServices {
     inner: Arc<dyn HostServiceProvider>,
+    slots: ServiceSlots,
+    _direct_ops: DirectOpsRegistrations,
     typed_events: Arc<TypedEventBus>,
     window_backend: Arc<SkiaWindowBackend>,
     window_backend_typed: (TypeId, Arc<dyn Any + Send + Sync>),
     cached_env: Arc<SkiaSystemEnvBackend>,
-    cached_env_typed: (TypeId, Arc<dyn Any + Send + Sync>),
     wake_sink: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pending_app_wake: AtomicBool,
     inspector_sink: Mutex<Option<InspectorSink>>,
     pending_inspector: Mutex<Option<(u64, Option<u8>)>>,
-    #[cfg(test)]
-    retry_cache: OversizedRetryCache,
 }
 
 impl Drop for SkiaHostServices {
@@ -185,54 +181,119 @@ impl Drop for SkiaHostServices {
 }
 
 impl SkiaHostServices {
-    /// Creates a host service backed by live OS [`HostServiceRegistry`] with all Tier-1 native
-    /// capability modules registered, seeding retained typed theme and locale snapshots onto
-    /// the [`TypedEventBus`].
+    /// Creates a host service registering all 6 native OS capability modules into
+    /// `DirectHostRegistry::global()` + [`ServiceSlots`], seeding retained theme & locale
+    /// snapshots onto [`TypedEventBus`] and `DirectEventHub::global()`.
     pub fn new() -> Arc<Self> {
-        let native = Arc::new(HostServiceRegistry::new());
-        native.register(NativeClipboard::new());
-        native.register(NativeFilesystem::new());
-        native.register(NativeSecureStore::new());
-        native.register(NativeLinking::new());
-        native.register(NativeSystemEnv::new());
-        native.register(NativeHaptics::new());
-        Self::with_provider(native)
+        let native_env = NativeSystemEnv::new();
+        let initial_theme = native_env.get_theme().unwrap_or_default();
+        let initial_locale = native_env.get_locale().unwrap_or_default();
+        let cached_env = Arc::new(SkiaSystemEnvBackend {
+            theme: Mutex::new(initial_theme),
+            locale: Mutex::new(initial_locale),
+        });
+        let slots = ServiceSlots::builder()
+            .set::<dyn ClipboardBackend>(Arc::new(NativeClipboard::new()))
+            .set::<dyn FilesystemBackend>(Arc::new(NativeFilesystem::new()))
+            .set::<dyn SecureStoreBackend>(Arc::new(NativeSecureStore::new()))
+            .set::<dyn LinkingBackend>(Arc::new(NativeLinking::new()))
+            .set::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _)
+            .set::<dyn HapticsBackend>(Arc::new(NativeHaptics::new()))
+            .build();
+        Self::assemble(Arc::new(HostServiceRegistry::new()), slots, cached_env, true)
     }
 
-    /// Creates a host service backed by a custom [`HostServiceProvider`] (such as
-    /// `nve_host_services::MemoryHostServices` in tests).
+    /// Creates a host service with custom [`ServiceSlots`] (registered into
+    /// `DirectHostRegistry::global()`) and a custom lean [`HostServiceProvider`] for
+    /// `SERVICE_WINDOW` / `NveChannelBus`.
+    #[cfg(test)]
+    pub fn with_slots_and_provider(
+        slots: ServiceSlots,
+        inner: Arc<dyn HostServiceProvider>,
+    ) -> Arc<Self> {
+        let initial_theme = slots
+            .get::<dyn SystemEnvBackend>()
+            .and_then(|e| e.get_theme().ok())
+            .unwrap_or_default();
+        let initial_locale = slots
+            .get::<dyn SystemEnvBackend>()
+            .and_then(|e| e.get_locale().ok())
+            .unwrap_or_default();
+        let cached_env = Arc::new(SkiaSystemEnvBackend {
+            theme: Mutex::new(initial_theme),
+            locale: Mutex::new(initial_locale),
+        });
+        let slots = slots.with_override::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _);
+        Self::assemble(inner, slots, cached_env, true)
+    }
+
+    /// Creates a lean host service backed by a custom [`HostServiceProvider`] without registering
+    /// global Direct-FFI ops (ideal for isolated lean `NVE_IFACE_HOST = 5` unit tests).
+    #[cfg(test)]
     pub fn with_provider(inner: Arc<dyn HostServiceProvider>) -> Arc<Self> {
-        let env_client = SystemEnvClient::new(&*inner);
-        let initial_theme = env_client.get_theme().unwrap_or_default();
-        let initial_locale = env_client.get_locale().unwrap_or_default();
+        let cached_env = Arc::new(SkiaSystemEnvBackend {
+            theme: Mutex::new(ThemeSnapshot::default()),
+            locale: Mutex::new(LocaleSnapshot::default()),
+        });
+        let slots = ServiceSlots::builder()
+            .set::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _)
+            .build();
+        Self::assemble(inner, slots, cached_env, false)
+    }
+
+    fn assemble(
+        inner: Arc<dyn HostServiceProvider>,
+        slots: ServiceSlots,
+        cached_env: Arc<SkiaSystemEnvBackend>,
+        register_direct_ops: bool,
+    ) -> Arc<Self> {
+        let initial_theme = *cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
+        let initial_locale = cached_env
+            .locale
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
 
         let typed_events = Arc::new(TypedEventBus::new());
         SystemEnvBridge::publish_theme_snapshot(&typed_events, initial_theme);
         SystemEnvBridge::publish_locale_snapshot(&typed_events, initial_locale.clone());
 
-        let cached_env = Arc::new(SkiaSystemEnvBackend {
-            theme: Mutex::new(initial_theme),
-            locale: Mutex::new(initial_locale),
-        });
-        let cached_env_typed = pack_typed::<dyn SystemEnvBackend>(cached_env.clone());
+        let direct_ops = if register_direct_ops {
+            let sink = nve_runtime_direct_event_sink();
+            let _ = emit_system_env_theme_changed(
+                sink,
+                SurfaceToken::NULL,
+                RawThemeSnapshot::from(initial_theme),
+            );
+            let _ = emit_system_env_locale_changed(sink, SurfaceToken::NULL, initial_locale);
+            DirectOpsRegistrations::register_from_slots(&slots)
+        } else {
+            DirectOpsRegistrations::empty()
+        };
 
         let window_backend = Arc::new(SkiaWindowBackend::new());
         let window_backend_typed = pack_typed::<dyn WindowServiceBackend>(window_backend.clone());
 
         Arc::new(Self {
             inner,
+            slots,
+            _direct_ops: direct_ops,
             typed_events,
             window_backend,
             window_backend_typed,
             cached_env,
-            cached_env_typed,
             wake_sink: Mutex::new(None),
             pending_app_wake: AtomicBool::new(false),
             inspector_sink: Mutex::new(None),
             pending_inspector: Mutex::new(None),
-            #[cfg(test)]
-            retry_cache: OversizedRetryCache::new(),
         })
+    }
+
+    /// Lock-free single-binary [`ServiceSlots`] snapshot for in-process typed capability access.
+    #[cfg(test)]
+    #[inline]
+    pub fn slots(&self) -> &ServiceSlots {
+        &self.slots
     }
 
     /// Allocates an owner-scoped C-ABI binding for one [`crate::window::HotAppSlot`] generation.
@@ -430,7 +491,8 @@ impl SkiaHostServices {
     }
 
     /// Updates cached theme state from a live `winit` `ThemeChanged` event, publishes a retained
-    /// typed [`ThemeSnapshot`] onto [`TypedEventBus`], and returns the updated snapshot.
+    /// typed [`ThemeSnapshot`] onto [`TypedEventBus`] and `DirectEventHub::global()`, and returns
+    /// the updated snapshot.
     pub fn update_theme_from_winit(&self, theme: WinitTheme, scale_factor: f32) -> ThemeSnapshot {
         let updated = {
             let mut guard = self
@@ -443,11 +505,16 @@ impl SkiaHostServices {
             *guard
         };
         SystemEnvBridge::publish_theme_snapshot(&self.typed_events, updated);
+        let _ = emit_system_env_theme_changed(
+            nve_runtime_direct_event_sink(),
+            SurfaceToken::NULL,
+            RawThemeSnapshot::from(updated),
+        );
         updated
     }
 
     /// Updates `scale_factor_x100` on the cached theme snapshot if it changed, publishing the
-    /// typed snapshot onto [`TypedEventBus`] (notify-only; zero pull-queue accumulation).
+    /// retained snapshot onto [`TypedEventBus`] and `DirectEventHub::global()`.
     pub fn update_scale_factor(&self, scale_factor: f32) -> Option<ThemeSnapshot> {
         let next_x100 = scale_to_x100(scale_factor);
         let updated = {
@@ -463,10 +530,16 @@ impl SkiaHostServices {
             *guard
         };
         SystemEnvBridge::publish_theme_snapshot(&self.typed_events, updated);
+        let _ = emit_system_env_theme_changed(
+            nve_runtime_direct_event_sink(),
+            SurfaceToken::NULL,
+            RawThemeSnapshot::from(updated),
+        );
         Some(updated)
     }
 
-    /// Replaces the cached locale snapshot and publishes a retained typed [`LocaleSnapshot`].
+    /// Replaces the cached locale snapshot and publishes a retained [`LocaleSnapshot`] onto
+    /// [`TypedEventBus`] and `DirectEventHub::global()`.
     #[cfg(test)]
     pub fn update_locale(&self, locale: LocaleSnapshot) -> LocaleSnapshot {
         {
@@ -478,6 +551,11 @@ impl SkiaHostServices {
             *guard = locale.clone();
         }
         SystemEnvBridge::publish_locale_snapshot(&self.typed_events, locale.clone());
+        let _ = emit_system_env_locale_changed(
+            nve_runtime_direct_event_sink(),
+            SurfaceToken::NULL,
+            locale.clone(),
+        );
         locale
     }
 
@@ -513,119 +591,3 @@ impl SkiaHostServices {
     }
 }
 
-impl HostServiceProvider for SkiaHostServices {
-    fn invoke_raw_with_id(
-        &self,
-        service_id: u32,
-        method_id: u32,
-        request_id: u64,
-        request: &[u8],
-    ) -> Result<InvokeResult, ServiceError> {
-        self.invoke_raw_with_id_for_owner(0, service_id, method_id, request_id, request)
-    }
-
-    fn invoke_raw_with_id_for_owner(
-        &self,
-        owner_tag: u64,
-        service_id: u32,
-        method_id: u32,
-        request_id: u64,
-        request: &[u8],
-    ) -> Result<InvokeResult, ServiceError> {
-        if service_id == SERVICE_WINDOW {
-            if method_id == METHOD_WINDOW_REQUEST_FRAME {
-                self.request_frame_wake();
-                return Ok(InvokeResult::Ready(Vec::new().into()));
-            }
-            if method_id == METHOD_WINDOW_SET_INSPECTOR {
-                if request.len() > 1 {
-                    return Err(ServiceError::InvalidArg(
-                        "METHOD_WINDOW_SET_INSPECTOR expects 0 or 1 byte".to_owned(),
-                    ));
-                }
-                let bits = request.first().copied();
-                let sink = self
-                    .inspector_sink
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                if let Some(sink) = sink {
-                    sink(owner_tag, bits);
-                } else {
-                    *self
-                        .pending_inspector
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner()) = Some((owner_tag, bits));
-                }
-                return Ok(InvokeResult::Ready(Vec::new().into()));
-            }
-            return Err(ServiceError::Unsupported);
-        }
-        if service_id == SERVICE_SYSTEM_ENV {
-            return dispatch_system_env_host_service(&*self.cached_env, method_id, request).map(
-                |reply| match reply {
-                    nve_host_services::HandlerReply::Ready(buf) => InvokeResult::Ready(buf),
-                    nve_host_services::HandlerReply::Pending => {
-                        InvokeResult::Pending { request_id }
-                    }
-                },
-            );
-        }
-        self.inner
-            .invoke_raw_with_id_for_owner(owner_tag, service_id, method_id, request_id, request)
-    }
-
-    fn channel_publish(
-        &self,
-        channel_id: u32,
-        retain: bool,
-        payload: &[u8],
-    ) -> Result<(), ServiceError> {
-        self.inner.channel_publish(channel_id, retain, payload)
-    }
-
-    fn poll_host_events(&self) -> Vec<HostEvent> {
-        self.inner.poll_host_events()
-    }
-
-    fn typed_event_bus(&self) -> Option<&TypedEventBus> {
-        Some(&self.typed_events)
-    }
-
-    fn host_completion_sink(&self) -> Option<&CompletionSink> {
-        self.inner.host_completion_sink()
-    }
-
-    fn typed_service(
-        &self,
-        service_id: u32,
-        method_id: u32,
-        type_id: TypeId,
-    ) -> Option<Arc<dyn Any + Send + Sync>> {
-        if service_id == SERVICE_WINDOW {
-            return (self.window_backend_typed.0 == type_id)
-                .then(|| Arc::clone(&self.window_backend_typed.1));
-        }
-        if service_id == SERVICE_SYSTEM_ENV {
-            return (self.cached_env_typed.0 == type_id)
-                .then(|| Arc::clone(&self.cached_env_typed.1));
-        }
-        self.inner.typed_service(service_id, method_id, type_id)
-    }
-
-    fn take_async_response(&self, request_id: u64) -> Option<Result<Vec<u8>, ServiceError>> {
-        self.inner.take_async_response(request_id)
-    }
-
-    fn cancel_pending(&self) -> usize {
-        self.inner.cancel_pending()
-    }
-
-    fn discard_pending(&self) -> usize {
-        self.inner.discard_pending()
-    }
-
-    fn discard_pending_for_owner(&self, owner_tag: u64) -> usize {
-        self.inner.discard_pending_for_owner(owner_tag)
-    }
-}

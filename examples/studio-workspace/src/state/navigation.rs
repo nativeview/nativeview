@@ -209,8 +209,8 @@ impl WorkspaceState {
         true
     }
 
-    /// Pulls live theme and locale snapshots from [`StudioHostServices`] via
-    /// `nve_system_env::SystemEnvClient` and synchronizes them into [`TraitStore`].
+    /// Pulls live theme and locale snapshots from [`StudioHostServices`] via Direct-FFI or
+    /// `ServiceSlots` and synchronizes them into [`TraitStore`].
     pub fn sync_system_env(&mut self, services: &StudioHostServices) -> bool {
         let Ok(env) = services.fetch_system_env() else {
             return false;
@@ -218,7 +218,7 @@ impl WorkspaceState {
         self.apply_system_env(env)
     }
 
-    /// Copies the active document's Markdown export via `nve_clipboard::ClipboardClient` and records a
+    /// Copies the active document's Markdown export via Direct-FFI or `ServiceSlots` and records a
     /// non-intrusive status notice without mutating time-travel history.
     pub fn copy_active_doc_markdown(
         &mut self,
@@ -231,7 +231,7 @@ impl WorkspaceState {
         Ok(md)
     }
 
-    /// Copies the active deep-link route URL (`aether://studio/...`) via `nve_clipboard::ClipboardClient`.
+    /// Copies the active deep-link route URL (`aether://studio/...`) via Direct-FFI or `ServiceSlots`.
     pub fn copy_current_route_url(
         &mut self,
         services: &StudioHostServices,

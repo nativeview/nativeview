@@ -1,23 +1,118 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use nve_abi::SurfaceToken;
-use nve_filesystem::generated::FilesystemBackend as GeneratedFilesystemBackend;
+use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nve_abi::{NveModStatus, SurfaceToken};
+use nve_filesystem::generated::wire::{
+    dispatch_filesystem_wire, dispatch_filesystem_wire_async, WireFilesystemClient,
+};
+use nve_filesystem::generated::{
+    FilesystemAsyncBackend, FilesystemBackend as GeneratedFilesystemBackend,
+};
 use nve_filesystem::{
-    box_filesystem_backend_host_ops, dispatch_host_service, DirectFilesystemClient, FileFilter,
-    FilePickerOptions, FilesystemBackend, FilesystemClient, MemoryFilesystem, NativeFilesystem,
-    SaveFileOptions, StandardPathKind, METHOD_PICK_FILES, METHOD_SAVE_FILE, METHOD_STANDARD_PATH,
+    box_filesystem_backend_host_ops, DirectFilesystemClient, FileFilter, FilePickerOptions,
+    FilesystemBackend, MemoryFilesystem, NativeFilesystem, SaveFileOptions, StandardPathKind,
+    METHOD_PICK_FILES, METHOD_SAVE_FILE, METHOD_STANDARD_PATH, NVE_MOD_FILESYSTEM_SERVICE_ID,
 };
-use nve_host_services::{
-    FfiHostServices, HostCallbackBridge, HostServiceRegistry, MemoryHostServices, ServiceError,
-    ServiceSlotsBuilder,
-};
+use nve_host_services::{ServiceError, ServiceSlotsBuilder};
+
+struct GenAdapter(Arc<MemoryFilesystem>);
+
+impl GeneratedFilesystemBackend for GenAdapter {
+    fn standard_path(&self, kind: StandardPathKind) -> Result<String, NveModStatus> {
+        self.0.standard_path(kind).map_err(NveModStatus::from)
+    }
+}
+
+impl FilesystemAsyncBackend for GenAdapter {
+    fn pick_files(
+        &self,
+        opts: FilePickerOptions,
+        on_done: Box<dyn FnOnce(Result<Vec<String>, NveModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(self.0.pick_files(&opts).map_err(NveModStatus::from));
+        None
+    }
+
+    fn save_file(
+        &self,
+        opts: SaveFileOptions,
+        on_done: Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(self.0.save_file(&opts).map_err(NveModStatus::from));
+        None
+    }
+}
+
+struct DirectWireLoopback(GenAdapter);
+
+impl ByteTransport for DirectWireLoopback {
+    fn call_sync(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        req: &[u8],
+        on_reply: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), TransportError> {
+        if service_id != NVE_MOD_FILESYSTEM_SERVICE_ID.0 {
+            return Err(TransportError::Unsupported);
+        }
+        dispatch_filesystem_wire(&self.0, method_id, req, on_reply)
+    }
+
+    fn call_async(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        req: &[u8],
+        on_done: TransportDoneFn,
+    ) {
+        if service_id != NVE_MOD_FILESYSTEM_SERVICE_ID.0 {
+            on_done(Err(TransportError::Unsupported));
+            return;
+        }
+        dispatch_filesystem_wire_async(&self.0, method_id, req, on_done);
+    }
+}
+
+fn await_pick(
+    backend: &impl FilesystemAsyncBackend,
+    opts: FilePickerOptions,
+) -> Result<Vec<String>, NveModStatus> {
+    let slot = Arc::new(Mutex::new(None));
+    let slot_c = Arc::clone(&slot);
+    let _ = backend.pick_files(
+        opts,
+        Box::new(move |res| {
+            *slot_c.lock().unwrap() = Some(res);
+        }),
+    );
+    slot.lock().unwrap().take().expect("pick_files must complete")
+}
+
+fn await_save(
+    backend: &impl FilesystemAsyncBackend,
+    opts: SaveFileOptions,
+) -> Result<Option<String>, NveModStatus> {
+    let slot = Arc::new(Mutex::new(None));
+    let slot_c = Arc::clone(&slot);
+    let _ = backend.save_file(
+        opts,
+        Box::new(move |res| {
+            *slot_c.lock().unwrap() = Some(res);
+        }),
+    );
+    slot.lock().unwrap().take().expect("save_file must complete")
+}
 
 #[test]
-fn filesystem_memory_native_direct_c_abi_and_truncation_fuzz() {
+fn filesystem_memory_native_direct_c_abi_async_and_truncation_fuzz() {
     let fs_mem = Arc::new(MemoryFilesystem::new());
-    let host = MemoryHostServices::new().with_handler_arc(fs_mem.clone());
-    let client = FilesystemClient::new(&host);
 
+    // ServiceSlots single-binary dispatch.
+    let slots = ServiceSlotsBuilder::new()
+        .set::<dyn FilesystemBackend>(fs_mem.clone())
+        .build();
+    let handle = slots.get::<dyn FilesystemBackend>().expect("fs slot");
     for (kind, expected) in [
         (StandardPathKind::Data, "/mem/data"),
         (StandardPathKind::Cache, "/mem/cache"),
@@ -26,7 +121,7 @@ fn filesystem_memory_native_direct_c_abi_and_truncation_fuzz() {
         (StandardPathKind::Documents, "/mem/documents"),
         (StandardPathKind::Downloads, "/mem/downloads"),
     ] {
-        assert_eq!(client.standard_path(kind).unwrap(), expected);
+        assert_eq!(handle.standard_path(kind).unwrap(), expected);
     }
 
     let pick_opts = FilePickerOptions {
@@ -36,51 +131,23 @@ fn filesystem_memory_native_direct_c_abi_and_truncation_fuzz() {
         allow_multiple: true,
         pick_directories: false,
     };
-    assert_eq!(
-        client.pick_files(&pick_opts).unwrap(),
-        vec!["/mem/documents/sample.txt".to_string()]
-    );
-    fs_mem.set_pick_files_result(Err(ServiceError::Cancelled));
-    assert_eq!(client.pick_files(&pick_opts), Err(ServiceError::Cancelled));
-    fs_mem.set_pick_files_result(Ok(vec!["/mem/documents/sample.txt".into()]));
-
     let save_opts = SaveFileOptions {
         title: Some("Export Scene".into()),
         default_name: Some("scene.nve".into()),
         initial_dir: None,
         filters: vec![FileFilter::new("NVE Binary", ["nve"])],
     };
-    assert_eq!(
-        client.save_file(&save_opts).unwrap().as_deref(),
-        Some("/mem/documents/output.bin")
-    );
 
-    // Wire roundtrip across HostCallbackBridge + FfiHostServices.
-    let bridge = HostCallbackBridge::new(host);
-    let ffi = FfiHostServices::with_callbacks(bridge.callbacks());
-    let ffi_client = FilesystemClient::new(&ffi);
     assert_eq!(
-        ffi_client.standard_path(StandardPathKind::Cache).unwrap(),
-        "/mem/cache"
-    );
-    assert_eq!(
-        ffi_client.pick_files(&pick_opts).unwrap(),
+        handle.pick_files(&pick_opts).unwrap(),
         vec!["/mem/documents/sample.txt".to_string()]
     );
     assert_eq!(
-        ffi_client.save_file(&save_opts).unwrap().as_deref(),
+        handle.save_file(&save_opts).unwrap().as_deref(),
         Some("/mem/documents/output.bin")
     );
 
-    // ServiceSlots + Direct C-ABI host ops.
-    let slots = ServiceSlotsBuilder::new()
-        .set::<dyn FilesystemBackend>(fs_mem.clone())
-        .build();
-    let handle = slots.get::<dyn FilesystemBackend>().expect("fs slot");
-    assert_eq!(
-        handle.standard_path(StandardPathKind::Temp).unwrap(),
-        "/mem/tmp"
-    );
+    // Direct C-ABI host ops (sync standard_path + async pick_files / save_file).
     let owned_ops = box_filesystem_backend_host_ops(fs_mem.clone());
     let direct = DirectFilesystemClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
@@ -89,17 +156,37 @@ fn filesystem_memory_native_direct_c_abi_and_truncation_fuzz() {
         "/mem/config"
     );
     assert_eq!(
-        direct.pick_files(pick_opts.clone()).unwrap(),
+        await_pick(&direct, pick_opts.clone()).unwrap(),
+        vec!["/mem/documents/sample.txt".to_string()]
+    );
+    fs_mem.set_pick_files_result(Err(ServiceError::Cancelled));
+    assert_eq!(
+        await_pick(&direct, pick_opts.clone()),
+        Err(NveModStatus::Cancelled)
+    );
+    fs_mem.set_pick_files_result(Ok(vec!["/mem/documents/sample.txt".into()]));
+    assert_eq!(
+        await_save(&direct, save_opts.clone()).unwrap().as_deref(),
+        Some("/mem/documents/output.bin")
+    );
+
+    // Wire remote ByteTransport roundtrip (sync + async).
+    let wire = WireFilesystemClient::new(DirectWireLoopback(GenAdapter(fs_mem.clone())));
+    assert_eq!(
+        wire.standard_path(StandardPathKind::Cache).unwrap(),
+        "/mem/cache"
+    );
+    assert_eq!(
+        await_pick(&wire, pick_opts.clone()).unwrap(),
         vec!["/mem/documents/sample.txt".to_string()]
     );
     assert_eq!(
-        direct.save_file(save_opts.clone()).unwrap().as_deref(),
+        await_save(&wire, save_opts).unwrap().as_deref(),
         Some("/mem/documents/output.bin")
     );
 
     // Safe non-modal native standard paths.
-    let native = HostServiceRegistry::new().with_handler(NativeFilesystem::new());
-    let native_client = FilesystemClient::new(&native);
+    let native = NativeFilesystem::new();
     for kind in [
         StandardPathKind::Data,
         StandardPathKind::Cache,
@@ -108,10 +195,10 @@ fn filesystem_memory_native_direct_c_abi_and_truncation_fuzz() {
         StandardPathKind::Documents,
         StandardPathKind::Downloads,
     ] {
-        assert!(!native_client.standard_path(kind).unwrap().is_empty());
+        assert!(!native.standard_path(kind).unwrap().is_empty());
     }
 
-    // Prefix truncation + PRNG fuzz on generated wire codecs and dispatcher.
+    // Prefix truncation + PRNG fuzz on generated wire codecs and dispatchers.
     let valid_picker =
         nve_abi::codec::with_stack_writer::<512, _>(|w| pick_opts.encode_wire(w), |b| b.to_vec())
             .unwrap();
@@ -119,6 +206,7 @@ fn filesystem_memory_native_direct_c_abi_and_truncation_fuzz() {
         let mut r = nve_abi::codec::ByteReader::new(&valid_picker[..len]);
         assert!(FilePickerOptions::decode_wire(&mut r).is_err());
     }
+    let adapter = GenAdapter(fs_mem);
     let mut seed: u64 = 0xF11E_5757_5EED_0002;
     let mut next_u8 = || {
         seed ^= seed << 13;
@@ -129,13 +217,10 @@ fn filesystem_memory_native_direct_c_abi_and_truncation_fuzz() {
     for i in 0..512 {
         let len = i % 64;
         let buf: Vec<u8> = (0..len).map(|_| next_u8()).collect();
-        for method in [
-            METHOD_STANDARD_PATH,
-            METHOD_PICK_FILES,
-            METHOD_SAVE_FILE,
-            99,
-        ] {
-            let _ = dispatch_host_service(fs_mem.as_ref(), method, &buf);
+        let _ = dispatch_filesystem_wire(&adapter, METHOD_STANDARD_PATH, &buf, |_| {});
+        let _ = dispatch_filesystem_wire(&adapter, 99, &buf, |_| {});
+        for method in [METHOD_PICK_FILES, METHOD_SAVE_FILE, 99] {
+            dispatch_filesystem_wire_async(&adapter, method, &buf, Box::new(|_| {}));
         }
     }
 }

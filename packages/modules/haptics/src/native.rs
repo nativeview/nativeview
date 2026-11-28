@@ -1,16 +1,10 @@
 //! Zero-dependency native OS haptics backends (macOS `NSHapticFeedbackManager`, safe fallback).
 
-use std::any::{Any, TypeId};
-use std::sync::Arc;
+use nve_host_services::ServiceError;
 
-use nve_abi::SERVICE_HAPTICS;
-use nve_host_services::{
-    pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
-};
+use crate::{HapticsBackend, ImpactStyle, NotificationHaptic};
 
-use crate::{dispatch_host_service, HapticsBackend, ImpactStyle, NotificationHaptic};
-
-/// Native OS [`HostServiceHandler`] for [`SERVICE_HAPTICS`].
+/// Native OS [`HapticsBackend`] (macOS `NSHapticFeedbackManager`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NativeHaptics;
 
@@ -31,26 +25,6 @@ impl HapticsBackend for NativeHaptics {
 
     fn selection(&self) -> Result<(), ServiceError> {
         platform::selection()
-    }
-}
-
-impl HostServiceHandler for NativeHaptics {
-    fn service_id(&self) -> u32 {
-        SERVICE_HAPTICS
-    }
-
-    fn handle(
-        &self,
-        method_id: u32,
-        _request_id: u64,
-        request: &[u8],
-        _done: &CompletionSink,
-    ) -> Result<HandlerReply, ServiceError> {
-        dispatch_host_service(self, method_id, request)
-    }
-
-    fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {
-        Some(pack_typed::<dyn HapticsBackend>(self))
     }
 }
 

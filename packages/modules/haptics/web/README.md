@@ -1,6 +1,6 @@
 # `nve-haptics-web`
 
-Thin browser `wasm32` leaf provider for `SERVICE_HAPTICS` (`0x0016`) implementing `nve_host_services::HostServiceHandler`.
+Thin browser `wasm32` leaf provider for `nve-haptics` implementing `HapticsBackend`.
 
 ## Key Public API
 

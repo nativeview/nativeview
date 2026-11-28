@@ -1,26 +1,38 @@
 //! Thin `hosts/web-shell` composition wiring `nve-clipboard-web`, `nve-system-env-web`,
-//! `nve-linking-web`, `nve-haptics-web`, and `NveChannelBus` through [`HostCallbackBridge`]
-//! (`NVE_IFACE_HOST = 5`) with microtask-deferred `NveHostEventBatch` flushing backed by
-//! `nve_backend_web::microtask`.
+//! `nve-linking-web`, and `nve-haptics-web` through Direct-First Hybrid FFI
+//! (`NVE_IFACE_DIRECT_HOST = 6` + [`ServiceSlots`]), while keeping lean [`HostCallbackBridge`]
+//! (`NVE_IFACE_HOST = 5`) strictly for `SERVICE_WINDOW` (`METHOD_WINDOW_SET_INSPECTOR`) and
+//! `NveChannelBus`, with microtask-deferred draining backed by `nve_backend_web::microtask`.
 
 use std::any::{Any, TypeId};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
+use nve_abi::{
+    NveDirectEventSink, NveDirectHostEnv, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW,
+};
+use nve_clipboard::ClipboardBackend;
 use nve_clipboard_web::WebClipboard;
+use nve_haptics::HapticsBackend;
 use nve_haptics_web::WebHaptics;
 use nve_host_services::{
     CompletionSink, HostCallbackBridge, HostEvent, HostServiceProvider, HostServiceRegistry,
-    InvokeResult, ServiceError, TypedEventBus,
+    InvokeResult, ServiceError, ServiceSlots, TypedEventBus,
 };
 use nve_interop::NveChannelBus;
+use nve_linking::LinkingBackend;
 use nve_linking_web::WebLinking;
+use nve_system_env::SystemEnvBackend;
 use nve_system_env_web::{WebSystemEnv, WebThemeWatcher};
 
-/// Composite browser host-capability service bound to web-hosted NVE apps via
-/// [`HostCallbackBridge<Arc<WebHostServices>>`] (`NVE_IFACE_HOST = 5`).
+use crate::host_direct::{WebDirectCompletion, WebDirectEvent, WebDirectState};
+
+/// Composite browser host-capability service bound to web-hosted NVE apps via Direct-First
+/// `NVE_IFACE_DIRECT_HOST = 6` + [`ServiceSlots`] and lean `NVE_IFACE_HOST = 5` (`SERVICE_WINDOW`
+/// / `SERVICE_CHANNEL`).
 pub struct WebHostServices {
     registry: HostServiceRegistry,
+    direct: Arc<WebDirectState>,
+    slots: ServiceSlots,
     clipboard: Arc<WebClipboard>,
     system_env: Arc<WebSystemEnv>,
     pending_inspector: Mutex<Option<Option<u8>>>,
@@ -29,7 +41,7 @@ pub struct WebHostServices {
 
 impl WebHostServices {
     /// Constructs a live browser [`WebHostServices`] registering clipboard, system-env,
-    /// linking, haptics, and `NveChannelBus`.
+    /// linking, haptics (Direct-FFI + `ServiceSlots`), and `NveChannelBus`.
     pub fn new() -> Arc<Self> {
         Self::with_components(Arc::new(WebClipboard::new()), Arc::new(WebSystemEnv::new()))
     }
@@ -41,12 +53,24 @@ impl WebHostServices {
 
     fn with_components(clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
         let registry = HostServiceRegistry::new();
-        registry.register_arc(clipboard.clone());
-        registry.register_arc(system_env.clone());
-        registry.register(WebLinking::new());
-        registry.register(WebHaptics::new());
+        let linking = Arc::new(WebLinking::new());
+        let haptics = Arc::new(WebHaptics::new());
+        let direct = WebDirectState::new(
+            Arc::clone(&clipboard),
+            Arc::clone(&system_env),
+            Arc::clone(&linking),
+            Arc::clone(&haptics),
+        );
+        let slots = ServiceSlots::builder()
+            .set::<dyn ClipboardBackend>(Arc::clone(&clipboard) as Arc<dyn ClipboardBackend>)
+            .set::<dyn SystemEnvBackend>(Arc::clone(&system_env) as Arc<dyn SystemEnvBackend>)
+            .set::<dyn LinkingBackend>(linking as Arc<dyn LinkingBackend>)
+            .set::<dyn HapticsBackend>(haptics as Arc<dyn HapticsBackend>)
+            .build();
         Arc::new(Self {
             registry,
+            direct,
+            slots,
             clipboard,
             system_env,
             pending_inspector: Mutex::new(None),
@@ -54,9 +78,39 @@ impl WebHostServices {
         })
     }
 
-    /// Builds a pinned C-ABI [`HostCallbackBridge`] backed by this `Arc<WebHostServices>`.
+    /// Builds a pinned lean C-ABI [`HostCallbackBridge`] (`NVE_IFACE_HOST = 5`) backed by this
+    /// `Arc<WebHostServices>`.
     pub fn into_bridge(self: &Arc<Self>) -> HostCallbackBridge<Arc<Self>> {
         HostCallbackBridge::new(Arc::clone(self))
+    }
+
+    /// Returns the Direct-First `NveDirectHostEnv` (`NVE_IFACE_DIRECT_HOST = 6`) for this host.
+    pub fn direct_env(&self) -> NveDirectHostEnv {
+        self.direct.direct_env()
+    }
+
+    /// Returns the Direct-First event sink routing typed events into this host's queue.
+    pub fn direct_event_sink(&self) -> NveDirectEventSink {
+        self.direct.event_sink()
+    }
+
+    /// Returns the single-binary typed [`ServiceSlots`] snapshot for in-process callers.
+    pub fn service_slots(&self) -> &ServiceSlots {
+        &self.slots
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn direct_state(&self) -> &Arc<WebDirectState> {
+        &self.direct
+    }
+
+    pub(crate) fn drain_direct_into(
+        &self,
+        completions_out: &mut Vec<WebDirectCompletion>,
+        events_out: &mut Vec<WebDirectEvent>,
+    ) -> usize {
+        WebClipboard::reap_settled_closures();
+        self.direct.drain_into(completions_out, events_out)
     }
 
     pub fn clipboard(&self) -> &Arc<WebClipboard> {
@@ -75,24 +129,23 @@ impl WebHostServices {
         self.registry.completion_sink()
     }
 
-    /// Installs a live [`WebThemeWatcher`] feeding `SERVICE_SYSTEM_ENV` `Push` records into
-    /// this service's [`CompletionSink`].
+    /// Installs a live [`WebThemeWatcher`] emitting retained Direct-FFI `theme_changed` /
+    /// `locale_changed` events into this host's [`NveDirectEventSink`].
     pub fn install_theme_watcher(&self) -> WebThemeWatcher {
-        WebThemeWatcher::install(
-            Arc::clone(&self.system_env),
-            self.registry.completion_sink().clone(),
-        )
+        WebThemeWatcher::install(Arc::clone(&self.system_env), self.direct.event_sink())
     }
 
-    /// Cancels all in-flight async requests and drops pending browser Promise closures.
+    /// Cancels all in-flight Direct-FFI & lean `NVE_IFACE_HOST = 5` async requests and drops
+    /// pending browser Promise closures.
     pub fn cancel_pending(&self) -> usize {
-        let cancelled = self.registry.cancel_pending();
+        let direct_cancelled = self.direct.cancel_pending();
+        let legacy_cancelled = self.registry.cancel_pending();
         self.clipboard.cancel_pending();
-        cancelled
+        direct_cancelled + legacy_cancelled
     }
 
-    /// Drains all queued async `Response`, `Push`, and `Channel` records into a canonical
-    /// `NveHostEventBatch` (`NVHB` v1) byte buffer.
+    /// Drains all queued lean `NVE_IFACE_HOST = 5` (`SERVICE_WINDOW` / `SERVICE_CHANNEL`) records
+    /// into a canonical `NveHostEventBatch` (`NVHB` v1) byte buffer.
     pub fn drain_host_event_batch(&self) -> Option<Vec<u8>> {
         WebClipboard::reap_settled_closures();
         self.registry.drain_host_event_batch()
@@ -210,22 +263,25 @@ impl HostServiceProvider for WebHostServices {
     }
 
     fn discard_pending(&self) -> usize {
+        let direct_cancelled = self.direct.cancel_pending();
         let discarded = self.registry.discard_pending();
         self.clipboard.cancel_pending();
-        discarded
+        direct_cancelled + discarded
     }
 
     fn discard_pending_for_owner(&self, owner_tag: u64) -> usize {
-        let discarded = self.registry.discard_pending_for_owner(owner_tag);
-        self.clipboard.cancel_pending_for_owner(owner_tag);
-        discarded
+        self.registry.discard_pending_for_owner(owner_tag)
     }
 }
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod wasm_drain {
     use std::cell::{Cell, RefCell};
+    #[cfg(feature = "dev")]
+    use std::collections::HashMap;
     use std::rc::{Rc, Weak};
+    #[cfg(feature = "dev")]
+    use std::sync::Mutex;
     use std::sync::Arc;
 
     use nve_abi::NveHostEventBatchBuilder;
@@ -237,6 +293,7 @@ pub(crate) mod wasm_drain {
     use nve_system_env_web::WebThemeWatcher;
 
     use super::WebHostServices;
+    use crate::host_direct::{WebDirectCompletion, WebDirectEvent};
     use crate::session::WebAppSession;
 
     /// Microtask retries before yielding to macrotasks when `WebAppSession` is momentarily borrowed.
@@ -245,6 +302,8 @@ pub(crate) mod wasm_drain {
     const MAX_BORROW_RETRIES: u8 = 16;
 
     type WakeTrampoline = Box<dyn Fn(bool)>;
+    #[cfg(feature = "dev")]
+    type ProbeResultsMap = Arc<Mutex<HashMap<u64, Result<Option<String>, nve_abi::NveModStatus>>>>;
 
     thread_local! {
         static WAKE_TRAMPOLINES: RefCell<Vec<(usize, WakeTrampoline)>> =
@@ -261,12 +320,16 @@ pub(crate) mod wasm_drain {
         )
     }
 
-    /// Owns the live browser theme watcher, reusable batch builder, and microtask drain guard for
-    /// a mounted surface.
+    /// Owns the live browser theme watcher, reusable batch/direct scratch buffers, and microtask
+    /// drain guard for a mounted surface.
     pub(crate) struct WebHostRuntimeGuard {
         services: Arc<WebHostServices>,
         _theme_watcher: WebThemeWatcher,
         active: Rc<Cell<bool>>,
+        #[cfg(feature = "dev")]
+        probe_async: Arc<nve_abi::LocalAsyncTable>,
+        #[cfg(feature = "dev")]
+        probe_results: ProbeResultsMap,
     }
 
     impl WebHostRuntimeGuard {
@@ -277,12 +340,17 @@ pub(crate) mod wasm_drain {
 
         #[cfg(feature = "dev")]
         pub(crate) fn debug_start_clipboard_read(&self) -> u64 {
-            use nve_host_services::{HostServiceProvider, InvokeResult};
-            match self
-                .services
-                .invoke_raw(nve_abi::SERVICE_CLIPBOARD, 1, &[])
-            {
-                Ok(InvokeResult::Pending { request_id }) => request_id,
+            use nve_clipboard::{ClipboardAsyncBackend, DirectClipboardClient};
+            let env = self.services.direct_env();
+            // SAFETY: `self.services` stays alive for the lifetime of this guard and the
+            // Direct-FFI client is dropped before returning.
+            let Some(client) =
+                (unsafe { DirectClipboardClient::from_env(env, Arc::clone(&self.probe_async)) })
+            else {
+                return 0;
+            };
+            match client.read_text_async(Box::new(|_| {})) {
+                Some(req_id) if self.services.direct_state().in_flight_count() > 0 => req_id,
                 _ => 0,
             }
         }
@@ -295,49 +363,73 @@ pub(crate) mod wasm_drain {
         /// Starts a clipboard read without letting `wasm_drain` consume it, or returns sync text.
         #[cfg(feature = "dev")]
         pub(crate) fn debug_clipboard_read_probe(&self) -> String {
-            use nve_clipboard_web::decode_read_text_wire_reply;
-            use nve_host_services::{HostServiceProvider, InvokeResult};
-            match self
-                .services
-                .invoke_raw(nve_abi::SERVICE_CLIPBOARD, 1, &[])
-            {
-                Ok(InvokeResult::Ready(bytes)) => match decode_read_text_wire_reply(&bytes) {
-                    Ok(Some(t)) => format!("sync:{t}"),
-                    Ok(None) => "sync-none".to_owned(),
-                    Err(e) => format!("decode-err:{e}"),
+            use nve_abi::NveModStatus;
+            use nve_clipboard::ClipboardAsyncBackend;
+
+            let sync_res: Arc<Mutex<Option<Result<Option<String>, NveModStatus>>>> =
+                Arc::new(Mutex::new(None));
+            let tok_slot: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
+            let sync_cb = Arc::clone(&sync_res);
+            let tok_cb = Arc::clone(&tok_slot);
+            let results_cb = Arc::clone(&self.probe_results);
+
+            let token = ClipboardAsyncBackend::read_text_async(
+                self.services.clipboard().as_ref(),
+                Box::new(move |res| {
+                    if let Some(tok) = *tok_cb.lock().unwrap_or_else(|e| e.into_inner()) {
+                        results_cb
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(tok, res);
+                    } else {
+                        *sync_cb.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+                    }
+                }),
+            );
+            match token {
+                None => match sync_res.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    Some(Ok(Some(t))) => format!("sync:{t}"),
+                    Some(Ok(None)) | None => "sync-none".to_owned(),
+                    Some(Err(st)) => format!("err:{}", st.as_i32()),
                 },
-                Ok(InvokeResult::Pending { request_id }) => {
+                Some(tok) => {
+                    *tok_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(tok);
+                    if let Some(already) = sync_res.lock().unwrap_or_else(|e| e.into_inner()).take()
+                    {
+                        self.probe_results
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(tok, already);
+                    }
                     // Pause auto-drain so the E2E probe can inspect the resolved status directly.
                     self.active.set(false);
-                    format!("pending:{request_id}")
+                    format!("pending:{tok}")
                 }
-                Err(err) => format!("err:{}", err.to_status().as_i32()),
             }
         }
 
         #[cfg(feature = "dev")]
         pub(crate) fn debug_take_clipboard_result(&self, request_id: u64) -> String {
-            use nve_clipboard_web::decode_read_text_wire_reply;
             match self
-                .services
-                .completion_sink()
-                .take_completed_response(request_id)
+                .probe_results
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&request_id)
             {
                 None => "none".to_owned(),
-                Some(Ok(bytes)) => match decode_read_text_wire_reply(&bytes) {
-                    Ok(Some(t)) => format!("ok:{t}"),
-                    Ok(None) => "ok-none".to_owned(),
-                    Err(e) => format!("decode-err:{e}"),
-                },
-                Some(Err(err)) => format!("err:{}", err.to_status().as_i32()),
+                Some(Ok(Some(t))) => format!("ok:{t}"),
+                Some(Ok(None)) => "ok-none".to_owned(),
+                Some(Err(st)) => format!("err:{}", st.as_i32()),
             }
         }
 
         #[cfg(feature = "dev")]
         pub(crate) fn debug_arm_reentrant_unmount_on_ready(&self, surface_id: nve_abi::SurfaceId) {
-            self.services.completion_sink().set_on_ready(Some(Arc::new(move || {
-                crate::wasm_api::teardown_surface_reentrant(surface_id);
-            })));
+            self.services
+                .direct_state()
+                .set_on_ready(Some(Arc::new(move || {
+                    crate::wasm_api::teardown_surface_reentrant(surface_id);
+                })));
         }
 
         pub(crate) fn install(
@@ -350,6 +442,10 @@ pub(crate) mod wasm_drain {
             let batch_builder = Rc::new(RefCell::new(NveHostEventBatchBuilder::with_capacity(
                 1024,
             )));
+            let direct_completions = Rc::new(RefCell::new(Vec::<WebDirectCompletion>::with_capacity(
+                16,
+            )));
+            let direct_events = Rc::new(RefCell::new(Vec::<WebDirectEvent>::with_capacity(16)));
             let theme_watcher = services.install_theme_watcher();
             let owner_key = Arc::as_ptr(&services) as usize;
 
@@ -358,6 +454,8 @@ pub(crate) mod wasm_drain {
             let retries_for_wake = Rc::clone(&borrow_retries);
             let services_for_wake = Arc::clone(&services);
             let builder_for_wake = Rc::clone(&batch_builder);
+            let comps_for_wake = Rc::clone(&direct_completions);
+            let events_for_wake = Rc::clone(&direct_events);
 
             let schedule_drain = move |use_macrotask: bool| {
                 if !active_for_wake.get() || scheduled_for_wake.replace(true) {
@@ -368,6 +466,8 @@ pub(crate) mod wasm_drain {
                 let retries_inner = Rc::clone(&retries_for_wake);
                 let services_inner = Arc::clone(&services_for_wake);
                 let builder_inner = Rc::clone(&builder_for_wake);
+                let comps_inner = Rc::clone(&comps_for_wake);
+                let events_inner = Rc::clone(&events_for_wake);
                 let session_inner = session.clone();
                 let run = move || {
                     scheduled_inner.set(false);
@@ -402,7 +502,20 @@ pub(crate) mod wasm_drain {
                                 let _ = guard.dispatch_host_events(builder.as_bytes());
                             }
                             drop(builder);
-                            if services_inner.completion_sink().queued_count() > 0 {
+
+                            let mut comps = comps_inner.borrow_mut();
+                            let mut evs = events_inner.borrow_mut();
+                            comps.clear();
+                            evs.clear();
+                            if services_inner.drain_direct_into(&mut comps, &mut evs) > 0 {
+                                let _ = guard.dispatch_direct_items(&comps, &evs);
+                            }
+                            drop(evs);
+                            drop(comps);
+
+                            if services_inner.completion_sink().queued_count() > 0
+                                || services_inner.direct_state().has_queued()
+                            {
                                 invoke_wake_trampoline(owner_key, false);
                             }
                         }
@@ -428,6 +541,9 @@ pub(crate) mod wasm_drain {
                 guard.retain(|(k, _)| *k != owner_key);
                 guard.push((owner_key, Box::new(schedule_drain)));
             });
+            services.direct_state().set_on_ready(Some(Arc::new(move || {
+                invoke_wake_trampoline(owner_key, false);
+            })));
             services.completion_sink().set_on_ready(Some(Arc::new(move || {
                 invoke_wake_trampoline(owner_key, false);
             })));
@@ -439,6 +555,10 @@ pub(crate) mod wasm_drain {
                 services,
                 _theme_watcher: theme_watcher,
                 active,
+                #[cfg(feature = "dev")]
+                probe_async: Arc::new(nve_abi::LocalAsyncTable::new()),
+                #[cfg(feature = "dev")]
+                probe_results: Arc::new(Mutex::new(HashMap::new())),
             }
         }
     }
@@ -447,6 +567,7 @@ pub(crate) mod wasm_drain {
         fn drop(&mut self) {
             self.active.set(false);
             let owner_key = Arc::as_ptr(&self.services) as usize;
+            self.services.direct_state().set_on_ready(None);
             self.services.completion_sink().set_on_ready(None);
             self.services.set_inspector_wake(None);
             WAKE_TRAMPOLINES.with(|list| {

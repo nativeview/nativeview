@@ -1,8 +1,8 @@
-//! Clipboard capability (`SERVICE_CLIPBOARD = 0x0010`) backed by `spec/clipboard.nve.rs`.
+//! Clipboard capability (`NVE_MOD_CLIPBOARD_SERVICE_ID`) backed by `spec/clipboard.nve.rs`.
 //!
 //! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
 //! (`SLOT_CLIPBOARD`), wire-free Direct-First C-ABI ops ([`NveModClipboardHostOps`] /
-//! [`DirectClipboardClient`]), and zero-waste generated wire dispatch over `NVE_IFACE_HOST = 5`.
+//! [`DirectClipboardClient`]), and generated `ByteTransport` remote forwarding (`generated::wire`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -11,29 +11,24 @@ pub mod generated {
 }
 pub mod native;
 
-use std::any::{Any, TypeId};
 use std::sync::{Arc, Mutex};
 
 pub use generated::{
-    box_clipboard_host_ops, DirectClipboardClient, NveModClipboardHostOps,
+    box_clipboard_host_ops, ClipboardAsyncBackend, DirectClipboardClient, NveModClipboardHostOps,
     NVE_MOD_CLIPBOARD_SCHEMA_HASH, NVE_MOD_CLIPBOARD_SERVICE_ID,
 };
-pub use nve_abi::SERVICE_CLIPBOARD;
 use nve_abi::{NveModStatus, OwnedHostOps};
-use nve_host_services::{
-    dispatch_wire_to_reply, pack_typed, resolve_typed, CompletionSink, HandlerReply,
-    HostServiceByteTransport, HostServiceHandler, HostServiceProvider, ServiceError, ServiceSlot,
-    ServiceSlotId, SLOT_CLIPBOARD,
-};
+use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_CLIPBOARD};
 
 pub use native::NativeClipboard;
 
 pub const METHOD_READ_TEXT: u32 = generated::NVE_MOD_CLIPBOARD_METHOD_READ_TEXT;
+pub const METHOD_READ_TEXT_ASYNC: u32 = generated::NVE_MOD_CLIPBOARD_METHOD_READ_TEXT_ASYNC;
 pub const METHOD_WRITE_TEXT: u32 = generated::NVE_MOD_CLIPBOARD_METHOD_WRITE_TEXT;
 pub const METHOD_HAS_TEXT: u32 = generated::NVE_MOD_CLIPBOARD_METHOD_HAS_TEXT;
 pub const METHOD_CLEAR: u32 = generated::NVE_MOD_CLIPBOARD_METHOD_CLEAR;
 
-/// Direct zero-serialization in-process backend trait for [`SERVICE_CLIPBOARD`].
+/// Direct zero-serialization in-process backend trait for clipboard operations.
 pub trait ClipboardBackend: Send + Sync {
     fn read_text(&self) -> Result<Option<String>, ServiceError>;
     fn write_text(&self, text: &str) -> Result<(), ServiceError>;
@@ -43,30 +38,6 @@ pub trait ClipboardBackend: Send + Sync {
 
 impl ServiceSlot for dyn ClipboardBackend {
     const SLOT: ServiceSlotId = SLOT_CLIPBOARD;
-}
-
-struct WireAdapter<'a, B: ClipboardBackend + ?Sized>(&'a B);
-
-impl<B: ClipboardBackend + ?Sized> generated::ClipboardBackend for WireAdapter<'_, B> {
-    #[inline]
-    fn read_text(&self) -> Result<Option<String>, NveModStatus> {
-        self.0.read_text().map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn write_text(&self, text: &str) -> Result<(), NveModStatus> {
-        self.0.write_text(text).map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn has_text(&self) -> Result<bool, NveModStatus> {
-        self.0.has_text().map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn clear(&self) -> Result<(), NveModStatus> {
-        self.0.clear().map_err(NveModStatus::from)
-    }
 }
 
 struct OwnedBackendAdapter<B: ClipboardBackend + ?Sized>(Arc<B>);
@@ -93,112 +64,26 @@ impl<B: ClipboardBackend + ?Sized> generated::ClipboardBackend for OwnedBackendA
     }
 }
 
-/// Boxes any [`ClipboardBackend`] into a Direct-First C-ABI [`NveModClipboardHostOps`] table.
+impl<B: ClipboardBackend + ?Sized> generated::ClipboardAsyncBackend for OwnedBackendAdapter<B> {
+    #[inline]
+    fn read_text_async(
+        &self,
+        on_done: Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(self.0.read_text().map_err(NveModStatus::from));
+        None
+    }
+}
+
+/// Boxes any synchronous [`ClipboardBackend`] into a Direct-First C-ABI
+/// [`NveModClipboardHostOps`] table (`read_text_async` completes inline with zero thread spawn).
 pub fn box_clipboard_backend_host_ops<B: ClipboardBackend + 'static>(
     backend: Arc<B>,
 ) -> OwnedHostOps<NveModClipboardHostOps> {
     box_clipboard_host_ops(Arc::new(OwnedBackendAdapter(backend)))
 }
 
-/// Dispatches a `SERVICE_CLIPBOARD` binary request via the generated zero-waste wire dispatcher,
-/// keeping replies `<= 4096` bytes inline with zero heap allocation.
-#[inline]
-pub fn dispatch_host_service<B: ClipboardBackend + ?Sized>(
-    backend: &B,
-    method_id: u32,
-    request: &[u8],
-) -> Result<HandlerReply, ServiceError> {
-    dispatch_wire_to_reply(|on_reply| {
-        generated::wire::dispatch_clipboard_wire(&WireAdapter(backend), method_id, request, on_reply)
-    })
-}
-
-/// Encodes an async `read_text` reply payload using the canonical `OptRawStr` zero-waste wire
-/// framing (`[0]` for `None`, `[1, utf8...]` for `Some`) in a single allocation.
-#[inline]
-pub fn encode_read_text_wire_reply(text: Option<&str>) -> Result<Vec<u8>, ServiceError> {
-    Ok(nve_abi::codec::encode_opt_raw_str(text))
-}
-
-/// Decodes a `read_text` reply payload using the canonical `OptRawStr` wire decoder, preserving
-/// exact [`nve_abi::codec::CodecError`] diagnostics (`Truncated`, `TrailingBytes`, `InvalidUtf8`,
-/// `BadBool`).
-#[inline]
-pub fn decode_read_text_wire_reply(bytes: &[u8]) -> Result<Option<String>, ServiceError> {
-    nve_abi::codec::decode_opt_raw_str(bytes).map_err(ServiceError::from)
-}
-
-/// Typed ergonomic client for system clipboard operations.
-///
-/// Uses zero-serialization direct [`ClipboardBackend`] calls for in-process Rust providers
-/// (`MemoryHostServices`, `HostServiceRegistry`, `SkiaHostServices`) and falls back seamlessly
-/// to the generated zero-waste wire client on `FfiHostServices`.
-#[derive(Debug, Clone, Copy)]
-pub struct ClipboardClient<'a, P: HostServiceProvider + ?Sized> {
-    provider: &'a P,
-}
-
-impl<'a, P: HostServiceProvider + ?Sized> ClipboardClient<'a, P> {
-    pub const fn new(provider: &'a P) -> Self {
-        Self { provider }
-    }
-
-    pub fn read_text(&self) -> Result<Option<String>, ServiceError> {
-        use generated::ClipboardBackend as _;
-        if let Some(b) =
-            resolve_typed::<dyn ClipboardBackend>(self.provider, SERVICE_CLIPBOARD, METHOD_READ_TEXT)
-        {
-            return b.read_text();
-        }
-        let wire =
-            generated::wire::WireClipboardClient::new(HostServiceByteTransport::new(self.provider));
-        let res = wire.read_text();
-        wire.into_inner().finish(res)
-    }
-
-    pub fn write_text(&self, text: &str) -> Result<(), ServiceError> {
-        use generated::ClipboardBackend as _;
-        if let Some(b) = resolve_typed::<dyn ClipboardBackend>(
-            self.provider,
-            SERVICE_CLIPBOARD,
-            METHOD_WRITE_TEXT,
-        ) {
-            return b.write_text(text);
-        }
-        let wire =
-            generated::wire::WireClipboardClient::new(HostServiceByteTransport::new(self.provider));
-        let res = wire.write_text(text);
-        wire.into_inner().finish(res)
-    }
-
-    pub fn has_text(&self) -> Result<bool, ServiceError> {
-        use generated::ClipboardBackend as _;
-        if let Some(b) =
-            resolve_typed::<dyn ClipboardBackend>(self.provider, SERVICE_CLIPBOARD, METHOD_HAS_TEXT)
-        {
-            return b.has_text();
-        }
-        let wire =
-            generated::wire::WireClipboardClient::new(HostServiceByteTransport::new(self.provider));
-        let res = wire.has_text();
-        wire.into_inner().finish(res)
-    }
-
-    pub fn clear(&self) -> Result<(), ServiceError> {
-        use generated::ClipboardBackend as _;
-        if let Some(b) =
-            resolve_typed::<dyn ClipboardBackend>(self.provider, SERVICE_CLIPBOARD, METHOD_CLEAR)
-        {
-            return b.clear();
-        }
-        let wire =
-            generated::wire::WireClipboardClient::new(HostServiceByteTransport::new(self.provider));
-        let res = wire.clear();
-        wire.into_inner().finish(res)
-    }
-}
-
-/// Deterministic in-memory [`ClipboardBackend`] & [`HostServiceHandler`] for [`SERVICE_CLIPBOARD`].
+/// Deterministic in-memory [`ClipboardBackend`] for tests and headless environments.
 #[derive(Debug, Default)]
 pub struct MemoryClipboard {
     text: Mutex<Option<String>>,
@@ -243,22 +128,3 @@ impl ClipboardBackend for MemoryClipboard {
     }
 }
 
-impl HostServiceHandler for MemoryClipboard {
-    fn service_id(&self) -> u32 {
-        SERVICE_CLIPBOARD
-    }
-
-    fn handle(
-        &self,
-        method_id: u32,
-        _request_id: u64,
-        request: &[u8],
-        _done: &CompletionSink,
-    ) -> Result<HandlerReply, ServiceError> {
-        dispatch_host_service(self, method_id, request)
-    }
-
-    fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {
-        Some(pack_typed::<dyn ClipboardBackend>(self))
-    }
-}

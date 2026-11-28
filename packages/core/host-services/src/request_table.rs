@@ -6,11 +6,10 @@ use std::collections::BTreeMap;
 use crate::error::ServiceError;
 use crate::provider::ResponseBuf;
 
-/// Type-erased async completion callback avoiding double-boxing and `ResponseBuf::Inline` heap
-/// copies when delivering replies through [`nve_codec::ByteTransport::call_async`].
+/// Owned async completion callback invoked at most once when a pending `NVE_IFACE_HOST = 5`
+/// request settles or cancels.
 pub(crate) enum AsyncCallback {
     Owned(Box<dyn FnOnce(Result<Vec<u8>, ServiceError>) + Send + 'static>),
-    Transport(nve_codec::TransportDoneFn),
 }
 
 impl AsyncCallback {
@@ -18,10 +17,6 @@ impl AsyncCallback {
     pub(crate) fn invoke_vec(self, res: Result<Vec<u8>, ServiceError>) {
         match self {
             Self::Owned(cb) => cb(res),
-            Self::Transport(cb) => match res {
-                Ok(bytes) => cb(Ok(&bytes)),
-                Err(err) => cb(Err(err.into())),
-            },
         }
     }
 
@@ -29,10 +24,6 @@ impl AsyncCallback {
     pub(crate) fn invoke_buf(self, res: Result<ResponseBuf, ServiceError>) {
         match self {
             Self::Owned(cb) => cb(res.map(ResponseBuf::into_vec)),
-            Self::Transport(cb) => match res {
-                Ok(buf) => cb(Ok(buf.as_slice())),
-                Err(err) => cb(Err(err.into())),
-            },
         }
     }
 
@@ -40,7 +31,6 @@ impl AsyncCallback {
     pub(crate) fn invoke_err(self, err: ServiceError) {
         match self {
             Self::Owned(cb) => cb(Err(err)),
-            Self::Transport(cb) => cb(Err(err.into())),
         }
     }
 }

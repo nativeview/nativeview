@@ -9,9 +9,10 @@ mod staging;
 use std::path::{Path, PathBuf};
 
 use nve_abi::{
-    NveAppHandle, NveBufferSlice, NveComponentApi, NveDevApi, NveGestureDisposition, NveHostApi,
-    NveHostCallbacks, NveIntrinsicSize, NveLayoutApi, NveMapEntry, NveSizeConstraints,
-    NveSurfaceApi, SurfaceId, ValidatedEvents, NVE_IFACE_COMPONENT, NVE_IFACE_DEV, NVE_IFACE_HOST,
+    slab_ptr, HostServiceId, NveAppHandle, NveBufferSlice, NveComponentApi, NveDevApi,
+    NveDirectHostApi, NveDirectHostEnv, NveGestureDisposition, NveHostApi, NveHostCallbacks,
+    NveIntrinsicSize, NveLayoutApi, NveMapEntry, NveSizeConstraints, NveSurfaceApi, SurfaceId,
+    ValidatedEvents, NVE_IFACE_COMPONENT, NVE_IFACE_DEV, NVE_IFACE_DIRECT_HOST, NVE_IFACE_HOST,
     NVE_IFACE_LAYOUT, NVE_IFACE_SURFACE,
 };
 
@@ -57,7 +58,9 @@ pub struct HotAppInstance {
     component: Option<NveComponentApi>,
     dev: Option<NveDevApi>,
     host: Option<NveHostApi>,
+    direct_host: Option<NveDirectHostApi>,
     bound_host: Option<NveHostCallbacks>,
+    bound_direct_host: Option<NveDirectHostEnv>,
     handle: NveAppHandle,
     surface_id: SurfaceId,
     generation: u64,
@@ -79,7 +82,7 @@ impl HotAppInstance {
         // SAFETY: `get_iface` returns static, properly aligned NVE C-ABI vtable pointers (or null)
         // that remain valid while `staged` keeps the dylib loaded; `surface.create` / `restore_state`
         // obey the NVE surface/dev C ABI contract.
-        let (surface, layout, component, dev, host, handle) = unsafe {
+        let (surface, layout, component, dev, host, direct_host, handle) = unsafe {
             let surface_ptr = get_iface(NVE_IFACE_SURFACE) as *const NveSurfaceApi;
             if surface_ptr.is_null() {
                 return Err(LoaderError::MissingSurfaceInterface);
@@ -98,6 +101,9 @@ impl HotAppInstance {
             let host_ptr = get_iface(NVE_IFACE_HOST) as *const NveHostApi;
             let host = (!host_ptr.is_null()).then(|| *host_ptr);
 
+            let direct_host_ptr = get_iface(NVE_IFACE_DIRECT_HOST) as *const NveDirectHostApi;
+            let direct_host = (!direct_host_ptr.is_null()).then(|| *direct_host_ptr);
+
             let handle = (surface.create)(surface_id);
             if handle.is_null() {
                 return Err(LoaderError::NullHandle);
@@ -107,7 +113,7 @@ impl HotAppInstance {
             {
                 (dev_api.restore_state)(handle, NveBufferSlice::from_slice(state));
             }
-            (surface, layout, component, dev, host, handle)
+            (surface, layout, component, dev, host, direct_host, handle)
         };
 
         Ok(Self {
@@ -117,7 +123,9 @@ impl HotAppInstance {
             component,
             dev,
             host,
+            direct_host,
             bound_host: None,
+            bound_direct_host: None,
             handle,
             surface_id,
             generation,
@@ -251,6 +259,76 @@ impl HotAppInstance {
         }
     }
 
+    /// Returns `true` if the loaded module exports `NVE_IFACE_DIRECT_HOST = 6`.
+    pub fn has_direct_host_interface(&self) -> bool {
+        self.direct_host.is_some()
+    }
+
+    /// Binds (or unbinds when `None`) the non-reloaded Direct-First host environment via
+    /// `NVE_IFACE_DIRECT_HOST = 6`. Returns `true` if the loaded module exposes `NveDirectHostApi`.
+    pub fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) -> bool {
+        self.bound_direct_host = env;
+        match self.direct_host {
+            Some(api) => {
+                let ptr = env
+                    .as_ref()
+                    .map_or(std::ptr::null(), |e| e as *const NveDirectHostEnv);
+                // SAFETY: `self.handle` is live and `ptr` is null or points to the valid `NveDirectHostEnv`.
+                unsafe { (api.bind_direct_host)(self.handle, ptr) };
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Dispatches one completed direct-FFI async reply on the owner thread via
+    /// `NveDirectHostApi::dispatch_direct_completion`.
+    pub fn dispatch_direct_completion(
+        &mut self,
+        local_req_id: u64,
+        status: i32,
+        payload: &[u8],
+    ) -> bool {
+        match self.direct_host {
+            // SAFETY: `self.handle` is live and `payload` stays borrowed for this synchronous FFI call.
+            Some(api) => unsafe {
+                (api.dispatch_direct_completion)(
+                    self.handle,
+                    local_req_id,
+                    status,
+                    slab_ptr(payload),
+                    payload.len(),
+                ) != 0
+            },
+            None => false,
+        }
+    }
+
+    /// Dispatches one direct-FFI push event on the owner thread via
+    /// `NveDirectHostApi::dispatch_direct_event`.
+    pub fn dispatch_direct_event(
+        &mut self,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        payload: &[u8],
+    ) -> bool {
+        match self.direct_host {
+            // SAFETY: `self.handle` is live and `payload` stays borrowed for this synchronous FFI call.
+            Some(api) => unsafe {
+                (api.dispatch_direct_event)(
+                    self.handle,
+                    service_id,
+                    event_id,
+                    flags,
+                    slab_ptr(payload),
+                    payload.len(),
+                ) != 0
+            },
+            None => false,
+        }
+    }
+
     /// Transactionally hot-swaps this live instance to a freshly compiled dylib while preserving
     /// app state.
     ///
@@ -260,7 +338,8 @@ impl HotAppInstance {
     /// the existing instance. If any step fails, `self` stays 100% alive and untouched.
     pub fn reload(&mut self, new_dylib_path: &Path) -> Result<ReloadOutcome, LoaderError> {
         let bound_host = self.bound_host;
-        self.reload_with_host(new_dylib_path, bound_host)
+        let bound_direct = self.bound_direct_host;
+        self.reload_with_hosts(new_dylib_path, bound_host, bound_direct)
     }
 
     /// Transactional reload binding `next_host` onto the candidate dylib **once** before swapping
@@ -271,6 +350,18 @@ impl HotAppInstance {
         new_dylib_path: &Path,
         next_host: Option<NveHostCallbacks>,
     ) -> Result<ReloadOutcome, LoaderError> {
+        let bound_direct = self.bound_direct_host;
+        self.reload_with_hosts(new_dylib_path, next_host, bound_direct)
+    }
+
+    /// Transactional reload binding both `next_host` (`NVE_IFACE_HOST = 5`) and `next_direct`
+    /// (`NVE_IFACE_DIRECT_HOST = 6`) onto the candidate dylib once before swapping out old gen.
+    pub fn reload_with_hosts(
+        &mut self,
+        new_dylib_path: &Path,
+        next_host: Option<NveHostCallbacks>,
+        next_direct: Option<NveDirectHostEnv>,
+    ) -> Result<ReloadOutcome, LoaderError> {
         let surface_id = self.surface_id;
         let next_gen = self.generation + 1;
         let (candidate, preserved_state_bytes) = {
@@ -279,7 +370,14 @@ impl HotAppInstance {
             let prior = (!saved.is_empty()).then_some(saved);
             (Self::load(new_dylib_path, surface_id, next_gen, prior)?, len)
         };
-        Ok(self.commit_reloaded_candidate(candidate, next_host, preserved_state_bytes, || {}))
+        Ok(self.commit_reloaded_candidate(
+            candidate,
+            next_host,
+            next_direct,
+            preserved_state_bytes,
+            || {},
+            || {},
+        ))
     }
 
     /// Transactional reload using caller-captured `prior_state` (avoiding redundant double
@@ -292,16 +390,50 @@ impl HotAppInstance {
         prior_state: Option<&[u8]>,
         on_old_unbound: impl FnOnce(),
     ) -> Result<ReloadOutcome, LoaderError> {
+        let next_direct = self.bound_direct_host;
+        self.reload_with_hosts_and_state(
+            new_dylib_path,
+            next_host,
+            next_direct,
+            prior_state,
+            || {},
+            on_old_unbound,
+        )
+    }
+
+    /// Full transactional reload binding both lean `next_host` and `next_direct` onto the candidate
+    /// dylib once, invoking `on_old_direct_deactivate` (deactivating old `DirectSurfaceBinding` and
+    /// cancelling in-flight direct async calls) strictly BEFORE `old.bind_direct_host(None)`,
+    /// invoking `on_old_unbound` strictly AFTER unbinding and BEFORE `old`'s `destroy` + `dlclose`.
+    pub fn reload_with_hosts_and_state(
+        &mut self,
+        new_dylib_path: &Path,
+        next_host: Option<NveHostCallbacks>,
+        next_direct: Option<NveDirectHostEnv>,
+        prior_state: Option<&[u8]>,
+        on_old_direct_deactivate: impl FnOnce(),
+        on_old_unbound: impl FnOnce(),
+    ) -> Result<ReloadOutcome, LoaderError> {
         let len = prior_state.map_or(0, <[u8]>::len);
-        let candidate = Self::load(new_dylib_path, self.surface_id, self.generation + 1, prior_state)?;
-        Ok(self.commit_reloaded_candidate(candidate, next_host, len, on_old_unbound))
+        let candidate =
+            Self::load(new_dylib_path, self.surface_id, self.generation + 1, prior_state)?;
+        Ok(self.commit_reloaded_candidate(
+            candidate,
+            next_host,
+            next_direct,
+            len,
+            on_old_direct_deactivate,
+            on_old_unbound,
+        ))
     }
 
     fn commit_reloaded_candidate(
         &mut self,
         mut candidate: Self,
         next_host: Option<NveHostCallbacks>,
+        next_direct: Option<NveDirectHostEnv>,
         preserved_state_bytes: usize,
+        on_old_direct_deactivate: impl FnOnce(),
         on_old_unbound: impl FnOnce(),
     ) -> ReloadOutcome {
         let previous_generation = self.generation;
@@ -309,7 +441,14 @@ impl HotAppInstance {
         if let Some(cb) = next_host {
             candidate.bind_host(Some(cb));
         }
+        if let Some(env) = next_direct {
+            candidate.bind_direct_host(Some(env));
+        }
         let mut old = std::mem::replace(self, candidate);
+        on_old_direct_deactivate();
+        if old.bound_direct_host.is_some() {
+            let _ = old.bind_direct_host(None);
+        }
         if old.bound_host.is_some() {
             let _ = old.bind_host(None);
         }
@@ -326,6 +465,9 @@ impl HotAppInstance {
 impl Drop for HotAppInstance {
     fn drop(&mut self) {
         if !self.handle.is_null() {
+            if self.bound_direct_host.is_some() {
+                let _ = self.bind_direct_host(None);
+            }
             if self.bound_host.is_some() {
                 let _ = self.bind_host(None);
             }

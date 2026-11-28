@@ -15,8 +15,11 @@ crate-type = ["rlib"]
 # (or `app-kitchen-sink`): exactly one app, no hot reload, pairing, popups or scene mirror.
 default = ["app-studio", "app-kitchen-sink", "dev", "multi-window"]
 web-host-services = [
+    "dep:nve-clipboard",
     "dep:nve-clipboard-web",
+    "dep:nve-haptics",
     "dep:nve-haptics-web",
+    "dep:nve-linking",
     "dep:nve-linking-web",
     "dep:nve-system-env-web",
 ]
@@ -63,10 +66,13 @@ nve-web-html-web = { workspace = true }
 nve-engine = { workspace = true }
 nve-dioxus = { workspace = true }
 nve-backend-web = { workspace = true }
+nve-clipboard = { workspace = true, optional = true }
 nve-clipboard-web = { workspace = true, optional = true }
+nve-haptics = { workspace = true, optional = true }
 nve-haptics-web = { workspace = true, optional = true }
 nve-host-services = { workspace = true }
 nve-interop = { workspace = true }
+nve-linking = { workspace = true, optional = true }
 nve-linking-web = { workspace = true, optional = true }
 nve-system-env-web = { workspace = true, optional = true }
 nve-wire-core = { workspace = true }

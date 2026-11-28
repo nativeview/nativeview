@@ -1,37 +1,178 @@
-//! Owner-scoped C-ABI binding (`SkiaSlotHostBinding`) and panic-safe `extern "C"` trampolines
-//! for [`SkiaHostServices`].
+//! Lean owner-scoped `NVE_IFACE_HOST = 5` binding (`SkiaSlotHostBinding`) and RAII
+//! `DirectHostRegistry` registrations (`DirectOpsRegistrations`) for [`SkiaHostServices`].
 
+use std::any::{Any, TypeId};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use nve_abi::{NveBufferSlice, NveHostCallbacks, NveHostStatus};
+use nve_abi::{
+    NveBufferSlice, NveHostCallbacks, NveHostStatus, OwnedHostOps, METHOD_WINDOW_REQUEST_FRAME,
+    METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW,
+};
+use nve_clipboard::{box_clipboard_backend_host_ops, ClipboardBackend, NveModClipboardHostOps};
+use nve_filesystem::{
+    box_filesystem_backend_host_ops, FilePickerOptions, FilesystemBackend, NveModFilesystemHostOps,
+    SaveFileOptions, StandardPathKind,
+};
+use nve_haptics::{
+    box_haptics_backend_host_ops, HapticsBackend, ImpactStyle, NotificationHaptic,
+    NveModHapticsHostOps,
+};
 use nve_host_services::{
-    dispatch_ffi_channel_publish, dispatch_ffi_invoke_with_cache, HostEvent, HostServiceProvider,
-    InvokeResult, OversizedRetryCache, ServiceError,
+    dispatch_ffi_channel_publish, dispatch_ffi_invoke, CompletionSink, HostEvent,
+    HostServiceProvider, InvokeResult, ServiceError, ServiceSlots, TypedEventBus,
+};
+use nve_linking::{box_linking_backend_host_ops, LinkingBackend, NveModLinkingHostOps};
+use nve_secure_store::{
+    box_secure_store_backend_host_ops, NveModSecureStoreHostOps, SecureStoreBackend,
+};
+use nve_system_env::{
+    box_system_env_backend_host_ops, LocaleSnapshot, NveModSystemEnvHostOps, SystemEnvBackend,
+    ThemeSnapshot,
 };
 
 use super::SkiaHostServices;
 
 static NEXT_SLOT_OWNER_TAG: AtomicU64 = AtomicU64::new(1);
 
-/// Per-window / per-generation C-ABI binding tagging all `Pending` host calls with a unique
-/// `owner_tag` so sibling windows and transactional Tier-2 reloads never cancel or misdeliver
-/// each other's in-flight requests.
+struct DynClipboard(Arc<dyn ClipboardBackend>);
+impl ClipboardBackend for DynClipboard {
+    fn read_text(&self) -> Result<Option<String>, ServiceError> { self.0.read_text() }
+    fn write_text(&self, text: &str) -> Result<(), ServiceError> { self.0.write_text(text) }
+    fn has_text(&self) -> Result<bool, ServiceError> { self.0.has_text() }
+    fn clear(&self) -> Result<(), ServiceError> { self.0.clear() }
+}
+
+struct DynFilesystem(Arc<dyn FilesystemBackend>);
+impl FilesystemBackend for DynFilesystem {
+    fn pick_files(&self, opts: &FilePickerOptions) -> Result<Vec<String>, ServiceError> {
+        self.0.pick_files(opts)
+    }
+    fn save_file(&self, opts: &SaveFileOptions) -> Result<Option<String>, ServiceError> {
+        self.0.save_file(opts)
+    }
+    fn standard_path(&self, kind: StandardPathKind) -> Result<String, ServiceError> {
+        self.0.standard_path(kind)
+    }
+}
+
+struct DynSecureStore(Arc<dyn SecureStoreBackend>);
+impl SecureStoreBackend for DynSecureStore {
+    fn get(&self, service: &str, key: &str) -> Result<Option<Vec<u8>>, ServiceError> {
+        self.0.get(service, key)
+    }
+    fn set(&self, service: &str, key: &str, value: &[u8]) -> Result<(), ServiceError> {
+        self.0.set(service, key, value)
+    }
+    fn delete(&self, service: &str, key: &str) -> Result<bool, ServiceError> {
+        self.0.delete(service, key)
+    }
+}
+
+struct DynLinking(Arc<dyn LinkingBackend>);
+impl LinkingBackend for DynLinking {
+    fn open_url(&self, url: &str) -> Result<(), ServiceError> { self.0.open_url(url) }
+    fn can_open_url(&self, url: &str) -> Result<bool, ServiceError> { self.0.can_open_url(url) }
+    fn initial_url(&self) -> Result<Option<String>, ServiceError> { self.0.initial_url() }
+}
+
+struct DynSystemEnv(Arc<dyn SystemEnvBackend>);
+impl SystemEnvBackend for DynSystemEnv {
+    fn get_theme(&self) -> Result<ThemeSnapshot, ServiceError> { self.0.get_theme() }
+    fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError> { self.0.get_locale() }
+}
+
+struct DynHaptics(Arc<dyn HapticsBackend>);
+impl HapticsBackend for DynHaptics {
+    fn impact(&self, style: ImpactStyle) -> Result<(), ServiceError> { self.0.impact(style) }
+    fn notification(&self, kind: NotificationHaptic) -> Result<(), ServiceError> {
+        self.0.notification(kind)
+    }
+    fn selection(&self) -> Result<(), ServiceError> { self.0.selection() }
+}
+
+fn register_owned<T>(ops: OwnedHostOps<T>) -> OwnedHostOps<T> {
+    let _ = ops.register_global();
+    ops
+}
+
+/// Owns the Direct-First C-ABI `NveMod<Name>HostOps` tables registered in
+/// [`nve_abi::DirectHostRegistry::global`] for a [`SkiaHostServices`] instance and unregisters
+/// them safely (`unregister_global` / refcount-drained) on `Drop`.
+pub(super) struct DirectOpsRegistrations {
+    clipboard: Option<OwnedHostOps<NveModClipboardHostOps>>,
+    filesystem: Option<OwnedHostOps<NveModFilesystemHostOps>>,
+    secure_store: Option<OwnedHostOps<NveModSecureStoreHostOps>>,
+    linking: Option<OwnedHostOps<NveModLinkingHostOps>>,
+    system_env: Option<OwnedHostOps<NveModSystemEnvHostOps>>,
+    haptics: Option<OwnedHostOps<NveModHapticsHostOps>>,
+}
+
+impl DirectOpsRegistrations {
+    pub(super) fn empty() -> Self {
+        Self {
+            clipboard: None,
+            filesystem: None,
+            secure_store: None,
+            linking: None,
+            system_env: None,
+            haptics: None,
+        }
+    }
+
+    pub(super) fn register_from_slots(slots: &ServiceSlots) -> Self {
+        let clipboard = slots
+            .get_arc::<dyn ClipboardBackend>()
+            .map(|b| register_owned(box_clipboard_backend_host_ops(Arc::new(DynClipboard(b)))));
+        let filesystem = slots
+            .get_arc::<dyn FilesystemBackend>()
+            .map(|b| register_owned(box_filesystem_backend_host_ops(Arc::new(DynFilesystem(b)))));
+        let secure_store = slots
+            .get_arc::<dyn SecureStoreBackend>()
+            .map(|b| register_owned(box_secure_store_backend_host_ops(Arc::new(DynSecureStore(b)))));
+        let linking = slots
+            .get_arc::<dyn LinkingBackend>()
+            .map(|b| register_owned(box_linking_backend_host_ops(Arc::new(DynLinking(b)))));
+        let system_env = slots
+            .get_arc::<dyn SystemEnvBackend>()
+            .map(|b| register_owned(box_system_env_backend_host_ops(Arc::new(DynSystemEnv(b)))));
+        let haptics = slots
+            .get_arc::<dyn HapticsBackend>()
+            .map(|b| register_owned(box_haptics_backend_host_ops(Arc::new(DynHaptics(b)))));
+        Self {
+            clipboard,
+            filesystem,
+            secure_store,
+            linking,
+            system_env,
+            haptics,
+        }
+    }
+}
+
+impl Drop for DirectOpsRegistrations {
+    fn drop(&mut self) {
+        if let Some(ops) = &self.clipboard { ops.unregister_global(); }
+        if let Some(ops) = &self.filesystem { ops.unregister_global(); }
+        if let Some(ops) = &self.secure_store { ops.unregister_global(); }
+        if let Some(ops) = &self.linking { ops.unregister_global(); }
+        if let Some(ops) = &self.system_env { ops.unregister_global(); }
+        if let Some(ops) = &self.haptics { ops.unregister_global(); }
+    }
+}
+
+/// Per-window / per-generation lean `NVE_IFACE_HOST = 5` binding tagging all `Pending` calls
+/// with a unique `owner_tag` so sibling windows and reloads remain strictly isolated.
 pub struct SkiaSlotHostBinding {
     host: Arc<SkiaHostServices>,
     owner_tag: u64,
-    retry_cache: OversizedRetryCache,
 }
 
 impl SkiaSlotHostBinding {
     pub(super) fn new(host: Arc<SkiaHostServices>) -> Arc<Self> {
         let owner_tag = NEXT_SLOT_OWNER_TAG.fetch_add(1, Ordering::Relaxed).max(1);
-        Arc::new(Self {
-            host,
-            owner_tag,
-            retry_cache: OversizedRetryCache::new(),
-        })
+        Arc::new(Self { host, owner_tag })
     }
 
     #[inline]
@@ -103,10 +244,8 @@ unsafe extern "C" fn skia_host_invoke(
         return NveHostStatus::InvalidArg.as_i32();
     }
     // SAFETY: `host_ctx` is a pinned `Arc<SkiaHostServices>` pointer from `SkiaHostServices::callbacks`.
-    let svc = unsafe { &*(host_ctx as *const SkiaHostServices) };
-    // SAFETY: `host_ctx` and C-ABI buffers satisfy `dispatch_ffi_invoke_with_cache`.
     unsafe {
-        dispatch_ffi_invoke_with_cache::<SkiaHostServices>(
+        dispatch_ffi_invoke::<SkiaHostServices>(
             host_ctx,
             service_id,
             method_id,
@@ -115,7 +254,6 @@ unsafe extern "C" fn skia_host_invoke(
             out_buf,
             out_cap,
             out_len,
-            Some(&svc.retry_cache),
         )
     }
 }
@@ -145,10 +283,8 @@ unsafe extern "C" fn skia_slot_invoke(
         return NveHostStatus::InvalidArg.as_i32();
     }
     // SAFETY: `host_ctx` is a pinned `Arc<SkiaSlotHostBinding>` pointer from `SkiaSlotHostBinding::callbacks`.
-    let binding = unsafe { &*(host_ctx as *const SkiaSlotHostBinding) };
-    // SAFETY: `host_ctx` and C-ABI buffers satisfy `dispatch_ffi_invoke_with_cache`.
     unsafe {
-        dispatch_ffi_invoke_with_cache::<SkiaSlotHostBinding>(
+        dispatch_ffi_invoke::<SkiaSlotHostBinding>(
             host_ctx,
             service_id,
             method_id,
@@ -157,7 +293,6 @@ unsafe extern "C" fn skia_slot_invoke(
             out_buf,
             out_cap,
             out_len,
-            Some(&binding.retry_cache),
         )
     }
 }
@@ -171,5 +306,108 @@ unsafe extern "C" fn skia_slot_channel_publish(
     // SAFETY: `host_ctx` is a pinned `Arc<SkiaSlotHostBinding>` pointer from `SkiaSlotHostBinding::callbacks`.
     unsafe {
         dispatch_ffi_channel_publish::<SkiaSlotHostBinding>(host_ctx, channel_id, flags, payload)
+    }
+}
+
+impl HostServiceProvider for SkiaHostServices {
+    fn invoke_raw_with_id(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        request_id: u64,
+        request: &[u8],
+    ) -> Result<InvokeResult, ServiceError> {
+        self.invoke_raw_with_id_for_owner(0, service_id, method_id, request_id, request)
+    }
+
+    fn invoke_raw_with_id_for_owner(
+        &self,
+        owner_tag: u64,
+        service_id: u32,
+        method_id: u32,
+        request_id: u64,
+        request: &[u8],
+    ) -> Result<InvokeResult, ServiceError> {
+        if service_id == SERVICE_WINDOW {
+            if method_id == METHOD_WINDOW_REQUEST_FRAME {
+                self.request_frame_wake();
+                return Ok(InvokeResult::Ready(Vec::new().into()));
+            }
+            if method_id == METHOD_WINDOW_SET_INSPECTOR {
+                if request.len() > 1 {
+                    return Err(ServiceError::InvalidArg(
+                        "METHOD_WINDOW_SET_INSPECTOR expects 0 or 1 byte".to_owned(),
+                    ));
+                }
+                let bits = request.first().copied();
+                let sink = self
+                    .inspector_sink
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                if let Some(sink) = sink {
+                    sink(owner_tag, bits);
+                } else {
+                    *self
+                        .pending_inspector
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = Some((owner_tag, bits));
+                }
+                return Ok(InvokeResult::Ready(Vec::new().into()));
+            }
+            return Err(ServiceError::Unsupported);
+        }
+        self.inner
+            .invoke_raw_with_id_for_owner(owner_tag, service_id, method_id, request_id, request)
+    }
+
+    fn channel_publish(
+        &self,
+        channel_id: u32,
+        retain: bool,
+        payload: &[u8],
+    ) -> Result<(), ServiceError> {
+        self.inner.channel_publish(channel_id, retain, payload)
+    }
+
+    fn poll_host_events(&self) -> Vec<HostEvent> {
+        self.inner.poll_host_events()
+    }
+
+    fn typed_event_bus(&self) -> Option<&TypedEventBus> {
+        Some(&self.typed_events)
+    }
+
+    fn host_completion_sink(&self) -> Option<&CompletionSink> {
+        self.inner.host_completion_sink()
+    }
+
+    fn typed_service(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        type_id: TypeId,
+    ) -> Option<Arc<dyn Any + Send + Sync>> {
+        if service_id == SERVICE_WINDOW {
+            return (self.window_backend_typed.0 == type_id)
+                .then(|| Arc::clone(&self.window_backend_typed.1));
+        }
+        self.inner.typed_service(service_id, method_id, type_id)
+    }
+
+    fn take_async_response(&self, request_id: u64) -> Option<Result<Vec<u8>, ServiceError>> {
+        self.inner.take_async_response(request_id)
+    }
+
+    fn cancel_pending(&self) -> usize {
+        self.inner.cancel_pending()
+    }
+
+    fn discard_pending(&self) -> usize {
+        self.inner.discard_pending()
+    }
+
+    fn discard_pending_for_owner(&self, owner_tag: u64) -> usize {
+        self.inner.discard_pending_for_owner(owner_tag)
     }
 }

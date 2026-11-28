@@ -1,23 +1,15 @@
 //! Zero-dependency native OS standard paths & file picker backends (macOS, Windows, Unix/XDG).
 
-use std::any::{Any, TypeId};
-use std::sync::Arc;
+use nve_host_services::ServiceError;
 
-use nve_abi::SERVICE_FILESYSTEM;
-use nve_host_services::{
-    pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
-};
-
-use crate::{
-    dispatch_host_service, FilePickerOptions, FilesystemBackend, SaveFileOptions, StandardPathKind,
-};
+use crate::{FilePickerOptions, FilesystemBackend, SaveFileOptions, StandardPathKind};
 
 /// Resolves a well-known OS directory directly for callers that need native paths in-process.
 pub fn native_standard_path(kind: StandardPathKind) -> Result<String, ServiceError> {
     platform::standard_path(kind)
 }
 
-/// Native OS [`FilesystemBackend`] & [`HostServiceHandler`] for [`SERVICE_FILESYSTEM`].
+/// Native OS [`FilesystemBackend`] (macOS, Windows, Unix/XDG).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NativeFilesystem;
 
@@ -38,26 +30,6 @@ impl FilesystemBackend for NativeFilesystem {
 
     fn save_file(&self, opts: &SaveFileOptions) -> Result<Option<String>, ServiceError> {
         platform::save_file(opts)
-    }
-}
-
-impl HostServiceHandler for NativeFilesystem {
-    fn service_id(&self) -> u32 {
-        SERVICE_FILESYSTEM
-    }
-
-    fn handle(
-        &self,
-        method_id: u32,
-        _request_id: u64,
-        request: &[u8],
-        _done: &CompletionSink,
-    ) -> Result<HandlerReply, ServiceError> {
-        dispatch_host_service(self, method_id, request)
-    }
-
-    fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {
-        Some(pack_typed::<dyn FilesystemBackend>(self))
     }
 }
 

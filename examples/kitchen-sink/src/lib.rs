@@ -22,14 +22,19 @@ pub fn register_web_systems(registry: &mut nve_backend_web::WebTableRegistry) {
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{
-    ColorScheme, FrameId, NveGestureDisposition, NveHostCallbacks, NveIntrinsicSize, NvePropsRef,
-    NveSizeConstraints, SurfaceId, ValidatedEvents, SERVICE_SYSTEM_ENV,
+    ColorScheme, FrameId, HostServiceId, LocalAsyncTable, NveDirectHostEnv, NveGestureDisposition,
+    NveHostCallbacks, NveIntrinsicSize, NvePropsRef, NveSizeConstraints, SurfaceId,
+    ValidatedEvents,
 };
 use nve_dioxus::prelude::{Signal, WritableExt};
 use nve_dioxus::DioxusSurface;
 use nve_engine::{HotPatchMsg, NveApp};
 use nve_host_services::{FfiHostServices, HostChannelEvent, HostPushEvent};
-use nve_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED};
+use nve_system_env::generated::SystemEnvBackend as DirectSystemEnvOps;
+use nve_system_env::{
+    decode_system_env_theme_changed, DirectSystemEnvClient, ThemeSnapshot, EVENT_THEME_CHANGED,
+    NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+};
 use nve_ui::Appearance;
 
 pub use shell::KitchenSinkApp;
@@ -172,6 +177,24 @@ impl KitchenSinkModule {
             true
         })
     }
+
+    /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` and syncs the initial OS theme, returning
+    /// `true` only when the OS appearance changed.
+    pub fn bind_direct_host_sync(&mut self, env: Option<NveDirectHostEnv>) -> bool {
+        if let Some(env) = env
+            // SAFETY: `env` was supplied by the live host and remains valid for this sync query.
+            && let Some(client) =
+                unsafe { DirectSystemEnvClient::from_env(env, Arc::new(LocalAsyncTable::new())) }
+            && let Ok(raw) = client.get_theme()
+        {
+            let theme = ThemeSnapshot::from(raw);
+            return self.set_os_appearance(Appearance {
+                scheme: theme.color_scheme.unwrap_or(ColorScheme::Dark),
+                contrast: theme.contrast,
+            });
+        }
+        false
+    }
 }
 
 impl NveApp for KitchenSinkModule {
@@ -218,9 +241,9 @@ impl NveApp for KitchenSinkModule {
         let Ok(stats) = self.host_services.ingest_batch(batch) else {
             return insets_changed;
         };
-        // Drain push and channel records consumed by this app so repeated host pushes never
-        // accumulate unboundedly; apply canonical `SERVICE_SYSTEM_ENV` theme pushes in place.
-        let pushes = self
+        // Drain lean `NVE_IFACE_HOST = 5` push/channel records so repeated broadcasts never
+        // accumulate unboundedly.
+        let _ = self
             .host_services
             .typed_events()
             .drain_typed::<HostPushEvent>();
@@ -228,19 +251,31 @@ impl NveApp for KitchenSinkModule {
             .host_services
             .typed_events()
             .drain_typed::<HostChannelEvent>();
-        let mut appearance_changed = false;
-        for ev in pushes {
-            if ev.service_id == SERVICE_SYSTEM_ENV
-                && ev.event_id == EVENT_THEME_CHANGED
-                && let Ok(theme) = ThemeSnapshot::from_repr_c_bytes(&ev.payload)
-            {
-                appearance_changed |= self.set_os_appearance(Appearance {
-                    scheme: theme.color_scheme.unwrap_or(ColorScheme::Dark),
-                    contrast: theme.contrast,
-                });
-            }
+        insets_changed || stats.non_cancelled_responses() > 0
+    }
+
+    fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+        let _ = self.bind_direct_host_sync(env);
+    }
+
+    fn dispatch_direct_event(
+        &mut self,
+        service_id: HostServiceId,
+        event_id: u32,
+        _flags: u32,
+        payload: &[u8],
+    ) -> bool {
+        if service_id == NVE_MOD_SYSTEM_ENV_SERVICE_ID
+            && event_id == EVENT_THEME_CHANGED
+            && let Ok(ev) = decode_system_env_theme_changed(payload)
+        {
+            let theme = ThemeSnapshot::from(ev.snapshot);
+            return self.set_os_appearance(Appearance {
+                scheme: theme.color_scheme.unwrap_or(ColorScheme::Dark),
+                contrast: theme.contrast,
+            });
         }
-        insets_changed || appearance_changed || stats.non_cancelled_responses() > 0
+        false
     }
 
     fn measure(&mut self, constraints: NveSizeConstraints) -> NveIntrinsicSize {

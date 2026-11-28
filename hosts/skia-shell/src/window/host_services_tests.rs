@@ -7,28 +7,38 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{
-    ColorRgba, FrameId, NveHostStatus, SurfaceId, METHOD_WINDOW_REQUEST_FRAME, SERVICE_SYSTEM_ENV,
-    SERVICE_WINDOW,
+    ColorRgba, FrameId, LocalAsyncTable, NveHostStatus, SurfaceId, SurfaceToken,
+    METHOD_WINDOW_REQUEST_FRAME, SERVICE_WINDOW,
 };
 use nve_tables::tables::register_core_tables;
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_clipboard::{ClipboardClient, MemoryClipboard};
-use nve_engine::Viewport;
-use nve_filesystem::{FilesystemClient, MemoryFilesystem, StandardPathKind};
-use nve_haptics::{HapticsClient, ImpactStyle, MemoryHaptics, NotificationHaptic};
+use nve_clipboard::generated::ClipboardBackend as DirectClipboardOps;
+use nve_clipboard::{ClipboardBackend, DirectClipboardClient, MemoryClipboard};
+use nve_engine::{Viewport, WakeBridge};
+use nve_filesystem::generated::FilesystemBackend as DirectFilesystemOps;
+use nve_filesystem::{DirectFilesystemClient, FilesystemBackend, MemoryFilesystem, StandardPathKind};
+use nve_haptics::generated::HapticsBackend as DirectHapticsOps;
+use nve_haptics::{
+    DirectHapticsClient, HapticsBackend, ImpactStyle, MemoryHaptics, NotificationHaptic,
+};
 use nve_host_services::{
     resolve_typed, FfiHostServices, HostServiceProvider, MemoryHostServices, ServiceError,
+    ServiceSlots,
 };
 use nve_interop::{
     NveChannelBus, SurfacePresentation, WindowCommand, WindowDescriptor, WindowError,
     WindowLifecycleEvent, WindowLifecycleState, WindowRect,
 };
-use nve_linking::{LinkingClient, MemoryLinking};
-use nve_secure_store::{MemorySecureStore, SecureStoreClient};
+use nve_linking::generated::LinkingBackend as DirectLinkingOps;
+use nve_linking::{DirectLinkingClient, LinkingBackend, MemoryLinking};
+use nve_runtime::direct::{next_global_reload_gen, DirectSurfaceBinding};
+use nve_secure_store::generated::SecureStoreBackend as DirectSecureStoreOps;
+use nve_secure_store::{DirectSecureStoreClient, MemorySecureStore, SecureStoreBackend};
+use nve_system_env::generated::SystemEnvBackend as DirectSystemEnvOps;
 use nve_system_env::{
-    ColorScheme, ContrastLevel, LocaleSnapshot, MemorySystemEnv, SystemEnvBridge, SystemEnvClient,
-    TextDirection, ThemeSnapshot, THEME_SNAPSHOT_REPR_C_LEN,
+    ColorScheme, ContrastLevel, DirectSystemEnvClient, LocaleSnapshot, MemorySystemEnv,
+    SystemEnvBackend, SystemEnvBridge, TextDirection, ThemeSnapshot,
 };
 use winit::window::Theme as WinitTheme;
 
@@ -37,6 +47,9 @@ use super::{DesktopApp, DesktopHostError, DesktopSession};
 use crate::host_services::{
     winit_theme_to_color_scheme, SkiaHostEvent, SkiaHostServices, WindowServiceBackend,
 };
+
+/// Serializes unit tests that register custom in-memory backends into `DirectHostRegistry::global()`.
+pub(super) static DIRECT_REGISTRY_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 pub(super) struct TestMemoryHandles {
     pub(super) linking: Arc<MemoryLinking>,
@@ -69,15 +82,17 @@ pub(super) fn make_memory_services() -> (TestMemoryHandles, Arc<SkiaHostServices
             timezone: "UTC".into(),
         },
     ));
-    mem.register(MemoryClipboard::new());
-    mem.register_arc(fs);
-    mem.register(MemorySecureStore::new());
-    mem.register_arc(linking.clone());
-    mem.register_arc(sys_env);
-    mem.register_arc(haptics.clone());
+    let slots = ServiceSlots::builder()
+        .set::<dyn ClipboardBackend>(Arc::new(MemoryClipboard::new()))
+        .set::<dyn FilesystemBackend>(fs)
+        .set::<dyn SecureStoreBackend>(Arc::new(MemorySecureStore::new()))
+        .set::<dyn LinkingBackend>(Arc::clone(&linking) as _)
+        .set::<dyn SystemEnvBackend>(sys_env)
+        .set::<dyn HapticsBackend>(Arc::clone(&haptics) as _)
+        .build();
 
     let channel_bus = mem.channel_bus();
-    let svc = SkiaHostServices::with_provider(mem);
+    let svc = SkiaHostServices::with_slots_and_provider(slots, mem);
     (
         TestMemoryHandles {
             linking,
@@ -89,19 +104,39 @@ pub(super) fn make_memory_services() -> (TestMemoryHandles, Arc<SkiaHostServices
 }
 
 #[test]
-fn skia_host_services_dispatches_all_sdk_capabilities_buffer_retry_and_channel_bus() {
+fn skia_host_services_dispatches_all_sdk_capabilities_direct_ffi_and_channel_bus() {
+    let _lock = DIRECT_REGISTRY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let (handles, services) = make_memory_services();
-    let ffi = FfiHostServices::with_callbacks(services.callbacks());
-    let clipboard = ClipboardClient::new(&ffi);
-    let filesystem = FilesystemClient::new(&ffi);
-    let secure_store = SecureStoreClient::new(&ffi);
-    let linking = LinkingClient::new(&ffi);
-    let system_env = SystemEnvClient::new(&ffi);
-    let haptics = HapticsClient::new(&ffi);
+    let (direct_binding, _) = DirectSurfaceBinding::new(
+        SurfaceToken::new(SurfaceId::ROOT, next_global_reload_gen()),
+        Arc::new(WakeBridge::new()),
+    );
+    let env = direct_binding.env();
+    let local_async = Arc::new(LocalAsyncTable::new());
 
-    // 1. Clipboard round-trip (including > 4 KiB payload forcing BufferTooSmall retry).
+    // SAFETY: `direct_binding` stays alive and registered for the entire scope of this test.
+    let (clipboard, filesystem, secure_store, linking, system_env, haptics) = unsafe {
+        (
+            DirectClipboardClient::from_env(env, Arc::clone(&local_async))
+                .expect("direct clipboard ops"),
+            DirectFilesystemClient::from_env(env, Arc::clone(&local_async))
+                .expect("direct filesystem ops"),
+            DirectSecureStoreClient::from_env(env, Arc::clone(&local_async))
+                .expect("direct secure-store ops"),
+            DirectLinkingClient::from_env(env, Arc::clone(&local_async))
+                .expect("direct linking ops"),
+            DirectSystemEnvClient::from_env(env, Arc::clone(&local_async))
+                .expect("direct system-env ops"),
+            DirectHapticsClient::from_env(env, Arc::clone(&local_async))
+                .expect("direct haptics ops"),
+        )
+    };
+
+    // 1. Clipboard round-trip (> 16 KiB single-pass Direct-FFI transfer, zero 4 KiB retry).
     assert!(!clipboard.has_text().unwrap());
-    let large_text = "NVE-BINARY-CLIPBOARD-".repeat(300);
+    let large_text = "NVE-DIRECT-CLIPBOARD-".repeat(1200);
     clipboard.write_text(&large_text).unwrap();
     assert!(clipboard.has_text().unwrap());
     assert_eq!(
@@ -139,8 +174,8 @@ fn skia_host_services_dispatches_all_sdk_capabilities_buffer_retry_and_channel_b
         vec!["https://nve.dev/docs".to_owned()]
     );
 
-    // 5. SystemEnv (direct #[repr(C)] ThemeSnapshot + LocaleSnapshot across C-ABI & in-process)
-    let theme = system_env.get_theme().unwrap();
+    // 5. SystemEnv (direct #[repr(C)] ThemeSnapshot + LocaleSnapshot across Direct C ABI)
+    let theme = ThemeSnapshot::from(system_env.get_theme().unwrap());
     assert_eq!(theme.color_scheme, Some(ColorScheme::Light));
     assert_eq!(theme.accent_rgba, 0x3B82_F6FF);
     let locale = system_env.get_locale().unwrap();
@@ -153,7 +188,8 @@ fn skia_host_services_dispatches_all_sdk_capabilities_buffer_retry_and_channel_b
     haptics.selection().unwrap();
     assert_eq!(handles.haptics.log().len(), 3);
 
-    // 7. NveChannelBus publish from app through C ABI callback
+    // 7. NveChannelBus publish from app through lean NVE_IFACE_HOST = 5 callback
+    let ffi = FfiHostServices::with_callbacks(services.callbacks());
     let received = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
     let rx_clone = Arc::clone(&received);
     let custom_channel_id = {
@@ -189,7 +225,7 @@ fn skia_host_services_dispatches_all_sdk_capabilities_buffer_retry_and_channel_b
         Err(ServiceError::Unsupported)
     ));
 
-    // 9. Raw C-ABI null host_ctx / small buffer safety checks
+    // 9. Raw C-ABI null host_ctx safety checks
     let cb = services.callbacks();
     let invoke = cb.invoke.unwrap();
     let publish = cb.channel_publish.unwrap();
@@ -198,7 +234,7 @@ fn skia_host_services_dispatches_all_sdk_capabilities_buffer_retry_and_channel_b
     let status_null_ctx = unsafe {
         invoke(
             std::ptr::null_mut(),
-            SERVICE_SYSTEM_ENV,
+            SERVICE_WINDOW,
             1,
             1,
             nve_abi::NveBufferSlice::EMPTY,
@@ -219,30 +255,14 @@ fn skia_host_services_dispatches_all_sdk_capabilities_buffer_retry_and_channel_b
         NveHostStatus::InvalidArg
     );
 
-    // Small buffer returns BufferTooSmall and writes exact #[repr(C)] ThemeSnapshot size (12B).
-    let mut tiny = [0u8; 4];
-    // SAFETY: `cb.host_ctx` belongs to live `host`, and `tiny`/`out_len` are valid writable buffers.
-    let status_small = unsafe {
-        invoke(
-            cb.host_ctx,
-            SERVICE_SYSTEM_ENV,
-            1,
-            2,
-            nve_abi::NveBufferSlice::EMPTY,
-            tiny.as_mut_ptr(),
-            tiny.len(),
-            &mut out_len,
-        )
-    };
-    assert_eq!(
-        NveHostStatus::from_i32(status_small),
-        NveHostStatus::BufferTooSmall
-    );
-    assert_eq!(out_len, THEME_SNAPSHOT_REPR_C_LEN);
+    drop(direct_binding);
 }
 
 #[test]
 fn service_window_queues_typed_commands_before_sink_and_flushes_fifo_into_sink() {
+    let _lock = DIRECT_REGISTRY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let (_mem, services) = make_memory_services();
     let window_backend = resolve_typed::<dyn WindowServiceBackend>(&*services, SERVICE_WINDOW, 1)
         .expect("in-process WindowServiceBackend must resolve");
@@ -390,6 +410,9 @@ impl DesktopApp for HostAwareMockApp {
 
 #[test]
 fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_locale_pushes() {
+    let _lock = DIRECT_REGISTRY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let (_mem, services) = make_memory_services();
     let mut host = HeadlessMultiWindowHost::<u64, HostAwareMockApp>::with_host_services(
         Arc::clone(&services),
@@ -538,7 +561,10 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
         200
     );
     assert_eq!(
-        SystemEnvClient::new(&*services)
+        services
+            .slots()
+            .get::<dyn SystemEnvBackend>()
+            .unwrap()
             .get_theme()
             .unwrap()
             .color_scheme,
@@ -556,7 +582,12 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
     let _ = host.simulate_locale_change(rtl_locale.clone());
     assert_eq!(primary_locales.lock().unwrap().last().unwrap(), &rtl_locale);
     assert_eq!(
-        SystemEnvClient::new(&*services).get_locale().unwrap(),
+        services
+            .slots()
+            .get::<dyn SystemEnvBackend>()
+            .unwrap()
+            .get_locale()
+            .unwrap(),
         rtl_locale
     );
 
@@ -588,9 +619,18 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
 
 #[test]
 fn native_skia_host_services_delivers_typed_system_env_without_wire_codecs() {
+    let _lock = DIRECT_REGISTRY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let services = SkiaHostServices::new();
-    let system_env = SystemEnvClient::new(&*services);
-    let filesystem = FilesystemClient::new(&*services);
+    let system_env = services
+        .slots()
+        .get::<dyn SystemEnvBackend>()
+        .expect("system_env slot");
+    let filesystem = services
+        .slots()
+        .get::<dyn FilesystemBackend>()
+        .expect("filesystem slot");
 
     let theme = system_env.get_theme().expect("native theme");
     let locale = system_env.get_locale().expect("native locale");

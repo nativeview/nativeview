@@ -3,8 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-use nve_clipboard::ClipboardClient;
-use nve_host_services::HostServiceProvider;
 use nve_mdx::{
     CompiledPage, CompiledSite, NavNode, PrevNext, SearchHit, SearchHitRef, SearchIndex,
     SearchIndexError, SearchQueryScratch,
@@ -18,7 +16,7 @@ pub use crate::hooks::{
 };
 use crate::registry::{CustomPageRegistry, PlaygroundRegistry};
 use crate::route::DocsRoute;
-use crate::theme::{docs_theme_config, system_appearance};
+use crate::theme::{DocsHostServices, docs_theme_config, system_appearance};
 
 /// Viewport width threshold (pt) below which the sidebar collapses into a slide-over drawer.
 pub const MOBILE_BREAKPOINT_PT: f32 = 960.0;
@@ -110,7 +108,7 @@ pub struct DocsAppState {
     pub config: DocsSiteConfig,
     pub playgrounds: Arc<PlaygroundRegistry>,
     pub custom_pages: Arc<CustomPageRegistry>,
-    pub host_services: Arc<dyn HostServiceProvider>,
+    pub host_services: DocsHostServices,
     pub active_route: DocsRoute,
     /// Last known host appearance (`nve-system-env`).
     pub appearance: Appearance,
@@ -133,7 +131,7 @@ impl DocsAppState {
         config: DocsSiteConfig,
         site: Arc<CompiledSite>,
         playgrounds: Arc<PlaygroundRegistry>,
-        host_services: Arc<dyn HostServiceProvider>,
+        host_services: DocsHostServices,
         initial_route: DocsRoute,
         viewport: DocsViewport,
     ) -> Self {
@@ -154,11 +152,11 @@ impl DocsAppState {
         site: Arc<CompiledSite>,
         playgrounds: Arc<PlaygroundRegistry>,
         custom_pages: Arc<CustomPageRegistry>,
-        host_services: Arc<dyn HostServiceProvider>,
+        host_services: DocsHostServices,
         initial_route: DocsRoute,
         viewport: DocsViewport,
     ) -> Self {
-        let appearance = system_appearance(host_services.as_ref(), config.default_dark);
+        let appearance = system_appearance(&host_services, config.default_dark);
         let search_index = Arc::new(site.search_index.clone());
         let search_scratch = Arc::new(Mutex::new(SearchQueryScratch::for_index(&search_index)));
         let mut collapsed_folders = BTreeSet::new();
@@ -429,10 +427,13 @@ impl DocsAppState {
         self.active_tabs.insert(group_key.into(), value.into());
     }
 
-    /// Write `code` to the host clipboard via `nve_clipboard::ClipboardClient` and record feedback.
+    /// Write `code` to the host clipboard via `ServiceSlots` (`ClipboardBackend`) and record feedback.
     pub fn copy_code(&mut self, block_key: &str, code: &str) -> bool {
-        let client = ClipboardClient::new(self.host_services.as_ref());
-        if client.write_text(code).is_ok() {
+        if self
+            .host_services
+            .clipboard()
+            .is_some_and(|clip| clip.write_text(code).is_ok())
+        {
             self.copied_code_key = Some(block_key.to_string());
             self.copied_code_seq = self.copied_code_seq.wrapping_add(1);
             true

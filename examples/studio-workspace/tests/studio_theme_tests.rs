@@ -6,16 +6,18 @@
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{ColorRgba, FrameId, SurfaceId};
-use nve_clipboard::MemoryClipboard;
+use nve_clipboard::{ClipboardBackend, MemoryClipboard};
 use nve_tables::tables::{Accessibility, AriaTriState, TextContent, Visual};
-use nve_host_services::MemoryHostServices;
+use nve_host_services::ServiceSlots;
 use nve_studio_workspace::theme::{author_tone, studio_theme, task_status_tone};
 use nve_studio_workspace::{
     AccentTheme, ActiveView, StudioHostServices, StudioSystemEnv, WorkspaceState,
     create_surface_with_services,
 };
 use nve_studio_workspace::{StudioConfig, TaskStatus};
-use nve_system_env::{ColorScheme, ContrastLevel, MemorySystemEnv, ThemeSnapshot};
+use nve_system_env::{
+    ColorScheme, ContrastLevel, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot,
+};
 use nve_ui::audit::{indicator_contrast_violations, text_contrast_violations};
 use nve_ui::{Appearance, Theme, Tone, wcag_contrast};
 
@@ -40,17 +42,18 @@ const POLARITIES: [(ColorScheme, ContrastLevel); 4] = [
 /// Services whose OS reports `scheme` / `contrast`.
 fn services(scheme: ColorScheme, contrast: ContrastLevel) -> Arc<StudioHostServices> {
     let env = StudioSystemEnv::default();
-    let mem = Arc::new(MemoryHostServices::new());
-    mem.register(MemoryClipboard::new());
-    mem.register(MemorySystemEnv::with_initial(
-        ThemeSnapshot {
-            color_scheme: Some(scheme),
-            contrast,
-            ..env.theme
-        },
-        env.locale,
-    ));
-    Arc::new(StudioHostServices::with_memory(mem))
+    let slots = ServiceSlots::builder()
+        .set::<dyn ClipboardBackend>(Arc::new(MemoryClipboard::new()))
+        .set::<dyn SystemEnvBackend>(Arc::new(MemorySystemEnv::with_initial(
+            ThemeSnapshot {
+                color_scheme: Some(scheme),
+                contrast,
+                ..env.theme
+            },
+            env.locale,
+        )))
+        .build();
+    Arc::new(StudioHostServices::with_slots(slots))
 }
 
 /// Chrome state layered on a mounted view.

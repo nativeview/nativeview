@@ -1,12 +1,12 @@
 # `nve-haptics`
 
-Standalone opt-in tactile haptic feedback capability module (`packages/modules/haptics`, **Capability Module layer**, `SERVICE_HAPTICS = 0x0016`) with direct in-process `HapticsBackend` dispatch and C ABI codecs.
+Standalone opt-in tactile haptic feedback capability module (`packages/modules/haptics`, **Capability Module layer**) with lock-free `ServiceSlots` dispatch, wire-free Direct-First C-ABI ops, and C ABI codecs.
 
 ## Key Public API
 
-- `SERVICE_HAPTICS`, `HapticsBackend`, `HapticsClient`, `MemoryHaptics`, `NativeHaptics`
+- `NVE_MOD_HAPTICS_SERVICE_ID`, `HapticsBackend`, `MemoryHaptics`, `NativeHaptics`
 - `ImpactStyle`, `NotificationHaptic`, `RecordedHaptic`
-- `METHOD_IMPACT`, `METHOD_NOTIFICATION`, `METHOD_SELECTION`, `dispatch_host_service`, `DirectHapticsClient`, `NveModHapticsHostOps`
+- `METHOD_IMPACT`, `METHOD_NOTIFICATION`, `METHOD_SELECTION`, `DirectHapticsClient`, `NveModHapticsHostOps`, `box_haptics_host_ops`, `box_haptics_backend_host_ops`
 
 ```rust
 use nve_haptics::{HapticsBackend, ImpactStyle, MemoryHaptics};

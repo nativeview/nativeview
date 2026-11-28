@@ -7,18 +7,19 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{
-    NveBufferSlice, NveHostCallbacks, NveHostEventBatchBuilder, NveHostStatus, SERVICE_CLIPBOARD,
-};
+use nve_abi::{NveBufferSlice, NveHostCallbacks, NveHostEventBatchBuilder, NveHostStatus};
 use nve_codec::{
     call_sync_decode, try_with_stack_writer, with_stack_writer, ByteReader, ByteTransport,
     TransportDoneFn, TransportError,
 };
 use nve_host_services::{
     CompletionSink, FfiHostServices, HandlerReply, HostCallbackBridge, HostServiceHandler,
-    HostServiceRegistry, ResponseBuf, ServiceError, ServiceHandle, ServiceSlot, ServiceSlotId,
-    ServiceSlots, SLOT_CLIPBOARD, SLOT_FILESYSTEM, SLOT_HAPTICS, SLOT_USER_BASE,
+    HostServiceProvider, HostServiceRegistry, ResponseBuf, ServiceError, ServiceHandle,
+    ServiceSlot, ServiceSlotId, ServiceSlots, SLOT_CLIPBOARD, SLOT_FILESYSTEM, SLOT_HAPTICS,
+    SLOT_USER_BASE,
 };
+
+const TEST_SERVICE: u32 = 0x1001;
 
 struct CountingAlloc;
 
@@ -180,29 +181,39 @@ fn service_slots_get_and_handle_perform_zero_allocs_and_zero_refcount_bumps() {
 
 #[test]
 fn byte_transport_call_sync_with_stack_writer_fast_path_performs_zero_allocs() {
-    struct InlineEchoHandler;
-    impl HostServiceHandler for InlineEchoHandler {
-        fn service_id(&self) -> u32 {
-            SERVICE_CLIPBOARD
-        }
-        fn handle(
+    struct InlineEchoTransport;
+    impl ByteTransport for InlineEchoTransport {
+        fn call_sync(
             &self,
+            service_id: u32,
             method_id: u32,
-            _request_id: u64,
             request: &[u8],
-            _done: &CompletionSink,
-        ) -> Result<HandlerReply, ServiceError> {
-            match method_id {
-                1 => Ok(HandlerReply::Ready(ResponseBuf::from_slice_or_vec(request))),
-                _ => Err(ServiceError::Unsupported),
+            on_reply: &mut dyn FnMut(&[u8]),
+        ) -> Result<(), TransportError> {
+            if service_id == TEST_SERVICE && method_id == 1 {
+                on_reply(request);
+                Ok(())
+            } else {
+                Err(TransportError::Unsupported)
+            }
+        }
+
+        fn call_async(
+            &self,
+            service_id: u32,
+            method_id: u32,
+            request: &[u8],
+            on_done: TransportDoneFn,
+        ) {
+            if service_id == TEST_SERVICE && method_id == 1 {
+                on_done(Ok(request));
+            } else {
+                on_done(Err(TransportError::Unsupported));
             }
         }
     }
 
-    let reg = HostServiceRegistry::new().with_handler(InlineEchoHandler);
-    let bridge = HostCallbackBridge::new(reg);
-    let ffi = FfiHostServices::with_callbacks(bridge.callbacks());
-    let transport: &dyn ByteTransport = &ffi;
+    let transport: &dyn ByteTransport = &InlineEchoTransport;
 
     let (allocs, acc) = count_thread_allocs(|| {
         let mut sum = 0u64;
@@ -215,7 +226,7 @@ fn byte_transport_call_sync_with_stack_writer_fast_path_performs_zero_allocs() {
                     w.write_bool(true)
                 },
                 |req| {
-                    call_sync_decode(transport, SERVICE_CLIPBOARD, 1, req, |reply| {
+                    call_sync_decode(transport, TEST_SERVICE, 1, req, |reply| {
                         let mut r = ByteReader::new(reply);
                         let n = r.read_u64()?;
                         let label = r.read_str(64)?;
@@ -252,19 +263,12 @@ fn byte_transport_call_sync_with_stack_writer_fast_path_performs_zero_allocs() {
     assert!(len > 16);
     assert!(spill_allocs >= 1, "overflow path must spill to heap Vec<u8>");
 
-    // ByteTransport::call_async sync-ready inline reply allocates 0 bytes inside call_async
-    // (no double-boxing of TransportDoneFn and no `ResponseBuf::Inline::into_vec` copy).
+    // ByteTransport::call_async sync-ready inline reply allocates 0 bytes inside call_async.
     let sync_out = Arc::new(Mutex::new(None));
     let sync_out_c = Arc::clone(&sync_out);
-    let mut preboxed_len = 0usize;
     let preboxed: TransportDoneFn = Box::new(move |res| {
-        if let Ok(bytes) = res {
-            preboxed_len = bytes.len();
-        }
-        let _ = preboxed_len;
         *sync_out_c.lock().unwrap() = Some(res.map(|b| b.to_vec()));
     });
-    // Measure with a non-allocating callback first to prove 0 allocs inside call_async itself.
     let async_hit = Arc::new(AtomicUsize::new(0));
     let async_hit_c = Arc::clone(&async_hit);
     let zero_alloc_cb: TransportDoneFn = Box::new(move |res| {
@@ -273,7 +277,7 @@ fn byte_transport_call_sync_with_stack_writer_fast_path_performs_zero_allocs() {
         }
     });
     let (async_inline_allocs, ()) = count_thread_allocs(|| {
-        transport.call_async(SERVICE_CLIPBOARD, 1, b"async-inline-zero-alloc", zero_alloc_cb);
+        transport.call_async(TEST_SERVICE, 1, b"async-inline-zero-alloc", zero_alloc_cb);
     });
     assert_eq!(async_hit.load(Ordering::SeqCst), b"async-inline-zero-alloc".len());
     assert_eq!(
@@ -281,31 +285,23 @@ fn byte_transport_call_sync_with_stack_writer_fast_path_performs_zero_allocs() {
         "ByteTransport::call_async on inline ready reply must perform 0 extra allocations"
     );
 
-    transport.call_async(SERVICE_CLIPBOARD, 1, b"async-echo", preboxed);
+    transport.call_async(TEST_SERVICE, 1, b"async-echo", preboxed);
     assert_eq!(*sync_out.lock().unwrap(), Some(Ok(b"async-echo".to_vec())));
 
     let unbound = FfiHostServices::new();
-    let (tx2, rx2) = std::sync::mpsc::channel();
-    unbound.call_async(
-        SERVICE_CLIPBOARD,
-        1,
-        &[],
-        Box::new(move |res| {
-            let _ = tx2.send(res.map(|b| b.to_vec()));
-        }),
-    );
-    assert_eq!(rx2.recv().unwrap(), Err(TransportError::Unsupported));
+    let res = unbound.invoke_with_callback(TEST_SERVICE, 1, &[], |_| {});
+    assert_eq!(res, Err(ServiceError::Unsupported));
 }
 
 #[test]
-fn ffi_byte_transport_pending_cancel_unbind_errors_oversized_retry_and_zero_leak() {
+fn ffi_host_services_pending_cancel_unbind_errors_single_shot_and_zero_leak() {
     struct MultiModeHandler {
         pending_ids: Mutex<Vec<u64>>,
     }
 
     impl HostServiceHandler for MultiModeHandler {
         fn service_id(&self) -> u32 {
-            SERVICE_CLIPBOARD
+            TEST_SERVICE
         }
         fn handle(
             &self,
@@ -316,7 +312,6 @@ fn ffi_byte_transport_pending_cancel_unbind_errors_oversized_retry_and_zero_leak
         ) -> Result<HandlerReply, ServiceError> {
             match method_id {
                 1 => {
-                    // Pending without mutating heap when request is empty (for 0-alloc call_sync test).
                     if !request.is_empty() {
                         self.pending_ids.lock().unwrap().push(request_id);
                     }
@@ -324,7 +319,7 @@ fn ffi_byte_transport_pending_cancel_unbind_errors_oversized_retry_and_zero_leak
                 }
                 2 => Err(ServiceError::PermissionDenied),
                 3 => {
-                    // > 4 KiB reply triggering BufferTooSmall + exact-sized heap retry.
+                    // > 4 KiB reply returns BufferTooSmall directly (no legacy retry cache).
                     Ok(HandlerReply::Ready(ResponseBuf::from_vec(vec![0x5Au8; 12_345])))
                 }
                 _ => Err(ServiceError::Unsupported),
@@ -339,166 +334,123 @@ fn ffi_byte_transport_pending_cancel_unbind_errors_oversized_retry_and_zero_leak
         .with_handler_arc(Arc::clone(&handler) as Arc<dyn HostServiceHandler>);
     let bridge = HostCallbackBridge::new(reg);
     let ffi = FfiHostServices::with_callbacks(bridge.callbacks());
-    let transport: &dyn ByteTransport = &ffi;
 
-    // 1. call_sync receiving Pending > 8 times (32 calls) MUST NOT leak RequestTable slots and
-    // MUST perform 0 client-side heap allocations (measured against a raw C callback so host-side
-    // CompletionSink tracking does not conflate client allocation counts).
-    unsafe extern "C" fn always_pending_invoke(
+    // 1. invoke_sync steady-state Ok path performs 0 client-side heap allocations, and Pending
+    //    registers retrievable slots cleaned up cleanly on cancel_all_pending.
+    unsafe extern "C" fn always_ok_invoke(
         _host_ctx: *mut core::ffi::c_void,
         _service_id: u32,
         _method_id: u32,
         _request_id: u64,
         _request: NveBufferSlice,
-        _out_buf: *mut u8,
-        _out_cap: usize,
-        _out_len: *mut usize,
+        out_buf: *mut u8,
+        out_cap: usize,
+        out_len: *mut usize,
     ) -> i32 {
-        NveHostStatus::Pending.as_i32()
+        if out_cap >= 4 && !out_buf.is_null() && !out_len.is_null() {
+            // SAFETY: Caller provides writable `out_buf` of at least `out_cap` bytes and `out_len`.
+            unsafe {
+                core::ptr::copy_nonoverlapping(b"pong".as_ptr(), out_buf, 4);
+                *out_len = 4;
+            }
+        }
+        NveHostStatus::Ok.as_i32()
     }
-    let raw_pending_ffi = FfiHostServices::with_callbacks(NveHostCallbacks {
+    let raw_ok_ffi = FfiHostServices::with_callbacks(NveHostCallbacks {
         host_ctx: core::ptr::null_mut(),
-        invoke: Some(always_pending_invoke),
+        invoke: Some(always_ok_invoke),
         channel_publish: None,
     });
-    let raw_pending_transport: &dyn ByteTransport = &raw_pending_ffi;
-    let (pending_sync_allocs, ()) = count_thread_allocs(|| {
+    let (ok_sync_allocs, ()) = count_thread_allocs(|| {
         for _ in 0..32 {
-            let res = raw_pending_transport.call_sync(SERVICE_CLIPBOARD, 1, &[], &mut |_| {
-                panic!("Pending must not invoke on_reply");
-            });
-            assert_eq!(
-                res,
-                Err(TransportError::Status(NveHostStatus::Pending.as_i32()))
-            );
+            let res = raw_ok_ffi.invoke_sync(TEST_SERVICE, 1, &[]).unwrap();
+            assert_eq!(res.as_slice(), b"pong");
         }
     });
     assert_eq!(
-        pending_sync_allocs, 0,
-        "FfiHostServices::call_sync Pending path must allocate 0 bytes across >8 calls"
+        ok_sync_allocs, 0,
+        "FfiHostServices::invoke_sync Ok path must allocate 0 bytes across 32 calls"
     );
-    assert_eq!(
-        raw_pending_ffi.total_request_slot_count(),
-        0,
-        "call_sync Pending must remove its RequestTable slot without leaking"
-    );
-    assert_eq!(raw_pending_ffi.pending_request_count(), 0);
+    assert_eq!(raw_ok_ffi.total_request_slot_count(), 0);
+    assert_eq!(raw_ok_ffi.pending_request_count(), 0);
 
-    // Also verify zero RequestTable slot leak through HostCallbackBridge + HostServiceRegistry.
     for _ in 0..16 {
-        let res = transport.call_sync(SERVICE_CLIPBOARD, 1, &[], &mut |_| {
-            panic!("Pending must not invoke on_reply");
-        });
-        assert_eq!(
-            res,
-            Err(TransportError::Status(NveHostStatus::Pending.as_i32()))
-        );
+        let res = ffi.invoke_sync(TEST_SERVICE, 1, &[]);
+        assert!(matches!(res, Err(ServiceError::Pending { .. })));
     }
+    assert_eq!(ffi.cancel_all_pending(), 16);
     assert_eq!(ffi.total_request_slot_count(), 0);
     assert_eq!(ffi.pending_request_count(), 0);
 
-    // 2. call_async with HandlerReply::Pending resolved via resolve_async_response.
+    // 2. invoke_with_callback with HandlerReply::Pending resolved via resolve_async_response.
     let (tx1, rx1) = std::sync::mpsc::channel();
-    transport.call_async(
-        SERVICE_CLIPBOARD,
-        1,
-        b"track",
-        Box::new(move |res| {
-            let _ = tx1.send(res.map(|b| b.to_vec()));
-        }),
-    );
+    let pending_id1 = ffi
+        .invoke_with_callback(TEST_SERVICE, 1, b"track", move |res| {
+            let _ = tx1.send(res);
+        })
+        .unwrap()
+        .expect("pending request id");
     let req1 = handler.pending_ids.lock().unwrap().pop().expect("req1");
+    assert_eq!(pending_id1, req1);
     assert_eq!(ffi.pending_request_count(), 1);
     ffi.resolve_async_response(req1, NveHostStatus::Ok, b"async-resolved".to_vec());
     assert_eq!(rx1.recv().unwrap(), Ok(b"async-resolved".to_vec()));
     assert_eq!(ffi.total_request_slot_count(), 0);
 
-    // 3. call_async with HandlerReply::Pending resolved via ingest_batch.
+    // 3. invoke_with_callback with HandlerReply::Pending resolved via ingest_batch.
     let (tx2, rx2) = std::sync::mpsc::channel();
-    transport.call_async(
-        SERVICE_CLIPBOARD,
-        1,
-        b"track",
-        Box::new(move |res| {
-            let _ = tx2.send(res.map(|b| b.to_vec()));
-        }),
-    );
+    ffi.invoke_with_callback(TEST_SERVICE, 1, b"track", move |res| {
+        let _ = tx2.send(res);
+    })
+    .unwrap()
+    .expect("pending request id");
     let req2 = handler.pending_ids.lock().unwrap().pop().expect("req2");
     let mut batch = NveHostEventBatchBuilder::new();
     batch
-        .push_response(
-            SERVICE_CLIPBOARD,
-            1,
-            req2,
-            NveHostStatus::Ok,
-            b"batch-resolved",
-        )
+        .push_response(TEST_SERVICE, 1, req2, NveHostStatus::Ok, b"batch-resolved")
         .unwrap();
     let stats = ffi.ingest_batch(batch.as_bytes()).unwrap();
     assert_eq!(stats.responses, 1);
     assert_eq!(rx2.recv().unwrap(), Ok(b"batch-resolved".to_vec()));
     assert_eq!(ffi.total_request_slot_count(), 0);
 
-    // 4. call_async + cancel_all_pending() -> TransportError::Cancelled.
+    // 4. invoke_with_callback + cancel_all_pending() -> ServiceError::Cancelled.
     let (tx3, rx3) = std::sync::mpsc::channel();
-    transport.call_async(
-        SERVICE_CLIPBOARD,
-        1,
-        b"track",
-        Box::new(move |res| {
-            let _ = tx3.send(res.map(|b| b.to_vec()));
-        }),
-    );
-    assert_eq!(ffi.cancel_all_pending(), 1);
-    assert_eq!(rx3.recv().unwrap(), Err(TransportError::Cancelled));
-    assert_eq!(ffi.total_request_slot_count(), 0);
-
-    // 5. call_async with bound handler returning Err(PermissionDenied).
-    let (tx4, rx4) = std::sync::mpsc::channel();
-    transport.call_async(
-        SERVICE_CLIPBOARD,
-        2,
-        &[],
-        Box::new(move |res| {
-            let _ = tx4.send(res.map(|b| b.to_vec()));
-        }),
-    );
-    assert_eq!(rx4.recv().unwrap(), Err(TransportError::PermissionDenied));
-    assert_eq!(ffi.total_request_slot_count(), 0);
-
-    // 6. > 4 KiB BufferTooSmall retry over both ByteTransport::call_sync and call_async.
-    let sync_big = call_sync_decode(transport, SERVICE_CLIPBOARD, 3, &[], |reply| {
-        Ok(reply.to_vec())
+    ffi.invoke_with_callback(TEST_SERVICE, 1, b"track", move |res| {
+        let _ = tx3.send(res);
     })
-    .unwrap();
-    assert_eq!(sync_big.len(), 12_345);
-    assert!(sync_big.iter().all(|&b| b == 0x5A));
+    .unwrap()
+    .expect("pending request id");
+    assert_eq!(ffi.cancel_all_pending(), 1);
+    assert_eq!(rx3.recv().unwrap(), Err(ServiceError::Cancelled));
+    assert_eq!(ffi.total_request_slot_count(), 0);
 
-    let (tx5, rx5) = std::sync::mpsc::channel();
-    transport.call_async(
-        SERVICE_CLIPBOARD,
-        3,
-        &[],
-        Box::new(move |res| {
-            let _ = tx5.send(res.map(|b| b.to_vec()));
-        }),
+    // 5. invoke_with_callback with bound handler returning Err(PermissionDenied).
+    let (tx4, rx4) = std::sync::mpsc::channel();
+    let res4 = ffi.invoke_with_callback(TEST_SERVICE, 2, &[], move |res| {
+        let _ = tx4.send(res);
+    });
+    assert_eq!(res4, Err(ServiceError::PermissionDenied));
+    assert_eq!(rx4.recv().unwrap(), Err(ServiceError::PermissionDenied));
+    assert_eq!(ffi.total_request_slot_count(), 0);
+
+    // 6. > 4 KiB single-shot returns BufferTooSmall directly without retry cache.
+    assert_eq!(
+        ffi.invoke_sync(TEST_SERVICE, 3, &[]),
+        Err(ServiceError::BufferTooSmall { required: 12_345 })
     );
-    let async_big = rx5.recv().unwrap().unwrap();
-    assert_eq!(async_big.len(), 12_345);
-    assert!(async_big.iter().all(|&b| b == 0x5A));
+    let res5 = ffi.invoke_with_callback(TEST_SERVICE, 3, &[], |_| {});
+    assert_eq!(res5, Err(ServiceError::BufferTooSmall { required: 12_345 }));
 
-    // 7. call_async + bind(None) -> TransportError::Cancelled.
+    // 7. invoke_with_callback + bind(None) -> ServiceError::Cancelled.
     let (tx6, rx6) = std::sync::mpsc::channel();
-    transport.call_async(
-        SERVICE_CLIPBOARD,
-        1,
-        b"track",
-        Box::new(move |res| {
-            let _ = tx6.send(res.map(|b| b.to_vec()));
-        }),
-    );
+    ffi.invoke_with_callback(TEST_SERVICE, 1, b"track", move |res| {
+        let _ = tx6.send(res);
+    })
+    .unwrap()
+    .expect("pending request id");
     ffi.bind(None);
-    assert_eq!(rx6.recv().unwrap(), Err(TransportError::Cancelled));
+    assert_eq!(rx6.recv().unwrap(), Err(ServiceError::Cancelled));
     assert_eq!(ffi.total_request_slot_count(), 0);
 }
 

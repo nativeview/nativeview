@@ -12,13 +12,10 @@ use nve_abi::{NveModStatus, SurfaceToken};
 use nve_haptics::generated::wire::{dispatch_haptics_wire, WireHapticsClient};
 use nve_haptics::generated::HapticsBackend as GeneratedHapticsBackend;
 use nve_haptics::{
-    box_haptics_backend_host_ops, dispatch_host_service, DirectHapticsClient, HapticsBackend,
-    HapticsClient, ImpactStyle, NotificationHaptic, METHOD_IMPACT, METHOD_NOTIFICATION,
-    METHOD_SELECTION, SERVICE_HAPTICS,
+    box_haptics_backend_host_ops, DirectHapticsClient, HapticsBackend, ImpactStyle,
+    NotificationHaptic,
 };
-use nve_host_services::{
-    HandlerReply, HostEvent, HostServiceProvider, InvokeResult, ServiceError, ServiceSlotsBuilder,
-};
+use nve_host_services::{ServiceError, ServiceSlotsBuilder};
 
 struct CountingAlloc;
 
@@ -116,34 +113,6 @@ impl ByteTransport for InlineWireTransport {
     }
 }
 
-struct WireOnlyProvider(Arc<NoAllocHaptics>);
-
-impl HostServiceProvider for WireOnlyProvider {
-    fn invoke_raw_with_id(
-        &self,
-        service_id: u32,
-        method_id: u32,
-        _request_id: u64,
-        request: &[u8],
-    ) -> Result<InvokeResult, ServiceError> {
-        if service_id != SERVICE_HAPTICS {
-            return Err(ServiceError::Unsupported);
-        }
-        match dispatch_host_service(self.0.as_ref(), method_id, request)? {
-            HandlerReply::Ready(buf) => Ok(InvokeResult::Ready(buf)),
-            HandlerReply::Pending => Err(ServiceError::Unsupported),
-        }
-    }
-
-    fn channel_publish(&self, _: u32, _: bool, _: &[u8]) -> Result<(), ServiceError> {
-        Ok(())
-    }
-
-    fn poll_host_events(&self) -> Vec<HostEvent> {
-        Vec::new()
-    }
-}
-
 #[test]
 fn haptics_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
     let (_, probe) = count_thread_allocs(|| black_box(Box::new(1u8)));
@@ -159,12 +128,7 @@ fn haptics_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
     let owned_ops = box_haptics_backend_host_ops(backend.clone());
     let direct = DirectHapticsClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
-    let wire = WireHapticsClient::new(InlineWireTransport(GenAdapter(backend.clone())));
-    let wire_provider = WireOnlyProvider(backend.clone());
-    let client = HapticsClient::new(&wire_provider);
-
-    let impact_req = [ImpactStyle::Medium as u8];
-    let notif_req = [NotificationHaptic::Success as u8];
+    let wire = WireHapticsClient::new(InlineWireTransport(GenAdapter(backend)));
 
     let (_, allocs) = count_thread_allocs(|| {
         for _ in 0..64 {
@@ -184,31 +148,10 @@ fn haptics_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
             wire.notification(black_box(NotificationHaptic::Success))
                 .unwrap();
             wire.selection().unwrap();
-
-            client.impact(black_box(ImpactStyle::Medium)).unwrap();
-            client
-                .notification(black_box(NotificationHaptic::Success))
-                .unwrap();
-            client.selection().unwrap();
-
-            assert_eq!(
-                dispatch_host_service(backend.as_ref(), METHOD_IMPACT, black_box(&impact_req))
-                    .unwrap(),
-                HandlerReply::empty()
-            );
-            assert_eq!(
-                dispatch_host_service(backend.as_ref(), METHOD_NOTIFICATION, black_box(&notif_req))
-                    .unwrap(),
-                HandlerReply::empty()
-            );
-            assert_eq!(
-                dispatch_host_service(backend.as_ref(), METHOD_SELECTION, &[]).unwrap(),
-                HandlerReply::empty()
-            );
         }
     });
     assert_eq!(
         allocs, 0,
-        "haptics steady-state ServiceSlots/Direct/Wire/HostServiceByteTransport dispatch must do 0 heap allocations"
+        "haptics steady-state ServiceSlots/Direct/Wire dispatch must do 0 heap allocations"
     );
 }

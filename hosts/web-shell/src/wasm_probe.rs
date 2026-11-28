@@ -310,7 +310,7 @@ pub fn host_services_set_clipboard_shadow(surface_id: u32, text: Option<String>)
         .is_some()
 }
 
-/// Invokes `SERVICE_CLIPBOARD::METHOD_READ_TEXT` on `surface_id`, returning `"sync:<text>"`,
+/// Invokes Direct-FFI `WebClipboard::read_text_async` on `surface_id`, returning `"sync:<text>"`,
 /// `"sync-none"`, `"pending:<request_id>"`, or `"err:<status_i32>"`.
 #[wasm_bindgen]
 pub fn host_services_clipboard_read_probe(surface_id: u32) -> String {

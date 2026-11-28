@@ -1,12 +1,12 @@
 # `nve-linking`
 
-Standalone opt-in deep linking and external URL opening capability module (`packages/modules/linking`, **Capability Module layer**, `SERVICE_LINKING = 0x0013`) with direct in-process `LinkingBackend` dispatch and URL validation.
+Standalone opt-in deep linking and external URL opening capability module (`packages/modules/linking`, **Capability Module layer**) with lock-free `ServiceSlots` dispatch, wire-free Direct-First C-ABI ops, and URL validation.
 
 ## Key Public API
 
-- `SERVICE_LINKING`, `LinkingBackend`, `LinkingClient`, `MemoryLinking`, `NativeLinking`, `LinkingEvent`
+- `NVE_MOD_LINKING_SERVICE_ID`, `LinkingBackend`, `MemoryLinking`, `NativeLinking`, `LinkingEvent`
 - `METHOD_OPEN_URL`, `METHOD_CAN_OPEN_URL`, `METHOD_INITIAL_URL`, `EVENT_URL_RECEIVED`
-- `validate_url`, `dispatch_host_service`, `DirectLinkingClient`, `NveModLinkingHostOps`, `emit_linking_url_received`, `decode_linking_url_received`
+- `validate_url`, `DirectLinkingClient`, `NveModLinkingHostOps`, `emit_linking_url_received`, `decode_linking_url_received`, `decode_linking_event`
 
 ```rust
 use nve_linking::{LinkingBackend, MemoryLinking};

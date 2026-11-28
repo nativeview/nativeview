@@ -1,12 +1,12 @@
 # `nve-filesystem`
 
-Standalone opt-in file picker and standard OS paths capability module (`packages/modules/filesystem`, **Capability Module layer**, `SERVICE_FILESYSTEM = 0x0011`) with `MemoryFilesystem` and OS `NativeFilesystem` handlers.
+Standalone opt-in file picker and standard OS paths capability module (`packages/modules/filesystem`, **Capability Module layer**) with `MemoryFilesystem`, OS `NativeFilesystem`, and async Direct-FFI file pickers.
 
 ## Key Public API
 
-- `SERVICE_FILESYSTEM`, `StandardPathKind`, `FileFilter`, `FilePickerOptions`, `SaveFileOptions`
-- `NativeFilesystem`, `native_standard_path`, `MemoryFilesystem`, `FilesystemBackend`, `FilesystemClient`
-- `METHOD_STANDARD_PATH`, `METHOD_PICK_FILES`, `METHOD_SAVE_FILE`, `dispatch_host_service`, `DirectFilesystemClient`, `NveModFilesystemHostOps`
+- `NVE_MOD_FILESYSTEM_SERVICE_ID`, `StandardPathKind`, `FileFilter`, `FilePickerOptions`, `SaveFileOptions`
+- `NativeFilesystem`, `native_standard_path`, `MemoryFilesystem`, `FilesystemBackend`, `FilesystemAsyncBackend`
+- `METHOD_STANDARD_PATH`, `METHOD_PICK_FILES`, `METHOD_SAVE_FILE`, `DirectFilesystemClient`, `NveModFilesystemHostOps`, `box_filesystem_host_ops`, `box_filesystem_backend_host_ops`
 
 ```rust
 use nve_filesystem::{FileFilter, FilePickerOptions};

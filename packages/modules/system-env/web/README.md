@@ -1,11 +1,11 @@
 # `nve-system-env-web`
 
-Thin browser `wasm32` leaf provider for `SERVICE_SYSTEM_ENV` (`0x0014`) implementing `nve_host_services::HostServiceHandler` and live `WebThemeWatcher` push delivery.
+Thin browser `wasm32` leaf provider for `nve-system-env` implementing `SystemEnvBackend` and live `WebThemeWatcher` push delivery.
 
 ## Key Public API
 
 - `WebSystemEnv` — reads `matchMedia` (`prefers-color-scheme`, `prefers-contrast`, `prefers-reduced-motion`, `prefers-reduced-transparency`), `devicePixelRatio`, `navigator.language`, and `Intl` timezone.
-- `WebThemeWatcher` — subscribes to browser `matchMedia` change events via a `thread_local!` listener slab (detached cleanly on `Drop`) and pushes `SERVICE_SYSTEM_ENV` `EVENT_THEME_CHANGED` records into a `CompletionSink` for `NveHostEventBatch` dispatch.
+- `WebThemeWatcher` — subscribes to browser `matchMedia`, re-arming DPR, and `languagechange` events via a `thread_local!` listener slab (detached cleanly on `Drop`) and emits retained Direct-FFI events via `NveDirectEventSink` (or typed `SystemEnvEvent` observer callbacks).
 - `theme_from_media_flags` — zero-allocation pure snapshot builder.
 
 ## Dependency Invariants

@@ -24,12 +24,8 @@ pub mod response_buf;
 pub mod slots;
 #[cfg(target_os = "windows")]
 pub mod win32_str;
-pub mod wire_transport;
 
-pub use bridge::{
-    dispatch_ffi_channel_publish, dispatch_ffi_invoke, dispatch_ffi_invoke_with_cache,
-    HostCallbackBridge, OversizedRetryCache,
-};
+pub use bridge::{dispatch_ffi_channel_publish, dispatch_ffi_invoke, HostCallbackBridge};
 pub use codec::{validate_url, MAX_PAYLOAD_BYTES, MAX_SEQ_ITEMS};
 pub use completion::{CompletionSink, HandlerReply, DEFAULT_COMPLETION_QUEUE_CAP};
 pub use error::ServiceError;
@@ -43,9 +39,8 @@ pub use ffi_client::{
 };
 pub use memory::MemoryHostServices;
 pub use provider::{
-    dispatch_wire_to_reply, next_host_request_id, pack_typed, resolve_typed, HostChannelEvent,
-    HostEvent, HostPushEvent, HostServiceByteTransport, HostServiceHandler, HostServiceProvider,
-    InvokeResult, PermissionStatus, ResponseBuf,
+    next_host_request_id, pack_typed, resolve_typed, HostChannelEvent, HostEvent, HostPushEvent,
+    HostServiceHandler, HostServiceProvider, InvokeResult, PermissionStatus, ResponseBuf,
 };
 pub use reentrant_slab::ReentrantSlotSlab;
 pub use registry::HostServiceRegistry;

@@ -11,18 +11,20 @@ mod native {
     use criterion::{criterion_group, Criterion};
     use nve_abi::{
         encode_single_push_into, NveHostEventBatchBuilder, NveHostEventBatchRef, NveHostStatus,
-        SERVICE_CLIPBOARD, SERVICE_SYSTEM_ENV,
     };
     use nve_host_services::{
         CompletionSink, FfiHostServices, HandlerReply, HostCallbackBridge, HostServiceHandler,
         HostServiceProvider, HostServiceRegistry, ResponseBuf, ServiceError,
     };
 
+    const BENCH_SVC_ECHO: u32 = 0x1001;
+    const BENCH_SVC_PUSH: u32 = 0x1002;
+
     struct InlineEchoHandler;
 
     impl HostServiceHandler for InlineEchoHandler {
         fn service_id(&self) -> u32 {
-            SERVICE_CLIPBOARD
+            BENCH_SVC_ECHO
         }
 
         fn handle(
@@ -44,7 +46,7 @@ mod native {
             b.iter(|| {
                 let slice = encode_single_push_into(
                     &mut stack,
-                    SERVICE_SYSTEM_ENV,
+                    BENCH_SVC_PUSH,
                     1,
                     black_box(&theme_bytes),
                 )
@@ -58,11 +60,11 @@ mod native {
         let mut builder = NveHostEventBatchBuilder::with_capacity(512);
         for i in 0..8u64 {
             builder
-                .push_response(SERVICE_CLIPBOARD, 1, i + 1, NveHostStatus::Ok, b"ok-payload")
+                .push_response(BENCH_SVC_ECHO, 1, i + 1, NveHostStatus::Ok, b"ok-payload")
                 .expect("push response");
         }
         builder
-            .push_push(SERVICE_SYSTEM_ENV, 1, &theme_bytes)
+            .push_push(BENCH_SVC_PUSH, 1, &theme_bytes)
             .expect("push theme");
         builder
             .push_channel(7, true, b"channel-msg")
@@ -89,7 +91,7 @@ mod native {
         c.bench_function("host_sync_bridge_roundtrip_zero_alloc", |b| {
             b.iter(|| {
                 let resp = ffi
-                    .invoke_sync(SERVICE_CLIPBOARD, 1, black_box(req))
+                    .invoke_sync(BENCH_SVC_ECHO, 1, black_box(req))
                     .expect("sync bridge invoke");
                 black_box(resp.len())
             });
@@ -114,10 +116,10 @@ mod native {
         c.bench_function("host_sink_drain_batch_into_10_records", |b| {
             b.iter(|| {
                 for i in 0..8u64 {
-                    let _ = sink.register_in_flight(i + 1, SERVICE_CLIPBOARD, 1);
+                    let _ = sink.register_in_flight(i + 1, BENCH_SVC_ECHO, 1);
                     let _ = sink.complete_ok(i + 1, b"ok-payload".to_vec());
                 }
-                sink.push_event(SERVICE_SYSTEM_ENV, 1, theme_bytes.to_vec());
+                sink.push_event(BENCH_SVC_PUSH, 1, theme_bytes.to_vec());
                 sink.push_channel(7, true, b"channel-msg".to_vec());
                 reuse_builder.clear();
                 let written = sink

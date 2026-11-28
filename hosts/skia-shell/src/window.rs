@@ -248,8 +248,14 @@ pub trait DesktopApp {
         false
     }
 
+    /// Returns `true` when this app exposes `NVE_IFACE_DIRECT_HOST = 6`.
+    #[cfg(test)]
+    fn has_direct_host_interface(&self) -> bool {
+        false
+    }
+
     /// Binds (or unbinds when `None`) the host's [`SkiaHostServices`] callbacks onto this app
-    /// via `NveHostApi::bind_host`. Returns `true` if the app bound the host callbacks.
+    /// via `NveHostApi::bind_host` and `NveDirectHostApi::bind_direct_host`.
     fn bind_host_services(&mut self, _services: Option<Arc<SkiaHostServices>>) -> bool {
         false
     }
@@ -263,6 +269,11 @@ pub trait DesktopApp {
     /// Dispatches a canonical `NveHostEventBatch` (`NVHB` v1) drained from `CompletionSink`
     /// into the mounted app's `NveHostApi::dispatch_host_events`.
     fn dispatch_host_batch(&mut self, _batch: &[u8]) -> bool {
+        false
+    }
+
+    /// Drains queued Direct-First (`NVE_IFACE_DIRECT_HOST = 6`) async completions and push events.
+    fn drain_direct_host_events(&mut self) -> bool {
         false
     }
 

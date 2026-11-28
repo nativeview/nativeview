@@ -1,6 +1,8 @@
-//! End-to-end `NVE_IFACE_HOST = 5` tests for `hosts/web-shell`: `WebHostServices` via
-//! `HostCallbackBridge`, `WebThemeWatcher` push batching reaching Studio, async `Pending`
-//! cancellation on unbind, and `WebAppSession` drop-order safety.
+//! End-to-end Direct-First (`NVE_IFACE_DIRECT_HOST = 6`) and lean `NVE_IFACE_HOST = 5` tests for
+//! `hosts/web-shell`: `WebHostServices`, `WebThemeWatcher` retained Direct-FFI events reaching
+//! Studio & KitchenSink, Direct-FFI `DirectClipboardClient`/`DirectLinkingClient`/
+//! `DirectHapticsClient`, async `Pending` cancellation on unbind, and `WebAppSession` drop-order
+//! safety.
 
 #[cfg(all(feature = "app-studio", feature = "app-kitchen-sink"))]
 mod suite {
@@ -8,19 +10,27 @@ mod suite {
     use std::sync::{Arc, Mutex};
 
     use nve_abi::{
-        encode_single_push_into, ColorScheme, NveHostCallbacks, NveHostEventBatchBuilder,
-        NveHostStatus, SERVICE_CLIPBOARD, SERVICE_HAPTICS, SERVICE_LINKING, SERVICE_SYSTEM_ENV,
+        ColorScheme, HostServiceId, LocalAsyncTable, NveHostCallbacks, NveHostEventBatchBuilder,
+        NveHostStatus, NveModStatus, NVE_DIRECT_EVENT_FLAG_RETAINED,
     };
     use nve_backend_web::WebBackend;
+    use nve_clipboard::generated::ClipboardBackend as DirectClipboardOps;
+    use nve_clipboard::DirectClipboardClient;
     use nve_clipboard_web::WebClipboard;
     use nve_engine::{NveApp, Viewport};
     use nve_example_kitchen_sink::KitchenSinkModule;
+    use nve_haptics::generated::HapticsBackend as DirectHapticsOps;
+    use nve_haptics::DirectHapticsClient;
     use nve_host_services::{
         FfiHostServices, HostCallbackBridge, HostEvent, HostPushEvent, HostServiceProvider,
         InvokeResult, MemoryHostServices, ServiceError,
     };
-    use nve_linking_web::LinkingClient;
+    use nve_linking::generated::LinkingBackend as DirectLinkingOps;
+    use nve_linking::DirectLinkingClient;
     use nve_studio_workspace::StudioWorkspaceModule;
+    use nve_system_env::{
+        RawThemeSnapshot, SystemEnvThemeChangedEvent, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+    };
     use nve_system_env_web::{
         locale_from_browser_fields, theme_from_media_flags, LocaleSnapshot, ThemeSnapshot,
         WebSystemEnv, EVENT_THEME_CHANGED,
@@ -29,8 +39,11 @@ mod suite {
     use crate::host_services::WebHostServices;
     use crate::session::{WebAppSession, DEFAULT_SURFACE_ID};
 
+    const TEST_CUSTOM_SERVICE_A: u32 = 0x1001;
+    const TEST_CUSTOM_SERVICE_B: u32 = 0x1002;
+
     #[test]
-    fn web_host_services_binds_studio_delivers_theme_push_batch_and_drops_safely() {
+    fn web_host_services_binds_studio_delivers_direct_theme_events_and_drops_safely() {
         let clip = Arc::new(WebClipboard::headless());
         let initial_light = theme_from_media_flags(false, false, false, false, 2.0);
         let env = Arc::new(WebSystemEnv::with_initial(
@@ -55,44 +68,38 @@ mod suite {
             "binding WebHostServices must sync initial browser Light theme into Studio"
         );
 
-        // Trigger a live browser matchMedia theme transition -> canonical NveHostEventBatch Push.
+        // Trigger a live browser matchMedia theme transition -> Direct-FFI retained event.
         let dark = theme_from_media_flags(true, true, true, false, 2.0);
         watcher.notify_theme_change(dark);
-        let batch = web_host
-            .drain_host_event_batch()
-            .expect("watcher must emit canonical NveHostEventBatch");
         let timing = session
-            .dispatch_host_events(&batch)
-            .expect("dispatch batch ok");
+            .drain_direct_host_events(&web_host)
+            .expect("drain direct theme event ok");
         assert!(
             timing.is_some(),
-            "Studio must re-render on canonical SERVICE_SYSTEM_ENV Push batch"
+            "Studio must re-render on Direct-FFI theme_changed event"
         );
         let html_dark = session.render_html();
         assert!(
             html_dark.contains("Dark | en-US"),
-            "Studio must reflect Dark theme pushed via NveHostEventBatch"
+            "Studio must reflect Dark theme pushed via Direct-FFI event"
         );
 
         // Live locale push (EVENT_LOCALE_CHANGED) re-renders Studio with updated locale tag.
         let de_locale = locale_from_browser_fields("de-DE", Some("Europe/Berlin"), true);
         watcher.notify_locale_change(de_locale);
-        let locale_batch = web_host
-            .drain_host_event_batch()
-            .expect("watcher must emit locale push batch");
         assert!(
             session
-                .dispatch_host_events(&locale_batch)
-                .expect("dispatch locale batch")
+                .drain_direct_host_events(&web_host)
+                .expect("drain direct locale event")
                 .is_some(),
-            "Studio must re-render on canonical EVENT_LOCALE_CHANGED Push batch"
+            "Studio must re-render on Direct-FFI locale_changed event"
         );
         assert!(
             session.render_html().contains("Dark | de-DE"),
-            "Studio must reflect de-DE locale pushed via NveHostEventBatch"
+            "Studio must reflect de-DE locale pushed via Direct-FFI event"
         );
 
-        // Raw 12-byte ThemeSnapshot (non-batch) MUST be ignored (zero repr-sniffing).
+        // Raw 12-byte ThemeSnapshot passed to lean `dispatch_host_events` MUST be ignored.
         let raw_12 = initial_light.to_repr_c_bytes();
         let ignored = session
             .dispatch_host_events(&raw_12)
@@ -127,8 +134,10 @@ mod suite {
     }
 
     #[test]
-    fn web_host_services_async_clipboard_linking_haptics_and_drop_order() {
-        use nve_host_services::{CompletionSink, HandlerReply, HostServiceHandler, HostServiceRegistry};
+    fn web_host_services_direct_clipboard_linking_haptics_and_drop_order() {
+        use nve_host_services::{
+            CompletionSink, HandlerReply, HostServiceHandler, HostServiceRegistry,
+        };
 
         let clip = Arc::new(WebClipboard::headless());
         let env = Arc::new(WebSystemEnv::with_initial(
@@ -136,34 +145,50 @@ mod suite {
             LocaleSnapshot::default(),
         ));
         let web_host = WebHostServices::headless(Arc::clone(&clip), env);
+        let direct_env = web_host.direct_env();
+        let local_async = Arc::new(LocalAsyncTable::new());
 
-        let bridge = web_host.into_bridge();
-        let ffi = FfiHostServices::with_callbacks(bridge.callbacks());
+        // Clipboard round-trip over Direct-FFI (`NVE_IFACE_DIRECT_HOST = 6`).
+        // SAFETY: `web_host` stays alive for the duration of these client calls.
+        let clip_client = unsafe {
+            DirectClipboardClient::from_env(direct_env, Arc::clone(&local_async))
+                .expect("resolve DirectClipboardClient")
+        };
+        clip_client.write_text("hello direct web").unwrap();
+        assert!(clip_client.has_text().unwrap());
+        assert_eq!(
+            clip_client.read_text().unwrap().as_deref(),
+            Some("hello direct web")
+        );
+        clip_client.clear().unwrap();
+        assert!(!clip_client.has_text().unwrap());
 
-        // Linking allowlist + rejection over C ABI bridge.
-        let linking = LinkingClient::new(&ffi);
+        // Linking allowlist + rejection over Direct-FFI.
+        // SAFETY: `web_host` stays alive for the duration of these client calls.
+        let linking = unsafe {
+            DirectLinkingClient::from_env(direct_env, Arc::clone(&local_async))
+                .expect("resolve DirectLinkingClient")
+        };
         assert!(linking.can_open_url("https://nve.dev").unwrap());
         assert!(!linking.can_open_url("javascript:alert(1)").unwrap());
-        assert!(matches!(
+        assert_eq!(
             linking.open_url("file:///etc/passwd"),
-            Err(ServiceError::InvalidArg(_))
-        ));
-
-        // Haptics returns Unsupported cleanly on non-browser host.
-        assert_eq!(
-            ffi.invoke_sync(SERVICE_HAPTICS, 3, &[]),
-            Err(ServiceError::Unsupported)
-        );
-        assert_eq!(
-            ffi.invoke_sync(SERVICE_LINKING, 99, &[]),
-            Err(ServiceError::Unsupported)
+            Err(NveModStatus::InvalidArg)
         );
 
-        // Async Pending handler over C ABI bridge + cancellation on host cancel_pending.
-        struct PendingClipHandler;
-        impl HostServiceHandler for PendingClipHandler {
+        // Haptics returns Unsupported cleanly on non-browser host over Direct-FFI.
+        // SAFETY: `web_host` stays alive for the duration of these client calls.
+        let haptics = unsafe {
+            DirectHapticsClient::from_env(direct_env, Arc::clone(&local_async))
+                .expect("resolve DirectHapticsClient")
+        };
+        assert_eq!(haptics.selection(), Err(NveModStatus::Unsupported));
+
+        // Async Pending handler over lean C ABI bridge (`NVE_IFACE_HOST = 5`) + cancellation.
+        struct PendingCustomHandler;
+        impl HostServiceHandler for PendingCustomHandler {
             fn service_id(&self) -> u32 {
-                SERVICE_CLIPBOARD
+                TEST_CUSTOM_SERVICE_A
             }
             fn handle(
                 &self,
@@ -175,18 +200,18 @@ mod suite {
                 Ok(HandlerReply::Pending)
             }
         }
-        let async_reg = Arc::new(HostServiceRegistry::new().with_handler(PendingClipHandler));
+        let async_reg = Arc::new(HostServiceRegistry::new().with_handler(PendingCustomHandler));
         let async_bridge = HostCallbackBridge::new(Arc::clone(&async_reg));
         let async_ffi = FfiHostServices::with_callbacks(async_bridge.callbacks());
 
         let cb_results = Arc::new(Mutex::new(Vec::new()));
         let cb_clone = Arc::clone(&cb_results);
         let req_id = async_ffi
-            .invoke_with_callback(SERVICE_CLIPBOARD, 1, &[], move |res| {
+            .invoke_with_callback(TEST_CUSTOM_SERVICE_A, 1, &[], move |res| {
                 cb_clone.lock().unwrap().push(res);
             })
             .unwrap()
-            .expect("clipboard read must return Pending");
+            .expect("custom async service must return Pending");
         assert_eq!(async_reg.completion_sink().in_flight_count(), 1);
         assert_eq!(async_reg.cancel_pending(), 1);
         let cancel_batch = async_reg
@@ -201,7 +226,7 @@ mod suite {
         assert_eq!(async_ffi.take_async_response(req_id), None);
 
         // Verify WebAppSession drops KitchenSink unbinding BEFORE bridge drops by observing
-        // `!bridge_dropped` inside a real `Pending` call's `Cancelled` callback triggered on drop!
+        // `!bridge_dropped` inside a real `Pending` call's `Cancelled` callback triggered on drop.
         struct DropOrderProvider {
             bridge_dropped: Arc<AtomicBool>,
         }
@@ -250,7 +275,7 @@ mod suite {
         let pending_id = ks
             .kitchen_sink_host_services()
             .expect("kitchen sink host services")
-            .invoke_with_callback(SERVICE_CLIPBOARD, 1, &[], move |res| {
+            .invoke_with_callback(TEST_CUSTOM_SERVICE_A, 1, &[], move |res| {
                 assert_eq!(res, Err(ServiceError::Cancelled));
                 assert!(
                     !dropped_in_cb.load(Ordering::SeqCst),
@@ -278,7 +303,7 @@ mod suite {
     }
 
     #[test]
-    fn thousand_theme_pushes_do_not_leak_queues_and_linking_pushes_survive_studio_ingest() {
+    fn thousand_direct_theme_pushes_do_not_leak_queues_and_custom_pushes_survive_studio_ingest() {
         let host_mem = MemoryHostServices::new();
         let bridge = HostCallbackBridge::new(host_mem);
         let cbs = bridge.callbacks();
@@ -289,21 +314,31 @@ mod suite {
         studio.bind_host(Some(cbs));
         assert!(studio.host_services().is_ffi_bound());
 
-        let dark = theme_from_media_flags(true, false, false, false, 2.0).to_repr_c_bytes();
-        let light = theme_from_media_flags(false, false, false, false, 2.0).to_repr_c_bytes();
-        let mut stack = [0u8; 56];
+        let dark_ev = SystemEnvThemeChangedEvent {
+            snapshot: RawThemeSnapshot::from(theme_from_media_flags(true, false, false, false, 2.0)),
+        };
+        let light_ev = SystemEnvThemeChangedEvent {
+            snapshot: RawThemeSnapshot::from(theme_from_media_flags(
+                false, false, false, false, 2.0,
+            )),
+        };
+        let dark = nve_abi::codec::try_write_fixed::<12>(|w| dark_ev.encode_wire(w)).unwrap();
+        let light = nve_abi::codec::try_write_fixed::<12>(|w| light_ev.encode_wire(w)).unwrap();
 
         for i in 0..1_000usize {
             let payload = if i % 2 == 0 { &dark } else { &light };
-            let batch = encode_single_push_into(
-                &mut stack,
-                SERVICE_SYSTEM_ENV,
+            let _ = ks.dispatch_direct_event(
+                NVE_MOD_SYSTEM_ENV_SERVICE_ID,
                 EVENT_THEME_CHANGED,
+                NVE_DIRECT_EVENT_FLAG_RETAINED,
                 payload,
-            )
-            .unwrap();
-            let _ = ks.dispatch_host_events(batch);
-            let _ = studio.dispatch_host_events(batch);
+            );
+            let _ = studio.dispatch_direct_event(
+                NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+                EVENT_THEME_CHANGED,
+                NVE_DIRECT_EVENT_FLAG_RETAINED,
+                payload,
+            );
         }
 
         assert_eq!(
@@ -322,30 +357,20 @@ mod suite {
         // Cancelled response MUST return false from KitchenSinkModule::dispatch_host_events.
         let mut cancel_b = NveHostEventBatchBuilder::new();
         cancel_b
-            .push_response(SERVICE_CLIPBOARD, 1, 999, NveHostStatus::Cancelled, &[])
+            .push_response(TEST_CUSTOM_SERVICE_A, 1, 999, NveHostStatus::Cancelled, &[])
             .unwrap();
         assert!(
             !ks.dispatch_host_events(&cancel_b.into_bytes()),
             "Cancelled response must not trigger wasted render in KitchenSink"
         );
 
-        // Non-SERVICE_SYSTEM_ENV push events (e.g. SERVICE_LINKING) MUST survive Studio ingest!
-        let mut mixed = NveHostEventBatchBuilder::new();
-        mixed
-            .push_push(
-                SERVICE_SYSTEM_ENV,
-                EVENT_THEME_CHANGED,
-                &dark,
-            )
-            .unwrap();
-        mixed
-            .push_push(SERVICE_LINKING, 1, b"https://nve.dev/deep/link")
-            .unwrap();
-        let report = studio
-            .host_services()
-            .ingest_host_batch(&mixed.into_bytes())
-            .expect("ingest mixed batch");
-        assert!(report.updated_theme.is_some());
+        // Non-system-env direct/host push events MUST survive Studio ingest!
+        let _ = studio.host_services().dispatch_direct_event(
+            HostServiceId(TEST_CUSTOM_SERVICE_B),
+            1,
+            0,
+            b"https://nve.dev/deep/link",
+        );
         let remaining = studio
             .host_services()
             .typed_event_bus()
@@ -354,29 +379,36 @@ mod suite {
         assert_eq!(
             remaining.len(),
             1,
-            "SERVICE_LINKING push must survive StudioHostServices::ingest_host_batch"
+            "non-system-env direct push must survive into Studio typed_event_bus"
         );
-        assert_eq!(remaining[0].service_id, SERVICE_LINKING);
+        assert_eq!(remaining[0].service_id, TEST_CUSTOM_SERVICE_B);
         assert_eq!(remaining[0].payload, b"https://nve.dev/deep/link");
 
-        // 10,000 undrained SERVICE_LINKING pushes stay strictly bounded by DEFAULT_TYPED_EVENT_QUEUE_CAP.
+        // 10,000 undrained custom pushes stay strictly bounded by DEFAULT_TYPED_EVENT_QUEUE_CAP.
         for i in 0..10_000u32 {
             let mut lb = NveHostEventBatchBuilder::new();
             let url = format!("https://nve.dev/deep/{i}");
-            lb.push_push(SERVICE_LINKING, 1, url.as_bytes()).unwrap();
-            let _ = studio.host_services().ingest_host_batch(&lb.into_bytes()).unwrap();
+            lb.push_push(TEST_CUSTOM_SERVICE_B, 1, url.as_bytes())
+                .unwrap();
+            let _ = studio
+                .host_services()
+                .ingest_host_batch(&lb.into_bytes())
+                .unwrap();
         }
         let studio_bus = studio.host_services().typed_event_bus().unwrap();
         assert!(
             studio_bus.queued_len() <= nve_host_services::DEFAULT_TYPED_EVENT_QUEUE_CAP,
-            "10k undrained linking pushes must remain bounded (got {})",
+            "10k undrained custom pushes must remain bounded (got {})",
             studio_bus.queued_len()
         );
         assert!(studio_bus.dropped_count() > 0);
         let drained_links = studio_bus.drain_typed::<HostPushEvent>();
-        assert_eq!(drained_links.last().unwrap().payload, b"https://nve.dev/deep/9999");
+        assert_eq!(
+            drained_links.last().unwrap().payload,
+            b"https://nve.dev/deep/9999"
+        );
 
-        // dispatch_system_env_events + drain_system_env_events leaves typed_event_bus empty (0 snapshot leak).
+        // dispatch_system_env_events + drain_system_env_events leaves typed_event_bus empty.
         let _ = studio.host_services().dispatch_system_env_events(&[
             nve_system_env_web::SystemEnvEvent::ThemeChanged(ThemeSnapshot::default()),
         ]);
@@ -392,28 +424,34 @@ mod suite {
 
         // StudioHostServices forwards invoke_raw_with_id (both unbound memory & bound FFI) and cancel_pending.
         let mem = Arc::new(MemoryHostServices::new());
-        mem.inject_async_pending(SERVICE_CLIPBOARD, 1);
-        mem.inject_async_pending(SERVICE_CLIPBOARD, 1);
+        mem.inject_async_pending(TEST_CUSTOM_SERVICE_A, 1);
+        mem.inject_async_pending(TEST_CUSTOM_SERVICE_A, 1);
         let studio_svc = nve_studio_workspace::StudioHostServices::with_memory(Arc::clone(&mem));
         let r1 = studio_svc
-            .invoke_raw_with_id(SERVICE_CLIPBOARD, 1, 701, &[])
+            .invoke_raw_with_id(TEST_CUSTOM_SERVICE_A, 1, 701, &[])
             .unwrap();
         let r2 = studio_svc
-            .invoke_raw_with_id(SERVICE_CLIPBOARD, 1, 702, &[])
+            .invoke_raw_with_id(TEST_CUSTOM_SERVICE_A, 1, 702, &[])
             .unwrap();
         assert_eq!(r1, InvokeResult::Pending { request_id: 701 });
         assert_eq!(r2, InvokeResult::Pending { request_id: 702 });
         mem.complete_async(701, NveHostStatus::Ok, b"alpha".to_vec());
         mem.complete_async(702, NveHostStatus::Ok, b"beta".to_vec());
-        assert_eq!(studio_svc.take_async_response(701), Some(Ok(b"alpha".to_vec())));
-        assert_eq!(studio_svc.take_async_response(702), Some(Ok(b"beta".to_vec())));
+        assert_eq!(
+            studio_svc.take_async_response(701),
+            Some(Ok(b"alpha".to_vec()))
+        );
+        assert_eq!(
+            studio_svc.take_async_response(702),
+            Some(Ok(b"beta".to_vec()))
+        );
 
         let bound_mem = Arc::new(MemoryHostServices::new());
-        bound_mem.inject_async_pending(SERVICE_CLIPBOARD, 1);
+        bound_mem.inject_async_pending(TEST_CUSTOM_SERVICE_A, 1);
         let bound_bridge = HostCallbackBridge::new(Arc::clone(&bound_mem));
         studio_svc.bind_host(Some(bound_bridge.callbacks()));
         let br = studio_svc
-            .invoke_raw_with_id(SERVICE_CLIPBOARD, 1, 909, &[])
+            .invoke_raw_with_id(TEST_CUSTOM_SERVICE_A, 1, 909, &[])
             .unwrap();
         assert_eq!(br, InvokeResult::Pending { request_id: 909 });
         assert_eq!(studio_svc.cancel_pending(), 1);
@@ -433,10 +471,10 @@ mod suite {
             .expect("web host completion sink");
 
         let host_a = sink
-            .register_in_flight_for_owner(101, 1, SERVICE_CLIPBOARD, 1)
+            .register_in_flight_for_owner(101, 1, TEST_CUSTOM_SERVICE_A, 1)
             .expect("register owner 101");
         let host_b = sink
-            .register_in_flight_for_owner(202, 1, SERVICE_CLIPBOARD, 1)
+            .register_in_flight_for_owner(202, 1, TEST_CUSTOM_SERVICE_A, 1)
             .expect("register owner 202");
         assert_ne!(host_a, host_b);
         assert_eq!(sink.in_flight_count(), 2);

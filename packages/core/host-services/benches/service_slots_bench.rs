@@ -12,16 +12,14 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nve_abi::{
-        SERVICE_CLIPBOARD, SERVICE_FILESYSTEM, SERVICE_HAPTICS, SERVICE_LINKING,
-        SERVICE_NOTIFICATIONS, SERVICE_SECURE_STORE, SERVICE_SYSTEM_ENV,
-    };
     use nve_host_services::{
         pack_typed, resolve_typed, CompletionSink, HandlerReply, HostServiceHandler,
         HostServiceRegistry, ServiceError, ServiceHandle, ServiceSlot, ServiceSlotId, ServiceSlots,
         SLOT_CLIPBOARD, SLOT_FILESYSTEM, SLOT_HAPTICS, SLOT_LINKING, SLOT_NOTIFICATIONS,
         SLOT_SECURE_STORE, SLOT_SYSTEM_ENV,
     };
+
+    const BENCH_SVC_TARGET: u32 = 0x2005;
 
     trait BenchBackend: Send + Sync {
         fn add(&self, x: u64) -> u64;
@@ -44,7 +42,7 @@ mod native {
 
     impl HostServiceHandler for FastBackend {
         fn service_id(&self) -> u32 {
-            SERVICE_NOTIFICATIONS
+            BENCH_SVC_TARGET
         }
 
         fn handle(
@@ -102,13 +100,13 @@ mod native {
             .expect("cached ServiceHandle");
 
         let legacy_registry = HostServiceRegistry::new()
-            .with_handler(FillerHandler(SERVICE_CLIPBOARD))
-            .with_handler(FillerHandler(SERVICE_FILESYSTEM))
-            .with_handler(FillerHandler(SERVICE_SECURE_STORE))
-            .with_handler(FillerHandler(SERVICE_LINKING))
-            .with_handler(FillerHandler(SERVICE_SYSTEM_ENV))
+            .with_handler(FillerHandler(0x2000))
+            .with_handler(FillerHandler(0x2001))
+            .with_handler(FillerHandler(0x2002))
+            .with_handler(FillerHandler(0x2003))
+            .with_handler(FillerHandler(0x2004))
             .with_handler_arc(impl_arc)
-            .with_handler(FillerHandler(SERVICE_HAPTICS));
+            .with_handler(FillerHandler(0x2006));
 
         group.bench_function("service_handle_cached_call", |b| {
             b.iter(|| {
@@ -139,7 +137,7 @@ mod native {
             b.iter(|| {
                 let svc = resolve_typed::<dyn BenchBackend>(
                     black_box(&legacy_registry),
-                    SERVICE_NOTIFICATIONS,
+                    BENCH_SVC_TARGET,
                     1,
                 )
                 .expect("legacy RwLock<BTreeMap> lookup");

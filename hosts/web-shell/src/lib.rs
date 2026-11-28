@@ -13,6 +13,8 @@ compile_error!(
 static ALLOC: talc::wasm::WasmDynamicTalc = talc::wasm::new_wasm_dynamic_allocator();
 
 #[cfg(feature = "web-host-services")]
+mod host_direct;
+#[cfg(feature = "web-host-services")]
 pub mod host_services;
 #[cfg(all(test, feature = "web-host-services"))]
 mod host_services_tests;

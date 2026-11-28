@@ -469,23 +469,17 @@ fn service_window_insets_reach_kitchen_sink_module_and_survive_state_restore() {
 
 #[test]
 fn os_appearance_host_events_retheme_auto_mode_in_place_and_pinned_modes_ignore_the_os_scheme() {
-    use nve_abi::{encode_single_push_into, ColorScheme, ContrastLevel, SERVICE_SYSTEM_ENV};
+    use nve_abi::{ColorScheme, ContrastLevel, HostServiceId, NVE_DIRECT_EVENT_FLAG_RETAINED};
     use nve_tables::tables::Visual;
-    use nve_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED};
+    use nve_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SERVICE_ID};
 
     let os = |scheme, contrast| {
-        let raw = ThemeSnapshot {
+        ThemeSnapshot {
             color_scheme: Some(scheme),
             contrast,
             ..ThemeSnapshot::default()
         }
-        .to_repr_c_bytes();
-        let mut batch = [0u8; 56];
-        let encoded =
-            encode_single_push_into(&mut batch, SERVICE_SYSTEM_ENV, EVENT_THEME_CHANGED, &raw)
-                .expect("encode canonical theme push batch");
-        assert_eq!(encoded.len(), 56);
-        batch
+        .to_repr_c_bytes()
     };
     let root_bg = |m: &KitchenSinkModule| {
         let store = m.surface().store();
@@ -499,28 +493,59 @@ fn os_appearance_host_events_retheme_auto_mode_in_place_and_pinned_modes_ignore_
     let dark = root_bg(&module);
     press_test_id(module.surface_mut(), &mut headless, "ks-counter-inc", 2);
 
-    let raw_12 = ThemeSnapshot {
-        color_scheme: Some(ColorScheme::Light),
-        contrast: ContrastLevel::Standard,
-        ..ThemeSnapshot::default()
-    }
-    .to_repr_c_bytes();
-    assert!(!module.dispatch_host_events(&raw_12), "raw 12-byte slices without NVHB magic are ignored");
-    assert!(module.dispatch_host_events(&os(ColorScheme::Light, ContrastLevel::Standard)));
-    assert!(!module.dispatch_host_events(&os(ColorScheme::Light, ContrastLevel::Standard)), "same appearance is a no-op");
-    assert!(!module.dispatch_host_events(b"not a theme snapshot"), "foreign batches are ignored");
+    let light_raw = os(ColorScheme::Light, ContrastLevel::Standard);
+    assert!(!module.dispatch_host_events(&light_raw), "raw 12-byte slices without NVHB magic are ignored");
+    assert!(module.dispatch_direct_event(
+        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        EVENT_THEME_CHANGED,
+        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        &light_raw,
+    ));
+    assert!(
+        !module.dispatch_direct_event(
+            NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+            EVENT_THEME_CHANGED,
+            NVE_DIRECT_EVENT_FLAG_RETAINED,
+            &light_raw,
+        ),
+        "same appearance is a no-op"
+    );
+    assert!(
+        !module.dispatch_direct_event(
+            NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+            EVENT_THEME_CHANGED,
+            0,
+            b"not a theme snapshot",
+        ),
+        "malformed payloads are ignored"
+    );
+    assert!(
+        !module.dispatch_direct_event(HostServiceId(0xDEAD_BEEF), EVENT_THEME_CHANGED, 0, &light_raw),
+        "foreign services are ignored"
+    );
     module.commit_to(FrameId(3), &mut headless).expect("frame 3");
     let light = root_bg(&module);
     assert_ne!(light, dark, "Auto mode follows the OS light scheme");
     assert!(headless.render_ascii_tree(module.surface().store()).contains("Count: 1"), "re-themed without losing state");
 
-    assert!(module.dispatch_host_events(&os(ColorScheme::Dark, ContrastLevel::High)));
+    let hc_dark_raw = os(ColorScheme::Dark, ContrastLevel::High);
+    assert!(module.dispatch_direct_event(
+        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        EVENT_THEME_CHANGED,
+        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        &hc_dark_raw,
+    ));
     module.commit_to(FrameId(4), &mut headless).expect("frame 4");
     let hc_dark = root_bg(&module);
     assert!(hc_dark != dark && hc_dark != light, "high contrast resolves its own polarity");
 
     // Auto -> Light -> Dark: a pinned scheme ignores the OS scheme.
-    assert!(module.dispatch_host_events(&os(ColorScheme::Light, ContrastLevel::Standard)));
+    assert!(module.dispatch_direct_event(
+        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        EVENT_THEME_CHANGED,
+        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        &light_raw,
+    ));
     press_test_id(module.surface_mut(), &mut headless, "ks-theme-toggle", 5);
     press_test_id(module.surface_mut(), &mut headless, "ks-theme-toggle", 6);
     assert!(headless.render_ascii_tree(module.surface().store()).contains("Theme: Dark"));

@@ -1,17 +1,11 @@
 //! Zero-dependency native OS URL launcher backends (macOS `NSWorkspace`, Windows `ShellExecuteW`,
 //! Unix `xdg-open`, WASM safe fallback).
 
-use std::any::{Any, TypeId};
-use std::sync::Arc;
+use nve_host_services::ServiceError;
 
-use nve_abi::SERVICE_LINKING;
-use nve_host_services::{
-    pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
-};
+use crate::{validate_url, LinkingBackend};
 
-use crate::{dispatch_host_service, validate_url, LinkingBackend};
-
-/// Native OS [`HostServiceHandler`] for [`SERVICE_LINKING`].
+/// Native OS [`LinkingBackend`] (macOS `NSWorkspace`, Windows `ShellExecuteW`, Unix `xdg-open`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NativeLinking;
 
@@ -34,26 +28,6 @@ impl LinkingBackend for NativeLinking {
 
     fn initial_url(&self) -> Result<Option<String>, ServiceError> {
         Ok(None)
-    }
-}
-
-impl HostServiceHandler for NativeLinking {
-    fn service_id(&self) -> u32 {
-        SERVICE_LINKING
-    }
-
-    fn handle(
-        &self,
-        method_id: u32,
-        _request_id: u64,
-        request: &[u8],
-        _done: &CompletionSink,
-    ) -> Result<HandlerReply, ServiceError> {
-        dispatch_host_service(self, method_id, request)
-    }
-
-    fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {
-        Some(pack_typed::<dyn LinkingBackend>(self))
     }
 }
 

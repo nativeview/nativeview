@@ -23,7 +23,6 @@ use dioxus_core::{consume_context, provide_context, use_drop, use_hook};
 use nve_abi::SurfaceId;
 use nve_dioxus::DioxusSurface;
 use nve_dioxus::prelude::*;
-use nve_host_services::HostServiceProvider;
 use nve_mdx::CompiledSite;
 use nve_router::{RouteRenderer, RouterProvider};
 
@@ -43,8 +42,8 @@ pub use state::{
     SearchIndexSource, TOC_BREAKPOINT_PT, navigate_to, navigate_to_target, use_docs_state,
 };
 pub use theme::{
-    CalloutTone, ThemeModeCell, callout_tone, docs_theme_config, snapshot_appearance, syntax_color,
-    system_appearance,
+    CalloutTone, DocsHostServices, ThemeModeCell, callout_tone, docs_theme_config,
+    snapshot_appearance, syntax_color, system_appearance,
 };
 
 /// Root Dioxus component for a mounted `nve-docs` documentation application.
@@ -89,7 +88,7 @@ pub fn create_docs_surface(
     config: DocsSiteConfig,
     site: Arc<CompiledSite>,
     playgrounds: Arc<PlaygroundRegistry>,
-    host_services: Arc<dyn HostServiceProvider>,
+    host_services: DocsHostServices,
 ) -> DioxusSurface {
     create_docs_surface_with_viewport(
         surface_id,
@@ -109,7 +108,7 @@ pub fn create_docs_surface_at_route(
     config: DocsSiteConfig,
     site: Arc<CompiledSite>,
     playgrounds: Arc<PlaygroundRegistry>,
-    host_services: Arc<dyn HostServiceProvider>,
+    host_services: DocsHostServices,
 ) -> DioxusSurface {
     create_docs_surface_with_viewport(
         surface_id,
@@ -130,7 +129,7 @@ pub fn create_docs_surface_with_viewport(
     config: DocsSiteConfig,
     site: Arc<CompiledSite>,
     playgrounds: Arc<PlaygroundRegistry>,
-    host_services: Arc<dyn HostServiceProvider>,
+    host_services: DocsHostServices,
 ) -> DioxusSurface {
     create_docs_surface_with_pages(
         surface_id,
@@ -155,7 +154,7 @@ pub fn create_docs_surface_with_pages(
     site: Arc<CompiledSite>,
     playgrounds: Arc<PlaygroundRegistry>,
     custom_pages: Arc<CustomPageRegistry>,
-    host_services: Arc<dyn HostServiceProvider>,
+    host_services: DocsHostServices,
 ) -> DioxusSurface {
     let initial_state = DocsAppState::new_with_pages(
         config,

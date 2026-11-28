@@ -337,10 +337,14 @@ fn ffi_host_services_fast_path_buffer_too_small_retry_and_typed_events() {
     assert_eq!(small, vec![1]);
     assert_eq!(host.invoke_calls.load(Ordering::SeqCst), 1);
 
-    let big = ffi.invoke_sync(TEST_SERVICE_ECHO, 2, &[]).unwrap();
-    assert!(!big.is_inline(), ">4 KiB sync response must use heap fallback");
-    assert_eq!(big, large_payload);
-    assert_eq!(host.invoke_calls.load(Ordering::SeqCst), 3);
+    // Single-shot lean NVE_IFACE_HOST = 5 returns BufferTooSmall without a 2nd-pass retry.
+    assert_eq!(
+        ffi.invoke_sync(TEST_SERVICE_ECHO, 2, &[]),
+        Err(ServiceError::BufferTooSmall {
+            required: large_payload.len(),
+        })
+    );
+    assert_eq!(host.invoke_calls.load(Ordering::SeqCst), 2);
 
     assert!(matches!(
         ffi.invoke_raw(TEST_SERVICE_ECHO, 99, &[]),
@@ -441,10 +445,10 @@ fn c_abi_nve_iface_host_5_roundtrip_via_host_callback_bridge() {
         b"across-c-abi"
     );
     assert_eq!(
-        app.ffi
-            .invoke_sync(TEST_SERVICE_ECHO, TEST_METHOD_BIG, &[])
-            .unwrap(),
-        big
+        app.ffi.invoke_sync(TEST_SERVICE_ECHO, TEST_METHOD_BIG, &[]),
+        Err(ServiceError::BufferTooSmall {
+            required: big.len(),
+        })
     );
 
     let payload = [1u8, 2, 3, 4];

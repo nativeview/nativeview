@@ -10,7 +10,7 @@ use nve_codec::NveCodec;
 use crate::ffi::{NveAppHandle, NveBufferSlice};
 use crate::InterfaceId;
 
-/// Typed host capability service identifier (`SERVICE_CLIPBOARD`, `SERVICE_SYSTEM_ENV`, etc.).
+/// Typed host capability service identifier (`SERVICE_CHANNEL`, `SERVICE_WINDOW`, or direct spec `interface_id`).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveCodec, NveAbi)]
 #[nve_abi(name = "NveHostServiceId")]
@@ -94,7 +94,9 @@ nve_abi_macros::abi_consts! {
     pub const NVE_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE: u32 = 1 << 2;
 }
 
-/// Reserved built-in host service IDs (`0x0001..0x00FF`).
+/// Core runtime control service IDs on `NVE_IFACE_HOST = 5` (`0x0001..=0x000F`).
+/// Built-in OS capability interface IDs (`0x0010..=0x00FF`) are owned exclusively by Direct-First
+/// `.nve.rs` specs (`NVE_IFACE_DIRECT_HOST = 6`) and never routed through `NVE_IFACE_HOST = 5`.
 pub const SERVICE_CHANNEL: u32 = 0x0001;
 pub const SERVICE_WINDOW: u32 = NVE_SERVICE_WINDOW;
 /// `SERVICE_WINDOW` method requesting an asynchronous frame redraw from a background task or
@@ -105,13 +107,6 @@ pub const METHOD_WINDOW_REQUEST_FRAME: u32 = 1;
 /// Request payload: either empty (toggle `InspectorFlags::ALL` / `NONE`) or a 1-byte
 /// `InspectorFlags` bitmask.
 pub const METHOD_WINDOW_SET_INSPECTOR: u32 = 2;
-pub const SERVICE_CLIPBOARD: u32 = 0x0010;
-pub const SERVICE_FILESYSTEM: u32 = 0x0011;
-pub const SERVICE_SECURE_STORE: u32 = 0x0012;
-pub const SERVICE_LINKING: u32 = 0x0013;
-pub const SERVICE_SYSTEM_ENV: u32 = 0x0014;
-pub const SERVICE_NOTIFICATIONS: u32 = 0x0015;
-pub const SERVICE_HAPTICS: u32 = 0x0016;
 
 /// Signed status codes returned by `NveHostCallbacks::invoke` and `channel_publish`.
 #[repr(i32)]

@@ -436,12 +436,11 @@ mod tests {
     use nve_store::{Length, NodeId};
     use nve_abi::{FrameId, SurfaceId};
     use nve_web_html_web::register_web_html_systems;
-    use nve_host_services::{HostServiceProvider, MemoryHostServices};
     use nve_mdx::{CompileOptions, SiteSource, compile_site_with_validation};
 
     use crate::{
-        DocsSiteConfig, DocsViewport, PlaygroundRegistry, create_docs_surface_with_viewport,
-        default_component_registry,
+        DocsHostServices, DocsSiteConfig, DocsViewport, PlaygroundRegistry,
+        create_docs_surface_with_viewport, default_component_registry,
     };
 
     #[test]
@@ -467,7 +466,7 @@ description: "Table column alignment verification."
         assert!(diags.is_empty(), "unexpected diagnostics: {diags:#?}");
 
         for (vw, vh) in [(1280.0_f32, 800.0_f32), (390.0_f32, 844.0_f32)] {
-            let services: Arc<dyn HostServiceProvider> = Arc::new(MemoryHostServices::new());
+            let services = DocsHostServices::new();
             let mut surface = create_docs_surface_with_viewport(
                 SurfaceId::ROOT,
                 "/",

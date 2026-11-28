@@ -602,25 +602,23 @@ fn pump_async_work_reports_hit_cap_and_finishes_via_continuation() {
 #[test]
 fn host_appearance_events_reach_both_apps_and_rerender_only_on_change() {
     use crate::session::WebAppSession;
-    use nve_abi::{encode_single_push_into, ColorScheme, ContrastLevel, SERVICE_SYSTEM_ENV};
+    use nve_abi::{ColorScheme, ContrastLevel, NVE_DIRECT_EVENT_FLAG_RETAINED};
     use nve_backend_web::WebBackend;
     use nve_engine::Viewport;
-    use nve_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED};
+    use nve_system_env::{
+        RawThemeSnapshot, SystemEnvThemeChangedEvent, ThemeSnapshot, EVENT_THEME_CHANGED,
+        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+    };
 
-    let light_raw = ThemeSnapshot {
-        color_scheme: Some(ColorScheme::Light),
-        contrast: ContrastLevel::Standard,
-        ..ThemeSnapshot::default()
-    }
-    .to_repr_c_bytes();
-    let mut light_buf = [0u8; 56];
-    let light = encode_single_push_into(
-        &mut light_buf,
-        SERVICE_SYSTEM_ENV,
-        EVENT_THEME_CHANGED,
-        &light_raw,
-    )
-    .expect("encode canonical theme push batch");
+    let light_ev = SystemEnvThemeChangedEvent {
+        snapshot: RawThemeSnapshot::from(ThemeSnapshot {
+            color_scheme: Some(ColorScheme::Light),
+            contrast: ContrastLevel::Standard,
+            ..ThemeSnapshot::default()
+        }),
+    };
+    let light = nve_abi::codec::try_write_fixed::<12>(|w| light_ev.encode_wire(w))
+        .expect("encode direct theme_changed event");
     let viewport = Viewport { width: 1280.0, height: 800.0, scale_factor: 1.0 };
     let mut sessions = [
         ("studio", WebAppSession::new_studio_workspace(SurfaceId::ROOT, WebBackend::new(), viewport)),
@@ -630,14 +628,32 @@ fn host_appearance_events_reach_both_apps_and_rerender_only_on_change() {
         session.render_initial().expect("frame 0");
         let dark_html = session.render_html();
         assert!(
-            session.dispatch_host_events(&light_raw).expect("raw 12B ignored").is_none(),
+            session
+                .dispatch_host_events(&light)
+                .expect("raw 12B ignored by lean host batch")
+                .is_none(),
             "{app}: raw 12-byte slice must not be sniffed as ThemeSnapshot"
         );
-        let frame = session.dispatch_host_events(light).expect("dispatch light appearance");
+        let frame = session
+            .dispatch_direct_event(
+                NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+                EVENT_THEME_CHANGED,
+                NVE_DIRECT_EVENT_FLAG_RETAINED,
+                &light,
+            )
+            .expect("dispatch direct light appearance");
         assert!(frame.is_some(), "{app}: a new OS appearance must commit a frame");
         assert_ne!(session.render_html(), dark_html, "{app}: light appearance must re-theme the DOM");
     }
     // Kitchen Sink skips unchanged environments entirely.
     let (_, ks) = &mut sessions[1];
-    assert!(ks.dispatch_host_events(light).expect("re-dispatch").is_none());
+    assert!(ks
+        .dispatch_direct_event(
+            NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+            EVENT_THEME_CHANGED,
+            NVE_DIRECT_EVENT_FLAG_RETAINED,
+            &light,
+        )
+        .expect("re-dispatch")
+        .is_none());
 }

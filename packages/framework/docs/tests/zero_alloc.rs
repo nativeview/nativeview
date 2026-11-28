@@ -11,10 +11,9 @@ use dioxus_core::Element;
 use nve_dioxus::prelude::*;
 use nve_docs::{
     active_heading_for_scroll, callout_tone, default_component_registry, docs_theme_config,
-    search_match_segments, snapshot_appearance, syntax_color, DocsAppState, DocsRoute,
-    DocsSiteConfig, DocsViewport, PlaygroundMeta, PlaygroundRegistry, ThemeModeCell,
+    search_match_segments, snapshot_appearance, syntax_color, DocsAppState, DocsHostServices,
+    DocsRoute, DocsSiteConfig, DocsViewport, PlaygroundMeta, PlaygroundRegistry, ThemeModeCell,
 };
-use nve_host_services::MemoryHostServices;
 use nve_interop::ContrastLevel;
 use nve_mdx::{
     compile_site_with_validation, CalloutKind, CompileOptions, SearchHitRef, SiteSource, TokenKind,
@@ -191,7 +190,7 @@ fn docs_state_viewport_search_cursor_and_registry_lookups_are_zero_alloc() {
         dummy_demo,
     );
     let playgrounds = Arc::new(playgrounds);
-    let host_services = Arc::new(MemoryHostServices::new());
+    let host_services = DocsHostServices::new();
     let mut state = DocsAppState::new(
         DocsSiteConfig::new("NVE Docs"),
         site,
@@ -264,7 +263,7 @@ fn query_search_into_scroll_spy_and_match_segments_are_zero_alloc() {
         DocsSiteConfig::new("NVE Docs"),
         site,
         Arc::new(PlaygroundRegistry::new()),
-        Arc::new(MemoryHostServices::new()),
+        DocsHostServices::new(),
         DocsRoute::root(),
         DocsViewport::desktop_default(),
     );

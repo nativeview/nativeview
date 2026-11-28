@@ -1,15 +1,10 @@
-//! Browser `wasm32` leaf provider for `SERVICE_HAPTICS` (`0x0016`) via `navigator.vibrate`.
+//! Browser `wasm32` leaf provider for `nve-haptics` (`NVE_MOD_HAPTICS_SERVICE_ID`) via
+//! `navigator.vibrate`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use std::any::{Any, TypeId};
-use std::sync::Arc;
-
-use nve_abi::SERVICE_HAPTICS;
-use nve_haptics::{dispatch_host_service, HapticsBackend, ImpactStyle, NotificationHaptic};
-use nve_host_services::{
-    pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
-};
+use nve_haptics::{HapticsBackend, ImpactStyle, NotificationHaptic};
+use nve_host_services::ServiceError;
 
 /// Static vibration pattern (in milliseconds) for selection tick feedback.
 pub const SELECTION_PATTERN_MS: &[u32] = &[6];
@@ -36,7 +31,7 @@ pub const fn notification_pattern_ms(kind: NotificationHaptic) -> &'static [u32]
     }
 }
 
-/// Browser [`HapticsBackend`] & [`HostServiceHandler`] for [`SERVICE_HAPTICS`].
+/// Browser [`HapticsBackend`] for Direct-FFI and `ServiceSlots`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WebHaptics;
 
@@ -73,26 +68,6 @@ impl HapticsBackend for WebHaptics {
 
     fn selection(&self) -> Result<(), ServiceError> {
         Self::trigger_pattern(SELECTION_PATTERN_MS)
-    }
-}
-
-impl HostServiceHandler for WebHaptics {
-    fn service_id(&self) -> u32 {
-        SERVICE_HAPTICS
-    }
-
-    fn handle(
-        &self,
-        method_id: u32,
-        _request_id: u64,
-        request: &[u8],
-        _done: &CompletionSink,
-    ) -> Result<HandlerReply, ServiceError> {
-        dispatch_host_service(self, method_id, request)
-    }
-
-    fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {
-        Some(pack_typed::<dyn HapticsBackend>(self))
     }
 }
 

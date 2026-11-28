@@ -128,32 +128,33 @@ mod native {
         });
         g.finish();
 
-        let mut g2 = c.benchmark_group("clipboard_write_text");
-        g2.bench_function("service_slots_cached", |b| {
-            b.iter(|| {
-                cached.write_text(black_box("hello-nve")).expect("write_text");
-                black_box(backend.writes.load(Ordering::Relaxed))
+        let mut g2 = c.benchmark_group("clipboard_write_text_sizes");
+        for (label, len) in [("64b", 64usize), ("8kib", 8 * 1024), ("256kib", 256 * 1024)] {
+            let payload = "x".repeat(len);
+            g2.bench_function(format!("service_slots_cached_{label}"), |b| {
+                b.iter(|| {
+                    cached
+                        .write_text(black_box(payload.as_str()))
+                        .expect("write_text");
+                    black_box(backend.writes.load(Ordering::Relaxed))
+                });
             });
-        });
-        g2.bench_function("service_slots_lookup", |b| {
-            b.iter(|| {
-                let svc = slots.get::<dyn ClipboardBackend>().expect("slot");
-                svc.write_text(black_box("hello-nve")).expect("write_text");
-                black_box(backend.writes.load(Ordering::Relaxed))
+            g2.bench_function(format!("direct_c_abi_{label}"), |b| {
+                b.iter(|| {
+                    direct
+                        .write_text(black_box(payload.as_str()))
+                        .expect("write_text");
+                    black_box(backend.writes.load(Ordering::Relaxed))
+                });
             });
-        });
-        g2.bench_function("direct_c_abi", |b| {
-            b.iter(|| {
-                direct.write_text(black_box("hello-nve")).expect("write_text");
-                black_box(backend.writes.load(Ordering::Relaxed))
+            g2.bench_function(format!("zero_waste_wire_{label}"), |b| {
+                b.iter(|| {
+                    wire.write_text(black_box(payload.as_str()))
+                        .expect("write_text");
+                    black_box(backend.writes.load(Ordering::Relaxed))
+                });
             });
-        });
-        g2.bench_function("zero_waste_wire", |b| {
-            b.iter(|| {
-                wire.write_text(black_box("hello-nve")).expect("write_text");
-                black_box(backend.writes.load(Ordering::Relaxed))
-            });
-        });
+        }
         g2.finish();
     }
 

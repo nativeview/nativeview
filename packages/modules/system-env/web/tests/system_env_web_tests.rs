@@ -1,15 +1,19 @@
-//! Zero-allocation `CountingAlloc` and `WebThemeWatcher` batch tests for `nve-system-env-web`.
+//! Zero-allocation `CountingAlloc` and Direct-FFI `WebThemeWatcher` event-sink tests for
+//! `nve-system-env-web`.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::Arc;
+use std::ffi::c_void;
+use std::sync::{Arc, Mutex};
 
 use nve_abi::{
-    ColorScheme, ContrastLevel, NveHostEventBatchRef, NveHostEventKind, SERVICE_SYSTEM_ENV,
+    ColorScheme, ContrastLevel, HostServiceId, NveDirectEventSink, NveModStatus, SurfaceToken,
+    NVE_DIRECT_EVENT_FLAG_RETAINED,
 };
-use nve_host_services::{CompletionSink, HandlerReply, HostServiceHandler};
+use nve_system_env::generated::SystemEnvBackend as GeneratedSystemEnvBackend;
 use nve_system_env::{
-    decode_locale_changed_event, SystemEnvBackend, ThemeSnapshot, EVENT_LOCALE_CHANGED,
-    EVENT_THEME_CHANGED, METHOD_GET_THEME,
+    box_system_env_backend_host_ops, decode_locale_changed_event, DirectSystemEnvClient,
+    SystemEnvBackend, ThemeSnapshot, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
+    NVE_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 use nve_system_env_web::{
     locale_from_browser_fields, theme_from_media_flags, WebSystemEnv, WebThemeWatcher,
@@ -52,7 +56,7 @@ fn count_thread_allocs<F: FnOnce() -> R, R>(f: F) -> (R, usize) {
 }
 
 #[test]
-fn web_system_env_get_theme_is_zero_alloc_and_watcher_emits_batch_push() {
+fn web_system_env_get_theme_is_zero_alloc_and_watcher_emits_retained_direct_events() {
     let (_, probe) = count_thread_allocs(|| std::hint::black_box(Box::new(1u8)));
     assert!(
         probe >= 1,
@@ -70,32 +74,54 @@ fn web_system_env_get_theme_is_zero_alloc_and_watcher_emits_batch_push() {
     assert_eq!(locale.timezone, "Africa/Cairo");
 
     let env = Arc::new(WebSystemEnv::with_initial(initial, locale));
-    let sink = CompletionSink::new();
+    let ops = box_system_env_backend_host_ops(Arc::clone(&env));
+    let direct =
+        DirectSystemEnvClient::from_owned_ops(&ops, SurfaceToken::NULL).expect("valid host ops");
 
-    let (reply, allocs) = count_thread_allocs(|| env.handle(METHOD_GET_THEME, 1, &[], &sink).unwrap());
-    assert_eq!(allocs, 0, "METHOD_GET_THEME must do zero heap allocs");
+    let (raw_theme, allocs) = count_thread_allocs(|| direct.get_theme().unwrap());
+    assert_eq!(allocs, 0, "DirectSystemEnvClient::get_theme must do zero heap allocs");
+    assert_eq!(ThemeSnapshot::from(raw_theme), initial);
 
-    let HandlerReply::Ready(buf) = reply else {
-        panic!("expected Ready");
+    #[derive(Default)]
+    struct RecordedSink {
+        events: Mutex<Vec<(u32, u32, u32, Vec<u8>)>>,
+    }
+
+    unsafe extern "C" fn record_emit(
+        ctx: *mut c_void,
+        _target: SurfaceToken,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        ptr: *const u8,
+        len: usize,
+    ) -> i32 {
+        // SAFETY: `ctx` points to `recorded` live for the entire test scope.
+        let rec = unsafe { &*(ctx as *const RecordedSink) };
+        let payload = if len == 0 || ptr.is_null() {
+            Vec::new()
+        } else {
+            // SAFETY: Emitter guarantees `ptr[..len]` is valid for the duration of the call.
+            unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec()
+        };
+        rec.events
+            .lock()
+            .unwrap()
+            .push((service_id.0, event_id, flags, payload));
+        NveModStatus::Ok.as_i32()
+    }
+
+    let recorded = Box::new(RecordedSink::default());
+    let sink = NveDirectEventSink {
+        sink_ctx: (&*recorded as *const RecordedSink).cast_mut().cast(),
+        emit_fn: Some(record_emit),
     };
-    assert!(buf.is_inline());
-    assert_eq!(ThemeSnapshot::from_repr_c_bytes(&buf).unwrap(), initial);
 
-    let watcher = WebThemeWatcher::install(Arc::clone(&env), sink.clone());
+    let watcher = WebThemeWatcher::install(Arc::clone(&env), sink);
     let next = theme_from_media_flags(false, false, false, true, 1.5);
     watcher.notify_theme_change(next);
     assert_eq!(env.current_theme(), next);
 
-    let batch_bytes = sink.drain_batch().expect("theme push batch");
-    let parsed = NveHostEventBatchRef::parse(&batch_bytes).unwrap();
-    assert_eq!(parsed.count(), 1);
-    let rec = parsed.iter().next().unwrap();
-    assert_eq!(rec.kind, NveHostEventKind::Push);
-    assert_eq!(rec.service_id.raw(), SERVICE_SYSTEM_ENV);
-    assert_eq!(rec.method_or_event_or_channel, EVENT_THEME_CHANGED);
-    assert_eq!(ThemeSnapshot::from_repr_c_bytes(rec.payload).unwrap(), next);
-
-    // DPR scale factor update + live locale change push canonical EVENT_THEME_CHANGED & EVENT_LOCALE_CHANGED.
     let dpr3 = theme_from_media_flags(false, false, false, true, 3.0);
     watcher.notify_theme_change(dpr3);
     let de_locale = locale_from_browser_fields("de-DE", Some("Europe/Berlin"), true);
@@ -103,20 +129,23 @@ fn web_system_env_get_theme_is_zero_alloc_and_watcher_emits_batch_push() {
     assert_eq!(env.get_locale().unwrap(), de_locale);
     assert_eq!(env.get_theme().unwrap().scale_factor_x100, 300);
 
-    let batch2 = sink.drain_batch().expect("dpr + locale push batch");
-    let parsed2 = NveHostEventBatchRef::parse(&batch2).unwrap();
-    let recs2: Vec<_> = parsed2.iter().collect();
-    assert_eq!(recs2.len(), 2);
-    assert_eq!(recs2[0].method_or_event_or_channel, EVENT_THEME_CHANGED);
+    let evs = recorded.events.lock().unwrap();
+    assert_eq!(evs.len(), 3);
+    assert_eq!(evs[0].0, NVE_MOD_SYSTEM_ENV_SERVICE_ID.0);
+    assert_eq!(evs[0].1, EVENT_THEME_CHANGED);
+    assert_ne!(evs[0].2 & NVE_DIRECT_EVENT_FLAG_RETAINED, 0);
+    assert_eq!(ThemeSnapshot::from_repr_c_bytes(&evs[0].3).unwrap(), next);
+
+    assert_eq!(evs[1].1, EVENT_THEME_CHANGED);
     assert_eq!(
-        ThemeSnapshot::from_repr_c_bytes(recs2[0].payload)
+        ThemeSnapshot::from_repr_c_bytes(&evs[1].3)
             .unwrap()
             .scale_factor_x100,
         300
     );
-    assert_eq!(recs2[1].method_or_event_or_channel, EVENT_LOCALE_CHANGED);
-    assert_eq!(
-        decode_locale_changed_event(recs2[1].payload).unwrap(),
-        de_locale
-    );
+
+    assert_eq!(evs[2].0, NVE_MOD_SYSTEM_ENV_SERVICE_ID.0);
+    assert_eq!(evs[2].1, EVENT_LOCALE_CHANGED);
+    assert_ne!(evs[2].2 & NVE_DIRECT_EVENT_FLAG_RETAINED, 0);
+    assert_eq!(decode_locale_changed_event(&evs[2].3).unwrap(), de_locale);
 }

@@ -1,8 +1,7 @@
-//! Generational `OwnerBinding` handle table, re-entrancy-safe `CallbacksSlot` cross-thread drain,
-//! and bounded `CallbackRetryIds` single-execution retry mapping for [`super::RuntimeHostRouter`].
+//! Generational `OwnerBinding` handle table and re-entrancy-safe `CallbacksSlot` cross-thread drain
+//! for [`super::RuntimeHostRouter`].
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, RwLock};
@@ -306,103 +305,3 @@ impl Drop for SlotCallGuard {
     }
 }
 
-const MAX_CALLBACK_RETRY_IDS: usize = 16;
-
-struct CallbackRetryEntry {
-    owner_tag: u64,
-    caller_request_id: u64,
-    service_id: u32,
-    method_id: u32,
-    host_request_id: u64,
-}
-
-/// Bounded lock-free-checked mapping preserving `host_request_id` across C-callback
-/// `BufferTooSmall` retries so caching C hosts (e.g. `HostCallbackBridge`) never execute twice.
-pub(super) struct CallbackRetryIds {
-    has_entries: AtomicBool,
-    entries: Mutex<VecDeque<CallbackRetryEntry>>,
-}
-
-impl CallbackRetryIds {
-    pub(super) fn new() -> Self {
-        let entries = Mutex::new(VecDeque::new());
-        drop(entries.lock());
-        Self {
-            has_entries: AtomicBool::new(false),
-            entries,
-        }
-    }
-
-    #[inline]
-    pub(super) fn take(
-        &self,
-        owner_tag: u64,
-        caller_request_id: u64,
-        service_id: u32,
-        method_id: u32,
-    ) -> Option<u64> {
-        if !self.has_entries.load(Ordering::Acquire) {
-            return None;
-        }
-        let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        let pos = guard.iter().position(|e| {
-            e.owner_tag == owner_tag
-                && e.caller_request_id == caller_request_id
-                && e.service_id == service_id
-                && e.method_id == method_id
-        })?;
-        let entry = guard.remove(pos)?;
-        if guard.is_empty() {
-            self.has_entries.store(false, Ordering::Release);
-        }
-        Some(entry.host_request_id)
-    }
-
-    pub(super) fn store(
-        &self,
-        owner_tag: u64,
-        caller_request_id: u64,
-        service_id: u32,
-        method_id: u32,
-        host_request_id: u64,
-    ) {
-        let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        guard.retain(|e| {
-            !(e.owner_tag == owner_tag
-                && e.caller_request_id == caller_request_id
-                && e.service_id == service_id
-                && e.method_id == method_id)
-        });
-        while guard.len() >= MAX_CALLBACK_RETRY_IDS {
-            let _ = guard.pop_front();
-        }
-        guard.push_back(CallbackRetryEntry {
-            owner_tag,
-            caller_request_id,
-            service_id,
-            method_id,
-            host_request_id,
-        });
-        self.has_entries.store(true, Ordering::Release);
-    }
-
-    pub(super) fn clear_owner(&self, owner_tag: u64) {
-        if !self.has_entries.load(Ordering::Acquire) {
-            return;
-        }
-        let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        guard.retain(|e| e.owner_tag != owner_tag);
-        if guard.is_empty() {
-            self.has_entries.store(false, Ordering::Release);
-        }
-    }
-
-    pub(super) fn clear(&self) {
-        if !self.has_entries.load(Ordering::Acquire) {
-            return;
-        }
-        let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        guard.clear();
-        self.has_entries.store(false, Ordering::Release);
-    }
-}

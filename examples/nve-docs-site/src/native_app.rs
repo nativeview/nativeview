@@ -2,14 +2,20 @@
 //! `native-view-engine` documentation site runs natively inside Desktop Skia, macOS, Windows,
 //! iOS, Android, SwiftUI, and Flutter hosts.
 
+use std::sync::Arc;
+
 use nve_abi::{
-    FrameId, NveGestureDisposition, NveHostEventBatchRef, NveHostEventKind, NveIntrinsicSize,
-    NvePropsRef, NveSizeConstraints, SurfaceId, ValidatedEvents, SERVICE_SYSTEM_ENV,
+    FrameId, HostServiceId, LocalAsyncTable, NveDirectHostEnv, NveGestureDisposition,
+    NveIntrinsicSize, NvePropsRef, NveSizeConstraints, SurfaceId, ValidatedEvents,
 };
 use nve_dioxus::DioxusSurface;
 use nve_docs::DocsViewport;
 use nve_engine::{HotPatchMsg, NveApp};
-use nve_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED};
+use nve_system_env::generated::SystemEnvBackend as DirectSystemEnvOps;
+use nve_system_env::{
+    decode_system_env_theme_changed, DirectSystemEnvClient, ThemeSnapshot, EVENT_THEME_CHANGED,
+    NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+};
 
 use crate::host::DocsHost;
 use crate::site::embedded_compiled_site;
@@ -19,7 +25,7 @@ pub struct DocsSiteModule {
     surface_id: SurfaceId,
     route: String,
     viewport: DocsViewport,
-    /// Seeded from the OS appearance; host theme events (`NVE_IFACE_HOST`) publish into it live.
+    /// Seeded from the OS appearance; direct host theme events (`NVE_IFACE_DIRECT_HOST`) publish live.
     host: DocsHost,
     surface: DioxusSurface,
     last_state_buf: Vec<u8>,
@@ -99,29 +105,42 @@ impl NveApp for DocsSiteModule {
         false
     }
 
-    /// Host appearance changes (canonical `NveHostEventBatch` `Push` records for
-    /// `SERVICE_SYSTEM_ENV` / `EVENT_THEME_CHANGED`) re-theme the mounted docs through
-    /// `nve-system-env`, with no rebuild.
+    /// Lean `NVE_IFACE_HOST = 5` dispatch strictly for `SERVICE_WINDOW` keyboard/safe-area insets.
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
-        let (insets_changed, has_other) = self.surface.dispatch_window_inset_events(batch);
-        if !has_other {
-            return insets_changed;
+        self.surface.dispatch_window_inset_events(batch).0
+    }
+
+    /// Binds the non-reloaded Direct-First host environment (`NVE_IFACE_DIRECT_HOST = 6`) and
+    /// syncs the host's current theme snapshot when available.
+    fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+        if let Some(env) = env
+            // SAFETY: `env` was provided by the live host in `NveDirectHostApi::bind_direct_host`
+            // and remains valid for the duration of this synchronous call.
+            && let Some(client) =
+                unsafe { DirectSystemEnvClient::from_env(env, Arc::new(LocalAsyncTable::new())) }
+            && let Ok(raw) = client.get_theme()
+        {
+            self.host.publish_theme(ThemeSnapshot::from(raw));
         }
-        let Ok(parsed) = NveHostEventBatchRef::parse(batch) else {
-            return insets_changed;
-        };
-        let mut applied = insets_changed;
-        for rec in parsed.iter() {
-            if rec.kind == NveHostEventKind::Push
-                && rec.service_id.raw() == SERVICE_SYSTEM_ENV
-                && rec.method_or_event_or_channel == EVENT_THEME_CHANGED
-                && let Ok(theme) = ThemeSnapshot::from_repr_c_bytes(rec.payload)
-            {
-                self.host.publish_theme(theme);
-                applied = true;
-            }
+    }
+
+    /// Direct-FFI appearance push events (`NVE_MOD_SYSTEM_ENV_SERVICE_ID` / `EVENT_THEME_CHANGED`)
+    /// re-theme the mounted docs in place through `nve-system-env`, with no rebuild.
+    fn dispatch_direct_event(
+        &mut self,
+        service_id: HostServiceId,
+        event_id: u32,
+        _flags: u32,
+        payload: &[u8],
+    ) -> bool {
+        if service_id == NVE_MOD_SYSTEM_ENV_SERVICE_ID
+            && event_id == EVENT_THEME_CHANGED
+            && let Ok(ev) = decode_system_env_theme_changed(payload)
+        {
+            self.host.publish_theme(ThemeSnapshot::from(ev.snapshot));
+            return true;
         }
-        applied
+        false
     }
 
     fn apply_hot_patch(&mut self, msg: &HotPatchMsg) -> bool {

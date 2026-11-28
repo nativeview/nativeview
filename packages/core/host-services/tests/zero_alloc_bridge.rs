@@ -7,8 +7,10 @@ use std::sync::{Arc, Mutex};
 
 use nve_abi::{
     encode_single_push_into, NveHostEventBatchBuilder, NveHostEventBatchRef, NveHostStatus,
-    SERVICE_CLIPBOARD, SERVICE_SYSTEM_ENV,
 };
+
+const TEST_SVC_ECHO: u32 = 0x1001;
+const TEST_SVC_PUSH: u32 = 0x1002;
 use nve_host_services::{
     CompletionSink, FfiHostServices, HandlerReply, HostCallbackBridge, HostPushEvent,
     HostServiceHandler, HostServiceProvider, HostServiceRegistry, InvokeResult, ResponseBuf,
@@ -56,7 +58,7 @@ struct InlineSyncHandler;
 
 impl HostServiceHandler for InlineSyncHandler {
     fn service_id(&self) -> u32 {
-        SERVICE_CLIPBOARD
+        TEST_SVC_ECHO
     }
 
     fn handle(
@@ -87,7 +89,7 @@ impl AsyncPendingHandler {
 
 impl HostServiceHandler for AsyncPendingHandler {
     fn service_id(&self) -> u32 {
-        SERVICE_CLIPBOARD
+        TEST_SVC_ECHO
     }
 
     fn handle(
@@ -120,7 +122,7 @@ fn sync_host_callback_bridge_and_stack_batch_encode_are_zero_alloc() {
     let allocs = count_thread_allocs(|| {
         for _ in 0..32 {
             let resp = ffi
-                .invoke_sync(SERVICE_CLIPBOARD, 1, req)
+                .invoke_sync(TEST_SVC_ECHO, 1, req)
                 .expect("sync bridge invoke");
             assert!(resp.is_inline());
             assert_eq!(resp.as_slice(), req);
@@ -128,7 +130,7 @@ fn sync_host_callback_bridge_and_stack_batch_encode_are_zero_alloc() {
         let mut stack = [0u8; 56];
         let theme = [1u8; 12];
         for _ in 0..32 {
-            let encoded = encode_single_push_into(&mut stack, SERVICE_SYSTEM_ENV, 1, &theme)
+            let encoded = encode_single_push_into(&mut stack, TEST_SVC_PUSH, 1, &theme)
                 .expect("stack encode");
             let parsed = NveHostEventBatchRef::parse(encoded).expect("zero-alloc parse");
             assert_eq!(parsed.count(), 1);
@@ -172,7 +174,7 @@ fn ingest_batch_routes_response_push_and_channel_with_exactly_once_semantics() {
     let fires_c = Arc::clone(&cb_fires);
     let payload_c = Arc::clone(&cb_payload);
     let req_id = ffi
-        .invoke_with_callback(SERVICE_CLIPBOARD, 1, &[], move |res| {
+        .invoke_with_callback(TEST_SVC_ECHO, 1, &[], move |res| {
             fires_c.fetch_add(1, Ordering::SeqCst);
             *payload_c.lock().unwrap() = Some(res);
         })
@@ -185,7 +187,7 @@ fn ingest_batch_routes_response_push_and_channel_with_exactly_once_semantics() {
     assert!(reg.completion_sink().complete_ok(req_id, b"clipboard-async".to_vec()));
     assert!(!reg.completion_sink().complete_ok(req_id, b"duplicate-ignored".to_vec()));
     reg.completion_sink()
-        .push_event(SERVICE_SYSTEM_ENV, 1, vec![1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        .push_event(TEST_SVC_PUSH, 1, vec![1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     reg.completion_sink()
         .push_channel(chan_id, true, b"chan-bytes".to_vec());
 
@@ -204,7 +206,7 @@ fn ingest_batch_routes_response_push_and_channel_with_exactly_once_semantics() {
     // Re-ingesting a forged duplicate Response for the same req_id MUST NOT double-fire.
     let mut dup_builder = NveHostEventBatchBuilder::new();
     dup_builder
-        .push_response(SERVICE_CLIPBOARD, 1, req_id, NveHostStatus::Ok, b"forged")
+        .push_response(TEST_SVC_ECHO, 1, req_id, NveHostStatus::Ok, b"forged")
         .unwrap();
     let _ = ffi.ingest_batch(&dup_builder.into_bytes()).unwrap();
     assert_eq!(cb_fires.load(Ordering::SeqCst), 1);
@@ -213,7 +215,7 @@ fn ingest_batch_routes_response_push_and_channel_with_exactly_once_semantics() {
     // Push event landed on TypedEventBus as HostPushEvent.
     let pushes = ffi.typed_events().drain_typed::<HostPushEvent>();
     assert_eq!(pushes.len(), 1);
-    assert_eq!(pushes[0].service_id, SERVICE_SYSTEM_ENV);
+    assert_eq!(pushes[0].service_id, TEST_SVC_PUSH);
     assert_eq!(pushes[0].event_id, 1);
 
     // Channel message landed on NveChannelBus.
@@ -233,14 +235,14 @@ fn pending_requests_resolve_as_cancelled_exactly_once_on_unbind_reload_and_drop(
     let cb_res = Arc::new(Mutex::new(Vec::<Result<Vec<u8>, ServiceError>>::new()));
     let cb_clone = Arc::clone(&cb_res);
     let _req_cb = ffi
-        .invoke_with_callback(SERVICE_CLIPBOARD, 1, &[], move |res| {
+        .invoke_with_callback(TEST_SVC_ECHO, 1, &[], move |res| {
             cb_clone.lock().unwrap().push(res);
         })
         .unwrap()
         .expect("pending cb");
     let InvokeResult::Pending {
         request_id: req_poll,
-    } = ffi.invoke_raw(SERVICE_CLIPBOARD, 1, &[]).unwrap()
+    } = ffi.invoke_raw(TEST_SVC_ECHO, 1, &[]).unwrap()
     else {
         panic!("expected Pending");
     };
@@ -267,7 +269,7 @@ fn pending_requests_resolve_as_cancelled_exactly_once_on_unbind_reload_and_drop(
     let unbind_res = Arc::new(Mutex::new(Vec::<Result<Vec<u8>, ServiceError>>::new()));
     let u_clone = Arc::clone(&unbind_res);
     let _ = ffi
-        .invoke_with_callback(SERVICE_CLIPBOARD, 1, &[], move |res| {
+        .invoke_with_callback(TEST_SVC_ECHO, 1, &[], move |res| {
             u_clone.lock().unwrap().push(res);
         })
         .unwrap()
@@ -285,7 +287,7 @@ fn pending_requests_resolve_as_cancelled_exactly_once_on_unbind_reload_and_drop(
     {
         let temp_ffi = FfiHostServices::with_callbacks(bridge.callbacks());
         let _ = temp_ffi
-            .invoke_with_callback(SERVICE_CLIPBOARD, 1, &[], move |res| {
+            .invoke_with_callback(TEST_SVC_ECHO, 1, &[], move |res| {
                 d_clone.lock().unwrap().push(res);
             })
             .unwrap()
@@ -303,7 +305,7 @@ fn duplicate_request_id_rejected_and_distinct_ffi_clients_do_not_collide() {
     struct CountingPending(Arc<AtomicUsize>);
     impl HostServiceHandler for CountingPending {
         fn service_id(&self) -> u32 {
-            SERVICE_CLIPBOARD
+            TEST_SVC_ECHO
         }
         fn handle(
             &self,
@@ -320,11 +322,11 @@ fn duplicate_request_id_rejected_and_distinct_ffi_clients_do_not_collide() {
     let reg = Arc::new(HostServiceRegistry::new().with_handler(CountingPending(Arc::clone(&calls))));
     // First Pending call with id=42 succeeds; duplicate id=42 is rejected WITHOUT invoking handler.
     assert_eq!(
-        reg.dispatch_with_id(SERVICE_CLIPBOARD, 1, 42, &[]).unwrap(),
+        reg.dispatch_with_id(TEST_SVC_ECHO, 1, 42, &[]).unwrap(),
         HandlerReply::Pending
     );
     assert!(matches!(
-        reg.dispatch_with_id(SERVICE_CLIPBOARD, 1, 42, &[]),
+        reg.dispatch_with_id(TEST_SVC_ECHO, 1, 42, &[]),
         Err(ServiceError::InvalidArg(_))
     ));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -341,12 +343,12 @@ fn duplicate_request_id_rejected_and_distinct_ffi_clients_do_not_collide() {
     let ffi_a = FfiHostServices::with_callbacks(bridge.callbacks());
     let ffi_b = FfiHostServices::with_callbacks(bridge.callbacks());
     let InvokeResult::Pending { request_id: id_a } =
-        ffi_a.invoke_raw(SERVICE_CLIPBOARD, 1, &[]).unwrap()
+        ffi_a.invoke_raw(TEST_SVC_ECHO, 1, &[]).unwrap()
     else {
         panic!("expected Pending A");
     };
     let InvokeResult::Pending { request_id: id_b } =
-        ffi_b.invoke_raw(SERVICE_CLIPBOARD, 1, &[]).unwrap()
+        ffi_b.invoke_raw(TEST_SVC_ECHO, 1, &[]).unwrap()
     else {
         panic!("expected Pending B");
     };
@@ -364,14 +366,14 @@ fn oversized_records_never_stall_queue_and_partial_drain_rearms_wake() {
     })));
 
     let oversized_len = nve_abi::NVE_HOST_BATCH_MAX_PAYLOAD + 1;
-    assert!(sink.register_in_flight(1, SERVICE_CLIPBOARD, 1));
-    assert!(sink.register_in_flight(2, SERVICE_CLIPBOARD, 1));
-    assert!(sink.register_in_flight(3, SERVICE_CLIPBOARD, 1));
+    assert!(sink.register_in_flight(1, TEST_SVC_ECHO, 1));
+    assert!(sink.register_in_flight(2, TEST_SVC_ECHO, 1));
+    assert!(sink.register_in_flight(3, TEST_SVC_ECHO, 1));
 
     // Sequence: good -> oversized response -> oversized push -> oversized channel -> good.
     assert!(sink.complete_ok(1, b"good-1".to_vec()));
     assert!(sink.complete_ok(2, vec![0xAA; oversized_len]));
-    sink.push_event(SERVICE_SYSTEM_ENV, 1, vec![0xBB; oversized_len]);
+    sink.push_event(TEST_SVC_PUSH, 1, vec![0xBB; oversized_len]);
     sink.push_channel(9, false, vec![0xCC; oversized_len]);
     assert!(sink.complete_ok(3, b"good-3".to_vec()));
 
@@ -390,7 +392,7 @@ fn oversized_records_never_stall_queue_and_partial_drain_rearms_wake() {
     let large_sink = CompletionSink::with_max_queued_records(usize::from(u16::MAX) + 4);
     let mut prefilled = NveHostEventBatchBuilder::with_capacity(64);
     for i in 0..(usize::from(u16::MAX) + 2) {
-        large_sink.push_event(SERVICE_SYSTEM_ENV, i as u32, Vec::new());
+        large_sink.push_event(TEST_SVC_PUSH, i as u32, Vec::new());
     }
     let rearm_wakes = Arc::new(AtomicUsize::new(0));
     let rw = Arc::clone(&rearm_wakes);
@@ -412,7 +414,7 @@ fn panicking_handler_across_c_abi_returns_internal_error_and_cleans_in_flight() 
     struct PanickingHandler;
     impl HostServiceHandler for PanickingHandler {
         fn service_id(&self) -> u32 {
-            SERVICE_CLIPBOARD
+            TEST_SVC_ECHO
         }
         fn handle(
             &self,
@@ -429,7 +431,7 @@ fn panicking_handler_across_c_abi_returns_internal_error_and_cleans_in_flight() 
     let bridge = HostCallbackBridge::new(Arc::clone(&reg));
     let ffi = FfiHostServices::with_callbacks(bridge.callbacks());
 
-    let res = ffi.invoke_sync(SERVICE_CLIPBOARD, 1, b"boom");
+    let res = ffi.invoke_sync(TEST_SVC_ECHO, 1, b"boom");
     assert!(
         matches!(res, Err(ServiceError::InternalError(_))),
         "panic across extern C must convert to InternalError, got {res:?}"
@@ -447,14 +449,14 @@ fn drain_batch_into_reused_builder_performs_zero_heap_allocs() {
     let mut builder = NveHostEventBatchBuilder::with_capacity(4096);
     // Warm up queue capacity & builder once.
     for i in 0..8u64 {
-        assert!(sink.register_in_flight(i + 1, SERVICE_CLIPBOARD, 1));
+        assert!(sink.register_in_flight(i + 1, TEST_SVC_ECHO, 1));
         assert!(sink.complete_ok(i + 1, Vec::new()));
     }
     assert_eq!(sink.drain_batch_into(&mut builder).unwrap(), 8);
 
     // Steady-state empty-payload complete + drain_batch_into into pre-sized builder = 0 heap allocs.
     let allocs = count_thread_allocs(|| {
-        assert!(sink.register_in_flight(100, SERVICE_CLIPBOARD, 1));
+        assert!(sink.register_in_flight(100, TEST_SVC_ECHO, 1));
         assert!(sink.complete_ok(100, Vec::new()));
         builder.clear();
         let written = sink.drain_batch_into(&mut builder).expect("drain");
@@ -467,14 +469,14 @@ fn drain_batch_into_reused_builder_performs_zero_heap_allocs() {
 }
 
 #[test]
-fn sync_roundtrip_stays_zero_alloc_with_pending_requests_live_and_oversized_retry_runs_once() {
+fn sync_roundtrip_stays_zero_alloc_with_pending_requests_live_and_single_shot_buffer_too_small() {
     struct MixedHandler {
         oversized_calls: Arc<AtomicUsize>,
         seen_pending_id: Arc<Mutex<Option<u64>>>,
     }
     impl HostServiceHandler for MixedHandler {
         fn service_id(&self) -> u32 {
-            SERVICE_CLIPBOARD
+            TEST_SVC_ECHO
         }
         fn handle(
             &self,
@@ -509,14 +511,14 @@ fn sync_roundtrip_stays_zero_alloc_with_pending_requests_live_and_oversized_retr
 
     // 1. Caller-chosen request_id passes through bridge intact (Pending.request_id == caller_id).
     let res = ffi
-        .invoke_raw_with_id(SERVICE_CLIPBOARD, 2, 42_007, &[])
+        .invoke_raw_with_id(TEST_SVC_ECHO, 2, 42_007, &[])
         .expect("pending with explicit caller_id");
     assert_eq!(res, InvokeResult::Pending { request_id: 42_007 });
     assert_eq!(*seen_pending_id.lock().unwrap(), Some(42_007));
 
     // Add a second long-lived Pending request; sync calls MUST STILL perform 0 heap allocs.
     let res2 = ffi
-        .invoke_raw_with_id(SERVICE_CLIPBOARD, 2, 42_008, &[])
+        .invoke_raw_with_id(TEST_SVC_ECHO, 2, 42_008, &[])
         .expect("second pending");
     assert_eq!(res2, InvokeResult::Pending { request_id: 42_008 });
     assert_eq!(reg.completion_sink().in_flight_count(), 2);
@@ -525,7 +527,7 @@ fn sync_roundtrip_stays_zero_alloc_with_pending_requests_live_and_oversized_retr
     let req = b"sync-while-pending-live";
     let allocs = count_thread_allocs(|| {
         for _ in 0..16 {
-            let out = ffi.invoke_sync(SERVICE_CLIPBOARD, 1, req).expect("sync ok");
+            let out = ffi.invoke_sync(TEST_SVC_ECHO, 1, req).expect("sync ok");
             assert!(out.is_inline());
             assert_eq!(out.as_slice(), req);
         }
@@ -535,17 +537,12 @@ fn sync_roundtrip_stays_zero_alloc_with_pending_requests_live_and_oversized_retr
         "sync C-ABI invoke must stay 0-alloc even while multiple Pending requests are live"
     );
 
-    // 2. Oversized (> 4 KiB) BufferTooSmall retry MUST execute the handler EXACTLY ONCE.
-    let big = ffi
-        .invoke_sync(SERVICE_CLIPBOARD, 3, &[])
-        .expect("5 KiB oversized sync response");
-    assert_eq!(big.len(), 5 * 1024);
-    assert!(big.as_slice().iter().all(|&b| b == 0x5A));
+    // 2. Oversized (> 4 KiB) single-shot invoke returns BufferTooSmall without 2nd-pass retry.
     assert_eq!(
-        oversized_calls.load(Ordering::SeqCst),
-        1,
-        "oversized BufferTooSmall retry must serve cached response without re-invoking handler"
+        ffi.invoke_sync(TEST_SVC_ECHO, 3, &[]),
+        Err(ServiceError::BufferTooSmall { required: 5 * 1024 })
     );
+    assert_eq!(oversized_calls.load(Ordering::SeqCst), 1);
 
     // 3. Polled pending requests are counted and cleaned on cancel_pending (zero slot leaks).
     assert_eq!(ffi.cancel_pending(), 2);
@@ -557,10 +554,10 @@ fn sync_roundtrip_stays_zero_alloc_with_pending_requests_live_and_oversized_retr
 fn completion_sink_caps_depth_and_byte_budget_and_request_table_rejects_dup_and_sync_race() {
     // 1. CompletionSink depth cap prefers evicting Push over Response.
     let sink = CompletionSink::with_max_queued_records(4);
-    assert!(sink.register_in_flight(10, SERVICE_CLIPBOARD, 1));
+    assert!(sink.register_in_flight(10, TEST_SVC_ECHO, 1));
     assert!(sink.complete_ok(10, b"resp-10".to_vec()));
     for i in 0..10u32 {
-        sink.push_event(SERVICE_SYSTEM_ENV, i, vec![i as u8; 8]);
+        sink.push_event(TEST_SVC_PUSH, i, vec![i as u8; 8]);
     }
     assert_eq!(sink.queued_count(), 4);
     assert_eq!(sink.dropped_overflow_count(), 7);
@@ -577,9 +574,9 @@ fn completion_sink_caps_depth_and_byte_budget_and_request_table_rejects_dup_and_
     let wakes = Arc::new(AtomicUsize::new(0));
     let wakes_c = Arc::clone(&wakes);
     let sink2 = CompletionSink::new();
-    sink2.push_event(SERVICE_SYSTEM_ENV, 1, vec![1u8; 300]);
-    sink2.push_event(SERVICE_SYSTEM_ENV, 2, vec![2u8; 100]);
-    sink2.push_event(SERVICE_SYSTEM_ENV, 3, vec![3u8; 100]);
+    sink2.push_event(TEST_SVC_PUSH, 1, vec![1u8; 300]);
+    sink2.push_event(TEST_SVC_PUSH, 2, vec![2u8; 100]);
+    sink2.push_event(TEST_SVC_PUSH, 3, vec![3u8; 100]);
     sink2.set_on_ready(Some(Arc::new(move || {
         wakes_c.fetch_add(1, Ordering::SeqCst);
     })));
@@ -627,7 +624,7 @@ fn completion_sink_caps_depth_and_byte_budget_and_request_table_rejects_dup_and_
     }
     let race_bridge = HostCallbackBridge::new(UnbindOnInvoke(Arc::clone(&ffi_race)));
     ffi_race.bind(Some(race_bridge.callbacks()));
-    let out = ffi_race.invoke_sync(SERVICE_CLIPBOARD, 1, &[]).unwrap();
+    let out = ffi_race.invoke_sync(TEST_SVC_ECHO, 1, &[]).unwrap();
     assert_eq!(out.as_slice(), b"ok");
     assert_eq!(
         ffi_race.total_request_slot_count(),
@@ -655,7 +652,7 @@ fn finish_sync_matches_host_request_id_strictly_and_owner_zero_never_collides_wi
     struct MisbehavingHandler;
     impl HostServiceHandler for MisbehavingHandler {
         fn service_id(&self) -> u32 {
-            SERVICE_CLIPBOARD
+            TEST_SVC_ECHO
         }
         fn handle(
             &self,
@@ -686,10 +683,10 @@ fn finish_sync_matches_host_request_id_strictly_and_owner_zero_never_collides_wi
     // and Owner 2 completes `host_id_2` before `finish_sync(host_id_2)` -> Owner 1 MUST survive!
     let sink = CompletionSink::new();
     let host_2 = sink
-        .register_in_flight_for_owner(2, 7, SERVICE_CLIPBOARD, 1)
+        .register_in_flight_for_owner(2, 7, TEST_SVC_ECHO, 1)
         .expect("register owner 2");
     let host_1 = sink
-        .register_in_flight_for_owner(1, host_2, SERVICE_CLIPBOARD, 1)
+        .register_in_flight_for_owner(1, host_2, TEST_SVC_ECHO, 1)
         .expect("register owner 1 with caller_id == host_2");
     assert_ne!(host_1, host_2);
     assert!(sink.complete_ok(host_1, b"owner1-survivor".to_vec()));
@@ -707,16 +704,16 @@ fn finish_sync_matches_host_request_id_strictly_and_owner_zero_never_collides_wi
     // Registry end-to-end: Ready, Err, and panicking misbehaving handler leave 0 bogus responses.
     let reg = HostServiceRegistry::new().with_handler(MisbehavingHandler);
     assert_eq!(
-        reg.dispatch_with_id_for_owner(2, SERVICE_CLIPBOARD, 1, 99, &[])
+        reg.dispatch_with_id_for_owner(2, TEST_SVC_ECHO, 1, 99, &[])
             .unwrap(),
         HandlerReply::ready(b"sync-ready".to_vec())
     );
     assert_eq!(
-        reg.dispatch_with_id_for_owner(2, SERVICE_CLIPBOARD, 2, 100, &[]),
+        reg.dispatch_with_id_for_owner(2, TEST_SVC_ECHO, 2, 100, &[]),
         Err(ServiceError::Unsupported)
     );
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _ = reg.dispatch_with_id_for_owner(2, SERVICE_CLIPBOARD, 3, 101, &[]);
+        let _ = reg.dispatch_with_id_for_owner(2, TEST_SVC_ECHO, 3, 101, &[]);
     }));
     assert!(panicked.is_err());
     assert_eq!(reg.completion_sink().in_flight_count(), 0);
@@ -727,23 +724,23 @@ fn finish_sync_matches_host_request_id_strictly_and_owner_zero_never_collides_wi
     let mut scoped_ids = Vec::new();
     for i in 1..=8u64 {
         let sid = sink2
-            .register_in_flight_for_owner(10 + i, i, SERVICE_CLIPBOARD, 1)
+            .register_in_flight_for_owner(10 + i, i, TEST_SVC_ECHO, 1)
             .expect("scoped before owner 0");
         assert_ne!(sid & (1u64 << 63), 0, "scoped host ID must use high-bit partition");
         scoped_ids.push(sid);
         let z = sink2
-            .register_in_flight_for_owner(0, i, SERVICE_CLIPBOARD, 1)
+            .register_in_flight_for_owner(0, i, TEST_SVC_ECHO, 1)
             .expect("owner 0 with same low caller_id");
         assert_eq!(z, i);
     }
     // Reverse order: register owner 0 with a high-bit ID equal to an upcoming scoped ID candidate.
     let next_est = scoped_ids.last().copied().unwrap() + 1;
     assert_eq!(
-        sink2.register_in_flight_for_owner(0, next_est, SERVICE_CLIPBOARD, 1),
+        sink2.register_in_flight_for_owner(0, next_est, TEST_SVC_ECHO, 1),
         Some(next_est)
     );
     let next_scoped = sink2
-        .register_in_flight_for_owner(99, 1, SERVICE_CLIPBOARD, 1)
+        .register_in_flight_for_owner(99, 1, TEST_SVC_ECHO, 1)
         .expect("scoped skips colliding owner 0 high-bit ID");
     assert_ne!(next_scoped, next_est);
 }
@@ -752,16 +749,16 @@ fn finish_sync_matches_host_request_id_strictly_and_owner_zero_never_collides_wi
 fn multi_window_broadcasts_owner_zero_isolation_and_zero_alloc_owner_drain() {
     let sink = CompletionSink::new();
     let h0 = sink
-        .register_in_flight_for_owner(0, 11, SERVICE_CLIPBOARD, 1)
+        .register_in_flight_for_owner(0, 11, TEST_SVC_ECHO, 1)
         .expect("owner 0");
     let h1 = sink
-        .register_in_flight_for_owner(1, 11, SERVICE_CLIPBOARD, 1)
+        .register_in_flight_for_owner(1, 11, TEST_SVC_ECHO, 1)
         .expect("owner 1");
     let h2 = sink
-        .register_in_flight_for_owner(2, 11, SERVICE_CLIPBOARD, 1)
+        .register_in_flight_for_owner(2, 11, TEST_SVC_ECHO, 1)
         .expect("owner 2");
 
-    sink.push_event(SERVICE_SYSTEM_ENV, 1, b"theme-dark".to_vec());
+    sink.push_event(TEST_SVC_PUSH, 1, b"theme-dark".to_vec());
     sink.push_channel(7, true, b"chan-msg".to_vec());
     assert!(sink.complete_ok(h0, b"resp-0".to_vec()));
     assert!(sink.complete_ok(h1, b"resp-1".to_vec()));
@@ -800,20 +797,20 @@ fn multi_window_broadcasts_owner_zero_isolation_and_zero_alloc_owner_drain() {
     // CountingAlloc 0-alloc steady-state guard: keep a sibling owner-2 record in the queue so
     // `drain_batch_for_owner_into(1, ...)` and `drain_broadcasts_into(...)` must retain in-place!
     let sib = sink
-        .register_in_flight_for_owner(2, 500, SERVICE_CLIPBOARD, 1)
+        .register_in_flight_for_owner(2, 500, TEST_SVC_ECHO, 1)
         .expect("sibling");
     assert!(sink.complete_ok(sib, Vec::new()));
 
     let allocs = count_thread_allocs(|| {
         for i in 1..=8u64 {
             let id = sink
-                .register_in_flight_for_owner(1, i, SERVICE_CLIPBOARD, 1)
+                .register_in_flight_for_owner(1, i, TEST_SVC_ECHO, 1)
                 .expect("steady owner 1");
             assert!(sink.complete_ok(id, Vec::new()));
             b1.clear();
             assert_eq!(sink.drain_batch_for_owner_into(1, &mut b1).unwrap(), 1);
 
-            sink.push_event(SERVICE_SYSTEM_ENV, 1, Vec::new());
+            sink.push_event(TEST_SVC_PUSH, 1, Vec::new());
             bcast.clear();
             assert_eq!(sink.drain_broadcasts_into(&mut bcast).unwrap(), 1);
         }
@@ -826,8 +823,7 @@ fn multi_window_broadcasts_owner_zero_isolation_and_zero_alloc_owner_drain() {
 }
 
 #[test]
-fn over_ffi_max_response_not_cached_and_cancel_all_pending_clears_completed_slots() {
-    // 1. OversizedRetryCache MUST NOT cache payloads exceeding FFI_MAX_RESPONSE_BYTES.
+fn oversized_single_shot_reports_buffer_too_small_and_cancel_all_pending_clears_completed_slots() {
     struct TooBigProvider;
     impl HostServiceProvider for TooBigProvider {
         fn invoke_raw_with_id(
@@ -837,10 +833,7 @@ fn over_ffi_max_response_not_cached_and_cancel_all_pending_clears_completed_slot
             _: u64,
             _: &[u8],
         ) -> Result<InvokeResult, ServiceError> {
-            Ok(InvokeResult::Ready(ResponseBuf::from_vec(vec![
-                0x77u8;
-                nve_host_services::FFI_MAX_RESPONSE_BYTES + 1
-            ])))
+            Ok(InvokeResult::Ready(ResponseBuf::from_vec(vec![0x77u8; 8192])))
         }
         fn channel_publish(&self, _: u32, _: bool, _: &[u8]) -> Result<(), ServiceError> {
             Ok(())
@@ -850,32 +843,25 @@ fn over_ffi_max_response_not_cached_and_cancel_all_pending_clears_completed_slot
         }
     }
     let provider = TooBigProvider;
-    let cache = nve_host_services::OversizedRetryCache::new();
     let mut small_buf = [0u8; 64];
     let mut out_len = 0usize;
     // SAFETY: `provider`, `small_buf`, and `out_len` are valid stack objects for this sync FFI call.
     let status = unsafe {
-        nve_host_services::dispatch_ffi_invoke_with_cache::<TooBigProvider>(
+        nve_host_services::dispatch_ffi_invoke::<TooBigProvider>(
             (&raw const provider).cast_mut().cast(),
-            SERVICE_CLIPBOARD,
+            TEST_SVC_ECHO,
             1,
             42,
             nve_abi::NveBufferSlice::from_slice(&[]),
             small_buf.as_mut_ptr(),
             small_buf.len(),
             &raw mut out_len,
-            Some(&cache),
         )
     };
     assert_eq!(status, NveHostStatus::BufferTooSmall.as_i32());
-    assert_eq!(out_len, nve_host_services::FFI_MAX_RESPONSE_BYTES + 1);
-    assert_eq!(
-        cache.cached_count(),
-        0,
-        "payloads > FFI_MAX_RESPONSE_BYTES must never be cached in OversizedRetryCache"
-    );
+    assert_eq!(out_len, 8192);
 
-    // 2. RequestTable::cancel_all_pending clears uncollected Completed slots so inline slots free up.
+    // RequestTable::cancel_all_pending clears uncollected Completed slots so inline slots free up.
     let mut tbl = nve_host_services::RequestTable::new();
     for id in 1..=10u64 {
         assert!(tbl.register_pending(id));

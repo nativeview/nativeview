@@ -5,8 +5,11 @@
 
 #[cfg(not(feature = "web-host-services"))]
 use nve_abi::{ColorScheme, ContrastLevel};
-use nve_abi::{encode_single_push_into, SERVICE_SYSTEM_ENV};
-use nve_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED};
+use nve_abi::NVE_DIRECT_EVENT_FLAG_RETAINED;
+use nve_system_env::{
+    RawThemeSnapshot, SystemEnvThemeChangedEvent, ThemeSnapshot, EVENT_THEME_CHANGED,
+    NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+};
 #[cfg(not(feature = "web-host-services"))]
 use wasm_bindgen::closure::Closure;
 #[cfg(not(feature = "web-host-services"))]
@@ -39,16 +42,22 @@ pub(crate) fn browser_theme_snapshot(window: &web_sys::Window) -> ThemeSnapshot 
     }
 }
 
-/// Delivers `theme` to the session's app as a canonical 56-byte `NveHostEventBatch` Push record
+/// Delivers `theme` to the session's app as a canonical Direct-FFI `theme_changed` retained event
 /// (rendering when the UI changed); failures are logged. Appearance is host environment, not app
 /// state, so it schedules no snapshot.
 pub(crate) fn dispatch_appearance(session: &mut WebAppSession, theme: ThemeSnapshot) {
-    let raw = theme.to_repr_c_bytes();
-    let mut batch = [0u8; 56];
-    let encoded =
-        encode_single_push_into(&mut batch, SERVICE_SYSTEM_ENV, EVENT_THEME_CHANGED, &raw)
-            .unwrap_or(&[]);
-    if let Err(err) = session.dispatch_host_events(encoded) {
+    let ev = SystemEnvThemeChangedEvent {
+        snapshot: RawThemeSnapshot::from(theme),
+    };
+    let Ok(payload) = nve_abi::codec::try_write_fixed::<12>(|w| ev.encode_wire(w)) else {
+        return;
+    };
+    if let Err(err) = session.dispatch_direct_event(
+        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        EVENT_THEME_CHANGED,
+        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        &payload,
+    ) {
         web_sys::console::error_1(&JsValue::from_str(&format!("[NVE Web] appearance: {err}")));
     }
 }

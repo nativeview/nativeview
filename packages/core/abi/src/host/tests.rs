@@ -30,16 +30,20 @@ fn host_status_roundtrips_all_discriminants() {
     assert_eq!(NveHostStatus::from_i32(-999), NveHostStatus::InternalError);
 }
 
+const TEST_SVC_A: u32 = 0x1001;
+const TEST_SVC_B: u32 = 0x1002;
+const TEST_SVC_C: u32 = 0x1003;
+
 #[test]
 fn host_event_batch_roundtrips_response_push_channel_with_8_byte_alignment() {
     let mut b = NveHostEventBatchBuilder::new();
     assert!(b.is_empty());
-    b.push_response(SERVICE_CLIPBOARD, 1, 42, NveHostStatus::Ok, b"hello")
+    b.push_response(TEST_SVC_A, 1, 42, NveHostStatus::Ok, b"hello")
         .expect("push response");
-    b.push_push(SERVICE_SYSTEM_ENV, 1, &[1u8; 12])
+    b.push_push(TEST_SVC_B, 1, &[1u8; 12])
         .expect("push event");
     b.push_channel(99, true, b"").expect("push channel");
-    b.push_response(SERVICE_LINKING, 2, 77, NveHostStatus::Cancelled, b"")
+    b.push_response(TEST_SVC_C, 2, 77, NveHostStatus::Cancelled, b"")
         .expect("push cancelled response");
 
     let bytes = b.into_bytes();
@@ -51,14 +55,14 @@ fn host_event_batch_roundtrips_response_push_channel_with_8_byte_alignment() {
     assert_eq!(recs.len(), 4);
 
     assert_eq!(recs[0].kind, NveHostEventKind::Response);
-    assert_eq!(recs[0].service_id.raw(), SERVICE_CLIPBOARD);
+    assert_eq!(recs[0].service_id.raw(), TEST_SVC_A);
     assert_eq!(recs[0].method_or_event_or_channel, 1);
     assert_eq!(recs[0].request_id.raw(), 42);
     assert_eq!(recs[0].status, NveHostStatus::Ok);
     assert_eq!(recs[0].payload, b"hello");
 
     assert_eq!(recs[1].kind, NveHostEventKind::Push);
-    assert_eq!(recs[1].service_id.raw(), SERVICE_SYSTEM_ENV);
+    assert_eq!(recs[1].service_id.raw(), TEST_SVC_B);
     assert_eq!(recs[1].method_or_event_or_channel, 1);
     assert_eq!(recs[1].payload, &[1u8; 12]);
 
@@ -77,14 +81,14 @@ fn host_event_batch_roundtrips_response_push_channel_with_8_byte_alignment() {
 fn host_event_batch_stack_single_push_and_malformed_fuzz_rejection() {
     let payload = [0x11u8; 12];
     let mut stack = [0u8; 56];
-    let encoded = encode_single_push_into(&mut stack, SERVICE_SYSTEM_ENV, 1, &payload)
+    let encoded = encode_single_push_into(&mut stack, TEST_SVC_B, 1, &payload)
         .expect("encode 12-byte push into 56-byte stack buffer");
     assert_eq!(encoded.len(), 56);
     let parsed = NveHostEventBatchRef::parse(encoded).expect("parse stack batch");
     assert_eq!(parsed.count(), 1);
     let rec = parsed.iter().next().expect("one record");
     assert_eq!(rec.kind, NveHostEventKind::Push);
-    assert_eq!(rec.service_id.raw(), SERVICE_SYSTEM_ENV);
+    assert_eq!(rec.service_id.raw(), TEST_SVC_B);
     assert_eq!(rec.method_or_event_or_channel, 1);
     assert_eq!(rec.payload, &payload);
 

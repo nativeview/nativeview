@@ -12,10 +12,9 @@ mod native {
     use criterion::{criterion_group, Criterion};
     use nve_docs::{
         active_heading_for_scroll, callout_tone, default_component_registry, docs_theme_config,
-        search_match_segments, syntax_color, DocsAppState, DocsNavSection, DocsRoute,
-        DocsSiteConfig, DocsViewport, PlaygroundRegistry,
+        search_match_segments, syntax_color, DocsAppState, DocsHostServices, DocsNavSection,
+        DocsRoute, DocsSiteConfig, DocsViewport, PlaygroundRegistry,
     };
-    use nve_host_services::MemoryHostServices;
     use nve_mdx::{
         compile_site_with_validation, CalloutKind, CompileOptions, SearchHitRef, SearchIndex,
         SiteSource, TokenKind,
@@ -116,7 +115,7 @@ mod native {
             config,
             site,
             Arc::new(PlaygroundRegistry::new()),
-            Arc::new(MemoryHostServices::new()),
+            DocsHostServices::new(),
             DocsRoute::new("/docs/guides/layout"),
             DocsViewport::desktop_default(),
         );

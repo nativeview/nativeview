@@ -44,9 +44,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{
-    EventBatchBuf, FrameId, InteractionEvent, LayoutEvent, NveGestureDisposition, NveHostCallbacks,
-    NveIntrinsicSize, NvePropsRef, NveSizeConstraints, ScrollEvent, SurfaceId, TextInputEvent,
-    TimestampUs, ValidatedEvents, ROOT_NODE_ID,
+    EventBatchBuf, FrameId, HostServiceId, InteractionEvent, LayoutEvent, NveDirectHostEnv,
+    NveGestureDisposition, NveHostCallbacks, NveIntrinsicSize, NvePropsRef, NveSizeConstraints,
+    ScrollEvent, SurfaceId, TextInputEvent, TimestampUs, ValidatedEvents, ROOT_NODE_ID,
 };
 use nve_dioxus::DioxusSurface;
 use nve_engine::{HotPatchMsg, NveApp};
@@ -389,10 +389,20 @@ impl StudioWorkspaceModule {
         changed || report.non_cancelled_responses > 0
     }
 
-    /// Binds or unbinds `NVE_IFACE_HOST = 5` callbacks and returns `true` only when syncing the
-    /// live host environment actually mutated Studio's state (avoiding redundant re-renders).
+    /// Binds or unbinds lean `NVE_IFACE_HOST = 5` callbacks (`SERVICE_WINDOW` / `SERVICE_CHANNEL`).
     pub fn bind_host_sync(&mut self, callbacks: Option<NveHostCallbacks>) -> bool {
         self.host_services.bind_host(callbacks);
+        false
+    }
+
+    /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` (`NveDirectHostEnv`) and returns `true` only
+    /// when syncing the live host environment actually mutated Studio's state.
+    pub fn bind_direct_host_sync(&mut self, env: Option<NveDirectHostEnv>) -> bool {
+        let is_some = env.is_some();
+        self.host_services.bind_direct_host(env);
+        if !is_some {
+            return false;
+        }
         let services = Arc::clone(&self.host_services);
         self.update_state(|state| state.sync_system_env(&services))
     }
@@ -590,6 +600,33 @@ impl NveApp for StudioWorkspaceModule {
             return insets_changed || self.apply_env_report(report);
         }
         let report = self.host_services.drain_system_env_events();
+        self.apply_env_report(report)
+    }
+
+    fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+        let _ = self.bind_direct_host_sync(env);
+    }
+
+    fn dispatch_direct_completion(
+        &mut self,
+        local_req_id: u64,
+        status: i32,
+        payload: &[u8],
+    ) -> bool {
+        self.host_services
+            .dispatch_direct_completion(local_req_id, status, payload)
+    }
+
+    fn dispatch_direct_event(
+        &mut self,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        payload: &[u8],
+    ) -> bool {
+        let report = self
+            .host_services
+            .dispatch_direct_event(service_id, event_id, flags, payload);
         self.apply_env_report(report)
     }
 }

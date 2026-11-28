@@ -10,17 +10,17 @@ use nve_backend_headless::HeadlessBackend;
 use nve_backend_web::WebBackend;
 use nve_web_html_web::register_web_html_systems;
 use nve_docs::{
-    DocsAppState, DocsRoute, DocsViewport, callout_tone, docs_theme_config, syntax_color,
-    system_appearance, MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT,
-    create_docs_surface, create_docs_surface_at_route,
+    DocsAppState, DocsHostServices, DocsRoute, DocsViewport, callout_tone, docs_theme_config,
+    syntax_color, system_appearance, MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT, create_docs_surface,
+    create_docs_surface_at_route,
 };
-use nve_clipboard::ClipboardClient;
-use nve_host_services::{HostServiceProvider, MemoryHostServices};
+use nve_clipboard::ClipboardBackend;
+use nve_host_services::ServiceSlots;
 use nve_interop::ContrastLevel;
 use nve_mdx::{CalloutKind, TokenKind};
 use nve_ui::{AppBrand, Appearance, Polarity, Theme, ThemeMode, relative_luminance, wcag_contrast};
 use nve_router::Routable;
-use nve_system_env::{ColorScheme, MemorySystemEnv, ThemeSnapshot};
+use nve_system_env::{ColorScheme, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot};
 
 #[test]
 fn route_normalization_and_routable_roundtrip() {
@@ -103,14 +103,17 @@ fn docs_theme_follows_os_with_docs_brand_and_syntax_and_callout_tones() {
     }
     assert_eq!(callout_tone(&dark, CalloutKind::Danger).colors, dark.status.danger);
 
-    let mem = Arc::new(MemoryHostServices::new());
     let sys_env = Arc::new(MemorySystemEnv::new());
-    mem.register_arc(sys_env.clone());
+    let services = DocsHostServices::from_slots(
+        ServiceSlots::builder()
+            .set::<dyn SystemEnvBackend>(Arc::clone(&sys_env) as _)
+            .build(),
+    );
     sys_env.set_theme(ThemeSnapshot {
         color_scheme: Some(ColorScheme::Light),
         ..ThemeSnapshot::default()
     });
-    assert_eq!(system_appearance(mem.as_ref(), true), Appearance::LIGHT);
+    assert_eq!(system_appearance(&services, true), Appearance::LIGHT);
 
     sys_env.set_theme(ThemeSnapshot {
         color_scheme: Some(ColorScheme::Dark),
@@ -118,7 +121,7 @@ fn docs_theme_follows_os_with_docs_brand_and_syntax_and_callout_tones() {
         ..ThemeSnapshot::default()
     });
     assert_eq!(
-        system_appearance(mem.as_ref(), false),
+        system_appearance(&services, false),
         Appearance { scheme: ColorScheme::Dark, contrast: ContrastLevel::High }
     );
 
@@ -126,13 +129,13 @@ fn docs_theme_follows_os_with_docs_brand_and_syntax_and_callout_tones() {
         color_scheme: None,
         ..ThemeSnapshot::default()
     });
-    assert_eq!(system_appearance(mem.as_ref(), true), Appearance::DARK);
+    assert_eq!(system_appearance(&services, true), Appearance::DARK);
 
     let mut app_state = DocsAppState::new(
         build_config(),
         build_fixture_site(),
         build_playgrounds(),
-        mem.clone(),
+        services.clone(),
         DocsRoute::root(),
         DocsViewport::desktop_default(),
     );
@@ -267,7 +270,7 @@ fn desktop_1280x800_three_column_and_mobile_390x844_drawer_collapse() {
     assert!(mobile.maybe_find("docs-sidebar-drawer").is_none());
 
     // Verify SSR emits exact zero-flicker `@media` hide rules & mobile article padding.
-    let ssr_services: Arc<dyn HostServiceProvider> = Arc::new(MemoryHostServices::new());
+    let ssr_services = DocsHostServices::new();
     let mut ssr_surface = create_docs_surface_at_route(
         nve_abi::SurfaceId::new(99, 0),
         "/",
@@ -504,8 +507,8 @@ fn code_block_copy_writes_exact_snippet_to_clipboard() {
 
     h.press_id(copy_btn);
 
-    let clip = ClipboardClient::new(h.services.as_ref());
-    let copied = clip
+    let copied = h
+        .clipboard
         .read_text()
         .expect("clipboard read")
         .expect("clipboard should contain copied code");
@@ -558,7 +561,7 @@ fn search_arrow_navigation_is_single_step_and_binary_index_loads_cleanly() {
     // Binary search index decode + source tracking + corrupt-buffer error handling.
     let site = build_fixture_site();
     let encoded = site.search_index.encode().expect("encode search index");
-    let services: Arc<dyn HostServiceProvider> = Arc::new(MemoryHostServices::new());
+    let services = DocsHostServices::new();
     let mut st = DocsAppState::new(
         build_config(),
         Arc::clone(&site),
@@ -685,7 +688,7 @@ fn interactive_tabs_and_live_demo_playground_work_in_page() {
 
 #[test]
 fn create_docs_surface_at_route_renders_target_page_for_ssr() {
-    let services: Arc<dyn HostServiceProvider> = Arc::new(MemoryHostServices::new());
+    let services = DocsHostServices::new();
     let mut surface = create_docs_surface_at_route(
         nve_abi::SurfaceId::ROOT,
         "/guides/components",
@@ -767,7 +770,7 @@ fn docs_prefix_and_custom_pages_coexist_cleanly() {
         }
     });
     let custom = Arc::new(custom);
-    let services: Arc<dyn HostServiceProvider> = Arc::new(MemoryHostServices::new());
+    let services = DocsHostServices::new();
 
     // Render custom landing at "/"
     let mut landing_surface = create_docs_surface_with_pages(

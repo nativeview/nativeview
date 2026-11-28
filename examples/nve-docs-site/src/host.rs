@@ -1,38 +1,32 @@
 //! One docs host session, shared by every host path (static SSR, browser hydration, native
-//! module): real `HostServiceRegistry` (`NVE_IFACE_HOST = 5`) wiring `WebClipboard`/`WebSystemEnv`
-//! on `wasm32`, `NativeClipboard`/`NativeSystemEnv` on native desktop/mobile, and
-//! `MemoryClipboard`/`MemorySystemEnv` strictly for SSR/headless/tests.
+//! module): zero-serialization [`ServiceSlots`] + [`TypedEventBus`] wiring
+//! `WebClipboard`/`WebSystemEnv` on `wasm32`, `NativeClipboard`/`NativeSystemEnv` on native
+//! desktop/mobile, and `MemoryClipboard`/`MemorySystemEnv` strictly for SSR/headless/tests.
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::any::{Any, TypeId};
-use std::sync::Arc;
-#[cfg(any(not(target_arch = "wasm32"), target_arch = "wasm32"))]
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use nve_abi::SurfaceId;
-use nve_clipboard::MemoryClipboard;
 #[cfg(not(target_arch = "wasm32"))]
 use nve_clipboard::NativeClipboard;
+use nve_clipboard::{ClipboardBackend, MemoryClipboard};
 use nve_dioxus::DioxusSurface;
 use nve_docs::{
-    DocsAppState, DocsRoute, DocsStateHandle, DocsViewport, SearchIndexSource, ThemeModeCell,
-    create_docs_surface_with_state, docs_theme_config, system_appearance,
+    DocsAppState, DocsHostServices, DocsRoute, DocsStateHandle, DocsViewport, SearchIndexSource,
+    ThemeModeCell, create_docs_surface_with_state, docs_theme_config, system_appearance,
 };
-#[cfg(target_arch = "wasm32")]
-use nve_host_services::{HostEvent, HostServiceProvider};
-use nve_host_services::HostServiceRegistry;
 #[cfg(not(target_arch = "wasm32"))]
-use nve_host_services::{
-    CompletionSink, HandlerReply, HostServiceHandler, ServiceError, pack_typed,
-};
+use nve_host_services::ServiceError;
+use nve_host_services::ServiceSlots;
+#[cfg(target_arch = "wasm32")]
+use nve_host_services::TypedEventBus;
 use nve_mdx::{CompiledSite, SearchIndex, SearchIndexError};
 #[cfg(not(target_arch = "wasm32"))]
-use nve_system_env::{NativeSystemEnv, SERVICE_SYSTEM_ENV, dispatch_host_service};
-use nve_system_env::{LocaleSnapshot, MemorySystemEnv, SystemEnvBridge, ThemeSnapshot};
-#[cfg(not(target_arch = "wasm32"))]
-use nve_system_env::SystemEnvBackend;
+use nve_system_env::NativeSystemEnv;
 #[cfg(target_arch = "wasm32")]
-use nve_system_env::{EVENT_THEME_CHANGED, SERVICE_SYSTEM_ENV};
+use nve_system_env::SystemEnvEvent;
+use nve_system_env::{
+    LocaleSnapshot, MemorySystemEnv, SystemEnvBackend, SystemEnvBridge, ThemeSnapshot,
+};
 use nve_ui::{Theme, ThemeMode};
 
 use crate::landing::nve_site_custom_pages;
@@ -77,27 +71,6 @@ impl SystemEnvBackend for NativeDocsSystemEnv {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl HostServiceHandler for NativeDocsSystemEnv {
-    fn service_id(&self) -> u32 {
-        SERVICE_SYSTEM_ENV
-    }
-
-    fn handle(
-        &self,
-        method_id: u32,
-        _request_id: u64,
-        request: &[u8],
-        _done: &CompletionSink,
-    ) -> Result<HandlerReply, ServiceError> {
-        dispatch_host_service(self, method_id, request)
-    }
-
-    fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {
-        Some(pack_typed::<dyn SystemEnvBackend>(self))
-    }
-}
-
 #[cfg(target_arch = "wasm32")]
 type ThemeChangeSlot = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
 
@@ -115,7 +88,7 @@ enum ThemeBackend {
 /// every surface shares the host's [`ThemeModeCell`].
 pub struct DocsHost {
     theme_backend: ThemeBackend,
-    services: Arc<HostServiceRegistry>,
+    services: DocsHostServices,
     theme_mode: ThemeModeCell,
     state_handle: DocsStateHandle,
     cached_search_index: Mutex<Option<Arc<SearchIndex>>>,
@@ -130,9 +103,11 @@ impl DocsHost {
     /// A deterministic in-memory host reporting `theme` (for SSR, static builds, and headless tests).
     pub fn new(theme: ThemeSnapshot, mode: ThemeMode, default_dark: bool) -> Self {
         let system_env = Arc::new(MemorySystemEnv::with_initial(theme, LocaleSnapshot::default()));
-        let services = Arc::new(HostServiceRegistry::new());
-        services.register(MemoryClipboard::new());
-        services.register_arc(system_env.clone());
+        let slots = ServiceSlots::builder()
+            .set::<dyn ClipboardBackend>(Arc::new(MemoryClipboard::new()))
+            .set::<dyn SystemEnvBackend>(Arc::clone(&system_env) as _)
+            .build();
+        let services = DocsHostServices::from_slots(slots);
         Self {
             theme_backend: ThemeBackend::Memory(system_env),
             services,
@@ -159,16 +134,18 @@ impl DocsHost {
         )
     }
 
-    /// A native desktop/mobile host backed by `HostServiceRegistry` + `NativeClipboard` +
+    /// A native desktop/mobile host backed by `ServiceSlots` + `NativeClipboard` +
     /// `NativeSystemEnv` (or [`Self::web`] on `wasm32`); later OS changes pushed by the host
     /// arrive via [`Self::publish_theme`].
     pub fn native() -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let system_env = Arc::new(NativeDocsSystemEnv::new());
-            let services = Arc::new(HostServiceRegistry::new());
-            services.register(NativeClipboard::new());
-            services.register_arc(system_env.clone());
+            let slots = ServiceSlots::builder()
+                .set::<dyn ClipboardBackend>(Arc::new(NativeClipboard::new()))
+                .set::<dyn SystemEnvBackend>(Arc::clone(&system_env) as _)
+                .build();
+            let services = DocsHostServices::from_slots(slots);
             Self {
                 theme_backend: ThemeBackend::Native(system_env),
                 services,
@@ -184,48 +161,38 @@ impl DocsHost {
         }
     }
 
-    /// A browser `wasm32` host backed by `HostServiceRegistry`, `WebClipboard`, `WebSystemEnv`,
+    /// A browser `wasm32` host backed by `ServiceSlots`, `WebClipboard`, `WebSystemEnv`,
     /// and a live [`nve_system_env_web::WebThemeWatcher`] forwarding `matchMedia` theme/contrast
-    /// updates onto the registry's `TypedEventBus`.
+    /// updates directly onto the `TypedEventBus` with zero byte serialization.
     #[cfg(target_arch = "wasm32")]
     pub fn web(mode: ThemeMode, default_dark: bool) -> Self {
         let web_env = Arc::new(nve_system_env_web::WebSystemEnv::new());
-        let services = Arc::new(HostServiceRegistry::new());
-        services.register(nve_clipboard_web::WebClipboard::new());
-        services.register_arc(web_env.clone());
+        let typed_events = Arc::new(TypedEventBus::new());
+        let slots = ServiceSlots::builder()
+            .set::<dyn ClipboardBackend>(Arc::new(nve_clipboard_web::WebClipboard::new()))
+            .set::<dyn SystemEnvBackend>(Arc::clone(&web_env) as _)
+            .build();
+        let services = DocsHostServices::from_parts(slots, Arc::clone(&typed_events));
 
         let on_theme_change: ThemeChangeSlot = Arc::new(Mutex::new(None));
-        let services_weak = Arc::downgrade(&services);
+        let events_weak = Arc::downgrade(&typed_events);
         let notify_slot = Arc::clone(&on_theme_change);
-        services.completion_sink().set_on_ready(Some(Arc::new(move || {
-            let Some(reg) = services_weak.upgrade() else {
-                return;
-            };
-            let mut theme_updated = false;
-            for ev in reg.poll_host_events() {
-                if let HostEvent::Push(p) = ev
-                    && p.service_id == SERVICE_SYSTEM_ENV
-                    && p.event_id == EVENT_THEME_CHANGED
-                    && let Ok(snapshot) = ThemeSnapshot::from_repr_c_bytes(&p.payload)
-                {
-                    SystemEnvBridge::publish_theme(reg.typed_events(), snapshot);
-                    theme_updated = true;
-                }
-            }
-            if theme_updated {
-                let cb = notify_slot
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                if let Some(cb) = cb {
-                    cb();
-                }
-            }
-        })));
-
-        let watcher = nve_system_env_web::WebThemeWatcher::install(
+        let watcher = nve_system_env_web::WebThemeWatcher::install_observer(
             Arc::clone(&web_env),
-            services.completion_sink().clone(),
+            Arc::new(move |ev| {
+                if let SystemEnvEvent::ThemeChanged(snapshot) = ev {
+                    if let Some(bus) = events_weak.upgrade() {
+                        SystemEnvBridge::publish_theme(&bus, snapshot);
+                    }
+                    let cb = notify_slot
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone();
+                    if let Some(cb) = cb {
+                        cb();
+                    }
+                }
+            }),
         );
         Self {
             theme_backend: ThemeBackend::Web(web_env),
@@ -274,10 +241,10 @@ impl DocsHost {
     /// The theme mounted surfaces resolve: user mode over the host appearance.
     pub fn theme(&self) -> Theme {
         docs_theme_config(self.theme_mode())
-            .resolve(system_appearance(self.services.as_ref(), self.default_dark))
+            .resolve(system_appearance(&self.services, self.default_dark))
     }
 
-    pub fn services(&self) -> &Arc<HostServiceRegistry> {
+    pub fn services(&self) -> &DocsHostServices {
         &self.services
     }
 
@@ -318,7 +285,7 @@ impl DocsHost {
             site,
             nve_docs_playground_registry(),
             nve_site_custom_pages(),
-            Arc::clone(&self.services) as _,
+            self.services.clone(),
             DocsRoute::new(route),
             viewport,
         );

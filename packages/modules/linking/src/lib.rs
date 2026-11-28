@@ -1,4 +1,4 @@
-//! Deep linking & external URL opening (`SERVICE_LINKING = 0x0013`) backed by
+//! Deep linking & external URL opening (`NVE_MOD_LINKING_SERVICE_ID`) backed by
 //! `spec/linking.nve.rs`.
 //!
 //! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
@@ -13,7 +13,6 @@ pub mod generated {
 }
 pub mod native;
 
-use std::any::{Any, TypeId};
 use std::sync::{Arc, Mutex};
 
 pub use generated::{
@@ -21,14 +20,9 @@ pub use generated::{
     DirectLinkingClient, LinkingUrlReceivedEvent, NveModLinkingHostOps,
     NVE_MOD_LINKING_SCHEMA_HASH, NVE_MOD_LINKING_SERVICE_ID,
 };
-pub use nve_abi::SERVICE_LINKING;
 use nve_abi::{NveModStatus, OwnedHostOps};
 pub use nve_host_services::validate_url;
-use nve_host_services::{
-    dispatch_wire_to_reply, pack_typed, resolve_typed, CompletionSink, HandlerReply, HostPushEvent,
-    HostServiceByteTransport, HostServiceHandler, HostServiceProvider, ServiceError, ServiceSlot,
-    ServiceSlotId, SLOT_LINKING,
-};
+use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_LINKING};
 
 pub use native::NativeLinking;
 
@@ -59,10 +53,26 @@ pub fn decode_url_received_payload(bytes: &[u8]) -> Result<String, ServiceError>
     Ok(ev.url)
 }
 
-/// Direct typed in-process backend for [`SERVICE_LINKING`].
-///
-/// In-process Rust callers bypass binary wire encoding completely via
-/// [`nve_host_services::resolve_typed`] or [`nve_host_services::ServiceSlots`].
+/// Decodes a direct push event if it belongs to [`NVE_MOD_LINKING_SERVICE_ID`].
+pub fn decode_linking_event(
+    service_id: u32,
+    event_id: u32,
+    payload: &[u8],
+) -> Result<Option<LinkingEvent>, ServiceError> {
+    if service_id != NVE_MOD_LINKING_SERVICE_ID.0 {
+        return Ok(None);
+    }
+    match event_id {
+        EVENT_URL_RECEIVED => Ok(Some(LinkingEvent::UrlReceived {
+            url: decode_url_received_payload(payload)?,
+        })),
+        other => Err(ServiceError::Codec(format!(
+            "unknown linking event_id {other}"
+        ))),
+    }
+}
+
+/// Direct typed in-process backend for external URL launching and deep links.
 pub trait LinkingBackend: Send + Sync {
     fn open_url(&self, url: &str) -> Result<(), ServiceError>;
     fn can_open_url(&self, url: &str) -> Result<bool, ServiceError>;
@@ -71,27 +81,6 @@ pub trait LinkingBackend: Send + Sync {
 
 impl ServiceSlot for dyn LinkingBackend {
     const SLOT: ServiceSlotId = SLOT_LINKING;
-}
-
-struct WireAdapter<'a, B: LinkingBackend + ?Sized>(&'a B);
-
-impl<B: LinkingBackend + ?Sized> generated::LinkingBackend for WireAdapter<'_, B> {
-    #[inline]
-    fn open_url(&self, url: &str) -> Result<(), NveModStatus> {
-        validate_url(url).map_err(NveModStatus::from)?;
-        self.0.open_url(url).map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn can_open_url(&self, url: &str) -> Result<bool, NveModStatus> {
-        validate_url(url).map_err(NveModStatus::from)?;
-        self.0.can_open_url(url).map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn initial_url(&self) -> Result<Option<String>, NveModStatus> {
-        self.0.initial_url().map_err(NveModStatus::from)
-    }
 }
 
 struct OwnedBackendAdapter<B: LinkingBackend + ?Sized>(Arc<B>);
@@ -122,93 +111,13 @@ pub fn box_linking_backend_host_ops<B: LinkingBackend + 'static>(
     box_linking_host_ops(Arc::new(OwnedBackendAdapter(backend)))
 }
 
-/// Dispatches a `SERVICE_LINKING` binary request via the generated zero-waste wire dispatcher.
-#[inline]
-pub fn dispatch_host_service<B: LinkingBackend + ?Sized>(
-    backend: &B,
-    method_id: u32,
-    request: &[u8],
-) -> Result<HandlerReply, ServiceError> {
-    dispatch_wire_to_reply(|on_reply| {
-        generated::wire::dispatch_linking_wire(&WireAdapter(backend), method_id, request, on_reply)
-    })
-}
-
-/// Typed ergonomic client for external URL launching and incoming deep links.
-#[derive(Debug, Clone, Copy)]
-pub struct LinkingClient<'a, P: HostServiceProvider + ?Sized> {
-    provider: &'a P,
-}
-
-impl<'a, P: HostServiceProvider + ?Sized> LinkingClient<'a, P> {
-    pub const fn new(provider: &'a P) -> Self {
-        Self { provider }
-    }
-
-    pub fn open_url(&self, url: &str) -> Result<(), ServiceError> {
-        use generated::LinkingBackend as _;
-        validate_url(url)?;
-        if let Some(backend) =
-            resolve_typed::<dyn LinkingBackend>(self.provider, SERVICE_LINKING, METHOD_OPEN_URL)
-        {
-            return backend.open_url(url);
-        }
-        let wire =
-            generated::wire::WireLinkingClient::new(HostServiceByteTransport::new(self.provider));
-        let res = wire.open_url(url);
-        wire.into_inner().finish(res)
-    }
-
-    pub fn can_open_url(&self, url: &str) -> Result<bool, ServiceError> {
-        use generated::LinkingBackend as _;
-        validate_url(url)?;
-        if let Some(backend) =
-            resolve_typed::<dyn LinkingBackend>(self.provider, SERVICE_LINKING, METHOD_CAN_OPEN_URL)
-        {
-            return backend.can_open_url(url);
-        }
-        let wire =
-            generated::wire::WireLinkingClient::new(HostServiceByteTransport::new(self.provider));
-        let res = wire.can_open_url(url);
-        wire.into_inner().finish(res)
-    }
-
-    pub fn initial_url(&self) -> Result<Option<String>, ServiceError> {
-        use generated::LinkingBackend as _;
-        if let Some(backend) =
-            resolve_typed::<dyn LinkingBackend>(self.provider, SERVICE_LINKING, METHOD_INITIAL_URL)
-        {
-            return backend.initial_url();
-        }
-        let wire =
-            generated::wire::WireLinkingClient::new(HostServiceByteTransport::new(self.provider));
-        let res = wire.initial_url();
-        wire.into_inner().finish(res)
-    }
-
-    /// Decodes a [`HostPushEvent`] if it belongs to [`SERVICE_LINKING`].
-    pub fn decode_push_event(event: &HostPushEvent) -> Result<Option<LinkingEvent>, ServiceError> {
-        if event.service_id != SERVICE_LINKING {
-            return Ok(None);
-        }
-        match event.event_id {
-            EVENT_URL_RECEIVED => Ok(Some(LinkingEvent::UrlReceived {
-                url: decode_url_received_payload(&event.payload)?,
-            })),
-            other => Err(ServiceError::Codec(format!(
-                "unknown linking event_id {other}"
-            ))),
-        }
-    }
-}
-
 struct MemoryLinkingState {
     supported_url_schemes: Vec<String>,
     initial_url: Option<String>,
     opened_urls: Vec<String>,
 }
 
-/// Deterministic in-memory [`HostServiceHandler`] for [`SERVICE_LINKING`].
+/// Deterministic in-memory [`LinkingBackend`] for tests and headless environments.
 pub struct MemoryLinking {
     state: Mutex<MemoryLinkingState>,
 }
@@ -290,22 +199,3 @@ impl LinkingBackend for MemoryLinking {
     }
 }
 
-impl HostServiceHandler for MemoryLinking {
-    fn service_id(&self) -> u32 {
-        SERVICE_LINKING
-    }
-
-    fn handle(
-        &self,
-        method_id: u32,
-        _request_id: u64,
-        request: &[u8],
-        _done: &CompletionSink,
-    ) -> Result<HandlerReply, ServiceError> {
-        dispatch_host_service(self, method_id, request)
-    }
-
-    fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {
-        Some(pack_typed::<dyn LinkingBackend>(self))
-    }
-}

@@ -1,74 +1,108 @@
 use std::sync::Arc;
 
+use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::{NveModStatus, SurfaceToken};
-use nve_host_services::{
-    FfiHostServices, HostCallbackBridge, HostEvent, HostServiceProvider, MemoryHostServices,
-    ServiceError, ServiceSlotsBuilder,
-};
+use nve_host_services::{ServiceError, ServiceSlotsBuilder};
+use nve_linking::generated::wire::{dispatch_linking_wire, WireLinkingClient};
 use nve_linking::generated::LinkingBackend as GeneratedLinkingBackend;
 use nve_linking::{
-    box_linking_backend_host_ops, decode_url_received_payload, dispatch_host_service,
-    encode_url_received_payload, DirectLinkingClient, LinkingBackend, LinkingClient, LinkingEvent,
+    box_linking_backend_host_ops, decode_linking_event, decode_url_received_payload,
+    encode_url_received_payload, validate_url, DirectLinkingClient, LinkingBackend, LinkingEvent,
     MemoryLinking, NativeLinking, EVENT_URL_RECEIVED, METHOD_CAN_OPEN_URL, METHOD_INITIAL_URL,
-    METHOD_OPEN_URL, SERVICE_LINKING,
+    METHOD_OPEN_URL, NVE_MOD_LINKING_SERVICE_ID,
 };
+
+struct GenAdapter(Arc<MemoryLinking>);
+
+impl GeneratedLinkingBackend for GenAdapter {
+    fn open_url(&self, url: &str) -> Result<(), NveModStatus> {
+        validate_url(url).map_err(NveModStatus::from)?;
+        self.0.open_url(url).map_err(NveModStatus::from)
+    }
+    fn can_open_url(&self, url: &str) -> Result<bool, NveModStatus> {
+        validate_url(url).map_err(NveModStatus::from)?;
+        self.0.can_open_url(url).map_err(NveModStatus::from)
+    }
+    fn initial_url(&self) -> Result<Option<String>, NveModStatus> {
+        self.0.initial_url().map_err(NveModStatus::from)
+    }
+}
+
+struct DirectWireLoopback(GenAdapter);
+
+impl ByteTransport for DirectWireLoopback {
+    fn call_sync(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        req: &[u8],
+        on_reply: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), TransportError> {
+        if service_id != NVE_MOD_LINKING_SERVICE_ID.0 {
+            return Err(TransportError::Unsupported);
+        }
+        dispatch_linking_wire(&self.0, method_id, req, on_reply)
+    }
+
+    fn call_async(
+        &self,
+        _service_id: u32,
+        _method_id: u32,
+        _req: &[u8],
+        on_done: TransportDoneFn,
+    ) {
+        on_done(Err(TransportError::Unsupported));
+    }
+}
 
 #[test]
 fn linking_roundtrip_push_events_direct_c_abi_and_wire_fuzz() {
     let link_mem = Arc::new(MemoryLinking::new());
-    let host = MemoryHostServices::new().with_handler_arc(link_mem.clone());
-    let client = LinkingClient::new(&host);
+
+    // ServiceSlots single-binary dispatch.
+    let slots = ServiceSlotsBuilder::new()
+        .set::<dyn LinkingBackend>(link_mem.clone())
+        .build();
+    let handle = slots.get::<dyn LinkingBackend>().expect("linking slot");
 
     link_mem.set_initial_url(Some("nve://workspace/42".into()));
     assert_eq!(
-        client.initial_url().unwrap().as_deref(),
+        handle.initial_url().unwrap().as_deref(),
         Some("nve://workspace/42")
     );
-    assert!(client.can_open_url("https://nve.dev").unwrap());
-    assert!(!client.can_open_url("customscheme://x").unwrap());
-    client.open_url("https://nve.dev/docs").unwrap();
+    assert!(handle.can_open_url("https://nve.dev").unwrap());
+    assert!(!handle.can_open_url("customscheme://x").unwrap());
+    handle.open_url("https://nve.dev/docs").unwrap();
     assert_eq!(
         link_mem.opened_urls(),
         vec!["https://nve.dev/docs".to_string()]
     );
     assert!(matches!(
-        client.open_url("not a valid url"),
+        handle.open_url("not a valid url"),
         Err(ServiceError::InvalidArg(_))
     ));
 
+    // Direct push event payload codec & decoder.
     let push_bytes = encode_url_received_payload("nve://doc/99?tab=inspect").unwrap();
     assert_eq!(push_bytes, b"nve://doc/99?tab=inspect");
-    host.push_host_event(SERVICE_LINKING, EVENT_URL_RECEIVED, push_bytes);
-    let polled = host.poll_host_events();
-    assert_eq!(polled.len(), 1);
-    let HostEvent::Push(ref push) = polled[0] else {
-        panic!("expected push event");
-    };
     assert_eq!(
-        LinkingClient::<MemoryHostServices>::decode_push_event(push).unwrap(),
+        decode_linking_event(
+            NVE_MOD_LINKING_SERVICE_ID.0,
+            EVENT_URL_RECEIVED,
+            &push_bytes,
+        )
+        .unwrap(),
         Some(LinkingEvent::UrlReceived {
             url: "nve://doc/99?tab=inspect".into(),
         })
     );
+    assert_eq!(
+        decode_linking_event(0xDEAD_BEEF, EVENT_URL_RECEIVED, &push_bytes).unwrap(),
+        None
+    );
     assert!(decode_url_received_payload(b"not a valid url").is_err());
 
-    // Wire roundtrip across HostCallbackBridge + FfiHostServices.
-    let bridge = HostCallbackBridge::new(host);
-    let ffi = FfiHostServices::with_callbacks(bridge.callbacks());
-    let ffi_client = LinkingClient::new(&ffi);
-    assert!(ffi_client.can_open_url("https://nve.dev").unwrap());
-    assert_eq!(
-        ffi_client.initial_url().unwrap().as_deref(),
-        Some("nve://workspace/42")
-    );
-
-    // ServiceSlots + Direct C-ABI host ops.
-    let slots = ServiceSlotsBuilder::new()
-        .set::<dyn LinkingBackend>(link_mem.clone())
-        .build();
-    let handle = slots.get::<dyn LinkingBackend>().expect("linking slot");
-    assert!(handle.can_open_url("https://nve.dev").unwrap());
-
+    // Direct C-ABI host ops.
     let owned_ops = box_linking_backend_host_ops(link_mem.clone());
     let direct = DirectLinkingClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
@@ -79,6 +113,15 @@ fn linking_roundtrip_push_events_direct_c_abi_and_wire_fuzz() {
         Some("nve://workspace/42")
     );
 
+    // Wire ByteTransport loopback.
+    let wire = WireLinkingClient::new(DirectWireLoopback(GenAdapter(link_mem.clone())));
+    assert!(wire.can_open_url("https://nve.dev").unwrap());
+    assert_eq!(
+        wire.initial_url().unwrap().as_deref(),
+        Some("nve://workspace/42")
+    );
+
+    let adapter = GenAdapter(link_mem);
     let mut seed: u64 = 0x114B_1460_5EED_0004;
     let mut next_u8 = || {
         seed ^= seed << 13;
@@ -96,7 +139,7 @@ fn linking_roundtrip_push_events_direct_c_abi_and_wire_fuzz() {
             METHOD_INITIAL_URL,
             99,
         ] {
-            let _ = dispatch_host_service(link_mem.as_ref(), method, &buf);
+            let _ = dispatch_linking_wire(&adapter, method, &buf, |_| {});
         }
     }
 }

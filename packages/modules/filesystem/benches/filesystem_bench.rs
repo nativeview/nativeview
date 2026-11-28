@@ -54,12 +54,6 @@ mod native {
         fn standard_path(&self, kind: StandardPathKind) -> Result<String, NveModStatus> {
             self.0.standard_path(kind).map_err(NveModStatus::from)
         }
-        fn pick_files(&self, opts: FilePickerOptions) -> Result<Vec<String>, NveModStatus> {
-            self.0.pick_files(&opts).map_err(NveModStatus::from)
-        }
-        fn save_file(&self, opts: SaveFileOptions) -> Result<Option<String>, NveModStatus> {
-            self.0.save_file(&opts).map_err(NveModStatus::from)
-        }
     }
 
     struct FencedWireTransport(GenAdapter);
@@ -101,39 +95,8 @@ mod native {
             .expect("valid host ops");
         let wire = WireFilesystemClient::new(FencedWireTransport(GenAdapter(backend)));
 
-        let mut g = c.benchmark_group("filesystem_save_file_empty");
+        let mut g = c.benchmark_group("filesystem_standard_path");
         g.bench_function("service_slots_cached", |b| {
-            let opts = SaveFileOptions::default();
-            b.iter(|| black_box(cached.save_file(black_box(&opts)).expect("save_file")));
-        });
-        g.bench_function("service_slots_lookup", |b| {
-            let opts = SaveFileOptions::default();
-            b.iter(|| {
-                let svc = slots.get::<dyn FilesystemBackend>().expect("slot");
-                black_box(svc.save_file(black_box(&opts)).expect("save_file"))
-            });
-        });
-        g.bench_function("direct_c_abi", |b| {
-            b.iter(|| {
-                black_box(
-                    direct
-                        .save_file(black_box(SaveFileOptions::default()))
-                        .expect("save_file"),
-                )
-            });
-        });
-        g.bench_function("zero_waste_wire", |b| {
-            b.iter(|| {
-                black_box(
-                    wire.save_file(black_box(SaveFileOptions::default()))
-                        .expect("save_file"),
-                )
-            });
-        });
-        g.finish();
-
-        let mut g2 = c.benchmark_group("filesystem_standard_path");
-        g2.bench_function("service_slots_cached", |b| {
             b.iter(|| {
                 black_box(
                     cached
@@ -142,7 +105,7 @@ mod native {
                 )
             });
         });
-        g2.bench_function("service_slots_lookup", |b| {
+        g.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
                 let svc = slots.get::<dyn FilesystemBackend>().expect("slot");
                 black_box(
@@ -151,7 +114,7 @@ mod native {
                 )
             });
         });
-        g2.bench_function("direct_c_abi", |b| {
+        g.bench_function("direct_c_abi", |b| {
             b.iter(|| {
                 black_box(
                     direct
@@ -160,7 +123,7 @@ mod native {
                 )
             });
         });
-        g2.bench_function("zero_waste_wire", |b| {
+        g.bench_function("zero_waste_wire", |b| {
             b.iter(|| {
                 black_box(
                     wire.standard_path(black_box(StandardPathKind::Cache))
@@ -168,7 +131,7 @@ mod native {
                 )
             });
         });
-        g2.finish();
+        g.finish();
     }
 
     criterion_group!(benches, bench_filesystem);

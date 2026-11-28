@@ -1,34 +1,51 @@
-//! Hot-swappable `cdylib` app slot ([`HotAppSlot`]) preserving state snapshots and host
+//! Hot-swappable `cdylib` app slot ([`HotAppSlot`]) preserving state snapshots, lean
+//! `NVE_IFACE_HOST = 5` callbacks, and reload-safe Direct-First (`NVE_IFACE_DIRECT_HOST = 6`)
 //! bindings across Tier-2 reloads.
 
 use std::path::Path;
 use std::sync::Arc;
 
 use nve_abi::{
-    encode_single_push_into, FrameId, SurfaceId, ValidatedEvents, SERVICE_SYSTEM_ENV,
+    FrameId, SurfaceId, SurfaceToken, ValidatedEvents, NVE_DIRECT_EVENT_FLAG_RETAINED,
 };
 use nve_engine::loader::HotAppInstance;
-use nve_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED};
+use nve_engine::WakeBridge;
+use nve_runtime::direct::{next_global_reload_gen, DirectDrainScratch, DirectSurfaceBinding};
+use nve_system_env::{
+    EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+};
+#[cfg(test)]
+use nve_system_env::{encode_locale_changed_event, EVENT_LOCALE_CHANGED};
 
 use super::{DesktopApp, DesktopHostError};
 use crate::host_services::{SkiaHostEvent, SkiaHostServices, SkiaSlotHostBinding};
 
-const THEME_PUSH_BATCH_LEN: usize = 56;
-
-#[inline]
-fn encode_theme_push_batch(theme: ThemeSnapshot, buf: &mut [u8; THEME_PUSH_BATCH_LEN]) -> &[u8] {
-    let raw = theme.to_repr_c_bytes();
-    encode_single_push_into(buf, SERVICE_SYSTEM_ENV, EVENT_THEME_CHANGED, &raw).unwrap_or(&[])
+fn new_direct_binding(surface_id: SurfaceId, svc: &Arc<SkiaHostServices>) -> DirectSurfaceBinding {
+    let wake = Arc::new(WakeBridge::new());
+    let svc_weak = Arc::downgrade(svc);
+    wake.set_sink(Arc::new(move || {
+        if let Some(host) = svc_weak.upgrade() {
+            host.request_frame_wake();
+        }
+    }));
+    let token = SurfaceToken::new(surface_id, next_global_reload_gen());
+    let (binding, _seeded) = DirectSurfaceBinding::new(token, wake);
+    binding
 }
 
 /// Owns a live [`HotAppInstance`] and preserves the last state snapshot and bound
-/// [`SkiaHostServices`] across Tier-2 reloads (including recovery if an intermediate reload fails).
+/// [`SkiaHostServices`] / [`DirectSurfaceBinding`] across Tier-2 reloads (including recovery if an
+/// intermediate reload fails).
 pub struct HotAppSlot {
-    // Field order is load-bearing: `instance` MUST drop before `slot_binding` and `host_services`
-    // so the loaded cdylib never observes a dangling `host_ctx` pointer during `destroy`.
+    // Field order is load-bearing: `instance` MUST drop before `direct_binding`, `slot_binding`,
+    // and `host_services` so the loaded cdylib never observes a dangling `env_ctx` or `host_ctx`
+    // pointer during `destroy`.
     instance: Option<HotAppInstance>,
+    surface_id: SurfaceId,
     generation: u64,
     last_saved_state: Vec<u8>,
+    direct_binding: Option<DirectSurfaceBinding>,
+    direct_scratch: DirectDrainScratch,
     slot_binding: Option<Arc<SkiaSlotHostBinding>>,
     host_services: Option<Arc<SkiaHostServices>>,
 }
@@ -47,8 +64,11 @@ impl HotAppSlot {
         let generation = instance.generation();
         Ok(Self {
             instance: Some(instance),
+            surface_id,
             generation,
             last_saved_state: prior_state.map(|s| s.to_vec()).unwrap_or_default(),
+            direct_binding: None,
+            direct_scratch: DirectDrainScratch::default(),
             slot_binding: None,
             host_services: None,
         })
@@ -57,7 +77,11 @@ impl HotAppSlot {
 
 impl Drop for HotAppSlot {
     fn drop(&mut self) {
+        if let Some(ref db) = self.direct_binding {
+            db.deactivate_and_invalidate();
+        }
         if let Some(inst) = self.instance.as_mut() {
+            let _ = inst.bind_direct_host(None);
             let _ = inst.bind_host(None);
         }
         if let (Some(svc), Some(binding)) =
@@ -66,6 +90,7 @@ impl Drop for HotAppSlot {
             let _ = svc.discard_pending_for_owner(binding.owner_tag());
         }
         self.instance.take();
+        self.direct_binding.take();
         self.slot_binding.take();
         self.host_services.take();
     }
@@ -115,14 +140,27 @@ impl DesktopApp for HotAppSlot {
                 .as_ref()
                 .map(SkiaHostServices::new_slot_binding);
             let next_cbs = next_binding.as_ref().map(SkiaSlotHostBinding::callbacks);
+            let next_direct = self
+                .host_services
+                .as_ref()
+                .map(|svc| new_direct_binding(surface_id, svc));
+            let next_direct_env = next_direct.as_ref().map(DirectSurfaceBinding::env);
+            let prev_direct = self.direct_binding.as_ref();
             let prev_owner_tag = self.slot_binding.as_ref().map(|b| b.owner_tag());
             let svc_for_discard = self.host_services.clone();
-            // Transactional reload: capture state ONCE, keep Gen 1 untouched if Gen 2 fails to
-            // load, bind Gen 2 ONCE, unbind Gen 1 + discard Gen 1 pending BEFORE Gen 1 destroys.
-            let outcome = match inst.reload_with_host_and_state(
+            // 6-step transactional reload: capture state once, bind Gen 2 once, deactivate Gen 1
+            // direct binding (cancelling in-flight ops outside locks) BEFORE unbinding & destroying
+            // Gen 1, then drop old `DirectSurfaceBinding` + `SkiaSlotHostBinding` strictly AFTER.
+            let outcome = match inst.reload_with_hosts_and_state(
                 new_dylib_path,
                 next_cbs,
+                next_direct_env,
                 prior,
+                || {
+                    if let Some(old_db) = prev_direct {
+                        old_db.deactivate_and_invalidate();
+                    }
+                },
                 || {
                     if let (Some(svc), Some(tag)) = (svc_for_discard.as_ref(), prev_owner_tag) {
                         let _ = svc.discard_pending_for_owner(tag);
@@ -131,6 +169,10 @@ impl DesktopApp for HotAppSlot {
             ) {
                 Ok(outcome) => outcome,
                 Err(err) => {
+                    if let Some(nd) = next_direct {
+                        nd.deactivate_and_invalidate();
+                        drop(nd);
+                    }
                     if let (Some(svc), Some(nb)) =
                         (self.host_services.as_ref(), next_binding.as_ref())
                     {
@@ -139,17 +181,11 @@ impl DesktopApp for HotAppSlot {
                     return Err(err.into());
                 }
             };
+            self.surface_id = surface_id;
             self.generation = outcome.generation;
+            self.direct_binding = next_direct;
             self.slot_binding = next_binding;
-            if let Some(svc) = self.host_services.as_ref()
-                && inst.has_host_interface()
-            {
-                let mut batch = [0u8; THEME_PUSH_BATCH_LEN];
-                let _ = inst.dispatch_host_events(encode_theme_push_batch(
-                    svc.current_theme(),
-                    &mut batch,
-                ));
-            }
+            let _ = self.drain_direct_host_events();
             Ok(self.generation)
         } else {
             let next_gen = self.generation + 1;
@@ -160,21 +196,29 @@ impl DesktopApp for HotAppSlot {
                 .host_services
                 .as_ref()
                 .map(SkiaHostServices::new_slot_binding);
-            if let (Some(svc), Some(nb)) = (self.host_services.as_ref(), next_binding.as_ref())
-                && loaded.bind_host(Some(nb.callbacks()))
-            {
-                let mut batch = [0u8; THEME_PUSH_BATCH_LEN];
-                let _ = loaded.dispatch_host_events(encode_theme_push_batch(
-                    svc.current_theme(),
-                    &mut batch,
-                ));
+            let next_direct = self
+                .host_services
+                .as_ref()
+                .map(|svc| new_direct_binding(surface_id, svc));
+            if let Some(nb) = next_binding.as_ref() {
+                let _ = loaded.bind_host(Some(nb.callbacks()));
+            }
+            if let Some(nd) = next_direct.as_ref() {
+                let _ = loaded.bind_direct_host(Some(nd.env()));
+            }
+            if let Some(old_db) = self.direct_binding.take() {
+                old_db.deactivate_and_invalidate();
+                drop(old_db);
             }
             let old_binding = std::mem::replace(&mut self.slot_binding, next_binding);
             if let (Some(svc), Some(old)) = (self.host_services.as_ref(), old_binding.as_ref()) {
                 let _ = svc.discard_pending_for_owner(old.owner_tag());
             }
+            self.surface_id = surface_id;
             self.generation = loaded.generation();
+            self.direct_binding = next_direct;
             self.instance = Some(loaded);
+            let _ = self.drain_direct_host_events();
             Ok(self.generation)
         }
     }
@@ -186,15 +230,30 @@ impl DesktopApp for HotAppSlot {
             .is_some_and(HotAppInstance::has_host_interface)
     }
 
+    #[cfg(test)]
+    fn has_direct_host_interface(&self) -> bool {
+        self.instance
+            .as_ref()
+            .is_some_and(HotAppInstance::has_direct_host_interface)
+    }
+
     fn bind_host_services(&mut self, services: Option<Arc<SkiaHostServices>>) -> bool {
         match services {
             Some(svc) => {
                 let next_binding = svc.new_slot_binding();
+                let next_direct = new_direct_binding(self.surface_id, &svc);
                 let cb = next_binding.callbacks();
-                let bound = self
-                    .instance
-                    .as_mut()
-                    .is_some_and(|inst| inst.bind_host(Some(cb)));
+                let env = next_direct.env();
+                let bound = self.instance.as_mut().is_some_and(|inst| {
+                    let h = inst.bind_host(Some(cb));
+                    let d = inst.bind_direct_host(Some(env));
+                    h || d
+                });
+                let prev_direct = self.direct_binding.replace(next_direct);
+                if let Some(old_db) = prev_direct {
+                    old_db.deactivate_and_invalidate();
+                    drop(old_db);
+                }
                 let prev_binding = self.slot_binding.replace(next_binding);
                 let prev_svc = self.host_services.replace(svc);
                 if let (Some(old_svc), Some(old_binding)) =
@@ -202,20 +261,21 @@ impl DesktopApp for HotAppSlot {
                 {
                     let _ = old_svc.discard_pending_for_owner(old_binding.owner_tag());
                 }
-                if bound && let Some(svc_ref) = self.host_services.as_ref() {
-                    let mut batch = [0u8; THEME_PUSH_BATCH_LEN];
-                    let encoded = encode_theme_push_batch(svc_ref.current_theme(), &mut batch);
-                    if let Some(inst) = self.instance.as_mut() {
-                        let _ = inst.dispatch_host_events(encoded);
-                    }
+                if bound {
+                    let _ = self.drain_direct_host_events();
                 }
                 bound
             }
             None => {
-                let had = self
-                    .instance
-                    .as_mut()
-                    .is_some_and(|inst| inst.bind_host(None));
+                if let Some(ref db) = self.direct_binding {
+                    db.deactivate_and_invalidate();
+                }
+                let had = self.instance.as_mut().is_some_and(|inst| {
+                    let d = inst.bind_direct_host(None);
+                    let h = inst.bind_host(None);
+                    h || d
+                });
+                self.direct_binding.take();
                 let prev_binding = self.slot_binding.take();
                 let prev_svc = self.host_services.take();
                 if let (Some(old_svc), Some(old_binding)) =
@@ -234,6 +294,24 @@ impl DesktopApp for HotAppSlot {
             .is_some_and(|inst| inst.dispatch_host_events(batch))
     }
 
+    fn drain_direct_host_events(&mut self) -> bool {
+        let (Some(db), Some(inst)) = (self.direct_binding.as_ref(), self.instance.as_mut()) else {
+            return false;
+        };
+        let (dirtied, has_more) = db.queue().drain_with(
+            &mut self.direct_scratch,
+            inst,
+            |inst, req_id, status, payload| inst.dispatch_direct_completion(req_id, status, payload),
+            |inst, svc_id, event_id, flags, payload| {
+                inst.dispatch_direct_event(svc_id, event_id, flags, payload)
+            },
+        );
+        if has_more && let Some(svc) = self.host_services.as_ref() {
+            svc.request_frame_wake();
+        }
+        dirtied
+    }
+
     fn host_owner_tag(&self) -> u64 {
         self.slot_binding
             .as_ref()
@@ -246,16 +324,35 @@ impl DesktopApp for HotAppSlot {
         };
         match event {
             SkiaHostEvent::ThemeChanged(theme) => {
-                let mut batch = [0u8; THEME_PUSH_BATCH_LEN];
-                inst.dispatch_host_events(encode_theme_push_batch(*theme, &mut batch))
+                let raw = theme.to_repr_c_bytes();
+                inst.dispatch_direct_event(
+                    NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+                    EVENT_THEME_CHANGED,
+                    NVE_DIRECT_EVENT_FLAG_RETAINED,
+                    &raw,
+                )
             }
             #[cfg(test)]
             SkiaHostEvent::SystemEnv { theme, .. } => {
-                let mut batch = [0u8; THEME_PUSH_BATCH_LEN];
-                inst.dispatch_host_events(encode_theme_push_batch(*theme, &mut batch))
+                let raw = theme.to_repr_c_bytes();
+                inst.dispatch_direct_event(
+                    NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+                    EVENT_THEME_CHANGED,
+                    NVE_DIRECT_EVENT_FLAG_RETAINED,
+                    &raw,
+                )
             }
             #[cfg(test)]
-            SkiaHostEvent::LocaleChanged(_) => false,
+            SkiaHostEvent::LocaleChanged(locale) => encode_locale_changed_event(locale)
+                .map(|bytes| {
+                    inst.dispatch_direct_event(
+                        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+                        EVENT_LOCALE_CHANGED,
+                        NVE_DIRECT_EVENT_FLAG_RETAINED,
+                        &bytes,
+                    )
+                })
+                .unwrap_or(false),
             SkiaHostEvent::WindowLifecycle(_) => false,
         }
     }

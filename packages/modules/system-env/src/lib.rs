@@ -1,5 +1,5 @@
 //! Live System Theme ([`ThemeSnapshot`]) and Locale ([`LocaleSnapshot`]) capability
-//! (`SERVICE_SYSTEM_ENV = 0x0014`) backed by `spec/system_env.nve.rs`.
+//! (`NVE_MOD_SYSTEM_ENV_SERVICE_ID`) backed by `spec/system_env.nve.rs`.
 //!
 //! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
 //! (`SLOT_SYSTEM_ENV`), wire-free Direct-First C-ABI ops ([`NveModSystemEnvHostOps`] /
@@ -13,7 +13,6 @@ pub mod generated {
 }
 pub mod native;
 
-use std::any::{Any, TypeId};
 use std::mem::{offset_of, size_of};
 use std::sync::{Arc, Mutex};
 
@@ -24,12 +23,11 @@ pub use generated::{
     SystemEnvLocaleChangedEvent, SystemEnvThemeChangedEvent, TextDirection,
     NVE_MOD_SYSTEM_ENV_SCHEMA_HASH, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
 };
-pub use nve_abi::{ColorScheme, ContrastLevel, SERVICE_SYSTEM_ENV};
+pub use nve_abi::{ColorScheme, ContrastLevel};
 use nve_abi::{NveModStatus, OwnedHostOps};
 use nve_host_services::{
-    dispatch_wire_to_reply, pack_typed, resolve_typed, CompletionSink, HandlerReply,
-    HostServiceByteTransport, HostServiceHandler, HostServiceProvider, ServiceError, ServiceSlot,
-    ServiceSlotId, TypedEventBus, TypedEventSubscription, SLOT_SYSTEM_ENV,
+    ServiceError, ServiceSlot, ServiceSlotId, TypedEventBus, TypedEventSubscription,
+    SLOT_SYSTEM_ENV,
 };
 
 pub use native::{parse_locale_tag, NativeSystemEnv};
@@ -222,10 +220,7 @@ pub enum SystemEnvEvent {
     LocaleChanged(LocaleSnapshot),
 }
 
-/// Direct typed in-process backend for [`SERVICE_SYSTEM_ENV`].
-///
-/// In-process Rust callers invoke this trait directly via [`nve_host_services::resolve_typed`]
-/// or [`nve_host_services::ServiceSlots`] with zero serialization and zero byte allocation.
+/// Direct typed in-process backend for live system theme and locale queries.
 pub trait SystemEnvBackend: Send + Sync {
     fn get_theme(&self) -> Result<ThemeSnapshot, ServiceError>;
     fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError>;
@@ -233,23 +228,6 @@ pub trait SystemEnvBackend: Send + Sync {
 
 impl ServiceSlot for dyn SystemEnvBackend {
     const SLOT: ServiceSlotId = SLOT_SYSTEM_ENV;
-}
-
-struct WireAdapter<'a, B: SystemEnvBackend + ?Sized>(&'a B);
-
-impl<B: SystemEnvBackend + ?Sized> generated::SystemEnvBackend for WireAdapter<'_, B> {
-    #[inline]
-    fn get_theme(&self) -> Result<RawThemeSnapshot, NveModStatus> {
-        self.0
-            .get_theme()
-            .map(RawThemeSnapshot::from)
-            .map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn get_locale(&self) -> Result<LocaleSnapshot, NveModStatus> {
-        self.0.get_locale().map_err(NveModStatus::from)
-    }
 }
 
 struct OwnedBackendAdapter<B: SystemEnvBackend + ?Sized>(Arc<B>);
@@ -274,116 +252,6 @@ pub fn box_system_env_backend_host_ops<B: SystemEnvBackend + 'static>(
     backend: Arc<B>,
 ) -> OwnedHostOps<NveModSystemEnvHostOps> {
     box_system_env_host_ops(Arc::new(OwnedBackendAdapter(backend)))
-}
-
-/// Dispatches a `SERVICE_SYSTEM_ENV` binary request via the generated zero-waste wire dispatcher,
-/// keeping replies `<= 4096` bytes inline with zero heap allocation.
-#[inline]
-pub fn dispatch_host_service<B: SystemEnvBackend + ?Sized>(
-    backend: &B,
-    method_id: u32,
-    request: &[u8],
-) -> Result<HandlerReply, ServiceError> {
-    dispatch_wire_to_reply(|on_reply| {
-        generated::wire::dispatch_system_env_wire(
-            &WireAdapter(backend),
-            method_id,
-            request,
-            on_reply,
-        )
-    })
-}
-
-/// Typed ergonomic client for querying and subscribing to live system theme and locale updates.
-#[derive(Debug, Clone, Copy)]
-pub struct SystemEnvClient<'a, P: HostServiceProvider + ?Sized> {
-    provider: &'a P,
-}
-
-impl<'a, P: HostServiceProvider + ?Sized> SystemEnvClient<'a, P> {
-    pub const fn new(provider: &'a P) -> Self {
-        Self { provider }
-    }
-
-    pub fn get_theme(&self) -> Result<ThemeSnapshot, ServiceError> {
-        use generated::SystemEnvBackend as _;
-        if let Some(backend) = resolve_typed::<dyn SystemEnvBackend>(
-            self.provider,
-            SERVICE_SYSTEM_ENV,
-            METHOD_GET_THEME,
-        ) {
-            return backend.get_theme();
-        }
-        let wire = generated::wire::WireSystemEnvClient::new(HostServiceByteTransport::new(
-            self.provider,
-        ));
-        let res = wire.get_theme();
-        wire.into_inner().finish(res).map(ThemeSnapshot::from)
-    }
-
-    pub fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError> {
-        use generated::SystemEnvBackend as _;
-        if let Some(backend) = resolve_typed::<dyn SystemEnvBackend>(
-            self.provider,
-            SERVICE_SYSTEM_ENV,
-            METHOD_GET_LOCALE,
-        ) {
-            return backend.get_locale();
-        }
-        let wire = generated::wire::WireSystemEnvClient::new(HostServiceByteTransport::new(
-            self.provider,
-        ));
-        let res = wire.get_locale();
-        wire.into_inner().finish(res)
-    }
-
-    /// Subscribes directly to typed [`ThemeSnapshot`] updates on the provider's [`TypedEventBus`].
-    pub fn subscribe_theme<F>(
-        &self,
-        replay_retained: bool,
-        handler: F,
-    ) -> Result<TypedEventSubscription, ServiceError>
-    where
-        F: Fn(&ThemeSnapshot) + Send + Sync + 'static,
-    {
-        let bus = self
-            .provider
-            .typed_event_bus()
-            .ok_or(ServiceError::Unsupported)?;
-        Ok(SystemEnvBridge::subscribe_theme(
-            bus,
-            replay_retained,
-            handler,
-        ))
-    }
-
-    /// Subscribes directly to typed [`LocaleSnapshot`] updates on the provider's [`TypedEventBus`].
-    pub fn subscribe_locale<F>(
-        &self,
-        replay_retained: bool,
-        handler: F,
-    ) -> Result<TypedEventSubscription, ServiceError>
-    where
-        F: Fn(&LocaleSnapshot) + Send + Sync + 'static,
-    {
-        let bus = self
-            .provider
-            .typed_event_bus()
-            .ok_or(ServiceError::Unsupported)?;
-        Ok(SystemEnvBridge::subscribe_locale(
-            bus,
-            replay_retained,
-            handler,
-        ))
-    }
-
-    /// Drains queued [`SystemEnvEvent`]s directly from the provider's [`TypedEventBus`].
-    pub fn drain_events(&self) -> Vec<Arc<SystemEnvEvent>> {
-        self.provider
-            .typed_event_bus()
-            .map(|bus| bus.drain_typed::<SystemEnvEvent>())
-            .unwrap_or_default()
-    }
 }
 
 /// Zero-serialization bridge delivering live [`ThemeSnapshot`] and [`LocaleSnapshot`] updates
@@ -428,16 +296,15 @@ impl SystemEnvBridge {
         notified_snap + notified_ev
     }
 
-    /// Fetches the current theme and locale from `provider` and publishes both retained snapshots
+    /// Fetches the current theme and locale from `backend` and publishes both retained snapshots
     /// onto `bus` with zero serialization.
-    pub fn sync_from_provider<P: HostServiceProvider + ?Sized>(
+    pub fn sync_from_backend<B: SystemEnvBackend + ?Sized>(
         &self,
-        provider: &P,
+        backend: &B,
         bus: &TypedEventBus,
     ) -> Result<(ThemeSnapshot, LocaleSnapshot), ServiceError> {
-        let client = SystemEnvClient::new(provider);
-        let theme = client.get_theme()?;
-        let locale = client.get_locale()?;
+        let theme = backend.get_theme()?;
+        let locale = backend.get_locale()?;
         Self::publish_theme(bus, theme);
         Self::publish_locale(bus, locale.clone());
         Ok((theme, locale))
@@ -481,7 +348,7 @@ struct MemorySystemEnvState {
     listeners: Vec<EnvListener>,
 }
 
-/// Deterministic in-memory [`HostServiceHandler`] for [`SERVICE_SYSTEM_ENV`].
+/// Deterministic in-memory [`SystemEnvBackend`] for tests and headless environments.
 pub struct MemorySystemEnv {
     state: Mutex<MemorySystemEnvState>,
 }
@@ -587,22 +454,3 @@ impl SystemEnvBackend for MemorySystemEnv {
     }
 }
 
-impl HostServiceHandler for MemorySystemEnv {
-    fn service_id(&self) -> u32 {
-        SERVICE_SYSTEM_ENV
-    }
-
-    fn handle(
-        &self,
-        method_id: u32,
-        _request_id: u64,
-        request: &[u8],
-        _done: &CompletionSink,
-    ) -> Result<HandlerReply, ServiceError> {
-        dispatch_host_service(self, method_id, request)
-    }
-
-    fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {
-        Some(pack_typed::<dyn SystemEnvBackend>(self))
-    }
-}

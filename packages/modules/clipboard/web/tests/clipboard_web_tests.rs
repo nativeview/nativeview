@@ -1,12 +1,12 @@
 //! Zero-allocation `CountingAlloc` and shadow-buffer lifecycle tests for `nve-clipboard-web`.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::{Arc, Mutex};
 
-use nve_clipboard::{
-    decode_read_text_wire_reply, METHOD_CLEAR, METHOD_HAS_TEXT, METHOD_READ_TEXT, METHOD_WRITE_TEXT,
-};
+use nve_abi::SurfaceToken;
+use nve_clipboard::generated::{ClipboardAsyncBackend, ClipboardBackend as GeneratedClipboardBackend};
+use nve_clipboard::{box_clipboard_host_ops, ClipboardBackend, DirectClipboardClient};
 use nve_clipboard_web::WebClipboard;
-use nve_host_services::{CompletionSink, HandlerReply, HostServiceHandler};
 
 struct CountingAlloc;
 
@@ -45,45 +45,38 @@ fn count_thread_allocs<F: FnOnce() -> R, R>(f: F) -> (R, usize) {
 }
 
 #[test]
-fn web_clipboard_has_text_is_zero_alloc_and_shadow_roundtrips() {
+fn web_clipboard_direct_ops_and_has_text_zero_alloc_shadow_roundtrip() {
     let (_, probe_allocs) = count_thread_allocs(|| std::hint::black_box(Box::new(1u8)));
     assert!(
         probe_allocs >= 1,
         "CountingAlloc positive control must observe at least 1 allocation"
     );
 
-    let clip = WebClipboard::headless();
-    let sink = CompletionSink::new();
+    let clip = Arc::new(WebClipboard::headless());
+    let owned_ops = box_clipboard_host_ops(Arc::clone(&clip));
+    let direct = DirectClipboardClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
+        .expect("valid host ops");
 
-    // Zero-waste RawStr wire payload for METHOD_WRITE_TEXT.
+    direct.write_text("hello-web").unwrap();
+
+    let (has, allocs) = count_thread_allocs(|| direct.has_text().unwrap());
+    assert!(has);
+    assert_eq!(allocs, 0, "DirectClipboardClient::has_text must do zero heap allocs");
+
+    assert_eq!(direct.read_text().unwrap().as_deref(), Some("hello-web"));
+
+    let async_out = Arc::new(Mutex::new(None));
+    let async_out_c = Arc::clone(&async_out);
+    let _ = direct.read_text_async(Box::new(move |res| {
+        *async_out_c.lock().unwrap() = Some(res);
+    }));
     assert_eq!(
-        clip.handle(METHOD_WRITE_TEXT, 1, b"hello-web", &sink)
-            .unwrap(),
-        HandlerReply::empty()
-    );
-
-    let (reply, allocs) = count_thread_allocs(|| clip.handle(METHOD_HAS_TEXT, 2, &[], &sink).unwrap());
-    assert_eq!(allocs, 0, "METHOD_HAS_TEXT must do zero heap allocs");
-
-    let HandlerReply::Ready(buf) = reply else {
-        panic!("expected Ready");
-    };
-    assert!(buf.is_inline());
-    assert_eq!(buf.as_slice(), &[1u8]);
-
-    let HandlerReply::Ready(read_buf) = clip.handle(METHOD_READ_TEXT, 3, &[], &sink).unwrap()
-    else {
-        panic!("expected Ready");
-    };
-    assert_eq!(
-        decode_read_text_wire_reply(&read_buf).unwrap().as_deref(),
+        async_out.lock().unwrap().take().unwrap().unwrap().as_deref(),
         Some("hello-web")
     );
 
-    assert_eq!(
-        clip.handle(METHOD_CLEAR, 4, &[], &sink).unwrap(),
-        HandlerReply::empty()
-    );
+    direct.clear().unwrap();
     assert!(!clip.has_shadow_text());
+    assert!(!<WebClipboard as ClipboardBackend>::has_text(&clip).unwrap());
     assert_eq!(WebClipboard::debug_slab_counts().pending_reads, 0);
 }

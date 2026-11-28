@@ -1,16 +1,63 @@
 use std::sync::{Arc, Mutex};
 
-use nve_host_services::{HostServiceRegistry, MemoryHostServices, TypedEventBus};
+use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nve_abi::{NveModStatus, SurfaceToken};
+use nve_host_services::{ServiceSlotsBuilder, TypedEventBus};
+use nve_system_env::generated::wire::{dispatch_system_env_wire, WireSystemEnvClient};
+use nve_system_env::generated::SystemEnvBackend as GeneratedSystemEnvBackend;
 use nve_system_env::{
-    parse_locale_tag, ColorScheme, ContrastLevel, LocaleSnapshot, MemorySystemEnv, NativeSystemEnv,
-    SystemEnvBridge, SystemEnvClient, SystemEnvEvent, TextDirection, ThemeSnapshot,
+    box_system_env_backend_host_ops, decode_locale_changed_event, encode_locale_changed_event,
+    parse_locale_tag, ColorScheme, ContrastLevel, DirectSystemEnvClient, LocaleSnapshot,
+    MemorySystemEnv, NativeSystemEnv, RawThemeSnapshot, SystemEnvBackend, SystemEnvBridge,
+    SystemEnvEvent, TextDirection, ThemeSnapshot, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
     THEME_SNAPSHOT_REPR_C_LEN,
 };
+
+struct GenAdapter(Arc<MemorySystemEnv>);
+
+impl GeneratedSystemEnvBackend for GenAdapter {
+    fn get_theme(&self) -> Result<RawThemeSnapshot, NveModStatus> {
+        self.0
+            .get_theme()
+            .map(RawThemeSnapshot::from)
+            .map_err(NveModStatus::from)
+    }
+
+    fn get_locale(&self) -> Result<LocaleSnapshot, NveModStatus> {
+        self.0.get_locale().map_err(NveModStatus::from)
+    }
+}
+
+struct DirectWireLoopback(GenAdapter);
+
+impl ByteTransport for DirectWireLoopback {
+    fn call_sync(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        req: &[u8],
+        on_reply: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), TransportError> {
+        if service_id != NVE_MOD_SYSTEM_ENV_SERVICE_ID.0 {
+            return Err(TransportError::Unsupported);
+        }
+        dispatch_system_env_wire(&self.0, method_id, req, on_reply)
+    }
+
+    fn call_async(
+        &self,
+        _service_id: u32,
+        _method_id: u32,
+        _req: &[u8],
+        on_done: TransportDoneFn,
+    ) {
+        on_done(Err(TransportError::Unsupported));
+    }
+}
 
 #[test]
 fn system_env_direct_typed_bridge_retained_replay_listeners_and_native() {
     let sys_mem = Arc::new(MemorySystemEnv::new());
-    let mem = MemoryHostServices::new().with_handler_arc(sys_mem.clone());
 
     let direct_events = Arc::new(Mutex::new(Vec::<SystemEnvEvent>::new()));
     let de_clone = Arc::clone(&direct_events);
@@ -47,7 +94,7 @@ fn system_env_direct_typed_bridge_retained_replay_listeners_and_native() {
 
     let bus = TypedEventBus::new();
     let bridge = SystemEnvBridge::new();
-    let (t, l) = bridge.sync_from_provider(&mem, &bus).unwrap();
+    let (t, l) = bridge.sync_from_backend(sys_mem.as_ref(), &bus).unwrap();
     assert_eq!(t, initial_theme);
     assert_eq!(l, initial_locale);
 
@@ -98,35 +145,18 @@ fn system_env_direct_typed_bridge_retained_replay_listeners_and_native() {
         .expect("retained LocaleSnapshot");
     assert_eq!(*retained_locale, ja_locale);
 
-    // Client-level typed subscriptions and queue draining over MemoryHostServices's TypedEventBus.
-    let client = SystemEnvClient::new(&mem);
-    let client_themes = Arc::new(Mutex::new(Vec::new()));
-    let ct_clone = Arc::clone(&client_themes);
-    let _c_sub = client
-        .subscribe_theme(false, move |snap| {
-            ct_clone.lock().unwrap().push(*snap);
-        })
-        .unwrap();
-    SystemEnvBridge::publish_theme(mem.typed_events(), updated_theme);
-    assert_eq!(*client_themes.lock().unwrap(), vec![updated_theme]);
-    assert_eq!(
-        client.drain_events().as_slice(),
-        &[Arc::new(SystemEnvEvent::ThemeChanged(updated_theme))]
-    );
-
     // Locale tag parser + safe native OS query.
     let ar = parse_locale_tag("ar_EG.UTF-8", None, true);
     assert_eq!(ar.tag, "ar-EG");
     assert_eq!(ar.text_direction, TextDirection::Rtl);
     assert_eq!(parse_locale_tag("POSIX", None, false).tag, "en-US");
 
-    let native = HostServiceRegistry::new().with_handler(NativeSystemEnv::new());
-    let native_client = SystemEnvClient::new(&native);
-    let nt = native_client.get_theme().unwrap();
+    let native = NativeSystemEnv::new();
+    let nt = native.get_theme().unwrap();
     let repr_c = nt.to_repr_c_bytes();
     assert_eq!(repr_c.len(), THEME_SNAPSHOT_REPR_C_LEN);
     assert_eq!(ThemeSnapshot::from_repr_c_bytes(&repr_c).unwrap(), nt);
-    let nl = native_client.get_locale().unwrap();
+    let nl = native.get_locale().unwrap();
     assert!(!nl.tag.is_empty());
 
     // Invalid C-ABI POD lengths & enum discriminants rejected cleanly.
@@ -137,32 +167,28 @@ fn system_env_direct_typed_bridge_retained_replay_listeners_and_native() {
     bad[0] = 99;
     assert!(ThemeSnapshot::from_repr_c_bytes(&bad).is_err());
 
-    // Generated locale event payload + wire FFI + Direct C-ABI + ServiceSlots.
-    let encoded_locale = nve_system_env::encode_locale_changed_event(&ja_locale).unwrap();
+    // Generated locale event payload + Wire + Direct C-ABI + ServiceSlots.
+    let encoded_locale = encode_locale_changed_event(&ja_locale).unwrap();
     assert_eq!(
-        nve_system_env::decode_locale_changed_event(&encoded_locale).unwrap(),
+        decode_locale_changed_event(&encoded_locale).unwrap(),
         ja_locale
     );
 
-    let bridge = nve_host_services::HostCallbackBridge::new(mem);
-    let ffi = nve_host_services::FfiHostServices::with_callbacks(bridge.callbacks());
-    let ffi_client = SystemEnvClient::new(&ffi);
-    assert_eq!(ffi_client.get_theme().unwrap(), updated_theme);
-    assert_eq!(ffi_client.get_locale().unwrap(), ja_locale);
+    let wire = WireSystemEnvClient::new(DirectWireLoopback(GenAdapter(sys_mem.clone())));
+    assert_eq!(ThemeSnapshot::from(wire.get_theme().unwrap()), updated_theme);
+    assert_eq!(wire.get_locale().unwrap(), ja_locale);
 
-    let slots = nve_host_services::ServiceSlotsBuilder::new()
-        .set::<dyn nve_system_env::SystemEnvBackend>(sys_mem.clone())
+    let slots = ServiceSlotsBuilder::new()
+        .set::<dyn SystemEnvBackend>(sys_mem.clone())
         .build();
     let handle = slots
-        .get::<dyn nve_system_env::SystemEnvBackend>()
+        .get::<dyn SystemEnvBackend>()
         .expect("system_env slot");
     assert_eq!(handle.get_theme().unwrap(), updated_theme);
 
-    let owned_ops = nve_system_env::box_system_env_backend_host_ops(sys_mem.clone());
+    let owned_ops = box_system_env_backend_host_ops(sys_mem);
     let direct =
-        nve_system_env::DirectSystemEnvClient::from_owned_ops(&owned_ops, nve_abi::SurfaceToken::NULL)
-            .expect("valid host ops");
-    use nve_system_env::generated::SystemEnvBackend as _;
+        DirectSystemEnvClient::from_owned_ops(&owned_ops, SurfaceToken::NULL).expect("valid ops");
     assert_eq!(
         ThemeSnapshot::from(direct.get_theme().unwrap()),
         updated_theme
@@ -194,7 +220,7 @@ fn theme_snapshot_const_to_repr_c_bytes_matches_generated_wire_codec() {
                 contrast,
                 ..CONST_SNAP
             };
-            let raw = nve_system_env::RawThemeSnapshot::from(snap);
+            let raw = RawThemeSnapshot::from(snap);
             let wire_bytes = nve_abi::codec::try_write_fixed::<THEME_SNAPSHOT_REPR_C_LEN>(|w| {
                 raw.encode_wire(w)
             })

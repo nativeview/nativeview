@@ -1,10 +1,10 @@
 # `nve-clipboard-web`
 
-Thin browser `wasm32` leaf provider for `SERVICE_CLIPBOARD` (`0x0010`) implementing `nve_host_services::HostServiceHandler`.
+Thin browser `wasm32` leaf provider for `nve-clipboard` implementing `ClipboardBackend` and `ClipboardAsyncBackend`.
 
 ## Key Public API
 
-- `WebClipboard` — synchronous `write_text` + shadow buffer, DOM `copy`/`paste` listeners, and asynchronous `HandlerReply::Pending` completion for `navigator.clipboard.readText()` backed by a `thread_local!` closure slab (zero `unsafe impl Send`, zero leaked closures).
+- `WebClipboard` — synchronous `write_text` + shadow buffer, DOM `copy`/`paste` listeners, and asynchronous `ClipboardAsyncBackend::read_text_async` completion for `navigator.clipboard.readText()` backed by a `thread_local!` closure slab (zero `unsafe impl Send`, zero leaked closures).
 - `WebClipboard::reap_settled_closures` — drops settled `wasm-bindgen` closures safely outside active JS callbacks.
 
 ## Dependency Invariants

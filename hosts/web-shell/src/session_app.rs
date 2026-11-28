@@ -1,6 +1,6 @@
 //! Hosted application variant enum (`SessionApp`) for [`crate::session::WebAppSession`].
 
-use nve_abi::{FrameId, NveHostCallbacks, ValidatedEvents};
+use nve_abi::{FrameId, HostServiceId, NveDirectHostEnv, NveHostCallbacks, ValidatedEvents};
 use nve_backend_web::WebBackend;
 #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
 use nve_backend_web::WebTableRegistry;
@@ -169,6 +169,73 @@ impl SessionApp {
             Self::Studio(module) => module.dispatch_host_events(batch),
             #[cfg(feature = "app-kitchen-sink")]
             Self::KitchenSink(module) => module.dispatch_host_events(batch),
+        }
+    }
+
+    /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` onto the hosted app.
+    ///
+    /// Returns `true` only when syncing initial OS appearance/locale mutated app state.
+    #[cfg_attr(
+        not(any(feature = "app-studio", feature = "app-kitchen-sink")),
+        allow(unused_variables)
+    )]
+    pub(crate) fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) -> bool {
+        match self {
+            #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
+            Self::Dioxus(..) => false,
+            #[cfg(feature = "app-studio")]
+            Self::Studio(module) => module.bind_direct_host_sync(env),
+            #[cfg(feature = "app-kitchen-sink")]
+            Self::KitchenSink(module) => module.bind_direct_host_sync(env),
+        }
+    }
+
+    /// Delivers one Direct-FFI async completion (`NVE_IFACE_DIRECT_HOST = 6`) to the hosted app.
+    #[cfg_attr(
+        not(any(feature = "app-studio", feature = "app-kitchen-sink")),
+        allow(unused_variables)
+    )]
+    pub(crate) fn dispatch_direct_completion(
+        &mut self,
+        local_req_id: u64,
+        status: i32,
+        payload: &[u8],
+    ) -> bool {
+        match self {
+            #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
+            Self::Dioxus(..) => false,
+            #[cfg(feature = "app-studio")]
+            Self::Studio(module) => module.dispatch_direct_completion(local_req_id, status, payload),
+            #[cfg(feature = "app-kitchen-sink")]
+            Self::KitchenSink(module) => {
+                module.dispatch_direct_completion(local_req_id, status, payload)
+            }
+        }
+    }
+
+    /// Delivers one Direct-FFI push event (`NVE_IFACE_DIRECT_HOST = 6`) to the hosted app.
+    #[cfg_attr(
+        not(any(feature = "app-studio", feature = "app-kitchen-sink")),
+        allow(unused_variables)
+    )]
+    pub(crate) fn dispatch_direct_event(
+        &mut self,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        payload: &[u8],
+    ) -> bool {
+        match self {
+            #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
+            Self::Dioxus(..) => false,
+            #[cfg(feature = "app-studio")]
+            Self::Studio(module) => {
+                module.dispatch_direct_event(service_id, event_id, flags, payload)
+            }
+            #[cfg(feature = "app-kitchen-sink")]
+            Self::KitchenSink(module) => {
+                module.dispatch_direct_event(service_id, event_id, flags, payload)
+            }
         }
     }
 

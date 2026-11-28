@@ -1,6 +1,6 @@
 # `nve-linking-web`
 
-Thin browser `wasm32` leaf provider for `SERVICE_LINKING` (`0x0013`) implementing `nve_host_services::HostServiceHandler`.
+Thin browser `wasm32` leaf provider for `nve-linking` implementing `LinkingBackend`.
 
 ## Key Public API
 

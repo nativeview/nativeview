@@ -983,7 +983,7 @@ fn attach_app_replacing_pair_preserves_bind_host_request_frame_wake() {
 }
 
 #[test]
-fn host_router_provider_and_callbacks_retry_cache_single_execution_panic_and_channel_publish() {
+fn host_router_provider_and_callbacks_single_shot_buffer_too_small_panic_and_channel_publish() {
     let slot = Arc::new(Mutex::new(None));
     let app = SharedCallbackApp::new(Arc::clone(&slot));
     let batches = Arc::clone(&app.received_batches);
@@ -1038,7 +1038,7 @@ fn host_router_provider_and_callbacks_retry_cache_single_execution_panic_and_cha
         );
         assert_eq!(&small[..out_len], b"echo");
 
-        // Oversized BufferTooSmall -> retry executes handler EXACTLY ONCE!
+        // Oversized response returns BufferTooSmall with exact required length (single-shot; no retry cache).
         let before_execs = provider.exec_count.load(Ordering::Acquire);
         assert_eq!(
             invoke(
@@ -1054,27 +1054,7 @@ fn host_router_provider_and_callbacks_retry_cache_single_execution_panic_and_cha
             NveHostStatus::BufferTooSmall.as_i32()
         );
         assert_eq!(out_len, 8192);
-        let mut big = vec![0u8; out_len];
-        assert_eq!(
-            invoke(
-                cb.host_ctx,
-                0x5001,
-                2,
-                11,
-                NveBufferSlice::from_slice(&[0xAB]),
-                big.as_mut_ptr(),
-                big.len(),
-                &mut out_len,
-            ),
-            NveHostStatus::Ok.as_i32()
-        );
-        assert_eq!(out_len, 8192);
-        assert_eq!(big[0], 0xAB);
-        assert_eq!(
-            provider.exec_count.load(Ordering::Acquire) - before_execs,
-            1,
-            "Provider oversized BufferTooSmall retry MUST execute handler exactly once"
-        );
+        assert_eq!(provider.exec_count.load(Ordering::Acquire) - before_execs, 1);
 
         // Async Pending + complete_host_request + tick drain
         assert_eq!(
@@ -1136,8 +1116,8 @@ fn host_router_provider_and_callbacks_retry_cache_single_execution_panic_and_cha
         );
     }
 
-    // 3. `HostBackend::Callbacks` backed by real `HostCallbackBridge`: oversized BufferTooSmall
-    //    retry MUST reuse `host_req_id` via `CallbackRetryIds` so bridge executes handler ONCE!
+    // 3. `HostBackend::Callbacks` backed by real `HostCallbackBridge`: oversized response reports
+    //    BufferTooSmall with exact required length (single-shot; no retry cache).
     let bridge = HostCallbackBridge::new(MockProvider::new());
     rt.set_host_callbacks(Some(bridge.callbacks()))
         .expect("set bridge callbacks");
@@ -1158,27 +1138,7 @@ fn host_router_provider_and_callbacks_retry_cache_single_execution_panic_and_cha
             NveHostStatus::BufferTooSmall.as_i32()
         );
         assert_eq!(out_len, 8192);
-        let mut big = vec![0u8; out_len];
-        assert_eq!(
-            invoke(
-                cb.host_ctx,
-                0x5002,
-                2,
-                21,
-                NveBufferSlice::from_slice(&[0xCD]),
-                big.as_mut_ptr(),
-                big.len(),
-                &mut out_len,
-            ),
-            NveHostStatus::Ok.as_i32()
-        );
-        assert_eq!(out_len, 8192);
-        assert_eq!(big[0], 0xCD);
-        assert_eq!(
-            bridge.provider().exec_count.load(Ordering::Acquire) - before_execs,
-            1,
-            "Callbacks + HostCallbackBridge BufferTooSmall retry MUST execute handler exactly once"
-        );
+        assert_eq!(bridge.provider().exec_count.load(Ordering::Acquire) - before_execs, 1);
 
         // Outbound channel_publish through Callbacks backend
         assert_eq!(

@@ -1,23 +1,76 @@
 //! Host environment integration of the Studio module: the native entry point paints the OS
-//! appearance from its first frame, and a bound `NVE_IFACE_HOST = 5` host drives clipboard and
-//! theme/locale sync, repainting the mounted surface in place.
+//! appearance from its first frame, and a bound `NVE_IFACE_DIRECT_HOST = 6` host drives clipboard
+//! and theme/locale sync, repainting the mounted surface in place.
 
-use std::sync::Arc;
+use std::ffi::c_void;
+use std::sync::{Arc, Mutex};
 
 mod common;
 
 use common::register_studio_tables;
-use nve_abi::{FrameId, SurfaceId};
+use nve_abi::{
+    FrameId, InterfaceId, NveDirectHostEnv, NveModStatus, OwnedHostOps, SurfaceId, SurfaceToken,
+    NVE_DIRECT_ABI_VERSION, NVE_DIRECT_EVENT_FLAG_RETAINED,
+};
 use nve_backend_headless::HeadlessBackend;
-use nve_clipboard::{ClipboardClient, MemoryClipboard};
+use nve_clipboard::{
+    box_clipboard_backend_host_ops, ClipboardBackend, MemoryClipboard, NveModClipboardHostOps,
+    NVE_MOD_CLIPBOARD_SCHEMA_HASH, NVE_MOD_CLIPBOARD_SERVICE_ID,
+};
 use nve_engine::{NveApp, StoreBackend, StoreWireReplica, Viewport};
-use nve_host_services::{HostCallbackBridge, MemoryHostServices};
 use nve_interop::traits::{ColorScheme, HighContrast, ReducedMotion};
 use nve_studio_workspace::StudioWorkspaceModule;
 use nve_system_env::{
-    ContrastLevel, LocaleSnapshot, MemorySystemEnv, NativeSystemEnv, SystemEnvBackend, SystemEnvEvent,
-    TextDirection, ThemeSnapshot,
+    box_system_env_backend_host_ops, encode_locale_changed_event, ContrastLevel, LocaleSnapshot,
+    MemorySystemEnv, NativeSystemEnv, NveModSystemEnvHostOps, SystemEnvBackend, SystemEnvEvent,
+    TextDirection, ThemeSnapshot, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
+    NVE_MOD_SYSTEM_ENV_SCHEMA_HASH, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
 };
+
+struct LocalDirectEnv {
+    clip_ops: OwnedHostOps<NveModClipboardHostOps>,
+    env_ops: OwnedHostOps<NveModSystemEnvHostOps>,
+}
+
+unsafe extern "C" fn local_get_host_ops(
+    env_ctx: *mut c_void,
+    interface_id: InterfaceId,
+    schema_hash: u64,
+    expected_size: usize,
+) -> *const c_void {
+    if env_ctx.is_null() {
+        return std::ptr::null();
+    }
+    // SAFETY: `env_ctx` points to a pinned `Box<LocalDirectEnv>` outliving the binding.
+    let ctx = unsafe { &*(env_ctx as *const LocalDirectEnv) };
+    if interface_id == InterfaceId(NVE_MOD_CLIPBOARD_SERVICE_ID.raw())
+        && schema_hash == NVE_MOD_CLIPBOARD_SCHEMA_HASH
+        && std::mem::size_of::<NveModClipboardHostOps>() >= expected_size
+    {
+        return ctx.clip_ops.as_ptr().cast();
+    }
+    if interface_id == InterfaceId(NVE_MOD_SYSTEM_ENV_SERVICE_ID.raw())
+        && schema_hash == NVE_MOD_SYSTEM_ENV_SCHEMA_HASH
+        && std::mem::size_of::<NveModSystemEnvHostOps>() >= expected_size
+    {
+        return ctx.env_ops.as_ptr().cast();
+    }
+    std::ptr::null()
+}
+
+fn make_direct_env(ctx: &LocalDirectEnv) -> NveDirectHostEnv {
+    NveDirectHostEnv {
+        abi_version: NVE_DIRECT_ABI_VERSION,
+        struct_size: std::mem::size_of::<NveDirectHostEnv>() as u32,
+        surface: SurfaceToken::new(SurfaceId::ROOT, 1),
+        env_ctx: (ctx as *const LocalDirectEnv).cast_mut().cast(),
+        get_host_ops: Some(local_get_host_ops),
+        alloc_async_slot: None,
+        cancel_async_slot: None,
+        async_done: None,
+        wake: None,
+    }
+}
 
 #[test]
 fn native_entry_point_paints_the_os_appearance_before_a_host_binds() {
@@ -31,16 +84,15 @@ fn native_entry_point_paints_the_os_appearance_before_a_host_binds() {
 }
 
 #[test]
-fn nve_iface_host_5_ffi_callbacks_clipboard_and_system_env_sync() {
+fn nve_iface_direct_host_6_clipboard_and_system_env_sync() {
     register_studio_tables();
     let mut module = common::headless_module(SurfaceId::ROOT);
     let first_frame = module.render(FrameId(1)).to_vec();
-    assert!(!module.host_services().is_ffi_bound());
+    assert!(!module.host_services().is_direct_bound());
 
-    // Prepare a simulated native host behind `HostCallbackBridge` (`NVE_IFACE_HOST = 5`).
-    let host_mem = Arc::new(MemoryHostServices::new());
-    host_mem.register(MemoryClipboard::new());
-    host_mem.register(MemorySystemEnv::with_initial(
+    // Prepare a simulated native host behind `NveDirectHostEnv` (`NVE_IFACE_DIRECT_HOST = 6`).
+    let host_clip = Arc::new(MemoryClipboard::new());
+    let host_env = Arc::new(MemorySystemEnv::with_initial(
         ThemeSnapshot {
             color_scheme: Some(ColorScheme::Light),
             contrast: ContrastLevel::High,
@@ -59,13 +111,16 @@ fn nve_iface_host_5_ffi_callbacks_clipboard_and_system_env_sync() {
             timezone: "Europe/Berlin".into(),
         },
     ));
-    let bridge = HostCallbackBridge::new(Arc::clone(&host_mem));
+    let direct_ctx = Box::new(LocalDirectEnv {
+        clip_ops: box_clipboard_backend_host_ops(Arc::clone(&host_clip)),
+        env_ops: box_system_env_backend_host_ops(Arc::clone(&host_env)),
+    });
 
-    // Bind host callbacks across the `NVE_IFACE_HOST = 5` ABI contract.
-    module.bind_host(Some(bridge.callbacks()));
-    assert!(module.host_services().is_ffi_bound());
+    // Bind Direct-FFI host env across `NVE_IFACE_DIRECT_HOST = 6`.
+    module.bind_direct_host(Some(make_direct_env(&direct_ctx)));
+    assert!(module.host_services().is_direct_bound());
 
-    // Binding automatically synced host theme & locale via `SystemEnvClient` into `TraitStore`!
+    // Binding automatically synced host theme & locale via `DirectSystemEnvClient` into `TraitStore`!
     let snap = module.state_snapshot();
     assert_eq!(snap.color_scheme(), ColorScheme::Light);
     assert!(snap.trait_store().get::<HighContrast>());
@@ -94,17 +149,15 @@ fn nve_iface_host_5_ffi_callbacks_clipboard_and_system_env_sync() {
         "Studio panel should render synced host ColorScheme + Locale:\n{tree}"
     );
 
-    // Copying Markdown while FFI-bound routes through `NVE_IFACE_HOST = 5` into `host_mem`!
-    let md = snap.active_doc_markdown();
+    // Copying Markdown (>16 KiB single-pass, zero 4 KiB retry!) routes through Direct-FFI into `host_clip`!
+    let md = format!("{}\n{}", snap.active_doc_markdown(), "LARGE-DIRECT-CLIP-".repeat(1200));
     module
         .host_services()
         .copy_text(&md)
-        .expect("FFI clipboard write");
+        .expect("Direct-FFI clipboard write");
+    assert_eq!(host_clip.read_text().unwrap().as_deref(), Some(md.as_str()));
     assert_eq!(
-        ClipboardClient::new(&*host_mem)
-            .read_text()
-            .unwrap()
-            .as_deref(),
+        module.host_services().read_clipboard_text().unwrap().as_deref(),
         Some(md.as_str())
     );
 
@@ -142,8 +195,8 @@ fn nve_iface_host_5_ffi_callbacks_clipboard_and_system_env_sync() {
         "live theme/locale events must repaint in place:\n{tree}"
     );
 
-    // Canonical NveHostEventBatch Push(SERVICE_SYSTEM_ENV, EVENT_THEME_CHANGED) updates Studio,
-    // while a raw non-batch 12-byte ThemeSnapshot slice is cleanly rejected (no repr-sniffing).
+    // Direct-FFI push events (`NVE_MOD_SYSTEM_ENV_SERVICE_ID`, `EVENT_THEME_CHANGED` / `EVENT_LOCALE_CHANGED`)
+    // update Studio cleanly while legacy `dispatch_host_events` ignores raw 12B slices.
     let light_push = ThemeSnapshot {
         color_scheme: Some(ColorScheme::Light),
         contrast: ContrastLevel::Standard,
@@ -160,23 +213,53 @@ fn nve_iface_host_5_ffi_callbacks_clipboard_and_system_env_sync() {
     );
     assert_eq!(module.state_snapshot().color_scheme(), ColorScheme::Dark);
 
-    let mut stack_batch = [0u8; 56];
-    let batch_slice = nve_abi::encode_single_push_into(
-        &mut stack_batch,
-        nve_abi::SERVICE_SYSTEM_ENV,
-        nve_system_env::EVENT_THEME_CHANGED,
+    assert!(module.dispatch_direct_event(
+        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        EVENT_THEME_CHANGED,
+        NVE_DIRECT_EVENT_FLAG_RETAINED,
         &raw_12,
-    )
-    .expect("encode theme push batch");
-    assert!(
-        module.dispatch_host_events(batch_slice),
-        "canonical NVHB theme Push batch must update Studio"
-    );
+    ));
     assert_eq!(module.state_snapshot().color_scheme(), ColorScheme::Light);
 
-    // Unbinding restores clean fallback to `MemoryHostServices`.
-    module.bind_host(None);
-    assert!(!module.host_services().is_ffi_bound());
+    let fr_locale = LocaleSnapshot {
+        tag: "fr-FR".into(),
+        language: "fr".into(),
+        region: "FR".into(),
+        text_direction: TextDirection::Ltr,
+        uses_24h_clock: true,
+        timezone: "Europe/Paris".into(),
+    };
+    let fr_bytes = encode_locale_changed_event(&fr_locale).expect("encode locale event");
+    assert!(module.dispatch_direct_event(
+        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        EVENT_LOCALE_CHANGED,
+        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        &fr_bytes,
+    ));
+    assert_eq!(module.state_snapshot().locale().as_str(), "fr-FR");
+
+    // LocalAsyncTable completions dispatch cleanly and unbinding clears any remaining pending ops.
+    let completed = Arc::new(Mutex::new(None::<(i32, Vec<u8>)>));
+    let completed_c = Arc::clone(&completed);
+    let req_ok = module.host_services().local_async().insert(Box::new(move |st, data| {
+        *completed_c.lock().unwrap() = Some((st, data.to_vec()));
+    }));
+    assert!(module.dispatch_direct_completion(req_ok, NveModStatus::Ok.as_i32(), b"direct-ok"));
+    assert_eq!(
+        completed.lock().unwrap().take(),
+        Some((NveModStatus::Ok.as_i32(), b"direct-ok".to_vec()))
+    );
+
+    let _req_pending = module
+        .host_services()
+        .local_async()
+        .insert(Box::new(|_, _| {}));
+    assert_eq!(module.host_services().local_async().len(), 1);
+
+    // Unbinding clears pending local async entries and restores fallback to `ServiceSlots`.
+    module.bind_direct_host(None);
+    assert!(!module.host_services().is_direct_bound());
+    assert!(module.host_services().local_async().is_empty());
     module
         .host_services()
         .copy_text("fallback-memory-ok")
@@ -190,160 +273,6 @@ fn nve_iface_host_5_ffi_callbacks_clipboard_and_system_env_sync() {
         Some("fallback-memory-ok")
     );
 }
-
-#[test]
-fn studio_host_services_delegates_invoke_with_transport_callback_without_leaking_pending() {
-    use std::ffi::c_void;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::Mutex;
-
-    use nve_abi::codec::{ByteTransport, TransportError};
-    use nve_abi::{
-        NveBufferSlice, NveHostCallbacks, NveHostEventBatchBuilder, NveHostStatus,
-        SERVICE_CLIPBOARD,
-    };
-    use nve_clipboard::{
-        decode_read_text_wire_reply, encode_read_text_wire_reply, METHOD_READ_TEXT,
-    };
-    use nve_host_services::{HostServiceByteTransport, HostServiceProvider};
-    use nve_studio_workspace::StudioHostServices;
-
-    let studio = StudioHostServices::new();
-    studio
-        .copy_text("from-fallback")
-        .expect("fallback clipboard write");
-
-    // 1. Unbound mode delegates `invoke_with_transport_callback` to the fallback provider.
-    let fallback_done = Arc::new(Mutex::new(None::<Result<Vec<u8>, TransportError>>));
-    let fallback_cb = Arc::clone(&fallback_done);
-    HostServiceByteTransport::new(&studio).call_async(
-        SERVICE_CLIPBOARD,
-        METHOD_READ_TEXT,
-        &[],
-        Box::new(move |res| {
-            *fallback_cb.lock().unwrap() = Some(res.map(|b| b.to_vec()));
-        }),
-    );
-    let fallback_reply = fallback_done
-        .lock()
-        .unwrap()
-        .take()
-        .expect("unbound fallback callback must fire synchronously")
-        .expect("unbound fallback reply must succeed");
-    assert_eq!(
-        decode_read_text_wire_reply(&fallback_reply)
-            .expect("decode fallback reply")
-            .as_deref(),
-        Some("from-fallback")
-    );
-
-    // 2. Bound FFI mode delegates `invoke_with_transport_callback` to `self.ffi`, resolving
-    //    `Pending` responses and cancellations without leaking pending slots.
-    struct PendingHostCtx {
-        last_request_id: AtomicU64,
-    }
-
-    unsafe extern "C" fn pending_invoke(
-        host_ctx: *mut c_void,
-        _service_id: u32,
-        _method_id: u32,
-        request_id: u64,
-        _request: NveBufferSlice,
-        _out_buf: *mut u8,
-        _out_cap: usize,
-        out_len: *mut usize,
-    ) -> i32 {
-        // SAFETY: `host_ctx` points to `ctx` which outlives `studio.bind_host(None)`.
-        let ctx = unsafe { &*(host_ctx as *const PendingHostCtx) };
-        ctx.last_request_id.store(request_id, Ordering::Release);
-        if !out_len.is_null() {
-            // SAFETY: caller provides a valid writable `out_len` pointer.
-            unsafe { *out_len = 0 };
-        }
-        NveHostStatus::Pending.as_i32()
-    }
-
-    let ctx = Box::new(PendingHostCtx {
-        last_request_id: AtomicU64::new(0),
-    });
-    studio.bind_host(Some(NveHostCallbacks {
-        host_ctx: (&*ctx as *const PendingHostCtx).cast_mut().cast(),
-        invoke: Some(pending_invoke),
-        channel_publish: None,
-    }));
-
-    let ffi_done = Arc::new(Mutex::new(None::<Result<Vec<u8>, TransportError>>));
-    let ffi_cb = Arc::clone(&ffi_done);
-    HostServiceByteTransport::new(&studio).call_async(
-        SERVICE_CLIPBOARD,
-        METHOD_READ_TEXT,
-        &[],
-        Box::new(move |res| {
-            *ffi_cb.lock().unwrap() = Some(res.map(|b| b.to_vec()));
-        }),
-    );
-    assert!(
-        ffi_done.lock().unwrap().is_none(),
-        "bound FFI call_async must wait for async response instead of firing synchronously with Pending"
-    );
-    let req_id = ctx.last_request_id.load(Ordering::Acquire);
-    assert_ne!(req_id, 0);
-
-    let reply_bytes = encode_read_text_wire_reply(Some("from-async-ffi")).expect("encode reply");
-    let mut batch = NveHostEventBatchBuilder::new();
-    batch
-        .push_response(
-            SERVICE_CLIPBOARD,
-            METHOD_READ_TEXT,
-            req_id,
-            NveHostStatus::Ok,
-            &reply_bytes,
-        )
-        .expect("push response");
-    let report = studio
-        .ingest_host_batch(batch.as_bytes())
-        .expect("ingest response batch");
-    assert_eq!(report.non_cancelled_responses, 1);
-
-    let ffi_reply = ffi_done
-        .lock()
-        .unwrap()
-        .take()
-        .expect("bound FFI callback must fire on response batch")
-        .expect("bound FFI response must succeed");
-    assert_eq!(
-        decode_read_text_wire_reply(&ffi_reply)
-            .expect("decode async reply")
-            .as_deref(),
-        Some("from-async-ffi")
-    );
-    assert_eq!(
-        studio.cancel_pending(),
-        0,
-        "resolved async call must not leak pending slots"
-    );
-
-    // Cancellation path also delivers `TransportError::Cancelled` and reclaims the slot.
-    let cancel_done = Arc::new(Mutex::new(None::<Result<Vec<u8>, TransportError>>));
-    let cancel_cb = Arc::clone(&cancel_done);
-    HostServiceByteTransport::new(&studio).call_async(
-        SERVICE_CLIPBOARD,
-        METHOD_READ_TEXT,
-        &[],
-        Box::new(move |res| {
-            *cancel_cb.lock().unwrap() = Some(res.map(|b| b.to_vec()));
-        }),
-    );
-    assert_eq!(studio.cancel_pending(), 1);
-    assert_eq!(
-        cancel_done.lock().unwrap().take(),
-        Some(Err(TransportError::Cancelled))
-    );
-    assert_eq!(studio.cancel_pending(), 0);
-
-    studio.bind_host(None);
-}
-
 #[test]
 fn service_window_insets_reach_mounted_studio_store_and_survive_try_restore_state() {
     use nve_abi::{

@@ -1,4 +1,4 @@
-//! Browser `wasm32` leaf provider for `SERVICE_LINKING` (`0x0013`).
+//! Browser `wasm32` leaf provider for `nve-linking` (`NVE_MOD_LINKING_SERVICE_ID`).
 //!
 //! Enforces `validate_url` plus a strict browser scheme allowlist (`http`, `https`, `mailto`,
 //! `tel`) rejecting `javascript:`, `data:`, `file:`, and other dangerous schemes before calling
@@ -6,15 +6,9 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use std::any::{Any, TypeId};
-use std::sync::Arc;
-
-use nve_abi::SERVICE_LINKING;
-use nve_host_services::{
-    pack_typed, validate_url, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
-};
-pub use nve_linking::LinkingClient;
-use nve_linking::{dispatch_host_service, LinkingBackend};
+use nve_host_services::{validate_url, ServiceError};
+pub use nve_linking::DirectLinkingClient;
+use nve_linking::LinkingBackend;
 
 /// Allowed external URL schemes in a browser context (case-insensitive ASCII).
 pub const ALLOWED_WEB_SCHEMES: &[&str] = &["http", "https", "mailto", "tel"];
@@ -47,7 +41,7 @@ pub fn validate_web_url(url: &str) -> Result<(), ServiceError> {
     Ok(())
 }
 
-/// Browser [`LinkingBackend`] & [`HostServiceHandler`] for [`SERVICE_LINKING`].
+/// Browser [`LinkingBackend`] for Direct-FFI and `ServiceSlots`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WebLinking;
 
@@ -88,26 +82,6 @@ impl LinkingBackend for WebLinking {
         {
             Ok(None)
         }
-    }
-}
-
-impl HostServiceHandler for WebLinking {
-    fn service_id(&self) -> u32 {
-        SERVICE_LINKING
-    }
-
-    fn handle(
-        &self,
-        method_id: u32,
-        _request_id: u64,
-        request: &[u8],
-        _done: &CompletionSink,
-    ) -> Result<HandlerReply, ServiceError> {
-        dispatch_host_service(self, method_id, request)
-    }
-
-    fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {
-        Some(pack_typed::<dyn LinkingBackend>(self))
     }
 }
 

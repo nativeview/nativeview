@@ -1,23 +1,24 @@
-//! Browser `wasm32` leaf provider for `SERVICE_CLIPBOARD` (`0x0010`).
+//! Browser `wasm32` leaf provider for `nve-clipboard` (`NVE_MOD_CLIPBOARD_SERVICE_ID`).
 //!
 //! Uses a synchronous shadow buffer + DOM `copy`/`paste` listeners alongside an asynchronous
-//! `HandlerReply::Pending` path for `navigator.clipboard.readText()` managed through
-//! `nve_host_services::ReentrantSlotSlab` keyed by a globally unique atomic token mapped to
-//! `(instance_id, request_id)` (zero `unsafe impl Send`, zero cross-surface ID collisions,
-//! zero re-entrant closure UAF, zero leaked closures).
+//! `ClipboardAsyncBackend::read_text_async` path for `navigator.clipboard.readText()` managed
+//! through `nve_host_services::ReentrantSlotSlab` keyed by a globally unique atomic token (zero
+//! `unsafe impl Send`, zero cross-surface ID collisions, zero re-entrant closure UAF, zero leaked
+//! closures).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use std::any::{Any, TypeId};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_abi::SERVICE_CLIPBOARD;
-pub use nve_clipboard::decode_read_text_wire_reply;
-use nve_clipboard::{dispatch_host_service, ClipboardBackend, METHOD_READ_TEXT};
-use nve_host_services::{
-    pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
+use nve_abi::NveModStatus;
+use nve_clipboard::generated::{
+    ClipboardAsyncBackend, ClipboardBackend as GeneratedClipboardBackend,
 };
+use nve_clipboard::ClipboardBackend;
+use nve_host_services::ServiceError;
+
+pub(crate) type AsyncReadDone = Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>;
 
 static NEXT_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
 #[cfg(any(target_arch = "wasm32", test))]
@@ -32,7 +33,7 @@ pub struct ClipboardSlabCounts {
     pub js_dom_listeners: usize,
 }
 
-/// Browser clipboard [`HostServiceHandler`] for [`SERVICE_CLIPBOARD`].
+/// Browser clipboard [`ClipboardBackend`] & [`ClipboardAsyncBackend`].
 ///
 /// All `!Send` JS closures live in a `thread_local!` [`nve_host_services::ReentrantSlotSlab`]
 /// indexed by `instance_id` / global read `token`, so `WebClipboard` is safely `Send + Sync`
@@ -109,7 +110,7 @@ impl WebClipboard {
     }
 
     /// Cancels all in-flight browser clipboard `readText()` Promises owned by this instance,
-    /// resolves their `CompletionSink` entries as `Cancelled`, and drops their `Closure` entries.
+    /// completing their callbacks with `NveModStatus::Cancelled` and dropping their closures.
     pub fn cancel_pending(&self) {
         #[cfg(target_arch = "wasm32")]
         wasm_impl::cancel_for_instance(self.instance_id);
@@ -117,15 +118,14 @@ impl WebClipboard {
         native_test_slab::cancel_for_instance(self.instance_id);
     }
 
-    /// Cancels ONLY in-flight browser clipboard `readText()` Promises belonging to `owner_tag`
-    /// on this instance, leaving sibling owners' pending Promises intact.
-    pub fn cancel_pending_for_owner(&self, owner_tag: u64) {
+    /// Cancels a single in-flight async `read_text_async` call by its returned token.
+    pub fn cancel_token(&self, token: u64) {
         #[cfg(target_arch = "wasm32")]
-        wasm_impl::cancel_for_owner(self.instance_id, owner_tag);
+        wasm_impl::cancel_token(token);
         #[cfg(all(test, not(target_arch = "wasm32")))]
-        native_test_slab::cancel_for_owner(self.instance_id, owner_tag);
+        native_test_slab::cancel_token(token);
         #[cfg(not(any(target_arch = "wasm32", test)))]
-        let _ = owner_tag;
+        let _ = token;
     }
 
     /// Drops `wasm-bindgen` closures for Promises that have already settled outside JS callbacks.
@@ -186,58 +186,65 @@ impl ClipboardBackend for WebClipboard {
     }
 }
 
-impl HostServiceHandler for WebClipboard {
-    fn service_id(&self) -> u32 {
-        SERVICE_CLIPBOARD
+impl GeneratedClipboardBackend for WebClipboard {
+    #[inline]
+    fn read_text(&self) -> Result<Option<String>, NveModStatus> {
+        <Self as ClipboardBackend>::read_text(self).map_err(NveModStatus::from)
     }
 
-    fn handle(
-        &self,
-        method_id: u32,
-        #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(unused_variables))]
-        request_id: u64,
-        request: &[u8],
-        #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(unused_variables))]
-        done: &CompletionSink,
-    ) -> Result<HandlerReply, ServiceError> {
-        if method_id == METHOD_READ_TEXT {
-            #[cfg(target_arch = "wasm32")]
-            {
-                let token = NEXT_READ_TOKEN.fetch_add(1, Ordering::Relaxed);
-                let owner_tag = done.owner_tag_for_in_flight(request_id).unwrap_or(0);
-                if wasm_impl::start_async_read(
-                    token,
-                    self.instance_id,
-                    owner_tag,
-                    request_id,
-                    Arc::clone(&self.shadow),
-                    done.clone(),
-                ) {
-                    return Ok(HandlerReply::Pending);
-                }
-            }
-            #[cfg(all(test, not(target_arch = "wasm32")))]
-            {
-                if self.force_async_read.load(Ordering::Acquire) {
-                    let token = NEXT_READ_TOKEN.fetch_add(1, Ordering::Relaxed);
-                    let owner_tag = done.owner_tag_for_in_flight(request_id).unwrap_or(0);
-                    native_test_slab::insert(
-                        token,
-                        self.instance_id,
-                        owner_tag,
-                        request_id,
-                        Arc::clone(&self.shadow),
-                        done.clone(),
-                    );
-                    return Ok(HandlerReply::Pending);
+    #[inline]
+    fn write_text(&self, text: &str) -> Result<(), NveModStatus> {
+        <Self as ClipboardBackend>::write_text(self, text).map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn has_text(&self) -> Result<bool, NveModStatus> {
+        <Self as ClipboardBackend>::has_text(self).map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn clear(&self) -> Result<(), NveModStatus> {
+        <Self as ClipboardBackend>::clear(self).map_err(NveModStatus::from)
+    }
+}
+
+impl ClipboardAsyncBackend for WebClipboard {
+    fn read_text_async(&self, on_done: AsyncReadDone) -> Option<u64> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let token = NEXT_READ_TOKEN.fetch_add(1, Ordering::Relaxed);
+            match wasm_impl::start_async_read(
+                token,
+                self.instance_id,
+                Arc::clone(&self.shadow),
+                on_done,
+            ) {
+                Ok(tok) => return Some(tok),
+                Err(cb) => {
+                    cb(Ok(self.shadow_text()));
+                    return None;
                 }
             }
         }
-        dispatch_host_service(self, method_id, request)
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        {
+            if self.force_async_read.load(Ordering::Acquire) {
+                let token = NEXT_READ_TOKEN.fetch_add(1, Ordering::Relaxed);
+                native_test_slab::insert(token, self.instance_id, Arc::clone(&self.shadow), on_done);
+                return Some(token);
+            }
+            on_done(Ok(self.shadow_text()));
+            None
+        }
+        #[cfg(not(any(target_arch = "wasm32", test)))]
+        {
+            on_done(Ok(self.shadow_text()));
+            None
+        }
     }
 
-    fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {
-        Some(pack_typed::<dyn ClipboardBackend>(self))
+    fn cancel(&self, request_id: u64) {
+        self.cancel_token(request_id);
     }
 }
 
@@ -251,20 +258,17 @@ mod native_test_slab {
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
 
-    use nve_clipboard::{decode_read_text_wire_reply, encode_read_text_wire_reply, METHOD_READ_TEXT};
-    use nve_host_services::{
-        CompletionSink, HandlerReply, HostServiceHandler, ReentrantSlotSlab, ServiceError,
-    };
+    use nve_abi::NveModStatus;
+    use nve_clipboard::generated::ClipboardAsyncBackend;
+    use nve_host_services::ReentrantSlotSlab;
 
-    use super::{ClipboardSlabCounts, WebClipboard};
+    use super::{AsyncReadDone, ClipboardSlabCounts, WebClipboard};
 
     #[derive(Clone)]
     struct PendingReadEntry {
         instance_id: u64,
-        owner_tag: u64,
-        request_id: u64,
         shadow: Arc<Mutex<Option<String>>>,
-        done: CompletionSink,
+        on_done: Arc<Mutex<Option<AsyncReadDone>>>,
     }
 
     static SLAB: Mutex<ReentrantSlotSlab<u64, PendingReadEntry>> =
@@ -273,45 +277,45 @@ mod native_test_slab {
     pub(super) fn insert(
         token: u64,
         instance_id: u64,
-        owner_tag: u64,
-        request_id: u64,
         shadow: Arc<Mutex<Option<String>>>,
-        done: CompletionSink,
+        on_done: AsyncReadDone,
     ) {
         let evicted = SLAB.lock().unwrap_or_else(|e| e.into_inner()).insert(
             token,
             PendingReadEntry {
                 instance_id,
-                owner_tag,
-                request_id,
                 shadow,
-                done,
+                on_done: Arc::new(Mutex::new(Some(on_done))),
             },
         );
         drop(evicted);
     }
 
-    fn cancel_matching(mut pred: impl FnMut(&PendingReadEntry) -> bool) {
-        let mut to_cancel: Vec<(u64, CompletionSink)> = Vec::new();
+    fn cancel_matching(mut pred: impl FnMut(u64, &PendingReadEntry) -> bool) {
+        let mut to_cancel: Vec<AsyncReadDone> = Vec::new();
         let (_keys, evicted) = SLAB
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove_where(
-                |_, e| pred(e),
-                |_, e| to_cancel.push((e.request_id, e.done.clone())),
+                |tok, e| pred(tok, e),
+                |_, e| {
+                    if let Some(cb) = e.on_done.lock().unwrap_or_else(|er| er.into_inner()).take() {
+                        to_cancel.push(cb);
+                    }
+                },
             );
         drop(evicted);
-        for (req_id, done) in to_cancel {
-            let _ = done.complete_err(req_id, &ServiceError::Cancelled);
+        for cb in to_cancel {
+            cb(Err(NveModStatus::Cancelled));
         }
     }
 
     pub(super) fn cancel_for_instance(instance_id: u64) {
-        cancel_matching(|e| e.instance_id == instance_id);
+        cancel_matching(|_, e| e.instance_id == instance_id);
     }
 
-    pub(super) fn cancel_for_owner(instance_id: u64, owner_tag: u64) {
-        cancel_matching(|e| e.instance_id == instance_id && e.owner_tag == owner_tag);
+    pub(super) fn cancel_token(token: u64) {
+        cancel_matching(|tok, _| tok == token);
     }
 
     pub(super) fn reap_settled() {
@@ -339,7 +343,7 @@ mod native_test_slab {
             .collect()
     }
 
-    fn resolve_token(token: u64, text: Result<&str, ServiceError>) -> bool {
+    fn resolve_token(token: u64, text: Result<&str, NveModStatus>) -> bool {
         let entry = {
             let mut st = SLAB.lock().unwrap_or_else(|e| e.into_inner());
             let Some((_, e)) = st.iter().find(|(k, _)| **k == token) else {
@@ -364,73 +368,70 @@ mod native_test_slab {
             }
         }
         let _guard = LeaveGuard(token);
+        let cb = entry
+            .on_done
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         match text {
             Ok(txt) => {
                 *entry.shadow.lock().unwrap_or_else(|e| e.into_inner()) = Some(txt.to_owned());
-                match encode_read_text_wire_reply(Some(txt)) {
-                    Ok(payload) => {
-                        let _ = entry.done.complete_ok(entry.request_id, payload);
-                    }
-                    Err(err) => {
-                        let _ = entry.done.complete_err(entry.request_id, &err);
-                    }
+                if let Some(cb) = cb {
+                    cb(Ok(Some(txt.to_owned())));
                 }
             }
             Err(err) => {
-                let _ = entry.done.complete_err(entry.request_id, &err);
+                if let Some(cb) = cb {
+                    cb(Err(err));
+                }
             }
         }
         true
     }
 
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
-    fn multi_surface_same_request_id_and_nested_reentrant_cancel_with_panic_recovery() {
+    fn multi_surface_token_isolation_and_reentrant_cancel_with_panic_recovery() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let clip_a = Arc::new(WebClipboard::headless());
         let clip_b = Arc::new(WebClipboard::headless());
         clip_a.force_async_read.store(true, Ordering::Release);
         clip_b.force_async_read.store(true, Ordering::Release);
 
-        let sink_a = CompletionSink::new();
-        let sink_b = CompletionSink::new();
-
-        assert!(sink_a.register_in_flight(1, 0x0010, METHOD_READ_TEXT));
-        assert!(sink_b.register_in_flight(1, 0x0010, METHOD_READ_TEXT));
-        assert_eq!(
-            clip_a.handle(METHOD_READ_TEXT, 1, &[], &sink_a).unwrap(),
-            HandlerReply::Pending
-        );
-        assert_eq!(
-            clip_b.handle(METHOD_READ_TEXT, 1, &[], &sink_b).unwrap(),
-            HandlerReply::Pending
-        );
-
-        let toks_a = tokens_for(clip_a.instance_id());
-        let toks_b = tokens_for(clip_b.instance_id());
-        assert_eq!(toks_a.len(), 1);
-        assert_eq!(toks_b.len(), 1);
-        assert_ne!(toks_a[0], toks_b[0]);
-
-        // Re-entrant cancel + panicking on_ready recovery: LeaveGuard unwinds and reaps cleanly.
+        let res_a = Arc::new(Mutex::new(None));
+        let res_b = Arc::new(Mutex::new(None));
+        let res_a_c = Arc::clone(&res_a);
+        let res_b_c = Arc::clone(&res_b);
         let clip_a_reentrant = Arc::clone(&clip_a);
-        sink_a.set_on_ready(Some(Arc::new(move || {
-            clip_a_reentrant.cancel_pending();
-            panic!("simulated on_ready panic");
-        })));
-        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            resolve_token(toks_a[0], Ok("from-surface-A"))
-        }));
-        assert!(res.is_err());
-        assert!(resolve_token(toks_b[0], Ok("from-surface-B")));
 
-        let res_a = sink_a.take_completed_response(1).unwrap().unwrap();
-        let res_b = sink_b.take_completed_response(1).unwrap().unwrap();
+        let tok_a = clip_a
+            .read_text_async(Box::new(move |r| {
+                *res_a_c.lock().unwrap() = Some(r);
+                clip_a_reentrant.cancel_pending();
+                panic!("simulated callback panic");
+            }))
+            .expect("pending token A");
+        let tok_b = clip_b
+            .read_text_async(Box::new(move |r| {
+                *res_b_c.lock().unwrap() = Some(r);
+            }))
+            .expect("pending token B");
+        assert_ne!(tok_a, tok_b);
+
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            resolve_token(tok_a, Ok("from-surface-A"))
+        }));
+        assert!(caught.is_err());
+        assert!(resolve_token(tok_b, Ok("from-surface-B")));
+
         assert_eq!(
-            decode_read_text_wire_reply(&res_a).unwrap().as_deref(),
-            Some("from-surface-A")
+            res_a.lock().unwrap().take(),
+            Some(Ok(Some("from-surface-A".to_owned())))
         );
         assert_eq!(
-            decode_read_text_wire_reply(&res_b).unwrap().as_deref(),
-            Some("from-surface-B")
+            res_b.lock().unwrap().take(),
+            Some(Ok(Some("from-surface-B".to_owned())))
         );
         assert!(tokens_for(clip_a.instance_id()).is_empty());
         assert!(tokens_for(clip_b.instance_id()).is_empty());
@@ -438,63 +439,42 @@ mod native_test_slab {
     }
 
     #[test]
-    fn cancel_pending_for_owner_preserves_sibling_and_cancel_resolves_sink() {
+    fn cancel_single_token_preserves_sibling_and_drop_cancels_remaining() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let clip = Arc::new(WebClipboard::headless());
         clip.force_async_read.store(true, Ordering::Release);
-        let sink = CompletionSink::new();
 
-        let h1 = sink
-            .register_in_flight_for_owner(10, 1, 0x0010, METHOD_READ_TEXT)
-            .unwrap();
-        let h2 = sink
-            .register_in_flight_for_owner(20, 1, 0x0010, METHOD_READ_TEXT)
-            .unwrap();
-        assert_eq!(
-            clip.handle(METHOD_READ_TEXT, h1, &[], &sink).unwrap(),
-            HandlerReply::Pending
-        );
-        assert_eq!(
-            clip.handle(METHOD_READ_TEXT, h2, &[], &sink).unwrap(),
-            HandlerReply::Pending
-        );
+        let r1 = Arc::new(Mutex::new(None));
+        let r2 = Arc::new(Mutex::new(None));
+        let r1_c = Arc::clone(&r1);
+        let r2_c = Arc::clone(&r2);
 
-        // Cancel ONLY owner 10: owner 10's request resolves as Cancelled; owner 20 stays pending!
-        clip.cancel_pending_for_owner(10);
-        let toks = tokens_for(clip.instance_id());
-        assert_eq!(toks.len(), 1, "sibling owner 20's pending read must remain intact");
-        let mut b10 = nve_abi::NveHostEventBatchBuilder::new();
-        assert_eq!(sink.drain_batch_for_owner_into(10, &mut b10).unwrap(), 1);
-        let parsed10 = nve_abi::NveHostEventBatchRef::parse(b10.as_bytes()).unwrap();
-        let rec10 = parsed10.iter().next().unwrap();
-        assert_eq!(rec10.status, nve_abi::NveHostStatus::Cancelled);
+        let t1 = clip
+            .read_text_async(Box::new(move |res| *r1_c.lock().unwrap() = Some(res)))
+            .expect("token 1");
+        let t2 = clip
+            .read_text_async(Box::new(move |res| *r2_c.lock().unwrap() = Some(res)))
+            .expect("token 2");
 
-        // Owner 20 still completes normally!
-        assert!(resolve_token(toks[0], Ok("sibling-intact")));
-        let mut b20 = nve_abi::NveHostEventBatchBuilder::new();
-        assert_eq!(sink.drain_batch_for_owner_into(20, &mut b20).unwrap(), 1);
-        let parsed20 = nve_abi::NveHostEventBatchRef::parse(b20.as_bytes()).unwrap();
-        let rec20 = parsed20.iter().next().unwrap();
-        assert_eq!(rec20.status, nve_abi::NveHostStatus::Ok);
+        // Canceling t1 cancels ONLY t1; sibling t2 stays pending!
+        clip.cancel(t1);
+        assert_eq!(r1.lock().unwrap().take(), Some(Err(NveModStatus::Cancelled)));
+        assert_eq!(tokens_for(clip.instance_id()), vec![t2]);
+
+        assert!(resolve_token(t2, Ok("sibling-intact")));
         assert_eq!(
-            decode_read_text_wire_reply(rec20.payload).unwrap().as_deref(),
-            Some("sibling-intact")
+            r2.lock().unwrap().take(),
+            Some(Ok(Some("sibling-intact".to_owned())))
         );
 
-        // Dropping WebClipboard with a live pending read resolves CompletionSink as Cancelled.
-        let h3 = sink
-            .register_in_flight_for_owner(30, 7, 0x0010, METHOD_READ_TEXT)
-            .unwrap();
-        assert_eq!(
-            clip.handle(METHOD_READ_TEXT, h3, &[], &sink).unwrap(),
-            HandlerReply::Pending
-        );
+        // Dropping WebClipboard with a live pending read cancels it cleanly.
+        let r3 = Arc::new(Mutex::new(None));
+        let r3_c = Arc::clone(&r3);
+        let _t3 = clip
+            .read_text_async(Box::new(move |res| *r3_c.lock().unwrap() = Some(res)))
+            .expect("token 3");
         drop(clip);
-        let mut b30 = nve_abi::NveHostEventBatchBuilder::new();
-        assert_eq!(sink.drain_batch_for_owner_into(30, &mut b30).unwrap(), 1);
-        let parsed30 = nve_abi::NveHostEventBatchRef::parse(b30.as_bytes()).unwrap();
-        assert_eq!(
-            parsed30.iter().next().unwrap().status,
-            nve_abi::NveHostStatus::Cancelled
-        );
+        assert_eq!(r3.lock().unwrap().take(), Some(Err(NveModStatus::Cancelled)));
+        assert_eq!(WebClipboard::debug_slab_counts().pending_reads, 0);
     }
 }

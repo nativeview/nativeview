@@ -1,4 +1,4 @@
-//! File Picker & Standard Paths capability (`SERVICE_FILESYSTEM = 0x0011`) backed by
+//! File Picker & Standard Paths capability (`NVE_MOD_FILESYSTEM_SERVICE_ID`) backed by
 //! `spec/filesystem.nve.rs`.
 //!
 //! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
@@ -12,22 +12,16 @@ pub mod generated {
 }
 pub mod native;
 
-use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 pub use generated::{
     box_filesystem_host_ops, DirectFilesystemClient, FileFilter, FilePickerOptions,
-    NveModFilesystemHostOps, SaveFileOptions, StandardPathKind, NVE_MOD_FILESYSTEM_SCHEMA_HASH,
-    NVE_MOD_FILESYSTEM_SERVICE_ID,
+    FilesystemAsyncBackend, NveModFilesystemHostOps, SaveFileOptions, StandardPathKind,
+    NVE_MOD_FILESYSTEM_SCHEMA_HASH, NVE_MOD_FILESYSTEM_SERVICE_ID,
 };
-pub use nve_abi::SERVICE_FILESYSTEM;
 use nve_abi::{NveModStatus, OwnedHostOps};
-use nve_host_services::{
-    dispatch_wire_to_reply, pack_typed, resolve_typed, CompletionSink, HandlerReply,
-    HostServiceByteTransport, HostServiceHandler, HostServiceProvider, ServiceError, ServiceSlot,
-    ServiceSlotId, SLOT_FILESYSTEM,
-};
+use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_FILESYSTEM};
 
 pub use native::{native_standard_path, NativeFilesystem};
 
@@ -47,7 +41,7 @@ impl FileFilter {
     }
 }
 
-/// Direct zero-serialization in-process backend trait for [`SERVICE_FILESYSTEM`].
+/// Direct zero-serialization in-process backend trait for standard paths and file pickers.
 pub trait FilesystemBackend: Send + Sync {
     fn standard_path(&self, kind: StandardPathKind) -> Result<String, ServiceError>;
     fn pick_files(&self, opts: &FilePickerOptions) -> Result<Vec<String>, ServiceError>;
@@ -58,25 +52,6 @@ impl ServiceSlot for dyn FilesystemBackend {
     const SLOT: ServiceSlotId = SLOT_FILESYSTEM;
 }
 
-struct WireAdapter<'a, B: FilesystemBackend + ?Sized>(&'a B);
-
-impl<B: FilesystemBackend + ?Sized> generated::FilesystemBackend for WireAdapter<'_, B> {
-    #[inline]
-    fn standard_path(&self, kind: StandardPathKind) -> Result<String, NveModStatus> {
-        self.0.standard_path(kind).map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn pick_files(&self, opts: FilePickerOptions) -> Result<Vec<String>, NveModStatus> {
-        self.0.pick_files(&opts).map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn save_file(&self, opts: SaveFileOptions) -> Result<Option<String>, NveModStatus> {
-        self.0.save_file(&opts).map_err(NveModStatus::from)
-    }
-}
-
 struct OwnedBackendAdapter<B: FilesystemBackend + ?Sized>(Arc<B>);
 
 impl<B: FilesystemBackend + ?Sized> generated::FilesystemBackend for OwnedBackendAdapter<B> {
@@ -84,100 +59,36 @@ impl<B: FilesystemBackend + ?Sized> generated::FilesystemBackend for OwnedBacken
     fn standard_path(&self, kind: StandardPathKind) -> Result<String, NveModStatus> {
         self.0.standard_path(kind).map_err(NveModStatus::from)
     }
+}
 
+impl<B: FilesystemBackend + ?Sized> generated::FilesystemAsyncBackend for OwnedBackendAdapter<B> {
     #[inline]
-    fn pick_files(&self, opts: FilePickerOptions) -> Result<Vec<String>, NveModStatus> {
-        self.0.pick_files(&opts).map_err(NveModStatus::from)
+    fn pick_files(
+        &self,
+        opts: FilePickerOptions,
+        on_done: Box<dyn FnOnce(Result<Vec<String>, NveModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(self.0.pick_files(&opts).map_err(NveModStatus::from));
+        None
     }
 
     #[inline]
-    fn save_file(&self, opts: SaveFileOptions) -> Result<Option<String>, NveModStatus> {
-        self.0.save_file(&opts).map_err(NveModStatus::from)
+    fn save_file(
+        &self,
+        opts: SaveFileOptions,
+        on_done: Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(self.0.save_file(&opts).map_err(NveModStatus::from));
+        None
     }
 }
 
-/// Boxes any [`FilesystemBackend`] into a Direct-First C-ABI [`NveModFilesystemHostOps`] table.
+/// Boxes any [`FilesystemBackend`] into a Direct-First C-ABI [`NveModFilesystemHostOps`] table
+/// (`pick_files` and `save_file` complete inline via `on_done` with zero thread spawn).
 pub fn box_filesystem_backend_host_ops<B: FilesystemBackend + 'static>(
     backend: Arc<B>,
 ) -> OwnedHostOps<NveModFilesystemHostOps> {
     box_filesystem_host_ops(Arc::new(OwnedBackendAdapter(backend)))
-}
-
-/// Dispatches a `SERVICE_FILESYSTEM` binary request via the generated zero-waste wire dispatcher.
-#[inline]
-pub fn dispatch_host_service<B: FilesystemBackend + ?Sized>(
-    backend: &B,
-    method_id: u32,
-    request: &[u8],
-) -> Result<HandlerReply, ServiceError> {
-    dispatch_wire_to_reply(|on_reply| {
-        generated::wire::dispatch_filesystem_wire(
-            &WireAdapter(backend),
-            method_id,
-            request,
-            on_reply,
-        )
-    })
-}
-
-/// Typed ergonomic client for standard platform directories and native file pickers.
-#[derive(Debug, Clone, Copy)]
-pub struct FilesystemClient<'a, P: HostServiceProvider + ?Sized> {
-    provider: &'a P,
-}
-
-impl<'a, P: HostServiceProvider + ?Sized> FilesystemClient<'a, P> {
-    pub const fn new(provider: &'a P) -> Self {
-        Self { provider }
-    }
-
-    pub fn standard_path(&self, kind: StandardPathKind) -> Result<String, ServiceError> {
-        use generated::FilesystemBackend as _;
-        if let Some(b) = resolve_typed::<dyn FilesystemBackend>(
-            self.provider,
-            SERVICE_FILESYSTEM,
-            METHOD_STANDARD_PATH,
-        ) {
-            return b.standard_path(kind);
-        }
-        let wire = generated::wire::WireFilesystemClient::new(HostServiceByteTransport::new(
-            self.provider,
-        ));
-        let res = wire.standard_path(kind);
-        wire.into_inner().finish(res)
-    }
-
-    pub fn pick_files(&self, opts: &FilePickerOptions) -> Result<Vec<String>, ServiceError> {
-        use generated::FilesystemBackend as _;
-        if let Some(b) = resolve_typed::<dyn FilesystemBackend>(
-            self.provider,
-            SERVICE_FILESYSTEM,
-            METHOD_PICK_FILES,
-        ) {
-            return b.pick_files(opts);
-        }
-        let wire = generated::wire::WireFilesystemClient::new(HostServiceByteTransport::new(
-            self.provider,
-        ));
-        let res = wire.pick_files(opts.clone());
-        wire.into_inner().finish(res)
-    }
-
-    pub fn save_file(&self, opts: &SaveFileOptions) -> Result<Option<String>, ServiceError> {
-        use generated::FilesystemBackend as _;
-        if let Some(b) = resolve_typed::<dyn FilesystemBackend>(
-            self.provider,
-            SERVICE_FILESYSTEM,
-            METHOD_SAVE_FILE,
-        ) {
-            return b.save_file(opts);
-        }
-        let wire = generated::wire::WireFilesystemClient::new(HostServiceByteTransport::new(
-            self.provider,
-        ));
-        let res = wire.save_file(opts.clone());
-        wire.into_inner().finish(res)
-    }
 }
 
 struct MemoryFilesystemState {
@@ -186,7 +97,7 @@ struct MemoryFilesystemState {
     save_file_result: Result<Option<String>, ServiceError>,
 }
 
-/// Deterministic in-memory [`HostServiceHandler`] for [`SERVICE_FILESYSTEM`].
+/// Deterministic in-memory [`FilesystemBackend`] for tests and headless environments.
 pub struct MemoryFilesystem {
     state: Mutex<MemoryFilesystemState>,
 }
@@ -266,22 +177,3 @@ impl FilesystemBackend for MemoryFilesystem {
     }
 }
 
-impl HostServiceHandler for MemoryFilesystem {
-    fn service_id(&self) -> u32 {
-        SERVICE_FILESYSTEM
-    }
-
-    fn handle(
-        &self,
-        method_id: u32,
-        _request_id: u64,
-        request: &[u8],
-        _done: &CompletionSink,
-    ) -> Result<HandlerReply, ServiceError> {
-        dispatch_host_service(self, method_id, request)
-    }
-
-    fn typed_backend(self: Arc<Self>) -> Option<(TypeId, Arc<dyn Any + Send + Sync>)> {
-        Some(pack_typed::<dyn FilesystemBackend>(self))
-    }
-}
