@@ -1,5 +1,6 @@
-//! Criterion micro-benchmark comparing ServiceSlots, Direct C-ABI (`DirectHapticsClient`),
-//! and Zero-Waste Wire (`WireHapticsClient` + `dispatch_haptics_wire`) for `nve-haptics`.
+//! Criterion micro-benchmark comparing cached/lookup `ServiceSlots`, Direct C-ABI
+//! (`DirectHapticsClient`), and fenced Zero-Waste Wire (`WireHapticsClient` +
+//! `dispatch_haptics_wire`) for `nve-haptics`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -27,19 +28,19 @@ mod native {
     }
 
     impl HapticsBackend for BenchHaptics {
-        #[inline]
+        #[inline(never)]
         fn impact(&self, style: ImpactStyle) -> Result<(), ServiceError> {
             self.pulses.fetch_add(style as usize, Ordering::Relaxed);
             Ok(())
         }
 
-        #[inline]
+        #[inline(never)]
         fn notification(&self, kind: NotificationHaptic) -> Result<(), ServiceError> {
             self.pulses.fetch_add(kind as usize, Ordering::Relaxed);
             Ok(())
         }
 
-        #[inline]
+        #[inline(never)]
         fn selection(&self) -> Result<(), ServiceError> {
             self.pulses.fetch_add(1, Ordering::Relaxed);
             Ok(())
@@ -49,32 +50,32 @@ mod native {
     struct GenAdapter(Arc<BenchHaptics>);
 
     impl GeneratedHapticsBackend for GenAdapter {
-        #[inline]
         fn impact(&self, style: ImpactStyle) -> Result<(), NveModStatus> {
             self.0.impact(style).map_err(NveModStatus::from)
         }
-        #[inline]
         fn notification(&self, kind: NotificationHaptic) -> Result<(), NveModStatus> {
             self.0.notification(kind).map_err(NveModStatus::from)
         }
-        #[inline]
         fn selection(&self) -> Result<(), NveModStatus> {
             self.0.selection().map_err(NveModStatus::from)
         }
     }
 
-    struct InlineWireTransport(GenAdapter);
+    struct FencedWireTransport(GenAdapter);
 
-    impl ByteTransport for InlineWireTransport {
-        #[inline]
+    impl ByteTransport for FencedWireTransport {
+        #[inline(never)]
         fn call_sync(
             &self,
-            _service_id: u32,
+            service_id: u32,
             method_id: u32,
             req: &[u8],
             on_reply: &mut dyn FnMut(&[u8]),
         ) -> Result<(), TransportError> {
-            dispatch_haptics_wire(&self.0, method_id, req, on_reply)
+            let _ = black_box(service_id);
+            dispatch_haptics_wire(&self.0, black_box(method_id), black_box(req), |reply| {
+                on_reply(black_box(reply));
+            })
         }
 
         fn call_async(
@@ -93,38 +94,65 @@ mod native {
         let slots = ServiceSlotsBuilder::new()
             .set::<dyn HapticsBackend>(backend.clone())
             .build();
+        let cached = slots.get::<dyn HapticsBackend>().expect("slot");
         let owned_ops = box_haptics_backend_host_ops(backend.clone());
         let direct = DirectHapticsClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
             .expect("valid host ops");
-        let wire = WireHapticsClient::new(InlineWireTransport(GenAdapter(backend)));
+        let wire = WireHapticsClient::new(FencedWireTransport(GenAdapter(backend.clone())));
 
         let mut g = c.benchmark_group("haptics_impact");
-        g.bench_function("service_slots", |b| {
+        g.bench_function("service_slots_cached", |b| {
+            b.iter(|| {
+                cached.impact(black_box(ImpactStyle::Medium)).expect("impact");
+                black_box(backend.pulses.load(Ordering::Relaxed))
+            });
+        });
+        g.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
                 let svc = slots.get::<dyn HapticsBackend>().expect("slot");
-                svc.impact(black_box(ImpactStyle::Medium)).expect("impact")
+                svc.impact(black_box(ImpactStyle::Medium)).expect("impact");
+                black_box(backend.pulses.load(Ordering::Relaxed))
             });
         });
         g.bench_function("direct_c_abi", |b| {
-            b.iter(|| direct.impact(black_box(ImpactStyle::Medium)).expect("impact"));
+            b.iter(|| {
+                direct.impact(black_box(ImpactStyle::Medium)).expect("impact");
+                black_box(backend.pulses.load(Ordering::Relaxed))
+            });
         });
         g.bench_function("zero_waste_wire", |b| {
-            b.iter(|| wire.impact(black_box(ImpactStyle::Medium)).expect("impact"));
+            b.iter(|| {
+                wire.impact(black_box(ImpactStyle::Medium)).expect("impact");
+                black_box(backend.pulses.load(Ordering::Relaxed))
+            });
         });
         g.finish();
 
         let mut g2 = c.benchmark_group("haptics_selection");
-        g2.bench_function("service_slots", |b| {
+        g2.bench_function("service_slots_cached", |b| {
+            b.iter(|| {
+                cached.selection().expect("selection");
+                black_box(backend.pulses.load(Ordering::Relaxed))
+            });
+        });
+        g2.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
                 let svc = slots.get::<dyn HapticsBackend>().expect("slot");
-                svc.selection().expect("selection")
+                svc.selection().expect("selection");
+                black_box(backend.pulses.load(Ordering::Relaxed))
             });
         });
         g2.bench_function("direct_c_abi", |b| {
-            b.iter(|| direct.selection().expect("selection"));
+            b.iter(|| {
+                direct.selection().expect("selection");
+                black_box(backend.pulses.load(Ordering::Relaxed))
+            });
         });
         g2.bench_function("zero_waste_wire", |b| {
-            b.iter(|| wire.selection().expect("selection"));
+            b.iter(|| {
+                wire.selection().expect("selection");
+                black_box(backend.pulses.load(Ordering::Relaxed))
+            });
         });
         g2.finish();
     }

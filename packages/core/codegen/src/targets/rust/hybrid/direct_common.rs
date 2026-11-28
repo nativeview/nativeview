@@ -17,7 +17,7 @@ use super::type_map::{
     RESULT, raw_c_type_with_prefix, raw_decode_expr_with_prefix, raw_encode_expr_with_prefix,
     rust_owned_type, rust_param_type,
 };
-use super::types_emitter::{RecordField, emit_record};
+use super::types_emitter::{RecordField, emit_record_with_default};
 use super::wire_codec_gen::{
     ValAccess, emit_wire_encode_stmt, wire_decode_exact_expr_with_prefix, wire_decode_expr,
 };
@@ -44,12 +44,13 @@ pub(super) fn emit_direct_module_event(
         })
         .collect();
     let eq_hash = ev.params.iter().all(|p| p.ty.supports_eq_and_hash(spec));
+    let emit_default = ev.params.iter().all(|p| p.ty.supports_default(spec));
     let derives = if eq_hash {
         "Debug, Clone, PartialEq, Eq, Hash"
     } else {
         "Debug, Clone, PartialEq"
     };
-    emit_record(out, &[], derives, &ev_struct, &fields);
+    emit_record_with_default(out, &[], derives, &ev_struct, &fields, emit_default);
 
     writeln!(out, "{GENERATED_ALLOW_ATTR}");
     writeln!(out, "impl {ev_struct} {{");

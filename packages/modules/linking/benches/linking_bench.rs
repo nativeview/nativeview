@@ -1,5 +1,6 @@
-//! Criterion micro-benchmark comparing ServiceSlots, Direct C-ABI (`DirectLinkingClient`),
-//! and Zero-Waste Wire (`WireLinkingClient` + `dispatch_linking_wire`) for `nve-linking`.
+//! Criterion micro-benchmark comparing cached/lookup `ServiceSlots`, Direct C-ABI
+//! (`DirectLinkingClient`), and fenced Zero-Waste Wire (`WireLinkingClient` +
+//! `dispatch_linking_wire`) for `nve-linking`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -26,20 +27,20 @@ mod native {
     }
 
     impl LinkingBackend for BenchLinking {
-        #[inline]
+        #[inline(never)]
         fn open_url(&self, url: &str) -> Result<(), ServiceError> {
             validate_url(url)?;
             self.opened.fetch_add(1, Ordering::Relaxed);
             Ok(())
         }
 
-        #[inline]
+        #[inline(never)]
         fn can_open_url(&self, url: &str) -> Result<bool, ServiceError> {
             validate_url(url)?;
             Ok(url.starts_with("https:") || url.starts_with("http:"))
         }
 
-        #[inline]
+        #[inline(never)]
         fn initial_url(&self) -> Result<Option<String>, ServiceError> {
             Ok(None)
         }
@@ -48,32 +49,32 @@ mod native {
     struct GenAdapter(Arc<BenchLinking>);
 
     impl GeneratedLinkingBackend for GenAdapter {
-        #[inline]
         fn open_url(&self, url: &str) -> Result<(), NveModStatus> {
             self.0.open_url(url).map_err(NveModStatus::from)
         }
-        #[inline]
         fn can_open_url(&self, url: &str) -> Result<bool, NveModStatus> {
             self.0.can_open_url(url).map_err(NveModStatus::from)
         }
-        #[inline]
         fn initial_url(&self) -> Result<Option<String>, NveModStatus> {
             self.0.initial_url().map_err(NveModStatus::from)
         }
     }
 
-    struct InlineWireTransport(GenAdapter);
+    struct FencedWireTransport(GenAdapter);
 
-    impl ByteTransport for InlineWireTransport {
-        #[inline]
+    impl ByteTransport for FencedWireTransport {
+        #[inline(never)]
         fn call_sync(
             &self,
-            _service_id: u32,
+            service_id: u32,
             method_id: u32,
             req: &[u8],
             on_reply: &mut dyn FnMut(&[u8]),
         ) -> Result<(), TransportError> {
-            dispatch_linking_wire(&self.0, method_id, req, on_reply)
+            let _ = black_box(service_id);
+            dispatch_linking_wire(&self.0, black_box(method_id), black_box(req), |reply| {
+                on_reply(black_box(reply));
+            })
         }
 
         fn call_async(
@@ -92,13 +93,23 @@ mod native {
         let slots = ServiceSlotsBuilder::new()
             .set::<dyn LinkingBackend>(backend.clone())
             .build();
+        let cached = slots.get::<dyn LinkingBackend>().expect("slot");
         let owned_ops = box_linking_backend_host_ops(backend.clone());
         let direct = DirectLinkingClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
             .expect("valid host ops");
-        let wire = WireLinkingClient::new(InlineWireTransport(GenAdapter(backend)));
+        let wire = WireLinkingClient::new(FencedWireTransport(GenAdapter(backend.clone())));
 
         let mut g = c.benchmark_group("linking_can_open_url");
-        g.bench_function("service_slots", |b| {
+        g.bench_function("service_slots_cached", |b| {
+            b.iter(|| {
+                black_box(
+                    cached
+                        .can_open_url(black_box("https://nve.dev/docs"))
+                        .expect("can_open_url"),
+                )
+            });
+        });
+        g.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
                 let svc = slots.get::<dyn LinkingBackend>().expect("slot");
                 black_box(
@@ -127,17 +138,36 @@ mod native {
         g.finish();
 
         let mut g2 = c.benchmark_group("linking_open_url");
-        g2.bench_function("service_slots", |b| {
+        g2.bench_function("service_slots_cached", |b| {
+            b.iter(|| {
+                cached
+                    .open_url(black_box("https://nve.dev/docs"))
+                    .expect("open_url");
+                black_box(backend.opened.load(Ordering::Relaxed))
+            });
+        });
+        g2.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
                 let svc = slots.get::<dyn LinkingBackend>().expect("slot");
-                svc.open_url(black_box("https://nve.dev/docs")).expect("open_url")
+                svc.open_url(black_box("https://nve.dev/docs"))
+                    .expect("open_url");
+                black_box(backend.opened.load(Ordering::Relaxed))
             });
         });
         g2.bench_function("direct_c_abi", |b| {
-            b.iter(|| direct.open_url(black_box("https://nve.dev/docs")).expect("open_url"));
+            b.iter(|| {
+                direct
+                    .open_url(black_box("https://nve.dev/docs"))
+                    .expect("open_url");
+                black_box(backend.opened.load(Ordering::Relaxed))
+            });
         });
         g2.bench_function("zero_waste_wire", |b| {
-            b.iter(|| wire.open_url(black_box("https://nve.dev/docs")).expect("open_url"));
+            b.iter(|| {
+                wire.open_url(black_box("https://nve.dev/docs"))
+                    .expect("open_url");
+                black_box(backend.opened.load(Ordering::Relaxed))
+            });
         });
         g2.finish();
     }

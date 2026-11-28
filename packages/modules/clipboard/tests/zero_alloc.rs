@@ -12,10 +12,13 @@ use nve_abi::{NveModStatus, SurfaceToken};
 use nve_clipboard::generated::wire::{dispatch_clipboard_wire, WireClipboardClient};
 use nve_clipboard::generated::ClipboardBackend as GeneratedClipboardBackend;
 use nve_clipboard::{
-    box_clipboard_backend_host_ops, dispatch_host_service, ClipboardBackend, DirectClipboardClient,
-    METHOD_CLEAR, METHOD_HAS_TEXT, METHOD_READ_TEXT, METHOD_WRITE_TEXT,
+    box_clipboard_backend_host_ops, dispatch_host_service, ClipboardBackend, ClipboardClient,
+    DirectClipboardClient, METHOD_CLEAR, METHOD_HAS_TEXT, METHOD_READ_TEXT, METHOD_WRITE_TEXT,
+    SERVICE_CLIPBOARD,
 };
-use nve_host_services::{HandlerReply, ServiceError, ServiceSlotsBuilder};
+use nve_host_services::{
+    HandlerReply, HostEvent, HostServiceProvider, InvokeResult, ServiceError, ServiceSlotsBuilder,
+};
 
 struct CountingAlloc;
 
@@ -119,6 +122,34 @@ impl ByteTransport for InlineWireTransport {
     }
 }
 
+struct WireOnlyProvider(Arc<NoAllocClipboard>);
+
+impl HostServiceProvider for WireOnlyProvider {
+    fn invoke_raw_with_id(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        _request_id: u64,
+        request: &[u8],
+    ) -> Result<InvokeResult, ServiceError> {
+        if service_id != SERVICE_CLIPBOARD {
+            return Err(ServiceError::Unsupported);
+        }
+        match dispatch_host_service(self.0.as_ref(), method_id, request)? {
+            HandlerReply::Ready(buf) => Ok(InvokeResult::Ready(buf)),
+            HandlerReply::Pending => Err(ServiceError::Unsupported),
+        }
+    }
+
+    fn channel_publish(&self, _: u32, _: bool, _: &[u8]) -> Result<(), ServiceError> {
+        Ok(())
+    }
+
+    fn poll_host_events(&self) -> Vec<HostEvent> {
+        Vec::new()
+    }
+}
+
 #[test]
 fn clipboard_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
     let (_, probe) = count_thread_allocs(|| black_box(Box::new(1u8)));
@@ -135,6 +166,8 @@ fn clipboard_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
     let direct = DirectClipboardClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
     let wire = WireClipboardClient::new(InlineWireTransport(GenAdapter(backend.clone())));
+    let wire_provider = WireOnlyProvider(backend.clone());
+    let client = ClipboardClient::new(&wire_provider);
 
     let (_, allocs) = count_thread_allocs(|| {
         for _ in 0..64 {
@@ -153,6 +186,11 @@ fn clipboard_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
             assert!(wire.has_text().unwrap());
             assert_eq!(wire.read_text().unwrap(), None);
             wire.clear().unwrap();
+
+            client.write_text(black_box("hello")).unwrap();
+            assert!(client.has_text().unwrap());
+            assert_eq!(client.read_text().unwrap(), None);
+            client.clear().unwrap();
 
             assert_eq!(
                 dispatch_host_service(backend.as_ref(), METHOD_WRITE_TEXT, b"hello").unwrap(),
@@ -180,6 +218,6 @@ fn clipboard_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
     });
     assert_eq!(
         allocs, 0,
-        "clipboard steady-state ServiceSlots/Direct/Wire dispatch must do 0 heap allocations"
+        "clipboard steady-state ServiceSlots/Direct/Wire/HostServiceByteTransport dispatch must do 0 heap allocations"
     );
 }

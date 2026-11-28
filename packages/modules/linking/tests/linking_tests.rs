@@ -9,8 +9,8 @@ use nve_linking::generated::LinkingBackend as GeneratedLinkingBackend;
 use nve_linking::{
     box_linking_backend_host_ops, decode_url_received_payload, dispatch_host_service,
     encode_url_received_payload, DirectLinkingClient, LinkingBackend, LinkingClient, LinkingEvent,
-    MemoryLinking, EVENT_URL_RECEIVED, METHOD_CAN_OPEN_URL, METHOD_INITIAL_URL, METHOD_OPEN_URL,
-    SERVICE_LINKING,
+    MemoryLinking, NativeLinking, EVENT_URL_RECEIVED, METHOD_CAN_OPEN_URL, METHOD_INITIAL_URL,
+    METHOD_OPEN_URL, SERVICE_LINKING,
 };
 
 #[test]
@@ -98,5 +98,51 @@ fn linking_roundtrip_push_events_direct_c_abi_and_wire_fuzz() {
         ] {
             let _ = dispatch_host_service(link_mem.as_ref(), method, &buf);
         }
+    }
+}
+
+#[test]
+fn native_linking_enforces_validate_url_on_service_slots_and_direct_c_abi() {
+    let native = Arc::new(NativeLinking::new());
+    let slots = ServiceSlotsBuilder::new()
+        .set::<dyn LinkingBackend>(native.clone())
+        .build();
+    let handle = slots.get::<dyn LinkingBackend>().expect("linking slot");
+    let owned_ops = box_linking_backend_host_ops(native);
+    let direct = DirectLinkingClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
+        .expect("valid host ops");
+
+    for invalid in [
+        "",
+        "   ",
+        "not a valid url",
+        "://missing-scheme",
+        "1bad://x",
+        "bad_scheme://x",
+        "https:",
+        "https://bad\nurl",
+        "https://bad\0url",
+    ] {
+        assert!(
+            matches!(handle.open_url(invalid), Err(ServiceError::InvalidArg(_))),
+            "ServiceSlots NativeLinking::open_url must reject {invalid:?}"
+        );
+        assert!(
+            matches!(
+                handle.can_open_url(invalid),
+                Err(ServiceError::InvalidArg(_))
+            ),
+            "ServiceSlots NativeLinking::can_open_url must reject {invalid:?}"
+        );
+        assert_eq!(
+            direct.open_url(invalid),
+            Err(NveModStatus::InvalidArg),
+            "DirectLinkingClient::open_url must reject {invalid:?}"
+        );
+        assert_eq!(
+            direct.can_open_url(invalid),
+            Err(NveModStatus::InvalidArg),
+            "DirectLinkingClient::can_open_url must reject {invalid:?}"
+        );
     }
 }

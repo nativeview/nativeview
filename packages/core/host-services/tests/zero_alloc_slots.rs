@@ -325,7 +325,7 @@ fn ffi_byte_transport_pending_cancel_unbind_errors_oversized_retry_and_zero_leak
                 2 => Err(ServiceError::PermissionDenied),
                 3 => {
                     // > 4 KiB reply triggering BufferTooSmall + exact-sized heap retry.
-                    Ok(HandlerReply::Ready(ResponseBuf::Heap(vec![0x5Au8; 12_345])))
+                    Ok(HandlerReply::Ready(ResponseBuf::from_vec(vec![0x5Au8; 12_345])))
                 }
                 _ => Err(ServiceError::Unsupported),
             }

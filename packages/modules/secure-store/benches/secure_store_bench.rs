@@ -1,5 +1,6 @@
-//! Criterion micro-benchmark comparing ServiceSlots, Direct C-ABI (`DirectSecureStoreClient`),
-//! and Zero-Waste Wire (`WireSecureStoreClient` + `dispatch_secure_store_wire`) for `nve-secure-store`.
+//! Criterion micro-benchmark comparing cached/lookup `ServiceSlots`, Direct C-ABI
+//! (`DirectSecureStoreClient`), and fenced Zero-Waste Wire (`WireSecureStoreClient` +
+//! `dispatch_secure_store_wire`) for `nve-secure-store`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -27,21 +28,21 @@ mod native {
     }
 
     impl SecureStoreBackend for BenchSecureStore {
-        #[inline]
+        #[inline(never)]
         fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, ServiceError> {
             validate_key(service, account)?;
             self.ops.fetch_add(1, Ordering::Relaxed);
             Ok(None)
         }
 
-        #[inline]
+        #[inline(never)]
         fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), ServiceError> {
             validate_key(service, account)?;
             self.ops.fetch_add(secret.len(), Ordering::Relaxed);
             Ok(())
         }
 
-        #[inline]
+        #[inline(never)]
         fn delete(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
             validate_key(service, account)?;
             self.ops.fetch_add(1, Ordering::Relaxed);
@@ -52,34 +53,34 @@ mod native {
     struct GenAdapter(Arc<BenchSecureStore>);
 
     impl GeneratedSecureStoreBackend for GenAdapter {
-        #[inline]
         fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
             self.0.get(service, account).map_err(NveModStatus::from)
         }
-        #[inline]
         fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), NveModStatus> {
             self.0
                 .set(service, account, secret)
                 .map_err(NveModStatus::from)
         }
-        #[inline]
         fn delete(&self, service: &str, account: &str) -> Result<bool, NveModStatus> {
             self.0.delete(service, account).map_err(NveModStatus::from)
         }
     }
 
-    struct InlineWireTransport(GenAdapter);
+    struct FencedWireTransport(GenAdapter);
 
-    impl ByteTransport for InlineWireTransport {
-        #[inline]
+    impl ByteTransport for FencedWireTransport {
+        #[inline(never)]
         fn call_sync(
             &self,
-            _service_id: u32,
+            service_id: u32,
             method_id: u32,
             req: &[u8],
             on_reply: &mut dyn FnMut(&[u8]),
         ) -> Result<(), TransportError> {
-            dispatch_secure_store_wire(&self.0, method_id, req, on_reply)
+            let _ = black_box(service_id);
+            dispatch_secure_store_wire(&self.0, black_box(method_id), black_box(req), |reply| {
+                on_reply(black_box(reply));
+            })
         }
 
         fn call_async(
@@ -98,13 +99,23 @@ mod native {
         let slots = ServiceSlotsBuilder::new()
             .set::<dyn SecureStoreBackend>(backend.clone())
             .build();
+        let cached = slots.get::<dyn SecureStoreBackend>().expect("slot");
         let owned_ops = box_secure_store_backend_host_ops(backend.clone());
         let direct = DirectSecureStoreClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
             .expect("valid host ops");
-        let wire = WireSecureStoreClient::new(InlineWireTransport(GenAdapter(backend)));
+        let wire = WireSecureStoreClient::new(FencedWireTransport(GenAdapter(backend.clone())));
 
         let mut g = c.benchmark_group("secure_store_delete");
-        g.bench_function("service_slots", |b| {
+        g.bench_function("service_slots_cached", |b| {
+            b.iter(|| {
+                black_box(
+                    cached
+                        .delete(black_box("app.nve"), black_box("token"))
+                        .expect("delete"),
+                )
+            });
+        });
+        g.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
                 let svc = slots.get::<dyn SecureStoreBackend>().expect("slot");
                 black_box(svc.delete(black_box("app.nve"), black_box("token")).expect("delete"))
@@ -130,24 +141,51 @@ mod native {
         g.finish();
 
         let mut g2 = c.benchmark_group("secure_store_set");
-        g2.bench_function("service_slots", |b| {
+        g2.bench_function("service_slots_cached", |b| {
+            b.iter(|| {
+                cached
+                    .set(
+                        black_box("app.nve"),
+                        black_box("token"),
+                        black_box(b"s3cr3t-jwt"),
+                    )
+                    .expect("set");
+                black_box(backend.ops.load(Ordering::Relaxed))
+            });
+        });
+        g2.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
                 let svc = slots.get::<dyn SecureStoreBackend>().expect("slot");
-                svc.set(black_box("app.nve"), black_box("token"), black_box(b"s3cr3t-jwt"))
-                    .expect("set")
+                svc.set(
+                    black_box("app.nve"),
+                    black_box("token"),
+                    black_box(b"s3cr3t-jwt"),
+                )
+                .expect("set");
+                black_box(backend.ops.load(Ordering::Relaxed))
             });
         });
         g2.bench_function("direct_c_abi", |b| {
             b.iter(|| {
                 direct
-                    .set(black_box("app.nve"), black_box("token"), black_box(b"s3cr3t-jwt"))
-                    .expect("set")
+                    .set(
+                        black_box("app.nve"),
+                        black_box("token"),
+                        black_box(b"s3cr3t-jwt"),
+                    )
+                    .expect("set");
+                black_box(backend.ops.load(Ordering::Relaxed))
             });
         });
         g2.bench_function("zero_waste_wire", |b| {
             b.iter(|| {
-                wire.set(black_box("app.nve"), black_box("token"), black_box(b"s3cr3t-jwt"))
-                    .expect("set")
+                wire.set(
+                    black_box("app.nve"),
+                    black_box("token"),
+                    black_box(b"s3cr3t-jwt"),
+                )
+                .expect("set");
+                black_box(backend.ops.load(Ordering::Relaxed))
             });
         });
         g2.finish();

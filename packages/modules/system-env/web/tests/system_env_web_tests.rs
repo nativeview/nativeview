@@ -53,6 +53,12 @@ fn count_thread_allocs<F: FnOnce() -> R, R>(f: F) -> (R, usize) {
 
 #[test]
 fn web_system_env_get_theme_is_zero_alloc_and_watcher_emits_batch_push() {
+    let (_, probe) = count_thread_allocs(|| std::hint::black_box(Box::new(1u8)));
+    assert!(
+        probe >= 1,
+        "CountingAlloc positive control must observe >= 1 allocation"
+    );
+
     let initial = theme_from_media_flags(true, true, true, false, 2.0);
     assert_eq!(initial.color_scheme, Some(ColorScheme::Dark));
     assert_eq!(initial.contrast, ContrastLevel::High);

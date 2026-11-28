@@ -291,6 +291,32 @@ impl HybridStructSpec {
         ok
     }
 
+    /// Returns true if this struct and every transitive field type support Rust `Default`
+    /// generation (i.e. neither this struct nor any transitive nested struct sets `default = false`,
+    /// and no field is a union, `NveModStatus`, `Result`, raw pointer, or handle).
+    pub fn supports_default(&self, file: &HybridFileSpec) -> bool {
+        if self.is_union || self.no_default {
+            return false;
+        }
+        self.supports_default_inner(file, &mut BTreeSet::new())
+    }
+
+    pub(crate) fn supports_default_inner<'a>(
+        &'a self,
+        file: &'a HybridFileSpec,
+        visited: &mut BTreeSet<&'a str>,
+    ) -> bool {
+        if self.is_union || self.no_default || !visited.insert(&self.name) {
+            return false;
+        }
+        let ok = self
+            .fields
+            .iter()
+            .all(|f| f.ty.supports_default_inner(file, visited));
+        visited.remove(self.name.as_str());
+        ok
+    }
+
     /// `visited` holds the structs on the current path, so a cycle (only possible in an
     /// unvalidated spec, e.g. `struct A { x: [A; 1] }`) is not POD instead of recursing forever.
     fn is_pod_inner<'a>(

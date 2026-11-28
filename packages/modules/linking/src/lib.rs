@@ -153,9 +153,10 @@ impl<'a, P: HostServiceProvider + ?Sized> LinkingClient<'a, P> {
         {
             return backend.open_url(url);
         }
-        generated::wire::WireLinkingClient::new(HostServiceByteTransport::new(self.provider))
-            .open_url(url)
-            .map_err(ServiceError::from)
+        let wire =
+            generated::wire::WireLinkingClient::new(HostServiceByteTransport::new(self.provider));
+        let res = wire.open_url(url);
+        wire.into_inner().finish(res)
     }
 
     pub fn can_open_url(&self, url: &str) -> Result<bool, ServiceError> {
@@ -166,9 +167,10 @@ impl<'a, P: HostServiceProvider + ?Sized> LinkingClient<'a, P> {
         {
             return backend.can_open_url(url);
         }
-        generated::wire::WireLinkingClient::new(HostServiceByteTransport::new(self.provider))
-            .can_open_url(url)
-            .map_err(ServiceError::from)
+        let wire =
+            generated::wire::WireLinkingClient::new(HostServiceByteTransport::new(self.provider));
+        let res = wire.can_open_url(url);
+        wire.into_inner().finish(res)
     }
 
     pub fn initial_url(&self) -> Result<Option<String>, ServiceError> {
@@ -178,9 +180,10 @@ impl<'a, P: HostServiceProvider + ?Sized> LinkingClient<'a, P> {
         {
             return backend.initial_url();
         }
-        generated::wire::WireLinkingClient::new(HostServiceByteTransport::new(self.provider))
-            .initial_url()
-            .map_err(ServiceError::from)
+        let wire =
+            generated::wire::WireLinkingClient::new(HostServiceByteTransport::new(self.provider));
+        let res = wire.initial_url();
+        wire.into_inner().finish(res)
     }
 
     /// Decodes a [`HostPushEvent`] if it belongs to [`SERVICE_LINKING`].

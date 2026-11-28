@@ -12,9 +12,12 @@ use nve_filesystem::generated::wire::{dispatch_filesystem_wire, WireFilesystemCl
 use nve_filesystem::generated::FilesystemBackend as GeneratedFilesystemBackend;
 use nve_filesystem::{
     box_filesystem_backend_host_ops, dispatch_host_service, DirectFilesystemClient,
-    FilePickerOptions, FilesystemBackend, SaveFileOptions, StandardPathKind, METHOD_SAVE_FILE,
+    FilePickerOptions, FilesystemBackend, FilesystemClient, SaveFileOptions, StandardPathKind,
+    METHOD_SAVE_FILE, SERVICE_FILESYSTEM,
 };
-use nve_host_services::{HandlerReply, ServiceError, ServiceSlotsBuilder};
+use nve_host_services::{
+    HandlerReply, HostEvent, HostServiceProvider, InvokeResult, ServiceError, ServiceSlotsBuilder,
+};
 
 struct CountingAlloc;
 
@@ -106,6 +109,34 @@ impl ByteTransport for InlineWireTransport {
     }
 }
 
+struct WireOnlyProvider(Arc<NoAllocFilesystem>);
+
+impl HostServiceProvider for WireOnlyProvider {
+    fn invoke_raw_with_id(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        _request_id: u64,
+        request: &[u8],
+    ) -> Result<InvokeResult, ServiceError> {
+        if service_id != SERVICE_FILESYSTEM {
+            return Err(ServiceError::Unsupported);
+        }
+        match dispatch_host_service(self.0.as_ref(), method_id, request)? {
+            HandlerReply::Ready(buf) => Ok(InvokeResult::Ready(buf)),
+            HandlerReply::Pending => Err(ServiceError::Unsupported),
+        }
+    }
+
+    fn channel_publish(&self, _: u32, _: bool, _: &[u8]) -> Result<(), ServiceError> {
+        Ok(())
+    }
+
+    fn poll_host_events(&self) -> Vec<HostEvent> {
+        Vec::new()
+    }
+}
+
 #[test]
 fn filesystem_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
     let (_, probe) = count_thread_allocs(|| black_box(Box::new(1u8)));
@@ -122,6 +153,8 @@ fn filesystem_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
     let direct = DirectFilesystemClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
     let wire = WireFilesystemClient::new(InlineWireTransport(GenAdapter(backend.clone())));
+    let wire_provider = WireOnlyProvider(backend.clone());
+    let client = FilesystemClient::new(&wire_provider);
 
     let empty_save_wire = nve_abi::codec::with_stack_writer::<64, _>(
         |w| SaveFileOptions::default().encode_wire(w),
@@ -141,6 +174,9 @@ fn filesystem_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
             assert_eq!(wire.save_file(SaveFileOptions::default()).unwrap(), None);
             assert!(wire.pick_files(FilePickerOptions::default()).unwrap().is_empty());
 
+            assert_eq!(client.save_file(&SaveFileOptions::default()).unwrap(), None);
+            assert!(client.pick_files(&FilePickerOptions::default()).unwrap().is_empty());
+
             let HandlerReply::Ready(buf) = dispatch_host_service(
                 backend.as_ref(),
                 METHOD_SAVE_FILE,
@@ -155,6 +191,6 @@ fn filesystem_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
     });
     assert_eq!(
         allocs, 0,
-        "filesystem steady-state ServiceSlots/Direct/Wire dispatch must do 0 heap allocations"
+        "filesystem steady-state ServiceSlots/Direct/Wire/HostServiceByteTransport dispatch must do 0 heap allocations"
     );
 }

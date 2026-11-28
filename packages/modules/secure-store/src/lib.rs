@@ -64,13 +64,31 @@ impl ServiceSlot for dyn SecureStoreBackend {
     const SLOT: ServiceSlotId = SLOT_SECURE_STORE;
 }
 
+#[inline]
+fn normalize_get_result(res: Result<Option<Vec<u8>>, ServiceError>) -> Result<Option<Vec<u8>>, ServiceError> {
+    match res {
+        Ok(secret) => Ok(secret),
+        Err(ServiceError::NotFound) => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+#[inline]
+fn normalize_delete_result(res: Result<bool, ServiceError>) -> Result<bool, ServiceError> {
+    match res {
+        Ok(deleted) => Ok(deleted),
+        Err(ServiceError::NotFound) => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
 struct WireAdapter<'a, B: SecureStoreBackend + ?Sized>(&'a B);
 
 impl<B: SecureStoreBackend + ?Sized> generated::SecureStoreBackend for WireAdapter<'_, B> {
     #[inline]
     fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
         validate_key(service, account).map_err(NveModStatus::from)?;
-        self.0.get(service, account).map_err(NveModStatus::from)
+        normalize_get_result(self.0.get(service, account)).map_err(NveModStatus::from)
     }
 
     #[inline]
@@ -84,7 +102,7 @@ impl<B: SecureStoreBackend + ?Sized> generated::SecureStoreBackend for WireAdapt
     #[inline]
     fn delete(&self, service: &str, account: &str) -> Result<bool, NveModStatus> {
         validate_key(service, account).map_err(NveModStatus::from)?;
-        self.0.delete(service, account).map_err(NveModStatus::from)
+        normalize_delete_result(self.0.delete(service, account)).map_err(NveModStatus::from)
     }
 }
 
@@ -94,7 +112,7 @@ impl<B: SecureStoreBackend + ?Sized> generated::SecureStoreBackend for OwnedBack
     #[inline]
     fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
         validate_key(service, account).map_err(NveModStatus::from)?;
-        self.0.get(service, account).map_err(NveModStatus::from)
+        normalize_get_result(self.0.get(service, account)).map_err(NveModStatus::from)
     }
 
     #[inline]
@@ -108,7 +126,7 @@ impl<B: SecureStoreBackend + ?Sized> generated::SecureStoreBackend for OwnedBack
     #[inline]
     fn delete(&self, service: &str, account: &str) -> Result<bool, NveModStatus> {
         validate_key(service, account).map_err(NveModStatus::from)?;
-        self.0.delete(service, account).map_err(NveModStatus::from)
+        normalize_delete_result(self.0.delete(service, account)).map_err(NveModStatus::from)
     }
 }
 
@@ -153,21 +171,13 @@ impl<'a, P: HostServiceProvider + ?Sized> SecureStoreClient<'a, P> {
         if let Some(backend) =
             resolve_typed::<dyn SecureStoreBackend>(self.provider, SERVICE_SECURE_STORE, METHOD_GET)
         {
-            return match backend.get(service, account) {
-                Ok(secret) => Ok(secret),
-                Err(ServiceError::NotFound) => Ok(None),
-                Err(err) => Err(err),
-            };
+            return normalize_get_result(backend.get(service, account));
         }
-        match generated::wire::WireSecureStoreClient::new(HostServiceByteTransport::new(
+        let wire = generated::wire::WireSecureStoreClient::new(HostServiceByteTransport::new(
             self.provider,
-        ))
-        .get(service, account)
-        {
-            Ok(secret) => Ok(secret),
-            Err(NveModStatus::NotFound) => Ok(None),
-            Err(status) => Err(ServiceError::from(status)),
-        }
+        ));
+        let res = wire.get(service, account);
+        normalize_get_result(wire.into_inner().finish(res))
     }
 
     pub fn get_string(&self, service: &str, account: &str) -> Result<Option<String>, ServiceError> {
@@ -187,9 +197,11 @@ impl<'a, P: HostServiceProvider + ?Sized> SecureStoreClient<'a, P> {
         {
             return backend.set(service, account, secret);
         }
-        generated::wire::WireSecureStoreClient::new(HostServiceByteTransport::new(self.provider))
-            .set(service, account, secret)
-            .map_err(ServiceError::from)
+        let wire = generated::wire::WireSecureStoreClient::new(HostServiceByteTransport::new(
+            self.provider,
+        ));
+        let res = wire.set(service, account, secret);
+        wire.into_inner().finish(res)
     }
 
     pub fn set_string(
@@ -209,21 +221,13 @@ impl<'a, P: HostServiceProvider + ?Sized> SecureStoreClient<'a, P> {
             SERVICE_SECURE_STORE,
             METHOD_DELETE,
         ) {
-            return match backend.delete(service, account) {
-                Ok(deleted) => Ok(deleted),
-                Err(ServiceError::NotFound) => Ok(false),
-                Err(err) => Err(err),
-            };
+            return normalize_delete_result(backend.delete(service, account));
         }
-        match generated::wire::WireSecureStoreClient::new(HostServiceByteTransport::new(
+        let wire = generated::wire::WireSecureStoreClient::new(HostServiceByteTransport::new(
             self.provider,
-        ))
-        .delete(service, account)
-        {
-            Ok(deleted) => Ok(deleted),
-            Err(NveModStatus::NotFound) => Ok(false),
-            Err(status) => Err(ServiceError::from(status)),
-        }
+        ));
+        let res = wire.delete(service, account);
+        normalize_delete_result(wire.into_inner().finish(res))
     }
 }
 

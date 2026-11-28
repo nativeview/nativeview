@@ -726,24 +726,68 @@ fn struct_derives_eq_hash_when_supported_and_respects_default_false() {
             pub dark: bool,
         }
 
+        #[nve_hybrid_struct]
+        pub struct LocaleEnvelope {
+            pub active: LocaleCfg,
+            pub revision: u32,
+        }
+
+        #[nve_hybrid_struct]
+        pub struct OptionalLocaleHolder {
+            pub maybe: Option<LocaleCfg>,
+            pub history: Vec<LocaleCfg>,
+        }
+
         #[nve_hybrid_module(name = "Sample", binding = "direct", impl = "host", interface_id = 0x0099)]
         pub trait SampleSpec {
             fn get_locale(&self) -> Result<LocaleCfg, NveModStatus>;
             fn get_filter(&self) -> Result<FilterCfg, NveModStatus>;
             fn get_theme(&self) -> Result<ThemeMetrics, NveModStatus>;
+            fn get_envelope(&self) -> Result<LocaleEnvelope, NveModStatus>;
+            fn get_holder(&self) -> Result<OptionalLocaleHolder, NveModStatus>;
+            #[event(retained)]
+            fn locale_changed(locale: LocaleCfg);
+            #[event]
+            fn envelope_changed(envelope: LocaleEnvelope);
+            #[event]
+            fn filter_changed(filter: FilterCfg);
         }
         "#,
     )
     .expect("valid spec");
 
     assert!(spec.find_struct("LocaleCfg").unwrap().no_default);
+    assert!(!spec.find_struct("LocaleCfg").unwrap().supports_default(&spec));
+    assert!(!spec.find_struct("LocaleEnvelope").unwrap().supports_default(&spec));
+    assert!(spec.find_struct("OptionalLocaleHolder").unwrap().supports_default(&spec));
     assert!(!spec.find_struct("FilterCfg").unwrap().no_default);
+    assert!(spec.find_struct("FilterCfg").unwrap().supports_default(&spec));
 
     let files = nve_codegen::generate_hybrid_rust(&spec).expect("generate rust");
     let generated = &files[0].content;
     assert!(
         generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct LocaleCfg"),
         "LocaleCfg must derive Eq+Hash and omit Default:\n{generated}"
+    );
+    assert!(
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct LocaleEnvelope"),
+        "Enclosing LocaleEnvelope holding default=false LocaleCfg must omit Default:\n{generated}"
+    );
+    assert!(
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]\npub struct OptionalLocaleHolder"),
+        "Option<LocaleCfg> and Vec<LocaleCfg> still implement Default:\n{generated}"
+    );
+    assert!(
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct SampleLocaleChangedEvent"),
+        "Event payload holding default=false LocaleCfg must omit Default:\n{generated}"
+    );
+    assert!(
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct SampleEnvelopeChangedEvent"),
+        "Event payload holding transitively non-default LocaleEnvelope must omit Default:\n{generated}"
+    );
+    assert!(
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]\npub struct SampleFilterChangedEvent"),
+        "Event payload with default-supporting FilterCfg must retain Default:\n{generated}"
     );
     assert!(
         generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]\npub struct FilterCfg"),

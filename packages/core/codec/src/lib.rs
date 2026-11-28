@@ -127,8 +127,9 @@ pub use flat_op::{
 pub use nve_abi_macros::{NveCodec, ReprEnum};
 pub use reader::{ByteReader, DEFAULT_MAX_DEPTH};
 pub use transport::{
-    call_sync_decode, encode_f32_stack, encode_f64_stack, try_with_stack_writer, with_stack_writer,
-    ByteTransport, StackWriter, TransportDoneFn, TransportError,
+    call_sync_decode, decode_opt_raw_str, encode_f32_stack, encode_f64_stack, encode_opt_raw_str,
+    try_with_stack_writer, with_stack_writer, ByteTransport, StackWriter, TransportDoneFn,
+    TransportError,
 };
 pub use writer::{try_write_fixed, write_fixed, write_fixed_into, ByteSink, ByteWriter, SliceWriter};
 

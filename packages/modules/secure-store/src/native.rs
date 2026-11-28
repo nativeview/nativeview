@@ -9,7 +9,7 @@ use nve_host_services::{
     pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
 };
 
-use crate::{dispatch_host_service, SecureStoreBackend};
+use crate::{dispatch_host_service, validate_key, SecureStoreBackend};
 
 #[cfg(target_os = "macos")]
 #[path = "macos_keychain.rs"]
@@ -27,14 +27,17 @@ impl NativeSecureStore {
 
 impl SecureStoreBackend for NativeSecureStore {
     fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, ServiceError> {
+        validate_key(service, account)?;
         platform::get(service, account)
     }
 
     fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), ServiceError> {
+        validate_key(service, account)?;
         platform::set(service, account, secret)
     }
 
     fn delete(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
+        validate_key(service, account)?;
         platform::delete(service, account)
     }
 }

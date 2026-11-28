@@ -140,9 +140,11 @@ impl<'a, P: HostServiceProvider + ?Sized> FilesystemClient<'a, P> {
         ) {
             return b.standard_path(kind);
         }
-        generated::wire::WireFilesystemClient::new(HostServiceByteTransport::new(self.provider))
-            .standard_path(kind)
-            .map_err(ServiceError::from)
+        let wire = generated::wire::WireFilesystemClient::new(HostServiceByteTransport::new(
+            self.provider,
+        ));
+        let res = wire.standard_path(kind);
+        wire.into_inner().finish(res)
     }
 
     pub fn pick_files(&self, opts: &FilePickerOptions) -> Result<Vec<String>, ServiceError> {
@@ -154,9 +156,11 @@ impl<'a, P: HostServiceProvider + ?Sized> FilesystemClient<'a, P> {
         ) {
             return b.pick_files(opts);
         }
-        generated::wire::WireFilesystemClient::new(HostServiceByteTransport::new(self.provider))
-            .pick_files(opts.clone())
-            .map_err(ServiceError::from)
+        let wire = generated::wire::WireFilesystemClient::new(HostServiceByteTransport::new(
+            self.provider,
+        ));
+        let res = wire.pick_files(opts.clone());
+        wire.into_inner().finish(res)
     }
 
     pub fn save_file(&self, opts: &SaveFileOptions) -> Result<Option<String>, ServiceError> {
@@ -168,9 +172,11 @@ impl<'a, P: HostServiceProvider + ?Sized> FilesystemClient<'a, P> {
         ) {
             return b.save_file(opts);
         }
-        generated::wire::WireFilesystemClient::new(HostServiceByteTransport::new(self.provider))
-            .save_file(opts.clone())
-            .map_err(ServiceError::from)
+        let wire = generated::wire::WireFilesystemClient::new(HostServiceByteTransport::new(
+            self.provider,
+        ));
+        let res = wire.save_file(opts.clone());
+        wire.into_inner().finish(res)
     }
 }
 

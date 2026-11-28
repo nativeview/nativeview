@@ -93,9 +93,9 @@ impl Default for ThemeSnapshot {
     }
 }
 
-impl From<ThemeSnapshot> for RawThemeSnapshot {
+impl RawThemeSnapshot {
     #[inline]
-    fn from(s: ThemeSnapshot) -> Self {
+    const fn from_theme(s: ThemeSnapshot) -> Self {
         Self {
             color_scheme: match s.color_scheme {
                 None => RawColorScheme::Unspecified,
@@ -112,6 +112,13 @@ impl From<ThemeSnapshot> for RawThemeSnapshot {
             font_scale_x1000: s.font_scale_x1000,
             scale_factor_x100: s.scale_factor_x100,
         }
+    }
+}
+
+impl From<ThemeSnapshot> for RawThemeSnapshot {
+    #[inline]
+    fn from(s: ThemeSnapshot) -> Self {
+        Self::from_theme(s)
     }
 }
 
@@ -146,16 +153,32 @@ impl ThemeSnapshot {
         f32::from(self.scale_factor_x100) / 100.0
     }
 
-    /// Encodes this 12-byte POD snapshot via the generated [`RawThemeSnapshot`] wire codec with
-    /// zero heap allocation.
+    /// Encodes this 12-byte POD snapshot into its canonical little-endian byte layout
+    /// (byte-identical to [`RawThemeSnapshot::encode_wire`]) with zero heap allocation.
     #[inline]
-    pub fn to_repr_c_bytes(&self) -> [u8; THEME_SNAPSHOT_REPR_C_LEN] {
-        let raw = RawThemeSnapshot::from(*self);
-        nve_abi::codec::try_write_fixed::<THEME_SNAPSHOT_REPR_C_LEN>(|w| raw.encode_wire(w))
-            .unwrap_or([0u8; THEME_SNAPSHOT_REPR_C_LEN])
+    pub const fn to_repr_c_bytes(&self) -> [u8; THEME_SNAPSHOT_REPR_C_LEN] {
+        let raw = RawThemeSnapshot::from_theme(*self);
+        let [a0, a1, a2, a3] = raw.accent_rgba.to_le_bytes();
+        let [f0, f1] = raw.font_scale_x1000.to_le_bytes();
+        let [s0, s1] = raw.scale_factor_x100.to_le_bytes();
+        [
+            raw.color_scheme.to_u8(),
+            raw.contrast.to_u8(),
+            raw.reduced_motion as u8,
+            raw.reduced_transparency as u8,
+            a0,
+            a1,
+            a2,
+            a3,
+            f0,
+            f1,
+            s0,
+            s1,
+        ]
     }
 
-    /// Decodes a validated 12-byte [`ThemeSnapshot`] via [`decode_system_env_theme_changed`].
+    /// Decodes a validated 12-byte little-endian [`ThemeSnapshot`] via
+    /// [`decode_system_env_theme_changed`].
     #[inline]
     pub fn from_repr_c_bytes(bytes: &[u8]) -> Result<Self, ServiceError> {
         let ev = decode_system_env_theme_changed(bytes)?;
@@ -291,10 +314,11 @@ impl<'a, P: HostServiceProvider + ?Sized> SystemEnvClient<'a, P> {
         ) {
             return backend.get_theme();
         }
-        generated::wire::WireSystemEnvClient::new(HostServiceByteTransport::new(self.provider))
-            .get_theme()
-            .map(ThemeSnapshot::from)
-            .map_err(ServiceError::from)
+        let wire = generated::wire::WireSystemEnvClient::new(HostServiceByteTransport::new(
+            self.provider,
+        ));
+        let res = wire.get_theme();
+        wire.into_inner().finish(res).map(ThemeSnapshot::from)
     }
 
     pub fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError> {
@@ -306,9 +330,11 @@ impl<'a, P: HostServiceProvider + ?Sized> SystemEnvClient<'a, P> {
         ) {
             return backend.get_locale();
         }
-        generated::wire::WireSystemEnvClient::new(HostServiceByteTransport::new(self.provider))
-            .get_locale()
-            .map_err(ServiceError::from)
+        let wire = generated::wire::WireSystemEnvClient::new(HostServiceByteTransport::new(
+            self.provider,
+        ));
+        let res = wire.get_locale();
+        wire.into_inner().finish(res)
     }
 
     /// Subscribes directly to typed [`ThemeSnapshot`] updates on the provider's [`TypedEventBus`].

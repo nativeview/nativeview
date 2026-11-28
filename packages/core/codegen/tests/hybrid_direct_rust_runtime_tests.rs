@@ -99,6 +99,58 @@ fn direct_services_rust_is_wire_free_and_hygienic() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+
+    // Also prove a spec with `#[nve_hybrid_struct(default = false)]`, an enclosing struct,
+    // `Option<NoDefault>`/`Vec<NoDefault>`, and `#[event]` payloads compiles standalone with
+    // zero manual `Default` impls.
+    let no_def_spec = parse_hybrid_rust_spec(
+        r#"
+        #[nve_hybrid_struct(default = false)]
+        pub struct CustomLocale { pub tag: String }
+        #[nve_hybrid_struct]
+        pub struct WrappedLocale { pub inner: CustomLocale, pub seq: u32 }
+        #[nve_hybrid_struct]
+        pub struct OptionalLocale { pub maybe: Option<CustomLocale>, pub list: Vec<CustomLocale> }
+        #[nve_hybrid_module(name = "NoDefCheck", binding = "direct", impl = "host", interface_id = 0x0088)]
+        pub trait NoDefCheckSpec {
+            fn current(&self) -> Result<WrappedLocale, NveModStatus>;
+            fn optional(&self) -> Result<OptionalLocale, NveModStatus>;
+            #[event(retained)]
+            fn changed(locale: CustomLocale);
+            #[event]
+            fn wrapped_changed(w: WrappedLocale);
+        }
+        "#,
+    )
+    .expect("no_def_spec parses");
+    let no_def_out =
+        generate_hybrid_target(&no_def_spec, HybridTarget::Rust).expect("no_def_spec generates");
+    let no_def_rs = dir.join("no_def_check.rs");
+    std::fs::write(&no_def_rs, &no_def_out.files[0].content).expect("write no_def_check.rs");
+    let mut no_def_cmd = Command::new("rustc");
+    no_def_cmd.args([
+        "--edition=2024",
+        "-D",
+        "warnings",
+        "--crate-type=lib",
+        "--crate-name=no_def_check",
+    ]);
+    for d in &dep_dirs {
+        no_def_cmd.arg("-L").arg(format!("dependency={}", d.display()));
+    }
+    no_def_cmd
+        .arg("--extern")
+        .arg(format!("nve_abi={}", nve_abi_rlib.display()))
+        .arg(&no_def_rs)
+        .arg("-o")
+        .arg(dir.join("libno_def_check.rlib"));
+    let no_def_output = no_def_cmd.output().expect("run rustc no_def_check");
+    assert!(
+        no_def_output.status.success(),
+        "standalone default=false spec failed rustc:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&no_def_output.stdout),
+        String::from_utf8_lossy(&no_def_output.stderr)
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

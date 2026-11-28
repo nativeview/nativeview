@@ -1529,14 +1529,41 @@ fn unit_nve_spec_rs_files_are_excluded_from_prod_walkers_while_regular_rs_are_ch
     assert!(nve_arch_invariants::is_nve_spec_rs(
         "packages/modules/clipboard/spec/clipboard.nve.rs"
     ));
+    assert!(nve_arch_invariants::is_nve_spec_rs(
+        "packages/core/codegen/tests/fixtures/direct_services.nve.rs"
+    ));
     assert!(!nve_arch_invariants::is_nve_spec_rs(
         "packages/modules/clipboard/src/lib.rs"
     ));
+    assert!(
+        !nve_arch_invariants::is_nve_spec_rs("packages/modules/clipboard/src/bypass.nve.rs"),
+        "src/*.nve.rs must NEVER be excluded from workspace scanners"
+    );
+    assert!(
+        !nve_arch_invariants::is_nve_spec_rs("packages/core/abi/src/sneaky.nve.rs"),
+        "core/src/*.nve.rs must NEVER be excluded from workspace scanners"
+    );
     assert!(!ast_enums::is_workspace_prod_rs_path(
         "packages/modules/system-env/spec/system_env.nve.rs"
     ));
     assert!(ast_enums::is_workspace_prod_rs_path(
         "packages/modules/system-env/src/lib.rs"
+    ));
+    assert!(
+        ast_enums::is_workspace_prod_rs_path("packages/modules/system-env/src/bypass.nve.rs"),
+        "src/*.nve.rs must remain scanned as a production Rust file"
+    );
+    assert!(!hygiene::is_misplaced_nve_spec_rs(
+        "packages/modules/system-env/spec/system_env.nve.rs"
+    ));
+    assert!(!hygiene::is_misplaced_nve_spec_rs(
+        "packages/core/codegen/tests/fixtures/edge_hybrid.nve.rs"
+    ));
+    assert!(hygiene::is_misplaced_nve_spec_rs(
+        "packages/modules/system-env/src/bypass.nve.rs"
+    ));
+    assert!(hygiene::is_misplaced_nve_spec_rs(
+        "packages/core/abi/src/sneaky.nve.rs"
     ));
 
     let idx = nve_arch_invariants::repo_index();
@@ -1547,7 +1574,7 @@ fn unit_nve_spec_rs_files_are_excluded_from_prod_walkers_while_regular_rs_are_ch
     );
     assert!(
         !files.iter().any(|p| p.ends_with(".nve.rs")),
-        ".nve.rs codegen specs must be skipped by rs_files_under: {files:?}"
+        "spec/*.nve.rs codegen specs must be skipped by rs_files_under: {files:?}"
     );
 }
 

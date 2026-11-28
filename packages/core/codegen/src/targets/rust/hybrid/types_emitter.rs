@@ -216,7 +216,7 @@ pub(super) fn emit_rust_struct(
         (false, false) => "Debug, Clone, PartialEq",
     };
     let attrs: &[&str] = if is_pod { &["#[repr(C)]"] } else { &[] };
-    emit_record_with_default(out, attrs, derives, name, &fields, !s.no_default);
+    emit_record_with_default(out, attrs, derives, name, &fields, s.supports_default(spec));
     let struct_ty = HybridType::Struct(name.clone());
     if is_pod && needs_raw(&struct_ty, spec) {
         emit_raw_carrier(out, s, spec);

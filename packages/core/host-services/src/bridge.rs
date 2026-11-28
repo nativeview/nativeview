@@ -127,7 +127,7 @@ pub unsafe fn dispatch_ffi_invoke_with_cache<P: HostServiceProvider>(
     let result = catch_unwind(AssertUnwindSafe(|| {
         let cached = retry_cache.and_then(|c| c.take(request_id, service_id, method_id));
         let outcome = if let Some(bytes) = cached {
-            Ok(InvokeResult::Ready(ResponseBuf::Heap(bytes)))
+            Ok(InvokeResult::Ready(ResponseBuf::from_vec(bytes)))
         } else {
             // SAFETY: Caller guarantees `host_ctx` points to a live pinned `P` and `request` is valid.
             let (provider, req_bytes) = unsafe { (&*(host_ctx as *const P), request.as_slice()) };

@@ -14,7 +14,7 @@ use super::emit_doc_comments;
 use super::type_map::{
     DEFAULT, RESULT, rust_owned_type, rust_param_type, rust_prop_default_expr,
 };
-use super::types_emitter::{RecordField, emit_record, emit_struct_codec};
+use super::types_emitter::{RecordField, emit_record_with_default, emit_struct_codec};
 use super::vtable_emitter::{VtableOwner, emit_rust_vtable};
 
 pub(super) fn emit_rust_module(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec) {
@@ -34,7 +34,7 @@ pub(super) fn emit_rust_view(out: &mut CodeWriter, v: &HybridViewSpec, spec: &Hy
     emit_section_header(out, "View", &owner, v.interface_id(), v.schema_hash(spec));
     emit_props(out, &owner.pascal, v);
     for ev in &v.events {
-        emit_event(out, &owner, ev);
+        emit_event(out, &owner, ev, spec);
     }
     emit_doc_comments(out, "", v.doc.as_deref());
     emit_trait(out, &owner, &v.methods);
@@ -164,7 +164,12 @@ fn emit_props(out: &mut CodeWriter, pascal: &str, v: &HybridViewSpec) {
 /// Typed payload struct (an `NveBinValue` map codec), its `EventBatchBuf` emitter, and a free
 /// `emit_<view>_<event>`. The event crosses as one `nve.custom` `NveEvent` named `ev.name` whose
 /// byte-arena payload is the encoded map.
-fn emit_event(out: &mut CodeWriter, owner: &VtableOwner, ev: &HybridEventSpec) {
+fn emit_event(
+    out: &mut CodeWriter,
+    owner: &VtableOwner,
+    ev: &HybridEventSpec,
+    spec: &HybridFileSpec,
+) {
     let pascal = &owner.pascal;
     let ev_struct = format!("{pascal}{}Event", to_pascal_case(&ev.name));
     emit_doc_comments(out, "", ev.doc.as_deref());
@@ -178,7 +183,15 @@ fn emit_event(out: &mut CodeWriter, owner: &VtableOwner, ev: &HybridEventSpec) {
             doc: None,
         })
         .collect();
-    emit_record(out, &[], "Debug, Clone, PartialEq", &ev_struct, &fields);
+    let emit_default = ev.params.iter().all(|p| p.ty.supports_default(spec));
+    emit_record_with_default(
+        out,
+        &[],
+        "Debug, Clone, PartialEq",
+        &ev_struct,
+        &fields,
+        emit_default,
+    );
     let keys: Vec<&str> = ev.params.iter().map(|p| p.name.as_str()).collect();
     emit_struct_codec(out, &ev_struct, &keys);
 

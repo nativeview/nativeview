@@ -130,9 +130,10 @@ impl<'a, P: HostServiceProvider + ?Sized> HapticsClient<'a, P> {
         {
             return backend.impact(style);
         }
-        generated::wire::WireHapticsClient::new(HostServiceByteTransport::new(self.provider))
-            .impact(style)
-            .map_err(ServiceError::from)
+        let wire =
+            generated::wire::WireHapticsClient::new(HostServiceByteTransport::new(self.provider));
+        let res = wire.impact(style);
+        wire.into_inner().finish(res)
     }
 
     pub fn notification(&self, kind: NotificationHaptic) -> Result<(), ServiceError> {
@@ -142,9 +143,10 @@ impl<'a, P: HostServiceProvider + ?Sized> HapticsClient<'a, P> {
         {
             return backend.notification(kind);
         }
-        generated::wire::WireHapticsClient::new(HostServiceByteTransport::new(self.provider))
-            .notification(kind)
-            .map_err(ServiceError::from)
+        let wire =
+            generated::wire::WireHapticsClient::new(HostServiceByteTransport::new(self.provider));
+        let res = wire.notification(kind);
+        wire.into_inner().finish(res)
     }
 
     pub fn selection(&self) -> Result<(), ServiceError> {
@@ -154,9 +156,10 @@ impl<'a, P: HostServiceProvider + ?Sized> HapticsClient<'a, P> {
         {
             return backend.selection();
         }
-        generated::wire::WireHapticsClient::new(HostServiceByteTransport::new(self.provider))
-            .selection()
-            .map_err(ServiceError::from)
+        let wire =
+            generated::wire::WireHapticsClient::new(HostServiceByteTransport::new(self.provider));
+        let res = wire.selection();
+        wire.into_inner().finish(res)
     }
 }
 

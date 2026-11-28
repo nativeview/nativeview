@@ -2,16 +2,16 @@
 //! [`crate::FfiHostServices`], [`crate::HostServiceRegistry`], and [`crate::MemoryHostServices`].
 
 use std::any::{Any, TypeId};
-use std::fmt;
-use std::ops::Deref;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use nve_codec::{ByteTransport, NveCodec, NveDecode, TransportDoneFn, TransportError};
+use nve_codec::{NveCodec, NveDecode};
 
 use crate::completion::{CompletionSink, HandlerReply};
 use crate::error::ServiceError;
 use crate::events::TypedEventBus;
+pub use crate::response_buf::{ResponseBuf, FFI_STACK_BUF_SIZE};
+pub use crate::wire_transport::{dispatch_wire_to_reply, HostServiceByteTransport};
 
 static NEXT_PROVIDER_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -19,161 +19,6 @@ static NEXT_PROVIDER_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 #[inline]
 pub fn next_host_request_id() -> u64 {
     NEXT_PROVIDER_REQUEST_ID.fetch_add(1, Ordering::Relaxed)
-}
-
-/// 4 KiB inline response buffer capacity avoiding heap allocation on the synchronous FFI fast path.
-pub const FFI_STACK_BUF_SIZE: usize = 4096;
-
-/// Stack-or-heap byte buffer returned by synchronous host service invocations.
-///
-/// Responses of `<= 4096` bytes stay inline with zero heap allocation; larger payloads fall back
-/// to a heap `Vec<u8>`. Implements `Deref<Target = [u8]>` so callers read bytes directly.
-#[allow(clippy::large_enum_variant)]
-#[derive(Clone)]
-pub enum ResponseBuf {
-    Inline {
-        buf: [u8; FFI_STACK_BUF_SIZE],
-        len: usize,
-    },
-    Heap(Vec<u8>),
-}
-
-impl ResponseBuf {
-    #[inline]
-    pub const fn empty() -> Self {
-        Self::Heap(Vec::new())
-    }
-
-    #[inline]
-    pub fn from_inline(buf: [u8; FFI_STACK_BUF_SIZE], len: usize) -> Self {
-        debug_assert!(len <= FFI_STACK_BUF_SIZE);
-        Self::Inline {
-            buf,
-            len: len.min(FFI_STACK_BUF_SIZE),
-        }
-    }
-
-    #[inline]
-    pub fn from_vec(bytes: Vec<u8>) -> Self {
-        Self::Heap(bytes)
-    }
-
-    /// Copies `bytes` into an inline stack buffer when `<= 4096` bytes (zero heap allocation),
-    /// or allocates a `Vec<u8>` otherwise.
-    #[inline]
-    pub fn from_slice_or_vec(bytes: &[u8]) -> Self {
-        if bytes.len() <= FFI_STACK_BUF_SIZE {
-            let mut buf = [0u8; FFI_STACK_BUF_SIZE];
-            buf[..bytes.len()].copy_from_slice(bytes);
-            Self::Inline {
-                buf,
-                len: bytes.len(),
-            }
-        } else {
-            Self::Heap(bytes.to_vec())
-        }
-    }
-
-    #[inline]
-    pub fn is_inline(&self) -> bool {
-        matches!(self, Self::Inline { .. })
-    }
-
-    #[inline]
-    pub fn as_slice(&self) -> &[u8] {
-        match self {
-            Self::Inline { buf, len } => &buf[..*len],
-            Self::Heap(v) => v.as_slice(),
-        }
-    }
-
-    #[inline]
-    pub fn into_vec(self) -> Vec<u8> {
-        match self {
-            Self::Inline { buf, len } => buf[..len].to_vec(),
-            Self::Heap(v) => v,
-        }
-    }
-}
-
-impl Deref for ResponseBuf {
-    type Target = [u8];
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        self.as_slice()
-    }
-}
-
-impl AsRef<[u8]> for ResponseBuf {
-    #[inline]
-    fn as_ref(&self) -> &[u8] {
-        self.as_slice()
-    }
-}
-
-impl fmt::Debug for ResponseBuf {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(self.as_slice(), f)
-    }
-}
-
-impl PartialEq for ResponseBuf {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.as_slice() == other.as_slice()
-    }
-}
-
-impl Eq for ResponseBuf {}
-
-impl PartialEq<[u8]> for ResponseBuf {
-    #[inline]
-    fn eq(&self, other: &[u8]) -> bool {
-        self.as_slice() == other
-    }
-}
-
-impl PartialEq<&[u8]> for ResponseBuf {
-    #[inline]
-    fn eq(&self, other: &&[u8]) -> bool {
-        self.as_slice() == *other
-    }
-}
-
-impl<const N: usize> PartialEq<[u8; N]> for ResponseBuf {
-    #[inline]
-    fn eq(&self, other: &[u8; N]) -> bool {
-        self.as_slice() == other.as_slice()
-    }
-}
-
-impl<const N: usize> PartialEq<&[u8; N]> for ResponseBuf {
-    #[inline]
-    fn eq(&self, other: &&[u8; N]) -> bool {
-        self.as_slice() == other.as_slice()
-    }
-}
-
-impl PartialEq<Vec<u8>> for ResponseBuf {
-    #[inline]
-    fn eq(&self, other: &Vec<u8>) -> bool {
-        self.as_slice() == other.as_slice()
-    }
-}
-
-impl From<Vec<u8>> for ResponseBuf {
-    #[inline]
-    fn from(v: Vec<u8>) -> Self {
-        Self::Heap(v)
-    }
-}
-
-impl From<ResponseBuf> for Vec<u8> {
-    #[inline]
-    fn from(buf: ResponseBuf) -> Self {
-        buf.into_vec()
-    }
 }
 
 /// Shared hardware/capability permission state used across Camera, Location, and Audio services.
@@ -338,6 +183,31 @@ pub trait HostServiceProvider: Send + Sync {
         }
     }
 
+    /// Object-safe callback-driven async invocation bridging [`HostServiceByteTransport::call_async`].
+    ///
+    /// Providers backed by an async callback table (such as [`crate::FfiHostServices`]) retain
+    /// `on_done` directly on the pending `request_id` (zero double-boxing and zero `ResponseBuf`
+    /// heap copy on synchronous replies), ensuring pending slots are never leaked. Providers
+    /// without an async callback table fall back to [`Self::invoke_raw`] and deliver the immediate
+    /// outcome (or `TransportError::from(ServiceError::Pending)`) synchronously.
+    fn invoke_with_transport_callback(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        request: &[u8],
+        on_done: nve_codec::TransportDoneFn,
+    ) {
+        match self.invoke_raw(service_id, method_id, request) {
+            Ok(InvokeResult::Ready(resp)) => on_done(Ok(resp.as_slice())),
+            Ok(InvokeResult::Pending { request_id }) => {
+                on_done(Err(nve_codec::TransportError::from(
+                    ServiceError::Pending { request_id },
+                )));
+            }
+            Err(err) => on_done(Err(nve_codec::TransportError::from(err))),
+        }
+    }
+
     /// Zero-serialization in-process lookup returning the typed backend `Arc<dyn Any + Send + Sync>`
     /// (containing `Arc<dyn SomeBackend>`) registered under `service_id`.
     ///
@@ -418,6 +288,16 @@ impl<T: HostServiceProvider + ?Sized> HostServiceProvider for &T {
         (**self).invoke_raw_with_id_for_owner(owner_tag, service_id, method_id, request_id, request)
     }
 
+    fn invoke_with_transport_callback(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        request: &[u8],
+        on_done: nve_codec::TransportDoneFn,
+    ) {
+        (**self).invoke_with_transport_callback(service_id, method_id, request, on_done);
+    }
+
     fn typed_service(
         &self,
         service_id: u32,
@@ -487,6 +367,16 @@ impl<T: HostServiceProvider + ?Sized> HostServiceProvider for Arc<T> {
         (**self).invoke_raw_with_id_for_owner(owner_tag, service_id, method_id, request_id, request)
     }
 
+    fn invoke_with_transport_callback(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        request: &[u8],
+        on_done: nve_codec::TransportDoneFn,
+    ) {
+        (**self).invoke_with_transport_callback(service_id, method_id, request, on_done);
+    }
+
     fn typed_service(
         &self,
         service_id: u32,
@@ -532,86 +422,4 @@ impl<T: HostServiceProvider + ?Sized> HostServiceProvider for Arc<T> {
     fn discard_pending_for_owner(&self, owner_tag: u64) -> usize {
         (**self).discard_pending_for_owner(owner_tag)
     }
-}
-
-/// Thin zero-copy [`ByteTransport`] adapter over any [`HostServiceProvider`].
-///
-/// Synchronous calls invoke [`HostServiceProvider::invoke_sync`] and pass the inline
-/// [`ResponseBuf`] slice directly to `on_reply` with zero extra copies or heap allocations on
-/// replies `<= FFI_STACK_BUF_SIZE` (4096 B).
-#[derive(Debug)]
-pub struct HostServiceByteTransport<'a, P: HostServiceProvider + ?Sized> {
-    provider: &'a P,
-}
-
-impl<'a, P: HostServiceProvider + ?Sized> HostServiceByteTransport<'a, P> {
-    #[inline]
-    pub const fn new(provider: &'a P) -> Self {
-        Self { provider }
-    }
-
-    #[inline]
-    pub const fn provider(&self) -> &'a P {
-        self.provider
-    }
-}
-
-impl<P: HostServiceProvider + ?Sized> Copy for HostServiceByteTransport<'_, P> {}
-
-impl<P: HostServiceProvider + ?Sized> Clone for HostServiceByteTransport<'_, P> {
-    #[inline]
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<P: HostServiceProvider + ?Sized> ByteTransport for HostServiceByteTransport<'_, P> {
-    #[inline]
-    fn call_sync(
-        &self,
-        service_id: u32,
-        method_id: u32,
-        req: &[u8],
-        on_reply: &mut dyn FnMut(&[u8]),
-    ) -> Result<(), TransportError> {
-        let resp = self
-            .provider
-            .invoke_sync(service_id, method_id, req)
-            .map_err(TransportError::from)?;
-        on_reply(resp.as_slice());
-        Ok(())
-    }
-
-    fn call_async(&self, service_id: u32, method_id: u32, req: &[u8], on_done: TransportDoneFn) {
-        match self.provider.invoke_raw(service_id, method_id, req) {
-            Ok(InvokeResult::Ready(resp)) => on_done(Ok(resp.as_slice())),
-            Ok(InvokeResult::Pending { request_id }) => {
-                on_done(Err(TransportError::from(ServiceError::Pending {
-                    request_id,
-                })));
-            }
-            Err(err) => on_done(Err(TransportError::from(err))),
-        }
-    }
-}
-
-/// Adapts a generated `wire::dispatch_<mod>_wire` call into a [`HandlerReply`], keeping replies
-/// `<= FFI_STACK_BUF_SIZE` (4096 B) inline with zero heap allocation.
-#[inline]
-pub fn dispatch_wire_to_reply<F>(dispatch: F) -> Result<HandlerReply, ServiceError>
-where
-    F: FnOnce(&mut dyn FnMut(&[u8])) -> Result<(), TransportError>,
-{
-    let mut reply: Option<ResponseBuf> = None;
-    dispatch(&mut |bytes| {
-        reply = Some(if bytes.is_empty() {
-            ResponseBuf::empty()
-        } else {
-            ResponseBuf::from_slice_or_vec(bytes)
-        });
-    })
-    .map_err(ServiceError::from)?;
-    Ok(HandlerReply::Ready(
-        reply.unwrap_or_else(ResponseBuf::empty),
-    ))
 }

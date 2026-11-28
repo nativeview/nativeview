@@ -386,3 +386,37 @@ pub const fn encode_f32_stack(v: f32) -> [u8; 4] {
 pub const fn encode_f64_stack(v: f64) -> [u8; 8] {
     canonical_f64_bits(v).to_le_bytes()
 }
+
+/// Encodes an optional raw UTF-8 string using NVE's zero-framing `OptRawStr` layout
+/// (`[0]` for `None`, `[1, utf8...]` for `Some`) in a single allocation.
+#[must_use]
+#[inline]
+pub fn encode_opt_raw_str(text: Option<&str>) -> Vec<u8> {
+    match text {
+        None => vec![0u8],
+        Some(s) => {
+            let mut out = Vec::with_capacity(1 + s.len());
+            out.push(1u8);
+            out.extend_from_slice(s.as_bytes());
+            out
+        }
+    }
+}
+
+/// Decodes an optional raw UTF-8 string from NVE's zero-framing `OptRawStr` layout, preserving
+/// exact [`CodecError`] diagnostics (`Truncated`, `TrailingBytes`, `InvalidUtf8`, `BadBool`).
+#[inline]
+pub fn decode_opt_raw_str(bytes: &[u8]) -> Result<Option<String>, CodecError> {
+    match bytes.split_first() {
+        None => Err(CodecError::Truncated {
+            needed: 1,
+            remaining: 0,
+        }),
+        Some((0, &[])) => Ok(None),
+        Some((0, rest)) => Err(CodecError::TrailingBytes(rest.len())),
+        Some((1, rest)) => core::str::from_utf8(rest)
+            .map(|s| Some(String::from(s)))
+            .map_err(|_| CodecError::InvalidUtf8),
+        Some((&b, _)) => Err(CodecError::BadBool(b)),
+    }
+}

@@ -8,12 +8,15 @@ use std::sync::Arc;
 
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::{NveModStatus, SurfaceToken};
-use nve_host_services::{HandlerReply, ServiceError, ServiceSlotsBuilder};
+use nve_host_services::{
+    HandlerReply, HostEvent, HostServiceProvider, InvokeResult, ServiceError, ServiceSlotsBuilder,
+};
 use nve_linking::generated::wire::{dispatch_linking_wire, WireLinkingClient};
 use nve_linking::generated::LinkingBackend as GeneratedLinkingBackend;
 use nve_linking::{
     box_linking_backend_host_ops, dispatch_host_service, validate_url, DirectLinkingClient,
-    LinkingBackend, METHOD_CAN_OPEN_URL, METHOD_INITIAL_URL, METHOD_OPEN_URL,
+    LinkingBackend, LinkingClient, METHOD_CAN_OPEN_URL, METHOD_INITIAL_URL, METHOD_OPEN_URL,
+    SERVICE_LINKING,
 };
 
 struct CountingAlloc;
@@ -107,6 +110,34 @@ impl ByteTransport for InlineWireTransport {
     }
 }
 
+struct WireOnlyProvider(Arc<NoAllocLinking>);
+
+impl HostServiceProvider for WireOnlyProvider {
+    fn invoke_raw_with_id(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        _request_id: u64,
+        request: &[u8],
+    ) -> Result<InvokeResult, ServiceError> {
+        if service_id != SERVICE_LINKING {
+            return Err(ServiceError::Unsupported);
+        }
+        match dispatch_host_service(self.0.as_ref(), method_id, request)? {
+            HandlerReply::Ready(buf) => Ok(InvokeResult::Ready(buf)),
+            HandlerReply::Pending => Err(ServiceError::Unsupported),
+        }
+    }
+
+    fn channel_publish(&self, _: u32, _: bool, _: &[u8]) -> Result<(), ServiceError> {
+        Ok(())
+    }
+
+    fn poll_host_events(&self) -> Vec<HostEvent> {
+        Vec::new()
+    }
+}
+
 #[test]
 fn linking_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
     let (_, probe) = count_thread_allocs(|| black_box(Box::new(1u8)));
@@ -123,6 +154,8 @@ fn linking_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
     let direct = DirectLinkingClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
     let wire = WireLinkingClient::new(InlineWireTransport(GenAdapter(backend.clone())));
+    let wire_provider = WireOnlyProvider(backend.clone());
+    let client = LinkingClient::new(&wire_provider);
 
     let (_, allocs) = count_thread_allocs(|| {
         for _ in 0..64 {
@@ -138,6 +171,10 @@ fn linking_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
             assert!(wire.can_open_url(black_box("https://nve.dev/docs")).unwrap());
             wire.open_url(black_box("https://nve.dev/docs")).unwrap();
             assert_eq!(wire.initial_url().unwrap(), None);
+
+            assert!(client.can_open_url(black_box("https://nve.dev/docs")).unwrap());
+            client.open_url(black_box("https://nve.dev/docs")).unwrap();
+            assert_eq!(client.initial_url().unwrap(), None);
 
             let HandlerReply::Ready(can_buf) = dispatch_host_service(
                 backend.as_ref(),
@@ -169,6 +206,6 @@ fn linking_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
     });
     assert_eq!(
         allocs, 0,
-        "linking steady-state ServiceSlots/Direct/Wire dispatch must do 0 heap allocations"
+        "linking steady-state ServiceSlots/Direct/Wire/HostServiceByteTransport dispatch must do 0 heap allocations"
     );
 }

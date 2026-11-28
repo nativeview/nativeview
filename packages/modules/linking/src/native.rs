@@ -9,7 +9,7 @@ use nve_host_services::{
     pack_typed, CompletionSink, HandlerReply, HostServiceHandler, ServiceError,
 };
 
-use crate::{dispatch_host_service, LinkingBackend};
+use crate::{dispatch_host_service, validate_url, LinkingBackend};
 
 /// Native OS [`HostServiceHandler`] for [`SERVICE_LINKING`].
 #[derive(Debug, Default, Clone, Copy)]
@@ -23,10 +23,12 @@ impl NativeLinking {
 
 impl LinkingBackend for NativeLinking {
     fn open_url(&self, url: &str) -> Result<(), ServiceError> {
+        validate_url(url)?;
         platform::open_url(url)
     }
 
     fn can_open_url(&self, url: &str) -> Result<bool, ServiceError> {
+        validate_url(url)?;
         platform::can_open_url(url)
     }
 

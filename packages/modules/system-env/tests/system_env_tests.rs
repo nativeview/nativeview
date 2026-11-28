@@ -169,3 +169,38 @@ fn system_env_direct_typed_bridge_retained_replay_listeners_and_native() {
     );
     assert_eq!(direct.get_locale().unwrap(), ja_locale);
 }
+
+#[test]
+fn theme_snapshot_const_to_repr_c_bytes_matches_generated_wire_codec() {
+    const CONST_SNAP: ThemeSnapshot = ThemeSnapshot {
+        color_scheme: Some(ColorScheme::Dark),
+        contrast: ContrastLevel::High,
+        reduced_motion: true,
+        reduced_transparency: false,
+        accent_rgba: 0x10B9_81FF,
+        font_scale_x1000: 1250,
+        scale_factor_x100: 250,
+    };
+    const CONST_BYTES: [u8; THEME_SNAPSHOT_REPR_C_LEN] = CONST_SNAP.to_repr_c_bytes();
+    assert_eq!(
+        ThemeSnapshot::from_repr_c_bytes(&CONST_BYTES).unwrap(),
+        CONST_SNAP
+    );
+
+    for scheme in [None, Some(ColorScheme::Light), Some(ColorScheme::Dark)] {
+        for contrast in [ContrastLevel::Standard, ContrastLevel::High] {
+            let snap = ThemeSnapshot {
+                color_scheme: scheme,
+                contrast,
+                ..CONST_SNAP
+            };
+            let raw = nve_system_env::RawThemeSnapshot::from(snap);
+            let wire_bytes = nve_abi::codec::try_write_fixed::<THEME_SNAPSHOT_REPR_C_LEN>(|w| {
+                raw.encode_wire(w)
+            })
+            .unwrap();
+            assert_eq!(snap.to_repr_c_bytes(), wire_bytes);
+            assert_eq!(ThemeSnapshot::from_repr_c_bytes(&wire_bytes).unwrap(), snap);
+        }
+    }
+}

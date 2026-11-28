@@ -1,5 +1,6 @@
-//! Criterion micro-benchmark comparing ServiceSlots, Direct C-ABI (`DirectClipboardClient`),
-//! and Zero-Waste Wire (`WireClipboardClient` + `dispatch_clipboard_wire`) for `nve-clipboard`.
+//! Criterion micro-benchmark comparing cached/lookup `ServiceSlots`, Direct C-ABI
+//! (`DirectClipboardClient`), and fenced Zero-Waste Wire (`WireClipboardClient` +
+//! `dispatch_clipboard_wire`) for `nve-clipboard`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -27,24 +28,24 @@ mod native {
     }
 
     impl ClipboardBackend for BenchClipboard {
-        #[inline]
+        #[inline(never)]
         fn read_text(&self) -> Result<Option<String>, ServiceError> {
             Ok(None)
         }
 
-        #[inline]
+        #[inline(never)]
         fn write_text(&self, text: &str) -> Result<(), ServiceError> {
             self.has.store(!text.is_empty(), Ordering::Relaxed);
             self.writes.fetch_add(text.len(), Ordering::Relaxed);
             Ok(())
         }
 
-        #[inline]
+        #[inline(never)]
         fn has_text(&self) -> Result<bool, ServiceError> {
             Ok(self.has.load(Ordering::Relaxed))
         }
 
-        #[inline]
+        #[inline(never)]
         fn clear(&self) -> Result<(), ServiceError> {
             self.has.store(false, Ordering::Relaxed);
             Ok(())
@@ -54,36 +55,35 @@ mod native {
     struct GenAdapter(Arc<BenchClipboard>);
 
     impl GeneratedClipboardBackend for GenAdapter {
-        #[inline]
         fn read_text(&self) -> Result<Option<String>, NveModStatus> {
             self.0.read_text().map_err(NveModStatus::from)
         }
-        #[inline]
         fn write_text(&self, text: &str) -> Result<(), NveModStatus> {
             self.0.write_text(text).map_err(NveModStatus::from)
         }
-        #[inline]
         fn has_text(&self) -> Result<bool, NveModStatus> {
             self.0.has_text().map_err(NveModStatus::from)
         }
-        #[inline]
         fn clear(&self) -> Result<(), NveModStatus> {
             self.0.clear().map_err(NveModStatus::from)
         }
     }
 
-    struct InlineWireTransport(GenAdapter);
+    struct FencedWireTransport(GenAdapter);
 
-    impl ByteTransport for InlineWireTransport {
-        #[inline]
+    impl ByteTransport for FencedWireTransport {
+        #[inline(never)]
         fn call_sync(
             &self,
-            _service_id: u32,
+            service_id: u32,
             method_id: u32,
             req: &[u8],
             on_reply: &mut dyn FnMut(&[u8]),
         ) -> Result<(), TransportError> {
-            dispatch_clipboard_wire(&self.0, method_id, req, on_reply)
+            let _ = black_box(service_id);
+            dispatch_clipboard_wire(&self.0, black_box(method_id), black_box(req), |reply| {
+                on_reply(black_box(reply));
+            })
         }
 
         fn call_async(
@@ -104,13 +104,17 @@ mod native {
         let slots = ServiceSlotsBuilder::new()
             .set::<dyn ClipboardBackend>(backend.clone())
             .build();
+        let cached = slots.get::<dyn ClipboardBackend>().expect("slot");
         let owned_ops = box_clipboard_backend_host_ops(backend.clone());
         let direct = DirectClipboardClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
             .expect("valid host ops");
-        let wire = WireClipboardClient::new(InlineWireTransport(GenAdapter(backend)));
+        let wire = WireClipboardClient::new(FencedWireTransport(GenAdapter(backend.clone())));
 
         let mut g = c.benchmark_group("clipboard_has_text");
-        g.bench_function("service_slots", |b| {
+        g.bench_function("service_slots_cached", |b| {
+            b.iter(|| black_box(cached.has_text().expect("has_text")));
+        });
+        g.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
                 let svc = slots.get::<dyn ClipboardBackend>().expect("slot");
                 black_box(svc.has_text().expect("has_text"))
@@ -125,17 +129,30 @@ mod native {
         g.finish();
 
         let mut g2 = c.benchmark_group("clipboard_write_text");
-        g2.bench_function("service_slots", |b| {
+        g2.bench_function("service_slots_cached", |b| {
+            b.iter(|| {
+                cached.write_text(black_box("hello-nve")).expect("write_text");
+                black_box(backend.writes.load(Ordering::Relaxed))
+            });
+        });
+        g2.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
                 let svc = slots.get::<dyn ClipboardBackend>().expect("slot");
-                svc.write_text(black_box("hello-nve")).expect("write_text")
+                svc.write_text(black_box("hello-nve")).expect("write_text");
+                black_box(backend.writes.load(Ordering::Relaxed))
             });
         });
         g2.bench_function("direct_c_abi", |b| {
-            b.iter(|| direct.write_text(black_box("hello-nve")).expect("write_text"));
+            b.iter(|| {
+                direct.write_text(black_box("hello-nve")).expect("write_text");
+                black_box(backend.writes.load(Ordering::Relaxed))
+            });
         });
         g2.bench_function("zero_waste_wire", |b| {
-            b.iter(|| wire.write_text(black_box("hello-nve")).expect("write_text"));
+            b.iter(|| {
+                wire.write_text(black_box("hello-nve")).expect("write_text");
+                black_box(backend.writes.load(Ordering::Relaxed))
+            });
         });
         g2.finish();
     }

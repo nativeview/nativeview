@@ -158,6 +158,46 @@ impl HybridType {
         }
     }
 
+    /// True if the generated Rust type supports deriving or synthesizing `Default` transitively.
+    pub fn supports_default(&self, file: &HybridFileSpec) -> bool {
+        self.supports_default_inner(file, &mut BTreeSet::new())
+    }
+
+    pub(crate) fn supports_default_inner<'a>(
+        &'a self,
+        file: &'a HybridFileSpec,
+        visited: &mut BTreeSet<&'a str>,
+    ) -> bool {
+        match self {
+            Self::Void
+            | Self::Bool
+            | Self::U8
+            | Self::U16
+            | Self::Usize
+            | Self::I32
+            | Self::U32
+            | Self::I64
+            | Self::U64
+            | Self::F32
+            | Self::F64
+            | Self::String
+            | Self::Bytes
+            | Self::Optional(_)
+            | Self::Vec(_)
+            | Self::Enum(_)
+            | Self::Value => true,
+            Self::FixedArray { elem, .. } => elem.supports_default_inner(file, visited),
+            Self::Struct(name) => file
+                .find_struct(name)
+                .is_some_and(|s| s.supports_default_inner(file, visited)),
+            Self::ModStatus
+            | Self::Result { .. }
+            | Self::ConstPtr(_)
+            | Self::MutPtr(_)
+            | Self::Handle(_) => false,
+        }
+    }
+
     /// The dimensions of a (nested) `[T; N]`, outermost first, and its innermost element:
     /// `[[u32; 2]; 3]` is `([3, 2], u32)`; any other type is `([], self)`.
     pub fn fixed_array_dims(&self) -> (Vec<usize>, &HybridType) {

@@ -837,7 +837,7 @@ fn over_ffi_max_response_not_cached_and_cancel_all_pending_clears_completed_slot
             _: u64,
             _: &[u8],
         ) -> Result<InvokeResult, ServiceError> {
-            Ok(InvokeResult::Ready(ResponseBuf::Heap(vec![
+            Ok(InvokeResult::Ready(ResponseBuf::from_vec(vec![
                 0x77u8;
                 nve_host_services::FFI_MAX_RESPONSE_BYTES + 1
             ])))

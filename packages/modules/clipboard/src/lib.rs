@@ -113,63 +113,19 @@ pub fn dispatch_host_service<B: ClipboardBackend + ?Sized>(
     })
 }
 
-/// Encodes an async `read_text` reply payload using the generated zero-waste wire framing.
+/// Encodes an async `read_text` reply payload using the canonical `OptRawStr` zero-waste wire
+/// framing (`[0]` for `None`, `[1, utf8...]` for `Some`) in a single allocation.
+#[inline]
 pub fn encode_read_text_wire_reply(text: Option<&str>) -> Result<Vec<u8>, ServiceError> {
-    struct OneShotRead<'a>(Option<&'a str>);
-    impl generated::ClipboardBackend for OneShotRead<'_> {
-        fn read_text(&self) -> Result<Option<String>, NveModStatus> {
-            Ok(self.0.map(str::to_owned))
-        }
-        fn write_text(&self, _: &str) -> Result<(), NveModStatus> {
-            Err(NveModStatus::Unsupported)
-        }
-        fn has_text(&self) -> Result<bool, NveModStatus> {
-            Err(NveModStatus::Unsupported)
-        }
-        fn clear(&self) -> Result<(), NveModStatus> {
-            Err(NveModStatus::Unsupported)
-        }
-    }
-    let mut out = Vec::new();
-    generated::wire::dispatch_clipboard_wire(
-        &OneShotRead(text),
-        METHOD_READ_TEXT,
-        &[],
-        |bytes| out.extend_from_slice(bytes),
-    )
-    .map_err(ServiceError::from)?;
-    Ok(out)
+    Ok(nve_abi::codec::encode_opt_raw_str(text))
 }
 
-/// Decodes a `read_text` reply payload using the generated zero-waste wire client.
+/// Decodes a `read_text` reply payload using the canonical `OptRawStr` wire decoder, preserving
+/// exact [`nve_abi::codec::CodecError`] diagnostics (`Truncated`, `TrailingBytes`, `InvalidUtf8`,
+/// `BadBool`).
+#[inline]
 pub fn decode_read_text_wire_reply(bytes: &[u8]) -> Result<Option<String>, ServiceError> {
-    use generated::ClipboardBackend as _;
-
-    struct SliceReply<'a>(&'a [u8]);
-    impl nve_abi::codec::ByteTransport for SliceReply<'_> {
-        fn call_sync(
-            &self,
-            _service_id: u32,
-            _method_id: u32,
-            _req: &[u8],
-            on_reply: &mut dyn FnMut(&[u8]),
-        ) -> Result<(), nve_abi::codec::TransportError> {
-            on_reply(self.0);
-            Ok(())
-        }
-        fn call_async(
-            &self,
-            _service_id: u32,
-            _method_id: u32,
-            _req: &[u8],
-            on_done: nve_abi::codec::TransportDoneFn,
-        ) {
-            on_done(Ok(self.0));
-        }
-    }
-    generated::wire::WireClipboardClient::new(SliceReply(bytes))
-        .read_text()
-        .map_err(ServiceError::from)
+    nve_abi::codec::decode_opt_raw_str(bytes).map_err(ServiceError::from)
 }
 
 /// Typed ergonomic client for system clipboard operations.
@@ -194,9 +150,10 @@ impl<'a, P: HostServiceProvider + ?Sized> ClipboardClient<'a, P> {
         {
             return b.read_text();
         }
-        generated::wire::WireClipboardClient::new(HostServiceByteTransport::new(self.provider))
-            .read_text()
-            .map_err(ServiceError::from)
+        let wire =
+            generated::wire::WireClipboardClient::new(HostServiceByteTransport::new(self.provider));
+        let res = wire.read_text();
+        wire.into_inner().finish(res)
     }
 
     pub fn write_text(&self, text: &str) -> Result<(), ServiceError> {
@@ -208,9 +165,10 @@ impl<'a, P: HostServiceProvider + ?Sized> ClipboardClient<'a, P> {
         ) {
             return b.write_text(text);
         }
-        generated::wire::WireClipboardClient::new(HostServiceByteTransport::new(self.provider))
-            .write_text(text)
-            .map_err(ServiceError::from)
+        let wire =
+            generated::wire::WireClipboardClient::new(HostServiceByteTransport::new(self.provider));
+        let res = wire.write_text(text);
+        wire.into_inner().finish(res)
     }
 
     pub fn has_text(&self) -> Result<bool, ServiceError> {
@@ -220,9 +178,10 @@ impl<'a, P: HostServiceProvider + ?Sized> ClipboardClient<'a, P> {
         {
             return b.has_text();
         }
-        generated::wire::WireClipboardClient::new(HostServiceByteTransport::new(self.provider))
-            .has_text()
-            .map_err(ServiceError::from)
+        let wire =
+            generated::wire::WireClipboardClient::new(HostServiceByteTransport::new(self.provider));
+        let res = wire.has_text();
+        wire.into_inner().finish(res)
     }
 
     pub fn clear(&self) -> Result<(), ServiceError> {
@@ -232,9 +191,10 @@ impl<'a, P: HostServiceProvider + ?Sized> ClipboardClient<'a, P> {
         {
             return b.clear();
         }
-        generated::wire::WireClipboardClient::new(HostServiceByteTransport::new(self.provider))
-            .clear()
-            .map_err(ServiceError::from)
+        let wire =
+            generated::wire::WireClipboardClient::new(HostServiceByteTransport::new(self.provider));
+        let res = wire.clear();
+        wire.into_inner().finish(res)
     }
 }
 

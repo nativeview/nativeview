@@ -246,8 +246,14 @@ pub fn rel_path(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+/// True only for declarative `.nve.rs` codegen specs in approved spec/fixture locations
+/// (`*/spec/*.nve.rs` and `packages/core/codegen/tests/fixtures/**/*.nve.rs`).
+///
+/// Files ending in `.nve.rs` anywhere else (e.g. under `src/`) are NOT excluded from workspace
+/// Rust scanners and are additionally rejected by [`hygiene::check_nve_spec_rs_locations`].
 pub fn is_nve_spec_rs(rel: &str) -> bool {
     rel.ends_with(".nve.rs")
+        && (rel.contains("/spec/") || rel.starts_with("packages/core/codegen/tests/fixtures/"))
 }
 
 pub fn is_self_invariant_file(rel: &str) -> bool {

@@ -411,7 +411,7 @@ impl FfiHostServices {
                             )));
                         }
                         heap_buf.truncate(retry_len);
-                        Ok(InvokeResult::Ready(ResponseBuf::Heap(heap_buf)))
+                        Ok(InvokeResult::Ready(ResponseBuf::from_vec(heap_buf)))
                     }
                     NveHostStatus::Pending => Ok(InvokeResult::Pending { request_id }),
                     NveHostStatus::BufferTooSmall => Err(ServiceError::BufferTooSmall {
@@ -475,6 +475,22 @@ impl HostServiceProvider for FfiHostServices {
             let _ = guard.requests.remove_sync_slot(request_id);
         }
         res
+    }
+
+    fn invoke_with_transport_callback(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        request: &[u8],
+        on_done: nve_codec::TransportDoneFn,
+    ) {
+        let _ = self.invoke_with_async_callback(
+            service_id,
+            method_id,
+            request,
+            AsyncCallback::Transport(on_done),
+            true,
+        );
     }
 
     fn channel_publish(

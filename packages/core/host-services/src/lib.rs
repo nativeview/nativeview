@@ -20,9 +20,11 @@ pub mod provider;
 pub mod reentrant_slab;
 pub mod registry;
 pub mod request_table;
+pub mod response_buf;
 pub mod slots;
 #[cfg(target_os = "windows")]
 pub mod win32_str;
+pub mod wire_transport;
 
 pub use bridge::{
     dispatch_ffi_channel_publish, dispatch_ffi_invoke, dispatch_ffi_invoke_with_cache,

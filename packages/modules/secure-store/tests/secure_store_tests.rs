@@ -2,13 +2,14 @@ use std::sync::Arc;
 
 use nve_abi::{NveHostStatus, NveModStatus, SurfaceToken};
 use nve_host_services::{
-    FfiHostServices, HostCallbackBridge, MemoryHostServices, ServiceError, ServiceSlotsBuilder,
+    FfiHostServices, HandlerReply, HostCallbackBridge, HostServiceRegistry, MemoryHostServices,
+    ServiceError, ServiceSlotsBuilder,
 };
 use nve_secure_store::generated::SecureStoreBackend as GeneratedSecureStoreBackend;
 use nve_secure_store::{
     box_secure_store_backend_host_ops, dispatch_host_service, DirectSecureStoreClient,
-    MemorySecureStore, SecureStoreBackend, SecureStoreClient, METHOD_DELETE, METHOD_GET,
-    METHOD_SET, SERVICE_SECURE_STORE,
+    MemorySecureStore, NativeSecureStore, SecureStoreBackend, SecureStoreClient, METHOD_DELETE,
+    METHOD_GET, METHOD_SET, SERVICE_SECURE_STORE,
 };
 
 #[test]
@@ -100,4 +101,98 @@ fn secure_store_memory_c_abi_validation_direct_and_fuzz() {
             let _ = dispatch_host_service(store.as_ref(), method, &buf);
         }
     }
+}
+
+#[test]
+fn native_secure_store_validates_keys_and_adapters_normalize_not_found() {
+    // 1. Direct ServiceSlots & Direct C-ABI callers on NativeSecureStore cannot bypass validate_key.
+    let native = Arc::new(NativeSecureStore::new());
+    let slots = ServiceSlotsBuilder::new()
+        .set::<dyn SecureStoreBackend>(native.clone())
+        .build();
+    let handle = slots
+        .get::<dyn SecureStoreBackend>()
+        .expect("secure_store slot");
+    let owned_ops = box_secure_store_backend_host_ops(native);
+    let direct = DirectSecureStoreClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
+        .expect("valid host ops");
+
+    for (svc, acct) in [("", "acct"), ("svc", ""), ("", "")] {
+        assert!(matches!(
+            handle.get(svc, acct),
+            Err(ServiceError::InvalidArg(_))
+        ));
+        assert!(matches!(
+            handle.set(svc, acct, b"v"),
+            Err(ServiceError::InvalidArg(_))
+        ));
+        assert!(matches!(
+            handle.delete(svc, acct),
+            Err(ServiceError::InvalidArg(_))
+        ));
+        assert_eq!(direct.get(svc, acct), Err(NveModStatus::InvalidArg));
+        assert_eq!(direct.set(svc, acct, b"v"), Err(NveModStatus::InvalidArg));
+        assert_eq!(direct.delete(svc, acct), Err(NveModStatus::InvalidArg));
+    }
+
+    // 2. WireAdapter & OwnedBackendAdapter normalize Err(ServiceError::NotFound) to Ok(None)/Ok(false).
+    struct AlwaysNotFoundBackend;
+    impl SecureStoreBackend for AlwaysNotFoundBackend {
+        fn get(&self, _: &str, _: &str) -> Result<Option<Vec<u8>>, ServiceError> {
+            Err(ServiceError::NotFound)
+        }
+        fn set(&self, _: &str, _: &str, _: &[u8]) -> Result<(), ServiceError> {
+            Ok(())
+        }
+        fn delete(&self, _: &str, _: &str) -> Result<bool, ServiceError> {
+            Err(ServiceError::NotFound)
+        }
+    }
+    impl nve_host_services::HostServiceHandler for AlwaysNotFoundBackend {
+        fn service_id(&self) -> u32 {
+            SERVICE_SECURE_STORE
+        }
+        fn handle(
+            &self,
+            method_id: u32,
+            _request_id: u64,
+            request: &[u8],
+            _done: &nve_host_services::CompletionSink,
+        ) -> Result<HandlerReply, ServiceError> {
+            dispatch_host_service(self, method_id, request)
+        }
+    }
+
+    let nf = Arc::new(AlwaysNotFoundBackend);
+    let nf_ops = box_secure_store_backend_host_ops(nf.clone());
+    let nf_direct = DirectSecureStoreClient::from_owned_ops(&nf_ops, SurfaceToken::NULL)
+        .expect("valid host ops");
+    assert_eq!(nf_direct.get("app.nve", "missing").unwrap(), None);
+    assert!(!nf_direct.delete("app.nve", "missing").unwrap());
+
+    let key_req = nve_abi::codec::with_stack_writer::<64, _>(
+        |w| {
+            nve_abi::codec::ByteSink::put_str(w, "app.nve")?;
+            nve_abi::codec::ByteSink::put_str(w, "missing")
+        },
+        |b| b.to_vec(),
+    )
+    .unwrap();
+    let HandlerReply::Ready(get_buf) =
+        dispatch_host_service(nf.as_ref(), METHOD_GET, &key_req).unwrap()
+    else {
+        panic!("expected Ready");
+    };
+    assert_eq!(get_buf.as_slice(), &[0u8]);
+    let HandlerReply::Ready(del_buf) =
+        dispatch_host_service(nf.as_ref(), METHOD_DELETE, &key_req).unwrap()
+    else {
+        panic!("expected Ready");
+    };
+    assert_eq!(del_buf.as_slice(), &[0u8]);
+
+    let reg = HostServiceRegistry::new().with_handler_arc(nf);
+    let nf_client = SecureStoreClient::new(&reg);
+    assert_eq!(nf_client.get("app.nve", "missing").unwrap(), None);
+    assert!(!nf_client.delete("app.nve", "missing").unwrap());
 }
