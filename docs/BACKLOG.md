@@ -61,8 +61,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 - [ ] **Fullstack Server↔Client DX — Slice 3 (Slice 2A `nve-rpc-wire` `89a67c3f` & Slice 2B `nve-http-wasip2` `ff1e7bf5` landed)**
   - **Slice 3 — Multi-Language Client Codegen & Ergonomic Macros (Demand-Driven)**: Add optional `#[nve::service]` / `#[nve::query]` sugar only where real app usage proves clear ergonomic wins over `procedures!`, and emit typed Swift/Kotlin/Dart/TypeScript CBOR RPC clients from shared procedure descriptors if polyglot hosts need direct server calls.
 
-- [ ] **Unified Server-Driven UI & Multiplayer Collaboration (`nve-sync` Slices 2–4; Slice 1 sans-I/O `packages/framework/sync` landed in `bd770977`)**
-  - **Slice 2 (`nve-sync-dioxus` + `nve-sync-web`)**: Ergonomic `use_synced_state` / `use_synced_list` / `use_presence` hooks + browser WebTransport/WSS adapter over `nve-sync`.
+- [ ] **Unified Server-Driven UI & Multiplayer Collaboration (`nve-sync` Slices 3–4; Slice 1 `nve-sync` `bd770977..2c0b1911` & Slice 2 `nve-sync-dioxus`/`nve-sync-web` `6b6a1ecd` landed)**
   - **Slice 3 (`nve-sync-server`)**: Separate `NveWireProjection` (`NveWireFrame` v2 / `NVE2`) & `HtmlDsdProjection` (HTML Declarative Shadow DOM `<slot>` streaming) over one shared `SyncRoom` model, deleting `ZeroJsLiveSession` (`packages/backends/web/src/streaming_live.rs`).
   - **Slice 4 (Studio Dogfood & 3-Tier Live E2E)**: Replace Studio's ad-hoc `crdt_sync` mesh with `nve-sync` and run live heterogeneous E2E across 0-JS Web, WASM CRDT, and native peers in the same room.
 

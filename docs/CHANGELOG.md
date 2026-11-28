@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `nve-sync` Slice 2 (`nve-sync-dioxus` & `nve-sync-web`), Slice 1 R4 PASS & Direct-First Phase 2 R3 PASS
+
+- **Unified SDUI & Multiplayer (`nve-sync`) — Slice 2 (`6b6a1ecd`, `packages/framework/{sync,sync-dioxus,sync-web}`, `packages/core/wire-core`, `packages/tools/arch-invariants`)**:
+  - Shipped portable `packages/framework/sync-dioxus` (`nve-sync-dioxus`, native + `wasm32`, zero `tokio`/`hyper`/`axum`/`web-sys`/`wasm-bindgen`/`serde_json`): pluggable `RoomHandle`/`SyncRoomRuntime` (supporting both local-first `SyncClient` and in-process `InProcessRoom`), `<RoomProvider>`, `DioxusSyncBridge` with dense recycled `Signal<u32>` slots and isolated `status_signal`/`presence_meta_signal`/`presence_cursor_signal`, `Copy` hooks (`use_synced_state`, `use_synced_list`, `use_synced_counter`, `use_presence`, `use_presence_reader`, `use_room_status`, `use_room`), and `<LiveSlot>`/`<LiveInputSlot>` (`StreamBoundary` `Output`/`Input`). Criterion: `flush_1_dirty_of_256_slots` `96.3 ns`, `30hz_cursor_signal_isolation` `175.5 ns`, `local_set_cursor_and_poll` `37.7 ns` (0 allocs).
+  - Shipped `packages/framework/sync-web` (`nve-sync-web`, `web-sys`/`wasm-bindgen` strictly `cfg(wasm32)`): sans-I/O `WebSyncDriver`/`WireStreamDeframer`/`ReconnectBackoff`/`RoomDriverAdapter` (reliable `StateSync` + RFC 9221 `NVE_WIRE_FLAG_DATAGRAM` presence, `pagehide`/`visibilitychange` clean leave) plus `BrowserSyncClient` (`WebSocket` binary `ArrayBuffer` + `WebTransport` datagrams with automatic WS fallback). Criterion: outbound presence datagram `19.9 ns` (0 allocs), inbound `101.4 ns` (0 allocs), 8-frame deframer `82.3 ns`.
+  - Enforced `nve-sync-dioxus` & `nve-sync-web` dependency purity in `nve-arch-invariants::rpc_dag`; verified native + `wasm32-unknown-unknown` Clippy `-D warnings`, `zero_alloc` guards, doctests, and `ast-grep`.
+- **Fresh-Eyes Sign-Off Hardening (`6eeedde8`, `2c0b1911`, `69eeaf96`)**:
+  - `nve-sync` Slice 1 (`6eeedde8`, `2c0b1911`): atomic batch preflight + `SYNC_FLAG_FULL_SNAPSHOT` causal cover, per-slot server RGA batching, guarded `ServerValidated` compensating overrides + `observe_op`, quick rejoin reliable `BatchSnapshot`, two-pass `observe_ops_batch` draining, and `[INV:sync-layout-locks]` inner `#[cfg]` propagation — passed Round-4 fresh-eyes review (`0 P0 / 0 P1 / 0 P2`).
+  - Direct-First Hybrid FFI Phase 2 (`69eeaf96`): resolved all 10 Round-2 findings across Rust, C11/C++20, Swift 6, Kotlin/JVM JNI, WASM32/TS, and Dart FFI (WASM `Result<usize, E>` 8-byte sink parity, lock-guarded integer-handle C++/Swift `DirectAsyncBox` registries, `uint8_t` `NveHybridOptBool`, single-atomic `RegistryLeaseState`, Swift `decodeBoolAbi`, Dart `NativeCallable.listener` cancel & surrogate guards) — passed Round-3 fresh-eyes review (`0 P0 / 0 P1 / 0 P2`).
+
 ## Option A Slice 1 — Multi-Run Inline Attributed `text {}` (Runtime ABI v7, `ParagraphStore`, Skia, Web, Dioxus & AccessKit)
 
 - **Core ABI v7, `TableFlags::INLINE_CONTEXT` & pooled `ParagraphStore` (`nve-abi`, `nve-abi-macros`, `nve-store`, `nve-tables`, `nve-layout`, `nve-layout-yoga`, `nve-runtime`, `nve-codegen`, all 5 `host-*` runtimes & 9 native shells)**:
