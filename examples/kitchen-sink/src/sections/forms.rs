@@ -71,9 +71,15 @@ pub fn FormsSection(handle: AppHandle) -> Element {
     let mut form = use_signal(build_demo_form);
     let mut submit_status = use_signal(|| Option::<String>::None);
     let mut history = use_signal(|| UndoRedoStack::new(snap.notes.clone(), 32));
+    let mut cc_number = use_signal(String::new);
+    let mut cc_exp = use_signal(String::new);
+    let mut cc_csc = use_signal(String::new);
+    let mut scratch_code = use_signal(String::new);
 
     let text_primary = theme.text.primary;
     let text_muted = theme.text.tertiary;
+    let surface_subtle = theme.surface.subtle;
+    let border_default = theme.border.default;
 
     let (email_val, pw_val, confirm_val, otp_val, email_err, pw_err, confirm_err, otp_err, dirty_count, is_dirty, is_valid) = {
         let f = form.read();
@@ -200,12 +206,13 @@ pub fn FormsSection(handle: AppHandle) -> Element {
 
                         Input {
                             test_id: Some("ks-input-otp".to_owned()),
-                            label: Some(copy("One-Time Code (AutofillHint::OneTimeCode / Numeric)", pseudo)),
+                            label: Some(copy("One-Time Code (AutofillHint::OneTimeCode / Numeric / max 6)", pseudo)),
                             placeholder: Some("6-digit SMS code (optional)".to_owned()),
                             value: otp_val,
                             error: otp_err,
                             autocomplete: Some(AutofillHint::OneTimeCode),
                             input_mode: Some(InputMode::Numeric),
+                            max_length: Some(6),
                             on_change: move |v: String| {
                                 let mut f = form.write();
                                 f.set_value("otp", v);
@@ -392,6 +399,96 @@ pub fn FormsSection(handle: AppHandle) -> Element {
                                     }
                                 },
                                 text { "{copy(\"Redo\", pseudo)}" }
+                            }
+                        }
+                    }
+
+                    Card {
+                        test_id: Some("ks-mobile-autofill-selection-card".to_owned()),
+                        variant: CardVariant::Outlined,
+                        padding: Some(16.0),
+                        gap: Some(10.0),
+                        text {
+                            nve_style: TypedStyle::new()
+                                .font_size(15.0)
+                                .font_weight(700)
+                                .color(text_primary)
+                                .user_select(UserSelect::None),
+                            "{copy(\"Mobile Autofill & Native Selection Handles\", pseudo)}"
+                        }
+                        Input {
+                            test_id: Some("ks-input-cc-number".to_owned()),
+                            label: Some(copy("Card Number (CcNumber / Numeric)", pseudo)),
+                            placeholder: Some("4242 4242 4242 4242".to_owned()),
+                            value: cc_number(),
+                            autocomplete: Some(AutofillHint::CcNumber),
+                            input_mode: Some(InputMode::Numeric),
+                            max_length: Some(19),
+                            on_change: move |v: String| cc_number.set(v),
+                        }
+                        view {
+                            nve_style: TypedStyle::new().flex_row().gap(8.0).width_pct(100.0),
+                            view {
+                                nve_style: TypedStyle::new().flex_grow(1.0),
+                                Input {
+                                    test_id: Some("ks-input-cc-exp".to_owned()),
+                                    label: Some(copy("Expiry (CcExp)", pseudo)),
+                                    placeholder: Some("12/29".to_owned()),
+                                    value: cc_exp(),
+                                    autocomplete: Some(AutofillHint::CcExp),
+                                    input_mode: Some(InputMode::Numeric),
+                                    max_length: Some(7),
+                                    on_change: move |v: String| cc_exp.set(v),
+                                }
+                            }
+                            view {
+                                nve_style: TypedStyle::new().flex_grow(1.0),
+                                Input {
+                                    test_id: Some("ks-input-cc-csc".to_owned()),
+                                    label: Some(copy("Security Code (CcCsc / PIN)", pseudo)),
+                                    placeholder: Some("123".to_owned()),
+                                    value: cc_csc(),
+                                    secure: true,
+                                    autocomplete: Some(AutofillHint::CcCsc),
+                                    input_mode: Some(InputMode::Numeric),
+                                    max_length: Some(4),
+                                    on_change: move |v: String| cc_csc.set(v),
+                                }
+                            }
+                        }
+                        Input {
+                            test_id: Some("ks-input-autofill-off".to_owned()),
+                            label: Some(copy("Ephemeral Token (AutofillHint::Off)", pseudo)),
+                            placeholder: Some("Autofill explicitly disabled".to_owned()),
+                            value: scratch_code(),
+                            autocomplete: Some(AutofillHint::Off),
+                            on_change: move |v: String| scratch_code.set(v),
+                        }
+                        Separator {}
+                        view {
+                            nve_style: TypedStyle::new()
+                                .flex_col()
+                                .gap(6.0)
+                                .padding(10.0)
+                                .radius(8.0)
+                                .bg(surface_subtle)
+                                .border(1.0, border_default),
+                            text {
+                                test_id: "ks-nonselectable-label",
+                                nve_style: TypedStyle::new()
+                                    .font_size(11.0)
+                                    .font_weight(600)
+                                    .color(text_muted)
+                                    .user_select(UserSelect::None),
+                                "Long-press below for native iOS/Android selection handles (user-select: text):"
+                            }
+                            text {
+                                test_id: "ks-selectable-token",
+                                nve_style: TypedStyle::new()
+                                    .font_size(13.0)
+                                    .color(text_primary)
+                                    .user_select(UserSelect::Text),
+                                "nve_live_token_9f3a_7c2e_mobile_selection_ready"
                             }
                         }
                     }

@@ -24,9 +24,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## P1 — UI & OS Capability Maturity (from [ui-maturity-audit.md](./ui-maturity-audit.md))
 
-- [ ] **Mobile Host Autofill/Keyboard Wiring & Mobile Selection Handles**
-  - Subtree `ErrorBoundary`, `AutofillHint`/`InputMode` + Web autofill sync, `KeyboardInsets` + Web `visualViewport` + `KeyboardAvoidingView` (`38b351c`), UAX #29 grapheme-safe editing/selection, unified `CompositionStart/Update/End` + live caret screen-rect IME feedback, and Skia BiDi run/caret/selection mapping (`be5e394`) are landed; remaining work is native Apple/Android host prop wiring for `AutofillHint`/`KeyboardInsets` and mobile touch selection handles/loupes.
-
 - [ ] **Desktop OS Polish (Remaining: Native Menus & System Tray; Live Layout Inspector `3ce3a177` & Drag-and-Drop Slice B landed)**
   - Locale-aware `DatePicker`/`DateRangePicker` (`c69cdd0`), typed gradients/cached SVG (`7cfa635`), standalone `nve-accessibility` + `nve-accessibility-windows` (`cdylib`), `skia-shell` `accesskit_winit`, `gtk-shell` keyboard/IME/`GtkAccessible` relations, `windows-shell` keyboard/UIA bridge wiring (`75d4dbb1`), the live visual layout & recomposition overlay inspector (`3ce3a177`), and internal + external OS file drag-and-drop across core ABI/tables/Skia/Web/`nve-ui`/`skia-shell`/all 4 native desktop shells are landed; remaining work is native menu bar, context menus, and system tray.
 

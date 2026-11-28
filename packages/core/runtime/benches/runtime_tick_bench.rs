@@ -4,12 +4,68 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use nve_abi::InteractionEvent;
+use nve_abi::{
+    FrameId, HostServiceId, InteractionEvent, NveHostEventBatchRef,
+    NVE_EVENT_WINDOW_KEYBOARD_INSETS, NVE_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
+};
 use nve_tables::tables::{Interaction, Layout, TextContent, Visual};
-use nve_engine::Viewport;
-use nve_runtime::RuntimeBuilder;
+use nve_engine::{AppFrame, RuntimeApp, Viewport};
+use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+
+struct BenchWindowInsetsApp {
+    dispatched: u64,
+}
+
+impl RuntimeApp for BenchWindowInsetsApp {
+    fn render_frame(&mut self, _frame_id: FrameId) -> AppFrame<'_> {
+        AppFrame::Clean
+    }
+
+    fn dispatch_events(&mut self, _events: nve_abi::ValidatedEvents<'_>) -> bool {
+        false
+    }
+
+    fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
+        if let Ok(parsed) = NveHostEventBatchRef::parse(batch) {
+            for rec in parsed.iter() {
+                self.dispatched = self.dispatched.wrapping_add(rec.payload.len() as u64);
+            }
+            black_box(self.dispatched);
+        }
+        false
+    }
+}
+
+#[inline(never)]
+fn push_keyboard_insets_once(rt: &SurfaceRuntime, payload: &[u8; 8]) {
+    rt.push_host_event(
+        HostServiceId(SERVICE_WINDOW),
+        NVE_EVENT_WINDOW_KEYBOARD_INSETS,
+        payload,
+    )
+    .expect("push keyboard insets");
+}
+
+#[inline(never)]
+fn push_and_tick_keyboard_insets_once(rt: &mut SurfaceRuntime, payload: &[u8; 8]) -> bool {
+    rt.push_host_event(
+        HostServiceId(SERVICE_WINDOW),
+        NVE_EVENT_WINDOW_KEYBOARD_INSETS,
+        payload,
+    )
+    .expect("push keyboard insets");
+    rt.tick(1.0 / 120.0).expect("tick 120hz")
+}
+
+fn encode_kb(height: f32, duration_ms: u16, flags: u16) -> [u8; 8] {
+    let mut out = [0u8; 8];
+    out[0..4].copy_from_slice(&height.to_le_bytes());
+    out[4..6].copy_from_slice(&duration_ms.to_le_bytes());
+    out[6..8].copy_from_slice(&flags.to_le_bytes());
+    out
+}
 
 fn build_tree_and_dirty_deltas(count: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let mut store = NodeStore::new();
@@ -102,6 +158,38 @@ fn bench_runtime(c: &mut Criterion) {
         b.iter(|| {
             let hit = rt.hit_test(black_box(40.0), black_box(36.0)).expect("hit");
             black_box(hit);
+        });
+    });
+
+    let mut kb_rt = RuntimeBuilder::new()
+        .viewport(Viewport {
+            width: 390.0,
+            height: 844.0,
+            scale_factor: 3.0,
+        })
+        .build();
+    kb_rt
+        .attach_app(Box::new(BenchWindowInsetsApp { dispatched: 0 }))
+        .expect("attach bench insets app");
+    let kb_a = encode_kb(260.0, 0, NVE_KEYBOARD_INSET_FLAG_VISIBLE as u16);
+    let kb_b = encode_kb(292.0, 0, NVE_KEYBOARD_INSET_FLAG_VISIBLE as u16);
+    push_and_tick_keyboard_insets_once(&mut kb_rt, &kb_a);
+
+    let mut kb_toggle = false;
+    group.bench_function("keyboard_insets_120hz_push_coalesce", |b| {
+        b.iter(|| {
+            kb_toggle = !kb_toggle;
+            let payload = if kb_toggle { &kb_a } else { &kb_b };
+            push_keyboard_insets_once(&kb_rt, black_box(payload));
+        });
+    });
+
+    group.bench_function("keyboard_insets_120hz_push_and_tick", |b| {
+        b.iter(|| {
+            kb_toggle = !kb_toggle;
+            let payload = if kb_toggle { &kb_a } else { &kb_b };
+            let changed = push_and_tick_keyboard_insets_once(&mut kb_rt, black_box(payload));
+            black_box(changed);
         });
     });
     group.finish();

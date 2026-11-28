@@ -6,9 +6,10 @@ use dioxus_core::Callback;
 use nve_abi::{FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 use nve_ui::{
-    effective_bottom_inset, use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
-    Card, CardVariant, KeyboardAvoidingView, KeyboardInsets, Orientation, RowHeights, SplitBound,
-    SplitPane, TabList, TabPanel, TabTrigger, TabsRoot, VirtualList,
+    effective_bottom_inset, use_keyboard_insets, use_theme, Badge, BadgeVariant, Button,
+    ButtonSize, ButtonVariant, Card, CardVariant, Input, KeyboardAvoidingView, KeyboardInsets,
+    Orientation, RowHeights, SplitBound, SplitPane, TabList, TabPanel, TabTrigger, TabsRoot,
+    VirtualList,
 };
 
 use crate::i18n_copy::copy;
@@ -29,6 +30,11 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
     let mut target_offset = use_signal(|| 0.0f32);
     let mut selected_row = use_signal(|| Some(0usize));
     let mut simulated_kb_px = use_signal(|| 0.0f32);
+    let mut chat_draft = use_signal(String::new);
+    let mut chat_last_sent = use_signal(|| Option::<String>::None);
+
+    let live_kb = use_keyboard_insets();
+    let live_safe_area = use_trait::<SafeAreaInsets>();
 
     let row_heights = use_signal(|| {
         RowHeights::variable_from_fn(VIRTUAL_ROW_COUNT, |i| match i % 4 {
@@ -53,7 +59,7 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
     let border = theme.border.default;
     let accent = theme.status.accent.text;
 
-    let kb_insets = KeyboardInsets::new(
+    let sim_kb_insets = KeyboardInsets::new(
         simulated_kb_px(),
         0,
         if simulated_kb_px() > 0.0 {
@@ -62,7 +68,10 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
             KeyboardInsetFlags::NONE
         },
     );
-    let effective_kb = effective_bottom_inset(0.0, kb_insets);
+    let live_effective_kb = effective_bottom_inset(live_safe_area.bottom, live_kb);
+    let effective_kb = live_effective_kb + effective_bottom_inset(0.0, sim_kb_insets);
+    let live_os_resize = live_kb.os_adjusts_resize();
+    let live_interactive = live_kb.interactive_dismiss();
 
     let selected_label = selected_row().map_or_else(|| "None".to_owned(), |i| format!("#{i}"));
 
@@ -335,16 +344,57 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                         .padding(10.0),
                     KeyboardAvoidingView {
                         test_id: Some("ks-keyboard-avoiding".to_owned()),
-                        extra_bottom_padding: effective_kb,
+                        extra_bottom_padding: simulated_kb_px(),
                         view {
                             nve_style: TypedStyle::new()
                                 .width_pct(100.0)
+                                .flex_col()
+                                .gap(8.0)
                                 .padding(10.0)
                                 .radius(6.0)
                                 .bg(surface_subtle),
                             text {
+                                test_id: "ks-kb-live-readout",
                                 nve_style: TypedStyle::new().font_size(12.0).color(text_primary),
-                                "Effective bottom keyboard inset: {effective_kb:.0}px (input stays visible above virtual keyboard)"
+                                "Live host insets — KB: {live_kb.height:.0}dp (os_resize={live_os_resize}, interactive={live_interactive}) · SafeArea: T={live_safe_area.top:.0} R={live_safe_area.right:.0} B={live_safe_area.bottom:.0} L={live_safe_area.left:.0} · Effective bottom: {effective_kb:.0}dp"
+                            }
+                            view {
+                                nve_style: TypedStyle::new().flex_row().gap(8.0).align_items(FlexAlign::End).width_pct(100.0),
+                                view {
+                                    nve_style: TypedStyle::new().flex_grow(1.0),
+                                    Input {
+                                        test_id: Some("ks-chat-composer".to_owned()),
+                                        placeholder: Some("Message composer above mobile keyboard...".to_owned()),
+                                        value: chat_draft(),
+                                        on_change: move |v: String| chat_draft.set(v),
+                                        on_submit: move |v: String| {
+                                            if !v.trim().is_empty() {
+                                                chat_last_sent.set(Some(v));
+                                                chat_draft.set(String::new());
+                                            }
+                                        },
+                                    }
+                                }
+                                Button {
+                                    test_id: Some("ks-chat-send".to_owned()),
+                                    variant: ButtonVariant::Primary,
+                                    size: ButtonSize::Sm,
+                                    on_press: move |_| {
+                                        let v = chat_draft();
+                                        if !v.trim().is_empty() {
+                                            chat_last_sent.set(Some(v));
+                                            chat_draft.set(String::new());
+                                        }
+                                    },
+                                    text { "Send" }
+                                }
+                            }
+                            if let Some(sent) = chat_last_sent() {
+                                text {
+                                    test_id: "ks-chat-sent",
+                                    nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
+                                    "Sent: {sent}"
+                                }
                             }
                         }
                     }
