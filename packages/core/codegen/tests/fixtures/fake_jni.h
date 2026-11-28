@@ -90,10 +90,12 @@ struct JNIEnv {
   int thrown = 0;
   int live_local_refs = 0;
   bool checkjni_error = false;
-  // OOM hooks: `NewString` returns `nullptr`, silently or with a pending `OutOfMemoryError` (as a
-  // real JVM does).
+  // OOM hooks: `NewString` / `NewByteArray` return `nullptr`, silently or with a pending
+  // `OutOfMemoryError` (as a real JVM does).
   bool fail_new_string = false;
   bool new_string_raises_oom = false;
+  bool fail_new_byte_array = false;
+  bool new_byte_array_raises_oom = false;
   _jclass exception_class;
   _jclass host_class;
   _jmethodID string_ctor;
@@ -118,21 +120,28 @@ struct JNIEnv {
     return vm ? JNI_OK : JNI_ERR;
   }
   jclass GetObjectClass(jobject) {
+    if (ExceptionCheck()) checkjni_error = true;
     ++live_local_refs;
     return &host_class;
   }
   jobject NewGlobalRef(jobject obj) {
+    if (ExceptionCheck()) checkjni_error = true;
     if (obj) ++live_global_refs;
     return obj;
   }
   void DeleteGlobalRef(jobject obj) {
     if (obj) --live_global_refs;
   }
-  jsize GetArrayLength(jbyteArray arr) { return arr ? static_cast<jsize>(arr->bytes.size()) : 0; }
+  jsize GetArrayLength(jbyteArray arr) {
+    if (ExceptionCheck()) checkjni_error = true;
+    return arr ? static_cast<jsize>(arr->bytes.size()) : 0;
+  }
   void GetByteArrayRegion(jbyteArray arr, jsize start, jsize len, jbyte* dst) {
+    if (ExceptionCheck()) checkjni_error = true;
     if (arr && len > 0) std::memcpy(dst, arr->bytes.data() + start, static_cast<size_t>(len));
   }
   jobject CallObjectMethod(jobject obj, jmethodID mid, ...) {
+    if (ExceptionCheck()) checkjni_error = true;
     va_list args;
     va_start(args, mid);
     jobject res = on_call_object ? on_call_object(this, obj, mid, args) : nullptr;
@@ -140,6 +149,7 @@ struct JNIEnv {
     return res;
   }
   jint CallIntMethod(jobject obj, jmethodID mid, ...) {
+    if (ExceptionCheck()) checkjni_error = true;
     va_list args;
     va_start(args, mid);
     jint res = on_call_int ? on_call_int(this, obj, mid, args) : 0;
@@ -147,6 +157,7 @@ struct JNIEnv {
     return res;
   }
   void CallVoidMethod(jobject obj, jmethodID mid, ...) {
+    if (ExceptionCheck()) checkjni_error = true;
     va_list args;
     va_start(args, mid);
     if (on_call_void) on_call_void(this, obj, mid, args);
@@ -221,6 +232,15 @@ struct JNIEnv {
   void* GetDirectBufferAddress(jobject buffer) { return static_cast<FakeByteBuffer*>(buffer)->address; }
   jlong GetDirectBufferCapacity(jobject buffer) { return static_cast<FakeByteBuffer*>(buffer)->capacity; }
   jbyteArray NewByteArray(jsize len) {
+    if (ExceptionCheck()) checkjni_error = true;
+    if (fail_new_byte_array) {
+      if (new_byte_array_raises_oom) {
+        pending = "java.lang.OutOfMemoryError";
+        pending_utf16 = u"java.lang.OutOfMemoryError";
+        ++thrown;
+      }
+      return nullptr;
+    }
     auto* array = new _jbyteArray();
     array->bytes.resize(static_cast<size_t>(len));
     locals.push_back(array);
@@ -228,10 +248,15 @@ struct JNIEnv {
     return array;
   }
   void SetByteArrayRegion(jbyteArray array, jsize start, jsize len, const jbyte* src) {
+    if (ExceptionCheck()) checkjni_error = true;
     std::memcpy(array->bytes.data() + start, src, static_cast<size_t>(len));
   }
-  jsize GetStringLength(jstring s) { return static_cast<jsize>(s->units.size()); }
+  jsize GetStringLength(jstring s) {
+    if (ExceptionCheck()) checkjni_error = true;
+    return static_cast<jsize>(s->units.size());
+  }
   void GetStringRegion(jstring s, jsize start, jsize len, jchar* dst) {
+    if (ExceptionCheck()) checkjni_error = true;
     if (len <= 0) {
       checkjni_error = true;
       return;

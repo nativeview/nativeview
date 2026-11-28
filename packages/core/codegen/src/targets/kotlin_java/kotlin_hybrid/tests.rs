@@ -52,7 +52,7 @@ fn assert_kotlin_rejects(source: &str, what: &str) {
 
 #[test]
 fn unsupported_types_are_rejected_in_every_position_and_nesting() {
-    for ty in ["[u8; 4]", "*const u8", "*mut u8", "Cam"] {
+    for ty in ["*const u8", "*mut u8", "Cam"] {
         for nested in [
             ty.to_string(),
             format!("Option<{ty}>"),
@@ -72,9 +72,15 @@ fn unsupported_types_are_rejected_in_every_position_and_nesting() {
 
 #[test]
 fn the_same_positions_generate_for_a_supported_type() {
-    for (position, template) in POSITIONS {
-        let source = format!("{ALIAS}{}", template.replace('T', "Option<Vec<u32>>"));
-        assert!(kotlin(&source).is_ok(), "{position}");
+    for ty in ["Option<Vec<u32>>", "[u8; 4]"] {
+        for (position, template) in POSITIONS {
+            let source = format!("{ALIAS}{}", template.replace('T', ty));
+            let kt = kotlin(&source).unwrap_or_else(|e| panic!("{position} `{ty}`: {e}"));
+            assert!(
+                !kt.contains("Nothing"),
+                "{position} `{ty}` emitted `Nothing`:\n{kt}"
+            );
+        }
     }
 }
 

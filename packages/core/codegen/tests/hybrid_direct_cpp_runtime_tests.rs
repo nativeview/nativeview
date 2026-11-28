@@ -41,7 +41,8 @@ use direct_services::{
     DirectFileDialogClient, DirectMathHybrid, DirectSystemThemeClient, FileDialogAsyncBackend,
     FileFilter, FilePickerOptions, MotionPreference, NveModClipboardHostOps,
     NveModFileDialogHostOps, NveModSystemThemeHostOps, PickedFile, SystemThemeBackend,
-    ThemeSnapshot, decode_clipboard_on_changed, decode_system_theme_on_theme_changed,
+    ThemeSnapshot, decode_clipboard_on_changed, decode_clipboard_on_text_changed,
+    decode_system_theme_on_theme_changed,
 };
 use nve_abi::{
     HostServiceId, NveDirectEventSink, NveModStatus, SurfaceId, SurfaceToken,
@@ -72,6 +73,14 @@ impl DirectMathHybrid for MathImpl {
         if seed == 0 {
             done(Err(NveModStatus::InvalidArg));
             return;
+        }
+        if seed == 999_001 {
+            let _keep = done;
+            panic!("cpp panic before done");
+        }
+        if seed == 999_002 {
+            done(Ok("cpp-before-panic".to_owned()));
+            panic!("cpp panic after done");
         }
         std::thread::spawn(move || {
             done(Ok(format!("seed={seed}")));
@@ -118,6 +127,7 @@ direct_services::export_direct_counter_direct!(CounterImpl);
 struct EventCapture {
     theme_events: Vec<(SurfaceToken, ThemeSnapshot, bool)>,
     clip_events: Vec<(SurfaceToken, u64)>,
+    clip_text_events: Vec<Option<String>>,
 }
 
 unsafe extern "C" fn capture_event_sink(
@@ -146,6 +156,15 @@ unsafe extern "C" fn capture_event_sink(
     {
         if let Ok(ev) = decode_clipboard_on_changed(bytes) {
             g.clip_events.push((target, ev.sequence));
+            return 0;
+        }
+        return NveModStatus::Codec.as_i32();
+    }
+    if service_id == direct_services::NVE_MOD_CLIPBOARD_SERVICE_ID
+        && event_id == direct_services::NVE_MOD_CLIPBOARD_EVENT_ON_TEXT_CHANGED
+    {
+        if let Ok(ev) = decode_clipboard_on_text_changed(bytes) {
+            g.clip_text_events.push(ev.text);
             return 0;
         }
         return NveModStatus::Codec.as_i32();
@@ -275,6 +294,10 @@ pub unsafe extern "C" fn nve_test_rust_calls_cpp_hosts(
     assert!(g.theme_events[0].2, "retained flag must be set");
     assert_eq!(g.clip_events.len(), 1);
     assert_eq!(g.clip_events[0].1, 42);
+    assert_eq!(
+        g.clip_text_events,
+        vec![None, Some(String::new()), Some("cpp-opt".to_owned())]
+    );
     0
 }
 "#;
@@ -386,6 +409,9 @@ static void push_events_from_cpp(NveDirectEventSink sink) {
   const ThemeSnapshot snap{ColorScheme::System, false, MotionPreference::Full, 0u, 0xAABBCCDDu, 1.0f};
   assert(SystemThemeHostRegistration::pushOnThemeChanged(sink, target, snap) == NVE_MOD_OK);
   assert(ClipboardHostRegistration::pushOnChanged(sink, target, 42u) == NVE_MOD_OK);
+  assert(ClipboardHostRegistration::pushOnTextChanged(sink, target, std::nullopt) == NVE_MOD_OK);
+  assert(ClipboardHostRegistration::pushOnTextChanged(sink, target, std::string("")) == NVE_MOD_OK);
+  assert(ClipboardHostRegistration::pushOnTextChanged(sink, target, std::string("cpp-opt")) == NVE_MOD_OK);
 }
 
 int main() {
@@ -426,6 +452,24 @@ int main() {
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
   assert(async_done.load(std::memory_order_acquire) == 1 && async_val == "seed=9001");
+
+  // Panic-in-async before and after `done`: must invoke callback exactly once with zero double-free under ASan.
+  std::atomic<int> panic_before_calls{0};
+  int32_t panic_before_st = 0;
+  math.computeAsync(78u, 999001u, [&](int32_t st, std::string) {
+    panic_before_st = st;
+    panic_before_calls.fetch_add(1, std::memory_order_acq_rel);
+  });
+  assert(panic_before_calls.load(std::memory_order_acquire) == 1 && panic_before_st == NVE_MOD_INTERNAL_ERROR);
+
+  std::atomic<int> panic_after_calls{0};
+  std::string panic_after_val;
+  math.computeAsync(79u, 999002u, [&](int32_t st, std::string v) {
+    assert(st == NVE_MOD_OK);
+    panic_after_val = std::move(v);
+    panic_after_calls.fetch_add(1, std::memory_order_acq_rel);
+  });
+  assert(panic_after_calls.load(std::memory_order_acquire) == 1 && panic_after_val == "cpp-before-panic");
 
   DirectCounterDirectClient counter;
   assert(counter.increment(5) == 5);

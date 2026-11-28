@@ -64,6 +64,14 @@ impl DirectMathHybrid for MathImpl {
         seed: u64,
         done: impl FnOnce(Result<String, NveModStatus>) + Send + 'static,
     ) {
+        if seed == 999_001 {
+            let _keep = done;
+            panic!("swift panic before done");
+        }
+        if seed == 999_002 {
+            done(Ok("swift-before-panic".to_owned()));
+            panic!("swift panic after done");
+        }
         std::thread::spawn(move || { done(Ok(format!("seed={seed}"))); });
     }
 }
@@ -103,6 +111,7 @@ direct_services::export_direct_counter_direct!(CounterImpl);
 struct EventCapture {
     theme_events: Vec<(SurfaceToken, ThemeSnapshot, bool)>,
     clip_events: Vec<(SurfaceToken, u64)>,
+    clip_text_events: Vec<Option<String>>,
 }
 
 unsafe extern "C" fn capture_event_sink(
@@ -131,6 +140,15 @@ unsafe extern "C" fn capture_event_sink(
     {
         if let Ok(ev) = decode_clipboard_on_changed(bytes) {
             g.clip_events.push((target, ev.sequence));
+            return 0;
+        }
+        return NveModStatus::Codec.as_i32();
+    }
+    if service_id == direct_services::NVE_MOD_CLIPBOARD_SERVICE_ID
+        && event_id == direct_services::NVE_MOD_CLIPBOARD_EVENT_ON_TEXT_CHANGED
+    {
+        if let Ok(ev) = direct_services::decode_clipboard_on_text_changed(bytes) {
+            g.clip_text_events.push(ev.text);
             return 0;
         }
         return NveModStatus::Codec.as_i32();
@@ -219,6 +237,10 @@ pub unsafe extern "C" fn nve_test_rust_calls_swift_hosts(
     assert!(g.theme_events[0].2);
     assert_eq!(g.clip_events.len(), 1);
     assert_eq!(g.clip_events[0].1, 77);
+    assert_eq!(
+        g.clip_text_events,
+        vec![None, Some(String::new()), Some("swift-opt".to_owned())]
+    );
     0
 }
 "#;
@@ -317,6 +339,9 @@ let pushEventsFromSwift: @convention(c) (NveDirectEventSink) -> Void = { sink in
     )
     check(SystemThemeHostRegistration.emitOnThemeChanged(sink: sink, target: target, snapshot: snap) == ModStatus.ok.rawValue, "emitOnThemeChanged")
     check(ClipboardHostRegistration.emitOnChanged(sink: sink, target: target, sequence: 77) == ModStatus.ok.rawValue, "emitOnChanged")
+    check(ClipboardHostRegistration.emitOnTextChanged(sink: sink, target: target, text: nil) == ModStatus.ok.rawValue, "emitOnTextChanged nil")
+    check(ClipboardHostRegistration.emitOnTextChanged(sink: sink, target: target, text: "") == ModStatus.ok.rawValue, "emitOnTextChanged empty")
+    check(ClipboardHostRegistration.emitOnTextChanged(sink: sink, target: target, text: "swift-opt") == ModStatus.ok.rawValue, "emitOnTextChanged str")
 }
 
 // 1. Swift 6 -> Rust (`impl = "rust"` stateless & stateful).
@@ -355,6 +380,23 @@ math.computeAsync(requestId: 1, seed: 808) { res in
 }
 check(sem.wait(timeout: .now() + 5) == .success, "computeAsync timeout")
 check(asyncGot == "seed=808", "computeAsync value")
+
+// Panic-in-async before and after `done`: must invoke completion once with zero double-release under ASan.
+nonisolated(unsafe) var panicBeforeCount = 0
+nonisolated(unsafe) var panicBeforeErr: DirectError? = nil
+math.computeAsync(requestId: 2, seed: 999_001) { res in
+    panicBeforeCount += 1
+    if case .failure(let e) = res { panicBeforeErr = e }
+}
+check(panicBeforeCount == 1 && panicBeforeErr == .status(ModStatus.internalError.rawValue), "panic before done")
+
+nonisolated(unsafe) var panicAfterCount = 0
+nonisolated(unsafe) var panicAfterVal = ""
+math.computeAsync(requestId: 3, seed: 999_002) { res in
+    panicAfterCount += 1
+    if case .success(let v) = res { panicAfterVal = v }
+}
+check(panicAfterCount == 1 && panicAfterVal == "swift-before-panic", "panic after done")
 
 let counter = try DirectCounterDirectClient()
 check(try counter.increment(delta: 5) == 5, "inc 5")

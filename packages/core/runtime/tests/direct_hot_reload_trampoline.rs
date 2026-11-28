@@ -182,8 +182,10 @@ pub struct NveDirectHostEnv {
 #[repr(C)]
 pub struct NveDirectHostApi {
     pub bind_direct_host: unsafe extern "C" fn(*mut c_void, *const NveDirectHostEnv),
-    pub dispatch_direct_completion: unsafe extern "C" fn(*mut c_void, u64, i32, NveBufferSlice) -> u32,
-    pub dispatch_direct_event: unsafe extern "C" fn(*mut c_void, u32, u32, u32, NveBufferSlice) -> u32,
+    pub dispatch_direct_completion:
+        unsafe extern "C" fn(*mut c_void, u64, i32, *const u8, usize) -> u32,
+    pub dispatch_direct_event:
+        unsafe extern "C" fn(*mut c_void, u32, u32, u32, *const u8, usize) -> u32,
 }
 
 struct App {
@@ -216,6 +218,11 @@ unsafe extern "C" fn bind_direct_host(h: *mut c_void, env_ptr: *const NveDirectH
         return;
     }
     let env = unsafe { *env_ptr };
+    assert_eq!(env.abi_version, 1, "NveDirectHostEnv abi_version mismatch");
+    assert!(
+        (env.struct_size as usize) >= core::mem::size_of::<NveDirectHostEnv>(),
+        "NveDirectHostEnv struct_size too small"
+    );
     let Some(get_ops) = env.get_host_ops else { return };
     let raw = unsafe {
         get_ops(env.env_ctx, TEST_SERVICE_ID, TEST_SCHEMA_HASH, core::mem::size_of::<MockAsyncHostOps>())
@@ -239,6 +246,22 @@ unsafe extern "C" fn bind_direct_host(h: *mut c_void, env_ptr: *const NveDirectH
             let rc = unsafe { ((*ops).start_async)((*ops).host_ctx, env.surface, req_id, done_fn, std::ptr::null_mut()) };
             assert_eq!(rc, 0);
         }
+    } else if GEN_NUM == 2 {
+        let alloc = env.alloc_async_slot.expect("alloc_async_slot");
+        let done_fn = env.async_done.expect("async_done");
+        let local_id = 99u64;
+        let req_id = unsafe {
+            alloc(env.env_ctx, env.surface, local_id, Some((*ops).cancel), (*ops).host_ctx)
+        };
+        assert!(req_id != 0, "gen2 alloc_async_slot returned 0");
+        let ops_copy = ops;
+        app.local_closures.push((local_id, Box::new(move |st, bytes| {
+            assert_eq!(st, 0);
+            assert_eq!(bytes, b"gen2-live");
+            unsafe { ((*ops_copy).report_completion_received)((*ops_copy).host_ctx, GEN_NUM, local_id) };
+        })));
+        let rc = unsafe { ((*ops).start_async)((*ops).host_ctx, env.surface, req_id, done_fn, std::ptr::null_mut()) };
+        assert_eq!(rc, 0);
     }
 }
 
@@ -246,10 +269,15 @@ unsafe extern "C" fn dispatch_direct_completion(
     h: *mut c_void,
     local_req_id: u64,
     status: i32,
-    payload: NveBufferSlice,
+    ptr: *const u8,
+    len: usize,
 ) -> u32 {
     let app = unsafe { &mut *h.cast::<App>() };
-    let bytes = if payload.len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(payload.ptr, payload.len) } };
+    let bytes = if len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr, len) }
+    };
     if let Some(pos) = app.local_closures.iter().position(|(id, _)| *id == local_req_id) {
         let (_, cb) = app.local_closures.swap_remove(pos);
         cb(status, bytes);
@@ -266,11 +294,12 @@ unsafe extern "C" fn dispatch_direct_event(
     service_id: u32,
     event_id: u32,
     _flags: u32,
-    payload: NveBufferSlice,
+    ptr: *const u8,
+    len: usize,
 ) -> u32 {
     let app = unsafe { &mut *h.cast::<App>() };
-    if service_id == TEST_SERVICE_ID && event_id == 1 && payload.len >= 4 {
-        let bytes = unsafe { std::slice::from_raw_parts(payload.ptr, payload.len) };
+    if service_id == TEST_SERVICE_ID && event_id == 1 && len >= 4 && !ptr.is_null() {
+        let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
         let val = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
         if let Some(ops) = app.ops {
             unsafe { ((*ops).report_event_received)((*ops).host_ctx, GEN_NUM, val) };
@@ -465,6 +494,33 @@ fn tier2_hot_reload_cancels_16_mid_flight_async_before_dlclose_and_replays_retai
         host_state.gen2_completions.load(Ordering::SeqCst),
         0,
         "stale Gen1 completions must NEVER be delivered to Gen2"
+    );
+
+    // Complete Gen2's own live async slot and verify exact payload delivery through (ptr, len) ABI!
+    let gen2_req = host_state
+        .started
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|&&(tok, _, _, _)| tok == gen2_token)
+        .copied()
+        .expect("Gen2 must have started its own async op");
+    let live_payload = b"gen2-live";
+    // SAFETY: `gen2_req.2` is the non-reloaded `nve_runtime_direct_async_done` symbol.
+    unsafe {
+        (gen2_req.2)(
+            gen2_req.3,
+            gen2_req.1,
+            NveModStatus::Ok.as_i32(),
+            live_payload.as_ptr(),
+            live_payload.len(),
+        );
+    }
+    let _ = rt.tick(0.016);
+    assert_eq!(
+        host_state.gen2_completions.load(Ordering::SeqCst),
+        1,
+        "Gen2 must receive its own live async completion with exact payload"
     );
 
     // Drop SurfaceRuntime WHILE background threads hammer late async_done and event_emit -> 0 UAF!

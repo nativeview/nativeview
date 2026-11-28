@@ -282,12 +282,12 @@ fn emit_kotlin_direct_host(
     writeln!(out, "    @Volatile private var nativePtr: Long = 0L");
     writeln!(out);
     writeln!(out, "    internal fun attachNative(ptr: Long) {{ this.nativePtr = ptr }}");
-    writeln!(out, "    val opsPointer: Long get() {{ val _p = this.nativePtr; return if (_p == 0L) 0L else {pascal}HostBridge.nativeOpsPtr(_p) }}");
-    writeln!(out, "    fun registerWith(regFnPtr: Long, unregFnPtr: Long = 0L): Int = {pascal}HostBridge.nativeRegisterHost(regFnPtr, unregFnPtr, this.nativePtr)");
+    writeln!(out, "    val opsPointer: Long get() {{ val _p = this.nativePtr; return if (_p == 0L) 0L else {pascal}HostBridge._opsPtr(_p) }}");
+    writeln!(out, "    fun registerWith(regFnPtr: Long, unregFnPtr: Long = 0L): Int = {pascal}HostBridge._registerHost(regFnPtr, unregFnPtr, this.nativePtr)");
     writeln!(out);
     writeln!(out, "    override fun close() {{");
     writeln!(out, "        val _p = synchronized(this) {{ val cur = this.nativePtr; this.nativePtr = 0L; cur }}");
-    writeln!(out, "        if (_p != 0L) {pascal}HostBridge.nativeDestroyHost(_p)");
+    writeln!(out, "        if (_p != 0L) {pascal}HostBridge._destroyHost(_p)");
     writeln!(out, "    }}");
     writeln!(out);
 
@@ -295,6 +295,7 @@ fn emit_kotlin_direct_host(
         emit_kotlin_host_dispatch_method(out, pascal, method, spec);
     }
     if has_async {
+        writeln!(out, "    @JvmName(\"_nveDispatchCancel\")");
         writeln!(out, "    internal fun _nveDispatchCancel(surfaceToken: Long, requestId: Long) {{");
         writeln!(out, "        try {{ impl.cancel(surfaceToken, requestId) }} catch (_: Throwable) {{}}");
         writeln!(out, "    }}");
@@ -317,15 +318,21 @@ fn emit_kotlin_direct_host(
     for ev in &m.events {
         emit_kotlin_host_event_fn(out, pascal, ev, spec);
     }
-    writeln!(out, "    @JvmStatic internal external fun nativeCreateHost(reg: {pascal}HostRegistration): Long");
-    writeln!(out, "    @JvmStatic internal external fun nativeOpsPtr(bridgePtr: Long): Long");
-    writeln!(out, "    @JvmStatic internal external fun nativeRegisterHost(regFnPtr: Long, unregFnPtr: Long, bridgePtr: Long): Int");
-    writeln!(out, "    @JvmStatic internal external fun nativeDestroyHost(bridgePtr: Long)");
+    writeln!(out, "    internal fun _opsPtr(bridgePtr: Long): Long = nativeOpsPtr(bridgePtr)");
+    writeln!(out, "    internal fun _registerHost(regFnPtr: Long, unregFnPtr: Long, bridgePtr: Long): Int = nativeRegisterHost(regFnPtr, unregFnPtr, bridgePtr)");
+    writeln!(out, "    internal fun _destroyHost(bridgePtr: Long) = nativeDestroyHost(bridgePtr)");
     if has_async {
-        writeln!(out, "    @JvmStatic internal external fun nativeCompleteAsync(bridgePtr: Long, requestId: Long, status: Int, payload: ByteArray?)");
+        writeln!(out, "    internal fun _completeAsync(bridgePtr: Long, requestId: Long, status: Int, payload: ByteArray?) = nativeCompleteAsync(bridgePtr, requestId, status, payload)");
+    }
+    writeln!(out, "    @JvmStatic private external fun nativeCreateHost(reg: {pascal}HostRegistration): Long");
+    writeln!(out, "    @JvmStatic private external fun nativeOpsPtr(bridgePtr: Long): Long");
+    writeln!(out, "    @JvmStatic private external fun nativeRegisterHost(regFnPtr: Long, unregFnPtr: Long, bridgePtr: Long): Int");
+    writeln!(out, "    @JvmStatic private external fun nativeDestroyHost(bridgePtr: Long)");
+    if has_async {
+        writeln!(out, "    @JvmStatic private external fun nativeCompleteAsync(bridgePtr: Long, requestId: Long, status: Int, payload: ByteArray?)");
     }
     if !m.events.is_empty() {
-        writeln!(out, "    @JvmStatic internal external fun nativeEmitEvent(sinkFnPtr: Long, sinkCtxPtr: Long, targetToken: Long, eventId: Int, retained: Boolean, payload: ByteArray): Int");
+        writeln!(out, "    @JvmStatic private external fun nativeEmitEvent(sinkFnPtr: Long, sinkCtxPtr: Long, targetToken: Long, eventId: Int, retained: Boolean, payload: ByteArray): Int");
     }
     writeln!(out, "}}");
     writeln!(out);
@@ -348,6 +355,7 @@ fn emit_kotlin_host_dispatch_method(
         params.push(format!("_nveA{idx}: {}", kt_direct_host_param_type(&p.ty, spec)));
     }
     let ret_kt = if method.is_async { "Int" } else { "ByteArray" };
+    writeln!(out, "    @JvmName(\"{disp}\")");
     writeln!(out, "    internal fun {disp}({}): {ret_kt} {{", params.join(", "));
     if !method.is_async {
         writeln!(out, "        val _nveW = WireCodec.Writer()");
@@ -397,18 +405,18 @@ fn emit_kotlin_host_dispatch_method(
         let ok_kt = kotlin_type(ret.ok_hybrid_type(method));
         if ok_kt == "Unit" {
             writeln!(out, "            val _nveCb: (Int) -> Unit = {{ _st ->");
-            writeln!(out, "                {pascal}HostBridge.nativeCompleteAsync(this.nativePtr, requestId, _st, null)");
+            writeln!(out, "                {pascal}HostBridge._completeAsync(this.nativePtr, requestId, _st, null)");
             writeln!(out, "            }}");
         } else {
             let nullable_ok = if ok_kt.ends_with('?') { ok_kt } else { format!("{ok_kt}?") };
             writeln!(out, "            val _nveCb: (Int, {nullable_ok}) -> Unit = {{ _st, _val ->");
             writeln!(out, "                if (_st < 0) {{");
-            writeln!(out, "                    {pascal}HostBridge.nativeCompleteAsync(this.nativePtr, requestId, _st, null)");
+            writeln!(out, "                    {pascal}HostBridge._completeAsync(this.nativePtr, requestId, _st, null)");
             writeln!(out, "                }} else if (_val == null) {{");
-            writeln!(out, "                    {pascal}HostBridge.nativeCompleteAsync(this.nativePtr, requestId, WireCodec.ModStatus.OK_NONE.code, null)");
+            writeln!(out, "                    {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.OK_NONE.code, null)");
             writeln!(out, "                }} else {{");
             emit_kotlin_ok_bytes(out, "                    ", "_val", &ret.ok, spec, "_nvePay");
-            writeln!(out, "                    {pascal}HostBridge.nativeCompleteAsync(this.nativePtr, requestId, WireCodec.ModStatus.OK.code, _nvePay)");
+            writeln!(out, "                    {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.OK.code, _nvePay)");
             writeln!(out, "                }}");
             writeln!(out, "            }}");
         }

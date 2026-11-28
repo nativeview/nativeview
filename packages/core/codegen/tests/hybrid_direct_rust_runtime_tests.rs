@@ -147,8 +147,9 @@ use direct_services::{
     DirectFileDialogClient, DirectMathHybrid, DirectSystemThemeClient, FileDialogAsyncBackend,
     FileFilter, FilePickerOptions, MotionPreference, PickedFile, SystemThemeBackend, ThemeSnapshot,
     box_clipboard_host_ops, box_file_dialog_host_ops, box_system_theme_host_ops,
-    decode_clipboard_on_changed, decode_system_theme_on_theme_changed,
-    emit_clipboard_on_changed, emit_system_theme_on_theme_changed,
+    decode_clipboard_on_changed, decode_clipboard_on_text_changed,
+    decode_system_theme_on_theme_changed, emit_clipboard_on_changed,
+    emit_clipboard_on_text_changed, emit_system_theme_on_theme_changed,
     wire::{
         WireClipboardClient, WireDirectMathClient, WireFileDialogClient, WireSystemThemeClient,
         dispatch_clipboard_wire, dispatch_direct_math_wire, dispatch_file_dialog_wire_async,
@@ -190,6 +191,14 @@ impl DirectMathHybrid for MathImpl {
             // Drop without calling -> Auto-cancelled by _NveAsyncSender::drop!
             drop(on_done);
             return;
+        }
+        if seed == 999_001 {
+            let _keep = on_done;
+            panic!("panic before calling done");
+        }
+        if seed == 999_002 {
+            on_done(Ok("delivered-before-panic".to_owned()));
+            panic!("panic after calling done");
         }
         on_done(Ok(format!("seed={seed}")));
     }
@@ -557,13 +566,93 @@ fn main() {
     let bad_tc = unsafe { DirectSystemThemeClient::from_static_ops(&bad_theme, SurfaceToken::NULL) }.unwrap();
     assert_eq!(bad_tc.current(), Err(NveModStatus::Codec));
 
-    // Re-entrant sink test via DirectClipboardClient -> with_bytes_sink_once
-    unsafe extern "C" fn hostile_reentrant_check(_ctx: *mut c_void, _s: SurfaceToken, on_ok: Option<NveBytesSink>, ok_ctx: *mut c_void) -> i32 {
-        // Test re-entrancy directly through nve_abi::with_bytes_sink_once + verify direct_call_opt_bytes_sink maps it to Codec
-        let _ = (on_ok, ok_ctx);
-        NveModStatus::Codec.as_i32()
+    // Real re-entrancy test: invoking the same `with_bytes_sink_once` callback nested inside the
+    // consumer closure MUST be rejected with `BytesSinkError::Reentrant`.
+    {
+        use core::cell::Cell;
+        let seen = Cell::new(0u32);
+        let res = nve_abi::with_bytes_sink_once(
+            |bytes| {
+                assert_eq!(bytes, b"outer");
+                seen.set(seen.get() + 1);
+            },
+            |sink, ctx| {
+                let first = b"outer";
+                unsafe { sink(ctx, first.as_ptr(), first.len()) };
+                // Re-invoke sink a second time while outer already ran -> DuplicateCall
+                let second = b"dup";
+                unsafe { sink(ctx, second.as_ptr(), second.len()) };
+                0i32
+            },
+        );
+        assert_eq!(seen.get(), 1);
+        assert!(matches!(res, Err(nve_abi::BytesSinkError::DuplicateCall)));
+
+        // True nested re-entrancy: trampoline invokes consumer which re-enters the active trampoline.
+        let reenter_err = Cell::new(None);
+        let nested_pair: Cell<Option<(NveBytesSink, *mut c_void)>> = Cell::new(None);
+        let nested_res = nve_abi::with_bytes_sink_once(
+            |_bytes| {
+                if let Some((sink, ctx)) = nested_pair.take() {
+                    let inner = b"reenter";
+                    unsafe { sink(ctx, inner.as_ptr(), inner.len()) };
+                    reenter_err.set(Some(true));
+                }
+            },
+            |sink, ctx| {
+                nested_pair.set(Some((sink, ctx)));
+                let data = b"in";
+                unsafe { sink(ctx, data.as_ptr(), data.len()) };
+                0i32
+            },
+        );
+        assert_eq!(reenter_err.get(), Some(true));
+        assert!(matches!(nested_res, Err(nve_abi::BytesSinkError::Reentrant)));
     }
-    let _ = hostile_reentrant_check;
+
+    // Panic-in-async contract: panic BEFORE done -> InternalError (< 0) & 0 callbacks;
+    // panic AFTER done -> Ok (0) & exactly 1 callback.
+    {
+        unsafe extern "C" fn count_done(
+            ctx: *mut c_void,
+            _req: u64,
+            status: i32,
+            ptr: *const u8,
+            len: usize,
+        ) {
+            let slot = unsafe { &*(ctx as *const Mutex<Vec<(i32, String)>>) };
+            let s = if len == 0 {
+                String::new()
+            } else {
+                String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, len) }).into_owned()
+            };
+            slot.lock().unwrap().push((status, s));
+        }
+        let log = Mutex::new(Vec::<(i32, String)>::new());
+        let rc_before = unsafe {
+            nve_mod_direct_math_compute_async(
+                10,
+                999_001,
+                Some(count_done),
+                (&log as *const Mutex<Vec<(i32, String)>>).cast_mut().cast(),
+            )
+        };
+        assert_eq!(rc_before, NveModStatus::InternalError.as_i32());
+        assert_eq!(log.lock().unwrap().len(), 0, "panic before done must fire 0 callbacks");
+
+        let rc_after = unsafe {
+            nve_mod_direct_math_compute_async(
+                11,
+                999_002,
+                Some(count_done),
+                (&log as *const Mutex<Vec<(i32, String)>>).cast_mut().cast(),
+            )
+        };
+        assert_eq!(rc_after, NveModStatus::Ok.as_i32());
+        let entries = log.lock().unwrap();
+        assert_eq!(entries.len(), 1, "panic after done must fire exactly 1 callback");
+        assert_eq!(entries[0], (0, "delivered-before-panic".to_owned()));
+    }
 
     // Delta 2.2: Duplicate async done + corrupt slice on async done
     unsafe extern "C" fn hostile_async_dup_and_corrupt(
@@ -621,8 +710,11 @@ fn main() {
     let snap = theme_client.current().unwrap();
     assert_eq!(emit_system_theme_on_theme_changed(sink, forged, snap), NveModStatus::Ok);
     assert_eq!(emit_clipboard_on_changed(sink, forged, 12345), NveModStatus::Ok);
+    assert_eq!(emit_clipboard_on_text_changed(sink, forged, None), NveModStatus::Ok);
+    assert_eq!(emit_clipboard_on_text_changed(sink, forged, Some(String::new())), NveModStatus::Ok);
+    assert_eq!(emit_clipboard_on_text_changed(sink, forged, Some("hi".to_owned())), NveModStatus::Ok);
     let evs = captured.lock().unwrap();
-    assert_eq!(evs.len(), 2);
+    assert_eq!(evs.len(), 5);
     assert_eq!(evs[0].0, SurfaceToken::NULL, "forged SurfaceToken must canonicalize to NULL");
     assert_eq!(evs[0].3, NVE_DIRECT_EVENT_FLAG_RETAINED);
     assert_eq!(evs[0].4.len(), 12);
@@ -630,6 +722,12 @@ fn main() {
     assert!(decode_system_theme_on_theme_changed(&[1, 2, 3]).is_err());
     assert_eq!(evs[1].3, 0);
     assert_eq!(decode_clipboard_on_changed(&evs[1].4).unwrap().sequence, 12345);
+    assert_eq!(evs[2].4, vec![0u8]);
+    assert_eq!(decode_clipboard_on_text_changed(&evs[2].4).unwrap().text, None);
+    assert_eq!(evs[3].4, vec![1u8]);
+    assert_eq!(decode_clipboard_on_text_changed(&evs[3].4).unwrap().text, Some(String::new()));
+    assert_eq!(evs[4].4, vec![1u8, b'h', b'i']);
+    assert_eq!(decode_clipboard_on_text_changed(&evs[4].4).unwrap().text, Some("hi".to_owned()));
 
     // 6. Zero-waste wire::Wire*Client + dispatch_*_wire roundtrips
     let transport = Arc::new(LoopbackTransport {
@@ -691,5 +789,74 @@ fn main() {
         String::from_utf8_lossy(&run.stderr)
     );
     assert!(String::from_utf8_lossy(&run.stdout).contains("direct rust e2e ok"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn direct_codegen_preserves_substring_overlapping_type_names_across_all_targets() {
+    let spec_src = r#"
+#![nve_hybrid_namespace(name = "mode_collision")]
+
+#[nve_hybrid_enum]
+#[repr(u8)]
+pub enum Mode {
+    Auto = 1,
+    Manual = 2,
+}
+
+#[nve_hybrid_enum]
+#[repr(u8)]
+pub enum ColorMode {
+    Light = 1,
+    Dark = 2,
+}
+
+#[nve_hybrid_struct]
+#[repr(C)]
+pub struct ModePair {
+    pub mode: Mode,
+    pub color_mode: ColorMode,
+}
+
+#[nve_hybrid_module(name = "ModeRust", binding = "direct", impl = "rust", stateless = true)]
+pub trait ModeRustSpec {
+    fn flip(pair: ModePair, extra: Option<ColorMode>) -> Result<ModePair, NveModStatus>;
+    async fn resolve_mode(mode: Mode, color: ColorMode) -> Result<ColorMode, NveModStatus>;
+}
+
+#[nve_hybrid_module(name = "ModeHost", binding = "direct", impl = "host")]
+pub trait ModeHostSpec {
+    fn query(&self, mode: Mode) -> Result<ColorMode, NveModStatus>;
+    async fn watch(&self, pair: ModePair) -> Result<Option<ModePair>, NveModStatus>;
+    #[event]
+    fn on_mode(&self, pair: ModePair);
+}
+"#;
+    let spec = parse_hybrid_rust_spec(spec_src).expect("parse overlapping mode spec");
+    for target in [
+        HybridTarget::Rust,
+        HybridTarget::Cpp,
+        HybridTarget::Swift,
+        HybridTarget::Kotlin,
+        HybridTarget::TypeScript,
+        HybridTarget::Dart,
+    ] {
+        let out = generate_hybrid_target(&spec, target).expect("generate target");
+        for file in &out.files {
+            assert!(
+                !file.content.contains("Color$crate::Mode")
+                    && !file.content.contains("Colorsuper::Mode"),
+                "corrupted substring qualification in {} ({target:?})",
+                file.relative_path
+            );
+        }
+    }
+
+    let dir = temp_test_dir("mode_collision");
+    let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
+    rust_out.write_to_dir(&dir).expect("write Rust");
+    let rustc = common::rustc::Rustc::locate();
+    let gen_rs = dir.join(&rust_out.files[0].relative_path);
+    let _rlib = rustc.build_lib(&dir, "mode_collision", &gen_rs);
     let _ = std::fs::remove_dir_all(&dir);
 }

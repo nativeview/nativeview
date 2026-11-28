@@ -1,9 +1,12 @@
 //! Criterion benchmark comparing all 4 hybrid capability dispatch tiers across 5 realistic
 //! operations (`clear`, `set_preferred_scheme(Dark)`, `write_text("hello")`, `current()` 12-byte
-//! POD struct, and `read_text()`):
+//! POD struct, and `read_text()` returning owned `Option<String>`):
 //! 1. **Direct Rust (`ServiceHandle<dyn Backend>`)** — single-binary lock-free `ServiceSlots`
-//! 2. **Direct C-ABI (`NveMod*HostOps`)** — cross-language/hot-reload flat C fn pointers + `NveBytesSink`
-//! 3. **Zero-Waste `wire` (`ByteTransport`)** — positional `nve-codec` (`&[]`, `[u8; 1]`, raw `&[u8]`, `[u8; 12]`)
+//! 2. **Direct C-ABI (REAL generated `Direct*Client` + `box_*_host_ops`)** — compiled `-C opt-level=3`
+//!    from `direct_services.nve.rs` with full `catch_unwind`, `DirectOpsHeader`, `sink_bytes`, and
+//!    enum/bool validation!
+//! 3. **Zero-Waste `wire` (REAL generated `wire::Wire*Client` + `dispatch_*_wire`)** — compiled
+//!    `-C opt-level=3` from `direct_services.nve.rs` over `ByteTransport`!
 //! 4. **Legacy `NveBinValue` / `NveHostCallbacks`** — framed `BinWriter` + `BinValueView` + `NveHostCallbacks::invoke`
 
 #[cfg(target_arch = "wasm32")]
@@ -11,28 +14,24 @@ fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use core::ffi::c_void;
-    use core::mem::size_of;
+    use core::ffi::{c_char, c_int, c_void};
+    use std::ffi::CString;
     use std::hint::black_box;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
     use std::sync::Arc;
+    use std::time::{Duration, Instant, SystemTime};
 
     use criterion::{Criterion, criterion_group};
-    use nve_abi::codec::{
-        ByteReader, ByteSink, ByteTransport, CodecError, SliceWriter, TransportDoneFn,
-        TransportError, call_sync_decode, with_stack_writer,
-    };
-    use nve_abi::{
-        BinValueView, BinWriter, DirectOpsHeader, InterfaceId, NveBufferSlice, NveBytesSink,
-        NveHostCallbacks, NveHostStatus, NveModStatus, SurfaceId, SurfaceToken,
-        direct_call_opt_bytes_sink, direct_check_status, invoke_bytes_sink,
-        NVE_DIRECT_ABI_VERSION,
-    };
+    use nve_abi::{BinValueView, BinWriter, NveBufferSlice, NveHostCallbacks, NveHostStatus, NveModStatus};
+    use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
     use nve_host_services::{
         SLOT_CLIPBOARD, ServiceHandle, ServiceSlot, ServiceSlotId, ServiceSlots,
     };
 
+    const DIRECT_SERVICES_SPEC: &str = include_str!("../tests/fixtures/direct_services.nve.rs");
+
     const SVC_ID: u32 = 0x10BB_0001;
-    const SCHEMA_HASH: u64 = 0x1234_5678_9ABC_DEF0;
     const METHOD_CLEAR: u32 = 1;
     const METHOD_SET_SCHEME: u32 = 2;
     const METHOD_WRITE_TEXT: u32 = 3;
@@ -62,7 +61,7 @@ mod native {
         fn set_preferred_scheme(&self, scheme: ColorScheme) -> Result<(), NveModStatus>;
         fn write_text(&self, text: &str) -> Result<(), NveModStatus>;
         fn current(&self) -> Result<ThemeSnapshot, NveModStatus>;
-        fn read_text(&self) -> Result<Option<&str>, NveModStatus>;
+        fn read_text(&self) -> Result<Option<String>, NveModStatus>;
     }
 
     impl ServiceSlot for dyn BenchBackend {
@@ -95,181 +94,452 @@ mod native {
             Ok(black_box(self.snap))
         }
         #[inline(never)]
-        fn read_text(&self) -> Result<Option<&str>, NveModStatus> {
-            Ok(Some(black_box(self.text)))
+        fn read_text(&self) -> Result<Option<String>, NveModStatus> {
+            Ok(Some(black_box(self.text).to_owned()))
         }
     }
 
-    // ---- Tier 1b: Direct C-ABI `NveMod*HostOps` ----
-    #[repr(C)]
-    struct DirectHostOps {
-        header: DirectOpsHeader,
-        host_ctx: *mut c_void,
-        clear: unsafe extern "C" fn(*mut c_void, SurfaceToken) -> i32,
-        set_scheme: unsafe extern "C" fn(*mut c_void, SurfaceToken, u8) -> i32,
-        write_text: unsafe extern "C" fn(*mut c_void, SurfaceToken, *const u8, usize) -> i32,
-        current: unsafe extern "C" fn(*mut c_void, SurfaceToken, *mut ThemeSnapshot) -> i32,
-        read_text: unsafe extern "C" fn(*mut c_void, SurfaceToken, NveBytesSink, *mut c_void) -> i32,
-    }
+    // ---- Real compiled generated Direct + Wire benchmark harness (`cdylib` at `-C opt-level=3`) ----
+    const GENERATED_BENCH_CDYLIB_SRC: &str = r#"
+use core::ffi::c_void;
+use std::hint::black_box;
+use std::sync::Arc;
+use std::time::Instant;
 
-    unsafe extern "C" fn ops_clear(ctx: *mut c_void, _: SurfaceToken) -> i32 {
-        // SAFETY: `ctx` points to the live `MemBackend` owned by `bench_direct_ffi`.
-        let b = unsafe { &*ctx.cast::<MemBackend>() };
-        match b.clear() {
-            Ok(()) => 0,
-            Err(e) => e.as_i32(),
-        }
-    }
+use direct_services::{
+    ClipboardBackend, ColorScheme, DirectClipboardClient, DirectSystemThemeClient,
+    MotionPreference, NveModClipboardHostOps, NveModSystemThemeHostOps, SystemThemeBackend,
+    ThemeSnapshot, box_clipboard_host_ops, box_system_theme_host_ops,
+    wire::{
+        WireClipboardClient, WireSystemThemeClient, dispatch_clipboard_wire,
+        dispatch_system_theme_wire,
+    },
+};
+use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nve_abi::{NveModStatus, OwnedHostOps, SurfaceId, SurfaceToken};
 
-    unsafe extern "C" fn ops_set_scheme(ctx: *mut c_void, _: SurfaceToken, scheme: u8) -> i32 {
-        // SAFETY: `ctx` points to the live `MemBackend` owned by `bench_direct_ffi`.
-        let b = unsafe { &*ctx.cast::<MemBackend>() };
-        let s = match scheme {
-            1 => ColorScheme::Light,
-            2 => ColorScheme::Dark,
-            _ => return NveModStatus::InvalidArg.as_i32(),
-        };
-        match b.set_preferred_scheme(s) {
-            Ok(()) => 0,
-            Err(e) => e.as_i32(),
-        }
+struct BenchTheme {
+    snap: ThemeSnapshot,
+}
+impl SystemThemeBackend for BenchTheme {
+    #[inline(never)]
+    fn current(&self) -> Result<ThemeSnapshot, NveModStatus> {
+        Ok(black_box(self.snap))
     }
+    #[inline(never)]
+    fn set_preferred_scheme(&self, scheme: ColorScheme) -> Result<(), NveModStatus> {
+        black_box(scheme as u8);
+        Ok(())
+    }
+}
 
-    unsafe extern "C" fn ops_write_text(
-        ctx: *mut c_void,
-        _: SurfaceToken,
-        ptr: *const u8,
-        len: usize,
-    ) -> i32 {
-        // SAFETY: `ctx` points to the live `MemBackend` owned by `bench_direct_ffi`.
-        let b = unsafe { &*ctx.cast::<MemBackend>() };
-        let bytes = if len == 0 {
-            &[][..]
+struct BenchClip {
+    text: &'static str,
+}
+impl ClipboardBackend for BenchClip {
+    #[inline(never)]
+    fn read_text(&self) -> Result<Option<String>, NveModStatus> {
+        Ok(Some(black_box(self.text).to_owned()))
+    }
+    #[inline(never)]
+    fn write_text(&self, text: &str) -> Result<(), NveModStatus> {
+        black_box(text.len());
+        Ok(())
+    }
+    #[inline(never)]
+    fn read_bytes(&self, _mime: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
+        Ok(None)
+    }
+    #[inline(never)]
+    fn write_bytes(&self, _mime: &str, data: &[u8]) -> Result<(), NveModStatus> {
+        black_box(data.len());
+        Ok(())
+    }
+    #[inline(never)]
+    fn clear(&self) -> Result<(), NveModStatus> {
+        black_box(self.text.len());
+        Ok(())
+    }
+}
+
+struct GeneratedWireTransport {
+    theme: Arc<BenchTheme>,
+    clip: Arc<BenchClip>,
+}
+
+impl ByteTransport for GeneratedWireTransport {
+    #[inline(never)]
+    fn call_sync(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        req: &[u8],
+        on_reply: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), TransportError> {
+        if service_id == direct_services::NVE_MOD_SYSTEM_THEME_SERVICE_ID.raw() {
+            dispatch_system_theme_wire(self.theme.as_ref(), method_id, req, on_reply)
+        } else if service_id == direct_services::NVE_MOD_CLIPBOARD_SERVICE_ID.raw() {
+            dispatch_clipboard_wire(self.clip.as_ref(), method_id, req, on_reply)
         } else {
-            // SAFETY: caller guarantees `(ptr, len)` is valid for the duration of the call.
-            unsafe { core::slice::from_raw_parts(ptr, len) }
+            Err(TransportError::Unsupported)
+        }
+    }
+
+    fn call_async(&self, _: u32, _: u32, _: &[u8], done: TransportDoneFn) {
+        done(Err(TransportError::Unsupported));
+    }
+}
+
+struct BenchState {
+    _owned_theme: OwnedHostOps<NveModSystemThemeHostOps>,
+    _owned_clip: OwnedHostOps<NveModClipboardHostOps>,
+    direct_theme: DirectSystemThemeClient,
+    direct_clip: DirectClipboardClient,
+    wire_theme: WireSystemThemeClient<Arc<GeneratedWireTransport>>,
+    wire_clip: WireClipboardClient<Arc<GeneratedWireTransport>>,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nve_bench_create() -> *mut c_void {
+    let theme = Arc::new(BenchTheme {
+        snap: ThemeSnapshot {
+            scheme: ColorScheme::Dark,
+            high_contrast: true,
+            motion: MotionPreference::Reduced,
+            pad: 0,
+            accent_rgba: 0x1122_3344,
+            font_scale: 1.5,
+        },
+    });
+    let clip = Arc::new(BenchClip { text: "hello" });
+    let surface = SurfaceToken::new(SurfaceId::new(1, 1), 1);
+    let owned_theme = box_system_theme_host_ops(Arc::clone(&theme));
+    let owned_clip = box_clipboard_host_ops(Arc::clone(&clip));
+    let direct_theme = DirectSystemThemeClient::from_owned_ops(&owned_theme, surface)
+        .expect("direct_theme");
+    let direct_clip = DirectClipboardClient::from_owned_ops(&owned_clip, surface)
+        .expect("direct_clip");
+    let transport = Arc::new(GeneratedWireTransport { theme, clip });
+    let wire_theme = WireSystemThemeClient::new(Arc::clone(&transport));
+    let wire_clip = WireClipboardClient::new(transport);
+    Box::into_raw(Box::new(BenchState {
+        _owned_theme: owned_theme,
+        _owned_clip: owned_clip,
+        direct_theme,
+        direct_clip,
+        wire_theme,
+        wire_clip,
+    }))
+    .cast()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nve_bench_destroy(ptr: *mut c_void) {
+    if !ptr.is_null() {
+        drop(unsafe { Box::from_raw(ptr.cast::<BenchState>()) });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nve_bench_run(ptr: *mut c_void, op: u32, iters: u64) -> u64 {
+    let st = unsafe { &*ptr.cast::<BenchState>() };
+    let start = Instant::now();
+    match op {
+        1 => {
+            let client = black_box(&st.direct_clip);
+            for _ in 0..iters {
+                black_box(client.clear().is_ok());
+            }
+        }
+        2 => {
+            let client = black_box(&st.wire_clip);
+            for _ in 0..iters {
+                black_box(client.clear().is_ok());
+            }
+        }
+        3 => {
+            let client = black_box(&st.direct_theme);
+            for _ in 0..iters {
+                black_box(client.set_preferred_scheme(black_box(ColorScheme::Dark)).is_ok());
+            }
+        }
+        4 => {
+            let client = black_box(&st.wire_theme);
+            for _ in 0..iters {
+                black_box(client.set_preferred_scheme(black_box(ColorScheme::Dark)).is_ok());
+            }
+        }
+        5 => {
+            let client = black_box(&st.direct_clip);
+            for _ in 0..iters {
+                black_box(client.write_text(black_box("hello")).is_ok());
+            }
+        }
+        6 => {
+            let client = black_box(&st.wire_clip);
+            for _ in 0..iters {
+                black_box(client.write_text(black_box("hello")).is_ok());
+            }
+        }
+        7 => {
+            let client = black_box(&st.direct_theme);
+            for _ in 0..iters {
+                black_box(client.current().expect("current"));
+            }
+        }
+        8 => {
+            let client = black_box(&st.wire_theme);
+            for _ in 0..iters {
+                black_box(client.current().expect("current"));
+            }
+        }
+        9 => {
+            let client = black_box(&st.direct_clip);
+            for _ in 0..iters {
+                black_box(client.read_text().expect("read_text").map(|s| s.len()));
+            }
+        }
+        10 => {
+            let client = black_box(&st.wire_clip);
+            for _ in 0..iters {
+                black_box(client.read_text().expect("read_text").map(|s| s.len()));
+            }
+        }
+        _ => {}
+    }
+    start.elapsed().as_nanos() as u64
+}
+"#;
+
+    // ---- Dynamic loader (`dlopen` on Unix, `LoadLibraryA` on Windows) ----
+    #[cfg(unix)]
+    unsafe extern "C" {
+        fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        fn dlclose(handle: *mut c_void) -> c_int;
+    }
+
+    #[cfg(windows)]
+    unsafe extern "system" {
+        fn LoadLibraryA(name: *const c_char) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+        fn FreeLibrary(module: *mut c_void) -> c_int;
+    }
+
+    struct LoadedGeneratedBench {
+        lib: *mut c_void,
+        state: *mut c_void,
+        destroy: unsafe extern "C" fn(*mut c_void),
+        run_fn: unsafe extern "C" fn(*mut c_void, u32, u64) -> u64,
+        temp_dir: PathBuf,
+    }
+
+    impl LoadedGeneratedBench {
+        fn build_and_load() -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "nve_direct_ffi_bench_{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("bench temp dir");
+
+            let spec = parse_hybrid_rust_spec(DIRECT_SERVICES_SPEC).expect("parse direct_services");
+            let out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
+            out.write_to_dir(&dir).expect("write generated Rust");
+
+            let (nve_abi_rlib, dep_dirs) = locate_nve_abi_for_bench();
+            let gen_rs = dir.join(&out.files[0].relative_path);
+            let gen_rlib = dir.join("libdirect_services.rlib");
+            run_rustc(
+                &dir,
+                &nve_abi_rlib,
+                &dep_dirs,
+                &[
+                    "--crate-type=lib",
+                    "--crate-name=direct_services",
+                    "-C",
+                    "opt-level=3",
+                ],
+                &[],
+                &gen_rs,
+                &gen_rlib,
+            );
+
+            let harness_rs = dir.join("bench_cdylib.rs");
+            std::fs::write(&harness_rs, GENERATED_BENCH_CDYLIB_SRC).expect("write bench cdylib");
+            let cdylib = dir.join(format!(
+                "{}nve_direct_bench.{}",
+                std::env::consts::DLL_PREFIX,
+                std::env::consts::DLL_EXTENSION
+            ));
+            run_rustc(
+                &dir,
+                &nve_abi_rlib,
+                &dep_dirs,
+                &["--crate-type=cdylib", "-C", "opt-level=3", "-C", "lto=thin"],
+                &[("direct_services", gen_rlib.as_path())],
+                &harness_rs,
+                &cdylib,
+            );
+
+            let c_path = CString::new(cdylib.to_str().expect("utf8 path")).expect("cstr path");
+            #[cfg(unix)]
+            // SAFETY: `c_path` is a valid NUL-terminated path to the cdylib we just compiled (`RTLD_NOW = 2`).
+            let lib = unsafe { dlopen(c_path.as_ptr(), 2) };
+            #[cfg(windows)]
+            // SAFETY: `c_path` is a valid NUL-terminated path to the DLL we just compiled.
+            let lib = unsafe { LoadLibraryA(c_path.as_ptr()) };
+            assert!(!lib.is_null(), "failed to load compiled generated bench library");
+
+            let load_sym = |name: &str| -> *mut c_void {
+                let cname = CString::new(name).expect("cstr sym");
+                #[cfg(unix)]
+                // SAFETY: `lib` is a live dlopen handle and `cname` is NUL-terminated.
+                let ptr = unsafe { dlsym(lib, cname.as_ptr()) };
+                #[cfg(windows)]
+                // SAFETY: `lib` is a live HMODULE and `cname` is NUL-terminated.
+                let ptr = unsafe { GetProcAddress(lib, cname.as_ptr()) };
+                assert!(!ptr.is_null(), "missing symbol {name}");
+                ptr
+            };
+
+            // SAFETY: Symbols match exact `#[unsafe(no_mangle)] extern "C"` signatures in `GENERATED_BENCH_CDYLIB_SRC`.
+            let create: extern "C" fn() -> *mut c_void =
+                unsafe { core::mem::transmute(load_sym("nve_bench_create")) };
+            // SAFETY: Matches `nve_bench_destroy` signature.
+            let destroy: unsafe extern "C" fn(*mut c_void) =
+                unsafe { core::mem::transmute(load_sym("nve_bench_destroy")) };
+            // SAFETY: Matches `nve_bench_run` signature.
+            let run_fn: unsafe extern "C" fn(*mut c_void, u32, u64) -> u64 =
+                unsafe { core::mem::transmute(load_sym("nve_bench_run")) };
+
+            let state = create();
+            assert!(!state.is_null());
+            Self {
+                lib,
+                state,
+                destroy,
+                run_fn,
+                temp_dir: dir,
+            }
+        }
+
+        fn run(&self, op: u32, iters: u64) -> Duration {
+            // SAFETY: `self.state` is live until `Drop`.
+            let nanos = unsafe { (self.run_fn)(self.state, op, iters) };
+            Duration::from_nanos(nanos)
+        }
+    }
+
+    impl Drop for LoadedGeneratedBench {
+        fn drop(&mut self) {
+            // SAFETY: Destroy state before closing the loaded library.
+            unsafe { (self.destroy)(self.state) };
+            #[cfg(unix)]
+            // SAFETY: `self.lib` is a live handle and no references into it remain.
+            unsafe {
+                dlclose(self.lib);
+            }
+            #[cfg(windows)]
+            // SAFETY: `self.lib` is a live module handle and no references into it remain.
+            unsafe {
+                FreeLibrary(self.lib);
+            }
+            let _ = std::fs::remove_dir_all(&self.temp_dir);
+        }
+    }
+
+    fn locate_nve_abi_for_bench() -> (PathBuf, Vec<PathBuf>) {
+        black_box(nve_abi::NveValue::null());
+        let exe = std::env::current_exe().expect("current_exe");
+        let exe_dir = exe.parent().expect("exe parent");
+        let needle = b"nve_hybrid_free_bytes";
+        let scan = |dir: &Path| -> Vec<(SystemTime, PathBuf)> {
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("libnve_abi-") && n.ends_with(".rlib"))
+                })
+                .filter(|p| {
+                    std::fs::read(p)
+                        .is_ok_and(|b| b.windows(needle.len()).any(|w| w == needle))
+                })
+                .map(|p| {
+                    let mtime = std::fs::metadata(&p)
+                        .and_then(|m| m.modified())
+                        .unwrap_or(SystemTime::UNIX_EPOCH);
+                    (mtime, p)
+                })
+                .collect()
         };
-        let Ok(s) = core::str::from_utf8(bytes) else {
-            return NveModStatus::InvalidArg.as_i32();
-        };
-        match b.write_text(s) {
-            Ok(()) => 0,
-            Err(e) => e.as_i32(),
+        let classic = scan(exe_dir);
+        if let Some((_, best)) = classic.into_iter().max_by_key(|(t, _)| *t) {
+            return (best, vec![exe_dir.to_path_buf()]);
         }
-    }
-
-    unsafe extern "C" fn ops_current(
-        ctx: *mut c_void,
-        _: SurfaceToken,
-        out: *mut ThemeSnapshot,
-    ) -> i32 {
-        // SAFETY: `ctx` points to the live `MemBackend` owned by `bench_direct_ffi`.
-        let b = unsafe { &*ctx.cast::<MemBackend>() };
-        match b.current() {
-            Ok(snap) => {
-                // SAFETY: caller provides a valid, aligned writable `ThemeSnapshot` out-pointer.
-                unsafe { out.write(snap) };
-                0
-            }
-            Err(e) => e.as_i32(),
-        }
-    }
-
-    unsafe extern "C" fn ops_read_text(
-        ctx: *mut c_void,
-        _: SurfaceToken,
-        on_ok: NveBytesSink,
-        ok_ctx: *mut c_void,
-    ) -> i32 {
-        // SAFETY: `ctx` points to the live `MemBackend` owned by `bench_direct_ffi`.
-        let b = unsafe { &*ctx.cast::<MemBackend>() };
-        match b.read_text() {
-            Ok(None) => NveModStatus::OkNone.as_i32(),
-            Ok(Some(s)) => {
-                // SAFETY: `on_ok` and `ok_ctx` come from `direct_call_opt_bytes_sink`.
-                unsafe { invoke_bytes_sink(Some(on_ok), ok_ctx, s.as_bytes()) };
-                0
-            }
-            Err(e) => e.as_i32(),
-        }
-    }
-
-    // ---- Tier 2a: Zero-Waste `ByteTransport` ----
-    struct ZeroWasteTransport<'a>(&'a MemBackend);
-
-    impl ByteTransport for ZeroWasteTransport<'_> {
-        #[inline(never)]
-        fn call_sync(
-            &self,
-            _service_id: u32,
-            method_id: u32,
-            req: &[u8],
-            on_reply: &mut dyn FnMut(&[u8]),
-        ) -> Result<(), TransportError> {
-            match method_id {
-                METHOD_CLEAR => {
-                    if !req.is_empty() {
-                        return Err(TransportError::Codec(CodecError::TrailingBytes(req.len())));
-                    }
-                    self.0.clear().map_err(TransportError::from)?;
-                    on_reply(&[]);
-                    Ok(())
+        let build_root = exe
+            .ancestors()
+            .find(|p| p.file_name().and_then(|n| n.to_str()) == Some("build"))
+            .expect("build ancestor");
+        let mut candidates = Vec::new();
+        let mut dep_dirs = Vec::new();
+        for pkg in std::fs::read_dir(build_root).into_iter().flatten().flatten() {
+            let is_abi = pkg.file_name() == "nve-abi";
+            for hash in std::fs::read_dir(pkg.path()).into_iter().flatten().flatten() {
+                let out = hash.path().join("out");
+                if !out.is_dir() {
+                    continue;
                 }
-                METHOD_SET_SCHEME => {
-                    let mut r = ByteReader::new(req);
-                    let raw = r.read_u8()?;
-                    r.finish()?;
-                    let s = if raw == 1 { ColorScheme::Light } else { ColorScheme::Dark };
-                    self.0.set_preferred_scheme(s).map_err(TransportError::from)?;
-                    on_reply(&[]);
-                    Ok(())
+                if is_abi {
+                    candidates.extend(scan(&out));
                 }
-                METHOD_WRITE_TEXT => {
-                    let s = core::str::from_utf8(req)
-                        .map_err(|_| TransportError::Codec(CodecError::InvalidUtf8))?;
-                    self.0.write_text(s).map_err(TransportError::from)?;
-                    on_reply(&[]);
-                    Ok(())
-                }
-                METHOD_CURRENT => {
-                    if !req.is_empty() {
-                        return Err(TransportError::Codec(CodecError::TrailingBytes(req.len())));
-                    }
-                    let snap = self.0.current().map_err(TransportError::from)?;
-                    let mut buf = [0u8; 12];
-                    let mut w = SliceWriter::new(&mut buf);
-                    w.put_u8(snap.scheme)?;
-                    w.put_u8(snap.high_contrast)?;
-                    w.put_u8(snap.motion)?;
-                    w.put_u8(snap.pad)?;
-                    w.put_u32(snap.accent_rgba)?;
-                    w.put_f32(snap.font_scale)?;
-                    on_reply(w.written());
-                    Ok(())
-                }
-                METHOD_READ_TEXT => {
-                    if !req.is_empty() {
-                        return Err(TransportError::Codec(CodecError::TrailingBytes(req.len())));
-                    }
-                    match self.0.read_text().map_err(TransportError::from)? {
-                        None => on_reply(&[0u8]),
-                        Some(s) => with_stack_writer::<512, _>(
-                            |w| {
-                                w.put_u8(1)?;
-                                w.put_raw(s.as_bytes())
-                            },
-                            |buf| on_reply(buf),
-                        )?,
-                    }
-                    Ok(())
-                }
-                _ => Err(TransportError::Unsupported),
+                dep_dirs.push(out);
             }
         }
+        let (_, best) = candidates
+            .into_iter()
+            .max_by_key(|(t, _)| *t)
+            .expect("wire-enabled libnve_abi-*.rlib");
+        (best, dep_dirs)
+    }
 
-        fn call_async(&self, _: u32, _: u32, _: &[u8], done: TransportDoneFn) {
-            done(Err(TransportError::Unsupported));
+    fn run_rustc(
+        work_dir: &Path,
+        nve_abi_rlib: &Path,
+        dep_dirs: &[PathBuf],
+        args: &[&str],
+        externs: &[(&str, &Path)],
+        src: &Path,
+        out: &Path,
+    ) {
+        let mut cmd = Command::new("rustc");
+        cmd.args(["--edition=2024", "-D", "warnings"]).args(args);
+        for d in dep_dirs {
+            cmd.arg("-L").arg(format!("dependency={}", d.display()));
         }
+        cmd.arg("--extern")
+            .arg(format!("nve_abi={}", nve_abi_rlib.display()));
+        for (name, rlib) in externs {
+            cmd.arg("--extern")
+                .arg(format!("{name}={}", rlib.display()));
+        }
+        let status = cmd
+            .current_dir(work_dir)
+            .arg(src)
+            .arg("-o")
+            .arg(out)
+            .output()
+            .expect("run rustc for bench");
+        assert!(
+            status.status.success(),
+            "bench rustc failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&status.stdout),
+            String::from_utf8_lossy(&status.stderr)
+        );
     }
 
     // ---- Tier 2b: Legacy `NveBinValue` / `NveHostCallbacks` ----
@@ -327,7 +597,7 @@ mod native {
             }
             METHOD_READ_TEXT => {
                 if let Ok(Some(s)) = b.read_text() {
-                    writer.str(s);
+                    writer.str(&s);
                 } else {
                     writer.null();
                 }
@@ -367,16 +637,8 @@ mod native {
         out_len
     }
 
-    #[inline]
-    fn check_empty(reply: &[u8]) -> Result<(), TransportError> {
-        if reply.is_empty() {
-            Ok(())
-        } else {
-            Err(TransportError::Codec(CodecError::TrailingBytes(reply.len())))
-        }
-    }
-
     fn bench_direct_ffi(c: &mut Criterion) {
+        let loaded = LoadedGeneratedBench::build_and_load();
         let backend = Arc::new(MemBackend {
             snap: ThemeSnapshot {
                 scheme: ColorScheme::Dark as u8,
@@ -392,24 +654,6 @@ mod native {
         let trait_arc: Arc<dyn BenchBackend> = Arc::clone(&backend) as Arc<dyn BenchBackend>;
         let slots = ServiceSlots::builder().set(trait_arc).build();
         let handle: ServiceHandle<dyn BenchBackend> = slots.handle().expect("slot handle");
-
-        let ops = DirectHostOps {
-            header: DirectOpsHeader {
-                abi_version: NVE_DIRECT_ABI_VERSION,
-                struct_size: size_of::<DirectHostOps>() as u32,
-                interface_id: InterfaceId(SVC_ID),
-                reserved: 0,
-                schema_hash: SCHEMA_HASH,
-            },
-            host_ctx: Arc::as_ptr(&backend).cast_mut().cast(),
-            clear: ops_clear,
-            set_scheme: ops_set_scheme,
-            write_text: ops_write_text,
-            current: ops_current,
-            read_text: ops_read_text,
-        };
-        let surface = SurfaceToken::new(SurfaceId::new(1, 1), 1);
-        let wire = ZeroWasteTransport(&backend);
         let legacy_cb = NveHostCallbacks {
             host_ctx: Arc::as_ptr(&backend).cast_mut().cast(),
             invoke: Some(legacy_invoke),
@@ -421,17 +665,11 @@ mod native {
         g.bench_function("1_service_handle", |b| {
             b.iter(|| black_box(handle.clear().is_ok()));
         });
-        g.bench_function("2_direct_c_abi", |b| {
-            b.iter(|| {
-                // SAFETY: `ops.host_ctx` points to live `backend`.
-                let st = unsafe { (ops.clear)(ops.host_ctx, surface) };
-                black_box(
-                    direct_check_status(st, NveModStatus::from_i32, || NveModStatus::Codec).is_ok(),
-                )
-            });
+        g.bench_function("2_direct_c_abi_generated", |b| {
+            b.iter_custom(|iters| loaded.run(1, iters));
         });
-        g.bench_function("3_zero_waste_wire", |b| {
-            b.iter(|| black_box(call_sync_decode(&wire, SVC_ID, METHOD_CLEAR, &[], check_empty).is_ok()));
+        g.bench_function("3_zero_waste_wire_generated", |b| {
+            b.iter_custom(|iters| loaded.run(2, iters));
         });
         g.bench_function("4_legacy_bin_callbacks", |b| {
             b.iter(|| {
@@ -449,20 +687,11 @@ mod native {
         g.bench_function("1_service_handle", |b| {
             b.iter(|| black_box(handle.set_preferred_scheme(black_box(ColorScheme::Dark)).is_ok()));
         });
-        g.bench_function("2_direct_c_abi", |b| {
-            b.iter(|| {
-                // SAFETY: `ops.host_ctx` points to live `backend`.
-                let st = unsafe { (ops.set_scheme)(ops.host_ctx, surface, black_box(ColorScheme::Dark as u8)) };
-                black_box(
-                    direct_check_status(st, NveModStatus::from_i32, || NveModStatus::Codec).is_ok(),
-                )
-            });
+        g.bench_function("2_direct_c_abi_generated", |b| {
+            b.iter_custom(|iters| loaded.run(3, iters));
         });
-        g.bench_function("3_zero_waste_wire", |b| {
-            b.iter(|| {
-                let req = [black_box(ColorScheme::Dark as u8)];
-                black_box(call_sync_decode(&wire, SVC_ID, METHOD_SET_SCHEME, &req, check_empty).is_ok())
-            });
+        g.bench_function("3_zero_waste_wire_generated", |b| {
+            b.iter_custom(|iters| loaded.run(4, iters));
         });
         g.bench_function("4_legacy_bin_callbacks", |b| {
             b.iter(|| {
@@ -480,21 +709,11 @@ mod native {
         g.bench_function("1_service_handle", |b| {
             b.iter(|| black_box(handle.write_text(black_box("hello")).is_ok()));
         });
-        g.bench_function("2_direct_c_abi", |b| {
-            b.iter(|| {
-                let s = black_box("hello");
-                // SAFETY: `ops.host_ctx` is live and `(s.as_ptr(), s.len())` is valid UTF-8.
-                let st = unsafe { (ops.write_text)(ops.host_ctx, surface, s.as_ptr(), s.len()) };
-                black_box(
-                    direct_check_status(st, NveModStatus::from_i32, || NveModStatus::Codec).is_ok(),
-                )
-            });
+        g.bench_function("2_direct_c_abi_generated", |b| {
+            b.iter_custom(|iters| loaded.run(5, iters));
         });
-        g.bench_function("3_zero_waste_wire", |b| {
-            b.iter(|| {
-                let s = black_box("hello");
-                black_box(call_sync_decode(&wire, SVC_ID, METHOD_WRITE_TEXT, s.as_bytes(), check_empty).is_ok())
-            });
+        g.bench_function("3_zero_waste_wire_generated", |b| {
+            b.iter_custom(|iters| loaded.run(6, iters));
         });
         g.bench_function("4_legacy_bin_callbacks", |b| {
             b.iter(|| {
@@ -512,37 +731,11 @@ mod native {
         g.bench_function("1_service_handle", |b| {
             b.iter(|| black_box(handle.current().expect("current")));
         });
-        g.bench_function("2_direct_c_abi", |b| {
-            b.iter(|| {
-                let mut out = ThemeSnapshot {
-                    scheme: 0, high_contrast: 0, motion: 0, pad: 0, accent_rgba: 0, font_scale: 0.0,
-                };
-                // SAFETY: `ops.host_ctx` is live and `&mut out` is valid writable storage.
-                let st = unsafe { (ops.current)(ops.host_ctx, surface, &mut out) };
-                direct_check_status(st, NveModStatus::from_i32, || NveModStatus::Codec)
-                    .expect("current status");
-                black_box(out)
-            });
+        g.bench_function("2_direct_c_abi_generated", |b| {
+            b.iter_custom(|iters| loaded.run(7, iters));
         });
-        g.bench_function("3_zero_waste_wire", |b| {
-            b.iter(|| {
-                black_box(
-                    call_sync_decode(&wire, SVC_ID, METHOD_CURRENT, &[], |reply| {
-                        let mut r = ByteReader::new(reply);
-                        let snap = ThemeSnapshot {
-                            scheme: r.read_u8()?,
-                            high_contrast: r.read_u8()?,
-                            motion: r.read_u8()?,
-                            pad: r.read_u8()?,
-                            accent_rgba: r.read_u32()?,
-                            font_scale: r.read_f32()?,
-                        };
-                        r.finish()?;
-                        Ok(snap)
-                    })
-                    .expect("wire current"),
-                )
-            });
+        g.bench_function("3_zero_waste_wire_generated", |b| {
+            b.iter_custom(|iters| loaded.run(8, iters));
         });
         g.bench_function("4_legacy_bin_callbacks", |b| {
             b.iter(|| {
@@ -570,54 +763,29 @@ mod native {
         });
         g.finish();
 
-        // 5. read_text() -> Option<String>
+        // 5. read_text() -> Option<String> (owned String across ALL 4 tiers for honest comparison)
         let mut g = c.benchmark_group("direct_ffi/read_text");
         g.bench_function("1_service_handle", |b| {
-            b.iter(|| black_box(handle.read_text().expect("read_text").map(str::len)));
+            b.iter(|| black_box(handle.read_text().expect("read_text").map(|s| s.len())));
         });
-        g.bench_function("2_direct_c_abi_borrowed_sink", |b| {
-            b.iter(|| {
-                let len = direct_call_opt_bytes_sink(
-                    |sink, ctx| {
-                        // SAFETY: `ops.host_ctx` is live and `sink`/`ctx` come from `direct_call_opt_bytes_sink`.
-                        unsafe { (ops.read_text)(ops.host_ctx, surface, sink, ctx) }
-                    },
-                    |bytes| core::str::from_utf8(bytes).map(str::len).map_err(|_| NveModStatus::Codec),
-                    NveModStatus::from_i32,
-                    || NveModStatus::Codec,
-                )
-                .expect("read_text sink");
-                black_box(len)
-            });
+        g.bench_function("2_direct_c_abi_generated", |b| {
+            b.iter_custom(|iters| loaded.run(9, iters));
         });
-        g.bench_function("3_zero_waste_wire", |b| {
-            b.iter(|| {
-                let len = call_sync_decode(&wire, SVC_ID, METHOD_READ_TEXT, &[], |reply| {
-                    match reply.split_first() {
-                        Some((&0, &[])) => Ok(None),
-                        Some((&1, rest)) => Ok(Some(
-                            core::str::from_utf8(rest)
-                                .map_err(|_| TransportError::Codec(CodecError::InvalidUtf8))?
-                                .len(),
-                        )),
-                        _ => Err(TransportError::Codec(CodecError::BadBool(
-                            reply.first().copied().unwrap_or(2),
-                        ))),
-                    }
-                })
-                .expect("wire read_text");
-                black_box(len)
-            });
+        g.bench_function("3_zero_waste_wire_generated", |b| {
+            b.iter_custom(|iters| loaded.run(10, iters));
         });
         g.bench_function("4_legacy_bin_callbacks", |b| {
             b.iter(|| {
                 let mut out = [0u8; 256];
                 let out_len = invoke_legacy(&legacy_cb, METHOD_READ_TEXT, &[], &mut out);
                 let v = BinValueView::parse(&out[..out_len]).expect("parse bin");
-                black_box(v.as_str().expect("str").len())
+                black_box(v.as_str().expect("str").to_owned().len())
             });
         });
         g.finish();
+
+        // Ensure Instant is kept imported cleanly on all targets.
+        let _ = black_box(Instant::now());
     }
 
     criterion_group!(benches, bench_direct_ffi);

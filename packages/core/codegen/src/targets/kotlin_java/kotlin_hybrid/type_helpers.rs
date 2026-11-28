@@ -25,18 +25,18 @@ pub(super) fn field_local(name: &str) -> String {
     format!("_f_{}", kotlin_ident(name).trim_matches('`'))
 }
 
-/// Rejects types the Kotlin / JNI target cannot carry: raw pointers, handles, and fixed arrays
-/// have no `NveBinValue` codec or JNI mapping, and an empty codec arm would corrupt map framing.
+/// Rejects types the Kotlin / JNI target cannot carry: raw pointers and opaque handles have no JNI
+/// mapping.
 pub(super) fn check_kotlin_supported(spec: &HybridFileSpec) -> Result<(), CodegenError> {
     fn check(ty: &HybridType, at: &str) -> Result<(), CodegenError> {
         match ty {
-            HybridType::ConstPtr(_)
-            | HybridType::MutPtr(_)
-            | HybridType::Handle(_)
-            | HybridType::FixedArray { .. } => Err(CodegenError::validation(format!(
-                "hybrid Kotlin target: `{at}` has type `{}`, which Kotlin / JNI cannot carry",
-                ty.canonical_signature()
-            ))),
+            HybridType::ConstPtr(_) | HybridType::MutPtr(_) | HybridType::Handle(_) => {
+                Err(CodegenError::validation(format!(
+                    "hybrid Kotlin target: `{at}` has type `{}`, which Kotlin / JNI cannot carry",
+                    ty.canonical_signature()
+                )))
+            }
+            HybridType::FixedArray { elem, .. } => check(elem, at),
             HybridType::Optional(inner) | HybridType::Vec(inner) => check(inner, at),
             HybridType::Result { ok, .. } => check(ok, at),
             _ => Ok(()),
@@ -45,7 +45,9 @@ pub(super) fn check_kotlin_supported(spec: &HybridFileSpec) -> Result<(), Codege
     let check_methods = |owner: &str, methods: &[HybridMethodSpec]| {
         methods.iter().try_for_each(|m| {
             let at = format!("{owner}::{}", m.name);
-            m.params.iter().try_for_each(|p| check(&p.ty, &at))?;
+            m.params
+                .iter()
+                .try_for_each(|p| check(&p.ty, &at))?;
             check(&m.return_type, &at)
         })
     };
@@ -108,15 +110,16 @@ pub(super) fn kotlin_type(ty: &HybridType) -> String {
         HybridType::String => "String".to_string(),
         HybridType::Bytes => "ByteArray".to_string(),
         HybridType::Optional(inner) => format!("{}?", kotlin_type(inner)),
-        HybridType::Vec(inner) => format!("List<{}>", kotlin_type(inner)),
+        HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
+            format!("List<{}>", kotlin_type(inner))
+        }
         HybridType::Result { ok, .. } => kotlin_type(ok),
         HybridType::Struct(name) | HybridType::Enum(name) => name.clone(),
         HybridType::Value => "DynamicValue".to_string(),
         // Rejected up front by `check_kotlin_supported`; `Nothing` would fail `kotlinc` loudly.
-        HybridType::ConstPtr(_)
-        | HybridType::MutPtr(_)
-        | HybridType::Handle(_)
-        | HybridType::FixedArray { .. } => "Nothing".to_string(),
+        HybridType::ConstPtr(_) | HybridType::MutPtr(_) | HybridType::Handle(_) => {
+            "Nothing".to_string()
+        }
     }
 }
 
@@ -270,6 +273,9 @@ pub(super) fn kotlin_default_value(
         HybridType::Bytes => "ByteArray(0)".to_string(),
         HybridType::Optional(_) => "null".to_string(),
         HybridType::Vec(_) => "emptyList()".to_string(),
+        HybridType::FixedArray { elem, len } => {
+            format!("List({len}) {{ {} }}", kotlin_default_value(elem, None, spec))
+        }
         HybridType::Struct(name) => format!("{name}()"),
         HybridType::Enum(name) => {
             if let Some(e) = spec.find_enum(name) {
@@ -284,8 +290,7 @@ pub(super) fn kotlin_default_value(
         | HybridType::Result { .. }
         | HybridType::ConstPtr(_)
         | HybridType::MutPtr(_)
-        | HybridType::Handle(_)
-        | HybridType::FixedArray { .. } => "Unit".to_string(),
+        | HybridType::Handle(_) => "Unit".to_string(),
     }
 }
 
@@ -341,13 +346,33 @@ pub(super) fn emit_kotlin_bin_write(
             writeln!(out, "{indent}    {w}.end(_nveA{depth})");
             writeln!(out, "{indent}}}");
         }
+        HybridType::FixedArray { elem, len } => {
+            writeln!(out, "{indent}run {{");
+            writeln!(out, "{indent}    val _nveArr{depth} = {expr}");
+            writeln!(
+                out,
+                "{indent}    if (_nveArr{depth}.size != {len}) throw IllegalArgumentException(\"expected fixed array of length {len}, got ${{_nveArr{depth}.size}}\")"
+            );
+            writeln!(out, "{indent}    val _nveA{depth} = {w}.beginArray({len})");
+            writeln!(out, "{indent}    for (_nveE{depth} in _nveArr{depth}) {{");
+            emit_kotlin_bin_write(
+                out,
+                &format!("{indent}        "),
+                w,
+                &format!("_nveE{depth}"),
+                elem,
+                depth + 1,
+            );
+            writeln!(out, "{indent}    }}");
+            writeln!(out, "{indent}    {w}.end(_nveA{depth})");
+            writeln!(out, "{indent}}}");
+        }
         // Never values (`Void`, `Result` is unwrapped by callers) or rejected up front by
         // `check_kotlin_supported`.
         HybridType::Void
         | HybridType::Result { .. }
         | HybridType::ConstPtr(_)
         | HybridType::MutPtr(_)
-        | HybridType::FixedArray { .. }
         | HybridType::Handle(_) => {}
     }
 }
@@ -416,12 +441,39 @@ pub(super) fn emit_kotlin_bin_read(
             writeln!(out, "{indent}    {dst} = _nveList{depth}");
             writeln!(out, "{indent}}}");
         }
+        HybridType::FixedArray { elem, len } => {
+            let elem_kt = kotlin_type(elem);
+            writeln!(out, "{indent}run {{");
+            writeln!(out, "{indent}    val _nveA{depth} = {r}.beginArray()");
+            writeln!(
+                out,
+                "{indent}    if (_nveA{depth}.count != {len}) throw IllegalArgumentException(\"expected fixed array of length {len}, got ${{_nveA{depth}.count}}\")"
+            );
+            writeln!(
+                out,
+                "{indent}    val _nveList{depth} = ArrayList<{elem_kt}>({len})"
+            );
+            writeln!(out, "{indent}    repeat({len}) {{");
+            writeln!(out, "{indent}        val _nveEl{depth}: {elem_kt}");
+            emit_kotlin_bin_read(
+                out,
+                &format!("{indent}        "),
+                r,
+                &format!("_nveEl{depth}"),
+                elem,
+                depth + 1,
+            );
+            writeln!(out, "{indent}        _nveList{depth}.add(_nveEl{depth})");
+            writeln!(out, "{indent}    }}");
+            writeln!(out, "{indent}    {r}.end(_nveA{depth})");
+            writeln!(out, "{indent}    {dst} = _nveList{depth}");
+            writeln!(out, "{indent}}}");
+        }
         // Never values, or rejected up front by `check_kotlin_supported`.
         HybridType::Void
         | HybridType::Result { .. }
         | HybridType::ConstPtr(_)
         | HybridType::MutPtr(_)
-        | HybridType::FixedArray { .. }
         | HybridType::Handle(_) => {}
     }
 }
