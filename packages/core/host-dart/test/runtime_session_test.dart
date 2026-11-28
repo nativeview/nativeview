@@ -210,6 +210,36 @@ void _runtimeHooks(Check c, RuntimeSession session) {
   }
 }
 
+/// Encodes a minimal valid core-only `NVE2` keyframe creating [childCount] children under
+/// `rootNodeId` (zero optional module tables) so `saveFrame0File` -> `bootFrame0File` round-trips
+/// against `core_tables_schema_hash()`.
+Uint8List _coreOnlyFrame0Nve2({required int childCount}) {
+  final totalNodes = 1 + childCount;
+  final words = <int>[
+    0x3245564E, // "NVE2" LE
+    2, // version = 2, flags = 0
+    1, 0, // frame = 1 (u64 LE)
+    2, // op_count = 2 (CreateNodes, SetChildren)
+    0, // total_words placeholder
+    3 | (totalNodes << 16), // Op::CreateNodes (3), table 0, count = root + children
+    totalNodes, // payload_words
+    rootNodeId,
+    for (var i = 0; i < childCount; i++) rootNodeId + 1 + i,
+    9 | (1 << 16), // Op::SetChildren (9), table 0, count = 1
+    2 + childCount, // payload_words = parent + n + children
+    rootNodeId,
+    childCount,
+    for (var i = 0; i < childCount; i++) rootNodeId + 1 + i,
+  ];
+  words[5] = words.length;
+  final out = Uint8List(words.length * 4);
+  final bd = ByteData.sublistView(out);
+  for (var i = 0; i < words.length; i++) {
+    bd.setUint32(i * 4, words[i], Endian.little);
+  }
+  return out;
+}
+
 /// Runtime ABI v6 wrapper invocation against live `libnve_runtime`: `measureSurface`,
 /// `setIntrinsicSizeInvalidatedListener`, `saveFrame0File` / `bootFrame0File` / `bootFrame0Bytes`,
 /// `setHostCallbacks`, `completeHostRequest`, `pushHostEvent`, and `publishHostChannel`.
@@ -228,28 +258,46 @@ void _v6MeasureFrame0AndHostServices(Check c, RuntimeApi api, RuntimeSession att
   attached.setIntrinsicSizeInvalidatedListener(() {});
   attached.setIntrinsicSizeInvalidatedListener(null);
 
-  // 3. Frame-0 save from live attached session -> boot via file & bytes into fresh sessions.
+  // 3. Frame-0 save -> boot via file & bytes into fresh sessions.
+  //    Kitchen sink uses optional module table `HtmlDataAttrs`, so its `frame0.nve2` carries a
+  //    non-core schema hash (rejected by core-only cold boot); core-only scenes round-trip fully.
   final dir = Directory.systemTemp.createTempSync('nve_frame0_');
   try {
-    final path = '${dir.path}/frame0.nve2';
-    c.eq(attached.saveFrame0File(path, appBuildId: 77, envHash: 88), true, 'saveFrame0File persists kitchen sink');
-    c.that(File(path).existsSync(), 'frame0.nve2 exists on disk');
-    final savedBytes = File(path).readAsBytesSync();
-    c.that(savedBytes.length > 40, 'frame0.nve2 non-empty');
+    final ksPath = '${dir.path}/kitchen_sink_frame0.nve2';
+    c.eq(attached.saveFrame0File(ksPath, appBuildId: 77, envHash: 88), true, 'saveFrame0File persists kitchen sink');
+    c.that(File(ksPath).existsSync(), 'kitchen-sink frame0.nve2 exists on disk');
+    final ksBytes = File(ksPath).readAsBytesSync();
+    c.that(ksBytes.length > 40, 'kitchen-sink frame0.nve2 non-empty');
+
+    final corePath = '${dir.path}/core_frame0.nve2';
+    final coreProducer = RuntimeSession(api, width: 390, height: 844, scaleFactor: 3);
+    try {
+      coreProducer.submitNve2(_coreOnlyFrame0Nve2(childCount: 12));
+      coreProducer.tick(0);
+      c.eq(coreProducer.saveFrame0File(corePath, appBuildId: 77, envHash: 88), true,
+          'saveFrame0File persists core-only scene');
+    } finally {
+      coreProducer.dispose();
+    }
+    c.that(File(corePath).existsSync(), 'core frame0.nve2 exists on disk');
+    final savedBytes = File(corePath).readAsBytesSync();
+    c.that(savedBytes.length > 40, 'core frame0.nve2 non-empty');
 
     final cold = RuntimeSession(api, width: 390, height: 844, scaleFactor: 3);
     try {
       c.eq(cold.saveFrame0File('${dir.path}/empty.nve2'), false, 'empty surface saveFrame0File returns false');
       c.eq(cold.bootFrame0File('${dir.path}/missing.nve2', appBuildId: 77, envHash: 88), false,
           'missing frame0 file returns false');
-      c.eq(cold.bootFrame0File(path, appBuildId: 77, envHash: 88), true, 'bootFrame0File succeeds');
+      c.eq(cold.bootFrame0Bytes(ksBytes, appBuildId: 77, envHash: 88), false,
+          'core-only bootFrame0Bytes rejects optional-module-table snapshot');
+      c.eq(cold.bootFrame0File(corePath, appBuildId: 77, envHash: 88), true, 'bootFrame0File succeeds');
       final bootedNodes = cold.withScene((s) => _summarize(s, viewportHeight: 844).$1);
-      c.that(bootedNodes > 10, 'bootFrame0File published live tree ($bootedNodes nodes)');
+      c.eq(bootedNodes, 13, 'bootFrame0File published live tree ($bootedNodes nodes)');
       c.eq(cold.bootFrame0Bytes(savedBytes, appBuildId: 77, envHash: 88), true, 'bootFrame0Bytes succeeds');
       c.eq(cold.bootFrame0Bytes(Uint8List.fromList([1, 2, 3, 4]), appBuildId: 77, envHash: 88), false,
           'corrupt bootFrame0Bytes returns false');
-      c.eq(cold.bootFrame0File(path, appBuildId: 78, envHash: 88), false, 'mismatched buildId returns false');
-      c.that(!File(path).existsSync(), 'mismatched NVE2 frame0 file auto-removed');
+      c.eq(cold.bootFrame0File(corePath, appBuildId: 78, envHash: 88), false, 'mismatched buildId returns false');
+      c.that(!File(corePath).existsSync(), 'mismatched NVE2 frame0 file auto-removed');
     } finally {
       cold.dispose();
     }
