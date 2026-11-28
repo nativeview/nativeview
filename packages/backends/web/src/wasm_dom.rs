@@ -5,8 +5,8 @@
 use crate::css::Keyword;
 use nve_abi::table::effect;
 use nve_tables::tables::{
-    DebugId, Image, ImageSrc, Interaction, Link, LinkRel, LinkTarget, Overlay, OverlayFlags,
-    PointerCaptureMode, Scroll, StreamBoundary, TextContent, TextInput, NVE_STREAM_SLOT_ATTR,
+    DebugId, Image, ImageSrc, Interaction, Link, LinkRel, LinkTarget, Overlay, PointerCaptureMode,
+    Scroll, StreamBoundary, TextInput, NVE_STREAM_SLOT_ATTR,
     NVE_STREAM_SLOT_ROLE_ATTR, NVE_SUSPENSE_ATTR,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableStorage};

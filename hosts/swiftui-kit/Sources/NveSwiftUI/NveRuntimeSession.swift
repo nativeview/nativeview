@@ -127,7 +127,7 @@ public final class NveRuntimeSession {
         // (matching `NveAppleComponentHost.mm`).
         _ = try? setIntrinsicSizeInvalidatedHandler(nil)
         _ = try? setWakeHandler(nil)
-        _ = try? setTextMeasurer(nil)
+        _ = try? setParagraphMeasurer(nil)
         api.pointee.destroy(handle)
     }
 

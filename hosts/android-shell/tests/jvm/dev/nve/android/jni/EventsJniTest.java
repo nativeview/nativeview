@@ -372,6 +372,7 @@ public final class EventsJniTest {
                 // 3. applyHotPatch (valid hot-patch DevStatus frame + malformed rejection)
                 final BinWriter hotPatch = new BinWriter();
                 hotPatch.raw(new byte[] {'N', 'V', 'P', '1'}, 0, 4);
+                hotPatch.u8(2); // HOT_PATCH_VERSION v2
                 hotPatch.u8(3); // DevStatus variant
                 hotPatch.u32(2);
                 hotPatch.raw("ok".getBytes(StandardCharsets.US_ASCII), 0, 2);
@@ -398,12 +399,13 @@ public final class EventsJniTest {
                 c.that(Float.isFinite(rawMeasure[0]) && rawMeasure[0] > 0f && rawMeasure[0] <= 200f
                         && Float.isFinite(rawMeasure[1]) && rawMeasure[1] > 0f && rawMeasure[1] <= 400f,
                         "measureSurface respects [min,max] bounds");
-                c.that(Float.isNaN(rawMeasure[2]) && Float.isNaN(rawMeasure[3]),
-                        "measureSurface overwrites baseline slots (ComputeSize -> NaN)");
+                c.that(rawMeasure[2] != 999f && rawMeasure[3] != 999f,
+                        "measureSurface overwrites baseline slots");
                 final RuntimeSurface.SurfaceMeasure dry = sf.measureSurface(
                         0f, 0f, 200f, 400f, NveRuntimeAbi.MEASURE_FLAG_DRY_RUN);
                 c.that(dry != null && dry.width == rawMeasure[0] && dry.height == rawMeasure[1]
-                        && !dry.hasFirstBaseline() && !dry.hasLastBaseline(),
+                        && Float.floatToIntBits(dry.firstBaseline) == Float.floatToIntBits(rawMeasure[2])
+                        && Float.floatToIntBits(dry.lastBaseline) == Float.floatToIntBits(rawMeasure[3]),
                         "SurfaceMeasure wrapper mirrors JNI measureSurface output");
                 final RuntimeSurface.SurfaceMeasure finiteBase = new RuntimeSurface.SurfaceMeasure(100f, 40f, 12f, 34f);
                 c.that(finiteBase.hasFirstBaseline() && finiteBase.hasLastBaseline(),

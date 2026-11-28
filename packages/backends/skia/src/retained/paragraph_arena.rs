@@ -5,16 +5,20 @@ use nve_abi::{
     ArenaOffset, ByteLen, ColorRgba, NodeId, NveParagraphSpan, NveStrSlice, NveTextParagraphView,
     NveTextRun, TextRunFlags, Xxh64Hasher, NVE_BASE_DIR_AUTO, NVE_LINE_HEIGHT_AUTO,
 };
-use nve_layout::{paragraph_runs, paragraph_text_str, run_font_family, StoreLayoutEngine};
+use nve_layout::{
+    StackingStyleSource, StoreLayoutEngine, paragraph_runs, paragraph_text_str,
+    resolve_node_sc_state, run_font_family,
+};
 use nve_store::NodeStore;
 use nve_tables::tables::{
-    FontStyle, OverflowWrap, TextAlign, VerticalAlign, Visual, WhiteSpace, WordBreak,
+    FontStyle, OverflowWrap, TextAlign, VerticalAlign, WhiteSpace, WordBreak,
 };
 
-use super::chunks::{LocalPaintOp, ResolvedChunkText};
-use super::emit::{compute_inherit_hash, SceneSyncEnv};
+use super::chunks::{LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
+use super::emit::{SceneSyncEnv, compute_inherit_hash};
+use super::sync::SkiaStackingStyleSource;
 use super::CompositorScene;
-use crate::display_list::{resolve_node_text_style, should_clip_children};
+use crate::display_list::resolve_node_text_style;
 use crate::text_cache::normalize_text_align;
 
 /// Self-contained snapshot of a compiled multi-run (or richly styled) paragraph owned by
@@ -313,6 +317,30 @@ pub(crate) fn build_oracle_paragraph<L: StoreLayoutEngine>(
     Some(snap)
 }
 
+#[cfg(test)]
+pub(crate) fn build_oracle_paragraph_op<L: StoreLayoutEngine>(
+    store: &NodeStore,
+    layout_tree: &nve_backend_headless::HeadlessBackend<L>,
+    focus: &crate::focus::TextFocusState,
+    frame_hooks: &crate::frame_hook::SkiaFrameHooks,
+    id: NodeId,
+    rect: nve_engine::LayoutRect,
+    resolved_text: ResolvedChunkText,
+) -> Option<crate::PaintOp> {
+    let para = build_oracle_paragraph(store, layout_tree, focus, frame_hooks, id, resolved_text)?;
+    let (cl, ct, cr, cb) = nve_layout::paragraph_content_insets(store, id, rect.width);
+    let content_rect = nve_engine::LayoutRect {
+        x: rect.x + cl,
+        y: rect.y + ct,
+        width: (rect.width - cl - cr).max(0.0),
+        height: (rect.height - ct - cb).max(0.0),
+    };
+    Some(crate::PaintOp::DrawParagraph {
+        rect: content_rect,
+        paragraph: std::sync::Arc::new(para),
+    })
+}
+
 impl CompositorScene {
     /// Zero-allocation in-place fast path for dirty multi-run paragraphs (e.g. inline `:hover` or
     /// `:focus` toggles inside a rich `text {}`): updates the existing `SceneParagraph` slot
@@ -329,10 +357,12 @@ impl CompositorScene {
             return false;
         };
 
+        let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
         // Pre-validate every queued dirty node so we fall back cleanly if any node needs full
         // chunk re-emission (e.g. box background/border/visibility/z-index change or not a
         // `DrawParagraph` chunk).
-        for &id in &self.dirty_nodes_scratch {
+        for i in 0..self.dirty_nodes_scratch.len() {
+            let id = self.dirty_nodes_scratch[i];
             let Some(cidx) = self.live_chunk_idx(id) else {
                 return false;
             };
@@ -349,14 +379,25 @@ impl CompositorScene {
             };
             let mut style = env.layout_tree.effective_visual(env.store, id);
             env.frame_hooks.apply_visual(id, &mut style);
-            let new_z = env.store.try_row::<Visual>(id).map_or(0, |v| v.z_index());
-            if new_z != meta.z_index {
+            let tf = self.props.transforms[cidx.index()];
+            let (is_real_sc, sc_z, has_tf) =
+                resolve_node_sc_state(env.store, &style_src, id, tf.is_top_layer());
+            let cur_pos = style_src.position_of(env.store, id);
+            let cur_disp = style_src.display_of(env.store, id);
+            if meta.is_real_sc() != is_real_sc
+                || tf.has_transform() != has_tf
+                || meta.pos_display_bits() != NodeChunkMeta::encode_pos_display(cur_pos, cur_disp)
+                || style.opacity != self.props.effects[cidx.index()].opacity
+            {
                 return false;
             }
-            let effective_hidden = env
-                .store
-                .try_row::<Visual>(id)
-                .map_or(parent_hidden, |v| v.visibility().resolve(parent_hidden));
+            if is_real_sc
+                && let Some(owner_scope) = self.stacking.update_sc_item_z(id, sc_z)
+            {
+                self.enqueue_resort_scope(owner_scope);
+                return false;
+            }
+            let effective_hidden = style_src.visibility_hidden(env.store, id, parent_hidden);
             if effective_hidden || self.props.effects[cidx.index()].effective_hidden {
                 return false;
             }
@@ -371,10 +412,12 @@ impl CompositorScene {
             if compute_inherit_hash(resolved_text, effective_hidden) != meta.child_inherit_hash {
                 return false;
             }
+            let clips = !style_src.is_display_contents(env.store, id)
+                && style_src.clips_overflow(env.store, id);
             if style.background.a > 0
                 || style.border_width > 0.0
                 || env.frame_hooks.overrides_text_color(id)
-                || should_clip_children(env.store, id) != self.props.clips[cidx.index()].clips_children
+                || clips != self.props.clips[cidx.index()].clips_children
             {
                 return false;
             }

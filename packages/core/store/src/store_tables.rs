@@ -50,6 +50,12 @@ impl NodeStore {
                 if (desc.flags & nve_abi::table::table_flags::STACKING_CONTEXT) != 0 {
                     self.stacking_context_tables.insert(slot);
                 }
+                if (desc.flags & nve_abi::table::table_flags::INLINE_CONTEXT) != 0 {
+                    self.inline_context_slots.insert(slot);
+                }
+                if (desc.flags & nve_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
+                    self.non_inline_context_slots.insert(slot);
+                }
                 self.columns[slot_idx] = Some(Column::new(TableMeta::Dynamic(desc)));
                 true
             }

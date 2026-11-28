@@ -554,16 +554,6 @@ impl<
         {
             return Some(off);
         }
-        if self.store.is_inline_context_root(id)
-            && let Some(paras) = self.scene.paragraphs()
-            && let Some(para) = paras.paragraph_view(self.store, id)
-        {
-            let (cl, ct, cr, _) = paragraph_content_insets(self.store, id, rect.width);
-            let cw = (rect.width - cl - cr).max(0.0);
-            if self.scene.text_measurer().hit_test_paragraph(&para, cw, pt.0 - wx - cl, pt.1 - wy - ct).is_some() {
-                return Some(off);
-            }
-        }
         None
     }
 

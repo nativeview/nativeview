@@ -233,8 +233,15 @@ fn css21_negative_z_sc_boundaries_including_isolation_blur_and_step7_text() {
             .height(Length::points(80.0));
         tx.edit::<Visual>(parent).background(Rgba::rgb(30, 58, 138)); // navy
         tx.edit::<Interaction>(parent).listeners(EventSet::one(InteractionEvent::Press));
-        tx.edit::<TextContent>(parent).text("XXXX");
-        tx.edit::<Typography>(parent).color(Rgba::rgb(250, 204, 21)).font_size(24.0);
+
+        // ADR-009: `TextContent` establishes an inline formatting context (`INLINE_CONTEXT`),
+        // so block/positioned children (`neg_child`) live beside an in-flow `text {}` child
+        // rather than inside a `TextContent` node.
+        let label = tx.create();
+        tx.edit::<TextContent>(label).text("XXXX");
+        tx.edit::<Typography>(label)
+            .color(Rgba::rgb(250, 204, 21))
+            .font_size(24.0);
 
         let neg_child = tx.create();
         tx.edit::<Layout>(neg_child)
@@ -248,7 +255,7 @@ fn css21_negative_z_sc_boundaries_including_isolation_blur_and_step7_text() {
             .z_index(Some(-1));
         tx.edit::<Interaction>(neg_child).listeners(EventSet::one(InteractionEvent::Press));
 
-        tx.set_children(parent, &[neg_child]);
+        tx.set_children(parent, &[neg_child, label]);
         tx.set_children(NodeId::ROOT, &[parent]);
         tx.commit_into(&mut changes);
         (parent, neg_child)

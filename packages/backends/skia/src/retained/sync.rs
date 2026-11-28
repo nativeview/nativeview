@@ -12,6 +12,7 @@ use nve_tables::tables::{Display, Isolation, Position, TextInput};
 
 use super::chunks::{CHUNK_IS_REAL_SC, CHUNK_LIVE};
 use super::emit::{compute_inherit_hash, SceneSyncEnv};
+use super::paragraph_arena::lift_inline_to_paragraph;
 use super::emit_helpers::get_or_alloc_chunk;
 use super::property_tree::ChunkIdx;
 use super::{CompositorScene, SceneDirtyKind};

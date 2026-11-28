@@ -366,7 +366,6 @@ final class NveAppleParityTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(darkPixels, 40, "CoreText painted visible decorated glyphs")
-        _ = tight
     }
 
     // MARK: 6. Editable `TextInput` IME + Echo Suppression + Mounted Overlay Skipping
