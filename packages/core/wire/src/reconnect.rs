@@ -611,7 +611,7 @@ impl ReconnectingWireClient {
     pub fn flush_and_shutdown(&mut self) {
         self.set_wake_callback(None);
         let flush_queued = self
-            .try_enqueue_outbound(false, |session_id| OutboundCmd::FlushAndClose { session_id })
+            .try_enqueue_outbound(false, |_| OutboundCmd::FlushAndClose)
             .is_ok();
         self.outbound_tx.take();
         self.rpc_out_tx.take();

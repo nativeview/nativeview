@@ -15,7 +15,7 @@ use crate::reconnect::{ReconnectConfig, SharedState, WireInboundItem};
 use crate::rpc_lane::{RpcLaneEvent, RpcOutbound};
 use crate::{NveWireClient, NveWireClientConfig, NveWireTransportError};
 
-const GRACEFUL_CLOSE_TIMEOUT: Duration = Duration::from_millis(100);
+const GRACEFUL_CLOSE_TIMEOUT: Duration = Duration::from_millis(150);
 
 pub(crate) enum OutboundCmd {
     Events { session_id: u64, bytes: Vec<u8> },
@@ -24,7 +24,7 @@ pub(crate) enum OutboundCmd {
     RequestKeyframe { session_id: u64 },
     /// FIFO sentinel queued by `ReconnectingWireClient::flush_and_shutdown`: drains all earlier
     /// outbound frames in order, then ends the session and lets `close_graceful` flush `Bye`.
-    FlushAndClose { session_id: u64 },
+    FlushAndClose,
 }
 
 /// Sleeps for `wait` unless `shared.stop` fires first. Returns `true` if stopped.
@@ -329,6 +329,15 @@ async fn drain_buffered_client_rpc(
     false
 }
 
+async fn recv_rpc_outbound(
+    rx: &mut Option<&mut mpsc::Receiver<RpcOutbound>>,
+) -> Option<RpcOutbound> {
+    match rx.as_mut() {
+        Some(ch) => ch.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Drives one active session fairly across inbound frames, lossless `Rpc | Push` frames,
 /// outbound events, and shutdown. Returns `true` when stopped by shutdown/receiver drop (as
 /// opposed to transport disconnect).
@@ -343,6 +352,7 @@ async fn drive_session(
     outbound_rx: &mut mpsc::Receiver<OutboundCmd>,
     rpc_out_rx: &mut mpsc::Receiver<RpcOutbound>,
 ) -> bool {
+    let mut rpc_out_rx = Some(rpc_out_rx);
     loop {
         if shared.stop.load(Ordering::Acquire) {
             return true;
@@ -373,7 +383,7 @@ async fn drive_session(
                     Some(RpcLaneEvent::Disconnected { .. }) | None => return false,
                 }
             }
-            rpc_out = rpc_out_rx.recv() => {
+            rpc_out = recv_rpc_outbound(&mut rpc_out_rx) => {
                 match rpc_out {
                     Some(RpcOutbound { epoch, frame }) => {
                         if epoch != session_id {
@@ -391,7 +401,11 @@ async fn drive_session(
                             }
                         }
                     }
-                    None => return true,
+                    // Park closed `rpc_out_rx` instead of exiting early so `flush_and_shutdown`
+                    // still drains queued `outbound_rx` frames in FIFO order through `FlushAndClose`.
+                    None => {
+                        rpc_out_rx = None;
+                    }
                 }
             }
             cmd = outbound_rx.recv() => {
@@ -459,11 +473,9 @@ async fn drive_session(
                             }
                         }
                     }
-                    Some(OutboundCmd::FlushAndClose { session_id: cmd_sid }) => {
-                        if cmd_sid == session_id {
-                            shared.stop.store(true, Ordering::Release);
-                            return true;
-                        }
+                    Some(OutboundCmd::FlushAndClose) => {
+                        shared.stop.store(true, Ordering::Release);
+                        return true;
                     }
                     None => return true,
                 }

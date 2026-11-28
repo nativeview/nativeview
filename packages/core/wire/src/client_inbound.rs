@@ -267,14 +267,19 @@ impl ClientIo {
 /// biased-first `Rpc | Push` frames. When `send_datagram` is `None` (WebSocket transports),
 /// `ClientOut::Datagram` falls back to writing on the ordered stream. `on_close` runs once on a
 /// graceful `ClientOut::Close`.
-pub(crate) async fn run_client_writer<W: FrameWriter, D: Fn(Bytes) + Send>(
+pub(crate) async fn run_client_writer<W, D, C, F>(
     mut writer: W,
     mut out_rx: mpsc::Receiver<ClientOut>,
     mut rpc_rx: Option<mpsc::Receiver<Bytes>>,
     send_datagram: Option<D>,
-    on_close: impl FnOnce() + Send,
+    on_close: C,
     signals: WriterSignals,
-) {
+) where
+    W: FrameWriter,
+    D: Fn(Bytes) + Send,
+    C: FnOnce() -> F + Send,
+    F: std::future::Future<Output = ()> + Send,
+{
     loop {
         let cmd = tokio::select! {
             biased;
@@ -299,7 +304,7 @@ pub(crate) async fn run_client_writer<W: FrameWriter, D: Fn(Bytes) + Send>(
             }
             ClientOut::Close => {
                 writer.finish().await;
-                on_close();
+                on_close().await;
                 break;
             }
         }

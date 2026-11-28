@@ -358,7 +358,7 @@ fn flush_host_records<P, OnOut>(
     }
 }
 
-async fn wait_session_shutdown(rx: &mut watch::Receiver<bool>) {
+pub(crate) async fn wait_session_shutdown(rx: &mut watch::Receiver<bool>) {
     loop {
         if *rx.borrow() {
             return;
@@ -366,6 +366,21 @@ async fn wait_session_shutdown(rx: &mut watch::Receiver<bool>) {
         if rx.changed().await.is_err() {
             core::future::pending::<()>().await;
         }
+    }
+}
+
+/// Sends `out` onto `output_tx` unless `shutdown_rx` fires first (preventing deadlock when
+/// `output_tx` is saturated). Returns `true` to continue driving the session, or `false` to exit.
+async fn send_output_or_shutdown(
+    output_tx: &mpsc::Sender<ProjectionOutput>,
+    shutdown_rx: &mut watch::Receiver<bool>,
+    out: ProjectionOutput,
+) -> bool {
+    let is_final = matches!(out, ProjectionOutput::Final(_));
+    tokio::select! {
+        biased;
+        _ = wait_session_shutdown(shutdown_rx) => false,
+        res = output_tx.send(out) => res.is_ok() && !is_final,
     }
 }
 
@@ -437,11 +452,10 @@ async fn run_ui_host_session<Pr, P, OnOut>(
                 match ctrl {
                     UiHostControl::Close => break,
                     UiHostControl::KeyframeRequest => {
-                        if let Ok(Some(out)) = projection.emit_resync(surface.store()) {
-                            let is_final = matches!(out, ProjectionOutput::Final(_));
-                            if output_tx.send(out).await.is_err() || is_final {
-                                break;
-                            }
+                        if let Ok(Some(out)) = projection.emit_resync(surface.store())
+                            && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, out).await
+                        {
+                            break;
                         }
                     }
                     UiHostControl::EventBatch(raw) => {
@@ -451,11 +465,10 @@ async fn run_ui_host_session<Pr, P, OnOut>(
                             frame_id = frame_id.saturating_add(1);
                             if reconcile_surface_quiescent(&mut surface, &mut frame_id, &mut merged) {
                                 flush_host_records(&sub, &mut host_records, &mut outbound, &mut on_host_outbound);
-                                if let Ok(Some(out)) = projection.emit_commit(surface.store(), &merged) {
-                                    let is_final = matches!(out, ProjectionOutput::Final(_));
-                                    if output_tx.send(out).await.is_err() || is_final {
-                                        break;
-                                    }
+                                if let Ok(Some(out)) = projection.emit_commit(surface.store(), &merged)
+                                    && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, out).await
+                                {
+                                    break;
                                 }
                             }
                         }
@@ -477,11 +490,10 @@ async fn run_ui_host_session<Pr, P, OnOut>(
                 frame_id = frame_id.saturating_add(1);
                 if reconcile_surface_quiescent(&mut surface, &mut frame_id, &mut merged) {
                     flush_host_records(&sub, &mut host_records, &mut outbound, &mut on_host_outbound);
-                    if let Ok(Some(out)) = projection.emit_commit(surface.store(), &merged) {
-                        let is_final = matches!(out, ProjectionOutput::Final(_));
-                        if output_tx.send(out).await.is_err() || is_final {
-                            break;
-                        }
+                    if let Ok(Some(out)) = projection.emit_commit(surface.store(), &merged)
+                        && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, out).await
+                    {
+                        break;
                     }
                 }
             }
@@ -489,11 +501,10 @@ async fn run_ui_host_session<Pr, P, OnOut>(
                 frame_id = frame_id.saturating_add(1);
                 if reconcile_surface_quiescent(&mut surface, &mut frame_id, &mut merged) {
                     flush_host_records(&sub, &mut host_records, &mut outbound, &mut on_host_outbound);
-                    if let Ok(Some(out)) = projection.emit_commit(surface.store(), &merged) {
-                        let is_final = matches!(out, ProjectionOutput::Final(_));
-                        if output_tx.send(out).await.is_err() || is_final {
-                            break;
-                        }
+                    if let Ok(Some(out)) = projection.emit_commit(surface.store(), &merged)
+                        && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, out).await
+                    {
+                        break;
                     }
                 }
             }
@@ -506,10 +517,12 @@ async fn run_ui_host_session<Pr, P, OnOut>(
                 }
             } => {
                 if let Some((_, ref ka_bytes)) = keepalive_state
-                    && output_tx
-                        .send(ProjectionOutput::Commit(ka_bytes.clone()))
-                        .await
-                        .is_err()
+                    && !send_output_or_shutdown(
+                        &output_tx,
+                        &mut shutdown_rx,
+                        ProjectionOutput::Commit(ka_bytes.clone()),
+                    )
+                    .await
                 {
                     break;
                 }

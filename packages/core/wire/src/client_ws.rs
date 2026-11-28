@@ -182,7 +182,7 @@ impl NveWireClient {
             out_rx,
             Some(rpc_out_rx),
             None::<fn(Bytes)>,
-            || {},
+            || async {},
             signals,
         ));
         let reader_jh = tokio::spawn(run_client_reader(

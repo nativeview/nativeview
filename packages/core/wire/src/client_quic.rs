@@ -94,7 +94,12 @@ fn spawn_quic_client<Q: QuicConn, K: Send + 'static>(
             out_rx,
             rpc_rx,
             Some(move |b| conn_w.send_datagram(b)),
-            move || {
+            move || async move {
+                // Allow the server to finish reading stream-0 frames through `Bye` and close the
+                // QUIC session cleanly (immediate `CONNECTION_CLOSE` discards un-ACKed frames).
+                let _ =
+                    tokio::time::timeout(std::time::Duration::from_millis(80), conn_c.closed())
+                        .await;
                 conn_c.close(0, b"bye");
                 drop(keepalive);
             },

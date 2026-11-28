@@ -304,7 +304,12 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
                                     // Coalesce while outbound queue is saturated to prevent CPU spin.
                                     if ctx.wire.peer_has_reliable_capacity(session_id) {
                                         retry_flag.store(false, Ordering::Release);
-                                        let _ = ctrl_tx.try_send(UiHostControl::KeyframeRequest);
+                                        if matches!(
+                                            ctrl_tx.try_send(UiHostControl::KeyframeRequest),
+                                            Err(mpsc::error::TrySendError::Full(_))
+                                        ) {
+                                            retry_flag.store(true, Ordering::Release);
+                                        }
                                     } else {
                                         retry_flag.store(true, Ordering::Release);
                                     }
@@ -379,7 +384,7 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
 /// Retries at most one coalesced `KeyframeRequest` per tick for thin clients whose reliable queue
 /// previously overflowed and has now regained free capacity (zero spin when stalled).
 fn retry_thin_client_keyframes(wire: &NveWireServer, thin_state: &Mutex<ThinSessionsState>) {
-    let mut ready: Vec<mpsc::Sender<UiHostControl>> = Vec::new();
+    let mut ready: Vec<(mpsc::Sender<UiHostControl>, Arc<AtomicBool>)> = Vec::new();
     {
         let st = thin_state.lock().unwrap_or_else(|e| e.into_inner());
         for (&sid, entry) in &st.sessions {
@@ -387,12 +392,20 @@ fn retry_thin_client_keyframes(wire: &NveWireServer, thin_state: &Mutex<ThinSess
                 && wire.peer_has_reliable_capacity(sid)
             {
                 entry.needs_keyframe_retry.store(false, Ordering::Release);
-                ready.push(entry.control_tx.clone());
+                ready.push((
+                    entry.control_tx.clone(),
+                    Arc::clone(&entry.needs_keyframe_retry),
+                ));
             }
         }
     }
-    for ctrl_tx in ready {
-        let _ = ctrl_tx.try_send(UiHostControl::KeyframeRequest);
+    for (ctrl_tx, retry_flag) in ready {
+        if matches!(
+            ctrl_tx.try_send(UiHostControl::KeyframeRequest),
+            Err(mpsc::error::TrySendError::Full(_))
+        ) {
+            retry_flag.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -450,11 +463,23 @@ async fn attach_thin_client_session<P: RoomPolicy + Send + 'static>(
 
     if let Some(init_out) = initial {
         let seq = ctx.next_seq.fetch_add(1, Ordering::Relaxed);
-        if let Err(NveWireTransportError::Backpressure(_)) = ctx
+        match ctx
             .wire
             .send_scene_keyframe_to_peer(session_id, seq, init_out.as_bytes())
         {
-            needs_keyframe_retry.store(true, Ordering::Release);
+            Ok(true) => {}
+            Err(NveWireTransportError::Backpressure(_)) => {
+                needs_keyframe_retry.store(true, Ordering::Release);
+            }
+            Ok(false) | Err(_) => {
+                handle.close();
+                thin_state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .sessions
+                    .remove(&session_id);
+                return;
+            }
         }
     }
 
@@ -502,5 +527,80 @@ async fn attach_thin_client_session<P: RoomPolicy + Send + 'static>(
             Err(_) => break,
         }
     }
+    thin_state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .sessions
+        .remove(&session_id);
     let _ = shutdown_tx.send(true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nve_wire::{NveWireClient, NveWireClientConfig, NveWireServerConfig};
+
+    #[tokio::test]
+    async fn retry_thin_client_keyframes_preserves_flag_when_control_tx_is_full() {
+        let server = NveWireServer::bind_async(NveWireServerConfig::new(
+            "127.0.0.1:0".parse().expect("quic"),
+            "127.0.0.1:0".parse().expect("wss"),
+            "retry-tok",
+        ))
+        .await
+        .expect("bind");
+        let mut events_rx = server.take_server_events().expect("events");
+        let ws_url = format!("ws://{}/nve-wire", server.wss_addr());
+        let _client = NveWireClient::connect_ws(
+            &ws_url,
+            &NveWireClientConfig::new("retry-tok", "retry-client"),
+        )
+        .await
+        .expect("connect ws");
+        let sid = match tokio::time::timeout(Duration::from_secs(2), events_rx.recv())
+            .await
+            .expect("connected timeout")
+            .expect("connected")
+        {
+            NveWireServerEvent::PeerConnected { session_id, .. } => session_id,
+            other => unreachable!("expected PeerConnected, got {other:?}"),
+        };
+        assert!(server.peer_has_reliable_capacity(sid));
+
+        let (ctrl_tx, mut ctrl_rx) = mpsc::channel(1);
+        let (shutdown_tx, _shutdown_rx) = watch::channel(false);
+        let retry_flag = Arc::new(AtomicBool::new(true));
+        // Saturate control_tx so try_send returns Full.
+        ctrl_tx
+            .try_send(UiHostControl::KeyframeRequest)
+            .expect("fill control_tx");
+
+        let thin_state = Mutex::new(ThinSessionsState::default());
+        thin_state.lock().unwrap_or_else(|e| e.into_inner()).sessions.insert(
+            sid,
+            ThinSessionEntry {
+                control_tx: ctrl_tx,
+                shutdown_tx,
+                needs_keyframe_retry: Arc::clone(&retry_flag),
+            },
+        );
+
+        // Full control_tx MUST re-store needs_keyframe_retry = true!
+        retry_thin_client_keyframes(&server, &thin_state);
+        assert!(
+            retry_flag.load(Ordering::Acquire),
+            "needs_keyframe_retry must stay true when control_tx is Full"
+        );
+
+        // Drain control_rx -> next retry delivers KeyframeRequest and clears flag.
+        let _ = ctrl_rx.try_recv().expect("drain prefill");
+        retry_thin_client_keyframes(&server, &thin_state);
+        assert!(!retry_flag.load(Ordering::Acquire));
+        assert!(matches!(
+            ctrl_rx.try_recv(),
+            Ok(UiHostControl::KeyframeRequest)
+        ));
+
+        server.shutdown();
+    }
 }

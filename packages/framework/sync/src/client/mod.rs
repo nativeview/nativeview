@@ -207,9 +207,11 @@ impl SyncClient {
         ));
     }
 
-    /// Cleanly leaves the room, queueing `LeaveRoom`, marking presence as leaving, and clearing
-    /// remote presence entries so no ghost cursors persist while offline.
+    /// Cleanly leaves the room, flushing any pending local deltas before queueing `LeaveRoom`,
+    /// marking presence as leaving, and clearing remote presence entries so no ghost cursors
+    /// persist while offline.
     pub fn disconnect(&mut self) {
+        self.flush_local_deltas();
         self.throttler.mark_leaving();
         self.presence.clear();
         if self.status != RoomStatus::Offline {

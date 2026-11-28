@@ -1518,3 +1518,135 @@ async fn server_events_always_deliver_peer_connected_before_first_frame() {
 
     server.shutdown();
 }
+
+#[tokio::test]
+async fn peer_connected_immediately_supports_keyframe_rpc_and_fast_evict_before_rpc_stream_bind() {
+    use bytes::Bytes;
+    use nve_wire::{
+        NveWireHello, NveWireServerEvent, RpcLaneEvent, NVE_WIRE_CAP_DEDICATED_RPC_STREAM,
+    };
+
+    let token = generate_bearer_token();
+    let server = NveWireServer::bind_async(NveWireServerConfig::new(
+        "127.0.0.1:0".parse().expect("quic"),
+        "127.0.0.1:0".parse().expect("wss"),
+        token.clone(),
+    ))
+    .await
+    .expect("bind server");
+    let mut events_rx = server.take_server_events().expect("take_server_events");
+    let rpc_handle = server.rpc_handle();
+
+    // 1. Immediate `send_scene_keyframe_to_peer` + `NveWireRpcHandle::try_send_to_peer` right on
+    //    `PeerConnected` must both succeed deterministically (`table.active` already populated).
+    let client_cfg = NveWireClientConfig::new(token.clone(), "immediate-send-client")
+        .with_cert_sha256(server.cert_sha256());
+    let client = NveWireClient::connect_quic(server.quic_addr(), &client_cfg)
+        .await
+        .expect("connect quic");
+    let mut rpc_lane = client.take_rpc_lane().expect("rpc lane");
+
+    let connected_sid = match tokio::time::timeout(Duration::from_secs(2), events_rx.recv())
+        .await
+        .expect("PeerConnected timeout")
+        .expect("PeerConnected")
+    {
+        NveWireServerEvent::PeerConnected { session_id, .. } => session_id,
+        other => panic!("expected PeerConnected, got {other:?}"),
+    };
+
+    assert!(
+        server
+            .send_scene_keyframe_to_peer(connected_sid, 1, b"immediate-kf")
+            .expect("send keyframe"),
+        "send_scene_keyframe_to_peer on PeerConnected must find active peer immediately"
+    );
+    let rpc_wire = Bytes::from(
+        NveWireFrame::new(NveWireKind::Rpc, 1, b"immediate-rpc".to_vec())
+            .with_channel(NveWireChannel::Rpc)
+            .encode()
+            .expect("encode rpc"),
+    );
+    rpc_handle
+        .try_send_to_peer(connected_sid, rpc_wire)
+        .expect("NveWireRpcHandle::try_send_to_peer on PeerConnected must succeed immediately");
+
+    let kf = client
+        .recv_frame_async(Duration::from_secs(2))
+        .await
+        .expect("client receives immediate keyframe");
+    assert_eq!(kf.kind, NveWireKind::SceneKeyframe);
+    assert_eq!(kf.payload, b"immediate-kf");
+
+    let mut saw_rpc = false;
+    let rpc_deadline = Instant::now() + Duration::from_secs(2);
+    while !saw_rpc && Instant::now() < rpc_deadline {
+        if let Ok(Some(RpcLaneEvent::Frame(f))) =
+            tokio::time::timeout(Duration::from_millis(200), rpc_lane.events.recv()).await
+            && f.payload == b"immediate-rpc"
+        {
+            saw_rpc = true;
+        }
+    }
+    assert!(saw_rpc, "client must receive immediate RPC frame sent on PeerConnected");
+    client.close_graceful(Duration::from_millis(100)).await;
+    let _ = tokio::time::timeout(Duration::from_secs(2), events_rx.recv()).await;
+
+    // 2. Raw QUIC client advertises `NVE_WIRE_CAP_DEDICATED_RPC_STREAM`, completes Hello/HelloAck,
+    //    and intentionally NEVER opens stream 1. Immediate `evict_peer` on `PeerConnected` must
+    //    return `true` and emit `PeerDisconnected` quickly (no 5s `RPC_STREAM_BIND_TIMEOUT` stall!).
+    let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().expect("udp"))
+        .expect("quinn client endpoint");
+    let quic_cfg =
+        nve_wire::tls::build_quic_client_config(server.cert_sha256()).expect("quic client cfg");
+    endpoint.set_default_client_config(quic_cfg);
+    let conn = endpoint
+        .connect(server.quic_addr(), "localhost")
+        .expect("start quic connect")
+        .await
+        .expect("quic connect");
+    let (mut send0, mut recv0) = conn.open_bi().await.expect("open stream 0");
+    let mut hello = NveWireHello::new(token, "stalled-rpc-bind");
+    hello.capabilities |= NVE_WIRE_CAP_DEDICATED_RPC_STREAM;
+    let hello_wire = NveWireFrame::new(NveWireKind::Hello, 0, hello.encode().expect("enc hello"))
+        .encode()
+        .expect("encode hello frame");
+    send0.write_all(&hello_wire).await.expect("write hello");
+    // Read HelloAck bytes so we know the server completed HelloAck and reached `admit_peer`.
+    let mut ack_buf = [0u8; 64];
+    let _ = tokio::time::timeout(Duration::from_secs(2), recv0.read(&mut ack_buf))
+        .await
+        .expect("HelloAck read timeout")
+        .expect("HelloAck read");
+
+    let stalled_sid = match tokio::time::timeout(Duration::from_secs(2), events_rx.recv())
+        .await
+        .expect("stalled PeerConnected timeout")
+        .expect("stalled PeerConnected")
+    {
+        NveWireServerEvent::PeerConnected { session_id, .. } => session_id,
+        other => panic!("expected PeerConnected for stalled peer, got {other:?}"),
+    };
+
+    let evict_start = Instant::now();
+    assert!(
+        server.evict_peer(stalled_sid),
+        "evict_peer on PeerConnected must immediately find active peer"
+    );
+    let disc = tokio::time::timeout(Duration::from_secs(2), events_rx.recv())
+        .await
+        .expect("PeerDisconnected timeout")
+        .expect("PeerDisconnected");
+    let evict_elapsed = evict_start.elapsed();
+    assert!(matches!(
+        disc,
+        NveWireServerEvent::PeerDisconnected { session_id } if session_id == stalled_sid
+    ));
+    assert!(
+        evict_elapsed < Duration::from_millis(750),
+        "evict_peer during accept_rpc_stream must abort immediately (not stall 5s), took {evict_elapsed:?}"
+    );
+
+    drop((send0, recv0, conn, endpoint));
+    server.shutdown();
+}

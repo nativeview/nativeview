@@ -26,7 +26,9 @@ use nve_sync::{AllowAllPolicy, RoomId, RoomPolicy};
 use nve_wire::generate_bearer_token;
 use tokio::sync::{mpsc, watch};
 
-use crate::host_session::{UiHostAppFactory, UiHostPool, DEFAULT_UI_HOST_CHANNEL_CAP};
+use crate::host_session::{
+    wait_session_shutdown, UiHostAppFactory, UiHostPool, DEFAULT_UI_HOST_CHANNEL_CAP,
+};
 use crate::projection::{HtmlDsdConfig, HtmlDsdProjection, ProjectionOutput};
 use crate::registry::{current_epoch_ms, PresenceSubscription, RoomRegistry};
 use crate::SyncServerError;
@@ -287,11 +289,16 @@ where
             };
             let (tx, rx) = mpsc::channel::<Bytes>(channel_cap.max(2));
             let _ = tx.try_send(bytes);
+            let mut shutdown_rx = session.shutdown_tx.subscribe();
             tokio::spawn(async move {
                 let _guard = guard;
                 loop {
                     tokio::select! {
                         biased;
+                        _ = wait_session_shutdown(&mut shutdown_rx) => {
+                            session.close();
+                            break;
+                        }
                         _ = tx.closed() => {
                             session.close();
                             break;
@@ -304,6 +311,7 @@ where
                             let is_final = matches!(out, ProjectionOutput::Final(_));
                             let send_ok = tokio::select! {
                                 biased;
+                                _ = wait_session_shutdown(&mut shutdown_rx) => false,
                                 _ = tx.closed() => false,
                                 res = tx.send(out.into_bytes()) => res.is_ok(),
                             };
@@ -469,6 +477,9 @@ where
     }
 
     fn format_live_cookie(&self, value: &str, clear: bool) -> Option<HeaderValue> {
+        if self.config.live_cookie_name.is_empty() {
+            return None;
+        }
         let mut s = format!(
             "{}={}; Path={}; HttpOnly; SameSite=Lax",
             self.config.live_cookie_name, value, self.config.cookie_path

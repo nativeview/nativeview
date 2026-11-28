@@ -144,9 +144,7 @@ pub(crate) trait QuicConn: Clone + Send + Sync + 'static {
     #[cfg(feature = "client")]
     fn send_datagram(&self, bytes: Bytes);
     fn read_datagram(&self) -> impl Future<Output = Option<Bytes>> + Send;
-    #[cfg(feature = "client")]
     fn close(&self, code: u32, reason: &[u8]);
-    #[cfg(feature = "server")]
     fn closed(&self) -> impl Future<Output = ()> + Send;
 }
 
@@ -177,12 +175,10 @@ impl QuicConn for quinn::Connection {
         quinn::Connection::read_datagram(self).await.ok()
     }
 
-    #[cfg(feature = "client")]
     fn close(&self, code: u32, reason: &[u8]) {
         quinn::Connection::close(self, code.into(), reason);
     }
 
-    #[cfg(feature = "server")]
     async fn closed(&self) {
         let _ = quinn::Connection::closed(self).await;
     }
@@ -215,12 +211,10 @@ impl QuicConn for web_transport_quinn::Session {
         web_transport_quinn::Session::read_datagram(self).await.ok()
     }
 
-    #[cfg(feature = "client")]
     fn close(&self, code: u32, reason: &[u8]) {
         web_transport_quinn::Session::close(self, code, reason);
     }
 
-    #[cfg(feature = "server")]
     async fn closed(&self) {
         let _ = web_transport_quinn::Session::closed(self).await;
     }

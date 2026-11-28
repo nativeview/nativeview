@@ -165,8 +165,11 @@ async fn accept_hello<R: FrameReader, W: FrameWriter>(
     }
 }
 
-/// Reserves a unique non-zero `session_id`, writes `HelloAck`, emits `PeerConnected`, and ONLY
-/// THEN activates the peer in the broadcast table (guaranteeing no `Frame` precedes `PeerConnected`).
+/// Reserves a unique non-zero `session_id`, writes `HelloAck`, activates the peer in `table.active`
+/// BEFORE emitting `PeerConnected` (so immediate `evict_peer`, `send_scene_keyframe_to_peer`, and
+/// `NveWireRpcHandle::send_to_peer` on `PeerConnected` never race `table.active`), and only emits
+/// synthetic join `KeyframeRequest` / starts readers AFTER `PeerConnected` (guaranteeing no `Frame`
+/// precedes `PeerConnected`).
 async fn admit_peer<W: FrameWriter>(
     writer: &mut W,
     hello: NveWireHello,
@@ -188,6 +191,7 @@ async fn admit_peer<W: FrameWriter>(
         state.release_reserved_session(session_id);
         return None;
     }
+    let peer = state.activate_peer(session_id, transport, datagram_sink);
     state
         .emit_peer_connected(
             session_id,
@@ -197,7 +201,6 @@ async fn admit_peer<W: FrameWriter>(
             upgrade_context,
         )
         .await;
-    let peer = state.activate_peer(session_id, transport, datagram_sink);
     if peer.emit_join_kf_req {
         state.forward_inbound_sync(
             peer.session_id,
@@ -353,8 +356,15 @@ async fn serve_quic_peer<Q: QuicConn>(
     let mut reader1 = None;
 
     if dedicated {
-        let Some((send1, r1)) = accept_rpc_stream(&conn, &state).await else {
+        let accepted = tokio::select! {
+            biased;
+            _ = wait_for_shutdown(&state) => None,
+            _ = peer.evict_notify.notified() => None,
+            res = accept_rpc_stream(&conn, &state) => res,
+        };
+        let Some((send1, r1)) = accepted else {
             finish_peer(&state, session_id, tasks).await;
+            conn.close(0, b"bye");
             return;
         };
         if let Some(rx) = rpc_rx.take() {
@@ -408,6 +418,7 @@ async fn serve_quic_peer<Q: QuicConn>(
         }
     }
     finish_peer(&state, session_id, tasks).await;
+    conn.close(0, b"bye");
 }
 
 struct CapturedUpgrade {
