@@ -213,6 +213,8 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
         let is_http_wasip2 = dir == "packages/framework/http-wasip2";
         let is_rpc_ext = dir.starts_with("packages/framework/rpc-");
         let is_sync_ext = dir.starts_with("packages/framework/sync-");
+        let is_sync_dioxus = dir == "packages/framework/sync-dioxus";
+        let is_sync_web = dir == "packages/framework/sync-web";
         let is_ssr_orchestrator = dir == "packages/framework/ssr";
         let is_query_ui = dir == "packages/framework/query-dioxus";
         let is_sans_io = matches!(
@@ -309,6 +311,63 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
                         pkg.name()
                     ),
                 ));
+            } else if is_sync_dioxus
+                && matches!(
+                    dep_name,
+                    "tokio"
+                        | "hyper"
+                        | "hyper-util"
+                        | "axum"
+                        | "tower"
+                        | "tower-service"
+                        | "mio"
+                        | "smol"
+                        | "async-std"
+                        | "tungstenite"
+                        | "tokio-tungstenite"
+                        | "web-sys"
+                        | "wasm-bindgen"
+                        | "js-sys"
+                        | "wasip2"
+                        | "wasi"
+                )
+            {
+                violations.push(Violation::new(
+                    rel_manifest(&pkg),
+                    1,
+                    chain.join(" -> "),
+                    format!(
+                        "Portable Dioxus sync bridge `{}` must not depend on `{dep_name}`",
+                        pkg.name()
+                    ),
+                ));
+            } else if is_sync_web
+                && matches!(
+                    dep_name,
+                    "tokio"
+                        | "hyper"
+                        | "hyper-util"
+                        | "axum"
+                        | "tower"
+                        | "tower-service"
+                        | "mio"
+                        | "smol"
+                        | "async-std"
+                        | "tungstenite"
+                        | "tokio-tungstenite"
+                        | "wasip2"
+                        | "wasi"
+                )
+            {
+                violations.push(Violation::new(
+                    rel_manifest(&pkg),
+                    1,
+                    chain.join(" -> "),
+                    format!(
+                        "Browser sync adapter `{}` must not depend on `{dep_name}`",
+                        pkg.name()
+                    ),
+                ));
             }
         }
     }
@@ -320,12 +379,28 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
     violations
 }
 
-/// Returns `true` iff `packages/framework/sync` is present as a workspace member in `graph`.
+/// Returns `true` iff `packages/framework/sync`, `sync-dioxus`, and `sync-web` are registered
+/// workspace members in `graph`.
 pub fn workspace_has_sync_crate(graph: &PackageGraph) -> bool {
     graph
         .workspace()
         .iter()
         .any(|pkg| workspace_rel_dir(&pkg).as_deref() == Some("packages/framework/sync"))
+}
+
+/// Returns `true` iff `packages/framework/sync-dioxus` and `packages/framework/sync-web` are both
+/// registered workspace members in `graph`.
+pub fn workspace_has_sync_dioxus_and_web_crates(graph: &PackageGraph) -> bool {
+    let mut has_dioxus = false;
+    let mut has_web = false;
+    for pkg in graph.workspace().iter() {
+        match workspace_rel_dir(&pkg).as_deref() {
+            Some("packages/framework/sync-dioxus") => has_dioxus = true,
+            Some("packages/framework/sync-web") => has_web = true,
+            _ => {}
+        }
+    }
+    has_dioxus && has_web
 }
 
 /// Ensures zero workspace packages take a direct or transitive runtime/build dependency on `fnv`.

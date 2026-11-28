@@ -7,7 +7,7 @@
 use std::fmt;
 
 use nve_abi::xxh64;
-use nve_codec::{write_fixed, ByteReader, ByteSink, ByteWriter, CodecError, NveCodec};
+use nve_codec::{write_fixed, ByteReader, ByteSink, ByteWriter, CodecError, NveCodec, SliceWriter};
 
 /// 2-byte ASCII magic identifying `NveWireFrame` v2 packets (`"NW"`).
 pub const NVE_WIRE_MAGIC: [u8; 2] = *b"NW";
@@ -414,17 +414,7 @@ impl NveWireFrame {
     /// Encodes the complete frame into `out` (clearing `out` first).
     pub fn encode_into(&self, out: &mut Vec<u8>) -> Result<(), NveWireError> {
         let header = self.header()?;
-        out.clear();
-        ByteWriter::with_buf(out, |w| -> Result<(), CodecError> {
-            w.reserve(header.total_wire_len());
-            header.write_to_sink(w)?;
-            w.write_raw(&self.payload);
-            if header.has_xxh64() {
-                let digest = xxh64(w.as_slice(), NVE_WIRE_XXH64_SEED);
-                w.write_u64(digest);
-            }
-            Ok(())
-        })?;
+        let _ = encode_wire_frame_into_vec(header, &self.payload, out)?;
         Ok(())
     }
 
@@ -432,4 +422,76 @@ impl NveWireFrame {
     pub fn decode(bytes: &[u8], max_frame_bytes: usize) -> Result<Self, NveWireError> {
         Ok(NveWireFrameRef::decode(bytes, max_frame_bytes)?.to_owned())
     }
+}
+
+/// Encodes one `NveWireFrame` v2 header + `payload` (+ optional `XXH64` trailer) directly into
+/// caller-owned `dst` with **0 heap allocations**. Returns the total wire length written.
+pub fn encode_wire_frame_into_slice(
+    header: NveWireHeader,
+    payload: &[u8],
+    dst: &mut [u8],
+) -> Result<usize, NveWireError> {
+    if payload.len() != header.payload_len as usize {
+        return Err(NveWireError::InvalidPayload(
+            "wire header payload_len mismatch",
+        ));
+    }
+    if payload.len() > MAX_WIRE_FRAME_BYTES {
+        return Err(NveWireError::FrameTooLarge {
+            len: payload.len(),
+            max: MAX_WIRE_FRAME_BYTES,
+        });
+    }
+    let total = header.total_wire_len();
+    if dst.len() < total {
+        return Err(NveWireError::Truncated {
+            expected: total,
+            actual: dst.len(),
+        });
+    }
+    let payload_end = NVE_WIRE_HEADER_SIZE + payload.len();
+    {
+        let mut w = SliceWriter::new(&mut dst[..payload_end]);
+        header.write_to_sink(&mut w)?;
+        w.write_raw(payload)?;
+        w.finish()?;
+    }
+    if header.has_xxh64() {
+        let digest = xxh64(&dst[..payload_end], NVE_WIRE_XXH64_SEED);
+        dst[payload_end..total].copy_from_slice(&digest.to_le_bytes());
+    }
+    Ok(total)
+}
+
+/// Encodes one `NveWireFrame` v2 header + `payload` (+ optional `XXH64` trailer) into `out`
+/// (clearing `out` first; **0 heap allocations** when `out` already has sufficient capacity).
+pub fn encode_wire_frame_into_vec(
+    header: NveWireHeader,
+    payload: &[u8],
+    out: &mut Vec<u8>,
+) -> Result<usize, NveWireError> {
+    if payload.len() != header.payload_len as usize {
+        return Err(NveWireError::InvalidPayload(
+            "wire header payload_len mismatch",
+        ));
+    }
+    if payload.len() > MAX_WIRE_FRAME_BYTES {
+        return Err(NveWireError::FrameTooLarge {
+            len: payload.len(),
+            max: MAX_WIRE_FRAME_BYTES,
+        });
+    }
+    let total = header.total_wire_len();
+    out.clear();
+    ByteWriter::with_buf(out, |w| -> Result<(), CodecError> {
+        w.reserve(total);
+        header.write_to_sink(w)?;
+        w.write_raw(payload);
+        if header.has_xxh64() {
+            let digest = xxh64(w.as_slice(), NVE_WIRE_XXH64_SEED);
+            w.write_u64(digest);
+        }
+        Ok(())
+    })?;
+    Ok(total)
 }

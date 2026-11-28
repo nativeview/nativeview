@@ -54,6 +54,7 @@ pub struct SyncClient {
     pub(crate) sync_outbox: VecDeque<SyncFrame>,
     pub(crate) pending_ops: Vec<OpId>,
     pub(crate) rejections: Vec<RejectedOp>,
+    pub(crate) key_rejections: HashMap<StateKey, SyncRejectReason, SeededKeyBuildHasher>,
     pub(crate) authority_mode: AuthorityMode,
     pub(crate) room_epoch: u32,
     pub(crate) presence_hz: u8,
@@ -98,6 +99,7 @@ impl SyncClient {
             sync_outbox: VecDeque::new(),
             pending_ops: Vec::new(),
             rejections: Vec::new(),
+            key_rejections: HashMap::with_hasher(SeededKeyBuildHasher::new_random()),
             authority_mode: AuthorityMode::CrdtPeer,
             room_epoch: 0,
             presence_hz: 30,
@@ -182,6 +184,7 @@ impl SyncClient {
     #[inline]
     pub fn clear_rejections(&mut self) {
         self.rejections.clear();
+        self.key_rejections.clear();
     }
 
     /// Sweeps expired remote presence entries locally (0 allocs when `expired_out` has capacity).
@@ -236,7 +239,7 @@ impl SyncClient {
         }
     }
 
-    fn mutate_optimistic<R>(
+    pub(crate) fn mutate_optimistic<R>(
         &mut self,
         key: StateKey,
         f: impl FnOnce(&mut SyncDoc) -> Result<R, SyncError>,
@@ -442,9 +445,9 @@ impl SyncClient {
                 version_vector: server_vv,
             } => {
                 if assigned_peer_id != self.peer_id {
-                    if self.doc.slot_count() == 0 && self.unacked_records.is_empty() {
+                    if self.doc.version_vector().is_empty() && self.unacked_records.is_empty() {
                         self.peer_id = assigned_peer_id;
-                        self.doc = SyncDoc::new(assigned_peer_id);
+                        self.doc.rebind_local_peer(assigned_peer_id);
                     } else {
                         return Err(SyncError::PeerSpoofing {
                             session_peer: self.peer_id,
@@ -549,7 +552,12 @@ impl SyncClient {
                 reason,
                 detail,
             } => {
-                self.rollback_rejected_op(rejected_op, now_ms);
+                if let Some(key) = self.rollback_rejected_op(rejected_op, now_ms) {
+                    self.key_rejections.insert(key, reason);
+                    if let Some(slot) = self.doc.slot_for_key(key) {
+                        self.doc.mark_slot_dirty(slot);
+                    }
+                }
                 self.rejections.push(RejectedOp {
                     op_id: rejected_op,
                     reason,
@@ -594,7 +602,8 @@ impl SyncClient {
         Ok(applied)
     }
 
-    fn queue_local_record(&mut self, op: OpId, rec: CrdtRecord) {
+    pub(crate) fn queue_local_record(&mut self, op: OpId, rec: CrdtRecord) {
+        self.key_rejections.remove(&record_state_key(&rec));
         if op.seq > 0 {
             self.pending_ops.push(op);
             self.unacked_records.push((op, rec.clone()));

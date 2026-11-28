@@ -16,10 +16,11 @@ mod tests;
 pub mod uri;
 
 pub use frame::{
-    NveWireChannel, NveWireError, NveWireFrame, NveWireFrameRef, NveWireHeader, NveWireKind,
-    DEFAULT_MAX_WIRE_FRAME_BYTES, MAX_WIRE_FRAME_BYTES, NVE_WIRE_FLAG_DATAGRAM,
-    NVE_WIRE_FLAG_FINAL_CHUNK, NVE_WIRE_FLAG_XXH64, NVE_WIRE_HEADER_SIZE, NVE_WIRE_MAGIC,
-    NVE_WIRE_TRAILER_SIZE, NVE_WIRE_VERSION, NVE_WIRE_XXH64_SEED,
+    encode_wire_frame_into_slice, encode_wire_frame_into_vec, NveWireChannel, NveWireError,
+    NveWireFrame, NveWireFrameRef, NveWireHeader, NveWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES,
+    MAX_WIRE_FRAME_BYTES, NVE_WIRE_FLAG_DATAGRAM, NVE_WIRE_FLAG_FINAL_CHUNK, NVE_WIRE_FLAG_XXH64,
+    NVE_WIRE_HEADER_SIZE, NVE_WIRE_MAGIC, NVE_WIRE_TRAILER_SIZE, NVE_WIRE_VERSION,
+    NVE_WIRE_XXH64_SEED,
 };
 pub use handshake::{
     constant_time_eq, NveWireHello, NveWireHelloAck, NveWireRejectReason, NveWireSlotChunk,
@@ -32,7 +33,8 @@ pub use patch::{
     NVE_NODE_PATCH_DELTA_HEADER_SIZE, NVE_NODE_PATCH_FLAG_STRING_SPAN,
 };
 pub use session::{
-    NveWireClientSession, NveWireClientState, NveWireIngestOutcome, NveWireMetrics,
+    NveWireClientSession, NveWireClientState, NveWireIngestEvent, NveWireIngestOutcome,
+    NveWireIngestRef, NveWireMetrics,
 };
 pub use uri::{
     format_cert_hash_hex, format_wire_uri, parse_cert_hash_hex, parse_wire_uri,

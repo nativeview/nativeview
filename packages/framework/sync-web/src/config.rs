@@ -1,0 +1,296 @@
+//! Portable configuration, transport capability selection, typed errors, and deterministic
+//! exponential-jitter [`ReconnectBackoff`] for `nve-sync-web`.
+
+use core::fmt;
+
+use nve_sync::{SyncError, DEFAULT_PRESENCE_TTL_MS};
+use nve_wire_core::{NveWireError, NveWireRejectReason, DEFAULT_MAX_WIRE_FRAME_BYTES};
+
+/// Default base reconnect backoff (`250 ms`).
+pub const DEFAULT_RECONNECT_BASE_MS: u64 = 250;
+/// Default maximum reconnect backoff cap (`30_000 ms`).
+pub const DEFAULT_RECONNECT_MAX_MS: u64 = 30_000;
+/// Default wire keepalive Ping interval (`15_000 ms`).
+pub const DEFAULT_HEARTBEAT_INTERVAL_MS: u64 = 15_000;
+/// Default wire Pong timeout before triggering reconnect (`10_000 ms`).
+pub const DEFAULT_HEARTBEAT_TIMEOUT_MS: u64 = 10_000;
+/// Default local remote-presence TTL sweep cadence (`1_000 ms`).
+pub const DEFAULT_PRESENCE_SWEEP_INTERVAL_MS: u64 = 1_000;
+
+/// Transport selected by [`WebSyncConfig::select_transport`].
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActiveTransportKind {
+    /// Binary `ArrayBuffer` WebSocket (`ws://` or `wss://`).
+    WebSocket = 1,
+    /// HTTP/3 WebTransport (`https://`) with bidi stream + optional RFC 9221 datagrams.
+    WebTransport = 2,
+}
+
+/// Detected runtime transport capabilities of the current browser / test harness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BrowserCapabilities {
+    pub has_websocket: bool,
+    pub has_webtransport: bool,
+    pub has_datagrams: bool,
+}
+
+impl BrowserCapabilities {
+    #[inline]
+    pub const fn websocket_only() -> Self {
+        Self {
+            has_websocket: true,
+            has_webtransport: false,
+            has_datagrams: false,
+        }
+    }
+
+    #[inline]
+    pub const fn webtransport_and_websocket() -> Self {
+        Self {
+            has_websocket: true,
+            has_webtransport: true,
+            has_datagrams: true,
+        }
+    }
+}
+
+/// Errors returned by [`crate::WebSyncDriver`], [`crate::WireStreamDeframer`], and
+/// [`crate::BrowserSyncClient`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WebSyncError {
+    Wire(NveWireError),
+    Sync(SyncError),
+    InvalidConfig(&'static str),
+    NoSupportedTransport,
+    Rejected {
+        reason: NveWireRejectReason,
+        detail: String,
+    },
+    Transport(String),
+}
+
+impl From<NveWireError> for WebSyncError {
+    #[inline]
+    fn from(err: NveWireError) -> Self {
+        Self::Wire(err)
+    }
+}
+
+impl From<SyncError> for WebSyncError {
+    #[inline]
+    fn from(err: SyncError) -> Self {
+        Self::Sync(err)
+    }
+}
+
+impl fmt::Display for WebSyncError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Wire(e) => write!(f, "web sync wire error: {e}"),
+            Self::Sync(e) => write!(f, "web sync protocol error: {e}"),
+            Self::InvalidConfig(msg) => write!(f, "invalid web sync config: {msg}"),
+            Self::NoSupportedTransport => {
+                write!(f, "no supported browser transport (WebTransport/WebSocket) available")
+            }
+            Self::Rejected { reason, detail } => {
+                write!(f, "wire handshake rejected ({reason:?}): {detail}")
+            }
+            Self::Transport(msg) => write!(f, "browser transport error: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for WebSyncError {}
+
+/// Configuration for [`crate::WebSyncDriver`] and [`crate::BrowserSyncClient`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebSyncConfig {
+    pub ws_url: String,
+    pub webtransport_url: Option<String>,
+    pub cert_hash: Option<[u8; 32]>,
+    pub bearer_token: String,
+    pub client_name: String,
+    pub max_frame_bytes: usize,
+    pub max_delta_bytes: usize,
+    pub reconnect_base_ms: u64,
+    pub reconnect_max_ms: u64,
+    pub jitter_seed: u64,
+    pub heartbeat_interval_ms: u64,
+    pub heartbeat_timeout_ms: u64,
+    pub presence_sweep_interval_ms: u64,
+    pub presence_ttl_ms: u64,
+    pub prefer_webtransport: bool,
+}
+
+impl WebSyncConfig {
+    /// Creates a new configuration targeting `ws_url` (`wss://...` or loopback `ws://...`).
+    pub fn new(ws_url: impl Into<String>) -> Self {
+        Self {
+            ws_url: ws_url.into(),
+            webtransport_url: None,
+            cert_hash: None,
+            bearer_token: String::new(),
+            client_name: "nve-sync-web".to_owned(),
+            max_frame_bytes: DEFAULT_MAX_WIRE_FRAME_BYTES,
+            max_delta_bytes: 16 * 1024 * 1024,
+            reconnect_base_ms: DEFAULT_RECONNECT_BASE_MS,
+            reconnect_max_ms: DEFAULT_RECONNECT_MAX_MS,
+            jitter_seed: 0x9E37_79B9_7F4A_7C15,
+            heartbeat_interval_ms: DEFAULT_HEARTBEAT_INTERVAL_MS,
+            heartbeat_timeout_ms: DEFAULT_HEARTBEAT_TIMEOUT_MS,
+            presence_sweep_interval_ms: DEFAULT_PRESENCE_SWEEP_INTERVAL_MS,
+            presence_ttl_ms: DEFAULT_PRESENCE_TTL_MS,
+            prefer_webtransport: true,
+        }
+    }
+
+    pub fn with_webtransport_url(mut self, url: impl Into<String>) -> Self {
+        self.webtransport_url = Some(url.into());
+        self
+    }
+
+    pub fn with_cert_hash(mut self, sha256: [u8; 32]) -> Self {
+        self.cert_hash = Some(sha256);
+        self
+    }
+
+    pub fn with_bearer_token(mut self, token: impl Into<String>) -> Self {
+        self.bearer_token = token.into();
+        self
+    }
+
+    pub fn with_client_name(mut self, name: impl Into<String>) -> Self {
+        self.client_name = name.into();
+        self
+    }
+
+    pub fn with_max_frame_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_frame_bytes = max_bytes;
+        self
+    }
+
+    pub fn with_max_delta_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_delta_bytes = max_bytes;
+        self
+    }
+
+    pub fn with_reconnect_backoff(mut self, base_ms: u64, max_ms: u64) -> Self {
+        let base = base_ms.max(1);
+        self.reconnect_base_ms = base;
+        self.reconnect_max_ms = max_ms.max(base);
+        self
+    }
+
+    pub fn with_jitter_seed(mut self, seed: u64) -> Self {
+        self.jitter_seed = seed.max(1);
+        self
+    }
+
+    pub fn with_heartbeat(mut self, interval_ms: u64, timeout_ms: u64) -> Self {
+        self.heartbeat_interval_ms = interval_ms;
+        self.heartbeat_timeout_ms = timeout_ms.max(1);
+        self
+    }
+
+    pub fn with_presence_sweep_interval_ms(mut self, interval_ms: u64) -> Self {
+        self.presence_sweep_interval_ms = interval_ms;
+        self
+    }
+
+    pub fn with_prefer_webtransport(mut self, prefer: bool) -> Self {
+        self.prefer_webtransport = prefer;
+        self
+    }
+
+    /// Selects the highest-capability available transport given `caps` and whether a prior
+    /// WebTransport connection attempt failed during handshake.
+    #[inline]
+    pub fn select_transport(
+        &self,
+        caps: BrowserCapabilities,
+        webtransport_failed: bool,
+    ) -> Option<ActiveTransportKind> {
+        if self.prefer_webtransport
+            && !webtransport_failed
+            && caps.has_webtransport
+            && self
+                .webtransport_url
+                .as_deref()
+                .is_some_and(|u| !u.is_empty())
+        {
+            return Some(ActiveTransportKind::WebTransport);
+        }
+        if caps.has_websocket && !self.ws_url.is_empty() {
+            return Some(ActiveTransportKind::WebSocket);
+        }
+        None
+    }
+}
+
+/// Zero-allocation exponential backoff with deterministic SplitMix64 equal-jitter in
+/// `[exp / 2, exp]` (strictly bounded by `[1, max_ms]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReconnectBackoff {
+    base_ms: u64,
+    max_ms: u64,
+    attempt: u32,
+    rng_state: u64,
+}
+
+impl ReconnectBackoff {
+    #[inline]
+    pub const fn new(base_ms: u64, max_ms: u64, seed: u64) -> Self {
+        let base = if base_ms == 0 { 1 } else { base_ms };
+        let max = if max_ms < base { base } else { max_ms };
+        let rng = if seed == 0 {
+            0x9E37_79B9_7F4A_7C15
+        } else {
+            seed
+        };
+        Self {
+            base_ms: base,
+            max_ms: max,
+            attempt: 0,
+            rng_state: rng,
+        }
+    }
+
+    #[inline]
+    pub const fn attempt(&self) -> u32 {
+        self.attempt
+    }
+
+    #[inline]
+    pub const fn reset(&mut self) {
+        self.attempt = 0;
+    }
+
+    #[inline]
+    fn next_rand(&mut self) -> u64 {
+        self.rng_state = self.rng_state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.rng_state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// Computes the next backoff delay in milliseconds and advances the attempt counter.
+    #[inline]
+    pub fn next_delay_ms(&mut self) -> u64 {
+        let shift = self.attempt.min(20);
+        let exp = self
+            .base_ms
+            .saturating_mul(1u64 << shift)
+            .min(self.max_ms);
+        self.attempt = self.attempt.saturating_add(1);
+        let half = (exp / 2).max(1);
+        let span = exp.saturating_sub(half);
+        let jitter = if span == 0 {
+            0
+        } else {
+            self.next_rand() % (span + 1)
+        };
+        half.saturating_add(jitter).min(self.max_ms).max(1)
+    }
+}

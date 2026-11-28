@@ -32,6 +32,8 @@ members = [
     "packages/framework/query",
     "packages/framework/query-dioxus",
     "packages/framework/sync",
+    "packages/framework/sync-dioxus",
+    "packages/framework/sync-web",
     "packages/framework/i18n",
     "packages/framework/mdx",
     "packages/framework/docs",
@@ -133,6 +135,8 @@ nve-http-wasip2 = { version = "0.1.0", path = "packages/framework/http-wasip2" }
 nve-query = { version = "0.1.0", path = "packages/framework/query" }
 nve-query-dioxus = { version = "0.1.0", path = "packages/framework/query-dioxus" }
 nve-sync = { version = "0.1.0", path = "packages/framework/sync" }
+nve-sync-dioxus = { version = "0.1.0", path = "packages/framework/sync-dioxus" }
+nve-sync-web = { version = "0.1.0", path = "packages/framework/sync-web" }
 nve-i18n = { version = "0.1.0", path = "packages/framework/i18n" }
 nve-mdx = { version = "0.1.0", path = "packages/framework/mdx" }
 nve-docs = { version = "0.1.0", path = "packages/framework/docs" }

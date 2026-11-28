@@ -4,7 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nve_interop::crdt::{
-    CrdtRecord, CrdtValue, GCounter, HlcTimestamp, LwwRegister, OpId, OrSet, PeerId, PnCounter,
+    CrdtRecord, CrdtValue, GCounter, HlcClock, HlcTimestamp, LwwRegister, OpId, OrSet, PeerId,
+    PnCounter,
     RgaList, VersionVector,
 };
 
@@ -15,7 +16,8 @@ use super::{
     SLOT_FLAG_IN_DIRTY_QUEUE,
 };
 use crate::error::SyncError;
-use crate::handles::StateKey;
+use crate::handles::{downcast_shared, MaybeSend, MaybeSync, Shared, SharedAny, StateKey, SyncSlotId};
+use crate::value::SyncValue;
 
 /// Cloned snapshot of a single [`SyncDoc`] slot (metadata + cold payload) used by
 /// [`crate::SyncClient`] to roll back rejected optimistic mutations cleanly.
@@ -51,6 +53,83 @@ impl SlotSnapshot {
 }
 
 impl SyncDoc {
+    /// Ensures a dense [`SyncSlotId`] exists for `key` with expected `kind` (without marking a
+    /// value committed), enabling reactive bridges to pre-bind stable slot signals before the
+    /// first local write or remote delta arrives.
+    #[inline]
+    pub fn ensure_slot_for_key(
+        &mut self,
+        key: StateKey,
+        kind: SyncSlotKind,
+    ) -> Result<SyncSlotId, SyncError> {
+        self.ensure_slot(key, kind, 0, key.raw(), 0)
+    }
+
+    /// Reads and caches a typed `Shared<T>` directly by dense [`SyncSlotId`] (O(1) slice index,
+    /// zero HashMap lookup, zero decode/alloc on warm cache hit).
+    pub fn read_lww_typed_slot<T>(&mut self, slot: SyncSlotId) -> Result<Option<Shared<T>>, SyncError>
+    where
+        T: SyncValue + MaybeSend + MaybeSync + 'static,
+    {
+        let idx = slot.index();
+        let Some(meta) = self.meta.get(idx) else {
+            return Ok(None);
+        };
+        if (meta.flags & SLOT_FLAG_HAS_VALUE) == 0 {
+            return Ok(None);
+        }
+        let key = meta.state_key;
+        let actual = meta.kind;
+        let SyncSlotData::Lww { register, cached } = &mut self.payloads[idx].data else {
+            return Err(SyncError::SlotKindMismatch {
+                key,
+                expected: SyncSlotKind::Lww,
+                actual,
+            });
+        };
+        if let Some(any) = cached.as_ref()
+            && let Some(hit) = downcast_shared::<T>(any)
+        {
+            return Ok(Some(hit));
+        }
+        let decoded = T::from_crdt_value(register.value())?;
+        let shared = Shared::new(decoded);
+        let cloned = Shared::clone(&shared);
+        let any: SharedAny = cloned;
+        *cached = Some(any);
+        Ok(Some(shared))
+    }
+
+    /// O(1) slice-indexed read of an RGA list slot (zero HashMap lookup).
+    #[inline]
+    pub fn read_rga_slot(&self, slot: SyncSlotId) -> Option<&RgaList<CrdtValue>> {
+        match &self.payloads.get(slot.index())?.data {
+            SyncSlotData::RgaList { list } => Some(list),
+            _ => None,
+        }
+    }
+
+    /// O(1) slice-indexed read of a `PnCounter` slot (zero HashMap lookup).
+    #[inline]
+    pub fn read_pn_counter_slot(&self, slot: SyncSlotId) -> Option<i64> {
+        let meta = self.meta.get(slot.index())?;
+        if (meta.flags & SLOT_FLAG_HAS_VALUE) == 0 {
+            return None;
+        }
+        match &self.payloads.get(slot.index())?.data {
+            SyncSlotData::PnCounter { counter, .. } => Some(counter.value()),
+            _ => None,
+        }
+    }
+
+    /// Rebinds `local_peer` and resets the local HLC while keeping any pre-subscribed empty slots
+    /// intact (used when `JoinAck` assigns a fresh peer ID prior to any committed operations).
+    #[inline]
+    pub(crate) fn rebind_local_peer(&mut self, peer: PeerId) {
+        self.local_peer = peer;
+        self.hlc = HlcClock::new(peer);
+    }
+
     /// Captures a clone of `key`'s current slot state, or `None` if the slot does not exist
     /// or currently holds no value (`!SLOT_FLAG_HAS_VALUE`).
     pub(crate) fn snapshot_slot(&self, key: StateKey) -> Option<SlotSnapshot> {
@@ -126,15 +205,28 @@ impl SyncDoc {
         self.mark_slot_dirty(slot);
     }
 
-    /// Resets all slot state and `version_vector` while preserving `local_peer`, `hlc`,
-    /// `next_seq`, `room_epoch`, and configured resource caps (fallback path for untracked
-    /// `SyncReject` recovery).
+    /// Resets all slot values and `version_vector` in place while preserving dense [`SyncSlotId`]
+    /// bindings, `subscriber_count`, `local_peer`, `hlc`, `next_seq`, `room_epoch`, and caps,
+    /// marking every existing slot dirty so reactive UI hooks wake cleanly.
     pub(crate) fn reset_all_slots_keep_clock(&mut self) {
-        self.meta.clear();
-        self.payloads.clear();
-        self.key_index.clear();
-        self.dirty_slots.clear();
-        self.dirty_bitset.clear();
+        let len = self.meta.len();
+        for idx in 0..len {
+            let old = self.meta[idx];
+            let wire_entity_id = self.payloads[idx].wire_entity_id;
+            let mut fresh = SyncSlotMeta::new(
+                old.state_key,
+                old.kind,
+                old.namespace,
+                old.field_id,
+                self.room_epoch,
+            );
+            fresh.subscriber_count = old.subscriber_count;
+            fresh.data_version = old.data_version;
+            fresh.flags |= old.flags & SLOT_FLAG_IN_DIRTY_QUEUE;
+            self.meta[idx] = fresh;
+            self.payloads[idx] = SyncSlotPayload::empty(old.kind, wire_entity_id);
+            self.mark_slot_dirty(SyncSlotId::new(idx as u32));
+        }
         self.version_vector = VersionVector::new();
         self.out_of_order_seqs.clear();
     }

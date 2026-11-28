@@ -36,9 +36,10 @@ pub use nve_interop::crdt::{
     CrdtRecord, CrdtValue, HlcClock, HlcTimestamp, NveCrdtDelta, OpId, PeerId, VersionVector,
 };
 pub use presence::{
-    seq_is_newer, PresenceIngestOutcome, PresenceSlotMeta, PresenceTable, PresenceThrottler,
-    PresenceTickScratch, DEFAULT_MAX_PRESENCE_PEERS, DEFAULT_PRESENCE_HEARTBEAT_MS,
-    DEFAULT_PRESENCE_INTERVAL_MS, DEFAULT_PRESENCE_TTL_MS, HARD_MAX_PRESENCE_PEERS,
+    decode_presence_meta, encode_presence_meta_into, seq_is_newer, PresenceIngestOutcome,
+    PresenceSlotMeta, PresenceTable, PresenceThrottler, PresenceTickScratch,
+    DEFAULT_MAX_PRESENCE_PEERS, DEFAULT_PRESENCE_HEARTBEAT_MS, DEFAULT_PRESENCE_INTERVAL_MS,
+    DEFAULT_PRESENCE_TTL_MS, HARD_MAX_PRESENCE_PEERS,
 };
 pub use room::{
     AllowAllPolicy, OutboundChannel, OutboundPacket, PeerPrincipal, Room, RoomConfig, RoomPolicy,

@@ -1,0 +1,26 @@
+//! Browser WebSocket / WebTransport sync driver and `wasm32` bindings for `nve-sync`.
+//!
+//! Zero `tokio`, `hyper`, `axum`, or `serde_json` dependencies across all targets. The sans-I/O
+//! [`WebSyncDriver`] and [`WireStreamDeframer`] compile, benchmark, and test deterministically
+//! on native hosts as well as `wasm32-unknown-unknown`.
+
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
+pub mod browser;
+pub mod config;
+pub mod deframer;
+pub mod driver;
+#[cfg(target_arch = "wasm32")]
+mod js_transport;
+
+pub use browser::{detect_browser_capabilities, BrowserSyncClient, BrowserSyncClock};
+pub use config::{
+    ActiveTransportKind, BrowserCapabilities, ReconnectBackoff, WebSyncConfig, WebSyncError,
+    DEFAULT_HEARTBEAT_INTERVAL_MS, DEFAULT_HEARTBEAT_TIMEOUT_MS,
+    DEFAULT_PRESENCE_SWEEP_INTERVAL_MS, DEFAULT_RECONNECT_BASE_MS, DEFAULT_RECONNECT_MAX_MS,
+};
+pub use deframer::WireStreamDeframer;
+pub use driver::{
+    DriverAction, DriverIngestResult, DriverPhase, RoomDriverAdapter, WebSyncDriver,
+    PRESENCE_WIRE_BUF_LEN,
+};

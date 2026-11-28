@@ -1,0 +1,27 @@
+[package]
+name = "nve-sync-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Sans-I/O browser WebSocket/WebTransport framing driver and minimal-WASM browser bindings connecting nve-sync + nve-wire-core to nve-sync-dioxus RoomHandle."
+
+[dependencies]
+nve-sync = { workspace = true }
+nve-sync-dioxus = { workspace = true }
+nve-wire-core = { workspace = true }
+bytes = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+js-sys = { workspace = true }
+web-sys = { workspace = true, features = ["BinaryType", "CloseEvent", "Document", "ErrorEvent", "Event", "EventTarget", "MessageEvent", "VisibilityState", "WebSocket", "Window"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "sync_web_bench"
+harness = false
+
+[lints]
+workspace = true

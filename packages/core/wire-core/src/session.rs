@@ -4,8 +4,9 @@
 use std::collections::VecDeque;
 
 use crate::frame::{
-    NveWireChannel, NveWireError, NveWireFrame, NveWireFrameRef, NveWireKind,
-    DEFAULT_MAX_WIRE_FRAME_BYTES,
+    encode_wire_frame_into_slice, encode_wire_frame_into_vec, NveWireChannel, NveWireError,
+    NveWireFrame, NveWireFrameRef, NveWireHeader, NveWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES,
+    MAX_WIRE_FRAME_BYTES, NVE_WIRE_FLAG_DATAGRAM, NVE_WIRE_FLAG_XXH64,
 };
 use crate::handshake::{
     NveWireHello, NveWireHelloAck, NveWireRejectReason, DEFAULT_WIRE_SCHEMA_VERSION,
@@ -39,26 +40,33 @@ pub struct NveWireMetrics {
     pub last_sequence: u32,
 }
 
-/// Decoded event returned from [`NveWireClientSession::ingest_frame_bytes`].
+/// Decoded event parameterized over payload ownership (`Vec<u8>` for [`NveWireIngestOutcome`],
+/// `&'a [u8]` for zero-copy [`NveWireIngestRef`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NveWireIngestOutcome {
+pub enum NveWireIngestEvent<P> {
     Connected { session_id: u32, server_capabilities: u32 },
     Rejected { reason: NveWireRejectReason, detail: String },
-    SceneKeyframe(Vec<u8>),
-    CommandDelta(Vec<u8>),
-    NodePatchDelta(Vec<u8>),
-    SlotChunk(Vec<u8>),
-    CrdtDelta(Vec<u8>),
-    Presence(Vec<u8>),
-    HotPatch(Vec<u8>),
+    SceneKeyframe(P),
+    CommandDelta(P),
+    NodePatchDelta(P),
+    SlotChunk(P),
+    CrdtDelta(P),
+    Presence(P),
+    HotPatch(P),
     /// Opaque `Rpc` (request/reply) payload for a framework adapter.
-    Rpc(Vec<u8>),
+    Rpc(P),
     /// Opaque `Push` (server-push) payload for a framework adapter.
-    Push(Vec<u8>),
+    Push(P),
     Ping,
     Pong,
     Bye,
 }
+
+/// Owned event returned from [`NveWireClientSession::ingest_frame_bytes`].
+pub type NveWireIngestOutcome = NveWireIngestEvent<Vec<u8>>;
+
+/// Zero-copy borrowed event returned from [`NveWireClientSession::ingest_frame_ref`].
+pub type NveWireIngestRef<'a> = NveWireIngestEvent<&'a [u8]>;
 
 /// Sans-I/O client state machine for `NveWireFrame` v2 sessions.
 #[derive(Debug)]
@@ -127,10 +135,43 @@ impl NveWireClientSession {
         self.outbound.pop_front()
     }
 
+    /// Resets transient connection state (`Disconnected`, clears pending outbound control queue)
+    /// while preserving credentials, limits, and cumulative metrics for reconnects.
+    pub fn reset_for_reconnect(&mut self) {
+        self.state = NveWireClientState::Disconnected;
+        self.outbound.clear();
+    }
+
     fn alloc_seq(&mut self) -> u32 {
         let seq = self.next_sequence;
         self.next_sequence = self.next_sequence.wrapping_add(1).max(1);
         seq
+    }
+
+    fn build_header(
+        &mut self,
+        channel: NveWireChannel,
+        kind: NveWireKind,
+        flags: u8,
+        payload_len: usize,
+    ) -> Result<NveWireHeader, NveWireError> {
+        let len_u32 = u32::try_from(payload_len).map_err(|_| NveWireError::FrameTooLarge {
+            len: payload_len,
+            max: MAX_WIRE_FRAME_BYTES,
+        })?;
+        if payload_len > MAX_WIRE_FRAME_BYTES {
+            return Err(NveWireError::FrameTooLarge {
+                len: payload_len,
+                max: MAX_WIRE_FRAME_BYTES,
+            });
+        }
+        Ok(NveWireHeader {
+            channel,
+            kind,
+            flags,
+            sequence: self.alloc_seq(),
+            payload_len: len_u32,
+        })
     }
 
     /// Builds and enqueues the initial Bearer-token `Hello` frame.
@@ -156,6 +197,136 @@ impl NveWireClientSession {
         Ok(bytes)
     }
 
+    /// Encodes a `StateSync` (`CrdtDelta`) payload into a freshly allocated wire frame.
+    pub fn encode_state_sync(
+        &mut self,
+        sync_payload: &[u8],
+        with_xxh64: bool,
+    ) -> Result<Vec<u8>, NveWireError> {
+        let mut out = Vec::with_capacity(sync_payload.len() + 24);
+        let _ = self.encode_state_sync_into(sync_payload, with_xxh64, &mut out)?;
+        Ok(out)
+    }
+
+    /// Encodes a `StateSync` (`CrdtDelta`) payload into reusable `out` (**0 allocs** when warm).
+    pub fn encode_state_sync_into(
+        &mut self,
+        sync_payload: &[u8],
+        with_xxh64: bool,
+        out: &mut Vec<u8>,
+    ) -> Result<usize, NveWireError> {
+        let flags = if with_xxh64 { NVE_WIRE_FLAG_XXH64 } else { 0 };
+        let header = self.build_header(
+            NveWireChannel::StateSync,
+            NveWireKind::CrdtDelta,
+            flags,
+            sync_payload.len(),
+        )?;
+        let written = encode_wire_frame_into_vec(header, sync_payload, out)?;
+        self.metrics.wire_bytes_tx += written as u64;
+        Ok(written)
+    }
+
+    /// Encodes a low-latency RFC 9221 `Presence` datagram frame (no outer `XXH64` trailer).
+    pub fn encode_presence_datagram(
+        &mut self,
+        presence_payload: &[u8],
+    ) -> Result<Vec<u8>, NveWireError> {
+        let mut out = Vec::with_capacity(presence_payload.len() + 16);
+        let header = self.build_header(
+            NveWireChannel::Presence,
+            NveWireKind::Presence,
+            NVE_WIRE_FLAG_DATAGRAM,
+            presence_payload.len(),
+        )?;
+        let written = encode_wire_frame_into_vec(header, presence_payload, &mut out)?;
+        self.metrics.wire_bytes_tx += written as u64;
+        Ok(out)
+    }
+
+    /// Encodes a low-latency RFC 9221 `Presence` datagram directly into caller-owned `dst`
+    /// (**0 heap allocations**).
+    pub fn encode_presence_datagram_into(
+        &mut self,
+        presence_payload: &[u8],
+        dst: &mut [u8],
+    ) -> Result<usize, NveWireError> {
+        let header = self.build_header(
+            NveWireChannel::Presence,
+            NveWireKind::Presence,
+            NVE_WIRE_FLAG_DATAGRAM,
+            presence_payload.len(),
+        )?;
+        let written = encode_wire_frame_into_slice(header, presence_payload, dst)?;
+        self.metrics.wire_bytes_tx += written as u64;
+        Ok(written)
+    }
+
+    /// Encodes a reliable `Presence` frame (`BatchSnapshot` / `PeerLeft`) with `XXH64` integrity.
+    pub fn encode_presence_reliable(
+        &mut self,
+        presence_payload: &[u8],
+    ) -> Result<Vec<u8>, NveWireError> {
+        let mut out = Vec::with_capacity(presence_payload.len() + 24);
+        let header = self.build_header(
+            NveWireChannel::Presence,
+            NveWireKind::Presence,
+            NVE_WIRE_FLAG_XXH64,
+            presence_payload.len(),
+        )?;
+        let written = encode_wire_frame_into_vec(header, presence_payload, &mut out)?;
+        self.metrics.wire_bytes_tx += written as u64;
+        Ok(out)
+    }
+
+    /// Encodes a reliable `Presence` frame directly into caller-owned `dst` (**0 heap allocs**).
+    pub fn encode_presence_reliable_into(
+        &mut self,
+        presence_payload: &[u8],
+        dst: &mut [u8],
+    ) -> Result<usize, NveWireError> {
+        let header = self.build_header(
+            NveWireChannel::Presence,
+            NveWireKind::Presence,
+            NVE_WIRE_FLAG_XXH64,
+            presence_payload.len(),
+        )?;
+        let written = encode_wire_frame_into_slice(header, presence_payload, dst)?;
+        self.metrics.wire_bytes_tx += written as u64;
+        Ok(written)
+    }
+
+    /// Encodes a control-channel `Ping` heartbeat frame directly into `dst` (**0 heap allocs**).
+    pub fn build_ping_into(
+        &mut self,
+        payload: &[u8],
+        dst: &mut [u8],
+    ) -> Result<usize, NveWireError> {
+        let header = self.build_header(
+            NveWireChannel::Control,
+            NveWireKind::Ping,
+            NVE_WIRE_FLAG_XXH64,
+            payload.len(),
+        )?;
+        let written = encode_wire_frame_into_slice(header, payload, dst)?;
+        self.metrics.wire_bytes_tx += written as u64;
+        Ok(written)
+    }
+
+    /// Encodes a control-channel `Ping` heartbeat frame.
+    pub fn build_ping(&mut self, payload: &[u8]) -> Result<Vec<u8>, NveWireError> {
+        let mut out = Vec::with_capacity(payload.len() + 24);
+        let header = self.build_header(
+            NveWireChannel::Control,
+            NveWireKind::Ping,
+            NVE_WIRE_FLAG_XXH64,
+            payload.len(),
+        )?;
+        let written = encode_wire_frame_into_vec(header, payload, &mut out)?;
+        self.metrics.wire_bytes_tx += written as u64;
+        Ok(out)
+    }
+
     /// Encodes a `KeyframeRequest` control frame.
     pub fn build_keyframe_request(&mut self) -> Result<Vec<u8>, NveWireError> {
         let seq = self.alloc_seq();
@@ -173,11 +344,12 @@ impl NveWireClientSession {
         Ok(bytes)
     }
 
-    /// Processes one incoming `NveWireFrame` v2 binary message.
-    pub fn ingest_frame_bytes(
+    fn ingest_frame_with<'a, P>(
         &mut self,
-        bytes: &[u8],
-    ) -> Result<NveWireIngestOutcome, NveWireError> {
+        bytes: &'a [u8],
+        cache_latest_scene: bool,
+        map_payload: impl FnOnce(&'a [u8]) -> P,
+    ) -> Result<NveWireIngestEvent<P>, NveWireError> {
         let frame = NveWireFrameRef::decode(bytes, self.max_frame_bytes)?;
         self.metrics.wire_bytes_rx += bytes.len() as u64;
         self.metrics.last_sequence = frame.header.sequence;
@@ -189,7 +361,7 @@ impl NveWireClientSession {
                     session_id: ack.session_id,
                 };
                 self.metrics.session_id = ack.session_id;
-                Ok(NveWireIngestOutcome::Connected {
+                Ok(NveWireIngestEvent::Connected {
                     session_id: ack.session_id,
                     server_capabilities: ack.server_capabilities,
                 })
@@ -200,49 +372,53 @@ impl NveWireClientSession {
                     reason,
                     detail: detail.clone(),
                 };
-                Ok(NveWireIngestOutcome::Rejected { reason, detail })
+                Ok(NveWireIngestEvent::Rejected { reason, detail })
             }
             NveWireKind::SceneKeyframe => {
                 self.metrics.frames_received += 1;
                 self.metrics.keyframes_received += 1;
-                self.latest_frame_payload = frame.payload.to_vec();
-                Ok(NveWireIngestOutcome::SceneKeyframe(
-                    self.latest_frame_payload.clone(),
-                ))
+                if cache_latest_scene {
+                    self.latest_frame_payload.clear();
+                    self.latest_frame_payload.extend_from_slice(frame.payload);
+                }
+                Ok(NveWireIngestEvent::SceneKeyframe(map_payload(frame.payload)))
             }
             NveWireKind::CommandDelta => {
                 self.metrics.frames_received += 1;
                 self.metrics.command_deltas_received += 1;
-                self.latest_frame_payload = frame.payload.to_vec();
-                Ok(NveWireIngestOutcome::CommandDelta(
-                    self.latest_frame_payload.clone(),
-                ))
+                if cache_latest_scene {
+                    self.latest_frame_payload.clear();
+                    self.latest_frame_payload.extend_from_slice(frame.payload);
+                }
+                Ok(NveWireIngestEvent::CommandDelta(map_payload(frame.payload)))
             }
             NveWireKind::NodePatchDelta => {
                 self.metrics.frames_received += 1;
                 self.metrics.node_patch_deltas_received += 1;
-                Ok(NveWireIngestOutcome::NodePatchDelta(frame.payload.to_vec()))
+                Ok(NveWireIngestEvent::NodePatchDelta(map_payload(
+                    frame.payload,
+                )))
             }
             NveWireKind::SlotChunk => {
                 self.metrics.slot_chunks_received += 1;
-                Ok(NveWireIngestOutcome::SlotChunk(frame.payload.to_vec()))
+                Ok(NveWireIngestEvent::SlotChunk(map_payload(frame.payload)))
             }
             NveWireKind::CrdtDelta => {
                 self.metrics.crdt_deltas_received += 1;
-                Ok(NveWireIngestOutcome::CrdtDelta(frame.payload.to_vec()))
+                Ok(NveWireIngestEvent::CrdtDelta(map_payload(frame.payload)))
             }
             NveWireKind::Presence => {
                 self.metrics.presence_received += 1;
-                Ok(NveWireIngestOutcome::Presence(frame.payload.to_vec()))
+                Ok(NveWireIngestEvent::Presence(map_payload(frame.payload)))
             }
-            NveWireKind::HotPatch => Ok(NveWireIngestOutcome::HotPatch(frame.payload.to_vec())),
+            NveWireKind::HotPatch => Ok(NveWireIngestEvent::HotPatch(map_payload(frame.payload))),
             NveWireKind::Rpc => {
                 self.metrics.rpc_frames_received += 1;
-                Ok(NveWireIngestOutcome::Rpc(frame.payload.to_vec()))
+                Ok(NveWireIngestEvent::Rpc(map_payload(frame.payload)))
             }
             NveWireKind::Push => {
                 self.metrics.rpc_frames_received += 1;
-                Ok(NveWireIngestOutcome::Push(frame.payload.to_vec()))
+                Ok(NveWireIngestEvent::Push(map_payload(frame.payload)))
             }
             NveWireKind::Ping => {
                 let seq = self.alloc_seq();
@@ -250,12 +426,12 @@ impl NveWireClientSession {
                     NveWireFrame::new(NveWireKind::Pong, seq, frame.payload.to_vec()).encode()?;
                 self.metrics.wire_bytes_tx += pong.len() as u64;
                 self.outbound.push_back(pong);
-                Ok(NveWireIngestOutcome::Ping)
+                Ok(NveWireIngestEvent::Ping)
             }
-            NveWireKind::Pong => Ok(NveWireIngestOutcome::Pong),
+            NveWireKind::Pong => Ok(NveWireIngestEvent::Pong),
             NveWireKind::Bye => {
                 self.state = NveWireClientState::Closed;
-                Ok(NveWireIngestOutcome::Bye)
+                Ok(NveWireIngestEvent::Bye)
             }
             NveWireKind::Hello | NveWireKind::EventBatch | NveWireKind::KeyframeRequest => {
                 Err(NveWireError::InvalidPayload(
@@ -263,5 +439,23 @@ impl NveWireClientSession {
                 ))
             }
         }
+    }
+
+    /// Processes one incoming `NveWireFrame` v2 binary message with zero payload copies for
+    /// `Presence`, `CrdtDelta`, `Pong`, `Bye`, `Rpc`, `Push`, `SlotChunk`, `NodePatchDelta`, and
+    /// `HotPatch`.
+    pub fn ingest_frame_ref<'a>(
+        &mut self,
+        bytes: &'a [u8],
+    ) -> Result<NveWireIngestRef<'a>, NveWireError> {
+        self.ingest_frame_with(bytes, false, |p| p)
+    }
+
+    /// Processes one incoming `NveWireFrame` v2 binary message into an owned [`NveWireIngestOutcome`].
+    pub fn ingest_frame_bytes(
+        &mut self,
+        bytes: &[u8],
+    ) -> Result<NveWireIngestOutcome, NveWireError> {
+        self.ingest_frame_with(bytes, true, <[u8]>::to_vec)
     }
 }

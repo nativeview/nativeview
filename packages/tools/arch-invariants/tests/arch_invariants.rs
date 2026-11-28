@@ -98,6 +98,10 @@ fn framework_rpc_and_server_layer_purity() {
         rpc_dag::workspace_has_sync_crate(&idx.graph),
         "expected `packages/framework/sync` to be registered and scanned by [INV:sync-sans-io-purity]"
     );
+    assert!(
+        rpc_dag::workspace_has_sync_dioxus_and_web_crates(&idx.graph),
+        "expected `packages/framework/sync-dioxus` and `packages/framework/sync-web` to be registered and scanned by purity guards"
+    );
     let violations = rpc_dag::check_framework_rpc_server_purity(&idx.graph);
     assert_no_violations(
         "Framework RPC/server/sync layer purity (zero serde_json; zero tokio/hyper/axum/wasip2/smol/tungstenite/dioxus/web-sys in sans-I/O crates; zero core -> framework deps)",

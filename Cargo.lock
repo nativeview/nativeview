@@ -3799,6 +3799,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-sync-dioxus"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "minicbor",
+ "nve-abi",
+ "nve-backend-web",
+ "nve-dioxus",
+ "nve-store",
+ "nve-sync",
+ "nve-tables",
+ "nve-web-html-web",
+]
+
+[[package]]
+name = "nve-sync-web"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "js-sys",
+ "nve-sync",
+ "nve-sync-dioxus",
+ "nve-wire-core",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "nve-system-env"
 version = "0.1.0"
 dependencies = [

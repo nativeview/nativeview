@@ -1,0 +1,59 @@
+//! Dioxus 0.7 reactive multiplayer & live SDUI bridge (`nve-sync-dioxus`) built on `nve-sync`.
+//!
+//! Portable across native desktop/mobile/server and `wasm32-unknown-unknown` with zero `tokio`,
+//! `hyper`, `axum`, `web-sys`, `wasm-bindgen`, or `serde_json` dependencies.
+
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
+pub mod bridge;
+pub mod clock;
+pub mod hooks;
+pub mod live_slot;
+pub mod presence_hooks;
+pub mod presence_state;
+pub mod runtime;
+
+pub use bridge::{
+    use_room, use_room_status, DioxusSyncBridge, RoomProvider, RoomProviderProps,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use clock::SystemSyncClock;
+pub use clock::{ManualSyncClock, SyncClock};
+pub use hooks::{
+    use_synced_counter, use_synced_list, use_synced_state, UseSyncedCounter, UseSyncedList,
+    UseSyncedState,
+};
+pub use live_slot::{
+    LiveInputSlot, LiveInputSlotProps, LiveSlot, LiveSlotProps, StreamBoundary, StreamSlotRole,
+    NVE_STREAM_SLOT_ATTR, NVE_STREAM_SLOT_ROLE_ATTR,
+};
+pub use nve_sync::{
+    OpId, PeerId, RoomId, RoomStatus, Shared, StateKey, SyncCounterKey, SyncKey, SyncKeyScope,
+    SyncListKey, SyncRejectReason, SyncSlotId, SyncSlotKind, SyncValue,
+};
+pub use presence_hooks::{
+    use_presence, use_presence_reader, UsePresence, UsePresenceReader,
+};
+pub use presence_state::{PeerCursor, PeerMeta, PeerPresence};
+pub use runtime::{DirtyUiSnapshot, OutboundWakeKind, RoomHandle, SyncListItem, SyncRoomRuntime};
+
+pub mod prelude {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use crate::clock::SystemSyncClock;
+    pub use crate::bridge::{use_room, use_room_status, DioxusSyncBridge, RoomProvider};
+    pub use crate::clock::{ManualSyncClock, SyncClock};
+    pub use crate::hooks::{
+        use_synced_counter, use_synced_list, use_synced_state, UseSyncedCounter, UseSyncedList,
+        UseSyncedState,
+    };
+    pub use crate::live_slot::{LiveInputSlot, LiveSlot, StreamSlotRole};
+    pub use crate::presence_hooks::{
+        use_presence, use_presence_reader, UsePresence, UsePresenceReader,
+    };
+    pub use crate::presence_state::{PeerCursor, PeerMeta, PeerPresence};
+    pub use crate::runtime::{OutboundWakeKind, RoomHandle, SyncListItem};
+    pub use nve_sync::{
+        OpId, PeerId, RoomId, RoomStatus, Shared, StateKey, SyncCounterKey, SyncKey, SyncKeyScope,
+        SyncListKey, SyncRejectReason, SyncValue,
+    };
+}

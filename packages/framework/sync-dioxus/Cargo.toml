@@ -1,0 +1,31 @@
+[package]
+name = "nve-sync-dioxus"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Dioxus 0.7 reactive multiplayer/SDUI bridge, dense recycled slot-signal slab, split meta/cursor presence hooks, and Declarative Shadow DOM <LiveSlot>/<LiveInputSlot> for nve-sync."
+
+[dependencies]
+nve-sync = { workspace = true }
+nve-dioxus = { workspace = true }
+nve-tables = { workspace = true }
+dioxus-core = { workspace = true }
+dioxus-signals = { workspace = true }
+dioxus-core-macro = { workspace = true }
+
+[dev-dependencies]
+minicbor = { workspace = true }
+nve-abi = { workspace = true }
+nve-backend-web = { workspace = true }
+nve-store = { workspace = true }
+nve-web-html-web = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "sync_dioxus_bench"
+harness = false
+
+[lints]
+workspace = true

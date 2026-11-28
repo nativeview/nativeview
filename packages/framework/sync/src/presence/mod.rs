@@ -2,6 +2,7 @@
 //! pre-allocated `max_peers * 256 B` metadata arena + `u64` dirty bitset) and client-side
 //! [`PresenceThrottler`].
 
+mod meta_codec;
 mod throttler;
 mod tick;
 
@@ -12,6 +13,7 @@ use nve_codec::{canonical_f32_bits, CANONICAL_F32_NAN_BITS};
 use nve_hash::xxh64;
 use nve_interop::crdt::PeerId;
 
+pub use meta_codec::{decode_presence_meta, encode_presence_meta_into};
 pub use throttler::PresenceThrottler;
 pub use tick::PresenceTickScratch;
 
@@ -149,6 +151,8 @@ pub struct PresenceTable {
     /// received shortly after reliable `PeerLeft`.
     recently_left: HashMap<PeerId, (u32, u64), SeededKeyBuildHasher>,
     active_count: usize,
+    ui_meta_dirty: bool,
+    ui_cursor_dirty: bool,
 }
 
 impl PresenceTable {
@@ -178,11 +182,17 @@ impl PresenceTable {
                 SeededKeyBuildHasher::new_random(),
             ),
             active_count: 0,
+            ui_meta_dirty: false,
+            ui_cursor_dirty: false,
         }
     }
 
     /// Clears all active presence entries in place without freeing pre-allocated storage.
     pub fn clear(&mut self) {
+        if self.active_count > 0 {
+            self.ui_meta_dirty = true;
+            self.ui_cursor_dirty = true;
+        }
         self.slots.fill(PresenceSlotMeta::empty());
         self.dirty_words.fill(0);
         self.peer_to_slot.clear();
@@ -193,6 +203,25 @@ impl PresenceTable {
             self.free_slots.push(idx as u32);
         }
         self.active_count = 0;
+    }
+
+    /// Returns `(meta_dirty, cursor_dirty)` and resets both UI dirty flags in O(1) (0 allocs).
+    ///
+    /// `meta_dirty` is set ONLY on peer join, leave, TTL expiry, clear, or metadata byte change;
+    /// pure cursor moves set `cursor_dirty` alone so UI components reading peer counts/metadata
+    /// skip 30 Hz pointer re-renders.
+    #[inline]
+    pub fn take_ui_dirty(&mut self) -> (bool, bool) {
+        let out = (self.ui_meta_dirty, self.ui_cursor_dirty);
+        self.ui_meta_dirty = false;
+        self.ui_cursor_dirty = false;
+        out
+    }
+
+    /// Peeks the current `(meta_dirty, cursor_dirty)` UI dirty flags without clearing them.
+    #[inline]
+    pub const fn ui_dirty(&self) -> (bool, bool) {
+        (self.ui_meta_dirty, self.ui_cursor_dirty)
     }
 
     #[inline]
@@ -327,9 +356,11 @@ impl PresenceTable {
             slot.custom_len = entry.header.meta_len;
             if meta_changed {
                 slot.meta_dirty = 1;
+                self.ui_meta_dirty = true;
             }
             if cursor_changed {
                 slot.cursor_dirty = 1;
+                self.ui_cursor_dirty = true;
             }
             self.set_dirty_bit(idx);
             return Ok(PresenceIngestOutcome::Updated {
@@ -383,6 +414,8 @@ impl PresenceTable {
             self.session_to_slot.insert(sid, slot_u32);
         }
         self.active_count += 1;
+        self.ui_meta_dirty = true;
+        self.ui_cursor_dirty = true;
         self.set_dirty_bit(idx);
         Ok(PresenceIngestOutcome::Joined)
     }
@@ -459,6 +492,8 @@ impl PresenceTable {
         self.clear_dirty_bit(idx);
         self.free_slots.push(idx as u32);
         self.active_count = self.active_count.saturating_sub(1);
+        self.ui_meta_dirty = true;
+        self.ui_cursor_dirty = true;
         Some(peer_id)
     }
 
