@@ -363,13 +363,13 @@ pub(super) fn emit_rust_direct_param_decode(
     out: &mut CodeWriter,
     indent: &str,
     idx: usize,
-    name: &str,
-    ty: &HybridType,
+    param: &crate::schema::hybrid::HybridParamSpec,
     spec: &HybridFileSpec,
     bail_stmt: &str,
     crate_prefix: &str,
 ) -> String {
-    let pn = rust_ident(name);
+    let ty = &param.ty;
+    let pn = rust_ident(&param.name);
     let var = format!("_nve_arg_{idx}");
     let qualify = |expr: String| -> String {
         if crate_prefix.is_empty() {

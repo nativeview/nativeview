@@ -3108,6 +3108,7 @@ dependencies = [
  "nve-abi",
  "nve-codec",
  "nve-hash",
+ "nve-host-services",
  "nve-tables",
  "proc-macro2",
  "serde",

@@ -15,7 +15,9 @@ use crate::writer::CodeWriter;
 
 use super::codec_emitter::{swift_default_value, swift_type};
 use super::direct_host::emit_swift_direct_host;
-use super::direct_codec::{emit_swift_wire_read, emit_swift_wire_write};
+use super::direct_codec::{
+    emit_swift_wire_read, emit_swift_wire_write, swift_wire_write_can_throw,
+};
 
 pub(super) fn emit_swift_direct_module(
     out: &mut CodeWriter,
@@ -283,6 +285,8 @@ fn emit_swift_direct_client_method(
             base_args,
             spec,
             false,
+            false,
+            false,
             |out, indent, mut call_args| {
                 call_args.push("_tramp".to_owned());
                 call_args.push("_box".to_owned());
@@ -301,21 +305,37 @@ fn emit_swift_direct_client_method(
         base_args.push("_h".to_owned());
     }
     if !ret.returns_status_i32() {
-        emit_swift_direct_invoke(out, "        ", &method.params, base_args, spec, true, |out, indent, call_args| {
-            match &ret.ok {
-                DirectOkKind::Void => writeln!(out, "{indent}{c_fn}({})", call_args.join(", ")),
-                DirectOkKind::Scalar(ty) => {
-                    writeln!(out, "{indent}let _raw = {c_fn}({})", call_args.join(", "));
-                    writeln!(out, "{indent}return {}", swift_from_c_scalar("_raw", ty));
-                }
-                DirectOkKind::OptPod { inner, .. } => {
-                    writeln!(out, "{indent}let _raw = {c_fn}({})", call_args.join(", "));
-                    writeln!(out, "{indent}if !_raw.is_some {{ return nil }}");
-                    writeln!(out, "{indent}return {}", swift_from_c_scalar("_raw.value", inner));
-                }
-                _ => {}
+        let ret_decode_throws = match &ret.ok {
+            DirectOkKind::Scalar(ty) | DirectOkKind::OptPod { inner: ty, .. } => {
+                matches!(ty, HybridType::Enum(_) | HybridType::Struct(_))
             }
-        });
+            _ => false,
+        };
+        emit_swift_direct_invoke(
+            out,
+            "        ",
+            &method.params,
+            base_args,
+            spec,
+            true,
+            ret_decode_throws,
+            !matches!(ret.ok, DirectOkKind::Void),
+            |out, indent, call_args| {
+                match &ret.ok {
+                    DirectOkKind::Void => writeln!(out, "{indent}{c_fn}({})", call_args.join(", ")),
+                    DirectOkKind::Scalar(ty) => {
+                        writeln!(out, "{indent}let _raw = {c_fn}({})", call_args.join(", "));
+                        writeln!(out, "{indent}return {}", swift_from_c_scalar("_raw", ty));
+                    }
+                    DirectOkKind::OptPod { inner, .. } => {
+                        writeln!(out, "{indent}let _raw = {c_fn}({})", call_args.join(", "));
+                        writeln!(out, "{indent}if !_raw.is_some {{ return nil }}");
+                        writeln!(out, "{indent}return {}", swift_from_c_scalar("_raw.value", inner));
+                    }
+                    _ => {}
+                }
+            },
+        );
         writeln!(out, "    }}");
         return;
     }
@@ -329,21 +349,39 @@ fn emit_swift_direct_client_method(
     if ret.uses_sync_err_sink() {
         writeln!(out, "        let _errSink = DirectBytesSinkCollector()");
     }
-    writeln!(out, "        let _st: Int32 = try {{ () throws -> Int32 in");
-    emit_swift_direct_invoke(out, "            ", &method.params, base_args, spec, true, |out, indent, mut call_args| {
-        if ret.sync_out_pod().is_some() {
-            call_args.push("&_outRaw".to_owned());
-        }
-        if ret.uses_sync_ok_sink() {
-            call_args.push("directBytesSinkTrampoline".to_owned());
-            call_args.push("Unmanaged.passUnretained(_okSink).toOpaque()".to_owned());
-        }
-        if ret.uses_sync_err_sink() {
-            call_args.push("directBytesSinkTrampoline".to_owned());
-            call_args.push("Unmanaged.passUnretained(_errSink).toOpaque()".to_owned());
-        }
-        writeln!(out, "{indent}return {c_fn}({})", call_args.join(", "));
-    });
+    let invoke_throws = method
+        .params
+        .iter()
+        .any(|p| swift_param_encode_throws(&p.ty, spec));
+    if invoke_throws {
+        writeln!(out, "        let _st: Int32 = try {{ () throws -> Int32 in");
+    } else {
+        writeln!(out, "        let _st: Int32 = {{ () -> Int32 in");
+    }
+    emit_swift_direct_invoke(
+        out,
+        "            ",
+        &method.params,
+        base_args,
+        spec,
+        invoke_throws,
+        false,
+        true,
+        |out, indent, mut call_args| {
+            if ret.sync_out_pod().is_some() {
+                call_args.push("&_outRaw".to_owned());
+            }
+            if ret.uses_sync_ok_sink() {
+                call_args.push("directBytesSinkTrampoline".to_owned());
+                call_args.push("Unmanaged.passUnretained(_okSink).toOpaque()".to_owned());
+            }
+            if ret.uses_sync_err_sink() {
+                call_args.push("directBytesSinkTrampoline".to_owned());
+                call_args.push("Unmanaged.passUnretained(_errSink).toOpaque()".to_owned());
+            }
+            writeln!(out, "{indent}return {c_fn}({})", call_args.join(", "));
+        },
+    );
     writeln!(out, "        }}()");
     if ret.uses_sync_ok_sink() {
         writeln!(out, "        if _okSink.violated {{ throw DirectError.status(ModStatus.codec.rawValue) }}");
@@ -384,6 +422,16 @@ fn emit_swift_direct_client_method(
     writeln!(out, "    }}");
 }
 
+fn swift_param_encode_throws(ty: &HybridType, spec: &HybridFileSpec) -> bool {
+    match classify_direct_param(ty, spec) {
+        DirectParamKind::Scalar => matches!(ty, HybridType::Struct(_)),
+        DirectParamKind::OptPod { inner, .. } => matches!(inner, HybridType::Struct(_)),
+        DirectParamKind::WireEncoded => swift_wire_write_can_throw(ty),
+        _ => false,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn emit_swift_direct_invoke(
     out: &mut CodeWriter,
     indent: &str,
@@ -391,14 +439,18 @@ fn emit_swift_direct_invoke(
     mut args: Vec<String>,
     spec: &HybridFileSpec,
     can_throw: bool,
+    body_throws: bool,
+    returns_value: bool,
     emit_call: impl FnOnce(&mut CodeWriter, &str, Vec<String>),
 ) {
     let mut closes = Vec::new();
     let mut cur_indent = indent.to_owned();
-    let try_kw = if can_throw { "try " } else { "" };
-    let ret_kw = if can_throw { "return " } else { "" };
+    let ret_kw = if returns_value { "return " } else { "" };
     for (idx, p) in params.iter().enumerate() {
         let pn = swift_ident(&p.name);
+        let inner_throws = (can_throw && params[idx + 1..].iter().any(|q| swift_param_encode_throws(&q.ty, spec)))
+            || body_throws;
+        let try_kw = if inner_throws { "try " } else { "" };
         match classify_direct_param(&p.ty, spec) {
             DirectParamKind::Scalar => {
                 if matches!(p.ty, HybridType::Struct(_)) {
@@ -414,7 +466,7 @@ fn emit_swift_direct_invoke(
             }
             DirectParamKind::OptPod { suffix, inner } => {
                 writeln!(out, "{cur_indent}var _opt{idx} = NveHybridOpt{suffix}()");
-                writeln!(out, "{cur_indent}if let _v{idx} = {pn} {{ _opt{idx}.is_some = true; _opt{idx}.value = {} }}", if can_throw { swift_to_c_scalar(&format!("_v{idx}"), &inner) } else { format!("(try? {}) ?? {}", swift_to_c_scalar(&format!("_v{idx}"), &inner).trim_start_matches("try "), swift_c_zero(&inner)) });
+                writeln!(out, "{cur_indent}if let _v{idx} = {pn} {{ _opt{idx}.is_some = true; _opt{idx}.value = {} }}", if can_throw { swift_to_c_scalar(&format!("_v{idx}"), &inner) } else if matches!(inner, HybridType::Struct(_)) { format!("(try? {}) ?? {}", swift_to_c_scalar(&format!("_v{idx}"), &inner).trim_start_matches("try "), swift_c_zero(&inner)) } else { swift_to_c_scalar(&format!("_v{idx}"), &inner) });
                 args.push(format!("_opt{idx}"));
             }
             DirectParamKind::Str => {
@@ -454,7 +506,7 @@ fn emit_swift_direct_invoke(
             }
             DirectParamKind::WireEncoded => {
                 writeln!(out, "{cur_indent}var _w{idx} = WireWriter()");
-                if can_throw {
+                if can_throw || !swift_wire_write_can_throw(&p.ty) {
                     emit_swift_wire_write(out, &cur_indent, &format!("_w{idx}"), &pn, &p.ty, spec, 0);
                 } else {
                     writeln!(out, "{cur_indent}do {{");

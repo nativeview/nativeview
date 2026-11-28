@@ -181,7 +181,7 @@ pub(super) fn emit_ts_struct(
         for f in &s.fields {
             let fname = to_camel_case(&f.name);
             writeln!(out, "  let _wf_{fname}!: {};", ts_type(&f.ty, imports));
-            emit_ts_wire_read(out, imports, "  ", "r", &format!("_wf_{fname}"), &f.ty, spec);
+            emit_ts_wire_read(out, imports, "  ", "r", &format!("_wf_{fname}"), &f.ty);
         }
         writeln!(out, "  return {{");
         for f in &s.fields {

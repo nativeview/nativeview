@@ -90,7 +90,6 @@ pub(super) fn emit_ts_wire_read(
     r: &str,
     dst: &str,
     ty: &HybridType,
-    spec: &HybridFileSpec,
 ) {
     let d = indent.len();
     match ty {
@@ -116,7 +115,7 @@ pub(super) fn emit_ts_wire_read(
             writeln!(out, "{indent}  {dst} = null;");
             writeln!(out, "{indent}}} else {{");
             writeln!(out, "{indent}  let _ov{d}!: {};", ts_type(inner, imports));
-            emit_ts_wire_read(out, imports, &format!("{indent}  "), r, &format!("_ov{d}"), inner, spec);
+            emit_ts_wire_read(out, imports, &format!("{indent}  "), r, &format!("_ov{d}"), inner);
             writeln!(out, "{indent}  {dst} = _ov{d};");
             writeln!(out, "{indent}}}");
         }
@@ -127,7 +126,7 @@ pub(super) fn emit_ts_wire_read(
             writeln!(out, "{indent}  const _arr{d}: Array<{elem_ty}> = [];");
             writeln!(out, "{indent}  for (let _i{d} = 0; _i{d} < _n{d}; _i{d} += 1) {{");
             writeln!(out, "{indent}    let _el{d}!: {elem_ty};");
-            emit_ts_wire_read(out, imports, &format!("{indent}    "), r, &format!("_el{d}"), inner, spec);
+            emit_ts_wire_read(out, imports, &format!("{indent}    "), r, &format!("_el{d}"), inner);
             writeln!(out, "{indent}    _arr{d}.push(_el{d});");
             writeln!(out, "{indent}  }}");
             writeln!(out, "{indent}  {dst} = _arr{d};");
@@ -139,7 +138,7 @@ pub(super) fn emit_ts_wire_read(
             writeln!(out, "{indent}  const _arr{d}: Array<{elem_ty}> = [];");
             writeln!(out, "{indent}  for (let _i{d} = 0; _i{d} < {len}; _i{d} += 1) {{");
             writeln!(out, "{indent}    let _el{d}!: {elem_ty};");
-            emit_ts_wire_read(out, imports, &format!("{indent}    "), r, &format!("_el{d}"), inner, spec);
+            emit_ts_wire_read(out, imports, &format!("{indent}    "), r, &format!("_el{d}"), inner);
             writeln!(out, "{indent}    _arr{d}.push(_el{d});");
             writeln!(out, "{indent}  }}");
             writeln!(out, "{indent}  {dst} = _arr{d};");
@@ -219,7 +218,6 @@ pub(super) fn emit_ts_decode_single_shape(
     dst: &str,
     shape: &WirePayloadShape,
     ty: &HybridType,
-    spec: &HybridFileSpec,
 ) {
     match shape {
         WirePayloadShape::Empty => {
@@ -260,7 +258,7 @@ pub(super) fn emit_ts_decode_single_shape(
         | WirePayloadShape::FixedStruct { .. }
         | WirePayloadShape::Positional => {
             writeln!(out, "{indent}const _nveWr = new _nve.WireReader({src});");
-            emit_ts_wire_read(out, imports, indent, "_nveWr", dst, ty, spec);
+            emit_ts_wire_read(out, imports, indent, "_nveWr", dst, ty);
             writeln!(out, "{indent}_nveWr.requireEnd();");
         }
     }
@@ -287,7 +285,7 @@ pub(super) fn emit_ts_decode_params(
         [only] => {
             let local = format!("_nveP_{}", ts_param_ident(&only.name));
             writeln!(out, "{indent}let {local}!: {};", ts_type(&only.ty, imports));
-            emit_ts_decode_single_shape(out, imports, indent, src, &local, &shape, &only.ty, spec);
+            emit_ts_decode_single_shape(out, imports, indent, src, &local, &shape, &only.ty);
             vec![local]
         }
         many => {
@@ -296,7 +294,7 @@ pub(super) fn emit_ts_decode_params(
             for (idx, p) in many.iter().enumerate() {
                 let local = format!("_nveP{idx}");
                 writeln!(out, "{indent}let {local}!: {};", ts_type(&p.ty, imports));
-                emit_ts_wire_read(out, imports, indent, "_nveWr", &local, &p.ty, spec);
+                emit_ts_wire_read(out, imports, indent, "_nveWr", &local, &p.ty);
                 locals.push(local);
             }
             writeln!(out, "{indent}_nveWr.requireEnd();");

@@ -159,6 +159,17 @@ fn ts_wasm_scalar_type(ty: &HybridType) -> &'static str {
     }
 }
 
+fn is_ts_direct_scalar_ok(ret: &DirectReturnSpec) -> bool {
+    if ret.returns_status_i32() {
+        return false;
+    }
+    match &ret.ok {
+        DirectOkKind::Void => true,
+        DirectOkKind::Scalar(t) => !matches!(t, HybridType::Struct(_)),
+        _ => false,
+    }
+}
+
 fn emit_ts_direct_wasm_client(
     out: &mut CodeWriter,
     imports: &mut TsImports,
@@ -192,6 +203,9 @@ fn emit_ts_direct_wasm_client(
         if !m.stateless {
             params.push("handle: number".to_owned());
         }
+        if method.is_async {
+            params.push("requestId: bigint".to_owned());
+        }
         for (idx, p) in method.params.iter().enumerate() {
             match classify_direct_param(&p.ty, spec) {
                 DirectParamKind::Scalar if !matches!(p.ty, HybridType::Struct(_)) => {
@@ -208,21 +222,29 @@ fn emit_ts_direct_wasm_client(
                 }
             }
         }
+        if method.is_async {
+            params.push("onDone: (status: number, ptr: number, len: number) => void".to_owned());
+            writeln!(out, "  {c_fn}({}): number;", params.join(", "));
+            continue;
+        }
+        let direct_scalar_ok = is_ts_direct_scalar_ok(&ret);
+        let needs_ok_sink = ret.uses_sync_ok_sink()
+            || (!ret.returns_status_i32() && !direct_scalar_ok);
         if ret.sync_out_pod().is_some() {
             params.push("outOkPtr: number".to_owned());
         }
-        if ret.uses_sync_ok_sink() {
+        if needs_ok_sink {
             params.push("onOk: (ptr: number, len: number) => void".to_owned());
         }
         if ret.uses_sync_err_sink() {
             params.push("onErr: (ptr: number, len: number) => void".to_owned());
         }
-        let wasm_ret = if ret.returns_status_i32() {
+        let wasm_ret = if ret.returns_status_i32() || needs_ok_sink {
             "number"
         } else {
             match &ret.ok {
                 DirectOkKind::Void => "void",
-                DirectOkKind::Scalar(ty) if !matches!(ty, HybridType::Struct(_)) => ts_wasm_scalar_type(ty),
+                DirectOkKind::Scalar(ty) => ts_wasm_scalar_type(ty),
                 _ => "number",
             }
         };
@@ -275,11 +297,28 @@ fn emit_ts_direct_wasm_method(
 ) {
     let c_fn = mod_c_fn_name(&m.name, &method.name);
     let ret = DirectReturnSpec::classify(method, spec);
-    writeln!(out, "  {} {{", ts_direct_method_sig(method, imports, true));
+    let async_kw = if method.is_async { "async " } else { "" };
+    writeln!(out, "  {async_kw}{} {{", ts_direct_method_sig(method, imports, true));
     let mut allocs: Vec<(String, String)> = Vec::new();
     let mut args = Vec::new();
     if !m.stateless {
         args.push("this.handle".to_owned());
+    }
+    if method.is_async {
+        args.push("1n".to_owned());
+    }
+    // Pre-declare allocation pointers outside `try` so `finally` always sees them.
+    for (idx, p) in method.params.iter().enumerate() {
+        if !matches!(classify_direct_param(&p.ty, spec), DirectParamKind::Scalar if !matches!(p.ty, HybridType::Struct(_)))
+        {
+            writeln!(out, "    let _p{idx} = 0; let _l{idx} = 0;");
+            allocs.push((format!("_p{idx}"), format!("_l{idx}")));
+        }
+    }
+    if let Some(pod) = ret.sync_out_pod() {
+        let sz = crate::targets::direct_model::fixed_wire_size(pod, spec).unwrap_or(8);
+        writeln!(out, "    let _outPtr = 0;");
+        allocs.push(("_outPtr".to_owned(), format!("{sz}")));
     }
     writeln!(out, "    try {{");
     for (idx, p) in method.params.iter().enumerate() {
@@ -294,21 +333,18 @@ fn emit_ts_direct_wasm_method(
             }
             DirectParamKind::Str => {
                 writeln!(out, "      const _w{idx} = new _nve.WireWriter(); _w{idx}.putStr({pn}); const _b{idx} = _w{idx}.toBytes().subarray(4);");
-                writeln!(out, "      const _p{idx} = _b{idx}.byteLength > 0 ? this.wasm.nve_hybrid_alloc(_b{idx}.byteLength) : 0;");
-                writeln!(out, "      if (_b{idx}.byteLength > 0) new Uint8Array(this.wasm.memory.buffer, _p{idx}, _b{idx}.byteLength).set(_b{idx});");
-                allocs.push((format!("_p{idx}"), format!("_b{idx}.byteLength")));
+                writeln!(out, "      _l{idx} = _b{idx}.byteLength; _p{idx} = _l{idx} > 0 ? this.wasm.nve_hybrid_alloc(_l{idx}) : 0;");
+                writeln!(out, "      if (_l{idx} > 0) new Uint8Array(this.wasm.memory.buffer, _p{idx}, _l{idx}).set(_b{idx});");
                 args.push(format!("_p{idx}"));
-                args.push(format!("_b{idx}.byteLength"));
+                args.push(format!("_l{idx}"));
             }
             DirectParamKind::Bytes => {
-                writeln!(out, "      const _p{idx} = {pn}.byteLength > 0 ? this.wasm.nve_hybrid_alloc({pn}.byteLength) : 0;");
-                writeln!(out, "      if ({pn}.byteLength > 0) new Uint8Array(this.wasm.memory.buffer, _p{idx}, {pn}.byteLength).set({pn});");
-                allocs.push((format!("_p{idx}"), format!("{pn}.byteLength")));
+                writeln!(out, "      _l{idx} = {pn}.byteLength; _p{idx} = _l{idx} > 0 ? this.wasm.nve_hybrid_alloc(_l{idx}) : 0;");
+                writeln!(out, "      if (_l{idx} > 0) new Uint8Array(this.wasm.memory.buffer, _p{idx}, _l{idx}).set({pn});");
                 args.push(format!("_p{idx}"));
-                args.push(format!("{pn}.byteLength"));
+                args.push(format!("_l{idx}"));
             }
             DirectParamKind::OptStr | DirectParamKind::OptBytes => {
-                writeln!(out, "      let _p{idx} = 0; let _l{idx} = 0;");
                 writeln!(out, "      if ({pn} !== null && {pn} !== void 0) {{");
                 if matches!(classify_direct_param(&p.ty, spec), DirectParamKind::OptStr) {
                     writeln!(out, "        const _w{idx} = new _nve.WireWriter(); _w{idx}.putStr({pn}); const _b{idx} = _w{idx}.toBytes().subarray(4);");
@@ -319,7 +355,6 @@ fn emit_ts_direct_wasm_method(
                     writeln!(out, "        if (_l{idx} > 0) new Uint8Array(this.wasm.memory.buffer, _p{idx}, _l{idx}).set({pn});");
                 }
                 writeln!(out, "      }}");
-                allocs.push((format!("_p{idx}"), format!("_l{idx}")));
                 args.push(format!("{pn} !== null && {pn} !== void 0 ? 1 : 0"));
                 args.push(format!("_p{idx}"));
                 args.push(format!("_l{idx}"));
@@ -328,85 +363,118 @@ fn emit_ts_direct_wasm_method(
                 writeln!(out, "      const _w{idx} = new _nve.WireWriter();");
                 emit_ts_wire_write(out, "      ", &format!("_w{idx}"), &pn, &p.ty, spec);
                 writeln!(out, "      const _b{idx} = _w{idx}.toBytes();");
-                writeln!(out, "      const _p{idx} = _b{idx}.byteLength > 0 ? this.wasm.nve_hybrid_alloc(_b{idx}.byteLength) : 0;");
-                writeln!(out, "      if (_b{idx}.byteLength > 0) new Uint8Array(this.wasm.memory.buffer, _p{idx}, _b{idx}.byteLength).set(_b{idx});");
-                allocs.push((format!("_p{idx}"), format!("_b{idx}.byteLength")));
+                writeln!(out, "      _l{idx} = _b{idx}.byteLength; _p{idx} = _l{idx} > 0 ? this.wasm.nve_hybrid_alloc(_l{idx}) : 0;");
+                writeln!(out, "      if (_l{idx} > 0) new Uint8Array(this.wasm.memory.buffer, _p{idx}, _l{idx}).set(_b{idx});");
                 args.push(format!("_p{idx}"));
-                args.push(format!("_b{idx}.byteLength"));
+                args.push(format!("_l{idx}"));
             }
         }
     }
 
-    if !ret.returns_status_i32() {
-        match &ret.ok {
-            DirectOkKind::Void => writeln!(out, "      this.wasm.{c_fn}({});", args.join(", ")),
-            DirectOkKind::Scalar(HybridType::Bool) => {
-                writeln!(out, "      return this.wasm.{c_fn}({}) !== 0;", args.join(", "));
-            }
-            DirectOkKind::Scalar(HybridType::Enum(e)) => {
-                writeln!(out, "      return this.wasm.{c_fn}({}) as {e};", args.join(", "));
-            }
-            DirectOkKind::Scalar(_) => {
-                writeln!(out, "      return this.wasm.{c_fn}({});", args.join(", "));
-            }
-            _ => {
-                writeln!(out, "      const _raw = this.wasm.{c_fn}({});", args.join(", "));
-                writeln!(out, "      return _raw as never;");
-            }
-        }
-    } else {
-        if let Some(pod) = ret.sync_out_pod() {
-            let sz = crate::targets::direct_model::fixed_wire_size(pod, spec).unwrap_or(8);
-            writeln!(out, "      const _outPtr = this.wasm.nve_hybrid_alloc({sz});");
-            allocs.push(("_outPtr".to_owned(), format!("{sz}")));
-            args.push("_outPtr".to_owned());
-        }
-        if ret.uses_sync_ok_sink() {
-            writeln!(out, "      let _okCalled = false; let _okViolated = false; let _okBytes = new Uint8Array(0);");
-            writeln!(out, "      const _onOk = (ptr: number, len: number): void => {{ if (_okCalled || (len > 0 && ptr === 0)) {{ _okViolated = true; return; }} _okCalled = true; _okBytes = len === 0 ? new Uint8Array(0) : new Uint8Array(this.wasm.memory.buffer, ptr, len).slice(); }};");
-            args.push("_onOk".to_owned());
-        }
-        if ret.uses_sync_err_sink() {
-            writeln!(out, "      let _errMsg = '';");
-            writeln!(out, "      const _onErr = (ptr: number, len: number): void => {{ if (len > 0 && ptr !== 0) _errMsg = new TextDecoder('utf-8', {{ fatal: true }}).decode(new Uint8Array(this.wasm.memory.buffer, ptr, len)); }};");
-            args.push("_onErr".to_owned());
-        }
-        writeln!(out, "      const _st = this.wasm.{c_fn}({});", args.join(", "));
-        if ret.uses_sync_ok_sink() {
-            writeln!(out, "      if (_okViolated) throw new _nve.DirectError(_nve.ModStatus.Codec, 'sink protocol violation');");
-        }
-        if ret.uses_sync_err_sink() {
-            writeln!(out, "      if (_st < 0) throw new _nve.DirectError(_st, _errMsg || 'direct FFI error');");
-        } else {
-            writeln!(out, "      if (_st < 0) throw new _nve.DirectError(_st, `direct FFI error ${{_st}}`);");
-        }
+    if method.is_async {
+        let ok_ts = ts_type(ret.ok_hybrid_type(method), imports);
+        writeln!(out, "      return await new Promise<{ok_ts}>((resolve, reject) => {{");
+        writeln!(out, "        const _onDone = (st: number, ptr: number, len: number): void => {{");
+        writeln!(out, "          if (st < 0) {{ reject(new _nve.DirectError(st, `direct async error ${{st}}`)); return; }}");
         if ret.is_option_ok() {
-            writeln!(out, "      if (_st === _nve.ModStatus.OkNone) return null;");
+            writeln!(out, "          if (st === _nve.ModStatus.OkNone) {{ resolve(null as {ok_ts}); return; }}");
         }
-        writeln!(out, "      if (_st !== _nve.ModStatus.Ok) throw new _nve.DirectError(_nve.ModStatus.Codec, `unexpected status ${{_st}}`);");
-        if ret.uses_sync_ok_sink() {
-            writeln!(out, "      if (!_okCalled) throw new _nve.DirectError(_nve.ModStatus.Codec, 'Ok without sink call');");
-        }
+        writeln!(out, "          const _bytes = len === 0 ? new Uint8Array(0) : new Uint8Array(this.wasm.memory.buffer, ptr, len).slice();");
         match &ret.ok {
-            DirectOkKind::Void => {}
-            DirectOkKind::Scalar(ty) | DirectOkKind::OptPod { inner: ty, .. } => {
-                let sz = crate::targets::direct_model::fixed_wire_size(ty, spec).unwrap_or(8);
-                writeln!(out, "      const _outR = new _nve.WireReader(new Uint8Array(this.wasm.memory.buffer, _outPtr, {sz}).slice());");
-                writeln!(out, "      let _outVal!: {};", ts_type(ty, imports));
-                emit_ts_wire_read(out, imports, "      ", "_outR", "_outVal", ty, spec);
-                writeln!(out, "      _outR.requireEnd();");
-                writeln!(out, "      return _outVal;");
-            }
+            DirectOkKind::Void => writeln!(out, "          resolve(undefined as {ok_ts});"),
             DirectOkKind::Str | DirectOkKind::OptStr => {
-                writeln!(out, "      return new TextDecoder('utf-8', {{ fatal: true }}).decode(_okBytes);");
+                writeln!(out, "          resolve(new TextDecoder('utf-8', {{ fatal: true }}).decode(_bytes));");
             }
-            DirectOkKind::Bytes | DirectOkKind::OptBytes => writeln!(out, "      return _okBytes;"),
-            DirectOkKind::WireEncoded(ty) | DirectOkKind::OptWireEncoded(ty) => {
-                writeln!(out, "      const _outR = new _nve.WireReader(_okBytes);");
-                writeln!(out, "      let _outVal!: {};", ts_type(ty, imports));
-                emit_ts_wire_read(out, imports, "      ", "_outR", "_outVal", ty, spec);
-                writeln!(out, "      _outR.requireEnd();");
-                writeln!(out, "      return _outVal;");
+            DirectOkKind::Bytes | DirectOkKind::OptBytes => writeln!(out, "          resolve(_bytes);"),
+            DirectOkKind::Scalar(ty)
+            | DirectOkKind::OptPod { inner: ty, .. }
+            | DirectOkKind::WireEncoded(ty)
+            | DirectOkKind::OptWireEncoded(ty) => {
+                writeln!(out, "          const _r = new _nve.WireReader(_bytes);");
+                writeln!(out, "          let _val!: {};", ts_type(ty, imports));
+                emit_ts_wire_read(out, imports, "          ", "_r", "_val", ty);
+                writeln!(out, "          _r.requireEnd();");
+                writeln!(out, "          resolve(_val);");
+            }
+        }
+        writeln!(out, "        }};");
+        args.push("_onDone".to_owned());
+        writeln!(out, "        const _st = this.wasm.{c_fn}({});", args.join(", "));
+        writeln!(out, "        if (_st < 0) reject(new _nve.DirectError(_st, `direct async start error ${{_st}}`));");
+        writeln!(out, "      }});");
+    } else {
+        let direct_scalar_ok = is_ts_direct_scalar_ok(&ret);
+        let needs_ok_sink = ret.uses_sync_ok_sink() || (!ret.returns_status_i32() && !direct_scalar_ok);
+        if direct_scalar_ok {
+            match &ret.ok {
+                DirectOkKind::Void => writeln!(out, "      this.wasm.{c_fn}({});", args.join(", ")),
+                DirectOkKind::Scalar(HybridType::Bool) => {
+                    writeln!(out, "      return this.wasm.{c_fn}({}) !== 0;", args.join(", "));
+                }
+                DirectOkKind::Scalar(HybridType::Enum(e)) => {
+                    writeln!(out, "      return this.wasm.{c_fn}({}) as {e};", args.join(", "));
+                }
+                DirectOkKind::Scalar(_) => {
+                    writeln!(out, "      return this.wasm.{c_fn}({});", args.join(", "));
+                }
+                _ => {}
+            }
+        } else {
+            if let Some(pod) = ret.sync_out_pod() {
+                let sz = crate::targets::direct_model::fixed_wire_size(pod, spec).unwrap_or(8);
+                writeln!(out, "      _outPtr = this.wasm.nve_hybrid_alloc({sz});");
+                args.push("_outPtr".to_owned());
+            }
+            if needs_ok_sink {
+                writeln!(out, "      let _okCalled = false; let _okViolated = false; let _okBytes = new Uint8Array(0);");
+                writeln!(out, "      const _onOk = (ptr: number, len: number): void => {{ if (_okCalled || (len > 0 && ptr === 0)) {{ _okViolated = true; return; }} _okCalled = true; _okBytes = len === 0 ? new Uint8Array(0) : new Uint8Array(this.wasm.memory.buffer, ptr, len).slice(); }};");
+                args.push("_onOk".to_owned());
+            }
+            if ret.uses_sync_err_sink() {
+                writeln!(out, "      let _errMsg = '';");
+                writeln!(out, "      const _onErr = (ptr: number, len: number): void => {{ if (len > 0 && ptr !== 0) _errMsg = new TextDecoder('utf-8', {{ fatal: true }}).decode(new Uint8Array(this.wasm.memory.buffer, ptr, len)); }};");
+                args.push("_onErr".to_owned());
+            }
+            writeln!(out, "      const _st = this.wasm.{c_fn}({});", args.join(", "));
+            if needs_ok_sink {
+                writeln!(out, "      if (_okViolated) throw new _nve.DirectError(_nve.ModStatus.Codec, 'sink protocol violation');");
+            }
+            if ret.uses_sync_err_sink() {
+                writeln!(out, "      if (_st < 0) throw new _nve.DirectError(_st, _errMsg || 'direct FFI error');");
+            } else {
+                writeln!(out, "      if (_st < 0) throw new _nve.DirectError(_st, `direct FFI error ${{_st}}`);");
+            }
+            if ret.is_option_ok() {
+                writeln!(out, "      if (_st === _nve.ModStatus.OkNone) return null;");
+            }
+            writeln!(out, "      if (_st !== _nve.ModStatus.Ok) throw new _nve.DirectError(_nve.ModStatus.Codec, `unexpected status ${{_st}}`);");
+            if needs_ok_sink {
+                writeln!(out, "      if (!_okCalled) throw new _nve.DirectError(_nve.ModStatus.Codec, 'Ok without sink call');");
+            }
+            match &ret.ok {
+                DirectOkKind::Void => {}
+                DirectOkKind::Scalar(ty) | DirectOkKind::OptPod { inner: ty, .. } if ret.sync_out_pod().is_some() => {
+                    let sz = crate::targets::direct_model::fixed_wire_size(ty, spec).unwrap_or(8);
+                    writeln!(out, "      const _outR = new _nve.WireReader(new Uint8Array(this.wasm.memory.buffer, _outPtr, {sz}).slice());");
+                    writeln!(out, "      let _outVal!: {};", ts_type(ty, imports));
+                    emit_ts_wire_read(out, imports, "      ", "_outR", "_outVal", ty);
+                    writeln!(out, "      _outR.requireEnd();");
+                    writeln!(out, "      return _outVal;");
+                }
+                DirectOkKind::Str | DirectOkKind::OptStr => {
+                    writeln!(out, "      return new TextDecoder('utf-8', {{ fatal: true }}).decode(_okBytes);");
+                }
+                DirectOkKind::Bytes | DirectOkKind::OptBytes => writeln!(out, "      return _okBytes;"),
+                DirectOkKind::Scalar(ty)
+                | DirectOkKind::OptPod { inner: ty, .. }
+                | DirectOkKind::WireEncoded(ty)
+                | DirectOkKind::OptWireEncoded(ty) => {
+                    writeln!(out, "      const _outR = new _nve.WireReader(_okBytes);");
+                    writeln!(out, "      let _outVal!: {};", ts_type(ty, imports));
+                    emit_ts_wire_read(out, imports, "      ", "_outR", "_outVal", ty);
+                    writeln!(out, "      _outR.requireEnd();");
+                    writeln!(out, "      return _outVal;");
+                }
             }
         }
     }
@@ -447,7 +515,12 @@ fn emit_ts_direct_host_dispatcher(
         out,
         "export function create{pascal}HostWireDispatcher(impl: Hybrid{pascal}Host): {pascal}HostWireDispatcher {{"
     );
-    writeln!(out, "  const dispatchSync = (methodId: number, request: Uint8Array): Uint8Array => {{");
+    let has_sync = m.methods.iter().any(|mt| !mt.is_async);
+    let sync_req_name = if has_sync { "request" } else { "_request" };
+    writeln!(
+        out,
+        "  const dispatchSync = (methodId: number, {sync_req_name}: Uint8Array): Uint8Array => {{"
+    );
     writeln!(out, "    switch (methodId) {{");
     for method in m.methods.iter().filter(|mt| !mt.is_async) {
         let mconst = mod_method_id_const(&m.name, &method.name);
@@ -540,10 +613,10 @@ fn emit_ts_wire_client(
             writeln!(out, "    const _nveResp = this.transport.callSync({svc_const}, {mconst}, _nveReq);");
         }
         if matches!(ok_ty, HybridType::Void) {
-            emit_ts_decode_single_shape(out, imports, "    ", "_nveResp", "_nveVoid", &reply_shape, ok_ty, spec);
+            emit_ts_decode_single_shape(out, imports, "    ", "_nveResp", "_nveVoid", &reply_shape, ok_ty);
         } else {
             writeln!(out, "    let _nveOut!: {};", ts_type(ok_ty, imports));
-            emit_ts_decode_single_shape(out, imports, "    ", "_nveResp", "_nveOut", &reply_shape, ok_ty, spec);
+            emit_ts_decode_single_shape(out, imports, "    ", "_nveResp", "_nveOut", &reply_shape, ok_ty);
             writeln!(out, "    return _nveOut;");
         }
         writeln!(out, "  }}");

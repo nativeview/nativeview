@@ -8,6 +8,18 @@ use crate::writer::CodeWriter;
 
 use super::codec_emitter::swift_type;
 
+pub(super) fn swift_wire_write_can_throw(ty: &HybridType) -> bool {
+    match ty {
+        HybridType::String
+        | HybridType::Bytes
+        | HybridType::Struct(_)
+        | HybridType::Vec(_)
+        | HybridType::FixedArray { .. } => true,
+        HybridType::Optional(inner) => swift_wire_write_can_throw(inner),
+        _ => false,
+    }
+}
+
 pub(super) fn emit_swift_wire_write(
     out: &mut CodeWriter,
     indent: &str,
@@ -119,12 +131,14 @@ pub(super) fn emit_swift_wire_read(
                 "i32" => "readI32",
                 _ => "readU32",
             };
-            writeln!(out, "{indent}let _nveRaw{depth} = try {r}.{read}()");
+            writeln!(out, "{indent}do {{");
+            writeln!(out, "{indent}    let _nveRaw = try {r}.{read}()");
             writeln!(
                 out,
-                "{indent}guard let _nveEnum{depth} = {name}(rawValue: _nveRaw{depth}) else {{ throw WireCodecError.invalidEnum(\"{name}\", Int64(_nveRaw{depth})) }}"
+                "{indent}    guard let _nveEnum = {name}(rawValue: _nveRaw) else {{ throw WireCodecError.invalidEnum(\"{name}\", Int64(_nveRaw)) }}"
             );
-            writeln!(out, "{indent}{dst} = _nveEnum{depth}");
+            writeln!(out, "{indent}    {dst} = _nveEnum");
+            writeln!(out, "{indent}}}");
         }
         HybridType::String => writeln!(out, "{indent}{dst} = try {r}.readStr()"),
         HybridType::Bytes => writeln!(out, "{indent}{dst} = try {r}.readBytes()"),
@@ -149,42 +163,46 @@ pub(super) fn emit_swift_wire_read(
             writeln!(out, "{indent}}}");
         }
         HybridType::Vec(inner) => {
-            writeln!(out, "{indent}let _nveCnt{depth} = try {r}.readU32()");
-            writeln!(out, "{indent}guard _nveCnt{depth} <= 65536 else {{ throw WireCodecError.lenOverflow }}");
-            writeln!(out, "{indent}var _nveArr{depth}: [{}] = []", swift_type(inner));
-            writeln!(out, "{indent}_nveArr{depth}.reserveCapacity(min(Int(_nveCnt{depth}), 1024))");
-            writeln!(out, "{indent}for _ in 0..<_nveCnt{depth} {{");
-            writeln!(out, "{indent}    let _nveEl{depth}: {}", swift_type(inner));
+            writeln!(out, "{indent}do {{");
+            writeln!(out, "{indent}    let _nveCnt{depth} = try {r}.readU32()");
+            writeln!(out, "{indent}    guard _nveCnt{depth} <= 65536 else {{ throw WireCodecError.lenOverflow }}");
+            writeln!(out, "{indent}    var _nveArr{depth}: [{}] = []", swift_type(inner));
+            writeln!(out, "{indent}    _nveArr{depth}.reserveCapacity(min(Int(_nveCnt{depth}), 1024))");
+            writeln!(out, "{indent}    for _ in 0..<_nveCnt{depth} {{");
+            writeln!(out, "{indent}        let _nveEl{depth}: {}", swift_type(inner));
             emit_swift_wire_read(
                 out,
-                &format!("{indent}    "),
+                &format!("{indent}        "),
                 r,
                 &format!("_nveEl{depth}"),
                 inner,
                 spec,
                 depth + 1,
             );
-            writeln!(out, "{indent}    _nveArr{depth}.append(_nveEl{depth})");
+            writeln!(out, "{indent}        _nveArr{depth}.append(_nveEl{depth})");
+            writeln!(out, "{indent}    }}");
+            writeln!(out, "{indent}    {dst} = _nveArr{depth}");
             writeln!(out, "{indent}}}");
-            writeln!(out, "{indent}{dst} = _nveArr{depth}");
         }
         HybridType::FixedArray { elem, len } => {
-            writeln!(out, "{indent}var _nveArr{depth}: [{}] = []", swift_type(elem));
-            writeln!(out, "{indent}_nveArr{depth}.reserveCapacity({len})");
-            writeln!(out, "{indent}for _ in 0..<{len} {{");
-            writeln!(out, "{indent}    let _nveEl{depth}: {}", swift_type(elem));
+            writeln!(out, "{indent}do {{");
+            writeln!(out, "{indent}    var _nveArr{depth}: [{}] = []", swift_type(elem));
+            writeln!(out, "{indent}    _nveArr{depth}.reserveCapacity({len})");
+            writeln!(out, "{indent}    for _ in 0..<{len} {{");
+            writeln!(out, "{indent}        let _nveEl{depth}: {}", swift_type(elem));
             emit_swift_wire_read(
                 out,
-                &format!("{indent}    "),
+                &format!("{indent}        "),
                 r,
                 &format!("_nveEl{depth}"),
                 elem,
                 spec,
                 depth + 1,
             );
-            writeln!(out, "{indent}    _nveArr{depth}.append(_nveEl{depth})");
+            writeln!(out, "{indent}        _nveArr{depth}.append(_nveEl{depth})");
+            writeln!(out, "{indent}    }}");
+            writeln!(out, "{indent}    {dst} = _nveArr{depth}");
             writeln!(out, "{indent}}}");
-            writeln!(out, "{indent}{dst} = _nveArr{depth}");
         }
         _ => {}
     }

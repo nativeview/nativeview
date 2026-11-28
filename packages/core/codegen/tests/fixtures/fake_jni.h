@@ -71,7 +71,10 @@ struct _jthrowable : _jobject {
   std::u16string message;
 };
 typedef _jthrowable* jthrowable;
-struct _jmethodID {};
+struct _jmethodID {
+  std::string name;
+  std::string sig;
+};
 typedef _jmethodID* jmethodID;
 
 /// A `java.nio.ByteBuffer`: direct with `address`, or a heap buffer (`address == nullptr`,
@@ -92,14 +95,62 @@ struct JNIEnv {
   bool fail_new_string = false;
   bool new_string_raises_oom = false;
   _jclass exception_class;
+  _jclass host_class;
   _jmethodID string_ctor;
   std::vector<_jobject*> locals;
+  std::vector<_jmethodID*> dynamic_methods;
+  JavaVM* vm = nullptr;
+  int live_global_refs = 0;
+  jbyteArray (*on_call_object)(JNIEnv*, jobject, jmethodID, va_list) = nullptr;
+  jint (*on_call_int)(JNIEnv*, jobject, jmethodID, va_list) = nullptr;
+  void (*on_call_void)(JNIEnv*, jobject, jmethodID, va_list) = nullptr;
 
   JNIEnv() = default;
   JNIEnv(const JNIEnv&) = delete;
   JNIEnv& operator=(const JNIEnv&) = delete;
   ~JNIEnv() {
     for (_jobject* o : locals) delete o;
+    for (_jmethodID* m : dynamic_methods) delete m;
+  }
+
+  jint GetJavaVM(JavaVM** out) {
+    *out = vm;
+    return vm ? JNI_OK : JNI_ERR;
+  }
+  jclass GetObjectClass(jobject) {
+    ++live_local_refs;
+    return &host_class;
+  }
+  jobject NewGlobalRef(jobject obj) {
+    if (obj) ++live_global_refs;
+    return obj;
+  }
+  void DeleteGlobalRef(jobject obj) {
+    if (obj) --live_global_refs;
+  }
+  jsize GetArrayLength(jbyteArray arr) { return arr ? static_cast<jsize>(arr->bytes.size()) : 0; }
+  void GetByteArrayRegion(jbyteArray arr, jsize start, jsize len, jbyte* dst) {
+    if (arr && len > 0) std::memcpy(dst, arr->bytes.data() + start, static_cast<size_t>(len));
+  }
+  jobject CallObjectMethod(jobject obj, jmethodID mid, ...) {
+    va_list args;
+    va_start(args, mid);
+    jobject res = on_call_object ? on_call_object(this, obj, mid, args) : nullptr;
+    va_end(args);
+    return res;
+  }
+  jint CallIntMethod(jobject obj, jmethodID mid, ...) {
+    va_list args;
+    va_start(args, mid);
+    jint res = on_call_int ? on_call_int(this, obj, mid, args) : 0;
+    va_end(args);
+    return res;
+  }
+  void CallVoidMethod(jobject obj, jmethodID mid, ...) {
+    va_list args;
+    va_start(args, mid);
+    if (on_call_void) on_call_void(this, obj, mid, args);
+    va_end(args);
   }
 
   jboolean ExceptionCheck() { return thrown > 0 ? JNI_TRUE : JNI_FALSE; }
@@ -119,6 +170,11 @@ struct JNIEnv {
     if (cls == &exception_class && std::strcmp(name, "<init>") == 0 &&
         std::strcmp(sig, "(Ljava/lang/String;)V") == 0) {
       return &string_ctor;
+    }
+    if (cls == &host_class) {
+      auto* m = new _jmethodID{name, sig};
+      dynamic_methods.push_back(m);
+      return m;
     }
     return nullptr;
   }

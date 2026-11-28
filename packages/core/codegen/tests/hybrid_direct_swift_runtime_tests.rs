@@ -1,0 +1,458 @@
+//! Real Swift 6 (`-swift-version 6 -strict-concurrency=complete -O -sanitize=address`)
+//! bidirectional compile-and-run tests for Direct-First Hybrid FFI (`direct_services.nve.rs`):
+//! - Swift 6 -> Rust (`DirectMathDirectClient` stateless, `DirectCounterDirectClient` stateful)
+//! - Rust -> Swift 6 (`SystemThemeHostRegistration`, `ClipboardHostRegistration`,
+//!   `FileDialogHostRegistration` with `Unmanaged` lifetime, `DispatchQueue.global()` async,
+//!   `cancel`, non-canonical `SurfaceToken` canonicalization, and `emitOnThemeChanged`/`emitOnChanged`).
+
+mod common;
+
+use std::path::PathBuf;
+use std::process::Command;
+
+use common::rustc::Rustc;
+use common::swift::{SWIFT_STRICT, build_host_swift, typecheck_generated};
+use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+
+const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.nve.rs");
+
+fn temp_test_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "nve_direct_swift_runtime_{tag}_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp test dir");
+    dir
+}
+
+const RUST_PROVIDER_SRC: &str = r#"
+use std::ffi::c_void;
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicI32, Ordering};
+
+use direct_services::{
+    ClipboardBackend, ColorScheme, DialogError, DirectClipboardClient, DirectCounterHybrid,
+    DirectFileDialogClient, DirectMathHybrid, DirectSystemThemeClient, FileDialogAsyncBackend,
+    FileFilter, FilePickerOptions, MotionPreference, NveModClipboardHostOps,
+    NveModFileDialogHostOps, NveModSystemThemeHostOps, PickedFile, SystemThemeBackend,
+    ThemeSnapshot, decode_clipboard_on_changed, decode_system_theme_on_theme_changed,
+};
+use nve_abi::{
+    HostServiceId, NveDirectEventSink, NveModStatus, SurfaceId, SurfaceToken,
+    NVE_DIRECT_EVENT_FLAG_RETAINED,
+};
+
+struct MathImpl;
+impl DirectMathHybrid for MathImpl {
+    fn add(a: i64, b: i64) -> i64 { a + b }
+    fn format_label(prefix: &str, value: i32) -> String { format!("{prefix}:{value}") }
+    fn xor_bytes(data: &[u8], key: u8) -> Vec<u8> { data.iter().map(|b| b ^ key).collect() }
+    fn checked_div(a: i64, b: i64) -> Result<i64, NveModStatus> {
+        if b == 0 { Err(NveModStatus::InvalidArg) } else { Ok(a / b) }
+    }
+    fn parse_non_empty(raw: Option<String>) -> Result<Option<String>, String> {
+        match raw {
+            None => Ok(None),
+            Some(s) if s == "bad" => Err("bad input".to_owned()),
+            Some(s) => Ok(Some(s)),
+        }
+    }
+    fn echo_theme(snapshot: ThemeSnapshot) -> ThemeSnapshot { snapshot }
+    fn compute_async(
+        _request_id: u64,
+        seed: u64,
+        done: impl FnOnce(Result<String, NveModStatus>) + Send + 'static,
+    ) {
+        std::thread::spawn(move || { done(Ok(format!("seed={seed}"))); });
+    }
+}
+direct_services::export_direct_math_direct!(MathImpl);
+
+struct CounterImpl {
+    count: AtomicI32,
+    tag: Mutex<Option<String>>,
+    theme: Mutex<Option<ThemeSnapshot>>,
+}
+impl Default for CounterImpl {
+    fn default() -> Self {
+        Self { count: AtomicI32::new(0), tag: Mutex::new(None), theme: Mutex::new(None) }
+    }
+}
+impl DirectCounterHybrid for CounterImpl {
+    fn increment(&mut self, delta: i32) -> i32 {
+        self.count.fetch_add(delta, Ordering::SeqCst) + delta
+    }
+    fn get_optional_tag(&mut self) -> Result<Option<String>, NveModStatus> {
+        Ok(self.tag.lock().unwrap().clone())
+    }
+    fn set_tag(&mut self, tag: Option<String>) -> Result<(), NveModStatus> {
+        *self.tag.lock().unwrap() = tag;
+        Ok(())
+    }
+    fn set_theme(&mut self, theme: Option<ThemeSnapshot>) -> Option<ThemeSnapshot> {
+        let mut g = self.theme.lock().unwrap();
+        let prev = *g;
+        *g = theme;
+        prev
+    }
+}
+direct_services::export_direct_counter_direct!(CounterImpl);
+
+#[derive(Default)]
+struct EventCapture {
+    theme_events: Vec<(SurfaceToken, ThemeSnapshot, bool)>,
+    clip_events: Vec<(SurfaceToken, u64)>,
+}
+
+unsafe extern "C" fn capture_event_sink(
+    ctx: *mut c_void,
+    target: SurfaceToken,
+    service_id: HostServiceId,
+    event_id: u32,
+    flags: u32,
+    ptr: *const u8,
+    len: usize,
+) -> i32 {
+    let cap = unsafe { &mut *ctx.cast::<Mutex<EventCapture>>() };
+    let bytes = if len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(ptr, len) } };
+    let mut g = cap.lock().unwrap();
+    if service_id == direct_services::NVE_MOD_SYSTEM_THEME_SERVICE_ID
+        && event_id == direct_services::NVE_MOD_SYSTEM_THEME_EVENT_ON_THEME_CHANGED
+    {
+        if let Ok(ev) = decode_system_theme_on_theme_changed(bytes) {
+            g.theme_events.push((target, ev.snapshot, (flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0));
+            return 0;
+        }
+        return NveModStatus::Codec.as_i32();
+    }
+    if service_id == direct_services::NVE_MOD_CLIPBOARD_SERVICE_ID
+        && event_id == direct_services::NVE_MOD_CLIPBOARD_EVENT_ON_CHANGED
+    {
+        if let Ok(ev) = decode_clipboard_on_changed(bytes) {
+            g.clip_events.push((target, ev.sequence));
+            return 0;
+        }
+        return NveModStatus::Codec.as_i32();
+    }
+    NveModStatus::Unsupported.as_i32()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nve_test_rust_calls_swift_hosts(
+    theme_ops: *const NveModSystemThemeHostOps,
+    clip_ops: *const NveModClipboardHostOps,
+    dialog_ops: *const NveModFileDialogHostOps,
+    push_events_cb: extern "C" fn(NveDirectEventSink),
+) -> i32 {
+    let surface = SurfaceToken::new(SurfaceId::new(4, 1), 3);
+    let theme = unsafe { DirectSystemThemeClient::from_static_ops(theme_ops, surface) }
+        .expect("theme client");
+    let snap = theme.current().expect("current");
+    assert_eq!(snap.scheme, ColorScheme::Dark);
+    assert!(snap.high_contrast);
+    assert_eq!(snap.motion, MotionPreference::Reduced);
+    theme.set_preferred_scheme(ColorScheme::Light).expect("set scheme");
+    assert_eq!(theme.current().expect("updated").scheme, ColorScheme::Light);
+
+    let forged = SurfaceToken { surface_id: SurfaceToken::NULL.surface_id, reload_gen: 9 };
+    let theme_forged = unsafe { DirectSystemThemeClient::from_static_ops(theme_ops, forged) }
+        .expect("forged client");
+    assert_eq!(theme_forged.current().expect("forged current").scheme, ColorScheme::Light);
+
+    let clip = unsafe { DirectClipboardClient::from_static_ops(clip_ops, surface) }
+        .expect("clip client");
+    assert_eq!(clip.read_text().expect("none"), None);
+    clip.write_text("").expect("write empty");
+    assert_eq!(clip.read_text().expect("empty"), Some(String::new()));
+    clip.write_text("swift 🚀").expect("write utf8");
+    assert_eq!(clip.read_text().expect("utf8"), Some("swift 🚀".to_owned()));
+    clip.write_bytes("image/png", &[0x89, 0x50, 0x4E, 0x47]).expect("write bytes");
+    assert_eq!(clip.read_bytes("image/png").expect("read bytes"), Some(vec![0x89, 0x50, 0x4E, 0x47]));
+    clip.clear().expect("clear");
+    assert_eq!(clip.read_text().expect("cleared"), None);
+
+    let dialog = unsafe { DirectFileDialogClient::from_static_ops(dialog_ops, surface) }
+        .expect("dialog client");
+    let done = Arc::new(Mutex::new(None));
+    let done_c = Arc::clone(&done);
+    dialog
+        .open_files(
+            FilePickerOptions {
+                title: Some("Swift Open".to_owned()),
+                multiple: true,
+                filters: vec![FileFilter { label: "Swift".to_owned(), extensions: vec!["swift".to_owned()] }],
+            },
+            Box::new(move |res| { *done_c.lock().unwrap() = Some(res); }),
+        )
+        .expect("open_files");
+    for _ in 0..200 {
+        if done.lock().unwrap().is_some() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let files = done.lock().unwrap().take().expect("done").expect("ok").expect("some");
+    assert_eq!(files, vec![PickedFile { path: "/app/main.swift".to_owned(), name: "main.swift".to_owned(), size_bytes: 512 }]);
+
+    let done_err = Arc::new(Mutex::new(None));
+    let done_err_c = Arc::clone(&done_err);
+    dialog
+        .open_files(
+            FilePickerOptions { title: Some("CANCEL".to_owned()), multiple: false, filters: vec![] },
+            Box::new(move |res| { *done_err_c.lock().unwrap() = Some(res); }),
+        )
+        .expect("open_files cancel");
+    for _ in 0..200 {
+        if done_err.lock().unwrap().is_some() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(done_err.lock().unwrap().take(), Some(Err(DialogError::Cancelled)));
+
+    let cap = Box::new(Mutex::new(EventCapture::default()));
+    let sink = NveDirectEventSink {
+        sink_ctx: (&*cap as *const Mutex<EventCapture>).cast_mut().cast(),
+        emit_fn: Some(capture_event_sink),
+    };
+    push_events_cb(sink);
+    let g = cap.lock().unwrap();
+    assert_eq!(g.theme_events.len(), 1);
+    assert_eq!(g.theme_events[0].1.scheme, ColorScheme::System);
+    assert!(g.theme_events[0].2);
+    assert_eq!(g.clip_events.len(), 1);
+    assert_eq!(g.clip_events[0].1, 77);
+    0
+}
+"#;
+
+const SWIFT_MAIN_SRC: &str = r#"
+import CNveAbi
+import Dispatch
+import Foundation
+import NveHost
+import NveHostAbi
+
+func check(_ cond: Bool, _ msg: String) {
+    if !cond {
+        fputs("FAILED: \(msg)\n", stderr)
+        exit(1)
+    }
+}
+
+final class MockThemeHost: HybridSystemThemeHost, @unchecked Sendable {
+    private let lock = NSLock()
+    private var snap = ThemeSnapshot(
+        scheme: .dark, highContrast: true, motion: .reduced, pad: 0, accentRgba: 0x11223344, fontScale: 1.25
+    )
+    func current(surface: NveSurfaceToken) throws -> ThemeSnapshot {
+        if surface.surface_id == 0 {
+            check(surface.reload_gen == 0, "forged surface token must be canonicalized")
+        }
+        lock.lock(); defer { lock.unlock() }
+        return snap
+    }
+    func setPreferredScheme(surface: NveSurfaceToken, scheme: ColorScheme) throws {
+        lock.lock(); defer { lock.unlock() }
+        snap.scheme = scheme
+    }
+}
+
+final class MockClipboardHost: HybridClipboardHost, @unchecked Sendable {
+    private let lock = NSLock()
+    private var text: String? = nil
+    private var blobs: [String: [UInt8]] = [:]
+    func readText(surface: NveSurfaceToken) throws -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return text
+    }
+    func writeText(surface: NveSurfaceToken, text: String) throws {
+        lock.lock(); defer { lock.unlock() }
+        self.text = text
+    }
+    func readBytes(surface: NveSurfaceToken, mime: String) throws -> [UInt8]? {
+        lock.lock(); defer { lock.unlock() }
+        return blobs[mime]
+    }
+    func writeBytes(surface: NveSurfaceToken, mime: String, data: [UInt8]) throws {
+        lock.lock(); defer { lock.unlock() }
+        blobs[mime] = data
+    }
+    func clear(surface: NveSurfaceToken) throws {
+        lock.lock(); defer { lock.unlock() }
+        text = nil
+        blobs.removeAll()
+    }
+}
+
+final class MockFileDialogHost: HybridFileDialogHost, @unchecked Sendable {
+    func openFiles(
+        surface: NveSurfaceToken,
+        requestId: UInt64,
+        options: FilePickerOptions,
+        completion: @escaping @Sendable (Result<[PickedFile]?, DirectError>) -> Void
+    ) {
+        DispatchQueue.global().async {
+            if options.title == "CANCEL" {
+                completion(.failure(.status(DialogError.cancelled.rawValue)))
+                return
+            }
+            check(options.multiple && options.filters.count == 1, "options preserved")
+            completion(.success([PickedFile(path: "/app/main.swift", name: "main.swift", sizeBytes: 512)]))
+        }
+    }
+    func pickFolder(
+        surface: NveSurfaceToken,
+        requestId: UInt64,
+        title: String?,
+        completion: @escaping @Sendable (Result<String?, DirectError>) -> Void
+    ) {
+        DispatchQueue.global().async {
+            completion(.success(nil))
+        }
+    }
+}
+
+let pushEventsFromSwift: @convention(c) (NveDirectEventSink) -> Void = { sink in
+    let target = NveSurfaceToken(surface_id: 4, reload_gen: 3)
+    let snap = ThemeSnapshot(
+        scheme: .system, highContrast: false, motion: .full, pad: 0, accentRgba: 0xAABBCCDD, fontScale: 1.0
+    )
+    check(SystemThemeHostRegistration.emitOnThemeChanged(sink: sink, target: target, snapshot: snap) == ModStatus.ok.rawValue, "emitOnThemeChanged")
+    check(ClipboardHostRegistration.emitOnChanged(sink: sink, target: target, sequence: 77) == ModStatus.ok.rawValue, "emitOnChanged")
+}
+
+// 1. Swift 6 -> Rust (`impl = "rust"` stateless & stateful).
+let math = try DirectMathDirectClient()
+check(try math.add(a: 17, b: 25) == 42, "add")
+check(try math.formatLabel(prefix: "sw", value: -3) == "sw:-3", "formatLabel")
+check(try math.xorBytes(data: [0x10, 0xFF], key: 0xAA) == [0xBA, 0x55], "xorBytes")
+check(try math.checkedDiv(a: 84, b: 2) == 42, "checkedDiv")
+var caughtZero = false
+do { _ = try math.checkedDiv(a: 1, b: 0) } catch let e as DirectError {
+    caughtZero = (e == .status(ModStatus.invalidArg.rawValue))
+}
+check(caughtZero, "checkedDiv zero")
+check(try math.parseNonEmpty(raw: nil) == nil, "parseNonEmpty nil")
+check(try math.parseNonEmpty(raw: "") == "", "parseNonEmpty empty")
+check(try math.parseNonEmpty(raw: "ok") == "ok", "parseNonEmpty ok")
+var caughtBad = false
+do { _ = try math.parseNonEmpty(raw: "bad") } catch let e as DirectError {
+    caughtBad = (e == .remote("bad input"))
+}
+check(caughtBad, "parseNonEmpty bad")
+let snapIn = ThemeSnapshot(scheme: .dark, highContrast: true, motion: .reduced, pad: 0, accentRgba: 0xCAFEBABE, fontScale: 1.5)
+check(try math.echoTheme(snapshot: snapIn) == snapIn, "echoTheme")
+
+let sem = DispatchSemaphore(value: 0)
+let box = NSLock()
+nonisolated(unsafe) var asyncGot = ""
+math.computeAsync(requestId: 1, seed: 808) { res in
+    switch res {
+    case .success(let val):
+        box.lock(); asyncGot = val; box.unlock()
+    case .failure(let err):
+        check(false, "computeAsync failed: \(err)")
+    }
+    sem.signal()
+}
+check(sem.wait(timeout: .now() + 5) == .success, "computeAsync timeout")
+check(asyncGot == "seed=808", "computeAsync value")
+
+let counter = try DirectCounterDirectClient()
+check(try counter.increment(delta: 5) == 5, "inc 5")
+check(try counter.increment(delta: -2) == 3, "inc -2")
+check(try counter.getOptionalTag() == nil, "tag nil")
+try counter.setTag(tag: "gamma")
+check(try counter.getOptionalTag() == "gamma", "tag gamma")
+check(try counter.setTheme(theme: snapIn) == nil, "setTheme first")
+check(try counter.setTheme(theme: nil) == snapIn, "setTheme second")
+
+// 2. Rust -> Swift 6 (`impl = "host"` registrations).
+let themeReg = SystemThemeHostRegistration(MockThemeHost())
+let clipReg = ClipboardHostRegistration(MockClipboardHost())
+let dialogReg = FileDialogHostRegistration(MockFileDialogHost())
+let rc = nve_test_rust_calls_swift_hosts(themeReg.opsPointer, clipReg.opsPointer, dialogReg.opsPointer, pushEventsFromSwift)
+check(rc == 0, "rust calls swift hosts")
+
+print("DIRECT_SWIFT_E2E_OK")
+"#;
+
+#[test]
+fn swift6_direct_ffi_compiles_strict_concurrency_and_runs_bidirectional_e2e() {
+    if !common::require_tool("swiftc") {
+        return;
+    }
+    let dir = temp_test_dir("e2e");
+    let flags = ["-O", "-sanitize=address"];
+    let host = build_host_swift(&dir, &flags);
+
+    let spec = parse_hybrid_rust_spec(DIRECT_SERVICES_SPEC).expect("parse direct_services");
+    for target in [HybridTarget::Cpp, HybridTarget::Swift, HybridTarget::Rust] {
+        generate_hybrid_target(&spec, target)
+            .expect("generate target")
+            .write_to_dir(&dir)
+            .expect("write generated");
+    }
+
+    let abi_h = dir.join("DirectServicesHybridAbi.generated.h");
+    let swift_gen = dir.join("DirectServicesHybridSpec.generated.swift");
+    typecheck_generated(&host, &abi_h, &swift_gen);
+
+    let rustc = Rustc::locate();
+    let gen_rs = dir.join("direct_services_hybrid.generated.rs");
+    let rlib = rustc.build_lib(&dir, "direct_services", &gen_rs);
+    let provider_rs = dir.join("provider.rs");
+    std::fs::write(&provider_rs, RUST_PROVIDER_SRC).unwrap();
+    let staticlib = dir.join("libdirect_swift_provider.a");
+    rustc.build(
+        &dir,
+        &["--crate-type=staticlib"],
+        &[("direct_services", rlib.as_path())],
+        &provider_rs,
+        &staticlib,
+    );
+
+    let bridge_h = dir.join("bridge.h");
+    std::fs::write(
+        &bridge_h,
+        "#include \"DirectServicesHybridAbi.generated.h\"\n\
+         int32_t nve_test_rust_calls_swift_hosts(\n\
+             const NveModSystemThemeHostOps* theme_ops,\n\
+             const NveModClipboardHostOps* clip_ops,\n\
+             const NveModFileDialogHostOps* dialog_ops,\n\
+             void (*push_events_cb)(NveDirectEventSink));\n",
+    )
+    .unwrap();
+    let main_swift = dir.join("main.swift");
+    std::fs::write(&main_swift, SWIFT_MAIN_SRC).unwrap();
+
+    let exe = dir.join("swift_direct_e2e");
+    let mut cmd = Command::new("swiftc");
+    cmd.args(SWIFT_STRICT)
+        .args(flags)
+        .arg("-import-objc-header")
+        .arg(&bridge_h);
+    host.search_args(&mut cmd);
+    cmd.arg(&main_swift).arg(&swift_gen).arg(&staticlib);
+    host.lib_args(&mut cmd);
+    cmd.arg("-o").arg(&exe);
+    let out = cmd.output().expect("compile Swift 6 direct E2E");
+    assert!(
+        out.status.success(),
+        "Swift 6 direct E2E compile failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let run = Command::new(&exe).output().expect("run Swift 6 direct E2E");
+    assert!(
+        run.status.success(),
+        "Swift 6 direct E2E failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&run.stdout).contains("DIRECT_SWIFT_E2E_OK"),
+        "missing success marker"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

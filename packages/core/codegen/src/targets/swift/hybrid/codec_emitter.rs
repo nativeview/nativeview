@@ -217,7 +217,7 @@ pub(super) fn emit_swift_bin_read(
         ),
         HybridType::Enum(e) => writeln!(
             out,
-            "{indent}{dst} = try {e}.decode(UInt32(truncatingIfNeeded: try {r}.readI64()))"
+            "{indent}{dst} = try {e}.decodeBinRaw(try {r}.readI64())"
         ),
         HybridType::String => writeln!(out, "{indent}{dst} = try {r}.readStr()"),
         HybridType::Bytes => writeln!(out, "{indent}{dst} = Array(try {r}.readBytes())"),

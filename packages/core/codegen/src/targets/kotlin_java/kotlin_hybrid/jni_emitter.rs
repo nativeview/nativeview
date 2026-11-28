@@ -31,6 +31,7 @@ pub(super) fn emit_jni_cpp(spec: &HybridFileSpec, hpp_header: &str) -> String {
     writeln!(out, "#include <cstdint>");
     writeln!(out, "#include <exception>");
     if spec_has_direct_modules(spec) {
+        writeln!(out, "#include <condition_variable>");
         writeln!(out, "#include <mutex>");
     }
     writeln!(out, "#include <optional>");

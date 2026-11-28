@@ -40,6 +40,13 @@ extension HybridRawEnum {
         }
         return value
     }
+
+    public static func decodeBinRaw(_ raw: Int64) throws(HybridError) -> Self {
+        guard let exact = RawValue(exactly: raw), let value = Self(rawValue: exact) else {
+            throw .invalidEnum(String(describing: Self.self), UInt32(truncatingIfNeeded: raw))
+        }
+        return value
+    }
 }
 
 /// Strict single-shot receiver for C `NveBytesSink` callbacks enforcing Delta 2.1.

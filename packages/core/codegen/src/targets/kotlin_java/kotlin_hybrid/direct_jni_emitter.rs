@@ -77,7 +77,30 @@ fn emit_jni_direct_rust_client(
             HybridType::Result { ok, .. } => ok.as_ref(),
             other => other,
         };
-        emit_jni_return(out, &format!("client->{cpp_mname}({})", call_args.join(", ")), eff_ret, spec, true);
+        if method.is_async {
+            let mut async_args = vec!["1u".to_owned()];
+            async_args.extend(call_args);
+            writeln!(out, "    std::mutex _amu;");
+            writeln!(out, "    std::condition_variable _acv;");
+            writeln!(out, "    bool _adone = false;");
+            writeln!(out, "    int32_t _ast = NVE_MOD_INTERNAL_ERROR;");
+            if matches!(eff_ret, HybridType::Void) {
+                async_args.push("[&](int32_t _st) { { std::lock_guard<std::mutex> _lk(_amu); _ast = _st; _adone = true; } _acv.notify_one(); }".to_owned());
+                writeln!(out, "    client->{cpp_mname}({});", async_args.join(", "));
+                writeln!(out, "    {{ std::unique_lock<std::mutex> _lk(_amu); _acv.wait(_lk, [&] {{ return _adone; }}); }}");
+                writeln!(out, "    if (_ast < 0) throw nve::host::DirectError(_ast, \"direct async call failed\");");
+            } else {
+                let cpp_ret = cpp_owned_type(eff_ret);
+                writeln!(out, "    {cpp_ret} _aval{{}};");
+                async_args.push(format!("[&](int32_t _st, {cpp_ret} _v) {{ {{ std::lock_guard<std::mutex> _lk(_amu); _ast = _st; _aval = std::move(_v); _adone = true; }} _acv.notify_one(); }}"));
+                writeln!(out, "    client->{cpp_mname}({});", async_args.join(", "));
+                writeln!(out, "    {{ std::unique_lock<std::mutex> _lk(_amu); _acv.wait(_lk, [&] {{ return _adone; }}); }}");
+                writeln!(out, "    if (_ast < 0) throw nve::host::DirectError(_ast, \"direct async call failed\");");
+                emit_jni_return(out, "_aval", eff_ret, spec, true);
+            }
+        } else {
+            emit_jni_return(out, &format!("client->{cpp_mname}({})", call_args.join(", ")), eff_ret, spec, true);
+        }
         emit_jni_catch(out, zero);
         writeln!(out, "}}");
         writeln!(out);
@@ -157,7 +180,7 @@ fn emit_jni_direct_host_bridge(
     writeln!(out);
     writeln!(out, "  static uint64_t pack_surface(NveSurfaceToken t) noexcept {{");
     writeln!(out, "    const NveSurfaceToken c = nve::host::canonicalize_surface_token(t);");
-    writeln!(out, "    return static_cast<uint64_t>(c.id) | (static_cast<uint64_t>(c.generation) << 32u);");
+    writeln!(out, "    return static_cast<uint64_t>(c.surface_id) | (static_cast<uint64_t>(c.reload_gen) << 32u);");
     writeln!(out, "  }}");
     writeln!(out);
 
@@ -262,7 +285,7 @@ fn emit_jni_direct_host_bridge(
 
     if !m.events.is_empty() {
         writeln!(out, "JNIEXPORT jint JNICALL {cls_jni}_nativeEmitEvent(JNIEnv* env, jclass, jlong sink_fn_ptr, jlong sink_ctx_ptr, jlong target_token, jint event_id, jboolean retained, jbyteArray payload) {{");
-        writeln!(out, "  NveDirectEventSink sink{{reinterpret_cast<NveDirectEventSinkFn>(sink_fn_ptr), reinterpret_cast<void*>(sink_ctx_ptr)}};");
+        writeln!(out, "  NveDirectEventSink sink{{reinterpret_cast<void*>(sink_ctx_ptr), reinterpret_cast<NveDirectEventSinkFn>(sink_fn_ptr)}};");
         writeln!(out, "  const uint64_t raw = static_cast<uint64_t>(target_token);");
         writeln!(out, "  NveSurfaceToken target{{static_cast<uint32_t>(raw & 0xFFFFFFFFu), static_cast<uint32_t>(raw >> 32u)}};");
         writeln!(out, "  std::vector<uint8_t> bytes;");
