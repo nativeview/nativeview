@@ -3,7 +3,7 @@
 //! eviction tracking, cached keyframe, handshake verification, and lifecycle + inbound routing.
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -89,8 +89,14 @@ pub(crate) enum PeerSendStatus {
     DroppedNeedsKeyframe { emit_kf_request: bool },
     DroppedNeedsDigest,
     DroppedBackpressure,
-    EvictedSlowPeer,
+    EvictedSlowPeer { newly_evicted: bool },
     PeerGone,
+}
+
+#[derive(Default)]
+pub(crate) struct PeerTable {
+    pub(crate) active: HashMap<u32, PeerEntry>,
+    pub(crate) reserved: HashSet<u32>,
 }
 
 pub(crate) struct PeerEntry {
@@ -103,19 +109,27 @@ pub(crate) struct PeerEntry {
     pub(crate) datagram_sink: PeerDatagramSink,
     /// Wakes the peer task immediately on slow-peer eviction or explicit disconnect.
     pub(crate) evict_notify: Arc<Notify>,
+    /// Ensures `slow_peers_evicted` is incremented at most once across producer & writer tasks.
+    pub(crate) evicted: Arc<AtomicBool>,
     /// First instant `reliable_tx` returned `Full` since the last successful send.
     pub(crate) stalled_since: Option<Instant>,
     /// Set when an intermediate `CommandDelta` (or `SceneKeyframe`) was shed under backpressure.
     pub(crate) needs_keyframe: bool,
     /// Set when an intermediate `StateSync` (`CrdtDelta`) frame was shed under backpressure.
     pub(crate) needs_digest: bool,
-    /// Keyframe sequence pushed specifically by `register_peer` on connect (NEVER set by
+    /// Keyframe sequence pushed specifically by `activate_peer` on connect (NEVER set by
     /// `broadcast_frame`) so only duplicate reconnect-init requests are deduplicated.
     pub(crate) join_sent_kf_seq: u64,
     pub(crate) pending_kf_request: bool,
 }
 
 impl PeerEntry {
+    #[inline]
+    pub(crate) fn mark_evicted(&self) -> bool {
+        self.evict_notify.notify_one();
+        !self.evicted.swap(true, Ordering::AcqRel)
+    }
+
     /// Non-blocking bounded send onto `reliable_tx` with frame-aware backpressure recovery and
     /// `slow_peer_timeout` eviction.
     pub(crate) fn try_enqueue_reliable(
@@ -129,8 +143,9 @@ impl PeerEntry {
             if self.reliable_tx.capacity() == 0 {
                 let since = *self.stalled_since.get_or_insert(now);
                 if now.duration_since(since) >= slow_peer_timeout {
-                    self.evict_notify.notify_one();
-                    return PeerSendStatus::EvictedSlowPeer;
+                    return PeerSendStatus::EvictedSlowPeer {
+                        newly_evicted: self.mark_evicted(),
+                    };
                 }
             }
             let emit_kf_request = !self.pending_kf_request;
@@ -156,17 +171,26 @@ impl PeerEntry {
             Err(mpsc::error::TrySendError::Full(_)) => {
                 let since = *self.stalled_since.get_or_insert(now);
                 if now.duration_since(since) >= slow_peer_timeout {
-                    self.evict_notify.notify_one();
-                    return PeerSendStatus::EvictedSlowPeer;
+                    return PeerSendStatus::EvictedSlowPeer {
+                        newly_evicted: self.mark_evicted(),
+                    };
                 }
                 match kind {
-                    NveWireKind::CommandDelta | NveWireKind::SceneKeyframe => {
+                    NveWireKind::CommandDelta => {
                         self.needs_keyframe = true;
                         let emit_kf_request = !self.pending_kf_request;
                         if emit_kf_request {
                             self.pending_kf_request = true;
                         }
                         PeerSendStatus::DroppedNeedsKeyframe { emit_kf_request }
+                    }
+                    // Never immediately re-trigger a `KeyframeRequest` in response to a dropped
+                    // `SceneKeyframe` itself (prevents 100% CPU resync spin loops while full).
+                    NveWireKind::SceneKeyframe => {
+                        self.needs_keyframe = true;
+                        PeerSendStatus::DroppedNeedsKeyframe {
+                            emit_kf_request: false,
+                        }
                     }
                     NveWireKind::CrdtDelta => {
                         self.needs_digest = true;
@@ -179,7 +203,7 @@ impl PeerEntry {
     }
 }
 
-/// Channels handed to a freshly registered peer task.
+/// Channels handed to a freshly activated peer task.
 pub(crate) struct RegisteredPeer {
     pub(crate) session_id: u32,
     pub(crate) reliable_rx: mpsc::Receiver<Bytes>,
@@ -187,6 +211,7 @@ pub(crate) struct RegisteredPeer {
     pub(crate) reply_tx: mpsc::Sender<Bytes>,
     pub(crate) latest_presence: Option<Arc<LatestBytesSlot>>,
     pub(crate) evict_notify: Arc<Notify>,
+    pub(crate) evicted: Arc<AtomicBool>,
     pub(crate) emit_join_kf_req: bool,
 }
 
@@ -203,7 +228,7 @@ pub(crate) struct SharedServerState {
     pub(crate) had_scene_frame: AtomicBool,
     // Lock ordering invariant: ALWAYS acquire `latest_keyframe` BEFORE `peers`.
     pub(crate) latest_keyframe: Mutex<Option<CachedKeyframe>>,
-    pub(crate) peers: Mutex<HashMap<u32, PeerEntry>>,
+    pub(crate) peers: Mutex<PeerTable>,
     pub(crate) inbound_tx: Sender<NveWireInboundMessage>,
     pub(crate) inbound_notify: Arc<Notify>,
     /// Lossless lifecycle + `Rpc | Push` event lane (`take_peer_events`).
@@ -276,24 +301,51 @@ impl SharedServerState {
         Bytes::from(bytes)
     }
 
-    pub(crate) fn register_peer(
+    /// Reserves a unique, non-zero `session_id` before sending `HelloAck` and emitting
+    /// `PeerConnected`, skipping `0` and any active or reserved ID across `u32` wraparound.
+    pub(crate) fn reserve_session_id(&self) -> u32 {
+        let mut table = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            let sid = self.next_session_id.fetch_add(1, Ordering::Relaxed);
+            if sid == 0 {
+                continue;
+            }
+            if !table.active.contains_key(&sid) && table.reserved.insert(sid) {
+                return sid;
+            }
+        }
+    }
+
+    pub(crate) fn release_reserved_session(&self, session_id: u32) {
+        self.peers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .reserved
+            .remove(&session_id);
+    }
+
+    /// Inserts a previously reserved peer into the active broadcast/routing table AFTER
+    /// `PeerConnected` has been emitted, guaranteeing no `Frame` ever precedes `PeerConnected`.
+    pub(crate) fn activate_peer(
         &self,
+        session_id: u32,
         transport: NveWireTransportKind,
         datagram_sink: PeerDatagramSink,
     ) -> RegisteredPeer {
-        let session_id = self.next_session_id.fetch_add(1, Ordering::Relaxed);
         let (reliable_tx, reliable_rx) = mpsc::channel(self.peer_outbound_cap.max(1));
         let (rpc_tx, rpc_rx) = mpsc::channel(PEER_RPC_OUTBOUND_CAP);
         let reply_tx = reliable_tx.clone();
         let latest_presence = datagram_sink.ws_mailbox();
         let evict_notify = Arc::new(Notify::new());
+        let evicted = Arc::new(AtomicBool::new(false));
         let mut emit_join_kf_req = false;
         {
             let kf_guard = self
                 .latest_keyframe
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+            let mut table = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+            table.reserved.remove(&session_id);
             let (join_sent_kf_seq, pending_kf_request) = if let Some(cached) = kf_guard.as_ref() {
                 if reliable_tx.try_send(cached.bytes.clone()).is_ok() {
                     self.frames_sent.fetch_add(1, Ordering::Relaxed);
@@ -304,14 +356,12 @@ impl SharedServerState {
                     (0, false)
                 }
             } else if self.had_scene_frame.load(Ordering::Acquire) {
-                // Deltas invalidated `latest_keyframe`; ask producer for ONE fresh full keyframe
-                // targeted to this joining/reconnecting peer so it never rolls back to Frame 1.
                 emit_join_kf_req = true;
                 (0, true)
             } else {
                 (0, false)
             };
-            peers.insert(
+            table.active.insert(
                 session_id,
                 PeerEntry {
                     transport,
@@ -319,6 +369,7 @@ impl SharedServerState {
                     rpc_tx,
                     datagram_sink,
                     evict_notify: Arc::clone(&evict_notify),
+                    evicted: Arc::clone(&evicted),
                     stalled_since: None,
                     needs_keyframe: false,
                     needs_digest: false,
@@ -334,15 +385,36 @@ impl SharedServerState {
             reply_tx,
             latest_presence,
             evict_notify,
+            evicted,
             emit_join_kf_req,
         }
     }
 
+    pub(crate) fn evict_stalled_peers_if_expired(&self) -> u64 {
+        let now = Instant::now();
+        let mut newly = 0u64;
+        {
+            let table = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+            for peer in table.active.values() {
+                if let Some(since) = peer.stalled_since
+                    && peer.reliable_tx.capacity() == 0
+                    && now.duration_since(since) >= self.slow_peer_timeout
+                    && peer.mark_evicted()
+                {
+                    newly += 1;
+                }
+            }
+        }
+        if newly > 0 {
+            self.slow_peers_evicted.fetch_add(newly, Ordering::Relaxed);
+        }
+        newly
+    }
+
     pub(crate) fn unregister_peer(&self, session_id: u32) {
-        self.peers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&session_id);
+        let mut table = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        table.active.remove(&session_id);
+        table.reserved.remove(&session_id);
     }
 
     /// Clones the bounded `Rpc | Push` sender for `session_id` (never held across `.await`).
@@ -350,6 +422,7 @@ impl SharedServerState {
         self.peers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .active
             .get(&session_id)
             .map(|p| p.rpc_tx.clone())
     }
@@ -513,7 +586,8 @@ impl SharedServerState {
             .latest_keyframe
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        let mut table = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        let peers = &mut table.active;
         let Some(cached) = kf_guard.as_ref() else {
             return match peers.get_mut(&session_id) {
                 Some(p) if is_reconnect_init && p.pending_kf_request => false,
@@ -548,78 +622,4 @@ impl SharedServerState {
         }
         false
     }
-}
-
-/// Cloneable handle for sending lossless `Rpc | Push` frames to individual peers from any task
-/// (each peer owns a bounded `PEER_RPC_OUTBOUND_CAP` queue; no mutex is held across `.await`).
-#[derive(Clone)]
-pub struct NveWireRpcHandle {
-    state: Arc<SharedServerState>,
-    runtime: tokio::runtime::Handle,
-}
-
-impl NveWireRpcHandle {
-    pub(crate) fn new(state: Arc<SharedServerState>, runtime: tokio::runtime::Handle) -> Self {
-        Self { state, runtime }
-    }
-
-    /// Non-blocking send: `Backpressure` when the peer's bounded RPC queue is full, `Io` when the
-    /// peer is gone.
-    pub fn try_send_to_peer(
-        &self,
-        session_id: u32,
-        frame: Bytes,
-    ) -> Result<(), crate::NveWireTransportError> {
-        let tx = self.peer_sender(session_id)?;
-        let len = frame.len() as u64;
-        tx.try_send(frame).map_err(|e| match e {
-            mpsc::error::TrySendError::Full(_) => {
-                crate::NveWireTransportError::Backpressure("peer RPC outbound queue full".to_owned())
-            }
-            mpsc::error::TrySendError::Closed(_) => peer_gone(),
-        })?;
-        self.record_sent(len);
-        Ok(())
-    }
-
-    /// Lossless send awaiting queue capacity (replies must never be dropped).
-    pub async fn send_to_peer(
-        &self,
-        session_id: u32,
-        frame: Bytes,
-    ) -> Result<(), crate::NveWireTransportError> {
-        let tx = self.peer_sender(session_id)?;
-        let len = frame.len() as u64;
-        tx.send(frame).await.map_err(|_| peer_gone())?;
-        self.record_sent(len);
-        Ok(())
-    }
-
-    /// Tokio runtime driving the wire server's peer tasks.
-    pub fn runtime(&self) -> &tokio::runtime::Handle {
-        &self.runtime
-    }
-
-    /// Configured clamped per-frame payload limit (`1024..=MAX_WIRE_FRAME_BYTES`) enforced by
-    /// this wire server.
-    #[inline]
-    pub fn max_frame_bytes(&self) -> usize {
-        self.state.max_frame_bytes
-    }
-
-    fn peer_sender(
-        &self,
-        session_id: u32,
-    ) -> Result<mpsc::Sender<Bytes>, crate::NveWireTransportError> {
-        self.state.peer_rpc_sender(session_id).ok_or_else(peer_gone)
-    }
-
-    fn record_sent(&self, len: u64) {
-        self.state.frames_sent.fetch_add(1, Ordering::Relaxed);
-        self.state.wire_bytes_tx.fetch_add(len, Ordering::Relaxed);
-    }
-}
-
-fn peer_gone() -> crate::NveWireTransportError {
-    crate::NveWireTransportError::Io("wire peer disconnected".to_owned())
 }

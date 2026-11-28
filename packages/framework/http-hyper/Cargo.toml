@@ -3,7 +3,7 @@ name = "nve-http-hyper"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Thin Hyper HTTP/1.1 server adapter (tower_service::Service mountable in Axum) and native HTTP/1.1 client Transport for nve-server / nve-rpc."
+description = "Thin Hyper HTTP/1.1 + HTTP/2 server adapter (tower_service::Service mountable in Axum) and native HTTP/1.1 client Transport for nve-server / nve-rpc."
 
 [features]
 default = ["server", "client"]
@@ -11,7 +11,10 @@ server = [
     "dep:nve-server",
     "hyper/server",
     "hyper/http1",
+    "hyper/http2",
     "hyper-util/http1",
+    "hyper-util/http2",
+    "hyper-util/server-auto",
     "hyper-util/tokio",
     "hyper-util/server-graceful",
     "dep:tower-service",

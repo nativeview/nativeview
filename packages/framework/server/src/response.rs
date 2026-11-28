@@ -118,7 +118,9 @@ pub(crate) fn outcome_to_rpc_response<C: CodecFormat>(
     }
 }
 
-pub(crate) fn form_outcome_to_response(outcome: FormOutcome) -> Response<Bytes> {
+/// Converts a [`FormOutcome`] into its standard HTTP response (`303 See Other`, `422`,
+/// clamped domain error, or verbatim protocol error).
+pub fn form_outcome_to_response(outcome: FormOutcome) -> Response<Bytes> {
     match outcome {
         FormOutcome::Redirect { location, .. } => Response::builder()
             .status(StatusCode::SEE_OTHER)

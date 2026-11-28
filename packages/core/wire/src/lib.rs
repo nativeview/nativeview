@@ -38,6 +38,8 @@ mod server_peers;
 #[cfg(feature = "server")]
 pub mod server_policy;
 #[cfg(feature = "server")]
+mod server_rpc;
+#[cfg(feature = "server")]
 mod server_state;
 pub mod tls;
 

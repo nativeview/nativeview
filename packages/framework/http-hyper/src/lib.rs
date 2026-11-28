@@ -16,8 +16,8 @@ pub use client::{
 };
 #[cfg(feature = "server")]
 pub use server::{
-    is_transient_connection_accept_error, serve_rpc_with_shutdown, serve_service_with_config,
-    serve_service_with_shutdown, NveHyperService, ServeConfig, DEFAULT_ACCEPT_ERROR_BACKOFF,
-    DEFAULT_BODY_READ_TIMEOUT, DEFAULT_GRACEFUL_SHUTDOWN_TIMEOUT, DEFAULT_HEADER_READ_TIMEOUT,
-    DEFAULT_MAX_CONNECTIONS,
+    body_read_error_response, is_transient_connection_accept_error, serve_rpc_with_shutdown,
+    serve_service_with_config, serve_service_with_shutdown, NveHyperService, ServeConfig,
+    DEFAULT_ACCEPT_ERROR_BACKOFF, DEFAULT_BODY_READ_TIMEOUT, DEFAULT_GRACEFUL_SHUTDOWN_TIMEOUT,
+    DEFAULT_HEADER_READ_TIMEOUT, DEFAULT_MAX_CONNECTIONS,
 };

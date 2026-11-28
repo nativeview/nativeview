@@ -8,8 +8,8 @@ use nve_interop::crdt::{CrdtRecord, NveCrdtDelta, OpId, PeerId, VersionVector};
 
 use super::security::validate_record_security;
 use super::{
-    OutboundChannel, OutboundPacket, PeerPrincipal, PeerSession, Room, RoomPolicy,
-    MAX_UNJOINED_OUTBOX,
+    is_reserved_server_peer, OutboundChannel, OutboundPacket, PeerPrincipal, PeerSession, Room,
+    RoomPolicy, MAX_UNJOINED_OUTBOX,
 };
 use crate::doc::{record_op_id, SyncSlotKind};
 use crate::error::SyncError;
@@ -30,7 +30,10 @@ impl<P: RoomPolicy> Room<P> {
         client_vv: VersionVector,
         now_ms: u64,
     ) -> Result<(), SyncError> {
-        if peer_id == self.config.server_peer_id || peer_id == PeerId::SEED {
+        if peer_id == self.config.server_peer_id
+            || peer_id == PeerId::SEED
+            || is_reserved_server_peer(peer_id)
+        {
             self.enqueue_reject_to_session(
                 session_id,
                 OpId::new(peer_id, 0),
@@ -230,6 +233,7 @@ impl<P: RoomPolicy> Room<P> {
         room_epoch: u32,
         delta: NveCrdtDelta,
         now_ms: u64,
+        mut applied_out: Option<&mut Vec<Bytes>>,
     ) -> Result<(), SyncError> {
         let Some(principal) = self.peers.get(&session_id).map(|s| s.principal.clone()) else {
             return Err(SyncError::SessionNotFound(session_id));
@@ -385,7 +389,7 @@ impl<P: RoomPolicy> Room<P> {
             session.note_ack(max_acked_seq);
         }
 
-        if !accepted_records.is_empty() && self.peers.len() > 1 {
+        if !accepted_records.is_empty() && (self.peers.len() > 1 || applied_out.is_some()) {
             let mut fanout_vv = VersionVector::new();
             for rec in &accepted_records {
                 fanout_vv.observe(record_op_id(rec));
@@ -398,6 +402,9 @@ impl<P: RoomPolicy> Room<P> {
                 },
             );
             let bytes = fanout.encode_bytes()?;
+            if let Some(out) = applied_out.as_deref_mut() {
+                out.push(bytes.clone());
+            }
             for (&sid, session) in &mut self.peers {
                 if sid != session_id {
                     session.push_reliable_delta(bytes.clone(), cap);
@@ -423,6 +430,9 @@ impl<P: RoomPolicy> Room<P> {
             )
             .with_flags(SYNC_FLAG_AUTHORITATIVE_OVERRIDE);
             let bytes = override_frame.encode_bytes()?;
+            if let Some(out) = applied_out {
+                out.push(bytes.clone());
+            }
             for session in self.peers.values_mut() {
                 session.push_reliable_control(OutboundChannel::ReliableSync, bytes.clone());
             }

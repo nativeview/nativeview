@@ -174,11 +174,16 @@ fn corrupt_nve2_mid_frame_and_multi_frame_batch_recovers_with_rate_limited_keyfr
 #[test]
 fn pair_inbound_overflow_recovers_with_single_keyframe_request() {
     let token = "runtime-overflow-tok";
-    let server = NveWireServer::bind_sync(NveWireServerConfig::new(
-        "127.0.0.1:0".parse().unwrap(),
-        "127.0.0.1:0".parse().unwrap(),
-        token,
-    ))
+    // Raise server outbound cap above the 320-frame burst so this test specifically exercises
+    // client-side `RECONNECT_INBOUND_CAP` (256) overflow rather than server-side backpressure.
+    let server = NveWireServer::bind_sync(
+        NveWireServerConfig::new(
+            "127.0.0.1:0".parse().unwrap(),
+            "127.0.0.1:0".parse().unwrap(),
+            token,
+        )
+        .with_peer_outbound_cap(1024),
+    )
     .expect("bind server");
     let (mut scene_srv, f1) = StatefulSceneServer::new("OVERFLOW_V1");
     let _ = server.broadcast_scene_keyframe(1, &f1);
@@ -245,11 +250,16 @@ fn pair_inbound_overflow_recovers_with_single_keyframe_request() {
 #[test]
 fn pair_non_delta_overflow_recovers_from_single_keyframe_request_when_server_cache_present() {
     let token = "runtime-cached-overflow-tok";
-    let server = NveWireServer::bind_sync(NveWireServerConfig::new(
-        "127.0.0.1:0".parse().unwrap(),
-        "127.0.0.1:0".parse().unwrap(),
-        token,
-    ))
+    // Raise server outbound cap above the 320-frame burst so this test specifically exercises
+    // client-side `RECONNECT_INBOUND_CAP` (256) overflow rather than server-side backpressure.
+    let server = NveWireServer::bind_sync(
+        NveWireServerConfig::new(
+            "127.0.0.1:0".parse().unwrap(),
+            "127.0.0.1:0".parse().unwrap(),
+            token,
+        )
+        .with_peer_outbound_cap(1024),
+    )
     .expect("bind server");
     let kf_bytes = encode_scene("CACHED_KF_OVERFLOW_V1");
     let _ = server.broadcast_scene_keyframe(1, &kf_bytes);

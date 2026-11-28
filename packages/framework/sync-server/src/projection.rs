@@ -16,7 +16,6 @@ use nve_backend_web::{
     NVE_LIVE_SINK_IFRAME_HTML, NVE_LIVE_SINK_IFRAME_NAME, NVE_STREAM_END_TRAILER,
     NVE_STREAM_KEEPALIVE_COMMENT,
 };
-use nve_engine::StoreBackend;
 use nve_server::validate_same_origin_redirect;
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, NodeId, NodeStore};
@@ -163,7 +162,7 @@ impl UiProjection for NveWireProjection {
 pub struct HtmlDsdConfig {
     pub mode: StreamingMode,
     pub max_live_updates: usize,
-    pub compaction_redirect_url: String,
+    compaction_redirect_url: String,
     pub doc_opts: StreamingDocumentOptions,
     pub keepalive_interval: Duration,
 }
@@ -214,6 +213,12 @@ impl HtmlDsdConfig {
         validate_same_origin_redirect(&s).map_err(SyncServerError::InvalidConfig)?;
         self.compaction_redirect_url = s;
         Ok(self)
+    }
+
+    /// Validated same-origin PRG `303 See Other` redirect target.
+    #[inline]
+    pub fn compaction_redirect_url(&self) -> &str {
+        &self.compaction_redirect_url
     }
 
     pub fn with_keepalive_interval(mut self, interval: Duration) -> Self {
@@ -484,8 +489,6 @@ impl UiProjection for HtmlDsdProjection {
             return Ok(None);
         }
 
-        let _ = self.backend.commit(store, changes);
-
         let mut out = String::with_capacity(256);
         let nonce = self.config.doc_opts.style_nonce.clone();
         let mut hit_cap = false;
@@ -504,7 +507,7 @@ impl UiProjection for HtmlDsdProjection {
 
             let delta =
                 self.backend
-                    .render_ssr_subtree_delta(store, slot_node, &mut self.style_tracker);
+                    .render_ssr_node_delta(store, slot_node, &mut self.style_tracker);
             let is_new_output = self.known_output_slots.insert(clean.clone());
             let css = (!delta.style_css.is_empty()).then_some(delta.style_css.as_str());
             let chunk = format_light_dom_slot_chunk(
@@ -539,6 +542,9 @@ impl UiProjection for HtmlDsdProjection {
     }
 
     fn emit_resync(&mut self, store: &NodeStore) -> Result<Option<ProjectionOutput>, Self::Error> {
+        if !self.shell_started {
+            return Err(SyncServerError::Streaming(StreamingError::ShellNotStarted));
+        }
         if self.closed || self.config.mode != StreamingMode::ZeroJsLiveStream {
             return Ok(None);
         }
@@ -564,7 +570,7 @@ impl UiProjection for HtmlDsdProjection {
             };
             let delta =
                 self.backend
-                    .render_ssr_subtree_delta(store, slot_node, &mut self.style_tracker);
+                    .render_ssr_node_delta(store, slot_node, &mut self.style_tracker);
             let is_new_output = self.known_output_slots.insert(clean.clone());
             let css = (!delta.style_css.is_empty()).then_some(delta.style_css.as_str());
             out.push_str(&format_light_dom_slot_chunk(

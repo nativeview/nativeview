@@ -31,6 +31,12 @@ impl<U> PreparedRequest<U> {
         !matches!(self.kind, PreparedKind::CorsPreflight { .. })
     }
 
+    /// Returns `true` when this prepared request matched a registered [`crate::FormRoute`].
+    #[inline]
+    pub fn is_form(&self) -> bool {
+        matches!(self.kind, PreparedKind::Form { .. })
+    }
+
     /// Captures a `Copy`, zero-allocation [`PreparedCors`] token for post-preflight error paths.
     #[inline]
     pub fn cors_token(&self) -> PreparedCors {

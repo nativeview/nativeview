@@ -28,6 +28,17 @@ pub const MAX_UNJOINED_OUTBOX: usize = 256;
 /// while evicting stale older ticks on slow transports).
 pub const MAX_PER_PEER_PRESENCE_QUEUE: usize = 16;
 
+/// Lowest `PeerId` reserved for server and server-side UI host sessions
+/// (`0xFFFF_FFFF_0000_0000..=u64::MAX`). Client `JoinRoom` frames claiming any ID in this range
+/// are rejected as `SyncRejectReason::Unauthorized`.
+pub const RESERVED_SERVER_PEER_MIN: u64 = 0xFFFF_FFFF_0000_0000;
+
+/// Returns `true` iff `peer_id` falls inside the server/UI-host reserved peer-ID range.
+#[inline]
+pub const fn is_reserved_server_peer(peer_id: PeerId) -> bool {
+    peer_id.as_u64() >= RESERVED_SERVER_PEER_MIN
+}
+
 /// Configuration for a sans-I/O [`super::Room`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoomConfig {

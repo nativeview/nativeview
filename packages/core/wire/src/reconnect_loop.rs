@@ -22,6 +22,9 @@ pub(crate) enum OutboundCmd {
     Frame { session_id: u64, frame: NveWireFrame },
     Datagram { session_id: u64, frame: NveWireFrame },
     RequestKeyframe { session_id: u64 },
+    /// FIFO sentinel queued by `ReconnectingWireClient::flush_and_shutdown`: drains all earlier
+    /// outbound frames in order, then ends the session and lets `close_graceful` flush `Bye`.
+    FlushAndClose { session_id: u64 },
 }
 
 /// Sleeps for `wait` unless `shared.stop` fires first. Returns `true` if stopped.
@@ -267,7 +270,7 @@ pub(crate) async fn reconnect_loop(
         drain_stale_outbound(&mut outbound_rx, &shared);
         drain_stale_rpc_outbound(&mut rpc_out_rx, session_id);
 
-        if stopped || shared.stop.load(Ordering::Acquire) {
+        if stopped || shared.stop.load(Ordering::Acquire) || outbound_rx.is_closed() {
             break;
         }
         shared.fire_wake();
@@ -454,6 +457,12 @@ async fn drive_session(
                             Err(_) => {
                                 return drain_buffered_client_rpc(client, &mut client_rpc_rx, shared).await;
                             }
+                        }
+                    }
+                    Some(OutboundCmd::FlushAndClose { session_id: cmd_sid }) => {
+                        if cmd_sid == session_id {
+                            shared.stop.store(true, Ordering::Release);
+                            return true;
                         }
                     }
                     None => return true,

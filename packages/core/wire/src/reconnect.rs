@@ -571,44 +571,27 @@ impl ReconnectingWireClient {
         })
     }
 
-    /// Queues an upstream `EventBatch` tagged with the active session ID.
-    pub fn send_events(
-        &self,
-        event_ring_bytes: impl Into<Vec<u8>>,
-    ) -> Result<(), NveWireTransportError> {
+    /// Queues an upstream `EventBatch`, reliable frame, unreliable datagram, or `KeyframeRequest`.
+    pub fn send_events(&self, event_ring_bytes: impl Into<Vec<u8>>) -> Result<(), NveWireTransportError> {
         self.try_enqueue_outbound(true, |session_id| OutboundCmd::Events {
             session_id,
             bytes: event_ring_bytes.into(),
         })
     }
 
-    /// Queues an arbitrary reliable [`NveWireFrame`] (e.g. `StateSync` `CrdtDelta` or reliable
-    /// `Presence`) tagged with the active session ID.
     pub fn send_frame(&self, frame: NveWireFrame) -> Result<(), NveWireTransportError> {
-        self.try_enqueue_outbound(true, |session_id| OutboundCmd::Frame {
-            session_id,
-            frame,
-        })
+        self.try_enqueue_outbound(true, |session_id| OutboundCmd::Frame { session_id, frame })
     }
 
-    /// Queues an unreliable RFC 9221 datagram [`NveWireFrame`] (e.g. 30 Hz `Presence`) tagged with
-    /// the active session ID (falls back to stream on WSS/WS).
     pub fn send_datagram(&self, frame: NveWireFrame) -> Result<(), NveWireTransportError> {
-        self.try_enqueue_outbound(true, |session_id| OutboundCmd::Datagram {
-            session_id,
-            frame,
-        })
+        self.try_enqueue_outbound(true, |session_id| OutboundCmd::Datagram { session_id, frame })
     }
 
     pub fn request_keyframe(&self) -> Result<(), NveWireTransportError> {
-        self.try_enqueue_outbound(false, |session_id| OutboundCmd::RequestKeyframe {
-            session_id,
-        })
+        self.try_enqueue_outbound(false, |session_id| OutboundCmd::RequestKeyframe { session_id })
     }
 
-    /// Installs or clears the wake callback, draining any in-flight invocation, dropping the
-    /// replaced callback outside the lock, and firing under the shared read lock if inbound items
-    /// or terminal auth errors were already pending when installed (mirroring `WakeBridge::set_sink`).
+    /// Installs or clears the wake callback, firing immediately if items or auth errors are pending.
     pub fn set_wake_callback(&self, cb: Option<WireWakeCallback>) {
         let (old, should_fire) = {
             let mut guard = self.shared.wake.write().unwrap_or_else(|e| e.into_inner());
@@ -624,26 +607,39 @@ impl ReconnectingWireClient {
         }
     }
 
-    /// Synchronously stops the worker thread and gracefully closes any active connection.
+    /// Flushes already-queued outbound frames in FIFO order, closes gracefully, and joins worker.
+    pub fn flush_and_shutdown(&mut self) {
+        self.set_wake_callback(None);
+        let flush_queued = self
+            .try_enqueue_outbound(false, |session_id| OutboundCmd::FlushAndClose { session_id })
+            .is_ok();
+        self.outbound_tx.take();
+        self.rpc_out_tx.take();
+        if !flush_queued {
+            self.shared.stop.store(true, Ordering::Release);
+            self.shared.stop_notify.notify_waiters();
+        }
+        self.finish_shutdown();
+    }
+
+    /// Stops the worker thread immediately and closes any active connection.
     pub fn shutdown(&mut self) {
         self.set_wake_callback(None);
         self.shared.stop.store(true, Ordering::Release);
         self.shared.stop_notify.notify_waiters();
         self.outbound_tx.take();
         self.rpc_out_tx.take();
-        if let Some(handle) = self.worker.take() {
-            let _ = handle.join();
-        }
+        self.finish_shutdown();
+    }
+
+    fn finish_shutdown(&mut self) {
+        if let Some(handle) = self.worker.take() { let _ = handle.join(); }
         self.shared.active_session_id.store(0, Ordering::Release);
         self.shared.connected.store(false, Ordering::Release);
-        self.shared
-            .dedicated_rpc_stream
-            .store(false, Ordering::Release);
+        self.shared.dedicated_rpc_stream.store(false, Ordering::Release);
     }
 }
 
 impl Drop for ReconnectingWireClient {
-    fn drop(&mut self) {
-        self.shutdown();
-    }
+    fn drop(&mut self) { self.shutdown(); }
 }

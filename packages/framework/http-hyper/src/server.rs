@@ -1,4 +1,4 @@
-//! Hyper HTTP/1.1 server adapter and `tower_service::Service` wrapper for `nve-server`.
+//! Hyper HTTP/1.1 + HTTP/2 server adapter and `tower_service::Service` wrapper for `nve-server`.
 
 use core::convert::Infallible;
 use core::future::Future;
@@ -12,8 +12,8 @@ use bytes::Bytes;
 use http::{Request, Response};
 use http_body_util::Full;
 use hyper::body::Body;
-use hyper::server::conn::http1;
-use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use hyper_util::server::conn::auto;
 use hyper_util::server::graceful::GracefulShutdown;
 use nve_rpc::{CborCodec, CodecFormat, RpcStatus};
 use nve_server::{protocol_error_response, AuthResolver, Server};
@@ -115,6 +115,33 @@ impl<S, U, A, C> NveHyperService<S, U, A, C> {
     }
 }
 
+/// Maps a [`BodyReadError`] into a Connect-compatible JSON protocol error HTTP response (`413` /
+/// `408` / `400`) and applies any validated [`nve_server::PreparedCors`] headers.
+pub fn body_read_error_response<S, U, A, C>(
+    server: &Server<S, U, A, C>,
+    cors: nve_server::PreparedCors,
+    err: BodyReadError,
+) -> Response<Bytes>
+where
+    S: Clone + Send + Sync + 'static,
+    U: Clone + Send + Sync + 'static,
+    A: AuthResolver<S, U>,
+    C: Clone + Send + Sync + 'static,
+{
+    let mut resp = match err {
+        BodyReadError::TooLarge { .. } => protocol_error_response(
+            RpcStatus::PayloadTooLarge,
+            "request body exceeds configured max_body_bytes",
+        ),
+        BodyReadError::Timeout { .. } => {
+            protocol_error_response(RpcStatus::RequestTimeout, "request body read timed out")
+        }
+        BodyReadError::Stream(msg) => protocol_error_response(RpcStatus::InvalidArgument, &msg),
+    };
+    server.apply_prepared_cors_token(cors, &mut resp);
+    resp
+}
+
 async fn dispatch_streaming_request<S, U, A, C, B>(
     server: Server<S, U, A, C>,
     nested_rpc: bool,
@@ -138,32 +165,15 @@ where
             return Ok(server.preflight_error_response(err).map(Full::new));
         }
     };
+    let cors = prepared.cors_token();
 
     // 2. Skip body polling entirely for bodyless preflights (e.g. OPTIONS CORS).
     let bytes = if prepared.needs_body() {
         let max_bytes = server.config().max_body_bytes;
         match collect_body_limited_timeout(body, max_bytes, body_read_timeout).await {
             Ok(b) => b,
-            Err(BodyReadError::TooLarge { .. }) => {
-                let mut resp = protocol_error_response(
-                    RpcStatus::PayloadTooLarge,
-                    "request body exceeds configured max_body_bytes",
-                );
-                server.apply_prepared_cors_headers(&prepared, &mut resp);
-                return Ok(resp.map(Full::new));
-            }
-            Err(BodyReadError::Timeout { .. }) => {
-                let mut resp = protocol_error_response(
-                    RpcStatus::RequestTimeout,
-                    "request body read timed out",
-                );
-                server.apply_prepared_cors_headers(&prepared, &mut resp);
-                return Ok(resp.map(Full::new));
-            }
-            Err(BodyReadError::Stream(msg)) => {
-                let mut resp = protocol_error_response(RpcStatus::InvalidArgument, &msg);
-                server.apply_prepared_cors_headers(&prepared, &mut resp);
-                return Ok(resp.map(Full::new));
+            Err(err) => {
+                return Ok(body_read_error_response(&server, cors, err).map(Full::new));
             }
         }
     } else {
@@ -237,9 +247,9 @@ pub fn is_transient_connection_accept_error(err: &io::Error) -> bool {
     )
 }
 
-/// Serves any `hyper::service::Service` (including streaming response bodies) over HTTP/1.1 until
-/// `shutdown` resolves, then gracefully drains active connections up to
-/// `config.graceful_shutdown_timeout`.
+/// Serves any `hyper::service::Service` (including streaming response bodies) over BOTH HTTP/1.1
+/// and HTTP/2 (`hyper_util::server::conn::auto::Builder`) until `shutdown` resolves, then
+/// gracefully drains active connections up to `config.graceful_shutdown_timeout`.
 pub async fn serve_service_with_config<Svc, ResBody, F>(
     listener: TcpListener,
     service: Svc,
@@ -298,16 +308,19 @@ where
         let _ = stream.set_nodelay(true);
         let io = TokioIo::new(stream);
         let svc = service.clone();
-        let mut builder = http1::Builder::new();
-        builder
-            .timer(TokioTimer::new())
-            .header_read_timeout(config.header_read_timeout);
-        let conn = builder.serve_connection(io, svc);
-        let watched = graceful.watch(conn);
+        let watcher = graceful.watcher();
+        let header_read_timeout = config.header_read_timeout;
 
         tokio::spawn(async move {
             let _permit = permit;
-            let _ = watched.await;
+            let mut builder = auto::Builder::new(TokioExecutor::new());
+            builder
+                .http1()
+                .timer(TokioTimer::new())
+                .header_read_timeout(header_read_timeout);
+            builder.http2().timer(TokioTimer::new());
+            let conn = builder.serve_connection(io, svc);
+            let _ = watcher.watch(conn).await;
         });
     }
 
@@ -315,7 +328,7 @@ where
     Ok(())
 }
 
-/// Serves any `hyper::service::Service` over HTTP/1.1 with [`ServeConfig::default`] until
+/// Serves any `hyper::service::Service` over HTTP/1.1 + HTTP/2 with [`ServeConfig::default`] until
 /// `shutdown` resolves, then gracefully drains active connections.
 pub async fn serve_service_with_shutdown<Svc, ResBody, F>(
     listener: TcpListener,

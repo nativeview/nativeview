@@ -2,7 +2,6 @@
 //! `nve-sync-dioxus` [`RoomHandle`] to a live QUIC / WebTransport / WSS [`crate::SyncWireServer`].
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
 
 use nve_interop::crdt::MAX_WIRE_BYTES;
 use nve_sync::{PresenceOp, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN};
@@ -20,6 +19,7 @@ use crate::SyncServerError;
 pub struct TransportPumpStats {
     pub sync_in: usize,
     pub presence_in: usize,
+    pub malformed_in: usize,
     pub sync_out: usize,
     pub presence_out: usize,
     pub reconnected: bool,
@@ -167,13 +167,18 @@ impl WireSyncTransport {
                 }
                 WireInboundItem::Frame { frame, .. } => match frame.kind {
                     NveWireKind::CrdtDelta => {
-                        let sf = SyncFrame::decode(&frame.payload, MAX_WIRE_BYTES)?;
-                        self.room.ingest_sync_frame(sf, now_ms)?;
-                        stats.sync_in += 1;
+                        match SyncFrame::decode(&frame.payload, MAX_WIRE_BYTES)
+                            .and_then(|sf| self.room.ingest_sync_frame(sf, now_ms))
+                        {
+                            Ok(()) => stats.sync_in += 1,
+                            Err(_) => stats.malformed_in += 1,
+                        }
                     }
                     NveWireKind::Presence => {
-                        let _ = self.room.ingest_presence_bytes(&frame.payload, now_ms)?;
-                        stats.presence_in += 1;
+                        match self.room.ingest_presence_bytes(&frame.payload, now_ms) {
+                            Ok(_) => stats.presence_in += 1,
+                            Err(_) => stats.malformed_in += 1,
+                        }
                     }
                     _ => {}
                 },
@@ -190,7 +195,9 @@ impl WireSyncTransport {
             let wf = NveWireFrame::new(NveWireKind::CrdtDelta, seq, self.sync_buf.clone())
                 .with_channel(NveWireChannel::StateSync);
             if client.send_frame(wf).is_err() {
-                // Reconnect / anti-entropy will catch up via `VersionVector` on recovery.
+                // Re-queue unsent `JoinRoom` / `SyncDelta` at the front so transient backpressure
+                // never drops room joins or deltas silently.
+                self.room.requeue_sync_outbound_front(sf);
                 break;
             }
             stats.sync_out += 1;
@@ -215,14 +222,13 @@ impl WireSyncTransport {
         Ok(stats)
     }
 
-    /// Gracefully leaves the room (`LeaveRoom` + reliable `PeerLeft`), flushes outbound frames,
-    /// and closes the underlying transport without discarding offline CRDT state on `RoomHandle`.
+    /// Gracefully leaves the room (`LeaveRoom` + reliable `PeerLeft`), flushes outbound frames in
+    /// FIFO order, and closes the underlying transport without discarding offline CRDT state.
     pub fn disconnect_graceful(&mut self, now_ms: u64) -> Result<(), SyncServerError> {
         let _ = self.room.with_client_mut(|c| c.disconnect());
         let _ = self.pump(now_ms);
-        std::thread::sleep(Duration::from_millis(15));
         if let Some(mut c) = self.client.take() {
-            c.shutdown();
+            c.flush_and_shutdown();
         }
         self.active_session_id = 0;
         Ok(())

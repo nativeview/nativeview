@@ -141,6 +141,7 @@ pub(crate) trait QuicConn: Clone + Send + Sync + 'static {
     fn accept_bi(
         &self,
     ) -> impl Future<Output = Result<(Self::Send, Self::Recv), NveWireTransportError>> + Send;
+    #[cfg(feature = "client")]
     fn send_datagram(&self, bytes: Bytes);
     fn read_datagram(&self) -> impl Future<Output = Option<Bytes>> + Send;
     #[cfg(feature = "client")]
@@ -167,6 +168,7 @@ impl QuicConn for quinn::Connection {
             .map_err(|e| NveWireTransportError::Connect(e.to_string()))
     }
 
+    #[cfg(feature = "client")]
     fn send_datagram(&self, bytes: Bytes) {
         let _ = quinn::Connection::send_datagram(self, bytes);
     }
@@ -204,6 +206,7 @@ impl QuicConn for web_transport_quinn::Session {
             .map_err(|e| NveWireTransportError::Connect(e.to_string()))
     }
 
+    #[cfg(feature = "client")]
     fn send_datagram(&self, bytes: Bytes) {
         let _ = web_transport_quinn::Session::send_datagram(self, bytes);
     }

@@ -13,9 +13,10 @@ use bytes::Bytes;
 use nve_interop::crdt::{CrdtRecord, MAX_WIRE_BYTES, NveCrdtDelta, OpId, PeerId};
 
 pub use config::{
-    AllowAllPolicy, OutboundChannel, OutboundPacket, PeerPrincipal, RoomConfig, RoomPolicy,
-    DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_PER_PEER_OUTBOX_CAP, MAX_PER_PEER_CONTROL_QUEUE,
-    MAX_PER_PEER_PRESENCE_QUEUE, MAX_UNJOINED_OUTBOX,
+    is_reserved_server_peer, AllowAllPolicy, OutboundChannel, OutboundPacket, PeerPrincipal,
+    RoomConfig, RoomPolicy, DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_PER_PEER_OUTBOX_CAP,
+    MAX_PER_PEER_CONTROL_QUEUE, MAX_PER_PEER_PRESENCE_QUEUE, MAX_UNJOINED_OUTBOX,
+    RESERVED_SERVER_PEER_MIN,
 };
 pub(crate) use config::PeerSession;
 
@@ -177,6 +178,30 @@ impl<P: RoomPolicy> Room<P> {
         frame: SyncFrame,
         now_ms: u64,
     ) -> Result<(), SyncError> {
+        self.handle_sync_frame_inner(session_id, frame, now_ms, None)
+    }
+
+    /// Same as [`Self::handle_sync_frame`], additionally pushing each validated applied `SyncDelta`
+    /// (including out-of-order accepted records and `ServerValidated` compensating overrides) as a
+    /// ref-counted encoded `Bytes` frame into `applied_out` so local UI subscribers receive the
+    /// exact accepted records without an extra `delta_since` scan.
+    pub fn handle_sync_frame_with_applied(
+        &mut self,
+        session_id: SessionId,
+        frame: SyncFrame,
+        now_ms: u64,
+        applied_out: &mut Vec<Bytes>,
+    ) -> Result<(), SyncError> {
+        self.handle_sync_frame_inner(session_id, frame, now_ms, Some(applied_out))
+    }
+
+    fn handle_sync_frame_inner(
+        &mut self,
+        session_id: SessionId,
+        frame: SyncFrame,
+        now_ms: u64,
+        applied_out: Option<&mut Vec<Bytes>>,
+    ) -> Result<(), SyncError> {
         if frame.room_id != self.config.room_id {
             return Err(SyncError::RoomMismatch {
                 expected: self.config.room_id,
@@ -216,7 +241,7 @@ impl<P: RoomPolicy> Room<P> {
                 version_vector,
             } => self.handle_digest(session_id, sender, room_epoch, version_vector),
             SyncBody::SyncDelta { room_epoch, delta } => {
-                self.handle_delta(session_id, frame.flags, room_epoch, delta, now_ms)
+                self.handle_delta(session_id, frame.flags, room_epoch, delta, now_ms, applied_out)
             }
             SyncBody::SyncAck { .. } | SyncBody::JoinAck { .. } | SyncBody::SyncReject { .. } => {
                 Ok(())
@@ -367,14 +392,19 @@ impl<P: RoomPolicy> Room<P> {
 
     /// Broadcasts server-originated mutations to all connected peers via one ref-counted `Bytes`.
     pub fn broadcast_server_records(&mut self, records: Vec<CrdtRecord>) -> Result<(), SyncError> {
+        self.broadcast_server_records_from(self.doc.local_peer(), records)
+    }
+
+    /// Broadcasts server or server-side UI-host records attributed to `sender` to all connected peers.
+    pub fn broadcast_server_records_from(
+        &mut self,
+        sender: PeerId,
+        records: Vec<CrdtRecord>,
+    ) -> Result<(), SyncError> {
         if records.is_empty() || self.peers.is_empty() {
             return Ok(());
         }
-        let delta = NveCrdtDelta::new(
-            self.doc.local_peer(),
-            self.doc.version_vector().clone(),
-            records,
-        );
+        let delta = NveCrdtDelta::new(sender, self.doc.version_vector().clone(), records);
         let frame = SyncFrame::new(
             self.config.room_id,
             SyncBody::SyncDelta {

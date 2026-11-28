@@ -436,7 +436,64 @@ pub fn workspace_has_sync_server_crate(graph: &PackageGraph) -> bool {
         .any(|pkg| workspace_rel_dir(&pkg).as_deref() == Some("packages/framework/sync-server"))
 }
 
-/// Ensures zero workspace packages take a direct or transitive runtime/build dependency on `fnv`.
+/// Narrow allowlist of optional HTTP/2 server transport crates (and server examples depending on
+/// them) permitted to inherit the unavoidable upstream `hyperium/h2 -> fnv` edge (`h2 0.4.21` has
+/// no feature flag to disable `fnv 1.0.7`; tracked in `docs/UPSTREAM.md`).
+///
+/// Strictly forbids `fnv` in ALL `packages/core/*`, `packages/backends/*`, `packages/modules/*`,
+/// `hosts/*`, and all sans-I/O or client crates (`nve-sync`, `nve-sync-dioxus`, `nve-sync-web`,
+/// `nve-rpc`, `nve-server`, `nve-query`, `nve-http-wasip2`, etc.).
+fn allows_upstream_h2_fnv_edge(dir: &str) -> bool {
+    matches!(
+        dir,
+        "packages/framework/http-hyper"
+            | "packages/framework/sync-server"
+            | "packages/framework/ssr"
+    ) || (dir.starts_with("examples/") && dir.ends_with("/server"))
+}
+
+/// Returns `true` iff every active non-dev incoming edge into `fnv` inside `root_id`'s resolved
+/// graph comes exclusively from the upstream `h2` crate (never a direct workspace dependency on
+/// `fnv`, never any other transitive crate).
+fn fnv_reached_exclusively_via_h2<'g>(
+    graph: &'g PackageGraph,
+    root_id: &'g PackageId,
+    specs: &[(PlatformSpec, PlatformSpec)],
+) -> bool {
+    let Ok(root_set) = graph.resolve_ids([root_id]) else {
+        return false;
+    };
+    let active_ids = collect_active_ids(graph, &root_set, specs);
+    let mut saw_h2_edge = false;
+    for &pid in &active_ids {
+        let Ok(pkg) = graph.metadata(pid) else {
+            continue;
+        };
+        for link in pkg.direct_links() {
+            if link.dev_only() || link.to().name() != "fnv" || !active_ids.contains(link.to().id())
+            {
+                continue;
+            }
+            let enabled = specs.iter().any(|(t, _)| {
+                link.normal().status().enabled_on(t) != EnabledTernary::Disabled
+                    || link.build().status().enabled_on(t) != EnabledTernary::Disabled
+            });
+            if !enabled {
+                continue;
+            }
+            if pkg.name() == "h2" && !pkg.in_workspace() {
+                saw_h2_edge = true;
+            } else {
+                return false;
+            }
+        }
+    }
+    saw_h2_edge
+}
+
+/// Ensures zero workspace packages take a direct or transitive runtime/build dependency on `fnv`,
+/// permitting ONLY the narrow unavoidable upstream `h2 -> fnv` edge strictly on optional HTTP/2
+/// server transport crates (`nve-http-hyper`, `nve-sync-server`, `nve-ssr`, and server examples).
 pub fn check_zero_fnv_crate_dep(graph: &PackageGraph) -> Vec<Violation> {
     let specs = rpc_platform_specs();
     let ws = graph.resolve_workspace();
@@ -450,15 +507,21 @@ pub fn check_zero_fnv_crate_dep(graph: &PackageGraph) -> Vec<Violation> {
 
     let mut violations = Vec::new();
     for pkg in graph.workspace().iter() {
+        let dir = workspace_rel_dir(&pkg);
+        let h2_exempt = dir
+            .as_deref()
+            .is_some_and(allows_upstream_h2_fnv_edge)
+            && fnv_reached_exclusively_via_h2(graph, pkg.id(), &specs);
         for (dep_id, chain) in resolved_non_dev_chains(graph, pkg.id(), &specs) {
             if let Ok(dep) = graph.metadata(dep_id)
                 && dep.name() == "fnv"
+                && !h2_exempt
             {
                 violations.push(Violation::new(
                     rel_manifest(&pkg),
                     1,
                     chain.join(" -> "),
-                    "The `fnv` crate is banned workspace-wide; standardize on `xxh64`",
+                    "The `fnv` crate is banned workspace-wide (except upstream `h2 -> fnv` on optional HTTP/2 server transport crates); standardize on `xxh64`",
                 ));
             }
         }

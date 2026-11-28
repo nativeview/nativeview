@@ -1356,3 +1356,165 @@ async fn server_clamps_max_frame_bytes_and_enforces_custom_token_verifier_and_pe
 
     server.shutdown();
 }
+
+#[tokio::test]
+async fn webtransport_connect_enforces_ws_upgrade_policy_and_clamps_invalid_reject_status() {
+    use nve_wire::{ws_http, WsUpgradeDecision, WsUpgradePolicy};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    struct TestUpgradePolicy;
+    impl WsUpgradePolicy for TestUpgradePolicy {
+        fn check_upgrade(&self, uri: &str, headers: &ws_http::HeaderMap) -> WsUpgradeDecision {
+            if uri.contains("/blocked") {
+                return WsUpgradeDecision::Reject {
+                    status: 403,
+                    reason: "blocked path".to_owned(),
+                };
+            }
+            if headers
+                .get("origin")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|o| o == "https://evil.example")
+            {
+                // Intentionally return invalid non-4xx/5xx status 200 to prove server clamps to 403.
+                return WsUpgradeDecision::Reject {
+                    status: 200,
+                    reason: "disallowed origin".to_owned(),
+                };
+            }
+            WsUpgradeDecision::Accept(None)
+        }
+    }
+
+    let token = generate_bearer_token();
+    let cfg = NveWireServerConfig::new(
+        "127.0.0.1:0".parse().expect("quic"),
+        "127.0.0.1:0".parse().expect("wss"),
+        token.clone(),
+    )
+    .with_ws_upgrade_policy(Arc::new(TestUpgradePolicy));
+    let server = NveWireServer::bind_async(cfg).await.expect("bind server");
+
+    // 1. WebSocket upgrade rejected with invalid status 200 MUST clamp to HTTP 403 Forbidden.
+    let mut tcp = tokio::net::TcpStream::connect(server.wss_addr())
+        .await
+        .expect("connect tcp");
+    let raw_req = format!(
+        "GET /nve-wire HTTP/1.1\r\n\
+         Host: {}\r\n\
+         Upgrade: websocket\r\n\
+         Connection: Upgrade\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+         Sec-WebSocket-Version: 13\r\n\
+         Origin: https://evil.example\r\n\r\n",
+        server.wss_addr()
+    );
+    tcp.write_all(raw_req.as_bytes()).await.expect("write req");
+    let mut resp_buf = vec![0u8; 512];
+    let n = tokio::time::timeout(Duration::from_secs(2), tcp.read(&mut resp_buf))
+        .await
+        .expect("read timeout")
+        .expect("read resp");
+    let resp_head = String::from_utf8_lossy(&resp_buf[..n]);
+    assert!(
+        resp_head.starts_with("HTTP/1.1 403 "),
+        "invalid reject status 200 must clamp to 403 Forbidden, got: {resp_head:?}"
+    );
+    assert!(server.metrics().rejected_handshakes >= 1);
+
+    // 2. HTTP/3 WebTransport CONNECT to `/blocked` MUST be rejected by `ws_upgrade_policy` before Hello.
+    let bad_wt_url = format!("https://127.0.0.1:{}/blocked", server.quic_addr().port());
+    let client_cfg = NveWireClientConfig::new(token.clone(), "wt-policy-client")
+        .with_cert_sha256(server.cert_sha256());
+    let rejected_before = server.metrics().rejected_handshakes;
+    let err = NveWireClient::connect_webtransport(&bad_wt_url, &client_cfg)
+        .await
+        .err()
+        .expect("WebTransport CONNECT to /blocked must be rejected");
+    assert!(
+        matches!(err, NveWireTransportError::Connect(_) | NveWireTransportError::Auth(_) | NveWireTransportError::Io(_)),
+        "expected transport rejection error, got {err:?}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while server.metrics().rejected_handshakes <= rejected_before && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        server.metrics().rejected_handshakes > rejected_before,
+        "WebTransport policy rejection must increment rejected_handshakes"
+    );
+
+    // 3. Permitted HTTP/3 WebTransport CONNECT succeeds normally.
+    let ok_wt_url = format!("https://127.0.0.1:{}/nve-wire", server.quic_addr().port());
+    let ok_client = NveWireClient::connect_webtransport(&ok_wt_url, &client_cfg)
+        .await
+        .expect("permitted WebTransport CONNECT must succeed");
+    assert!(ok_client.is_connected());
+    ok_client.close_graceful(Duration::from_millis(100)).await;
+    server.shutdown();
+}
+
+#[tokio::test]
+async fn server_events_always_deliver_peer_connected_before_first_frame() {
+    use nve_wire::NveWireServerEvent;
+
+    let token = generate_bearer_token();
+    let server = NveWireServer::bind_async(NveWireServerConfig::new(
+        "127.0.0.1:0".parse().expect("quic"),
+        "127.0.0.1:0".parse().expect("wss"),
+        token.clone(),
+    ))
+    .await
+    .expect("bind server");
+    let mut events_rx = server.take_server_events().expect("take_server_events");
+
+    let client_cfg = NveWireClientConfig::new(token, "ordering-client")
+        .with_cert_sha256(server.cert_sha256());
+
+    for round in 0..5u32 {
+        let client = NveWireClient::connect_quic(server.quic_addr(), &client_cfg)
+            .await
+            .expect("connect quic");
+        // Immediately blast a CrdtDelta frame before the server consumer polls `events_rx`.
+        let frame = NveWireFrame::new(NveWireKind::CrdtDelta, round + 1, b"immediate-frame".to_vec())
+            .with_channel(NveWireChannel::StateSync);
+        client.send_frame(&frame).expect("send immediate frame");
+
+        let ev1 = tokio::time::timeout(Duration::from_secs(2), events_rx.recv())
+            .await
+            .expect("ev1 timeout")
+            .expect("ev1");
+        let connected_sid = match ev1 {
+            NveWireServerEvent::PeerConnected { session_id, .. } => session_id,
+            other => panic!("round {round}: PeerConnected MUST precede Frame, got {other:?}"),
+        };
+
+        let ev2 = tokio::time::timeout(Duration::from_secs(2), events_rx.recv())
+            .await
+            .expect("ev2 timeout")
+            .expect("ev2");
+        match ev2 {
+            NveWireServerEvent::Frame {
+                session_id,
+                frame,
+                ..
+            } => {
+                assert_eq!(session_id, connected_sid);
+                assert_eq!(frame.payload, b"immediate-frame");
+            }
+            other => panic!("round {round}: expected Frame after PeerConnected, got {other:?}"),
+        }
+
+        client.close_graceful(Duration::from_millis(100)).await;
+        let ev3 = tokio::time::timeout(Duration::from_secs(2), events_rx.recv())
+            .await
+            .expect("ev3 timeout")
+            .expect("ev3");
+        assert!(matches!(
+            ev3,
+            NveWireServerEvent::PeerDisconnected { session_id } if session_id == connected_sid
+        ));
+    }
+
+    server.shutdown();
+}

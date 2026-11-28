@@ -84,7 +84,30 @@ fn bench_projections_500_nodes(c: &mut Criterion) {
     black_box((init_wire, delta_wire_bytes));
 
     group.bench_function(
-        BenchmarkId::new("nve_wire_incremental_delta", format!("{delta_wire_bytes}B")),
+        BenchmarkId::new("nve_wire_emit_commit", format!("{delta_wire_bytes}B")),
+        |b| {
+            b.iter(|| {
+                flip = !flip;
+                let label = if flip {
+                    "Card 0-0: Updated A"
+                } else {
+                    "Card 0-0: Updated B"
+                };
+                {
+                    let mut tx = wire_store.tx();
+                    tx.edit::<TextContent>(wire_target).text(label);
+                    tx.commit_into(&mut wire_changes);
+                }
+                let out = wire_proj
+                    .emit_commit(&wire_store, &wire_changes)
+                    .expect("emit_commit");
+                black_box(out.map_or(0, |o| o.as_bytes().len()))
+            });
+        },
+    );
+
+    group.bench_function(
+        BenchmarkId::new("nve_wire_encode_commit_slice", format!("{delta_wire_bytes}B")),
         |b| {
             b.iter(|| {
                 flip = !flip;
@@ -155,7 +178,7 @@ fn bench_projections_500_nodes(c: &mut Criterion) {
     group.bench_function("html_dsd_clean_frame_noop", |b| {
         b.iter(|| {
             let out = dsd_proj
-                .emit_commit(&dsd_store, &clean_changes)
+                .emit_commit(black_box(&dsd_store), black_box(&clean_changes))
                 .expect("clean commit");
             black_box(out.is_none())
         });

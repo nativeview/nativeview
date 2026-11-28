@@ -174,3 +174,9 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **`accesskit_unix 0.24.1` pulls `zbus 5.19` with unmaintained standalone `zvariant`/`zvariant_derive`/`zbus_names` advisories**
   - **Observed**: `cargo deny check` reports `RUSTSEC-2026-0370`, `RUSTSEC-2026-0371`, and `RUSTSEC-2026-0372` (`zvariant*`/`zbus_names` merged into `zbus 6.0.0`) with no upstream `accesskit_unix` release on `zbus 6` yet.
   - **Mitigation**: Tracked in `deny.toml` `[advisories].ignore` until `accesskit_unix` upgrades to `zbus 6`.
+
+### Hyper HTTP/2 (`hyperium/h2 0.4.21`)
+
+- **Unconditional `fnv 1.0.7` dependency with no feature flag to disable it**
+  - **Observed**: Enabling `hyper/http2` + `hyper-util/server-auto` in `packages/framework/http-hyper` (required for production HTTP/2 live Declarative Shadow DOM streaming in `nve-sync-server` without HTTP/1.1 6-connection browser deadlocks) pulls `h2 0.4.21`, which unconditionally depends on `fnv 1.0.7` for internal HTTP/2 stream-ID `HashMap`s with no Cargo feature to swap hashers.
+  - **Mitigation**: `packages/tools/arch-invariants/src/rpc_dag.rs` (`check_zero_fnv_crate_dep`) narrows the exemption strictly to the upstream `h2 -> fnv` edge on optional HTTP/2 server transport crates (`packages/framework/http-hyper`, `packages/framework/sync-server`, `packages/framework/ssr`, and `examples/*/server`) ONLY when every active non-dev incoming edge into `fnv` comes exclusively from `h2`. Direct `fnv` dependencies, all other transitive `fnv` edges, all core/backend/module/client/sans-I/O crates, and source-level non-`xxh64` hash implementations remain strictly forbidden.

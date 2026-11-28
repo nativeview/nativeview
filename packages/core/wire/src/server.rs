@@ -2,7 +2,6 @@
 //! server running on ONE UDP socket + ONE TCP fallback socket with RFC 9221 datagrams, bounded
 //! per-peer backpressure, 1-slot coalesced WSS presence mailboxes, and CSWSH upgrade protection.
 
-use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -21,7 +20,8 @@ use nve_wire_core::{
 
 use crate::server_peers::{handle_quic_or_wt_connection, handle_tcp_ws_connection};
 use crate::server_state::{
-    CachedKeyframe, PeerSendStatus, SharedServerState, PEER_EVENTS_CAP, SERVER_EVENTS_CAP,
+    CachedKeyframe, PeerSendStatus, PeerTable, SharedServerState, PEER_EVENTS_CAP,
+    SERVER_EVENTS_CAP,
 };
 use crate::tls::{build_dual_alpn_quic_server_config, build_wss_server_config, NveDevCertificate};
 use crate::{
@@ -32,7 +32,7 @@ use crate::{
 /// Smallest accepted `NveWireServerConfig::max_frame_bytes` (fits every handshake frame).
 pub const MIN_WIRE_FRAME_BYTES: usize = 1024;
 
-pub use crate::server_state::NveWireRpcHandle;
+pub use crate::server_rpc::NveWireRpcHandle;
 
 /// Live dual-ALPN QUIC/WebTransport + TLS WebSocket (`wss://`) server.
 pub struct NveWireServer {
@@ -112,7 +112,7 @@ impl NveWireServer {
             next_kf_seq: AtomicU64::new(1),
             had_scene_frame: AtomicBool::new(false),
             latest_keyframe: Mutex::new(None),
-            peers: Mutex::new(HashMap::new()),
+            peers: Mutex::new(PeerTable::default()),
             inbound_tx,
             inbound_notify: Arc::new(Notify::new()),
             peer_events: OnceLock::new(),
@@ -247,6 +247,7 @@ impl NveWireServer {
             .peers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .active
             .len()
     }
 
@@ -255,6 +256,7 @@ impl NveWireServer {
             .peers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .active
             .values()
             .any(|p| {
                 matches!(
@@ -290,11 +292,9 @@ impl NveWireServer {
         }
     }
 
-    /// Returns `true` and clears the peer's `needs_digest` flag if a prior `StateSync` frame was
-    /// dropped under bounded outbound backpressure.
     pub fn take_peer_needs_digest(&self, session_id: u32) -> bool {
-        let mut peers = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(peer) = peers.get_mut(&session_id) else {
+        let mut table = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(peer) = table.active.get_mut(&session_id) else {
             return false;
         };
         let flag = peer.needs_digest;
@@ -302,21 +302,36 @@ impl NveWireServer {
         flag
     }
 
-    /// Returns `true` when `session_id` dropped an intermediate `CommandDelta` under backpressure
-    /// and requires a fresh `SceneKeyframe` before incremental deltas resume.
     pub fn peer_needs_keyframe(&self, session_id: u32) -> bool {
         self.state
             .peers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .active
             .get(&session_id)
             .is_some_and(|p| p.needs_keyframe)
     }
 
+    /// Returns `true` when `session_id` is connected and its bounded reliable channel has free space.
+    pub fn peer_has_reliable_capacity(&self, session_id: u32) -> bool {
+        self.state
+            .peers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .active
+            .get(&session_id)
+            .is_some_and(|p| p.reliable_tx.capacity() > 0)
+    }
+
+    /// Sweeps peers whose bounded reliable lane has remained stalled past `slow_peer_timeout`.
+    pub fn evict_stalled_peers_if_expired(&self) -> u64 {
+        self.state.evict_stalled_peers_if_expired()
+    }
+
     /// Forcefully evicts `session_id`, causing its peer task to exit and emit `PeerDisconnected`.
     pub fn evict_peer(&self, session_id: u32) -> bool {
-        let peers = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(peer) = peers.get(&session_id) else {
+        let table = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(peer) = table.active.get(&session_id) else {
             return false;
         };
         peer.evict_notify.notify_one();
@@ -341,7 +356,7 @@ impl NveWireServer {
                 .latest_keyframe
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            let mut peers = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
+            let mut table = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
             match frame.kind {
                 NveWireKind::SceneKeyframe => {
                     let seq = self.state.next_kf_seq.fetch_add(1, Ordering::Relaxed);
@@ -357,7 +372,7 @@ impl NveWireServer {
                 }
                 _ => {}
             }
-            for (&sid, peer) in peers.iter_mut() {
+            for (&sid, peer) in table.active.iter_mut() {
                 match peer.try_enqueue_reliable(
                     frame.kind,
                     encoded.clone(),
@@ -374,9 +389,11 @@ impl NveWireServer {
                     PeerSendStatus::DroppedNeedsDigest | PeerSendStatus::DroppedBackpressure => {
                         dropped += 1;
                     }
-                    PeerSendStatus::EvictedSlowPeer => {
+                    PeerSendStatus::EvictedSlowPeer { newly_evicted } => {
                         dropped += 1;
-                        evicted += 1;
+                        if newly_evicted {
+                            evicted += 1;
+                        }
                     }
                     PeerSendStatus::PeerGone => {}
                 }
@@ -421,8 +438,8 @@ impl NveWireServer {
         let len = encoded.len() as u64;
         let now = Instant::now();
         let (status, transport) = {
-            let mut peers = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(peer) = peers.get_mut(&session_id) else {
+            let mut table = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(peer) = table.active.get_mut(&session_id) else {
                 return Ok(false);
             };
             let transport = peer.transport;
@@ -463,9 +480,11 @@ impl NveWireServer {
                     "peer reliable outbound queue full".to_owned(),
                 ))
             }
-            PeerSendStatus::EvictedSlowPeer => {
+            PeerSendStatus::EvictedSlowPeer { newly_evicted } => {
                 self.state.dropped_outbound.fetch_add(1, Ordering::Relaxed);
-                self.state.slow_peers_evicted.fetch_add(1, Ordering::Relaxed);
+                if newly_evicted {
+                    self.state.slow_peers_evicted.fetch_add(1, Ordering::Relaxed);
+                }
                 Err(NveWireTransportError::Backpressure(
                     "slow peer evicted past slow_peer_timeout".to_owned(),
                 ))
@@ -502,8 +521,8 @@ impl NveWireServer {
     pub fn send_raw_datagram_to_peer(&self, session_id: u32, encoded: Bytes) -> bool {
         let len = encoded.len() as u64;
         let sink = {
-            let peers = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
-            peers.get(&session_id).map(|p| p.datagram_sink.clone())
+            let table = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
+            table.active.get(&session_id).map(|p| p.datagram_sink.clone())
         };
         let Some(sink) = sink else {
             return false;
@@ -534,8 +553,8 @@ impl NveWireServer {
     pub fn broadcast_raw_datagram(&self, encoded: Bytes) -> usize {
         let len = encoded.len();
         let sinks: Vec<_> = {
-            let peers = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
-            peers.values().map(|p| p.datagram_sink.clone()).collect()
+            let table = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
+            table.active.values().map(|p| p.datagram_sink.clone()).collect()
         };
         let mut delivered = 0usize;
         let mut coalesced = 0u64;

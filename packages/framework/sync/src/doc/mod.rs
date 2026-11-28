@@ -15,7 +15,8 @@ use nve_interop::crdt::{
     RgaList, VersionVector,
 };
 
-pub(crate) use delta::{record_op_id, record_state_key};
+pub use delta::record_op_id;
+pub(crate) use delta::record_state_key;
 pub(crate) use snapshot::SlotSnapshot;
 
 use crate::error::SyncError;

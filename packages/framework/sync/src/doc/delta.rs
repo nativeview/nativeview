@@ -113,8 +113,9 @@ pub(crate) fn record_state_key(rec: &CrdtRecord) -> StateKey {
     record_slot_spec(rec).0
 }
 
+/// Extracts the canonical [`OpId`] carried by any [`CrdtRecord`].
 #[inline]
-pub(crate) fn record_op_id(rec: &CrdtRecord) -> OpId {
+pub fn record_op_id(rec: &CrdtRecord) -> OpId {
     record_slot_spec(rec).5
 }
 

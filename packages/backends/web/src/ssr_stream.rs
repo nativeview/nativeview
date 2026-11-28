@@ -298,4 +298,28 @@ impl WebBackend {
             rule_hashes,
         }
     }
+
+    /// Emits `node_id` itself (including its own Option 5 Hybrid CSS classes, attributes, and all
+    /// descendant subtrees, without emitting a nested `<slot>`) plus ONLY newly introduced CSS
+    /// rules not yet recorded in `style_tracker`. Used by `HtmlDsdProjection` so live Light DOM
+    /// slot chunks preserve boundary-node styling and `data-testid` parity with the initial shell.
+    pub fn render_ssr_node_delta(
+        &self,
+        store: &NodeStore,
+        node_id: NodeId,
+        style_tracker: &mut SsrStyleTracker,
+    ) -> SsrDeltaChunk {
+        if !store.is_live(node_id) {
+            return SsrDeltaChunk::default();
+        }
+        let mut html = String::with_capacity(256);
+        // Infallible without a `StreamShellState` (no slot validation / no nested `<slot>`).
+        let _ = self.emit_ssr_node(store, node_id, 0, &mut style_tracker.sheet, &mut html, None);
+        let (style_css, rule_hashes) = style_tracker.take_unsent_css();
+        SsrDeltaChunk {
+            html,
+            style_css,
+            rule_hashes,
+        }
+    }
 }

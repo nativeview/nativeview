@@ -15,6 +15,7 @@ pub mod http_live;
 pub mod projection;
 pub mod registry;
 mod registry_encode;
+mod wire_dispatch;
 pub mod wire_server;
 pub mod wire_transport;
 pub mod ws_policy;
@@ -25,8 +26,9 @@ pub use host_session::{
     UiHostSessionHandle, DEFAULT_UI_HOST_CHANNEL_CAP,
 };
 pub use http_live::{
-    live_form_outcome_to_response, open_html_dsd_stream, LiveSessionRegistry, LiveStreamHandle,
-    SyncLiveHttpConfig, SyncLiveHttpService,
+    live_form_outcome_to_response, open_html_dsd_stream, LiveSessionGuard, LiveSessionRegistry,
+    LiveStreamHandle, SyncLiveHttpConfig, SyncLiveHttpService, DEFAULT_LIVE_SESSION_COOKIE,
+    DEFAULT_LIVE_SESSION_QUERY, DEFAULT_MAX_LIVE_SESSIONS,
 };
 pub use projection::{
     HtmlDsdConfig, HtmlDsdProjection, NveWireProjection, ProjectionOutput, UiProjection,

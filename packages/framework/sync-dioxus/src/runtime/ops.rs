@@ -56,6 +56,15 @@ impl RoomHandle {
         })
     }
 
+    /// Pushes an unsent [`SyncFrame`] back to the front of the outbound queue on transient send failure.
+    pub fn requeue_sync_outbound_front(&self, frame: SyncFrame) {
+        self.0.state.with(|st| {
+            if let SyncRoomBackend::Client(c) = &mut st.backend {
+                c.requeue_sync_outbound_front(frame);
+            }
+        });
+    }
+
     /// Drains server-originated records produced by UI mutations in `InProcess` host mode.
     pub fn take_host_records(&self, out: &mut Vec<CrdtRecord>) -> usize {
         self.0.state.with(|st| match &mut st.backend {

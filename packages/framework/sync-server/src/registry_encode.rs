@@ -1,22 +1,101 @@
-//! Internal encoding & subscriber notification helpers for [`crate::registry`].
+//! Internal encoding, presence snapshot seeding, scratch buffers, and overflow-safe subscriber
+//! notification helpers for [`crate::registry`].
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
-use nve_interop::crdt::{CrdtRecord, NveCrdtDelta, OpId, PeerId, VersionVector};
+use nve_interop::crdt::{CrdtRecord, NveCrdtDelta, PeerId, VersionVector};
 use nve_sync::{
-    encode_single_presence_into, PresenceEntryHeader, PresenceEntryRef, PresenceOp, RoomId,
-    SyncBody, SyncError, SyncFrame, PRESENCE_FLAG_LEAVING, PRESENCE_SINGLE_UPDATE_BUF_LEN,
-    SYNC_FLAG_FULL_SNAPSHOT,
+    encode_single_presence_into, PresenceEntryHeader, PresenceEntryRef, PresenceFrameView,
+    PresenceOp, PresenceTable, PresenceTickScratch, RoomId, SessionId, SyncBody, SyncError,
+    SyncFrame, MAX_PRESENCE_FRAME_BYTES, PRESENCE_FLAG_LEAVING, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
+use nve_wire_core::{NVE_WIRE_HEADER_SIZE, NVE_WIRE_TRAILER_SIZE};
 use tokio::sync::mpsc;
 
-use crate::registry::{PresenceSubscription, RoomUiEvent};
+/// Current wall-clock time in milliseconds since UNIX epoch (monotonic-safe fallback `1`).
+#[inline]
+pub fn current_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(1)
+}
+
+/// Controls which presence updates wake a server-side `UiHostSession`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresenceSubscription {
+    /// Only `SyncDoc` CRDT mutations wake this session.
+    None,
+    /// Only `SyncDoc` mutations + coarse membership/metadata changes (`BatchSnapshot`, `PeerLeft`,
+    /// meta edits) wake this session — **NEVER** 20–30 Hz cursor-only ticks (0-JS guard!).
+    MetaOnly,
+    /// `SyncDoc` mutations + full presence including 20–30 Hz cursor ticks.
+    Full,
+}
+
+/// Notification pushed from [`crate::registry::RoomRegistry`] into a subscribed `UiHostSession`.
+#[derive(Debug, Clone)]
+pub enum RoomUiEvent {
+    /// Pre-encoded incremental `SyncFrame` (`SyncDelta`) bytes shared via `Bytes`.
+    SyncDelta(Bytes),
+    /// Pre-encoded `PresenceFrame` bytes filtered by [`PresenceSubscription`].
+    Presence(Bytes),
+}
+
+/// Reusable scratch buffers for zero-allocation steady-state 20–30 Hz presence ticks across rooms.
+#[derive(Debug, Default)]
+pub struct SyncPresenceTickScratch {
+    pub presence: PresenceTickScratch,
+    pub wire_frame_buf: Vec<u8>,
+    pub sessions: Vec<SessionId>,
+}
+
+impl SyncPresenceTickScratch {
+    /// Pre-allocates worst-case presence, session, and wire framing capacity for `max_peers` so
+    /// steady-state ticks perform **0 heap allocations**.
+    pub fn with_capacity(max_peers: usize) -> Self {
+        Self {
+            presence: PresenceTickScratch::with_capacity(max_peers),
+            wire_frame_buf: Vec::with_capacity(
+                NVE_WIRE_HEADER_SIZE + MAX_PRESENCE_FRAME_BYTES + NVE_WIRE_TRAILER_SIZE,
+            ),
+            sessions: Vec::with_capacity(max_peers),
+        }
+    }
+}
 
 pub(crate) struct UiSubscriber {
     pub(crate) sub_id: u64,
     pub(crate) presence_sub: PresenceSubscription,
     pub(crate) tx: mpsc::Sender<RoomUiEvent>,
+    pub(crate) needs_sync_resync: Arc<AtomicBool>,
+    pub(crate) needs_presence_resync: Arc<AtomicBool>,
 }
 
+/// Encodes all active presence entries of `src` into standalone `PresenceFrame` `Bytes` buffers.
+pub(crate) fn encode_presence_snapshot_bytes(
+    room_id: RoomId,
+    src: &PresenceTable,
+    now_ms: u64,
+) -> Result<Vec<Bytes>, SyncError> {
+    let mut out = Vec::new();
+    if src.active_count() > 0 {
+        let mut snap = PresenceTickScratch::with_capacity(src.active_count());
+        let count = src.encode_snapshot_frames_into(room_id, now_ms as u32, &mut snap)?;
+        for i in 0..count {
+            if let Some(slice) = snap.frame_slice(i) {
+                out.push(Bytes::copy_from_slice(slice));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Encodes an incremental `SyncDelta` for local UI subscribers WITHOUT `SYNC_FLAG_FULL_SNAPSHOT`
+/// so partial deltas never advance causal CRDT frontiers falsely.
 pub(crate) fn encode_ui_delta_bytes(
     room_id: RoomId,
     room_epoch: u32,
@@ -25,9 +104,7 @@ pub(crate) fn encode_ui_delta_bytes(
     records: Vec<CrdtRecord>,
 ) -> Result<Bytes, SyncError> {
     let delta = NveCrdtDelta::new(sender, vv, records);
-    SyncFrame::new(room_id, SyncBody::SyncDelta { room_epoch, delta })
-        .with_flags(SYNC_FLAG_FULL_SNAPSHOT)
-        .encode_bytes()
+    SyncFrame::new(room_id, SyncBody::SyncDelta { room_epoch, delta }).encode_bytes()
 }
 
 pub(crate) fn encode_peer_left_bytes(room_id: RoomId, peer_id: PeerId, now_ms: u64) -> Option<Bytes> {
@@ -54,6 +131,32 @@ pub(crate) fn encode_peer_left_bytes(room_id: RoomId, peer_id: PeerId, now_ms: u
     Some(Bytes::copy_from_slice(&stack[..written]))
 }
 
+pub(crate) fn snapshot_presence_into_table(
+    room_id: RoomId,
+    src: &PresenceTable,
+    dst: &mut PresenceTable,
+    now_ms: u64,
+    clear_dst_first: bool,
+) -> Result<(), SyncError> {
+    if clear_dst_first {
+        dst.clear();
+    }
+    if src.active_count() > 0 {
+        let mut snap_scratch = PresenceTickScratch::with_capacity(src.active_count());
+        let count = src.encode_snapshot_frames_into(room_id, now_ms as u32, &mut snap_scratch)?;
+        for i in 0..count {
+            if let Some(slice) = snap_scratch.frame_slice(i)
+                && let Ok(view) = PresenceFrameView::decode(slice)
+            {
+                for pe in view.entries() {
+                    let _ = dst.ingest_snapshot_entry(pe, now_ms);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn notify_ui_sync(
     subs: &mut Vec<UiSubscriber>,
     bytes: Bytes,
@@ -64,7 +167,12 @@ pub(crate) fn notify_ui_sync(
             return !sub.tx.is_closed();
         }
         match sub.tx.try_send(RoomUiEvent::SyncDelta(bytes.clone())) {
-            Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => true,
+            Ok(()) => true,
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                // Mark the subscriber for causal `delta_since` resync once it drains its queue.
+                sub.needs_sync_resync.store(true, Ordering::Release);
+                true
+            }
             Err(mpsc::error::TrySendError::Closed(_)) => false,
         }
     });
@@ -85,23 +193,12 @@ pub(crate) fn notify_ui_presence(
             return !sub.tx.is_closed();
         }
         match sub.tx.try_send(RoomUiEvent::Presence(bytes.clone())) {
-            Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => true,
+            Ok(()) => true,
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                sub.needs_presence_resync.store(true, Ordering::Release);
+                true
+            }
             Err(mpsc::error::TrySendError::Closed(_)) => false,
         }
     });
-}
-
-#[inline]
-pub(crate) fn record_op_id_local(rec: &CrdtRecord) -> OpId {
-    match rec {
-        CrdtRecord::LwwSet { op_id, .. }
-        | CrdtRecord::GCounterSet { op_id, .. }
-        | CrdtRecord::PnCounterSet { op_id, .. }
-        | CrdtRecord::OrSetAddU64 { op_id, .. }
-        | CrdtRecord::OrSetAddString { op_id, .. } => *op_id,
-        CrdtRecord::RgaInsert { id, .. } => *id,
-        CrdtRecord::RgaDelete { remove_op, .. } | CrdtRecord::OrSetRemove { remove_op, .. } => {
-            *remove_op
-        }
-    }
 }

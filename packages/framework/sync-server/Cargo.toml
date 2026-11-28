@@ -13,7 +13,7 @@ crate-type = ["rlib"]
 bytes = { workspace = true }
 dioxus-core = { workspace = true }
 http = { workspace = true }
-hyper = { workspace = true, features = ["server", "http1"] }
+hyper = { workspace = true, features = ["server", "http1", "http2"] }
 nve-abi = { workspace = true }
 nve-backend-web = { workspace = true, features = ["ssr"] }
 nve-codec = { workspace = true }
@@ -36,7 +36,7 @@ dioxus-core-macro = { workspace = true }
 dioxus-signals = { workspace = true }
 futures-util = { workspace = true }
 http-body-util = { workspace = true }
-hyper = { workspace = true, features = ["client", "server", "http1", "http2"] }
+hyper = { workspace = true, features = ["client", "http1", "http2"] }
 hyper-util = { workspace = true, features = ["tokio", "http1", "http2", "client-legacy"] }
 minicbor = { workspace = true }
 nve-backend-headless = { workspace = true }
@@ -51,6 +51,9 @@ name = "zero_alloc"
 
 [[test]]
 name = "three_tier_e2e"
+
+[[test]]
+name = "review_regressions"
 
 [[bench]]
 name = "sync_server_bench"

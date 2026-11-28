@@ -408,6 +408,13 @@ impl SyncClient {
         self.sync_outbox.pop_front()
     }
 
+    /// Re-queues an unsent [`SyncFrame`] at the front of the outbound queue after a transient send
+    /// failure (preserving `JoinRoom` / `SyncDelta` ordering).
+    #[inline]
+    pub fn requeue_sync_outbound_front(&mut self, frame: SyncFrame) {
+        self.sync_outbox.push_front(frame);
+    }
+
     /// Updates local cursor coordinates (zero allocs; coalesced at `presence_hz`).
     #[inline]
     pub fn set_cursor(&mut self, x: f32, y: f32) {

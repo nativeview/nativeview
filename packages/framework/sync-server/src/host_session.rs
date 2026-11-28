@@ -17,7 +17,7 @@ use nve_store::ChangeSet;
 use nve_sync::{OutboundPacket, RoomPolicy, SessionId, SyncFrame};
 use nve_sync_dioxus::RoomHandle;
 use tokio::sync::mpsc::error::TrySendError;
-use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{mpsc, oneshot, watch, OwnedSemaphorePermit, Semaphore};
 
 use crate::projection::{ProjectionOutput, UiProjection};
 use crate::registry::{current_epoch_ms, RoomUiEvent, UiRoomSubscription};
@@ -68,6 +68,7 @@ impl Default for UiHostPoolConfig {
 pub struct UiHostSessionHandle {
     pub control_tx: mpsc::Sender<UiHostControl>,
     pub output_rx: mpsc::Receiver<ProjectionOutput>,
+    pub shutdown_tx: watch::Sender<bool>,
 }
 
 impl UiHostSessionHandle {
@@ -85,9 +86,11 @@ impl UiHostSessionHandle {
             .is_ok()
     }
 
+    /// Signals unconditional session shutdown via the dedicated `watch` channel so close can
+    /// NEVER be dropped by a full `control_tx` queue.
     #[inline]
     pub fn close(&self) {
-        let _ = self.control_tx.try_send(UiHostControl::Close);
+        let _ = self.shutdown_tx.send(true);
     }
 }
 
@@ -179,6 +182,17 @@ impl UiHostPool {
         self.inner.workers.len()
     }
 
+    /// Total free session slots across all `LocalSet` workers (equals `worker_count *
+    /// max_sessions_per_worker` when all sessions have exited cleanly).
+    #[inline]
+    pub fn available_permits(&self) -> usize {
+        self.inner
+            .workers
+            .iter()
+            .map(|w| w.session_slots.available_permits())
+            .sum()
+    }
+
     fn dispatch(&self, mut job: UiHostJob) -> Result<&Worker, SyncServerError> {
         let workers = &self.inner.workers;
         let len = workers.len();
@@ -236,6 +250,7 @@ impl UiHostPool {
         let cap = output_cap.max(2);
         let (control_tx, control_rx) = mpsc::channel::<UiHostControl>(cap);
         let (output_tx, output_rx) = mpsc::channel::<ProjectionOutput>(cap);
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let (init_tx, init_rx) =
             oneshot::channel::<Result<Option<ProjectionOutput>, SyncServerError>>();
 
@@ -247,6 +262,7 @@ impl UiHostPool {
                     make_projection(),
                     control_rx,
                     output_tx,
+                    shutdown_rx,
                     init_tx,
                     keepalive,
                     on_host_outbound,
@@ -270,6 +286,7 @@ impl UiHostPool {
             UiHostSessionHandle {
                 control_tx,
                 output_rx,
+                shutdown_tx,
             },
         ))
     }
@@ -341,6 +358,17 @@ fn flush_host_records<P, OnOut>(
     }
 }
 
+async fn wait_session_shutdown(rx: &mut watch::Receiver<bool>) {
+    loop {
+        if *rx.borrow() {
+            return;
+        }
+        if rx.changed().await.is_err() {
+            core::future::pending::<()>().await;
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_ui_host_session<Pr, P, OnOut>(
     mut sub: UiRoomSubscription<P>,
@@ -348,6 +376,7 @@ async fn run_ui_host_session<Pr, P, OnOut>(
     mut projection: Pr,
     control_rx: mpsc::Receiver<UiHostControl>,
     output_tx: mpsc::Sender<ProjectionOutput>,
+    mut shutdown_rx: watch::Receiver<bool>,
     init_tx: oneshot::Sender<Result<Option<ProjectionOutput>, SyncServerError>>,
     keepalive: Option<(Duration, Bytes)>,
     mut on_host_outbound: OnOut,
@@ -388,11 +417,12 @@ async fn run_ui_host_session<Pr, P, OnOut>(
 
     let mut control_rx = Some(control_rx);
     loop {
-        if projection.is_closed() {
+        if projection.is_closed() || *shutdown_rx.borrow() {
             break;
         }
         tokio::select! {
             biased;
+            _ = wait_session_shutdown(&mut shutdown_rx) => break,
             _ = output_tx.closed() => break,
             ctrl = async {
                 match control_rx.as_mut() {
@@ -401,8 +431,6 @@ async fn run_ui_host_session<Pr, P, OnOut>(
                 }
             } => {
                 let Some(ctrl) = ctrl else {
-                    // External control sender dropped (e.g. HTTP/2 live response returned);
-                    // keep driving the session until `output_tx` closes or `projection.is_closed()`.
                     control_rx = None;
                     continue;
                 };
@@ -445,6 +473,7 @@ async fn run_ui_host_session<Pr, P, OnOut>(
                         Err(_) => break,
                     }
                 }
+                let _ = sub.resync_if_needed(now_ms);
                 frame_id = frame_id.saturating_add(1);
                 if reconcile_surface_quiescent(&mut surface, &mut frame_id, &mut merged) {
                     flush_host_records(&sub, &mut host_records, &mut outbound, &mut on_host_outbound);

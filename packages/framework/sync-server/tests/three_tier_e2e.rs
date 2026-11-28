@@ -26,7 +26,6 @@ use futures_util::{SinkExt as _, StreamExt as _};
 use http::header::{CONTENT_TYPE, LOCATION, ORIGIN};
 use http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::{BodyExt as _, Full};
-use hyper::server::conn::{http1, http2};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use nve_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nve_backend_headless::HeadlessBackend;
@@ -601,7 +600,10 @@ async fn wire_server_bounded_backpressure_evicts_slow_peer_and_coalesces_wss_pre
     let mut saw_needs_digest = false;
     let deadline = Instant::now() + Duration::from_secs(3);
 
-    while Instant::now() < deadline {
+    // First saturate the TCP send buffer + 4-slot bounded reliable channel tightly without sleep
+    // so BOTH `CommandDelta` (`needs_keyframe`) and `CrdtDelta` (`needs_digest`) deterministically
+    // hit `Full` before `slow_peer_timeout` (150ms) evicts the peer.
+    for _ in 0..256 {
         if let Err(NveWireTransportError::Backpressure(_)) = server.send_raw_reliable_to_peer(
             peer_sid,
             NveWireKind::CommandDelta,
@@ -622,6 +624,21 @@ async fn wire_server_bounded_backpressure_evicts_slow_peer_and_coalesces_wss_pre
                 saw_needs_digest = true;
             }
         }
+        if saw_needs_keyframe && saw_needs_digest {
+            break;
+        }
+    }
+
+    while Instant::now() < deadline {
+        // Continue pushing `CrdtDelta` frames (not short-circuited by `needs_keyframe`) so the
+        // unread TCP socket buffer actually saturates on loopback and triggers `slow_peer_timeout`.
+        for _ in 0..8 {
+            let _ = server.send_raw_reliable_to_peer(
+                peer_sid,
+                NveWireKind::CrdtDelta,
+                big_sync_bytes.clone(),
+            );
+        }
         if server.metrics().slow_peers_evicted >= 1 {
             break;
         }
@@ -631,13 +648,13 @@ async fn wire_server_bounded_backpressure_evicts_slow_peer_and_coalesces_wss_pre
     let metrics = server.metrics();
     assert!(saw_backpressure, "expected bounded channel Backpressure error");
     assert!(
-        saw_needs_keyframe || saw_needs_digest,
-        "expected needs_keyframe or needs_digest on bounded channel overflow"
+        saw_needs_keyframe && saw_needs_digest,
+        "expected BOTH needs_keyframe ({saw_needs_keyframe}) AND needs_digest ({saw_needs_digest}) on bounded channel overflow"
     );
     assert!(metrics.dropped_outbound > 0, "expected dropped_outbound > 0");
-    assert!(
-        metrics.slow_peers_evicted >= 1,
-        "expected stalled peer to be evicted past slow_peer_timeout"
+    assert_eq!(
+        metrics.slow_peers_evicted, 1,
+        "expected stalled peer to be evicted exactly once past slow_peer_timeout"
     );
 
     // Wait for PeerDisconnected event after eviction.
@@ -728,7 +745,9 @@ async fn wire_server_bounded_backpressure_evicts_slow_peer_and_coalesces_wss_pre
 // 4. Full 3-Tier Heterogeneous Loopback E2E (QUIC CRDT + NVE2 Thin + HTTP/2 DSD)
 // ============================================================================
 
-async fn spawn_http2_server<S>(service: S) -> SocketAddr
+/// Spawns ONE real production `nve_http_hyper::serve_service_with_shutdown` listener serving BOTH
+/// HTTP/1.1 AND HTTP/2 (`auto::Builder`) concurrently on the same socket!
+async fn spawn_prod_http_server<S>(service: S) -> (SocketAddr, tokio::sync::oneshot::Sender<()>)
 where
     S: hyper::service::Service<
             Request<hyper::body::Incoming>,
@@ -740,46 +759,30 @@ where
         + 'static,
     S::Future: Send + 'static,
 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind h2");
-    let addr = listener.local_addr().expect("h2 addr");
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind prod http");
+    let addr = listener.local_addr().expect("prod http addr");
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            let svc = service.clone();
-            tokio::spawn(async move {
-                let io = TokioIo::new(stream);
-                let _ = http2::Builder::new(TokioExecutor::new())
-                    .serve_connection(io, svc)
-                    .await;
-            });
-        }
+        let _ = nve_http_hyper::serve_service_with_shutdown(listener, service, async move {
+            let _ = rx.await;
+        })
+        .await;
     });
-    addr
+    (addr, tx)
 }
 
-async fn spawn_http1_server<S>(service: S) -> SocketAddr
-where
-    S: hyper::service::Service<
-            Request<hyper::body::Incoming>,
-            Response = http::Response<nve_http_hyper::HttpBody>,
-            Error = core::convert::Infallible,
-        > + Clone
-        + Send
-        + Sync
-        + 'static,
-    S::Future: Send + 'static,
-{
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind h1");
-    let addr = listener.local_addr().expect("h1 addr");
-    tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            let svc = service.clone();
-            tokio::spawn(async move {
-                let io = TokioIo::new(stream);
-                let _ = http1::Builder::new().serve_connection(io, svc).await;
-            });
+fn extract_cookie_pair(resp: &http::Response<hyper::body::Incoming>, name: &str) -> Option<String> {
+    for val in resp.headers().get_all(http::header::SET_COOKIE) {
+        if let Ok(s) = val.to_str()
+            && let Some(first) = s.split(';').next()
+            && let Some((k, v)) = first.split_once('=')
+            && k.trim() == name
+            && !v.trim().is_empty()
+        {
+            return Some(format!("{k}={v}"));
         }
-    });
-    addr
+    }
+    None
 }
 
 async fn read_body_chunk_timeout(
@@ -881,7 +884,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
     let mut live_cfg = SyncLiveHttpConfig::new("/rooms/live", room_id);
     live_cfg.dsd_config = HtmlDsdConfig::default()
         .with_title("3-Tier Collab Board")
-        .with_max_live_updates(4)
+        .with_max_live_updates(5)
         .with_keepalive_interval(Duration::ZERO)
         .try_with_compaction_redirect("/rooms/live")
         .expect("redirect");
@@ -895,8 +898,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         live_cfg,
     );
 
-    let h2_addr = spawn_http2_server(live_service.clone()).await;
-    let h1_addr = spawn_http1_server(live_service.clone()).await;
+    let (http_addr, http_shutdown) = spawn_prod_http_server(live_service.clone()).await;
 
     let quic_port = wire_server.quic_addr().port();
     let cert_sha = wire_server.cert_sha256();
@@ -1087,9 +1089,10 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
     );
 
     // =========================================================================
-    // Peer C: Zero-JS HTML DSD browser over real loopback HTTP/2 + FormRoute
+    // Peer C: Zero-JS HTML DSD browser over real production HTTP/2 + FormRoute
+    //         (real Set-Cookie token, zero custom `x-nve-live-session` header!)
     // =========================================================================
-    let h2_tcp = TcpStream::connect(h2_addr).await.expect("connect h2");
+    let h2_tcp = TcpStream::connect(http_addr).await.expect("connect h2");
     let (mut h2_tx, h2_conn) = hyper::client::conn::http2::handshake(
         TokioExecutor::new(),
         TokioIo::new(h2_tcp),
@@ -1104,7 +1107,6 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         .method(Method::GET)
         .uri("http://localhost/rooms/live")
         .version(http::Version::HTTP_2)
-        .header("x-nve-live-session", "peer-c-h2")
         .body(Full::new(Bytes::new()))
         .expect("req");
     let live_resp = h2_tx.send_request(get_live).await.expect("send GET live");
@@ -1113,6 +1115,9 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         live_resp.headers().get("x-accel-buffering").and_then(|v| v.to_str().ok()),
         Some("no")
     );
+    let live_cookie = extract_cookie_pair(&live_resp, nve_sync_server::DEFAULT_LIVE_SESSION_COOKIE)
+        .expect("HTTP/2 GET /rooms/live must mint Set-Cookie live session token");
+    assert_eq!(live_service.live_sessions().len(), 1);
     let mut live_body = live_resp.into_body();
     let initial_html = read_body_chunk_timeout(&mut live_body, Duration::from_secs(2))
         .await
@@ -1123,6 +1128,57 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
     assert!(initial_html.contains("clicks=1"));
     assert!(!initial_html.contains("<script"));
 
+    // Concurrent HTTP/1.1 browser on the SAME production listener gets closed PRG + 303 See Other
+    // while Peer C's HTTP/2 stream stays live (multi-user HTTP/2 + HTTP/1.1 isolation!).
+    let h1_tcp = TcpStream::connect(http_addr).await.expect("connect h1");
+    let (mut h1_tx, h1_conn) = hyper::client::conn::http1::handshake(TokioIo::new(h1_tcp))
+        .await
+        .expect("h1 handshake");
+    tokio::spawn(async move {
+        let _ = h1_conn.await;
+    });
+    let get_h1 = Request::builder()
+        .method(Method::GET)
+        .uri("/rooms/live")
+        .version(http::Version::HTTP_11)
+        .body(Full::new(Bytes::new()))
+        .expect("h1 get");
+    let h1_resp = h1_tx.send_request(get_h1).await.expect("send h1 get");
+    assert_eq!(h1_resp.status(), StatusCode::OK);
+    let h1_bytes = h1_resp
+        .into_body()
+        .collect()
+        .await
+        .expect("collect h1")
+        .to_bytes();
+    let h1_html = String::from_utf8_lossy(&h1_bytes);
+    assert!(h1_html.contains("data-nve-stream-host=\"prg-fallback\""));
+    assert!(!h1_html.contains("name=\"nve-sink\""));
+    assert!(h1_html.ends_with(NVE_STREAM_END_TRAILER));
+    let post_h1_concurrent = Request::builder()
+        .method(Method::POST)
+        .uri("/rooms/update-title")
+        .version(http::Version::HTTP_11)
+        .header(ORIGIN, "http://localhost")
+        .header("sec-fetch-site", "same-origin")
+        .header(CONTENT_TYPE, CONTENT_TYPE_FORM_URLENCODED)
+        .body(Full::new(Bytes::from_static(b"title=Concurrent+Http1")))
+        .expect("h1 concurrent post");
+    let post_h1_concurrent_resp = h1_tx
+        .send_request(post_h1_concurrent)
+        .await
+        .expect("send concurrent h1 post");
+    assert_eq!(
+        post_h1_concurrent_resp.status(),
+        StatusCode::SEE_OTHER,
+        "concurrent HTTP/1.1 browser must receive 303 See Other even while Peer C HTTP/2 is live"
+    );
+    // Drain Peer C's live chunk triggered by the HTTP/1.1 browser's commit.
+    let h1_pushed = read_body_chunk_timeout(&mut live_body, Duration::from_secs(2))
+        .await
+        .expect("Peer C receives live update from HTTP/1.1 user");
+    assert!(h1_pushed.contains("title=Concurrent Http1"));
+
     // 1. Cross-origin CSRF attack on POST /rooms/update-title -> 403 Forbidden!
     let evil_post = Request::builder()
         .method(Method::POST)
@@ -1131,13 +1187,13 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         .header(ORIGIN, "https://evil.example")
         .header("sec-fetch-site", "cross-site")
         .header(CONTENT_TYPE, CONTENT_TYPE_FORM_URLENCODED)
-        .header("x-nve-live-session", "peer-c-h2")
+        .header(http::header::COOKIE, &live_cookie)
         .body(Full::new(Bytes::from_static(b"title=Hacked")))
         .expect("evil post");
     let evil_resp = h2_tx.send_request(evil_post).await.expect("send evil post");
     assert_eq!(evil_resp.status(), StatusCode::FORBIDDEN);
 
-    // 2. Valid same-origin POST -> 204 No Content + live <slot> delta + CRDT & NVE2 convergence!
+    // 2. Valid same-origin POST with real browser Cookie -> 204 No Content + live <slot> delta!
     let ok_post = Request::builder()
         .method(Method::POST)
         .uri("http://localhost/rooms/update-title")
@@ -1145,7 +1201,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         .header(ORIGIN, "http://localhost")
         .header("sec-fetch-site", "same-origin")
         .header(CONTENT_TYPE, CONTENT_TYPE_FORM_URLENCODED)
-        .header("x-nve-live-session", "peer-c-h2")
+        .header(http::header::COOKIE, &live_cookie)
         .body(Full::new(Bytes::from_static(b"title=From+ZeroJS+H2")))
         .expect("ok post");
     let ok_resp = h2_tx.send_request(ok_post).await.expect("send ok post");
@@ -1272,9 +1328,9 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
     let _ = read_body_chunk_timeout(&mut live_body, Duration::from_millis(150)).await;
 
     // =========================================================================
-    // Compaction Cap -> NVE_STREAM_END_TRAILER + 303 See Other
+    // Compaction Cap -> NVE_STREAM_END_TRAILER + 303 See Other + RAII cleanup
     // =========================================================================
-    // Drive remaining POST updates until max_live_updates (4) closes Peer C's HTTP/2 stream!
+    // Drive remaining POST updates until max_live_updates closes Peer C's HTTP/2 stream!
     let mut saw_trailer = false;
     for i in 1..=6usize {
         let body_str = format!("title=Compact+Step+{i}");
@@ -1285,7 +1341,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
             .header(ORIGIN, "http://localhost")
             .header("sec-fetch-site", "same-origin")
             .header(CONTENT_TYPE, CONTENT_TYPE_FORM_URLENCODED)
-            .header("x-nve-live-session", "peer-c-h2")
+            .header(http::header::COOKIE, &live_cookie)
             .body(Full::new(Bytes::from(body_str)))
             .expect("compact post");
         let resp = h2_tx.send_request(req).await.expect("send compact post");
@@ -1308,6 +1364,18 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         saw_trailer,
         "crossing max_live_updates must close Peer C's HTTP/2 stream with NVE_STREAM_END_TRAILER"
     );
+    drop(live_body);
+
+    // Wait briefly for the RAII `LiveSessionGuard` to unregister Peer C's compacted stream (0 leaks!).
+    let cleanup_deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < cleanup_deadline && !live_service.live_sessions().is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        live_service.live_sessions().len(),
+        0,
+        "compacted HTTP/2 stream must auto-unregister from LiveSessionRegistry via RAII Drop guard"
+    );
 
     // Next POST MUST return 303 See Other (never 204 after compaction!).
     let post_after = Request::builder()
@@ -1317,7 +1385,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         .header(ORIGIN, "http://localhost")
         .header("sec-fetch-site", "same-origin")
         .header(CONTENT_TYPE, CONTENT_TYPE_FORM_URLENCODED)
-        .header("x-nve-live-session", "peer-c-h2")
+        .header(http::header::COOKIE, &live_cookie)
         .body(Full::new(Bytes::from_static(b"title=After+Compaction")))
         .expect("post after");
     let resp_after = h2_tx.send_request(post_after).await.expect("send post after");
@@ -1331,50 +1399,7 @@ async fn three_tier_heterogeneous_room_e2e_quic_nve2_and_http2_dsd() {
         Some("/rooms/live")
     );
 
-    // =========================================================================
-    // HTTP/1.1 Degradation -> Closed PRG Shell + 303 See Other
-    // =========================================================================
-    let h1_tcp = TcpStream::connect(h1_addr).await.expect("connect h1");
-    let (mut h1_tx, h1_conn) = hyper::client::conn::http1::handshake(TokioIo::new(h1_tcp))
-        .await
-        .expect("h1 handshake");
-    tokio::spawn(async move {
-        let _ = h1_conn.await;
-    });
-
-    let get_h1 = Request::builder()
-        .method(Method::GET)
-        .uri("/rooms/live")
-        .version(http::Version::HTTP_11)
-        .header("x-nve-live-session", "peer-c-h1")
-        .body(Full::new(Bytes::new()))
-        .expect("h1 get");
-    let h1_resp = h1_tx.send_request(get_h1).await.expect("send h1 get");
-    assert_eq!(h1_resp.status(), StatusCode::OK);
-    let h1_bytes = h1_resp
-        .into_body()
-        .collect()
-        .await
-        .expect("collect h1")
-        .to_bytes();
-    let h1_html = String::from_utf8_lossy(&h1_bytes);
-    assert!(h1_html.contains("data-nve-stream-host=\"prg-fallback\""));
-    assert!(!h1_html.contains("name=\"nve-sink\""));
-    assert!(h1_html.ends_with(NVE_STREAM_END_TRAILER));
-
-    let post_h1 = Request::builder()
-        .method(Method::POST)
-        .uri("/rooms/update-title")
-        .version(http::Version::HTTP_11)
-        .header(ORIGIN, "http://localhost")
-        .header("sec-fetch-site", "same-origin")
-        .header(CONTENT_TYPE, CONTENT_TYPE_FORM_URLENCODED)
-        .header("x-nve-live-session", "peer-c-h1")
-        .body(Full::new(Bytes::from_static(b"title=Http1+PRG")))
-        .expect("h1 post");
-    let post_h1_resp = h1_tx.send_request(post_h1).await.expect("send h1 post");
-    assert_eq!(post_h1_resp.status(), StatusCode::SEE_OTHER);
-
+    let _ = http_shutdown.send(());
     peer_b.shutdown();
     drop(peer_d);
     sync_wire.shutdown();

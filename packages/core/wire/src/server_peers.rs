@@ -5,7 +5,7 @@
 
 use std::any::Any;
 use std::net::SocketAddr;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -35,6 +35,18 @@ use crate::server_state::{
 };
 use crate::tls::{NVE_WIRE_QUIC_ALPN_BYTES, WEBTRANSPORT_ALPN};
 
+/// Upper bound on every pre-authenticated handshake step (TLS, WS/WT upgrade, async auth, `Hello`).
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[inline]
+fn clamp_reject_status(status: u16) -> ws_http::StatusCode {
+    if (400..600).contains(&status) {
+        ws_http::StatusCode::from_u16(status).unwrap_or(ws_http::StatusCode::FORBIDDEN)
+    } else {
+        ws_http::StatusCode::FORBIDDEN
+    }
+}
+
 fn negotiated_alpn(conn: &quinn::Connection) -> Option<Vec<u8>> {
     let data = conn.handshake_data()?;
     if let Ok(hd) = data.downcast::<web_transport_quinn::crypto::HandshakeData>() {
@@ -49,30 +61,89 @@ pub(crate) async fn handle_quic_or_wt_connection(
 ) {
     let alpn = negotiated_alpn(&conn);
     if alpn.as_deref() == Some(WEBTRANSPORT_ALPN) {
-        let Ok(request) = web_transport_quinn::Request::accept(conn).await else {
+        let Ok(Ok(request)) =
+            tokio::time::timeout(HANDSHAKE_TIMEOUT, web_transport_quinn::Request::accept(conn))
+                .await
+        else {
             return;
         };
-        let Ok(session) = request.ok().await else {
+        let (upgrade_ctx, upgrade_authed) = if let Some(policy) = state.ws_upgrade_policy.clone() {
+            let uri = request.url.as_str().to_owned();
+            match policy.check_upgrade(&uri, &request.headers) {
+                WsUpgradeDecision::Reject { status, .. } => {
+                    state.rejected_handshakes.fetch_add(1, Ordering::Relaxed);
+                    let _ = tokio::time::timeout(
+                        REJECT_LINGER,
+                        request.reject(clamp_reject_status(status)),
+                    )
+                    .await;
+                    return;
+                }
+                WsUpgradeDecision::Accept(sync_ctx) => {
+                    match tokio::time::timeout(
+                        HANDSHAKE_TIMEOUT,
+                        policy.verify_async(&uri, &request.headers, sync_ctx),
+                    )
+                    .await
+                    {
+                        Ok(Ok(final_ctx)) => (final_ctx, true),
+                        Ok(Err((reason, _))) => {
+                            state.rejected_handshakes.fetch_add(1, Ordering::Relaxed);
+                            let code = if reason == NveWireRejectReason::Unauthorized {
+                                ws_http::StatusCode::UNAUTHORIZED
+                            } else {
+                                ws_http::StatusCode::FORBIDDEN
+                            };
+                            let _ = tokio::time::timeout(REJECT_LINGER, request.reject(code)).await;
+                            return;
+                        }
+                        Err(_) => {
+                            state.rejected_handshakes.fetch_add(1, Ordering::Relaxed);
+                            let _ = tokio::time::timeout(
+                                REJECT_LINGER,
+                                request.reject(ws_http::StatusCode::REQUEST_TIMEOUT),
+                            )
+                            .await;
+                            return;
+                        }
+                    }
+                }
+            }
+        } else {
+            (None, false)
+        };
+        let Ok(Ok(session)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, request.ok()).await else {
             return;
         };
         let sink = PeerDatagramSink::WebTransport(Arc::new(session.clone()));
-        serve_quic_peer(session, NveWireTransportKind::WebTransport, sink, state).await;
+        serve_quic_peer(
+            session,
+            NveWireTransportKind::WebTransport,
+            sink,
+            upgrade_ctx,
+            upgrade_authed,
+            state,
+        )
+        .await;
     } else if alpn.as_deref() == Some(NVE_WIRE_QUIC_ALPN_BYTES) {
         let sink = PeerDatagramSink::Quic(conn.clone());
-        serve_quic_peer(conn, NveWireTransportKind::Quic, sink, state).await;
+        serve_quic_peer(conn, NveWireTransportKind::Quic, sink, None, false, state).await;
     } else {
         conn.close(1u32.into(), b"unsupported ALPN");
     }
 }
 
-/// Reads and verifies the client `Hello`, writing a `Reject` on failure.
+/// Reads and verifies the client `Hello` within [`HANDSHAKE_TIMEOUT`], writing a `Reject` on failure.
 async fn accept_hello<R: FrameReader, W: FrameWriter>(
     reader: &mut R,
     writer: &mut W,
     state: &SharedServerState,
     ws_upgrade_authenticated: bool,
 ) -> Option<NveWireHello> {
-    let first = reader.read_frame(state.max_frame_bytes).await.ok()??;
+    let first = tokio::time::timeout(HANDSHAKE_TIMEOUT, reader.read_frame(state.max_frame_bytes))
+        .await
+        .ok()?
+        .ok()??;
     let verdict = if first.kind != NveWireKind::Hello {
         Err((NveWireRejectReason::Unauthorized, "expected Hello"))
     } else {
@@ -83,17 +154,19 @@ async fn accept_hello<R: FrameReader, W: FrameWriter>(
     match verdict {
         Ok(hello) => Some(hello),
         Err((reason, msg)) => {
-            let _ = writer
-                .write_frame(SharedServerState::make_reject(reason, msg))
-                .await;
-            writer.finish().await;
+            let _ = tokio::time::timeout(
+                REJECT_LINGER,
+                writer.write_frame(SharedServerState::make_reject(reason, msg)),
+            )
+            .await;
+            let _ = tokio::time::timeout(REJECT_LINGER, writer.finish()).await;
             None
         }
     }
 }
 
-/// Registers the peer, writes `HelloAck`, emits `PeerConnected` (strictly BEFORE any frames),
-/// and emits a synthetic `KeyframeRequest` if `latest_keyframe` was invalidated by deltas.
+/// Reserves a unique non-zero `session_id`, writes `HelloAck`, emits `PeerConnected`, and ONLY
+/// THEN activates the peer in the broadcast table (guaranteeing no `Frame` precedes `PeerConnected`).
 async fn admit_peer<W: FrameWriter>(
     writer: &mut W,
     hello: NveWireHello,
@@ -102,24 +175,29 @@ async fn admit_peer<W: FrameWriter>(
     upgrade_context: Option<Arc<dyn Any + Send + Sync>>,
     state: &SharedServerState,
 ) -> Option<RegisteredPeer> {
-    let peer = state.register_peer(transport, datagram_sink);
-    if writer
-        .write_frame(state.make_hello_ack(peer.session_id, transport))
-        .await
-        .is_err()
-    {
-        state.unregister_peer(peer.session_id);
+    let session_id = state.reserve_session_id();
+    let ack_ok = matches!(
+        tokio::time::timeout(
+            HANDSHAKE_TIMEOUT,
+            writer.write_frame(state.make_hello_ack(session_id, transport)),
+        )
+        .await,
+        Ok(Ok(()))
+    );
+    if !ack_ok {
+        state.release_reserved_session(session_id);
         return None;
     }
     state
         .emit_peer_connected(
-            peer.session_id,
+            session_id,
             transport,
             hello.bearer_token,
             hello.capabilities,
             upgrade_context,
         )
         .await;
+    let peer = state.activate_peer(session_id, transport, datagram_sink);
     if peer.emit_join_kf_req {
         state.forward_inbound_sync(
             peer.session_id,
@@ -140,6 +218,7 @@ async fn recv_latest_presence(slot: &Option<Arc<LatestBytesSlot>>) -> Bytes {
 /// Stream-0 writer: biased priority across (1) lossless `Rpc | Push` (when no stream 1),
 /// (2) bounded reliable frames (`SceneKeyframe`, `CommandDelta`, `StateSync`, `Control`), and
 /// (3) 1-slot coalesced WSS presence mailbox (never starving reliable frames).
+#[allow(clippy::too_many_arguments)]
 async fn run_peer_writer<W: FrameWriter>(
     mut writer: W,
     mut reliable_rx: mpsc::Receiver<Bytes>,
@@ -147,6 +226,7 @@ async fn run_peer_writer<W: FrameWriter>(
     latest_presence: Option<Arc<LatestBytesSlot>>,
     slow_peer_timeout: Duration,
     state: Arc<SharedServerState>,
+    evicted: Arc<AtomicBool>,
     writer_failed: Arc<Notify>,
 ) {
     loop {
@@ -166,7 +246,9 @@ async fn run_peer_writer<W: FrameWriter>(
                 break;
             }
             Err(_) => {
-                state.slow_peers_evicted.fetch_add(1, Ordering::Relaxed);
+                if !evicted.swap(true, Ordering::AcqRel) {
+                    state.slow_peers_evicted.fetch_add(1, Ordering::Relaxed);
+                }
                 writer_failed.notify_one();
                 break;
             }
@@ -237,19 +319,31 @@ async fn serve_quic_peer<Q: QuicConn>(
     conn: Q,
     transport: NveWireTransportKind,
     datagram_sink: PeerDatagramSink,
+    upgrade_context: Option<Arc<dyn Any + Send + Sync>>,
+    upgrade_authenticated: bool,
     state: Arc<SharedServerState>,
 ) {
-    let Ok((send, recv)) = conn.accept_bi().await else {
+    let Ok(Ok((send, recv))) = tokio::time::timeout(HANDSHAKE_TIMEOUT, conn.accept_bi()).await
+    else {
         return;
     };
     let mut writer = StreamWriter(send);
     let mut reader = StreamReader(recv);
-    let Some(hello) = accept_hello(&mut reader, &mut writer, &state, false).await else {
+    let Some(hello) = accept_hello(&mut reader, &mut writer, &state, upgrade_authenticated).await
+    else {
         let _ = tokio::time::timeout(REJECT_LINGER, conn.closed()).await;
         return;
     };
     let dedicated = hello.capabilities & SERVER_CAPABILITIES & NVE_WIRE_CAP_DEDICATED_RPC_STREAM != 0;
-    let Some(peer) = admit_peer(&mut writer, hello, transport, datagram_sink, None, &state).await
+    let Some(peer) = admit_peer(
+        &mut writer,
+        hello,
+        transport,
+        datagram_sink,
+        upgrade_context,
+        &state,
+    )
+    .await
     else {
         return;
     };
@@ -277,6 +371,7 @@ async fn serve_quic_peer<Q: QuicConn>(
         None,
         state.slow_peer_timeout,
         Arc::clone(&state),
+        peer.evicted,
         Arc::clone(&writer_failed),
     )));
 
@@ -347,8 +442,7 @@ impl Callback for UpgradePolicyCallback {
                 self.state
                     .rejected_handshakes
                     .fetch_add(1, Ordering::Relaxed);
-                let code = ws_http::StatusCode::from_u16(status)
-                    .unwrap_or(ws_http::StatusCode::FORBIDDEN);
+                let code = clamp_reject_status(status);
                 let mut err = ErrorResponse::new(Some(reason));
                 *err.status_mut() = code;
                 Err(err)
@@ -365,7 +459,10 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let Some(policy) = state.ws_upgrade_policy.clone() else {
-        let ws = tokio_tungstenite::accept_async(stream).await.ok()?;
+        let ws = tokio::time::timeout(HANDSHAKE_TIMEOUT, tokio_tungstenite::accept_async(stream))
+            .await
+            .ok()?
+            .ok()?;
         return Some((ws, None, false));
     };
 
@@ -375,18 +472,35 @@ where
         state: Arc::clone(state),
         captured: Arc::clone(&captured),
     };
-    let ws = tokio_tungstenite::accept_hdr_async(stream, cb).await.ok()?;
+    let ws = tokio::time::timeout(
+        HANDSHAKE_TIMEOUT,
+        tokio_tungstenite::accept_hdr_async(stream, cb),
+    )
+    .await
+    .ok()?
+    .ok()?;
     let cap = captured.lock().unwrap_or_else(|e| e.into_inner()).take()?;
-    match policy.verify_async(&cap.uri, &cap.headers, cap.sync_ctx).await {
-        Ok(final_ctx) => Some((ws, final_ctx, true)),
-        Err((reason, detail)) => {
+    match tokio::time::timeout(
+        HANDSHAKE_TIMEOUT,
+        policy.verify_async(&cap.uri, &cap.headers, cap.sync_ctx),
+    )
+    .await
+    {
+        Ok(Ok(final_ctx)) => Some((ws, final_ctx, true)),
+        Ok(Err((reason, detail))) => {
             state.rejected_handshakes.fetch_add(1, Ordering::Relaxed);
             let (sink, _stream) = ws.split();
             let mut writer = WsWriter(sink);
-            let _ = writer
-                .write_frame(SharedServerState::make_reject(reason, &detail))
-                .await;
-            writer.finish().await;
+            let _ = tokio::time::timeout(
+                REJECT_LINGER,
+                writer.write_frame(SharedServerState::make_reject(reason, &detail)),
+            )
+            .await;
+            let _ = tokio::time::timeout(REJECT_LINGER, writer.finish()).await;
+            None
+        }
+        Err(_) => {
+            state.rejected_handshakes.fetch_add(1, Ordering::Relaxed);
             None
         }
     }
@@ -401,12 +515,15 @@ pub(crate) async fn handle_tcp_ws_connection(
 ) {
     let _ = stream.set_nodelay(true);
     let mut peek_byte = [0u8; 1];
-    let Ok(1) = stream.peek(&mut peek_byte).await else {
+    let Ok(Ok(1)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, stream.peek(&mut peek_byte)).await
+    else {
         return;
     };
 
     if peek_byte[0] == 0x16 {
-        let Ok(tls_stream) = tls_acceptor.accept(stream).await else {
+        let Ok(Ok(tls_stream)) =
+            tokio::time::timeout(HANDSHAKE_TIMEOUT, tls_acceptor.accept(stream)).await
+        else {
             return;
         };
         let Some((ws, upgrade_ctx, ws_authed)) = accept_ws_stream(tls_stream, &state).await else {
@@ -459,6 +576,7 @@ async fn serve_ws_peer<S>(
         peer.latest_presence,
         state.slow_peer_timeout,
         Arc::clone(&state),
+        peer.evicted,
         Arc::clone(&writer_failed),
     ));
     tokio::select! {

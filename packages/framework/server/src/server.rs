@@ -12,7 +12,7 @@ use nve_rpc::{
     CONTENT_TYPE_FORM_URLENCODED,
 };
 
-use crate::auth::AuthResolver;
+use crate::auth::{extract_bearer_token_strict, AuthResolver};
 use crate::config::{normalize_prefix, strip_rpc_prefix, FormRoute, ServerConfig};
 use crate::csrf::CsrfPolicy;
 use crate::prepared::PreparedKind;
@@ -405,20 +405,8 @@ where
                 principal,
                 headers,
             } => {
-                let Some(route) = self.inner.config.form_routes.get(route_idx) else {
-                    return protocol_error_response(
-                        RpcStatus::Internal,
-                        "invalid prepared form route index",
-                    );
-                };
                 let outcome = self
-                    .execute_form_entry(
-                        entry_idx,
-                        principal,
-                        headers,
-                        body,
-                        route.success_redirect(),
-                    )
+                    .execute_prepared_form_fields(entry_idx, route_idx, principal, headers, body)
                     .await;
                 form_outcome_to_response(outcome)
             }
@@ -449,6 +437,76 @@ where
             Err(err) => return self.preflight_error_response(err),
         };
         self.execute_prepared(prepared, body).await
+    }
+
+    /// Authenticates HTTP request headers via this server's [`AuthResolver`], stripping `Cookie`
+    /// when a valid `Authorization: Bearer` header is present and failing closed on duplicate
+    /// `Authorization` headers.
+    pub async fn authenticate_headers(&self, headers: &HeaderMap) -> Result<U, PreflightError> {
+        let has_bearer = match extract_bearer_token_strict(headers) {
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+            Err(msg) => return Err(PreflightError::protocol(RpcStatus::PermissionDenied, msg)),
+        };
+        if has_bearer && headers.contains_key(COOKIE) {
+            let mut stripped = headers.clone();
+            stripped.remove(COOKIE);
+            return self.resolve_principal(&stripped).await;
+        }
+        self.resolve_principal(headers).await
+    }
+
+    /// Executes a [`PreparedRequest`] previously validated by [`Self::preflight_request`] for a
+    /// registered [`FormRoute`], returning the typed [`FormOutcome`].
+    pub async fn execute_prepared_form(
+        &self,
+        prepared: PreparedRequest<U>,
+        body: Bytes,
+    ) -> FormOutcome {
+        if prepared.server_id != self.inner.server_id {
+            return FormOutcome::ProtocolError(Box::new(protocol_error_response(
+                RpcStatus::Internal,
+                "PreparedRequest does not belong to this Server instance",
+            )));
+        }
+        if body.len() > self.inner.config.max_body_bytes {
+            return FormOutcome::ProtocolError(Box::new(protocol_error_response(
+                RpcStatus::PayloadTooLarge,
+                "form body exceeds configured max_body_bytes",
+            )));
+        }
+        let PreparedKind::Form {
+            entry_idx,
+            route_idx,
+            principal,
+            headers,
+        } = prepared.kind
+        else {
+            return FormOutcome::ProtocolError(Box::new(protocol_error_response(
+                RpcStatus::Internal,
+                "PreparedRequest is not a FormRoute",
+            )));
+        };
+        self.execute_prepared_form_fields(entry_idx, route_idx, principal, headers, body)
+            .await
+    }
+
+    async fn execute_prepared_form_fields(
+        &self,
+        entry_idx: usize,
+        route_idx: usize,
+        principal: U,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> FormOutcome {
+        let Some(route) = self.inner.config.form_routes.get(route_idx) else {
+            return FormOutcome::ProtocolError(Box::new(protocol_error_response(
+                RpcStatus::Internal,
+                "invalid prepared form route index",
+            )));
+        };
+        self.execute_form_entry(entry_idx, principal, headers, body, route.success_redirect())
+            .await
     }
 
     /// Executes a progressive 0-JS HTML `<form method="post">` submission for a validated
@@ -539,10 +597,7 @@ where
                 "form body is not valid UTF-8",
             )));
         };
-        let form = match FormPairs::from_urlencoded_limited(
-            body_str,
-            self.inner.config.max_form_fields,
-        ) {
+        let form = match FormPairs::from_urlencoded_limited(body_str, self.inner.config.max_form_fields) {
             Ok(f) => f,
             Err(msg) => {
                 return FormOutcome::ProtocolError(Box::new(protocol_error_response(
@@ -558,12 +613,7 @@ where
                 "invalid prepared form entry index",
             )));
         };
-        let cx = Cx::new(
-            self.inner.state.clone(),
-            principal,
-            headers,
-            TagCollector::active(),
-        );
+        let cx = Cx::new(self.inner.state.clone(), principal, headers, TagCollector::active());
         let Some(fut) = entry.call_form(cx, form) else {
             return FormOutcome::ProtocolError(Box::new(protocol_error_response(
                 RpcStatus::UnsupportedMediaType,
