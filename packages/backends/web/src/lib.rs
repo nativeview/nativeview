@@ -26,6 +26,9 @@ mod hydrate_native_parse;
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 mod hydrate_wasm;
 pub mod input_attrs;
+pub mod inspector;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod inspector_dom;
 pub mod key_events;
 pub mod layout_ext_css;
 pub mod media_css;
@@ -111,6 +114,10 @@ pub use html::{
 };
 #[cfg(feature = "hydrate")]
 pub use hydrate::{HydrationMismatch, HydrationReport};
+pub use inspector::{
+    InspectorFlags, InspectorHeatTracker, NodeHeat, SceneDirtyKind, WebInspectorState,
+    DEFAULT_FLASH_TTL, MAX_FLASH_RECTS,
+};
 pub use key_events::{
     is_text_like_input_type, parse_dom_node_id, ArrowAxes, InterceptorId, WebKeyDisposition,
     WebKeyEventInfo, ARROW_OWNER_SELECTOR,
@@ -209,6 +216,7 @@ pub struct WebBackend {
     pub(crate) overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager,
     #[cfg(target_arch = "wasm32")]
     pub(crate) overlay_anchor_targets: HashMap<NodeId, NodeId>,
+    pub(crate) inspector: Option<Box<WebInspectorState>>,
 }
 
 impl Default for WebBackend {
@@ -268,6 +276,7 @@ impl WebBackend {
             overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager::default(),
             #[cfg(target_arch = "wasm32")]
             overlay_anchor_targets: HashMap::default(),
+            inspector: None,
         }
     }
 
@@ -484,6 +493,11 @@ impl StoreBackend for WebBackend {
         #[cfg(feature = "hydrate")]
         self.finish_hydration(store, hydration);
 
+        if self.inspector.is_some() {
+            let commit_us = stats.mount_us.max(stats.layout_us);
+            self.record_inspector_commit(store, changes, stats.mutation_count, commit_us);
+        }
+
         Ok(stats)
     }
 
@@ -509,5 +523,8 @@ impl StoreBackend for WebBackend {
         self.sync_dom_listeners();
         #[cfg(target_arch = "wasm32")]
         self.clear_live_dom();
+        if let Some(insp) = self.inspector.as_deref_mut() {
+            insp.heat.clear();
+        }
     }
 }

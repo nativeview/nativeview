@@ -5,7 +5,8 @@
 use std::collections::HashSet;
 
 use nve_layout::{
-    is_subtree_closed_overlay, resolve_node_sc_state, StackingStyleSource, StoreLayoutEngine,
+    is_subtree_closed_overlay, resolve_node_sc_state, InspectorHeatTracker, StackingStyleSource,
+    StoreLayoutEngine,
 };
 use nve_store::{ChangeSet, NodeId, NveTable, ResourceId, TableStorage};
 use nve_tables::tables::{Image, Interaction, Position, Visual};
@@ -70,7 +71,7 @@ impl CompositorScene {
             }
         }
         if resized {
-            self.reemit_dirty_nodes_with_inheritance(env);
+            self.reemit_dirty_nodes_with_inheritance(env, None);
         }
         moved
     }
@@ -80,6 +81,7 @@ impl CompositorScene {
         &mut self,
         env: &SceneSyncEnv<'_, L>,
         nodes: &[NodeId],
+        mut inspector_heat: Option<&mut InspectorHeatTracker>,
     ) {
         if !self.initialized || nodes.is_empty() {
             return;
@@ -93,12 +95,19 @@ impl CompositorScene {
         if self.has_display_none_transition(env) {
             self.stats.last_dirty_kind = Some(SceneDirtyKind::LayoutOrTree);
             self.stats.layout_tree_syncs += 1;
-            self.sync_full_tree(env, &ChangeSet::default(), &[], false, true);
+            self.sync_full_tree(
+                env,
+                &ChangeSet::default(),
+                &[],
+                false,
+                true,
+                inspector_heat.as_deref_mut(),
+            );
             return;
         }
         self.stats.last_dirty_kind = Some(SceneDirtyKind::PaintOnly);
         self.stats.paint_incremental_paths += 1;
-        self.reemit_dirty_nodes_with_inheritance(env);
+        self.reemit_dirty_nodes_with_inheritance(env, inspector_heat);
     }
 
     /// Returns `true` if any queued dirty node changed its box inclusion state (`display: none`,
@@ -137,6 +146,7 @@ impl CompositorScene {
         env: &SceneSyncEnv<'_, L>,
         changes: &ChangeSet,
         plugin_dirty_nodes: &[NodeId],
+        mut inspector_heat: Option<&mut InspectorHeatTracker>,
     ) {
         self.begin_dirty_queue();
 
@@ -219,15 +229,27 @@ impl CompositorScene {
         if self.has_display_none_transition(env) {
             self.stats.last_dirty_kind = Some(SceneDirtyKind::LayoutOrTree);
             self.stats.layout_tree_syncs += 1;
-            self.sync_full_tree(env, changes, plugin_dirty_nodes, false, true);
+            self.sync_full_tree(
+                env,
+                changes,
+                plugin_dirty_nodes,
+                false,
+                true,
+                inspector_heat.as_deref_mut(),
+            );
             return;
         }
 
         self.stats.paint_incremental_paths += 1;
         if self.try_update_plugin_epochs_in_place(env, changes) {
+            if let Some(heat) = inspector_heat.as_deref_mut() {
+                for &id in &self.dirty_nodes_scratch {
+                    heat.record_paint_reemit(id, SceneDirtyKind::PaintOnly);
+                }
+            }
             return;
         }
-        self.reemit_dirty_nodes_with_inheritance(env);
+        self.reemit_dirty_nodes_with_inheritance(env, inspector_heat);
     }
 
     /// Resolves inherited `(effective_hidden, parent_text)` for `id`, folding through any
@@ -284,6 +306,7 @@ impl CompositorScene {
     pub(super) fn reemit_dirty_nodes_with_inheritance<L: StoreLayoutEngine>(
         &mut self,
         env: &SceneSyncEnv<'_, L>,
+        mut inspector_heat: Option<&mut InspectorHeatTracker>,
     ) {
         self.begin_resort_scopes();
         let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
@@ -396,6 +419,9 @@ impl CompositorScene {
                 &mut meta,
             );
             self.stats.chunks_emitted += 1;
+            if let Some(heat) = inspector_heat.as_deref_mut() {
+                heat.record_paint_reemit(id, SceneDirtyKind::PaintOnly);
+            }
             self.chunks[cidx.index()] = meta;
             self.mark_dirty_done(id);
 

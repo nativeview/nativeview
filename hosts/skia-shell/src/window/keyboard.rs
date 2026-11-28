@@ -228,6 +228,27 @@ impl<A: DesktopApp> DesktopSession<A> {
         let shift = modifiers.shift_key();
         let alt = modifiers.alt_key();
 
+        let is_inspector_toggle = (matches!(key, Key::Named(NamedKey::F12)) && !meta && !ctrl && !alt)
+            || ((meta || ctrl)
+                && shift
+                && !alt
+                && matches!(key, Key::Character(s) if s.eq_ignore_ascii_case("i")));
+        if is_inspector_toggle {
+            let _ = self.toggle_inspector();
+            return Ok(true);
+        }
+        if matches!(key, Key::Named(NamedKey::Escape))
+            && self
+                .inspector_flags()
+                .contains(nve_backend_skia::InspectorFlags::PICKER_MODE)
+        {
+            let next = self
+                .inspector_flags()
+                .without(nve_backend_skia::InspectorFlags::PICKER_MODE);
+            self.set_inspector_flags(next);
+            return Ok(true);
+        }
+
         if matches!(key, Key::Named(NamedKey::Tab)) && !meta && !ctrl && !alt
             && self.handle_tab_focus(shift)?
         {

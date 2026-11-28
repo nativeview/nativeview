@@ -54,6 +54,7 @@ Options:
   --height <px>             Logical window/viewport height (default: 780)
   --scale <factor>          HiDPI scale factor for headless rendering (default: 1.0)
   --layout <taffy|yoga>     Layout engine (default: taffy; yoga requires `--features yoga`)
+  --inspector               Start with the live Visual Layout & Recomposition Inspector enabled
   --no-hud                  Hide the top-left hot-reload HUD banner
   -h, --help                Show this help message";
 
@@ -189,6 +190,9 @@ where
                     .ok_or_else(|| "--layout requires one of: taffy, yoga".to_string())?;
                 options.layout_engine = LayoutEngineChoice::parse(&raw)?;
             }
+            "--inspector" => {
+                options.inspector = true;
+            }
             "--no-hud" => {
                 options.show_hud = false;
             }
@@ -284,6 +288,7 @@ mod tests {
             "640",
             "--scale",
             "2.0",
+            "--inspector",
             "--no-hud",
         ]))
         .unwrap()
@@ -302,6 +307,7 @@ mod tests {
         assert_eq!(cfg.options.width, 960.0);
         assert_eq!(cfg.options.height, 640.0);
         assert_eq!(cfg.options.scale_factor, 2.0);
+        assert!(cfg.options.inspector);
         assert!(!cfg.options.show_hud);
     }
 

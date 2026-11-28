@@ -337,8 +337,11 @@ impl KitchenSinkState {
 /// Shared synchronized store bridging `KitchenSinkModule` and the Dioxus `KitchenSinkApp` tree.
 pub type SharedKitchenSinkStore = Arc<Mutex<KitchenSinkState>>;
 
+pub type SharedHostServices = Arc<nve_host_services::FfiHostServices>;
+
 thread_local! {
     static PENDING_STORE: RefCell<Option<SharedKitchenSinkStore>> = const { RefCell::new(None) };
+    static PENDING_HOST_SERVICES: RefCell<Option<SharedHostServices>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn set_pending_store(store: Option<SharedKitchenSinkStore>) {
@@ -349,6 +352,16 @@ pub(crate) fn take_or_default_store() -> SharedKitchenSinkStore {
     PENDING_STORE
         .with(|slot| slot.borrow_mut().take())
         .unwrap_or_else(|| Arc::new(Mutex::new(KitchenSinkState::default())))
+}
+
+pub(crate) fn set_pending_host_services(host: Option<SharedHostServices>) {
+    PENDING_HOST_SERVICES.with(|slot| *slot.borrow_mut() = host);
+}
+
+pub(crate) fn take_or_default_host_services() -> SharedHostServices {
+    PENDING_HOST_SERVICES
+        .with(|slot| slot.borrow_mut().take())
+        .unwrap_or_else(|| Arc::new(nve_host_services::FfiHostServices::new()))
 }
 
 fn push_str(out: &mut Vec<u8>, s: &str) {

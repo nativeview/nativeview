@@ -5,6 +5,7 @@ pub(crate) mod clip;
 pub(crate) mod dispatch;
 mod gradient;
 mod hud;
+mod inspector;
 mod pixel_buffer;
 pub mod shadow;
 mod shadow_transformed;
@@ -12,6 +13,7 @@ pub(crate) mod text_blend;
 pub(crate) mod transform;
 
 pub use hud::draw_hud_banner;
+pub use inspector::draw_inspector_overlays;
 
 use nve_abi::{ColorRgba, EventBatchBuf};
 use nve_engine::LayoutRect;

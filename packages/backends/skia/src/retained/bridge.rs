@@ -60,6 +60,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         plugin_base_epoch_changed: bool,
     ) -> SceneDirtyKind {
         let env = sync_env!(self, store);
+        let heat = self.inspector.as_deref_mut().map(|i| &mut i.heat);
         self.scene.sync_commit(
             &env,
             changes,
@@ -67,6 +68,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             viewport_dirty,
             plugin_dirty_nodes,
             plugin_base_epoch_changed,
+            heat,
         )
     }
 
@@ -122,7 +124,8 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             return;
         }
         let env = sync_env!(self, store);
-        self.scene.update_dirty_paint_nodes(&env, nodes);
+        let heat = self.inspector.as_deref_mut().map(|i| &mut i.heat);
+        self.scene.update_dirty_paint_nodes(&env, nodes, heat);
     }
 
     pub(crate) fn sync_full_scene(&mut self, store: &NodeStore) {

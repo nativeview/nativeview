@@ -3,8 +3,8 @@
 
 use nve_backend_headless::HeadlessBackend;
 use nve_layout::{
-    is_overlay_closed, resolve_node_sc_state, SceneStackingStyleSource, ScopeIdx, ScopeKind,
-    StackingStyleSource, StoreLayoutEngine,
+    is_overlay_closed, resolve_node_sc_state, InspectorHeatTracker, SceneStackingStyleSource,
+    ScopeIdx, ScopeKind, StackingStyleSource, StoreLayoutEngine,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::snapshots::VisualSnapshot;
@@ -316,6 +316,7 @@ impl CompositorScene {
         plugin_dirty_nodes: &[NodeId],
         force_reemit: bool,
         include_dirty_scratch: bool,
+        mut inspector_heat: Option<&mut InspectorHeatTracker>,
     ) {
         self.live_epoch = self.live_epoch.wrapping_add(1).max(1);
         let cur_epoch = self.live_epoch;
@@ -531,6 +532,9 @@ impl CompositorScene {
                     &mut meta,
                 );
                 self.stats.chunks_emitted += 1;
+                if let Some(heat) = inspector_heat.as_deref_mut() {
+                    heat.record_paint_reemit(id, SceneDirtyKind::LayoutOrTree);
+                }
             }
             self.chunks[cidx.index()] = meta;
 

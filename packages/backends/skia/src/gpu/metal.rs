@@ -330,6 +330,29 @@ mod imp {
             clear_color: ColorRgba,
             hud_banner: Option<&str>,
         ) -> Result<(), GpuSurfaceError> {
+            unsafe {
+                self.render_to_mtk_view_with_overlays(
+                    mtk_view,
+                    display_list,
+                    scale_factor,
+                    clear_color,
+                    crate::inspector::FrameDebugOverlays::hud(hud_banner),
+                )
+            }
+        }
+
+        /// Renders a [`DisplayList`] with optional post-scene debug overlays directly into `MTKView*`.
+        ///
+        /// # Safety
+        /// `mtk_view` must be a valid, live `MTKView*` pointer on the main thread.
+        pub unsafe fn render_to_mtk_view_with_overlays(
+            &mut self,
+            mtk_view: mtl::Handle,
+            display_list: &DisplayList,
+            scale_factor: f32,
+            clear_color: ColorRgba,
+            overlays: crate::inspector::FrameDebugOverlays<'_>,
+        ) -> Result<(), GpuSurfaceError> {
             if mtk_view.is_null() {
                 return Err(GpuSurfaceError::SurfaceCreationFailed(
                     "MTKView pointer is null".to_string(),
@@ -359,7 +382,11 @@ mod imp {
                 None,
                 Some(&mut self.inner.direct_context),
             );
-            if let Some(banner) = hud_banner {
+            if let Some(inspector) = overlays.inspector {
+                self.renderer
+                    .paint_inspector_overlays(canvas, scale_factor, inspector);
+            }
+            if let Some(banner) = overlays.hud_banner {
                 self.renderer.paint_hud_banner(canvas, scale_factor, banner);
             }
             self.inner

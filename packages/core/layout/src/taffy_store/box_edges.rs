@@ -1,0 +1,114 @@
+//! Opt-in resolved box-edge capture (`ResolvedBoxEdges`) and [`StoreLayoutEngine`] trait impl
+//! for [`TaffyStoreLayout`].
+//!
+//! When disabled (`capture_box_edges == false`, the default), `box_edges` remains empty
+//! (`capacity() == 0`, 0 B allocated).
+
+use std::sync::Arc;
+
+use nve_engine::{LayoutRect, Viewport};
+use nve_store::{ChangeSet, NodeId, NodeStore};
+
+use crate::{ResolvedBoxEdges, SizeConstraints, StoreLayoutEngine, SurfaceMeasure, TextMeasurer};
+
+use super::TaffyStoreLayout;
+
+impl TaffyStoreLayout {
+    /// Enables or disables opt-in capture of exact Taffy resolved `margin`/`border`/`padding`/
+    /// `content_size` into `self.box_edges`.
+    ///
+    /// Turning capture OFF clears and shrinks `box_edges` to `capacity() == 0` (0 B).
+    /// Turning capture ON invalidates Taffy caches and marks layout dirty so the next
+    /// `compute_layout` populates exact edges for every live node.
+    pub fn set_capture_box_edges(&mut self, enabled: bool) {
+        if self.capture_box_edges == enabled {
+            return;
+        }
+        self.capture_box_edges = enabled;
+        if !enabled {
+            self.box_edges.clear();
+            self.box_edges.shrink_to_fit();
+            return;
+        }
+        self.box_edges
+            .resize(self.boxes.len(), ResolvedBoxEdges::default());
+        for c in &mut self.caches {
+            c.clear();
+        }
+        self.layout_dirty = true;
+    }
+
+    #[inline]
+    pub fn capture_box_edges(&self) -> bool {
+        self.capture_box_edges
+    }
+
+    /// Returns the allocated slot capacity of the opt-in `box_edges` buffer (guaranteed `0` when
+    /// capture is disabled).
+    #[inline]
+    pub fn box_edges_capacity(&self) -> usize {
+        self.box_edges.capacity()
+    }
+
+    #[inline]
+    pub fn box_edges_of(&self, id: NodeId) -> Option<ResolvedBoxEdges> {
+        if !self.capture_box_edges {
+            return None;
+        }
+        let idx = id.index();
+        (idx < self.box_edges.len()
+            && idx < self.rect_gen.len()
+            && self.layout_gen != 0
+            && self.rect_gen[idx] == self.layout_gen
+            && self.node_gens[idx] == id.generation())
+        .then(|| self.box_edges[idx])
+    }
+}
+
+impl StoreLayoutEngine for TaffyStoreLayout {
+    fn name(&self) -> &'static str {
+        "taffy"
+    }
+
+    fn sync_changes(&mut self, store: &NodeStore, changes: &ChangeSet) {
+        TaffyStoreLayout::sync_changes(self, store, changes);
+    }
+
+    fn compute_layout(&mut self, store: &NodeStore, root: NodeId, viewport: Viewport) -> bool {
+        TaffyStoreLayout::compute_layout(self, store, root, viewport)
+    }
+
+    fn measure_root(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        constraints: SizeConstraints,
+        ideal: bool,
+    ) -> SurfaceMeasure {
+        TaffyStoreLayout::measure_root(self, store, root, constraints, ideal)
+    }
+
+    fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
+        TaffyStoreLayout::layout_of(self, id)
+    }
+
+    fn set_capture_box_edges(&mut self, enabled: bool) {
+        TaffyStoreLayout::set_capture_box_edges(self, enabled);
+    }
+
+    fn capture_box_edges(&self) -> bool {
+        TaffyStoreLayout::capture_box_edges(self)
+    }
+
+    fn box_edges_of(&self, id: NodeId) -> Option<ResolvedBoxEdges> {
+        TaffyStoreLayout::box_edges_of(self, id)
+    }
+
+    fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) {
+        TaffyStoreLayout::set_text_measurer(self, measurer);
+    }
+
+    fn reset(&mut self) {
+        TaffyStoreLayout::reset(self);
+    }
+}

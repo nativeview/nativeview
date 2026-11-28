@@ -92,7 +92,7 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) surface_id: SurfaceId,
     next_frame_id: FrameId,
     pub(super) viewport: Viewport,
-    pixel_buffer: PixelBuffer,
+    pub(super) pixel_buffer: PixelBuffer,
     clear_color: ColorRgba,
     pub(super) cursor_logical: (f32, f32),
     pub(super) pointer_buttons: u16,
@@ -392,18 +392,13 @@ impl<A: DesktopApp> DesktopSession<A> {
         &mut self,
         swapchain: &mut GpuSwapchain,
     ) -> Result<FrameTelemetry, GpuSurfaceError> {
-        let hud = if self.show_hud {
-            self.status_banner.as_deref()
-        } else {
-            None
-        };
+        self.prepare_inspector_overlays();
+        let hud = self.show_hud.then_some(self.status_banner.as_deref()).flatten();
         let (store, backend) = self.replica.store_and_backend_mut();
-        let (scene, registry, events) = backend.scene_paint_parts_mut();
-        let telemetry = swapchain.execute_scene_with_plugins(
-            scene,
-            self.viewport.scale_factor,
-            self.clear_color,
-            hud,
+        let (scene, inspector, registry, events) = backend.scene_and_inspector_parts_mut();
+        let overlays = nve_backend_skia::FrameDebugOverlays::new(hud, inspector);
+        let telemetry = swapchain.execute_scene_with_debug_overlays(
+            scene, self.viewport.scale_factor, self.clear_color, overlays,
             Some((store, registry, events)),
         )?;
         self.last_telemetry = Some(telemetry.clone());
@@ -529,28 +524,22 @@ impl<A: DesktopApp> DesktopSession<A> {
 
     pub(super) fn rasterize_current(&mut self) {
         let t0 = Instant::now();
+        self.prepare_inspector_overlays();
         #[cfg(feature = "skia")]
         let (painted_via_skia, active_kind, fallback_reason) =
             if let Some(surface) = self.gpu_surface.as_mut() {
                 let pw = self.pixel_buffer.width();
                 let ph = self.pixel_buffer.height();
                 let (store, backend) = self.replica.store_and_backend_mut();
-                let (scene, registry, events) = backend.scene_paint_parts_mut();
+                let (scene, inspector, registry, events) = backend.scene_and_inspector_parts_mut();
+                let overlays = nve_backend_skia::FrameDebugOverlays::inspector(inspector);
                 let ok = surface.resize(pw, ph).is_ok()
-                    && surface
-                        .render_scene_cached_with_plugins(
-                            scene,
-                            self.viewport.scale_factor,
-                            self.clear_color,
-                            Some((store, registry, events)),
-                        )
-                        .is_ok()
+                    && surface.render_scene_cached_with_overlays(
+                        scene, self.viewport.scale_factor, self.clear_color, overlays,
+                        Some((store, registry, events)),
+                    ).is_ok()
                     && surface.copy_to_pixel_buffer(&mut self.pixel_buffer).is_ok();
-                (
-                    ok,
-                    surface.kind(),
-                    surface.fallback_reason().map(str::to_owned),
-                )
+                (ok, surface.kind(), surface.fallback_reason().map(str::to_owned))
             } else {
                 (false, GpuBackendKind::Softbuffer, None)
             };
@@ -561,10 +550,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         if !painted_via_skia {
             let (store, backend) = self.replica.store_and_backend_mut();
             backend.rasterize_with_store(store, &mut self.pixel_buffer, self.clear_color);
+            self.draw_software_inspector_overlays();
         }
-        if self.show_hud
-            && let Some(banner) = &self.status_banner
-        {
+        if self.show_hud && let Some(banner) = &self.status_banner {
             draw_hud_banner(&mut self.pixel_buffer, self.viewport.scale_factor, banner);
         }
         let elapsed_us = t0.elapsed().as_micros() as u64;

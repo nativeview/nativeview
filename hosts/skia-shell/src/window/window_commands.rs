@@ -43,6 +43,25 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
         (rendered, exhausted)
     }
+    pub(crate) fn apply_inspector_event(&mut self, bits: Option<u8>) {
+        let apply = |session: &mut DesktopSession<A>| match bits {
+            Some(b) => session.set_inspector_flags(nve_backend_skia::InspectorFlags::from_bits_truncate(b)),
+            None => {
+                let _ = session.toggle_inspector();
+            }
+        };
+        if let Some(wid) = self.primary_window_id
+            && let Some(sw) = self.windows.get_mut(&wid)
+        {
+            apply(&mut sw.session);
+            sw.window.request_redraw();
+            return;
+        }
+        for sw in self.windows.values_mut() {
+            apply(&mut sw.session);
+            sw.window.request_redraw();
+        }
+    }
     pub(crate) fn apply_window_command(&mut self, event_loop: &ActiveEventLoop, cmd: WindowCommand) {
         match cmd {
             WindowCommand::OpenWindow { surface_id, presentation } => {

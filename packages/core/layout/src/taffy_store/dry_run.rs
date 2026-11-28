@@ -201,6 +201,7 @@ impl DryRunScratch {
             caches: &mut self.caches,
             cache_gen: Some((&mut self.cache_gen, pass_gen)),
             boxes: &mut [],
+            box_edges: None,
             hoisted: None,
             box_children,
             measurer,

@@ -8,6 +8,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { runInspectorBehavioralSuite } from "./inspector_behavioral.mjs";
 
 async function setViewport(cdp, width, height, mobile = false) {
   await cdp.send("Emulation.setDeviceMetricsOverride", {
@@ -801,4 +802,15 @@ export async function runKitchenSinkBehavioralSuite({
   await waitForCondition(cdp, "Mobile BottomSheet closed", () => !document.querySelector('[data-testid="ks-bottom-sheet"]'));
 
   await setViewport(cdp, 1280, 840, false);
+
+  // =========================================================================
+  // 7. Live Visual Layout & Recomposition Overlay Inspector (ShadowRoot)
+  // =========================================================================
+  await runInspectorBehavioralSuite({
+    cdp,
+    evalJs,
+    waitForCondition,
+    clickElement,
+    pressKey,
+  });
 }

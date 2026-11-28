@@ -218,10 +218,15 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self
     }
 
-    /// Whether any hook still animates (`false` lets the host's display link sleep).
+    /// Whether any hook still animates or inspector paint flashes are still decaying (`false` lets
+    /// the host's display link sleep at 0% idle CPU).
     #[inline]
     pub fn needs_next_frame(&self) -> bool {
         self.frame_hooks.needs_next_frame()
+            || self
+                .inspector
+                .as_deref()
+                .is_some_and(|i| i.heat.needs_next_frame())
     }
 
     /// Applies the reduced-motion preference to every hook, incrementally updating the retained
@@ -305,7 +310,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             &mut composite_dirty,
             &mut paint_dirty,
         );
-        let still_animating = self.frame_hooks.needs_next_frame();
         if stepped {
             if needs_full {
                 self.sync_full_scene(store);
@@ -330,6 +334,11 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 }
             }
         }
+        let inspector_flashing = self
+            .inspector
+            .as_deref_mut()
+            .is_some_and(|i| i.heat.decay_frame());
+        let still_animating = self.frame_hooks.needs_next_frame() || inspector_flashing;
         self.motion_scratch = composite_dirty;
         self.motion_paint_scratch = paint_dirty;
         (still_animating, stepped && needs_full)

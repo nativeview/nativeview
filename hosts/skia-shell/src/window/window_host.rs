@@ -104,6 +104,9 @@ impl DesktopWindowHost<HotAppSlot> {
             )?
         };
         let _ = session.notify_viewport_resize();
+        if options.inspector {
+            session.set_inspector_flags(nve_backend_skia::InspectorFlags::ALL);
+        }
         session.render_and_rasterize()?;
 
         let factory_dylib = dylib_path;
@@ -153,6 +156,7 @@ impl DesktopWindowHost<PairReplicaClient> {
             .wait_for_frame(initial_timeout)
             .map_err(|e| DesktopHostError::Pairing(e.to_string()))?;
         session.set_status_banner(Some(session.app().remote_status_banner()));
+        if options.inspector { session.set_inspector_flags(nve_backend_skia::InspectorFlags::ALL); }
         session.render_and_rasterize()?;
         Ok(Self::from_primary_session(options, session))
     }
@@ -628,6 +632,7 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
             HostWakeEvent::RemoteFrame => self.process_pending_remote_frames(),
             HostWakeEvent::AppWake => self.process_app_wakes(),
             HostWakeEvent::WindowCommand(cmd) => self.apply_window_command(event_loop, cmd),
+            HostWakeEvent::SetInspector(bits) => self.apply_inspector_event(bits),
             HostWakeEvent::AccessKit(ak_ev) => self.handle_accesskit_event(ak_ev),
         }
     }

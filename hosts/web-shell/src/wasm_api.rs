@@ -55,6 +55,7 @@ struct ActiveShell {
     #[cfg(feature = "dev")]
     _hot_reload: Option<HotReloadSocket>,
     _resize_listener: Option<WindowResizeListener>,
+    _inspector_shortcut: Option<crate::wasm_inspector::InspectorShortcutGuard>,
     #[cfg(not(feature = "web-host-services"))]
     _appearance_listener: Option<AppearanceListener>,
     _snapshot_guard: Option<SnapshotPersistenceGuard>,
@@ -205,7 +206,7 @@ pub struct WebAppController {
     surface_id: SurfaceId,
     generation: u64,
     restored_from_snapshot: bool,
-    session: Rc<RefCell<WebAppSession>>,
+    pub(crate) session: Rc<RefCell<WebAppSession>>,
     snapshot_trigger: Option<SnapshotTrigger>,
     #[cfg(feature = "app-kitchen-sink")]
     pub(crate) tv_state: Option<crate::wasm_tv::TvHandle>,
@@ -534,6 +535,9 @@ where
         })
     };
 
+    let inspector_shortcut =
+        crate::wasm_inspector::install_inspector_shortcut(&window, Rc::downgrade(&session));
+
     let session_for_resize = Rc::downgrade(&session);
     let resize_listener = install_resize_listener(&window, container_for_resize, move |next_vp| {
         if let Some(session_for_resize) = session_for_resize.upgrade()
@@ -585,6 +589,7 @@ where
                 #[cfg(feature = "dev")]
                 _hot_reload: hot_reload,
                 _resize_listener: resize_listener,
+                _inspector_shortcut: inspector_shortcut,
                 #[cfg(not(feature = "web-host-services"))]
                 _appearance_listener: appearance_listener,
                 _snapshot_guard: snapshot_guard,

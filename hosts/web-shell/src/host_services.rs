@@ -6,6 +6,7 @@
 use std::any::{Any, TypeId};
 use std::sync::{Arc, Mutex};
 
+use nve_abi::{METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
 use nve_clipboard_web::WebClipboard;
 use nve_haptics_web::WebHaptics;
 use nve_host_services::{
@@ -22,6 +23,8 @@ pub struct WebHostServices {
     registry: HostServiceRegistry,
     clipboard: Arc<WebClipboard>,
     system_env: Arc<WebSystemEnv>,
+    pending_inspector: Mutex<Option<Option<u8>>>,
+    inspector_wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 impl WebHostServices {
@@ -46,6 +49,8 @@ impl WebHostServices {
             registry,
             clipboard,
             system_env,
+            pending_inspector: Mutex::new(None),
+            inspector_wake: Mutex::new(None),
         })
     }
 
@@ -92,6 +97,38 @@ impl WebHostServices {
         WebClipboard::reap_settled_closures();
         self.registry.drain_host_event_batch()
     }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn set_inspector_wake(&self, wake: Option<Arc<dyn Fn() + Send + Sync>>) {
+        *self
+            .inspector_wake
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = wake;
+    }
+
+    pub fn take_pending_inspector(&self) -> Option<Option<u8>> {
+        self.pending_inspector
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+    }
+
+    fn handle_window_inspector(&self, request: &[u8]) -> Result<InvokeResult, ServiceError> {
+        let bits = request.first().copied();
+        *self
+            .pending_inspector
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(bits);
+        let wake = self
+            .inspector_wake
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(cb) = wake {
+            cb();
+        }
+        Ok(InvokeResult::Ready(Vec::new().into()))
+    }
 }
 
 impl HostServiceProvider for WebHostServices {
@@ -102,6 +139,9 @@ impl HostServiceProvider for WebHostServices {
         request_id: u64,
         request: &[u8],
     ) -> Result<InvokeResult, ServiceError> {
+        if service_id == SERVICE_WINDOW && method_id == METHOD_WINDOW_SET_INSPECTOR {
+            return self.handle_window_inspector(request);
+        }
         self.registry
             .invoke_raw_with_id(service_id, method_id, request_id, request)
     }
@@ -114,6 +154,9 @@ impl HostServiceProvider for WebHostServices {
         request_id: u64,
         request: &[u8],
     ) -> Result<InvokeResult, ServiceError> {
+        if service_id == SERVICE_WINDOW && method_id == METHOD_WINDOW_SET_INSPECTOR {
+            return self.handle_window_inspector(request);
+        }
         self.registry.invoke_raw_with_id_for_owner(
             owner_tag,
             service_id,
@@ -332,6 +375,16 @@ pub(crate) mod wasm_drain {
                     match session_rc.try_borrow_mut() {
                         Ok(mut guard) => {
                             retries_inner.set(0);
+                            if let Some(cmd) = services_inner.take_pending_inspector() {
+                                match cmd {
+                                    Some(bits) => guard.backend_mut().set_inspector_flags(
+                                        nve_backend_web::InspectorFlags::from_bits_truncate(bits),
+                                    ),
+                                    None => {
+                                        let _ = guard.backend_mut().toggle_inspector();
+                                    }
+                                }
+                            }
                             let mut builder = builder_inner.borrow_mut();
                             builder.clear();
                             if let Ok(written) = services_inner
@@ -371,6 +424,9 @@ pub(crate) mod wasm_drain {
             services.completion_sink().set_on_ready(Some(Arc::new(move || {
                 invoke_wake_trampoline(owner_key, false);
             })));
+            services.set_inspector_wake(Some(Arc::new(move || {
+                invoke_wake_trampoline(owner_key, false);
+            })));
 
             Self {
                 services,
@@ -385,6 +441,7 @@ pub(crate) mod wasm_drain {
             self.active.set(false);
             let owner_key = Arc::as_ptr(&self.services) as usize;
             self.services.completion_sink().set_on_ready(None);
+            self.services.set_inspector_wake(None);
             WAKE_TRAMPOLINES.with(|list| {
                 list.borrow_mut().retain(|(k, _)| *k != owner_key);
             });

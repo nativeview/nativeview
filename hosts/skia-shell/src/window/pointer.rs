@@ -96,6 +96,15 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.modifiers = modifiers;
         self.pointer_buttons |= button_mask(button);
 
+        if button == 0
+            && self
+                .inspector_flags()
+                .contains(nve_backend_skia::InspectorFlags::PICKER_MODE)
+        {
+            let _ = self.inspector_pin_at(x, y);
+            return Ok(true);
+        }
+
         let ts = TimestampUs(now_us());
         let mut events = EventBatchBuf::with_capacity(6, 0);
         let existing_capture = self.active_captured_node();
@@ -300,6 +309,18 @@ impl<A: DesktopApp> DesktopSession<A> {
     ) -> Result<bool, DesktopHostError> {
         self.cursor_logical = (x, y);
         self.modifiers = modifiers;
+        if self
+            .inspector_flags()
+            .contains(nve_backend_skia::InspectorFlags::PICKER_MODE)
+        {
+            let prev = self
+                .replica
+                .backend()
+                .inspector_state()
+                .and_then(|s| s.hovered_node);
+            let next = self.inspector_pick_at(x, y);
+            return Ok(next != prev);
+        }
         let captured = self.active_captured_node();
         let mut visual_changed = if captured.is_some() {
             false
@@ -438,6 +459,14 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.cursor_logical = (x, y);
         self.modifiers = modifiers;
         self.pointer_buttons &= !button_mask(button);
+
+        if button == 0
+            && self
+                .inspector_flags()
+                .contains(nve_backend_skia::InspectorFlags::PICKER_MODE)
+        {
+            return Ok(false);
+        }
 
         let ts = TimestampUs(now_us());
         let mut events = EventBatchBuf::with_capacity(6, 0);

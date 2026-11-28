@@ -204,6 +204,23 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
         clear_color: ColorRgba,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError> {
+        self.render_scene_cached_with_overlays(
+            scene,
+            scale_factor,
+            clear_color,
+            crate::inspector::FrameDebugOverlays::default(),
+            plugins,
+        )
+    }
+
+    pub fn render_scene_cached_with_overlays(
+        &mut self,
+        scene: &CompositorScene,
+        scale_factor: f32,
+        clear_color: ColorRgba,
+        overlays: crate::inspector::FrameDebugOverlays<'_>,
+        plugins: Option<SkiaPluginContext<'_>>,
+    ) -> Result<(), GpuSurfaceError> {
         if let Some((surface, direct_context)) = self.inner.offscreen_surface_and_context_mut() {
             let canvas = surface.canvas();
             canvas.clear(to_skia_color(clear_color));
@@ -214,13 +231,26 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
                 plugins,
                 Some(direct_context),
             );
+            if let Some(inspector) = overlays.inspector {
+                self.renderer
+                    .paint_inspector_overlays(canvas, scale_factor, inspector);
+            }
+            if let Some(banner) = overlays.hud_banner {
+                self.renderer.paint_hud_banner(canvas, scale_factor, banner);
+            }
             direct_context
                 .flush_and_submit_surface(surface, SyncCpu::Yes)
                 .map_err(|e| GpuSurfaceError::FlushFailed(e.to_string()))?;
             Ok(())
         } else {
-            self.execute_scene_with_plugins(scene, scale_factor, clear_color, None, plugins)
-                .map(|_| ())
+            self.execute_scene_with_debug_overlays(
+                scene,
+                scale_factor,
+                clear_color,
+                overlays,
+                plugins,
+            )
+            .map(|_| ())
         }
     }
 
@@ -367,12 +397,12 @@ impl<S: NativeSwapchain> GpuFramePresenter for GaneshPresenter<S> {
         Ok(())
     }
 
-    fn render_scene_with_plugins(
+    fn render_scene_with_debug_overlays(
         &mut self,
         scene: &CompositorScene,
         scale_factor: f32,
         clear_color: ColorRgba,
-        hud_banner: Option<&str>,
+        overlays: crate::inspector::FrameDebugOverlays<'_>,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError> {
         if self.state != FrameLifecycleState::Begun {
@@ -392,7 +422,11 @@ impl<S: NativeSwapchain> GpuFramePresenter for GaneshPresenter<S> {
             plugins,
             Some(direct_context),
         );
-        if let Some(banner) = hud_banner {
+        if let Some(inspector) = overlays.inspector {
+            self.renderer
+                .paint_inspector_overlays(canvas, scale_factor, inspector);
+        }
+        if let Some(banner) = overlays.hud_banner {
             self.renderer.paint_hud_banner(canvas, scale_factor, banner);
         }
         self.record_us = t0.elapsed().as_micros() as u64;

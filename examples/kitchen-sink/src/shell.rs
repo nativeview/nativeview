@@ -2,8 +2,9 @@
 //! `ThemeProvider`, `FocusScopeProvider`, `ToastProvider`, and synced `KitchenSinkState` store.
 
 use dioxus_core::EventHandler;
-use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nve_abi::{ColorRgba, FlexAlign, FlexJustify, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
 use nve_dioxus::prelude::*;
+use nve_host_services::HostServiceProvider;
 use nve_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, FocusScopeProvider, Input,
     Separator, ThemeProvider, ToastProvider,
@@ -12,8 +13,9 @@ use nve_ui::{
 use crate::i18n_copy::copy;
 use crate::sections;
 use crate::state::{
-    take_or_default_store, DensityPreset, GallerySection, KitchenSinkState, LocalePreset,
-    next_theme_mode, SharedKitchenSinkStore, ThemeMode,
+    next_theme_mode, take_or_default_host_services, take_or_default_store, DensityPreset,
+    GallerySection, KitchenSinkState, LocalePreset, SharedHostServices, SharedKitchenSinkStore,
+    ThemeMode,
 };
 
 /// Shared reactive state handle passed to section components so every mutation updates both
@@ -22,11 +24,12 @@ use crate::state::{
 pub struct AppHandle {
     pub state: Signal<KitchenSinkState>,
     store: Signal<SharedKitchenSinkStore>,
+    host: Signal<SharedHostServices>,
 }
 
 impl PartialEq for AppHandle {
     fn eq(&self, other: &Self) -> bool {
-        self.state == other.state && self.store == other.store
+        self.state == other.state && self.store == other.store && self.host == other.host
     }
 }
 
@@ -45,12 +48,20 @@ impl AppHandle {
             *guard = next;
         }
     }
+
+    pub fn toggle_inspector(self) {
+        let _ = self
+            .host
+            .read()
+            .invoke_sync(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[]);
+    }
 }
 
 /// Root interactive Kitchen Sink gallery component.
 #[component]
 pub fn KitchenSinkApp() -> Element {
     let shared_store = dioxus_core::use_hook(take_or_default_store);
+    let shared_host = dioxus_core::use_hook(take_or_default_host_services);
     let initial_state = shared_store
         .lock()
         .map(|g| g.clone())
@@ -59,9 +70,11 @@ pub fn KitchenSinkApp() -> Element {
     // Root context: the module updates host environment (OS appearance) in place through it.
     dioxus_core::use_hook(|| dioxus_core::provide_root_context(state));
     let store_sig = use_signal(|| shared_store);
+    let host_sig = use_signal(|| shared_host);
     let handle = AppHandle {
         state,
         store: store_sig,
+        host: host_sig,
     };
 
     let snap = state.read().clone();
@@ -319,6 +332,17 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
                             handle.update(|st| st.reduced_motion = !st.reduced_motion);
                         },
                         text { "{motion_btn_label}" }
+                    }
+
+                    // Live Visual Layout Inspector toggle (routes via SERVICE_WINDOW on Web & Skia)
+                    Button {
+                        test_id: Some("ks-inspector-toggle".to_owned()),
+                        variant: ButtonVariant::Outline,
+                        size: ButtonSize::Sm,
+                        on_press: move |_| {
+                            handle.toggle_inspector();
+                        },
+                        text { "{copy(\"Inspector\", pseudo)}" }
                     }
                 }
             }

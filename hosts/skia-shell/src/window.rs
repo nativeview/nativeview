@@ -9,6 +9,7 @@ mod hot_app_slot;
 pub mod hot_reload_client;
 mod ime;
 pub mod input;
+mod inspector;
 mod keyboard;
 pub mod multi_window;
 mod pointer;
@@ -30,6 +31,8 @@ mod host_services_tests;
 mod input_selection_tests;
 #[cfg(test)]
 mod input_tests;
+#[cfg(test)]
+mod inspector_e2e_tests;
 #[cfg(test)]
 mod kitchen_sink_e2e_tests;
 #[cfg(test)]
@@ -192,6 +195,7 @@ pub struct DesktopPreviewOptions {
     pub ws_url: Option<String>,
     pub surface_id: SurfaceId,
     pub show_hud: bool,
+    pub inspector: bool,
     pub preferred_backend: GpuBackendKind,
     pub layout_engine: LayoutEngineChoice,
     pub vsync: bool,
@@ -209,6 +213,7 @@ impl Default for DesktopPreviewOptions {
             ws_url: Some(DEFAULT_WS_URL.to_string()),
             surface_id: SurfaceId::ROOT,
             show_hud: true,
+            inspector: false,
             preferred_backend: GpuBackendKind::platform_preferred(),
             layout_engine: LayoutEngineChoice::Taffy,
             vsync: true,
@@ -500,6 +505,9 @@ impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {
             options.layout_engine,
         )?;
         let _ = session.notify_viewport_resize();
+        if options.inspector {
+            session.set_inspector_flags(nve_backend_skia::InspectorFlags::ALL);
+        }
         session.render_and_rasterize()?;
         Ok(Self::from_primary_session(options, session))
     }

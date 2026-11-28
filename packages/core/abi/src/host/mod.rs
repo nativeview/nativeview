@@ -81,6 +81,11 @@ pub const SERVICE_WINDOW: u32 = 0x0002;
 /// `SERVICE_WINDOW` method requesting an asynchronous frame redraw from a background task or
 /// `cdylib` app without mutating the 24-byte `NveHostCallbacks` C ABI struct.
 pub const METHOD_WINDOW_REQUEST_FRAME: u32 = 1;
+/// `SERVICE_WINDOW` method configuring or toggling the live Visual Layout Inspector overlay.
+///
+/// Request payload: either empty (toggle `InspectorFlags::ALL` / `NONE`) or a 1-byte
+/// `InspectorFlags` bitmask.
+pub const METHOD_WINDOW_SET_INSPECTOR: u32 = 2;
 pub const SERVICE_CLIPBOARD: u32 = 0x0010;
 pub const SERVICE_FILESYSTEM: u32 = 0x0011;
 pub const SERVICE_SECURE_STORE: u32 = 0x0012;

@@ -163,10 +163,34 @@ impl CpuSkiaSurface {
         clear_color: ColorRgba,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError> {
+        self.render_scene_cached_with_overlays(
+            scene,
+            scale_factor,
+            clear_color,
+            crate::inspector::FrameDebugOverlays::default(),
+            plugins,
+        )
+    }
+
+    pub fn render_scene_cached_with_overlays(
+        &mut self,
+        scene: &CompositorScene,
+        scale_factor: f32,
+        clear_color: ColorRgba,
+        overlays: crate::inspector::FrameDebugOverlays<'_>,
+        plugins: Option<SkiaPluginContext<'_>>,
+    ) -> Result<(), GpuSurfaceError> {
         let canvas = self.surface.canvas();
         canvas.clear(to_skia_color(clear_color));
         self.renderer
             .paint_scene_opt_plugins(scene, canvas, scale_factor, plugins);
+        if let Some(inspector) = overlays.inspector {
+            self.renderer
+                .paint_inspector_overlays(canvas, scale_factor, inspector);
+        }
+        if let Some(banner) = overlays.hud_banner {
+            self.renderer.paint_hud_banner(canvas, scale_factor, banner);
+        }
         Ok(())
     }
 
@@ -330,12 +354,12 @@ impl GpuFramePresenter for CpuSkiaSurface {
         Ok(())
     }
 
-    fn render_scene_with_plugins(
+    fn render_scene_with_debug_overlays(
         &mut self,
         scene: &CompositorScene,
         scale_factor: f32,
         clear_color: ColorRgba,
-        hud_banner: Option<&str>,
+        overlays: crate::inspector::FrameDebugOverlays<'_>,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError> {
         if self.state != FrameLifecycleState::Begun {
@@ -349,7 +373,11 @@ impl GpuFramePresenter for CpuSkiaSurface {
         canvas.clear(to_skia_color(clear_color));
         self.renderer
             .paint_scene_opt_plugins(scene, canvas, scale_factor, plugins);
-        if let Some(banner) = hud_banner {
+        if let Some(inspector) = overlays.inspector {
+            self.renderer
+                .paint_inspector_overlays(canvas, scale_factor, inspector);
+        }
+        if let Some(banner) = overlays.hud_banner {
             self.renderer.paint_hud_banner(canvas, scale_factor, banner);
         }
         self.record_us = t0.elapsed().as_micros() as u64;

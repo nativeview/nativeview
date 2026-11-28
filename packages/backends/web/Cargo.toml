@@ -47,6 +47,8 @@ web-sys = { workspace = true, features = [
     "ScrollIntoViewOptions",
     "ScrollLogicalPosition",
     "ShadowRoot",
+    "ShadowRootInit",
+    "ShadowRootMode",
     "Storage",
     "SvgElement",
     "VisualViewport",

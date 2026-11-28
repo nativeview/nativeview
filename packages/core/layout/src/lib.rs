@@ -9,12 +9,19 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod engine;
+pub mod inspector;
 mod measure;
 pub mod overlay;
 pub mod scene;
 mod taffy_store;
 
 pub use engine::{DynLayoutEngine, SizeConstraints, StoreLayoutEngine, SurfaceMeasure};
+pub use inspector::{
+    DEFAULT_FLASH_TTL, InspectorFlags, InspectorHeatTracker, InspectorNodeSnapshot,
+    LayoutWarningFlags, MAX_FLASH_RECTS, NodeHeat, ResolvedBoxEdges, SceneDirtyKind,
+    StackingReasonFlags, compute_layout_warnings, compute_stacking_reasons,
+    resolve_fallback_box_edges,
+};
 pub use measure::{
     HeuristicTextMeasurer, ResolvedFamily, ResolvedTextStyle, TextMeasurer, TextStyle,
     resolve_inherited_text,

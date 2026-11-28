@@ -16,6 +16,7 @@ pub mod frame_hook;
 pub mod gpu;
 mod hit_test;
 pub mod image_cache;
+pub mod inspector;
 mod interaction;
 pub mod raster;
 pub mod retained;
@@ -28,14 +29,10 @@ mod text_cache;
 pub mod text_grapheme;
 mod text_input;
 
-#[cfg(test)]
-mod oracle_display_list;
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod text_bidi_tests;
-#[cfg(test)]
-mod text_tests;
+#[cfg(test)] mod oracle_display_list;
+#[cfg(test)] mod tests;
+#[cfg(test)] mod text_bidi_tests;
+#[cfg(test)] mod text_tests;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -114,8 +111,9 @@ pub use nve_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
 pub use nve_tables::tables::{BoxShadow, Display};
 pub use nve_tables::transform::Transform2D;
 pub use nve_tables::{RowPatch, StylePatchExt};
+pub use inspector::*;
 pub use raster::{
-    draw_hud_banner, rasterize_display_list, rasterize_display_list_bitmap,
+    draw_hud_banner, draw_inspector_overlays, rasterize_display_list, rasterize_display_list_bitmap,
     rasterize_display_list_with_plugins, rasterize_display_list_with_text_engine, PixelBuffer,
 };
 pub use retained::{CompositorScene, SceneDirtyKind, SceneSyncStats};
@@ -232,6 +230,7 @@ pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) motion_paint_scratch: Vec<NodeId>,
     pub(crate) plugin_dirty_scratch: Vec<NodeId>,
     pub(crate) plugin_scratch: PixelBuffer,
+    pub(crate) inspector: Option<Box<InspectorState>>,
 }
 
 impl Default for SkiaBackend<TaffyStoreLayout> {
@@ -272,6 +271,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             motion_paint_scratch: Vec::new(),
             plugin_dirty_scratch: Vec::new(),
             plugin_scratch: PixelBuffer::new_transparent_rgba(0, 0),
+            inspector: None,
         }
     }
 
@@ -322,7 +322,13 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     pub fn swap_layout_engine<NewL: StoreLayoutEngine>(self, next: NewL) -> SkiaBackend<NewL> {
-        let layout_tree = self.layout_tree.swap_layout_engine(next);
+        let mut layout_tree = self.layout_tree.swap_layout_engine(next);
+        if let Some(insp) = self.inspector.as_deref() {
+            layout_tree.layout_engine_mut().set_capture_box_edges(
+                insp.flags.contains(InspectorFlags::BOX_MODEL)
+                    || insp.flags.contains(InspectorFlags::LAYOUT_WARNINGS),
+            );
+        }
         SkiaBackend {
             layout_tree,
             display_list: DisplayList::default(),
@@ -341,6 +347,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             motion_paint_scratch: self.motion_paint_scratch,
             plugin_dirty_scratch: self.plugin_dirty_scratch,
             plugin_scratch: self.plugin_scratch,
+            inspector: self.inspector,
         }
     }
 
@@ -577,6 +584,9 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
             );
         }
         let base_dirty = std::mem::replace(&mut self.plugin_base_epoch_dirty, false);
+        if let Some(insp) = self.inspector.as_deref_mut() {
+            insp.record_commit_head(store, changes);
+        }
         let chunks_before = self.scene.stats().chunks_emitted;
         let dirty_kind = self.sync_scene_for_commit(
             store,
@@ -590,6 +600,9 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
             .stats()
             .chunks_emitted
             .saturating_sub(chunks_before);
+        if let Some(insp) = self.inspector.as_deref_mut() {
+            insp.record_commit_tail(store, changes, dirty_kind, chunks_delta as u32);
+        }
         self.plugin_dirty_scratch = plugin_dirty;
         stats.mount_us = t_mount.elapsed().as_micros() as u64;
         stats.mutation_count = match dirty_kind {
@@ -627,5 +640,8 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         self.base_plugin_epoch = next_plugin_epoch();
         self.plugin_base_epoch_dirty = false;
         self.plugin_scratch.shrink_if_capacity_exceeds(0);
+        if let Some(insp) = self.inspector.as_deref_mut() {
+            insp.reset();
+        }
     }
 }

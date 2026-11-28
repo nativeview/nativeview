@@ -16,7 +16,7 @@ use taffy::{
     compute_oof_layout,
 };
 
-use crate::{ResolvedTextStyle, SizeConstraints, SurfaceMeasure, TextMeasurer};
+use crate::{ResolvedBoxEdges, ResolvedTextStyle, SizeConstraints, SurfaceMeasure, TextMeasurer};
 
 use super::contents::BoxChildren;
 use super::node_lists::NodeLists;
@@ -34,6 +34,7 @@ pub(super) struct LayoutView<'s> {
     pub(super) caches: &'s mut [Cache],
     pub(super) cache_gen: Option<(&'s mut [u64], u64)>,
     pub(super) boxes: &'s mut [UnroundedBox],
+    pub(super) box_edges: Option<&'s mut [ResolvedBoxEdges]>,
     pub(super) hoisted: Option<&'s mut NodeLists>,
     pub(super) box_children: &'s BoxChildren,
     pub(super) measurer: &'s dyn TextMeasurer,
@@ -365,12 +366,38 @@ impl LayoutPartialTree for LayoutView<'_> {
         if self.dry_run {
             return;
         }
-        self.boxes[ix(n)] = UnroundedBox {
+        let i = ix(n);
+        self.boxes[i] = UnroundedBox {
             x: layout.location.x,
             y: layout.location.y,
             w: layout.size.width,
             h: layout.size.height,
         };
+        if let Some(edges) = self.box_edges.as_deref_mut() {
+            let ov = layout.scrollable_overflow_rect.rect();
+            edges[i] = ResolvedBoxEdges {
+                margin: [
+                    layout.margin.top,
+                    layout.margin.right,
+                    layout.margin.bottom,
+                    layout.margin.left,
+                ],
+                border: [
+                    layout.border.top,
+                    layout.border.right,
+                    layout.border.bottom,
+                    layout.border.left,
+                ],
+                padding: [
+                    layout.padding.top,
+                    layout.padding.right,
+                    layout.padding.bottom,
+                    layout.padding.left,
+                ],
+                content_w: (ov.right - ov.left).max(0.0),
+                content_h: (ov.bottom - ov.top).max(0.0),
+            };
+        }
     }
 
     fn compute_child_layout(&mut self, n: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {

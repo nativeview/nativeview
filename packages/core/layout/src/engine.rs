@@ -11,7 +11,7 @@ pub use nve_abi::{NveSizeConstraints as SizeConstraints, NveSurfaceMeasure as Su
 use nve_engine::{LayoutRect, Viewport};
 use nve_store::{ChangeSet, NodeId, NodeStore};
 
-use crate::TextMeasurer;
+use crate::{ResolvedBoxEdges, TextMeasurer};
 
 /// Direct `NodeStore` layout engine trait implemented by [`crate::TaffyStoreLayout`], real
 /// React Native Yoga (`packages/modules/layout-yoga`), custom layout engines,
@@ -57,6 +57,21 @@ pub trait StoreLayoutEngine: Send {
     /// Returns the absolute rounded layout rect of `id` from the latest pass, if live.
     fn layout_of(&self, id: NodeId) -> Option<LayoutRect>;
 
+    /// Enables or disables opt-in resolved CSS box-edge capture (`margin`/`border`/`padding`/
+    /// `content_size`) for the Visual Layout Inspector. Disabled by default (0 B overhead).
+    fn set_capture_box_edges(&mut self, _enabled: bool) {}
+
+    /// Returns whether opt-in box-edge capture is currently active.
+    fn capture_box_edges(&self) -> bool {
+        false
+    }
+
+    /// Returns the exact resolved box edges of `id` from the latest layout pass when opt-in
+    /// capture is enabled, or `None` when disabled or unsupported by this engine.
+    fn box_edges_of(&self, _id: NodeId) -> Option<ResolvedBoxEdges> {
+        None
+    }
+
     /// Installs a custom text measurer and invalidates cached text measurements.
     fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>);
 
@@ -92,6 +107,18 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
 
     fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
         (**self).layout_of(id)
+    }
+
+    fn set_capture_box_edges(&mut self, enabled: bool) {
+        (**self).set_capture_box_edges(enabled);
+    }
+
+    fn capture_box_edges(&self) -> bool {
+        (**self).capture_box_edges()
+    }
+
+    fn box_edges_of(&self, id: NodeId) -> Option<ResolvedBoxEdges> {
+        (**self).box_edges_of(id)
     }
 
     fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) {

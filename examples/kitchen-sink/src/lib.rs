@@ -62,7 +62,7 @@ pub struct KitchenSinkModule {
     surface: DioxusSurface,
     mounted: bool,
     last_state_buf: Vec<u8>,
-    host_services: FfiHostServices,
+    host_services: Arc<FfiHostServices>,
 }
 
 impl KitchenSinkModule {
@@ -102,9 +102,11 @@ impl KitchenSinkModule {
     ) -> Result<(u64, nve_engine::BackendApplyStats), nve_engine::BackendError> {
         if !self.mounted {
             state::set_pending_store(Some(Arc::clone(&self.store)));
+            state::set_pending_host_services(Some(Arc::clone(&self.host_services)));
             self.mounted = true;
             let res = self.surface.commit_to_timed(frame_id, backend);
             state::set_pending_store(None);
+            state::set_pending_host_services(None);
             res
         } else {
             self.surface.commit_to_timed(frame_id, backend)
@@ -114,7 +116,7 @@ impl KitchenSinkModule {
     /// Returns the `NVE_IFACE_HOST = 5` FFI host services facade bound to this module.
     #[inline]
     pub fn host_services(&self) -> &FfiHostServices {
-        &self.host_services
+        self.host_services.as_ref()
     }
 
     /// Returns the interactive counter value inside the Overview gallery.
@@ -180,16 +182,18 @@ impl NveApp for KitchenSinkModule {
             surface: create_surface(surface_id),
             mounted: false,
             last_state_buf,
-            host_services: FfiHostServices::new(),
+            host_services: Arc::new(FfiHostServices::new()),
         }
     }
 
     fn render(&mut self, frame_id: FrameId) -> &[u8] {
         if !self.mounted {
             state::set_pending_store(Some(Arc::clone(&self.store)));
+            state::set_pending_host_services(Some(Arc::clone(&self.host_services)));
             self.mounted = true;
             let slice = self.surface.render_nve2_slice(frame_id);
             state::set_pending_store(None);
+            state::set_pending_host_services(None);
             slice
         } else {
             self.surface.render_nve2_slice(frame_id)

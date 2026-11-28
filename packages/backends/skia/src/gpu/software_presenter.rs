@@ -9,8 +9,9 @@ use super::{
     sanitize_scale_factor, FrameLifecycleState, FrameTelemetry, GpuBackendKind, GpuFramePresenter,
     GpuSurfaceError, SkiaPluginContext, SwapchainExtent,
 };
+use crate::inspector::FrameDebugOverlays;
 use crate::raster::{
-    draw_hud_banner, rasterize_display_list_with_text_engine,
+    draw_hud_banner, draw_inspector_overlays, rasterize_display_list_with_text_engine,
     rasterize_display_list_with_text_engine_and_plugins, PixelBuffer,
 };
 use crate::retained::CompositorScene;
@@ -190,12 +191,12 @@ impl GpuFramePresenter for SoftwareFramePresenter {
         Ok(())
     }
 
-    fn render_scene_with_plugins(
+    fn render_scene_with_debug_overlays(
         &mut self,
         scene: &CompositorScene,
         scale_factor: f32,
         clear_color: ColorRgba,
-        hud_banner: Option<&str>,
+        overlays: FrameDebugOverlays<'_>,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError> {
         if self.state != FrameLifecycleState::Begun {
@@ -224,7 +225,15 @@ impl GpuFramePresenter for SoftwareFramePresenter {
                 self.text_engine.as_ref(),
             );
         }
-        if let Some(banner) = hud_banner {
+        if let Some(inspector) = overlays.inspector {
+            draw_inspector_overlays(
+                &mut self.pixel_buffer,
+                scale,
+                inspector,
+                self.text_engine.as_ref(),
+            );
+        }
+        if let Some(banner) = overlays.hud_banner {
             draw_hud_banner(&mut self.pixel_buffer, scale, banner);
         }
         self.record_us = t0.elapsed().as_micros() as u64;

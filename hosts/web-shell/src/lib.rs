@@ -44,6 +44,8 @@ pub mod wasm_api;
 mod wasm_hotreload;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm_hydrate;
+#[cfg(target_arch = "wasm32")]
+mod wasm_inspector;
 #[cfg(all(target_arch = "wasm32", feature = "app-issues"))]
 pub mod wasm_issues;
 #[cfg(all(target_arch = "wasm32", feature = "issues-probes"))]

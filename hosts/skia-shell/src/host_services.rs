@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex};
 #[cfg(test)]
 use nve_abi::NveHostCallbacks;
 use nve_abi::{
-    NveHostEventBatchBuilder, METHOD_WINDOW_REQUEST_FRAME, SERVICE_SYSTEM_ENV, SERVICE_WINDOW,
+    NveHostEventBatchBuilder, METHOD_WINDOW_REQUEST_FRAME, METHOD_WINDOW_SET_INSPECTOR,
+    SERVICE_SYSTEM_ENV, SERVICE_WINDOW,
 };
 use nve_clipboard::NativeClipboard;
 use nve_filesystem::NativeFilesystem;
@@ -156,6 +157,8 @@ impl WindowServiceBackend for SkiaWindowBackend {
 /// Composite host-capability service bound to loaded NVE app modules via `NVE_IFACE_HOST = 5`
 /// (`NveHostApi::bind_host`) and directly in-process via [`HostServiceProvider`].
 ///
+type InspectorSink = Arc<dyn Fn(Option<u8>) + Send + Sync>;
+
 /// Heap-pinned inside an `Arc<SkiaHostServices>` so its `NveHostCallbacks::host_ctx` pointer
 /// remains valid and immovable across Tier-2 `cdylib` reloads and secondary window spawns.
 pub struct SkiaHostServices {
@@ -167,6 +170,8 @@ pub struct SkiaHostServices {
     cached_env_typed: (TypeId, Arc<dyn Any + Send + Sync>),
     wake_sink: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pending_app_wake: AtomicBool,
+    inspector_sink: Mutex<Option<InspectorSink>>,
+    pending_inspector: Mutex<Option<Option<u8>>>,
     #[cfg(test)]
     retry_cache: OversizedRetryCache,
 }
@@ -223,6 +228,8 @@ impl SkiaHostServices {
             cached_env_typed,
             wake_sink: Mutex::new(None),
             pending_app_wake: AtomicBool::new(false),
+            inspector_sink: Mutex::new(None),
+            pending_inspector: Mutex::new(None),
             #[cfg(test)]
             retry_cache: OversizedRetryCache::new(),
         })
@@ -247,6 +254,10 @@ impl SkiaHostServices {
         let wake_proxy = proxy.clone();
         self.attach_wake_sink(Arc::new(move || {
             let _ = wake_proxy.send_event(HostWakeEvent::AppWake);
+        }));
+        let insp_proxy = proxy.clone();
+        self.attach_inspector_sink(Arc::new(move |bits| {
+            let _ = insp_proxy.send_event(HostWakeEvent::SetInspector(bits));
         }));
         self.attach_window_sink(Arc::new(move |cmd| {
             let _ = proxy.send_event(HostWakeEvent::WindowCommand(cmd));
@@ -470,6 +481,31 @@ impl SkiaHostServices {
         locale
     }
 
+    /// Attaches a sink invoked whenever an app calls `SERVICE_WINDOW::METHOD_WINDOW_SET_INSPECTOR`.
+    pub fn attach_inspector_sink(&self, sink: Arc<dyn Fn(Option<u8>) + Send + Sync>) {
+        *self
+            .inspector_sink
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&sink));
+        let pending = self
+            .pending_inspector
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(cmd) = pending {
+            sink(cmd);
+        }
+    }
+
+    /// Consumes a queued `METHOD_WINDOW_SET_INSPECTOR` request (for headless sessions/tests).
+    #[cfg(test)]
+    pub fn take_pending_inspector(&self) -> Option<Option<u8>> {
+        self.pending_inspector
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+    }
+
     /// Discards in-flight asynchronous requests and queued responses belonging ONLY to `owner_tag`
     /// without queuing `Cancelled` records or touching sibling windows.
     pub fn discard_pending_for_owner(&self, owner_tag: u64) -> usize {
@@ -499,6 +535,23 @@ impl HostServiceProvider for SkiaHostServices {
         if service_id == SERVICE_WINDOW {
             if method_id == METHOD_WINDOW_REQUEST_FRAME {
                 self.request_frame_wake();
+                return Ok(InvokeResult::Ready(Vec::new().into()));
+            }
+            if method_id == METHOD_WINDOW_SET_INSPECTOR {
+                let bits = request.first().copied();
+                let sink = self
+                    .inspector_sink
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                if let Some(sink) = sink {
+                    sink(bits);
+                } else {
+                    *self
+                        .pending_inspector
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = Some(bits);
+                }
                 return Ok(InvokeResult::Ready(Vec::new().into()));
             }
             return Err(ServiceError::Unsupported);

@@ -27,6 +27,8 @@ pub mod select;
 #[cfg(feature = "skia")]
 pub(crate) mod skia_graphics;
 #[cfg(feature = "skia")]
+mod skia_inspector;
+#[cfg(feature = "skia")]
 pub(crate) mod skia_primitives;
 #[cfg(feature = "skia")]
 pub mod skia_renderer;
@@ -41,6 +43,7 @@ use std::fmt;
 
 use nve_abi::{ColorRgba, EventBatchBuf};
 
+use crate::inspector::FrameDebugOverlays;
 #[cfg(test)]
 use crate::raster::PixelBuffer;
 use crate::retained::CompositorScene;
@@ -374,6 +377,15 @@ pub trait GpuFramePresenter {
         self.render_display_list(display_list, scale_factor, clear_color, hud_banner)
     }
 
+    fn render_scene_with_debug_overlays(
+        &mut self,
+        scene: &CompositorScene,
+        scale_factor: f32,
+        clear_color: ColorRgba,
+        overlays: FrameDebugOverlays<'_>,
+        plugins: Option<SkiaPluginContext<'_>>,
+    ) -> Result<(), GpuSurfaceError>;
+
     fn render_scene_with_plugins(
         &mut self,
         scene: &CompositorScene,
@@ -381,7 +393,15 @@ pub trait GpuFramePresenter {
         clear_color: ColorRgba,
         hud_banner: Option<&str>,
         plugins: Option<SkiaPluginContext<'_>>,
-    ) -> Result<(), GpuSurfaceError>;
+    ) -> Result<(), GpuSurfaceError> {
+        self.render_scene_with_debug_overlays(
+            scene,
+            scale_factor,
+            clear_color,
+            FrameDebugOverlays::hud(hud_banner),
+            plugins,
+        )
+    }
 
     fn submit_frame(&mut self) -> Result<(), GpuSurfaceError>;
 
@@ -431,20 +451,20 @@ pub trait GpuFramePresenter {
         }
     }
 
-    fn execute_scene_with_plugins(
+    fn execute_scene_with_debug_overlays(
         &mut self,
         scene: &CompositorScene,
         scale_factor: f32,
         clear_color: ColorRgba,
-        hud_banner: Option<&str>,
+        overlays: FrameDebugOverlays<'_>,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<FrameTelemetry, GpuSurfaceError> {
         self.begin_frame()?;
-        if let Err(err) = self.render_scene_with_plugins(
+        if let Err(err) = self.render_scene_with_debug_overlays(
             scene,
             scale_factor,
             clear_color,
-            hud_banner,
+            overlays,
             plugins,
         ) {
             self.abort_frame();
@@ -461,6 +481,23 @@ pub trait GpuFramePresenter {
                 Err(err)
             }
         }
+    }
+
+    fn execute_scene_with_plugins(
+        &mut self,
+        scene: &CompositorScene,
+        scale_factor: f32,
+        clear_color: ColorRgba,
+        hud_banner: Option<&str>,
+        plugins: Option<SkiaPluginContext<'_>>,
+    ) -> Result<FrameTelemetry, GpuSurfaceError> {
+        self.execute_scene_with_debug_overlays(
+            scene,
+            scale_factor,
+            clear_color,
+            FrameDebugOverlays::hud(hud_banner),
+            plugins,
+        )
     }
 }
 

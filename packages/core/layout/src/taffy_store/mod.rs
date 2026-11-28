@@ -4,6 +4,7 @@
 //! and `unsafe impl Send`. Holds only dense `Vec<taffy::Cache>`, 16 B unrounded boxes, 16 B absolute
 //! rounded rects, and resolved inherited direction/typography arrays.
 
+mod box_edges;
 mod contents;
 mod dry_run;
 mod layout_view;
@@ -21,7 +22,7 @@ use nve_tables::tables::{
 use nve_engine::{LayoutRect, Viewport};
 
 use crate::{
-    HeuristicTextMeasurer, ResolvedTextStyle, SizeConstraints, StoreLayoutEngine, SurfaceMeasure,
+    HeuristicTextMeasurer, ResolvedBoxEdges, ResolvedTextStyle, SizeConstraints, SurfaceMeasure,
     TextMeasurer, resolve_inherited_text,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
@@ -45,10 +46,15 @@ pub(super) struct UnroundedBox {
     pub(super) h: f32,
 }
 
+const _: () = assert!(core::mem::size_of::<UnroundedBox>() == 16);
+
 /// Direct Taffy 0.16 layout engine reading `NodeStore` word columns zero-copy.
 pub struct TaffyStoreLayout {
     caches: Vec<Cache>,
     boxes: Vec<UnroundedBox>,
+    /// Opt-in resolved Taffy box edges (`capacity() == 0` when `capture_box_edges == false`).
+    box_edges: Vec<ResolvedBoxEdges>,
+    capture_box_edges: bool,
     rects: Vec<LayoutRect>,
     rect_gen: Vec<u64>,
     node_gens: Vec<u8>,
@@ -111,6 +117,8 @@ impl TaffyStoreLayout {
         Self {
             caches: Vec::new(),
             boxes: Vec::new(),
+            box_edges: Vec::new(),
+            capture_box_edges: false,
             rects: Vec::new(),
             rect_gen: Vec::new(),
             node_gens: Vec::new(),
@@ -149,6 +157,10 @@ impl TaffyStoreLayout {
     pub fn reset(&mut self) {
         self.caches.clear();
         self.boxes.clear();
+        self.box_edges.clear();
+        if !self.capture_box_edges {
+            self.box_edges.shrink_to_fit();
+        }
         self.rects.clear();
         self.rect_gen.clear();
         self.node_gens.clear();
@@ -178,6 +190,9 @@ impl TaffyStoreLayout {
             self.was_contents.resize(cap, false);
             self.was_transformed.resize(cap, false);
             self.resolved_text.resize(cap, ResolvedTextStyle::default());
+        }
+        if self.capture_box_edges && self.box_edges.len() < cap {
+            self.box_edges.resize(cap, ResolvedBoxEdges::default());
         }
         self.hoisted.ensure_len(cap);
         self.box_children.ensure_len(cap);
@@ -230,6 +245,9 @@ impl TaffyStoreLayout {
                 self.layout_dirty = true;
                 self.caches[idx].clear();
                 self.boxes[idx] = UnroundedBox::default();
+                if self.capture_box_edges && idx < self.box_edges.len() {
+                    self.box_edges[idx] = ResolvedBoxEdges::default();
+                }
                 self.rects[idx] = LayoutRect::default();
                 self.rect_gen[idx] = 0;
                 self.node_gens[idx] = 0;
@@ -248,6 +266,9 @@ impl TaffyStoreLayout {
             let idx = id.index();
             self.caches[idx].clear();
             self.boxes[idx] = UnroundedBox::default();
+            if self.capture_box_edges && idx < self.box_edges.len() {
+                self.box_edges[idx] = ResolvedBoxEdges::default();
+            }
             self.rects[idx] = LayoutRect::default();
             self.rect_gen[idx] = 0;
             self.node_gens[idx] = id.generation();
@@ -472,6 +493,9 @@ impl TaffyStoreLayout {
             caches: &mut self.caches,
             cache_gen: None,
             boxes: &mut self.boxes,
+            box_edges: self
+                .capture_box_edges
+                .then_some(self.box_edges.as_mut_slice()),
             hoisted: Some(&mut self.hoisted),
             box_children: &self.box_children,
             measurer: &*self.measurer,
@@ -502,6 +526,9 @@ impl TaffyStoreLayout {
             // `display: contents` generates no box: a zero rect at the parent origin, which its
             // children (laid out by Taffy as the parent's) inherit unchanged.
             let b = if id != root && is_display_contents(store, id) {
+                if self.capture_box_edges && idx < self.box_edges.len() {
+                    self.box_edges[idx] = ResolvedBoxEdges::default();
+                }
                 UnroundedBox::default()
             } else {
                 self.boxes[idx]
@@ -598,42 +625,6 @@ impl TaffyStoreLayout {
         } else {
             ResolvedTextStyle::default()
         }
-    }
-}
-
-impl StoreLayoutEngine for TaffyStoreLayout {
-    fn name(&self) -> &'static str {
-        "taffy"
-    }
-
-    fn sync_changes(&mut self, store: &NodeStore, changes: &ChangeSet) {
-        TaffyStoreLayout::sync_changes(self, store, changes);
-    }
-
-    fn compute_layout(&mut self, store: &NodeStore, root: NodeId, viewport: Viewport) -> bool {
-        TaffyStoreLayout::compute_layout(self, store, root, viewport)
-    }
-
-    fn measure_root(
-        &mut self,
-        store: &NodeStore,
-        root: NodeId,
-        constraints: SizeConstraints,
-        ideal: bool,
-    ) -> SurfaceMeasure {
-        TaffyStoreLayout::measure_root(self, store, root, constraints, ideal)
-    }
-
-    fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
-        TaffyStoreLayout::layout_of(self, id)
-    }
-
-    fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) {
-        TaffyStoreLayout::set_text_measurer(self, measurer);
-    }
-
-    fn reset(&mut self) {
-        TaffyStoreLayout::reset(self);
     }
 }
 

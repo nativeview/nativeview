@@ -39,7 +39,7 @@ mod oracle_tests;
 use nve_abi::table::effect;
 use nve_abi::{ColorRgba, EventBatchBuf, NodeId};
 use nve_engine::Viewport;
-use nve_layout::{ScopeIdx, StackingPlan, StoreLayoutEngine};
+use nve_layout::{InspectorHeatTracker, ScopeIdx, StackingPlan, StoreLayoutEngine};
 use nve_store::{ChangeSet, NodeStore, NveTable};
 use nve_tables::tables::{DebugId, Responsive, Scroll, Transform, Typography};
 
@@ -59,18 +59,7 @@ use crate::table_system::SkiaTableRegistry;
 use crate::text::CosmicTextEngine;
 use crate::DisplayList;
 
-/// Classification of the minimal work required to synchronize [`CompositorScene`] for a frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SceneDirtyKind {
-    /// No visible scene changes occurred.
-    None,
-    /// Only property-tree inputs (`opacity`, `transform`, `scroll`, or `z_index`) changed.
-    CompositeOnly,
-    /// One or more nodes need local paint-chunk re-emission (no layout/tree changes).
-    PaintOnly,
-    /// Tree topology, layout, viewport, or `display: none` changed.
-    LayoutOrTree,
-}
+pub use nve_layout::SceneDirtyKind;
 
 /// Cumulative diagnostic counters recording which synchronization paths [`CompositorScene`] took.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -372,6 +361,7 @@ impl CompositorScene {
     }
 
     /// Synchronizes this retained scene for a committed frame using the cheapest valid path.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sync_commit<L: StoreLayoutEngine>(
         &mut self,
         env: &SceneSyncEnv<'_, L>,
@@ -380,6 +370,7 @@ impl CompositorScene {
         viewport_dirty: bool,
         plugin_dirty_nodes: &[NodeId],
         plugin_base_epoch_changed: bool,
+        mut inspector_heat: Option<&mut InspectorHeatTracker>,
     ) -> SceneDirtyKind {
         let vp_changed = viewport_dirty
             || (self.viewport_width - viewport.width).abs() > f32::EPSILON
@@ -432,7 +423,12 @@ impl CompositorScene {
                 }
             }
             SceneDirtyKind::PaintOnly => {
-                self.sync_paint_from_changes(env, changes, plugin_dirty_nodes);
+                self.sync_paint_from_changes(
+                    env,
+                    changes,
+                    plugin_dirty_nodes,
+                    inspector_heat.as_deref_mut(),
+                );
                 if self.stats.last_dirty_kind != Some(SceneDirtyKind::LayoutOrTree) {
                     self.sync_reconciled_scrolls(env);
                     if overlay_anchor_changed {
@@ -448,6 +444,7 @@ impl CompositorScene {
                     plugin_dirty_nodes,
                     vp_changed || plugin_base_epoch_changed,
                     false,
+                    inspector_heat,
                 );
             }
         }

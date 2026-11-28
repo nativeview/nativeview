@@ -145,22 +145,57 @@ impl GpuSurface {
         clear_color: ColorRgba,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError> {
+        self.render_scene_cached_with_overlays(
+            scene,
+            scale_factor,
+            clear_color,
+            crate::inspector::FrameDebugOverlays::default(),
+            plugins,
+        )
+    }
+
+    /// Renders retained [`CompositorScene`] with post-scene debug overlays (`hud_banner` and
+    /// [`crate::InspectorOverlayList`]).
+    pub fn render_scene_cached_with_overlays(
+        &mut self,
+        scene: &CompositorScene,
+        scale_factor: f32,
+        clear_color: ColorRgba,
+        overlays: crate::inspector::FrameDebugOverlays<'_>,
+        plugins: Option<SkiaPluginContext<'_>>,
+    ) -> Result<(), GpuSurfaceError> {
         match self {
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            Self::Metal(sw) => {
-                sw.render_scene_cached_with_plugins(scene, scale_factor, clear_color, plugins)
-            }
+            Self::Metal(sw) => sw.render_scene_cached_with_overlays(
+                scene,
+                scale_factor,
+                clear_color,
+                overlays,
+                plugins,
+            ),
             #[cfg(feature = "skia-vulkan")]
-            Self::Vulkan(sw) => {
-                sw.render_scene_cached_with_plugins(scene, scale_factor, clear_color, plugins)
-            }
+            Self::Vulkan(sw) => sw.render_scene_cached_with_overlays(
+                scene,
+                scale_factor,
+                clear_color,
+                overlays,
+                plugins,
+            ),
             #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-            Self::Direct3D12(sw) => {
-                sw.render_scene_cached_with_plugins(scene, scale_factor, clear_color, plugins)
-            }
-            Self::CpuRaster(cpu) => {
-                cpu.render_scene_cached_with_plugins(scene, scale_factor, clear_color, plugins)
-            }
+            Self::Direct3D12(sw) => sw.render_scene_cached_with_overlays(
+                scene,
+                scale_factor,
+                clear_color,
+                overlays,
+                plugins,
+            ),
+            Self::CpuRaster(cpu) => cpu.render_scene_cached_with_overlays(
+                scene,
+                scale_factor,
+                clear_color,
+                overlays,
+                plugins,
+            ),
         }
     }
 }

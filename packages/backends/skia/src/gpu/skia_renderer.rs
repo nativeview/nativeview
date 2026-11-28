@@ -35,9 +35,9 @@ pub(crate) fn to_skia_color(c: ColorRgba) -> Color {
 /// rasterizer and caching `Typeface`, `TextBlob`, `Image`, plugin textures, and blur
 /// `MaskFilter`s per presenter via bounded `SlabLru`s.
 pub struct SkiaCanvasRenderer {
-    font_mgr: FontMgr,
-    text_engine: Arc<CosmicTextEngine>,
-    caches: RefCell<SkiaRendererCaches>,
+    pub(super) font_mgr: FontMgr,
+    pub(super) text_engine: Arc<CosmicTextEngine>,
+    pub(super) caches: RefCell<SkiaRendererCaches>,
 }
 
 impl Default for SkiaCanvasRenderer {
