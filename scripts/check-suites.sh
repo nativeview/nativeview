@@ -269,7 +269,8 @@ suite_rust_rpc_hyper_matrix() {
   RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items \
     -p nve-hash -p nve-rpc -p nve-server -p nve-http-hyper -p nve-http-wasip2 \
     -p nve-query -p nve-http-web -p nve-query-dioxus \
-    -p nve-example-issues-api -p nve-example-issues-client -p nve-example-issues-server
+    -p nve-example-issues-api -p nve-example-issues-client -p nve-example-issues-server \
+    -p nve-example-issues-wasip2
 }
 
 suite_rust_wasm() {
@@ -378,6 +379,63 @@ try:
     resp2 = conn.getresponse()
     _ = resp2.read()
     assert resp2.status == 401, f"expected 401, got {resp2.status}"
+
+    # 3. OPTIONS CORS preflight -> 204 No Content with Access-Control-Allow-Origin.
+    conn.request(
+        "OPTIONS",
+        "/rpc/issues.v1.Issues/List",
+        headers={
+            "Origin": "http://127.0.0.1:8080",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    resp3 = conn.getresponse()
+    body3 = resp3.read()
+    assert resp3.status == 204, f"expected 204, got {resp3.status}: {body3!r}"
+    assert resp3.getheader("access-control-allow-origin") == "http://127.0.0.1:8080", resp3.getheaders()
+
+    # 4. > 64 KiB response body via stateless FixtureBlob (CBOR u32(98304) = 0x1a00018000) -> 200.
+    conn.request(
+        "POST",
+        "/rpc/wasi.v1.Fixture/Blob",
+        body=b"\x1a\x00\x01\x80\x00",
+        headers={
+            "Content-Type": "application/cbor",
+            "Authorization": "Bearer native-demo-bearer",
+        },
+    )
+    resp4 = conn.getresponse()
+    body4 = resp4.read()
+    assert resp4.status == 200, f"expected 200 for 96 KiB blob, got {resp4.status}"
+    assert len(body4) > 96 * 1024, f"expected > 96 KiB CBOR blob, got {len(body4)} bytes"
+
+    # 5. Chunked request body (Transfer-Encoding: chunked) -> 200.
+    conn.putrequest("POST", "/rpc/issues.v1.Issues/List")
+    conn.putheader("Content-Type", "application/cbor")
+    conn.putheader("Authorization", "Bearer native-demo-bearer")
+    conn.putheader("Transfer-Encoding", "chunked")
+    conn.endheaders()
+    conn.send(b"1\r\n\xa0\r\n0\r\n\r\n")
+    resp5 = conn.getresponse()
+    body5 = resp5.read()
+    assert resp5.status == 200, f"expected 200 for chunked body, got {resp5.status}: {body5!r}"
+    assert len(body5) > 0
+
+    # 6. Oversized body (> 1 MiB ServerConfig::max_body_bytes) -> 413 Payload Too Large + CORS.
+    conn.request(
+        "POST",
+        "/rpc/issues.v1.Issues/List",
+        body=b"\x00" * (1024 * 1024 + 64),
+        headers={
+            "Content-Type": "application/cbor",
+            "Origin": "http://127.0.0.1:8080",
+            "Authorization": "Bearer native-demo-bearer",
+        },
+    )
+    resp6 = conn.getresponse()
+    _ = resp6.read()
+    assert resp6.status == 413, f"expected 413 for oversized body, got {resp6.status}"
+    assert resp6.getheader("access-control-allow-origin") == "http://127.0.0.1:8080", resp6.getheaders()
     conn.close()
 finally:
     proc.terminate()

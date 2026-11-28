@@ -14,6 +14,7 @@ nve-rpc = { workspace = true }
 nve-server = { workspace = true }
 nve-http-wasip2 = { workspace = true }
 http = { workspace = true }
+minicbor = { workspace = true }
 
 [lints]
 workspace = true

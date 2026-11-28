@@ -9,7 +9,8 @@ use nve_server::protocol_error_response;
 
 use crate::exchange::WasiStreamError;
 
-/// Failure returned by [`crate::block_on`] when a future cannot make progress on the
+/// Failure returned by [`crate::block_on`] or [`crate::wait_pollable`] /
+/// [`crate::wait_either_pollable`] when a future cannot make progress on this crate's
 /// single-threaded `wasi:io/poll` reactor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecutorError {
@@ -19,6 +20,9 @@ pub enum ExecutorError {
     /// `block_on` was invoked re-entrantly while another `block_on` already owns the thread-local
     /// `wasi:io/poll` reactor.
     ReentrantBlockOn,
+    /// A WASI `Pollable` future was polled outside an active `nve_http_wasip2::block_on` reactor.
+    /// Futures never block inside `Future::poll`; drive them with [`crate::block_on`].
+    NoActiveReactor,
 }
 
 impl ExecutorError {
@@ -28,6 +32,9 @@ impl ExecutorError {
         match self {
             Self::StalledFuture => "async handler stalled without registering a WASI pollable",
             Self::ReentrantBlockOn => "re-entrant WASI poll executor invocation is not supported",
+            Self::NoActiveReactor => {
+                "WASI pollable future polled outside an active nve_http_wasip2::block_on reactor"
+            }
         }
     }
 }
@@ -99,17 +106,16 @@ impl std::error::Error for RequestTranslationError {}
 /// time budgets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BodyReadError {
-    ConsumeFailed,
     StreamUnavailable,
     TooLarge { limit: usize },
     Timeout,
     Stream(WasiStreamError),
+    Executor(ExecutorError),
 }
 
 impl fmt::Display for BodyReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::ConsumeFailed => f.write_str("incoming WASI request body could not be consumed"),
             Self::StreamUnavailable => {
                 f.write_str("incoming WASI request body stream is unavailable")
             }
@@ -118,6 +124,7 @@ impl fmt::Display for BodyReadError {
             }
             Self::Timeout => f.write_str("request body read timed out"),
             Self::Stream(err) => write!(f, "incoming body stream error: {err}"),
+            Self::Executor(err) => write!(f, "WASI poll executor error during read: {err}"),
         }
     }
 }

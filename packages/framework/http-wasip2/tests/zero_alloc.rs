@@ -141,8 +141,12 @@ fn block_on_ready_fast_path_and_ready_pollables_are_zero_alloc() {
 
     let (result, allocs) = measure_allocs(|| {
         block_on(async {
-            wait_pollable(Pollable::ready_now()).await;
-            let race = wait_either_pollable(Pollable::ready_now(), Pollable::ready_now()).await;
+            wait_pollable(Pollable::ready_now())
+                .await
+                .expect("active reactor");
+            let race = wait_either_pollable(Pollable::ready_now(), Pollable::ready_now())
+                .await
+                .expect("active reactor");
             assert_eq!(race, PollRace::Both);
             black_box(41usize) + 1
         })
@@ -153,6 +157,35 @@ fn block_on_ready_fast_path_and_ready_pollables_are_zero_alloc() {
     assert_eq!(
         allocs, 0,
         "ready-on-first-poll block_on + ready Pollable awaits must perform 0 heap allocs (did {allocs})"
+    );
+}
+
+#[test]
+fn two_pollable_reactor_dispatch_is_zero_alloc_in_steady_state() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    // Warm the thread-local reactor slot Vec once with a 2-pollable race.
+    let _ = block_on(async {
+        wait_either_pollable(Pollable::after_polls(1), Pollable::after_polls(2)).await
+    });
+
+    // Pre-construct the two pollables so we measure strictly the reactor's `drive_reactor_once`.
+    let p1 = Pollable::after_polls(1);
+    let p2 = Pollable::after_polls(3);
+
+    let (race, allocs) = measure_allocs(|| {
+        block_on(async move {
+            wait_either_pollable(p1, p2)
+                .await
+                .expect("active reactor")
+        })
+        .expect("2-pollable race must resolve")
+    });
+
+    assert_eq!(race, PollRace::First);
+    assert_eq!(
+        allocs, 0,
+        "steady-state 2-pollable reactor dispatch must perform 0 heap allocs (did {allocs})"
     );
 }
 

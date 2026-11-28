@@ -1,6 +1,7 @@
 //! Criterion micro- and macro-benchmarks for `nve-http-wasip2` measuring latency and
-//! steady-state allocations/sizes across ready-path `block_on`, request metadata translation,
-//! small CBOR RPC queries, `OPTIONS` CORS preflight, and 64 KiB+ chunked outgoing writes over
+//! steady-state allocations/sizes via `iter_batched` (so `MockWasiExchange` setup is excluded
+//! from timed and counted regions) across ready-path `block_on`, request metadata translation,
+//! `OPTIONS` CORS preflight, small CBOR RPC queries, and 64 KiB+ chunked outgoing writes over
 //! a 4 KiB WASI `check_write()` budget.
 
 #[cfg(target_arch = "wasm32")]
@@ -13,7 +14,7 @@ mod native {
     use std::alloc::System;
     use std::hint::black_box;
 
-    use criterion::{criterion_group, Criterion, Throughput};
+    use criterion::{criterion_group, BatchSize, Criterion, Throughput};
     use nve_http_wasip2::testing::MockWasiExchange;
     use nve_http_wasip2::{
         block_on, handle_exchange, translate_request_parts, WasiHttpConfig, WasiMethod,
@@ -93,7 +94,9 @@ mod native {
 
     fn encode_cbor<T: minicbor::Encode<()> + for<'b> minicbor::Decode<'b, ()>>(val: &T) -> Vec<u8> {
         let mut buf = Vec::new();
-        CborCodec::default().encode_into(val, &mut buf).expect("encode cbor");
+        CborCodec::default()
+            .encode_into(val, &mut buf)
+            .expect("encode cbor");
         buf
     }
 
@@ -103,13 +106,14 @@ mod native {
         let ping_body = encode_cbor(&41u64);
         let blob_body = encode_cbor(&65_536u32);
 
-        // Warm TLS and report one-shot allocation/size snapshots alongside latency measurements.
+        // Warm TLS and report one-shot allocation/size snapshots with MockWasiExchange setup
+        // excluded from counted regions.
         let _ = block_on(async { 1usize });
         measure_one("block_on_ready_fast_path", || {
             let v = block_on(async { black_box(41u64) + 1 }).expect("ready");
             black_box(v);
         });
-        measure_one("cbor_rpc_ping_roundtrip", || {
+        {
             let (ex, handle) = MockWasiExchange::new(
                 WasiMethod::Standard(http::Method::POST),
                 Some("/rpc/bench.v1.Wasi/Ping"),
@@ -118,10 +122,12 @@ mod native {
                 .with_header("content-type", CONTENT_TYPE_CBOR)
                 .with_header("origin", "https://app.example.test")
                 .with_body(ping_body.clone());
-            handle_exchange(&server, ex, cfg).expect("ping");
-            black_box(handle.report().body.len());
-        });
-        measure_one("cbor_rpc_64kib_chunked_4kib_budget", || {
+            measure_one("cbor_rpc_ping_roundtrip", || {
+                handle_exchange(&server, ex, cfg).expect("ping");
+                black_box(handle.body_len());
+            });
+        }
+        {
             let (ex, handle) = MockWasiExchange::new(
                 WasiMethod::Standard(http::Method::POST),
                 Some("/rpc/bench.v1.Wasi/Blob"),
@@ -131,9 +137,11 @@ mod native {
                 .with_header("origin", "https://app.example.test")
                 .with_body(blob_body.clone())
                 .with_write_budget(4096, 0, 0);
-            handle_exchange(&server, ex, cfg).expect("blob");
-            black_box(handle.report().body.len());
-        });
+            measure_one("cbor_rpc_64kib_chunked_4kib_budget", || {
+                handle_exchange(&server, ex, cfg).expect("blob");
+                black_box(handle.body_len());
+            });
+        }
 
         let mut g = c.benchmark_group("http_wasip2");
 
@@ -162,49 +170,67 @@ mod native {
         });
 
         g.bench_function("options_cors_preflight_zero_body", |b| {
-            b.iter(|| {
-                let (ex, handle) = MockWasiExchange::new(
-                    WasiMethod::Standard(http::Method::OPTIONS),
-                    Some("/rpc/bench.v1.Wasi/Ping"),
-                );
-                let ex = ex
-                    .with_header("origin", "https://app.example.test")
-                    .with_header("access-control-request-method", "POST");
-                handle_exchange(&server, ex, cfg).expect("preflight");
-                black_box(handle.report().status)
-            });
+            b.iter_batched(
+                || {
+                    let (ex, handle) = MockWasiExchange::new(
+                        WasiMethod::Standard(http::Method::OPTIONS),
+                        Some("/rpc/bench.v1.Wasi/Ping"),
+                    );
+                    let ex = ex
+                        .with_header("origin", "https://app.example.test")
+                        .with_header("access-control-request-method", "POST");
+                    (ex, handle)
+                },
+                |(ex, handle)| {
+                    handle_exchange(&server, ex, cfg).expect("preflight");
+                    black_box(handle.status())
+                },
+                BatchSize::SmallInput,
+            );
         });
 
         g.bench_function("cbor_rpc_ping_roundtrip", |b| {
-            b.iter(|| {
-                let (ex, handle) = MockWasiExchange::new(
-                    WasiMethod::Standard(http::Method::POST),
-                    Some("/rpc/bench.v1.Wasi/Ping"),
-                );
-                let ex = ex
-                    .with_header("content-type", CONTENT_TYPE_CBOR)
-                    .with_header("origin", "https://app.example.test")
-                    .with_body(ping_body.clone());
-                handle_exchange(&server, ex, cfg).expect("ping");
-                black_box(handle.report().body.len())
-            });
+            b.iter_batched(
+                || {
+                    let (ex, handle) = MockWasiExchange::new(
+                        WasiMethod::Standard(http::Method::POST),
+                        Some("/rpc/bench.v1.Wasi/Ping"),
+                    );
+                    let ex = ex
+                        .with_header("content-type", CONTENT_TYPE_CBOR)
+                        .with_header("origin", "https://app.example.test")
+                        .with_body(ping_body.clone());
+                    (ex, handle)
+                },
+                |(ex, handle)| {
+                    handle_exchange(&server, ex, cfg).expect("ping");
+                    black_box(handle.body_len())
+                },
+                BatchSize::SmallInput,
+            );
         });
 
         g.throughput(Throughput::Bytes(65_536));
         g.bench_function("cbor_rpc_64kib_chunked_4kib_budget", |b| {
-            b.iter(|| {
-                let (ex, handle) = MockWasiExchange::new(
-                    WasiMethod::Standard(http::Method::POST),
-                    Some("/rpc/bench.v1.Wasi/Blob"),
-                );
-                let ex = ex
-                    .with_header("content-type", CONTENT_TYPE_CBOR)
-                    .with_header("origin", "https://app.example.test")
-                    .with_body(blob_body.clone())
-                    .with_write_budget(4096, 0, 0);
-                handle_exchange(&server, ex, cfg).expect("blob");
-                black_box(handle.report().body.len())
-            });
+            b.iter_batched(
+                || {
+                    let (ex, handle) = MockWasiExchange::new(
+                        WasiMethod::Standard(http::Method::POST),
+                        Some("/rpc/bench.v1.Wasi/Blob"),
+                    );
+                    let ex = ex
+                        .with_header("content-type", CONTENT_TYPE_CBOR)
+                        .with_header("origin", "https://app.example.test")
+                        .with_body(blob_body.clone())
+                        .with_write_budget(4096, 0, 0);
+                    (ex, handle)
+                },
+                |(ex, handle)| {
+                    handle_exchange(&server, ex, cfg).expect("blob");
+                    black_box(handle.body_len())
+                },
+                BatchSize::SmallInput,
+            );
         });
 
         g.finish();

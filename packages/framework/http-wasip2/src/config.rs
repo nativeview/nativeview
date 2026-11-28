@@ -17,6 +17,12 @@ pub const DEFAULT_READ_CHUNK_BYTES: usize = 16 * 1024;
 /// Default per-request incoming body read timeout (`30s`).
 pub const DEFAULT_BODY_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Default consecutive same-thread self-wake guard in [`crate::block_on`].
+///
+/// High enough that legitimate cooperatively yielding async handlers never trip it, while
+/// infinite self-waking spin bugs still fail closed instead of hanging the edge worker.
+pub const DEFAULT_MAX_CONSECUTIVE_SELF_WAKES: usize = 1_000_000;
+
 /// Operational limits and routing options for [`crate::handle_exchange`] and
 /// [`crate::handle_exchange_async`].
 ///
@@ -37,6 +43,9 @@ pub struct WasiHttpConfig {
     pub read_chunk_bytes: usize,
     /// Optional monotonic-clock deadline for reading the incoming request body (`408` on expiry).
     pub body_read_timeout: Option<Duration>,
+    /// Optional guard on consecutive self-wakes without awaiting a WASI `Pollable`.
+    /// `None` disables the cap for handlers intentionally performing unbounded cooperative yields.
+    pub max_self_wakes: Option<usize>,
 }
 
 impl WasiHttpConfig {
@@ -50,6 +59,7 @@ impl WasiHttpConfig {
             max_uri_bytes: DEFAULT_MAX_URI_BYTES,
             read_chunk_bytes: DEFAULT_READ_CHUNK_BYTES,
             body_read_timeout: Some(DEFAULT_BODY_READ_TIMEOUT),
+            max_self_wakes: Some(DEFAULT_MAX_CONSECUTIVE_SELF_WAKES),
         }
     }
 
@@ -95,6 +105,12 @@ impl WasiHttpConfig {
     #[inline]
     pub const fn with_body_read_timeout(mut self, body_read_timeout: Option<Duration>) -> Self {
         self.body_read_timeout = body_read_timeout;
+        self
+    }
+
+    #[inline]
+    pub const fn with_max_self_wakes(mut self, max_self_wakes: Option<usize>) -> Self {
+        self.max_self_wakes = max_self_wakes;
         self
     }
 }

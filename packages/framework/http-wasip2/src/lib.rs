@@ -21,8 +21,9 @@ pub use adapter::{
     wasi_method_to_http,
 };
 pub use config::{
-    WasiHttpConfig, DEFAULT_BODY_READ_TIMEOUT, DEFAULT_MAX_HEADER_BYTES, DEFAULT_MAX_HEADER_COUNT,
-    DEFAULT_MAX_URI_BYTES, DEFAULT_READ_CHUNK_BYTES,
+    WasiHttpConfig, DEFAULT_BODY_READ_TIMEOUT, DEFAULT_MAX_CONSECUTIVE_SELF_WAKES,
+    DEFAULT_MAX_HEADER_BYTES, DEFAULT_MAX_HEADER_COUNT, DEFAULT_MAX_URI_BYTES,
+    DEFAULT_READ_CHUNK_BYTES,
 };
 pub use error::{BodyReadError, ExecutorError, RequestTranslationError, ResponseWriteError};
 pub use exchange::{
@@ -31,8 +32,8 @@ pub use exchange::{
     WasiOutputStream, WasiResponseOutparam, WasiScheme, WasiStreamError,
 };
 pub use executor::{
-    block_on, wait_either_pollable, wait_pollable, PollRace, Pollable, WaitEitherPollable,
-    WaitPollable,
+    block_on, block_on_with_self_wake_limit, wait_either_pollable, wait_pollable, PollRace,
+    Pollable, WaitEitherPollable, WaitPollable,
 };
 
 #[doc(hidden)]

@@ -23,6 +23,15 @@ use crate::response::{
 
 static NEXT_SERVER_ID: AtomicU64 = AtomicU64::new(1);
 
+/// Lightweight `Copy` token carrying the validated CORS origin index of a [`PreparedRequest`]
+/// so adapters can attach CORS headers to post-preflight error responses (e.g. stalled futures)
+/// with zero heap allocation even after the [`PreparedRequest`] is moved into execution.
+#[derive(Debug, Clone, Copy)]
+pub struct PreparedCors {
+    server_id: u64,
+    origin_idx: Option<usize>,
+}
+
 /// Validated pre-body dispatch token returned by [`Server::preflight_request`].
 ///
 /// Sealed to the originating [`Server`] instance and owns the sanitized [`HeaderMap`] (with
@@ -40,6 +49,15 @@ impl<U> PreparedRequest<U> {
     #[inline]
     pub fn needs_body(&self) -> bool {
         !matches!(self.kind, PreparedKind::CorsPreflight { .. })
+    }
+
+    /// Captures a `Copy`, zero-allocation [`PreparedCors`] token for post-preflight error paths.
+    #[inline]
+    pub fn cors_token(&self) -> PreparedCors {
+        PreparedCors {
+            server_id: self.server_id,
+            origin_idx: self.cors_origin_idx(),
+        }
     }
 
     #[inline]
@@ -197,13 +215,17 @@ where
         prepared: &PreparedRequest<U>,
         resp: &mut Response<Bytes>,
     ) {
-        if prepared.server_id != self.inner.server_id {
+        self.apply_prepared_cors_token(prepared.cors_token(), resp);
+    }
+
+    /// Applies opt-in CORS response headers from a [`PreparedCors`] token captured before moving
+    /// [`PreparedRequest`] into [`Self::execute_prepared`].
+    pub fn apply_prepared_cors_token(&self, cors: PreparedCors, resp: &mut Response<Bytes>) {
+        if cors.server_id != self.inner.server_id {
             return;
         }
-        if let (Some(cors), Some(origin_idx)) =
-            (&self.inner.config.cors, prepared.cors_origin_idx())
-        {
-            cors.apply_origin_headers(origin_idx, resp);
+        if let (Some(policy), Some(origin_idx)) = (&self.inner.config.cors, cors.origin_idx) {
+            policy.apply_origin_headers(origin_idx, resp);
         }
     }
 

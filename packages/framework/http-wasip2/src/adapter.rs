@@ -1,6 +1,6 @@
 //! Core WASI Preview 2 HTTP <-> `nve-server` adapter routines:
 //! request metadata translation, zero-body-read preflight, bounded streaming body read,
-//! safe chunked outgoing response writes, and both sync (`block_on`) and async entrypoints.
+//! safe chunked outgoing response writes, and `wasi:io/poll`-driven entrypoints.
 
 use core::time::Duration;
 
@@ -9,7 +9,7 @@ use http::header::{HeaderName, HeaderValue};
 use http::uri::{Authority, PathAndQuery, Scheme};
 use http::{HeaderMap, Method, Request, Response, Uri};
 use nve_rpc::{CodecFormat, MaybeSend, MaybeSync, RpcStatus};
-use nve_server::{protocol_error_response, AuthResolver, Server};
+use nve_server::{protocol_error_response, AuthResolver, PreparedCors, Server};
 
 use crate::config::WasiHttpConfig;
 use crate::error::{BodyReadError, RequestTranslationError, ResponseWriteError};
@@ -18,7 +18,9 @@ use crate::exchange::{
     WasiInputStream, WasiMethod, WasiOutgoingBody, WasiOutgoingResponse, WasiOutputStream,
     WasiScheme, WasiStreamError,
 };
-use crate::executor::{block_on, wait_either_pollable, wait_pollable, PollRace};
+use crate::executor::{
+    block_on_with_self_wake_limit, wait_either_pollable, wait_pollable, PollRace,
+};
 
 /// Converts a [`WasiMethod`] into an `http::Method` (zero-allocation for standard methods).
 #[inline]
@@ -62,6 +64,10 @@ pub fn translate_headers_into<E: WasiHttpExchange>(
 }
 
 /// Builds a validated `http::Uri` from WASI `scheme`, `authority`, and `path_with_query`.
+///
+/// Validates `scheme`, `authority`, and total URI length with saturating arithmetic; RFC 9110
+/// asterisk-form (`OPTIONS *`) is emitted as path-only `"*"` since `http::Uri` rejects combining
+/// scheme/authority with `"*"`.
 pub fn build_request_uri(
     scheme: Option<WasiScheme>,
     authority: Option<String>,
@@ -72,12 +78,11 @@ pub fn build_request_uri(
         Some(pq) => pq,
         None => "/".to_owned(),
     };
-    if pq_raw.is_empty() || pq_raw.len() > max_uri_bytes {
-        return Err(if pq_raw.is_empty() {
-            RequestTranslationError::InvalidUri
-        } else {
-            RequestTranslationError::UriTooLong
-        });
+    if pq_raw.is_empty() {
+        return Err(RequestTranslationError::InvalidUri);
+    }
+    if pq_raw.len() > max_uri_bytes {
+        return Err(RequestTranslationError::UriTooLong);
     }
     if !(pq_raw.starts_with('/') || pq_raw == "*") {
         return Err(RequestTranslationError::InvalidUri);
@@ -114,9 +119,20 @@ pub fn build_request_uri(
     };
 
     if let (Some(sc), Some(auth)) = (parsed_scheme, parsed_authority) {
-        let total_len = sc.as_str().len() + 3 + auth.as_str().len() + pq.as_str().len();
+        let total_len = sc
+            .as_str()
+            .len()
+            .saturating_add(3)
+            .saturating_add(auth.as_str().len())
+            .saturating_add(pq.as_str().len());
         if total_len > max_uri_bytes {
             return Err(RequestTranslationError::UriTooLong);
+        }
+        if pq.as_str() == "*" {
+            return Uri::builder()
+                .path_and_query(pq)
+                .build()
+                .map_err(|_| RequestTranslationError::InvalidUri);
         }
         Uri::builder()
             .scheme(sc)
@@ -156,6 +172,8 @@ pub fn translate_request_parts<E: WasiHttpExchange>(
 /// Streams a WASI `IncomingBody` up to `max_body_bytes` (reading at most `max_body_bytes + 1`
 /// bytes) with an optional `monotonic-clock` deadline, strictly dropping the child `InputStream`
 /// (and any `Pollable`) before calling `IncomingBody::finish(body)`.
+///
+/// Must be driven inside [`crate::block_on`] when the stream suspends.
 pub async fn read_bounded_body<B: WasiIncomingBody, C: WasiClock>(
     body: B,
     clock: &C,
@@ -175,11 +193,18 @@ pub async fn read_bounded_body<B: WasiIncomingBody, C: WasiClock>(
     let chunk_cap = read_chunk_bytes.max(1);
     let limit_plus_one = max_body_bytes.saturating_add(1);
 
-    let mut first_chunk: Option<Vec<u8>> = None;
-    let mut combined: Vec<u8> = Vec::new();
+    let mut buf: Option<Vec<u8>> = None;
     let mut total_len = 0usize;
 
     loop {
+        if let Some(deadline) = deadline_ns
+            && clock.now_ns() >= deadline
+        {
+            drop(stream);
+            drop(body);
+            return Err(BodyReadError::Timeout);
+        }
+
         let remaining_budget = limit_plus_one.saturating_sub(total_len);
         let ask = remaining_budget.min(chunk_cap).max(1) as u64;
 
@@ -194,14 +219,9 @@ pub async fn read_bounded_body<B: WasiIncomingBody, C: WasiClock>(
                     });
                 }
                 total_len = next_total;
-                if first_chunk.is_none() && combined.is_empty() {
-                    first_chunk = Some(chunk);
-                } else {
-                    if let Some(first) = first_chunk.take() {
-                        combined.reserve(first.len() + chunk.len());
-                        combined.extend_from_slice(&first);
-                    }
-                    combined.extend_from_slice(&chunk);
+                match &mut buf {
+                    None => buf = Some(chunk),
+                    Some(acc) => acc.extend_from_slice(&chunk),
                 }
             }
             Ok(_) => {
@@ -213,29 +233,38 @@ pub async fn read_bounded_body<B: WasiIncomingBody, C: WasiClock>(
                     }
                     let stream_poll = stream.subscribe();
                     let timer_poll = clock.subscribe_instant(deadline);
-                    let race = wait_either_pollable(stream_poll, timer_poll).await;
-                    if matches!(race, PollRace::Second) {
-                        drop(stream);
-                        drop(body);
-                        return Err(BodyReadError::Timeout);
+                    match wait_either_pollable(stream_poll, timer_poll).await {
+                        Ok(PollRace::Second) => {
+                            drop(stream);
+                            drop(body);
+                            return Err(BodyReadError::Timeout);
+                        }
+                        Ok(PollRace::Both) if clock.now_ns() >= deadline => {
+                            drop(stream);
+                            drop(body);
+                            return Err(BodyReadError::Timeout);
+                        }
+                        Ok(PollRace::First | PollRace::Both) => {}
+                        Err(err) => {
+                            drop(stream);
+                            drop(body);
+                            return Err(BodyReadError::Executor(err));
+                        }
                     }
                 } else {
                     let pollable = stream.subscribe();
-                    wait_pollable(pollable).await;
+                    if let Err(err) = wait_pollable(pollable).await {
+                        drop(stream);
+                        drop(body);
+                        return Err(BodyReadError::Executor(err));
+                    }
                 }
             }
             Err(WasiStreamError::Closed) => {
                 // Strictly drop child `InputStream` BEFORE finalizing `IncomingBody`.
                 drop(stream);
                 body.finish();
-                let bytes = if let Some(single) = first_chunk {
-                    Bytes::from(single)
-                } else if !combined.is_empty() {
-                    Bytes::from(combined)
-                } else {
-                    Bytes::new()
-                };
-                return Ok(bytes);
+                return Ok(buf.map_or_else(Bytes::new, Bytes::from));
             }
             Err(err @ WasiStreamError::LastOperationFailed(_)) => {
                 drop(stream);
@@ -253,6 +282,8 @@ pub async fn read_bounded_body<B: WasiIncomingBody, C: WasiClock>(
 /// 3. Chunks writes via `check_write()` + `write()` + `subscribe()` (avoids the 4 KiB trap).
 /// 4. Flushes and waits for flush completion before strictly dropping `OutputStream` and calling
 ///    `OutgoingBody::finish(body, None)`.
+///
+/// Must be driven inside [`crate::block_on`] when the outgoing stream applies backpressure.
 pub async fn emit_response_async<E: WasiHttpExchange>(
     out_guard: ResponseOutparamGuard<E::ResponseOutparam>,
     exchange: &E,
@@ -303,7 +334,11 @@ pub async fn emit_response_async<E: WasiHttpExchange>(
         };
         if budget == 0 {
             let pollable = out_stream.subscribe();
-            wait_pollable(pollable).await;
+            if let Err(err) = wait_pollable(pollable).await {
+                drop(out_stream);
+                drop(out_body);
+                return Err(ResponseWriteError::Executor(err));
+            }
             continue;
         }
         let step = usize::try_from(budget)
@@ -327,7 +362,11 @@ pub async fn emit_response_async<E: WasiHttpExchange>(
         match out_stream.check_write() {
             Ok(0) => {
                 let pollable = out_stream.subscribe();
-                wait_pollable(pollable).await;
+                if let Err(err) = wait_pollable(pollable).await {
+                    drop(out_stream);
+                    drop(out_body);
+                    return Err(ResponseWriteError::Executor(err));
+                }
             }
             Ok(_) => break,
             Err(err) => {
@@ -343,12 +382,11 @@ pub async fn emit_response_async<E: WasiHttpExchange>(
     out_body.finish().map_err(ResponseWriteError::Finish)
 }
 
-/// Runs request translation, zero-body-read `Server::preflight_request`, bounded streaming body
-/// collection, and `Server::execute_prepared`, producing an `http::Response<Bytes>`.
-pub async fn run_request_to_response<S, U, A, C, E>(
+async fn run_request_to_response_tracked<S, U, A, C, E>(
     server: &Server<S, U, A, C>,
     exchange: &mut E,
     config: WasiHttpConfig,
+    prepared_cors_out: &mut Option<PreparedCors>,
 ) -> Response<Bytes>
 where
     S: Clone + MaybeSend + MaybeSync + 'static,
@@ -366,6 +404,7 @@ where
         Ok(p) => p,
         Err(err) => return server.preflight_error_response(err),
     };
+    *prepared_cors_out = Some(prepared.cors_token());
 
     let body_bytes = if prepared.needs_body() {
         let Ok(incoming_body) = exchange.consume_body() else {
@@ -403,14 +442,24 @@ where
                 server.apply_prepared_cors_headers(&prepared, &mut resp);
                 return resp;
             }
-            Err(BodyReadError::Stream(err)) => {
-                let mut resp =
-                    protocol_error_response(RpcStatus::InvalidArgument, &err.to_string());
+            Err(BodyReadError::Stream(_)) => {
+                let mut resp = protocol_error_response(
+                    RpcStatus::InvalidArgument,
+                    "incoming request body stream failed",
+                );
                 server.apply_prepared_cors_headers(&prepared, &mut resp);
                 return resp;
             }
-            Err(err @ (BodyReadError::ConsumeFailed | BodyReadError::StreamUnavailable)) => {
-                let mut resp = protocol_error_response(RpcStatus::Internal, &err.to_string());
+            Err(BodyReadError::StreamUnavailable) => {
+                let mut resp = protocol_error_response(
+                    RpcStatus::Internal,
+                    "incoming WASI request body stream is unavailable",
+                );
+                server.apply_prepared_cors_headers(&prepared, &mut resp);
+                return resp;
+            }
+            Err(BodyReadError::Executor(err)) => {
+                let mut resp = protocol_error_response(RpcStatus::Internal, err.as_str());
                 server.apply_prepared_cors_headers(&prepared, &mut resp);
                 return resp;
             }
@@ -422,7 +471,32 @@ where
     server.execute_prepared(prepared, body_bytes).await
 }
 
-/// Executor-agnostic async WASI HTTP entrypoint over any [`WasiHttpExchange`].
+/// Runs request translation, zero-body-read `Server::preflight_request`, bounded streaming body
+/// collection, and `Server::execute_prepared`, producing an `http::Response<Bytes>`.
+///
+/// Must be driven inside [`crate::block_on`] when body reads or handlers await WASI `Pollable`s.
+pub async fn run_request_to_response<S, U, A, C, E>(
+    server: &Server<S, U, A, C>,
+    exchange: &mut E,
+    config: WasiHttpConfig,
+) -> Response<Bytes>
+where
+    S: Clone + MaybeSend + MaybeSync + 'static,
+    U: Clone + MaybeSend + MaybeSync + 'static,
+    A: AuthResolver<S, U>,
+    C: CodecFormat,
+    E: WasiHttpExchange,
+{
+    let mut _cors = None;
+    run_request_to_response_tracked(server, exchange, config, &mut _cors).await
+}
+
+/// Composable async WASI HTTP entrypoint over any [`WasiHttpExchange`] designed to be driven by
+/// [`crate::block_on`] (for example, inside custom async middleware wrapped by `block_on`).
+///
+/// Streaming reads and writes never block inside `Future::poll`; polling this future outside an
+/// active `nve_http_wasip2::block_on` reactor returns [`ResponseWriteError::Executor`] / HTTP `500`
+/// with [`crate::ExecutorError::NoActiveReactor`] instead of blocking.
 pub async fn handle_exchange_async<S, U, A, C, E>(
     server: &Server<S, U, A, C>,
     mut exchange: E,
@@ -446,7 +520,8 @@ where
 /// Synchronous `Guest::handle`-compatible entrypoint backed by [`crate::block_on`].
 ///
 /// If an async handler stalls without registering a WASI `Pollable`, fails closed by emitting a
-/// valid HTTP `500 Internal Server Error` protocol response via `ResponseOutparam`.
+/// valid HTTP `500 Internal Server Error` protocol response via `ResponseOutparam`, preserving any
+/// already-prepared CORS headers from preflight.
 pub fn handle_exchange<S, U, A, C, E>(
     server: &Server<S, U, A, C>,
     mut exchange: E,
@@ -463,15 +538,29 @@ where
         return Err(ResponseWriteError::OutparamMissing);
     };
     let out_guard = ResponseOutparamGuard::new(outparam);
-    let response = match block_on(run_request_to_response(server, &mut exchange, config)) {
+    let mut prepared_cors = None;
+    let response = match block_on_with_self_wake_limit(
+        run_request_to_response_tracked(server, &mut exchange, config, &mut prepared_cors),
+        config.max_self_wakes,
+    ) {
         Ok(resp) => resp,
-        Err(err) => protocol_error_response(RpcStatus::Internal, err.as_str()),
+        Err(err) => {
+            let mut resp = protocol_error_response(RpcStatus::Internal, err.as_str());
+            if let Some(cors) = prepared_cors {
+                server.apply_prepared_cors_token(cors, &mut resp);
+            }
+            resp
+        }
     };
-    block_on(emit_response_async(out_guard, &exchange, response))
-        .map_err(ResponseWriteError::Executor)?
+    block_on_with_self_wake_limit(
+        emit_response_async(out_guard, &exchange, response),
+        config.max_self_wakes,
+    )
+    .map_err(ResponseWriteError::Executor)?
 }
 
-/// Executor-agnostic async entrypoint accepting raw `wasip2::http::types::{IncomingRequest, ResponseOutparam}`.
+/// Composable async entrypoint accepting raw `wasip2::http::types::{IncomingRequest, ResponseOutparam}`,
+/// intended to be driven by [`crate::block_on`].
 #[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
 pub async fn handle_wasi_request_async<S, U, A, C>(
     server: &Server<S, U, A, C>,

@@ -1,9 +1,15 @@
 //! Faithful native `MockWasiExchange` simulating exact WASI Preview 2 HTTP + I/O semantics:
-//! - Small per-call `check_write()` budgets (e.g. 1 KiB / 4 KiB) and flush backpressure,
-//! - Chunked `InputStream` reads, pending waits, `StreamError::Closed`, and `LastOperationFailed`,
+//! - Small per-call `check_write()` budgets (e.g. 1 KiB / 4 KiB) and flush backpressure where
+//!   replenishment and flush completion are strictly deferred until the returned `Pollable`
+//!   actually becomes ready / is awaited,
+//! - Chunked `InputStream` reads, pending waits, simulated clock jumps, `StreamError::Closed`,
+//!   and `LastOperationFailed`,
+//! - Injectable failure paths across `Fields::append`, `set_status_code`, `OutgoingResponse::body`,
+//!   `OutgoingBody::write`, `check_write`, `write`, and `flush`,
 //! - Runtime invariant tracking for:
 //!   - `drop(pollable)` before `drop(stream)`,
 //!   - `drop(stream)` before `finish(body)` / `drop(body)`,
+//!   - `drop(output_stream)` / `finish(outgoing_body)` with pending flush,
 //!   - `ResponseOutparam::set` called strictly once and BEFORE writing any body bytes,
 //!   - `body_consumed == false` on preflight rejections and `OPTIONS`.
 
@@ -13,7 +19,9 @@ use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use crate::exchange::{WasiCallFailed, WasiClock, WasiHttpExchange, WasiMethod, WasiScheme};
+use crate::exchange::{
+    WasiCallFailed, WasiClock, WasiHttpExchange, WasiMethod, WasiScheme, WasiStreamError,
+};
 use crate::executor::Pollable;
 
 pub use streams::{
@@ -28,6 +36,8 @@ pub(crate) type SharedHeaders = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
 pub enum MockReadStep {
     /// Delivers bytes immediately.
     Chunk(Vec<u8>),
+    /// Delivers bytes immediately and advances the exchange's [`MockClock`] by `advance_ns`.
+    ChunkThenAdvanceClock { data: Vec<u8>, advance_ns: u64 },
     /// Returns `Ok(vec![])` so the reader must subscribe and wait `polls` reactor ticks (`usize::MAX` stalls forever).
     Pending { polls: usize },
     /// Signals `StreamError::LastOperationFailed`.
@@ -43,7 +53,8 @@ pub struct MockClock {
 
 impl MockClock {
     /// Creates a simulated monotonic clock whose deadline timers never fire prematurely unless
-    /// [`Self::with_timer_polls`] or [`Self::set_now_ns`] is configured.
+    /// [`Self::with_timer_polls`], [`Self::set_now_ns`], or [`MockReadStep::ChunkThenAdvanceClock`]
+    /// advances time.
     pub fn new(initial_ns: u64) -> Self {
         Self {
             now_ns: Arc::new(AtomicU64::new(initial_ns)),
@@ -58,6 +69,14 @@ impl MockClock {
 
     pub fn set_now_ns(&self, ns: u64) {
         self.now_ns.store(ns, Ordering::Release);
+    }
+
+    pub fn advance_ns(&self, delta_ns: u64) {
+        self.now_ns.fetch_add(delta_ns, Ordering::AcqRel);
+    }
+
+    pub(crate) fn raw_clock(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.now_ns)
     }
 }
 
@@ -93,9 +112,11 @@ pub struct MockExchangeReport {
     pub write_calls: usize,
     pub flush_calls: usize,
     pub outgoing_finished: bool,
+    pub outgoing_write_aborted: bool,
     pub dropped_input_stream_with_live_pollable: bool,
     pub finished_or_dropped_incoming_body_with_live_stream: bool,
     pub dropped_output_stream_with_live_pollable: bool,
+    pub dropped_output_stream_with_pending_flush: bool,
     pub finished_or_dropped_outgoing_body_with_live_stream: bool,
     pub wrote_over_check_write_budget: bool,
     pub wrote_while_flush_pending: bool,
@@ -120,6 +141,9 @@ impl MockExchangeReport {
         if self.dropped_output_stream_with_live_pollable {
             errs.push("OutputStream dropped while child Pollable was still alive");
         }
+        if self.dropped_output_stream_with_pending_flush {
+            errs.push("OutputStream dropped or OutgoingBody finished while flush was still pending");
+        }
         if self.finished_or_dropped_outgoing_body_with_live_stream {
             errs.push("OutgoingBody finished/dropped while child OutputStream was still alive");
         }
@@ -129,7 +153,10 @@ impl MockExchangeReport {
         if self.wrote_while_flush_pending {
             errs.push("OutputStream::write called while flush was still pending");
         }
-        if self.response_internal_error.is_none() && !self.outgoing_finished {
+        if self.response_internal_error.is_none()
+            && !self.outgoing_write_aborted
+            && !self.outgoing_finished
+        {
             errs.push("OutgoingBody::finish was not called for Ok response");
         }
         errs
@@ -145,6 +172,16 @@ impl MockExchangeReport {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct FailureInjections {
+    pub(crate) fail_fields_append: Option<String>,
+    pub(crate) fail_set_status_code: bool,
+    pub(crate) fail_outgoing_body: bool,
+    pub(crate) fail_outgoing_stream: bool,
+    pub(crate) fail_check_write: Option<WasiStreamError>,
+    pub(crate) fail_flush: Option<WasiStreamError>,
+}
+
 pub(crate) struct SharedState {
     pub(crate) report: Mutex<MockExchangeReport>,
     pub(crate) response_is_set: AtomicBool,
@@ -154,11 +191,16 @@ pub(crate) struct SharedState {
     pub(crate) write_wait_polls: AtomicUsize,
     pub(crate) flush_wait_polls: AtomicUsize,
     pub(crate) fail_on_write_after: AtomicUsize,
+    pub(crate) injections: Mutex<FailureInjections>,
 }
 
 impl SharedState {
     pub(crate) fn lock_report(&self) -> std::sync::MutexGuard<'_, MockExchangeReport> {
         self.report.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn lock_injections(&self) -> std::sync::MutexGuard<'_, FailureInjections> {
+        self.injections.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -171,6 +213,18 @@ pub struct MockExchangeHandle {
 impl MockExchangeHandle {
     pub fn report(&self) -> MockExchangeReport {
         self.shared.lock_report().clone()
+    }
+
+    /// Zero-clone helper returning the emitted HTTP status code (for honest benchmarks).
+    #[inline]
+    pub fn status(&self) -> Option<u16> {
+        self.shared.lock_report().status
+    }
+
+    /// Zero-clone helper returning the emitted outgoing body byte length (for honest benchmarks).
+    #[inline]
+    pub fn body_len(&self) -> usize {
+        self.shared.lock_report().body.len()
     }
 }
 
@@ -205,9 +259,11 @@ impl MockWasiExchange {
                 write_calls: 0,
                 flush_calls: 0,
                 outgoing_finished: false,
+                outgoing_write_aborted: false,
                 dropped_input_stream_with_live_pollable: false,
                 finished_or_dropped_incoming_body_with_live_stream: false,
                 dropped_output_stream_with_live_pollable: false,
+                dropped_output_stream_with_pending_flush: false,
                 finished_or_dropped_outgoing_body_with_live_stream: false,
                 wrote_over_check_write_budget: false,
                 wrote_while_flush_pending: false,
@@ -219,6 +275,7 @@ impl MockWasiExchange {
             write_wait_polls: AtomicUsize::new(0),
             flush_wait_polls: AtomicUsize::new(0),
             fail_on_write_after: AtomicUsize::new(usize::MAX),
+            injections: Mutex::new(FailureInjections::default()),
         });
         let handle = MockExchangeHandle {
             shared: Arc::clone(&shared),
@@ -299,6 +356,42 @@ impl MockWasiExchange {
             .store(limit, Ordering::Release);
         self
     }
+
+    /// Injects an error on `OutputStream::check_write`.
+    pub fn with_fail_check_write(self, err: WasiStreamError) -> Self {
+        self.shared.lock_injections().fail_check_write = Some(err);
+        self
+    }
+
+    /// Injects an error on `OutputStream::flush`.
+    pub fn with_fail_flush(self, err: WasiStreamError) -> Self {
+        self.shared.lock_injections().fail_flush = Some(err);
+        self
+    }
+
+    /// Injects a `HeaderError` on `Fields::append`.
+    pub fn with_fail_fields_append(self, msg: impl Into<String>) -> Self {
+        self.shared.lock_injections().fail_fields_append = Some(msg.into());
+        self
+    }
+
+    /// Injects a failure on `OutgoingResponse::set_status_code`.
+    pub fn with_fail_set_status_code(self) -> Self {
+        self.shared.lock_injections().fail_set_status_code = true;
+        self
+    }
+
+    /// Injects a failure on `OutgoingResponse::body`.
+    pub fn with_fail_outgoing_body(self) -> Self {
+        self.shared.lock_injections().fail_outgoing_body = true;
+        self
+    }
+
+    /// Injects a failure on `OutgoingBody::write`.
+    pub fn with_fail_outgoing_stream(self) -> Self {
+        self.shared.lock_injections().fail_outgoing_stream = true;
+        self
+    }
 }
 
 impl WasiHttpExchange for MockWasiExchange {
@@ -334,11 +427,15 @@ impl WasiHttpExchange for MockWasiExchange {
     fn consume_body(&mut self) -> Result<Self::IncomingBody, WasiCallFailed> {
         let steps = self.body_steps.take().ok_or(WasiCallFailed)?;
         self.shared.lock_report().body_consumed = true;
-        Ok(MockIncomingBody::new(Arc::clone(&self.shared), steps))
+        Ok(MockIncomingBody::new(
+            Arc::clone(&self.shared),
+            self.clock.raw_clock(),
+            steps,
+        ))
     }
 
     fn new_fields(&self) -> Self::Fields {
-        MockFields::new()
+        MockFields::new(Arc::clone(&self.shared))
     }
 
     fn new_outgoing_response(&self, fields: Self::Fields) -> Self::OutgoingResponse {

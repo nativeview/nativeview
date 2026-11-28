@@ -5,6 +5,9 @@
 //! catch-alls) tolerate mobile App Store version skew without turning unknown server variants
 //! into decode failures.
 
+pub mod store;
+pub use store::CoreIssueStore;
+
 use minicbor::decode::Error as DecodeError;
 use minicbor::encode::{Error as EncodeError, Write as EncodeWrite};
 use minicbor::{Decode, Decoder, Encode, Encoder};

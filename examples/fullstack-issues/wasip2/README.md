@@ -1,6 +1,10 @@
 # `nve-example-issues-wasip2`
 
-Real `wasm32-wasip2` HTTP Component Model (`wasi:http/incoming-handler`) fixture wiring `nve-example-issues-api`, sans-I/O `nve-server`, and `nve-http-wasip2` via `export_nve_wasip2_handler!` with zero Tokio/Hyper/Axum/WSTD dependencies.
+Real `wasm32-wasip2` HTTP Component Model (`wasi:http/incoming-handler`) fixture wiring `nve-example-issues-api` (including shared `CoreIssueStore`), sans-I/O `nve-server`, and `nve-http-wasip2` via `export_nve_wasip2_handler!` with zero Tokio/Hyper/Axum/WSTD dependencies.
+
+## World Imports Note
+
+`nve-http-wasip2` itself imports only `wasi:http/types`, `wasi:io/{poll,streams,error}`, and `wasi:clocks/monotonic-clock`. Because this fixture links Rust `std` on `wasm32-wasip2`, the emitted `.wasm` component additionally imports `wasi:cli/*` and `wasi:random/insecure-seed` from `libstd` (so run under Wasmtime with `-S common`).
 
 ## Build & Validate
 

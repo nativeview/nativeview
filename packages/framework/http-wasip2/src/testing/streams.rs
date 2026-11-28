@@ -1,7 +1,8 @@
 //! Mock WASI HTTP fields, streams, bodies, outgoing response, and response outparam enforcing
-//! Component Model parent/child resource drop-order and `check_write()` budget invariants.
+//! Component Model parent/child resource drop-order, deferred `Pollable` budget/flush completion,
+//! and injectable host failure paths.
 
-use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -14,12 +15,14 @@ use crate::executor::Pollable;
 use super::{MockReadStep, SharedHeaders, SharedState};
 
 pub struct MockFields {
+    shared: Arc<SharedState>,
     pub(super) entries: SharedHeaders,
 }
 
 impl MockFields {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(shared: Arc<SharedState>) -> Self {
         Self {
+            shared,
             entries: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -27,6 +30,9 @@ impl MockFields {
 
 impl WasiFields for MockFields {
     fn append(&self, name: &str, value: &[u8]) -> Result<(), String> {
+        if let Some(msg) = self.shared.lock_injections().fail_fields_append.clone() {
+            return Err(msg);
+        }
         let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         guard.push((name.to_owned(), value.to_vec()));
         Ok(())
@@ -35,6 +41,7 @@ impl WasiFields for MockFields {
 
 pub struct MockInputStream {
     shared: Arc<SharedState>,
+    clock_ns: Arc<AtomicU64>,
     steps: Mutex<VecDeque<MockReadStep>>,
     next_pending_polls: AtomicUsize,
     live_pollables: Arc<AtomicUsize>,
@@ -52,6 +59,21 @@ impl WasiInputStream for MockInputStream {
                 if data.len() > cap {
                     let rest = data.split_off(cap);
                     steps.push_front(MockReadStep::Chunk(rest));
+                }
+                Ok(data)
+            }
+            MockReadStep::ChunkThenAdvanceClock {
+                mut data,
+                advance_ns,
+            } => {
+                if data.len() > cap {
+                    let rest = data.split_off(cap);
+                    steps.push_front(MockReadStep::ChunkThenAdvanceClock {
+                        data: rest,
+                        advance_ns,
+                    });
+                } else {
+                    self.clock_ns.fetch_add(advance_ns, Ordering::AcqRel);
                 }
                 Ok(data)
             }
@@ -82,14 +104,20 @@ impl Drop for MockInputStream {
 
 pub struct MockIncomingBody {
     shared: Arc<SharedState>,
+    clock_ns: Arc<AtomicU64>,
     steps: Mutex<Option<VecDeque<MockReadStep>>>,
     finished: bool,
 }
 
 impl MockIncomingBody {
-    pub(super) fn new(shared: Arc<SharedState>, steps: VecDeque<MockReadStep>) -> Self {
+    pub(super) fn new(
+        shared: Arc<SharedState>,
+        clock_ns: Arc<AtomicU64>,
+        steps: VecDeque<MockReadStep>,
+    ) -> Self {
         Self {
             shared,
+            clock_ns,
             steps: Mutex::new(Some(steps)),
             finished: false,
         }
@@ -105,6 +133,7 @@ impl WasiIncomingBody for MockIncomingBody {
         self.shared.live_in_streams.fetch_add(1, Ordering::AcqRel);
         Ok(MockInputStream {
             shared: Arc::clone(&self.shared),
+            clock_ns: Arc::clone(&self.clock_ns),
             steps: Mutex::new(steps),
             next_pending_polls: AtomicUsize::new(0),
             live_pollables: Arc::new(AtomicUsize::new(0)),
@@ -134,14 +163,18 @@ impl Drop for MockIncomingBody {
 
 pub struct MockOutputStream {
     shared: Arc<SharedState>,
-    available_budget: AtomicUsize,
-    flush_pending: AtomicBool,
+    available_budget: Arc<AtomicUsize>,
+    flush_pending: Arc<AtomicBool>,
     pending_subscribe_polls: AtomicUsize,
     live_pollables: Arc<AtomicUsize>,
 }
 
 impl WasiOutputStream for MockOutputStream {
     fn check_write(&self) -> Result<u64, WasiStreamError> {
+        if let Some(err) = self.shared.lock_injections().fail_check_write.clone() {
+            self.shared.lock_report().outgoing_write_aborted = true;
+            return Err(err);
+        }
         if self.flush_pending.load(Ordering::Acquire) {
             return Ok(0);
         }
@@ -168,6 +201,7 @@ impl WasiOutputStream for MockOutputStream {
         let mut rep = self.shared.lock_report();
         let fail_after = self.shared.fail_on_write_after.load(Ordering::Acquire);
         if fail_after != usize::MAX && rep.body.len() + bytes.len() > fail_after {
+            rep.outgoing_write_aborted = true;
             return Err(WasiStreamError::LastOperationFailed(
                 "injected outgoing write error".to_owned(),
             ));
@@ -188,6 +222,10 @@ impl WasiOutputStream for MockOutputStream {
     }
 
     fn flush(&self) -> Result<(), WasiStreamError> {
+        if let Some(err) = self.shared.lock_injections().fail_flush.clone() {
+            self.shared.lock_report().outgoing_write_aborted = true;
+            return Err(err);
+        }
         self.shared.lock_report().flush_calls += 1;
         let flush_polls = self.shared.flush_wait_polls.load(Ordering::Acquire);
         if flush_polls > 0 {
@@ -208,15 +246,19 @@ impl WasiOutputStream for MockOutputStream {
 
     fn subscribe(&self) -> Pollable {
         let polls = self.pending_subscribe_polls.swap(0, Ordering::AcqRel);
-        self.flush_pending.store(false, Ordering::Release);
-        self.available_budget.store(
-            self.shared
-                .write_budget_per_chunk
-                .load(Ordering::Acquire)
-                .max(1),
-            Ordering::Release,
-        );
-        Pollable::tracked(polls, Some(Arc::clone(&self.live_pollables)), None)
+        let flush_pending = Arc::clone(&self.flush_pending);
+        let available_budget = Arc::clone(&self.available_budget);
+        let refill = self
+            .shared
+            .write_budget_per_chunk
+            .load(Ordering::Acquire)
+            .max(1);
+        // Strictly defer clearing `flush_pending` and replenishing `available_budget` until
+        // the caller actually awaits / observes this `Pollable` reaching ready.
+        Pollable::tracked_with_on_ready(polls, Some(Arc::clone(&self.live_pollables)), move || {
+            flush_pending.store(false, Ordering::Release);
+            available_budget.store(refill, Ordering::Release);
+        })
     }
 }
 
@@ -227,6 +269,11 @@ impl Drop for MockOutputStream {
                 .lock_report()
                 .dropped_output_stream_with_live_pollable = true;
         }
+        if self.flush_pending.load(Ordering::Acquire) {
+            self.shared
+                .lock_report()
+                .dropped_output_stream_with_pending_flush = true;
+        }
         self.shared.live_out_streams.fetch_sub(1, Ordering::AcqRel);
     }
 }
@@ -234,6 +281,7 @@ impl Drop for MockOutputStream {
 pub struct MockOutgoingBody {
     shared: Arc<SharedState>,
     stream_taken: AtomicBool,
+    stream_flush_pending: Mutex<Option<Arc<AtomicBool>>>,
     finished: bool,
 }
 
@@ -241,19 +289,28 @@ impl WasiOutgoingBody for MockOutgoingBody {
     type Stream = MockOutputStream;
 
     fn write(&self) -> Result<Self::Stream, WasiCallFailed> {
+        if self.shared.lock_injections().fail_outgoing_stream {
+            self.shared.lock_report().outgoing_write_aborted = true;
+            return Err(WasiCallFailed);
+        }
         if self.stream_taken.swap(true, Ordering::AcqRel) {
             return Err(WasiCallFailed);
         }
         self.shared.live_out_streams.fetch_add(1, Ordering::AcqRel);
+        let flush_pending = Arc::new(AtomicBool::new(false));
+        *self
+            .stream_flush_pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&flush_pending));
         Ok(MockOutputStream {
             shared: Arc::clone(&self.shared),
-            available_budget: AtomicUsize::new(
+            available_budget: Arc::new(AtomicUsize::new(
                 self.shared
                     .write_budget_per_chunk
                     .load(Ordering::Acquire)
                     .max(1),
-            ),
-            flush_pending: AtomicBool::new(false),
+            )),
+            flush_pending,
             pending_subscribe_polls: AtomicUsize::new(0),
             live_pollables: Arc::new(AtomicUsize::new(0)),
         })
@@ -264,6 +321,17 @@ impl WasiOutgoingBody for MockOutgoingBody {
             self.shared
                 .lock_report()
                 .finished_or_dropped_outgoing_body_with_live_stream = true;
+        }
+        if let Some(fp) = self
+            .stream_flush_pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            && fp.load(Ordering::Acquire)
+        {
+            self.shared
+                .lock_report()
+                .dropped_output_stream_with_pending_flush = true;
         }
         self.shared.lock_report().outgoing_finished = true;
         self.finished = true;
@@ -303,6 +371,9 @@ impl WasiOutgoingResponse for MockOutgoingResponse {
     type Body = MockOutgoingBody;
 
     fn set_status_code(&self, status: u16) -> Result<(), WasiCallFailed> {
+        if self.shared.lock_injections().fail_set_status_code {
+            return Err(WasiCallFailed);
+        }
         if !(100..600).contains(&status) {
             return Err(WasiCallFailed);
         }
@@ -311,12 +382,16 @@ impl WasiOutgoingResponse for MockOutgoingResponse {
     }
 
     fn body(&self) -> Result<Self::Body, WasiCallFailed> {
+        if self.shared.lock_injections().fail_outgoing_body {
+            return Err(WasiCallFailed);
+        }
         if self.body_taken.swap(true, Ordering::AcqRel) {
             return Err(WasiCallFailed);
         }
         Ok(MockOutgoingBody {
             shared: Arc::clone(&self.shared),
             stream_taken: AtomicBool::new(false),
+            stream_flush_pending: Mutex::new(None),
             finished: false,
         })
     }

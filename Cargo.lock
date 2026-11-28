@@ -3274,6 +3274,7 @@ name = "nve-example-issues-wasip2"
 version = "0.1.0"
 dependencies = [
  "http",
+ "minicbor",
  "nve-example-issues-api",
  "nve-http-wasip2",
  "nve-rpc",
