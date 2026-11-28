@@ -7,23 +7,7 @@ use core::ptr::NonNull;
 use core::sync::atomic::{AtomicU8, Ordering};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use super::{sink_bytes, BytesSinkError};
-
-/// Asynchronous C-ABI completion callback delivering `(request_id, status, ptr, len)` at most once.
-///
-/// # FFI Contract
-/// - May be invoked synchronously or from another thread while the receiver's `user_ctx` remains
-///   live.
-/// - Pass `(NULL, 0)` for empty payloads or error statuses without detail bytes; when `len > 0`,
-///   `ptr` must point to a single allocated object of at least `len` initialized, immutable bytes
-///   for the duration of the callback (`len <= isize::MAX`).
-pub type NveAsyncBytesDone = unsafe extern "C" fn(
-    user_ctx: *mut c_void,
-    request_id: u64,
-    status: i32,
-    ptr: *const u8,
-    len: usize,
-);
+use super::{sink_bytes, BytesSinkError, NveAsyncBytesDone};
 
 /// Low 3 bits encode the lifecycle phase; bit 3 encodes whether [`AsyncBytesDoneGuard`] has
 /// already been dropped (handing off deallocation responsibility to an in-flight trampoline).

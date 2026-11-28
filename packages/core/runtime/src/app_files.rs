@@ -7,9 +7,13 @@ use std::path::Path;
 #[cfg(not(target_arch = "wasm32"))]
 use nve_engine::loader::{LoaderError, StagedDylib};
 #[cfg(not(target_arch = "wasm32"))]
-use nve_engine::{CapabilityUnsupported, PersistenceError, StateFile, MAX_STATE_FILE_BYTES};
-use nve_engine::{Frame0File, Frame0Meta, Frame0Miss};
-use nve_tables::tables::{core_tables_schema_hash, CORE_TABLE_DESCS};
+use nve_engine::{
+    CapabilityUnsupported, Frame0Meta, PersistenceError, StateFile, MAX_STATE_FILE_BYTES,
+};
+use nve_engine::{Frame0File, Frame0Miss};
+use nve_tables::tables::core_tables_schema_hash;
+#[cfg(not(target_arch = "wasm32"))]
+use nve_tables::tables::CORE_TABLE_DESCS;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::app::{CAbiAppAdapter, RuntimeApp};

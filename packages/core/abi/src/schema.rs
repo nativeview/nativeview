@@ -24,6 +24,10 @@ use crate::id::{
     ArenaOffset, ByteLen, DurationUs, EventFlags, EventId, FrameId, InterfaceId, NodeId, SurfaceId,
     TimestampUs, ID_ABI_CONSTS,
 };
+use crate::sink::{
+    DirectOpsHeader, NveDirectEventSink, NveDirectHostApi, NveDirectHostEnv, NveModStatus,
+    SurfaceToken, SINK_ABI_CALLBACKS, SINK_ABI_CONSTS,
+};
 use crate::table::{NveTableView, TABLE_ABI_ALIASES, TABLE_ABI_CONSTS};
 use crate::value::{
     NveCommandSlice, NveMapEntry, NvePropEntry, NvePropSlice, NveStrSlice, NveValue,
@@ -287,6 +291,7 @@ concat_abi_slices!(CORE_CONSTS: [AbiConstDescriptor] = [
     ID_ABI_CONSTS,
     VALUE_ABI_CONSTS,
     HOST_ABI_CONSTS,
+    SINK_ABI_CONSTS,
     TABLE_ABI_CONSTS,
     EVENT_ABI_CONSTS,
     EVENT_FLAG_ABI_CONSTS,
@@ -320,6 +325,7 @@ concat_abi_slices!(CORE_ALIASES: [AbiAliasDescriptor] = [
 
 concat_abi_slices!(CORE_CALLBACKS: [AbiCallbackDescriptor] = [
     HOST_ABI_CALLBACKS,
+    SINK_ABI_CALLBACKS,
     FFI_ABI_CALLBACKS,
 ]);
 
@@ -331,6 +337,7 @@ const CORE_ENUMS: &[AbiEnumDescriptor] = &[
     <ScrollEvent as NveEnumSchema>::SCHEMA,
     <LayoutEvent as NveEnumSchema>::SCHEMA,
     <NveHostStatus as NveEnumSchema>::SCHEMA,
+    <NveModStatus as NveEnumSchema>::SCHEMA,
 ];
 
 const CORE_RECORDS: &[AbiRecordDescriptor] = &[
@@ -351,7 +358,10 @@ const CORE_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NveIntrinsicSize as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveHostCallbacks as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveTableView as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<crate::sink::SurfaceToken as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<SurfaceToken as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<DirectOpsHeader as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NveDirectEventSink as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NveDirectHostEnv as NveStructSchema>::SCHEMA),
 ];
 
 const CORE_VTABLES: &[AbiVtableDescriptor] = &[
@@ -360,6 +370,7 @@ const CORE_VTABLES: &[AbiVtableDescriptor] = &[
     <NveComponentApi as NveVtableSchema>::SCHEMA,
     <NveDevApi as NveVtableSchema>::SCHEMA,
     <NveHostApi as NveVtableSchema>::SCHEMA,
+    <NveDirectHostApi as NveVtableSchema>::SCHEMA,
 ];
 
 /// Returns the single-source-of-truth Core C ABI descriptor derived directly from the real

@@ -14,6 +14,7 @@ use nve_store::{ChangeSet, NodeStore, RealizationOrder, ResourceStore};
 use crate::app::{AppFrame, FrameTickHook, RuntimeApp};
 use crate::builder::{RuntimeError, Timer};
 use crate::delta::SceneDelta;
+use crate::direct::{DirectDrainScratch, DirectSurfaceBinding};
 use crate::host_router::{OwnerBindingHandle, RuntimeHostRouter};
 use crate::pair::{PairInboundEvent, PairSession};
 
@@ -79,6 +80,8 @@ pub(crate) struct SurfaceState {
     pub(crate) committed_store: u64,
     pub(crate) metrics: NveRuntimeMetrics,
     pub(crate) host_batch_builder: NveHostEventBatchBuilder,
+    pub(crate) direct_drain_scratch: DirectDrainScratch,
+    pub(crate) direct_reload_gen: u32,
     pub(crate) active_host_owner_tag: u64,
     pub(crate) intrinsic_size_dirty: bool,
     pub(crate) needs_render: bool,
@@ -102,10 +105,11 @@ pub(crate) enum PublishedResources {
 }
 
 pub(crate) struct RuntimeInner {
-    // `app` MUST be declared before `host_binding` so Rust's field drop order destroys the app
-    // before the `OwnerBindingHandle` even if `SurfaceRuntime::drop` ever skips cleanup.
+    // `app` MUST be declared before `host_binding` and `direct_binding` so Rust's field drop order
+    // destroys the app before its host bindings even if `SurfaceRuntime::drop` ever skips cleanup.
     pub(crate) app: Option<Box<dyn RuntimeApp>>,
     pub(crate) host_binding: Option<OwnerBindingHandle>,
+    pub(crate) direct_binding: Option<DirectSurfaceBinding>,
     pub(crate) pair: Option<PairSession>,
     pub(crate) replica_store: NodeStore,
     pub(crate) state: SurfaceState,
@@ -320,7 +324,17 @@ impl RuntimeInner {
             if dirtied {
                 self.state.needs_render = true;
             }
-            more
+            let (direct_dirtied, direct_more) = if let Some(ref direct) = self.direct_binding {
+                direct
+                    .queue()
+                    .drain_into_app(&mut self.state.direct_drain_scratch, app.as_mut())
+            } else {
+                (false, false)
+            };
+            if direct_dirtied {
+                self.state.needs_render = true;
+            }
+            more || direct_more
         } else {
             false
         };

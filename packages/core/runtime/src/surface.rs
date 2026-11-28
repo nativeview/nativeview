@@ -13,8 +13,9 @@ use nve_store::{ChangeSet, NodeId, ResourceId};
 
 use crate::app::{FrameTickHook, RuntimeApp};
 use crate::builder::{RuntimeBuilder, RuntimeError};
+use crate::direct::unbind_and_drop_app_with_direct;
 use crate::hooks::IntrinsicSizeNotifier;
-use crate::host_router::{unbind_and_drop_app, RuntimeHostRouter};
+use crate::host_router::RuntimeHostRouter;
 use crate::lock::SceneLock;
 use crate::pair::{PairSession, WIRE_PAIRING_SUPPORTED};
 use crate::state::RuntimeInner;
@@ -83,9 +84,12 @@ impl Drop for SurfaceRuntime {
         self.host_router.shutdown();
         self.pair_connected.store(false, Ordering::Release);
         let inner = self.inner.get_mut();
-        let old_app = inner.app.take();
-        let old_binding = inner.host_binding.take();
-        unbind_and_drop_app(old_app, old_binding, &self.host_router);
+        unbind_and_drop_app_with_direct(
+            inner.app.take(),
+            inner.host_binding.take(),
+            inner.direct_binding.take(),
+            &self.host_router,
+        );
     }
 }
 
@@ -184,59 +188,6 @@ impl SurfaceRuntime {
         self.attach_app_shared(app)
     }
 
-    pub(crate) fn attach_app_shared(
-        &self,
-        mut app: Box<dyn RuntimeApp>,
-    ) -> Result<(), RuntimeError> {
-        let new_binding = self.host_router.new_owner_binding();
-        let new_tag = new_binding.owner_tag();
-        let new_callbacks = new_binding.callbacks();
-        let _attach_defer = self.wake.defer_guard();
-        let (had_pending, app_requested_frame, was_non_empty, old_pair, old_app, old_binding) =
-            self.with_write(|inner| {
-                let was_non_empty = inner.has_non_empty_scene();
-                let old_pair = inner.pair.take();
-                if let Some(ref pair) = old_pair {
-                    pair.disable_wake();
-                    inner.state.metrics.pair_connected = 0;
-                }
-                inner.reset_for_app_change();
-                app.bind_host(Some(new_callbacks));
-                let app_requested_frame = new_binding.take_frame_requested();
-                let pending = app.install_wake_bridge(Arc::clone(&self.wake));
-                let old_app = inner.app.replace(app);
-                let old_binding = inner.host_binding.replace(new_binding);
-                inner.state.active_host_owner_tag = new_tag;
-                inner.state.needs_render = true;
-                inner.state.needs_publish = true;
-                Ok((
-                    pending,
-                    app_requested_frame,
-                    was_non_empty,
-                    old_pair,
-                    old_app,
-                    old_binding,
-                ))
-            })?;
-        // Unbind (`active = false`, `bind_host(None)`, `discard_pending_for_owner`) and destroy
-        // the replaced app strictly outside the surface lock before dropping `old_binding`.
-        unbind_and_drop_app(old_app, old_binding, &self.host_router);
-        // Shut down any replaced pairing worker OUTSIDE the surface write lock to avoid deadlocks.
-        if let Some(mut pair) = old_pair {
-            pair.shutdown();
-            self.pair_connected.store(false, Ordering::Release);
-            let _ = self.wake.take_pending();
-        }
-        if had_pending || app_requested_frame {
-            self.wake.trigger();
-        }
-        drop(_attach_defer);
-        if was_non_empty {
-            self.intrinsic_size.notify();
-        }
-        Ok(())
-    }
-
     /// Connects this surface as a thin client to a live `nve pair` / `nve-wire` server,
     /// replacing any local app or previous pairing.
     ///
@@ -260,7 +211,7 @@ impl SurfaceRuntime {
         self.check_not_poisoned()?;
         self.check_owner_thread()?;
         let mut validated = Some(PairSession::validate_and_parse(uri, token)?);
-        let (was_non_empty, old_pair, old_app, old_binding) = self.with_write(|inner| {
+        let (was_non_empty, old_pair, old_app, old_binding, old_direct) = self.with_write(|inner| {
             let was_non_empty = inner.has_non_empty_scene();
             if let Some(existing) = inner.pair.take() {
                 existing.disable_wake();
@@ -268,10 +219,8 @@ impl SurfaceRuntime {
                 inner.state.needs_render = false;
                 inner.state.needs_publish = false;
                 inner.state.metrics.pair_connected = 0;
-                return Ok((was_non_empty, Some(existing), None, None));
+                return Ok((was_non_empty, Some(existing), None, None, None));
             }
-            // Fast path: no prior pair running (a local app at most). Spawn BEFORE touching the
-            // app so a failed spawn leaves it running; then swap it out in this same write.
             let Some(parsed) = validated.take() else {
                 return Err(RuntimeError::InvalidArg("invalid pairing URI"));
             };
@@ -284,16 +233,16 @@ impl SurfaceRuntime {
             )?;
             let old_app = inner.app.take();
             let old_binding = inner.host_binding.take();
+            let old_direct = inner.direct_binding.take();
             inner.state.active_host_owner_tag = 0;
             inner.reset_for_app_change();
             inner.state.needs_render = false;
             inner.state.needs_publish = false;
             inner.state.metrics.pair_connected = 0;
             inner.pair = Some(session);
-            Ok((was_non_empty, None, old_app, old_binding))
+            Ok((was_non_empty, None, old_app, old_binding, old_direct))
         })?;
-        // Unbind and destroy the replaced app outside the surface lock before dropping `old_binding`.
-        unbind_and_drop_app(old_app, old_binding, &self.host_router);
+        unbind_and_drop_app_with_direct(old_app, old_binding, old_direct, &self.host_router);
         if let Some(mut old) = old_pair {
             // Join the old worker completely OUTSIDE the write lock before reusing `pair_connected`
             // and clearing the wake latch so it can never clobber the replacement session.
@@ -378,21 +327,20 @@ impl SurfaceRuntime {
     }
 
     pub(crate) fn detach_app_shared(&self) -> Result<(), RuntimeError> {
-        let (was_non_empty, old_app, old_binding) = self.with_write(|inner| {
-            // Only reset when a local app was actually attached so `attach_app_interface(h, NULL)`
-            // while paired never wipes the live paired replica.
+        let (was_non_empty, old_app, old_binding, old_direct) = self.with_write(|inner| {
             let was_non_empty = inner.app.is_some() && inner.has_non_empty_scene();
             let old_app = inner.app.take();
             let old_binding = inner.host_binding.take();
+            let old_direct = inner.direct_binding.take();
             if old_app.is_some() {
                 inner.state.active_host_owner_tag = 0;
                 inner.reset_for_app_change();
                 inner.state.needs_render = false;
                 inner.state.needs_publish = false;
             }
-            Ok((was_non_empty, old_app, old_binding))
+            Ok((was_non_empty, old_app, old_binding, old_direct))
         })?;
-        unbind_and_drop_app(old_app, old_binding, &self.host_router);
+        unbind_and_drop_app_with_direct(old_app, old_binding, old_direct, &self.host_router);
         if was_non_empty {
             self.intrinsic_size.notify();
         }

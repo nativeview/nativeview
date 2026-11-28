@@ -585,3 +585,67 @@ fn host_runtime_validators_stay_in_place() {
         &host_runtimes::check_in_place_validators(idx),
     );
 }
+
+/// Enforces [INV:service-slots-single-binary]: `ServiceSlots` and `ServiceHandle` rely on
+/// Rust-only `TypeId` + `Arc<dyn Trait>` and MUST NEVER cross the C ABI or `dlopen` loader
+/// boundary (`packages/core/abi`, `packages/core/engine/src/loader.rs`,
+/// `packages/core/runtime/src/app.rs`).
+#[test]
+fn service_slots_stay_single_binary_only() {
+    use syn::visit::{self, Visit};
+
+    struct ServiceSlotIdentFinder<'a> {
+        rel: &'a str,
+        raw: &'a str,
+        out: &'a mut Vec<Violation>,
+    }
+
+    impl<'ast> Visit<'ast> for ServiceSlotIdentFinder<'_> {
+        fn visit_ident(&mut self, ident: &'ast syn::Ident) {
+            let name = ident.to_string();
+            if name == "ServiceSlots" || name == "ServiceHandle" {
+                let ln = ident.span().start().line;
+                self.out.push(Violation::new(
+                    self.rel,
+                    ln,
+                    nve_arch_invariants::line_at(self.raw, ln),
+                    format!(
+                        "`{name}` is single-binary only and must never appear in C-ABI/dlopen boundary file `{}`",
+                        self.rel
+                    ),
+                ));
+            }
+            visit::visit_ident(self, ident);
+        }
+    }
+
+    let idx = repo_index();
+    let mut files = idx.rs_files_under("packages/core/abi/src");
+    files.push("packages/core/engine/src/loader.rs".to_owned());
+    files.push("packages/core/runtime/src/app.rs".to_owned());
+    let mut scanned = 0usize;
+    let mut violations = Vec::new();
+    for rel in files {
+        if is_test_or_bench_rs(&rel) {
+            continue;
+        }
+        let Some(parsed) = idx.parse_rust(&rel) else {
+            continue;
+        };
+        scanned += 1;
+        ServiceSlotIdentFinder {
+            rel: &rel,
+            raw: &parsed.raw,
+            out: &mut violations,
+        }
+        .visit_file(&parsed.ast);
+    }
+    assert!(
+        scanned >= 3,
+        "service_slots_stay_single_binary_only must visit packages/core/abi, loader.rs, and app.rs"
+    );
+    assert_no_violations(
+        "Zero ServiceSlots / ServiceHandle references across C ABI and dlopen boundaries",
+        &violations,
+    );
+}

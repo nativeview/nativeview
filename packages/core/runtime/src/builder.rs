@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use nve_abi::{
     FrameId, NveHostEventBatchBuilder, NveRuntimeMetrics, NveRuntimeStatus, NveSceneView,
-    SurfaceId, NVE_RUNTIME_SCHEMA_HASH,
+    SurfaceId, SurfaceToken, NVE_RUNTIME_SCHEMA_HASH,
 };
 use nve_tables::tables::{core_realization_order, register_core_tables};
 use nve_engine::Viewport;
@@ -18,8 +18,11 @@ use nve_store::{ChangeSet, NodeStore, RealizationOrder};
 
 use crate::app::{FrameTickHook, RuntimeApp};
 use crate::delta::SceneDelta;
+use crate::direct::{
+    unbind_and_drop_app_with_direct, DirectDrainScratch, DirectEventHub, DirectSurfaceBinding,
+};
 use crate::hooks::IntrinsicSizeNotifier;
-use crate::host_router::{unbind_and_drop_app, OwnerBindingHandle, RuntimeHostRouter};
+use crate::host_router::{OwnerBindingHandle, RuntimeHostRouter};
 use crate::lock::SceneLock;
 use crate::state::{PublishedResources, RuntimeInner, SurfaceState};
 use crate::surface::SurfaceRuntime;
@@ -194,34 +197,53 @@ impl RuntimeBuilder {
         // `bind_host` or `install_wake_bridge` panics during `build()`.
         struct BuildAppGuard<'a> {
             host_binding: Option<OwnerBindingHandle>,
+            direct_binding: Option<DirectSurfaceBinding>,
             app: Option<Box<dyn RuntimeApp>>,
             router: &'a RuntimeHostRouter,
         }
         impl Drop for BuildAppGuard<'_> {
             fn drop(&mut self) {
-                if self.app.is_some() || self.host_binding.is_some() {
-                    unbind_and_drop_app(self.app.take(), self.host_binding.take(), self.router);
+                if self.app.is_some()
+                    || self.host_binding.is_some()
+                    || self.direct_binding.is_some()
+                {
+                    unbind_and_drop_app_with_direct(
+                        self.app.take(),
+                        self.host_binding.take(),
+                        self.direct_binding.take(),
+                        self.router,
+                    );
                 }
             }
         }
         let mut init_guard = BuildAppGuard {
             host_binding: None,
+            direct_binding: None,
             app: self.app,
             router: &host_router,
         };
         let mut active_host_owner_tag = 0u64;
+        let mut direct_reload_gen = 0u32;
         if let Some(ref mut a) = init_guard.app {
             let binding = host_router.new_owner_binding();
             active_host_owner_tag = binding.owner_tag();
             let callbacks = binding.callbacks();
             init_guard.host_binding = Some(binding);
+            direct_reload_gen = 1;
+            let token = SurfaceToken::new(self.surface_id, direct_reload_gen);
+            let direct = DirectSurfaceBinding::new(token, Arc::clone(&wake));
+            let direct_env = direct.env();
+            init_guard.direct_binding = Some(direct);
             a.bind_host(Some(callbacks));
+            a.bind_direct_host(Some(direct_env));
+            let _ = DirectEventHub::global().replay_retained_into(token);
             if a.install_wake_bridge(Arc::clone(&wake)) {
                 wake.trigger();
             }
         }
         let app = init_guard.app.take();
         let host_binding = init_guard.host_binding.take();
+        let direct_binding = init_guard.direct_binding.take();
         drop(init_guard);
         let layout_engine_name = scene.layout_engine_name();
 
@@ -238,6 +260,7 @@ impl RuntimeBuilder {
             inner: UnsafeCell::new(RuntimeInner {
                 app,
                 host_binding,
+                direct_binding,
                 pair: None,
                 replica_store,
                 state: SurfaceState {
@@ -266,6 +289,8 @@ impl RuntimeBuilder {
                     },
                     metrics: NveRuntimeMetrics::default(),
                     host_batch_builder: NveHostEventBatchBuilder::new(),
+                    direct_drain_scratch: DirectDrainScratch::default(),
+                    direct_reload_gen,
                     active_host_owner_tag,
                     intrinsic_size_dirty: false,
                     needs_render: true,

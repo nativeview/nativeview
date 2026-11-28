@@ -9,8 +9,8 @@ use std::any::Any;
 use std::cell::RefCell;
 
 use nve_abi::{
-    FrameId, NveGestureDisposition, NveHostCallbacks, NveIntrinsicSize, NvePropsRef,
-    NveSizeConstraints, SurfaceId, ValidatedEvents,
+    FrameId, HostServiceId, NveDirectHostEnv, NveGestureDisposition, NveHostCallbacks,
+    NveIntrinsicSize, NvePropsRef, NveSizeConstraints, SurfaceId, ValidatedEvents,
 };
 
 thread_local! {
@@ -150,6 +150,30 @@ pub trait NveApp: Sized + 'static {
     fn dispatch_host_events(&mut self, _batch: &[u8]) -> bool {
         false
     }
+
+    /// Binds or unbinds the non-reloaded `NVE_IFACE_DIRECT_HOST = 6` direct host environment.
+    fn bind_direct_host(&mut self, _env: Option<NveDirectHostEnv>) {}
+
+    /// Dispatches one completed direct-FFI async reply on the owner thread.
+    fn dispatch_direct_completion(
+        &mut self,
+        _local_req_id: u64,
+        _status: i32,
+        _payload: &[u8],
+    ) -> bool {
+        false
+    }
+
+    /// Dispatches one direct-FFI push event on the owner thread.
+    fn dispatch_direct_event(
+        &mut self,
+        _service_id: HostServiceId,
+        _event_id: u32,
+        _flags: u32,
+        _payload: &[u8],
+    ) -> bool {
+        false
+    }
 }
 
 /// Generates the modular `nve_get_interface` C ABI (and optional custom symbol alias) from any
@@ -164,11 +188,12 @@ macro_rules! export_nve_app {
         const _: () = {
             use ::std::ffi::c_void;
             use $crate::abi::{
-                FrameId, InterfaceId, NveAppHandle, NveBufferSlice, NveComponentApi, NveDevApi,
-                NveEventBatch, NveGestureDisposition, NveHostApi, NveHostCallbacks,
-                NveIntrinsicSize, NveLayoutApi, NveMapEntry, NvePropsRef, NveSizeConstraints,
-                NveSurfaceApi, SurfaceId, ValidatedEvents, NVE_IFACE_COMPONENT, NVE_IFACE_DEV,
-                NVE_IFACE_HOST, NVE_IFACE_LAYOUT, NVE_IFACE_SURFACE,
+                FrameId, HostServiceId, InterfaceId, NveAppHandle, NveBufferSlice, NveComponentApi,
+                NveDevApi, NveDirectHostApi, NveDirectHostEnv, NveEventBatch,
+                NveGestureDisposition, NveHostApi, NveHostCallbacks, NveIntrinsicSize,
+                NveLayoutApi, NveMapEntry, NvePropsRef, NveSizeConstraints, NveSurfaceApi,
+                SurfaceId, ValidatedEvents, NVE_IFACE_COMPONENT, NVE_IFACE_DEV,
+                NVE_IFACE_DIRECT_HOST, NVE_IFACE_HOST, NVE_IFACE_LAYOUT, NVE_IFACE_SURFACE,
             };
             use $crate::NveApp;
 
@@ -395,6 +420,77 @@ macro_rules! export_nve_app {
                 })
             }
 
+            unsafe extern "C" fn __nve_bind_direct_host(
+                handle: NveAppHandle,
+                env: *const NveDirectHostEnv,
+            ) {
+                if handle.is_null() {
+                    return;
+                }
+                $crate::app::ffi_catch_unwind("NveDirectHostApi::bind_direct_host", (), || {
+                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
+                    let app = unsafe { &mut *(handle as *mut $app_ty) };
+                    let bound = if env.is_null() {
+                        None
+                    } else {
+                        // SAFETY: Non-null `env` points to a readable `NveDirectHostEnv` struct.
+                        Some(unsafe { *env })
+                    };
+                    app.bind_direct_host(bound);
+                });
+            }
+
+            unsafe extern "C" fn __nve_dispatch_direct_completion(
+                handle: NveAppHandle,
+                local_req_id: u64,
+                status: i32,
+                ptr: *const u8,
+                len: usize,
+            ) -> u32 {
+                if handle.is_null() {
+                    return 0;
+                }
+                $crate::app::ffi_catch_unwind(
+                    "NveDirectHostApi::dispatch_direct_completion",
+                    0,
+                    || {
+                        // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
+                        let app = unsafe { &mut *(handle as *mut $app_ty) };
+                        // SAFETY: Host guarantees `(ptr, len)` is readable for this synchronous call.
+                        let Some(bytes) = (unsafe { $crate::abi::sink_bytes(ptr, len) }) else {
+                            return u32::from(app.dispatch_direct_completion(
+                                local_req_id,
+                                $crate::abi::NveModStatus::Codec.as_i32(),
+                                &[],
+                            ));
+                        };
+                        u32::from(app.dispatch_direct_completion(local_req_id, status, bytes))
+                    },
+                )
+            }
+
+            unsafe extern "C" fn __nve_dispatch_direct_event(
+                handle: NveAppHandle,
+                service_id: HostServiceId,
+                event_id: u32,
+                flags: u32,
+                ptr: *const u8,
+                len: usize,
+            ) -> u32 {
+                if handle.is_null() {
+                    return 0;
+                }
+                $crate::app::ffi_catch_unwind("NveDirectHostApi::dispatch_direct_event", 0, || {
+                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
+                    let app = unsafe { &mut *(handle as *mut $app_ty) };
+                    // SAFETY: Host guarantees `(ptr, len)` is readable for this synchronous call.
+                    let Some(bytes) = (unsafe { $crate::abi::sink_bytes(ptr, len) }) else {
+                        return 0;
+                    };
+                    u32::from(app.dispatch_direct_event(service_id, event_id, flags, bytes))
+                })
+            }
+
             static __NVE_SURFACE_API: NveSurfaceApi = NveSurfaceApi {
                 create: __nve_create,
                 destroy: __nve_destroy,
@@ -423,6 +519,12 @@ macro_rules! export_nve_app {
                 dispatch_host_events: __nve_dispatch_host_events,
             };
 
+            static __NVE_DIRECT_HOST_API: NveDirectHostApi = NveDirectHostApi {
+                bind_direct_host: __nve_bind_direct_host,
+                dispatch_direct_completion: __nve_dispatch_direct_completion,
+                dispatch_direct_event: __nve_dispatch_direct_event,
+            };
+
             #[unsafe(no_mangle)]
             pub unsafe extern "C" fn $symbol(interface_id: InterfaceId) -> *const c_void {
                 match interface_id {
@@ -433,6 +535,9 @@ macro_rules! export_nve_app {
                     }
                     NVE_IFACE_DEV => &__NVE_DEV_API as *const NveDevApi as *const c_void,
                     NVE_IFACE_HOST => &__NVE_HOST_API as *const NveHostApi as *const c_void,
+                    NVE_IFACE_DIRECT_HOST => {
+                        &__NVE_DIRECT_HOST_API as *const NveDirectHostApi as *const c_void
+                    }
                     _ => ::std::ptr::null(),
                 }
             }

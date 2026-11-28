@@ -68,10 +68,18 @@ pub use runtime::{
     NVE_RUNTIME_SCHEMA_HASH,
 };
 pub use sink::{
-    into_async_bytes_done, invoke_async_bytes_done, invoke_bytes_sink, sink_bytes,
-    try_with_bytes_sink, try_with_bytes_sink_once, with_bytes_sink, with_bytes_sink_once,
-    AsyncBytesDoneGuard, BytesSinkError, NveAsyncBytesDone, NveBytesSink, SurfaceToken,
-    SurfaceToken as NveSurfaceToken,
+    decode_async_opt_payload, decode_async_payload, direct_bool_arg, direct_bytes_arg,
+    direct_call_bytes_sink, direct_call_opt_bytes_sink, direct_call_opt_string_err_bytes_sink,
+    direct_call_string_err_bytes_sink, direct_check_opt_status, direct_check_status,
+    direct_str_arg, get_direct_host_ops, into_async_bytes_done, invoke_async_bytes_done,
+    invoke_bytes_sink, register_direct_host_ops, sink_bytes, try_with_bytes_sink,
+    try_with_bytes_sink_once, with_bytes_sink, with_bytes_sink_once, AsyncBytesDoneGuard,
+    BytesSinkError, DirectHostRegistry, DirectOpsHeader, LocalAsyncCallback, LocalAsyncTable,
+    NveAsyncBytesDone, NveBytesSink, NveDirectAllocAsyncFn, NveDirectCancelAsyncFn,
+    NveDirectCancelFn, NveDirectEventSink, NveDirectEventSinkFn, NveDirectGetHostOpsFn,
+    NveDirectHostApi, NveDirectHostEnv, NveDirectRegisterOpsFn, NveDirectWakeFn, NveModStatus,
+    OwnedHostOps, SurfaceToken, SurfaceToken as NveSurfaceToken, NVE_DIRECT_ABI_VERSION,
+    NVE_DIRECT_EVENT_FLAG_RETAINED, NVE_IFACE_DIRECT_HOST,
 };
 pub use style_types::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
 #[cfg(feature = "wire")]

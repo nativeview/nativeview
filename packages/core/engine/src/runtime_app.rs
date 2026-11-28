@@ -7,7 +7,8 @@
 use std::sync::Arc;
 
 use nve_abi::{
-    FrameId, NveHostCallbacks, NvePropsRef, NveSizeConstraints, NveSurfaceMeasure, ValidatedEvents,
+    FrameId, HostServiceId, NveDirectHostEnv, NveHostCallbacks, NvePropsRef, NveSizeConstraints,
+    NveSurfaceMeasure, ValidatedEvents,
 };
 use nve_store::{ChangeSet, NodeStore, Transaction};
 
@@ -118,6 +119,33 @@ pub trait RuntimeApp {
     /// Delivers one canonical `NVHB` v1 host event batch drained from `RuntimeHostRouter`.
     /// Returns `true` when the app dirtied state and needs a re-render.
     fn dispatch_host_events(&mut self, _batch: &[u8]) -> bool {
+        false
+    }
+
+    /// Binds or unbinds the runtime's `NVE_IFACE_DIRECT_HOST = 6` environment (`NveDirectHostEnv`).
+    /// Called on attach (`Some(env)`) and before reload, detach, or drop (`None`).
+    fn bind_direct_host(&mut self, _env: Option<NveDirectHostEnv>) {}
+
+    /// Delivers one completed direct-FFI async response on the owner thread (`NVE_IFACE_DIRECT_HOST = 6`).
+    /// Returns `true` when the app dirtied state and needs a re-render.
+    fn dispatch_direct_completion(
+        &mut self,
+        _local_req_id: u64,
+        _status: i32,
+        _payload: &[u8],
+    ) -> bool {
+        false
+    }
+
+    /// Delivers one direct-FFI push event on the owner thread (`NVE_IFACE_DIRECT_HOST = 6`).
+    /// Returns `true` when the app dirtied state and needs a re-render.
+    fn dispatch_direct_event(
+        &mut self,
+        _service_id: HostServiceId,
+        _event_id: u32,
+        _flags: u32,
+        _payload: &[u8],
+    ) -> bool {
         false
     }
 }

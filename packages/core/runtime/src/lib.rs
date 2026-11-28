@@ -11,6 +11,7 @@ mod app_files;
 pub mod builder;
 pub mod c_api;
 mod delta;
+pub mod direct;
 mod hooks;
 pub mod host_router;
 mod lock;
@@ -25,6 +26,11 @@ pub use app::{AppFrame, CAbiAppAdapter, FrameTickHook, NveAppAdapter, RuntimeApp
 pub use app_files::MODULE_STAGING_DIR;
 pub use builder::{RuntimeBuilder, RuntimeError};
 pub use c_api::nve_runtime_get_interface;
+pub use direct::{
+    nve_runtime_direct_async_done, nve_runtime_direct_event_emit, nve_runtime_direct_event_sink,
+    nve_runtime_get_host_ops, nve_runtime_register_host_ops, nve_runtime_unregister_host_ops,
+    DirectAsyncSlab, DirectEventHub, DirectSurfaceQueue, SmallBytes,
+};
 pub use hooks::IntrinsicSizeCallback;
 pub use host_router::RuntimeHostRouter;
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]

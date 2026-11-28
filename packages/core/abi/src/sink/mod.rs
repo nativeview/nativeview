@@ -8,6 +8,9 @@
 //! callback-sink FFI with zero heap allocation on the synchronous fast path.
 
 mod async_guard;
+mod direct;
+mod protocol;
+mod registry;
 
 use core::any::Any;
 use core::cell::{Cell, UnsafeCell};
@@ -20,8 +23,23 @@ use nve_abi_macros::NveAbi;
 
 use crate::id::SurfaceId;
 
-pub use async_guard::{
-    into_async_bytes_done, invoke_async_bytes_done, AsyncBytesDoneGuard, NveAsyncBytesDone,
+pub use async_guard::{into_async_bytes_done, invoke_async_bytes_done, AsyncBytesDoneGuard};
+pub(crate) use direct::{SINK_ABI_CALLBACKS, SINK_ABI_CONSTS};
+pub use direct::{
+    DirectOpsHeader, NveAsyncBytesDone, NveBytesSink, NveDirectAllocAsyncFn,
+    NveDirectCancelAsyncFn, NveDirectCancelFn, NveDirectEventSink, NveDirectEventSinkFn,
+    NveDirectGetHostOpsFn, NveDirectHostApi, NveDirectHostEnv, NveDirectRegisterOpsFn,
+    NveDirectWakeFn, NveModStatus, NVE_DIRECT_ABI_VERSION, NVE_DIRECT_EVENT_FLAG_RETAINED,
+    NVE_IFACE_DIRECT_HOST,
+};
+pub use protocol::{
+    decode_async_opt_payload, decode_async_payload, direct_bool_arg, direct_bytes_arg,
+    direct_call_bytes_sink, direct_call_opt_bytes_sink, direct_call_opt_string_err_bytes_sink,
+    direct_call_string_err_bytes_sink, direct_check_opt_status, direct_check_status,
+    direct_str_arg, LocalAsyncCallback, LocalAsyncTable,
+};
+pub use registry::{
+    get_direct_host_ops, register_direct_host_ops, DirectHostRegistry, OwnedHostOps,
 };
 
 /// Reload-safe 8-byte C-ABI POD token binding a [`SurfaceId`] to its monotonic `reload_gen`.
@@ -179,21 +197,6 @@ impl fmt::Display for BytesSinkError {
 }
 
 impl std::error::Error for BytesSinkError {}
-
-/// Synchronous C-ABI borrowed byte-sink callback (`(user_ctx, ptr, len)`).
-///
-/// # FFI Contract
-/// - **Single-threaded & call-scoped**: the callee may invoke this callback only on the calling
-///   thread before the enclosing FFI call returns; `user_ctx` MUST NOT be stored or used after the
-///   call returns.
-/// - **Non-reentrant**: the callee MUST NOT invoke the sink recursively while a prior sink call is
-///   still on the stack (re-entrancy is rejected safely and surfaced as
-///   [`BytesSinkError::Reentrant`]).
-/// - **Valid slice**: pass `(NULL, 0)` for empty payloads; when `len > 0`, `ptr` must point to a
-///   single allocated object of at least `len` initialized, immutable bytes for the duration of
-///   the callback (`len <= isize::MAX`).
-pub type NveBytesSink =
-    unsafe extern "C" fn(user_ctx: *mut c_void, ptr: *const u8, len: usize);
 
 /// Validates a raw C-ABI `(ptr, len)` pair into a borrowed Rust byte slice, returning `None` on
 /// a null pointer with `len > 0` or `len > isize::MAX`.

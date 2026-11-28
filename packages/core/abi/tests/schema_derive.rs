@@ -90,7 +90,7 @@ fn derive_nve_abi_handles_downstream_struct_union_and_signed_enum() {
 fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     let core = core_abi_descriptor();
     assert_eq!(core.namespace, Some("NveCoreAbi"));
-    assert_eq!(core.consts.len(), 31);
+    assert_eq!(core.consts.len(), 33);
     assert_eq!(core.aliases.len(), 14);
     assert_eq!(core.aliases[0].name, "NveNodeId");
     assert_eq!(core.aliases[0].rust_name, Some("NodeId"));
@@ -100,10 +100,31 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert_eq!(core.aliases[10].name, "NveInterfaceId");
     assert_eq!(core.aliases[11].name, "NveHostServiceId");
     assert_eq!(core.aliases[12].name, "NveHostRequestId");
-    assert_eq!(core.callbacks.len(), 3);
-    assert_eq!(core.enums.len(), 7);
-    assert_eq!(core.records.len(), 18);
-    assert_eq!(core.vtables.len(), 5);
+    assert_eq!(core.callbacks.len(), 12);
+    assert_eq!(core.enums.len(), 8);
+    assert_eq!(core.records.len(), 21);
+    assert_eq!(core.vtables.len(), 6);
+
+    assert!(core
+        .enums
+        .iter()
+        .any(|e| e.name == "NveModStatus" && e.repr == "i32"));
+    assert!(core
+        .records
+        .iter()
+        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NveDirectOpsHeader" && s.size == 24)));
+    assert!(core
+        .records
+        .iter()
+        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NveDirectEventSink")));
+    assert!(core
+        .records
+        .iter()
+        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NveDirectHostEnv")));
+    assert!(core
+        .vtables
+        .iter()
+        .any(|v| v.name == "NveDirectHostApi" && v.methods.len() == 3));
 
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.namespace, Some("NveRuntimeAbi"));

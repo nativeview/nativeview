@@ -2,10 +2,11 @@
 //! framework-agnostic [`RuntimeApp`] contract defined in `nve-engine`.
 
 use nve_abi::{
-    FrameId, InterfaceId, NveAppHandle, NveBufferSlice, NveComponentApi, NveDevApi,
-    NveGetInterfaceFn, NveHostApi, NveHostCallbacks, NveLayoutApi, NvePropsRef, NveSizeConstraints,
-    NveSurfaceApi, NveSurfaceMeasure, SurfaceId, ValidatedEvents, NVE_IFACE_COMPONENT,
-    NVE_IFACE_DEV, NVE_IFACE_HOST, NVE_IFACE_LAYOUT, NVE_IFACE_SURFACE, NVE_MEASURE_FLAG_IDEAL,
+    slab_ptr, FrameId, HostServiceId, InterfaceId, NveAppHandle, NveBufferSlice, NveComponentApi,
+    NveDevApi, NveDirectHostApi, NveDirectHostEnv, NveGetInterfaceFn, NveHostApi, NveHostCallbacks,
+    NveLayoutApi, NvePropsRef, NveSizeConstraints, NveSurfaceApi, NveSurfaceMeasure, SurfaceId,
+    ValidatedEvents, NVE_IFACE_COMPONENT, NVE_IFACE_DEV, NVE_IFACE_DIRECT_HOST, NVE_IFACE_HOST,
+    NVE_IFACE_LAYOUT, NVE_IFACE_SURFACE, NVE_MEASURE_FLAG_IDEAL,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use nve_engine::loader::StagedDylib;
@@ -86,6 +87,24 @@ impl<A: NveApp> RuntimeApp for NveAppAdapter<A> {
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
         self.app.dispatch_host_events(batch)
     }
+
+    fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+        self.app.bind_direct_host(env);
+    }
+
+    fn dispatch_direct_completion(&mut self, local_req_id: u64, status: i32, payload: &[u8]) -> bool {
+        self.app.dispatch_direct_completion(local_req_id, status, payload)
+    }
+
+    fn dispatch_direct_event(
+        &mut self,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        payload: &[u8],
+    ) -> bool {
+        self.app.dispatch_direct_event(service_id, event_id, flags, payload)
+    }
 }
 
 /// Adapts a foreign or statically linked C ABI `nve_get_interface` module to [`RuntimeApp`].
@@ -96,6 +115,7 @@ pub struct CAbiAppAdapter {
     component_api: Option<NveComponentApi>,
     dev_api: Option<NveDevApi>,
     host_api: Option<NveHostApi>,
+    direct_host_api: Option<NveDirectHostApi>,
     patch_scratch: Vec<u8>,
     /// The staged `cdylib` backing every pointer above; declared last so it unloads only after
     /// `Drop` destroyed the app handle.
@@ -164,6 +184,9 @@ impl CAbiAppAdapter {
         let dev_api = unsafe { query_interface::<NveDevApi>(get_iface, NVE_IFACE_DEV) };
         // SAFETY: As above.
         let host_api = unsafe { query_interface::<NveHostApi>(get_iface, NVE_IFACE_HOST) };
+        // SAFETY: As above.
+        let direct_host_api =
+            unsafe { query_interface::<NveDirectHostApi>(get_iface, NVE_IFACE_DIRECT_HOST) };
 
         // SAFETY: `surface_api.create` returns a freshly allocated opaque app handle or null.
         let handle = unsafe { (surface_api.create)(surface_id) };
@@ -177,6 +200,7 @@ impl CAbiAppAdapter {
             component_api,
             dev_api,
             host_api,
+            direct_host_api,
             patch_scratch: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             module: None,
@@ -330,5 +354,60 @@ impl RuntimeApp for CAbiAppAdapter {
         }
         // SAFETY: `self.handle` is live and `batch` stays borrowed for the synchronous call.
         unsafe { (host.dispatch_host_events)(self.handle, NveBufferSlice::from_slice(batch)) != 0 }
+    }
+
+    fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+        let Some(direct) = self.direct_host_api else {
+            return;
+        };
+        match env {
+            Some(e) => {
+                // SAFETY: `self.handle` is live and `e` is copied by value inside `bind_direct_host`.
+                unsafe { (direct.bind_direct_host)(self.handle, &raw const e) };
+            }
+            None => {
+                // SAFETY: `self.handle` is live; NULL unbinds the direct host environment.
+                unsafe { (direct.bind_direct_host)(self.handle, std::ptr::null()) };
+            }
+        }
+    }
+
+    fn dispatch_direct_completion(&mut self, local_req_id: u64, status: i32, payload: &[u8]) -> bool {
+        let Some(direct) = self.direct_host_api else {
+            return false;
+        };
+        // SAFETY: `self.handle` is live and `payload` stays borrowed for the synchronous call.
+        unsafe {
+            (direct.dispatch_direct_completion)(
+                self.handle,
+                local_req_id,
+                status,
+                slab_ptr(payload),
+                payload.len(),
+            ) != 0
+        }
+    }
+
+    fn dispatch_direct_event(
+        &mut self,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        payload: &[u8],
+    ) -> bool {
+        let Some(direct) = self.direct_host_api else {
+            return false;
+        };
+        // SAFETY: `self.handle` is live and `payload` stays borrowed for the synchronous call.
+        unsafe {
+            (direct.dispatch_direct_event)(
+                self.handle,
+                service_id,
+                event_id,
+                flags,
+                slab_ptr(payload),
+                payload.len(),
+            ) != 0
+        }
     }
 }
