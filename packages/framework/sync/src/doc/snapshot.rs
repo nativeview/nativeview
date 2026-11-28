@@ -452,6 +452,9 @@ impl SyncDoc {
                 grouped.entry(op.peer).or_default().insert(op.seq);
             }
         }
+        // Pass 1: remove and drain every peer in `grouped` first so peers whose gaps close
+        // release their `out_of_order_seqs` slots before any remaining/new peer is inserted.
+        let mut remaining_gaps: Vec<(PeerId, BTreeSet<u64>)> = Vec::new();
         for (peer, mut incoming) in grouped {
             let mut frontier = self.version_vector.get(peer);
             if let Some(existing) = self.out_of_order_seqs.remove(&peer) {
@@ -468,10 +471,13 @@ impl SyncDoc {
                 }
             }
             self.version_vector.set_max(peer, frontier);
-            if !incoming.is_empty()
-                && incoming.len() <= self.max_out_of_order_gaps_per_peer
-                && self.out_of_order_seqs.len() < super::MAX_TRACKED_OUT_OF_ORDER_PEERS
-            {
+            if !incoming.is_empty() && incoming.len() <= self.max_out_of_order_gaps_per_peer {
+                remaining_gaps.push((peer, incoming));
+            }
+        }
+        // Pass 2: insert all leftover gap sets once freed slots are reflected in `.len()`.
+        for (peer, incoming) in remaining_gaps {
+            if self.out_of_order_seqs.len() < super::MAX_TRACKED_OUT_OF_ORDER_PEERS {
                 self.out_of_order_seqs.insert(peer, incoming);
             }
         }

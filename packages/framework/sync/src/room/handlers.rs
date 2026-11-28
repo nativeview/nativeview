@@ -352,6 +352,7 @@ impl<P: RoomPolicy> Room<P> {
                         && let Some(comp) = self.build_compensating_record(rec, now_ms)
                     {
                         let _ = self.doc.apply_record_data(&comp, now_ms)?;
+                        self.doc.observe_op(record_op_id(&comp));
                         compensating_records.push(comp);
                     }
                 }
