@@ -27,8 +27,8 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 - [ ] **Track 3B — Native Host Linkage, Hardware Vulkan/D3D12 Verification & OS Parity (Post-Track 1B-2)**
   - Run live MSVC `/W4 /WX` & native Win32 keyboard/IME/UIA (`nve_accessibility_windows.dll`) verification on Windows (`samuel-pc`; implementation + portable/zero-alloc tests landed in `75d4dbb1`), bind direct-FFI host services (Direct-First Phase 4) across native hosts directly against `libnve_runtime` (zero throwaway C++/JNI/Swift rewrites), and run real hardware Vulkan/D3D12 Skia parity tests on Linux/Windows GPUs (`samuel-pc`).
 
-- [ ] **TV, Watch & Spatial Platform Backends — Web TV D-Pad Dogfood & Live Verification**
-  - Engine (`nve-tv`), backend key interceptor, and `nve-tv-web` controller are landed and live-probed in Chrome with trusted keys (E2E suite 5: shelves, `data-nve-next-*`, ARIA / `<select>` arrow ownership, `<dialog>` trap, Select activation, re-entrancy); remaining: install `WebTvController` in an example app, a live gamepad E2E (CDP has no gamepad input: inject `navigator.getGamepads`), on-device Tizen/webOS key-code validation, and Android TV host forwarding of Back (consumed by the Activity).
+- [ ] **TV, Watch & Spatial Platform Backends — On-Device TV & Android TV Host Follow-Ups (`f08be669` landed)**
+  - Engine (`nve-tv`), backend key interceptor, `nve-tv-web` controller, Kitchen Sink `?tv=1` / `#nve-tv-toggle` dogfooding, live injected `navigator.getGamepads()` Chrome CDP E2E, and Tizen 6.5 / webOS UA emulation E2E (`tv_gamepad_e2e.mjs`) are landed; remaining: physical on-device Tizen/webOS hardware validation and Android TV host forwarding of Back (consumed by the Activity).
 
 ---
 
