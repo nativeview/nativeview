@@ -80,6 +80,7 @@ procedures! {
         tags |id, sink| { sink.push(Tag64::keyed("item", *id)); };
     query SlowEcho = "demo.v1.Test/SlowEcho" (SlowReq) -> u64, DemoErr;
     query WhoAmI = "demo.v1.Auth/WhoAmI" (()) -> String, DemoErr;
+    query BigReply = "demo.v1.Test/BigReply" (u32) -> Vec<u8>, DemoErr;
     action CreateIssue = "demo.v1.Issues/Create" (CreateIssueReq) -> Issue, DemoErr,
         invalidates |_req, sink| { sink.push(Tag64::of("issues.list")); };
 }
@@ -154,6 +155,9 @@ fn build_demo_server(
     });
     reg.register::<WhoAmI, _, _>(|cx: Cx<AppState, String>, (): ()| async move {
         Ok(cx.principal)
+    });
+    reg.register::<BigReply, _, _>(|_cx: Cx<AppState, String>, len: u32| async move {
+        Ok(vec![0xABu8; len as usize])
     });
     reg.register::<SlowEcho, _, _>(|cx: Cx<AppState, String>, req: SlowReq| async move {
         cx.state.slow_started.fetch_add(1, Ordering::AcqRel);
@@ -464,7 +468,7 @@ async fn live_nve2_ui_overflow_flood_never_drops_rpc_or_push_on_dedicated_stream
     let transport =
         WireTransport::attach(&reconnecting, WireTransportConfig::default()).expect("attach");
     let query = QueryClient::new(transport.clone());
-    let _bridge = attach_query_client(&transport, query.clone()).expect("attach bridge");
+    let bridge = attach_query_client(&transport, query.clone()).expect("attach bridge");
 
     let handle = query
         .subscribe::<ListIssues>(&0, QueryOptions::default())
@@ -525,7 +529,7 @@ async fn live_nve2_ui_overflow_flood_never_drops_rpc_or_push_on_dedicated_stream
         "UI queue should surface Overflowed or dropped_inbound > 0"
     );
 
-    drop(_bridge);
+    drop(bridge);
     drop(query);
     drop(transport);
     drop(reconnecting);
@@ -624,10 +628,15 @@ async fn live_multi_client_invalidation_wire_and_hyper_http_with_zero_self_echo(
     assert_eq!(created.value.title, "Wire issue 1");
     assert_eq!(to_refetch_a, vec![ha]);
     let inv_ver_after_action_a = query_a.read::<ListIssues>(ha).invalidation_version;
+    let wake_a_after_action = wake_a_hits.load(Ordering::Acquire);
     assert_eq!(
         inv_ver_after_action_a,
         inv_ver_before_a + 1,
         "Client A must invalidate exactly once from its own RPC reply"
+    );
+    assert!(
+        wake_a_after_action >= 1,
+        "Client A wake callback must fire on its own committed action invalidation"
     );
 
     // Client B receives push invalidation automatically.
@@ -639,12 +648,17 @@ async fn live_multi_client_invalidation_wire_and_hyper_http_with_zero_self_echo(
         "Client B must receive real-time PushOp::Invalidate"
     );
 
-    // Wait briefly and prove Client A did NOT receive a self-echo invalidation bump!
+    // Wait briefly and prove Client A did NOT receive a self-echo invalidation bump or wake!
     tokio::time::sleep(Duration::from_millis(120)).await;
     assert_eq!(
         query_a.read::<ListIssues>(ha).invalidation_version,
         inv_ver_after_action_a,
         "exclude_session must suppress self-echo double invalidation on Client A"
+    );
+    assert_eq!(
+        wake_a_hits.load(Ordering::Acquire),
+        wake_a_after_action,
+        "exclude_session must not trigger any spurious self-echo wakeups on Client A"
     );
 
     // Refetch both clients so both are fresh again.
@@ -664,6 +678,7 @@ async fn live_multi_client_invalidation_wire_and_hyper_http_with_zero_self_echo(
     assert!(!query_b.read::<ListIssues>(hb).is_invalidated);
 
     // Now mutate via Hyper HTTP POST -> BOTH Wire Client A and Wire Client B get pushed!
+    let wake_a_before_http = wake_a_hits.load(Ordering::Acquire);
     let http_tx = HyperTransport::new(format!("http://{http_addr}"))
         .with_bearer_token("user_http_poster")
         .expect("bearer");
@@ -681,9 +696,10 @@ async fn live_multi_client_invalidation_wire_and_hyper_http_with_zero_self_echo(
         wait_until(Duration::from_secs(2), || {
             query_a.read::<ListIssues>(ha).is_invalidated
                 && query_b.read::<ListIssues>(hb).is_invalidated
+                && wake_a_hits.load(Ordering::Acquire) > wake_a_before_http
         })
         .await,
-        "HTTP POST Action must fire ServerConfig::invalidation_hook and invalidate all subscribed wire clients"
+        "HTTP POST Action must fire ServerConfig::invalidation_hook, wake Client A, and invalidate all subscribed wire clients"
     );
 
     let list_a2 = query_a
@@ -808,7 +824,7 @@ async fn live_disconnect_fail_fast_and_reconnect_ring_catchup_wrap_and_restart()
     let tx_recon =
         WireTransport::attach(&recon_client, WireTransportConfig::default()).expect("attach");
     let query = QueryClient::new(tx_recon.clone());
-    let _bridge = attach_query_client(&tx_recon, query.clone()).expect("attach bridge");
+    let bridge = attach_query_client(&tx_recon, query.clone()).expect("attach bridge");
 
     let h1 = query
         .subscribe::<GetItem>(&1, QueryOptions::default())
@@ -863,9 +879,17 @@ async fn live_disconnect_fail_fast_and_reconnect_ring_catchup_wrap_and_restart()
     assert!(matches!(wrapped, CatchUpOutcome::InvalidateAll { .. }));
 
     // Server restart (different epoch) -> live E2E proof!
-    // Give baseline watermark from Server 1 a moment to land on `query`'s bridge, then shut down
-    // Server 1 and bring up Server 2 on the exact same WS port with a brand-new `hub2` (new epoch).
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    // Deterministically await baseline watermark from Server 1 before shutting it down and
+    // bringing up Server 2 on the exact same WS port with a brand-new `hub2` (new epoch).
+    assert!(
+        wait_until(Duration::from_secs(2), || {
+            bridge
+                .last_watermark()
+                .is_some_and(|(ep, _)| ep == hub.server_epoch())
+        })
+        .await,
+        "client bridge must observe Server 1 baseline watermark before restart"
+    );
     assert!(!query.read::<GetItem>(h1).is_invalidated);
     assert!(!query.read::<GetItem>(h2).is_invalidated);
 
@@ -906,7 +930,7 @@ async fn live_disconnect_fail_fast_and_reconnect_ring_catchup_wrap_and_restart()
         "reconnecting to a restarted server (new server_epoch) must trigger INVALIDATE_ALL"
     );
 
-    drop(_bridge);
+    drop(bridge);
     drop(query);
     drop(tx_recon);
     drop(recon_client);
@@ -995,7 +1019,7 @@ async fn live_reconnect_same_server_in_ring_exact_replay_and_ring_wrap_invalidat
 
     let tx = WireTransport::attach(&recon, WireTransportConfig::default()).expect("attach");
     let query = QueryClient::new(tx.clone());
-    let _bridge = attach_query_client(&tx, query.clone()).expect("bridge");
+    let bridge = attach_query_client(&tx, query.clone()).expect("bridge");
 
     let h1 = query
         .subscribe::<GetItem>(&1, QueryOptions::default())
@@ -1006,8 +1030,16 @@ async fn live_reconnect_same_server_in_ring_exact_replay_and_ring_wrap_invalidat
     let _ = query.fetch_handle::<GetItem>(h1).await.expect("fetch 1");
     let _ = query.fetch_handle::<GetItem>(h2).await.expect("fetch 2");
     assert!(wait_until(Duration::from_secs(2), || hub.live_edge_count() == 2).await);
-    // Let baseline watermark arrive on client bridge.
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    // Deterministically await baseline watermark on the client bridge before cutting the proxy.
+    assert!(
+        wait_until(Duration::from_secs(2), || {
+            bridge
+                .last_watermark()
+                .is_some_and(|(ep, _)| ep == hub.server_epoch())
+        })
+        .await,
+        "client bridge must receive baseline watermark before network drop"
+    );
 
     // 1. Cut network, publish ONLY item-1 + unsubscribed item-99 (within 1,024 ring), restore.
     allow_accept.store(false, Ordering::Release);
@@ -1062,7 +1094,7 @@ async fn live_reconnect_same_server_in_ring_exact_replay_and_ring_wrap_invalidat
     );
 
     proxy_task.abort();
-    drop(_bridge);
+    drop(bridge);
     drop(query);
     drop(tx);
     drop(recon);
@@ -1170,15 +1202,16 @@ async fn hub_outbound_backpressure_coalesces_into_pending_invalidate_all() {
         }
     });
 
+    // Passive subscriber: NEVER call `hub.flush_peer(session_id)` manually — the hub's background
+    // backpressure flusher must deliver the coalesced INVALIDATE_ALL automatically once the client
+    // drains its inbound socket!
     assert!(
         wait_until(Duration::from_secs(3), || {
-            let _ = hub.flush_peer(session_id);
-            saw_all.load(Ordering::Acquire)
+            saw_all.load(Ordering::Acquire) && !hub.peer_has_pending_invalidate_all(session_id)
         })
         .await,
-        "flushing a drained peer must deliver the coalesced INVALIDATE_ALL frame"
+        "passive drained peer must automatically receive the coalesced INVALIDATE_ALL frame"
     );
-    assert!(!hub.peer_has_pending_invalidate_all(session_id));
 
     drain_task.abort();
     client.close();
@@ -1314,4 +1347,385 @@ fn adversarial_malformed_wire_payloads_rejected_cleanly() {
     let f = NveWireFrame::new(NveWireKind::Rpc, 1, encode_rpc_cancel(1).to_vec());
     assert_eq!(f.channel, NveWireChannel::Rpc);
     assert!(f.channel.is_rpc_lane());
+}
+
+#[tokio::test]
+async fn closure_authorizer_denies_subscribe_all_bypass_live_and_catchup() {
+    let public_tag = Tag64::of("public.feed");
+    let secret_tag = Tag64::of("secret.admin");
+    let hub = Arc::new(TagInvalidationHub::new(TagInvalidationHubConfig {
+        max_subscribed_tags_per_peer: 64,
+        authorizer: Some(Arc::new(move |_sid: u32, tok: &str, tag: Tag64| {
+            tag == public_tag || tok == "user_admin"
+        })),
+        server_epoch: None,
+    }));
+
+    // Unit proof: closure `TagAuthorizer` MUST default `can_subscribe_all` to `false` so
+    // `PushOp::Sync { subscribe_all: true }` receives neither live nor catch-up secret tags.
+    hub.on_peer_connected(1, "user_guest".to_owned());
+    let base = hub.sync_peer(1, [public_tag, secret_tag], true, 0, 0);
+    let CatchUpOutcome::Baseline {
+        server_epoch,
+        seq: seq0,
+    } = base
+    else {
+        unreachable!("expected Baseline, got {base:?}");
+    };
+    assert_eq!(
+        hub.peer_tag_count(1),
+        1,
+        "only public_tag may be subscribed for guest"
+    );
+
+    let mut targets = Vec::new();
+    hub.collect_targets_into(&[secret_tag], false, None, &mut targets);
+    assert!(
+        targets.is_empty(),
+        "guest requesting subscribe_all=true must NEVER match live secret_tag publishes"
+    );
+
+    // Publish both secret_tag and public_tag, then reconnect with `subscribe_all = true`.
+    let _ = hub.publish(&[secret_tag], false, None);
+    let _ = hub.publish(&[public_tag], false, None);
+    let replay = hub.sync_peer(1, [public_tag, secret_tag], true, server_epoch, seq0);
+    assert_eq!(
+        replay,
+        CatchUpOutcome::MissedTags {
+            server_epoch,
+            seq: seq0 + 2,
+            tags: vec![public_tag],
+        },
+        "catch-up replay must exclude secret_tag when closure authorizer denies subscribe_all"
+    );
+
+    // Live wire E2E proof: untrusted WS client sends raw `PushOp::Sync { subscribe_all: true }`.
+    let state = AppState::default();
+    let rpc_server = build_demo_server(state, ServerConfig::default());
+    let wire_server = NveWireServer::bind_async(
+        NveWireServerConfig::new(
+            "127.0.0.1:0".parse().expect("quic"),
+            "127.0.0.1:0".parse().expect("wss"),
+            "unused".to_owned(),
+        )
+        .with_token_verifier(Arc::new(|tok: &str| tok.starts_with("user_"))),
+    )
+    .await
+    .expect("bind");
+    let wire_rpc = WireRpcServer::attach_with_hub(
+        &wire_server,
+        rpc_server,
+        Arc::clone(&hub),
+        WireRpcServerConfig::default(),
+    )
+    .expect("attach");
+
+    let ws_url = format!("ws://127.0.0.1:{}/nve-wire", wire_server.wss_addr().port());
+    let guest_client =
+        NveWireClient::connect_ws(&ws_url, &NveWireClientConfig::new("user_guest", "guest"))
+            .await
+            .expect("connect guest");
+    let mut guest_lane = guest_client.take_rpc_lane().expect("lane");
+
+    // Send raw `PushOp::Sync` with `subscribe_all = true` and `[public_tag, secret_tag]`.
+    let mut sync_payload = Vec::new();
+    encode_push_sync_into(0, 0, true, &[public_tag, secret_tag], &mut sync_payload)
+        .expect("encode sync");
+    let mut sync_frame = Vec::new();
+    nve_rpc_wire::frame_push_payload_into(1, &sync_payload, &mut sync_frame).expect("frame");
+    guest_lane
+        .sender
+        .send(guest_lane.initial_epoch, bytes::Bytes::from(sync_frame))
+        .await
+        .expect("send sync");
+
+    // Await baseline watermark from server.
+    let baseline_ok = tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(ev) = guest_lane.events.recv().await {
+            if let nve_wire::RpcLaneEvent::Frame(f) = ev
+                && PushInvalidateView::decode(&f.payload).is_ok()
+            {
+                return true;
+            }
+        }
+        false
+    })
+    .await
+    .expect("baseline timeout");
+    assert!(baseline_ok);
+
+    // Publish secret_tag then public_tag: guest MUST receive ONLY public_tag, NEVER secret_tag!
+    let _ = hub.publish(&[secret_tag], false, None);
+    let _ = hub.publish(&[public_tag], false, None);
+    let got_tags = tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(ev) = guest_lane.events.recv().await {
+            if let nve_wire::RpcLaneEvent::Frame(f) = ev
+                && let Ok(view) = PushInvalidateView::decode(&f.payload)
+            {
+                assert!(!view.invalidate_all);
+                let mut out = Vec::new();
+                view.copy_tags_into(&mut out);
+                return out;
+            }
+        }
+        Vec::new()
+    })
+    .await
+    .expect("push timeout");
+    assert_eq!(
+        got_tags,
+        vec![public_tag],
+        "unauthorized secret_tag must never leak over PushOp::Invalidate to subscribe_all guest"
+    );
+
+    guest_client.close();
+    wire_rpc.shutdown();
+    wire_server.shutdown();
+}
+
+#[tokio::test]
+async fn ui_only_client_survives_invalidate_all_flood_and_oversize_replies_and_auth_reject_fail_fast(
+) {
+    let state = AppState::default();
+    let hub = Arc::new(TagInvalidationHub::new(TagInvalidationHubConfig::default()));
+    let rpc_server = build_demo_server(state, ServerConfig::default());
+    let token = format!("tok_{}", generate_bearer_token());
+    let mut server_cfg = NveWireServerConfig::new(
+        "127.0.0.1:0".parse().expect("quic"),
+        "127.0.0.1:0".parse().expect("wss"),
+        token.clone(),
+    );
+    // Small 2 KiB wire frame cap to test server reply max_frame_bytes enforcement cleanly.
+    server_cfg.max_frame_bytes = 2048;
+    let wire_server = NveWireServer::bind_async(server_cfg).await.expect("bind");
+    let wire_rpc = WireRpcServer::attach_with_hub(
+        &wire_server,
+        rpc_server,
+        Arc::clone(&hub),
+        WireRpcServerConfig::default(),
+    )
+    .expect("attach");
+    let ws_url = format!("ws://127.0.0.1:{}/nve-wire", wire_server.wss_addr().port());
+
+    // 1. Standalone UI-only NveWireClient (NEVER calls `take_rpc_lane()`): must NOT receive
+    //    unsolicited `invalidate_all` blasts and must NEVER freeze WSS/WS stream 0 even after
+    //    1,500 `invalidate_all` publishes!
+    let ui_only =
+        NveWireClient::connect_ws(&ws_url, &NveWireClientConfig::new(token.clone(), "ui-only"))
+            .await
+            .expect("connect ui-only");
+    assert!(wait_until(Duration::from_secs(2), || wire_server.peer_count() >= 1).await);
+    for _ in 0..1500 {
+        let res = hub.publish(&[], true, None);
+        assert_eq!(
+            res.matched_peers, 0,
+            "UI-only peer without Push opt-in must never be targeted by invalidate_all"
+        );
+    }
+    wire_server
+        .broadcast_command_delta(77, &[1, 2, 3, 4])
+        .expect("broadcast ui delta");
+    let ui_frame = ui_only
+        .recv_frame_async(Duration::from_secs(2))
+        .await
+        .expect("UI-only stream 0 must remain unblocked and receive UI frames");
+    assert_eq!(ui_frame.sequence, 77);
+    ui_only.close();
+
+    // 2. Server reply exceeding `wire.max_frame_bytes()` (2048 B) returns `PayloadTooLarge`
+    //    protocol error without killing the connection; follow-up RPC succeeds!
+    let c_rpc = NveWireClient::connect_ws(&ws_url, &NveWireClientConfig::new(token.clone(), "rpc"))
+        .await
+        .expect("connect rpc");
+    let tx_srv_cap = WireTransport::from_owned_wire_client(
+        c_rpc,
+        WireTransportConfig::default().with_timeout(Duration::from_secs(10)),
+    )
+    .expect("tx");
+    let oversize_err = call::<BigReply>(&tx_srv_cap, &3000u32)
+        .await
+        .expect_err("reply exceeding server max_frame_bytes must return Protocol PayloadTooLarge");
+    assert!(
+        matches!(
+            oversize_err,
+            RpcError::Protocol {
+                status: RpcStatus::PayloadTooLarge,
+                ..
+            }
+        ),
+        "expected Protocol PayloadTooLarge, got {oversize_err:?}"
+    );
+    let ok_followup = call::<WhoAmI>(&tx_srv_cap, &())
+        .await
+        .expect("multiplexed connection must stay healthy after oversize reply rejection");
+    assert_eq!(ok_followup.value, token);
+    drop(tx_srv_cap);
+
+    // 3. Client `max_reply_body_bytes` exceeded fails fast (<500ms) with `ResponseTooLarge`
+    //    instead of hanging for the 30s default timeout!
+    let c_cli_cap =
+        NveWireClient::connect_ws(&ws_url, &NveWireClientConfig::new(token.clone(), "cli-cap"))
+            .await
+            .expect("connect cli-cap");
+    let tx_cli_cap = WireTransport::from_owned_wire_client(
+        c_cli_cap,
+        WireTransportConfig::default()
+            .with_timeout(Duration::from_secs(30))
+            .with_max_reply_body_bytes(128),
+    )
+    .expect("tx cli cap");
+    let started = Instant::now();
+    let cli_cap_err = call::<BigReply>(&tx_cli_cap, &512u32)
+        .await
+        .expect_err("reply exceeding client max_reply_body_bytes must fail immediately");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "BodyTooLarge must fail fast without waiting for 30s timeout (elapsed {:?})",
+        started.elapsed()
+    );
+    assert!(
+        matches!(
+            cli_cap_err,
+            RpcError::Transport(ref te) if te.kind == TransportErrorKind::ResponseTooLarge
+        ),
+        "expected Transport ResponseTooLarge, got {cli_cap_err:?}"
+    );
+    drop(tx_cli_cap);
+
+    // 4. Terminal auth rejection in `ReconnectingWireClient`: calling `take_rpc_lane()` AFTER
+    //    auth rejection must return `initial_epoch == 0` and an immediately-closed `events` rx.
+    let bad_uri = NveWireUri {
+        transport: NveWireTransportKind::Ws,
+        host: "127.0.0.1".to_owned(),
+        quic_port: None,
+        wss_port: Some(wire_server.wss_addr().port()),
+        path: "/nve-wire".to_owned(),
+        token: "tok_wrong_secret".to_owned(),
+        cert_sha256: None,
+        width: None,
+        height: None,
+    };
+    let recon_bad = ReconnectingWireClient::spawn(
+        bad_uri,
+        NveWireClientConfig::new("tok_wrong_secret", "bad-auth"),
+        ReconnectConfig {
+            initial_backoff: Duration::from_millis(15),
+            max_backoff: Duration::from_millis(30),
+        },
+        None,
+    )
+    .expect("spawn bad auth");
+    assert!(
+        wait_until(Duration::from_secs(2), || recon_bad.auth_rejections() >= 1).await,
+        "bad token must hit terminal auth rejection"
+    );
+    // Give worker loop a tick to reach `close_rpc_lane()` after `auth_rejections` bump.
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let mut closed_lane = recon_bad.take_rpc_lane().expect("take rpc lane");
+    assert_eq!(closed_lane.initial_epoch, 0);
+    let ev = tokio::time::timeout(Duration::from_millis(500), closed_lane.events.recv())
+        .await
+        .expect("closed lane recv must resolve immediately, not hang");
+    assert!(ev.is_none(), "closed lane must yield None, got {ev:?}");
+
+    drop(recon_bad);
+    wire_rpc.shutdown();
+    wire_server.shutdown();
+}
+
+#[tokio::test]
+async fn invalidation_bridge_promotes_above_4096_tags_without_sync_thrash() {
+    let state = AppState::default();
+    let hub = Arc::new(TagInvalidationHub::new(TagInvalidationHubConfig::default()));
+    let rpc_server = build_demo_server(state, ServerConfig::default());
+    let token = format!("tok_{}", generate_bearer_token());
+    let wire_server = NveWireServer::bind_async(NveWireServerConfig::new(
+        "127.0.0.1:0".parse().expect("quic"),
+        "127.0.0.1:0".parse().expect("wss"),
+        token.clone(),
+    ))
+    .await
+    .expect("bind");
+    let wire_rpc = WireRpcServer::attach_with_hub(
+        &wire_server,
+        rpc_server,
+        Arc::clone(&hub),
+        WireRpcServerConfig::default(),
+    )
+    .expect("attach");
+    let ws_url = format!("ws://127.0.0.1:{}/nve-wire", wire_server.wss_addr().port());
+    let client = NveWireClient::connect_ws(&ws_url, &NveWireClientConfig::new(token, "many-tags"))
+        .await
+        .expect("connect");
+    let tx = WireTransport::from_owned_wire_client(client, WireTransportConfig::default())
+        .expect("tx");
+    let query = QueryClient::new(tx.clone());
+    let bridge = attach_query_client(&tx, query.clone()).expect("bridge");
+
+    assert!(
+        wait_until(Duration::from_secs(2), || {
+            bridge
+                .last_watermark()
+                .is_some_and(|(ep, _)| ep == hub.server_epoch())
+        })
+        .await
+    );
+
+    // Subscribe to 4,100 distinct item tags live (crossing `MAX_PUSH_SYNC_TAGS = 4096`).
+    let mut last_handle = None;
+    for id in 0..4100u64 {
+        let h = query
+            .subscribe::<GetItem>(&id, QueryOptions::default())
+            .expect("sub");
+        if id == 4099 {
+            last_handle = Some(h);
+        }
+    }
+    let h_last = last_handle.expect("handle 4099");
+    let _ = query
+        .fetch_handle::<GetItem>(h_last)
+        .await
+        .expect("fetch 4099");
+
+    // Once promoted to `subscribe_all`, hub clears per-tag edges to 0 and subscribes the peer as
+    // wildcard so tag #4099 (beyond the 4,096 per-tag cap) MUST still receive live invalidation!
+    assert!(
+        wait_until(Duration::from_secs(3), || {
+            let mut out = Vec::new();
+            hub.collect_targets_into(&[Tag64::keyed("item", 4099)], false, None, &mut out);
+            !out.is_empty() && hub.live_edge_count() == 0
+        })
+        .await,
+        "crossing 4096 active tags live must promote peer to subscribe_all on the hub"
+    );
+
+    // Adding more tags past 4,100 must NOT thrash `PushOp::Sync` (no extra server watermark bumps).
+    let frames_before = wire_server.metrics().frames_received;
+    for id in 4100..4110u64 {
+        let _ = query
+            .subscribe::<GetItem>(&id, QueryOptions::default())
+            .expect("sub extra");
+    }
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(
+        wire_server.metrics().frames_received,
+        frames_before,
+        "additional tag deltas while already promoted above 4096 must not thrash PushOp::Sync"
+    );
+
+    // Publish tag #4099 -> must invalidate `h_last`!
+    let _ = hub.publish(&[Tag64::keyed("item", 4099)], false, None);
+    assert!(
+        wait_until(Duration::from_secs(2), || {
+            query.read::<GetItem>(h_last).is_invalidated
+        })
+        .await,
+        "promoted peer must receive live invalidation for tag #4099"
+    );
+
+    drop(bridge);
+    drop(query);
+    drop(tx);
+    wire_rpc.shutdown();
+    wire_server.shutdown();
 }

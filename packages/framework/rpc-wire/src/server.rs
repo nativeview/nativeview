@@ -24,7 +24,7 @@ use crate::hub::{
     DEFAULT_MAX_SUBSCRIBED_TAGS_PER_PEER,
 };
 use crate::wire_codec::{
-    encode_rpc_reply_into, frame_rpc_payload_into, PushMessageView, RpcMessageView,
+    encode_rpc_reply_into, frame_rpc_payload_limited_into, PushMessageView, RpcMessageView,
 };
 use crate::WireRpcError;
 
@@ -379,9 +379,19 @@ fn handle_rpc_frame<S, U, A, C>(
                     };
                     let (reply, invalidated) =
                         task_server.execute_raw_rpc(proc_id, headers, body).await;
+                    // Publish committed action invalidations BEFORE awaiting `send_to_peer` so
+                    // caller disconnect/cancel mid-write never drops invalidations for other peers.
+                    if let Some(sink) = invalidated {
+                        let _ = task_hub.publish(
+                            sink.as_slice(),
+                            sink.is_overflow_all(),
+                            Some(session_id),
+                        );
+                    }
+                    let max_wire = task_handle.max_frame_bytes();
                     let mut reply_payload =
                         Vec::with_capacity(12 + reply.invalidated_tags.len() * 8 + reply.body.len());
-                    if encode_rpc_reply_into(
+                    let framed_reply = encode_rpc_reply_into(
                         call_id,
                         reply.http_status,
                         reply.kind,
@@ -390,22 +400,24 @@ fn handle_rpc_frame<S, U, A, C>(
                         &reply.body,
                         &mut reply_payload,
                     )
-                    .is_ok()
-                    {
+                    .ok()
+                    .and_then(|()| {
                         let seq = task_seq.fetch_add(1, Ordering::Relaxed);
                         let mut framed = Vec::with_capacity(reply_payload.len() + 24);
-                        if frame_rpc_payload_into(seq, &reply_payload, &mut framed).is_ok() {
-                            let _ = task_handle
-                                .send_to_peer(session_id, Bytes::from(framed))
-                                .await;
-                        }
-                    }
-                    if let Some(sink) = invalidated {
-                        let _ = task_hub.publish(
-                            sink.as_slice(),
-                            sink.is_overflow_all(),
-                            Some(session_id),
-                        );
+                        frame_rpc_payload_limited_into(seq, &reply_payload, max_wire, &mut framed)
+                            .ok()
+                            .map(|()| Bytes::from(framed))
+                    });
+                    if let Some(bytes) = framed_reply {
+                        let _ = task_handle.send_to_peer(session_id, bytes).await;
+                    } else if let Some(err_bytes) = build_protocol_error_reply_frame(
+                        &task_seq,
+                        call_id,
+                        RpcStatus::PayloadTooLarge,
+                        "RPC reply exceeds wire max_frame_bytes",
+                        max_wire,
+                    ) {
+                        let _ = task_handle.send_to_peer(session_id, err_bytes).await;
                     }
                 })
                 .abort_handle();
@@ -445,17 +457,16 @@ fn handle_push_frame(session_id: u32, payload: &[u8], hub: &TagInvalidationHub) 
     }
 }
 
-fn send_protocol_error_reply(
-    rpc_handle: &NveWireRpcHandle,
+fn build_protocol_error_reply_frame(
     next_seq: &AtomicU32,
-    session_id: u32,
     call_id: u32,
     status: RpcStatus,
     message: &str,
-) {
+    max_wire_bytes: usize,
+) -> Option<Bytes> {
     let body = encode_protocol_error_json(status, message);
     let mut payload = Vec::with_capacity(12 + body.len());
-    if encode_rpc_reply_into(
+    encode_rpc_reply_into(
         call_id,
         status.http_status(),
         ReplyKind::Protocol,
@@ -464,14 +475,28 @@ fn send_protocol_error_reply(
         &body,
         &mut payload,
     )
-    .is_err()
-    {
-        return;
-    }
+    .ok()?;
     let seq = next_seq.fetch_add(1, Ordering::Relaxed);
     let mut framed = Vec::with_capacity(payload.len() + 24);
-    if frame_rpc_payload_into(seq, &payload, &mut framed).is_err() {
-        return;
+    frame_rpc_payload_limited_into(seq, &payload, max_wire_bytes, &mut framed).ok()?;
+    Some(Bytes::from(framed))
+}
+
+fn send_protocol_error_reply(
+    rpc_handle: &NveWireRpcHandle,
+    next_seq: &AtomicU32,
+    session_id: u32,
+    call_id: u32,
+    status: RpcStatus,
+    message: &str,
+) {
+    if let Some(bytes) = build_protocol_error_reply_frame(
+        next_seq,
+        call_id,
+        status,
+        message,
+        rpc_handle.max_frame_bytes(),
+    ) {
+        let _ = rpc_handle.try_send_to_peer(session_id, bytes);
     }
-    let _ = rpc_handle.try_send_to_peer(session_id, Bytes::from(framed));
 }

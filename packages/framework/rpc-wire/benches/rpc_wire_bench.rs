@@ -97,6 +97,28 @@ fn bench_wire_codec_and_hub(c: &mut Criterion) {
             black_box(out.len())
         });
     });
+
+    // Multi-tag high-peer fan-out stress bench (8 overlapping tags across 256 peers, O(k log k)
+    // zero-alloc sort_unstable + dedup).
+    let stress_hub = TagInvalidationHub::new(TagInvalidationHubConfig::default());
+    let shared_8: [Tag64; 8] = core::array::from_fn(|i| Tag64::keyed("stress.tag", i as u64));
+    for sid in 1..=256u32 {
+        stress_hub.on_peer_connected(sid, format!("tok-{sid}"));
+        let sub_tags = [
+            shared_8[(sid as usize) % 8],
+            shared_8[((sid as usize) + 1) % 8],
+            shared_8[((sid as usize) + 3) % 8],
+            Tag64::keyed("peer", u64::from(sid)),
+        ];
+        stress_hub.subscribe(sid, sub_tags);
+    }
+    let mut stress_out = Vec::with_capacity(1024);
+    c.bench_function("nve_rpc_wire_hub_collect_targets_8tags_256_peers", |b| {
+        b.iter(|| {
+            stress_hub.collect_targets_into(black_box(&shared_8), false, Some(1), &mut stress_out);
+            black_box(stress_out.len())
+        });
+    });
 }
 
 fn bench_live_loopback_transports(c: &mut Criterion) {

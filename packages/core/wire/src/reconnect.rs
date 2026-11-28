@@ -61,6 +61,7 @@ impl Default for ReconnectConfig {
 #[derive(Default)]
 struct RpcLaneState {
     installed: bool,
+    closed: bool,
     tx: Option<mpsc::Sender<RpcLaneEvent>>,
     current_epoch: u64,
 }
@@ -120,17 +121,14 @@ impl SharedState {
         }
         lane.installed = true;
         let (tx, rx) = mpsc::channel(RPC_LANE_EVENTS_CAP);
-        let initial_epoch = if self.stop.load(Ordering::Acquire) {
-            0
-        } else {
-            lane.current_epoch
-        };
+        let closed = lane.closed || self.stop.load(Ordering::Acquire);
+        let initial_epoch = if closed { 0 } else { lane.current_epoch };
         if initial_epoch > 0 {
             let _ = tx.try_send(RpcLaneEvent::Connected {
                 epoch: initial_epoch,
             });
         }
-        if !self.stop.load(Ordering::Acquire) {
+        if !closed {
             lane.tx = Some(tx);
         }
         Some((rx, initial_epoch))
@@ -158,6 +156,7 @@ impl SharedState {
 
     pub(crate) fn close_rpc_lane(&self) {
         let mut lane = self.rpc_lane.lock().unwrap_or_else(|e| e.into_inner());
+        lane.closed = true;
         lane.current_epoch = 0;
         lane.tx = None;
     }
@@ -326,6 +325,7 @@ impl ReconnectingWireClient {
                     let initial = if let Some(tx) = init_tx {
                         match NveWireClient::connect_uri_async(&uri, &client_cfg).await {
                             Ok(client) => {
+                                let rpc_rx = client.take_rpc_events();
                                 let sid = activate_session(
                                     &client,
                                     false,
@@ -335,7 +335,7 @@ impl ReconnectingWireClient {
                                 )
                                 .await;
                                 let _ = tx.send(Ok(()));
-                                Some((client, sid))
+                                Some((client, sid, rpc_rx))
                             }
                             Err(e) => {
                                 w_shared.set_last_error(Some(e.to_string()));

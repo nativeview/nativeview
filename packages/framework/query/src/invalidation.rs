@@ -207,6 +207,13 @@ impl<T, C> QueryClient<T, C> {
         self.inner.state.with(|s| s.active_tags.has_subscribed_all())
     }
 
+    /// Returns the number of distinct active (mounted) [`Tag64`] subscriptions currently tracked
+    /// in O(1).
+    #[inline]
+    pub fn active_tag_count(&self) -> usize {
+        self.inner.state.with(|s| s.active_tags.active_len())
+    }
+
     /// Copies every currently active (mounted) [`Tag64`] into `out` (zero heap allocations when
     /// `out` has capacity). Returns `true` if any active slot requires wildcard subscription
     /// (`FLAG_SUBSCRIBED_ALL`).

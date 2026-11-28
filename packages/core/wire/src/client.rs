@@ -37,7 +37,7 @@ pub struct NveWireClient {
     writer_exited: Arc<AtomicBool>,
     stats: Arc<ClientStats>,
     rpc_out_tx: mpsc::Sender<Bytes>,
-    rpc_events: Mutex<Option<mpsc::Receiver<RpcLaneEvent>>>,
+    router: InboundRouter,
     runtime_handle: tokio::runtime::Handle,
     next_sequence: AtomicU32,
     closed: AtomicBool,
@@ -50,7 +50,6 @@ pub(crate) struct ClientParts {
     pub(crate) outbound_tx: mpsc::Sender<ClientOut>,
     pub(crate) inbound_rx: Receiver<NveWireFrame>,
     pub(crate) rpc_out_tx: mpsc::Sender<Bytes>,
-    pub(crate) rpc_events_rx: mpsc::Receiver<RpcLaneEvent>,
     pub(crate) router: InboundRouter,
     pub(crate) signals: WriterSignals,
 }
@@ -74,7 +73,7 @@ impl NveWireClient {
             writer_exited: parts.signals.exited.clone(),
             stats: parts.router.stats.clone(),
             rpc_out_tx: parts.rpc_out_tx,
-            rpc_events: Mutex::new(Some(parts.rpc_events_rx)),
+            router: parts.router,
             runtime_handle: tokio::runtime::Handle::current(),
             next_sequence: AtomicU32::new(2),
             closed: AtomicBool::new(false),
@@ -118,27 +117,20 @@ impl NveWireClient {
         self.stats.dropped_inbound.load(Ordering::Acquire)
     }
 
-    /// Takes (once) this connection's lossless `Rpc | Push` lane. Its first event is
-    /// `Connected { epoch: 1 }` and its last `Disconnected { epoch: 1 }`.
+    /// Takes (once) this connection's lossless `Rpc | Push` lane, lazily installing the inbound
+    /// demux channel so UI-only clients never block stream 0 on unread `Rpc | Push` frames.
     pub fn take_rpc_lane(&self) -> Option<RpcLane> {
-        let initial_epoch = if self.is_connected() {
-            crate::client_inbound::STANDALONE_EPOCH
-        } else {
-            0
-        };
+        let (events, initial_epoch) = self.router.install_rpc_events()?;
         Some(RpcLane {
             sender: RpcLaneSender::direct(self.rpc_out_tx.clone()),
-            events: self.take_rpc_events()?,
+            events,
             initial_epoch,
             runtime: self.runtime_handle.clone(),
         })
     }
 
     pub(crate) fn take_rpc_events(&self) -> Option<mpsc::Receiver<RpcLaneEvent>> {
-        self.rpc_events
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
+        self.router.install_rpc_events().map(|(rx, _)| rx)
     }
 
     /// Lossless send of one pre-encoded `Rpc | Push` frame (awaits lane capacity).
@@ -321,7 +313,7 @@ impl NveWireClient {
             let _ = tokio::time::timeout_at(deadline, done).await;
         }
         self.abort_tasks();
-        self.inbound_notify.notify_waiters();
+        self.router.on_disconnect_sync();
     }
 
     pub fn close(&self) {
@@ -337,7 +329,7 @@ impl NveWireClient {
         }
         let _ = self.outbound_tx.try_send(ClientOut::Close);
         self.abort_tasks();
-        self.inbound_notify.notify_waiters();
+        self.router.on_disconnect_sync();
     }
 }
 

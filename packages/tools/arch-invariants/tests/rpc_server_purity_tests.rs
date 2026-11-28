@@ -863,4 +863,33 @@ fn unit_rpc_purity_ignores_non_target_cfg_hax_and_unenabled_optional_third_party
         violations.is_empty(),
         "cfg(hax) and disabled optional third-party features must not false-positive: {violations:?}"
     );
+
+    // Positive 1: enabling the optional third-party `json-debug` feature MUST catch `serde_json`.
+    let enabled_feature_meta = meta.replace(
+        r#""features": [], "target": null"#,
+        r#""features": ["json-debug"], "target": null"#,
+    );
+    let enabled_graph =
+        PackageGraph::from_json(&enabled_feature_meta).expect("valid feature-enabled graph");
+    let enabled_violations = check_framework_rpc_server_purity(&enabled_graph);
+    assert!(
+        enabled_violations
+            .iter()
+            .any(|v| v.path.contains("framework/rpc-wire") && v.snippet.contains("serde_json")),
+        "enabling third-party optional feature `json-debug` must catch serde_json: {enabled_violations:?}"
+    );
+
+    // Positive 2: a real target-gated edge (`cfg(target_os = "ios")`) MUST still be caught.
+    let ios_meta = meta.replace(
+        r#""target": "cfg(hax)""#,
+        r#""target": "cfg(target_os = \"ios\")""#,
+    );
+    let ios_graph = PackageGraph::from_json(&ios_meta).expect("valid ios target-gated graph");
+    let ios_violations = check_framework_rpc_server_purity(&ios_graph);
+    assert!(
+        ios_violations
+            .iter()
+            .any(|v| v.path.contains("framework/rpc-wire") && v.snippet.contains("serde_json")),
+        "real target_os = ios edge must catch transitive serde_json: {ios_violations:?}"
+    );
 }

@@ -440,21 +440,23 @@ pub fn encode_push_invalidate_into(
     Ok(())
 }
 
-fn frame_payload_into(
+fn frame_payload_limited_into(
     channel: NveWireChannel,
     kind: NveWireKind,
     sequence: u32,
     payload: &[u8],
+    max_payload_bytes: usize,
     out: &mut Vec<u8>,
 ) -> Result<(), NveWireError> {
+    let limit = max_payload_bytes.min(nve_wire_core::MAX_WIRE_FRAME_BYTES);
     let payload_len = u32::try_from(payload.len()).map_err(|_| NveWireError::FrameTooLarge {
         len: payload.len(),
-        max: nve_wire_core::MAX_WIRE_FRAME_BYTES,
+        max: limit,
     })?;
-    if payload.len() > nve_wire_core::MAX_WIRE_FRAME_BYTES {
+    if payload.len() > limit {
         return Err(NveWireError::FrameTooLarge {
             len: payload.len(),
-            max: nve_wire_core::MAX_WIRE_FRAME_BYTES,
+            max: limit,
         });
     }
     let header = NveWireHeader {
@@ -481,7 +483,32 @@ pub fn frame_rpc_payload_into(
     payload: &[u8],
     out: &mut Vec<u8>,
 ) -> Result<(), NveWireError> {
-    frame_payload_into(NveWireChannel::Rpc, NveWireKind::Rpc, sequence, payload, out)
+    frame_payload_limited_into(
+        NveWireChannel::Rpc,
+        NveWireKind::Rpc,
+        sequence,
+        payload,
+        nve_wire_core::MAX_WIRE_FRAME_BYTES,
+        out,
+    )
+}
+
+/// Wraps an already-encoded `RpcOp` payload into an `NveWireFrame`, enforcing `max_payload_bytes`
+/// (clamped to `MAX_WIRE_FRAME_BYTES`) before writing `out`.
+pub fn frame_rpc_payload_limited_into(
+    sequence: u32,
+    payload: &[u8],
+    max_payload_bytes: usize,
+    out: &mut Vec<u8>,
+) -> Result<(), NveWireError> {
+    frame_payload_limited_into(
+        NveWireChannel::Rpc,
+        NveWireKind::Rpc,
+        sequence,
+        payload,
+        max_payload_bytes,
+        out,
+    )
 }
 
 /// Wraps an already-encoded `PushOp` payload into a complete `NveWireFrame` (`NveWireChannel::Push`,
@@ -491,11 +518,12 @@ pub fn frame_push_payload_into(
     payload: &[u8],
     out: &mut Vec<u8>,
 ) -> Result<(), NveWireError> {
-    frame_payload_into(
+    frame_payload_limited_into(
         NveWireChannel::Push,
         NveWireKind::Push,
         sequence,
         payload,
+        nve_wire_core::MAX_WIRE_FRAME_BYTES,
         out,
     )
 }

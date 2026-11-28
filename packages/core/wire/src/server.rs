@@ -69,6 +69,13 @@ impl NveWireRpcHandle {
         &self.runtime
     }
 
+    /// Configured clamped per-frame payload limit (`1024..=MAX_WIRE_FRAME_BYTES`) enforced by
+    /// this wire server.
+    #[inline]
+    pub fn max_frame_bytes(&self) -> usize {
+        self.state.max_frame_bytes
+    }
+
     fn peer_sender(&self, session_id: u32) -> Result<mpsc::Sender<Bytes>, NveWireTransportError> {
         self.state.peer_rpc_sender(session_id).ok_or_else(peer_gone)
     }

@@ -17,6 +17,8 @@ mod wire_codec_rpc;
 pub mod client;
 #[cfg(feature = "client")]
 pub mod invalidation_bridge;
+#[cfg(feature = "client")]
+mod push_mailbox;
 
 #[cfg(feature = "server")]
 pub mod hub;
@@ -28,7 +30,8 @@ pub mod server;
 pub use wire_codec::{
     encode_push_invalidate_into, encode_push_subscribe_into, encode_push_sync_into,
     encode_push_unsubscribe_into, encode_rpc_call_into, encode_rpc_cancel, encode_rpc_cancel_into,
-    encode_rpc_reply_into, frame_push_payload_into, frame_rpc_payload_into, HeaderIter,
+    encode_rpc_reply_into, frame_push_payload_into, frame_rpc_payload_into,
+    frame_rpc_payload_limited_into, HeaderIter,
     PushInvalidateView, PushMessageView, PushOp, PushSyncView, RpcCallView, RpcMessageView, RpcOp,
     RpcReplyView, TagIter, TagSliceView, WireCodecError, MAX_PUSH_DELTA_TAGS,
     MAX_PUSH_INVALIDATE_TAGS, MAX_PUSH_SYNC_TAGS, MAX_RPC_CALL_HEADERS, MAX_RPC_HEADER_NAME_BYTES,

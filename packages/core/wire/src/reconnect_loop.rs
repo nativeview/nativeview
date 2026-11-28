@@ -154,9 +154,11 @@ async fn send_rpc_event_or_stop(
     }
 }
 
+pub(crate) type InitialSession = (NveWireClient, u64, Option<mpsc::Receiver<RpcLaneEvent>>);
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn reconnect_loop(
-    mut initial: Option<(NveWireClient, u64)>,
+    mut initial: Option<InitialSession>,
     uri: NveWireUri,
     client_cfg: NveWireClientConfig,
     reconnect_cfg: ReconnectConfig,
@@ -176,8 +178,8 @@ pub(crate) async fn reconnect_loop(
             break;
         }
 
-        let (client, session_id) = if let Some(pair) = initial.take() {
-            pair
+        let (client, session_id, client_rpc_rx) = if let Some(triple) = initial.take() {
+            triple
         } else {
             let stop_fut = shared.stop_notify.notified();
             tokio::pin!(stop_fut);
@@ -193,6 +195,9 @@ pub(crate) async fn reconnect_loop(
             match conn_res {
                 Ok(c) => {
                     backoff = initial_backoff;
+                    // Install the inner client's RPC receiver BEFORE emitting `Connected` so
+                    // replies to immediately-sent `PushOp::Sync` / RPC frames cannot race ahead.
+                    let rpc_rx = c.take_rpc_events();
                     let sid = activate_session(
                         &c,
                         had_prior_session,
@@ -202,7 +207,7 @@ pub(crate) async fn reconnect_loop(
                     )
                     .await;
                     had_prior_session = true;
-                    (c, sid)
+                    (c, sid, rpc_rx)
                 }
                 Err(NveWireTransportError::Auth(msg)) => {
                     // Server authentication / schema rejection is terminal; do not spin forever.
@@ -236,6 +241,7 @@ pub(crate) async fn reconnect_loop(
         let stopped = drive_session(
             &client,
             session_id,
+            client_rpc_rx,
             &shared,
             &inbound_tx,
             &inbound_drain,
@@ -286,19 +292,52 @@ async fn recv_client_rpc(rx: &mut Option<mpsc::Receiver<RpcLaneEvent>>) -> Optio
     }
 }
 
+/// Drains any buffered `Rpc | Push` frames already queued in `client_rpc_rx` before ending the
+/// session on clean close / stream error so final replies/pushes are never dropped by unbiased
+/// `select!` branch ordering. Returns `true` if interrupted by shutdown.
+async fn drain_buffered_client_rpc(
+    client: &NveWireClient,
+    client_rpc_rx: &mut Option<mpsc::Receiver<RpcLaneEvent>>,
+    shared: &SharedState,
+) -> bool {
+    let Some(rx) = client_rpc_rx.as_mut() else {
+        return false;
+    };
+    while let Ok(ev) = rx.try_recv() {
+        match ev {
+            RpcLaneEvent::Frame(frame) => {
+                if let Some(tx) = shared.rpc_lane_tx() {
+                    if shared.stop.load(Ordering::Acquire) {
+                        return true;
+                    }
+                    send_rpc_event_or_stop(shared, &tx, RpcLaneEvent::Frame(frame)).await;
+                    if shared.stop.load(Ordering::Acquire) {
+                        return true;
+                    }
+                }
+                shared.update_metrics_from(client);
+            }
+            RpcLaneEvent::Connected { .. } => {}
+            RpcLaneEvent::Disconnected { .. } => break,
+        }
+    }
+    false
+}
+
 /// Drives one active session fairly across inbound frames, lossless `Rpc | Push` frames,
 /// outbound events, and shutdown. Returns `true` when stopped by shutdown/receiver drop (as
 /// opposed to transport disconnect).
+#[allow(clippy::too_many_arguments)]
 async fn drive_session(
     client: &NveWireClient,
     session_id: u64,
+    mut client_rpc_rx: Option<mpsc::Receiver<RpcLaneEvent>>,
     shared: &SharedState,
     inbound_tx: &Sender<WireInboundItem>,
     inbound_drain: &Receiver<WireInboundItem>,
     outbound_rx: &mut mpsc::Receiver<OutboundCmd>,
     rpc_out_rx: &mut mpsc::Receiver<RpcOutbound>,
 ) -> bool {
-    let mut client_rpc_rx = client.take_rpc_events();
     loop {
         if shared.stop.load(Ordering::Acquire) {
             return true;
@@ -342,7 +381,9 @@ async fn drive_session(
                         };
                         match send_res {
                             Ok(()) => shared.update_metrics_from(client),
-                            Err(_) => return false,
+                            Err(_) => {
+                                return drain_buffered_client_rpc(client, &mut client_rpc_rx, shared).await;
+                            }
                         }
                     }
                     None => return true,
@@ -360,7 +401,9 @@ async fn drive_session(
                             Err(NveWireTransportError::Backpressure(_)) => {
                                 shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
                             }
-                            Err(_) => return false,
+                            Err(_) => {
+                                return drain_buffered_client_rpc(client, &mut client_rpc_rx, shared).await;
+                            }
                         }
                     }
                     Some(OutboundCmd::RequestKeyframe { session_id: cmd_sid }) => {
@@ -376,7 +419,9 @@ async fn drive_session(
                         };
                         match send_res {
                             Ok(()) => shared.update_metrics_from(client),
-                            Err(_) => return false,
+                            Err(_) => {
+                                return drain_buffered_client_rpc(client, &mut client_rpc_rx, shared).await;
+                            }
                         }
                     }
                     None => return true,
@@ -401,7 +446,9 @@ async fn drive_session(
                         shared.update_metrics_from(client);
                         shared.fire_wake();
                     }
-                    None => return false,
+                    None => {
+                        return drain_buffered_client_rpc(client, &mut client_rpc_rx, shared).await;
+                    }
                 }
             }
         }

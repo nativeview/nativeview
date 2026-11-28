@@ -68,7 +68,6 @@ fn spawn_quic_client<Q: QuicConn, K: Send + 'static>(
         out_rx,
         rpc_out_tx,
         rpc_out_rx,
-        rpc_events_rx,
         signals,
     } = io;
     let parts_router = router.clone();
@@ -129,7 +128,6 @@ fn spawn_quic_client<Q: QuicConn, K: Send + 'static>(
             outbound_tx: out_tx,
             inbound_rx,
             rpc_out_tx,
-            rpc_events_rx,
             router: parts_router,
             signals: parts_signals,
         },

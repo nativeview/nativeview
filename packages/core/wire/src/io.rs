@@ -4,6 +4,7 @@
 //! biased `Rpc | Push`-first outbound merge used when no dedicated stream 1 was negotiated.
 
 use std::future::Future;
+#[cfg(feature = "server")]
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -20,19 +21,23 @@ use crate::framing::{read_stream_frame, write_stream_raw};
 use crate::NveWireTransportError;
 
 /// Upper bound for the dedicated stream-1 accept + bind handshake after `HelloAck`.
+#[cfg(feature = "server")]
 pub(crate) const RPC_STREAM_BIND_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Grace period letting a peer drain a `Reject` frame before the connection is dropped.
+#[cfg(feature = "server")]
 pub(crate) const REJECT_LINGER: Duration = Duration::from_millis(250);
 
 /// First frame a client writes on dedicated stream 1: an empty `Ping` on the `Rpc` channel (QUIC
 /// only surfaces a peer-opened stream to `accept_bi` once bytes arrive on it).
+#[cfg(feature = "client")]
 pub(crate) fn rpc_stream_bind_frame() -> Result<Vec<u8>, NveWireTransportError> {
     Ok(NveWireFrame::new(NveWireKind::Ping, 0, Vec::new())
         .with_channel(NveWireChannel::Rpc)
         .encode()?)
 }
 
+#[cfg(feature = "server")]
 #[inline]
 pub(crate) fn is_rpc_stream_bind(frame: &NveWireFrame) -> bool {
     frame.kind == NveWireKind::Ping && frame.channel == NveWireChannel::Rpc
@@ -128,15 +133,19 @@ pub(crate) trait QuicConn: Clone + Send + Sync + 'static {
     type Send: AsyncWrite + Unpin + Send + 'static;
     type Recv: AsyncRead + Unpin + Send + 'static;
 
+    #[cfg(feature = "client")]
     fn open_bi(
         &self,
     ) -> impl Future<Output = Result<(Self::Send, Self::Recv), NveWireTransportError>> + Send;
+    #[cfg(feature = "server")]
     fn accept_bi(
         &self,
     ) -> impl Future<Output = Result<(Self::Send, Self::Recv), NveWireTransportError>> + Send;
     fn send_datagram(&self, bytes: Bytes);
     fn read_datagram(&self) -> impl Future<Output = Option<Bytes>> + Send;
+    #[cfg(feature = "client")]
     fn close(&self, code: u32, reason: &[u8]);
+    #[cfg(feature = "server")]
     fn closed(&self) -> impl Future<Output = ()> + Send;
 }
 
@@ -144,12 +153,14 @@ impl QuicConn for quinn::Connection {
     type Send = quinn::SendStream;
     type Recv = quinn::RecvStream;
 
+    #[cfg(feature = "client")]
     async fn open_bi(&self) -> Result<(Self::Send, Self::Recv), NveWireTransportError> {
         quinn::Connection::open_bi(self)
             .await
             .map_err(|e| NveWireTransportError::Connect(e.to_string()))
     }
 
+    #[cfg(feature = "server")]
     async fn accept_bi(&self) -> Result<(Self::Send, Self::Recv), NveWireTransportError> {
         quinn::Connection::accept_bi(self)
             .await
@@ -164,10 +175,12 @@ impl QuicConn for quinn::Connection {
         quinn::Connection::read_datagram(self).await.ok()
     }
 
+    #[cfg(feature = "client")]
     fn close(&self, code: u32, reason: &[u8]) {
         quinn::Connection::close(self, code.into(), reason);
     }
 
+    #[cfg(feature = "server")]
     async fn closed(&self) {
         let _ = quinn::Connection::closed(self).await;
     }
@@ -177,12 +190,14 @@ impl QuicConn for web_transport_quinn::Session {
     type Send = web_transport_quinn::SendStream;
     type Recv = web_transport_quinn::RecvStream;
 
+    #[cfg(feature = "client")]
     async fn open_bi(&self) -> Result<(Self::Send, Self::Recv), NveWireTransportError> {
         web_transport_quinn::Session::open_bi(self)
             .await
             .map_err(|e| NveWireTransportError::Connect(e.to_string()))
     }
 
+    #[cfg(feature = "server")]
     async fn accept_bi(&self) -> Result<(Self::Send, Self::Recv), NveWireTransportError> {
         web_transport_quinn::Session::accept_bi(self)
             .await
@@ -197,10 +212,12 @@ impl QuicConn for web_transport_quinn::Session {
         web_transport_quinn::Session::read_datagram(self).await.ok()
     }
 
+    #[cfg(feature = "client")]
     fn close(&self, code: u32, reason: &[u8]) {
         web_transport_quinn::Session::close(self, code, reason);
     }
 
+    #[cfg(feature = "server")]
     async fn closed(&self) {
         let _ = web_transport_quinn::Session::closed(self).await;
     }

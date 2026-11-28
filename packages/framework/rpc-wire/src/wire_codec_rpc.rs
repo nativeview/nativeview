@@ -190,6 +190,19 @@ impl<'a> RpcReplyView<'a> {
         out.extend(self.tags());
     }
 
+    /// Extracts `call_id` from a raw `RpcOp::Reply` header without validating the body length,
+    /// allowing client dispatchers to fail matching pending calls immediately on `BodyTooLarge`
+    /// or malformed replies instead of hanging until timeout.
+    pub fn peek_call_id(bytes: &[u8]) -> Option<u32> {
+        let mut r = ByteReader::new(bytes);
+        let raw_op = r.read_u8().ok()?;
+        if RpcOp::from_repr(raw_op) != Some(RpcOp::Reply) {
+            return None;
+        }
+        let _ = r.read_exact(3).ok()?;
+        r.read_u32().ok()
+    }
+
     /// Decodes a standalone `RpcOp::Reply` payload with zero heap allocations.
     pub fn decode(bytes: &'a [u8], max_body_bytes: usize) -> Result<Self, WireCodecError> {
         let mut r = ByteReader::new(bytes);

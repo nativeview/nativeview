@@ -157,7 +157,6 @@ impl NveWireClient {
             out_rx,
             rpc_out_tx,
             rpc_out_rx,
-            rpc_events_rx,
             signals,
         } = ClientIo::new();
         let parts_router = router.clone();
@@ -185,7 +184,6 @@ impl NveWireClient {
                 outbound_tx: out_tx,
                 inbound_rx,
                 rpc_out_tx,
-                rpc_events_rx,
                 router: parts_router,
                 signals: parts_signals,
             },

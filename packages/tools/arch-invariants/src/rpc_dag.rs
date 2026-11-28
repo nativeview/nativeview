@@ -51,20 +51,20 @@ fn collect_cargo_set_ids<'g>(
             .set_initials_platform(InitialsPlatform::ProcMacrosOnTarget)
             .set_target_platform(target.clone())
             .set_host_platform(host.clone());
-        if let Ok(cargo_set) = CargoSet::new(initials.clone(), features_only.clone(), &opts) {
-            for pid in cargo_set
-                .target_features()
-                .to_package_set()
-                .package_ids(DependencyDirection::Forward)
-                .chain(
-                    cargo_set
-                        .host_features()
-                        .to_package_set()
-                        .package_ids(DependencyDirection::Forward),
-                )
-            {
-                out.insert(pid);
-            }
+        let cargo_set = CargoSet::new(initials.clone(), features_only.clone(), &opts)
+            .expect("guppy CargoSet resolution must succeed for RPC purity check");
+        for pid in cargo_set
+            .target_features()
+            .to_package_set()
+            .package_ids(DependencyDirection::Forward)
+            .chain(
+                cargo_set
+                    .host_features()
+                    .to_package_set()
+                    .package_ids(DependencyDirection::Forward),
+            )
+        {
+            out.insert(pid);
         }
     }
 }
@@ -79,9 +79,10 @@ fn collect_active_ids<'g>(
         .collect();
     collect_cargo_set_ids(graph, roots, specs, &mut active_ids);
 
-    // Also expand active `[build-dependencies]` iteratively so packages that declare build deps
-    // without an explicit `custom-build` target metadata entry still have transitive build chains
-    // resolved across native hosts (Linux/macOS/Windows).
+    // Also expand workspace `[build-dependencies]` iteratively (matching `dag.rs`) so workspace
+    // crates declaring build deps without an explicit `custom-build` target metadata entry still
+    // have transitive build chains resolved across native hosts without pulling unenabled optional
+    // third-party build-dependencies.
     let native_specs = &specs[..3];
     let mut expanded_build_roots: BTreeSet<&'g PackageId> = BTreeSet::new();
     loop {
@@ -90,6 +91,9 @@ fn collect_active_ids<'g>(
             let Ok(pkg) = graph.metadata(pid) else {
                 continue;
             };
+            if !pkg.in_workspace() {
+                continue;
+            }
             for link in pkg.direct_links() {
                 if link.build().is_present()
                     && specs
@@ -104,9 +108,9 @@ fn collect_active_ids<'g>(
         if next_roots.is_empty() {
             break;
         }
-        let Ok(bset) = graph.resolve_ids(next_roots) else {
-            break;
-        };
+        let bset = graph
+            .resolve_ids(next_roots)
+            .expect("workspace build-dependency ids must resolve in PackageGraph");
         collect_cargo_set_ids(graph, &bset, native_specs, &mut active_ids);
     }
 

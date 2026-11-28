@@ -3,7 +3,7 @@
 //! and the generic writer / reader tasks.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
@@ -49,7 +49,6 @@ pub(crate) struct ClientStats {
     pub(crate) inbound_overflow: AtomicBool,
     pub(crate) dropped_inbound: AtomicU64,
     pub(crate) connected: AtomicBool,
-    rpc_disconnect_sent: AtomicBool,
 }
 
 impl ClientStats {
@@ -128,39 +127,100 @@ fn push_inbound(
     }
 }
 
-/// Demuxes inbound frames: `Rpc | Push` channels into the lossless lane (awaiting capacity),
-/// everything else into the lossy bounded UI queue.
+/// Lazily installed `Rpc | Push` receiver slot for one [`crate::NveWireClient`].
+///
+/// Until a caller invokes `take_rpc_lane()` / `take_rpc_events()`, `tx` stays `None` and any
+/// unsolicited `Rpc | Push` frames are dropped rather than stalling stream-0 UI reads.
+#[derive(Default)]
+pub(crate) struct ClientRpcLane {
+    taken: bool,
+    disconnected: bool,
+    tx: Option<mpsc::Sender<RpcLaneEvent>>,
+}
+
+/// Demuxes inbound frames: `Rpc | Push` channels into the lazily attached lossless lane (awaiting
+/// capacity once installed), everything else into the lossy bounded UI queue.
 #[derive(Clone)]
 pub(crate) struct InboundRouter {
     ui_tx: Sender<NveWireFrame>,
     ui_drain: Receiver<NveWireFrame>,
-    rpc_tx: mpsc::Sender<RpcLaneEvent>,
+    pub(crate) rpc_lane: Arc<Mutex<ClientRpcLane>>,
     pub(crate) stats: Arc<ClientStats>,
     pub(crate) notify: Arc<Notify>,
 }
 
 impl InboundRouter {
+    /// Installs (once) the lossless `Rpc | Push` event channel, returning `(rx, initial_epoch)`.
+    /// If the connection already disconnected, returns an already-closed receiver with epoch `0`.
+    pub(crate) fn install_rpc_events(&self) -> Option<(mpsc::Receiver<RpcLaneEvent>, u64)> {
+        let mut lane = self.rpc_lane.lock().unwrap_or_else(|e| e.into_inner());
+        if lane.taken {
+            return None;
+        }
+        lane.taken = true;
+        let (tx, rx) = mpsc::channel(RPC_LANE_EVENTS_CAP);
+        if lane.disconnected || !self.stats.connected.load(Ordering::Acquire) {
+            return Some((rx, 0));
+        }
+        let _ = tx.try_send(RpcLaneEvent::Connected {
+            epoch: STANDALONE_EPOCH,
+        });
+        lane.tx = Some(tx);
+        Some((rx, STANDALONE_EPOCH))
+    }
+
     pub(crate) async fn route(&self, frame: NveWireFrame) {
         self.stats.record_inbound(&frame);
         if frame.channel.is_rpc_lane() {
-            let _ = self.rpc_tx.send(RpcLaneEvent::Frame(frame)).await;
+            let tx = self
+                .rpc_lane
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .tx
+                .clone();
+            if let Some(tx) = tx {
+                let _ = tx.send(RpcLaneEvent::Frame(frame)).await;
+            }
         } else {
             push_inbound(&self.ui_tx, &self.ui_drain, frame, &self.stats);
             self.notify.notify_waiters();
         }
     }
 
-    /// Marks the connection dead and emits exactly one lane `Disconnected` event.
+    /// Marks the connection dead and emits at most one lane `Disconnected` event (then closes it).
     pub(crate) async fn on_disconnect(&self) {
         self.stats.connected.store(false, Ordering::Release);
         self.notify.notify_waiters();
-        if !self.stats.rpc_disconnect_sent.swap(true, Ordering::AcqRel) {
-            let _ = self
-                .rpc_tx
+        let tx = self.take_disconnect_tx();
+        if let Some(tx) = tx {
+            let _ = tx
                 .send(RpcLaneEvent::Disconnected {
                     epoch: STANDALONE_EPOCH,
                 })
                 .await;
+        }
+    }
+
+    /// Synchronous counterpart for `NveWireClient::{close, close_graceful}`: marks the connection
+    /// dead, emits `Disconnected` non-blockingly if room exists, and drops `rpc_lane.tx` so any
+    /// attached `RpcLane` receiver wakes and fails in-flight calls immediately.
+    pub(crate) fn on_disconnect_sync(&self) {
+        self.stats.connected.store(false, Ordering::Release);
+        self.notify.notify_waiters();
+        if let Some(tx) = self.take_disconnect_tx() {
+            let _ = tx.try_send(RpcLaneEvent::Disconnected {
+                epoch: STANDALONE_EPOCH,
+            });
+        }
+    }
+
+    fn take_disconnect_tx(&self) -> Option<mpsc::Sender<RpcLaneEvent>> {
+        let mut lane = self.rpc_lane.lock().unwrap_or_else(|e| e.into_inner());
+        if lane.disconnected {
+            None
+        } else {
+            lane.disconnected = true;
+            lane.tx.take()
         }
     }
 }
@@ -173,7 +233,6 @@ pub(crate) struct ClientIo {
     pub(crate) out_rx: mpsc::Receiver<ClientOut>,
     pub(crate) rpc_out_tx: mpsc::Sender<Bytes>,
     pub(crate) rpc_out_rx: mpsc::Receiver<Bytes>,
-    pub(crate) rpc_events_rx: mpsc::Receiver<RpcLaneEvent>,
     pub(crate) signals: WriterSignals,
 }
 
@@ -190,15 +249,10 @@ impl ClientIo {
         let (ui_tx, inbound_rx) = bounded(CLIENT_INBOUND_CAP);
         let (out_tx, out_rx) = mpsc::channel(CLIENT_OUTBOUND_CAP);
         let (rpc_out_tx, rpc_out_rx) = mpsc::channel(RPC_OUTBOUND_CAP);
-        let (rpc_tx, rpc_events_rx) = mpsc::channel(RPC_LANE_EVENTS_CAP);
-        // A fresh channel always has room for the initial `Connected` marker.
-        let _ = rpc_tx.try_send(RpcLaneEvent::Connected {
-            epoch: STANDALONE_EPOCH,
-        });
         let router = InboundRouter {
             ui_drain: inbound_rx.clone(),
             ui_tx,
-            rpc_tx,
+            rpc_lane: Arc::new(Mutex::new(ClientRpcLane::default())),
             stats: Arc::new(ClientStats::new()),
             notify: Arc::new(Notify::new()),
         };
@@ -214,7 +268,6 @@ impl ClientIo {
             out_rx,
             rpc_out_tx,
             rpc_out_rx,
-            rpc_events_rx,
         }
     }
 }

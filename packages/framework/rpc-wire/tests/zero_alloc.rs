@@ -254,25 +254,41 @@ fn hub_collect_targets_into_is_zero_alloc_in_steady_state() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
     let hub = TagInvalidationHub::new(TagInvalidationHubConfig::default());
-    let shared_tag = Tag64::of("issues.list");
-    for sid in 1..=64u32 {
+    let shared_tags: [Tag64; 8] = core::array::from_fn(|i| Tag64::keyed("issues.shard", i as u64));
+    for sid in 1..=256u32 {
         hub.on_peer_connected(sid, format!("tok-{sid}"));
         let personal = Tag64::keyed("user", u64::from(sid));
-        hub.subscribe(sid, [shared_tag, personal]);
+        hub.subscribe(
+            sid,
+            [
+                shared_tags[(sid as usize) % 8],
+                shared_tags[((sid as usize) + 2) % 8],
+                personal,
+            ],
+        );
     }
 
-    let mut targets = Vec::with_capacity(128);
-    hub.collect_targets_into(&[shared_tag], false, Some(1), &mut targets);
-    assert_eq!(targets.len(), 63);
+    let mut targets = Vec::with_capacity(1024);
+    // Warm multi-tag `collect_targets_into` and `publish` scratch buffers once.
+    hub.collect_targets_into(&shared_tags, false, Some(1), &mut targets);
+    assert_eq!(targets.len(), 255);
+    let _ = hub.publish(&shared_tags, false, Some(1));
 
     let (count, allocs) = measure_allocs(|| {
-        hub.collect_targets_into(black_box(&[shared_tag]), false, Some(1), &mut targets);
+        hub.collect_targets_into(black_box(&shared_tags), false, Some(1), &mut targets);
         targets.len()
     });
-
     assert_eq!(
         allocs, 0,
-        "TagInvalidationHub::collect_targets_into must perform 0 heap allocs, did {allocs}"
+        "TagInvalidationHub::collect_targets_into (8 overlapping tags x 256 peers) must perform 0 heap allocs, did {allocs}"
     );
-    assert_eq!(count, 63);
+    assert_eq!(count, 255);
+
+    let (pub_summary, pub_allocs) =
+        measure_allocs(|| hub.publish(black_box(&shared_tags), false, Some(1)));
+    assert_eq!(
+        pub_allocs, 0,
+        "TagInvalidationHub::publish steady-state ring + scratch target collection must perform 0 heap allocs, did {pub_allocs}"
+    );
+    assert_eq!(pub_summary.matched_peers, 255);
 }

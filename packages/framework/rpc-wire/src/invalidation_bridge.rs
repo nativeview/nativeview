@@ -1,16 +1,17 @@
 //! Client-side bridge wiring [`nve_query::QueryClient`] active tag interest deltas and
 //! server-push `PushOp::Invalidate` events to a [`WireTransport`].
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use nve_query::{QueryClient, QueryHandle};
 use nve_rpc::{MaybeSend, MaybeSync, Tag64, Transport};
 use nve_wire::RpcLaneSender;
-use tokio::sync::{mpsc, Notify};
+use tokio::sync::Notify;
 use tokio::task::AbortHandle;
 
-use crate::client::{PushBridgeEvent, WireTransport};
+use crate::client::WireTransport;
+use crate::push_mailbox::{PushBridgeEvent, PushMailbox};
 use crate::wire_codec::{
     encode_push_subscribe_into, encode_push_sync_into, encode_push_unsubscribe_into,
     frame_push_payload_into, PushInvalidateView, MAX_PUSH_DELTA_TAGS, MAX_PUSH_SYNC_TAGS,
@@ -22,9 +23,17 @@ use crate::WireRpcError;
 pub struct InvalidationBridgeGuard {
     cleanup: Option<Box<dyn FnOnce() + Send>>,
     abort: AbortHandle,
+    watermark: Arc<Mutex<Option<(u64, u64)>>>,
 }
 
 impl InvalidationBridgeGuard {
+    /// Returns the most recent `(server_epoch, seq)` invalidation watermark observed from the
+    /// server (`None` until the first baseline/push frame arrives).
+    #[inline]
+    pub fn last_watermark(&self) -> Option<(u64, u64)> {
+        *self.watermark.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Explicitly detaches the bridge before drop.
     pub fn detach(mut self) {
         self.abort.abort();
@@ -48,7 +57,8 @@ impl Drop for InvalidationBridgeGuard {
 /// - Sends `PushOp::Sync` on initial connect and every reconnect (carrying `(last_server_epoch,
 ///   last_server_seq)` for exact ring catch-up or fail-closed `INVALIDATE_ALL`).
 /// - Streams live `0 -> 1` / `1 -> 0` active tag transitions as `PushOp::Subscribe` /
-///   `PushOp::Unsubscribe` deltas (chunked to `<= 256` tags).
+///   `PushOp::Unsubscribe` deltas (chunked to `<= 256` tags), seamlessly promoting to
+///   `subscribe_all` when active tags cross [`MAX_PUSH_SYNC_TAGS`] (`4096`).
 /// - Applies incoming `PushOp::Invalidate` frames directly into `query.invalidate_tags_into` /
 ///   `query.invalidate_all` without round-tripping through HTTP headers.
 pub fn attach_query_client<T, C>(
@@ -59,23 +69,26 @@ where
     T: Transport,
     C: Clone + MaybeSend + MaybeSync + 'static,
 {
-    let (listener_token, push_rx, sender) = transport.install_push_listener()?;
+    let (listener_token, mailbox, sender) = transport.install_push_listener()?;
     let delta_notify = Arc::new(Notify::new());
     let notify_cb = Arc::clone(&delta_notify);
     let interest_token = query.set_tag_interest_callback(Arc::new(move || {
         notify_cb.notify_one();
     }));
+    let watermark = Arc::new(Mutex::new(None));
 
     let task_transport = transport.clone();
     let task_query = query.clone();
+    let task_watermark = Arc::clone(&watermark);
     let abort = transport
         .runtime()
         .spawn(run_bridge_loop(
             task_transport,
             task_query,
-            push_rx,
+            mailbox,
             sender,
             delta_notify,
+            task_watermark,
         ))
         .abort_handle();
 
@@ -88,15 +101,46 @@ where
     Ok(InvalidationBridgeGuard {
         cleanup: Some(cleanup),
         abort,
+        watermark,
     })
+}
+
+#[inline]
+fn want_subscribe_all<T, C>(query: &QueryClient<T, C>) -> bool {
+    query.has_active_subscribed_all() || query.active_tag_count() > MAX_PUSH_SYNC_TAGS
+}
+
+#[inline]
+fn record_watermark(
+    shared: &Mutex<Option<(u64, u64)>>,
+    last_epoch: &mut u64,
+    last_seq: &mut u64,
+    server_epoch: u64,
+    seq: u64,
+) -> bool {
+    let advanced = if server_epoch != *last_epoch {
+        *last_epoch = server_epoch;
+        *last_seq = seq;
+        true
+    } else if seq > *last_seq {
+        *last_seq = seq;
+        true
+    } else {
+        false
+    };
+    if advanced {
+        *shared.lock().unwrap_or_else(|e| e.into_inner()) = Some((*last_epoch, *last_seq));
+    }
+    advanced
 }
 
 async fn run_bridge_loop<T, C>(
     transport: WireTransport,
     query: QueryClient<T, C>,
-    mut push_rx: mpsc::Receiver<PushBridgeEvent>,
+    mailbox: Arc<PushMailbox>,
     sender: RpcLaneSender,
     delta_notify: Arc<Notify>,
+    watermark: Arc<Mutex<Option<(u64, u64)>>>,
 ) where
     T: Transport,
     C: Clone + MaybeSend + MaybeSync + 'static,
@@ -117,7 +161,7 @@ async fn run_bridge_loop<T, C>(
 
     loop {
         tokio::select! {
-            ev = push_rx.recv() => {
+            ev = mailbox.next_event() => {
                 let Some(ev) = ev else {
                     break;
                 };
@@ -160,17 +204,30 @@ async fn run_bridge_loop<T, C>(
                             current_epoch = 0;
                         }
                     }
+                    PushBridgeEvent::OverflowInvalidateAll { watermark: wm } => {
+                        if let Some((ep, seq)) = wm {
+                            let _ = record_watermark(
+                                &watermark,
+                                &mut last_server_epoch,
+                                &mut last_server_seq,
+                                ep,
+                                seq,
+                            );
+                        }
+                        let _ = query.invalidate_all();
+                    }
                     PushBridgeEvent::Frame(frame) => {
                         let Ok(view) = PushInvalidateView::decode(&frame.payload) else {
                             continue;
                         };
-                        let epoch_changed = view.server_epoch != last_server_epoch;
-                        if epoch_changed {
-                            last_server_epoch = view.server_epoch;
-                            last_server_seq = view.seq;
-                        } else if view.seq > last_server_seq {
-                            last_server_seq = view.seq;
-                        } else if !view.invalidate_all && view.tags.is_empty() {
+                        let advanced = record_watermark(
+                            &watermark,
+                            &mut last_server_epoch,
+                            &mut last_server_seq,
+                            view.server_epoch,
+                            view.seq,
+                        );
+                        if !advanced && !view.invalidate_all && view.tags.is_empty() {
                             continue;
                         }
                         if view.invalidate_all {
@@ -184,8 +241,8 @@ async fn run_bridge_loop<T, C>(
             }
             _ = delta_notify.notified(), if current_epoch > 0 => {
                 let epoch = current_epoch;
-                let sub_all = query.has_active_subscribed_all();
-                if sub_all != last_subscribed_all {
+                let want_all = want_subscribe_all(&query);
+                if want_all != last_subscribed_all {
                     query.drain_tag_deltas(&mut added, &mut removed);
                     let mut eff_all = query.snapshot_active_tags_into(&mut snapshot_tags);
                     if snapshot_tags.len() > MAX_PUSH_SYNC_TAGS {
@@ -209,6 +266,12 @@ async fn run_bridge_loop<T, C>(
                     {
                         current_epoch = 0;
                     }
+                    continue;
+                }
+                if want_all {
+                    // Already subscribed to all tags on the server; drain local deltas without
+                    // thrashing `PushOp::Sync` or sending redundant `PushOp::Subscribe` deltas.
+                    query.drain_tag_deltas(&mut added, &mut removed);
                     continue;
                 }
 

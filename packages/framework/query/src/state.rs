@@ -91,6 +91,11 @@ impl ActiveTagTracker {
         self.subscribed_all_count > 0
     }
 
+    #[inline]
+    pub(crate) fn active_len(&self) -> usize {
+        self.counts.len()
+    }
+
     pub(crate) fn snapshot_into(&self, out: &mut Vec<Tag64>) -> bool {
         out.clear();
         out.extend(self.counts.keys().copied());
