@@ -33,8 +33,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 - [ ] **TV, Watch & Spatial Platform Backends — Web TV D-Pad Dogfood & Live Verification**
   - Engine (`nve-tv`), backend key interceptor, and `nve-tv-web` controller are landed and live-probed in Chrome with trusted keys (E2E suite 5: shelves, `data-nve-next-*`, ARIA / `<select>` arrow ownership, `<dialog>` trap, Select activation, re-entrancy); remaining: install `WebTvController` in an example app, a live gamepad E2E (CDP has no gamepad input: inject `navigator.getGamepads`), on-device Tizen/webOS key-code validation, and Android TV host forwarding of Back (consumed by the Activity).
 
-- [ ] **Shared hit walk & CSS stacking order**: (a) port the headless hit semantics to Skia (or move one hit walk into a shared crate): handler-less boxes occlude siblings painted below them, a covered hit bubbles to ancestors only, and box-less `display: contents` nodes never stack (their `z_index` ignored in paint and hit order); (b) CSS 2.1 Appendix E painting order in every backend: positioned boxes (step 8) above in-flow siblings without `z_index`, stacking contexts (opacity / transform / `z_index`), and `display: contents` children ordered with their box parent's stacking context. Today paint and hit order are DOM order + a per-sibling-list `z_index` sort.
-
 ---
 
 ## P1 — UI & OS Capability Maturity (from [ui-maturity-audit.md](./ui-maturity-audit.md))
@@ -71,8 +69,8 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## Flagship / Vision (Remaining Work Only)
 
-- [ ] **Fullstack Server↔Client DX — Slices 2 & 3 (Edge Adapters & `nve-wire` Multiplexed RPC)**
-  - **Slice 2 — Edge/Serverless Adapters & `nve-wire` QUIC/WebTransport Multiplexing**: Add thin `nve-http-wasip2` (`wasi:http/incoming-handler` for Cloudflare/Fastly/Spin) adapter over sans-I/O `nve-server`, plus persistent QUIC/WebTransport RPC transport riding `nve-wire` alongside live `NVE2` frames and server-push tag invalidation streams.
+- [ ] **Fullstack Server↔Client DX — Slices 2A & 3 (`nve-wire` Multiplexed RPC; Slice 2B `nve-http-wasip2` landed in `ff1e7bf5`)**
+  - **Slice 2A — `nve-wire` QUIC/WebTransport Multiplexed RPC & Server-Push Tag Invalidation**: Persistent QUIC/WebTransport/WSS RPC transport riding `nve-wire` alongside live `NVE2` frames and server-push tag invalidation streams.
   - **Slice 3 — Multi-Language Client Codegen & Ergonomic Macros (Demand-Driven)**: Add optional `#[nve::service]` / `#[nve::query]` sugar only where real app usage proves clear ergonomic wins over `procedures!`, and emit typed Swift/Kotlin/Dart/TypeScript CBOR RPC clients from shared procedure descriptors if polyglot hosts need direct server calls.
 
 - [ ] **Unified Server-Driven UI & Multiplayer Collaboration (`nve-sync`: `Room` + `Presence` + `use_synced_state`)**

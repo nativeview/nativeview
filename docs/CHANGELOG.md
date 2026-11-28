@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Shared CSS 2.1 Stacking Plan, Iterative Hit Walk & Fullstack Slice 2B (`nve-http-wasip2`)
+
+- **Shared CSS 2.1 Appendix E `StackingPlan`, iterative hit walk & Track 2A polish (`5823a9d7`, `e3df5986`, `packages/core/layout`, `packages/backends/{headless,skia,web}`, `hosts/{skia-shell,flutter-plugin}`)**:
+  - Shipped zero-alloc `StackingPlan` (`stacking.rs`, `stacking_build.rs`, `stacking_style.rs`) and canonical iterative hit walk (`hit_test.rs`, `hit_test_helpers.rs`) shared across Skia and Headless: CSS 2.1 Appendix E painting/hit order (negative z-index stacking contexts, in-flow blocks, positioned `z-index: auto` step 8, positive z-index stacking contexts, opacity/transform/backdrop-filter/isolation contexts, box-less `display: contents` flattening, handler-less box occlusion with ancestor-only bubbling).
+  - Fixed `TaffyStoreLayout::was_transformed` raw non-identity `Transform` tracking across `Display::None <-> Flex/Block` transitions and `CoreStyle::is_containing_block` gating for 1-to-1 `Absolute`/`Fixed` containing-block parity with `StackingPlan`.
+  - Wired `CompositorScene` retained sync/replay and Skia `oracle_display_list.rs` onto `StackingPlan`, added 1,717-LOC `stacking_parity_tests.rs` + 0-alloc `compositor_zero_alloc` & `hit_test_zero_alloc` guards, fixed Web overlay fallback inline-style clobbering (`apply_overlay_and_inline_style`), and verified ABI parity (30/30), all 5 host runtimes, Flutter (37/37), and native + `wasm32` Clippy `-D warnings`.
+- **Fullstack Slice 2B — Thin `wasi:http/incoming-handler` Edge Adapter (`7e127799`, `ff1e7bf5`, `packages/framework/http-wasip2`, `packages/framework/server`, `examples/fullstack-issues/{api,server,wasip2}`, `scripts/check-suites.sh`)**:
+  - Shipped `nve-http-wasip2` over sans-I/O `nve-server` with a non-blocking `wasi:io/poll` reactor (zero-alloc 4-slot inline poll fast path, `ExecutorError::NoActiveReactor`, bounded self-wake cap, `Copy` 0-alloc `PreparedCors` token preserving CORS headers on stalled `500`s), strict RFC 9110 `OPTIONS *` URI handling, per-iteration request-body deadline enforcement with strict stream-before-body drop ordering, deferred `MockOutputStream::subscribe()` verification, shared `CoreIssueStore` in `examples/fullstack-issues/api`, and `wasm32-wasip2` component build + `wasm-tools validate` (`wasi:http/incoming-handler@0.2.12`) + `CountingAlloc` zero-alloc guards (4/4) + Criterion benchmarks (5/5).
+- **Zero-tolerance `NVH1`/`NVW1`/`NK1`/`NVE1` retirement & `nve-tv-web` Criterion bench (`079706de`, `packages/modules/tv/web`, `packages/tools/arch-invariants`)**:
+  - Eliminated 100% of stale `NVH1`, `NVW1`, `NK1`, `NVE1` (9 retired acronyms enforced at `0`), lowered `no_banned_legacy_4_letter_acronyms_ratchet` (`266 → 221`), and added `wasm32`-safe Criterion benchmarks to `nve-tv-web` (`all_crate_benches` `7 → 6`).
+
 ## Track 1B-2/3B Slice 4 — Desktop Host Parity (`gtk-shell`, `qt-shell`, `windows-shell`, `nve-accessibility-windows`) & Hygiene/Benchmark Ratchets
 
 - **Desktop native hosts & Windows UIA C-ABI bridge (`75d4dbb1`, `packages/core/host-cxx`, `packages/modules/accessibility/windows`, `hosts/{gtk,qt,windows}-shell`)**:
