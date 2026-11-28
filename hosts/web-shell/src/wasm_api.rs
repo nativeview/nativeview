@@ -536,7 +536,7 @@ where
     };
 
     let inspector_shortcut =
-        crate::wasm_inspector::install_inspector_shortcut(&window, Rc::downgrade(&session));
+        crate::wasm_inspector::install_inspector_hooks(&window, &container, &session);
 
     let session_for_resize = Rc::downgrade(&session);
     let resize_listener = install_resize_listener(&window, container_for_resize, move |next_vp| {

@@ -1,17 +1,16 @@
 //! Zero-steady-state-allocation builder populating [`InspectorOverlayList`] from live
 //! `SkiaBackend` layout, stacking plan, and heat-tracker state.
 
-use core::fmt;
-
 use nve_abi::{ColorRgba, NodeId};
 use nve_backend_headless::HeadlessBackend;
 use nve_engine::{LayoutRect, Viewport};
 use nve_layout::{
-    compute_layout_warnings, compute_stacking_reasons, resolve_fallback_box_edges, ScopeKind,
-    StackingStyleSource, StoreLayoutEngine,
+    compute_layout_warnings, compute_stacking_reasons, margin_edge_bands,
+    resolve_fallback_box_edges, ring_bands, CompactEdges, ScopeKind, StackingStyleSource,
+    StoreLayoutEngine,
 };
 use nve_store::NodeStore;
-use nve_tables::tables::{DebugId, Visual};
+use nve_tables::tables::DebugId;
 
 use crate::frame_hook::SkiaFrameHooks;
 use crate::inspector::{
@@ -28,62 +27,42 @@ use crate::SkiaBackend;
 const MAX_STACKING_CHIPS: usize = 32;
 const MAX_WARNING_BADGES: usize = 16;
 
-fn push_ring_bands(
-    overlays: &mut InspectorOverlayList,
-    outer: LayoutRect,
-    inner: LayoutRect,
-    fill: ColorRgba,
-) {
-    let top_h = (inner.y - outer.y).max(0.0);
-    let bot_y = (inner.y + inner.height).max(outer.y);
-    let bot_h = (outer.y + outer.height - bot_y).max(0.0);
-    let left_w = (inner.x - outer.x).max(0.0);
-    let right_x = (inner.x + inner.width).max(outer.x);
-    let right_w = (outer.x + outer.width - right_x).max(0.0);
-    let mid_y = inner.y.max(outer.y);
-    let mid_h = ((outer.y + outer.height).min(inner.y + inner.height) - mid_y).max(0.0);
-
-    let push = |out: &mut InspectorOverlayList, rect: LayoutRect| {
-        out.push_rect(InspectorRect {
+#[inline]
+fn push_bands(overlays: &mut InspectorOverlayList, bands: [LayoutRect; 4], fill: ColorRgba) {
+    for rect in bands {
+        overlays.push_rect(InspectorRect {
             rect,
             fill,
             stroke: ColorRgba::TRANSPARENT,
             stroke_width: 0.0,
             radius: 0.0,
         });
-    };
-    if top_h > 0.0 {
-        push(overlays, LayoutRect { x: outer.x, y: outer.y, width: outer.width, height: top_h });
-    }
-    if bot_h > 0.0 {
-        push(overlays, LayoutRect { x: outer.x, y: bot_y, width: outer.width, height: bot_h });
-    }
-    if left_w > 0.0 && mid_h > 0.0 {
-        push(overlays, LayoutRect { x: outer.x, y: mid_y, width: left_w, height: mid_h });
-    }
-    if right_w > 0.0 && mid_h > 0.0 {
-        push(overlays, LayoutRect { x: right_x, y: mid_y, width: right_w, height: mid_h });
     }
 }
 
-struct CompactEdges([f32; 4]);
-
-impl fmt::Display for CompactEdges {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let [t, r, b, l] = [
-            self.0[0].round() as i32,
-            self.0[1].round() as i32,
-            self.0[2].round() as i32,
-            self.0[3].round() as i32,
-        ];
-        if t == r && r == b && b == l {
-            write!(f, "{t}")
-        } else if t == b && l == r {
-            write!(f, "{t}/{r}")
-        } else {
-            write!(f, "{t}/{r}/{b}/{l}")
-        }
+#[inline]
+fn evaluate_node_warnings<L: StoreLayoutEngine>(
+    layout_tree: &HeadlessBackend<L>,
+    frame_hooks: &SkiaFrameHooks,
+    viewport: Viewport,
+    store: &NodeStore,
+    id: NodeId,
+) -> Option<LayoutWarningFlags> {
+    if !store.is_live(id) {
+        return None;
     }
+    let visual_box = visual_rect_from_parts(layout_tree, frame_hooks, store, id)?;
+    let layout_box = layout_tree.layout_of(id).unwrap_or(visual_box);
+    let edges = layout_tree
+        .layout_engine()
+        .box_edges_of(id)
+        .unwrap_or_else(|| resolve_fallback_box_edges(store, id, layout_box));
+    let style_src = SkiaStackingStyleSource::new(layout_tree, frame_hooks);
+    let clips = style_src.clips_overflow(store, id);
+    let scrollable = style_src.is_scrollable(store, id);
+    Some(compute_layout_warnings(
+        store, id, layout_box, visual_box, edges, viewport, clips, scrollable,
+    ))
 }
 
 #[inline]
@@ -104,25 +83,30 @@ pub(super) fn snapshot_from_parts<L: StoreLayoutEngine>(
     layout_tree: &HeadlessBackend<L>,
     frame_hooks: &SkiaFrameHooks,
     viewport: Viewport,
-    heat: &InspectorHeatTracker,
+    heat: Option<&InspectorHeatTracker>,
     store: &NodeStore,
     id: NodeId,
 ) -> Option<InspectorNodeSnapshot> {
     if !store.is_live(id) {
         return None;
     }
-    let border_box = visual_rect_from_parts(layout_tree, frame_hooks, store, id)?;
+    let visual_box = visual_rect_from_parts(layout_tree, frame_hooks, store, id)?;
+    let layout_box = layout_tree.layout_of(id).unwrap_or(visual_box);
     let edges = layout_tree
         .layout_engine()
         .box_edges_of(id)
-        .unwrap_or_else(|| resolve_fallback_box_edges(store, id, border_box));
+        .unwrap_or_else(|| resolve_fallback_box_edges(store, id, layout_box));
     let style_src = SkiaStackingStyleSource::new(layout_tree, frame_hooks);
     let is_top_layer = layout_tree.scene().resolved_overlay(id).is_some();
     let (is_real_sc, z_index, sc_reason) =
         compute_stacking_reasons(store, &style_src, id, is_top_layer);
     let clips = style_src.clips_overflow(store, id);
-    let warnings = compute_layout_warnings(store, id, border_box, edges, viewport, clips);
-    let nh = heat.heat_of(id).unwrap_or_default();
+    let scrollable = style_src.is_scrollable(store, id);
+    let warnings = compute_layout_warnings(
+        store, id, layout_box, visual_box, edges, viewport, clips, scrollable,
+    );
+    let nh = heat.and_then(|h| h.heat_of(id)).unwrap_or_default();
+    let border_box = visual_box;
     Some(InspectorNodeSnapshot {
         node_id: id,
         border_box,
@@ -151,14 +135,48 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let flags = insp.flags;
         let active_node = insp.active_node();
         let last_chunks = insp.last_commit_chunks;
-        let heat = &insp.heat;
-        let overlays = &mut insp.overlays;
-        overlays.clear();
-
         let layout_tree = &self.layout_tree;
         let frame_hooks = &self.frame_hooks;
         let scene = &self.scene;
         let viewport = self.viewport;
+
+        // Refresh cached layout warnings only when store epoch, viewport, or scroll changed.
+        if flags.contains(InspectorFlags::LAYOUT_WARNINGS) {
+            let key = (
+                store.instance_id(),
+                store.commit_epoch(),
+                viewport.width.to_bits(),
+                viewport.height.to_bits(),
+                scene.stats.scroll_fast_paths,
+            );
+            if insp.warnings_cache_key != Some(key) {
+                insp.cached_warnings.clear();
+                for chunk in &scene.chunks {
+                    if insp.cached_warnings.len() >= MAX_WARNING_BADGES {
+                        break;
+                    }
+                    if !chunk.is_live() || chunk.node_id == NodeId::ROOT {
+                        continue;
+                    }
+                    if let Some(w) = evaluate_node_warnings(
+                        layout_tree,
+                        frame_hooks,
+                        viewport,
+                        store,
+                        chunk.node_id,
+                    ) && !w.is_empty()
+                    {
+                        insp.cached_warnings.push((chunk.node_id, w));
+                    }
+                }
+                insp.warnings_cache_key = Some(key);
+            }
+        }
+
+        let heat = &insp.heat;
+        let cached_warnings = &insp.cached_warnings;
+        let overlays = &mut insp.overlays;
+        overlays.clear();
 
         // 1. Active decaying paint-flash borders.
         if flags.contains(InspectorFlags::PAINT_FLASHES) {
@@ -204,6 +222,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 
         // 2. Stacking-context chips from `scene.stacking_plan().scopes`.
         if flags.contains(InspectorFlags::STACKING_BADGES) {
+            let style_src = SkiaStackingStyleSource::new(layout_tree, frame_hooks);
             let mut emitted = 0usize;
             for sc in &scene.stacking_plan().scopes {
                 if emitted >= MAX_STACKING_CHIPS || sc.hidden || sc.node_id == NodeId::ROOT {
@@ -229,7 +248,8 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 } else {
                     (ColorRgba::rgba(55, 48, 163, 220), ColorRgba::rgba(165, 180, 252, 220))
                 };
-                let z = store.try_row::<Visual>(sc.node_id).and_then(|v| v.z_index());
+                let (_, eff_z, _) =
+                    compute_stacking_reasons(store, &style_src, sc.node_id, sc.is_top_layer());
                 let x = (rect.x + rect.width - 2.0).clamp(6.0, (viewport.width - 4.0).max(6.0));
                 let y = rect.y.clamp(4.0, (viewport.height - 18.0).max(4.0));
                 if sc.is_top_layer() {
@@ -238,8 +258,8 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                     overlays.push_label_fmt(x, y, bg, border, ColorRgba::WHITE, 9.0, true, format_args!("STICKY"));
                 } else if sc.has_scroll() && sc.kind != ScopeKind::RealStackingContext {
                     overlays.push_label_fmt(x, y, bg, border, ColorRgba::WHITE, 9.0, true, format_args!("SCROLL"));
-                } else if let Some(zv) = z {
-                    overlays.push_label_fmt(x, y, bg, border, ColorRgba::WHITE, 9.0, true, format_args!("SC z={zv}"));
+                } else if let Some(zv) = eff_z {
+                    overlays.push_label_fmt(x, y, bg, border, ColorRgba::WHITE, 9.0, true, format_args!("SC z={}", zv.0));
                 } else {
                     overlays.push_label_fmt(x, y, bg, border, ColorRgba::WHITE, 9.0, true, format_args!("SC"));
                 }
@@ -247,44 +267,31 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             }
         }
 
-        // 3. Layout warnings on live chunks (bounded).
+        // 3. Cached layout warnings (O(warned) steady-state replay).
         if flags.contains(InspectorFlags::LAYOUT_WARNINGS) {
-            let mut warned = 0usize;
-            for chunk in &scene.chunks {
-                if warned >= MAX_WARNING_BADGES || !chunk.is_live() || chunk.node_id == NodeId::ROOT {
-                    continue;
-                }
-                let Some(snap) = snapshot_from_parts(
-                    layout_tree,
-                    frame_hooks,
-                    viewport,
-                    heat,
-                    store,
-                    chunk.node_id,
-                ) else {
+            for &(warn_id, warnings) in cached_warnings {
+                let Some(rect) = visual_rect_from_parts(layout_tree, frame_hooks, store, warn_id)
+                else {
                     continue;
                 };
-                if snap.warnings.is_empty() {
-                    continue;
-                }
-                let tag = if snap.warnings.contains(LayoutWarningFlags::ZERO_SIZE_COLLAPSE) {
+                let tag = if warnings.contains(LayoutWarningFlags::ZERO_SIZE_COLLAPSE) {
                     "!0x0"
-                } else if snap.warnings.contains(LayoutWarningFlags::OVERFLOW_CLIP) {
+                } else if warnings.contains(LayoutWarningFlags::OVERFLOW_CLIP) {
                     "!CLIP"
                 } else {
                     "!OFF"
                 };
                 let warn_col = ColorRgba::rgba(244, 63, 94, 215);
                 overlays.push_rect(InspectorRect {
-                    rect: snap.border_box,
+                    rect,
                     fill: ColorRgba::TRANSPARENT,
                     stroke: warn_col,
                     stroke_width: 1.5,
                     radius: 2.0,
                 });
                 overlays.push_label_fmt(
-                    snap.border_box.x.clamp(4.0, (viewport.width - 44.0).max(4.0)),
-                    snap.border_box.y.clamp(4.0, (viewport.height - 18.0).max(4.0)),
+                    rect.x.clamp(4.0, (viewport.width - 44.0).max(4.0)),
+                    rect.y.clamp(4.0, (viewport.height - 18.0).max(4.0)),
                     ColorRgba::rgba(136, 19, 55, 225),
                     warn_col,
                     ColorRgba::rgb(255, 228, 230),
@@ -292,24 +299,34 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                     false,
                     format_args!("{tag}"),
                 );
-                warned += 1;
             }
         }
 
         // 4. Inspected node box-model bands & clamped callout tooltip.
         if flags.contains(InspectorFlags::BOX_MODEL)
             && let Some(active_id) = active_node
-            && let Some(snap) =
-                snapshot_from_parts(layout_tree, frame_hooks, viewport, heat, store, active_id)
+            && let Some(snap) = snapshot_from_parts(
+                layout_tree,
+                frame_hooks,
+                viewport,
+                Some(heat),
+                store,
+                active_id,
+            )
         {
-            let mb = snap.margin_box();
             let bb = snap.border_box;
-            let pb = snap.padding_box();
-            let cb = snap.content_box();
+            let visual_edges = match layout_tree.layout_of(active_id) {
+                Some(lb) if lb.width > 0.0 && lb.height > 0.0 => {
+                    snap.edges.scaled(bb.width / lb.width, bb.height / lb.height)
+                }
+                _ => snap.edges,
+            };
+            let pb = visual_edges.padding_box(bb);
+            let cb = visual_edges.content_box(bb);
 
-            push_ring_bands(overlays, mb, bb, INSPECTOR_MARGIN_COLOR);
-            push_ring_bands(overlays, bb, pb, INSPECTOR_BORDER_COLOR);
-            push_ring_bands(overlays, pb, cb, INSPECTOR_PADDING_COLOR);
+            push_bands(overlays, margin_edge_bands(bb, visual_edges.margin), INSPECTOR_MARGIN_COLOR);
+            push_bands(overlays, ring_bands(bb, pb), INSPECTOR_BORDER_COLOR);
+            push_bands(overlays, ring_bands(pb, cb), INSPECTOR_PADDING_COLOR);
             overlays.push_rect(InspectorRect {
                 rect: cb,
                 fill: INSPECTOR_CONTENT_COLOR,

@@ -42,6 +42,12 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.hit_test_impl(store, x, y, |id| LaidOutScene::<L>::is_event_target(store, id))
     }
 
+    /// Hit-tests any visible laid-out node (including non-interactive views, cards, text, and
+    /// containers) in reverse CSS 2.1 paint order. Used by the live Visual Layout Inspector picker.
+    pub fn hit_test_any(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
+        self.hit_test_impl(store, x, y, |_| true)
+    }
+
     pub fn hit_test_interaction(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
         self.hit_test_impl(store, x, y, |id| {
             self.layout_tree.is_interaction_target(store, id)

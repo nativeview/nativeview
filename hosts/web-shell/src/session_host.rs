@@ -118,10 +118,28 @@ impl WebAppSession {
     /// Unbinds `NVE_IFACE_HOST = 5` from the app, cancels pending async host calls, and drops
     /// the owned bridge in safe order.
     pub fn unbind_host(&mut self) {
+        self.backend
+            .set_inspector_flags(nve_backend_web::InspectorFlags::NONE);
         let _ = self.app.bind_host(None);
         if let Some(mut bridge) = self.host_bridge.take() {
             bridge.cancel_before_drop();
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn set_inspector_flags_synced(
+        &mut self,
+        flags: nve_backend_web::InspectorFlags,
+    ) -> nve_backend_web::InspectorFlags {
+        let store = self.app.store();
+        self.backend.set_inspector_flags_with_store(store, flags);
+        self.backend.inspector_flags()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn toggle_inspector_synced(&mut self) -> nve_backend_web::InspectorFlags {
+        let store = self.app.store();
+        self.backend.toggle_inspector_with_store(store)
     }
 
     /// Direct access to the hosted Kitchen Sink module's `FfiHostServices` (tests only).

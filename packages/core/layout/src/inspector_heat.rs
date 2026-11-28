@@ -6,17 +6,36 @@ use nve_store::NodeId;
 
 use super::{DEFAULT_FLASH_TTL, MAX_FLASH_RECTS, SceneDirtyKind};
 
+/// Flag bit in [`NodeHeat::flags`]: slot has been populated for a live `NodeId` (disambiguates
+/// untouched/removed slots from live `generation == 0` nodes).
+pub const NODE_HEAT_OCCUPIED: u8 = 1 << 0;
+/// Flag bit in [`NodeHeat::flags`]: slot index is currently tracked in
+/// [`InspectorHeatTracker::active_flashes`].
+pub const NODE_HEAT_FLASHING: u8 = 1 << 1;
+
 /// Dense per-node dirty/paint heat slot indexed by `NodeId::index()` (16 B `Copy` POD).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NodeHeat {
     pub generation: u8,
     pub last_kind: u8,
     pub ttl_frames: u8,
-    /// `true` while this slot index is present in [`InspectorHeatTracker::active_flashes`].
-    pub is_flashing: bool,
+    /// Bitmask of [`NODE_HEAT_OCCUPIED`] | [`NODE_HEAT_FLASHING`].
+    pub flags: u8,
     pub dirty_commits: u32,
     pub paint_reemits: u32,
     pub layout_commits: u32,
+}
+
+impl NodeHeat {
+    #[inline]
+    pub const fn is_occupied(self) -> bool {
+        (self.flags & NODE_HEAT_OCCUPIED) != 0
+    }
+
+    #[inline]
+    pub const fn is_flashing(self) -> bool {
+        (self.flags & NODE_HEAT_FLASHING) != 0
+    }
 }
 
 const _: () = assert!(core::mem::size_of::<NodeHeat>() == 16);
@@ -42,7 +61,7 @@ impl InspectorHeatTracker {
     pub fn new() -> Self {
         Self {
             heat: Vec::new(),
-            active_flashes: Vec::with_capacity(MAX_FLASH_RECTS),
+            active_flashes: Vec::new(),
             total_commits: 0,
             last_commit_dirty_count: 0,
             last_commit_paint_count: 0,
@@ -54,6 +73,10 @@ impl InspectorHeatTracker {
     pub fn ensure_capacity(&mut self, store_cap: usize) {
         if self.heat.len() < store_cap {
             self.heat.resize(store_cap, NodeHeat::default());
+        }
+        if self.active_flashes.capacity() < MAX_FLASH_RECTS {
+            let need = MAX_FLASH_RECTS.saturating_sub(self.active_flashes.len());
+            self.active_flashes.reserve_exact(need);
         }
     }
 
@@ -80,18 +103,18 @@ impl InspectorHeatTracker {
             self.heat.resize(idx + 1, NodeHeat::default());
         }
         let slot = &mut self.heat[idx];
-        if slot.generation != id.generation() {
-            let was_active = slot.is_flashing;
+        if !slot.is_occupied() || slot.generation != id.generation() {
+            let was_active = slot.is_occupied() && slot.is_flashing();
             *slot = NodeHeat {
                 generation: id.generation(),
-                is_flashing: was_active,
+                flags: NODE_HEAT_OCCUPIED | if was_active { NODE_HEAT_FLASHING } else { 0 },
                 ..NodeHeat::default()
             };
             if was_active {
                 if let Some(entry) = self.active_flashes.iter_mut().find(|n| n.index() == idx) {
                     *entry = id;
                 } else {
-                    slot.is_flashing = false;
+                    slot.flags &= !NODE_HEAT_FLASHING;
                 }
             }
         }
@@ -101,11 +124,19 @@ impl InspectorHeatTracker {
     #[inline]
     fn activate_flash(&mut self, id: NodeId, kind: u8) {
         let idx = id.index();
-        let already_active = self.heat[idx].is_flashing;
-        self.heat[idx].last_kind = self.heat[idx].last_kind.max(kind);
-        self.heat[idx].ttl_frames = DEFAULT_FLASH_TTL;
-        if !already_active && self.active_flashes.len() < MAX_FLASH_RECTS {
-            self.heat[idx].is_flashing = true;
+        if self.heat[idx].is_flashing() {
+            self.heat[idx].last_kind = self.heat[idx].last_kind.max(kind);
+            self.heat[idx].ttl_frames = DEFAULT_FLASH_TTL;
+            return;
+        }
+        self.heat[idx].last_kind = kind;
+        if self.active_flashes.len() < MAX_FLASH_RECTS {
+            if self.active_flashes.capacity() < MAX_FLASH_RECTS {
+                let need = MAX_FLASH_RECTS.saturating_sub(self.active_flashes.len());
+                self.active_flashes.reserve_exact(need);
+            }
+            self.heat[idx].flags |= NODE_HEAT_FLASHING;
+            self.heat[idx].ttl_frames = DEFAULT_FLASH_TTL;
             self.active_flashes.push(id);
         }
     }
@@ -146,9 +177,10 @@ impl InspectorHeatTracker {
     pub fn record_removed(&mut self, id: NodeId) {
         let idx = id.index();
         if let Some(slot) = self.heat.get_mut(idx)
+            && slot.is_occupied()
             && slot.generation == id.generation()
         {
-            let was_active = slot.is_flashing;
+            let was_active = slot.is_flashing();
             *slot = NodeHeat::default();
             if was_active
                 && let Some(pos) = self.active_flashes.iter().position(|n| n.index() == idx)
@@ -166,6 +198,7 @@ impl InspectorHeatTracker {
             let id = self.active_flashes[i];
             let idx = id.index();
             let keep = if let Some(slot) = self.heat.get_mut(idx)
+                && slot.is_occupied()
                 && slot.generation == id.generation()
                 && slot.ttl_frames > 1
             {
@@ -173,11 +206,11 @@ impl InspectorHeatTracker {
                 true
             } else {
                 if let Some(slot) = self.heat.get_mut(idx)
+                    && slot.is_occupied()
                     && slot.generation == id.generation()
                 {
                     slot.ttl_frames = 0;
-                    slot.is_flashing = false;
-                    slot.last_kind = SceneDirtyKind::None.as_u8();
+                    slot.flags &= !NODE_HEAT_FLASHING;
                 }
                 false
             };
@@ -195,11 +228,11 @@ impl InspectorHeatTracker {
     pub fn clear_active_flashes(&mut self) {
         for id in self.active_flashes.drain(..) {
             if let Some(slot) = self.heat.get_mut(id.index())
+                && slot.is_occupied()
                 && slot.generation == id.generation()
             {
                 slot.ttl_frames = 0;
-                slot.is_flashing = false;
-                slot.last_kind = SceneDirtyKind::None.as_u8();
+                slot.flags &= !NODE_HEAT_FLASHING;
             }
         }
     }
@@ -212,7 +245,7 @@ impl InspectorHeatTracker {
     #[inline]
     pub fn heat_of(&self, id: NodeId) -> Option<NodeHeat> {
         let slot = self.heat.get(id.index()).copied()?;
-        (slot.generation == id.generation()).then_some(slot)
+        (slot.is_occupied() && slot.generation == id.generation()).then_some(slot)
     }
 
     #[inline]

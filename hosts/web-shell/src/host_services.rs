@@ -114,6 +114,11 @@ impl WebHostServices {
     }
 
     fn handle_window_inspector(&self, request: &[u8]) -> Result<InvokeResult, ServiceError> {
+        if request.len() > 1 {
+            return Err(ServiceError::InvalidArg(
+                "METHOD_WINDOW_SET_INSPECTOR expects 0 or 1 byte".to_owned(),
+            ));
+        }
         let bits = request.first().copied();
         *self
             .pending_inspector
@@ -377,11 +382,13 @@ pub(crate) mod wasm_drain {
                             retries_inner.set(0);
                             if let Some(cmd) = services_inner.take_pending_inspector() {
                                 match cmd {
-                                    Some(bits) => guard.backend_mut().set_inspector_flags(
-                                        nve_backend_web::InspectorFlags::from_bits_truncate(bits),
-                                    ),
+                                    Some(bits) => {
+                                        let _ = guard.set_inspector_flags_synced(
+                                            nve_backend_web::InspectorFlags::from_bits_truncate(bits),
+                                        );
+                                    }
                                     None => {
-                                        let _ = guard.backend_mut().toggle_inspector();
+                                        let _ = guard.toggle_inspector_synced();
                                     }
                                 }
                             }
@@ -456,5 +463,39 @@ pub(crate) mod wasm_drain {
                 f(use_macrotask);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod inspector_service_tests {
+    use super::*;
+
+    #[test]
+    fn web_host_services_validates_window_set_inspector_payload() {
+        let services = WebHostServices::new();
+
+        // 0-byte payload queues toggle (`Some(None)`).
+        assert!(matches!(
+            services.invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[]),
+            Ok(InvokeResult::Ready(bytes)) if bytes.is_empty()
+        ));
+        assert_eq!(services.take_pending_inspector(), Some(None));
+
+        // 1-byte payload queues explicit flag bits (`Some(Some(bits))`).
+        assert!(matches!(
+            services.invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[0x03]),
+            Ok(InvokeResult::Ready(bytes)) if bytes.is_empty()
+        ));
+        assert_eq!(services.take_pending_inspector(), Some(Some(0x03)));
+
+        // >1-byte payload returns `ServiceError::InvalidArg` without mutating pending state.
+        let err = services
+            .invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[1, 2])
+            .expect_err("multi-byte inspector payload must be rejected");
+        assert!(
+            matches!(err, ServiceError::InvalidArg(_)),
+            "expected InvalidArg, got {err:?}"
+        );
+        assert_eq!(services.take_pending_inspector(), None);
     }
 }

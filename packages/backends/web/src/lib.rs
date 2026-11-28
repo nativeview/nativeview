@@ -218,6 +218,8 @@ pub struct WebBackend {
     pub(crate) overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager,
     #[cfg(target_arch = "wasm32")]
     pub(crate) overlay_anchor_targets: HashMap<NodeId, NodeId>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) inspector_on_close: Option<Rc<dyn Fn()>>,
     pub(crate) inspector: Option<Box<WebInspectorState>>,
 }
 
@@ -278,6 +280,8 @@ impl WebBackend {
             overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager::default(),
             #[cfg(target_arch = "wasm32")]
             overlay_anchor_targets: HashMap::default(),
+            #[cfg(target_arch = "wasm32")]
+            inspector_on_close: None,
             inspector: None,
         }
     }
@@ -527,6 +531,11 @@ impl StoreBackend for WebBackend {
         self.clear_live_dom();
         if let Some(insp) = self.inspector.as_deref_mut() {
             insp.heat.clear();
+            insp.sc_candidates.clear();
+            #[cfg(target_arch = "wasm32")]
+            if let Some(dom) = insp.dom.as_mut() {
+                dom.reset_view();
+            }
         }
     }
 }

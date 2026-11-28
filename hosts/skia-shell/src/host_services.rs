@@ -157,7 +157,7 @@ impl WindowServiceBackend for SkiaWindowBackend {
 /// Composite host-capability service bound to loaded NVE app modules via `NVE_IFACE_HOST = 5`
 /// (`NveHostApi::bind_host`) and directly in-process via [`HostServiceProvider`].
 ///
-type InspectorSink = Arc<dyn Fn(Option<u8>) + Send + Sync>;
+type InspectorSink = Arc<dyn Fn(u64, Option<u8>) + Send + Sync>;
 
 /// Heap-pinned inside an `Arc<SkiaHostServices>` so its `NveHostCallbacks::host_ctx` pointer
 /// remains valid and immovable across Tier-2 `cdylib` reloads and secondary window spawns.
@@ -171,7 +171,7 @@ pub struct SkiaHostServices {
     wake_sink: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pending_app_wake: AtomicBool,
     inspector_sink: Mutex<Option<InspectorSink>>,
-    pending_inspector: Mutex<Option<Option<u8>>>,
+    pending_inspector: Mutex<Option<(u64, Option<u8>)>>,
     #[cfg(test)]
     retry_cache: OversizedRetryCache,
 }
@@ -256,8 +256,8 @@ impl SkiaHostServices {
             let _ = wake_proxy.send_event(HostWakeEvent::AppWake);
         }));
         let insp_proxy = proxy.clone();
-        self.attach_inspector_sink(Arc::new(move |bits| {
-            let _ = insp_proxy.send_event(HostWakeEvent::SetInspector(bits));
+        self.attach_inspector_sink(Arc::new(move |owner_tag, flags| {
+            let _ = insp_proxy.send_event(HostWakeEvent::SetInspector { owner_tag, flags });
         }));
         self.attach_window_sink(Arc::new(move |cmd| {
             let _ = proxy.send_event(HostWakeEvent::WindowCommand(cmd));
@@ -482,7 +482,7 @@ impl SkiaHostServices {
     }
 
     /// Attaches a sink invoked whenever an app calls `SERVICE_WINDOW::METHOD_WINDOW_SET_INSPECTOR`.
-    pub fn attach_inspector_sink(&self, sink: Arc<dyn Fn(Option<u8>) + Send + Sync>) {
+    pub fn attach_inspector_sink(&self, sink: InspectorSink) {
         *self
             .inspector_sink
             .lock()
@@ -492,14 +492,14 @@ impl SkiaHostServices {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        if let Some(cmd) = pending {
-            sink(cmd);
+        if let Some((owner_tag, bits)) = pending {
+            sink(owner_tag, bits);
         }
     }
 
-    /// Consumes a queued `METHOD_WINDOW_SET_INSPECTOR` request (for headless sessions/tests).
+    /// Consumes a queued `(owner_tag, flags)` `METHOD_WINDOW_SET_INSPECTOR` request (tests).
     #[cfg(test)]
-    pub fn take_pending_inspector(&self) -> Option<Option<u8>> {
+    pub fn take_pending_inspector(&self) -> Option<(u64, Option<u8>)> {
         self.pending_inspector
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -538,6 +538,11 @@ impl HostServiceProvider for SkiaHostServices {
                 return Ok(InvokeResult::Ready(Vec::new().into()));
             }
             if method_id == METHOD_WINDOW_SET_INSPECTOR {
+                if request.len() > 1 {
+                    return Err(ServiceError::InvalidArg(
+                        "METHOD_WINDOW_SET_INSPECTOR expects 0 or 1 byte".to_owned(),
+                    ));
+                }
                 let bits = request.first().copied();
                 let sink = self
                     .inspector_sink
@@ -545,12 +550,12 @@ impl HostServiceProvider for SkiaHostServices {
                     .unwrap_or_else(|e| e.into_inner())
                     .clone();
                 if let Some(sink) = sink {
-                    sink(bits);
+                    sink(owner_tag, bits);
                 } else {
                     *self
                         .pending_inspector
                         .lock()
-                        .unwrap_or_else(|e| e.into_inner()) = Some(bits);
+                        .unwrap_or_else(|e| e.into_inner()) = Some((owner_tag, bits));
                 }
                 return Ok(InvokeResult::Ready(Vec::new().into()));
             }

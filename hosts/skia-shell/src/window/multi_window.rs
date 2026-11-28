@@ -51,7 +51,7 @@ pub enum HostWakeEvent {
     RemoteFrame,
     AppWake,
     WindowCommand(WindowCommand),
-    SetInspector(Option<u8>),
+    SetInspector { owner_tag: u64, flags: Option<u8> },
     AccessKit(accesskit_winit::Event),
 }
 

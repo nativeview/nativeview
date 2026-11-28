@@ -19,10 +19,10 @@ mod taffy_store;
 
 pub use engine::{DynLayoutEngine, SizeConstraints, StoreLayoutEngine, SurfaceMeasure};
 pub use inspector::{
-    DEFAULT_FLASH_TTL, InspectorFlags, InspectorHeatTracker, InspectorNodeSnapshot,
-    LayoutWarningFlags, MAX_FLASH_RECTS, NodeHeat, ResolvedBoxEdges, SceneDirtyKind,
-    StackingReasonFlags, compute_layout_warnings, compute_stacking_reasons,
-    resolve_fallback_box_edges,
+    CompactEdges, DEFAULT_FLASH_TTL, InspectorFlags, InspectorHeatTracker, InspectorNodeSnapshot,
+    LayoutWarningFlags, MAX_FLASH_RECTS, NODE_HEAT_FLASHING, NODE_HEAT_OCCUPIED, NodeHeat,
+    ResolvedBoxEdges, SceneDirtyKind, StackingReasonFlags, compute_layout_warnings,
+    compute_stacking_reasons, margin_edge_bands, resolve_fallback_box_edges, ring_bands,
 };
 pub use measure::{
     HeuristicTextMeasurer, ResolvedFamily, ResolvedTextStyle, TextMeasurer, TextStyle,

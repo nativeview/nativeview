@@ -98,6 +98,7 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) pointer_buttons: u16,
     pub(super) modifiers: winit::keyboard::ModifiersState,
     pub(super) dragging_text_node: Option<NodeId>,
+    pub(super) picker_suppress_up: bool,
     pub(super) last_click_time: Option<Instant>,
     pub(super) last_click_pos: (f32, f32),
     pub(super) last_click_node: Option<NodeId>,
@@ -200,6 +201,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             pointer_buttons: 0,
             modifiers: winit::keyboard::ModifiersState::empty(),
             dragging_text_node: None,
+            picker_suppress_up: false,
             last_click_time: None,
             last_click_pos: (0.0, 0.0),
             last_click_node: None,
@@ -601,9 +603,13 @@ impl<A: DesktopApp> DesktopSession<A> {
                         return Err(err);
                     }
                 };
+                let prev_inspector = self.inspector_flags();
                 match self.app.reload(&resolved, self.surface_id) {
                     Ok(new_gen) => {
                         self.replica = new_shell_skia_replica_with_layout(self.surface_id, self.viewport, layout);
+                        if prev_inspector.is_enabled() {
+                            self.replica.backend_mut().set_inspector_flags(prev_inspector);
+                        }
                         self.store_generation = self.store_generation.wrapping_add(1).max(1);
                         self.a11y_synced_wire_frame = 0;
                         self.a11y_dirty_nodes.clear();

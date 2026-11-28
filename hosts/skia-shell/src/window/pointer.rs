@@ -96,13 +96,16 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.modifiers = modifiers;
         self.pointer_buttons |= button_mask(button);
 
-        if button == 0
-            && self
-                .inspector_flags()
-                .contains(nve_backend_skia::InspectorFlags::PICKER_MODE)
+        if self
+            .inspector_flags()
+            .contains(nve_backend_skia::InspectorFlags::PICKER_MODE)
         {
-            let _ = self.inspector_pin_at(x, y);
-            return Ok(true);
+            if button == 0 {
+                let _ = self.inspector_pin_at(x, y);
+                self.picker_suppress_up = true;
+                return Ok(true);
+            }
+            return Ok(false);
         }
 
         let ts = TimestampUs(now_us());
@@ -400,6 +403,7 @@ impl<A: DesktopApp> DesktopSession<A> {
 
     /// Clears hover when the cursor leaves the window (preserving active pointer capture).
     pub fn handle_pointer_leave(&mut self) -> bool {
+        let insp_changed = self.inspector_clear_hover();
         let (x, y) = self.cursor_logical;
         let visual_changed = {
             let (store, backend) = self.replica.store_and_backend_mut();
@@ -410,11 +414,12 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.push_hover_transitions(&mut events, ts, x, y, self.pointer_buttons, self.modifiers);
         self.finalize_input_turn(&events, visual_changed)
             .unwrap_or(visual_changed)
+            || insp_changed
     }
 
-    /// Cancels active pointer capture and hover on OS window blur (`WindowEvent::Focused(false)`),
-    /// emitting `PointerCancel` (`CAPTURE | NO_BUBBLE`) to the captured node when subscribed.
-    pub fn handle_window_blur(&mut self) -> Result<bool, DesktopHostError> {
+    /// Aborts any active pointer capture, drag, or `:active` state when entering `PICKER_MODE`.
+    pub(super) fn cancel_active_pointer_for_picker(&mut self) -> Result<bool, DesktopHostError> {
+        self.picker_suppress_up = false;
         let (x, y) = self.cursor_logical;
         self.dragging_text_node = None;
         self.pointer_buttons = 0;
@@ -446,6 +451,13 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.finalize_input_turn(&events, visual_changed)
     }
 
+    /// Cancels active pointer capture and hover on OS window blur (`WindowEvent::Focused(false)`),
+    /// emitting `PointerCancel` (`CAPTURE | NO_BUBBLE`) to the captured node when subscribed.
+    pub fn handle_window_blur(&mut self) -> Result<bool, DesktopHostError> {
+        let insp_changed = self.inspector_clear_hover();
+        Ok(self.cancel_active_pointer_for_picker()? || insp_changed)
+    }
+
     /// Releases a pointer button, emitting `PointerUp` (routed to the captured node if captured
     /// and gated on listeners) and `Press` on primary button release when `pointer_up_clicked`
     /// resolves a target. Non-primary releases never abort primary `:active` or primary capture.
@@ -460,10 +472,13 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.modifiers = modifiers;
         self.pointer_buttons &= !button_mask(button);
 
-        if button == 0
-            && self
-                .inspector_flags()
-                .contains(nve_backend_skia::InspectorFlags::PICKER_MODE)
+        if button == 0 && self.picker_suppress_up {
+            self.picker_suppress_up = false;
+            return Ok(false);
+        }
+        if self
+            .inspector_flags()
+            .contains(nve_backend_skia::InspectorFlags::PICKER_MODE)
         {
             return Ok(false);
         }

@@ -2,7 +2,7 @@
 
 use nve_engine::LayoutRect;
 
-use crate::inspector::InspectorOverlayList;
+use crate::inspector::{layout_label_pill, InspectorOverlayList};
 use crate::text::CosmicTextEngine;
 
 use super::clip::ClipStack;
@@ -31,13 +31,24 @@ pub fn draw_inspector_overlays(
     let vp_h = buffer.height() as f32 / scale;
 
     for r in &overlays.rects {
+        if !r.rect.x.is_finite()
+            || !r.rect.y.is_finite()
+            || !r.rect.width.is_finite()
+            || !r.rect.height.is_finite()
+            || !r.radius.is_finite()
+            || !r.stroke_width.is_finite()
+            || r.rect.width <= 0.0
+            || r.rect.height <= 0.0
+        {
+            continue;
+        }
         let scaled = LayoutRect {
             x: r.rect.x * scale,
             y: r.rect.y * scale,
             width: r.rect.width * scale,
             height: r.rect.height * scale,
         };
-        let radius = r.radius * scale;
+        let radius = r.radius.max(0.0) * scale;
         if r.fill.a > 0 {
             fill_rounded_rect(buffer, &clip, scaled, radius, r.fill, 1.0);
         }
@@ -56,29 +67,14 @@ pub fn draw_inspector_overlays(
 
     for lbl in &overlays.labels {
         let text = overlays.label_text(lbl);
-        if text.is_empty() {
+        let Some(lay) = layout_label_pill(lbl, text, vp_w, vp_h, text_engine) else {
             continue;
-        }
-        let pad_x = 6.0f32;
-        let pad_y = 3.0f32;
-        let margin = 4.0f32;
-        let max_w = (vp_w - margin * 2.0 - pad_x * 2.0).max(16.0);
-        let (measured_w, measured_h) = text_engine.measure_text(text, lbl.font_size, Some(max_w));
-        let pill_w = (measured_w + pad_x * 2.0).min((vp_w - margin * 2.0).max(16.0));
-        let pill_h = (measured_h + pad_y * 2.0).max(lbl.font_size + pad_y * 2.0);
-        let raw_x = if lbl.anchor_right {
-            lbl.x - pill_w
-        } else {
-            lbl.x
         };
-        let pill_x = raw_x.clamp(margin, (vp_w - pill_w - margin).max(margin));
-        let pill_y = lbl.y.clamp(margin, (vp_h - pill_h - margin).max(margin));
-
         let pill_rect = LayoutRect {
-            x: pill_x * scale,
-            y: pill_y * scale,
-            width: pill_w * scale,
-            height: pill_h * scale,
+            x: lay.pill_rect.x * scale,
+            y: lay.pill_rect.y * scale,
+            width: lay.pill_rect.width * scale,
+            height: lay.pill_rect.height * scale,
         };
         if lbl.bg.a > 0 {
             fill_rounded_rect(buffer, &clip, pill_rect, 4.0 * scale, lbl.bg, 1.0);
@@ -88,12 +84,7 @@ pub fn draw_inspector_overlays(
         }
         text_engine.rasterize_text(
             buffer,
-            LayoutRect {
-                x: pill_x + pad_x,
-                y: pill_y + pad_y,
-                width: (pill_w - pad_x * 2.0).max(1.0),
-                height: (pill_h - pad_y * 2.0).max(1.0),
-            },
+            lay.text_rect,
             text,
             lbl.font_size,
             scale,

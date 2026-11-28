@@ -83,6 +83,8 @@ pub struct WebAppSession {
 
 impl Drop for WebAppSession {
     fn drop(&mut self) {
+        self.backend
+            .set_inspector_flags(nve_backend_web::InspectorFlags::NONE);
         self.app.bind_host(None);
         if let Some(mut bridge) = self.host_bridge.take() {
             bridge.cancel_before_drop();

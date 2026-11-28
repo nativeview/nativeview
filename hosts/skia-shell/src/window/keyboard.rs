@@ -212,21 +212,35 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.focus_node_with_modality(Some(next), FocusModality::Keyboard)
     }
 
-    /// Handles a `winit` keyboard press: `Tab`/`Shift+Tab` keyboard-modality focus traversal,
-    /// focused `TextInput` UAX #29 editing, BiDi visual caret movement,
-    /// `Shift+Arrow`/`Shift+Home`/`Shift+End` selection, clipboard (`Ctrl/Cmd+C/X/V`),
-    /// `Cmd/Ctrl+A`, `Enter` -> `"submit"`, and `Escape` -> cancel preedit or blur/keydown.
+    /// Test helper forwarding a non-repeat `winit` keyboard press to
+    /// [`Self::handle_keyboard_input_with_repeat`].
+    #[cfg(test)]
     pub fn handle_keyboard_input(
         &mut self,
         key: &Key,
         text: Option<&str>,
         modifiers: ModifiersState,
     ) -> Result<bool, DesktopHostError> {
+        self.handle_keyboard_input_with_repeat(key, text, modifiers, false)
+    }
+
+    /// Handles a `winit` keyboard press: inspector shortcuts (ignoring key repeat and IME
+    /// preedit), `Tab`/`Shift+Tab` keyboard-modality focus traversal, focused `TextInput` UAX #29
+    /// editing, BiDi visual caret movement, `Shift+Arrow`/`Shift+Home`/`Shift+End` selection,
+    /// clipboard (`Ctrl/Cmd+C/X/V`), `Cmd/Ctrl+A`, `Enter` -> `"submit"`, and `Escape`.
+    pub fn handle_keyboard_input_with_repeat(
+        &mut self,
+        key: &Key,
+        text: Option<&str>,
+        modifiers: ModifiersState,
+        is_repeat: bool,
+    ) -> Result<bool, DesktopHostError> {
         self.reset_multi_click();
         let meta = modifiers.super_key();
         let ctrl = modifiers.control_key();
         let shift = modifiers.shift_key();
         let alt = modifiers.alt_key();
+        let ime_composing = self.replica.backend().focus_state().ime_preedit.is_some();
 
         let is_inspector_toggle = (matches!(key, Key::Named(NamedKey::F12)) && !meta && !ctrl && !alt)
             || ((meta || ctrl)
@@ -234,18 +248,17 @@ impl<A: DesktopApp> DesktopSession<A> {
                 && !alt
                 && matches!(key, Key::Character(s) if s.eq_ignore_ascii_case("i")));
         if is_inspector_toggle {
+            if is_repeat || ime_composing {
+                return Ok(false);
+            }
             let _ = self.toggle_inspector();
             return Ok(true);
         }
         if matches!(key, Key::Named(NamedKey::Escape))
-            && self
-                .inspector_flags()
-                .contains(nve_backend_skia::InspectorFlags::PICKER_MODE)
+            && !is_repeat
+            && !ime_composing
+            && self.inspector_escape()
         {
-            let next = self
-                .inspector_flags()
-                .without(nve_backend_skia::InspectorFlags::PICKER_MODE);
-            self.set_inspector_flags(next);
             return Ok(true);
         }
 

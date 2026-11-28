@@ -1,5 +1,6 @@
-//! Criterion benchmarks comparing Visual Layout Inspector OFF vs ON on a 1,000-node tree
-//! (hovered box-model + 64 active paint flashes + stacking-context badges).
+//! Criterion benchmarks comparing Visual Layout Inspector OFF vs ON on an in-viewport 1,000-node
+//! 40×25 flex-wrap grid (hovered box-model + 64 active paint flashes + stacking-context badges +
+//! full-tree layout warnings).
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native_bench {
@@ -11,9 +12,11 @@ mod native_bench {
     use nve_backend_skia::{InspectorFlags, SkiaBackend};
     use nve_engine::{StoreBackend, Viewport};
     use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-    use nve_tables::tables::{FlexDirection, Layout, Position, Visual};
+    use nve_tables::tables::{FlexDirection, FlexWrap, Layout, Position, Visual};
 
-    fn build_1000_node_tree() -> (NodeStore, ChangeSet, SkiaBackend, Vec<NodeId>) {
+    /// Builds a 40×25 flex-wrap grid (1,000 cells of 20×24) completely inside the 800×600 viewport
+    /// so `LAYOUT_WARNINGS` scans every live node rather than bailing early on offscreen rows.
+    fn build_1000_node_in_viewport_grid() -> (NodeStore, ChangeSet, SkiaBackend, Vec<NodeId>) {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
         let mut backend = SkiaBackend::new();
@@ -30,16 +33,16 @@ mod native_bench {
             tx.edit::<Layout>(NodeId::ROOT)
                 .width(Length::points(800.0))
                 .height(Length::points(600.0))
-                .flex_direction(FlexDirection::Column);
+                .flex_direction(FlexDirection::Row)
+                .flex_wrap(FlexWrap::Wrap);
             let mut children = Vec::with_capacity(1000);
             for i in 0..1000usize {
                 let n = tx.create();
                 tx.edit::<Layout>(n)
-                    .width(Length::points(240.0))
-                    .height(Length::points(22.0))
-                    .margin_left(Length::points(8.0))
-                    .padding_left(Length::points(10.0))
-                    .padding_top(Length::points(4.0))
+                    .width(Length::points(20.0))
+                    .height(Length::points(24.0))
+                    .padding_left(Length::points(2.0))
+                    .padding_top(Length::points(2.0))
                     .position(if i % 64 == 0 {
                         Position::Relative
                     } else {
@@ -67,7 +70,7 @@ mod native_bench {
 
         // 1. Inspector OFF: 64-node PaintOnly commit + disabled overlay check.
         {
-            let (mut store, mut changes, mut backend, nodes) = build_1000_node_tree();
+            let (mut store, mut changes, mut backend, nodes) = build_1000_node_in_viewport_grid();
             let mut tick = 0u8;
             group.bench_function("off_commit_64_dirty", |b| {
                 b.iter(|| {
@@ -88,9 +91,9 @@ mod native_bench {
             });
         }
 
-        // 2. Inspector ON: 64-node PaintOnly commit + build_inspector_overlays (box-model + 64 flashes + SC badges).
+        // 2. Inspector ON: 64-node PaintOnly commit + build_inspector_overlays (box-model + 64 flashes + SC badges + full-tree warnings).
         {
-            let (mut store, mut changes, mut backend, nodes) = build_1000_node_tree();
+            let (mut store, mut changes, mut backend, nodes) = build_1000_node_in_viewport_grid();
             backend.set_inspector_flags_with_store(&store, InspectorFlags::ALL);
             backend.inspector_set_inspected_node(Some(nodes[0]));
             let mut tick = 0u8;
@@ -115,9 +118,9 @@ mod native_bench {
             });
         }
 
-        // 3. Inspector ON: build_inspector_overlays only (hovered box + 64 flashes + SC badges).
+        // 3. Inspector ON: steady-state build_inspector_overlays only (cached warnings + hovered box + 64 flashes + SC badges).
         {
-            let (mut store, mut changes, mut backend, nodes) = build_1000_node_tree();
+            let (mut store, mut changes, mut backend, nodes) = build_1000_node_in_viewport_grid();
             backend.set_inspector_flags_with_store(&store, InspectorFlags::ALL);
             backend.inspector_set_inspected_node(Some(nodes[0]));
             let mut tx = store.tx();
@@ -127,6 +130,8 @@ mod native_bench {
             }
             tx.commit_into(&mut changes);
             backend.commit(&store, &changes).expect("seed flashes");
+            // Warm warning cache for this commit epoch.
+            let _ = backend.build_inspector_overlays(&store, 350);
             group.bench_function("on_build_overlays_64_flashes", |b| {
                 b.iter(|| {
                     let ov = backend
@@ -139,7 +144,7 @@ mod native_bench {
 
         // 4. Software rasterize OFF vs ON (320x240 surface).
         {
-            let (mut store, mut changes, mut backend, nodes) = build_1000_node_tree();
+            let (mut store, mut changes, mut backend, nodes) = build_1000_node_in_viewport_grid();
             let mut buf = PixelBuffer::new(320, 240);
             group.bench_function("off_rasterize_320x240", |b| {
                 b.iter(|| {

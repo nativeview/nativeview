@@ -28,6 +28,7 @@ impl TaffyStoreLayout {
             return;
         }
         self.capture_box_edges = enabled;
+        self.box_edges_valid_gen = 0;
         if !enabled {
             self.box_edges.clear();
             self.box_edges.shrink_to_fit();
@@ -55,13 +56,15 @@ impl TaffyStoreLayout {
 
     #[inline]
     pub fn box_edges_of(&self, id: NodeId) -> Option<ResolvedBoxEdges> {
-        if !self.capture_box_edges {
+        if !self.capture_box_edges
+            || self.layout_gen == 0
+            || self.box_edges_valid_gen != self.layout_gen
+        {
             return None;
         }
         let idx = id.index();
         (idx < self.box_edges.len()
             && idx < self.rect_gen.len()
-            && self.layout_gen != 0
             && self.rect_gen[idx] == self.layout_gen
             && self.node_gens[idx] == id.generation())
         .then(|| self.box_edges[idx])

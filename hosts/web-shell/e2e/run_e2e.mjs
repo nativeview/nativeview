@@ -1298,6 +1298,23 @@ async function main() {
       typeIntoInput,
     });
 
+    // Verify `WebAppController::unmount()` tears down an active Inspector ShadowRoot host synchronously.
+    const unmountInspector = await evalJs(
+      cdp,
+      `(() => {
+        window.__nveController.set_inspector_flags(0x1f);
+        const before = Boolean(document.querySelector('body > [data-nve-inspector-host]'));
+        window.__nveController.unmount();
+        const after = Boolean(document.querySelector('[data-nve-inspector-host]'));
+        const flagsAfter = window.__nveController.inspector_flags();
+        return { before, after, flagsAfter };
+      })()`
+    );
+    if (!unmountInspector.before || unmountInspector.after || unmountInspector.flagsAfter !== 0) {
+      throw new Error(`Expected unmount() to tear down active inspector ShadowRoot, got ${JSON.stringify(unmountInspector)}`);
+    }
+    console.log("    PASS WebAppController.unmount() synchronously tore down active Inspector ShadowRoot");
+
     // =========================================================================
     // 4. Studio Docs View (`ActiveView::Docs`)
     // =========================================================================

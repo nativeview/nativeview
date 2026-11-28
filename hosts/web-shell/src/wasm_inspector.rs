@@ -1,9 +1,10 @@
-//! Browser `wasm32` Visual Layout Inspector controller methods & `F12` / `Cmd|Ctrl+Shift+I`
-//! global keyboard shortcut for [`WebAppController`].
+//! Browser `wasm32` Visual Layout Inspector controller methods, `F12` / `Cmd|Ctrl+Shift+I`
+//! surface-scoped keyboard shortcut, and deferred HUD-close teardown for [`WebAppController`].
 
 use std::cell::RefCell;
-use std::rc::Weak;
+use std::rc::Rc;
 
+use nve_backend_web::microtask::enqueue_microtask;
 use nve_backend_web::InspectorFlags;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
@@ -12,7 +13,7 @@ use wasm_bindgen::JsCast;
 use crate::session::WebAppSession;
 use crate::wasm_api::WebAppController;
 
-/// RAII listener detaching the global `F12` / `Cmd|Ctrl+Shift+I` inspector toggle on unmount.
+/// RAII listener detaching the `F12` / `Cmd|Ctrl+Shift+I` inspector toggle on unmount.
 pub(crate) struct InspectorShortcutGuard {
     window: web_sys::Window,
     cb: Closure<dyn FnMut(web_sys::KeyboardEvent)>,
@@ -27,25 +28,75 @@ impl Drop for InspectorShortcutGuard {
     }
 }
 
-pub(crate) fn install_inspector_shortcut(
+fn event_belongs_to_other_surface(
+    ev: &web_sys::KeyboardEvent,
+    mount_root: &web_sys::Element,
+) -> bool {
+    let other_root = |el: web_sys::Element| {
+        el.closest("[data-nve-live=\"1\"]")
+            .ok()
+            .flatten()
+            .is_some_and(|root| root != *mount_root)
+    };
+    if let Some(el) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        && other_root(el)
+    {
+        return true;
+    }
+    if let Some(active) = mount_root
+        .owner_document()
+        .and_then(|d| d.active_element())
+        && other_root(active)
+    {
+        return true;
+    }
+    false
+}
+
+/// Installs the surface-scoped `F12` / `Cmd|Ctrl+Shift+I` shortcut and registers the deferred
+/// HUD `×` close hook that releases `Box<WebInspectorState>` cleanly once the click unwinds.
+pub(crate) fn install_inspector_hooks(
     window: &web_sys::Window,
-    session: Weak<RefCell<WebAppSession>>,
+    mount_root: &web_sys::Element,
+    session: &Rc<RefCell<WebAppSession>>,
 ) -> Option<InspectorShortcutGuard> {
+    let weak_close = Rc::downgrade(session);
+    let owner_key = Rc::as_ptr(session) as usize;
+    session
+        .borrow_mut()
+        .backend_mut()
+        .set_inspector_on_close(Some(Rc::new(move || {
+            let weak = weak_close.clone();
+            enqueue_microtask(owner_key, move || {
+                if let Some(s) = weak.upgrade()
+                    && let Ok(mut guard) = s.try_borrow_mut()
+                    && guard.backend().inspector_flags().is_empty()
+                {
+                    guard.set_inspector_flags_synced(InspectorFlags::NONE);
+                }
+            });
+        })));
+
+    let weak_key = Rc::downgrade(session);
+    let root = mount_root.clone();
     let cb = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |ev: web_sys::KeyboardEvent| {
+        if ev.repeat() || ev.is_composing() {
+            return;
+        }
         let key = ev.key();
         let is_f12 = key == "F12" && !ev.ctrl_key() && !ev.meta_key() && !ev.alt_key();
         let is_mod_shift_i = (ev.meta_key() || ev.ctrl_key())
             && ev.shift_key()
             && !ev.alt_key()
             && key.eq_ignore_ascii_case("i");
-        if !is_f12 && !is_mod_shift_i {
+        if (!is_f12 && !is_mod_shift_i) || event_belongs_to_other_surface(&ev, &root) {
             return;
         }
-        if let Some(session_rc) = session.upgrade()
+        if let Some(session_rc) = weak_key.upgrade()
             && let Ok(mut guard) = session_rc.try_borrow_mut()
         {
             ev.prevent_default();
-            let _ = guard.backend_mut().toggle_inspector();
+            let _ = guard.toggle_inspector_synced();
         }
     });
     window
@@ -69,16 +120,11 @@ impl WebAppController {
     pub fn set_inspector_flags(&self, flags: u8) -> u8 {
         let mut session = self.session.borrow_mut();
         let next = InspectorFlags::from_bits_truncate(flags);
-        session.backend_mut().set_inspector_flags(next);
-        session.backend().inspector_flags().bits()
+        session.set_inspector_flags_synced(next).bits()
     }
 
     /// Toggles the Visual Layout Inspector between `ALL` (`0x1F`) and `NONE` (`0`).
     pub fn toggle_inspector(&self) -> u8 {
-        self.session
-            .borrow_mut()
-            .backend_mut()
-            .toggle_inspector()
-            .bits()
+        self.session.borrow_mut().toggle_inspector_synced().bits()
     }
 }

@@ -43,13 +43,22 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
         (rendered, exhausted)
     }
-    pub(crate) fn apply_inspector_event(&mut self, bits: Option<u8>) {
+    pub(crate) fn apply_inspector_event(&mut self, owner_tag: u64, bits: Option<u8>) {
         let apply = |session: &mut DesktopSession<A>| match bits {
             Some(b) => session.set_inspector_flags(nve_backend_skia::InspectorFlags::from_bits_truncate(b)),
             None => {
                 let _ = session.toggle_inspector();
             }
         };
+        if owner_tag != 0 {
+            for sw in self.windows.values_mut() {
+                if sw.session.host_owner_tag() == owner_tag {
+                    apply(&mut sw.session);
+                    sw.window.request_redraw();
+                    return;
+                }
+            }
+        }
         if let Some(wid) = self.primary_window_id
             && let Some(sw) = self.windows.get_mut(&wid)
         {
@@ -506,7 +515,12 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 {
                     let Some(sw) = self.windows.get_mut(&window_id) else { return };
                     if self.window_manager.active_modal_blocker(sw.handle_id).is_some() { return; }
-                    match sw.session.handle_keyboard_input(&event.logical_key, event.text.as_deref(), sw.modifiers) {
+                    match sw.session.handle_keyboard_input_with_repeat(
+                        &event.logical_key,
+                        event.text.as_deref(),
+                        sw.modifiers,
+                        event.repeat,
+                    ) {
                         Ok(true) => {
                             let (_, exhausted) = Self::pump_window_async(sw, false);
                             reschedule = exhausted;

@@ -3,13 +3,12 @@
 //! Shares the exact geometry and RGBA palette produced by [`crate::SkiaBackend::build_inspector_overlays`]
 //! for pixel-accurate parity between software and GPU/CPU Skia surfaces.
 
-use nve_engine::LayoutRect;
 use skia_safe::{Canvas, Paint, PaintStyle, RRect, Rect};
 
 use super::sanitize_scale_factor;
 use super::skia_primitives::draw_bitmap_text_skia;
 use super::skia_renderer::{to_skia_color, SkiaCanvasRenderer};
-use crate::inspector::InspectorOverlayList;
+use crate::inspector::{layout_label_pill, InspectorOverlayList};
 use crate::text::TextAlign;
 
 impl SkiaCanvasRenderer {
@@ -42,11 +41,23 @@ impl SkiaCanvasRenderer {
         stroke_paint.set_style(PaintStyle::Stroke);
 
         for r in &overlays.rects {
+            if !r.rect.x.is_finite()
+                || !r.rect.y.is_finite()
+                || !r.rect.width.is_finite()
+                || !r.rect.height.is_finite()
+                || !r.radius.is_finite()
+                || !r.stroke_width.is_finite()
+                || r.rect.width <= 0.0
+                || r.rect.height <= 0.0
+            {
+                continue;
+            }
+            let radius = r.radius.max(0.0);
             let rect = Rect::from_xywh(r.rect.x, r.rect.y, r.rect.width, r.rect.height);
             if r.fill.a > 0 {
                 fill_paint.set_color(to_skia_color(r.fill));
-                if r.radius > 0.0 {
-                    canvas.draw_rrect(RRect::new_rect_xy(rect, r.radius, r.radius), &fill_paint);
+                if radius > 0.0 {
+                    canvas.draw_rrect(RRect::new_rect_xy(rect, radius, radius), &fill_paint);
                 } else {
                     canvas.draw_rect(rect, &fill_paint);
                 }
@@ -63,7 +74,7 @@ impl SkiaCanvasRenderer {
                 );
                 stroke_paint.set_color(to_skia_color(r.stroke));
                 stroke_paint.set_stroke_width(r.stroke_width);
-                let rad = (r.radius - half).max(0.0);
+                let rad = (radius - half).max(0.0);
                 if rad > 0.0 {
                     canvas.draw_rrect(RRect::new_rect_xy(inset, rad, rad), &stroke_paint);
                 } else {
@@ -74,45 +85,32 @@ impl SkiaCanvasRenderer {
 
         for lbl in &overlays.labels {
             let text = overlays.label_text(lbl);
-            if text.is_empty() {
+            let Some(lay) = layout_label_pill(lbl, text, vp_w, vp_h, &self.text_engine) else {
                 continue;
-            }
-            let pad_x = 6.0f32;
-            let pad_y = 3.0f32;
-            let margin = 4.0f32;
-            let max_w = (vp_w - margin * 2.0 - pad_x * 2.0).max(16.0);
-            let (measured_w, measured_h) =
-                self.text_engine.measure_text(text, lbl.font_size, Some(max_w));
-            let pill_w = (measured_w + pad_x * 2.0).min((vp_w - margin * 2.0).max(16.0));
-            let pill_h = (measured_h + pad_y * 2.0).max(lbl.font_size + pad_y * 2.0);
-            let raw_x = if lbl.anchor_right {
-                lbl.x - pill_w
-            } else {
-                lbl.x
             };
-            let pill_x = raw_x.clamp(margin, (vp_w - pill_w - margin).max(margin));
-            let pill_y = lbl.y.clamp(margin, (vp_h - pill_h - margin).max(margin));
-            let rect = Rect::from_xywh(pill_x, pill_y, pill_w, pill_h);
+            let pr = lay.pill_rect;
+            let rect = Rect::from_xywh(pr.x, pr.y, pr.width, pr.height);
 
             if lbl.bg.a > 0 {
                 fill_paint.set_color(to_skia_color(lbl.bg));
                 canvas.draw_rrect(RRect::new_rect_xy(rect, 4.0, 4.0), &fill_paint);
             }
             if lbl.border.a > 0 {
+                // Inset 1 px stroke by 0.5 px to match software `stroke_rounded_rect_prim`.
+                let inset = Rect::from_xywh(
+                    pr.x + 0.5,
+                    pr.y + 0.5,
+                    (pr.width - 1.0).max(0.0),
+                    (pr.height - 1.0).max(0.0),
+                );
                 stroke_paint.set_color(to_skia_color(lbl.border));
                 stroke_paint.set_stroke_width(1.0);
-                canvas.draw_rrect(RRect::new_rect_xy(rect, 4.0, 4.0), &stroke_paint);
+                canvas.draw_rrect(RRect::new_rect_xy(inset, 3.5, 3.5), &stroke_paint);
             }
 
             fill_paint.set_color(to_skia_color(lbl.fg));
-            let text_w = (pill_w - pad_x * 2.0).max(1.0);
-            let text_h = (pill_h - pad_y * 2.0).max(1.0);
-            let text_rect = LayoutRect {
-                x: pill_x + pad_x,
-                y: pill_y + pad_y,
-                width: text_w,
-                height: text_h,
-            };
+            let text_rect = lay.text_rect;
+            let text_w = text_rect.width;
             let drew_blob = if self.text_engine.has_system_fonts() {
                 let mut caches = self.caches.borrow_mut();
                 if let Some(blob) = caches.build_transient_text_blob(

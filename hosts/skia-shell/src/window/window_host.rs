@@ -632,7 +632,7 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
             HostWakeEvent::RemoteFrame => self.process_pending_remote_frames(),
             HostWakeEvent::AppWake => self.process_app_wakes(),
             HostWakeEvent::WindowCommand(cmd) => self.apply_window_command(event_loop, cmd),
-            HostWakeEvent::SetInspector(bits) => self.apply_inspector_event(bits),
+            HostWakeEvent::SetInspector { owner_tag, flags } => self.apply_inspector_event(owner_tag, flags),
             HostWakeEvent::AccessKit(ak_ev) => self.handle_accesskit_event(ak_ev),
         }
     }

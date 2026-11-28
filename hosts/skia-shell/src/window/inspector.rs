@@ -19,8 +19,19 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// Enables, reconfigures, or disables the live Visual Layout Inspector on this session and
     /// immediately re-rasterizes the overlay pass (without mutating `NodeStore`).
     pub fn set_inspector_flags(&mut self, flags: InspectorFlags) {
-        let (store, backend) = self.replica.store_and_backend_mut();
-        backend.set_inspector_flags_with_store(store, flags);
+        let prev = self.inspector_flags();
+        let entering_picker =
+            !prev.contains(InspectorFlags::PICKER_MODE) && flags.contains(InspectorFlags::PICKER_MODE);
+        if entering_picker {
+            let _ = self.cancel_active_pointer_for_picker();
+        }
+        {
+            let (store, backend) = self.replica.store_and_backend_mut();
+            backend.set_inspector_flags_with_store(store, flags);
+            if entering_picker {
+                backend.inspector_clear_pin();
+            }
+        }
         self.rasterize_current();
     }
 
@@ -52,14 +63,65 @@ impl<A: DesktopApp> DesktopSession<A> {
         hit
     }
 
-    /// Pins the deepest visible node at logical `(x, y)` for persistent box-model inspection.
+    /// Pins the deepest visible node at logical `(x, y)` and exits `PICKER_MODE` (DevTools
+    /// click-to-pin semantics so subsequent pointer motion never overwrites or re-rasterizes).
     pub fn inspector_pin_at(&mut self, x: f32, y: f32) -> Option<NodeId> {
         let hit = {
             let (store, backend) = self.replica.store_and_backend_mut();
-            backend.inspector_pin_at(store, x, y)
+            let hit = backend.inspector_pin_at(store, x, y);
+            let next = backend.inspector_flags().without(InspectorFlags::PICKER_MODE);
+            backend.set_inspector_flags_with_store(store, next);
+            hit
         };
         self.rasterize_current();
         hit
+    }
+
+    /// Exits `PICKER_MODE` if active, or unpins the currently pinned node when picker is inactive.
+    /// Returns `true` when Escape was consumed by the inspector.
+    pub fn inspector_escape(&mut self) -> bool {
+        let flags = self.inspector_flags();
+        if !flags.is_enabled() {
+            return false;
+        }
+        if flags.contains(InspectorFlags::PICKER_MODE) {
+            let next = flags.without(InspectorFlags::PICKER_MODE);
+            let (store, backend) = self.replica.store_and_backend_mut();
+            backend.set_inspector_flags_with_store(store, next);
+            backend.inspector_set_hovered_node(None);
+            self.rasterize_current();
+            return true;
+        }
+        let had_pin = self
+            .replica
+            .backend()
+            .inspector_state()
+            .is_some_and(|s| s.pinned_node.is_some());
+        if had_pin {
+            let backend = self.replica.backend_mut();
+            backend.inspector_clear_pin();
+            backend.inspector_set_hovered_node(None);
+            self.rasterize_current();
+            return true;
+        }
+        false
+    }
+
+    /// Clears transient hovered node highlighting (e.g. on cursor leave or OS window blur).
+    pub(super) fn inspector_clear_hover(&mut self) -> bool {
+        let Some(state) = self.replica.backend().inspector_state() else {
+            return false;
+        };
+        if state.hovered_node.is_none() {
+            return false;
+        }
+        let had_pin = state.pinned_node.is_some();
+        self.replica.backend_mut().inspector_set_hovered_node(None);
+        if !had_pin {
+            self.rasterize_current();
+            return true;
+        }
+        false
     }
 
     /// Returns a stack-allocated [`InspectorNodeSnapshot`] for `id` (0 heap allocations).

@@ -7,15 +7,18 @@
  *    (`SERVICE_WINDOW::METHOD_WINDOW_SET_INSPECTOR`) mounts `<div data-nve-inspector-host>` as a
  *    direct child of `document.body` (strictly outside `#app` / `mount_root`) with **0 NodeStore
  *    node delta** and open `shadowRoot`.
- * 2. `F12` toggles inspector OFF and back ON.
+ * 2. `F12` toggles inspector OFF (immediately removing host from DOM) and back ON.
  * 3. Live hover box-model bands (`margin`/`border`/`padding`/`content`) match
  *    `getBoundingClientRect()` + `getComputedStyle()` within `0.5 px`, and tooltip stays in bounds.
- * 4. `PICKER_MODE` intercepts clicks on app buttons (counter does NOT increment) and pins the
- *    element; `Escape` exits `PICKER_MODE` while keeping Box-model and Paint-flashes active.
+ * 4. Unified DevTools `PICKER_MODE`: clicking `ks-counter-inc` intercepts the click (counter stays
+ *    `Count: 0`), pins `ks-counter-inc` (`data-test-id === "ks-counter-inc"`), exits `PICKER_MODE`,
+ *    remains pinned when moving the pointer away, and unpins on `Escape` while keeping Box-model
+ *    and Paint-flashes active.
  * 5. Real reactive update (`ks-counter-inc`) spawns visible paint-flashes in the ShadowRoot pool
  *    that smoothly decay back to `data-active-flashes === "0"`.
- * 6. Mobile `390x844` responsive HUD pill and tooltip fit within viewport with zero horizontal
- *    overflow; HUD Close (`×`) cleanly disables inspector.
+ * 6. Mobile `390x844` responsive HUD pill and tooltip fit within viewport with zero overlap and
+ *    zero horizontal overflow; HUD Close (`×`) immediately removes `[data-nve-inspector-host]`
+ *    from `document.body` and resets `inspector_flags()` to `0`.
  */
 
 import fs from "node:fs";
@@ -199,14 +202,17 @@ export async function runInspectorBehavioralSuite({
     throw new Error(`Inspector box-model geometry/tooltip parity failed: ${JSON.stringify(parity)}`);
   }
 
-  // 5. PICKER_MODE click isolation: clicking ks-counter-inc pins it WITHOUT incrementing counter!
+  // 5. DevTools PICKER_MODE semantics: clicking ks-counter-inc button edge pins ks-counter-inc,
+  //    exits PICKER_MODE, does NOT increment counter, and stays pinned across subsequent mouse moves!
   const incPt = await evalJs(
     cdp,
     `(() => {
       const el = document.querySelector('[data-testid="ks-counter-inc"]');
       el.scrollIntoView({ block: 'center' });
       const r = el.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      // Target the button's left padding edge (inside button, outside inner text span) so
+      // elementFromPoint hits ks-counter-inc directly.
+      return { x: r.left + 4, y: r.top + r.height / 2, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
     })()`
   );
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: incPt.x, y: incPt.y, button: "none" });
@@ -222,24 +228,29 @@ export async function runInspectorBehavioralSuite({
       flags: window.__nveController.inspector_flags(),
     }))()`
   );
-  if (!afterPickerClick.counterText.includes("Count: 0")) {
-    throw new Error(`PICKER_MODE click leaked into app counter button: ${JSON.stringify(afterPickerClick)}`);
+  if (
+    !afterPickerClick.counterText.includes("Count: 0") ||
+    afterPickerClick.pinnedTid !== "ks-counter-inc" ||
+    (afterPickerClick.flags & 16) !== 0
+  ) {
+    throw new Error(`PICKER_MODE click-to-pin / exit / isolation failed: ${JSON.stringify(afterPickerClick)}`);
   }
 
-  // Press Escape -> exits PICKER_MODE (bit 16) while keeping Box-model (1) & Paint-flashes (2) ON.
-  await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-  await waitForCondition(
+  // Move mouse away -> pinned element MUST remain pinned!
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: cardPt.x, y: cardPt.y, button: "none" });
+  await new Promise((r) => setTimeout(r, 60));
+  const afterMoveAway = await evalJs(
     cdp,
-    "Escape exited PICKER_MODE while keeping Box-model and Paint-flashes active",
-    () => {
-      const f = window.__nveController.inspector_flags();
-      return (f & 16) === 0 && (f & 1) !== 0 && (f & 2) !== 0;
-    }
+    `document.querySelector('[data-nve-inspector-host]')?.shadowRoot?.querySelector('[data-role="box-model"]')?.getAttribute('data-test-id') || ''`
   );
+  if (afterMoveAway !== "ks-counter-inc") {
+    throw new Error(`Moving pointer away unpinned element: expected ks-counter-inc, got ${JSON.stringify(afterMoveAway)}`);
+  }
 
-  // 6. Real click on ks-counter-inc -> increments to Count: 1 AND triggers paint-flashes -> decays to 0!
-  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: incPt.x, y: incPt.y, button: "left", clickCount: 1 });
-  await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: incPt.x, y: incPt.y, button: "left", clickCount: 1 });
+  // 6. Real click on ks-counter-inc (PICKER_MODE already exited) -> increments to Count: 1
+  //    AND triggers paint-flashes -> decays cleanly back to 0!
+  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: incPt.cx, y: incPt.cy, button: "left", clickCount: 1 });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: incPt.cx, y: incPt.cy, button: "left", clickCount: 1 });
   await waitForCondition(
     cdp,
     "Counter incremented and paint-flash activated",
@@ -249,7 +260,7 @@ export async function runInspectorBehavioralSuite({
       return cnt.includes("Count: 1") && Number(host?.getAttribute("data-active-flashes") || "0") > 0;
     }
   );
-  // Capture Desktop QA screenshot while box-model + paint-flash + HUD are active.
+  // Capture Desktop QA screenshot while pinned box-model + live paint-flash + SC + HUD are visible.
   await capturePng(cdp, qaDir, "desktop-1280x840-inspector");
 
   // Flashes MUST cleanly decay back to 0 active slots.
@@ -260,7 +271,19 @@ export async function runInspectorBehavioralSuite({
     3000
   );
 
-  // 7. Mobile (390x844) QA: re-enable picker, hover card, verify HUD + tooltip fit and zero overflow.
+  // Escape unpins the pinned element while keeping Box-model and Paint-flashes active.
+  await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await waitForCondition(
+    cdp,
+    "Escape unpinned element while keeping inspector active",
+    () => {
+      const box = document.querySelector("[data-nve-inspector-host]")?.shadowRoot?.querySelector('[data-role="box-model"]');
+      const f = window.__nveController.inspector_flags();
+      return !box?.getAttribute("data-border-rect") && (f & 1) !== 0 && (f & 2) !== 0;
+    }
+  );
+
+  // 7. Mobile (390x844) QA: re-enable Pick, hover card, verify HUD + tooltip fit with zero overlap.
   await setViewport(cdp, 390, 844, true);
   await evalJs(
     cdp,
@@ -292,6 +315,7 @@ export async function runInspectorBehavioralSuite({
         iw: window.innerWidth,
         hudLeft: hud.left,
         hudRight: hud.right,
+        hudTop: hud.top,
         hudBottom: hud.bottom,
         tipLeft: tip.left,
         tipRight: tip.right,
@@ -306,13 +330,14 @@ export async function runInspectorBehavioralSuite({
     mobileCheck.hudRight > 391 ||
     mobileCheck.hudBottom > 845 ||
     mobileCheck.tipLeft < -1 ||
-    mobileCheck.tipRight > 391
+    mobileCheck.tipRight > 391 ||
+    mobileCheck.tipBottom > mobileCheck.hudTop + 1
   ) {
-    throw new Error(`Mobile Inspector layout/overflow check failed: ${JSON.stringify(mobileCheck)}`);
+    throw new Error(`Mobile Inspector layout/overflow/HUD-overlap check failed: ${JSON.stringify(mobileCheck)}`);
   }
   await capturePng(cdp, qaDir, "mobile-390x844-inspector");
 
-  // 8. Close Inspector via HUD × button -> flags return to 0, reset counter, restore Desktop viewport.
+  // 8. Close Inspector via HUD × button -> MUST immediately remove host from document.body & reset flags to 0!
   await evalJs(
     cdp,
     `(() => {
@@ -323,8 +348,10 @@ export async function runInspectorBehavioralSuite({
   );
   await waitForCondition(
     cdp,
-    "HUD close button disabled inspector",
-    () => window.__nveController.inspector_flags() === 0
+    "HUD close button immediately removed ShadowRoot host and disabled inspector",
+    () =>
+      !document.querySelector("[data-nve-inspector-host]") &&
+      window.__nveController.inspector_flags() === 0
   );
 
   await setViewport(cdp, 1280, 840, false);

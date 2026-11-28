@@ -1,12 +1,16 @@
-//! Box-model geometry, stacking-context badge pool, and HUD rendering helpers for
+//! Pure-read / pure-write box-model geometry, stacking-context badge pool, and HUD helpers for
 //! [`super::WebInspectorOverlay`] (`wasm32`).
+//!
+//! Strictly separates DOM reads (`read_*`) from DOM writes (`write_*`) so commits never interleave
+//! layout queries with style mutations (eliminating N forced synchronous reflows).
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use nve_abi::hash::HashMap;
 use nve_abi::NodeId;
-use nve_layout::InspectorFlags;
+use nve_engine::LayoutRect;
+use nve_layout::{margin_edge_bands, ring_bands, CompactEdges, InspectorFlags};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
@@ -54,15 +58,40 @@ pub(super) struct FlashSlot {
 
 pub(super) struct PickerGuards {
     pub(super) _move: Closure<dyn FnMut(web_sys::PointerEvent)>,
-    pub(super) _ptr: Closure<dyn FnMut(web_sys::PointerEvent)>,
+    pub(super) _suppress: Closure<dyn FnMut(web_sys::Event)>,
     pub(super) _click: Closure<dyn FnMut(web_sys::MouseEvent)>,
-    pub(super) _key: Closure<dyn FnMut(web_sys::KeyboardEvent)>,
+}
+
+pub(super) struct SessionGuards {
+    pub(super) _escape: Closure<dyn FnMut(web_sys::KeyboardEvent)>,
+    pub(super) _reposition: Closure<dyn FnMut(web_sys::Event)>,
+    pub(super) _clear_hover: Closure<dyn FnMut(web_sys::Event)>,
+}
+
+pub(super) struct ScBadgeRead {
+    pub(super) label: String,
+    pub(super) bg: &'static str,
+    pub(super) left: f64,
+    pub(super) top: f64,
+}
+
+pub(super) struct BoxModelRead {
+    pub(super) border_box: LayoutRect,
+    pub(super) margin: [f32; 4],
+    pub(super) border: [f32; 4],
+    pub(super) padding: [f32; 4],
+    pub(super) nid: String,
+    pub(super) tid: String,
+    pub(super) z_tag: Option<String>,
+    pub(super) vw: f64,
+    pub(super) vh: f64,
 }
 
 pub(super) struct SharedOverlay {
     pub(super) mount_root: web_sys::Element,
     pub(super) host: web_sys::HtmlElement,
     pub(super) flags: Rc<Cell<InspectorFlags>>,
+    pub(super) on_close: Option<Rc<dyn Fn()>>,
     pub(super) bands: BandElements,
     pub(super) flashes: Vec<FlashSlot>,
     pub(super) flash_cursor: usize,
@@ -77,12 +106,27 @@ pub(super) struct SharedOverlay {
     pub(super) decay_timer_id: Option<i32>,
     pub(super) _decay_cb: Option<Closure<dyn FnMut()>>,
     pub(super) picker: Option<PickerGuards>,
+    pub(super) session_guards: Option<SessionGuards>,
 }
 
-pub(super) fn now_ms() -> f64 {
-    web_sys::window()
-        .and_then(|w| w.performance())
-        .map_or(0.0, |p| p.now())
+/// Resolves the `(Document, Window)` owning `mount_root` so popup / multi-window surfaces attach
+/// overlays, timers, and listeners to their own window rather than the global opener window.
+pub(super) fn owner_doc_and_win(
+    mount_root: &web_sys::Element,
+) -> Option<(web_sys::Document, web_sys::Window)> {
+    let doc = mount_root.owner_document()?;
+    let win = doc.default_view()?;
+    Some((doc, win))
+}
+
+pub(super) fn now_ms(win: &web_sys::Window) -> f64 {
+    win.performance().map_or(0.0, |p| p.now())
+}
+
+pub(super) fn viewport_size(win: &web_sys::Window) -> (f64, f64) {
+    let vw = win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1280.0);
+    let vh = win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(800.0);
+    (vw, vh)
 }
 
 pub(super) fn make_div(doc: &web_sys::Document, class: &str) -> web_sys::HtmlElement {
@@ -111,62 +155,38 @@ pub(super) fn make_btn(
     el
 }
 
-fn set_band_rect(el: &web_sys::HtmlElement, x: f64, y: f64, w: f64, h: f64) {
+fn set_band_rect(el: &web_sys::HtmlElement, r: LayoutRect) {
     let s = el.style();
-    if w > 0.05 && h > 0.05 {
+    if r.width > 0.05 && r.height > 0.05 {
         let _ = s.set_property("display", "block");
-        let _ = s.set_property("left", &format!("{x:.2}px"));
-        let _ = s.set_property("top", &format!("{y:.2}px"));
-        let _ = s.set_property("width", &format!("{w:.2}px"));
-        let _ = s.set_property("height", &format!("{h:.2}px"));
+        let _ = s.set_property("left", &format!("{:.2}px", r.x));
+        let _ = s.set_property("top", &format!("{:.2}px", r.y));
+        let _ = s.set_property("width", &format!("{:.2}px", r.width));
+        let _ = s.set_property("height", &format!("{:.2}px", r.height));
     } else {
         let _ = s.set_property("display", "none");
     }
 }
 
-fn parse_px(cs: &web_sys::CssStyleDeclaration, prop: &str) -> f64 {
+fn parse_px(cs: &web_sys::CssStyleDeclaration, prop: &str) -> f32 {
     cs.get_property_value(prop)
         .ok()
-        .and_then(|s| s.trim().strip_suffix("px").unwrap_or(s.trim()).parse::<f64>().ok())
+        .and_then(|s| s.trim().strip_suffix("px").unwrap_or(s.trim()).parse::<f32>().ok())
         .filter(|v| v.is_finite())
         .unwrap_or(0.0)
 }
 
-fn fmt_quad(v: [f64; 4]) -> String {
-    let [t, r, b, l] = v.map(|x| x.round() as i32);
-    if t == r && r == b && b == l {
-        format!("{t}")
-    } else if t == b && l == r {
-        format!("{t}/{r}")
-    } else {
-        format!("{t}/{r}/{b}/{l}")
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn set_ring_bands(
-    els: &[web_sys::HtmlElement; 4],
-    ox: f64,
-    oy: f64,
-    ow: f64,
-    oh: f64,
-    ix: f64,
-    iy: f64,
-    iw: f64,
-    ih: f64,
-) {
-    let top_h = (iy - oy).max(0.0);
-    let bot_y = (iy + ih).max(oy);
-    let bot_h = (oy + oh - bot_y).max(0.0);
-    let left_w = (ix - ox).max(0.0);
-    let right_x = (ix + iw).max(ox);
-    let right_w = (ox + ow - right_x).max(0.0);
-    let mid_y = iy.max(oy);
-    let mid_h = ((oy + oh).min(iy + ih) - mid_y).max(0.0);
-    set_band_rect(&els[0], ox, oy, ow, top_h);
-    set_band_rect(&els[1], right_x, mid_y, right_w, mid_h);
-    set_band_rect(&els[2], ox, bot_y, ow, bot_h);
-    set_band_rect(&els[3], ox, mid_y, left_w, mid_h);
+fn parent_is_flex_or_grid(win: &web_sys::Window, el: &web_sys::Element) -> bool {
+    let Some(parent) = el.parent_element() else {
+        return false;
+    };
+    let Ok(Some(pcs)) = win.get_computed_style(&parent) else {
+        return false;
+    };
+    matches!(
+        pcs.get_property_value("display").unwrap_or_default().as_str(),
+        "flex" | "inline-flex" | "grid" | "inline-grid"
+    )
 }
 
 pub(super) fn find_nve_element(
@@ -193,7 +213,7 @@ pub(super) fn element_at_point(
     y: f64,
     mount_root: &web_sys::Element,
 ) -> Option<web_sys::Element> {
-    let doc = web_sys::window()?.document()?;
+    let (doc, _) = owner_doc_and_win(mount_root)?;
     let mut cur = doc.element_from_point(x as f32, y as f32);
     while let Some(el) = cur {
         if !mount_root.contains(Some(&el)) {
@@ -212,8 +232,18 @@ impl SharedOverlay {
         self.flashes.iter().filter(|f| f.active).count()
     }
 
+    pub(super) fn cancel_decay_timer(&mut self) {
+        if let Some(id) = self.decay_timer_id.take()
+            && let Some((_, win)) = owner_doc_and_win(&self.mount_root)
+        {
+            win.clear_timeout_with_handle(id);
+        }
+        self._decay_cb = None;
+    }
+
     pub(super) fn hide_box_model(&self) {
         let _ = self.bands.layer.remove_attribute("data-node-id");
+        let _ = self.bands.layer.remove_attribute("data-test-id");
         let _ = self.bands.layer.remove_attribute("data-border-rect");
         for e in self
             .bands
@@ -229,76 +259,140 @@ impl SharedOverlay {
         let _ = self.bands.tooltip.style().set_property("display", "none");
     }
 
-    pub(super) fn render_box_model_for(&self, el: &web_sys::Element, flushes: Option<u64>) {
-        let Some(win) = web_sys::window() else { return };
+    /// Pure DOM read phase for box-model inspection (zero DOM writes).
+    pub(super) fn read_box_model(&self, el: &web_sys::Element) -> Option<BoxModelRead> {
+        let (_, win) = owner_doc_and_win(&self.mount_root)?;
         if !self.mount_root.contains(Some(el)) {
-            self.hide_box_model();
-            return;
+            return None;
         }
         let r = el.get_bounding_client_rect();
         if r.width() <= 0.0 && r.height() <= 0.0 {
-            self.hide_box_model();
-            return;
+            return None;
         }
-        let Ok(Some(cs)) = win.get_computed_style(el) else {
-            self.hide_box_model();
-            return;
-        };
-        let mt = parse_px(&cs, "margin-top");
-        let mr = parse_px(&cs, "margin-right");
-        let mb = parse_px(&cs, "margin-bottom");
-        let ml = parse_px(&cs, "margin-left");
-        let bt = parse_px(&cs, "border-top-width").max(0.0);
-        let br = parse_px(&cs, "border-right-width").max(0.0);
-        let bb = parse_px(&cs, "border-bottom-width").max(0.0);
-        let bl = parse_px(&cs, "border-left-width").max(0.0);
-        let pt = parse_px(&cs, "padding-top").max(0.0);
-        let pr = parse_px(&cs, "padding-right").max(0.0);
-        let pb = parse_px(&cs, "padding-bottom").max(0.0);
-        let pl = parse_px(&cs, "padding-left").max(0.0);
-
-        let (bx, by, bw, bh) = (r.left(), r.top(), r.width(), r.height());
-        let (mx, my, mw, mh) = (bx - ml, by - mt, (bw + ml + mr).max(0.0), (bh + mt + mb).max(0.0));
-        let (px, py, pw, ph) = (bx + bl, by + bt, (bw - bl - br).max(0.0), (bh - bt - bb).max(0.0));
-        let (cx, cy, cw, ch) = (px + pl, py + pt, (pw - pl - pr).max(0.0), (ph - pt - pb).max(0.0));
-
-        set_ring_bands(&self.bands.margin, mx, my, mw, mh, bx, by, bw, bh);
-        set_ring_bands(&self.bands.border, bx, by, bw, bh, px, py, pw, ph);
-        set_ring_bands(&self.bands.padding, px, py, pw, ph, cx, cy, cw, ch);
-        set_band_rect(&self.bands.content, cx, cy, cw, ch);
-        set_band_rect(&self.bands.outline, bx, by, bw, bh);
-
-        let nid = el.get_attribute("data-nve-id").unwrap_or_default();
-        let tid = el.get_attribute("data-testid").unwrap_or_default();
-        let _ = self.bands.layer.set_attribute("data-node-id", &nid);
-        let _ = self.bands.layer.set_attribute("data-test-id", &tid);
-        let _ = self.bands.layer.set_attribute("data-margin-rect", &format!("{mx:.2},{my:.2},{mw:.2},{mh:.2}"));
-        let _ = self.bands.layer.set_attribute("data-border-rect", &format!("{bx:.2},{by:.2},{bw:.2},{bh:.2}"));
-        let _ = self.bands.layer.set_attribute("data-padding-rect", &format!("{px:.2},{py:.2},{pw:.2},{ph:.2}"));
-        let _ = self.bands.layer.set_attribute("data-content-rect", &format!("{cx:.2},{cy:.2},{cw:.2},{ch:.2}"));
-
-        let vw = win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1280.0);
-        let vh = win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(800.0);
-        let display_idx = crate::key_events::parse_dom_node_id(&nid)
-            .map(|n| n.index().to_string())
-            .unwrap_or_else(|| nid.clone());
+        let cs = win.get_computed_style(el).ok().flatten()?;
+        let margin = [
+            parse_px(&cs, "margin-top"),
+            parse_px(&cs, "margin-right"),
+            parse_px(&cs, "margin-bottom"),
+            parse_px(&cs, "margin-left"),
+        ];
+        let border = [
+            parse_px(&cs, "border-top-width").max(0.0),
+            parse_px(&cs, "border-right-width").max(0.0),
+            parse_px(&cs, "border-bottom-width").max(0.0),
+            parse_px(&cs, "border-left-width").max(0.0),
+        ];
+        let padding = [
+            parse_px(&cs, "padding-top").max(0.0),
+            parse_px(&cs, "padding-right").max(0.0),
+            parse_px(&cs, "padding-bottom").max(0.0),
+            parse_px(&cs, "padding-left").max(0.0),
+        ];
+        let pos = cs.get_property_value("position").unwrap_or_default();
         let z = cs.get_property_value("z-index").unwrap_or_default();
-        let sc_tag = if z != "auto" && !z.is_empty() { format!(" · SC(z={z})") } else { String::new() };
-        let flush_tag = flushes.map(|n| format!(" · flushes:{n}")).unwrap_or_default();
-        let m_str = fmt_quad([mt, mr, mb, ml]);
-        let b_str = fmt_quad([bt, br, bb, bl]);
-        let p_str = fmt_quad([pt, pr, pb, pl]);
-        let label = if vw < 500.0 && !tid.is_empty() {
-            format!("[{tid}] {bw:.0}x{bh:.0} · m:{m_str} b:{b_str} p:{p_str}{sc_tag}{flush_tag}")
-        } else if tid.is_empty() {
-            format!("#{display_idx} {bw:.0}x{bh:.0} · m:{m_str} b:{b_str} p:{p_str}{sc_tag}{flush_tag}")
+        let z_tag = if !z.is_empty()
+            && z != "auto"
+            && (pos != "static" || parent_is_flex_or_grid(&win, el))
+        {
+            Some(z)
         } else {
-            format!("#{display_idx} [{tid}] {bw:.0}x{bh:.0} · m:{m_str} b:{b_str} p:{p_str}{sc_tag}{flush_tag}")
+            None
+        };
+        let (vw, vh) = viewport_size(&win);
+        Some(BoxModelRead {
+            border_box: LayoutRect {
+                x: r.left() as f32,
+                y: r.top() as f32,
+                width: r.width() as f32,
+                height: r.height() as f32,
+            },
+            margin,
+            border,
+            padding,
+            nid: el.get_attribute("data-nve-id").unwrap_or_default(),
+            tid: el.get_attribute("data-testid").unwrap_or_default(),
+            z_tag,
+            vw,
+            vh,
+        })
+    }
+
+    /// Pure DOM write phase for box-model bands & clamped callout tooltip (zero DOM reads).
+    pub(super) fn write_box_model(&self, d: &BoxModelRead, flushes: Option<u64>) {
+        let bb = d.border_box;
+        let edges = nve_layout::ResolvedBoxEdges {
+            margin: d.margin,
+            border: d.border,
+            padding: d.padding,
+            content_w: 0.0,
+            content_h: 0.0,
+        };
+        let mb = edges.margin_box(bb);
+        let pb = edges.padding_box(bb);
+        let cb = edges.content_box(bb);
+
+        for (el, r) in self.bands.margin.iter().zip(margin_edge_bands(bb, d.margin)) {
+            set_band_rect(el, r);
+        }
+        for (el, r) in self.bands.border.iter().zip(ring_bands(bb, pb)) {
+            set_band_rect(el, r);
+        }
+        for (el, r) in self.bands.padding.iter().zip(ring_bands(pb, cb)) {
+            set_band_rect(el, r);
+        }
+        set_band_rect(&self.bands.content, cb);
+        set_band_rect(&self.bands.outline, bb);
+
+        let _ = self.bands.layer.set_attribute("data-node-id", &d.nid);
+        let _ = self.bands.layer.set_attribute("data-test-id", &d.tid);
+        let _ = self.bands.layer.set_attribute(
+            "data-margin-rect",
+            &format!("{:.2},{:.2},{:.2},{:.2}", mb.x, mb.y, mb.width, mb.height),
+        );
+        let _ = self.bands.layer.set_attribute(
+            "data-border-rect",
+            &format!("{:.2},{:.2},{:.2},{:.2}", bb.x, bb.y, bb.width, bb.height),
+        );
+        let _ = self.bands.layer.set_attribute(
+            "data-padding-rect",
+            &format!("{:.2},{:.2},{:.2},{:.2}", pb.x, pb.y, pb.width, pb.height),
+        );
+        let _ = self.bands.layer.set_attribute(
+            "data-content-rect",
+            &format!("{:.2},{:.2},{:.2},{:.2}", cb.x, cb.y, cb.width, cb.height),
+        );
+
+        let display_idx = crate::key_events::parse_dom_node_id(&d.nid)
+            .map(|n| n.index().to_string())
+            .unwrap_or_else(|| d.nid.clone());
+        let sc_tag = d.z_tag.as_ref().map(|z| format!(" · SC(z={z})")).unwrap_or_default();
+        let flush_tag = flushes.map(|n| format!(" · flushes:{n}")).unwrap_or_default();
+        let m = CompactEdges(d.margin);
+        let b = CompactEdges(d.border);
+        let p = CompactEdges(d.padding);
+        let label = if d.vw < 500.0 && !d.tid.is_empty() {
+            format!("[{}] {:.0}x{:.0} · m:{m} b:{b} p:{p}{sc_tag}{flush_tag}", d.tid, bb.width, bb.height)
+        } else if d.tid.is_empty() {
+            format!("#{display_idx} {:.0}x{:.0} · m:{m} b:{b} p:{p}{sc_tag}{flush_tag}", bb.width, bb.height)
+        } else {
+            format!("#{display_idx} [{}] {:.0}x{:.0} · m:{m} b:{b} p:{p}{sc_tag}{flush_tag}", d.tid, bb.width, bb.height)
         };
         self.bands.tooltip.set_text_content(Some(&label));
-        let tip_y = if by >= 36.0 { by - 28.0 } else { (by + bh + 6.0).min((vh - 30.0).max(6.0)) };
-        let est_w = (label.len() as f64 * 6.8 + 18.0).min((vw - 16.0).max(80.0));
-        let tip_x = bx.clamp(8.0, (vw - est_w - 8.0).max(8.0));
+
+        // Clamp tooltip above the bottom HUD bar height on mobile so they never overlap.
+        let hud_reserve = if d.vw < 640.0 { 76.0 } else { 52.0 };
+        let max_y = (d.vh - hud_reserve - 26.0).max(8.0);
+        let by = bb.y as f64;
+        let bh = bb.height as f64;
+        let tip_y = if by >= 32.0 {
+            (by - 28.0).min(max_y)
+        } else if by + bh + 32.0 <= d.vh - hud_reserve {
+            by + bh + 6.0
+        } else {
+            (by + 6.0).clamp(8.0, max_y)
+        };
+        let est_w = (label.len() as f64 * 6.8 + 18.0).min((d.vw - 16.0).max(80.0));
+        let tip_x = (bb.x as f64).clamp(8.0, (d.vw - est_w - 8.0).max(8.0));
         let ts = self.bands.tooltip.style();
         let _ = ts.set_property("display", "block");
         let _ = ts.set_property("left", &format!("{tip_x:.1}px"));
@@ -310,10 +404,90 @@ impl SharedOverlay {
             self.hide_box_model();
             return;
         }
-        if let Some(el) = self.pinned_el.as_ref().or(self.hovered_el.as_ref()) {
-            self.render_box_model_for(el, None);
+        let target = self.pinned_el.as_ref().or(self.hovered_el.as_ref());
+        if let Some(el) = target
+            && let Some(read) = self.read_box_model(el)
+        {
+            self.write_box_model(&read, None);
         } else {
             self.hide_box_model();
+        }
+    }
+
+    /// Pure DOM read phase for stacking-context badges over deterministic filtered candidates.
+    pub(super) fn read_sc_badges(
+        &self,
+        candidates: &[NodeId],
+        live_elements: &HashMap<NodeId, web_sys::Element>,
+        out: &mut Vec<ScBadgeRead>,
+    ) {
+        out.clear();
+        if !self.flags.get().contains(InspectorFlags::STACKING_BADGES) {
+            return;
+        }
+        let Some((_, win)) = owner_doc_and_win(&self.mount_root) else {
+            return;
+        };
+        let (vw, vh) = viewport_size(&win);
+        for &id in candidates {
+            if out.len() >= MAX_SC_POOL || id == NodeId::ROOT {
+                break;
+            }
+            let Some(el) = live_elements.get(&id) else { continue };
+            let r = el.get_bounding_client_rect();
+            if r.width() < 16.0 || r.height() < 16.0 || r.right() <= 0.0 || r.bottom() <= 0.0 || r.left() >= vw || r.top() >= vh {
+                continue;
+            }
+            let Ok(Some(cs)) = win.get_computed_style(el) else { continue };
+            let pos = cs.get_property_value("position").unwrap_or_default();
+            let z = cs.get_property_value("z-index").unwrap_or_default();
+            let has_eff_z = !z.is_empty() && z != "auto" && (pos != "static" || parent_is_flex_or_grid(&win, el));
+            let op = cs.get_property_value("opacity").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
+            let tf = cs.get_property_value("transform").unwrap_or_default();
+            let iso = cs.get_property_value("isolation").unwrap_or_default();
+            let is_top = el.matches(":popover-open, dialog[open]").unwrap_or(false);
+
+            let (label, bg) = if is_top {
+                ("TOP".to_string(), "rgba(126,34,206,.92)")
+            } else if has_eff_z {
+                (format!("SC z={z}"), "rgba(55,48,163,.9)")
+            } else if pos == "fixed" {
+                ("FIXED".to_string(), "rgba(30,64,175,.9)")
+            } else if pos == "sticky" {
+                ("STICKY".to_string(), "rgba(15,118,110,.9)")
+            } else if iso == "isolate" {
+                ("SC iso".to_string(), "rgba(55,48,163,.9)")
+            } else if !tf.is_empty() && tf != "none" {
+                ("SC tf".to_string(), "rgba(3,105,161,.9)")
+            } else if op < 0.999 {
+                ("SC op".to_string(), "rgba(71,85,105,.9)")
+            } else {
+                continue;
+            };
+            out.push(ScBadgeRead {
+                label,
+                bg,
+                left: (r.right() - 46.0).clamp(4.0, (vw - 52.0).max(4.0)),
+                top: (r.top() - 8.0).clamp(2.0, (vh - 18.0).max(2.0)),
+            });
+        }
+    }
+
+    /// Pure DOM write phase for stacking-context badges (zero DOM reads).
+    pub(super) fn write_sc_badges(&self, items: &[ScBadgeRead]) {
+        for (i, chip) in self.sc_pool.iter().enumerate() {
+            if let Some(item) = items.get(i) {
+                chip.set_text_content(Some(&item.label));
+                let _ = chip.set_attribute("data-active", "1");
+                let st = chip.style();
+                let _ = st.set_property("display", "block");
+                let _ = st.set_property("background", item.bg);
+                let _ = st.set_property("left", &format!("{:.1}px", item.left));
+                let _ = st.set_property("top", &format!("{:.1}px", item.top));
+            } else {
+                let _ = chip.set_attribute("data-active", "0");
+                let _ = chip.style().set_property("display", "none");
+            }
         }
     }
 
@@ -347,73 +521,44 @@ impl SharedOverlay {
     }
 
     pub(super) fn clear_sc_badges(&self) {
-        for el in &self.sc_pool {
-            let _ = el.set_attribute("data-active", "0");
-            let _ = el.style().set_property("display", "none");
-        }
-    }
-
-    pub(super) fn refresh_sc_badges(&self, live_elements: &HashMap<NodeId, web_sys::Element>) {
-        self.clear_sc_badges();
-        if !self.flags.get().contains(InspectorFlags::STACKING_BADGES) {
-            return;
-        }
-        let Some(win) = web_sys::window() else { return };
-        let vw = win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1280.0);
-        let vh = win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(800.0);
-        let mut idx = 0usize;
-        for (&id, el) in live_elements {
-            if idx >= self.sc_pool.len() || id == NodeId::ROOT {
-                continue;
-            }
-            let r = el.get_bounding_client_rect();
-            if r.width() < 16.0 || r.height() < 16.0 || r.right() <= 0.0 || r.bottom() <= 0.0 || r.left() >= vw || r.top() >= vh {
-                continue;
-            }
-            let Ok(Some(cs)) = win.get_computed_style(el) else { continue };
-            let z = cs.get_property_value("z-index").unwrap_or_default();
-            let op = cs.get_property_value("opacity").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
-            let tf = cs.get_property_value("transform").unwrap_or_default();
-            let iso = cs.get_property_value("isolation").unwrap_or_default();
-            let pos = cs.get_property_value("position").unwrap_or_default();
-            let is_top = el.matches(":popover-open, dialog[open]").unwrap_or(false);
-
-            let (label, bg) = if is_top {
-                ("TOP".to_string(), "rgba(126,34,206,.92)")
-            } else if z != "auto" && !z.is_empty() {
-                (format!("SC z={z}"), "rgba(55,48,163,.9)")
-            } else if pos == "sticky" {
-                ("STICKY".to_string(), "rgba(15,118,110,.9)")
-            } else if iso == "isolate" {
-                ("SC iso".to_string(), "rgba(55,48,163,.9)")
-            } else if !tf.is_empty() && tf != "none" {
-                ("SC tf".to_string(), "rgba(3,105,161,.9)")
-            } else if op < 0.999 {
-                ("SC op".to_string(), "rgba(71,85,105,.9)")
-            } else {
-                continue;
-            };
-            let chip = &self.sc_pool[idx];
-            chip.set_text_content(Some(&label));
-            let _ = chip.set_attribute("data-active", "1");
-            let st = chip.style();
-            let _ = st.set_property("display", "block");
-            let _ = st.set_property("background", bg);
-            let _ = st.set_property("left", &format!("{:.1}px", (r.right() - 46.0).clamp(4.0, (vw - 52.0).max(4.0))));
-            let _ = st.set_property("top", &format!("{:.1}px", (r.top() - 8.0).clamp(2.0, (vh - 18.0).max(2.0))));
-            idx += 1;
-        }
+        self.write_sc_badges(&[]);
     }
 
     pub(super) fn detach_picker(&mut self) {
         if let Some(guards) = self.picker.take()
-            && let Some(win) = web_sys::window()
+            && let Some((_, win)) = owner_doc_and_win(&self.mount_root)
         {
             let _ = win.remove_event_listener_with_callback_and_bool("pointermove", guards._move.as_ref().unchecked_ref(), true);
-            let _ = win.remove_event_listener_with_callback_and_bool("pointerdown", guards._ptr.as_ref().unchecked_ref(), true);
-            let _ = win.remove_event_listener_with_callback_and_bool("pointerup", guards._ptr.as_ref().unchecked_ref(), true);
+            for ev in ["pointerdown", "pointerup", "mousedown", "mouseup", "contextmenu"] {
+                let _ = win.remove_event_listener_with_callback_and_bool(ev, guards._suppress.as_ref().unchecked_ref(), true);
+            }
             let _ = win.remove_event_listener_with_callback_and_bool("click", guards._click.as_ref().unchecked_ref(), true);
-            let _ = win.remove_event_listener_with_callback_and_bool("keydown", guards._key.as_ref().unchecked_ref(), true);
         }
+    }
+
+    pub(super) fn detach_session_guards(&mut self) {
+        if let Some(guards) = self.session_guards.take()
+            && let Some((doc, win)) = owner_doc_and_win(&self.mount_root)
+        {
+            let _ = win.remove_event_listener_with_callback_and_bool("keydown", guards._escape.as_ref().unchecked_ref(), true);
+            let _ = win.remove_event_listener_with_callback_and_bool("scroll", guards._reposition.as_ref().unchecked_ref(), true);
+            let _ = win.remove_event_listener_with_callback("resize", guards._reposition.as_ref().unchecked_ref());
+            let _ = win.remove_event_listener_with_callback("blur", guards._clear_hover.as_ref().unchecked_ref());
+            if let Some(de) = doc.document_element() {
+                let _ = de.remove_event_listener_with_callback("pointerleave", guards._clear_hover.as_ref().unchecked_ref());
+            }
+        }
+    }
+
+    pub(super) fn teardown_dom(&mut self) {
+        self.detach_picker();
+        self.detach_session_guards();
+        self.cancel_decay_timer();
+        self.clear_flashes();
+        self.clear_sc_badges();
+        self.hide_box_model();
+        self.pinned_el = None;
+        self.hovered_el = None;
+        self.host.remove();
     }
 }

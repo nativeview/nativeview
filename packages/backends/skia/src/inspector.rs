@@ -11,6 +11,7 @@ mod build;
 
 use core::fmt::{self, Write as _};
 
+use nve_abi::table::effect;
 use nve_abi::{ColorRgba, EventBatchBuf, NodeId};
 use nve_engine::LayoutRect;
 use nve_layout::StoreLayoutEngine;
@@ -23,6 +24,7 @@ pub use nve_layout::{
 
 use crate::retained::{CompositorScene, SceneDirtyKind};
 use crate::table_system::SkiaTableRegistry;
+use crate::text::CosmicTextEngine;
 use crate::SkiaBackend;
 
 /// Warm amber fill for the margin band of an inspected node's box model.
@@ -109,7 +111,16 @@ impl InspectorOverlayList {
 
     #[inline]
     pub fn push_rect(&mut self, rect: InspectorRect) {
-        if rect.rect.width > 0.0 && rect.rect.height > 0.0 {
+        let r = rect.rect;
+        if r.x.is_finite()
+            && r.y.is_finite()
+            && r.width.is_finite()
+            && r.height.is_finite()
+            && rect.stroke_width.is_finite()
+            && rect.radius.is_finite()
+            && r.width > 0.0
+            && r.height > 0.0
+        {
             self.rects.push(rect);
         }
     }
@@ -127,6 +138,9 @@ impl InspectorOverlayList {
         anchor_right: bool,
         args: fmt::Arguments<'_>,
     ) {
+        if !x.is_finite() || !y.is_finite() || !font_size.is_finite() || font_size <= 0.0 {
+            return;
+        }
         let start = self.text_buf.len();
         let _ = self.text_buf.write_fmt(args);
         let len = self.text_buf.len().saturating_sub(start);
@@ -145,6 +159,62 @@ impl InspectorOverlayList {
             anchor_right,
         });
     }
+}
+
+/// Shared measured pill geometry for both software and native Skia inspector renderers.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LabelPillLayout {
+    pub(crate) pill_rect: LayoutRect,
+    pub(crate) text_rect: LayoutRect,
+}
+
+/// Computes clamped logical pill and text rects for an [`InspectorLabel`].
+#[inline]
+pub(crate) fn layout_label_pill(
+    lbl: &InspectorLabel,
+    text: &str,
+    vp_w: f32,
+    vp_h: f32,
+    text_engine: &CosmicTextEngine,
+) -> Option<LabelPillLayout> {
+    if text.is_empty()
+        || !lbl.x.is_finite()
+        || !lbl.y.is_finite()
+        || !lbl.font_size.is_finite()
+        || lbl.font_size <= 0.0
+        || !vp_w.is_finite()
+        || !vp_h.is_finite()
+    {
+        return None;
+    }
+    let pad_x = 6.0f32;
+    let pad_y = 3.0f32;
+    let margin = 4.0f32;
+    let max_w = (vp_w - margin * 2.0 - pad_x * 2.0).max(16.0);
+    let (measured_w, measured_h) = text_engine.measure_text(text, lbl.font_size, Some(max_w));
+    let pill_w = (measured_w + pad_x * 2.0).min((vp_w - margin * 2.0).max(16.0));
+    let pill_h = (measured_h + pad_y * 2.0).max(lbl.font_size + pad_y * 2.0);
+    let raw_x = if lbl.anchor_right {
+        lbl.x - pill_w
+    } else {
+        lbl.x
+    };
+    let pill_x = raw_x.clamp(margin, (vp_w - pill_w - margin).max(margin));
+    let pill_y = lbl.y.clamp(margin, (vp_h - pill_h - margin).max(margin));
+    Some(LabelPillLayout {
+        pill_rect: LayoutRect {
+            x: pill_x,
+            y: pill_y,
+            width: pill_w,
+            height: pill_h,
+        },
+        text_rect: LayoutRect {
+            x: pill_x + pad_x,
+            y: pill_y + pad_y,
+            width: (pill_w - pad_x * 2.0).max(1.0),
+            height: (pill_h - pad_y * 2.0).max(1.0),
+        },
+    })
 }
 
 /// Optional post-scene debug overlays passed as one value to Skia software & GPU presenters.
@@ -182,12 +252,10 @@ impl<'a> FrameDebugOverlays<'a> {
         }
     }
 
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.hud_banner.is_none_or(str::is_empty)
-            && self.inspector.is_none_or(InspectorOverlayList::is_empty)
-    }
 }
+
+/// Cache key invalidating per-epoch layout warnings `(store_id, commit_epoch, vp_w, vp_h, scroll_seq)`.
+pub(crate) type WarningsCacheKey = (u64, u64, u32, u32, u64);
 
 /// Heap-boxed inspector state owned lazily by [`SkiaBackend`] (`Option<Box<InspectorState>>`).
 #[derive(Debug, Clone)]
@@ -198,6 +266,8 @@ pub struct InspectorState {
     pub pinned_node: Option<NodeId>,
     pub last_frame_us: u64,
     pub last_commit_chunks: u32,
+    pub(crate) cached_warnings: Vec<(NodeId, LayoutWarningFlags)>,
+    pub(crate) warnings_cache_key: Option<WarningsCacheKey>,
     pub overlays: InspectorOverlayList,
 }
 
@@ -210,6 +280,8 @@ impl InspectorState {
             pinned_node: None,
             last_frame_us: 0,
             last_commit_chunks: 0,
+            cached_warnings: Vec::with_capacity(16),
+            warnings_cache_key: None,
             overlays: InspectorOverlayList::with_default_capacity(),
         }
     }
@@ -242,10 +314,20 @@ impl InspectorState {
                     self.heat.record_dirty(id, SceneDirtyKind::LayoutOrTree);
                 }
             }
-            for &id in &changes.touched {
-                if store.is_live(id) {
-                    self.heat.record_dirty(id, dirty_kind);
+            for (&id, &fx) in changes.touched.iter().zip(changes.effects.iter()) {
+                if !store.is_live(id) {
+                    continue;
                 }
+                let node_kind = if (fx & (effect::LAYOUT | effect::MEASURE | effect::REALIZE)) != 0 {
+                    SceneDirtyKind::LayoutOrTree
+                } else if fx == effect::COMPOSITE {
+                    SceneDirtyKind::CompositeOnly
+                } else if (fx & effect::PAINT) != 0 || fx != 0 {
+                    SceneDirtyKind::PaintOnly
+                } else {
+                    continue;
+                };
+                self.heat.record_dirty(id, node_kind);
             }
         }
         if let Some(id) = self.hovered_node
@@ -258,12 +340,15 @@ impl InspectorState {
         {
             self.pinned_node = None;
         }
+        self.warnings_cache_key = None;
     }
 
     pub(crate) fn reset(&mut self) {
         self.heat.clear();
         self.hovered_node = None;
         self.pinned_node = None;
+        self.cached_warnings.clear();
+        self.warnings_cache_key = None;
         self.overlays.clear();
     }
 }
@@ -341,9 +426,10 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         )
     }
 
-    /// Updates the hovered inspected node by hit-testing any visible node at logical `(x, y)`.
+    /// Updates the hovered inspected node by hit-testing any visible node (including plain
+    /// non-interactive views, cards, and text) at logical `(x, y)`.
     pub fn inspector_hover_at(&mut self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
-        let hit = self.hit_test(store, x, y);
+        let hit = self.hit_test_any(store, x, y);
         if let Some(insp) = self.inspector.as_deref_mut() {
             insp.hovered_node = hit;
         }
@@ -352,12 +438,19 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 
     /// Pins the deepest visible node at logical `(x, y)` for persistent box-model inspection.
     pub fn inspector_pin_at(&mut self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
-        let hit = self.hit_test(store, x, y);
+        let hit = self.hit_test_any(store, x, y);
         if let Some(insp) = self.inspector.as_deref_mut() {
             insp.pinned_node = hit;
             insp.hovered_node = hit;
         }
         hit
+    }
+
+    /// Explicitly updates the hovered inspected node without altering any pinned node.
+    pub fn inspector_set_hovered_node(&mut self, id: Option<NodeId>) {
+        if let Some(insp) = self.inspector.as_deref_mut() {
+            insp.hovered_node = id;
+        }
     }
 
     /// Explicitly sets the inspected node (pins `id`, or clears pin + hover when `None`).
@@ -389,8 +482,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         store: &NodeStore,
         id: NodeId,
     ) -> Option<InspectorNodeSnapshot> {
-        let empty = InspectorHeatTracker::default();
-        let heat = self.inspector.as_deref().map_or(&empty, |i| &i.heat);
+        let heat = self.inspector.as_deref().map(|i| &i.heat);
         build::snapshot_from_parts(
             &self.layout_tree,
             &self.frame_hooks,

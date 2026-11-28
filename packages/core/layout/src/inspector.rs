@@ -6,6 +6,7 @@
 //!   an empty `Vec<ResolvedBoxEdges>` (`capacity() == 0`, 0 B).
 //! - When enabled, per-frame tracking and flash decay perform **0 steady-state heap allocations**.
 
+use core::fmt;
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, Not};
 
 use nve_abi::ReprEnum;
@@ -202,6 +203,96 @@ impl ResolvedBoxEdges {
             height,
         }
     }
+
+    /// Scales resolved edges by `(sx, sy)` (e.g. under a CSS `Transform2D` scale).
+    #[inline]
+    pub fn scaled(self, sx: f32, sy: f32) -> Self {
+        let sx = if sx.is_finite() && sx > 0.0 { sx } else { 1.0 };
+        let sy = if sy.is_finite() && sy > 0.0 { sy } else { 1.0 };
+        Self {
+            margin: [
+                self.margin[0] * sy,
+                self.margin[1] * sx,
+                self.margin[2] * sy,
+                self.margin[3] * sx,
+            ],
+            border: [
+                self.border[0] * sy,
+                self.border[1] * sx,
+                self.border[2] * sy,
+                self.border[3] * sx,
+            ],
+            padding: [
+                self.padding[0] * sy,
+                self.padding[1] * sx,
+                self.padding[2] * sy,
+                self.padding[3] * sx,
+            ],
+            content_w: self.content_w * sx,
+            content_h: self.content_h * sy,
+        }
+    }
+}
+
+/// Computes the 4 non-overlapping rectangular ring bands (`[top, right, bottom, left]`)
+/// between `outer` and `inner`. Empty sides have `width == 0.0` or `height == 0.0`.
+#[inline]
+pub fn ring_bands(outer: LayoutRect, inner: LayoutRect) -> [LayoutRect; 4] {
+    let top_h = (inner.y - outer.y).max(0.0);
+    let bot_y = (inner.y + inner.height).max(outer.y);
+    let bot_h = (outer.y + outer.height - bot_y).max(0.0);
+    let left_w = (inner.x - outer.x).max(0.0);
+    let right_x = (inner.x + inner.width).max(outer.x);
+    let right_w = (outer.x + outer.width - right_x).max(0.0);
+    let mid_y = inner.y.max(outer.y);
+    let mid_h = ((outer.y + outer.height).min(inner.y + inner.height) - mid_y).max(0.0);
+    [
+        LayoutRect { x: outer.x, y: outer.y, width: outer.width, height: top_h },
+        LayoutRect { x: right_x, y: mid_y, width: right_w, height: mid_h },
+        LayoutRect { x: outer.x, y: bot_y, width: outer.width, height: bot_h },
+        LayoutRect { x: outer.x, y: mid_y, width: left_w, height: mid_h },
+    ]
+}
+
+/// Computes the 4 non-overlapping margin bands (`[top, right, bottom, left]`) independently from
+/// `[top, right, bottom, left]` margin widths so negative margins on one axis never clip or shrink
+/// positive margin bands on the perpendicular axis.
+#[inline]
+pub fn margin_edge_bands(border_box: LayoutRect, margin: [f32; 4]) -> [LayoutRect; 4] {
+    let mt = if margin[0].is_finite() { margin[0].max(0.0) } else { 0.0 };
+    let mr = if margin[1].is_finite() { margin[1].max(0.0) } else { 0.0 };
+    let mb = if margin[2].is_finite() { margin[2].max(0.0) } else { 0.0 };
+    let ml = if margin[3].is_finite() { margin[3].max(0.0) } else { 0.0 };
+    let full_x = border_box.x - ml;
+    let full_w = (border_box.width + ml + mr).max(0.0);
+    [
+        LayoutRect { x: full_x, y: border_box.y - mt, width: full_w, height: mt },
+        LayoutRect { x: border_box.x + border_box.width, y: border_box.y, width: mr, height: border_box.height.max(0.0) },
+        LayoutRect { x: full_x, y: border_box.y + border_box.height, width: full_w, height: mb },
+        LayoutRect { x: full_x, y: border_box.y, width: ml, height: border_box.height.max(0.0) },
+    ]
+}
+
+/// Compact CSS-style formatter for `[top, right, bottom, left]` edge quads (`N`, `V/H`, `T/R/B/L`).
+#[derive(Debug, Clone, Copy)]
+pub struct CompactEdges(pub [f32; 4]);
+
+impl fmt::Display for CompactEdges {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [t, r, b, l] = [
+            self.0[0].round() as i32,
+            self.0[1].round() as i32,
+            self.0[2].round() as i32,
+            self.0[3].round() as i32,
+        ];
+        if t == r && r == b && b == l {
+            write!(f, "{t}")
+        } else if t == b && l == r {
+            write!(f, "{t}/{r}")
+        } else {
+            write!(f, "{t}/{r}/{b}/{l}")
+        }
+    }
 }
 
 /// Fallback on-demand box-edge resolver for layout engines that do not capture resolved Taffy
@@ -384,37 +475,45 @@ impl LayoutWarningFlags {
 }
 
 /// Evaluates diagnostic [`LayoutWarningFlags`] for a laid-out node.
+///
+/// `ZERO_SIZE_COLLAPSE` and `OVERFLOW_CLIP` compare against untransformed `layout_box` (skipping
+/// `OVERFLOW_CLIP` for scroll containers where overflow is expected), while `OFFSCREEN` compares
+/// the transformed/scroll-shifted `visual_box` against `viewport`.
 #[inline]
+#[allow(clippy::too_many_arguments)]
 pub fn compute_layout_warnings(
     store: &NodeStore,
     id: NodeId,
-    border_box: LayoutRect,
+    layout_box: LayoutRect,
+    visual_box: LayoutRect,
     edges: ResolvedBoxEdges,
     viewport: Viewport,
     clips_overflow: bool,
+    is_scrollable: bool,
 ) -> LayoutWarningFlags {
     let mut flags = LayoutWarningFlags::NONE;
     let has_content = !store.children(id).is_empty()
         || store
             .try_row::<TextContent>(id)
             .is_some_and(|t| !t.text().is_empty());
-    if has_content && (border_box.width <= 0.0 || border_box.height <= 0.0) {
+    if has_content && (layout_box.width <= 0.0 || layout_box.height <= 0.0) {
         flags = flags.with(LayoutWarningFlags::ZERO_SIZE_COLLAPSE);
     }
-    let client = edges.padding_box(border_box);
+    let client = edges.padding_box(layout_box);
     if clips_overflow
+        && !is_scrollable
         && (edges.content_w > client.width + 0.5 || edges.content_h > client.height + 0.5)
     {
         flags = flags.with(LayoutWarningFlags::OVERFLOW_CLIP);
     }
     if viewport.width > 0.0
         && viewport.height > 0.0
-        && border_box.width > 0.0
-        && border_box.height > 0.0
-        && (border_box.x + border_box.width <= 0.0
-            || border_box.y + border_box.height <= 0.0
-            || border_box.x >= viewport.width
-            || border_box.y >= viewport.height)
+        && visual_box.width > 0.0
+        && visual_box.height > 0.0
+        && (visual_box.x + visual_box.width <= 0.0
+            || visual_box.y + visual_box.height <= 0.0
+            || visual_box.x >= viewport.width
+            || visual_box.y >= viewport.height)
     {
         flags = flags.with(LayoutWarningFlags::OFFSCREEN);
     }
@@ -489,7 +588,7 @@ impl InspectorNodeSnapshot {
 
 #[path = "inspector_heat.rs"]
 mod heat;
-pub use heat::{InspectorHeatTracker, NodeHeat};
+pub use heat::{InspectorHeatTracker, NODE_HEAT_FLASHING, NODE_HEAT_OCCUPIED, NodeHeat};
 
 #[cfg(test)]
 #[path = "inspector_tests.rs"]

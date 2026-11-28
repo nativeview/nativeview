@@ -142,6 +142,7 @@ fn inspector_disabled_zero_allocs_and_8b_pointer_footprint() {
             tx.commit_into(&mut changes);
             backend.commit(&store, &changes).expect("steady off commit");
             assert!(black_box(backend.build_inspector_overlays(&store, 250)).is_none());
+            assert!(black_box(backend.inspector_node_snapshot(&store, nodes[0])).is_some());
         }
     });
     assert_eq!(allocs, 0, "inspector OFF steady state must do 0 allocs");
@@ -192,6 +193,7 @@ fn inspector_enabled_steady_state_64_flashes_zero_allocs() {
                 .expect("overlays");
             black_box(ov.rects.len());
             black_box(ov.labels.len());
+            assert!(black_box(backend.inspector_node_snapshot(&store, nodes[0])).is_some());
             black_box(backend.inspector_advance_frame());
         }
     });

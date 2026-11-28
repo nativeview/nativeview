@@ -117,6 +117,16 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         }
         let env = sync_env!(self, store);
         self.scene.update_composite_nodes(&env, nodes, refresh_overlays);
+        if let Some(insp) = self.inspector.as_deref_mut() {
+            insp.heat.ensure_capacity(store.capacity());
+            for &id in nodes {
+                if store.is_live(id) {
+                    insp.heat
+                        .record_dirty(id, nve_layout::SceneDirtyKind::CompositeOnly);
+                }
+            }
+            insp.warnings_cache_key = None;
+        }
     }
 
     pub(crate) fn update_scene_paint_nodes(&mut self, store: &NodeStore, nodes: &[NodeId]) {

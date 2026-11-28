@@ -53,6 +53,7 @@ pub struct TaffyStoreLayout {
     /// Opt-in resolved Taffy box edges (`capacity() == 0` when `capture_box_edges == false`).
     box_edges: Vec<ResolvedBoxEdges>,
     capture_box_edges: bool,
+    box_edges_valid_gen: u64,
     rects: Vec<LayoutRect>,
     rect_gen: Vec<u64>,
     node_gens: Vec<u8>,
@@ -118,6 +119,7 @@ impl TaffyStoreLayout {
             boxes: Vec::new(),
             box_edges: Vec::new(),
             capture_box_edges: false,
+            box_edges_valid_gen: 0,
             rects: Vec::new(),
             rect_gen: Vec::new(),
             node_gens: Vec::new(),
@@ -158,6 +160,7 @@ impl TaffyStoreLayout {
         self.caches.clear();
         self.boxes.clear();
         self.box_edges.clear();
+        self.box_edges_valid_gen = 0;
         if !self.capture_box_edges {
             self.box_edges.shrink_to_fit();
         }
@@ -343,6 +346,9 @@ impl TaffyStoreLayout {
                     self.round_stack.push((child, cx, cy, self_hidden));
                 }
             }
+        }
+        if self.capture_box_edges {
+            self.box_edges_valid_gen = self.layout_gen;
         }
         // Cleared only once the pass completed: a pass unwinding out of a host `TextMeasurer`
         // leaves the engine dirty (and `pass_root` armed) so the next frame retries cleanly.
