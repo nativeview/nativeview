@@ -8,6 +8,7 @@ use std::sync::Arc;
 use nve_abi::{
     HostRequestId, HostServiceId, NveBufferSlice, NveHostCallbacks, NveHostStatus,
     NveRuntimeHandle, NveRuntimeIntrinsicSizeInvalidatedFn, NveSizeConstraints, NveSurfaceMeasure,
+    SurfaceToken,
 };
 
 use super::{host_bytes, required, with_runtime, SendPtr};
@@ -115,5 +116,21 @@ pub(super) unsafe extern "C" fn rt_publish_host_channel(
         // SAFETY: Caller guarantees `payload` is readable for `payload.len` bytes when valid.
         let bytes = unsafe { host_bytes(payload, "invalid host channel payload NveBufferSlice") }?;
         rt.publish_host_channel(channel_id, flags, bytes)
+    })
+}
+
+pub(super) unsafe extern "C" fn rt_direct_surface_token(
+    handle: NveRuntimeHandle,
+    out_token: *mut SurfaceToken,
+) -> i32 {
+    with_runtime("nve_runtime::direct_surface_token", handle, |rt| {
+        if !out_token.is_aligned() {
+            return Err(RuntimeError::InvalidArg("misaligned out_token"));
+        }
+        let out = required(out_token, "null out_token")?;
+        let token = rt.direct_surface_token()?;
+        // SAFETY: `out` is a non-null aligned caller out slot.
+        unsafe { out.write(token) };
+        Ok(())
     })
 }

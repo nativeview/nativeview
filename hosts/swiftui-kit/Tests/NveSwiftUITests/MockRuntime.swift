@@ -540,6 +540,16 @@ final class MockRuntime: @unchecked Sendable {
             m.publishedChannels.append((channelId, flags, bytes))
             return m.status()
         }
+        a.register_host_ops = { _, _, _, _ in Int32(NVE_MOD_OK.rawValue) }
+        a.unregister_host_ops = { _, _, _ in 1 }
+        a.get_host_ops = { _, _, _ in nil }
+        a.direct_async_done = { _, _, _, _, _ in }
+        a.direct_event_emit = { _, _, _, _, _, _, _ in Int32(NVE_MOD_OK.rawValue) }
+        a.direct_surface_token = { _, outToken in
+            guard let outToken else { return Int32(NVE_RUNTIME_INVALID_ARG.rawValue) }
+            outToken.pointee = NveSurfaceToken(surface_id: 1, reload_gen: 1)
+            return Int32(NVE_RUNTIME_OK.rawValue)
+        }
         let p = UnsafeMutablePointer<NveRuntimeApi>.allocate(capacity: 1)
         p.initialize(to: a)
         return UnsafePointer(p)

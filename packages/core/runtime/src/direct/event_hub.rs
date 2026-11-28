@@ -48,7 +48,7 @@ struct QueueInner {
 
 /// Reusable owner-thread scratch buffers stored in `SurfaceState` (pre-sized so steady-state
 /// draining allocates zero heap memory even on the first drain).
-pub(crate) struct DirectDrainScratch {
+pub struct DirectDrainScratch {
     pub(crate) completions: Vec<DirectCompletion>,
     pub(crate) events: Vec<DirectEvent>,
 }
@@ -183,16 +183,18 @@ impl DirectSurfaceQueue {
         self.has_queued.load(Ordering::Acquire)
     }
 
-    /// Drains queued direct completions and push events into `app` on the owner thread.
+    /// Drains queued direct completions and push events on the owner thread via caller callbacks.
     ///
     /// **Zero-allocation idle fast path**: when `has_queued` is `false`, returns `(false, false)`
     /// after one `Acquire` load without touching any lock or buffer.
     ///
-    /// Returns `(app_dirtied, has_more_queued)`.
-    pub(crate) fn drain_into_app(
+    /// Returns `(dirtied, has_more_queued)`.
+    pub fn drain_with<C: ?Sized>(
         &self,
         scratch: &mut DirectDrainScratch,
-        app: &mut dyn RuntimeApp,
+        ctx: &mut C,
+        mut on_completion: impl FnMut(&mut C, u64, i32, &[u8]) -> bool,
+        mut on_event: impl FnMut(&mut C, HostServiceId, u32, u32, &[u8]) -> bool,
     ) -> (bool, bool) {
         if !self.has_queued.load(Ordering::Acquire) {
             return (false, false);
@@ -225,13 +227,26 @@ impl DirectSurfaceQueue {
 
         let mut dirtied = false;
         for c in scratch.completions.drain(..) {
-            dirtied |= app.dispatch_direct_completion(c.local_req_id, c.status, c.payload.as_slice());
+            dirtied |= on_completion(ctx, c.local_req_id, c.status, c.payload.as_slice());
         }
         for e in scratch.events.drain(..) {
-            dirtied |= app.dispatch_direct_event(e.service_id, e.event_id, e.flags, e.payload.as_slice());
+            dirtied |= on_event(ctx, e.service_id, e.event_id, e.flags, e.payload.as_slice());
         }
         let more = more_in_queue || self.has_queued.load(Ordering::SeqCst);
         (dirtied, more)
+    }
+
+    pub(crate) fn drain_into_app(
+        &self,
+        scratch: &mut DirectDrainScratch,
+        app: &mut dyn RuntimeApp,
+    ) -> (bool, bool) {
+        self.drain_with(
+            scratch,
+            app,
+            |app, id, st, b| app.dispatch_direct_completion(id, st, b),
+            |app, svc, ev, flags, b| app.dispatch_direct_event(svc, ev, flags, b),
+        )
     }
 }
 

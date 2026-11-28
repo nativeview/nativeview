@@ -1,0 +1,4 @@
+module SecureStoreHybridAbi [system] {
+  header "nve/secure_store/SecureStoreHybridAbi.generated.h"
+  export *
+}

@@ -1,6 +1,6 @@
 #![nve_hybrid_namespace(name = "haptics")]
 
-/// Impact intensity style for `HapticsClient::impact`.
+/// Impact intensity style for `DirectHapticsClient::impact`.
 #[repr(u8)]
 #[nve_hybrid_enum]
 pub enum ImpactStyle {
@@ -11,7 +11,7 @@ pub enum ImpactStyle {
     Rigid = 5,
 }
 
-/// Notification feedback style for `HapticsClient::notification`.
+/// Notification feedback style for `DirectHapticsClient::notification`.
 #[repr(u8)]
 #[nve_hybrid_enum]
 pub enum NotificationHaptic {
@@ -20,7 +20,7 @@ pub enum NotificationHaptic {
     Error = 3,
 }
 
-/// Tactile haptic feedback host capability (`SERVICE_HAPTICS = 0x0016`).
+/// Tactile haptic feedback host capability (`interface_id = 0x0016`).
 #[nve_hybrid_module(
     name = "Haptics",
     binding = "direct",

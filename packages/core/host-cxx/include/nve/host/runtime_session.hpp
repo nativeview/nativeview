@@ -516,6 +516,38 @@ class RuntimeSession {
         api_->publish_host_channel(handle_, channel_id, flags, buffer_slice(payload)));
   }
 
+  /// Registers a `NveMod<Name>HostOps` table in the non-reloaded global direct host registry.
+  [[nodiscard]] int32_t register_host_ops(NveInterfaceId interface_id, uint64_t schema_hash,
+                                          const void* ops, size_t ops_size) const noexcept {
+    if (api_ == nullptr) return NVE_MOD_INVALID_ARG;
+    return api_->register_host_ops(interface_id, schema_hash, ops, ops_size);
+  }
+
+  /// Unregisters a previously registered `NveMod<Name>HostOps` table (waits for active leases).
+  [[nodiscard]] bool unregister_host_ops(NveInterfaceId interface_id, uint64_t schema_hash,
+                                         const void* ops) const noexcept {
+    if (api_ == nullptr) return false;
+    return api_->unregister_host_ops(interface_id, schema_hash, ops) != 0u;
+  }
+
+  /// Looks up a registered `NveMod<Name>HostOps` pointer matching `(interface_id, schema_hash)`.
+  [[nodiscard]] const void* get_host_ops(NveInterfaceId interface_id, uint64_t schema_hash,
+                                         size_t expected_size) const noexcept {
+    if (api_ == nullptr) return nullptr;
+    return api_->get_host_ops(interface_id, schema_hash, expected_size);
+  }
+
+  /// Returns the non-reloaded `NveDirectEventSink` backed by `api_->direct_event_emit`.
+  [[nodiscard]] NveDirectEventSink direct_event_sink() const noexcept {
+    return NveDirectEventSink{nullptr, api_ != nullptr ? api_->direct_event_emit : nullptr};
+  }
+
+  /// Returns the active attached app's `(surface_id, reload_gen)` token (`{0, 0}` if detached).
+  [[nodiscard]] NveRuntimeStatus direct_surface_token(NveSurfaceToken* out_token) const noexcept {
+    if (!valid() || out_token == nullptr) return NVE_RUNTIME_INVALID_ARG;
+    return static_cast<NveRuntimeStatus>(api_->direct_surface_token(handle_, out_token));
+  }
+
   [[nodiscard]] std::string last_error() const {
     if (api_ == nullptr) return {};
     const size_t needed = api_->last_error(nullptr, 0u);

@@ -12,9 +12,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{
-    sink_bytes, BytesSinkError, DirectHostRegistry, HostOpsKeepAlive, HostServiceId, InterfaceId,
-    NveDirectCancelFn, NveDirectEventSink, NveDirectHostEnv, NveModStatus, SurfaceToken,
-    NVE_DIRECT_ABI_VERSION,
+    sink_bytes, BytesSinkError, DirectHostRegistry, DirectWireBridgeRegistry, HostOpsKeepAlive,
+    HostServiceId, InterfaceId, NveDirectCancelFn, NveDirectEventSink, NveDirectHostEnv,
+    NveDirectWireBridgeFn, NveModStatus, SurfaceToken, NVE_DIRECT_ABI_VERSION,
 };
 
 use crate::app::RuntimeApp;
@@ -24,10 +24,8 @@ use crate::surface::SurfaceRuntime;
 use crate::wake::WakeBridge;
 
 pub use async_slab::DirectAsyncSlab;
-pub use event_hub::{DirectEventHub, DirectSurfaceQueue};
+pub use event_hub::{DirectDrainScratch, DirectEventHub, DirectSurfaceQueue};
 pub use small_bytes::SmallBytes;
-
-pub(crate) use event_hub::DirectDrainScratch;
 
 /// Process-global monotonic generator for `SurfaceToken::reload_gen` so multiple `SurfaceRuntime`s
 /// sharing default `SurfaceId::ROOT` never collide in `DirectEventHub` or `DirectAsyncSlab`.
@@ -36,7 +34,7 @@ static NEXT_GLOBAL_RELOAD_GEN: AtomicU64 = AtomicU64::new(1);
 /// Mints a process-unique non-zero `reload_gen: u32` for a surface attachment or hot reload.
 #[must_use]
 #[inline]
-pub(crate) fn next_global_reload_gen() -> u32 {
+pub fn next_global_reload_gen() -> u32 {
     loop {
         let g = NEXT_GLOBAL_RELOAD_GEN.fetch_add(1, Ordering::Relaxed) as u32;
         if g != 0 {
@@ -64,15 +62,15 @@ unsafe impl Send for DirectEnvState {}
 // SAFETY: `leases` is synchronized by `Mutex` and all other fields are `Sync`.
 unsafe impl Sync for DirectEnvState {}
 
-/// Per-attached-app direct-FFI binding owned by `RuntimeInner`.
-pub(crate) struct DirectSurfaceBinding {
+/// Per-attached-app direct-FFI binding owned by `RuntimeInner` (and reusable by Rust shells).
+pub struct DirectSurfaceBinding {
     state: Box<DirectEnvState>,
 }
 
 impl DirectSurfaceBinding {
     /// Creates a new binding, registers `token` in `DirectAsyncSlab`, and atomically registers +
     /// seeds retained snapshots in `DirectEventHub`. Returns `(binding, seeded_retained_count)`.
-    pub(crate) fn new(token: SurfaceToken, wake: Arc<WakeBridge>) -> (Self, usize) {
+    pub fn new(token: SurfaceToken, wake: Arc<WakeBridge>) -> (Self, usize) {
         let token = token.canonicalize();
         let queue = Arc::new(DirectSurfaceQueue::new(Arc::clone(&wake)));
         let _ = DirectAsyncSlab::global().register_surface(token);
@@ -91,17 +89,17 @@ impl DirectSurfaceBinding {
     }
 
     #[inline]
-    pub(crate) fn token(&self) -> SurfaceToken {
+    pub fn token(&self) -> SurfaceToken {
         self.state.token
     }
 
     #[inline]
-    pub(crate) fn queue(&self) -> &DirectSurfaceQueue {
+    pub fn queue(&self) -> &DirectSurfaceQueue {
         &self.state.queue
     }
 
     #[inline]
-    pub(crate) fn env(&self) -> NveDirectHostEnv {
+    pub fn env(&self) -> NveDirectHostEnv {
         let env_ctx = (&*self.state as *const DirectEnvState)
             .cast_mut()
             .cast::<c_void>();
@@ -123,7 +121,7 @@ impl DirectSurfaceBinding {
     /// async slots for `token` (invoking host `cancel_fn` strictly outside slab locks while
     /// holding host-ops leases), and drop queued stale completions/events — all BEFORE `old_app`
     /// is destroyed or `dlclose`d. Leases in `state.leases` stay alive until `Drop` (AFTER `old_app` drops).
-    pub(crate) fn deactivate_and_invalidate(&self) {
+    pub fn deactivate_and_invalidate(&self) {
         if self.state.active.swap(false, Ordering::AcqRel) {
             let token = self.state.token;
             let _ = DirectEventHub::global().unregister_surface(token);
@@ -391,6 +389,25 @@ pub extern "C" fn nve_runtime_direct_event_sink() -> NveDirectEventSink {
         sink_ctx: core::ptr::null_mut(),
         emit_fn: Some(nve_runtime_direct_event_emit),
     }
+}
+
+/// Registers a generated `wire_to_direct_<snake>` bridge function in [`DirectWireBridgeRegistry::global`]
+/// so `nve pair` thin clients can forward inbound wire RPCs to registered host ops without module crate deps.
+///
+/// # Safety
+/// `bridge_fn` must be a valid [`NveDirectWireBridgeFn`] remaining valid for the process lifetime.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nve_runtime_register_wire_bridge(
+    interface_id: InterfaceId,
+    schema_hash: u64,
+    bridge_fn: NveDirectWireBridgeFn,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        DirectWireBridgeRegistry::global()
+            .register_wire_bridge(interface_id, schema_hash, bridge_fn)
+            .as_i32()
+    }))
+    .unwrap_or_else(|_| NveModStatus::InternalError.as_i32())
 }
 
 impl SurfaceRuntime {

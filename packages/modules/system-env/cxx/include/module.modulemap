@@ -1,0 +1,4 @@
+module SystemEnvHybridAbi [system] {
+  header "nve/system_env/SystemEnvHybridAbi.generated.h"
+  export *
+}

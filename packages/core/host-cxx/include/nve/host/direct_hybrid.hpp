@@ -272,4 +272,77 @@ inline int32_t push_direct_event(
       sink.sink_ctx, canonicalize_surface_token(target), service_id, event_id, flags, ptr, payload.size());
 }
 
+/// Returns a monotonic non-zero request ID for C++ `wire_to_direct_*` bridge calls.
+[[nodiscard]] inline uint64_t next_wire_bridge_call_id() noexcept {
+  static std::atomic<uint64_t> next_id{1u};
+  for (;;) {
+    const uint64_t id = next_id.fetch_add(1u, std::memory_order_relaxed);
+    if (id != 0u) return id;
+  }
+}
+
+/// Process-wide cancellation-safe `Option<T>` async wire adapter for C++ `wire_to_direct_*`.
+class WireOptionAsyncRegistry final {
+ public:
+  static WireOptionAsyncRegistry& global() noexcept {
+    static auto* const kInstance = new WireOptionAsyncRegistry();
+    return *kInstance;
+  }
+
+  void insert(uint64_t request_id, NveAsyncBytesDone on_done, void* done_ctx) {
+    std::lock_guard<std::mutex> lock(mu_);
+    entries_[request_id] = Entry{on_done, done_ctx};
+  }
+
+  void cancel(uint64_t request_id) noexcept {
+    std::lock_guard<std::mutex> lock(mu_);
+    entries_.erase(request_id);
+  }
+
+  static void trampoline(
+      void* /*user_ctx*/, uint64_t request_id, int32_t status, const uint8_t* ptr, size_t len) noexcept {
+    Entry entry{};
+    {
+      auto& self = global();
+      std::lock_guard<std::mutex> lock(self.mu_);
+      const auto it = self.entries_.find(request_id);
+      if (it == self.entries_.end()) return;
+      entry = it->second;
+      self.entries_.erase(it);
+    }
+    if (entry.on_done == nullptr) return;
+    if (status == NVE_MOD_OK_NONE) {
+      static constexpr uint8_t kNone = 0u;
+      invoke_async_done(entry.on_done, entry.done_ctx, request_id, NVE_MOD_OK, {&kNone, 1u});
+      return;
+    }
+    if (status < 0) {
+      const std::span<const uint8_t> sp =
+          valid_slice(ptr, len) && len > 0u ? std::span<const uint8_t>(ptr, len) : std::span<const uint8_t>{};
+      invoke_async_done(entry.on_done, entry.done_ctx, request_id, status, sp);
+      return;
+    }
+    if (!valid_slice(ptr, len)) {
+      invoke_async_done(entry.on_done, entry.done_ctx, request_id, NVE_MOD_CODEC, {});
+      return;
+    }
+    try {
+      std::vector<uint8_t> framed(1u + len);
+      framed[0] = 1u;
+      if (len > 0u) std::memcpy(framed.data() + 1u, ptr, len);
+      invoke_async_done(entry.on_done, entry.done_ctx, request_id, NVE_MOD_OK, framed);
+    } catch (...) {
+      invoke_async_done(entry.on_done, entry.done_ctx, request_id, NVE_MOD_INTERNAL_ERROR, {});
+    }
+  }
+
+ private:
+  struct Entry {
+    NveAsyncBytesDone on_done = nullptr;
+    void* done_ctx = nullptr;
+  };
+  std::mutex mu_;
+  std::unordered_map<uint64_t, Entry> entries_;
+};
+
 }  // namespace nve::host

@@ -576,6 +576,9 @@ void test_scene_reader_and_session_mock() {
     int host_completes = 0;
     int host_pushes = 0;
     int host_channels = 0;
+    int direct_reg = 0;
+    int direct_unreg = 0;
+    int direct_emits = 0;
     bool corrupt_view = false;
     NveSceneView view{};
   };
@@ -703,6 +706,26 @@ void test_scene_reader_and_session_mock() {
   };
   mock_api.publish_host_channel = [](NveRuntimeHandle, uint32_t, uint32_t, NveBufferSlice) -> int32_t {
     ++g_mock->host_channels;
+    return NVE_RUNTIME_OK;
+  };
+  mock_api.register_host_ops = [](NveInterfaceId, uint64_t, const void*, size_t) -> int32_t {
+    ++g_mock->direct_reg;
+    return NVE_MOD_OK;
+  };
+  mock_api.unregister_host_ops = [](NveInterfaceId, uint64_t, const void*) -> uint32_t {
+    ++g_mock->direct_unreg;
+    return 1u;
+  };
+  mock_api.get_host_ops = [](NveInterfaceId, uint64_t, size_t) -> const void* { return nullptr; };
+  mock_api.direct_async_done = [](void*, uint64_t, int32_t, const uint8_t*, size_t) {};
+  mock_api.direct_event_emit = [](void*, NveSurfaceToken, NveHostServiceId, uint32_t, uint32_t, const uint8_t*,
+                                  size_t) -> int32_t {
+    ++g_mock->direct_emits;
+    return NVE_MOD_OK;
+  };
+  mock_api.direct_surface_token = [](NveRuntimeHandle, NveSurfaceToken* out) -> int32_t {
+    if (out == nullptr) return NVE_RUNTIME_INVALID_ARG;
+    *out = NveSurfaceToken{1u, 7u};
     return NVE_RUNTIME_OK;
   };
 

@@ -1,0 +1,4 @@
+module HapticsHybridAbi [system] {
+  header "nve/haptics/HapticsHybridAbi.generated.h"
+  export *
+}

@@ -64,7 +64,13 @@ final class RuntimeApi {
         setHostCallbacks = vtable.ref.setHostCallbacks.asFunction(),
         completeHostRequest = vtable.ref.completeHostRequest.asFunction(),
         pushHostEvent = vtable.ref.pushHostEvent.asFunction(),
-        publishHostChannel = vtable.ref.publishHostChannel.asFunction();
+        publishHostChannel = vtable.ref.publishHostChannel.asFunction(),
+        registerHostOps = vtable.ref.registerHostOps.asFunction(),
+        unregisterHostOps = vtable.ref.unregisterHostOps.asFunction(),
+        getHostOps = vtable.ref.getHostOps.asFunction(),
+        directAsyncDone = vtable.ref.directAsyncDone.asFunction(),
+        directEventEmit = vtable.ref.directEventEmit.asFunction(),
+        directSurfaceToken = vtable.ref.directSurfaceToken.asFunction();
 
   /// Resolves `nve_runtime_get_interface` from [library] and validates the returned vtable.
   ///
@@ -151,6 +157,12 @@ final class RuntimeApi {
   final NveRuntimeCompleteHostRequestDart completeHostRequest;
   final NveRuntimePushHostEventDart pushHostEvent;
   final NveRuntimePublishHostChannelDart publishHostChannel;
+  final NveRuntimeRegisterHostOpsDart registerHostOps;
+  final NveRuntimeUnregisterHostOpsDart unregisterHostOps;
+  final NveRuntimeGetHostOpsDart getHostOps;
+  final NveRuntimeDirectAsyncDoneDart directAsyncDone;
+  final NveRuntimeDirectEventEmitDart directEventEmit;
+  final NveRuntimeDirectSurfaceTokenDart directSurfaceToken;
 
   /// Thread-local diagnostic text of the last failing call on this thread (`''` when none).
   String lastError() {

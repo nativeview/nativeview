@@ -1,4 +1,4 @@
-// Per-surface JNI state of `dev.nve.host.NativeRuntime` over `libnve_runtime` (ABI v7).
+// Per-surface JNI state of `dev.nve.host.NativeRuntime` over `libnve_runtime` (ABI v8).
 #pragma once
 
 #include <jni.h>

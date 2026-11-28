@@ -11,8 +11,10 @@ mod async_guard;
 mod bridges;
 mod direct;
 mod direct_async;
+mod owned_ops;
 mod protocol;
 mod registry;
+mod wire_bridge;
 
 use core::any::Any;
 use core::cell::{Cell, UnsafeCell};
@@ -40,13 +42,15 @@ pub use direct::{
     DirectOpsHeader, NveAsyncBytesDone, NveBytesSink, NveDirectAllocAsyncFn,
     NveDirectCancelAsyncFn, NveDirectCancelFn, NveDirectEventSink, NveDirectEventSinkFn,
     NveDirectGetHostOpsFn, NveDirectHostApi, NveDirectHostEnv, NveDirectRegisterOpsFn,
-    NveDirectUnregisterOpsFn, NveDirectWakeFn, NveModStatus, NVE_DIRECT_ABI_VERSION,
-    NVE_DIRECT_EVENT_FLAG_RETAINED, NVE_IFACE_DIRECT_HOST,
+    NveDirectRegisterWireBridgeFn, NveDirectUnregisterOpsFn, NveDirectWakeFn,
+    NveDirectWireBridgeFn, NveModStatus, NVE_DIRECT_ABI_VERSION, NVE_DIRECT_EVENT_FLAG_RETAINED,
+    NVE_IFACE_DIRECT_HOST,
 };
 pub use direct_async::{
     direct_static_async_done, DirectAsyncSender, DirectAsyncStartScope, DirectStaticAsyncHub,
     StaticAsyncCallback,
 };
+pub use owned_ops::OwnedHostOps;
 pub use protocol::{
     decode_async_opt_payload, decode_async_payload, direct_bool_arg, direct_bytes_arg,
     direct_call_bytes_sink, direct_call_opt_bytes_sink, direct_call_opt_string_err_bytes_sink,
@@ -55,7 +59,11 @@ pub use protocol::{
 };
 pub use registry::{
     get_direct_host_ops, register_direct_host_ops, DirectHostRegistry, HostOpsKeepAlive,
-    HostOpsLease, OwnedHostOps,
+    HostOpsLease,
+};
+pub use wire_bridge::{
+    current_wire_call_id, register_direct_wire_bridge, wire_option_async_done_trampoline,
+    DirectWireBridgeRegistry,
 };
 
 /// Reload-safe 8-byte C-ABI POD token binding a [`SurfaceId`] to its monotonic `reload_gen`.

@@ -16,6 +16,7 @@ mod direct_c_emitter;
 mod direct_codec;
 mod direct_cpp_emitter;
 mod direct_cpp_host;
+mod direct_cpp_wire_bridge;
 mod type_helpers;
 
 // The JNI glue includes the C++ client, so it reuses its codec emitters.

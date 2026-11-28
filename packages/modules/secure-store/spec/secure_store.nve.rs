@@ -1,6 +1,6 @@
 #![nve_hybrid_namespace(name = "secure_store")]
 
-/// OS Keychain / Credential Manager host capability (`SERVICE_SECURE_STORE = 0x0012`).
+/// OS Keychain / Credential Manager host capability (`interface_id = 0x0012`).
 #[nve_hybrid_module(
     name = "SecureStore",
     binding = "direct",

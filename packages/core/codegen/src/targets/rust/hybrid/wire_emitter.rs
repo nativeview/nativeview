@@ -100,6 +100,9 @@ fn emit_module_wire_bindings(
             for method in &async_methods {
                 emit_wire_client_async_method(out, "        ", m, method, false, spec);
             }
+            writeln!(out, "        fn cancel(&self, request_id: u64) {{");
+            writeln!(out, "            self.transport.cancel_async(request_id);");
+            writeln!(out, "        }}");
             writeln!(out, "    }}");
             writeln!(out);
         }
@@ -219,19 +222,22 @@ fn emit_wire_client_async_method(
         format!("_nve_r.and_then(|_nve_reply| {{ {reply_decode} }}).map_err(|_nve_te| {map_e})")
     };
     let send_call = format!(
-        "{{ if let ::core::option::Option::Some(_nve_done) = _nve_on_done.take() {{ let _nve_cb: nve_abi::codec::TransportDoneFn = ::std::boxed::Box::new(move |_nve_r| {{ let _nve_v = {map_cb_err}; _nve_done(_nve_v); }}); self.transport.call_async({svc}, {mid}, _nve_req_buf, _nve_cb); }} {RESULT}::<(), nve_abi::codec::TransportError>::Ok(()) }}"
+        "{{ let mut _nve_cid = ::core::option::Option::None; if let ::core::option::Option::Some(_nve_done) = _nve_on_done.take() {{ let _nve_cb: nve_abi::codec::TransportDoneFn = ::std::boxed::Box::new(move |_nve_r| {{ let _nve_v = {map_cb_err}; _nve_done(_nve_v); }}); _nve_cid = self.transport.call_async_cancellable({svc}, {mid}, _nve_req_buf, _nve_cb); }} {RESULT}::<::core::option::Option<u64>, nve_abi::codec::TransportError>::Ok(_nve_cid) }}"
     );
     emit_encode_params_into(out, "            ", &method.params, &req_shape, spec, &send_call, "_nve_send");
-    writeln!(out, "            if let {RESULT}::Err(_nve_te) = _nve_send {{");
-    writeln!(out, "                if let ::core::option::Option::Some(_nve_done) = _nve_on_done.take() {{");
+    writeln!(out, "            match _nve_send {{");
+    writeln!(out, "                {RESULT}::Ok(_nve_cid) => _nve_cid,");
+    writeln!(out, "                {RESULT}::Err(_nve_te) => {{");
+    writeln!(out, "                    if let ::core::option::Option::Some(_nve_done) = _nve_on_done.take() {{");
     if for_rust_impl && ret.err == DirectErrKind::None {
-        writeln!(out, "                    _nve_done({RESULT}::Err(_nve_te));");
+        writeln!(out, "                        _nve_done({RESULT}::Err(_nve_te));");
     } else {
-        writeln!(out, "                    _nve_done({RESULT}::Err({map_e}));");
+        writeln!(out, "                        _nve_done({RESULT}::Err({map_e}));");
     }
+    writeln!(out, "                    }}");
+    writeln!(out, "                    ::core::option::Option::None");
     writeln!(out, "                }}");
     writeln!(out, "            }}");
-    writeln!(out, "            ::core::option::Option::None");
     writeln!(out, "        }}");
 }
 
@@ -481,6 +487,17 @@ fn emit_dispatch_req_decode(
     shape: &WirePayloadShape,
     spec: &HybridFileSpec,
 ) -> Vec<String> {
+    emit_dispatch_req_decode_with_prefix(out, indent, params, shape, spec, "super::")
+}
+
+pub(super) fn emit_dispatch_req_decode_with_prefix(
+    out: &mut CodeWriter,
+    indent: &str,
+    params: &[HybridParamSpec],
+    shape: &WirePayloadShape,
+    spec: &HybridFileSpec,
+    type_prefix: &str,
+) -> Vec<String> {
     match shape {
         WirePayloadShape::Empty => {
             writeln!(out, "{indent}if !req.is_empty() {{ return {RESULT}::Err(nve_abi::codec::TransportError::Codec(nve_abi::codec::CodecError::TrailingBytes(req.len()))); }}");
@@ -506,7 +523,7 @@ fn emit_dispatch_req_decode(
             for (idx, p) in params.iter().enumerate() {
                 let v = format!("_nve_a{idx}");
                 // Zero-copy borrowed `&str`/`&[u8]` straight into backend trait!
-                let dec = wire_decode_super_expr("_nve_r", &p.ty, spec, true);
+                let dec = wire_decode_expr_with_prefix("_nve_r", &p.ty, spec, true, type_prefix);
                 writeln!(out, "{indent}let {v} = {dec};");
                 names.push(v);
             }

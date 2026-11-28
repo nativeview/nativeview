@@ -112,6 +112,23 @@ pub trait ByteTransport: Send + Sync {
         req: &[u8],
         on_done: TransportDoneFn,
     );
+
+    /// Initiates an asynchronous invocation and optionally returns a transport-scoped cancellation
+    /// handle that may later be passed to [`Self::cancel_async`].
+    fn call_async_cancellable(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        req: &[u8],
+        on_done: TransportDoneFn,
+    ) -> Option<u64> {
+        self.call_async(service_id, method_id, req, on_done);
+        None
+    }
+
+    /// Best-effort cancellation of an in-flight asynchronous call started by
+    /// [`Self::call_async_cancellable`].
+    fn cancel_async(&self, _call_id: u64) {}
 }
 
 impl<T: ByteTransport + ?Sized> ByteTransport for &T {
@@ -129,6 +146,22 @@ impl<T: ByteTransport + ?Sized> ByteTransport for &T {
     #[inline]
     fn call_async(&self, service_id: u32, method_id: u32, req: &[u8], on_done: TransportDoneFn) {
         (**self).call_async(service_id, method_id, req, on_done);
+    }
+
+    #[inline]
+    fn call_async_cancellable(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        req: &[u8],
+        on_done: TransportDoneFn,
+    ) -> Option<u64> {
+        (**self).call_async_cancellable(service_id, method_id, req, on_done)
+    }
+
+    #[inline]
+    fn cancel_async(&self, call_id: u64) {
+        (**self).cancel_async(call_id);
     }
 }
 
@@ -148,6 +181,22 @@ impl<T: ByteTransport + ?Sized> ByteTransport for Box<T> {
     fn call_async(&self, service_id: u32, method_id: u32, req: &[u8], on_done: TransportDoneFn) {
         (**self).call_async(service_id, method_id, req, on_done);
     }
+
+    #[inline]
+    fn call_async_cancellable(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        req: &[u8],
+        on_done: TransportDoneFn,
+    ) -> Option<u64> {
+        (**self).call_async_cancellable(service_id, method_id, req, on_done)
+    }
+
+    #[inline]
+    fn cancel_async(&self, call_id: u64) {
+        (**self).cancel_async(call_id);
+    }
 }
 
 impl<T: ByteTransport + ?Sized> ByteTransport for Arc<T> {
@@ -165,6 +214,22 @@ impl<T: ByteTransport + ?Sized> ByteTransport for Arc<T> {
     #[inline]
     fn call_async(&self, service_id: u32, method_id: u32, req: &[u8], on_done: TransportDoneFn) {
         (**self).call_async(service_id, method_id, req, on_done);
+    }
+
+    #[inline]
+    fn call_async_cancellable(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        req: &[u8],
+        on_done: TransportDoneFn,
+    ) -> Option<u64> {
+        (**self).call_async_cancellable(service_id, method_id, req, on_done)
+    }
+
+    #[inline]
+    fn cancel_async(&self, call_id: u64) {
+        (**self).cancel_async(call_id);
     }
 }
 

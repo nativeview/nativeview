@@ -1,6 +1,6 @@
 #![nve_hybrid_namespace(name = "linking")]
 
-/// External URL opening & incoming deep-link host capability (`SERVICE_LINKING = 0x0013`).
+/// External URL opening & incoming deep-link host capability (`interface_id = 0x0013`).
 #[nve_hybrid_module(
     name = "Linking",
     binding = "direct",

@@ -481,6 +481,27 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         }
     }
 
+    /**
+     * Reads the active attached app's Direct-FFI {@code (surface_id, reload_gen)} token into
+     * {@code outToken[0..2)} ({@code [0, 0]} when detached).
+     */
+    public int directSurfaceToken(int[] outToken) {
+        synchronized (handleLock) {
+            final long h = handle;
+            return h == 0L ? NveRuntimeAbi.STATUS_INVALID_ARG
+                    : NativeRuntime.directSurfaceToken(h, outToken);
+        }
+    }
+
+    /** Cross-thread safe: emits a Direct-FFI push event into {@code DirectEventHub}. */
+    public int directEventEmit(int surfaceId, int reloadGen, int serviceId, int eventId, int flags, byte[] payload) {
+        synchronized (handleLock) {
+            final long h = handle;
+            return h == 0L ? NveRuntimeAbi.STATUS_INVALID_ARG
+                    : NativeRuntime.directEventEmit(h, surfaceId, reloadGen, serviceId, eventId, flags, payload);
+        }
+    }
+
     private void drainEmittedIfListening() {
         final EmittedEventConsumer listener = emittedEventConsumer;
         if (listener == null || emittedUnsupported || handle == 0L || inFrame || closeAfterFrame) return;

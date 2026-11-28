@@ -388,6 +388,28 @@ class HostSession {
     return runtime_.publish_host_channel(channel_id, flags, payload);
   }
 
+  /// Registers a `NveMod<Name>HostOps` table in the non-reloaded direct host registry.
+  [[nodiscard]] int32_t register_host_ops(NveInterfaceId interface_id, uint64_t schema_hash,
+                                          const void* ops, size_t ops_size) const noexcept {
+    return runtime_.register_host_ops(interface_id, schema_hash, ops, ops_size);
+  }
+
+  /// Unregisters a previously registered `NveMod<Name>HostOps` table.
+  [[nodiscard]] bool unregister_host_ops(NveInterfaceId interface_id, uint64_t schema_hash,
+                                         const void* ops) const noexcept {
+    return runtime_.unregister_host_ops(interface_id, schema_hash, ops);
+  }
+
+  /// Non-reloaded direct-FFI push-event sink for generated `HostRegistration::push*` helpers.
+  [[nodiscard]] NveDirectEventSink direct_event_sink() const noexcept { return runtime_.direct_event_sink(); }
+
+  /// Active attached app's `(surface_id, reload_gen)` token (`{0, 0}` if detached).
+  [[nodiscard]] NveSurfaceToken direct_surface_token() const noexcept {
+    NveSurfaceToken tok{0u, 0u};
+    (void)runtime_.direct_surface_token(&tok);
+    return tok;
+  }
+
  private:
   HostSession(RuntimeSession rt, uint32_t surface_id) : runtime_(std::move(rt)) { events_.surface_id = surface_id; }
 

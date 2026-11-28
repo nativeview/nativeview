@@ -15,6 +15,7 @@ use super::direct_c_emitter::push_c11_direct_params;
 use super::direct_cpp_emitter::{
     c11_pod_type, cpp_direct_async_sig, cpp_from_c11_scalar, cpp_to_c11_scalar,
 };
+use super::direct_cpp_wire_bridge::emit_cpp_wire_to_direct_method;
 use super::direct_codec::{emit_cpp_wire_read, emit_cpp_wire_write};
 use super::type_helpers::{cpp_owned_type, cpp_param_type};
 
@@ -75,11 +76,17 @@ pub(super) fn emit_cpp_direct_host(
     writeln!(out, "  {pascal}HostRegistration& operator=({pascal}HostRegistration&&) = delete;");
     writeln!(out, "  ~{pascal}HostRegistration() noexcept {{ unregister(); }}");
     writeln!(out, "  const {ops}* ops() const noexcept {{ return &ops_; }}");
-    writeln!(out, "  int32_t register_with(NveDirectRegisterOpsFn reg_fn, NveDirectUnregisterOpsFn unreg_fn = nullptr) noexcept {{");
+    writeln!(out, "  int32_t register_with(NveDirectRegisterOpsFn reg_fn, NveDirectUnregisterOpsFn unreg_fn = nullptr, NveDirectRegisterWireBridgeFn wire_reg_fn = nullptr) noexcept {{");
     writeln!(out, "    const int32_t rc = nve_mod_{snake}_register(reg_fn, &ops_);");
-    writeln!(out, "    if (rc >= 0) {{ unreg_fn_ = unreg_fn; registered_ = true; }}");
+    if m.emit_wire {
+        writeln!(out, "    if (rc >= 0) {{ unreg_fn_ = unreg_fn; registered_ = true; if (wire_reg_fn != nullptr) {{ (void)wire_reg_fn({svc_const}, {hash_const}, &wire_to_direct_{snake}); }} }}");
+    } else {
+        writeln!(out, "    (void)wire_reg_fn;");
+        writeln!(out, "    if (rc >= 0) {{ unreg_fn_ = unreg_fn; registered_ = true; }}");
+    }
     writeln!(out, "    return rc;");
     writeln!(out, "  }}");
+    emit_cpp_wire_to_direct_method(out, m, spec);
     writeln!(out, "  void unregister() noexcept {{");
     writeln!(out, "    if (registered_ && unreg_fn_) {{ (void)nve_mod_{snake}_unregister(unreg_fn_, &ops_); }}");
     writeln!(out, "    registered_ = false;");

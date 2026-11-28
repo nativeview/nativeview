@@ -1,0 +1,185 @@
+//! RAII owner of a heap-pinned, reference-counted Rust `NveMod<Name>HostOps` table
+//! ([`OwnedHostOps`]) shared between [`DirectHostRegistry`] and generated `box_<snake>_host_ops`.
+
+use core::ffi::c_void;
+use core::mem::{align_of, size_of};
+use core::ptr::NonNull;
+use core::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use super::direct::{DirectOpsHeader, NveModStatus};
+use super::registry::{DirectHostRegistry, HostOpsKeepAlive, HostOpsLease};
+use crate::id::InterfaceId;
+
+pub(super) struct OwnedOpsPin {
+    pub(super) ops: *const c_void,
+    pub(super) host_ctx: *mut c_void,
+    pub(super) drop_all: unsafe fn(*const c_void, *mut c_void),
+}
+
+// SAFETY: `OwnedHostOps::new` guarantees `ops` is an immutable `Send + Sync` C fn-pointer table
+// and `host_ctx` is a `Send + Sync` erased context released once by `drop_all`.
+unsafe impl Send for OwnedOpsPin {}
+// SAFETY: Shared references never mutate `ops` or `host_ctx`; `drop_all` runs only when the final
+// `Arc<OwnedOpsPin>` drops.
+unsafe impl Sync for OwnedOpsPin {}
+
+impl Drop for OwnedOpsPin {
+    fn drop(&mut self) {
+        // SAFETY: `OwnedHostOps::new` guarantees `drop_all` frees `ops` and `host_ctx` once after
+        // all `Arc<OwnedOpsPin>` clones have been dropped.
+        unsafe { (self.drop_all)(self.ops, self.host_ctx) };
+    }
+}
+
+/// RAII owner of a heap-pinned, reference-counted `NveMod<Name>HostOps` table wrapping a Rust
+/// `Arc<B>` backend (emitted by generated `box_<snake>_host_ops` for `impl = "host"` modules).
+///
+/// Dropping `OwnedHostOps<T>` unregisters the table from [`DirectHostRegistry::global`], while any
+/// live [`HostOpsLease<T>`] or [`HostOpsKeepAlive`] keeps both the ops table and `host_ctx` valid
+/// until the final lease drops (guaranteeing zero UAF in safe Rust).
+pub struct OwnedHostOps<T> {
+    pub(super) ops: NonNull<T>,
+    pub(super) interface_id: InterfaceId,
+    pub(super) schema_hash: u64,
+    pub(super) pin: Arc<OwnedOpsPin>,
+    registered_global: AtomicBool,
+}
+
+// SAFETY: `OwnedHostOps<T>` owns a refcounted immutable `T` ops table and a `Send + Sync` context.
+unsafe impl<T: Send> Send for OwnedHostOps<T> {}
+// SAFETY: Shared references only expose `&T` / `*const T`, `HostOpsKeepAlive`, and atomic state.
+unsafe impl<T: Sync> Sync for OwnedHostOps<T> {}
+
+impl<T> OwnedHostOps<T> {
+    /// Wraps a freshly constructed `ops` table and its owned erased `host_ctx` (freed by
+    /// `drop_ctx` once the final [`OwnedHostOps`] / [`HostOpsKeepAlive`] drops).
+    ///
+    /// # Safety
+    /// - `T` must start with a valid [`DirectOpsHeader`] at offset 0 (`size_of::<T>() >= 24`,
+    ///   `align_of::<T>() >= align_of::<DirectOpsHeader>()`).
+    /// - `drop_ctx(host_ctx)` must safely release `host_ctx` exactly once when invoked.
+    pub unsafe fn new(
+        ops: T,
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        host_ctx: *mut c_void,
+        drop_ctx: unsafe fn(*mut c_void),
+    ) -> Self {
+        const {
+            assert!(size_of::<T>() >= size_of::<DirectOpsHeader>());
+            assert!(align_of::<T>() >= align_of::<DirectOpsHeader>());
+        }
+        // Store the boxed `ops` alongside `(host_ctx, drop_ctx)` inside one `#[repr(C)]`
+        // allocation so `ops` is at offset 0 and freed once when the final `Arc<OwnedOpsPin>` drops.
+        #[repr(C)]
+        struct ReprCOpsAndCtx<T> {
+            ops: T,
+            host_ctx: *mut c_void,
+            drop_ctx: unsafe fn(*mut c_void),
+        }
+        unsafe fn drop_repr_c<T>(ops_ptr: *const c_void, _ctx: *mut c_void) {
+            // SAFETY: `ops` is field 0 of `#[repr(C)] ReprCOpsAndCtx<T>`, so `ops_ptr` is the
+            // exact allocation base returned by `Box::into_raw`.
+            let container =
+                unsafe { Box::from_raw(ops_ptr.cast_mut().cast::<ReprCOpsAndCtx<T>>()) };
+            let ctx = container.host_ctx;
+            let drop_ctx = container.drop_ctx;
+            drop(container);
+            if !ctx.is_null() {
+                // SAFETY: Caller contract of `OwnedHostOps::new`.
+                unsafe { drop_ctx(ctx) };
+            }
+        }
+        let raw_box = Box::into_raw(Box::new(ReprCOpsAndCtx {
+            ops,
+            host_ctx,
+            drop_ctx,
+        }));
+        let ops_ptr = raw_box.cast::<T>();
+        // SAFETY: `Box::into_raw` is always non-null.
+        let ops = unsafe { NonNull::new_unchecked(ops_ptr) };
+        let pin = Arc::new(OwnedOpsPin {
+            ops: ops_ptr.cast::<c_void>(),
+            host_ctx,
+            drop_all: drop_repr_c::<T>,
+        });
+        Self {
+            ops,
+            interface_id,
+            schema_hash,
+            pin,
+            registered_global: AtomicBool::new(false),
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn ops(&self) -> &T {
+        // SAFETY: Pinned for the lifetime of `self.pin`.
+        unsafe { self.ops.as_ref() }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn as_ptr(&self) -> *const T {
+        self.ops.as_ptr()
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn keep_alive(&self) -> HostOpsKeepAlive {
+        HostOpsKeepAlive::from_owned_pin(Arc::clone(&self.pin))
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn lease(&self) -> HostOpsLease<T> {
+        HostOpsLease::new(self.ops, self.keep_alive())
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn interface_id(&self) -> InterfaceId {
+        self.interface_id
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn schema_hash(&self) -> u64 {
+        self.schema_hash
+    }
+
+    /// Safely registers this ops table in [`DirectHostRegistry::global`] (auto-unregistered on drop).
+    pub fn register_global(&self) -> NveModStatus {
+        let status = DirectHostRegistry::global().register_owned(self);
+        if status.is_ok() {
+            self.registered_global.store(true, Ordering::Release);
+        }
+        status
+    }
+
+    /// Unregisters this ops table from [`DirectHostRegistry::global`] early.
+    pub fn unregister_global(&self) {
+        if self.registered_global.swap(false, Ordering::AcqRel) {
+            DirectHostRegistry::global().unregister(
+                self.interface_id,
+                self.schema_hash,
+                self.ops.as_ptr().cast::<c_void>(),
+            );
+        }
+    }
+}
+
+impl<T> AsRef<T> for OwnedHostOps<T> {
+    #[inline]
+    fn as_ref(&self) -> &T {
+        self.ops()
+    }
+}
+
+impl<T> Drop for OwnedHostOps<T> {
+    fn drop(&mut self) {
+        self.unregister_global();
+    }
+}

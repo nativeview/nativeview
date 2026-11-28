@@ -34,6 +34,18 @@ function(nve_ensure_abi_codegen)
     "${_nve_repo_root}/packages/modules/video/cxx/include/nve/video/nve_video_tables.generated.h"
     "${_nve_repo_root}/packages/modules/webview/cxx/include/nve/webview/nve_webview_tables.generated.h"
     "${_nve_repo_root}/packages/modules/camera/cxx/include/nve/camera/nve_camera_tables.generated.h"
+    "${_nve_repo_root}/packages/modules/clipboard/cxx/include/nve/clipboard/ClipboardHybridAbi.generated.h"
+    "${_nve_repo_root}/packages/modules/clipboard/cxx/include/nve/clipboard/ClipboardHybridSpec.generated.hpp"
+    "${_nve_repo_root}/packages/modules/filesystem/cxx/include/nve/filesystem/FilesystemHybridAbi.generated.h"
+    "${_nve_repo_root}/packages/modules/filesystem/cxx/include/nve/filesystem/FilesystemHybridSpec.generated.hpp"
+    "${_nve_repo_root}/packages/modules/secure-store/cxx/include/nve/secure_store/SecureStoreHybridAbi.generated.h"
+    "${_nve_repo_root}/packages/modules/secure-store/cxx/include/nve/secure_store/SecureStoreHybridSpec.generated.hpp"
+    "${_nve_repo_root}/packages/modules/linking/cxx/include/nve/linking/LinkingHybridAbi.generated.h"
+    "${_nve_repo_root}/packages/modules/linking/cxx/include/nve/linking/LinkingHybridSpec.generated.hpp"
+    "${_nve_repo_root}/packages/modules/system-env/cxx/include/nve/system_env/SystemEnvHybridAbi.generated.h"
+    "${_nve_repo_root}/packages/modules/system-env/cxx/include/nve/system_env/SystemEnvHybridSpec.generated.hpp"
+    "${_nve_repo_root}/packages/modules/haptics/cxx/include/nve/haptics/HapticsHybridAbi.generated.h"
+    "${_nve_repo_root}/packages/modules/haptics/cxx/include/nve/haptics/HapticsHybridSpec.generated.hpp"
   )
   # `codegen abi` leaves unchanged files untouched, so freshness is judged against this stamp,
   # written after every successful run, never against the outputs' timestamps.
@@ -67,6 +79,7 @@ function(nve_ensure_abi_codegen)
       "${_nve_repo_root}/packages/modules/video/src/*.rs"
       "${_nve_repo_root}/packages/modules/webview/src/*.rs"
       "${_nve_repo_root}/packages/modules/camera/src/*.rs"
+      "${_nve_repo_root}/packages/modules/*/spec/*.nve.rs"
       "${_nve_repo_root}/packages/core/codegen/src/*.rs"
       "${_nve_repo_root}/packages/core/codegen/templates/*"
       "${_nve_repo_root}/packages/tools/cli/src/codegen.rs"

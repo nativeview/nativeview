@@ -235,6 +235,13 @@ void test_live_runtime_session() {
   }
 #endif
 
+  // ABI v8 direct-FFI slots: surface token starts at {0, 0} when no app is attached, and event sink is live.
+  NveSurfaceToken tok{99u, 99u};
+  CHECK(session.direct_surface_token(&tok) == NVE_RUNTIME_OK);
+  CHECK(tok.surface_id == 0u && tok.reload_gen == 0u);
+  CHECK(session.direct_event_sink().emit_fn != nullptr);
+  CHECK(session.get_host_ops(0xDEAD'BEEFu, 0u, 24u) == nullptr);
+
   // Explicit reset destroys cleanly; second reset is a no-op.
   session.reset();
   CHECK(!session.valid());

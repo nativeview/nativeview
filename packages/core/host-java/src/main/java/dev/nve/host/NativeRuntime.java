@@ -289,4 +289,17 @@ public final class NativeRuntime {
 
     /** Enqueues an inbound host channel message from ANY thread using a heap {@code byte[]} ({@code null} = empty). */
     public static native int publishHostChannel(long handle, int channelId, int flags, byte[] payload);
+
+    /**
+     * Reads the active attached app's Direct-FFI {@code (surface_id, reload_gen)} token into
+     * {@code outToken[0..2)} ({@code [0, 0]} when no app is attached).
+     */
+    public static native int directSurfaceToken(long handle, int[] outToken);
+
+    /**
+     * Emits a Direct-FFI typed push event into {@code DirectEventHub} from ANY thread
+     * ({@code surfaceId == 0} broadcasts; {@code payload == null} emits empty payload).
+     */
+    public static native int directEventEmit(
+            long handle, int surfaceId, int reloadGen, int serviceId, int eventId, int flags, byte[] payload);
 }

@@ -174,6 +174,115 @@ fn module_table_headers() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen
     ])
 }
 
+/// Declarative Direct-First `.nve.rs` capability specs registered with `nve codegen abi`.
+///
+/// Parsed directly from disk via `nve_codegen::parse_hybrid_rust_spec_file` (zero Cargo coupling
+/// from `nve-cli` or `packages/core/*` to optional module crates for ABI codegen).
+pub(crate) struct DirectSpecTarget {
+    pub(crate) spec_rel: &'static str,
+    pub(crate) cap_dir: &'static str,
+    pub(crate) stem: &'static str,
+    pub(crate) swift_target: &'static str,
+}
+
+pub(crate) const BUILTIN_DIRECT_SPECS: &[DirectSpecTarget] = &[
+    DirectSpecTarget {
+        spec_rel: "packages/modules/clipboard/spec/clipboard.nve.rs",
+        cap_dir: "clipboard",
+        stem: "clipboard",
+        swift_target: "NveClipboardApple",
+    },
+    DirectSpecTarget {
+        spec_rel: "packages/modules/filesystem/spec/filesystem.nve.rs",
+        cap_dir: "filesystem",
+        stem: "filesystem",
+        swift_target: "NveFilesystemApple",
+    },
+    DirectSpecTarget {
+        spec_rel: "packages/modules/secure-store/spec/secure_store.nve.rs",
+        cap_dir: "secure-store",
+        stem: "secure_store",
+        swift_target: "NveSecureStoreApple",
+    },
+    DirectSpecTarget {
+        spec_rel: "packages/modules/linking/spec/linking.nve.rs",
+        cap_dir: "linking",
+        stem: "linking",
+        swift_target: "NveLinkingApple",
+    },
+    DirectSpecTarget {
+        spec_rel: "packages/modules/system-env/spec/system_env.nve.rs",
+        cap_dir: "system-env",
+        stem: "system_env",
+        swift_target: "NveSystemEnvApple",
+    },
+    DirectSpecTarget {
+        spec_rel: "packages/modules/haptics/spec/haptics.nve.rs",
+        cap_dir: "haptics",
+        stem: "haptics",
+        swift_target: "NveHapticsApple",
+    },
+];
+
+fn direct_spec_host_files(out_root: &Path) -> Result<Vec<nve_codegen::GeneratedFile>, String> {
+    const HOST_TARGETS: &[HybridTarget] = &[
+        HybridTarget::Cpp,
+        HybridTarget::Swift,
+        HybridTarget::Kotlin,
+        HybridTarget::TypeScript,
+        HybridTarget::Dart,
+    ];
+    let fallback_repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut out = Vec::with_capacity(BUILTIN_DIRECT_SPECS.len() * 7);
+
+    for entry in BUILTIN_DIRECT_SPECS {
+        let local_spec = out_root.join(entry.spec_rel);
+        let spec_path = if local_spec.is_file() {
+            local_spec
+        } else {
+            fallback_repo_root.join(entry.spec_rel)
+        };
+        let spec = nve_codegen::parse_hybrid_rust_spec_file(&spec_path)
+            .map_err(|e| format!("direct spec parse failed for {}: {e}", spec_path.display()))?;
+        let bundles = nve_codegen::generate_hybrid_all(&spec, HOST_TARGETS)
+            .map_err(|e| format!("direct spec codegen failed for {}: {e}", spec_path.display()))?;
+
+        let mod_root = format!("packages/modules/{}", entry.cap_dir);
+        for bundle in bundles {
+            for file in bundle.files {
+                let relative_path = match bundle.target {
+                    HybridTarget::Cpp => {
+                        format!("{mod_root}/cxx/include/nve/{}/{}", entry.stem, file.relative_path)
+                    }
+                    HybridTarget::Swift => {
+                        format!("{mod_root}/apple/Sources/{}/{}", entry.swift_target, file.relative_path)
+                    }
+                    HybridTarget::Kotlin => {
+                        if file.relative_path.ends_with(".kt") {
+                            format!("{mod_root}/android/src/main/kotlin/dev/nve/hybrid/{}", file.relative_path)
+                        } else {
+                            format!("{mod_root}/android/jni/{}", file.relative_path)
+                        }
+                    }
+                    HybridTarget::TypeScript => {
+                        format!("{mod_root}/web/ts/{}", file.relative_path)
+                    }
+                    HybridTarget::Dart => {
+                        format!("{mod_root}/dart/lib/src/{}", file.relative_path)
+                    }
+                    HybridTarget::Rust => continue,
+                };
+                out.push(nve_codegen::GeneratedFile {
+                    relative_path,
+                    content: file.content,
+                });
+            }
+        }
+    }
+
+    Ok(out)
+}
+
 pub(crate) fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBuf>, String> {
     use nve_tables::tables::CORE_TABLE_DESCS;
     let mut files = nve_codegen::generate_all_abi_files(CORE_TABLE_DESCS)
@@ -187,6 +296,7 @@ pub(crate) fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBu
         nve_codegen::generate_flat_op_codec_files(&nve_canvas::DRAW_LIST_CODEC_DESC)
             .map_err(|e| format!("DrawList flat-op codec codegen failed: {e}"))?,
     );
+    files.extend(direct_spec_host_files(out_root)?);
     write_or_check_generated(&files, out_root, check, "cargo nve codegen abi")
 }
 
@@ -347,8 +457,15 @@ mod tests {
 
         assert!(run_codegen_abi(&tmp, true).is_err());
         let written = run_codegen_abi(&tmp, false).expect("write every host ABI file");
-        assert_eq!(written.len(), 34, "core + runtime + JNI frame ABI, 5 module C headers, Swift/Java module mirrors, DrawList flat-op codecs, XXH64 vectors");
+        assert_eq!(written.len(), 76, "34 core/runtime/JNI/table/codec/vector files + 6 direct specs * 7 host files");
         assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveModuleTables.generated.swift").exists());
+        assert!(tmp.join("packages/modules/clipboard/cxx/include/nve/clipboard/ClipboardHybridAbi.generated.h").exists());
+        assert!(tmp.join("packages/modules/clipboard/cxx/include/nve/clipboard/ClipboardHybridSpec.generated.hpp").exists());
+        assert!(tmp.join("packages/modules/clipboard/apple/Sources/NveClipboardApple/ClipboardHybridSpec.generated.swift").exists());
+        assert!(tmp.join("packages/modules/clipboard/android/src/main/kotlin/dev/nve/hybrid/ClipboardHybridSpec.generated.kt").exists());
+        assert!(tmp.join("packages/modules/clipboard/android/jni/ClipboardHybridJni.generated.cpp").exists());
+        assert!(tmp.join("packages/modules/clipboard/web/ts/clipboard_hybrid.generated.ts").exists());
+        assert!(tmp.join("packages/modules/clipboard/dart/lib/src/clipboard_hybrid.generated.dart").exists());
         assert!(run_codegen_abi(&tmp, true).is_ok());
 
         let target_file = tmp.join("packages/core/host-ts/src/generated/nve_abi.generated.ts");

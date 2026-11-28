@@ -19,7 +19,7 @@ pub struct FileFilter {
     pub extensions: Vec<String>,
 }
 
-/// Options for `FilesystemClient::pick_files`.
+/// Options for `DirectFilesystemClient::pick_files`.
 #[nve_hybrid_struct]
 pub struct FilePickerOptions {
     pub title: Option<String>,
@@ -29,7 +29,7 @@ pub struct FilePickerOptions {
     pub pick_directories: bool,
 }
 
-/// Options for `FilesystemClient::save_file`.
+/// Options for `DirectFilesystemClient::save_file`.
 #[nve_hybrid_struct]
 pub struct SaveFileOptions {
     pub title: Option<String>,
@@ -38,7 +38,7 @@ pub struct SaveFileOptions {
     pub filters: Vec<FileFilter>,
 }
 
-/// OS standard paths & file picker host capability (`SERVICE_FILESYSTEM = 0x0011`).
+/// OS standard paths & file picker host capability (`interface_id = 0x0011`).
 #[nve_hybrid_module(
     name = "Filesystem",
     binding = "direct",
@@ -48,8 +48,8 @@ pub struct SaveFileOptions {
 pub trait FilesystemSpec {
     /// Resolves a well-known platform directory path.
     fn standard_path(&self, kind: StandardPathKind) -> Result<String, NveModStatus>;
-    /// Opens a native file or directory picker dialog.
-    fn pick_files(&self, opts: FilePickerOptions) -> Result<Vec<String>, NveModStatus>;
-    /// Opens a native save-file dialog (`Ok(None)` when cancelled).
-    fn save_file(&self, opts: SaveFileOptions) -> Result<Option<String>, NveModStatus>;
+    /// Opens a native file or directory picker dialog asynchronously without blocking the UI loop.
+    async fn pick_files(&self, opts: FilePickerOptions) -> Result<Vec<String>, NveModStatus>;
+    /// Opens a native save-file dialog asynchronously (`Ok(None)` when cancelled).
+    async fn save_file(&self, opts: SaveFileOptions) -> Result<Option<String>, NveModStatus>;
 }

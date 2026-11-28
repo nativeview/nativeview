@@ -102,7 +102,8 @@ final class RuntimeSession {
   static final int _atBatch = _atBuffer + _align8(ffi.sizeOf<NveBufferSlice>());
   static final int _atConstraints = _atBatch + _align8(ffi.sizeOf<NveEventBatch>());
   static final int _atMeasure = _atConstraints + _align8(ffi.sizeOf<NveSizeConstraints>());
-  static final int _atU64 = _atMeasure + _align8(ffi.sizeOf<NveSurfaceMeasure>());
+  static final int _atSurfaceToken = _atMeasure + _align8(ffi.sizeOf<NveSurfaceMeasure>());
+  static final int _atU64 = _atSurfaceToken + _align8(ffi.sizeOf<NveSurfaceToken>());
   static final int _atF32 = _atU64 + 8;
   static final int _atU32 = _atF32 + 8;
   static final int _scratchBytes = _atU32 + 8;
@@ -115,6 +116,7 @@ final class RuntimeSession {
   late final ffi.Pointer<NveEventBatch> _batch = (_scratch + _atBatch).cast();
   late final ffi.Pointer<NveSizeConstraints> _constraints = (_scratch + _atConstraints).cast();
   late final ffi.Pointer<NveSurfaceMeasure> _measure = (_scratch + _atMeasure).cast();
+  late final ffi.Pointer<NveSurfaceToken> _surfaceToken = (_scratch + _atSurfaceToken).cast();
   late final ffi.Pointer<ffi.Uint64> _outU64 = (_scratch + _atU64).cast();
   late final ffi.Pointer<ffi.Float> _outF32 = (_scratch + _atF32).cast();
   late final ffi.Pointer<ffi.Uint32> _outU32 = (_scratch + _atU32).cast();
@@ -354,6 +356,48 @@ final class RuntimeSession {
         api.publishHostChannel(_live, channelId, flags, _borrow(payload ?? _emptyBytes)),
         'publish_host_channel',
       );
+
+  /// Registers a `NveMod<Name>HostOps` table in the non-reloaded global direct host registry.
+  int registerHostOps(int interfaceId, int schemaHash, ffi.Pointer<ffi.Void> ops, int opsSize) =>
+      api.registerHostOps(interfaceId, schemaHash, ops, opsSize);
+
+  /// Unregisters a previously registered `NveMod<Name>HostOps` table (drains active leases).
+  bool unregisterHostOps(int interfaceId, int schemaHash, ffi.Pointer<ffi.Void> ops) =>
+      api.unregisterHostOps(interfaceId, schemaHash, ops) != 0;
+
+  /// Looks up a registered `NveMod<Name>HostOps` pointer (`ffi.nullptr` when absent).
+  ffi.Pointer<ffi.Void> getHostOps(int interfaceId, int schemaHash, int expectedSize) =>
+      api.getHostOps(interfaceId, schemaHash, expectedSize);
+
+  /// Emits a Direct-FFI push event into `DirectEventHub` (pass `(0, 0)` target to broadcast).
+  int directEventEmit(
+    int targetSurfaceId,
+    int targetReloadGen,
+    int serviceId,
+    int eventId, {
+    int flags = 0,
+    Uint8List? payload,
+  }) {
+    final slice = _borrow(payload ?? _emptyBytes);
+    _surfaceToken.ref
+      ..surfaceId = targetSurfaceId
+      ..reloadGen = targetReloadGen;
+    return api.directEventEmit(
+      ffi.nullptr,
+      _surfaceToken.ref,
+      serviceId,
+      eventId,
+      flags,
+      slice.ptr,
+      slice.len,
+    );
+  }
+
+  /// Active attached app's `(surfaceId, reloadGen)` token (`(0, 0)` when detached).
+  (int surfaceId, int reloadGen) directSurfaceToken() {
+    api.check(api.directSurfaceToken(_live, _surfaceToken), 'direct_surface_token');
+    return (_surfaceToken.ref.surfaceId, _surfaceToken.ref.reloadGen);
+  }
 
   bool _found(int status, String what) {
     if (status == NveRuntimeStatus.notFound.code) {

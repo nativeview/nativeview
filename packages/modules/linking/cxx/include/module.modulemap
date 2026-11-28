@@ -1,0 +1,4 @@
+module LinkingHybridAbi [system] {
+  header "nve/linking/LinkingHybridAbi.generated.h"
+  export *
+}

@@ -447,6 +447,12 @@ static RUNTIME_API: NveRuntimeApi = NveRuntimeApi {
     complete_host_request: host::rt_complete_host_request,
     push_host_event: host::rt_push_host_event,
     publish_host_channel: host::rt_publish_host_channel,
+    register_host_ops: crate::direct::nve_runtime_register_host_ops,
+    unregister_host_ops: crate::direct::nve_runtime_unregister_host_ops,
+    get_host_ops: crate::direct::nve_runtime_get_host_ops,
+    direct_async_done: crate::direct::nve_runtime_direct_async_done,
+    direct_event_emit: crate::direct::nve_runtime_direct_event_emit,
+    direct_surface_token: host::rt_direct_surface_token,
 };
 
 /// Single exported C ABI entry point for `libnve_runtime`.

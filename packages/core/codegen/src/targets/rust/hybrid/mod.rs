@@ -14,6 +14,7 @@ mod direct_emitter;
 mod direct_host_box;
 mod direct_host_emitter;
 mod direct_wasm_emitter;
+mod direct_wire_bridge;
 mod type_map;
 mod types_emitter;
 mod view_emitter;

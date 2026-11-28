@@ -238,6 +238,9 @@ pub(super) fn emit_box_host_ops(
         writeln!(out, "        cancel: ::core::option::Option::Some(_nve_op_cancel::<B>),");
     }
     writeln!(out, "    }};");
+    if m.emit_wire {
+        writeln!(out, "    register_{snake}_wire_bridge();");
+    }
     writeln!(
         out,
         "    unsafe {{ nve_abi::OwnedHostOps::new(_nve_ops, nve_abi::InterfaceId({svc_const}.0), {hash_const}, _nve_ctx, _nve_drop_ctx::<B>) }}"

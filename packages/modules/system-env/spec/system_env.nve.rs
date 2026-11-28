@@ -56,7 +56,7 @@ pub struct LocaleSnapshot {
     pub timezone: String,
 }
 
-/// Live system theme & locale host capability (`SERVICE_SYSTEM_ENV = 0x0014`).
+/// Live system theme & locale host capability (`interface_id = 0x0014`).
 #[nve_hybrid_module(
     name = "SystemEnv",
     binding = "direct",

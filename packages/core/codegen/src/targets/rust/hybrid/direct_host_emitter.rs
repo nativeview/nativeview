@@ -15,6 +15,7 @@ use crate::writer::CodeWriter;
 
 use super::direct_common::push_rust_direct_c_params;
 use super::direct_host_box::emit_box_host_ops;
+use super::direct_wire_bridge::emit_wire_to_direct_bridge;
 use super::{emit_doc_comments, GENERATED_ALLOW_ATTR};
 use super::type_map::{RESULT, raw_c_type, raw_decode_expr, raw_encode_expr, rust_owned_type, rust_param_type};
 use super::wire_codec_gen::{ValAccess, emit_wire_encode_stmt, wire_decode_exact_expr};
@@ -30,6 +31,7 @@ pub(super) fn emit_direct_host_module(
     emit_host_ops_struct(out, m, !async_methods.is_empty(), spec);
     emit_direct_client(out, m, &sync_methods, &async_methods, spec);
     emit_box_host_ops(out, m, &sync_methods, &async_methods, spec);
+    emit_wire_to_direct_bridge(out, m, &sync_methods, &async_methods, spec);
 }
 
 fn emit_host_traits(

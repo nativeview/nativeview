@@ -3,6 +3,8 @@
 
 #[path = "c_abi_contracts/direct_app.rs"]
 mod direct_app;
+#[path = "c_abi_contracts/direct_v8.rs"]
+mod direct_v8;
 #[path = "c_abi_contracts/entry_points.rs"]
 mod entry_points;
 

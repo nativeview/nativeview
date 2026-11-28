@@ -1,6 +1,6 @@
 #![nve_hybrid_namespace(name = "clipboard")]
 
-/// OS clipboard host capability (`SERVICE_CLIPBOARD = 0x0010`).
+/// OS clipboard host capability (`interface_id = 0x0010`).
 #[nve_hybrid_module(
     name = "Clipboard",
     binding = "direct",
@@ -16,4 +16,7 @@ pub trait ClipboardSpec {
     fn has_text(&self) -> Result<bool, NveModStatus>;
     /// Clears the system clipboard contents.
     fn clear(&self) -> Result<(), NveModStatus>;
+    /// Asynchronously reads UTF-8 text from the system clipboard (`Ok(None)` when empty).
+    /// Native sync hosts complete inline via `on_done`; browsers bridge `navigator.clipboard.readText()`.
+    async fn read_text_async(&self) -> Result<Option<String>, NveModStatus>;
 }

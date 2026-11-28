@@ -428,4 +428,43 @@ JNIEXPORT jint JNICALL Java_dev_nve_host_NativeRuntime_measureSurface(JNIEnv* en
   return status_of(*s, st);
 }
 
+JNIEXPORT jint JNICALL Java_dev_nve_host_NativeRuntime_directSurfaceToken(JNIEnv* env, jclass, jlong handle,
+                                                                          jintArray out_token) {
+  const AndroidSurface* s = surface_of(handle);
+  if (s == nullptr || out_token == nullptr || env->GetArrayLength(out_token) < 2) {
+    return NVE_RUNTIME_INVALID_ARG;
+  }
+  NveSurfaceToken tok{0u, 0u};
+  const NveRuntimeStatus st = s->session.direct_surface_token(&tok);
+  if (st == NVE_RUNTIME_OK) {
+    const jint out[2] = {static_cast<jint>(tok.surface_id), static_cast<jint>(tok.reload_gen)};
+    env->SetIntArrayRegion(out_token, 0, 2, out);
+  }
+  return static_cast<jint>(st);
+}
+
+JNIEXPORT jint JNICALL Java_dev_nve_host_NativeRuntime_directEventEmit(JNIEnv* env, jclass, jlong handle,
+                                                                     jint surface_id, jint reload_gen, jint service_id,
+                                                                     jint event_id, jint flags, jbyteArray payload) {
+  const AndroidSurface* s = surface_of(handle);
+  if (s == nullptr) return NVE_MOD_INVALID_ARG;
+  const NveDirectEventSink sink = s->session.direct_event_sink();
+  if (sink.emit_fn == nullptr) return NVE_MOD_UNSUPPORTED;
+  const NveSurfaceToken target{static_cast<uint32_t>(surface_id), static_cast<uint32_t>(reload_gen)};
+  if (payload == nullptr) {
+    return sink.emit_fn(sink.sink_ctx, target, static_cast<NveHostServiceId>(service_id),
+                        static_cast<uint32_t>(event_id), static_cast<uint32_t>(flags), nullptr, 0u);
+  }
+  const jsize len = env->GetArrayLength(payload);
+  if (len <= 0) {
+    return sink.emit_fn(sink.sink_ctx, target, static_cast<NveHostServiceId>(service_id),
+                        static_cast<uint32_t>(event_id), static_cast<uint32_t>(flags), nullptr, 0u);
+  }
+  std::vector<uint8_t> bytes(static_cast<size_t>(len));
+  env->GetByteArrayRegion(payload, 0, len, reinterpret_cast<jbyte*>(bytes.data()));
+  if (clear_exception(env)) return NVE_MOD_INTERNAL_ERROR;
+  return sink.emit_fn(sink.sink_ctx, target, static_cast<NveHostServiceId>(service_id),
+                      static_cast<uint32_t>(event_id), static_cast<uint32_t>(flags), bytes.data(), bytes.size());
+}
+
 }  // extern "C"

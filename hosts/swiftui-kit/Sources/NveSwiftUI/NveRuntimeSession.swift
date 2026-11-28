@@ -402,6 +402,50 @@ public final class NveRuntimeSession {
         }
     }
 
+    // MARK: Direct-First Hybrid FFI (ABI v8)
+
+    /// Registers a `NveMod<Name>HostOps` table in the non-reloaded global direct host registry.
+    @discardableResult
+    public func registerHostOps(
+        interfaceId: NveInterfaceId,
+        schemaHash: UInt64,
+        ops: UnsafeRawPointer,
+        opsSize: Int
+    ) -> Int32 {
+        api.pointee.register_host_ops(interfaceId, schemaHash, ops, opsSize)
+    }
+
+    /// Unregisters a previously registered `NveMod<Name>HostOps` table (drains active leases).
+    @discardableResult
+    public func unregisterHostOps(
+        interfaceId: NveInterfaceId,
+        schemaHash: UInt64,
+        ops: UnsafeRawPointer
+    ) -> Bool {
+        api.pointee.unregister_host_ops(interfaceId, schemaHash, ops) != 0
+    }
+
+    /// Looks up a registered `NveMod<Name>HostOps` table pointer (`nil` when absent).
+    public func getHostOps(
+        interfaceId: NveInterfaceId,
+        schemaHash: UInt64,
+        expectedSize: Int
+    ) -> UnsafeRawPointer? {
+        api.pointee.get_host_ops(interfaceId, schemaHash, expectedSize)
+    }
+
+    /// Non-reloaded direct-FFI push-event sink backed by `api.pointee.direct_event_emit`.
+    public var directEventSink: NveDirectEventSink {
+        NveDirectEventSink(sink_ctx: nil, emit_fn: api.pointee.direct_event_emit)
+    }
+
+    /// Active attached app's `(surface_id, reload_gen)` token (`{0, 0}` when detached).
+    public func directSurfaceToken() throws -> NveSurfaceToken {
+        var token = NveSurfaceToken(surface_id: 0, reload_gen: 0)
+        try check(api.pointee.direct_surface_token(handle, &token))
+        return token
+    }
+
     /// Commits a callback-box swap. On success the runtime has drained in-flight calls of the old
     /// box, so it may die; on failure the runtime still holds the old box and never saw `next`.
     private func swapBox<Box>(_ slot: inout Unmanaged<Box>?, _ next: Unmanaged<Box>?, _ status: Int32) throws {

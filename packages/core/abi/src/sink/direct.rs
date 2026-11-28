@@ -257,6 +257,25 @@ nve_abi_macros::abi_callbacks! {
 
     /// Triggers the surface's coalesced `WakeBridge` from a direct-FFI client.
     pub type NveDirectWakeFn = unsafe extern "C" fn(env_ctx: *mut c_void);
+
+    /// Type-erased wire-to-direct bridge function translating canonical wire request bytes to a
+    /// direct `NveMod<Name>HostOps` call (used by `nve pair` thin clients without module crate deps).
+    pub type NveDirectWireBridgeFn = unsafe extern "C" fn(
+        ops: *const c_void,
+        surface: NveSurfaceToken,
+        method_id: u32,
+        req_ptr: *const u8,
+        req_len: usize,
+        on_done: NveAsyncBytesDone,
+        done_ctx: *mut c_void,
+    ) -> i32;
+
+    /// Registers a `wire_to_direct_<snake>` bridge function in the non-reloaded global registry.
+    pub type NveDirectRegisterWireBridgeFn = unsafe extern "C" fn(
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        bridge_fn: NveDirectWireBridgeFn,
+    ) -> i32;
 }
 
 /// Fixed 24-byte header at offset `0` of every generated `NveMod<Name>HostOps` C struct.

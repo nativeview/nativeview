@@ -14,7 +14,8 @@ use super::{
 use crate::event::NveEventBatch;
 use crate::ffi::{NveBufferSlice, NveGetInterfaceFn, NveSizeConstraints};
 use crate::host::{HostRequestId, HostServiceId, NveHostCallbacks};
-use crate::id::NodeId;
+use crate::id::{InterfaceId, NodeId};
+use crate::sink::SurfaceToken as NveSurfaceToken;
 use crate::value::{NveMapEntry, NveStrSlice};
 
 /// Single exported C ABI vtable returned by `nve_runtime_get_interface(uint32_t abi_version)`.
@@ -213,6 +214,48 @@ pub struct NveRuntimeApi {
         channel_id: u32,
         flags: u32,
         payload: NveBufferSlice,
+    ) -> i32,
+    /// Any thread; registers a `NveMod<Name>HostOps` table in the non-reloaded global registry.
+    pub register_host_ops: unsafe extern "C" fn(
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        ops: *const c_void,
+        ops_size: usize,
+    ) -> i32,
+    /// Any thread; unregisters a `NveMod<Name>HostOps` table and drains active foreign leases (`1` = removed, `0` = not found).
+    pub unregister_host_ops: unsafe extern "C" fn(
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        ops: *const c_void,
+    ) -> u32,
+    /// Any thread; looks up a registered `NveMod<Name>HostOps` pointer matching `(interface_id, schema_hash)` and `ops_size >= expected_size` (`NULL` if missing).
+    pub get_host_ops: unsafe extern "C" fn(
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        expected_size: usize,
+    ) -> *const c_void,
+    /// Any thread; completes an in-flight direct-FFI async request in the non-reloaded `DirectAsyncSlab` (`user_ctx` is ignored; stale/late completions are no-ops).
+    pub direct_async_done: unsafe extern "C" fn(
+        user_ctx: *mut c_void,
+        request_id: u64,
+        status: i32,
+        ptr: *const u8,
+        len: usize,
+    ),
+    /// Any thread; emits a direct-FFI host push event into the non-reloaded `DirectEventHub`.
+    pub direct_event_emit: unsafe extern "C" fn(
+        sink_ctx: *mut c_void,
+        target: NveSurfaceToken,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        ptr: *const u8,
+        len: usize,
+    ) -> i32,
+    /// Any thread; writes the active attached app's `(surface_id, reload_gen)` token (`SurfaceToken::NULL` when detached) into `out_token`.
+    pub direct_surface_token: unsafe extern "C" fn(
+        handle: NveRuntimeHandle,
+        out_token: *mut NveSurfaceToken,
     ) -> i32,
 }
 
