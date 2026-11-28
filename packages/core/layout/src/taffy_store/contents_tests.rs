@@ -46,6 +46,7 @@ fn fixture() -> Fixture {
     let mut tx = store.tx();
     let row = tx.create();
     tx.edit::<Layout>(row)
+        .position(Position::Relative)
         .flex_direction(FlexDirection::Row)
         .width(Length::points(300.0))
         .height(Length::points(50.0))
@@ -171,7 +172,9 @@ fn toggling_contents_and_editing_inside_it_match_fresh_layout() {
         (Display::Flex, true),
     ] {
         let mut tx = f.store.tx();
-        tx.edit::<Layout>(f.c1).display(display);
+        tx.edit::<Layout>(f.c1)
+            .position(Position::Relative)
+            .display(display);
         tx.commit_into(&mut f.changes);
         layout_once(&mut f.store, &f.changes, &mut f.layout);
         assert_matches_fresh_layout(&f.store, &f.layout);

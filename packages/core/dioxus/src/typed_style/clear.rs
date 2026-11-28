@@ -168,7 +168,7 @@ impl TypedStyle {
         }
         if dropped_wrap { row = row.flex_wrap(FlexWrap::NoWrap); }
         if dropped_ext & E_DISPLAY != 0 { row = row.display(Display::Flex); }
-        if dropped_ext & E_POSITION != 0 { row = row.position(Position::Relative); }
+        if dropped_ext & E_POSITION != 0 { row = row.position(Position::Static); }
         if dropped_ext & E_FLEX_BASIS != 0 { row = row.flex_basis(Length::AUTO); }
         if dropped_ext & E_INSET_TOP != 0 { row = row.inset_top(Length::AUTO); }
         if dropped_ext & E_INSET_RIGHT != 0 { row = row.inset_right(Length::AUTO); }
@@ -226,7 +226,7 @@ impl TypedStyle {
         if dropped & S_BORDER_WIDTH != 0 { vis = vis.border_width(0.0); }
         if dropped & S_BORDER_RADIUS != 0 { vis = vis.border_radius(0.0); }
         if dropped & S_OPACITY != 0 { vis = vis.opacity(1.0); }
-        if dropped & S_Z_INDEX != 0 { vis = vis.z_index(0); }
+        if dropped & S_Z_INDEX != 0 { vis = vis.z_index(None); }
         if dropped_ov & OV_X != 0 { vis = vis.overflow_x(Overflow::Visible); }
         if dropped_ov & OV_Y != 0 { vis = vis.overflow_y(Overflow::Visible); }
         if drop_shadows { vis = vis.box_shadows(None); }

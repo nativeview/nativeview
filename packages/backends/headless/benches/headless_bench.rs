@@ -15,9 +15,12 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nve_backend_headless::HeadlessBackend;
-    use nve_tables::tables::{Layout, TextContent, Visual};
     use nve_engine::{StoreBackend, Viewport};
+    use nve_layout::{SceneStackingStyleSource, StackingPlan};
     use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+    use nve_tables::tables::{
+        Display, Isolation, Layout, Position, TextContent, Visual,
+    };
 
     fn bench_headless_commit_and_hit_test(c: &mut Criterion) {
         let mut store = NodeStore::new();
@@ -101,10 +104,60 @@ mod native {
         group.finish();
     }
 
+    fn bench_stacking_plan_build(c: &mut Criterion) {
+        let mut group = c.benchmark_group("stacking_plan_build_4000_nodes");
+        for (label, mixed_sc) in [("uniform_static", false), ("mixed_z_nested_sc_contents", true)] {
+            let mut store = NodeStore::new();
+            let mut changes = ChangeSet::default();
+            {
+                let mut tx = store.tx();
+                let mut groups = Vec::with_capacity(200);
+                for g in 0..200usize {
+                    let grp = tx.create();
+                    if mixed_sc && g % 5 == 0 {
+                        tx.edit::<Layout>(grp).display(Display::Contents);
+                    } else if mixed_sc && g % 4 == 0 {
+                        tx.edit::<Layout>(grp).position(Position::Relative);
+                        tx.edit::<Visual>(grp).isolation(Isolation::Isolate);
+                    }
+                    let mut kids = Vec::with_capacity(20);
+                    for k in 0..20usize {
+                        let id = tx.create();
+                        if mixed_sc {
+                            tx.edit::<Layout>(id).position(Position::Relative);
+                            tx.edit::<Visual>(id)
+                                .z_index(Some(((g * 7 + k * 3) % 15) as i32 - 5));
+                        }
+                        kids.push(id);
+                    }
+                    tx.set_children(grp, &kids);
+                    groups.push(grp);
+                }
+                tx.set_children(NodeId::ROOT, &groups);
+                tx.commit_into(&mut changes);
+            }
+            let interaction = nve_engine::InteractionTracker::new();
+            let style = SceneStackingStyleSource {
+                interaction: &interaction,
+                resolve_transform: |_, base| base,
+            };
+            let mut plan = StackingPlan::default();
+            plan.build(&store, &[], &style);
+            group.bench_function(label, |b| {
+                b.iter(|| {
+                    plan.build(&store, &[], &style);
+                    black_box(plan.ordered_items.len())
+                });
+            });
+        }
+        group.finish();
+    }
+
     criterion_group!(
         benches,
         bench_headless_commit_and_hit_test,
-        bench_hit_test_z_siblings
+        bench_hit_test_z_siblings,
+        bench_stacking_plan_build
     );
 }
 

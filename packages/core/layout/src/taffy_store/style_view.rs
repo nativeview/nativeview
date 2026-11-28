@@ -7,19 +7,21 @@ use nve_tables::tables::{
     BoxSizing as NveBoxSizing, Display as NveDisplay, FlexDirection as NveFlexDirection,
     FlexWrap as NveFlexWrap, GridItem, GridLayout, GridLine as NveGridLine, GridTracks,
     GridTracksIter, JustifyContent as NveJustifyContent, Layout as NveLayout,
-    Overflow as NveOverflow, Position as NvePosition, Visual,
+    Overflow as NveOverflow, Position as NvePosition, Visual, is_display_contents,
 };
 use nve_store::{Length, NodeId, NodeStore};
 
 use taffy::geometry::{Line, MinMax, Point, Rect, Size};
 use taffy::style::{
-    AlignContent, AlignItems, AlignSelf, BoxGenerationMode, BoxSizing, CoreStyle, Dimension,
-    Direction, FlexDirection, FlexWrap, FlexboxContainerStyle, FlexboxItemStyle,
-    GenericGridTemplateComponent, GenericRepetition, GridContainerStyle, GridItemStyle,
-    GridPlacement, GridTemplateArea, LengthPercentage, LengthPercentageAuto,
+    AlignContent, AlignItems, AlignSelf, BoxGenerationMode, BoxSizing, ContainingBlockClaims,
+    CoreStyle, Dimension, Direction, FlexDirection, FlexWrap, FlexboxContainerStyle,
+    FlexboxItemStyle, GenericGridTemplateComponent, GenericRepetition, GridContainerStyle,
+    GridItemStyle, GridPlacement, GridTemplateArea, LengthPercentage, LengthPercentageAuto,
     MaxTrackSizingFunction, MinTrackSizingFunction, OofItemStyle, Overflow, Position,
     RepetitionCount, TrackSizingFunction,
 };
+
+use super::transform_cb::has_store_transform;
 
 #[derive(Clone, Copy)]
 pub(super) struct StyleView<'a> {
@@ -269,17 +271,29 @@ impl CoreStyle for StyleView<'_> {
     #[inline]
     fn position(&self) -> Position {
         match self.layout().position() {
+            NvePosition::Static => Position::Static,
+            NvePosition::Relative => Position::Relative,
             NvePosition::Absolute => Position::Absolute,
+            NvePosition::Sticky => Position::Sticky,
             NvePosition::Fixed => Position::Fixed,
-            // Sticky is computed post-layout over the laid-out rect, matching CSS / `taffy_style.rs`.
-            NvePosition::Relative | NvePosition::Sticky => Position::Relative,
+        }
+    }
+
+    #[inline]
+    fn is_containing_block(&self) -> ContainingBlockClaims {
+        let has_tf = self.box_generation_mode() != BoxGenerationMode::None
+            && !is_display_contents(self.store, self.id)
+            && has_store_transform(self.store, self.id);
+        ContainingBlockClaims {
+            absolute: has_tf || self.position().is_positioned(),
+            fixed: has_tf,
         }
     }
 
     #[inline]
     fn inset(&self) -> Rect<LengthPercentageAuto> {
         let l = self.layout();
-        if l.position() == NvePosition::Sticky {
+        if matches!(l.position(), NvePosition::Static | NvePosition::Sticky) {
             return Rect::auto();
         }
         Rect {

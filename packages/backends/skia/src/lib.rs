@@ -29,6 +29,8 @@ pub mod text_grapheme;
 mod text_input;
 
 #[cfg(test)]
+mod oracle_display_list;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod text_bidi_tests;
@@ -69,8 +71,6 @@ pub(crate) fn next_plugin_epoch() -> u64 {
     next_nonzero_u64(&NEXT_PLUGIN_EPOCH)
 }
 
-#[cfg(test)]
-use display_list::emit_node_into;
 
 pub use focus::TextFocusState;
 pub use font::{bitmap_font_metrics, BitmapFontMetrics, BitmapFontTextMeasurer};
@@ -228,8 +228,6 @@ pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) plugin_epochs: Vec<u64>,
     pub(crate) base_plugin_epoch: u64,
     pub(crate) plugin_base_epoch_dirty: bool,
-    #[cfg(test)]
-    pub(crate) sort_scratch: Vec<NodeId>,
     pub(crate) motion_scratch: Vec<NodeId>,
     pub(crate) motion_paint_scratch: Vec<NodeId>,
     pub(crate) plugin_dirty_scratch: Vec<NodeId>,
@@ -270,8 +268,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             plugin_epochs: Vec::new(),
             base_plugin_epoch: next_plugin_epoch(),
             plugin_base_epoch_dirty: false,
-            #[cfg(test)]
-            sort_scratch: Vec::new(),
             motion_scratch: Vec::new(),
             motion_paint_scratch: Vec::new(),
             plugin_dirty_scratch: Vec::new(),
@@ -341,8 +337,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             plugin_epochs: self.plugin_epochs,
             base_plugin_epoch: self.base_plugin_epoch,
             plugin_base_epoch_dirty: self.plugin_base_epoch_dirty,
-            #[cfg(test)]
-            sort_scratch: self.sort_scratch,
             motion_scratch: self.motion_scratch,
             motion_paint_scratch: self.motion_paint_scratch,
             plugin_dirty_scratch: self.plugin_dirty_scratch,
@@ -379,26 +373,20 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         display_list::is_node_display_contents_effective(store, &self.layout_tree, id)
     }
 
-    /// Computes the visual (scroll-shifted, sticky-clamped, top-layer-adjusted) layout rectangle
-    /// of `node_id` in logical viewport coordinates.
+    /// Computes the visual (scroll-shifted, sticky-clamped, `Transform2D`-mapped,
+    /// top-layer-adjusted) layout rectangle of `node_id` in logical viewport coordinates.
     pub fn visual_rect_of(&self, store: &NodeStore, node_id: NodeId) -> Option<LayoutRect> {
-        self.layout_tree.scene().visual_rect_of(store, node_id)
+        self.layout_tree
+            .scene()
+            .visual_rect_of_with_transform(store, node_id, |id, base| {
+                self.frame_hooks.resolve_transform(id, base)
+            })
     }
 
     /// Compiles a fresh ground-truth [`DisplayList`] directly from `store` (test oracle only).
     #[cfg(test)]
     pub(crate) fn rebuild_display_list(&mut self, store: &NodeStore) -> &DisplayList {
-        self.display_list.ops.clear();
-        if !store.is_live(NodeId::ROOT) {
-            return &self.display_list;
-        }
-        let clip_bounds = LayoutRect {
-            x: 0.0,
-            y: 0.0,
-            width: self.viewport.width.max(1.0),
-            height: self.viewport.height.max(1.0),
-        };
-        emit_node_into(
+        oracle_display_list::rebuild_oracle_display_list(
             store,
             &self.layout_tree,
             &self.focus,
@@ -406,52 +394,10 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             &self.table_registry,
             &self.plugin_epochs,
             self.base_plugin_epoch,
-            self.viewport.scale_factor,
+            self.viewport,
             self.text_engine.as_ref(),
-            clip_bounds,
-            (0.0, 0.0),
-            false,
-            false,
-            None,
-            &mut self.sort_scratch,
             &mut self.display_list.ops,
-            None,
-            NodeId::ROOT,
         );
-        let overlay_count = self.layout_tree.scene().open_overlays().len();
-        for i in 0..overlay_count {
-            let ro = self.layout_tree.scene().open_overlays()[i];
-            if display_list::is_node_display_none_effective(store, &self.layout_tree, ro.node) {
-                continue;
-            }
-            if ro.has_backdrop_scrim {
-                self.display_list.ops.push(PaintOp::FillRoundedRect {
-                    rect: clip_bounds,
-                    radius: 0.0,
-                    color: retained::replay::OVERLAY_BACKDROP_SCRIM_COLOR,
-                });
-            }
-            emit_node_into(
-                store,
-                &self.layout_tree,
-                &self.focus,
-                &self.frame_hooks,
-                &self.table_registry,
-                &self.plugin_epochs,
-                self.base_plugin_epoch,
-                self.viewport.scale_factor,
-                self.text_engine.as_ref(),
-                clip_bounds,
-                (0.0, 0.0),
-                false,
-                false,
-                None,
-                &mut self.sort_scratch,
-                &mut self.display_list.ops,
-                Some(ro),
-                ro.node,
-            );
-        }
         &self.display_list
     }
 
@@ -524,16 +470,26 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         changes: &ChangeSet,
     ) -> Result<BackendApplyStats, BackendError> {
         let vp_dirty = self.viewport_dirty;
-        let needs_layout = vp_dirty || changes.needs_layout();
         let mut stats = self.layout_tree.commit_without_overlays(store, changes)?;
+        let layout_ran = self.layout_tree.scene().last_layout_ran();
+        let needs_layout = vp_dirty || layout_ran || changes.needs_layout();
         self.viewport_dirty = false;
         let t_mount = Instant::now();
         let scroll_changed = self.reconcile_scroll_offsets(store, changes, needs_layout);
-        self.layout_tree
-            .scene_mut()
-            .reconcile_overlays_if_needed(store, changes, needs_layout || scroll_changed > 0);
         let focus_blurred = self.reconcile_focus_state(store);
         self.frame_hooks_after_commit(store, changes);
+        let hooks_changed = self.frame_hooks.watches_changes(changes);
+        {
+            let frame_hooks = &self.frame_hooks;
+            self.layout_tree
+                .scene_mut()
+                .reconcile_overlays_if_needed_with_transform(
+                    store,
+                    changes,
+                    needs_layout || scroll_changed > 0 || hooks_changed,
+                    |id, base| frame_hooks.resolve_transform(id, base),
+                );
+        }
 
         let mut plugin_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
         plugin_dirty.clear();
@@ -596,8 +552,13 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         }
         let base_dirty = std::mem::replace(&mut self.plugin_base_epoch_dirty, false);
         let chunks_before = self.scene.stats().chunks_emitted;
-        let dirty_kind =
-            self.sync_scene_for_commit(store, changes, vp_dirty, &plugin_dirty, base_dirty);
+        let dirty_kind = self.sync_scene_for_commit(
+            store,
+            changes,
+            vp_dirty || layout_ran,
+            &plugin_dirty,
+            base_dirty,
+        );
         let chunks_delta = self
             .scene
             .stats()

@@ -38,7 +38,11 @@ impl BlurMaterial {
 
 /// Backdrop blur surface table (`nve.blur_surface`).
 #[derive(NveTable)]
-#[nve_table(name = "nve.blur_surface", storage = "sparse", flags = "publish")]
+#[nve_table(
+    name = "nve.blur_surface",
+    storage = "sparse",
+    flags = "publish | stacking_context"
+)]
 pub struct BlurSurface {
     #[effect(realize, paint)]
     #[default(BlurMaterial::Regular)]
@@ -89,5 +93,14 @@ mod tests {
         assert_eq!(row.material(), BlurMaterial::UltraThin);
         assert_eq!(row.intensity(), 0.8);
         assert_eq!(row.tint(), Some(Rgba::new(255, 255, 255, 48)));
+        assert_ne!(
+            BlurSurface::DESC.flags & nve_abi::table::table_flags::STACKING_CONTEXT,
+            0,
+            "BlurSurface must declare table_flags::STACKING_CONTEXT"
+        );
+        assert!(
+            store.stacking_context_tables().contains(BlurSurface::slot()),
+            "installing BlurSurface must mark its slot in NodeStore::stacking_context_tables"
+        );
     }
 }

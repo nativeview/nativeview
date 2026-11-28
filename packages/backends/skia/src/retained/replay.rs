@@ -1,17 +1,20 @@
-//! Zero-allocation iterative traversal engine for [`super::CompositorScene`] plus flat
-//! [`DisplayList`] materialization. Software and Skia Canvas sinks live in sibling modules
-//! (`replay_software.rs`, `replay_skia.rs`).
+//! Zero-allocation iterative CSS 2.1 Appendix E traversal engine over [`super::CompositorScene`]
+//! and its embedded [`nve_layout::StackingPlan`].
+//! Clip stack, DisplayList, software, and Skia Canvas sinks live in sibling modules.
 
 use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
+use nve_layout::{ClipScrollIdx, ItemPaintPhase, ScopeIdx, ScopeKind, StackingBucket};
+use nve_tables::tables::is_translucent_opacity;
 
-use super::chunks::LocalPaintOp;
-use super::property_tree::ChunkIdx;
+use super::chunks::{LocalPaintOp, NodeChunkMeta};
+use super::property_tree::{ChunkIdx, TF_SHOW_SCROLLBARS};
+use super::replay_clips::ActiveClipStack;
 use super::CompositorScene;
-use crate::display_list::{for_each_scrollbar_thumb, intersect_rects, intersects_clip};
-use crate::{DisplayList, PaintOp};
+use crate::display_list::{for_each_scrollbar_thumb, intersects_clip};
 
-const INLINE_REPLAY_DEPTH: usize = 64;
+pub(super) const INLINE_DEPTH: usize = 64;
+
 /// Translucent viewport backdrop scrim painted behind modal / `BACKDROP_SCRIM` top-layer overlays.
 pub(crate) const OVERLAY_BACKDROP_SCRIM_COLOR: ColorRgba = ColorRgba::rgba(15, 23, 42, 140);
 
@@ -65,38 +68,40 @@ pub(crate) fn snap_world_rect(
 #[derive(Clone, Copy)]
 struct ReplayFrame {
     chunk_idx: ChunkIdx,
-    child_cursor: u32,
-    child_end: u32,
+    cursor: u32,
+    items_end: u32,
+    clip_before_scope: ClipScrollIdx,
+    scope_clip: ClipScrollIdx,
     world_rect: LayoutRect,
-    child_offset: (f32, f32),
-    child_clip: LayoutRect,
-    in_clip: bool,
+    parent_any_tf: bool,
     any_tf: bool,
+    in_clip: bool,
+    needs_step7_fg: bool,
     pushed_opacity: bool,
     pushed_tf: bool,
-    pushed_clip: bool,
 }
 
 impl Default for ReplayFrame {
     fn default() -> Self {
         Self {
             chunk_idx: ChunkIdx::NONE,
-            child_cursor: 0,
-            child_end: 0,
+            cursor: 0,
+            items_end: 0,
+            clip_before_scope: ClipScrollIdx::NONE,
+            scope_clip: ClipScrollIdx::NONE,
             world_rect: LayoutRect::default(),
-            child_offset: (0.0, 0.0),
-            child_clip: LayoutRect::default(),
-            in_clip: false,
+            parent_any_tf: false,
             any_tf: false,
+            in_clip: false,
+            needs_step7_fg: false,
             pushed_opacity: false,
             pushed_tf: false,
-            pushed_clip: false,
         }
     }
 }
 
 struct ReplayStack {
-    inline: [ReplayFrame; INLINE_REPLAY_DEPTH],
+    inline: [ReplayFrame; INLINE_DEPTH],
     len: usize,
     overflow: Vec<ReplayFrame>,
 }
@@ -105,7 +110,7 @@ impl ReplayStack {
     #[inline]
     fn new() -> Self {
         Self {
-            inline: [ReplayFrame::default(); INLINE_REPLAY_DEPTH],
+            inline: [ReplayFrame::default(); INLINE_DEPTH],
             len: 0,
             overflow: Vec::new(),
         }
@@ -113,7 +118,7 @@ impl ReplayStack {
 
     #[inline]
     fn push(&mut self, frame: ReplayFrame) {
-        if self.len < INLINE_REPLAY_DEPTH {
+        if self.len < INLINE_DEPTH {
             self.inline[self.len] = frame;
         } else {
             self.overflow.push(frame);
@@ -125,7 +130,7 @@ impl ReplayStack {
     fn top_mut(&mut self) -> Option<&mut ReplayFrame> {
         if self.len == 0 {
             None
-        } else if self.len <= INLINE_REPLAY_DEPTH {
+        } else if self.len <= INLINE_DEPTH {
             Some(&mut self.inline[self.len - 1])
         } else {
             self.overflow.last_mut()
@@ -138,7 +143,7 @@ impl ReplayStack {
             return None;
         }
         self.len -= 1;
-        if self.len < INLINE_REPLAY_DEPTH {
+        if self.len < INLINE_DEPTH {
             Some(self.inline[self.len])
         } else {
             self.overflow.pop()
@@ -165,156 +170,23 @@ pub(super) trait ReplaySink {
     fn paint_scrollbar_thumb(&mut self, rect: LayoutRect, radius: f32, color: ColorRgba);
 }
 
-pub(super) fn replay_scene_into<S: ReplaySink>(scene: &CompositorScene, sink: &mut S) {
-    let Some(root_idx) = scene.root else {
-        return;
-    };
-    let root_clip = LayoutRect {
-        x: 0.0,
-        y: 0.0,
-        width: scene.viewport_width.max(1.0),
-        height: scene.viewport_height.max(1.0),
-    };
-    let mut stack = ReplayStack::new();
-    replay_subtree(scene, root_idx, root_clip, false, sink, &mut stack);
-    // Replay deferred top-layer overlays after the document root pops all ancestor clips/transforms.
-    for &tl_idx in &scene.props.top_layer_chunks {
-        let Some(meta) = scene.chunks.get(tl_idx.index()) else {
-            continue;
-        };
-        if !meta.is_live() {
-            continue;
-        }
-        if scene.props.transforms[tl_idx.index()].has_backdrop_scrim() {
-            sink.paint_scrollbar_thumb(root_clip, 0.0, OVERLAY_BACKDROP_SCRIM_COLOR);
-        }
-        replay_subtree(scene, tl_idx, root_clip, true, sink, &mut stack);
-    }
-}
-
-fn replay_subtree<S: ReplaySink>(
-    scene: &CompositorScene,
-    start_idx: ChunkIdx,
-    root_clip: LayoutRect,
-    allow_start_top_layer: bool,
-    sink: &mut S,
-    stack: &mut ReplayStack,
-) {
-    enter_chunk(
-        scene,
-        start_idx,
-        (0.0, 0.0),
-        root_clip,
-        false,
-        allow_start_top_layer,
-        sink,
-        stack,
-    );
-
-    while let Some(top) = stack.top_mut() {
-        if top.child_cursor < top.child_end {
-            let child_idx = scene.arenas.ordered_children[top.child_cursor as usize];
-            top.child_cursor += 1;
-            let offset = top.child_offset;
-            let clip = top.child_clip;
-            let any_tf = top.any_tf;
-            enter_chunk(scene, child_idx, offset, clip, any_tf, false, sink, stack);
-        } else if let Some(done) = stack.pop() {
-            if done.pushed_clip {
-                sink.pop_clip();
-            }
-            let cidx = done.chunk_idx.index();
-            let tf = &scene.props.transforms[cidx];
-            let eff = &scene.props.effects[cidx];
-            if !eff.effective_hidden
-                && done.in_clip
-                && tf.scroll_idx.is_some()
-                && let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index())
-            {
-                for_each_scrollbar_thumb(
-                    done.world_rect,
-                    sc.scroll_raw_x,
-                    sc.scroll_raw_y,
-                    sc.content_w,
-                    sc.content_h,
-                    |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
-                );
-            }
-            if done.pushed_tf {
-                sink.pop_transform();
-            }
-            if done.pushed_opacity {
-                sink.pop_opacity();
-            }
-        }
-    }
-}
-
+#[inline]
 #[allow(clippy::too_many_arguments)]
-fn enter_chunk<S: ReplaySink>(
+fn paint_chunk_ops<S: ReplaySink>(
     scene: &CompositorScene,
-    chunk_idx: ChunkIdx,
-    parent_offset: (f32, f32),
-    parent_clip: LayoutRect,
-    in_transform: bool,
-    allow_top_layer: bool,
+    meta: &NodeChunkMeta,
+    wx: f32,
+    wy: f32,
+    width: f32,
+    height: f32,
+    clip_rect: LayoutRect,
+    clipped_empty: bool,
+    any_tf: bool,
+    in_clip: bool,
+    phase: ItemPaintPhase,
     sink: &mut S,
-    stack: &mut ReplayStack,
 ) {
-    let Some(meta) = scene.chunks.get(chunk_idx.index()) else {
-        return;
-    };
-    if !meta.is_live() {
-        return;
-    }
-    let cidx = chunk_idx.index();
-    let eff = scene.props.effects[cidx];
-    if eff.opacity <= 0.001 {
-        return;
-    }
-    let tf = scene.props.transforms[cidx];
-    if tf.is_top_layer() && !allow_top_layer {
-        return;
-    }
-    let clip = scene.props.clips[cidx];
-
-    let node_offset = (parent_offset.0 + tf.sticky_x, parent_offset.1 + tf.sticky_y);
-    let wx = tf.base_x + node_offset.0;
-    let wy = tf.base_y + node_offset.1;
-    let world_rect = LayoutRect {
-        x: wx,
-        y: wy,
-        width: tf.width,
-        height: tf.height,
-    };
-
-    let has_tf = tf.has_transform();
-    let any_tf = in_transform || has_tf;
-    let in_clip = any_tf || intersects_clip(parent_clip, world_rect, 1.0);
-
-    if !any_tf && !in_clip && meta.shadow_len == 0 && (clip.clips_children || meta.children_len == 0)
-    {
-        return;
-    }
-
-    let has_content =
-        meta.shadow_len > 0 || meta.op_len > 0 || meta.children_len > 0 || tf.has_scroll();
-    if !has_content {
-        return;
-    }
-
-    let pushed_opacity = eff.opacity < 0.999;
-    if pushed_opacity {
-        sink.push_opacity(eff.opacity);
-    }
-    if has_tf {
-        sink.push_transform(
-            tf.local_transform
-                .to_surface_matrix_2d(wx, wy, tf.width, tf.height),
-        );
-    }
-
-    if !eff.effective_hidden {
+    if phase != ItemPaintPhase::FgOnly {
         for &sh_op in scene.arenas.shadow_slice(meta) {
             if let LocalPaintOp::DrawShadow {
                 offset_x,
@@ -324,53 +196,277 @@ fn enter_chunk<S: ReplaySink>(
                 ..
             } = sh_op
             {
-                let shadow_bounds = LayoutRect {
+                let sb = LayoutRect {
                     x: wx + offset_x - spread_radius,
                     y: wy + offset_y - spread_radius,
-                    width: tf.width + spread_radius * 2.0,
-                    height: tf.height + spread_radius * 2.0,
+                    width: width + spread_radius * 2.0,
+                    height: height + spread_radius * 2.0,
                 };
-                if any_tf || intersects_clip(parent_clip, shadow_bounds, blur_radius * 1.5 + 1.0) {
-                    sink.paint_local_op(scene, sh_op, wx, wy, tf.width, tf.height);
+                if any_tf
+                    || (!clipped_empty
+                        && intersects_clip(clip_rect, sb, blur_radius * 1.5 + 1.0))
+                {
+                    sink.paint_local_op(scene, sh_op, wx, wy, width, height);
                 }
             }
         }
-        if in_clip {
-            for &op in scene.arenas.op_slice(meta) {
-                sink.paint_local_op(scene, op, wx, wy, tf.width, tf.height);
+    }
+    if in_clip {
+        let slice = match phase {
+            ItemPaintPhase::Full => scene.arenas.op_slice(meta),
+            ItemPaintPhase::BgOnly => scene.arenas.op_bg_slice(meta),
+            ItemPaintPhase::FgOnly => scene.arenas.op_fg_slice(meta),
+        };
+        for &op in slice {
+            sink.paint_local_op(scene, op, wx, wy, width, height);
+        }
+    }
+}
+
+pub(super) fn replay_scene_into<S: ReplaySink>(scene: &CompositorScene, sink: &mut S) {
+    let root_clip = LayoutRect {
+        x: 0.0,
+        y: 0.0,
+        width: scene.viewport_width.max(1.0),
+        height: scene.viewport_height.max(1.0),
+    };
+    let mut stack = ReplayStack::new();
+    let mut active_clips = ActiveClipStack::new(root_clip);
+
+    if let Some(root_scope) = scene.stacking.root {
+        replay_scope_tree(scene, root_scope, &mut active_clips, &mut stack, sink);
+        active_clips.transition_to(scene, ClipScrollIdx::NONE, false, sink);
+    }
+
+    for i in 0..scene.stacking.top_layers.len() {
+        let tl = scene.stacking.top_layers[i];
+        if tl.has_backdrop_scrim {
+            sink.paint_scrollbar_thumb(root_clip, 0.0, OVERLAY_BACKDROP_SCRIM_COLOR);
+        }
+        replay_scope_tree(scene, tl.scope, &mut active_clips, &mut stack, sink);
+        active_clips.transition_to(scene, ClipScrollIdx::NONE, false, sink);
+    }
+}
+
+fn replay_scope_tree<S: ReplaySink>(
+    scene: &CompositorScene,
+    start_scope: ScopeIdx,
+    active_clips: &mut ActiveClipStack,
+    stack: &mut ReplayStack,
+    sink: &mut S,
+) {
+    enter_scope(scene, start_scope, false, active_clips, stack, sink);
+
+    while let Some(top) = stack.top_mut() {
+        if top.needs_step7_fg
+            && (top.cursor == top.items_end
+                || (scene.stacking.ordered_items[top.cursor as usize].bucket as u8)
+                    >= (StackingBucket::InFlowInline as u8))
+        {
+            top.needs_step7_fg = false;
+            let scope_clip = top.scope_clip;
+            let any_tf = top.any_tf;
+            let cidx = top.chunk_idx.index();
+            let wr = top.world_rect;
+            let in_clip = top.in_clip;
+            active_clips.transition_to(scene, scope_clip, any_tf, sink);
+            let eff = scene.props.effects[cidx];
+            if !eff.effective_hidden {
+                paint_chunk_ops(
+                    scene,
+                    &scene.chunks[cidx],
+                    wr.x,
+                    wr.y,
+                    wr.width,
+                    wr.height,
+                    active_clips.current_clip(),
+                    active_clips.is_empty_clip(),
+                    any_tf,
+                    in_clip,
+                    ItemPaintPhase::FgOnly,
+                    sink,
+                );
+            }
+            continue;
+        }
+        if top.cursor < top.items_end {
+            let item = scene.stacking.ordered_items[top.cursor as usize];
+            top.cursor += 1;
+            let any_tf = top.any_tf;
+            if item.child_scope.is_some() {
+                enter_scope(scene, item.child_scope, any_tf, active_clips, stack, sink);
+            } else if !item.hidden
+                && let Some(cidx) = scene.live_chunk_idx(item.node_id)
+            {
+                let eff = scene.props.effects[cidx.index()];
+                if eff.opacity <= 0.001 || eff.effective_hidden {
+                    continue;
+                }
+                active_clips.transition_to(scene, item.clip_scroll, any_tf, sink);
+                let tf = scene.props.transforms[cidx.index()];
+                let off = active_clips.current_offset();
+                let wx = tf.base_x + off.0;
+                let wy = tf.base_y + off.1;
+                let world_rect = LayoutRect {
+                    x: wx,
+                    y: wy,
+                    width: tf.width,
+                    height: tf.height,
+                };
+                let clip_rect = active_clips.current_clip();
+                let clipped_empty = active_clips.is_empty_clip();
+                let in_clip =
+                    any_tf || (!clipped_empty && intersects_clip(clip_rect, world_rect, 1.0));
+                paint_chunk_ops(
+                    scene,
+                    &scene.chunks[cidx.index()],
+                    wx,
+                    wy,
+                    tf.width,
+                    tf.height,
+                    clip_rect,
+                    clipped_empty,
+                    any_tf,
+                    in_clip,
+                    item.paint_phase,
+                    sink,
+                );
+            }
+        } else if let Some(done) = stack.pop() {
+            let cidx = done.chunk_idx.index();
+            let tf = &scene.props.transforms[cidx];
+            let eff = &scene.props.effects[cidx];
+            let draw_scrollbars = !eff.effective_hidden
+                && done.in_clip
+                && (tf.flags & TF_SHOW_SCROLLBARS) != 0
+                && tf.scroll_idx.is_some();
+            if draw_scrollbars {
+                active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
+                if let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index()) {
+                    for_each_scrollbar_thumb(
+                        done.world_rect,
+                        sc.scroll_raw_x,
+                        sc.scroll_raw_y,
+                        sc.content_w,
+                        sc.content_h,
+                        |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
+                    );
+                }
+            }
+            if done.pushed_tf {
+                active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
+                sink.pop_transform();
+            }
+            if done.pushed_opacity {
+                active_clips.transition_to(
+                    scene,
+                    done.clip_before_scope,
+                    done.parent_any_tf,
+                    sink,
+                );
+                sink.pop_opacity();
             }
         }
     }
+}
 
-    let (child_start, child_end, child_clip, pushed_clip) = if meta.children_len > 0 {
-        let next_clip = if clip.clips_children && !any_tf {
-            intersect_rects(parent_clip, world_rect)
-        } else {
-            Some(parent_clip)
-        };
-        if let Some(cc) = next_clip {
-            if clip.clips_children {
-                sink.push_clip(world_rect, clip.radius);
-            }
-            (
-                meta.children_start,
-                meta.children_start + meta.children_len,
-                cc,
-                clip.clips_children,
-            )
-        } else {
-            (0, 0, parent_clip, false)
-        }
+fn enter_scope<S: ReplaySink>(
+    scene: &CompositorScene,
+    scope_idx: ScopeIdx,
+    parent_any_tf: bool,
+    active_clips: &mut ActiveClipStack,
+    stack: &mut ReplayStack,
+    sink: &mut S,
+) {
+    let Some(scope) = scene.stacking.scopes.get(scope_idx.index()).copied() else {
+        return;
+    };
+    let Some(cidx) = scene.live_chunk_idx(scope.node_id) else {
+        return;
+    };
+    let ci = cidx.index();
+    let eff = scene.props.effects[ci];
+    if eff.opacity <= 0.001 {
+        return;
+    }
+
+    let pushed_opacity =
+        scope.kind == ScopeKind::RealStackingContext && is_translucent_opacity(eff.opacity);
+    let clip_before_scope = if pushed_opacity && scope.min_descendant_clip != scope.clip_scroll {
+        scope.min_descendant_clip
     } else {
-        (0, 0, parent_clip, false)
+        scope.clip_scroll
+    };
+    active_clips.transition_to(scene, clip_before_scope, parent_any_tf, sink);
+    if pushed_opacity {
+        sink.push_opacity(eff.opacity);
+    }
+    if clip_before_scope != scope.clip_scroll {
+        active_clips.transition_to(scene, scope.clip_scroll, parent_any_tf, sink);
+    }
+
+    let tf = scene.props.transforms[ci];
+    let off = active_clips.current_offset();
+    let delta = if scope.is_sticky() || scope.is_top_layer() {
+        (tf.sticky_x, tf.sticky_y)
+    } else {
+        (0.0, 0.0)
+    };
+    let wx = tf.base_x + off.0 + delta.0;
+    let wy = tf.base_y + off.1 + delta.1;
+    let world_rect = LayoutRect {
+        x: wx,
+        y: wy,
+        width: tf.width,
+        height: tf.height,
     };
 
-    if child_start == child_end {
-        if pushed_clip {
-            sink.pop_clip();
-        }
+    let pushed_tf = scope.has_transform && tf.has_transform();
+    let any_tf = parent_any_tf || pushed_tf;
+    if pushed_tf {
+        sink.push_transform(
+            tf.local_transform
+                .to_surface_matrix_2d(wx, wy, tf.width, tf.height),
+        );
+    }
+
+    let clip_rect = active_clips.current_clip();
+    let clipped_empty = active_clips.is_empty_clip();
+    let in_clip = any_tf || (!clipped_empty && intersects_clip(clip_rect, world_rect, 1.0));
+
+    let meta = &scene.chunks[ci];
+    let has_fg_ops = (meta.fg_op_offset as usize) < (meta.op_len as usize);
+    let has_pre_step7 = !scope.items_len.is_empty()
+        && (scene.stacking.ordered_items[scope.items_start as usize].bucket as u8)
+            < (StackingBucket::InFlowInline as u8);
+    let split_step7 = has_fg_ops && has_pre_step7;
+    let initial_phase = if split_step7 {
+        ItemPaintPhase::BgOnly
+    } else {
+        ItemPaintPhase::Full
+    };
+
+    if !eff.effective_hidden {
+        paint_chunk_ops(
+            scene,
+            meta,
+            wx,
+            wy,
+            tf.width,
+            tf.height,
+            clip_rect,
+            clipped_empty,
+            any_tf,
+            in_clip,
+            initial_phase,
+            sink,
+        );
+    }
+
+    if scope.items_len.is_empty() {
         if !eff.effective_hidden
             && in_clip
+            && (tf.flags & TF_SHOW_SCROLLBARS) != 0
             && tf.scroll_idx.is_some()
             && let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index())
         {
@@ -383,255 +479,28 @@ fn enter_chunk<S: ReplaySink>(
                 |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
             );
         }
-        if has_tf {
+        if pushed_tf {
             sink.pop_transform();
         }
         if pushed_opacity {
+            active_clips.transition_to(scene, clip_before_scope, parent_any_tf, sink);
             sink.pop_opacity();
         }
         return;
     }
 
-    let (scroll_shift_x, scroll_shift_y) = if tf.scroll_idx.is_some()
-        && let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index())
-    {
-        (sc.scroll_shift_x, sc.scroll_shift_y)
-    } else {
-        (0.0, 0.0)
-    };
-    let child_offset = (node_offset.0 - scroll_shift_x, node_offset.1 - scroll_shift_y);
     stack.push(ReplayFrame {
-        chunk_idx,
-        child_cursor: child_start,
-        child_end,
+        chunk_idx: cidx,
+        cursor: scope.items_start,
+        items_end: scope.items_start + scope.items_len.get(),
+        clip_before_scope,
+        scope_clip: scope.clip_scroll,
         world_rect,
-        child_offset,
-        child_clip,
-        in_clip,
+        parent_any_tf,
         any_tf,
+        in_clip,
+        needs_step7_fg: split_step7,
         pushed_opacity,
-        pushed_tf: has_tf,
-        pushed_clip,
+        pushed_tf,
     });
-}
-
-struct DisplayListSink<'a> {
-    ops: &'a mut Vec<PaintOp>,
-    scale: f32,
-    depth_markers: Vec<usize>,
-}
-
-impl ReplaySink for DisplayListSink<'_> {
-    fn push_opacity(&mut self, alpha: f32) {
-        self.depth_markers.push(self.ops.len());
-        self.ops.push(PaintOp::SaveOpacity(alpha));
-    }
-
-    fn pop_opacity(&mut self) {
-        if let Some(marker) = self.depth_markers.pop() {
-            if self.ops.len() == marker + 1 {
-                self.ops.pop();
-            } else {
-                self.ops.push(PaintOp::Restore);
-            }
-        }
-    }
-
-    fn push_transform(&mut self, matrix: [f32; 6]) {
-        self.depth_markers.push(self.ops.len());
-        self.ops.push(PaintOp::PushTransform { matrix });
-    }
-
-    fn pop_transform(&mut self) {
-        if let Some(marker) = self.depth_markers.pop() {
-            if self.ops.len() == marker + 1 {
-                self.ops.pop();
-            } else {
-                self.ops.push(PaintOp::PopTransform);
-            }
-        }
-    }
-
-    fn push_clip(&mut self, rect: LayoutRect, radius: f32) {
-        self.depth_markers.push(self.ops.len());
-        self.ops.push(PaintOp::PushClip { rect, radius });
-    }
-
-    fn pop_clip(&mut self) {
-        if let Some(marker) = self.depth_markers.pop() {
-            if self.ops.len() == marker + 1 {
-                self.ops.pop();
-            } else {
-                self.ops.push(PaintOp::PopClip);
-            }
-        }
-    }
-
-    fn paint_local_op(
-        &mut self,
-        scene: &CompositorScene,
-        op: LocalPaintOp,
-        wx: f32,
-        wy: f32,
-        width: f32,
-        height: f32,
-    ) {
-        match op {
-            LocalPaintOp::DrawShadow {
-                radius,
-                offset_x,
-                offset_y,
-                blur_radius,
-                spread_radius,
-                color,
-                border_width,
-                inset,
-            } => self.ops.push(PaintOp::DrawShadow {
-                rect: LayoutRect {
-                    x: wx,
-                    y: wy,
-                    width,
-                    height,
-                },
-                radius,
-                offset_x,
-                offset_y,
-                blur_radius,
-                spread_radius,
-                color,
-                border_width,
-                inset,
-            }),
-            LocalPaintOp::FillRoundedRect {
-                local_rect,
-                radius,
-                color,
-            } => self.ops.push(PaintOp::FillRoundedRect {
-                rect: translate_rect(local_rect, wx, wy),
-                radius,
-                color,
-            }),
-            LocalPaintOp::FillSnappedRect {
-                local_rect,
-                min_local_x,
-                max_local_x,
-                color,
-            } => {
-                self.ops.push(PaintOp::FillRoundedRect {
-                    rect: snap_world_rect(
-                        local_rect,
-                        min_local_x,
-                        max_local_x,
-                        wx,
-                        wy,
-                        self.scale,
-                    ),
-                    radius: 0.0,
-                    color,
-                });
-            }
-            LocalPaintOp::FillRoundedRectGradient {
-                local_rect,
-                radius,
-                gradient_idx,
-            } => {
-                if let Some(gradient) = scene.arenas.gradient(gradient_idx) {
-                    self.ops.push(PaintOp::FillRoundedRectGradient {
-                        rect: translate_rect(local_rect, wx, wy),
-                        radius,
-                        gradient: gradient.clone(),
-                    });
-                }
-            }
-            LocalPaintOp::StrokeRoundedRect {
-                local_rect,
-                radius,
-                width: stroke_w,
-                color,
-            } => self.ops.push(PaintOp::StrokeRoundedRect {
-                rect: translate_rect(local_rect, wx, wy),
-                radius,
-                width: stroke_w,
-                color,
-            }),
-            LocalPaintOp::PushLocalClip { local_rect, radius } => {
-                self.ops.push(PaintOp::PushClip {
-                    rect: translate_rect(local_rect, wx, wy),
-                    radius,
-                });
-            }
-            LocalPaintOp::PopLocalClip => {
-                self.ops.push(PaintOp::PopClip);
-            }
-            LocalPaintOp::DrawText {
-                local_rect,
-                str_off,
-                str_len,
-                font_size,
-                font_weight,
-                text_align,
-                color,
-            } => self.ops.push(PaintOp::DrawText {
-                rect: translate_rect(local_rect, wx, wy),
-                text: scene.arenas.str_slice(str_off, str_len).to_owned(),
-                font_size,
-                font_weight,
-                text_align,
-                color,
-            }),
-            LocalPaintOp::DrawImage {
-                local_rect,
-                radius,
-                str_off,
-                str_len,
-                fit,
-                handle_idx,
-            } => self.ops.push(PaintOp::DrawImage {
-                rect: translate_rect(local_rect, wx, wy),
-                radius,
-                src: scene.arenas.str_slice(str_off, str_len).to_owned(),
-                fit,
-                resolved: scene.arenas.image_handle(handle_idx),
-            }),
-            LocalPaintOp::Plugin {
-                node_id,
-                local_rect,
-                inherited_text_color,
-                plugin_epoch,
-            } => self.ops.push(PaintOp::Plugin {
-                node_id,
-                rect: translate_rect(local_rect, wx, wy),
-                inherited_text_color,
-                plugin_epoch,
-            }),
-        }
-    }
-
-    fn paint_scrollbar_thumb(&mut self, rect: LayoutRect, radius: f32, color: ColorRgba) {
-        self.ops.push(PaintOp::FillRoundedRect {
-            rect,
-            radius,
-            color,
-        });
-    }
-}
-
-/// Flattens a retained [`CompositorScene`] into a [`DisplayList`] (used for inspection & tests).
-pub fn materialize_scene_display_list(
-    scene: &CompositorScene,
-    scale_factor: f32,
-    out: &mut DisplayList,
-) {
-    out.ops.clear();
-    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    };
-    let mut sink = DisplayListSink {
-        ops: &mut out.ops,
-        scale,
-        depth_markers: Vec::with_capacity(16),
-    };
-    replay_scene_into(scene, &mut sink);
 }

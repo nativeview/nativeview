@@ -38,6 +38,7 @@ fn taffy_store_layout_flex_grid_rtl_oof_hidden_text_and_incremental() {
         .padding_bottom(Length::points(10.0))
         .padding_left(Length::points(10.0));
     tx.edit::<NveLayout>(row)
+        .position(NvePosition::Relative)
         .flex_direction(NveFlexDirection::Row)
         .height(Length::points(100.0))
         .align_items(NveAlignItems::Center);

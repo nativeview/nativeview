@@ -85,10 +85,11 @@ pub enum Display {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum Position {
     #[default]
-    Relative = 0,
-    Absolute = 1,
-    Sticky = 2,
-    Fixed = 3,
+    Static = 0,
+    Relative = 1,
+    Absolute = 2,
+    Sticky = 3,
+    Fixed = 4,
 }
 
 #[repr(u8)]

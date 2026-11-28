@@ -76,7 +76,7 @@ fn table_attr_rerender_updates_in_place_and_typed_style_preserves_standalone_att
     }
     impl TableWriter for WriterA {
         fn write_to(&self, tx: &mut nve_store::Transaction<'_>, node: NodeId) {
-            tx.edit::<Visual>(node).z_index(self.val as i32);
+            tx.edit::<Visual>(node).z_index(Some(self.val as i32));
         }
         fn clear_from(&self, tx: &mut nve_store::Transaction<'_>, node: NodeId) {
             self.clears.set(self.clears.get() + 1);
@@ -122,7 +122,7 @@ fn table_attr_rerender_updates_in_place_and_typed_style_preserves_standalone_att
     });
     assert_eq!(clears.get(), 0, "same TableWriter type must not clear_from on re-render");
     let node = writer.resolve_el(ElementId(1)).unwrap();
-    assert_eq!(writer.store().try_row::<Visual>(node).unwrap().z_index(), 2);
+    assert_eq!(writer.store().try_row::<Visual>(node).unwrap().z_index(), Some(2));
 
     // Switching to a different TableWriter type DOES call clear_from on the previous writer.
     writer.with_transaction(|mtx| {
@@ -308,11 +308,11 @@ fn recycled_node_and_element_slots_isolate_all_three_side_tables() {
             None,
             &AttributeValue::Any(Rc::new(table_attr_fn_with_clear(
                 |tx, n| {
-                    tx.edit::<Visual>(n).z_index(7);
+                    tx.edit::<Visual>(n).z_index(Some(7));
                 },
                 move |tx, n| {
                     clears_cb.set(clears_cb.get() + 1);
-                    tx.edit::<Visual>(n).z_index(0);
+                    tx.edit::<Visual>(n).z_index(None);
                 },
             ))),
             ElementId(1),
@@ -386,7 +386,7 @@ fn recycled_node_and_element_slots_isolate_all_three_side_tables() {
             NVE_TABLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(crate::table_attr::table_attr_fn(|tx, n| {
-                tx.edit::<Visual>(n).z_index(15);
+                tx.edit::<Visual>(n).z_index(Some(15));
             }))),
             ElementId(1),
         );
@@ -399,7 +399,7 @@ fn recycled_node_and_element_slots_isolate_all_three_side_tables() {
     assert_eq!(writer.store().try_row::<Layout>(gen1).unwrap().padding_left(), Length::points(6.0));
     let vis = writer.store().try_row::<Visual>(gen1).unwrap();
     assert!((vis.opacity() - 0.8).abs() < 1e-6);
-    assert_eq!(vis.z_index(), 15);
+    assert_eq!(vis.z_index(), Some(15));
 }
 
 #[test]
@@ -432,7 +432,7 @@ fn writer_reset_clears_side_tables_and_same_frame_multi_mutations_converge() {
             NVE_TABLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(table_attr_fn(|tx, n| {
-                tx.edit::<Visual>(n).z_index(1);
+                tx.edit::<Visual>(n).z_index(Some(1));
             }))),
             ElementId(1),
         );
@@ -440,7 +440,7 @@ fn writer_reset_clears_side_tables_and_same_frame_multi_mutations_converge() {
             NVE_TABLE_ATTR,
             None,
             &AttributeValue::Any(Rc::new(table_attr_fn(|tx, n| {
-                tx.edit::<Visual>(n).z_index(9);
+                tx.edit::<Visual>(n).z_index(Some(9));
             }))),
             ElementId(1),
         );
@@ -455,7 +455,7 @@ fn writer_reset_clears_side_tables_and_same_frame_multi_mutations_converge() {
     assert_eq!(lay.height(), Length::points(80.0));
     let vis = writer.store().try_row::<Visual>(n1).unwrap();
     assert!((vis.opacity() - 0.9).abs() < 1e-6);
-    assert_eq!(vis.z_index(), 9);
+    assert_eq!(vis.z_index(), Some(9));
 
     assert!(!writer.attached_tables.is_empty());
     assert!(!writer.typed_styles.is_empty());

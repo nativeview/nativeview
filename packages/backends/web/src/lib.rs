@@ -98,8 +98,10 @@ pub use event_replay::{
     CapturedPreHydrationEvent, PRE_HYDRATION_REPLAY_SCRIPT_TAG,
 };
 pub use events::{
-    is_hard_nav_anchor, should_intercept_anchor_click, ImeCompositionGuard, InputSyncTracker,
-    WebEventState, NODE_KIND_CAPTURE_PRIMARY, NODE_KIND_INPUT, NODE_KIND_LINK,
+    find_capture_target_in_chain, is_ancestor_disabled, is_hard_nav_anchor,
+    resolve_pointerdown_dispatch, should_intercept_anchor_click, ImeCompositionGuard,
+    InputSyncTracker, WebEventState, NODE_KIND_CAPTURE_PRIMARY, NODE_KIND_DISABLED,
+    NODE_KIND_INPUT, NODE_KIND_LINK,
 };
 pub use html::push_attr_escaped;
 #[cfg(feature = "ssr")]
@@ -420,7 +422,7 @@ impl WebBackend {
             if let Ok(mut hooks) = self.click_interceptors.try_borrow_mut() {
                 hooks.refresh(self.renderer.registry());
             }
-            delegator.sync_listeners(&self.event_state.borrow());
+            delegator.sync_listeners(&self.event_state.borrow(), &self.live_elements);
         }
     }
 }

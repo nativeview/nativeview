@@ -15,10 +15,13 @@ mod emit;
 pub(crate) mod emit_helpers;
 pub mod property_tree;
 pub mod replay;
+mod replay_clips;
+mod replay_display_list;
 #[cfg(feature = "skia")]
 mod replay_skia;
 mod replay_software;
-mod sync;
+pub(crate) mod sync;
+mod sync_dirty;
 
 #[cfg(test)]
 mod inset_shadow_parity_tests;
@@ -36,16 +39,16 @@ mod oracle_tests;
 use nve_abi::table::effect;
 use nve_abi::{ColorRgba, EventBatchBuf, NodeId};
 use nve_engine::Viewport;
-use nve_layout::StoreLayoutEngine;
+use nve_layout::{ScopeIdx, StackingPlan, StoreLayoutEngine};
 use nve_store::{ChangeSet, NodeStore, NveTable};
-use nve_tables::tables::{Responsive, Scroll, Typography};
+use nve_tables::tables::{DebugId, Responsive, Scroll, Transform, Typography};
 
 pub use chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use emit::SceneSyncEnv;
 pub use property_tree::{
     ChunkIdx, ClipNode, EffectNode, PropertyTrees, ScrollPropIdx, ScrollPropertyNode, TransformNode,
 };
-pub use replay::materialize_scene_display_list;
+pub use replay_display_list::materialize_scene_display_list;
 #[cfg(feature = "skia")]
 pub(crate) use replay_skia::paint_scene_onto_skia_canvas;
 pub(crate) use replay_software::rasterize_scene_inner;
@@ -95,10 +98,12 @@ pub struct CompositorScene {
     pub(crate) free_chunks: Vec<ChunkIdx>,
     pub(crate) props: PropertyTrees,
     pub(crate) arenas: ChunkArenas,
+    pub(crate) stacking: StackingPlan,
+    pub(crate) stacking_store_key: (u64, u64),
     pub(crate) stats: SceneSyncStats,
     pub(super) walk_scratch: Vec<(NodeId, ChunkIdx, bool, Option<ResolvedChunkText>)>,
     pub(super) dirty_nodes_scratch: Vec<NodeId>,
-    pub(super) z_parents_scratch: Vec<NodeId>,
+    pub(super) resort_scopes_scratch: Vec<ScopeIdx>,
     pub(super) live_epoch_marks: Vec<u64>,
     pub(super) live_epoch: u64,
     pub(super) touched_epoch_marks: Vec<u64>,
@@ -106,8 +111,8 @@ pub struct CompositorScene {
     pub(super) dirty_queued_marks: Vec<u64>,
     pub(super) dirty_done_marks: Vec<u64>,
     pub(super) dirty_epoch: u64,
-    pub(super) z_parent_marks: Vec<u64>,
-    pub(super) z_parent_epoch: u64,
+    pub(super) resort_scope_marks: Vec<u64>,
+    pub(super) resort_scope_epoch: u64,
 }
 
 impl CompositorScene {
@@ -141,8 +146,18 @@ impl CompositorScene {
     }
 
     #[inline]
-    pub fn ordered_children_len(&self) -> usize {
-        self.arenas.ordered_children.len()
+    pub fn stacking_plan(&self) -> &StackingPlan {
+        &self.stacking
+    }
+
+    #[inline]
+    pub(crate) fn matches_store(&self, store: &NodeStore) -> bool {
+        self.stacking_store_key == (store.instance_id(), store.commit_epoch())
+    }
+
+    #[inline]
+    pub fn ordered_items_len(&self) -> usize {
+        self.stacking.ordered_items.len()
     }
 
     #[inline]
@@ -203,9 +218,11 @@ impl CompositorScene {
         self.free_chunks.clear();
         self.props.clear();
         self.arenas.clear();
+        self.stacking.clear();
+        self.stacking_store_key = (0, 0);
         self.walk_scratch.clear();
         self.dirty_nodes_scratch.clear();
-        self.z_parents_scratch.clear();
+        self.resort_scopes_scratch.clear();
         self.live_epoch_marks.clear();
         self.live_epoch = 0;
         self.touched_epoch_marks.clear();
@@ -213,8 +230,8 @@ impl CompositorScene {
         self.dirty_queued_marks.clear();
         self.dirty_done_marks.clear();
         self.dirty_epoch = 0;
-        self.z_parent_marks.clear();
-        self.z_parent_epoch = 0;
+        self.resort_scope_marks.clear();
+        self.resort_scope_epoch = 0;
     }
 
     /// Flattens this retained scene into `out` at `scale_factor`.
@@ -320,8 +337,11 @@ impl CompositorScene {
         if let Some(tc) = changes.table(Scroll::slot()) {
             let needs_tree_rebuild = !tc.detached.is_empty()
                 || tc.nodes.iter().any(|&id| {
-                    self.live_chunk_idx(id)
-                        .is_none_or(|cidx| self.props.transforms[cidx.index()].scroll_idx.is_none())
+                    self.live_chunk_idx(id).is_none_or(|cidx| {
+                        let tf = &self.props.transforms[cidx.index()];
+                        tf.scroll_idx.is_none()
+                            || (tf.flags & property_tree::TF_SHOW_SCROLLBARS) == 0
+                    })
                 });
             if needs_tree_rebuild {
                 return SceneDirtyKind::LayoutOrTree;
@@ -385,10 +405,21 @@ impl CompositorScene {
         self.scale_factor = viewport.scale_factor;
         self.stats.last_dirty_kind = Some(kind);
 
+        let overlay_anchor_changed = !self.props.top_layer_chunks.is_empty()
+            && (changes.table(Transform::slot()).is_some()
+                || changes.table(DebugId::slot()).is_some());
+
         match kind {
             SceneDirtyKind::None => {
+                let mut moved = false;
                 if !env.layout_tree.scene().last_reconciled_scroll_nodes().is_empty() {
                     self.sync_reconciled_scrolls(env);
+                    moved = true;
+                }
+                if overlay_anchor_changed && self.refresh_top_layer_overlays(env) {
+                    moved = true;
+                }
+                if moved {
                     self.stats.last_dirty_kind = Some(SceneDirtyKind::CompositeOnly);
                 }
             }
@@ -396,11 +427,17 @@ impl CompositorScene {
                 self.stats.composite_fast_paths += 1;
                 self.sync_composite_from_changes(env, changes);
                 self.sync_reconciled_scrolls(env);
+                if overlay_anchor_changed {
+                    let _ = self.refresh_top_layer_overlays(env);
+                }
             }
             SceneDirtyKind::PaintOnly => {
                 self.sync_paint_from_changes(env, changes, plugin_dirty_nodes);
                 if self.stats.last_dirty_kind != Some(SceneDirtyKind::LayoutOrTree) {
                     self.sync_reconciled_scrolls(env);
+                    if overlay_anchor_changed {
+                        let _ = self.refresh_top_layer_overlays(env);
+                    }
                 }
             }
             SceneDirtyKind::LayoutOrTree => {
@@ -414,6 +451,7 @@ impl CompositorScene {
                 );
             }
         }
+        self.stacking_store_key = (env.store.instance_id(), env.store.commit_epoch());
         self.stats.last_dirty_kind.unwrap_or(kind)
     }
 
@@ -456,159 +494,9 @@ impl CompositorScene {
                 stf.sticky_y = sty;
             }
         }
-        self.refresh_top_layer_overlays(env);
+        let _ = self.refresh_top_layer_overlays(env);
         self.stats.last_dirty_kind = Some(SceneDirtyKind::CompositeOnly);
         self.stats.scroll_fast_paths += 1;
-        true
-    }
-
-    /// Updates top-layer overlay positions after scroll or `CompositeOnly` transforms, and re-emits
-    /// any overlay chunk whose `AUTO_SIZE` bounds (`width`/`height`) changed.
-    pub(super) fn refresh_top_layer_overlays<L: StoreLayoutEngine>(
-        &mut self,
-        env: &SceneSyncEnv<'_, L>,
-    ) {
-        if self.props.top_layer_chunks.is_empty() {
-            return;
-        }
-        let mut resized = false;
-        for i in 0..self.props.top_layer_chunks.len() {
-            let tcidx = self.props.top_layer_chunks[i];
-            let Some(node_id) = self
-                .chunks
-                .get(tcidx.index())
-                .filter(|m| m.is_live())
-                .map(|m| m.node_id)
-            else {
-                continue;
-            };
-            if let Some(ro) = env.layout_tree.scene().resolved_overlay(node_id)
-                && let Some(base) = env.layout_tree.layout_of(node_id)
-            {
-                let tf = &mut self.props.transforms[tcidx.index()];
-                tf.sticky_x = ro.origin_x - base.x;
-                tf.sticky_y = ro.origin_y - base.y;
-                if tf.width.to_bits() != ro.width.to_bits()
-                    || tf.height.to_bits() != ro.height.to_bits()
-                {
-                    tf.width = ro.width;
-                    tf.height = ro.height;
-                    if !resized {
-                        self.begin_dirty_queue();
-                        resized = true;
-                    }
-                    self.enqueue_dirty(node_id);
-                }
-            }
-        }
-        if resized {
-            self.reemit_dirty_nodes_with_inheritance(env);
-        }
-    }
-
-    /// O(dirty) 120 Hz property update for opacity/transform animations (zero op emission, 0 alloc).
-    pub(crate) fn update_composite_nodes<L: StoreLayoutEngine>(
-        &mut self,
-        env: &SceneSyncEnv<'_, L>,
-        nodes: &[NodeId],
-    ) {
-        if !self.initialized || nodes.is_empty() {
-            return;
-        }
-        for &id in nodes {
-            let Some(cidx) = self.live_chunk_idx(id) else {
-                continue;
-            };
-            let mut style = env.layout_tree.effective_visual(env.store, id);
-            env.frame_hooks.apply_visual(id, &mut style);
-            self.props.effects[cidx.index()].opacity = style.opacity;
-
-            let eff_tf = env.frame_hooks.resolve_transform(
-                id,
-                env.layout_tree.effective_transform(env.store, id),
-            );
-            self.props.transforms[cidx.index()].set_transform(eff_tf);
-        }
-        self.refresh_top_layer_overlays(env);
-        self.stats.last_dirty_kind = Some(SceneDirtyKind::CompositeOnly);
-        self.stats.composite_fast_paths += 1;
-    }
-
-    /// O(dirty) incremental paint update (focus, caret, IME, interaction hover/active, color anims).
-    pub(crate) fn update_dirty_paint_nodes<L: StoreLayoutEngine>(
-        &mut self,
-        env: &SceneSyncEnv<'_, L>,
-        nodes: &[NodeId],
-    ) {
-        if !self.initialized || nodes.is_empty() {
-            return;
-        }
-        self.begin_dirty_queue();
-        for &id in nodes {
-            if env.store.is_live(id) {
-                self.enqueue_dirty(id);
-            }
-        }
-        if self.has_display_none_transition(env) {
-            self.stats.last_dirty_kind = Some(SceneDirtyKind::LayoutOrTree);
-            self.stats.layout_tree_syncs += 1;
-            self.sync_full_tree(env, &ChangeSet::default(), &[], false, true);
-            return;
-        }
-        self.stats.last_dirty_kind = Some(SceneDirtyKind::PaintOnly);
-        self.stats.paint_incremental_paths += 1;
-        self.reemit_dirty_nodes_with_inheritance(env);
-    }
-
-    /// Zero-allocation fast path for plugin-only repaints (e.g. 120 Hz direct `Canvas::generation`
-    /// invalidations): patches `NodeChunkMeta::plugin_epoch` and its trailing `LocalPaintOp::Plugin`
-    /// in-place instead of retiring and re-appending arena ops every frame.
-    pub(super) fn try_update_plugin_epochs_in_place<L: StoreLayoutEngine>(
-        &mut self,
-        env: &SceneSyncEnv<'_, L>,
-        changes: &ChangeSet,
-    ) -> bool {
-        if !changes.resources_defined.is_empty()
-            || !changes.resources_released.is_empty()
-            || !changes.commands.is_empty()
-            || env.frame_hooks.watches_changes(changes)
-            || !changes
-                .tables()
-                .iter()
-                .all(|tc| tc.detached.is_empty() && env.table_registry.get(tc.slot).is_some())
-        {
-            return false;
-        }
-        for &id in &self.dirty_nodes_scratch {
-            let Some(cidx) = self.live_chunk_idx(id) else {
-                return false;
-            };
-            let meta = self.chunks[cidx.index()];
-            let Some(last) = meta
-                .op_len
-                .checked_sub(1)
-                .and_then(|d| self.arenas.ops.get(meta.op_start as usize + d as usize))
-            else {
-                return false;
-            };
-            if !matches!(*last, LocalPaintOp::Plugin { node_id, .. } if node_id == id) {
-                return false;
-            }
-        }
-        for i in 0..self.dirty_nodes_scratch.len() {
-            let id = self.dirty_nodes_scratch[i];
-            let Some(cidx) = self.live_chunk_idx(id) else {
-                continue;
-            };
-            let epoch = env.plugin_epoch_of(id);
-            let meta = &mut self.chunks[cidx.index()];
-            meta.plugin_epoch = epoch;
-            let op_idx = meta.op_start as usize + meta.op_len as usize - 1;
-            if let LocalPaintOp::Plugin { plugin_epoch, .. } = &mut self.arenas.ops[op_idx] {
-                *plugin_epoch = epoch;
-            }
-            self.stats.chunks_emitted += 1;
-        }
         true
     }
 }

@@ -25,7 +25,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     #[inline]
+    pub(crate) fn bump_interaction_epoch(&mut self) {
+        self.interaction_epoch = self.interaction_epoch.wrapping_add(1).max(1);
+    }
+
+    #[inline]
     pub fn interaction_tracker_mut(&mut self) -> &mut InteractionTracker {
+        self.bump_interaction_epoch();
         &mut self.interaction
     }
 
@@ -34,8 +40,30 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.interaction.state(node_id)
     }
 
+    /// Returns `true` when `id` or any ancestor up to root is disabled (via `Interaction::disabled`
+    /// or [`InteractionTracker::is_disabled`]).
+    #[inline]
+    pub fn is_subtree_disabled(&self, store: &NodeStore, id: NodeId) -> bool {
+        let mut cur = Some(id);
+        for _ in 0..MAX_TREE_DEPTH {
+            let Some(nid) = cur else {
+                break;
+            };
+            if self.interaction.is_disabled(nid)
+                || store
+                    .try_row::<Interaction>(nid)
+                    .is_some_and(|i| i.disabled())
+            {
+                return true;
+            }
+            cur = store.parent(nid).filter(|&p| p != nid);
+        }
+        false
+    }
+
     /// Marks `id` disabled or enabled in the [`InteractionTracker`], returning dirty `NodeId`s.
     pub fn set_node_disabled(&mut self, id: NodeId, disabled: bool) -> Vec<NodeId> {
+        self.bump_interaction_epoch();
         self.interaction.set_disabled(id, disabled)
     }
 
@@ -208,6 +236,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         store: &NodeStore,
         target: Option<NodeId>,
     ) -> &[NodeId] {
+        self.bump_interaction_epoch();
         self.interaction
             .pointer_move_with(target, |id| store.parent(id))
     }
@@ -219,6 +248,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         store: &NodeStore,
         target: Option<NodeId>,
     ) -> &[NodeId] {
+        self.bump_interaction_epoch();
         self.interaction
             .pointer_down_with(target, |id| store.parent(id))
     }
@@ -230,6 +260,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         store: &NodeStore,
         target: Option<NodeId>,
     ) -> (Option<NodeId>, &[NodeId]) {
+        self.bump_interaction_epoch();
         self.interaction
             .pointer_up_with(target, |id| store.parent(id))
     }
@@ -237,12 +268,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Zero-alloc pointer leave (preserves active capture).
     #[inline]
     pub fn pointer_leave_slice(&mut self) -> &[NodeId] {
+        self.bump_interaction_epoch();
         self.interaction.pointer_leave_slice()
     }
 
     /// Zero-alloc pointer cancel (clears capture, active, and hover).
     #[inline]
     pub fn pointer_cancel_slice(&mut self) -> &[NodeId] {
+        self.bump_interaction_epoch();
         self.interaction.pointer_cancel_slice()
     }
 
@@ -253,21 +286,25 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         node_id: Option<NodeId>,
         modality: FocusModality,
     ) -> &[NodeId] {
+        self.bump_interaction_epoch();
         self.interaction.set_focus(node_id, modality)
     }
 
     #[inline]
     pub fn interaction_move(&mut self, target: Option<NodeId>) -> Vec<NodeId> {
+        self.bump_interaction_epoch();
         self.interaction.pointer_move(target)
     }
 
     #[inline]
     pub fn interaction_down(&mut self, target: Option<NodeId>) -> Vec<NodeId> {
+        self.bump_interaction_epoch();
         self.interaction.pointer_down(target)
     }
 
     #[inline]
     pub fn interaction_up(&mut self, target: Option<NodeId>) -> Vec<NodeId> {
+        self.bump_interaction_epoch();
         self.interaction.pointer_up(target)
     }
 
@@ -277,6 +314,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     pub fn dispatch_pointer_leave(&mut self) -> Vec<NodeId> {
+        self.bump_interaction_epoch();
         self.interaction.pointer_leave()
     }
 
@@ -291,6 +329,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     pub fn dispatch_pointer_cancel(&mut self) -> Vec<NodeId> {
+        self.bump_interaction_epoch();
         self.interaction.pointer_cancel_slice().to_vec()
     }
 
@@ -299,6 +338,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         node_id: Option<NodeId>,
         modality: FocusModality,
     ) -> Vec<NodeId> {
+        self.bump_interaction_epoch();
         self.interaction.set_focus(node_id, modality).to_vec()
     }
 }

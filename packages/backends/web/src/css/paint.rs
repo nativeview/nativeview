@@ -4,9 +4,9 @@ use crate::css::{Keyword, WriteCss};
 use nve_abi::num::{write_i64, write_u64};
 use nve_abi::ColorRgba;
 use nve_tables::tables::{
-    BackgroundFillRes, BoxShadows, FontStyle, Image, Overflow, OverflowWrap, Scroll, ScrollAxes,
-    Scrollbars, TextAlign, TextContent, TextDecoration, Transform, Typography, Visibility, Visual,
-    WhiteSpace, WordBreak,
+    is_translucent_opacity, BackgroundFillRes, BoxShadows, FontStyle, Image, Isolation, Overflow,
+    OverflowWrap, Scroll, ScrollAxes, Scrollbars, TextAlign, TextContent, TextDecoration,
+    Transform, Typography, Visibility, Visual, WhiteSpace, WordBreak,
 };
 use nve_store::{NodeId, NodeStore, Rgba};
 
@@ -66,16 +66,7 @@ pub(super) fn write_visual_and_typography_css(
             out.push(';');
         }
         if include_compositor {
-            if (v.opacity() - 1.0).abs() > 1e-4 {
-                out.push_str("opacity:");
-                write_compact_num(v.opacity().clamp(0.0, 1.0), out);
-                out.push(';');
-            }
-            if v.z_index() != 0 {
-                out.push_str("z-index:");
-                write_i64(out, i64::from(v.z_index()));
-                out.push(';');
-            }
+            write_visual_compositor_decls(v, out);
         }
     }
 
@@ -223,19 +214,28 @@ pub(super) fn write_visual_and_typography_css(
     let _ = TextContent::KEY;
 }
 
-/// Emits compositor-only inline CSS (`opacity`, `z-index`, `transform`) for the 120 Hz fast lane.
+#[inline]
+fn write_visual_compositor_decls(v: nve_tables::tables::VisualRef<'_>, out: &mut String) {
+    if is_translucent_opacity(v.opacity()) {
+        out.push_str("opacity:");
+        write_compact_num(v.opacity().clamp(0.0, 1.0), out);
+        out.push(';');
+    }
+    if let Some(z) = v.z_index() {
+        out.push_str("z-index:");
+        write_i64(out, i64::from(z));
+        out.push(';');
+    }
+    if v.isolation() == Isolation::Isolate {
+        out.push_str("isolation:isolate;");
+    }
+}
+
+/// Emits compositor-only inline CSS (`opacity`, `z-index`, `isolation`, `transform`) for the 120 Hz
+/// fast lane.
 pub fn write_compositor_css(store: &NodeStore, id: NodeId, out: &mut String) {
     if let Some(v) = store.try_row::<Visual>(id) {
-        if (v.opacity() - 1.0).abs() > 1e-4 {
-            out.push_str("opacity:");
-            write_compact_num(v.opacity().clamp(0.0, 1.0), out);
-            out.push(';');
-        }
-        if v.z_index() != 0 {
-            out.push_str("z-index:");
-            write_i64(out, i64::from(v.z_index()));
-            out.push(';');
-        }
+        write_visual_compositor_decls(v, out);
     }
     if let Some(tf) = store.try_row::<Transform>(id) {
         write_transform_css(tf, out);

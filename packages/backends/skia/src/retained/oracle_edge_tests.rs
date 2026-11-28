@@ -417,7 +417,7 @@ fn z_index_on_nodes_with_children_and_inplace_composite_reorder() {
             .inset_top(Length::points(10.0))
             .width(Length::points(70.0))
             .height(Length::points(70.0));
-        tx.edit::<Visual>(box_a).background(Rgba::rgb(220, 38, 38)).z_index(1);
+        tx.edit::<Visual>(box_a).background(Rgba::rgb(220, 38, 38)).z_index(Some(1));
         let child_a = tx.create();
         tx.edit::<Layout>(child_a)
             .width(Length::points(40.0))
@@ -432,7 +432,7 @@ fn z_index_on_nodes_with_children_and_inplace_composite_reorder() {
             .inset_top(Length::points(25.0))
             .width(Length::points(70.0))
             .height(Length::points(70.0));
-        tx.edit::<Visual>(box_b).background(Rgba::rgb(37, 99, 235)).z_index(2);
+        tx.edit::<Visual>(box_b).background(Rgba::rgb(37, 99, 235)).z_index(Some(2));
         let child_b = tx.create();
         tx.edit::<Layout>(child_b)
             .width(Length::points(40.0))
@@ -448,11 +448,11 @@ fn z_index_on_nodes_with_children_and_inplace_composite_reorder() {
     assert_scene_matches_fresh_display_list(&mut backend, &store, 120, 120, "z_index init");
 
     let emitted_before = backend.scene().stats().chunks_emitted;
-    let children_len_before = backend.scene().ordered_children_len();
+    let items_len_before = backend.scene().ordered_items_len();
     {
         let mut tx = store.tx();
-        tx.edit::<Visual>(box_a).z_index(10);
-        tx.edit::<Visual>(box_b).z_index(1);
+        tx.edit::<Visual>(box_a).z_index(Some(10));
+        tx.edit::<Visual>(box_b).z_index(Some(1));
         tx.commit_into(&mut changes);
     }
     backend.commit(&store, &changes).expect("z_index swap");
@@ -462,13 +462,13 @@ fn z_index_on_nodes_with_children_and_inplace_composite_reorder() {
     );
     assert_eq!(backend.scene().stats().chunks_emitted, emitted_before);
     assert_eq!(
-        backend.scene().ordered_children_len(),
-        children_len_before,
-        "in-place z-sort must keep ordered_children length constant"
+        backend.scene().ordered_items_len(),
+        items_len_before,
+        "in-place z-sort must keep ordered_items length constant"
     );
     assert_scene_matches_fresh_display_list(&mut backend, &store, 120, 120, "z_index swapped");
 
-    // Repeated structural add/remove churn cycles keep `ordered_children` strictly bounded at the
+    // Repeated structural add/remove churn cycles keep `ordered_items` strictly bounded at the
     // exact live child count (4: box_a, box_b, child_a, child_b) with zero stale span growth.
     for _ in 0..40 {
         let ephemeral = {
@@ -482,7 +482,7 @@ fn z_index_on_nodes_with_children_and_inplace_composite_reorder() {
             tmp
         };
         backend.commit(&store, &changes).expect("churn add");
-        assert_eq!(backend.scene().ordered_children_len(), children_len_before + 1);
+        assert_eq!(backend.scene().ordered_items_len(), items_len_before + 1);
         {
             let mut tx = store.tx();
             tx.set_children(NodeId::ROOT, &[box_a, box_b]);
@@ -490,7 +490,7 @@ fn z_index_on_nodes_with_children_and_inplace_composite_reorder() {
             tx.commit_into(&mut changes);
         }
         backend.commit(&store, &changes).expect("churn remove");
-        assert_eq!(backend.scene().ordered_children_len(), children_len_before);
+        assert_eq!(backend.scene().ordered_items_len(), items_len_before);
     }
 
     // Canonical `-0.0` float hashing in `compute_inherit_hash` prevents spurious subtree repaints.

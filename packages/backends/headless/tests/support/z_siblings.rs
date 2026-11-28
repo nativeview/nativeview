@@ -36,7 +36,7 @@ impl ZSiblings {
                     .width(Length::points(2.0))
                     .height(Length::points(2.0));
                 tx.edit::<Visual>(id)
-                    .z_index(if distinct_z { i as i32 } else { 0 });
+                    .z_index(if distinct_z { Some(i as i32) } else { None });
                 tx.edit::<Interaction>(id)
                     .listeners(EventSet::one(InteractionEvent::Press));
                 id

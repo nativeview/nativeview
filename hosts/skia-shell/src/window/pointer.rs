@@ -54,11 +54,33 @@ fn pointer_flags(mods: ModifiersState, button: u8, extra: EventFlags) -> EventFl
         .with_pointer_button(button)
 }
 
+fn is_subtree_disabled(store: &NodeStore, start: NodeId) -> bool {
+    let mut cur = start;
+    for _ in 0..256 {
+        if store
+            .try_row::<Interaction>(cur)
+            .is_some_and(|i| i.disabled())
+        {
+            return true;
+        }
+        let Some(parent) = store.parent(cur) else {
+            break;
+        };
+        if parent == cur {
+            break;
+        }
+        cur = parent;
+    }
+    false
+}
+
 fn find_capture_target(store: &NodeStore, start: NodeId) -> Option<NodeId> {
+    if is_subtree_disabled(store, start) {
+        return None;
+    }
     let mut cur = start;
     for _ in 0..256 {
         if let Some(inter) = store.try_row::<Interaction>(cur)
-            && !inter.disabled()
             && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown
         {
             return Some(cur);
@@ -99,6 +121,19 @@ fn has_ancestor_listener(store: &NodeStore, start: NodeId, ev: InteractionEvent)
 }
 
 impl<A: DesktopApp> DesktopSession<A> {
+    fn active_captured_node(&mut self) -> Option<NodeId> {
+        let cap = self.replica.backend().captured_node()?;
+        let store = self.replica.store();
+        if !store.is_live(cap) || is_subtree_disabled(store, cap) {
+            let _ = self
+                .replica
+                .backend_mut()
+                .release_pointer_capture(PRIMARY_POINTER_ID);
+            return None;
+        }
+        Some(cap)
+    }
+
     fn push_hover_transitions(
         &self,
         events: &mut EventBatchBuf,
@@ -162,7 +197,7 @@ impl<A: DesktopApp> DesktopSession<A> {
 
         let ts = TimestampUs(now_us());
         let mut events = EventBatchBuf::with_capacity(6, 0);
-        let existing_capture = self.replica.backend().captured_node();
+        let existing_capture = self.active_captured_node();
 
         if button != 0 {
             if let Some(cap_id) = existing_capture {
@@ -312,7 +347,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     ) -> Result<bool, DesktopHostError> {
         self.cursor_logical = (x, y);
         self.modifiers = modifiers;
-        let captured = self.replica.backend().captured_node();
+        let captured = self.active_captured_node();
         let mut visual_changed = if captured.is_some() {
             false
         } else {
@@ -409,7 +444,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         let (x, y) = self.cursor_logical;
         self.dragging_text_node = None;
         self.pointer_buttons = 0;
-        let captured = self.replica.backend().captured_node();
+        let captured = self.active_captured_node();
         let visual_changed = {
             let (store, backend) = self.replica.store_and_backend_mut();
             backend.pointer_cancel(store)
@@ -453,7 +488,7 @@ impl<A: DesktopApp> DesktopSession<A> {
 
         let ts = TimestampUs(now_us());
         let mut events = EventBatchBuf::with_capacity(6, 0);
-        let captured = self.replica.backend().captured_node();
+        let captured = self.active_captured_node();
 
         if button != 0 {
             if let Some(cap_id) = captured {

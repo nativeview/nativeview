@@ -312,7 +312,7 @@ pub fn encode_attr_into_row_patch(
             Ok(())
         }
         "z-index" => {
-            patch.set(Visual::Z_INDEX, eval_z_index(spec, value)?);
+            patch.set(Visual::Z_INDEX, Some(eval_z_index(spec, value)?));
             Ok(())
         }
         "overflow" => {

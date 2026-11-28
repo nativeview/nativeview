@@ -3,10 +3,54 @@
 //! and [`nve_layout::overlay::compute_overlay_position`] fallback on `wasm32` when native CSS
 //! Anchor Positioning is unsupported or `OverlayFlags::AUTO_SIZE` is active.
 
-use nve_store::{NodeId, NodeStore, NveTable, TableStorage};
-use nve_tables::tables::{DebugId, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, Side};
+use nve_abi::table::effect;
+use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableStorage};
+use nve_tables::tables::{
+    DebugId, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, Side, Transform,
+};
 
 use crate::css::write_px;
+
+/// Inline CSS properties managed by the JS anchor positioning fallback.
+pub const FALLBACK_STYLE_PROPS: [&str; 7] = [
+    "position",
+    "position-area",
+    "margin",
+    "left",
+    "top",
+    "max-width",
+    "max-height",
+];
+
+/// Applies the canonical overlay fallback sync + inline `style` + `data-nve-overlay` update
+/// sequence in strict order:
+/// 1. Sync/remove JS anchor fallback state FIRST so exiting fallback clears old positioning
+///    properties before fresh author inline styles are written.
+/// 2. Write (or remove) the element's freshly computed `style` attribute.
+/// 3. Sync the `data-nve-overlay` attribute.
+#[inline]
+pub fn apply_overlay_and_inline_style(
+    store: &NodeStore,
+    id: NodeId,
+    inline_style: &str,
+    sync_fallback: impl FnOnce(Option<&nve_tables::tables::OverlayRef<'_>>),
+    set_inline_style: impl FnOnce(&str),
+    set_overlay_attr: impl FnOnce(Option<&'static str>),
+) {
+    let ov = store.try_row::<Overlay>(id);
+    sync_fallback(ov.as_ref());
+    set_inline_style(inline_style);
+    if let Some(ov) = ov {
+        let state = if ov.options().contains(OverlayFlags::OPEN) {
+            "open"
+        } else {
+            "closed"
+        };
+        set_overlay_attr(Some(state));
+    } else {
+        set_overlay_attr(None);
+    }
+}
 
 /// Sanitizes an arbitrary DOM `id` into a valid CSS `<dashed-ident>` (`--nve-a-<ident>`).
 pub fn write_anchor_ident(raw_id: &str, out: &mut String) {
@@ -124,6 +168,51 @@ pub const fn needs_js_anchor_fallback(
         && (!supports_css_anchor || opts.contains(OverlayFlags::AUTO_SIZE))
 }
 
+/// Pure gate deciding whether a committed frame can affect anchored overlay fallback geometry.
+///
+/// Prevents unrelated 120 Hz `COMPOSITE`-only animations (`opacity`, `z_index`, or transforms on
+/// non-anchor subtrees) from forcing synchronous `getBoundingClientRect()` reflows.
+pub fn should_reposition_overlay_anchors(
+    has_fallback_entries: bool,
+    fallback_dirty: bool,
+    scroll_synced: bool,
+    store: &NodeStore,
+    changes: &ChangeSet,
+    anchor_targets: &nve_abi::hash::HashMap<NodeId, NodeId>,
+) -> bool {
+    if !has_fallback_entries {
+        return false;
+    }
+    if fallback_dirty
+        || scroll_synced
+        || !changes.created.is_empty()
+        || !changes.removed.is_empty()
+        || !changes.children.is_empty()
+        || (changes.effects_union() & (effect::LAYOUT | effect::MEASURE | effect::REALIZE)) != 0
+        || changes.table(Overlay::slot()).is_some()
+        || changes.table(DebugId::slot()).is_some()
+    {
+        return true;
+    }
+    if let Some(tf_tc) = changes.table(Transform::slot()) {
+        let tf_touched =
+            |nid: NodeId| tf_tc.nodes.contains(&nid) || tf_tc.detached.contains(&nid);
+        for &anchor_id in anchor_targets.values() {
+            let mut cur = Some(anchor_id);
+            for _ in 0..256 {
+                let Some(nid) = cur else {
+                    break;
+                };
+                if tf_touched(nid) {
+                    return true;
+                }
+                cur = store.parent(nid).filter(|&p| p != nid);
+            }
+        }
+    }
+    false
+}
+
 #[cfg(target_arch = "wasm32")]
 pub(crate) use live::OverlayAnchorFallbackManager;
 
@@ -158,15 +247,7 @@ export function nve_supports_css_anchor() {
         fn nve_supports_css_anchor() -> bool;
     }
 
-    const FALLBACK_STYLE_PROPS: [&str; 7] = [
-        "position",
-        "position-area",
-        "margin",
-        "left",
-        "top",
-        "max-width",
-        "max-height",
-    ];
+    use super::FALLBACK_STYLE_PROPS;
 
     fn clear_fallback_styles(el: &web_sys::Element) {
         if let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
@@ -189,6 +270,7 @@ export function nve_supports_css_anchor() {
     pub(crate) struct OverlayAnchorFallbackManager {
         supports_css_anchor: bool,
         entries: Rc<RefCell<HashMap<NodeId, FallbackEntry>>>,
+        dirty: bool,
         listeners: Option<[DomListenerGuard; 2]>,
     }
 
@@ -197,12 +279,23 @@ export function nve_supports_css_anchor() {
             Self {
                 supports_css_anchor: nve_supports_css_anchor(),
                 entries: Rc::new(RefCell::new(HashMap::default())),
+                dirty: false,
                 listeners: None,
             }
         }
     }
 
     impl OverlayAnchorFallbackManager {
+        #[inline]
+        pub(crate) fn is_empty(&self) -> bool {
+            self.entries.borrow().is_empty()
+        }
+
+        #[inline]
+        pub(crate) fn take_dirty(&mut self) -> bool {
+            std::mem::replace(&mut self.dirty, false)
+        }
+
         pub(crate) fn remove(&mut self, id: NodeId) {
             let (removed, empty) = {
                 let mut map = self.entries.borrow_mut();
@@ -213,6 +306,7 @@ export function nve_supports_css_anchor() {
                 clear_fallback_styles(&entry.el);
             }
             if empty {
+                self.dirty = false;
                 self.listeners = None;
             }
         }
@@ -227,6 +321,7 @@ export function nve_supports_css_anchor() {
             for entry in drained {
                 clear_fallback_styles(&entry.el);
             }
+            self.dirty = false;
             self.listeners = None;
         }
 
@@ -255,14 +350,13 @@ export function nve_supports_css_anchor() {
                 },
             };
             self.entries.borrow_mut().insert(id, entry);
+            self.dirty = true;
             self.ensure_listeners();
         }
 
         pub(crate) fn reposition_all(&self) {
             let entries = self.entries.borrow();
-            for entry in entries.values() {
-                reposition_entry(entry);
-            }
+            reposition_entries(&entries);
         }
 
         fn ensure_listeners(&mut self) {
@@ -277,9 +371,7 @@ export function nve_supports_css_anchor() {
                 let entries = Rc::clone(&self.entries);
                 let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |_| {
                     if let Ok(map) = entries.try_borrow() {
-                        for entry in map.values() {
-                            reposition_entry(entry);
-                        }
+                        reposition_entries(&map);
                     }
                 });
                 DomListenerGuard::attach(target.clone(), name, capture, cb)
@@ -288,8 +380,10 @@ export function nve_supports_css_anchor() {
         }
     }
 
-    fn reposition_entry(entry: &FallbackEntry) {
-        if !entry.el.is_connected() {
+    /// Three-phase batched fallback pass eliminating read-after-write layout thrashing across
+    /// multiple open overlays and clearing stale `AUTO_SIZE` constraints before re-measuring.
+    fn reposition_entries(entries: &HashMap<NodeId, FallbackEntry>) {
+        if entries.is_empty() {
             return;
         }
         let Some(win) = web_sys::window() else {
@@ -298,45 +392,77 @@ export function nve_supports_css_anchor() {
         let Some(doc) = win.document() else {
             return;
         };
-        let Some(anchor_el) = doc.get_element_by_id(&entry.anchor_id) else {
-            return;
-        };
-        let Some(html_el) = entry.el.dyn_ref::<web_sys::HtmlElement>() else {
-            return;
-        };
-        let ar = anchor_el.get_bounding_client_rect();
-        let or = entry.el.get_bounding_client_rect();
+
+        // Phase 0: clear stale `AUTO_SIZE` `max-width`/`max-height` before reading natural rects.
+        for entry in entries.values() {
+            if entry.opts.auto_size
+                && entry.el.is_connected()
+                && let Some(html_el) = entry.el.dyn_ref::<web_sys::HtmlElement>()
+            {
+                let style = html_el.style();
+                let _ = style.remove_property("max-width");
+                let _ = style.remove_property("max-height");
+            }
+        }
+
+        // Phase 1: read-all viewport + `getBoundingClientRect()` measurements (zero DOM writes).
         let vp_w = win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
         let vp_h = win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-        let pos = compute_overlay_position(
-            Rect::new(ar.left() as f32, ar.top() as f32, ar.width() as f32, ar.height() as f32),
-            Size::new(or.width() as f32, or.height() as f32),
-            OverlayViewport::new(vp_w, vp_h),
-            &entry.opts,
-        );
-        let style = html_el.style();
-        let _ = style.set_property("position", "fixed");
-        let _ = style.set_property("position-area", "none");
-        let _ = style.set_property("margin", "0");
-        let mut buf = String::with_capacity(16);
-        write_px(pos.x, &mut buf);
-        let _ = style.set_property("left", &buf);
-        buf.clear();
-        write_px(pos.y, &mut buf);
-        let _ = style.set_property("top", &buf);
-        if let Some(mw) = pos.max_width {
-            buf.clear();
-            write_px(mw, &mut buf);
-            let _ = style.set_property("max-width", &buf);
-        } else {
-            let _ = style.remove_property("max-width");
+        let viewport = OverlayViewport::new(vp_w, vp_h);
+        let mut updates = Vec::with_capacity(entries.len());
+        for entry in entries.values() {
+            if !entry.el.is_connected() {
+                continue;
+            }
+            let Some(anchor_el) = doc.get_element_by_id(&entry.anchor_id) else {
+                continue;
+            };
+            let Some(html_el) = entry.el.dyn_ref::<web_sys::HtmlElement>() else {
+                continue;
+            };
+            let ar = anchor_el.get_bounding_client_rect();
+            let or = entry.el.get_bounding_client_rect();
+            let pos = compute_overlay_position(
+                Rect::new(
+                    ar.left() as f32,
+                    ar.top() as f32,
+                    ar.width() as f32,
+                    ar.height() as f32,
+                ),
+                Size::new(or.width() as f32, or.height() as f32),
+                viewport,
+                &entry.opts,
+            );
+            updates.push((html_el.clone(), pos));
         }
-        if let Some(mh) = pos.max_height {
+
+        // Phase 2: write-all inline positioning styles in one batch.
+        let mut buf = String::with_capacity(16);
+        for (html_el, pos) in updates {
+            let style = html_el.style();
+            let _ = style.set_property("position", "fixed");
+            let _ = style.set_property("position-area", "none");
+            let _ = style.set_property("margin", "0");
             buf.clear();
-            write_px(mh, &mut buf);
-            let _ = style.set_property("max-height", &buf);
-        } else {
-            let _ = style.remove_property("max-height");
+            write_px(pos.x, &mut buf);
+            let _ = style.set_property("left", &buf);
+            buf.clear();
+            write_px(pos.y, &mut buf);
+            let _ = style.set_property("top", &buf);
+            if let Some(mw) = pos.max_width {
+                buf.clear();
+                write_px(mw, &mut buf);
+                let _ = style.set_property("max-width", &buf);
+            } else {
+                let _ = style.remove_property("max-width");
+            }
+            if let Some(mh) = pos.max_height {
+                buf.clear();
+                write_px(mh, &mut buf);
+                let _ = style.set_property("max-height", &buf);
+            } else {
+                let _ = style.remove_property("max-height");
+            }
         }
     }
 }

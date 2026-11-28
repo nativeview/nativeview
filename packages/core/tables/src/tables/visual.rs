@@ -37,6 +37,25 @@ impl Visibility {
     }
 }
 
+/// Matches Web CSS emission threshold (`(opacity - 1.0).abs() > 1e-4`); seals NaN/Inf to opaque.
+pub const OPACITY_OPAQUE_THRESHOLD: f32 = 1.0 - 1e-4;
+
+/// Returns `true` when `opacity` is finite and strictly below [`OPACITY_OPAQUE_THRESHOLD`],
+/// establishing a CSS stacking context and offscreen opacity group.
+#[inline(always)]
+pub const fn is_translucent_opacity(opacity: f32) -> bool {
+    opacity.is_finite() && opacity < OPACITY_OPAQUE_THRESHOLD
+}
+
+/// CSS `isolation` mode (`auto` vs `isolate`, creating a stacking context).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum Isolation {
+    #[default]
+    Auto = 0,
+    Isolate = 1,
+}
+
 /// Paint + compositor inputs every node can have. Dense: read by every paint pass.
 #[derive(NveTable)]
 #[nve_table(name = "nve.visual", storage = "dense", flags = "publish")]
@@ -54,7 +73,9 @@ pub struct Visual {
     #[default(1.0)]
     pub opacity: f32,
     #[effect(composite)]
-    pub z_index: i32,
+    pub z_index: Option<i32>,
+    #[effect(composite)]
+    pub isolation: Isolation,
     /// Overflow affects scroll-container sizing (layout) and clipping (paint).
     #[effect(layout, paint)]
     pub overflow_x: Overflow,

@@ -89,7 +89,7 @@ pub(crate) fn apply_numeric_attr_untracked(
             tx.edit::<Typography>(node).font_size(f.max(1.0));
         }
         "z-index" | "zIndex" => {
-            tx.edit::<Visual>(node).z_index(f as i32);
+            tx.edit::<Visual>(node).z_index(Some(f as i32));
         }
         "requestedScrollX" | "requested-scroll-x" | "requested_scroll_x" => {
             let val = v.is_finite().then_some(v as f32);

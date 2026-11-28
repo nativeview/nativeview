@@ -134,7 +134,7 @@ final class NveSceneTree {
 
   int zIndex(int index) {
     final row = s.rowOf(visual, index);
-    return row < 0 ? 0 : visual!.i32(row, VisualTable.zIndex);
+    return row < 0 ? 0 : (visual!.optI32(row, VisualTable.zIndex) ?? 0);
   }
 
   /// Deepest node under [point] (surface coordinates) for which [accept] holds, honoring

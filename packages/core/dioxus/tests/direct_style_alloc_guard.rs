@@ -137,7 +137,7 @@ fn direct_typed_attribute_updates_perform_zero_heap_allocations() {
     assert_eq!(visual.border_width(), 2.0);
     assert_eq!(visual.border_color(), Rgba::rgb(239, 68, 68));
     assert_eq!(visual.opacity(), 0.75);
-    assert_eq!(visual.z_index(), 12);
+    assert_eq!(visual.z_index(), Some(12));
     let visual2 = store.try_row::<Visual>(el2).expect("el2 visual");
     assert_eq!(visual2.border_width(), 5.0);
 }

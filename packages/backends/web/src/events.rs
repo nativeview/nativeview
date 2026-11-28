@@ -1,7 +1,7 @@
 //! Direct typed keyboard/pointer/input event routing, CJK IME composition guards, and
 //! refcounted lazy single-root `wasm32` DOM event delegation backed by [`SurfaceEventTracker`].
 
-use nve_abi::{EventId, NodeId};
+use nve_abi::{EventFlags, EventId, InteractionEvent, NodeId};
 use nve_tables::tables::{Interaction, Layout, Link, PointerCaptureMode, Scroll, TextInput};
 use nve_store::{ChangeSet, HasEvents, NodeStore, SurfaceEventTracker, TableSlot};
 
@@ -29,6 +29,8 @@ pub const NODE_KIND_INPUT: u8 = 1 << 0;
 pub const NODE_KIND_LINK: u8 = 1 << 1;
 /// Dense node-kind flag: node carries `PointerCaptureMode::OnPrimaryDown`.
 pub const NODE_KIND_CAPTURE_PRIMARY: u8 = 1 << 2;
+/// Dense node-kind flag: node carries `Interaction::disabled() == true`.
+pub const NODE_KIND_DISABLED: u8 = 1 << 3;
 
 /// Per-surface event subscription tracker + dense node-index kind flags (zero `HashMap`).
 #[derive(Debug, Clone)]
@@ -76,6 +78,11 @@ impl WebEventState {
     }
 
     #[inline]
+    pub fn is_disabled(&self, id: NodeId) -> bool {
+        (self.node_kinds.get(id.index()).copied().unwrap_or(0) & NODE_KIND_DISABLED) != 0
+    }
+
+    #[inline]
     pub fn listens<T: HasEvents>(&self, id: NodeId, event: T::Event) -> bool {
         self.tracker.listeners_of::<T>(id).contains(event)
     }
@@ -110,11 +117,12 @@ impl WebEventState {
             if store.has::<Link>(id) {
                 next |= NODE_KIND_LINK;
             }
-            if store
-                .try_row::<Interaction>(id)
-                .is_some_and(|i| !i.disabled() && i.capture_mode() == PointerCaptureMode::OnPrimaryDown)
-            {
-                next |= NODE_KIND_CAPTURE_PRIMARY;
+            if let Some(inter) = store.try_row::<Interaction>(id) {
+                if inter.disabled() {
+                    next |= NODE_KIND_DISABLED;
+                } else if inter.capture_mode() == PointerCaptureMode::OnPrimaryDown {
+                    next |= NODE_KIND_CAPTURE_PRIMARY;
+                }
             }
             let idx = id.index();
             let prev = self.node_kinds.get(idx).copied().unwrap_or(0);
@@ -149,6 +157,76 @@ impl WebEventState {
         self.input_count = 0;
         self.capture_count = 0;
     }
+}
+
+/// Returns `true` if `id` or any ancestor up to the root has `Interaction::disabled() == true`.
+pub fn is_ancestor_disabled(store: &NodeStore, id: NodeId) -> bool {
+    let mut cur = Some(id);
+    for _ in 0..256 {
+        let Some(nid) = cur else {
+            break;
+        };
+        if store
+            .try_row::<Interaction>(nid)
+            .is_some_and(|i| i.disabled())
+        {
+            return true;
+        }
+        cur = store.parent(nid).filter(|&p| p != nid);
+    }
+    false
+}
+
+/// Finds the first eligible `OnPrimaryDown` capture target in an innermost-first ancestor chain
+/// `[(node_id, dom_disabled, has_dom_capture_attr)]`, returning `None` if ANY node in the full
+/// ancestor chain is disabled.
+pub fn find_capture_target_in_chain(
+    st: &WebEventState,
+    chain: &[(NodeId, bool, bool)],
+) -> Option<usize> {
+    if chain
+        .iter()
+        .any(|&(id, dom_disabled, _)| dom_disabled || st.is_disabled(id))
+    {
+        return None;
+    }
+    chain
+        .iter()
+        .position(|&(id, _, has_dom_capture)| st.has_capture_primary(id) || has_dom_capture)
+}
+
+/// Resolves `(target_id, extra_flags)` for a `PointerDown` event:
+/// - During active pointer capture, chorded non-primary `pointerdown` routes directly to `cap_id`
+///   with `CAPTURE | NO_BUBBLE`, gated strictly on `cap_id`'s direct `PointerDown` listener.
+/// - Otherwise gates on any ancestor listener in `chain_ids` and flags `CAPTURE` when primary
+///   capture was just acquired.
+pub fn resolve_pointerdown_dispatch(
+    st: &WebEventState,
+    chain_ids: &[NodeId],
+    active_cap: Option<NodeId>,
+    newly_captured: bool,
+    button: i16,
+) -> Option<(NodeId, EventFlags)> {
+    if button != 0
+        && let Some(cap_id) = active_cap
+    {
+        return st
+            .listens::<Interaction>(cap_id, InteractionEvent::PointerDown)
+            .then_some((cap_id, EventFlags::CAPTURE | EventFlags::NO_BUBBLE));
+    }
+    let &target_id = chain_ids.first()?;
+    let listens = chain_ids
+        .iter()
+        .any(|&id| st.listens::<Interaction>(id, InteractionEvent::PointerDown));
+    if !listens {
+        return None;
+    }
+    let extra = if newly_captured {
+        EventFlags::CAPTURE
+    } else {
+        EventFlags::EMPTY
+    };
+    Some((target_id, extra))
 }
 
 /// Returns `true` when an `<a href="...">` explicitly opts out of client-side SPA interception

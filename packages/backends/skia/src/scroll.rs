@@ -52,7 +52,12 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             };
         if changed {
             if !self.layout_tree.scene().open_overlays().is_empty() {
-                self.layout_tree.scene_mut().reconcile_overlays(store);
+                let frame_hooks = &self.frame_hooks;
+                self.layout_tree
+                    .scene_mut()
+                    .reconcile_overlays_with_transform(store, |id, base| {
+                        frame_hooks.resolve_transform(id, base)
+                    });
             }
             self.update_scene_scroll(store, node_id, clamped_x, clamped_y);
         }

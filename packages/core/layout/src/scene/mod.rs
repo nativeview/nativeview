@@ -7,10 +7,14 @@
 //! zero-copy `NveSceneView` publisher (the only one) and C ABI.
 
 mod hit_test;
+mod hit_test_helpers;
 mod interaction;
 mod overlay_scene;
 mod scroll;
 mod snapshot;
+pub mod stacking;
+mod stacking_build;
+mod stacking_style;
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -30,6 +34,14 @@ pub use overlay_scene::{
 };
 pub use scroll::{ScrollOffsets, compute_scroll_content_size};
 pub use snapshot::{layout_snapshot_of, length_to_dim, visual_snapshot_of};
+pub use stacking::{
+    CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx,
+    ClipScrollNode, ItemCount, ItemPaintPhase, SCOPE_HAS_BACKDROP_SCRIM, SCOPE_HAS_SCROLL,
+    SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeIdx,
+    ScopeKind, StackingBucket, StackingItem, StackingPlan, StackingScope, StackingStyleSource,
+    TopLayerScope, ZOrder, bucket_for_sc_z, classify_node_sc_with_parent_display,
+    resolve_node_sc_state,
+};
 
 /// One surface's laid-out view of a `NodeStore`.
 ///
@@ -37,14 +49,18 @@ pub use snapshot::{layout_snapshot_of, length_to_dim, visual_snapshot_of};
 pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) layout: L,
     pub(crate) viewport: Viewport,
-    text_measurer: Arc<dyn TextMeasurer>,
+    pub(crate) text_measurer: Arc<dyn TextMeasurer>,
     pub(crate) interaction: InteractionTracker,
+    pub(crate) interaction_epoch: u64,
     pub(crate) scroll: ScrollOffsets,
     pub(crate) overlays: OverlayState,
-    /// `(z, index)` sort keys reused across hit-test queries (mixed-`z_index` sibling lists
-    /// longer than the walk's stack buffer); keeps its high-water capacity. A `Cell` suffices:
-    /// a query never re-enters, and `&mut self` is required for mutations.
-    pub(crate) hit_scratch: Cell<Vec<(i32, u32)>>,
+    /// Cached reusable CSS 2.1 Appendix E stacking plan for hit-testing (retains capacity across
+    /// rebuilds for 0 steady-state heap allocations). Keyed by `(store_id, commit_epoch,
+    /// interaction_epoch, overlay_gen)`.
+    pub(crate) stacking_cache: Cell<StackingPlan>,
+    pub(crate) stacking_cache_key: Cell<(u64, u64, u64, u64)>,
+    pub(crate) stacking_cache_has_tf_override: Cell<bool>,
+    pub(crate) last_layout_ran: bool,
 }
 
 impl Default for LaidOutScene<TaffyStoreLayout> {
@@ -67,9 +83,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             viewport: Viewport::default(),
             text_measurer,
             interaction: InteractionTracker::new(),
+            interaction_epoch: 1,
             scroll: ScrollOffsets::default(),
             overlays: OverlayState::default(),
-            hit_scratch: Cell::new(Vec::new()),
+            stacking_cache: Cell::new(StackingPlan::default()),
+            stacking_cache_key: Cell::new((0, 0, 0, 0)),
+            stacking_cache_has_tf_override: Cell::new(false),
+            last_layout_ran: false,
         }
     }
 
@@ -119,10 +139,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             viewport: self.viewport,
             text_measurer: self.text_measurer,
             interaction: self.interaction,
+            interaction_epoch: self.interaction_epoch,
             scroll: self.scroll,
             overlays: self.overlays,
-            hit_scratch: self.hit_scratch,
+            stacking_cache: self.stacking_cache,
+            stacking_cache_key: self.stacking_cache_key,
+            stacking_cache_has_tf_override: self.stacking_cache_has_tf_override,
+            last_layout_ran: self.last_layout_ran,
         }
+    }
+
+    /// Whether the most recent [`Self::recompute_layout`] / commit actually ran a layout pass.
+    #[inline]
+    pub fn last_layout_ran(&self) -> bool {
+        self.last_layout_ran
     }
 
     /// Replaces the layout engine in-place when keeping the same engine type `L` (e.g.,
@@ -144,6 +174,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         for &id in &changes.removed {
             let _ = self.interaction.remove_node_slice(id);
             self.scroll.remove(id);
+            self.bump_interaction_epoch();
         }
         if let Some(tc) = changes.table(Scroll::slot()) {
             for &id in &tc.detached {
@@ -157,7 +188,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             let disabled = store.try_row::<Interaction>(id).is_some_and(|i| i.disabled());
             if self.interaction.is_disabled(id) != disabled {
                 let _ = self.interaction.set_disabled_slice(id, disabled);
+                self.bump_interaction_epoch();
             }
+        }
+        if let Some(cap) = self.interaction.captured_node()
+            && (!store.is_live(cap) || self.is_subtree_disabled(store, cap))
+        {
+            self.interaction.clear_capture();
+            self.bump_interaction_epoch();
         }
         self.layout.sync_changes(store, changes);
     }
@@ -180,7 +218,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// Runs the engine's self-gated layout pass for the store root at the current viewport.
     pub fn recompute_layout(&mut self, store: &NodeStore) -> bool {
-        self.layout.compute_layout(store, NodeId::ROOT, self.viewport)
+        let ran = self.layout.compute_layout(store, NodeId::ROOT, self.viewport);
+        self.last_layout_ran = ran;
+        ran
     }
 
     /// Pure sizing pass over the store root without mutating committed layout boxes or rects.
@@ -198,16 +238,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn reset(&mut self) {
         self.layout.reset();
         self.interaction.clear();
+        self.bump_interaction_epoch();
         self.scroll.clear();
         self.overlays.clear();
+        let mut plan = self.stacking_cache.take();
+        plan.clear();
+        self.stacking_cache.set(plan);
+        self.stacking_cache_key.set((0, 0, 0, 0));
+        self.stacking_cache_has_tf_override.set(false);
+        self.last_layout_ran = false;
     }
 
-    /// Current length and high-water capacity of the reusable hit-test sort scratch buffer.
+    /// Current length and high-water capacity of the reusable stacking-plan item buffer.
     #[inline]
     pub fn hit_scratch_stats(&self) -> (usize, usize) {
-        let scratch = self.hit_scratch.take();
-        let stats = (scratch.len(), scratch.capacity());
-        self.hit_scratch.set(scratch);
+        let plan = self.stacking_cache.take();
+        let stats = (plan.ordered_items.len(), plan.ordered_items.capacity());
+        self.stacking_cache.set(plan);
         stats
     }
 }

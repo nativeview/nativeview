@@ -42,10 +42,11 @@ pub use resources::{
     ResponsiveRulesView, StateRules, StateRulesIter, StateRulesView,
 };
 pub use visual::{
-    FontStyle, Overflow, OverflowWrap, Responsive, ResponsiveMut,
-    ResponsiveRef, TextAlign, TextContent, TextContentMut, TextContentRef, TextDecoration,
-    Transform, TransformMut, TransformRef, Typography, TypographyMut, TypographyRef, VerticalAlign,
-    Visibility, Visual, VisualMut, VisualRef, WhiteSpace, WordBreak,
+    FontStyle, Isolation, OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowWrap, Responsive,
+    ResponsiveMut, ResponsiveRef, TextAlign, TextContent, TextContentMut, TextContentRef,
+    TextDecoration, Transform, TransformMut, TransformRef, Typography, TypographyMut,
+    TypographyRef, VerticalAlign, Visibility, Visual, VisualMut, VisualRef, WhiteSpace, WordBreak,
+    is_translucent_opacity,
 };
 
 pub use nve_abi::{EventSet, InteractionEvent, LayoutEvent, ScrollEvent, TextInputEvent};

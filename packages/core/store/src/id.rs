@@ -31,6 +31,11 @@ impl TableSet {
     }
 
     #[inline(always)]
+    pub const fn intersects(self, other: Self) -> bool {
+        (self.0 & other.0) != 0
+    }
+
+    #[inline(always)]
     pub fn insert(&mut self, slot: TableSlot) {
         self.0 |= slot.bit();
     }

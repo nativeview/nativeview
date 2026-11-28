@@ -110,8 +110,10 @@ fn multi_level_fixed_hoists_past_nested_containing_blocks_to_root() {
         tx.set_children(outer, &[mid]);
         tx.set_children(mid, &[inner]);
         tx.set_children(inner, &[abs_in_abs, fixed]);
+        tx.edit::<Layout>(NodeId::ROOT).position(Position::Relative);
         for (id, size) in [(outer, 200.0), (mid, 150.0), (inner, 100.0)] {
             tx.edit::<Layout>(id)
+                .position(Position::Relative)
                 .padding_left(Length::points(10.0))
                 .padding_top(Length::points(10.0))
                 .width(Length::points(size))
@@ -224,6 +226,7 @@ fn dynamic_insert_remove_reparent_and_restyle_of_hoisted_children_match_fresh_la
         tx.set_children(NodeId::ROOT, &[a, b]);
         for id in [a, b] {
             tx.edit::<Layout>(id)
+                .position(Position::Relative)
                 .flex_direction(FlexDirection::Row)
                 .width(Length::points(180.0))
                 .height(Length::points(60.0));
@@ -320,7 +323,9 @@ fn repeated_relayouts_reach_a_fixed_point_and_skip_clean_frames() {
     let cards: Vec<NodeId> = (0..32).map(|_| tx.create()).collect();
     let mut badges = Vec::new();
     for &card in &cards {
-        tx.edit::<Layout>(card).height(Length::points(20.0));
+        tx.edit::<Layout>(card)
+            .position(Position::Relative)
+            .height(Length::points(20.0));
         tx.edit::<Visual>(card).opacity(1.0);
         let kids: Vec<NodeId> = (0..3).map(|_| tx.create()).collect();
         for &kid in &kids {

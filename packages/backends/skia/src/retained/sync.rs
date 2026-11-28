@@ -1,25 +1,126 @@
-//! Incremental `COMPOSITE`, dirty-only `PAINT` (with `xxh64` typography/visibility stop-pruning
-//! and `display: none` transition detection), and structural `LAYOUT` sync passes for
-//! [`super::CompositorScene`].
+//! Incremental `COMPOSITE` and structural `LAYOUT` sync passes for [`super::CompositorScene`]
+//! backed by [`nve_layout::StackingPlan`]. Dirty-only `PAINT` sync lives in `sync_dirty.rs`.
 
-use std::collections::HashSet;
-
-use nve_layout::{is_overlay_closed, is_subtree_closed_overlay, StoreLayoutEngine};
-use nve_store::{ChangeSet, NodeId, NveTable, ResourceId, TableStorage};
-use nve_tables::tables::{Image, Interaction, TextInput, Transform, Visual};
-
-use super::chunks::CHUNK_LIVE;
-use super::emit::{compute_inherit_hash, SceneSyncEnv};
-use super::emit_helpers::{
-    get_or_alloc_chunk, rebuild_ordered_children_for, sort_ordered_children_in_place,
+use nve_backend_headless::HeadlessBackend;
+use nve_layout::{
+    is_overlay_closed, resolve_node_sc_state, SceneStackingStyleSource, ScopeIdx, ScopeKind,
+    StackingStyleSource, StoreLayoutEngine,
 };
+use nve_store::{ChangeSet, NodeId, NodeStore};
+use nve_tables::snapshots::VisualSnapshot;
+use nve_tables::tables::{Display, Isolation, Position, TextInput};
+
+use super::chunks::{CHUNK_IS_REAL_SC, CHUNK_LIVE};
+use super::emit::{compute_inherit_hash, SceneSyncEnv};
+use super::emit_helpers::get_or_alloc_chunk;
 use super::property_tree::ChunkIdx;
 use super::{CompositorScene, SceneDirtyKind};
 use crate::display_list::{
-    is_node_display_none_effective, is_subtree_display_none_effective, resolve_node_text_style,
-    should_clip_children,
+    is_node_display_contents_effective, is_node_display_none_effective, resolve_node_text_style,
 };
-use crate::slab_lru::FastBuildHasher;
+use crate::frame_hook::SkiaFrameHooks;
+
+/// [`StackingStyleSource`] layering `StateRules` and live [`SkiaFrameHooks`] (animated opacity &
+/// transforms) over `NodeStore`.
+pub(crate) struct SkiaStackingStyleSource<'a, L: StoreLayoutEngine> {
+    layout_tree: &'a HeadlessBackend<L>,
+    frame_hooks: &'a SkiaFrameHooks,
+}
+
+impl<'a, L: StoreLayoutEngine> SkiaStackingStyleSource<'a, L> {
+    #[inline]
+    pub(crate) fn new(
+        layout_tree: &'a HeadlessBackend<L>,
+        frame_hooks: &'a SkiaFrameHooks,
+    ) -> Self {
+        Self {
+            layout_tree,
+            frame_hooks,
+        }
+    }
+
+    #[inline]
+    fn base_source(
+        &self,
+    ) -> SceneStackingStyleSource<
+        'a,
+        impl Fn(NodeId, Option<nve_tables::transform::Transform2D>) -> Option<nve_tables::transform::Transform2D>
+            + 'a,
+    > {
+        let hooks = self.frame_hooks;
+        SceneStackingStyleSource {
+            interaction: self.layout_tree.interaction_tracker(),
+            resolve_transform: move |id, base| hooks.resolve_transform(id, base),
+        }
+    }
+}
+
+impl<L: StoreLayoutEngine> StackingStyleSource for SkiaStackingStyleSource<'_, L> {
+    #[inline]
+    fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.base_source().is_display_none(store, id)
+    }
+
+    #[inline]
+    fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.base_source().is_display_contents(store, id)
+    }
+
+    #[inline]
+    fn display_of(&self, store: &NodeStore, id: NodeId) -> Display {
+        self.base_source().display_of(store, id)
+    }
+
+    #[inline]
+    fn position_of(&self, store: &NodeStore, id: NodeId) -> Position {
+        self.base_source().position_of(store, id)
+    }
+
+    #[inline]
+    fn z_index_of(&self, store: &NodeStore, id: NodeId) -> Option<i32> {
+        self.base_source().z_index_of(store, id)
+    }
+
+    #[inline]
+    fn opacity_of(&self, store: &NodeStore, id: NodeId) -> f32 {
+        let base_op = self.base_source().opacity_of(store, id);
+        if self.frame_hooks.is_empty() {
+            return base_op;
+        }
+        let mut snap = VisualSnapshot {
+            opacity: base_op,
+            ..VisualSnapshot::default()
+        };
+        self.frame_hooks.apply_visual(id, &mut snap);
+        snap.opacity
+    }
+
+    #[inline]
+    fn isolation_of(&self, store: &NodeStore, id: NodeId) -> Isolation {
+        self.base_source().isolation_of(store, id)
+    }
+
+    #[inline]
+    fn has_transform(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.base_source().has_transform(store, id)
+    }
+
+    #[inline]
+    fn visibility_hidden(&self, store: &NodeStore, id: NodeId, inherited_hidden: bool) -> bool {
+        self.base_source()
+            .visibility_hidden(store, id, inherited_hidden)
+    }
+
+    #[inline]
+    fn clips_overflow(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.base_source().clips_overflow(store, id)
+    }
+
+    #[inline]
+    fn is_scrollable(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.base_source().is_scrollable(store, id)
+    }
+}
 
 impl CompositorScene {
     #[inline]
@@ -41,7 +142,7 @@ impl CompositorScene {
     }
 
     #[inline]
-    fn mark_dirty_done(&mut self, id: NodeId) {
+    pub(super) fn mark_dirty_done(&mut self, id: NodeId) {
         let idx = id.index();
         if idx >= self.dirty_done_marks.len() {
             self.dirty_done_marks.resize(idx + 1, 0);
@@ -49,11 +150,8 @@ impl CompositorScene {
         self.dirty_done_marks[idx] = self.dirty_epoch;
     }
 
-    /// Re-enqueues a child when its parent's inherited hash changed: skips if already pending
-    /// in the queue, or re-queues if the child was already processed earlier in this pass before
-    /// its parent updated `resolved_text`.
     #[inline]
-    fn enqueue_dirty_child(&mut self, child_id: NodeId) {
+    pub(super) fn enqueue_dirty_child(&mut self, child_id: NodeId) {
         let idx = child_id.index();
         if idx >= self.dirty_queued_marks.len() {
             self.dirty_queued_marks.resize(idx + 1, 0);
@@ -75,40 +173,101 @@ impl CompositorScene {
     }
 
     #[inline]
-    fn begin_z_parents(&mut self) {
-        self.z_parents_scratch.clear();
-        self.z_parent_epoch = self.z_parent_epoch.wrapping_add(1).max(1);
+    pub(super) fn begin_resort_scopes(&mut self) {
+        self.resort_scopes_scratch.clear();
+        self.resort_scope_epoch = self.resort_scope_epoch.wrapping_add(1).max(1);
     }
 
     #[inline]
-    fn enqueue_z_parent(&mut self, pid: NodeId) {
-        let idx = pid.index();
-        if idx >= self.z_parent_marks.len() {
-            self.z_parent_marks.resize(idx + 1, 0);
+    pub(super) fn enqueue_resort_scope(&mut self, scope: ScopeIdx) {
+        let idx = scope.index();
+        if idx >= self.resort_scope_marks.len() {
+            self.resort_scope_marks.resize(idx + 1, 0);
         }
-        if self.z_parent_marks[idx] != self.z_parent_epoch {
-            self.z_parent_marks[idx] = self.z_parent_epoch;
-            self.z_parents_scratch.push(pid);
+        if self.resort_scope_marks[idx] != self.resort_scope_epoch {
+            self.resort_scope_marks[idx] = self.resort_scope_epoch;
+            self.resort_scopes_scratch.push(scope);
         }
     }
 
-    /// Returns `true` if any queued dirty node changed its effective inclusion state
-    /// (`display: none` including ancestor subtrees & `StateRules` pseudo-states, or missing
-    /// layout rect) relative to whether it currently holds a live retained chunk.
-    pub(super) fn has_display_none_transition<L: StoreLayoutEngine>(
-        &self,
-        env: &SceneSyncEnv<'_, L>,
-    ) -> bool {
-        for &id in &self.dirty_nodes_scratch {
-            let now_absent = is_subtree_display_none_effective(env.store, env.layout_tree, id)
-                || is_subtree_closed_overlay(env.store, id)
-                || env.layout_tree.layout_of(id).is_none();
-            let prev_absent = self.live_chunk_idx(id).is_none();
-            if now_absent != prev_absent {
-                return true;
+    #[inline]
+    pub(super) fn flush_resort_scopes(&mut self) {
+        for i in 0..self.resort_scopes_scratch.len() {
+            let scope = self.resort_scopes_scratch[i];
+            self.stacking.resort_scope_in_place(scope);
+        }
+    }
+
+    /// Rebuilds [`Self::stacking`] in-place (0 steady-state allocations) and stamps
+    /// `CHUNK_IS_REAL_SC` on every live chunk matching a `RealStackingContext` scope.
+    pub(super) fn rebuild_stacking_plan<L: StoreLayoutEngine>(&mut self, env: &SceneSyncEnv<'_, L>) {
+        let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
+        self.stacking
+            .build(env.store, env.layout_tree.scene().open_overlays(), &style_src);
+        for meta in &mut self.chunks {
+            meta.flags &= !CHUNK_IS_REAL_SC;
+        }
+        for i in 0..self.stacking.scopes.len() {
+            let sc = self.stacking.scopes[i];
+            if sc.kind == ScopeKind::RealStackingContext
+                && let Some(cidx) = self.live_chunk_idx(sc.node_id)
+            {
+                self.chunks[cidx.index()].flags |= CHUNK_IS_REAL_SC;
             }
         }
-        false
+        // Pre-warm resort scratch so even the first COMPOSITE z-index reorder allocates 0 bytes.
+        if self.resort_scope_marks.len() < self.stacking.scopes.len() {
+            self.resort_scope_marks.resize(self.stacking.scopes.len(), 0);
+        }
+        if self.resort_scopes_scratch.capacity() < 4 {
+            self.resort_scopes_scratch.reserve(4);
+        }
+    }
+
+    /// Applies 120 Hz `COMPOSITE` property updates (`opacity`, `Transform`, `z_index`, `isolation`)
+    /// to `nodes` with zero op emission and zero steady-state allocations, updating or rebuilding
+    /// `StackingPlan` on SC/transform transitions.
+    fn apply_composite_nodes_inner<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+        nodes: &[NodeId],
+    ) {
+        self.begin_resort_scopes();
+        let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
+        let mut needs_stacking_rebuild = false;
+        for &id in nodes {
+            let Some(cidx) = self.live_chunk_idx(id) else {
+                continue;
+            };
+            let mut style = env.layout_tree.effective_visual(env.store, id);
+            env.frame_hooks.apply_visual(id, &mut style);
+            self.props.effects[cidx.index()].opacity = style.opacity;
+
+            let tf = &mut self.props.transforms[cidx.index()];
+            let was_has_tf = tf.has_transform();
+            let is_top_layer = tf.is_top_layer();
+            let eff_tf = env.frame_hooks.resolve_transform(
+                id,
+                env.layout_tree.effective_transform(env.store, id),
+            );
+            tf.set_transform(eff_tf);
+
+            let was_real_sc = self.chunks[cidx.index()].is_real_sc();
+            let (is_real_sc, sc_z, has_tf) =
+                resolve_node_sc_state(env.store, &style_src, id, is_top_layer);
+            if was_real_sc != is_real_sc || was_has_tf != has_tf {
+                needs_stacking_rebuild = true;
+            } else if is_real_sc
+                && let Some(owner_scope) = self.stacking.update_sc_item_z(id, sc_z)
+            {
+                self.enqueue_resort_scope(owner_scope);
+            }
+        }
+        if needs_stacking_rebuild {
+            self.rebuild_stacking_plan(env);
+        } else {
+            self.flush_resort_scopes();
+        }
     }
 
     pub(super) fn sync_composite_from_changes<L: StoreLayoutEngine>(
@@ -116,256 +275,38 @@ impl CompositorScene {
         env: &SceneSyncEnv<'_, L>,
         changes: &ChangeSet,
     ) {
-        self.begin_z_parents();
-        for &id in &changes.touched {
-            let Some(cidx) = self.live_chunk_idx(id) else {
-                continue;
-            };
-            let new_z = env.store.try_row::<Visual>(id).map_or(0, |v| v.z_index());
-            if new_z != self.chunks[cidx.index()].z_index {
-                self.chunks[cidx.index()].z_index = new_z;
-                if let Some(pid) = env.store.parent(id) {
-                    self.enqueue_z_parent(pid);
-                }
-            }
-            let mut style = env.layout_tree.effective_visual(env.store, id);
-            env.frame_hooks.apply_visual(id, &mut style);
-            self.props.effects[cidx.index()].opacity = style.opacity;
-
-            let eff_tf = env.frame_hooks.resolve_transform(
-                id,
-                env.layout_tree.effective_transform(env.store, id),
-            );
-            self.props.transforms[cidx.index()].set_transform(eff_tf);
-        }
-        // In-place zero-allocation z-order sort (zero `ordered_children` arena churn!).
-        for i in 0..self.z_parents_scratch.len() {
-            let pid = self.z_parents_scratch[i];
-            if let Some(pcidx) = self.live_chunk_idx(pid) {
-                sort_ordered_children_in_place(pcidx, &self.chunks, &mut self.arenas.ordered_children);
-            }
-        }
-        if !self.props.top_layer_chunks.is_empty() && changes.table(Transform::slot()).is_some() {
-            self.refresh_top_layer_overlays(env);
-        }
+        self.apply_composite_nodes_inner(env, &changes.touched);
     }
 
-    /// Propagates every scroll node whose offset changed during `LaidOutScene::reconcile_scroll_offsets`
-    /// into [`PropertyTrees::scrolls`] on the zero-alloc `CompositeOnly` lane.
-    pub(super) fn sync_reconciled_scrolls<L: StoreLayoutEngine>(&mut self, env: &SceneSyncEnv<'_, L>) {
+    /// O(dirty) 120 Hz property update for opacity/transform animations (zero op emission, 0 alloc),
+    /// maintaining exact `StackingPlan` parity across SC/transform transitions.
+    pub(crate) fn update_composite_nodes<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+        nodes: &[NodeId],
+        refresh_overlays: bool,
+    ) {
+        if !self.initialized || nodes.is_empty() {
+            return;
+        }
+        self.apply_composite_nodes_inner(env, nodes);
+        if refresh_overlays {
+            let _ = self.refresh_top_layer_overlays(env);
+        }
+        self.stacking_store_key = (env.store.instance_id(), env.store.commit_epoch());
+        self.stats.last_dirty_kind = Some(SceneDirtyKind::CompositeOnly);
+        self.stats.composite_fast_paths += 1;
+    }
+
+    pub(super) fn sync_reconciled_scrolls<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+    ) {
         let changed = env.layout_tree.scene().last_reconciled_scroll_nodes();
         for &sid in changed {
             let (sx, sy) = env.layout_tree.scene().scroll_offset(sid);
             let _ = self.update_scroll(env, sid, sx, sy);
         }
-    }
-
-    pub(super) fn sync_paint_from_changes<L: StoreLayoutEngine>(
-        &mut self,
-        env: &SceneSyncEnv<'_, L>,
-        changes: &ChangeSet,
-        plugin_dirty_nodes: &[NodeId],
-    ) {
-        self.begin_dirty_queue();
-
-        for &id in &changes.touched {
-            if env.store.is_live(id) {
-                self.enqueue_dirty(id);
-            }
-        }
-        for cmd in &changes.commands {
-            if env.store.is_live(cmd.node) {
-                self.enqueue_dirty(cmd.node);
-            }
-        }
-        for &id in plugin_dirty_nodes {
-            if env.store.is_live(id) {
-                self.enqueue_dirty(id);
-            }
-        }
-
-        let total_res_changed =
-            changes.resources_defined.len() + changes.resources_released.len();
-        if total_res_changed > 0 {
-            let res_set = (total_res_changed > 4).then(|| {
-                let mut set =
-                    HashSet::with_capacity_and_hasher(total_res_changed, FastBuildHasher);
-                set.extend(changes.resources_defined.iter().copied());
-                set.extend(changes.resources_released.iter().copied());
-                set
-            });
-            let res_changed = |rid: ResourceId| -> bool {
-                if rid.is_none() {
-                    return false;
-                }
-                if let Some(ref set) = res_set {
-                    set.contains(&rid)
-                } else {
-                    changes.resources_defined.contains(&rid)
-                        || changes.resources_released.contains(&rid)
-                }
-            };
-
-            // Scan live chunks for Visual (shadows, gradient) and Image resources.
-            for idx in 0..self.chunks.len() {
-                let meta = self.chunks[idx];
-                if !meta.is_live() {
-                    continue;
-                }
-                let id = meta.node_id;
-                let hits_visual = env.store.try_row::<Visual>(id).is_some_and(|v| {
-                    res_changed(v.box_shadows()) || res_changed(v.background_fill())
-                });
-                let hits_image = env
-                    .store
-                    .try_row::<Image>(id)
-                    .is_some_and(|im| res_changed(im.src()));
-                if hits_visual || hits_image {
-                    self.enqueue_dirty(id);
-                }
-            }
-
-            // Scan `Interaction` sparse table owners directly so even currently `display: none`
-            // nodes whose `StateRules` resource changed are caught and can become visible again.
-            if let Some(TableStorage {
-                owners, row_count, ..
-            }) = env.store.table_storage(Interaction::slot())
-            {
-                for &id in owners.iter().take(row_count) {
-                    if id.is_null() {
-                        continue;
-                    }
-                    if env.store.is_live(id)
-                        && env
-                            .store
-                            .try_row::<Interaction>(id)
-                            .is_some_and(|inter| res_changed(inter.state_rules()))
-                    {
-                        self.enqueue_dirty(id);
-                    }
-                }
-            }
-        }
-
-        // Catch `display: none` transitions triggered by `Interaction::disabled`, `StateRules`
-        // edits, or `StateRules` resource updates without a `LAYOUT` effect.
-        if self.has_display_none_transition(env) {
-            self.stats.last_dirty_kind = Some(SceneDirtyKind::LayoutOrTree);
-            self.stats.layout_tree_syncs += 1;
-            self.sync_full_tree(env, changes, plugin_dirty_nodes, false, true);
-            return;
-        }
-
-        self.stats.paint_incremental_paths += 1;
-        if self.try_update_plugin_epochs_in_place(env, changes) {
-            return;
-        }
-        self.reemit_dirty_nodes_with_inheritance(env);
-    }
-
-    pub(super) fn reemit_dirty_nodes_with_inheritance<L: StoreLayoutEngine>(
-        &mut self,
-        env: &SceneSyncEnv<'_, L>,
-    ) {
-        self.begin_z_parents();
-        let mut cursor = 0usize;
-        while cursor < self.dirty_nodes_scratch.len() {
-            let id = self.dirty_nodes_scratch[cursor];
-            cursor += 1;
-
-            let Some(cidx) = self.live_chunk_idx(id) else {
-                continue;
-            };
-            let mut meta = self.chunks[cidx.index()];
-
-            let (parent_hidden, parent_text) = if meta.parent_chunk.is_some() {
-                let pmeta = self.chunks[meta.parent_chunk.index()];
-                let peff = self.props.effects[meta.parent_chunk.index()];
-                (peff.effective_hidden, Some(pmeta.resolved_text))
-            } else {
-                (false, None)
-            };
-
-            let mut style = env.layout_tree.effective_visual(env.store, id);
-            env.frame_hooks.apply_visual(id, &mut style);
-
-            let new_z = env.store.try_row::<Visual>(id).map_or(0, |v| v.z_index());
-            if new_z != meta.z_index {
-                meta.z_index = new_z;
-                if let Some(pid) = env.store.parent(id) {
-                    self.enqueue_z_parent(pid);
-                }
-            }
-
-            let tf = &mut self.props.transforms[cidx.index()];
-            let width = tf.width;
-            let height = tf.height;
-            let eff_tf = env.frame_hooks.resolve_transform(
-                id,
-                env.layout_tree.effective_transform(env.store, id),
-            );
-            tf.set_transform(eff_tf);
-
-            let clip = &mut self.props.clips[cidx.index()];
-            clip.radius = style.border_radius.max(0.0);
-            clip.clips_children = should_clip_children(env.store, id);
-
-            let effective_hidden = env
-                .store
-                .try_row::<Visual>(id)
-                .map_or(parent_hidden, |v| v.visibility().resolve(parent_hidden));
-            let eff = &mut self.props.effects[cidx.index()];
-            eff.opacity = style.opacity;
-            eff.effective_hidden = effective_hidden;
-
-            let resolved_text = resolve_node_text_style(
-                env.store,
-                env.layout_tree,
-                env.frame_hooks,
-                id,
-                &style,
-                parent_text,
-            );
-            let new_inherit_hash = compute_inherit_hash(resolved_text, effective_hidden);
-            let inherit_changed = new_inherit_hash != meta.child_inherit_hash;
-            meta.resolved_text = resolved_text;
-            meta.child_inherit_hash = new_inherit_hash;
-
-            env.emit_chunk_local_ops(
-                id,
-                width,
-                height,
-                &style,
-                resolved_text,
-                effective_hidden,
-                &mut self.arenas,
-                &mut meta,
-            );
-            self.stats.chunks_emitted += 1;
-            self.chunks[cidx.index()] = meta;
-            self.mark_dirty_done(id);
-
-            // Inherited typography & visibility stop-pruning: propagate to direct children ONLY
-            // when the resolved inherited hash actually changed.
-            if inherit_changed {
-                let start = meta.children_start as usize;
-                let end = start + meta.children_len as usize;
-                for ci in start..end {
-                    let child_cidx = self.arenas.ordered_children[ci];
-                    let child_id = self.chunks[child_cidx.index()].node_id;
-                    self.enqueue_dirty_child(child_id);
-                }
-            }
-        }
-
-        for i in 0..self.z_parents_scratch.len() {
-            let pid = self.z_parents_scratch[i];
-            if let Some(pcidx) = self.live_chunk_idx(pid) {
-                sort_ordered_children_in_place(pcidx, &self.chunks, &mut self.arenas.ordered_children);
-            }
-        }
-
-        self.arenas.maybe_compact(&mut self.chunks);
     }
 
     pub(super) fn sync_full_tree<L: StoreLayoutEngine>(
@@ -411,7 +352,7 @@ impl CompositorScene {
         self.props.top_layer_chunks.clear();
         self.props.scrolls.clear();
         self.walk_scratch.clear();
-        self.z_parents_scratch.clear();
+        self.resort_scopes_scratch.clear();
 
         if !env.store.is_live(NodeId::ROOT)
             || is_node_display_none_effective(env.store, env.layout_tree, NodeId::ROOT)
@@ -427,9 +368,6 @@ impl CompositorScene {
             || !changes.resources_defined.is_empty()
             || !changes.resources_released.is_empty();
 
-        // Always reset `ordered_children` because `sync_full_tree` rebuilds every parent's child
-        // span cleanly; on full re-emit, reset the op/string/gradient arenas too so zero dead
-        // space accumulates across viewport/resource rebuilds.
         if force_reemit_all {
             self.arenas.clear();
             for meta in &mut self.chunks {
@@ -437,14 +375,7 @@ impl CompositorScene {
                 meta.shadow_len = 0;
                 meta.op_start = 0;
                 meta.op_len = 0;
-                meta.children_start = 0;
-                meta.children_len = 0;
-            }
-        } else {
-            self.arenas.reset_children_arena();
-            for meta in &mut self.chunks {
-                meta.children_start = 0;
-                meta.children_len = 0;
+                meta.fg_op_offset = 0;
             }
         }
 
@@ -452,14 +383,47 @@ impl CompositorScene {
             .push((NodeId::ROOT, ChunkIdx::NONE, false, None));
 
         let mut root_chunk = ChunkIdx::NONE;
+        let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
 
-        while let Some((id, parent_chunk, inherited_hidden, parent_text)) = self.walk_scratch.pop()
+        while let Some((id, mut parent_chunk, mut inherited_hidden, mut parent_text)) =
+            self.walk_scratch.pop()
         {
             if is_node_display_none_effective(env.store, env.layout_tree, id)
                 || is_overlay_closed(env.store, id)
             {
                 continue;
             }
+            let is_top_layer = env.layout_tree.scene().resolved_overlay(id).is_some();
+            if is_top_layer {
+                parent_chunk = ChunkIdx::NONE;
+                inherited_hidden = false;
+                parent_text = None;
+            }
+
+            if !is_top_layer && is_node_display_contents_effective(env.store, env.layout_tree, id) {
+                let mut style = env.layout_tree.effective_visual(env.store, id);
+                env.frame_hooks.apply_visual(id, &mut style);
+                let effective_hidden =
+                    style_src.visibility_hidden(env.store, id, inherited_hidden);
+                let resolved_text = resolve_node_text_style(
+                    env.store,
+                    env.layout_tree,
+                    env.frame_hooks,
+                    id,
+                    &style,
+                    parent_text,
+                );
+                for &child_id in env.store.children(id).iter().rev() {
+                    self.walk_scratch.push((
+                        child_id,
+                        parent_chunk,
+                        effective_hidden,
+                        Some(resolved_text),
+                    ));
+                }
+                continue;
+            }
+
             let Some(base_rect) = env.layout_tree.layout_of(id) else {
                 continue;
             };
@@ -473,7 +437,7 @@ impl CompositorScene {
                 &mut self.props,
                 &mut self.arenas,
             );
-            if parent_chunk.is_none() {
+            if id == NodeId::ROOT {
                 root_chunk = cidx;
             }
 
@@ -485,7 +449,10 @@ impl CompositorScene {
             let mut meta = self.chunks[cidx.index()];
             let was_live = meta.is_live();
             meta.flags |= CHUNK_LIVE;
-            meta.z_index = env.store.try_row::<Visual>(id).map_or(0, |v| v.z_index());
+            meta.set_pos_display(
+                style_src.position_of(env.store, id),
+                style_src.display_of(env.store, id),
+            );
 
             let prev_tf = self.props.transforms[cidx.index()];
             let prev_hidden = self.props.effects[cidx.index()].effective_hidden;
@@ -567,29 +534,22 @@ impl CompositorScene {
             }
             self.chunks[cidx.index()] = meta;
 
-            let raw_children = env.store.children(id);
-            if !raw_children.is_empty() {
-                self.z_parents_scratch.push(id);
-                for &child_id in raw_children.iter().rev() {
-                    self.walk_scratch.push((
-                        child_id,
-                        cidx,
-                        effect_node.effective_hidden,
-                        Some(resolved_text),
-                    ));
-                }
+            for &child_id in env.store.children(id).iter().rev() {
+                self.walk_scratch.push((
+                    child_id,
+                    cidx,
+                    effect_node.effective_hidden,
+                    Some(resolved_text),
+                ));
             }
         }
 
-        // Retire chunks not visited in this epoch (removed or became `display: none`).
         for idx in 0..self.chunks.len() {
             let visited = self.live_epoch_marks.get(idx).copied().unwrap_or(0) == cur_epoch;
             if !visited && self.chunks[idx].is_live() {
                 let mut meta = self.chunks[idx];
                 self.arenas.retire_chunk_ops(&mut meta);
-                meta.children_start = 0;
-                meta.children_len = 0;
-                meta.flags &= !CHUNK_LIVE;
+                meta.flags &= !(CHUNK_LIVE | CHUNK_IS_REAL_SC);
                 let nid = meta.node_id;
                 if nid.index() < self.node_to_chunk.len()
                     && self.node_to_chunk[nid.index()] == ChunkIdx(idx as u32)
@@ -601,21 +561,7 @@ impl CompositorScene {
             }
         }
 
-        // Populate ordered children spans for all live visited parents.
-        for i in 0..self.z_parents_scratch.len() {
-            let pid = self.z_parents_scratch[i];
-            if let Some(pcidx) = self.live_chunk_idx(pid) {
-                rebuild_ordered_children_for(
-                    env.store,
-                    pid,
-                    pcidx,
-                    &self.node_to_chunk,
-                    &mut self.chunks,
-                    &mut self.arenas,
-                );
-            }
-        }
-
+        self.rebuild_stacking_plan(env);
         self.arenas.maybe_compact(&mut self.chunks);
         self.root = root_chunk.is_some().then_some(root_chunk);
         self.initialized = true;

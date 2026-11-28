@@ -4,7 +4,7 @@
 use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
 use nve_layout::StoreLayoutEngine;
-use nve_store::{NodeId, NodeStore};
+use nve_store::NodeId;
 use nve_tables::tables::TextInput;
 
 use super::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta};
@@ -211,73 +211,6 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
     }
 }
 
-/// Zero-allocation in-place z-order sort of a parent chunk's existing `ordered_children` span.
-/// Uses `(z_index, dom_order)` as a strict total order so `sort_unstable_by_key` allocates zero
-/// bytes while preserving exact DOM tie-breaking order.
-#[inline]
-pub(crate) fn sort_ordered_children_in_place(
-    parent_idx: ChunkIdx,
-    chunks: &[NodeChunkMeta],
-    ordered_children: &mut [ChunkIdx],
-) {
-    let parent_meta = &chunks[parent_idx.index()];
-    if parent_meta.children_len <= 1 {
-        return;
-    }
-    let start = parent_meta.children_start as usize;
-    let end = start.saturating_add(parent_meta.children_len as usize);
-    if let Some(span) = ordered_children.get_mut(start..end) {
-        span.sort_unstable_by_key(|&cidx| {
-            let m = &chunks[cidx.index()];
-            (m.z_index, m.dom_order)
-        });
-    }
-}
-
-/// Populates a fresh `ordered_children` span for `parent_idx` during `sync_full_tree`, stamping
-/// each live child's `dom_order` and sorting in-place when any child carries a non-zero `z_index`.
-pub(crate) fn rebuild_ordered_children_for(
-    store: &NodeStore,
-    parent_id: NodeId,
-    parent_idx: ChunkIdx,
-    node_to_chunk: &[ChunkIdx],
-    chunks: &mut [NodeChunkMeta],
-    arenas: &mut ChunkArenas,
-) {
-    let raw_children = store.children(parent_id);
-    if raw_children.is_empty() {
-        chunks[parent_idx.index()].children_start = 0;
-        chunks[parent_idx.index()].children_len = 0;
-        return;
-    }
-
-    let start = arenas.ordered_children.len() as u32;
-    let mut has_z = false;
-    let mut dom_order = 0u32;
-    for &cid in raw_children {
-        if let Some(&cidx) = node_to_chunk.get(cid.index())
-            && cidx.is_some()
-        {
-            let m = &mut chunks[cidx.index()];
-            if m.is_live() && m.node_id == cid {
-                m.dom_order = dom_order;
-                dom_order += 1;
-                if m.z_index != 0 {
-                    has_z = true;
-                }
-                arenas.ordered_children.push(cidx);
-            }
-        }
-    }
-    let len = (arenas.ordered_children.len() as u32) - start;
-    chunks[parent_idx.index()].children_start = start;
-    chunks[parent_idx.index()].children_len = len;
-
-    if has_z && len > 1 {
-        sort_ordered_children_in_place(parent_idx, chunks, &mut arenas.ordered_children);
-    }
-}
-
 /// Ensures `node_to_chunk` is sized for `id` and returns or allocates a [`ChunkIdx`].
 ///
 /// Enforces generation equality (`meta.node_id == id`): if `NodeStore` recycled `id.index()`
@@ -304,7 +237,6 @@ pub(crate) fn get_or_alloc_chunk(
             return (existing, false);
         }
         // ABA recycled index: retire old generation's ops and reset property slot.
-        // (`sync_full_tree` clears `ordered_children` and all `children_len` before walking.)
         arenas.retire_chunk_ops(meta);
         *meta = NodeChunkMeta {
             node_id: id,

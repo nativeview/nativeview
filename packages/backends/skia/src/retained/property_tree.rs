@@ -64,6 +64,7 @@ pub(crate) const TF_HAS_TRANSFORM: u8 = 1 << 0;
 pub(crate) const TF_IS_STICKY: u8 = 1 << 1;
 pub(crate) const TF_IS_TOP_LAYER: u8 = 1 << 2;
 pub(crate) const TF_BACKDROP_SCRIM: u8 = 1 << 3;
+pub(crate) const TF_SHOW_SCROLLBARS: u8 = 1 << 4;
 
 /// Hot transform, layout origin, and sticky-offset property node (strictly `Copy` POD, <= 64 B).
 #[derive(Debug, Clone, Copy)]

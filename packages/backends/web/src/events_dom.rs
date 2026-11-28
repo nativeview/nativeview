@@ -135,7 +135,9 @@ impl RootEventDelegator {
         self.entered_chain.borrow_mut().retain(|&id| store.is_live(id));
         let mut cap = self.active_capture.borrow_mut();
         if let Some((pid, cap_id)) = *cap
-            && (!store.is_live(cap_id) || !st.has_capture_primary(cap_id))
+            && (!store.is_live(cap_id)
+                || !st.has_capture_primary(cap_id)
+                || crate::events::is_ancestor_disabled(store, cap_id))
         {
             *cap = None;
             return Some((pid, cap_id));
@@ -145,7 +147,11 @@ impl RootEventDelegator {
 
     /// Synchronizes DOM listener attachment against the tracker's refcounts and the registered
     /// interceptors (`0 -> 1` attach, `1 -> 0` detach).
-    pub(crate) fn sync_listeners(&mut self, st: &WebEventState) {
+    pub(crate) fn sync_listeners(
+        &mut self,
+        st: &WebEventState,
+        live_elements: &nve_abi::hash::HashMap<NodeId, web_sys::Element>,
+    ) {
         // A running interceptor holds the borrow: it is registered, so keep listening.
         let has_hooks = |hooks: Result<bool, _>| hooks.map_or(true, |empty| !empty);
         let want_click = st.tracker.has_active_of::<Interaction>(InteractionEvent::Press)
@@ -196,6 +202,13 @@ impl RootEventDelegator {
         );
         toggle_slot!(self.submit, want_submit, self.attach_submit());
         if !want_pointer_core {
+            let active = *self.active_capture.borrow();
+            self.pointer_core = None;
+            if let Some((pid, cap_id)) = active
+                && let Some(cap_el) = live_elements.get(&cap_id)
+            {
+                let _ = cap_el.release_pointer_capture(pid);
+            }
             *self.active_capture.borrow_mut() = None;
         }
         toggle_slot!(

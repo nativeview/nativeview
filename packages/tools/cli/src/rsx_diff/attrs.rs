@@ -287,7 +287,7 @@ keyword_enum!(ALIGN_SELF: AlignSelf = nve_tables::tables::AlignSelf {
     Auto, Stretch, FlexStart, Center, FlexEnd, Baseline,
 });
 keyword_enum!(POSITION: PositionMode = nve_tables::tables::Position {
-    Relative, Absolute, Sticky,
+    Static, Relative, Absolute, Sticky,
 });
 keyword_enum!(OVERFLOW: Overflow = nve_tables::tables::Overflow {
     Visible, Hidden, Scroll, Auto,

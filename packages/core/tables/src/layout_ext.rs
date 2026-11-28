@@ -340,7 +340,7 @@ impl LayoutExt {
         self.display == Display::Flex
             && self.flex_basis == Dimension::Auto
             && self.aspect_ratio.is_none()
-            && self.position == PositionMode::Relative
+            && self.position == PositionMode::Static
             && self.insets.is_auto()
             && self.direction.is_none()
             && self.padding_inline.is_empty()

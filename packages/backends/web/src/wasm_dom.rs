@@ -5,8 +5,8 @@
 use crate::css::Keyword;
 use nve_abi::table::effect;
 use nve_tables::tables::{
-    DebugId, Image, ImageSrc, Interaction, Link, LinkRel, LinkTarget, Overlay, OverlayFlags,
-    PointerCaptureMode, Scroll, StreamBoundary, TextContent, TextInput, NVE_STREAM_SLOT_ATTR,
+    DebugId, Image, ImageSrc, Interaction, Link, LinkRel, LinkTarget, Overlay, PointerCaptureMode,
+    Scroll, StreamBoundary, TextContent, TextInput, NVE_STREAM_SLOT_ATTR,
     NVE_STREAM_SLOT_ROLE_ATTR, NVE_SUSPENSE_ATTR,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableStorage};
@@ -139,7 +139,7 @@ impl WebBackend {
             if fx == effect::COMPOSITE {
                 if let Some(el) = self.live_elements.get(&id).cloned() {
                     apply_compositor_properties_live(store, id, &el);
-                    self.sync_requested_scroll(store, id, &el, false);
+                    self.sync_requested_scroll(store, id, &el, true);
                 }
                 continue;
             }
@@ -254,17 +254,29 @@ impl WebBackend {
         }
 
         // 8. Imperative state needing connected styled elements (`showModal()`, popovers,
-        //    anchored overlay fallback positioning, and deferred `requested_scroll_seq` sync).
+        //    deferred `requested_scroll_seq` sync BEFORE gated overlay fallback positioning).
         self.renderer.sync_connected_plugins(store, &self.live_elements);
-        self.overlay_anchors.reposition_all();
         let pending_scroll = std::mem::take(&mut self.pending_scroll_sync);
+        let mut scroll_synced = false;
         for id in pending_scroll {
             if store.is_live(id)
                 && let Some(el) = self.live_elements.get(&id).cloned()
                 && el.is_connected()
             {
                 self.sync_requested_scroll(store, id, &el, false);
+                scroll_synced = true;
             }
+        }
+        let fallback_dirty = self.overlay_anchors.take_dirty();
+        if crate::overlay_anchor::should_reposition_overlay_anchors(
+            !self.overlay_anchors.is_empty(),
+            fallback_dirty,
+            scroll_synced,
+            store,
+            changes,
+            &self.overlay_anchor_targets,
+        ) {
+            self.overlay_anchors.reposition_all();
         }
         plugin_muts
     }
@@ -402,11 +414,32 @@ impl WebBackend {
                 sys.write_inline_css(store, id, &mut inline);
             }
         }
-        if inline.is_empty() {
-            let _ = el.remove_attribute("style");
-        } else {
-            let _ = el.set_attribute("style", &inline);
-        }
+        crate::overlay_anchor::apply_overlay_and_inline_style(
+            store,
+            id,
+            &inline,
+            |ov| {
+                if ov.is_some() {
+                    self.overlay_anchors.sync_node(store, id, el);
+                } else {
+                    self.overlay_anchors.remove(id);
+                }
+            },
+            |style| {
+                if style.is_empty() {
+                    let _ = el.remove_attribute("style");
+                } else {
+                    let _ = el.set_attribute("style", style);
+                }
+            },
+            |state| {
+                if let Some(s) = state {
+                    let _ = el.set_attribute("data-nve-overlay", s);
+                } else {
+                    let _ = el.remove_attribute("data-nve-overlay");
+                }
+            },
+        );
 
         let dbg = store.try_row::<DebugId>(id);
         let dom_id = dbg.map_or("", |d| d.id());
@@ -561,18 +594,6 @@ impl WebBackend {
             let _ = el.remove_attribute("aria-disabled");
             let _ = el.remove_attribute("tabindex");
             let _ = el.remove_attribute("data-nve-capture");
-        }
-        if let Some(ov) = store.try_row::<Overlay>(id) {
-            let state = if ov.options().contains(OverlayFlags::OPEN) {
-                "open"
-            } else {
-                "closed"
-            };
-            let _ = el.set_attribute("data-nve-overlay", state);
-            self.overlay_anchors.sync_node(store, id, el);
-        } else {
-            let _ = el.remove_attribute("data-nve-overlay");
-            self.overlay_anchors.remove(id);
         }
         if id != NodeId::ROOT {
             crate::aria::sync_accessibility_dom_attrs(store, id, el);
