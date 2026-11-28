@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `nve-cli` L2 Decoupling & `nve-sync` Slice 1 Hardening
+
+- **`packages/tools/cli` (`nve-cli`) Upgrade L1 → L2 (`04c2db5d`, `packages/tools/cli`, `examples/nve-docs-site`, `packages/tools/arch-invariants`, `docs/{content/reference/cli.mdx,quality-audit.md}`)**:
+  - Decoupled `nve-cli` from all hardcoded `examples/*`, `nve-docs`, and `nve-ui` dependencies (**28 → 19** direct deps, **39 → 23** workspace crates in `Cargo.lock`) and locked the invariant permanently in `packages/tools/arch-invariants/src/examples_dag.rs` (`packages/**` zero dependency on `examples/*`).
+  - Shipped generic dynamic `cdylib` `nve prerender` (`--dylib`, `--package`, `--manifest-path`, `--release`), extracted the `nve-docs-site` native site-builder binary (`examples/nve-docs-site/src/bin/nve_docs_site/`), replaced `./hosts/web-shell/build.sh` in `nve dev` with a portable pure-Rust `web_shell.rs` builder, and unified `CARGO_TARGET_DIR`-safe workspace target discovery in `cargo_env.rs` (92/92 tests pass under both default and custom `CARGO_TARGET_DIR`). Upgraded `packages/tools/cli` `L1 → L2` (**56 L2 / 23 L1 / 0 L0** across 79 packages).
+- **`nve-sync` Slice 1 Hardening (`82c8b595`, `packages/framework/sync`, `packages/core/interop`, `packages/tools/arch-invariants`)**:
+  - Resolved all 16 Round-1 fresh-eyes findings (`3 P0 / 7 P1 / 6 P2`): server-side causal frontier advancement on rejected ops + empty-slot non-fabrication + lazy per-slot client rollback/rebase (`client/rollback.rs`), CSPRNG-seeded `SeededKeyBuildHasher` + bounded `max_slots`/`max_out_of_order_gaps`, topological `RgaList::delta_since` + batched `RgaList::apply_batch` + exact `orphan_parents`/`cycle_nodes` tracking + lazily boxed `RgaRebuildScratch`, `server_peer_id`/`PeerId::SEED` rejection, split control/delta outboxes + bounded `unjoined_outbox`, atomic batch/presence pre-validation, disconnect/reconnect presence clearing + `recently_left` stale-datagram filter, pre-allocated worst-case `PresenceTickScratch`, `impl_sync_value_cbor!` hygiene, and AST equality-predicate enforcement for `[INV:sync-layout-locks]` + expanded sans-I/O purity bans.
+
 ## Direct-First Hybrid FFI Phase 2 — All-6-Target Direct Codegen & Runtime Plumbing
 
 - **Typed direct-FFI `.nve.rs` codegen, runtime plumbing & 6-language live verification (`e9657342..faf5fcc6`, `packages/core/{abi,codegen,runtime,host-cxx,host-swift,host-java,host-dart,host-ts}`, `packages/tools/arch-invariants`)**:
