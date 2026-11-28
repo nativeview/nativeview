@@ -168,14 +168,16 @@ struct StaticHubInner {
     slots: Vec<StaticSlot>,
     free_list: Vec<usize>,
     next_gen: u64,
+    max_slots: usize,
 }
 
 impl StaticHubInner {
-    fn new() -> Self {
+    fn new(max_slots: usize) -> Self {
         Self {
-            slots: Vec::with_capacity(32),
-            free_list: Vec::with_capacity(32),
+            slots: Vec::with_capacity(32.min(max_slots)),
+            free_list: Vec::with_capacity(32.min(max_slots)),
             next_gen: 1,
+            max_slots,
         }
     }
 
@@ -205,13 +207,19 @@ impl DirectStaticAsyncHub {
 
     #[must_use]
     pub fn new() -> Self {
-        let inner = Mutex::new(StaticHubInner::new());
+        Self::with_max_slots(MAX_SLOTS)
+    }
+
+    #[must_use]
+    fn with_max_slots(max_slots: usize) -> Self {
+        let inner = Mutex::new(StaticHubInner::new(max_slots));
         drop(inner.lock());
         Self { inner }
     }
 
-    /// Allocates a non-zero generation-tagged `request_id` for `callback` (`0` if slab full).
-    pub fn alloc(&self, callback: StaticAsyncCallback) -> u64 {
+    /// Allocates a non-zero generation-tagged `request_id` for `callback`, returning
+    /// `Err(callback)` if the slab is full so callers can always invoke the failure path.
+    pub fn alloc(&self, callback: StaticAsyncCallback) -> Result<u64, StaticAsyncCallback> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let generation = guard.bump_gen();
         let idx = if let Some(idx) = guard.free_list.pop() {
@@ -220,8 +228,8 @@ impl DirectStaticAsyncHub {
             slot.callback = Some(callback);
             idx
         } else {
-            if guard.slots.len() >= MAX_SLOTS {
-                return 0;
+            if guard.slots.len() >= guard.max_slots {
+                return Err(callback);
             }
             let idx = guard.slots.len();
             guard.slots.push(StaticSlot {
@@ -230,7 +238,7 @@ impl DirectStaticAsyncHub {
             });
             idx
         };
-        encode_id(idx, generation)
+        Ok(encode_id(idx, generation))
     }
 
     /// Completes `request_id` at most once strictly outside the hub lock.
@@ -379,11 +387,14 @@ mod tests {
     fn static_async_hub_cancels_and_rejects_late_or_duplicate_completions() {
         let hit = Arc::new(AtomicUsize::new(0));
         let hit_c = Arc::clone(&hit);
-        let id = DirectStaticAsyncHub::global().alloc(Box::new(move |_, st, pay| {
-            assert_eq!(st, 0);
-            assert_eq!(pay, Ok(&b"hi"[..]));
-            hit_c.fetch_add(1, Ordering::SeqCst);
-        }));
+        let id = DirectStaticAsyncHub::global()
+            .alloc(Box::new(move |_, st, pay| {
+                assert_eq!(st, 0);
+                assert_eq!(pay, Ok(&b"hi"[..]));
+                hit_c.fetch_add(1, Ordering::SeqCst);
+            }))
+            .ok()
+            .expect("alloc slot 1");
         assert_ne!(id, 0);
         // SAFETY: Valid slice `b"hi"` for synchronous trampoline test.
         unsafe { direct_static_async_done(core::ptr::null_mut(), id, 0, b"hi".as_ptr(), 2) };
@@ -392,11 +403,43 @@ mod tests {
         unsafe { direct_static_async_done(core::ptr::null_mut(), id, 0, b"dup".as_ptr(), 3) };
         assert_eq!(hit.load(Ordering::SeqCst), 1);
 
-        let id2 = DirectStaticAsyncHub::global().alloc(Box::new(|_, _, _| {
-            panic!("cancelled callback must never run");
-        }));
+        let id2 = DirectStaticAsyncHub::global()
+            .alloc(Box::new(|_, _, _| {
+                panic!("cancelled callback must never run");
+            }))
+            .ok()
+            .expect("alloc slot 2");
         assert!(DirectStaticAsyncHub::global().cancel(id2));
         // SAFETY: Late completion after cancel must be a safe no-op.
         unsafe { direct_static_async_done(core::ptr::null_mut(), id2, 0, b"late".as_ptr(), 4) };
+    }
+
+    #[test]
+    fn static_async_hub_returns_callback_when_slab_exhausted() {
+        let hub = DirectStaticAsyncHub::with_max_slots(1);
+        let id = hub
+            .alloc(Box::new(|_, _, _| {}))
+            .ok()
+            .expect("first slot fits");
+        let fired = Arc::new(AtomicUsize::new(0));
+        let fired_c = Arc::clone(&fired);
+        let err_cb = match hub.alloc(Box::new(move |req_id, st, pay| {
+            assert_eq!(req_id, 0);
+            assert_eq!(st, NveModStatus::InternalError.as_i32());
+            assert_eq!(pay, Ok(&[][..]));
+            fired_c.fetch_add(1, Ordering::SeqCst);
+        })) {
+            Ok(_) => panic!("second alloc must fail when slab is full"),
+            Err(cb) => cb,
+        };
+        err_cb(0, NveModStatus::InternalError.as_i32(), Ok(&[]));
+        assert_eq!(fired.load(Ordering::SeqCst), 1);
+        // After releasing slot 1, allocation succeeds again.
+        assert!(hub.cancel(id));
+        let id_reused = hub
+            .alloc(Box::new(|_, _, _| {}))
+            .ok()
+            .expect("slot freed after cancel");
+        assert_ne!(id_reused, 0);
     }
 }

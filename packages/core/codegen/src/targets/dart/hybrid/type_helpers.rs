@@ -1,5 +1,5 @@
 use crate::targets::direct_model::{
-    enum_repr, enum_repr_dart_ann, enum_repr_dart_ffi_type, spec_has_direct_modules,
+    enum_repr, enum_repr_dart_ann, enum_repr_dart_ffi_type,
 };
 use crate::writer::CodeWriter;
 
@@ -18,7 +18,10 @@ pub(super) fn spec_needs_nve_host_ffi(spec: &HybridFileSpec) -> bool {
 }
 
 pub(super) fn spec_needs_typed_data(spec: &HybridFileSpec) -> bool {
-    spec_has_direct_modules(spec) || spec_any_type(spec, type_contains_bytes)
+    spec.modules
+        .iter()
+        .any(|m| m.binding == HybridBinding::Direct && !m.events.is_empty())
+        || spec_any_type(spec, type_contains_bytes)
 }
 
 fn spec_any_type(spec: &HybridFileSpec, pred: fn(&HybridType) -> bool) -> bool {

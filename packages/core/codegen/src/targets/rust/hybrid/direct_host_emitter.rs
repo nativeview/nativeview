@@ -609,14 +609,17 @@ fn emit_direct_client_async_method(
     writeln!(out, "            }}");
     // Static mode (generation-tagged integer-ID DirectStaticAsyncHub; ZERO raw pointers across FFI!)
     writeln!(out, "            _Nve{pascal}AsyncRoute::Static => {{");
-    writeln!(out, "                let _nve_req_id = nve_abi::DirectStaticAsyncHub::global().alloc(::std::boxed::Box::new(move |_nve_id: u64, _nve_st: i32, _nve_payload: {RESULT}<&[u8], nve_abi::BytesSinkError>| {{");
+    writeln!(out, "                let _nve_cb: nve_abi::StaticAsyncCallback = ::std::boxed::Box::new(move |_nve_id: u64, _nve_st: i32, _nve_payload: {RESULT}<&[u8], nve_abi::BytesSinkError>| {{");
     if ret.err == DirectErrKind::String {
         writeln!(out, "                    if _nve_st < 0 {{ let _nve_msg = match _nve_payload {{ {RESULT}::Ok(_nve_b) if !_nve_b.is_empty() => ::std::string::String::from_utf8_lossy(_nve_b).into_owned(), _ => nve_abi::NveModStatus::from_i32(_nve_st).or_codec_err().to_string() }}; on_done({RESULT}::Err(_nve_msg)); return; }}");
     }
     writeln!(out, "                    let _nve_res = nve_abi::{helper}(_nve_st, _nve_payload, |_nve_b| {decode_body}, {map_status_fn}, || {codec_e});");
     writeln!(out, "                    on_done(_nve_res);");
-    writeln!(out, "                }}));");
-    writeln!(out, "                if _nve_req_id == 0 {{ return ::core::option::Option::None; }}");
+    writeln!(out, "                }});");
+    writeln!(out, "                let _nve_req_id = match nve_abi::DirectStaticAsyncHub::global().alloc(_nve_cb) {{");
+    writeln!(out, "                    {RESULT}::Ok(_id) => _id,");
+    writeln!(out, "                    {RESULT}::Err(_cb) => {{ _cb(0, nve_abi::NveModStatus::InternalError.as_i32(), {RESULT}::Ok(&[])); return ::core::option::Option::None; }}");
+    writeln!(out, "                }};");
     writeln!(out, "                let _nve_done_cb: nve_abi::NveAsyncBytesDone = nve_abi::direct_static_async_done;");
     writeln!(out, "                let _nve_done_ctx = ::core::ptr::null_mut();");
     writeln!(out, "                let _nve_rc = unsafe {{ _nve_fn({}) }};", call_args.join(", "));

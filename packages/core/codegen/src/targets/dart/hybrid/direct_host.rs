@@ -142,7 +142,7 @@ pub(super) fn emit_dart_direct_host_module(
     if has_async {
         writeln!(
             out,
-            "    _cbCancel = ffi.NativeCallable<NveDirectCancelNative>.isolateLocal(_thunkCancel);"
+            "    _cbCancel = ffi.NativeCallable<NveDirectCancelNative>.listener(_thunkCancel)..keepIsolateAlive = false;"
         );
         writeln!(out, "    _ops.ref.cancel = _cbCancel.nativeFunction;");
     }
@@ -261,7 +261,10 @@ fn emit_dart_host_thunk(
         let local = format!("_arg{pidx}");
         match classify_direct_param(&p.ty, spec) {
             DirectParamKind::Scalar => match &p.ty {
-                HybridType::Bool => writeln!(out, "      final {local} = decodeBoolAbi(_p{pidx});"),
+                HybridType::Bool => {
+                    writeln!(out, "      if (_p{pidx} != 0 && _p{pidx} != 1) return ModStatus.invalidArg.code;");
+                    writeln!(out, "      final {local} = _p{pidx} != 0;");
+                }
                 HybridType::Enum(e) => writeln!(out, "      final {local} = {e}.fromRaw(_p{pidx});"),
                 HybridType::ModStatus => writeln!(out, "      final {local} = ModStatus.decodeCode(_p{pidx}).code;"),
                 HybridType::Struct(s) => writeln!(out, "      final {local} = {s}.fromAbi(_p{pidx});"),
@@ -269,8 +272,11 @@ fn emit_dart_host_thunk(
             },
             DirectParamKind::OptPod { inner, .. } => {
                 writeln!(out, "      if (_p{pidx}.isSome != 0 && _p{pidx}.isSome != 1) return ModStatus.invalidArg.code;");
+                if inner == HybridType::Bool {
+                    writeln!(out, "      if (_p{pidx}.isSome != 0 && _p{pidx}.value != 0 && _p{pidx}.value != 1) return ModStatus.invalidArg.code;");
+                }
                 let val_expr = match &inner {
-                    HybridType::Bool => format!("decodeBoolAbi(_p{pidx}.value)"),
+                    HybridType::Bool => format!("_p{pidx}.value != 0"),
                     HybridType::Enum(e) => format!("{e}.fromRaw(_p{pidx}.value)"),
                     HybridType::ModStatus => format!("ModStatus.decodeCode(_p{pidx}.value).code"),
                     HybridType::Struct(s) => format!("{s}.fromAbi(_p{pidx}.value)"),
@@ -329,10 +335,12 @@ fn emit_dart_host_thunk(
     writeln!(out, "    }} on DirectException catch (e) {{");
     if ret.uses_sync_err_sink() {
         writeln!(out, "      if (_onErr != ffi.nullptr && e.message.isNotEmpty) {{");
-        writeln!(out, "        HybridArena.using<void>((_a) {{");
-        writeln!(out, "          final _s = _a.strSlice(e.message);");
-        writeln!(out, "          _onErr.asFunction<NveBytesSinkDart>()(_errCtx, _s.ptr, _s.len);");
-        writeln!(out, "        }});");
+        writeln!(out, "        try {{");
+        writeln!(out, "          HybridArena.using<void>((_a) {{");
+        writeln!(out, "            final _s = _a.strSlice(e.message);");
+        writeln!(out, "            _onErr.asFunction<NveBytesSinkDart>()(_errCtx, _s.ptr, _s.len);");
+        writeln!(out, "          }});");
+        writeln!(out, "        }} on Object catch (_) {{}}");
         writeln!(out, "      }}");
     }
     writeln!(out, "      return e.statusCode < 0 ? e.statusCode : ModStatus.codec.code;");
@@ -512,10 +520,14 @@ fn emit_dart_host_async_body(
     writeln!(out, "        if (_err is DirectException) {{");
     writeln!(out, "          final _code = _err.statusCode < 0 ? _err.statusCode : ModStatus.codec.code;");
     if ret.err == DirectErrKind::String {
-        writeln!(out, "          HybridArena.using<void>((_a) {{");
-        writeln!(out, "            final _s = _a.strSlice(_err.message);");
-        writeln!(out, "            _doneFn(_doneCtx, _reqId, _code, _s.ptr, _s.len);");
-        writeln!(out, "          }});");
+        writeln!(out, "          try {{");
+        writeln!(out, "            HybridArena.using<void>((_a) {{");
+        writeln!(out, "              final _s = _a.strSlice(_err.message);");
+        writeln!(out, "              _doneFn(_doneCtx, _reqId, _code, _s.ptr, _s.len);");
+        writeln!(out, "            }});");
+        writeln!(out, "          }} on Object catch (_) {{");
+        writeln!(out, "            _doneFn(_doneCtx, _reqId, _code, ffi.nullptr, 0);");
+        writeln!(out, "          }}");
     } else {
         writeln!(out, "          _doneFn(_doneCtx, _reqId, _code, ffi.nullptr, 0);");
     }

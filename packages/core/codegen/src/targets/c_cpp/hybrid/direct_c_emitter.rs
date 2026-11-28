@@ -253,9 +253,9 @@ fn emit_c11_direct_host_ops(
     writeln!(out);
     writeln!(
         out,
-        "static inline int32_t nve_mod_{snake}_unregister(NveDirectUnregisterOpsFn unreg_fn, const {ops}* ops) {{"
+        "static inline uint32_t nve_mod_{snake}_unregister(NveDirectUnregisterOpsFn unreg_fn, const {ops}* ops) {{"
     );
-    writeln!(out, "  if (!unreg_fn || !ops) return NVE_MOD_INVALID_ARG;");
+    writeln!(out, "  if (!unreg_fn || !ops) return 0u;");
     writeln!(
         out,
         "  return unreg_fn({svc_const}, {hash_const}, (const void*)ops);"

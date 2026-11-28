@@ -435,6 +435,12 @@ pub(super) fn emit_cpp_client_method(
             writeln!(out, "    if ({pname}.has_value()) {{");
             writeln!(out, "      _nve_arg_{idx}.is_some = 1u;");
             match inner.as_ref() {
+                HybridType::Bool => {
+                    writeln!(
+                        out,
+                        "      _nve_arg_{idx}.value = static_cast<uint8_t>(*{pname} ? 1u : 0u);"
+                    );
+                }
                 HybridType::Enum(_) => {
                     writeln!(
                         out,
@@ -600,6 +606,10 @@ pub(super) fn emit_cpp_return_decode(
                 "{indent}if ({var}.is_some == 0u) {{ return std::nullopt; }}"
             );
             match inner.as_ref() {
+                HybridType::Bool => {
+                    writeln!(out, "{indent}if ({var}.value > 1u) {{ throw std::invalid_argument(\"invalid OptBool value byte\"); }}");
+                    writeln!(out, "{indent}return {var}.value != 0u;");
+                }
                 HybridType::Enum(e) => {
                     writeln!(out, "{indent}return decode_{e}({var}.value);");
                 }

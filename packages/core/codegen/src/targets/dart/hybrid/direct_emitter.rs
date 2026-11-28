@@ -315,6 +315,9 @@ fn emit_dart_direct_call_params(
                 writeln!(out, "{indent}if ({pn} != null) {{");
                 writeln!(out, "{indent}  _nveOpt{pidx}.isSome = 1;");
                 match inner {
+                    HybridType::Bool => {
+                        writeln!(out, "{indent}  _nveOpt{pidx}.value = {pn} ? 1 : 0;");
+                    }
                     HybridType::Enum(_) => {
                         writeln!(out, "{indent}  _nveOpt{pidx}.value = {pn}.rawValue;");
                     }

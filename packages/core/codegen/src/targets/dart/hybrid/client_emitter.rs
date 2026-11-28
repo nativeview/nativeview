@@ -340,6 +340,9 @@ pub(super) fn emit_dart_client_method(
             writeln!(out, "{indent}if ({pname} != null) {{");
             writeln!(out, "{indent}  _nveArg{idx}.isSome = 1;");
             match inner.as_ref() {
+                HybridType::Bool => {
+                    writeln!(out, "{indent}  _nveArg{idx}.value = {pname} ? 1 : 0;")
+                }
                 HybridType::Enum(_) => {
                     writeln!(out, "{indent}  _nveArg{idx}.value = {pname}.rawValue;")
                 }
@@ -516,6 +519,12 @@ pub(super) fn emit_dart_return_decode(
             writeln!(out, "{indent}  throw HybridException(HybridStatus.invalidArg, 'invalid option tag: ${{{var}.isSome}}');");
             writeln!(out, "{indent}}}");
             match inner.as_ref() {
+                HybridType::Bool => {
+                    writeln!(out, "{indent}if ({var}.value != 0 && {var}.value != 1) {{");
+                    writeln!(out, "{indent}  throw HybridException(HybridStatus.invalidArg, 'invalid bool byte: ${{{var}.value}}');");
+                    writeln!(out, "{indent}}}");
+                    writeln!(out, "{indent}return {var}.value == 1;");
+                }
                 HybridType::Enum(e) => {
                     writeln!(out, "{indent}return {e}.fromRaw({var}.value);")
                 }

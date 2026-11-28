@@ -421,6 +421,12 @@ fn emit_ts_direct_wasm_sync_body(
             DirectOkKind::Scalar(HybridType::ModStatus) => {
                 writeln!(out, "      return _nve.decodeModStatus(this.wasm.{c_fn}({}));", base_args.join(", "));
             }
+            DirectOkKind::Scalar(HybridType::U8 | HybridType::U16 | HybridType::U32 | HybridType::Usize) => {
+                writeln!(out, "      return this.wasm.{c_fn}({}) >>> 0;", base_args.join(", "));
+            }
+            DirectOkKind::Scalar(HybridType::U64) => {
+                writeln!(out, "      return BigInt.asUintN(64, this.wasm.{c_fn}({}));", base_args.join(", "));
+            }
             DirectOkKind::Scalar(_) => {
                 writeln!(out, "      return this.wasm.{c_fn}({});", base_args.join(", "));
             }

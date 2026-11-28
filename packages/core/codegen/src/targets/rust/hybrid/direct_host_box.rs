@@ -56,6 +56,18 @@ pub(super) fn emit_box_host_ops(
         writeln!(out, "        backend: ::std::sync::Arc<B>,");
         writeln!(out, "        active_ids: ::std::sync::Mutex<::std::collections::HashMap<u64, u64>>,");
         writeln!(out, "    }}");
+        writeln!(out, "    struct _NveActiveIdGuard<H> {{");
+        writeln!(out, "        holder: ::std::sync::Arc<_NveBoxedHost<H>>,");
+        writeln!(out, "        finished: ::std::sync::Arc<::core::sync::atomic::AtomicBool>,");
+        writeln!(out, "        req_id: u64,");
+        writeln!(out, "    }}");
+        writeln!(out, "    impl<H> ::core::ops::Drop for _NveActiveIdGuard<H> {{");
+        writeln!(out, "        fn drop(&mut self) {{");
+        writeln!(out, "            let mut _nve_m = self.holder.active_ids.lock().unwrap_or_else(|e| e.into_inner());");
+        writeln!(out, "            self.finished.store(true, ::core::sync::atomic::Ordering::Release);");
+        writeln!(out, "            _nve_m.remove(&self.req_id);");
+        writeln!(out, "        }}");
+        writeln!(out, "    }}");
     }
     writeln!(
         out,
@@ -137,12 +149,11 @@ pub(super) fn emit_box_host_ops(
         if method.is_async {
             writeln!(out, "            let ::core::option::Option::Some(_nve_done_fn) = _nve_on_done else {{ return nve_abi::NveModStatus::InvalidArg.as_i32(); }};");
             writeln!(out, "            let (mut _nve_sender, _nve_scope) = nve_abi::DirectAsyncSender::new(_nve_done_fn, _nve_done_ctx, _nve_request_id);");
-            writeln!(out, "            let _nve_holder_cb = ::std::sync::Arc::clone(_nve_holder);");
             writeln!(out, "            let _nve_finished = ::std::sync::Arc::new(::core::sync::atomic::AtomicBool::new(false));");
-            writeln!(out, "            let _nve_finished_cb = ::std::sync::Arc::clone(&_nve_finished);");
+            writeln!(out, "            let _nve_id_guard = _NveActiveIdGuard {{ holder: ::std::sync::Arc::clone(_nve_holder), finished: ::std::sync::Arc::clone(&_nve_finished), req_id: _nve_request_id }};");
             let ret_ty = rust_owned_type(&method.return_type);
             writeln!(out, "            let _nve_cb = ::std::boxed::Box::new(move |_nve_res: {ret_ty}| {{");
-            writeln!(out, "                {{ let mut _nve_m = _nve_holder_cb.active_ids.lock().unwrap_or_else(|e| e.into_inner()); _nve_finished_cb.store(true, ::core::sync::atomic::Ordering::Release); _nve_m.remove(&_nve_request_id); }}");
+            writeln!(out, "                ::core::mem::drop(_nve_id_guard);");
             emit_async_send_result(out, "                ", "_nve_sender", "_nve_res", &ret);
             writeln!(out, "            }});");
             args.push("_nve_cb".to_owned());

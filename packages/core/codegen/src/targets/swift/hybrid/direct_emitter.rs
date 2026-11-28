@@ -171,9 +171,16 @@ pub(super) fn swift_to_c_scalar(expr: &str, ty: &HybridType) -> String {
     }
 }
 
+pub(super) fn swift_from_c_scalar_throws(ty: &HybridType) -> bool {
+    matches!(
+        ty,
+        HybridType::Bool | HybridType::ModStatus | HybridType::Enum(_) | HybridType::Struct(_)
+    )
+}
+
 pub(super) fn swift_from_c_scalar(expr: &str, ty: &HybridType) -> String {
     match ty {
-        HybridType::Bool => format!("({expr} != 0)"),
+        HybridType::Bool => format!("try decodeBoolAbi({expr})"),
         HybridType::ModStatus => format!("try ModStatus.decodeRaw({expr})"),
         HybridType::Enum(e) => format!("try {e}.decodeRaw({expr})"),
         HybridType::Struct(s) => format!("try {s}.fromAbi({expr})"),
@@ -251,8 +258,7 @@ fn emit_swift_direct_client_method(
             .iter()
             .any(|p| swift_param_encode_throws(&p.ty, spec));
         writeln!(out, "        let _tramp: @convention(c) (UnsafeMutableRawPointer?, UInt64, Int32, UnsafePointer<UInt8>?, Int) -> Void = {{ ctx, _, st, ptr, len in");
-        writeln!(out, "            guard let ctx else {{ return }}");
-        writeln!(out, "            let b = DirectAsyncBox<{ok_ty}>.takeFromRaw(ctx)");
+        writeln!(out, "            guard let ctx, let b = DirectAsyncBox<{ok_ty}>.takeFromRaw(ctx) else {{ return }}");
         writeln!(out, "            if len < 0 || (len > 0 && ptr == nil) {{ b.resolve(.failure(.status(ModStatus.codec.rawValue))); return }}");
         writeln!(out, "            let _bytes: [UInt8] = (len > 0 && ptr != nil) ? Array(UnsafeBufferPointer(start: ptr!, count: len)) : []");
         if ret.err == DirectErrKind::String {
@@ -336,9 +342,7 @@ fn emit_swift_direct_client_method(
     }
     if !ret.returns_status_i32() {
         let ret_decode_throws = match &ret.ok {
-            DirectOkKind::Scalar(ty) => {
-                matches!(ty, HybridType::Enum(_) | HybridType::Struct(_) | HybridType::ModStatus | HybridType::Bool)
-            }
+            DirectOkKind::Scalar(ty) => swift_from_c_scalar_throws(ty),
             DirectOkKind::OptPod { .. } => true,
             _ => false,
         };
@@ -356,18 +360,12 @@ fn emit_swift_direct_client_method(
                     DirectOkKind::Void => writeln!(out, "{indent}{c_fn}({})", call_args.join(", ")),
                     DirectOkKind::Scalar(ty) => {
                         writeln!(out, "{indent}let _raw = {c_fn}({})", call_args.join(", "));
-                        if *ty == HybridType::Bool {
-                            writeln!(out, "{indent}guard _raw <= 1 else {{ throw DirectError.status(ModStatus.codec.rawValue) }}");
-                        }
                         writeln!(out, "{indent}return {}", swift_from_c_scalar("_raw", ty));
                     }
                     DirectOkKind::OptPod { inner, .. } => {
                         writeln!(out, "{indent}let _raw = {c_fn}({})", call_args.join(", "));
                         writeln!(out, "{indent}guard _raw.is_some <= 1 else {{ throw DirectError.status(ModStatus.codec.rawValue) }}");
                         writeln!(out, "{indent}if _raw.is_some == 0 {{ return nil }}");
-                        if *inner == HybridType::Bool {
-                            writeln!(out, "{indent}guard _raw.value <= 1 else {{ throw DirectError.status(ModStatus.codec.rawValue) }}");
-                        }
                         writeln!(out, "{indent}return {}", swift_from_c_scalar("_raw.value", inner));
                     }
                     _ => {}

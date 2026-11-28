@@ -122,10 +122,12 @@ pub(super) fn swift_c_zero_value(ty: &HybridType, spec: &HybridFileSpec) -> Stri
 
 pub(super) fn swift_c_return_zero_value(ty: &HybridType, spec: &HybridFileSpec) -> String {
     if let (HybridType::Optional(inner), Some(suffix)) = (ty, ty.optional_pod_suffix(spec)) {
-        return format!(
-            "NveHybridOpt{suffix}(is_some: 0, value: {})",
+        let zero = if matches!(inner.as_ref(), HybridType::Bool) {
+            "0".to_string()
+        } else {
             swift_c_zero_value(inner, spec)
-        );
+        };
+        return format!("NveHybridOpt{suffix}(is_some: 0, value: {zero})");
     }
     swift_c_zero_value(ty, spec)
 }

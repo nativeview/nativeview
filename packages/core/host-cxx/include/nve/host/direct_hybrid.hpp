@@ -7,10 +7,12 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -63,11 +65,63 @@ class DirectError : public std::runtime_error {
   return static_cast<NveModStatus>(raw);
 }
 
+namespace detail {
+
+class DirectAsyncBoxBase {
+ public:
+  virtual ~DirectAsyncBoxBase() = default;
+  virtual void deliver_raw(
+      uint64_t req_id, int32_t status, const uint8_t* ptr, size_t len) noexcept = 0;
+};
+
+/// Process-wide mutex-guarded integer-handle registry for `DirectAsyncBox`.
+/// Passing opaque monotonic `uintptr_t` IDs (never raw heap pointers) across C `done_ctx`
+/// eliminates concurrent double-free and UAF races between `trampoline`, `finish_start`,
+/// duplicate completions, and late foreign callbacks.
+class DirectAsyncRegistry final {
+ public:
+  static DirectAsyncRegistry& global() noexcept {
+    static auto* const kInstance = new DirectAsyncRegistry();
+    return *kInstance;
+  }
+
+  [[nodiscard]] void* insert(std::shared_ptr<DirectAsyncBoxBase> box) {
+    std::lock_guard<std::mutex> lock(mu_);
+    uintptr_t id = next_id_++;
+    if (id == 0u) id = next_id_++;
+    while (entries_.find(id) != entries_.end()) {
+      id = next_id_++;
+      if (id == 0u) id = next_id_++;
+    }
+    entries_.emplace(id, std::move(box));
+    return reinterpret_cast<void*>(id);
+  }
+
+  [[nodiscard]] std::shared_ptr<DirectAsyncBoxBase> take(void* raw_ctx) noexcept {
+    if (raw_ctx == nullptr) return nullptr;
+    const uintptr_t id = reinterpret_cast<uintptr_t>(raw_ctx);
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = entries_.find(id);
+    if (it == entries_.end()) return nullptr;
+    auto box = std::move(it->second);
+    entries_.erase(it);
+    return box;
+  }
+
+ private:
+  std::mutex mu_;
+  uintptr_t next_id_ = 1u;
+  std::unordered_map<uintptr_t, std::shared_ptr<DirectAsyncBoxBase>> entries_;
+};
+
+}  // namespace detail
+
 /// Thread-safe, single-shot, exception-safe async completion owner for C++20 direct-FFI clients.
-/// Guarantees at-most-once callback invocation and zero double-free/leak across synchronous
-/// completions, background-thread completions, throwing user callbacks, and non-zero start codes.
+/// Guarantees at-most-once callback invocation and zero double-free/UAF/leak across synchronous
+/// completions, concurrent background-thread completions, duplicate/late foreign callbacks,
+/// throwing user callbacks, and non-zero start codes.
 template <typename Fn>
-class DirectAsyncBox final {
+class DirectAsyncBox final : public detail::DirectAsyncBoxBase {
  public:
   explicit DirectAsyncBox(Fn fn) : fn_(std::move(fn)) {}
 
@@ -75,37 +129,36 @@ class DirectAsyncBox final {
     return std::make_shared<DirectAsyncBox>(std::move(fn));
   }
 
-  /// Allocates a retained raw handle to pass as `done_ctx` to an async C-ABI entry point.
+  /// Registers `box` in the process-wide integer-ID table and returns its non-dereferenced handle
+  /// to pass as `done_ctx` to an async C-ABI entry point.
   [[nodiscard]] static void* retain_raw(const std::shared_ptr<DirectAsyncBox>& box) {
-    return new std::shared_ptr<DirectAsyncBox>(box);
+    return detail::DirectAsyncRegistry::global().insert(box);
   }
 
-  /// C-ABI `NveAsyncBytesDone` trampoline: frees the retained handle and delivers at most once.
+  /// C-ABI `NveAsyncBytesDone` trampoline: claims the handle at most once and delivers outside lock.
   static void trampoline(
       void* raw_ctx, uint64_t req_id, int32_t status, const uint8_t* ptr, size_t len) noexcept {
-    if (raw_ctx == nullptr) return;
-    std::unique_ptr<std::shared_ptr<DirectAsyncBox>> holder(
-        static_cast<std::shared_ptr<DirectAsyncBox>*>(raw_ctx));
-    if (*holder) {
-      (*holder)->deliver(req_id, status, ptr, len);
+    auto box = detail::DirectAsyncRegistry::global().take(raw_ctx);
+    if (box) {
+      box->deliver_raw(req_id, status, ptr, len);
     }
   }
 
   /// Finishes the synchronous start call: if `start_rc != NVE_MOD_OK`, maps positive invalid
-  /// statuses to `NVE_MOD_CODEC`, reclaims `raw_ctx` iff `trampoline` did not already run, and
+  /// statuses to `NVE_MOD_CODEC`, claims `raw_ctx` iff `trampoline` did not already claim it, and
   /// delivers the error at most once.
   void finish_start(void* raw_ctx, uint64_t req_id, int32_t start_rc) noexcept {
     if (start_rc == NVE_MOD_OK) return;
     const int32_t err_st = start_rc < 0 ? start_rc : NVE_MOD_CODEC;
-    if (!done_.test_and_set(std::memory_order_acq_rel)) {
-      std::unique_ptr<std::shared_ptr<DirectAsyncBox>> holder(
-          static_cast<std::shared_ptr<DirectAsyncBox>*>(raw_ctx));
-      invoke_safe(req_id, err_st, nullptr, 0u);
+    auto box = detail::DirectAsyncRegistry::global().take(raw_ctx);
+    if (box) {
+      box->deliver_raw(req_id, err_st, nullptr, 0u);
     }
   }
 
  private:
-  void deliver(uint64_t req_id, int32_t status, const uint8_t* ptr, size_t len) noexcept {
+  void deliver_raw(
+      uint64_t req_id, int32_t status, const uint8_t* ptr, size_t len) noexcept override {
     if (!done_.test_and_set(std::memory_order_acq_rel)) {
       invoke_safe(req_id, status, ptr, len);
     }

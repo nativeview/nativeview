@@ -471,6 +471,30 @@ int main() {
   });
   assert(panic_after_calls.load(std::memory_order_acquire) == 1 && panic_after_val == "cpp-before-panic");
 
+  // P0-2: Concurrent race stress between DirectAsyncBox::trampoline (x2) and finish_start + late call.
+  for (uint64_t iter = 0; iter < 200u; ++iter) {
+    std::atomic<int> race_calls{0};
+    auto race_box = nve::host::DirectAsyncBox<
+        std::function<void(uint64_t, int32_t, const uint8_t*, size_t)>>::create(
+        [&](uint64_t, int32_t, const uint8_t*, size_t) {
+          race_calls.fetch_add(1, std::memory_order_acq_rel);
+        });
+    void* raw_ctx = decltype(race_box)::element_type::retain_raw(race_box);
+    static constexpr uint8_t ok_bytes[2] = {'o', 'k'};
+    std::thread t1([raw_ctx, iter]() {
+      decltype(race_box)::element_type::trampoline(raw_ctx, iter, NVE_MOD_OK, ok_bytes, 2u);
+    });
+    std::thread t2([raw_ctx, iter]() {
+      decltype(race_box)::element_type::trampoline(raw_ctx, iter, NVE_MOD_OK, ok_bytes, 2u);
+    });
+    race_box->finish_start(raw_ctx, iter, NVE_MOD_INTERNAL_ERROR);
+    t1.join();
+    t2.join();
+    // Late duplicate after resolution must be a safe no-op with zero UAF.
+    decltype(race_box)::element_type::trampoline(raw_ctx, iter, NVE_MOD_OK, ok_bytes, 2u);
+    assert(race_calls.load(std::memory_order_acquire) == 1);
+  }
+
   DirectCounterDirectClient counter;
   assert(counter.increment(5) == 5);
   assert(counter.increment(-2) == 3);
@@ -514,14 +538,23 @@ fn c11_and_cpp20_direct_ffi_compile_with_qt_macros_and_run_bidirectional_e2e() {
 
     let host_cxx_inc = workspace_root().join("packages/core/host-cxx/include");
 
-    // 1. Pure C11 header check under `-std=c11 -Wall -Wextra -Werror` AND Qt `-Demit=` macros.
+    // 1. Pure C11 header check under `-std=c11 -Wall -Wextra -Wsign-conversion -Werror` AND Qt `-Demit=` macros.
     let c11_driver = dir.join("check_c11.c");
-    std::fs::write(&c11_driver, "#include \"DirectServicesHybridAbi.generated.h\"\nint ok(void) { return (int)NVE_MOD_SYSTEM_THEME_SERVICE_ID; }\n").unwrap();
+    std::fs::write(
+        &c11_driver,
+        "#include \"DirectServicesHybridAbi.generated.h\"\n\
+         uint32_t ok(void) {\n\
+           uint32_t r = nve_mod_system_theme_unregister(NULL, NULL);\n\
+           return r + NVE_MOD_SYSTEM_THEME_SERVICE_ID;\n\
+         }\n",
+    )
+    .unwrap();
     let c11 = Command::new("cc")
         .args([
             "-std=c11",
             "-Wall",
             "-Wextra",
+            "-Wsign-conversion",
             "-Werror",
             "-Demit=",
             "-Dslots=",

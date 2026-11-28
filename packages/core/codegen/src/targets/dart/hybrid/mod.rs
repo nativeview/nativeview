@@ -55,14 +55,21 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
 
     // Private POD Option FFI structs (library-private to avoid cross-file export collisions)
     for (suffix, inner) in spec.collect_pod_option_types(PodOptionScope::Interfaces) {
-        let field_ty = dart_ffi_struct_field_type(&inner, spec)?;
+        let (ann, field_ty) = if matches!(inner, HybridType::Bool) {
+            (Some("@ffi.Uint8()".to_string()), "int".to_string())
+        } else {
+            (
+                dart_ffi_field_annotation(&inner, spec),
+                dart_ffi_struct_field_type(&inner, spec)?,
+            )
+        };
         writeln!(
             body,
             "final class _NveHybridOpt{suffix} extends ffi.Struct {{"
         );
         writeln!(body, "  @ffi.Uint8()");
         writeln!(body, "  external int isSome;");
-        if let Some(ann) = dart_ffi_field_annotation(&inner, spec) {
+        if let Some(ann) = ann {
             writeln!(body, "  {ann}");
         }
         writeln!(body, "  external {field_ty} value;");

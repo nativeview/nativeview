@@ -11,7 +11,8 @@ use crate::writer::CodeWriter;
 
 use super::codec_emitter::swift_type;
 use super::direct_emitter::{
-    swift_direct_async_sig, swift_direct_sync_sig, swift_from_c_scalar, swift_to_c_scalar,
+    swift_direct_async_sig, swift_direct_sync_sig, swift_from_c_scalar, swift_from_c_scalar_throws,
+    swift_to_c_scalar,
 };
 use super::direct_codec::{
     emit_swift_wire_read, emit_swift_wire_write, swift_wire_write_can_throw,
@@ -166,10 +167,8 @@ pub(super) fn emit_swift_direct_host(
 
 fn swift_host_param_decode_throws(ty: &HybridType, spec: &HybridFileSpec) -> bool {
     match classify_direct_param(ty, spec) {
-        DirectParamKind::Scalar => matches!(ty, HybridType::Enum(_) | HybridType::Struct(_) | HybridType::ModStatus),
-        DirectParamKind::OptPod { inner, .. } => {
-            matches!(inner, HybridType::Enum(_) | HybridType::Struct(_) | HybridType::ModStatus)
-        }
+        DirectParamKind::Scalar => swift_from_c_scalar_throws(ty),
+        DirectParamKind::OptPod { inner, .. } => swift_from_c_scalar_throws(&inner),
         DirectParamKind::WireEncoded => true,
         _ => false,
     }

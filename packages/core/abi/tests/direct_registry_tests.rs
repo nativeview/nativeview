@@ -111,3 +111,103 @@ fn foreign_unregister_and_wait_quiesces_active_lease() {
     t.join().expect("join");
     drop(ops);
 }
+
+#[test]
+fn foreign_overwrite_rejects_active_lease_and_allows_after_drop() {
+    let reg = DirectHostRegistry::new();
+    let iid = InterfaceId(0x20AA_0003);
+    let hash = 0xCAFE_BABE_1234_5678;
+    let ops1 = Box::new(TestOps {
+        header: DirectOpsHeader {
+            abi_version: NVE_DIRECT_ABI_VERSION,
+            struct_size: size_of::<TestOps>() as u32,
+            interface_id: iid,
+            reserved: 0,
+            schema_hash: hash,
+        },
+        host_ctx: core::ptr::null_mut(),
+        tag: 101,
+    });
+    let ops2 = Box::new(TestOps {
+        header: DirectOpsHeader {
+            abi_version: NVE_DIRECT_ABI_VERSION,
+            struct_size: size_of::<TestOps>() as u32,
+            interface_id: iid,
+            reserved: 0,
+            schema_hash: hash,
+        },
+        host_ctx: core::ptr::null_mut(),
+        tag: 202,
+    });
+    let ptr1 = (&*ops1 as *const TestOps).cast::<c_void>();
+    let ptr2 = (&*ops2 as *const TestOps).cast::<c_void>();
+    assert_eq!(
+        // SAFETY: `ops1` outlives registration below.
+        unsafe { reg.register(iid, hash, ptr1, size_of::<TestOps>()) },
+        NveModStatus::Ok
+    );
+    let lease = reg.acquire::<TestOps>(iid, hash).expect("active lease on ops1");
+    // Attempting to overwrite a foreign entry while a lease is active must be rejected
+    // rather than silently evicting without quiescence.
+    assert_eq!(
+        // SAFETY: `ops2` is a valid `TestOps` struct.
+        unsafe { reg.register(iid, hash, ptr2, size_of::<TestOps>()) },
+        NveModStatus::InvalidArg
+    );
+    assert_eq!(lease.ops().tag, 101);
+    drop(lease);
+    // Once no lease is active on `ops1`, replacement succeeds cleanly.
+    assert_eq!(
+        // SAFETY: `ops2` stays alive until `unregister_and_wait` below.
+        unsafe { reg.register(iid, hash, ptr2, size_of::<TestOps>()) },
+        NveModStatus::Ok
+    );
+    let lease2 = reg.acquire::<TestOps>(iid, hash).expect("lease on ops2");
+    assert_eq!(lease2.ops().tag, 202);
+    drop(lease2);
+    assert!(reg.unregister_and_wait(iid, hash, ptr2));
+    drop(ops2);
+    drop(ops1);
+}
+
+#[test]
+fn foreign_unregister_and_wait_stress_zero_lost_wakeup() {
+    let reg = Arc::new(DirectHostRegistry::new());
+    let iid = InterfaceId(0x20AA_0004);
+    let hash = 0x5555_AAAA_3333_CCCC;
+    for iter in 0..200u32 {
+        let ops = Box::new(TestOps {
+            header: DirectOpsHeader {
+                abi_version: NVE_DIRECT_ABI_VERSION,
+                struct_size: size_of::<TestOps>() as u32,
+                interface_id: iid,
+                reserved: 0,
+                schema_hash: hash,
+            },
+            host_ctx: core::ptr::null_mut(),
+            tag: iter,
+        });
+        let ops_ptr = (&*ops as *const TestOps).cast::<c_void>();
+        assert_eq!(
+            // SAFETY: `ops` stays alive until `unregister_and_wait` completes below.
+            unsafe { reg.register(iid, hash, ops_ptr, size_of::<TestOps>()) },
+            NveModStatus::Ok
+        );
+        let lease = reg.acquire::<TestOps>(iid, hash).expect("lease");
+        let reg_c = Arc::clone(&reg);
+        let done = Arc::new(AtomicBool::new(false));
+        let done_c = Arc::clone(&done);
+        let t = thread::spawn(move || {
+            // Also contend with a rapid second acquire/release right as unregister_and_wait starts.
+            let extra = reg_c.acquire::<TestOps>(iid, hash);
+            assert_eq!(lease.ops().tag, iter);
+            drop(extra);
+            done_c.store(true, Ordering::Release);
+            drop(lease);
+        });
+        assert!(reg.unregister_and_wait(iid, hash, ops_ptr));
+        assert!(done.load(Ordering::Acquire));
+        t.join().expect("join");
+        drop(ops);
+    }
+}

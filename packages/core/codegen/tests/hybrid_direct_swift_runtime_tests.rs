@@ -398,6 +398,51 @@ math.computeAsync(requestId: 3, seed: 999_002) { res in
 }
 check(panicAfterCount == 1 && panicAfterVal == "swift-before-panic", "panic after done")
 
+// P1-2: Direct `decodeBoolAbi` sanity check.
+check((try? decodeBoolAbi(0)) == false, "decodeBoolAbi 0")
+check((try? decodeBoolAbi(1)) == true, "decodeBoolAbi 1")
+var badBoolCaught = false
+do { _ = try decodeBoolAbi(2) } catch let e {
+    badBoolCaught = (e == .status(ModStatus.codec.rawValue))
+}
+check(badBoolCaught, "decodeBoolAbi 2 rejects with codec")
+
+// P0-2: Concurrent race stress between `DirectAsyncBox.takeFromRaw` (x2) and `finishStart` + late call.
+for iter in 0..<200 {
+    let callLock = NSLock()
+    nonisolated(unsafe) var raceCalls = 0
+    let raceBox = DirectAsyncBox<String> { _ in
+        callLock.lock()
+        raceCalls += 1
+        callLock.unlock()
+    }
+    let rawAddr = Int(bitPattern: raceBox.retainRaw())
+    let group = DispatchGroup()
+    group.enter()
+    DispatchQueue.global().async {
+        if let ptr = UnsafeMutableRawPointer(bitPattern: rawAddr),
+           let claimed = DirectAsyncBox<String>.takeFromRaw(ptr) {
+            claimed.resolve(.success("t1-\(iter)"))
+        }
+        group.leave()
+    }
+    group.enter()
+    DispatchQueue.global().async {
+        if let ptr = UnsafeMutableRawPointer(bitPattern: rawAddr),
+           let claimed = DirectAsyncBox<String>.takeFromRaw(ptr) {
+            claimed.resolve(.success("t2-\(iter)"))
+        }
+        group.leave()
+    }
+    raceBox.finishStart(rawCtx: UnsafeMutableRawPointer(bitPattern: rawAddr)!, status: ModStatus.internalError.rawValue)
+    group.wait()
+    if let ptr = UnsafeMutableRawPointer(bitPattern: rawAddr),
+       let late = DirectAsyncBox<String>.takeFromRaw(ptr) {
+        late.resolve(.success("late"))
+    }
+    check(raceCalls == 1, "DirectAsyncBox race iter \(iter) calls=\(raceCalls)")
+}
+
 let counter = try DirectCounterDirectClient()
 check(try counter.increment(delta: 5) == 5, "inc 5")
 check(try counter.increment(delta: -2) == 3, "inc -2")
@@ -496,5 +541,124 @@ fn swift6_direct_ffi_compiles_strict_concurrency_and_runs_bidirectional_e2e() {
         "missing success marker"
     );
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn swift6_fallible_bool_and_opt_bool_reject_non_canonical_abi_bytes() {
+    if !common::require_tool("swiftc") {
+        return;
+    }
+    const BOOL_SPEC: &str = r#"
+#![nve_hybrid_namespace(name = "bool_edge")]
+
+#[nve_hybrid_module(name = "BoolEdge", binding = "direct", impl = "rust", stateless = true)]
+pub trait BoolEdgeSpec {
+    fn raw_bool(v: bool) -> bool;
+    fn fallible_bool(v: bool) -> Result<bool, NveModStatus>;
+    fn fallible_opt_bool(v: Option<bool>) -> Result<Option<bool>, NveModStatus>;
+}
+"#;
+    let dir = temp_test_dir("bool_edge");
+    let flags = ["-O", "-sanitize=address"];
+    let host = build_host_swift(&dir, &flags);
+    let spec = parse_hybrid_rust_spec(BOOL_SPEC).expect("parse bool_edge");
+    let schema_hash = spec.modules[0].schema_hash(&spec);
+    for target in [HybridTarget::Cpp, HybridTarget::Swift] {
+        generate_hybrid_target(&spec, target)
+            .expect("generate bool_edge")
+            .write_to_dir(&dir)
+            .expect("write bool_edge");
+    }
+    let abi_h = dir.join("BoolEdgeHybridAbi.generated.h");
+    let swift_gen = dir.join("BoolEdgeHybridSpec.generated.swift");
+    typecheck_generated(&host, &abi_h, &swift_gen);
+
+    // Hostile C provider: returns valid 1u8 when v==true, hostile 2u8 when v==false, OkNone when None.
+    let c_src = format!(
+        "#include \"BoolEdgeHybridAbi.generated.h\"\n\
+         uint32_t nve_mod_bool_edge_abi_version(void) {{ return NVE_DIRECT_ABI_VERSION; }}\n\
+         uint64_t nve_mod_bool_edge_schema_hash(void) {{ return 0x{schema_hash:016X}ULL; }}\n\
+         uint8_t nve_mod_bool_edge_raw_bool(uint8_t v) {{ return v ? 1u : 2u; }}\n\
+         int32_t nve_mod_bool_edge_fallible_bool(uint8_t v, uint8_t* out_ok) {{\n\
+           *out_ok = v ? 1u : 2u;\n\
+           return NVE_MOD_OK;\n\
+         }}\n\
+         int32_t nve_mod_bool_edge_fallible_opt_bool(NveHybridOptBool v, uint8_t* out_ok) {{\n\
+           if (v.is_some == 0u) return NVE_MOD_OK_NONE;\n\
+           *out_ok = v.value ? 1u : 2u;\n\
+           return NVE_MOD_OK;\n\
+         }}\n"
+    );
+    let c_file = dir.join("hostile_bool.c");
+    std::fs::write(&c_file, c_src).unwrap();
+    let obj = dir.join("hostile_bool.o");
+    let host_cxx_inc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../packages/core/host-cxx/include");
+    let cc_out = Command::new("cc")
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-c"])
+        .arg(format!("-I{}", dir.display()))
+        .arg(format!("-I{}", host_cxx_inc.display()))
+        .arg(&c_file)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .expect("compile hostile_bool.c");
+    assert!(cc_out.status.success(), "cc failed:\n{}", String::from_utf8_lossy(&cc_out.stderr));
+
+    const MAIN_SWIFT: &str = r#"
+import Foundation
+import NveHost
+
+func check(_ cond: Bool, _ msg: String) {
+    if !cond { fputs("FAILED: \(msg)\n", stderr); exit(1) }
+}
+func expectCodec(_ msg: String, _ fn: () throws -> Void) {
+    do {
+        try fn()
+        check(false, "\(msg): expected throw")
+    } catch let e as DirectError {
+        check(e == .status(ModStatus.codec.rawValue), "\(msg): got \(e)")
+    } catch {
+        check(false, "\(msg): unexpected \(error)")
+    }
+}
+
+let c = try BoolEdgeDirectClient()
+check(try c.rawBool(v: true) == true, "rawBool true")
+expectCodec("rawBool hostile 2") { _ = try c.rawBool(v: false) }
+check(try c.fallibleBool(v: true) == true, "fallibleBool true")
+expectCodec("fallibleBool hostile 2") { _ = try c.fallibleBool(v: false) }
+check(try c.fallibleOptBool(v: nil) == nil, "fallibleOptBool nil")
+check(try c.fallibleOptBool(v: true) == true, "fallibleOptBool true")
+expectCodec("fallibleOptBool hostile 2") { _ = try c.fallibleOptBool(v: false) }
+print("DIRECT_SWIFT_BOOL_OK")
+"#;
+    let main_swift = dir.join("main.swift");
+    std::fs::write(&main_swift, MAIN_SWIFT).unwrap();
+    let exe = dir.join("swift_bool_edge");
+    let mut cmd = Command::new("swiftc");
+    cmd.args(SWIFT_STRICT)
+        .args(flags)
+        .arg("-import-objc-header")
+        .arg(&abi_h);
+    host.search_args(&mut cmd);
+    cmd.arg(&main_swift).arg(&swift_gen).arg(&obj);
+    host.lib_args(&mut cmd);
+    cmd.arg("-o").arg(&exe);
+    let out = cmd.output().expect("compile swift bool edge");
+    assert!(
+        out.status.success(),
+        "swift bool edge compile failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(&exe).output().expect("run swift bool edge");
+    assert!(
+        run.status.success() && String::from_utf8_lossy(&run.stdout).contains("DIRECT_SWIFT_BOOL_OK"),
+        "swift bool edge run failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

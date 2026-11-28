@@ -432,6 +432,141 @@ fn ts_direct_ffi_passes_strict_erasable_tsc_and_runs_real_wasm32_on_node() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn ts_wasm_fallible_usize_avoids_4byte_uninit_read_and_normalizes_unsigned() {
+    if !common::require_tool("node") {
+        return;
+    }
+    let Some(wasm_rustc) = Rustc::locate_wasm32() else {
+        panic!("wasm32-unknown-unknown target must be installed to run WASM usize regression test");
+    };
+    const USIZE_SPEC: &str = r#"
+#![nve_hybrid_namespace(name = "usize_edge")]
+
+#[nve_hybrid_module(name = "UsizeEdge", binding = "direct", impl = "rust", stateless = true)]
+pub trait UsizeEdgeSpec {
+    fn ok_usize(v: usize) -> Result<usize, NveModStatus>;
+    fn opt_usize(v: Option<usize>) -> Result<Option<usize>, String>;
+    fn raw_usize(v: usize) -> usize;
+    fn raw_u32(v: u32) -> u32;
+    fn raw_u64(v: u64) -> u64;
+}
+"#;
+    const USIZE_PROVIDER_RS: &str = r#"
+use usize_edge::UsizeEdgeHybrid;
+use nve_abi::NveModStatus;
+
+nve_abi::export_wasm_direct_alloc!();
+
+struct Impl;
+impl UsizeEdgeHybrid for Impl {
+    fn ok_usize(v: usize) -> Result<usize, NveModStatus> {
+        if v == 0 { Err(NveModStatus::InvalidArg) } else { Ok(v) }
+    }
+    fn opt_usize(v: Option<usize>) -> Result<Option<usize>, String> {
+        match v {
+            None => Ok(None),
+            Some(999) => Err("bad-usize".to_owned()),
+            Some(n) => Ok(Some(n)),
+        }
+    }
+    fn raw_usize(v: usize) -> usize { v }
+    fn raw_u32(v: u32) -> u32 { v }
+    fn raw_u64(v: u64) -> u64 { v }
+}
+usize_edge::export_usize_edge_direct!(Impl);
+"#;
+    const USIZE_DRIVER_TS: &str = r#"
+import * as _nve from '@nve/host';
+import { WASM_BYTES } from './wasm_bytes.ts';
+import {
+  UsizeEdgeDirectWasmClient,
+  type UsizeEdgeDirectWasmExports,
+} from './usize_edge_hybrid.generated.ts';
+
+function assert(cond: boolean, msg: string): void {
+  if (!cond) throw new Error(`assertion failed: ${msg}`);
+}
+
+const sinks = new _nve.DirectWasmSinkTable();
+const { instance } = await WebAssembly.instantiate(WASM_BYTES.slice(), sinks.imports());
+const exports = instance.exports as unknown as UsizeEdgeDirectWasmExports;
+
+// Poison freed 8-byte allocator slots with 0xAA to catch any 4-byte write / 8-byte read mismatch!
+for (let i = 0; i < 64; i += 1) {
+  const ptr = exports.nve_hybrid_alloc(8);
+  assert(ptr !== 0, 'poison alloc');
+  new Uint8Array(exports.memory.buffer, ptr, 8).fill(0xaa);
+  exports.nve_hybrid_free(ptr, 8);
+}
+
+const edge = new UsizeEdgeDirectWasmClient(exports, sinks);
+assert(edge.okUsize(42) === 42, `okUsize(42) got ${edge.okUsize(42)}`);
+assert(edge.okUsize(0x80000001) === 0x80000001, 'okUsize high-bit u32');
+let errCaught = false;
+try { edge.okUsize(0); } catch (e) { errCaught = e instanceof _nve.DirectError && e.code === _nve.ModStatus.InvalidArg; }
+assert(errCaught, 'okUsize(0) -> InvalidArg');
+
+assert(edge.optUsize(null) === null, 'optUsize(null)');
+assert(edge.optUsize(0x12345678) === 0x12345678, 'optUsize(0x12345678)');
+assert(edge.optUsize(0x80000005) === 0x80000005, 'optUsize high-bit u32');
+let strErr = false;
+try { edge.optUsize(999); } catch (e) { strErr = e instanceof _nve.DirectError && e.message === 'bad-usize'; }
+assert(strErr, 'optUsize(999) -> String err');
+
+// Unsigned direct WASM return normalization (WASM i32/i64 -> JS unsigned).
+assert(edge.rawUsize(0x80000001) === 0x80000001, 'rawUsize unsigned');
+assert(edge.rawU32(0xfffffffe) === 0xfffffffe, 'rawU32 unsigned');
+assert(edge.rawU64(0xfffffffffffffffen) === 0xfffffffffffffffen, 'rawU64 unsigned');
+assert(sinks.liveCount === 0, `expected 0 live sinks, got ${sinks.liveCount}`);
+
+console.log('DIRECT_TS_USIZE_OK');
+"#;
+
+    let dir = temp_test_dir("usize_edge");
+    let hook = common::ts::prepare_offline_host_ts_pkg(&dir);
+    let spec = parse_hybrid_rust_spec(USIZE_SPEC).expect("parse usize_edge");
+    let ts_out = generate_hybrid_target(&spec, HybridTarget::TypeScript).expect("generate TS");
+    ts_out.write_to_dir(&dir).expect("write TS");
+    let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
+    rust_out.write_to_dir(&dir).expect("write Rust");
+
+    let gen_rs = dir.join(&rust_out.files[0].relative_path);
+    let gen_rlib = dir.join("libusize_edge.rlib");
+    wasm_rustc.build(
+        &dir,
+        &["--target=wasm32-unknown-unknown", "--crate-type=lib", "--crate-name=usize_edge"],
+        &[],
+        &gen_rs,
+        &gen_rlib,
+    );
+    let provider_rs = dir.join("provider.rs");
+    std::fs::write(&provider_rs, USIZE_PROVIDER_RS).expect("write provider");
+    let wasm_bin = dir.join("usize_edge.wasm");
+    wasm_rustc.build(
+        &dir,
+        &["--target=wasm32-unknown-unknown", "--crate-type=cdylib"],
+        &[("usize_edge", gen_rlib.as_path())],
+        &provider_rs,
+        &wasm_bin,
+    );
+    let b64 = encode_base64(&std::fs::read(&wasm_bin).expect("read wasm"));
+    std::fs::write(
+        dir.join("wasm_bytes.ts"),
+        format!("export const WASM_BYTES: Uint8Array = Uint8Array.from(atob('{b64}'), (c) => c.charCodeAt(0));\n"),
+    )
+    .expect("write wasm_bytes.ts");
+    std::fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").expect("write package.json");
+    let driver = dir.join("driver.ts");
+    std::fs::write(&driver, USIZE_DRIVER_TS).expect("write driver");
+    let tsconfig = dir.join("tsconfig.json");
+    std::fs::write(&tsconfig, common::ts::STRICT_TSCONFIG).expect("write tsconfig");
+    common::ts::run_tsc_no_emit(&tsconfig);
+    let stdout = common::ts::run_node(&hook, &driver);
+    assert!(stdout.contains("DIRECT_TS_USIZE_OK"), "unexpected stdout:\n{stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn encode_base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);

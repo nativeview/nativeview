@@ -58,30 +58,73 @@ extension HybridRawEnum {
     }
 }
 
+/// Decodes a raw `UInt8` boolean across FFI, rejecting non-canonical bytes `> 1`.
+@inline(__always)
+public func decodeBoolAbi(_ raw: UInt8) throws(DirectError) -> Bool {
+    guard raw <= 1 else {
+        throw .status(ModStatus.codec.rawValue)
+    }
+    return raw != 0
+}
+
+private final class _DirectAsyncRegistry: @unchecked Sendable {
+    static let shared = _DirectAsyncRegistry()
+
+    private let lock = NSLock()
+    private var nextId: UInt = 1
+    private var entries: [UInt: AnyObject] = [:]
+
+    func insert(_ box: AnyObject) -> UnsafeMutableRawPointer {
+        lock.lock()
+        var id = nextId
+        nextId &+= 1
+        if id == 0 {
+            id = 1
+            nextId = 2
+        }
+        while entries[id] != nil {
+            id = nextId
+            nextId &+= 1
+            if id == 0 {
+                id = 1
+                nextId = 2
+            }
+        }
+        entries[id] = box
+        lock.unlock()
+        return UnsafeMutableRawPointer(bitPattern: id)!
+    }
+
+    func take(_ ctx: UnsafeMutableRawPointer) -> AnyObject? {
+        let id = UInt(bitPattern: ctx)
+        lock.lock()
+        let box = entries.removeValue(forKey: id)
+        lock.unlock()
+        return box
+    }
+}
+
 /// Thread-safe, single-shot async completion owner for Swift 6 direct-FFI clients.
-/// Prevents double-release, double-delivery, and memory leaks across synchronous completion,
-/// background-thread completion, and non-zero (`< 0` or invalid `> 0`) start return codes.
+/// Uses an integer-handle registry (never dereferencing raw pointers across C `done_ctx`) so
+/// concurrent `takeFromRaw` + `finishStart`, duplicate completions, and late foreign callbacks
+/// are 100% double-release/UAF-free and leak-free.
 public final class DirectAsyncBox<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var cb: (@Sendable (Result<T, DirectError>) -> Void)?
-    private var rawConsumed = false
 
     public init(_ completion: @escaping @Sendable (Result<T, DirectError>) -> Void) {
         self.cb = completion
     }
 
-    /// Retains `self` as an opaque pointer to pass into C `done_ctx`.
+    /// Registers `self` in the process-wide integer-ID table and returns its opaque handle for C `done_ctx`.
     public func retainRaw() -> UnsafeMutableRawPointer {
-        Unmanaged.passRetained(self).toOpaque()
+        _DirectAsyncRegistry.shared.insert(self)
     }
 
-    /// Consumes the retained C `done_ctx` reference at most once inside the `@convention(c)` trampoline.
-    public static func takeFromRaw(_ ctx: UnsafeMutableRawPointer) -> DirectAsyncBox<T> {
-        let box = Unmanaged<DirectAsyncBox<T>>.fromOpaque(ctx).takeRetainedValue()
-        box.lock.lock()
-        box.rawConsumed = true
-        box.lock.unlock()
-        return box
+    /// Atomically claims and removes the box for `ctx` at most once inside the `@convention(c)` trampoline.
+    /// Returns `nil` if `finishStart` or a prior trampoline call already claimed `ctx`.
+    public static func takeFromRaw(_ ctx: UnsafeMutableRawPointer) -> DirectAsyncBox<T>? {
+        _DirectAsyncRegistry.shared.take(ctx) as? DirectAsyncBox<T>
     }
 
     /// Delivers `result` to the completion handler at most once.
@@ -93,21 +136,13 @@ public final class DirectAsyncBox<T: Sendable>: @unchecked Sendable {
         fn?(result)
     }
 
-    /// Finishes the synchronous start call: if `status != 0`, releases `rawCtx` iff the C trampoline
-    /// did not already consume it, and resolves the error (`status < 0 ? status : .codec`) once.
+    /// Finishes the synchronous start call: if `status != 0`, claims `rawCtx` iff the C trampoline
+    /// did not already claim it, and resolves the error (`status < 0 ? status : .codec`) once.
     public func finishStart(rawCtx: UnsafeMutableRawPointer, status: Int32) {
         guard status != ModStatus.ok.rawValue else { return }
         let errCode = status < 0 ? status : ModStatus.codec.rawValue
-        lock.lock()
-        let needRelease = !rawConsumed
-        rawConsumed = true
-        let fn = cb
-        cb = nil
-        lock.unlock()
-        if needRelease {
-            Unmanaged<DirectAsyncBox<T>>.fromOpaque(rawCtx).release()
-        }
-        fn?(.failure(.status(errCode)))
+        guard _DirectAsyncRegistry.shared.take(rawCtx) != nil else { return }
+        resolve(.failure(.status(errCode)))
     }
 }
 

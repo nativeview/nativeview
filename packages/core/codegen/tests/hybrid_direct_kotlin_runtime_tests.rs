@@ -95,6 +95,8 @@ fun check(cond: Boolean, msg: String) {
     if (!cond) throw AssertionError("FAILED: $msg")
 }
 
+external fun nativeCallDialogPickFolder(opsPtr: Long): Int
+
 fun main(args: Array<String>) {
     // 1. Constants & WireCodec roundtrip for POD + nested non-POD + events.
     check(SystemThemeDirectConstants.ABI_VERSION == 1, "abi version")
@@ -210,9 +212,15 @@ fun main(args: Array<String>) {
         }
         FileDialogHostBridge.create(object : HybridFileDialogHost {
             override fun openFiles(surfaceToken: Long, requestId: Long, options: FilePickerOptions, onDone: (Int, List<PickedFile>?) -> Unit) {}
-            override fun pickFolder(surfaceToken: Long, requestId: Long, title: String?, onDone: (Int, String?) -> Unit) {}
+            override fun pickFolder(surfaceToken: Long, requestId: Long, title: String?, onDone: (Int, String?) -> Unit) {
+                // P2-3: Returning a lone UTF-16 surrogate triggers BinCodecException inside `_nveCb`;
+                // `_nveCb` must catch it and invoke `_completeAsync(..., CODEC, null)` so Rust never hangs.
+                onDone(WireCodec.ModStatus.OK.code, "\uD800")
+            }
         }).use { reg ->
             check(reg.opsPointer != 0L, "live JVM JNI FileDialog host opsPointer")
+            val gotSt = nativeCallDialogPickFolder(reg.opsPointer)
+            check(gotSt == WireCodec.ModStatus.CODEC.code, "expected CODEC (-11) on lone surrogate in async onDone, got $gotSt")
         }
         println("DIRECT_KOTLIN_REAL_JNI_OK")
     }
@@ -565,6 +573,24 @@ fn kotlin_direct_ffi_compiles_with_werror_and_runs_jvm_and_jni_harness() {
                 std::env::consts::DLL_EXTENSION
             );
             let dylib = dir.join(dylib_name);
+            let test_jni_cpp = dir.join("test_jni_helper.cpp");
+            std::fs::write(
+                &test_jni_cpp,
+                "#include <jni.h>\n\
+                 #include \"DirectServicesHybridAbi.generated.h\"\n\
+                 extern \"C\" JNIEXPORT jint JNICALL Java_dev_nve_hybrid_DirectKotlinMainKt_nativeCallDialogPickFolder(\n\
+                     JNIEnv*, jclass, jlong ops_ptr) {\n\
+                   const auto* ops = reinterpret_cast<const NveModFileDialogHostOps*>(static_cast<uintptr_t>(ops_ptr));\n\
+                   int32_t got_status = 9999;\n\
+                   auto done = [](void* ctx, uint64_t, int32_t st, const uint8_t*, size_t) noexcept {\n\
+                     *static_cast<int32_t*>(ctx) = st;\n\
+                   };\n\
+                   const int32_t start_rc = ops->pick_folder(\n\
+                       ops->host_ctx, NveSurfaceToken{1u, 1u}, 77u, 0u, nullptr, 0u, +done, &got_status);\n\
+                   return start_rc == 0 ? got_status : start_rc;\n\
+                 }\n",
+            )
+            .unwrap();
             let mut cmd = Command::new("c++");
             cmd.args(["-std=c++20", "-Wall", "-Wextra", "-Werror", "-fPIC"]);
             if cfg!(target_os = "macos") {
@@ -577,6 +603,7 @@ fn kotlin_direct_ffi_compiles_with_werror_and_runs_jvm_and_jni_harness() {
                 .arg(format!("-I{}", dir.display()))
                 .arg(format!("-I{}", host_cxx_inc.display()))
                 .arg(dir.join("DirectServicesHybridJni.generated.cpp"))
+                .arg(&test_jni_cpp)
                 .arg(&staticlib)
                 .arg("-o")
                 .arg(&dylib);

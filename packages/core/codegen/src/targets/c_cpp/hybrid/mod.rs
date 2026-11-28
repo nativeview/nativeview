@@ -185,11 +185,16 @@ fn emit_c11_header(spec: &HybridFileSpec) -> Result<String, CodegenError> {
         writeln!(out);
     }
 
-    // POD Optional<T> structs (uint8_t tag matches Rust #[repr(C)] u8 and avoids C _Bool / Swift Bool UB)
+    // POD Optional<T> structs (uint8_t tag + uint8_t bool value match Rust #[repr(C)] u8 and avoid C _Bool / Swift Bool UB)
     for (suffix, inner) in spec.collect_pod_option_types(PodOptionScope::WithCFunctions) {
+        let field_ty = if matches!(inner, HybridType::Bool) {
+            "uint8_t".to_string()
+        } else {
+            require_c_value_type(&inner, spec)?
+        };
         writeln!(out, "typedef struct NveHybridOpt{suffix} {{");
         writeln!(out, "  uint8_t is_some;");
-        writeln!(out, "  {} value;", require_c_value_type(&inner, spec)?);
+        writeln!(out, "  {field_ty} value;");
         writeln!(out, "}} NveHybridOpt{suffix};");
         writeln!(out);
     }

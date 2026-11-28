@@ -410,13 +410,17 @@ fn emit_kotlin_host_dispatch_method(
         } else {
             let nullable_ok = if ok_kt.ends_with('?') { ok_kt } else { format!("{ok_kt}?") };
             writeln!(out, "            val _nveCb: (Int, {nullable_ok}) -> Unit = {{ _st, _val ->");
-            writeln!(out, "                if (_st < 0) {{");
-            writeln!(out, "                    {pascal}HostBridge._completeAsync(this.nativePtr, requestId, _st, null)");
-            writeln!(out, "                }} else if (_val == null) {{");
-            writeln!(out, "                    {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.OK_NONE.code, null)");
-            writeln!(out, "                }} else {{");
-            emit_kotlin_ok_bytes(out, "                    ", "_val", &ret.ok, spec, "_nvePay");
-            writeln!(out, "                    {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.OK.code, _nvePay)");
+            writeln!(out, "                try {{");
+            writeln!(out, "                    if (_st < 0) {{");
+            writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, _st, null)");
+            writeln!(out, "                    }} else if (_val == null) {{");
+            writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.OK_NONE.code, null)");
+            writeln!(out, "                    }} else {{");
+            emit_kotlin_ok_bytes(out, "                        ", "_val", &ret.ok, spec, "_nvePay");
+            writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.OK.code, _nvePay)");
+            writeln!(out, "                    }}");
+            writeln!(out, "                }} catch (_: Throwable) {{");
+            writeln!(out, "                    {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.CODEC.code, null)");
             writeln!(out, "                }}");
             writeln!(out, "            }}");
         }
@@ -455,16 +459,14 @@ fn emit_kotlin_host_dispatch_method(
         writeln!(out, "            _nveW.clear()");
         writeln!(out, "            _nveW.putI32(if (e.statusCode() < 0) e.statusCode() else WireCodec.ModStatus.INTERNAL_ERROR.code)");
         if ret.err == DirectErrKind::String {
-            writeln!(out, "            val _em = WireCodec.utf8BytesStrict(e.message ?: \"\")");
-            writeln!(out, "            _nveW.putRaw(_em, 0, _em.size)");
+            writeln!(out, "            try {{ val _em = WireCodec.utf8BytesStrict(e.message ?: \"\"); _nveW.putRaw(_em, 0, _em.size) }} catch (_: Throwable) {{}}");
         }
         writeln!(out, "            return _nveW.toByteArray()");
         writeln!(out, "        }} catch (e: Throwable) {{");
         writeln!(out, "            _nveW.clear()");
         if ret.err == DirectErrKind::String {
             writeln!(out, "            _nveW.putI32(WireCodec.ModStatus.ERR_MESSAGE.code)");
-            writeln!(out, "            val _em = WireCodec.utf8BytesStrict(e.message ?: \"host error\")");
-            writeln!(out, "            _nveW.putRaw(_em, 0, _em.size)");
+            writeln!(out, "            try {{ val _em = WireCodec.utf8BytesStrict(e.message ?: \"host error\"); _nveW.putRaw(_em, 0, _em.size) }} catch (_: Throwable) {{}}");
         } else {
             writeln!(out, "            _nveW.putI32(WireCodec.ModStatus.INTERNAL_ERROR.code)");
         }

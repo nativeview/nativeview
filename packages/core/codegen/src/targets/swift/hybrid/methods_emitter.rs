@@ -39,8 +39,13 @@ pub(super) fn emit_swift_client_method(
         let pin = format!("_nvePin{idx}");
         if let (HybridType::Optional(inner), Some(suffix)) = (&p.ty, p.ty.optional_pod_suffix(spec))
         {
-            let zero = swift_c_zero_value(inner, spec);
+            let zero = if matches!(inner.as_ref(), HybridType::Bool) {
+                "0".to_string()
+            } else {
+                swift_c_zero_value(inner, spec)
+            };
             let (try_, value) = match inner.as_ref() {
+                HybridType::Bool => ("", "(_nveSome ? UInt8(1) : UInt8(0))"),
                 HybridType::Enum(_) => ("", "_nveSome.rawValue"),
                 HybridType::Struct(_) => ("try ", "try _nveSome.toAbi()"),
                 _ => ("", "_nveSome"),
@@ -185,7 +190,7 @@ fn return_throws(ty: &HybridType, spec: &HybridFileSpec) -> bool {
         | HybridType::String
         | HybridType::Bytes => false,
         HybridType::Optional(inner) if ty.optional_pod_suffix(spec).is_some() => {
-            matches!(inner.as_ref(), HybridType::Enum(_) | HybridType::Struct(_))
+            direct_emitter::swift_from_c_scalar_throws(inner)
         }
         _ => true,
     }
@@ -222,6 +227,7 @@ fn emit_swift_return_decode(
         HybridType::Optional(inner) if ty.optional_pod_suffix(spec).is_some() => {
             writeln!(out, "{indent}guard {var}.is_some != 0 else {{ return nil }}");
             match inner.as_ref() {
+                HybridType::Bool => writeln!(out, "{indent}return try decodeBoolAbi({var}.value)"),
                 HybridType::Enum(e) => writeln!(out, "{indent}return try {e}.decode({var}.value)"),
                 HybridType::Struct(s) => {
                     writeln!(out, "{indent}return try {s}.fromAbi({var}.value)");

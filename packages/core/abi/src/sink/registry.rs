@@ -33,9 +33,13 @@ impl Drop for OwnedOpsPin {
     }
 }
 
+const LEASE_UNREGISTERED_BIT: usize = 1usize << (usize::BITS - 1);
+const LEASE_COUNT_MASK: usize = !LEASE_UNREGISTERED_BIT;
+
+/// Single-atomic lease counter + `UNREGISTERED` bit (`state = (unregistered << MSB) | count`)
+/// eliminating the two-atomic Dekker store-buffering lost-wakeup race on teardown.
 struct RegistryLeaseState {
-    active: AtomicUsize,
-    unregistered: AtomicBool,
+    state: AtomicUsize,
     wait_mu: Mutex<()>,
     wait_cv: Condvar,
 }
@@ -43,35 +47,44 @@ struct RegistryLeaseState {
 impl RegistryLeaseState {
     fn new() -> Self {
         Self {
-            active: AtomicUsize::new(0),
-            unregistered: AtomicBool::new(false),
+            state: AtomicUsize::new(0),
             wait_mu: Mutex::new(()),
             wait_cv: Condvar::new(),
         }
     }
 
     #[inline]
+    fn has_active(&self) -> bool {
+        (self.state.load(Ordering::Acquire) & LEASE_COUNT_MASK) > 0
+    }
+
+    #[inline]
     fn acquire_count(&self) {
-        self.active.fetch_add(1, Ordering::AcqRel);
+        let prev = self.state.fetch_add(1, Ordering::AcqRel);
+        debug_assert!((prev & LEASE_COUNT_MASK) < LEASE_COUNT_MASK);
     }
 
     #[inline]
     fn release_count(&self) {
-        if self.active.fetch_sub(1, Ordering::AcqRel) == 1
-            && self.unregistered.load(Ordering::Acquire)
-        {
+        let prev = self.state.fetch_sub(1, Ordering::AcqRel);
+        if (prev & LEASE_COUNT_MASK) == 1 && (prev & LEASE_UNREGISTERED_BIT) != 0 {
             let _guard = self.wait_mu.lock().unwrap_or_else(|e| e.into_inner());
             self.wait_cv.notify_all();
         }
     }
 
+    #[inline]
+    fn mark_unregistered(&self) {
+        self.state.fetch_or(LEASE_UNREGISTERED_BIT, Ordering::AcqRel);
+    }
+
     fn mark_unregistered_and_wait(&self) {
-        self.unregistered.store(true, Ordering::Release);
-        if self.active.load(Ordering::Acquire) == 0 {
+        let prev = self.state.fetch_or(LEASE_UNREGISTERED_BIT, Ordering::AcqRel);
+        if (prev & LEASE_COUNT_MASK) == 0 {
             return;
         }
         let mut guard = self.wait_mu.lock().unwrap_or_else(|e| e.into_inner());
-        while self.active.load(Ordering::Acquire) > 0 {
+        while (self.state.load(Ordering::Acquire) & LEASE_COUNT_MASK) > 0 {
             guard = self.wait_cv.wait(guard).unwrap_or_else(|e| e.into_inner());
         }
     }
@@ -156,9 +169,7 @@ impl<T> Clone for HostOpsLease<T> {
 impl<T> HostOpsLease<T> {
     #[must_use]
     #[inline]
-    pub fn as_ptr(&self) -> *const T {
-        self.ops.as_ptr()
-    }
+    pub fn as_ptr(&self) -> *const T { self.ops.as_ptr() }
 
     #[must_use]
     #[inline]
@@ -169,15 +180,11 @@ impl<T> HostOpsLease<T> {
 
     #[must_use]
     #[inline]
-    pub fn keep_alive(&self) -> HostOpsKeepAlive {
-        self.keep_alive.clone()
-    }
+    pub fn keep_alive(&self) -> HostOpsKeepAlive { self.keep_alive.clone() }
 
     #[must_use]
     #[inline]
-    pub fn into_parts(self) -> (*const T, HostOpsKeepAlive) {
-        (self.ops.as_ptr(), self.keep_alive)
-    }
+    pub fn into_parts(self) -> (*const T, HostOpsKeepAlive) { (self.ops.as_ptr(), self.keep_alive) }
 }
 
 struct RegisteredOps {
@@ -241,7 +248,12 @@ impl DirectHostRegistry {
             .iter_mut()
             .find(|e| e.interface_id == interface_id && e.schema_hash == schema_hash)
         {
-            existing.lease.unregistered.store(true, Ordering::Release);
+            // Refuse to silently evict a raw foreign ops table with active leases (caller must
+            // call `unregister_and_wait` first so concurrent readers quiesce before replacement).
+            if existing.pin.is_none() && existing.lease.has_active() {
+                return NveModStatus::InvalidArg;
+            }
+            existing.lease.mark_unregistered();
             *existing = entry;
         } else {
             guard.push(entry);
@@ -331,7 +343,7 @@ impl DirectHostRegistry {
                 .map(|pos| guard.swap_remove(pos))
         };
         if let Some(entry) = removed {
-            entry.lease.unregistered.store(true, Ordering::Release);
+            entry.lease.mark_unregistered();
             true
         } else {
             false
@@ -360,7 +372,7 @@ impl DirectHostRegistry {
         if entry.pin.is_none() {
             entry.lease.mark_unregistered_and_wait();
         } else {
-            entry.lease.unregistered.store(true, Ordering::Release);
+            entry.lease.mark_unregistered();
         }
         true
     }
@@ -573,36 +585,25 @@ impl<T> OwnedHostOps<T> {
 
     #[must_use]
     #[inline]
-    pub fn as_ptr(&self) -> *const T {
-        self.ops.as_ptr()
-    }
+    pub fn as_ptr(&self) -> *const T { self.ops.as_ptr() }
 
     #[must_use]
     #[inline]
-    pub fn keep_alive(&self) -> HostOpsKeepAlive {
-        HostOpsKeepAlive::from_owned_pin(Arc::clone(&self.pin))
-    }
+    pub fn keep_alive(&self) -> HostOpsKeepAlive { HostOpsKeepAlive::from_owned_pin(Arc::clone(&self.pin)) }
 
     #[must_use]
     #[inline]
     pub fn lease(&self) -> HostOpsLease<T> {
-        HostOpsLease {
-            ops: self.ops,
-            keep_alive: self.keep_alive(),
-        }
+        HostOpsLease { ops: self.ops, keep_alive: self.keep_alive() }
     }
 
     #[must_use]
     #[inline]
-    pub fn interface_id(&self) -> InterfaceId {
-        self.interface_id
-    }
+    pub fn interface_id(&self) -> InterfaceId { self.interface_id }
 
     #[must_use]
     #[inline]
-    pub fn schema_hash(&self) -> u64 {
-        self.schema_hash
-    }
+    pub fn schema_hash(&self) -> u64 { self.schema_hash }
 
     /// Safely registers this ops table in [`DirectHostRegistry::global`] (auto-unregistered on drop).
     pub fn register_global(&self) -> NveModStatus {

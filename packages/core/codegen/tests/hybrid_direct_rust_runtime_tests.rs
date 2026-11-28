@@ -281,7 +281,15 @@ impl ClipboardBackend for MemClipboard {
     }
 }
 
-struct MemFileDialog;
+struct MemFileDialog {
+    cancelled: Mutex<Vec<u64>>,
+    held: Mutex<Option<Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>>>,
+}
+impl MemFileDialog {
+    fn new() -> Self {
+        Self { cancelled: Mutex::new(Vec::new()), held: Mutex::new(None) }
+    }
+}
 impl FileDialogAsyncBackend for MemFileDialog {
     fn open_files(
         &self,
@@ -308,8 +316,26 @@ impl FileDialogAsyncBackend for MemFileDialog {
         title: Option<String>,
         on_done: Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>,
     ) -> Option<u64> {
+        if title.as_deref() == Some("drop-sync") {
+            drop(on_done);
+            return Some(7001);
+        }
+        if title.as_deref() == Some("drop-bg") {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                drop(on_done);
+            });
+            return Some(7002);
+        }
+        if title.as_deref() == Some("hold-active") {
+            *self.held.lock().unwrap() = Some(on_done);
+            return Some(7003);
+        }
         on_done(Ok(title.map(|t| format!("/dir/{t}"))));
         None
+    }
+    fn cancel(&self, request_id: u64) {
+        self.cancelled.lock().unwrap().push(request_id);
     }
 }
 
@@ -463,7 +489,7 @@ fn main() {
     // 3. Direct impl = "host" via box_*_host_ops + Direct*Client
     let theme = Arc::new(MemTheme { scheme: Mutex::new(ColorScheme::Dark) });
     let clip = Arc::new(MemClipboard { text: Mutex::new(None), blob: Mutex::new(None) });
-    let dialog = Arc::new(MemFileDialog);
+    let dialog = Arc::new(MemFileDialog::new());
     let theme_ops = box_system_theme_host_ops(Arc::clone(&theme));
     let clip_ops = box_clipboard_host_ops(Arc::clone(&clip));
     let dialog_ops = box_file_dialog_host_ops(Arc::clone(&dialog));
@@ -518,6 +544,53 @@ fn main() {
         Box::new(move |r| *f2.lock().unwrap() = Some(r)),
     );
     assert_eq!(files_out.lock().unwrap().take().unwrap(), Err(DialogError::InvalidFilter));
+
+    // P2-2: Dropping `on_done` uninvoked (synchronously or on a background thread) must clean up
+    // `active_ids` so `cancel` never sees a leaked backend ID; an active held request DOES map.
+    {
+        let raw_ops = dialog_ops.ops();
+        let cancel_fn = raw_ops.cancel.unwrap();
+        let drop_sync_res = Arc::new(Mutex::new(None));
+        let dsc = Arc::clone(&drop_sync_res);
+        let req_sync = dialog_client
+            .pick_folder(Some("drop-sync".to_owned()), Box::new(move |r| *dsc.lock().unwrap() = Some(r)))
+            .unwrap();
+        assert_eq!(drop_sync_res.lock().unwrap().take(), Some(Err(NveModStatus::Cancelled)));
+        unsafe { cancel_fn(raw_ops.host_ctx, SurfaceToken::NULL, req_sync) };
+        assert_eq!(
+            dialog.cancelled.lock().unwrap().pop(),
+            Some(req_sync),
+            "dropped-sync on_done must not leave backend id 7001 in active_ids"
+        );
+
+        let drop_bg_res = Arc::new(Mutex::new(None));
+        let dbc = Arc::clone(&drop_bg_res);
+        let req_bg = dialog_client
+            .pick_folder(Some("drop-bg".to_owned()), Box::new(move |r| *dbc.lock().unwrap() = Some(r)))
+            .unwrap();
+        for _ in 0..200 {
+            if drop_bg_res.lock().unwrap().is_some() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(drop_bg_res.lock().unwrap().take(), Some(Err(NveModStatus::Cancelled)));
+        unsafe { cancel_fn(raw_ops.host_ctx, SurfaceToken::NULL, req_bg) };
+        assert_eq!(
+            dialog.cancelled.lock().unwrap().pop(),
+            Some(req_bg),
+            "dropped-bg on_done must clean up backend id 7002 from active_ids"
+        );
+
+        let req_held = dialog_client
+            .pick_folder(Some("hold-active".to_owned()), Box::new(|_| {}))
+            .unwrap();
+        unsafe { cancel_fn(raw_ops.host_ctx, SurfaceToken::NULL, req_held) };
+        assert_eq!(
+            dialog.cancelled.lock().unwrap().pop(),
+            Some(7003),
+            "live pending request must translate to backend id 7003"
+        );
+        drop(dialog.held.lock().unwrap().take());
+    }
 
     // 4. Delta 2.1 ALL negative sink protocol tests!
     unsafe extern "C" fn hostile_null_len(_ctx: *mut c_void, _s: SurfaceToken, on_ok: Option<NveBytesSink>, ok_ctx: *mut c_void) -> i32 {

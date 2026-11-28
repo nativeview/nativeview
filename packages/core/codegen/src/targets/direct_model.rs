@@ -273,11 +273,15 @@ impl DirectReturnSpec {
         }
     }
 
-    /// Returns the inner non-struct POD scalar type when a synchronous `wasm32` direct export
-    /// writes its Ok value through `out_ok: *mut RawScalar`.
+    /// Returns the inner non-struct, fixed-width POD scalar type when a synchronous `wasm32` direct
+    /// export writes its Ok value through `out_ok: *mut RawScalar`.
+    ///
+    /// Excludes `HybridType::Usize` because `usize` is 4 bytes on `wasm32` while `fixed_wire_size`
+    /// is 8 bytes; routing fallible `usize` through the wire sink avoids pointer-width mismatch and
+    /// uninitialized heap reads across JS linear memory.
     pub fn wasm_sync_out_scalar(&self) -> Option<&HybridType> {
         self.sync_out_pod()
-            .filter(|t| !matches!(t, HybridType::Struct(_)))
+            .filter(|t| !matches!(t, HybridType::Struct(_) | HybridType::Usize))
     }
 
     /// True when a synchronous `wasm32` direct export delivers its Ok payload through an integer

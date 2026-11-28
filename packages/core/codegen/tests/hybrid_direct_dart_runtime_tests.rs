@@ -472,3 +472,279 @@ fn dart_direct_full_spec_passes_strict_analyze_and_runs_bidirectional_e2e() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn dart_direct_opt_bool_and_host_cancel_surrogate_edge_cases() {
+    if !common::require_tool("dart") {
+        return;
+    }
+    const EDGE_SPEC: &str = r#"
+#![nve_hybrid_namespace(name = "dart_edge")]
+
+#[nve_hybrid_module(name = "BoolClient", binding = "direct", impl = "rust", stateless = true)]
+pub trait BoolClientSpec {
+    fn echo_opt_bool(v: Option<bool>) -> Option<bool>;
+    fn fallible_opt_bool(v: Option<bool>) -> Result<Option<bool>, NveModStatus>;
+}
+
+#[nve_hybrid_module(name = "EdgeHost", binding = "direct", impl = "host")]
+pub trait EdgeHostSpec {
+    fn echo_opt_bool(v: Option<bool>) -> Result<Option<bool>, String>;
+    fn fail_sync_str() -> Result<String, String>;
+    async fn run_async_str(tag: String) -> Result<String, String>;
+}
+"#;
+    const EDGE_RUST_SRC: &str = r#"
+use core::ffi::c_void;
+use std::sync::Mutex;
+
+use dart_edge::{
+    BoolClientHybrid, DirectEdgeHostClient, EdgeHostBackend, NveHybridOptBool,
+    NveModEdgeHostHostOps,
+};
+use nve_abi::{NveModStatus, SurfaceId, SurfaceToken};
+
+struct BoolImpl;
+impl BoolClientHybrid for BoolImpl {
+    fn echo_opt_bool(v: Option<bool>) -> Option<bool> { v }
+    fn fallible_opt_bool(v: Option<bool>) -> Result<Option<bool>, NveModStatus> { Ok(v) }
+}
+dart_edge::export_bool_client_direct!(BoolImpl);
+
+/// Hostile symbol that returns non-canonical `value = 2` inside `NveHybridOptBool`.
+#[unsafe(no_mangle)]
+pub extern "C" fn nve_mod_bool_client_hostile_opt_bool() -> NveHybridOptBool {
+    NveHybridOptBool { is_some: 1, value: 2 }
+}
+
+/// Calls sync `EdgeHost` methods (valid `Option<bool>`, hostile `Option<bool>` byte 2, and
+/// lone-surrogate sync `DirectException`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nve_test_dart_edge_sync(ops: *const NveModEdgeHostHostOps) -> i32 {
+    let surface = SurfaceToken::new(SurfaceId::new(1, 1), 1);
+    let Some(client) = (unsafe { DirectEdgeHostClient::from_static_ops(ops, surface) }) else {
+        return -101;
+    };
+    if client.echo_opt_bool(None).ok() != Some(None) { return -102; }
+    if client.echo_opt_bool(Some(false)).ok() != Some(Some(false)) { return -103; }
+    if client.echo_opt_bool(Some(true)).ok() != Some(Some(true)) { return -104; }
+
+    // Hostile non-canonical bool byte `2` inside `NveHybridOptBool` -> Dart host returns InvalidArg.
+    let raw = unsafe { &*ops };
+    let echo_fn = raw.echo_opt_bool.unwrap();
+    let mut out_b: u8 = 0;
+    let bad_rc = unsafe {
+        echo_fn(
+            raw.host_ctx,
+            surface,
+            NveHybridOptBool { is_some: 1, value: 2 },
+            &mut out_b,
+            None,
+            core::ptr::null_mut(),
+        )
+    };
+    if bad_rc != NveModStatus::InvalidArg.as_i32() {
+        return -105;
+    }
+
+    // Sync `Result<String, String>` throwing DirectException with lone UTF-16 surrogate must not abort.
+    if client.fail_sync_str().is_ok() {
+        return -106;
+    }
+    0
+}
+
+static ASYNC_STATUS: Mutex<Option<i32>> = Mutex::new(None);
+
+unsafe extern "C" fn capture_async_done(
+    _ctx: *mut c_void,
+    _req: u64,
+    status: i32,
+    _ptr: *const u8,
+    _len: usize,
+) {
+    *ASYNC_STATUS.lock().unwrap() = Some(status);
+}
+
+/// Starts async `run_async_str("surrogate")` on the Dart isolate (the Future resolves asynchronously
+/// on the Dart event loop) AND invokes `ops.cancel` from a background Rust OS thread!
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nve_test_dart_edge_start_async_and_bg_cancel(
+    ops: *const NveModEdgeHostHostOps,
+    cancel_req_id: u64,
+) -> i32 {
+    *ASYNC_STATUS.lock().unwrap() = None;
+    let raw = unsafe { &*ops };
+    let surface = SurfaceToken::new(SurfaceId::new(1, 1), 1);
+    let run_fn = raw.run_async_str.unwrap();
+    let tag = b"surrogate";
+    let start_rc = unsafe {
+        run_fn(
+            raw.host_ctx,
+            surface,
+            42,
+            tag.as_ptr(),
+            tag.len(),
+            Some(capture_async_done),
+            core::ptr::null_mut(),
+        )
+    };
+    if start_rc != 0 {
+        return -201;
+    }
+    // Invoke `ops.cancel` from a REAL background OS thread to verify `NativeCallable.listener`!
+    let cancel_fn = raw.cancel.unwrap();
+    let ctx_addr = raw.host_ctx as usize;
+    let j = std::thread::spawn(move || {
+        unsafe { cancel_fn(ctx_addr as *mut c_void, surface, cancel_req_id) };
+    });
+    if j.join().is_err() {
+        return -202;
+    }
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nve_test_dart_edge_poll_async_status() -> i32 {
+    ASYNC_STATUS.lock().unwrap().unwrap_or(9999)
+}
+"#;
+    const EDGE_DART_DRIVER: &str = r#"
+import 'dart:async';
+import 'dart:ffi' as ffi;
+
+import 'package:nve_direct_dart_edge/dart_edge_hybrid.generated.dart';
+import 'package:nve_host/nve_host.dart';
+
+void expect(bool cond, String msg) {
+  if (!cond) throw StateError('assertion failed: $msg');
+}
+
+final class _DartEdgeHost extends HybridEdgeHostHost {
+  final Completer<int> cancelReceived = Completer<int>();
+
+  @override
+  bool? echoOptBool(bool? v) => v;
+
+  @override
+  String failSyncStr() {
+    throw const DirectException(-1, 'bad \uD800 surrogate');
+  }
+
+  @override
+  Future<String> runAsyncStr(String tag) {
+    return Future<String>.delayed(
+      const Duration(milliseconds: 5),
+      () => throw const DirectException(-1, 'async \uD800 surrogate'),
+    );
+  }
+
+  @override
+  void cancel(int requestId) {
+    if (!cancelReceived.isCompleted) {
+      cancelReceived.complete(requestId);
+    }
+  }
+}
+
+typedef _EdgeSyncNative = ffi.Int32 Function(ffi.Pointer<NveModEdgeHostHostOps>);
+typedef _EdgeSyncDart = int Function(ffi.Pointer<NveModEdgeHostHostOps>);
+typedef _EdgeStartAsyncNative = ffi.Int32 Function(ffi.Pointer<NveModEdgeHostHostOps>, ffi.Uint64);
+typedef _EdgeStartAsyncDart = int Function(ffi.Pointer<NveModEdgeHostHostOps>, int);
+typedef _PollStatusNative = ffi.Int32 Function();
+typedef _PollStatusDart = int Function();
+
+Future<void> main(List<String> args) async {
+  final lib = ffi.DynamicLibrary.open(args[0]);
+  final callSync = lib.lookupFunction<_EdgeSyncNative, _EdgeSyncDart>('nve_test_dart_edge_sync');
+  final startAsync = lib.lookupFunction<_EdgeStartAsyncNative, _EdgeStartAsyncDart>(
+    'nve_test_dart_edge_start_async_and_bg_cancel',
+  );
+  final pollStatus = lib.lookupFunction<_PollStatusNative, _PollStatusDart>(
+    'nve_test_dart_edge_poll_async_status',
+  );
+
+  // P0-3: Option<bool> client roundtrip (null, false, true) + hostile decodeBoolAbi(2) rejection.
+  final client = BoolClientDirectClient.resolve(lib);
+  expect(client.echoOptBool(null) == null, 'echoOptBool(null)');
+  expect(client.echoOptBool(false) == false, 'echoOptBool(false)');
+  expect(client.echoOptBool(true) == true, 'echoOptBool(true)');
+  expect(client.fallibleOptBool(null) == null, 'fallibleOptBool(null)');
+  expect(client.fallibleOptBool(false) == false, 'fallibleOptBool(false)');
+  expect(client.fallibleOptBool(true) == true, 'fallibleOptBool(true)');
+
+  var badBoolCaught = false;
+  try {
+    decodeBoolAbi(2);
+  } on DirectException catch (e) {
+    badBoolCaught = e.statusCode == ModStatus.codec.code;
+  }
+  expect(badBoolCaught, 'decodeBoolAbi(2) throws codec');
+
+  // P0-3 + P1-3: Dart host Option<bool>, sync surrogate error, async surrogate error, AND bg-thread cancel!
+  final hostImpl = _DartEdgeHost();
+  final reg = EdgeHostHostRegistration(hostImpl);
+  try {
+    final syncRc = callSync(reg.opsPointer);
+    expect(syncRc == 0, 'nve_test_dart_edge_sync failed: $syncRc');
+
+    final asyncStartRc = startAsync(reg.opsPointer, 777);
+    expect(asyncStartRc == 0, 'startAsync failed: $asyncStartRc');
+
+    // Wait for background-thread cancel delivered via NativeCallable.listener!
+    final gotCancel = await hostImpl.cancelReceived.future.timeout(const Duration(seconds: 5));
+    expect(gotCancel == 777, 'expected cancel 777, got $gotCancel');
+
+    // Wait for async Future error with lone surrogate to invoke Rust on_done cleanly (no hang!).
+    var st = 9999;
+    for (var i = 0; i < 200; i++) {
+      st = pollStatus();
+      if (st != 9999) break;
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(st == -1, 'expected async error status -1 despite lone surrogate, got $st');
+  } finally {
+    reg.close();
+  }
+
+  print('DIRECT_DART_EDGE_OK');
+}
+"#;
+
+    let dir = temp_test_dir("edge");
+    let lib_dir = dir.join("lib");
+    let bin_dir = dir.join("bin");
+    std::fs::create_dir_all(&lib_dir).unwrap();
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    common::dart::setup_offline_dart_pkg(&dir, "nve_direct_dart_edge");
+
+    let spec = parse_hybrid_rust_spec(EDGE_SPEC).expect("parse dart_edge");
+    let dart_out = generate_hybrid_target(&spec, HybridTarget::Dart).expect("generate Dart");
+    dart_out.write_to_dir(&lib_dir).expect("write Dart");
+    let driver = bin_dir.join("main.dart");
+    std::fs::write(&driver, EDGE_DART_DRIVER).unwrap();
+    common::dart::analyze(&dir);
+
+    let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
+    rust_out.write_to_dir(&dir).expect("write Rust");
+    let rustc = Rustc::locate();
+    let gen_rs = dir.join(&rust_out.files[0].relative_path);
+    let rlib = rustc.build_lib(&dir, "dart_edge", &gen_rs);
+    let cdylib_src = dir.join("provider.rs");
+    std::fs::write(&cdylib_src, EDGE_RUST_SRC).unwrap();
+    let cdylib = dir.join(format!(
+        "{}dart_edge_provider.{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_EXTENSION
+    ));
+    rustc.build(
+        &dir,
+        &["--crate-type=cdylib"],
+        &[("dart_edge", rlib.as_path())],
+        &cdylib_src,
+        &cdylib,
+    );
+    let stdout = common::dart::run(&dir, &driver, &[&cdylib]);
+    assert!(stdout.contains("DIRECT_DART_EDGE_OK"), "unexpected stdout:\n{stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
