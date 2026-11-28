@@ -15,6 +15,8 @@ use nve_rpc::{
 use crate::auth::AuthResolver;
 use crate::config::{normalize_prefix, strip_rpc_prefix, FormRoute, ServerConfig};
 use crate::csrf::CsrfPolicy;
+use crate::prepared::PreparedKind;
+pub use crate::prepared::{PreparedCors, PreparedRequest};
 use crate::registry::{Cx, FormHandlerOutcome, RpcRegistry, TagCollector};
 use crate::response::{
     form_outcome_to_response, outcome_to_rpc_response, protocol_error_response, FormOutcome,
@@ -22,72 +24,6 @@ use crate::response::{
 };
 
 static NEXT_SERVER_ID: AtomicU64 = AtomicU64::new(1);
-
-/// Lightweight `Copy` token carrying the validated CORS origin index of a [`PreparedRequest`]
-/// so adapters can attach CORS headers to post-preflight error responses (e.g. stalled futures)
-/// with zero heap allocation even after the [`PreparedRequest`] is moved into execution.
-#[derive(Debug, Clone, Copy)]
-pub struct PreparedCors {
-    server_id: u64,
-    origin_idx: Option<usize>,
-}
-
-/// Validated pre-body dispatch token returned by [`Server::preflight_request`].
-///
-/// Sealed to the originating [`Server`] instance and owns the sanitized [`HeaderMap`] (with
-/// `Cookie` already stripped whenever `Authorization: Bearer` bypassed CSRF), so callers cannot
-/// accidentally pass unstripped headers or cross-server tokens into [`Server::execute_prepared`].
-#[derive(Debug)]
-pub struct PreparedRequest<U> {
-    server_id: u64,
-    kind: PreparedKind<U>,
-}
-
-impl<U> PreparedRequest<U> {
-    /// Returns `false` when the prepared response needs no HTTP request body (e.g. an `OPTIONS`
-    /// CORS preflight) so streaming adapters can skip body polling entirely.
-    #[inline]
-    pub fn needs_body(&self) -> bool {
-        !matches!(self.kind, PreparedKind::CorsPreflight { .. })
-    }
-
-    /// Captures a `Copy`, zero-allocation [`PreparedCors`] token for post-preflight error paths.
-    #[inline]
-    pub fn cors_token(&self) -> PreparedCors {
-        PreparedCors {
-            server_id: self.server_id,
-            origin_idx: self.cors_origin_idx(),
-        }
-    }
-
-    #[inline]
-    fn cors_origin_idx(&self) -> Option<usize> {
-        match &self.kind {
-            PreparedKind::Rpc { cors_origin_idx, .. } => *cors_origin_idx,
-            PreparedKind::CorsPreflight { origin_idx } => Some(*origin_idx),
-            PreparedKind::Form { .. } => None,
-        }
-    }
-}
-
-#[derive(Debug)]
-enum PreparedKind<U> {
-    Rpc {
-        entry_idx: usize,
-        principal: U,
-        headers: HeaderMap,
-        cors_origin_idx: Option<usize>,
-    },
-    Form {
-        entry_idx: usize,
-        route_idx: usize,
-        principal: U,
-        headers: HeaderMap,
-    },
-    CorsPreflight {
-        origin_idx: usize,
-    },
-}
 
 pub(crate) struct ServerInner<S, U, A, C> {
     server_id: u64,

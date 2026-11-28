@@ -35,7 +35,7 @@ const TARGET_TRIPLES_NATIVE: &[&str] = &[
     "x86_64-pc-windows-msvc",
 ];
 
-fn platform_spec(triple: &'static str) -> PlatformSpec {
+pub(crate) fn platform_spec(triple: &'static str) -> PlatformSpec {
     PlatformSpec::from(
         Platform::new(triple, TargetFeatures::Unknown).expect("valid target triple"),
     )

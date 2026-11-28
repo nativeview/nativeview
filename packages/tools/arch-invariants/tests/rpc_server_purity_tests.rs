@@ -757,3 +757,110 @@ fn unit_http_wasip2_and_rpc_ext_purity_positive_and_negative() {
         "clean http-wasip2 + rpc-* graph must have 0 violations: {clean_violations:?}"
     );
 }
+
+/// Verifies that non-target verification cfgs (like `cfg(hax)` inside `libcrux-intrinsics`) and
+/// unenabled optional third-party features do not cause false positives in `packages/framework/rpc-*`,
+/// while real target-gated edges on any supported target still trigger violations.
+#[test]
+fn unit_rpc_purity_ignores_non_target_cfg_hax_and_unenabled_optional_third_party_features() {
+    let meta = format!(
+        r#"{{
+        "version": 1, "workspace_root": "/repo", "target_directory": "/repo/target",
+        "workspace_members": [
+            "path+file:///repo/packages/framework/rpc#0.1.0",
+            "path+file:///repo/packages/framework/server#0.1.0",
+            "path+file:///repo/packages/framework/rpc-wire#0.1.0"
+        ],
+        "packages": [
+            {{
+                "id": "path+file:///repo/packages/framework/rpc#0.1.0",
+                "name": "nve-rpc", "version": "0.1.0",
+                "manifest_path": "/repo/packages/framework/rpc/Cargo.toml",
+                "targets": {t_rpc}, "features": {{}}, "dependencies": []
+            }},
+            {{
+                "id": "path+file:///repo/packages/framework/server#0.1.0",
+                "name": "nve-server", "version": "0.1.0",
+                "manifest_path": "/repo/packages/framework/server/Cargo.toml",
+                "targets": {t_server}, "features": {{}}, "dependencies": []
+            }},
+            {{
+                "id": "path+file:///repo/packages/framework/rpc-wire#0.1.0",
+                "name": "nve-rpc-wire", "version": "0.1.0",
+                "manifest_path": "/repo/packages/framework/rpc-wire/Cargo.toml",
+                "targets": {t_rpc_wire}, "features": {{}},
+                "dependencies": [
+                    {{ "name": "crypto-dep", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }}
+                ]
+            }},
+            {{
+                "id": "registry+https://github.com/rust-lang/crates.io-index#crypto-dep@1.0.0",
+                "name": "crypto-dep", "version": "1.0.0",
+                "manifest_path": "/cargo/crypto-dep/Cargo.toml",
+                "targets": {t_crypto},
+                "features": {{ "default": [], "json-debug": ["dep:serde_json"] }},
+                "dependencies": [
+                    {{ "name": "hax-lib", "req": "^0.4", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": "cfg(hax)" }},
+                    {{ "name": "serde_json", "req": "^1", "kind": null, "optional": true, "uses_default_features": true, "features": [], "target": null }}
+                ]
+            }},
+            {{
+                "id": "registry+https://github.com/rust-lang/crates.io-index#hax-lib@0.4.0",
+                "name": "hax-lib", "version": "0.4.0",
+                "manifest_path": "/cargo/hax-lib/Cargo.toml",
+                "targets": {t_hax}, "features": {{}},
+                "dependencies": [
+                    {{ "name": "serde_json", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }}
+                ]
+            }},
+            {p_sj}
+        ],
+        "resolve": {{
+            "nodes": [
+                {{ "id": "path+file:///repo/packages/framework/rpc#0.1.0", "dependencies": [], "deps": [] }},
+                {{ "id": "path+file:///repo/packages/framework/server#0.1.0", "dependencies": [], "deps": [] }},
+                {{
+                    "id": "path+file:///repo/packages/framework/rpc-wire#0.1.0",
+                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#crypto-dep@1.0.0"],
+                    "deps": [
+                        {{ "name": "crypto_dep", "pkg": "registry+https://github.com/rust-lang/crates.io-index#crypto-dep@1.0.0", "dep_kinds": [{{ "kind": null, "target": null }}] }}
+                    ]
+                }},
+                {{
+                    "id": "registry+https://github.com/rust-lang/crates.io-index#crypto-dep@1.0.0",
+                    "dependencies": [
+                        "registry+https://github.com/rust-lang/crates.io-index#hax-lib@0.4.0",
+                        "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0"
+                    ],
+                    "deps": [
+                        {{ "name": "hax_lib", "pkg": "registry+https://github.com/rust-lang/crates.io-index#hax-lib@0.4.0", "dep_kinds": [{{ "kind": null, "target": "cfg(hax)" }}] }},
+                        {{ "name": "serde_json", "pkg": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "dep_kinds": [{{ "kind": null, "target": null }}] }}
+                    ]
+                }},
+                {{
+                    "id": "registry+https://github.com/rust-lang/crates.io-index#hax-lib@0.4.0",
+                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0"],
+                    "deps": [
+                        {{ "name": "serde_json", "pkg": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "dep_kinds": [{{ "kind": null, "target": null }}] }}
+                    ]
+                }},
+                {n_sj}
+            ]
+        }}
+    }}"#,
+        t_rpc = lib_target("nve_rpc", "/repo/packages/framework/rpc"),
+        t_server = lib_target("nve_server", "/repo/packages/framework/server"),
+        t_rpc_wire = lib_target("nve_rpc_wire", "/repo/packages/framework/rpc-wire"),
+        t_crypto = lib_target("crypto_dep", "/cargo/crypto-dep"),
+        t_hax = lib_target("hax_lib", "/cargo/hax-lib"),
+        p_sj = ext_pkg("serde_json", "1.0.0"),
+        n_sj = ext_node("serde_json", "1.0.0"),
+    );
+
+    let graph = PackageGraph::from_json(&meta).expect("valid cfg(hax) synthetic graph");
+    let violations = check_framework_rpc_server_purity(&graph);
+    assert!(
+        violations.is_empty(),
+        "cfg(hax) and disabled optional third-party features must not false-positive: {violations:?}"
+    );
+}

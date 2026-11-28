@@ -5,6 +5,7 @@ pub mod config;
 pub mod cors;
 pub mod csrf;
 pub mod direct;
+mod prepared;
 pub mod registry;
 pub mod response;
 pub mod server;

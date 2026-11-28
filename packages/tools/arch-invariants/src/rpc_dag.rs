@@ -1,26 +1,134 @@
 //! Fullstack framework RPC/server/query layer purity and workspace-wide `fnv` crate ban,
-//! enforced via a deterministic cfg-agnostic BFS over all declared non-dev (`normal` + `build`)
-//! links in `guppy`'s `PackageGraph`.
+//! enforced via `guppy`'s `CargoSet` feature + target-spec resolver across all supported target
+//! families (target + host build/proc-macro graphs) with deterministic shortest-chain reporting.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use guppy::graph::PackageGraph;
+use guppy::graph::cargo::{CargoOptions, CargoSet, InitialsPlatform};
+use guppy::graph::feature::StandardFeatures;
+use guppy::graph::{DependencyDirection, PackageGraph, PackageSet};
+use guppy::platform::{EnabledTernary, PlatformSpec};
 use guppy::PackageId;
 
-use crate::dag::{rel_manifest, workspace_rel_dir};
+use crate::dag::{platform_spec, rel_manifest, workspace_rel_dir};
 use crate::Violation;
 
-/// Deterministic cfg-agnostic BFS over all declared non-dev (`normal` + `build`) links in `graph`
-/// regardless of `cfg(...)` target predicate, guaranteeing that target-gated dependencies (e.g.
-/// `[target.'cfg(target_os = "wasi")'.dependencies]`) and transitive build-script edges cannot
-/// bypass purity checks.
-fn non_dev_chains_all_cfgs<'g>(
+/// `(target, host)` triple pairs evaluated by `CargoSet` so target-gated dependencies across
+/// desktop, mobile, browser WASM, WASI P2 edge, and BSD — plus native Linux/macOS/Windows
+/// build-scripts and proc-macros — are all caught, while impossible non-target rustc cfg flags
+/// (e.g. Cryspen's formal-verification `cfg(hax)` inside `libcrux-intrinsics`) and disabled
+/// optional third-party features do not cause false positives.
+const RPC_TARGET_HOST_TRIPLES: &[(&str, &str)] = &[
+    ("x86_64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"),
+    ("aarch64-apple-darwin", "aarch64-apple-darwin"),
+    ("x86_64-pc-windows-msvc", "x86_64-pc-windows-msvc"),
+    ("wasm32-unknown-unknown", "x86_64-unknown-linux-gnu"),
+    ("wasm32-wasip2", "x86_64-unknown-linux-gnu"),
+    ("aarch64-linux-android", "x86_64-unknown-linux-gnu"),
+    ("aarch64-apple-ios", "aarch64-apple-darwin"),
+    ("x86_64-unknown-freebsd", "x86_64-unknown-linux-gnu"),
+];
+
+fn rpc_platform_specs() -> Vec<(PlatformSpec, PlatformSpec)> {
+    RPC_TARGET_HOST_TRIPLES
+        .iter()
+        .map(|&(target, host)| (platform_spec(target), platform_spec(host)))
+        .collect()
+}
+
+fn collect_cargo_set_ids<'g>(
+    graph: &'g PackageGraph,
+    roots: &PackageSet<'g>,
+    specs: &[(PlatformSpec, PlatformSpec)],
+    out: &mut BTreeSet<&'g PackageId>,
+) {
+    let fg = graph.feature_graph();
+    let initials = roots.to_feature_set(StandardFeatures::All);
+    let features_only = fg.resolve_none();
+    for (target, host) in specs {
+        let mut opts = CargoOptions::new();
+        opts.set_include_dev(false)
+            .set_initials_platform(InitialsPlatform::ProcMacrosOnTarget)
+            .set_target_platform(target.clone())
+            .set_host_platform(host.clone());
+        if let Ok(cargo_set) = CargoSet::new(initials.clone(), features_only.clone(), &opts) {
+            for pid in cargo_set
+                .target_features()
+                .to_package_set()
+                .package_ids(DependencyDirection::Forward)
+                .chain(
+                    cargo_set
+                        .host_features()
+                        .to_package_set()
+                        .package_ids(DependencyDirection::Forward),
+                )
+            {
+                out.insert(pid);
+            }
+        }
+    }
+}
+
+fn collect_active_ids<'g>(
+    graph: &'g PackageGraph,
+    roots: &PackageSet<'g>,
+    specs: &[(PlatformSpec, PlatformSpec)],
+) -> BTreeSet<&'g PackageId> {
+    let mut active_ids: BTreeSet<&'g PackageId> = roots
+        .package_ids(DependencyDirection::Forward)
+        .collect();
+    collect_cargo_set_ids(graph, roots, specs, &mut active_ids);
+
+    // Also expand active `[build-dependencies]` iteratively so packages that declare build deps
+    // without an explicit `custom-build` target metadata entry still have transitive build chains
+    // resolved across native hosts (Linux/macOS/Windows).
+    let native_specs = &specs[..3];
+    let mut expanded_build_roots: BTreeSet<&'g PackageId> = BTreeSet::new();
+    loop {
+        let mut next_roots: Vec<&'g PackageId> = Vec::new();
+        for &pid in &active_ids {
+            let Ok(pkg) = graph.metadata(pid) else {
+                continue;
+            };
+            for link in pkg.direct_links() {
+                if link.build().is_present()
+                    && specs
+                        .iter()
+                        .any(|(t, _)| link.build().status().enabled_on(t) != EnabledTernary::Disabled)
+                    && expanded_build_roots.insert(link.to().id())
+                {
+                    next_roots.push(link.to().id());
+                }
+            }
+        }
+        if next_roots.is_empty() {
+            break;
+        }
+        let Ok(bset) = graph.resolve_ids(next_roots) else {
+            break;
+        };
+        collect_cargo_set_ids(graph, &bset, native_specs, &mut active_ids);
+    }
+
+    active_ids
+}
+
+/// Resolves all active non-dev (`normal` + `build` + proc-macro) dependency chains reachable from
+/// `root_id` under `StandardFeatures::All` across `specs`, returning deterministic shortest
+/// dependency chains.
+fn resolved_non_dev_chains<'g>(
     graph: &'g PackageGraph,
     root_id: &'g PackageId,
+    specs: &[(PlatformSpec, PlatformSpec)],
 ) -> BTreeMap<&'g PackageId, Vec<String>> {
     let Ok(root_pkg) = graph.metadata(root_id) else {
         return BTreeMap::new();
     };
+    let Ok(root_set) = graph.resolve_ids([root_id]) else {
+        return BTreeMap::new();
+    };
+    let active_ids = collect_active_ids(graph, &root_set, specs);
+
     let mut visited: BTreeMap<&'g PackageId, Vec<String>> = BTreeMap::new();
     let mut queue: VecDeque<&'g PackageId> = VecDeque::new();
     visited.insert(root_pkg.id(), vec![root_pkg.name().to_string()]);
@@ -35,7 +143,14 @@ fn non_dev_chains_all_cfgs<'g>(
         };
         let mut targets: Vec<(&'g PackageId, &'g str)> = curr_pkg
             .direct_links()
-            .filter(|link| !link.dev_only())
+            .filter(|link| {
+                !link.dev_only()
+                    && active_ids.contains(link.to().id())
+                    && specs.iter().any(|(t, _)| {
+                        link.normal().status().enabled_on(t) != EnabledTernary::Disabled
+                            || link.build().status().enabled_on(t) != EnabledTernary::Disabled
+                    })
+            })
             .map(|link| (link.to().id(), link.to().name()))
             .collect();
         targets.sort_unstable_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(b.0)));
@@ -63,6 +178,7 @@ fn non_dev_chains_all_cfgs<'g>(
 ///    crates (`rpc`, `server`, `query`, `examples/fullstack-issues/api`) and in
 ///    `packages/framework/http-wasip2` (edge WASI P2 adapter must stay zero-tokio/hyper/wstd).
 pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation> {
+    let specs = rpc_platform_specs();
     let mut violations = Vec::new();
     let mut scanned_fw = 0usize;
 
@@ -73,7 +189,7 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
 
         // 1. Core crates must never depend on packages/framework/*.
         if dir.starts_with("packages/core/") {
-            for (dep_id, chain) in non_dev_chains_all_cfgs(graph, pkg.id()) {
+            for (dep_id, chain) in resolved_non_dev_chains(graph, pkg.id(), &specs) {
                 if let Ok(dep) = graph.metadata(dep_id)
                     && workspace_rel_dir(&dep)
                         .is_some_and(|dep_dir| dep_dir.starts_with("packages/framework/"))
@@ -113,7 +229,7 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
             scanned_fw += 1;
         }
 
-        let chains = non_dev_chains_all_cfgs(graph, pkg.id());
+        let chains = resolved_non_dev_chains(graph, pkg.id(), &specs);
         for (dep_id, chain) in &chains {
             let Ok(dep) = graph.metadata(dep_id) else {
                 continue;
@@ -191,9 +307,19 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
 
 /// Ensures zero workspace packages take a direct or transitive runtime/build dependency on `fnv`.
 pub fn check_zero_fnv_crate_dep(graph: &PackageGraph) -> Vec<Violation> {
+    let specs = rpc_platform_specs();
+    let ws = graph.resolve_workspace();
+    let ws_active = collect_active_ids(graph, &ws, &specs);
+    let workspace_uses_fnv = ws_active
+        .iter()
+        .any(|pid| graph.metadata(pid).is_ok_and(|p| p.name() == "fnv"));
+    if !workspace_uses_fnv {
+        return Vec::new();
+    }
+
     let mut violations = Vec::new();
     for pkg in graph.workspace().iter() {
-        for (dep_id, chain) in non_dev_chains_all_cfgs(graph, pkg.id()) {
+        for (dep_id, chain) in resolved_non_dev_chains(graph, pkg.id(), &specs) {
             if let Ok(dep) = graph.metadata(dep_id)
                 && dep.name() == "fnv"
             {
