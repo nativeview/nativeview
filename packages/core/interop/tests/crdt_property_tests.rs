@@ -392,6 +392,9 @@ fn rga_list_concurrent_same_anchor_out_of_order_cycles_and_laws() {
             }
             assert_eq!(merged, canonical);
             assert_eq!(merged.to_vec(), expected_vec);
+            assert_eq!(merged.visible_ids(), canonical.visible_ids());
+            assert_eq!(merged.all_ids(), canonical.all_ids());
+            assert_eq!(merged.visible_len(), expected_vec.len());
             assert!(!merged.merge(&canonical));
         }
     }

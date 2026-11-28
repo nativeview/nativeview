@@ -1,0 +1,446 @@
+//! Typed `#[repr(transparent)]` domain handles, compile-time `XXH64` typed keys,
+//! identity hasher for pre-hashed keys, and target-adaptive shared ownership aliases.
+
+use core::any::Any;
+use core::fmt;
+use core::hash::{BuildHasher, Hasher};
+use core::marker::PhantomData;
+use core::mem::{align_of, size_of};
+use core::num::NonZeroU32;
+
+use nve_codec::{ByteReader, ByteWriter, CodecError, NveCodec, NveDecode, NveEncode};
+use nve_hash::{const_id, xxh64, Xxh64Hasher};
+use nve_interop::crdt::OpId;
+
+/// Domain-separated seed for compile-time [`RoomId`] hashing.
+pub const ROOM_ID_SEED: u64 = const_id("nve.sync.room_id");
+
+/// Domain-separated seed for compile-time [`StateKey`] hashing.
+pub const STATE_KEY_SEED: u64 = const_id("nve.sync.state_key");
+
+/// Domain-separated seed for [`StateKey::orset`] namespace addressing.
+pub const ORSET_KEY_SEED: u64 = const_id("nve.sync.orset_key");
+
+/// Domain-separated seed for [`SyncKeyScope::at`] per-item key derivation.
+const SCOPED_ITEM_SEED: u64 = const_id("nve.sync.scoped_item");
+
+/// Target-adaptive `Send` marker (`Send` on native, unconstrained on `wasm32`).
+#[cfg(not(target_arch = "wasm32"))]
+pub trait MaybeSend: Send {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Send + ?Sized> MaybeSend for T {}
+
+/// Target-adaptive `Send` marker (`Send` on native, unconstrained on `wasm32`).
+#[cfg(target_arch = "wasm32")]
+pub trait MaybeSend {}
+#[cfg(target_arch = "wasm32")]
+impl<T: ?Sized> MaybeSend for T {}
+
+/// Target-adaptive `Sync` marker (`Sync` on native, unconstrained on `wasm32`).
+#[cfg(not(target_arch = "wasm32"))]
+pub trait MaybeSync: Sync {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Sync + ?Sized> MaybeSync for T {}
+
+/// Target-adaptive `Sync` marker (`Sync` on native, unconstrained on `wasm32`).
+#[cfg(target_arch = "wasm32")]
+pub trait MaybeSync {}
+#[cfg(target_arch = "wasm32")]
+impl<T: ?Sized> MaybeSync for T {}
+
+/// Reference-counted shared pointer (`Arc<T>` on native, `Rc<T>` on `wasm32`).
+#[cfg(not(target_arch = "wasm32"))]
+pub type Shared<T> = std::sync::Arc<T>;
+
+/// Reference-counted shared pointer (`Arc<T>` on native, `Rc<T>` on `wasm32`).
+#[cfg(target_arch = "wasm32")]
+pub type Shared<T> = std::rc::Rc<T>;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type SharedAny = std::sync::Arc<dyn Any + Send + Sync>;
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) type SharedAny = std::rc::Rc<dyn Any>;
+
+#[inline]
+pub(crate) fn downcast_shared<T: MaybeSend + MaybeSync + 'static>(
+    any: &SharedAny,
+) -> Option<Shared<T>> {
+    Shared::clone(any).downcast::<T>().ok()
+}
+
+/// Compile-time or runtime 64-bit room identifier derived via canonical `XXH64`.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NveCodec)]
+pub struct RoomId(pub u64);
+
+impl RoomId {
+    pub const ZERO: Self = Self(0);
+
+    /// Computes a deterministic `RoomId` from `name` at compile time (`xxh64`).
+    #[inline]
+    pub const fn of(name: &str) -> Self {
+        Self(xxh64(name.as_bytes(), ROOM_ID_SEED))
+    }
+
+    #[inline]
+    pub const fn from_raw(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    #[inline]
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Display for RoomId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "room:{:016x}", self.0)
+    }
+}
+
+/// 64-bit state slot identifier addressing a CRDT register, list, set, or counter inside a
+/// [`crate::SyncDoc`].
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NveCodec)]
+pub struct StateKey(pub u64);
+
+impl StateKey {
+    pub const ZERO: Self = Self(0);
+
+    /// Computes a deterministic `StateKey` from `name` at compile time (`xxh64`).
+    #[inline]
+    pub const fn of(name: &str) -> Self {
+        Self(xxh64(name.as_bytes(), STATE_KEY_SEED))
+    }
+
+    /// Maps a CRDT wire triple `(namespace, entity_id, field_id)` to a canonical [`StateKey`].
+    ///
+    /// When `namespace == 0 && field_id == 0`, returns `StateKey(entity_id)` directly so
+    /// unscoped keys (`StateKey::of("doc.title")`) round-trip cleanly across `CrdtRecord`
+    /// without double hashing.
+    #[inline]
+    pub const fn scoped(namespace: u16, entity_id: u64, field_id: u16) -> Self {
+        if namespace == 0 && field_id == 0 {
+            return Self(entity_id);
+        }
+        let mut h = Xxh64Hasher::new(STATE_KEY_SEED);
+        h.update(&namespace.to_le_bytes());
+        h.update_u64(entity_id);
+        h.update(&field_id.to_le_bytes());
+        Self(h.digest())
+    }
+
+    /// Canonical [`StateKey`] for an `OrSet` namespace (`CrdtRecord::OrSet*` addresses sets
+    /// solely by `namespace: u16`).
+    #[inline]
+    pub const fn orset(namespace: u16) -> Self {
+        let mut h = Xxh64Hasher::new(ORSET_KEY_SEED);
+        h.update(&namespace.to_le_bytes());
+        Self(h.digest())
+    }
+
+    #[inline]
+    pub const fn from_raw(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    #[inline]
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Display for StateKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "key:{:016x}", self.0)
+    }
+}
+
+/// Dense index into [`crate::SyncDoc`]'s hot (`SyncSlotMeta`) and cold (`SyncSlotPayload`) slabs.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NveCodec)]
+pub struct SyncSlotId(pub u32);
+
+impl SyncSlotId {
+    #[inline]
+    pub const fn new(raw: u32) -> Self {
+        Self(raw)
+    }
+
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+
+    #[inline]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+impl fmt::Display for SyncSlotId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "slot:{}", self.0)
+    }
+}
+
+/// Non-zero transport peer session identifier (wraps `NveWireHelloAck::session_id`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SessionId(NonZeroU32);
+
+impl SessionId {
+    /// Constructs a [`SessionId`], returning `None` for the invalid sentinel `0`.
+    #[inline]
+    pub const fn new(raw: u32) -> Option<Self> {
+        match NonZeroU32::new(raw) {
+            Some(nz) => Some(Self(nz)),
+            None => None,
+        }
+    }
+
+    #[inline]
+    pub const fn from_non_zero(nz: NonZeroU32) -> Self {
+        Self(nz)
+    }
+
+    #[inline]
+    pub const fn get(self) -> NonZeroU32 {
+        self.0
+    }
+
+    #[inline]
+    pub const fn raw(self) -> u32 {
+        self.0.get()
+    }
+}
+
+impl fmt::Display for SessionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "session:{}", self.0.get())
+    }
+}
+
+impl NveEncode for SessionId {
+    #[inline]
+    fn encode(&self, w: &mut ByteWriter) -> Result<(), CodecError> {
+        w.write_u32(self.0.get());
+        Ok(())
+    }
+}
+
+impl NveDecode for SessionId {
+    const MIN_ENCODED_BYTES: usize = 4;
+
+    #[inline]
+    fn decode(r: &mut ByteReader<'_>) -> Result<Self, CodecError> {
+        let raw = r.read_u32()?;
+        Self::new(raw).ok_or(CodecError::BadEnum {
+            ty: "SessionId",
+            raw: 0,
+        })
+    }
+}
+
+/// Typed compile-time handle for a synced LWW register holding values of type `T`.
+pub struct SyncKey<T> {
+    key: StateKey,
+    _marker: PhantomData<fn() -> T>,
+}
+
+impl<T> Copy for SyncKey<T> {}
+impl<T> Clone for SyncKey<T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> fmt::Debug for SyncKey<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("SyncKey").field(&self.key).finish()
+    }
+}
+
+impl<T> PartialEq for SyncKey<T> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl<T> Eq for SyncKey<T> {}
+
+impl<T> SyncKey<T> {
+    #[inline]
+    pub const fn of(name: &str) -> Self {
+        Self {
+            key: StateKey::of(name),
+            _marker: PhantomData,
+        }
+    }
+
+    #[inline]
+    pub const fn from_state_key(key: StateKey) -> Self {
+        Self {
+            key,
+            _marker: PhantomData,
+        }
+    }
+
+    #[inline]
+    pub const fn state_key(self) -> StateKey {
+        self.key
+    }
+}
+
+/// Typed compile-time handle for a synced RGA ordered list holding items of type `T`.
+pub struct SyncListKey<T> {
+    key: StateKey,
+    _marker: PhantomData<fn() -> T>,
+}
+
+impl<T> Copy for SyncListKey<T> {}
+impl<T> Clone for SyncListKey<T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> fmt::Debug for SyncListKey<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("SyncListKey").field(&self.key).finish()
+    }
+}
+
+impl<T> PartialEq for SyncListKey<T> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl<T> Eq for SyncListKey<T> {}
+
+impl<T> SyncListKey<T> {
+    #[inline]
+    pub const fn of(name: &str) -> Self {
+        Self {
+            key: StateKey::of(name),
+            _marker: PhantomData,
+        }
+    }
+
+    #[inline]
+    pub const fn state_key(self) -> StateKey {
+        self.key
+    }
+}
+
+/// Typed compile-time key prefix for deriving per-item [`SyncKey<T>`]s keyed by [`OpId`].
+pub struct SyncKeyScope<T> {
+    base: StateKey,
+    _marker: PhantomData<fn() -> T>,
+}
+
+impl<T> Copy for SyncKeyScope<T> {}
+impl<T> Clone for SyncKeyScope<T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> fmt::Debug for SyncKeyScope<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("SyncKeyScope").field(&self.base).finish()
+    }
+}
+
+impl<T> SyncKeyScope<T> {
+    #[inline]
+    pub const fn of(name: &str) -> Self {
+        Self {
+            base: StateKey::of(name),
+            _marker: PhantomData,
+        }
+    }
+
+    /// Derives a collision-resistant per-item [`SyncKey<T>`] for `item_id`.
+    #[inline]
+    pub const fn at(self, item_id: OpId) -> SyncKey<T> {
+        let mut h = Xxh64Hasher::new(SCOPED_ITEM_SEED);
+        h.update_u64(self.base.raw());
+        h.update_u64(item_id.peer.as_u64());
+        h.update_u64(item_id.seq);
+        SyncKey::from_state_key(StateKey::from_raw(h.digest()))
+    }
+}
+
+/// Typed compile-time handle for a synced `PnCounter`.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SyncCounterKey(StateKey);
+
+impl SyncCounterKey {
+    #[inline]
+    pub const fn of(name: &str) -> Self {
+        Self(StateKey::of(name))
+    }
+
+    #[inline]
+    pub const fn state_key(self) -> StateKey {
+        self.0
+    }
+}
+
+/// Pass-through identity hasher for pre-hashed `XXH64` keys (`StateKey`, `RoomId`, `PeerId`)
+/// and dense integer IDs (`SyncSlotId`, `SessionId`).
+#[derive(Default)]
+pub struct IdentityHasher(u64);
+
+impl Hasher for IdentityHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        self.0 = xxh64(bytes, 0);
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = u64::from(i);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = i;
+    }
+}
+
+/// `BuildHasher` constructing [`IdentityHasher`] with zero runtime state.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct IdentityBuildHasher;
+
+impl BuildHasher for IdentityBuildHasher {
+    type Hasher = IdentityHasher;
+
+    #[inline]
+    fn build_hasher(&self) -> Self::Hasher {
+        IdentityHasher(0)
+    }
+}
+
+const _: () = {
+    assert!(size_of::<RoomId>() == 8 && align_of::<RoomId>() == align_of::<u64>());
+    assert!(size_of::<StateKey>() == 8 && align_of::<StateKey>() == align_of::<u64>());
+    assert!(size_of::<SyncSlotId>() == 4 && align_of::<SyncSlotId>() == align_of::<u32>());
+    assert!(size_of::<SessionId>() == 4 && align_of::<SessionId>() == align_of::<u32>());
+    assert!(size_of::<Option<SessionId>>() == 4 && align_of::<Option<SessionId>>() == align_of::<u32>());
+};

@@ -893,3 +893,129 @@ fn unit_rpc_purity_ignores_non_target_cfg_hax_and_unenabled_optional_third_party
         "real target_os = ios edge must catch transitive serde_json: {ios_violations:?}"
     );
 }
+
+#[test]
+fn unit_sync_sans_io_purity_positive_and_negative() {
+    let bad_meta = format!(
+        r#"{{
+        "version": 1, "workspace_root": "/repo", "target_directory": "/repo/target",
+        "workspace_members": [
+            "path+file:///repo/packages/framework/rpc#0.1.0",
+            "path+file:///repo/packages/framework/server#0.1.0",
+            "path+file:///repo/packages/framework/sync#0.1.0",
+            "path+file:///repo/packages/framework/sync-server#0.1.0"
+        ],
+        "packages": [
+            {{
+                "id": "path+file:///repo/packages/framework/rpc#0.1.0",
+                "name": "nve-rpc", "version": "0.1.0",
+                "manifest_path": "/repo/packages/framework/rpc/Cargo.toml",
+                "targets": {t_rpc}, "features": {{}}, "dependencies": []
+            }},
+            {{
+                "id": "path+file:///repo/packages/framework/server#0.1.0",
+                "name": "nve-server", "version": "0.1.0",
+                "manifest_path": "/repo/packages/framework/server/Cargo.toml",
+                "targets": {t_server}, "features": {{}}, "dependencies": []
+            }},
+            {{
+                "id": "path+file:///repo/packages/framework/sync#0.1.0",
+                "name": "nve-sync", "version": "0.1.0",
+                "manifest_path": "/repo/packages/framework/sync/Cargo.toml",
+                "targets": {t_sync}, "features": {{}},
+                "dependencies": [
+                    {{ "name": "tokio", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
+                    {{ "name": "dioxus-core", "req": "^0.7", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
+                    {{ "name": "web-sys", "req": "^0.3", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
+                    {{ "name": "serde_json", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }}
+                ]
+            }},
+            {{
+                "id": "path+file:///repo/packages/framework/sync-server#0.1.0",
+                "name": "nve-sync-server", "version": "0.1.0",
+                "manifest_path": "/repo/packages/framework/sync-server/Cargo.toml",
+                "targets": {t_sync_srv}, "features": {{}},
+                "dependencies": [
+                    {{ "name": "axum", "req": "^0.8", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }},
+                    {{ "name": "serde_json", "req": "^1", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null }}
+                ]
+            }},
+            {p_tokio}, {p_dioxus}, {p_websys}, {p_sj}, {p_axum}
+        ],
+        "resolve": {{
+            "nodes": [
+                {{ "id": "path+file:///repo/packages/framework/rpc#0.1.0", "dependencies": [], "deps": [] }},
+                {{ "id": "path+file:///repo/packages/framework/server#0.1.0", "dependencies": [], "deps": [] }},
+                {{
+                    "id": "path+file:///repo/packages/framework/sync#0.1.0",
+                    "dependencies": [
+                        "registry+https://github.com/rust-lang/crates.io-index#tokio@1.0.0",
+                        "registry+https://github.com/rust-lang/crates.io-index#dioxus-core@0.7.0",
+                        "registry+https://github.com/rust-lang/crates.io-index#web-sys@0.3.0",
+                        "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0"
+                    ],
+                    "deps": [
+                        {{ "name": "tokio", "pkg": "registry+https://github.com/rust-lang/crates.io-index#tokio@1.0.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
+                        {{ "name": "dioxus_core", "pkg": "registry+https://github.com/rust-lang/crates.io-index#dioxus-core@0.7.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
+                        {{ "name": "web_sys", "pkg": "registry+https://github.com/rust-lang/crates.io-index#web-sys@0.3.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
+                        {{ "name": "serde_json", "pkg": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "dep_kinds": [{{ "kind": null, "target": null }}] }}
+                    ]
+                }},
+                {{
+                    "id": "path+file:///repo/packages/framework/sync-server#0.1.0",
+                    "dependencies": [
+                        "registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0",
+                        "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0"
+                    ],
+                    "deps": [
+                        {{ "name": "axum", "pkg": "registry+https://github.com/rust-lang/crates.io-index#axum@0.8.0", "dep_kinds": [{{ "kind": null, "target": null }}] }},
+                        {{ "name": "serde_json", "pkg": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.0", "dep_kinds": [{{ "kind": null, "target": null }}] }}
+                    ]
+                }},
+                {n_tokio}, {n_dioxus}, {n_websys}, {n_sj}, {n_axum}
+            ]
+        }}
+    }}"#,
+        t_rpc = lib_target("nve_rpc", "/repo/packages/framework/rpc"),
+        t_server = lib_target("nve_server", "/repo/packages/framework/server"),
+        t_sync = lib_target("nve_sync", "/repo/packages/framework/sync"),
+        t_sync_srv = lib_target("nve_sync_server", "/repo/packages/framework/sync-server"),
+        p_tokio = ext_pkg("tokio", "1.0.0"),
+        p_dioxus = ext_pkg("dioxus-core", "0.7.0"),
+        p_websys = ext_pkg("web-sys", "0.3.0"),
+        p_sj = ext_pkg("serde_json", "1.0.0"),
+        p_axum = ext_pkg("axum", "0.8.0"),
+        n_tokio = ext_node("tokio", "1.0.0"),
+        n_dioxus = ext_node("dioxus-core", "0.7.0"),
+        n_websys = ext_node("web-sys", "0.3.0"),
+        n_sj = ext_node("serde_json", "1.0.0"),
+        n_axum = ext_node("axum", "0.8.0"),
+    );
+
+    let bad_graph = PackageGraph::from_json(&bad_meta).expect("valid bad sync synthetic graph");
+    let violations = check_framework_rpc_server_purity(&bad_graph);
+    assert!(
+        violations.iter().any(|v| v.path.contains("sync/Cargo.toml") && v.snippet.contains("tokio")),
+        "expected nve-sync tokio violation: {violations:?}"
+    );
+    assert!(
+        violations.iter().any(|v| v.path.contains("sync/Cargo.toml") && v.snippet.contains("dioxus-core")),
+        "expected nve-sync dioxus-core violation: {violations:?}"
+    );
+    assert!(
+        violations.iter().any(|v| v.path.contains("sync/Cargo.toml") && v.snippet.contains("web-sys")),
+        "expected nve-sync web-sys violation: {violations:?}"
+    );
+    assert!(
+        violations.iter().any(|v| v.path.contains("sync/Cargo.toml") && v.snippet.contains("serde_json")),
+        "expected nve-sync serde_json violation: {violations:?}"
+    );
+    assert!(
+        violations.iter().any(|v| v.path.contains("sync-server/Cargo.toml") && v.snippet.contains("axum")),
+        "expected nve-sync-server axum violation: {violations:?}"
+    );
+    assert!(
+        violations.iter().any(|v| v.path.contains("sync-server/Cargo.toml") && v.snippet.contains("serde_json")),
+        "expected nve-sync-server serde_json violation: {violations:?}"
+    );
+}

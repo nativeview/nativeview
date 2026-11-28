@@ -208,10 +208,11 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
             }
         }
 
-        // 2. Fullstack RPC/server/query/ssr/rpc-*/http-* and shared example API crates ban runtime serde_json.
+        // 2. Fullstack RPC/server/query/sync/ssr/rpc-*/sync-*/http-* and shared example API crates ban runtime serde_json.
         let is_http_adapter = dir.starts_with("packages/framework/http-");
         let is_http_wasip2 = dir == "packages/framework/http-wasip2";
         let is_rpc_ext = dir.starts_with("packages/framework/rpc-");
+        let is_sync_ext = dir.starts_with("packages/framework/sync-");
         let is_ssr_orchestrator = dir == "packages/framework/ssr";
         let is_query_ui = dir == "packages/framework/query-dioxus";
         let is_sans_io = matches!(
@@ -219,10 +220,12 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
             "packages/framework/rpc"
                 | "packages/framework/server"
                 | "packages/framework/query"
+                | "packages/framework/sync"
                 | "examples/fullstack-issues/api"
         );
         if !is_http_adapter
             && !is_rpc_ext
+            && !is_sync_ext
             && !is_ssr_orchestrator
             && !is_query_ui
             && !is_sans_io
@@ -244,13 +247,16 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
                     rel_manifest(&pkg),
                     1,
                     chain.join(" -> "),
-                    "Runtime/build `serde_json` dependency is banned in fullstack RPC/server/SSR/API crates",
+                    "Runtime/build `serde_json` dependency is banned in fullstack RPC/server/SSR/sync/API crates",
                 ));
             }
             // 3. HTTP adapters (`packages/framework/http-*`), RPC extensions (`packages/framework/rpc-*`),
-            //    and the SSR orchestrator (`packages/framework/ssr`) must stay free of runtime `axum`
-            //    coupling (axum is allowed only as a dev-dependency to verify mountability).
-            if (is_http_adapter || is_rpc_ext || is_ssr_orchestrator) && dep_name == "axum" {
+            //    sync extensions (`packages/framework/sync-*`), and the SSR orchestrator
+            //    (`packages/framework/ssr`) must stay free of runtime `axum` coupling (axum is
+            //    allowed only as a dev-dependency to verify mountability).
+            if (is_http_adapter || is_rpc_ext || is_sync_ext || is_ssr_orchestrator)
+                && dep_name == "axum"
+            {
                 violations.push(Violation::new(
                     rel_manifest(&pkg),
                     1,

@@ -1,0 +1,165 @@
+//! Client-side zero-allocation 20–30 Hz presence coalescer & idle heartbeat scheduler.
+
+use nve_codec::{canonical_f32_bits, CANONICAL_F32_NAN_BITS};
+use nve_interop::crdt::PeerId;
+
+use super::{DEFAULT_PRESENCE_HEARTBEAT_MS, DEFAULT_PRESENCE_INTERVAL_MS};
+use crate::error::SyncError;
+use crate::handles::RoomId;
+use crate::wire::{
+    encode_single_presence_into, PresenceEntryHeader, PresenceEntryRef, PresenceOp,
+    MAX_PRESENCE_PAYLOAD_BYTES, PRESENCE_FLAG_HAS_CURSOR, PRESENCE_FLAG_HAS_META,
+    PRESENCE_FLAG_LEAVING,
+};
+
+/// Client-side zero-allocation 20–30 Hz presence coalescer & idle heartbeat scheduler.
+#[derive(Debug, Clone)]
+pub struct PresenceThrottler {
+    custom_buf: [u8; MAX_PRESENCE_PAYLOAD_BYTES],
+    custom_len: u16,
+    cursor_x_bits: u32,
+    cursor_y_bits: u32,
+    flags: u16,
+    seq: u32,
+    interval_ms: u64,
+    heartbeat_ms: u64,
+    last_flush_ms: u64,
+    has_flushed: bool,
+    dirty: bool,
+    immediate_flush: bool,
+}
+
+impl PresenceThrottler {
+    /// Creates a coalescer flushing dirty pointer/meta updates at `interval_ms` (`33 ms` = 30 Hz)
+    /// and sending keepalive heartbeats at `heartbeat_ms` (`5_000 ms`).
+    #[inline]
+    pub const fn new(interval_ms: u64, heartbeat_ms: u64) -> Self {
+        Self {
+            custom_buf: [0u8; MAX_PRESENCE_PAYLOAD_BYTES],
+            custom_len: 0,
+            cursor_x_bits: CANONICAL_F32_NAN_BITS,
+            cursor_y_bits: CANONICAL_F32_NAN_BITS,
+            flags: 0,
+            seq: 0,
+            interval_ms,
+            heartbeat_ms,
+            last_flush_ms: 0,
+            has_flushed: false,
+            dirty: false,
+            immediate_flush: false,
+        }
+    }
+
+    #[inline]
+    pub const fn set_interval_ms(&mut self, interval_ms: u64) {
+        self.interval_ms = if interval_ms == 0 { 1 } else { interval_ms };
+    }
+
+    /// Updates cursor coordinates in place with 0 heap allocations.
+    #[inline]
+    pub fn set_cursor(&mut self, x: f32, y: f32) {
+        let xb = canonical_f32_bits(x);
+        let yb = canonical_f32_bits(y);
+        let had_cursor = (self.flags & PRESENCE_FLAG_HAS_CURSOR) != 0;
+        if !had_cursor || self.cursor_x_bits != xb || self.cursor_y_bits != yb {
+            self.cursor_x_bits = xb;
+            self.cursor_y_bits = yb;
+            self.flags = (self.flags & !PRESENCE_FLAG_LEAVING) | PRESENCE_FLAG_HAS_CURSOR;
+            self.dirty = true;
+        }
+    }
+
+    /// Clears cursor coordinates (e.g. pointer left canvas) and schedules immediate flush.
+    #[inline]
+    pub fn clear_cursor(&mut self) {
+        if (self.flags & PRESENCE_FLAG_HAS_CURSOR) != 0 {
+            self.cursor_x_bits = CANONICAL_F32_NAN_BITS;
+            self.cursor_y_bits = CANONICAL_F32_NAN_BITS;
+            self.flags &= !PRESENCE_FLAG_HAS_CURSOR;
+            self.dirty = true;
+            self.immediate_flush = true;
+        }
+    }
+
+    /// Copies bounded custom metadata (`<= 256 B`) into the inline stack buffer (0 heap allocs).
+    pub fn set_meta(&mut self, meta: &[u8]) -> Result<(), SyncError> {
+        if meta.len() > MAX_PRESENCE_PAYLOAD_BYTES {
+            return Err(SyncError::PayloadTooLarge {
+                kind: "presence_meta",
+                len: meta.len(),
+                max: MAX_PRESENCE_PAYLOAD_BYTES,
+            });
+        }
+        let cur_len = usize::from(self.custom_len);
+        if cur_len != meta.len() || &self.custom_buf[..cur_len] != meta {
+            self.custom_buf[..meta.len()].copy_from_slice(meta);
+            self.custom_len = meta.len() as u16;
+            if meta.is_empty() {
+                self.flags &= !PRESENCE_FLAG_HAS_META;
+            } else {
+                self.flags |= PRESENCE_FLAG_HAS_META;
+            }
+            self.flags &= !PRESENCE_FLAG_LEAVING;
+            self.dirty = true;
+        }
+        Ok(())
+    }
+
+    /// Marks the peer as leaving and forces an immediate flush on the next poll.
+    #[inline]
+    pub fn mark_leaving(&mut self) {
+        self.flags |= PRESENCE_FLAG_LEAVING;
+        self.dirty = true;
+        self.immediate_flush = true;
+    }
+
+    /// Polls whether a presence frame should be emitted at `now_ms`, encoding directly into
+    /// caller-owned `dst` via `SliceWriter` (**0 heap allocations**).
+    pub fn poll_flush_into(
+        &mut self,
+        room_id: RoomId,
+        peer_id: PeerId,
+        now_ms: u64,
+        dst: &mut [u8],
+    ) -> Result<Option<usize>, SyncError> {
+        let elapsed = now_ms.saturating_sub(self.last_flush_ms);
+        let due_dirty = self.dirty && (!self.has_flushed || elapsed >= self.interval_ms);
+        let due_heartbeat =
+            !self.dirty && self.has_flushed && self.heartbeat_ms > 0 && elapsed >= self.heartbeat_ms;
+        if !(self.immediate_flush || due_dirty || due_heartbeat) {
+            return Ok(None);
+        }
+
+        self.seq = self.seq.wrapping_add(1);
+        let meta = &self.custom_buf[..usize::from(self.custom_len)];
+        let op = if (self.flags & PRESENCE_FLAG_LEAVING) != 0 {
+            PresenceOp::PeerLeft
+        } else {
+            PresenceOp::Update
+        };
+        let entry = PresenceEntryRef {
+            header: PresenceEntryHeader {
+                peer_id,
+                seq: self.seq,
+                cursor_x_bits: self.cursor_x_bits,
+                cursor_y_bits: self.cursor_y_bits,
+                flags: self.flags,
+                meta_len: self.custom_len,
+            },
+            meta,
+        };
+        let written = encode_single_presence_into(room_id, op, now_ms as u32, entry, dst)?;
+        self.last_flush_ms = now_ms;
+        self.has_flushed = true;
+        self.dirty = false;
+        self.immediate_flush = false;
+        Ok(Some(written))
+    }
+}
+
+impl Default for PresenceThrottler {
+    #[inline]
+    fn default() -> Self {
+        Self::new(DEFAULT_PRESENCE_INTERVAL_MS, DEFAULT_PRESENCE_HEARTBEAT_MS)
+    }
+}

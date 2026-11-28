@@ -86,13 +86,13 @@ fn zero_fnv_crate_dependency_workspace_wide() {
     assert_no_violations("Zero `fnv` crate dependency across workspace", &violations);
 }
 
-/// Enforces [INV:zero-runtime-serde-json].
+/// Enforces [INV:zero-runtime-serde-json] and [INV:sync-sans-io-purity].
 #[test]
 fn framework_rpc_and_server_layer_purity() {
     let idx = repo_index();
     let violations = rpc_dag::check_framework_rpc_server_purity(&idx.graph);
     assert_no_violations(
-        "Framework RPC/server layer purity (zero serde_json; zero tokio/hyper/axum in sans-I/O crates; zero core -> framework deps)",
+        "Framework RPC/server/sync layer purity (zero serde_json; zero tokio/hyper/axum/dioxus/web-sys in sans-I/O crates; zero core -> framework deps)",
         &violations,
     );
 }
@@ -190,6 +190,31 @@ fn cross_file_repr_c_abi_layout_asserts_and_cache_line_locks() {
 
     assert_no_violations(
         "Cross-file #[repr(C)] ABI layout asserts & cache-line locks (NodeRow=32, NveNodeRow=32, NveEvent=64)",
+        &violations,
+    );
+}
+
+/// Enforces [INV:sync-layout-locks].
+#[test]
+fn sync_repr_c_layout_and_cache_line_locks() {
+    let idx = repo_index();
+    let sync_owned: Vec<_> = idx
+        .rs_files_under("packages/framework/sync/src")
+        .into_iter()
+        .filter(|r| !is_test_or_bench_rs(r))
+        .filter_map(|r| idx.parse_rust(&r).map(|p| (r, p)))
+        .collect();
+    assert!(
+        !sync_owned.is_empty(),
+        "packages/framework/sync/src must contain Rust sources so [INV:sync-layout-locks] cannot pass vacuously"
+    );
+    let sync_refs: Vec<_> = sync_owned
+        .iter()
+        .map(|(r, p)| (r.clone(), &p.ast))
+        .collect();
+    let violations = ast_layout::scan_sync_layout_locks(&sync_refs);
+    assert_no_violations(
+        "nve-sync #[repr(C)] cache-line & wire header locks (SyncSlotMeta=64/align64, PresenceSlotMeta=48, PresenceFrameHeader=16, PresenceEntryHeader=24)",
         &violations,
     );
 }

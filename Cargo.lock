@@ -3788,6 +3788,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-sync"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "minicbor",
+ "nve-abi",
+ "nve-codec",
+ "nve-hash",
+ "nve-interop",
+ "nve-wire-core",
+]
+
+[[package]]
 name = "nve-system-env"
 version = "0.1.0"
 dependencies = [
