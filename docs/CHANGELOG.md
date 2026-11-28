@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Track 2 Slice 2C — 16 Real `nve-ui` Controls, Kitchen Sink De-Faking & Desktop/Mobile Behavioral E2E
+
+- **Interactive `nve-ui` controls, top-layer anchored overlays & live Skia/Chrome behavioral QA (`8bf64f66`, `d1f40b22`, `packages/framework/ui`, `packages/core/{dioxus,layout}`, `packages/backends/web`, `hosts/{skia-shell,web-shell}`, `examples/kitchen-sink`, `packages/tools/arch-invariants`)**:
+  - Wired real `:hover`/`:active`/`:focus-visible`, `CursorKind`, drift-free start-anchored pointer dragging (`SplitPane`, `BottomSheet` with responsive proportional flex panes), deterministic scope-scoped `use_instance_id`, hover/focus-coordinated top-layer anchored overlays (`Tooltip`, `Popover`, `DropdownMenu`, `Dialog`, `Modal`, `Combobox` with `AUTO_SIZE` anchor-width matching, `DatePicker`, `DateRangePicker` with single-fire keyboard nav & `Escape` isolation), and live controlled `VirtualList` scroll sync across all 16 `nve-ui` controls and `examples/kitchen-sink`.
+  - Added transform-aware `overlay_contains_point` / `anchor_contains_point` (`packages/core/layout/src/scene/{overlay_scene,overlay_geometry}.rs`) and Skia interior/nested overlay light-dismissal (`hosts/skia-shell/src/window/{pointer,pointer_helpers}.rs`), bounded listener ancestor walks (`listeners.rs`), and registered mechanical `[INV:ui-controls-no-focus-signal-hack]` (`packages/tools/arch-invariants/src/ui_focus_guard.rs`).
+  - Verified across 56 `nve-skia-shell` tests (`kitchen_sink_e2e_tests.rs`, `pointer_focus_tests.rs`), Skia `stacking_parity_tests` + `compositor_zero_alloc` (0 allocs), `nve-arch-invariants` (29 unit + 23 integration), native + `wasm32` Clippy `-D warnings`, `codegen abi --check` (30/30), and live Chrome CDP behavioral assertions (`hosts/web-shell/e2e/kitchen_sink_behavioral.mjs`) across Desktop 1280×840 and unconditional Mobile 390×844 with 22/22 visual screenshot inspection.
+
 ## Shared CSS 2.1 Stacking Plan, Iterative Hit Walk & Fullstack Slice 2B (`nve-http-wasip2`)
 
 - **Shared CSS 2.1 Appendix E `StackingPlan`, iterative hit walk & Track 2A polish (`5823a9d7`, `e3df5986`, `packages/core/layout`, `packages/backends/{headless,skia,web}`, `hosts/{skia-shell,flutter-plugin}`)**:

@@ -24,9 +24,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - **Unified measurer**: replace the single-style `NveRuntimeMeasureTextFn` call with one `NveTextParagraphView` (text slab span + run slab + max width) callback so CoreText / `StaticLayout` / Pango / `QTextLayout` / DirectWrite measure and paint the same attributed paragraph, with per-run hit-testing for links and selection.
   - Invariants: zero per-run allocation after warm-up, `NveTextRun` locked with `offset_of!` / `static_assert`, byte-identical runs on every host.
 
-- [ ] **Track 2 Slice 2C — Real `nve-ui` Controls, Kitchen Sink De-Faking & Behavioral E2E (Slices 2A & 2B landed)**
-  - Wire real `:hover`/`:active`/`:focus-visible`, `CursorKind`, pointer dragging (`SplitPane`, `BottomSheet`), hover/anchored floating overlays (`Tooltip`, `Popover`, `DropdownMenu`, `Dialog`), and live controlled scroll sync (`VirtualList`) across `nve-ui` and `examples/kitchen-sink`, verified with live Skia `DesktopSession` & Chrome CDP behavioral assertions and desktop/mobile screenshot critique, plus Slice 2A verification polish.
-
 - [ ] **Track 3B — Native Host Linkage, Hardware Vulkan/D3D12 Verification & OS Parity (Post-Track 1B-2)**
   - Run live MSVC `/W4 /WX` & native Win32 keyboard/IME/UIA (`nve_accessibility_windows.dll`) verification on Windows (`samuel-pc`; implementation + portable/zero-alloc tests landed in `75d4dbb1`), bind direct-FFI host services (Direct-First Phase 4) across native hosts directly against `libnve_runtime` (zero throwaway C++/JNI/Swift rewrites), and run real hardware Vulkan/D3D12 Skia parity tests on Linux/Windows GPUs (`samuel-pc`).
 
