@@ -11,11 +11,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -88,6 +90,7 @@ fun NveSurface(
             onDispose { controller.setHostBridge(null) }
         }
     }
+    NveWindowInsetsObserver(controller)
     val scene = controller.scene
     val root = scene.rootBox
     Box(
@@ -131,7 +134,17 @@ private fun NveNodeContent(scene: NveSceneState, id: Int, controller: NveSurface
         when (node.kind) {
             NveNodeKind.TEXT -> {
                 val style = node.textStyle.toCompose(density)
-                if (node.runs.isNotEmpty()) {
+                val selectable = node.textStyle.userSelect == NveTables.Values.UserSelect.TEXT ||
+                    node.textStyle.userSelect == NveTables.Values.UserSelect.ALL
+                if (selectable) {
+                    SelectionContainer(modifier = base) {
+                        if (node.runs.isNotEmpty()) {
+                            BasicText(node.runs.toAnnotatedString(density), Modifier.fillMaxSize(), style = style)
+                        } else {
+                            BasicText(node.text, Modifier.fillMaxSize(), style = style)
+                        }
+                    }
+                } else if (node.runs.isNotEmpty()) {
                     BasicText(node.runs.toAnnotatedString(density), base, style = style)
                 } else {
                     BasicText(node.text, base, style = style)

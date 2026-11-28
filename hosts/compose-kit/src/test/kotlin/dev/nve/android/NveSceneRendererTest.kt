@@ -3,9 +3,13 @@ package dev.nve.android
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
+import android.graphics.Insets as AndroidInsets
+import android.text.InputFilter
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -457,6 +461,198 @@ class NveSceneRendererTest {
         // P2-B: Multi-token CSS font-family stack falls through uninstalled names to generic families.
         assertEquals(android.graphics.Typeface.MONOSPACE, NveTextMeasurer.baseTypeface("\"JetBrains Mono\", monospace"))
         assertEquals(android.graphics.Typeface.SERIF, NveTextMeasurer.baseTypeface("'NonExistentFont', serif"))
+    }
+
+    @Test
+    fun allSixteenAutofillHintsAndUnsetApplyCorrectImportantForAutofill() {
+        val expected = listOf(
+            NveTables.Values.AutofillHint.NAME to View.AUTOFILL_HINT_NAME,
+            NveTables.Values.AutofillHint.GIVEN_NAME to "personGivenName",
+            NveTables.Values.AutofillHint.FAMILY_NAME to "personFamilyName",
+            NveTables.Values.AutofillHint.EMAIL to View.AUTOFILL_HINT_EMAIL_ADDRESS,
+            NveTables.Values.AutofillHint.USERNAME to View.AUTOFILL_HINT_USERNAME,
+            NveTables.Values.AutofillHint.CURRENT_PASSWORD to View.AUTOFILL_HINT_PASSWORD,
+            NveTables.Values.AutofillHint.NEW_PASSWORD to "newPassword",
+            NveTables.Values.AutofillHint.ONE_TIME_CODE to "smsOTPCode",
+            NveTables.Values.AutofillHint.TEL to View.AUTOFILL_HINT_PHONE,
+            NveTables.Values.AutofillHint.STREET_ADDRESS to "streetAddress",
+            NveTables.Values.AutofillHint.POSTAL_CODE to View.AUTOFILL_HINT_POSTAL_CODE,
+            NveTables.Values.AutofillHint.COUNTRY to "addressCountry",
+            NveTables.Values.AutofillHint.CC_NUMBER to View.AUTOFILL_HINT_CREDIT_CARD_NUMBER,
+            NveTables.Values.AutofillHint.CC_EXP to View.AUTOFILL_HINT_CREDIT_CARD_EXPIRATION_DATE,
+            NveTables.Values.AutofillHint.CC_CSC to View.AUTOFILL_HINT_CREDIT_CARD_SECURITY_CODE,
+        )
+
+        var frame = 1L
+        // Absent autofill -> IMPORTANT_FOR_AUTOFILL_AUTO, null hints.
+        val unset = scene(frame++)
+        apply(unset)
+        val edit = view(unset, 4) as EditText
+        assertEquals(View.IMPORTANT_FOR_AUTOFILL_AUTO, edit.importantForAutofill)
+        assertEquals(null, edit.autofillHints)
+
+        // Explicit OFF -> IMPORTANT_FOR_AUTOFILL_NO, null hints.
+        val off = scene(frame++).also {
+            it.set(it.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS), 4, NveTables.TextInput.AUTOFILL, NveTables.Values.AutofillHint.OFF)
+            it.dirty = intArrayOf(4)
+        }
+        apply(off)
+        assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO, edit.importantForAutofill)
+        assertEquals(null, edit.autofillHints)
+
+        for ((hint, expectedStr) in expected) {
+            val next = scene(frame++).also {
+                it.set(it.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS), 4, NveTables.TextInput.AUTOFILL, hint)
+                it.dirty = intArrayOf(4)
+            }
+            apply(next)
+            assertEquals("hint=$hint importance", View.IMPORTANT_FOR_AUTOFILL_YES, edit.importantForAutofill)
+            assertEquals("hint=$hint value", listOf(expectedStr), edit.autofillHints?.toList())
+        }
+    }
+
+    @Test
+    fun inputModesImeOptionsAndMaxLengthApplyCorrectly() {
+        assertEquals(
+            InputType.TYPE_CLASS_NUMBER,
+            NveViewStyle.inputType(false, false, NveTables.Values.InputKind.TEXT, NveTables.Values.InputMode.NUMERIC, -1),
+        )
+        assertEquals(
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL,
+            NveViewStyle.inputType(false, false, NveTables.Values.InputKind.TEXT, NveTables.Values.InputMode.DECIMAL, -1),
+        )
+        assertEquals(
+            InputType.TYPE_CLASS_PHONE,
+            NveViewStyle.inputType(false, false, NveTables.Values.InputKind.TEXT, NveTables.Values.InputMode.TEL, -1),
+        )
+        assertEquals(
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            NveViewStyle.inputType(false, false, NveTables.Values.InputKind.TEXT, NveTables.Values.InputMode.EMAIL, -1),
+        )
+        assertEquals(
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+            NveViewStyle.inputType(false, false, NveTables.Values.InputKind.TEXT, NveTables.Values.InputMode.URL, -1),
+        )
+        assertEquals(
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
+            NveViewStyle.inputType(true, false, NveTables.Values.InputKind.TEXT, NveTables.Values.InputMode.NUMERIC, -1),
+        )
+        assertEquals(
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS,
+            NveViewStyle.inputType(false, false, NveTables.Values.InputKind.TEXT, NveTables.Values.InputMode.TEXT, NveTables.Values.AutofillHint.NAME),
+        )
+        assertEquals(
+            EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI,
+            NveViewStyle.imeOptions(false, NveTables.Values.InputKind.TEXT, NveTables.Values.InputMode.SEARCH),
+        )
+        assertEquals(
+            EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI,
+            NveViewStyle.imeOptions(true, NveTables.Values.InputKind.TEXT, NveTables.Values.InputMode.SEARCH),
+        )
+        assertEquals(
+            EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI,
+            NveViewStyle.imeOptions(false, NveTables.Values.InputKind.TEXT, NveTables.Values.InputMode.TEXT),
+        )
+
+        val s1 = scene(1).also {
+            val inp = it.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS)
+            it.set(inp, 4, NveTables.TextInput.INPUT_MODE, NveTables.Values.InputMode.SEARCH)
+            it.set(inp, 4, NveTables.TextInput.MAX_LENGTH, 6)
+        }
+        apply(s1)
+        val edit = view(s1, 4) as EditText
+        assertEquals(EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI, edit.imeOptions)
+        assertEquals(1, edit.filters.size)
+        assertEquals(6, (edit.filters[0] as InputFilter.LengthFilter).max)
+        edit.setText("12345678")
+        assertEquals("LengthFilter clamps overlong edits", "123456", edit.text.toString())
+
+        val s2 = scene(2).also { it.dirty = intArrayOf(4) }
+        apply(s2)
+        assertEquals("clearing maxLength removes filter", 0, edit.filters.size)
+    }
+
+    @Test
+    fun userSelectTogglesNativeTextViewSelectionHandlesAndInherits() {
+        val s1 = scene(1).also {
+            val typo = it.table(NveTables.Typography.KEY, NveTables.Typography.WORDS)
+            it.set(typo, 2, NveTables.Typography.USER_SELECT, NveTables.Values.UserSelect.TEXT)
+            it.set(typo, 5, NveTables.Typography.USER_SELECT, NveTables.Values.UserSelect.NONE)
+        }
+        apply(s1)
+        val title = view(s1, 3) as TextView
+        val label = view(s1, 5) as TextView
+        assertTrue("node 3 inherits UserSelect.TEXT from column 2", title.isTextSelectable)
+        assertFalse("node 5 overrides to UserSelect.NONE", label.isTextSelectable)
+
+        val s2 = scene(2).also {
+            val typo = it.table(NveTables.Typography.KEY, NveTables.Typography.WORDS)
+            it.set(typo, 5, NveTables.Typography.USER_SELECT, NveTables.Values.UserSelect.ALL)
+            it.dirty = intArrayOf(3, 5)
+        }
+        apply(s2)
+        assertFalse("node 3 reverts to Auto (not selectable)", title.isTextSelectable)
+        assertTrue("node 5 switches to UserSelect.ALL (selectable)", label.isTextSelectable)
+    }
+
+    @Test
+    fun windowInsetsBridgeEncodesDeduplicatesAndClampsLocalOcclusion() {
+        assertTrue(NveWindowInsetsBridge.detectOsAdjustsResize(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE))
+        assertFalse(NveWindowInsetsBridge.detectOsAdjustsResize(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING))
+        assertFalse(NveWindowInsetsBridge.detectOsAdjustsResize(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN))
+
+        // Partial embedded view ending 100px above screen bottom under a 300px IME -> 200px local overlap.
+        assertEquals(200f, NveWindowInsetsBridge.clampLocalBottomOcclusionPx(900, 1000, 300), 0.01f)
+        assertEquals(0f, NveWindowInsetsBridge.clampLocalBottomOcclusionPx(600, 1000, 300), 0.01f)
+
+        val pushes = ArrayList<Triple<Int, Int, ByteArray>>()
+        val bridge = NveWindowInsetsBridge(root, 2f, false) { svc, ev, bytes ->
+            pushes.add(Triple(svc, ev, bytes.copyOf()))
+        }
+        val shown = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.statusBars(), AndroidInsets.of(0, 96, 0, 0))
+            .setInsets(WindowInsets.Type.navigationBars(), AndroidInsets.of(0, 0, 0, 68))
+            .setInsets(WindowInsets.Type.ime(), AndroidInsets.of(0, 0, 0, 640))
+            .setVisible(WindowInsets.Type.ime(), true)
+            .build()
+        bridge.applyInsetsApi30(root, shown, 250)
+        assertEquals(2, pushes.size)
+
+        val safePush = pushes[0]
+        assertEquals(NveAbi.SERVICE_WINDOW, safePush.first)
+        assertEquals(NveAbi.EVENT_WINDOW_SAFE_AREA_INSETS, safePush.second)
+        assertEquals(NveAbi.WINDOW_SAFE_AREA_INSETS_BYTES, safePush.third.size)
+        val safeBb = ByteBuffer.wrap(safePush.third).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(48f, safeBb.getFloat(0), 0.01f)
+        assertEquals(0f, safeBb.getFloat(4), 0.01f)
+        assertEquals(34f, safeBb.getFloat(8), 0.01f)
+        assertEquals(0f, safeBb.getFloat(12), 0.01f)
+
+        val kbPush = pushes[1]
+        assertEquals(NveAbi.SERVICE_WINDOW, kbPush.first)
+        assertEquals(NveAbi.EVENT_WINDOW_KEYBOARD_INSETS, kbPush.second)
+        assertEquals(NveAbi.WINDOW_KEYBOARD_INSETS_BYTES, kbPush.third.size)
+        val kbBb = ByteBuffer.wrap(kbPush.third).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(320f, kbBb.getFloat(0), 0.01f)
+        assertEquals(250, kbBb.getShort(4).toInt() and 0xFFFF)
+        assertEquals(NveAbi.KEYBOARD_INSET_FLAG_VISIBLE, kbBb.getShort(6).toInt() and 0xFFFF)
+
+        // Identical insets deduplicate cleanly (0 extra pushes).
+        bridge.applyInsetsApi30(root, shown, 250)
+        assertEquals("deduplicated steady-state insets", 2, pushes.size)
+
+        // Keyboard hide pushes height=0, flags=0 (safe area unchanged -> deduped).
+        val hidden = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.statusBars(), AndroidInsets.of(0, 96, 0, 0))
+            .setInsets(WindowInsets.Type.navigationBars(), AndroidInsets.of(0, 0, 0, 68))
+            .setInsets(WindowInsets.Type.ime(), AndroidInsets.NONE)
+            .setVisible(WindowInsets.Type.ime(), false)
+            .build()
+        bridge.applyInsetsApi30(root, hidden, 0)
+        assertEquals(3, pushes.size)
+        val hideBb = ByteBuffer.wrap(pushes[2].third).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(0f, hideBb.getFloat(0), 0.01f)
+        assertEquals(0, hideBb.getShort(6).toInt() and 0xFFFF)
     }
 
     private fun layout(v: View, w: Int, h: Int) {

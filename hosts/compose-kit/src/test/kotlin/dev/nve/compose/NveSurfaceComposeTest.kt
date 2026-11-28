@@ -1,8 +1,18 @@
 package dev.nve.compose
 
+import android.graphics.Insets as AndroidInsets
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentDataType
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
@@ -18,12 +28,19 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.nve.host.generated.NveAbi
 import dev.nve.host.generated.NveRuntimeAbi
 import dev.nve.host.generated.NveTables
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -485,5 +502,211 @@ class NveSurfaceComposeTest {
         compose.runOnIdle { controller.render() }
         compose.waitForIdle()
         compose.onNodeWithTag("field").assertTextEquals("v35")
+    }
+
+    @Test
+    fun autofillHintsInputModesAndMaxLengthWireIntoComposeSemanticsAndOptions() {
+        // Exhaustive 16-variant autofill ContentType mapping + absent null.
+        assertNull(NveTextInputHints.contentType(null))
+        assertNull(NveTextInputHints.contentType(NveTables.Values.AutofillHint.OFF))
+        val expectedTypes = mapOf(
+            NveTables.Values.AutofillHint.NAME to ContentType.PersonFullName,
+            NveTables.Values.AutofillHint.GIVEN_NAME to ContentType.PersonFirstName,
+            NveTables.Values.AutofillHint.FAMILY_NAME to ContentType.PersonLastName,
+            NveTables.Values.AutofillHint.EMAIL to ContentType.EmailAddress,
+            NveTables.Values.AutofillHint.USERNAME to ContentType.Username,
+            NveTables.Values.AutofillHint.CURRENT_PASSWORD to ContentType.Password,
+            NveTables.Values.AutofillHint.NEW_PASSWORD to ContentType.NewPassword,
+            NveTables.Values.AutofillHint.ONE_TIME_CODE to ContentType.SmsOtpCode,
+            NveTables.Values.AutofillHint.TEL to ContentType.PhoneNumber,
+            NveTables.Values.AutofillHint.STREET_ADDRESS to ContentType.AddressStreet,
+            NveTables.Values.AutofillHint.POSTAL_CODE to ContentType.PostalCode,
+            NveTables.Values.AutofillHint.COUNTRY to ContentType.AddressCountry,
+            NveTables.Values.AutofillHint.CC_NUMBER to ContentType.CreditCardNumber,
+            NveTables.Values.AutofillHint.CC_EXP to ContentType.CreditCardExpirationDate,
+            NveTables.Values.AutofillHint.CC_CSC to ContentType.CreditCardSecurityCode,
+        )
+        for ((hint, ct) in expectedTypes) {
+            assertEquals("hint=$hint", ct, NveTextInputHints.contentType(hint))
+        }
+
+        // InputMode + secure numeric password + IME action + capitalization.
+        fun opts(
+            mode: Int = NveTables.Values.InputMode.TEXT,
+            kind: Int = NveTables.Values.InputKind.TEXT,
+            secure: Boolean = false,
+            multiline: Boolean = false,
+            autofill: Int? = null,
+        ) = NveTextInputHints.keyboardOptions(
+            NveInput("", "", secure, multiline, false, kind, mode, autofill, 0),
+        )
+        assertEquals(KeyboardType.Email, opts(mode = NveTables.Values.InputMode.EMAIL).keyboardType)
+        assertEquals(KeyboardType.Phone, opts(mode = NveTables.Values.InputMode.TEL).keyboardType)
+        assertEquals(KeyboardType.Uri, opts(mode = NveTables.Values.InputMode.URL).keyboardType)
+        assertEquals(KeyboardType.Number, opts(mode = NveTables.Values.InputMode.NUMERIC).keyboardType)
+        assertEquals(KeyboardType.Decimal, opts(mode = NveTables.Values.InputMode.DECIMAL).keyboardType)
+        assertEquals(KeyboardType.NumberPassword, opts(mode = NveTables.Values.InputMode.NUMERIC, secure = true).keyboardType)
+        assertEquals(KeyboardType.Password, opts(mode = NveTables.Values.InputMode.TEXT, secure = true).keyboardType)
+        assertEquals(ImeAction.Search, opts(mode = NveTables.Values.InputMode.SEARCH).imeAction)
+        assertEquals(ImeAction.Default, opts(mode = NveTables.Values.InputMode.SEARCH, multiline = true).imeAction)
+        assertEquals(KeyboardCapitalization.Words, opts(autofill = NveTables.Values.AutofillHint.NAME).capitalization)
+        assertEquals(KeyboardCapitalization.None, opts(autofill = NveTables.Values.AutofillHint.ONE_TIME_CODE).capitalization)
+
+        // Grapheme-safe maxLength clamping (emoji sequence counts as 1 grapheme).
+        assertEquals("123456", NveTextInputHints.clampMaxLength("12345678", 6))
+        assertEquals("a\uD83D\uDC4B\uD83C\uDFFD", NveTextInputHints.clampMaxLength("a\uD83D\uDC4B\uD83C\uDFFDxyz", 2))
+
+        // Live Compose semantics + maxLength clamping inside NveSurface.
+        val s = TestScene()
+            .node(2, 1, 0f, 0f, 300f, 400f)
+            .node(3, 2, 0f, 0f, 200f, 40f)
+            .node(4, 2, 0f, 50f, 200f, 40f)
+            .node(5, 2, 0f, 100f, 200f, 40f)
+            .node(6, 2, 0f, 150f, 200f, 40f)
+        val inp = s.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS)
+        s.set(inp, 3, NveTables.TextInput.VALUE, "")
+            .set(inp, 3, NveTables.TextInput.AUTOFILL, NveTables.Values.AutofillHint.ONE_TIME_CODE)
+            .set(inp, 3, NveTables.TextInput.INPUT_MODE, NveTables.Values.InputMode.NUMERIC)
+            .set(inp, 3, NveTables.TextInput.MAX_LENGTH, 6)
+        s.set(inp, 4, NveTables.TextInput.VALUE, "")
+            .set(inp, 4, NveTables.TextInput.AUTOFILL, NveTables.Values.AutofillHint.OFF)
+        s.set(inp, 5, NveTables.TextInput.VALUE, "")
+            .set(inp, 5, NveTables.TextInput.AUTOFILL, NveTables.Values.AutofillHint.CC_CSC)
+        s.set(inp, 6, NveTables.TextInput.VALUE, "")
+        val dbg = s.table(NveTables.DebugId.KEY, NveTables.DebugId.WORDS)
+        s.set(dbg, 3, NveTables.DebugId.TEST_ID, "otp")
+            .set(dbg, 4, NveTables.DebugId.TEST_ID, "off")
+            .set(dbg, 5, NveTables.DebugId.TEST_ID, "csc")
+            .set(dbg, 6, NveTables.DebugId.TEST_ID, "plain")
+
+        val host = FakeRuntimeHost(s)
+        val controller = NveSurfaceController(host)
+        controller.start(NveSource.Paired("ws://pair.example.test:9000/nve-wire"))
+        compose.setContent { NveSurface(controller, Modifier.size(300.dp, 400.dp)) }
+        compose.waitForIdle()
+
+        val otpNode = compose.onNodeWithTag("otp").fetchSemanticsNode()
+        val offNode = compose.onNodeWithTag("off").fetchSemanticsNode()
+        val cscNode = compose.onNodeWithTag("csc").fetchSemanticsNode()
+        val plainNode = compose.onNodeWithTag("plain").fetchSemanticsNode()
+
+        assertEquals(ContentType.SmsOtpCode, otpNode.config.getOrNull(SemanticsProperties.ContentType))
+        assertEquals(ContentDataType.None, offNode.config.getOrNull(SemanticsProperties.ContentDataType))
+        assertEquals(ContentType.CreditCardSecurityCode, cscNode.config.getOrNull(SemanticsProperties.ContentType))
+        assertNull(plainNode.config.getOrNull(SemanticsProperties.ContentType))
+        assertFalse(plainNode.config.getOrNull(SemanticsProperties.ContentDataType) == ContentDataType.None)
+
+        compose.onNodeWithTag("otp").performTextReplacement("123456789")
+        compose.waitForIdle()
+        compose.onNodeWithTag("otp").assertTextEquals("123456")
+        val lastChange = host.rings.last { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) }
+        assertEquals("123456", lastChange.text(0))
+    }
+
+    @Test
+    fun selectionContainerMountsStrictlyForUserSelectTextAndAll() {
+        val s = TestScene()
+            .node(2, 1, 0f, 0f, 300f, 400f)
+            .node(3, 2, 0f, 0f, 200f, 30f)
+            .node(4, 2, 0f, 40f, 200f, 30f)
+            .node(5, 2, 0f, 80f, 200f, 30f)
+            .node(6, 2, 0f, 120f, 200f, 30f)
+        val text = s.table(NveTables.Text.KEY, NveTables.Text.WORDS)
+        s.set(text, 3, NveTables.Text.TEXT, "AutoText")
+            .set(text, 4, NveTables.Text.TEXT, "NoneText")
+            .set(text, 5, NveTables.Text.TEXT, "SelectableText")
+            .set(text, 6, NveTables.Text.TEXT, "AllSelectable")
+        val typo = s.table(NveTables.Typography.KEY, NveTables.Typography.WORDS)
+        s.set(typo, 4, NveTables.Typography.USER_SELECT, NveTables.Values.UserSelect.NONE)
+            .set(typo, 5, NveTables.Typography.USER_SELECT, NveTables.Values.UserSelect.TEXT)
+            .set(typo, 6, NveTables.Typography.USER_SELECT, NveTables.Values.UserSelect.ALL)
+        val dbg = s.table(NveTables.DebugId.KEY, NveTables.DebugId.WORDS)
+        s.set(dbg, 3, NveTables.DebugId.TEST_ID, "t-auto")
+            .set(dbg, 4, NveTables.DebugId.TEST_ID, "t-none")
+            .set(dbg, 5, NveTables.DebugId.TEST_ID, "t-text")
+            .set(dbg, 6, NveTables.DebugId.TEST_ID, "t-all")
+
+        val host = FakeRuntimeHost(s)
+        val controller = NveSurfaceController(host)
+        controller.start(NveSource.App("/libnve_app.so"))
+        compose.setContent { NveSurface(controller, Modifier.size(300.dp, 400.dp)) }
+        compose.waitForIdle()
+
+        // Capture resolved userSelect accurately for every variant.
+        assertEquals(NveTables.Values.UserSelect.AUTO, controller.scene.at(s.id(3)).textStyle.userSelect)
+        assertEquals(NveTables.Values.UserSelect.NONE, controller.scene.at(s.id(4)).textStyle.userSelect)
+        assertEquals(NveTables.Values.UserSelect.TEXT, controller.scene.at(s.id(5)).textStyle.userSelect)
+        assertEquals(NveTables.Values.UserSelect.ALL, controller.scene.at(s.id(6)).textStyle.userSelect)
+
+        // SelectionContainer wraps ONLY TEXT and ALL nodes (exposing a distinct child BasicText
+        // under the tagged SelectionContainer vs a single leaf BasicText for AUTO / NONE).
+        val autoSem = compose.onNodeWithTag("t-auto", useUnmergedTree = true).fetchSemanticsNode()
+        val noneSem = compose.onNodeWithTag("t-none", useUnmergedTree = true).fetchSemanticsNode()
+        val textSem = compose.onNodeWithTag("t-text", useUnmergedTree = true).fetchSemanticsNode()
+        val allSem = compose.onNodeWithTag("t-all", useUnmergedTree = true).fetchSemanticsNode()
+        assertEquals("AUTO has no SelectionContainer wrapper", 0, autoSem.children.size)
+        assertEquals("NONE has no SelectionContainer wrapper", 0, noneSem.children.size)
+        assertTrue("TEXT mounts SelectionContainer around BasicText", textSem.children.isNotEmpty())
+        assertTrue("ALL mounts SelectionContainer around BasicText", allSem.children.isNotEmpty())
+        assertTrue(textSem.children.any { it.config.contains(SemanticsActions.GetTextLayoutResult) })
+        assertTrue(allSem.children.any { it.config.contains(SemanticsActions.GetTextLayoutResult) })
+    }
+
+    @Test
+    fun windowInsetsObserverPushesServiceWindowPayloadsWithZeroSiblingRecompositions() {
+        assertTrue(NveWindowInsetsBridge.detectOsAdjustsResize(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE))
+        assertFalse(NveWindowInsetsBridge.detectOsAdjustsResize(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING))
+
+        val s = TestScene()
+            .node(2, 1, 0f, 0f, 300f, 400f)
+            .node(3, 2, 0f, 0f, 200f, 30f)
+        s.set(s.table(NveTables.Text.KEY, NveTables.Text.WORDS), 3, NveTables.Text.TEXT, "Sibling")
+        val host = FakeRuntimeHost(s)
+        val controller = NveSurfaceController(host)
+        controller.start(NveSource.App("/libnve_app.so"))
+
+        val counts = HashMap<Int, Int>()
+        var hostView: View? = null
+        compose.setContent {
+            hostView = LocalView.current
+            CompositionLocalProvider(LocalNodeCompositions provides { id: Int -> counts[id] = (counts[id] ?: 0) + 1 }) {
+                NveSurface(controller, Modifier.size(300.dp, 400.dp))
+            }
+        }
+        compose.waitForIdle()
+        val beforeCounts = HashMap(counts)
+        assertTrue(
+            "initial SERVICE_WINDOW safe-area & keyboard pushes sent",
+            host.hostPushEvents.any { it.first == NveAbi.SERVICE_WINDOW && it.second == NveAbi.EVENT_WINDOW_SAFE_AREA_INSETS } &&
+                host.hostPushEvents.any { it.first == NveAbi.SERVICE_WINDOW && it.second == NveAbi.EVENT_WINDOW_KEYBOARD_INSETS },
+        )
+
+        // Dispatch live IME + status-bar WindowInsets to the Compose host view: observer must push
+        // updated 8B/16B payloads while causing ZERO sibling NveNodeContent recompositions!
+        val density = hostView!!.resources.displayMetrics.density
+        val imePx = (300f * density).toInt()
+        val topPx = (48f * density).toInt()
+        val updated = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.statusBars(), AndroidInsets.of(0, topPx, 0, 0))
+            .setInsets(WindowInsets.Type.ime(), AndroidInsets.of(0, 0, 0, imePx))
+            .setVisible(WindowInsets.Type.ime(), true)
+            .build()
+        compose.runOnIdle {
+            hostView!!.dispatchApplyWindowInsets(updated)
+        }
+        compose.waitForIdle()
+
+        val kbPushes = host.hostPushEvents.filter {
+            it.first == NveAbi.SERVICE_WINDOW && it.second == NveAbi.EVENT_WINDOW_KEYBOARD_INSETS
+        }
+        val safePushes = host.hostPushEvents.filter {
+            it.first == NveAbi.SERVICE_WINDOW && it.second == NveAbi.EVENT_WINDOW_SAFE_AREA_INSETS
+        }
+        val lastKb = ByteBuffer.wrap(kbPushes.last().third!!).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(300f, lastKb.getFloat(0), 1f)
+        assertEquals(NveAbi.KEYBOARD_INSET_FLAG_VISIBLE, lastKb.getShort(6).toInt() and 0xFFFF)
+        val lastSafe = ByteBuffer.wrap(safePushes.last().third!!).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(48f, lastSafe.getFloat(0), 1f)
+        assertEquals("120Hz IME inset updates must cause 0 sibling recompositions", beforeCounts, HashMap(counts))
     }
 }

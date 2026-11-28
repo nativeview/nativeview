@@ -85,7 +85,8 @@ public final class SceneSemantics {
     private static final int FONT_WEIGHT_BIT = NveTables.Typography.FONT_WEIGHT.explicitMask();
     private static final int FONT_STYLE_BIT = NveTables.Typography.FONT_STYLE.explicitMask();
     private static final int TEXT_ALIGN_BIT = NveTables.Typography.TEXT_ALIGN.explicitMask();
-    private static final int STYLE_FIELDS = COLOR_BIT | FONT_SIZE_BIT | FONT_WEIGHT_BIT | FONT_STYLE_BIT | TEXT_ALIGN_BIT;
+    private static final int USER_SELECT_BIT = NveTables.Typography.USER_SELECT.explicitMask();
+    private static final int STYLE_FIELDS = COLOR_BIT | FONT_SIZE_BIT | FONT_WEIGHT_BIT | FONT_STYLE_BIT | TEXT_ALIGN_BIT | USER_SELECT_BIT;
 
     /** Inherited text style: explicit fields (hidden word 0 mask) win, ancestors fill the rest. */
     public static final class TextStyle {
@@ -94,6 +95,7 @@ public final class SceneSemantics {
         public int fontWeight;
         public boolean italic;
         public int align;
+        public int userSelect;
 
         /**
          * Resolves node {@code index}'s style by walking at most {@code nodeCapacity} ancestors (a
@@ -105,6 +107,7 @@ public final class SceneSemantics {
             fontWeight = DEFAULT_FONT_WEIGHT;
             italic = false;
             align = NveTables.Values.TextAlign.START;
+            userSelect = NveTables.Values.UserSelect.AUTO;
             final TableReader ty = t.typography;
             int pending = STYLE_FIELDS;
             for (int i = index, steps = 0; ty != null && i > 0 && pending != 0 && steps < s.nodeCapacity(); steps++) {
@@ -121,6 +124,7 @@ public final class SceneSemantics {
                         italic = ty.u32(r, NveTables.Typography.FONT_STYLE) == NveTables.Values.FontStyle.ITALIC;
                     }
                     if ((set & TEXT_ALIGN_BIT) != 0) align = ty.u32(r, NveTables.Typography.TEXT_ALIGN);
+                    if ((set & USER_SELECT_BIT) != 0) userSelect = ty.u32(r, NveTables.Typography.USER_SELECT);
                     pending &= ~set;
                 }
                 final int parent = s.parent(i);

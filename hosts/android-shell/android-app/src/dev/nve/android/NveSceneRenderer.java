@@ -299,6 +299,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             case TEXT: {
                 final TextView tv = (TextView) n.view;
                 NveViewStyle.applyText(tv, textStyle.resolve(s, tables, i));
+                NveViewStyle.applyTextSelectable(tv, n.style, textStyle.userSelect);
                 final int pSlot = s.paragraphSlot(i);
                 if (pSlot >= 0) {
                     final ParagraphSlabs ps = s.paragraphs();
@@ -397,6 +398,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             if (reconciling || !isSubmit(actionId, event)) return false;
             final String text = Utf8.wellFormed(v.getText());
             surface.send(r -> r.submit(id, now(), text));
+            NveViewStyle.commitAutofill(context);
             return true;
         });
         edit.setOnFocusChangeListener((v, focused) -> {

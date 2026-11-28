@@ -3,7 +3,6 @@ package dev.nve.compose
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -14,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -25,8 +25,6 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -381,11 +379,16 @@ internal fun NveTextField(node: NveNode, base: Modifier, controller: NveSurfaceC
     // `onFocusChanged` reports the initial (unfocused) state on attach: only transitions are events.
     var focused by remember(node.id) { mutableStateOf(false) }
     val style = node.textStyle.toCompose(LocalDensity.current)
+    val autofillManager = LocalAutofillManager.current
+    val submitAction: () -> Unit = {
+        autofillManager?.commit()
+        controller.submit(node.id, Utf8.wellFormed(text))
+    }
     BasicTextField(
         value = text,
         onValueChange = {
-            val typed = Utf8.wellFormed(it)
-            if (typed == text) return@BasicTextField  // selection / composition only
+            val typed = NveTextInputHints.clampMaxLength(Utf8.wellFormed(it), input.maxLength)
+            if (typed == text) return@BasicTextField  // selection / composition / clamped no-op
             if (controller.dispatchIsSynchronous) {
                 controller.textChanged(node.id, typed)
                 text = controller.scene[node.id]?.input?.value ?: typed
@@ -397,21 +400,22 @@ internal fun NveTextField(node: NveNode, base: Modifier, controller: NveSurfaceC
             }
         },
         enabled = enabled,
-        modifier = base.onFocusChanged {
-            if (it.isFocused != focused) {
-                focused = it.isFocused
-                controller.focusChanged(node.id, it.isFocused)
-            }
-        },
+        modifier = with(NveTextInputHints) { base.applyAutofillSemantics(input.autofill) }
+            .onFocusChanged {
+                if (it.isFocused != focused) {
+                    focused = it.isFocused
+                    controller.focusChanged(node.id, it.isFocused)
+                }
+            },
         readOnly = input.readOnly,
         singleLine = !input.multiline,
         textStyle = style,
         visualTransformation = if (input.secure) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(
-            keyboardType = keyboardType(input),
-            imeAction = if (input.multiline) ImeAction.Default else ImeAction.Done,
+        keyboardOptions = NveTextInputHints.keyboardOptions(input),
+        keyboardActions = KeyboardActions(
+            onDone = { submitAction() },
+            onSearch = { submitAction() },
         ),
-        keyboardActions = KeyboardActions(onDone = { controller.submit(node.id, Utf8.wellFormed(text)) }),
         decorationBox = { field ->
             if (text.isEmpty() && input.placeholder.isNotEmpty()) {
                 BasicText(input.placeholder, style = style.copy(color = style.color.copy(alpha = 0.5f)))
@@ -422,12 +426,3 @@ internal fun NveTextField(node: NveNode, base: Modifier, controller: NveSurfaceC
 }
 
 private const val MAX_IN_FLIGHT_ECHOES = 32
-
-internal fun keyboardType(input: NveInput): KeyboardType = when {
-    input.secure || input.inputKind == NveTables.Values.InputKind.PASSWORD -> KeyboardType.Password
-    input.inputKind == NveTables.Values.InputKind.EMAIL -> KeyboardType.Email
-    input.inputKind == NveTables.Values.InputKind.URL -> KeyboardType.Uri
-    input.inputKind == NveTables.Values.InputKind.NUMBER -> KeyboardType.Decimal
-    input.inputKind == NveTables.Values.InputKind.TEL -> KeyboardType.Phone
-    else -> KeyboardType.Text
-}

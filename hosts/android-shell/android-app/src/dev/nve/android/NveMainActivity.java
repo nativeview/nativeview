@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -11,7 +12,10 @@ import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -40,6 +44,7 @@ public final class NveMainActivity extends Activity {
     private FrameLayout root;
     private RuntimeSurface surface;
     private NveSceneRenderer renderer;
+    private NveWindowInsetsBridge insetsBridge;
     private float density = 1f;
     private int lastWidthPx;
     private int lastHeightPx;
@@ -47,6 +52,7 @@ public final class NveMainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        configureEdgeToEdge();
         final DisplayMetrics metrics = getResources().getDisplayMetrics();
         density = metrics.density > 0f ? metrics.density : 1f;
         root = new FrameLayout(this) {
@@ -56,7 +62,6 @@ public final class NveMainActivity extends Activity {
                 resize(w, h);
             }
         };
-        root.setFitsSystemWindows(true);
         root.setBackgroundColor(Color.rgb(15, 23, 42));
         root.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
@@ -65,6 +70,10 @@ public final class NveMainActivity extends Activity {
         renderer = new NveSceneRenderer(this, root, density);
         surface.setFrameConsumer(renderer);
         surface.setTextMeasurer(new NveTextMeasurer());
+        insetsBridge = new NveWindowInsetsBridge(root, density, (serviceId, eventId, payload) -> {
+            if (surface != null) surface.pushHostEvent(serviceId, eventId, payload);
+        });
+        insetsBridge.attach();
 
         final String[] pair = pairTarget(getIntent());
         final int status;
@@ -145,8 +154,29 @@ public final class NveMainActivity extends Activity {
         root.addView(tv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
+    @SuppressWarnings("deprecation")
+    private void configureEdgeToEdge() {
+        final Window window = getWindow();
+        if (window == null) return;
+        window.setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+                        | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false);
+        } else {
+            window.getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+    }
+
     @Override
     protected void onDestroy() {
+        if (insetsBridge != null) {
+            insetsBridge.detach();
+            insetsBridge = null;
+        }
         if (renderer != null) renderer.clear();
         if (surface != null) {
             surface.close();

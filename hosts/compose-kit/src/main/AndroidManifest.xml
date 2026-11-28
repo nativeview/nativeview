@@ -3,6 +3,7 @@
     <application>
         <activity
             android:name="dev.nve.compose.NveHostActivity"
+            android:windowSoftInputMode="adjustNothing|stateHidden"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode"
             android:exported="false" />
     </application>

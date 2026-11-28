@@ -34,7 +34,7 @@ void encode_keyboard_insets_le(
     float height,
     uint16_t animation_duration_ms,
     uint16_t flags,
-    uint8_t out[NVE_WINDOW_KEYBOARD_INSETS_BYTES]) noexcept;
+    uint8_t out[_Nonnull NVE_WINDOW_KEYBOARD_INSETS_BYTES]) noexcept;
 
 /// Encodes `(top, right, bottom, left)` into the canonical 16-byte LE wire payload for
 /// `(NVE_SERVICE_WINDOW, NVE_EVENT_WINDOW_SAFE_AREA_INSETS)`.
@@ -43,7 +43,7 @@ void encode_safe_area_insets_le(
     float right,
     float bottom,
     float left,
-    uint8_t out[NVE_WINDOW_SAFE_AREA_INSETS_BYTES]) noexcept;
+    uint8_t out[_Nonnull NVE_WINDOW_SAFE_AREA_INSETS_BYTES]) noexcept;
 
 }  // namespace nve::apple
 

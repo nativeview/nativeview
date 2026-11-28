@@ -1,8 +1,10 @@
 package dev.nve.android;
 
+import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.text.InputFilter;
 import android.text.InputType;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -16,6 +18,8 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.autofill.AutofillManager;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -42,13 +46,43 @@ import dev.nve.host.generated.NveTables;
 final class NveViewStyle {
     private NveViewStyle() {}
 
+    private static final InputFilter[] NO_FILTERS = new InputFilter[0];
+
+    /**
+     * Static O(1) lookup table indexed by {@code NveTables.Values.AutofillHint.*} (zero per-frame
+     * allocations). Uses standard Android Framework / W3C hint strings without requiring AndroidX.
+     */
+    private static final String[][] AUTOFILL_HINTS = {
+        null,                                               // OFF (0)
+        new String[] { View.AUTOFILL_HINT_NAME },           // NAME (1)
+        new String[] { "personGivenName" },                 // GIVEN_NAME (2)
+        new String[] { "personFamilyName" },                // FAMILY_NAME (3)
+        new String[] { View.AUTOFILL_HINT_EMAIL_ADDRESS },  // EMAIL (4)
+        new String[] { View.AUTOFILL_HINT_USERNAME },       // USERNAME (5)
+        new String[] { View.AUTOFILL_HINT_PASSWORD },       // CURRENT_PASSWORD (6)
+        new String[] { "newPassword" },                     // NEW_PASSWORD (7)
+        new String[] { "smsOTPCode" },                      // ONE_TIME_CODE (8)
+        new String[] { View.AUTOFILL_HINT_PHONE },          // TEL (9)
+        new String[] { "streetAddress" },                   // STREET_ADDRESS (10)
+        new String[] { View.AUTOFILL_HINT_POSTAL_CODE },    // POSTAL_CODE (11)
+        new String[] { "addressCountry" },                  // COUNTRY (12)
+        new String[] { View.AUTOFILL_HINT_CREDIT_CARD_NUMBER },          // CC_NUMBER (13)
+        new String[] { View.AUTOFILL_HINT_CREDIT_CARD_EXPIRATION_DATE }, // CC_EXP (14)
+        new String[] { View.AUTOFILL_HINT_CREDIT_CARD_SECURITY_CODE },   // CC_CSC (15)
+    };
+
     /** Reusable per-view styling state. */
     static final class ViewState {
         GradientDrawable background;
         final A11y a11y = new A11y();
-        /** Input type and read-only flag last applied to an {@link EditText}. */
+        /** Input traits last applied to an {@link EditText} (cached for 0 steady-state allocations). */
         int inputType = -1;
+        int imeOptions = -1;
+        int autofillHint = Integer.MIN_VALUE;
+        int maxLength = -1;
         boolean readOnly;
+        /** Non-editable text selectability last applied to a {@link TextView}. */
+        boolean textSelectable;
     }
 
     /** Background, border, radius, opacity, z order, and visibility from `nve.visual`. */
@@ -181,38 +215,126 @@ final class NveViewStyle {
         return sb;
     }
 
-    /**
-     * Android input type of a `nve.text_input` row: kind, secure (password), multi-line. Secure
-     * digits use the numeric password variation; the phone class has none, so a secure TEL is a
-     * numeric password too (masked, digits keypad) rather than a plain-text phone field.
-     */
-    static int inputType(boolean secure, boolean multiline, int kind) {
-        int type;
-        if (kind == NveTables.Values.InputKind.NUMBER || (secure && kind == NveTables.Values.InputKind.TEL)) {
-            type = InputType.TYPE_CLASS_NUMBER;
-            if (kind == NveTables.Values.InputKind.NUMBER) type |= InputType.TYPE_NUMBER_FLAG_DECIMAL;
-            if (secure) type |= InputType.TYPE_NUMBER_VARIATION_PASSWORD;
-        } else if (kind == NveTables.Values.InputKind.TEL) {
-            type = InputType.TYPE_CLASS_PHONE;
-        } else {
-            type = InputType.TYPE_CLASS_TEXT;
-            if (secure || kind == NveTables.Values.InputKind.PASSWORD) {
-                type |= InputType.TYPE_TEXT_VARIATION_PASSWORD;
-            } else if (kind == NveTables.Values.InputKind.EMAIL) {
-                type |= InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
-            } else if (kind == NveTables.Values.InputKind.URL) {
-                type |= InputType.TYPE_TEXT_VARIATION_URI;
-            }
-            if (multiline) type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+    /** Applies non-editable native selection handles strictly for {@code UserSelect.TEXT | ALL}. */
+    static void applyTextSelectable(TextView tv, ViewState st, int userSelect) {
+        final boolean selectable = userSelect == NveTables.Values.UserSelect.TEXT
+                || userSelect == NveTables.Values.UserSelect.ALL;
+        if (st.textSelectable != selectable) {
+            tv.setTextIsSelectable(selectable);
+            st.textSelectable = selectable;
         }
-        return type;
+    }
+
+    /** Resolves effective {@code InputMode} ({@code mode} wins when non-{@code TEXT}, else falls back to {@code kind}). */
+    static int effectiveInputMode(int mode, int kind) {
+        if (mode != NveTables.Values.InputMode.TEXT) return mode;
+        switch (kind) {
+            case NveTables.Values.InputKind.EMAIL: return NveTables.Values.InputMode.EMAIL;
+            case NveTables.Values.InputKind.TEL: return NveTables.Values.InputMode.TEL;
+            case NveTables.Values.InputKind.URL: return NveTables.Values.InputMode.URL;
+            case NveTables.Values.InputKind.NUMBER: return NveTables.Values.InputMode.DECIMAL;
+            case NveTables.Values.InputKind.SEARCH: return NveTables.Values.InputMode.SEARCH;
+            default: return NveTables.Values.InputMode.TEXT;
+        }
+    }
+
+    /** Convenience overload with default {@code InputMode.TEXT} and unspecified autofill. */
+    static int inputType(boolean secure, boolean multiline, int kind) {
+        return inputType(secure, multiline, kind, NveTables.Values.InputMode.TEXT, -1);
     }
 
     /**
-     * Placeholder, input type (secure / password, multi-line), read-only, and disabled
-     * (`nve.interaction.disabled`) from `nve.text_input`. {@code setInputType} alone sets the
-     * matching transformation (password dots) and single-line mode, so nothing re-applies them out
-     * of order; read-only drops the key listener (re-created by {@code setInputType}).
+     * Android {@link InputType} of a {@code nve.text_input} row: {@code inputMode} (preferred) →
+     * {@code inputKind} fallback, {@code secure}, {@code multiline}, and {@code autofill}
+     * capitalization. Secure digits use {@code TYPE_CLASS_NUMBER | TYPE_NUMBER_VARIATION_PASSWORD}.
+     */
+    static int inputType(boolean secure, boolean multiline, int kind, int mode, int autofill) {
+        final int effMode = effectiveInputMode(mode, kind);
+        final boolean isSecure = secure || kind == NveTables.Values.InputKind.PASSWORD;
+        int type;
+        if (isSecure) {
+            if (effMode == NveTables.Values.InputMode.NUMERIC
+                    || effMode == NveTables.Values.InputMode.DECIMAL
+                    || effMode == NveTables.Values.InputMode.TEL) {
+                type = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+                if (effMode == NveTables.Values.InputMode.DECIMAL) type |= InputType.TYPE_NUMBER_FLAG_DECIMAL;
+            } else {
+                type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
+                if (multiline) type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+            }
+            return type;
+        }
+        switch (effMode) {
+            case NveTables.Values.InputMode.NUMERIC:
+                return InputType.TYPE_CLASS_NUMBER;
+            case NveTables.Values.InputMode.DECIMAL:
+                return InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
+            case NveTables.Values.InputMode.TEL:
+                return InputType.TYPE_CLASS_PHONE;
+            case NveTables.Values.InputMode.EMAIL:
+                type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
+                if (multiline) type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+                return type;
+            case NveTables.Values.InputMode.URL:
+                type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
+                if (multiline) type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+                return type;
+            default:
+                type = InputType.TYPE_CLASS_TEXT;
+                switch (autofill) {
+                    case NveTables.Values.AutofillHint.NAME:
+                    case NveTables.Values.AutofillHint.GIVEN_NAME:
+                    case NveTables.Values.AutofillHint.FAMILY_NAME:
+                    case NveTables.Values.AutofillHint.STREET_ADDRESS:
+                    case NveTables.Values.AutofillHint.COUNTRY:
+                        type |= InputType.TYPE_TEXT_FLAG_CAP_WORDS;
+                        break;
+                    case NveTables.Values.AutofillHint.EMAIL:
+                    case NveTables.Values.AutofillHint.USERNAME:
+                    case NveTables.Values.AutofillHint.CURRENT_PASSWORD:
+                    case NveTables.Values.AutofillHint.NEW_PASSWORD:
+                    case NveTables.Values.AutofillHint.ONE_TIME_CODE:
+                    case NveTables.Values.AutofillHint.TEL:
+                    case NveTables.Values.AutofillHint.POSTAL_CODE:
+                    case NveTables.Values.AutofillHint.CC_NUMBER:
+                    case NveTables.Values.AutofillHint.CC_EXP:
+                    case NveTables.Values.AutofillHint.CC_CSC:
+                        break;
+                    default:
+                        type |= InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+                        break;
+                }
+                if (multiline) type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+                return type;
+        }
+    }
+
+    /** Android {@link EditorInfo} IME options for {@code multiline}, {@code kind}, and {@code mode}. */
+    static int imeOptions(boolean multiline, int kind, int mode) {
+        final int effMode = effectiveInputMode(mode, kind);
+        final int action = multiline
+                ? EditorInfo.IME_ACTION_NONE
+                : (effMode == NveTables.Values.InputMode.SEARCH || kind == NveTables.Values.InputKind.SEARCH)
+                        ? EditorInfo.IME_ACTION_SEARCH
+                        : EditorInfo.IME_ACTION_DONE;
+        return action | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+    }
+
+    /** Static autofill hint array for {@code NveTables.Values.AutofillHint.*}, or {@code null}. */
+    static String[] autofillHints(int autofill) {
+        return (autofill >= 0 && autofill < AUTOFILL_HINTS.length) ? AUTOFILL_HINTS[autofill] : null;
+    }
+
+    /** Signals Android's {@link AutofillManager} to commit/save credentials on form submit (API 26+). */
+    static void commitAutofill(Context context) {
+        if (Build.VERSION.SDK_INT < 26 || context == null) return;
+        final AutofillManager am = context.getSystemService(AutofillManager.class);
+        if (am != null) am.commit();
+    }
+
+    /**
+     * Placeholder, input type (mode/kind/secure/multiline/autofill), IME options, autofill hints,
+     * maxLength filter, read-only, and disabled (`nve.interaction.disabled`) from `nve.text_input`.
      */
     static void applyInput(EditText edit, ViewState st, Tables t, SceneReader s, int index) {
         final int row = s.rowOf(t.input, index);
@@ -221,14 +343,42 @@ final class NveViewStyle {
         final String placeholder = s.text(in, row, NveTables.TextInput.PLACEHOLDER);
         final CharSequence hint = edit.getHint();
         if (!placeholder.contentEquals(hint == null ? "" : hint)) edit.setHint(placeholder.isEmpty() ? null : placeholder);
-        final int type = inputType(in.bool(row, NveTables.TextInput.SECURE), in.bool(row, NveTables.TextInput.MULTILINE),
-                in.u32(row, NveTables.TextInput.INPUT_KIND));
+        final boolean secure = in.bool(row, NveTables.TextInput.SECURE);
+        final boolean multiline = in.bool(row, NveTables.TextInput.MULTILINE);
+        final int kind = in.u32(row, NveTables.TextInput.INPUT_KIND);
+        final int mode = in.u32(row, NveTables.TextInput.INPUT_MODE);
+        final int autofill = in.u32Or(row, NveTables.TextInput.AUTOFILL, -1);
+        final int type = inputType(secure, multiline, kind, mode, autofill);
         final boolean readOnly = in.bool(row, NveTables.TextInput.READ_ONLY);
         if (st.inputType != type || st.readOnly != readOnly) {
             edit.setInputType(type);
             if (readOnly) edit.setKeyListener(null);
             st.inputType = type;
             st.readOnly = readOnly;
+        }
+        final int ime = imeOptions(multiline, kind, mode);
+        if (st.imeOptions != ime) {
+            edit.setImeOptions(ime);
+            st.imeOptions = ime;
+        }
+        if (Build.VERSION.SDK_INT >= 26 && st.autofillHint != autofill) {
+            if (autofill < 0) {
+                edit.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_AUTO);
+                edit.setAutofillHints((String[]) null);
+            } else if (autofill == NveTables.Values.AutofillHint.OFF) {
+                edit.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+                edit.setAutofillHints((String[]) null);
+            } else {
+                final String[] hints = autofillHints(autofill);
+                edit.setImportantForAutofill(hints != null ? View.IMPORTANT_FOR_AUTOFILL_YES : View.IMPORTANT_FOR_AUTOFILL_AUTO);
+                edit.setAutofillHints(hints);
+            }
+            st.autofillHint = autofill;
+        }
+        final int maxLen = in.u32(row, NveTables.TextInput.MAX_LENGTH);
+        if (st.maxLength != maxLen) {
+            edit.setFilters(maxLen > 0 ? new InputFilter[] { new InputFilter.LengthFilter(maxLen) } : NO_FILTERS);
+            st.maxLength = maxLen;
         }
         edit.setEnabled(!SceneSemantics.disabled(s, t, index));
     }

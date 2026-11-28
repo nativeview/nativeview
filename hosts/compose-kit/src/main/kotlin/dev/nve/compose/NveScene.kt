@@ -43,6 +43,7 @@ data class NveTextStyle(
     val align: Int = NveTables.Values.TextAlign.START,
     val baseDirection: Int = NveRuntimeAbi.BASE_DIR_AUTO,
     val fontFamily: String = "",
+    val userSelect: Int = NveTables.Values.UserSelect.AUTO,
 )
 
 /** One styled run of a compiled multi-run paragraph. */
@@ -67,6 +68,9 @@ data class NveInput(
     val multiline: Boolean,
     val readOnly: Boolean,
     val inputKind: Int,
+    val inputMode: Int = NveTables.Values.InputMode.TEXT,
+    val autofill: Int? = null,
+    val maxLength: Int = 0,
 )
 
 /** `nve.accessibility` + `nve.interaction` + `nve.debug_id` semantics. */
@@ -470,6 +474,9 @@ object NveSceneCapture {
                     multiline = table.bool(r, NveTables.TextInput.MULTILINE),
                     readOnly = table.bool(r, NveTables.TextInput.READ_ONLY),
                     inputKind = table.u32(r, NveTables.TextInput.INPUT_KIND),
+                    inputMode = table.u32(r, NveTables.TextInput.INPUT_MODE),
+                    autofill = if (table.isPresent(r, NveTables.TextInput.AUTOFILL)) table.u32(r, NveTables.TextInput.AUTOFILL) else null,
+                    maxLength = table.u32(r, NveTables.TextInput.MAX_LENGTH),
                 )
             }
             NveNodeKind.IMAGE -> {
@@ -544,7 +551,7 @@ object NveSceneCapture {
 
     private fun textStyle(s: SceneReader, t: Tables, i: Int, st: SceneSemantics.TextStyle): NveTextStyle {
         st.resolve(s, t, i)
-        return NveTextStyle(st.color, st.fontSize, st.fontWeight, st.italic, st.align)
+        return NveTextStyle(st.color, st.fontSize, st.fontWeight, st.italic, st.align, userSelect = st.userSelect)
     }
 
     private fun semantics(s: SceneReader, t: Tables, i: Int, disabled: Boolean): NveSemantics {
