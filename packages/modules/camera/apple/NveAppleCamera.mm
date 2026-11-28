@@ -3,6 +3,7 @@
 #import <objc/runtime.h>
 
 #include <nve/camera/nve_camera_tables.generated.h>
+#include <nve/host/utf8.h>
 
 #include <algorithm>
 #include <atomic>
@@ -44,44 +45,6 @@ static_assert(sizeof(CameraFrameWireLayout) == kCameraFrameDescriptorSize &&
 
 inline bool valid_zoom(float z) noexcept { return std::isfinite(z) && z > 0.0f; }
 inline bool valid_unit(float v) noexcept { return std::isfinite(v) && v >= 0.0f && v <= 1.0f; }
-
-bool is_valid_utf8(std::span<const uint8_t> bytes) noexcept {
-  size_t i = 0u;
-  while (i < bytes.size()) {
-    const uint8_t b0 = bytes[i];
-    if (b0 < 0x80u) {
-      ++i;
-    } else if ((b0 & 0xE0u) == 0xC0u) {
-      if (i + 1u >= bytes.size()) return false;
-      const uint8_t b1 = bytes[i + 1u];
-      if ((b1 & 0xC0u) != 0x80u) return false;
-      const uint32_t cp = ((b0 & 0x1Fu) << 6u) | (b1 & 0x3Fu);
-      if (cp < 0x80u) return false;
-      i += 2u;
-    } else if ((b0 & 0xF0u) == 0xE0u) {
-      if (i + 2u >= bytes.size()) return false;
-      const uint8_t b1 = bytes[i + 1u];
-      const uint8_t b2 = bytes[i + 2u];
-      if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u) return false;
-      const uint32_t cp = ((b0 & 0x0Fu) << 12u) | ((b1 & 0x3Fu) << 6u) | (b2 & 0x3Fu);
-      if (cp < 0x800u || (cp >= 0xD800u && cp <= 0xDFFFu)) return false;
-      i += 3u;
-    } else if ((b0 & 0xF8u) == 0xF0u) {
-      if (i + 3u >= bytes.size()) return false;
-      const uint8_t b1 = bytes[i + 1u];
-      const uint8_t b2 = bytes[i + 2u];
-      const uint8_t b3 = bytes[i + 3u];
-      if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u || (b3 & 0xC0u) != 0x80u) return false;
-      const uint32_t cp =
-          ((b0 & 0x07u) << 18u) | ((b1 & 0x3Fu) << 12u) | ((b2 & 0x3Fu) << 6u) | (b3 & 0x3Fu);
-      if (cp < 0x10000u || cp > 0x10FFFFu) return false;
-      i += 4u;
-    } else {
-      return false;
-    }
-  }
-  return true;
-}
 
 CameraCodecError validate_frame_desc(const CameraFrameDescriptor &d) noexcept {
   if (d.width == 0u || d.height == 0u) return CameraCodecError::TypeMismatch;
@@ -210,7 +173,7 @@ CameraCodecError decode_camera_preview_command(uint32_t op,
       return CameraCodecError::Ok;
     }
     case 6u: {
-      if (!is_valid_utf8(payload)) return CameraCodecError::TypeMismatch;
+      if (!nve_utf8_valid(payload.data(), payload.size())) return CameraCodecError::TypeMismatch;
       out.kind = CameraPreviewCommandKind::StartRecording;
       out.output_path =
           std::string_view(reinterpret_cast<const char *>(payload.data()), payload.size());

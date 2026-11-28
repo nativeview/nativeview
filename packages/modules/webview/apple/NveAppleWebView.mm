@@ -5,10 +5,8 @@
 #import "NveAppleComponentHost.h"
 
 #include <nve/host/bound_table.hpp>
+#include <nve/host/utf8.h>
 #include <nve/webview/nve_webview_tables.generated.h>
-
-#include <cctype>
-#include <string>
 
 namespace nve::webview::apple {
 
@@ -19,69 +17,14 @@ constexpr uint32_t kWebViewEventLoadEnd = 1u;
 constexpr uint32_t kWebViewEventError = 2u;
 constexpr uint32_t kWebViewEventMessage = 3u;
 
-std::string normalize_url_for_scheme_check(std::string_view url) {
-  std::string norm;
-  norm.reserve(url.size());
-  for (char ch : url) {
-    const unsigned char u = static_cast<unsigned char>(ch);
-    if (u <= 0x20u || u == 0x7Fu) continue;
-    norm.push_back(static_cast<char>(std::tolower(u)));
-  }
-  return norm;
-}
-
-bool is_valid_utf8(std::span<const uint8_t> bytes) noexcept {
-  size_t i = 0u;
-  while (i < bytes.size()) {
-    const uint8_t b0 = bytes[i];
-    if (b0 < 0x80u) {
-      ++i;
-    } else if ((b0 & 0xE0u) == 0xC0u) {
-      if (i + 1u >= bytes.size()) return false;
-      const uint8_t b1 = bytes[i + 1u];
-      if ((b1 & 0xC0u) != 0x80u) return false;
-      const uint32_t cp = ((b0 & 0x1Fu) << 6u) | (b1 & 0x3Fu);
-      if (cp < 0x80u) return false;
-      i += 2u;
-    } else if ((b0 & 0xF0u) == 0xE0u) {
-      if (i + 2u >= bytes.size()) return false;
-      const uint8_t b1 = bytes[i + 1u];
-      const uint8_t b2 = bytes[i + 2u];
-      if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u) return false;
-      const uint32_t cp = ((b0 & 0x0Fu) << 12u) | ((b1 & 0x3Fu) << 6u) | (b2 & 0x3Fu);
-      if (cp < 0x800u || (cp >= 0xD800u && cp <= 0xDFFFu)) return false;
-      i += 3u;
-    } else if ((b0 & 0xF8u) == 0xF0u) {
-      if (i + 3u >= bytes.size()) return false;
-      const uint8_t b1 = bytes[i + 1u];
-      const uint8_t b2 = bytes[i + 2u];
-      const uint8_t b3 = bytes[i + 3u];
-      if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u || (b3 & 0xC0u) != 0x80u) return false;
-      const uint32_t cp =
-          ((b0 & 0x07u) << 18u) | ((b1 & 0x3Fu) << 12u) | ((b2 & 0x3Fu) << 6u) | (b3 & 0x3Fu);
-      if (cp < 0x10000u || cp > 0x10FFFFu) return false;
-      i += 4u;
-    } else {
-      return false;
-    }
-  }
-  return true;
-}
-
-NSString *_Nonnull nsstring_from_sv(std::string_view sv) {
-  if (sv.empty()) return @"";
-  NSString *str = [[NSString alloc] initWithBytes:sv.data()
-                                           length:sv.size()
-                                         encoding:NSUTF8StringEncoding];
-  return str ?: @"";
-}
-
 }  // namespace
 
 bool is_safe_apple_webview_url(std::string_view url) noexcept {
-  const std::string norm = normalize_url_for_scheme_check(url);
-  if (norm.empty()) return false;
-  return norm.starts_with("https://") || norm.starts_with("http://") || norm == "about:blank";
+  const std::string_view trimmed = nve::apple::trim_leading_ascii_spaces(url);
+  if (trimmed.empty() || nve::apple::has_ascii_control_char(trimmed)) return false;
+  return nve::apple::starts_with_ascii_ci(trimmed, "https://") ||
+         nve::apple::starts_with_ascii_ci(trimmed, "http://") ||
+         nve::apple::equals_ascii_ci(trimmed, "about:blank");
 }
 
 std::optional<WebViewCommand> decode_webview_command(uint32_t op,
@@ -89,7 +32,7 @@ std::optional<WebViewCommand> decode_webview_command(uint32_t op,
   WebViewCommand cmd{};
   switch (op) {
     case static_cast<uint32_t>(WebViewCommandKind::Navigate):
-      if (!is_valid_utf8(payload)) return std::nullopt;
+      if (!nve_utf8_valid(payload.data(), payload.size())) return std::nullopt;
       cmd.kind = WebViewCommandKind::Navigate;
       cmd.text = std::string_view(reinterpret_cast<const char *>(payload.data()), payload.size());
       return cmd;
@@ -106,7 +49,7 @@ std::optional<WebViewCommand> decode_webview_command(uint32_t op,
       cmd.kind = WebViewCommandKind::GoForward;
       return cmd;
     case static_cast<uint32_t>(WebViewCommandKind::EvaluateScript):
-      if (!is_valid_utf8(payload)) return std::nullopt;
+      if (!nve_utf8_valid(payload.data(), payload.size())) return std::nullopt;
       cmd.kind = WebViewCommandKind::EvaluateScript;
       cmd.text = std::string_view(reinterpret_cast<const char *>(payload.data()), payload.size());
       return cmd;
@@ -201,7 +144,10 @@ NS_ASSUME_NONNULL_BEGIN
   __weak NveAppleComponentHost *_eventHost;
   uint32_t _nodeId;
   NveAppleWebViewProxy *_Nullable _proxy;
+  WKUserContentController *_Nullable _contentController;
+  NSString *_Nullable _lastPropUrl;
   BOOL _messageHandlerInstalled;
+  BOOL _cleanedUp;
 }
 
 + (instancetype)makeDefaultWithFrame:(CGRect)frame {
@@ -211,6 +157,7 @@ NS_ASSUME_NONNULL_BEGIN
   NveAppleWebView *view = [[self alloc] initWithFrame:frame configuration:cfg];
   proxy.owner = view;
   view->_proxy = proxy;
+  view->_contentController = cfg.userContentController;
   view->_messageHandlerInstalled = YES;
   view.navigationDelegate = proxy;
   return view;
@@ -226,7 +173,7 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 - (void)dealloc {
-  [self stopAndCleanup];
+  [self _teardownWithStopLoading:NO];
 }
 
 - (void)_emitStringEvent:(uint32_t)eventId maskBit:(uint32_t)maskBit text:(nullable NSString *)text {
@@ -252,12 +199,21 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 - (BOOL)_loadSafeUrl:(std::string_view)url {
-  if (!nve::webview::apple::is_safe_apple_webview_url(url)) {
+  const std::string_view trimmed = nve::apple::trim_leading_ascii_spaces(url);
+  if (!nve::webview::apple::is_safe_apple_webview_url(trimmed)) {
     return NO;
   }
-  NSString *nsStr = nve::webview::apple::nsstring_from_sv(url);
+  NSString *nsStr = nve::apple::nsstring_from_sv(trimmed);
   NSURL *nsUrl = [NSURL URLWithString:nsStr];
   if (nsUrl == nil) return NO;
+  NSString *scheme = nsUrl.scheme;
+  const BOOL schemeOk =
+      (scheme != nil &&
+       ([scheme caseInsensitiveCompare:@"https"] == NSOrderedSame ||
+        [scheme caseInsensitiveCompare:@"http"] == NSOrderedSame ||
+        ([scheme caseInsensitiveCompare:@"about"] == NSOrderedSame &&
+         [nsUrl.resourceSpecifier caseInsensitiveCompare:@"blank"] == NSOrderedSame)));
+  if (!schemeOk) return NO;
   _nveLastRequestedUrl = [nsStr copy];
   ++_nveNavigationCount;
   [self loadRequest:[NSURLRequest requestWithURL:nsUrl]];
@@ -267,8 +223,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)applyWebViewProps:(const nve::webview::apple::WebViewProps &)props {
   _nveAllowsBackForward = props.allows_back_forward ? YES : NO;
   self.allowsBackForwardNavigationGestures = _nveAllowsBackForward;
-  NSString *nextUrl = nve::webview::apple::nsstring_from_sv(props.url);
-  if (_nveLastRequestedUrl == nil || ![_nveLastRequestedUrl isEqualToString:nextUrl]) {
+  NSString *nextUrl = nve::apple::nsstring_from_sv(props.url);
+  if (_lastPropUrl == nil || ![_lastPropUrl isEqualToString:nextUrl]) {
+    _lastPropUrl = [nextUrl copy];
     (void)[self _loadSafeUrl:props.url];
   }
 }
@@ -293,7 +250,7 @@ NS_ASSUME_NONNULL_BEGIN
       if (self.canGoForward) [self goForward];
       return YES;
     case Kind::EvaluateScript: {
-      NSString *js = nve::webview::apple::nsstring_from_sv(cmd.text);
+      NSString *js = nve::apple::nsstring_from_sv(cmd.text);
       _nveLastEvaluatedScript = [js copy];
       [self evaluateJavaScript:js completionHandler:nil];
       return YES;
@@ -302,18 +259,27 @@ NS_ASSUME_NONNULL_BEGIN
   return NO;
 }
 
-- (void)stopAndCleanup {
-  self.navigationDelegate = nil;
+- (void)_teardownWithStopLoading:(BOOL)shouldStopLoading {
+  if (_cleanedUp) return;
+  _cleanedUp = YES;
+  _proxy.owner = nil;
   if (_messageHandlerInstalled) {
-    [self.configuration.userContentController removeScriptMessageHandlerForName:@"nve"];
+    [_contentController removeScriptMessageHandlerForName:@"nve"];
     _messageHandlerInstalled = NO;
   }
-  _proxy.owner = nil;
+  if (shouldStopLoading) {
+    self.navigationDelegate = nil;
+    [self stopLoading];
+  }
+  _contentController = nil;
   _proxy = nil;
   _eventHost = nil;
   _nodeId = 0u;
   _nveEventMask = 0u;
-  [self stopLoading];
+}
+
+- (void)stopAndCleanup {
+  [self _teardownWithStopLoading:YES];
 }
 
 @end

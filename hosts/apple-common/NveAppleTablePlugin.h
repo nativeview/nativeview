@@ -2,13 +2,15 @@
 
 #import "NveAppleSupport.h"
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 #include <nve/host/scene_nodes.hpp>
-#endif
 
 #include <cstdint>
 #include <memory>
 #include <span>
+#endif
 
 NS_ASSUME_NONNULL_BEGIN
 

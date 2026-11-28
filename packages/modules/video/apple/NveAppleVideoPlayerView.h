@@ -49,6 +49,9 @@ struct VideoPlayerCommand {
 /// Returns `true` if `uri` uses a safe media scheme (`https://`, `http://`, or `file://`).
 bool is_safe_apple_media_uri(std::string_view uri) noexcept;
 
+/// Converts finite non-negative seconds to milliseconds, clamping safely below `2^64` before cast.
+uint64_t seconds_to_clamped_ms(double sec) noexcept;
+
 /// Decodes a compact LE `NveTableCommand` payload matching `nve_video::VideoPlayerCommand`.
 std::optional<VideoPlayerCommand> decode_video_command(uint32_t op,
                                                        std::span<const uint8_t> payload) noexcept;
@@ -79,6 +82,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) NSUInteger nvePauseCount;
 @property (nonatomic, readonly) NSUInteger nveSeekCount;
 @property (nonatomic, readonly) NSUInteger nveVolumeChangeCount;
+@property (nonatomic, readonly) NSUInteger nveEndedCount;
 
 - (void)configureEventHost:(nullable NveAppleComponentHost *)host
                     nodeId:(uint32_t)nodeId

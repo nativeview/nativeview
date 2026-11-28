@@ -5,10 +5,19 @@
 //! - Subsequent frames without new commands publish `command_count == 0` with zero stale payload.
 //! - Steady-state command frames perform zero heap allocations once capacities warm.
 
+use std::hint::black_box;
+use std::sync::Mutex;
+
 use nve_abi::{FrameId, Key64, NveTableCommand, ValidatedEvents};
 use nve_engine::Viewport;
 use nve_runtime::{AppFrame, RuntimeApp, RuntimeBuilder};
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
+
+#[path = "support/counting_alloc.rs"]
+mod counting_alloc;
+use counting_alloc::count_allocs;
+
+static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(NveTable)]
 #[nve_table(name = "nve.test_cmd_table", storage = "sparse", flags = "publish")]
@@ -222,4 +231,132 @@ fn wire_submitted_commands_publish_with_dynamic_table_key() {
     assert_eq!(cmds[0].1, n.raw());
     assert_eq!(cmds[0].2, 42);
     assert_eq!(cmds[0].3, b"wire-payload");
+}
+
+struct SteadyCommandApp {
+    store: NodeStore,
+    changes: ChangeSet,
+    target: NodeId,
+    step: u32,
+}
+
+impl SteadyCommandApp {
+    fn new() -> Self {
+        Self {
+            store: NodeStore::new(),
+            changes: ChangeSet::default(),
+            target: NodeId::NULL,
+            step: 0,
+        }
+    }
+}
+
+impl RuntimeApp for SteadyCommandApp {
+    fn render_frame(&mut self, _frame_id: FrameId) -> AppFrame<'_> {
+        self.step = self.step.wrapping_add(1);
+        let mut tx = self.store.tx();
+        if self.target == NodeId::NULL {
+            self.target = tx.create();
+            tx.set_children(NodeId::ROOT, &[self.target]);
+            tx.edit::<CmdTable>(self.target).active(true);
+        }
+        tx.command::<CmdTable>(self.target, 1, b"https://steady.example/video");
+        tx.command::<CmdTable>(self.target, 3, &self.step.to_le_bytes());
+        tx.commit_into(&mut self.changes);
+        AppFrame::Direct {
+            changes: &self.changes,
+        }
+    }
+
+    fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> bool {
+        true
+    }
+
+    fn direct_store(&self) -> Option<&NodeStore> {
+        Some(&self.store)
+    }
+
+    fn direct_store_mut(&mut self) -> Option<&mut NodeStore> {
+        Some(&mut self.store)
+    }
+}
+
+#[test]
+fn steady_state_command_frames_perform_zero_heap_allocations() {
+    let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    // Positive control probe: prove CountingAlloc observes real heap allocations on this thread.
+    let (_, probe_allocs) = count_allocs(|| black_box(Vec::<u8>::with_capacity(64)));
+    assert!(
+        probe_allocs >= 1,
+        "CountingAlloc positive probe must observe >= 1 heap allocation"
+    );
+
+    let mut rt = RuntimeBuilder::new()
+        .viewport(Viewport {
+            width: 320.0,
+            height: 240.0,
+            scale_factor: 1.0,
+        })
+        .app(Box::new(SteadyCommandApp::new()))
+        .build();
+
+    let mut ev = nve_abi::EventBatchBuf::new();
+    ev.push_focus(
+        nve_abi::SurfaceId::new(1, 0),
+        NodeId::ROOT,
+        nve_abi::TimestampUs(1),
+    );
+
+    // Warm up internal command slab capacities across several ticks.
+    assert!(rt.tick(0.0).unwrap());
+    for _ in 0..4 {
+        assert!(rt.dispatch_events(ev.as_validated()).unwrap());
+        assert!(rt.tick(0.0).unwrap());
+    }
+
+    let expected_key = CmdTable::DESC.key;
+    const STEADY_ITERS: usize = 20;
+    let ((total_cmds, total_bytes), allocs) = count_allocs(|| {
+        let mut delivered_cmds = 0usize;
+        let mut delivered_bytes = 0usize;
+        for _ in 0..STEADY_ITERS {
+            assert!(rt.dispatch_events(ev.as_validated()).unwrap());
+            assert!(rt.tick(0.0).unwrap());
+            let guard = rt.acquire_scene().unwrap();
+            let view = guard.view();
+            assert_eq!(view.command_count, 2);
+            // SAFETY: `view` borrows the live `SceneReadGuard` command & payload slabs.
+            let cmds = unsafe {
+                core::slice::from_raw_parts(view.commands, view.command_count as usize)
+            };
+            // SAFETY: `view.command_bytes` holds `command_bytes_len` valid bytes.
+            let bytes = unsafe {
+                core::slice::from_raw_parts(
+                    view.command_bytes,
+                    view.command_bytes_len.as_usize(),
+                )
+            };
+            for cmd in cmds {
+                let key = Key64((cmd.table_key_lo as u64) | ((cmd.table_key_hi as u64) << 32));
+                assert_eq!(key, expected_key);
+                let off = cmd.payload_off.as_usize();
+                let len = cmd.payload_len.as_usize();
+                let payload = black_box(&bytes[off..off + len]);
+                delivered_bytes += payload.len();
+                delivered_cmds += 1;
+            }
+        }
+        (delivered_cmds, delivered_bytes)
+    });
+
+    assert_eq!(
+        allocs, 0,
+        "steady-state command publication must perform 0 heap allocations, saw {allocs}"
+    );
+    assert_eq!(black_box(total_cmds), STEADY_ITERS * 2);
+    assert_eq!(
+        black_box(total_bytes),
+        STEADY_ITERS * (b"https://steady.example/video".len() + core::mem::size_of::<u32>())
+    );
 }

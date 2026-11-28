@@ -11,11 +11,13 @@
 
 #include <nve/blur/nve_blur_tables.generated.h>
 #include <nve/camera/nve_camera_tables.generated.h>
+#include <nve/host/bound_table.hpp>
 #include <nve/host/nve2_writer.hpp>
 #include <nve/video/nve_video_tables.generated.h>
 #include <nve/webview/nve_webview_tables.generated.h>
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -323,16 +325,21 @@ void test_end_to_end_plugins_and_commands() {
     CHECK(bridge.lastFacing == nve::apple::CameraPreviewFacing::External);
     CHECK([bridge.lastRecordingPath isEqualToString:@"/tmp/nve_rec.mp4"]);
 
-    // Exact-once delivery: duplicate sync + forceResync on the SAME frame MUST NOT re-dispatch!
+    // Exact-once delivery: duplicate sync + forceResync on the SAME frame MUST NOT re-dispatch
+    // commands OR clobber imperative WebView navigation back to the unchanged declarative prop URL!
     [host syncNativeViewsFromHost];
     [host forceResync];
     CHECK(vidView.nvePlayCount == 1u);
     CHECK(webView.nveReloadCount == 1u);
+    CHECK([webView.nveLastRequestedUrl isEqualToString:@"https://example.com/next"]);
+    CHECK(webView.nveNavigationCount == 2u);
     CHECK(bridge.commandCount == 7u);
 
-    // Frame 3: unsubscribe VideoPlayer progress observer + queue a command on Camera and remove
-    // Camera in the same frame -> writer filters the dead-node command cleanly and unmounts bridge.
+    // Frame 3: unsubscribe VideoPlayer progress observer, edit an unrelated WebView prop
+    // (`allows_back_forward = false` with unchanged declarative `props.url`), and queue a command
+    // on Camera while removing Camera in the same frame.
     CHECK(w.set_events(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_EVENTS_WORD, 0u));
+    CHECK(w.set_bool(kWeb, NVE_TABLE_WEB_VIEW_DESC, NVE_TABLE_WEB_VIEW_ALLOWS_BACK_FORWARD, false));
     const std::array<uint32_t, 3> remainingKids{kBlur, kVideo, kWeb};
     w.set_children(kRoot, remainingKids);
     w.command(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, 7u, {});
@@ -340,9 +347,19 @@ void test_end_to_end_plugins_and_commands() {
     CHECK([host submitNve2Frame:data_from_span(w.finish(3u))]);
 
     CHECK(!vidView.nveHasProgressObserver);
+    CHECK(!webView.nveAllowsBackForward);
+    CHECK([webView.nveLastRequestedUrl isEqualToString:@"https://example.com/next"]);
+    CHECK(webView.nveNavigationCount == 2u);
     CHECK([host nativeViewForNodeId:kCam] == nil);
     CHECK(bridge.unmountCount == 1u);
     CHECK(bridge.commandCount == 7u);  // dead-node command filtered!
+
+    // Frame 4: changing declarative `props.url` DOES navigate again.
+    CHECK(w.set_str(kWeb, NVE_TABLE_WEB_VIEW_DESC, NVE_TABLE_WEB_VIEW_URL,
+                    "https://example.com/prop-changed"));
+    CHECK([host submitNve2Frame:data_from_span(w.finish(4u))]);
+    CHECK([webView.nveLastRequestedUrl isEqualToString:@"https://example.com/prop-changed"]);
+    CHECK(webView.nveNavigationCount == 3u);
 
     // Replacing blur plugin recreates blur view while keeping video/web views intact.
     NSView *prevBlur = [host nativeViewForNodeId:kBlur];
@@ -366,11 +383,349 @@ void test_end_to_end_plugins_and_commands() {
 
 }  // namespace
 
+@interface TestRecordingEventHost : NveAppleComponentHost
+@property (nonatomic) NSUInteger dispatchedCount;
+@property (nonatomic) uint32_t lastEventId;
+@property (nonatomic) uint64_t lastTableKey;
+@property (nonatomic) uint32_t lastNodeId;
+@property (nonatomic) BOOL allOnMainThread;
+@end
+
+@implementation TestRecordingEventHost
+- (void)dispatchTableEvent:(uint32_t)eventId
+                  forTable:(uint64_t)tableKey
+                    nodeId:(uint32_t)nodeId
+                     flags:(uint32_t)flags
+                   payload:(nullable const uint32_t *)payloadWords
+              payloadCount:(NSUInteger)payloadCount
+                     bytes:(nullable NSData *)bytes {
+  (void)flags;
+  (void)payloadWords;
+  (void)payloadCount;
+  (void)bytes;
+  if (![NSThread isMainThread]) self.allOnMainThread = NO;
+  ++self.dispatchedCount;
+  self.lastEventId = eventId;
+  self.lastTableKey = tableKey;
+  self.lastNodeId = nodeId;
+}
+@end
+
+namespace {
+
+bool spin_main_runloop_until(NSTimeInterval timeoutSec, BOOL (^cond)(void)) {
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeoutSec];
+  while (!cond() && [deadline timeIntervalSinceNow] > 0.0) {
+    [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode
+                          beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+  }
+  return cond() == YES;
+}
+
+void drain_main_runloop(NSTimeInterval durationSec) {
+  NSDate *until = [NSDate dateWithTimeIntervalSinceNow:durationSec];
+  while ([until timeIntervalSinceNow] > 0.0) {
+    [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode
+                          beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+  }
+}
+
+void test_adversarial_urls_clamped_ms_and_webview_dealloc() {
+  using nve::video::apple::is_safe_apple_media_uri;
+  using nve::video::apple::seconds_to_clamped_ms;
+  using nve::webview::apple::is_safe_apple_webview_url;
+
+  // WebView allowed schemes (strict case-insensitive prefix / exact about:blank, leading spaces only).
+  CHECK(is_safe_apple_webview_url("https://example.com"));
+  CHECK(is_safe_apple_webview_url("HTTPS://Example.COM/path?q=1"));
+  CHECK(is_safe_apple_webview_url("  HtTp://example.com/a"));
+  CHECK(is_safe_apple_webview_url("about:blank"));
+  CHECK(is_safe_apple_webview_url("ABOUT:BLANK"));
+  CHECK(is_safe_apple_webview_url("  about:blank"));
+
+  // WebView rejected adversarial URLs.
+  CHECK(!is_safe_apple_webview_url(""));
+  CHECK(!is_safe_apple_webview_url("   "));
+  CHECK(!is_safe_apple_webview_url("ht tps://x"));
+  CHECK(!is_safe_apple_webview_url("https ://x"));
+  CHECK(!is_safe_apple_webview_url("about:blank\t"));
+  CHECK(!is_safe_apple_webview_url("about:blank "));
+  CHECK(!is_safe_apple_webview_url("about:srcdoc"));
+  CHECK(!is_safe_apple_webview_url("\thttps://example.com"));
+  CHECK(!is_safe_apple_webview_url("\nhttps://example.com"));
+  CHECK(!is_safe_apple_webview_url("https://example.com/\r\nX:1"));
+  CHECK(!is_safe_apple_webview_url("https://example.com/\x01"));
+  CHECK(!is_safe_apple_webview_url("https://example.com/\x1f"));
+  CHECK(!is_safe_apple_webview_url("https://example.com/\x7f"));
+  CHECK(!is_safe_apple_webview_url(std::string_view("https://a\0b", 11u)));
+  CHECK(!is_safe_apple_webview_url("javascript:alert(1)"));
+  CHECK(!is_safe_apple_webview_url("JAVASCRIPT:alert(1)"));
+  CHECK(!is_safe_apple_webview_url("data:text/html,hi"));
+  CHECK(!is_safe_apple_webview_url("file:///etc/passwd"));
+
+  // Video allowed & rejected schemes.
+  CHECK(is_safe_apple_media_uri("https://example.com/v.mp4"));
+  CHECK(is_safe_apple_media_uri("HTTPS://Example.COM/v.mp4"));
+  CHECK(is_safe_apple_media_uri("  http://example.com/v.mp4"));
+  CHECK(is_safe_apple_media_uri("file:///tmp/demo.mp4"));
+  CHECK(is_safe_apple_media_uri("  FILE:///tmp/demo.mp4"));
+  CHECK(!is_safe_apple_media_uri(""));
+  CHECK(!is_safe_apple_media_uri("   "));
+  CHECK(!is_safe_apple_media_uri("ht tps://x"));
+  CHECK(!is_safe_apple_media_uri("fi le:///tmp/demo.mp4"));
+  CHECK(!is_safe_apple_media_uri("\thttps://example.com/v.mp4"));
+  CHECK(!is_safe_apple_media_uri("https://example.com/v.mp4\r\n"));
+  CHECK(!is_safe_apple_media_uri("https://example.com/v.mp4\x7f"));
+  CHECK(!is_safe_apple_media_uri(std::string_view("https://a\0b", 11u)));
+  CHECK(!is_safe_apple_media_uri("about:blank"));
+  CHECK(!is_safe_apple_media_uri("javascript:alert(1)"));
+
+  // UBSan-safe CMTime seconds -> clamped u64 ms conversion.
+  CHECK(seconds_to_clamped_ms(std::numeric_limits<double>::quiet_NaN()) == 0u);
+  CHECK(seconds_to_clamped_ms(-std::numeric_limits<double>::infinity()) == 0u);
+  CHECK(seconds_to_clamped_ms(-5.0) == 0u);
+  CHECK(seconds_to_clamped_ms(-0.0) == 0u);
+  CHECK(seconds_to_clamped_ms(0.0) == 0u);
+  CHECK(seconds_to_clamped_ms(12.5) == 12500u);
+  CHECK(seconds_to_clamped_ms(1e16) == 10000000000000000000ull);
+  CHECK(seconds_to_clamped_ms(1e20) == std::numeric_limits<uint64_t>::max());
+  CHECK(seconds_to_clamped_ms(std::numeric_limits<double>::max()) ==
+        std::numeric_limits<uint64_t>::max());
+  CHECK(seconds_to_clamped_ms(std::numeric_limits<double>::infinity()) == 0u);
+
+  // Standalone WKWebView deallocation both without and with explicit `stopAndCleanup`.
+  __weak NveAppleWebView *weakNoStop = nil;
+  __weak NveAppleWebView *weakDoubleStop = nil;
+  @autoreleasepool {
+    NveAppleWebView *v1 = [NveAppleWebView makeDefaultWithFrame:NSMakeRect(0, 0, 100, 100)];
+    weakNoStop = v1;
+    NveAppleWebView *v2 = [NveAppleWebView makeDefaultWithFrame:NSMakeRect(0, 0, 100, 100)];
+    weakDoubleStop = v2;
+    [v2 stopAndCleanup];
+    [v2 stopAndCleanup];
+  }
+  CHECK(weakNoStop == nil);
+  CHECK(weakDoubleStop == nil);
+}
+
+void test_video_background_end_notification_and_autoplay_latch() {
+  // Part A: AVPlayerItemDidPlayToEndTimeNotification posted from a background thread must marshal
+  // onto the main thread and ignore stale AVPlayerItems (both detached and raced in-flight).
+  @autoreleasepool {
+    RCTNveMacComponentView *dummyRoot = [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+    TestRecordingEventHost *recorder =
+        [[TestRecordingEventHost alloc] initWithAdapter:(id<NveAppleComponentViewAdapter>)dummyRoot
+                                            errorDomain:@"dev.nve.test"];
+    CHECK(recorder != nil);
+    recorder.allOnMainThread = YES;
+
+    NveAppleVideoPlayerView *vid = [[NveAppleVideoPlayerView alloc] initWithFrame:NSMakeRect(0, 0, 320, 180)];
+    [vid configureEventHost:recorder nodeId:42u eventMask:NVE_VIDEO_PLAYER_EVENT_SET_ENDED];
+
+    nve::video::apple::VideoPlayerProps props{};
+    props.source_uri = "https://example.com/bg-a.mp4";
+    props.autoplay = true;
+    props.looping = false;
+    [vid applyVideoProps:props];
+    CHECK(vid.nveIsPlaying);
+    CHECK(vid.nvePlayCount == 1u);
+    AVPlayerItem *itemA = vid.nvePlayer.currentItem;
+    CHECK(itemA != nil);
+
+    // 1. Background-thread end notification for active itemA -> delivered on main thread.
+    dispatch_semaphore_t postedA = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      [[NSNotificationCenter defaultCenter] postNotificationName:AVPlayerItemDidPlayToEndTimeNotification
+                                                          object:itemA];
+      dispatch_semaphore_signal(postedA);
+    });
+    CHECK(dispatch_semaphore_wait(postedA, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0);
+    CHECK(spin_main_runloop_until(2.0, ^BOOL { return vid.nveEndedCount == 1u; }));
+    CHECK(recorder.allOnMainThread);
+    CHECK(recorder.dispatchedCount == 1u);
+    CHECK(recorder.lastEventId == 2u);
+    CHECK(recorder.lastTableKey == NVE_TABLE_VIDEO_PLAYER_KEY);
+    CHECK(recorder.lastNodeId == 42u);
+    CHECK(!vid.nveIsPlaying);
+
+    // 2. Switch to itemB, then post stale notification for detached itemA from background thread -> ignored.
+    props.source_uri = "https://example.com/bg-b.mp4";
+    [vid applyVideoProps:props];
+    CHECK(vid.nveIsPlaying);
+    CHECK(vid.nvePlayCount == 2u);
+    AVPlayerItem *itemB = vid.nvePlayer.currentItem;
+    CHECK(itemB != nil && itemB != itemA);
+
+    dispatch_semaphore_t postedStaleA = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      [[NSNotificationCenter defaultCenter] postNotificationName:AVPlayerItemDidPlayToEndTimeNotification
+                                                          object:itemA];
+      dispatch_semaphore_signal(postedStaleA);
+    });
+    CHECK(dispatch_semaphore_wait(postedStaleA, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0);
+    drain_main_runloop(0.05);
+    CHECK(vid.nveEndedCount == 1u);
+    CHECK(recorder.dispatchedCount == 1u);
+    CHECK(vid.nveIsPlaying);
+
+    // 3. In-flight race: background thread posts end for itemB (queuing main-queue block), then
+    // main thread swaps source to itemC BEFORE spinning the runloop -> stale block must be ignored!
+    dispatch_semaphore_t postedRaceB = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      [[NSNotificationCenter defaultCenter] postNotificationName:AVPlayerItemDidPlayToEndTimeNotification
+                                                          object:itemB];
+      dispatch_semaphore_signal(postedRaceB);
+    });
+    CHECK(dispatch_semaphore_wait(postedRaceB, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0);
+    props.source_uri = "https://example.com/bg-c.mp4";
+    [vid applyVideoProps:props];
+    CHECK(vid.nveIsPlaying);
+    drain_main_runloop(0.05);
+    CHECK(vid.nveEndedCount == 1u);
+    CHECK(recorder.dispatchedCount == 1u);
+    CHECK(vid.nveIsPlaying);
+
+    [vid stopAndCleanup];
+  }
+
+  // Part B: Autoplay latches per source — pausing or reaching end with looping=false stays paused
+  // across unrelated prop edits and forceResync, while URI change or autoplay NO->YES plays again.
+  @autoreleasepool {
+    constexpr uint32_t kRoot = 1u;
+    constexpr uint32_t kVid = 2u;
+    RCTNveMacComponentView *rootView = [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+    NveAppleComponentHost *host = rootView.nveHost;
+    [host updateSurfaceWidth:400.0f height:300.0f scaleFactor:1.0f];
+    [rootView registerTablePlugin:nve::video::apple::make_video_table_plugin()];
+
+    nve::host::Nve2Writer w;
+    w.create(kRoot);
+    w.create(kVid);
+    const std::array<uint32_t, 1> kids{kVid};
+    w.set_children(kRoot, kids);
+    set_box_size(w, kRoot, 400.0f, 300.0f);
+    set_box_size(w, kVid, 320.0f, 180.0f);
+    CHECK(w.set_str(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_SOURCE_URI,
+                    "https://example.com/ap1.mp4"));
+    CHECK(w.set_bool(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_AUTOPLAY, true));
+    CHECK(w.set_bool(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_LOOPING, false));
+    CHECK(w.set_bool(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_MUTED, false));
+    CHECK([host submitNve2Frame:data_from_span(w.finish(1u))]);
+
+    NveAppleVideoPlayerView *vid = (NveAppleVideoPlayerView *)[host nativeViewForNodeId:kVid];
+    CHECK([vid isKindOfClass:[NveAppleVideoPlayerView class]]);
+    CHECK(vid.nveIsPlaying && vid.nvePlayCount == 1u);
+
+    // Pause command -> stays paused across unrelated prop update + forceResync.
+    w.command(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, 2u, {});
+    CHECK([host submitNve2Frame:data_from_span(w.finish(2u))]);
+    CHECK(!vid.nveIsPlaying && vid.nvePauseCount == 1u && vid.nvePlayCount == 1u);
+
+    CHECK(w.set_bool(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_MUTED, true));
+    CHECK([host submitNve2Frame:data_from_span(w.finish(3u))]);
+    [host forceResync];
+    CHECK(!vid.nveIsPlaying && vid.nvePlayCount == 1u);
+
+    // Play then reach end (looping=false) -> stays paused across unrelated prop update + forceResync.
+    w.command(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, 1u, {});
+    CHECK([host submitNve2Frame:data_from_span(w.finish(4u))]);
+    CHECK(vid.nveIsPlaying && vid.nvePlayCount == 2u);
+
+    [[NSNotificationCenter defaultCenter] postNotificationName:AVPlayerItemDidPlayToEndTimeNotification
+                                                        object:vid.nvePlayer.currentItem];
+    CHECK(!vid.nveIsPlaying && vid.nveEndedCount == 1u);
+
+    CHECK(w.set_bool(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_CONTROLS, false));
+    CHECK([host submitNve2Frame:data_from_span(w.finish(5u))]);
+    [host forceResync];
+    CHECK(!vid.nveIsPlaying && vid.nvePlayCount == 2u);
+
+    // Changing URI while autoplay=true autoplays the new source.
+    CHECK(w.set_str(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_SOURCE_URI,
+                    "https://example.com/ap2.mp4"));
+    CHECK([host submitNve2Frame:data_from_span(w.finish(6u))]);
+    CHECK(vid.nveIsPlaying && vid.nvePlayCount == 3u);
+
+    // Pause, toggle autoplay YES->NO then NO->YES on same URI -> autoplays again.
+    w.command(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, 2u, {});
+    CHECK([host submitNve2Frame:data_from_span(w.finish(7u))]);
+    CHECK(!vid.nveIsPlaying && vid.nvePlayCount == 3u);
+
+    CHECK(w.set_bool(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_AUTOPLAY, false));
+    CHECK([host submitNve2Frame:data_from_span(w.finish(8u))]);
+    CHECK(!vid.nveIsPlaying && vid.nvePlayCount == 3u);
+
+    CHECK(w.set_bool(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_AUTOPLAY, true));
+    CHECK([host submitNve2Frame:data_from_span(w.finish(9u))]);
+    CHECK(vid.nveIsPlaying && vid.nvePlayCount == 4u);
+  }
+}
+
+class ReentrantTriggerPlugin final : public nve::apple::TablePlugin {
+ public:
+  explicit ReentrantTriggerPlugin(std::atomic<uint32_t> *triggers) : triggers_(triggers) {}
+  uint64_t table_key() const noexcept override { return NVE_TABLE_BLUR_SURFACE_KEY; }
+  void bind(const nve::host::SceneReader &scene) noexcept override {
+    table_.bind(scene, NVE_TABLE_BLUR_SURFACE_DESC);
+  }
+  bool matches(uint32_t node_index) const noexcept override { return table_.has(node_index); }
+  NvePlatformView *_Nullable create_view(const nve::apple::TablePluginContext &ctx) override {
+    (void)ctx;
+    return [[NSView alloc] initWithFrame:CGRectZero];
+  }
+  void update_view(NvePlatformView *_Nonnull view, const nve::apple::TablePluginContext &ctx) override {
+    (void)view;
+    if (triggers_->fetch_add(1u) == 0u && ctx.host != nil) {
+      // Both calls happen while `_reconciling == YES` and must defer cleanly to the next turn.
+      [ctx.host forceResync];
+      [ctx.host registerTablePlugin:nve::blur::apple::make_blur_table_plugin()];
+    }
+  }
+
+ private:
+  std::atomic<uint32_t> *triggers_;
+  nve::host::BoundTable table_;
+};
+
+void test_reentrant_resync_and_plugin_registration() {
+  @autoreleasepool {
+    constexpr uint32_t kRoot = 1u;
+    constexpr uint32_t kBlur = 2u;
+    std::atomic<uint32_t> triggers{0u};
+    RCTNveMacComponentView *rootView = [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+    NveAppleComponentHost *host = rootView.nveHost;
+    [host updateSurfaceWidth:300.0f height:200.0f scaleFactor:1.0f];
+    [rootView registerTablePlugin:std::make_shared<ReentrantTriggerPlugin>(&triggers)];
+
+    nve::host::Nve2Writer w;
+    w.create(kRoot);
+    w.create(kBlur);
+    const std::array<uint32_t, 1> kids{kBlur};
+    w.set_children(kRoot, kids);
+    set_box_size(w, kRoot, 300.0f, 200.0f);
+    set_box_size(w, kBlur, 120.0f, 80.0f);
+    CHECK(w.set(kBlur, NVE_TABLE_BLUR_SURFACE_DESC, NVE_TABLE_BLUR_SURFACE_MATERIAL, NVE_BLUR_MATERIAL_THIN));
+    CHECK([host submitNve2Frame:data_from_span(w.finish(1u))]);
+    CHECK(triggers.load() == 1u);
+    CHECK(![[host nativeViewForNodeId:kBlur] isKindOfClass:[NveAppleBlurSurfaceView class]]);
+
+    // Pumping the main runloop runs the deferred plugin replacement + resync cleanly.
+    CHECK(spin_main_runloop_until(2.0, ^BOOL {
+      return [[host nativeViewForNodeId:kBlur] isKindOfClass:[NveAppleBlurSurfaceView class]];
+    }));
+  }
+}
+
+}  // namespace
+
 int main() {
   @autoreleasepool {
     // Ensure AppKit is initialized for NSVisualEffectView / WKWebView offscreen creation.
     (void)[NSApplication sharedApplication];
     test_end_to_end_plugins_and_commands();
+    test_adversarial_urls_clamped_ms_and_webview_dealloc();
+    test_video_background_end_notification_and_autoplay_latch();
+    test_reentrant_resync_and_plugin_registration();
     std::puts("nve_macos_native_views_test: ALL PASSED");
   }
   return 0;

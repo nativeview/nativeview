@@ -105,10 +105,7 @@ target_link_libraries(nve_macos_window_manager_test PRIVATE nve_macos_shell_lib)
 add_test(NAME macos_window_manager_test COMMAND nve_macos_window_manager_test)
 
 add_executable(nve_macos_native_views_test tests/macos_native_views_test.mm)
-target_compile_options(nve_macos_native_views_test PRIVATE
-  -fobjc-arc -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all
-)
-target_link_options(nve_macos_native_views_test PRIVATE -fsanitize=address,undefined)
+target_compile_options(nve_macos_native_views_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nve_macos_native_views_test PRIVATE
   nve_macos_shell_lib
   nve::blur_apple
@@ -117,3 +114,16 @@ target_link_libraries(nve_macos_native_views_test PRIVATE
   nve::camera_apple
 )
 add_test(NAME macos_native_views_test COMMAND nve_macos_native_views_test)
+
+nve_host_sanitize(
+  nve_macos_shell_lib
+  nve_blur_apple
+  nve_video_apple
+  nve_webview_apple
+  nve_camera_apple
+  nve_macos_shell
+  nve_macos_shell_test
+  nve_macos_parity_test
+  nve_macos_window_manager_test
+  nve_macos_native_views_test
+)

@@ -10,11 +10,9 @@
 
 #include <algorithm>
 #include <bit>
-#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <limits>
-#include <string>
 
 namespace nve::video::apple {
 
@@ -29,31 +27,25 @@ constexpr uint32_t kVideoEventError = 3u;
 
 void *kVideoItemStatusKvoContext = &kVideoItemStatusKvoContext;
 
-std::string normalize_url_for_scheme_check(std::string_view url) {
-  std::string norm;
-  norm.reserve(url.size());
-  for (char ch : url) {
-    const unsigned char u = static_cast<unsigned char>(ch);
-    if (u <= 0x20u || u == 0x7Fu) continue;
-    norm.push_back(static_cast<char>(std::tolower(u)));
-  }
-  return norm;
-}
-
-NSString *_Nonnull nsstring_from_sv(std::string_view sv) {
-  if (sv.empty()) return @"";
-  NSString *str = [[NSString alloc] initWithBytes:sv.data()
-                                           length:sv.size()
-                                         encoding:NSUTF8StringEncoding];
-  return str ?: @"";
-}
-
 }  // namespace
 
 bool is_safe_apple_media_uri(std::string_view uri) noexcept {
-  const std::string norm = normalize_url_for_scheme_check(uri);
-  if (norm.empty()) return false;
-  return norm.starts_with("https://") || norm.starts_with("http://") || norm.starts_with("file://");
+  const std::string_view trimmed = nve::apple::trim_leading_ascii_spaces(uri);
+  if (trimmed.empty() || nve::apple::has_ascii_control_char(trimmed)) return false;
+  return nve::apple::starts_with_ascii_ci(trimmed, "https://") ||
+         nve::apple::starts_with_ascii_ci(trimmed, "http://") ||
+         nve::apple::starts_with_ascii_ci(trimmed, "file://");
+}
+
+uint64_t seconds_to_clamped_ms(double sec) noexcept {
+  if (!std::isfinite(sec) || sec <= 0.0) return 0u;
+  const double ms = sec * 1000.0;
+  // Largest IEEE-754 binary64 value strictly below 2^64 is 2^64 - 2048 (0x1.fffffffffffffp+63).
+  constexpr double kMaxUint64AsDouble = 18446744073709549568.0;
+  if (!std::isfinite(ms) || ms >= kMaxUint64AsDouble) {
+    return std::numeric_limits<uint64_t>::max();
+  }
+  return static_cast<uint64_t>(ms);
 }
 
 std::optional<VideoPlayerCommand> decode_video_command(uint32_t op,
@@ -110,6 +102,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readwrite) NSUInteger nvePauseCount;
 @property (nonatomic, readwrite) NSUInteger nveSeekCount;
 @property (nonatomic, readwrite) NSUInteger nveVolumeChangeCount;
+@property (nonatomic, readwrite) NSUInteger nveEndedCount;
 @end
 
 @implementation NveAppleVideoPlayerView {
@@ -117,6 +110,7 @@ NS_ASSUME_NONNULL_BEGIN
   uint32_t _nodeId;
   AVPlayerItem *_Nullable _observedItem;
   id _Nullable _timeObserver;
+  BOOL _autoplayedCurrentSource;
 }
 
 #if !TARGET_OS_OSX
@@ -197,15 +191,11 @@ NS_ASSUME_NONNULL_BEGIN
                                                           if (strongSelf == nil) return;
                                                           const double posSec = CMTIME_IS_NUMERIC(time) ? CMTimeGetSeconds(time) : 0.0;
                                                           const uint64_t posMs =
-                                                              (std::isfinite(posSec) && posSec > 0.0)
-                                                                  ? static_cast<uint64_t>(posSec * 1000.0)
-                                                                  : 0u;
+                                                              nve::video::apple::seconds_to_clamped_ms(posSec);
                                                           CMTime dur = strongSelf->_nvePlayer.currentItem.duration;
                                                           const double durSec = CMTIME_IS_NUMERIC(dur) ? CMTimeGetSeconds(dur) : 0.0;
                                                           const uint64_t durMs =
-                                                              (std::isfinite(durSec) && durSec > 0.0)
-                                                                  ? static_cast<uint64_t>(durSec * 1000.0)
-                                                                  : 0u;
+                                                              nve::video::apple::seconds_to_clamped_ms(durSec);
                                                           strongSelf->_nvePositionMs = posMs;
                                                           const uint32_t words[4] = {
                                                               static_cast<uint32_t>(posMs & 0xFFFFFFFFu),
@@ -243,7 +233,7 @@ NS_ASSUME_NONNULL_BEGIN
   _observedItem = item;
   [item addObserver:self
          forKeyPath:@"status"
-            options:NSKeyValueObservingOptionNew
+            options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionInitial
             context:nve::video::apple::kVideoItemStatusKvoContext];
   [[NSNotificationCenter defaultCenter] addObserver:self
                                            selector:@selector(_handleItemDidReachEnd:)
@@ -296,19 +286,32 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 - (void)_handleItemDidReachEnd:(NSNotification *)note {
-  if (note.object != _nvePlayer.currentItem) return;
-  [self _emitEvent:nve::video::apple::kVideoEventEnded
-           maskBit:NVE_VIDEO_PLAYER_EVENT_SET_ENDED
-             flags:0u
-           payload:nullptr
-      payloadCount:0u
-             bytes:nil];
-  if (!_nveLooping) {
-    _nveIsPlaying = NO;
-    return;
+  if (![note.object isKindOfClass:[AVPlayerItem class]]) return;
+  AVPlayerItem *item = (AVPlayerItem *)note.object;
+  auto handleOnMain = ^(NveAppleVideoPlayerView *strongSelf) {
+    if (strongSelf == nil || strongSelf->_observedItem != item) return;
+    ++strongSelf->_nveEndedCount;
+    [strongSelf _emitEvent:nve::video::apple::kVideoEventEnded
+                   maskBit:NVE_VIDEO_PLAYER_EVENT_SET_ENDED
+                     flags:0u
+                   payload:nullptr
+              payloadCount:0u
+                     bytes:nil];
+    if (!strongSelf->_nveLooping) {
+      strongSelf->_nveIsPlaying = NO;
+      return;
+    }
+    [strongSelf->_nvePlayer seekToTime:kCMTimeZero];
+    [strongSelf->_nvePlayer play];
+  };
+  if ([NSThread isMainThread]) {
+    handleOnMain(self);
+  } else {
+    __weak NveAppleVideoPlayerView *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      handleOnMain(weakSelf);
+    });
   }
-  [_nvePlayer seekToTime:kCMTimeZero];
-  [_nvePlayer play];
 }
 
 - (void)configureEventHost:(nullable NveAppleComponentHost *)host
@@ -321,29 +324,45 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 - (void)applyVideoProps:(const nve::video::apple::VideoPlayerProps &)props {
-  NSString *nextUri = nve::video::apple::nsstring_from_sv(props.source_uri);
+  const BOOL prevAutoplay = _nveAutoplay;
+  const std::string_view trimmedUri = nve::apple::trim_leading_ascii_spaces(props.source_uri);
+  NSString *nextUri = nve::apple::nsstring_from_sv(trimmedUri);
   const BOOL uriChanged = (_nveSourceUri == nil || ![_nveSourceUri isEqualToString:nextUri]);
-  if (uriChanged && nve::video::apple::is_safe_apple_media_uri(props.source_uri)) {
+  if (uriChanged && nve::video::apple::is_safe_apple_media_uri(trimmedUri)) {
     NSURL *url = [NSURL URLWithString:nextUri];
-    if (url != nil) {
+    NSString *scheme = url.scheme;
+    const BOOL schemeOk =
+        (url != nil && scheme != nil &&
+         ([scheme caseInsensitiveCompare:@"https"] == NSOrderedSame ||
+          [scheme caseInsensitiveCompare:@"http"] == NSOrderedSame ||
+          [scheme caseInsensitiveCompare:@"file"] == NSOrderedSame));
+    if (schemeOk) {
       [self _detachObservedItem];
       _nveSourceUri = [nextUri copy];
+      _autoplayedCurrentSource = NO;
+      _nveIsPlaying = NO;
       AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
-      [_nvePlayer replaceCurrentItemWithPlayerItem:item];
       [self _attachObservedItem:item];
+      [_nvePlayer replaceCurrentItemWithPlayerItem:item];
     }
   }
   _nveAutoplay = props.autoplay ? YES : NO;
+  if (!prevAutoplay && _nveAutoplay) {
+    _autoplayedCurrentSource = NO;
+  }
   _nveMuted = props.muted ? YES : NO;
   _nveLooping = props.looping ? YES : NO;
   _nveControls = props.controls ? YES : NO;
   _nvePlayer.muted = _nveMuted;
   _nvePlayer.actionAtItemEnd =
       _nveLooping ? AVPlayerActionAtItemEndNone : AVPlayerActionAtItemEndPause;
-  if (_nveAutoplay && _nveSourceUri.length > 0 && !_nveIsPlaying) {
-    _nveIsPlaying = YES;
-    ++_nvePlayCount;
-    [_nvePlayer play];
+  if (_nveAutoplay && !_autoplayedCurrentSource && _nveSourceUri.length > 0) {
+    _autoplayedCurrentSource = YES;
+    if (!_nveIsPlaying) {
+      _nveIsPlaying = YES;
+      ++_nvePlayCount;
+      [_nvePlayer play];
+    }
   }
 }
 
@@ -390,6 +409,7 @@ NS_ASSUME_NONNULL_BEGIN
   _nodeId = 0u;
   _nveEventMask = 0u;
   _nveIsPlaying = NO;
+  _autoplayedCurrentSource = NO;
   [_nvePlayer pause];
   [_nvePlayer replaceCurrentItemWithPlayerItem:nil];
   _nvePlayerLayer.player = nil;

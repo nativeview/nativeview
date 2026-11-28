@@ -433,15 +433,23 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
 - (void)clearNativeNodeViews { [_reconciler clearNativeNodeViews]; }
 
 - (void)forceResync {
+  if (_reconciling) {
+    [self _deferToNextTurn:^(NveAppleComponentHost *host) { [host forceResync]; }];
+    return;
+  }
   [_reconciler forceResync];
-  if (!_reconciling && _reconciler.mountedViewCount > 0u) {
+  if (_reconciler.mountedViewCount > 0u) {
     [self syncNativeViewsFromHost];
   }
 }
 
 - (void)registerTablePlugin:(std::shared_ptr<nve::apple::TablePlugin>)plugin {
+  if (_reconciling) {
+    [self _deferToNextTurn:^(NveAppleComponentHost *host) { [host registerTablePlugin:plugin]; }];
+    return;
+  }
   [_reconciler registerTablePlugin:std::move(plugin)];
-  if (!_reconciling && _reconciler.mountedViewCount > 0u) {
+  if (_reconciler.mountedViewCount > 0u) {
     [self syncNativeViewsFromHost];
   }
 }
