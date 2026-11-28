@@ -11,6 +11,8 @@
 
 mod bin_emitter;
 mod client_emitter;
+mod direct_emitter;
+mod direct_codec;
 
 use std::collections::BTreeSet;
 
@@ -18,9 +20,10 @@ use crate::error::CodegenError;
 use crate::naming::{escape_ts_single_quoted, to_camel_case, to_pascal_case, to_snake_case};
 use crate::schema::export::GeneratedFile;
 use crate::schema::hybrid::{
-    HybridEnumSpec, HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridStructSpec,
-    HybridType, HybridViewSpec, NVE_HYBRID_ABI_VERSION,
+    HybridBinding, HybridEnumSpec, HybridFileSpec, HybridMethodSpec, HybridModuleSpec,
+    HybridStructSpec, HybridType, HybridViewSpec, NVE_HYBRID_ABI_VERSION,
 };
+use crate::targets::direct_model::spec_has_direct_modules;
 use crate::writer::CodeWriter;
 use client_emitter::{emit_ts_enum, emit_ts_module, emit_ts_struct, emit_ts_view};
 
@@ -75,12 +78,13 @@ pub fn generate_hybrid_ts(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, C
     );
     writeln!(body);
 
+    let has_direct = spec_has_direct_modules(spec);
     for e in &spec.enums {
-        emit_ts_enum(&mut body, &mut imports, e);
+        emit_ts_enum(&mut body, &mut imports, e, has_direct);
     }
 
     for s in spec.structs_topological() {
-        emit_ts_struct(&mut body, &mut imports, s);
+        emit_ts_struct(&mut body, &mut imports, s, spec, has_direct);
     }
 
     for m in &spec.modules {

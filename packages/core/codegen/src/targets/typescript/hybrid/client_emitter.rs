@@ -3,9 +3,16 @@ use crate::writer::CodeWriter;
 use super::bin_emitter::{
     emit_ts_bin_read, emit_ts_bin_write, ts_method_sig, ts_param_ident, ts_type,
 };
+use super::direct_emitter::emit_ts_direct_module;
+use super::direct_codec::{emit_ts_wire_read, emit_ts_wire_write};
 use super::*;
 
-pub(super) fn emit_ts_enum(out: &mut CodeWriter, imports: &mut TsImports, e: &HybridEnumSpec) {
+pub(super) fn emit_ts_enum(
+    out: &mut CodeWriter,
+    imports: &mut TsImports,
+    e: &HybridEnumSpec,
+    emit_wire: bool,
+) {
     imports.ty("BinReader");
 
     writeln!(out, "export const {} = {{", e.name);
@@ -20,8 +27,13 @@ pub(super) fn emit_ts_enum(out: &mut CodeWriter, imports: &mut TsImports, e: &Hy
     );
     writeln!(out);
 
+    let (lo, hi) = if e.repr_str() == "i32" {
+        ("-2147483648", "2147483647")
+    } else {
+        ("0", "0xffff_ffff")
+    };
     writeln!(out, "export function decode{}(r: BinReader): {} {{", e.name, e.name);
-    writeln!(out, "  const raw = _nve.readIntInRange(r, 0, 0xffff_ffff);");
+    writeln!(out, "  const raw = _nve.readIntInRange(r, {lo}, {hi});");
     writeln!(out, "  switch (raw) {{");
     for v in &e.variants {
         writeln!(out, "    case {}:", v.value);
@@ -36,9 +48,41 @@ pub(super) fn emit_ts_enum(out: &mut CodeWriter, imports: &mut TsImports, e: &Hy
     writeln!(out, "  }}");
     writeln!(out, "}}");
     writeln!(out);
+
+    if emit_wire {
+        imports.ty("WireReader");
+        let read_fn = match e.repr_str() {
+            "u8" => "readU8",
+            "u16" => "readU16",
+            "i32" => "readI32",
+            _ => "readU32",
+        };
+        writeln!(out, "export function decode{}Wire(r: WireReader): {} {{", e.name, e.name);
+        writeln!(out, "  const raw = r.{read_fn}();");
+        writeln!(out, "  switch (raw) {{");
+        for v in &e.variants {
+            writeln!(out, "    case {}:", v.value);
+        }
+        writeln!(out, "      return raw;");
+        writeln!(out, "    default:");
+        writeln!(
+            out,
+            "      throw new _nve.WireCodecError('invalidEnum', `invalid {} discriminant ${{raw}}`);",
+            e.name
+        );
+        writeln!(out, "  }}");
+        writeln!(out, "}}");
+        writeln!(out);
+    }
 }
 
-pub(super) fn emit_ts_struct(out: &mut CodeWriter, imports: &mut TsImports, s: &HybridStructSpec) {
+pub(super) fn emit_ts_struct(
+    out: &mut CodeWriter,
+    imports: &mut TsImports,
+    s: &HybridStructSpec,
+    spec: &HybridFileSpec,
+    emit_wire: bool,
+) {
     imports.ty("BinWriter");
     imports.ty("BinReader");
 
@@ -110,6 +154,44 @@ pub(super) fn emit_ts_struct(out: &mut CodeWriter, imports: &mut TsImports, s: &
     writeln!(out, "  }};");
     writeln!(out, "}}");
     writeln!(out);
+
+    if emit_wire {
+        imports.ty("WireWriter");
+        imports.ty("WireReader");
+        let v_arg = if s.fields.is_empty() { "_value" } else { "value" };
+        let w_arg = if s.fields.is_empty() { "_w" } else { "w" };
+        let r_arg = if s.fields.is_empty() { "_r" } else { "r" };
+        writeln!(
+            out,
+            "export function encode{}Wire({w_arg}: WireWriter, {v_arg}: {}): void {{",
+            s.name, s.name
+        );
+        for f in &s.fields {
+            let fname = to_camel_case(&f.name);
+            emit_ts_wire_write(out, "  ", "w", &format!("value.{fname}"), &f.ty, spec);
+        }
+        writeln!(out, "}}");
+        writeln!(out);
+
+        writeln!(
+            out,
+            "export function decode{}Wire({r_arg}: WireReader): {} {{",
+            s.name, s.name
+        );
+        for f in &s.fields {
+            let fname = to_camel_case(&f.name);
+            writeln!(out, "  let _wf_{fname}!: {};", ts_type(&f.ty, imports));
+            emit_ts_wire_read(out, imports, "  ", "r", &format!("_wf_{fname}"), &f.ty, spec);
+        }
+        writeln!(out, "  return {{");
+        for f in &s.fields {
+            let fname = to_camel_case(&f.name);
+            writeln!(out, "    {fname}: _wf_{fname},");
+        }
+        writeln!(out, "  }};");
+        writeln!(out, "}}");
+        writeln!(out);
+    }
 }
 
 pub(super) fn emit_ts_module(
@@ -118,6 +200,10 @@ pub(super) fn emit_ts_module(
     m: &HybridModuleSpec,
     spec: &HybridFileSpec,
 ) {
+    if m.binding == HybridBinding::Direct {
+        emit_ts_direct_module(out, imports, m, spec);
+        return;
+    }
     let pascal = to_pascal_case(&m.name);
     let upper = to_snake_case(&m.name).to_ascii_uppercase();
     let snake = to_snake_case(&m.name);

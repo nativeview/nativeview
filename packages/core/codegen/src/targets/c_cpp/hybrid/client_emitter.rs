@@ -1,13 +1,17 @@
 use crate::writer::CodeWriter;
 
 use super::bin_emitter::{emit_cpp_bin_read, emit_cpp_bin_write, emit_cpp_struct_codec};
+use super::direct_cpp_emitter::emit_cpp_direct_module;
+use super::direct_codec::emit_cpp_struct_wire_methods;
 use super::type_helpers::*;
 use super::*;
 
 pub(super) fn emit_cpp_enum(out: &mut CodeWriter, e: &HybridEnumSpec) {
-    writeln!(out, "enum class {} : uint32_t {{", e.name);
+    let c_repr = enum_repr_c_type(e.repr_str());
+    let suffix = if e.repr_str() == "i32" { "" } else { "u" };
+    writeln!(out, "enum class {} : {c_repr} {{", e.name);
     for v in &e.variants {
-        writeln!(out, "  {} = {}u,", v.name, v.value);
+        writeln!(out, "  {} = {}{suffix},", v.name, v.value);
     }
     writeln!(out, "}};");
     writeln!(out);
@@ -53,12 +57,19 @@ pub(super) fn emit_cpp_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec: 
         writeln!(out);
     }
 
+    if spec_has_direct_modules(spec) {
+        emit_cpp_struct_wire_methods(out, s, spec);
+    }
     emit_cpp_struct_codec(out, s);
     writeln!(out, "}};");
     writeln!(out);
 }
 
 pub(super) fn emit_cpp_module(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec) {
+    if m.binding == HybridBinding::Direct {
+        emit_cpp_direct_module(out, m, spec);
+        return;
+    }
     let pascal = to_pascal_case(&m.name);
     let upper = to_snake_case(&m.name).to_ascii_uppercase();
 

@@ -119,7 +119,10 @@ fn c_headers_carry_their_schema_hashes_and_no_hand_written_layout_cases() {
         "#define NVE_TABLE_CUSTOM 0x{:016X}ULL",
         nve_abi::NVE_TABLE_CUSTOM.0
     )));
-    assert!(!h.contains("NveDirectEvent"));
+    assert!(!h.contains("struct NveDirectEvent {"));
+    assert!(h.contains("NveDirectOpsHeader"));
+    assert!(h.contains("NveDirectEventSink"));
+    assert!(h.contains("NveDirectHostEnv"));
     // `NveValue` has no explicit alignment: i386 differs from other 32-bit targets.
     assert!(h.contains("sizeof(NveValue) == (sizeof(void*) == 8u ? 24u : (NVE_ABI_U64_FIELD_ALIGN == 8u ? 16u : 12u))"));
     assert!(h.contains("offsetof(NveTableView, row_index_pages) == (sizeof(void*) == 8u ? 64u : 48u)"));

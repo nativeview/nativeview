@@ -133,8 +133,8 @@ pub(super) fn emit_cpp_abi_copy(
     depth: usize,
 ) {
     match (ty, dir) {
-        (HybridType::Enum(_), AbiDirection::ToAbi) => {
-            writeln!(out, "{indent}{dst} = static_cast<uint32_t>({src});");
+        (HybridType::Enum(e), AbiDirection::ToAbi) => {
+            writeln!(out, "{indent}{dst} = static_cast<NveHybrid{e}>({src});");
         }
         (HybridType::Enum(e), AbiDirection::FromAbi) => {
             writeln!(out, "{indent}{dst} = static_cast<{e}>({src});");

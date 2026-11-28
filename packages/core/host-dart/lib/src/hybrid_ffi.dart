@@ -9,6 +9,7 @@ import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
 import 'bin_codec.dart';
+import 'direct_hybrid.dart';
 import 'generated/nve_abi_ffi.generated.dart';
 import 'hybrid_runtime.dart';
 import 'key64.dart';
@@ -384,4 +385,47 @@ T hybridDecodeOwned<T>(
       freeBytes(raw);
     }
   }
+}
+
+/// Synchronous `NveBytesSink` collector backed by `NativeCallable.isolateLocal`.
+///
+/// Always release via [close] in a `finally` block so the native trampoline never leaks.
+final class DirectBytesSink {
+  bool _called = false;
+  bool _violated = false;
+  Uint8List _bytes = Uint8List(0);
+  late final ffi.NativeCallable<NveBytesSinkNative> _callable =
+      ffi.NativeCallable<NveBytesSinkNative>.isolateLocal(_onBytes);
+
+  ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>> get nativeFunction =>
+      _callable.nativeFunction;
+
+  bool get called => _called;
+  bool get violated => _violated;
+  Uint8List get bytes => _bytes;
+
+  void _onBytes(ffi.Pointer<ffi.Void> _, ffi.Pointer<ffi.Uint8> ptr, int len) {
+    if (_called) {
+      _violated = true;
+      return;
+    }
+    _called = true;
+    if (len < 0 || len > 0xFFFFFFFF || (len > 0 && ptr == ffi.nullptr)) {
+      _violated = true;
+      return;
+    }
+    _bytes = len == 0 ? Uint8List(0) : Uint8List.fromList(ptr.asTypedList(len));
+  }
+
+  String takeString() {
+    if (_bytes.isEmpty) {
+      return '';
+    }
+    if (!isValidUtf8(_bytes)) {
+      throw const DirectException(-11, 'peer returned invalid UTF-8');
+    }
+    return decodeUtf8PreserveBom(_bytes);
+  }
+
+  void close() => _callable.close();
 }

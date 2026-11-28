@@ -7,11 +7,19 @@ use super::codec_emitter::{
     emit_swift_bin_read, emit_swift_bin_write, emit_swift_nve_value, swift_default_value,
     swift_type,
 };
+use super::direct_emitter::emit_swift_direct_module;
+use super::direct_codec::emit_swift_struct_wire_methods;
 use super::methods_emitter::{emit_swift_client_method, swift_method_sig};
 use super::*;
 
 pub(super) fn emit_swift_enum(out: &mut CodeWriter, e: &HybridEnumSpec) {
-    writeln!(out, "public enum {}: UInt32, HybridEnum {{", e.name);
+    let raw = enum_repr_swift_type(e.repr_str());
+    let conform = if raw == "UInt32" {
+        "HybridEnum"
+    } else {
+        "HybridRawEnum"
+    };
+    writeln!(out, "public enum {}: {raw}, {conform} {{", e.name);
     for v in &e.variants {
         let vname = swift_ident(&v.name);
         writeln!(out, "    case {vname} = {}", v.value);
@@ -21,7 +29,12 @@ pub(super) fn emit_swift_enum(out: &mut CodeWriter, e: &HybridEnumSpec) {
 }
 
 pub(super) fn emit_swift_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec: &HybridFileSpec) {
-    writeln!(out, "public struct {}: Equatable {{", s.name);
+    let sendable = if spec_has_direct_modules(spec) {
+        ", Sendable"
+    } else {
+        ""
+    };
+    writeln!(out, "public struct {}: Equatable{sendable} {{", s.name);
     for f in &s.fields {
         let fname = swift_ident(&f.name);
         writeln!(out, "    public var {fname}: {}", swift_type(&f.ty));
@@ -85,7 +98,14 @@ pub(super) fn emit_swift_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec
             let field = swift_member(&c_field_ident(&f.name));
             let label = swift_label(&f.name);
             match &f.ty {
-                HybridType::Enum(e) => write!(out, "{label}: try {e}.decode(raw.{field})"),
+                HybridType::Enum(e) => {
+                    let decode = if spec.find_enum(e).is_none_or(|en| en.repr_str() == "u32") {
+                        "decode"
+                    } else {
+                        "decodeRaw"
+                    };
+                    write!(out, "{label}: try {e}.{decode}(raw.{field})");
+                }
                 HybridType::Struct(st) => {
                     write!(out, "{label}: try {st}.fromAbi(raw.{field})")
                 }
@@ -135,6 +155,9 @@ pub(super) fn emit_swift_struct(out: &mut CodeWriter, s: &HybridStructSpec, spec
     writeln!(out, "        }}");
     writeln!(out, "        return _nveOut");
     writeln!(out, "    }}");
+    if spec_has_direct_modules(spec) {
+        emit_swift_struct_wire_methods(out, s, spec);
+    }
     writeln!(out, "}}");
     writeln!(out);
 }
@@ -209,6 +232,10 @@ fn swift_fixed_from_abi(src: &str, ty: &HybridType) -> String {
 }
 
 pub(super) fn emit_swift_module(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec) {
+    if m.binding == HybridBinding::Direct {
+        emit_swift_direct_module(out, m, spec);
+        return;
+    }
     let pascal = to_pascal_case(&m.name);
     writeln!(out, "public protocol Hybrid{pascal}Spec: AnyObject {{");
     for method in &m.methods {

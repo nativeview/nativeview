@@ -12,9 +12,13 @@
 //! releasing owned buffers through the peer's `free_bytes`.
 
 mod codec_emitter;
+mod direct_emitter;
+mod direct_host;
+mod direct_codec;
 mod methods_emitter;
 mod types_emitter;
 
+use crate::targets::direct_model::{enum_repr_swift_type, spec_has_direct_modules};
 use crate::writer::CodeWriter;
 use types_emitter::{emit_swift_enum, emit_swift_module, emit_swift_struct, emit_swift_view};
 
@@ -24,8 +28,9 @@ use crate::naming::{
 };
 use crate::schema::export::GeneratedFile;
 use crate::schema::hybrid::{
-    HybridDefaultValue, HybridEnumSpec, HybridFileSpec, HybridMethodSpec, HybridModuleSpec,
-    HybridStructSpec, HybridType, HybridViewSpec, NVE_HYBRID_ABI_VERSION, DefaultLiteral,
+    DefaultLiteral, HybridBinding, HybridDefaultValue, HybridEnumSpec, HybridFileSpec,
+    HybridMethodSpec, HybridModuleSpec, HybridStructSpec, HybridType, HybridViewSpec,
+    NVE_HYBRID_ABI_VERSION,
 };
 
 /// `name` after `.`: Swift reserves `init`, `self`, `Self`, `Type`, and `Protocol` there, so C field

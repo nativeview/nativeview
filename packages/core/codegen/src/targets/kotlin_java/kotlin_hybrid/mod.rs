@@ -10,11 +10,15 @@
 //!    results, reusing the static `nve::host` C++ runtime (`nve/host/jni.hpp`).
 
 mod client_emitter;
+mod direct_jni_emitter;
+mod direct_kt_emitter;
+mod direct_codec;
 mod jni_emitter;
 mod type_helpers;
 
 use type_helpers::{check_kotlin_supported, kotlin_long_literal};
 
+use crate::targets::direct_model::spec_has_direct_modules;
 use crate::writer::CodeWriter;
 use client_emitter::{emit_kotlin_enum, emit_kotlin_module, emit_kotlin_struct, emit_kotlin_view};
 use jni_emitter::emit_jni_cpp;
@@ -22,8 +26,8 @@ use jni_emitter::emit_jni_cpp;
 use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
 use crate::schema::hybrid::{
-    HybridDefaultValue, HybridEnumSpec, HybridFileSpec, HybridMethodSpec, HybridModuleSpec,
-    HybridStructSpec, HybridType, HybridViewSpec, NVE_HYBRID_ABI_VERSION,
+    HybridBinding, HybridDefaultValue, HybridEnumSpec, HybridFileSpec, HybridMethodSpec,
+    HybridModuleSpec, HybridStructSpec, HybridType, HybridViewSpec, NVE_HYBRID_ABI_VERSION,
 };
 use crate::naming::{
     cpp_ident, escape_kotlin_string, format_float_literal, kotlin_ident, to_camel_case,
@@ -73,6 +77,10 @@ fn emit_kotlin_spec(spec: &HybridFileSpec) -> String {
     writeln!(out, "import dev.nve.host.BinWriter");
     writeln!(out, "import dev.nve.host.HybridRuntime");
     writeln!(out, "import dev.nve.host.HybridRuntime.DynamicValue");
+    if spec_has_direct_modules(spec) {
+        writeln!(out, "import dev.nve.host.WireCodec");
+        writeln!(out, "import dev.nve.host.generated.NveAbi");
+    }
     writeln!(out, "import java.nio.ByteBuffer");
     writeln!(out);
 

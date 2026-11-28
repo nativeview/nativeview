@@ -7,11 +7,15 @@
 
 use crate::naming::escape_c_like_string;
 use crate::schema::hybrid::HybridPropSpec;
+use crate::targets::direct_model::{enum_repr, enum_repr_c_type, spec_has_direct_modules};
 use crate::writer::CodeWriter;
 
+use super::direct_jni_emitter::emit_jni_cpp_direct_module;
 use super::type_helpers::*;
 use super::*;
-use crate::targets::c_cpp::hybrid::{cpp_owned_type, emit_cpp_bin_read, emit_cpp_bin_write};
+use crate::targets::c_cpp::hybrid::{
+    cpp_owned_type, emit_cpp_bin_read, emit_cpp_bin_write, emit_cpp_wire_write,
+};
 
 pub(super) fn emit_jni_cpp(spec: &HybridFileSpec, hpp_header: &str) -> String {
     let mut out = CodeWriter::with_capacity(16 * 1024);
@@ -21,15 +25,23 @@ pub(super) fn emit_jni_cpp(spec: &HybridFileSpec, hpp_header: &str) -> String {
     );
     writeln!(
         out,
-        "// Binary direct JNI bindings over primitives & DirectByteBuffer -> NveHybrid*VTable."
+        "// Binary direct JNI bindings over primitives & DirectByteBuffer -> NveHybrid*VTable / Direct FFI."
     );
     writeln!(out, "#include <array>");
     writeln!(out, "#include <cstdint>");
     writeln!(out, "#include <exception>");
+    if spec_has_direct_modules(spec) {
+        writeln!(out, "#include <mutex>");
+    }
     writeln!(out, "#include <optional>");
     writeln!(out, "#include <stdexcept>");
     writeln!(out, "#include <string>");
     writeln!(out, "#include <string_view>");
+    if spec_has_direct_modules(spec) {
+        writeln!(out, "#include <unordered_map>");
+        writeln!(out, "#include <utility>");
+        writeln!(out, "#include <vector>");
+    }
     writeln!(out, "#include <nve/host/jni.hpp>");
     writeln!(out, "#include \"{hpp_header}\"");
     writeln!(out);
@@ -38,16 +50,20 @@ pub(super) fn emit_jni_cpp(spec: &HybridFileSpec, hpp_header: &str) -> String {
     writeln!(out, "using namespace nve::host::jni;");
     writeln!(out);
     for m in &spec.modules {
-        emit_jni_cpp_target(&mut out, &m.name, &m.methods, None);
+        if m.binding == HybridBinding::Direct {
+            emit_jni_cpp_direct_module(&mut out, m, spec);
+        } else {
+            emit_jni_cpp_target(&mut out, &m.name, &m.methods, None, spec);
+        }
     }
     for v in &spec.views {
-        emit_jni_cpp_target(&mut out, &v.name, &v.methods, Some(&v.props));
+        emit_jni_cpp_target(&mut out, &v.name, &v.methods, Some(&v.props), spec);
     }
     out.into_string()
 }
 
 /// `} catch ...`: every exception becomes a pending Java exception, then `return{zero}`.
-fn emit_jni_catch(out: &mut CodeWriter, zero: &str) {
+pub(super) fn emit_jni_catch(out: &mut CodeWriter, zero: &str) {
     writeln!(out, "  }} catch (const std::exception& e) {{");
     writeln!(out, "    throw_java_exception(env, e.what());");
     writeln!(out, "    return{zero};");
@@ -66,6 +82,7 @@ fn emit_jni_cpp_target(
     name: &str,
     methods: &[HybridMethodSpec],
     view_props: Option<&[HybridPropSpec]>,
+    spec: &HybridFileSpec,
 ) {
     let pascal = to_pascal_case(name);
     let upper = to_snake_case(name).to_ascii_uppercase();
@@ -145,6 +162,8 @@ fn emit_jni_cpp_target(
             out,
             &format!("client->{cpp_mname}({})", call_args.join(", ")),
             effective_ret,
+            spec,
+            false,
         );
         emit_jni_catch(out, zero);
         writeln!(out, "}}");
@@ -320,12 +339,19 @@ fn emit_jni_arg(out: &mut CodeWriter, idx: usize, arg: &str, ty: &HybridType) ->
     }
 }
 
-/// Returns `call`'s result (of type `ty`) to Java.
-fn emit_jni_return(out: &mut CodeWriter, call: &str, ty: &HybridType) {
+/// Returns `call`'s result (of type `ty`) to Java, encoding complex types with either `WireWriter`
+/// (`use_wire = true`, Direct-First FFI) or `BinWriter` (`use_wire = false`, legacy vtable).
+pub(super) fn emit_jni_return(
+    out: &mut CodeWriter,
+    call: &str,
+    ty: &HybridType,
+    spec: &HybridFileSpec,
+    use_wire: bool,
+) {
     match ty {
         HybridType::Void => writeln!(out, "    {call};"),
         HybridType::Bool => writeln!(out, "    return {call} ? JNI_TRUE : JNI_FALSE;"),
-        HybridType::U8 | HybridType::U16 | HybridType::I32 | HybridType::U32 => {
+        HybridType::U8 | HybridType::U16 | HybridType::I32 | HybridType::U32 | HybridType::ModStatus => {
             writeln!(out, "    return static_cast<jint>({call});");
         }
         HybridType::Usize | HybridType::I64 | HybridType::U64 => {
@@ -333,24 +359,34 @@ fn emit_jni_return(out: &mut CodeWriter, call: &str, ty: &HybridType) {
         }
         HybridType::F32 => writeln!(out, "    return static_cast<jfloat>({call});"),
         HybridType::F64 => writeln!(out, "    return static_cast<jdouble>({call});"),
-        HybridType::Enum(_) => writeln!(
-            out,
-            "    return static_cast<jint>(static_cast<uint32_t>({call}));"
-        ),
+        HybridType::Enum(e) => {
+            let repr_c = enum_repr_c_type(enum_repr(spec, e));
+            writeln!(
+                out,
+                "    return static_cast<jint>(static_cast<{repr_c}>({call}));"
+            );
+        }
         HybridType::String => writeln!(out, "    return java_string(env, {call});"),
         HybridType::Bytes => {
             writeln!(out, "    const auto _res = {call};");
             writeln!(out, "    return to_jbyte_array(env, _res);");
         }
-        HybridType::Value => {
+        HybridType::Value if !use_wire => {
             writeln!(out, "    const auto _res = {call};");
             writeln!(out, "    return to_jbyte_array(env, _res.bytes());");
         }
         other => {
             writeln!(out, "    const auto _res = {call};");
-            writeln!(out, "    BinWriter _rw;");
-            emit_cpp_bin_write(out, "    ", "_rw", "_res", other);
-            writeln!(out, "    return to_jbyte_array(env, checked_bytes(_rw));");
+            if use_wire {
+                writeln!(out, "    WireWriter _rw;");
+                emit_cpp_wire_write(out, "    ", "_rw", "_res", other, spec);
+                writeln!(out, "    if (!_rw.ok()) throw std::runtime_error(\"wire encode failed\");");
+                writeln!(out, "    return to_jbyte_array(env, _rw.bytes());");
+            } else {
+                writeln!(out, "    BinWriter _rw;");
+                emit_cpp_bin_write(out, "    ", "_rw", "_res", other);
+                writeln!(out, "    return to_jbyte_array(env, checked_bytes(_rw));");
+            }
         }
     }
 }

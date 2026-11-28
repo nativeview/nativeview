@@ -43,10 +43,10 @@ pub(crate) fn emit_cpp_bin_write(
                 "{indent}{w}.write_i64(static_cast<int64_t>(static_cast<int32_t>({expr})));"
             );
         }
-        HybridType::Enum(_) => {
+        HybridType::Enum(e) => {
             writeln!(
                 out,
-                "{indent}{w}.write_i64(static_cast<int64_t>(static_cast<uint32_t>({expr})));"
+                "{indent}{w}.write_i64(static_cast<int64_t>(static_cast<NveHybrid{e}>({expr})));"
             );
         }
         HybridType::String => writeln!(out, "{indent}{w}.write_str({expr});"),
@@ -131,7 +131,7 @@ pub(crate) fn emit_cpp_bin_read(
         HybridType::Enum(e) => {
             writeln!(
                 out,
-                "{indent}{dst} = static_cast<{e}>(static_cast<uint32_t>({r}.read_i64()));"
+                "{indent}{dst} = static_cast<{e}>(static_cast<NveHybrid{e}>({r}.read_i64()));"
             );
         }
         HybridType::String => writeln!(out, "{indent}{dst} = std::string({r}.read_str());"),

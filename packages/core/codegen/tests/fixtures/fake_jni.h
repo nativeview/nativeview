@@ -13,6 +13,10 @@
 #define JNICALL
 #define JNI_FALSE 0
 #define JNI_TRUE 1
+#define JNI_OK 0
+#define JNI_ERR (-1)
+#define JNI_EDETACHED (-2)
+#define JNI_VERSION_1_6 0x00010006
 
 typedef uint8_t jboolean;
 typedef int8_t jbyte;
@@ -22,6 +26,32 @@ typedef int64_t jlong;
 typedef float jfloat;
 typedef double jdouble;
 typedef int32_t jsize;
+
+struct JNIEnv;
+struct JavaVM {
+  JNIEnv* env_ptr = nullptr;
+  bool initially_detached = false;
+  int attach_count = 0;
+  int detach_count = 0;
+
+  jint GetEnv(void** penv, jint) {
+    if (initially_detached && attach_count == detach_count) {
+      *penv = nullptr;
+      return JNI_EDETACHED;
+    }
+    *penv = env_ptr;
+    return JNI_OK;
+  }
+  jint AttachCurrentThread(void** penv, void*) {
+    ++attach_count;
+    *penv = env_ptr;
+    return JNI_OK;
+  }
+  jint DetachCurrentThread() {
+    ++detach_count;
+    return JNI_OK;
+  }
+};
 
 struct _jobject {
   virtual ~_jobject() = default;

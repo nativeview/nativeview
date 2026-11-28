@@ -16,6 +16,7 @@ pub(super) fn emit_cpp20_spec(spec: &HybridFileSpec, abi_header: &str) -> String
     writeln!(out, "#include <cstddef>");
     writeln!(out, "#include <cstdint>");
     writeln!(out, "#include <cstring>");
+    writeln!(out, "#include <functional>");
     writeln!(out, "#include <limits>");
     writeln!(out, "#include <optional>");
     writeln!(out, "#include <span>");
@@ -26,13 +27,16 @@ pub(super) fn emit_cpp20_spec(spec: &HybridFileSpec, abi_header: &str) -> String
     writeln!(out, "#include <vector>");
     writeln!(out, "#include \"{abi_header}\"");
     writeln!(out, "#include <nve/host/bin_codec.hpp>");
+    if spec_has_direct_modules(spec) {
+        writeln!(out, "#include <nve/host/direct_hybrid.hpp>");
+    }
     writeln!(out, "#include <nve/host/hybrid_runtime.hpp>");
     writeln!(out, "#include <nve/host/value_tree.hpp>");
     writeln!(out);
     writeln!(out, "namespace nve::hybrid {{");
     writeln!(out);
 
-    emit_cpp_bin_codec(&mut out);
+    emit_cpp_bin_codec(&mut out, spec_has_direct_modules(spec));
 
     for e in &spec.enums {
         emit_cpp_enum(&mut out, e);
@@ -54,7 +58,7 @@ pub(super) fn emit_cpp20_spec(spec: &HybridFileSpec, abi_header: &str) -> String
     out.into_string()
 }
 
-pub(super) fn emit_cpp_bin_codec(out: &mut CodeWriter) {
+pub(super) fn emit_cpp_bin_codec(out: &mut CodeWriter, has_direct: bool) {
     // The `NveBinValue` codec and `DynamicValue` are the static `nve::host_cxx` runtime
     // (`packages/core/host-cxx`); only the bridge to this file's C slices is generated.
     writeln!(out, "#ifndef NVE_HYBRID_CPP_COMMON_DEFINED");
@@ -63,6 +67,12 @@ pub(super) fn emit_cpp_bin_codec(out: &mut CodeWriter) {
     writeln!(out, "using nve::host::BinWriter;");
     writeln!(out, "using nve::host::DynamicValue;");
     writeln!(out, "using nve::host::NveValueTree;");
+    if has_direct {
+        writeln!(out, "using nve::host::BytesSinkCollector;");
+        writeln!(out, "using nve::host::DirectError;");
+        writeln!(out, "using nve::host::WireReader;");
+        writeln!(out, "using nve::host::WireWriter;");
+    }
     writeln!(out);
     writeln!(
         out,

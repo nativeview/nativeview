@@ -39,7 +39,7 @@ fn field(name: &str, ty: HybridType, offset: Option<usize>, offset_64: Option<us
 fn variant(name: &str, value: u32) -> HybridEnumVariant {
     HybridEnumVariant {
         name: name.to_string(),
-        value,
+        value: i64::from(value),
         doc: None,
     }
 }
@@ -59,6 +59,7 @@ fn c_fn(name: &str, params: Vec<HybridParamSpec>, return_type: HybridType) -> Hy
         doc: None,
         has_self: false,
         optional: false,
+        is_async: false,
     }
 }
 
@@ -70,6 +71,7 @@ fn method(name: &str, params: Vec<HybridParamSpec>, return_type: HybridType) -> 
         doc: None,
         has_self: true,
         optional: false,
+        is_async: false,
     }
 }
 
@@ -475,6 +477,7 @@ fn host_services_hybrid_spec() -> HybridFileSpec {
             HybridModuleSpec {
                 name: "Clipboard".to_string(),
                 trait_name: "NveClipboardVtable".to_string(),
+                binding: nve_codegen::HybridBinding::Vtable,
                 c_name: Some("NveClipboardVtable".to_string()),
                 methods: vec![
                     method(
@@ -508,6 +511,7 @@ fn host_services_hybrid_spec() -> HybridFileSpec {
             HybridModuleSpec {
                 name: "SystemEnv".to_string(),
                 trait_name: "NveSystemEnvVtable".to_string(),
+                binding: nve_codegen::HybridBinding::Vtable,
                 c_name: Some("NveSystemEnvVtable".to_string()),
                 methods: vec![
                     method(
@@ -526,6 +530,7 @@ fn host_services_hybrid_spec() -> HybridFileSpec {
             HybridModuleSpec {
                 name: "Haptics".to_string(),
                 trait_name: "NveHapticsVtable".to_string(),
+                binding: nve_codegen::HybridBinding::Vtable,
                 c_name: Some("NveHapticsVtable".to_string()),
                 methods: vec![
                     method(
@@ -561,6 +566,7 @@ fn host_services_hybrid_spec() -> HybridFileSpec {
             HybridModuleSpec {
                 name: "Storage".to_string(),
                 trait_name: "NveStorageVtable".to_string(),
+                binding: nve_codegen::HybridBinding::Vtable,
                 c_name: Some("NveStorageVtable".to_string()),
                 methods: vec![
                     method(
@@ -633,6 +639,7 @@ fn host_services_hybrid_spec() -> HybridFileSpec {
             HybridModuleSpec {
                 name: "Sensors".to_string(),
                 trait_name: "NveSensorsVtable".to_string(),
+                binding: nve_codegen::HybridBinding::Vtable,
                 c_name: Some("NveSensorsVtable".to_string()),
                 methods: vec![
                     method(

@@ -1,3 +1,6 @@
+use crate::targets::direct_model::{
+    enum_repr, enum_repr_dart_ann, enum_repr_dart_ffi_type, spec_has_direct_modules,
+};
 use crate::writer::CodeWriter;
 
 use super::*;
@@ -15,7 +18,7 @@ pub(super) fn spec_needs_nve_host_ffi(spec: &HybridFileSpec) -> bool {
 }
 
 pub(super) fn spec_needs_typed_data(spec: &HybridFileSpec) -> bool {
-    spec_any_type(spec, type_contains_bytes)
+    spec_has_direct_modules(spec) || spec_any_type(spec, type_contains_bytes)
 }
 
 fn spec_any_type(spec: &HybridFileSpec, pred: fn(&HybridType) -> bool) -> bool {
@@ -108,14 +111,15 @@ pub(super) fn dart_type_non_nullable(ty: &HybridType) -> String {
     }
 }
 
-pub(super) fn dart_ffi_field_annotation(ty: &HybridType) -> Option<String> {
+pub(super) fn dart_ffi_field_annotation(ty: &HybridType, spec: &HybridFileSpec) -> Option<String> {
     match ty {
         HybridType::Bool => Some("@ffi.Bool()".to_string()),
         HybridType::U8 => Some("@ffi.Uint8()".to_string()),
         HybridType::U16 => Some("@ffi.Uint16()".to_string()),
         HybridType::Usize => Some("@ffi.Size()".to_string()),
         HybridType::I32 | HybridType::ModStatus => Some("@ffi.Int32()".to_string()),
-        HybridType::U32 | HybridType::Enum(_) => Some("@ffi.Uint32()".to_string()),
+        HybridType::U32 => Some("@ffi.Uint32()".to_string()),
+        HybridType::Enum(name) => Some(enum_repr_dart_ann(enum_repr(spec, name)).to_string()),
         HybridType::I64 => Some("@ffi.Int64()".to_string()),
         HybridType::U64 => Some("@ffi.Uint64()".to_string()),
         HybridType::F32 => Some("@ffi.Float()".to_string()),
@@ -125,20 +129,23 @@ pub(super) fn dart_ffi_field_annotation(ty: &HybridType) -> Option<String> {
     }
 }
 
-fn dart_ffi_array_element_type(elem: &HybridType) -> Result<String, CodegenError> {
+fn dart_ffi_array_element_type(elem: &HybridType, spec: &HybridFileSpec) -> Result<String, CodegenError> {
     match elem {
         HybridType::Bool => Ok("ffi.Bool".to_string()),
         HybridType::U8 => Ok("ffi.Uint8".to_string()),
         HybridType::U16 => Ok("ffi.Uint16".to_string()),
         HybridType::Usize => Ok("ffi.Size".to_string()),
         HybridType::I32 | HybridType::ModStatus => Ok("ffi.Int32".to_string()),
-        HybridType::U32 | HybridType::Enum(_) => Ok("ffi.Uint32".to_string()),
+        HybridType::U32 => Ok("ffi.Uint32".to_string()),
+        HybridType::Enum(name) => Ok(enum_repr_dart_ffi_type(enum_repr(spec, name)).to_string()),
         HybridType::I64 => Ok("ffi.Int64".to_string()),
         HybridType::U64 => Ok("ffi.Uint64".to_string()),
         HybridType::F32 => Ok("ffi.Float".to_string()),
         HybridType::F64 => Ok("ffi.Double".to_string()),
         HybridType::Struct(name) => Ok(format!("NveHybrid{name}")),
-        HybridType::FixedArray { elem, .. } => Ok(format!("ffi.Array<{}>", dart_ffi_array_element_type(elem)?)),
+        HybridType::FixedArray { elem, .. } => {
+            Ok(format!("ffi.Array<{}>", dart_ffi_array_element_type(elem, spec)?))
+        }
         other => Err(CodegenError::validation(format!(
             "unsupported Dart FFI fixed-array element type '{}'",
             other.canonical_signature()
@@ -146,7 +153,7 @@ fn dart_ffi_array_element_type(elem: &HybridType) -> Result<String, CodegenError
     }
 }
 
-pub(super) fn dart_ffi_struct_field_type(ty: &HybridType) -> Result<String, CodegenError> {
+pub(super) fn dart_ffi_struct_field_type(ty: &HybridType, spec: &HybridFileSpec) -> Result<String, CodegenError> {
     match ty {
         HybridType::Bool => Ok("bool".to_string()),
         HybridType::U8
@@ -161,7 +168,7 @@ pub(super) fn dart_ffi_struct_field_type(ty: &HybridType) -> Result<String, Code
         HybridType::F32 | HybridType::F64 => Ok("double".to_string()),
         HybridType::Struct(name) => Ok(format!("NveHybrid{name}")),
         HybridType::FixedArray { elem, .. } => {
-            Ok(format!("ffi.Array<{}>", dart_ffi_array_element_type(elem)?))
+            Ok(format!("ffi.Array<{}>", dart_ffi_array_element_type(elem, spec)?))
         }
         other => Err(CodegenError::validation(format!(
             "unsupported Dart FFI POD struct field type '{}'",
@@ -181,7 +188,8 @@ pub(super) fn dart_native_value_type(ty: &HybridType, spec: &HybridFileSpec) -> 
         HybridType::U16 => "ffi.Uint16".to_string(),
         HybridType::Usize => "ffi.Size".to_string(),
         HybridType::I32 | HybridType::ModStatus => "ffi.Int32".to_string(),
-        HybridType::U32 | HybridType::Enum(_) => "ffi.Uint32".to_string(),
+        HybridType::U32 => "ffi.Uint32".to_string(),
+        HybridType::Enum(name) => enum_repr_dart_ffi_type(enum_repr(spec, name)).to_string(),
         HybridType::I64 => "ffi.Int64".to_string(),
         HybridType::U64 => "ffi.Uint64".to_string(),
         HybridType::F32 => "ffi.Float".to_string(),

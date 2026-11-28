@@ -12,16 +12,25 @@
 mod bin_emitter;
 mod client_emitter;
 mod codec_emitter;
+mod direct_c_emitter;
+mod direct_codec;
+mod direct_cpp_emitter;
+mod direct_cpp_host;
 mod type_helpers;
 
 // The JNI glue includes the C++ client, so it reuses its codec emitters.
 pub(crate) use bin_emitter::{emit_cpp_bin_read, emit_cpp_bin_write};
+pub(crate) use direct_c_emitter::push_c11_direct_params;
+pub(crate) use direct_cpp_emitter::{c11_pod_type, cpp_to_c11_scalar};
+pub(crate) use direct_codec::{emit_cpp_wire_read, emit_cpp_wire_write};
 pub(crate) use type_helpers::cpp_owned_type;
 
 use std::collections::BTreeSet;
 
+use crate::targets::direct_model::{enum_repr_c_type, spec_has_direct_modules};
 use crate::writer::CodeWriter;
 use codec_emitter::emit_cpp20_spec;
+use direct_c_emitter::emit_c11_direct_module;
 use type_helpers::{
     c_abi_struct_fields, c_fn_type, c_param_type, c_return_type, require_c_value_type,
 };
@@ -33,8 +42,9 @@ use crate::naming::{
 };
 use crate::schema::export::GeneratedFile;
 use crate::schema::hybrid::{
-    HybridDefaultValue, HybridEnumSpec, HybridFileSpec, HybridMethodSpec, HybridModuleSpec,
-    HybridStructSpec, HybridType, HybridViewSpec, NVE_HYBRID_ABI_VERSION, PodOptionScope,
+    HybridBinding, HybridDefaultValue, HybridEnumSpec, HybridFileSpec, HybridMethodSpec,
+    HybridModuleSpec, HybridStructSpec, HybridType, HybridViewSpec, NVE_HYBRID_ABI_VERSION,
+    PodOptionScope,
 };
 
 /// Emits `<Stem>HybridAbi.generated.h` (pure C11) and `<Stem>HybridSpec.generated.hpp` (C++20).
@@ -108,14 +118,16 @@ fn emit_c11_header(spec: &HybridFileSpec) -> Result<String, CodegenError> {
     );
     writeln!(out);
 
-    // Enums (`typedef uint32_t` guarantees exact 4-byte unsigned ABI across C11/C++/Swift/Rust/Dart)
+    // Enums honoring exact `#[repr(u8|u16|u32|i32)]` width across C11/C++/Swift/Rust/Dart
     for e in &spec.enums {
         let e_upper = to_snake_case(&e.name).to_ascii_uppercase();
-        writeln!(out, "typedef uint32_t NveHybrid{};", e.name);
+        let c_repr = enum_repr_c_type(e.repr_str());
+        let suffix = if e.repr_str() == "i32" { "" } else { "u" };
+        writeln!(out, "typedef {c_repr} NveHybrid{};", e.name);
         writeln!(out, "enum {{");
         for v in &e.variants {
             let v_upper = to_snake_case(&v.name).to_ascii_uppercase();
-            writeln!(out, "  NVE_HYBRID_{e_upper}_{v_upper} = {}u,", v.value);
+            writeln!(out, "  NVE_HYBRID_{e_upper}_{v_upper} = {}{suffix},", v.value);
         }
         writeln!(out, "}};");
         writeln!(out);
@@ -224,17 +236,21 @@ fn emit_c11_header(spec: &HybridFileSpec) -> Result<String, CodegenError> {
         writeln!(out);
     }
 
-    // Optional module vtables (for dynamic `dlopen`/`LoadLibrary` `cdylib` hot-reload boundaries)
+    // Modules: Direct-First (`binding = "direct"`) or opt-in vtables (`binding = "vtable"`)
     for m in &spec.modules {
-        emit_c11_vtable(
-            &mut out,
-            &m.name,
-            m.interface_id(),
-            m.schema_hash(spec),
-            &m.methods,
-            false,
-            spec,
-        );
+        if m.binding == HybridBinding::Direct {
+            emit_c11_direct_module(&mut out, m, spec);
+        } else {
+            emit_c11_vtable(
+                &mut out,
+                &m.name,
+                m.interface_id(),
+                m.schema_hash(spec),
+                &m.methods,
+                false,
+                spec,
+            );
+        }
     }
 
     // View vtables

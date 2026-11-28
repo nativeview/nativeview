@@ -321,6 +321,7 @@ fn programmatic_rust_dsl_spec_matches_parsed_spec() {
                 doc: None,
                 has_self: true,
                 optional: false,
+                is_async: false,
             }],
             doc: None,
             ..Default::default()
@@ -341,6 +342,7 @@ fn programmatic_rust_dsl_spec_matches_parsed_spec() {
                     ty: HybridType::Struct("Vec2".to_string()),
                 }],
                 doc: None,
+                retained: false,
             }],
             methods: vec![],
             doc: None,
@@ -635,7 +637,7 @@ pub struct RawPod {
     pub raw: u32,
 }
 
-#[nve_hybrid_module(name = "Shadow")]
+#[nve_hybrid_module(name = "Shadow", binding = "vtable")]
 pub trait ShadowSpec {
     fn collide(
         &self,
@@ -1326,7 +1328,7 @@ pub struct AlignedRect {
     pub h: f32,
 }
 
-#[nve_hybrid_module(name = "FixedSurface", interface_id = 1)]
+#[nve_hybrid_module(name = "FixedSurface", binding = "vtable", interface_id = 1)]
 pub trait FixedSurfaceSpec {
     fn bounds(&self) -> AlignedRect;
 }

@@ -1,5 +1,8 @@
+use crate::targets::direct_model::spec_has_direct_modules;
 use crate::writer::CodeWriter;
 
+use super::direct_kt_emitter::emit_kotlin_direct_module;
+use super::direct_codec::{emit_kotlin_wire_read, emit_kotlin_wire_write};
 use super::*;
 use super::type_helpers::*;
 
@@ -45,6 +48,15 @@ pub(super) fn emit_kotlin_struct(out: &mut CodeWriter, s: &HybridStructSpec, spe
     }
     writeln!(out, "        w.end(_nveM)");
     writeln!(out, "    }}");
+    if spec_has_direct_modules(spec) {
+        writeln!(out);
+        writeln!(out, "    fun encodeWire(w: WireCodec.Writer) {{");
+        for f in &s.fields {
+            let fname = kotlin_ident(&f.name);
+            emit_kotlin_wire_write(out, "        ", "w", &format!("this.{fname}"), &f.ty, spec, 0);
+        }
+        writeln!(out, "    }}");
+    }
     writeln!(out);
     writeln!(out, "    companion object {{");
     writeln!(out, "        fun decodeBin(r: BinReader): {} {{", s.name);
@@ -76,12 +88,33 @@ pub(super) fn emit_kotlin_struct(out: &mut CodeWriter, s: &HybridStructSpec, spe
     }
     writeln!(out, ")");
     writeln!(out, "        }}");
+    if spec_has_direct_modules(spec) {
+        writeln!(out);
+        writeln!(out, "        fun decodeWire(r: WireCodec.Reader): {} {{", s.name);
+        for f in &s.fields {
+            writeln!(out, "            val {}: {}", field_local(&f.name), kotlin_type(&f.ty));
+            emit_kotlin_wire_read(out, "            ", "r", &field_local(&f.name), &f.ty, spec, 0);
+        }
+        write!(out, "            return {}(", s.name);
+        for (idx, f) in s.fields.iter().enumerate() {
+            if idx > 0 {
+                write!(out, ", ");
+            }
+            write!(out, "{} = {}", kotlin_ident(&f.name), field_local(&f.name));
+        }
+        writeln!(out, ")");
+        writeln!(out, "        }}");
+    }
     writeln!(out, "    }}");
     writeln!(out, "}}");
     writeln!(out);
 }
 
 pub(super) fn emit_kotlin_module(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec) {
+    if m.binding == HybridBinding::Direct {
+        emit_kotlin_direct_module(out, m, spec);
+        return;
+    }
     let pascal = to_pascal_case(&m.name);
     writeln!(out, "interface Hybrid{pascal}Spec {{");
     for method in &m.methods {

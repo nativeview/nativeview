@@ -94,8 +94,15 @@ pub(crate) fn render(
     template: &dyn askama::DynTemplate,
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
-    // Askama's hint covers only the literal text; every file is larger, so start at 16 KiB.
-    let mut content = String::with_capacity(template.size_hint().max(16 * 1024));
+    render_with_cap(template, relative_path, 16 * 1024)
+}
+
+fn render_with_cap(
+    template: &dyn askama::DynTemplate,
+    relative_path: String,
+    min_cap: usize,
+) -> Result<GeneratedFile, CodegenError> {
+    let mut content = String::with_capacity(template.size_hint().max(min_cap));
     template
         .dyn_render_into(&mut content)
         .map_err(|e| CodegenError::validation(format!("rendering {relative_path}: {e}")))?;
@@ -114,7 +121,7 @@ pub(crate) fn render(
 /// `nve_abi.generated.h`: the merged C ABI header every C / C++ / Objective-C / Swift host imports.
 pub fn generate_c_abi_header() -> Result<String, CodegenError> {
     let m = abi_model()?;
-    Ok(render(&CAbi { m: &m }, C_ABI_HEADER.to_owned())?.content)
+    Ok(render_with_cap(&CAbi { m: &m }, C_ABI_HEADER.to_owned(), 48 * 1024)?.content)
 }
 
 /// Renders the C runtime ABI header for an arbitrary validated [`RuntimeAbiModel`].
@@ -138,7 +145,7 @@ pub fn generate_abi_files() -> Result<Vec<GeneratedFile>, CodegenError> {
     let runtime = runtime_abi_model(&m)?;
     let jni = JniFrameModel::new();
     Ok(vec![
-        render(&CAbi { m: &m }, C_ABI_HEADER.to_owned())?,
+        render_with_cap(&CAbi { m: &m }, C_ABI_HEADER.to_owned(), 48 * 1024)?,
         render(&CRuntimeAbi { m: &runtime }, C_RUNTIME_ABI_HEADER.to_owned())?,
         render(
             &SwiftAbiConsts { m: &m },

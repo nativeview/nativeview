@@ -12,11 +12,14 @@
 //!   scoped `HybridArena.using` for leak-free FFI calls.
 
 mod client_emitter;
+mod direct_emitter;
 mod pod_abi;
 mod type_helpers;
 
+use crate::targets::direct_model::{is_direct_host, spec_has_direct_modules};
 use crate::writer::CodeWriter;
 use client_emitter::{emit_dart_client, emit_dart_direct_prop_write};
+use direct_emitter::{emit_dart_direct_module, emit_dart_wire_read, emit_dart_wire_write};
 use pod_abi::{dart_ffi_array_annotation, emit_dart_pod_abi_conversions};
 use type_helpers::*;
 
@@ -26,13 +29,22 @@ use crate::naming::{
 };
 use crate::schema::export::GeneratedFile;
 use crate::schema::hybrid::{
-    HybridDefaultValue, HybridEnumSpec, HybridFileSpec, HybridMethodSpec, HybridModuleSpec,
-    HybridStructSpec, HybridType, HybridViewSpec, NVE_HYBRID_ABI_VERSION, DefaultLiteral, PodOptionScope,
+    DefaultLiteral, HybridBinding, HybridDefaultValue, HybridEnumSpec, HybridFileSpec,
+    HybridMethodSpec, HybridModuleSpec, HybridStructSpec, HybridType, HybridViewSpec,
+    NVE_HYBRID_ABI_VERSION, PodOptionScope,
 };
 
 /// Emits `<stem>_hybrid.generated.dart` using `dart:ffi` and `package:nve_host`.
 pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, CodegenError> {
     spec.validate()?;
+    for m in &spec.modules {
+        if is_direct_host(m) {
+            return Err(CodegenError::validation(format!(
+                "hybrid Dart target: module `{}` uses `binding = \"direct\"` with `impl = \"host\"`, which Dart does not support (Dart isolates cannot receive arbitrary-thread synchronous C callbacks); use `impl = \"rust\"` or `binding = \"vtable\"`",
+                m.name
+            )));
+        }
+    }
     let stem = spec.stem_snake();
     let mut body = CodeWriter::with_capacity(16 * 1024);
 
@@ -48,14 +60,14 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
 
     // Private POD Option FFI structs (library-private to avoid cross-file export collisions)
     for (suffix, inner) in spec.collect_pod_option_types(PodOptionScope::Interfaces) {
-        let field_ty = dart_ffi_struct_field_type(&inner)?;
+        let field_ty = dart_ffi_struct_field_type(&inner, spec)?;
         writeln!(
             body,
             "final class _NveHybridOpt{suffix} extends ffi.Struct {{"
         );
         writeln!(body, "  @ffi.Bool()");
         writeln!(body, "  external bool isSome;");
-        if let Some(ann) = dart_ffi_field_annotation(&inner) {
+        if let Some(ann) = dart_ffi_field_annotation(&inner, spec) {
             writeln!(body, "  {ann}");
         }
         writeln!(body, "  external {field_ty} value;");
@@ -172,11 +184,11 @@ fn emit_dart_struct(
     if s.is_pod(spec) {
         writeln!(out, "final class NveHybrid{} extends ffi.Struct {{", s.name);
         for f in &s.fields {
-            if let Some(ann) = dart_ffi_field_annotation(&f.ty) {
+            if let Some(ann) = dart_ffi_field_annotation(&f.ty, spec) {
                 writeln!(out, "  {ann}");
             }
             let fname = dart_ident(&f.name);
-            let field_ty = dart_ffi_struct_field_type(&f.ty)?;
+            let field_ty = dart_ffi_struct_field_type(&f.ty, spec)?;
             writeln!(out, "  external {field_ty} {fname};");
         }
         writeln!(out, "}}");
@@ -243,12 +255,38 @@ fn emit_dart_struct(
     }
     writeln!(out, "    );");
     writeln!(out, "  }}");
+    if spec_has_direct_modules(spec) {
+        writeln!(out);
+        writeln!(out, "  void encodeWire(WireWriter _nveW) {{");
+        for f in &s.fields {
+            let fname = dart_ident(&f.name);
+            emit_dart_wire_write(out, "    ", "_nveW", &fname, &f.ty, spec);
+        }
+        writeln!(out, "  }}");
+        writeln!(out);
+        writeln!(out, "  factory {}.decodeWire(WireReader _nveR) {{", s.name);
+        for (idx, f) in s.fields.iter().enumerate() {
+            writeln!(out, "    late final {} _nveF{idx};", dart_type(&f.ty));
+            emit_dart_wire_read(out, "    ", "_nveR", &format!("_nveF{idx}"), &f.ty, spec);
+        }
+        writeln!(out, "    return {}(", s.name);
+        for (idx, f) in s.fields.iter().enumerate() {
+            let fname = dart_ident(&f.name);
+            writeln!(out, "      {fname}: _nveF{idx},");
+        }
+        writeln!(out, "    );");
+        writeln!(out, "  }}");
+    }
     writeln!(out, "}}");
     writeln!(out);
     Ok(())
 }
 
 fn emit_dart_module(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec) {
+    if m.binding == HybridBinding::Direct {
+        emit_dart_direct_module(out, m, spec);
+        return;
+    }
     let pascal = to_pascal_case(&m.name);
     emit_dart_vtable_struct(out, &pascal, &m.methods, false, spec);
 

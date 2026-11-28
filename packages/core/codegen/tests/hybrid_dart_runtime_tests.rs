@@ -32,7 +32,7 @@ pub struct ShadowRecord {
     pub value: NveValue,
 }
 
-#[nve_hybrid_module(name = "MultiOptShadow")]
+#[nve_hybrid_module(name = "MultiOptShadow", binding = "vtable")]
 pub trait MultiOptShadowSpec {
     fn collide(
         &self,
@@ -220,7 +220,7 @@ pub struct FixedPodBundle {
     pub bytes: [u8; 4],
 }
 
-#[nve_hybrid_module(name = "FixedMod")]
+#[nve_hybrid_module(name = "FixedMod", binding = "vtable")]
 pub trait FixedModSpec {
     fn take_fixed(&self, buf: FixedPodBundle, opt_arr: Option<[u8; 4]>) -> Option<[u8; 4]>;
 }
@@ -252,7 +252,7 @@ fn strict_dart_analyzer_accepts_realistic_enum_only_and_multi_option_shadowing_s
         "#[nve_hybrid_struct]\npub struct NveValueHolder { pub ffi_uint8_list: String }",
         "#[nve_hybrid_struct]\npub struct RawBufPtr { pub raw: *const Vec<u8> }",
         FIXED_ARRAY_POD_SPEC,
-        "#[nve_hybrid_module(name = \"HandleShadow\")]\npub trait HandleShadowSpec { fn ping(&self, handle: String, vtable: i32, arena: Option<String>, builder: Option<i64>) -> i32; }",
+        "#[nve_hybrid_module(name = \"HandleShadow\", binding = \"vtable\")]\npub trait HandleShadowSpec { fn ping(&self, handle: String, vtable: i32, arena: Option<String>, builder: Option<i64>) -> i32; }",
     ] {
         let spec = parse_hybrid_rust_spec(spec_src).expect("parse spec");
         generate_hybrid_target(&spec, HybridTarget::Dart)

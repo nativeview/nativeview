@@ -50,7 +50,7 @@ public enum HybridError: Error, Equatable, Sendable {
 }
 
 /// A generated hybrid enum: a `UInt32` C enum whose wire values may come from an untrusted peer.
-public protocol HybridEnum: RawRepresentable, Hashable, Sendable where RawValue == UInt32 {}
+public protocol HybridEnum: HybridRawEnum where RawValue == UInt32 {}
 
 extension HybridEnum {
     /// The case of `raw`, or `.invalidEnum` naming this type.

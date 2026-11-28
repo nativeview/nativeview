@@ -55,6 +55,11 @@ pub(super) fn check_kotlin_supported(spec: &HybridFileSpec) -> Result<(), Codege
         }
     }
     for m in &spec.modules {
+        for e in &m.events {
+            for p in &e.params {
+                check(&p.ty, &format!("{}::{}", m.name, e.name))?;
+            }
+        }
         check_methods(&m.name, &m.methods)?;
     }
     for v in &spec.views {
@@ -122,6 +127,7 @@ pub(super) fn kotlin_jni_param_type(ty: &HybridType) -> &'static str {
         | HybridType::U16
         | HybridType::I32
         | HybridType::U32
+        | HybridType::ModStatus
         | HybridType::Enum(_) => "Int",
         HybridType::Usize | HybridType::I64 | HybridType::U64 => "Long",
         HybridType::F32 => "Float",
@@ -143,6 +149,7 @@ pub(super) fn kotlin_jni_return_type(ty: &HybridType) -> &'static str {
         | HybridType::U16
         | HybridType::I32
         | HybridType::U32
+        | HybridType::ModStatus
         | HybridType::Enum(_) => "Int",
         HybridType::Usize | HybridType::I64 | HybridType::U64 => "Long",
         HybridType::F32 => "Float",
@@ -159,6 +166,7 @@ pub(super) fn jni_cpp_param_type(ty: &HybridType) -> &'static str {
         | HybridType::U16
         | HybridType::I32
         | HybridType::U32
+        | HybridType::ModStatus
         | HybridType::Enum(_) => "jint",
         HybridType::Usize | HybridType::I64 | HybridType::U64 => "jlong",
         HybridType::F32 => "jfloat",
@@ -180,6 +188,7 @@ pub(super) fn jni_cpp_return_type(ty: &HybridType) -> &'static str {
         | HybridType::U16
         | HybridType::I32
         | HybridType::U32
+        | HybridType::ModStatus
         | HybridType::Enum(_) => "jint",
         HybridType::Usize | HybridType::I64 | HybridType::U64 => "jlong",
         HybridType::F32 => "jfloat",
@@ -202,6 +211,7 @@ pub(super) fn jni_cpp_zero_return(ty: &HybridType) -> &'static str {
         | HybridType::Usize
         | HybridType::I32
         | HybridType::U32
+        | HybridType::ModStatus
         | HybridType::I64
         | HybridType::U64
         | HybridType::Enum(_) => " 0",

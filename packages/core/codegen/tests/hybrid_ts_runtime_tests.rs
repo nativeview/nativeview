@@ -236,7 +236,7 @@ pub struct SiblingArrays {
     pub flags: [bool; 2],
 }
 
-#[nve_hybrid_module(name = "Batcher")]
+#[nve_hybrid_module(name = "Batcher", binding = "vtable")]
 pub trait BatcherSpec {
     fn combine(
         &self,
