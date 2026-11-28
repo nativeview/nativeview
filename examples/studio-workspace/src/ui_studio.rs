@@ -11,10 +11,13 @@
 use dioxus_core::EventHandler;
 use nve_dioxus::prelude::*;
 use nve_dioxus::traits::TraitScope;
+use nve_sync::RoomStatus;
+use nve_sync_dioxus::{use_presence_reader, use_room_status};
 use nve_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Separator,
 };
 
+use crate::collab::{StudioPeerMeta, try_use_studio_sync};
 use crate::state::{AccentTheme, CornerRadiusMode, DensityMode, LayoutEngineMode, WorkspaceState};
 use crate::theme::badge_min_w;
 use crate::traits::{StudioTraitPreviewChip, studio_compact_override};
@@ -228,7 +231,9 @@ pub(crate) fn StudioPanel(mobile: bool) -> Element {
     }
 }
 
-/// Live sync / pairing + binary `NveCrdtDelta` CRDT mesh telemetry.
+/// Live `nve-sync` multiplayer room status, online count, `SyncDigest` anti-entropy trigger,
+/// and offline/reconnect control (reads ONLY `status_signal` and `presence_meta_signal` — 0
+/// re-renders on 30 Hz remote cursor moves).
 #[component]
 fn SyncCard() -> Element {
     nve_dioxus::render_probe::record_render("SyncCard");
@@ -236,27 +241,28 @@ fn SyncCard() -> Element {
     let s = use_studio_style();
     let t = s.t;
     let sync = store.sync.read().telemetry.clone();
-    let peers = format!(
-        "{} {}",
-        sync.connected_peers,
-        if sync.connected_peers == 1 {
-            "peer"
-        } else {
-            "peers"
-        }
-    );
+    let room_status = use_room_status();
+    let presence = use_presence_reader::<StudioPeerMeta>();
+    let online_peers = presence.online_count();
+    let sync_ctrl = try_use_studio_sync();
+    let mode_lbl = sync_ctrl.map_or("Local Room", |c| c.mode_label());
+    let offline = room_status == RoomStatus::Offline
+        || sync_ctrl.is_some_and(|c| c.is_offline());
+
+    let peers = format!("{} peers", sync.connected_peers);
+    let room_lbl = format!("{mode_lbl} · {online_peers} online");
     let metrics = format!(
         "{} | {} | {}",
         sync.format_kbps(),
         sync.format_compression(),
         sync.format_rtt()
     );
-    let crdt_summary = format!(
-        "CRDT {}/{}d | {}B",
-        sync.crdt_deltas_sent, sync.crdt_deltas_received, sync.crdt_bytes_synced
-    );
-    let split = sync.crdt_partitioned;
-    let status_lbl = if split { "SPLIT" } else { "MESH" };
+    let (status_lbl, status_variant) = match room_status {
+        RoomStatus::Connected => ("LIVE", BadgeVariant::Success),
+        RoomStatus::Syncing => ("SYNCING", BadgeVariant::Accent),
+        RoomStatus::Connecting => ("CONN", BadgeVariant::Warning),
+        RoomStatus::Offline => ("OFFLINE", BadgeVariant::Danger),
+    };
     let transport = sync.transport.label();
     let between = TypedStyle::new()
         .width_pct(100.0)
@@ -297,12 +303,12 @@ fn SyncCard() -> Element {
             }
             Separator {}
             view {
-                test_id: "studio-crdt-metrics",
+                test_id: "studio-sync-status",
                 nve_style: between,
-                text { nve_style: text_style(t.text.link, 9.0), "{crdt_summary}" }
+                text { nve_style: text_style(t.text.link, 9.0), "{room_lbl}" }
                 Badge {
                     label: status_lbl.to_string(),
-                    variant: if split { BadgeVariant::Danger } else { BadgeVariant::Success },
+                    variant: status_variant,
                     nve_style: Some(s.compact_control(
                         badge_dims(badge_min_w(status_lbl) as f32, 15.0),
                         3,
@@ -316,20 +322,28 @@ fn SyncCard() -> Element {
                 Button {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
-                    test_id: Some("crdt-sync-now".into()),
-                    accessibility_label: Some("Sync binary CRDT deltas now".into()),
+                    test_id: Some("sync-digest-now".into()),
+                    accessibility_label: Some("Run nve-sync SyncDigest catch-up now".into()),
                     nve_style: Some(segment_style(&s, true)),
-                    on_press: move |_| store.update(|st| st.sync_crdt_now()),
-                    "Sync Now"
+                    on_press: move |_| {
+                        if let Some(ctrl) = sync_ctrl {
+                            ctrl.sync_digest_now();
+                        }
+                    },
+                    "Sync Digest"
                 }
                 Button {
-                    variant: if split { ButtonVariant::Primary } else { ButtonVariant::Destructive },
+                    variant: if offline { ButtonVariant::Primary } else { ButtonVariant::Destructive },
                     size: ButtonSize::Sm,
-                    test_id: Some("crdt-toggle-partition".into()),
-                    accessibility_label: Some("Simulate or heal CRDT network partition".into()),
+                    test_id: Some("sync-toggle-offline".into()),
+                    accessibility_label: Some("Toggle offline mode or reconnect room".into()),
                     nve_style: Some(s.compact_control(flex_dims(20.0), 2, s.m.pill_radius, None)),
-                    on_press: move |_| store.update(|st| st.toggle_crdt_partition()),
-                    if split { "Heal Mesh" } else { "Partition" }
+                    on_press: move |_| {
+                        if let Some(ctrl) = sync_ctrl {
+                            ctrl.toggle_offline();
+                        }
+                    },
+                    if offline { "Reconnect" } else { "Go Offline" }
                 }
             }
         }

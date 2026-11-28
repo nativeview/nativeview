@@ -180,7 +180,7 @@ fn cross_file_enums_converters_and_match_tables() {
     assert_staged_ratchet(
         Stage::Post1B1D,
         "Cross-file duplicate enums, redundant NVE->NVE converters, discriminant matches, core str tables",
-        63,
+        60,
         &violations,
     );
 }

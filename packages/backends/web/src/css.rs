@@ -33,7 +33,9 @@ pub const NVE_BASE_RESET_CSS: &str = concat!(
     "@layer nve-base,nve-s,nve-m,nve-st0,nve-st1,nve-st2,nve-st3,nve-st4;",
     "@layer nve-base{",
     "*,*::before,*::after{box-sizing:border-box}",
-    "html,body{margin:0;padding:0;min-height:100%}",
+    ":where(html,body){margin:0;padding:0;min-height:100%}",
+    ":where(body){display:flex;flex-direction:column;min-height:100vh}",
+    ":where(#app){display:flex;flex-direction:column;flex:1 1 auto;width:100%}",
     ":where(.nve){display:flex;flex-direction:column;min-width:0;min-height:0}",
     // Scroll content keeps CSS's automatic minimum size on the scrolling axes: with the `min-*:0`
     // reset above, `flex-shrink:1` children would otherwise be squeezed to fit the viewport and

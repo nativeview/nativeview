@@ -9,6 +9,8 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod assets;
+pub mod collab;
+pub mod live_room;
 pub mod persist;
 mod props;
 pub mod routes;
@@ -27,6 +29,7 @@ pub mod ui;
 mod ui_board;
 mod ui_channels;
 mod ui_chrome;
+mod ui_collab;
 pub mod ui_docs;
 pub mod ui_islands;
 mod ui_islands_view;
@@ -50,6 +53,14 @@ use nve_engine::{HotPatchMsg, NveApp};
 use nve_system_env::SystemEnvEvent;
 
 pub use assets::{avatar_for_author, build_metrics_sparkline};
+pub use collab::{
+    DEFAULT_STUDIO_ROOM_NAME, DEFAULT_WORKSPACE_TITLE, LIVE_ADD_NOTE_PATH,
+    LIVE_UPDATE_TITLE_PATH, SHARED_NOTES_KEY, STUDIO_ROOM_ID, SYNC_EDITS_COUNTER_KEY,
+    StudioPeerMeta, StudioSyncConfig, StudioSyncController, WORKSPACE_TITLE_KEY,
+    clear_pending_room, clear_pending_sync_config, set_pending_room, set_pending_sync_config,
+    try_use_studio_sync,
+};
+pub use live_room::{StudioLiveRoomProps, make_studio_live_room_surface, studio_live_room_root};
 pub use persist::{
     PersistConfig, PersistError, PersistOutcome, PersistRecoveryStats, STATE_FILE_NAME,
     STUDIO_PERSIST_ENV_VAR, STUDIO_SNAPSHOT_SCHEMA_VERSION, USER_FRAME0_FILE_NAME, WorkspaceStore,
@@ -60,19 +71,13 @@ pub use routes::{
 };
 pub use sdk::{HostEventSyncReport, StudioHostServices, StudioSystemEnv};
 pub use state::{
-    AccentTheme, ActiveView, BoardFilter, CRDT_DIGEST_MAGIC, CRDT_DIGEST_MIN_LEN,
-    CRDT_DIGEST_VERSION, ChannelKind, ChatMessage, CornerRadiusMode, CrdtMergeSummary,
-    CrdtPeerNode, CrdtPeerTransport, CrdtPumpReport, CrdtSyncMetrics, CrdtTransportError,
-    CrdtWireFrame, DensityMode, DocBlock, DocBlockKind, HOST_SURFACES, HostSurfaceSpec,
-    InMemoryMeshHub, InMemoryMeshTransport, LayoutEngineMode, MAX_HISTORY, MAX_TELEMETRY_SAMPLES,
-    MOBILE_BREAKPOINT_PT, MeshFaultConfig, Priority, Stream100kState, StudioConfig, StudioCrdtDoc,
-    SyncTelemetryState, SyncTransportMode, TOPIC_CRDT_DELTA, TaskItem, TaskStatus,
-    WORKSPACE_SNAPSHOT_MAGIC, WORKSPACE_SNAPSHOT_VERSION, WorkbenchPreset, WorkbenchState,
-    WorkspaceDoc, WorkspaceSnapshot, WorkspaceState, default_seed_docs,
-    version_vector_has_unseen_ops,
+    AccentTheme, ActiveView, BoardFilter, ChannelKind, ChatMessage, CornerRadiusMode, DensityMode,
+    DocBlock, DocBlockKind, HOST_SURFACES, HostSurfaceSpec, LayoutEngineMode, MAX_HISTORY,
+    MAX_TELEMETRY_SAMPLES, MOBILE_BREAKPOINT_PT, Priority, Stream100kState, StudioConfig,
+    SyncTelemetryState, SyncTransportMode, TaskItem, TaskStatus, WORKSPACE_SNAPSHOT_MAGIC,
+    WORKSPACE_SNAPSHOT_VERSION, WorkbenchPreset, WorkbenchState, WorkspaceDoc, WorkspaceSnapshot,
+    WorkspaceState, default_seed_docs,
 };
-#[cfg(not(target_arch = "wasm32"))]
-pub use state::{LoopbackTcpCrdtCluster, LoopbackTcpCrdtTransport};
 pub use traits::{
     ResolvedStudioLayout, StudioAccentTrait, StudioCompactModeTrait, StudioTraitBox,
     StudioTraitPreviewChip, apply_studio_traits, build_studio_trait_store, resolve_studio_layout,
@@ -313,6 +318,12 @@ impl StudioWorkspaceModule {
 
     pub fn surface_mut(&mut self) -> &mut DioxusSurface {
         &mut self.surface
+    }
+
+    /// Polls ready Dioxus async tasks (such as `<RoomProvider>`'s `DioxusSyncBridge` wake loop)
+    /// against `waker`, returning `true` when dirty state requires a frame commit.
+    pub fn poll_work(&mut self, waker: &core::task::Waker) -> bool {
+        self.surface.poll_work(waker)
     }
 
     /// Reconciles and commits the workspace directly into `backend` via [`nve_engine::StoreBackend`]

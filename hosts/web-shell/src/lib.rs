@@ -35,7 +35,7 @@ pub(crate) mod tests;
 pub(crate) mod query_stream_state;
 #[cfg(any(
     all(test, not(target_arch = "wasm32")),
-    all(target_arch = "wasm32", feature = "app-issues")
+    all(target_arch = "wasm32", any(feature = "app-issues", feature = "app-studio"))
 ))]
 pub(crate) mod wake_sched;
 #[cfg(target_arch = "wasm32")]

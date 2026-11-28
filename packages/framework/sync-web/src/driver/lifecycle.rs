@@ -187,6 +187,42 @@ impl WebSyncDriver {
         };
         Some(delay)
     }
+
+    /// Manually pauses networking (simulating offline mode without sending `LeaveRoom`),
+    /// transitioning `client` to [`nve_sync::RoomStatus::Offline`] while preserving all local
+    /// offline CRDT edits until [`Self::reconnect`] runs `JoinRoom` + `SyncDigest` catch-up.
+    ///
+    /// Returns `true` when an active or reconnecting session was placed offline.
+    pub fn go_offline(&mut self, client: &mut SyncClient) -> bool {
+        if matches!(self.phase, DriverPhase::Disconnected | DriverPhase::Closed) {
+            return false;
+        }
+        client.on_transport_lost();
+        self.connect_started_ms = None;
+        self.last_ping_sent_ms = None;
+        self.phase = DriverPhase::Disconnected;
+        true
+    }
+
+    /// Resumes networking from manual offline (`Disconnected`) or backoff (`Reconnecting`),
+    /// resetting retry backoff and returning the transport to open immediately.
+    pub fn reconnect(&mut self, now_ms: u64) -> Result<ActiveTransportKind, WebSyncError> {
+        if self.phase == DriverPhase::Closed {
+            return Err(WebSyncError::Transport(
+                "cannot reconnect a closed WebSyncDriver".to_owned(),
+            ));
+        }
+        self.backoff.reset();
+        let transport = self.begin_connect()?;
+        self.connect_started_ms = Some(now_ms);
+        Ok(transport)
+    }
+
+    /// Returns `true` when the driver is manually paused (`Disconnected`) or permanently `Closed`.
+    #[inline]
+    pub const fn is_offline(&self) -> bool {
+        matches!(self.phase, DriverPhase::Disconnected | DriverPhase::Closed)
+    }
 }
 
 /// Target-independent adapter binding a [`WebSyncDriver`] to an `nve-sync-dioxus` [`RoomHandle`],

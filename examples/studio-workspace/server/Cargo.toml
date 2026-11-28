@@ -1,0 +1,36 @@
+[package]
+name = "nve-studio-sync-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Live 3-tier multiplayer sync server for Aether Studio (WSS/WebTransport + Native QUIC + 0-JS HTTP/2 DSD)."
+
+[[bin]]
+name = "studio-sync-server"
+path = "src/main.rs"
+
+[dependencies]
+nve-studio-workspace = { version = "0.1.0", path = "..", features = ["web"] }
+nve-backend-web = { workspace = true, features = ["ssr"] }
+nve-sync = { workspace = true }
+nve-sync-dioxus = { workspace = true }
+nve-sync-server = { workspace = true }
+nve-wire = { workspace = true, features = ["client", "server"] }
+nve-http-hyper = { workspace = true }
+nve-server = { workspace = true }
+nve-rpc = { workspace = true }
+minicbor = { workspace = true }
+tokio = { workspace = true }
+tokio-rustls = { workspace = true }
+rustls = { workspace = true }
+hyper = { workspace = true, features = ["server", "http1", "http2"] }
+hyper-util = { workspace = true, features = ["server-auto", "http1", "http2", "tokio"] }
+http = { workspace = true }
+http-body-util = { workspace = true }
+bytes = { workspace = true }
+
+[dev-dependencies]
+hyper = { workspace = true, features = ["client", "http1", "http2"] }
+
+[lints]
+workspace = true

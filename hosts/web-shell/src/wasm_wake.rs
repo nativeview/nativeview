@@ -2,22 +2,22 @@
 //! and `ResizeObserver` listener for `hosts/web-shell` (`wasm32`).
 
 use std::rc::Rc;
-#[cfg(feature = "app-issues")]
+#[cfg(any(feature = "app-issues", feature = "app-studio"))]
 use std::sync::{Arc, Mutex};
-#[cfg(feature = "app-issues")]
+#[cfg(any(feature = "app-issues", feature = "app-studio"))]
 use std::task::{Wake, Waker};
 
-#[cfg(feature = "app-issues")]
+#[cfg(any(feature = "app-issues", feature = "app-studio"))]
 use nve_abi::SurfaceId;
 use nve_engine::Viewport;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
-#[cfg(feature = "app-issues")]
+#[cfg(any(feature = "app-issues", feature = "app-studio"))]
 pub(crate) use crate::wake_sched::{DirectPumpBlocked, PumpNext, ScheduleKind, WakeScheduler};
 
-#[cfg(feature = "app-issues")]
+#[cfg(any(feature = "app-issues", feature = "app-studio"))]
 #[wasm_bindgen(inline_js = "export function nve_queue_microtask(cb) { queueMicrotask(cb); }
 export function nve_schedule_macrotask(cb) { setTimeout(cb, 0); }")]
 extern "C" {
@@ -25,14 +25,14 @@ extern "C" {
     fn nve_schedule_macrotask(cb: &JsValue);
 }
 
-#[cfg(feature = "app-issues")]
+#[cfg(any(feature = "app-issues", feature = "app-studio"))]
 struct WebFrameWaker {
     surface_id: SurfaceId,
     generation: u64,
     sched: Mutex<WakeScheduler>,
 }
 
-#[cfg(feature = "app-issues")]
+#[cfg(any(feature = "app-issues", feature = "app-studio"))]
 impl WebFrameWaker {
     #[inline]
     fn clear_mid_pump_wake(&self) {
@@ -96,7 +96,7 @@ impl WebFrameWaker {
     }
 }
 
-#[cfg(feature = "app-issues")]
+#[cfg(any(feature = "app-issues", feature = "app-studio"))]
 impl Wake for WebFrameWaker {
     fn wake(self: Arc<Self>) {
         self.wake_by_ref();
@@ -109,13 +109,13 @@ impl Wake for WebFrameWaker {
 }
 
 /// Owned lifecycle guard keeping a surface's async `Waker` active until unmount.
-#[cfg(feature = "app-issues")]
+#[cfg(any(feature = "app-issues", feature = "app-studio"))]
 pub(crate) struct WebAsyncWakeGuard {
     inner: Arc<WebFrameWaker>,
     waker: Waker,
 }
 
-#[cfg(feature = "app-issues")]
+#[cfg(any(feature = "app-issues", feature = "app-studio"))]
 impl WebAsyncWakeGuard {
     pub(crate) fn new(surface_id: SurfaceId, generation: u64) -> Self {
         let inner = Arc::new(WebFrameWaker {
@@ -163,14 +163,14 @@ impl WebAsyncWakeGuard {
     }
 }
 
-#[cfg(feature = "app-issues")]
+#[cfg(any(feature = "app-issues", feature = "app-studio"))]
 #[derive(Clone)]
 pub(crate) struct AsyncWakeHandle {
     inner: Arc<WebFrameWaker>,
     waker: Waker,
 }
 
-#[cfg(feature = "app-issues")]
+#[cfg(any(feature = "app-issues", feature = "app-studio"))]
 impl AsyncWakeHandle {
     /// Pumps DOM events and any spawned async work inside one direct-pump window so task-spawning
     /// clicks never allocate a wasted microtask closure before synchronous draining.
@@ -207,7 +207,7 @@ impl AsyncWakeHandle {
     }
 }
 
-#[cfg(feature = "app-issues")]
+#[cfg(any(feature = "app-issues", feature = "app-studio"))]
 impl Drop for WebAsyncWakeGuard {
     fn drop(&mut self) {
         self.inner

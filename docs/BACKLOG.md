@@ -56,11 +56,8 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 - [ ] **Fullstack Server↔Client DX — Slice 3 (Slice 2A `nve-rpc-wire` `89a67c3f` & Slice 2B `nve-http-wasip2` `ff1e7bf5` landed)**
   - **Slice 3 — Multi-Language Client Codegen & Ergonomic Macros (Demand-Driven)**: Add optional `#[nve::service]` / `#[nve::query]` sugar only where real app usage proves clear ergonomic wins over `procedures!`, and emit typed Swift/Kotlin/Dart/TypeScript CBOR RPC clients from shared procedure descriptors if polyglot hosts need direct server calls.
 
-- [ ] **Unified Server-Driven UI & Multiplayer Collaboration (`nve-sync` Slice 4; Slice 1 `nve-sync` `bd770977..2c0b1911`, Slice 2 `nve-sync-dioxus`/`nve-sync-web` `6b6a1ecd..229e3131`, and Slice 3 `nve-sync-server` landed)**
-  - **Slice 4 (Studio Dogfood & Browser CDP Live E2E)**: Replace Studio's ad-hoc `crdt_sync` mesh with `nve-sync` / `nve-sync-server` and run live Chrome CDP E2E across 0-JS Web, WASM CRDT (`nve-sync-web`), and native peers in the same room.
-
 - [ ] **Self-Documenting Protocol & Format Naming Cleanup**
   - Retired `NVT1`/`NVD1`/`NVC1`/`NVERELOC`/`NVE_MET1`/`NVH1`/`NVW1`/`NK1`/`NVE1`/`NWS1`/`NVN1`/`NVS2`/`NVNP`/`NVNC`/`NVK2`/`NKCM` are 100% eliminated and zero-tolerance enforced in `nve-arch-invariants`; replace the remaining cryptic 4-letter format acronyms (`NVWS1`, `NVB1`, `NVP1`) across code, wire headers, and docs with clear self-documenting names.
 
 - [ ] **Flagship Local-First Workspace & Messaging App (`examples/studio-workspace`)**
-  - Core modules (`nve-ui`, `nve-router`, `nve-host-services` + `nve-clipboard` + `nve-system-env`, Environment `TraitKey`s, live `NveCrdtDelta` peer transport, 100k Fenwick stream, Docs editor, Meta Workbench, binary `WorkspaceState` v3 + `StateFile`) and live `/examples/studio/` GitHub Pages deploy are landed; next step is wiring live OS host services + opt-in `<NativeView<CameraPreview>>` / `BlurSurface` in Studio.
+  - Core modules (`nve-ui`, `nve-router`, `nve-host-services` + `nve-clipboard` + `nve-system-env`, Environment `TraitKey`s, unified `nve-sync` / `nve-sync-dioxus` / `nve-sync-web` / `nve-studio-sync-server` 3-tier multiplayer with live remote cursors and 0-JS HTTP/2 DSD, 100k Fenwick stream, Docs editor, Meta Workbench, binary `WorkspaceState` v4 + `StateFile`) and live `/examples/studio/` GitHub Pages deploy are landed; next step is wiring live OS host services + opt-in `<NativeView<CameraPreview>>` / `BlurSurface` in Studio.

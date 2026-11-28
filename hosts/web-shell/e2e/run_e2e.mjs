@@ -2376,12 +2376,12 @@ async function main() {
         cdp,
         "Studio NVWS1 frame snapshot and NVB1 WorkspaceState persisted automatically to localStorage",
         () => {
-          const snap = localStorage.getItem("nve:snap:studio:v3") || "";
-          const state = localStorage.getItem("nve:state:studio:v3") || "";
+          const snap = localStorage.getItem("nve:snap:studio:v4") || "";
+          const state = localStorage.getItem("nve:state:studio:v4") || "";
           return (
-            snap.startsWith("NVWS1|3|") &&
+            snap.startsWith("NVWS1|4|") &&
             snap.includes("RFC-042: Zero-Copy NveSceneView") &&
-            state.startsWith("NVB1|3|")
+            state.startsWith("NVB1|4|")
           );
         }
       );
@@ -2599,8 +2599,8 @@ async function main() {
             ctrl?.restored_from_snapshot() === false &&
             ctrl?.is_hydrated() === true &&
             Number(ctrl?.hydration_mismatch_count()) === 0 &&
-            localStorage.getItem("nve:snap:studio:v3") === null &&
-            localStorage.getItem("nve:state:studio:v3") === null &&
+            localStorage.getItem("nve:snap:studio:v4") === null &&
+            localStorage.getItem("nve:state:studio:v4") === null &&
             text.includes("Issue Board") &&
             text.includes("Done (1)") &&
             !text.includes("Zero-MS Snapshot Task")
@@ -2610,8 +2610,8 @@ async function main() {
       await evalJs(
         cdp,
         `(() => {
-          localStorage.setItem('nve:snap:studio:v3', 'NVWS1|3|0000000000000000||0|0|0|15\\n<div data-nve-id="1">corrupt</div>');
-          localStorage.setItem('nve:state:studio:v3', 'NVB1|3|!!!CORRUPT!!!');
+          localStorage.setItem('nve:snap:studio:v4', 'NVWS1|4|0000000000000000||0|0|0|15\\n<div data-nve-id="1">corrupt</div>');
+          localStorage.setItem('nve:state:studio:v4', 'NVB1|4|!!!CORRUPT!!!');
           return true;
         })()`
       );

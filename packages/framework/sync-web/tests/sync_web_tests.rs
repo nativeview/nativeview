@@ -836,3 +836,81 @@ fn review_regressions_deframer_validation_timeouts_and_presence_gating() {
         "on_visibility_change(true) must clear LocalPresenceState cursor too"
     );
 }
+
+#[test]
+fn manual_go_offline_pauses_reconnect_and_reconnect_triggers_digest_catchup() {
+    let room_id = RoomId::of("test.web.manual_offline");
+    let cfg = WebSyncConfig::new("wss://sync.example/wire");
+    let mut driver = WebSyncDriver::new(cfg, BrowserCapabilities::websocket_only());
+    let mut client = SyncClient::new(room_id, PeerId::new(1));
+
+    let tr = driver.begin_connect().unwrap();
+    let _hello = driver.on_transport_open(tr, 1_000).unwrap();
+    let _ = driver
+        .on_reliable_bytes(&build_hello_ack(1, 0), &mut client, 1_010)
+        .unwrap();
+    let join_ack = SyncFrame::new(
+        room_id,
+        SyncBody::JoinAck {
+            assigned_peer_id: PeerId::new(1),
+            authority_mode: nve_sync::AuthorityMode::CrdtPeer,
+            presence_hz: 30,
+            max_presence_bytes: 256,
+            room_epoch: 1,
+            version_vector: nve_sync::VersionVector::new(),
+        },
+    )
+    .to_wire_frame(2)
+    .unwrap()
+    .encode()
+    .unwrap();
+    let _ = driver
+        .on_reliable_bytes(&join_ack, &mut client, 1_020)
+        .unwrap();
+    assert_eq!(client.status(), RoomStatus::Connected);
+    assert!(!driver.is_offline());
+
+    // Enter manual offline mode: status becomes Offline, driver pauses auto-reconnect.
+    assert!(driver.go_offline(&mut client));
+    assert!(driver.is_offline());
+    assert_eq!(driver.phase(), DriverPhase::Disconnected);
+    assert_eq!(client.status(), RoomStatus::Offline);
+    assert!(!driver.go_offline(&mut client));
+
+    // Ticking while manually offline emits zero reconnect actions.
+    let mut actions = 0usize;
+    driver
+        .tick(&mut client, 50_000, |_| {
+            actions += 1;
+        })
+        .unwrap();
+    assert_eq!(actions, 0);
+
+    // Local CRDT write while offline queues delta for later anti-entropy sync.
+    let key = SyncKey::<String>::of("studio.workspace.title");
+    client
+        .set_lww(key.state_key(), &"Edited Offline".to_owned(), 50_050)
+        .unwrap();
+
+    // Explicit reconnect opens transport and triggers `on_reconnect()` (JoinRoom + SyncDigest) on HelloAck.
+    let next_tr = driver.reconnect(51_000).unwrap();
+    assert_eq!(next_tr, ActiveTransportKind::WebSocket);
+    assert!(!driver.is_offline());
+    let _hello2 = driver.on_transport_open(next_tr, 51_010).unwrap();
+    let _ = driver
+        .on_reliable_bytes(&build_hello_ack(2, 0), &mut client, 51_020)
+        .unwrap();
+    let mut out_frames = Vec::new();
+    driver
+        .drain_outbound_sync(&mut client, |bytes| out_frames.push(bytes.to_vec()))
+        .unwrap();
+    assert!(
+        out_frames.iter().any(|raw| {
+            NveWireFrameRef::decode(raw, DEFAULT_MAX_WIRE_FRAME_BYTES)
+                .ok()
+                .and_then(|wf| SyncFrame::from_wire_frame(wf, 1024 * 1024).ok())
+                .is_some_and(|sf| matches!(sf.body, SyncBody::JoinRoom { .. }))
+        }),
+        "reconnect must emit JoinRoom carrying version vector for anti-entropy catch-up"
+    );
+}

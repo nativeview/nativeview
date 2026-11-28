@@ -112,12 +112,13 @@ impl SessionApp {
         }
     }
 
-    #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
+    #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues", feature = "app-studio"))]
     pub(crate) fn poll_work(&mut self, waker: &core::task::Waker) -> bool {
         match self {
+            #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
             Self::Dioxus(surface, _) => surface.poll_work(waker),
             #[cfg(feature = "app-studio")]
-            Self::Studio(_) => false,
+            Self::Studio(module) => module.poll_work(waker),
             #[cfg(feature = "app-kitchen-sink")]
             Self::KitchenSink(_) => false,
         }

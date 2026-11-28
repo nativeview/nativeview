@@ -122,10 +122,10 @@ fn command_buffer_emits_real_image_text_input_and_skia_canvas_with_flat_draw_lis
 }
 
 #[test]
-fn workspace_snapshot_v3_xxh64_corruption_rejection_bitflips_truncation_and_v1_rejection() {
+fn workspace_snapshot_v4_xxh64_corruption_rejection_bitflips_truncation_and_legacy_rejection() {
     let mut state = WorkspaceState::default();
     assert!(state.create_custom_task("Verify XXH64 persistence"));
-    state.send_quick_reply(ChannelKind::Engineering, "WorkspaceSnapshot v3 integrity gate");
+    state.send_quick_reply(ChannelKind::Engineering, "WorkspaceSnapshot v4 integrity gate");
     state.select_view(ActiveView::Docs);
     assert!(state.toggle_doc_checklist(7));
     let added = state
@@ -149,10 +149,10 @@ fn workspace_snapshot_v3_xxh64_corruption_rejection_bitflips_truncation_and_v1_r
         u16::from_le_bytes([encoded[ver_off], encoded[ver_off + 1]]),
         WORKSPACE_SNAPSHOT_VERSION
     );
-    assert_eq!(WORKSPACE_SNAPSHOT_VERSION, 3);
+    assert_eq!(WORKSPACE_SNAPSHOT_VERSION, 4);
 
     let decoded =
-        WorkspaceState::from_bytes(&encoded).expect("valid WorkspaceSnapshot v3 decode");
+        WorkspaceState::from_bytes(&encoded).expect("valid WorkspaceSnapshot v4 decode");
     assert_eq!(decoded, state);
 
     let len = encoded.len();
@@ -182,7 +182,7 @@ fn workspace_snapshot_v3_xxh64_corruption_rejection_bitflips_truncation_and_v1_r
     for cut in [0, 1, 4, 16, 18, 25, len / 2, len - 9, len - 8, len - 1] {
         assert!(
             WorkspaceState::from_bytes(&encoded[..cut]).is_none(),
-            "truncated WorkspaceSnapshot v3 slice of len {cut} must be rejected"
+            "truncated WorkspaceSnapshot v4 slice of len {cut} must be rejected"
         );
     }
 
@@ -190,14 +190,16 @@ fn workspace_snapshot_v3_xxh64_corruption_rejection_bitflips_truncation_and_v1_r
     with_extra.push(0x42);
     assert!(WorkspaceState::from_bytes(&with_extra).is_none());
 
-    let mut forged_v1 = encoded.clone();
-    forged_v1[ver_off..ver_off + 2].copy_from_slice(&1u16.to_le_bytes());
-    let crc = xxh64(&forged_v1[..len - 8], 0);
-    forged_v1[len - 8..].copy_from_slice(&crc.to_le_bytes());
-    assert!(
-        WorkspaceState::from_bytes(&forged_v1).is_none(),
-        "v1 format must be strictly rejected"
-    );
+    for legacy_ver in [1u16, 3u16] {
+        let mut forged = encoded.clone();
+        forged[ver_off..ver_off + 2].copy_from_slice(&legacy_ver.to_le_bytes());
+        let crc = xxh64(&forged[..len - 8], 0);
+        forged[len - 8..].copy_from_slice(&crc.to_le_bytes());
+        assert!(
+            WorkspaceState::from_bytes(&forged).is_none(),
+            "legacy v{legacy_ver} format must be strictly rejected"
+        );
+    }
 }
 
 #[test]
@@ -312,7 +314,7 @@ fn workspace_store_cold_save_atomic_replace_corrupt_recovery_and_full_restart() 
         .expect("persistence stays active after older-schema rotation");
     drop(store_upgraded);
 
-    // Newer schema version (v99 > v3) on disk must return SchemaMismatch WITHOUT deleting state.nve.
+    // Newer schema version (v99 > v4) on disk must return SchemaMismatch WITHOUT deleting state.nve.
     let newer_env = nve_engine::StateFile::encode_envelope(99, b"future-v99-payload")
         .expect("encode future schema");
     std::fs::write(dir.join(STATE_FILE_NAME), &newer_env).expect("write v99 state");
@@ -320,10 +322,10 @@ fn workspace_store_cold_save_atomic_replace_corrupt_recovery_and_full_restart() 
         WorkspaceStore::open_with_config(&dir, cfg),
         Err(nve_studio_workspace::PersistError::Persistence(
             nve_engine::PersistenceError::SchemaMismatch {
-                expected: 3,
+                expected,
                 actual: 99
             }
-        ))
+        )) if expected == u32::from(WORKSPACE_SNAPSHOT_VERSION)
     ));
     assert!(
         dir.join(STATE_FILE_NAME).exists(),

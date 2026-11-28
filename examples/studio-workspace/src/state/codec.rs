@@ -23,9 +23,9 @@ use super::models::{
 /// 16-byte ASCII magic identifying a binary [`WorkspaceState`] snapshot.
 pub const WORKSPACE_SNAPSHOT_MAGIC: [u8; 16] = *b"NVE_STUDIO_STATE";
 
-/// Current binary schema version for [`WorkspaceState`] snapshots (v3: Docs + Workbench +
-/// `commit_seq` + trailing XXH64 checksum).
-pub const WORKSPACE_SNAPSHOT_VERSION: u16 = 3;
+/// Current binary schema version for [`WorkspaceState`] snapshots (v4: Docs + Workbench +
+/// `commit_seq` + `nve-sync` telemetry + trailing XXH64 checksum).
+pub const WORKSPACE_SNAPSHOT_VERSION: u16 = 4;
 
 const HEADER_LEN: usize = WORKSPACE_SNAPSHOT_MAGIC.len() + 2;
 const CHECKSUM_LEN: usize = 8;
@@ -261,11 +261,6 @@ impl WorkspaceState {
         w.push_u32(self.sync_telemetry.kbps_tenths);
         w.push_u16(self.sync_telemetry.compression_tenths);
         w.push_u32(self.sync_telemetry.rtt_ms_tenths);
-        w.push_u64(self.sync_telemetry.crdt_deltas_sent);
-        w.push_u64(self.sync_telemetry.crdt_deltas_received);
-        w.push_u64(self.sync_telemetry.crdt_bytes_synced);
-        w.push_bool(self.sync_telemetry.crdt_partitioned);
-        w.push_u32(self.sync_telemetry.crdt_pending_remote_ops);
 
         let route_entries = self.router.history_routes();
         w.push_u32(route_entries.len() as u32);
@@ -355,11 +350,6 @@ impl WorkspaceState {
             kbps_tenths: r.read_u32()?,
             compression_tenths: r.read_u16()?,
             rtt_ms_tenths: r.read_u32()?,
-            crdt_deltas_sent: r.read_u64()?,
-            crdt_deltas_received: r.read_u64()?,
-            crdt_bytes_synced: r.read_u64()?,
-            crdt_partitioned: r.read_bool()?,
-            crdt_pending_remote_ops: r.read_u32()?,
         };
 
         let route_count = r.read_count()?;
@@ -436,13 +426,13 @@ mod tests {
     use crate::state::{ChannelKind, DocBlockKind, WorkbenchPreset};
 
     #[test]
-    fn binary_workspace_snapshot_v3_roundtrip_and_xxh64_corruption_rejection() {
+    fn binary_workspace_snapshot_v4_roundtrip_and_xxh64_corruption_rejection() {
         let mut state = WorkspaceState::default();
         state.set_accent(AccentTheme::Violet);
         state.set_radius(CornerRadiusMode::Pill);
         state.set_density(DensityMode::Compact);
         state.toggle_xray();
-        state.send_quick_reply(ChannelKind::Engineering, "Binary WorkspaceSnapshot v3");
+        state.send_quick_reply(ChannelKind::Engineering, "Binary WorkspaceSnapshot v4");
         state.toggle_doc_checklist(7);
         state.add_doc_block(DocBlockKind::Callout, "Persisted block callout");
         state.set_workbench_preset(WorkbenchPreset::Tablet);
@@ -459,7 +449,7 @@ mod tests {
             WORKSPACE_SNAPSHOT_VERSION
         );
         let restored =
-            WorkspaceState::from_bytes(&bytes).expect("valid WorkspaceSnapshot v3 roundtrip");
+            WorkspaceState::from_bytes(&bytes).expect("valid WorkspaceSnapshot v4 roundtrip");
         assert_eq!(restored, state);
 
         // Single-bit flips anywhere in header, payload, or trailing checksum must fail.

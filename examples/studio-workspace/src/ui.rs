@@ -12,16 +12,19 @@ pub(crate) mod style;
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
+use dioxus_core::{provide_context, use_drop};
 use nve_dioxus::prelude::*;
 use nve_dioxus::traits::{TraitProvider, use_environment, use_trait};
 use nve_interop::ContrastLevel;
 use nve_interop::traits::{ColorScheme, HighContrast, SizeClass};
 use nve_router::Routable;
+use nve_sync_dioxus::{RoomProvider, use_presence};
 use nve_ui::{
     Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant,
     ThemeProvider,
 };
 
+use crate::collab::{StudioPeerMeta, StudioSyncController};
 use crate::sdk::StudioHostServices;
 use crate::state::{ActiveView, ChannelKind, WorkspaceState};
 use crate::theme::{LayoutMetrics, badge_min_w, studio_theme};
@@ -32,6 +35,7 @@ use crate::ui::style::{
 use crate::ui_board::BoardView;
 use crate::ui_channels::ChannelView;
 use crate::ui_chrome::{DesktopSidebar, MobileChrome, RouteNavBar};
+use crate::ui_collab::{LiveCollabBar, OnlineRoster, RemoteCursorsOverlay};
 use crate::ui_docs::DocsView;
 use crate::ui_islands_view::IslandsView;
 use crate::ui_metrics::MetricsView;
@@ -77,21 +81,33 @@ pub fn StudioWorkspaceApp() -> Element {
             .unwrap_or_else(|| Arc::new(StudioHostServices::new()));
         StudioStore::mount(backing, services)
     });
+    let sync_ctrl = dioxus_core::use_hook(|| {
+        let ctrl = StudioSyncController::mount_from_pending();
+        provide_context(ctrl);
+        ctrl
+    });
+    use_drop(move || {
+        sync_ctrl.close();
+    });
 
     rsx! {
-        TraitProvider {
-            store: store.traits(),
-            StudioShell {}
+        RoomProvider {
+            room: sync_ctrl.room(),
+            TraitProvider {
+                store: store.traits(),
+                StudioShell { local_meta: sync_ctrl.local_meta() }
+            }
         }
     }
 }
 
 /// Resolves the Studio theme (OS polarity + workspace accent/density/radius) and lays out the
-/// panes. Subscribes to `nav`, `route`, `style`, and `chrome` only.
+/// panes. Subscribes to `nav`, `route`, `style`, and `chrome` only (never presence signals).
 #[component]
-fn StudioShell() -> Element {
+fn StudioShell(local_meta: StudioPeerMeta) -> Element {
     nve_dioxus::render_probe::record_render("StudioShell");
     let store = use_studio();
+    let presence = use_presence(move || local_meta);
     let size_class = use_trait::<SizeClass>();
     let accent = use_trait::<StudioAccentTrait>();
     let os = Appearance {
@@ -149,6 +165,12 @@ fn StudioShell() -> Element {
                 accessibility_label: "Aether Studio Workspace",
                 nve_table: root_attrs,
                 nve_style: root_style,
+                onpointermove: move |ev| {
+                    presence.set_cursor(ev.data.x, ev.data.y);
+                },
+                onpointerleave: move |_| {
+                    presence.clear_cursor();
+                },
 
                 if is_mobile {
                     MobileChrome {}
@@ -170,6 +192,8 @@ fn StudioShell() -> Element {
                 if !is_mobile && panel_open {
                     StudioPanel { mobile: false }
                 }
+
+                RemoteCursorsOverlay {}
             }
         }
     }
@@ -186,9 +210,9 @@ fn CenterWorkspace(
     nve_dioxus::render_probe::record_render("CenterWorkspace");
     let s = use_studio_style();
     let base = if is_mobile {
-        TypedStyle::new().width_pct(100.0).flex_1()
+        TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_1()
     } else {
-        TypedStyle::new().flex_1().height_pct(100.0)
+        TypedStyle::new().flex_1().min_width_px(0.0).height_pct(100.0)
     };
     let center_style = base
         .flex_col()
@@ -204,6 +228,7 @@ fn CenterWorkspace(
 
             WorkspaceHeader { title: active_view.title(), compact_header }
             RouteNavBar { compact_header }
+            LiveCollabBar { compact: is_mobile || compact_header }
 
             if palette_open {
                 view {
@@ -250,8 +275,10 @@ fn WorkspaceHeader(title: &'static str, compact_header: bool) -> Element {
 
     let header_card_style = TypedStyle::new()
         .width_pct(100.0)
+        .min_width_px(0.0)
         .flex_shrink(0.0)
         .flex_row()
+        .flex_wrap(FlexWrap::Wrap)
         .justify_content(FlexJustify::SpaceBetween)
         .align_items(FlexAlign::Center)
         .padding_xy(8.0, 6.0)
@@ -283,7 +310,8 @@ fn WorkspaceHeader(title: &'static str, compact_header: bool) -> Element {
             nve_style: Some(header_card_style),
             text { nve_style: text_style(s.t.text.primary, 12.0), "{title}" }
             view {
-                nve_style: row_center(5.0).flex_shrink(0.0),
+                nve_style: row_center(5.0).flex_wrap(FlexWrap::Wrap).min_width_px(0.0),
+                OnlineRoster { compact: compact_header }
                 Button {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,

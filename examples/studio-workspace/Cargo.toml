@@ -31,14 +31,18 @@ nve-router = { workspace = true }
 nve-host-services = { workspace = true }
 nve-clipboard = { workspace = true }
 nve-system-env = { workspace = true }
+nve-sync = { workspace = true }
+nve-sync-dioxus = { workspace = true }
 nve-ui = { version = "0.1.0", path = "../../packages/framework/ui", default-features = false, features = ["virtual-list"] }
 dioxus-core = { workspace = true }
 dioxus-signals = { workspace = true }
 dioxus-core-macro = { workspace = true }
+minicbor = { workspace = true }
 serde = { workspace = true }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-nve-wire = { workspace = true, features = ["client", "server"] }
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+nve-sync-web = { workspace = true }
+web-sys = { workspace = true, features = ["Window", "Location"] }
 
 [dev-dependencies]
 nve-backend-headless = { workspace = true }
@@ -49,6 +53,7 @@ nve-canvas-skia = { workspace = true }
 nve-canvas-web = { workspace = true }
 nve-layout-yoga = { workspace = true }
 nve-web-html-web = { workspace = true }
+nve-wire = { workspace = true, features = ["client", "server"] }
 criterion = { workspace = true }
 
 [[bench]]

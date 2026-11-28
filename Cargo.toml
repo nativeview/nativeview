@@ -81,6 +81,7 @@ members = [
     "packages/modules/tv/web",
     "examples/kitchen-sink",
     "examples/studio-workspace",
+    "examples/studio-workspace/server",
     "examples/nve-docs-site",
     "examples/fullstack-issues/api",
     "examples/fullstack-issues/client",

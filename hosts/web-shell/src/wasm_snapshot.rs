@@ -32,6 +32,15 @@ pub(crate) fn query_has_ssr_demo(window: &web_sys::Window) -> bool {
     })
 }
 
+pub(crate) fn query_has_sync(window: &web_sys::Window) -> bool {
+    let search = window_search(window);
+    let trimmed = search.trim_start_matches('?');
+    trimmed.split('&').any(|pair| {
+        pair.split_once('=')
+            .is_some_and(|(k, v)| (k == "sync" || k == "wt") && !v.trim().is_empty())
+    })
+}
+
 pub(crate) fn load_persisted_state(
     app_slug: &str,
     schema_version: u32,

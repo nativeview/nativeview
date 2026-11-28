@@ -57,7 +57,7 @@ mod hot_reload;
 pub use hot_reload::HotReloadAction;
 
 /// Result of one bounded [`WebAppSession::pump_async_work_with`] tick.
-#[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "app-issues", feature = "app-studio"))]
 #[derive(Debug, Clone, Copy)]
 pub struct AsyncPumpOutcome {
     /// Timing of the last rendered frame during this pump tick, if any work rendered.
@@ -429,7 +429,7 @@ impl WebAppSession {
     /// passes without losing wakes fired during the final settling `poll_work`. When the per-tick
     /// pump cap is reached while work remains, `AsyncPumpOutcome::hit_cap` is `true` so hosts
     /// yield to paint and schedule a macrotask continuation instead of looping microtasks.
-    #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
+    #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues", feature = "app-studio"))]
     pub fn pump_async_work_with<F: FnMut()>(
         &mut self,
         waker: &core::task::Waker,

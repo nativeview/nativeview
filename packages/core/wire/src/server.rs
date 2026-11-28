@@ -242,6 +242,10 @@ impl NveWireServer {
         self.cert.sha256_base64()
     }
 
+    pub fn dev_certificate(&self) -> &NveDevCertificate {
+        &self.cert
+    }
+
     pub fn peer_count(&self) -> usize {
         self.state
             .peers

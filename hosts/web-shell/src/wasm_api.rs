@@ -28,9 +28,9 @@ use crate::wasm_popup::{
 };
 use crate::wasm_snapshot::{
     clear_persisted_snapshot, load_persisted_state, query_has_reset, query_has_ssr_demo,
-    SnapshotPersistenceGuard, SnapshotTrigger,
+    query_has_sync, SnapshotPersistenceGuard, SnapshotTrigger,
 };
-#[cfg(feature = "app-issues")]
+#[cfg(any(feature = "app-issues", feature = "app-studio"))]
 use crate::wasm_wake::{PumpNext, WebAsyncWakeGuard};
 pub(crate) use crate::wasm_wake::{browser_viewport, install_resize_listener, WindowResizeListener};
 
@@ -48,9 +48,9 @@ struct ActiveShell {
     generation: u64,
     #[cfg(feature = "multi-window")]
     window_handle: Option<WindowHandleId>,
-    #[cfg_attr(not(feature = "app-issues"), allow(dead_code))]
+    #[cfg_attr(not(any(feature = "app-issues", feature = "app-studio")), allow(dead_code))]
     session: Rc<RefCell<WebAppSession>>,
-    #[cfg(feature = "app-issues")]
+    #[cfg(any(feature = "app-issues", feature = "app-studio"))]
     snapshot_trigger: Option<SnapshotTrigger>,
     #[cfg(feature = "dev")]
     _hot_reload: Option<HotReloadSocket>,
@@ -61,7 +61,7 @@ struct ActiveShell {
     _snapshot_guard: Option<SnapshotPersistenceGuard>,
     #[cfg(feature = "web-host-services")]
     _host_guard: WebHostRuntimeGuard,
-    #[cfg(feature = "app-issues")]
+    #[cfg(any(feature = "app-issues", feature = "app-studio"))]
     _async_wake: WebAsyncWakeGuard,
     #[cfg(feature = "app-kitchen-sink")]
     tv_state: Option<crate::wasm_tv::TvHandle>,
@@ -83,7 +83,7 @@ fn teardown_active_shell(shell: ActiveShell) {
 /// Pumps async Dioxus tasks/effects for `(surface_id, generation)`. Returns [`PumpNext::Microtask`]
 /// if the session is momentarily borrowed (re-entrancy), [`PumpNext::Macrotask`] if `MAX_PUMPS`
 /// was hit so the browser paints before continuing, or [`PumpNext::Done`].
-#[cfg(feature = "app-issues")]
+#[cfg(any(feature = "app-issues", feature = "app-studio"))]
 pub(crate) fn pump_surface_async_work(
     surface_id: SurfaceId,
     generation: u64,
@@ -385,7 +385,8 @@ where
 
     let is_reset = query_has_reset(&window);
     let is_ssr_demo = query_has_ssr_demo(&window);
-    let enable_persistence = !is_ssr_demo && surface_id == DEFAULT_SURFACE_ID;
+    let is_sync_session = query_has_sync(&window);
+    let enable_persistence = !is_ssr_demo && !is_sync_session && surface_id == DEFAULT_SURFACE_ID;
     let has_restored_dom = container.get_attribute("data-nve-restored").as_deref() == Some("1");
 
     let deferred_vp = Viewport {
@@ -470,9 +471,9 @@ where
         c.set(next.wrapping_add(1));
         next
     });
-    #[cfg(feature = "app-issues")]
+    #[cfg(any(feature = "app-issues", feature = "app-studio"))]
     let async_wake = WebAsyncWakeGuard::new(surface_id, generation);
-    #[cfg(feature = "app-issues")]
+    #[cfg(any(feature = "app-issues", feature = "app-studio"))]
     let wake_for_events = async_wake.handle();
 
     let session_for_events = Rc::downgrade(&session);
@@ -481,9 +482,9 @@ where
         if let Some(session_for_events) = session_for_events.upgrade()
             && let Ok(mut guard) = session_for_events.try_borrow_mut()
         {
-            #[cfg(feature = "app-issues")]
+            #[cfg(any(feature = "app-issues", feature = "app-studio"))]
             let rendered = wake_for_events.run_event_pump(&mut guard);
-            #[cfg(not(feature = "app-issues"))]
+            #[cfg(not(any(feature = "app-issues", feature = "app-studio")))]
             let rendered = match guard.pump_events() {
                 Ok(f) => f.is_some(),
                 Err(err) => {
@@ -499,9 +500,9 @@ where
 
     {
         let mut guard = session.borrow_mut();
-        #[cfg(feature = "app-issues")]
+        #[cfg(any(feature = "app-issues", feature = "app-studio"))]
         let boot_rendered = async_wake.run_boot_pump(&mut guard)?;
-        #[cfg(not(feature = "app-issues"))]
+        #[cfg(not(any(feature = "app-issues", feature = "app-studio")))]
         let boot_rendered = run_initial_frame_and_events(&mut guard)?;
         #[cfg(feature = "web-host-services")]
         if should_hydrate && guard.bind_web_host_services(std::sync::Arc::clone(&web_host)) {
@@ -584,7 +585,7 @@ where
                 #[cfg(feature = "multi-window")]
                 window_handle,
                 session: Rc::clone(&session),
-                #[cfg(feature = "app-issues")]
+                #[cfg(any(feature = "app-issues", feature = "app-studio"))]
                 snapshot_trigger: snapshot_trigger.clone(),
                 #[cfg(feature = "dev")]
                 _hot_reload: hot_reload,
@@ -595,7 +596,7 @@ where
                 _snapshot_guard: snapshot_guard,
                 #[cfg(feature = "web-host-services")]
                 _host_guard: host_guard,
-                #[cfg(feature = "app-issues")]
+                #[cfg(any(feature = "app-issues", feature = "app-studio"))]
                 _async_wake: async_wake,
                 #[cfg(feature = "app-kitchen-sink")]
                 tv_state: tv_state.clone(),

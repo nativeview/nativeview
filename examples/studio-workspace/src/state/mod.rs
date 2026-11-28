@@ -4,7 +4,6 @@
 mod actions;
 mod codec;
 mod codec_io;
-pub mod crdt_sync;
 mod docs;
 mod history;
 pub use history::filter_tasks;
@@ -15,14 +14,6 @@ pub use shared::Shared;
 mod workbench;
 
 pub use codec::{WORKSPACE_SNAPSHOT_MAGIC, WORKSPACE_SNAPSHOT_VERSION};
-pub use crdt_sync::{
-    CRDT_DIGEST_MAGIC, CRDT_DIGEST_MIN_LEN, CRDT_DIGEST_VERSION, CrdtMergeSummary, CrdtPeerNode,
-    CrdtPeerTransport, CrdtPumpReport, CrdtSyncMetrics, CrdtTransportError, CrdtWireFrame,
-    InMemoryMeshHub, InMemoryMeshTransport, MeshFaultConfig, StudioCrdtDoc, TOPIC_CRDT_DELTA,
-    version_vector_has_unseen_ops,
-};
-#[cfg(not(target_arch = "wasm32"))]
-pub use crdt_sync::{LoopbackTcpCrdtCluster, LoopbackTcpCrdtTransport};
 pub use docs::{DocBlock, DocBlockKind, WorkspaceDoc, default_seed_docs};
 pub use models::{
     AccentTheme, ActiveView, BoardFilter, ChannelKind, ChatMessage, CornerRadiusMode, DensityMode,

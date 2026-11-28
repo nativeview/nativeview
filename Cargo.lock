@@ -3767,6 +3767,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-studio-sync-server"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "minicbor",
+ "nve-backend-web",
+ "nve-http-hyper",
+ "nve-rpc",
+ "nve-server",
+ "nve-studio-workspace",
+ "nve-sync",
+ "nve-sync-dioxus",
+ "nve-sync-server",
+ "nve-wire",
+ "rustls",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "nve-studio-workspace"
 version = "0.1.0"
 dependencies = [
@@ -3774,6 +3798,7 @@ dependencies = [
  "dioxus-core",
  "dioxus-core-macro",
  "dioxus-signals",
+ "minicbor",
  "nve-abi",
  "nve-backend-headless",
  "nve-backend-skia",
@@ -3790,6 +3815,9 @@ dependencies = [
  "nve-layout-yoga",
  "nve-router",
  "nve-store",
+ "nve-sync",
+ "nve-sync-dioxus",
+ "nve-sync-web",
  "nve-system-env",
  "nve-tables",
  "nve-ui",
@@ -3797,6 +3825,7 @@ dependencies = [
  "nve-web-html-web",
  "nve-wire",
  "serde",
+ "web-sys",
 ]
 
 [[package]]

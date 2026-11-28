@@ -72,4 +72,4 @@ let mut blocks = RgaList::<String>::new();
 let _ins_delta = blocks.insert_after(None, "Intro paragraph".into(), clock.next_op_id(1_700_000_000_030));
 ```
 
-In `examples/studio-workspace`, `StudioCrdtDoc` combines `LwwRegister`, `PnCounter`, `OrSet`, and `RgaList` with verified 5-peer partition-heal convergence and crash-atomic `StateFile` persistence.
+In `examples/studio-workspace`, collaborative room state and 30 Hz remote presence cursors run on `nve-sync`, `nve-sync-dioxus`, `nve-sync-web`, and `examples/studio-workspace/server` (`nve-sync-server`) across Browser WASM (WSS/WebTransport), Native Rust QUIC (`WireSyncTransport`), and 0-JS HTTP/2 Declarative Shadow DOM peers alongside crash-atomic `StateFile` persistence.
