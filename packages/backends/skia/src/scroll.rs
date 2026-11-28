@@ -99,7 +99,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         {
             return false;
         }
-        let (box_node, target_rect) = if store.is_inline(node_id) {
+        let (box_node, box_rect, target_rect) = if store.is_inline(node_id) {
             let owner = self.owner_paragraph(node_id).or_else(|| {
                 let mut cur = store.parent(node_id);
                 for _ in 0..MAX_HIT_TEST_DEPTH {
@@ -135,12 +135,12 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                     width: local.width,
                     height: local.height,
                 });
-            (owner_id, rect)
+            (owner_id, para_rect, rect)
         } else {
             let Some(rect) = self.layout_tree.layout_of(node_id) else {
                 return false;
             };
-            (node_id, rect)
+            (node_id, rect, rect)
         };
         let mut changed = false;
         let (own_stx, own_sty) = self.layout_tree.compute_sticky_delta(store, box_node);
@@ -153,7 +153,14 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             .resolve_transform(box_node, self.layout_tree.effective_transform(store, box_node))
             && !tf.is_identity()
         {
-            let m = tf.to_surface_matrix_2d(cur_x0, cur_y0, target_rect.width, target_rect.height);
+            // Transform origin belongs to the transformed box element (`box_rect`), not the
+            // inline span's glyph sub-rect.
+            let m = tf.to_surface_matrix_2d(
+                box_rect.x + own_stx,
+                box_rect.y + own_sty,
+                box_rect.width,
+                box_rect.height,
+            );
             (cur_x0, cur_y0, cur_x1, cur_y1) = affine_map_aabb(&m, cur_x0, cur_y0, cur_x1, cur_y1);
         }
 

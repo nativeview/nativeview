@@ -285,29 +285,41 @@ final class NveTextMeasurer implements NativeRuntime.TextMeasurer {
         return Typeface.create(base, style);
     }
 
-    private static Typeface baseTypeface(String fontFamily) {
+    static Typeface baseTypeface(String fontFamily) {
         if (fontFamily == null || fontFamily.isEmpty()) return Typeface.DEFAULT;
-        final int comma = fontFamily.indexOf(',');
-        String token = (comma >= 0 ? fontFamily.substring(0, comma) : fontFamily).trim();
-        if (token.length() >= 2 && ((token.startsWith("\"") && token.endsWith("\""))
-                || (token.startsWith("'") && token.endsWith("'")))) {
-            token = token.substring(1, token.length() - 1).trim();
+        int pos = 0;
+        final int len = fontFamily.length();
+        while (pos < len) {
+            int comma = fontFamily.indexOf(',', pos);
+            if (comma < 0) comma = len;
+            String token = fontFamily.substring(pos, comma).trim();
+            pos = comma + 1;
+            if (token.length() >= 2 && ((token.startsWith("\"") && token.endsWith("\""))
+                    || (token.startsWith("'") && token.endsWith("'")))) {
+                token = token.substring(1, token.length() - 1).trim();
+            }
+            if (token.isEmpty()) continue;
+            switch (token.toLowerCase(java.util.Locale.ROOT)) {
+                case "monospace":
+                case "ui-monospace":
+                    return Typeface.MONOSPACE;
+                case "serif":
+                case "ui-serif":
+                    return Typeface.SERIF;
+                case "sans-serif":
+                case "ui-sans-serif":
+                    return Typeface.SANS_SERIF;
+                case "system-ui":
+                    return Typeface.DEFAULT;
+                default: {
+                    final Typeface created = Typeface.create(token, Typeface.NORMAL);
+                    if (created != null && !Typeface.DEFAULT.equals(created)) {
+                        return created;
+                    }
+                    break;
+                }
+            }
         }
-        if (token.isEmpty()) return Typeface.DEFAULT;
-        switch (token.toLowerCase(java.util.Locale.ROOT)) {
-            case "monospace":
-            case "ui-monospace":
-                return Typeface.MONOSPACE;
-            case "serif":
-            case "ui-serif":
-                return Typeface.SERIF;
-            case "sans-serif":
-            case "ui-sans-serif":
-                return Typeface.SANS_SERIF;
-            case "system-ui":
-                return Typeface.DEFAULT;
-            default:
-                return Typeface.create(token, Typeface.NORMAL);
-        }
+        return Typeface.DEFAULT;
     }
 }

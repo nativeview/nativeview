@@ -106,12 +106,19 @@ public enum NveSceneRenderer {
         }
     }
 
-    /// Horizontal position of a text block in its box: `0` leading, `0.5` center, `1` trailing.
-    private static func alignFraction(_ align: NveTextAlign) -> CGFloat {
+    /// Horizontal position of a text block in its box: `0` left, `0.5` center, `1` right, resolving
+    /// logical `start`/`end` against `baseDirection`.
+    private static func alignFraction(
+        _ align: NveTextAlign,
+        baseDirection: UInt8 = UInt8(NVE_BASE_DIR_AUTO)
+    ) -> CGFloat {
+        let isRtl = UInt32(baseDirection) == NVE_BASE_DIR_RTL
         switch align {
         case .center: return 0.5
-        case .end, .right: return 1
-        default: return 0
+        case .left: return 0
+        case .right: return 1
+        case .end: return isRtl ? 0 : 1
+        case .start, .justify: return isRtl ? 1 : 0
         }
     }
 
@@ -143,7 +150,36 @@ public enum NveSceneRenderer {
            (UInt32(runs[0].run_flags) & NVE_TEXT_RUN_FLAG_HIDDEN) == 0,
            (runs[0].background >> 24) == 0
         {
-            drawText(piece, style: style, in: rect, into: &ctx)
+            // Render single-run compiled paragraphs directly from the run + span so inline-child,
+            // `:hover`, decoration, letter-spacing, font-family, and RTL `base_direction` match
+            // CoreText measurement 1-to-1 instead of dropping back to the root `style`.
+            let run = runs[0]
+            guard let nveColor = NveColor(Rgba(packed: run.color)) else { return }
+            let runFamily = scene.runFontFamily(for: run) ?? ""
+            let lhUnit: LengthValue.Unit = switch UInt32(run.line_height_unit) {
+            case NVE_LINE_HEIGHT_POINTS: .points
+            case NVE_LINE_HEIGHT_PERCENT: .percent
+            default: .auto
+            }
+            let runSpec = NveTypographySpec(
+                fontFamily: runFamily.isEmpty ? style.fontFamily : runFamily,
+                fontSize: CGFloat(run.font_size > 0 && run.font_size.isFinite ? run.font_size : Float(style.fontSize)),
+                fontWeight: run.font_weight,
+                italic: UInt32(run.font_style) != NVE_FONT_STYLE_NORMAL,
+                letterSpacing: run.letter_spacing.isFinite ? CGFloat(run.letter_spacing) : 0,
+                lineHeightUnit: lhUnit,
+                lineHeight: run.line_height.isFinite ? run.line_height : 0,
+                maxLines: span.max_lines > 0 ? Int(span.max_lines) : style.maxLines,
+                align: NveTextAlign(rawValue: UInt32(span.text_align)) ?? style.align,
+                baseDirection: span.base_direction,
+                decoration: UInt32(run.text_decoration),
+                whiteSpace: NveWhiteSpace(rawValue: UInt32(span.white_space)) ?? style.whiteSpace,
+                wordBreak: NveWordBreak(rawValue: UInt32(span.word_break)) ?? style.wordBreak,
+                overflowWrap: NveOverflowWrap(rawValue: UInt32(span.overflow_wrap)) ?? style.overflowWrap
+            )
+            ctx.withCGContext { cg in
+                NveTypographyEngine.shared.draw(text: piece, spec: runSpec, color: nveColor, in: rect, into: cg)
+            }
             return
         }
         var attributed = AttributedString()
@@ -187,7 +223,7 @@ public enum NveSceneRenderer {
         }
         let align = NveTextAlign(rawValue: UInt32(span.text_align)) ?? style.align
         let used = resolved.measure(in: box.size)
-        box.origin.x += max(0, box.width - used.width) * alignFraction(align)
+        box.origin.x += max(0, box.width - used.width) * alignFraction(align, baseDirection: span.base_direction)
         box.size.width = min(box.width, max(used.width, 1))
         ctx.draw(resolved, in: box)
     }

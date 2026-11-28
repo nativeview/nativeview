@@ -226,10 +226,11 @@ impl WebStoreRenderer {
                 continue;
             }
 
-            // Full update (including tag re-realization if REALIZE bit changed).
+            // Full update (including tag re-realization whenever `resolve_tag` changed, e.g.
+            // `TextContent` attach/detach or `<br>` transitions without `effect::REALIZE`).
             let (tag, ns) = self.registry.resolve_tag(store, id);
             if let Some(node) = self.realized.get_mut(&id) {
-                if fx & effect::REALIZE != 0 && (node.tag != tag || node.namespace != ns) {
+                if node.tag != tag || node.namespace != ns {
                     node.tag.clear();
                     node.tag.push_str(tag);
                     node.namespace = ns;
@@ -471,6 +472,36 @@ impl WebStoreRenderer {
             );
         }
         mutations + self.dispatch_commands_step3(store, changes, #[cfg(target_arch = "wasm32")] live_dom)
+    }
+
+    /// Replays resolved plugin mirrors and `sync_retagged_element` onto elements retagged AFTER
+    /// Step 4 (such as Step-5 `resync_inline_subtree` `div <-> span`/`br` flips).
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn replay_retagged_nodes_with<E: ctx::RetagElementSink>(
+        &self,
+        store: &NodeStore,
+        live: &HashMap<NodeId, E>,
+        retagged: &[NodeId],
+        on_sync: impl FnMut(&dyn WebTableSystem, NodeId, &E),
+    ) {
+        if retagged.is_empty() {
+            return;
+        }
+        self.replay_retagged_mirrors(retagged, live, u64::MAX);
+        let empty = nve_abi::hash::HashSet::default();
+        ctx::dispatch_retagged_sync(&self.registry, store, retagged, live, &empty, on_sync);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn replay_retagged_nodes(
+        &self,
+        store: &NodeStore,
+        live: &HashMap<NodeId, web_sys::Element>,
+        retagged: &[NodeId],
+    ) {
+        self.replay_retagged_nodes_with(store, live, retagged, |sys, nid, el| {
+            sys.sync_retagged_element(store, nid, el);
+        });
     }
 
     pub(crate) fn commit_plugins_active(

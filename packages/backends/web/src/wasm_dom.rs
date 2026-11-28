@@ -236,6 +236,10 @@ impl WebBackend {
             for &cid in wanted {
                 self.resync_inline_subtree(&doc, store, cid, &mut inline_retagged);
             }
+            if !inline_retagged.is_empty() {
+                self.renderer
+                    .replay_retagged_nodes(store, &self.live_elements, &inline_retagged);
+            }
             for id in inline_retagged {
                 self.renderer.queue_connected_sync_node(store, id);
             }

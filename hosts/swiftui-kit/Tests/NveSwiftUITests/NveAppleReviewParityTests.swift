@@ -545,6 +545,31 @@ final class NveAppleReviewParityTests: XCTestCase {
             }
         }
 
+        // P1-B: Explicit RTL `START` aligns right and `END` aligns left in CoreText hit-test & painting.
+        var rtlOnly = "שלום"
+        rtlOnly.withUTF8 { tb in
+            var r0 = NveTextRun.sized(textLen: UInt32(tb.count), size: 18)
+            r0.text_off = 0
+            r0.node_id = 30
+            r0.line_height_unit = UInt8(NVE_LINE_HEIGHT_AUTO)
+            let runs = [r0]
+            runs.withUnsafeBufferPointer { rbuf in
+                var pv = NveTextParagraphView()
+                pv.text = NveStrSlice(ptr: tb.baseAddress, len: tb.count)
+                pv.runs = rbuf.baseAddress
+                pv.run_count = 1
+                pv.base_direction = UInt8(NVE_BASE_DIR_RTL)
+                pv.text_align = UInt8(NVE_TEXT_ALIGN_START)
+                let sz = measurer.measure(paragraph: pv, maxWidth: 300)
+                let midY = sz.height * 0.5
+                XCTAssertEqual(measurer.hitTest(paragraph: pv, boxWidth: 300, point: CGPoint(x: 290, y: midY)), 30)
+                XCTAssertEqual(measurer.hitTest(paragraph: pv, boxWidth: 300, point: CGPoint(x: 4, y: midY)), 0)
+                pv.text_align = UInt8(NVE_TEXT_ALIGN_END)
+                XCTAssertEqual(measurer.hitTest(paragraph: pv, boxWidth: 300, point: CGPoint(x: 4, y: midY)), 30)
+                XCTAssertEqual(measurer.hitTest(paragraph: pv, boxWidth: 300, point: CGPoint(x: 290, y: midY)), 0)
+            }
+        }
+
         // Helper to paint one text node into a white CGImage.
         func paintText(_ text: String, width: CGFloat, height: CGFloat, spec: NveTypographySpec) throws -> CGImage {
             let black = NveColor(Rgba(packed: packRgba(0, 0, 0)))!
@@ -602,6 +627,53 @@ final class NveAppleReviewParityTests: XCTestCase {
         )
         XCTAssertEqual(countDark(plainTop, in: CGRect(x: 0, y: 0, width: 60, height: 4)), 0)
         XCTAssertGreaterThan(countDark(overTop, in: CGRect(x: 0, y: 0, width: 60, height: 4)), 10, "overline renders cleanly inside top band")
+
+        // P1-B: Explicit RTL `START` paints on the right edge, `END` paints on the left edge.
+        let rtlStartImg = try paintText(
+            "שלום", width: 200, height: 32,
+            spec: NveTypographySpec(fontSize: 18, align: .start, baseDirection: UInt8(NVE_BASE_DIR_RTL))
+        )
+        XCTAssertEqual(countDark(rtlStartImg, in: CGRect(x: 0, y: 0, width: 80, height: 32)), 0, "RTL START must not paint on left")
+        XCTAssertGreaterThan(countDark(rtlStartImg, in: CGRect(x: 120, y: 0, width: 80, height: 32)), 10, "RTL START must paint on right")
+        let rtlEndImg = try paintText(
+            "שלום", width: 200, height: 32,
+            spec: NveTypographySpec(fontSize: 18, align: .end, baseDirection: UInt8(NVE_BASE_DIR_RTL))
+        )
+        XCTAssertGreaterThan(countDark(rtlEndImg, in: CGRect(x: 0, y: 0, width: 80, height: 32)), 10, "RTL END must paint on left")
+        XCTAssertEqual(countDark(rtlEndImg, in: CGRect(x: 120, y: 0, width: 80, height: 32)), 0, "RTL END must not paint on right")
+
+        // P1-A: Single-run compiled paragraph with inline-child red color + underline overrides root black textStyle.
+        var oneRunScene = SceneBuilder()
+        let oneRoot = oneRunScene.node(rect: CGRect(x: 0, y: 0, width: 160, height: 36))
+        oneRunScene.typography(oneRoot) {
+            SceneBuilder.setExplicit(&$0, NveTables.Typography.color)
+            SceneBuilder.put(&$0, NveTables.Typography.color, packRgba(0, 0, 0))
+        }
+        var redRun = NveTextRun.sized(textLen: 8, size: 20)
+        redRun.node_id = 99
+        redRun.color = packRgba(240, 20, 20)
+        redRun.font_weight = 700
+        redRun.text_decoration = UInt8(NveTextDecoration.underline)
+        redRun.line_height_unit = UInt8(NVE_LINE_HEIGHT_AUTO)
+        oneRunScene.setParagraph(oneRoot, text: "RedLink!", runs: [redRun])
+        m.scene = oneRunScene
+        let oneRunController = try NveSurfaceController(surfaceId: 47, getInterface: noApp, runtimeApi: MockRuntime.api)
+        oneRunController.store.sync()
+        let oneRunView = Canvas { ctx, size in
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
+            NveSceneRenderer.draw(store: oneRunController.store, into: &ctx)
+        }.frame(width: 160, height: 36)
+        let oneRunRenderer = ImageRenderer(content: oneRunView)
+        oneRunRenderer.scale = 1
+        let oneRunCg = try XCTUnwrap(oneRunRenderer.cgImage)
+        var redInk = 0
+        for y in 0..<36 {
+            for x in 0..<160 {
+                let px = rgbaPixel(oneRunCg, x: x, y: y)
+                if px.0 > 180 && px.1 < 80 && px.2 < 80 { redInk += 1 }
+            }
+        }
+        XCTAssertGreaterThan(redInk, 20, "1-run compiled paragraph must paint run's red inline style, not root black")
 
         // Invalid local fontSize (0) must inherit valid parent fontSize (24) instead of default 16.
         var s = SceneBuilder()

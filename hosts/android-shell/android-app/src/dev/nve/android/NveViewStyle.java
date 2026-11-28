@@ -102,14 +102,31 @@ final class NveViewStyle {
             tv.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
         }
         final int h;
+        final int ta;
         switch (align) {
-            case NveTables.Values.TextAlign.CENTER: h = Gravity.CENTER_HORIZONTAL; break;
-            case NveTables.Values.TextAlign.LEFT: h = Gravity.LEFT; break;
-            case NveTables.Values.TextAlign.RIGHT: h = Gravity.RIGHT; break;
-            case NveTables.Values.TextAlign.END: h = Gravity.END; break;
-            default: h = Gravity.START; break;
+            case NveTables.Values.TextAlign.CENTER:
+                h = Gravity.CENTER_HORIZONTAL;
+                ta = View.TEXT_ALIGNMENT_CENTER;
+                break;
+            case NveTables.Values.TextAlign.LEFT:
+                h = Gravity.LEFT;
+                ta = View.TEXT_ALIGNMENT_GRAVITY;
+                break;
+            case NveTables.Values.TextAlign.RIGHT:
+                h = Gravity.RIGHT;
+                ta = View.TEXT_ALIGNMENT_GRAVITY;
+                break;
+            case NveTables.Values.TextAlign.END:
+                h = baseDirection == NveRuntimeAbi.BASE_DIR_RTL ? Gravity.LEFT : Gravity.RIGHT;
+                ta = View.TEXT_ALIGNMENT_TEXT_END;
+                break;
+            default:
+                h = baseDirection == NveRuntimeAbi.BASE_DIR_RTL ? Gravity.RIGHT : Gravity.LEFT;
+                ta = View.TEXT_ALIGNMENT_TEXT_START;
+                break;
         }
         tv.setGravity(Gravity.TOP | h);
+        tv.setTextAlignment(ta);
     }
 
     /** Multi-run paragraph {@link SpannableStringBuilder} with per-run colors, backgrounds, fonts, and decorations. */

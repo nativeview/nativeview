@@ -171,6 +171,30 @@ class NveSurfaceComposeTest {
         assertTrue("inline children are not box children of paragraph root", pNode.children.isEmpty())
         assertEquals("inline nodes are excluded from captured slots", null, captured[ps.id(3)])
         assertEquals("inline nodes are excluded from captured slots", null, captured[ps.id(4)])
+
+        // P1-A: Single-run compiled paragraph with inline-child style (red, bold, underline, kern)
+        // must still populate `runs` so Compose renders run-level styling instead of root textStyle.
+        val oneRunScene = TestScene()
+            .node(2, 1, 0f, 0f, 200f, 30f)
+            .node(3, 2, 0f, 0f, 0f, 0f).inline(3)
+            .paragraph(
+                2,
+                dev.nve.host.PackedSceneBuilder.RunSpec(
+                    "HoveredLink", 3, 0xFF0000FF.toInt(), 0, 18f, 2f, 0f, "", 700, 0,
+                    0, NveTables.Values.TextDecoration.UNDERLINE, 0, 0,
+                ),
+            )
+        val oneCaptured = capture(oneRunScene, NveResourceLookup { null })
+        val oneNode = oneCaptured.at(oneRunScene.id(2))
+        assertEquals(1, oneNode.runs.size)
+        assertEquals(0xFF0000FF.toInt(), oneNode.runs[0].color)
+        assertEquals(700, oneNode.runs[0].fontWeight)
+        assertEquals(NveTables.Values.TextDecoration.UNDERLINE, oneNode.runs[0].decoration)
+        assertEquals(2f, oneNode.runs[0].letterSpacing, 0.01f)
+
+        // P2-B: Multi-token CSS font-family stack walks past uninstalled families to generic fallback.
+        assertEquals(androidx.compose.ui.text.font.FontFamily.Monospace, composeFontFamily("\"JetBrains Mono\", monospace"))
+        assertEquals(androidx.compose.ui.text.font.FontFamily.Serif, composeFontFamily("'NonExistentFont', serif"))
     }
 
     /** Column(2) → [scroll(3) → [rows 4, 5], image(6), canvas(7), disabled input(8), hidden button(9)]. */

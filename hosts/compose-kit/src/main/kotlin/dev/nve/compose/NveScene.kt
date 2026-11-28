@@ -437,12 +437,7 @@ object NveSceneCapture {
                         baseDirection = ps.baseDirection(pSlot),
                         fontFamily = firstFamily,
                     )
-                    val rich = rLen > 1 || (rLen == 1 && (
-                        (ps.runFlags(rOff) and NveRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0 ||
-                            (ps.runBackground(rOff) ushr 24) != 0 ||
-                            firstFamily.isNotEmpty()
-                        ))
-                    if (rich) {
+                    if (rLen > 0) {
                         runs = List(rLen) { k ->
                             val idx = rOff + k
                             val fs = ps.runFontSize(idx)

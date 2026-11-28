@@ -575,3 +575,216 @@ fn scroll_into_view_scrolls_ancestor_for_inline_link_and_supports_over_128_focus
     backend.rasterize(&mut buf2, ColorRgba::WHITE);
     assert_eq!(buf.pixels(), buf2.pixels());
 }
+
+#[test]
+fn in_place_paragraph_fast_path_handles_shadow_removal_concurrent_transform_and_clip_radius() {
+    use nve_tables::tables::{BoxShadow, BoxShadows, Overflow, Transform};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = SkiaBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 240.0,
+            height: 120.0,
+            scale_factor: 1.0,
+        },
+    );
+
+    let (para, child) = {
+        let mut tx = store.tx();
+        let p = tx.create();
+        let c = tx.create();
+        tx.edit::<Layout>(p)
+            .width(Length::points(120.0))
+            .height(Length::points(40.0));
+        tx.edit::<Visual>(p)
+            .overflow_x(Overflow::Hidden)
+            .overflow_y(Overflow::Hidden)
+            .border_radius(0.0);
+        tx.set_resource(
+            p,
+            Visual::BOX_SHADOWS,
+            Some(BoxShadows::new([BoxShadow {
+                offset_x: 0.0,
+                offset_y: 12.0,
+                blur_radius: 0.0,
+                spread_radius: 0.0,
+                color: Rgba::rgb(220, 38, 38),
+                inset: false,
+            }])),
+        );
+        tx.edit::<Transform>(p).translate_x(10.0);
+        tx.edit::<Typography>(p).font_size(16.0);
+        tx.edit::<TextContent>(p).text("");
+        tx.edit::<Typography>(c).color(Rgba::rgb(15, 23, 42));
+        tx.edit::<TextContent>(c).text("ShadowPara");
+        tx.set_children(p, &[c]);
+        tx.set_children(NodeId::ROOT, &[p]);
+        tx.commit_into(&mut changes);
+        (p, c)
+    };
+    backend.commit(&store, &changes).expect("initial shadow/transform commit");
+    if !backend.text_engine().has_system_fonts() {
+        return;
+    }
+
+    // Frame 1 paints red outer shadow below the 40px box (`y in 42..50`, `x in 14..120`).
+    let mut f1 = PixelBuffer::new(240, 120);
+    backend.rasterize(&mut f1, ColorRgba::WHITE);
+    let count_red_below = |buf: &PixelBuffer| {
+        let mut n = 0usize;
+        for y in 42..50usize {
+            for x in 14..120usize {
+                let px = buf.pixels()[y * 240 + x];
+                let r = ((px >> 16) & 0xFF) as u8;
+                let g = ((px >> 8) & 0xFF) as u8;
+                let b = (px & 0xFF) as u8;
+                if r > 180 && g < 80 && b < 80 {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+    assert!(count_red_below(&f1) > 100, "Frame 1 must paint red outer shadow");
+
+    // Frame 2 (PaintOnly): detach `Visual::BOX_SHADOWS` AND update inline child color ->
+    // `try_update_paragraphs_in_place` MUST bail on `meta.shadow_len > 0` so zero stale red shadow stays.
+    {
+        let mut tx = store.tx();
+        tx.set_resource(para, Visual::BOX_SHADOWS, None);
+        tx.edit::<Typography>(child).color(Rgba::rgb(37, 99, 235));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("detach shadow commit");
+    let mut f2 = PixelBuffer::new(240, 120);
+    backend.rasterize(&mut f2, ColorRgba::WHITE);
+    assert_eq!(
+        count_red_below(&f2),
+        0,
+        "detaching BOX_SHADOWS with paragraph edit must clear stale outer shadow"
+    );
+
+    // Frame 3: mutate `Transform` (translate_x 10 -> 90) AND inline child color in one transaction ->
+    // new transform MUST apply (blue text ink moves right to x >= 90, leaving x < 80 blank).
+    {
+        let mut tx = store.tx();
+        tx.edit::<Transform>(para).translate_x(90.0);
+        tx.edit::<Typography>(child).color(Rgba::rgb(29, 78, 216));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("concurrent transform + text commit");
+    let mut f3 = PixelBuffer::new(240, 120);
+    backend.rasterize(&mut f3, ColorRgba::WHITE);
+    let mut left_ink = 0usize;
+    let mut right_ink = 0usize;
+    for y in 0..40usize {
+        for x in 0..240usize {
+            let px = f3.pixels()[y * 240 + x];
+            let r = ((px >> 16) & 0xFF) as u8;
+            let b = (px & 0xFF) as u8;
+            if b > 160 && r < 100 {
+                if x < 80 {
+                    left_ink += 1;
+                } else if x >= 90 {
+                    right_ink += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(left_ink, 0, "old translate_x=10 position must be blank");
+    assert!(right_ink > 10, "new translate_x=90 position must paint text, got {right_ink}");
+
+    // Frame 4: borderless/backgroundless clipping paragraph updates `border_radius` 0 -> 18 alongside
+    // an inline text edit -> `ClipNode.radius` MUST update to 18.0!
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(para).border_radius(18.0);
+        tx.edit::<Typography>(child).color(Rgba::rgb(22, 163, 74));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("borderless clip radius commit");
+    let clip = backend
+        .scene()
+        .clip_for_node(para)
+        .expect("paragraph ClipNode present");
+    assert!(
+        clip.clips_children && (clip.radius - 18.0).abs() < 0.01,
+        "borderless clipping paragraph border_radius update must update ClipNode.radius to 18.0, got {clip:?}"
+    );
+}
+
+#[test]
+fn scroll_into_view_on_inline_target_uses_paragraph_box_as_transform_origin() {
+    use nve_tables::tables::{FlexDirection, Overflow, Scroll, ScrollAxes, Transform};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = SkiaBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 240.0,
+            height: 100.0,
+            scale_factor: 1.0,
+        },
+    );
+
+    // Tall paragraph (height 200, scaled 2x around its box center y=100) inside a 100px viewport
+    // with a trailing 300px spacer so scroll_y is never clamped at 100.
+    // An inline target on the last line near y=154..173 maps under scale(2) around y=100 to
+    // `100 + 2 * (54..73) = 208..246`, requiring `sy > 130` (vs `sy < 95` with wrong target origin).
+    let (scroller, bottom_link) = {
+        let mut tx = store.tx();
+        let sc = tx.create();
+        let p = tx.create();
+        let pre = tx.create();
+        let lnk = tx.create();
+        let spacer = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(240.0))
+            .height(Length::points(100.0))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Layout>(sc)
+            .width(Length::points(240.0))
+            .height(Length::points(100.0))
+            .flex_direction(FlexDirection::Column)
+            .flex_shrink(0.0);
+        tx.edit::<Scroll>(sc).axes(ScrollAxes::Vertical);
+        tx.edit::<Visual>(sc).overflow_y(Overflow::Scroll);
+        tx.edit::<Layout>(p)
+            .width(Length::points(220.0))
+            .height(Length::points(200.0))
+            .flex_shrink(0.0);
+        tx.edit::<Transform>(p).scale_x(2.0).scale_y(2.0);
+        tx.edit::<Typography>(p).font_size(16.0);
+        tx.edit::<TextContent>(p).text("");
+        tx.edit::<TextContent>(pre).text("L1\nL2\nL3\nL4\nL5\nL6\nL7\nL8\n");
+        tx.edit::<Link>(lnk).href("/bottom");
+        tx.edit::<TextContent>(lnk).text("BottomTarget");
+        tx.edit::<Layout>(spacer)
+            .width(Length::points(220.0))
+            .height(Length::points(300.0))
+            .flex_shrink(0.0);
+        tx.set_children(p, &[pre, lnk]);
+        tx.set_children(sc, &[p, spacer]);
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.commit_into(&mut changes);
+        (sc, lnk)
+    };
+    backend.commit(&store, &changes).expect("commit scaled inline scroll");
+    if !backend.text_engine().has_system_fonts() {
+        return;
+    }
+
+    assert!(backend.scroll_into_view(&store, bottom_link));
+    let sy = backend.scroll_offset(scroller).1;
+    // Unscaled bottom line ends around ~170..190 (requiring sy <= 90); scaled 2x around paragraph
+    // center y=100 pushes the bottom line past y=240 (requiring sy > 130).
+    assert!(
+        sy > 130.0,
+        "scaled paragraph transform origin must map bottom inline line past y=240 (expected sy > 130, got {sy})"
+    );
+}

@@ -458,12 +458,15 @@ impl CompositorScene {
             }
             let clips = !style_src.is_display_contents(env.store, id)
                 && style_src.clips_overflow(env.store, id);
+            let radius = style.border_radius.max(0.0);
             let has_shadows = env
                 .store
                 .try_row::<Visual>(id)
                 .is_some_and(|v| !v.box_shadows().is_none());
             if env.frame_hooks.overrides_text_color(id)
                 || clips != self.props.clips[cidx.index()].clips_children
+                || self.props.clips[cidx.index()].radius.to_bits() != radius.to_bits()
+                || meta.shadow_len > 0
                 || has_shadows
                 || env.store.has::<Image>(id)
                 || effective_background_fill_res(env.store, env.layout_tree, id).is_some()
@@ -476,7 +479,6 @@ impl CompositorScene {
             }
             // Allow background/border prefix ops to stay untouched in-place whenever they still
             // match current `style` 1-to-1 (e.g. inline `:hover` inside a badged/bordered paragraph).
-            let radius = style.border_radius.max(0.0);
             let mut prefix_idx = 0usize;
             let prefix = &slice[..slice.len() - 1];
             if style.background.a > 0 {
@@ -533,6 +535,10 @@ impl CompositorScene {
                 continue;
             };
             let meta = self.chunks[cidx.index()];
+            let eff_tf = env
+                .frame_hooks
+                .resolve_transform(id, env.layout_tree.effective_transform(env.store, id));
+            self.props.transforms[cidx.index()].set_transform(eff_tf);
             let op_idx = (meta.op_start + meta.op_len - 1) as usize;
             if let Some(LocalPaintOp::DrawParagraph {
                 para_slot,

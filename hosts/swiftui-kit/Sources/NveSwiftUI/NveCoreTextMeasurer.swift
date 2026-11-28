@@ -264,6 +264,8 @@ public final class NveCoreTextMeasurer: NveTextMeasuring {
         } else {
             let text = String(decoding: UnsafeBufferPointer(start: textPtr, count: paragraph.text.len), as: UTF8.self)
             var spec = NveTypographySpec()
+            spec.align = NveTextAlign(rawValue: UInt32(paragraph.text_align)) ?? .start
+            spec.baseDirection = paragraph.base_direction
             spec.whiteSpace = NveWhiteSpace(rawValue: UInt32(paragraph.white_space)) ?? .normal
             spec.wordBreak = NveWordBreak(rawValue: UInt32(paragraph.word_break)) ?? .normal
             spec.overflowWrap = NveOverflowWrap(rawValue: UInt32(paragraph.overflow_wrap)) ?? .normal

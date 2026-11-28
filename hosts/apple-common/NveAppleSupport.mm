@@ -148,19 +148,15 @@ NvePlatformFont *generic_family_font(
   return nil;
 }
 
-NSTextAlignment text_alignment_for(uint32_t align) noexcept {
+NSTextAlignment text_alignment_for(uint32_t align, uint8_t base_direction = NVE_BASE_DIR_AUTO) noexcept {
   switch (align) {
     case NVE_TEXT_ALIGN_CENTER: return NSTextAlignmentCenter;
-    case NVE_TEXT_ALIGN_RIGHT:
-    case NVE_TEXT_ALIGN_END: return NSTextAlignmentRight;
-    case NVE_TEXT_ALIGN_JUSTIFY: return NSTextAlignmentJustified;
+    case NVE_TEXT_ALIGN_RIGHT: return NSTextAlignmentRight;
     case NVE_TEXT_ALIGN_LEFT: return NSTextAlignmentLeft;
-    default:
-#if TARGET_OS_OSX
-      return NSTextAlignmentLeft;
-#else
-      return NSTextAlignmentNatural;
-#endif
+    case NVE_TEXT_ALIGN_END:
+      return base_direction == NVE_BASE_DIR_RTL ? NSTextAlignmentLeft : NSTextAlignmentRight;
+    case NVE_TEXT_ALIGN_JUSTIFY: return NSTextAlignmentJustified;
+    default: return NSTextAlignmentNatural;
   }
 }
 
@@ -322,7 +318,7 @@ static NSMutableAttributedString *build_paragraph_attributed_string(
   } else {
     base_pstyle.lineBreakMode = NSLineBreakByWordWrapping;
   }
-  base_pstyle.alignment = text_alignment_for(para.text_align);
+  base_pstyle.alignment = text_alignment_for(para.text_align, para.base_direction);
   switch (para.base_direction) {
     case NVE_BASE_DIR_LTR:
       base_pstyle.baseWritingDirection = NSWritingDirectionLeftToRight;
@@ -506,10 +502,13 @@ uint32_t native_paragraph_hit_test(void *ctx, const NveTextParagraphView *para, 
     uint32_t hit = 0u;
     if (frame != nullptr) {
       CFArrayRef lines = CTFrameGetLines(frame);
-      const CFIndex count = CFArrayGetCount(lines);
+      const CFIndex totalCount = CFArrayGetCount(lines);
+      const CFIndex count = (para->max_lines > 0u)
+          ? std::min<CFIndex>(totalCount, static_cast<CFIndex>(para->max_lines))
+          : totalCount;
       if (count > 0) {
         std::vector<CGPoint> origins(static_cast<size_t>(count));
-        CTFrameGetLineOrigins(frame, CFRangeMake(0, 0), origins.data());
+        CTFrameGetLineOrigins(frame, CFRangeMake(0, count), origins.data());
         const CGFloat ctY = frameH - static_cast<CGFloat>(y);
         for (CFIndex i = 0; i < count; ++i) {
           CTLineRef line = static_cast<CTLineRef>(CFArrayGetValueAtIndex(lines, i));

@@ -23,6 +23,10 @@ struct SceneBuilder {
     var text: [UInt8] = []
     var children: [UInt32] = []
     var tables: [Table] = []
+    var nodeToParagraph: [UInt32] = [UInt32.max]
+    var paragraphs: [NveParagraphSpan] = []
+    var paragraphRuns: [NveTextRun] = []
+    var paragraphText: [UInt8] = []
 
     /// Adds a live node at the next slot and returns its id.
     @discardableResult
@@ -34,7 +38,35 @@ struct SceneBuilder {
         row.flags = 1
         rows.append(row)
         rects.append(NveLayoutRect(x: Float(rect.minX), y: Float(rect.minY), width: Float(rect.width), height: Float(rect.height)))
+        nodeToParagraph.append(UInt32.max)
         return NodeId(index: UInt32(rows.count - 1), generation: generation)
+    }
+
+    mutating func setParagraph(
+        _ id: NodeId,
+        text str: String,
+        runs: [NveTextRun],
+        align: UInt8 = UInt8(NVE_TEXT_ALIGN_START),
+        baseDirection: UInt8 = UInt8(NVE_BASE_DIR_AUTO),
+        maxLines: UInt32 = 0
+    ) {
+        let pIdx = UInt32(paragraphs.count)
+        let textOff = UInt32(paragraphText.count)
+        let utf8 = Array(str.utf8)
+        paragraphText.append(contentsOf: utf8)
+        let runOff = UInt32(paragraphRuns.count)
+        paragraphRuns.append(contentsOf: runs)
+        var span = NveParagraphSpan()
+        span.owner_node_id = id.raw
+        span.text_off = textOff
+        span.text_len = UInt32(utf8.count)
+        span.run_off = runOff
+        span.run_len = UInt32(runs.count)
+        span.text_align = align
+        span.base_direction = baseDirection
+        span.max_lines = maxLines
+        paragraphs.append(span)
+        nodeToParagraph[id.index] = pIdx
     }
 
     mutating func setChildren(_ parent: NodeId, _ kids: [NodeId]) {
@@ -256,13 +288,18 @@ final class MockRuntime: @unchecked Sendable {
             text_slab_len: UInt32(scene.text.count), children_slab_len: UInt32(scene.children.count),
             table_count: UInt32(tableViews.count), scroll_count: UInt32(scrollOffsets.count),
             scene_epoch: sceneEpoch, dirty_resource_count: UInt32(dirtyResources.count), moved_count: 0,
-            paragraph_count: 0, paragraph_run_count: 0, paragraph_text_len: 0,
+            paragraph_count: UInt32(scene.paragraphs.count),
+            paragraph_run_count: UInt32(scene.paragraphRuns.count),
+            paragraph_text_len: UInt32(scene.paragraphText.count),
             command_count: 0, command_bytes_len: 0, _reserved_pad: 0,
             rows: pin(scene.rows), rects: pin(scene.rects),
             text_slab: pin(scene.text), children_slab: pin(scene.children), dirty_indices: pin(dirty),
             removed_ids: pin(removed), tables: pin(tableViews), scroll_offsets: pin(scrollOffsets),
             dirty_resources: pin(dirtyResources), moved_indices: nil,
-            node_to_paragraph: nil, paragraphs: nil, paragraph_runs: nil, paragraph_text: nil,
+            node_to_paragraph: scene.paragraphs.isEmpty ? nil : pin(scene.nodeToParagraph),
+            paragraphs: pin(scene.paragraphs),
+            paragraph_runs: pin(scene.paragraphRuns),
+            paragraph_text: pin(scene.paragraphText),
             commands: nil, command_bytes: nil)
         return view
     }

@@ -624,3 +624,64 @@ fn set_attr_short_circuits_only_newest_data_attrs_and_never_skips_open_or_retag(
         "slot A must advance OwnedAttr::seq above slot B's newer write"
     );
 }
+
+#[test]
+fn non_realize_tag_transitions_update_mirror_and_step5_inline_retag_replays_plugins() {
+    use nve_tables::tables::{register_core_tables, TextContent};
+
+    register_core_tables();
+    let mut renderer = WebStoreRenderer::new().with_table_system(DataAttrSys {
+        slot: Disclosure::slot(),
+        write_open: true,
+    });
+    let mut store = NodeStore::new();
+
+    // Frame 1: `p` has `TextContent("ephemeral")` -> mirror realizes as `"span"`, with plugin attr.
+    let mut p = NodeId::NULL;
+    let mut c = NodeId::NULL;
+    let c1 = frame(&mut store, |tx| {
+        p = tx.create();
+        c = tx.create();
+        tx.set_children(NodeId::ROOT, &[p]);
+        tx.set_children(p, &[c]);
+        tx.edit::<TextContent>(p).text("ephemeral");
+        tx.edit::<TextContent>(c).text("\n");
+        tx.edit::<Disclosure>(c).open(true);
+    });
+    renderer.commit(&store, &c1).expect("commit 1");
+    assert_eq!(renderer.realized(p).unwrap().tag, "span");
+    assert_eq!(renderer.realized(c).unwrap().tag, "br");
+
+    // Frame 2: detach `TextContent` on `p` (no `effect::REALIZE` bit!) -> mirror MUST flip to `"div"`.
+    // Also update `Disclosure` on `c` in the same frame, then replay onto a fresh Step-5 `MockEl`.
+    let c2 = frame(&mut store, |tx| {
+        tx.detach::<TextContent>(p);
+        tx.edit::<Disclosure>(c).open(false);
+    });
+    renderer.commit(&store, &c2).expect("commit 2");
+    assert_eq!(
+        renderer.realized(p).unwrap().tag,
+        "div",
+        "WebStoreRenderer mirror must re-realize tag on non-REALIZE TextContent detach"
+    );
+
+    // Step-5 `inline_retagged` happens AFTER Step 4: `replay_retagged_nodes_with` MUST replay BOTH
+    // same-frame plugin attrs AND `sync_retagged_element` onto the newly created element.
+    let mut live: HashMap<NodeId, MockEl> = HashMap::default();
+    live.insert(c, MockEl::default());
+    let mut sync_calls = 0usize;
+    renderer.replay_retagged_nodes_with(&store, &live, &[c], |sys, nid, _el| {
+        if sys.slot() == Disclosure::slot() && nid == c {
+            sync_calls += 1;
+        }
+    });
+    assert!(
+        live[&c]
+            .attrs
+            .borrow()
+            .iter()
+            .any(|(k, v)| k == "data-shared" && v == "same"),
+        "Step-5 inline_retagged replay must restore plugin attrs written before Step 5"
+    );
+    assert_eq!(sync_calls, 1, "Step-5 inline_retagged must dispatch sync_retagged_element");
+}

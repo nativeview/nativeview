@@ -47,6 +47,7 @@ public struct NveTypographySpec: Equatable, Sendable {
     public var lineHeight: Float
     public var maxLines: Int
     public var align: NveTextAlign
+    public var baseDirection: UInt8
     public var decoration: UInt32
     public var whiteSpace: NveWhiteSpace
     public var wordBreak: NveWordBreak
@@ -62,6 +63,7 @@ public struct NveTypographySpec: Equatable, Sendable {
         lineHeight: Float = 0,
         maxLines: Int = 0,
         align: NveTextAlign = .start,
+        baseDirection: UInt8 = UInt8(NVE_BASE_DIR_AUTO),
         decoration: UInt32 = 0,
         whiteSpace: NveWhiteSpace = .normal,
         wordBreak: NveWordBreak = .normal,
@@ -76,6 +78,7 @@ public struct NveTypographySpec: Equatable, Sendable {
         self.lineHeight = lineHeight
         self.maxLines = maxLines
         self.align = align
+        self.baseDirection = baseDirection
         self.decoration = decoration
         self.whiteSpace = whiteSpace
         self.wordBreak = wordBreak
@@ -106,6 +109,7 @@ public struct NveTypographySpec: Equatable, Sendable {
             lineHeight: run.line_height.isFinite ? run.line_height : 0,
             maxLines: Int(p.max_lines),
             align: NveTextAlign(rawValue: UInt32(p.text_align)) ?? .start,
+            baseDirection: p.base_direction,
             decoration: UInt32(run.text_decoration),
             whiteSpace: NveWhiteSpace(rawValue: UInt32(p.white_space)) ?? .normal,
             wordBreak: NveWordBreak(rawValue: UInt32(p.word_break)) ?? .normal,
@@ -379,10 +383,16 @@ public final class NveTypographyEngine: @unchecked Sendable {
         case .anywhere: forMinContent ? .byCharWrapping : .byWordWrapping
         case .word, .breakWord: .byWordWrapping
         }
+        var writingDirection: CTWritingDirection = switch UInt32(spec.baseDirection) {
+        case NVE_BASE_DIR_LTR: .leftToRight
+        case NVE_BASE_DIR_RTL: .rightToLeft
+        default: .natural
+        }
         var alignment: CTTextAlignment = switch spec.align {
         case .center: .center
-        case .right, .end: .right
+        case .right: .right
         case .left: .left
+        case .end: UInt32(spec.baseDirection) == NVE_BASE_DIR_RTL ? .left : .right
         case .justify: .justified
         case .start: .natural
         }
@@ -392,19 +402,23 @@ public final class NveTypographyEngine: @unchecked Sendable {
         var settings: [CTParagraphStyleSetting] = []
         return withUnsafePointer(to: &lineBreak) { lbPtr in
             withUnsafePointer(to: &alignment) { alignPtr in
-                withUnsafePointer(to: &minLH) { minPtr in
-                    withUnsafePointer(to: &maxLH) { maxPtr in
-                        settings.append(CTParagraphStyleSetting(
-                            spec: .lineBreakMode, valueSize: MemoryLayout<CTLineBreakMode>.size, value: lbPtr))
-                        settings.append(CTParagraphStyleSetting(
-                            spec: .alignment, valueSize: MemoryLayout<CTTextAlignment>.size, value: alignPtr))
-                        if hasLineHeight {
+                withUnsafePointer(to: &writingDirection) { dirPtr in
+                    withUnsafePointer(to: &minLH) { minPtr in
+                        withUnsafePointer(to: &maxLH) { maxPtr in
                             settings.append(CTParagraphStyleSetting(
-                                spec: .minimumLineHeight, valueSize: MemoryLayout<CGFloat>.size, value: minPtr))
+                                spec: .lineBreakMode, valueSize: MemoryLayout<CTLineBreakMode>.size, value: lbPtr))
                             settings.append(CTParagraphStyleSetting(
-                                spec: .maximumLineHeight, valueSize: MemoryLayout<CGFloat>.size, value: maxPtr))
+                                spec: .alignment, valueSize: MemoryLayout<CTTextAlignment>.size, value: alignPtr))
+                            settings.append(CTParagraphStyleSetting(
+                                spec: .baseWritingDirection, valueSize: MemoryLayout<CTWritingDirection>.size, value: dirPtr))
+                            if hasLineHeight {
+                                settings.append(CTParagraphStyleSetting(
+                                    spec: .minimumLineHeight, valueSize: MemoryLayout<CGFloat>.size, value: minPtr))
+                                settings.append(CTParagraphStyleSetting(
+                                    spec: .maximumLineHeight, valueSize: MemoryLayout<CGFloat>.size, value: maxPtr))
+                            }
+                            return CTParagraphStyleCreate(settings, settings.count)
                         }
-                        return CTParagraphStyleCreate(settings, settings.count)
                     }
                 }
             }

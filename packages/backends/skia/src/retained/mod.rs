@@ -186,6 +186,12 @@ impl CompositorScene {
         self.props.effects.get(cidx.index())
     }
 
+    #[inline]
+    pub fn clip_for_node(&self, id: NodeId) -> Option<&ClipNode> {
+        let cidx = self.live_chunk_idx(id)?;
+        self.props.clips.get(cidx.index())
+    }
+
     /// O(1) cached `(viewport_w, viewport_h, content_w, content_h)` for a live `Scroll` container.
     #[inline]
     pub(crate) fn cached_scroll_bounds(&self, id: NodeId) -> Option<(f32, f32, f32, f32)> {

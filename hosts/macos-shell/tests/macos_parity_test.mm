@@ -375,6 +375,90 @@ void test_typography_parity() {
   CHECK(nve::apple::native_paragraph_hit_test(nullptr, &bidiPv, 300.0f, bidiW - 10.0f, midY) == 20u);
   // Trailing whitespace past the line ink width must miss (0).
   CHECK(nve::apple::native_paragraph_hit_test(nullptr, &bidiPv, 300.0f, bidiW + 20.0f, midY) == 0u);
+
+  // P1-B: Explicit RTL `START` aligns right and `END` aligns left in CoreText hit-testing.
+  const std::string rtlWord = "\xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D";  // "שלום"
+  NveTextRun rtlRun{};
+  rtlRun.text_off = 0u;
+  rtlRun.text_len = static_cast<uint32_t>(rtlWord.size());
+  rtlRun.node_id = 30u;
+  rtlRun.color = 0xFF000000u;
+  rtlRun.font_size = 18.0f;
+  rtlRun.font_weight = 400u;
+  rtlRun.line_height_unit = NVE_LINE_HEIGHT_AUTO;
+  NveTextParagraphView rtlPv{};
+  rtlPv.text = NveStrSlice{reinterpret_cast<const uint8_t *>(rtlWord.data()), rtlWord.size()};
+  rtlPv.runs = &rtlRun;
+  rtlPv.run_count = 1u;
+  rtlPv.base_direction = NVE_BASE_DIR_RTL;
+  rtlPv.text_align = NVE_TEXT_ALIGN_START;
+  float rtlW = 0.0f, rtlH = 0.0f;
+  nve::apple::native_paragraph_measure(nullptr, &rtlPv, 300.0f, &rtlW, &rtlH);
+  const float rtlMidY = rtlH * 0.5f;
+  CHECK(nve::apple::native_paragraph_hit_test(nullptr, &rtlPv, 300.0f, 290.0f, rtlMidY) == 30u);
+  CHECK(nve::apple::native_paragraph_hit_test(nullptr, &rtlPv, 300.0f, 4.0f, rtlMidY) == 0u);
+  rtlPv.text_align = NVE_TEXT_ALIGN_END;
+  CHECK(nve::apple::native_paragraph_hit_test(nullptr, &rtlPv, 300.0f, 4.0f, rtlMidY) == 30u);
+  CHECK(nve::apple::native_paragraph_hit_test(nullptr, &rtlPv, 300.0f, 290.0f, rtlMidY) == 0u);
+
+  // P2-C: `max_lines = 1` must clamp hit-testing so hidden lines past `max_lines` cannot hit.
+  const std::string clampText = "First line\nSecond line";
+  NveTextRun clampRuns[2]{};
+  clampRuns[0].text_off = 0u;
+  clampRuns[0].text_len = 11u;
+  clampRuns[0].node_id = 40u;
+  clampRuns[0].color = 0xFF000000u;
+  clampRuns[0].font_size = 16.0f;
+  clampRuns[0].font_weight = 400u;
+  clampRuns[0].line_height_unit = NVE_LINE_HEIGHT_AUTO;
+  clampRuns[1].text_off = 11u;
+  clampRuns[1].text_len = 11u;
+  clampRuns[1].node_id = 41u;
+  clampRuns[1].color = 0xFF000000u;
+  clampRuns[1].font_size = 16.0f;
+  clampRuns[1].font_weight = 400u;
+  clampRuns[1].line_height_unit = NVE_LINE_HEIGHT_AUTO;
+  NveTextParagraphView clampPv{};
+  clampPv.text = NveStrSlice{reinterpret_cast<const uint8_t *>(clampText.data()), clampText.size()};
+  clampPv.runs = clampRuns;
+  clampPv.run_count = 2u;
+  clampPv.max_lines = 1u;
+  float clampW = 0.0f, clampH = 0.0f;
+  nve::apple::native_paragraph_measure(nullptr, &clampPv, 300.0f, &clampW, &clampH);
+  CHECK(nve::apple::native_paragraph_hit_test(nullptr, &clampPv, 300.0f, 8.0f, clampH * 0.5f) == 40u);
+  CHECK(nve::apple::native_paragraph_hit_test(nullptr, &clampPv, 300.0f, 8.0f, clampH * 1.5f) == 0u);
+
+  // P1-A: Single-run paragraph whose inline child overrides root style (red, bold, underline, kern)
+  // MUST produce an attributed string carrying the child run's attributes (never falling back to root).
+  Nve2FrameBuilder oneRunFb(1u);
+  oneRunFb.declare_core_tables().create_nodes({1u, 2u, 3u});
+  oneRunFb.set_string(slot(NVE_TABLE_TEXT_KEY), 2u, NVE_TABLE_TEXT_TEXT.word, "");
+  oneRunFb.set_string(slot(NVE_TABLE_TEXT_KEY), 3u, NVE_TABLE_TEXT_TEXT.word, "InlineChild");
+  std::array<uint32_t, NVE_TABLE_TYPOGRAPHY_WORDS> childTypo{};
+  std::copy(std::begin(NVE_TABLE_TYPOGRAPHY_DEFAULTS), std::end(NVE_TABLE_TYPOGRAPHY_DEFAULTS), childTypo.begin());
+  uint32_t childLsBits = 0u;
+  const float childLs = 3.0f;
+  std::memcpy(&childLsBits, &childLs, sizeof childLsBits);
+  const uint32_t childMask =
+      set_field(childTypo, NVE_TABLE_TYPOGRAPHY_COLOR, 0xFF0000FFu) |
+      set_field(childTypo, NVE_TABLE_TYPOGRAPHY_FONT_WEIGHT, 700u) |
+      set_field(childTypo, NVE_TABLE_TYPOGRAPHY_LETTER_SPACING, childLsBits) |
+      set_field(childTypo, NVE_TABLE_TYPOGRAPHY_TEXT_DECORATION, NVE_TEXT_DECORATION_UNDERLINE);
+  oneRunFb.patch(slot(NVE_TABLE_TYPOGRAPHY_KEY), 3u, childMask, childTypo);
+  oneRunFb.set_children(2u, {3u});
+  oneRunFb.set_children(1u, {2u});
+  const std::vector<uint8_t> oneRunFrame = oneRunFb.finish();
+  RCTNveMacComponentView *oneRunView = make_view();
+  CHECK([oneRunView.nveHost submitNve2Frame:[NSData dataWithBytes:oneRunFrame.data() length:oneRunFrame.size()]]);
+  NSTextField *oneRunLbl = (NSTextField *)[oneRunView nativeViewForNodeId:2u];
+  CHECK([oneRunLbl isKindOfClass:[NSTextField class]]);
+  CHECK(oneRunLbl.attributedStringValue.length > 0u);
+  NSDictionary<NSAttributedStringKey, id> *oneAttrs =
+      [oneRunLbl.attributedStringValue attributesAtIndex:0 effectiveRange:nullptr];
+  NSColor *oneFg = [(NSColor *)oneAttrs[NSForegroundColorAttributeName] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  CHECK(oneFg != nil && oneFg.redComponent > 0.9 && oneFg.blueComponent < 0.1);
+  CHECK([oneAttrs[NSUnderlineStyleAttributeName] integerValue] != 0);
+  CHECK(near([oneAttrs[NSKernAttributeName] doubleValue], 3.0));
 }
 
 void test_frame0_parity() {

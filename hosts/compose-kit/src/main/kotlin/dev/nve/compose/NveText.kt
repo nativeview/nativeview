@@ -60,21 +60,36 @@ internal fun composeTextDirection(baseDirection: Int): TextDirection = when (bas
 
 internal fun composeFontFamily(fontFamily: String?): FontFamily? {
     if (fontFamily.isNullOrBlank()) return null
-    val raw = fontFamily.substringBefore(',').trim()
-    val token = if (raw.length >= 2 && ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith('\'') && raw.endsWith('\'')))) {
-        raw.substring(1, raw.length - 1).trim()
-    } else {
-        raw
+    var pos = 0
+    val len = fontFamily.length
+    var sawNonEmpty = false
+    while (pos < len) {
+        var comma = fontFamily.indexOf(',', pos)
+        if (comma < 0) comma = len
+        val raw = fontFamily.substring(pos, comma).trim()
+        pos = comma + 1
+        val token = if (raw.length >= 2 && ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith('\'') && raw.endsWith('\'')))) {
+            raw.substring(1, raw.length - 1).trim()
+        } else {
+            raw
+        }
+        if (token.isEmpty()) continue
+        sawNonEmpty = true
+        when (token.lowercase()) {
+            "monospace", "ui-monospace" -> return FontFamily.Monospace
+            "serif", "ui-serif" -> return FontFamily.Serif
+            "sans-serif", "ui-sans-serif" -> return FontFamily.SansSerif
+            "cursive" -> return FontFamily.Cursive
+            "system-ui" -> return FontFamily.Default
+            else -> {
+                val created = android.graphics.Typeface.create(token, android.graphics.Typeface.NORMAL)
+                if (created != null && created != android.graphics.Typeface.DEFAULT) {
+                    return FontFamily(Font(DeviceFontFamilyName(token)))
+                }
+            }
+        }
     }
-    if (token.isEmpty()) return null
-    return when (token.lowercase()) {
-        "monospace", "ui-monospace" -> FontFamily.Monospace
-        "serif", "ui-serif" -> FontFamily.Serif
-        "sans-serif", "ui-sans-serif" -> FontFamily.SansSerif
-        "cursive" -> FontFamily.Cursive
-        "system-ui" -> FontFamily.Default
-        else -> FontFamily(Font(DeviceFontFamilyName(token)))
-    }
+    return if (sawNonEmpty) FontFamily.Default else null
 }
 
 /** Runtime text style → Compose: sizes are dp (logical points), independent of the font scale. */
