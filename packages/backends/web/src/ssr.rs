@@ -233,7 +233,7 @@ impl WebBackend {
         }
 
         // Core table attributes: DebugId, StreamBoundary, Link, Image, TextInput, Accessibility, Interaction
-        write_core_ssr_attrs(store, id, out);
+        write_core_ssr_attrs(store, id, tag, out);
 
         // Plugin attributes (`WebTableRegistry`)
         for sys in self.renderer.registry().iter() {

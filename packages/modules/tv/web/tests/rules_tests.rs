@@ -2,8 +2,9 @@
 //! Select activation targets, and multi-pad slot resets.
 
 use nve_tv_web::rules::{
-    ActivationFacts, FocusableFacts, MAX_GAMEPADS, TrapFacts, absent_pad_slots, is_editable,
-    is_hidden_visibility, parse_tabindex,
+    ActivationFacts, BackDialogDismissFacts, FocusableFacts, MAX_GAMEPADS, TrapFacts,
+    absent_pad_slots, is_editable, is_hidden_visibility, is_text_like_input_type, parse_tabindex,
+    should_synthetically_dismiss_back,
 };
 
 fn tag(tag: &str) -> FocusableFacts<'_> {
@@ -274,4 +275,63 @@ fn absent_gamepads_release_their_slots() {
         0,
         "capped at 64 pads"
     );
+}
+
+#[test]
+fn back_overlay_dismissal_respects_native_escape_closedby_and_text_inputs() {
+    assert!(!should_synthetically_dismiss_back("Escape"));
+    for key in ["", "Unidentified", "GoBack", "XF86Back", "GamepadB", "Foxtrot"] {
+        assert!(should_synthetically_dismiss_back(key), "{key:?}");
+    }
+
+    let open = BackDialogDismissFacts {
+        open: true,
+        closed_by: Some("any"),
+        inert_or_hidden: false,
+        rendered: true,
+    };
+    assert!(open.can_dismiss());
+    assert!(
+        BackDialogDismissFacts {
+            closed_by: None,
+            ..open
+        }
+        .can_dismiss()
+    );
+    assert!(
+        BackDialogDismissFacts {
+            closed_by: Some("closerequest"),
+            ..open
+        }
+        .can_dismiss()
+    );
+    assert!(
+        !BackDialogDismissFacts {
+            closed_by: Some(" NONE "),
+            ..open
+        }
+        .can_dismiss()
+    );
+    assert!(!BackDialogDismissFacts { open: false, ..open }.can_dismiss());
+    assert!(
+        !BackDialogDismissFacts {
+            inert_or_hidden: true,
+            ..open
+        }
+        .can_dismiss()
+    );
+    assert!(
+        !BackDialogDismissFacts {
+            rendered: false,
+            ..open
+        }
+        .can_dismiss()
+    );
+
+    for t in ["text", "search", "email", "password", "number", "range", ""] {
+        assert!(is_text_like_input_type(t), "{t}");
+    }
+    for t in ["checkbox", "radio", "button", "submit", "reset", "hidden", "COLOR"] {
+        assert!(!is_text_like_input_type(t), "{t}");
+    }
 }

@@ -94,6 +94,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                     }
                 }
                 view {
+                    nve_table: crate::sections::tv_focus_group("ks-toasts-shelf"),
                     nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                     Button {
                         test_id: Some("ks-toast-info".to_owned()),
@@ -177,8 +178,10 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                             "Both trap keyboard focus and dismiss via Escape or backdrop click."
                         }
                         view {
+                            nve_table: crate::sections::tv_focus_group("ks-dialog-shelf"),
                             nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                             Button {
+                                id: Some("ks-open-dialog".to_owned()),
                                 test_id: Some("ks-open-dialog".to_owned()),
                                 variant: ButtonVariant::Primary,
                                 size: ButtonSize::Sm,
@@ -220,6 +223,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                             }
                         }
                         view {
+                            nve_table: crate::sections::tv_focus_group("ks-sheet-shelf"),
                             nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
                             Button {
                                 test_id: Some("ks-sheet-peek".to_owned()),

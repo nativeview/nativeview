@@ -8,10 +8,14 @@ use js_sys::{Function, Reflect};
 use nve_backend_web::parse_dom_node_id;
 use nve_tv::{
     FocusDirection, NodeId, SpatialFocusEngine, SpatialFocusGroupId, SpatialFocusNode, SpatialRect,
+    TextInputContext,
 };
 use wasm_bindgen::{JsCast, JsValue};
 
-use crate::rules::{ActivationFacts, FocusableFacts, TrapFacts, is_hidden_visibility};
+use crate::rules::{
+    ActivationFacts, BackDialogDismissFacts, FocusableFacts, TrapFacts, is_hidden_visibility,
+    is_text_like_input_type,
+};
 use crate::{ActivationTarget, SelectActivation};
 
 /// Focusable NVE nodes. Comma list instead of `:is()` / complex `:not()` for the Chromium 56-79
@@ -245,6 +249,104 @@ pub(crate) fn blur_active() {
     {
         let _ = html.blur();
     }
+}
+
+/// Classifies `document.activeElement` for non-keyboard Back inputs (gamepad `B`) so pressing `B`
+/// inside a focused text control blurs it first before dismissing overlays or popping routes.
+pub(crate) fn active_text_input() -> TextInputContext {
+    let Some(el) = document().and_then(|d| d.active_element()) else {
+        return TextInputContext::None;
+    };
+    if el.dyn_ref::<web_sys::HtmlTextAreaElement>().is_some() {
+        return TextInputContext::MultiLine;
+    }
+    if let Some(input) = el.dyn_ref::<web_sys::HtmlInputElement>() {
+        return TextInputContext::from_flags(is_text_like_input_type(&input.type_()), false);
+    }
+    let editable = el
+        .dyn_ref::<web_sys::HtmlElement>()
+        .is_some_and(|h| h.is_content_editable());
+    TextInputContext::from_flags(editable, editable)
+}
+
+/// Dismisses the topmost open top-layer overlay (`[popover]:popover-open`, else `<dialog open>`)
+/// for TV remote Back (`10009` / `461` / `GoBack`) and gamepad `B` inputs. Closing via native
+/// `hidePopover()` / `dialog.close()` fires the standard `toggle` / `close` DOM events so NVE's
+/// overlay bridges update framework state identically to keyboard `Escape`.
+pub(crate) fn dismiss_top_overlay() -> bool {
+    let Some(doc) = document() else {
+        return false;
+    };
+    let hide_top_popover = |root: Option<&web_sys::Element>| -> bool {
+        let list = match root {
+            Some(el) => el.query_selector_all("[popover]:popover-open").ok(),
+            None => doc.query_selector_all("[popover]:popover-open").ok(),
+        };
+        let Some(popovers) = list else {
+            return false;
+        };
+        for i in (0..popovers.length()).rev() {
+            if let Some(el) = popovers
+                .item(i)
+                .and_then(|n| n.dyn_into::<web_sys::Element>().ok())
+                && !has_ancestor(&el, "[inert],[hidden]")
+                && let Some(hide) = method(&el, "hidePopover")
+                && hide.call0(&el).is_ok()
+            {
+                return true;
+            }
+        }
+        false
+    };
+    let dialogs = doc.query_selector_all(DIALOG_TRAP_SELECTOR).ok();
+    if let Some(modal) = topmost_trap(dialogs.clone()) {
+        // When a modal dialog is open, dismiss nested popovers inside it before closing the dialog.
+        if hide_top_popover(Some(&modal)) {
+            return true;
+        }
+        if let Some(dialog) = modal.dyn_ref::<web_sys::HtmlDialogElement>() {
+            let rect = modal.get_bounding_client_rect();
+            let closed_by = modal.get_attribute("closedby");
+            let facts = BackDialogDismissFacts {
+                open: dialog.open(),
+                closed_by: closed_by.as_deref(),
+                inert_or_hidden: has_ancestor(&modal, "[inert],[hidden]"),
+                rendered: rect.width() > 0.0 || rect.height() > 0.0,
+            };
+            if facts.can_dismiss() {
+                dialog.close();
+                return true;
+            }
+        }
+        return false;
+    }
+    if hide_top_popover(None) {
+        return true;
+    }
+    if let Some(dialogs) = dialogs {
+        for i in (0..dialogs.length()).rev() {
+            let Some(dialog) = dialogs
+                .item(i)
+                .and_then(|n| n.dyn_into::<web_sys::HtmlDialogElement>().ok())
+            else {
+                continue;
+            };
+            let el: &web_sys::Element = dialog.as_ref();
+            let rect = el.get_bounding_client_rect();
+            let closed_by = el.get_attribute("closedby");
+            let facts = BackDialogDismissFacts {
+                open: dialog.open(),
+                closed_by: closed_by.as_deref(),
+                inert_or_hidden: has_ancestor(el, "[inert],[hidden]"),
+                rendered: rect.width() > 0.0 || rect.height() > 0.0,
+            };
+            if facts.can_dismiss() {
+                dialog.close();
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn holds_dom_focus(el: &web_sys::Element) -> bool {

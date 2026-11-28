@@ -324,11 +324,38 @@ fn gamepad_repeater_detects_edges_holds_and_folds_the_left_stick() {
         ],
         "home button and sub-threshold stick are ignored"
     );
+    assert_eq!(standard_gamepad_button(0), Some(RemoteAction::Select));
     assert_eq!(standard_gamepad_button(1), Some(RemoteAction::Back));
+    assert_eq!(standard_gamepad_button(4), Some(RemoteAction::ChannelDown));
+    assert_eq!(standard_gamepad_button(5), Some(RemoteAction::ChannelUp));
+    assert_eq!(standard_gamepad_button(8), Some(RemoteAction::ContextMenu));
     assert_eq!(standard_gamepad_button(9), Some(RemoteAction::Menu));
     assert_eq!(standard_gamepad_button(2), None);
     pad.reset();
     assert!(!pad.is_active());
+
+    // LB (4) and RB (5) emit press + hold-repeat for shelf/section navigation.
+    let mut shoulder_log = Vec::new();
+    let rb = GamepadFrame {
+        pressed: 1 << 5,
+        ..Default::default()
+    };
+    let lb = GamepadFrame {
+        pressed: 1 << 4,
+        ..Default::default()
+    };
+    for t in [0u64, 200_000, 400_000] {
+        pad.update(rb, t, |i| shoulder_log.push((i.action, i.repeat)));
+    }
+    pad.update(lb, 500_000, |i| shoulder_log.push((i.action, i.repeat)));
+    assert_eq!(
+        shoulder_log,
+        vec![
+            (RemoteAction::ChannelUp, false),
+            (RemoteAction::ChannelUp, true),
+            (RemoteAction::ChannelDown, false),
+        ]
+    );
 }
 
 #[test]

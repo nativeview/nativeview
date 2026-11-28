@@ -202,10 +202,16 @@ fn tick(state: &LoopState, now_ms: f64) {
         // Background tab: held buttons must not fire a burst of repeats on return.
         release_held(state);
     } else {
-        let now_us = (now_ms * 1000.0) as u64;
+        let now_us = (now_ms.max(0.0) * 1000.0) as u64;
         let mut inputs = std::mem::take(&mut *state.inputs.borrow_mut());
         poll_into(state, now_us, &mut inputs);
         for input in inputs.drain(..) {
+            if !input.repeat && crate::dom::active_text_input().blurs_on(input.action) {
+                // Gamepad `B` inside a focused text control blurs it first (closing the OSK),
+                // matching keyboard / TV remote Back.
+                crate::dom::blur_active();
+                continue;
+            }
             // DOM focus moves with every input: re-read it so a second input in the same frame
             // never resyncs the engine back to the pre-move node.
             let _ = controller.dispatch(input, crate::dom::active_node(), "");

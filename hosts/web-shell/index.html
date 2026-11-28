@@ -193,6 +193,7 @@
 						<a id="tab-studio" class="app-tab" href="?app=studio" data-active="true">Studio</a>
 						<a id="tab-kitchen-sink" class="app-tab" href="?app=kitchen-sink" data-active="false">Kitchen Sink</a>
 					</nav>
+					<button id="nve-tv-toggle" type="button" class="app-tab" data-testid="shell-tv-toggle" data-active="false" style="display:none;cursor:pointer;background:transparent;border:1px solid var(--border);font:inherit" title="Toggle TV D-Pad & Gamepad Spatial Navigation (?tv=1)">TV D-Pad</button>
 					<a id="nve-reset-btn" class="app-tab" data-testid="shell-reset-btn" href="?reset=1" title="Clear persisted workspace snapshot & state">Reset</a>
 					<div id="nve-status" class="status-pill" data-state="booting">Booting WASM…</div>
 				</div>
@@ -210,6 +211,7 @@
 			const brandTitleEl = document.getElementById("nve-brand-title");
 			const tabStudio = document.getElementById("tab-studio");
 			const tabKitchenSink = document.getElementById("tab-kitchen-sink");
+			const tvToggleBtn = document.getElementById("nve-tv-toggle");
 			const resetBtn = document.getElementById("nve-reset-btn");
 
 			const params = new URLSearchParams(window.location.search);
@@ -535,6 +537,14 @@
 								? wasmMod.start_kitchen_sink_app("app", hotReloadWsUrl)
 								: wasmMod.start_studio_workspace_app("app", hotReloadWsUrl);
 						window.__nveController = controller;
+						if (tvToggleBtn && isKitchenSink && typeof controller.set_tv_mode === "function") {
+							tvToggleBtn.style.display = "";
+							tvToggleBtn.dataset.active = String(Boolean(controller.tv_mode_enabled()));
+							tvToggleBtn.addEventListener("click", () => {
+								const next = !controller.tv_mode_enabled();
+								tvToggleBtn.dataset.active = String(Boolean(controller.set_tv_mode(next)));
+							});
+						}
 						if (appEl && appEl.querySelector("[data-nve-island]")) {
 							window.__nveIslandHost = wasmMod.ProgressiveIslandHost.attach("app");
 						}

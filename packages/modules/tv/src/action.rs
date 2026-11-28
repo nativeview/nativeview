@@ -79,11 +79,12 @@ pub enum RemoteAction {
     ColorGreen,
     ColorYellow,
     ColorBlue,
+    Exit,
     Digit(DecimalDigit),
 }
 
-/// Unit actions in code order `4..24` (after the four moves, before the ten digits).
-const UNIT_ACTIONS: [RemoteAction; 20] = [
+/// Unit actions in code order `4..25` (after the four moves, before the ten digits).
+const UNIT_ACTIONS: [RemoteAction; 21] = [
     RemoteAction::Select,
     RemoteAction::Back,
     RemoteAction::PlayPause,
@@ -104,6 +105,7 @@ const UNIT_ACTIONS: [RemoteAction; 20] = [
     RemoteAction::ColorGreen,
     RemoteAction::ColorYellow,
     RemoteAction::ColorBlue,
+    RemoteAction::Exit,
 ];
 const FIRST_UNIT_CODE: u8 = 4;
 const FIRST_DIGIT_CODE: u8 = FIRST_UNIT_CODE + UNIT_ACTIONS.len() as u8;
@@ -111,7 +113,7 @@ const FIRST_DIGIT_CODE: u8 = FIRST_UNIT_CODE + UNIT_ACTIONS.len() as u8;
 /// `KeyboardEvent.key` digit names indexed by digit value.
 const DIGIT_KEY_NAMES: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
-/// Canonical W3C `KeyboardEvent.key` names in dense code order `0..24` (moves `0..4`, units `4..24`).
+/// Canonical W3C `KeyboardEvent.key` names in dense code order `0..25` (moves `0..4`, units `4..25`).
 const CANONICAL_KEY_NAMES: [&str; FIRST_DIGIT_CODE as usize] = [
     "ArrowUp",
     "ArrowDown",
@@ -137,13 +139,14 @@ const CANONICAL_KEY_NAMES: [&str; FIRST_DIGIT_CODE as usize] = [
     "ColorF1Green",
     "ColorF2Yellow",
     "ColorF3Blue",
+    "Exit",
 ];
 
 impl RemoteAction {
     /// Number of distinct dense codes (`0..CODE_COUNT`).
     pub const CODE_COUNT: usize = FIRST_DIGIT_CODE as usize + 10;
 
-    /// Dense code: moves `0..4`, unit actions `4..24`, digits `24..34`.
+    /// Dense code: moves `0..4`, unit actions `4..25`, digits `25..35`.
     #[inline]
     pub const fn code(self) -> u8 {
         match self {
@@ -168,6 +171,7 @@ impl RemoteAction {
             Self::ColorGreen => 21,
             Self::ColorYellow => 22,
             Self::ColorBlue => 23,
+            Self::Exit => 24,
             Self::Digit(d) => FIRST_DIGIT_CODE + d.0,
         }
     }
@@ -227,6 +231,7 @@ impl RemoteAction {
             "Right" => Self::Move(FocusDirection::Right),
             "Select" | "Accept" => Self::Select,
             "Escape" | "Esc" | "Back" | "BrowserBack" | "XF86Back" => Self::Back,
+            "XF86Exit" => Self::Exit,
             "Pause" => Self::Pause,
             "MediaNextTrack" => Self::TrackNext,
             "MediaPreviousTrack" => Self::TrackPrevious,

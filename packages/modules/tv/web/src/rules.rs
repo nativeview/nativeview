@@ -121,3 +121,46 @@ pub const MAX_GAMEPADS: usize = 64;
 pub fn absent_pad_slots(present: u64, len: usize) -> impl Iterator<Item = usize> {
     (0..len.min(MAX_GAMEPADS)).filter(move |&slot| present & (1u64 << slot) == 0)
 }
+
+/// Whether an unhandled `Back` action should synthetically dismiss the topmost open overlay
+/// (`<dialog>` / `[popover]`). Native keyboard `Escape` is left to the browser's built-in
+/// CloseWatcher (`PassThrough`), whereas TV remote Back keys (`10009` / `461` / `GoBack`) and
+/// gamepad `B` (`key == ""`) have no browser-native dialog dismissal.
+#[inline]
+pub fn should_synthetically_dismiss_back(key: &str) -> bool {
+    key != "Escape"
+}
+
+/// Facts about an open `<dialog>` candidate for synthetic Back dismissal.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BackDialogDismissFacts<'a> {
+    pub open: bool,
+    pub closed_by: Option<&'a str>,
+    pub inert_or_hidden: bool,
+    pub rendered: bool,
+}
+
+impl BackDialogDismissFacts<'_> {
+    /// Returns `true` when TV remote Back / gamepad B may call `dialog.close()`. Respects
+    /// `closedby="none"` (non-dismissible modal prompts).
+    #[inline]
+    pub fn can_dismiss(&self) -> bool {
+        self.open
+            && !self.inert_or_hidden
+            && self.rendered
+            && !self
+                .closed_by
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("none"))
+    }
+}
+
+/// Returns `true` for `<input type>` values that edit text with a caret (used when gamepad `B`
+/// checks whether the focused control should blur first, closing an on-screen keyboard).
+#[inline]
+pub fn is_text_like_input_type(input_type: &str) -> bool {
+    ![
+        "checkbox", "radio", "button", "submit", "reset", "image", "file", "color", "hidden",
+    ]
+    .iter()
+    .any(|t| input_type.eq_ignore_ascii_case(t))
+}

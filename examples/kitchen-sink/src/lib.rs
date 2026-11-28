@@ -137,20 +137,36 @@ impl KitchenSinkModule {
         true
     }
 
-    /// Applies the host OS appearance (followed by the `Auto` theme mode) in place: the mounted
-    /// tree's state signal is written through the root scope, so the surface is never rebuilt.
-    pub fn set_os_appearance(&mut self, os: Appearance) -> bool {
-        match self.store.lock() {
-            Ok(mut guard) if guard.os != os => guard.os = os,
-            _ => return false,
+    /// Mutates [`KitchenSinkState`] in place on both the shared persistence store and the live
+    /// mounted Dioxus root signal without rebuilding the surface. Returns `true` when state changed.
+    pub fn update_state(&mut self, f: impl FnOnce(&mut KitchenSinkState) -> bool) -> bool {
+        let Ok(mut guard) = self.store.lock() else {
+            return false;
+        };
+        if !f(&mut guard) {
+            return false;
         }
+        let next = guard.clone();
+        drop(guard);
         if self.mounted
             && let Some(mut live) =
                 self.surface.in_root_scope(dioxus_core::try_consume_context::<Signal<KitchenSinkState>>)
         {
-            live.write().os = os;
+            *live.write() = next;
         }
         true
+    }
+
+    /// Applies the host OS appearance (followed by the `Auto` theme mode) in place: the mounted
+    /// tree's state signal is written through the root scope, so the surface is never rebuilt.
+    pub fn set_os_appearance(&mut self, os: Appearance) -> bool {
+        self.update_state(|st| {
+            if st.os == os {
+                return false;
+            }
+            st.os = os;
+            true
+        })
     }
 }
 

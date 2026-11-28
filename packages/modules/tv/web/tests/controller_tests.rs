@@ -117,18 +117,145 @@ fn vendor_legacy_codes_are_resolved_per_platform() {
     assert_eq!(focused(&tv), Some(n(1)));
 
     let (backend, tv) = setup(WebTvPlatform::Tizen);
-    let calls = record(&tv, &[RemoteAction::Pause, RemoteAction::Back]);
-    assert_eq!(
-        backend.intercept_key(&key("Unidentified", 19)),
-        CONSUMED,
-        "VK_PAUSE"
+    let calls = record(
+        &tv,
+        &[
+            RemoteAction::Back,
+            RemoteAction::Exit,
+            RemoteAction::Play,
+            RemoteAction::Pause,
+            RemoteAction::PlayPause,
+            RemoteAction::Stop,
+            RemoteAction::Rewind,
+            RemoteAction::FastForward,
+            RemoteAction::ColorRed,
+            RemoteAction::ColorGreen,
+            RemoteAction::ColorYellow,
+            RemoteAction::ColorBlue,
+            RemoteAction::ChannelUp,
+            RemoteAction::ChannelDown,
+            RemoteAction::Info,
+        ],
     );
-    assert_eq!(backend.intercept_key(&key("XF86Back", 10009)), CONSUMED);
+    for (k, code) in [
+        ("Unidentified", 10009),
+        ("Unidentified", 415),
+        ("Unidentified", 19),
+        ("Unidentified", 10252),
+        ("Unidentified", 413),
+        ("Unidentified", 412),
+        ("Unidentified", 417),
+        ("Unidentified", 403),
+        ("Unidentified", 404),
+        ("Unidentified", 405),
+        ("Unidentified", 406),
+        ("Unidentified", 427),
+        ("Unidentified", 428),
+        ("Unidentified", 457),
+        ("Unidentified", 10182),
+    ] {
+        assert_eq!(backend.intercept_key(&key(k, code)), CONSUMED, "Tizen {code}");
+    }
     assert_eq!(
-        *calls.borrow(),
-        [(RemoteAction::Pause, None), (RemoteAction::Back, None)]
+        calls.borrow().iter().map(|(a, _)| *a).collect::<Vec<_>>(),
+        vec![
+            RemoteAction::Back,
+            RemoteAction::Play,
+            RemoteAction::Pause,
+            RemoteAction::PlayPause,
+            RemoteAction::Stop,
+            RemoteAction::Rewind,
+            RemoteAction::FastForward,
+            RemoteAction::ColorRed,
+            RemoteAction::ColorGreen,
+            RemoteAction::ColorYellow,
+            RemoteAction::ColorBlue,
+            RemoteAction::ChannelUp,
+            RemoteAction::ChannelDown,
+            RemoteAction::Info,
+            RemoteAction::Exit,
+        ]
     );
+    // Tizen 10009 Back inside a text control blurs it first without reaching the app handler.
+    let before = calls.borrow().len();
+    let tizen_back_in_input = WebKeyEventInfo {
+        in_text_input: true,
+        ..key("Unidentified", 10009)
+    };
+    assert_eq!(backend.intercept_key(&tizen_back_in_input), CONSUMED);
+    assert_eq!(calls.borrow().len(), before);
     assert_eq!(tv.platform(), WebTvPlatform::Tizen);
+
+    let (backend, tv) = setup(WebTvPlatform::WebOs);
+    let calls = record(
+        &tv,
+        &[
+            RemoteAction::Back,
+            RemoteAction::Play,
+            RemoteAction::Pause,
+            RemoteAction::Stop,
+            RemoteAction::Rewind,
+            RemoteAction::FastForward,
+            RemoteAction::ColorRed,
+            RemoteAction::ColorGreen,
+            RemoteAction::ColorYellow,
+            RemoteAction::ColorBlue,
+            RemoteAction::ChannelUp,
+            RemoteAction::ChannelDown,
+            RemoteAction::Info,
+        ],
+    );
+    for (k, code) in [
+        ("Unidentified", 461),
+        ("Unidentified", 415),
+        ("Unidentified", 19),
+        ("Unidentified", 413),
+        ("Unidentified", 412),
+        ("Unidentified", 417),
+        ("Unidentified", 403),
+        ("Unidentified", 404),
+        ("Unidentified", 405),
+        ("Unidentified", 406),
+        ("PageUp", 33),
+        ("PageDown", 34),
+        ("Unidentified", 457),
+    ] {
+        assert_eq!(backend.intercept_key(&key(k, code)), CONSUMED, "webOS {code}");
+    }
+    assert_eq!(
+        calls.borrow().iter().map(|(a, _)| *a).collect::<Vec<_>>(),
+        vec![
+            RemoteAction::Back,
+            RemoteAction::Play,
+            RemoteAction::Pause,
+            RemoteAction::Stop,
+            RemoteAction::Rewind,
+            RemoteAction::FastForward,
+            RemoteAction::ColorRed,
+            RemoteAction::ColorGreen,
+            RemoteAction::ColorYellow,
+            RemoteAction::ColorBlue,
+            RemoteAction::ChannelUp,
+            RemoteAction::ChannelDown,
+            RemoteAction::Info,
+        ]
+    );
+    // webOS 461 Back inside a text input also blurs first without colliding with normal typing.
+    let before = calls.borrow().len();
+    let webos_back_in_input = WebKeyEventInfo {
+        in_text_input: true,
+        ..key("Unidentified", 461)
+    };
+    assert_eq!(backend.intercept_key(&webos_back_in_input), CONSUMED);
+    assert_eq!(calls.borrow().len(), before);
+    assert_eq!(
+        backend.intercept_key(&WebKeyEventInfo {
+            in_text_input: true,
+            ..key("a", 65)
+        }),
+        PASS
+    );
+    assert_eq!(tv.platform(), WebTvPlatform::WebOs);
 }
 
 #[test]

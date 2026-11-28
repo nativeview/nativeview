@@ -21,18 +21,33 @@ const DPAD_DOWN: u32 = 13;
 const DPAD_LEFT: u32 = 14;
 const DPAD_RIGHT: u32 = 15;
 
+/// Dense O(1) lookup table for W3C Standard Gamepad button indices `0..16`.
+const STANDARD_BUTTON_MAP: [Option<RemoteAction>; TRACKED_BUTTONS] = [
+    Some(RemoteAction::Select),                      // 0: A / Cross
+    Some(RemoteAction::Back),                        // 1: B / Circle
+    None,                                            // 2: X / Square
+    None,                                            // 3: Y / Triangle
+    Some(RemoteAction::ChannelDown),                 // 4: LB / L1
+    Some(RemoteAction::ChannelUp),                   // 5: RB / R1
+    None,                                            // 6: LT / L2
+    None,                                            // 7: RT / R2
+    Some(RemoteAction::ContextMenu),                 // 8: Back / View / Share
+    Some(RemoteAction::Menu),                        // 9: Start / Menu / Options
+    None,                                            // 10: L3
+    None,                                            // 11: R3
+    Some(RemoteAction::Move(FocusDirection::Up)),    // 12: D-Pad Up
+    Some(RemoteAction::Move(FocusDirection::Down)),  // 13: D-Pad Down
+    Some(RemoteAction::Move(FocusDirection::Left)),  // 14: D-Pad Left
+    Some(RemoteAction::Move(FocusDirection::Right)), // 15: D-Pad Right
+];
+
 /// Maps a W3C standard-gamepad button index to a remote action.
+#[inline]
 pub const fn standard_gamepad_button(index: u32) -> Option<RemoteAction> {
-    match index {
-        0 => Some(RemoteAction::Select),
-        1 => Some(RemoteAction::Back),
-        8 => Some(RemoteAction::ContextMenu),
-        9 => Some(RemoteAction::Menu),
-        DPAD_UP => Some(RemoteAction::Move(FocusDirection::Up)),
-        DPAD_DOWN => Some(RemoteAction::Move(FocusDirection::Down)),
-        DPAD_LEFT => Some(RemoteAction::Move(FocusDirection::Left)),
-        DPAD_RIGHT => Some(RemoteAction::Move(FocusDirection::Right)),
-        _ => None,
+    if (index as usize) < TRACKED_BUTTONS {
+        STANDARD_BUTTON_MAP[index as usize]
+    } else {
+        None
     }
 }
 

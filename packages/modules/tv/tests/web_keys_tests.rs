@@ -204,20 +204,38 @@ fn tier3_standard_hbbtv_table() {
 #[test]
 fn tier3_tizen_table() {
     let p = WebTvPlatform::Tizen;
-    assert_eq!(legacy(p, 10009), Some(RemoteAction::Back));
-    assert_eq!(legacy(p, 10252), Some(RemoteAction::PlayPause));
-    assert_eq!(legacy(p, 415), Some(RemoteAction::Play));
-    assert_eq!(legacy(p, 19), Some(RemoteAction::Pause));
-    assert_eq!(legacy(p, 413), Some(RemoteAction::Stop));
-    assert_eq!(legacy(p, 412), Some(RemoteAction::Rewind));
-    assert_eq!(legacy(p, 417), Some(RemoteAction::FastForward));
-    assert_eq!(legacy(p, 10232), Some(RemoteAction::TrackPrevious));
-    assert_eq!(legacy(p, 10233), Some(RemoteAction::TrackNext));
-    assert_eq!(legacy(p, 10135), Some(RemoteAction::ContextMenu));
-    assert_eq!(legacy(p, 427), Some(RemoteAction::ChannelUp));
-    assert_eq!(legacy(p, 428), Some(RemoteAction::ChannelDown));
-    assert_eq!(legacy(p, 404), Some(RemoteAction::ColorGreen));
-    assert_eq!(legacy(p, 405), Some(RemoteAction::ColorYellow));
+    let tizen_codes = [
+        (10009, RemoteAction::Back),
+        (10182, RemoteAction::Exit),
+        (10252, RemoteAction::PlayPause),
+        (415, RemoteAction::Play),
+        (19, RemoteAction::Pause),
+        (413, RemoteAction::Stop),
+        (412, RemoteAction::Rewind),
+        (417, RemoteAction::FastForward),
+        (10232, RemoteAction::TrackPrevious),
+        (10233, RemoteAction::TrackNext),
+        (10135, RemoteAction::ContextMenu),
+        (427, RemoteAction::ChannelUp),
+        (428, RemoteAction::ChannelDown),
+        (403, RemoteAction::ColorRed),
+        (404, RemoteAction::ColorGreen),
+        (405, RemoteAction::ColorYellow),
+        (406, RemoteAction::ColorBlue),
+        (457, RemoteAction::Info),
+    ];
+    for (code, expected) in tizen_codes {
+        assert_eq!(legacy(p, code), Some(expected), "Unidentified {code}");
+        assert_eq!(keyed(p, "", code), Some(expected), "empty key {code}");
+    }
+    // Tizen vendor key names fall back to the Tizen keyCode table.
+    assert_eq!(keyed(p, "Return", 10009), Some(RemoteAction::Back));
+    assert_eq!(keyed(p, "XF86Back", 10009), Some(RemoteAction::Back));
+    assert_eq!(keyed(p, "XF86Exit", 10182), Some(RemoteAction::Exit));
+    assert_eq!(keyed(p, "Exit", 0), Some(RemoteAction::Exit));
+    // Tizen-only codes stay scoped to Tizen.
+    assert_eq!(legacy(WebTvPlatform::Standard, 10182), None);
+    assert_eq!(legacy(WebTvPlatform::WebOs, 10182), None);
     // Every key that needs `registerKeyBatch` is one the normalizer understands.
     for key in TIZEN_REGISTERED_KEYS {
         assert!(RemoteAction::from_key_name(key).is_some(), "{key}");
@@ -227,13 +245,106 @@ fn tier3_tizen_table() {
 #[test]
 fn tier3_webos_table() {
     let p = WebTvPlatform::WebOs;
-    assert_eq!(legacy(p, 461), Some(RemoteAction::Back));
+    let webos_codes = [
+        (461, RemoteAction::Back),
+        (415, RemoteAction::Play),
+        (19, RemoteAction::Pause),
+        (413, RemoteAction::Stop),
+        (412, RemoteAction::Rewind),
+        (417, RemoteAction::FastForward),
+        (403, RemoteAction::ColorRed),
+        (404, RemoteAction::ColorGreen),
+        (405, RemoteAction::ColorYellow),
+        (406, RemoteAction::ColorBlue),
+        (33, RemoteAction::ChannelUp),
+        (34, RemoteAction::ChannelDown),
+        (457, RemoteAction::Info),
+    ];
+    for (code, expected) in webos_codes {
+        assert_eq!(legacy(p, code), Some(expected), "Unidentified {code}");
+        assert_eq!(keyed(p, "", code), Some(expected), "empty key {code}");
+    }
     assert_eq!(keyed(p, "PageUp", 33), Some(RemoteAction::ChannelUp));
     assert_eq!(keyed(p, "PageDown", 34), Some(RemoteAction::ChannelDown));
-    assert_eq!(legacy(p, 415), Some(RemoteAction::Play));
-    assert_eq!(legacy(p, 412), Some(RemoteAction::Rewind));
-    assert_eq!(legacy(p, 403), Some(RemoteAction::ColorRed));
+    assert_eq!(keyed(p, "Foxtrot", 461), Some(RemoteAction::Back));
     assert_eq!(legacy(p, 10009), None);
+    assert_eq!(legacy(p, 10182), None);
+}
+
+#[test]
+fn property_text_inputs_and_printable_ascii_never_collide_across_all_platforms() {
+    let platforms = [
+        WebTvPlatform::Standard,
+        WebTvPlatform::Tizen,
+        WebTvPlatform::WebOs,
+        WebTvPlatform::AndroidTv,
+        WebTvPlatform::Xbox,
+        WebTvPlatform::PlayStation,
+    ];
+    for platform in platforms {
+        for byte in b' '..=b'~' {
+            let s = [byte];
+            let key_str = std::str::from_utf8(&s).expect("ascii");
+            let kc = u32::from(byte);
+            let is_digit = byte.is_ascii_digit();
+            // Outside text inputs, only ASCII digits map; letters & punctuation never collide.
+            let outside = map_web_tv_key(
+                platform,
+                &WebKeyInput {
+                    key: key_str,
+                    code: "",
+                    key_code: kc,
+                    text_input: TextInputContext::None,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(outside.is_some(), is_digit, "{platform:?} outside {key_str:?}");
+            // Inside single-line or multi-line text inputs, NO printable ASCII char ever maps.
+            for ctx in [TextInputContext::SingleLine, TextInputContext::MultiLine] {
+                let inside = map_web_tv_key(
+                    platform,
+                    &WebKeyInput {
+                        key: key_str,
+                        code: "",
+                        key_code: kc,
+                        text_input: ctx,
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(inside, None, "{platform:?} {ctx:?} {key_str:?}");
+            }
+        }
+        // Standard KeyboardEvent.key always wins over conflicting Tizen/webOS keyCodes.
+        for conflicting in [19, 33, 34, 403, 415, 427, 457, 461, 10009, 10182, 10252] {
+            assert_eq!(
+                keyed(platform, "ArrowUp", conflicting),
+                Some(UP),
+                "{platform:?} key overrides {conflicting}"
+            );
+            assert_eq!(
+                keyed(platform, "MediaPlay", conflicting),
+                Some(RemoteAction::Play),
+                "{platform:?} MediaPlay overrides {conflicting}"
+            );
+            // Composing / IME / command modifiers suppress every platform code.
+            for suppressed in [
+                WebKeyInput {
+                    key: "Unidentified",
+                    key_code: conflicting,
+                    is_composing: true,
+                    ..Default::default()
+                },
+                WebKeyInput {
+                    key: "Unidentified",
+                    key_code: conflicting,
+                    command_modifier: true,
+                    ..Default::default()
+                },
+            ] {
+                assert_eq!(map_web_tv_key(platform, &suppressed), None);
+            }
+        }
+    }
 }
 
 #[test]

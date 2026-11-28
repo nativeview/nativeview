@@ -184,6 +184,7 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
             // Top live controls toolbar
             view {
                 test_id: "ks-toolbar",
+                nve_table: sections::tv_focus_group("ks-toolbar"),
                 nve_style: TypedStyle::new()
                     .width_pct(100.0)
                     .flex_row()
@@ -363,6 +364,7 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
                 // Desktop left navigation sidebar (>= 900px)
                 view {
                     test_id: "ks-desktop-sidebar",
+                    nve_table: sections::tv_focus_group("ks-sidebar"),
                     nve_show_on: ShowOn(MediaQuery::min_width(900)),
                     nve_style: TypedStyle::new()
                         .width_px(248.0)
@@ -542,13 +544,36 @@ fn SidebarNavItem(
         .on_hover_with(|patch| patch.bg(hover_bg))
         .on_focus_visible_with(|patch| patch.border(2.0, theme.border.focus));
 
+    let next_right = if active {
+        match section {
+            GallerySection::Overview => Some("ks-counter-inc"),
+            GallerySection::Overlays => Some("ks-open-dialog"),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let tv_hint = sections::tv_data_attrs(
+        next_right
+            .map(|id| vec![("data-nve-next-right", id.to_owned())])
+            .unwrap_or_default(),
+    );
+
     rsx! {
         pressable {
+            id: format!("ks-nav-{}", section.id()),
             test_id: format!("ks-nav-{}", section.id()),
             accessibility_role: "tab",
             aria_selected: if active { "true" } else { "false" },
+            tab_index: 0,
+            nve_table: tv_hint,
             nve_style: nav_style,
             onpress: move |_| on_select.call(()),
+            onkeydown: move |ev: KeyEvent| {
+                if matches!(ev.data().key.as_str(), "Enter" | " " | "Space") {
+                    on_select.call(());
+                }
+            },
             text {
                 nve_style: TypedStyle::new()
                     .font_size(13.0)

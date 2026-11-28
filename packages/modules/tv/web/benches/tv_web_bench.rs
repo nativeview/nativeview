@@ -117,6 +117,32 @@ mod native {
                 black_box((d1, d2, d3, d4))
             });
         });
+
+        let mut tizen_backend = WebBackend::new();
+        let tizen_tv = WebTvController::install(
+            &mut tizen_backend,
+            WebTvConfig::for_platform(WebTvPlatform::Tizen),
+        );
+        tizen_tv.set_action_handler(|_, _| true);
+        let tizen_keys = [
+            WebKeyEventInfo::new("Unidentified", "", 10009),
+            WebKeyEventInfo::new("Unidentified", "", 10252),
+            WebKeyEventInfo::new("Unidentified", "", 403),
+            WebKeyEventInfo::new("Unidentified", "", 10182),
+        ];
+        c.bench_function("tv_web_controller_tizen_remote_4_keys", |b| {
+            b.iter(|| {
+                let mut consumed = 0usize;
+                for info in &tizen_keys {
+                    if tizen_backend.intercept_key(black_box(info))
+                        == nve_backend_web::WebKeyDisposition::ConsumedPreventDefault
+                    {
+                        consumed += 1;
+                    }
+                }
+                black_box(consumed)
+            });
+        });
     }
 
     criterion_group!(

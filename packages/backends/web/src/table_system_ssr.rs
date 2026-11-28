@@ -15,10 +15,32 @@ use crate::html::{
     close_html_element, is_void_html_tag, push_text_escaped, write_attr,
 };
 
+/// Resolves the HTML `tabindex` emitted for a node with an [`Interaction`] row: explicit
+/// `tab_index` always wins; otherwise a non-disabled `focusable(true)` node on a non-natively-
+/// focusable HTML tag (such as `<div role="tab">`) gets `tabindex="0"` in both SSR and live DOM.
+#[inline]
+pub(crate) fn effective_tab_index(
+    tag: &str,
+    focusable: bool,
+    disabled: bool,
+    explicit: Option<i16>,
+) -> Option<i16> {
+    if explicit.is_some() {
+        return explicit;
+    }
+    let native_focusable = tag.eq_ignore_ascii_case("button")
+        || tag.eq_ignore_ascii_case("a")
+        || tag.eq_ignore_ascii_case("input")
+        || tag.eq_ignore_ascii_case("select")
+        || tag.eq_ignore_ascii_case("textarea")
+        || tag.eq_ignore_ascii_case("summary");
+    (focusable && !disabled && !native_focusable).then_some(0)
+}
+
 /// Emits shared core HTML attributes (`DebugId`, `StreamBoundary`, `Link`, `Image`, `TextInput`,
 /// `Interaction`, `Accessibility`) for a single `NodeStore` node, used by both
 /// [`crate::WebBackend::render_ssr`] and [`WebStoreRenderer::render_ssr`].
-pub(crate) fn write_core_ssr_attrs(store: &NodeStore, id: NodeId, out: &mut String) {
+pub(crate) fn write_core_ssr_attrs(store: &NodeStore, id: NodeId, tag: &str, out: &mut String) {
     if let Some(dbg) = store.try_row::<DebugId>(id) {
         let id_s = dbg.id();
         if !id_s.is_empty() {
@@ -133,7 +155,9 @@ pub(crate) fn write_core_ssr_attrs(store: &NodeStore, id: NodeId, out: &mut Stri
         if inter.disabled() {
             out.push_str(" disabled aria-disabled=\"true\"");
         }
-        if let Some(ti_idx) = inter.tab_index() {
+        if let Some(ti_idx) =
+            effective_tab_index(tag, inter.focusable(), inter.disabled(), inter.tab_index())
+        {
             let _ = write!(out, " tabindex=\"{ti_idx}\"");
         }
         if !inter.disabled() && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown {
@@ -170,7 +194,7 @@ impl WebStoreRenderer {
         out.push_str(tag);
         let _ = write!(out, " data-nve-id=\"{}\"", node.raw());
 
-        write_core_ssr_attrs(store, node, out);
+        write_core_ssr_attrs(store, node, tag, out);
 
         // Inline style (core Visual/Transform + plugin inline CSS)
         let mut style = String::new();

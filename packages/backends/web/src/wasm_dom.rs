@@ -579,7 +579,12 @@ impl WebBackend {
                 let _ = el.remove_attribute("disabled");
                 let _ = el.remove_attribute("aria-disabled");
             }
-            if let Some(ti_idx) = inter.tab_index() {
+            if let Some(ti_idx) = crate::table_system::effective_tab_index(
+                &el.tag_name(),
+                inter.focusable(),
+                inter.disabled(),
+                inter.tab_index(),
+            ) {
                 let _ = el.set_attribute("tabindex", &ti_idx.to_string());
             } else {
                 let _ = el.remove_attribute("tabindex");

@@ -423,11 +423,18 @@ impl Inner {
         if self.call_handler(action, focused) {
             return WebKeyDisposition::ConsumedPreventDefault;
         }
+        #[cfg(target_arch = "wasm32")]
+        if action == RemoteAction::Back
+            && rules::should_synthetically_dismiss_back(key)
+            && dom::dismiss_top_overlay()
+        {
+            return WebKeyDisposition::ConsumedPreventDefault;
+        }
         let (RemoteAction::Select, Some(el)) = (action, target) else {
             return WebKeyDisposition::PassThrough;
         };
         match el.activation(key) {
-            SelectActivation::Native => WebKeyDisposition::PassThrough,
+            SelectActivation::Native => WebKeyDisposition::ConsumedAllowDefault,
             SelectActivation::SyntheticClick => {
                 el.click();
                 WebKeyDisposition::ConsumedPreventDefault

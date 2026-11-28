@@ -51,6 +51,18 @@ impl SessionApp {
         }
     }
 
+    #[cfg(all(target_arch = "wasm32", feature = "app-kitchen-sink"))]
+    pub(crate) fn update_kitchen_sink_state(
+        &mut self,
+        f: impl FnOnce(&mut nve_example_kitchen_sink::KitchenSinkState) -> bool,
+    ) -> bool {
+        match self {
+            Self::KitchenSink(module) => module.update_state(f),
+            #[cfg(any(feature = "app-studio", feature = "app-issues"))]
+            _ => false,
+        }
+    }
+
     pub(crate) fn schema_version(&self) -> u32 {
         match self {
             #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]

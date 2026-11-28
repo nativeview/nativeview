@@ -16,6 +16,7 @@ import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { runKitchenSinkBehavioralSuite } from "./kitchen_sink_behavioral.mjs";
+import { runTvGamepadE2eSuite } from "./tv_gamepad_e2e.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1286,6 +1287,16 @@ async function main() {
     );
 
     console.log("    PASS Kitchen Sink Gallery (Counter, Overlays/Toast, Motion/UiErrorBoundary recovery)");
+
+    await runTvGamepadE2eSuite({
+      cdp,
+      baseUrl,
+      evalJs,
+      waitForCondition,
+      clickElement,
+      pressKey,
+      typeIntoInput,
+    });
 
     // =========================================================================
     // 4. Studio Docs View (`ActiveView::Docs`)

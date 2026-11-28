@@ -97,8 +97,10 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                             "Count: {snap.counter}"
                         }
                         view {
+                            nve_table: crate::sections::tv_focus_group("ks-counter-shelf"),
                             nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
                             Button {
+                                id: Some("ks-counter-inc".to_owned()),
                                 test_id: Some("ks-counter-inc".to_owned()),
                                 variant: ButtonVariant::Primary,
                                 size: ButtonSize::Md,
@@ -198,6 +200,7 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
 
                 // All 5 ButtonVariants
                 view {
+                    nve_table: crate::sections::tv_focus_group("ks-buttons-shelf"),
                     nve_style: TypedStyle::new()
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
@@ -256,6 +259,7 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
 
                 // Sizes + IconButtons
                 view {
+                    nve_table: crate::sections::tv_focus_group("ks-sizes-shelf"),
                     nve_style: TypedStyle::new()
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)

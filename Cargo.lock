@@ -3305,6 +3305,7 @@ dependencies = [
  "nve-system-env",
  "nve-tables",
  "nve-ui",
+ "nve-web-html",
  "nve-web-html-web",
 ]
 
@@ -3962,6 +3963,7 @@ dependencies = [
  "nve-system-env",
  "nve-system-env-web",
  "nve-tables",
+ "nve-tv",
  "nve-tv-web",
  "nve-ui",
  "nve-web-html",

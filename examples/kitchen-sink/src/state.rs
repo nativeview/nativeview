@@ -102,6 +102,17 @@ impl GallerySection {
             Self::Motion => "4",
         }
     }
+
+    #[inline]
+    pub const fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
+    }
+
+    #[inline]
+    pub const fn prev(self) -> Self {
+        let len = Self::ALL.len();
+        Self::ALL[(self as usize + len - 1) % len]
+    }
 }
 
 /// Interactive `UiDensity` selector preset.
@@ -140,6 +151,11 @@ impl DensityPreset {
             Self::Comfortable => "comfortable",
             Self::Spacious => "spacious",
         }
+    }
+
+    #[inline]
+    pub const fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
     }
 }
 
@@ -198,6 +214,11 @@ impl LocalePreset {
             Self::ArEg => "Saturday start · RTL",
             Self::JaJp => "Sunday start · YYYY/MM/DD · LTR",
         }
+    }
+
+    #[inline]
+    pub const fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
     }
 }
 

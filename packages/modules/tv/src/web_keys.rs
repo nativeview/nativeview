@@ -60,9 +60,9 @@ impl WebTvPlatform {
     /// names fall back to its `keyCode` table.
     fn map_named_key(self, key: &str, key_code: u32) -> Option<RemoteAction> {
         let vendor_named = match self {
-            Self::WebOs => matches!(key, "PageUp" | "PageDown"),
+            Self::WebOs => matches!(key, "PageUp" | "PageDown" | "Foxtrot"),
             Self::Xbox => key.starts_with("Gamepad"),
-            Self::Tizen => key.starts_with("XF86"),
+            Self::Tizen => key.starts_with("XF86") || key == "Return",
             Self::Standard | Self::AndroidTv | Self::PlayStation => false,
         };
         if vendor_named {
@@ -250,6 +250,7 @@ const fn standard_key_code(key_code: u32) -> Option<RemoteAction> {
 const fn tizen_key_code(key_code: u32) -> Option<RemoteAction> {
     match key_code {
         10009 => Some(RemoteAction::Back),
+        10182 => Some(RemoteAction::Exit),
         10252 => Some(RemoteAction::PlayPause),
         10232 => Some(RemoteAction::TrackPrevious),
         10233 => Some(RemoteAction::TrackNext),
@@ -299,23 +300,44 @@ const fn android_key_code(key_code: u32) -> Option<RemoteAction> {
     }
 }
 
+const XBOX_KEY_BASE: u32 = 195;
+/// Dense O(1) lookup table for Xbox Edge / WebView2 gamepad-as-keyboard codes (`195..=214`).
+const XBOX_KEY_TABLE: [Option<RemoteAction>; 20] = [
+    Some(RemoteAction::Select),      // 195: GamepadA
+    Some(RemoteAction::Back),        // 196: GamepadB
+    None,                            // 197: GamepadX
+    None,                            // 198: GamepadY
+    Some(RemoteAction::ChannelUp),   // 199: GamepadRightShoulder
+    Some(RemoteAction::ChannelDown), // 200: GamepadLeftShoulder
+    None,                            // 201: GamepadLeftTrigger
+    None,                            // 202: GamepadRightTrigger
+    UP,                              // 203: GamepadDPadUp
+    DOWN,                            // 204: GamepadDPadDown
+    LEFT,                            // 205: GamepadDPadLeft
+    RIGHT,                           // 206: GamepadDPadRight
+    Some(RemoteAction::Menu),        // 207: GamepadMenu
+    Some(RemoteAction::ContextMenu), // 208: GamepadView
+    None,                            // 209: GamepadLeftThumbstickButton
+    None,                            // 210: GamepadRightThumbstickButton
+    UP,                              // 211: GamepadLeftThumbstickUp
+    DOWN,                            // 212: GamepadLeftThumbstickDown
+    RIGHT,                           // 213: GamepadLeftThumbstickRight
+    LEFT,                            // 214: GamepadLeftThumbstickLeft
+];
+
 /// Xbox gamepad-as-keyboard codes (`GamepadA` 195 ... left thumbstick 211-214).
+#[inline]
 const fn xbox_key_code(key_code: u32) -> Option<RemoteAction> {
-    match key_code {
-        195 => Some(RemoteAction::Select),
-        196 => Some(RemoteAction::Back),
-        203 | 211 => UP,
-        204 | 212 => DOWN,
-        205 | 214 => LEFT,
-        206 | 213 => RIGHT,
-        207 => Some(RemoteAction::Menu),
-        208 => Some(RemoteAction::ContextMenu),
-        _ => standard_key_code(key_code),
+    if key_code >= XBOX_KEY_BASE && (key_code - XBOX_KEY_BASE) < XBOX_KEY_TABLE.len() as u32 {
+        XBOX_KEY_TABLE[(key_code - XBOX_KEY_BASE) as usize]
+    } else {
+        standard_key_code(key_code)
     }
 }
 
 /// Tizen keys delivered to web apps only after `tizen.tvinputdevice.registerKeyBatch`.
-pub const TIZEN_REGISTERED_KEYS: [&str; 27] = [
+pub const TIZEN_REGISTERED_KEYS: [&str; 28] = [
+    "Exit",
     "MediaPlayPause",
     "MediaPlay",
     "MediaPause",

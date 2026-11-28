@@ -184,6 +184,18 @@ impl WebAppSession {
         self.app.app_slug()
     }
 
+    #[cfg(all(target_arch = "wasm32", feature = "app-kitchen-sink"))]
+    pub(crate) fn update_kitchen_sink_state(
+        &mut self,
+        f: impl FnOnce(&mut nve_example_kitchen_sink::KitchenSinkState) -> bool,
+    ) -> Result<bool, BackendError> {
+        if !self.app.update_kitchen_sink_state(f) {
+            return Ok(false);
+        }
+        self.render_and_submit()?;
+        Ok(true)
+    }
+
     pub fn schema_version(&self) -> u32 {
         self.app.schema_version()
     }

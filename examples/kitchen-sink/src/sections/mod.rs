@@ -10,6 +10,29 @@ pub mod selection;
 use nve_abi::FlexAlign;
 use nve_dioxus::prelude::*;
 use nve_ui::{use_theme, Badge, BadgeVariant};
+use nve_web_html::{DataAttrList, HtmlDataAttrs};
+
+/// Attaches HTML `data-*` attributes (such as `data-nve-focus-group` and `data-nve-next-*` TV
+/// spatial-navigation hints) through the uniform `HtmlDataAttrs` table (live DOM + SSR parity).
+pub(crate) fn tv_data_attrs(pairs: Vec<(&'static str, String)>) -> nve_dioxus::TableAttr {
+    nve_dioxus::table_attr_fn(move |tx, node| {
+        let entries = (!pairs.is_empty()).then(|| {
+            DataAttrList::from_pairs(
+                pairs
+                    .iter()
+                    .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                    .collect(),
+            )
+        });
+        tx.edit::<HtmlDataAttrs>(node).entries(entries);
+    })
+}
+
+/// Marks a container as a named spatial-navigation shelf (`data-nve-focus-group="<name>"`) so
+/// `nve-tv-web` preserves per-shelf focus memory when moving across rails and rows.
+pub(crate) fn tv_focus_group(name: &'static str) -> nve_dioxus::TableAttr {
+    tv_data_attrs(vec![("data-nve-focus-group", name.to_owned())])
+}
 
 /// Reusable section heading banner shared across all 6 gallery sections.
 #[component]

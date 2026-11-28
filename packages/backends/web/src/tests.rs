@@ -240,6 +240,35 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
     assert!(is_safe_web_attr("data-state", "open"));
     assert!(is_safe_web_attr("data-nve-island", "ui-playground"));
     assert!(is_safe_web_attr("data-nve-hydrate", "visible"));
+    for tv_attr in [
+        "data-nve-focus-group",
+        "data-nve-focus-trap",
+        "data-nve-spatial-nav",
+        "data-nve-next-up",
+        "data-nve-next-down",
+        "data-nve-next-left",
+        "data-nve-next-right",
+    ] {
+        assert!(is_safe_web_attr(tv_attr, "ks-sidebar"), "{tv_attr}");
+    }
+    // Non-native focusable elements (`<div role="tab">`) default to `tabindex="0"` in SSR/DOM;
+    // natively focusable `<button>` and explicit `tab_index(-1)` are unchanged.
+    assert_eq!(
+        crate::table_system::effective_tab_index("div", true, false, None),
+        Some(0)
+    );
+    assert_eq!(
+        crate::table_system::effective_tab_index("button", true, false, None),
+        None
+    );
+    assert_eq!(
+        crate::table_system::effective_tab_index("div", true, true, None),
+        None
+    );
+    assert_eq!(
+        crate::table_system::effective_tab_index("div", true, false, Some(-1)),
+        Some(-1)
+    );
     assert!(is_safe_web_attr("aria-label", "Submit"));
     assert!(is_safe_web_attr("href", "https://example.com"));
     assert!(is_safe_web_attr("srcset", "/a.png 1x, https://cdn.example/b.webp 2x"));

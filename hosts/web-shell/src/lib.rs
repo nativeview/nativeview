@@ -64,6 +64,8 @@ pub mod wasm_popup;
 pub mod wasm_probe;
 #[cfg(target_arch = "wasm32")]
 mod wasm_snapshot;
+#[cfg(all(target_arch = "wasm32", feature = "app-kitchen-sink"))]
+mod wasm_tv;
 #[cfg(target_arch = "wasm32")]
 mod wasm_wake;
 #[cfg(target_arch = "wasm32")]

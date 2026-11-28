@@ -62,9 +62,13 @@ struct ActiveShell {
     _host_guard: WebHostRuntimeGuard,
     #[cfg(feature = "app-issues")]
     _async_wake: WebAsyncWakeGuard,
+    #[cfg(feature = "app-kitchen-sink")]
+    tv_state: Option<crate::wasm_tv::TvHandle>,
 }
 
 fn teardown_active_shell(shell: ActiveShell) {
+    #[cfg(feature = "app-kitchen-sink")]
+    crate::wasm_tv::teardown_tv(&shell.tv_state, &shell.session);
     if let Ok(mut guard) = shell.session.try_borrow_mut() {
         guard.unbind_host();
     } else {
@@ -203,6 +207,8 @@ pub struct WebAppController {
     restored_from_snapshot: bool,
     session: Rc<RefCell<WebAppSession>>,
     snapshot_trigger: Option<SnapshotTrigger>,
+    #[cfg(feature = "app-kitchen-sink")]
+    pub(crate) tv_state: Option<crate::wasm_tv::TvHandle>,
 }
 
 #[wasm_bindgen]
@@ -513,6 +519,8 @@ where
         dispatch_appearance(&mut guard, browser_theme_snapshot(&window));
     }
     let _ = container.set_attribute("data-nve-live", "1");
+    #[cfg(feature = "app-kitchen-sink")]
+    let tv_state = crate::wasm_tv::maybe_attach_tv(&window, &container, &session, snapshot_trigger.clone());
 
     #[cfg(not(feature = "web-host-services"))]
     let appearance_listener = {
@@ -584,6 +592,8 @@ where
                 _host_guard: host_guard,
                 #[cfg(feature = "app-issues")]
                 _async_wake: async_wake,
+                #[cfg(feature = "app-kitchen-sink")]
+                tv_state: tv_state.clone(),
             },
         )
     });
@@ -599,6 +609,8 @@ where
         restored_from_snapshot,
         session,
         snapshot_trigger,
+        #[cfg(feature = "app-kitchen-sink")]
+        tv_state,
     })
 }
 

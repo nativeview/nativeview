@@ -21,7 +21,13 @@ web-host-services = [
     "dep:nve-system-env-web",
 ]
 app-studio = ["dep:nve-studio-workspace", "nve-studio-workspace/web", "web-host-services"]
-app-kitchen-sink = ["dep:nve-example-kitchen-sink", "nve-example-kitchen-sink/web", "web-host-services"]
+app-kitchen-sink = [
+    "dep:nve-example-kitchen-sink",
+    "nve-example-kitchen-sink/web",
+    "dep:nve-tv",
+    "dep:nve-tv-web",
+    "web-host-services",
+]
 app-issues = [
     "nve-example-issues-client/web",
     "dep:base64",
@@ -71,6 +77,7 @@ bytes = { workspace = true, optional = true }
 dioxus-core = { workspace = true, optional = true }
 dioxus-core-macro = { workspace = true, optional = true }
 nve-ui = { workspace = true, optional = true }
+nve-tv = { workspace = true, optional = true }
 nve-tv-web = { workspace = true, optional = true }
 nve-rpc = { workspace = true, optional = true }
 nve-query = { workspace = true, optional = true }
