@@ -550,6 +550,15 @@ where
             .map_err(|err| PreflightError::protocol(err.status, err.message))
     }
 
+    pub(crate) fn fire_invalidation_hook(&self, invalidated: &nve_rpc::TagSink) {
+        if invalidated.is_empty() {
+            return;
+        }
+        if let Some(hook) = &self.inner.config.invalidation_hook {
+            hook(invalidated.as_slice(), invalidated.is_overflow_all());
+        }
+    }
+
     pub(crate) async fn execute_rpc_entry(
         &self,
         entry_idx: usize,
@@ -572,6 +581,11 @@ where
         };
         let cx = Cx::new(self.inner.state.clone(), principal, headers, tags);
         let outcome = entry.call_rpc(cx, body).await;
+        if entry.effect == Effect::Action
+            && let crate::registry::RpcHandlerOutcome::Ok { ref invalidated, .. } = outcome
+        {
+            self.fire_invalidation_hook(invalidated);
+        }
         outcome_to_rpc_response::<C>(outcome)
     }
 
@@ -622,10 +636,13 @@ where
         };
 
         match fut.await {
-            FormHandlerOutcome::Ok { invalidated } => FormOutcome::Redirect {
-                location: success_redirect.to_owned(),
-                invalidated,
-            },
+            FormHandlerOutcome::Ok { invalidated } => {
+                self.fire_invalidation_hook(&invalidated);
+                FormOutcome::Redirect {
+                    location: success_redirect.to_owned(),
+                    invalidated,
+                }
+            }
             FormHandlerOutcome::FormDecodeErr { errors, form } => {
                 FormOutcome::ValidationFailed { errors, form }
             }

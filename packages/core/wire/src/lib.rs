@@ -4,6 +4,11 @@
 //! Feature split:
 //! - `client`: [`NveWireClient`], [`ReconnectingWireClient`], client TLS SHA-256 pinning (embedded in `nve-runtime`).
 //! - `server`: [`NveWireServer`], [`NveDevCertificate`], Bearer token generation (`nve pair` CLI / dev servers).
+//!
+//! `Rpc | Push` channel frames never share the lossy 256-slot UI queue: they ride a lossless
+//! bounded lane ([`RpcLane`] on clients, [`NveWirePeerEvent`] + [`NveWireRpcHandle`] on servers)
+//! and, when both peers advertise `NVE_WIRE_CAP_DEDICATED_RPC_STREAM`, a dedicated second
+//! QUIC / WebTransport bidi stream so multi-MB keyframes never head-of-line-block them.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -11,23 +16,34 @@ pub mod auth;
 #[cfg(feature = "client")]
 pub mod client;
 #[cfg(feature = "client")]
+mod client_inbound;
+#[cfg(feature = "client")]
+mod client_quic;
+#[cfg(feature = "client")]
 mod client_ws;
 pub mod framing;
+mod io;
 #[cfg(feature = "client")]
 pub mod reconnect;
 #[cfg(feature = "client")]
 mod reconnect_loop;
 #[cfg(feature = "client")]
 pub mod resync;
+#[cfg(feature = "client")]
+pub mod rpc_lane;
 #[cfg(feature = "server")]
 pub mod server;
 #[cfg(feature = "server")]
 mod server_peers;
+#[cfg(feature = "server")]
+mod server_state;
 pub mod tls;
 
 use std::fmt;
 #[cfg(feature = "server")]
 use std::net::SocketAddr;
+#[cfg(feature = "server")]
+use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(feature = "server")]
@@ -42,8 +58,12 @@ pub use reconnect::{
 };
 #[cfg(feature = "client")]
 pub use resync::WireResyncState;
+#[cfg(feature = "client")]
+pub use rpc_lane::{RpcLane, RpcLaneEvent, RpcLaneSender, RPC_LANE_EVENTS_CAP, RPC_OUTBOUND_CAP};
 #[cfg(feature = "server")]
-pub use server::NveWireServer;
+pub use server::{NveWireRpcHandle, NveWireServer, MIN_WIRE_FRAME_BYTES};
+#[cfg(feature = "server")]
+pub use server_state::{PEER_EVENTS_CAP, PEER_RPC_OUTBOUND_CAP};
 #[cfg(feature = "server")]
 pub use tls::NveDevCertificate;
 pub use tls::{
@@ -89,18 +109,40 @@ impl fmt::Display for NveWireTransportError {
 
 impl std::error::Error for NveWireTransportError {}
 
+/// Custom handshake token check (e.g. per-user tokens in multi-user fullstack apps).
+#[cfg(feature = "server")]
+pub type TokenVerifier = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// Configuration for launching an [`NveWireServer`].
 #[cfg(feature = "server")]
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct NveWireServerConfig {
     pub quic_bind_addr: SocketAddr,
     pub wss_bind_addr: SocketAddr,
     pub bearer_token: String,
+    /// Optional custom `Hello` token verifier; `None` keeps the constant-time comparison against
+    /// `bearer_token` (`nve pair`).
+    pub token_verifier: Option<TokenVerifier>,
     pub cert_sans: Vec<String>,
+    /// Per-frame payload limit, clamped to `MIN_WIRE_FRAME_BYTES..=MAX_WIRE_FRAME_BYTES`.
     pub max_frame_bytes: usize,
     /// Allow plain `ws://` strictly on loopback peers (`127.0.0.1` / `::1`) for local browser dev
     /// when a self-signed WSS certificate is not trusted in the OS store.
     pub allow_plain_loopback_ws: bool,
+}
+
+#[cfg(feature = "server")]
+impl fmt::Debug for NveWireServerConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NveWireServerConfig")
+            .field("quic_bind_addr", &self.quic_bind_addr)
+            .field("wss_bind_addr", &self.wss_bind_addr)
+            .field("has_token_verifier", &self.token_verifier.is_some())
+            .field("cert_sans", &self.cert_sans)
+            .field("max_frame_bytes", &self.max_frame_bytes)
+            .field("allow_plain_loopback_ws", &self.allow_plain_loopback_ws)
+            .finish_non_exhaustive()
+    }
 }
 
 #[cfg(feature = "server")]
@@ -114,11 +156,36 @@ impl NveWireServerConfig {
             quic_bind_addr,
             wss_bind_addr,
             bearer_token: bearer_token.into(),
+            token_verifier: None,
             cert_sans: Vec::new(),
             max_frame_bytes: DEFAULT_MAX_WIRE_FRAME_BYTES,
             allow_plain_loopback_ws: true,
         }
     }
+
+    /// Replaces the static Bearer token check with `verifier`.
+    pub fn with_token_verifier(mut self, verifier: TokenVerifier) -> Self {
+        self.token_verifier = Some(verifier);
+        self
+    }
+}
+
+/// Lossless peer lifecycle and `Rpc | Push` frame event from [`NveWireServer::take_peer_events`].
+#[cfg(feature = "server")]
+#[derive(Debug, Clone)]
+pub enum NveWirePeerEvent {
+    /// A peer completed the `Hello` / `HelloAck` handshake (always precedes its frames).
+    PeerConnected {
+        session_id: u32,
+        transport: NveWireTransportKind,
+        /// The verified `Hello` Bearer token (resolve per-user principals from it).
+        bearer_token: String,
+        client_capabilities: u32,
+    },
+    /// One `NveWireChannel::Rpc | Push` frame, in per-peer order.
+    Frame { session_id: u32, frame: NveWireFrame },
+    /// The peer disconnected; drop its subscriptions and abort its in-flight RPC tasks.
+    PeerDisconnected { session_id: u32 },
 }
 
 /// Configuration for connecting an [`NveWireClient`].

@@ -15,7 +15,6 @@ use crate::slab::{
     pack_invalidation_version, rpc_status_from_u8, QueryMeta, QueryPayload, QuerySlotId,
     RawErrorWire, FLAG_HAS_DATA, FLAG_HAS_ERROR, FLAG_HYDRATED, FLAG_IN_DIRTY_QUEUE,
     FLAG_IS_FETCHING, FLAG_IS_INVALIDATED, FLAG_REFETCH_ON_FOCUS, FLAG_REFETCH_ON_RECONNECT,
-    FLAG_SUBSCRIBED_ALL, NONE_IDX,
 };
 use crate::state::CacheState;
 #[cfg(not(target_arch = "wasm32"))]
@@ -221,8 +220,9 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         let mut sink = TagSink::new();
         P::tags(args, &mut sink);
 
-        let (handle, waiters) = self.inner.state.with(|s| {
+        let (handle, waiters, tag_cb) = self.inner.state.with(|s| {
             let mut waiters = Vec::new();
+            let mut interest_changed = false;
             let handle = if let Some(slot) = s.lookup_slot(P::ID, key_hash, &encoded_args) {
                 let idx = slot.index();
                 let meta = &mut s.metas[idx];
@@ -252,15 +252,8 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                     }
                 }
                 s.payloads[idx].proc_name = P::NAME;
-                if !sink.is_overflow_all() && !sink.is_empty() {
-                    let mut first_edge = s.metas[idx].first_tag_edge;
-                    s.tags.attach_tags(slot, &mut first_edge, sink.as_slice());
-                    s.metas[idx].first_tag_edge = first_edge;
-                } else if sink.is_overflow_all()
-                    && (s.metas[idx].flags & FLAG_SUBSCRIBED_ALL) == 0
-                {
-                    s.metas[idx].flags |= FLAG_SUBSCRIBED_ALL;
-                    s.subscribed_all_count += 1;
+                if s.attach_slot_tags(slot, sink.as_slice(), sink.is_overflow_all()) {
+                    interest_changed = true;
                 }
                 QueryHandle {
                     slot,
@@ -281,21 +274,18 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                 )
             };
 
-            let idx = handle.slot.index();
-            let meta = &mut s.metas[idx];
-            let was_zero = meta.subscriber_count == 0;
-            meta.subscriber_count = meta
-                .subscriber_count
-                .checked_add(1)
-                .expect("query subscriber_count overflowed u32");
-            if was_zero {
-                let pos = s.active_slots.len() as u32;
-                s.active_slots.push(handle.slot);
-                s.payloads[idx].active_pos = pos;
+            if s.activate_slot(handle.slot) {
+                interest_changed = true;
             }
-            (handle, waiters)
+            let tag_cb = interest_changed
+                .then(|| s.tag_interest_cb.clone())
+                .flatten();
+            (handle, waiters, tag_cb)
         });
         run_side_effects(None, waiters);
+        if let Some(cb) = tag_cb {
+            cb();
+        }
         Ok(handle)
     }
 
@@ -303,26 +293,17 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
     /// reaches `0`.
     pub fn unsubscribe(&self, handle: QueryHandle) {
         let now_ms = self.inner.clock.now_ms();
-        self.inner.state.with(|s| {
+        let tag_cb = self.inner.state.with(|s| {
             if !s.is_live(handle) {
-                return;
+                return None;
             }
-            let idx = handle.slot.index();
-            let meta = &mut s.metas[idx];
-            meta.subscriber_count = meta.subscriber_count.saturating_sub(1);
-            if meta.subscriber_count == 0 {
-                let pos = s.payloads[idx].active_pos;
-                if pos != NONE_IDX {
-                    let pos_usize = pos as usize;
-                    s.active_slots.swap_remove(pos_usize);
-                    if let Some(&moved) = s.active_slots.get(pos_usize) {
-                        s.payloads[moved.index()].active_pos = pos;
-                    }
-                    s.payloads[idx].active_pos = NONE_IDX;
-                }
-                s.payloads[idx].last_inactive_ms = now_ms;
-            }
+            s.deactivate_slot(handle.slot, now_ms)
+                .then(|| s.tag_interest_cb.clone())
+                .flatten()
         });
+        if let Some(cb) = tag_cb {
+            cb();
+        }
     }
 
     /// Reads the current typed [`QuerySnapshot`] for `handle` (zero heap allocations on cache hit;

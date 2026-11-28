@@ -8,7 +8,7 @@ use http::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE, LOCATION};
 use http::{HeaderMap, HeaderName, HeaderValue, Response, StatusCode};
 use nve_rpc::{
     classify_http_reply, encode_protocol_error_json, format_invalidate_sink, CodecError,
-    CodecFormat, FieldErrors, FormPairs, RawReply, RpcStatus, TagSink,
+    CodecFormat, Effect, FieldErrors, FormPairs, RawReply, ReplyKind, RpcStatus, TagSink,
     CONTENT_TYPE_ERROR_JSON, ERROR_KIND_DOMAIN, ERROR_KIND_FORM_VALIDATION, ERROR_KIND_PROTOCOL,
     HEADER_ERROR_KIND, HEADER_INVALIDATE,
 };
@@ -209,6 +209,74 @@ pub fn protocol_error_response(status: RpcStatus, message: &str) -> Response<Byt
         .header(CACHE_CONTROL, "no-store")
         .body(body)
         .expect("static headers and valid status code build cleanly")
+}
+
+/// Builds a Connect-compatible JSON protocol error [`RawReply`] directly without allocating an
+/// `http::Response`. Clamps [`RpcStatus::Ok`] to [`RpcStatus::Internal`] (`500`).
+pub(crate) fn protocol_error_raw_reply(status: RpcStatus, message: &str) -> RawReply {
+    let safe_status = if status == RpcStatus::Ok {
+        RpcStatus::Internal
+    } else {
+        status
+    };
+    RawReply {
+        http_status: safe_status.http_status(),
+        kind: ReplyKind::Protocol,
+        invalidated_tags: Vec::new(),
+        invalidate_all: false,
+        body: Bytes::from(encode_protocol_error_json(safe_status, message)),
+    }
+}
+
+/// Converts a handler outcome directly into `(RawReply, Option<TagSink>)` with zero
+/// `http::Response` allocation and zero ASCII-hex tag formatting/parsing.
+pub(crate) fn outcome_to_raw_reply(
+    effect: Effect,
+    outcome: RpcHandlerOutcome,
+) -> (RawReply, Option<TagSink>) {
+    match outcome {
+        RpcHandlerOutcome::Ok { body, invalidated } => {
+            let invalidate_all = invalidated.is_overflow_all();
+            let invalidated_tags = if invalidate_all {
+                Vec::new()
+            } else {
+                invalidated.as_slice().to_vec()
+            };
+            let sink = (effect == Effect::Action && !invalidated.is_empty()).then_some(invalidated);
+            (
+                RawReply {
+                    http_status: StatusCode::OK.as_u16(),
+                    kind: ReplyKind::Ok,
+                    invalidated_tags,
+                    invalidate_all,
+                    body,
+                },
+                sink,
+            )
+        }
+        RpcHandlerOutcome::DomainErr { status, body } => (
+            RawReply {
+                http_status: clamp_error_http_status(status).as_u16(),
+                kind: ReplyKind::Domain,
+                invalidated_tags: Vec::new(),
+                invalidate_all: false,
+                body,
+            },
+            None,
+        ),
+        RpcHandlerOutcome::BadInput(err @ CodecError::MaxBytesExceeded(_)) => (
+            protocol_error_raw_reply(RpcStatus::PayloadTooLarge, &err.to_string()),
+            None,
+        ),
+        RpcHandlerOutcome::BadInput(err) => (
+            protocol_error_raw_reply(RpcStatus::InvalidArgument, &err.to_string()),
+            None,
+        ),
+        RpcHandlerOutcome::EncodeFailure(err) => (
+            protocol_error_raw_reply(RpcStatus::Internal, &err.to_string()),
+            None,
+        ),
+    }
 }
 
 /// Shared HTTP reply metadata parser used by both [`crate::DirectTransport`] and HTTP client

@@ -23,6 +23,7 @@ members = [
     "packages/framework/ui",
     "packages/framework/router",
     "packages/framework/rpc",
+    "packages/framework/rpc-wire",
     "packages/framework/server",
     "packages/framework/ssr",
     "packages/framework/http-hyper",
@@ -122,6 +123,7 @@ nve-wire = { version = "0.1.0", path = "packages/core/wire", default-features = 
 nve-ui = { version = "0.1.0", path = "packages/framework/ui" }
 nve-router = { version = "0.1.0", path = "packages/framework/router" }
 nve-rpc = { version = "0.1.0", path = "packages/framework/rpc" }
+nve-rpc-wire = { version = "0.1.0", path = "packages/framework/rpc-wire" }
 nve-server = { version = "0.1.0", path = "packages/framework/server" }
 nve-ssr = { version = "0.1.0", path = "packages/framework/ssr" }
 nve-http-hyper = { version = "0.1.0", path = "packages/framework/http-hyper" }

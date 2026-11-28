@@ -14,6 +14,9 @@ use nve_wire_core::{NveWireFrame, NveWireMetrics, NveWireTransportKind, NveWireU
 use tokio::sync::{mpsc, Notify};
 
 use crate::reconnect_loop::{activate_session, reconnect_loop, OutboundCmd};
+use crate::rpc_lane::{
+    RpcLane, RpcLaneEvent, RpcLaneSender, RpcOutbound, RPC_LANE_EVENTS_CAP, RPC_OUTBOUND_CAP,
+};
 use crate::{NveWireClient, NveWireClientConfig, NveWireTransportError};
 
 /// Callback fired on inbound frames and connection state transitions.
@@ -55,8 +58,16 @@ impl Default for ReconnectConfig {
     }
 }
 
+#[derive(Default)]
+struct RpcLaneState {
+    installed: bool,
+    tx: Option<mpsc::Sender<RpcLaneEvent>>,
+    current_epoch: u64,
+}
+
 pub(crate) struct SharedState {
     pub(crate) connected: Arc<AtomicBool>,
+    pub(crate) dedicated_rpc_stream: AtomicBool,
     pub(crate) transport: AtomicU8,
     pub(crate) server_session_id: AtomicU32,
     pub(crate) active_session_id: AtomicU64,
@@ -71,6 +82,7 @@ pub(crate) struct SharedState {
     metrics: Mutex<NveWireMetrics>,
     base_metrics: Mutex<NveWireMetrics>,
     wake: RwLock<Option<WireWakeCallback>>,
+    rpc_lane: Mutex<RpcLaneState>,
     pub(crate) stop: AtomicBool,
     pub(crate) stop_notify: Notify,
 }
@@ -80,6 +92,7 @@ impl SharedState {
         connected.store(false, Ordering::Release);
         Self {
             connected,
+            dedicated_rpc_stream: AtomicBool::new(false),
             transport: AtomicU8::new(NveWireTransportKind::Auto as u8),
             server_session_id: AtomicU32::new(0),
             active_session_id: AtomicU64::new(0),
@@ -94,9 +107,59 @@ impl SharedState {
             metrics: Mutex::new(NveWireMetrics::default()),
             base_metrics: Mutex::new(NveWireMetrics::default()),
             wake: RwLock::new(wake),
+            rpc_lane: Mutex::new(RpcLaneState::default()),
             stop: AtomicBool::new(false),
             stop_notify: Notify::new(),
         }
+    }
+
+    pub(crate) fn install_rpc_lane(&self) -> Option<(mpsc::Receiver<RpcLaneEvent>, u64)> {
+        let mut lane = self.rpc_lane.lock().unwrap_or_else(|e| e.into_inner());
+        if lane.installed {
+            return None;
+        }
+        lane.installed = true;
+        let (tx, rx) = mpsc::channel(RPC_LANE_EVENTS_CAP);
+        let initial_epoch = if self.stop.load(Ordering::Acquire) {
+            0
+        } else {
+            lane.current_epoch
+        };
+        if initial_epoch > 0 {
+            let _ = tx.try_send(RpcLaneEvent::Connected {
+                epoch: initial_epoch,
+            });
+        }
+        if !self.stop.load(Ordering::Acquire) {
+            lane.tx = Some(tx);
+        }
+        Some((rx, initial_epoch))
+    }
+
+    pub(crate) fn begin_rpc_epoch(&self, epoch: u64) -> Option<mpsc::Sender<RpcLaneEvent>> {
+        let mut lane = self.rpc_lane.lock().unwrap_or_else(|e| e.into_inner());
+        lane.current_epoch = epoch;
+        lane.tx.clone()
+    }
+
+    pub(crate) fn end_rpc_epoch(&self) -> Option<mpsc::Sender<RpcLaneEvent>> {
+        let mut lane = self.rpc_lane.lock().unwrap_or_else(|e| e.into_inner());
+        lane.current_epoch = 0;
+        lane.tx.clone()
+    }
+
+    pub(crate) fn rpc_lane_tx(&self) -> Option<mpsc::Sender<RpcLaneEvent>> {
+        self.rpc_lane
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .tx
+            .clone()
+    }
+
+    pub(crate) fn close_rpc_lane(&self) {
+        let mut lane = self.rpc_lane.lock().unwrap_or_else(|e| e.into_inner());
+        lane.current_epoch = 0;
+        lane.tx = None;
     }
 
     pub(crate) fn fire_wake(&self) {
@@ -130,6 +193,9 @@ impl SharedState {
                 .crdt_deltas_received
                 .saturating_add(cur.crdt_deltas_received),
             presence_received: base.presence_received.saturating_add(cur.presence_received),
+            rpc_frames_received: base
+                .rpc_frames_received
+                .saturating_add(cur.rpc_frames_received),
             events_sent: base.events_sent.saturating_add(cur.events_sent),
             wire_bytes_rx: base.wire_bytes_rx.saturating_add(cur.wire_bytes_rx),
             wire_bytes_tx: base.wire_bytes_tx.saturating_add(cur.wire_bytes_tx),
@@ -161,6 +227,8 @@ pub struct ReconnectingWireClient {
     shared: Arc<SharedState>,
     inbound_rx: Receiver<WireInboundItem>,
     outbound_tx: Option<mpsc::Sender<OutboundCmd>>,
+    rpc_out_tx: Option<mpsc::Sender<RpcOutbound>>,
+    runtime_handle: tokio::runtime::Handle,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -224,6 +292,8 @@ impl ReconnectingWireClient {
         let (inbound_tx, inbound_rx) = bounded(RECONNECT_INBOUND_CAP);
         let inbound_drain = inbound_rx.clone();
         let (outbound_tx, outbound_rx) = mpsc::channel(RECONNECT_OUTBOUND_CAP);
+        let (rpc_out_tx, rpc_out_rx) = mpsc::channel(RPC_OUTBOUND_CAP);
+        let (rt_tx, rt_rx) = bounded::<Result<tokio::runtime::Handle, NveWireTransportError>>(1);
         let (init_tx, init_rx) = if wait_initial {
             let (tx, rx) = bounded::<Result<(), NveWireTransportError>>(1);
             (Some(tx), Some(rx))
@@ -239,10 +309,15 @@ impl ReconnectingWireClient {
                     .enable_all()
                     .build()
                 {
-                    Ok(rt) => rt,
+                    Ok(rt) => {
+                        let _ = rt_tx.send(Ok(rt.handle().clone()));
+                        rt
+                    }
                     Err(e) => {
+                        let err = NveWireTransportError::Io(e.to_string());
+                        let _ = rt_tx.send(Err(err.clone()));
                         if let Some(tx) = init_tx {
-                            let _ = tx.send(Err(NveWireTransportError::Io(e.to_string())));
+                            let _ = tx.send(Err(err));
                         }
                         return;
                     }
@@ -257,7 +332,8 @@ impl ReconnectingWireClient {
                                     &w_shared,
                                     &inbound_tx,
                                     &inbound_drain,
-                                );
+                                )
+                                .await;
                                 let _ = tx.send(Ok(()));
                                 Some((client, sid))
                             }
@@ -266,6 +342,7 @@ impl ReconnectingWireClient {
                                 if matches!(e, NveWireTransportError::Auth(_)) {
                                     w_shared.auth_rejections.fetch_add(1, Ordering::Release);
                                 }
+                                w_shared.close_rpc_lane();
                                 let _ = tx.send(Err(e));
                                 return;
                             }
@@ -282,6 +359,7 @@ impl ReconnectingWireClient {
                         inbound_tx,
                         inbound_drain,
                         outbound_rx,
+                        rpc_out_rx,
                     )
                     .await;
                 });
@@ -289,6 +367,20 @@ impl ReconnectingWireClient {
                 rt.shutdown_background();
             })
             .map_err(|e| NveWireTransportError::Io(format!("spawn wire worker failed: {e}")))?;
+
+        let runtime_handle = match rt_rx.recv() {
+            Ok(Ok(handle)) => handle,
+            Ok(Err(e)) => {
+                let _ = worker.join();
+                return Err(e);
+            }
+            Err(_) => {
+                let _ = worker.join();
+                return Err(NveWireTransportError::Io(
+                    "wire worker exited before runtime initialized".to_owned(),
+                ));
+            }
+        };
 
         if let Some(init_rx) = init_rx {
             match init_rx.recv() {
@@ -310,6 +402,8 @@ impl ReconnectingWireClient {
             shared,
             inbound_rx,
             outbound_tx: Some(outbound_tx),
+            rpc_out_tx: Some(rpc_out_tx),
+            runtime_handle,
             worker: Some(worker),
         })
     }
@@ -317,6 +411,27 @@ impl ReconnectingWireClient {
     #[inline]
     pub fn is_connected(&self) -> bool {
         self.shared.connected.load(Ordering::Acquire)
+    }
+
+    /// `true` when the active connection negotiated dedicated QUIC / WebTransport stream 1 for
+    /// `Rpc | Push` frames.
+    #[inline]
+    pub fn has_dedicated_rpc_stream(&self) -> bool {
+        self.shared.dedicated_rpc_stream.load(Ordering::Acquire)
+    }
+
+    /// Installs (once) and returns this client's lossless `Rpc | Push` lane across reconnects.
+    ///
+    /// If already connected, the first event is `Connected { epoch }` for the active epoch.
+    pub fn take_rpc_lane(&self) -> Option<RpcLane> {
+        let tx = self.rpc_out_tx.clone()?;
+        let (events, initial_epoch) = self.shared.install_rpc_lane()?;
+        Some(RpcLane {
+            sender: RpcLaneSender::session(tx),
+            events,
+            initial_epoch,
+            runtime: self.runtime_handle.clone(),
+        })
     }
 
     /// Shared lock-free connection status flag (cross-thread safe for C ABI `pair_is_connected`).
@@ -508,11 +623,15 @@ impl ReconnectingWireClient {
         self.shared.stop.store(true, Ordering::Release);
         self.shared.stop_notify.notify_waiters();
         self.outbound_tx.take();
+        self.rpc_out_tx.take();
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();
         }
         self.shared.active_session_id.store(0, Ordering::Release);
         self.shared.connected.store(false, Ordering::Release);
+        self.shared
+            .dedicated_rpc_stream
+            .store(false, Ordering::Release);
     }
 }
 

@@ -1,0 +1,203 @@
+//! Tests for `Server::execute_raw_rpc` (binary sans-HTTP seam) and
+//! `ServerConfig::invalidation_hook` across HTTP, Form, and `DirectTransport` action commits.
+
+use std::sync::{Arc, Mutex};
+
+use bytes::Bytes;
+use http::header::{AUTHORIZATION, CONTENT_TYPE};
+use http::{HeaderMap, HeaderValue, Method, Request};
+use nve_rpc::{
+    call, encode_args, CborCodec, ProcId, Procedure, ReplyKind, RpcStatus, Tag64,
+    CONTENT_TYPE_CBOR, CONTENT_TYPE_FORM_URLENCODED,
+};
+use nve_server::{
+    CsrfPolicy, Cx, DirectTransport, FormRoute, RpcRegistry, Server, ServerConfig,
+};
+
+use crate::{block_on, BulkTouch, DemoAuth, DemoErr, Ping, Rename, RenameReq, RenameRes};
+
+type HookLog = Arc<Mutex<Vec<(Vec<Tag64>, bool)>>>;
+
+fn build_hooked_server(events: HookLog) -> Server<(), String, DemoAuth> {
+    let mut reg = RpcRegistry::<(), String>::builder();
+    reg.register::<Ping, _, _>(|_cx: Cx<(), String>, n: u64| async move {
+        if n == 0 {
+            Err(DemoErr::NotFound)
+        } else if n == 999 {
+            Err(DemoErr::BadStatusOk)
+        } else {
+            Ok(n + 1)
+        }
+    });
+    reg.register_with_form::<Rename, _, _>(|cx: Cx<(), String>, req: RenameReq| async move {
+        Ok(RenameRes {
+            id: req.id,
+            title: req.title,
+            actor: cx.principal,
+        })
+    });
+    reg.register::<BulkTouch, _, _>(|cx: Cx<(), String>, count: u64| async move {
+        if count == 0 {
+            cx.invalidate_all();
+        } else {
+            cx.invalidate_many((0..count).map(|i| Tag64::keyed("bulk", i)));
+        }
+        Ok(count)
+    });
+    let cfg = ServerConfig {
+        max_body_bytes: 512,
+        max_form_fields: 16,
+        ..ServerConfig::default()
+    }
+    .with_form_route::<Rename>("/forms/rename", "/issues/7")
+    .with_invalidation_hook(Arc::new(move |tags: &[Tag64], all: bool| {
+        events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((tags.to_vec(), all));
+    }));
+    Server::new(
+        (),
+        reg.build(),
+        DemoAuth,
+        CsrfPolicy::allow_origins(["https://app.example.com"]),
+        cfg,
+    )
+}
+
+fn bearer_headers() -> HeaderMap {
+    let mut h = HeaderMap::new();
+    h.insert(AUTHORIZATION, HeaderValue::from_static("Bearer native-token"));
+    h
+}
+
+#[test]
+fn execute_raw_rpc_returns_binary_reply_and_sink_without_firing_hook() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let server = build_hooked_server(Arc::clone(&events));
+    let codec = CborCodec::default();
+
+    // 1. Query succeeds with no TagSink.
+    let args = encode_args::<Ping, _>(&codec, &41).expect("encode ping");
+    let (reply, sink) = block_on(server.execute_raw_rpc(Ping::ID, bearer_headers(), args));
+    assert_eq!(reply.http_status, 200);
+    assert_eq!(reply.kind, ReplyKind::Ok);
+    assert!(reply.invalidated_tags.is_empty());
+    assert!(!reply.invalidate_all);
+    assert!(sink.is_none());
+
+    // 2. Action returns raw Tag64s + Some(TagSink) and does NOT fire invalidation_hook.
+    let req = RenameReq {
+        id: 7,
+        title: "Fixed".to_owned(),
+    };
+    let args = encode_args::<Rename, _>(&codec, &req).expect("encode rename");
+    let (reply, sink) = block_on(server.execute_raw_rpc(Rename::ID, bearer_headers(), args));
+    assert_eq!(reply.http_status, 200);
+    assert_eq!(reply.kind, ReplyKind::Ok);
+    let expected = vec![Tag64::of("issues.list"), Tag64::keyed("issue", 7)];
+    assert_eq!(reply.invalidated_tags, expected);
+    assert!(!reply.invalidate_all);
+    let sink = sink.expect("action must return TagSink");
+    assert_eq!(sink.as_slice(), expected.as_slice());
+    assert!(
+        events.lock().unwrap_or_else(|e| e.into_inner()).is_empty(),
+        "execute_raw_rpc must not invoke invalidation_hook (callers exclude originating session)"
+    );
+
+    // 3. Wildcard action sets invalidate_all and overflow_all on sink.
+    let args = encode_args::<BulkTouch, _>(&codec, &0).expect("encode bulk");
+    let (reply, sink) = block_on(server.execute_raw_rpc(BulkTouch::ID, bearer_headers(), args));
+    assert_eq!(reply.http_status, 200);
+    assert!(reply.invalidate_all);
+    assert!(reply.invalidated_tags.is_empty());
+    assert!(sink.expect("wildcard sink").is_overflow_all());
+
+    // 4. Domain error clamps invalid RpcStatus::Ok to 422.
+    let args = encode_args::<Ping, _>(&codec, &999).expect("encode bad status");
+    let (reply, sink) = block_on(server.execute_raw_rpc(Ping::ID, bearer_headers(), args));
+    assert_eq!(reply.http_status, 422);
+    assert_eq!(reply.kind, ReplyKind::Domain);
+    assert!(sink.is_none());
+
+    // 5. Unknown ProcId -> 404, oversized -> 413, missing auth -> 401.
+    let (not_found, _) = block_on(server.execute_raw_rpc(
+        ProcId::of("demo.v1.Missing/Op"),
+        bearer_headers(),
+        Bytes::new(),
+    ));
+    assert_eq!(not_found.http_status, RpcStatus::NotFound.http_status());
+    assert_eq!(not_found.kind, ReplyKind::Protocol);
+
+    let (too_big, _) =
+        block_on(server.execute_raw_rpc(Ping::ID, bearer_headers(), Bytes::from(vec![0u8; 600])));
+    assert_eq!(too_big.http_status, RpcStatus::PayloadTooLarge.http_status());
+
+    let (unauth, _) = block_on(server.execute_raw_rpc(Ping::ID, HeaderMap::new(), Bytes::new()));
+    assert_eq!(unauth.http_status, RpcStatus::Unauthenticated.http_status());
+}
+
+#[test]
+fn invalidation_hook_fires_on_http_form_and_direct_transport_actions() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let server = build_hooked_server(Arc::clone(&events));
+    let codec = CborCodec::default();
+    let expected = vec![Tag64::of("issues.list"), Tag64::keyed("issue", 7)];
+
+    // 1. HTTP RPC Action
+    let body = encode_args::<Rename, _>(
+        &codec,
+        &RenameReq {
+            id: 7,
+            title: "Via HTTP".to_owned(),
+        },
+    )
+    .expect("encode");
+    let http_req = Request::builder()
+        .method(Method::POST)
+        .uri("/rpc/demo.v1.Issues/Rename")
+        .header(CONTENT_TYPE, CONTENT_TYPE_CBOR)
+        .header(AUTHORIZATION, "Bearer native-token")
+        .body(body)
+        .expect("req");
+    let resp = block_on(server.handle_rpc_request(http_req));
+    assert_eq!(resp.status(), 200);
+
+    // 2. Progressive HTML Form Action
+    let route = FormRoute::new::<Rename>("/forms/rename", "/issues/7");
+    let form_req = Request::builder()
+        .method(Method::POST)
+        .uri("/forms/rename")
+        .header(CONTENT_TYPE, CONTENT_TYPE_FORM_URLENCODED)
+        .header(AUTHORIZATION, "Bearer native-token")
+        .body(Bytes::from_static(b"id=7&title=Via+Form"))
+        .expect("form req");
+    let _ = block_on(server.execute_form_action(&route, form_req));
+
+    // 3. Trusted DirectTransport Action
+    let direct = DirectTransport::new(server.clone())
+        .allow_trusted_actions(true)
+        .with_bearer_token("native-token")
+        .expect("bearer");
+    let _ = block_on(call::<Rename>(
+        &direct,
+        &RenameReq {
+            id: 7,
+            title: "Via Direct".to_owned(),
+        },
+    ))
+    .expect("direct call");
+
+    // 4. Wildcard action via DirectTransport::strict_http
+    let strict = DirectTransport::strict_http(server)
+        .with_bearer_token("native-token")
+        .expect("bearer");
+    let _ = block_on(call::<BulkTouch>(&strict, &0)).expect("strict wildcard");
+
+    let recorded = events.lock().unwrap_or_else(|e| e.into_inner());
+    assert_eq!(recorded.len(), 4);
+    assert_eq!(recorded[0], (expected.clone(), false));
+    assert_eq!(recorded[1], (expected.clone(), false));
+    assert_eq!(recorded[2], (expected, false));
+    assert_eq!(recorded[3], (Vec::new(), true));
+}

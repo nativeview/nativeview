@@ -3577,9 +3577,29 @@ dependencies = [
  "bytes",
  "criterion",
  "minicbor",
+ "nve-codec",
  "nve-hash",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "nve-rpc-wire"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "http",
+ "minicbor",
+ "nve-codec",
+ "nve-hash",
+ "nve-http-hyper",
+ "nve-query",
+ "nve-rpc",
+ "nve-server",
+ "nve-wire",
+ "nve-wire-core",
+ "tokio",
 ]
 
 [[package]]

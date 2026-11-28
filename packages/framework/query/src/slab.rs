@@ -331,6 +331,16 @@ impl TagIndex {
         first_edge: &mut u32,
         tags: &[Tag64],
     ) {
+        self.attach_tags_with(slot, first_edge, tags, |_| {});
+    }
+
+    pub(crate) fn attach_tags_with(
+        &mut self,
+        slot: QuerySlotId,
+        first_edge: &mut u32,
+        tags: &[Tag64],
+        mut on_new: impl FnMut(Tag64),
+    ) {
         for &tag in tags {
             // Skip duplicate tag already attached to this slot.
             let mut cur = *first_edge;
@@ -374,6 +384,7 @@ impl TagIndex {
             }
             self.heads.insert(tag, edge_idx);
             *first_edge = edge_idx;
+            on_new(tag);
         }
     }
 
@@ -406,14 +417,18 @@ impl TagIndex {
         }
     }
 
-    pub(crate) fn collect_tags_for_slot(&self, first_edge: u32, out: &mut Vec<Tag64>) {
-        out.clear();
+    pub(crate) fn for_each_tag_of_slot(&self, first_edge: u32, mut f: impl FnMut(Tag64)) {
         let mut cur = first_edge;
         while cur != NONE_IDX {
             let edge = self.edges[cur as usize];
-            out.push(edge.tag);
+            f(edge.tag);
             cur = edge.next_for_slot;
         }
+    }
+
+    pub(crate) fn collect_tags_for_slot(&self, first_edge: u32, out: &mut Vec<Tag64>) {
+        out.clear();
+        self.for_each_tag_of_slot(first_edge, |tag| out.push(tag));
     }
 
     #[inline]

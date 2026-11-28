@@ -1280,3 +1280,99 @@ fn outbound_backpressure_drops_excess_events_without_disconnecting_healthy_sessi
     client.shutdown();
     let _ = srv_thread.join();
 }
+
+#[tokio::test]
+async fn server_clamps_max_frame_bytes_and_enforces_custom_token_verifier_and_peer_events() {
+    let mut cfg_small = NveWireServerConfig::new(
+        "127.0.0.1:0".parse().expect("quic"),
+        "127.0.0.1:0".parse().expect("wss"),
+        "",
+    )
+    .with_token_verifier(Arc::new(|tok: &str| tok.starts_with("dyn_")));
+    cfg_small.max_frame_bytes = 64; // below MIN_WIRE_FRAME_BYTES -> clamped to 1024
+    let server = NveWireServer::bind_async(cfg_small)
+        .await
+        .expect("bind server with custom token verifier");
+    assert_eq!(server.max_frame_bytes(), nve_wire::MIN_WIRE_FRAME_BYTES);
+
+    let mut cfg_huge = NveWireServerConfig::new(
+        "127.0.0.1:0".parse().expect("quic"),
+        "127.0.0.1:0".parse().expect("wss"),
+        "static-tok",
+    );
+    cfg_huge.max_frame_bytes = usize::MAX;
+    let server_huge = NveWireServer::bind_async(cfg_huge)
+        .await
+        .expect("bind huge");
+    assert_eq!(server_huge.max_frame_bytes(), nve_wire::MAX_WIRE_FRAME_BYTES);
+    server_huge.shutdown();
+
+    let mut peer_events = server.take_peer_events().expect("take peer events once");
+    assert!(server.take_peer_events().is_none(), "second take must return None");
+
+    // Rejected token fails handshake.
+    let bad_cfg = NveWireClientConfig::new("wrong_tok", "bad")
+        .with_cert_sha256(server.cert_sha256());
+    let bad_res = NveWireClient::connect_quic(server.quic_addr(), &bad_cfg).await;
+    assert!(matches!(bad_res, Err(NveWireTransportError::Auth(_))));
+
+    // Accepted dynamic token connects, negotiates dedicated stream 1, and emits PeerConnected -> Frame -> PeerDisconnected.
+    let good_cfg = NveWireClientConfig::new("dyn_alice", "good")
+        .with_cert_sha256(server.cert_sha256());
+    let client = NveWireClient::connect_quic(server.quic_addr(), &good_cfg)
+        .await
+        .expect("connect quic with dynamic token");
+    assert!(client.has_dedicated_rpc_stream());
+    let lane = client.take_rpc_lane().expect("rpc lane");
+    assert_eq!(lane.initial_epoch, 1);
+
+    let ev1 = tokio::time::timeout(Duration::from_secs(2), peer_events.recv())
+        .await
+        .expect("connected timeout")
+        .expect("connected event");
+    let sid = match ev1 {
+        nve_wire::NveWirePeerEvent::PeerConnected {
+            session_id,
+            transport,
+            bearer_token,
+            ..
+        } => {
+            assert_eq!(transport, NveWireTransportKind::Quic);
+            assert_eq!(bearer_token, "dyn_alice");
+            session_id
+        }
+        other => unreachable!("expected PeerConnected, got {other:?}"),
+    };
+
+    let rpc_frame = NveWireFrame::new(NveWireKind::Rpc, 1, b"ping".to_vec())
+        .with_channel(NveWireChannel::Rpc);
+    lane.sender
+        .send(1, bytes::Bytes::from(rpc_frame.encode().expect("enc")))
+        .await
+        .expect("send rpc");
+
+    let ev2 = tokio::time::timeout(Duration::from_secs(2), peer_events.recv())
+        .await
+        .expect("frame timeout")
+        .expect("frame event");
+    match ev2 {
+        nve_wire::NveWirePeerEvent::Frame { session_id, frame } => {
+            assert_eq!(session_id, sid);
+            assert_eq!(frame.channel, NveWireChannel::Rpc);
+            assert_eq!(frame.payload, b"ping");
+        }
+        other => unreachable!("expected Frame, got {other:?}"),
+    }
+
+    client.close_graceful(Duration::from_millis(200)).await;
+    let ev3 = tokio::time::timeout(Duration::from_secs(2), peer_events.recv())
+        .await
+        .expect("disconnect timeout")
+        .expect("disconnect event");
+    assert!(matches!(
+        ev3,
+        nve_wire::NveWirePeerEvent::PeerDisconnected { session_id } if session_id == sid
+    ));
+
+    server.shutdown();
+}

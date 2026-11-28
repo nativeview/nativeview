@@ -1,10 +1,17 @@
 //! Server configuration (`ServerConfig`), validated progressive form routes (`FormRoute`),
 //! and path prefix normalization helpers.
 
-use nve_rpc::{Action, Procedure, DEFAULT_MAX_FORM_FIELDS, DEFAULT_RPC_PREFIX};
+use core::fmt;
+use std::sync::Arc;
+
+use nve_rpc::{Action, Procedure, Tag64, DEFAULT_MAX_FORM_FIELDS, DEFAULT_RPC_PREFIX};
 
 use crate::cors::CorsPolicy;
 use crate::csrf::validate_same_origin_redirect;
+
+/// Callback fired after any HTTP, Form, or `DirectTransport` [`Action`] commits with non-empty
+/// invalidations: receives `(explicit_tags, invalidate_all)`.
+pub type InvalidationHook = Arc<dyn Fn(&[Tag64], bool) + Send + Sync>;
 
 /// Server-configured progressive HTML `<form method="post">` route bound to a registered
 /// [`Action`] procedure and a validated same-origin `303 See Other` redirect target.
@@ -58,7 +65,7 @@ impl FormRoute {
 }
 
 /// Configuration for [`crate::Server`].
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ServerConfig {
     /// URL path prefix for RPC procedures (default: `"/rpc"`).
     pub rpc_prefix: String,
@@ -73,6 +80,22 @@ pub struct ServerConfig {
     /// Optional opt-in CORS policy for preflighted cross-origin binary RPC endpoints
     /// (`POST /rpc/*` + `OPTIONS`). Disabled (`None`) by default.
     pub cors: Option<CorsPolicy>,
+    /// Optional callback invoked when an HTTP, Form, or `DirectTransport` [`Action`] commits with
+    /// invalidated cache tags (used by server-push bridges such as `nve-rpc-wire`).
+    pub invalidation_hook: Option<InvalidationHook>,
+}
+
+impl fmt::Debug for ServerConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ServerConfig")
+            .field("rpc_prefix", &self.rpc_prefix)
+            .field("max_body_bytes", &self.max_body_bytes)
+            .field("max_form_fields", &self.max_form_fields)
+            .field("form_routes", &self.form_routes)
+            .field("cors", &self.cors)
+            .field("has_invalidation_hook", &self.invalidation_hook.is_some())
+            .finish()
+    }
 }
 
 impl ServerConfig {
@@ -91,6 +114,13 @@ impl ServerConfig {
         self.cors = Some(cors);
         self
     }
+
+    /// Installs a hook notified whenever an HTTP, Form, or `DirectTransport` [`Action`] commits
+    /// cache invalidations.
+    pub fn with_invalidation_hook(mut self, hook: InvalidationHook) -> Self {
+        self.invalidation_hook = Some(hook);
+        self
+    }
 }
 
 impl Default for ServerConfig {
@@ -101,6 +131,7 @@ impl Default for ServerConfig {
             max_form_fields: DEFAULT_MAX_FORM_FIELDS,
             form_routes: Vec::new(),
             cors: None,
+            invalidation_hook: None,
         }
     }
 }

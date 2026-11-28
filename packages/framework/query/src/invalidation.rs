@@ -7,6 +7,7 @@ use crate::engine::{run_side_effects, QueryClient};
 use crate::slab::{
     QuerySlotId, FLAG_REFETCH_ON_FOCUS, FLAG_REFETCH_ON_RECONNECT, FLAG_SUBSCRIBED_ALL,
 };
+use crate::state::WakeCallback;
 use crate::types::QueryHandle;
 
 impl<T, C> QueryClient<T, C> {
@@ -177,5 +178,47 @@ impl<T, C> QueryClient<T, C> {
     #[inline]
     pub fn tag_edge_count(&self) -> usize {
         self.inner.state.with(|s| s.tags.live_edge_count())
+    }
+
+    /// Registers a callback invoked strictly outside the cache lock whenever any active tag's
+    /// reference count transitions `0 -> 1` or `1 -> 0` (or active wildcard interest toggles),
+    /// returning a monotonic token for [`Self::clear_tag_interest_callback`].
+    pub fn set_tag_interest_callback(&self, cb: WakeCallback) -> u64 {
+        self.inner.state.with(|s| {
+            s.tag_interest_cb_id = s.tag_interest_cb_id.wrapping_add(1).max(1);
+            s.tag_interest_cb = Some(cb);
+            s.tag_interest_cb_id
+        })
+    }
+
+    /// Detaches the tag-interest callback registered under `token` (no-op if another callback has
+    /// since replaced it).
+    pub fn clear_tag_interest_callback(&self, token: u64) {
+        self.inner.state.with(|s| {
+            if s.tag_interest_cb_id == token {
+                s.tag_interest_cb = None;
+            }
+        });
+    }
+
+    /// Returns `true` if any active (mounted) query slot currently requires wildcard subscription.
+    #[inline]
+    pub fn has_active_subscribed_all(&self) -> bool {
+        self.inner.state.with(|s| s.active_tags.has_subscribed_all())
+    }
+
+    /// Copies every currently active (mounted) [`Tag64`] into `out` (zero heap allocations when
+    /// `out` has capacity). Returns `true` if any active slot requires wildcard subscription
+    /// (`FLAG_SUBSCRIBED_ALL`).
+    pub fn snapshot_active_tags_into(&self, out: &mut Vec<Tag64>) -> bool {
+        self.inner.state.with(|s| s.active_tags.snapshot_into(out))
+    }
+
+    /// Drains coalesced `0 -> 1` (`added`) and `1 -> 0` (`removed`) active tag transitions since
+    /// the last drain (zero heap allocations when `added` and `removed` have capacity).
+    pub fn drain_tag_deltas(&self, added: &mut Vec<Tag64>, removed: &mut Vec<Tag64>) {
+        self.inner
+            .state
+            .with(|s| s.active_tags.drain_deltas(added, removed));
     }
 }

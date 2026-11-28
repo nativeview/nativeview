@@ -5,6 +5,7 @@ mod core_tests;
 mod regression_tests;
 mod ssr_stream_tests;
 mod stream_pending_tests;
+mod tag_interest_tests;
 
 use core::future::Future;
 use core::task::{Context, Poll, Waker};

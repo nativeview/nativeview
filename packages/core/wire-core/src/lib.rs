@@ -23,8 +23,9 @@ pub use frame::{
 };
 pub use handshake::{
     constant_time_eq, NveWireHello, NveWireHelloAck, NveWireRejectReason, NveWireSlotChunk,
-    DEFAULT_WIRE_SCHEMA_VERSION, NVE_WIRE_CAP_DATAGRAMS, NVE_WIRE_CAP_NODE_PATCHES,
-    NVE_WIRE_CAP_SCENE_ARCHIVE, NVE_WIRE_CAP_SLOT_CHUNKS,
+    DEFAULT_WIRE_SCHEMA_VERSION, NVE_WIRE_CAP_DATAGRAMS, NVE_WIRE_CAP_DEDICATED_RPC_STREAM,
+    NVE_WIRE_CAP_NODE_PATCHES, NVE_WIRE_CAP_PUSH, NVE_WIRE_CAP_RPC, NVE_WIRE_CAP_SCENE_ARCHIVE,
+    NVE_WIRE_CAP_SLOT_CHUNKS,
 };
 pub use patch::{
     NveNodePatch, NveNodePatchDeltaBuilder, NveNodePatchDeltaView, NveNodePatchField,

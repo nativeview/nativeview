@@ -2,27 +2,22 @@
 
 use std::borrow::Cow;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use crossbeam_channel::bounded;
 use futures_util::{SinkExt, StreamExt};
 use rustls::pki_types::ServerName;
 use tokio::net::TcpStream;
-use tokio::sync::mpsc;
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::Message;
 
 use nve_wire_core::{NveWireFrame, NveWireTransportKind, NveWireUri};
 
-use crate::client::{
-    decode_hello_response, encode_hello, push_inbound, ClientOut, ClientStats, NveWireClient,
-    CLIENT_INBOUND_CAP, CLIENT_OUTBOUND_CAP,
-};
-use crate::framing::{read_wt_frame, write_wt_raw};
-use crate::tls::{build_pinned_client_tls_config, ensure_crypto_provider};
+use crate::client::{decode_hello_response, encode_hello, ClientParts, NveWireClient};
+use crate::client_inbound::{run_client_reader, run_client_writer, ClientIo};
+use crate::io::{WsReader, WsWriter};
+use crate::tls::build_pinned_client_tls_config;
 use crate::{NveWireClientConfig, NveWireTransportError};
 
 fn strip_ipv6_brackets(host: &str) -> &str {
@@ -56,131 +51,6 @@ async fn resolve_socket_addr(
 }
 
 impl NveWireClient {
-    /// Connects over real HTTP/3 WebTransport (`h3` ALPN) with 13-day ECDSA SHA-256 cert pinning.
-    pub async fn connect_webtransport(
-        url_str: &str,
-        config: &NveWireClientConfig,
-    ) -> Result<Self, NveWireTransportError> {
-        let _ = ensure_crypto_provider();
-        let cert_hash = config.cert_sha256.ok_or_else(|| {
-            NveWireTransportError::Tls("WebTransport connect requires pinned cert_sha256".to_owned())
-        })?;
-        let parsed_url = url::Url::parse(url_str)
-            .map_err(|e| NveWireTransportError::Connect(format!("invalid WT url: {e}")))?;
-
-        let mut transport = quinn::TransportConfig::default();
-        transport.datagram_receive_buffer_size(Some(65_536));
-        transport.datagram_send_buffer_size(65_536);
-
-        let client = web_transport_quinn::ClientBuilder::new()
-            .with_transport_config(transport)
-            .with_server_certificate_hashes(vec![cert_hash.to_vec()])
-            .map_err(|e| NveWireTransportError::Tls(format!("WT client builder failed: {e}")))?;
-
-        let handshake_fut = async {
-            let session = client.connect(parsed_url).await.map_err(|e| {
-                NveWireTransportError::Connect(format!("WebTransport connect failed: {e}"))
-            })?;
-            let (mut send, mut recv) = session
-                .open_bi()
-                .await
-                .map_err(|e| NveWireTransportError::Connect(e.to_string()))?;
-            let hello_bytes = encode_hello(config)?;
-            write_wt_raw(&mut send, &hello_bytes).await?;
-            let ack = match read_wt_frame(&mut recv, config.max_frame_bytes).await? {
-                Some(f) => decode_hello_response(f)?,
-                None => {
-                    return Err(NveWireTransportError::Connect(
-                        "server closed WebTransport stream before HelloAck".to_owned(),
-                    ))
-                }
-            };
-            Ok((session, send, recv, ack))
-        };
-        let (session, mut send, mut recv, ack) =
-            tokio::time::timeout(config.connect_timeout, handshake_fut)
-                .await
-                .map_err(|_| {
-                    NveWireTransportError::Connect("WebTransport handshake timed out".to_owned())
-                })??;
-
-        let (inbound_tx, inbound_rx) = bounded(CLIENT_INBOUND_CAP);
-        let inbound_notify = Arc::new(tokio::sync::Notify::new());
-        let writer_done = Arc::new(tokio::sync::Notify::new());
-        let writer_exited = Arc::new(AtomicBool::new(false));
-        let (outbound_tx, mut out_rx) = mpsc::channel(CLIENT_OUTBOUND_CAP);
-        let stats = Arc::new(ClientStats::new());
-
-        let sess_write = session.clone();
-        let stats_w = stats.clone();
-        let notify_w = inbound_notify.clone();
-        let done_w = writer_done.clone();
-        let exited_w = writer_exited.clone();
-        let writer_jh = tokio::spawn(async move {
-            while let Some(cmd) = out_rx.recv().await {
-                match cmd {
-                    ClientOut::Stream(bytes) => {
-                        if write_wt_raw(&mut send, &bytes).await.is_err() {
-                            break;
-                        }
-                    }
-                    ClientOut::Datagram(bytes) => {
-                        let _ = sess_write.send_datagram(bytes);
-                    }
-                    ClientOut::Close => {
-                        sess_write.close(0, b"bye");
-                        break;
-                    }
-                }
-            }
-            stats_w.connected.store(false, Ordering::Release);
-            exited_w.store(true, Ordering::Release);
-            done_w.notify_waiters();
-            notify_w.notify_waiters();
-        });
-
-        let sess_dgram = session.clone();
-        let max_len = config.max_frame_bytes;
-        let in_tx_d = inbound_tx.clone();
-        let drain_d = inbound_rx.clone();
-        let notify_d = inbound_notify.clone();
-        let stats_d = stats.clone();
-        let dgram_jh = tokio::spawn(async move {
-            while let Ok(raw) = sess_dgram.read_datagram().await {
-                if let Ok(frame) = NveWireFrame::decode(&raw, max_len) {
-                    push_inbound(&in_tx_d, &drain_d, frame, &stats_d, &notify_d);
-                }
-            }
-        });
-
-        let drain_r = inbound_rx.clone();
-        let stats_r = stats.clone();
-        let notify_r = inbound_notify.clone();
-        let reader_jh = tokio::spawn(async move {
-            while let Ok(Some(frame)) = read_wt_frame(&mut recv, max_len).await {
-                push_inbound(&inbound_tx, &drain_r, frame, &stats_r, &notify_r);
-            }
-            stats_r.connected.store(false, Ordering::Release);
-            notify_r.notify_waiters();
-        });
-
-        Ok(Self::from_parts(
-            ack.session_id,
-            NveWireTransportKind::WebTransport,
-            outbound_tx,
-            inbound_rx,
-            inbound_notify,
-            writer_done,
-            writer_exited,
-            stats,
-            vec![
-                writer_jh.abort_handle(),
-                dgram_jh.abort_handle(),
-                reader_jh.abort_handle(),
-            ],
-        ))
-    }
-
     /// Connects over TLS WebSocket (`wss://`) with SHA-256 cert pinning, or local `ws://`.
     ///
     /// Wraps the entire TCP dial, TLS handshake, WebSocket upgrade, and `Hello`/`HelloAck`
@@ -251,7 +121,7 @@ impl NveWireClient {
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
         let (mut sink, mut stream) = ws.split();
-        let hello_bytes = encode_hello(config)?;
+        let hello_bytes = encode_hello(config, false)?;
         sink.send(Message::Binary(Bytes::from(hello_bytes)))
             .await
             .map_err(|e| NveWireTransportError::Io(e.to_string()))?;
@@ -280,66 +150,45 @@ impl NveWireClient {
             }
         };
 
-        let (inbound_tx, inbound_rx) = bounded(CLIENT_INBOUND_CAP);
-        let inbound_notify = Arc::new(tokio::sync::Notify::new());
-        let writer_done = Arc::new(tokio::sync::Notify::new());
-        let writer_exited = Arc::new(AtomicBool::new(false));
-        let (outbound_tx, mut out_rx) = mpsc::channel(CLIENT_OUTBOUND_CAP);
-        let stats = Arc::new(ClientStats::new());
+        let ClientIo {
+            router,
+            inbound_rx,
+            out_tx,
+            out_rx,
+            rpc_out_tx,
+            rpc_out_rx,
+            rpc_events_rx,
+            signals,
+        } = ClientIo::new();
+        let parts_router = router.clone();
+        let parts_signals = signals.clone();
 
-        let stats_w = stats.clone();
-        let notify_w = inbound_notify.clone();
-        let done_w = writer_done.clone();
-        let exited_w = writer_exited.clone();
-        let writer_jh = tokio::spawn(async move {
-            while let Some(cmd) = out_rx.recv().await {
-                match cmd {
-                    ClientOut::Stream(bytes) | ClientOut::Datagram(bytes) => {
-                        if sink.send(Message::Binary(bytes)).await.is_err() {
-                            break;
-                        }
-                    }
-                    ClientOut::Close => {
-                        let _ = sink.close().await;
-                        break;
-                    }
-                }
-            }
-            stats_w.connected.store(false, Ordering::Release);
-            exited_w.store(true, Ordering::Release);
-            done_w.notify_waiters();
-            notify_w.notify_waiters();
-        });
-
-        let max_len = config.max_frame_bytes;
-        let drain_r = inbound_rx.clone();
-        let stats_r = stats.clone();
-        let notify_r = inbound_notify.clone();
-        let reader_jh = tokio::spawn(async move {
-            while let Some(Ok(msg)) = stream.next().await {
-                match msg {
-                    Message::Binary(raw) => {
-                        if let Ok(frame) = NveWireFrame::decode(&raw, max_len) {
-                            push_inbound(&inbound_tx, &drain_r, frame, &stats_r, &notify_r);
-                        }
-                    }
-                    Message::Close(_) => break,
-                    _ => {}
-                }
-            }
-            stats_r.connected.store(false, Ordering::Release);
-            notify_r.notify_waiters();
-        });
+        let writer_jh = tokio::spawn(run_client_writer(
+            WsWriter(sink),
+            out_rx,
+            Some(rpc_out_rx),
+            None::<fn(Bytes)>,
+            || {},
+            signals,
+        ));
+        let reader_jh = tokio::spawn(run_client_reader(
+            WsReader(stream),
+            router,
+            config.max_frame_bytes,
+        ));
 
         Ok(Self::from_parts(
             ack.session_id,
             transport_kind,
-            outbound_tx,
-            inbound_rx,
-            inbound_notify,
-            writer_done,
-            writer_exited,
-            stats,
+            false,
+            ClientParts {
+                outbound_tx: out_tx,
+                inbound_rx,
+                rpc_out_tx,
+                rpc_events_rx,
+                router: parts_router,
+                signals: parts_signals,
+            },
             vec![writer_jh.abort_handle(), reader_jh.abort_handle()],
         ))
     }

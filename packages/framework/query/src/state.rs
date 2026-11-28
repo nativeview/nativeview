@@ -21,12 +21,102 @@ pub type WakeCallback = std::sync::Arc<dyn Fn() + Send + Sync>;
 #[cfg(target_arch = "wasm32")]
 pub type WakeCallback = std::rc::Rc<dyn Fn()>;
 
+/// Tracks reference counts of [`Tag64`]s attached to active (mounted) query slots and coalesces
+/// `0 -> 1` / `1 -> 0` transitions into net pending deltas for server-push subscription bridges.
+pub(crate) struct ActiveTagTracker {
+    counts: HashMap<Tag64, u32, IdentityBuildHasher>,
+    pending_deltas: HashMap<Tag64, i8, IdentityBuildHasher>,
+    subscribed_all_count: usize,
+}
+
+impl ActiveTagTracker {
+    pub(crate) fn new() -> Self {
+        Self {
+            counts: HashMap::with_hasher(IdentityBuildHasher),
+            pending_deltas: HashMap::with_hasher(IdentityBuildHasher),
+            subscribed_all_count: 0,
+        }
+    }
+
+    pub(crate) fn inc_tag(&mut self, tag: Tag64) -> bool {
+        let entry = self.counts.entry(tag).or_insert(0);
+        let was_zero = *entry == 0;
+        *entry = entry.saturating_add(1);
+        if was_zero {
+            if self.pending_deltas.get(&tag) == Some(&-1) {
+                self.pending_deltas.remove(&tag);
+            } else {
+                self.pending_deltas.insert(tag, 1);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn dec_tag(&mut self, tag: Tag64) -> bool {
+        let Some(cnt) = self.counts.get_mut(&tag) else {
+            return false;
+        };
+        *cnt = cnt.saturating_sub(1);
+        if *cnt == 0 {
+            self.counts.remove(&tag);
+            if self.pending_deltas.get(&tag) == Some(&1) {
+                self.pending_deltas.remove(&tag);
+            } else {
+                self.pending_deltas.insert(tag, -1);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    #[inline]
+    pub(crate) fn inc_subscribed_all(&mut self) -> bool {
+        let was_zero = self.subscribed_all_count == 0;
+        self.subscribed_all_count += 1;
+        was_zero
+    }
+
+    #[inline]
+    pub(crate) fn dec_subscribed_all(&mut self) -> bool {
+        let was_one = self.subscribed_all_count == 1;
+        self.subscribed_all_count = self.subscribed_all_count.saturating_sub(1);
+        was_one
+    }
+
+    #[inline]
+    pub(crate) fn has_subscribed_all(&self) -> bool {
+        self.subscribed_all_count > 0
+    }
+
+    pub(crate) fn snapshot_into(&self, out: &mut Vec<Tag64>) -> bool {
+        out.clear();
+        out.extend(self.counts.keys().copied());
+        self.subscribed_all_count > 0
+    }
+
+    pub(crate) fn drain_deltas(&mut self, added: &mut Vec<Tag64>, removed: &mut Vec<Tag64>) {
+        added.clear();
+        removed.clear();
+        for (tag, delta) in self.pending_deltas.drain() {
+            if delta > 0 {
+                added.push(tag);
+            } else if delta < 0 {
+                removed.push(tag);
+            }
+        }
+    }
+}
+
 pub(crate) struct CacheState {
     pub metas: Vec<QueryMeta>,
     pub payloads: Vec<QueryPayload>,
     pub free_slots: Vec<QuerySlotId>,
     pub key_index: HashMap<u64, u32, IdentityBuildHasher>,
     pub tags: TagIndex,
+    pub active_tags: ActiveTagTracker,
     pub active_slots: Vec<QuerySlotId>,
     pub dirty_slots: Vec<QuerySlotId>,
     pub wildcard_epoch: u32,
@@ -39,6 +129,8 @@ pub(crate) struct CacheState {
     pub stream_pending_count: usize,
     pub wake_cb: Option<WakeCallback>,
     pub wake_cb_id: u64,
+    pub tag_interest_cb: Option<WakeCallback>,
+    pub tag_interest_cb_id: u64,
 }
 
 impl CacheState {
@@ -49,6 +141,7 @@ impl CacheState {
             free_slots: Vec::new(),
             key_index: HashMap::with_hasher(IdentityBuildHasher),
             tags: TagIndex::default(),
+            active_tags: ActiveTagTracker::new(),
             active_slots: Vec::new(),
             dirty_slots: Vec::new(),
             wildcard_epoch: 0,
@@ -59,7 +152,108 @@ impl CacheState {
             stream_pending_count: 0,
             wake_cb: None,
             wake_cb_id: 0,
+            tag_interest_cb: None,
+            tag_interest_cb_id: 0,
         }
+    }
+
+    /// Attaches `tags` (or `FLAG_SUBSCRIBED_ALL`) to an existing live slot, updating active tag
+    /// refcounts if the slot already has active subscribers. Returns `true` if any active tag or
+    /// `subscribed_all` transitioned `0 -> 1`.
+    pub(crate) fn attach_slot_tags(
+        &mut self,
+        slot: QuerySlotId,
+        tags: &[Tag64],
+        overflow_all: bool,
+    ) -> bool {
+        let idx = slot.index();
+        let is_active = self.metas[idx].subscriber_count > 0;
+        let mut changed = false;
+        if overflow_all {
+            if (self.metas[idx].flags & FLAG_SUBSCRIBED_ALL) == 0 {
+                self.metas[idx].flags |= FLAG_SUBSCRIBED_ALL;
+                self.subscribed_all_count += 1;
+                if is_active && self.active_tags.inc_subscribed_all() {
+                    changed = true;
+                }
+            }
+        } else if !tags.is_empty() {
+            let mut first_edge = self.metas[idx].first_tag_edge;
+            let active_tags = &mut self.active_tags;
+            self.tags.attach_tags_with(slot, &mut first_edge, tags, |tag| {
+                if is_active && active_tags.inc_tag(tag) {
+                    changed = true;
+                }
+            });
+            self.metas[idx].first_tag_edge = first_edge;
+        }
+        changed
+    }
+
+    /// Increments `subscriber_count` for `slot`, registering active slot and tag refcounts on
+    /// `0 -> 1`. Returns `true` if any active tag or `subscribed_all` transitioned `0 -> 1`.
+    pub(crate) fn activate_slot(&mut self, slot: QuerySlotId) -> bool {
+        let idx = slot.index();
+        let meta = &mut self.metas[idx];
+        let was_zero = meta.subscriber_count == 0;
+        meta.subscriber_count = meta
+            .subscriber_count
+            .checked_add(1)
+            .expect("query subscriber_count overflowed u32");
+        if !was_zero {
+            return false;
+        }
+        let pos = self.active_slots.len() as u32;
+        self.active_slots.push(slot);
+        self.payloads[idx].active_pos = pos;
+        let first_edge = self.metas[idx].first_tag_edge;
+        let sub_all = (self.metas[idx].flags & FLAG_SUBSCRIBED_ALL) != 0;
+        let active_tags = &mut self.active_tags;
+        let mut changed = false;
+        self.tags.for_each_tag_of_slot(first_edge, |tag| {
+            if active_tags.inc_tag(tag) {
+                changed = true;
+            }
+        });
+        if sub_all && active_tags.inc_subscribed_all() {
+            changed = true;
+        }
+        changed
+    }
+
+    /// Decrements `subscriber_count` for `slot`, unregistering active slot and tag refcounts on
+    /// `1 -> 0`. Returns `true` if any active tag or `subscribed_all` transitioned `1 -> 0`.
+    pub(crate) fn deactivate_slot(&mut self, slot: QuerySlotId, now_ms: u64) -> bool {
+        let idx = slot.index();
+        let meta = &mut self.metas[idx];
+        let was_active = meta.subscriber_count > 0;
+        meta.subscriber_count = meta.subscriber_count.saturating_sub(1);
+        if !was_active || meta.subscriber_count > 0 {
+            return false;
+        }
+        let pos = self.payloads[idx].active_pos;
+        if pos != NONE_IDX {
+            let pos_usize = pos as usize;
+            self.active_slots.swap_remove(pos_usize);
+            if let Some(&moved) = self.active_slots.get(pos_usize) {
+                self.payloads[moved.index()].active_pos = pos;
+            }
+            self.payloads[idx].active_pos = NONE_IDX;
+        }
+        self.payloads[idx].last_inactive_ms = now_ms;
+        let first_edge = self.metas[idx].first_tag_edge;
+        let sub_all = (self.metas[idx].flags & FLAG_SUBSCRIBED_ALL) != 0;
+        let active_tags = &mut self.active_tags;
+        let mut changed = false;
+        self.tags.for_each_tag_of_slot(first_edge, |tag| {
+            if active_tags.dec_tag(tag) {
+                changed = true;
+            }
+        });
+        if sub_all && active_tags.dec_subscribed_all() {
+            changed = true;
+        }
+        changed
     }
 
     #[inline]

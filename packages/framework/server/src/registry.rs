@@ -257,10 +257,21 @@ impl<S, U, C> RpcRegistry<S, U, C> {
         Some(self.entries[idx].1.meta())
     }
 
+    /// Zero-allocation sorted-slice binary search by compile-time [`ProcId`].
+    #[inline]
+    pub fn lookup_by_id(&self, id: ProcId) -> Option<ProcMeta> {
+        let idx = self.lookup_index_by_id(id)?;
+        Some(self.entries[idx].1.meta())
+    }
+
+    #[inline]
+    pub(crate) fn lookup_index_by_id(&self, id: ProcId) -> Option<usize> {
+        self.entries.binary_search_by_key(&id, |(k, _)| *k).ok()
+    }
+
     #[inline]
     pub(crate) fn lookup_index(&self, proc_name: &str) -> Option<usize> {
-        let id = ProcId::of(proc_name);
-        let idx = self.entries.binary_search_by_key(&id, |(k, _)| *k).ok()?;
+        let idx = self.lookup_index_by_id(ProcId::of(proc_name))?;
         if self.entries[idx].1.name == proc_name {
             Some(idx)
         } else {

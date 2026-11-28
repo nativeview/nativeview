@@ -2,14 +2,15 @@
 
 use bytes::Bytes;
 use http::header::CONTENT_TYPE;
-use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, Request};
 use nve_rpc::{
-    format_rpc_path, BoxFuture, CborCodec, CodecFormat, Effect, MaybeSend, MaybeSync, RawCall,
-    RawReply, RpcStatus, Transport, TransportError,
+    format_rpc_path, BoxFuture, CborCodec, CodecFormat, Effect, MaybeSend, MaybeSync, ProcId,
+    RawCall, RawReply, RpcStatus, TagSink, Transport, TransportError,
 };
 
 use crate::auth::{make_bearer_header, AuthResolver};
-use crate::response::{parse_rpc_http_reply, protocol_error_response};
+use crate::registry::{Cx, TagCollector};
+use crate::response::{outcome_to_raw_reply, parse_rpc_http_reply, protocol_error_raw_reply};
 use crate::server::Server;
 
 #[derive(Clone)]
@@ -128,7 +129,7 @@ where
         let body = req.body;
 
         Box::pin(async move {
-            let resp = match &self.mode {
+            match &self.mode {
                 DirectMode::StrictHttp => {
                     let path = format_rpc_path(self.server.rpc_prefix(), proc_name);
                     let mut http_req = Request::builder()
@@ -140,7 +141,9 @@ where
                     http_req
                         .headers_mut()
                         .insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
-                    self.server.handle_rpc_request(http_req).await
+                    let resp = self.server.handle_rpc_request(http_req).await;
+                    let (parts, body) = resp.into_parts();
+                    Ok(parse_rpc_http_reply(parts.status, &parts.headers, body))
                 }
                 DirectMode::Trusted {
                     principal_override,
@@ -155,12 +158,9 @@ where
                             *allow_actions,
                             body,
                         )
-                        .await?
+                        .await
                 }
-            };
-
-            let (parts, body) = resp.into_parts();
-            Ok(parse_rpc_http_reply(parts.status, &parts.headers, body))
+            }
         })
     }
 }
@@ -172,6 +172,66 @@ where
     A: AuthResolver<S, U>,
     C: Clone + MaybeSend + MaybeSync + 'static,
 {
+    /// Executes a binary RPC call directly by [`ProcId`] with zero `http::Response` allocation
+    /// and zero ASCII-hex `Nve-Invalidate` round-trip.
+    ///
+    /// Does NOT invoke `ServerConfig::invalidation_hook`; instead returns `Option<TagSink>` so
+    /// multiplexed wire servers (e.g. `nve-rpc-wire`) can broadcast invalidations while excluding
+    /// the originating peer session.
+    pub async fn execute_raw_rpc(
+        &self,
+        proc_id: ProcId,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> (RawReply, Option<TagSink>)
+    where
+        C: CodecFormat,
+    {
+        if body.len() > self.inner.config.max_body_bytes {
+            return (
+                protocol_error_raw_reply(
+                    RpcStatus::PayloadTooLarge,
+                    "request body exceeds configured max_body_bytes",
+                ),
+                None,
+            );
+        }
+        let Some(entry_idx) = self.inner.registry.lookup_index_by_id(proc_id) else {
+            return (
+                protocol_error_raw_reply(RpcStatus::NotFound, "unknown RPC procedure"),
+                None,
+            );
+        };
+        let principal = match self.resolve_principal(&headers).await {
+            Ok(p) => p,
+            Err(err) => return (protocol_error_raw_reply(err.status, &err.message), None),
+        };
+        self.execute_rpc_entry_raw(entry_idx, principal, headers, body)
+            .await
+    }
+
+    async fn execute_rpc_entry_raw(
+        &self,
+        entry_idx: usize,
+        principal: U,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> (RawReply, Option<TagSink>) {
+        let Some(entry) = self.inner.registry.entry_get(entry_idx) else {
+            return (
+                protocol_error_raw_reply(RpcStatus::Internal, "invalid prepared RPC entry index"),
+                None,
+            );
+        };
+        let tags = match entry.effect {
+            Effect::Query => TagCollector::noop(),
+            Effect::Action => TagCollector::active(),
+        };
+        let cx = Cx::new(self.state().clone(), principal, headers, tags);
+        let outcome = entry.call_rpc(cx, body).await;
+        outcome_to_raw_reply(entry.effect, outcome)
+    }
+
     pub(crate) async fn execute_trusted_direct(
         &self,
         proc_name: &str,
@@ -180,24 +240,24 @@ where
         principal_override: Option<U>,
         allow_actions: bool,
         body: Bytes,
-    ) -> Result<Response<Bytes>, TransportError>
+    ) -> Result<RawReply, TransportError>
     where
         C: CodecFormat,
     {
         if !content_type.eq_ignore_ascii_case(C::CONTENT_TYPE) {
-            return Ok(protocol_error_response(
+            return Ok(protocol_error_raw_reply(
                 RpcStatus::UnsupportedMediaType,
                 "unsupported RPC Content-Type",
             ));
         }
         if body.len() > self.inner.config.max_body_bytes {
-            return Ok(protocol_error_response(
+            return Ok(protocol_error_raw_reply(
                 RpcStatus::PayloadTooLarge,
                 "request body exceeds configured max_body_bytes",
             ));
         }
         let Some(entry_idx) = self.inner.registry.lookup_index(proc_name) else {
-            return Ok(protocol_error_response(
+            return Ok(protocol_error_raw_reply(
                 RpcStatus::NotFound,
                 "unknown RPC procedure",
             ));
@@ -213,11 +273,15 @@ where
             Some(p) => p,
             None => match self.resolve_principal(&headers).await {
                 Ok(p) => p,
-                Err(err) => return Ok(err.into_response()),
+                Err(err) => return Ok(protocol_error_raw_reply(err.status, &err.message)),
             },
         };
-        Ok(self
-            .execute_rpc_entry(entry_idx, principal, headers, body)
-            .await)
+        let (reply, sink) = self
+            .execute_rpc_entry_raw(entry_idx, principal, headers, body)
+            .await;
+        if let Some(ref invalidated) = sink {
+            self.fire_invalidation_hook(invalidated);
+        }
+        Ok(reply)
     }
 }

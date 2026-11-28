@@ -128,6 +128,8 @@ impl PairClientMachine {
             | NveWireIngestOutcome::CrdtDelta(_)
             | NveWireIngestOutcome::Presence(_)
             | NveWireIngestOutcome::HotPatch(_)
+            | NveWireIngestOutcome::Rpc(_)
+            | NveWireIngestOutcome::Push(_)
             | NveWireIngestOutcome::Ping
             | NveWireIngestOutcome::Pong => {}
             NveWireIngestOutcome::Bye => {

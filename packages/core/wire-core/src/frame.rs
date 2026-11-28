@@ -49,6 +49,10 @@ pub enum NveWireChannel {
     InputEvents = 3,
     StateSync = 4,
     Presence = 5,
+    /// Lossless request/reply RPC lane (opaque payload owned by framework adapters).
+    Rpc = 6,
+    /// Lossless server-push lane (opaque payload owned by framework adapters).
+    Push = 7,
 }
 
 
@@ -79,6 +83,10 @@ pub enum NveWireKind {
     Pong = 13,
     KeyframeRequest = 14,
     Bye = 15,
+    /// Opaque request/reply RPC payload (sub-protocol owned by framework adapters).
+    Rpc = 16,
+    /// Opaque server-push payload (sub-protocol owned by framework adapters).
+    Push = 17,
 }
 
 impl NveWireKind {
@@ -101,7 +109,17 @@ impl NveWireKind {
             Self::EventBatch => NveWireChannel::InputEvents,
             Self::CrdtDelta => NveWireChannel::StateSync,
             Self::Presence => NveWireChannel::Presence,
+            Self::Rpc => NveWireChannel::Rpc,
+            Self::Push => NveWireChannel::Push,
         }
+    }
+}
+
+impl NveWireChannel {
+    /// `true` for the lossless `Rpc | Push` lanes that must never share the lossy UI queue.
+    #[inline]
+    pub const fn is_rpc_lane(self) -> bool {
+        matches!(self, Self::Rpc | Self::Push)
     }
 }
 

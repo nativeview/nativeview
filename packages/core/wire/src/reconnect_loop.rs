@@ -1,5 +1,6 @@
-//! Worker event loop, fair session pump, bounded inbound overflow handling, and stop-aware
-//! backoff sleep for [`crate::ReconnectingWireClient`].
+//! Worker event loop, fair session pump, bounded inbound overflow handling, lossless `Rpc | Push`
+//! lane bridging across reconnect epochs, and stop-aware backoff sleep for
+//! [`crate::ReconnectingWireClient`].
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -9,8 +10,9 @@ use crossbeam_channel::{Receiver, Sender, TrySendError};
 use nve_wire_core::{NveWireKind, NveWireUri};
 use tokio::sync::mpsc;
 
-use crate::client::ClientInboundEvent;
+use crate::client_inbound::ClientInboundEvent;
 use crate::reconnect::{ReconnectConfig, SharedState, WireInboundItem};
+use crate::rpc_lane::{RpcLaneEvent, RpcOutbound};
 use crate::{NveWireClient, NveWireClientConfig, NveWireTransportError};
 
 const GRACEFUL_CLOSE_TIMEOUT: Duration = Duration::from_millis(100);
@@ -91,7 +93,7 @@ fn push_inbound_overflow(
     )
 }
 
-pub(crate) fn activate_session(
+pub(crate) async fn activate_session(
     client: &NveWireClient,
     reconnected: bool,
     shared: &SharedState,
@@ -106,6 +108,9 @@ pub(crate) fn activate_session(
     shared
         .server_session_id
         .store(client.session_id(), Ordering::Release);
+    shared
+        .dedicated_rpc_stream
+        .store(client.has_dedicated_rpc_stream(), Ordering::Release);
     shared.active_session_id.store(sid, Ordering::Release);
     shared.connected.store(true, Ordering::Release);
     if reconnected {
@@ -122,9 +127,31 @@ pub(crate) fn activate_session(
         sid,
         shared,
     );
+    if let Some(tx) = shared.begin_rpc_epoch(sid) {
+        send_rpc_event_or_stop(shared, &tx, RpcLaneEvent::Connected { epoch: sid }).await;
+    }
     shared.update_metrics_from(client);
     shared.fire_wake();
     sid
+}
+
+async fn send_rpc_event_or_stop(
+    shared: &SharedState,
+    tx: &mpsc::Sender<RpcLaneEvent>,
+    event: RpcLaneEvent,
+) {
+    let stop_fut = shared.stop_notify.notified();
+    tokio::pin!(stop_fut);
+    stop_fut.as_mut().enable();
+    if shared.stop.load(Ordering::Acquire) {
+        let _ = tx.try_send(event);
+        return;
+    }
+    tokio::select! {
+        biased;
+        _ = &mut stop_fut => {}
+        _ = tx.send(event) => {}
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -137,6 +164,7 @@ pub(crate) async fn reconnect_loop(
     inbound_tx: Sender<WireInboundItem>,
     inbound_drain: Receiver<WireInboundItem>,
     mut outbound_rx: mpsc::Receiver<OutboundCmd>,
+    mut rpc_out_rx: mpsc::Receiver<RpcOutbound>,
 ) {
     let initial_backoff = reconnect_cfg.initial_backoff.max(Duration::from_millis(10));
     let max_backoff = reconnect_cfg.max_backoff.max(initial_backoff);
@@ -171,7 +199,8 @@ pub(crate) async fn reconnect_loop(
                         &shared,
                         &inbound_tx,
                         &inbound_drain,
-                    );
+                    )
+                    .await;
                     had_prior_session = true;
                     (c, sid)
                 }
@@ -181,6 +210,9 @@ pub(crate) async fn reconnect_loop(
                     shared.auth_rejections.fetch_add(1, Ordering::Release);
                     shared.active_session_id.store(0, Ordering::Release);
                     shared.connected.store(false, Ordering::Release);
+                    shared
+                        .dedicated_rpc_stream
+                        .store(false, Ordering::Release);
                     shared.fire_wake();
                     break;
                 }
@@ -188,6 +220,9 @@ pub(crate) async fn reconnect_loop(
                     shared.set_last_error(Some(err.to_string()));
                     shared.active_session_id.store(0, Ordering::Release);
                     shared.connected.store(false, Ordering::Release);
+                    shared
+                        .dedicated_rpc_stream
+                        .store(false, Ordering::Release);
                     let wait = backoff;
                     backoff = backoff.saturating_mul(2).min(max_backoff);
                     if sleep_or_stop(&shared, wait).await {
@@ -205,6 +240,7 @@ pub(crate) async fn reconnect_loop(
             &inbound_tx,
             &inbound_drain,
             &mut outbound_rx,
+            &mut rpc_out_rx,
         )
         .await;
 
@@ -212,8 +248,16 @@ pub(crate) async fn reconnect_loop(
         shared.checkpoint_metrics();
         shared.active_session_id.store(0, Ordering::Release);
         shared.connected.store(false, Ordering::Release);
+        shared
+            .dedicated_rpc_stream
+            .store(false, Ordering::Release);
+        if let Some(tx) = shared.end_rpc_epoch() {
+            send_rpc_event_or_stop(&shared, &tx, RpcLaneEvent::Disconnected { epoch: session_id })
+                .await;
+        }
         client.close_graceful(GRACEFUL_CLOSE_TIMEOUT).await;
         drain_stale_outbound(&mut outbound_rx, &shared);
+        drain_stale_rpc_outbound(&mut rpc_out_rx, session_id);
 
         if stopped || shared.stop.load(Ordering::Acquire) {
             break;
@@ -229,10 +273,22 @@ pub(crate) async fn reconnect_loop(
 
     shared.active_session_id.store(0, Ordering::Release);
     shared.connected.store(false, Ordering::Release);
+    shared
+        .dedicated_rpc_stream
+        .store(false, Ordering::Release);
+    shared.close_rpc_lane();
 }
 
-/// Drives one active session fairly across inbound frames, outbound events, and shutdown.
-/// Returns `true` when stopped by shutdown/receiver drop (as opposed to transport disconnect).
+async fn recv_client_rpc(rx: &mut Option<mpsc::Receiver<RpcLaneEvent>>) -> Option<RpcLaneEvent> {
+    match rx.as_mut() {
+        Some(ch) => ch.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Drives one active session fairly across inbound frames, lossless `Rpc | Push` frames,
+/// outbound events, and shutdown. Returns `true` when stopped by shutdown/receiver drop (as
+/// opposed to transport disconnect).
 async fn drive_session(
     client: &NveWireClient,
     session_id: u64,
@@ -240,7 +296,9 @@ async fn drive_session(
     inbound_tx: &Sender<WireInboundItem>,
     inbound_drain: &Receiver<WireInboundItem>,
     outbound_rx: &mut mpsc::Receiver<OutboundCmd>,
+    rpc_out_rx: &mut mpsc::Receiver<RpcOutbound>,
 ) -> bool {
+    let mut client_rpc_rx = client.take_rpc_events();
     loop {
         if shared.stop.load(Ordering::Acquire) {
             return true;
@@ -251,10 +309,45 @@ async fn drive_session(
         if shared.stop.load(Ordering::Acquire) {
             return true;
         }
-        // Fair (non-biased) select between inbound and outbound so sustained outbound traffic
-        // cannot starve inbound frames or disconnect detection; stop is checked every iteration.
+        // Fair (non-biased) select between inbound, outbound, and RPC lane so sustained traffic
+        // on one direction cannot starve the others or disconnect detection.
         tokio::select! {
             _ = &mut stop_fut => return true,
+            rpc_ev = recv_client_rpc(&mut client_rpc_rx) => {
+                match rpc_ev {
+                    Some(RpcLaneEvent::Frame(frame)) => {
+                        if let Some(tx) = shared.rpc_lane_tx() {
+                            tokio::select! {
+                                biased;
+                                _ = &mut stop_fut => return true,
+                                _ = tx.send(RpcLaneEvent::Frame(frame)) => {}
+                            }
+                        }
+                        shared.update_metrics_from(client);
+                    }
+                    Some(RpcLaneEvent::Connected { .. }) => {}
+                    Some(RpcLaneEvent::Disconnected { .. }) | None => return false,
+                }
+            }
+            rpc_out = rpc_out_rx.recv() => {
+                match rpc_out {
+                    Some(RpcOutbound { epoch, frame }) => {
+                        if epoch != session_id {
+                            continue;
+                        }
+                        let send_res = tokio::select! {
+                            biased;
+                            _ = &mut stop_fut => return true,
+                            res = client.send_rpc_frame(frame) => res,
+                        };
+                        match send_res {
+                            Ok(()) => shared.update_metrics_from(client),
+                            Err(_) => return false,
+                        }
+                    }
+                    None => return true,
+                }
+            }
             cmd = outbound_rx.recv() => {
                 match cmd {
                     Some(OutboundCmd::Events { session_id: cmd_sid, bytes }) => {
@@ -320,5 +413,12 @@ fn drain_stale_outbound(outbound_rx: &mut mpsc::Receiver<OutboundCmd>, shared: &
         if matches!(cmd, OutboundCmd::Events { .. }) {
             shared.dropped_outbound.fetch_add(1, Ordering::Relaxed);
         }
+    }
+}
+
+fn drain_stale_rpc_outbound(rpc_out_rx: &mut mpsc::Receiver<RpcOutbound>, ended_session_id: u64) {
+    while let Ok(cmd) = rpc_out_rx.try_recv() {
+        debug_assert!(cmd.epoch <= ended_session_id);
+        let _ = cmd;
     }
 }

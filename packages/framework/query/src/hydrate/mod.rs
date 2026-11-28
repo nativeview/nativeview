@@ -284,12 +284,13 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
     fn hydrate_inner(&self, bytes: &[u8], is_stream_chunk: bool) -> Result<usize, DehydrateError> {
         let entries = decode_hydration_entries(bytes)?;
         let now_ms = self.inner.clock.now_ms();
-        let (applied, wake, waiters) = self.inner.state.with(|s| {
+        let (applied, wake, waiters, tag_cb) = self.inner.state.with(|s| {
             let mut applied = 0usize;
             let mut waiters = Vec::new();
             let mut wake_cb: Option<WakeCallback> = None;
+            let mut interest_changed = false;
             if is_stream_chunk && s.wildcard_epoch > 0 {
-                return (applied, wake_cb, waiters);
+                return (applied, wake_cb, waiters, None);
             }
 
             let now_i64 = i64::try_from(now_ms).unwrap_or(i64::MAX);
@@ -315,13 +316,8 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                     if blocked {
                         continue;
                     }
-                    if entry.subscribed_all && (s.metas[idx].flags & FLAG_SUBSCRIBED_ALL) == 0 {
-                        s.metas[idx].flags |= FLAG_SUBSCRIBED_ALL;
-                        s.subscribed_all_count += 1;
-                    } else if !entry.subscribed_all && !entry.tags.is_empty() {
-                        let mut first_edge = s.metas[idx].first_tag_edge;
-                        s.tags.attach_tags(existing, &mut first_edge, &entry.tags);
-                        s.metas[idx].first_tag_edge = first_edge;
+                    if s.attach_slot_tags(existing, &entry.tags, entry.subscribed_all) {
+                        interest_changed = true;
                     }
                     existing
                 } else {
@@ -398,9 +394,15 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                 }
                 applied += 1;
             }
-            (applied, wake_cb, waiters)
+            let tag_cb = interest_changed
+                .then(|| s.tag_interest_cb.clone())
+                .flatten();
+            (applied, wake_cb, waiters, tag_cb)
         });
         run_side_effects(wake, waiters);
+        if let Some(cb) = tag_cb {
+            cb();
+        }
         Ok(applied)
     }
 

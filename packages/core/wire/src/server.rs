@@ -4,227 +4,83 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use crossbeam_channel::{unbounded, Receiver, Sender};
+use crossbeam_channel::{unbounded, Receiver};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio_rustls::TlsAcceptor;
 
 use nve_wire_core::{
-    NveWireChannel, NveWireFrame, NveWireKind, NveWireTransportKind, DEFAULT_MAX_WIRE_FRAME_BYTES,
-    DEFAULT_WIRE_SCHEMA_VERSION, NVE_WIRE_FLAG_DATAGRAM,
+    NveWireChannel, NveWireFrame, NveWireKind, NveWireTransportKind, DEFAULT_WIRE_SCHEMA_VERSION,
+    MAX_WIRE_FRAME_BYTES, NVE_WIRE_FLAG_DATAGRAM,
 };
 
 use crate::server_peers::{handle_quic_or_wt_connection, handle_tcp_ws_connection};
+use crate::server_state::{
+    CachedKeyframe, OutboundCommand, SharedServerState, PEER_EVENTS_CAP,
+};
 use crate::tls::{build_dual_alpn_quic_server_config, build_wss_server_config, NveDevCertificate};
 use crate::{
-    NveWireInboundMessage, NveWireServerConfig, NveWireServerMetrics, NveWireTransportError,
-    KEYFRAME_REQ_RECONNECT_INIT,
+    NveWireInboundMessage, NveWirePeerEvent, NveWireServerConfig, NveWireServerMetrics,
+    NveWireTransportError,
 };
 
+/// Smallest accepted `NveWireServerConfig::max_frame_bytes` (fits every handshake frame).
+pub const MIN_WIRE_FRAME_BYTES: usize = 1024;
+
+/// Cloneable handle for sending lossless `Rpc | Push` frames to individual peers from any task
+/// (each peer owns a bounded `PEER_RPC_OUTBOUND_CAP` queue; no mutex is held across `.await`).
 #[derive(Clone)]
-pub(crate) enum OutboundCommand {
-    Stream(Bytes),
-    Datagram(Bytes),
+pub struct NveWireRpcHandle {
+    state: Arc<SharedServerState>,
+    runtime: tokio::runtime::Handle,
 }
 
-#[derive(Clone)]
-struct CachedKeyframe {
-    seq: u64,
-    bytes: Bytes,
-}
-
-struct PeerEntry {
-    transport: NveWireTransportKind,
-    tx: mpsc::UnboundedSender<OutboundCommand>,
-    /// Keyframe sequence pushed specifically by `register_peer` on connect (NEVER set by
-    /// `broadcast_frame`) so only duplicate reconnect-init requests are deduplicated.
-    join_sent_kf_seq: u64,
-    pending_kf_request: bool,
-}
-
-pub(crate) struct SharedServerState {
-    pub(crate) bearer_token: String,
-    pub(crate) schema_version: u16,
-    pub(crate) max_frame_bytes: usize,
-    next_session_id: AtomicU32,
-    next_kf_seq: AtomicU64,
-    had_scene_frame: AtomicBool,
-    // Lock ordering invariant: ALWAYS acquire `latest_keyframe` BEFORE `peers`.
-    latest_keyframe: Mutex<Option<CachedKeyframe>>,
-    peers: Mutex<HashMap<u32, PeerEntry>>,
-    inbound_tx: Sender<NveWireInboundMessage>,
-    inbound_notify: Arc<tokio::sync::Notify>,
-    frames_sent: AtomicU64,
-    datagrams_sent: AtomicU64,
-    frames_received: AtomicU64,
-    wire_bytes_tx: AtomicU64,
-    wire_bytes_rx: AtomicU64,
-    pub(crate) rejected_handshakes: AtomicU64,
-    shutdown: AtomicBool,
-}
-
-impl SharedServerState {
-    pub(crate) fn register_peer(
-        &self,
-        transport: NveWireTransportKind,
-    ) -> (u32, mpsc::UnboundedReceiver<OutboundCommand>) {
-        let session_id = self.next_session_id.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = mpsc::unbounded_channel();
-        let mut emit_join_kf_req = false;
-        {
-            let kf_guard = self
-                .latest_keyframe
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
-            let (join_sent_kf_seq, pending_kf_request) = if let Some(cached) = kf_guard.as_ref() {
-                if tx.send(OutboundCommand::Stream(cached.bytes.clone())).is_ok() {
-                    self.frames_sent.fetch_add(1, Ordering::Relaxed);
-                    self.wire_bytes_tx
-                        .fetch_add(cached.bytes.len() as u64, Ordering::Relaxed);
-                    (cached.seq, false)
-                } else {
-                    (0, false)
-                }
-            } else if self.had_scene_frame.load(Ordering::Acquire) {
-                // Deltas invalidated `latest_keyframe`; ask producer for ONE fresh full keyframe
-                // targeted to this joining/reconnecting peer so it never rolls back to Frame 1.
-                emit_join_kf_req = true;
-                (0, true)
-            } else {
-                (0, false)
-            };
-            peers.insert(
-                session_id,
-                PeerEntry {
-                    transport,
-                    tx,
-                    join_sent_kf_seq,
-                    pending_kf_request,
-                },
-            );
-        }
-        if emit_join_kf_req {
-            let _ = self.inbound_tx.send(NveWireInboundMessage {
-                session_id,
-                transport,
-                frame: NveWireFrame::new(NveWireKind::KeyframeRequest, 0, Vec::new()),
-            });
-            self.inbound_notify.notify_waiters();
-        }
-        (session_id, rx)
-    }
-
-    pub(crate) fn peer_sender(
-        &self,
-        session_id: u32,
-    ) -> Option<mpsc::UnboundedSender<OutboundCommand>> {
-        self.peers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&session_id)
-            .map(|p| p.tx.clone())
-    }
-
-    pub(crate) fn unregister_peer(&self, session_id: u32) {
-        self.peers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&session_id);
-    }
-
-    pub(crate) fn handle_inbound_frame(
-        &self,
-        session_id: u32,
-        transport: NveWireTransportKind,
-        frame: NveWireFrame,
-        reply_tx: &mpsc::UnboundedSender<OutboundCommand>,
-    ) -> bool {
-        self.frames_received.fetch_add(1, Ordering::Relaxed);
-        self.wire_bytes_rx
-            .fetch_add((frame.payload.len() + 16) as u64, Ordering::Relaxed);
-        match frame.kind {
-            NveWireKind::Ping => {
-                if let Ok(pong) =
-                    NveWireFrame::new(NveWireKind::Pong, frame.sequence, frame.payload).encode()
-                {
-                    let _ = reply_tx.send(OutboundCommand::Stream(Bytes::from(pong)));
-                }
-                true
+impl NveWireRpcHandle {
+    /// Non-blocking send: `Backpressure` when the peer's bounded RPC queue is full, `Io` when the
+    /// peer is gone.
+    pub fn try_send_to_peer(&self, session_id: u32, frame: Bytes) -> Result<(), NveWireTransportError> {
+        let tx = self.peer_sender(session_id)?;
+        let len = frame.len() as u64;
+        tx.try_send(frame).map_err(|e| match e {
+            mpsc::error::TrySendError::Full(_) => {
+                NveWireTransportError::Backpressure("peer RPC outbound queue full".to_owned())
             }
-            NveWireKind::Bye => false,
-            NveWireKind::KeyframeRequest => {
-                let is_reconnect_init =
-                    frame.payload.as_slice() == [KEYFRAME_REQ_RECONNECT_INIT];
-                // Lock ordering: `latest_keyframe` -> `peers`.
-                let mut forward_to_producer = false;
-                {
-                    let kf_guard = self
-                        .latest_keyframe
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
-                    let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(cached) = kf_guard.as_ref() {
-                        // Only deduplicate automatic reconnect-init requests against the exact
-                        // cached keyframe `register_peer` already pushed; explicit recovery
-                        // requests (empty payload) are ALWAYS served immediately!
-                        let suppress_dup = is_reconnect_init
-                            && peers.get_mut(&session_id).is_some_and(|p| {
-                                if p.join_sent_kf_seq == cached.seq {
-                                    p.join_sent_kf_seq = 0;
-                                    true
-                                } else {
-                                    false
-                                }
-                            });
-                        if !suppress_dup {
-                            if let Some(p) = peers.get_mut(&session_id) {
-                                p.join_sent_kf_seq = 0;
-                                p.pending_kf_request = false;
-                            }
-                            if reply_tx
-                                .send(OutboundCommand::Stream(cached.bytes.clone()))
-                                .is_ok()
-                            {
-                                self.frames_sent.fetch_add(1, Ordering::Relaxed);
-                                self.wire_bytes_tx
-                                    .fetch_add(cached.bytes.len() as u64, Ordering::Relaxed);
-                            }
-                        }
-                    } else if let Some(p) = peers.get_mut(&session_id) {
-                        if !(is_reconnect_init && p.pending_kf_request) {
-                            p.pending_kf_request = true;
-                            forward_to_producer = true;
-                        }
-                    } else {
-                        forward_to_producer = true;
-                    }
-                }
-                if forward_to_producer {
-                    let _ = self.inbound_tx.send(NveWireInboundMessage {
-                        session_id,
-                        transport,
-                        frame,
-                    });
-                    self.inbound_notify.notify_waiters();
-                }
-                true
-            }
-            _ => {
-                let _ = self.inbound_tx.send(NveWireInboundMessage {
-                    session_id,
-                    transport,
-                    frame,
-                });
-                self.inbound_notify.notify_waiters();
-                true
-            }
-        }
+            mpsc::error::TrySendError::Closed(_) => peer_gone(),
+        })?;
+        self.record_sent(len);
+        Ok(())
     }
+
+    /// Lossless send awaiting queue capacity (replies must never be dropped).
+    pub async fn send_to_peer(&self, session_id: u32, frame: Bytes) -> Result<(), NveWireTransportError> {
+        let tx = self.peer_sender(session_id)?;
+        let len = frame.len() as u64;
+        tx.send(frame).await.map_err(|_| peer_gone())?;
+        self.record_sent(len);
+        Ok(())
+    }
+
+    /// Tokio runtime driving the wire server's peer tasks.
+    pub fn runtime(&self) -> &tokio::runtime::Handle {
+        &self.runtime
+    }
+
+    fn peer_sender(&self, session_id: u32) -> Result<mpsc::Sender<Bytes>, NveWireTransportError> {
+        self.state.peer_rpc_sender(session_id).ok_or_else(peer_gone)
+    }
+
+    fn record_sent(&self, len: u64) {
+        self.state.frames_sent.fetch_add(1, Ordering::Relaxed);
+        self.state.wire_bytes_tx.fetch_add(len, Ordering::Relaxed);
+    }
+}
+
+fn peer_gone() -> NveWireTransportError {
+    NveWireTransportError::Io("wire peer disconnected".to_owned())
 }
 
 /// Live dual-ALPN QUIC/WebTransport + TLS WebSocket (`wss://`) server.
@@ -235,6 +91,7 @@ pub struct NveWireServer {
     state: Arc<SharedServerState>,
     inbound_rx: Receiver<NveWireInboundMessage>,
     quic_endpoint: quinn::Endpoint,
+    runtime_handle: tokio::runtime::Handle,
     runtime: Option<Arc<tokio::runtime::Runtime>>,
     _shutdown_tx: tokio::sync::watch::Sender<bool>,
 }
@@ -256,7 +113,7 @@ impl NveWireServer {
 
     /// Starts the dual-ALPN QUIC + WSS server on the current Tokio runtime.
     pub async fn bind_async(config: NveWireServerConfig) -> Result<Self, NveWireTransportError> {
-        if config.bearer_token.trim().is_empty() {
+        if config.token_verifier.is_none() && config.bearer_token.trim().is_empty() {
             return Err(NveWireTransportError::Auth(
                 "server bearer_token must not be empty".to_owned(),
             ));
@@ -289,8 +146,11 @@ impl NveWireServer {
         let (inbound_tx, inbound_rx) = unbounded();
         let state = Arc::new(SharedServerState {
             bearer_token: config.bearer_token,
+            token_verifier: config.token_verifier,
             schema_version: DEFAULT_WIRE_SCHEMA_VERSION,
-            max_frame_bytes: config.max_frame_bytes.max(DEFAULT_MAX_WIRE_FRAME_BYTES),
+            max_frame_bytes: config
+                .max_frame_bytes
+                .clamp(MIN_WIRE_FRAME_BYTES, MAX_WIRE_FRAME_BYTES),
             next_session_id: AtomicU32::new(1),
             next_kf_seq: AtomicU64::new(1),
             had_scene_frame: AtomicBool::new(false),
@@ -298,6 +158,7 @@ impl NveWireServer {
             peers: Mutex::new(HashMap::new()),
             inbound_tx,
             inbound_notify: Arc::new(tokio::sync::Notify::new()),
+            peer_events: OnceLock::new(),
             frames_sent: AtomicU64::new(0),
             datagrams_sent: AtomicU64::new(0),
             frames_received: AtomicU64::new(0),
@@ -305,6 +166,7 @@ impl NveWireServer {
             wire_bytes_rx: AtomicU64::new(0),
             rejected_handshakes: AtomicU64::new(0),
             shutdown: AtomicBool::new(false),
+            shutdown_notify: Arc::new(tokio::sync::Notify::new()),
         });
 
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
@@ -362,9 +224,32 @@ impl NveWireServer {
             state,
             inbound_rx,
             quic_endpoint,
+            runtime_handle: tokio::runtime::Handle::current(),
             runtime: None,
             _shutdown_tx: shutdown_tx,
         })
+    }
+
+    /// Effective per-frame payload limit (`max_frame_bytes` clamped to `1 KiB..=64 MiB`).
+    pub fn max_frame_bytes(&self) -> usize {
+        self.state.max_frame_bytes
+    }
+
+    /// Installs (once) and returns the lossless peer lifecycle + `Rpc | Push` event lane.
+    ///
+    /// Events are emitted only after this call, so attach consumers before peers connect. Peer
+    /// readers await lane capacity (`PEER_EVENTS_CAP`), never dropping RPC frames.
+    pub fn take_peer_events(&self) -> Option<mpsc::Receiver<NveWirePeerEvent>> {
+        let (tx, rx) = mpsc::channel(PEER_EVENTS_CAP);
+        self.state.peer_events.set(tx).ok().map(|()| rx)
+    }
+
+    /// Cloneable per-peer `Rpc | Push` sender.
+    pub fn rpc_handle(&self) -> NveWireRpcHandle {
+        NveWireRpcHandle {
+            state: self.state.clone(),
+            runtime: self.runtime_handle.clone(),
+        }
     }
 
     pub fn quic_addr(&self) -> SocketAddr {
@@ -604,7 +489,8 @@ impl NveWireServer {
     }
 
     pub fn shutdown(&self) {
-        self.state.shutdown.store(true, Ordering::Relaxed);
+        self.state.shutdown.store(true, Ordering::Release);
+        self.state.shutdown_notify.notify_waiters();
         let _ = self._shutdown_tx.send(true);
         self.quic_endpoint.close(0u32.into(), b"server shutdown");
     }

@@ -5,6 +5,7 @@
 mod cors_regression_tests;
 mod csrf_auth_tests;
 mod dispatch_tests;
+mod raw_rpc_hook_tests;
 
 use core::future::Future;
 use core::task::{Context, Poll, Waker};

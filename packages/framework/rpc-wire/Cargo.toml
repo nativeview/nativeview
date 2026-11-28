@@ -1,0 +1,42 @@
+[package]
+name = "nve-rpc-wire"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Multiplexed binary RPC transport and real-time server-push Tag64 invalidation hub over nve-wire (QUIC, HTTP/3 WebTransport, WSS) with sans-I/O wasm32-clean wire codec."
+
+[features]
+default = ["client", "server"]
+client = ["nve-wire/client", "dep:tokio", "dep:nve-query"]
+server = ["nve-wire/server", "dep:nve-server", "dep:tokio", "dep:http"]
+
+[dependencies]
+nve-codec = { workspace = true }
+nve-hash = { workspace = true }
+nve-rpc = { workspace = true }
+nve-wire-core = { workspace = true }
+bytes = { workspace = true }
+nve-wire = { workspace = true, optional = true }
+nve-query = { workspace = true, optional = true }
+nve-server = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+http = { workspace = true, optional = true }
+
+[dev-dependencies]
+minicbor = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nve-http-hyper = { workspace = true }
+
+[[test]]
+name = "live_rpc_wire_tests"
+required-features = ["client", "server"]
+
+[[bench]]
+name = "rpc_wire_bench"
+harness = false
+required-features = ["client", "server"]
+
+[lints]
+workspace = true

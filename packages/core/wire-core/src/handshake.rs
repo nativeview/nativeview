@@ -16,6 +16,13 @@ pub const NVE_WIRE_CAP_NODE_PATCHES: u32 = 1 << 1;
 pub const NVE_WIRE_CAP_DATAGRAMS: u32 = 1 << 2;
 /// Capability flag: peer supports out-of-order `SlotChunk` async/GenUI streaming.
 pub const NVE_WIRE_CAP_SLOT_CHUNKS: u32 = 1 << 3;
+/// Capability flag: peer speaks the opaque `NveWireKind::Rpc` request/reply lane.
+pub const NVE_WIRE_CAP_RPC: u32 = 1 << 4;
+/// Capability flag: peer speaks the opaque `NveWireKind::Push` server-push lane.
+pub const NVE_WIRE_CAP_PUSH: u32 = 1 << 5;
+/// Capability flag: peer opens/accepts a dedicated second QUIC/WebTransport bidi stream (stream 1)
+/// for `Rpc | Push` frames so multi-MB keyframes on stream 0 never head-of-line-block them.
+pub const NVE_WIRE_CAP_DEDICATED_RPC_STREAM: u32 = 1 << 6;
 
 const MAX_TOKEN_BYTES: usize = 512;
 const MAX_CLIENT_NAME_BYTES: usize = 128;
@@ -96,7 +103,9 @@ impl NveWireHello {
             capabilities: NVE_WIRE_CAP_SCENE_ARCHIVE
                 | NVE_WIRE_CAP_NODE_PATCHES
                 | NVE_WIRE_CAP_DATAGRAMS
-                | NVE_WIRE_CAP_SLOT_CHUNKS,
+                | NVE_WIRE_CAP_SLOT_CHUNKS
+                | NVE_WIRE_CAP_RPC
+                | NVE_WIRE_CAP_PUSH,
             bearer_token: bearer_token.into(),
             client_name: client_name.into(),
         }

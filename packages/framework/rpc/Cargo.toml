@@ -6,6 +6,7 @@ license.workspace = true
 description = "Composable, transport-agnostic RPC contracts, schema-evolvable CBOR (minicbor) codec, typed cache tags, and form decoding."
 
 [dependencies]
+nve-codec = { workspace = true }
 nve-hash = { workspace = true }
 minicbor = { workspace = true }
 bytes = { workspace = true }

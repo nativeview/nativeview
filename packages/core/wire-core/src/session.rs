@@ -32,6 +32,7 @@ pub struct NveWireMetrics {
     pub slot_chunks_received: u64,
     pub crdt_deltas_received: u64,
     pub presence_received: u64,
+    pub rpc_frames_received: u64,
     pub events_sent: u64,
     pub wire_bytes_rx: u64,
     pub wire_bytes_tx: u64,
@@ -50,6 +51,10 @@ pub enum NveWireIngestOutcome {
     CrdtDelta(Vec<u8>),
     Presence(Vec<u8>),
     HotPatch(Vec<u8>),
+    /// Opaque `Rpc` (request/reply) payload for a framework adapter.
+    Rpc(Vec<u8>),
+    /// Opaque `Push` (server-push) payload for a framework adapter.
+    Push(Vec<u8>),
     Ping,
     Pong,
     Bye,
@@ -231,6 +236,14 @@ impl NveWireClientSession {
                 Ok(NveWireIngestOutcome::Presence(frame.payload.to_vec()))
             }
             NveWireKind::HotPatch => Ok(NveWireIngestOutcome::HotPatch(frame.payload.to_vec())),
+            NveWireKind::Rpc => {
+                self.metrics.rpc_frames_received += 1;
+                Ok(NveWireIngestOutcome::Rpc(frame.payload.to_vec()))
+            }
+            NveWireKind::Push => {
+                self.metrics.rpc_frames_received += 1;
+                Ok(NveWireIngestOutcome::Push(frame.payload.to_vec()))
+            }
             NveWireKind::Ping => {
                 let seq = self.alloc_seq();
                 let pong =

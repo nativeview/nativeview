@@ -64,7 +64,7 @@ pub struct RawCall {
 
 /// Wire classification derived from `http_status` and the `Nve-Error-Kind` response header.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_codec::NveCodec)]
 pub enum ReplyKind {
     #[default]
     Ok = 0,
