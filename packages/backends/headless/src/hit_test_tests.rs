@@ -265,7 +265,9 @@ impl OverlayFixture {
         let mut changes = ChangeSet::default();
         let mut tx = store.tx();
         let stack = sized(&mut tx, 200.0, 100.0);
+        tx.edit::<Layout>(stack).position(Position::Relative);
         let under = sized(&mut tx, 200.0, 50.0);
+        tx.edit::<Layout>(under).position(Position::Relative);
         let overlay = sized(&mut tx, 100.0, 100.0);
         tx.edit::<Layout>(overlay)
             .position(Position::Absolute)
@@ -336,12 +338,12 @@ fn a_handler_less_overlay_occludes_siblings_painted_below_it() {
 
     // `z-index` reorders painting, and so occlusion: raised above the overlay, `under` is hit
     // through it; a negative level drops the overlay below `under` the same way.
-    for (node, z) in [(under, 1), (under, 0), (overlay, -1)] {
+    for (node, z) in [(under, Some(1)), (under, Some(0)), (overlay, Some(-1))] {
         f.edit(|tx| {
             tx.edit::<Visual>(node).z_index(z);
         });
-        let expected = if z == 0 { stack } else { under };
-        assert_eq!(f.hit(10.0, 10.0), Some(expected), "{node:?} at z {z}");
+        let expected = if z == Some(0) { stack } else { under };
+        assert_eq!(f.hit(10.0, 10.0), Some(expected), "{node:?} at z {z:?}");
     }
 }
 
@@ -384,7 +386,7 @@ fn a_contents_wrapper_z_index_never_reorders_its_children() {
         tx.set_children(stack, &[under, wrapper]);
     });
     f.edit(|tx| {
-        tx.edit::<Visual>(wrapper).z_index(-1);
+        tx.edit::<Visual>(wrapper).z_index(Some(-1));
     });
     assert_eq!(f.hit(10.0, 10.0), Some(wrapper));
 
@@ -392,7 +394,7 @@ fn a_contents_wrapper_z_index_never_reorders_its_children() {
     let mut wrapper = NodeId::ROOT;
     let f = OverlayFixture::new(|tx, stack, under, overlay| {
         wrapper = contents_wrapper(tx, overlay);
-        tx.edit::<Visual>(wrapper).z_index(1);
+        tx.edit::<Visual>(wrapper).z_index(Some(1));
         tx.set_children(stack, &[wrapper, under]);
     });
     assert_eq!(f.hit(10.0, 10.0), Some(f.under));
@@ -420,16 +422,17 @@ fn long_mixed_z_sibling_lists_hit_the_topmost_box_through_nested_scratch() {
     let mut changes = ChangeSet::default();
     let mut tx = store.tx();
     let stack = sized(&mut tx, 200.0, 200.0);
+    tx.edit::<Layout>(stack).position(Position::Relative);
     // Visited first (highest `z`): a container away from the point whose own 100 mixed-`z`
     // children all miss, so its keys are appended after (and may reallocate) the stack's
     // before the stack's walk continues with its own keys.
     let container = placed(&mut tx, 100.0, 100.0, 10.0, 10.0);
-    tx.edit::<Visual>(container).z_index(20);
+    tx.edit::<Visual>(container).z_index(Some(20));
     let inner: Vec<NodeId> = (0..100)
         .map(|j| {
             // Container-relative: x 100 + j % 10, y 100 in the stack.
             let id = placed(&mut tx, (j % 10) as f32, 0.0, 1.0, 1.0);
-            tx.edit::<Visual>(id).z_index((j * 5) % 11);
+            tx.edit::<Visual>(id).z_index(Some((j * 5) % 11));
             press(&mut tx, id);
             id
         })
@@ -441,7 +444,7 @@ fn long_mixed_z_sibling_lists_hit_the_topmost_box_through_nested_scratch() {
     let mut children = vec![container];
     for i in 0..100 {
         let id = placed(&mut tx, 0.0, 0.0, 20.0, 20.0);
-        tx.edit::<Visual>(id).z_index((i * 7) % 13);
+        tx.edit::<Visual>(id).z_index(Some((i * 7) % 13));
         press(&mut tx, id);
         children.push(id);
     }
@@ -457,7 +460,7 @@ fn long_mixed_z_sibling_lists_hit_the_topmost_box_through_nested_scratch() {
         assert_eq!(backend.hit_test(&store, 5.0, 5.0), topmost, "query {query}");
         assert_eq!(backend.hit_test_interaction(&store, 5.0, 5.0), topmost);
         let (len, cap) = backend.scene().hit_scratch_stats();
-        assert_eq!(len, 0, "every level truncated its keys");
+        assert!(len >= 201, "cached stacking plan holds every level's ordered items");
         assert!(cap >= 201, "both levels' keys were held at once");
     }
     // The inner list orders correctly too: its own topmost child under its point.

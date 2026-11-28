@@ -375,6 +375,147 @@ fn non_primary_chord_preserves_primary_active_and_capture_and_isolates_hover() {
 }
 
 #[test]
+fn p1_3_disabled_ancestor_blocks_and_revokes_desktop_pointer_capture() {
+    struct AncestorDisabledApp {
+        store: NodeStore,
+        encoder: WireEncoder,
+        changes: ChangeSet,
+        buf: Vec<u8>,
+        disable_ancestor: bool,
+        inited: bool,
+        rev: u64,
+        parent: NodeId,
+        thumb: NodeId,
+        events: Vec<(NodeId, InteractionEvent, bool)>,
+    }
+
+    impl AncestorDisabledApp {
+        fn new(disable_ancestor: bool) -> Self {
+            register_core_tables();
+            Self {
+                store: NodeStore::new(),
+                encoder: WireEncoder::default(),
+                changes: ChangeSet::default(),
+                buf: Vec::new(),
+                disable_ancestor,
+                inited: false,
+                rev: 1,
+                parent: NodeId::NULL,
+                thumb: NodeId::NULL,
+                events: Vec::new(),
+            }
+        }
+    }
+
+    impl DesktopApp for AncestorDisabledApp {
+        fn generation(&self) -> u64 {
+            self.rev
+        }
+        fn render(&mut self, _: FrameId) -> &[u8] {
+            let mut tx = self.store.tx();
+            if !self.inited {
+                tx.edit::<Layout>(NodeId::ROOT)
+                    .width(Length::points(200.0))
+                    .height(Length::points(120.0));
+                let p = tx.create();
+                tx.edit::<Layout>(p)
+                    .width(Length::points(100.0))
+                    .height(Length::points(60.0));
+                tx.edit::<Interaction>(p).disabled(self.disable_ancestor);
+
+                let thumb = tx.create();
+                tx.edit::<Layout>(thumb)
+                    .width(Length::points(80.0))
+                    .height(Length::points(40.0));
+                tx.edit::<Interaction>(thumb)
+                    .capture_mode(PointerCaptureMode::OnPrimaryDown)
+                    .listeners(
+                        EventSet::one(InteractionEvent::PointerDown)
+                            | EventSet::one(InteractionEvent::PointerMove)
+                            | EventSet::one(InteractionEvent::PointerUp),
+                    );
+                tx.set_children(p, &[thumb]);
+                tx.set_children(NodeId::ROOT, &[p]);
+                self.parent = p;
+                self.thumb = thumb;
+                self.inited = true;
+            } else {
+                tx.edit::<Interaction>(self.parent).disabled(self.disable_ancestor);
+            }
+            tx.commit_into(&mut self.changes);
+            self.buf.clear();
+            self.encoder.encode(&self.store, &self.changes, &mut self.buf);
+            &self.buf
+        }
+        fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+            for ev in events.iter() {
+                if let Some(ie) = ev.interaction() {
+                    self.events.push((ev.node(), ie, ev.is_capture()));
+                }
+            }
+            false
+        }
+        fn apply_hot_patch(&mut self, _: &[u8]) -> bool {
+            false
+        }
+        fn reload(&mut self, _: &Path, _: SurfaceId) -> Result<u64, DesktopHostError> {
+            Ok(1)
+        }
+    }
+
+    let vp = Viewport {
+        width: 200.0,
+        height: 120.0,
+        scale_factor: 1.0,
+    };
+    let none = ModifiersState::empty();
+
+    // 1. Ancestor disabled from start -> pressing capture thumb MUST NOT grant pointer capture.
+    let mut s1 = DesktopSession::new(
+        AncestorDisabledApp::new(true),
+        SurfaceId::ROOT,
+        vp,
+        ColorRgba::BLACK,
+        false,
+    );
+    s1.render_and_rasterize().unwrap();
+    s1.handle_pointer_down_logical(20.0, 20.0, 0, none).unwrap();
+    assert_eq!(
+        s1.backend().captured_node(),
+        None,
+        "disabled ancestor must prevent granting pointer capture"
+    );
+
+    // 2. Capture granted while enabled -> disabling ancestor mid-drag MUST revoke capture on commit!
+    let mut s2 = DesktopSession::new(
+        AncestorDisabledApp::new(false),
+        SurfaceId::ROOT,
+        vp,
+        ColorRgba::BLACK,
+        false,
+    );
+    s2.render_and_rasterize().unwrap();
+    let thumb = s2.app().thumb;
+    s2.handle_pointer_down_logical(20.0, 20.0, 0, none).unwrap();
+    assert_eq!(s2.backend().captured_node(), Some(thumb));
+
+    s2.app_mut().disable_ancestor = true;
+    s2.app_mut().rev += 1;
+    s2.render_and_rasterize().unwrap();
+    assert_eq!(
+        s2.backend().captured_node(),
+        None,
+        "disabling an ancestor mid-drag must clear active pointer capture"
+    );
+    s2.app_mut().events.clear();
+    s2.handle_pointer_move_logical(150.0, 90.0).unwrap();
+    assert!(
+        !s2.app().events.iter().any(|&(_, _, cap)| cap),
+        "no captured PointerMove may fire after ancestor disabled"
+    );
+}
+
+#[test]
 fn unhandled_tab_falls_through_to_keydown_when_no_focusable_nodes() {
     struct NoFocusableApp {
         store: NodeStore,

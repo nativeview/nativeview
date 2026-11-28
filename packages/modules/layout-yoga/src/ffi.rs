@@ -224,7 +224,7 @@ impl NveYogaLayoutExt {
             has_aspect_ratio: u8::from(ar.is_some()),
             aspect_ratio: ar.unwrap_or(0.0),
             position_mode: match l.position() {
-                Position::Relative => 0,
+                Position::Static | Position::Relative => 0,
                 // Yoga has no `position: fixed` and this adapter does not hoist: a fixed box is
                 // laid out as absolute against its parent, which matches CSS only when that
                 // parent is the layout root (known gap, see `docs/quality-audit.md`).

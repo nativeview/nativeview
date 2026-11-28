@@ -16,8 +16,8 @@ use crate::snapshots::{
     VisualSnapshot,
 };
 use crate::tables::{
-    AlignItems, Direction, Display, FlexWrap, GridItem, GridLayout, Interaction, JustifyContent,
-    Layout, Overflow, TextAlign, Transform, Typography, Visual,
+    AlignItems, Direction, Display, FlexWrap, GridItem, GridLayout, Interaction, Isolation,
+    JustifyContent, Layout, Overflow, TextAlign, Transform, Typography, Visual,
 };
 use crate::transform::Transform2D;
 
@@ -230,7 +230,17 @@ pub trait StylePatchExt: Sized {
     }
     #[inline]
     fn z_index(mut self, z: i32) -> Self {
-        self.row_patch_mut().set(Visual::Z_INDEX, z);
+        self.row_patch_mut().set(Visual::Z_INDEX, Some(z));
+        self
+    }
+    #[inline]
+    fn z_index_auto(mut self) -> Self {
+        self.row_patch_mut().set(Visual::Z_INDEX, None);
+        self
+    }
+    #[inline]
+    fn isolation(mut self, isolation: Isolation) -> Self {
+        self.row_patch_mut().set(Visual::ISOLATION, isolation);
         self
     }
     #[inline]

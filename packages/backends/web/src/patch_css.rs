@@ -4,9 +4,9 @@ use crate::css::{Keyword, WriteCss};
 use nve_abi::num::{write_i64, write_u64};
 use nve_abi::{ColorRgba, Dimension, EdgeInsets};
 use nve_tables::tables::{
-    AlignItems, BackgroundFillRes, Direction, FlexDirection, FlexWrap, GridItem,
-    GridLayout, GridTracks, Interaction, JustifyContent, Layout, Position, TextAlign,
-    Transform, Typography, Visual,
+    AlignItems, BackgroundFillRes, Direction, FlexDirection, FlexWrap, GridItem, GridLayout,
+    GridTracks, Interaction, Isolation, JustifyContent, Layout, TextAlign, Transform, Typography,
+    Visual,
 };
 use nve_tables::transform::Transform2D;
 use nve_store::{
@@ -289,12 +289,7 @@ fn emit_layout_decls(lw: &[Word], lm: &[u32], out: &mut String) {
     }
     if prop_written(lm, Layout::POSITION) {
         out.push_str("position:");
-        out.push_str(match Layout::POSITION.get(lw) {
-            Position::Relative => "relative",
-            Position::Absolute => "absolute",
-            Position::Sticky => "sticky",
-            Position::Fixed => "fixed",
-        });
+        out.push_str(Layout::POSITION.get(lw).keyword());
         out.push(';');
     }
     for (prop_name, prop) in [
@@ -362,8 +357,17 @@ fn emit_row_patch_decls(t: PatchedTables<'_>, store: Option<&NodeStore>, out: &m
         }
         if prop_written(t.vm, Visual::Z_INDEX) {
             out.push_str("z-index:");
-            write_i64(out, i64::from(Visual::Z_INDEX.get(t.vw)));
+            match Visual::Z_INDEX.get(t.vw) {
+                Some(z) => write_i64(out, i64::from(z)),
+                None => out.push_str("auto"),
+            }
             out.push(';');
+        }
+        if prop_written(t.vm, Visual::ISOLATION) {
+            out.push_str(match Visual::ISOLATION.get(t.vw) {
+                Isolation::Auto => "isolation:auto;",
+                Isolation::Isolate => "isolation:isolate;",
+            });
         }
         let has_ox = prop_written(t.vm, Visual::OVERFLOW_X);
         let has_oy = prop_written(t.vm, Visual::OVERFLOW_Y);

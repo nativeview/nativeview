@@ -38,7 +38,7 @@ void main() {
       b
         ..bits(visualShape, scroller, VisualTable.overflowY, NveOverflow.hidden)
         ..scrollOffset(scroller, 0, 30)
-        ..bits(visualShape, low, VisualTable.zIndex, 1)
+        ..optBits(visualShape, low, VisualTable.zIndex, 1)
         ..bits(layoutShape, gone, LayoutTable.display, NveDisplay.none);
       final px = await _paint(b);
       expect(pixelAt(px, 100, 75, 15), _blue, reason: 'content painted at y - scroll (40 - 30)');

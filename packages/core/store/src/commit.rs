@@ -17,6 +17,7 @@ impl Transaction<'_> {
         let s = self.core.store;
         changes.clear();
         s.frame += 1;
+        s.commit_epoch = s.commit_epoch.wrapping_add(1).max(1);
         changes.frame = s.frame;
 
         for &id in &s.created {

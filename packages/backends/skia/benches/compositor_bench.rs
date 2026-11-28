@@ -56,7 +56,7 @@ mod native_bench {
                     .flex_shrink(0.0);
                 tx.edit::<Visual>(sticky)
                     .background(Rgba::rgb(30, 58, 138))
-                    .z_index(10);
+                    .z_index(Some(10));
                 children.push(sticky);
             }
 
@@ -239,6 +239,44 @@ mod native_bench {
                 deep_backend.rasterize(black_box(&mut fb), ColorRgba::BLACK);
                 black_box(fb.pixels().len())
             });
+        });
+
+        // 6. 1,000-node COMPOSITE z_index in-place resort, Non-SC <-> Real-SC flip, and Skia hit_test.
+        {
+            let mut tx = store.tx();
+            tx.edit::<Visual>(target).z_index(Some(2));
+            tx.commit_into(&mut changes);
+            backend.commit(&store, &changes).expect("prep z bench");
+        }
+        c.bench_function("compositor_z_index_inplace_resort_1000_nodes", |b| {
+            b.iter(|| {
+                tick = tick.wrapping_add(1);
+                let mut tx = store.tx();
+                tx.edit::<Visual>(target)
+                    .z_index(Some(if tick.is_multiple_of(2) { 5 } else { -1 }));
+                tx.commit_into(&mut changes);
+                backend.commit(&store, &changes).expect("z resort");
+                black_box(backend.scene().ordered_items_len())
+            });
+        });
+
+        c.bench_function("compositor_sc_flip_opacity_1000_nodes", |b| {
+            b.iter(|| {
+                tick = tick.wrapping_add(1);
+                let mut tx = store.tx();
+                if tick.is_multiple_of(2) {
+                    tx.edit::<Visual>(target).opacity(0.5).z_index(Some(0));
+                } else {
+                    tx.edit::<Visual>(target).opacity(1.0).z_index(None);
+                }
+                tx.commit_into(&mut changes);
+                backend.commit(&store, &changes).expect("sc flip");
+                black_box(backend.scene().ordered_items_len())
+            });
+        });
+
+        c.bench_function("compositor_skia_hit_test_1000_nodes", |b| {
+            b.iter(|| black_box(backend.hit_test(&store, black_box(100.0), black_box(80.0))));
         });
     }
 

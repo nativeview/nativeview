@@ -55,6 +55,11 @@ impl TypedStyle {
     }
 
     #[inline]
+    pub fn position_static(self) -> Self {
+        self.position(PositionMode::Static)
+    }
+
+    #[inline]
     pub fn position_relative(self) -> Self {
         self.position(PositionMode::Relative)
     }

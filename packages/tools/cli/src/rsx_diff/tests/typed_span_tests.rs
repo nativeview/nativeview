@@ -86,11 +86,11 @@ fn standalone_numeric_and_nve_style_chain_edits_lower_to_binary_row_patch() {
     );
     assert_eq!(
         check("z_index: 1,", "z_index: -3,", "z-index", V::Int(-3)).prop(Visual::Z_INDEX),
-        Some(-3)
+        Some(Some(-3))
     );
     assert_eq!(
         check("z_index: 1.0,", "z_index: 2.9,", "z-index", V::Float(2.9)).prop(Visual::Z_INDEX),
-        Some(2)
+        Some(Some(2))
     );
     assert_eq!(
         check(

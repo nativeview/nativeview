@@ -346,14 +346,15 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
                                 }
                             }
                             "flags" => {
-                                for f in v.split('|').map(str::trim).filter(|f| !f.is_empty()) {
+                                for f in v.split(['|', ',']).map(str::trim).filter(|f| !f.is_empty()) {
                                     flags |= match f {
                                         "host" => 1,
                                         "publish" => 2,
                                         "layout" => 4,
+                                        "stacking_context" => 32,
                                         o => {
                                             return Err(format!(
-                                                "unknown table flag `{o}` (host|publish|layout)"
+                                                "unknown table flag `{o}` (host|publish|layout|stacking_context)"
                                             ))
                                         }
                                     };

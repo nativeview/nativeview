@@ -89,6 +89,8 @@ pub mod table_flags {
     pub const INHERITED: u8 = 1 << 3;
     /// Word 0 is the `EventSet<E>` subscription bitmask (`#[nve_table(events = E)]`).
     pub const HAS_EVENTS: u8 = 1 << 4;
+    /// Presence of this table on a box establishes a CSS stacking context (e.g. `nve.blur_surface`).
+    pub const STACKING_CONTEXT: u8 = 1 << 5;
 }
 
 /// Sentinel `FieldDesc::val_word` / `TableDesc::events_word` meaning "not applicable".

@@ -152,7 +152,7 @@ fn responsive_row_patch_applies_all_26_fields() {
     assert_eq!(style.border_radius, 12.0);
     assert_eq!(style.opacity, 0.92);
     assert_eq!(style.font_size, 18.5);
-    assert_eq!(style.z_index, 42);
+    assert_eq!(style.z_index, Some(42));
     assert_eq!(rule.patch.get_prop(Layout::FLEX_WRAP), Some(FlexWrap::Wrap));
     assert_eq!(rule.patch.get_prop(Visual::OVERFLOW_X), Some(Overflow::Auto));
     assert_eq!(rule.patch.get_prop(Typography::TEXT_ALIGN), Some(TextAlign::Center));

@@ -301,5 +301,5 @@ fn binary_lowering_checks_domains_including_font_size_floor_and_line_height_over
     assert_eq!(rp.get_prop(Typography::COLOR), Some(Rgba::rgb(255, 0, 16)));
     assert_eq!(rp.get_prop(Layout::PADDING_TOP), Some(Length::points(0.0)));
     assert_eq!(rp.get_prop(Visual::OPACITY), Some(1.0));
-    assert_eq!(rp.get_prop(Visual::Z_INDEX), Some(i32::MAX));
+    assert_eq!(rp.get_prop(Visual::Z_INDEX), Some(Some(i32::MAX)));
 }

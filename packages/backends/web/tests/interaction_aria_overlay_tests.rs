@@ -7,17 +7,21 @@
 
 use std::collections::BTreeMap;
 
-use nve_backend_web::overlay_anchor::{needs_js_anchor_fallback, write_overlay_anchor_css};
+use nve_abi::{EventFlags, EventSet, InteractionEvent};
+use nve_backend_web::overlay_anchor::{
+    needs_js_anchor_fallback, should_reposition_overlay_anchors, write_overlay_anchor_css,
+};
 use nve_backend_web::{
-    visit_accessibility_attrs, WebBackend, WebEventState, ALL_ACCESSIBILITY_ATTRS,
-    NVE_BASE_RESET_CSS,
+    find_capture_target_in_chain, is_ancestor_disabled, resolve_pointerdown_dispatch,
+    visit_accessibility_attrs, write_compositor_css, write_store_node_css, WebBackend,
+    WebEventState, ALL_ACCESSIBILITY_ATTRS, NVE_BASE_RESET_CSS,
 };
 use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nve_store::{ChangeSet, NodeId, NodeStore, RowPatch};
 use nve_tables::tables::{
     register_core_tables, Accessibility, AriaAutoComplete, AriaLive, AriaOrientation,
-    AriaRelations, AriaRole, AriaTriState, DebugId, Interaction, Overlay, OverlayFlags,
-    OverlayLayer, OverlayPlacement, PointerCaptureMode,
+    AriaRelations, AriaRole, AriaTriState, DebugId, Interaction, Isolation, Layout, Overlay,
+    OverlayFlags, OverlayLayer, OverlayPlacement, PointerCaptureMode, Position, Transform, Visual,
 };
 
 #[test]
@@ -282,4 +286,177 @@ fn disabled_capture_is_excluded_and_accessibility_escaping_clearing_and_root_mat
     assert!(ssr2.contains("data-nve-capture=\"primary\""));
     assert!(!ssr2.contains("aria-label=\"Save"));
     assert!(!ssr2.contains("aria-controls="));
+}
+
+#[test]
+fn p1_3_disabled_ancestor_blocks_capture_and_chorded_pointerdown_uses_capture_no_bubble() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (grandparent, capture_slider, child_thumb, outer_listener) = {
+        let mut tx = store.tx();
+        let outer_listener = tx.create();
+        tx.edit::<Interaction>(outer_listener)
+            .listeners(EventSet::one(InteractionEvent::PointerDown));
+        let grandparent = tx.create();
+        tx.edit::<Interaction>(grandparent).disabled(true);
+        let capture_slider = tx.create();
+        tx.edit::<Interaction>(capture_slider)
+            .capture_mode(PointerCaptureMode::OnPrimaryDown);
+        let child_thumb = tx.create();
+        tx.set_children(NodeId::ROOT, &[outer_listener]);
+        tx.set_children(outer_listener, &[grandparent]);
+        tx.set_children(grandparent, &[capture_slider]);
+        tx.set_children(capture_slider, &[child_thumb]);
+        tx.commit_into(&mut changes);
+        (grandparent, capture_slider, child_thumb, outer_listener)
+    };
+
+    let mut ev_state = WebEventState::new();
+    ev_state.sync(&store, &changes, |_, _, _| {});
+    assert!(ev_state.is_disabled(grandparent));
+    assert!(is_ancestor_disabled(&store, capture_slider));
+    assert!(is_ancestor_disabled(&store, child_thumb));
+
+    // Full ancestor chain check MUST reject capture when grandparent is disabled!
+    let chain = [
+        (child_thumb, false, false),
+        (capture_slider, false, true),
+        (grandparent, false, false),
+        (outer_listener, false, false),
+    ];
+    assert_eq!(find_capture_target_in_chain(&ev_state, &chain), None);
+
+    // Re-enabling grandparent allows capture on `capture_slider` (index 1).
+    {
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(grandparent).disabled(false);
+        tx.commit_into(&mut changes);
+    }
+    ev_state.sync(&store, &changes, |_, _, _| {});
+    assert!(!is_ancestor_disabled(&store, child_thumb));
+    assert_eq!(find_capture_target_in_chain(&ev_state, &chain), Some(1));
+
+    // Chorded non-primary pointerdown while `capture_slider` holds capture:
+    // 1) When `capture_slider` does NOT directly listen to PointerDown (even though `outer_listener` does),
+    //    must emit NOTHING (never bubble out of active capture!).
+    let chain_ids = [child_thumb, capture_slider, grandparent, outer_listener];
+    assert_eq!(
+        resolve_pointerdown_dispatch(&ev_state, &chain_ids, Some(capture_slider), false, 2),
+        None
+    );
+
+    // 2) When `capture_slider` DOES listen to PointerDown, chorded non-primary emits directly to
+    //    `capture_slider` with `CAPTURE | NO_BUBBLE`!
+    {
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(capture_slider)
+            .listeners(EventSet::one(InteractionEvent::PointerDown));
+        tx.commit_into(&mut changes);
+    }
+    ev_state.sync(&store, &changes, |_, _, _| {});
+    assert_eq!(
+        resolve_pointerdown_dispatch(&ev_state, &chain_ids, Some(capture_slider), false, 2),
+        Some((capture_slider, EventFlags::CAPTURE | EventFlags::NO_BUBBLE))
+    );
+}
+
+#[test]
+fn p1_5_overlay_anchor_reposition_gate_skips_unrelated_120hz_composite_and_css_stacking_parity() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (anchor_parent, anchor, overlay, unrelated) = {
+        let mut tx = store.tx();
+        let anchor_parent = tx.create();
+        let anchor = tx.create();
+        tx.edit::<DebugId>(anchor).id("btn-a");
+        let overlay = tx.create();
+        tx.edit::<Overlay>(overlay)
+            .anchor_id("btn-a")
+            .options(OverlayFlags::OPEN | OverlayFlags::AUTO_SIZE);
+        let unrelated = tx.create();
+        tx.edit::<Visual>(unrelated).opacity(1.0);
+        tx.set_children(anchor_parent, &[anchor]);
+        tx.set_children(NodeId::ROOT, &[anchor_parent, overlay, unrelated]);
+        tx.commit_into(&mut changes);
+        (anchor_parent, anchor, overlay, unrelated)
+    };
+    let mut targets = nve_abi::hash::HashMap::default();
+    targets.insert(overlay, anchor);
+
+    // 1. Unrelated 120 Hz opacity / z_index / Transform MUST NOT force reflow!
+    for step in 0..3 {
+        let mut tx = store.tx();
+        match step {
+            0 => {
+                tx.edit::<Visual>(unrelated).opacity(0.6);
+            }
+            1 => {
+                tx.edit::<Visual>(unrelated).z_index(Some(4));
+            }
+            _ => {
+                tx.edit::<Transform>(unrelated).translate_x(25.0);
+            }
+        }
+        tx.commit_into(&mut changes);
+        assert!(
+            !should_reposition_overlay_anchors(true, false, false, &store, &changes, &targets),
+            "unrelated COMPOSITE animation step {step} must not trigger overlay reflow"
+        );
+    }
+
+    // 2. Transform on anchor OR anchor's ancestor MUST trigger reposition!
+    {
+        let mut tx = store.tx();
+        tx.edit::<Transform>(anchor_parent).translate_y(12.0);
+        tx.commit_into(&mut changes);
+    }
+    assert!(should_reposition_overlay_anchors(
+        true, false, false, &store, &changes, &targets
+    ));
+
+    // 3. Deferred scroll sync (`scroll_synced = true`) or `fallback_dirty = true` triggers reposition.
+    changes = ChangeSet::default();
+    assert!(should_reposition_overlay_anchors(
+        true, false, true, &store, &changes, &targets
+    ));
+    assert!(should_reposition_overlay_anchors(
+        true, true, false, &store, &changes, &targets
+    ));
+    assert!(!should_reposition_overlay_anchors(
+        false, true, true, &store, &changes, &targets
+    ));
+
+    // 4. Web CSS stacking parity: no `position:relative` in `:where(.nve)`, `Position::Static` omitted,
+    //    `z_index: Some(0)` emitted, `z_index: None` omitted, `Isolation::Isolate` emitted, RowPatch `auto`/`static`.
+    assert!(!NVE_BASE_RESET_CSS.contains("position:relative"));
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(unrelated).position(Position::Static);
+        tx.edit::<Visual>(unrelated)
+            .z_index(Some(0))
+            .isolation(Isolation::Isolate);
+        tx.commit_into(&mut changes);
+    }
+    let mut css = String::new();
+    write_store_node_css(&store, unrelated, false, &mut css);
+    assert!(!css.contains("position:"), "static is CSS default: {css}");
+    let mut comp = String::new();
+    write_compositor_css(&store, unrelated, &mut comp);
+    assert!(comp.contains("z-index:0;"), "Some(0) must emit z-index:0: {comp}");
+    assert!(comp.contains("isolation:isolate;"), "Isolate must emit isolation:isolate: {comp}");
+
+    let mut patch = RowPatch::new();
+    patch.set(Layout::POSITION, Position::Static);
+    patch.set(Visual::Z_INDEX, None);
+    patch.set(Visual::ISOLATION, Isolation::Auto);
+    let mut words = Vec::new();
+    nve_store::FlatResource::write_words(&patch, &mut words);
+    let view = nve_store::RowPatchView::from_words(&words).unwrap();
+    let mut pcss = String::new();
+    nve_backend_web::patch_css::write_row_patch_view_decls(view, Some(&store), &mut pcss);
+    assert!(pcss.contains("position:static;"), "patch static: {pcss}");
+    assert!(pcss.contains("z-index:auto;"), "patch z-index:auto: {pcss}");
+    assert!(pcss.contains("isolation:auto;"), "patch isolation:auto: {pcss}");
 }

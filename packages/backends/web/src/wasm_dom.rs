@@ -139,7 +139,7 @@ impl WebBackend {
             if fx == effect::COMPOSITE {
                 if let Some(el) = self.live_elements.get(&id).cloned() {
                     apply_compositor_properties_live(store, id, &el);
-                    self.sync_requested_scroll(store, id, &el, false);
+                    self.sync_requested_scroll(store, id, &el, true);
                 }
                 continue;
             }
@@ -254,17 +254,29 @@ impl WebBackend {
         }
 
         // 8. Imperative state needing connected styled elements (`showModal()`, popovers,
-        //    anchored overlay fallback positioning, and deferred `requested_scroll_seq` sync).
+        //    deferred `requested_scroll_seq` sync BEFORE gated overlay fallback positioning).
         self.renderer.sync_connected_plugins(store, &self.live_elements);
-        self.overlay_anchors.reposition_all();
         let pending_scroll = std::mem::take(&mut self.pending_scroll_sync);
+        let mut scroll_synced = false;
         for id in pending_scroll {
             if store.is_live(id)
                 && let Some(el) = self.live_elements.get(&id).cloned()
                 && el.is_connected()
             {
                 self.sync_requested_scroll(store, id, &el, false);
+                scroll_synced = true;
             }
+        }
+        let fallback_dirty = self.overlay_anchors.take_dirty();
+        if crate::overlay_anchor::should_reposition_overlay_anchors(
+            !self.overlay_anchors.is_empty(),
+            fallback_dirty,
+            scroll_synced,
+            store,
+            changes,
+            &self.overlay_anchor_targets,
+        ) {
+            self.overlay_anchors.reposition_all();
         }
         plugin_muts
     }
@@ -388,6 +400,8 @@ impl WebBackend {
     }
 
     pub(crate) fn sync_full_element(&mut self, store: &NodeStore, id: NodeId, el: &web_sys::Element) {
+        // Sync overlay fallback state BEFORE rewriting `style` so `clear_fallback_styles` never
+        // strips freshly written inline styles while active fallback entries mark dirty for Step 8.
         let resolved = self.stylesheet.resolve_node(store, id, self.renderer.registry());
         if el.class_name() != resolved.classes {
             el.set_class_name(&resolved.classes);

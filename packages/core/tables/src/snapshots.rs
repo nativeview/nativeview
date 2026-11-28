@@ -21,7 +21,7 @@ pub struct VisualSnapshot {
     pub border_radius: f32,
     pub opacity: f32,
     pub font_size: f32,
-    pub z_index: i32,
+    pub z_index: Option<i32>,
 }
 
 impl VisualSnapshot {
@@ -46,7 +46,7 @@ impl Default for VisualSnapshot {
             border_radius: 0.0,
             opacity: 1.0,
             font_size: 16.0,
-            z_index: 0,
+            z_index: None,
         }
     }
 }

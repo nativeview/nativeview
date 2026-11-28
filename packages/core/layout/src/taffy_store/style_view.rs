@@ -269,17 +269,18 @@ impl CoreStyle for StyleView<'_> {
     #[inline]
     fn position(&self) -> Position {
         match self.layout().position() {
+            NvePosition::Static => Position::Static,
+            NvePosition::Relative => Position::Relative,
             NvePosition::Absolute => Position::Absolute,
+            NvePosition::Sticky => Position::Sticky,
             NvePosition::Fixed => Position::Fixed,
-            // Sticky is computed post-layout over the laid-out rect, matching CSS / `taffy_style.rs`.
-            NvePosition::Relative | NvePosition::Sticky => Position::Relative,
         }
     }
 
     #[inline]
     fn inset(&self) -> Rect<LengthPercentageAuto> {
         let l = self.layout();
-        if l.position() == NvePosition::Sticky {
+        if matches!(l.position(), NvePosition::Static | NvePosition::Sticky) {
             return Rect::auto();
         }
         Rect {

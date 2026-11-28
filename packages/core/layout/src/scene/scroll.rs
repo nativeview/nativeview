@@ -5,9 +5,9 @@ use std::collections::HashMap;
 
 use nve_engine::LayoutRect;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
-use nve_tables::tables::Scroll;
+use nve_tables::tables::{Scroll, is_display_contents, is_node_display_none};
 
-use crate::StoreLayoutEngine;
+use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::LaidOutScene;
 
@@ -62,8 +62,10 @@ impl ScrollOffsets {
     fn set_last_requested_seq(&mut self, id: NodeId, seq: u32) {
         let idx = id.index();
         if seq == 0 {
-            if idx < self.last_requested_seq.len() {
-                self.last_requested_seq[idx] = EMPTY_SEQ_SLOT;
+            if let Some(slot) = self.last_requested_seq.get_mut(idx)
+                && slot.node == id
+            {
+                *slot = EMPTY_SEQ_SLOT;
             }
             return;
         }
@@ -87,9 +89,10 @@ impl ScrollOffsets {
     #[inline]
     pub fn remove(&mut self, id: NodeId) {
         self.offsets.remove(&id);
-        let idx = id.index();
-        if idx < self.last_requested_seq.len() {
-            self.last_requested_seq[idx] = EMPTY_SEQ_SLOT;
+        if let Some(slot) = self.last_requested_seq.get_mut(id.index())
+            && slot.node == id
+        {
+            *slot = EMPTY_SEQ_SLOT;
         }
     }
 
@@ -141,12 +144,31 @@ pub fn compute_scroll_content_size(
         }
     }
 
-    for &cid in store.children(node_id) {
-        if let Some(cr) = layout_of(cid) {
-            max_w = max_w.max((cr.x - rect.x) + cr.width);
-            max_h = max_h.max((cr.y - rect.y) + cr.height);
+    fn visit_box_children(
+        store: &NodeStore,
+        layout_of: &impl Fn(NodeId) -> Option<LayoutRect>,
+        parent: NodeId,
+        rect: LayoutRect,
+        max_w: &mut f32,
+        max_h: &mut f32,
+        depth: usize,
+    ) {
+        if depth > MAX_TREE_DEPTH {
+            return;
+        }
+        for &cid in store.children(parent) {
+            if !store.is_live(cid) || is_node_display_none(store, cid) {
+                continue;
+            }
+            if is_display_contents(store, cid) {
+                visit_box_children(store, layout_of, cid, rect, max_w, max_h, depth + 1);
+            } else if let Some(cr) = layout_of(cid) {
+                *max_w = max_w.max((cr.x - rect.x) + cr.width);
+                *max_h = max_h.max((cr.y - rect.y) + cr.height);
+            }
         }
     }
+    visit_box_children(store, &layout_of, node_id, rect, &mut max_w, &mut max_h, 0);
     Some((max_w.max(0.0), max_h.max(0.0)))
 }
 
@@ -269,8 +291,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             let last_seq = &mut self.scroll.last_requested_seq;
             self.scroll.offsets.retain(|&id, _| {
                 let keep = store.is_live(id) && store.has::<Scroll>(id);
-                if !keep && id.index() < last_seq.len() {
-                    last_seq[id.index()] = EMPTY_SEQ_SLOT;
+                if !keep
+                    && let Some(slot) = last_seq.get_mut(id.index())
+                    && slot.node == id
+                {
+                    *slot = EMPTY_SEQ_SLOT;
                 }
                 keep
             });

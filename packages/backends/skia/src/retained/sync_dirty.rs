@@ -1,0 +1,441 @@
+//! Incremental dirty-only `PAINT` sync, `display: contents` inheritance resolution,
+//! `display: none` transition detection, in-place plugin epoch updates, and top-layer overlay
+//! refresh for [`super::CompositorScene`].
+
+use std::collections::HashSet;
+
+use nve_layout::{
+    is_subtree_closed_overlay, resolve_node_sc_state, StackingStyleSource, StoreLayoutEngine,
+};
+use nve_store::{ChangeSet, NodeId, NveTable, ResourceId, TableStorage};
+use nve_tables::tables::{Image, Interaction, Visual};
+
+use super::chunks::{LocalPaintOp, ResolvedChunkText};
+use super::emit::{compute_inherit_hash, SceneSyncEnv};
+use super::property_tree::ChunkIdx;
+use super::sync::SkiaStackingStyleSource;
+use super::{CompositorScene, SceneDirtyKind};
+use crate::display_list::{
+    is_node_display_contents_effective, is_subtree_display_none_effective,
+    resolve_node_text_style, should_clip_children,
+};
+use crate::slab_lru::FastBuildHasher;
+
+impl CompositorScene {
+    /// Updates top-layer overlay positions after scroll, `DebugId`, or `Transform` changes, and
+    /// re-emits any overlay chunk whose `AUTO_SIZE` bounds (`width`/`height`) changed. Returns
+    /// `true` when any overlay moved or resized.
+    pub(super) fn refresh_top_layer_overlays<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+    ) -> bool {
+        if self.props.top_layer_chunks.is_empty() {
+            return false;
+        }
+        let mut moved = false;
+        let mut resized = false;
+        for i in 0..self.props.top_layer_chunks.len() {
+            let tcidx = self.props.top_layer_chunks[i];
+            let Some(node_id) = self
+                .chunks
+                .get(tcidx.index())
+                .filter(|m| m.is_live())
+                .map(|m| m.node_id)
+            else {
+                continue;
+            };
+            if let Some(ro) = env.layout_tree.scene().resolved_overlay(node_id)
+                && let Some(base) = env.layout_tree.layout_of(node_id)
+            {
+                let tf = &mut self.props.transforms[tcidx.index()];
+                let nx = ro.origin_x - base.x;
+                let ny = ro.origin_y - base.y;
+                if tf.sticky_x.to_bits() != nx.to_bits() || tf.sticky_y.to_bits() != ny.to_bits() {
+                    tf.sticky_x = nx;
+                    tf.sticky_y = ny;
+                    moved = true;
+                }
+                if tf.width.to_bits() != ro.width.to_bits()
+                    || tf.height.to_bits() != ro.height.to_bits()
+                {
+                    tf.width = ro.width;
+                    tf.height = ro.height;
+                    moved = true;
+                    if !resized {
+                        self.begin_dirty_queue();
+                        resized = true;
+                    }
+                    self.enqueue_dirty(node_id);
+                }
+            }
+        }
+        if resized {
+            self.reemit_dirty_nodes_with_inheritance(env);
+        }
+        moved
+    }
+
+    /// O(dirty) incremental paint update (focus, caret, IME, interaction hover/active, color anims).
+    pub(crate) fn update_dirty_paint_nodes<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+        nodes: &[NodeId],
+    ) {
+        if !self.initialized || nodes.is_empty() {
+            return;
+        }
+        self.begin_dirty_queue();
+        for &id in nodes {
+            if env.store.is_live(id) {
+                self.enqueue_dirty(id);
+            }
+        }
+        if self.has_display_none_transition(env) {
+            self.stats.last_dirty_kind = Some(SceneDirtyKind::LayoutOrTree);
+            self.stats.layout_tree_syncs += 1;
+            self.sync_full_tree(env, &ChangeSet::default(), &[], false, true);
+            return;
+        }
+        self.stats.last_dirty_kind = Some(SceneDirtyKind::PaintOnly);
+        self.stats.paint_incremental_paths += 1;
+        self.reemit_dirty_nodes_with_inheritance(env);
+    }
+
+    /// Returns `true` if any queued dirty node changed its box inclusion state (`display: none`,
+    /// `display: contents`, closed overlay, or missing layout rect) relative to whether it holds
+    /// a live retained chunk.
+    pub(super) fn has_display_none_transition<L: StoreLayoutEngine>(
+        &self,
+        env: &SceneSyncEnv<'_, L>,
+    ) -> bool {
+        for &id in &self.dirty_nodes_scratch {
+            let is_top_layer = env.layout_tree.scene().resolved_overlay(id).is_some();
+            let now_absent = is_subtree_display_none_effective(env.store, env.layout_tree, id)
+                || is_subtree_closed_overlay(env.store, id)
+                || (!is_top_layer
+                    && is_node_display_contents_effective(env.store, env.layout_tree, id))
+                || env.layout_tree.layout_of(id).is_none();
+            let prev_absent = self.live_chunk_idx(id).is_none();
+            if now_absent != prev_absent {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(super) fn sync_paint_from_changes<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+        changes: &ChangeSet,
+        plugin_dirty_nodes: &[NodeId],
+    ) {
+        self.begin_dirty_queue();
+
+        for &id in &changes.touched {
+            if env.store.is_live(id) {
+                self.enqueue_dirty(id);
+            }
+        }
+        for cmd in &changes.commands {
+            if env.store.is_live(cmd.node) {
+                self.enqueue_dirty(cmd.node);
+            }
+        }
+        for &id in plugin_dirty_nodes {
+            if env.store.is_live(id) {
+                self.enqueue_dirty(id);
+            }
+        }
+
+        let total_res_changed =
+            changes.resources_defined.len() + changes.resources_released.len();
+        if total_res_changed > 0 {
+            let res_set = (total_res_changed > 4).then(|| {
+                let mut set =
+                    HashSet::with_capacity_and_hasher(total_res_changed, FastBuildHasher);
+                set.extend(changes.resources_defined.iter().copied());
+                set.extend(changes.resources_released.iter().copied());
+                set
+            });
+            let res_changed = |rid: ResourceId| -> bool {
+                if rid.is_none() {
+                    return false;
+                }
+                if let Some(ref set) = res_set {
+                    set.contains(&rid)
+                } else {
+                    changes.resources_defined.contains(&rid)
+                        || changes.resources_released.contains(&rid)
+                }
+            };
+
+            for idx in 0..self.chunks.len() {
+                let meta = self.chunks[idx];
+                if !meta.is_live() {
+                    continue;
+                }
+                let id = meta.node_id;
+                let hits_visual = env.store.try_row::<Visual>(id).is_some_and(|v| {
+                    res_changed(v.box_shadows()) || res_changed(v.background_fill())
+                });
+                let hits_image = env
+                    .store
+                    .try_row::<Image>(id)
+                    .is_some_and(|im| res_changed(im.src()));
+                if hits_visual || hits_image {
+                    self.enqueue_dirty(id);
+                }
+            }
+
+            if let Some(TableStorage {
+                owners, row_count, ..
+            }) = env.store.table_storage(Interaction::slot())
+            {
+                for &id in owners.iter().take(row_count) {
+                    if id.is_null() {
+                        continue;
+                    }
+                    if env.store.is_live(id)
+                        && env
+                            .store
+                            .try_row::<Interaction>(id)
+                            .is_some_and(|inter| res_changed(inter.state_rules()))
+                    {
+                        self.enqueue_dirty(id);
+                    }
+                }
+            }
+        }
+
+        if self.has_display_none_transition(env) {
+            self.stats.last_dirty_kind = Some(SceneDirtyKind::LayoutOrTree);
+            self.stats.layout_tree_syncs += 1;
+            self.sync_full_tree(env, changes, plugin_dirty_nodes, false, true);
+            return;
+        }
+
+        self.stats.paint_incremental_paths += 1;
+        if self.try_update_plugin_epochs_in_place(env, changes) {
+            return;
+        }
+        self.reemit_dirty_nodes_with_inheritance(env);
+    }
+
+    /// Resolves inherited `(effective_hidden, parent_text)` for `id`, folding through any
+    /// intermediate `display: contents` ancestors back to `meta.parent_chunk`.
+    fn resolve_parent_inheritance<L: StoreLayoutEngine>(
+        &self,
+        env: &SceneSyncEnv<'_, L>,
+        id: NodeId,
+        parent_chunk: ChunkIdx,
+    ) -> (bool, Option<ResolvedChunkText>) {
+        if parent_chunk.is_none() {
+            return (false, None);
+        }
+        let pmeta = self.chunks[parent_chunk.index()];
+        let peff = self.props.effects[parent_chunk.index()];
+        let mut hidden = peff.effective_hidden;
+        let mut text = Some(pmeta.resolved_text);
+
+        let Some(direct_parent) = env.store.parent(id) else {
+            return (hidden, text);
+        };
+        if direct_parent == pmeta.node_id {
+            return (hidden, text);
+        }
+
+        let mut chain = [NodeId::NULL; 32];
+        let mut len = 0usize;
+        let mut cur = Some(direct_parent);
+        while let Some(anc) = cur {
+            if anc == pmeta.node_id || len >= chain.len() {
+                break;
+            }
+            chain[len] = anc;
+            len += 1;
+            cur = env.store.parent(anc).filter(|&p| p != anc);
+        }
+        for &anc in chain[..len].iter().rev() {
+            let mut style = env.layout_tree.effective_visual(env.store, anc);
+            env.frame_hooks.apply_visual(anc, &mut style);
+            hidden = env
+                .store
+                .try_row::<Visual>(anc)
+                .map_or(hidden, |v| v.visibility().resolve(hidden));
+            text = Some(resolve_node_text_style(
+                env.store,
+                env.layout_tree,
+                env.frame_hooks,
+                anc,
+                &style,
+                text,
+            ));
+        }
+        (hidden, text)
+    }
+
+    pub(super) fn reemit_dirty_nodes_with_inheritance<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+    ) {
+        self.begin_resort_scopes();
+        let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
+        let mut needs_stacking_rebuild = false;
+        let mut cursor = 0usize;
+        while cursor < self.dirty_nodes_scratch.len() {
+            let id = self.dirty_nodes_scratch[cursor];
+            cursor += 1;
+
+            let Some(cidx) = self.live_chunk_idx(id) else {
+                if env.store.is_live(id)
+                    && is_node_display_contents_effective(env.store, env.layout_tree, id)
+                {
+                    for &cid in env.store.children(id) {
+                        if env.layout_tree.scene().resolved_overlay(cid).is_none() {
+                            self.enqueue_dirty_child(cid);
+                        }
+                    }
+                    needs_stacking_rebuild = true;
+                }
+                continue;
+            };
+            let mut meta = self.chunks[cidx.index()];
+            let (parent_hidden, parent_text) =
+                self.resolve_parent_inheritance(env, id, meta.parent_chunk);
+
+            let mut style = env.layout_tree.effective_visual(env.store, id);
+            env.frame_hooks.apply_visual(id, &mut style);
+
+            let tf = &mut self.props.transforms[cidx.index()];
+            let width = tf.width;
+            let height = tf.height;
+            let was_has_tf = tf.has_transform();
+            let is_top_layer = tf.is_top_layer();
+            let eff_tf = env.frame_hooks.resolve_transform(
+                id,
+                env.layout_tree.effective_transform(env.store, id),
+            );
+            tf.set_transform(eff_tf);
+
+            let clip = &mut self.props.clips[cidx.index()];
+            let prev_clips = clip.clips_children;
+            clip.radius = style.border_radius.max(0.0);
+            clip.clips_children = should_clip_children(env.store, id);
+
+            let effective_hidden = style_src.visibility_hidden(env.store, id, parent_hidden);
+            let eff = &mut self.props.effects[cidx.index()];
+            let prev_hidden = eff.effective_hidden;
+            eff.opacity = style.opacity;
+            eff.effective_hidden = effective_hidden;
+
+            let was_real_sc = meta.is_real_sc();
+            let (is_real_sc, sc_z, has_tf) =
+                resolve_node_sc_state(env.store, &style_src, id, is_top_layer);
+            if was_real_sc != is_real_sc
+                || was_has_tf != has_tf
+                || prev_clips != clip.clips_children
+                || prev_hidden != effective_hidden
+            {
+                needs_stacking_rebuild = true;
+            } else if is_real_sc
+                && let Some(owner_scope) = self.stacking.update_sc_item_z(id, sc_z)
+            {
+                self.enqueue_resort_scope(owner_scope);
+            }
+
+            let resolved_text = resolve_node_text_style(
+                env.store,
+                env.layout_tree,
+                env.frame_hooks,
+                id,
+                &style,
+                parent_text,
+            );
+            let new_inherit_hash = compute_inherit_hash(resolved_text, effective_hidden);
+            let inherit_changed = new_inherit_hash != meta.child_inherit_hash;
+            meta.resolved_text = resolved_text;
+            meta.child_inherit_hash = new_inherit_hash;
+
+            env.emit_chunk_local_ops(
+                id,
+                width,
+                height,
+                &style,
+                resolved_text,
+                effective_hidden,
+                &mut self.arenas,
+                &mut meta,
+            );
+            self.stats.chunks_emitted += 1;
+            self.chunks[cidx.index()] = meta;
+            self.mark_dirty_done(id);
+
+            if inherit_changed {
+                for &child_id in env.store.children(id) {
+                    if env.layout_tree.scene().resolved_overlay(child_id).is_none() {
+                        self.enqueue_dirty_child(child_id);
+                    }
+                }
+            }
+        }
+
+        if needs_stacking_rebuild {
+            self.rebuild_stacking_plan(env);
+        } else {
+            self.flush_resort_scopes();
+        }
+        self.arenas.maybe_compact(&mut self.chunks);
+    }
+
+    /// Zero-allocation fast path for plugin-only repaints (e.g. 120 Hz direct `Canvas::generation`
+    /// invalidations): patches `NodeChunkMeta::plugin_epoch` and its trailing `LocalPaintOp::Plugin`
+    /// in-place instead of retiring and re-appending arena ops every frame.
+    pub(super) fn try_update_plugin_epochs_in_place<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+        changes: &ChangeSet,
+    ) -> bool {
+        if !changes.resources_defined.is_empty()
+            || !changes.resources_released.is_empty()
+            || !changes.commands.is_empty()
+            || env.frame_hooks.watches_changes(changes)
+            || !changes
+                .tables()
+                .iter()
+                .all(|tc| tc.detached.is_empty() && env.table_registry.get(tc.slot).is_some())
+        {
+            return false;
+        }
+        for &id in &self.dirty_nodes_scratch {
+            let Some(cidx) = self.live_chunk_idx(id) else {
+                return false;
+            };
+            let meta = self.chunks[cidx.index()];
+            let Some(last) = meta
+                .op_len
+                .checked_sub(1)
+                .and_then(|d| self.arenas.ops.get(meta.op_start as usize + d as usize))
+            else {
+                return false;
+            };
+            if !matches!(*last, LocalPaintOp::Plugin { node_id, .. } if node_id == id) {
+                return false;
+            }
+        }
+        for i in 0..self.dirty_nodes_scratch.len() {
+            let id = self.dirty_nodes_scratch[i];
+            let Some(cidx) = self.live_chunk_idx(id) else {
+                continue;
+            };
+            let epoch = env.plugin_epoch_of(id);
+            let meta = &mut self.chunks[cidx.index()];
+            meta.plugin_epoch = epoch;
+            let op_idx = meta.op_start as usize + meta.op_len as usize - 1;
+            if let LocalPaintOp::Plugin { plugin_epoch, .. } = &mut self.arenas.ops[op_idx] {
+                *plugin_epoch = epoch;
+            }
+            self.stats.chunks_emitted += 1;
+        }
+        true
+    }
+}

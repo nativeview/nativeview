@@ -1,34 +1,80 @@
-//! Shared zero-allocation hit-test geometry over [`LaidOutScene`]: sticky clamping, `Transform2D`
-//! inverse mapping (with optional animated transform override), scroll offsets, overflow clipping,
-//! `z_index` reverse paint order, and `display: contents` pass-through.
+//! Shared zero-allocation hit-test geometry over [`LaidOutScene`] driven by [`StackingPlan`]:
+//! CSS 2.1 Appendix E reverse stacking walk, top-layer [`Overlay`] modal/scrim hit-blocking,
+//! containing-block overflow clipping & scroll shifts, sticky clamping, `Transform2D` inverse
+//! mapping (with optional animated transform override), `display: contents` flattening, and
+//! DOM ancestor bubbling.
 
-use nve_tables::layout_ext::compute_sticky_offset;
-use nve_tables::tables::{
-    Interaction, Layout as NveLayout, Overflow, Overlay, Position, Scroll,
-    Transform as TransformTable, Visual, generates_box, is_node_display_none,
-    visual_clips_overflow,
-};
-use nve_tables::transform::Transform2D;
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore};
+use nve_tables::interaction::visit_state_rules_in_cascade;
+use nve_tables::layout_ext::compute_sticky_offset;
+use nve_tables::snapshots::transform_from_patch_view;
+use nve_tables::tables::{
+    Interaction, Layout as NveLayout, Overflow, Position, Scroll, StateRules,
+    Transform as TransformTable, Visual, generates_box,
+};
+use nve_tables::transform::Transform2D;
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
-use super::{LaidOutScene, ResolvedOverlay, is_overlay_closed, length_to_dim};
+use super::stacking::{
+    ClipScrollIdx, SceneStackingStyleSource, ScopeIdx, ScopeKind, StackingPlan,
+};
+use super::{LaidOutScene, length_to_dim};
 
-/// Result of hit-testing one subtree.
+const MAX_INLINE_CLIP_CHAIN: usize = 64;
+const MAX_INLINE_HIT_DEPTH: usize = 64;
+
 #[derive(Clone, Copy)]
-struct Hit {
-    /// Deepest accepting node under the point.
-    target: Option<NodeId>,
-    /// The point lies on a visible box of this subtree, so the hit bubbles to this node.
-    covered: bool,
+struct HitFrame {
+    scope_idx: ScopeIdx,
+    cursor: u32,
+    stop_at: u32,
+    entry_clip: ClipScrollIdx,
+    entry_offset: (f32, f32),
+    scope_point: (f32, f32),
+    own_offset: Option<(f32, f32)>,
+    depth: u16,
 }
 
-const MISS: Hit = Hit {
-    target: None,
-    covered: false,
+const EMPTY_HIT_FRAME: HitFrame = HitFrame {
+    scope_idx: ScopeIdx::NONE,
+    cursor: 0,
+    stop_at: 0,
+    entry_clip: ClipScrollIdx::NONE,
+    entry_offset: (0.0, 0.0),
+    scope_point: (0.0, 0.0),
+    own_offset: None,
+    depth: 0,
 };
+
+struct HitStack {
+    inline: [HitFrame; MAX_INLINE_HIT_DEPTH],
+    len: usize,
+    overflow: Vec<HitFrame>,
+}
+
+impl HitStack {
+    #[inline]
+    fn new() -> Self {
+        Self { inline: [EMPTY_HIT_FRAME; MAX_INLINE_HIT_DEPTH], len: 0, overflow: Vec::new() }
+    }
+    #[inline]
+    fn push(&mut self, f: HitFrame) {
+        if self.len < MAX_INLINE_HIT_DEPTH { self.inline[self.len] = f; } else { self.overflow.push(f); }
+        self.len += 1;
+    }
+    #[inline]
+    fn top_mut(&mut self) -> Option<&mut HitFrame> {
+        if self.len == 0 { None } else if self.len <= MAX_INLINE_HIT_DEPTH { Some(&mut self.inline[self.len - 1]) } else { self.overflow.last_mut() }
+    }
+    #[inline]
+    fn pop(&mut self) -> Option<HitFrame> {
+        if self.len == 0 { return None; }
+        self.len -= 1;
+        if self.len < MAX_INLINE_HIT_DEPTH { Some(self.inline[self.len]) } else { self.overflow.pop() }
+    }
+}
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Nearest ancestor of `id` that generates a box (skips `display: contents` ancestors).
@@ -52,7 +98,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.sticky_delta_of_box(store, id)
     }
 
-    fn sticky_delta_of_box(&self, store: &NodeStore, id: NodeId) -> (f32, f32) {
+    pub(crate) fn sticky_delta_of_box(&self, store: &NodeStore, id: NodeId) -> (f32, f32) {
         let Some(l) = store.try_row::<NveLayout>(id) else {
             return (0.0, 0.0);
         };
@@ -114,13 +160,26 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         )
     }
 
-    /// Reads the `Transform2D` of `id` from `NodeStore`'s `Transform` table, if attached and `id`
-    /// generates a box.
+    /// Reads the `Transform2D` of `id` from `NodeStore`'s `Transform` table (including active
+    /// `StateRules` overrides), if `id` generates a box.
     pub fn effective_transform(&self, store: &NodeStore, id: NodeId) -> Option<Transform2D> {
         if !generates_box(store, id) {
             return None;
         }
-        Self::transform_of_box(store, id)
+        let mut base = Self::transform_of_box(store, id);
+        let state = self.interaction.state(id);
+        if !state.is_empty()
+            && let Some(inter) = store.try_row::<Interaction>(id)
+            && !inter.state_rules().is_none()
+            && let Some(rules) = store.resource::<StateRules>(inter.state_rules())
+        {
+            visit_state_rules_in_cascade(rules, state, |pv| {
+                if let Some(tf) = transform_from_patch_view(pv) {
+                    base = (!tf.is_identity()).then_some(tf);
+                }
+            });
+        }
+        base
     }
 
     fn transform_of_box(store: &NodeStore, id: NodeId) -> Option<Transform2D> {
@@ -152,12 +211,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         store.has::<Scroll>(id)
     }
 
-    /// Hit-tests `(x, y)` in reverse paint order for the deepest node subscribing to events.
+    /// Hit-tests `(x, y)` in reverse CSS 2.1 Appendix E paint order for the deepest node
+    /// subscribing to events.
     pub fn hit_test(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
         self.hit_test_where(store, x, y, |id| Self::is_event_target(store, id))
     }
 
-    /// Hit-tests `(x, y)` in reverse paint order for the deepest scroll container (`Scroll` row).
+    /// Hit-tests `(x, y)` in reverse CSS 2.1 Appendix E paint order for the deepest scroll
+    /// container (`Scroll` row).
     pub fn hit_test_scroll_container(
         &self,
         store: &NodeStore,
@@ -167,7 +228,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.hit_test_where(store, x, y, |id| Self::is_scroll_container(store, id))
     }
 
-    /// Hit-tests `(x, y)` in reverse paint order for the deepest node `accepts` admits.
+    /// Hit-tests `(x, y)` in reverse CSS 2.1 Appendix E paint order for the deepest node
+    /// `accepts` admits.
     pub fn hit_test_where(
         &self,
         store: &NodeStore,
@@ -178,8 +240,43 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.hit_test_where_with_transform(store, x, y, |_, base| base, accepts)
     }
 
-    /// Hit-tests `(x, y)` allowing backends (such as `SkiaBackend`'s `MotionDriver`) to supply an
-    /// animated `Transform2D` override per node while sharing the zero-alloc walk.
+    /// Hit-tests `(x, y)` using a caller-supplied pre-built [`StackingPlan`] (such as
+    /// `SkiaBackend`'s retained `CompositorScene::stacking`), guaranteeing exact 1:1 paint/hit
+    /// parity at O(1) zero rebuild cost and 0 heap allocations.
+    pub fn hit_test_with_plan(
+        &self,
+        store: &NodeStore,
+        plan: &StackingPlan,
+        x: f32,
+        y: f32,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        accepts: impl Fn(NodeId) -> bool,
+    ) -> Option<NodeId> {
+        let walk = PlanHitWalk {
+            scene: self,
+            store,
+            plan,
+            resolve_transform,
+        };
+
+        // 1. Open top-layer overlays in reverse paint order (topmost first).
+        for tl in plan.top_layers.iter().rev() {
+            if let Some(hit_box) = walk.walk_scope(tl.scope, (x, y)) {
+                return bubble_dom_ancestors(store, hit_box, Some(tl.node_id), &accepts);
+            }
+            if tl.is_modal || tl.has_backdrop_scrim {
+                return None;
+            }
+        }
+
+        // 2. Document root tree.
+        let root_scope = plan.root?;
+        let hit_box = walk.walk_scope(root_scope, (x, y))?;
+        bubble_dom_ancestors(store, hit_box, None, &accepts)
+    }
+
+    /// Hit-tests `(x, y)` allowing backends to supply an animated `Transform2D` override per node
+    /// while reusing the cached zero-alloc [`StackingPlan`].
     pub fn hit_test_where_with_transform(
         &self,
         store: &NodeStore,
@@ -188,296 +285,269 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
-        let mut walk = HitWalk {
-            scene: self,
-            store,
-            resolve_transform,
-            accepts,
-            scratch: self.hit_scratch.take(),
-        };
-        let mut target = None;
-        let mut blocked_by_top_layer = false;
-        // 1. Test open top-layer overlays in reverse paint order (topmost first).
-        for ro in self.overlays.open_overlays().iter().rev() {
-            let base = self.layout.layout_of(ro.node).unwrap_or_default();
-            let overlay_offset = (ro.origin_x - base.x, ro.origin_y - base.y);
-            let hit = walk.walk_overlay_root(*ro, (x, y), overlay_offset);
-            if hit.target.is_some() {
-                target = hit.target;
-                blocked_by_top_layer = true;
-                break;
-            }
-            if hit.covered || ro.is_modal || ro.has_backdrop_scrim {
-                blocked_by_top_layer = true;
-                break;
-            }
+        let key = (
+            store.instance_id(),
+            store.commit_epoch(),
+            self.interaction_epoch,
+            self.overlays.generation(),
+        );
+        let mut plan = self.stacking_cache.take();
+        if self.stacking_cache_key.get() != key || plan.is_empty() {
+            let style = SceneStackingStyleSource {
+                interaction: &self.interaction,
+                resolve_transform: &resolve_transform,
+            };
+            plan.build(store, self.overlays.open_overlays(), &style);
+            self.stacking_cache_key.set(key);
         }
-        // 2. Normal document tree (skipping `Overlay` roots).
-        if !blocked_by_top_layer {
-            target = walk
-                .walk(NodeId::ROOT, (x, y), (0.0, 0.0), false, 0, None)
-                .target;
-        }
-        debug_assert!(walk.scratch.is_empty(), "every level truncates its keys");
-        self.hit_scratch.set(walk.scratch);
-        target
+        let result = self.hit_test_with_plan(store, &plan, x, y, resolve_transform, accepts);
+        self.stacking_cache.set(plan);
+        result
     }
 }
 
+/// Walks DOM ancestors from `hit_box` up to `stop_inclusive` (or `NodeId::ROOT` when `None`),
+/// returning the first node accepted by `accepts` (`display: contents` wrappers are included!).
 #[inline]
-fn paint_z(store: &NodeStore, id: NodeId) -> i32 {
-    match store.try_row::<Visual>(id).map_or(0, |v| v.z_index()) {
-        0 => 0,
-        z if generates_box(store, id) => z,
-        _ => 0,
-    }
-}
-
-fn single_z_level(store: &NodeStore, children: &[NodeId]) -> bool {
-    match children {
-        [] | [_] => true,
-        [first, rest @ ..] => {
-            let z = paint_z(store, *first);
-            rest.iter().all(|&c| paint_z(store, c) == z)
+fn bubble_dom_ancestors(
+    store: &NodeStore,
+    hit_box: NodeId,
+    stop_inclusive: Option<NodeId>,
+    accepts: &impl Fn(NodeId) -> bool,
+) -> Option<NodeId> {
+    let mut cur = Some(hit_box);
+    for _ in 0..=MAX_TREE_DEPTH {
+        let id = cur?;
+        if accepts(id) {
+            return Some(id);
         }
+        if stop_inclusive == Some(id) {
+            return None;
+        }
+        cur = store.parent(id).filter(|&p| p != id);
     }
+    None
 }
 
-const STACK_SORT_LEN: usize = 64;
-
-fn fill_z_keys(store: &NodeStore, children: &[NodeId], keys: &mut [(i32, u32)]) {
-    for (i, (key, &c)) in keys.iter_mut().zip(children).enumerate() {
-        *key = (paint_z(store, c), i as u32);
-    }
-    keys.sort_unstable();
-}
-
-struct HitWalk<'a, L: StoreLayoutEngine, T, F> {
+struct PlanHitWalk<'a, L: StoreLayoutEngine, T> {
     scene: &'a LaidOutScene<L>,
     store: &'a NodeStore,
+    plan: &'a StackingPlan,
     resolve_transform: T,
-    accepts: F,
-    scratch: Vec<(i32, u32)>,
 }
 
-struct EnteredNode {
-    child_point: (f32, f32),
-    child_offset: (f32, f32),
-    inside: bool,
-    hidden: bool,
-}
-
-impl<
-    'a,
-    L: StoreLayoutEngine,
-    T: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
-    F: Fn(NodeId) -> bool,
-> HitWalk<'a, L, T, F>
+impl<L: StoreLayoutEngine, T: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>>
+    PlanHitWalk<'_, L, T>
 {
-    fn walk_children(
-        &mut self,
-        children: &'a [NodeId],
-        point: (f32, f32),
-        offset: (f32, f32),
-        hidden: bool,
-        depth: usize,
-    ) -> Option<Hit> {
-        if single_z_level(self.store, children) {
-            return children
-                .iter()
-                .rev()
-                .find_map(|&cid| self.child_hit(cid, point, offset, hidden, depth));
-        }
-        if children.len() <= STACK_SORT_LEN {
-            self.walk_sorted_on_stack(children, point, offset, hidden, depth)
-        } else {
-            self.walk_sorted_in_scratch(children, point, offset, hidden, depth)
-        }
-    }
-
-    fn child_hit(
-        &mut self,
-        cid: NodeId,
-        point: (f32, f32),
-        offset: (f32, f32),
-        hidden: bool,
-        depth: usize,
-    ) -> Option<Hit> {
-        let hit = self.walk(cid, point, offset, hidden, depth, None);
-        (hit.target.is_some() || hit.covered).then_some(hit)
-    }
-
-    #[inline(never)]
-    fn walk_sorted_on_stack(
-        &mut self,
-        children: &'a [NodeId],
-        point: (f32, f32),
-        offset: (f32, f32),
-        hidden: bool,
-        depth: usize,
-    ) -> Option<Hit> {
-        let mut buf = [(0, 0); STACK_SORT_LEN];
-        let keys = &mut buf[..children.len()];
-        fill_z_keys(self.store, children, keys);
-        keys.iter()
-            .rev()
-            .find_map(|&(_, i)| self.child_hit(children[i as usize], point, offset, hidden, depth))
-    }
-
-    #[inline(never)]
-    fn walk_sorted_in_scratch(
-        &mut self,
-        children: &'a [NodeId],
-        point: (f32, f32),
-        offset: (f32, f32),
-        hidden: bool,
-        depth: usize,
-    ) -> Option<Hit> {
-        let start = self.scratch.len();
-        let end = start + children.len();
-        self.scratch.resize(end, (0, 0));
-        fill_z_keys(self.store, children, &mut self.scratch[start..]);
-        let mut found = None;
-        for k in (start..end).rev() {
-            let cid = children[self.scratch[k].1 as usize];
-            found = self.child_hit(cid, point, offset, hidden, depth);
-            if found.is_some() {
-                break;
-            }
-        }
-        self.scratch.truncate(start);
-        found
-    }
-
-    #[inline(never)]
-    fn enter_node(
-        &self,
-        id: NodeId,
-        point: (f32, f32),
-        offset: (f32, f32),
-        inherited_hidden: bool,
-        active_overlay: Option<ResolvedOverlay>,
-    ) -> Option<EnteredNode> {
-        let (store, scene) = (self.store, self.scene);
-        if !store.is_live(id) || is_node_display_none(store, id) {
-            return None;
-        }
-        // Skip overlay roots during normal walk and nested overlay roots when walking an outer
-        // overlay (nested open overlays are already hit-tested above the outer overlay).
-        if active_overlay.is_none() && store.has::<Overlay>(id) {
-            return None;
-        }
-        if active_overlay.is_some() && is_overlay_closed(store, id) {
-            return None;
-        }
-        let visual = store.try_row::<Visual>(id);
-        let hidden = visual
-            .as_ref()
-            .map_or(inherited_hidden, |v| v.visibility().resolve(inherited_hidden));
-        if !generates_box(store, id) {
-            return Some(EnteredNode {
-                child_point: point,
-                child_offset: offset,
-                inside: false,
-                hidden,
-            });
-        }
-        let mut rect = scene.layout.layout_of(id)?;
-        let (stx, sty) = if let Some(ro) = active_overlay {
+    #[inline]
+    fn box_rect_and_delta(&self, id: NodeId, is_top_layer: bool, is_sticky: bool) -> Option<(LayoutRect, (f32, f32))> {
+        let mut rect = self.scene.layout.layout_of(id)?;
+        if is_top_layer && let Some(ro) = self.scene.overlays.get(id) {
+            let delta = (ro.origin_x - rect.x, ro.origin_y - rect.y);
             rect.width = ro.width;
             rect.height = ro.height;
-            (0.0, 0.0)
+            return Some((rect, delta));
+        }
+        let delta = if is_sticky {
+            self.scene.sticky_delta_of_box(self.store, id)
         } else {
-            scene.sticky_delta_of_box(store, id)
+            (0.0, 0.0)
         };
-        let r_x = rect.x + offset.0 + stx;
-        let r_y = rect.y + offset.1 + sty;
-        let base_tf = LaidOutScene::<L>::transform_of_box(store, id);
-        let effective_tf = (self.resolve_transform)(id, base_tf);
-        let (px, py) = match effective_tf {
-            Some(tf) if !tf.is_identity() => tf.inverse_map_surface_point(
-                point.0,
-                point.1,
-                r_x,
-                r_y,
-                rect.width,
-                rect.height,
-            )?,
-            _ => point,
+        Some((rect, delta))
+    }
+
+    /// Verifies every clip node on `(verified_clip -> target_clip]` against `point` and accumulates
+    /// all sticky/top-layer/scroll offsets along the chain. Zero heap allocations up to depth 64.
+    fn eval_clip_chain(
+        &self,
+        verified_clip: ClipScrollIdx,
+        verified_offset: (f32, f32),
+        target_clip: ClipScrollIdx,
+        point: (f32, f32),
+    ) -> Option<(f32, f32)> {
+        if target_clip == verified_clip {
+            return Some(verified_offset);
+        }
+        // Collect chain from `target_clip` back to `verified_clip` (or `NONE` if `target_clip`
+        // does not descend from `verified_clip`).
+        let mut stack_buf = [ClipScrollIdx::NONE; MAX_INLINE_CLIP_CHAIN];
+        let mut len = 0usize;
+        let mut overflow: Option<Vec<ClipScrollIdx>> = None;
+        let mut cur = target_clip;
+        let mut reached_verified = cur == verified_clip;
+        while cur.is_some() && !reached_verified {
+            if len < MAX_INLINE_CLIP_CHAIN {
+                stack_buf[len] = cur;
+                len += 1;
+            } else {
+                let v = overflow.get_or_insert_with(|| stack_buf.to_vec());
+                v.push(cur);
+            }
+            cur = self.plan.clips[cur.index()].parent;
+            if cur == verified_clip {
+                reached_verified = true;
+            }
+        }
+
+        let mut offset = if reached_verified {
+            verified_offset
+        } else {
+            (0.0, 0.0)
         };
-        let inside = rect.width > 0.0
+
+        let chain: &[ClipScrollIdx] = match overflow.as_deref() {
+            Some(v) => v,
+            None => &stack_buf[..len],
+        };
+        for &cs_idx in chain.iter().rev() {
+            let cs = self.plan.clips[cs_idx.index()];
+            let (rect, delta) =
+                self.box_rect_and_delta(cs.owner, cs.is_top_layer(), cs.is_sticky())?;
+            let wx = rect.x + offset.0 + delta.0;
+            let wy = rect.y + offset.1 + delta.1;
+            if cs.clips()
+                && cs.owner != NodeId::ROOT
+                && (rect.width <= 0.0
+                    || rect.height <= 0.0
+                    || point.0 < wx
+                    || point.0 > wx + rect.width
+                    || point.1 < wy
+                    || point.1 > wy + rect.height)
+            {
+                return None;
+            }
+            let (sx, sy) = if cs.has_scroll() {
+                self.scene.scroll.visual_shift(self.store, cs.owner)
+            } else {
+                (0.0, 0.0)
+            };
+            offset = (offset.0 + delta.0 - sx, offset.1 + delta.1 - sy);
+        }
+        Some(offset)
+    }
+
+    #[inline]
+    fn point_in_node_box(
+        &self,
+        id: NodeId,
+        is_top_layer: bool,
+        is_sticky: bool,
+        point: (f32, f32),
+        offset: (f32, f32),
+    ) -> bool {
+        let Some((rect, delta)) = self.box_rect_and_delta(id, is_top_layer, is_sticky) else {
+            return false;
+        };
+        let wx = rect.x + offset.0 + delta.0;
+        let wy = rect.y + offset.1 + delta.1;
+        rect.width > 0.0
             && rect.height > 0.0
-            && px >= r_x
-            && px <= r_x + rect.width
-            && py >= r_y
-            && py <= r_y + rect.height;
-        let clips = store.has::<Scroll>(id) || visual.as_ref().is_some_and(visual_clips_overflow);
-        if !inside && id != NodeId::ROOT && clips {
+            && point.0 >= wx
+            && point.0 <= wx + rect.width
+            && point.1 >= wy
+            && point.1 <= wy + rect.height
+    }
+
+    fn make_frame(
+        &self,
+        scope_idx: ScopeIdx,
+        point: (f32, f32),
+        verified_clip: ClipScrollIdx,
+        verified_offset: (f32, f32),
+        depth: u16,
+    ) -> Option<HitFrame> {
+        if depth as usize > MAX_TREE_DEPTH {
             return None;
         }
-        let (sx, sy) = scene.scroll.visual_shift(store, id);
-        let child_offset = (offset.0 + stx - sx, offset.1 + sty - sy);
-        Some(EnteredNode {
-            child_point: (px, py),
-            child_offset,
-            inside,
-            hidden,
+        let scope = *self.plan.scopes.get(scope_idx.index())?;
+        let entry_clip = scope.min_descendant_clip;
+        let entry_offset = self.eval_clip_chain(verified_clip, verified_offset, entry_clip, point)?;
+        let (scope_point, own_offset) = if scope.has_transform {
+            let (rect, delta) =
+                self.box_rect_and_delta(scope.node_id, scope.is_top_layer(), scope.is_sticky())?;
+            let wx = rect.x + entry_offset.0 + delta.0;
+            let wy = rect.y + entry_offset.1 + delta.1;
+            let eff_tf = (self.resolve_transform)(
+                scope.node_id,
+                self.scene.effective_transform(self.store, scope.node_id),
+            );
+            let mapped = match eff_tf {
+                Some(tf) if !tf.is_identity() => tf.inverse_map_surface_point(
+                    point.0, point.1, wx, wy, rect.width, rect.height,
+                )?,
+                _ => point,
+            };
+            (mapped, Some(entry_offset))
+        } else {
+            (point, (scope.clip_scroll == entry_clip).then_some(entry_offset))
+        };
+        let items_start = scope.items_start;
+        let items_len = scope.items_len.get();
+        let neg_end = scope.neg_end.min(items_len);
+        let stop_at = if scope.kind == ScopeKind::RealStackingContext {
+            items_start
+        } else {
+            items_start + neg_end
+        };
+        Some(HitFrame {
+            scope_idx,
+            cursor: items_start + items_len,
+            stop_at,
+            entry_clip,
+            entry_offset,
+            scope_point,
+            own_offset,
+            depth,
         })
     }
 
-    fn walk_overlay_root(
-        &mut self,
-        ro: ResolvedOverlay,
-        point: (f32, f32),
-        overlay_offset: (f32, f32),
-    ) -> Hit {
-        self.walk(ro.node, point, overlay_offset, false, 0, Some(ro))
-    }
-
-    fn walk(
-        &mut self,
-        id: NodeId,
-        point: (f32, f32),
-        offset: (f32, f32),
-        inherited_hidden: bool,
-        depth: usize,
-        active_overlay: Option<ResolvedOverlay>,
-    ) -> Hit {
-        if depth > MAX_TREE_DEPTH {
-            return MISS;
+    fn walk_scope(&self, start_scope: ScopeIdx, start_point: (f32, f32)) -> Option<NodeId> {
+        let root_frame =
+            self.make_frame(start_scope, start_point, ClipScrollIdx::NONE, (0.0, 0.0), 0)?;
+        let mut stack = HitStack::new();
+        stack.push(root_frame);
+        while let Some(top) = stack.top_mut() {
+            if top.cursor > top.stop_at {
+                top.cursor -= 1;
+                let item = self.plan.ordered_items[top.cursor as usize];
+                let (pt, ec, eo, nd) =
+                    (top.scope_point, top.entry_clip, top.entry_offset, top.depth.saturating_add(1));
+                if item.child_scope.is_some() {
+                    if let Some(cf) = self.make_frame(item.child_scope, pt, ec, eo, nd) {
+                        stack.push(cf);
+                    }
+                } else if !item.hidden
+                    && let Some(offset) = self.eval_clip_chain(ec, eo, item.clip_scroll, pt)
+                    && self.point_in_node_box(item.node_id, false, false, pt, offset)
+                {
+                    return Some(item.node_id);
+                }
+            } else if let Some(done) = stack.pop() {
+                let scope = self.plan.scopes[done.scope_idx.index()];
+                if !scope.hidden {
+                    let own_off = done.own_offset.or_else(|| {
+                        self.eval_clip_chain(done.entry_clip, done.entry_offset, scope.clip_scroll, done.scope_point)
+                    });
+                    if let Some(off) = own_off
+                        && self.point_in_node_box(
+                            scope.node_id, scope.is_top_layer(), scope.is_sticky(), done.scope_point, off,
+                        )
+                    {
+                        return Some(scope.node_id);
+                    }
+                }
+            }
         }
-        let Some(entered) =
-            self.enter_node(id, point, offset, inherited_hidden, active_overlay)
-        else {
-            return MISS;
-        };
-
-        let mut covered = entered.inside && !entered.hidden;
-        let children = self.store.children(id);
-        match self.walk_children(
-            children,
-            entered.child_point,
-            entered.child_offset,
-            entered.hidden,
-            depth + 1,
-        ) {
-            Some(hit) if hit.target.is_some() => return hit,
-            Some(_) => covered = true,
-            None => {}
-        }
-        Hit {
-            target: (covered && (self.accepts)(id)).then_some(id),
-            covered,
-        }
+        None
     }
 }
 
 #[cfg(test)]
 mod tests {
     use nve_abi::InteractionEvent;
-    use nve_tables::tables::{EventSet, Interaction, Layout, Scroll};
     use nve_engine::Viewport;
     use nve_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nve_tables::tables::{EventSet, Interaction, Layout, Scroll};
 
     use crate::{LaidOutScene, TaffyStoreLayout};
 

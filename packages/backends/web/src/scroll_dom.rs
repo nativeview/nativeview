@@ -3,7 +3,7 @@
 
 use nve_abi::ScrollEvent;
 use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{Scroll, Transform, Visual};
+use nve_tables::tables::{is_translucent_opacity, Isolation, Scroll, Transform, Visual};
 use wasm_bindgen::JsCast;
 
 use crate::WebBackend;
@@ -12,7 +12,11 @@ impl WebBackend {
     #[inline]
     pub(crate) fn clear_scroll_seq(&mut self, id: NodeId) {
         let idx = id.index();
-        if idx < self.last_requested_scroll_seq.len() {
+        if self
+            .last_requested_scroll_seq
+            .get(idx)
+            .is_some_and(|&(nid, _)| nid == id)
+        {
             self.last_requested_scroll_seq[idx] = (NodeId::NULL, 0);
         }
         self.programmatic_scroll_guard.borrow_mut().remove(&id);
@@ -34,7 +38,11 @@ impl WebBackend {
         let seq = sc.requested_scroll_seq();
         let idx = id.index();
         if seq == 0 {
-            if idx < self.last_requested_scroll_seq.len() {
+            if self
+                .last_requested_scroll_seq
+                .get(idx)
+                .is_some_and(|&(nid, _)| nid == id)
+            {
                 self.last_requested_scroll_seq[idx] = (NodeId::NULL, 0);
             }
             return;
@@ -107,21 +115,27 @@ pub(crate) fn apply_compositor_properties_live(
         return;
     };
     if let Some(v) = store.try_row::<Visual>(id) {
-        if (v.opacity() - 1.0).abs() > 1e-4 {
+        if is_translucent_opacity(v.opacity()) {
             let mut buf = String::with_capacity(8);
             crate::css::write_compact_num(v.opacity().clamp(0.0, 1.0), &mut buf);
             let _ = style.set_property("opacity", &buf);
         } else {
             let _ = style.remove_property("opacity");
         }
-        if v.z_index() != 0 {
-            let _ = style.set_property("z-index", &v.z_index().to_string());
+        if let Some(z) = v.z_index() {
+            let _ = style.set_property("z-index", &z.to_string());
         } else {
             let _ = style.remove_property("z-index");
+        }
+        if v.isolation() == Isolation::Isolate {
+            let _ = style.set_property("isolation", "isolate");
+        } else {
+            let _ = style.remove_property("isolation");
         }
     } else {
         let _ = style.remove_property("opacity");
         let _ = style.remove_property("z-index");
+        let _ = style.remove_property("isolation");
     }
 
     if let Some(tf) = store.try_row::<Transform>(id) {

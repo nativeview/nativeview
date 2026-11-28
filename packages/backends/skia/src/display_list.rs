@@ -1,6 +1,5 @@
-//! Shared geometry, clipping, scrollbar thumb, typography inheritance, and `display: none`
-//! helpers for [`crate::CompositorScene`] (plus the `#[cfg(test)]` ground-truth [`emit_node_into`]
-//! reference oracle).
+//! Shared geometry, clipping, scrollbar thumb, typography inheritance, and `display: none` /
+//! `display: contents` helpers for [`crate::CompositorScene`] and the test display-list oracle.
 
 use nve_abi::{ColorRgba, NodeId};
 use nve_backend_headless::HeadlessBackend;
@@ -8,45 +7,19 @@ use nve_engine::LayoutRect;
 use nve_layout::StoreLayoutEngine;
 use nve_store::{NodeStore, ResolvedRow, ResourceId, Rgba};
 use nve_tables::snapshots::VisualSnapshot;
-#[cfg(test)]
 use nve_tables::tables::{
-    BackgroundFillRes, BoxShadows, Image, ImageSrc, ImageSrcView, Overlay, TextContent, TextInput,
-};
-use nve_tables::tables::{
-    is_hidden_text_input, Display, Layout, Overflow, Scroll, TextAlign, Typography, Visual,
+    generates_box, is_hidden_text_input, Display, Layout, Overflow, Scroll, TextAlign, Typography,
+    Visual,
 };
 
 use crate::frame_hook::SkiaFrameHooks;
-#[cfg(test)]
-use crate::image_cache::ImageCache;
 use crate::retained::ResolvedChunkText;
-#[cfg(test)]
-use crate::scroll::compute_scroll_content_size;
-#[cfg(test)]
-use crate::table_system::SkiaTableRegistry;
-#[cfg(test)]
-use crate::text::CosmicTextEngine;
 use crate::text_cache::normalize_text_align;
-#[cfg(test)]
-use crate::text_input::emit_text_input_ops;
-#[cfg(test)]
-use crate::{PaintOp, TextFocusState};
 use crate::{MAX_HIT_TEST_DEPTH, SCROLLBAR_THUMB_COLOR};
 
 const SCROLLBAR_THICKNESS: f32 = 6.0;
 const SCROLLBAR_MARGIN: f32 = 3.0;
 const SCROLLBAR_MIN_THUMB: f32 = 20.0;
-
-#[cfg(test)]
-#[inline]
-pub(crate) fn offset_rect(rect: LayoutRect, offset: (f32, f32)) -> LayoutRect {
-    LayoutRect {
-        x: rect.x + offset.0,
-        y: rect.y + offset.1,
-        width: rect.width,
-        height: rect.height,
-    }
-}
 
 #[inline]
 pub(crate) fn intersect_rects(a: LayoutRect, b: LayoutRect) -> Option<LayoutRect> {
@@ -77,6 +50,9 @@ pub(crate) fn intersects_clip(clip: LayoutRect, r: LayoutRect, pad: f32) -> bool
 
 #[inline]
 pub(crate) fn should_clip_children(store: &NodeStore, id: NodeId) -> bool {
+    if !generates_box(store, id) {
+        return false;
+    }
     if store.has::<Scroll>(id) {
         return true;
     }
@@ -307,314 +283,5 @@ pub(crate) fn resolve_node_text_style<L: StoreLayoutEngine>(
         } else {
             typo.font_size()
         },
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_node_into<L: StoreLayoutEngine>(
-    store: &NodeStore,
-    layout_tree: &HeadlessBackend<L>,
-    focus: &TextFocusState,
-    frame_hooks: &SkiaFrameHooks,
-    table_registry: &SkiaTableRegistry,
-    plugin_epochs: &[u64],
-    base_plugin_epoch: u64,
-    scale_factor: f32,
-    text_engine: &CosmicTextEngine,
-    clip_bounds: LayoutRect,
-    offset: (f32, f32),
-    in_transform: bool,
-    inherited_hidden: bool,
-    parent_text: Option<ResolvedChunkText>,
-    sort_scratch: &mut Vec<NodeId>,
-    ops: &mut Vec<PaintOp>,
-    active_overlay: Option<nve_layout::ResolvedOverlay>,
-    id: NodeId,
-) {
-    if is_node_display_none_effective(store, layout_tree, id)
-        || (active_overlay.is_none() && store.has::<Overlay>(id))
-        || (active_overlay.is_some() && nve_layout::is_overlay_closed(store, id))
-    {
-        return;
-    }
-    let effective_hidden = store
-        .try_row::<Visual>(id)
-        .map_or(inherited_hidden, |v| v.visibility().resolve(inherited_hidden));
-
-    let Some(mut base_rect) = layout_tree.layout_of(id) else {
-        return;
-    };
-    let (stx, sty) = if let Some(ro) = active_overlay {
-        base_rect.width = ro.width;
-        base_rect.height = ro.height;
-        (ro.origin_x - base_rect.x, ro.origin_y - base_rect.y)
-    } else {
-        layout_tree.compute_sticky_delta(store, id)
-    };
-    let node_offset = (offset.0 + stx, offset.1 + sty);
-    let rect = offset_rect(base_rect, node_offset);
-
-    let mut style = layout_tree.effective_visual(store, id);
-    frame_hooks.apply_visual(id, &mut style);
-    if style.opacity <= 0.001 {
-        return;
-    }
-
-    let effective_tf =
-        frame_hooks.resolve_transform(id, layout_tree.effective_transform(store, id));
-    let has_tf = effective_tf.is_some_and(|t| !t.is_identity());
-    let any_tf = in_transform || has_tf;
-
-    let opacity_op_idx = ops.len();
-    let pushed_opacity = style.opacity < 0.999;
-    if pushed_opacity {
-        ops.push(PaintOp::SaveOpacity(style.opacity));
-    }
-
-    let tf_op_idx = ops.len();
-    if let Some(tf) = effective_tf
-        && has_tf
-    {
-        ops.push(PaintOp::PushTransform {
-            matrix: tf.to_surface_matrix_2d(rect.x, rect.y, rect.width, rect.height),
-        });
-    }
-
-    let radius = style.border_radius.max(0.0);
-    let in_clip = any_tf || intersects_clip(clip_bounds, rect, 1.0);
-
-    let shadow_view = if !effective_hidden
-        && let Some(v) = store.try_row::<Visual>(id)
-        && !v.box_shadows().is_none()
-    {
-        store.resource::<BoxShadows>(v.box_shadows())
-    } else {
-        None
-    };
-
-    // 1. Outer box shadows (behind background)
-    if let Some(shadows) = shadow_view {
-        for sh in shadows.iter().filter(|sh| !sh.inset) {
-            let shadow_bounds = LayoutRect {
-                x: rect.x + sh.offset_x - sh.spread_radius,
-                y: rect.y + sh.offset_y - sh.spread_radius,
-                width: rect.width + sh.spread_radius * 2.0,
-                height: rect.height + sh.spread_radius * 2.0,
-            };
-            if any_tf || intersects_clip(clip_bounds, shadow_bounds, sh.blur_radius * 1.5 + 1.0) {
-                ops.push(PaintOp::DrawShadow {
-                    rect,
-                    radius,
-                    offset_x: sh.offset_x,
-                    offset_y: sh.offset_y,
-                    blur_radius: sh.blur_radius,
-                    spread_radius: sh.spread_radius,
-                    color: ColorRgba::from_u32(sh.color.0),
-                    border_width: 0.0,
-                    inset: false,
-                });
-            }
-        }
-    }
-
-    let resolved_text =
-        resolve_node_text_style(store, layout_tree, frame_hooks, id, &style, parent_text);
-
-    // 2-5. Background, Image, Inset box shadows, Border, Text/TextInput, and Plugins
-    if !effective_hidden && in_clip {
-        let mut painted_gradient = false;
-        if let Some(fill_res) = effective_background_fill_res(store, layout_tree, id)
-            && let Some(fill) = store.resource::<BackgroundFillRes>(fill_res)
-        {
-            ops.push(PaintOp::FillRoundedRectGradient {
-                rect,
-                radius,
-                gradient: fill.to_owned(),
-            });
-            painted_gradient = true;
-        }
-        if !painted_gradient && style.background.a > 0 {
-            ops.push(PaintOp::FillRoundedRect {
-                rect,
-                radius,
-                color: style.background,
-            });
-        }
-
-        if let Some(img) = store.try_row::<Image>(id) {
-            let src_res = img.src();
-            if !src_res.is_none()
-                && let Some(ImageSrcView::Url(url)) = store.resource::<ImageSrc>(src_res)
-                && !url.is_empty()
-            {
-                ops.push(PaintOp::DrawImage {
-                    rect,
-                    radius,
-                    src: url.to_owned(),
-                    fit: img.fit(),
-                    resolved: ImageCache::shared().resolve_cached_handle(url),
-                });
-            }
-        }
-
-        // Inset box shadows (above background/gradient/image, below border/text/children)
-        if let Some(shadows) = shadow_view {
-            for sh in shadows.iter().filter(|sh| sh.inset) {
-                ops.push(PaintOp::DrawShadow {
-                    rect,
-                    radius,
-                    offset_x: sh.offset_x,
-                    offset_y: sh.offset_y,
-                    blur_radius: sh.blur_radius,
-                    spread_radius: sh.spread_radius,
-                    color: ColorRgba::from_u32(sh.color.0),
-                    border_width: style.border_width.max(0.0),
-                    inset: true,
-                });
-            }
-        }
-
-        if style.border_width > 0.0 && style.border_color.a > 0 {
-            ops.push(PaintOp::StrokeRoundedRect {
-                rect,
-                radius,
-                width: style.border_width,
-                color: style.border_color,
-            });
-        }
-
-        if store.has::<TextInput>(id) {
-            emit_text_input_ops(
-                store,
-                id,
-                rect,
-                radius,
-                resolved_text.text_color,
-                resolved_text.font_size,
-                resolved_text.font_weight,
-                scale_factor,
-                focus,
-                text_engine,
-                ops,
-            );
-        } else if let Some(tc) = store.try_row::<TextContent>(id) {
-            let text = tc.text();
-            if !text.is_empty() && resolved_text.font_size > 0.0 && resolved_text.text_color.a > 0 {
-                ops.push(PaintOp::DrawText {
-                    rect,
-                    text: text.to_owned(),
-                    font_size: resolved_text.font_size,
-                    font_weight: resolved_text.font_weight,
-                    text_align: resolved_text.text_align,
-                    color: resolved_text.text_color,
-                });
-            }
-        }
-
-        if table_registry
-            .iter()
-            .iter()
-            .any(|sys| store.has_slot(id, sys.slot()))
-        {
-            let plugin_epoch = plugin_epochs
-                .get(id.index())
-                .copied()
-                .unwrap_or(0)
-                .max(base_plugin_epoch);
-            ops.push(PaintOp::Plugin {
-                node_id: id,
-                rect,
-                inherited_text_color: Rgba(resolved_text.text_color.to_u32()),
-                plugin_epoch,
-            });
-        }
-    }
-
-    // 6. Children (with clip, scroll shift, and z-index sorting)
-    let children = store.children(id);
-    if !children.is_empty() {
-        let clips = should_clip_children(store, id);
-        let next_clip = if clips && !any_tf {
-            intersect_rects(clip_bounds, rect)
-        } else {
-            Some(clip_bounds)
-        };
-        if let Some(child_clip) = next_clip {
-            let clip_op_idx = ops.len();
-            if clips {
-                ops.push(PaintOp::PushClip { rect, radius });
-            }
-
-            let (sx, sy) = layout_tree.scene().visual_scroll_shift(store, id);
-            let child_offset = (node_offset.0 - sx, node_offset.1 - sy);
-
-            let has_z_order = children.len() > 1
-                && children
-                    .iter()
-                    .any(|&cid| store.try_row::<Visual>(cid).is_some_and(|v| v.z_index() != 0));
-            if has_z_order {
-                let start = sort_scratch.len();
-                sort_scratch.extend_from_slice(children);
-                sort_scratch[start..].sort_by_key(|&cid| {
-                    store.try_row::<Visual>(cid).map_or(0, |v| v.z_index())
-                });
-                let end = sort_scratch.len();
-                for i in start..end {
-                    let cid = sort_scratch[i];
-                    emit_node_into(
-                        store, layout_tree, focus, frame_hooks, table_registry, plugin_epochs,
-                        base_plugin_epoch, scale_factor, text_engine, child_clip, child_offset,
-                        any_tf, effective_hidden, Some(resolved_text), sort_scratch, ops, None, cid,
-                    );
-                }
-                sort_scratch.truncate(start);
-            } else {
-                for &cid in children {
-                    emit_node_into(
-                        store, layout_tree, focus, frame_hooks, table_registry, plugin_epochs,
-                        base_plugin_epoch, scale_factor, text_engine, child_clip, child_offset,
-                        any_tf, effective_hidden, Some(resolved_text), sort_scratch, ops, None, cid,
-                    );
-                }
-            }
-
-            if clips {
-                if ops.len() == clip_op_idx + 1 {
-                    ops.pop();
-                } else {
-                    ops.push(PaintOp::PopClip);
-                }
-            }
-        }
-    }
-
-    // 7. Scrollbars for `Scroll` containers
-    if !effective_hidden && in_clip && store.has::<Scroll>(id)
-        && let Some((cw, ch)) = compute_scroll_content_size(store, layout_tree, id)
-    {
-        let (sx, sy) = layout_tree.scene().scroll_offset(id);
-        for_each_scrollbar_thumb(rect, sx, sy, cw, ch, |thumb_rect, thumb_radius, color| {
-            ops.push(PaintOp::FillRoundedRect {
-                rect: thumb_rect,
-                radius: thumb_radius,
-                color,
-            });
-        });
-    }
-
-    if has_tf {
-        if ops.len() == tf_op_idx + 1 {
-            ops.pop();
-        } else {
-            ops.push(PaintOp::PopTransform);
-        }
-    }
-    if pushed_opacity {
-        if ops.len() == opacity_op_idx + 1 {
-            ops.pop();
-        } else {
-            ops.push(PaintOp::Restore);
-        }
     }
 }

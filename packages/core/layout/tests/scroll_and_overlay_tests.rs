@@ -243,13 +243,40 @@ fn scroll_seq_handles_wrap_reset_single_axis_and_recycled_generation() {
     // 3. Single-axis (Some(75.0), None) MUST preserve existing Y=180.0!
     assert_eq!(scene.scroll_offset(scroller), (75.0, 180.0));
 
-    // 4. Recycled NodeId slot (same index, bumped generation) with seq == 1 MUST trigger!
-    // Commit removal first so `NodeStore` returns `old_idx` to its free-list (without forwarding
-    // `rm_changes` to `scene.scroll`, proving `SeqSlot` rejects stale generations at `old_idx`).
-    let old_idx = scroller.index();
+    // 4. Recycled NodeId slot (same index, bumped generation) where the prior generation had a
+    //    (0.0, 0.0) offset (absent from `offsets`, so `offsets.retain` does NOT clear its `SeqSlot`!)
+    //    must STILL report `last_requested_seq(recycled) == 0` BEFORE `reconcile_scroll_offsets`
+    //    and trigger seq == 1 cleanly.
+    let zero_scroller = {
+        let mut tx = store.tx();
+        let zsc = tx.create();
+        let zchild = tx.create();
+        tx.edit::<Layout>(zsc)
+            .width(Length::points(100.0))
+            .height(Length::points(100.0));
+        tx.edit::<Scroll>(zsc)
+            .requested_scroll_y(Some(0.0))
+            .requested_scroll_seq(1);
+        tx.edit::<Layout>(zchild)
+            .flex_shrink(0.0)
+            .width(Length::points(200.0))
+            .height(Length::points(400.0));
+        tx.set_children(zsc, &[zchild]);
+        tx.set_children(NodeId::ROOT, &[scroller, zsc]);
+        tx.commit_into(&mut changes);
+        zsc
+    };
+    scene.commit(&store, &changes);
+    let _ = scene.reconcile_scroll_offsets(&store);
+    assert!(!scene.scroll_offsets().contains(zero_scroller));
+    assert_eq!(scene.scroll_offsets().last_requested_seq(zero_scroller), 1);
+
+    // Commit removal WITHOUT forwarding removal to `scene`, so `SeqSlot` at `old_idx` still holds
+    // `(zero_scroller, 1)` when `old_idx` is recycled with a bumped generation.
+    let old_idx = zero_scroller.index();
     {
         let mut tx = store.tx();
-        tx.remove(scroller);
+        tx.remove(zero_scroller);
         tx.commit_into(&mut changes);
     }
     let recycled = {
@@ -268,15 +295,24 @@ fn scroll_seq_handles_wrap_reset_single_axis_and_recycled_generation() {
             .width(Length::points(200.0))
             .height(Length::points(400.0));
         tx.set_children(next, &[child2]);
-        tx.set_children(NodeId::ROOT, &[next]);
+        tx.set_children(NodeId::ROOT, &[scroller, next]);
         tx.commit_into(&mut changes);
         next
     };
     assert_eq!(recycled.index(), old_idx, "expected recycled NodeId index");
-    assert_ne!(recycled, scroller);
+    assert_ne!(recycled, zero_scroller);
+    // CRITICAL P1-4 assertion: BEFORE reconcile_scroll_offsets runs, generation mismatch MUST return 0.
+    assert_eq!(scene.scroll_offsets().last_requested_seq(recycled), 0);
     scene.commit(&store, &changes);
     assert_eq!(scene.reconcile_scroll_offsets(&store), &[recycled]);
     assert_eq!(scene.scroll_offset(recycled), (0.0, 90.0));
+    assert_eq!(scene.scroll_offsets().last_requested_seq(recycled), 1);
+
+    // 5. P2-2 generation guard: removing stale `zero_scroller` AFTER `recycled` owns `old_idx`
+    //    must NOT wipe `recycled`'s recorded `last_requested_seq`!
+    let mut seq_offsets = scene.scroll_offsets().clone();
+    seq_offsets.remove(zero_scroller);
+    assert_eq!(seq_offsets.last_requested_seq(recycled), 1);
 }
 
 #[test]

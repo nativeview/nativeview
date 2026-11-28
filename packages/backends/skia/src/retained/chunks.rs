@@ -17,6 +17,7 @@ use crate::image_cache::ImageSlotHandle;
 use crate::text::TextAlign;
 
 pub(crate) const CHUNK_LIVE: u16 = 1 << 0;
+pub(crate) const CHUNK_IS_REAL_SC: u16 = 1 << 1;
 
 /// Resolved typography fields cached per chunk for inherited-typography stop-pruning.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -112,7 +113,7 @@ pub enum LocalPaintOp {
     },
 }
 
-/// Per-node retained chunk header (strictly `Copy` POD, zero heap fields).
+/// Per-node retained chunk header (strictly `Copy` POD, <= 64 B single cache line, zero heap fields).
 ///
 /// Parallel transform, clip, and effect nodes live at the same [`ChunkIdx`] in `PropertyTrees`.
 #[derive(Debug, Clone, Copy)]
@@ -123,15 +124,12 @@ pub struct NodeChunkMeta {
     pub shadow_len: u32,
     pub op_start: u32,
     pub op_len: u32,
-    pub children_start: u32,
-    pub children_len: u32,
-    pub z_index: i32,
-    /// DOM child index inside `parent_chunk`, used as the stable tie-breaker for zero-allocation
-    /// in-place z-order sorting (`sort_unstable_by_key((z_index, dom_order))`).
-    pub dom_order: u32,
     pub plugin_epoch: u64,
     pub child_inherit_hash: u64,
     pub resolved_text: ResolvedChunkText,
+    /// Offset within `op_slice` where foreground ops (`TextInput`/`TextContent`/`Plugin`) begin,
+    /// separating CSS 2.1 Appendix E Step 1/3 background/border from Step 7 foreground.
+    pub fg_op_offset: u16,
     pub flags: u16,
 }
 
@@ -144,13 +142,10 @@ impl Default for NodeChunkMeta {
             shadow_len: 0,
             op_start: 0,
             op_len: 0,
-            children_start: 0,
-            children_len: 0,
-            z_index: 0,
-            dom_order: 0,
             plugin_epoch: 0,
             child_inherit_hash: 0,
             resolved_text: ResolvedChunkText::default(),
+            fg_op_offset: 0,
             flags: 0,
         }
     }
@@ -161,20 +156,24 @@ impl NodeChunkMeta {
     pub const fn is_live(&self) -> bool {
         (self.flags & CHUNK_LIVE) != 0
     }
+
+    #[inline]
+    pub const fn is_real_sc(&self) -> bool {
+        (self.flags & CHUNK_IS_REAL_SC) != 0
+    }
 }
 
 const _: () = assert!(std::mem::size_of::<LocalPaintOp>() <= 44);
-const _: () = assert!(std::mem::size_of::<NodeChunkMeta>() <= 80);
+const _: () = assert!(std::mem::size_of::<NodeChunkMeta>() <= 64);
 
-/// Contiguous backing arenas for all retained node-local paint ops, strings, gradients,
-/// self-healing image slot handles, and z-sorted child spans, with amortized dead-space compaction.
+/// Contiguous backing arenas for all retained node-local paint ops, strings, gradients, and
+/// self-healing image slot handles, with amortized dead-space compaction.
 #[derive(Debug, Clone, Default)]
 pub struct ChunkArenas {
     pub ops: Vec<LocalPaintOp>,
     pub str_arena: String,
     pub grad_arena: Vec<Option<BackgroundFill>>,
     pub image_handles: Vec<Cell<Option<ImageSlotHandle>>>,
-    pub ordered_children: Vec<ChunkIdx>,
     pub dead_ops: usize,
     pub dead_str_bytes: usize,
     pub dead_grads: usize,
@@ -189,19 +188,11 @@ impl ChunkArenas {
         self.str_arena.clear();
         self.grad_arena.clear();
         self.image_handles.clear();
-        self.ordered_children.clear();
         self.dead_ops = 0;
         self.dead_str_bytes = 0;
         self.dead_grads = 0;
         self.dead_image_handles = 0;
         self.live_op_count = 0;
-    }
-
-    /// Resets `ordered_children` before a full-tree sync rebuilds every parent's child span,
-    /// keeping `ordered_children.len()` exact with zero dead spans across `LAYOUT` commits.
-    #[inline]
-    pub fn reset_children_arena(&mut self) {
-        self.ordered_children.clear();
     }
 
     #[inline]
@@ -263,11 +254,21 @@ impl ChunkArenas {
         self.ops.get(start..end).unwrap_or(&[])
     }
 
+    /// Step 1 / Step 3 decoration slice (`background`, `image`, `inset shadow`, `border`).
     #[inline]
-    pub fn children_slice(&self, meta: &NodeChunkMeta) -> &[ChunkIdx] {
-        let start = meta.children_start as usize;
-        let end = start.saturating_add(meta.children_len as usize);
-        self.ordered_children.get(start..end).unwrap_or(&[])
+    pub fn op_bg_slice(&self, meta: &NodeChunkMeta) -> &[LocalPaintOp] {
+        let start = meta.op_start as usize;
+        let fg = (meta.fg_op_offset as usize).min(meta.op_len as usize);
+        self.ops.get(start..start.saturating_add(fg)).unwrap_or(&[])
+    }
+
+    /// Step 7 foreground slice (`TextInput`, `TextContent`, `Plugin`).
+    #[inline]
+    pub fn op_fg_slice(&self, meta: &NodeChunkMeta) -> &[LocalPaintOp] {
+        let start = meta.op_start as usize;
+        let fg = (meta.fg_op_offset as usize).min(meta.op_len as usize);
+        let end = start.saturating_add(meta.op_len as usize);
+        self.ops.get(start.saturating_add(fg)..end).unwrap_or(&[])
     }
 
     /// Accounts for the ops, strings, and gradients freed when replacing or deleting a chunk's ops.
@@ -303,6 +304,7 @@ impl ChunkArenas {
         meta.shadow_len = 0;
         meta.op_start = 0;
         meta.op_len = 0;
+        meta.fg_op_offset = 0;
     }
 
     /// Compacts dead spans in-place once dead usage exceeds 50% and a minimum floor, keeping

@@ -166,7 +166,7 @@ fn writer_steady_state_mutations_allocate_nothing() {
         assert_eq!(lay.padding_top(), expected_pad, "item {k} standalone padding");
         let vis = store.try_row::<Visual>(node).expect("visual row");
         assert_eq!(vis.background(), expected_bg, "item {k} typed_style background");
-        assert_eq!(vis.z_index(), expected_z, "item {k} standalone z-index");
+        assert_eq!(vis.z_index(), Some(expected_z), "item {k} standalone z-index");
         assert_eq!(vis.border_color(), TABLE_BORDER[side_pick], "item {k} table_attr border_color");
     }
 

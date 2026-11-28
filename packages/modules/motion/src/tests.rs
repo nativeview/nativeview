@@ -409,7 +409,7 @@ fn premultiplied_color_and_style_props_interpolation() {
         border_radius: 4.0,
         opacity: 0.2,
         font_size: 14.0,
-        z_index: 1,
+        z_index: Some(1),
     };
     let to = StyleProps {
         background: ColorRgba::rgb(200, 100, 50),
@@ -419,14 +419,14 @@ fn premultiplied_color_and_style_props_interpolation() {
         border_radius: 12.0,
         opacity: 1.0,
         font_size: 18.0,
-        z_index: 5,
+        z_index: Some(5),
     };
     let half = lerp_style_props(&from, &to, 0.5);
     assert_eq!(half.background, ColorRgba::rgb(100, 50, 25));
     assert!((half.border_radius - 8.0).abs() < 1e-5);
     assert!((half.opacity - 0.6).abs() < 1e-5);
     assert!((half.border_width - 2.0).abs() < 1e-5);
-    assert_eq!(half.z_index, 5);
+    assert_eq!(half.z_index, Some(5));
 
     let mut partial = from;
     lerp_style_property(&from, &to, TransitionProperty::Opacity, 0.5, &mut partial);

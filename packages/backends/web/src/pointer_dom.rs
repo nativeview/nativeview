@@ -13,7 +13,10 @@ use nve_tables::tables::Interaction;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
-use crate::events::{collect_ancestors, target_to_element, DomListenerGuard};
+use crate::events::{
+    collect_ancestors, find_capture_target_in_chain, resolve_pointerdown_dispatch,
+    target_to_element, DomListenerGuard,
+};
 use crate::events_dom::EventSinks;
 
 #[inline]
@@ -102,41 +105,48 @@ fn attach_pointerdown(
     let capture = Rc::clone(active_capture);
     on_root(root, "pointerdown", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
-        let Some(el) = target_to_element(ev.target()) else { return };
-        let chain = collect_ancestors(&el, &r);
-        let Some(&(target_id, _)) = chain.first() else { return };
+        let existing_cap = capture
+            .borrow()
+            .filter(|&(pid, _)| pid == pe.pointer_id())
+            .map(|(_, id)| id);
+        let chain = target_to_element(ev.target())
+            .map(|el| collect_ancestors(&el, &r))
+            .unwrap_or_default();
 
         let mut captured = false;
-        if pe.button() == 0 && !is_dom_disabled(&el) {
-            let cap_match = {
+        if pe.button() == 0 && !chain.is_empty() {
+            let cap_idx = {
                 let st = sinks.state.borrow();
-                chain.iter().find(|(id, node_el)| {
-                    !is_dom_disabled(node_el)
-                        && (st.has_capture_primary(*id)
-                            || node_el.get_attribute("data-nve-capture").as_deref()
-                                == Some("primary"))
-                })
+                let meta: Vec<(NodeId, bool, bool)> = chain
+                    .iter()
+                    .map(|(id, node_el)| {
+                        (
+                            *id,
+                            is_dom_disabled(node_el),
+                            node_el.get_attribute("data-nve-capture").as_deref() == Some("primary"),
+                        )
+                    })
+                    .collect();
+                find_capture_target_in_chain(&st, &meta)
             };
-            if let Some((cap_id, cap_el)) = cap_match
-                && cap_el.set_pointer_capture(pe.pointer_id()).is_ok()
-            {
-                *capture.borrow_mut() = Some((pe.pointer_id(), *cap_id));
-                captured = true;
+            if let Some(idx) = cap_idx {
+                let (cap_id, cap_el) = &chain[idx];
+                if cap_el.set_pointer_capture(pe.pointer_id()).is_ok() {
+                    *capture.borrow_mut() = Some((pe.pointer_id(), *cap_id));
+                    captured = true;
+                }
             }
         }
 
-        let listens = sinks
-            .find(&chain, |st, id| {
-                st.listens::<Interaction>(id, InteractionEvent::PointerDown)
-            })
-            .is_some();
-        if !listens {
+        let chain_ids: Vec<NodeId> = chain.iter().map(|&(id, _)| id).collect();
+        let Some((target_id, extra)) = resolve_pointerdown_dispatch(
+            &sinks.state.borrow(),
+            &chain_ids,
+            existing_cap,
+            captured,
+            pe.button(),
+        ) else {
             return;
-        }
-        let extra = if captured {
-            EventFlags::CAPTURE
-        } else {
-            EventFlags::EMPTY
         };
         let (x, y) = (pe.client_x() as f32, pe.client_y() as f32);
         let pid = pe.pointer_id().max(0) as u32;

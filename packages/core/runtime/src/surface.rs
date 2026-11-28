@@ -537,7 +537,7 @@ impl SurfaceRuntime {
         self.check_owner_thread()?;
         let _guard = self.lock.hit_read_guard().ok_or(RuntimeError::SceneBusy)?;
         // SAFETY: Owner-thread affinity protects `!Send`/`!Sync` `RuntimeApp::direct_store` and
-        // `StoreLayoutEngine`, and `_guard` serializes `hit_scratch` against concurrent writers.
+        // `StoreLayoutEngine`, and `_guard` serializes `stacking_cache` against concurrent writers.
         let inner = unsafe { &*self.inner.get() };
         Ok(inner.state.scene.hit_test(inner.active_store(), x, y))
     }
@@ -547,7 +547,7 @@ impl SurfaceRuntime {
         self.check_owner_thread()?;
         let _guard = self.lock.hit_read_guard().ok_or(RuntimeError::SceneBusy)?;
         // SAFETY: Owner-thread affinity protects `!Send`/`!Sync` `RuntimeApp` & layout engine;
-        // `_guard` serializes `hit_scratch` and releases on unwind.
+        // `_guard` serializes `stacking_cache` and releases on unwind.
         let inner = unsafe { &*self.inner.get() };
         Ok(inner
             .state

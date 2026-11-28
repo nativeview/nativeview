@@ -321,9 +321,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 .set_focus_slice(None, FocusModality::Pointer);
             if store.is_live(id) {
                 self.sync_frame_hooks(store, &[id]);
-                if !is_subtree_display_none(store, id) && !is_subtree_closed_overlay(store, id) {
-                    self.update_scene_paint_nodes(store, &[id]);
-                }
                 return Some(id);
             }
             return None;

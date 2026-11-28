@@ -88,6 +88,14 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         if !self.scene.is_initialized() {
             return;
         }
+        if !self.layout_tree.scene().open_overlays().is_empty() {
+            let frame_hooks = &self.frame_hooks;
+            self.layout_tree
+                .scene_mut()
+                .reconcile_overlays_with_transform(store, |id, base| {
+                    frame_hooks.resolve_transform(id, base)
+                });
+        }
         let env = sync_env!(self, store);
         self.scene.update_composite_nodes(&env, nodes);
     }

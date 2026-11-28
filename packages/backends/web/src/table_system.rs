@@ -48,7 +48,7 @@ pub struct RealizedWebNode {
     pub tag: String,
     pub namespace: Option<&'static str>,
     pub opacity: f32,
-    pub z_index: i32,
+    pub z_index: Option<i32>,
     pub transform_css: String,
     pub full_style_flushes: u64,
     pub composite_fast_flushes: u64,
@@ -174,7 +174,7 @@ impl WebStoreRenderer {
         for &id in &changes.created {
             let (tag, ns) = self.registry.resolve_tag(store, id);
             let opacity = store.try_row::<Visual>(id).map_or(1.0, |v| v.opacity());
-            let z_index = store.try_row::<Visual>(id).map_or(0, |v| v.z_index());
+            let z_index = store.try_row::<Visual>(id).and_then(|v| v.z_index());
             let mut tf_css = String::new();
             if let Some(tf) = store.try_row::<Transform>(id) {
                 write_transform_css(tf, &mut tf_css);

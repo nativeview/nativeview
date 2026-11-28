@@ -33,7 +33,7 @@ pub fn write_compact_layout_ext_into(ext: Option<&LayoutExt>, out: &mut String) 
         write_compact_num(ratio, out);
         out.push(';');
     }
-    if ext.position != PositionMode::Relative || !ext.insets.is_auto() {
+    if ext.position != PositionMode::Static || !ext.insets.is_auto() {
         out.push_str("position:");
         out.push_str(ext.position.keyword());
         out.push(';');

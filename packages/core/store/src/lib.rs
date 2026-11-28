@@ -29,6 +29,7 @@ mod row;
 mod row_patch;
 mod span_pool;
 mod store;
+mod store_tables;
 mod store_types;
 mod table;
 mod tx;

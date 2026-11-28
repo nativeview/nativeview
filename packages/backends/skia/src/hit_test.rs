@@ -8,33 +8,47 @@ use nve_store::NodeStore;
 use crate::SkiaBackend;
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
+    #[inline]
+    fn hit_test_impl(
+        &self,
+        store: &NodeStore,
+        x: f32,
+        y: f32,
+        accepts: impl Fn(NodeId) -> bool,
+    ) -> Option<NodeId> {
+        if self.scene.is_initialized() && self.scene.matches_store(store) {
+            self.layout_tree.scene().hit_test_with_plan(
+                store,
+                self.scene.stacking_plan(),
+                x,
+                y,
+                |id, base| self.frame_hooks.resolve_transform(id, base),
+                accepts,
+            )
+        } else {
+            self.layout_tree.scene().hit_test_where_with_transform(
+                store,
+                x,
+                y,
+                |id, base| self.frame_hooks.resolve_transform(id, base),
+                accepts,
+            )
+        }
+    }
+
     pub fn hit_test(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
-        self.layout_tree.scene().hit_test_where_with_transform(
-            store,
-            x,
-            y,
-            |id, base| self.frame_hooks.resolve_transform(id, base),
-            |id| LaidOutScene::<L>::is_event_target(store, id),
-        )
+        self.hit_test_impl(store, x, y, |id| LaidOutScene::<L>::is_event_target(store, id))
     }
 
     pub fn hit_test_interaction(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
-        self.layout_tree.scene().hit_test_where_with_transform(
-            store,
-            x,
-            y,
-            |id, base| self.frame_hooks.resolve_transform(id, base),
-            |id| self.layout_tree.is_interaction_target(store, id),
-        )
+        self.hit_test_impl(store, x, y, |id| {
+            self.layout_tree.is_interaction_target(store, id)
+        })
     }
 
     pub fn hit_test_scroll_container(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
-        self.layout_tree.scene().hit_test_where_with_transform(
-            store,
-            x,
-            y,
-            |id, base| self.frame_hooks.resolve_transform(id, base),
-            |id| LaidOutScene::<L>::is_scroll_container(store, id),
-        )
+        self.hit_test_impl(store, x, y, |id| {
+            LaidOutScene::<L>::is_scroll_container(store, id)
+        })
     }
 }

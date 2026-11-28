@@ -57,8 +57,9 @@ pub use snapshots::{
 };
 pub use style_ext::StylePatchExt;
 pub use tables::{
-    Alignment, Display, FlexWrap, Overflow, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
-    PointerCaptureMode, Side, TextAlign,
+    Alignment, Display, FlexWrap, Isolation, OPACITY_OPAQUE_THRESHOLD, Overflow, Overlay,
+    OverlayFlags, OverlayLayer, OverlayPlacement, PointerCaptureMode, Side, TextAlign,
+    is_translucent_opacity,
 };
 pub use transform::{affine_concat, affine_inverse_map_point, affine_map_point, Transform2D};
 

@@ -12,7 +12,7 @@ struct LockState {
     /// Active internal RAII readers (`metrics`, `layout_engine_name`), isolated from FFI
     /// `scene_release` so a spurious release can never corrupt internal borrows.
     internal_readers: u32,
-    /// Exclusive guard for `LaidOutScene::hit_scratch` `Cell` (safe alongside `scene_readers`
+    /// Exclusive guard for `LaidOutScene::stacking_cache` `Cell` (safe alongside `scene_readers`
     /// and `internal_readers`, never alongside another `hit_test` or a writer).
     hit_busy: bool,
     writer: bool,

@@ -12,7 +12,7 @@ use nve_tables::tables::{
     DebugId, Layout as NveLayout, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
     Transform as TransformTable, is_node_display_none,
 };
-use nve_tables::transform::affine_map_aabb;
+use nve_tables::transform::{Transform2D, affine_map_aabb};
 
 use crate::overlay::{PositionOptions, Rect, Size, Viewport as OverlayViewport, compute_overlay_position};
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
@@ -48,9 +48,21 @@ pub struct OverlayState {
     /// Reusable `xxh64(DebugId::id) -> NodeId` index rebuilt in O(D) only when open anchored
     /// overlays exist (0 steady-state allocations).
     anchor_index: HashMap<u64, NodeId>,
+    /// Monotonic generation bumped whenever open overlay state changes (invalidates `stacking_cache`).
+    generation: u64,
 }
 
 impl OverlayState {
+    #[inline]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    #[inline]
+    fn bump_generation(&mut self) {
+        self.generation = self.generation.wrapping_add(1).max(1);
+    }
+
     #[inline]
     pub fn open_overlays(&self) -> &[ResolvedOverlay] {
         &self.resolved
@@ -82,9 +94,11 @@ impl OverlayState {
         self.resolved.clear();
         self.walk_scratch.clear();
         self.anchor_index.clear();
+        self.bump_generation();
     }
 
     fn clear_indices(&mut self) {
+        let had = !self.resolved.is_empty();
         for ro in &self.resolved {
             let i = ro.node.index();
             if i < self.node_to_overlay.len() {
@@ -92,6 +106,9 @@ impl OverlayState {
             }
         }
         self.resolved.clear();
+        if had {
+            self.bump_generation();
+        }
     }
 
     fn set_index(&mut self, id: NodeId, idx: u32) {
@@ -175,10 +192,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Computes the visual (scroll-shifted, sticky-clamped, `Transform2D`-mapped,
     /// top-layer-adjusted) bounding rectangle of `node_id` in logical viewport coordinates.
     pub fn visual_rect_of(&self, store: &NodeStore, node_id: NodeId) -> Option<LayoutRect> {
+        self.visual_rect_of_with_transform(store, node_id, |_, base| base)
+    }
+
+    /// Like [`Self::visual_rect_of`], allowing backends with live animated transforms (such as
+    /// `SkiaBackend`'s `MotionDriver`) to supply the effective [`Transform2D`] per node.
+    pub fn visual_rect_of_with_transform(
+        &self,
+        store: &NodeStore,
+        node_id: NodeId,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+    ) -> Option<LayoutRect> {
         if let Some(ro) = self.overlays.get(node_id) {
             let (mut x0, mut y0) = (ro.origin_x, ro.origin_y);
             let (mut x1, mut y1) = (x0 + ro.width, y0 + ro.height);
-            if let Some(tf) = self.effective_transform(store, node_id) {
+            if let Some(tf) = resolve_transform(node_id, self.effective_transform(store, node_id))
+                && !tf.is_identity()
+            {
                 let m = tf.to_surface_matrix_2d(ro.origin_x, ro.origin_y, ro.width, ro.height);
                 (x0, y0, x1, y1) = affine_map_aabb(&m, x0, y0, x1, y1);
             }
@@ -195,7 +225,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let mut y0 = base_rect.y + own_sy;
         let mut x1 = x0 + base_rect.width;
         let mut y1 = y0 + base_rect.height;
-        if let Some(tf) = self.effective_transform(store, node_id) {
+        if let Some(tf) = resolve_transform(node_id, self.effective_transform(store, node_id))
+            && !tf.is_identity()
+        {
             let m = tf.to_surface_matrix_2d(x0, y0, base_rect.width, base_rect.height);
             (x0, y0, x1, y1) = affine_map_aabb(&m, x0, y0, x1, y1);
         }
@@ -218,7 +250,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     y0 += dy;
                     y1 += dy;
                 }
-                if let Some(tf) = self.effective_transform(store, pid) {
+                if let Some(tf) = resolve_transform(pid, self.effective_transform(store, pid))
+                    && !tf.is_identity()
+                {
                     let m = tf.to_surface_matrix_2d(ro.origin_x, ro.origin_y, ro.width, ro.height);
                     (x0, y0, x1, y1) = affine_map_aabb(&m, x0, y0, x1, y1);
                 }
@@ -229,7 +263,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             x1 += stx;
             y0 += sty;
             y1 += sty;
-            if let Some(tf) = self.effective_transform(store, pid)
+            if let Some(tf) = resolve_transform(pid, self.effective_transform(store, pid))
+                && !tf.is_identity()
                 && let Some(p_rect) = self.layout.layout_of(pid)
             {
                 let m = tf.to_surface_matrix_2d(
@@ -260,6 +295,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         changes: &ChangeSet,
         layout_or_scroll_changed: bool,
     ) {
+        self.reconcile_overlays_if_needed_with_transform(
+            store,
+            changes,
+            layout_or_scroll_changed,
+            |_, base| base,
+        );
+    }
+
+    /// Like [`Self::reconcile_overlays_if_needed`], forwarding animated `Transform2D` overrides.
+    #[inline]
+    pub fn reconcile_overlays_if_needed_with_transform(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        layout_or_scroll_changed: bool,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+    ) {
         let has_rows = store
             .table_storage(Overlay::slot())
             .is_some_and(|s| s.row_count > 0);
@@ -279,13 +331,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         {
             return;
         }
-        self.reconcile_overlays(store);
+        self.reconcile_overlays_with_transform(store, resolve_transform);
     }
 
     /// Reconciles viewport-space top-layer coordinates for every open `nve.overlay` node in
     /// deterministic document paint order (O(1) fast-exit when no overlay is open; zero heap
     /// allocations in steady state).
     pub fn reconcile_overlays(&mut self, store: &NodeStore) {
+        self.reconcile_overlays_with_transform(store, |_, base| base);
+    }
+
+    /// Like [`Self::reconcile_overlays`], reading anchor visual rects through `resolve_transform`
+    /// so animated anchor transforms reposition anchored top-layer overlays in lockstep.
+    pub fn reconcile_overlays_with_transform(
+        &mut self,
+        store: &NodeStore,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+    ) {
         self.overlays.clear_indices();
         let Some(TableStorage {
             owners, row_count, ..
@@ -349,7 +411,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 if !opts.contains(OverlayFlags::OPEN) {
                     continue;
                 }
-                let ro = self.compute_resolved_overlay(store, id, ov, &anchor_index);
+                let ro = self.compute_resolved_overlay(
+                    store,
+                    id,
+                    ov,
+                    &anchor_index,
+                    &resolve_transform,
+                );
                 let slot_idx = self.overlays.resolved.len() as u32;
                 self.overlays.resolved.push(ro);
                 self.overlays.set_index(id, slot_idx);
@@ -358,6 +426,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             for &cid in children.iter().rev() {
                 stack.push(cid);
             }
+        }
+        if !self.overlays.resolved.is_empty() {
+            self.overlays.bump_generation();
         }
         self.overlays.walk_scratch = stack;
         self.overlays.anchor_index = anchor_index;
@@ -369,6 +440,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         id: NodeId,
         ov: nve_tables::tables::OverlayRef<'_>,
         anchor_index: &HashMap<u64, NodeId>,
+        resolve_transform: &impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
     ) -> ResolvedOverlay {
         let base_rect = self.layout.layout_of(id).unwrap_or_default();
         let opts = ov.options();
@@ -383,7 +455,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if !anchor_id.is_empty()
             && let Some(aid) = lookup_anchor_node(store, anchor_index, anchor_id)
             && aid != id
-            && let Some(ar) = self.visual_rect_of(store, aid)
+            && let Some(ar) = self.visual_rect_of_with_transform(store, aid, resolve_transform)
         {
             let pos_opts = PositionOptions {
                 placement: ov.placement(),

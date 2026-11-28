@@ -34,7 +34,7 @@ pub const NVE_BASE_RESET_CSS: &str = concat!(
     "@layer nve-base{",
     "*,*::before,*::after{box-sizing:border-box}",
     "html,body{margin:0;padding:0;min-height:100%}",
-    ":where(.nve){display:flex;flex-direction:column;position:relative;min-width:0;min-height:0}",
+    ":where(.nve){display:flex;flex-direction:column;min-width:0;min-height:0}",
     // Scroll content keeps CSS's automatic minimum size on the scrolling axes: with the `min-*:0`
     // reset above, `flex-shrink:1` children would otherwise be squeezed to fit the viewport and
     // the container would never scroll. `auto` only binds on the parent's main axis.
@@ -179,7 +179,7 @@ pub fn write_store_node_css(
             out.push_str(l.display().keyword());
             out.push(';');
         }
-        if l.position() != Position::Relative {
+        if l.position() != Position::Static {
             out.push_str("position:");
             out.push_str(l.position().keyword());
             out.push(';');

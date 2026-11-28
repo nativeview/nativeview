@@ -119,7 +119,7 @@ fn unified_row_patch_resolves_cascade_priority_compounds_and_large_rule_lists() 
         border_radius: 4.0,
         opacity: 1.0,
         font_size: 14.0,
-        z_index: 0,
+        z_index: None,
     };
 
     // Deliberately registered in reverse priority order to prove cascade priority wins over order.

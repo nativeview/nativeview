@@ -182,7 +182,7 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
             .height(Length::points(22.0));
         tx.edit::<Visual>(sticky)
             .background(Rgba::rgb(30, 58, 138))
-            .z_index(10);
+            .z_index(Some(10));
         tx.edit::<TextContent>(sticky).text("Sticky Header");
         tx.edit::<Typography>(sticky)
             .color(Rgba::WHITE)
@@ -405,13 +405,15 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
             }
             3 => {
                 let target = cards[rng.range(cards.len())];
-                let cur_z = store.try_row::<Visual>(target).map_or(0, |v| v.z_index());
+                let cur_z = store
+                    .try_row::<Visual>(target)
+                    .and_then(|v| v.z_index());
                 let mut z = (rng.range(7) as i32) - 3;
-                if z == cur_z {
-                    z = if cur_z == 3 { -3 } else { cur_z + 1 };
+                if Some(z) == cur_z {
+                    z = if z == 3 { -3 } else { z + 1 };
                 }
                 let mut tx = store.tx();
-                tx.edit::<Visual>(target).z_index(z);
+                tx.edit::<Visual>(target).z_index(Some(z));
                 tx.commit_into(&mut changes);
                 backend.commit(&store, &changes).expect("z_index commit");
                 assert_eq!(
@@ -534,5 +536,154 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
             h,
             &format!("random step {step}"),
         );
+    }
+}
+
+#[test]
+fn random_css21_stacking_positions_contents_isolation_matches_oracle_and_headless_hit_test() {
+    use nve_abi::{EventSet, InteractionEvent};
+    use nve_backend_headless::HeadlessBackend;
+    use nve_tables::tables::{Interaction, Isolation};
+
+    let (w, h) = (180u32, 140u32);
+    let vp = Viewport {
+        width: w as f32,
+        height: h as f32,
+        scale_factor: 1.0,
+    };
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = SkiaBackend::new();
+    backend.set_viewport(SurfaceId::ROOT, vp);
+    let mut headless = HeadlessBackend::new();
+    headless.set_viewport(SurfaceId::ROOT, vp);
+
+    let (containers, leaves) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .position(Position::Relative)
+            .width(Length::points(w as f32))
+            .height(Length::points(h as f32));
+        let mut containers = Vec::new();
+        let mut leaves = Vec::new();
+        for i in 0..4usize {
+            let c = tx.create();
+            tx.edit::<Layout>(c)
+                .position(Position::Relative)
+                .width(Length::points(120.0))
+                .height(Length::points(30.0));
+            tx.edit::<Visual>(c).background(Rgba::rgb(40 + (i as u8) * 40, 60, 120));
+            tx.edit::<Interaction>(c).listeners(EventSet::one(InteractionEvent::Press));
+            let mut kids = Vec::new();
+            for j in 0..3usize {
+                let leaf = tx.create();
+                tx.edit::<Layout>(leaf)
+                    .position(if j == 0 { Position::Absolute } else { Position::Static })
+                    .inset_left(Length::points(((i * 19 + j * 23) % 90) as f32))
+                    .inset_top(Length::points(((i * 11 + j * 13) % 40) as f32))
+                    .width(Length::points(50.0))
+                    .height(Length::points(36.0));
+                tx.edit::<Visual>(leaf).background(Rgba::rgb(
+                    50 + ((i * 3 + j) as u8) * 16,
+                    180 - (j as u8) * 40,
+                    90 + (i as u8) * 30,
+                ));
+                tx.edit::<Interaction>(leaf).listeners(EventSet::one(InteractionEvent::Press));
+                kids.push(leaf);
+                leaves.push(leaf);
+            }
+            tx.set_children(c, &kids);
+            containers.push(c);
+        }
+        tx.set_children(NodeId::ROOT, &containers);
+        tx.commit_into(&mut changes);
+        (containers, leaves)
+    };
+    backend.commit(&store, &changes).expect("init");
+    headless.commit(&store, &changes).expect("headless init");
+    assert_scene_matches_fresh_display_list(&mut backend, &store, w, h, "css21 fuzz init");
+
+    let mut rng = XorShift64(0xC552_1AE0_CAFE_BABEu64);
+    let positions = [
+        Position::Static,
+        Position::Relative,
+        Position::Absolute,
+        Position::Sticky,
+        Position::Fixed,
+    ];
+    let displays = [
+        Display::Flex,
+        Display::Block,
+        Display::Inline,
+        Display::Contents,
+    ];
+
+    for step in 0..40usize {
+        let mut tx = store.tx();
+        match rng.range(6) {
+            0 => {
+                let c = containers[rng.range(containers.len())];
+                tx.edit::<Layout>(c).display(displays[rng.range(displays.len())]);
+            }
+            1 => {
+                let n = if rng.range(2) == 0 {
+                    containers[rng.range(containers.len())]
+                } else {
+                    leaves[rng.range(leaves.len())]
+                };
+                tx.edit::<Layout>(n).position(positions[rng.range(positions.len())]);
+            }
+            2 => {
+                let n = if rng.range(2) == 0 {
+                    containers[rng.range(containers.len())]
+                } else {
+                    leaves[rng.range(leaves.len())]
+                };
+                let z = match rng.range(5) {
+                    0 => None,
+                    1 => Some(-2),
+                    2 => Some(0),
+                    3 => Some(1),
+                    _ => Some(3),
+                };
+                tx.edit::<Visual>(n).z_index(z);
+            }
+            3 => {
+                let c = containers[rng.range(containers.len())];
+                let iso = if rng.range(2) == 0 {
+                    Isolation::Auto
+                } else {
+                    Isolation::Isolate
+                };
+                tx.edit::<Visual>(c).isolation(iso);
+            }
+            4 => {
+                let c = containers[rng.range(containers.len())];
+                let op = if rng.range(2) == 0 { 1.0 } else { 0.55 };
+                tx.edit::<Visual>(c).opacity(op);
+            }
+            _ => {
+                let n = containers[rng.range(containers.len())];
+                let dx = if rng.range(2) == 0 { 0.0 } else { 14.0 };
+                tx.edit::<Transform>(n).translate_x(dx);
+            }
+        }
+        tx.commit_into(&mut changes);
+        backend.commit(&store, &changes).expect("fuzz skia commit");
+        headless.commit(&store, &changes).expect("fuzz headless commit");
+        assert_scene_matches_fresh_display_list(
+            &mut backend,
+            &store,
+            w,
+            h,
+            &format!("css21 fuzz step {step}"),
+        );
+        for &(px_x, px_y) in &[(15.0, 15.0), (55.0, 25.0), (85.0, 45.0), (110.0, 75.0)] {
+            assert_eq!(
+                headless.hit_test(&store, px_x, px_y),
+                backend.hit_test(&store, px_x, px_y),
+                "css21 fuzz step {step}: Headless vs Skia hit_test mismatch at ({px_x}, {px_y})"
+            );
+        }
     }
 }

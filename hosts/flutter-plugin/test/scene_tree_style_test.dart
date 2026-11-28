@@ -78,8 +78,8 @@ void main() {
       final e = s.node(Rect.zero, parent: r);
       expect(s.tree().paintOrder(r), [a, c, d, e]);
       s
-        ..bits(visualShape, a, VisualTable.zIndex, 2)
-        ..bits(visualShape, d, VisualTable.zIndex, -1 & 0xFFFFFFFF);
+        ..optBits(visualShape, a, VisualTable.zIndex, 2)
+        ..optBits(visualShape, d, VisualTable.zIndex, -1 & 0xFFFFFFFF);
       final t = s.tree();
       expect(t.zIndex(d), -1);
       expect(t.paintOrder(r), [d, c, e, a]);

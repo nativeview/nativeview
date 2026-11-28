@@ -7,15 +7,15 @@ use nve_layout::StoreLayoutEngine;
 use nve_store::{NodeStore, Rgba};
 use nve_tables::snapshots::VisualSnapshot;
 use nve_tables::tables::{
-    BackgroundFillRes, BoxShadows, Image, ImageSrc, ImageSrcView, Layout, Position, Scroll,
-    TextContent, TextInput, Visual,
+    BackgroundFillRes, BoxShadows, Image, ImageSrc, ImageSrcView, Layout, Overflow, Position,
+    Scroll, TextContent, TextInput, Visual,
 };
 use nve_tables::transform::Transform2D;
 
 use super::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use super::property_tree::{
     ClipNode, EffectNode, ScrollPropIdx, ScrollPropertyNode, TransformNode, TF_BACKDROP_SCRIM,
-    TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER,
+    TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER, TF_SHOW_SCROLLBARS,
 };
 use crate::display_list::{effective_background_fill_res, should_clip_children};
 use crate::frame_hook::SkiaFrameHooks;
@@ -96,7 +96,13 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             .frame_hooks
             .resolve_transform(id, self.layout_tree.effective_transform(self.store, id));
 
-        let scroll_idx = if self.store.has::<Scroll>(id) {
+        let has_scroll_table = self.store.has::<Scroll>(id);
+        let is_scrollable = has_scroll_table
+            || self.store.try_row::<Visual>(id).is_some_and(|v| {
+                matches!(v.overflow_x(), Overflow::Scroll | Overflow::Auto)
+                    || matches!(v.overflow_y(), Overflow::Scroll | Overflow::Auto)
+            });
+        let scroll_idx = if is_scrollable {
             let (scroll_shift_x, scroll_shift_y) =
                 self.layout_tree.scene().visual_scroll_shift(self.store, id);
             let (scroll_raw_x, scroll_raw_y) = self.layout_tree.scene().scroll_offset(id);
@@ -134,6 +140,9 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         }
         if is_sticky {
             tf_node.flags |= TF_IS_STICKY;
+        }
+        if has_scroll_table {
+            tf_node.flags |= TF_SHOW_SCROLLBARS;
         }
         if let Some(ro) = resolved_overlay {
             tf_node.flags |= TF_IS_TOP_LAYER;
@@ -275,6 +284,8 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             });
         }
 
+        let fg_op_offset = ((arenas.ops.len() as u32) - op_start).min(u16::MAX as u32) as u16;
+
         if self.store.has::<TextInput>(id) {
             self.emit_text_input_local_ops(
                 id,
@@ -320,6 +331,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         meta.shadow_len = shadow_len;
         meta.op_start = op_start;
         meta.op_len = op_len;
+        meta.fg_op_offset = fg_op_offset;
         arenas.live_op_count += (shadow_len as usize) + (op_len as usize);
     }
 }
