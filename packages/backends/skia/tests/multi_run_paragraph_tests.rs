@@ -788,3 +788,104 @@ fn scroll_into_view_on_inline_target_uses_paragraph_box_as_transform_origin() {
         "scaled paragraph transform origin must map bottom inline line past y=240 (expected sy > 130, got {sy})"
     );
 }
+
+#[test]
+fn in_place_paragraph_z_index_change_resorts_stacking_context_without_dropping_resort() {
+    use nve_tables::tables::Position;
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = SkiaBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 160.0,
+            height: 60.0,
+            scale_factor: 1.0,
+        },
+    );
+
+    let (para, span) = {
+        let mut tx = store.tx();
+        let p = tx.create();
+        let s = tx.create();
+        let cover = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(160.0))
+            .height(Length::points(60.0));
+        tx.edit::<Layout>(p)
+            .position(Position::Absolute)
+            .inset_left(Length::points(0.0))
+            .inset_top(Length::points(0.0))
+            .width(Length::points(160.0))
+            .height(Length::points(40.0));
+        tx.edit::<Visual>(p).z_index(Some(1));
+        tx.edit::<Typography>(p).font_size(20.0);
+        tx.edit::<TextContent>(p).text("");
+        tx.edit::<Typography>(s).color(Rgba::rgb(37, 99, 235));
+        tx.edit::<TextContent>(s).text("ZOrderText");
+        tx.set_children(p, &[s]);
+
+        tx.edit::<Layout>(cover)
+            .position(Position::Absolute)
+            .inset_left(Length::points(0.0))
+            .inset_top(Length::points(0.0))
+            .width(Length::points(160.0))
+            .height(Length::points(40.0));
+        tx.edit::<Visual>(cover)
+            .background(Rgba::rgb(220, 38, 38))
+            .z_index(Some(2));
+
+        tx.set_children(NodeId::ROOT, &[p, cover]);
+        tx.commit_into(&mut changes);
+        (p, s)
+    };
+
+    backend.commit(&store, &changes).expect("initial z-order commit");
+    if !backend.text_engine().has_system_fonts() {
+        return;
+    }
+
+    let count_blue = |buf: &PixelBuffer| {
+        count_matching_pixels(buf, |c| c.b > 160 && c.r < 120 && c.g < 140)
+    };
+
+    // Frame 1: `cover` (z=2) fully occludes `para` (z=1) -> 0 blue glyph pixels.
+    let mut f1 = PixelBuffer::new(160, 60);
+    backend.rasterize(&mut f1, ColorRgba::WHITE);
+    assert_eq!(count_blue(&f1), 0, "z=2 sibling cover must initially occlude z=1 paragraph");
+
+    // Frame 2 (PaintOnly): raise `para` above `cover` (z=1 -> z=5) + recolor inline child.
+    // `try_update_paragraphs_in_place` must bail out read-only so `reemit_dirty_nodes_with_inheritance`
+    // sees the z-index delta and resorts the parent stacking scope.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(para).z_index(Some(5));
+        tx.edit::<Typography>(span).color(Rgba::rgb(29, 78, 216));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("raise paragraph z-index commit");
+    let mut f2 = PixelBuffer::new(160, 60);
+    backend.rasterize(&mut f2, ColorRgba::WHITE);
+    let raised_blue = count_blue(&f2);
+    assert!(
+        raised_blue > 20,
+        "raising paragraph z_index from 1 to 5 in a PaintOnly commit must resort stacking order and paint text above z=2 cover, got {raised_blue} blue pixels"
+    );
+
+    // Frame 3 (PaintOnly): lower `para` back below `cover` (z=5 -> z=0) + recolor inline child.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(para).z_index(Some(0));
+        tx.edit::<Typography>(span).color(Rgba::rgb(37, 99, 235));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("lower paragraph z-index commit");
+    let mut f3 = PixelBuffer::new(160, 60);
+    backend.rasterize(&mut f3, ColorRgba::WHITE);
+    assert_eq!(
+        count_blue(&f3),
+        0,
+        "lowering paragraph z_index from 5 to 0 in a PaintOnly commit must resort stacking order behind z=2 cover"
+    );
+}

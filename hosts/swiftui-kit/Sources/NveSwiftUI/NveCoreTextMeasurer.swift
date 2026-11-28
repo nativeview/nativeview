@@ -78,6 +78,22 @@ public extension NveTypographyEngine {
 
     // MARK: CoreText CGContext Painting
 
+    /// Horizontal position of a text line in its box: `0` left, `0.5` center, `1` right, resolving
+    /// logical `.start`/`.end` against `baseDirection`.
+    static func alignFraction(
+        _ align: NveTextAlign,
+        baseDirection: UInt8 = UInt8(NVE_BASE_DIR_AUTO)
+    ) -> CGFloat {
+        let isRtl = UInt32(baseDirection) == NVE_BASE_DIR_RTL
+        switch align {
+        case .center: return 0.5
+        case .left: return 0.0
+        case .right: return 1.0
+        case .end: return isRtl ? 0.0 : 1.0
+        case .start, .justify: return isRtl ? 1.0 : 0.0
+        }
+    }
+
     /// Paints `text` into a top-down (SwiftUI) `CGContext` within `rect` using the exact same
     /// CoreText font, paragraph style, kerning, line height, wrapping, max lines, and decorations
     /// measured by `measure(text:spec:maxWidth:)`.
@@ -112,11 +128,7 @@ public extension NveTypographyEngine {
         cg.scaleBy(x: 1, y: -1)
         cg.textMatrix = .identity
 
-        let alignFrac: CGFloat = switch spec.align {
-        case .center: 0.5
-        case .right, .end: 1.0
-        default: 0.0
-        }
+        let alignFrac = Self.alignFraction(spec.align, baseDirection: spec.baseDirection)
         let strokeLineThrough = (spec.decoration & NveTextDecoration.lineThrough) != 0
         let strokeOverline = (spec.decoration & NveTextDecoration.overline) != 0
         let xHeight = CTFontGetXHeight(built.font)

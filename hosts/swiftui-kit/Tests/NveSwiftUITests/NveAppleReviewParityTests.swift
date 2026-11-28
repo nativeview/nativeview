@@ -642,6 +642,24 @@ final class NveAppleReviewParityTests: XCTestCase {
         XCTAssertGreaterThan(countDark(rtlEndImg, in: CGRect(x: 0, y: 0, width: 80, height: 32)), 10, "RTL END must paint on left")
         XCTAssertEqual(countDark(rtlEndImg, in: CGRect(x: 120, y: 0, width: 80, height: 32)), 0, "RTL END must not paint on right")
 
+        // Round-4 P2-1: Explicit RTL under `whiteSpace: .noWrap` must also resolve START -> right and END -> left.
+        let rtlNoWrapStartImg = try paintText(
+            "שלום", width: 200, height: 32,
+            spec: NveTypographySpec(
+                fontSize: 18, align: .start, baseDirection: UInt8(NVE_BASE_DIR_RTL), whiteSpace: .noWrap
+            )
+        )
+        XCTAssertEqual(countDark(rtlNoWrapStartImg, in: CGRect(x: 0, y: 0, width: 80, height: 32)), 0, "noWrap RTL START must not paint on left")
+        XCTAssertGreaterThan(countDark(rtlNoWrapStartImg, in: CGRect(x: 120, y: 0, width: 80, height: 32)), 10, "noWrap RTL START must paint on right")
+        let rtlNoWrapEndImg = try paintText(
+            "שלום", width: 200, height: 32,
+            spec: NveTypographySpec(
+                fontSize: 18, align: .end, baseDirection: UInt8(NVE_BASE_DIR_RTL), whiteSpace: .noWrap
+            )
+        )
+        XCTAssertGreaterThan(countDark(rtlNoWrapEndImg, in: CGRect(x: 0, y: 0, width: 80, height: 32)), 10, "noWrap RTL END must paint on left")
+        XCTAssertEqual(countDark(rtlNoWrapEndImg, in: CGRect(x: 120, y: 0, width: 80, height: 32)), 0, "noWrap RTL END must not paint on right")
+
         // P1-A: Single-run compiled paragraph with inline-child red color + underline overrides root black textStyle.
         var oneRunScene = SceneBuilder()
         let oneRoot = oneRunScene.node(rect: CGRect(x: 0, y: 0, width: 160, height: 36))

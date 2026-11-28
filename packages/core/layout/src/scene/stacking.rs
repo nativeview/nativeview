@@ -441,6 +441,18 @@ impl StackingPlan {
         self.scopes[scope.index()].neg_end = neg_end;
     }
 
+    /// Returns `true` iff `id` is a `RealStackingContext` item whose recorded `z_index` or bucket
+    /// differs from `new_z` (read-only check for speculative fast-path bail-outs before mutating).
+    #[inline]
+    pub fn sc_item_z_changed(&self, id: NodeId, new_z: i32) -> bool {
+        let Some(item_idx) = self.item_idx_for_node(id) else {
+            return false;
+        };
+        let item = &self.ordered_items[item_idx];
+        let new_bucket = bucket_for_sc_z(new_z);
+        item.z_index.0 != new_z || item.bucket != new_bucket
+    }
+
     /// Updates an existing `RealStackingContext` item's `z_index` & bucket in-place and returns
     /// its owning scope for [`Self::resort_scope_in_place`].
     #[inline]

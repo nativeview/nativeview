@@ -435,10 +435,7 @@ impl CompositorScene {
             {
                 return false;
             }
-            if is_real_sc
-                && let Some(owner_scope) = self.stacking.update_sc_item_z(id, sc_z)
-            {
-                self.enqueue_resort_scope(owner_scope);
+            if is_real_sc && self.stacking.sc_item_z_changed(id, sc_z) {
                 return false;
             }
             let effective_hidden = style_src.visibility_hidden(env.store, id, parent_hidden);

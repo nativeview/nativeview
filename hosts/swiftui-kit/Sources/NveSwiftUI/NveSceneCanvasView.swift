@@ -106,22 +106,6 @@ public enum NveSceneRenderer {
         }
     }
 
-    /// Horizontal position of a text block in its box: `0` left, `0.5` center, `1` right, resolving
-    /// logical `start`/`end` against `baseDirection`.
-    private static func alignFraction(
-        _ align: NveTextAlign,
-        baseDirection: UInt8 = UInt8(NVE_BASE_DIR_AUTO)
-    ) -> CGFloat {
-        let isRtl = UInt32(baseDirection) == NVE_BASE_DIR_RTL
-        switch align {
-        case .center: return 0.5
-        case .left: return 0
-        case .right: return 1
-        case .end: return isRtl ? 0 : 1
-        case .start, .justify: return isRtl ? 1 : 0
-        }
-    }
-
     private static func swiftUIWeight(_ w: UInt16) -> Font.Weight {
         switch w {
         case ..<150: return .ultraLight
@@ -223,7 +207,8 @@ public enum NveSceneRenderer {
         }
         let align = NveTextAlign(rawValue: UInt32(span.text_align)) ?? style.align
         let used = resolved.measure(in: box.size)
-        box.origin.x += max(0, box.width - used.width) * alignFraction(align, baseDirection: span.base_direction)
+        box.origin.x += max(0, box.width - used.width)
+            * NveTypographyEngine.alignFraction(align, baseDirection: span.base_direction)
         box.size.width = min(box.width, max(used.width, 1))
         ctx.draw(resolved, in: box)
     }
