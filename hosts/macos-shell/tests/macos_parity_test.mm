@@ -393,11 +393,11 @@ void test_typography_parity() {
   CHECK(bidiW > 40.0f && bidiH > 12.0f);
   const float midY = bidiH * 0.5f;
   CHECK(nve::apple::native_paragraph_hit_test(nullptr, &bidiPv, 300.0f, 4.0f, midY) == 10u);
-  // `native_paragraph_measure` on macOS adds 4pt `NSTextFieldCell` horizontal slack; probing inside
-  // the leading (right) half of the first RTL glyph (`ש`) at `bidiW - 6pt` and `bidiW - 10pt` MUST
-  // hit run 20, never shifting left into the preceding LTR run (10).
+  // The measured box ends at the line's ink (no inset): probing inside the first RTL glyph (`ש`,
+  // visually rightmost) at `bidiW - 2pt` and `bidiW - 6pt` MUST hit run 20, never shifting left
+  // into the preceding LTR run (10).
+  CHECK(nve::apple::native_paragraph_hit_test(nullptr, &bidiPv, 300.0f, bidiW - 2.0f, midY) == 20u);
   CHECK(nve::apple::native_paragraph_hit_test(nullptr, &bidiPv, 300.0f, bidiW - 6.0f, midY) == 20u);
-  CHECK(nve::apple::native_paragraph_hit_test(nullptr, &bidiPv, 300.0f, bidiW - 10.0f, midY) == 20u);
   // Trailing whitespace past the line ink width must miss (0).
   CHECK(nve::apple::native_paragraph_hit_test(nullptr, &bidiPv, 300.0f, bidiW + 20.0f, midY) == 0u);
 

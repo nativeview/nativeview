@@ -15,14 +15,19 @@
 using nve::apple::NodeKind;
 using nve::apple::NodeView;
 
+/// Non-selectable label drawing its attributed text through `nve::apple::draw_attributed_text`
+/// (the zero-inset TextKit layout `native_paragraph_measure` sized it with, CSS half-leading
+/// included) instead of `UILabel`'s own layout; also paints `NVE_TEXT_DECORATION_OVERLINE`.
 @interface NveIosLabelView : UILabel
+/// The node's `max_lines` (`0` = unlimited), as `native_paragraph_measure` sees it.
+@property (nonatomic, assign) uint32_t nveMaxLines;
 @property (nonatomic, assign) BOOL nveOverline;
 @property (nonatomic, strong, nullable) UIColor *nveOverlineColor;
 @end
 
 @implementation NveIosLabelView
 - (void)drawTextInRect:(CGRect)rect {
-  [super drawTextInRect:rect];
+  if (self.attributedText != nil) nve::apple::draw_attributed_text(self.attributedText, self.bounds, self.nveMaxLines);
   if (self.nveOverline && self.text.length > 0 && rect.size.width > 0.0) {
     CGContextRef ctx = UIGraphicsGetCurrentContext();
     if (ctx != nullptr) {
@@ -258,6 +263,10 @@ using nve::apple::NodeView;
                               : NSTextAlignmentNatural;
     if ([label isKindOfClass:[NveIosLabelView class]]) {
       NveIosLabelView *lbl = (NveIosLabelView *)label;
+      if (lbl.nveMaxLines != node.style.max_lines) {
+        lbl.nveMaxLines = node.style.max_lines;
+        [lbl setNeedsDisplay];
+      }
       const BOOL overline = (node.style.text_decoration & NVE_TEXT_DECORATION_OVERLINE) != 0u;
       if (lbl.nveOverline != overline || lbl.nveOverlineColor != color) {
         lbl.nveOverline = overline;

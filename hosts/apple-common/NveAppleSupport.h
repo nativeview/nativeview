@@ -220,10 +220,21 @@ NSAttributedString *_Nonnull attributed_text(std::string_view text, const TextSp
 /// decoration, kerning, line height, and alignment (`HIDDEN` runs render transparent).
 NSAttributedString * _Nullable attributed_string_for_paragraph(const NveTextParagraphView &para);
 
+/// Zero-inset TextKit size of `text` laid out within `limit` points per line (`max_lines > 0` caps
+/// the lines through `NSLayoutManager`); unrounded. The one layout both `native_paragraph_measure`
+/// and `draw_attributed_text` use, so a label drawn in its measured box never wraps or clips.
+CGSize attributed_text_size(NSAttributedString *_Nonnull text, CGFloat limit, uint32_t max_lines);
+
+/// Draws `text` at `rect`'s origin (top-left in flipped views) with `attributed_text_size`'s layout
+/// at `rect.size.width` (height unbounded, as measured), without any cell or line-fragment inset,
+/// glyphs at their CSS half-leading position within fixed line heights.
+void draw_attributed_text(NSAttributedString *_Nonnull text, CGRect rect, uint32_t max_lines);
+
 /// `NveRuntimeMeasureParagraphFn` for runtime layout: builds an attributed string from
 /// `NveTextParagraphView`'s runs with per-run fonts (`font_family`, size, CSS weight, italic via
 /// `platform_font`), kerning, line heights, `max_lines` (`NSLayoutManager`), and CSS wrap rules
-/// (`nve::host::text_wrap` / `min_content_wrap`; macOS adds `NSTextFieldCell`'s 4pt inset).
+/// (`nve::host::text_wrap` / `min_content_wrap`), sized by `attributed_text_size` (no insets: native
+/// labels draw through `draw_attributed_text` / zero-padding `UILabel`).
 void native_paragraph_measure(void *_Nullable ctx, const NveTextParagraphView *_Nonnull para,
                               float max_width, float *_Nonnull out_width, float *_Nonnull out_height);
 
@@ -254,8 +265,14 @@ std::optional<std::string_view> canonical_pair_transport(std::string_view raw) n
 /// when `transport` is invalid or `uri` carries an unrecognized `scheme://`.
 std::optional<std::string> apply_pair_transport(std::string_view uri, std::string_view transport);
 
-/// `CALayer` background, border, corner radius, opacity, z-order, and clipping from `style`.
-void apply_common_layer_style(CALayer *_Nullable layer, const NodeStyle &style);
+/// `CALayer` background, border, corner radius (`apply_corner_radius` over `box`), opacity,
+/// z-order, and clipping from `style`.
+void apply_common_layer_style(CALayer *_Nullable layer, const NodeStyle &style, CGSize box);
+
+/// `layer.cornerRadius` for a CSS `border-radius` on a `box`-sized layer, scaled down to half the
+/// shorter side as CSS does (Backgrounds 3 §5.5): Core Animation draws no background or border at
+/// all for a larger radius, so a pill (`radius.full` = 999) would vanish. Re-applied on resize.
+void apply_corner_radius(CALayer *_Nullable layer, float border_radius, CGSize box);
 
 /// Native AppKit (`NSAccessibility`) / UIKit (`UIAccessibility`) semantics for a mounted view.
 void apply_node_accessibility(NvePlatformView *_Nullable view, NodeKind kind, const NodeSemantics &sem);

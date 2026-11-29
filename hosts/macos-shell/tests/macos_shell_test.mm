@@ -464,6 +464,15 @@ int main() {
       NSUInteger labels = 0;
       for (NSTextField *field in views_of_class(real, [NSTextField class])) labels += field.stringValue.length > 0 ? 1u : 0u;
       CHECK(labels > 0u);
+      // No label's text exceeds the frame layout gave it, and no pill loses its background.
+      const auto check_fit = [&](const char *section) {
+        [real layoutSubtreeIfNeeded];
+        NSArray<NSString *> *clipped = clipped_labels(real);
+        for (NSString *c in clipped) std::fprintf(stderr, "  clipped label (%s, %s): %s\n", env, section, c.UTF8String);
+        CHECK(clipped.count == 0u);
+        CHECK(oversized_corner_radii(real) == 0u);
+      };
+      check_fit("initial");
       if (std::strcmp(env, "NVE_TEST_KITCHEN_SINK_DYLIB") == 0) {
         // Vector Graphics section: 33 `nve.svg` nodes (10 icons, 5 tones, 2 tint, 4 fill-rule,
         // 3 curves, 6 sizes, 3 meet boxes), each a CoreGraphics view holding its picture bytes.
@@ -481,6 +490,7 @@ int main() {
           meetWide += NSEqualSizes(svg.bounds.size, NSMakeSize(168, 56)) ? 1u : 0u;
         }
         CHECK(icons == 11u && meetWide == 1u);  // 10 icons + the 24 pt size tile
+        check_fit("vector");
         std::printf("  kitchen-sink vector section: %lu NveAppleSvgView\n", static_cast<unsigned long>(svgs.count));
       }
       const uint32_t before = real.nveNodeCount;
