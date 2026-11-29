@@ -82,9 +82,11 @@ fn web_system_env_get_theme_is_zero_alloc_and_watcher_emits_retained_direct_even
     assert_eq!(allocs, 0, "DirectSystemEnvClient::get_theme must do zero heap allocs");
     assert_eq!(ThemeSnapshot::from(raw_theme), initial);
 
+    type RecordedEvent = (u32, u32, u32, Vec<u8>);
+
     #[derive(Default)]
     struct RecordedSink {
-        events: Mutex<Vec<(u32, u32, u32, Vec<u8>)>>,
+        events: Mutex<Vec<RecordedEvent>>,
     }
 
     unsafe extern "C" fn record_emit(

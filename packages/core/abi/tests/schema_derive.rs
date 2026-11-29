@@ -100,7 +100,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert_eq!(core.aliases[10].name, "NveInterfaceId");
     assert_eq!(core.aliases[11].name, "NveHostServiceId");
     assert_eq!(core.aliases[12].name, "NveHostRequestId");
-    assert_eq!(core.callbacks.len(), 13);
+    assert_eq!(core.callbacks.len(), 15);
     assert_eq!(core.enums.len(), 9);
     assert_eq!(core.records.len(), 21);
     assert_eq!(core.vtables.len(), 6);
@@ -146,7 +146,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert_eq!(rt.vtables[0].name, "NveRuntimeApi");
     assert_eq!(rt.vtables[0].slots_offset, 16);
     assert_eq!(rt.vtables[0].header_fields.len(), 3);
-    assert_eq!(rt.vtables[0].methods.len(), 37);
+    assert_eq!(rt.vtables[0].methods.len(), 43);
 
     assert_eq!(
         <NodeId as NveSchema>::ITEM,

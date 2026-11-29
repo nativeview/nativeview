@@ -126,6 +126,7 @@ impl DirectWireBridgeRegistry {
     ///
     /// # Safety
     /// `ops`, `req`, `on_done`, and `done_ctx` must satisfy the [`NveDirectWireBridgeFn`] contract.
+    #[allow(clippy::too_many_arguments)]
     pub unsafe fn invoke_with_call_id(
         &self,
         call_id: u64,
@@ -227,6 +228,7 @@ pub unsafe extern "C" fn wire_option_async_done_trampoline(
     if st.is_err() {
         // SAFETY: Forward error payload (if valid) or empty slice on corrupt pair.
         let bytes = unsafe { sink_bytes(ptr, len) }.unwrap_or(&[]);
+        // SAFETY: `adapter.on_done` / `adapter.done_ctx` were registered by the caller and `bytes` is live.
         unsafe {
             (adapter.on_done)(
                 adapter.done_ctx,
@@ -240,6 +242,7 @@ pub unsafe extern "C" fn wire_option_async_done_trampoline(
     }
     // SAFETY: Caller guarantees `(ptr, len)` is readable for this call when valid.
     let Some(payload) = (unsafe { sink_bytes(ptr, len) }) else {
+        // SAFETY: `adapter.on_done` / `adapter.done_ctx` were registered by the caller; `(NULL, 0)` is empty.
         unsafe {
             (adapter.on_done)(
                 adapter.done_ctx,

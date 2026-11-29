@@ -464,7 +464,7 @@ fn emit_wire_async_dispatcher(
         writeln!(out, "                            let _nve_enc = (|| -> {RESULT}<(), nve_abi::codec::TransportError> {{");
         emit_dispatch_async_reply_encode(out, "                                ", "_nve_ok", ok_ty, &reply_shape, spec);
         writeln!(out, "                            }})();");
-        writeln!(out, "                            if let {RESULT}::Err(_nve_err) = _nve_enc {{ if let ::core::option::Option::Some(_nve_f) = _nve_done.take() {{ _nve_f({RESULT}::Err(_nve_err)); }} }}");
+        writeln!(out, "                            if let {RESULT}::Err(_nve_err) = _nve_enc && let ::core::option::Option::Some(_nve_f) = _nve_done.take() {{ _nve_f({RESULT}::Err(_nve_err)); }}");
         writeln!(out, "                        }}");
         writeln!(out, "                        {RESULT}::Err(_nve_e) => on_done({RESULT}::Err({map_e})),");
         writeln!(out, "                    }}");

@@ -18,7 +18,8 @@ mod native {
         let clip = Arc::new(WebClipboard::headless());
         clip.set_shadow_text(Some("benchmark-payload".into()));
         let ops = box_clipboard_host_ops(clip);
-        let direct = DirectClipboardClient::from_owned_ops(&ops, SurfaceToken::NULL).unwrap();
+        let direct = DirectClipboardClient::from_owned_ops(&ops, SurfaceToken::NULL)
+            .expect("valid clipboard host ops");
         c.bench_function("clipboard_web_has_text_direct", |b| {
             b.iter(|| black_box(direct.has_text().expect("has_text succeeds")));
         });

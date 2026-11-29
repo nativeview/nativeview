@@ -43,13 +43,15 @@ use nve_wire::{NveWireServer, NveWireServerConfig};
 
 static GLOBAL_REG_LOCK: Mutex<()> = Mutex::new(());
 
+type PendingReadCallback = Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>;
+
 /// Device-side clipboard backend delegating sync calls to `MemoryClipboard` while holding
 /// `read_text_async` pending until explicitly cancelled so cancellation E2E is deterministic.
 struct PendingCancelClipboard {
     mem: MemoryClipboard,
     pending_started: AtomicUsize,
     cancel_count: AtomicUsize,
-    pending_cbs: Mutex<HashMap<u64, Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>>>,
+    pending_cbs: Mutex<HashMap<u64, PendingReadCallback>>,
     next_tok: AtomicUsize,
 }
 

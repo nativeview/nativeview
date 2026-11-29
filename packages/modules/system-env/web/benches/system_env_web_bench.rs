@@ -17,7 +17,8 @@ mod native {
     fn bench_system_env_web(c: &mut Criterion) {
         let env = Arc::new(WebSystemEnv::new());
         let ops = box_system_env_backend_host_ops(env);
-        let direct = DirectSystemEnvClient::from_owned_ops(&ops, SurfaceToken::NULL).unwrap();
+        let direct = DirectSystemEnvClient::from_owned_ops(&ops, SurfaceToken::NULL)
+            .expect("valid system-env host ops");
         c.bench_function("system_env_web_get_theme_direct", |b| {
             b.iter(|| black_box(direct.get_theme().expect("get_theme succeeds")));
         });

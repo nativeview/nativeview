@@ -125,7 +125,7 @@ impl PairedApp for PairedHotApp {
                 Some(next_env),
                 prior_slice,
                 || {
-                    let _ = old_binding.deactivate_and_invalidate();
+                    old_binding.deactivate_and_invalidate();
                 },
                 || {},
             )

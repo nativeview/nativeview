@@ -41,7 +41,7 @@ pub struct ClipboardSlabCounts {
 pub struct WebClipboard {
     instance_id: u64,
     shadow: Arc<Mutex<Option<String>>>,
-    #[cfg(test)]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     force_async_read: std::sync::atomic::AtomicBool,
 }
 
@@ -63,7 +63,7 @@ impl WebClipboard {
         Self {
             instance_id,
             shadow,
-            #[cfg(test)]
+            #[cfg(all(test, not(target_arch = "wasm32")))]
             force_async_read: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -75,7 +75,7 @@ impl WebClipboard {
         Self {
             instance_id: NEXT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed),
             shadow,
-            #[cfg(test)]
+            #[cfg(all(test, not(target_arch = "wasm32")))]
             force_async_read: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -219,10 +219,10 @@ impl ClipboardAsyncBackend for WebClipboard {
                 Arc::clone(&self.shadow),
                 on_done,
             ) {
-                Ok(tok) => return Some(tok),
+                Ok(tok) => Some(tok),
                 Err(cb) => {
                     cb(Ok(self.shadow_text()));
-                    return None;
+                    None
                 }
             }
         }

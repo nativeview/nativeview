@@ -119,3 +119,87 @@ impl Drop for HotReloadClient {
         }
     }
 }
+
+impl<A: super::DesktopApp> super::session::DesktopSession<A> {
+    /// Processes a 2-tier hot-reload message from `nve dev` and returns `true` when the frame
+    /// buffer was updated and should be presented.
+    pub fn handle_hot_patch(&mut self, msg: HotPatchMsg) -> Result<bool, super::DesktopHostError> {
+        match &msg {
+            HotPatchMsg::TemplatePatch { generation, .. } => {
+                let bytes = msg
+                    .to_bytes()
+                    .map_err(|e| super::DesktopHostError::Reload(e.to_string()))?;
+                let changed = self.app.apply_hot_patch(&bytes);
+                self.status_banner = Some(format!("Tier-1 patch gen #{generation}"));
+                if changed {
+                    self.render_and_rasterize()?;
+                } else {
+                    self.rasterize_current();
+                }
+                Ok(true)
+            }
+            HotPatchMsg::DylibReload {
+                generation,
+                dylib_path,
+                build_ms,
+            } => {
+                let t0 = Instant::now();
+                let resolved = resolve_dylib_path(dylib_path);
+                let layout = match self.layout_choice.build_layout_engine() {
+                    Ok(layout) => layout,
+                    Err(err) => {
+                        self.status_banner =
+                            Some(format!("Reload gen #{generation} failed: {err}"));
+                        self.rasterize_current();
+                        return Err(err);
+                    }
+                };
+                let prev_inspector = self.inspector_flags();
+                match self.app.reload(&resolved, self.surface_id) {
+                    Ok(new_gen) => {
+                        self.replica = super::session::new_shell_skia_replica_with_layout(
+                            self.surface_id,
+                            self.viewport,
+                            layout,
+                        );
+                        if prev_inspector.is_enabled() {
+                            self.replica
+                                .backend_mut()
+                                .set_inspector_flags(prev_inspector);
+                        }
+                        self.drag = super::drag::DragSession::default();
+                        self.store_generation = self.store_generation.wrapping_add(1).max(1);
+                        self.a11y_synced_wire_frame = 0;
+                        self.a11y_dirty_nodes.clear();
+                        self.a11y_needs_full_sync = false;
+                        self.last_frame_bytes.clear();
+                        let swap_ms = t0.elapsed().as_millis();
+                        self.status_banner = Some(format!(
+                            "Hot reload gen #{new_gen} (build {build_ms}ms, swap {swap_ms}ms)"
+                        ));
+                        self.render_and_rasterize()?;
+                        Ok(true)
+                    }
+                    Err(err) => {
+                        self.status_banner =
+                            Some(format!("Reload gen #{generation} failed: {err}"));
+                        self.rasterize_current();
+                        Err(err)
+                    }
+                }
+            }
+            HotPatchMsg::DevStatus {
+                message,
+                latency_ms,
+            } => {
+                self.status_banner = Some(if *latency_ms > 0 {
+                    format!("{message} ({latency_ms}ms)")
+                } else {
+                    message.clone()
+                });
+                self.rasterize_current();
+                Ok(true)
+            }
+        }
+    }
+}

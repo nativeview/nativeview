@@ -181,17 +181,19 @@ impl KitchenSinkModule {
     /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` and syncs the initial OS theme, returning
     /// `true` only when the OS appearance changed.
     pub fn bind_direct_host_sync(&mut self, env: Option<NveDirectHostEnv>) -> bool {
-        if let Some(env) = env
+        if let Some(env) = env {
             // SAFETY: `env` was supplied by the live host and remains valid for this sync query.
-            && let Some(client) =
-                unsafe { DirectSystemEnvClient::from_env(env, Arc::new(LocalAsyncTable::new())) }
-            && let Ok(raw) = client.get_theme()
-        {
-            let theme = ThemeSnapshot::from(raw);
-            return self.set_os_appearance(Appearance {
-                scheme: theme.color_scheme.unwrap_or(ColorScheme::Dark),
-                contrast: theme.contrast,
-            });
+            let client =
+                unsafe { DirectSystemEnvClient::from_env(env, Arc::new(LocalAsyncTable::new())) };
+            if let Some(client) = client
+                && let Ok(raw) = client.get_theme()
+            {
+                let theme = ThemeSnapshot::from(raw);
+                return self.set_os_appearance(Appearance {
+                    scheme: theme.color_scheme.unwrap_or(ColorScheme::Dark),
+                    contrast: theme.contrast,
+                });
+            }
         }
         false
     }

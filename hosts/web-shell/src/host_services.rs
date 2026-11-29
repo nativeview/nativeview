@@ -366,8 +366,8 @@ pub(crate) mod wasm_drain {
             use nve_abi::NveModStatus;
             use nve_clipboard::ClipboardAsyncBackend;
 
-            let sync_res: Arc<Mutex<Option<Result<Option<String>, NveModStatus>>>> =
-                Arc::new(Mutex::new(None));
+            type ClipboardReadResult = Result<Option<String>, NveModStatus>;
+            let sync_res: Arc<Mutex<Option<ClipboardReadResult>>> = Arc::new(Mutex::new(None));
             let tok_slot: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
             let sync_cb = Arc::clone(&sync_res);
             let tok_cb = Arc::clone(&tok_slot);

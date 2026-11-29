@@ -222,12 +222,13 @@ impl StudioHostServices {
 
     /// Writes `text` via [`DirectClipboardClient`] (when direct-bound) or [`ServiceSlots`].
     pub fn copy_text(&self, text: &str) -> Result<(), ServiceError> {
-        if let Some(env) = self.direct_env()
+        if let Some(env) = self.direct_env() {
             // SAFETY: `env` stays live until the host calls `bind_direct_host(None)`.
-            && let Some(client) =
-                unsafe { DirectClipboardClient::from_env(env, Arc::clone(&self.local_async)) }
-        {
-            return client.write_text(text).map_err(ServiceError::from);
+            let client =
+                unsafe { DirectClipboardClient::from_env(env, Arc::clone(&self.local_async)) };
+            if let Some(client) = client {
+                return client.write_text(text).map_err(ServiceError::from);
+            }
         }
         self.slots
             .get::<dyn ClipboardBackend>()
@@ -237,12 +238,13 @@ impl StudioHostServices {
 
     /// Reads text back via [`DirectClipboardClient`] (when direct-bound) or [`ServiceSlots`].
     pub fn read_clipboard_text(&self) -> Result<Option<String>, ServiceError> {
-        if let Some(env) = self.direct_env()
+        if let Some(env) = self.direct_env() {
             // SAFETY: `env` stays live until the host calls `bind_direct_host(None)`.
-            && let Some(client) =
-                unsafe { DirectClipboardClient::from_env(env, Arc::clone(&self.local_async)) }
-        {
-            return client.read_text().map_err(ServiceError::from);
+            let client =
+                unsafe { DirectClipboardClient::from_env(env, Arc::clone(&self.local_async)) };
+            if let Some(client) = client {
+                return client.read_text().map_err(ServiceError::from);
+            }
         }
         self.slots
             .get::<dyn ClipboardBackend>()
@@ -252,14 +254,15 @@ impl StudioHostServices {
 
     /// Queries the live system theme and locale via [`DirectSystemEnvClient`] or [`ServiceSlots`].
     pub fn fetch_system_env(&self) -> Result<StudioSystemEnv, ServiceError> {
-        if let Some(env) = self.direct_env()
+        if let Some(env) = self.direct_env() {
             // SAFETY: `env` stays live until the host calls `bind_direct_host(None)`.
-            && let Some(client) =
-                unsafe { DirectSystemEnvClient::from_env(env, Arc::clone(&self.local_async)) }
-        {
-            let theme = ThemeSnapshot::from(client.get_theme().map_err(ServiceError::from)?);
-            let locale = client.get_locale().map_err(ServiceError::from)?;
-            return Ok(StudioSystemEnv { theme, locale });
+            let client =
+                unsafe { DirectSystemEnvClient::from_env(env, Arc::clone(&self.local_async)) };
+            if let Some(client) = client {
+                let theme = ThemeSnapshot::from(client.get_theme().map_err(ServiceError::from)?);
+                let locale = client.get_locale().map_err(ServiceError::from)?;
+                return Ok(StudioSystemEnv { theme, locale });
+            }
         }
         let backend = self
             .slots

@@ -160,6 +160,7 @@ type InspectorSink = Arc<dyn Fn(u64, Option<u8>) + Send + Sync>;
 /// remains valid and immovable across Tier-2 `cdylib` reloads and secondary window spawns.
 pub struct SkiaHostServices {
     inner: Arc<dyn HostServiceProvider>,
+    #[cfg(test)]
     slots: ServiceSlots,
     _direct_ops: DirectOpsRegistrations,
     typed_events: Arc<TypedEventBus>,
@@ -276,6 +277,7 @@ impl SkiaHostServices {
 
         Arc::new(Self {
             inner,
+            #[cfg(test)]
             slots,
             _direct_ops: direct_ops,
             typed_events,
@@ -464,6 +466,7 @@ impl SkiaHostServices {
         &self.typed_events
     }
 
+    #[cfg(test)]
     pub fn current_theme(&self) -> ThemeSnapshot {
         *self
             .cached_env

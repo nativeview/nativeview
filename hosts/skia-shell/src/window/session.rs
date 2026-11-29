@@ -18,8 +18,7 @@ use nve_backend_skia::{CursorKind, SkiaBackend};
 use nve_canvas_skia::CanvasSkiaSystem;
 use nve_tables::tables::{core_realization_order, register_core_tables};
 use nve_engine::{
-    Frame0File, Frame0Footer, Frame0Meta, HotPatchMsg, LayoutRect, StoreBackend, StoreWireReplica,
-    Viewport,
+    Frame0File, Frame0Footer, Frame0Meta, LayoutRect, StoreBackend, StoreWireReplica, Viewport,
 };
 use nve_layout::DynLayoutEngine;
 use nve_store::ChangeSet;
@@ -29,7 +28,6 @@ use nve_motion_skia::MotionDriver;
 use nve_svg_skia::SvgSkiaSystem;
 
 use super::clipboard::{default_clipboard, ClipboardProvider};
-use super::hot_reload_client::resolve_dylib_path;
 #[cfg(test)]
 use super::write_pixel_buffer_ppm;
 use super::{write_pixel_buffer_screenshot, DesktopApp, DesktopHostError, LayoutEngineChoice};
@@ -88,7 +86,7 @@ pub(crate) fn prewarm_frame0_into_replica(
 pub struct DesktopSession<A: DesktopApp> {
     pub(super) app: A,
     pub(super) replica: StoreWireReplica<ShellSkiaBackend>,
-    layout_choice: LayoutEngineChoice,
+    pub(super) layout_choice: LayoutEngineChoice,
     pub(super) surface_id: SurfaceId,
     next_frame_id: FrameId,
     pub(super) viewport: Viewport,
@@ -105,11 +103,11 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) last_click_node: Option<NodeId>,
     pub(super) last_click_count: u8,
     pub(super) clipboard: Box<dyn ClipboardProvider>,
-    status_banner: Option<String>,
+    pub(super) status_banner: Option<String>,
     show_hud: bool,
-    last_frame_bytes: Vec<u8>,
+    pub(super) last_frame_bytes: Vec<u8>,
     frame_counter: FrameId,
-    store_generation: u32,
+    pub(super) store_generation: u32,
     pub(super) a11y_synced_wire_frame: u64,
     pub(super) a11y_dirty_nodes: Vec<NodeId>,
     pub(super) a11y_needs_full_sync: bool,
@@ -584,70 +582,5 @@ impl<A: DesktopApp> DesktopSession<A> {
             swapchain_recreations: 0,
             fallback_reason,
         });
-    }
-
-    /// Processes a 2-tier hot-reload message from `nve dev` and returns `true` when the frame
-    /// buffer was updated and should be presented.
-    pub fn handle_hot_patch(&mut self, msg: HotPatchMsg) -> Result<bool, DesktopHostError> {
-        match &msg {
-            HotPatchMsg::TemplatePatch { generation, .. } => {
-                let bytes = msg
-                    .to_bytes()
-                    .map_err(|e| DesktopHostError::Reload(e.to_string()))?;
-                let changed = self.app.apply_hot_patch(&bytes);
-                self.status_banner = Some(format!("Tier-1 patch gen #{generation}"));
-                if changed {
-                    self.render_and_rasterize()?;
-                } else {
-                    self.rasterize_current();
-                }
-                Ok(true)
-            }
-            HotPatchMsg::DylibReload { generation, dylib_path, build_ms } => {
-                let t0 = Instant::now();
-                let resolved = resolve_dylib_path(dylib_path);
-                let layout = match self.layout_choice.build_layout_engine() {
-                    Ok(layout) => layout,
-                    Err(err) => {
-                        self.status_banner = Some(format!("Reload gen #{generation} failed: {err}"));
-                        self.rasterize_current();
-                        return Err(err);
-                    }
-                };
-                let prev_inspector = self.inspector_flags();
-                match self.app.reload(&resolved, self.surface_id) {
-                    Ok(new_gen) => {
-                        self.replica = new_shell_skia_replica_with_layout(self.surface_id, self.viewport, layout);
-                        if prev_inspector.is_enabled() {
-                            self.replica.backend_mut().set_inspector_flags(prev_inspector);
-                        }
-                        self.drag = super::drag::DragSession::default();
-                        self.store_generation = self.store_generation.wrapping_add(1).max(1);
-                        self.a11y_synced_wire_frame = 0;
-                        self.a11y_dirty_nodes.clear();
-                        self.a11y_needs_full_sync = false;
-                        self.last_frame_bytes.clear();
-                        let swap_ms = t0.elapsed().as_millis();
-                        self.status_banner = Some(format!("Hot reload gen #{new_gen} (build {build_ms}ms, swap {swap_ms}ms)"));
-                        self.render_and_rasterize()?;
-                        Ok(true)
-                    }
-                    Err(err) => {
-                        self.status_banner = Some(format!("Reload gen #{generation} failed: {err}"));
-                        self.rasterize_current();
-                        Err(err)
-                    }
-                }
-            }
-            HotPatchMsg::DevStatus { message, latency_ms } => {
-                self.status_banner = Some(if *latency_ms > 0 {
-                    format!("{message} ({latency_ms}ms)")
-                } else {
-                    message.clone()
-                });
-                self.rasterize_current();
-                Ok(true)
-            }
-        }
     }
 }

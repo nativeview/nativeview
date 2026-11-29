@@ -83,10 +83,13 @@ fn await_pick(
     let _ = backend.pick_files(
         opts,
         Box::new(move |res| {
-            *slot_c.lock().unwrap() = Some(res);
+            *slot_c.lock().expect("pick_files slot lock") = Some(res);
         }),
     );
-    slot.lock().unwrap().take().expect("pick_files must complete")
+    slot.lock()
+        .expect("pick_files slot lock")
+        .take()
+        .expect("pick_files must complete")
 }
 
 fn await_save(
@@ -98,10 +101,13 @@ fn await_save(
     let _ = backend.save_file(
         opts,
         Box::new(move |res| {
-            *slot_c.lock().unwrap() = Some(res);
+            *slot_c.lock().expect("save_file slot lock") = Some(res);
         }),
     );
-    slot.lock().unwrap().take().expect("save_file must complete")
+    slot.lock()
+        .expect("save_file slot lock")
+        .take()
+        .expect("save_file must complete")
 }
 
 #[test]

@@ -169,17 +169,28 @@ fn cancel_matching(predicate: impl Fn(&DeviceInFlightCall) -> bool) {
     }
 }
 
-fn handle_call_req(
+struct CallReqCtx<'a> {
     driver_id: u64,
     epoch: u64,
     surface: SurfaceToken,
-    sender: &RpcLaneSender,
-    runtime: &tokio::runtime::Handle,
+    sender: &'a RpcLaneSender,
+    runtime: &'a tokio::runtime::Handle,
+}
+
+fn handle_call_req(
+    ctx: &CallReqCtx<'_>,
     call_id: u64,
     service_id: u32,
     method_id: u32,
     req: &[u8],
 ) {
+    let CallReqCtx {
+        driver_id,
+        epoch,
+        surface,
+        sender,
+        runtime,
+    } = *ctx;
     if method_id == 0 {
         send_frame_lossless(
             sender,
@@ -358,11 +369,13 @@ impl PairHostRpcBridge {
                                 req,
                             } => {
                                 handle_call_req(
-                                    driver_id,
-                                    active_epoch,
-                                    surface,
-                                    &sender,
-                                    &runtime,
+                                    &CallReqCtx {
+                                        driver_id,
+                                        epoch: active_epoch,
+                                        surface,
+                                        sender: &sender,
+                                        runtime: &runtime,
+                                    },
                                     call_id,
                                     service_id,
                                     method_id,

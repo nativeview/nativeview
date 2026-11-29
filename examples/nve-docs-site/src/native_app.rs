@@ -113,14 +113,16 @@ impl NveApp for DocsSiteModule {
     /// Binds the non-reloaded Direct-First host environment (`NVE_IFACE_DIRECT_HOST = 6`) and
     /// syncs the host's current theme snapshot when available.
     fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
-        if let Some(env) = env
+        if let Some(env) = env {
             // SAFETY: `env` was provided by the live host in `NveDirectHostApi::bind_direct_host`
             // and remains valid for the duration of this synchronous call.
-            && let Some(client) =
-                unsafe { DirectSystemEnvClient::from_env(env, Arc::new(LocalAsyncTable::new())) }
-            && let Ok(raw) = client.get_theme()
-        {
-            self.host.publish_theme(ThemeSnapshot::from(raw));
+            let client =
+                unsafe { DirectSystemEnvClient::from_env(env, Arc::new(LocalAsyncTable::new())) };
+            if let Some(client) = client
+                && let Ok(raw) = client.get_theme()
+            {
+                self.host.publish_theme(ThemeSnapshot::from(raw));
+            }
         }
     }
 
