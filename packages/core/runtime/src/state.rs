@@ -3,8 +3,8 @@
 
 use nve_abi::table::{effect, NveTableView};
 use nve_abi::{
-    FrameId, NveHostEventBatchBuilder, NveLayoutRect, NveNodeRow, NveRuntimeMetrics, NveSceneView,
-    NveScrollOffset, NveTableCommand,
+    FrameId, NveHostEventBatchBuilder, NveLayoutRect, NveNodeRow, NveOverlayItem,
+    NveRuntimeMetrics, NveSceneView, NveScrollOffset, NveTableCommand,
 };
 use nve_engine::LayoutRect;
 use nve_layout::{DynLayoutEngine, LaidOutScene};
@@ -74,6 +74,8 @@ pub(crate) struct SurfaceState {
     pub(crate) published_commands: Vec<NveTableCommand>,
     /// Contiguous payload bytes backing `published_commands`.
     pub(crate) published_command_bytes: Vec<u8>,
+    /// Open top-layer overlays in back-to-front paint order published through `NveSceneView::overlays`.
+    pub(crate) published_overlays: Vec<NveOverlayItem>,
     pub(crate) published_view: NveSceneView,
     /// `ResourceStore` of the store `published_view` borrows; lets `resource_payload` serve any
     /// `scene_acquire` thread without touching `!Sync` apps.
@@ -284,18 +286,30 @@ impl RuntimeInner {
         let t_lay = Timer::start();
         let laid_out = if has_changes {
             let changes = std::mem::take(&mut state.merged_changes);
-            let r = state.scene.commit(store, &changes);
+            let r = state.scene.commit_without_overlays(store, &changes);
+            let scroll_changed = !state
+                .scene
+                .reconcile_scroll_offsets_if_needed(store, &changes, r)
+                .is_empty();
             state
                 .scene
-                .reconcile_scroll_offsets_if_needed(store, &changes, r);
+                .reconcile_overlays_if_needed(store, &changes, r || scroll_changed);
+            let (_, focus_ran) = state.scene.reconcile_focus_after_commit(store);
+            if focus_ran {
+                let _ = state
+                    .scene
+                    .reconcile_scroll_offsets_if_needed(store, &changes, true);
+                state.scene.reconcile_overlays_if_needed(store, &changes, true);
+            }
             state.merged_changes = changes;
-            r
+            r || focus_ran
         } else {
             let r = state.scene.recompute_layout(store);
             let empty = std::mem::take(&mut state.empty_changes);
-            state
+            let _ = state
                 .scene
                 .reconcile_scroll_offsets_if_needed(store, &empty, r);
+            state.scene.reconcile_overlays_if_needed(store, &empty, true);
             state.empty_changes = empty;
             r
         };

@@ -119,17 +119,23 @@ pub(crate) fn build_a11y_node(
     let sy_delta = if sticky_y.is_finite() { sticky_y } else { 0.0 };
 
     let mut node_bounds: Option<Rect> = None;
-    if let Some(r) = resolve_a11y_rect(store, geo, id)
-        && r.x.is_finite()
-        && r.y.is_finite()
-        && r.width.is_finite()
-        && r.height.is_finite()
+    let mut overlay_translate: Option<Affine> = None;
+    let mut overlay_is_modal = false;
+    if let Some(raw_r) = resolve_a11y_rect(store, geo, id)
+        && raw_r.x.is_finite()
+        && raw_r.y.is_finite()
+        && raw_r.width.is_finite()
+        && raw_r.height.is_finite()
     {
-        // Scroll containers carry `Affine::translate((-shift_x, -shift_y))` (where `shift_y`
-        // accounts for `virtual_top_spacer`) so scrolling mutates only the scroll node itself;
-        // compensating the scroll node's own bounds by `(+shift_x, +shift_y)` keeps its viewport
-        // rect stationary, while `sticky_delta` is applied via `transform` so sticky descendants
-        // move together with their sticky container.
+        let r = if let Some((ov_rect, ov_tf, is_modal)) =
+            crate::overlay::overlay_bounds_and_affine(geo, id, raw_r)
+        {
+            overlay_translate = ov_tf;
+            overlay_is_modal = is_modal;
+            ov_rect
+        } else {
+            raw_r
+        };
         let x0 = f64::from(r.x + shift_x);
         let y0 = f64::from(r.y + shift_y);
         let x1 = x0 + f64::from(r.width.max(0.0));
@@ -152,15 +158,23 @@ pub(crate) fn build_a11y_node(
         1.0
     };
     let has_scale = id == NodeId::ROOT && (safe_scale - 1.0).abs() > 1e-6;
-    let has_sticky = sx_delta != 0.0 || sy_delta != 0.0;
+    let has_sticky = overlay_translate.is_none() && (sx_delta != 0.0 || sy_delta != 0.0);
     let has_scroll_shift = is_scroll && (shift_x != 0.0 || shift_y != 0.0);
     let node_affine = geo
         .node_affine(store, id)
         .filter(|tf| tf.as_coeffs().iter().all(|c| c.is_finite()));
-    if has_scale || has_sticky || has_scroll_shift || node_affine.is_some() {
+    if has_scale
+        || overlay_translate.is_some()
+        || has_sticky
+        || has_scroll_shift
+        || node_affine.is_some()
+    {
         let mut tf = Affine::IDENTITY;
         if has_scale {
             tf *= Affine::scale(safe_scale);
+        }
+        if let Some(ov_tf) = overlay_translate {
+            tf *= ov_tf;
         }
         if has_sticky {
             tf *= Affine::translate((f64::from(sx_delta), f64::from(sy_delta)));
@@ -176,6 +190,10 @@ pub(crate) fn build_a11y_node(
         for c in tf.as_coeffs() {
             hash_f64(&mut h, c);
         }
+    }
+    if overlay_is_modal {
+        node.set_modal();
+        h.write(&[11]);
     }
 
     if node_clips_overflow(store, id) {

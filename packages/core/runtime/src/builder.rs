@@ -259,6 +259,7 @@ impl RuntimeBuilder {
                     dirty_resources: Vec::new(),
                     published_commands: Vec::new(),
                     published_command_bytes: Vec::new(),
+                    published_overlays: Vec::new(),
                     published_resources: PublishedResources::None,
                     committed_store: 0,
                     published_view: NveSceneView {

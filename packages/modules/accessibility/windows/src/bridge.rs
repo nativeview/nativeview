@@ -58,6 +58,7 @@ pub struct WinA11yBridge {
     walk_stack: Vec<NodeId>,
     visit_marks: Vec<u32>,
     visit_gen: u32,
+    overlays_changed: bool,
 }
 
 impl Default for WinA11yBridge {
@@ -89,6 +90,7 @@ impl WinA11yBridge {
             walk_stack: Vec::new(),
             visit_marks: Vec::new(),
             visit_gen: 0,
+            overlays_changed: false,
         }
     }
 
@@ -181,7 +183,7 @@ impl WinA11yBridge {
                 &self.geo,
                 &self.window_title,
                 &self.extra_dirty,
-                false,
+                self.overlays_changed,
             ),
         }
     }
@@ -254,7 +256,7 @@ impl WinA11yBridge {
         }
 
         // SAFETY: caller guarantees `scene` slices are valid for this call.
-        let (rows, rects, text_slab, children_slab, tables_slice, scrolls, dirty, removed, moved, dirty_res) =
+        let (rows, rects, text_slab, children_slab, tables_slice, scrolls, dirty, removed, moved, dirty_res, overlays) =
             unsafe {
                 (
                     raw_slice(scene.rows, scene.node_capacity),
@@ -267,6 +269,7 @@ impl WinA11yBridge {
                     raw_slice(scene.removed_ids, scene.removed_count),
                     raw_slice(scene.moved_indices, scene.moved_count),
                     raw_slice(scene.dirty_resources, scene.dirty_resource_count),
+                    raw_slice(scene.overlays, scene.overlay_count),
                 )
             };
         // SAFETY: `tables_slice` belongs to the validated `scene`.
@@ -291,6 +294,9 @@ impl WinA11yBridge {
             self.geo.sync_rects_full(rects);
             self.geo.scroll_offsets.clear();
             self.geo.scroll_offsets.extend_from_slice(scrolls);
+            self.geo.overlays.clear();
+            self.geo.overlays.extend_from_slice(overlays);
+            self.overlays_changed = false;
             self.mirror_full_store(rows, text_slab, children_slab, &bound, resources);
             self.geo.rebuild_scroll_content(&self.store);
             self.last_scene_epoch = scene.scene_epoch;
@@ -307,6 +313,11 @@ impl WinA11yBridge {
             }
         }
         self.geo.sync_scroll_offsets(scrolls, &mut self.extra_dirty);
+        self.overlays_changed = self.geo.overlays.as_slice() != overlays;
+        if self.overlays_changed {
+            self.geo.overlays.clear();
+            self.geo.overlays.extend_from_slice(overlays);
+        }
         self.mirror_incremental_store(
             rows,
             text_slab,

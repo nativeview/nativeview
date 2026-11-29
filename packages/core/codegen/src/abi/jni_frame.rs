@@ -26,6 +26,7 @@ pub const HEADER: &[&str] = &[
     "paragraph_text_len",
     "command_count",
     "command_bytes_len",
+    "overlay_count",
 ];
 /// Per-table header words (`TH_*`), repeated `MAX_TABLES` times after `HEADER`.
 pub const TABLE_HEADER: &[&str] =
@@ -47,6 +48,7 @@ pub const SLABS: &[&str] = &[
     "paragraph_text",
     "commands",
     "command_bytes",
+    "overlays",
 ];
 /// Per-table slabs (`TS_*`), repeated `MAX_TABLES` times after `SLABS`.
 pub const TABLE_SLABS: &[&str] = &["rows", "owners", "dirty_rows", "row_index_dir", "row_index_pages"];

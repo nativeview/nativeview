@@ -35,6 +35,32 @@ fn is_in_ancestor_chain(store: &NodeStore, start: NodeId, target: NodeId) -> boo
     false
 }
 
+#[inline]
+fn is_allowed_under_active_modal(
+    store: &NodeStore,
+    overlays: &super::overlay_scene::OverlayState,
+    node: NodeId,
+) -> bool {
+    let open = overlays.open_overlays();
+    let Some(modal_idx) = open.iter().rposition(|ro| ro.is_modal) else {
+        return true;
+    };
+    let mut cur = Some(node);
+    for _ in 0..MAX_TREE_DEPTH {
+        let Some(id) = cur else {
+            return false;
+        };
+        if open[modal_idx..].iter().any(|ro| ro.node == id) {
+            return true;
+        }
+        if overlays.get(id).is_some() {
+            return false;
+        }
+        cur = store.parent(id).filter(|&p| p != id);
+    }
+    false
+}
+
 struct AxisChainStep {
     is_y: bool,
     allow: bool,
@@ -242,6 +268,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     if latched.active_phase
                         && store.is_live(latched.target)
                         && store.has::<Scroll>(latched.target)
+                        && is_allowed_under_active_modal(store, &self.overlays, latched.target)
                     {
                         effective_start = latched.target;
                     }
@@ -351,6 +378,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 if node_visual {
                     push_unique(&mut self.scroll.chain_changed_scratch, id);
                 }
+            }
+            // Stop chaining at any open top-layer overlay root so scrolling inside a dialog or
+            // popover never leaks out into a background DOM ancestor scroll container.
+            if self.overlays.get(id).is_some() {
+                break;
             }
             cur = store.parent(id).filter(|&p| p != id);
         }

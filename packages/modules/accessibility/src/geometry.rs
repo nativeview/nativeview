@@ -147,6 +147,28 @@ pub trait A11yGeometryProvider {
     fn owner_paragraph(&self, _id: NodeId) -> Option<NodeId> {
         None
     }
+
+    /// Count of currently open top-layer overlays in back-to-front paint order.
+    fn open_overlay_count(&self) -> usize {
+        0
+    }
+
+    /// Returns the `index`-th open top-layer overlay in back-to-front paint order.
+    fn open_overlay_at(&self, _index: usize) -> Option<crate::overlay::A11yOverlayInfo> {
+        None
+    }
+
+    /// Reconciled top-layer geometry for `id` if it is currently an open [`Overlay`].
+    fn resolved_overlay(&self, id: NodeId) -> Option<crate::overlay::A11yOverlayInfo> {
+        for i in 0..self.open_overlay_count() {
+            if let Some(ov) = self.open_overlay_at(i)
+                && ov.node == id
+            {
+                return Some(ov);
+            }
+        }
+        None
+    }
 }
 
 /// Returns `true` when `id` (and its subtree) must be omitted from the accessibility tree because
@@ -163,7 +185,9 @@ pub(crate) fn is_node_excluded(
     if id == NodeId::ROOT {
         return false;
     }
-    if geo.is_display_none(store, id) {
+    if geo.is_display_none(store, id)
+        || crate::overlay::is_overlay_hidden_or_under_hidden_ancestor(store, geo, id)
+    {
         return true;
     }
     store

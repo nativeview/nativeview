@@ -45,6 +45,8 @@ pub(crate) fn measure_root_dry_run(
     else {
         return empty;
     };
+    scratch.dry_run = true;
+    scratch.active_root = root;
     let scale = engine.last_pass.map_or(1.0, |(_, _, _, s)| s);
     // SAFETY: `scratch.config` is a live owned `YGConfigRef`; initializes scale factor even when
     // `measure_root` runs before the first `compute_layout`.

@@ -7,7 +7,7 @@ use accesskit::{Affine, TreeUpdate};
 use nve_abi::{EventBatchBuf, NodeId, TimestampUs};
 use nve_accessibility::{
     char_index_to_byte_offset, transform_2d_to_affine, A11yAction, A11yGeometryProvider,
-    AccessKitTreeBridge, ResolvedA11yAction,
+    A11yOverlayInfo, AccessKitTreeBridge, ResolvedA11yAction,
 };
 use nve_engine::LayoutRect;
 use nve_store::{ChangeSet, NodeStore};
@@ -29,6 +29,24 @@ pub(crate) fn is_a11y_target_accessible(
     backend: &ShellSkiaBackend,
     id: NodeId,
 ) -> bool {
+    let open = backend.layout_tree().scene().open_overlays();
+    if let Some(modal_idx) = open.iter().rposition(|ro| ro.is_modal) {
+        let mut in_active = false;
+        let mut walk = id;
+        for _ in 0..256 {
+            if open[modal_idx..].iter().any(|ro| ro.node == walk) {
+                in_active = true;
+                break;
+            }
+            let Some(p) = store.parent(walk).filter(|&p| p != walk) else {
+                break;
+            };
+            walk = p;
+        }
+        if !in_active {
+            return false;
+        }
+    }
     let mut cur = id;
     for _ in 0..256 {
         if !store.is_live(cur) {
@@ -173,6 +191,37 @@ impl A11yGeometryProvider for SkiaA11yGeometry<'_> {
     #[inline]
     fn owner_paragraph(&self, id: NodeId) -> Option<NodeId> {
         self.backend.owner_paragraph(id)
+    }
+
+    #[inline]
+    fn open_overlay_count(&self) -> usize {
+        self.backend.layout_tree().scene().open_overlays().len()
+    }
+
+    #[inline]
+    fn open_overlay_at(&self, index: usize) -> Option<A11yOverlayInfo> {
+        let ro = self.backend.layout_tree().scene().open_overlays().get(index)?;
+        Some(A11yOverlayInfo {
+            node: ro.node,
+            origin_x: ro.origin_x,
+            origin_y: ro.origin_y,
+            width: ro.width,
+            height: ro.height,
+            is_modal: ro.is_modal,
+        })
+    }
+
+    #[inline]
+    fn resolved_overlay(&self, id: NodeId) -> Option<A11yOverlayInfo> {
+        let ro = self.backend.layout_tree().scene().resolved_overlay(id)?;
+        Some(A11yOverlayInfo {
+            node: ro.node,
+            origin_x: ro.origin_x,
+            origin_y: ro.origin_y,
+            width: ro.width,
+            height: ro.height,
+            is_modal: ro.is_modal,
+        })
     }
 }
 

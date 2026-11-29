@@ -1,8 +1,8 @@
 //! Cached scene geometry (`rects`, `scroll_offsets`, `scroll_content`, focus, scale) implementing
 //! [`A11yGeometryProvider`] for [`crate::WinA11yBridge`].
 
-use nve_abi::{NveLayoutRect, NveScrollOffset};
-use nve_accessibility::A11yGeometryProvider;
+use nve_abi::{NveLayoutRect, NveOverlayItem, NveScrollOffset, NVE_OVERLAY_FLAG_MODAL};
+use nve_accessibility::{A11yGeometryProvider, A11yOverlayInfo};
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore, NveTable};
 use nve_tables::tables::Scroll;
@@ -11,6 +11,7 @@ pub(crate) struct SceneGeo {
     pub(crate) rects: Vec<LayoutRect>,
     pub(crate) scroll_offsets: Vec<NveScrollOffset>,
     pub(crate) scroll_content: Vec<(u32, f32, f32)>,
+    pub(crate) overlays: Vec<NveOverlayItem>,
     pub(crate) focused_node: Option<NodeId>,
     pub(crate) scale_factor: f32,
 }
@@ -21,6 +22,7 @@ impl Default for SceneGeo {
             rects: Vec::new(),
             scroll_offsets: Vec::new(),
             scroll_content: Vec::new(),
+            overlays: Vec::new(),
             focused_node: None,
             scale_factor: 1.0,
         }
@@ -182,5 +184,27 @@ impl A11yGeometryProvider for SceneGeo {
     #[inline]
     fn focused_node(&self) -> Option<NodeId> {
         self.focused_node
+    }
+
+    #[inline]
+    fn open_overlay_count(&self) -> usize {
+        self.overlays.len()
+    }
+
+    #[inline]
+    fn open_overlay_at(&self, index: usize) -> Option<A11yOverlayInfo> {
+        let ov = self.overlays.get(index)?;
+        let node = NodeId::from_raw_or_null(ov.node_id);
+        if node.is_null() {
+            return None;
+        }
+        Some(A11yOverlayInfo {
+            node,
+            origin_x: ov.x,
+            origin_y: ov.y,
+            width: ov.width,
+            height: ov.height,
+            is_modal: (ov.flags & NVE_OVERLAY_FLAG_MODAL) != 0,
+        })
     }
 }

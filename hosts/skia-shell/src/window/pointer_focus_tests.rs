@@ -645,7 +645,7 @@ fn top_layer_modal_backdrop_and_popover_outside_click_emit_close_events() {
             tx.edit::<Overlay>(dlg)
                 .layer(OverlayLayer::Modal)
                 .options(if self.modal_open {
-                    OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM
+                    OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM | OverlayFlags::LIGHT_DISMISS
                 } else {
                     OverlayFlags::NONE
                 });
@@ -774,7 +774,7 @@ fn top_layer_non_interactive_interior_click_keeps_overlay_open_and_nested_popove
             tx.edit::<Overlay>(dlg)
                 .layer(OverlayLayer::Modal)
                 .options(if self.modal_open {
-                    OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM
+                    OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM | OverlayFlags::LIGHT_DISMISS
                 } else {
                     OverlayFlags::NONE
                 });
@@ -892,4 +892,162 @@ fn top_layer_non_interactive_interior_click_keeps_overlay_open_and_nested_popove
         session.app().closed_nodes,
         vec![NodeId::new(32, 0), NodeId::new(30, 0)]
     );
+}
+
+#[test]
+fn alert_modal_blocks_backdrop_without_closing_and_manual_toast_never_light_dismisses() {
+    use nve_tables::tables::{Overlay, OverlayFlags, OverlayLayer, Position};
+
+    struct AlertAndToastApp {
+        store: NodeStore,
+        encoder: WireEncoder,
+        changes: ChangeSet,
+        init: bool,
+        alert_open: bool,
+        toast_open: bool,
+        buf: Vec<u8>,
+        closed_nodes: Vec<NodeId>,
+        bg_presses: usize,
+        toast_presses: usize,
+    }
+    impl DesktopApp for AlertAndToastApp {
+        fn generation(&self) -> u64 {
+            1
+        }
+        fn render(&mut self, _: FrameId) -> &[u8] {
+            let mut tx = self.store.tx();
+            let bg = NodeId::new(40, 0);
+            let alert = NodeId::new(41, 0);
+            let toast = NodeId::new(42, 0);
+            if !self.init {
+                for id in [bg, alert, toast] {
+                    let _ = tx.create_at(id);
+                }
+                tx.edit::<Layout>(bg)
+                    .width(Length::points(120.0))
+                    .height(Length::points(60.0));
+                tx.edit::<Interaction>(bg)
+                    .listeners(EventSet::one(InteractionEvent::Press));
+                tx.edit::<Layout>(alert)
+                    .position(Position::Fixed)
+                    .width(Length::points(200.0))
+                    .height(Length::points(120.0));
+                tx.edit::<Layout>(toast)
+                    .position(Position::Fixed)
+                    .inset_left(Length::points(300.0))
+                    .inset_top(Length::points(280.0))
+                    .width(Length::points(160.0))
+                    .height(Length::points(48.0));
+                tx.edit::<Interaction>(toast)
+                    .listeners(EventSet::one(InteractionEvent::Press));
+                tx.set_children(NodeId::ROOT, &[bg, alert, toast]);
+                self.init = true;
+            }
+            // AlertDialog: Modal + BACKDROP_SCRIM, explicitly NO LIGHT_DISMISS!
+            tx.edit::<Overlay>(alert)
+                .layer(OverlayLayer::Modal)
+                .options(if self.alert_open {
+                    OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM
+                } else {
+                    OverlayFlags::NONE
+                });
+            // ToastViewport: Tooltip/Popover with MANUAL flag (never light-dismisses on outside click)
+            tx.edit::<Overlay>(toast)
+                .layer(OverlayLayer::Popover)
+                .options(if self.toast_open {
+                    OverlayFlags::OPEN | OverlayFlags::MANUAL
+                } else {
+                    OverlayFlags::NONE
+                });
+            tx.commit_into(&mut self.changes);
+            self.buf.clear();
+            self.encoder.encode(&self.store, &self.changes, &mut self.buf);
+            &self.buf
+        }
+        fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+            for ev in events.iter() {
+                if ev.is_custom() && ev.custom_name() == "close" {
+                    self.closed_nodes.push(ev.node());
+                } else if ev.interaction() == Some(InteractionEvent::Press) {
+                    if ev.node() == NodeId::new(40, 0) {
+                        self.bg_presses += 1;
+                    } else if ev.node() == NodeId::new(42, 0) {
+                        self.toast_presses += 1;
+                    }
+                }
+            }
+            false
+        }
+        fn apply_hot_patch(&mut self, _: &[u8]) -> bool {
+            false
+        }
+        fn reload(&mut self, _: &Path, _: SurfaceId) -> Result<u64, DesktopHostError> {
+            Ok(1)
+        }
+    }
+
+    register_core_tables();
+    let app = AlertAndToastApp {
+        store: NodeStore::new(),
+        encoder: WireEncoder::default(),
+        changes: ChangeSet::default(),
+        init: false,
+        alert_open: true,
+        toast_open: false,
+        buf: Vec::new(),
+        closed_nodes: Vec::new(),
+        bg_presses: 0,
+        toast_presses: 0,
+    };
+    let mut session = DesktopSession::new(
+        app,
+        SurfaceId::ROOT,
+        Viewport {
+            width: 480.0,
+            height: 360.0,
+            scale_factor: 1.0,
+        },
+        ColorRgba::BLACK,
+        false,
+    );
+    session.render_and_rasterize().expect("initial rasterize");
+
+    // 1. Click over background button (20, 20) while AlertDialog is open:
+    //    backdrop blocks the click AND does NOT emit `close` (no LIGHT_DISMISS).
+    session
+        .handle_pointer_down_logical(20.0, 20.0, 0, ModifiersState::empty())
+        .expect("alert backdrop down");
+    session
+        .handle_pointer_up_logical_ex(20.0, 20.0, 0, ModifiersState::empty())
+        .expect("alert backdrop up");
+    assert_eq!(session.app().bg_presses, 0, "modal backdrop must block background clicks");
+    assert!(session.app().closed_nodes.is_empty(), "alert modal without LIGHT_DISMISS must not close");
+
+    // 2. Close alert, open MANUAL toast at (300, 280): outside click at (20, 20) hits background
+    //    AND never light-dismisses toast; clicking inside toast fires toast Press!
+    session.app_mut().alert_open = false;
+    session.app_mut().toast_open = true;
+    session.render_and_rasterize().expect("switch to toast");
+    session
+        .handle_pointer_down_logical(20.0, 20.0, 0, ModifiersState::empty())
+        .expect("outside toast down");
+    session
+        .handle_pointer_up_logical_ex(20.0, 20.0, 0, ModifiersState::empty())
+        .expect("outside toast up");
+    assert_eq!(session.app().bg_presses, 1, "non-modal MANUAL toast must let background clicks pass through");
+    assert!(session.app().closed_nodes.is_empty(), "MANUAL toast must never light-dismiss on outside click");
+
+    let ro_toast = session
+        .backend()
+        .layout_tree()
+        .scene()
+        .resolved_overlay(NodeId::new(42, 0))
+        .expect("toast resolved");
+    session
+        .handle_pointer_down_logical(ro_toast.origin_x + 20.0, ro_toast.origin_y + 20.0, 0, ModifiersState::empty())
+        .expect("toast interior down");
+    session
+        .handle_pointer_up_logical_ex(ro_toast.origin_x + 20.0, ro_toast.origin_y + 20.0, 0, ModifiersState::empty())
+        .expect("toast interior up");
+    assert_eq!(session.app().toast_presses, 1, "click inside MANUAL toast must reach toast actions");
 }

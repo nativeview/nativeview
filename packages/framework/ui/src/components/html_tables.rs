@@ -24,15 +24,30 @@ pub(crate) struct OverlaySpec {
 
 impl OverlaySpec {
     pub(crate) fn modal(open: bool, close_on_backdrop: bool) -> Self {
-        let mut options = OverlayFlags::NONE;
+        let mut options = OverlayFlags::BACKDROP_SCRIM;
         if open {
             options |= OverlayFlags::OPEN;
         }
         if close_on_backdrop {
-            options |= OverlayFlags::BACKDROP_SCRIM;
+            options |= OverlayFlags::LIGHT_DISMISS;
         }
         Self {
             layer: OverlayLayer::Modal,
+            anchor_id: String::new(),
+            placement: OverlayPlacement::Bottom,
+            offset_px: 0.0,
+            viewport_padding_px: 8.0,
+            options,
+        }
+    }
+
+    pub(crate) fn manual_popover(open: bool) -> Self {
+        let mut options = OverlayFlags::MANUAL;
+        if open {
+            options |= OverlayFlags::OPEN;
+        }
+        Self {
+            layer: OverlayLayer::Popover,
             anchor_id: String::new(),
             placement: OverlayPlacement::Bottom,
             offset_px: 0.0,
@@ -60,6 +75,9 @@ impl OverlaySpec {
         if opts.auto_size {
             options |= OverlayFlags::AUTO_SIZE;
         }
+        if matches!(layer, OverlayLayer::Popover | OverlayLayer::Menu) {
+            options |= OverlayFlags::LIGHT_DISMISS;
+        }
         Self {
             layer,
             anchor_id,
@@ -68,6 +86,16 @@ impl OverlaySpec {
             viewport_padding_px: opts.viewport_padding,
             options,
         }
+    }
+
+    pub(crate) fn with_manual(mut self, manual: bool) -> Self {
+        if manual {
+            self.options = OverlayFlags::from_bits_retain(
+                (self.options.bits() & !OverlayFlags::LIGHT_DISMISS.bits())
+                    | OverlayFlags::MANUAL.bits(),
+            );
+        }
+        self
     }
 
     fn apply(&self, tx: &mut nve_store::Transaction<'_>, node: nve_store::NodeId) {

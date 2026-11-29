@@ -35,6 +35,7 @@ pub struct ResolvedOverlay {
     pub layer: OverlayLayer,
     pub is_modal: bool,
     pub has_backdrop_scrim: bool,
+    pub light_dismiss: bool,
 }
 
 /// Reusable zero-allocation top-layer overlay state owned by [`LaidOutScene`].
@@ -407,6 +408,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let layer = ov.layer();
         let is_modal = layer == OverlayLayer::Modal;
         let has_backdrop_scrim = is_modal || opts.contains(OverlayFlags::BACKDROP_SCRIM);
+        let is_manual = opts.contains(OverlayFlags::MANUAL);
+        let light_dismiss = !is_manual
+            && (opts.contains(OverlayFlags::LIGHT_DISMISS)
+                || matches!(layer, OverlayLayer::Popover | OverlayLayer::Menu));
         let pad = if ov.viewport_padding_px().is_finite() {
             ov.viewport_padding_px().max(0.0)
         } else {
@@ -474,6 +479,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     layer,
                     is_modal,
                     has_backdrop_scrim,
+                    light_dismiss,
                 },
                 Some(aid),
             );
@@ -593,6 +599,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 layer,
                 is_modal,
                 has_backdrop_scrim,
+                light_dismiss,
             },
             None,
         )

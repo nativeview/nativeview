@@ -6,8 +6,9 @@
 
 use nve_store::{NodeId, NodeStore};
 use nve_tables::tables::{
-    Direction as NveDirection, Layout as NveLayout, is_display_contents,
+    Direction as NveDirection, Layout as NveLayout, Overlay, is_display_contents,
 };
+use nve_store::NveTable;
 use taffy::tree::Cache;
 
 use crate::{
@@ -115,6 +116,9 @@ impl DryRunScratch {
         }
         self.paragraphs.reset();
         self.box_children.ensure_len(cap);
+        let has_overlays = store
+            .table_storage(Overlay::slot())
+            .is_some_and(|s| s.row_count > 0);
         self.inherit_stack.clear();
         self.inherit_stack
             .push((root, false, ResolvedTextStyle::default()));
@@ -145,7 +149,9 @@ impl DryRunScratch {
             if id != root && is_display_contents(store, id) {
                 self.box_children.release(idx);
             } else {
-                self.box_children.rebuild(store, id);
+                // Exclude open overlays during intrinsic dry-run `measure_root` so floating
+                // dialogs/popovers never inflate intrinsic surface sizing.
+                self.box_children.rebuild(store, id, has_overlays, &[]);
             }
             for &child in store.children(id).iter().rev() {
                 self.inherit_stack.push((child, rtl, text));

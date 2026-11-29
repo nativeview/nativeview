@@ -45,6 +45,14 @@ impl<'a> StyleView<'a> {
     }
 
     #[inline(always)]
+    fn is_hoisted_open_overlay(&self) -> bool {
+        !self.is_root
+            && nve_tables::tables::is_open_overlay(self.store, self.id)
+            && !nve_tables::tables::is_node_display_none(self.store, self.id)
+            && !is_display_contents(self.store, self.id)
+    }
+
+    #[inline(always)]
     fn dim(l: Length) -> Dimension {
         if l.is_points() {
             Dimension::length(l.value())
@@ -271,6 +279,9 @@ impl CoreStyle for StyleView<'_> {
 
     #[inline]
     fn position(&self) -> Position {
+        if self.is_hoisted_open_overlay() {
+            return Position::Fixed;
+        }
         match self.layout().position() {
             NvePosition::Static => Position::Static,
             NvePosition::Relative => Position::Relative,
@@ -282,19 +293,22 @@ impl CoreStyle for StyleView<'_> {
 
     #[inline]
     fn is_containing_block(&self) -> ContainingBlockClaims {
+        let is_open_ov = self.is_hoisted_open_overlay();
         let has_tf = self.box_generation_mode() != BoxGenerationMode::None
             && !is_display_contents(self.store, self.id)
             && has_store_transform(self.store, self.id);
         ContainingBlockClaims {
-            absolute: has_tf || self.position().is_positioned(),
-            fixed: has_tf,
+            absolute: has_tf || is_open_ov || self.position().is_positioned(),
+            fixed: has_tf || is_open_ov,
         }
     }
 
     #[inline]
     fn inset(&self) -> Rect<LengthPercentageAuto> {
         let l = self.layout();
-        if matches!(l.position(), NvePosition::Static | NvePosition::Sticky) {
+        if !self.is_hoisted_open_overlay()
+            && matches!(l.position(), NvePosition::Static | NvePosition::Sticky)
+        {
             return Rect::auto();
         }
         Rect {

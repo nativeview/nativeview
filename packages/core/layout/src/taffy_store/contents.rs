@@ -3,7 +3,7 @@
 //! contents child is replaced, recursively and in document order, by its own children. Contents
 //! nodes are never laid out; the rounding pass passes their parent's origin straight through.
 
-use nve_tables::tables::is_display_contents;
+use nve_tables::tables::{is_display_contents, is_node_display_none, is_open_overlay};
 use nve_store::{NodeId, NodeStore};
 
 use super::node_lists::NodeLists;
@@ -65,8 +65,22 @@ impl BoxChildren {
         }
     }
 
-    /// Recomputes `parent`'s box children from the live tree.
-    pub(super) fn rebuild(&mut self, store: &NodeStore, parent: NodeId) {
+    #[inline]
+    fn is_hoisted_child(store: &NodeStore, child: NodeId) -> bool {
+        is_open_overlay(store, child)
+            && !is_node_display_none(store, child)
+            && !is_display_contents(store, child)
+    }
+
+    /// Recomputes `parent`'s box children from the live tree, optionally omitting open overlays
+    /// hoisted to the layout root and appending `extra_children` (hoisted overlays on `root`).
+    pub(super) fn rebuild(
+        &mut self,
+        store: &NodeStore,
+        parent: NodeId,
+        exclude_open_overlays: bool,
+        extra_children: &[NodeId],
+    ) {
         let idx = parent.index();
         // Paragraph roots are box leaves: their children are inline runs compiled into
         // `ParagraphStore`, never Taffy boxes (`[INV:inline-zero-boxes]`).
@@ -77,9 +91,12 @@ impl BoxChildren {
             return;
         }
         let children = store.children(parent);
-        let flatten = children
-            .iter()
-            .any(|&c| is_display_contents(store, c) || store.is_inline(c));
+        let flatten = !extra_children.is_empty()
+            || children.iter().any(|&c| {
+                is_display_contents(store, c)
+                    || store.is_inline(c)
+                    || (exclude_open_overlays && Self::is_hoisted_child(store, c))
+            });
         if !flatten {
             // Return the capacity: a parent that stops flattening must not pin its peak list.
             if self.flattened.get(idx).copied().unwrap_or(false) {
@@ -102,10 +119,13 @@ impl BoxChildren {
                 if !store.is_inline_context_root(child) {
                     self.stack.extend(store.children(child).iter().rev());
                 }
+            } else if exclude_open_overlays && Self::is_hoisted_child(store, child) {
+                continue;
             } else {
                 self.out.push(child);
             }
         }
+        self.out.extend_from_slice(extra_children);
         self.lists.clear(idx);
         self.lists.extend(idx, self.out.iter().copied());
     }

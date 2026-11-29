@@ -6,7 +6,7 @@ use nve_engine::InteractionTracker;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
 use nve_tables::tables::{
     Direction as NveDirection, Layout as NveLayout, Overlay, TextInput, Transform as TransformTable,
-    Typography, is_display_contents,
+    Typography, is_display_contents, is_node_display_none, is_open_overlay,
 };
 use taffy::tree::ClearState;
 
@@ -29,14 +29,19 @@ impl TaffyStoreLayout {
     ) {
         self.ensure_capacity(store.capacity());
 
-        let layout_bits =
-            (1u32 << NveLayout::DIRECTION.word()) | (1u32 << NveLayout::DISPLAY.word());
+        let has_overlays = self.has_hoisted_overlays
+            || store
+                .table_storage(Overlay::slot())
+                .is_some_and(|s| s.row_count > 0);
+        let display_bit = 1u32 << NveLayout::DISPLAY.word();
+        let layout_bits = (1u32 << NveLayout::DIRECTION.word()) | display_bit;
         let layout_reshaped = changes.table(NveLayout::slot()).is_some_and(|td| {
             !td.detached.is_empty()
                 || td.nodes.iter().zip(&td.masks).any(|(&id, &m)| {
                     !store.is_inline(id)
                         && m & layout_bits != 0
-                        && (self.direction_changed(store, id)
+                        && ((has_overlays && m & display_bit != 0)
+                            || self.direction_changed(store, id)
                             || self.display_change_reshapes_boxes(store, id))
                 })
         });
@@ -48,17 +53,19 @@ impl TaffyStoreLayout {
                 .filter(|&(_, &m)| m & input_kind_bit != 0)
                 .map(|(&id, _)| id)
                 .chain(td.detached.iter().copied())
-                .any(|id| !store.is_inline(id) && self.display_change_reshapes_boxes(store, id))
+                .any(|id| {
+                    !store.is_inline(id)
+                        && (has_overlays || self.display_change_reshapes_boxes(store, id))
+                })
         });
         let overlay_opts_bit = 1u32 << Overlay::OPTIONS.word();
         let overlay_reshaped = changes.table(Overlay::slot()).is_some_and(|td| {
-            td.nodes
-                .iter()
-                .zip(&td.masks)
-                .filter(|&(_, &m)| m & overlay_opts_bit != 0)
-                .map(|(&id, _)| id)
-                .chain(td.detached.iter().copied())
-                .any(|id| !store.is_inline(id) && self.display_change_reshapes_boxes(store, id))
+            !td.detached.is_empty()
+                || td
+                    .nodes
+                    .iter()
+                    .zip(&td.masks)
+                    .any(|(&id, &m)| !store.is_inline(id) && m & overlay_opts_bit != 0)
         });
         // Non-inline Typography edits require box-tree inheritance propagation; pure inline edits
         // are handled O(1) directly inside `ParagraphStore::sync_changes`.
@@ -103,12 +110,22 @@ impl TaffyStoreLayout {
             self.committed_store_rev = None;
         }
 
+        let root_id = self.last_viewport.map_or(NodeId::ROOT, |(r, _, _)| r);
         for &id in &changes.removed {
             let idx = id.index();
             if idx < self.caches.len() {
-                let had_box = self.rect_gen[idx] != 0 || self.was_contents[idx];
+                let had_box = self.rect_gen[idx] != 0
+                    || self.was_contents[idx]
+                    || self.was_hoisted_overlay[idx];
                 if had_box {
                     self.layout_dirty = true;
+                }
+                if self.was_hoisted_overlay[idx] {
+                    self.was_hoisted_overlay[idx] = false;
+                    self.inherit_dirty = true;
+                    if root_id.index() < self.caches.len() {
+                        self.caches[root_id.index()].clear();
+                    }
                 }
                 self.caches[idx].clear();
                 self.boxes[idx] = UnroundedBox::default();
@@ -141,6 +158,7 @@ impl TaffyStoreLayout {
             self.node_gens[idx] = id.generation();
             self.was_contents[idx] = false;
             self.was_transformed[idx] = has_store_transform(store, id);
+            self.was_hoisted_overlay[idx] = false;
             self.hoisted.release(idx);
             self.box_children.release(idx);
             self.mark_dirty(store, id);
@@ -260,6 +278,9 @@ impl TaffyStoreLayout {
         self.paragraphs.reset();
         self.was_contents.fill(false);
         self.was_transformed.fill(false);
+        self.was_hoisted_overlay.fill(false);
+        self.hoisted_overlays.clear();
+        self.has_hoisted_overlays = false;
         self.pass_root = None;
         self.dry.invalidate();
         self.inherit_dirty = true;
@@ -269,6 +290,7 @@ impl TaffyStoreLayout {
     #[inline]
     pub(super) fn mark_dirty(&mut self, store: &NodeStore, mut id: NodeId) {
         self.layout_dirty = true;
+        let root = self.last_viewport.map_or(NodeId::ROOT, |(r, _, _)| r);
         let mut steps = 0usize;
         while store.is_live(id) {
             steps += 1;
@@ -284,7 +306,24 @@ impl TaffyStoreLayout {
             if idx >= self.caches.len() {
                 break;
             }
-            if matches!(self.caches[idx].clear(), ClearState::AlreadyEmpty)
+            let is_hoisted = id != root
+                && (self
+                    .was_hoisted_overlay
+                    .get(idx)
+                    .copied()
+                    .unwrap_or(false)
+                    || is_open_overlay(store, id));
+            let cleared = self.caches[idx].clear();
+            if is_hoisted {
+                // Hoisted overlays are laid out directly under `root`; jump straight there so
+                // already-empty DOM ancestors cannot short-circuit `caches[root]` invalidation.
+                let ridx = root.index();
+                if ridx < self.caches.len() {
+                    self.caches[ridx].clear();
+                }
+                break;
+            }
+            if matches!(cleared, ClearState::AlreadyEmpty)
                 && steps > 1
                 && !is_display_contents(store, id)
             {
@@ -307,11 +346,28 @@ impl TaffyStoreLayout {
             return;
         }
         self.inherit_dirty = false;
+        let has_overlays = store
+            .table_storage(Overlay::slot())
+            .is_some_and(|s| s.row_count > 0);
+        let prev_hoisted_len = self.hoisted_overlays.len();
+        let mut prev_hoisted_sig = 0u64;
+        for &old_id in &self.hoisted_overlays {
+            prev_hoisted_sig = prev_hoisted_sig
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                .wrapping_add(u64::from(old_id.raw()) ^ 0x517C_C1B7);
+            let oi = old_id.index();
+            if oi < self.was_hoisted_overlay.len() {
+                self.was_hoisted_overlay[oi] = false;
+            }
+        }
+        self.hoisted_overlays.clear();
+
+        let root_hidden = is_node_display_none(store, root);
         self.inherit_stack.clear();
         self.inherit_stack
-            .push((root, false, ResolvedTextStyle::default()));
+            .push((root, false, ResolvedTextStyle::default(), false));
 
-        while let Some((id, parent_rtl, parent_text)) = self.inherit_stack.pop() {
+        while let Some((id, parent_rtl, parent_text, ancestor_hidden)) = self.inherit_stack.pop() {
             if !store.is_live(id) || store.is_inline(id) {
                 continue;
             }
@@ -336,6 +392,17 @@ impl TaffyStoreLayout {
             self.was_transformed[idx] = has_store_transform(store, id);
             self.resolved_text[idx] = text;
 
+            let self_hidden = ancestor_hidden || is_node_display_none(store, id);
+            if has_overlays
+                && id != root
+                && !self_hidden
+                && !contents
+                && is_open_overlay(store, id)
+            {
+                self.was_hoisted_overlay[idx] = true;
+                self.hoisted_overlays.push(id);
+            }
+
             if store.is_inline_context_root(id) {
                 let (para_layout_changed, _) = self.paragraphs.sync_inherited_paragraph(
                     store,
@@ -353,16 +420,40 @@ impl TaffyStoreLayout {
             if dir_changed {
                 self.mark_dirty(store, id);
             }
-            if id != root && contents {
-                self.hoisted.release(idx);
-                self.box_children.release(idx);
-            } else {
-                self.box_children.rebuild(store, id);
+            if id != root {
+                if contents {
+                    self.hoisted.release(idx);
+                    self.box_children.release(idx);
+                } else {
+                    self.box_children
+                        .rebuild(store, id, has_overlays && !self_hidden, &[]);
+                }
             }
 
             for &child in store.children(id).iter().rev() {
-                self.inherit_stack.push((child, rtl, text));
+                self.inherit_stack.push((child, rtl, text, self_hidden));
             }
+        }
+        self.has_hoisted_overlays = !self.hoisted_overlays.is_empty();
+        if store.is_live(root) && !store.is_inline_context_root(root) {
+            self.box_children.rebuild(
+                store,
+                root,
+                has_overlays && !root_hidden,
+                &self.hoisted_overlays,
+            );
+        }
+        let mut new_hoisted_sig = 0u64;
+        for &new_id in &self.hoisted_overlays {
+            new_hoisted_sig = new_hoisted_sig
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                .wrapping_add(u64::from(new_id.raw()) ^ 0x517C_C1B7);
+        }
+        if prev_hoisted_len != self.hoisted_overlays.len() || prev_hoisted_sig != new_hoisted_sig {
+            if root.index() < self.caches.len() {
+                self.caches[root.index()].clear();
+            }
+            self.layout_dirty = true;
         }
         self.box_children.compact_if_fragmented();
         self.committed_store_rev = Some((store.instance_id(), store.frame()));

@@ -156,13 +156,17 @@ impl core::fmt::Display for OverlayPlacement {
 }
 
 word_flags! {
-    /// Floating overlay behavioral flags packed into 5 bits.
+    /// Floating overlay behavioral flags packed into 7 bits.
     pub struct OverlayFlags(u8) {
         const OPEN = 1 << 0;
         const FLIP = 1 << 1;
         const SHIFT = 1 << 2;
         const AUTO_SIZE = 1 << 3;
         const BACKDROP_SCRIM = 1 << 4;
+        /// Non-modal, non-light-dismiss top-layer region (`popover="manual"` on Web; e.g. `ToastViewport`).
+        const MANUAL = 1 << 5;
+        /// Outside/backdrop press emits `Custom { name: "close" }` (independent of `BACKDROP_SCRIM`).
+        const LIGHT_DISMISS = 1 << 6;
     }
 }
 
@@ -187,3 +191,5 @@ pub struct Overlay {
     #[effect(realize, layout, paint)]
     pub options: OverlayFlags,
 }
+
+const _: () = assert!(Overlay::DESC.words() == 6);

@@ -391,9 +391,15 @@ impl SurfaceRuntime {
             state.frame_id = state.frame_id.next();
             let mut full = ChangeSet::default();
             full.created.extend(store.live_nodes());
-            let laid_out = state.scene.commit(store, &full);
+            let laid_out = state.scene.commit_without_overlays(store, &full);
             state.scene.reconcile_scroll_offsets(store);
-            state.publish_scene(store, resources, &full, laid_out);
+            state.scene.reconcile_overlays(store);
+            let (_, focus_ran) = state.scene.reconcile_focus_after_commit(store);
+            if focus_ran {
+                state.scene.reconcile_scroll_offsets(store);
+                state.scene.reconcile_overlays(store);
+            }
+            state.publish_scene(store, resources, &full, laid_out || focus_ran);
             Ok(())
         })?;
         self.intrinsic_size.notify();
@@ -541,7 +547,10 @@ impl SurfaceRuntime {
                 ));
             }
             let (x, y, changed) = state.scene.apply_scroll_delta(store, id, dx, dy);
-            // The published `scroll_offsets` refresh on the next tick.
+            if changed && !state.scene.open_overlays().is_empty() {
+                state.scene.reconcile_overlays(store);
+            }
+            // The published `scroll_offsets` and `overlays` refresh on the next tick.
             state.needs_publish |= changed;
             Ok((x, y, changed))
         })

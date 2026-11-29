@@ -4,7 +4,8 @@
 use nve_abi::table::effect;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableSlot};
 use nve_tables::tables::{
-    Accessibility, DebugId, Image, Interaction, Link, Scroll, TextContent, TextInput, Transform,
+    Accessibility, DebugId, Image, Interaction, Link, Overlay, Scroll, TextContent, TextInput,
+    Transform,
 };
 
 /// O(1) dense epoch mark counter replacing per-frame `HashSet` allocations.
@@ -75,6 +76,7 @@ pub(crate) fn can_use_targeted_dirty(
         || !changes.resources_released.is_empty()
         || (changes.effects_union() & effect::LAYOUT) != 0
         || changes.table(DebugId::slot()).is_some()
+        || changes.table(Overlay::slot()).is_some()
     {
         return false;
     }

@@ -285,7 +285,8 @@ fn combobox_headless_e2e_aria_keyboard_tags_and_states() {
             nve_tables::tables::OverlayFlags::OPEN
                 | nve_tables::tables::OverlayFlags::FLIP
                 | nve_tables::tables::OverlayFlags::SHIFT
-                | nve_tables::tables::OverlayFlags::AUTO_SIZE,
+                | nve_tables::tables::OverlayFlags::AUTO_SIZE
+                | nve_tables::tables::OverlayFlags::LIGHT_DISMISS,
         ))
     );
 
@@ -639,7 +640,8 @@ fn bottom_sheet_pointer_drag_snaps_and_dismisses_in_top_layer() {
             nve_tables::tables::OverlayLayer::Modal,
             String::new(),
             nve_tables::tables::OverlayFlags::OPEN
-                | nve_tables::tables::OverlayFlags::BACKDROP_SCRIM,
+                | nve_tables::tables::OverlayFlags::BACKDROP_SCRIM
+                | nve_tables::tables::OverlayFlags::LIGHT_DISMISS,
         ))
     );
     let handle = h.find("sheet-handle");

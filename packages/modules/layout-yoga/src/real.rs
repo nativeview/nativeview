@@ -45,6 +45,12 @@ pub struct YogaLayoutEngine {
     pub(crate) typo_dirty: bool,
     /// `StoreLayoutEngine::compute_layout` self-gate.
     pub(crate) layout_dirty: bool,
+    /// Effectively-open top-layer overlays currently hoisted as direct children of `active_root`.
+    pub(crate) hoisted_overlays: Vec<NodeId>,
+    /// Layout root for hoisting (`NodeId::ROOT` unless overridden).
+    pub(crate) active_root: NodeId,
+    /// When `true` (`measure_root` scratch), exclude open overlays everywhere (do not hoist to root).
+    pub(crate) dry_run: bool,
     /// `(root, width, height, scale)` of the last completed pass.
     pub(crate) last_pass: Option<(NodeId, f32, f32, f32)>,
 }
@@ -90,6 +96,9 @@ impl YogaLayoutEngine {
             tree_seeded: false,
             typo_dirty: true,
             layout_dirty: true,
+            hoisted_overlays: Vec::new(),
+            active_root: NodeId::ROOT,
+            dry_run: false,
             last_pass: None,
         })
     }
@@ -146,8 +155,20 @@ impl YogaLayoutEngine {
             };
             self.computed_rects.insert(id, rect);
             if depth < MAX_TREE_DEPTH && !store.is_inline_context_root(id) {
+                if id == root && !self.hoisted_overlays.is_empty() {
+                    for &ov in self.hoisted_overlays.iter().rev() {
+                        if store.is_live(ov) && !store.is_inline(ov) {
+                            self.rect_stack.push((ov, rect.x, rect.y, depth + 1));
+                        }
+                    }
+                }
                 for &child in store.children(id).iter().rev() {
-                    if !store.is_inline(child) {
+                    if !store.is_inline(child)
+                        && !self
+                            .nodes
+                            .get(&child)
+                            .is_some_and(|e| e.is_hoisted_overlay)
+                    {
                         self.rect_stack.push((child, rect.x, rect.y, depth + 1));
                     }
                 }
@@ -243,12 +264,14 @@ impl StoreLayoutEngine for YogaLayoutEngine {
             self.typo_dirty = true;
             self.layout_dirty = true;
         }
+        self.active_root = root;
         if !self.tree_seeded || !self.nodes.contains_key(&root) {
             self.sync_subtree_if_unseen(store, root);
             self.tree_seeded = true;
             self.typo_dirty = true;
             self.layout_dirty = true;
         }
+        self.reconcile_hoisted_overlays(store, root);
         self.propagate_typography(store, root, interaction);
         if !self.layout_dirty && self.last_pass == Some(pass_key) {
             return false;
@@ -321,6 +344,8 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         self.paragraphs.reset();
         self.resolved_text.clear();
         self.resolved_rtl.clear();
+        self.hoisted_overlays.clear();
+        self.active_root = NodeId::ROOT;
         self.tree_seeded = false;
         self.typo_dirty = true;
         self.layout_dirty = true;

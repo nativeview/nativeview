@@ -7,6 +7,7 @@ use nve_abi::{FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+use crate::components::html_tables::{html_popover_table, OverlaySpec};
 use crate::components::interactive::with_pressable_states;
 use crate::components::roles::toast_tone;
 use crate::theme::{use_theme, Layer};
@@ -432,9 +433,16 @@ pub fn ToastViewport(#[props(default)] test_id: Option<String>) -> Element {
         });
     }
 
+    let toast_overlay = html_popover_table(
+        "manual".to_owned(),
+        true,
+        OverlaySpec::manual_popover(true),
+        Vec::new(),
+    );
     rsx! {
         view {
             test_id: "{base_id}",
+            nve_table: toast_overlay,
             nve_style: stack_style,
             {rendered.into_iter()}
         }

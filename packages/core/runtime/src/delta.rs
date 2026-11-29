@@ -17,7 +17,7 @@
 use nve_abi::NveLayoutRect;
 use nve_abi::table::effect;
 use nve_layout::ParagraphStore;
-use nve_tables::tables::{TextContent, TextInput, Typography};
+use nve_tables::tables::{TextContent, TextInput, Typography, is_overlay_effectively_open};
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
 
 #[derive(Default)]
@@ -122,6 +122,7 @@ impl SceneDelta {
             // against nothing.
             let local = match id {
                 None => NveLayoutRect::default(),
+                Some(id) if is_overlay_effectively_open(store, id) => r,
                 Some(id) => match store.parent(id).and_then(&layout_of) {
                     Some(p) => NveLayoutRect { x: r.x - p.x, y: r.y - p.y, ..r },
                     None => r,

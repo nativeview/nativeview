@@ -577,10 +577,12 @@ pub fn Popover(
     if let Some(ref ay) = pos_arrow_y {
         popover_data.push(("arrow-y".to_owned(), ay.clone()));
     }
+    let is_manual_popover = popover_mode.trim().eq_ignore_ascii_case("manual");
     let popover_table = super::html_tables::html_popover_table(
         popover_mode.to_owned(),
         open,
-        OverlaySpec::anchored(OverlayLayer::Popover, trigger_id.clone(), open, resolved_opts),
+        OverlaySpec::anchored(OverlayLayer::Popover, trigger_id.clone(), open, resolved_opts)
+            .with_manual(is_manual_popover),
         popover_data,
     );
 

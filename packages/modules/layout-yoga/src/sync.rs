@@ -4,7 +4,10 @@
 use nve_engine::InteractionTracker;
 use nve_layout::{MAX_TREE_DEPTH, ResolvedTextStyle, resolve_inherited_text};
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableSlot};
-use nve_tables::tables::{Direction, Layout, Scroll, Typography, Visual};
+use nve_tables::tables::{
+    Direction, Layout, Overlay, Scroll, TextInput, Typography, Visual, is_display_contents,
+    is_node_display_none, is_open_overlay, is_overlay_effectively_open,
+};
 
 use crate::ffi::{
     NveYogaLayoutExt, NveYogaLayoutProps, nve_yg_node_apply_layout, nve_yg_node_apply_layout_ext,
@@ -65,6 +68,11 @@ impl YogaLayoutEngine {
         };
         let hidden_node = nve_tables::tables::is_hidden_text_input(store, id)
             || nve_tables::tables::is_closed_overlay(store, id);
+        let hoisted_overlay = !self.dry_run
+            && id != self.active_root
+            && is_overlay_effectively_open(store, id)
+            && !is_display_contents(store, id);
+        entry.is_hoisted_overlay = hoisted_overlay;
         let layout = store.try_row::<Layout>(id);
         let visual = store.try_row::<Visual>(id);
         let mut props = if let Some(ref l) = layout {
@@ -75,7 +83,7 @@ impl YogaLayoutEngine {
                 ..Default::default()
             }
         };
-        let preserve = preserve_scroll_child_intrinsic_size(store, id);
+        let preserve = !hoisted_overlay && preserve_scroll_child_intrinsic_size(store, id);
         entry.shrink_preserved = preserve;
         if props.flex_shrink > 0.0 && preserve {
             props.flex_shrink = 0.0;
@@ -83,6 +91,8 @@ impl YogaLayoutEngine {
         let mut ext = NveYogaLayoutExt::from_store(layout.as_ref(), visual.as_ref());
         if hidden_node {
             ext.display = 1;
+        } else if hoisted_overlay {
+            ext.position_mode = 1;
         }
         // SAFETY: `entry.yg_node` is a valid Yoga node owned by `self.nodes`.
         unsafe {
@@ -216,6 +226,13 @@ impl YogaLayoutEngine {
         }
     }
 
+    #[inline]
+    fn exclude_overlay_from_dom_parent(&self, store: &NodeStore, cid: NodeId) -> bool {
+        cid != self.active_root
+            && is_overlay_effectively_open(store, cid)
+            && !is_display_contents(store, cid)
+    }
+
     pub(crate) fn sync_children_of(&mut self, store: &NodeStore, parent: NodeId, epoch: u32) {
         if store.is_inline(parent) {
             return;
@@ -231,14 +248,30 @@ impl YogaLayoutEngine {
             return;
         }
         self.child_scratch.clear();
+        let mut attached_ids: Vec<NodeId> = Vec::new();
         let is_para = store.is_inline_context_root(parent);
         if !is_para {
             for &cid in store.children(parent) {
                 if !store.is_inline(cid)
+                    && !self.exclude_overlay_from_dom_parent(store, cid)
                     && let Some(child_entry) = self.nodes.get(&cid)
                 {
                     self.child_scratch.push(child_entry.yg_node);
+                    attached_ids.push(cid);
                 }
+            }
+            if !self.dry_run && parent == self.active_root && !self.hoisted_overlays.is_empty() {
+                for &ov in &self.hoisted_overlays {
+                    if let Some(child_entry) = self.nodes.get(&ov) {
+                        self.child_scratch.push(child_entry.yg_node);
+                        attached_ids.push(ov);
+                    }
+                }
+            }
+        }
+        for &cid in &attached_ids {
+            if let Some(ce) = self.nodes.get_mut(&cid) {
+                ce.yoga_parent = Some(parent);
             }
         }
         let has_children = !self.child_scratch.is_empty();
@@ -264,6 +297,101 @@ impl YogaLayoutEngine {
                 self.typo_dirty = true;
             }
         }
+    }
+
+    /// Reconciles hoisted open overlays onto `root`, detaching transitioning overlays from their
+    /// old Yoga parent before re-attaching them to satisfy Yoga's `getOwner() == nullptr` rule.
+    pub(crate) fn reconcile_hoisted_overlays(&mut self, store: &NodeStore, root: NodeId) {
+        if self.dry_run {
+            return;
+        }
+        let has_overlays = store
+            .table_storage(Overlay::slot())
+            .is_some_and(|s| s.row_count > 0);
+        if !has_overlays && self.hoisted_overlays.is_empty() {
+            return;
+        }
+        let mut next_hoisted: Vec<NodeId> = Vec::new();
+        if has_overlays && store.is_live(root) && !is_node_display_none(store, root) {
+            let mut stack: Vec<(NodeId, usize)> = vec![(root, 0)];
+            while let Some((id, depth)) = stack.pop() {
+                if depth > MAX_TREE_DEPTH
+                    || !store.is_live(id)
+                    || store.is_inline(id)
+                    || is_node_display_none(store, id)
+                {
+                    continue;
+                }
+                if id != root && !is_display_contents(store, id) && is_open_overlay(store, id) {
+                    next_hoisted.push(id);
+                }
+                if depth < MAX_TREE_DEPTH && !store.is_inline_context_root(id) {
+                    for &c in store.children(id).iter().rev() {
+                        if !store.is_inline(c) {
+                            stack.push((c, depth + 1));
+                        }
+                    }
+                }
+            }
+        }
+        let props_stale = next_hoisted.iter().any(|id| {
+            self.nodes
+                .get(id)
+                .is_none_or(|e| !e.is_hoisted_overlay || e.yoga_parent != Some(root))
+        });
+        if next_hoisted == self.hoisted_overlays && !props_stale {
+            return;
+        }
+        let prev_hoisted = std::mem::take(&mut self.hoisted_overlays);
+        // Step 1: Detach transitioning overlays from their old Yoga parent before re-parenting.
+        let mut parents_to_resync: Vec<NodeId> = Vec::new();
+        let push_unique = |list: &mut Vec<NodeId>, p: NodeId| {
+            if !list.contains(&p) {
+                list.push(p);
+            }
+        };
+        for &ov in &prev_hoisted {
+            if !next_hoisted.contains(&ov) {
+                if let Some(old_p) = self.nodes.get(&ov).and_then(|e| e.yoga_parent) {
+                    push_unique(&mut parents_to_resync, old_p);
+                }
+                if let Some(e) = self.nodes.get_mut(&ov) {
+                    e.yoga_parent = None;
+                }
+                if store.is_live(ov) {
+                    self.sync_node_props(store, ov, 0);
+                    if let Some(dp) = store.parent(ov) {
+                        push_unique(&mut parents_to_resync, dp);
+                    }
+                }
+            }
+        }
+        for &ov in &next_hoisted {
+            let _ = self.ensure_node(store, ov, 0);
+            if let Some(old_p) = self.nodes.get(&ov).and_then(|e| e.yoga_parent)
+                && old_p != root
+            {
+                push_unique(&mut parents_to_resync, old_p);
+            }
+            if let Some(dp) = store.parent(ov)
+                && dp != root
+            {
+                push_unique(&mut parents_to_resync, dp);
+            }
+            self.sync_node_props(store, ov, 0);
+        }
+        // Step 2: Resync old non-root DOM parents first (removes newly-hoisted overlays from them).
+        for &p in &parents_to_resync {
+            if p != root && store.is_live(p) {
+                self.sync_children_of(store, p, 0);
+            }
+        }
+        // Step 3: Commit `next_hoisted` and resync `root` last so hoisted overlays attach cleanly.
+        self.hoisted_overlays = next_hoisted;
+        if store.is_live(root) {
+            self.sync_children_of(store, root, 0);
+        }
+        self.layout_dirty = true;
     }
 
     /// Iteratively seeds `root` and all live box descendants up to [`MAX_TREE_DEPTH`].
@@ -336,6 +464,19 @@ impl YogaLayoutEngine {
         let scroll_axes_changed = changes.table(Scroll::slot()).is_some_and(|td| {
             !td.detached.is_empty() || td.masks.iter().any(|&m| m & scroll_axes_mask != 0)
         });
+        let has_overlays = !self.hoisted_overlays.is_empty()
+            || store
+                .table_storage(Overlay::slot())
+                .is_some_and(|s| s.row_count > 0);
+        let overlay_changed = changes.table(Overlay::slot()).is_some()
+            || (has_overlays
+                && (changes.table(Layout::slot()).is_some_and(|td| {
+                    let display_mask = 1u32 << Layout::DISPLAY.word();
+                    !td.detached.is_empty() || td.masks.iter().any(|&m| m & display_mask != 0)
+                }) || changes.table(TextInput::slot()).is_some_and(|td| {
+                    let kind_mask = 1u32 << TextInput::INPUT_KIND.word();
+                    !td.detached.is_empty() || td.masks.iter().any(|&m| m & kind_mask != 0)
+                })));
         let box_topology_changed = changes.created.iter().any(|&id| !store.is_inline(id))
             || changes
                 .removed
@@ -364,6 +505,7 @@ impl YogaLayoutEngine {
         }
 
         let any_box_layout_touch = scroll_axes_changed
+            || overlay_changed
             || changes
                 .touched
                 .iter()

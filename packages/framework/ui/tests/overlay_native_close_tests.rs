@@ -445,7 +445,8 @@ fn dialog_close_latch_dedupes_same_batch_and_nested_escape_dismisses_inner_only(
             nve_tables::tables::OverlayLayer::Modal,
             String::new(),
             nve_tables::tables::OverlayFlags::OPEN
-                | nve_tables::tables::OverlayFlags::BACKDROP_SCRIM,
+                | nve_tables::tables::OverlayFlags::BACKDROP_SCRIM
+                | nve_tables::tables::OverlayFlags::LIGHT_DISMISS,
         ))
     );
     batch.clear();

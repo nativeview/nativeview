@@ -7,7 +7,7 @@ use nve_abi::{
     NVE_POINTER_TYPE_MOUSE,
 };
 use nve_backend_skia::{FocusModality, InteractionState};
-use nve_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
+use nve_tables::tables::Overlay;
 use winit::keyboard::ModifiersState;
 
 use super::input::hit_test_focusable;
@@ -183,10 +183,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                     break;
                 }
                 if ro.is_modal {
-                    if store
-                        .try_row::<Overlay>(ro.node)
-                        .is_some_and(|ov| ov.options().contains(OverlayFlags::BACKDROP_SCRIM))
-                    {
+                    if ro.light_dismiss {
                         events.push_custom_with_flags(
                             self.surface_id,
                             ro.node,
@@ -198,7 +195,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                     }
                     break;
                 }
-                if matches!(ro.layer, OverlayLayer::Popover | OverlayLayer::Menu) {
+                if ro.light_dismiss {
                     let on_anchor = store.try_row::<Overlay>(ro.node).is_some_and(|ov| {
                         let aid = ov.anchor_id();
                         hit.is_some_and(|h| is_within_anchor(store, h, aid))

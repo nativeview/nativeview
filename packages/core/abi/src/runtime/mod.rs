@@ -2,6 +2,7 @@
 //! `NveSceneView`, `NveNodeRow`, `NveLayoutRect`, `NveRuntimeConfig`,
 //! `NveRuntimeMetrics`, `NveRuntimeStatus`): the one scene ABI every host reads.
 
+mod overlay;
 mod paragraph;
 mod vtable;
 
@@ -19,6 +20,7 @@ use crate::schema::{
 use crate::table::NveTableView;
 use crate::value::NveStrSlice;
 
+pub use overlay::NveOverlayItem;
 pub use paragraph::{
     NveParagraphSpan, NveTextParagraphView, NveTextRun, ParagraphRunCount, ParagraphRunIndex,
     TextRunFlags,
@@ -29,7 +31,7 @@ nve_abi_macros::abi_consts! {
     const RUNTIME_CONSTS;
 
     /// Current C ABI version expected by `nve_runtime_get_interface(uint32_t abi_version)`.
-    pub const NVE_RUNTIME_ABI_VERSION: u32 = 8;
+    pub const NVE_RUNTIME_ABI_VERSION: u32 = 9;
     /// Exact byte size of one `NveLayoutRect` record (16 bytes).
     pub const NVE_LAYOUT_RECT_SIZE: usize = 16;
     /// Exact byte size of one `NveNodeRow` record (32 bytes, matching `nve_store::NodeRow`).
@@ -40,6 +42,14 @@ nve_abi_macros::abi_consts! {
     pub const NVE_PARAGRAPH_SPAN_SIZE: usize = 32;
     /// Exact byte size of one `NveTableCommand` record (24 bytes).
     pub const NVE_TABLE_COMMAND_SIZE: usize = 24;
+    /// Exact byte size of one `NveOverlayItem` record (24 bytes).
+    pub const NVE_OVERLAY_ITEM_SIZE: usize = 24;
+    /// `NveOverlayItem::flags`: overlay is modal (blocks background pointer, scroll, focus, and a11y).
+    pub const NVE_OVERLAY_FLAG_MODAL: u16 = 1 << 0;
+    /// `NveOverlayItem::flags`: paint a viewport backdrop scrim behind this overlay.
+    pub const NVE_OVERLAY_FLAG_BACKDROP_SCRIM: u16 = 1 << 1;
+    /// `NveOverlayItem::flags`: outside/backdrop press emits `Custom { name: "close" }`.
+    pub const NVE_OVERLAY_FLAG_LIGHT_DISMISS: u16 = 1 << 2;
     /// Sentinel value in `NveSceneView::node_to_paragraph` meaning the node is not a paragraph root.
     #[nve_abi(hex)]
     pub const NVE_PARAGRAPH_NONE: u32 = u32::MAX;
@@ -415,9 +425,9 @@ pub struct NveSceneView {
     /// Byte length of the contiguous command payload slab `command_bytes`.
     #[nve_abi(offset = 72, c_type = "NveByteLen")]
     pub command_bytes_len: ByteLen,
-    /// Explicit 8-byte alignment padding before pointer prefix (`0`).
+    /// Number of open top-layer [`NveOverlayItem`] entries in `overlays` (back-to-front paint order).
     #[nve_abi(offset = 76)]
-    pub _reserved_pad: u32,
+    pub overlay_count: u32,
     /// Borrowed slice of `node_capacity` [`NveNodeRow`] headers directly from `NodeStore`.
     pub rows: *const NveNodeRow,
     /// Borrowed slice of `node_capacity` [`NveLayoutRect`] boxes indexed by `NodeIndex`.
@@ -461,6 +471,10 @@ pub struct NveSceneView {
     pub commands: *const NveTableCommand,
     /// Borrowed contiguous byte slab referenced by `NveTableCommand::{payload_off, payload_len}`.
     pub command_bytes: *const u8,
+    /// Borrowed slice of `overlay_count` [`NveOverlayItem`] entries in back-to-front paint order.
+    pub overlays: *const NveOverlayItem,
+    /// Explicit reserved pointer keeping `NveSceneView`'s pointer count even (zero 32-bit tail padding; null).
+    pub _reserved_ptr: *const u8,
 }
 
 impl Default for NveSceneView {
@@ -483,7 +497,7 @@ impl Default for NveSceneView {
             paragraph_text_len: ByteLen::ZERO,
             command_count: 0,
             command_bytes_len: ByteLen::ZERO,
-            _reserved_pad: 0,
+            overlay_count: 0,
             rows: core::ptr::null(),
             rects: core::ptr::null(),
             text_slab: core::ptr::null(),
@@ -500,6 +514,8 @@ impl Default for NveSceneView {
             paragraph_text: core::ptr::null(),
             commands: core::ptr::null(),
             command_bytes: core::ptr::null(),
+            overlays: core::ptr::null(),
+            _reserved_ptr: core::ptr::null(),
         }
     }
 }
@@ -536,7 +552,10 @@ const _: () = {
         size_of::<NveTextParagraphView>()
             == 16 + 2 * size_of::<NveStrSlice>() + size_of::<*const NveTextRun>()
     );
+    assert!(size_of::<NveOverlayItem>() == NVE_OVERLAY_ITEM_SIZE);
     assert!(offset_of!(NveSceneView, rows) == 80);
+    assert!(size_of::<NveSceneView>().is_multiple_of(8));
+    assert!(size_of::<NveSceneView>() == 80 + 18 * size_of::<*const u8>());
     assert!(size_of::<NveRuntimeConfig>() == 24);
     assert!(align_of::<NveRuntimeConfig>() == 4);
     assert!(size_of::<NveRuntimeMetrics>() == 64);
@@ -556,6 +575,7 @@ const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NveSurfaceMeasure as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveScrollOffset as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveTableCommand as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NveOverlayItem as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveNodeRow as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveTextRun as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveParagraphSpan as NveStructSchema>::SCHEMA),

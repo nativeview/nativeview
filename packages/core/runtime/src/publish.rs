@@ -3,8 +3,9 @@
 
 use nve_abi::table::NVE_ROW_INDEX_PAGE_LEN;
 use nve_abi::{
-    slab_ptr, ArenaOffset, ByteLen, NveNodeRow, NveSceneView, NveScrollOffset, NveTableCommand,
-    NVE_RUNTIME_SCHEMA_HASH,
+    slab_ptr, ArenaOffset, ByteLen, NveNodeRow, NveOverlayItem, NveSceneView, NveScrollOffset,
+    NveTableCommand, NVE_OVERLAY_FLAG_BACKDROP_SCRIM, NVE_OVERLAY_FLAG_LIGHT_DISMISS,
+    NVE_OVERLAY_FLAG_MODAL, NVE_RUNTIME_SCHEMA_HASH,
 };
 use nve_layout::ScrollOffsets;
 use nve_store::{ChangeSet, NodeStore, TableSlot};
@@ -53,6 +54,7 @@ impl SurfaceState {
         self.dirty_resources.clear();
         self.published_commands.clear();
         self.published_command_bytes.clear();
+        self.published_overlays.clear();
         self.metrics.dirty_nodes = 0;
     }
 
@@ -73,6 +75,8 @@ impl SurfaceState {
             || v.commands != slab_ptr(&self.published_commands)
             || v.command_bytes_len.as_usize() != self.published_command_bytes.len()
             || v.command_bytes != slab_ptr(&self.published_command_bytes)
+            || v.overlay_count as usize != self.published_overlays.len()
+            || v.overlays != slab_ptr(&self.published_overlays)
         {
             return false;
         }
@@ -217,6 +221,30 @@ impl SurfaceState {
             });
         }
 
+        self.published_overlays.clear();
+        for ro in self.scene.open_overlays() {
+            let mut flags = 0u16;
+            if ro.is_modal {
+                flags |= NVE_OVERLAY_FLAG_MODAL;
+            }
+            if ro.has_backdrop_scrim {
+                flags |= NVE_OVERLAY_FLAG_BACKDROP_SCRIM;
+            }
+            if ro.light_dismiss {
+                flags |= NVE_OVERLAY_FLAG_LIGHT_DISMISS;
+            }
+            self.published_overlays.push(NveOverlayItem {
+                node_id: ro.node.raw(),
+                x: ro.origin_x,
+                y: ro.origin_y,
+                width: ro.width,
+                height: ro.height,
+                flags,
+                layer: ro.layer as u8,
+                _pad: 0,
+            });
+        }
+
         let rows_slice = store.node_rows();
         let text_slab = store.text_slab();
         let children_slab = store.children_slab();
@@ -252,7 +280,7 @@ impl SurfaceState {
             paragraph_text_len: nve_abi::ByteLen(para_text.len() as u32),
             command_count: self.published_commands.len() as u32,
             command_bytes_len: ByteLen(self.published_command_bytes.len() as u32),
-            _reserved_pad: 0,
+            overlay_count: self.published_overlays.len() as u32,
             // `NodeRow` and `NveNodeRow` are locked bit-for-bit identical in `nve_store::node_row`.
             rows: slab_ptr(rows_slice).cast::<NveNodeRow>(),
             rects: slab_ptr(&self.delta.rects),
@@ -271,6 +299,8 @@ impl SurfaceState {
             paragraph_text: slab_ptr(para_text),
             commands: slab_ptr(&self.published_commands),
             command_bytes: slab_ptr(&self.published_command_bytes),
+            overlays: slab_ptr(&self.published_overlays),
+            _reserved_ptr: core::ptr::null(),
         };
 
         self.published_resources = resources;

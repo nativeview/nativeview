@@ -16,14 +16,11 @@ use crate::dirty::{
     can_use_targeted_dirty, for_each_a11y_dirty_node, is_composite_only_for_a11y, MarkEpoch,
 };
 use crate::geometry::{
-    is_node_display_contents_any, is_node_display_contents_transparent, is_node_excluded,
-    A11yGeometryProvider, A11yNodeHash,
+    is_node_display_contents_any, is_node_excluded, A11yGeometryProvider, A11yNodeHash,
 };
 use crate::id::{decode_store_node_id, encode_store_node_id, StoreEpoch};
 use crate::inline::{is_semantic_inline_node, resolve_a11y_rect, resolve_owner_paragraph};
 use crate::node_build::build_a11y_node;
-
-const MAX_A11Y_DEPTH: usize = 256;
 
 /// Platform-agnostic incremental AccessKit bridge over a [`NodeStore`].
 ///
@@ -200,42 +197,23 @@ impl AccessKitTreeBridge {
             && self.node_hashes.get(idx).copied() != Some(A11yNodeHash::EMPTY)
     }
 
-    /// Collects visible (non-excluded) children of `parent`, flattening `display: contents`
-    /// subtrees transparently so their visible descendants remain in the AccessKit tree.
+    /// Collects visible children of `parent`, flattening `display: contents`, elevating open
+    /// overlays to `NodeId::ROOT`, and inerting background content behind open modals.
+    #[inline]
     fn collect_visible_children(
         &mut self,
         store: &NodeStore,
         geo: &dyn A11yGeometryProvider,
         parent: NodeId,
     ) {
-        self.child_buf.clear();
-        self.visible_child_ids.clear();
-        self.collect_visible_children_rec(store, geo, parent, 0);
-    }
-
-    fn collect_visible_children_rec(
-        &mut self,
-        store: &NodeStore,
-        geo: &dyn A11yGeometryProvider,
-        parent: NodeId,
-        depth: usize,
-    ) {
-        if depth >= MAX_A11Y_DEPTH {
-            return;
-        }
-        for &child in store.children(parent) {
-            if is_node_excluded(store, geo, child) {
-                continue;
-            }
-            if is_node_display_contents_transparent(store, geo, child)
-                || (store.is_inline(child) && !is_semantic_inline_node(store, child))
-            {
-                self.collect_visible_children_rec(store, geo, child, depth + 1);
-            } else {
-                self.visible_child_ids.push(child);
-                self.child_buf.push(encode_store_node_id(self.epoch, child));
-            }
-        }
+        crate::overlay::collect_visible_children(
+            store,
+            geo,
+            self.epoch,
+            parent,
+            &mut self.visible_child_ids,
+            &mut self.child_buf,
+        );
     }
 
     /// Discovers all root-reachable, non-excluded, box-generating nodes in pre-order, populating
@@ -577,12 +555,15 @@ impl AccessKitTreeBridge {
             }
         }
 
-        // Scrolling may alter `sticky_delta` on tracked `position: sticky` nodes: include them
-        // without walking the full tree (O(sticky_nodes.len()), zero work when no sticky nodes).
+        // Scrolling may alter `sticky_delta` on sticky nodes and viewport offsets of open anchored overlays.
         if self.dirty_list.iter().any(|&id| store.has::<Scroll>(id)) {
             for i in 0..self.sticky_nodes.len() {
-                let sid = self.sticky_nodes[i];
-                self.push_dirty_unique(sid, mark);
+                self.push_dirty_unique(self.sticky_nodes[i], mark);
+            }
+            for i in 0..geo.open_overlay_count() {
+                if let Some(ov) = geo.open_overlay_at(i) {
+                    self.push_dirty_unique(ov.node, mark);
+                }
             }
         }
 

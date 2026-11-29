@@ -21,6 +21,8 @@ use crate::ffi::{
 
 pub(crate) struct YogaNodeEntry {
     pub(crate) yg_node: YGNodeRef,
+    pub(crate) yoga_parent: Option<NodeId>,
+    pub(crate) is_hoisted_overlay: bool,
     pub(crate) is_paragraph: bool,
     pub(crate) measure_attached: bool,
     pub(crate) shrink_preserved: bool,
@@ -33,6 +35,8 @@ impl YogaNodeEntry {
     pub(crate) fn new(yg_node: YGNodeRef) -> Self {
         Self {
             yg_node,
+            yoga_parent: None,
+            is_hoisted_overlay: false,
             is_paragraph: false,
             measure_attached: false,
             shrink_preserved: false,
@@ -260,6 +264,9 @@ extern "C" fn rust_measure_callback(
 /// Returns `true` when `id` is an auto-sized, visible-overflow child along a scroll container's
 /// scrolling main axis.
 pub(crate) fn preserve_scroll_child_intrinsic_size(store: &NodeStore, id: NodeId) -> bool {
+    if nve_tables::tables::is_overlay_effectively_open(store, id) {
+        return false;
+    }
     let Some(parent) = store.parent(id) else {
         return false;
     };
