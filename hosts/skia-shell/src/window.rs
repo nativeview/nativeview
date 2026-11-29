@@ -38,6 +38,8 @@ mod drag_tests;
 #[cfg(test)]
 mod headless_multi_window_tests;
 #[cfg(test)]
+mod hidpi_isolation_tests;
+#[cfg(test)]
 mod host_reload_tests;
 #[cfg(test)]
 mod host_services_tests;
@@ -295,6 +297,12 @@ pub trait DesktopApp {
     /// [`DesktopWindowHost`] drains only this slot's async `Response` records.
     fn host_owner_tag(&self) -> u64 {
         0
+    }
+
+    /// Returns this app slot's live Direct-First [`nve_abi::SurfaceToken`] when bound
+    /// (`SurfaceToken::NULL` when unbound or for non-direct apps).
+    fn direct_surface_token(&self) -> nve_abi::SurfaceToken {
+        nve_abi::SurfaceToken::NULL
     }
 
     /// Registers an optional event-loop wake callback invoked when asynchronous remote frames

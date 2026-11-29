@@ -16,7 +16,8 @@ use nve_system_env::{
     NVE_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 use nve_system_env_web::{
-    locale_from_browser_fields, theme_from_media_flags, WebSystemEnv, WebThemeWatcher,
+    locale_from_browser_fields, theme_from_media_flag_bits, theme_from_media_flags, WebSystemEnv,
+    WebThemeWatcher, MEDIA_FLAG_CONTRAST_MORE, MEDIA_FLAG_DARK, MEDIA_FLAG_FORCED_COLORS,
 };
 
 struct CountingAlloc;
@@ -158,4 +159,26 @@ fn web_system_env_get_theme_is_zero_alloc_and_watcher_emits_retained_direct_even
     assert_eq!(evs[2].1, EVENT_LOCALE_CHANGED);
     assert_ne!(evs[2].2 & NVE_DIRECT_EVENT_FLAG_RETAINED, 0);
     assert_eq!(decode_locale_changed_event(&evs[2].3).unwrap(), de_locale);
+}
+
+#[test]
+fn forced_colors_bit_alone_enables_high_contrast_with_zero_allocs() {
+    let (forced_only, allocs) =
+        count_thread_allocs(|| theme_from_media_flag_bits(MEDIA_FLAG_FORCED_COLORS, 1.5, 1.0));
+    assert_eq!(allocs, 0, "theme_from_media_flag_bits must allocate 0 bytes");
+    assert_eq!(forced_only.contrast, ContrastLevel::High);
+    assert_eq!(forced_only.color_scheme, Some(ColorScheme::Light));
+    assert_eq!(forced_only.scale_factor_x100, 150);
+
+    let dark_forced = theme_from_media_flag_bits(MEDIA_FLAG_DARK | MEDIA_FLAG_FORCED_COLORS, 2.0, 1.25);
+    assert_eq!(dark_forced.contrast, ContrastLevel::High);
+    assert_eq!(dark_forced.color_scheme, Some(ColorScheme::Dark));
+    assert_eq!(dark_forced.scale_factor_x100, 200);
+    assert_eq!(dark_forced.font_scale_x1000, 1250);
+
+    let contrast_more = theme_from_media_flag_bits(MEDIA_FLAG_CONTRAST_MORE, 1.0, 1.0);
+    assert_eq!(contrast_more.contrast, ContrastLevel::High);
+
+    let standard = theme_from_media_flag_bits(0, 1.0, 1.0);
+    assert_eq!(standard.contrast, ContrastLevel::Standard);
 }

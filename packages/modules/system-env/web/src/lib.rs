@@ -39,6 +39,36 @@ pub struct SystemEnvSlabCounts {
     pub js_watchers: usize,
 }
 
+/// Media-query bitmask bit for `(prefers-color-scheme: dark)`.
+pub const MEDIA_FLAG_DARK: u32 = 1 << 0;
+/// Media-query bitmask bit for `(prefers-contrast: more)`.
+pub const MEDIA_FLAG_CONTRAST_MORE: u32 = 1 << 1;
+/// Media-query bitmask bit for `(prefers-reduced-motion: reduce)`.
+pub const MEDIA_FLAG_REDUCED_MOTION: u32 = 1 << 2;
+/// Media-query bitmask bit for `(prefers-reduced-transparency: reduce)`.
+pub const MEDIA_FLAG_REDUCED_TRANSPARENCY: u32 = 1 << 3;
+/// Media-query bitmask bit for `(forced-colors: active)` (Windows High Contrast / Forced Colors).
+pub const MEDIA_FLAG_FORCED_COLORS: u32 = 1 << 4;
+
+/// Pure zero-allocation builder decoding the raw JS `matchMedia` bitmask (including bit 4
+/// `(forced-colors: active)` mapped to [`ContrastLevel::High`]), `window.devicePixelRatio`,
+/// and probed browser font-size multiplier (`1.0` = 16px default).
+#[inline]
+pub fn theme_from_media_flag_bits(
+    flags: u32,
+    device_pixel_ratio: f32,
+    font_scale: f32,
+) -> ThemeSnapshot {
+    theme_from_media_flags(
+        (flags & MEDIA_FLAG_DARK) != 0,
+        (flags & (MEDIA_FLAG_CONTRAST_MORE | MEDIA_FLAG_FORCED_COLORS)) != 0,
+        (flags & MEDIA_FLAG_REDUCED_MOTION) != 0,
+        (flags & MEDIA_FLAG_REDUCED_TRANSPARENCY) != 0,
+        device_pixel_ratio,
+        font_scale,
+    )
+}
+
 /// Pure zero-allocation builder constructing a [`ThemeSnapshot`] from browser media-query flags,
 /// `window.devicePixelRatio`, and probed browser font-size multiplier (`1.0` = 16px default).
 #[inline]
@@ -271,14 +301,7 @@ pub(crate) fn query_live_theme() -> ThemeSnapshot {
         let flags = wasm_impl::query_media_flags();
         let dpr = wasm_impl::query_dpr();
         let font_scale = wasm_impl::query_font_scale();
-        theme_from_media_flags(
-            (flags & 1) != 0,
-            (flags & 2) != 0,
-            (flags & 4) != 0,
-            (flags & 8) != 0,
-            dpr,
-            font_scale,
-        )
+        theme_from_media_flag_bits(flags, dpr, font_scale)
     }
     #[cfg(not(target_arch = "wasm32"))]
     {

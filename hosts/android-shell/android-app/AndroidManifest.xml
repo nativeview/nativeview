@@ -20,7 +20,7 @@
             android:name=".NveMainActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustNothing|stateHidden"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

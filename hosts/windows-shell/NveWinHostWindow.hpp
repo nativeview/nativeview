@@ -185,7 +185,7 @@ class NveWinHostWindow {
   bool ensure_render_target();
   void discard_render_target() noexcept;
   void on_paint();
-  void sync_surface_size();
+  void sync_surface_size(float scale_override = 0.0f);
   void on_wheel(WPARAM wparam, LPARAM lparam, bool horizontal);
   void on_key(WPARAM wparam, LPARAM lparam, bool pressed);
   void sync_native_focus(uint32_t focused_node);

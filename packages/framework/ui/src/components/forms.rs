@@ -411,8 +411,8 @@ pub fn Switch(
         .height_px(thumb_dim)
         .surface(TypedSurfaceStyle {
             background: thumb,
-            border_width: 0.0,
-            border_color: ColorRgba::TRANSPARENT,
+            border_width: 2.0,
+            border_color: thumb,
             border_radius: theme.radius.full,
             opacity: 1.0,
             box_shadow: None,

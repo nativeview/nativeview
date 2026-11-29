@@ -314,7 +314,8 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
     assert!(slot.dispatch_events(tick.as_validated()));
 
     // Update theme to Dark -> DirectEventHub queues theme_changed -> drain delivers it live!
-    let _dark_snap = services.update_theme_from_winit(WinitTheme::Dark, 2.0);
+    let (dark_snap, _) = services.update_global_theme_from_winit(WinitTheme::Dark);
+    services.publish_global_theme_direct(dark_snap);
     assert!(slot.drain_direct_host_events());
     assert_eq!(slot.render(FrameId(2)), b"f=2;bound=1;themes=2;state=2;scheme=2");
 

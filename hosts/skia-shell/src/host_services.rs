@@ -8,33 +8,37 @@
 //! `NVE_IFACE_HOST = 5` strictly for [`SERVICE_WINDOW`] and `NveChannelBus`.
 
 use std::any::{Any, TypeId};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 use nve_abi::NveHostCallbacks;
-use nve_abi::{NveHostEventBatchBuilder, SurfaceToken};
+use nve_abi::{NveHostEventBatchBuilder, SurfaceId, SurfaceToken};
 use nve_clipboard::{ClipboardBackend, NativeClipboard};
 use nve_desktop_menu::{DesktopMenuBackend, NativeDesktopMenu};
 use nve_filesystem::{FilesystemBackend, NativeFilesystem};
 use nve_haptics::{HapticsBackend, NativeHaptics};
 use nve_host_services::{
-    pack_typed, HostServiceProvider, HostServiceRegistry, ServiceError, ServiceSlots,
-    TypedEventBus,
+    pack_typed, HostServiceProvider, HostServiceRegistry, ServiceSlots, TypedEventBus,
 };
 
 #[path = "host_services_ffi.rs"]
 mod ffi;
-use ffi::DirectOpsRegistrations;
+use ffi::{
+    resolve_surface_token, scale_to_x100, DirectOpsRegistrations, SkiaSystemEnvBackend,
+    SkiaWindowBackend,
+};
 pub use ffi::SkiaSlotHostBinding;
 use nve_interop::{WindowCommand, WindowHandleId, WindowLifecycleEvent};
 use nve_linking::{LinkingBackend, NativeLinking};
 use nve_runtime::direct::nve_runtime_direct_event_sink;
 use nve_secure_store::{NativeSecureStore, SecureStoreBackend};
+#[cfg(test)]
+use nve_system_env::LocaleSnapshot;
 use nve_system_env::{
-    emit_system_env_locale_changed, emit_system_env_theme_changed, ColorScheme, LocaleSnapshot,
-    NativeSystemEnv, RawThemeSnapshot, SystemEnvBackend, SystemEnvBridge, ThemeSnapshot,
+    emit_system_env_locale_changed, emit_system_env_theme_changed, ColorScheme, NativeSystemEnv,
+    RawThemeSnapshot, SystemEnvBackend, SystemEnvBridge, ThemeSnapshot,
 };
 use winit::event_loop::EventLoopProxy;
 use winit::window::Theme as WinitTheme;
@@ -69,88 +73,6 @@ pub const fn winit_theme_to_color_scheme(theme: WinitTheme) -> ColorScheme {
     match theme {
         WinitTheme::Light => ColorScheme::Light,
         WinitTheme::Dark => ColorScheme::Dark,
-    }
-}
-
-fn scale_to_x100(scale_factor: f32) -> u16 {
-    if scale_factor.is_finite() && scale_factor > 0.0 {
-        (scale_factor * 100.0).round().clamp(1.0, f32::from(u16::MAX)) as u16
-    } else {
-        100
-    }
-}
-
-/// Direct in-process [`SystemEnvBackend`] serving `SkiaHostServices`'s live winit-cached theme
-/// and locale with zero wire serialization.
-struct SkiaSystemEnvBackend {
-    theme: Mutex<ThemeSnapshot>,
-    locale: Mutex<LocaleSnapshot>,
-    live_source: Option<Arc<dyn SystemEnvBackend>>,
-}
-
-impl SystemEnvBackend for SkiaSystemEnvBackend {
-    fn get_theme(&self) -> Result<ThemeSnapshot, ServiceError> {
-        Ok(*self.theme.lock().unwrap_or_else(|e| e.into_inner()))
-    }
-
-    fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError> {
-        Ok(self
-            .locale
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone())
-    }
-}
-
-/// Shared direct window-command queue & sink exposed via [`WindowServiceBackend`].
-struct SkiaWindowBackend {
-    window_sink: Mutex<Option<WindowCommandSink>>,
-    queued_commands: Mutex<VecDeque<WindowCommand>>,
-    pending_close_responses: Mutex<BTreeSet<WindowHandleId>>,
-}
-
-impl SkiaWindowBackend {
-    fn new() -> Self {
-        Self {
-            window_sink: Mutex::new(None),
-            queued_commands: Mutex::new(VecDeque::new()),
-            pending_close_responses: Mutex::new(BTreeSet::new()),
-        }
-    }
-
-    #[cfg(test)]
-    fn submit_iter(&self, commands: impl IntoIterator<Item = WindowCommand>) -> usize {
-        let sink = self
-            .window_sink
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let mut count = 0usize;
-        for cmd in commands {
-            if let WindowCommand::RespondCloseRequest { handle, .. } = &cmd {
-                self.pending_close_responses
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(*handle);
-            }
-            if let Some(sink) = &sink {
-                sink(cmd);
-            } else {
-                self.queued_commands
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push_back(cmd);
-            }
-            count += 1;
-        }
-        count
-    }
-}
-
-impl WindowServiceBackend for SkiaWindowBackend {
-    #[cfg(test)]
-    fn submit_commands(&self, commands: &[WindowCommand]) -> usize {
-        self.submit_iter(commands.iter().cloned())
     }
 }
 
@@ -194,6 +116,7 @@ impl SkiaHostServices {
         let initial_locale = native_env.get_locale().unwrap_or_default();
         let cached_env = Arc::new(SkiaSystemEnvBackend {
             theme: Mutex::new(initial_theme),
+            surface_scales: Mutex::new(BTreeMap::new()),
             locale: Mutex::new(initial_locale),
             live_source: Some(native_env),
         });
@@ -230,6 +153,7 @@ impl SkiaHostServices {
             .unwrap_or_default();
         let cached_env = Arc::new(SkiaSystemEnvBackend {
             theme: Mutex::new(initial_theme),
+            surface_scales: Mutex::new(BTreeMap::new()),
             locale: Mutex::new(initial_locale),
             live_source,
         });
@@ -243,6 +167,7 @@ impl SkiaHostServices {
     pub fn with_provider(inner: Arc<dyn HostServiceProvider>) -> Arc<Self> {
         let cached_env = Arc::new(SkiaSystemEnvBackend {
             theme: Mutex::new(ThemeSnapshot::default()),
+            surface_scales: Mutex::new(BTreeMap::new()),
             locale: Mutex::new(LocaleSnapshot::default()),
             live_source: None,
         });
@@ -502,8 +427,71 @@ impl SkiaHostServices {
         }
     }
 
-    fn publish_theme(&self, updated: ThemeSnapshot) {
-        SystemEnvBridge::publish_theme_snapshot(&self.typed_events, updated);
+    /// Returns the composed [`ThemeSnapshot`] for `surface_id` using shared global OS theme fields
+    /// and that surface's own `scale_factor_x100` (falling back to `fallback_scale` if unregistered).
+    pub fn theme_for_surface(&self, surface_id: SurfaceId, fallback_scale: f32) -> ThemeSnapshot {
+        let mut snap = *self
+            .cached_env
+            .theme
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let scale_x100 = self
+            .cached_env
+            .surface_scales
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&surface_id)
+            .copied()
+            .unwrap_or_else(|| scale_to_x100(fallback_scale));
+        snap.scale_factor_x100 = scale_x100;
+        snap
+    }
+
+    /// Records the initial `scale_factor` for `surface_id` without mutating global or sibling
+    /// window scale state, returning its composed [`ThemeSnapshot`].
+    pub fn register_surface_scale(
+        &self,
+        surface_id: SurfaceId,
+        scale_factor: f32,
+    ) -> ThemeSnapshot {
+        let scale_x100 = scale_to_x100(scale_factor);
+        self.cached_env
+            .surface_scales
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(surface_id, scale_x100);
+        self.theme_for_surface(surface_id, scale_factor)
+    }
+
+    /// Removes per-window scale state when `surface_id` closes.
+    pub fn remove_surface_scale(&self, surface_id: SurfaceId) {
+        self.cached_env
+            .surface_scales
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&surface_id);
+    }
+
+    /// Publishes a surface-scoped retained `theme_changed` event into `DirectEventHub::global()`
+    /// addressed strictly to `surface_id` / `token` (never clobbering sibling windows).
+    pub fn publish_theme_for_surface(
+        &self,
+        surface_id: SurfaceId,
+        token: SurfaceToken,
+        fallback_scale: f32,
+    ) -> ThemeSnapshot {
+        let snap = self.theme_for_surface(surface_id, fallback_scale);
+        let _ = emit_system_env_theme_changed(
+            nve_runtime_direct_event_sink(),
+            resolve_surface_token(surface_id, token),
+            RawThemeSnapshot::from(snap),
+        );
+        snap
+    }
+
+    /// Publishes the shared global theme snapshot with `SurfaceToken::NULL` (used when no
+    /// per-window surfaces are open yet).
+    pub fn publish_global_theme_direct(&self, updated: ThemeSnapshot) {
         let _ = emit_system_env_theme_changed(
             nve_runtime_direct_event_sink(),
             SurfaceToken::NULL,
@@ -511,12 +499,23 @@ impl SkiaHostServices {
         );
     }
 
-    /// Updates cached theme state from a live `winit` `ThemeChanged` event, re-querying live OS
-    /// accessibility/font-scale fields, and publishes the retained [`ThemeSnapshot`].
-    pub fn update_theme_from_winit(&self, theme: WinitTheme, scale_factor: f32) -> ThemeSnapshot {
-        let live = self.cached_env.live_source.as_ref().and_then(|s| s.get_theme().ok());
-        let updated = {
-            let mut g = self.cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
+    /// Updates ONLY shared OS theme fields (`color_scheme`, accessibility, `font_scale_x1000`)
+    /// from a live `winit` `ThemeChanged` event without mutating any window's `scale_factor_x100`.
+    /// Returns `(updated_global_theme, changed)`.
+    pub fn update_global_theme_from_winit(&self, theme: WinitTheme) -> (ThemeSnapshot, bool) {
+        let live = self
+            .cached_env
+            .live_source
+            .as_ref()
+            .and_then(|s| s.get_theme().ok());
+        let next_scheme = Some(winit_theme_to_color_scheme(theme));
+        let (updated, changed) = {
+            let mut g = self
+                .cached_env
+                .theme
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let prev = *g;
             if let Some(os) = live {
                 g.contrast = os.contrast;
                 g.reduced_motion = os.reduced_motion;
@@ -524,20 +523,24 @@ impl SkiaHostServices {
                 g.accent_rgba = os.accent_rgba;
                 g.font_scale_x1000 = os.font_scale_x1000;
             }
-            g.color_scheme = Some(winit_theme_to_color_scheme(theme));
-            g.scale_factor_x100 = scale_to_x100(scale_factor);
-            *g
+            g.color_scheme = next_scheme;
+            (*g, *g != prev)
         };
-        self.publish_theme(updated);
-        updated
+        SystemEnvBridge::publish_theme_snapshot(&self.typed_events, updated);
+        (updated, changed)
     }
 
-    /// Re-queries live OS accessibility & font-scale state on window focus-regain, publishing only
-    /// when a field actually changed so focus switches remain zero-repaint in the common case.
+    /// Re-queries live OS accessibility & font-scale state on window focus-regain without
+    /// mutating per-window `scale_factor_x100`. Returns `Some(global_theme)` only when a shared
+    /// field actually changed so focus switches remain zero-repaint in the common case.
     pub fn refresh_os_theme_on_focus(&self) -> Option<ThemeSnapshot> {
         let os = self.cached_env.live_source.as_ref()?.get_theme().ok()?;
         let updated = {
-            let mut g = self.cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
+            let mut g = self
+                .cached_env
+                .theme
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if g.font_scale_x1000 == os.font_scale_x1000
                 && g.contrast == os.contrast
                 && g.reduced_motion == os.reduced_motion
@@ -553,24 +556,31 @@ impl SkiaHostServices {
             g.accent_rgba = os.accent_rgba;
             *g
         };
-        self.publish_theme(updated);
+        SystemEnvBridge::publish_theme_snapshot(&self.typed_events, updated);
         Some(updated)
     }
 
-    /// Updates `scale_factor_x100` on the cached theme snapshot if it changed, publishing the
-    /// retained snapshot onto [`TypedEventBus`] and `DirectEventHub::global()`.
-    pub fn update_scale_factor(&self, scale_factor: f32) -> Option<ThemeSnapshot> {
+    /// Updates ONLY `surface_id`'s `scale_factor_x100` if it changed, emitting a retained
+    /// surface-scoped `theme_changed` event via `token` without touching global or sibling scales.
+    pub fn update_scale_factor_for_surface(
+        &self,
+        surface_id: SurfaceId,
+        token: SurfaceToken,
+        scale_factor: f32,
+    ) -> Option<ThemeSnapshot> {
         let next_x100 = scale_to_x100(scale_factor);
-        let updated = {
-            let mut g = self.cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
-            if g.scale_factor_x100 == next_x100 {
+        {
+            let mut scales = self
+                .cached_env
+                .surface_scales
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if scales.get(&surface_id).copied() == Some(next_x100) {
                 return None;
             }
-            g.scale_factor_x100 = next_x100;
-            *g
-        };
-        self.publish_theme(updated);
-        Some(updated)
+            scales.insert(surface_id, next_x100);
+        }
+        Some(self.publish_theme_for_surface(surface_id, token, scale_factor))
     }
 
     /// Replaces the cached locale snapshot and publishes a retained [`LocaleSnapshot`] onto

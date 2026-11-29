@@ -164,6 +164,14 @@ fn every_component_variant_pairing_is_readable_in_every_preset() {
             let edge = toast_tone(&t, v).text;
             rep.non_text(&format!("{name} Toast::{v:?} edge/overlay"), edge, s.overlay, bar.non_text);
         }
+        let ghost = button_colors(&t, ButtonVariant::Ghost, false, false);
+        rep.check(
+            (ghost.border_width - 1.0).abs() < 1e-6 && ghost.border == ColorRgba::TRANSPARENT,
+            format!(
+                "{name} Ghost button must reserve 1px transparent border for Forced Colors layout parity, got width={} color={:?}",
+                ghost.border_width, ghost.border
+            ),
+        );
         rep.check(toast_tone(&t, ToastVariant::Info) == t.status.info, format!("{name} Toast::Info uses status.info"));
     }
     assert!(rep.0.is_empty(), "{} component contrast violations:\n{}", rep.0.len(), rep.0.join("\n"));

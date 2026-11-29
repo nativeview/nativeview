@@ -2,14 +2,16 @@
 //! `DirectHostRegistry` registrations (`DirectOpsRegistrations`) for [`SkiaHostServices`].
 
 use std::any::{Any, TypeId};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use nve_abi::{
-    NveBufferSlice, NveHostCallbacks, NveHostStatus, OwnedHostOps, METHOD_WINDOW_REQUEST_FRAME,
-    METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW,
+    NveBufferSlice, NveHostCallbacks, NveHostStatus, OwnedHostOps, SurfaceId, SurfaceToken,
+    METHOD_WINDOW_REQUEST_FRAME, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW,
 };
+use nve_interop::{WindowCommand, WindowHandleId};
 use nve_clipboard::{box_clipboard_backend_host_ops, ClipboardBackend, NveModClipboardHostOps};
 use nve_desktop_menu::{
     box_desktop_menu_backend_host_ops, ContextMenuRequest, DesktopMenuBackend,
@@ -36,9 +38,102 @@ use nve_system_env::{
     ThemeSnapshot,
 };
 
-use super::SkiaHostServices;
+use super::{SkiaHostServices, WindowCommandSink, WindowServiceBackend};
 
 static NEXT_SLOT_OWNER_TAG: AtomicU64 = AtomicU64::new(1);
+
+pub(super) fn scale_to_x100(scale_factor: f32) -> u16 {
+    if scale_factor.is_finite() && scale_factor > 0.0 {
+        (scale_factor * 100.0).round().clamp(1.0, f32::from(u16::MAX)) as u16
+    } else {
+        100
+    }
+}
+
+pub(super) fn resolve_surface_token(surface_id: SurfaceId, token: SurfaceToken) -> SurfaceToken {
+    if !token.is_null() {
+        token
+    } else if !surface_id.is_null() {
+        SurfaceToken::new(surface_id, 0)
+    } else {
+        SurfaceToken::NULL
+    }
+}
+
+/// Direct in-process [`SystemEnvBackend`] separating shared OS theme state from per-window
+/// `scale_factor_x100` so multi-monitor windows never clobber sibling DPI scales.
+pub(super) struct SkiaSystemEnvBackend {
+    pub(super) theme: Mutex<ThemeSnapshot>,
+    pub(super) surface_scales: Mutex<BTreeMap<SurfaceId, u16>>,
+    pub(super) locale: Mutex<LocaleSnapshot>,
+    pub(super) live_source: Option<Arc<dyn SystemEnvBackend>>,
+}
+
+impl SystemEnvBackend for SkiaSystemEnvBackend {
+    fn get_theme(&self) -> Result<ThemeSnapshot, ServiceError> {
+        Ok(*self.theme.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError> {
+        Ok(self
+            .locale
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone())
+    }
+}
+
+/// Shared direct window-command queue & sink exposed via [`WindowServiceBackend`].
+pub(super) struct SkiaWindowBackend {
+    pub(super) window_sink: Mutex<Option<WindowCommandSink>>,
+    pub(super) queued_commands: Mutex<VecDeque<WindowCommand>>,
+    pub(super) pending_close_responses: Mutex<BTreeSet<WindowHandleId>>,
+}
+
+impl SkiaWindowBackend {
+    pub(super) fn new() -> Self {
+        Self {
+            window_sink: Mutex::new(None),
+            queued_commands: Mutex::new(VecDeque::new()),
+            pending_close_responses: Mutex::new(BTreeSet::new()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn submit_iter(&self, commands: impl IntoIterator<Item = WindowCommand>) -> usize {
+        let sink = self
+            .window_sink
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let mut count = 0usize;
+        for cmd in commands {
+            if let WindowCommand::RespondCloseRequest { handle, .. } = &cmd {
+                self.pending_close_responses
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(*handle);
+            }
+            if let Some(sink) = &sink {
+                sink(cmd);
+            } else {
+                self.queued_commands
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_back(cmd);
+            }
+            count += 1;
+        }
+        count
+    }
+}
+
+impl WindowServiceBackend for SkiaWindowBackend {
+    #[cfg(test)]
+    fn submit_commands(&self, commands: &[WindowCommand]) -> usize {
+        self.submit_iter(commands.iter().cloned())
+    }
+}
 
 struct DynClipboard(Arc<dyn ClipboardBackend>);
 impl ClipboardBackend for DynClipboard {

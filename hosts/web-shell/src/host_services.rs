@@ -344,6 +344,11 @@ pub(crate) mod wasm_drain {
         }
 
         #[cfg(feature = "dev")]
+        pub(crate) fn cached_contrast_high(&self) -> bool {
+            self.services.system_env().current_theme().contrast == nve_abi::ContrastLevel::High
+        }
+
+        #[cfg(feature = "dev")]
         pub(crate) fn debug_start_clipboard_read(&self) -> u64 {
             use nve_clipboard::{ClipboardAsyncBackend, DirectClipboardClient};
             let env = self.services.direct_env();

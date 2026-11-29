@@ -102,6 +102,7 @@ void WinTextInputs::detach() {
 
 void WinTextInputs::sync(float scale) {
   if (host_ == nullptr || parent_ == nullptr) return;
+  const float safe_scale = (std::isfinite(scale) && scale > 0.0f) ? std::clamp(scale, 0.25f, 16.0f) : 1.0f;
   // Destroying / recreating / disabling / moving controls raises EN_* notifications: those are
   // the host's own changes, not user input (and must not re-enter the tree mid-sync).
   const Busy busy(busy_);
@@ -128,7 +129,7 @@ void WinTextInputs::sync(float scale) {
     const auto frame = tree.frame_of(id);
     if (!frame) continue;
     if (f.hwnd == nullptr) create(id, f, *v);
-    if (f.hwnd != nullptr) update(f, *v, *frame, scale);
+    if (f.hwnd != nullptr) update(f, *v, *frame, safe_scale);
   }
 }
 
@@ -166,7 +167,8 @@ void WinTextInputs::update(Field& f, const WinNodeVisual& v, const PaintFrame& f
 
   // Typography (GDI font in device pixels) and colours.
   const TextPaint& t = v.text_style;
-  const LONG height = -std::max<LONG>(1, px(t.font_size, scale));
+  const float safe_font_size = (std::isfinite(t.font_size) && t.font_size > 0.0f) ? t.font_size : 14.0f;
+  const LONG height = -std::clamp<LONG>(px(safe_font_size, scale), 1, 4096);
   std::wstring key = wide(t.font_family) + L'|' + std::to_wstring(height) + L'|' + std::to_wstring(t.font_weight) +
                      L'|' + std::to_wstring(t.font_style) + L'|' + std::to_wstring(t.text_decoration);
   bool restyled = false;
@@ -209,7 +211,9 @@ void WinTextInputs::place(Field& f, const PaintFrame& frame, float scale) {
   const bool visible = frame.visible && frame.opacity > 0.0f;
   const RECT placed{px(r.x, scale), px(r.y, scale), px(r.right(), scale), px(r.bottom(), scale)};
   if (visible != f.visible || !::EqualRect(&placed, &f.placed)) {
-    ::SetWindowPos(f.hwnd, nullptr, placed.left, placed.top, placed.right - placed.left, placed.bottom - placed.top,
+    const int pw = std::max<int>(0, static_cast<int>(placed.right - placed.left));
+    const int ph = std::max<int>(0, static_cast<int>(placed.bottom - placed.top));
+    ::SetWindowPos(f.hwnd, nullptr, placed.left, placed.top, pw, ph,
                    SWP_NOZORDER | SWP_NOACTIVATE | (visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
     f.placed = placed;
     f.visible = visible;

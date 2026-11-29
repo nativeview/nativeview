@@ -341,36 +341,29 @@ mod dom {
         }
     }
 
-    pub(crate) fn paint_canvas_dom(
-        el: &web_sys::Element,
-        store: &NodeStore,
+    #[derive(Debug, Clone, Copy, Default)]
+    pub(crate) struct MountedCanvasGeometry {
+        pub(crate) explicit_w: Option<f64>,
+        pub(crate) explicit_h: Option<f64>,
+    }
+
+    pub(crate) fn paint_canvas_element(
+        canvas: &web_sys::HtmlCanvasElement,
+        geometry: MountedCanvasGeometry,
         node: NodeId,
         direct: Option<&DirectCanvasRegistry>,
+        draw_list: Option<&DrawList>,
     ) {
-        let Some(row) = store.try_row::<Canvas>(node) else {
-            return;
-        };
-        let Some(canvas) = el.dyn_ref::<web_sys::HtmlCanvasElement>() else {
-            return;
-        };
         let dpr = web_sys::window()
             .map(|win| win.device_pixel_ratio())
             .filter(|d| d.is_finite() && *d > 0.0)
             .unwrap_or(1.0)
             .clamp(1.0, 4.0);
 
-        let (mut logical_w, mut logical_h) = (0.0f64, 0.0f64);
-        if let Some(l) = store.try_row::<Layout>(node) {
-            if l.width().is_points() && l.width().value().is_finite() && l.width().value() > 0.0 {
-                logical_w = f64::from(l.width().value());
-            }
-            if l.height().is_points() && l.height().value().is_finite() && l.height().value() > 0.0
-            {
-                logical_h = f64::from(l.height().value());
-            }
-        }
+        let mut logical_w = geometry.explicit_w.unwrap_or(0.0);
+        let mut logical_h = geometry.explicit_h.unwrap_or(0.0);
         if logical_w <= 0.0 || logical_h <= 0.0 {
-            let rect = el.get_bounding_client_rect();
+            let rect = canvas.get_bounding_client_rect();
             if logical_w <= 0.0 && rect.width().is_finite() && rect.width() > 0.0 {
                 logical_w = rect.width();
             }
@@ -418,13 +411,55 @@ mod dom {
         {
             return;
         }
-        if let Some(dl) = store.resource::<DrawList>(row.draw_list()) {
+        if let Some(dl) = draw_list {
             dl.replay(&mut painter);
         }
+    }
+
+    pub(crate) fn paint_canvas_dom(
+        system_id: u64,
+        el: &web_sys::Element,
+        store: &NodeStore,
+        node: NodeId,
+        direct: Option<&DirectCanvasRegistry>,
+    ) {
+        let Some(row) = store.try_row::<Canvas>(node) else {
+            return;
+        };
+        let Some(canvas) = el.dyn_ref::<web_sys::HtmlCanvasElement>() else {
+            return;
+        };
+        let mut geometry = MountedCanvasGeometry::default();
+        if let Some(l) = store.try_row::<Layout>(node) {
+            if l.width().is_points() && l.width().value().is_finite() && l.width().value() > 0.0 {
+                geometry.explicit_w = Some(f64::from(l.width().value()));
+            }
+            if l.height().is_points() && l.height().value().is_finite() && l.height().value() > 0.0
+            {
+                geometry.explicit_h = Some(f64::from(l.height().value()));
+            }
+        }
+        let has_direct = direct.is_some_and(|reg| reg.contains(node));
+        let draw_list = if has_direct {
+            None
+        } else {
+            store
+                .resource::<DrawList>(row.draw_list())
+                .and_then(|view| DrawList::try_from_words(view.words()))
+        };
+        crate::dpr_watcher::wasm::track_canvas(
+            system_id,
+            direct,
+            node,
+            canvas.clone(),
+            geometry,
+            draw_list.clone(),
+        );
+        paint_canvas_element(canvas, geometry, node, direct, draw_list.as_ref());
     }
 }
 
 #[cfg(target_arch = "wasm32")]
 pub use dom::{WebCanvas2dPainter, WebCanvas2dSink};
 #[cfg(target_arch = "wasm32")]
-pub(crate) use dom::paint_canvas_dom;
+pub(crate) use dom::{paint_canvas_dom, paint_canvas_element, MountedCanvasGeometry};

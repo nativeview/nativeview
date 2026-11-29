@@ -1,9 +1,13 @@
 #include "NveQtWidgetInternal.hpp"
 
+#include <QEvent>
 #include <QPainter>
 #include <QResizeEvent>
+#include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QWindow>
+#include <QtGlobal>
 
 #include <algorithm>
 #include <cmath>
@@ -185,6 +189,34 @@ const NodeSemantics& NveQtWidget::semantics() const noexcept { return impl_->roo
 QSize NveQtWidget::sizeHint() const {
   return QSize(static_cast<int>(std::lround(impl_->config().width)),
                static_cast<int>(std::lround(impl_->config().height)));
+}
+
+void NveQtWidget::syncDevicePixelRatio() {
+  if (impl_ == nullptr) return;
+  const QSize sz = size();
+  if (sz.width() <= 0 || sz.height() <= 0) return;
+  impl_->set_surface_size(static_cast<float>(sz.width()), static_cast<float>(sz.height()),
+                          static_cast<float>(devicePixelRatioF()));
+}
+
+bool NveQtWidget::event(QEvent* event) {
+  const bool handled = QWidget::event(event);
+  if (event == nullptr) return handled;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+  if (event->type() == QEvent::DevicePixelRatioChange) {
+    syncDevicePixelRatio();
+  }
+#else
+  if (event->type() == QEvent::ScreenChangeInternal || event->type() == QEvent::WinIdChange ||
+      event->type() == QEvent::Show) {
+    if (QWindow* win = windowHandle(); win != nullptr && !screen_conn_) {
+      screen_conn_ = connect(win, &QWindow::screenChanged, this, [this](QScreen*) { syncDevicePixelRatio(); });
+      connect(win, &QObject::destroyed, this, [this]() { screen_conn_ = {}; });
+    }
+    syncDevicePixelRatio();
+  }
+#endif
+  return handled;
 }
 
 void NveQtWidget::resizeEvent(QResizeEvent* event) {

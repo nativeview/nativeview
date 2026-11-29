@@ -105,6 +105,16 @@ impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
         let _ = session
             .app_mut()
             .bind_host_services(Some(Arc::clone(&self.host_services)));
+        let init_scale = session.viewport().scale_factor;
+        let _ = self
+            .host_services
+            .register_surface_scale(surface_id, init_scale);
+        let init_theme = self.host_services.publish_theme_for_surface(
+            surface_id,
+            session.direct_surface_token(),
+            init_scale,
+        );
+        let _ = session.dispatch_host_event(&SkiaHostEvent::ThemeChanged(init_theme));
         session.render_and_rasterize()?;
         let ime_cursor_rect = session.ime_cursor_rect_physical();
         let ime_allowed = ime_cursor_rect.is_some();
@@ -162,9 +172,68 @@ impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
             width_px as f32 / scale_factor.max(0.001),
             height_px as f32 / scale_factor.max(0.001),
         );
+        let surface_id = win.surface_id;
+        let token = win.session.direct_surface_token();
+        if let Some(snap) =
+            self.host_services
+                .update_scale_factor_for_surface(surface_id, token, scale_factor)
+            && win.session.dispatch_host_event(&SkiaHostEvent::ThemeChanged(snap))
+        {
+            let _ = win.session.render_and_rasterize();
+        }
+        win.ime_cursor_rect = win.session.ime_cursor_rect_physical();
+        win.ime_allowed = win.ime_cursor_rect.is_some();
         let _ = self
             .window_manager
             .set_bounds_with_scale(handle_id, next_bounds, scale_factor);
+        let _ = self.flush_window_lifecycle_events();
+        Ok(true)
+    }
+
+    /// Simulates `winit` `WindowEvent::ScaleFactorChanged` arriving before `WindowEvent::Resized`
+    /// (physical extent unchanged until `Resized` follows), mirroring `window_events.rs`.
+    pub fn route_scale_factor_changed(
+        &mut self,
+        window_key: K,
+        scale_factor: f32,
+        new_physical_size: Option<(u32, u32)>,
+    ) -> Result<bool, DesktopHostError> {
+        let Some(win) = self.windows.get_mut(&window_key) else {
+            return Ok(false);
+        };
+        let prev_phys = win.session.physical_size();
+        if let Some((pw, ph)) = new_physical_size
+            && pw > 0
+            && ph > 0
+            && (pw != prev_phys.0 || ph != prev_phys.1)
+        {
+            win.session.resize(pw, ph, scale_factor)?;
+        } else {
+            win.session.set_scale_factor(scale_factor)?;
+        }
+        let handle_id = win.handle_id;
+        let surface_id = win.surface_id;
+        let token = win.session.direct_surface_token();
+        let vp = win.session.viewport();
+        if let Some(snap) =
+            self.host_services
+                .update_scale_factor_for_surface(surface_id, token, scale_factor)
+            && win.session.dispatch_host_event(&SkiaHostEvent::ThemeChanged(snap))
+        {
+            let _ = win.session.render_and_rasterize();
+        }
+        win.ime_cursor_rect = win.session.ime_cursor_rect_physical();
+        win.ime_allowed = win.ime_cursor_rect.is_some();
+        let cur = self
+            .window_manager
+            .get(handle_id)
+            .map(|w| w.descriptor.bounds)
+            .unwrap_or_default();
+        let _ = self.window_manager.set_bounds_with_scale(
+            handle_id,
+            WindowRect::new(cur.x, cur.y, vp.width, vp.height),
+            scale_factor,
+        );
         let _ = self.flush_window_lifecycle_events();
         Ok(true)
     }
@@ -300,9 +369,42 @@ impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
             .collect()
     }
 
-    pub fn simulate_theme_change(&mut self, theme: WinitTheme, scale_factor: f32) -> bool {
-        let snap = self.host_services.update_theme_from_winit(theme, scale_factor);
-        self.broadcast_host_event(&SkiaHostEvent::ThemeChanged(snap))
+    pub fn simulate_theme_change(&mut self, theme: WinitTheme) -> bool {
+        let _ = self.host_services.update_global_theme_from_winit(theme);
+        let mut any_handled = false;
+        for win in self.windows.values_mut() {
+            let scale = win.session.viewport().scale_factor;
+            let snap = self.host_services.publish_theme_for_surface(
+                win.surface_id,
+                win.session.direct_surface_token(),
+                scale,
+            );
+            if win.session.dispatch_host_event(&SkiaHostEvent::ThemeChanged(snap)) {
+                any_handled = true;
+                let _ = win.session.render_and_rasterize();
+            }
+        }
+        any_handled
+    }
+
+    pub fn simulate_focus_os_theme_refresh(&mut self) -> bool {
+        if self.host_services.refresh_os_theme_on_focus().is_none() {
+            return false;
+        }
+        let mut any_handled = false;
+        for win in self.windows.values_mut() {
+            let scale = win.session.viewport().scale_factor;
+            let snap = self.host_services.publish_theme_for_surface(
+                win.surface_id,
+                win.session.direct_surface_token(),
+                scale,
+            );
+            if win.session.dispatch_host_event(&SkiaHostEvent::ThemeChanged(snap)) {
+                any_handled = true;
+                let _ = win.session.render_and_rasterize();
+            }
+        }
+        any_handled
     }
 
     pub fn simulate_locale_change(&mut self, locale: LocaleSnapshot) -> bool {
@@ -373,11 +475,16 @@ impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
         for (k, sid) in keys {
             self.windows.remove(&k);
             self.surface_to_window.remove(&sid);
+            self.host_services.remove_surface_scale(sid);
         }
     }
 
     pub fn window(&self, key: K) -> Option<&HeadlessSurfaceWindow<A>> {
         self.windows.get(&key)
+    }
+
+    pub fn window_mut(&mut self, key: K) -> Option<&mut HeadlessSurfaceWindow<A>> {
+        self.windows.get_mut(&key)
     }
 
     pub fn window_by_surface(&self, sid: SurfaceId) -> Option<&HeadlessSurfaceWindow<A>> {

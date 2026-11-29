@@ -290,6 +290,9 @@ class NveGtkHost {
   void set_css_rule(uint32_t node_id, std::string rule);
   void flush_css();
   void detach_window_resize();
+  void attach_surface_scale();
+  void detach_surface_scale();
+  [[nodiscard]] static double query_widget_scale(GtkWidget* widget) noexcept;
   [[nodiscard]] std::string scoped_class(uint32_t node_id) const;
 
   static void on_im_preedit_start_cb(GtkIMContext* im, gpointer user_data);
@@ -302,6 +305,9 @@ class NveGtkHost {
   static void on_key_released(GtkEventControllerKey* ctrl, guint keyval, guint keycode, GdkModifierType state,
                               gpointer user_data);
   static gboolean on_tick(GtkWidget* widget, GdkFrameClock* clock, gpointer user_data);
+  static void on_viewport_realize(GtkWidget* widget, gpointer user_data);
+  static void on_viewport_unrealize(GtkWidget* widget, gpointer user_data);
+  static void on_scale_notify(GObject* object, GParamSpec* pspec, gpointer user_data);
   static void on_window_size_notify(GObject* object, GParamSpec* pspec, gpointer user_data);
   static void on_window_destroy(GtkWidget* widget, gpointer user_data);
   static void measure_trampoline(void* ctx, const NveTextParagraphView* para, float max_width,
@@ -352,7 +358,12 @@ class NveGtkHost {
   std::string last_live_announcement_;
   int observed_w_ = 0;
   int observed_h_ = 0;
-  int observed_scale_ = 0;
+  double observed_scale_ = 0.0;
+  gulong viewport_realize_handler_ = 0u;
+  gulong viewport_unrealize_handler_ = 0u;
+  gulong viewport_scale_handler_ = 0u;
+  GdkSurface* observed_surface_ = nullptr;
+  gulong surface_scale_handler_ = 0u;
   WindowBinding window_binding_;
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };

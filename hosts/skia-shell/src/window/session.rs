@@ -6,7 +6,8 @@ use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use nve_abi::{
-    ColorRgba, EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs, ROOT_NODE_ID,
+    ColorRgba, EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, SurfaceToken, TimestampUs,
+    ROOT_NODE_ID,
 };
 use nve_backend_skia::gpu::{
     FrameTelemetry, GpuBackendKind, GpuFramePresenter, GpuSurfaceError, GpuSwapchain,
@@ -434,6 +435,11 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.app.host_owner_tag()
     }
 
+    /// Returns this session's live Direct-First [`SurfaceToken`] (`SurfaceToken::NULL` if unbound).
+    pub fn direct_surface_token(&self) -> SurfaceToken {
+        self.app.direct_surface_token()
+    }
+
     /// Dispatches the current logical viewport dimensions to the mounted app as a `Layout` event
     /// so responsive layouts (e.g. mobile portrait vs. desktop) react immediately.
     pub fn notify_viewport_resize(&mut self) -> bool {
@@ -509,6 +515,31 @@ impl<A: DesktopApp> DesktopSession<A> {
             self.render_and_rasterize()?;
         } else {
             self.replica.commit_changes(&ChangeSet::default())?;
+            self.rasterize_current();
+        }
+        Ok(())
+    }
+
+    /// Updates only the logical-to-physical scale factor while preserving the current logical
+    /// viewport extent so interim `CursorMoved`, IME, and AccessKit coordinates stay aligned
+    /// between `ScaleFactorChanged` and the OS-applied `Resized` physical extent.
+    pub fn set_scale_factor(&mut self, scale_factor: f32) -> Result<(), DesktopHostError> {
+        let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+            scale_factor
+        } else {
+            1.0
+        };
+        if (self.viewport.scale_factor - scale).abs() <= f32::EPSILON {
+            return Ok(());
+        }
+        self.viewport.scale_factor = scale;
+        self.replica
+            .backend_mut()
+            .set_viewport(self.surface_id, self.viewport);
+        self.pixel_buffer_dirty = true;
+        self.a11y_needs_full_sync = true;
+        self.replica.commit_changes(&ChangeSet::default())?;
+        if self.offscreen_mode != OffscreenMode::HardwareWindow {
             self.rasterize_current();
         }
         Ok(())

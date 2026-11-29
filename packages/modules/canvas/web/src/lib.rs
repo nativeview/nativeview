@@ -6,13 +6,17 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+mod dpr_watcher;
 mod painter;
 
+pub use dpr_watcher::CanvasDprWatcherCounts;
 #[cfg(target_arch = "wasm32")]
 pub use painter::{WebCanvas2dPainter, WebCanvas2dSink};
 
 use core::fmt::Write as _;
+use std::sync::Arc;
 
+use dpr_watcher::CanvasDprTracker;
 use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
 use nve_canvas::{Canvas, DirectCanvasRegistry, DrawList};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
@@ -35,16 +39,27 @@ fn format_usize_ascii(mut v: usize, buf: &mut [u8; 20]) -> &str {
 }
 
 /// `WebTableSystem` plugin for [`Canvas`] (`nve.canvas`).
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct CanvasWebSystem {
     direct: Option<DirectCanvasRegistry>,
+    tracker: Arc<CanvasDprTracker>,
+}
+
+impl Default for CanvasWebSystem {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl CanvasWebSystem {
     /// Creates a recorded-only Web canvas plugin (for SSR / wire hosts).
     #[inline]
     pub fn new() -> Self {
-        Self { direct: None }
+        Self {
+            direct: None,
+            tracker: Arc::new(CanvasDprTracker::new()),
+        }
     }
 
     /// Creates a Web canvas plugin backed by an in-process [`DirectCanvasRegistry`], falling back
@@ -53,6 +68,7 @@ impl CanvasWebSystem {
     pub fn with_direct(registry: DirectCanvasRegistry) -> Self {
         Self {
             direct: Some(registry),
+            tracker: Arc::new(CanvasDprTracker::new()),
         }
     }
 
@@ -60,6 +76,21 @@ impl CanvasWebSystem {
     #[inline]
     pub fn direct(&self) -> Option<&DirectCanvasRegistry> {
         self.direct.as_ref()
+    }
+
+    /// Explicitly disarms and clears this system's live DPR watcher and mounted canvas cache.
+    pub fn dispose(&self) {
+        self.tracker.dispose();
+    }
+
+    /// Returns live tracked canvas & JS DPR watcher counts across all [`CanvasWebSystem`] instances.
+    pub fn debug_dpr_watcher_counts() -> CanvasDprWatcherCounts {
+        dpr_watcher::debug_watcher_counts()
+    }
+
+    /// Returns how many times the live canvas `(resolution: <dpr>dppx)` watcher has fired.
+    pub fn debug_dpr_mql_fire_count() -> u32 {
+        dpr_watcher::debug_dpr_mql_fire_count()
     }
 
     #[inline]
@@ -140,17 +171,21 @@ impl WebTableSystem for CanvasWebSystem {
         if let Some(reg) = &self.direct {
             reg.remove(node);
         }
+        #[cfg(target_arch = "wasm32")]
+        dpr_watcher::wasm::untrack_canvas(self.tracker.id(), node);
     }
 
     fn reset(&self) {
         if let Some(reg) = &self.direct {
             reg.clear();
         }
+        #[cfg(target_arch = "wasm32")]
+        dpr_watcher::wasm::clear_system(self.tracker.id());
     }
 
     #[cfg(target_arch = "wasm32")]
     fn sync_connected(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
-        painter::paint_canvas_dom(el, store, node, self.direct.as_ref());
+        painter::paint_canvas_dom(self.tracker.id(), el, store, node, self.direct.as_ref());
     }
 }
 
@@ -526,5 +561,54 @@ mod tests {
             renderer.drain_connected_sync_requests(),
             vec![(Canvas::slot(), node)]
         );
+    }
+
+    #[test]
+    fn dpr_tracking_state_arms_lazily_disarms_on_last_node_and_guards_reentrancy() {
+        use crate::dpr_watcher::{DprTrackingState, WatcherTransition};
+
+        let mut state: DprTrackingState<&'static str> = DprTrackingState::default();
+        assert!(!state.is_armed());
+        assert_eq!(state.len(), 0);
+
+        let n1 = NodeId::new(2, 0);
+        let n2 = NodeId::new(3, 0);
+
+        // First mounted canvas arms the watcher; second keeps it armed without re-arming.
+        assert_eq!(state.upsert(n1, "sparkline"), WatcherTransition::Arm);
+        assert!(state.is_armed());
+        assert_eq!(state.upsert(n2, "histogram"), WatcherTransition::None);
+        assert_eq!(state.len(), 2);
+
+        // Re-entrant callback depth guard tracks active invocations across remove/clear.
+        state.enter();
+        assert!(state.is_active());
+        assert_eq!(state.remove(n1), WatcherTransition::None);
+        assert!(state.is_armed());
+        assert_eq!(state.remove(n2), WatcherTransition::Disarm);
+        assert!(!state.is_armed());
+        assert!(state.is_active(), "active depth stays >0 until callback unwinds");
+        state.leave();
+        assert!(!state.is_active());
+
+        // Retain prunes disconnected entries and disarms when none remain.
+        assert_eq!(state.upsert(n1, "live"), WatcherTransition::Arm);
+        assert_eq!(state.upsert(n2, "detached"), WatcherTransition::None);
+        assert_eq!(state.retain(|_, v| *v == "live"), WatcherTransition::None);
+        assert_eq!(state.len(), 1);
+        assert_eq!(state.retain(|_, _| false), WatcherTransition::Disarm);
+        assert!(!state.is_armed());
+
+        // Clear disarms when armed and is a no-op when already disarmed.
+        assert_eq!(state.clear(), WatcherTransition::None);
+        assert_eq!(state.upsert(n1, "live"), WatcherTransition::Arm);
+        assert_eq!(state.clear(), WatcherTransition::Disarm);
+        assert!(!state.is_armed());
+
+        // Explicit dispose on CanvasWebSystem is idempotent and leaves zero active watchers.
+        let sys = CanvasWebSystem::new();
+        sys.dispose();
+        sys.dispose();
+        assert_eq!(CanvasWebSystem::debug_dpr_watcher_counts().js_watchers, 0);
     }
 }

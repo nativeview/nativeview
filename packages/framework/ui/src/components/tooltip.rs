@@ -81,7 +81,7 @@ pub fn Tooltip(
         .z_index(Layer::Tooltip.z())
         .surface(TypedSurfaceStyle {
             background: theme.text.primary,
-            border_width: if theme.is_high_contrast() { 1.0 } else { 0.0 },
+            border_width: 1.0,
             border_color: if theme.is_high_contrast() {
                 theme.border.default
             } else {

@@ -318,6 +318,12 @@ impl DesktopApp for HotAppSlot {
             .map_or(0, |binding| binding.owner_tag())
     }
 
+    fn direct_surface_token(&self) -> SurfaceToken {
+        self.direct_binding
+            .as_ref()
+            .map_or(SurfaceToken::NULL, DirectSurfaceBinding::token)
+    }
+
     fn dispatch_host_event(&mut self, event: &SkiaHostEvent) -> bool {
         let Some(inst) = self.instance.as_mut() else {
             return false;

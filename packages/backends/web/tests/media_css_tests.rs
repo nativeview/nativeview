@@ -23,6 +23,59 @@ fn base_reset_css_hides_closed_dialog_and_popover_without_hiding_open_states() {
     }
 }
 
+#[test]
+fn base_reset_css_two_tier_forced_colors_and_transparent_border_emission() {
+    use nve_backend_web::css::write_store_node_css;
+    use nve_store::{ChangeSet, NodeStore, Rgba};
+    use nve_tables::tables::{register_core_tables, Visual};
+
+    let base_layer_start = NVE_BASE_RESET_CSS
+        .find("@layer nve-base{")
+        .expect("@layer nve-base start");
+    let unlayered_dialog = NVE_BASE_RESET_CSS
+        .find(".nve:is(dialog:not([open])")
+        .expect("unlayered section start");
+    let base_layer = &NVE_BASE_RESET_CSS[base_layer_start..unlayered_dialog];
+    let unlayered = &NVE_BASE_RESET_CSS[unlayered_dialog..];
+
+    // Tier 1 inside `@layer nve-base`: baseline system borders that layered author rules override.
+    assert!(base_layer.contains("@media (forced-colors:active){"));
+    assert!(base_layer.contains("border:1px solid ButtonBorder"));
+    assert!(base_layer.contains("border:1px solid FieldText;background:Field;color:FieldText"));
+    assert!(base_layer.contains("border:1px solid CanvasText;background:Canvas;color:CanvasText"));
+
+    // Tier 2 unlayered: focus ring, disabled GrayText, checked/selected Highlight, dashed LinkText invalid, SVG/canvas.
+    assert!(unlayered.contains("@media (forced-colors:active){"));
+    assert!(unlayered.contains("outline:2px solid Highlight;outline-offset:2px"));
+    assert!(unlayered.contains("opacity:1!important;color:GrayText;border-color:GrayText"));
+    assert!(unlayered.contains(":where(.nve[role=\"switch\"][aria-checked=\"true\"]) > .nve:first-child{border-color:Highlight}")
+        || unlayered.contains(".nve[role=\"switch\"][aria-checked=\"true\"]) > .nve:first-child{border-color:Highlight}"));
+    assert!(unlayered.contains("border-width:2px;border-style:dashed;border-color:LinkText"));
+    assert!(unlayered.contains("dialog.nve::backdrop{background:Canvas;opacity:.75}"));
+    assert!(unlayered.contains("svg.nve{forced-color-adjust:auto}"));
+    assert!(unlayered.contains("canvas.nve,[data-nve-preserve-color]{forced-color-adjust:none}"));
+
+    // Transparent border with `border_width > 0` emits `border:<w>px solid transparent;` for zero-jump layout parity.
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let id = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.edit::<Visual>(n)
+            .border_width(1.0)
+            .border_color(Rgba::TRANSPARENT);
+        tx.commit_into(&mut changes);
+        n
+    };
+    let mut css = String::new();
+    write_store_node_css(&store, id, true, &mut css);
+    assert!(
+        css.contains("border:1px solid transparent;"),
+        "expected transparent border CSS declaration, got: {css}"
+    );
+}
+
 struct XorShift64(u64);
 impl XorShift64 {
     fn next(&mut self) -> u64 {

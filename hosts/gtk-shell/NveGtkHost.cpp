@@ -79,6 +79,12 @@ NveGtkHost::NveGtkHost(GtkHostConfig config)
     gtk_style_context_add_provider_for_display(display_, GTK_STYLE_PROVIDER(css_provider_),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
   }
+  viewport_realize_handler_ =
+      g_signal_connect(viewport_widget_, "realize", gtk_detail::to_gcallback(&NveGtkHost::on_viewport_realize), this);
+  viewport_unrealize_handler_ = g_signal_connect(
+      viewport_widget_, "unrealize", gtk_detail::to_gcallback(&NveGtkHost::on_viewport_unrealize), this);
+  viewport_scale_handler_ = g_signal_connect(
+      viewport_widget_, "notify::scale-factor", gtk_detail::to_gcallback(&NveGtkHost::on_scale_notify), this);
   tick_id_ = gtk_widget_add_tick_callback(viewport_widget_, &NveGtkHost::on_tick, this, nullptr);
 
   (void)session_->runtime().set_paragraph_measurer(&NveGtkHost::measure_trampoline, &NveGtkHost::hit_test_trampoline, this);
@@ -90,6 +96,15 @@ NveGtkHost::~NveGtkHost() {
   session_->set_wake_poster({});
   session_->set_event_sink({});
   detach_window_resize();
+  detach_surface_scale();
+  if (viewport_widget_ != nullptr) {
+    if (viewport_realize_handler_ != 0u) g_signal_handler_disconnect(viewport_widget_, viewport_realize_handler_);
+    if (viewport_unrealize_handler_ != 0u) g_signal_handler_disconnect(viewport_widget_, viewport_unrealize_handler_);
+    if (viewport_scale_handler_ != 0u) g_signal_handler_disconnect(viewport_widget_, viewport_scale_handler_);
+    viewport_realize_handler_ = 0u;
+    viewport_unrealize_handler_ = 0u;
+    viewport_scale_handler_ = 0u;
+  }
   if (key_controller_ != nullptr) {
     g_signal_handlers_disconnect_by_data(key_controller_, this);
     gtk_widget_remove_controller(viewport_widget_, key_controller_);
@@ -409,11 +424,49 @@ void NveGtkHost::set_surface_size(float width, float height, float scale_factor)
   (void)pump();
 }
 
+double NveGtkHost::query_widget_scale(GtkWidget* widget) noexcept {
+  if (widget == nullptr) return 1.0;
+#if GTK_CHECK_VERSION(4, 12, 0)
+  if (GtkNative* native = gtk_widget_get_native(widget); native != nullptr) {
+    if (GdkSurface* surface = gtk_native_get_surface(native); surface != nullptr) {
+      const double s = gdk_surface_get_scale(surface);
+      if (std::isfinite(s) && s > 0.0) return s;
+    }
+  }
+#endif
+  return static_cast<double>(std::max(1, gtk_widget_get_scale_factor(widget)));
+}
+
+void NveGtkHost::attach_surface_scale() {
+  detach_surface_scale();
+#if GTK_CHECK_VERSION(4, 12, 0)
+  if (viewport_widget_ == nullptr) return;
+  GtkNative* native = gtk_widget_get_native(viewport_widget_);
+  if (native == nullptr) return;
+  GdkSurface* surface = gtk_native_get_surface(native);
+  if (surface == nullptr) return;
+  observed_surface_ = GDK_SURFACE(g_object_ref(surface));
+  surface_scale_handler_ = g_signal_connect(
+      observed_surface_, "notify::scale", gtk_detail::to_gcallback(&NveGtkHost::on_scale_notify), this);
+#endif
+}
+
+void NveGtkHost::detach_surface_scale() {
+  if (observed_surface_ != nullptr) {
+    if (surface_scale_handler_ != 0u) {
+      g_signal_handler_disconnect(observed_surface_, surface_scale_handler_);
+      surface_scale_handler_ = 0u;
+    }
+    g_object_unref(observed_surface_);
+    observed_surface_ = nullptr;
+  }
+}
+
 void NveGtkHost::sync_surface_size_from_widget() {
   const int w = gtk_widget_get_width(viewport_widget_);
   const int h = gtk_widget_get_height(viewport_widget_);
-  const int scale = std::max(1, gtk_widget_get_scale_factor(viewport_widget_));
-  if (w <= 0 || h <= 0 || (w == observed_w_ && h == observed_h_ && scale == observed_scale_)) return;
+  const double scale = query_widget_scale(viewport_widget_);
+  if (w <= 0 || h <= 0 || (w == observed_w_ && h == observed_h_ && std::abs(scale - observed_scale_) <= 1e-4)) return;
   observed_w_ = w;
   observed_h_ = h;
   observed_scale_ = scale;
@@ -651,13 +704,31 @@ gboolean NveGtkHost::on_tick(GtkWidget*, GdkFrameClock*, gpointer user_data) {
   return G_SOURCE_CONTINUE;
 }
 
+void NveGtkHost::on_viewport_realize(GtkWidget*, gpointer user_data) {
+  auto* host = static_cast<NveGtkHost*>(user_data);
+  host->attach_surface_scale();
+  host->sync_surface_size_from_widget();
+}
+
+void NveGtkHost::on_viewport_unrealize(GtkWidget*, gpointer user_data) {
+  static_cast<NveGtkHost*>(user_data)->detach_surface_scale();
+}
+
+void NveGtkHost::on_scale_notify(GObject*, GParamSpec*, gpointer user_data) {
+  static_cast<NveGtkHost*>(user_data)->sync_surface_size_from_widget();
+}
+
 void NveGtkHost::on_window_size_notify(GObject* object, GParamSpec*, gpointer user_data) {
   auto* host = static_cast<NveGtkHost*>(user_data);
   int w = 0;
   int h = 0;
   gtk_window_get_default_size(GTK_WINDOW(object), &w, &h);
   if (w > 0 && h > 0) {
-    const int scale = std::max(1, gtk_widget_get_scale_factor(GTK_WIDGET(object)));
+    const double scale =
+        query_widget_scale(host->viewport_widget_ != nullptr ? host->viewport_widget_ : GTK_WIDGET(object));
+    host->observed_w_ = w;
+    host->observed_h_ = h;
+    host->observed_scale_ = scale;
     host->set_surface_size(static_cast<float>(w), static_cast<float>(h), static_cast<float>(scale));
   } else {
     host->sync_surface_size_from_widget();

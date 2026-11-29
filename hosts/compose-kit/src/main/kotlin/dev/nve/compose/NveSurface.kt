@@ -26,8 +26,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -58,6 +60,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -99,6 +102,13 @@ fun NveSurface(
             onDispose { controller.setHostBridge(null) }
         }
     }
+    var sizePx by remember { mutableStateOf(IntSize.Zero) }
+    val densityValue = density.density
+    LaunchedEffect(controller, sizePx, densityValue) {
+        if (sizePx.width > 0 && sizePx.height > 0 && densityValue > 0f) {
+            controller.setViewport(sizePx.width / densityValue, sizePx.height / densityValue, densityValue)
+        }
+    }
     // Updated inside `onGloballyPositioned` and read strictly inside `snapshotFlow` -> 0 recompositions.
     val surfaceBottomInWindowPx = remember { mutableIntStateOf(0) }
     NveWindowInsetsObserver(controller, surfaceBottomInWindowPx)
@@ -106,7 +116,12 @@ fun NveSurface(
     val root = scene.rootBox
     Box(
         modifier
-            .onSizeChanged { controller.setViewport(it.width / density.density, it.height / density.density, density.density) }
+            .onSizeChanged {
+                sizePx = it
+                if (it.width > 0 && it.height > 0 && densityValue > 0f) {
+                    controller.setViewport(it.width / densityValue, it.height / densityValue, densityValue)
+                }
+            }
             .onGloballyPositioned { coords ->
                 surfaceBottomInWindowPx.intValue = (coords.positionInWindow().y + coords.size.height).roundToInt()
             }

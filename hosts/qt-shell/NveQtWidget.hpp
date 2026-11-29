@@ -51,10 +51,13 @@ class NveQtWidget : public QWidget, public SemanticsCarrier {
   class Impl;  // NveQtWidgetInternal.hpp
 
  protected:
+  bool event(QEvent* event) override;
   void resizeEvent(QResizeEvent* event) override;
   void paintEvent(QPaintEvent* event) override;
 
  private:
+  void syncDevicePixelRatio();
+  QMetaObject::Connection screen_conn_;
   std::unique_ptr<Impl> impl_;
 };
 

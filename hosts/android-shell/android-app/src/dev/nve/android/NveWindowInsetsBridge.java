@@ -35,7 +35,7 @@ final class NveWindowInsetsBridge {
 
     private final View target;
     private final PushSink sink;
-    private final float density;
+    private float density;
     private final boolean osAdjustsResize;
     private final byte[] kbBuf = new byte[NveAbi.WINDOW_KEYBOARD_INSETS_BYTES];
     private final byte[] lastKb = new byte[NveAbi.WINDOW_KEYBOARD_INSETS_BYTES];
@@ -59,6 +59,17 @@ final class NveWindowInsetsBridge {
         this.density = density > 0f && Float.isFinite(density) ? density : 1f;
         this.osAdjustsResize = osAdjustsResize;
         this.sink = sink;
+    }
+
+    /** Updates live display density, clearing inset dedup caches and re-requesting insets. */
+    void setDensity(float nextDensity) {
+        if (!Float.isFinite(nextDensity) || nextDensity <= 0f || Math.abs(nextDensity - density) <= 1e-4f) return;
+        density = nextDensity;
+        hasLastKb = false;
+        hasLastSafe = false;
+        if (attached) {
+            target.requestApplyInsets();
+        }
     }
 
     /** Returns {@code true} when the host window uses legacy {@code SOFT_INPUT_ADJUST_RESIZE}. */

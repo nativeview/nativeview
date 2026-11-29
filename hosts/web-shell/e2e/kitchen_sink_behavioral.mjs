@@ -9,6 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { runDynamicTypeBehavioralSuite } from "./dynamic_type_behavioral.mjs";
+import { runForcedColorsBehavioralSuite } from "./forced_colors_hidpi_e2e.mjs";
 import { runInspectorBehavioralSuite } from "./inspector_behavioral.mjs";
 
 async function setViewport(cdp, width, height, mobile = false) {
@@ -1277,6 +1278,19 @@ export async function runKitchenSinkBehavioralSuite({
     waitForCondition,
     clickElement,
     setViewport,
+    capturePng,
+    qaDir,
+  });
+
+  // =========================================================================
+  // 6c. Windows Forced Colors & Zero-Jump Border Reservation QA
+  // =========================================================================
+  await runForcedColorsBehavioralSuite({
+    cdp,
+    evalJs,
+    waitForCondition,
+    clickElement,
+    pressKey,
     capturePng,
     qaDir,
   });

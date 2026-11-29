@@ -32,7 +32,7 @@ pub(super) fn write_visual_and_typography_css(
             ColorRgba::from_u32(v.background().0).write_css(out);
             out.push(';');
         }
-        if v.border_width() > 0.0 && v.border_color() != Rgba::TRANSPARENT {
+        if v.border_width() > 0.0 {
             out.push_str("border:");
             crate::css::write_px(v.border_width(), out);
             out.push_str(" solid ");

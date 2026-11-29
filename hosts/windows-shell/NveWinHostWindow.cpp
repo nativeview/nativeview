@@ -448,18 +448,26 @@ void NveWinHostWindow::on_paint() {
   ::EndPaint(hwnd_, &ps);
 }
 
-void NveWinHostWindow::sync_surface_size() {
+void NveWinHostWindow::sync_surface_size(float scale_override) {
   RECT rc{};
   if (hwnd_ == nullptr || !::GetClientRect(hwnd_, &rc)) return;
   const LONG w = rc.right - rc.left, h = rc.bottom - rc.top;
   if (w <= 0 || h <= 0) return;  // minimized
+  const bool has_override = std::isfinite(scale_override) && scale_override > 0.0f;
+  const float scale = has_override ? scale_override : dpi_scale();
   if (render_target_ != nullptr) {
     (void)render_target_->Resize(D2D1::SizeU(static_cast<UINT32>(w), static_cast<UINT32>(h)));
-    const float dpi = 96.0f * dpi_scale();
+    const float dpi = 96.0f * scale;
     render_target_->SetDpi(dpi, dpi);
   }
-  host_->set_surface_size(dip(w), dip(h), dpi_scale());
-  schedule_input_sync();  // fonts and placement follow the DPI scale
+  host_->set_surface_size(static_cast<float>(w) / scale, static_cast<float>(h) / scale, scale);
+  if (has_override) {
+    input_sync_posted_ = false;
+    inputs_.sync(scale);  // rescale native EDIT fonts & placement synchronously on WM_DPICHANGED
+    sync_a11y_now();
+  } else {
+    schedule_input_sync();  // fonts and placement follow the DPI scale
+  }
   ::InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -693,11 +701,17 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
     case WM_PAINT: on_paint(); return 0;
     case WM_SIZE: sync_surface_size(); return 0;
     case WM_DPICHANGED: {
-      const auto* suggested = reinterpret_cast<const RECT*>(lparam);
-      ::SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
-                     suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
-      sync_surface_size();  // (WM_SIZE may not fire when the pixel size is unchanged)
-      if (on_dpi_changed_) on_dpi_changed_(static_cast<uint32_t>(HIWORD(wparam)));
+      const UINT new_dpi = static_cast<UINT>(HIWORD(wparam));
+      const float new_scale = new_dpi > 0u ? static_cast<float>(new_dpi) / 96.0f : dpi_scale();
+      if (const auto* suggested = reinterpret_cast<const RECT*>(lparam); suggested != nullptr) {
+        const int sw = static_cast<int>(suggested->right - suggested->left);
+        const int sh = static_cast<int>(suggested->bottom - suggested->top);
+        if (sw > 0 && sh > 0) {
+          ::SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top, sw, sh, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+      }
+      sync_surface_size(new_scale);  // (WM_SIZE may not fire when the pixel size is unchanged)
+      if (on_dpi_changed_) on_dpi_changed_(static_cast<uint32_t>(new_dpi));
       return 0;
     }
     case WM_SETTINGCHANGE: {

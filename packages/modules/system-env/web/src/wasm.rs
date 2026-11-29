@@ -19,6 +19,7 @@ const QUERIES = [
   '(prefers-contrast: more)',
   '(prefers-reduced-motion: reduce)',
   '(prefers-reduced-transparency: reduce)',
+  '(forced-colors: active)',
 ];
 const watchers = new Map();
 let dprMqlFires = 0;

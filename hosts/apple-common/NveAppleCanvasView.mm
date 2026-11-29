@@ -168,6 +168,7 @@ DrawListDecodeResult render_draw_list_to_cgcontext(
 @implementation NveAppleCanvasView {
   std::vector<uint8_t> _drawList;
   uint64_t _redrawCount;
+  CGFloat _lastBackingScale;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -178,6 +179,10 @@ DrawListDecodeResult render_draw_list_to_cgcontext(
     self.opaque = NO;
     self.backgroundColor = UIColor.clearColor;
     self.contentMode = UIViewContentModeRedraw;
+    if (@available(iOS 17.0, *)) {
+      [self registerForTraitChanges:@[ [UITraitDisplayScale class] ]
+                         withAction:@selector(_nveCanvasDisplayScaleDidChange)];
+    }
 #endif
   }
   return self;
@@ -216,6 +221,34 @@ DrawListDecodeResult render_draw_list_to_cgcontext(
 }
 
 #if TARGET_OS_OSX
+- (void)_nveSyncBackingScaleAndRedraw {
+  const CGFloat scale = (self.window != nil && self.window.backingScaleFactor > 0.0)
+                            ? self.window.backingScaleFactor
+                            : (NSScreen.mainScreen.backingScaleFactor > 0.0
+                                   ? NSScreen.mainScreen.backingScaleFactor
+                                   : 2.0);
+  if (self.layer != nil) self.layer.contentsScale = scale;
+  if (std::abs(_lastBackingScale - scale) > 1e-3) {
+    _lastBackingScale = scale;
+    if (!_drawList.empty()) {
+      ++_redrawCount;
+      [self setNeedsDisplay:YES];
+    }
+  }
+}
+
+- (void)viewDidChangeBackingProperties {
+  [super viewDidChangeBackingProperties];
+  [self _nveSyncBackingScaleAndRedraw];
+}
+
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  if (self.window != nil) {
+    [self _nveSyncBackingScaleAndRedraw];
+  }
+}
+
 - (BOOL)isFlipped {
   return YES;
 }
@@ -231,6 +264,40 @@ DrawListDecodeResult render_draw_list_to_cgcontext(
   (void)nve::apple::render_draw_list_to_cgcontext(ctx, self.bounds, _drawList);
 }
 #else
+- (void)_nveCanvasDisplayScaleDidChange {
+  const CGFloat raw = self.traitCollection.displayScale;
+  const CGFloat scale = raw > 0.0 ? raw : 2.0;
+  self.contentScaleFactor = scale;
+  if (std::abs(_lastBackingScale - scale) > 1e-3) {
+    _lastBackingScale = scale;
+    if (!_drawList.empty()) {
+      ++_redrawCount;
+      [self setNeedsDisplay];
+    }
+  }
+}
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+- (void)traitCollectionDidChange:(nullable UITraitCollection *)previousTraitCollection {
+  [super traitCollectionDidChange:previousTraitCollection];
+  if (@available(iOS 17.0, *)) {
+    return;
+  }
+  if (previousTraitCollection != nil &&
+      previousTraitCollection.displayScale != self.traitCollection.displayScale) {
+    [self _nveCanvasDisplayScaleDidChange];
+  }
+}
+#pragma clang diagnostic pop
+
+- (void)didMoveToWindow {
+  [super didMoveToWindow];
+  if (self.window != nil) {
+    [self _nveCanvasDisplayScaleDidChange];
+  }
+}
+
 - (void)drawRect:(CGRect)rect {
   (void)rect;
   if (_drawList.empty()) return;

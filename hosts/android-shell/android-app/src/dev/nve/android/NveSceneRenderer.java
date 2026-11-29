@@ -52,7 +52,8 @@ import java.util.Map;
 final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     private final Context context;
     private final FrameLayout root;
-    private final float density;
+    private float density;
+    private boolean densityDirty;
     private final NveViewStyle.ViewState rootStyle = new NveViewStyle.ViewState();
     private final Map<Integer, NveViewNode> nodes = new HashMap<>();
     private final Map<View, NveViewNode> byView = new IdentityHashMap<>();
@@ -79,8 +80,15 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     NveSceneRenderer(Context context, FrameLayout root, float density) {
         this.context = context;
         this.root = root;
-        this.density = density;
+        this.density = Float.isFinite(density) && density > 0f ? density : 1f;
         this.resources = new NveResourceViews(context);
+    }
+
+    /** Updates live display density and marks the next frame for full restyle/re-placement. */
+    void setDensity(float nextDensity) {
+        if (!Float.isFinite(nextDensity) || nextDensity <= 0f || Math.abs(nextDensity - density) <= 1e-4f) return;
+        density = nextDensity;
+        densityDirty = true;
     }
 
     @Override
@@ -91,7 +99,9 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     /** Applies frame {@code s}; {@code surface} serves its resources and receives the input. */
     void apply(SceneReader s, FrameHost surface) {
         final int relation = s.relationTo(lastFrameId, lastEpoch);
-        if (relation == SceneReader.FRAME_SAME) return;
+        final boolean forceDensity = densityDirty;
+        if (relation == SceneReader.FRAME_SAME && !forceDensity) return;
+        densityDirty = false;
         if (++pass == 0) {  // wrapped: no stale stamp may equal the new pass
             pass = 1;
             Arrays.fill(relinkPass, 0);
@@ -100,11 +110,11 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         reconciling = true;
         try {
             tables.bind(s);
-            if (relation == SceneReader.FRAME_NEXT) {
+            if (relation == SceneReader.FRAME_NEXT && !forceDensity) {
                 applyDelta(s, surface);
             } else {
                 if (s.sceneEpoch() != lastEpoch) clear();
-                applyAll(s, surface);
+                applyAll(s, surface, forceDensity);
             }
             applyScrollOffsets(s);
             lastFrameId = s.frameId();
@@ -115,7 +125,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     }
 
     /** Every live non-inline node: removes views of dead / inline ids, upserts, links, and places all. */
-    private void applyAll(SceneReader s, FrameHost surface) {
+    private void applyAll(SceneReader s, FrameHost surface, boolean forcePlace) {
         final List<Integer> dead = new ArrayList<>();
         for (NveViewNode n : nodes.values()) {
             final int idx = s.resolve(n.id);
@@ -127,7 +137,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             if (s.isLive(i) && !s.isInline(i)) reconcileChildren(s, i);
         }
         for (int i = 1; i < s.nodeCapacity(); i++) {
-            if (s.isLive(i) && !s.isInline(i)) place(s, i);
+            if (s.isLive(i) && !s.isInline(i)) place(s, i, forcePlace);
         }
         sizeScrollContents(s);
     }
@@ -147,8 +157,8 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             relink(s, i);
         }
         for (int k = 0; k < relinkCount; k++) reconcileChildren(s, relink[k]);
-        for (int d = 0; d < s.dirtyCount(); d++) place(s, s.dirtyIndex(d));
-        for (int m = 0; m < s.movedCount(); m++) place(s, s.movedIndex(m));
+        for (int d = 0; d < s.dirtyCount(); d++) place(s, s.dirtyIndex(d), false);
+        for (int m = 0; m < s.movedCount(); m++) place(s, s.movedIndex(m), false);
         sizeScrollContents(s);
         for (int r = 0; r < s.dirtyResourceCount(); r++) resources.rebind(s, tables, surface, s.dirtyResource(r), pass);
     }
@@ -352,6 +362,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
                 resources.bindImage(n, s, tables, i, surface, full || created, pass);
                 break;
             case CANVAS:
+                ((NveCanvasView) n.view).setDensity(density);
                 resources.bindCanvas(n, s, tables, i, surface, full || created, pass);
                 break;
             default:
@@ -569,7 +580,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
      * Absolute rects → position relative to the parent's content (scroll content is unscrolled);
      * a scroll node and a scroll parent get their content box re-sized ({@link #sizeScrollContents}).
      */
-    private void place(SceneReader s, int i) {
+    private void place(SceneReader s, int i, boolean forcePlace) {
         if (i == SceneSemantics.ROOT_INDEX || !s.isLive(i) || s.isInline(i)) return;
         final NveViewNode n = nodes.get(s.nodeId(i));
         if (n == null) return;
@@ -584,7 +595,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             final NveViewNode parent = nodes.get(s.nodeId(parentIndex));
             if (parent != null && parent.kind == Kind.SCROLL) sizeScrollOnce(parent);
         }
-        if (x == n.x && y == n.y && w == n.w && h == n.h) return;
+        if (!forcePlace && x == n.x && y == n.y && w == n.w && h == n.h) return;
         n.x = x;
         n.y = y;
         n.w = w;

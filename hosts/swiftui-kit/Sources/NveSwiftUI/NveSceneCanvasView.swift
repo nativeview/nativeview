@@ -313,6 +313,7 @@ public struct NveSceneCanvasView: View {
     @ObservedObject private var store: NveSceneStore
     public let backgroundColor: Color?
 
+    @Environment(\.displayScale) private var displayScale
     @State private var activeScroll: NodeId?
     @State private var lastDrag: CGPoint?
 
@@ -357,7 +358,10 @@ public struct NveSceneCanvasView: View {
         }
         .background(NveWindowInsetsBridge(controller: controller))
         .background(GeometryReader { geo in
-            Color.clear.onAppear { controller.resize(geo.size) }.onChange(of: geo.size) { controller.resize($0) }
+            Color.clear
+                .onAppear { controller.resize(geo.size, scale: displayScale) }
+                .onChange(of: geo.size) { controller.resize($0, scale: displayScale) }
+                .onChange(of: displayScale) { controller.resize(geo.size, scale: $0) }
         })
         .nveTvRemoteControls(surfaceId: controller.surfaceId) { controller.dispatchEvent($0) }
         .nveWatchCrownScroll { dy in

@@ -52,6 +52,7 @@ public final class NveMainActivity extends Activity {
     private NveSceneRenderer renderer;
     private NveWindowInsetsBridge insetsBridge;
     private float density = 1f;
+    private float lastDensity;
     private int lastWidthPx;
     private int lastHeightPx;
 
@@ -130,9 +131,11 @@ public final class NveMainActivity extends Activity {
     }
 
     private void resize(int widthPx, int heightPx) {
-        if (surface == null || widthPx <= 0 || heightPx <= 0 || (widthPx == lastWidthPx && heightPx == lastHeightPx)) return;
+        if (surface == null || widthPx <= 0 || heightPx <= 0
+                || (widthPx == lastWidthPx && heightPx == lastHeightPx && density == lastDensity)) return;
         lastWidthPx = widthPx;
         lastHeightPx = heightPx;
+        lastDensity = density;
         surface.setViewport(widthPx / density, heightPx / density, density);
         surface.render();
     }
@@ -206,7 +209,28 @@ public final class NveMainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        final DisplayMetrics metrics = getResources().getDisplayMetrics();
+        final float nextDensity = (newConfig != null && newConfig.densityDpi > 0)
+                ? (newConfig.densityDpi / (float) DisplayMetrics.DENSITY_DEFAULT)
+                : (metrics.density > 0f ? metrics.density : 1f);
+        final boolean densityChanged =
+                Float.isFinite(nextDensity) && nextDensity > 0f && Math.abs(nextDensity - density) > 1e-4f;
+        if (densityChanged) {
+            density = nextDensity;
+            if (renderer != null) renderer.setDensity(density);
+            if (insetsBridge != null) insetsBridge.setDensity(density);
+        }
         if (surface != null) {
+            if (densityChanged) {
+                final int w = root != null && root.getWidth() > 0 ? root.getWidth() : metrics.widthPixels;
+                final int h = root != null && root.getHeight() > 0 ? root.getHeight() : metrics.heightPixels;
+                if (w > 0 && h > 0) {
+                    lastWidthPx = w;
+                    lastHeightPx = h;
+                    lastDensity = density;
+                    surface.setViewport(w / density, h / density, density);
+                }
+            }
             surface.render();
         }
     }

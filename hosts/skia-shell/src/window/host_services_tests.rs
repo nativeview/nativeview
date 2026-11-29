@@ -583,20 +583,20 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
         |e| matches!(e, WindowLifecycleEvent::Closed { handle, surface_id } if *handle == modal_h && *surface_id == SurfaceId::new(2, 0))
     ));
 
-    // 5. Live theme change (Dark @ 2x) and locale change (ar-EG RTL) flow directly via TypedEventBus.
-    let _ = host.simulate_theme_change(WinitTheme::Dark, 2.0);
+    // 5. Live theme change (Dark) and per-window scale (2x on primary, 1x on siblings) stay isolated.
+    let _ = host.route_scale_factor_changed(1, 2.0, Some((1440, 1080))).unwrap();
+    let _ = host.simulate_theme_change(WinitTheme::Dark);
     assert_eq!(
         primary_themes.lock().unwrap().last().unwrap().color_scheme,
         Some(ColorScheme::Dark)
     );
     assert_eq!(
-        primary_themes
-            .lock()
-            .unwrap()
-            .last()
-            .unwrap()
-            .scale_factor_x100,
+        services.theme_for_surface(SurfaceId::ROOT, 1.0).scale_factor_x100,
         200
+    );
+    assert_eq!(
+        services.theme_for_surface(SurfaceId::new(3, 0), 1.0).scale_factor_x100,
+        100
     );
     assert_eq!(
         services
@@ -727,8 +727,12 @@ fn native_skia_host_services_delivers_typed_system_env_without_wire_codecs() {
         } else {
             WinitTheme::Light
         };
-        let _ = services.update_theme_from_winit(wt, 1.0 + (i % 3) as f32);
-        let _ = services.update_scale_factor(1.5 + (i % 2) as f32);
+        let _ = services.update_global_theme_from_winit(wt);
+        let _ = services.update_scale_factor_for_surface(
+            SurfaceId::ROOT,
+            SurfaceToken::new(SurfaceId::ROOT, 1),
+            1.5 + (i % 2) as f32,
+        );
     }
     assert_eq!(
         services.typed_events().queued_len(),
@@ -739,6 +743,9 @@ fn native_skia_host_services_delivers_typed_system_env_without_wire_codecs() {
 
 #[test]
 fn skia_host_services_refreshes_live_font_scale_on_theme_and_focus_regain() {
+    let _lock = DIRECT_REGISTRY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mem_env = Arc::new(MemorySystemEnv::new());
     mem_env.set_theme(ThemeSnapshot {
         font_scale_x1000: 1000,
@@ -772,7 +779,8 @@ fn skia_host_services_refreshes_live_font_scale_on_theme_and_focus_regain() {
         font_scale_x1000: 2500,
         ..ThemeSnapshot::default()
     });
-    let after_winit = services.update_theme_from_winit(WinitTheme::Dark, 2.0);
+    let (after_winit, changed) = services.update_global_theme_from_winit(WinitTheme::Dark);
+    assert!(changed);
     assert_eq!(after_winit.font_scale_x1000, 2500);
     assert_eq!(after_winit.color_scheme, Some(ColorScheme::Dark));
 }

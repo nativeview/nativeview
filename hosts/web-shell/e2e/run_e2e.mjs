@@ -16,6 +16,7 @@ import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { runKitchenSinkBehavioralSuite } from "./kitchen_sink_behavioral.mjs";
+import { runCanvasLiveDprSuite } from "./forced_colors_hidpi_e2e.mjs";
 import { runTvGamepadE2eSuite } from "./tv_gamepad_e2e.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -3055,6 +3056,50 @@ async function main() {
     console.log(
       "    PASS Host Services live prefers-color-scheme, DPR re-arm, and languagechange E2E via wasm_drain"
     );
+
+    // 7d-ii. Live `(forced-colors: active)` alone -> WebSystemEnv ContrastLevel::High + live
+    //        Studio Metrics `<canvas>` 1.5x -> 2.0x DPR rescale & zero-leak watcher unmount.
+    await cdp.send("Emulation.setEmulatedMedia", { features: [] });
+    await waitForCondition(
+      cdp,
+      "WebSystemEnv cached contrast starts Standard when forced-colors is inactive",
+      () => window.__nveWasmMod.host_services_cached_contrast_high(1) === false
+    );
+    await cdp.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "forced-colors", value: "active" }],
+    });
+    try {
+      await waitForCondition(
+        cdp,
+        "WebSystemEnv cached contrast flipped to High on forced-colors:active alone (no prefers-contrast)",
+        () => window.__nveWasmMod.host_services_cached_contrast_high(1) === true
+      );
+      console.log("    PASS WebSystemEnv (forced-colors: active) alone -> ContrastLevel::High via live matchMedia");
+    } finally {
+      await cdp.send("Emulation.setEmulatedMedia", { features: [] });
+    }
+    await waitForCondition(
+      cdp,
+      "WebSystemEnv cached contrast restored to Standard after clearing forced-colors",
+      () => window.__nveWasmMod.host_services_cached_contrast_high(1) === false
+    );
+
+    const slice1cQaDir = process.env.NVE_KS_QA_DIR || "";
+    const captureSlice1cPng = async (client, dir, name) => {
+      if (!dir) return;
+      fs.mkdirSync(dir, { recursive: true });
+      await new Promise((r) => setTimeout(r, 120));
+      const { data } = await client.send("Page.captureScreenshot", { format: "png" });
+      fs.writeFileSync(path.join(dir, `${name}.png`), Buffer.from(data, "base64"));
+    };
+    await runCanvasLiveDprSuite({
+      cdp,
+      evalJs,
+      waitForCondition,
+      clickElement,
+      capturePng: captureSlice1cPng,
+      qaDir: slice1cQaDir,
+    });
 
     if (errors.length > 0) {
       throw new Error(

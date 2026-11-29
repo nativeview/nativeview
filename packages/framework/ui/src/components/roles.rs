@@ -68,7 +68,7 @@ pub const fn button_colors(theme: &Theme, variant: ButtonVariant, focused: bool,
         ButtonVariant::Ghost => ControlColors {
             bg: ColorRgba::TRANSPARENT,
             fg: theme.text.primary,
-            border_width: 0.0,
+            border_width: 1.0,
             border: ColorRgba::TRANSPARENT,
         },
         ButtonVariant::Outline => ControlColors {

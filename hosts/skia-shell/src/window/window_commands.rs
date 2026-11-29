@@ -85,7 +85,13 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                         let vp = Viewport {
                             width: desc.bounds.width,
                             height: desc.bounds.height,
-                            scale_factor: self.options.scale_factor.max(1.0),
+                            scale_factor: if self.options.scale_factor.is_finite()
+                                && self.options.scale_factor > 0.0
+                            {
+                                self.options.scale_factor
+                            } else {
+                                1.0
+                            },
                         };
                         let mut session = match DesktopSession::new_with_layout(
                             app,

@@ -87,6 +87,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             }
             WindowEvent::Focused(true) => {
                 if self.host_services.refresh_os_theme_on_focus().is_some() {
+                    let _ = self.dispatch_per_window_theme();
                     self.host_services.request_frame_wake();
                 }
                 let Some(handle_id) = self.windows.get(&window_id).map(|w| w.handle_id) else {
@@ -160,6 +161,16 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     "resize",
                 );
                 let handle_id = sw.handle_id;
+                let surface_id = sw.surface_id;
+                let token = sw.session.direct_surface_token();
+                if let Some(snap) =
+                    self.host_services
+                        .update_scale_factor_for_surface(surface_id, token, scale)
+                    && sw.session.dispatch_host_event(&SkiaHostEvent::ThemeChanged(snap))
+                    && let Err(err) = sw.session.render_and_rasterize()
+                {
+                    eprintln!("[nve-skia-shell] resize scale theme render error: {err}");
+                }
                 sw.sync_ime_state();
                 sw.sync_a11y_state(true);
                 sw.window.request_redraw();
@@ -181,25 +192,46 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 let _ = self.flush_window_lifecycle_events();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                // Intentionally do NOT call `inner_size_writer.request_inner_size(...)`: let
+                // winit 0.30 / OS apply native DPI-scaled/clamped physical bounds and emit
+                // `WindowEvent::Resized`. Reconcile logical scale immediately so interim pointer,
+                // IME, and AccessKit coordinates stay aligned, and resize swapchain immediately
+                // only when `window.inner_size()` has already changed.
                 let Some(sw) = self.windows.get_mut(&window_id) else {
                     return;
                 };
-                let size = sw.window.inner_size();
-                if size.width == 0 || size.height == 0 {
-                    return;
-                }
                 let scale = scale_factor as f32;
-                if let Err(err) = sw.session.resize(size.width, size.height, scale) {
-                    eprintln!("[nve-skia-shell] scale change error: {err}");
+                let size = sw.window.inner_size();
+                let prev_phys = sw.session.physical_size();
+                if size.width > 0
+                    && size.height > 0
+                    && (size.width != prev_phys.0 || size.height != prev_phys.1)
+                {
+                    if let Err(err) = sw.session.resize(size.width, size.height, scale) {
+                        eprintln!("[nve-skia-shell] scale change error: {err}");
+                    }
+                    Self::resize_hardware_presenter(
+                        sw,
+                        size.width,
+                        size.height,
+                        scale,
+                        "scale resize",
+                    );
+                } else if let Err(err) = sw.session.set_scale_factor(scale) {
+                    eprintln!("[nve-skia-shell] scale factor update error: {err}");
                 }
-                Self::resize_hardware_presenter(
-                    sw,
-                    size.width,
-                    size.height,
-                    scale,
-                    "scale resize",
-                );
                 let handle_id = sw.handle_id;
+                let surface_id = sw.surface_id;
+                let token = sw.session.direct_surface_token();
+                let vp = sw.session.viewport();
+                if let Some(snap) =
+                    self.host_services
+                        .update_scale_factor_for_surface(surface_id, token, scale)
+                    && sw.session.dispatch_host_event(&SkiaHostEvent::ThemeChanged(snap))
+                    && let Err(err) = sw.session.render_and_rasterize()
+                {
+                    eprintln!("[nve-skia-shell] scale theme render error: {err}");
+                }
                 sw.sync_ime_state();
                 sw.sync_a11y_state(true);
                 sw.window.request_redraw();
@@ -210,27 +242,14 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     .unwrap_or_default();
                 let _ = self.window_manager.set_bounds_with_scale(
                     handle_id,
-                    WindowRect::new(
-                        cur.x,
-                        cur.y,
-                        size.width as f32 / scale.max(0.001),
-                        size.height as f32 / scale.max(0.001),
-                    ),
+                    WindowRect::new(cur.x, cur.y, vp.width, vp.height),
                     scale,
                 );
                 let _ = self.flush_window_lifecycle_events();
-                if let Some(snap) = self.host_services.update_scale_factor(scale) {
-                    let _ = self.broadcast_host_event(&SkiaHostEvent::ThemeChanged(snap));
-                }
             }
             WindowEvent::ThemeChanged(theme) => {
-                let scale = self
-                    .windows
-                    .get(&window_id)
-                    .map(|sw| sw.window.scale_factor() as f32)
-                    .unwrap_or(self.options.scale_factor);
-                let snap = self.host_services.update_theme_from_winit(theme, scale);
-                let _ = self.broadcast_host_event(&SkiaHostEvent::ThemeChanged(snap));
+                let _ = self.host_services.update_global_theme_from_winit(theme);
+                let _ = self.dispatch_per_window_theme();
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let mut reschedule = false;

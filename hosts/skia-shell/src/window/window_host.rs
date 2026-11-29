@@ -369,10 +369,13 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
         apply_window_state(&window, desc.state);
 
-        let initial_theme = window
+        let global_changed = window
             .theme()
-            .map(|t| self.host_services.update_theme_from_winit(t, scale))
-            .unwrap_or_else(|| self.host_services.current_theme());
+            .is_some_and(|t| self.host_services.update_global_theme_from_winit(t).1);
+        if global_changed && !self.windows.is_empty() {
+            self.dispatch_per_window_theme();
+        }
+        let _ = self.host_services.register_surface_scale(surface_id, scale);
         let window_id = window.id();
         let store_gen = session.store_generation();
         let mut sw = SurfaceWindow {
@@ -396,6 +399,11 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             a11y_bridge: nve_accessibility::AccessKitTreeBridge::new(),
             a11y_synced_store_gen: store_gen,
         };
+        let initial_theme = self.host_services.publish_theme_for_surface(
+            surface_id,
+            sw.session.direct_surface_token(),
+            scale,
+        );
         if sw
             .session
             .dispatch_host_event(&SkiaHostEvent::ThemeChanged(initial_theme))
@@ -413,6 +421,42 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         let _ = self.flush_window_lifecycle_events();
         window.request_redraw();
         Ok(window_id)
+    }
+
+    /// Composes and dispatches a per-window `ThemeChanged` snapshot for every open window using
+    /// shared global OS theme state paired with each window's own `scale_factor_x100` and
+    /// `SurfaceToken` so multi-monitor windows never clobber sibling scales.
+    pub(crate) fn dispatch_per_window_theme(&mut self) -> bool {
+        if self.windows.is_empty() {
+            let global = self.host_services.current_theme();
+            self.host_services.publish_global_theme_direct(global);
+            if let Some(primary) = self.primary_session.as_mut()
+                && primary.dispatch_host_event(&SkiaHostEvent::ThemeChanged(global))
+            {
+                let _ = primary.render_and_rasterize();
+                return true;
+            }
+            return false;
+        }
+        let mut any_handled = false;
+        for sw in self.windows.values_mut() {
+            let scale = sw.session.viewport().scale_factor;
+            let snap = self.host_services.publish_theme_for_surface(
+                sw.surface_id,
+                sw.session.direct_surface_token(),
+                scale,
+            );
+            if sw.session.dispatch_host_event(&SkiaHostEvent::ThemeChanged(snap)) {
+                any_handled = true;
+                if let Err(err) = sw.session.render_and_rasterize() {
+                    eprintln!("[nve-skia-shell] per-window theme render error: {err}");
+                }
+                sw.sync_ime_state();
+                sw.sync_a11y_state(false);
+                sw.window.request_redraw();
+            }
+        }
+        any_handled
     }
 
     pub(crate) fn broadcast_host_event(&mut self, event: &SkiaHostEvent) -> bool {
@@ -466,6 +510,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         for (wid, sid) in wids {
             self.windows.remove(&wid);
             self.surface_to_window.remove(&sid);
+            self.host_services.remove_surface_scale(sid);
         }
         if primary_closed {
             self.primary_window_id = None;

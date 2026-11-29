@@ -26,6 +26,11 @@ void update_image_view(NveAppleImageView *view, NvePlatformImage *image, ImageRe
   if ((self = [super initWithFrame:frame])) {
 #if TARGET_OS_OSX
     self.wantsLayer = YES;
+#else
+    if (@available(iOS 17.0, *)) {
+      [self registerForTraitChanges:@[ [UITraitDisplayScale class] ]
+                         withAction:@selector(_nveDisplayScaleDidChange)];
+    }
 #endif
     _nveHost = [[NveAppleComponentHost alloc] initWithAdapter:self errorDomain:[self nveErrorDomain]];
     if (NveGetInterfaceFn iface = [self defaultNveGetInterface]) {
@@ -64,7 +69,50 @@ void update_image_view(NveAppleImageView *view, NvePlatformImage *image, ImageRe
   [super setFrameSize:newSize];
   [self propagateBoundsToNveHost];
 }
+
+- (void)viewDidChangeBackingProperties {
+  [super viewDidChangeBackingProperties];
+  const CGFloat scale = [self nveCurrentDisplayScale];
+  if (self.layer != nil) self.layer.contentsScale = scale;
+  [self propagateBoundsToNveHost];
+}
+
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  if (self.window != nil) {
+    const CGFloat scale = [self nveCurrentDisplayScale];
+    if (self.layer != nil) self.layer.contentsScale = scale;
+    [self propagateBoundsToNveHost];
+  }
+}
 #else
+- (void)_nveDisplayScaleDidChange {
+  const CGFloat scale = [self nveCurrentDisplayScale];
+  self.contentScaleFactor = scale;
+  [self propagateBoundsToNveHost];
+}
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+- (void)traitCollectionDidChange:(nullable UITraitCollection *)previousTraitCollection {
+  [super traitCollectionDidChange:previousTraitCollection];
+  if (@available(iOS 17.0, *)) {
+    return;
+  }
+  if (previousTraitCollection != nil &&
+      previousTraitCollection.displayScale != self.traitCollection.displayScale) {
+    [self _nveDisplayScaleDidChange];
+  }
+}
+#pragma clang diagnostic pop
+
+- (void)didMoveToWindow {
+  [super didMoveToWindow];
+  if (self.window != nil) {
+    [self _nveDisplayScaleDidChange];
+  }
+}
+
 - (void)layoutSubviews {
   [super layoutSubviews];
   [self propagateBoundsToNveHost];

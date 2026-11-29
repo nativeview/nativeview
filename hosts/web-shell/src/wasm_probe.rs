@@ -265,11 +265,32 @@ pub fn host_services_cached_dpr_x100(surface_id: u32) -> u16 {
         .unwrap_or(0)
 }
 
+/// Returns whether `WebSystemEnv`'s cached theme currently reports `ContrastLevel::High`
+/// (true when either `(prefers-contrast: more)` or `(forced-colors: active)` matched).
+#[wasm_bindgen]
+pub fn host_services_cached_contrast_high(surface_id: u32) -> bool {
+    nve_abi::SurfaceId::from_raw(surface_id)
+        .and_then(|sid| crate::wasm_api::with_active_host_guard(sid, |g| g.cached_contrast_high()))
+        .unwrap_or(false)
+}
+
 /// Returns how many times the live re-arming `matchMedia("(resolution: <dpr>dppx)")` change
 /// listener (excluding `resize` fallbacks) has fired.
 #[wasm_bindgen]
 pub fn host_services_dpr_mql_fires() -> u32 {
     nve_system_env_web::WebThemeWatcher::debug_dpr_mql_fire_count()
+}
+
+/// Returns `[tracked_canvases, armed_systems, js_watchers, mql_fires]` from `CanvasWebSystem`.
+#[wasm_bindgen]
+pub fn canvas_dpr_watcher_counts() -> Vec<u32> {
+    let counts = nve_canvas_web::CanvasWebSystem::debug_dpr_watcher_counts();
+    vec![
+        counts.tracked_canvases as u32,
+        counts.armed_systems as u32,
+        counts.js_watchers as u32,
+        nve_canvas_web::CanvasWebSystem::debug_dpr_mql_fire_count(),
+    ]
 }
 
 /// Starts a real browser `navigator.clipboard.readText()` async `Pending` call on `surface_id`,

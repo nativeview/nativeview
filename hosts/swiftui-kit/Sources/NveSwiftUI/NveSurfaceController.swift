@@ -319,7 +319,8 @@ public final class NveSurfaceController: ObservableObject {
     /// Propagates the hosting view's size (and display scale) to the runtime viewport.
     public func resize(_ size: CGSize, scale: CGFloat = 1) {
         guard size.width > 0, size.height > 0 else { return }
-        try? session.setViewport(size, scale: scale)
+        let safeScale = scale.isFinite && scale > 0 ? scale : 1
+        try? session.setViewport(size, scale: safeScale)
         pump()
     }
 
