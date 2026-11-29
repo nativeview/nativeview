@@ -12,7 +12,7 @@ use nve_engine::InteractionTracker;
 use nve_store::{NodeStore, Rgba, Span};
 use nve_tables::interaction::{CursorKind, visit_state_rules_in_cascade};
 use nve_tables::tables::{
-    Direction, Interaction, Layout, Link, PointerCaptureMode, StateRules, TextContent, Typography,
+    Direction, Interaction, Layout, Link, PointerCaptureMode, TextContent, Typography,
     Visual, WhiteSpace, is_node_display_none,
 };
 
@@ -380,14 +380,7 @@ fn apply_interaction_state_rules(
     if state.is_empty() {
         return;
     }
-    let Some(inter) = store.try_row::<Interaction>(id) else {
-        return;
-    };
-    let sr = inter.state_rules();
-    if sr.is_none() {
-        return;
-    }
-    let Some(rules) = store.resource::<StateRules>(sr) else {
+    let Some(rules) = crate::scene::state_rules_of(store, id) else {
         return;
     };
     visit_state_rules_in_cascade(rules, state, |patch| {

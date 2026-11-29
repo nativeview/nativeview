@@ -9,11 +9,11 @@ use nve_tables::tables::Interaction;
 
 pub use crate::focus_query::{
     first_focusable_in_subtree, first_matching_in_subtree, is_composite_aria_group,
-    is_focusable_node, is_subtree_closed_overlay, is_subtree_disabled, is_text_entry_node,
-    is_within_subtree, topmost_open_modal,
+    is_focusable_node, is_focusable_self, is_subtree_closed_overlay, is_subtree_disabled,
+    is_text_entry_node, is_within_subtree, topmost_open_modal,
 };
 use crate::focus_query::{
-    is_open_modal, is_tabbable_node, pick_modal_initial_focus, MAX_TREE_DEPTH,
+    is_open_modal, is_tabbable_self, pick_modal_initial_focus, MAX_TREE_DEPTH,
 };
 
 const PRE_MODAL_STACK_CAP: usize = 8;
@@ -277,11 +277,12 @@ fn recover_from_trail<O: SemanticStyleOracle + ?Sized>(
                 return Some(found);
             }
         }
-        if is_focusable_node(store, oracle, anc) {
+        // `anc`'s own subtree checks ran above.
+        if is_focusable_self(store, anc) {
             return Some(anc);
         }
     }
-    first_matching_in_subtree(store, oracle, scope_root, dfs_scratch, |s, id| is_tabbable_node(s, oracle, id))
+    first_matching_in_subtree(store, oracle, scope_root, dfs_scratch, is_tabbable_self)
         .or_else(|| first_focusable_in_subtree(store, oracle, scope_root, dfs_scratch))
 }
 
@@ -439,7 +440,7 @@ pub fn resolve_focus_recovery<O: SemanticStyleOracle + ?Sized>(
                 == Some(-1)
             && let Some(next) = first_matching_in_subtree(store, oracle, group, dfs_scratch, |s, id| {
                 id != prev_id
-                    && is_focusable_node(s, oracle, id)
+                    && is_focusable_self(s, id)
                     && s.try_row::<Interaction>(id).and_then(|i| i.tab_index()) == Some(0)
             })
         {

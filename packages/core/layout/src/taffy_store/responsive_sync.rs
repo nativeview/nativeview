@@ -2,12 +2,41 @@
 //! counters (so trees without them pay nothing) and the per-pass responsive tree flags
 //! (`subtree_has_responsive`, `has_responsive_typo`, memo slots, `media_reshapes_boxes`).
 
+use nve_abi::define_bitflags;
 use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::Responsive;
+use nve_tables::tables::{Layout as NveLayout, Responsive};
 
 use super::TaffyStoreLayout;
-use super::responsive::{RespMemoSlot, media_rules_patch_display, node_may_be_container};
+use super::responsive::{
+    RespMemoSlot, RuleLists, node_may_be_container, node_may_be_out_of_flow, responsive_rules_any,
+};
 use super::responsive_text::{node_has_own_responsive_typo, paragraph_has_inline_responsive_typo};
+
+define_bitflags! {
+    /// What a node's rows and rules (in force or not) may make it, kept per slot in sync with the
+    /// store so hot layout reads are O(1).
+    #[derive(Default)]
+    pub(crate) struct NodeStyleFlags(u8) {
+        /// Has a `Responsive` row.
+        const RESPONSIVE = 1 << 0;
+        /// Is, or through a rule may become, a query container.
+        const CONTAINER = 1 << 1;
+        /// Is, or through an `@media` / `@container` / state rule may become, `absolute | fixed`.
+        const OUT_OF_FLOW = 1 << 2;
+    }
+}
+
+impl NodeStyleFlags {
+    /// `id`'s flags from the store.
+    #[inline]
+    pub(crate) fn of(store: &NodeStore, id: NodeId) -> Self {
+        let mut flags = Self::empty();
+        flags.set(Self::RESPONSIVE, store.has::<Responsive>(id));
+        flags.set(Self::CONTAINER, node_may_be_container(store, id));
+        flags.set(Self::OUT_OF_FLOW, node_may_be_out_of_flow(store, id));
+        flags
+    }
+}
 
 impl TaffyStoreLayout {
     /// Recomputes the `@media` signature after a responsive-tree or env change (breakpoints
@@ -29,38 +58,41 @@ impl TaffyStoreLayout {
     /// the incremental [`Self::sync_node_responsive_counters`] tracks, attached or not).
     pub(super) fn rebuild_responsive_counters(&mut self, store: &NodeStore) {
         self.counts_dirty = false;
-        self.had_responsive.fill(false);
-        self.had_container.fill(false);
+        self.style_flags.fill(NodeStyleFlags::empty());
         self.responsive_node_count = 0;
         self.container_node_count = 0;
         self.responsive_tree_dirty = true;
-        for i in 0..store.capacity().min(self.had_responsive.len()) {
+        for i in 0..store.capacity().min(self.style_flags.len()) {
             if let Some(id) = store.id_at(i) {
                 self.sync_node_responsive_counters(store, id);
             }
         }
     }
 
+    /// Re-derives `id`'s [`NodeStyleFlags`] and the counters built on them.
     #[inline]
     pub(super) fn sync_node_responsive_counters(&mut self, store: &NodeStore, id: NodeId) {
         let idx = id.index();
-        if idx >= self.had_responsive.len() {
+        if idx >= self.style_flags.len() {
             return;
         }
-        let now_resp = store.has::<Responsive>(id);
-        if self.had_responsive[idx] != now_resp {
-            self.had_responsive[idx] = now_resp;
-            if now_resp {
+        self.set_style_flags(idx, NodeStyleFlags::of(store, id));
+    }
+
+    /// Stores `idx`'s flags, keeping the responsive / container counters exact.
+    pub(super) fn set_style_flags(&mut self, idx: usize, now: NodeStyleFlags) {
+        let was = std::mem::replace(&mut self.style_flags[idx], now);
+        let flipped = |f| was.contains(f) != now.contains(f);
+        if flipped(NodeStyleFlags::RESPONSIVE) {
+            if now.contains(NodeStyleFlags::RESPONSIVE) {
                 self.responsive_node_count += 1;
             } else {
                 self.responsive_node_count = self.responsive_node_count.saturating_sub(1);
             }
             self.responsive_tree_dirty = true;
         }
-        let now_cont = node_may_be_container(store, id);
-        if self.had_container[idx] != now_cont {
-            self.had_container[idx] = now_cont;
-            if now_cont {
+        if flipped(NodeStyleFlags::CONTAINER) {
+            if now.contains(NodeStyleFlags::CONTAINER) {
                 self.container_node_count += 1;
             } else {
                 self.container_node_count = self.container_node_count.saturating_sub(1);
@@ -114,7 +146,9 @@ impl TaffyStoreLayout {
             if parent_typo || own_typo {
                 self.has_responsive_typo[idx] = true;
             }
-            self.media_reshapes_boxes |= media_rules_patch_display(store, id);
+            self.media_reshapes_boxes |= responsive_rules_any(store, id, RuleLists::Media, |pv| {
+                pv.get_prop(NveLayout::DISPLAY).is_some()
+            });
             if store.has::<Responsive>(id) {
                 if self.resp_memo_slot.len() < cap {
                     self.resp_memo_slot.resize(cap, RespMemoSlot::NONE);

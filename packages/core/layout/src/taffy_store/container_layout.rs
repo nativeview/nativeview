@@ -3,9 +3,7 @@
 
 use nve_store::NodeId;
 use nve_tables::container::ContainerEnv;
-use nve_tables::tables::{
-    ContainerType, Display as NveDisplay, Layout as NveLayout, Position as NvePosition,
-};
+use nve_tables::tables::{ContainerType, Display as NveDisplay};
 use taffy::geometry::Size;
 use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode};
 use taffy::util::ResolveOrZero;
@@ -20,8 +18,8 @@ use super::container_scope::{
 use super::layout_view::{LayoutView, ix};
 use super::responsive::{
     ResolvedResponsiveStyle, container_env_hash, env_hash, resolve_responsive_style,
-    rules_patch_position,
 };
+use super::responsive_sync::NodeStyleFlags;
 
 impl LayoutView<'_> {
     /// `id`'s responsive overlay under its active env, resolved once per env and pass.
@@ -54,14 +52,15 @@ impl LayoutView<'_> {
     }
 
     /// Whether Taffy may lay `id` out outside its flat-tree parent's layout: hoisted to the top
-    /// layer, `position: absolute | fixed`, or a responsive rule that may make it so.
+    /// layer, or `position: absolute | fixed` from its row or any `@media` / `@container` /
+    /// state rule (precomputed [`NodeStyleFlags::OUT_OF_FLOW`]). O(1).
     #[inline]
     pub(super) fn is_out_of_flow_candidate(&self, id: NodeId) -> bool {
         self.top_layer.is_hoisted(id)
-            || self.store.try_row::<NveLayout>(id).is_some_and(|l| {
-                matches!(l.position(), NvePosition::Absolute | NvePosition::Fixed)
-            })
-            || rules_patch_position(self.store, id)
+            || self
+                .style_flags
+                .get(id.index())
+                .is_some_and(|f| f.contains(NodeStyleFlags::OUT_OF_FLOW))
     }
 
     /// The env `id`'s `@container` rules resolve against while `id` is an ancestor of the node

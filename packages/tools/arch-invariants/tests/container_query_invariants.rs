@@ -161,6 +161,36 @@ fn scene_consumers_read_style_only_through_the_cascade() {
                 && !head.ends_with("SemanticStyleOracle::")
         })
     };
+    /// Audited hand reads of base `Layout` / `Visual` rows in scene consumers, as an exact
+    /// ratchet (a new read fails; a removed one must lower its count). Each either seeds a cascade
+    /// fold, or is a known bypass tracked in `docs/BACKLOG.md`.
+    const BASE_STYLE_ROW_READS: &[(&str, usize)] = &[
+        // Seeds every bypass-free fold: `EffectiveBox::base`, `stacking_style`, oracle visibility.
+        ("packages/core/layout/src/scene/style_cascade.rs", 3),
+        // Sticky position + insets: base row, then one cascade visit.
+        ("packages/core/layout/src/scene/hit_test.rs", 1),
+        // `layout_snapshot_of`: the base snapshot callers fold patches onto.
+        ("packages/core/layout/src/scene/snapshot.rs", 1),
+        // Background fill: cascade visit first, base row only when no patch set it.
+        ("packages/backends/skia/src/display_list.rs", 1),
+        // Resource-change invalidation (which chunks reference a changed resource), not styling.
+        ("packages/backends/skia/src/retained/sync_dirty.rs", 1),
+        // BACKLOG (base-row style bypasses): box shadows, paragraph insets, overlay insets,
+        // scroll-axis overflow, text-input padding.
+        ("packages/backends/skia/src/oracle_display_list.rs", 1),
+        ("packages/backends/skia/src/retained/emit.rs", 1),
+        ("packages/backends/skia/src/retained/paragraph_arena.rs", 1),
+        ("packages/core/layout/src/scene/hit_test_helpers.rs", 2),
+        ("packages/core/layout/src/scene/overlay_scene.rs", 1),
+        ("packages/core/layout/src/scene/scroll.rs", 1),
+        ("packages/backends/skia/src/text_input.rs", 1),
+    ];
+    const BASE_ROW_READS: &[&str] = &[
+        "try_row::<Layout>",
+        "try_row::<NveLayout>",
+        "try_row::<LayoutTable>",
+        "try_row::<Visual>",
+    ];
     let idx = repo_index();
     let mut offenders = Vec::new();
     for root in ["packages", "hosts"] {
@@ -175,6 +205,16 @@ fn scene_consumers_read_style_only_through_the_cascade() {
                 offenders.push(format!("{rel}: reads StateRules by hand"));
             }
             if SCENE_CONSUMERS.iter().any(|dir| rel.starts_with(dir)) {
+                let reads: usize = BASE_ROW_READS.iter().map(|r| src.matches(r).count()).sum();
+                let audited = BASE_STYLE_ROW_READS
+                    .iter()
+                    .find(|(path, _)| *path == rel)
+                    .map_or(0, |&(_, n)| n);
+                if reads != audited {
+                    offenders.push(format!(
+                        "{rel}: {reads} base Layout/Visual row reads, audited {audited} (route new reads through the cascade; lower the count when one is removed)"
+                    ));
+                }
                 for name in BASE_DISPLAY_READS {
                     if calls_free_fn(&src, name) {
                         offenders.push(format!("{rel}: base-only `{name}..)`"));

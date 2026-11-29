@@ -6,54 +6,14 @@ use nve_abi::ColorRgba;
 use nve_tables::interaction::{
     visit_state_rules_in_cascade, CursorKind, InteractionState, StateStyleRule,
 };
-use nve_tables::snapshots::{
-    apply_patch_view_to_layout, apply_patch_view_to_visual, LayoutSnapshot, VisualSnapshot,
-};
 use nve_tables::tables::Interaction;
-use nve_tables::tables::{Display, StateRules, StateRulesView, Visual};
+use nve_tables::tables::{Display, Layout, StateRules, StateRulesView, Visual};
 use nve_tables::{RowPatch, StylePatchExt};
-use nve_store::{FlatResource, Rgba, ValidatedWords};
+use nve_store::{FlatResource, Length, Rgba, ValidatedWords};
 
-// Cascade-order fixtures: fold every rule `visit_state_rules_in_cascade` yields for `state`.
-fn resolve_style_from_view(
-    base: &VisualSnapshot,
-    rules: StateRulesView<'_>,
-    state: InteractionState,
-) -> VisualSnapshot {
-    let mut out = *base;
-    visit_state_rules_in_cascade(rules, state, |p| apply_patch_view_to_visual(p, &mut out));
-    out
-}
-
-fn resolve_layout_and_style_from_view(
-    layout: &LayoutSnapshot,
-    style: &VisualSnapshot,
-    rules: StateRulesView<'_>,
-    state: InteractionState,
-) -> (LayoutSnapshot, VisualSnapshot) {
-    let (mut l, mut v) = (*layout, *style);
-    visit_state_rules_in_cascade(rules, state, |p| {
-        apply_patch_view_to_layout(p, &mut l);
-        apply_patch_view_to_visual(p, &mut v);
-    });
-    (l, v)
-}
-
-fn resolve_cursor_from_view(
-    base: CursorKind,
-    rules: StateRulesView<'_>,
-    state: InteractionState,
-) -> CursorKind {
-    let mut out = base;
-    visit_state_rules_in_cascade(rules, state, |p| {
-        if let Some(c) = p.get_prop(Interaction::CURSOR) {
-            out = c;
-        }
-    });
-    out
-}
-
-fn resolve_patch_from_view(rules: StateRulesView<'_>, state: InteractionState) -> RowPatch {
+/// Every patch `visit_state_rules_in_cascade` yields for `state`, merged in visit order (later
+/// patches win), so assertions read the cascade's own output.
+fn cascaded(rules: StateRulesView<'_>, state: InteractionState) -> RowPatch {
     let mut merged = RowPatch::new();
     visit_state_rules_in_cascade(rules, state, |p| merged.merge_view(p));
     merged
@@ -161,17 +121,6 @@ fn cursor_kind_roundtrips_u8_and_css_keywords() {
 fn unified_row_patch_resolves_cascade_priority_compounds_and_large_rule_lists() {
     let _ = RowPatch::new().display(Display::None).cursor(CursorKind::Wait);
 
-    let base = VisualSnapshot {
-        background: ColorRgba::rgb(10, 10, 10),
-        text_color: ColorRgba::WHITE,
-        border_width: 1.0,
-        border_color: ColorRgba::rgb(50, 50, 50),
-        border_radius: 4.0,
-        opacity: 1.0,
-        font_size: 14.0,
-        z_index: None,
-    };
-
     // Deliberately registered in reverse priority order to prove cascade priority wins over order.
     let rules = [
         StateStyleRule::new(
@@ -213,63 +162,58 @@ fn unified_row_patch_resolves_cascade_priority_compounds_and_large_rule_lists() 
     let rules_words = flat(&rules);
     let rules = view(&rules_words);
 
-    // No state -> unchanged base.
-    assert_eq!(resolve_style_from_view(&base, rules, InteractionState::NONE), base);
-    assert_eq!(resolve_cursor_from_view(CursorKind::Auto, rules, InteractionState::NONE), CursorKind::Auto);
+    let bg = |p: &RowPatch| p.get_prop(Visual::BACKGROUND);
+    let cursor = |p: &RowPatch| p.get_prop(Interaction::CURSOR);
+
+    // No state -> nothing visited.
+    assert!(cascaded(rules, InteractionState::NONE).is_empty());
 
     // Hover only.
-    let s_hover = resolve_style_from_view(&base, rules, InteractionState::HOVER);
-    assert_eq!(s_hover.background, ColorRgba::rgb(59, 130, 246));
-    assert_eq!(resolve_cursor_from_view(CursorKind::Auto, rules, InteractionState::HOVER), CursorKind::Pointer);
+    let hover = cascaded(rules, InteractionState::HOVER);
+    assert_eq!(bg(&hover), Some(Rgba::rgb(59, 130, 246)));
+    assert_eq!(cursor(&hover), Some(CursorKind::Pointer));
 
     // Hover + Focus: Focus border color layers on top of Hover background.
-    let s_hf = resolve_style_from_view(&base, rules, InteractionState::HOVER | InteractionState::FOCUS);
-    assert_eq!(s_hf.background, ColorRgba::rgb(59, 130, 246));
-    assert_eq!(s_hf.border_color, ColorRgba::rgb(99, 102, 241));
+    let hf = cascaded(rules, InteractionState::HOVER | InteractionState::FOCUS);
+    assert_eq!(bg(&hf), Some(Rgba::rgb(59, 130, 246)));
+    assert_eq!(hf.get_prop(Visual::BORDER_COLOR), Some(Rgba::rgb(99, 102, 241)));
 
     // Hover + Focus + FocusVisible: compound `HOVER | FOCUS_VISIBLE` beats both single HOVER and single FOCUS_VISIBLE.
-    let s_hfv = resolve_style_from_view(
-        &base,
+    let hfv = cascaded(
         rules,
         InteractionState::HOVER | InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE,
     );
-    assert_eq!(s_hfv.background, ColorRgba::rgb(14, 165, 233));
-    assert_eq!(s_hfv.border_width, 3.0);
-    assert_eq!(s_hfv.border_color, ColorRgba::rgb(250, 204, 21));
+    assert_eq!(bg(&hfv), Some(Rgba::rgb(14, 165, 233)));
+    assert_eq!(hfv.get_prop(Visual::BORDER_WIDTH), Some(3.0));
+    assert_eq!(hfv.get_prop(Visual::BORDER_COLOR), Some(Rgba::rgb(250, 204, 21)));
 
     // Active beats Hover | FocusVisible on overlapping fields (background + cursor), preserving border.
-    let s_act = resolve_style_from_view(
-        &base,
+    let act = cascaded(
         rules,
         InteractionState::HOVER | InteractionState::FOCUS_VISIBLE | InteractionState::ACTIVE,
     );
-    assert_eq!(s_act.background, ColorRgba::rgb(30, 64, 175));
-    assert_eq!(s_act.border_width, 3.0);
+    assert_eq!(bg(&act), Some(Rgba::rgb(30, 64, 175)));
+    assert_eq!(act.get_prop(Visual::BORDER_WIDTH), Some(3.0));
     assert_eq!(
-        resolve_cursor_from_view(
-            CursorKind::Auto,
-            rules,
-            InteractionState::HOVER | InteractionState::ACTIVE
-        ),
-        CursorKind::Grabbing
+        cursor(&cascaded(rules, InteractionState::HOVER | InteractionState::ACTIVE)),
+        Some(CursorKind::Grabbing)
     );
 
     // Disabled beats everything on overlapping fields.
-    let s_dis = resolve_style_from_view(&base, rules, InteractionState::ALL);
-    assert_eq!(s_dis.background, ColorRgba::rgb(100, 100, 100));
-    assert_eq!(s_dis.opacity, 0.4);
-    assert_eq!(resolve_cursor_from_view(CursorKind::Pointer, rules, InteractionState::ALL), CursorKind::NotAllowed);
+    let dis = cascaded(rules, InteractionState::ALL);
+    assert_eq!(bg(&dis), Some(Rgba::rgb(100, 100, 100)));
+    assert_eq!(dis.get_prop(Visual::OPACITY), Some(0.4));
+    assert_eq!(cursor(&dis), Some(CursorKind::NotAllowed));
 
-    // Layout + style resolution helper applies layout fields too.
+    // Layout fields cascade through the same visit.
     let layout_rules = [StateStyleRule::new(
         InteractionState::HOVER,
         RowPatch::new().gap(12.0).padding(8.0).opacity(0.9),
     )];
-    let (l_res, s_res) =
-        resolve_layout_and_style_from_view(&LayoutSnapshot::default(), &base, view(&flat(&layout_rules)), InteractionState::HOVER);
-    assert_eq!(l_res.gap, 12.0);
-    assert_eq!(l_res.padding.top, 8.0);
-    assert_eq!(s_res.opacity, 0.9);
+    let lay = cascaded(view(&flat(&layout_rules)), InteractionState::HOVER);
+    assert_eq!(lay.get_prop(Layout::ROW_GAP), Some(Length::points(12.0)));
+    assert_eq!(lay.get_prop(Layout::PADDING_TOP), Some(Length::points(8.0)));
+    assert_eq!(lay.get_prop(Visual::OPACITY), Some(0.9));
 
     // >16 rules exercises the Vec fallback path and preserves tie-break declaration order.
     let mut many = Vec::new();
@@ -279,6 +223,6 @@ fn unified_row_patch_resolves_cascade_priority_compounds_and_large_rule_lists() 
             RowPatch::new().bg(ColorRgba::rgb(i, i, i)),
         ));
     }
-    let patch = resolve_patch_from_view(view(&flat(&many)), InteractionState::HOVER);
+    let patch = cascaded(view(&flat(&many)), InteractionState::HOVER);
     assert_eq!(patch.get_prop(Visual::BACKGROUND), Some(Rgba::rgb(19, 19, 19)));
 }

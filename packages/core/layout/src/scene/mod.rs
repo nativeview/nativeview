@@ -25,6 +25,9 @@ pub mod stacking;
 mod stacking_build;
 mod stacking_style;
 mod style_cascade;
+#[cfg(test)]
+mod style_cascade_tests;
+pub(crate) use style_cascade::state_rules_of;
 pub use style_cascade::{
     EffectiveBox, NoResponsivePatches, ResponsivePatches, StyleCascade, state_rules_patch_box,
 };

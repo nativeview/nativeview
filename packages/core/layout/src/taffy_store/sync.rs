@@ -5,7 +5,7 @@ use nve_abi::table::effect;
 use nve_engine::InteractionTracker;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
 use nve_tables::tables::{
-    Direction as NveDirection, Layout as NveLayout, Overlay, Responsive, TextInput,
+    Direction as NveDirection, Interaction, Layout as NveLayout, Overlay, Responsive, TextInput,
     Transform as TransformTable, Typography, is_display_contents,
 };
 use taffy::tree::ClearState;
@@ -16,6 +16,7 @@ use super::container_scope::committed_container_env;
 use super::responsive_text::ResponsiveTextEnv;
 use super::transform_cb::{has_store_transform, subtree_has_out_of_flow};
 use crate::scene::state_rules_patch_box;
+use super::responsive_sync::NodeStyleFlags;
 use super::{TaffyStoreLayout, UnroundedBox};
 
 impl TaffyStoreLayout {
@@ -141,16 +142,7 @@ impl TaffyStoreLayout {
                 self.resolved_rtl[idx] = false;
                 self.was_contents[idx] = false;
                 self.was_transformed[idx] = false;
-                if self.had_responsive[idx] {
-                    self.had_responsive[idx] = false;
-                    self.responsive_node_count = self.responsive_node_count.saturating_sub(1);
-                    self.responsive_tree_dirty = true;
-                }
-                if self.had_container[idx] {
-                    self.had_container[idx] = false;
-                    self.container_node_count = self.container_node_count.saturating_sub(1);
-                    self.responsive_tree_dirty = true;
-                }
+                self.set_style_flags(idx, NodeStyleFlags::empty());
                 if idx < self.cached_env_hash.len() {
                     self.cached_env_hash[idx] = 0;
                     self.para_last_env_hash[idx] = 0;
@@ -204,14 +196,23 @@ impl TaffyStoreLayout {
                 }
             }
         }
-        let ct_word_bit = 1u32 << NveLayout::CONTAINER_TYPE.word();
+        let flag_words =
+            (1u32 << NveLayout::CONTAINER_TYPE.word()) | (1u32 << NveLayout::POSITION.word());
         if let Some(layout_td) = changes.table(NveLayout::slot()) {
             for (&id, &m) in layout_td.nodes.iter().zip(&layout_td.masks) {
-                if (m & ct_word_bit) != 0 && store.is_live(id) {
+                if (m & flag_words) != 0 && store.is_live(id) {
                     self.sync_node_responsive_counters(store, id);
                 }
             }
             for &id in &layout_td.detached {
+                if store.is_live(id) {
+                    self.sync_node_responsive_counters(store, id);
+                }
+            }
+        }
+        // A state rule may patch `position` (out-of-flow candidacy).
+        if let Some(td) = changes.table(Interaction::slot()) {
+            for &id in td.nodes.iter().chain(&td.detached) {
                 if store.is_live(id) {
                     self.sync_node_responsive_counters(store, id);
                 }
@@ -451,8 +452,7 @@ impl TaffyStoreLayout {
         self.was_contents.fill(false);
         self.was_transformed.fill(false);
         self.top_layer.invalidate();
-        self.had_responsive.fill(false);
-        self.had_container.fill(false);
+        self.style_flags.fill(NodeStyleFlags::empty());
         self.responsive_node_count = 0;
         self.container_node_count = 0;
         self.counts_dirty = true;

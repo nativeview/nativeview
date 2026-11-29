@@ -6,7 +6,7 @@ use nve_store::{NodeId, NodeStore, NveTable, ResourceId, RowPatchView, Word};
 use nve_tables::container::{ContainerEnv, ContainerRules};
 use nve_tables::media::{ConditionalTier, MediaEnv, MediaQuery, cascade_display};
 use nve_tables::tables::{
-    ContainerType, GridItem, GridLayout, Layout as NveLayout,
+    ContainerType, GridItem, GridLayout, Layout as NveLayout, Position as NvePosition,
     Overflow as NveOverflow, Responsive, ResponsiveRules, Transform as TransformTable, Visual,
 };
 use nve_tables::transform::Transform2D;
@@ -334,63 +334,61 @@ impl RespMemoSlot {
     }
 }
 
-/// Returns `true` if one of `id`'s `@media` or `@container` rules patches `Layout::position`.
-pub(super) fn rules_patch_position(store: &NodeStore, id: NodeId) -> bool {
+/// Which conditional rule lists [`responsive_rules_any`] scans.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RuleLists {
+    Media,
+    MediaAndContainer,
+}
+
+/// Whether any of `id`'s `@media` (and, with [`RuleLists::MediaAndContainer`], `@container`)
+/// rules matches `pred`, regardless of whether the rule currently applies: the one scan behind
+/// every "may a rule change this?" question (position, display, container type).
+pub(super) fn responsive_rules_any(
+    store: &NodeStore,
+    id: NodeId,
+    lists: RuleLists,
+    pred: impl Fn(RowPatchView<'_>) -> bool,
+) -> bool {
     let Some(resp) = store.try_row::<Responsive>(id) else {
         return false;
     };
-    let patches = |pv: RowPatchView<'_>| pv.get_prop(NveLayout::POSITION).is_some();
-    store
-        .resource::<ResponsiveRules>(resp.rules())
-        .is_some_and(|r| r.iter().any(|(_, pv)| patches(pv)))
-        || store
-            .resource::<ContainerRules>(resp.container_rules())
-            .is_some_and(|r| r.iter().any(|(_, pv)| patches(pv)))
+    let media = !resp.rules().is_none()
+        && store
+            .resource::<ResponsiveRules>(resp.rules())
+            .is_some_and(|r| r.iter().any(|(_, pv)| pred(pv)));
+    media
+        || (lists == RuleLists::MediaAndContainer
+            && !resp.container_rules().is_none()
+            && store
+                .resource::<ContainerRules>(resp.container_rules())
+                .is_some_and(|r| r.iter().any(|(_, pv)| pred(pv))))
 }
 
-/// Returns `true` if one of `id`'s `@media` rules patches `Layout::display`.
-pub(super) fn media_rules_patch_display(store: &NodeStore, id: NodeId) -> bool {
-    store
-        .try_row::<Responsive>(id)
-        .filter(|r| !r.rules().is_none())
-        .and_then(|r| store.resource::<ResponsiveRules>(r.rules()))
-        .is_some_and(|rules| {
-            rules
-                .iter()
-                .any(|(_, pv)| pv.get_prop(NveLayout::DISPLAY).is_some())
-        })
-}
-
-/// Returns `true` if `id` currently has `Layout::container_type != Normal` OR carries a
-/// `Responsive` rule that may set `Layout::container_type != Normal`.
+/// Whether `id` is, or through a conditional rule may become, a query container.
 pub(super) fn node_may_be_container(store: &NodeStore, id: NodeId) -> bool {
-    if !store.is_live(id) || store.is_inline(id) {
-        return false;
-    }
-    if store
-        .try_row::<NveLayout>(id)
-        .is_some_and(|l| l.container_type() != ContainerType::Normal)
-    {
-        return true;
-    }
-    let Some(resp) = store.try_row::<Responsive>(id) else {
-        return false;
-    };
-    let check_patch = |pv: RowPatchView<'_>| {
-        pv.get_prop(NveLayout::CONTAINER_TYPE)
-            .is_some_and(|c| c != ContainerType::Normal)
-    };
-    if !resp.rules().is_none()
-        && let Some(mrules) = store.resource::<ResponsiveRules>(resp.rules())
-        && mrules.iter().any(|(_, pv)| check_patch(pv))
-    {
-        return true;
-    }
-    if !resp.container_rules().is_none()
-        && let Some(crules) = store.resource::<ContainerRules>(resp.container_rules())
-        && crules.iter().any(|(_, pv)| check_patch(pv))
-    {
-        return true;
-    }
-    false
+    store.is_live(id)
+        && !store.is_inline(id)
+        && (store
+            .try_row::<NveLayout>(id)
+            .is_some_and(|l| l.container_type() != ContainerType::Normal)
+            || responsive_rules_any(store, id, RuleLists::MediaAndContainer, |pv| {
+                pv.get_prop(NveLayout::CONTAINER_TYPE)
+                    .is_some_and(|c| c != ContainerType::Normal)
+            }))
+}
+
+/// Whether Taffy may lay `id` out under a containing block instead of its flat-tree parent
+/// (`position: absolute | fixed` from its base row, an `@media` / `@container` rule, or a state
+/// rule), so its `@container` scope must be looked up from its flat-tree ancestors. Hoisting is
+/// checked live (`TopLayerIndex`); this static part is precomputed per node.
+pub(crate) fn node_may_be_out_of_flow(store: &NodeStore, id: NodeId) -> bool {
+    let out_of_flow = |p: NvePosition| matches!(p, NvePosition::Absolute | NvePosition::Fixed);
+    let patches_position = |pv: RowPatchView<'_>| pv.get_prop(NveLayout::POSITION).is_some();
+    store.is_live(id)
+        && !store.is_inline(id)
+        && (store.try_row::<NveLayout>(id).is_some_and(|l| out_of_flow(l.position()))
+            || responsive_rules_any(store, id, RuleLists::MediaAndContainer, patches_position)
+            || crate::scene::state_rules_of(store, id)
+                .is_some_and(|r| r.iter().any(|(_, pv)| patches_position(pv))))
 }

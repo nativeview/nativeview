@@ -13,10 +13,62 @@ use nve_store::{NodeId, NodeStore};
 use nve_tables::interaction::FocusModality;
 use nve_tables::semantics::{SemanticStyleOracle, StaticSemanticOracle};
 use nve_tables::tables::Interaction;
+use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::JsCast;
 
 use crate::key_events::parse_dom_node_id;
 use crate::WebBackend;
+
+#[wasm_bindgen]
+extern "C" {
+    /// An `Element` viewed through `checkVisibility()` (not yet in `web-sys`).
+    #[wasm_bindgen(extends = web_sys::Element, js_name = Element)]
+    type VisibilityElement;
+    /// `Element.checkVisibility()`; throws where unsupported.
+    #[wasm_bindgen(method, catch, js_name = checkVisibility)]
+    fn check_visibility(this: &VisibilityElement) -> Result<bool, wasm_bindgen::JsValue>;
+}
+
+/// Whether the browser renders `el` (its own and its ancestors' computed styles); `true` where
+/// `checkVisibility()` is unsupported.
+#[inline]
+fn is_dom_rendered(el: &web_sys::Element) -> bool {
+    el.unchecked_ref::<VisibilityElement>().check_visibility().unwrap_or(true)
+}
+
+/// Post-commit [`SemanticStyleOracle`]: the static rows plus the browser's own cascade (`@media`,
+/// `@container`, state rules emitted as CSS) read from the committed DOM, which the native style
+/// cascade does not run on Web. Only valid after the DOM commit (pre-commit DOM is stale).
+struct CommittedDomOracle<'a> {
+    window: Option<web_sys::Window>,
+    live_elements: &'a nve_abi::hash::HashMap<NodeId, web_sys::Element>,
+}
+
+impl<'a> CommittedDomOracle<'a> {
+    fn new(live_elements: &'a nve_abi::hash::HashMap<NodeId, web_sys::Element>) -> Self {
+        Self {
+            window: web_sys::window(),
+            live_elements,
+        }
+    }
+}
+
+impl SemanticStyleOracle for CommittedDomOracle<'_> {
+    fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
+        StaticSemanticOracle.is_display_none(store, id)
+            || self.window.as_ref().zip(self.live_elements.get(&id)).is_some_and(|(w, el)| {
+                w.get_computed_style(el)
+                    .ok()
+                    .flatten()
+                    .and_then(|cs| cs.get_property_value("display").ok())
+                    .is_some_and(|d| d == "none")
+            })
+    }
+
+    fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
+        StaticSemanticOracle.is_display_contents(store, id)
+    }
+}
 
 #[inline]
 fn is_body_or_html(el: &web_sys::Element) -> bool {
@@ -62,7 +114,7 @@ fn active_node_in_surface(
 
 #[inline]
 fn is_dom_focusable(el: &web_sys::Element) -> bool {
-    if el.has_attribute("hidden") || el.has_attribute("disabled") {
+    if el.has_attribute("hidden") || el.has_attribute("disabled") || !is_dom_rendered(el) {
         return false;
     }
     let tag = el.tag_name();
@@ -293,8 +345,9 @@ impl WebBackend {
         pre: PreCommitFocusState,
         autofocus_moved: bool,
     ) {
-        let new_modal =
-            topmost_open_modal(store, &StaticSemanticOracle, &mut self.focus_dfs_scratch);
+        // The DOM is committed: judge display with the browser's cascade.
+        let oracle = CommittedDomOracle::new(&self.live_elements);
+        let new_modal = topmost_open_modal(store, &oracle, &mut self.focus_dfs_scratch);
         let scope_root = new_modal.unwrap_or(NodeId::ROOT);
         let modal_changed = pre.prev_modal != new_modal;
 
@@ -306,7 +359,7 @@ impl WebBackend {
             let cur_id = active.as_ref().map(|&(id, _)| id);
             if let FocusRecoveryResult::Moved { next, .. } = resolve_focus_recovery(
                 store,
-                &StaticSemanticOracle,
+                &oracle,
                 &mut self.focus_anchor,
                 self.last_input_modality,
                 cur_id,
@@ -320,13 +373,13 @@ impl WebBackend {
             let active = active_node_in_surface(doc, mount_root);
             let active_valid = active.as_ref().is_some_and(|&(id, ref el)| {
                 el.is_connected()
-                    && is_focusable_node(store, &StaticSemanticOracle, id)
+                    && is_focusable_node(store, &oracle, id)
                     && is_within_subtree(store, id, scope_root)
             });
 
             if !active_valid {
                 if let Some(target) = pre.deferred_target
-                    && is_focusable_node(store, &StaticSemanticOracle, target)
+                    && is_focusable_node(store, &oracle, target)
                     && is_within_subtree(store, target, scope_root)
                     && focus_dom_node(doc, &self.live_elements, target, true)
                 {
@@ -335,7 +388,7 @@ impl WebBackend {
                     let cur_id = active.as_ref().map(|&(id, _)| id);
                     match resolve_focus_recovery(
                         store,
-                        &StaticSemanticOracle,
+                        &oracle,
                         &mut self.focus_anchor,
                         self.last_input_modality,
                         cur_id,
@@ -350,7 +403,7 @@ impl WebBackend {
                             // `<body>` even though `focus_anchor.focused` remained live & focusable.
                             if active.is_none()
                                 && let Some(expected) = self.focus_anchor.focused
-                                && is_focusable_node(store, &StaticSemanticOracle, expected)
+                                && is_focusable_node(store, &oracle, expected)
                                 && is_within_subtree(store, expected, scope_root)
                             {
                                 let _ = focus_dom_node(doc, &self.live_elements, expected, true);
@@ -365,7 +418,7 @@ impl WebBackend {
         let final_active = active_node_in_surface(doc, mount_root).map(|(id, _)| id);
         snapshot_focus_anchor(
             store,
-            &StaticSemanticOracle,
+            &oracle,
             &mut self.focus_anchor,
             final_active,
             self.last_input_modality,

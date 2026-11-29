@@ -27,6 +27,7 @@ use super::contents::BoxChildren;
 use super::node_lists::NodeLists;
 use super::container_scope::{ActiveContainer, ContainerRecord, GenSlots};
 use super::responsive::{RespMemo, RespMemoSlot};
+use super::responsive_sync::NodeStyleFlags;
 use super::responsive_text::{MeasureParagraphs, ResponsiveTextEnv};
 use super::style_view::StyleView;
 
@@ -45,6 +46,8 @@ pub(super) struct LayoutView<'s> {
     pub(super) resolved_text: &'s [ResolvedTextStyle],
     pub(super) subtree_has_responsive: &'s [bool],
     pub(super) has_responsive_typo: &'s [bool],
+    /// Per node: [`NodeStyleFlags`] (out-of-flow candidacy for `@container` scope lookup).
+    pub(super) style_flags: &'s [NodeStyleFlags],
     pub(super) paragraphs: &'s ParagraphStore,
     pub(super) caches: &'s mut [Cache],
     pub(super) cached_env_hash: &'s mut [u64],

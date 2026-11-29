@@ -7,7 +7,6 @@ use nve_tables::semantics::SemanticStyleOracle;
 use nve_tables::tables::Interaction;
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
-use super::input::is_focusable;
 use super::session::ShellSkiaBackend;
 
 #[inline]
@@ -43,14 +42,20 @@ pub(super) fn collect_tab_order(
     let cascade = backend.layout_tree().scene().style_cascade();
     let mut positive: Vec<(i16, usize, NodeId)> = Vec::new();
     let mut natural: Vec<NodeId> = Vec::new();
+    if cascade.is_subtree_display_none(store, root) || nve_engine::is_subtree_disabled(store, root) {
+        return natural;
+    }
     let mut stack = vec![root];
     let mut seq = 0usize;
     while let Some(id) = stack.pop() {
-        // The cascaded display covers closed overlays (`display: none` until opened).
-        if cascade.is_display_none(store, id) {
+        // Prune whole subtrees once (the cascaded display covers closed overlays), so each node
+        // is judged by itself: O(N) instead of an ancestor walk per node.
+        if cascade.is_display_none(store, id)
+            || store.try_row::<Interaction>(id).is_some_and(|i| i.disabled())
+        {
             continue;
         }
-        if is_focusable(backend, store, id) {
+        if nve_engine::is_focusable_self(store, id) {
             let ti = store.try_row::<Interaction>(id).and_then(|i| i.tab_index());
             match ti {
                 Some(n) if n < 0 => {}

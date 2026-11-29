@@ -28,7 +28,7 @@ pub use store_backend::{StoreBackend, StoreWireReplica};
 pub use wake::{AppWake, WakeBridge, WakeCallback, WakeDeferGuard, WakeToken};
 pub use focus::{
     first_focusable_in_subtree, first_matching_in_subtree, is_composite_aria_group,
-    is_focusable_node, is_subtree_closed_overlay, is_subtree_disabled, is_text_entry_node,
+    is_focusable_node, is_focusable_self, is_subtree_closed_overlay, is_subtree_disabled, is_text_entry_node,
     is_within_subtree, resolve_focus_recovery, snapshot_focus_anchor, topmost_open_modal,
     FocusAnchor, FocusRecoveryResult,
 };

@@ -13,7 +13,7 @@ use nve_tables::semantics::SemanticStyleOracle;
 use nve_tables::snapshots::transform_from_patch_view;
 use nve_tables::tables::{
     ContainerType, Display, GridItem, GridLayout, Interaction, Isolation, Layout, LayoutRef, Overflow, Position,
-    StateRules, Transform as TransformTable, Visibility, Visual, is_closed_overlay,
+    StateRules, StateRulesView, Transform as TransformTable, Visibility, Visual, is_closed_overlay,
     is_hidden_text_input, Typography,
 };
 use nve_tables::transform::Transform2D;
@@ -84,10 +84,10 @@ pub(crate) struct StackingStyle {
 }
 
 impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
-    /// [`StackingStyle`] of `id`: base rows, then one cascade visit for every property.
+    /// [`StackingStyle`] of `id`: base rows, then one cascade visit for every property (the box
+    /// half through [`Self::fold_box`], so it can never diverge from [`Self::effective_box`]).
     pub(crate) fn stacking_style(&self, store: &NodeStore, id: NodeId) -> StackingStyle {
         let visual = store.try_row::<Visual>(id);
-        let mut effective = EffectiveBox::base(store, id);
         let mut style = StackingStyle {
             display: Display::None,
             position: Position::Static,
@@ -99,11 +99,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             overflow_x: visual.map(|v| v.overflow_x()),
             overflow_y: visual.map(|v| v.overflow_y()),
         };
-        let forced = effective.forced_hidden || self.responsive.is_show_on_hidden(store, id);
-        self.visit(store, id, |tier, pv| {
-            if !forced {
-                effective.apply(store, id, tier, pv);
-            }
+        let effective = self.fold_box(store, id, |_, pv| {
             if let Some(z) = pv.get_prop(Visual::Z_INDEX) {
                 style.z_index = z;
             }
@@ -126,10 +122,8 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
                 style.transform = (!tf.is_identity()).then_some(tf);
             }
         });
-        if !forced {
-            style.display = effective.display;
-            style.position = effective.position;
-        }
+        style.display = effective.display;
+        style.position = effective.position;
         style
     }
 
@@ -154,11 +148,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         let Some(interaction) = self.interaction else {
             return;
         };
-        let Some(rules) = store
-            .try_row::<Interaction>(id)
-            .filter(|i| !i.state_rules().is_none())
-            .and_then(|i| store.resource::<StateRules>(i.state_rules()))
-        else {
+        let Some(rules) = state_rules_of(store, id) else {
             return;
         };
         let state = interaction.state(id);
@@ -173,6 +163,19 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
     /// paint, stacking, hit-testing, semantics, focus and accessibility share.
     #[inline]
     pub fn effective_box(&self, store: &NodeStore, id: NodeId) -> EffectiveBox {
+        self.fold_box(store, id, |_, _| {})
+    }
+
+    /// The one box fold: [`Self::effective_box`]'s ordering, also handing every visited patch to
+    /// `also` (one cascade visit for callers that need more than the box). A forced-hidden node
+    /// visits nothing: it generates no box, so nothing else about it is consulted.
+    #[inline]
+    fn fold_box<'s>(
+        &self,
+        store: &'s NodeStore,
+        id: NodeId,
+        mut also: impl FnMut(Option<ConditionalTier>, RowPatchView<'s>),
+    ) -> EffectiveBox {
         if self.responsive.is_show_on_hidden(store, id) {
             return EffectiveBox::FORCED_HIDDEN;
         }
@@ -183,21 +186,31 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         self.responsive
             .visit_responsive_patches(store, id, &mut |tier, pv| {
                 effective.apply(store, id, Some(tier), pv);
+                also(Some(tier), pv);
             });
-        self.apply_state(store, id, effective)
+        self.fold_state(store, id, effective, |pv| also(None, pv))
     }
 
     /// The cascade's state tier over an already responsive-resolved `base` (Taffy feeds its
     /// per-pass responsive memo here; [`Self::effective_box`] feeds the visited patches).
     #[inline]
-    pub(crate) fn apply_state(
+    pub(crate) fn apply_state(&self, store: &NodeStore, id: NodeId, base: EffectiveBox) -> EffectiveBox {
+        self.fold_state(store, id, base, |_| {})
+    }
+
+    #[inline]
+    fn fold_state<'s>(
         &self,
-        store: &NodeStore,
+        store: &'s NodeStore,
         id: NodeId,
         mut base: EffectiveBox,
+        mut also: impl FnMut(RowPatchView<'s>),
     ) -> EffectiveBox {
         if !base.forced_hidden {
-            self.visit_state(store, id, |pv| base.apply(store, id, None, pv));
+            self.visit_state(store, id, |pv| {
+                base.apply(store, id, None, pv);
+                also(pv);
+            });
         }
         if base.display == Display::None {
             base.container_type = ContainerType::Normal;
@@ -370,11 +383,7 @@ impl EffectiveBox {
 /// Whether any of `id`'s `StateRules` patches a box-generating property (`display`,
 /// `position`): a pseudo-state change on `id` then reflows it (Web parity).
 pub fn state_rules_patch_box(store: &NodeStore, id: NodeId) -> bool {
-    store
-        .try_row::<Interaction>(id)
-        .filter(|row| !row.state_rules().is_none())
-        .and_then(|row| store.resource::<StateRules>(row.state_rules()))
-        .is_some_and(|rules| {
+    state_rules_of(store, id).is_some_and(|rules| {
             rules.iter().any(|(_, pv)| {
                 pv.get_prop(Layout::DISPLAY).is_some() || pv.get_prop(Layout::POSITION).is_some()
             })
@@ -384,11 +393,7 @@ pub fn state_rules_patch_box(store: &NodeStore, id: NodeId) -> bool {
 /// Whether any of `id`'s `StateRules` (active or not) patches a layout-affecting table, so a
 /// state change on `id` needs a layout pass.
 pub(crate) fn state_rules_touch_layout(store: &NodeStore, id: NodeId) -> bool {
-    store
-        .try_row::<Interaction>(id)
-        .filter(|row| !row.state_rules().is_none())
-        .and_then(|row| store.resource::<StateRules>(row.state_rules()))
-        .is_some_and(|rules| {
+    state_rules_of(store, id).is_some_and(|rules| {
             rules.iter().any(|(_, pv)| {
                 pv.has_table::<Layout>()
                     || pv.has_table::<GridLayout>()
@@ -396,6 +401,15 @@ pub(crate) fn state_rules_touch_layout(store: &NodeStore, id: NodeId) -> bool {
                     || pv.has_table::<Typography>()
             })
         })
+}
+
+/// `id`'s `StateRules` resource: the one place the cascade's state tier is looked up.
+#[inline]
+pub(crate) fn state_rules_of(store: &NodeStore, id: NodeId) -> Option<StateRulesView<'_>> {
+    store
+        .try_row::<Interaction>(id)
+        .filter(|row| !row.state_rules().is_none())
+        .and_then(|row| store.resource::<StateRules>(row.state_rules()))
 }
 
 /// A style source without responsive rules (stacking plans built outside a laid-out scene).

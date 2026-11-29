@@ -77,11 +77,20 @@ pub fn is_focusable_node<O: SemanticStyleOracle + ?Sized>(
     oracle: &O,
     id: NodeId,
 ) -> bool {
-    if !store.is_live(id)
-        || oracle.is_subtree_display_none(store, id)
-        || is_subtree_closed_overlay(store, id)
-        || is_subtree_disabled(store, id)
-    {
+    store.is_live(id)
+        && !oracle.is_subtree_display_none(store, id)
+        && !is_subtree_closed_overlay(store, id)
+        && !is_subtree_disabled(store, id)
+        && is_focusable_self(store, id)
+}
+
+/// Whether live `id` is itself a focus target (text entry, link, `focusable`, a `tab_index` or
+/// focus listeners), without the O(depth) ancestor checks of [`is_focusable_node`]: for callers
+/// that already pruned `display: none`, closed-overlay and disabled nodes and their subtrees
+/// (the [`first_matching_in_subtree`] DFS, tab-order walks).
+#[inline]
+pub fn is_focusable_self(store: &NodeStore, id: NodeId) -> bool {
+    if !store.is_live(id) {
         return false;
     }
     if is_text_entry_node(store, id) || store.has::<Link>(id) {
@@ -114,7 +123,9 @@ pub fn is_composite_aria_group(store: &NodeStore, id: NodeId) -> bool {
         })
 }
 
-/// Finds the first focusable node inside `root`'s subtree matching `predicate` in document pre-order.
+/// Finds the first node inside `root`'s subtree matching `predicate` in document pre-order,
+/// pruning dead, `display: none` (per `oracle`), closed-overlay and disabled subtrees, so the
+/// predicate only judges the node itself (e.g. [`is_focusable_self`]).
 pub fn first_matching_in_subtree<O: SemanticStyleOracle + ?Sized>(
     store: &NodeStore,
     oracle: &O,
@@ -163,18 +174,13 @@ pub fn first_focusable_in_subtree<O: SemanticStyleOracle + ?Sized>(
     root: NodeId,
     dfs_scratch: &mut Vec<NodeId>,
 ) -> Option<NodeId> {
-    first_matching_in_subtree(store, oracle, root, dfs_scratch, |s, id| {
-        is_focusable_node(s, oracle, id)
-    })
+    first_matching_in_subtree(store, oracle, root, dfs_scratch, is_focusable_self)
 }
 
+/// [`is_focusable_self`] without a negative `tab_index` (same pruned-DFS contract).
 #[inline]
-pub(crate) fn is_tabbable_node<O: SemanticStyleOracle + ?Sized>(
-    store: &NodeStore,
-    oracle: &O,
-    id: NodeId,
-) -> bool {
-    is_focusable_node(store, oracle, id)
+pub(crate) fn is_tabbable_self(store: &NodeStore, id: NodeId) -> bool {
+    is_focusable_self(store, id)
         && store
             .try_row::<Interaction>(id)
             .and_then(|i| i.tab_index())
@@ -188,9 +194,8 @@ pub(crate) fn pick_modal_initial_focus<O: SemanticStyleOracle + ?Sized>(
     dfs_scratch: &mut Vec<NodeId>,
 ) -> Option<NodeId> {
     first_matching_in_subtree(store, oracle, modal_root, dfs_scratch, |s, id| {
-        is_focusable_node(s, oracle, id)
-            && s.try_row::<Interaction>(id).is_some_and(|i| i.autofocus())
+        is_focusable_self(s, id) && s.try_row::<Interaction>(id).is_some_and(|i| i.autofocus())
     })
-    .or_else(|| first_matching_in_subtree(store, oracle, modal_root, dfs_scratch, |s, id| is_tabbable_node(s, oracle, id)))
+    .or_else(|| first_matching_in_subtree(store, oracle, modal_root, dfs_scratch, is_tabbable_self))
     .or_else(|| first_focusable_in_subtree(store, oracle, modal_root, dfs_scratch))
 }

@@ -11,14 +11,13 @@
 
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{
-    Display, Layout, Overflow, OverflowAnchor, Overlay, Position, Scroll, Visual,
-};
+use nve_tables::tables::{Display, Overflow, OverflowAnchor, Overlay, Position, Scroll};
 use nve_tables::semantics::SemanticStyleOracle;
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::LaidOutScene;
+use super::style_cascade::StackingStyle;
 use super::scroll::{ScrollOffsets, scroll_axes_allow};
 use nve_tables::semantics::is_subtree_closed_overlay;
 
@@ -35,22 +34,11 @@ pub(crate) struct CapturedScrollAnchor {
     pub scrolled_axes: u8,
 }
 
+/// A scroll container or a box whose cascaded overflow clips (anchoring stops descending).
 #[inline]
-fn is_clip_box(store: &NodeStore, id: NodeId) -> bool {
-    store.has::<Scroll>(id)
-        || store.try_row::<Visual>(id).is_some_and(|v| {
-            v.overflow_x() != Overflow::Visible || v.overflow_y() != Overflow::Visible
-        })
-}
-
-#[inline]
-fn is_out_of_flow_anchor(store: &NodeStore, id: NodeId) -> bool {
-    store.try_row::<Layout>(id).is_some_and(|l| {
-        matches!(
-            l.position(),
-            Position::Absolute | Position::Fixed | Position::Sticky
-        )
-    })
+fn is_clip_box(store: &NodeStore, id: NodeId, style: &StackingStyle) -> bool {
+    let clips = |o: Option<Overflow>| o.is_some_and(|o| o != Overflow::Visible);
+    store.has::<Scroll>(id) || clips(style.overflow_x) || clips(style.overflow_y)
 }
 
 /// Returns `true` when `candidate` is still a live descendant of `ancestor` in `store`.
@@ -106,21 +94,23 @@ fn find_first_visible_anchor<L: StoreLayoutEngine>(
     }
     let cascade = scene.style_cascade();
     for &cid in store.children(parent) {
-        if !store.is_live(cid)
-            || store.is_inline(cid)
-            || store.has::<Overlay>(cid)
-            || is_out_of_flow_anchor(store, cid)
-        {
+        if !store.is_live(cid) || store.is_inline(cid) || store.has::<Overlay>(cid) {
             continue;
         }
-        let display = cascade.display(store, cid);
-        if display == Display::None {
-            continue;
-        }
-        if display == Display::Contents {
-            if let Some(found) = find_first_visible_anchor(scene, store, cid, vp, depth + 1) {
-                return Some(found);
+        // One cascade visit: display, position and overflow as layout and paint see them.
+        let style = cascade.stacking_style(store, cid);
+        match style.display {
+            Display::None => continue,
+            Display::Contents => {
+                if let Some(found) = find_first_visible_anchor(scene, store, cid, vp, depth + 1) {
+                    return Some(found);
+                }
+                continue;
             }
+            _ => {}
+        }
+        // Out-of-flow boxes are never anchor candidates (CSS Scroll Anchoring 1 §2.2).
+        if matches!(style.position, Position::Absolute | Position::Fixed | Position::Sticky) {
             continue;
         }
         let Some(r) = scene.layout.layout_of(cid) else {
@@ -133,7 +123,7 @@ fn find_first_visible_anchor<L: StoreLayoutEngine>(
         // CSS Scroll Anchoring Level 1 §2.2: descend through partially-visible unclipped in-flow
         // wrapper boxes (e.g. `scrollview > column > items`), stopping at scroll or clipping boxes.
         if !vp.fully_contains(r)
-            && !is_clip_box(store, cid)
+            && !is_clip_box(store, cid, &style)
             && !store.children(cid).is_empty()
             && let Some(inner) = find_first_visible_anchor(scene, store, cid, vp, depth + 1)
         {

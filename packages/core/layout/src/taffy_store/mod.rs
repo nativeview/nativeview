@@ -46,6 +46,7 @@ use layout_view::LayoutView;
 use node_lists::NodeLists;
 use container_scope::{ActiveContainer, ContainerRecord, GenSlots, committed_container_env};
 use responsive::MediaBreakpoints;
+use responsive_sync::NodeStyleFlags;
 use responsive_text::{MeasureParagraphs, ResponsiveTextEnv, paragraph_env_hash};
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -96,8 +97,7 @@ pub struct TaffyStoreLayout {
     /// Active viewport & user-preference media environment for native `@media` evaluation.
     media_env: MediaEnv,
     /// Exact per-slot tracking for live `Responsive` and query-container nodes (Patch #19).
-    had_responsive: Vec<bool>,
-    had_container: Vec<bool>,
+    style_flags: Vec<NodeStyleFlags>,
     responsive_node_count: u32,
     container_node_count: u32,
     counts_dirty: bool,
@@ -181,8 +181,7 @@ impl TaffyStoreLayout {
             inherit_stack: Vec::new(),
             round_stack: Vec::new(),
             media_env: MediaEnv::default(),
-            had_responsive: Vec::new(),
-            had_container: Vec::new(),
+            style_flags: Vec::new(),
             responsive_node_count: 0,
             container_node_count: 0,
             counts_dirty: true,
@@ -298,8 +297,7 @@ impl TaffyStoreLayout {
         self.was_contents.clear();
         self.was_transformed.clear();
         self.top_layer.clear();
-        self.had_responsive.clear();
-        self.had_container.clear();
+        self.style_flags.clear();
         self.responsive_node_count = 0;
         self.container_node_count = 0;
         self.counts_dirty = true;
@@ -333,8 +331,7 @@ impl TaffyStoreLayout {
             self.resolved_rtl.resize(cap, false);
             self.was_contents.resize(cap, false);
             self.was_transformed.resize(cap, false);
-            self.had_responsive.resize(cap, false);
-            self.had_container.resize(cap, false);
+            self.style_flags.resize(cap, NodeStyleFlags::empty());
             self.resolved_text.resize(cap, ResolvedTextStyle::default());
         }
         if self.capture_box_edges && self.box_edges.len() < cap {
@@ -456,6 +453,7 @@ impl TaffyStoreLayout {
             resolved_text: &self.resolved_text,
             subtree_has_responsive: &self.subtree_has_responsive,
             has_responsive_typo: &self.has_responsive_typo,
+            style_flags: &self.style_flags,
             paragraphs: &self.paragraphs,
             caches: &mut self.caches,
             cached_env_hash: &mut self.cached_env_hash,
@@ -592,6 +590,7 @@ impl TaffyStoreLayout {
             media_signature: self.media_signature,
             subtree_has_responsive: &self.subtree_has_responsive,
             has_responsive_typo: &self.has_responsive_typo,
+            style_flags: &self.style_flags,
         });
         self.dry.measure_root(
             store,

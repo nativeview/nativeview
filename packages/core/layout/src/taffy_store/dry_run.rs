@@ -19,7 +19,8 @@ use crate::{
 use super::contents::BoxChildren;
 use super::layout_view::LayoutView;
 use super::container_scope::{ActiveContainer, ContainerRecord, GenSlots};
-use super::responsive::{MediaBreakpoints, node_may_be_container};
+use super::responsive::MediaBreakpoints;
+use super::responsive_sync::NodeStyleFlags;
 use super::responsive_text::{
     MeasureParagraphs, node_has_own_responsive_typo, paragraph_has_inline_responsive_typo,
 };
@@ -40,6 +41,7 @@ pub(super) struct InheritView<'a> {
     pub(super) media_signature: u64,
     pub(super) subtree_has_responsive: &'a [bool],
     pub(super) has_responsive_typo: &'a [bool],
+    pub(super) style_flags: &'a [NodeStyleFlags],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -99,6 +101,7 @@ pub(super) struct DryRunScratch {
     media_breakpoints: MediaBreakpoints,
     subtree_has_responsive: Vec<bool>,
     has_responsive_typo: Vec<bool>,
+    style_flags: Vec<NodeStyleFlags>,
     resp_order: Vec<NodeId>,
     responsive_node_count: u32,
     container_node_count: u32,
@@ -127,6 +130,7 @@ impl DryRunScratch {
         self.container_records.release();
         self.subtree_has_responsive.clear();
         self.has_responsive_typo.clear();
+        self.style_flags.clear();
         self.resp_order.clear();
         self.responsive_node_count = 0;
         self.container_node_count = 0;
@@ -155,7 +159,9 @@ impl DryRunScratch {
         if self.resolved_rtl.len() < cap {
             self.resolved_rtl.resize(cap, false);
             self.resolved_text.resize(cap, ResolvedTextStyle::default());
+            self.style_flags.resize(cap, NodeStyleFlags::empty());
         }
+        self.style_flags[..cap].fill(NodeStyleFlags::empty());
         self.paragraphs.reset();
         self.box_children.ensure_len(cap);
         self.top_layer.invalidate();
@@ -176,12 +182,10 @@ impl DryRunScratch {
                 continue;
             }
             let idx = id.index();
-            if store.has::<Responsive>(id) {
-                self.responsive_node_count += 1;
-            }
-            if node_may_be_container(store, id) {
-                self.container_node_count += 1;
-            }
+            let flags = NodeStyleFlags::of(store, id);
+            self.style_flags[idx] = flags;
+            self.responsive_node_count += u32::from(flags.contains(NodeStyleFlags::RESPONSIVE));
+            self.container_node_count += u32::from(flags.contains(NodeStyleFlags::CONTAINER));
             self.resp_order.push(id);
             let rtl = if let Some(l) = store.try_row::<NveLayout>(id) {
                 match l.direction() {
@@ -321,6 +325,7 @@ impl DryRunScratch {
             media_signature: signature,
             subtree_has_responsive: &self.subtree_has_responsive,
             has_responsive_typo: &self.has_responsive_typo,
+            style_flags: &self.style_flags,
         });
         if inherit.responsive_node_count > 0 && self.cached_env_hash.len() < cap {
             self.cached_env_hash.resize(cap, 0);
@@ -345,6 +350,7 @@ impl DryRunScratch {
             resolved_text: inherit.resolved_text,
             subtree_has_responsive: inherit.subtree_has_responsive,
             has_responsive_typo: inherit.has_responsive_typo,
+            style_flags: inherit.style_flags,
             paragraphs: inherit.paragraphs,
             caches: &mut self.caches,
             cached_env_hash: &mut self.cached_env_hash,

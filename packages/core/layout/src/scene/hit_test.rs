@@ -11,7 +11,7 @@ use nve_tables::layout_ext::compute_sticky_offset;
 use nve_tables::snapshots::transform_from_patch_view;
 use nve_tables::tables::{
     Interaction, Layout as NveLayout, Link, Overflow, PointerEvents, Position, Scroll,
-    TextInput, Transform as TransformTable, Visual, generates_box,
+    TextInput, Transform as TransformTable, generates_box,
 };
 use nve_tables::transform::Transform2D;
 
@@ -53,7 +53,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let Some(l) = store.try_row::<NveLayout>(id) else {
             return (0.0, 0.0);
         };
-        if l.position() != Position::Sticky {
+        // Position and insets through the cascade, in one visit.
+        let (mut position, mut top, mut right, mut bottom, mut left) =
+            (l.position(), l.inset_top(), l.inset_right(), l.inset_bottom(), l.inset_left());
+        self.style_cascade().visit(store, id, |_, pv| {
+            position = pv.get_prop(NveLayout::POSITION).unwrap_or(position);
+            top = pv.get_prop(NveLayout::INSET_TOP).unwrap_or(top);
+            right = pv.get_prop(NveLayout::INSET_RIGHT).unwrap_or(right);
+            bottom = pv.get_prop(NveLayout::INSET_BOTTOM).unwrap_or(bottom);
+            left = pv.get_prop(NveLayout::INSET_LEFT).unwrap_or(left);
+        });
+        if position != Position::Sticky {
             return (0.0, 0.0);
         }
         let Some(node_rect) = self.layout.layout_of(id) else {
@@ -77,11 +87,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             steps += 1;
             let raw = anc;
             let has_offset = self.scroll.contains(raw);
-            let is_scroll = store.has::<Scroll>(anc)
-                || store.try_row::<Visual>(anc).is_some_and(|v| {
-                    matches!(v.overflow_x(), Overflow::Scroll | Overflow::Auto)
-                        || matches!(v.overflow_y(), Overflow::Scroll | Overflow::Auto)
-                });
+            let is_scroll = store.has::<Scroll>(anc) || {
+                let style = self.style_cascade().stacking_style(store, anc);
+                let scrolls = |o: Option<Overflow>| {
+                    matches!(o, Some(Overflow::Scroll | Overflow::Auto))
+                };
+                scrolls(style.overflow_x) || scrolls(style.overflow_y)
+            };
             if has_offset || is_scroll {
                 scroller = anc;
                 scroll = self.compositor_scroll_offset(raw);
@@ -97,10 +109,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             height: self.viewport.height,
         });
         let insets = nve_tables::layout_ext::PositionInsets {
-            top: length_to_dim(l.inset_top()),
-            right: length_to_dim(l.inset_right()),
-            bottom: length_to_dim(l.inset_bottom()),
-            left: length_to_dim(l.inset_left()),
+            top: length_to_dim(top),
+            right: length_to_dim(right),
+            bottom: length_to_dim(bottom),
+            left: length_to_dim(left),
         };
         compute_sticky_offset(
             (node_rect.x, node_rect.y, node_rect.width, node_rect.height),
