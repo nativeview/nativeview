@@ -44,8 +44,8 @@ constexpr uint16_t kLight = NVE_OVERLAY_FLAG_LIGHT_DISMISS;
 constexpr uint16_t kEsc = NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE;
 
 /// Overlay `id` at `(x, 0, 10, 10)` with `flags`.
-NveOverlayItem item(uint32_t id, uint32_t flags, float x = 0.0f) {
-  return NveOverlayItem{id, x, 0.0f, 10.0f, 10.0f, static_cast<uint16_t>(flags), NVE_OVERLAY_LAYER_POPOVER, 0u, 0u, 0u};
+NveOverlayItem item(uint32_t id, uint32_t flags, float x = 0.0f, uint32_t anchor = 0u) {
+  return NveOverlayItem{id, x, 0.0f, 10.0f, 10.0f, static_cast<uint16_t>(flags), NVE_OVERLAY_LAYER_POPOVER, 0u, 0u, anchor};
 }
 
 void test_scene_reader_overlays() {
@@ -221,9 +221,6 @@ struct FakeTree {
     }
     return false;
   }
-  [[nodiscard]] bool is_within_anchor(uint32_t node, uint32_t overlay) const noexcept {
-    return overlay == 20u && is_within(node, 3u);
-  }
 };
 
 void test_press_outcome_table() {
@@ -242,10 +239,12 @@ void test_press_outcome_table() {
       {"modal blocks", {item(10u, kModal)}, 50.0f, 2u, {O::BlockedByModal, 0u, true}},
       {"modal light-dismiss closes and blocks", {item(10u, kModal | kLight)}, 50.0f, 0u, {O::LightDismiss, 10u, true}},
       {"popover light-dismiss lets the press through", {item(10u, kLight)}, 50.0f, 2u, {O::LightDismiss, 10u, false}},
-      {"press on the anchor never dismisses", {item(20u, kLight, 100.0f)}, 50.0f, 4u, {}},
+      {"press on the anchor never dismisses", {item(20u, kLight, 100.0f, 3u)}, 50.0f, 4u, {}},
+      {"a press beside the anchor dismisses", {item(20u, kLight, 100.0f, 3u)}, 50.0f, 2u,
+       {O::LightDismiss, 20u, false}},
       {"anchor exclusion is per overlay", {item(10u, kLight, 100.0f)}, 50.0f, 4u, {O::LightDismiss, 10u, false}},
       {"plain overlay is skipped", {item(10u, kLight), item(20u, 0u, 100.0f)}, 50.0f, 2u, {O::LightDismiss, 10u, false}},
-      {"only the topmost light-dismiss closes", {item(10u, kLight), item(20u, kLight, 100.0f)}, 50.0f, 2u,
+      {"only the topmost light-dismiss closes", {item(10u, kLight), item(20u, kLight, 100.0f, 3u)}, 50.0f, 2u,
        {O::LightDismiss, 20u, false}},
       {"modal barrier shields lower overlays", {item(10u, kLight), item(20u, kModal, 100.0f)}, 50.0f, 2u,
        {O::BlockedByModal, 0u, true}},

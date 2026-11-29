@@ -64,7 +64,8 @@ namespace nve::host {
 /// Field-wise equality (the C struct has no `operator==`; `_pad` is validated zero).
 [[nodiscard]] constexpr bool same_overlay(const NveOverlayItem& a, const NveOverlayItem& b) noexcept {
   return a.node_id == b.node_id && a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height &&
-         a.flags == b.flags && a.layer == b.layer && a.backdrop_color == b.backdrop_color;
+         a.flags == b.flags && a.layer == b.layer && a.backdrop_color == b.backdrop_color &&
+         a.anchor_node_id == b.anchor_node_id;
 }
 /// Scrim color as straight-alpha channels (`backdrop_color` is RGBA8888 `r | g<<8 | b<<16 | a<<24`).
 struct ScrimColor {
@@ -102,12 +103,11 @@ struct PressResult {
   [[nodiscard]] constexpr bool operator==(const PressResult&) const noexcept = default;
 };
 
-/// Tree containment a `press_outcome` needs: `is_within(node, ancestor)` (inclusive) and
-/// `is_within_anchor(node, overlay_id)` (the node is the overlay's anchor or inside it).
+/// Tree containment a `press_outcome` needs: `is_within(node, ancestor)` (inclusive). Anchors are
+/// the items' `anchor_node_id`.
 template <class Tree>
 concept TopLayerTree = requires(const Tree& t, uint32_t a, uint32_t b) {
   { t.is_within(a, b) } -> std::convertible_to<bool>;
-  { t.is_within_anchor(a, b) } -> std::convertible_to<bool>;
 };
 
 /// Read-only policy view over open overlays in back-to-front order (see the file docs).
@@ -171,7 +171,7 @@ class TopLayerPolicy {
                                          : PressResult{PressOutcome::BlockedByModal, 0u, true};
       }
       if (overlay_light_dismiss(ov)) {
-        if (hit != 0u && tree.is_within_anchor(hit, ov.node_id)) return {};
+        if (hit != 0u && ov.anchor_node_id != 0u && tree.is_within(hit, ov.anchor_node_id)) return {};
         return {PressOutcome::LightDismiss, ov.node_id, false};
       }
     }

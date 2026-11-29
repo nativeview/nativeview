@@ -2,10 +2,9 @@ import CNveHostTestABI
 @testable import NveHost
 import XCTest
 
-/// Parent map tree with an explicit anchor per overlay (mirrors the C++ `test_top_layer_policy`).
+/// Parent map tree (mirrors the C++ `test_top_layer_policy`).
 private struct MapTree: TopLayerTree {
     var parent: [UInt32: UInt32] = [:]
-    var anchor: [UInt32: UInt32] = [:]
 
     func isWithin(_ node: NodeId, _ ancestor: NodeId) -> Bool {
         var id: UInt32? = node.raw
@@ -15,17 +14,12 @@ private struct MapTree: TopLayerTree {
         }
         return false
     }
-
-    func isWithinAnchor(_ node: NodeId, overlay: NodeId) -> Bool {
-        guard let a = anchor[overlay.raw] else { return false }
-        return isWithin(node, NodeId(raw: a))
-    }
 }
 
 private func item(_ id: UInt32, x: Float, y: Float, w: Float = 10, h: Float = 10, flags: UInt32,
-                  color: UInt32 = 0) -> NveTestOverlayItem {
+                  color: UInt32 = 0, anchor: UInt32 = 0) -> NveTestOverlayItem {
     NveTestOverlayItem(node_id: id, x: x, y: y, width: w, height: h, flags: UInt16(flags), layer: 0, _pad: 0,
-                       backdrop_color: color)
+                       backdrop_color: color, anchor_node_id: anchor)
 }
 
 private let modal = nveOverlayFlagModal
@@ -87,14 +81,17 @@ final class TopLayerPolicyTests: XCTestCase {
 
     func testPressOutcomeFollowsTheSkiaReference() {
         // 20 popover (anchor 5) at 100,100; 21 modal at 0,0 40x40 below it in paint order.
-        let tree = MapTree(parent: [22: 20, 5: 1, 6: 5, 30: 1], anchor: [20: 5])
-        with([item(20, x: 100, y: 100, flags: light)]) { p in
+        let tree = MapTree(parent: [22: 20, 5: 1, 6: 5, 30: 1])
+        with([item(20, x: 100, y: 100, flags: light, anchor: 5)]) { p in
             XCTAssertEqual(p.pressOutcome(x: 105, y: 105, hit: nil, tree: tree), .inside, "inside the rect")
             XCTAssertEqual(p.pressOutcome(x: 0, y: 0, hit: id(22), tree: tree), .inside, "hit within the overlay")
             XCTAssertEqual(p.pressOutcome(x: 0, y: 0, hit: id(6), tree: tree), .none, "inside the anchor")
             XCTAssertEqual(p.pressOutcome(x: 0, y: 0, hit: id(30), tree: tree),
                            TopLayerPress(outcome: .lightDismiss, target: id(20), modalBarrier: false))
             XCTAssertEqual(p.pressOutcome(x: 0, y: 0, hit: nil, tree: tree).target, id(20))
+        }
+        with([item(20, x: 100, y: 100, flags: light)]) { p in
+            XCTAssertEqual(p.pressOutcome(x: 0, y: 0, hit: id(6), tree: tree).target, id(20), "unanchored: no exclusion")
         }
         with([item(21, x: 0, y: 0, w: 40, h: 40, flags: modal), item(20, x: 100, y: 100, flags: light)]) { p in
             XCTAssertEqual(p.pressOutcome(x: 300, y: 300, hit: nil, tree: tree),

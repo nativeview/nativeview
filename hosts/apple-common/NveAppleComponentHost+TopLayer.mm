@@ -158,7 +158,7 @@ NvePlatformView *first_key_view(NvePlatformView *view) {
 - (BOOL)pressTopLayerAtPoint:(CGPoint)point hitView:(nullable NvePlatformView *)hitView {
   if (_reconciling || [_reconciler topLayer].empty()) return NO;
   const nve::host::PressResult r = nve::host::top_layer_press(
-      _session, _topLayerTables, static_cast<float>(point.x), static_cast<float>(point.y), [self _nodeIdAtOrAbove:hitView]);
+      _session, static_cast<float>(point.x), static_cast<float>(point.y), [self _nodeIdAtOrAbove:hitView]);
   if (r.outcome == nve::host::PressOutcome::LightDismiss) [self dispatchCustomEvent:@"close" onNodeId:r.target];
   return r.modal_barrier ? YES : NO;
 }

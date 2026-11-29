@@ -25,7 +25,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 - **One policy per language**:
   - `nve/host/top_layer_policy.hpp` (C++) and `NveHost.TopLayerPolicy` (Swift) mirror each other query for query and allocate nothing: topmost modal, inertness, close-request target, pointer-DOWN press outcome (the skia-shell reference), `ModalFocusRestore`, scrim color.
-  - `nve/host/top_layer_scene.hpp` / `SceneTopLayerTree` resolve press containment on the scene tree, not on each toolkit's widget tree.
+  - `nve/host/top_layer_scene.hpp` / `SceneTopLayerTree` resolve press containment on the scene tree, not on each toolkit's widget tree. Anchor exclusion reads the item's `anchor_node_id` (ABI v11), so the tree only answers `is_within`.
   - Both readers reject duplicate overlay ids.
   - `RetainedTree` reads `top_layer_states` in O(1) and keeps closed overlays alive: they are detached and hidden, so text, scroll and IME state survive a reopen. Only removing the node from the store destroys it.
 - **No host Escape close ([INV:close-request-single-path])**:

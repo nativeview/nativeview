@@ -96,7 +96,7 @@ QuickNodeView* NveQtQuickItem::Impl::pick(QPointF item_pos) {
 void NveQtQuickItem::Impl::press(QPointF pos) {
   QuickNodeView* hit = pick(pos);
   if (!top_layers_.empty()) {
-    const host::PressResult r = host::top_layer_press(session().runtime(), tables_, static_cast<float>(pos.x()),
+    const host::PressResult r = host::top_layer_press(session().runtime(), static_cast<float>(pos.x()),
                                                       static_cast<float>(pos.y()), hit != nullptr ? hit->id : 0u);
     if (r.outcome == host::PressOutcome::LightDismiss) (void)dispatch_custom(r.target, "close", NVE_EVENT_FLAG_NO_BUBBLE);
     if (r.modal_barrier) {

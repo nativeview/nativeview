@@ -74,11 +74,10 @@ public struct TopLayerPress: Equatable, Sendable {
     public static let inside = TopLayerPress(outcome: .inside, target: nil, modalBarrier: false)
 }
 
-/// Tree containment `pressOutcome` needs: `isWithin(node, ancestor)` (inclusive) and
-/// `isWithinAnchor(node, overlay)` (the node is the overlay's anchor or inside it).
+/// Tree containment `pressOutcome` needs: `isWithin(node, ancestor)` (inclusive). Anchors are the
+/// items' `anchor_node_id`.
 public protocol TopLayerTree {
     func isWithin(_ node: NodeId, _ ancestor: NodeId) -> Bool
-    func isWithinAnchor(_ node: NodeId, overlay: NodeId) -> Bool
 }
 
 /// Read-only policy view over open overlays in back-to-front order (see the file docs).
@@ -130,7 +129,7 @@ public struct TopLayerPolicy<Item: OverlayItemABI> {
                     : TopLayerPress(outcome: .blockedByModal, target: nil, modalBarrier: true)
             }
             if ov.lightDismiss {
-                if let hit, tree.isWithinAnchor(hit, overlay: id) { return .none }
+                if let hit, ov.anchor_node_id != 0, tree.isWithin(hit, NodeId(raw: ov.anchor_node_id)) { return .none }
                 return TopLayerPress(outcome: .lightDismiss, target: id, modalBarrier: false)
             }
         }
@@ -152,8 +151,6 @@ public extension SceneReader {
 }
 
 /// Scene-tree containment over a validated scene (generation-checked, bounded parent walks).
-/// Anchors resolve from the item's anchor node once the ABI publishes it; until then no press is
-/// treated as on an anchor.
 public struct SceneTopLayerTree<View: SceneViewABI>: TopLayerTree {
     public let scene: SceneReader<View>
 
@@ -170,8 +167,6 @@ public struct SceneTopLayerTree<View: SceneViewABI>: TopLayerTree {
         }
         return false
     }
-
-    public func isWithinAnchor(_ node: NodeId, overlay: NodeId) -> Bool { false }
 }
 
 /// Modal focus bookkeeping: remembers the element focused when each modal opened (its opener) and
