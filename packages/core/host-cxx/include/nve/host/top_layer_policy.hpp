@@ -18,6 +18,7 @@
 //   unless the press is on its anchor and lets the press through; any other overlay is skipped.
 #pragma once
 
+#include <algorithm>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -61,6 +62,7 @@ namespace nve::host {
 [[nodiscard]] constexpr bool is_close_request_key(std::string_view key) noexcept {
   return key == "Escape" || key == "GoBack";
 }
+static_assert(sizeof(NveOverlayItem) == 32u, "same_overlay compares every NveOverlayItem field: extend it");
 /// Field-wise equality (the C struct has no `operator==`; `_pad` is validated zero).
 [[nodiscard]] constexpr bool same_overlay(const NveOverlayItem& a, const NveOverlayItem& b) noexcept {
   return a.node_id == b.node_id && a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height &&
@@ -68,12 +70,20 @@ namespace nve::host {
          a.anchor_node_id == b.anchor_node_id;
 }
 /// Scrim color as straight-alpha channels (`backdrop_color` is RGBA8888 `r | g<<8 | b<<16 | a<<24`).
+/// The one scrim rule: an item paints its `backdrop_color` only with `BACKDROP_SCRIM`; otherwise
+/// (and for a zero-alpha color) nothing is painted (`a == 0`).
 struct ScrimColor {
   uint8_t r = 0u, g = 0u, b = 0u, a = 0u;
   [[nodiscard]] static constexpr ScrimColor of(const NveOverlayItem& ov) noexcept {
+    if (!overlay_has_scrim(ov)) return {};
     const uint32_t c = ov.backdrop_color;
     return {static_cast<uint8_t>(c), static_cast<uint8_t>(c >> 8u), static_cast<uint8_t>(c >> 16u),
             static_cast<uint8_t>(c >> 24u)};
+  }
+  [[nodiscard]] constexpr bool painted() const noexcept { return a != 0u; }
+  /// Packed RGBA8888 (`r | g<<8 | b<<16 | a<<24`).
+  [[nodiscard]] constexpr uint32_t rgba() const noexcept {
+    return uint32_t{r} | (uint32_t{g} << 8u) | (uint32_t{b} << 16u) | (uint32_t{a} << 24u);
   }
   [[nodiscard]] constexpr bool operator==(const ScrimColor&) const noexcept = default;
 };
@@ -108,6 +118,11 @@ struct PressResult {
 template <class Tree>
 concept TopLayerTree = requires(const Tree& t, uint32_t a, uint32_t b) {
   { t.is_within(a, b) } -> std::convertible_to<bool>;
+};
+/// A `TopLayerTree` that also knows which node ids are live (modal focus settling).
+template <class Tree>
+concept TopLayerFocusTree = TopLayerTree<Tree> && requires(const Tree& t, uint32_t a) {
+  { t.is_live(a) } -> std::convertible_to<bool>;
 };
 
 /// Read-only policy view over open overlays in back-to-front order (see the file docs).
@@ -157,6 +172,23 @@ class TopLayerPolicy {
     }
     return 0u;
   }
+  /// A pressed `key` is consumed as the close request: a close-request key with an owner
+  /// (`topmost_close_request_target() != 0`). The runtime still receives it as a plain `KeyDown`.
+  [[nodiscard]] constexpr bool owns_close_request(std::string_view key) const noexcept {
+    return is_close_request_key(key) && topmost_close_request_target() != 0u;
+  }
+
+  /// Node `node` takes focus and input: everything without a modal, else only the topmost modal
+  /// and the overlays above it (a popover opened inside the modal included).
+  template <TopLayerTree Tree>
+  [[nodiscard]] bool in_active_layer(uint32_t node, const Tree& tree) const {
+    const size_t modal = topmost_modal_index();
+    if (modal == overlays_.size()) return true;
+    for (size_t i = modal; i < overlays_.size(); ++i) {
+      if (node != 0u && tree.is_within(node, overlays_[i].node_id)) return true;
+    }
+    return false;
+  }
 
   /// Primary pointer-down outcome at viewport `(x, y)` over native hit node `hit` (0: none).
   template <TopLayerTree Tree>
@@ -188,38 +220,104 @@ class TopLayerPolicy {
   std::span<const NveOverlayItem> overlays_;
 };
 
-/// Modal focus bookkeeping: remembers the element focused when each modal opened (its opener) and
-/// hands it back when that modal closes, nested modals included. Call `update` after every sync
-/// with the synced overlays and the focus before the host moves it.
-class ModalFocusRestore {
+/// What a host does with focus after a sync (`OverlayFocusRestore::settle`).
+enum class OverlayFocusAction : uint8_t {
+  Keep,     // focus stays
+  Restore,  // focus `OverlayFocusStep::node` (a closed overlay's opener)
+  Trap,     // step Tab focus into the topmost modal; still outside (`!in_active_layer`): blur
+  Blur,     // clear node focus (keys still reach the root): it sat in a closed overlay
+};
+struct OverlayFocusStep {
+  OverlayFocusAction action = OverlayFocusAction::Keep;
+  uint32_t node = 0u;
+  friend constexpr bool operator==(const OverlayFocusStep&, const OverlayFocusStep&) noexcept = default;
+};
+
+/// Top-layer focus bookkeeping: remembers the element focused when each overlay opened (its
+/// opener) and hands focus back to it when that overlay closes with focus inside (HTML dialog /
+/// popover focus restore), nested overlays included; traps focus in the topmost modal. `update`
+/// after every sync with the synced overlays and the focus before the host moved it; `settle` once
+/// the (outermost) sync is done. Allocation-free after warm-up.
+class OverlayFocusRestore {
  public:
-  /// Node focus returns to (0: leave focus alone).
-  uint32_t update(const TopLayerPolicy& policy, uint32_t focused) {
-    uint32_t restore = 0u;
-    while (!stack_.empty()) {
-      const NveOverlayItem* ov = policy.find(stack_.back().modal);
-      if (ov != nullptr && overlay_is_modal(*ov)) break;
-      restore = stack_.back().opener;
-      stack_.pop_back();
+  void update(const TopLayerPolicy& policy, uint32_t focused_before) {
+    if (!pending_) focused_before_ = focused_before;  // the focus before the first unsettled sync
+    pending_ = true;
+    for (size_t i = open_.size(); i-- > 0u;) {  // closed: front to back
+      if (policy.find(open_[i].overlay) != nullptr) continue;
+      closed_.push_back(open_[i]);
+      open_.erase(open_.begin() + static_cast<std::ptrdiff_t>(i));
     }
-    const uint32_t top = policy.topmost_modal();
-    if (top != 0u && (stack_.empty() || stack_.back().modal != top)) {
-      // A modal replacing a closed one in the same frame inherits its opener.
-      stack_.push_back(Entry{top, restore != 0u ? restore : focused});
-      restore = 0u;
+    for (const NveOverlayItem& ov : policy.overlays()) {
+      if (std::none_of(open_.begin(), open_.end(), [&](const Entry& e) { return e.overlay == ov.node_id; })) {
+        open_.push_back(Entry{ov.node_id, focused_before_});
+      }
     }
-    return restore;
   }
-  /// The opener focus returns to when the topmost tracked modal closes (0: none).
-  [[nodiscard]] uint32_t opener() const noexcept { return stack_.empty() ? 0u : stack_.back().opener; }
-  void clear() noexcept { stack_.clear(); }
+
+  /// The focus move for the current focus `focused` (0: none) over the synced `policy`:
+  /// - a closed overlay that held focus (or nothing / a removed node held it) hands it back to its
+  ///   live, active opener (an opener inside another closed overlay resolves to that one's);
+  /// - focus outside the active layer is trapped into the topmost modal;
+  /// - focus left in a closed overlay (its opener removed) is blurred, never kept in hidden views.
+  template <TopLayerFocusTree Tree>
+  [[nodiscard]] OverlayFocusStep settle(const TopLayerPolicy& policy, uint32_t focused, const Tree& tree) {
+    const auto closed_holding = [&](uint32_t node) -> const Entry* {
+      for (const Entry& c : closed_) {  // front to back: the innermost first
+        if (node != 0u && tree.is_within(node, c.overlay)) return &c;
+      }
+      return nullptr;
+    };
+    // An opener inside a closed overlay (hidden now) resolves to that overlay's opener.
+    const auto resolve = [&](uint32_t opener) {
+      for (size_t hops = 0u; hops <= closed_.size(); ++hops) {
+        const Entry* c = closed_holding(opener);
+        if (c == nullptr) break;
+        opener = c->opener;
+      }
+      return opener;
+    };
+    for (Entry& e : open_) e.opener = resolve(e.opener);  // an overlay replacing a closed one
+    const auto usable = [&](uint32_t node) {
+      return node != 0u && tree.is_live(node) && closed_holding(node) == nullptr && policy.in_active_layer(node, tree);
+    };
+    const uint32_t before = focused_before_;
+    const Entry* held = closed_holding(before);
+    const bool lost = held != nullptr || before == 0u || !tree.is_live(before);
+    // Focus gone with nothing holding it: the backmost closed overlay's opener.
+    const uint32_t opener = held != nullptr ? resolve(held->opener) : closed_.empty() ? 0u : resolve(closed_.back().opener);
+    OverlayFocusStep step;
+    if (!closed_.empty() && lost && usable(opener)) {
+      step = {OverlayFocusAction::Restore, opener};
+    } else if (!usable(focused)) {
+      step = policy.topmost_modal() != 0u ? OverlayFocusStep{OverlayFocusAction::Trap, 0u}
+             : focused != 0u              ? OverlayFocusStep{OverlayFocusAction::Blur, 0u}
+                                          : OverlayFocusStep{};
+    }
+    pending_ = false;
+    focused_before_ = 0u;
+    closed_.clear();
+    return step;
+  }
+
+  /// The opener focus returns to when the topmost tracked overlay closes (0: none).
+  [[nodiscard]] uint32_t opener() const noexcept { return open_.empty() ? 0u : open_.back().opener; }
+  void clear() noexcept {
+    open_.clear();
+    closed_.clear();
+    pending_ = false;
+    focused_before_ = 0u;
+  }
 
  private:
   struct Entry {
-    uint32_t modal = 0u;
+    uint32_t overlay = 0u;
     uint32_t opener = 0u;
   };
-  std::vector<Entry> stack_;
+  std::vector<Entry> open_;    // tracked open overlays, in open order
+  std::vector<Entry> closed_;  // closed since the last `settle`, front to back
+  uint32_t focused_before_ = 0u;
+  bool pending_ = false;
 };
 
 }  // namespace nve::host

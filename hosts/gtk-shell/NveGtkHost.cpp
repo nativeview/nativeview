@@ -271,7 +271,6 @@ void NveGtkHost::sync_views() {
   if (syncing_) return;
   syncing_ = true;
   std::vector<NveScrollOffset> published_scrolls;
-  uint32_t focus_restore = 0u;
   {
     auto guard = session_->runtime().acquire_scene();
     if (guard) {
@@ -279,7 +278,7 @@ void NveGtkHost::sync_views() {
       svg_.bind(guard->reader());
       scene_ = &*guard;
       (void)tree_.sync(guard->reader(), tables_, adapter_);
-      focus_restore = modal_focus_.update(tree_.top_layer(), focused_node_id_);
+      modal_focus_.update(tree_.top_layer(), focused_node_id_);
       const auto offs = guard->reader().scroll_offsets();
       published_scrolls.assign(offs.begin(), offs.end());
       scene_ = nullptr;
@@ -330,7 +329,7 @@ void NveGtkHost::sync_views() {
     (void)dispatch_focus(blur_id, false);
     if (!alive->load(std::memory_order_acquire)) return;
   }
-  settle_modal_focus(focus_restore);
+  settle_overlay_focus();
 }
 
 // --- Input -------------------------------------------------------------------------------------

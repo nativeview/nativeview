@@ -585,7 +585,7 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   [_reconciler syncFromScene:guard->reader()];
   _activeScene = nullptr;
   _reconciling = NO;
-  [self _settleModalFocusFrom:focusedBefore];
+  [self _settleOverlayFocusFrom:focusedBefore];
 }
 
 /// Payload of resource `id` matching `expectedKind` (copied: it borrows the scene guard).

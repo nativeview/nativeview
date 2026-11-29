@@ -82,7 +82,6 @@ QAccessibleInterface* NveQtWidget::Impl::active_descendant_for(const QtNodeView&
 void NveQtWidget::Impl::clear_views() {
   tree_.clear(adapter_);  // hands `set_top_layers` an empty list: scrims and inertness drop
   modal_focus_.clear();
-  focus_restore_ = 0u;
   restack_.clear();
   scroll_dirty_.clear();
   root_synced_ = false;
@@ -99,14 +98,14 @@ size_t NveQtWidget::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
   modules_.bind(scene.reader());
   const uint32_t focused_before = focused_node();  // before hiding a closed overlay moves Qt focus
   const size_t touched = tree_.sync(scene.reader(), tables_, adapter_);
-  focus_restore_ = modal_focus_.update(tree_.top_layer(), focused_before);
+  modal_focus_.update(tree_.top_layer(), focused_before);
   const auto offs = scene.reader().scroll_offsets();
   published_scroll_offsets_.assign(offs.begin(), offs.end());
   return touched;
 }
 
 void NveQtWidget::Impl::after_sync() {
-  settle_modal_focus(std::exchange(focus_restore_, 0u));
+  settle_overlay_focus();
   for (QWidget* container : restack_) restack(container);
   restack_.clear();
   const std::vector<QtNodeView*> dirty(scroll_dirty_.begin(), scroll_dirty_.end());
@@ -283,7 +282,7 @@ void NveQtWidget::keyPressEvent(QKeyEvent* event) {
   // overlay when it is unconsumed. Consumed here iff an open overlay would close for it.
   const MappedQtKey mapped = map_qt_key(*event);
   if (host::is_close_request_key(mapped.key)) {
-    const bool owns = impl_->tree_.top_layer().topmost_close_request_target() != 0u;
+    const bool owns = impl_->tree_.top_layer().owns_close_request(mapped.key);
     if (impl_->focused_node() == 0u) {
       (void)impl_->dispatch_key(host::kRootIndex, NVE_INTERACTION_EVENT_KEY_DOWN, mapped.key, mapped.code,
                                 mapped.flags, mapped.key_code);

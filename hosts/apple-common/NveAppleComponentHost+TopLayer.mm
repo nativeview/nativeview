@@ -16,7 +16,7 @@
 // - close request: `Escape` / `GoBack` are forwarded as a `KeyDown` like any key; the runtime sends
 //   `close` ([INV:close-request-single-path]).
 // - focus: Tab cycles inside the topmost modal and the overlays above it; focus moves into an
-//   opened modal and back to its opener when it closes (`ModalFocusRestore`).
+//   opened modal and back to its opener when it closes (`OverlayFocusRestore`).
 
 namespace {
 
@@ -110,42 +110,50 @@ NvePlatformView *first_key_view(NvePlatformView *view) {
   if (view != nil) {
     [view becomeFirstResponder];
     UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, view);
+  } else {
+    [[_adapter nveHostRootView] endEditing:YES];
   }
 #endif
 }
 
-- (void)_settleModalFocusFrom:(uint32_t)focusedBefore {
+/// `host::settle_overlay_focus`'s trap: focus moves into the topmost modal `modal`. Only when it
+/// changed or a node holds focus: VoiceOver focus is not observable, so iOS announces the modal
+/// once, and AppKit leaves a window-level first responder alone.
+- (void)_trapFocusInModal:(uint32_t)modal changed:(BOOL)changed {
+  NvePlatformView *modalView = [_reconciler nativeViewForNodeId:modal];
+  if (modalView == nil || (!changed && [self _focusedNodeId] == 0u)) return;
+#if TARGET_OS_OSX
+  [self _focusView:first_key_view(modalView)];
+#else
+  UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, modalView);
+#endif
+}
+
+- (void)_settleOverlayFocusFrom:(uint32_t)focusedBefore {
   if (_settlingFocus) return;
   _settlingFocus = YES;
-  // Values only: a focus callback may re-render and replace the policy's overlays.
-  const nve::host::TopLayerPolicy policy = [_reconciler topLayer];
-  const uint32_t restore = _modalFocus.update(policy, focusedBefore);
-  const uint32_t modal = policy.topmost_modal();
-  const bool modal_changed = modal != _focusModal;
+  _modalFocus.update([_reconciler topLayer], focusedBefore);
+  const uint32_t modal = [_reconciler topLayer].topmost_modal();
+  const BOOL changed = modal != _focusModal ? YES : NO;
   _focusModal = modal;
-  NveAppleOverlayContainerView *overlay = _reconciler.overlayContainerView;
-  if (restore != 0u) {
-    [self _focusView:[_reconciler nativeViewForNodeId:restore]];
-  } else if (modal != 0u && modal_changed) {
-    // A modal opened: focus moves into it unless it already is in the active layer.
-    NvePlatformView *modalView = [_reconciler nativeViewForNodeId:modal];
-#if TARGET_OS_OSX
-    NSView *focused = [self _focusedView];
-    if (modalView != nil && (focused == nil || ![overlay nveIsInActiveLayer:focused])) {
-      [self _focusView:first_key_view(modalView)];
-    }
-#else
-    (void)overlay;
-    if (modalView != nil) UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, modalView);
-#endif
-  }
+  // Focus callbacks run synchronously and may re-render (`_settlingFocus` stops a nested settle).
+  nve::host::settle_overlay_focus(
+      _session, _modalFocus, [self] { return [self _focusedNodeId]; },
+      [self](uint32_t node) {
+        [self _focusView:node != 0u ? [self->_reconciler nativeViewForNodeId:node] : nil];
+        return true;
+      },
+      [self, modal, changed] {
+        [self _trapFocusInModal:modal changed:changed];
+        return true;
+      });
   _settlingFocus = NO;
 }
 
 - (BOOL)forwardCloseRequestKey:(NSString *)key {
-  const BOOL consumed = [_reconciler topLayer].topmost_close_request_target() != 0u ? YES : NO;
   const char *utf8 = key.UTF8String;
   if (utf8 == nullptr || !nve::host::is_close_request_key(utf8)) return NO;
+  const BOOL consumed = [_reconciler topLayer].owns_close_request(utf8) ? YES : NO;
   const uint32_t focused = [self _focusedNodeId];
   const uint32_t target = focused != 0u ? focused : nve::host::kRootIndex;
   nve::host::OwnedEvents evs;

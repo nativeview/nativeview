@@ -19,6 +19,13 @@ namespace nve::host {
 struct SceneTopLayerTree {
   const SceneReader& scene;
 
+  /// `node` names a live scene node (generation-checked).
+  [[nodiscard]] bool is_live(uint32_t node) const noexcept {
+    const uint32_t index = node_index(node);
+    const NveNodeRow* row = node != 0u && scene.is_live(index) ? scene.row(index) : nullptr;
+    return row != nullptr && row->generation == node_generation(node);
+  }
+
   /// Live node `node` is `ancestor` or one of its scene descendants (generation-checked; a
   /// malformed parent cycle cannot spin).
   [[nodiscard]] bool is_within(uint32_t node, uint32_t ancestor) const noexcept {
@@ -41,6 +48,45 @@ struct SceneTopLayerTree {
   const auto guard = runtime.acquire_scene();
   if (!guard || guard->reader().overlays().empty()) return {};
   return guard->reader().top_layer().press_outcome(x, y, hit, SceneTopLayerTree{guard->reader()});
+}
+
+/// `TopLayerPolicy::in_active_layer` against the runtime's current scene (`false` without one).
+[[nodiscard]] inline bool in_active_layer(const RuntimeSession& runtime, uint32_t node) {
+  const auto guard = runtime.acquire_scene();
+  return guard && guard->reader().top_layer().in_active_layer(node, SceneTopLayerTree{guard->reader()});
+}
+
+/// Settles modal focus once the outermost sync is done (`OverlayFocusRestore::settle` against the
+/// runtime's current scene) and applies it through the host, the scene released first (focus
+/// callbacks dispatch and may sync again):
+/// - `focused()`: the focused node (0: none);
+/// - `focus(node)`: focuses `node`, 0 blurs (keys still reach the root);
+/// - `trap()`: steps Tab focus into the topmost modal. A trap that leaves focus outside the active
+///   layer (a modal without focusable content) blurs.
+/// `focus` / `trap` return `false` once the host was destroyed.
+template <class Focused, class Focus, class Trap>
+void settle_overlay_focus(const RuntimeSession& runtime, OverlayFocusRestore& restore, Focused&& focused, Focus&& focus,
+                        Trap&& trap) {
+  OverlayFocusStep step;
+  {
+    const auto guard = runtime.acquire_scene();
+    if (!guard) return;
+    step = restore.settle(guard->reader().top_layer(), focused(), SceneTopLayerTree{guard->reader()});
+  }
+  switch (step.action) {
+    case OverlayFocusAction::Keep:
+      return;
+    case OverlayFocusAction::Restore:
+      (void)focus(step.node);
+      return;
+    case OverlayFocusAction::Blur:
+      (void)focus(0u);
+      return;
+    case OverlayFocusAction::Trap:
+      if (!trap()) return;
+      if (const uint32_t now = focused(); now != 0u && !in_active_layer(runtime, now)) (void)focus(0u);
+      return;
+  }
 }
 
 }  // namespace nve::host

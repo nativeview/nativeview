@@ -1,6 +1,6 @@
 // Top layer of `NveWinHost` over the shared `host::TopLayerPolicy`: non-bubbling `"close"`
 // dispatch, primary pointer-down light dismiss (`host::top_layer_press`), and modal focus
-// (trap inside the topmost modal, restore to its opener on close via `host::ModalFocusRestore`).
+// (trap inside the topmost modal, restore to its opener on close via `host::OverlayFocusRestore`).
 // `Escape` is never a host close: it is a plain `KeyDown` the runtime turns into its single close
 // request ([INV:close-request-single-path]).
 #include "NveWinHost.hpp"
@@ -25,32 +25,17 @@ bool NveWinHost::press_top_layer(float x, float y) {
   return !alive->load(std::memory_order_acquire) || r.modal_barrier;
 }
 
-bool NveWinHost::in_active_layer(uint32_t node_id) const noexcept {
-  const host::TopLayerPolicy policy = tree_.top_layer();
-  const size_t modal = policy.topmost_modal_index();
-  if (modal == policy.overlays().size()) return true;
-  const WinNodeVisual* root = nullptr;
-  for (const WinNodeVisual* v = tree_.find(node_id); v != nullptr; v = tree_.parent_in_layer(v)) root = v;
-  if (root == nullptr || !root->is_top_layer) return false;
-  for (size_t i = modal; i < policy.overlays().size(); ++i) {
-    if (policy.overlays()[i].node_id == root->id) return true;
-  }
-  return false;
-}
-
-void NveWinHost::settle_modal_focus(uint32_t restore) {
+void NveWinHost::settle_overlay_focus() {
   // Moving focus dispatches blur / focus and syncs again: settle once, at the outermost sync.
   if (settling_focus_) return;
   settling_focus_ = true;
   const auto alive = alive_;
-  if (restore != 0u && tree_.find(restore) != nullptr) {
-    (void)set_focused_node(restore);
-  } else if (has_open_modal_overlay() && (focused_ == 0u || !in_active_layer(focused_))) {
-    if (step_tab_focus(false) == 0u && alive->load(std::memory_order_acquire) && focused_ != 0u) {
-      (void)set_focused_node(0u);  // a modal without focusable content still owns focus
-    }
-  }
-  if (alive->load(std::memory_order_acquire)) settling_focus_ = false;
+  const auto live = [&] { return alive->load(std::memory_order_acquire); };
+  host::settle_overlay_focus(
+      session_->runtime(), modal_focus_, [&] { return focused_; },
+      [&](uint32_t node) { (void)set_focused_node(node); return live(); },
+      [&] { (void)step_tab_focus(false); return live(); });
+  if (live()) settling_focus_ = false;
 }
 
 }  // namespace nve::win

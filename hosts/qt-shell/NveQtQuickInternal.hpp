@@ -186,8 +186,19 @@ class NveQtQuickItem::Impl final : public QtHost {
   /// after them (hoisted out of their scene parent, still in the accessibility tree).
   [[nodiscard]] size_t a11y_child_count(const QuickNodeView& v) const noexcept;
   [[nodiscard]] QuickNodeView* a11y_child(const QuickNodeView& v, size_t index) const noexcept;
-  /// After a sync: focus back to a closed modal's opener (`restore`), or trapped in the open one.
-  void settle_modal_focus(uint32_t restore);
+  /// After the outermost sync: the shared `host::settle_overlay_focus` (opener restore, modal trap,
+  /// blur out of a closed modal).
+  void settle_overlay_focus();
+  /// `host::TopLayerTree` over the retained records' parent links (`in_active_layer`).
+  struct ViewTree {
+    const Impl& impl;
+    [[nodiscard]] bool is_within(uint32_t node, uint32_t ancestor) const noexcept {
+      for (const QuickNodeView* v = impl.find(node); v != nullptr; v = v->parent) {
+        if (v->id == ancestor) return true;
+      }
+      return false;
+    }
+  };
 
   // --- Accessibility (NveQtQuickAccessible.cpp) ------------------------------------------------
   /// Registered accessible interface of node `id` (created on first use; ROOT = the item's).
@@ -210,9 +221,16 @@ class NveQtQuickItem::Impl final : public QtHost {
   QuickNodeView root_;  // the ROOT node: background, semantics, top-level children
   std::vector<TopLayerMount> top_layers_;
   bool top_layers_dirty_ = false;
-  host::ModalFocusRestore modal_focus_;
-  uint32_t focus_restore_ = 0u;    // opener to refocus after this sync
-  bool settling_focus_ = false;    // `settle_modal_focus` re-entrancy guard
+  host::OverlayFocusRestore modal_focus_;
+  bool settling_focus_ = false;    // `settle_overlay_focus` re-entrancy guard
+  /// `step_tab` scratch, reused: a tab stop (sort key, visit order) and the sorted-children stack.
+  struct TabStop {
+    int32_t key = 0;
+    uint32_t seq = 0u;
+    QuickNodeView* view = nullptr;
+  };
+  std::vector<TabStop> tab_stops_;
+  std::vector<QuickNodeView*> tab_kids_;
   std::unordered_set<QuickNodeView*> scrollers_;
   std::vector<QuickNodeView*> sg_dirty_;  // records to update next (null: destroyed since queued)
   std::vector<NodeSG*> sg_dead_;          // wrappers of destroyed records (deleted render-side)

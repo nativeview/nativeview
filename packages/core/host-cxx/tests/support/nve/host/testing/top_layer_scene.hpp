@@ -8,6 +8,11 @@
 //     modal(4, closed, layer MODAL, 200x120) -> [modal_btn(5, focusable, press), field(6, text input "draft")],
 //     popover(7, closed, layer POPOVER, 120x32 at (250, 240), anchored to "trigger"),
 //   ]
+//
+// `mount_nested` (opt-in, after `mount`) adds inside the modal: inner modal(8, closed) ->
+// inner_btn(9, focusable), and popover menu(10, closed) -> menu_btn(11, focusable).
+// `modal_focus_contract` runs the modal focus rules (nested modals, a popover inside a modal, a
+// removed opener) on it through three host callbacks.
 #pragma once
 
 #include <cstdint>
@@ -75,6 +80,65 @@ struct TopLayerScene {
   }
   static void set_popover(Nve2Writer& w, uint32_t options) {
     w.set(kPopover, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, options);
+  }
+
+  static constexpr uint32_t kInner = 8u, kInnerBtn = 9u, kMenu = 10u, kMenuBtn = 11u;
+  static void mount_nested(Nve2Writer& w) {
+    w.create(kInner);
+    size(w, kInner, 160.0f, 80.0f);
+    w.set(kInner, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_LAYER, NVE_OVERLAY_LAYER_MODAL);
+    w.set(kInner, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u);
+    focusable_button(w, kInnerBtn);
+    const uint32_t inner_kids[] = {kInnerBtn};
+    w.set_children(kInner, inner_kids);
+    w.create(kMenu);
+    size(w, kMenu, 100.0f, 40.0f);
+    w.set(kMenu, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_LAYER, NVE_OVERLAY_LAYER_POPOVER);
+    w.set(kMenu, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u);
+    focusable_button(w, kMenuBtn);
+    const uint32_t menu_kids[] = {kMenuBtn};
+    w.set_children(kMenu, menu_kids);
+    const uint32_t modal_kids[] = {kModalBtn, kField, kInner, kMenu};
+    w.set_children(kModal, modal_kids);
+  }
+  static void set_overlay(Nve2Writer& w, uint32_t node, uint32_t options) {
+    w.set(node, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, options);
+  }
+
+  /// The modal focus contract on a `mount` + `mount_nested` scene: `flush()` syncs the host,
+  /// `focused()` reads its focused node (0: none), `focus(node)` focuses a node. Returns the first
+  /// failed step (`nullptr`: all held).
+  template <class Flush, class Focused, class Focus>
+  [[nodiscard]] static const char* modal_focus_contract(Nve2Writer& w, Flush&& flush, Focused&& focused,
+                                                         Focus&& focus) {
+    focus(kTrigger);
+    if (focused() != kTrigger) return "the trigger takes focus";
+    set_modal(w, kModalOpen);
+    flush();
+    if (focused() != kModalBtn) return "opening the modal traps focus into it";
+    set_overlay(w, kInner, kModalOpen);
+    flush();
+    if (focused() != kInnerBtn) return "a nested modal traps focus into itself";
+    set_overlay(w, kInner, 0u);
+    flush();
+    if (focused() != kModalBtn) return "closing the nested modal restores its opener in the outer modal";
+    set_overlay(w, kMenu, NVE_OVERLAY_FLAGS_OPEN);
+    flush();
+    focus(kMenuBtn);
+    flush();
+    if (focused() != kMenuBtn) return "a popover inside the modal is in the active layer";
+    set_overlay(w, kMenu, 0u);
+    flush();
+    if (focused() == kMenuBtn) return "focus never stays in a closed popover's hidden view";
+    focus(kField);
+    // The opener goes away together with the modal: focus must not stay in the hidden modal.
+    w.remove(kTrigger);
+    const uint32_t clip_kids[] = {kModal, kPopover};
+    w.set_children(kClip, clip_kids);
+    set_modal(w, 0u);
+    flush();
+    if (focused() != 0u) return "closing a modal whose opener was removed blurs";
+    return nullptr;
   }
 };
 

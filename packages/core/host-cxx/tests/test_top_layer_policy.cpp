@@ -1,6 +1,6 @@
 // C++20 suite: the shared top-layer contract every C++ host reads: the `NveOverlayItem` /
 // `top_layer_states` ABI (layout locked against the Rust `offset_of!` values), `SceneReader`
-// overlay validation (duplicate ids included), and `TopLayerPolicy` / `ModalFocusRestore` tables
+// overlay validation (duplicate ids included), and `TopLayerPolicy` / `OverlayFocusRestore` tables
 // (topmost modal, close-request owner, pointer-down light-dismiss, opener focus restore).
 #include <cmath>
 #include <cstddef>
@@ -199,8 +199,11 @@ void test_topmost_tables() {
   CHECK(np.topmost_modal() == 0u && !np.is_inert(0u) && !np.is_inert(1u) && !np.is_inert(2u));
   CHECK(overlay_blocks_input(item(1u, kScrim)) && overlay_blocks_input(item(1u, kModal)) &&
         !overlay_blocks_input(item(1u, kLight | kEsc)));
-  const ScrimColor c = ScrimColor::of(NveOverlayItem{1u, 0, 0, 0, 0, 0u, 0u, 0u, 0x8C2A170Fu, 0u});
-  CHECK(c.r == 0x0Fu && c.g == 0x17u && c.b == 0x2Au && c.a == 0x8Cu);
+  const ScrimColor c = ScrimColor::of(NveOverlayItem{1u, 0, 0, 0, 0, kScrim, 0u, 0u, 0x8C2A170Fu, 0u});
+  CHECK(c.r == 0x0Fu && c.g == 0x17u && c.b == 0x2Au && c.a == 0x8Cu && c.painted() && c.rgba() == 0x8C2A170Fu);
+  // Without BACKDROP_SCRIM (a bare modal barrier) or with a transparent color nothing is painted.
+  CHECK(!ScrimColor::of(NveOverlayItem{1u, 0, 0, 0, 0, kModal, 0u, 0u, 0x8C2A170Fu, 0u}).painted());
+  CHECK(!ScrimColor::of(NveOverlayItem{1u, 0, 0, 0, 0, kScrim, 0u, 0u, 0x002A170Fu, 0u}).painted());
 }
 
 /// ROOT(1) -> content(2) -> anchor(3) -> label(4); overlay 10 -> 11; overlay 20 (anchored to 3).
@@ -260,27 +263,95 @@ void test_press_outcome_table() {
   }
 }
 
+/// Content root 1 > opener 5; modal A 10 > 11 > (popover 30 > 31, nested modal B 20 > 21);
+/// modal C 40 > 41. `dead` nodes are removed.
+struct FocusTree {
+  uint32_t dead = 0u;
+  [[nodiscard]] static uint32_t parent(uint32_t n) noexcept {
+    switch (n) {
+      case 5u: case 10u: case 40u: return 1u;
+      case 11u: return 10u;
+      case 20u: case 30u: return 11u;
+      case 21u: return 20u;
+      case 31u: return 30u;
+      case 41u: return 40u;
+      default: return 0u;
+    }
+  }
+  [[nodiscard]] bool is_live(uint32_t n) const noexcept { return n != 0u && n != dead; }
+  [[nodiscard]] bool is_within(uint32_t node, uint32_t ancestor) const noexcept {
+    for (uint32_t n = node; n != 0u && is_live(n); n = parent(n)) {
+      if (n == ancestor) return true;
+    }
+    return false;
+  }
+};
+
+/// One sync: `update` with the focus before it, then `settle` with the focus after it.
+OverlayFocusStep sync(OverlayFocusRestore& m, std::span<const NveOverlayItem> ovs, uint32_t before, uint32_t after,
+                    const FocusTree& tree = {}) {
+  m.update(TopLayerPolicy(ovs), before);
+  return m.settle(TopLayerPolicy(ovs), after, tree);
+}
+
 void test_modal_focus_restore() {
-  const NveOverlayItem a = item(1u, kModal), b = item(2u, kModal), c = item(3u, kModal), pop = item(4u, kLight);
-  ModalFocusRestore m;
-  CHECK(m.update(TopLayerPolicy(), 7u) == 0u && m.opener() == 0u);
-  const NveOverlayItem only_pop[] = {pop};
-  CHECK(m.update(TopLayerPolicy(only_pop), 5u) == 0u && m.opener() == 0u);  // non-modal: no scope
-  const NveOverlayItem open_a[] = {a};
-  CHECK(m.update(TopLayerPolicy(open_a), 7u) == 0u && m.opener() == 7u);  // opener: focus at open
-  CHECK(m.update(TopLayerPolicy(open_a), 99u) == 0u && m.opener() == 7u);  // focus moved inside
-  const NveOverlayItem nested[] = {a, b};
-  CHECK(m.update(TopLayerPolicy(nested), 50u) == 0u && m.opener() == 50u);
-  CHECK(m.update(TopLayerPolicy(open_a), 60u) == 50u);  // b closed: back to its opener in a
-  CHECK(m.update(TopLayerPolicy(), 61u) == 7u && m.opener() == 0u);  // a closed: the original opener
+  using A = OverlayFocusAction;
+  const NveOverlayItem a = item(10u, kModal), b = item(20u, kModal), c = item(40u, kModal), pop = item(30u, kLight);
+  constexpr OverlayFocusStep keep{}, trap{A::Trap, 0u}, blur{A::Blur, 0u};
+  const NveOverlayItem open_a[] = {a}, nested[] = {a, b}, a_pop[] = {a, pop}, open_c[] = {c}, only_pop[] = {pop};
+  // Active layer: everything without a modal; the topmost modal and overlays above it with one.
+  CHECK(TopLayerPolicy(only_pop).in_active_layer(5u, FocusTree{}));
+  CHECK(TopLayerPolicy(a_pop).in_active_layer(31u, FocusTree{}) && TopLayerPolicy(a_pop).in_active_layer(11u, FocusTree{}));
+  CHECK(!TopLayerPolicy(a_pop).in_active_layer(5u, FocusTree{}) && !TopLayerPolicy(a_pop).in_active_layer(0u, FocusTree{}));
+  CHECK(!TopLayerPolicy(nested).in_active_layer(11u, FocusTree{}) && TopLayerPolicy(nested).in_active_layer(21u, FocusTree{}));
+  // The close request is owned (consumed) only with an owner and only for close-request keys.
+  const NveOverlayItem esc[] = {item(10u, kModal | kEsc)};
+  CHECK(TopLayerPolicy(esc).owns_close_request("Escape") && TopLayerPolicy(esc).owns_close_request("GoBack"));
+  CHECK(!TopLayerPolicy(esc).owns_close_request("Enter") && !TopLayerPolicy(open_a).owns_close_request("Escape"));
+  CHECK(!TopLayerPolicy().owns_close_request("Escape"));
+  OverlayFocusRestore m;
+  // No modal: focus is left alone (content, a popover, or none).
+  CHECK(sync(m, {}, 5u, 5u) == keep && sync(m, {}, 0u, 0u) == keep && sync(m, only_pop, 5u, 31u) == keep);
+  CHECK(m.opener() == 5u);  // every overlay remembers its opener
+  // A modal opens as the popover closes (focus not in it): trapped into the modal; inside it stays.
+  CHECK(sync(m, open_a, 5u, 5u) == trap && m.opener() == 5u);
+  CHECK(sync(m, open_a, 11u, 11u) == keep && m.opener() == 5u);
+  // A popover inside the modal is in the active layer; closing it with focus inside restores its
+  // opener, without focus inside leaves focus alone.
+  CHECK(sync(m, a_pop, 11u, 31u) == keep && m.opener() == 11u);
+  CHECK(sync(m, open_a, 31u, 31u) == (OverlayFocusStep{A::Restore, 11u}));
+  CHECK(sync(m, a_pop, 11u, 11u) == keep && sync(m, open_a, 11u, 11u) == keep);
+  // Nested modal: trapped, then back to its opener in A when it closes.
+  CHECK(sync(m, nested, 11u, 11u) == trap && m.opener() == 11u);
+  CHECK(sync(m, nested, 21u, 21u) == keep);
+  CHECK(sync(m, open_a, 21u, 21u) == (OverlayFocusStep{A::Restore, 11u}));
+  // A closes: the original opener (also when the host already dropped focus).
+  CHECK(sync(m, {}, 11u, 0u) == (OverlayFocusStep{A::Restore, 5u}) && m.opener() == 0u);
+  // Focus the app moved out of a closing modal is kept, not stolen back.
+  m.clear();
+  CHECK(sync(m, open_a, 5u, 11u) == keep && sync(m, {}, 41u, 41u) == keep);
+  // The opener was removed: focus left in the hidden modal is blurred.
+  CHECK(sync(m, open_a, 5u, 11u) == keep);
+  CHECK(sync(m, {}, 11u, 11u, FocusTree{5u}) == blur);
+  // ... or trapped into the modal still open (B's opener 11 removed).
+  m.clear();
+  CHECK(sync(m, open_a, 5u, 11u) == keep && sync(m, nested, 11u, 21u) == keep);
+  CHECK(sync(m, open_a, 21u, 21u, FocusTree{11u}) == trap);
   // A modal replacing a closed one in the same frame inherits its opener.
-  CHECK(m.update(TopLayerPolicy(open_a), 7u) == 0u);
-  const NveOverlayItem open_c[] = {c};
-  CHECK(m.update(TopLayerPolicy(open_c), 8u) == 0u && m.opener() == 7u);
-  CHECK(m.update(TopLayerPolicy(), 9u) == 7u);
+  m.clear();
+  CHECK(sync(m, open_a, 5u, 11u) == keep);
+  CHECK(sync(m, open_c, 11u, 11u) == trap && m.opener() == 5u);
+  CHECK(sync(m, {}, 41u, 41u) == (OverlayFocusStep{A::Restore, 5u}));
   // Both of two nested modals closed at once: the outer opener wins.
-  CHECK(m.update(TopLayerPolicy(open_a), 7u) == 0u && m.update(TopLayerPolicy(nested), 50u) == 0u);
-  CHECK(m.update(TopLayerPolicy(), 1u) == 7u);
+  CHECK(sync(m, open_a, 5u, 11u) == keep && sync(m, nested, 11u, 21u) == keep);
+  CHECK(sync(m, {}, 21u, 21u) == (OverlayFocusStep{A::Restore, 5u}));
+  // Re-entrant syncs before one settle: the focus before the first one counts.
+  m.update(TopLayerPolicy(open_a), 5u);
+  m.update(TopLayerPolicy(open_a), 11u);
+  CHECK(m.opener() == 5u && m.settle(TopLayerPolicy(open_a), 11u, FocusTree{}) == keep);
+  // A removed focused node with no modal is blurred.
+  m.clear();
+  CHECK(sync(m, {}, 5u, 5u, FocusTree{5u}) == blur);
 }
 
 }  // namespace

@@ -159,7 +159,7 @@ void TopLayerHost::set(const TopLayerPolicy &policy, std::span<NvePlatformView *
       if (scrims == scrims_.size()) scrims_.push_back([[NveAppleOverlayScrimView alloc] initWithFrame:bounds]);
       NveAppleOverlayScrimView *scrim = scrims_[scrims++];
       if (!CGRectEqualToRect(scrim.frame, bounds)) scrim.frame = bounds;
-      const uint32_t rgba = nve::host::overlay_has_scrim(ov) ? ov.backdrop_color : 0u;
+      const uint32_t rgba = nve::host::ScrimColor::of(ov).rgba();
       if (scrim.nveScrimRgba != rgba) scrim.nveScrimRgba = rgba;
       stack_.push_back(scrim);
     }
