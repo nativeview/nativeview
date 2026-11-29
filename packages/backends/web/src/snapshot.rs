@@ -224,7 +224,13 @@ impl WebSnapshotPayload {
         let ml = utf16_len(&self.html);
 
         let mut out = String::with_capacity(
-            64 + hashes_csv.len() + self.base_css.len() + self.style_css.len() + self.html.len(),
+            SNAPSHOT_ENVELOPE_MAGIC.len()
+                + scrolls.len()
+                + 80
+                + hashes_csv.len()
+                + self.base_css.len()
+                + self.style_css.len()
+                + self.html.len(),
         );
         let _ = writeln!(
             &mut out,
@@ -326,7 +332,9 @@ fn split_utf16_prefix(s: &str, count: usize) -> Option<(&str, &str)> {
 /// Encodes binary application state bytes into a versioned `NVE_WEB_STATE`
 /// base64 envelope suitable for UTF-16 `localStorage`.
 pub fn encode_state_envelope(schema_version: u32, bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(24 + (bytes.len().div_ceil(3) * 4));
+    let mut out = String::with_capacity(
+        STATE_ENVELOPE_MAGIC.len() + 12 + (bytes.len().div_ceil(3) * 4),
+    );
     let _ = write!(&mut out, "{STATE_ENVELOPE_MAGIC}|{schema_version}|");
     BASE64_STANDARD.encode_string(bytes, &mut out);
     out

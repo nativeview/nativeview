@@ -6,11 +6,11 @@
 mod support;
 
 use nve_backend_web::snapshot::{
-    MemorySnapshotStorage, SNAPSHOT_BOOTSTRAP_MAX_BYTES, SnapshotError, SnapshotStorage,
-    WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG, WebSnapshotPayload, WebSnapshotStore,
-    decode_state_envelope, encode_state_envelope, query_has_reset_param,
-    snapshot_and_replay_script_tags, snapshot_bootstrap_script_tag, snapshot_storage_key,
-    state_storage_key,
+    MemorySnapshotStorage, SNAPSHOT_BOOTSTRAP_MAX_BYTES, SNAPSHOT_ENVELOPE_MAGIC,
+    STATE_ENVELOPE_MAGIC, SnapshotError, SnapshotStorage, WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG,
+    WebSnapshotPayload, WebSnapshotStore, decode_state_envelope, encode_state_envelope,
+    query_has_reset_param, snapshot_and_replay_script_tags, snapshot_bootstrap_script_tag,
+    snapshot_storage_key, state_storage_key,
 };
 use nve_backend_web::ssg::{
     WebSsgDocumentOptions, inject_ssg_into_shell_html, inject_ssg_with_scripts_into_shell_html,
@@ -127,6 +127,11 @@ fn snapshot_bootstrap_scripts_enforce_strict_900_byte_budget() {
     for needle in ["reset", "nveRestored", "nveHashes", "'sync'", "'wt'"] {
         assert!(boot.contains(needle), "{needle}");
     }
+    let quoted_magic = format!("'{SNAPSHOT_ENVELOPE_MAGIC}'");
+    assert!(
+        boot.contains(&quoted_magic),
+        "WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG must check {quoted_magic}"
+    );
 
     let single_app = snapshot_bootstrap_script_tag("nve-root", "studio", 2);
     assert!(
@@ -134,6 +139,7 @@ fn snapshot_bootstrap_scripts_enforce_strict_900_byte_budget() {
         "{} B",
         single_app.len()
     );
+    assert!(single_app.contains(&quoted_magic));
     assert!(single_app.contains("getElementById('nve-root')"));
     assert!(single_app.contains(":studio:v2"));
     assert!(single_app.contains("'sync'") && single_app.contains("'wt'"));
@@ -185,6 +191,61 @@ fn binary_state_envelope_roundtrips_arbitrary_bytes_and_rejects_corrupt_or_wrong
     assert!(decode_state_envelope("NVE_WEB_STATE|2|!!!not-base64!!!", 2).is_none());
     assert!(decode_state_envelope("NVE_WEB_STATE|2|abc", 2).is_none());
     assert!(decode_state_envelope("bad-header", 2).is_none());
+}
+
+#[test]
+fn snapshot_and_state_envelopes_preallocate_exact_capacity_without_realloc() {
+    let ssr = sample_ssr();
+    let scroll_offsets: Vec<(u32, u32)> = (0..24).map(|i| (i, (i + 1) * 1234)).collect();
+    let payload = WebSnapshotPayload::from_ssr(&ssr, u32::MAX, scroll_offsets);
+    let hashes_csv = payload.rule_hashes.join(",");
+    let scrolls_len: usize = payload
+        .scroll_offsets
+        .iter()
+        .filter(|&&(_, top)| top != 0)
+        .enumerate()
+        .map(|(idx, &(sv_idx, top))| usize::from(idx > 0) + format!("{sv_idx}:{top}").len())
+        .sum();
+    let expected_snap_cap = SNAPSHOT_ENVELOPE_MAGIC.len()
+        + scrolls_len
+        + 80
+        + hashes_csv.len()
+        + payload.base_css.len()
+        + payload.style_css.len()
+        + payload.html.len();
+    let encoded_snap = payload.encode_envelope();
+    assert!(
+        encoded_snap.len() <= expected_snap_cap,
+        "encoded snapshot ({} B) exceeded preallocated capacity ({expected_snap_cap} B)",
+        encoded_snap.len()
+    );
+    assert_eq!(
+        encoded_snap.capacity(),
+        expected_snap_cap,
+        "encode_envelope reallocated past preallocated capacity"
+    );
+    assert_eq!(
+        WebSnapshotPayload::decode_envelope(&encoded_snap, u32::MAX),
+        Some(payload)
+    );
+
+    let state_bytes: Vec<u8> = (0..1024).map(|i| (i % 251) as u8).collect();
+    let expected_state_cap = STATE_ENVELOPE_MAGIC.len() + 12 + (state_bytes.len().div_ceil(3) * 4);
+    let encoded_state = encode_state_envelope(u32::MAX, &state_bytes);
+    assert!(
+        encoded_state.len() <= expected_state_cap,
+        "encoded state ({} B) exceeded preallocated capacity ({expected_state_cap} B)",
+        encoded_state.len()
+    );
+    assert_eq!(
+        encoded_state.capacity(),
+        expected_state_cap,
+        "encode_state_envelope reallocated past preallocated capacity"
+    );
+    assert_eq!(
+        decode_state_envelope(&encoded_state, u32::MAX),
+        Some(state_bytes)
+    );
 }
 
 #[test]

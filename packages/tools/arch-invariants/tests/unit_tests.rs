@@ -1791,17 +1791,38 @@ fn unit_retired_acronyms_scanner_enforces_hard_zero_and_allows_self_documenting_
         "const A: &str = \"NVWS1\";\n",
         "const B: &str = \"NVB1\";\n",
         "const C: &[u8; 4] = b\"NVP1\";\n",
+        "fn apply(patch_nvp1: &[u8]) {}\n",
+        "func apply(_ patchNvp1: Data) {}\n",
+        "const NVP1_MAGIC: u32 = 0;\n",
+        "let nvws1_header = 1;\n",
+        "let nvb1 = 2;\n",
         "const GOOD_1: &str = \"NVE_WEB_SNAPSHOT\";\n",
         "const GOOD_2: &str = \"NVE_WEB_STATE\";\n",
         "const GOOD_3: &[u8; 16] = b\"NVE_HOT_PATCH\\0\\0\\0\";\n",
+        "let chunk1 = 42;\n",
+        "struct DeepLink135;\n",
     );
     purity::scan_retired_acronyms_str("sample.rs", sample, &mut violations);
     assert_eq!(
         violations.len(),
-        3,
-        "expected exactly 3 retired acronym violations (NVWS1, NVB1, NVP1): {violations:?}"
+        8,
+        "expected exactly 8 retired acronym violations (including snake_case/camelCase/SCREAMING_CASE) and 0 false positives on chunk1/DeepLink135: {violations:?}"
     );
-    assert!(violations.iter().any(|v| v.reason.contains("NVWS1")));
-    assert!(violations.iter().any(|v| v.reason.contains("NVB1")));
-    assert!(violations.iter().any(|v| v.reason.contains("NVP1")));
+    for (line_no, needle) in [
+        (1, "NVWS1"),
+        (2, "NVB1"),
+        (3, "NVP1"),
+        (4, "NVP1"),
+        (5, "NVP1"),
+        (6, "NVP1"),
+        (7, "NVWS1"),
+        (8, "NVB1"),
+    ] {
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.line == line_no && v.reason.contains(needle)),
+            "expected violation for {needle} on line {line_no}: {violations:?}"
+        );
+    }
 }

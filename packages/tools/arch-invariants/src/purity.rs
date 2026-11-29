@@ -588,17 +588,27 @@ fn scan_dioxus_numeric_to_string(
 fn line_contains_ident(line: &str, ident: &str) -> bool {
     let bytes = line.as_bytes();
     let nb = ident.as_bytes();
-    let mut pos = 0;
-    while let Some(idx) = line[pos..].find(ident) {
-        let abs = pos + idx;
-        let before_ok = abs == 0 || !(bytes[abs - 1].is_ascii_alphanumeric() || bytes[abs - 1] == b'_');
+    if nb.is_empty() || bytes.len() < nb.len() {
+        return false;
+    }
+    for abs in 0..=bytes.len() - nb.len() {
+        let slice = &bytes[abs..abs + nb.len()];
+        if !slice.eq_ignore_ascii_case(nb) {
+            continue;
+        }
+        let first = slice[0];
+        let last = slice[nb.len() - 1];
+        let before_ok = abs == 0
+            || !bytes[abs - 1].is_ascii_alphanumeric()
+            || (bytes[abs - 1].is_ascii_lowercase() && first.is_ascii_uppercase());
         let after = abs + nb.len();
-        let after_ok =
-            after >= bytes.len() || !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_');
+        let after_ok = after == bytes.len()
+            || !bytes[after].is_ascii_alphanumeric()
+            || ((last.is_ascii_lowercase() || last.is_ascii_digit())
+                && bytes[after].is_ascii_uppercase());
         if before_ok && after_ok {
             return true;
         }
-        pos = abs + 1;
     }
     false
 }
