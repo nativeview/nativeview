@@ -16,6 +16,7 @@
 
 #include "../generated/nve_runtime_abi.generated.h"
 #include "table_reader.hpp"
+#include "top_layer_policy.hpp"
 #include "utf8.h"
 #include "xxh64.hpp"
 
@@ -34,7 +35,7 @@ enum class SceneError : uint8_t {
   UnsortedDirtyResources,  ///< `dirty_resources` ids are not strictly ascending
   InvalidParagraph,        ///< paragraph mapping, span, or run partition/font-family slice is malformed
   InvalidCommand,          ///< a table command payload span exceeds `command_bytes_len`
-  InvalidOverlay,          ///< an `NveOverlayItem` entry has an invalid node id, non-finite rect, layer, flags, or pad
+  InvalidOverlay,          ///< an `NveOverlayItem` entry has an invalid or repeated node id, non-finite rect, layer, flags, or pad
   InvalidTopLayerState,    ///< a `top_layer_states` byte exceeds `NVE_TOP_LAYER_STATE_HIDDEN`, or an overlay item is not hoisted
 };
 
@@ -221,13 +222,9 @@ class SceneReader {
   /// Open top-layer overlays in back-to-front paint/hit-test order (`NveSceneView::overlays`).
   [[nodiscard]] std::span<const NveOverlayItem> overlays() const noexcept { return overlays_; }
 
-  /// Resolved top-layer item for packed `NodeId`, or `nullptr` if not an open top-layer overlay.
-  [[nodiscard]] const NveOverlayItem* find_overlay(uint32_t node_id) const noexcept {
-    for (const NveOverlayItem& ov : overlays_) {
-      if (ov.node_id == node_id) return &ov;
-    }
-    return nullptr;
-  }
+  /// The shared top-layer policy over `overlays()` (`find`, topmost modal / close-request target,
+  /// pointer-down light-dismiss).
+  [[nodiscard]] TopLayerPolicy top_layer() const noexcept { return TopLayerPolicy(overlays_); }
 
   /// O(1) top-layer state of packed `NodeId` (`NVE_TOP_LAYER_STATE_*`): `HOISTED` for an
   /// effectively-open top-layer root, `HIDDEN` for a closed overlay root (keep its subtree alive
@@ -238,14 +235,6 @@ class SceneReader {
       return NVE_TOP_LAYER_STATE_NONE;
     }
     return top_layer_states_[idx];
-  }
-
-  /// Overlay `flags` predicates over the generated `NVE_OVERLAY_FLAG_*` bits.
-  [[nodiscard]] static constexpr bool is_modal(const NveOverlayItem& ov) noexcept {
-    return (ov.flags & NVE_OVERLAY_FLAG_MODAL) != 0u;
-  }
-  [[nodiscard]] static constexpr bool close_on_escape(const NveOverlayItem& ov) noexcept {
-    return (ov.flags & NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE) != 0u;
   }
 
  private:
@@ -410,6 +399,7 @@ class SceneReader {
       }
       if (v->top_layer_states[idx] != NVE_TOP_LAYER_STATE_HOISTED) return SceneError::InvalidTopLayerState;
     }
+    if (!overlay_ids_unique(span_of(v->overlays, v->overlay_count))) return SceneError::InvalidOverlay;
     return SceneError::None;
   }
 

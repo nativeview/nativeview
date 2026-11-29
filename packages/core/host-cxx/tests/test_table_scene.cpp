@@ -13,6 +13,7 @@
 #include "nve/host/scene_reader.hpp"
 #include "nve/host/table_reader.hpp"
 #include "check.h"
+#include "scene_fixture.hpp"
 
 namespace {
 
@@ -35,24 +36,7 @@ NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, width) == 0, "NveSurfaceMeasure.wi
 NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, height) == 4, "NveSurfaceMeasure.height @4");
 NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, first_baseline) == 8, "NveSurfaceMeasure.first_baseline @8");
 NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, last_baseline) == 12, "NveSurfaceMeasure.last_baseline @12");
-NVE_STATIC_ASSERT(sizeof(NveOverlayItem) == 28, "NveOverlayItem is 28 bytes");
-NVE_STATIC_ASSERT(offsetof(NveOverlayItem, backdrop_color) == 24, "NveOverlayItem.backdrop_color @24");
-NVE_STATIC_ASSERT(sizeof(void*) != 8 || offsetof(NveSceneView, top_layer_states) == 216,
-                  "NveSceneView.top_layer_states @216 on 64-bit");
-NVE_STATIC_ASSERT(sizeof(void*) != 4 || offsetof(NveSceneView, top_layer_states) == 148,
-                  "NveSceneView.top_layer_states @148 on 32-bit");
-NVE_STATIC_ASSERT(offsetof(NveOverlayItem, node_id) == 0, "NveOverlayItem.node_id @0");
-NVE_STATIC_ASSERT(offsetof(NveOverlayItem, x) == 4, "NveOverlayItem.x @4");
-NVE_STATIC_ASSERT(offsetof(NveOverlayItem, y) == 8, "NveOverlayItem.y @8");
-NVE_STATIC_ASSERT(offsetof(NveOverlayItem, width) == 12, "NveOverlayItem.width @12");
-NVE_STATIC_ASSERT(offsetof(NveOverlayItem, height) == 16, "NveOverlayItem.height @16");
-NVE_STATIC_ASSERT(offsetof(NveOverlayItem, flags) == 20, "NveOverlayItem.flags @20");
-NVE_STATIC_ASSERT(offsetof(NveOverlayItem, layer) == 22, "NveOverlayItem.layer @22");
-NVE_STATIC_ASSERT(offsetof(NveOverlayItem, _pad) == 23, "NveOverlayItem._pad @23");
-NVE_STATIC_ASSERT(offsetof(NveSceneView, overlay_count) == 76, "NveSceneView.overlay_count @76");
-NVE_STATIC_ASSERT(sizeof(void*) != 8 || offsetof(NveSceneView, overlays) == 208, "NveSceneView.overlays @208 on 64-bit");
 NVE_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(NveSceneView) == 224, "NveSceneView is 224 bytes on 64-bit");
-NVE_STATIC_ASSERT(sizeof(void*) != 4 || offsetof(NveSceneView, overlays) == 144, "NveSceneView.overlays @144 on 32-bit");
 NVE_STATIC_ASSERT(sizeof(void*) != 4 || sizeof(NveSceneView) == 152, "NveSceneView is 152 bytes on 32-bit");
 
 using nve::host::field;
@@ -61,9 +45,11 @@ using nve::host::LengthValue;
 using nve::host::SceneError;
 using nve::host::SceneReader;
 using nve::host::TableReader;
-
-constexpr Key64 kVisual = Key64::of("nve.visual");
-constexpr Key64 kSchema = Key64{NVE_RUNTIME_SCHEMA_HASH};
+using nve::host::test_fixture::f32_bits;
+using nve::host::test_fixture::kSchema;
+using nve::host::test_fixture::kVisual;
+using nve::host::test_fixture::make_rows;
+using nve::host::test_fixture::SceneFixture;
 
 constexpr auto kOpacity = field(0, 0, 8, NVE_FIELD_U32);
 constexpr auto kZ = field(0, 8, 12, NVE_FIELD_I32);
@@ -72,17 +58,6 @@ constexpr auto kWidth = field(1, 0, 32, NVE_FIELD_LENGTH);
 constexpr auto kColor = field(2, 0, 32, NVE_FIELD_COLOR);
 constexpr auto kLabel = field(3, 0, 32, NVE_FIELD_STR);
 constexpr auto kScale = field(5, 0, 32, NVE_FIELD_F32);
-
-uint32_t f32_bits(float f) { return std::bit_cast<uint32_t>(f); }
-
-std::vector<uint32_t> make_rows() {
-  // Row 0: opacity 200, z -3, visible, width 50 %, color, label "hé" @0, scale 1.5
-  // Row 1: opacity 0, z 2047, hidden, width auto, label "" @3, scale -0.0
-  const uint32_t w0r0 = 200u | ((static_cast<uint32_t>(-3) & 0xFFFu) << 8) | (1u << 20);
-  const uint32_t w0r1 = (2047u << 8);
-  return {w0r0, f32_bits(50.0f) | 1u, 0x80402010u, 0u, 3u, f32_bits(1.5f),
-          w0r1, 2u,                   0u,          3u, 0u, f32_bits(-0.0f)};
-}
 
 void test_table_reader_dense() {
   const std::vector<uint32_t> rows = make_rows();
@@ -222,50 +197,6 @@ void test_hostile_specs_and_views() {
   if constexpr (sizeof(void*) == 4) CHECK(!TableReader::from_view(max_rows).has_value());
 }
 
-
-struct SceneFixture {
-  std::vector<NveNodeRow> node_rows = make_node_rows();
-  std::vector<NveLayoutRect> rects{{0.f, 0.f, 1.f, 1.f}, {1.f, 1.f, 2.f, 2.f}, {2.f, 2.f, 3.f, 3.f}};
-  std::vector<uint8_t> top_layer_states = std::vector<uint8_t>(3, NVE_TOP_LAYER_STATE_NONE);
-  std::string_view text = "h\xC3\xA9" "\xF0\x9F\x9A\x80";  // "hé" + rocket
-  std::vector<uint32_t> children{2u, 3u};
-  std::vector<uint32_t> dirty{0u, 2u};
-  std::vector<uint32_t> removed{42u};
-  std::vector<uint32_t> rows = make_rows();
-  std::vector<NveTableView> tables{{kVisual.lo(), kVisual.hi(), 0u, 6u, 2u, 0u, 0u, 0u, rows.data(), nullptr, nullptr, nullptr, nullptr}};
-
-  static std::vector<NveNodeRow> make_node_rows() {
-    std::vector<NveNodeRow> out(3);
-    for (NveNodeRow& r : out) r = NveNodeRow{};
-    for (NveNodeRow& r : out) r.flags = static_cast<uint8_t>(NVE_NODE_ROW_FLAG_LIVE);
-    out[0].child_off = 0u;
-    out[0].child_len = 2u;
-    out[1].child_off = 2u;
-    out[2].child_off = 2u;
-    return out;
-  }
-
-  NveSceneView view() const {
-    NveSceneView v{};
-    v.schema_hash = kSchema.value;
-    v.frame_id = 7u;
-    v.node_capacity = static_cast<uint32_t>(node_rows.size());
-    v.rows = node_rows.data();
-    v.rects = rects.data();
-    v.top_layer_states = top_layer_states.data();
-    v.text_slab = reinterpret_cast<const uint8_t*>(text.data());
-    v.text_slab_len = static_cast<uint32_t>(text.size());
-    v.children_slab = children.data();
-    v.children_slab_len = static_cast<uint32_t>(children.size());
-    v.dirty_indices = dirty.data();
-    v.dirty_count = static_cast<uint32_t>(dirty.size());
-    v.removed_ids = removed.data();
-    v.removed_count = static_cast<uint32_t>(removed.size());
-    v.tables = tables.data();
-    v.table_count = static_cast<uint32_t>(tables.size());
-    return v;
-  }
-};
 
 void test_scene_reader() {
   const SceneFixture fx;
@@ -582,281 +513,6 @@ void test_scene_slab_counts_fit_the_address_space() {
   }
 }
 
-void test_scene_reader_and_session_mock() {
-  struct MockState {
-    int acquires = 0;
-    int releases = 0;
-    int destroys = 0;
-    int wake_fires = 0;
-    int intrinsic_fires = 0;
-    int measures = 0;
-    int frame0_saves = 0;
-    int frame0_file_boots = 0;
-    int frame0_bytes_boots = 0;
-    int host_cb_sets = 0;
-    int host_completes = 0;
-    int host_pushes = 0;
-    int host_channels = 0;
-    int direct_reg = 0;
-    int direct_unreg = 0;
-    int direct_emits = 0;
-    bool corrupt_view = false;
-    NveSceneView view{};
-  };
-  static MockState* g_mock = nullptr;
-  MockState state{};
-  g_mock = &state;
-
-  const std::array<NveNodeRow, 2> rows = {
-      NveNodeRow{{0u, 0u, 0u, 0u}, 0u, 0u, 0u, 0u, 0xFFu, 0u, 0u},
-      NveNodeRow{{1u, 0u, 0u, 0u}, 0u, 0u, 0u, 1u, 0u, 0u, static_cast<uint8_t>(NVE_NODE_ROW_FLAG_LIVE)},
-  };
-  const std::array<NveLayoutRect, 2> rects = {
-      NveLayoutRect{0.0f, 0.0f, 0.0f, 0.0f},
-      NveLayoutRect{10.0f, 20.0f, 120.0f, 40.0f},
-  };
-  const std::array<uint8_t, 2> top_layer_states = {NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE};
-  state.view = NveSceneView{};
-  state.view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
-  state.view.frame_id = 3u;
-  state.view.node_capacity = 2u;
-  state.view.rows = rows.data();
-  state.view.rects = rects.data();
-  state.view.top_layer_states = top_layer_states.data();
-
-  auto noop_i32 = [](NveRuntimeHandle) -> int32_t { return NVE_RUNTIME_OK; };
-  NveRuntimeApi mock_api{};
-  mock_api.abi_version = NVE_RUNTIME_ABI_VERSION;
-  mock_api.struct_size = static_cast<uint32_t>(sizeof(NveRuntimeApi));
-  mock_api.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
-  mock_api.create = [](const NveRuntimeConfig*) -> NveRuntimeHandle { return g_mock; };
-  mock_api.destroy = [](NveRuntimeHandle) { ++g_mock->destroys; };
-  mock_api.set_wake_callback = [](NveRuntimeHandle, NveRuntimeWakeFn cb, void* ctx) -> int32_t {
-    if (cb != nullptr) cb(ctx);
-    return NVE_RUNTIME_OK;
-  };
-  mock_api.set_viewport = [](NveRuntimeHandle, float, float, float) -> int32_t { return NVE_RUNTIME_OK; };
-  mock_api.attach_app_interface = [](NveRuntimeHandle, NveGetInterfaceFn) -> int32_t { return NVE_RUNTIME_OK; };
-  mock_api.submit_nve2 = [](NveRuntimeHandle, NveBufferSlice) -> int32_t { return NVE_RUNTIME_OK; };
-  mock_api.tick = [](NveRuntimeHandle, float, uint32_t* c) -> int32_t {
-    if (c != nullptr) *c = 0u;
-    return NVE_RUNTIME_OK;
-  };
-  mock_api.dispatch_events = [](NveRuntimeHandle, NveEventBatch, uint32_t*) -> int32_t { return NVE_RUNTIME_OK; };
-  mock_api.hit_test = [](NveRuntimeHandle, float, float, uint32_t* out) -> int32_t {
-    *out = 1u;
-    return NVE_RUNTIME_OK;
-  };
-  mock_api.scroll_by = [](NveRuntimeHandle, uint32_t, float, float, float*, float*) -> int32_t {
-    return NVE_RUNTIME_OK;
-  };
-  mock_api.scene_acquire = [](NveRuntimeHandle, NveSceneView* out) -> int32_t {
-    ++g_mock->acquires;
-    *out = g_mock->view;
-    if (g_mock->corrupt_view) out->schema_hash ^= 1ULL;
-    return NVE_RUNTIME_OK;
-  };
-  mock_api.scene_release = [](NveRuntimeHandle) -> int32_t {
-    ++g_mock->releases;
-    return NVE_RUNTIME_OK;
-  };
-  mock_api.get_metrics = [](NveRuntimeHandle, NveRuntimeMetrics* m) -> int32_t {
-    *m = NveRuntimeMetrics{};
-    return NVE_RUNTIME_OK;
-  };
-  mock_api.pair_connect = [](NveRuntimeHandle, NveStrSlice, NveStrSlice) -> int32_t { return NVE_RUNTIME_OK; };
-  mock_api.pair_disconnect = noop_i32;
-  mock_api.pair_is_connected = [](NveRuntimeHandle) -> uint32_t { return 0u; };
-  mock_api.last_error = [](uint8_t*, size_t) -> size_t { return 0u; };
-  // An incomplete vtable (any NULL slot) is refused before `create` runs.
-  CHECK(!nve::host::RuntimeSession::create(&mock_api).has_value());
-  mock_api.set_paragraph_measurer = [](NveRuntimeHandle, NveRuntimeMeasureParagraphFn, NveRuntimeHitTestParagraphFn,
-                                       void*) -> int32_t {
-    return NVE_RUNTIME_OK;
-  };
-  mock_api.set_props = [](NveRuntimeHandle, const NveMapEntry*, uint32_t, uint32_t*) -> int32_t {
-    return NVE_RUNTIME_UNSUPPORTED;
-  };
-  mock_api.drain_emitted_events = [](NveRuntimeHandle, NveEventBatch*) -> int32_t {
-    return NVE_RUNTIME_UNSUPPORTED;
-  };
-  mock_api.snapshot_state = [](NveRuntimeHandle, NveBufferSlice*) -> int32_t { return NVE_RUNTIME_UNSUPPORTED; };
-  mock_api.restore_state = [](NveRuntimeHandle, NveBufferSlice) -> int32_t { return NVE_RUNTIME_UNSUPPORTED; };
-  mock_api.apply_hot_patch = [](NveRuntimeHandle, NveBufferSlice, uint32_t*) -> int32_t {
-    return NVE_RUNTIME_UNSUPPORTED;
-  };
-  mock_api.resource_payload = [](NveRuntimeHandle, uint32_t, uint64_t*, NveBufferSlice*) -> int32_t {
-    return NVE_RUNTIME_NOT_FOUND;
-  };
-  mock_api.load_app_module = [](NveRuntimeHandle, NveStrSlice, uint32_t) -> int32_t { return NVE_RUNTIME_IO; };
-  mock_api.save_state_file = [](NveRuntimeHandle, NveStrSlice, uint32_t) -> int32_t { return NVE_RUNTIME_NOT_FOUND; };
-  mock_api.restore_state_file = [](NveRuntimeHandle, NveStrSlice, uint32_t) -> int32_t {
-    return NVE_RUNTIME_NOT_FOUND;
-  };
-  mock_api.clear_state_file = [](NveRuntimeHandle, NveStrSlice) -> int32_t { return NVE_RUNTIME_OK; };
-  mock_api.measure_surface = [](NveRuntimeHandle, const NveSizeConstraints*, uint32_t, NveSurfaceMeasure* out) -> int32_t {
-    ++g_mock->measures;
-    if (out != nullptr) *out = NveSurfaceMeasure{120.0f, 40.0f, 32.0f, 32.0f};
-    return NVE_RUNTIME_OK;
-  };
-  mock_api.set_intrinsic_size_invalidated_callback = [](NveRuntimeHandle, NveRuntimeIntrinsicSizeInvalidatedFn cb, void* ctx) -> int32_t {
-    if (cb != nullptr) cb(ctx);
-    return NVE_RUNTIME_OK;
-  };
-  mock_api.save_frame0_file = [](NveRuntimeHandle, NveStrSlice, uint64_t, uint64_t) -> int32_t {
-    ++g_mock->frame0_saves;
-    return NVE_RUNTIME_OK;
-  };
-  mock_api.boot_frame0_file = [](NveRuntimeHandle, NveStrSlice, uint64_t, uint64_t) -> int32_t {
-    ++g_mock->frame0_file_boots;
-    return NVE_RUNTIME_NOT_FOUND;
-  };
-  mock_api.boot_frame0_bytes = [](NveRuntimeHandle, NveBufferSlice, uint64_t, uint64_t) -> int32_t {
-    ++g_mock->frame0_bytes_boots;
-    return NVE_RUNTIME_NOT_FOUND;
-  };
-  mock_api.set_host_callbacks = [](NveRuntimeHandle, const NveHostCallbacks*) -> int32_t {
-    ++g_mock->host_cb_sets;
-    return NVE_RUNTIME_OK;
-  };
-  mock_api.complete_host_request = [](NveRuntimeHandle, uint64_t, int32_t, NveBufferSlice) -> int32_t {
-    ++g_mock->host_completes;
-    return NVE_RUNTIME_OK;
-  };
-  mock_api.push_host_event = [](NveRuntimeHandle, uint32_t, uint32_t, NveBufferSlice) -> int32_t {
-    ++g_mock->host_pushes;
-    return NVE_RUNTIME_OK;
-  };
-  mock_api.publish_host_channel = [](NveRuntimeHandle, uint32_t, uint32_t, NveBufferSlice) -> int32_t {
-    ++g_mock->host_channels;
-    return NVE_RUNTIME_OK;
-  };
-  mock_api.register_host_ops = [](NveInterfaceId, uint64_t, const void*, size_t) -> int32_t {
-    ++g_mock->direct_reg;
-    return NVE_MOD_OK;
-  };
-  mock_api.unregister_host_ops = [](NveInterfaceId, uint64_t, const void*) -> uint32_t {
-    ++g_mock->direct_unreg;
-    return 1u;
-  };
-  mock_api.get_host_ops = [](NveInterfaceId, uint64_t, size_t) -> const void* { return nullptr; };
-  mock_api.direct_async_done = [](void*, uint64_t, int32_t, const uint8_t*, size_t) {};
-  mock_api.direct_event_emit = [](void*, NveSurfaceToken, NveHostServiceId, uint32_t, uint32_t, const uint8_t*,
-                                  size_t) -> int32_t {
-    ++g_mock->direct_emits;
-    return NVE_MOD_OK;
-  };
-  mock_api.direct_surface_token = [](NveRuntimeHandle, NveSurfaceToken* out) -> int32_t {
-    if (out == nullptr) return NVE_RUNTIME_INVALID_ARG;
-    *out = NveSurfaceToken{1u, 7u};
-    return NVE_RUNTIME_OK;
-  };
-
-  {
-    auto sess = nve::host::RuntimeSession::create(&mock_api);
-    CHECK(sess.has_value());
-    if (!sess) return;
-    auto wake_cb = [](void* ctx) { ++static_cast<MockState*>(ctx)->wake_fires; };
-    CHECK(sess->set_wake_callback(wake_cb, &state) == NVE_RUNTIME_OK);
-    CHECK(state.wake_fires == 1);
-    CHECK(sess->clear_wake_callback() == NVE_RUNTIME_OK);
-    {
-      auto guard = sess->acquire_scene();
-      CHECK(guard.has_value());
-      CHECK(guard->active());
-      CHECK((*guard)->frame_id() == 3u && (*guard)->is_live(1u) && (*guard)->has_table(1u, 0u));
-      CHECK((*guard)->rect(1u)->width == 120.0f);
-
-      // Move-ctor clears moved-from guard spans so no dangling std::span remains.
-      nve::host::RuntimeSceneGuard moved(std::move(*guard));
-      CHECK(!guard->active());
-      CHECK(guard->reader().rows().empty() && guard->reader().rects().empty());
-      CHECK(moved.active() && moved->frame_id() == 3u);
-
-      // Move-assign + self-move safety.
-      nve::host::RuntimeSceneGuard assigned(std::move(moved));
-      CHECK(!moved.active() && moved.reader().rows().empty());
-      nve::host::RuntimeSceneGuard* self_ptr = &assigned;
-      assigned = std::move(*self_ptr);
-      CHECK(assigned.active() && assigned->frame_id() == 3u);
-
-      // Non-self move-assignment releases prior guard_a lock immediately and clears moved-from guard_b.
-      auto guard_b = sess->acquire_scene();
-      CHECK(guard_b.has_value() && guard_b->active());
-      const int releases_before = state.releases;
-      assigned = std::move(*guard_b);
-      CHECK(state.releases == releases_before + 1);
-      CHECK(!guard_b->active());
-      CHECK(guard_b->reader().rows().empty() && guard_b->reader().rects().empty());
-      CHECK(guard_b->raw().rows == nullptr && guard_b->raw().node_capacity == 0u);
-      CHECK(assigned.active() && assigned->frame_id() == 3u);
-
-      // Explicit release() clears raw_ and reader_ spans immediately.
-      assigned.release();
-      CHECK(!assigned.active());
-      CHECK(assigned.reader().rows().empty() && assigned.reader().rects().empty());
-      CHECK(assigned.raw().rows == nullptr && assigned.raw().node_capacity == 0u);
-    }
-    CHECK(state.acquires == 2 && state.releases == 2);
-
-    // Misaligned slab pointer MUST be rejected by SceneReader::open() with MisalignedSlab.
-    alignas(NveNodeRow) uint8_t unaligned_buf[sizeof(NveNodeRow) * 2u + 4u]{};
-    NveSceneView misaligned = state.view;
-    misaligned.rows = reinterpret_cast<const NveNodeRow*>(unaligned_buf + 1u);
-    SceneError align_err = SceneError::None;
-    CHECK(!nve::host::SceneReader::open(&misaligned, Key64{NVE_RUNTIME_SCHEMA_HASH}, &align_err)
-               .has_value());
-    CHECK(align_err == SceneError::MisalignedSlab);
-    // `moved_indices`: NULL with a count, or misaligned, is rejected the same way.
-    NveSceneView moved = state.view;
-    moved.moved_count = 2u;
-    moved.moved_indices = nullptr;
-    align_err = SceneError::None;
-    CHECK(!nve::host::SceneReader::open(&moved, Key64{NVE_RUNTIME_SCHEMA_HASH}, &align_err).has_value());
-    CHECK(align_err == SceneError::NullSlab);
-    moved.moved_indices = reinterpret_cast<const uint32_t*>(unaligned_buf + 1u);
-    align_err = SceneError::None;
-    CHECK(!nve::host::SceneReader::open(&moved, Key64{NVE_RUNTIME_SCHEMA_HASH}, &align_err).has_value());
-    CHECK(align_err == SceneError::MisalignedSlab);
-    alignas(uint32_t) const std::array<uint32_t, 2> moved_ids = {1u, 1u};
-    moved.moved_indices = moved_ids.data();
-    CHECK(nve::host::SceneReader::open(&moved, Key64{NVE_RUNTIME_SCHEMA_HASH}).has_value());
-
-    // Invoke all 9 Runtime ABI v6 wrapper methods on `RuntimeSession`.
-    NveSizeConstraints c{0.0f, 0.0f, 320.0f, 240.0f};
-    NveSurfaceMeasure m{};
-    CHECK(sess->measure_surface(c, NVE_MEASURE_FLAG_DRY_RUN, &m) == NVE_RUNTIME_OK);
-    CHECK(m.width == 120.0f && m.height == 40.0f && m.first_baseline == 32.0f && m.last_baseline == 32.0f);
-    CHECK(sess->measure_surface(c, NVE_MEASURE_FLAG_DRY_RUN, nullptr) == NVE_RUNTIME_INVALID_ARG);
-    auto intrinsic_cb = [](void* ctx) { ++static_cast<MockState*>(ctx)->intrinsic_fires; };
-    CHECK(sess->set_intrinsic_size_invalidated_callback(intrinsic_cb, &state) == NVE_RUNTIME_OK);
-    CHECK(state.intrinsic_fires == 1);
-    CHECK(sess->clear_intrinsic_size_invalidated_callback() == NVE_RUNTIME_OK);
-    CHECK(sess->save_frame0_file("/tmp/mock_frame0.nve2", 1u, 2u) == NVE_RUNTIME_OK);
-    CHECK(sess->boot_frame0_file("/tmp/mock_frame0.nve2", 1u, 2u) == NVE_RUNTIME_NOT_FOUND);
-    const std::array<uint8_t, 4> payload = {1u, 2u, 3u, 4u};
-    CHECK(sess->boot_frame0_bytes(payload, 1u, 2u) == NVE_RUNTIME_NOT_FOUND);
-    NveHostCallbacks hcb{};
-    CHECK(sess->set_host_callbacks(&hcb) == NVE_RUNTIME_OK);
-    CHECK(sess->clear_host_callbacks() == NVE_RUNTIME_OK);
-    CHECK(sess->complete_host_request(7u, 0, payload) == NVE_RUNTIME_OK);
-    CHECK(sess->push_host_event(0x1001u, 3u, payload) == NVE_RUNTIME_OK);
-    CHECK(sess->publish_host_channel(9u, 1u, payload) == NVE_RUNTIME_OK);
-    CHECK(state.measures == 1 && state.frame0_saves == 1 && state.frame0_file_boots == 1 &&
-          state.frame0_bytes_boots == 1 && state.host_cb_sets == 2 && state.host_completes == 1 &&
-          state.host_pushes == 1 && state.host_channels == 1);
-
-    // Corrupted view MUST release reader lock immediately instead of leaking!
-    state.corrupt_view = true;
-    SceneError err = SceneError::None;
-    CHECK(!sess->acquire_scene(nullptr, &err).has_value());
-    CHECK(err == SceneError::SchemaMismatch);
-    CHECK(state.acquires == 3 && state.releases == 3);
-  }
-  CHECK(state.destroys == 1);
-  g_mock = nullptr;
-}
-
 }  // namespace
 
 int main() {
@@ -869,105 +525,6 @@ int main() {
   test_scene_reader_rejects();
   test_scene_reader_paragraphs();
   test_scene_reader_commands();
-  {
-    SceneFixture fx;
-    fx.top_layer_states[1] = NVE_TOP_LAYER_STATE_HIDDEN;
-    fx.top_layer_states[2] = NVE_TOP_LAYER_STATE_HOISTED;
-    const NveOverlayItem good{
-        nve::host::make_node_id(2u, 0u),
-        40.0f,
-        50.0f,
-        240.0f,
-        120.0f,
-        static_cast<uint16_t>(NVE_OVERLAY_FLAG_MODAL | NVE_OVERLAY_FLAG_BACKDROP_SCRIM |
-                              NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE),
-        NVE_OVERLAY_LAYER_MODAL,
-        0u,
-        0x8C2A170Fu,  // rgba(15, 23, 42, 140) little-endian RGBA8888
-    };
-    NveSceneView v = fx.view();
-    v.overlay_count = 1u;
-    v.overlays = &good;
-    SceneError err = SceneError::NullView;
-    const auto scene = SceneReader::open(&v, kSchema, &err);
-    CHECK(scene.has_value() && err == SceneError::None);
-    if (scene) {
-      CHECK(scene->overlays().size() == 1u);
-      const NveOverlayItem* found = scene->find_overlay(good.node_id);
-      CHECK(found != nullptr && found->x == 40.0f && found->width == 240.0f);
-      CHECK(found != nullptr && found->backdrop_color == 0x8C2A170Fu);
-      CHECK(found != nullptr && SceneReader::is_modal(*found) && SceneReader::close_on_escape(*found));
-      CHECK(scene->find_overlay(0xDEADu) == nullptr);
-      CHECK(scene->top_layer_state(good.node_id) == NVE_TOP_LAYER_STATE_HOISTED);
-      CHECK(scene->top_layer_state(nve::host::make_node_id(1u, 0u)) == NVE_TOP_LAYER_STATE_HIDDEN);
-      CHECK(scene->top_layer_state(nve::host::make_node_id(0u, 0u)) == NVE_TOP_LAYER_STATE_NONE);
-      CHECK(scene->top_layer_state(nve::host::make_node_id(2u, 9u)) == NVE_TOP_LAYER_STATE_NONE);  // stale gen
-      CHECK(scene->top_layer_state(nve::host::make_node_id(99u, 0u)) == NVE_TOP_LAYER_STATE_NONE);
-    }
-    // `top_layer_states`: NULL slab, out-of-range state, overlay item not hoisted.
-    {
-      NveSceneView bv = v;
-      bv.top_layer_states = nullptr;
-      CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::NullSlab);
-    }
-    {
-      SceneFixture bad_fx = fx;
-      bad_fx.top_layer_states[0] = NVE_TOP_LAYER_STATE_HIDDEN + 1u;
-      NveSceneView bv = bad_fx.view();
-      CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidTopLayerState);
-      bad_fx.top_layer_states[0] = NVE_TOP_LAYER_STATE_NONE;
-      bad_fx.top_layer_states[2] = NVE_TOP_LAYER_STATE_HIDDEN;
-      bv = bad_fx.view();
-      bv.overlay_count = 1u;
-      bv.overlays = &good;
-      CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidTopLayerState);
-    }
-    // NULL / misaligned / dead node / wrong gen / NaN / negative extent / bad layer / bad flags / bad pad
-    {
-      NveSceneView bv = v;
-      bv.overlays = nullptr;
-      CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::NullSlab);
-    }
-    {
-      alignas(NveOverlayItem) uint8_t buf[sizeof(NveOverlayItem) + 4u]{};
-      NveSceneView bv = v;
-      bv.overlays = reinterpret_cast<const NveOverlayItem*>(buf + 1u);
-      CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::MisalignedSlab);
-    }
-    const auto reject_item = [&](NveOverlayItem bad) {
-      NveSceneView bv = v;
-      bv.overlays = &bad;
-      CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidOverlay);
-    };
-    NveOverlayItem bad = good;
-    bad.node_id = 0u;
-    reject_item(bad);
-    bad = good;
-    bad.node_id = nve::host::make_node_id(3u, 0u);  // dead slot
-    reject_item(bad);
-    bad = good;
-    bad.node_id = nve::host::make_node_id(2u, 4u);  // wrong gen
-    reject_item(bad);
-    bad = good;
-    bad.x = NAN;
-    reject_item(bad);
-    bad = good;
-    bad.width = -1.0f;
-    reject_item(bad);
-    bad = good;
-    bad.layer = NVE_OVERLAY_LAYER_MAX + 1u;
-    reject_item(bad);
-    bad = good;
-    bad.flags = 0x80u;
-    reject_item(bad);
-    bad = good;
-    bad.flags = static_cast<uint16_t>(NVE_OVERLAY_FLAG_MASK + 1u);  // first unknown bit
-    reject_item(bad);
-    bad = good;
-    bad._pad = 1u;
-    reject_item(bad);
-  }
-  test_scene_reader_and_session_mock();
   if (g_failures != 0) {
     fprintf(stderr, "nve_host_table_scene_test: %d failure(s)\n", g_failures);
     return 1;

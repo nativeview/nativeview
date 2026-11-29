@@ -47,12 +47,12 @@ if(NVE_HOST_CXX_BUILD_TESTS)
   add_executable(nve_host_c11_test tests/test_c11.c)
   set_target_properties(nve_host_c11_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
-  foreach(_suite xxh64 bin_codec wire_codec table_scene generated resource_users draw_list)
+  foreach(_suite xxh64 bin_codec wire_codec table_scene session_mock top_layer_policy generated resource_users draw_list)
     add_executable(nve_host_${_suite}_test tests/test_${_suite}.cpp)
     set_target_properties(nve_host_${_suite}_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   endforeach()
 
-  foreach(_test c11 xxh64 bin_codec wire_codec table_scene generated resource_users draw_list)
+  foreach(_test c11 xxh64 bin_codec wire_codec table_scene session_mock top_layer_policy generated resource_users draw_list)
     target_link_libraries(nve_host_${_test}_test PRIVATE nve_host_cxx)
     target_compile_options(nve_host_${_test}_test PRIVATE ${_nve_host_warnings} ${_nve_host_cxx_flags} ${_nve_host_sanitize})
     target_link_options(nve_host_${_test}_test PRIVATE ${_nve_host_sanitize})
@@ -99,7 +99,7 @@ if(NVE_HOST_CXX_BUILD_TESTS)
 
   if(NVE_HOST_CXX_WITH_RUNTIME)
     include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NveRuntime.cmake")
-    foreach(_suite runtime_session runtime_hooks runtime_scene_builder retained_tree retained_tree_contents scene_text_slab)
+    foreach(_suite runtime_session runtime_hooks runtime_scene_builder retained_tree retained_tree_contents retained_tree_top_layer scene_text_slab)
       set(_target nve_host_${_suite}_test)
       add_executable(${_target} tests/test_${_suite}.cpp)
       set_target_properties(${_target} PROPERTIES
