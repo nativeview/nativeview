@@ -5,6 +5,7 @@
 #include "NveAndroidSurface.hpp"
 
 #include <nve/host/bin_codec.hpp>
+#include <nve/host/jni.hpp>
 #include <nve/host/utf16.hpp>
 #include <nve/host/value_tree.hpp>
 
@@ -77,37 +78,11 @@ bool decode_nvev(const uint8_t* data, size_t len, uint32_t default_surface_id,
   return true;
 }
 
-/// Detaches a runtime thread this library attached, when that thread exits.
-struct ThreadAttachment {
-  JavaVM* jvm = nullptr;
-  ~ThreadAttachment() {
-    if (jvm != nullptr) (void)jvm->DetachCurrentThread();
-  }
-};
-
-/// JNI env of the current thread. A runtime thread (wake, measurement) is attached ONCE, as a
-/// daemon (it never keeps the JVM alive), and detached when it exits — not attached / detached
-/// per callback at frame rate.
-JNIEnv* thread_env(JavaVM* jvm) {
-  JNIEnv* env = nullptr;
-  const jint rc = jvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
-  if (rc == JNI_OK) return env;
-  if (rc != JNI_EDETACHED) return nullptr;
-  thread_local ThreadAttachment attachment;
-#if defined(__ANDROID__)
-  if (jvm->AttachCurrentThreadAsDaemon(&env, nullptr) != JNI_OK) return nullptr;
-#else
-  if (jvm->AttachCurrentThreadAsDaemon(reinterpret_cast<void**>(&env), nullptr) != JNI_OK) return nullptr;
-#endif
-  attachment.jvm = jvm;
-  return env;
-}
-
 /// Calls `callback(env)` on the current thread inside a bounded local reference frame (defense in
 /// depth for daemon threads that never return to Java). Any Java exception is logged and cleared.
 template <class Fn>
 void with_env(JavaVM* jvm, Fn&& callback) {
-  JNIEnv* env = thread_env(jvm);
+  JNIEnv* env = nve::host::jni::thread_env(jvm);
   if (env == nullptr) return;
   if (env->PushLocalFrame(16) != JNI_OK) {
     clear_exception(env);

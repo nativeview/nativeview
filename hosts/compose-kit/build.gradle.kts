@@ -10,7 +10,11 @@ android {
 
     defaultConfig {
         minSdk = 24
-        consumerProguardFiles("consumer-rules.pro")
+        consumerProguardFiles(
+            "consumer-rules.pro",
+            // The Android Linking leaf's own JNI keep rules (natives + `GetStaticMethodID` callbacks).
+            rootProject.projectDir.resolve("../../packages/modules/linking/android/consumer-rules.pro"),
+        )
     }
 
     compileOptions {

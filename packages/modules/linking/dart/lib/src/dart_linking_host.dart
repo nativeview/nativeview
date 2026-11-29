@@ -236,31 +236,31 @@ final class DartLinkingHost extends HybridLinkingHost {
   @override
   String? takePendingUrl(NveSurfaceToken surface) => _pending.take(surface.surfaceId);
 
-  /// Queues an incoming deep link for [target] (default: broadcast), then wakes it.
+  /// Queues an incoming deep link for [target]'s surface (default: broadcast), then wakes every
+  /// surface (routing lives in the queue; a surface without matching entries drains nothing).
   /// Returns `ModStatus.invalidArg` (nothing queued) for a URL the contract rejects.
   int handleIncomingUrl(String url, {NveSurfaceToken? target}) {
-    final dest = target ?? nveSurfaceToken();
-    if (!_pending.enqueue(url, dest.surfaceId)) return ModStatus.invalidArg.code;
-    return _wake(dest);
+    if (!_pending.enqueue(url, target?.surfaceId ?? 0)) return ModStatus.invalidArg.code;
+    return _wake();
   }
 
   /// Replays a launch deep link (e.g. Flutter's cold-start route): queued unless the identical
   /// entry is still undrained, so a re-attached runtime never sees it twice.
   int deliverLaunchUrl(String url, {NveSurfaceToken? target}) {
-    final dest = target ?? nveSurfaceToken();
-    if (!_pending.enqueueLaunch(url, dest.surfaceId)) return ModStatus.invalidArg.code;
-    return _wake(dest);
+    if (!_pending.enqueueLaunch(url, target?.surfaceId ?? 0)) return ModStatus.invalidArg.code;
+    return _wake();
   }
 
   /// Drops a destroyed surface's targeted deep links.
   void discardSurface(int surfaceId) => _pending.discard(surfaceId);
 
-  int _wake(NveSurfaceToken target) {
+  int _wake() {
+    final broadcast = nveSurfaceToken();
     final hook = eventEmitter;
-    if (hook != null) return hook(target);
+    if (hook != null) return hook(broadcast);
     final sink = _eventSink;
     if (sink == null || sink.emitFn == ffi.nullptr) return ModStatus.ok.code;
-    return emitLinkingUrlReceived(sink, target, const LinkingUrlReceivedEvent());
+    return emitLinkingUrlReceived(sink, broadcast, const LinkingUrlReceivedEvent());
   }
 
   /// Alias of [handleIncomingUrl] matching Flutter deep-link callback naming (`onUrlOpened`).

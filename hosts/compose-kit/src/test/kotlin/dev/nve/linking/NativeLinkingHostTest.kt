@@ -33,14 +33,14 @@ class NativeLinkingHostTest {
 
     @Test
     fun launchUrlReplaysEveryFreshRuntimeExceptRecentsRelaunches() {
-        assertEquals("nve://launch?a=1", NativeLinkingHost.launchUrl(view("nve://launch?a=1")))
+        assertEquals("nve://launch?a=1", ActivityLinking.launchUrl(view("nve://launch?a=1")))
         // Recreation (rotation, dark mode, process death) carries no special marker: replayed.
         val recreated = view("nve://launch").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        assertEquals("nve://launch", NativeLinkingHost.launchUrl(recreated))
+        assertEquals("nve://launch", ActivityLinking.launchUrl(recreated))
         // Recents relaunches the stale original intent: never replayed.
-        assertNull(NativeLinkingHost.launchUrl(view("nve://launch").addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)))
-        assertNull(NativeLinkingHost.launchUrl(Intent(Intent.ACTION_MAIN)))
-        assertNull(NativeLinkingHost.launchUrl(null))
+        assertNull(ActivityLinking.launchUrl(view("nve://launch").addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)))
+        assertNull(ActivityLinking.launchUrl(Intent(Intent.ACTION_MAIN)))
+        assertNull(ActivityLinking.launchUrl(null))
     }
 
     @Test

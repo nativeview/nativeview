@@ -1,6 +1,7 @@
 package dev.nve.compose
 
 import android.content.Intent
+import dev.nve.linking.ActivityLinking
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
@@ -27,6 +28,7 @@ import java.util.concurrent.Executor
 open class NveHostActivity : ComponentActivity() {
     private var controller: NveSurfaceController? = null
     private var directHosts: NveAndroidDirectHosts.ActivityLease? = null
+    private var linking: ActivityLinking? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,8 +40,12 @@ open class NveHostActivity : ComponentActivity() {
         val metrics = resources.displayMetrics
         val density = if (metrics.density > 0f) metrics.density else 1f
         val main = Handler(Looper.getMainLooper())
-        val host = NativeRuntimeHost(1, metrics.widthPixels / density, metrics.heightPixels / density, density, Executor { main.post(it) })
-        directHosts = NveAndroidDirectHosts.acquireForActivity(this, intent)
+        directHosts = NveAndroidDirectHosts.acquireForActivity(this)
+        // Registers Linking and replays this Activity's deep link into its fresh runtime, targeted
+        // at the Activity's own (recreation-stable) surface id.
+        val l = ActivityLinking.onCreate(this, savedInstanceState, intent)
+        linking = l
+        val host = NativeRuntimeHost(l.surfaceId(), metrics.widthPixels / density, metrics.heightPixels / density, density, Executor { main.post(it) })
         val c = NveSurfaceController(host)
         controller = c
         c.start(
@@ -61,7 +67,12 @@ open class NveHostActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        directHosts?.onNewIntent(intent)
+        linking?.onNewIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        linking?.onSaveInstanceState(outState)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -74,6 +85,8 @@ open class NveHostActivity : ComponentActivity() {
         // `directHosts?.close()` unregisters host ops (preventing `unregister_and_wait` deadlock).
         controller?.close()
         controller = null
+        linking?.onDestroy(isChangingConfigurations)
+        linking = null
         directHosts?.close()
         directHosts = null
         super.onDestroy()

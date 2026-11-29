@@ -10,6 +10,20 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Linking `canOpenUrl` (API 30+ package visibility): browsable http(s) handlers. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="http" />
+        </intent>
+    </queries>
+
     <application
         android:label="NVE Android"
         android:extractNativeLibs="true"

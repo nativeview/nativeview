@@ -26,19 +26,21 @@ class IncomingUrls {
     sink_ = sink;
   }
 
-  /// Enqueues `url` for `target` (`surface_id == 0` = broadcast), then wakes `target`.
+  /// Enqueues `url` for `target.surface_id` (`0` = broadcast), then wakes every surface.
   /// Returns `NVE_MOD_INVALID_ARG` for a URL the contract rejects (nothing is queued).
+  ///
+  /// Routing is by surface id in the queue; the payload-free wake-up is broadcast, because hosts
+  /// rarely know the live surface's reload generation (a `{id, 0}` token would be dropped as
+  /// stale) and a surface without matching entries simply drains nothing.
   int32_t deliver(std::string_view url, NveSurfaceToken target = NveSurfaceToken{0u, 0u}) noexcept {
-    const NveSurfaceToken canon = nve::host::canonicalize_surface_token(target);
-    if (!queue_.try_enqueue(url, canon.surface_id)) return NVE_MOD_INVALID_ARG;
-    return wake(canon);
+    if (!queue_.try_enqueue(url, target.surface_id)) return NVE_MOD_INVALID_ARG;
+    return wake();
   }
 
   /// Launch-URL replay after a host restarts its runtime: queued unless already pending.
   int32_t deliver_launch(std::string_view url, NveSurfaceToken target = NveSurfaceToken{0u, 0u}) noexcept {
-    const NveSurfaceToken canon = nve::host::canonicalize_surface_token(target);
-    if (!queue_.try_enqueue_launch(url, canon.surface_id)) return NVE_MOD_INVALID_ARG;
-    return wake(canon);
+    if (!queue_.try_enqueue_launch(url, target.surface_id)) return NVE_MOD_INVALID_ARG;
+    return wake();
   }
 
   [[nodiscard]] std::optional<std::string> take(NveSurfaceToken surface) noexcept {
@@ -51,14 +53,14 @@ class IncomingUrls {
   void clear() noexcept { queue_.clear(); }
 
  private:
-  int32_t wake(NveSurfaceToken target) noexcept {
+  int32_t wake() noexcept {
     NveDirectEventSink sink{nullptr, nullptr};
     {
       std::lock_guard<std::mutex> lock(mu_);
       sink = sink_;
     }
     if (sink.emit_fn == nullptr) return NVE_MOD_OK;  // Drained on the next bind / mount.
-    return nve::hybrid::LinkingHostRegistration::pushUrlReceived(sink, target);
+    return nve::hybrid::LinkingHostRegistration::pushUrlReceived(sink, NveSurfaceToken{0u, 0u});
   }
 
   std::mutex mu_;

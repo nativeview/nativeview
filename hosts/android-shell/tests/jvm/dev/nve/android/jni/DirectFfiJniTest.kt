@@ -143,8 +143,8 @@ fun main(args: Array<String>) {
     val fsReg = FilesystemHostBridge.register(regFn, fsImpl, unregFn, wireFn)
     val secReg = SecureStoreHostBridge.register(regFn, secImpl, unregFn, wireFn)
     require(LinkingNative.acquire(lnkOpener) == 0, "LinkingNative.acquire failed")
-    require(LinkingNative.deliverLaunch("nve://launch/home") == 0, "deliverLaunch failed")
-    require(LinkingNative.deliver("not a url") == WireCodec.ModStatus.INVALID_ARG.code, "invalid URL must be rejected")
+    require(LinkingNative.deliverLaunch(11, "nve://launch/home") == 0, "deliverLaunch failed")
+    require(LinkingNative.deliver(11, "not a url") == WireCodec.ModStatus.INVALID_ARG.code, "invalid URL must be rejected")
     val sysReg = SystemEnvHostBridge.register(regFn, sysImpl, unregFn, wireFn)
     val hapReg = HapticsHostBridge.register(regFn, hapImpl, unregFn, wireFn)
 
@@ -206,7 +206,7 @@ fun main(args: Array<String>) {
 
             // 2. Deliver a deep link (queue, then payload-free `url_received`) and push retained
             //    `theme_changed` + `locale_changed` via generated bridges.
-            val deliverRc = LinkingNative.deliver("nve://android/route?a=1")
+            val deliverRc = LinkingNative.deliver(11, "nve://android/route?a=1")
             require(deliverRc >= 0, "LinkingNative.deliver failed: $deliverRc")
             val retainedTheme = RawThemeSnapshot(
                 colorScheme = RawColorScheme.Dark,
@@ -242,7 +242,7 @@ fun main(args: Array<String>) {
             // Stress 128 JNI deliveries under `-Xcheck:jni` (0 local-ref leaks); the 16-entry
             // queue keeps the newest and one drain routes the tail.
             for (iter in 0 until 128) {
-                require(LinkingNative.deliver("nve://stress/$iter") >= 0, "stress deliver failed at $iter")
+                require(LinkingNative.deliver(11, "nve://stress/$iter") >= 0, "stress deliver failed at $iter")
             }
             surface.render()
             require(lastLabel.contains("url=nve://stress/127"), "stress tail missing: $lastLabel")
@@ -265,18 +265,26 @@ fun main(args: Array<String>) {
         // (a) Rotation after the first runtime drained the launch URL: the fresh runtime gets it again.
         LinkingNative.release(true)
         require(LinkingNative.acquire(lnkOpener) == 0, "re-acquire failed")
-        require(LinkingNative.deliverLaunch("nve://launch/home") == 0, "replay failed")
+        require(LinkingNative.deliverLaunch(12, "nve://launch/home") == 0, "replay failed")
         val afterRotation = freshRuntimeLabel()
         require(afterRotation.contains("launch_n=1 launch=nve://launch/home "), "recreated runtime lost the URL: $afterRotation")
         // (b) Rotation before any runtime drained it: the replay is idempotent (delivered once).
-        require(LinkingNative.deliverLaunch("nve://launch/early") == 0, "deliverLaunch failed")
+        require(LinkingNative.deliverLaunch(12, "nve://launch/early") == 0, "deliverLaunch failed")
         LinkingNative.release(true)
         require(LinkingNative.acquire(lnkOpener) == 0, "re-acquire failed")
-        require(LinkingNative.deliverLaunch("nve://launch/early") == 0, "replay failed")
+        require(LinkingNative.deliverLaunch(12, "nve://launch/early") == 0, "replay failed")
         val undrained = freshRuntimeLabel()
         require(undrained.contains("launch_n=1 launch=nve://launch/early "), "undrained replay duplicated or lost: $undrained")
+        // (b2) Targeting: a link for another surface (99) never reaches surface 12, and a finished
+        //      Activity's undrained links are discarded with its surface.
+        require(LinkingNative.deliver(99, "nve://other-activity") == 0, "deliver failed")
+        require(freshRuntimeLabel().contains("launch_n=0 launch= "), "surface 12 drained surface 99's link")
+        require(LinkingNative.deliver(12, "nve://dead") == 0, "deliver failed")
+        LinkingNative.discardSurface(12)
+        LinkingNative.discardSurface(99)
+        require(freshRuntimeLabel().contains("launch_n=0 launch= "), "discarded surface still delivered")
         // (c) The task ended (not a configuration change): stale undrained links are cleared.
-        require(LinkingNative.deliver("nve://stale") == 0, "deliver failed")
+        require(LinkingNative.deliver(12, "nve://stale") == 0, "deliver failed")
         LinkingNative.release(false)
         require(LinkingNative.acquire(lnkOpener) == 0, "re-acquire failed")
         val afterExit = freshRuntimeLabel()

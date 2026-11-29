@@ -4,6 +4,23 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Mobile Navigation Slice 5 — Round-2 Review Fixes (1 P1 / 6 P2): Android Lifecycle, R8, Broadcast Wake-ups
+
+- **P1 R8:** the linking leaf ships `packages/modules/linking/android/consumer-rules.pro`, which keeps `LinkingNative`'s natives and the `GetStaticMethodID` callbacks. compose-kit consumes it. The `nve-arch-invariants` test `linking_android_packaging` diffs the rules against the `JNIEXPORT` symbols and `GetStaticMethodID` names in `NveLinkingAndroid.cpp`. An R8 minify build was not added: compose-kit is a library, so consumer rules only take effect in an app module.
+- **P2.1 / P2.2 / P2.5:** the new `ActivityLinking` (used by `NveMainActivity` and `NveHostActivity`) gives each Activity:
+  - a unique surface id that survives recreation and process death;
+  - targeted `deliver` / launch replay;
+  - persistence of the latest delivered link, replayed instead of the original intent after process death;
+  - `discard_surface` when the Activity finishes.
+
+  Its injectable `Backend` seam drives the Robolectric `ActivityLinkingLifecycleTest`: rotation, `onNewIntent`, process-death restore, finish, unique ids and Recents.
+- **P2.3:** both Android manifests declare browsable `http`/`https` `<queries>`; `nve-arch-invariants` guards them.
+- **P2.4:** a shared `nve::host::jni::thread_env` (attach once as a daemon, detach at thread exit, `nullptr` on `JNI_EVERSION`) now serves android-shell and the linking leaf.
+- **P2.6:** the linking `Package.swift` fails with the `nve codegen abi` command when generated files are missing.
+- **Found while testing:** a targeted `url_received` built as `{surface_id, 0}` was dropped as stale (wrong reload generation) on Android and iOS. The wake-up is now always broadcast across C++/Swift/Dart, and routing stays in the queue. Android desktop JNI CTest proves targeting and discard end-to-end.
+- **`nve-cli` codegen test:** the hard-coded file count (93, broken by new generated files) is replaced by the registry. `abi_generated_files()` is the single list `run_codegen_abi` writes. The test asserts that the written set equals the registry (no skips, no duplicate paths), checks 7 host bindings per direct spec, and checks the named linking vectors.
+- **Notes:** the README wording on Rust surfaces is corrected (an opt-in host-only surface backend, not a trait split), and Studio logs the first `take_pending_url` error.
+
 ## Tier-2 Slice 1 — Round-2 Review Fixes (2 P1 / 6 P2)
 
 - **Passwords never leak (N-P1-1)**: one `nve_tables::tables::is_password_input` rule (`secure` **or** `InputKind::Password`) now drives AccName embedded values, role resolution, AccessKit value masking (`node_build.rs`) and Skia caret/paint masking (`is_secure_node`, same bug class: `type="password"` with `secure` cleared painted plaintext). Tests cover nested, direct `aria-labelledby` and labelled-container password fields.

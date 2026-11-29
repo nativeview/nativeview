@@ -451,12 +451,12 @@ class AndroidDirectOsHostsTest {
     fun activityLeaseSurvivesOverlappingActivityRecreation() {
         val c1 = Robolectric.buildActivity(ComponentActivity::class.java).create()
         val c2 = Robolectric.buildActivity(ComponentActivity::class.java).create()
-        val lease1 = NveAndroidDirectHosts.acquireForActivity(c1.get(), Intent(Intent.ACTION_VIEW, Uri.parse("nve://first")))
-        val lease2 = NveAndroidDirectHosts.acquireForActivity(c2.get(), Intent(Intent.ACTION_VIEW, Uri.parse("nve://second")))
+        val lease1 = NveAndroidDirectHosts.acquireForActivity(c1.get())
+        val lease2 = NveAndroidDirectHosts.acquireForActivity(c2.get())
         assertTrue("overlapping recreation must reuse registered host container", lease1.hosts === lease2.hosts)
         lease1.close()
         // Releasing the outgoing Activity must leave the shared container registered for the new one.
-        assertTrue(lease2.hosts === NveAndroidDirectHosts.acquireForActivity(c2.get(), null).hosts)
+        assertTrue(lease2.hosts === NveAndroidDirectHosts.acquireForActivity(c2.get()).hosts)
         lease2.close()
         c1.destroy()
         c2.destroy()

@@ -59,23 +59,23 @@ void main() {
     expect(q.length, 0);
   });
 
-  test('DartLinkingHost enqueues before emitting a payload-free, surface-targeted wake-up', () {
+  test('DartLinkingHost enqueues before emitting a payload-free, broadcast wake-up', () {
     late final DartLinkingHost host;
     final drained = <String?>[];
     final targets = <int>[];
+    final s3 = nveSurfaceToken(surfaceId: 3, reloadGen: 1);
     host = DartLinkingHost(eventEmitter: (target) {
       targets.add(target.surfaceId);
-      drained.add(host.takePendingUrl(target));
+      drained.add(host.takePendingUrl(s3)); // The woken surface 3 drains its own entries.
       return ModStatus.ok.code;
     });
-    final s3 = nveSurfaceToken(surfaceId: 3, reloadGen: 1);
     expect(host.handleIncomingUrl(' nve://inside-sink\n', target: s3), ModStatus.ok.code);
     expect(drained, ['nve://inside-sink']);
-    expect(targets, [3]);
+    expect(targets, [0]);
 
     // Rejected input neither queues nor wakes.
     expect(host.onUrlOpened('not a url'), ModStatus.invalidArg.code);
-    expect(targets, [3]);
+    expect(targets, [0]);
 
     // Launch replay is idempotent while undrained; a destroyed surface's entries are dropped.
     host.eventEmitter = (_) => ModStatus.ok.code;
@@ -160,7 +160,8 @@ void main() {
         expect(flags, 0);
         // Payload-free wake-up: the URL is already queued, so draining inside the sink sees it.
         expect(len, 0);
-        emitted.add((target.surfaceId, target.reloadGen, host.takePendingUrl(target) ?? ''));
+        // Broadcast wake-up; surface 4 (reload generation 2) drains its own and broadcast entries.
+        emitted.add((target.surfaceId, target.reloadGen, host.takePendingUrl(nveSurfaceToken(surfaceId: 4, reloadGen: 2)) ?? ''));
         return ModStatus.ok.code;
       },
       exceptionalReturn: -8,
@@ -177,7 +178,7 @@ void main() {
       expect(host.onUrlOpened('nve://app/\uD800'), ModStatus.invalidArg.code);
       expect(host.onUrlOpened('nve://app/first'), ModStatus.ok.code);
       expect(host.onUrlOpened('nve://app/second', target: nveSurfaceToken(surfaceId: 4, reloadGen: 2)), ModStatus.ok.code);
-      expect(emitted, [(0, 0, 'nve://app/first'), (4, 2, 'nve://app/second')]);
+      expect(emitted, [(0, 0, 'nve://app/first'), (0, 0, 'nve://app/second')]);
 
       // Verify C-ABI thunks directly.
       final ops = reg.opsPointer.ref;

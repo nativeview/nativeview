@@ -11,7 +11,8 @@
 //!   entry is claimed exactly once, by whichever surface drains first. `enqueue_launch` (launch
 //!   intent replay after a host recreates its runtime) is a no-op while an identical entry is
 //!   still pending. `discard_surface` drops a destroyed surface's targeted entries.
-//! - **Delivery**: hosts enqueue *before* emitting the payload-free `url_received` wake-up.
+//! - **Delivery**: hosts enqueue *before* emitting the payload-free `url_received` wake-up, which
+//!   is broadcast: routing lives in the queue, and a surface without matching entries drains nothing.
 
 use std::collections::VecDeque;
 

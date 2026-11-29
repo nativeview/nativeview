@@ -61,8 +61,9 @@ pub fn decode_linking_event(push: &HostPushEvent) -> Result<Option<LinkingEvent>
 /// Direct typed in-process backend for external URL launching and deep links.
 ///
 /// Rust leaves are single-surface: they enqueue broadcast entries only, so
-/// [`Self::take_pending_url`] needs no surface token (the generated Rust backend trait is shared
-/// with the forwarding Direct/Wire clients and carries none).
+/// [`Self::take_pending_url`] needs no surface token. The generated thunk receives the caller's
+/// surface and drops it; an opt-in host-only surface backend would add it without touching the
+/// forwarding Direct/Wire clients.
 pub trait LinkingBackend: Send + Sync {
     fn open_url(&self, url: &str) -> Result<(), ServiceError>;
     fn can_open_url(&self, url: &str) -> Result<bool, ServiceError>;

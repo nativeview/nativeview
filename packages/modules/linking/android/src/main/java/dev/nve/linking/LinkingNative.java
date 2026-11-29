@@ -11,9 +11,9 @@ import java.nio.charset.StandardCharsets;
  * {@link Opener} the C++ {@code openUrl} / {@code canOpenUrl} ops call back into.
  * {@link NativeLinkingHost} binds it to Android {@code Intent}s; tests bind a plain JVM opener.
  *
- * <p>Incoming deep links are broadcast (Android delivers them per task, not per surface): each is
- * queued, then a payload-free {@code url_received} wakes the runtime, which drains
- * {@code take_pending_url()}.
+ * <p>Incoming deep links are addressed to the receiving Activity's surface id ({@code getIntent()}
+ * and {@code onNewIntent} are per Activity instance), or {@code 0} = broadcast: each is queued, then
+ * a payload-free {@code url_received} wakes that surface, which drains {@code take_pending_url()}.
  */
 public final class LinkingNative {
     /** Outgoing URL handler for already contract-validated URLs (called from any thread). */
@@ -63,17 +63,23 @@ public final class LinkingNative {
         }
     }
 
-    /** Queues an incoming deep link (broadcast), then wakes the runtime. */
-    public static int deliver(String url) {
-        return nativeDeliver(url.getBytes(StandardCharsets.UTF_8), false);
+    /** Queues an incoming deep link for {@code surfaceId} ({@code 0} = broadcast), then wakes it. */
+    public static int deliver(int surfaceId, String url) {
+        return nativeDeliver(surfaceId, url.getBytes(StandardCharsets.UTF_8), false);
     }
 
     /**
-     * Replays a launch deep link into a freshly started runtime: queued (and the runtime woken)
-     * unless the identical entry is still undrained, so a recreation never duplicates it.
+     * Replays a launch deep link into {@code surfaceId}'s freshly started runtime: queued (and the
+     * surface woken) unless the identical entry is still undrained, so a recreation never
+     * duplicates it.
      */
-    public static int deliverLaunch(String url) {
-        return nativeDeliver(url.getBytes(StandardCharsets.UTF_8), true);
+    public static int deliverLaunch(int surfaceId, String url) {
+        return nativeDeliver(surfaceId, url.getBytes(StandardCharsets.UTF_8), true);
+    }
+
+    /** Drops the undrained deep links targeted at a finished Activity's surface. */
+    public static void discardSurface(int surfaceId) {
+        nativeDiscardSurface(surfaceId);
     }
 
     static int openUrlFromNative(byte[] url) {
@@ -92,5 +98,7 @@ public final class LinkingNative {
 
     private static native void nativeClear();
 
-    private static native int nativeDeliver(byte[] utf8, boolean launch);
+    private static native int nativeDeliver(int surfaceId, byte[] utf8, boolean launch);
+
+    private static native void nativeDiscardSurface(int surfaceId);
 }

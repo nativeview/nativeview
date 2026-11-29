@@ -223,9 +223,18 @@ pub fn take_pending_url(
 /// `url_received` wake-up: the queue is the single source of truth, so coalesced wake-ups and
 /// links queued while unbound or unmounted route exactly once.
 pub fn drain_pending_urls(host: Option<&DirectHostHandle>, slots: Option<&ServiceSlots>) -> Vec<String> {
-    std::iter::from_fn(|| take_pending_url(host, slots).ok().flatten())
-        .take(MAX_PENDING_URLS)
-        .collect()
+    let mut urls = Vec::new();
+    while urls.len() < MAX_PENDING_URLS {
+        match take_pending_url(host, slots) {
+            Ok(Some(url)) => urls.push(url),
+            Ok(None) | Err(ServiceError::Unsupported) => break,
+            Err(e) => {
+                eprintln!("[nve-studio-workspace] Warning: take_pending_url failed: {e}");
+                break;
+            }
+        }
+    }
+    urls
 }
 
 #[inline]

@@ -21,8 +21,7 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import dev.nve.host.AndroidKeys;
-import dev.nve.linking.LinkingNative;
-import dev.nve.linking.NativeLinkingHost;
+import dev.nve.linking.ActivityLinking;
 import dev.nve.host.RuntimeSurface;
 import dev.nve.host.generated.NveAbi;
 import dev.nve.host.generated.NveRuntimeAbi;
@@ -48,7 +47,7 @@ public final class NveMainActivity extends Activity {
     private RuntimeSurface surface;
     private NveSceneRenderer renderer;
     private NveWindowInsetsBridge insetsBridge;
-    private boolean linkingHostRegistered;
+    private ActivityLinking linking;
     private float density = 1f;
     private float lastDensity;
     private int lastWidthPx;
@@ -71,9 +70,13 @@ public final class NveMainActivity extends Activity {
         root.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
 
-        linkingHostRegistered = NativeLinkingHost.acquire(this) >= 0;
+        // Registers Linking and replays this Activity's deep link (not a pairing intent) into the
+        // fresh runtime, targeted at its own surface id.
+        final Intent launchIntent = getIntent();
+        final String[] pair = pairTarget(launchIntent);
+        linking = ActivityLinking.onCreate(this, savedInstanceState, pair == null ? launchIntent : null);
 
-        surface = new RuntimeSurface(1, metrics.widthPixels / density, metrics.heightPixels / density, density, main::post);
+        surface = new RuntimeSurface(linking.surfaceId(), metrics.widthPixels / density, metrics.heightPixels / density, density, main::post);
         renderer = new NveSceneRenderer(this, root, density);
         surface.setFrameConsumer(renderer);
         surface.setTextMeasurer(new NveTextMeasurer());
@@ -82,12 +85,6 @@ public final class NveMainActivity extends Activity {
         });
         insetsBridge.attach();
 
-        final Intent launchIntent = getIntent();
-        final String[] pair = pairTarget(launchIntent);
-        if (pair == null) {
-            // Fresh runtime: replay the launch deep link (idempotent while still undrained).
-            NativeLinkingHost.deliverLaunchIntent(launchIntent);
-        }
         final int status;
         final String what;
         if (pair != null) {
@@ -209,7 +206,13 @@ public final class NveMainActivity extends Activity {
             surface.render();
             return;
         }
-        NativeLinkingHost.deliverIntent(intent);
+        linking.onNewIntent(intent);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        linking.onSaveInstanceState(outState);
     }
 
     @Override
@@ -264,10 +267,10 @@ public final class NveMainActivity extends Activity {
             surface.close();
             surface = null;
         }
-        if (linkingHostRegistered) {
+        if (linking != null) {
             // A configuration change keeps undrained deep links for the recreated runtime.
-            LinkingNative.release(isChangingConfigurations());
-            linkingHostRegistered = false;
+            linking.onDestroy(isChangingConfigurations());
+            linking = null;
         }
         main.removeCallbacksAndMessages(null);
         super.onDestroy();

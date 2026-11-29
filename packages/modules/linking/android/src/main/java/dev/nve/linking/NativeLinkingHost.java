@@ -11,9 +11,8 @@ import android.os.Build;
 import dev.nve.host.WireCodec;
 
 /**
- * The one Android Linking leaf, shared by {@code hosts/android-shell} and {@code hosts/compose-kit}:
- * binds {@link LinkingNative} (the C++ contract queue + host ops) to {@code Intent.ACTION_VIEW} /
- * {@code PackageManager}, and owns the launch-intent replay policy.
+ * Binds {@link LinkingNative} (the C++ contract queue + host ops) to {@code Intent.ACTION_VIEW} /
+ * {@code PackageManager}. Hosts drive it per Activity through {@link ActivityLinking}.
  */
 public final class NativeLinkingHost {
     private NativeLinkingHost() {}
@@ -22,31 +21,6 @@ public final class NativeLinkingHost {
     public static int acquire(Context context) {
         final Context app = context.getApplicationContext();
         return LinkingNative.acquire(new IntentOpener(app != null ? app : context));
-    }
-
-    /** Queues an incoming deep link from {@code onNewIntent}, then wakes the runtime. */
-    public static int deliverIntent(Intent intent) {
-        final String url = intent != null ? intent.getDataString() : null;
-        return url == null ? WireCodec.ModStatus.OK.code : LinkingNative.deliver(url);
-    }
-
-    /** Replays the Activity's launch deep link into its freshly started runtime (see {@link #launchUrl}). */
-    public static int deliverLaunchIntent(Intent intent) {
-        final String url = launchUrl(intent);
-        return url == null ? WireCodec.ModStatus.OK.code : LinkingNative.deliverLaunch(url);
-    }
-
-    /**
-     * The launch deep link to replay into a freshly created Activity's runtime, or {@code null}.
-     *
-     * <p>Every Activity creation (first launch, configuration change, process-death restore)
-     * starts a fresh runtime because no host restores app state, so its launch deep link is
-     * replayed. The only exception is a Recents relaunch ({@code FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY}),
-     * whose intent is the stale original. The replay is idempotent while still undrained.
-     */
-    public static String launchUrl(Intent intent) {
-        if (intent == null || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return null;
-        return intent.getDataString();
     }
 
     /** {@code Intent.ACTION_VIEW} opener over an application (or Activity) {@link Context}. */

@@ -5,6 +5,7 @@
 #include <jni.h>
 
 #include <nve/generated/nve_runtime_abi.generated.h>
+#include <nve/host/jni.hpp>
 #include <nve/linking/LinkingHybridSpec.generated.hpp>
 #include <nve/linking/incoming_urls.hpp>
 
@@ -48,12 +49,8 @@ class JavaBridge {
       mid = open ? open_ : can_open_;
     }
     if (vm == nullptr || cls == nullptr) return NVE_MOD_UNSUPPORTED;
-    JNIEnv* env = nullptr;
-    bool attached = false;
-    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_EDETACHED) {
-      if (vm->AttachCurrentThread(reinterpret_cast<void**>(&env), nullptr) != JNI_OK) return NVE_MOD_INTERNAL_ERROR;
-      attached = true;
-    }
+    JNIEnv* env = nve::host::jni::thread_env(vm);
+    if (env == nullptr) return NVE_MOD_INTERNAL_ERROR;
     int32_t rc = NVE_MOD_INTERNAL_ERROR;
     if (jbyteArray bytes = env->NewByteArray(static_cast<jsize>(url.size())); bytes != nullptr) {
       env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(url.size()), reinterpret_cast<const jbyte*>(url.data()));
@@ -64,7 +61,6 @@ class JavaBridge {
       env->ExceptionClear();
       rc = NVE_MOD_INTERNAL_ERROR;
     }
-    if (attached) vm->DetachCurrentThread();
     return rc;
   }
 
@@ -149,8 +145,12 @@ JNIEXPORT void JNICALL Java_dev_nve_linking_LinkingNative_nativeClear(JNIEnv*, j
   provider().host.incoming.clear();
 }
 
+JNIEXPORT void JNICALL Java_dev_nve_linking_LinkingNative_nativeDiscardSurface(JNIEnv*, jclass, jint surface_id) {
+  if (surface_id > 0) provider().host.incoming.discard_surface(static_cast<uint32_t>(surface_id));
+}
+
 JNIEXPORT jint JNICALL Java_dev_nve_linking_LinkingNative_nativeDeliver(
-    JNIEnv* env, jclass, jbyteArray utf8, jboolean launch) {
+    JNIEnv* env, jclass, jint surface_id, jbyteArray utf8, jboolean launch) {
   if (utf8 == nullptr) return NVE_MOD_INVALID_ARG;
   const jsize len = env->GetArrayLength(utf8);
   std::string url;
@@ -161,7 +161,8 @@ JNIEXPORT jint JNICALL Java_dev_nve_linking_LinkingNative_nativeDeliver(
   }
   env->GetByteArrayRegion(utf8, 0, len, reinterpret_cast<jbyte*>(url.data()));
   auto& incoming = provider().host.incoming;
-  return launch == JNI_TRUE ? incoming.deliver_launch(url) : incoming.deliver(url);
+  const NveSurfaceToken target{surface_id > 0 ? static_cast<uint32_t>(surface_id) : 0u, 0u};
+  return launch == JNI_TRUE ? incoming.deliver_launch(url, target) : incoming.deliver(url, target);
 }
 
 }  // extern "C"

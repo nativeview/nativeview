@@ -130,7 +130,7 @@ void overflow_under_contention() {
 }
 
 /// `IncomingUrls` enqueues *before* emitting: a consumer draining from inside the sink callback
-/// already sees the URL. The wake-up carries no payload and targets the delivery's surface.
+/// already sees the URL. The wake-up carries no payload and is broadcast (routing is in the queue).
 void enqueue_before_emit() {
   struct Probe {
     nve::linking_cxx::IncomingUrls* incoming = nullptr;
@@ -149,7 +149,8 @@ void enqueue_before_emit() {
     p->target = target;
     p->payload_len = len;
     p->event_id = service == NVE_MOD_LINKING_SERVICE_ID ? event_id : 0u;
-    if (auto url = p->incoming->take(target)) p->drained = std::move(*url);
+    // The woken surface 3 (reload generation 7) drains its own and the broadcast entries.
+    if (auto url = p->incoming->take(NveSurfaceToken{3u, 7u})) p->drained = std::move(*url);
     return NVE_MOD_OK;
   };
 
@@ -161,7 +162,7 @@ void enqueue_before_emit() {
   CHECK(incoming.deliver(" nve://inside-sink ", NveSurfaceToken{3u, 7u}) == NVE_MOD_OK);
   CHECK(probe.calls == 1);
   CHECK(probe.drained == "nve://inside-sink");
-  CHECK(probe.target.surface_id == 3u && probe.target.reload_gen == 7u);
+  CHECK(probe.target.surface_id == 0u && probe.target.reload_gen == 0u);
   CHECK(probe.payload_len == 0u);
   CHECK(probe.event_id == NVE_MOD_LINKING_EVENT_URL_RECEIVED);
 

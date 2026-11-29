@@ -76,6 +76,12 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Observed**: `lib/ClangImporter/ImportType.cpp` imports a C array `T a[N]` as an `N`-tuple and returns no type when `N > 4096` (SR-4548, swiftlang/swift#47125), so such a struct field silently vanishes from Swift; `T a[1]` imports as a plain `T` (a 1-tuple), and nested arrays as nested tuples that compile slowly well below the cap.
   - **Mitigation**: hybrid validation caps every `[T; N]` at 4,096 elements with all dimensions multiplied (`MAX_FIXED_ARRAY_ELEMENTS`, `packages/core/codegen/src/schema/hybrid/validate/types.rs`); the generated Swift copies C arrays through `withUnsafe(Mutable)Bytes(of:)`, so the `N = 1` scalar import needs no special case.
 
+### macOS 27 SkyLight under AddressSanitizer
+
+- **Intermittent `global-buffer-overflow` creating an `NSWindow`**
+  - **Observed**: About 1 in 8 runs of the ASan-instrumented `macos_os_modules_test` aborts inside `-[NSWindow initWithContentRect:…]`. The overflowing read is the private SkyLight's `memcpy` in `SLSCopyRegionSerializedBytes` (← `SLSSetWindowOpaqueShape` ← `SLSNewWindowWithOpaqueShape`), with no NVE frame below `NveMacWindowManager openWindowWithSurfaceId:`. No public report was found (searched 2026-11-29). It is the same class as ASan false positives on OS-owned globals (google/sanitizers#274).
+  - **Mitigation**: none yet. Re-run the test; do not treat it as an NVE memory bug unless an NVE frame appears in the stack.
+
 ### GTK 4 (`gtk4 4.24.2`)
 
 - **`gtk_fixed_get_child_position` returns the last *allocated* offset, not the put/move position**

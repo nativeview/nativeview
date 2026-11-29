@@ -20,7 +20,8 @@ pub trait LinkingSpec {
     /// Atomically pops the oldest queued deep link addressed to the calling surface or broadcast
     /// to every surface (a broadcast entry is claimed by whichever surface drains it first).
     fn take_pending_url(&self) -> Result<Option<String>, NveModStatus>;
-    /// Payload-free wake-up: at least one deep link was queued; drain `take_pending_url()`.
+    /// Payload-free wake-up broadcast to every surface: a deep link was queued; each surface drains
+    /// `take_pending_url()` (its own targeted and the broadcast entries).
     #[event]
     fn url_received(&self);
 }

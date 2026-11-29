@@ -181,6 +181,28 @@ inline jint attach_current_thread(
 }
 }  // namespace detail
 
+/// JNI env of the current thread for callbacks from native (runtime) threads: an unattached
+/// thread is attached ONCE, as a daemon (it never keeps the JVM alive), and detached when it
+/// exits, never per call. Returns `nullptr` when the VM is unusable (e.g. `JNI_EVERSION`).
+inline JNIEnv* thread_env(JavaVM* vm) noexcept {
+  if (vm == nullptr) return nullptr;
+  void* raw = nullptr;
+  const jint rc = vm->GetEnv(&raw, JNI_VERSION_1_6);
+  if (rc == JNI_OK) return static_cast<JNIEnv*>(raw);
+  if (rc != JNI_EDETACHED) return nullptr;
+  struct ThreadAttachment {
+    JavaVM* vm = nullptr;
+    ~ThreadAttachment() {
+      if (vm != nullptr) (void)vm->DetachCurrentThread();
+    }
+  };
+  thread_local ThreadAttachment attachment;
+  JNIEnv* env = nullptr;
+  if (detail::attach_current_thread(vm, &env, &JavaVM::AttachCurrentThreadAsDaemon) != JNI_OK) return nullptr;
+  attachment.vm = vm;
+  return env;
+}
+
 /// RAII `JNIEnv*` attachment guard for arbitrary native threads invoking JVM host callbacks.
 /// Detaches automatically on scope exit only when this guard performed the attachment.
 class JniEnvGuard {

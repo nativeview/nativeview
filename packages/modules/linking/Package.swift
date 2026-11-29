@@ -1,5 +1,16 @@
 // swift-tools-version: 6.0
+import Foundation
 import PackageDescription
+
+// Generated Direct-FFI bindings and contract vectors are gitignored: fail with the fix instead of
+// "cannot find '…' in scope" on a fresh clone.
+let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+for generated in [
+    "apple/Sources/NveLinkingApple/LinkingHybridSpec.generated.swift",
+    "apple/Tests/NveLinkingAppleTests/LinkingContractVectors.generated.swift",
+] where !FileManager.default.fileExists(atPath: packageDir.appendingPathComponent(generated).path) {
+    fatalError("\(generated) is missing: run `cargo run --locked -p nve-cli -- codegen abi` from the repository root")
+}
 
 let package = Package(
     name: "NveLinkingApple",

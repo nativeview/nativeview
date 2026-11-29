@@ -167,21 +167,21 @@ public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
         return pending.take(surface: surface.surface_id)
     }
 
-    /// Queues `url` for `target` (`surface_id == 0` = broadcast), then wakes `target` with the
-    /// payload-free `url_received`. Returns `invalidArg` (nothing queued) for a rejected URL.
+    /// Queues `url` for `target.surface_id` (`0` = broadcast), then wakes every surface with the
+    /// payload-free `url_received` (routing lives in the queue; a surface without matching entries
+    /// drains nothing). Returns `invalidArg` (nothing queued) for a rejected URL.
     @discardableResult
     public func handleIncomingUrl(
         _ url: String,
         target: NveSurfaceToken = NveSurfaceToken(surface_id: 0, reload_gen: 0)
     ) -> Int32 {
-        let canon = target.surface_id == 0 ? NveSurfaceToken(surface_id: 0, reload_gen: 0) : target
         lock.lock()
-        let queued = pending.enqueue(url, target: canon.surface_id)
+        let queued = pending.enqueue(url, target: target.surface_id)
         let sink = eventSink
         lock.unlock()
         guard queued else { return ModStatus.invalidArg.rawValue }
         guard sink.emit_fn != nil else { return ModStatus.ok.rawValue }
-        return LinkingHostRegistration.emitUrlReceived(sink: sink, target: canon)
+        return LinkingHostRegistration.emitUrlReceived(sink: sink, target: NveSurfaceToken(surface_id: 0, reload_gen: 0))
     }
 
     /// Drops a destroyed surface's (e.g. a closed window's) targeted deep links.

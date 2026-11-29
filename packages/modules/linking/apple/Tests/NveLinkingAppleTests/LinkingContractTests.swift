@@ -35,7 +35,7 @@ final class LinkingContractTests: XCTestCase {
     }
 
     /// A consumer draining from inside the sink callback already sees the URL; the wake-up is
-    /// payload-free and addressed to the delivery's surface.
+    /// payload-free and broadcast (routing lives in the queue).
     func testHandleIncomingUrlEnqueuesBeforeEmitting() {
         final class Probe {
             let host = AppleLinkingHost()
@@ -49,7 +49,10 @@ final class LinkingContractTests: XCTestCase {
             let p = Unmanaged<Probe>.fromOpaque(ctx!).takeUnretainedValue()
             p.targets.append(target.surface_id)
             p.payloadLens.append(Int(len))
-            if let url = try? p.host.takePendingUrl(surface: target) { p.drained.append(url) }
+            // The woken surface 3 drains its own and the broadcast entries.
+            if let url = try? p.host.takePendingUrl(surface: NveSurfaceToken(surface_id: 3, reload_gen: 1)) {
+                p.drained.append(url)
+            }
             return 0
         }
 
@@ -60,7 +63,7 @@ final class LinkingContractTests: XCTestCase {
 
         XCTAssertEqual(probe.host.handleIncomingUrl(" nve://inside-sink\n", target: NveSurfaceToken(surface_id: 3, reload_gen: 1)), 0)
         XCTAssertEqual(probe.drained, ["nve://inside-sink"])
-        XCTAssertEqual(probe.targets, [3])
+        XCTAssertEqual(probe.targets, [0])
         XCTAssertEqual(probe.payloadLens, [0])
 
         // Rejected input neither queues nor wakes.

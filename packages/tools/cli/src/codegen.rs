@@ -296,6 +296,12 @@ fn direct_spec_host_files(out_root: &Path) -> Result<Vec<nve_codegen::GeneratedF
 }
 
 pub(crate) fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBuf>, String> {
+    write_or_check_generated(&abi_generated_files(out_root)?, out_root, check, "cargo nve codegen abi")
+}
+
+/// The registry of every file `nve codegen abi` owns: core/runtime ABI, tables, JNI, codecs,
+/// vectors, image policy, every [`BUILTIN_DIRECT_SPECS`] host binding and the linking contract.
+pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::GeneratedFile>, String> {
     use nve_tables::tables::CORE_TABLE_DESCS;
     let mut files = nve_codegen::generate_all_abi_files(CORE_TABLE_DESCS)
         .map_err(|e| format!("ABI codegen failed: {e}"))?;
@@ -311,7 +317,7 @@ pub(crate) fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBu
     files.extend(nve_codegen::generate_image_cache_policy_files());
     files.extend(direct_spec_host_files(out_root)?);
     files.extend(crate::codegen_linking_contract::linking_contract_files());
-    write_or_check_generated(&files, out_root, check, "cargo nve codegen abi")
+    Ok(files)
 }
 
 /// Reads and validates an `NveExportSpec` JSON file. JSON parsing lives here, in the CLI, so the
@@ -471,13 +477,30 @@ mod tests {
 
         assert!(run_codegen_abi(&tmp, true).is_err());
         let written = run_codegen_abi(&tmp, false).expect("write every host ABI file");
-        let expected = 37 + BUILTIN_DIRECT_SPECS.len() * 7;
-        assert_eq!(
-            written.len(),
-            expected,
-            "37 core/runtime/JNI/table/codec/vector/image-policy files + {} direct specs * 7 host files",
-            BUILTIN_DIRECT_SPECS.len(),
-        );
+        // The written set is exactly the registry's (no file skipped, none written twice), so
+        // adding a generated file never needs a hand-maintained count here.
+        let registry = abi_generated_files(&tmp).expect("codegen registry");
+        let expected: std::collections::BTreeSet<PathBuf> =
+            registry.iter().map(|f| tmp.join(&f.relative_path)).collect();
+        assert_eq!(expected.len(), registry.len(), "two generators claim the same output path");
+        assert_eq!(written.iter().cloned().collect::<std::collections::BTreeSet<_>>(), expected);
+        assert_eq!(written.len(), expected.len());
+        assert!(written.iter().all(|p| p.is_file()), "every registered file is written");
+        for spec in BUILTIN_DIRECT_SPECS {
+            let per_spec = registry
+                .iter()
+                .filter(|f| f.relative_path.starts_with(&format!("packages/modules/{}/", spec.cap_dir)))
+                .filter(|f| f.relative_path.contains("Hybrid") || f.relative_path.contains("_hybrid"))
+                .count();
+            assert_eq!(per_spec, 7, "{} must emit 7 host bindings (C ABI, C++, Swift, Kotlin, JNI, TS, Dart)", spec.stem);
+        }
+        for vectors in [
+            "packages/modules/linking/cxx/tests/linking_contract_vectors.generated.hpp",
+            "packages/modules/linking/apple/Tests/NveLinkingAppleTests/LinkingContractVectors.generated.swift",
+            "packages/modules/linking/dart/test/src/linking_contract_vectors.generated.dart",
+        ] {
+            assert!(tmp.join(vectors).is_file(), "missing {vectors}");
+        }
         assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveModuleTables.generated.swift").exists());
         assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveImageCachePolicy.generated.swift").exists());
         assert!(tmp.join("packages/core/host-cxx/include/nve/generated/nve_image_cache.generated.h").exists());
