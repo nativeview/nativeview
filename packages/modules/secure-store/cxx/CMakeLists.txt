@@ -63,3 +63,17 @@ if(TARGET Qt6::Widgets AND NOT TARGET nve_secure_store_qt)
     endif()
   endif()
 endif()
+
+if(APPLE AND CMAKE_OBJCXX_COMPILER_LOADED AND NOT TARGET nve_secure_store_apple)
+  add_library(nve_secure_store_apple STATIC EXCLUDE_FROM_ALL apple/NveSecureStoreApple.mm)
+  add_library(nve::secure_store_apple ALIAS nve_secure_store_apple)
+  set_target_properties(nve_secure_store_apple PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON AUTOMOC OFF)
+  target_include_directories(nve_secure_store_apple PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/apple")
+  target_compile_options(nve_secure_store_apple PRIVATE -fobjc-arc ${_nve_mod_warnings})
+  target_link_libraries(nve_secure_store_apple PUBLIC
+    nve::secure_store_cxx
+    "-framework Foundation"
+    "-framework CoreFoundation"
+    "-framework Security"
+  )
+endif()

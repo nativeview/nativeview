@@ -1,17 +1,19 @@
 # Shared CMake helper orchestrating the 6 Direct-First Hybrid FFI OS capability module leaves
-# (`clipboard`, `filesystem`, `secure-store`, `linking`, `system-env`, `haptics`) for desktop
-# native hosts (`gtk-shell`, `qt-shell`, `windows-shell`).
+# (`clipboard`, `filesystem`, `secure-store`, `linking`, `system-env`, `haptics`) for native hosts
+# (`macos-shell`, `gtk-shell`, `qt-shell`, `windows-shell`).
 #
 # Boundary invariant ([INV:module-and-host-boundaries]):
 #   - Included ONLY by host shells (`hosts/*`), NEVER by `packages/core/*`.
-#   - Every OS capability implementation lives in `packages/modules/<cap>/cxx/{gtk,qt,windows}/`.
-#   - Targets are named `nve::<snake>_{cxx,gtk,qt,win}` (distinct from Apple/Android leaves).
+#   - Every OS capability implementation lives in `packages/modules/<cap>/cxx/{apple,gtk,qt,windows}/`.
+#   - Targets are named `nve::<snake>_{cxx,apple,gtk,qt,win}`.
 #
 # Usage (after `NveHostStack.cmake` and toolkit `find_package` / `pkg_check_modules`):
 #   include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
-#   nve_link_gtk_os_modules(my_gtk_host_lib)       # links nve::*_gtk + applies nve_host_sanitize
-#   nve_link_qt_os_modules(my_qt_host_lib)         # links nve::*_qt  + applies nve_host_sanitize
-#   nve_link_windows_os_modules(my_win_host_lib)   # links nve::*_win + applies nve_host_sanitize
+#   nve_add_apple_os_modules()                     # defines nve::*_apple and NVE_APPLE_OS_MODULE_TARGETS
+#   nve_link_apple_os_modules(my_apple_host_lib)   # links nve::*_apple + applies nve_host_sanitize
+#   nve_link_gtk_os_modules(my_gtk_host_lib)       # links nve::*_gtk   + applies nve_host_sanitize
+#   nve_link_qt_os_modules(my_qt_host_lib)         # links nve::*_qt    + applies nve_host_sanitize
+#   nve_link_windows_os_modules(my_win_host_lib)   # links nve::*_win   + applies nve_host_sanitize
 
 include_guard(GLOBAL)
 
@@ -35,6 +37,22 @@ function(nve_add_os_module_specs)
   endforeach()
 endfunction()
 
+function(nve_add_apple_os_modules)
+  if(APPLE)
+    enable_language(OBJCXX)
+  endif()
+  nve_add_os_module_specs()
+  set(NVE_APPLE_OS_MODULE_TARGETS
+    nve::clipboard_apple
+    nve::filesystem_apple
+    nve::secure_store_apple
+    nve::linking_apple
+    nve::system_env_apple
+    nve::haptics_apple
+    PARENT_SCOPE
+  )
+endfunction()
+
 function(_nve_link_os_module_leaves target suffix)
   nve_add_os_module_specs()
   set(_snakes clipboard filesystem secure_store linking system_env haptics)
@@ -45,7 +63,7 @@ function(_nve_link_os_module_leaves target suffix)
     if(NOT TARGET ${_alias})
       message(FATAL_ERROR
         "NveOsModules.cmake: expected target '${_alias}' was not created. "
-        "Ensure the platform toolkit package (GTK4 / Qt6::Widgets) is found before calling nve_link_${suffix}_os_modules()."
+        "Ensure the platform toolkit package (OBJCXX / GTK4 / Qt6::Widgets) is found before calling nve_link_${suffix}_os_modules()."
       )
     endif()
     target_link_libraries(${target} PUBLIC ${_alias})
@@ -54,6 +72,13 @@ function(_nve_link_os_module_leaves target suffix)
   if(COMMAND nve_host_sanitize)
     nve_host_sanitize(${_leaf_targets})
   endif()
+endfunction()
+
+function(nve_link_apple_os_modules target)
+  if(APPLE)
+    enable_language(OBJCXX)
+  endif()
+  _nve_link_os_module_leaves(${target} apple)
 endfunction()
 
 function(nve_link_gtk_os_modules target)

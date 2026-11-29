@@ -8,6 +8,7 @@ APP_PKG="nve-studio-workspace"
 BUILD_ONLY=0
 HEADLESS=0
 RELEASE=0
+ENABLE_OS_MODULES="${NVE_ENABLE_OS_MODULES:-1}"
 ENABLE_NATIVE_VIEWS="${NVE_ENABLE_NATIVE_VIEWS:-0}"
 ENABLE_CAMERA="${NVE_ENABLE_CAMERA:-0}"
 DEVICE_QUERY=""
@@ -165,10 +166,50 @@ HEADER_DEPS=(
 
 SRC_FILES=(
   "$REPO_ROOT"/hosts/apple-common/*.mm
+  "$REPO_ROOT/hosts/ios-shell/NveIosOsModules.mm"
   "$REPO_ROOT/hosts/ios-shell/RCTNveComponentView.mm"
   "$REPO_ROOT/hosts/ios-shell/main.mm"
 )
 EXTRA_FRAMEWORKS=()
+
+if [[ "$ENABLE_OS_MODULES" -eq 1 ]]; then
+  COMMON_FLAGS+=(
+    -DNVE_ENABLE_OS_MODULES=1
+    -I"$REPO_ROOT/packages/modules/clipboard/cxx/include"
+    -I"$REPO_ROOT/packages/modules/clipboard/cxx/apple"
+    -I"$REPO_ROOT/packages/modules/filesystem/cxx/include"
+    -I"$REPO_ROOT/packages/modules/filesystem/cxx/apple"
+    -I"$REPO_ROOT/packages/modules/secure-store/cxx/include"
+    -I"$REPO_ROOT/packages/modules/secure-store/cxx/apple"
+    -I"$REPO_ROOT/packages/modules/linking/cxx/include"
+    -I"$REPO_ROOT/packages/modules/linking/cxx/apple"
+    -I"$REPO_ROOT/packages/modules/system-env/cxx/include"
+    -I"$REPO_ROOT/packages/modules/system-env/cxx/apple"
+    -I"$REPO_ROOT/packages/modules/haptics/cxx/include"
+    -I"$REPO_ROOT/packages/modules/haptics/cxx/apple"
+  )
+  HEADER_DEPS+=(
+    "$REPO_ROOT"/packages/modules/clipboard/cxx/apple/*.h
+    "$REPO_ROOT"/packages/modules/filesystem/cxx/apple/*.h
+    "$REPO_ROOT"/packages/modules/secure-store/cxx/apple/*.h
+    "$REPO_ROOT"/packages/modules/linking/cxx/apple/*.h
+    "$REPO_ROOT"/packages/modules/system-env/cxx/apple/*.h
+    "$REPO_ROOT"/packages/modules/haptics/cxx/apple/*.h
+    "$REPO_ROOT/hosts/ios-shell/NveIosOsModules.h"
+  )
+  SRC_FILES+=(
+    "$REPO_ROOT/packages/modules/clipboard/cxx/apple/NveClipboardApple.mm"
+    "$REPO_ROOT/packages/modules/filesystem/cxx/apple/NveFilesystemApple.mm"
+    "$REPO_ROOT/packages/modules/secure-store/cxx/apple/NveSecureStoreApple.mm"
+    "$REPO_ROOT/packages/modules/linking/cxx/apple/NveLinkingApple.mm"
+    "$REPO_ROOT/packages/modules/system-env/cxx/apple/NveSystemEnvApple.mm"
+    "$REPO_ROOT/packages/modules/haptics/cxx/apple/NveHapticsApple.mm"
+  )
+  EXTRA_FRAMEWORKS+=(
+    -framework Security
+    -framework UniformTypeIdentifiers
+  )
+fi
 
 if [[ "$ENABLE_NATIVE_VIEWS" -eq 1 ]]; then
   COMMON_FLAGS+=(
@@ -216,7 +257,7 @@ if [[ "$ENABLE_CAMERA" -eq 1 ]]; then
 fi
 
 CONFIG_STAMP="$BUILD_DIR/.build-config"
-CURRENT_CONFIG="${OPT_FLAG}|${IOS_MIN_VERSION}|runtime-canvas-typo|nv=${ENABLE_NATIVE_VIEWS}|cam=${ENABLE_CAMERA}"
+CURRENT_CONFIG="${OPT_FLAG}|${IOS_MIN_VERSION}|runtime-canvas-typo|os=${ENABLE_OS_MODULES}|nv=${ENABLE_NATIVE_VIEWS}|cam=${ENABLE_CAMERA}"
 if [[ ! -f "$CONFIG_STAMP" ]] || [[ "$(cat "$CONFIG_STAMP")" != "$CURRENT_CONFIG" ]]; then
   rm -rf "$OBJ_DIR"
   mkdir -p "$OBJ_DIR"

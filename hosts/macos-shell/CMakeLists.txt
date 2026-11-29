@@ -13,6 +13,7 @@ option(NVE_ENABLE_CAMERA "Enable opt-in Apple VisionCamera adapter" OFF)
 # `nve::host_cxx` + `nve::runtime` + `nve::canvas_cxx` (libnve_runtime staticlib + generated ABI /
 # table headers + flat `nve.canvas` draw-list codec).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveHostStack.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
 
 set(NVE_APPLE_COMMON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../apple-common")
 set(NVE_MODULES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules")
@@ -59,9 +60,9 @@ target_link_libraries(nve_macos_shell_lib PUBLIC
 # Keep Objective-C categories (e.g. `NveAppleComponentHost (Session)`) of this static library.
 target_link_options(nve_macos_shell_lib INTERFACE -ObjC)
 
-add_executable(nve_macos_shell main.mm)
+add_executable(nve_macos_shell main.mm NveMacOsModules.mm)
 target_compile_options(nve_macos_shell PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-target_link_libraries(nve_macos_shell PRIVATE nve_macos_shell_lib)
+target_link_libraries(nve_macos_shell PRIVATE nve_macos_shell_lib ${NVE_APPLE_OS_MODULE_TARGETS})
 if(NVE_ENABLE_NATIVE_VIEWS)
   target_compile_definitions(nve_macos_shell PRIVATE NVE_ENABLE_NATIVE_VIEWS=1)
   target_link_libraries(nve_macos_shell PRIVATE nve::blur_apple nve::video_apple nve::webview_apple)
@@ -122,8 +123,35 @@ target_compile_options(nve_apple_mobile_hints_insets_test PRIVATE -fobjc-arc -Wa
 target_link_libraries(nve_apple_mobile_hints_insets_test PRIVATE nve_macos_shell_lib)
 add_test(NAME apple_mobile_hints_insets_test COMMAND nve_apple_mobile_hints_insets_test)
 
+add_library(nve_test_dylib_direct_ffi SHARED tests/test_direct_ffi_app.cpp)
+target_compile_options(nve_test_dylib_direct_ffi PRIVATE -Wall -Wextra -Werror -fvisibility=hidden -fvisibility-inlines-hidden)
+target_link_libraries(nve_test_dylib_direct_ffi PRIVATE
+  nve::clipboard_cxx
+  nve::filesystem_cxx
+  nve::secure_store_cxx
+  nve::linking_cxx
+  nve::system_env_cxx
+  nve::haptics_cxx
+)
+add_dependencies(nve_test_dylib_direct_ffi nve_runtime)
+
+add_executable(nve_macos_os_modules_test tests/macos_os_modules_test.mm NveMacOsModules.mm)
+target_compile_options(nve_macos_os_modules_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_compile_definitions(nve_macos_os_modules_test PRIVATE
+  NVE_TEST_DIRECT_FFI_DYLIB="$<TARGET_FILE:nve_test_dylib_direct_ffi>"
+)
+target_link_libraries(nve_macos_os_modules_test PRIVATE nve_macos_shell_lib ${NVE_APPLE_OS_MODULE_TARGETS})
+add_dependencies(nve_macos_os_modules_test nve_test_dylib_direct_ffi)
+add_test(NAME macos_os_modules_test COMMAND nve_macos_os_modules_test)
+
 nve_host_sanitize(
   nve_macos_shell_lib
+  nve_clipboard_apple
+  nve_filesystem_apple
+  nve_secure_store_apple
+  nve_linking_apple
+  nve_system_env_apple
+  nve_haptics_apple
   nve_blur_apple
   nve_video_apple
   nve_webview_apple
@@ -134,4 +162,6 @@ nve_host_sanitize(
   nve_macos_window_manager_test
   nve_macos_native_views_test
   nve_apple_mobile_hints_insets_test
+  nve_test_dylib_direct_ffi
+  nve_macos_os_modules_test
 )

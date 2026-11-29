@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 
+#import "NveIosOsModules.h"
 #import "RCTNveComponentView.h"
 
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
@@ -317,6 +318,9 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
   window.backgroundColor = NveDarkSlateColor();
   NveIosRootViewController *rootVC = [[NveIosRootViewController alloc] initWithSurfaceId:_surfaceId];
   for (UIOpenURLContext *ctx in connectionOptions.URLContexts) {
+#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
+    nve::ios::notify_incoming_url(ctx.URL.absoluteString);
+#endif
     [rootVC applyPairURL:ctx.URL];
   }
   window.rootViewController = rootVC;
@@ -344,6 +348,9 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
   }
   NveIosRootViewController *rootVC = (NveIosRootViewController *)root;
   for (UIOpenURLContext *ctx in URLContexts) {
+#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
+    nve::ios::notify_incoming_url(ctx.URL.absoluteString);
+#endif
     [rootVC applyPairURL:ctx.URL];
   }
 }
@@ -400,6 +407,9 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
     didFinishLaunchingWithOptions:(NSDictionary<UIApplicationLaunchOptionsKey, id> *)launchOptions {
   (void)application;
   (void)launchOptions;
+#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
+  (void)nve::ios::register_os_modules(nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION));
+#endif
   return YES;
 }
 
@@ -431,6 +441,9 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
       }
     }
   }
+#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
+  nve::ios::unregister_os_modules();
+#endif
 }
 
 - (UISceneConfiguration *)application:(UIApplication *)application

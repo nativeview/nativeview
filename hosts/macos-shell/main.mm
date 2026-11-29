@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <dispatch/dispatch.h>
 #import "NveAppleComponentHost.h"
+#import "NveMacOsModules.h"
 #import "NveMacWindowManager.h"
 #import "RCTNveMacComponentView.h"
 
@@ -20,6 +21,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 
 namespace {
 
@@ -47,7 +49,9 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
 @property (nonatomic, strong, nullable) dispatch_source_t sigtermSource;
 @end
 
-@implementation NveMacAppDelegate
+@implementation NveMacAppDelegate {
+  std::unique_ptr<nve::macos::DirectOsModules> _osModules;
+}
 
 /// SIGINT / SIGTERM terminate through AppKit so windows (and their runtimes) tear down in order.
 - (void)_installSignalHandlers {
@@ -75,10 +79,13 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
 
 - (void)dealloc {
   [self _cancelSignalSources];
+  _osModules.reset();
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
   (void)notification;
+  _osModules = std::make_unique<nve::macos::DirectOsModules>();
+  (void)_osModules->registerAll(nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION));
   self.windowManager = [[NveMacWindowManager alloc] init];
   self.primarySurfaceId = 1u;
   self.windowManager.onAllWindowsClosed = ^{
@@ -124,6 +131,7 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
   (void)notification;
   [self _cancelSignalSources];
   [self.windowManager closeAllWindows];
+  _osModules.reset();
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {

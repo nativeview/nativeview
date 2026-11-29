@@ -1,4 +1,5 @@
 #import "RCTNveComponentView.h"
+#import "NveIosOsModules.h"
 #import "NveAppleCanvasView.h"
 #import "NveAppleComponentHost.h"
 #import "NveAppleKeyboardObserver.h"
@@ -115,9 +116,26 @@ using nve::apple::NodeView;
     if (self.nveHost != nil) {
       _windowInsetsObserver = [[NveAppleKeyboardObserver alloc] initWithView:self host:self.nveHost];
     }
+#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
+    if (@available(iOS 17.0, *)) {
+      [self registerForTraitChanges:@[
+        [UITraitUserInterfaceStyle class],
+        [UITraitAccessibilityContrast class],
+        [UITraitPreferredContentSizeCategory class],
+        [UITraitDisplayScale class],
+      ]
+                         withAction:@selector(_nveTraitEnvironmentDidChange)];
+    }
+#endif
   }
   return self;
 }
+
+#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
+- (void)_nveTraitEnvironmentDidChange {
+  nve::ios::notify_theme_changed();
+}
+#endif
 
 - (void)dealloc {
   [_windowInsetsObserver invalidate];

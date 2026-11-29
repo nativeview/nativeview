@@ -477,7 +477,7 @@ fn emit_jni_host_thunk(
         writeln!(out, "      if (_buf.size() < 4u) return NVE_MOD_CODEC;");
         writeln!(out, "      WireReader _rr(_buf);");
         writeln!(out, "      const int32_t _st = _rr.read_i32();");
-        writeln!(out, "      const std::span<const uint8_t> _pay(_buf.data() + 4u, _buf.size() - 4u);");
+        writeln!(out, "      [[maybe_unused]] const std::span<const uint8_t> _pay(_buf.data() + 4u, _buf.size() - 4u);");
         writeln!(out, "      if (_st < 0) {{");
         if ret.err == DirectErrKind::String {
             writeln!(out, "        (void)nve::host::invoke_bytes_sink(on_err, err_ctx, _pay);");

@@ -48,3 +48,21 @@ if(TARGET Qt6::Widgets AND NOT TARGET nve_filesystem_qt)
   target_compile_options(nve_filesystem_qt PRIVATE ${_nve_mod_warnings})
   target_link_libraries(nve_filesystem_qt PUBLIC nve::filesystem_cxx Qt6::Widgets)
 endif()
+
+if(APPLE AND CMAKE_OBJCXX_COMPILER_LOADED AND NOT TARGET nve_filesystem_apple)
+  add_library(nve_filesystem_apple STATIC EXCLUDE_FROM_ALL apple/NveFilesystemApple.mm)
+  add_library(nve::filesystem_apple ALIAS nve_filesystem_apple)
+  set_target_properties(nve_filesystem_apple PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON AUTOMOC OFF)
+  target_include_directories(nve_filesystem_apple PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/apple")
+  target_compile_options(nve_filesystem_apple PRIVATE -fobjc-arc ${_nve_mod_warnings})
+  target_link_libraries(nve_filesystem_apple PUBLIC
+    nve::filesystem_cxx
+    "-framework Foundation"
+    "-framework UniformTypeIdentifiers"
+  )
+  if(IOS)
+    target_link_libraries(nve_filesystem_apple PUBLIC "-framework UIKit")
+  else()
+    target_link_libraries(nve_filesystem_apple PUBLIC "-framework AppKit")
+  endif()
+endif()

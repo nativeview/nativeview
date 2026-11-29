@@ -519,12 +519,24 @@ suite_ios_simulator_sdk() {
     -Ihosts/ios-shell \
     hosts/apple-common/*.mm \
     hosts/ios-shell/*.mm
-  # 2. Opt-in build (`NVE_ENABLE_NATIVE_VIEWS=1` + `NVE_ENABLE_CAMERA=1`).
+  # 2. Full Direct-FFI OS modules + opt-in native views & camera build.
   xcrun --sdk iphonesimulator clang++ \
     -std=c++20 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-    -DNVE_ENABLE_NATIVE_VIEWS=1 -DNVE_ENABLE_CAMERA=1 \
+    -DNVE_ENABLE_OS_MODULES=1 -DNVE_ENABLE_NATIVE_VIEWS=1 -DNVE_ENABLE_CAMERA=1 \
     -Ipackages/core/host-cxx/include \
     -Ipackages/modules/canvas/cxx/include \
+    -Ipackages/modules/clipboard/cxx/include \
+    -Ipackages/modules/clipboard/cxx/apple \
+    -Ipackages/modules/filesystem/cxx/include \
+    -Ipackages/modules/filesystem/cxx/apple \
+    -Ipackages/modules/secure-store/cxx/include \
+    -Ipackages/modules/secure-store/cxx/apple \
+    -Ipackages/modules/linking/cxx/include \
+    -Ipackages/modules/linking/cxx/apple \
+    -Ipackages/modules/system-env/cxx/include \
+    -Ipackages/modules/system-env/cxx/apple \
+    -Ipackages/modules/haptics/cxx/include \
+    -Ipackages/modules/haptics/cxx/apple \
     -Ipackages/modules/blur/cxx/include \
     -Ipackages/modules/blur/apple \
     -Ipackages/modules/video/cxx/include \
@@ -537,6 +549,12 @@ suite_ios_simulator_sdk() {
     -Ihosts/ios-shell \
     hosts/apple-common/*.mm \
     hosts/ios-shell/*.mm \
+    packages/modules/clipboard/cxx/apple/*.mm \
+    packages/modules/filesystem/cxx/apple/*.mm \
+    packages/modules/secure-store/cxx/apple/*.mm \
+    packages/modules/linking/cxx/apple/*.mm \
+    packages/modules/system-env/cxx/apple/*.mm \
+    packages/modules/haptics/cxx/apple/*.mm \
     packages/modules/blur/apple/*.mm \
     packages/modules/video/apple/*.mm \
     packages/modules/webview/apple/*.mm \

@@ -81,7 +81,11 @@ fn emit_c11_header(spec: &HybridFileSpec) -> Result<String, CodegenError> {
     writeln!(out, "#include <stdbool.h>");
     writeln!(out, "#include <stddef.h>");
     writeln!(out, "#include <stdint.h>");
+    writeln!(out, "#if defined(__clang__) && defined(__has_feature) && __has_feature(modules) && !__has_include(<nve/generated/nve_abi.generated.h>)");
+    writeln!(out, "#pragma clang module import CNveAbi");
+    writeln!(out, "#else");
     writeln!(out, "#include <nve/generated/nve_abi.generated.h>");
+    writeln!(out, "#endif");
     writeln!(out);
     writeln!(out, "#ifdef __cplusplus");
     writeln!(out, "extern \"C\" {{");
