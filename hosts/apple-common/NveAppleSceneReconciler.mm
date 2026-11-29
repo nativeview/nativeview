@@ -1,6 +1,6 @@
 #import "NveAppleSceneReconciler.h"
 #import "NveAppleCanvasView.h"
-#import "NveAppleImageCache.h"
+#import "NveAppleImageDecoder.h"
 #import "NveAppleSceneNodes.h"
 
 #include <nve/canvas/canvas.hpp>
@@ -103,8 +103,11 @@ struct NveAppleAdapter {
   uint64_t last_command_frame = 0u;
   /// Node id of every realized view.
   std::unordered_map<const void *, uint32_t> ids;
-  /// Decoded inline image of every resource id read since the last eviction (`begin_sync`).
+  /// Decoded tiny inline image of every resource id read since the last eviction (`begin_sync`).
   std::unordered_map<uint32_t, id> inline_images;
+  /// Larger inline `EncodedBytes` (content-addressed keys): bounded, deduplicated, generation-
+  /// fenced off-main decodes scoped to this reconciler and released by `clearInlineImages`.
+  nve::apple::AppleImageCache encoded_images{64u, 32u * 1024u * 1024u};
   /// Containers whose realized subviews need a z-order pass, and scroll views (node ids) whose
   /// content size needs re-measuring: collected during a sync, flushed once in `finish_sync`.
   NSMutableSet<NvePlatformView *> *restack = [NSMutableSet set];
@@ -462,7 +465,7 @@ struct NveAppleAdapter {
     const nve::apple::ImageResizeMode fit = v.image_fit;
     // Inline `EncodedBytes` stay scoped strictly to `_adapter.inline_images` (never pinned in the
     // process-wide URL cache) so `clearNativeNodeViews` / `clearInlineImages` releases them immediately.
-    if (encData.length <= 4096u) {
+    if (nve::apple::is_tiny_encoded(encData)) {
       id image = nve::apple::decode_image_data_scaled(encData, targetPx, fit);
       if (image != nil) {
         if (inline_images.size() >= kInlineImageCacheLimit) inline_images.clear();
@@ -470,15 +473,8 @@ struct NveAppleAdapter {
       }
       return image;
     }
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-      NvePlatformImage *decoded = nve::apple::decode_image_data_scaled(encData, targetPx, fit);
-      if (decoded != nil) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-          onReady(decoded);
-        });
-      }
-    });
-    return nil;
+    return encoded_images.lookup_or_load_encoded(
+        nve::apple::encoded_bytes_cache_key(src->encoded), encData, targetPx, fit, true, onReady);
   }
 
   NvePlatformView *container_of(const AppleView &h) {
@@ -590,11 +586,7 @@ struct NveAppleAdapter {
       h->image_resource != resource || h->image_request_seq != seq) {
     return;
   }
-  h->image = image;
-  if (resource != 0u) {
-    if (_adapter.inline_images.size() >= kInlineImageCacheLimit) _adapter.inline_images.clear();
-    _adapter.inline_images[resource] = image;
-  }
+  h->image = image;  // sized per view: never shared through resource-id-keyed `inline_images`
   if ([h->view isKindOfClass:[NvePlatformImageView class]]) {
     NvePlatformImageView *iv = (NvePlatformImageView *)h->view;
     iv.image = image;
@@ -627,6 +619,7 @@ struct NveAppleAdapter {
 - (void)clearNativeNodeViews {
   _tree.clear(_adapter);
   _adapter.inline_images.clear();
+  _adapter.encoded_images.clear();
   _adapter.commands_synced = false;
   _adapter.last_command_epoch = 0u;
   _adapter.last_command_frame = 0u;
@@ -634,6 +627,7 @@ struct NveAppleAdapter {
 
 - (void)clearInlineImages {
   _adapter.inline_images.clear();
+  _adapter.encoded_images.clear();
 }
 
 - (void)forceResync {

@@ -182,6 +182,66 @@ public enum NveImageDecoder {
         return quantizeBucket(needed)
     }
 
+    /// Parsed base64 `data:` URI (`<mime>[;width=W][;height=H];base64,<payload>`).
+    private struct DataUri {
+        let mime: String
+        let rawW: Int?
+        let rawH: Int?
+        let data: Data
+    }
+
+    private static func parseDataUri(_ trimmed: String) -> DataUri? {
+        guard trimmed.lowercased().hasPrefix("data:"), let commaIdx = trimmed.firstIndex(of: ",") else {
+            return nil
+        }
+        let metaStart = trimmed.index(trimmed.startIndex, offsetBy: 5)
+        guard metaStart < commaIdx else { return nil }
+        let parts = trimmed[metaStart ..< commaIdx].split(separator: ";")
+        guard let mimePart = parts.first else { return nil }
+        var isBase64 = false
+        var rawW: Int?
+        var rawH: Int?
+        for token in parts.dropFirst() {
+            let p = token.trimmingCharacters(in: .whitespaces)
+            if p.caseInsensitiveCompare("base64") == .orderedSame {
+                isBase64 = true
+            } else if let eq = p.firstIndex(of: "=") {
+                let k = p[..<eq].trimmingCharacters(in: .whitespaces).lowercased()
+                let v = p[p.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+                if k == "width" || k == "w" { rawW = Int(v) }
+                else if k == "height" || k == "h" { rawH = Int(v) }
+            }
+        }
+        let payload = String(trimmed[trimmed.index(after: commaIdx)...])
+        guard isBase64,
+              let data = Data(base64Encoded: payload, options: .ignoreUnknownCharacters),
+              !data.isEmpty
+        else { return nil }
+        let mime = mimePart.trimmingCharacters(in: .whitespaces).lowercased()
+        return DataUri(mime: mime, rawW: rawW, rawH: rawH, data: data)
+    }
+
+    /// `true` when `source` is a small inline `data:` asset (`<= 4 KiB` encoded AND `<= 256 px`
+    /// natural max edge) safe to decode synchronously on first hit. `file://` I/O and tiny payloads
+    /// declaring huge dimensions (e.g. a `< 4 KiB` solid `4000×3000` PNG) always decode off-thread.
+    public static func isTinyInlineSource(_ source: String) -> Bool {
+        let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("data:"),
+              trimmed.utf8.count <= syncInlineDecodeMaxBytes * 4 / 3 + 64
+        else { return false }
+        guard let uri = parseDataUri(trimmed), uri.mime != "image/rgba" else { return true }
+        return isTinyEncoded(uri.data)
+    }
+
+    /// `true` when encoded bytes are `<= 4 KiB` and their header declares `<= 256 px` max edge.
+    public static func isTinyEncoded(_ data: Data) -> Bool {
+        guard data.count <= syncInlineDecodeMaxBytes else { return false }
+        let opts: CFDictionary = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, opts) else { return true }
+        let natural = imageProperties(of: source).natural
+        return max(natural.width, natural.height) <= CGFloat(smallIconNaturalThresholdPx)
+    }
+
     /// Decodes a `data:image/...;base64,...`, `data:image/rgba;...`, or `file://...` URI, using
     /// ImageIO `CGImageSourceCreateThumbnailAtIndex` whenever downscaling applies.
     public static func decode(
@@ -195,45 +255,15 @@ public enum NveImageDecoder {
         let lower = trimmed.lowercased()
 
         if lower.hasPrefix("data:") {
-            guard let commaIdx = trimmed.firstIndex(of: ",") else { return nil }
-            let metaStart = trimmed.index(trimmed.startIndex, offsetBy: 5)
-            guard metaStart < commaIdx else { return nil }
-            let meta = String(trimmed[metaStart ..< commaIdx])
-            let payloadStart = trimmed.index(after: commaIdx)
-            guard payloadStart < trimmed.endIndex else { return nil }
-            let payload = String(trimmed[payloadStart...])
-
-            let parts = meta.split(separator: ";")
-            guard let mimePart = parts.first else { return nil }
-            let mime = mimePart.trimmingCharacters(in: .whitespaces).lowercased()
-
-            var isBase64 = false
-            var rawW: Int?
-            var rawH: Int?
-            for token in parts.dropFirst() {
-                let p = token.trimmingCharacters(in: .whitespaces)
-                if p.caseInsensitiveCompare("base64") == .orderedSame {
-                    isBase64 = true
-                } else if let eq = p.firstIndex(of: "=") {
-                    let k = p[..<eq].trimmingCharacters(in: .whitespaces).lowercased()
-                    let v = p[p.index(after: eq)...].trimmingCharacters(in: .whitespaces)
-                    if k == "width" || k == "w" { rawW = Int(v) }
-                    else if k == "height" || k == "h" { rawH = Int(v) }
-                }
-            }
-            guard isBase64,
-                  let data = Data(base64Encoded: payload, options: .ignoreUnknownCharacters),
-                  !data.isEmpty
-            else { return nil }
-
-            if mime == "image/rgba" {
-                guard let w = rawW, let h = rawH, let cg = decodeRawRgba(data: data, width: w, height: h) else {
-                    return nil
-                }
+            guard let uri = parseDataUri(trimmed) else { return nil }
+            if uri.mime == "image/rgba" {
+                guard let w = uri.rawW, let h = uri.rawH,
+                      let cg = decodeRawRgba(data: uri.data, width: w, height: h)
+                else { return nil }
                 return NveDecodedImage(image: cg, naturalSize: CGSize(width: w, height: h), bucketPx: 0, isNaturalSize: true)
             }
-            if mime.hasPrefix("image/") {
-                return decodeEncodedData(data, targetSizePx: targetSizePx, fit: fit, maxEdgePx: maxEdgePx)
+            if uri.mime.hasPrefix("image/") {
+                return decodeEncodedData(uri.data, targetSizePx: targetSizePx, fit: fit, maxEdgePx: maxEdgePx)
             }
             return nil
         }
@@ -272,7 +302,7 @@ public enum NveImageDecoder {
         fit: NveImageFit,
         maxEdgePx: Int?
     ) -> NveDecodedImage? {
-        let natural = naturalPixelSize(of: source)
+        let (natural, orientation) = imageProperties(of: source)
         let natMax = Int(ceil(max(natural.width, natural.height)))
         let bucket: Int
         if let explicit = maxEdgePx {
@@ -306,29 +336,42 @@ public enum NveImageDecoder {
             }
         }
 
-        let fullOpts: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: true]
-        guard let full = CGImageSourceCreateImageAtIndex(source, 0, fullOpts as CFDictionary),
-              full.width > 0, full.height > 0
-        else { return nil }
+        // `CGImageSourceCreateImageAtIndex` ignores EXIF orientation while `naturalSize` is already
+        // transposed for orientations 5–8, so oriented sources take the transform-applying
+        // thumbnail path at full natural size instead.
+        let full: CGImage?
+        if orientation != 1 && natMax > 0 {
+            let orientedOpts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: natMax,
+            ]
+            full = CGImageSourceCreateThumbnailAtIndex(source, 0, orientedOpts as CFDictionary)
+        } else {
+            let fullOpts: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: true]
+            full = CGImageSourceCreateImageAtIndex(source, 0, fullOpts as CFDictionary)
+        }
+        guard let full, full.width > 0, full.height > 0 else { return nil }
         let resolvedNat = natural.width > 0 && natural.height > 0
             ? natural : CGSize(width: full.width, height: full.height)
         return NveDecodedImage(image: full, naturalSize: resolvedNat, bucketPx: 0, isNaturalSize: true)
     }
 
-    private static func naturalPixelSize(of source: CGImageSource) -> CGSize {
+    /// Oriented natural pixel size (transposed for EXIF orientations 5–8) and EXIF orientation
+    /// (`1` = up) read from the header without decoding pixels.
+    private static func imageProperties(of source: CGImageSource) -> (natural: CGSize, orientation: Int) {
         guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let w = props[kCGImagePropertyPixelWidth] as? NSNumber,
               let h = props[kCGImagePropertyPixelHeight] as? NSNumber
-        else { return .zero }
+        else { return (.zero, 1) }
         let width = CGFloat(w.doubleValue)
         let height = CGFloat(h.doubleValue)
-        guard width > 0, height > 0 else { return .zero }
-        if let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue,
-           orientation >= 5 && orientation <= 8
-        {
-            return CGSize(width: height, height: width)
-        }
-        return CGSize(width: width, height: height)
+        guard width > 0, height > 0 else { return (.zero, 1) }
+        let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        let natural = (5 ... 8).contains(orientation)
+            ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+        return (natural, (1 ... 8).contains(orientation) ? orientation : 1)
     }
 
     public static func decodeRawRgba(data: Data, width: Int, height: Int) -> CGImage? {

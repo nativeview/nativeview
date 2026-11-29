@@ -2933,6 +2933,7 @@ dependencies = [
  "flate2",
  "nve-abi",
  "nve-backend-headless",
+ "nve-codec",
  "nve-engine",
  "nve-layout",
  "nve-store",

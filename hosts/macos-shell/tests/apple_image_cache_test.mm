@@ -58,6 +58,41 @@ NSData *make_test_png(size_t width, size_t height, uint8_t r, uint8_t g, uint8_t
   return out;
 }
 
+NSData *make_oriented_jpeg(size_t width, size_t height, int orientation) {
+  CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+  CGContextRef ctx = CGBitmapContextCreate(nullptr, width, height, 8, 0, cs,
+                                           static_cast<uint32_t>(kCGImageAlphaPremultipliedLast));
+  CGContextSetRGBFillColor(ctx, 0.2, 0.5, 0.8, 1.0);
+  CGContextFillRect(ctx, CGRectMake(0, 0, width, height));
+  CGImageRef cg = CGBitmapContextCreateImage(ctx);
+  NSMutableData *out = [NSMutableData data];
+  CGImageDestinationRef dest = CGImageDestinationCreateWithData(
+      (__bridge CFMutableDataRef)out, (__bridge CFStringRef)UTTypeJPEG.identifier, 1, nullptr);
+  NSDictionary *props = @{(__bridge NSString *)kCGImagePropertyOrientation : @(orientation)};
+  CGImageDestinationAddImage(dest, cg, (__bridge CFDictionaryRef)props);
+  CGImageDestinationFinalize(dest);
+  CFRelease(dest);
+  CGImageRelease(cg);
+  CGContextRelease(ctx);
+  CGColorSpaceRelease(cs);
+  return out;
+}
+
+/// Drains `cache` and spins the main run loop so queued `on_ready` callbacks are delivered.
+void settle(nve::apple::AppleImageCache &cache) {
+  cache.drain();
+  for (int i = 0; i < 10; ++i) {
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+  }
+}
+
+std::string write_temp_png(NSData *png, const char *tag) {
+  const std::filesystem::path p = std::filesystem::temp_directory_path() /
+                                  (std::string("nve_apple_img_") + tag + "_" + std::to_string(getpid()) + ".png");
+  [png writeToFile:@(p.c_str()) atomically:YES];
+  return "file://" + p.string();
+}
+
 size_t max_backing_pixel_edge(NSImage *img) {
   if (img == nil) return 0u;
   CGImageRef cg = [img CGImageForProposedRect:nullptr context:nil hints:nil];
@@ -173,6 +208,74 @@ int main() {
 
       std::error_code ec;
       std::filesystem::remove(tmpFile, ec);
+    }
+
+    // 5. Aspect-mismatched `.contain` (1600x900 in a 200x400 box decodes bucket 256 while the
+    //    box max edge is 512): dimension-aware lookups hit after one decode, never re-decode.
+    {
+      const std::string uri = write_temp_png(make_test_png(1600, 900, 30, 60, 90), "aspect");
+      nve::apple::AppleImageCache cache(16u, 64u * 1024u * 1024u);
+      auto ready = std::make_shared<std::atomic<int>>(0);
+      for (int i = 0; i < 5; ++i) {
+        NSImage *img = cache.lookup_or_load_source(uri, CGSizeMake(200, 400), nve::apple::ImageResizeMode::Contain,
+                                                   true, ^(NvePlatformImage *) { ready->fetch_add(1); });
+        CHECK((i == 0) == (img == nil));
+        if (img != nil) CHECK(max_backing_pixel_edge(img) <= 256u);
+        settle(cache);
+      }
+      CHECK(ready->load() == 1);
+      CHECK(cache.size() == 1u);
+    }
+
+    // 6. Over-budget decodes never notify (no repaint -> miss -> re-decode loop).
+    {
+      const std::string uri = write_temp_png(make_test_png(1024, 768, 1, 2, 3), "budget");
+      nve::apple::AppleImageCache cache(8u, 16u * 1024u);
+      auto ready = std::make_shared<std::atomic<int>>(0);
+      (void)cache.lookup_or_load_source(uri, CGSizeMake(512, 384), nve::apple::ImageResizeMode::Contain, true,
+                                        ^(NvePlatformImage *) { ready->fetch_add(1); });
+      settle(cache);
+      CHECK(ready->load() == 0);
+      CHECK(cache.size() == 0u);
+    }
+
+    // 7. A post-`Critical` request for the same key is never swallowed by the stale worker.
+    {
+      const std::string uri = write_temp_png(make_test_png(2048, 1536, 9, 9, 9), "gen");
+      nve::apple::AppleImageCache cache(16u, 64u * 1024u * 1024u);
+      auto ready = std::make_shared<std::atomic<int>>(0);
+      const CGSize target = CGSizeMake(300, 225);
+      (void)cache.lookup_or_load_source(uri, target, nve::apple::ImageResizeMode::Contain, true,
+                                        ^(NvePlatformImage *) { ready->fetch_add(1); });
+      cache.trim_memory(nve::apple::MemoryPressureLevel::Critical);
+      (void)cache.lookup_or_load_source(uri, target, nve::apple::ImageResizeMode::Contain, true,
+                                        ^(NvePlatformImage *) { ready->fetch_add(1); });
+      settle(cache);
+      CHECK(ready->load() == 1);
+      CHECK(cache.size() == 1u);
+    }
+
+    // 8. Destroying a cache with queued + running decodes neither blocks nor crashes.
+    {
+      const std::string uri = write_temp_png(make_test_png(1024, 1024, 5, 5, 5), "dealloc");
+      for (int round = 0; round < 4; ++round) {
+        auto cache = std::make_unique<nve::apple::AppleImageCache>(8u, 64u * 1024u * 1024u);
+        for (int edge = 300; edge <= 1000; edge += 100) {
+          (void)cache->lookup_or_load_source(uri, CGSizeMake(edge + round, edge), nve::apple::ImageResizeMode::Contain,
+                                             true, ^(NvePlatformImage *) {});
+        }
+        cache.reset();
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
+
+    // 9. Full-resolution fallback honors EXIF orientation (400x200 tagged 6 displays 200x400).
+    {
+      NSImage *img = nve::apple::decode_image_data(make_oriented_jpeg(400, 200, 6));
+      CHECK(img != nil);
+      CHECK(std::lround(img.size.width) == 200 && std::lround(img.size.height) == 400);
+      CGImageRef cg = [img CGImageForProposedRect:nullptr context:nil hints:nil];
+      CHECK(cg != nullptr && CGImageGetWidth(cg) == 200u && CGImageGetHeight(cg) == 400u);
     }
   }
 

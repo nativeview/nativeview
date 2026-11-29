@@ -2,10 +2,9 @@
 //! decoder, and streaming-downscale image dispatch (pure-Rust streaming PNG + optional Skia
 //! `Codec` IDCT downscaling for JPEG/WebP/GIF under `--features skia`).
 
-use std::fs::File;
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+use nve_codec::ByteReader;
 use nve_tables::tables::ImageFit;
 
 use super::placement::compute_decode_bucket;
@@ -18,23 +17,74 @@ use super::{
 
 const PNG_SIG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
-/// Returns `true` when `src` / `inline_bytes` is a small inline asset (`<= 4 KiB`) eligible for
-/// synchronous first-hit decoding without paint-thread file I/O or large decode latency.
-#[inline]
+/// Returns `true` when `src` / `inline_bytes` is a small inline asset (`<= 4 KiB` encoded AND
+/// `<= 256 px` natural max edge) eligible for synchronous first-hit decoding without paint-thread
+/// file I/O or large decode latency. A tiny compressed payload declaring huge dimensions (e.g. a
+/// `< 4 KiB` solid `4000×3000` PNG) is never decoded on the paint thread.
 pub(crate) fn is_tiny_inline_source(src: &str, inline_bytes: Option<&[u8]>) -> bool {
     if let Some(bytes) = inline_bytes {
-        if bytes.len() > SYNC_INLINE_DECODE_MAX_BYTES {
-            return false;
-        }
-        return peek_image_dimensions(bytes)
-            .is_none_or(|(w, h)| w.max(h) <= super::SMALL_ICON_NATURAL_THRESHOLD_PX);
+        return is_tiny_encoded(bytes);
     }
     let trimmed = src.trim();
-    if strip_prefix_ascii_ci(trimmed, "data:").is_some() {
-        // Base64 expands 3 bytes -> 4 chars plus short header (~40 bytes).
-        return trimmed.len() <= (SYNC_INLINE_DECODE_MAX_BYTES * 4) / 3 + 64;
+    let Some(rest) = strip_prefix_ascii_ci(trimmed, "data:") else {
+        return false;
+    };
+    // Base64 expands 3 bytes -> 4 chars plus short header (~40 bytes).
+    if trimmed.len() > (SYNC_INLINE_DECODE_MAX_BYTES * 4) / 3 + 64 {
+        return false;
     }
-    false
+    // Malformed or raw-RGBA (`<= 4 KiB` memcpy) payloads are cheap to resolve synchronously.
+    let Ok((meta, payload)) = parse_data_uri(rest) else {
+        return true;
+    };
+    if meta.mime.eq_ignore_ascii_case("image/rgba") {
+        return true;
+    }
+    decode_base64(payload).map_or(true, |bytes| is_tiny_encoded(&bytes))
+}
+
+#[inline]
+fn is_tiny_encoded(bytes: &[u8]) -> bool {
+    bytes.len() <= SYNC_INLINE_DECODE_MAX_BYTES
+        && peek_image_dimensions(bytes)
+            .is_none_or(|(w, h)| w.max(h) <= super::SMALL_ICON_NATURAL_THRESHOLD_PX)
+}
+
+/// Parsed `data:` URI header (`<mime>[;width=W][;height=H][;base64]`).
+struct DataUriMeta<'a> {
+    mime: &'a str,
+    raw_w: Option<u32>,
+    raw_h: Option<u32>,
+}
+
+/// Splits `rest` (the text after `data:`) into its parsed header and base64 payload.
+fn parse_data_uri(rest: &str) -> Result<(DataUriMeta<'_>, &str), ImageDecodeError> {
+    let (meta, payload) = rest.split_once(',').ok_or(ImageDecodeError::InvalidDataUri)?;
+    let mut parts = meta.split(';');
+    let mime = parts.next().unwrap_or("").trim();
+    let mut is_base64 = false;
+    let mut raw_w = None;
+    let mut raw_h = None;
+    for param in parts {
+        let p = param.trim();
+        if p.eq_ignore_ascii_case("base64") {
+            is_base64 = true;
+        } else if let Some((k, v)) = p.split_once('=') {
+            let key = k.trim();
+            let val = v.trim();
+            if key.eq_ignore_ascii_case("width") || key.eq_ignore_ascii_case("w") {
+                raw_w = val.parse::<u32>().ok();
+            } else if key.eq_ignore_ascii_case("height") || key.eq_ignore_ascii_case("h") {
+                raw_h = val.parse::<u32>().ok();
+            }
+        }
+    }
+    if !is_base64 {
+        return Err(ImageDecodeError::UnsupportedFormat(
+            "data URI must be base64-encoded".to_string(),
+        ));
+    }
+    Ok((DataUriMeta { mime, raw_w, raw_h }, payload))
 }
 
 /// Peeks natural `(width, height)` from PNG (`IHDR`), JPEG (`SOF`), WebP (`VP8`/`VP8L`/`VP8X`),
@@ -56,8 +106,9 @@ fn peek_gif_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.len() < 10 || (&bytes[..6] != b"GIF87a" && &bytes[..6] != b"GIF89a") {
         return None;
     }
-    let w = u32::from(u16::from_le_bytes([bytes[6], bytes[7]]));
-    let h = u32::from(u16::from_le_bytes([bytes[8], bytes[9]]));
+    let mut r = ByteReader::new(&bytes[6..10]);
+    let w = u32::from(r.read_u16().ok()?);
+    let h = u32::from(r.read_u16().ok()?);
     validate_peek_dims(w, h)
 }
 
@@ -72,14 +123,15 @@ fn peek_webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
             validate_peek_dims(w, h)
         }
         b"VP8L" if bytes.len() >= 25 && bytes[20] == 0x2F => {
-            let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
+            let bits = ByteReader::new(&bytes[21..25]).read_u32().ok()?;
             let w = (bits & 0x3FFF) + 1;
             let h = ((bits >> 14) & 0x3FFF) + 1;
             validate_peek_dims(w, h)
         }
         b"VP8 " if bytes.len() >= 30 && bytes[23] == 0x9D && bytes[24] == 0x01 && bytes[25] == 0x2A => {
-            let w = u32::from(u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3FFF);
-            let h = u32::from(u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3FFF);
+            let mut r = ByteReader::new(&bytes[26..30]);
+            let w = u32::from(r.read_u16().ok()? & 0x3FFF);
+            let h = u32::from(r.read_u16().ok()? & 0x3FFF);
             validate_peek_dims(w, h)
         }
         _ => None,
@@ -137,14 +189,6 @@ fn validate_peek_dims(w: u32, h: u32) -> Option<(u32, u32)> {
     } else {
         None
     }
-}
-
-/// Peeks natural dimensions from the header of a local file without reading the full file.
-pub(crate) fn peek_file_image_dimensions(path: &Path) -> Option<(u32, u32)> {
-    let mut file = File::open(path).ok()?;
-    let mut buf = [0u8; 4096];
-    let n = file.read(&mut buf).ok()?;
-    peek_image_dimensions(&buf[..n])
 }
 
 /// Decodes encoded image bytes downscaled to `max_edge` (`None` / `Some(0)` = full natural size).
@@ -245,33 +289,7 @@ pub(crate) fn decode_image_uri_with_fit(
 ) -> Result<(DecodedImage, u16), ImageDecodeError> {
     let trimmed = src.trim();
     if let Some(rest) = strip_prefix_ascii_ci(trimmed, "data:") {
-        let Some((meta, payload)) = rest.split_once(',') else {
-            return Err(ImageDecodeError::InvalidDataUri);
-        };
-        let mut parts = meta.split(';');
-        let mime = parts.next().unwrap_or("").trim();
-        let mut is_base64 = false;
-        let mut raw_w: Option<u32> = None;
-        let mut raw_h: Option<u32> = None;
-        for param in parts {
-            let p = param.trim();
-            if p.eq_ignore_ascii_case("base64") {
-                is_base64 = true;
-            } else if let Some((k, v)) = p.split_once('=') {
-                let key = k.trim();
-                let val = v.trim();
-                if key.eq_ignore_ascii_case("width") || key.eq_ignore_ascii_case("w") {
-                    raw_w = val.parse::<u32>().ok();
-                } else if key.eq_ignore_ascii_case("height") || key.eq_ignore_ascii_case("h") {
-                    raw_h = val.parse::<u32>().ok();
-                }
-            }
-        }
-        if !is_base64 {
-            return Err(ImageDecodeError::UnsupportedFormat(
-                "data URI must be base64-encoded".to_string(),
-            ));
-        }
+        let (DataUriMeta { mime, raw_w, raw_h }, payload) = parse_data_uri(rest)?;
         let decoded_bytes = decode_base64(payload)?;
         if mime.eq_ignore_ascii_case("image/rgba") {
             let (Some(w), Some(h)) = (raw_w, raw_h) else {
@@ -292,7 +310,6 @@ pub(crate) fn decode_image_uri_with_fit(
         let path_str = path_part.strip_prefix("localhost").unwrap_or(path_part);
         let decoded_path = percent_decode(path_str);
         let path = PathBuf::from(decoded_path);
-        let _header_dims = peek_file_image_dimensions(&path);
         let bytes = std::fs::read(&path)
             .map_err(|e| ImageDecodeError::Io(format!("{}: {e}", path.display())))?;
         return decode_bytes_with_fit(&bytes, dst_w_px, dst_h_px, fit, explicit_max_edge);

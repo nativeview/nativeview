@@ -1,7 +1,7 @@
 //! Lazy bounded off-thread image decode worker pool (`MAX_QUEUE_CAP = 64`), LIFO newest-frame
 //! scheduling, generation-fenced completion, lock-free coalesced wake sink, and clean shutdown.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -34,7 +34,10 @@ pub(crate) struct DecodeJob {
 
 struct PoolState {
     queue: Vec<DecodeJob>,
-    in_flight: HashSet<ImageKeyHash, IdentityU64BuildHasher>,
+    /// Newest [`DecodeGeneration`] queued or decoding per key. A request is deduplicated only
+    /// against same-or-newer generations, and a finishing/dropped job releases the key only if it
+    /// still owns it, so a stale pre-`Critical` worker can never swallow a post-trim request.
+    in_flight: HashMap<ImageKeyHash, DecodeGeneration, IdentityU64BuildHasher>,
     active_jobs: usize,
     spawned: bool,
     closed: bool,
@@ -61,16 +64,8 @@ impl std::fmt::Debug for ImageDecoderPool {
 
 impl ImageDecoderPool {
     pub(crate) fn new() -> Self {
-        let state = Mutex::new(PoolState {
-            queue: Vec::new(),
-            in_flight: HashSet::with_hasher(IdentityU64BuildHasher),
-            active_jobs: 0,
-            spawned: false,
-            closed: false,
-        });
-        drop(state.lock());
         Self {
-            state,
+            state: Mutex::new(PoolState::new()),
             work_cv: Condvar::new(),
             drain_cv: Condvar::new(),
             handles: Mutex::new(Vec::new()),
@@ -117,37 +112,18 @@ impl ImageDecoderPool {
         }
     }
 
-    /// Enqueues `job` (deduplicated by `inflight_key`), lazily spawning `1..=4` worker threads on
-    /// first async decode. Never holds `pool` lock across thread spawn or cache insertion.
+    /// Enqueues `job` (deduplicated by `(inflight_key, generation)`), lazily spawning `1..=4`
+    /// worker threads on first async decode. Never holds `pool` lock across thread spawn or cache
+    /// insertion.
     pub(crate) fn enqueue(&self, core: &Arc<ImageCacheCore>, job: DecodeJob) -> bool {
         let needs_spawn = {
             let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if g.closed {
                 return false;
             }
-            if !g.in_flight.insert(job.inflight_key) {
-                // Already queued or actively decoding; bump frame_epoch if still in queue so it
-                // stays prioritized under fast scroll.
-                if let Some(existing) = g
-                    .queue
-                    .iter_mut()
-                    .find(|j| j.inflight_key == job.inflight_key)
-                {
-                    existing.frame_epoch = existing.frame_epoch.max(job.frame_epoch);
-                }
+            if !g.admit(job) {
                 return true;
             }
-            if g.queue.len() >= MAX_DECODE_QUEUE_CAP
-                && let Some((oldest_idx, _)) = g
-                    .queue
-                    .iter()
-                    .enumerate()
-                    .min_by_key(|(_, j)| j.frame_epoch)
-            {
-                let dropped = g.queue.swap_remove(oldest_idx);
-                g.in_flight.remove(&dropped.inflight_key);
-            }
-            g.queue.push(job);
             let spawn_now = !g.spawned;
             if spawn_now {
                 g.spawned = true;
@@ -182,15 +158,13 @@ impl ImageDecoderPool {
         }
     }
 
-    /// Discards all not-yet-started queued jobs (removing them from `in_flight`). Already-running
-    /// workers are fenced by `DecodeGeneration` on completion.
-    pub(crate) fn clear_queued(&self) {
+    /// Discards not-yet-started queued jobs older than `min_gen` (releasing their `in_flight`
+    /// ownership). Jobs already enqueued for `min_gen` survive, and already-running workers are
+    /// fenced by `DecodeGeneration` on completion.
+    pub(crate) fn clear_queued(&self, min_gen: DecodeGeneration) {
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let state = &mut *g;
-        for job in state.queue.drain(..) {
-            state.in_flight.remove(&job.inflight_key);
-        }
-        if state.queue.is_empty() && state.active_jobs == 0 {
+        g.drop_queued_before(min_gen);
+        if g.queue.is_empty() && g.active_jobs == 0 {
             self.drain_cv.notify_all();
         }
     }
@@ -229,6 +203,80 @@ impl ImageDecoderPool {
     }
 }
 
+impl PoolState {
+    fn new() -> Self {
+        Self {
+            queue: Vec::new(),
+            in_flight: HashMap::with_hasher(IdentityU64BuildHasher),
+            active_jobs: 0,
+            spawned: false,
+            closed: false,
+        }
+    }
+
+    /// Queues `job` unless the same key is already queued or decoding for this (or a newer)
+    /// generation, in which case only its `frame_epoch` priority is bumped. Returns `true` when
+    /// queued. A full queue drops its oldest-`frame_epoch` job.
+    fn admit(&mut self, job: DecodeJob) -> bool {
+        if self
+            .in_flight
+            .get(&job.inflight_key)
+            .is_some_and(|&owner| owner >= job.generation)
+        {
+            if let Some(existing) = self
+                .queue
+                .iter_mut()
+                .find(|j| j.inflight_key == job.inflight_key && j.generation >= job.generation)
+            {
+                existing.frame_epoch = existing.frame_epoch.max(job.frame_epoch);
+            }
+            return false;
+        }
+        self.in_flight.insert(job.inflight_key, job.generation);
+        if self.queue.len() >= MAX_DECODE_QUEUE_CAP
+            && let Some((oldest_idx, _)) =
+                self.queue.iter().enumerate().min_by_key(|(_, j)| j.frame_epoch)
+        {
+            let dropped = self.queue.swap_remove(oldest_idx);
+            self.release(&dropped);
+        }
+        self.queue.push(job);
+        true
+    }
+
+    /// Pops the highest-`frame_epoch` (LIFO / newest visible frame) job and marks it active.
+    fn take_newest(&mut self) -> Option<DecodeJob> {
+        let best_idx = self
+            .queue
+            .iter()
+            .enumerate()
+            .max_by_key(|(idx, j)| (j.frame_epoch, *idx))
+            .map(|(idx, _)| idx)?;
+        self.active_jobs += 1;
+        Some(self.queue.swap_remove(best_idx))
+    }
+
+    fn drop_queued_before(&mut self, min_gen: DecodeGeneration) {
+        let mut idx = 0;
+        while idx < self.queue.len() {
+            if self.queue[idx].generation < min_gen {
+                let job = self.queue.swap_remove(idx);
+                self.release(&job);
+            } else {
+                idx += 1;
+            }
+        }
+    }
+
+    /// Releases `job`'s `in_flight` ownership unless a newer generation already re-claimed the key.
+    #[inline]
+    fn release(&mut self, job: &DecodeJob) {
+        if self.in_flight.get(&job.inflight_key) == Some(&job.generation) {
+            self.in_flight.remove(&job.inflight_key);
+        }
+    }
+}
+
 fn worker_loop(core: Arc<ImageCacheCore>) {
     loop {
         let job = {
@@ -237,17 +285,7 @@ fn worker_loop(core: Arc<ImageCacheCore>) {
                 if g.closed {
                     return;
                 }
-                if !g.queue.is_empty() {
-                    // Highest `frame_epoch` (LIFO / newest visible frame) wins under scroll churn.
-                    let best_idx = g
-                        .queue
-                        .iter()
-                        .enumerate()
-                        .max_by_key(|(idx, j)| (j.frame_epoch, *idx))
-                        .map(|(idx, _)| idx)
-                        .unwrap_or(0);
-                    let job = g.queue.swap_remove(best_idx);
-                    g.active_jobs += 1;
+                if let Some(job) = g.take_newest() {
                     break job;
                 }
                 g = core.pool.work_cv.wait(g).unwrap_or_else(|e| e.into_inner());
@@ -266,7 +304,7 @@ fn worker_loop(core: Arc<ImageCacheCore>) {
         if let Ok((img, effective_bucket)) = decoded {
             core.record_decode();
             inserted = core.complete_async_decode(
-                job.src,
+                Arc::clone(&job.src),
                 job.src_hash,
                 effective_bucket,
                 job.generation,
@@ -274,10 +312,10 @@ fn worker_loop(core: Arc<ImageCacheCore>) {
             );
         }
 
-        // Remove from `in_flight` and notify any `drain()` waiters.
+        // Release `in_flight` ownership and notify any `drain()` waiters.
         {
             let mut g = core.pool.state.lock().unwrap_or_else(|e| e.into_inner());
-            g.in_flight.remove(&job.inflight_key);
+            g.release(&job);
             g.active_jobs = g.active_jobs.saturating_sub(1);
             if g.queue.is_empty() && g.active_jobs == 0 {
                 core.pool.drain_cv.notify_all();
@@ -288,5 +326,69 @@ fn worker_loop(core: Arc<ImageCacheCore>) {
         if inserted {
             core.pool.notify_wake_coalesced();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(key: u64, generation: u64, frame_epoch: u64) -> DecodeJob {
+        DecodeJob {
+            src: Arc::from("file:///x.png"),
+            src_hash: key,
+            inflight_key: ImageKeyHash(key),
+            inline_bytes: None,
+            dst_w_px: 64.0,
+            dst_h_px: 64.0,
+            fit: ImageFit::Contain,
+            explicit_bucket: None,
+            frame_epoch,
+            generation: DecodeGeneration(generation),
+        }
+    }
+
+    #[test]
+    fn stale_running_worker_never_swallows_post_trim_request() {
+        let mut s = PoolState::new();
+        assert!(s.admit(job(7, 1, 1)));
+        let running_g1 = s.take_newest().expect("g1 job starts decoding");
+        // Same-generation repeat while decoding is deduplicated.
+        assert!(!s.admit(job(7, 1, 2)));
+        // `trim_memory(Critical)` bumps to g2; the g2 request must queue despite the g1 worker.
+        s.drop_queued_before(DecodeGeneration(2));
+        assert!(s.admit(job(7, 2, 3)), "post-trim request must not be deduplicated");
+        // The stale g1 worker finishing must not release g2's ownership.
+        s.release(&running_g1);
+        assert_eq!(s.in_flight.get(&ImageKeyHash(7)), Some(&DecodeGeneration(2)));
+        assert!(!s.admit(job(7, 2, 4)), "g2 still owns the key");
+        assert_eq!(s.queue.len(), 1);
+        assert_eq!(s.queue[0].frame_epoch, 4, "dedup bumps queued priority");
+        // A late stale g1 request is dropped instead of shadowing g2.
+        assert!(!s.admit(job(7, 1, 5)));
+    }
+
+    #[test]
+    fn clear_queued_keeps_jobs_enqueued_for_the_new_generation() {
+        let mut s = PoolState::new();
+        assert!(s.admit(job(1, 1, 1)));
+        assert!(s.admit(job(2, 2, 1)));
+        s.drop_queued_before(DecodeGeneration(2));
+        assert_eq!(s.queue.len(), 1);
+        assert_eq!(s.queue[0].inflight_key, ImageKeyHash(2));
+        assert!(!s.in_flight.contains_key(&ImageKeyHash(1)));
+        assert!(s.in_flight.contains_key(&ImageKeyHash(2)));
+    }
+
+    #[test]
+    fn full_queue_drops_oldest_epoch_and_releases_its_key() {
+        let mut s = PoolState::new();
+        for k in 0..MAX_DECODE_QUEUE_CAP as u64 {
+            assert!(s.admit(job(k + 100, 1, k + 10)));
+        }
+        assert!(s.admit(job(1, 1, 1_000)));
+        assert_eq!(s.queue.len(), MAX_DECODE_QUEUE_CAP);
+        assert!(!s.in_flight.contains_key(&ImageKeyHash(100)), "oldest epoch evicted");
+        assert_eq!(s.take_newest().map(|j| j.inflight_key), Some(ImageKeyHash(1)));
     }
 }

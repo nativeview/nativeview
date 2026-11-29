@@ -66,7 +66,12 @@ final class NveBitmapCache {
     private final LruCache<String, Bitmap> lru;
     private final AtomicLong generation = new AtomicLong(1L);
     private final Object inflightLock = new Object();
-    private final Map<String, List<Consumer<Bitmap>>> inFlight = new HashMap<>();
+    /**
+     * Newest generation queued or decoding per {@code (src, bucket)} plus its waiters: requests dedup
+     * only against same-or-newer generations, and a finishing job takes only its own waiters, so a
+     * stale pre-trim worker never swallows a post-trim request.
+     */
+    private final Map<String, InFlight> inFlight = new HashMap<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor;
     private int pendingJobs;
@@ -134,6 +139,42 @@ final class NveBitmapCache {
         return bucketPx <= 0 ? srcKey : (srcKey + "#b" + bucketPx);
     }
 
+    private static final class InFlight {
+        final long gen;
+        final List<Consumer<Bitmap>> waiters = new ArrayList<>(1);
+
+        InFlight(long gen) {
+            this.gen = gen;
+        }
+    }
+
+    /** A decoded bitmap plus whether it holds the full natural resolution (orientation-agnostic). */
+    static final class Decoded {
+        final Bitmap bitmap;
+        final boolean natural;
+
+        Decoded(Bitmap bitmap, int rawW, int rawH) {
+            this.bitmap = bitmap;
+            this.natural = rawW > 0 && rawH > 0
+                    && Math.max(bitmap.getWidth(), bitmap.getHeight()) >= Math.max(rawW, rawH)
+                    && Math.min(bitmap.getWidth(), bitmap.getHeight()) >= Math.min(rawW, rawH);
+        }
+    }
+
+    /** Only full-resolution bitmaps live under the natural {@code srcKey} (it satisfies every size). */
+    static String storeKey(String srcKey, int bucket, Decoded decoded) {
+        return decoded.natural ? srcKey : bucketKey(srcKey, bucket);
+    }
+
+    /** {@code <= 4 KiB} AND header max edge {@code <= 256 px}: safe to decode synchronously. */
+    static boolean isTinyEncoded(byte[] bytes) {
+        if (bytes == null || bytes.length > SYNC_INLINE_DECODE_MAX_BYTES) return false;
+        final BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+        return Math.max(bounds.outWidth, bounds.outHeight) <= SMALL_ICON_NATURAL_THRESHOLD_PX;
+    }
+
     int maxBytes() {
         return maxBytes;
     }
@@ -162,10 +203,13 @@ final class NveBitmapCache {
         return null;
     }
 
-    void put(String key, Bitmap bitmap) {
-        if (key != null && !key.isEmpty() && bitmap != null && bitmap.getAllocationByteCount() <= maxBytes) {
-            lru.put(key, bitmap);
+    /** Returns {@code true} when {@code bitmap} became resident (never for over-budget bitmaps). */
+    boolean put(String key, Bitmap bitmap) {
+        if (key == null || key.isEmpty() || bitmap == null || bitmap.getAllocationByteCount() > maxBytes) {
+            return false;
         }
+        lru.put(key, bitmap);
+        return true;
     }
 
     /**
@@ -193,68 +237,59 @@ final class NveBitmapCache {
                 : context;
         final int bucket = requestedBucket(reqW, reqH, fit);
         final String fullKey = bucketKey(srcKey, bucket);
-        final boolean isTinyInline = inlineBytes != null && inlineBytes.length <= SYNC_INLINE_DECODE_MAX_BYTES;
 
-        if (!asyncAllowed || isTinyInline || onReady == null) {
-            final Bitmap decoded = decodeScaledSync(appContext, inlineBytes, url, reqW, reqH, fit);
-            if (decoded != null) {
-                final int natMax = Math.max(decoded.getWidth(), decoded.getHeight());
-                final String storeKey = (bucket == 0 || natMax <= SMALL_ICON_NATURAL_THRESHOLD_PX) ? srcKey : fullKey;
-                put(storeKey, decoded);
-            }
-            return decoded;
+        if (!asyncAllowed || onReady == null || isTinyEncoded(inlineBytes)) {
+            final Decoded decoded = decodeScaledSync(appContext, inlineBytes, url, reqW, reqH, fit);
+            if (decoded == null) return null;
+            put(storeKey(srcKey, bucket, decoded), decoded.bitmap);
+            return decoded.bitmap;
         }
 
         final long expectedGen = generation.get();
         final byte[] bytesCopy = inlineBytes != null ? inlineBytes.clone() : null;
-        final boolean shouldSubmit;
         synchronized (inflightLock) {
-            List<Consumer<Bitmap>> waiters = inFlight.get(fullKey);
-            if (waiters != null) {
-                waiters.add(onReady);
+            final InFlight existing = inFlight.get(fullKey);
+            if (existing != null && existing.gen >= expectedGen) {
+                existing.waiters.add(onReady);
                 return null;
             }
             if (pendingJobs >= MAX_PENDING_JOBS) {
                 return null;
             }
-            waiters = new ArrayList<>(1);
-            waiters.add(onReady);
-            inFlight.put(fullKey, waiters);
+            final InFlight owner = new InFlight(expectedGen);
+            owner.waiters.add(onReady);
+            inFlight.put(fullKey, owner);
             pendingJobs++;
-            shouldSubmit = true;
         }
 
-        if (shouldSubmit) {
-            executor.execute(() -> {
-                Bitmap decoded = null;
-                if (generation.get() == expectedGen) {
-                    decoded = decodeScaledSync(appContext, bytesCopy, url, reqW, reqH, fit);
+        executor.execute(() -> {
+            final Decoded decoded = generation.get() == expectedGen
+                    ? decodeScaledSync(appContext, bytesCopy, url, reqW, reqH, fit)
+                    : null;
+            List<Consumer<Bitmap>> callbacks = null;
+            boolean committed = false;
+            synchronized (inflightLock) {
+                final InFlight owner = inFlight.get(fullKey);
+                if (owner != null && owner.gen == expectedGen) {
+                    inFlight.remove(fullKey);
+                    callbacks = owner.waiters;
                 }
-                final List<Consumer<Bitmap>> callbacks;
-                final boolean committed;
-                synchronized (inflightLock) {
-                    callbacks = inFlight.remove(fullKey);
-                    if (pendingJobs > 0) pendingJobs--;
-                    if (decoded != null && generation.get() == expectedGen) {
-                        final int natMax = Math.max(decoded.getWidth(), decoded.getHeight());
-                        final String storeKey = (bucket == 0 || natMax <= SMALL_ICON_NATURAL_THRESHOLD_PX)
-                                ? srcKey : fullKey;
-                        put(storeKey, decoded);
-                        committed = true;
-                    } else {
-                        committed = false;
+                if (pendingJobs > 0) pendingJobs--;
+                // Notify only when the bitmap became resident: a fenced or over-budget result would
+                // otherwise rebind, miss, and re-decode forever.
+                if (decoded != null && generation.get() == expectedGen) {
+                    committed = put(storeKey(srcKey, bucket, decoded), decoded.bitmap);
+                }
+            }
+            if (committed && callbacks != null) {
+                final List<Consumer<Bitmap>> ready = callbacks;
+                mainHandler.post(() -> {
+                    for (int i = 0; i < ready.size(); i++) {
+                        ready.get(i).accept(decoded.bitmap);
                     }
-                }
-                if (committed && callbacks != null && !callbacks.isEmpty()) {
-                    final Bitmap ready = decoded;
-                    mainHandler.post(() -> {
-                        for (int i = 0; i < callbacks.size(); i++) {
-                            callbacks.get(i).accept(ready);
-                        }
-                    });
-                }
-            });
-        }
+                });
+            }
+        });
         return null;
     }
 
@@ -275,15 +310,13 @@ final class NveBitmapCache {
         clear();
     }
 
+    /** Purges every bitmap and bumps the generation; in-flight ownership is generation-checked. */
     void clear() {
         generation.incrementAndGet();
         lru.evictAll();
-        synchronized (inflightLock) {
-            inFlight.clear();
-        }
     }
 
-    static Bitmap decodeScaledSync(Context appContext, byte[] inlineBytes, String url, int reqW, int reqH, int fit) {
+    static Decoded decodeScaledSync(Context appContext, byte[] inlineBytes, String url, int reqW, int reqH, int fit) {
         try {
             if (inlineBytes != null) {
                 return decodeByteArrayScaled(inlineBytes, reqW, reqH, fit);
@@ -301,7 +334,11 @@ final class NveBitmapCache {
         return null;
     }
 
-    private static Bitmap decodeByteArrayScaled(byte[] bytes, int reqW, int reqH, int fit) {
+    private static Decoded decoded(Bitmap bitmap, int rawW, int rawH) {
+        return bitmap == null ? null : new Decoded(bitmap, rawW, rawH);
+    }
+
+    private static Decoded decodeByteArrayScaled(byte[] bytes, int reqW, int reqH, int fit) {
         if (bytes.length == 0) return null;
         if (Build.VERSION.SDK_INT >= 28) {
             try {
@@ -316,10 +353,10 @@ final class NveBitmapCache {
         bounds.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
         final BitmapFactory.Options opts = buildSampleOptions(bounds.outWidth, bounds.outHeight, reqW, reqH, fit);
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+        return decoded(BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts), bounds.outWidth, bounds.outHeight);
     }
 
-    private static Bitmap decodeAssetScaled(AssetManager assets, String assetPath, int reqW, int reqH, int fit)
+    private static Decoded decodeAssetScaled(AssetManager assets, String assetPath, int reqW, int reqH, int fit)
             throws IOException {
         if (Build.VERSION.SDK_INT >= 28) {
             try {
@@ -337,11 +374,11 @@ final class NveBitmapCache {
         final BitmapFactory.Options opts = buildSampleOptions(bounds.outWidth, bounds.outHeight, reqW, reqH, fit);
         // Always reopen AssetInputStream between passes (`reset()` is unsupported on compressed assets).
         try (InputStream in2 = assets.open(assetPath)) {
-            return BitmapFactory.decodeStream(in2, null, opts);
+            return decoded(BitmapFactory.decodeStream(in2, null, opts), bounds.outWidth, bounds.outHeight);
         }
     }
 
-    private static Bitmap decodeFileScaled(String path, int reqW, int reqH, int fit) {
+    private static Decoded decodeFileScaled(String path, int reqW, int reqH, int fit) {
         if (Build.VERSION.SDK_INT >= 28) {
             try {
                 final ImageDecoder.Source source = ImageDecoder.createSource(new File(path));
@@ -354,7 +391,7 @@ final class NveBitmapCache {
         bounds.inJustDecodeBounds = true;
         BitmapFactory.decodeFile(path, bounds);
         final BitmapFactory.Options opts = buildSampleOptions(bounds.outWidth, bounds.outHeight, reqW, reqH, fit);
-        return BitmapFactory.decodeFile(path, opts);
+        return decoded(BitmapFactory.decodeFile(path, opts), bounds.outWidth, bounds.outHeight);
     }
 
     private static BitmapFactory.Options buildSampleOptions(int rawW, int rawH, int reqW, int reqH, int fit) {
@@ -369,13 +406,16 @@ final class NveBitmapCache {
         return opts;
     }
 
-    private static Bitmap decodeWithImageDecoder(ImageDecoder.Source source, int reqW, int reqH, int fit)
+    private static Decoded decodeWithImageDecoder(ImageDecoder.Source source, int reqW, int reqH, int fit)
             throws IOException {
         if (Build.VERSION.SDK_INT < 28) return null;
-        return ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
+        final int[] raw = new int[2];
+        final Bitmap bitmap = ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
             decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
             final int rawW = info.getSize().getWidth();
             final int rawH = info.getSize().getHeight();
+            raw[0] = rawW;
+            raw[1] = rawH;
             final int bucket = computeTargetBucket(rawW, rawH, reqW, reqH, fit);
             if (bucket > 0 && rawW > 0 && rawH > 0) {
                 final int maxDim = Math.max(rawW, rawH);
@@ -386,5 +426,6 @@ final class NveBitmapCache {
                 }
             }
         });
+        return decoded(bitmap, raw[0], raw[1]);
     }
 }

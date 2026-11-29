@@ -1,13 +1,12 @@
 #import "NveAppleImageCache.h"
+#import "NveAppleImageDecoder.h"
 
-#import <ImageIO/ImageIO.h>
-#import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
 
 #include <algorithm>
-#include <array>
-#include <cctype>
 #include <cmath>
+#include <deque>
+#include <functional>
 #include <list>
 #include <mutex>
 #include <string>
@@ -20,260 +19,9 @@ namespace nve::apple {
 
 namespace {
 
-constexpr uint32_t kSmallIconNaturalThresholdPx = 256u;
-constexpr size_t kSyncInlineDecodeMaxBytes = 4096u;
 constexpr size_t kMaxPendingDecodeJobs = 64u;
-constexpr long kMaxConcurrentDecoders = 4;
-constexpr std::array<uint16_t, 13> kImageDecodeBuckets = {
-    32, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 4096,
-};
-
-std::string ascii_lower(std::string_view sv) {
-  std::string out;
-  out.reserve(sv.size());
-  for (unsigned char ch : sv) {
-    out.push_back(static_cast<char>(std::tolower(ch)));
-  }
-  return out;
-}
-
-bool starts_with_icase(std::string_view text, std::string_view prefix) noexcept {
-  if (text.size() < prefix.size()) {
-    return false;
-  }
-  for (size_t i = 0; i < prefix.size(); ++i) {
-    if (std::tolower(static_cast<unsigned char>(text[i])) !=
-        std::tolower(static_cast<unsigned char>(prefix[i]))) {
-      return false;
-    }
-  }
-  return true;
-}
-
-uint16_t compute_target_bucket(CGSize natural_size, CGSize target_px, ImageResizeMode mode) noexcept {
-  const double nw = natural_size.width;
-  const double nh = natural_size.height;
-  if (nw <= 0.0 || nh <= 0.0) {
-    return 0u;
-  }
-  const double nat_max = std::max(nw, nh);
-  if (nat_max <= static_cast<double>(kSmallIconNaturalThresholdPx) || mode == ImageResizeMode::Center) {
-    return 0u;
-  }
-  if (target_px.width <= 0.0 || target_px.height <= 0.0) {
-    return 0u;
-  }
-  const double sx = target_px.width / nw;
-  const double sy = target_px.height / nh;
-  const double scale =
-      (mode == ImageResizeMode::Cover || mode == ImageResizeMode::Stretch) ? std::max(sx, sy) : std::min(sx, sy);
-  if (!std::isfinite(scale) || scale >= 1.0) {
-    return 0u;
-  }
-  const uint32_t needed = static_cast<uint32_t>(std::ceil(std::max(1.0, nat_max * scale)));
-  if (needed >= static_cast<uint32_t>(std::ceil(nat_max))) {
-    return 0u;
-  }
-  return quantize_image_bucket(needed);
-}
-
-CGSize natural_pixel_size(CGImageSourceRef source) {
-  if (source == nullptr) {
-    return CGSizeZero;
-  }
-  CFDictionaryRef props = CGImageSourceCopyPropertiesAtIndex(source, 0, nullptr);
-  if (props == nullptr) {
-    return CGSizeZero;
-  }
-  CGFloat w = 0.0;
-  CGFloat h = 0.0;
-  int orientation = 1;
-  CFNumberRef w_num = static_cast<CFNumberRef>(CFDictionaryGetValue(props, kCGImagePropertyPixelWidth));
-  CFNumberRef h_num = static_cast<CFNumberRef>(CFDictionaryGetValue(props, kCGImagePropertyPixelHeight));
-  CFNumberRef o_num = static_cast<CFNumberRef>(CFDictionaryGetValue(props, kCGImagePropertyOrientation));
-  if (w_num != nullptr) {
-    double v = 0.0;
-    if (CFNumberGetValue(w_num, kCFNumberDoubleType, &v)) w = static_cast<CGFloat>(v);
-  }
-  if (h_num != nullptr) {
-    double v = 0.0;
-    if (CFNumberGetValue(h_num, kCFNumberDoubleType, &v)) h = static_cast<CGFloat>(v);
-  }
-  if (o_num != nullptr) {
-    CFNumberGetValue(o_num, kCFNumberIntType, &orientation);
-  }
-  CFRelease(props);
-  if (w <= 0.0 || h <= 0.0) {
-    return CGSizeZero;
-  }
-  if (orientation >= 5 && orientation <= 8) {
-    return CGSizeMake(h, w);
-  }
-  return CGSizeMake(w, h);
-}
-
-NvePlatformImage * _Nullable wrap_cgimage_preserving_natural_size(CGImageRef cg, CGSize natural_size) {
-  if (cg == nullptr) {
-    return nil;
-  }
-  const size_t cg_w = CGImageGetWidth(cg);
-  const size_t cg_h = CGImageGetHeight(cg);
-  if (cg_w == 0u || cg_h == 0u) {
-    return nil;
-  }
-  const CGFloat nat_w = natural_size.width > 0.0 ? natural_size.width : static_cast<CGFloat>(cg_w);
-  const CGFloat nat_h = natural_size.height > 0.0 ? natural_size.height : static_cast<CGFloat>(cg_h);
-#if TARGET_OS_OSX
-  return [[NSImage alloc] initWithCGImage:cg size:NSMakeSize(nat_w, nat_h)];
-#else
-  // `UIImage.size` is `(CGImageGetWidth / scale, CGImageGetHeight / scale)`. Choosing
-  // `scale = cg_w / nat_w` preserves exact natural point size for `Center` and `ScaleDown`.
-  const CGFloat scale = nat_w > 0.0 ? std::max<CGFloat>(0.01, static_cast<CGFloat>(cg_w) / nat_w) : 1.0;
-  return [UIImage imageWithCGImage:cg scale:scale orientation:UIImageOrientationUp];
-#endif
-}
-
-struct DecodedAppleImage {
-  NvePlatformImage *image = nil;
-  size_t bytes = 0u;
-  uint16_t bucket = 0u;
-  bool is_natural = true;
-};
-
-DecodedAppleImage decode_cg_image_source(
-    CGImageSourceRef source,
-    CGSize target_size_px,
-    ImageResizeMode mode) {
-  DecodedAppleImage out{};
-  if (source == nullptr) {
-    return out;
-  }
-  const CGSize natural = natural_pixel_size(source);
-  const uint16_t bucket = compute_target_bucket(natural, target_size_px, mode);
-  const double nat_max = std::max(natural.width, natural.height);
-  const bool should_downscale = bucket > 0u && (nat_max <= 0.0 || static_cast<double>(bucket) < nat_max);
-
-  CGImageRef cg = nullptr;
-  if (should_downscale) {
-    NSDictionary *opts = @{
-      (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
-      (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform : @YES,
-      (__bridge NSString *)kCGImageSourceShouldCacheImmediately : @YES,
-      (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize : @(bucket),
-    };
-    cg = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)opts);
-  }
-  if (cg == nullptr) {
-    NSDictionary *opts = @{
-      (__bridge NSString *)kCGImageSourceShouldCacheImmediately : @YES,
-    };
-    cg = CGImageSourceCreateImageAtIndex(source, 0, (__bridge CFDictionaryRef)opts);
-  }
-  if (cg == nullptr) {
-    return out;
-  }
-
-  const size_t cg_w = CGImageGetWidth(cg);
-  const size_t cg_h = CGImageGetHeight(cg);
-  if (cg_w == 0u || cg_h == 0u) {
-    CGImageRelease(cg);
-    return out;
-  }
-  const size_t row_bytes = CGImageGetBytesPerRow(cg);
-  out.bytes = std::max<size_t>(1u, row_bytes * cg_h);
-  const bool is_nat =
-      !should_downscale ||
-      (natural.width > 0.0 && natural.height > 0.0 &&
-       static_cast<CGFloat>(cg_w) >= natural.width &&
-       static_cast<CGFloat>(cg_h) >= natural.height);
-  out.is_natural = is_nat;
-  out.bucket = is_nat ? 0u : bucket;
-  out.image = wrap_cgimage_preserving_natural_size(cg, natural);
-  CGImageRelease(cg);
-  return out;
-}
-
-DecodedAppleImage decode_data_scaled_internal(
-    NSData * _Nullable data,
-    CGSize target_size_px,
-    ImageResizeMode mode) {
-  if (data == nil || data.length == 0u) {
-    return {};
-  }
-  @autoreleasepool {
-    NSDictionary *src_opts = @{(__bridge NSString *)kCGImageSourceShouldCache : @NO};
-    CGImageSourceRef source =
-        CGImageSourceCreateWithData((__bridge CFDataRef)data, (__bridge CFDictionaryRef)src_opts);
-    if (source == nullptr) {
-      return {};
-    }
-    DecodedAppleImage out = decode_cg_image_source(source, target_size_px, mode);
-    CFRelease(source);
-    return out;
-  }
-}
-
-DecodedAppleImage decode_source_scaled_internal(
-    std::string_view src,
-    CGSize target_size_px,
-    ImageResizeMode mode) {
-  if (src.empty()) {
-    return {};
-  }
-  @autoreleasepool {
-    if (starts_with_icase(src, "data:")) {
-      const size_t comma = src.find(',');
-      if (comma == std::string_view::npos || comma + 1u >= src.size()) {
-        return {};
-      }
-      const std::string header = ascii_lower(src.substr(0u, comma));
-      if (header.find("data:image/") != 0u || header.find(";base64") == std::string::npos) {
-        return {};
-      }
-      const std::string_view payload = src.substr(comma + 1u);
-      NSString *b64 = [[NSString alloc] initWithBytes:payload.data()
-                                               length:payload.size()
-                                             encoding:NSASCIIStringEncoding];
-      if (b64 == nil || b64.length == 0u) {
-        return {};
-      }
-      NSData *decoded =
-          [[NSData alloc] initWithBase64EncodedString:b64
-                                              options:NSDataBase64DecodingIgnoreUnknownCharacters];
-      return decode_data_scaled_internal(decoded, target_size_px, mode);
-    }
-
-    if (starts_with_icase(src, "file://")) {
-      NSString *urlStr = [[NSString alloc] initWithBytes:src.data()
-                                                  length:src.size()
-                                                encoding:NSUTF8StringEncoding];
-      if (urlStr == nil) {
-        return {};
-      }
-      NSURL *url = [NSURL URLWithString:urlStr];
-      if (url == nil || !url.isFileURL) {
-        const std::string_view rawPath = src.substr(7u);
-        NSString *pathStr = [[NSString alloc] initWithBytes:rawPath.data()
-                                                     length:rawPath.size()
-                                                   encoding:NSUTF8StringEncoding];
-        url = pathStr != nil ? [NSURL fileURLWithPath:pathStr] : nil;
-      }
-      if (url == nil || !url.isFileURL) {
-        return {};
-      }
-      NSDictionary *src_opts = @{(__bridge NSString *)kCGImageSourceShouldCache : @NO};
-      CGImageSourceRef source =
-          CGImageSourceCreateWithURL((__bridge CFURLRef)url, (__bridge CFDictionaryRef)src_opts);
-      if (source == nullptr) {
-        return {};
-      }
-      DecodedAppleImage out = decode_cg_image_source(source, target_size_px, mode);
-      CFRelease(source);
-      return out;
-    }
-  }
-  return {};
-}
+constexpr size_t kMaxConcurrentDecoders = 4u;
+constexpr size_t kMaxDimensionEntries = 1024u;
 
 std::string make_cache_key(std::string_view src_key, uint16_t bucket) {
   if (bucket == 0u) {
@@ -285,139 +33,11 @@ std::string make_cache_key(std::string_view src_key, uint16_t bucket) {
   return out;
 }
 
-uint16_t requested_bucket(CGSize target_px, ImageResizeMode mode) noexcept {
-  if (mode == ImageResizeMode::Center || target_px.width <= 0.0 || target_px.height <= 0.0) {
-    return 0u;
-  }
-  const double edge = std::max(target_px.width, target_px.height);
-  if (!std::isfinite(edge) || edge <= 0.0) {
-    return 0u;
-  }
-  return quantize_image_bucket(static_cast<uint32_t>(std::ceil(edge)));
-}
-
 }  // namespace
 
-uint16_t quantize_image_bucket(uint32_t px) noexcept {
-  if (px == 0u) {
-    return 0u;
-  }
-  for (uint16_t b : kImageDecodeBuckets) {
-    if (px <= static_cast<uint32_t>(b)) {
-      return b;
-    }
-  }
-  return 0u;
-}
-
-NvePlatformImage * _Nullable decode_image_data(NSData * _Nullable data) {
-  return decode_image_data_scaled(data, CGSizeZero, ImageResizeMode::Center, nullptr, nullptr, nullptr);
-}
-
-NvePlatformImage * _Nullable decode_image_data_scaled(
-    NSData * _Nullable data,
-    CGSize target_size_px,
-    ImageResizeMode mode,
-    size_t * _Nullable out_bytes,
-    uint16_t * _Nullable out_bucket,
-    bool * _Nullable out_is_natural) {
-  DecodedAppleImage res = decode_data_scaled_internal(data, target_size_px, mode);
-  if (out_bytes != nullptr) *out_bytes = res.bytes;
-  if (out_bucket != nullptr) *out_bucket = res.bucket;
-  if (out_is_natural != nullptr) *out_is_natural = res.is_natural;
-  return res.image;
-}
-
-ImageResizeMode parse_image_resize_mode(std::string_view raw) noexcept {
-  if (raw.empty()) {
-    return ImageResizeMode::Cover;
-  }
-  const std::string lower = ascii_lower(raw);
-  if (lower == "contain") {
-    return ImageResizeMode::Contain;
-  }
-  if (lower == "stretch") {
-    return ImageResizeMode::Stretch;
-  }
-  if (lower == "center") {
-    return ImageResizeMode::Center;
-  }
-  if (lower == "scale-down" || lower == "scaledown") {
-    return ImageResizeMode::ScaleDown;
-  }
-  return ImageResizeMode::Cover;
-}
-
-void apply_image_resize_mode(
-    NvePlatformImageView * _Nullable image_view,
-    ImageResizeMode mode,
-    float border_radius) {
-  if (image_view == nil) {
-    return;
-  }
-  const BOOL hasRadius = border_radius > 0.0f;
-#if TARGET_OS_OSX
-  image_view.wantsLayer = YES;
-  image_view.imageAlignment = NSImageAlignCenter;
-  switch (mode) {
-    case ImageResizeMode::Cover:
-      image_view.imageScaling = NSImageScaleProportionallyUpOrDown;
-      image_view.layer.contentsGravity = kCAGravityResizeAspectFill;
-      image_view.layer.masksToBounds = YES;
-      break;
-    case ImageResizeMode::Contain:
-      image_view.imageScaling = NSImageScaleProportionallyUpOrDown;
-      image_view.layer.contentsGravity = kCAGravityResizeAspect;
-      image_view.layer.masksToBounds = hasRadius;
-      break;
-    case ImageResizeMode::Stretch:
-      image_view.imageScaling = NSImageScaleAxesIndependently;
-      image_view.layer.contentsGravity = kCAGravityResize;
-      image_view.layer.masksToBounds = hasRadius;
-      break;
-    case ImageResizeMode::ScaleDown:
-      image_view.imageScaling = NSImageScaleProportionallyDown;
-      image_view.layer.contentsGravity = kCAGravityCenter;
-      image_view.layer.masksToBounds = YES;
-      break;
-    case ImageResizeMode::Center:
-      image_view.imageScaling = NSImageScaleNone;
-      image_view.layer.contentsGravity = kCAGravityCenter;
-      image_view.layer.masksToBounds = YES;
-      break;
-  }
-#else
-  switch (mode) {
-    case ImageResizeMode::Cover:
-      image_view.contentMode = UIViewContentModeScaleAspectFill;
-      image_view.clipsToBounds = YES;
-      break;
-    case ImageResizeMode::Contain:
-      image_view.contentMode = UIViewContentModeScaleAspectFit;
-      image_view.clipsToBounds = hasRadius;
-      break;
-    case ImageResizeMode::Stretch:
-      image_view.contentMode = UIViewContentModeScaleToFill;
-      image_view.clipsToBounds = hasRadius;
-      break;
-    case ImageResizeMode::Center:
-      image_view.contentMode = UIViewContentModeCenter;
-      image_view.clipsToBounds = YES;
-      break;
-    case ImageResizeMode::ScaleDown: {
-      const CGSize img = image_view.image.size;
-      const CGSize box = image_view.bounds.size;
-      image_view.contentMode = (img.width > box.width || img.height > box.height) ? UIViewContentModeScaleAspectFit
-                                                                                 : UIViewContentModeCenter;
-      image_view.clipsToBounds = YES;
-      break;
-    }
-  }
-#endif
-}
-
-struct AppleImageCache::Impl {
+struct AppleImageCache::Impl : std::enable_shared_from_this<AppleImageCache::Impl> {
   using Callback = void (^)(NvePlatformImage * _Nullable);
+  using DecodeFn = std::function<DecodedAppleImage(std::optional<uint16_t>)>;
 
   struct Entry {
     std::string key;
@@ -428,13 +48,34 @@ struct AppleImageCache::Impl {
     NvePlatformImage *image = nil;
   };
   using ListType = std::list<Entry>;
-  using MapType = std::unordered_map<std::string, ListType::iterator>;
+
+  /// Newest generation queued or decoding per `(src, bucket)` plus the callbacks waiting on it. A
+  /// stale pre-`Critical` worker finishing never steals or drops a newer generation's callbacks.
+  struct InFlight {
+    uint64_t gen = 0u;
+    std::vector<Callback> callbacks;
+  };
+
+  struct Job {
+    std::string src_key;
+    std::string inflight_key;
+    uint64_t gen = 0u;
+    std::optional<uint16_t> explicit_bucket;
+    DecodeFn decode;
+  };
+
+  struct Lookup {
+    NvePlatformImage *hit = nil;
+    NvePlatformImage *placeholder = nil;
+    uint64_t gen = 1u;
+    uint16_t needed = 0u;
+    /// Explicit decode bucket once natural dimensions are known (`0` = natural size).
+    std::optional<uint16_t> explicit_bucket;
+  };
 
   Impl(size_t max_entries, size_t max_bytes_budget)
       : capacity(std::max<size_t>(1u, max_entries)),
         max_bytes(std::max<size_t>(1u, max_bytes_budget)),
-        decode_queue(dispatch_queue_create("dev.nve.apple.image-decode", DISPATCH_QUEUE_CONCURRENT)),
-        worker_sem(dispatch_semaphore_create(kMaxConcurrentDecoders)),
         drain_group(dispatch_group_create()) {}
 
   mutable std::mutex mu;
@@ -442,33 +83,46 @@ struct AppleImageCache::Impl {
   size_t max_bytes;
   size_t total_bytes = 0u;
   uint64_t generation = 1u;
-  size_t pending_jobs = 0u;
   bool destroyed = false;
   ListType lru;
-  MapType index;
+  std::unordered_map<std::string, ListType::iterator> index;
   std::unordered_map<std::string, std::unordered_set<uint16_t>> by_src;
-  std::unordered_map<std::string, std::vector<Callback>> in_flight;
-  dispatch_queue_t decode_queue;
-  dispatch_semaphore_t worker_sem;
+  /// Bounded FIFO natural-size metadata so lookups compute the exact bucket the decoder inserts.
+  std::unordered_map<std::string, CGSize> dimensions;
+  std::deque<std::string> dimension_order;
+  std::unordered_map<std::string, InFlight> in_flight;
+  /// Pending jobs (newest at the back); at most `kMaxConcurrentDecoders` pumps drain it, so queued
+  /// work never parks a GCD thread.
+  std::deque<Job> jobs;
+  size_t active_pumps = 0u;
   dispatch_group_t drain_group;
 
   void erase_entry_locked(ListType::iterator it) {
     total_bytes = it->bytes <= total_bytes ? (total_bytes - it->bytes) : 0u;
-    auto b_it = by_src.find(it->src_key);
-    if (b_it != by_src.end()) {
+    if (auto b_it = by_src.find(it->src_key); b_it != by_src.end()) {
       b_it->second.erase(it->bucket);
-      if (b_it->second.empty()) {
-        by_src.erase(b_it);
-      }
+      if (b_it->second.empty()) by_src.erase(b_it);
     }
     index.erase(it->key);
     lru.erase(it);
   }
 
-  void insert_locked(const std::string &src_key, const DecodedAppleImage &decoded) {
-    if (decoded.image == nil || decoded.bytes > max_bytes) {
-      return;
+  void record_dimensions_locked(const std::string &src_key, CGSize natural) {
+    if (natural.width <= 0.0 || natural.height <= 0.0) return;
+    if (dimensions.insert_or_assign(src_key, natural).second) {
+      dimension_order.push_back(src_key);
+      if (dimension_order.size() > kMaxDimensionEntries) {
+        dimensions.erase(dimension_order.front());
+        dimension_order.pop_front();
+      }
     }
+  }
+
+  /// Returns `true` when `decoded` became resident (`false` when it exceeds `max_bytes`).
+  bool insert_locked(const std::string &src_key, const DecodedAppleImage &decoded) {
+    if (decoded.image == nil) return false;
+    record_dimensions_locked(src_key, decoded.natural);
+    if (decoded.bytes > max_bytes) return false;
     const uint16_t eff_bucket = decoded.is_natural ? 0u : decoded.bucket;
     std::string key = make_cache_key(src_key, eff_bucket);
     if (auto existing = index.find(key); existing != index.end()) {
@@ -481,73 +135,147 @@ struct AppleImageCache::Impl {
     index.emplace(std::move(key), lru.begin());
     by_src[src_key].insert(eff_bucket);
     total_bytes += decoded.bytes;
+    return true;
   }
 
-  NvePlatformImage * _Nullable touch_locked(const std::string &src_key, uint16_t bucket, bool mark_oversized = false) {
-    const std::string key = make_cache_key(src_key, bucket);
-    auto it = index.find(key);
-    if (it == index.end()) {
-      return nil;
-    }
+  NvePlatformImage * _Nullable touch_locked(const std::string &src_key, uint16_t bucket, bool mark_oversized) {
+    auto it = index.find(make_cache_key(src_key, bucket));
+    if (it == index.end()) return nil;
     it->second->oversized = mark_oversized;
     lru.splice(lru.begin(), lru, it->second);
     return it->second->image;
   }
 
-  struct BestLookup {
-    NvePlatformImage *hit = nil;
-    NvePlatformImage *placeholder = nil;
-    uint64_t gen = 1u;
-  };
-
-  BestLookup lookup_best_locked(const std::string &src_key, uint16_t needed_bucket) {
-    BestLookup res{};
+  Lookup lookup_locked(const std::string &src_key, CGSize target_px, ImageResizeMode mode) {
+    Lookup res{};
     res.gen = generation;
-    auto b_it = by_src.find(src_key);
-    if (b_it == by_src.end() || b_it->second.empty()) {
-      return res;
+    if (auto dims = dimensions.find(src_key); dims != dimensions.end()) {
+      res.needed = compute_target_bucket(dims->second, target_px, mode);
+      res.explicit_bucket = res.needed;
+    } else if (mode != ImageResizeMode::Center && target_px.width > 0.0 && target_px.height > 0.0) {
+      const double edge = std::ceil(std::max(target_px.width, target_px.height));
+      res.needed = std::isfinite(edge) ? quantize_image_bucket(static_cast<uint32_t>(edge)) : 0u;
     }
+    auto b_it = by_src.find(src_key);
+    if (b_it == by_src.end() || b_it->second.empty()) return res;
     const auto &buckets = b_it->second;
     if (buckets.count(0u) != 0u) {
-      res.hit = touch_locked(src_key, 0u);
+      res.hit = touch_locked(src_key, 0u, false);
       return res;
     }
-    if (needed_bucket == 0u) {
-      uint16_t max_b = 0u;
-      for (uint16_t b : buckets) max_b = std::max(max_b, b);
-      res.placeholder = touch_locked(src_key, max_b);
+    if (res.needed == 0u) {
+      res.placeholder = touch_locked(src_key, *std::max_element(buckets.begin(), buckets.end()), false);
       return res;
     }
-    if (buckets.count(needed_bucket) != 0u) {
-      res.hit = touch_locked(src_key, needed_bucket);
-      return res;
-    }
-    const uint32_t max_hyst = static_cast<uint32_t>(needed_bucket) * 2u;
-    uint16_t best_hyst = 0u;
-    uint16_t best_over = 0u;
-    uint16_t best_ph = 0u;
+    const uint32_t max_hyst = static_cast<uint32_t>(res.needed) * 2u;
+    uint16_t best_hyst = 0u, best_over = 0u, best_ph = 0u;
     for (uint16_t b : buckets) {
-      if (b == 0u) continue;
-      if (b >= needed_bucket && static_cast<uint32_t>(b) <= max_hyst) {
-        best_hyst = (best_hyst == 0u) ? b : std::min(best_hyst, b);
-      } else if (static_cast<uint32_t>(b) > max_hyst) {
-        best_over = (best_over == 0u) ? b : std::min(best_over, b);
+      if (b >= res.needed && b <= max_hyst) {
+        best_hyst = best_hyst == 0u ? b : std::min(best_hyst, b);
+      } else if (b > max_hyst) {
+        best_over = best_over == 0u ? b : std::min(best_over, b);
       } else {
         best_ph = std::max(best_ph, b);
       }
     }
     if (best_hyst != 0u) {
       res.hit = touch_locked(src_key, best_hyst, false);
-      return res;
-    }
-    if (best_over != 0u) {
+    } else if (best_over != 0u) {
       res.hit = touch_locked(src_key, best_over, true);
-      return res;
-    }
-    if (best_ph != 0u) {
+    } else if (best_ph != 0u) {
       res.placeholder = touch_locked(src_key, best_ph, false);
     }
     return res;
+  }
+
+  /// Shared lookup → sync decode or deduplicated bounded async enqueue for every source kind.
+  NvePlatformImage * _Nullable lookup_or_load(
+      const std::string &src_key, CGSize target_px, ImageResizeMode mode, bool async_allowed,
+      Callback _Nullable on_ready, DecodeFn decode) {
+    Lookup found;
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      found = lookup_locked(src_key, target_px, mode);
+    }
+    if (found.hit != nil) return found.hit;
+    if (!async_allowed || on_ready == nil) {
+      DecodedAppleImage decoded = decode(found.explicit_bucket);
+      if (decoded.image == nil) return found.placeholder;
+      std::lock_guard<std::mutex> lock(mu);
+      if (generation == found.gen) insert_locked(src_key, decoded);
+      return decoded.image;
+    }
+    std::lock_guard<std::mutex> lock(mu);
+    if (destroyed || generation != found.gen) return found.placeholder;
+    std::string inflight_key = make_cache_key(src_key, found.needed);
+    InFlight &slot = in_flight[inflight_key];
+    if (slot.gen >= found.gen) {
+      slot.callbacks.push_back([on_ready copy]);  // already queued/decoding for this generation
+      return found.placeholder;
+    }
+    slot = InFlight{found.gen, {[on_ready copy]}};
+    if (jobs.size() >= kMaxPendingDecodeJobs) {
+      release_locked(jobs.front());  // drop the oldest (scrolled-past) request
+      jobs.pop_front();
+    }
+    jobs.push_back(Job{src_key, std::move(inflight_key), found.gen, found.explicit_bucket, std::move(decode)});
+    if (active_pumps < kMaxConcurrentDecoders) {
+      active_pumps += 1u;
+      std::shared_ptr<Impl> self = shared_from_this();
+      dispatch_group_t group = drain_group;
+      dispatch_group_enter(group);
+      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        self->pump();
+        dispatch_group_leave(group);
+      });
+    }
+    return found.placeholder;
+  }
+
+  std::vector<Callback> release_locked(const Job &job) {
+    auto it = in_flight.find(job.inflight_key);
+    if (it == in_flight.end() || it->second.gen != job.gen) return {};
+    std::vector<Callback> callbacks = std::move(it->second.callbacks);
+    in_flight.erase(it);
+    return callbacks;
+  }
+
+  /// Drains `jobs` newest-first (LIFO: newly visible images preempt scrolled-past ones).
+  void pump() {
+    for (;;) {
+      Job job;
+      {
+        std::lock_guard<std::mutex> lock(mu);
+        if (jobs.empty() || destroyed) {
+          active_pumps -= 1u;
+          return;
+        }
+        job = std::move(jobs.back());
+        jobs.pop_back();
+        if (generation != job.gen) {
+          release_locked(job);
+          continue;
+        }
+      }
+      DecodedAppleImage decoded = job.decode(job.explicit_bucket);
+      std::vector<Callback> callbacks;
+      bool committed = false;
+      {
+        std::lock_guard<std::mutex> lock(mu);
+        callbacks = release_locked(job);
+        // Notify only when the image became resident: a fenced or over-budget result would
+        // otherwise repaint, miss, and re-decode forever.
+        committed = !destroyed && generation == job.gen && insert_locked(job.src_key, decoded);
+      }
+      if (committed && !callbacks.empty()) {
+        NvePlatformImage *ready = decoded.image;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          for (Callback cb : callbacks) {
+            if (cb != nil) cb(ready);
+          }
+        });
+      }
+    }
   }
 
   void trim_to_bytes_locked(size_t target_bytes) {
@@ -564,20 +292,27 @@ struct AppleImageCache::Impl {
       erase_entry_locked(std::prev(lru.end()));
     }
   }
+
+  void purge_locked() {
+    generation += 1u;
+    index.clear();
+    by_src.clear();
+    lru.clear();
+    total_bytes = 0u;
+    // Queued jobs of older generations are skipped by `pump`; `in_flight` ownership is generation-
+    // checked, so post-purge requests re-queue even while a stale worker is still decoding.
+  }
 };
 
 AppleImageCache::AppleImageCache(size_t max_entries, size_t max_bytes)
-    : impl_(new Impl(max_entries, max_bytes)) {}
+    : impl_(std::make_shared<Impl>(max_entries, max_bytes)) {}
 
 AppleImageCache::~AppleImageCache() {
-  {
-    std::lock_guard<std::mutex> lock(impl_->mu);
-    impl_->destroyed = true;
-    impl_->generation += 1u;
-    impl_->in_flight.clear();
-  }
-  dispatch_group_wait(impl_->drain_group, DISPATCH_TIME_FOREVER);
-  delete impl_;
+  // Never blocks: running pumps hold their own `shared_ptr<Impl>` and exit after their current job.
+  std::lock_guard<std::mutex> lock(impl_->mu);
+  impl_->destroyed = true;
+  impl_->jobs.clear();
+  impl_->in_flight.clear();
 }
 
 NvePlatformImage * _Nullable AppleImageCache::image_for_source(std::string_view src) {
@@ -590,100 +325,13 @@ NvePlatformImage * _Nullable AppleImageCache::lookup_or_load_source(
     ImageResizeMode mode,
     bool async_allowed,
     void (^ _Nullable on_ready)(NvePlatformImage * _Nullable image)) {
-  if (src.empty()) {
-    return nil;
-  }
+  if (src.empty()) return nil;
   std::string src_key(src);
-  const uint16_t needed = requested_bucket(target_size_px, mode);
-  uint64_t expected_gen = 1u;
-  NvePlatformImage *placeholder = nil;
-  {
-    std::lock_guard<std::mutex> lock(impl_->mu);
-    const Impl::BestLookup found = impl_->lookup_best_locked(src_key, needed);
-    if (found.hit != nil) {
-      return found.hit;
-    }
-    placeholder = found.placeholder;
-    expected_gen = found.gen;
-  }
-
-  const bool is_tiny_inline =
-      !starts_with_icase(src, "file://") && src.size() <= kSyncInlineDecodeMaxBytes;
-  if (!async_allowed || is_tiny_inline || on_ready == nil) {
-    DecodedAppleImage decoded = decode_source_scaled_internal(src, target_size_px, mode);
-    if (decoded.image == nil) {
-      return placeholder;
-    }
-    std::lock_guard<std::mutex> lock(impl_->mu);
-    if (impl_->generation == expected_gen) {
-      impl_->insert_locked(src_key, decoded);
-    }
-    return decoded.image;
-  }
-
-  const std::string inflight_key = make_cache_key(src_key, needed);
-  bool should_dispatch = false;
-  {
-    std::lock_guard<std::mutex> lock(impl_->mu);
-    if (impl_->destroyed) {
-      return placeholder;
-    }
-    auto it = impl_->in_flight.find(inflight_key);
-    if (it != impl_->in_flight.end()) {
-      it->second.push_back([on_ready copy]);
-      return placeholder;
-    }
-    if (impl_->pending_jobs >= kMaxPendingDecodeJobs) {
-      return placeholder;
-    }
-    impl_->in_flight[inflight_key].push_back([on_ready copy]);
-    impl_->pending_jobs += 1u;
-    should_dispatch = true;
-  }
-
-  if (should_dispatch) {
-    Impl *impl = impl_;
-    dispatch_group_enter(impl->drain_group);
-    dispatch_async(impl->decode_queue, ^{
-      dispatch_semaphore_wait(impl->worker_sem, DISPATCH_TIME_FOREVER);
-      bool still_current = false;
-      {
-        std::lock_guard<std::mutex> lock(impl->mu);
-        still_current = !impl->destroyed && impl->generation == expected_gen;
-      }
-      DecodedAppleImage decoded{};
-      if (still_current) {
-        decoded = decode_source_scaled_internal(src_key, target_size_px, mode);
-      }
-      std::vector<Impl::Callback> callbacks;
-      bool committed = false;
-      {
-        std::lock_guard<std::mutex> lock(impl->mu);
-        if (auto it = impl->in_flight.find(inflight_key); it != impl->in_flight.end()) {
-          callbacks = std::move(it->second);
-          impl->in_flight.erase(it);
-        }
-        if (impl->pending_jobs > 0u) {
-          impl->pending_jobs -= 1u;
-        }
-        if (!impl->destroyed && impl->generation == expected_gen && decoded.image != nil) {
-          impl->insert_locked(src_key, decoded);
-          committed = true;
-        }
-      }
-      dispatch_semaphore_signal(impl->worker_sem);
-      if (committed && !callbacks.empty()) {
-        NvePlatformImage *ready_img = decoded.image;
-        dispatch_async(dispatch_get_main_queue(), ^{
-          for (Impl::Callback cb : callbacks) {
-            if (cb != nil) cb(ready_img);
-          }
-        });
-      }
-      dispatch_group_leave(impl->drain_group);
-    });
-  }
-  return placeholder;
+  return impl_->lookup_or_load(
+      src_key, target_size_px, mode, async_allowed && !is_tiny_inline_source(src), on_ready,
+      [src_key, target_size_px, mode](std::optional<uint16_t> bucket) {
+        return decode_apple_source(src_key, target_size_px, mode, bucket);
+      });
 }
 
 NvePlatformImage * _Nullable AppleImageCache::lookup_or_load_encoded(
@@ -693,100 +341,13 @@ NvePlatformImage * _Nullable AppleImageCache::lookup_or_load_encoded(
     ImageResizeMode mode,
     bool async_allowed,
     void (^ _Nullable on_ready)(NvePlatformImage * _Nullable image)) {
-  if (key.empty() || data == nil || data.length == 0u) {
-    return nil;
-  }
-  std::string src_key(key);
-  const uint16_t needed = requested_bucket(target_size_px, mode);
-  uint64_t expected_gen = 1u;
-  NvePlatformImage *placeholder = nil;
-  {
-    std::lock_guard<std::mutex> lock(impl_->mu);
-    const Impl::BestLookup found = impl_->lookup_best_locked(src_key, needed);
-    if (found.hit != nil) {
-      return found.hit;
-    }
-    placeholder = found.placeholder;
-    expected_gen = found.gen;
-  }
-
-  const bool is_tiny = data.length <= kSyncInlineDecodeMaxBytes;
-  if (!async_allowed || is_tiny || on_ready == nil) {
-    DecodedAppleImage decoded = decode_data_scaled_internal(data, target_size_px, mode);
-    if (decoded.image == nil) {
-      return placeholder;
-    }
-    std::lock_guard<std::mutex> lock(impl_->mu);
-    if (impl_->generation == expected_gen) {
-      impl_->insert_locked(src_key, decoded);
-    }
-    return decoded.image;
-  }
-
+  if (key.empty() || data == nil || data.length == 0u) return nil;
   NSData *data_copy = [data copy];
-  const std::string inflight_key = make_cache_key(src_key, needed);
-  bool should_dispatch = false;
-  {
-    std::lock_guard<std::mutex> lock(impl_->mu);
-    if (impl_->destroyed) {
-      return placeholder;
-    }
-    auto it = impl_->in_flight.find(inflight_key);
-    if (it != impl_->in_flight.end()) {
-      it->second.push_back([on_ready copy]);
-      return placeholder;
-    }
-    if (impl_->pending_jobs >= kMaxPendingDecodeJobs) {
-      return placeholder;
-    }
-    impl_->in_flight[inflight_key].push_back([on_ready copy]);
-    impl_->pending_jobs += 1u;
-    should_dispatch = true;
-  }
-
-  if (should_dispatch) {
-    Impl *impl = impl_;
-    dispatch_group_enter(impl->drain_group);
-    dispatch_async(impl->decode_queue, ^{
-      dispatch_semaphore_wait(impl->worker_sem, DISPATCH_TIME_FOREVER);
-      bool still_current = false;
-      {
-        std::lock_guard<std::mutex> lock(impl->mu);
-        still_current = !impl->destroyed && impl->generation == expected_gen;
-      }
-      DecodedAppleImage decoded{};
-      if (still_current) {
-        decoded = decode_data_scaled_internal(data_copy, target_size_px, mode);
-      }
-      std::vector<Impl::Callback> callbacks;
-      bool committed = false;
-      {
-        std::lock_guard<std::mutex> lock(impl->mu);
-        if (auto it = impl->in_flight.find(inflight_key); it != impl->in_flight.end()) {
-          callbacks = std::move(it->second);
-          impl->in_flight.erase(it);
-        }
-        if (impl->pending_jobs > 0u) {
-          impl->pending_jobs -= 1u;
-        }
-        if (!impl->destroyed && impl->generation == expected_gen && decoded.image != nil) {
-          impl->insert_locked(src_key, decoded);
-          committed = true;
-        }
-      }
-      dispatch_semaphore_signal(impl->worker_sem);
-      if (committed && !callbacks.empty()) {
-        NvePlatformImage *ready_img = decoded.image;
-        dispatch_async(dispatch_get_main_queue(), ^{
-          for (Impl::Callback cb : callbacks) {
-            if (cb != nil) cb(ready_img);
-          }
-        });
-      }
-      dispatch_group_leave(impl->drain_group);
-    });
-  }
-  return placeholder;
+  return impl_->lookup_or_load(
+      std::string(key), target_size_px, mode, async_allowed && !is_tiny_encoded(data_copy), on_ready,
+      [data_copy, target_size_px, mode](std::optional<uint16_t> bucket) {
+        return decode_apple_data(data_copy, target_size_px, mode, bucket);
+      });
 }
 
 void AppleImageCache::trim_memory(MemoryPressureLevel level) noexcept {
@@ -803,18 +364,16 @@ void AppleImageCache::trim_memory(MemoryPressureLevel level) noexcept {
 #endif
       break;
     case MemoryPressureLevel::Critical:
-      impl_->generation += 1u;
-      impl_->index.clear();
-      impl_->by_src.clear();
-      impl_->lru.clear();
-      impl_->total_bytes = 0u;
-      impl_->in_flight.clear();
+      impl_->purge_locked();
       break;
   }
 }
 
 void AppleImageCache::clear() noexcept {
-  trim_memory(MemoryPressureLevel::Critical);
+  std::lock_guard<std::mutex> lock(impl_->mu);
+  impl_->purge_locked();
+  impl_->dimensions.clear();
+  impl_->dimension_order.clear();
 }
 
 void AppleImageCache::drain() noexcept {

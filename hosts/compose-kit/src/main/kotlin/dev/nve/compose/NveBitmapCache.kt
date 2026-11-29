@@ -86,6 +86,21 @@ object NveBitmapCache {
         return sample
     }
 
+    /** A decoded bitmap plus whether it holds the full natural resolution (orientation-agnostic). */
+    internal class Decoded(val bitmap: Bitmap, rawW: Int, rawH: Int) {
+        val isNatural: Boolean = rawW > 0 && rawH > 0 &&
+            max(bitmap.width, bitmap.height) >= max(rawW, rawH) &&
+            min(bitmap.width, bitmap.height) >= min(rawW, rawH)
+    }
+
+    /** `<= 4 KiB` AND header max edge `<= 256 px`: safe to decode synchronously on first hit. */
+    fun isTinyEncoded(bytes: ByteArray): Boolean {
+        if (bytes.size > SYNC_INLINE_DECODE_MAX_BYTES) return false
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        return max(bounds.outWidth, bounds.outHeight) <= SMALL_ICON_NATURAL_THRESHOLD_PX
+    }
+
     fun cacheKey(image: NveImage, resourceId: Int): String = when (image) {
         is NveImage.Url -> image.url
         is NveImage.Encoded -> {
@@ -98,8 +113,8 @@ object NveBitmapCache {
         defaultStore.getSync(key, reqW, reqH, fit)
 
     /**
-     * Seeds `produceState(initialValue = ...)` synchronously when already cached OR when the inline
-     * encoded payload is tiny (`<= 4 KiB`), preventing blank flashes on scroll / recomposition.
+     * Seeds the first frame synchronously when already cached OR when the inline encoded payload
+     * is tiny ([isTinyEncoded]), preventing blank flashes on scroll / recomposition.
      */
     fun getSyncOrDecodeTiny(
         context: Context,
@@ -111,13 +126,11 @@ object NveBitmapCache {
     ): Bitmap? {
         val key = cacheKey(image, resourceId)
         defaultStore.getSync(key, reqW, reqH, fit)?.let { return it }
-        if (image is NveImage.Encoded && image.bytes.size <= SYNC_INLINE_DECODE_MAX_BYTES) {
+        if (image is NveImage.Encoded && isTinyEncoded(image.bytes)) {
             val appContext = context.applicationContext ?: context
-            val decoded = decodeScaledSync(appContext, image, reqW, reqH, fit)
-            if (decoded != null) {
-                defaultStore.putForBucket(key, decoded, requestedBucket(reqW, reqH, fit))
-            }
-            return decoded
+            val decoded = decodeScaledSync(appContext, image, reqW, reqH, fit) ?: return null
+            defaultStore.putForBucket(key, decoded, requestedBucket(reqW, reqH, fit))
+            return decoded.bitmap
         }
         return null
     }
@@ -143,7 +156,7 @@ object NveBitmapCache {
         if (decoded != null && defaultStore.currentGeneration() == expectedGen) {
             defaultStore.putForBucket(key, decoded, bucket)
         }
-        return decoded
+        return decoded?.bitmap
     }
 
     fun onTrimMemory(level: Int) = defaultStore.onTrimMemory(level)
@@ -181,7 +194,7 @@ object NveBitmapCache {
         reqW: Int,
         reqH: Int,
         fit: Int,
-    ): Bitmap? = try {
+    ): Decoded? = try {
         when (image) {
             is NveImage.Encoded -> decodeByteArrayScaled(image.bytes, reqW, reqH, fit)
             is NveImage.Url -> {
@@ -199,7 +212,9 @@ object NveBitmapCache {
         null
     }
 
-    private fun decodeByteArrayScaled(bytes: ByteArray, reqW: Int, reqH: Int, fit: Int): Bitmap? {
+    private fun decoded(bitmap: Bitmap?, rawW: Int, rawH: Int): Decoded? = bitmap?.let { Decoded(it, rawW, rawH) }
+
+    private fun decodeByteArrayScaled(bytes: ByteArray, reqW: Int, reqH: Int, fit: Int): Decoded? {
         if (bytes.isEmpty()) return null
         if (Build.VERSION.SDK_INT >= 28) {
             try {
@@ -213,7 +228,7 @@ object NveBitmapCache {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         val opts = buildSampleOptions(bounds.outWidth, bounds.outHeight, reqW, reqH, fit)
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        return decoded(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts), bounds.outWidth, bounds.outHeight)
     }
 
     private fun decodeAssetScaled(
@@ -222,7 +237,7 @@ object NveBitmapCache {
         reqW: Int,
         reqH: Int,
         fit: Int,
-    ): Bitmap? {
+    ): Decoded? {
         if (Build.VERSION.SDK_INT >= 28) {
             try {
                 val source = ImageDecoder.createSource(assets, assetPath)
@@ -235,10 +250,14 @@ object NveBitmapCache {
         assets.open(assetPath).use { BitmapFactory.decodeStream(it, null, bounds) }
         val opts = buildSampleOptions(bounds.outWidth, bounds.outHeight, reqW, reqH, fit)
         // Always reopen AssetInputStream between passes (`reset()` is unsupported on compressed assets).
-        return assets.open(assetPath).use { BitmapFactory.decodeStream(it, null, opts) }
+        return decoded(
+            assets.open(assetPath).use { BitmapFactory.decodeStream(it, null, opts) },
+            bounds.outWidth,
+            bounds.outHeight,
+        )
     }
 
-    private fun decodeFileScaled(path: String, reqW: Int, reqH: Int, fit: Int): Bitmap? {
+    private fun decodeFileScaled(path: String, reqW: Int, reqH: Int, fit: Int): Decoded? {
         if (Build.VERSION.SDK_INT >= 28) {
             try {
                 val source = ImageDecoder.createSource(File(path))
@@ -250,7 +269,7 @@ object NveBitmapCache {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, bounds)
         val opts = buildSampleOptions(bounds.outWidth, bounds.outHeight, reqW, reqH, fit)
-        return BitmapFactory.decodeFile(path, opts)
+        return decoded(BitmapFactory.decodeFile(path, opts), bounds.outWidth, bounds.outHeight)
     }
 
     private fun buildSampleOptions(
@@ -276,12 +295,14 @@ object NveBitmapCache {
         reqW: Int,
         reqH: Int,
         fit: Int,
-    ): Bitmap? {
+    ): Decoded? {
         if (Build.VERSION.SDK_INT < 28) return null
-        return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+        var rawW = 0
+        var rawH = 0
+        val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            val rawW = info.size.width
-            val rawH = info.size.height
+            rawW = info.size.width
+            rawH = info.size.height
             val bucket = computeTargetBucket(rawW, rawH, reqW, reqH, fit)
             if (bucket > 0 && rawW > 0 && rawH > 0) {
                 val maxDim = max(rawW, rawH)
@@ -292,6 +313,7 @@ object NveBitmapCache {
                 }
             }
         }
+        return decoded(bitmap, rawW, rawH)
     }
 }
 
@@ -318,15 +340,15 @@ internal class NveBitmapCacheStore(maxBytesBudget: Int) {
         return null
     }
 
-    fun putForBucket(srcKey: String, bitmap: Bitmap, bucket: Int) {
-        if (srcKey.isEmpty() || bitmap.allocationByteCount > maxBytes) return
-        val natMax = max(bitmap.width, bitmap.height)
-        val key = if (bucket <= 0 || natMax <= NveBitmapCache.SMALL_ICON_NATURAL_THRESHOLD_PX) {
-            srcKey
-        } else {
-            "$srcKey#b$bucket"
-        }
-        lru.put(key, bitmap)
+    /**
+     * Stores [decoded] under the natural `srcKey` only when it is full resolution (it satisfies
+     * every size); downscaled bitmaps stay under their bucket key. Returns `true` when resident.
+     */
+    fun putForBucket(srcKey: String, decoded: NveBitmapCache.Decoded, bucket: Int): Boolean {
+        val bitmap = decoded.bitmap
+        if (srcKey.isEmpty() || bitmap.allocationByteCount > maxBytes) return false
+        lru.put(if (decoded.isNatural || bucket <= 0) srcKey else "$srcKey#b$bucket", bitmap)
+        return true
     }
 
     @Suppress("DEPRECATION")

@@ -304,3 +304,68 @@ fn next_nonzero_u64_skips_zero_sentinel_on_wrap_and_zero_init() {
     assert_eq!(crate::next_nonzero_u64(&zero_init), 1);
     assert_eq!(crate::next_nonzero_u64(&zero_init), 2);
 }
+
+#[test]
+fn adam7_point_sample_inverse_covers_every_destination_exactly_once() {
+    use super::png_rows::point_sample_dst_index;
+    for nat in 1..=300u32 {
+        for dst in 1..=nat {
+            let mut hits = vec![0u8; dst as usize];
+            for s in 0..nat {
+                if let Some(d) = point_sample_dst_index(s, nat, dst) {
+                    let expected_src = ((2 * d as u64 + 1) * u64::from(nat)) / (2 * u64::from(dst));
+                    assert_eq!(expected_src, u64::from(s), "nat={nat} dst={dst} d={d}");
+                    hits[d] += 1;
+                }
+            }
+            assert!(hits.iter().all(|&h| h == 1), "nat={nat} dst={dst} hits={hits:?}");
+        }
+    }
+    // Large real-world ratios (the old floor-then-verify mapping dropped 26–41% of rows here).
+    for (nat, dst) in [(600u32, 512u32), (2000, 1536), (3000, 2048), (4000, 2048), (16_384, 4096)] {
+        let covered = (0..nat).filter_map(|s| point_sample_dst_index(s, nat, dst)).count();
+        assert_eq!(covered, dst as usize, "{nat}->{dst}");
+    }
+}
+
+#[test]
+fn box_filter_accumulator_width_never_overflows() {
+    use super::png_rows::{box_filter_fits_u32, flush_box_filter_row};
+    assert!(box_filter_fits_u32(4000, 3000, 128, 96));
+    assert!(box_filter_fits_u32(4104, 4104, 1, 1));
+    assert!(!box_filter_fits_u32(4105, 4105, 1, 1));
+    assert!(!box_filter_fits_u32(16_384, 16_384, 1, 1));
+    // A u64 cell holding > u32::MAX channel sums still flushes the exact average color.
+    let px = 16_384u64 * 16_384;
+    let mut acc = [[px * 200, px * 100, px * 50, px * 255, px]];
+    let mut out = [0u8; 4];
+    flush_box_filter_row(&mut acc, &mut out);
+    assert_eq!(out, [200, 100, 50, 255]);
+    assert_eq!(acc, [[0; 5]]);
+}
+
+#[test]
+fn tiny_inline_sync_gate_rejects_small_payloads_declaring_huge_dimensions() {
+    use super::data_uri::is_tiny_inline_source;
+    let gif = |w: u16, h: u16| {
+        let mut b = b"GIF89a".to_vec();
+        b.extend_from_slice(&w.to_le_bytes());
+        b.extend_from_slice(&h.to_le_bytes());
+        b.extend_from_slice(&[0; 16]);
+        b
+    };
+    let uri = |bytes: &[u8]| {
+        use base64::Engine as _;
+        format!(
+            "data:image/gif;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        )
+    };
+    assert!(is_tiny_inline_source(&uri(&gif(64, 64)), None));
+    assert!(!is_tiny_inline_source(&uri(&gif(4000, 3000)), None));
+    assert!(is_tiny_inline_source("", Some(&gif(256, 16))));
+    assert!(!is_tiny_inline_source("", Some(&gif(257, 16))));
+    assert!(!is_tiny_inline_source("file:///tmp/a.gif", None));
+    assert!(is_tiny_inline_source(AVATAR_MAYA, None));
+    assert_eq!(peek_image_dimensions(&gif(4000, 3000)), Some((4000, 3000)));
+}

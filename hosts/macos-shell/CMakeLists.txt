@@ -36,6 +36,7 @@ endif()
 
 add_library(nve_macos_shell_lib STATIC
   "${NVE_APPLE_COMMON_DIR}/NveAppleImageCache.mm"
+  "${NVE_APPLE_COMMON_DIR}/NveAppleImageDecoder.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleValueBridge.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleSupport.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleTextInputHints.mm"

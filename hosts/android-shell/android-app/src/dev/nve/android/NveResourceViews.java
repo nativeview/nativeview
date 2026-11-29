@@ -13,6 +13,7 @@ import dev.nve.host.SceneSemantics.Kind;
 import dev.nve.host.generated.NveModuleTables;
 import dev.nve.host.generated.NveTables;
 
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -106,6 +107,11 @@ final class NveResourceViews {
                 ? ("nve-res://enc/" + res + "/" + inline.length + "/" + Arrays.hashCode(inline))
                 : url;
 
+        // The process-wide cache retains waiters until their decode finishes: capture the view,
+        // node and binder weakly so a destroyed Activity is never pinned by a pending decode.
+        final WeakReference<ImageView> weakView = new WeakReference<>(view);
+        final WeakReference<NveViewNode> weakNode = new WeakReference<>(n);
+        final WeakReference<NveResourceViews> weakSelf = new WeakReference<>(this);
         final Bitmap immediate = NveBitmapCache.shared().lookupOrLoad(
                 appContext,
                 cacheKey,
@@ -116,9 +122,13 @@ final class NveResourceViews {
                 fit,
                 true,
                 decoded -> {
-                    final Long currentSeq = activeImageSeq.get(view);
-                    if (currentSeq != null && currentSeq == reqSeq && n.resourceId == res) {
-                        view.setImageBitmap(decoded);
+                    final ImageView target = weakView.get();
+                    final NveViewNode node = weakNode.get();
+                    final NveResourceViews self = weakSelf.get();
+                    if (target == null || node == null || self == null) return;
+                    final Long currentSeq = self.activeImageSeq.get(target);
+                    if (currentSeq != null && currentSeq == reqSeq && node.resourceId == res) {
+                        target.setImageBitmap(decoded);
                     }
                 });
         view.setImageBitmap(immediate);

@@ -17,8 +17,9 @@ pub use super::png_chunks::{encode_rgb_png, peek_png_dimensions};
 pub(crate) use super::png_chunks::PngHeader;
 use super::png_chunks::{parse_png_chunks, IdatChunkReader};
 use super::png_rows::{
-    accumulate_adam7_row_box_filter, accumulate_row_box_filter, expand_adam7_row_point_sample,
-    expand_row_to_rgba, flush_box_filter_row, unfilter_scanline_in_place,
+    accumulate_adam7_row_box_filter, accumulate_row_box_filter, box_filter_fits_u32,
+    expand_adam7_row_point_sample, expand_row_to_rgba, flush_box_filter_row,
+    unfilter_scanline_in_place, BoxSum,
 };
 #[cfg(test)]
 use super::png_rows::unfilter_scanline;
@@ -86,30 +87,22 @@ pub fn decode_png_scaled(
     let trns = meta.trns();
     let bpp = hdr.filter_bpp();
 
-    if dst_w == hdr.width && dst_h == hdr.height {
-        stream_full_res(hdr, &mut decoder, palette, trns, bpp, &mut rgba)?;
-    } else if hdr.interlace == 0 {
-        stream_downscale_non_interlaced(
-            hdr,
-            &mut decoder,
-            palette,
-            trns,
-            bpp,
-            dst_w,
-            dst_h,
-            &mut rgba,
-        )?;
-    } else {
-        stream_downscale_adam7(
-            hdr,
-            &mut decoder,
-            palette,
-            trns,
-            bpp,
-            dst_w,
-            dst_h,
-            &mut rgba,
-        )?;
+    let fits_u32 = box_filter_fits_u32(hdr.width, hdr.height, dst_w, dst_h);
+    let d = &mut decoder;
+    match (dst_w == hdr.width && dst_h == hdr.height, hdr.interlace == 0, fits_u32) {
+        (true, _, _) => stream_full_res(hdr, d, palette, trns, bpp, &mut rgba)?,
+        (false, true, true) => stream_downscale_non_interlaced::<_, u32>(
+            hdr, d, palette, trns, bpp, dst_w, dst_h, &mut rgba,
+        )?,
+        (false, true, false) => stream_downscale_non_interlaced::<_, u64>(
+            hdr, d, palette, trns, bpp, dst_w, dst_h, &mut rgba,
+        )?,
+        (false, false, true) => {
+            stream_downscale_adam7::<_, u32>(hdr, d, palette, trns, bpp, dst_w, dst_h, &mut rgba)?
+        }
+        (false, false, false) => {
+            stream_downscale_adam7::<_, u64>(hdr, d, palette, trns, bpp, dst_w, dst_h, &mut rgba)?
+        }
     }
     verify_zlib_trailer(&mut decoder)?;
 
@@ -172,7 +165,7 @@ fn stream_full_res<R: Read>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn stream_downscale_non_interlaced<R: Read>(
+fn stream_downscale_non_interlaced<R: Read, T: BoxSum>(
     hdr: PngHeader,
     decoder: &mut R,
     palette: Option<&[[u8; 3]]>,
@@ -185,7 +178,7 @@ fn stream_downscale_non_interlaced<R: Read>(
     let row_bytes = hdr.scanline_bytes(hdr.width)?;
     let mut prev_row = vec![0u8; row_bytes];
     let mut cur_row = vec![0u8; row_bytes];
-    let mut acc = vec![[0u32; 5]; dst_w as usize];
+    let mut acc = vec![[T::default(); 5]; dst_w as usize];
 
     let nat_h = hdr.height as usize;
     let dh = dst_h as usize;
@@ -216,7 +209,7 @@ fn stream_downscale_non_interlaced<R: Read>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn stream_downscale_adam7<R: Read>(
+fn stream_downscale_adam7<R: Read, T: BoxSum>(
     hdr: PngHeader,
     decoder: &mut R,
     palette: Option<&[[u8; 3]]>,
@@ -231,7 +224,7 @@ fn stream_downscale_adam7<R: Read>(
     let mut cur_row = vec![0u8; max_row_bytes];
     let use_box_acc = u64::from(dst_w) * u64::from(dst_h) <= MAX_ADAM7_BOX_FILTER_PIXELS;
     let mut acc = if use_box_acc {
-        vec![[0u32; 5]; (dst_w as usize) * (dst_h as usize)]
+        vec![[T::default(); 5]; (dst_w as usize) * (dst_h as usize)]
     } else {
         Vec::new()
     };

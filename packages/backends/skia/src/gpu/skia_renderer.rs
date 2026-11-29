@@ -177,6 +177,8 @@ impl SkiaCanvasRenderer {
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         mut direct_context: Option<&mut DirectContext>,
     ) {
+        // One epoch per painted frame: newly visible images preempt scrolled-past decode jobs.
+        crate::ImageCache::shared().advance_frame_epoch();
         let scale = sanitize_scale_factor(scale_factor);
         let saved = canvas.save();
         if (scale - 1.0).abs() > f32::EPSILON {

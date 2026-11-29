@@ -7,21 +7,21 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::hint::black_box;
-use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use flate2::write::ZlibEncoder;
-use flate2::Compression;
 use nve_backend_skia::gpu::MemoryPressureLevel;
 use nve_backend_skia::image_cache::{
-    compute_image_placement_scaled, decode_png_scaled, encode_rgb_png, DecodeMode, ImageCache,
-    ImageLookup,
+    compute_image_placement_scaled, decode_png_scaled, DecodeMode, ImageCache, ImageLookup,
 };
 use nve_backend_skia::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry, SkiaTableSystem};
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore, TableSlot};
 use nve_tables::tables::ImageFit;
+
+#[path = "support/png_fixtures.rs"]
+mod png_fixtures;
+use png_fixtures::make_split_png;
 
 struct CountingAlloc;
 
@@ -102,107 +102,10 @@ fn measure_allocs<R>(f: impl FnOnce() -> R) -> (R, usize, usize) {
     )
 }
 
-fn make_split_rgb_png(width: u32, height: u32) -> Vec<u8> {
-    // Left half red (240, 20, 20), right half blue (20, 40, 240).
-    let w = width as usize;
-    let h = height as usize;
-    let mut rgb = vec![0u8; w * h * 3];
-    for y in 0..h {
-        let row = &mut rgb[y * w * 3..(y + 1) * w * 3];
-        for x in 0..w {
-            let base = x * 3;
-            if x < w / 2 {
-                row[base] = 240;
-                row[base + 1] = 20;
-                row[base + 2] = 20;
-            } else {
-                row[base] = 20;
-                row[base + 1] = 40;
-                row[base + 2] = 240;
-            }
-        }
-    }
-    encode_rgb_png(width, height, &rgb).expect("encode split RGB PNG")
-}
-
-fn crc32_ieee(tag: &[u8; 4], data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &b in tag.iter().chain(data.iter()) {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 {
-                0xEDB8_8320 ^ (crc >> 1)
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
-}
-
-/// Builds a valid RFC 2083 Adam7 interlaced 24-bit RGB PNG with red left half / blue right half.
-fn make_adam7_split_png(width: u32, height: u32) -> Vec<u8> {
-    const PASSES: [(u32, u32, u32, u32); 7] = [
-        (0, 0, 8, 8),
-        (4, 0, 8, 8),
-        (0, 4, 4, 8),
-        (2, 0, 4, 4),
-        (0, 2, 2, 4),
-        (1, 0, 2, 2),
-        (0, 1, 1, 2),
-    ];
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    for &(xs, ys, xstep, ystep) in &PASSES {
-        if xs >= width || ys >= height {
-            continue;
-        }
-        let pw = (width - xs).div_ceil(xstep);
-        let ph = (height - ys).div_ceil(ystep);
-        let mut row = vec![0u8; (pw as usize) * 3];
-        for _py in 0..ph {
-            for px in 0..pw {
-                let sx = xs + px * xstep;
-                let base = (px as usize) * 3;
-                if sx < width / 2 {
-                    row[base] = 240;
-                    row[base + 1] = 20;
-                    row[base + 2] = 20;
-                } else {
-                    row[base] = 20;
-                    row[base + 1] = 40;
-                    row[base + 2] = 240;
-                }
-            }
-            encoder.write_all(&[0u8]).expect("write Adam7 filter byte");
-            encoder.write_all(&row).expect("write Adam7 scanline");
-        }
-    }
-    let idat = encoder.finish().expect("finish Adam7 zlib stream");
-
-    let mut out = Vec::new();
-    out.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
-    let push_chunk = |dst: &mut Vec<u8>, tag: &[u8; 4], payload: &[u8]| {
-        dst.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-        dst.extend_from_slice(tag);
-        dst.extend_from_slice(payload);
-        dst.extend_from_slice(&crc32_ieee(tag, payload).to_be_bytes());
-    };
-    let mut ihdr = [0u8; 13];
-    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
-    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
-    ihdr[8] = 8; // bit depth
-    ihdr[9] = 2; // RGB
-    ihdr[12] = 1; // Adam7 interlace
-    push_chunk(&mut out, b"IHDR", &ihdr);
-    push_chunk(&mut out, b"IDAT", &idat);
-    push_chunk(&mut out, b"IEND", &[]);
-    out
-}
-
 #[test]
 fn streaming_png_downscale_4000x3000_peak_ram_under_256_kib() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let png_4k = make_split_rgb_png(4000, 3000);
+    let png_4k = make_split_png(4000, 3000, false);
 
     let (decoded, _allocs, peak_bytes) =
         measure_allocs(|| decode_png_scaled(&png_4k, Some(128)).expect("streaming 4K->128 decode"));
@@ -235,7 +138,7 @@ fn streaming_png_downscale_4000x3000_peak_ram_under_256_kib() {
 #[test]
 fn adam7_bounded_memory_box_filter_and_point_sample_oom_guard() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let adam7_png = make_adam7_split_png(1024, 1024);
+    let adam7_png = make_split_png(1024, 1024, true);
 
     // <= 256x256 downscale uses bounded box-filter accumulator (<= 1.25 MiB).
     let (small, _, small_peak) =
@@ -265,7 +168,7 @@ fn quantization_hysteresis_zero_resize_thrash_and_placeholder_upgrade() {
     let dir = std::env::temp_dir().join(format!("nve_slice1b_hyst_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("photo_1024x768.png");
-    std::fs::write(&path, make_split_rgb_png(1024, 768)).expect("write temp PNG");
+    std::fs::write(&path, make_split_png(1024, 768, false)).expect("write temp PNG");
     let uri = format!("file://{}", path.display());
 
     let cache = ImageCache::new(32, 32 * 1024 * 1024);
@@ -353,7 +256,7 @@ fn quantization_hysteresis_zero_resize_thrash_and_placeholder_upgrade() {
 fn generation_fence_cancellation_and_reentrant_wake_never_deadlock() {
     let dir = std::env::temp_dir().join(format!("nve_slice1b_gen_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
-    let png = make_split_rgb_png(512, 384);
+    let png = make_split_png(512, 384, false);
     let mut uris = Vec::with_capacity(64);
     for i in 0..64 {
         let p = dir.join(format!("img_{i}.png"));
@@ -413,7 +316,7 @@ fn natural_dimension_placement_scaled_and_small_icon_skip() {
     assert!((none.src_h - 12.8).abs() < 0.1, "expected 400/3000*96=12.8, got {}", none.src_h);
 
     // Small UI icon (<= 256px) skips downscaling completely even for 32x32 target.
-    let icon_png = make_split_rgb_png(128, 128);
+    let icon_png = make_split_png(128, 128, false);
     let cache = ImageCache::new(16, 4 * 1024 * 1024);
     cache.set_decode_mode(DecodeMode::Sync);
     match cache.lookup_or_enqueue_for_draw("icon://128", 32.0, 32.0, ImageFit::Contain, || Some(&icon_png)) {
@@ -477,7 +380,7 @@ fn encoded_bytes_rehydrates_bit_identically_after_critical_trim() {
     let prev_mode = shared.decode_mode();
     shared.set_decode_mode(DecodeMode::Sync);
 
-    let png_bytes = make_split_rgb_png(64, 64);
+    let png_bytes = make_split_png(64, 64, false);
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     {

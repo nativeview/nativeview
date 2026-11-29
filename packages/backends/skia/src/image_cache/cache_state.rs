@@ -177,6 +177,9 @@ impl ImageCacheCore {
         })
     }
 
+    /// Inserts an off-thread decode result. Returns `true` only when the image actually became
+    /// resident, so callers never wake the UI for a generation-fenced or over-budget result
+    /// (which would otherwise repaint, miss, and re-decode forever).
     pub(crate) fn complete_async_decode(
         &self,
         src: Arc<str>,
@@ -189,8 +192,8 @@ impl ImageCacheCore {
         if guard.generation != expected_gen {
             return false;
         }
-        let _ = self.insert_locked(&mut guard, src, src_hash, effective_bucket, &decoded);
-        true
+        self.insert_locked(&mut guard, src, src_hash, effective_bucket, &decoded)
+            .is_some()
     }
 
     pub(crate) fn lookup_exact_locked(
@@ -217,10 +220,13 @@ impl ImageCacheCore {
     /// Resolves any resident bucket for `src` against `needed_bucket` using the 14-bit per-source
     /// bitmask:
     /// - Exact or natural hit → `Ok((handle, img, exact))`
-    /// - Hysteresis hit `cached ∈ [needed, needed * 2]` → `Ok((handle, img, false))`
-    /// - Oversized hit `cached > needed * 2` → marks `oversized = true`, returns `Ok((handle, img, false))`
-    /// - Smaller placeholder `cached < needed` → returns `Err(Some((handle, img)))` so caller draws
-    ///   placeholder immediately AND enqueues upgrade for `needed`.
+    /// - Hysteresis hit `cached ∈ [needed, needed * 2]` → `Hit { exact: false }`
+    /// - Oversized `cached > needed * 2` → marks `oversized = true` (first to go under
+    ///   `Moderate` trim) and returns `Miss(Some(..))`: the caller draws it as a placeholder AND
+    ///   enqueues a right-sized downscale, so warm frames converge back onto the lock-free
+    ///   handle fast path instead of taking the cache mutex every frame.
+    /// - Smaller placeholder `cached < needed` → `Miss(Some(..))` so caller draws placeholder
+    ///   immediately AND enqueues upgrade for `needed`.
     pub(crate) fn lookup_best_locked(
         guard: &mut CacheState,
         src: &str,
@@ -285,29 +291,17 @@ impl ImageCacheCore {
                 exact: false,
             };
         }
-        if let Some(b) = best_oversized {
+        if let Some(b) = best_oversized
+            && let Some(ph) = Self::lookup_exact_locked(guard, src, src_hash, b)
+        {
             let key_hash = image_key_hash_from_src_hash(src_hash, b);
-            if let Some((slot, entry)) = guard.lru.get_slot_and_value_mut(&key_hash)
-                && entry.src.as_ref() == src
-                && entry.bucket_px == b
-            {
+            if let Some((_, entry)) = guard.lru.get_slot_and_value_mut(&key_hash) {
                 entry.oversized = true;
-                let h = ImageSlotHandle::new(
-                    ImageSlot::new(slot),
-                    entry.bucket_px,
-                    entry.image.is_natural_size(),
-                    entry.image.id(),
-                );
-                return BestBucketLookup::Hit {
-                    handle: h,
-                    image: Arc::clone(&entry.image),
-                    exact: false,
-                };
             }
+            return BestBucketLookup::Miss(Some(ph));
         }
-        if let Some(b) = best_placeholder {
-            return BestBucketLookup::Miss(Self::lookup_exact_locked(guard, src, src_hash, b));
-        }
-        BestBucketLookup::Miss(None)
+        BestBucketLookup::Miss(
+            best_placeholder.and_then(|b| Self::lookup_exact_locked(guard, src, src_hash, b)),
+        )
     }
 }

@@ -16,6 +16,7 @@ typedef UIImageView NvePlatformImageView;
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string_view>
 
 namespace nve::apple {
@@ -119,7 +120,8 @@ class AppleImageCache {
 
  private:
   struct Impl;
-  Impl * _Nonnull impl_;
+  /// Shared with in-flight decode pumps so destruction never blocks on (or races) a running decode.
+  std::shared_ptr<Impl> impl_;
 };
 
 /// Shared process-wide bounded-LRU image cache used by Apple host views.

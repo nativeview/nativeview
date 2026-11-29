@@ -307,32 +307,59 @@ pub(crate) fn expand_row_to_rgba(
     Ok(())
 }
 
+/// Box-filter accumulator word (`u32` or `u64`), chosen per decode by [`box_filter_fits_u32`] so
+/// the common case keeps a 20 B/cell working set while no valid input can overflow a channel sum.
+pub(crate) trait BoxSum: Copy + Default + From<u32> + std::ops::AddAssign + Into<u64> {}
+impl<T: Copy + Default + From<u32> + std::ops::AddAssign + Into<u64>> BoxSum for T {}
+
+/// Returns `true` when every box-filter cell sum (`<= ceil(nat/dst)` source pixels per axis,
+/// each channel `<= 255`) fits in a `u32` accumulator; otherwise callers must use `u64`.
 #[inline]
-fn accum_pixel(cell: &mut [u32; 5], r: u8, g: u8, b: u8, a: u8) {
+pub(crate) fn box_filter_fits_u32(nat_w: u32, nat_h: u32, dst_w: u32, dst_h: u32) -> bool {
+    let cell_px = u64::from(nat_w.div_ceil(dst_w.max(1))) * u64::from(nat_h.div_ceil(dst_h.max(1)));
+    cell_px.saturating_mul(255) <= u64::from(u32::MAX)
+}
+
+#[inline]
+fn accum_pixel<T: BoxSum>(cell: &mut [T; 5], r: u8, g: u8, b: u8, a: u8) {
     if a == 255 {
-        cell[0] += u32::from(r);
-        cell[1] += u32::from(g);
-        cell[2] += u32::from(b);
-        cell[3] += 255;
+        cell[0] += T::from(u32::from(r));
+        cell[1] += T::from(u32::from(g));
+        cell[2] += T::from(u32::from(b));
+        cell[3] += T::from(255);
     } else if a > 0 {
         let au = u32::from(a);
-        cell[0] += (u32::from(r) * au + 127) / 255;
-        cell[1] += (u32::from(g) * au + 127) / 255;
-        cell[2] += (u32::from(b) * au + 127) / 255;
-        cell[3] += au;
+        cell[0] += T::from((u32::from(r) * au + 127) / 255);
+        cell[1] += T::from((u32::from(g) * au + 127) / 255);
+        cell[2] += T::from((u32::from(b) * au + 127) / 255);
+        cell[3] += T::from(au);
     }
-    cell[4] += 1;
+    cell[4] += T::from(1);
+}
+
+/// Inverse of nearest-center point sampling `src(d) = floor((2d + 1) * nat / (2 * dst))`: returns
+/// the unique destination index sampling source coordinate `src`, or `None` when `src` is skipped.
+/// Every destination index `0..dst` is produced by exactly one `src` for any `dst <= nat`.
+#[inline]
+pub(crate) fn point_sample_dst_index(src: u32, nat: u32, dst: u32) -> Option<usize> {
+    let (s, n, d) = (u64::from(src), u64::from(nat), u64::from(dst));
+    if n == 0 || d == 0 {
+        return None;
+    }
+    // Smallest `dd` with `src(dd) >= s` ⇔ `(2dd + 1) * n >= 2 * d * s`.
+    let dd = (2 * d * s).saturating_sub(n).div_ceil(2 * n);
+    (dd < d && ((2 * dd + 1) * n) / (2 * d) == s).then_some(dd as usize)
 }
 
 /// Accumulates one non-interlaced unfiltered PNG scanline into a 1-output-row box-filter
 /// accumulator `acc` (`len == dst_w`) using division-free integer DDA stepping.
-pub(crate) fn accumulate_row_box_filter(
+pub(crate) fn accumulate_row_box_filter<T: BoxSum>(
     hdr: PngHeader,
     row: &[u8],
     palette: Option<&[[u8; 3]]>,
     trns: Option<&[u8]>,
     dst_w: u32,
-    acc: &mut [[u32; 5]],
+    acc: &mut [[T; 5]],
 ) -> Result<(), ImageDecodeError> {
     let nat_w = hdr.width as usize;
     let dw = dst_w as usize;
@@ -357,11 +384,11 @@ pub(crate) fn accumulate_row_box_filter(
                 sb += u32::from(p[2]);
             }
             let count = span.len() as u32;
-            cell[0] += sr;
-            cell[1] += sg;
-            cell[2] += sb;
-            cell[3] += count * 255;
-            cell[4] += count;
+            cell[0] += T::from(sr);
+            cell[1] += T::from(sg);
+            cell[2] += T::from(sb);
+            cell[3] += T::from(count * 255);
+            cell[4] += T::from(count);
             x0 = x1;
         }
         return Ok(());
@@ -391,11 +418,11 @@ pub(crate) fn accumulate_row_box_filter(
                     sa += au;
                 }
             }
-            cell[0] += sr;
-            cell[1] += sg;
-            cell[2] += sb;
-            cell[3] += sa;
-            cell[4] += span.len() as u32;
+            cell[0] += T::from(sr);
+            cell[1] += T::from(sg);
+            cell[2] += T::from(sb);
+            cell[3] += T::from(sa);
+            cell[4] += T::from(span.len() as u32);
             x0 = x1;
         }
         return Ok(());
@@ -419,32 +446,27 @@ pub(crate) fn accumulate_row_box_filter(
 
 /// Flushes one accumulated box-filter row into straight-alpha RGBA8888 `out_row` and zeroes `acc`.
 #[inline]
-pub(crate) fn flush_box_filter_row(acc: &mut [[u32; 5]], out_row: &mut [u8]) {
+pub(crate) fn flush_box_filter_row<T: BoxSum>(acc: &mut [[T; 5]], out_row: &mut [u8]) {
     for (cell, dst_px) in acc.iter_mut().zip(out_row.as_chunks_mut::<4>().0.iter_mut()) {
-        let count = cell[4];
-        if count == 0 {
-            *dst_px = [0, 0, 0, 0];
+        let [sum_r, sum_g, sum_b, sum_a, count] = cell.map(Into::<u64>::into);
+        let out_a = (sum_a + count / 2).checked_div(count).map_or(0, |a| a.min(255) as u8);
+        *dst_px = if out_a == 0 {
+            [0, 0, 0, 0]
         } else {
-            let sum_a = cell[3];
-            let out_a = ((u64::from(sum_a) + u64::from(count / 2)) / u64::from(count)).min(255) as u8;
-            if out_a == 0 || sum_a == 0 {
-                *dst_px = [0, 0, 0, 0];
-            } else {
-                let sa = u64::from(sum_a);
-                let half = sa / 2;
-                let r = ((u64::from(cell[0]) * 255 + half) / sa).min(255) as u8;
-                let g = ((u64::from(cell[1]) * 255 + half) / sa).min(255) as u8;
-                let b = ((u64::from(cell[2]) * 255 + half) / sa).min(255) as u8;
-                *dst_px = [r, g, b, out_a];
-            }
-        }
-        *cell = [0; 5];
+            // `sum_* <= 255 * pixels` and `pixels <= 2^28`, so `* 255` stays far below `u64::MAX`.
+            let half = sum_a / 2;
+            let r = ((sum_r * 255 + half) / sum_a).min(255) as u8;
+            let g = ((sum_g * 255 + half) / sum_a).min(255) as u8;
+            let b = ((sum_b * 255 + half) / sum_a).min(255) as u8;
+            [r, g, b, out_a]
+        };
+        *cell = [T::default(); 5];
     }
 }
 
 /// Accumulates one Adam7 scanline into a bounded 2D box-filter accumulator (`dst_w * dst_h <= 65536`).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn accumulate_adam7_row_box_filter(
+pub(crate) fn accumulate_adam7_row_box_filter<T: BoxSum>(
     hdr: PngHeader,
     row: &[u8],
     pass_w: u32,
@@ -454,7 +476,7 @@ pub(crate) fn accumulate_adam7_row_box_filter(
     x_step: u32,
     dst_w: u32,
     dst_y: usize,
-    acc: &mut [[u32; 5]],
+    acc: &mut [[T; 5]],
 ) -> Result<(), ImageDecodeError> {
     let (trns_gray16, trns_rgb16) = parse_trns_keys(trns);
     let row_base = dst_y * (dst_w as usize);
@@ -496,17 +518,11 @@ pub(crate) fn expand_adam7_row_point_sample(
     dst_h: u32,
     out_rgba: &mut [u8],
 ) -> Result<(), ImageDecodeError> {
-    let nat_h = u64::from(hdr.height);
-    let dh = u64::from(dst_h);
-    let dy = (u64::from(src_y) * dh) / nat_h;
-    let target_sy = ((2 * dy + 1) * nat_h) / (2 * dh);
-    if u64::from(src_y) != target_sy {
+    let Some(dy) = point_sample_dst_index(src_y, hdr.height, dst_h) else {
         return Ok(());
-    }
+    };
     let (trns_gray16, trns_rgb16) = parse_trns_keys(trns);
-    let nat_w = u64::from(hdr.width);
-    let dw = u64::from(dst_w);
-    let row_base = (dy as usize) * (dst_w as usize);
+    let row_base = dy * (dst_w as usize);
     for px in 0..pass_w as usize {
         let src_x = (px as u32)
             .checked_mul(x_step)
@@ -517,14 +533,12 @@ pub(crate) fn expand_adam7_row_point_sample(
                 "Adam7 X coordinate out of bounds".to_string(),
             ));
         }
-        let dx = (u64::from(src_x) * dw) / nat_w;
-        let target_sx = ((2 * dx + 1) * nat_w) / (2 * dw);
-        if u64::from(src_x) != target_sx {
+        let Some(dx) = point_sample_dst_index(src_x, hdr.width, dst_w) else {
             continue;
-        }
+        };
         let (r, g, b, a) =
             decode_pixel_at(hdr, row, px, palette, trns, trns_gray16, trns_rgb16)?;
-        let out_idx = (row_base + (dx as usize)) * 4;
+        let out_idx = (row_base + dx) * 4;
         if let Some(dst_px) = out_rgba.get_mut(out_idx..out_idx + 4) {
             dst_px[0] = r;
             dst_px[1] = g;

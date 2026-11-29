@@ -4,6 +4,7 @@ import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import dev.nve.host.generated.NveTables
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -53,7 +54,7 @@ class NveBitmapCacheTest {
         val store = NveBitmapCacheStore(64 * 1024)
         for (i in 0 until 8) {
             val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
-            store.putForBucket("img-$i", bmp, 0)
+            store.putForBucket("img-$i", NveBitmapCache.Decoded(bmp, 64, 64), 0)
         }
         assertTrue("LRU must respect maxBytes (${store.sizeBytes()})", store.sizeBytes() <= 64 * 1024)
         assertEquals(4, store.entryCount())
@@ -71,7 +72,7 @@ class NveBitmapCacheTest {
         assertTrue(store.currentGeneration() > genBefore)
 
         val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
-        store.putForBucket("after-trim", bmp, 0)
+        store.putForBucket("after-trim", NveBitmapCache.Decoded(bmp, 64, 64), 0)
         assertNotNull(store.getSync("after-trim", 64, 64, NveTables.Values.ImageFit.CONTAIN))
         store.onLowMemory()
         assertNull(store.getSync("after-trim", 64, 64, NveTables.Values.ImageFit.CONTAIN))
@@ -85,7 +86,7 @@ class NveBitmapCacheTest {
         val unregister = NveBitmapCache.registerComponentCallbacks(app)
         try {
             val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
-            NveBitmapCache.defaultStore.putForBucket("cb-test", bmp, 0)
+            NveBitmapCache.defaultStore.putForBucket("cb-test", NveBitmapCache.Decoded(bmp, 64, 64), 0)
             assertNotNull(NveBitmapCache.getSync("cb-test", 64, 64, NveTables.Values.ImageFit.CONTAIN))
             app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
             assertNull(NveBitmapCache.getSync("cb-test", 64, 64, NveTables.Values.ImageFit.CONTAIN))
@@ -94,5 +95,23 @@ class NveBitmapCacheTest {
         }
         // After unregister, subsequent trim callbacks on Application must not crash.
         app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+    }
+
+    @Test
+    fun downscaledThumbnailsNeverOccupyTheNaturalKey() {
+        val store = NveBitmapCacheStore(8 * 1024 * 1024)
+        // A 4000x3000 photo decoded to a 128x96 thumbnail must not satisfy a 1080px request.
+        val thumb = Bitmap.createBitmap(128, 96, Bitmap.Config.ARGB_8888)
+        assertTrue(store.putForBucket("photo", NveBitmapCache.Decoded(thumb, 4000, 3000), 128))
+        assertNull(store.getSync("photo", 1080, 810, NveTables.Values.ImageFit.CONTAIN))
+        assertNotNull(store.getSync("photo", 100, 75, NveTables.Values.ImageFit.CONTAIN))
+        // A genuinely natural decode (orientation-agnostic) satisfies every size.
+        val icon = Bitmap.createBitmap(96, 128, Bitmap.Config.ARGB_8888)
+        assertTrue(store.putForBucket("icon", NveBitmapCache.Decoded(icon, 128, 96), 128))
+        assertNotNull(store.getSync("icon", 1080, 810, NveTables.Values.ImageFit.CONTAIN))
+        // Over-budget bitmaps are rejected and reported as such.
+        val tiny = NveBitmapCacheStore(64 * 1024)
+        val big = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+        assertFalse(tiny.putForBucket("big", NveBitmapCache.Decoded(big, 512, 512), 0))
     }
 }

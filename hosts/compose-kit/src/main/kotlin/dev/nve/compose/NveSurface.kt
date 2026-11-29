@@ -303,21 +303,36 @@ private fun NveImageContent(node: NveNode, base: Modifier) {
     val reqW = (node.width * density).roundToInt().coerceAtLeast(0)
     val reqH = (node.height * density).roundToInt().coerceAtLeast(0)
     val bucket = NveBitmapCache.requestedBucket(reqW, reqH, node.imageFit)
-    val cacheKey = NveBitmapCache.cacheKey(image, node.imageResource)
-    val initial = remember(cacheKey, bucket) {
-        NveBitmapCache.getSyncOrDecodeTiny(appContext, image, node.imageResource, reqW, reqH, node.imageFit)
-    }
-    val bitmap by produceState(initialValue = initial, cacheKey, bucket) {
-        if (value == null) {
-            value = NveBitmapCache.load(appContext, image, node.imageResource, reqW, reqH, node.imageFit)
-        }
-    }
-    val resolved = bitmap
+    val resolved = rememberKeyedBitmap(
+        key = NveBitmapCache.cacheKey(image, node.imageResource),
+        bucket = bucket,
+        sync = { NveBitmapCache.getSyncOrDecodeTiny(appContext, image, node.imageResource, reqW, reqH, node.imageFit) },
+        load = { NveBitmapCache.load(appContext, image, node.imageResource, reqW, reqH, node.imageFit) },
+    )
     if (resolved == null) {
         Box(base)
         return
     }
     Image(resolved.asImageBitmap(), contentDescription = null, modifier = base, contentScale = contentScale(node.imageFit))
+}
+
+/**
+ * Bitmap for `(key, bucket)`: the synchronous cache hit / tiny decode when available, else the
+ * async [load] result. A new `key` (another `src` / resource) never shows the previous image, while
+ * a same-key bucket upgrade keeps drawing the last bitmap as a placeholder until the sharper one lands.
+ */
+@Composable
+internal fun rememberKeyedBitmap(
+    key: String,
+    bucket: Int,
+    sync: () -> Bitmap?,
+    load: suspend () -> Bitmap?,
+): Bitmap? {
+    val initial = remember(key, bucket) { sync() }
+    val latest by produceState<Pair<String, Bitmap?>?>(initialValue = null, key, bucket) {
+        value = key to (initial ?: load())
+    }
+    return initial ?: latest?.takeIf { it.first == key }?.second
 }
 
 internal fun contentScale(fit: Int): ContentScale = when (fit) {
@@ -334,6 +349,7 @@ internal fun contentScale(fit: Int): ContentScale = when (fit) {
  */
 internal fun decodeImage(context: Context, image: NveImage): Bitmap? =
     NveBitmapCache.decodeScaledSync(context.applicationContext ?: context, image, 0, 0, NveTables.Values.ImageFit.NONE)
+        ?.bitmap
 
 internal fun argb(rgba: Int): Color = Color(Rgba.toArgb(rgba))
 

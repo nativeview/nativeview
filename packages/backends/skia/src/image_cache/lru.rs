@@ -498,22 +498,31 @@ impl ImageCache {
                 };
                 self.trim_locked_to_bytes(&mut guard, target);
             }
-            MemoryPressureLevel::Critical => {
-                {
-                    let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.generation = DecodeGeneration(guard.generation.0.wrapping_add(1).max(1));
-                    guard.lru.clear();
-                    guard.by_src.clear();
-                    for cell in &self.core.slot_decoded_ids {
-                        cell.store(0, Ordering::Release);
-                    }
-                    for flag in &self.core.slot_referenced {
-                        flag.store(false, Ordering::Release);
-                    }
-                }
-                self.core.pool.clear_queued();
-            }
+            MemoryPressureLevel::Critical => self.purge(false),
         }
+    }
+
+    /// Purges every resident image, bumps [`DecodeGeneration`], and drops queued jobs of older
+    /// generations (`with_metadata` also forgets dimensions and registered sources).
+    fn purge(&self, with_metadata: bool) {
+        let new_gen = {
+            let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.generation = DecodeGeneration(guard.generation.0.wrapping_add(1).max(1));
+            guard.lru.clear();
+            guard.by_src.clear();
+            if with_metadata {
+                guard.dimensions.clear();
+                guard.registered_sources.clear();
+            }
+            for cell in &self.core.slot_decoded_ids {
+                cell.store(0, Ordering::Release);
+            }
+            for flag in &self.core.slot_referenced {
+                flag.store(false, Ordering::Release);
+            }
+            guard.generation
+        };
+        self.core.pool.clear_queued(new_gen);
     }
 
     fn trim_locked_to_bytes(&self, guard: &mut CacheState, target_bytes: usize) {
@@ -560,20 +569,6 @@ impl ImageCache {
     }
 
     pub fn clear(&self) {
-        {
-            let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.generation = DecodeGeneration(guard.generation.0.wrapping_add(1).max(1));
-            guard.lru.clear();
-            guard.by_src.clear();
-            guard.dimensions.clear();
-            guard.registered_sources.clear();
-            for cell in &self.core.slot_decoded_ids {
-                cell.store(0, Ordering::Release);
-            }
-            for flag in &self.core.slot_referenced {
-                flag.store(false, Ordering::Release);
-            }
-        }
-        self.core.pool.clear_queued();
+        self.purge(true);
     }
 }

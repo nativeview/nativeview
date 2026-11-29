@@ -21,6 +21,7 @@ public final class NveImageCache: @unchecked Sendable {
     #endif
     private static let maxPendingJobs: Int = 64
     private static let maxConcurrentWorkers: Int = 4
+    private static let maxDimensionEntries: Int = 1024
 
     private final class LruNode {
         let key: String
@@ -51,17 +52,25 @@ public final class NveImageCache: @unchecked Sendable {
     private var tail: LruNode?
     private var totalBytesStored: Int = 0
     private var generation: UInt64 = 1
-    private var inFlight: Set<String> = []
-    private var activeWorkItems: Int = 0
+    /// Newest generation queued or decoding per `(srcKey, bucket)`: requests dedup only against
+    /// same-or-newer generations and a finishing job releases the key only if it still owns it,
+    /// so a stale pre-`.critical` worker never swallows a post-trim request.
+    private var inFlight: [String: UInt64] = [:]
+    private var pendingJobs: Int = 0
     private var decodeCountValue: UInt64 = 0
+    /// Bounded FIFO natural-size metadata (`srcKey -> oriented natural size`), mirroring Rust's
+    /// `dimensions` table so lookups compute the same aspect-aware bucket the decoder inserts.
+    private var dimensions: [String: CGSize] = [:]
+    private var dimensionOrder: [String] = []
 
-    private let decodeQueue = DispatchQueue(
-        label: "dev.nve.swiftui.image-decode",
-        qos: .userInitiated,
-        attributes: .concurrent
-    )
-    private let workerGate = DispatchSemaphore(value: NveImageCache.maxConcurrentWorkers)
-    private let drainGroup = DispatchGroup()
+    /// Bounded worker pool: at most `maxConcurrentWorkers` decodes run, queued work holds no thread.
+    private let decodeQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "dev.nve.swiftui.image-decode"
+        queue.maxConcurrentOperationCount = NveImageCache.maxConcurrentWorkers
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
 
     #if os(macOS)
     private var pressureSource: DispatchSourceMemoryPressure?
@@ -81,6 +90,7 @@ public final class NveImageCache: @unchecked Sendable {
     }
 
     deinit {
+        decodeQueue.cancelAllOperations()
         #if os(macOS)
         pressureSource?.cancel()
         pressureSource = nil
@@ -123,12 +133,14 @@ public final class NveImageCache: @unchecked Sendable {
 
     /// Blocks until all queued/in-flight background decode work items complete (test helper).
     public func drain() {
-        drainGroup.wait()
+        decodeQueue.waitUntilAllOperationsAreFinished()
     }
 
     public func clear() {
         lock.lock()
         clearLocked(bumpGeneration: true)
+        dimensions.removeAll(keepingCapacity: false)
+        dimensionOrder.removeAll(keepingCapacity: false)
         lock.unlock()
     }
 
@@ -174,28 +186,15 @@ public final class NveImageCache: @unchecked Sendable {
         onDecoded: (@Sendable () -> Void)? = nil
     ) -> NveDecodedImage? {
         guard !source.isEmpty else { return nil }
-        let neededBucket = requestedBucket(targetSizePx: targetSizePx, fit: fit)
-        let lookup = lookupBest(srcKey: source, neededBucket: neededBucket)
-        if let hit = lookup.hit {
-            return hit
-        }
-        let isTinyInline = !source.lowercased().hasPrefix("file://")
-            && source.utf8.count <= NveImageDecoder.syncInlineDecodeMaxBytes
-        if !asyncAllowed || isTinyInline || onDecoded == nil {
-            guard let decoded = NveImageDecoder.decode(from: source, targetSizePx: targetSizePx, fit: fit) else {
-                return lookup.placeholder
-            }
-            recordAndInsert(srcKey: source, decoded: decoded)
-            return decoded
-        }
-        enqueueAsync(
+        return resolve(
             srcKey: source,
-            neededBucket: neededBucket,
-            generation: lookup.generation,
-            decode: { NveImageDecoder.decode(from: source, targetSizePx: targetSizePx, fit: fit) },
+            targetSizePx: targetSizePx,
+            fit: fit,
+            asyncAllowed: asyncAllowed && !NveImageDecoder.isTinyInlineSource(source),
             onDecoded: onDecoded
-        )
-        return lookup.placeholder
+        ) { maxEdge in
+            NveImageDecoder.decode(from: source, targetSizePx: targetSizePx, fit: fit, maxEdgePx: maxEdge)
+        }
     }
 
     /// Target-size-aware quantized lookup/decode for inline encoded bytes.
@@ -208,28 +207,16 @@ public final class NveImageCache: @unchecked Sendable {
         onDecoded: (@Sendable () -> Void)? = nil
     ) -> NveDecodedImage? {
         guard !bytes.isEmpty, !key.isEmpty else { return nil }
-        let neededBucket = requestedBucket(targetSizePx: targetSizePx, fit: fit)
-        let lookup = lookupBest(srcKey: key, neededBucket: neededBucket)
-        if let hit = lookup.hit {
-            return hit
-        }
-        let isTinyInline = bytes.count <= NveImageDecoder.syncInlineDecodeMaxBytes
-        if !asyncAllowed || isTinyInline || onDecoded == nil {
-            guard let decoded = NveImageDecoder.decodeEncodedData(Data(bytes), targetSizePx: targetSizePx, fit: fit) else {
-                return lookup.placeholder
-            }
-            recordAndInsert(srcKey: key, decoded: decoded)
-            return decoded
-        }
-        let dataCopy = Data(bytes)
-        enqueueAsync(
+        let data = Data(bytes)
+        return resolve(
             srcKey: key,
-            neededBucket: neededBucket,
-            generation: lookup.generation,
-            decode: { NveImageDecoder.decodeEncodedData(dataCopy, targetSizePx: targetSizePx, fit: fit) },
+            targetSizePx: targetSizePx,
+            fit: fit,
+            asyncAllowed: asyncAllowed && !NveImageDecoder.isTinyEncoded(data),
             onDecoded: onDecoded
-        )
-        return lookup.placeholder
+        ) { maxEdge in
+            NveImageDecoder.decodeEncodedData(data, targetSizePx: targetSizePx, fit: fit, maxEdgePx: maxEdge)
+        }
     }
 
     public static func decodeImage(from source: String) -> CGImage? {
@@ -242,40 +229,88 @@ public final class NveImageCache: @unchecked Sendable {
         bucketPx == 0 ? srcKey : "\(srcKey)#b\(bucketPx)"
     }
 
-    private func requestedBucket(targetSizePx: CGSize, fit: NveImageFit) -> Int {
-        if fit == .none_ || targetSizePx.width <= 0 || targetSizePx.height <= 0 {
-            return 0
+    /// Shared lookup → sync decode or async enqueue path. `decode` receives the explicit max edge
+    /// (`nil` until natural dimensions are known) so the inserted bucket equals the looked-up one.
+    private func resolve(
+        srcKey: String,
+        targetSizePx: CGSize,
+        fit: NveImageFit,
+        asyncAllowed: Bool,
+        onDecoded: (@Sendable () -> Void)?,
+        decode: @escaping @Sendable (Int?) -> NveDecodedImage?
+    ) -> NveDecodedImage? {
+        let lookup = lookupBest(srcKey: srcKey, targetSizePx: targetSizePx, fit: fit)
+        if let hit = lookup.hit {
+            return hit
         }
-        let maxPx = Int(ceil(max(targetSizePx.width, targetSizePx.height)))
-        return NveImageDecoder.quantizeBucket(maxPx)
+        guard asyncAllowed, let onDecoded else {
+            guard let decoded = decode(lookup.explicitEdge) else { return lookup.placeholder }
+            lock.lock()
+            decodeCountValue &+= 1
+            _ = insertLocked(srcKey: srcKey, decoded: decoded)
+            lock.unlock()
+            return decoded
+        }
+        enqueueAsync(srcKey: srcKey, lookup: lookup, decode: decode, onDecoded: onDecoded)
+        return lookup.placeholder
     }
 
-    private func lookupBest(
-        srcKey: String,
-        neededBucket: Int
-    ) -> (hit: NveDecodedImage?, placeholder: NveDecodedImage?, generation: UInt64) {
+    private struct Lookup {
+        var hit: NveDecodedImage?
+        var placeholder: NveDecodedImage?
+        let generation: UInt64
+        let neededBucket: Int
+        /// Explicit decode max edge once natural dimensions are known (`0` = natural size).
+        let explicitEdge: Int?
+    }
+
+    /// Needed bucket: aspect-aware `computeBucket` once natural dimensions are known (identical
+    /// to what the decoder inserts), else the target's max edge until the first decode lands.
+    private func neededBucketLocked(srcKey: String, targetSizePx: CGSize, fit: NveImageFit) -> (Int, Int?) {
+        if let natural = dimensions[srcKey] {
+            let bucket = NveImageDecoder.computeBucket(naturalSize: natural, targetSizePx: targetSizePx, fit: fit)
+            return (bucket, bucket)
+        }
+        if fit == .none_ || targetSizePx.width <= 0 || targetSizePx.height <= 0 {
+            return (0, nil)
+        }
+        return (NveImageDecoder.quantizeBucket(Int(ceil(max(targetSizePx.width, targetSizePx.height)))), nil)
+    }
+
+    private func lookupBest(srcKey: String, targetSizePx: CGSize, fit: NveImageFit) -> Lookup {
         lock.lock()
         defer { lock.unlock() }
-        let gen = generation
+        let (neededBucket, explicitEdge) = neededBucketLocked(srcKey: srcKey, targetSizePx: targetSizePx, fit: fit)
+        var result = Lookup(generation: generation, neededBucket: neededBucket, explicitEdge: explicitEdge)
+        let (hit, placeholder) = lookupBestLocked(srcKey: srcKey, neededBucket: neededBucket)
+        result.hit = hit
+        result.placeholder = placeholder
+        return result
+    }
+
+    private func lookupBestLocked(
+        srcKey: String,
+        neededBucket: Int
+    ) -> (hit: NveDecodedImage?, placeholder: NveDecodedImage?) {
         guard let buckets = bySrc[srcKey], !buckets.isEmpty else {
-            return (nil, nil, gen)
+            return (nil, nil)
         }
         if buckets.contains(0), let node = touchLocked(key: Self.cacheKey(srcKey: srcKey, bucketPx: 0)) {
-            return (node.decoded, nil, gen)
+            return (node.decoded, nil)
         }
         if neededBucket == 0 {
             if let maxB = buckets.max(),
                let node = touchLocked(key: Self.cacheKey(srcKey: srcKey, bucketPx: maxB))
             {
-                return (nil, node.decoded, gen)
+                return (nil, node.decoded)
             }
-            return (nil, nil, gen)
+            return (nil, nil)
         }
         if buckets.contains(neededBucket),
            let node = touchLocked(key: Self.cacheKey(srcKey: srcKey, bucketPx: neededBucket))
         {
             node.oversized = false
-            return (node.decoded, nil, gen)
+            return (node.decoded, nil)
         }
         let maxHysteresis = neededBucket &* 2
         var bestHyst: Int?
@@ -292,81 +327,83 @@ public final class NveImageCache: @unchecked Sendable {
         }
         if let b = bestHyst, let node = touchLocked(key: Self.cacheKey(srcKey: srcKey, bucketPx: b)) {
             node.oversized = false
-            return (node.decoded, nil, gen)
+            return (node.decoded, nil)
         }
         if let b = bestOver, let node = touchLocked(key: Self.cacheKey(srcKey: srcKey, bucketPx: b)) {
             node.oversized = true
-            return (node.decoded, nil, gen)
+            return (node.decoded, nil)
         }
         if let b = bestPh, let node = touchLocked(key: Self.cacheKey(srcKey: srcKey, bucketPx: b)) {
-            return (nil, node.decoded, gen)
+            return (nil, node.decoded)
         }
-        return (nil, nil, gen)
+        return (nil, nil)
     }
 
     private func enqueueAsync(
         srcKey: String,
-        neededBucket: Int,
-        generation expectedGen: UInt64,
-        decode: @escaping @Sendable () -> NveDecodedImage?,
-        onDecoded: (@Sendable () -> Void)?
+        lookup: Lookup,
+        decode: @escaping @Sendable (Int?) -> NveDecodedImage?,
+        onDecoded: @escaping @Sendable () -> Void
     ) {
-        let inflightKey = Self.cacheKey(srcKey: srcKey, bucketPx: neededBucket)
+        let inflightKey = Self.cacheKey(srcKey: srcKey, bucketPx: lookup.neededBucket)
+        let expectedGen = lookup.generation
+        let explicitEdge = lookup.explicitEdge
         lock.lock()
-        if inFlight.contains(inflightKey) || activeWorkItems >= Self.maxPendingJobs {
+        let alreadyOwned = inFlight[inflightKey].map { $0 >= expectedGen } ?? false
+        if generation != expectedGen || alreadyOwned || pendingJobs >= Self.maxPendingJobs {
             lock.unlock()
             return
         }
-        inFlight.insert(inflightKey)
-        activeWorkItems += 1
-        drainGroup.enter()
+        inFlight[inflightKey] = expectedGen
+        pendingJobs += 1
         lock.unlock()
 
-        decodeQueue.async { [weak self] in
+        decodeQueue.addOperation { [weak self] in
             guard let self else { return }
-            self.workerGate.wait()
-            defer {
-                self.workerGate.signal()
-                self.lock.lock()
-                self.inFlight.remove(inflightKey)
-                self.activeWorkItems = max(0, self.activeWorkItems - 1)
-                self.lock.unlock()
-                self.drainGroup.leave()
-            }
             self.lock.lock()
             let stillCurrent = self.generation == expectedGen
             self.lock.unlock()
-            guard stillCurrent, let decoded = decode() else { return }
+            let decoded = stillCurrent ? decode(explicitEdge) : nil
 
             var committed = false
             self.lock.lock()
-            if self.generation == expectedGen {
+            if self.inFlight[inflightKey] == expectedGen {
+                self.inFlight.removeValue(forKey: inflightKey)
+            }
+            self.pendingJobs = max(0, self.pendingJobs - 1)
+            if let decoded, self.generation == expectedGen {
                 self.decodeCountValue &+= 1
-                self.insertLocked(srcKey: srcKey, decoded: decoded)
-                committed = true
+                committed = self.insertLocked(srcKey: srcKey, decoded: decoded)
             }
             self.lock.unlock()
+            // Wake only when the image became resident: an over-budget or fenced result would
+            // otherwise repaint, miss, and re-decode forever.
             if committed {
-                onDecoded?()
+                onDecoded()
             }
         }
     }
 
-    private func recordAndInsert(srcKey: String, decoded: NveDecodedImage) {
-        lock.lock()
-        decodeCountValue &+= 1
-        insertLocked(srcKey: srcKey, decoded: decoded)
-        lock.unlock()
+    private func recordDimensionsLocked(srcKey: String, natural: CGSize) {
+        guard natural.width > 0, natural.height > 0 else { return }
+        if dimensions.updateValue(natural, forKey: srcKey) == nil {
+            dimensionOrder.append(srcKey)
+            if dimensionOrder.count > Self.maxDimensionEntries {
+                dimensions.removeValue(forKey: dimensionOrder.removeFirst())
+            }
+        }
     }
 
-    private func insertLocked(srcKey: String, decoded: NveDecodedImage) {
+    /// Returns `true` when `decoded` became resident (`false` when it exceeds `maxBytes`).
+    private func insertLocked(srcKey: String, decoded: NveDecodedImage) -> Bool {
         let effBucket = decoded.isNaturalSize ? 0 : decoded.bucketPx
         let key = Self.cacheKey(srcKey: srcKey, bucketPx: effBucket)
         let bytes = decoded.byteCount
+        recordDimensionsLocked(srcKey: srcKey, natural: decoded.naturalSize)
         if let existing = nodes[key] {
             removeNodeLocked(existing)
         }
-        guard bytes <= maxBytes else { return }
+        guard bytes <= maxBytes else { return false }
         while nodes.count >= maxEntries || totalBytesStored + bytes > maxBytes {
             guard let oldest = tail else { break }
             removeNodeLocked(oldest)
@@ -376,6 +413,7 @@ public final class NveImageCache: @unchecked Sendable {
         nodes[key] = node
         bySrc[srcKey, default: []].insert(effBucket)
         totalBytesStored += bytes
+        return true
     }
 
     private func touchLocked(key: String) -> LruNode? {
@@ -449,17 +487,17 @@ public final class NveImageCache: @unchecked Sendable {
             eventMask: [.warning, .critical],
             queue: DispatchQueue.global(qos: .utility)
         )
-        source.setEventHandler { [weak self] in
-            guard let self, let active = self.pressureSource else { return }
-            let data = active.data
+        source.setEventHandler { [weak self, weak source] in
+            guard let self, let source else { return }
+            let data = source.data
             if data.contains(.critical) {
                 self.trimMemory(.critical)
             } else if data.contains(.warning) {
                 self.trimMemory(.moderate)
             }
         }
-        source.resume()
         pressureSource = source
+        source.resume()
         #endif
         #if canImport(UIKit) && !os(watchOS)
         let center = NotificationCenter.default
