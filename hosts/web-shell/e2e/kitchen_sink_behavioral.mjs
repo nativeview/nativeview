@@ -344,6 +344,10 @@ export async function runKitchenSinkBehavioralSuite({
   await waitForCondition(cdp, "Overlays section mounted", () => Boolean(document.querySelector('[data-testid="section-overlays"]')));
   await capturePng(cdp, qaDir, "desktop-04-overlays");
 
+  // Scroll the Popover/Dropdown row into center BEFORE snapshotting `ddBefore` so
+  // `clickElement("ks-popover-trigger")`'s `scrollIntoView` is a 0px no-op and any real
+  // layout shift from opening the Popover still fails the `<= 2px` check.
+  await getRect(evalJs, cdp, "ks-popover-trigger");
   const ddBefore = await getRawRect(evalJs, cdp, "ks-dropdown-trigger");
   await clickElement(cdp, findByTestId("ks-popover-trigger"), "Open Popover");
   await waitForCondition(

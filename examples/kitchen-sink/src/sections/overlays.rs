@@ -72,8 +72,6 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                 tag: "8 Overlays".to_owned(),
             }
 
-            DesktopMenuDemoCard { handle }
-
             // Toast Notification Triggers
             Card {
                 test_id: Some("ks-toasts-card".to_owned()),
@@ -376,6 +374,8 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                     }
                 }
             }
+
+            DesktopMenuDemoCard { handle }
 
             // Active Overlays
             Dialog {

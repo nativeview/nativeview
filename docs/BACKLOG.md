@@ -24,8 +24,8 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## P1 — UI & OS Capability Maturity (from [ui-maturity-audit.md](./ui-maturity-audit.md))
 
-- [ ] **Desktop OS Polish (Remaining: Native Menus & System Tray; Live Layout Inspector `3ce3a177` & Drag-and-Drop Slice B landed)**
-  - Locale-aware `DatePicker`/`DateRangePicker` (`c69cdd0`), typed gradients/cached SVG (`7cfa635`), standalone `nve-accessibility` + `nve-accessibility-windows` (`cdylib`), `skia-shell` `accesskit_winit`, `gtk-shell` keyboard/IME/`GtkAccessible` relations, `windows-shell` keyboard/UIA bridge wiring (`75d4dbb1`), the live visual layout & recomposition overlay inspector (`3ce3a177`), and internal + external OS file drag-and-drop across core ABI/tables/Skia/Web/`nve-ui`/`skia-shell`/all 4 native desktop shells are landed; remaining work is native menu bar, context menus, and system tray.
+- [ ] **Desktop OS Polish Follow-Ups (Frameless Titlebar Drag / Snap Layouts & Linux SNI System Tray)**
+  - Live layout inspector (`3ce3a177`), internal + external OS file drag-and-drop (Slice B), and Direct-FFI native menu bars, context menus & system tray (`packages/modules/desktop-menu`, zero GTK3/`muda`/`tray-icon`, Slice C across all 7 desktop/web hosts) are landed; remaining work is custom frameless titlebar drag / Windows 11 Snap Layouts, Linux `org.kde.StatusNotifierItem` D-Bus tray integration (pure D-Bus, zero GTK3/`libappindicator`), and live Windows Win32 menu/tray runtime verification on `samuel-pc`.
 
 - [ ] **Deferred OS Capability Modules (Deleted Pure-L0 Stubs)**
   - The 7 pure-L0 stub crates (`audio`, `fonts`, `location`, `notifications`, `sensors`, `share`, `web-auth`) were deleted in Step 1 Part B because they had zero real OS implementations. Re-introduce each module only when backed by real OS APIs (CoreAudio/WASAPI/AAudio, CoreText/DirectWrite/Fontconfig, CoreLocation/FusedLocation, UNUserNotificationCenter/WinRT Toast/NotificationManagerCompat, CoreMotion/SensorManager, UIActivityViewController/Android ShareSheet, ASWebAuthenticationSession/CustomTabs) and verified on real targets.
