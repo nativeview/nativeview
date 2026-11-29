@@ -253,7 +253,7 @@ impl SurfaceEnvironment {
             high_contrast: self.theme.is_high_contrast(),
             safe_area: self.safe_area,
             scale_factor: self.scale_factor,
-            text_scale: self.text_scale_factor,
+            text_scale: crate::traits::TextScale::sanitize(self.text_scale_factor),
             locale: crate::traits::Locale::new(&self.locale),
             reduced_motion: self.reduced_motion,
             ..crate::traits::BuiltinTraits::default()

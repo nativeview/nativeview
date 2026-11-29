@@ -214,20 +214,28 @@ pub fn Sheet(
         .width_pct(100.0)
         .flex_shrink(0.0)
         .flex_row()
+        .flex_wrap(FlexWrap::Wrap)
         .justify_content(FlexJustify::SpaceBetween)
         .align_items(FlexAlign::Center)
+        .gap(theme.spacing.xs)
         .padding_xy(theme.spacing.lg, theme.spacing.md);
 
-    let title_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.primary,
-        font_size: theme.typography.ui.size,
-        font_weight: 700,
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
+    let title_style = TypedStyle::new()
+        .flex_shrink(1.0)
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.ui.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.ui.size,
+            font_weight: 700,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
 
     let close_style = with_pressable_states(
         TypedStyle::new()
+            .flex_shrink(0.0)
+            .min_height_px(theme.scaled_control_px(30.0))
             .padding_xy(theme.spacing.sm, theme.spacing.xs)
             .justify_content(FlexJustify::Center)
             .align_items(FlexAlign::Center)
@@ -243,13 +251,15 @@ pub fn Sheet(
         theme.surface.subtle,
         false,
     );
-    let close_text_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.secondary,
-        font_size: theme.typography.label.size,
-        font_weight: 600,
-        text_align: TextAlign::Center,
-        opacity: 1.0,
-    });
+    let close_text_style = TypedStyle::new()
+        .line_height_ratio(theme.typography.label.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.secondary,
+            font_size: theme.typography.label.size,
+            font_weight: 600,
+            text_align: TextAlign::Center,
+            opacity: 1.0,
+        });
 
     let scroll_style = TypedStyle::new()
         .flex_grow(1.0)

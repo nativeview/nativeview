@@ -132,7 +132,7 @@ pub fn apply_studio_traits(
     store.set::<HighContrast>(theme.contrast == ContrastLevel::High);
     store.set::<ReducedMotion>(theme.reduced_motion);
     store.set::<ScaleFactor>(theme.scale_factor().max(0.5));
-    store.set::<TextScale>(theme.font_scale().max(0.5));
+    store.set::<TextScale>(TextScale::sanitize(theme.font_scale()));
     store.set::<Locale>(sdk_locale_to_trait(locale));
     store.set::<UiDensity>(studio_density_to_trait(snapshot.studio.density));
     store.set::<StudioAccentTrait>(snapshot.studio.accent);
@@ -164,7 +164,7 @@ pub fn sync_reactive_trait_store(
     reactive.set::<HighContrast>(system_env.theme.contrast == ContrastLevel::High);
     reactive.set::<ReducedMotion>(system_env.theme.reduced_motion);
     reactive.set::<ScaleFactor>(system_env.theme.scale_factor().max(0.5));
-    reactive.set::<TextScale>(system_env.theme.font_scale().max(0.5));
+    reactive.set::<TextScale>(TextScale::sanitize(system_env.theme.font_scale()));
     reactive.set::<Locale>(sdk_locale_to_trait(&system_env.locale));
     reactive.set::<UiDensity>(studio_density_to_trait(snapshot.studio.density));
     reactive.set::<StudioAccentTrait>(snapshot.studio.accent);

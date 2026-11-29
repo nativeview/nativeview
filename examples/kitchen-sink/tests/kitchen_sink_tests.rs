@@ -65,6 +65,7 @@ fn binary_state_codec_roundtrips_all_fields_and_rejects_corruption() {
         active_section: GallerySection::Motion,
         theme_mode: ThemeMode::Light,
         os: nve_ui::Appearance::DARK,
+        text_scale_override: None,
         density: DensityPreset::Spacious,
         locale: LocalePreset::ArEg,
         pseudo_locale: true,
@@ -711,4 +712,63 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
     let tree = headless.render_ascii_tree(module.surface().store());
     assert!(tree.contains("App Menu: On"));
     assert!(tree.contains("TrayActivated(#1"));
+}
+
+#[test]
+fn theme_changed_font_scale_x1000_drives_kitchen_sink_typography_and_sanitizes_zero() {
+    use nve_abi::NVE_DIRECT_EVENT_FLAG_RETAINED;
+    use nve_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SERVICE_ID};
+    use nve_tables::tables::Typography;
+
+    let mut module = KitchenSinkModule::create(SurfaceId::ROOT);
+    let mut headless = HeadlessBackend::new();
+    headless.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 1280.0,
+            height: 840.0,
+            scale_factor: 1.0,
+        },
+    );
+    module.commit_to(FrameId(1), &mut headless).expect("frame 1");
+
+    let val_node = find_node_by_test_id(module.surface().store(), "ks-scaled-row-value");
+    let sz_1x = module.surface().store().row::<Typography>(val_node).font_size();
+    assert!((sz_1x - 15.0).abs() < 0.01, "expected 15px body at 1.0x, got {sz_1x}");
+
+    // Dispatch live EVENT_THEME_CHANGED with 200% font scale (2000).
+    let raw_2x = ThemeSnapshot {
+        font_scale_x1000: 2000,
+        ..ThemeSnapshot::default()
+    }
+    .to_repr_c_bytes();
+    assert!(module.dispatch_direct_event(
+        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        EVENT_THEME_CHANGED,
+        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        &raw_2x,
+    ));
+    module.commit_to(FrameId(2), &mut headless).expect("frame 2");
+    let val_node_2x = find_node_by_test_id(module.surface().store(), "ks-scaled-row-value");
+    let sz_2x = module.surface().store().row::<Typography>(val_node_2x).font_size();
+    assert!((sz_2x - 30.0).abs() < 0.01, "expected 30px body at 2.0x, got {sz_2x}");
+    let tree_2x = headless.render_ascii_tree(module.surface().store());
+    assert!(tree_2x.contains("Scale: 200%") && tree_2x.contains("Stacked (Column)"));
+
+    // Corrupt/zero font_scale_x1000 sanitizes safely back to 1.0x (15px).
+    let raw_zero = ThemeSnapshot {
+        font_scale_x1000: 0,
+        ..ThemeSnapshot::default()
+    }
+    .to_repr_c_bytes();
+    assert!(module.dispatch_direct_event(
+        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        EVENT_THEME_CHANGED,
+        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        &raw_zero,
+    ));
+    module.commit_to(FrameId(3), &mut headless).expect("frame 3");
+    let val_node_zero = find_node_by_test_id(module.surface().store(), "ks-scaled-row-value");
+    let sz_zero = module.surface().store().row::<Typography>(val_node_zero).font_size();
+    assert!((sz_zero - 15.0).abs() < 0.01, "expected sanitized 15px body, got {sz_zero}");
 }

@@ -98,18 +98,23 @@ pub fn use_docs_state() -> DocsState {
     consume_context::<DocsState>()
 }
 
-/// Follows live OS appearance changes (`nve-system-env` theme events) into [`DocsAppState::appearance`].
+/// Follows live OS appearance and Dynamic Type scale changes (`nve-system-env` theme events) into
+/// [`DocsAppState::appearance`] and [`DocsAppState::text_scale`].
 pub fn use_follow_os_appearance(state: DocsState) {
     let host = use_hook(|| state.peek().host_services.clone());
     let subscription = use_hook(|| {
         let fallback_dark = state.peek().config.default_dark;
         SystemEnvBridge::subscribe_theme(host.typed_events(), false, move |snapshot| {
             let next = snapshot_appearance(snapshot, fallback_dark);
+            let next_scale = snapshot.font_scale();
             let mut state = state;
-            if state.try_peek().is_ok_and(|s| s.appearance != next)
+            if state
+                .try_peek()
+                .is_ok_and(|s| s.appearance != next || (s.text_scale - next_scale).abs() > f32::EPSILON)
                 && let Ok(mut s) = state.try_write()
             {
                 s.appearance = next;
+                s.text_scale = next_scale;
             }
         })
     });

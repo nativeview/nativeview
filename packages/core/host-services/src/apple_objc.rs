@@ -14,6 +14,8 @@ unsafe extern "C" {
     pub fn objc_getClass(name: *const c_char) -> Id;
     pub fn sel_registerName(name: *const c_char) -> Sel;
     pub fn objc_msgSend();
+    #[cfg(target_arch = "x86_64")]
+    pub fn objc_msgSend_fpret();
     fn objc_autoreleasePoolPush() -> *mut c_void;
     fn objc_autoreleasePoolPop(pool: *mut c_void);
 }
@@ -71,6 +73,31 @@ pub unsafe fn msg_id1(obj: Id, s: Sel, a1: Id) -> Id {
         let f: unsafe extern "C" fn(Id, Sel, Id) -> Id =
             std::mem::transmute(objc_msgSend as *const ());
         f(obj, s, a1)
+    }
+}
+
+/// # Safety
+/// Caller must ensure `obj` and `s` match an Objective-C selector taking 2 objects and returning an object.
+pub unsafe fn msg_id2(obj: Id, s: Sel, a1: Id, a2: Id) -> Id {
+    // SAFETY: `objc_msgSend` uses the platform C ABI for the caller-guaranteed selector signature.
+    unsafe {
+        let f: unsafe extern "C" fn(Id, Sel, Id, Id) -> Id =
+            std::mem::transmute(objc_msgSend as *const ());
+        f(obj, s, a1, a2)
+    }
+}
+
+/// # Safety
+/// Caller must ensure `obj` and `s` match an Objective-C selector returning `f64` (`CGFloat` on 64-bit Apple).
+pub unsafe fn msg_f64_0(obj: Id, s: Sel) -> f64 {
+    // SAFETY: Uses `objc_msgSend_fpret` on x86_64 and `objc_msgSend` on aarch64 for `double` returns.
+    unsafe {
+        #[cfg(target_arch = "x86_64")]
+        let sym = objc_msgSend_fpret as *const ();
+        #[cfg(not(target_arch = "x86_64"))]
+        let sym = objc_msgSend as *const ();
+        let f: unsafe extern "C" fn(Id, Sel) -> f64 = std::mem::transmute(sym);
+        f(obj, s)
     }
 }
 

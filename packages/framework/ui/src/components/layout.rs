@@ -1,7 +1,7 @@
-//! Layout primitives: [`Stack`], [`Row`], [`Col`], [`Separator`], and [`Card`].
+//! Layout primitives: [`Stack`], [`Row`], [`ScaledRow`], [`Col`], [`Separator`], and [`Card`].
 
 use dioxus_core_macro::Props;
-use nve_abi::{ColorRgba, FlexAlign, FlexDirection};
+use nve_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
 use nve_dioxus::prelude::*;
 
 use crate::focus::Orientation;
@@ -81,6 +81,72 @@ pub fn Row(
     }
     if let Some(ref j) = justify {
         sb = sb.justify_content_str(j);
+    }
+
+    rsx! {
+        view {
+            test_id: test_id,
+            nve_style: sb.merge_opt(nve_style.as_ref()),
+            {children}
+        }
+    }
+}
+
+/// Adaptive horizontal-to-vertical layout row for label+value and title+action pairs.
+///
+/// Renders children side-by-side (`Row` + `Wrap`) at normal text scales and automatically reflows
+/// into a vertical `Column` when Dynamic Type reaches `stack_threshold` (default `1.5×`) or when
+/// container/viewport width drops to or below `stack_below_width`, preventing clipping and sibling
+/// overlap at 150%–300% text scaling.
+#[component]
+pub fn ScaledRow(
+    #[props(default = 1.5)] stack_threshold: f32,
+    #[props(default)] stack_below_width: Option<u16>,
+    #[props(default)] gap: Option<f32>,
+    #[props(default)] padding: Option<f32>,
+    #[props(default)] align: Option<String>,
+    #[props(default)] justify: Option<String>,
+    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] test_id: Option<String>,
+    children: Element,
+) -> Element {
+    let theme = use_theme();
+    let container_width = stack_below_width
+        .map(|_| nve_dioxus::traits::use_trait::<nve_dioxus::traits::ContainerSize>().width)
+        .unwrap_or(0.0);
+    let narrow_container = stack_below_width
+        .is_some_and(|bp| container_width > 0.0 && container_width <= f32::from(bp));
+    let stacked = theme.text_scale >= stack_threshold || narrow_container;
+
+    let mut sb = TypedStyle::new()
+        .width_pct(100.0)
+        .min_width_px(0.0)
+        .gap(gap.unwrap_or(theme.spacing.sm));
+
+    if stacked {
+        sb = sb.flex_col().align_items(FlexAlign::FlexStart);
+    } else {
+        sb = sb.flex_row().flex_wrap(FlexWrap::Wrap);
+        sb = match align.as_deref() {
+            Some(a) => sb.align_items_str(a),
+            None => sb.align_items(FlexAlign::Center),
+        };
+        sb = match justify.as_deref() {
+            Some(j) => sb.justify_content_str(j),
+            None => sb.justify_content(FlexJustify::SpaceBetween),
+        };
+        if let Some(bp) = stack_below_width {
+            sb = sb.at(
+                MediaQuery::max_width(bp),
+                RowPatch::new()
+                    .flex_direction(FlexDirection::Column)
+                    .align_items(FlexAlign::FlexStart),
+            );
+        }
+    }
+
+    if let Some(p) = padding {
+        sb = sb.padding(p);
     }
 
     rsx! {
@@ -201,6 +267,9 @@ pub fn Card(
 
     let card_style = TypedStyle::new()
         .flex_col()
+        .max_width_pct(100.0)
+        .min_width_px(0.0)
+        .overflow_wrap(OverflowWrap::BreakWord)
         .padding(padding.unwrap_or(theme.spacing.lg))
         .gap(gap.unwrap_or(theme.spacing.sm))
         .surface(TypedSurfaceStyle {

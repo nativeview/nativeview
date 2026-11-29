@@ -1,0 +1,95 @@
+//! Mechanical Tier-1 UI architectural invariants:
+//! - `[INV:dynamic-type-monotonic]`: `Typography::scaled` and `Theme::with_text_scale` maintain
+//!   strict typographic hierarchy order, monotonic growth in `scale`, linear scaling on UI/body
+//!   roles across `1.0×..=3.0×`, idempotency, and finite sanitization across `[0.5, 3.5]`.
+//! - `[INV:dynamic-type-no-fixed-text-height]`: text-bearing `nve-ui` components never hardcode
+//!   `.height_px(...)` constraints that clip 150%–300% Dynamic Type.
+
+use nve_arch_invariants::{assert_no_violations, dynamic_type_guard, repo_index};
+use nve_ui::{Theme, Typography};
+
+/// Enforces `[INV:dynamic-type-monotonic]` across 301 samples covering `[0.50, 3.50]`.
+#[test]
+fn inv_dynamic_type_monotonic() {
+    let mut prev: Option<Typography> = None;
+    for i in 0..=300 {
+        let s = 0.5 + (i as f32) * 0.01;
+        let t = Typography::scaled(s);
+
+        // Strict role ordering at every single scale factor.
+        assert!(
+            t.caption.size < t.label.size
+                && t.label.size < t.ui.size
+                && t.ui.size < t.body.size
+                && t.body.size < t.docs_body.size
+                && t.docs_body.size < t.title.size
+                && t.title.size < t.heading.size
+                && t.heading.size < t.display_sm.size
+                && t.display_sm.size < t.display_md.size
+                && t.display_md.size < t.display_lg.size,
+            "strict hierarchy violated at scale {s}: {t:?}"
+        );
+        assert!(
+            (t.code.size - t.ui.size).abs() < 1e-4,
+            "code role must track ui role at scale {s}"
+        );
+
+        // Non-decreasing in `s` for every role.
+        if let Some(p) = prev {
+            assert!(t.caption.size >= p.caption.size);
+            assert!(t.label.size >= p.label.size);
+            assert!(t.ui.size >= p.ui.size);
+            assert!(t.code.size >= p.code.size);
+            assert!(t.body.size >= p.body.size);
+            assert!(t.docs_body.size >= p.docs_body.size);
+            assert!(t.title.size >= p.title.size);
+            assert!(t.heading.size >= p.heading.size);
+            assert!(t.display_sm.size >= p.display_sm.size);
+            assert!(t.display_md.size >= p.display_md.size);
+            assert!(t.display_lg.size >= p.display_lg.size);
+        }
+        prev = Some(t);
+
+        // Linear WCAG 1.4.4 / 1.4.10 scaling on reading & UI roles across [1.0, 3.0].
+        if (1.0..=3.0).contains(&s) {
+            assert!((t.caption.size - 11.0 * s).abs() < 1e-3);
+            assert!((t.label.size - 12.0 * s).abs() < 1e-3);
+            assert!((t.ui.size - 13.0 * s).abs() < 1e-3);
+            assert!((t.code.size - 13.0 * s).abs() < 1e-3);
+            assert!((t.body.size - 15.0 * s).abs() < 1e-3);
+            assert!((t.docs_body.size - 16.0 * s).abs() < 1e-3);
+        }
+    }
+
+    // Idempotency (never double-scales) & explicit pin preservation.
+    let once = Theme::DARK.with_text_scale(2.0);
+    let twice = once.with_text_scale(2.0);
+    assert_eq!(once, twice, "Theme::with_text_scale must be idempotent");
+    assert_eq!(
+        once.apply_trait_text_scale(1.0),
+        once,
+        "explicit Theme::with_text_scale must not be overwritten by ambient trait scale"
+    );
+    let ambient = Theme::DARK.apply_trait_text_scale(1.5);
+    assert!((ambient.text_scale - 1.5).abs() < 1e-4);
+    assert!((ambient.typography.body.size - 22.5).abs() < 1e-3);
+
+    // Sanitization of NaN, ±Inf, <= 0, and extreme values.
+    for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -3.0] {
+        let t = Theme::LIGHT.with_text_scale(invalid);
+        assert_eq!(t.text_scale, 1.0);
+        assert_eq!(t.typography, Typography::DEFAULT);
+    }
+    assert_eq!(Theme::LIGHT.with_text_scale(0.1).text_scale, 0.5);
+    assert_eq!(Theme::LIGHT.with_text_scale(10.0).text_scale, 3.5);
+}
+
+/// Enforces `[INV:dynamic-type-no-fixed-text-height]` across `packages/framework/ui/src/components/`.
+#[test]
+fn inv_dynamic_type_no_fixed_text_height() {
+    let violations = dynamic_type_guard::check_dynamic_type_no_fixed_text_height(repo_index());
+    assert_no_violations(
+        "no fixed height_px on text-bearing nve-ui components ([INV:dynamic-type-no-fixed-text-height])",
+        &violations,
+    );
+}

@@ -31,6 +31,7 @@ mod native {
                     black_box(true),
                     black_box(false),
                     black_box(2.0),
+                    black_box(1.5),
                 ))
             });
         });

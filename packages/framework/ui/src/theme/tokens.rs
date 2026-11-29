@@ -2,7 +2,7 @@
 //! and breakpoints. All groups are `Copy` so [`super::Theme`] lookups never allocate.
 
 use nve_abi::ColorRgba;
-use nve_interop::traits::{SizeClass, UiDensity};
+use nve_interop::traits::{SizeClass, TextScale, UiDensity};
 use nve_store::Rgba;
 use nve_tables::tables::BoxShadow;
 
@@ -112,9 +112,41 @@ impl TypeStyle {
         Self { size, line_height, weight, tracking, family: FontStack::UiSans }
     }
 
+    const fn with_size(self, size: f32) -> Self {
+        Self { size, ..self }
+    }
+
     /// Absolute line height in px.
     pub const fn line_height_px(&self) -> f32 {
         self.size * self.line_height
+    }
+}
+
+#[inline]
+const fn tapered_size(base: f32, scale: f32, slope: f32, prev: f32, min_step: f32) -> f32 {
+    let raw = if scale <= 1.0 {
+        base * scale
+    } else {
+        base * (1.0 + (scale - 1.0) * slope)
+    };
+    let step = if scale < 1.0 {
+        min_step * scale
+    } else {
+        min_step
+    };
+    let floor = prev + step;
+    if raw >= floor { raw } else { floor }
+}
+
+#[inline]
+const fn gentle_scale_factor(scale: f32) -> f32 {
+    let s = TextScale::sanitize(scale);
+    if s >= 1.0 {
+        1.0 + (s - 1.0) * 0.25
+    } else if s < 0.85 {
+        0.85
+    } else {
+        s
     }
 }
 
@@ -154,6 +186,43 @@ impl Typography {
             family: FontStack::Mono,
         },
     };
+
+    /// Computes a strictly-monotonic Dynamic Type ramp for `scale` (sanitized to `[0.5, 3.5]`).
+    ///
+    /// Reading and UI roles (`caption`, `label`, `ui`, `code`, `body`, `docs_body`) scale
+    /// linearly so 150%–300% Dynamic Type meets WCAG 1.4.4 / 1.4.10 honestly. Display and title
+    /// roles taper gently while preserving strict hierarchy order across the entire `[0.5, 3.5]`
+    /// range (`caption < label < ui < body < docs_body < title < heading < display_sm < display_md
+    /// < display_lg`). Pure `const fn`, strictly 0 heap allocations.
+    #[inline]
+    pub const fn scaled(scale: f32) -> Self {
+        let s = TextScale::sanitize(scale);
+        let d = Self::DEFAULT;
+        let caption = d.caption.size * s;
+        let label = d.label.size * s;
+        let ui = d.ui.size * s;
+        let body = d.body.size * s;
+        let docs_body = d.docs_body.size * s;
+        let title = tapered_size(d.title.size, s, 0.80, docs_body, 2.0);
+        let heading = tapered_size(d.heading.size, s, 0.60, title, 4.0);
+        let display_sm = tapered_size(d.display_sm.size, s, 0.50, heading, 4.0);
+        let display_md = tapered_size(d.display_md.size, s, 0.40, display_sm, 6.0);
+        let display_lg = tapered_size(d.display_lg.size, s, 0.30, display_md, 8.0);
+        let code = d.code.size * s;
+        Self {
+            caption: d.caption.with_size(caption),
+            label: d.label.with_size(label),
+            ui: d.ui.with_size(ui),
+            body: d.body.with_size(body),
+            docs_body: d.docs_body.with_size(docs_body),
+            title: d.title.with_size(title),
+            heading: d.heading.with_size(heading),
+            display_sm: d.display_sm.with_size(display_sm),
+            display_md: d.display_md.with_size(display_md),
+            display_lg: d.display_lg.with_size(display_lg),
+            code: d.code.with_size(code),
+        }
+    }
 }
 
 /// Spacing rhythm in logical px, scaled by [`UiDensity`].
@@ -175,6 +244,20 @@ impl Spacing {
             UiDensity::Spacious => Self { xs: 6.0, sm: 10.0, md: 16.0, lg: 22.0, xl: 32.0, xxl: 44.0 },
         }
     }
+
+    /// Gently scales spacing rhythm with Dynamic Type (`1.0 + (s - 1.0) * 0.25` above `1.0×`).
+    #[inline]
+    pub const fn scaled(self, scale: f32) -> Self {
+        let factor = gentle_scale_factor(scale);
+        Self {
+            xs: self.xs * factor,
+            sm: self.sm * factor,
+            md: self.md * factor,
+            lg: self.lg * factor,
+            xl: self.xl * factor,
+            xxl: self.xxl * factor,
+        }
+    }
 }
 
 /// Corner radii in logical px (concentric: nested radius = outer − padding).
@@ -189,6 +272,19 @@ pub struct Radius {
 
 impl Radius {
     pub const DEFAULT: Self = Self { sm: 4.0, md: 6.0, lg: 10.0, xl: 14.0, full: 999.0 };
+
+    /// Gently scales corner radii with Dynamic Type while preserving `full` pill radii.
+    #[inline]
+    pub const fn scaled(self, scale: f32) -> Self {
+        let factor = gentle_scale_factor(scale);
+        Self {
+            sm: self.sm * factor,
+            md: self.md * factor,
+            lg: self.lg * factor,
+            xl: self.xl * factor,
+            full: self.full,
+        }
+    }
 }
 
 /// Typed shadow per elevation tier. Dark and high-contrast modes keep in-flow tiers flat and

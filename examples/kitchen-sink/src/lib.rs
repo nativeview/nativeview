@@ -9,6 +9,7 @@
 mod i18n_copy;
 mod sections;
 mod shell;
+mod sidebar;
 pub mod state;
 
 /// The Kitchen Sink's web table plugins (`nve-web-html` + canvas), shared by every web host and
@@ -46,8 +47,8 @@ pub use sections::desktop_menu_card::{KS_MENU_INCREMENT, KS_MENU_RESET};
 pub use shell::KitchenSinkApp;
 pub use state::{
     decode_kitchen_sink_state, encode_kitchen_sink_state, DensityPreset, GallerySection,
-    KitchenSinkState, LocalePreset, SharedKitchenSinkStore, SpringPreset, ThemeMode,
-    KITCHEN_SINK_STATE_MAGIC, KITCHEN_SINK_STATE_VERSION,
+    KitchenSinkState, LocalePreset, SharedKitchenSinkStore, SpringPreset, TextScalePreset,
+    ThemeMode, KITCHEN_SINK_STATE_MAGIC, KITCHEN_SINK_STATE_VERSION,
 };
 
 /// Creates a standalone `DioxusSurface` rendering `KitchenSinkApp` with default state.
@@ -145,9 +146,11 @@ impl KitchenSinkModule {
             return false;
         };
         if let Ok(mut guard) = self.store.lock() {
-            // Host environment (OS appearance + desktop menu caps) is live runtime state, not snapshot state.
+            // Host environment (OS appearance, interactive text scale override, and desktop menu
+            // caps) is live runtime state, not snapshot state.
             *guard = KitchenSinkState {
                 os: guard.os,
+                text_scale_override: guard.text_scale_override,
                 desktop_menu_caps: guard.desktop_menu_caps,
                 desktop_menu_installed: guard.desktop_menu_installed,
                 desktop_tray_active: guard.desktop_tray_active,
@@ -194,8 +197,19 @@ impl KitchenSinkModule {
         })
     }
 
-    /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` and syncs the initial OS theme & desktop-menu
-    /// capabilities, returning `true` when visible Kitchen Sink state changed.
+    /// Applies an incoming host [`ThemeSnapshot`] (both OS appearance polarity and Dynamic Type
+    /// `TextScale`) in place without rebuilding the surface. Returns `true` when either changed.
+    pub fn apply_os_theme(&mut self, theme: ThemeSnapshot) -> bool {
+        let appearance_changed = self.set_os_appearance(Appearance {
+            scheme: theme.color_scheme.unwrap_or(ColorScheme::Dark),
+            contrast: theme.contrast,
+        });
+        let scale_changed = self.surface.set_text_scale(theme.font_scale());
+        appearance_changed || scale_changed
+    }
+
+    /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` and syncs the initial OS theme, Dynamic Type
+    /// scale, and desktop-menu capabilities, returning `true` when visible Kitchen Sink state changed.
     pub fn bind_direct_host_sync(&mut self, env: Option<NveDirectHostEnv>) -> bool {
         if let Ok(mut guard) = self.direct_env.lock() {
             *guard = env;
@@ -208,11 +222,7 @@ impl KitchenSinkModule {
             if let Some(client) = sys_client
                 && let Ok(raw) = client.get_theme()
             {
-                let theme = ThemeSnapshot::from(raw);
-                changed |= self.set_os_appearance(Appearance {
-                    scheme: theme.color_scheme.unwrap_or(ColorScheme::Dark),
-                    contrast: theme.contrast,
-                });
+                changed |= self.apply_os_theme(ThemeSnapshot::from(raw));
             }
             // SAFETY: `env` was supplied by the live host and remains valid for this sync query.
             unsafe { DirectDesktopMenuClient::from_env(env, Arc::new(LocalAsyncTable::new())) }
@@ -307,11 +317,7 @@ impl NveApp for KitchenSinkModule {
             && event_id == EVENT_THEME_CHANGED
             && let Ok(ev) = decode_system_env_theme_changed(payload)
         {
-            let theme = ThemeSnapshot::from(ev.snapshot);
-            return self.set_os_appearance(Appearance {
-                scheme: theme.color_scheme.unwrap_or(ColorScheme::Dark),
-                contrast: theme.contrast,
-            });
+            return self.apply_os_theme(ThemeSnapshot::from(ev.snapshot));
         }
         if service_id == NVE_MOD_DESKTOP_MENU_SERVICE_ID
             && let Some(ev) = DesktopMenuEvent::read_direct(event_id, payload)

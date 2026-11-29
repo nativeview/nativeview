@@ -45,7 +45,8 @@ pub const NVE_BASE_RESET_CSS: &str = concat!(
     // The surface root fills its host: a flex host container (the web shell's `#app`) grows it
     // to the full viewport, like native surfaces, instead of ending where the content does.
     ":where(.nve-r){display:flex;flex-direction:column;flex:1 1 auto;width:100%;min-width:0}",
-    ":where(span.nve){display:inline;color:inherit;font-size:inherit;font-weight:inherit;text-align:inherit}",
+    ":where(span.nve){display:inline;color:inherit;font-size:inherit;font-weight:inherit;text-align:inherit;max-width:100%}",
+    ":where(.nve-sx>span.nve){max-width:none}",
     ":where(.nve-p){display:block}",
     ":where(.nve-i){display:inline}",
     ":where(.nve:is(b,strong,i,em,u,s,code,small,sup,sub,kbd,span)){display:inline}",

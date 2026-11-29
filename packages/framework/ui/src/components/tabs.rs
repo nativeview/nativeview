@@ -136,11 +136,12 @@ pub fn TabList(
         .map(|c| c.orientation)
         .unwrap_or(Orientation::Horizontal);
 
-    let list_style = TypedStyle::new()
+    let mut list_style = TypedStyle::new()
         .flex_direction(match orientation {
             Orientation::Horizontal => FlexDirection::Row,
             Orientation::Vertical => FlexDirection::Column,
         })
+        .min_width_px(0.0)
         .gap(theme.spacing.xs)
         .padding(theme.spacing.xs)
         .surface(TypedSurfaceStyle {
@@ -150,8 +151,11 @@ pub fn TabList(
             border_radius: theme.radius.md,
             opacity: 1.0,
             box_shadow: None,
-        })
-        .merge_opt(nve_style.as_ref());
+        });
+    if orientation == Orientation::Horizontal {
+        list_style = list_style.flex_wrap(FlexWrap::Wrap).width_pct(100.0);
+    }
+    let list_style = list_style.merge_opt(nve_style.as_ref());
 
     rsx! {
         view {
@@ -199,6 +203,8 @@ pub fn TabTrigger(
 
     let trigger_style = with_pressable_states(
         TypedStyle::new()
+            .min_width_px(0.0)
+            .min_height_px(theme.scaled_control_px(34.0))
             .padding_xy(theme.spacing.md, theme.spacing.sm)
             .justify_content(FlexJustify::Center)
             .align_items(FlexAlign::Center)
@@ -216,13 +222,17 @@ pub fn TabTrigger(
     )
     .merge_opt(nve_style.as_ref());
 
-    let text_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: fg,
-        font_size: theme.typography.ui.size,
-        font_weight: if is_selected { 600 } else { 500 },
-        text_align: TextAlign::Center,
-        opacity: 1.0,
-    });
+    let text_style = TypedStyle::new()
+        .flex_shrink(1.0)
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.ui.line_height)
+        .text_style(TypedTextStyle {
+            color: fg,
+            font_size: theme.typography.ui.size,
+            font_weight: if is_selected { 600 } else { 500 },
+            text_align: TextAlign::Center,
+            opacity: 1.0,
+        });
 
     let aria_selected = if is_selected { "true" } else { "false" };
     let tab_index = if is_selected && !disabled { 0 } else { -1 };
@@ -295,6 +305,8 @@ pub fn TabPanel(
 
     let panel_style = TypedStyle::new()
         .flex_col()
+        .width_pct(100.0)
+        .min_width_px(0.0)
         .padding(theme.spacing.md)
         .gap(theme.spacing.sm)
         .surface(TypedSurfaceStyle {

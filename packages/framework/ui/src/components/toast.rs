@@ -287,23 +287,38 @@ pub fn ToastViewport(#[props(default)] test_id: Option<String>) -> Element {
         .gap(theme.spacing.sm)
         .z_index(Layer::Toast.z());
 
-    let body_col_style = TypedStyle::new().flex_col().gap(2.0);
-    let title_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.primary,
-        font_size: theme.typography.ui.size,
-        font_weight: 600,
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
-    let desc_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.secondary,
-        font_size: theme.typography.caption.size,
-        font_weight: 400,
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
+    let body_col_style = TypedStyle::new()
+        .flex_col()
+        .flex_grow(1.0)
+        .flex_shrink(1.0)
+        .min_width_px(0.0)
+        .gap(2.0);
+    let title_style = TypedStyle::new()
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.ui.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.ui.size,
+            font_weight: 600,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
+    let desc_style = TypedStyle::new()
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.caption.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.secondary,
+            font_size: theme.typography.caption.size,
+            font_weight: 400,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
     let dismiss_style = with_pressable_states(
         TypedStyle::new()
+            .flex_shrink(0.0)
+            .min_height_px(theme.scaled_control_px(28.0))
+            .justify_content(FlexJustify::Center)
+            .align_items(FlexAlign::Center)
             .padding_xy(theme.spacing.sm, theme.spacing.xs)
             .surface(TypedSurfaceStyle {
                 background: theme.surface.subtle,
@@ -317,24 +332,36 @@ pub fn ToastViewport(#[props(default)] test_id: Option<String>) -> Element {
         theme.surface.subtle,
         false,
     );
-    let dismiss_text_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.primary,
-        font_size: theme.typography.caption.size,
-        font_weight: 600,
-        text_align: TextAlign::Center,
-        opacity: 1.0,
-    });
+    let dismiss_text_style = TypedStyle::new()
+        .line_height_ratio(theme.typography.caption.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.caption.size,
+            font_weight: 600,
+            text_align: TextAlign::Center,
+            opacity: 1.0,
+        });
 
+    let stack_toast = theme.text_scale >= 1.5;
     let mut rendered = Vec::with_capacity(items.len());
     for item in items {
         let accent = toast_tone(&theme, item.variant).text;
 
-        let card_style = TypedStyle::new()
-            .flex_row()
-            .justify_content(FlexJustify::SpaceBetween)
-            .align_items(FlexAlign::Center)
+        let card_base = if stack_toast {
+            TypedStyle::new()
+                .flex_col()
+                .align_items(FlexAlign::Stretch)
+        } else {
+            TypedStyle::new()
+                .flex_row()
+                .flex_wrap(FlexWrap::Wrap)
+                .justify_content(FlexJustify::SpaceBetween)
+                .align_items(FlexAlign::Center)
+        };
+        let card_style = card_base
+            .min_width_px(0.0)
             .padding(theme.spacing.md)
-            .gap(theme.spacing.md)
+            .gap(theme.spacing.sm)
             .surface(TypedSurfaceStyle {
                 background: theme.surface.overlay,
                 border_width: 2.0,

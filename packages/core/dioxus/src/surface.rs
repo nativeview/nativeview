@@ -16,7 +16,8 @@ use nve_store::{ChangeSet, NodeId, NodeStore};
 use crate::hot_patch::PendingHotPatchQueue;
 use crate::signal_archive::{HydrationReport, SignalArchiveError, SignalRegistry};
 use crate::traits::{
-    provide_root_trait_store, KeyboardInsets, ReactiveTraitStore, SafeAreaInsets, TraitStore,
+    provide_root_trait_store, KeyboardInsets, ReactiveTraitStore, SafeAreaInsets, TextScale,
+    TraitStore,
 };
 use crate::writer::NveMutationWriter;
 
@@ -147,14 +148,26 @@ impl DioxusSurface {
         (dispatch.any_trait_changed, dispatch.has_other_records)
     }
 
-    /// Copies live host window insets (`KeyboardInsets`, `SafeAreaInsets`) from `prev` onto this
-    /// surface when an `NveApp` rebuilds its `DioxusSurface` (e.g. on route/prop changes or state
-    /// restoration).
+    /// Updates the root [`TextScale`] trait inside `ScopeId::ROOT` (sanitized to `[0.5, 3.5]`),
+    /// notifying only `TextScale` subscribers (including `use_theme()`) with zero heap allocations
+    /// and without marking `ScopeId::APP` dirty. Returns `true` when the sanitized scale changed.
+    pub fn set_text_scale(&mut self, scale: f32) -> bool {
+        let traits = &self.traits;
+        let sanitized = TextScale::sanitize(scale);
+        self.vdom
+            .in_scope(ScopeId::ROOT, || traits.set::<TextScale>(sanitized))
+    }
+
+    /// Copies live host window traits (`KeyboardInsets`, `SafeAreaInsets`, `TextScale`) from
+    /// `prev` onto this surface when an `NveApp` rebuilds its `DioxusSurface` (e.g. on route/prop
+    /// changes or state restoration).
     pub fn inherit_window_insets_from(&self, prev: &Self) {
         self.traits
             .set::<KeyboardInsets>(prev.traits.peek::<KeyboardInsets>());
         self.traits
             .set::<SafeAreaInsets>(prev.traits.peek::<SafeAreaInsets>());
+        self.traits
+            .set::<TextScale>(prev.traits.peek::<TextScale>());
     }
 
     /// Polls Dioxus's internal async task/effect scheduler (`VirtualDom::wait_for_work`) once

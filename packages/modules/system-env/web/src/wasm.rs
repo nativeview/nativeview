@@ -38,6 +38,93 @@ export function nve_web_sysenv_dpr() {
   return Number.isFinite(d) && d > 0 ? d : 1.0;
 }
 
+const FONT_PROBE_BASE_CSS =
+  'all:initial;position:fixed;visibility:hidden;pointer-events:none;left:-9999px;top:0;overflow:hidden;height:1px;width:1em;';
+
+function supportsAppleBodyFont() {
+  try {
+    return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('font', '-apple-system-body');
+  } catch (_) {
+    return false;
+  }
+}
+
+function appleBodyBasePx() {
+  try {
+    if (typeof navigator !== 'undefined') {
+      const ua = navigator.userAgent || '';
+      const isIos = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints) > 1);
+      return isIos ? 17.0 : 13.0;
+    }
+  } catch (_) {}
+  return 17.0;
+}
+
+function createFontProbe(extraCss) {
+  if (typeof document === 'undefined') return null;
+  const parent = document.body || document.documentElement;
+  if (!parent) return null;
+  const el = document.createElement('div');
+  el.setAttribute('aria-hidden', 'true');
+  el.style.cssText = FONT_PROBE_BASE_CSS + extraCss;
+  parent.appendChild(el);
+  return el;
+}
+
+function measureProbeFontPx(el) {
+  if (!el || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return 0;
+  const px = parseFloat(window.getComputedStyle(el).fontSize);
+  return Number.isFinite(px) && px > 0 ? px : 0;
+}
+
+function computeFontScaleFromProbes(medProbe, appleProbe) {
+  let scale = 1.0;
+  const medPx = measureProbeFontPx(medProbe);
+  if (medPx > 0) {
+    scale = medPx / 16.0;
+  }
+  if (appleProbe) {
+    const applePx = measureProbeFontPx(appleProbe);
+    if (applePx > 0) {
+      const appleScale = applePx / appleBodyBasePx();
+      if (Math.abs(appleScale - 1.0) > 0.01 && Math.abs(scale - 1.0) <= 0.01) {
+        scale = appleScale;
+      } else if (appleScale > scale) {
+        scale = appleScale;
+      }
+    }
+  }
+  if (!Number.isFinite(scale) || scale <= 0) return 1.0;
+  return Math.min(3.5, Math.max(0.5, scale));
+}
+
+function clampFontScaleX1000(scale) {
+  if (!Number.isFinite(scale) || scale <= 0) return 1000;
+  return Math.round(Math.min(3.5, Math.max(0.5, scale)) * 1000);
+}
+
+export function nve_web_sysenv_font_scale() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return 1.0;
+  try {
+    for (const entry of watchers.values()) {
+      if (!entry.disposed && entry.fontProbe && entry.fontProbe.isConnected) {
+        return computeFontScaleFromProbes(entry.fontProbe, entry.appleFontProbe);
+      }
+    }
+    const medProbe = createFontProbe('font-size:medium;');
+    if (!medProbe) return 1.0;
+    const appleProbe = supportsAppleBodyFont() ? createFontProbe('font:-apple-system-body;') : null;
+    try {
+      return computeFontScaleFromProbes(medProbe, appleProbe);
+    } finally {
+      if (medProbe.parentNode) medProbe.parentNode.removeChild(medProbe);
+      if (appleProbe && appleProbe.parentNode) appleProbe.parentNode.removeChild(appleProbe);
+    }
+  } catch (_) {
+    return 1.0;
+  }
+}
+
 export function nve_web_sysenv_lang() {
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.language === 'string' && navigator.language) {
@@ -74,6 +161,10 @@ export function nve_web_sysenv_watch(id, onTheme, onLocale) {
     mqls: [],
     dprMql: null,
     lastDpr: nve_web_sysenv_dpr(),
+    fontProbe: null,
+    appleFontProbe: null,
+    fontRo: null,
+    lastFontScaleX1000: 1000,
     onThemeHandler: null,
     onDprMqlChange: null,
     onResize: null,
@@ -140,6 +231,28 @@ export function nve_web_sysenv_watch(id, onTheme, onLocale) {
     window.addEventListener('resize', onResize);
     window.addEventListener('languagechange', onLang);
   }
+  try {
+    const medProbe = createFontProbe('font-size:medium;');
+    const appleProbe = supportsAppleBodyFont() ? createFontProbe('font:-apple-system-body;') : null;
+    if (medProbe) {
+      entry.fontProbe = medProbe;
+      entry.appleFontProbe = appleProbe;
+      entry.lastFontScaleX1000 = clampFontScaleX1000(computeFontScaleFromProbes(medProbe, appleProbe));
+      if (typeof ResizeObserver === 'function') {
+        const ro = new ResizeObserver(() => {
+          if (entry.disposed) return;
+          const nextX1000 = clampFontScaleX1000(computeFontScaleFromProbes(entry.fontProbe, entry.appleFontProbe));
+          if (nextX1000 !== entry.lastFontScaleX1000) {
+            entry.lastFontScaleX1000 = nextX1000;
+            onThemeHandler();
+          }
+        });
+        ro.observe(medProbe);
+        if (appleProbe) ro.observe(appleProbe);
+        entry.fontRo = ro;
+      }
+    }
+  } catch (_) {}
   watchers.set(id, entry);
 }
 
@@ -148,6 +261,18 @@ export function nve_web_sysenv_unwatch(id) {
   if (!entry) return;
   entry.disposed = true;
   watchers.delete(id);
+  if (entry.fontRo) {
+    try { entry.fontRo.disconnect(); } catch (_) {}
+    entry.fontRo = null;
+  }
+  if (entry.fontProbe) {
+    try { if (entry.fontProbe.parentNode) entry.fontProbe.parentNode.removeChild(entry.fontProbe); } catch (_) {}
+    entry.fontProbe = null;
+  }
+  if (entry.appleFontProbe) {
+    try { if (entry.appleFontProbe.parentNode) entry.appleFontProbe.parentNode.removeChild(entry.appleFontProbe); } catch (_) {}
+    entry.appleFontProbe = null;
+  }
   for (let i = 0; i < entry.mqls.length; i++) {
     try { entry.mqls[i].removeEventListener('change', entry.onThemeHandler); } catch (_) {}
   }
@@ -185,6 +310,7 @@ export function nve_web_sysenv_schedule_reap(cb) {
 extern "C" {
     fn nve_web_sysenv_media_flags() -> u32;
     fn nve_web_sysenv_dpr() -> f32;
+    fn nve_web_sysenv_font_scale() -> f32;
     fn nve_web_sysenv_lang() -> String;
     fn nve_web_sysenv_tz() -> String;
     fn nve_web_sysenv_hour24() -> bool;
@@ -236,6 +362,10 @@ pub(crate) fn query_media_flags() -> u32 {
 
 pub(crate) fn query_dpr() -> f32 {
     nve_web_sysenv_dpr()
+}
+
+pub(crate) fn query_font_scale() -> f32 {
+    nve_web_sysenv_font_scale()
 }
 
 pub(crate) fn query_language() -> String {

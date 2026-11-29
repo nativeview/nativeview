@@ -23,8 +23,8 @@ pub use nve_system_env::{
     LocaleSnapshot, SystemEnvEvent, ThemeSnapshot, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
 };
 use nve_system_env::{
-    emit_system_env_locale_changed, emit_system_env_theme_changed, parse_locale_tag,
-    RawThemeSnapshot, SystemEnvBackend,
+    clamp_font_scale_x1000, emit_system_env_locale_changed, emit_system_env_theme_changed,
+    parse_locale_tag, RawThemeSnapshot, SystemEnvBackend,
 };
 
 static NEXT_WATCHER_ID: AtomicU64 = AtomicU64::new(1);
@@ -39,8 +39,8 @@ pub struct SystemEnvSlabCounts {
     pub js_watchers: usize,
 }
 
-/// Pure zero-allocation builder constructing a [`ThemeSnapshot`] from browser media-query flags
-/// and `window.devicePixelRatio`.
+/// Pure zero-allocation builder constructing a [`ThemeSnapshot`] from browser media-query flags,
+/// `window.devicePixelRatio`, and probed browser font-size multiplier (`1.0` = 16px default).
 #[inline]
 pub fn theme_from_media_flags(
     dark: bool,
@@ -48,6 +48,7 @@ pub fn theme_from_media_flags(
     reduced_motion: bool,
     reduced_transparency: bool,
     device_pixel_ratio: f32,
+    font_scale: f32,
 ) -> ThemeSnapshot {
     let scale_x100 = if device_pixel_ratio.is_finite() && device_pixel_ratio > 0.0 {
         (device_pixel_ratio * 100.0)
@@ -70,7 +71,7 @@ pub fn theme_from_media_flags(
         reduced_motion,
         reduced_transparency,
         accent_rgba: 0x007A_FFFF,
-        font_scale_x1000: 1000,
+        font_scale_x1000: clamp_font_scale_x1000(f64::from(font_scale)),
         scale_factor_x100: scale_x100,
     }
 }
@@ -269,12 +270,14 @@ pub(crate) fn query_live_theme() -> ThemeSnapshot {
     {
         let flags = wasm_impl::query_media_flags();
         let dpr = wasm_impl::query_dpr();
+        let font_scale = wasm_impl::query_font_scale();
         theme_from_media_flags(
             (flags & 1) != 0,
             (flags & 2) != 0,
             (flags & 4) != 0,
             (flags & 8) != 0,
             dpr,
+            font_scale,
         )
     }
     #[cfg(not(target_arch = "wasm32"))]

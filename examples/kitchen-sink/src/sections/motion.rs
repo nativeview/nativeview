@@ -89,6 +89,11 @@ pub fn MotionSection(handle: AppHandle) -> Element {
     let text_muted = theme.text.tertiary;
     let surface_subtle = theme.surface.subtle;
     let border = theme.border.default;
+    let scale = theme.text_scale;
+    let ui_sz = theme.typography.ui.size;
+    let ui_lh = theme.typography.ui.line_height;
+    let title_sz = theme.typography.title.size;
+    let title_lh = theme.typography.title.line_height;
 
     let (t80, t200, t500) = sample_spring_curve(snap.spring_preset, snap.reduced_motion);
     let spec = snap.spring_preset.spec();
@@ -165,11 +170,11 @@ pub fn MotionSection(handle: AppHandle) -> Element {
             }
 
             view {
-                nve_style: responsive_two_col(),
+                nve_style: responsive_two_col(scale),
 
                 // SpringSpec & TransitionSpec Card
                 view {
-                    nve_style: responsive_two_col_cell(),
+                    nve_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-motion-card".to_owned()),
                         variant: CardVariant::Outlined,
@@ -183,7 +188,7 @@ pub fn MotionSection(handle: AppHandle) -> Element {
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .gap(6.0),
                             text {
-                                nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                                nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                                 "{copy(\"SpringSpec & TransitionSpec\", pseudo)}"
                             }
                             Badge {
@@ -214,7 +219,7 @@ pub fn MotionSection(handle: AppHandle) -> Element {
 
                         text {
                             test_id: "ks-spring-metrics",
-                            nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
+                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                             "k={spec.stiffness:.0}, c={spec.damping:.0}, m={spec.mass:.1} · 80ms={t80:.1}% · 200ms={t200:.1}% · 500ms={t500:.1}%"
                         }
 
@@ -233,7 +238,7 @@ pub fn MotionSection(handle: AppHandle) -> Element {
                                     |tx, node, specs| write_transitions(tx, node, specs),
                                 ),
                                 text {
-                                    nve_style: TypedStyle::new().font_size(12.0).font_weight(700).color(text_primary),
+                                    nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary),
                                     if snap.motion_toggled { "Expanded Target State" } else { "Compact Rest State" }
                                 }
                             }
@@ -253,7 +258,7 @@ pub fn MotionSection(handle: AppHandle) -> Element {
 
                 // NVE_DRAW1 Canvas Card
                 view {
-                    nve_style: responsive_two_col_cell(),
+                    nve_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-canvas-card".to_owned()),
                         variant: CardVariant::Outlined,
@@ -267,7 +272,7 @@ pub fn MotionSection(handle: AppHandle) -> Element {
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .gap(6.0),
                             text {
-                                nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                                nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                                 "{copy(\"Canvas (DrawList)\", pseudo)}"
                             }
                             Badge {
@@ -321,7 +326,7 @@ pub fn MotionSection(handle: AppHandle) -> Element {
                         .justify_content(FlexJustify::SpaceBetween)
                         .gap(8.0),
                     text {
-                        nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                        nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                         "{copy(\"UiErrorBoundary Subtree Isolation\", pseudo)}"
                     }
                     Badge {
@@ -330,7 +335,7 @@ pub fn MotionSection(handle: AppHandle) -> Element {
                     }
                 }
                 text {
-                    nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
+                    nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                     "Triggering a render error inside the isolated subtree catches the UiErrorReport with source location while keeping the rest of the gallery live."
                 }
 
@@ -369,10 +374,13 @@ fn IsolatedWidgetSubtree(mut armed_error: Signal<bool>) -> Element {
                 .bg(theme.surface.subtle)
                 .border(1.0, theme.border.default),
             view {
-                nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0),
+                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(8.0).min_width_px(0.0),
                 Badge { label: "Healthy".to_owned(), variant: BadgeVariant::Success }
                 text {
-                    nve_style: TypedStyle::new().font_size(13.0).color(theme.text.primary),
+                    nve_style: TypedStyle::new()
+                        .font_size(theme.typography.ui.size)
+                        .line_height_ratio(theme.typography.ui.line_height)
+                        .color(theme.text.primary),
                     "Protected subtree is mounted and operational."
                 }
             }
@@ -419,17 +427,27 @@ fn ErrorFallbackCard(
                     .gap(8.0),
                 Badge { label: "Subtree Error Caught".to_owned(), variant: BadgeVariant::Danger }
                 text {
-                    nve_style: TypedStyle::new().font_size(13.0).font_weight(700).color(danger),
+                    nve_style: TypedStyle::new()
+                        .font_size(theme.typography.ui.size)
+                        .line_height_ratio(theme.typography.ui.line_height)
+                        .font_weight(700)
+                        .color(danger),
                     "{report_msg}"
                 }
             }
             text {
                 test_id: "ks-error-source-location",
-                nve_style: TypedStyle::new().font_size(12.0).color(theme.text.tertiary),
+                nve_style: TypedStyle::new()
+                    .font_size(theme.typography.caption.size)
+                    .line_height_ratio(theme.typography.caption.line_height)
+                    .color(theme.text.tertiary),
                 "Origin: {loc_text} (previous resets: {reset_count})"
             }
             text {
-                nve_style: TypedStyle::new().font_size(12.0).color(theme.text.primary),
+                nve_style: TypedStyle::new()
+                    .font_size(theme.typography.ui.size)
+                    .line_height_ratio(theme.typography.ui.line_height)
+                    .color(theme.text.primary),
                 "Sibling controls and the rest of Kitchen Sink remain completely unaffected."
             }
             view {

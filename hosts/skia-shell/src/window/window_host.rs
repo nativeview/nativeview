@@ -355,7 +355,8 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
 
         let initial_theme = window
             .theme()
-            .map(|t| self.host_services.update_theme_from_winit(t, scale));
+            .map(|t| self.host_services.update_theme_from_winit(t, scale))
+            .unwrap_or_else(|| self.host_services.current_theme());
         let window_id = window.id();
         let store_gen = session.store_generation();
         let mut sw = SurfaceWindow {
@@ -374,10 +375,9 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             a11y_bridge: nve_accessibility::AccessKitTreeBridge::new(),
             a11y_synced_store_gen: store_gen,
         };
-        if let Some(theme) = initial_theme
-            && sw
-                .session
-                .dispatch_host_event(&SkiaHostEvent::ThemeChanged(theme))
+        if sw
+            .session
+            .dispatch_host_event(&SkiaHostEvent::ThemeChanged(initial_theme))
         {
             let _ = sw.session.render_and_rasterize();
         }

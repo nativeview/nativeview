@@ -187,6 +187,8 @@ pub fn Dialog(
 
     let trigger_style = with_pressable_states(
         TypedStyle::new()
+            .min_width_px(0.0)
+            .min_height_px(theme.scaled_control_px(36.0))
             .padding_xy(theme.spacing.md, theme.spacing.sm)
             .justify_content(FlexJustify::Center)
             .align_items(FlexAlign::Center)
@@ -202,17 +204,21 @@ pub fn Dialog(
         theme.surface.base,
         false,
     );
-    let trigger_text_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.primary,
-        font_size: theme.typography.body.size,
-        font_weight: 500,
-        text_align: TextAlign::Center,
-        opacity: 1.0,
-    });
+    let trigger_text_style = TypedStyle::new()
+        .flex_shrink(1.0)
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.body.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.body.size,
+            font_weight: 500,
+            text_align: TextAlign::Center,
+            opacity: 1.0,
+        });
 
     let panel_style = TypedStyle::new()
         .flex_col()
-        .min_width_px(300.0)
+        .min_width_px(260.0)
         .max_width_px(520.0)
         .padding(theme.spacing.xl)
         .gap(theme.spacing.md)
@@ -227,21 +233,27 @@ pub fn Dialog(
         })
         .merge_opt(nve_style.as_ref());
 
-    let title_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.primary,
-        font_size: theme.typography.title.size,
-        font_weight: 700,
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
+    let title_style = TypedStyle::new()
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.title.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.title.size,
+            font_weight: 700,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
 
-    let desc_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.secondary,
-        font_size: theme.typography.ui.size,
-        font_weight: 400,
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
+    let desc_style = TypedStyle::new()
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.ui.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.secondary,
+            font_size: theme.typography.ui.size,
+            font_weight: 400,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
 
     let dismiss = move || -> bool {
         if !latch.is_open() {
@@ -444,6 +456,8 @@ pub fn Popover(
 
     let trigger_style = with_pressable_states(
         TypedStyle::new()
+            .min_width_px(0.0)
+            .min_height_px(theme.scaled_control_px(36.0))
             .padding_xy(theme.spacing.md, theme.spacing.sm)
             .justify_content(FlexJustify::Center)
             .align_items(FlexAlign::Center)
@@ -460,13 +474,17 @@ pub fn Popover(
         false,
     );
 
-    let trigger_text_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.primary,
-        font_size: theme.typography.body.size,
-        font_weight: 500,
-        text_align: TextAlign::Center,
-        opacity: 1.0,
-    });
+    let trigger_text_style = TypedStyle::new()
+        .flex_shrink(1.0)
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.body.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.body.size,
+            font_weight: 500,
+            text_align: TextAlign::Center,
+            opacity: 1.0,
+        });
 
     let mut panel_style = TypedStyle::new()
         .flex_col()

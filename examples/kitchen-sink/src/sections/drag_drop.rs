@@ -23,6 +23,12 @@ pub fn DragDropShowcase(pseudo: bool) -> Element {
     let text_muted = theme.text.tertiary;
     let border = theme.border.default;
     let accent = theme.status.accent.text;
+    let cap_sz = theme.typography.caption.size;
+    let cap_lh = theme.typography.caption.line_height;
+    let ui_sz = theme.typography.ui.size;
+    let ui_lh = theme.typography.ui.line_height;
+    let title_sz = theme.typography.title.size;
+    let title_lh = theme.typography.title.line_height;
 
     let current_order = order.read().clone();
     let order_label = current_order.join(", ");
@@ -47,11 +53,11 @@ pub fn DragDropShowcase(pseudo: bool) -> Element {
                     .justify_content(FlexJustify::SpaceBetween)
                     .gap(8.0),
                 text {
-                    nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                    nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                     "{copy(\"Drag & Drop (Internal Reorder + OS Files)\", pseudo)}"
                 }
                 view {
-                    nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0),
+                    nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(6.0),
                     Badge {
                         label: format!("Order: {order_label}"),
                         variant: BadgeVariant::Neutral,
@@ -121,11 +127,11 @@ pub fn DragDropShowcase(pseudo: bool) -> Element {
                                         .border(1.0, border)
                                         .gap(2.0),
                                     text {
-                                        nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(text_primary),
+                                        nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(text_primary),
                                         "{drag_name}"
                                     }
                                     text {
-                                        nve_style: TypedStyle::new().font_size(11.0).color(text_muted),
+                                        nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted),
                                         "Drag to reorder"
                                     }
                                 }
@@ -184,17 +190,17 @@ pub fn DragDropShowcase(pseudo: bool) -> Element {
                 },
                 text {
                     test_id: "ks-file-drop-child-label",
-                    nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(accent),
+                    nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(accent),
                     "{copy(\"Drop OS Files or Draggable Cards Here\", pseudo)}"
                 }
                 text {
                     test_id: "ks-drop-status",
-                    nve_style: TypedStyle::new().font_size(12.0).color(text_primary),
+                    nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_primary),
                     "{summary_text}"
                 }
                 text {
                     test_id: "ks-drag-meta",
-                    nve_style: TypedStyle::new().font_size(11.0).color(text_muted),
+                    nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted),
                     "order=[{order_label}] kind={kind_text} leaves={leaves} handles=[{handles_text}]"
                 }
             }

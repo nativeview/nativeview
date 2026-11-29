@@ -428,5 +428,29 @@ pub struct HasHardwareKeyboard;
 pub struct ReducedMotion;
 /// Whether high-contrast accessibility mode is active (`bool`).
 pub struct HighContrast;
-/// Dynamic typography scale factor (`f32`, default `1.0`).
+/// Dynamic typography scale factor (`f32`, default `1.0`, clamped to `[0.5, 3.5]`).
 pub struct TextScale;
+
+impl TextScale {
+    /// Default unscaled typography multiplier (`100%`).
+    pub const DEFAULT: f32 = 1.0;
+    /// Minimum permitted typography multiplier (`50%`).
+    pub const MIN: f32 = 0.5;
+    /// Maximum permitted typography multiplier (`350%`).
+    pub const MAX: f32 = 3.5;
+
+    /// Sanitizes an arbitrary text-scale factor into `[Self::MIN, Self::MAX]`,
+    /// mapping `NaN`, `±Inf`, and non-positive values (`<= 0.0`) back to `1.0`.
+    #[inline]
+    pub const fn sanitize(scale: f32) -> f32 {
+        if !scale.is_finite() || scale <= 0.0 {
+            Self::DEFAULT
+        } else if scale < Self::MIN {
+            Self::MIN
+        } else if scale > Self::MAX {
+            Self::MAX
+        } else {
+            scale
+        }
+    }
+}

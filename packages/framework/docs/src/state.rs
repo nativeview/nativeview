@@ -112,6 +112,8 @@ pub struct DocsAppState {
     pub active_route: DocsRoute,
     /// Last known host appearance (`nve-system-env`).
     pub appearance: Appearance,
+    /// Last known sanitized host Dynamic Type multiplier (`nve-system-env`).
+    pub text_scale: f32,
     pub viewport: DocsViewport,
     pub mobile_drawer_open: bool,
     pub collapsed_folders: BTreeSet<String>,
@@ -157,6 +159,11 @@ impl DocsAppState {
         viewport: DocsViewport,
     ) -> Self {
         let appearance = system_appearance(&host_services, config.default_dark);
+        let text_scale = host_services
+            .system_env()
+            .and_then(|env| env.get_theme().ok())
+            .map(|snap| snap.font_scale())
+            .unwrap_or(1.0);
         let search_index = Arc::new(site.search_index.clone());
         let search_scratch = Arc::new(Mutex::new(SearchQueryScratch::for_index(&search_index)));
         let mut collapsed_folders = BTreeSet::new();
@@ -186,6 +193,7 @@ impl DocsAppState {
             host_services,
             active_route: resolved_route,
             appearance,
+            text_scale,
             viewport,
             mobile_drawer_open: false,
             collapsed_folders,
@@ -228,9 +236,14 @@ impl DocsAppState {
         self.search_index_source
     }
 
-    /// Resolve the active Docs-brand [`Theme`] from the user mode and the host appearance.
+    /// Resolve the active Docs-brand [`Theme`] from the user mode, host appearance, and text scale.
     pub fn theme(&self) -> Theme {
-        docs_theme_config(self.theme_mode()).resolve(self.appearance)
+        let base = docs_theme_config(self.theme_mode()).resolve(self.appearance);
+        if (self.text_scale - 1.0).abs() > f32::EPSILON {
+            base.with_text_scale(self.text_scale)
+        } else {
+            base
+        }
     }
 
     /// The user's color-scheme preference ([`ThemeMode::System`] follows the OS).

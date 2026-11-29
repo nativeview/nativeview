@@ -30,7 +30,24 @@ use nve_host_services::{
     SLOT_SYSTEM_ENV,
 };
 
-pub use native::{parse_locale_tag, NativeSystemEnv};
+pub use native::{parse_linux_text_scale, parse_locale_tag, NativeSystemEnv};
+
+/// Minimum sanitized `font_scale_x1000` (`0.5×`).
+pub const FONT_SCALE_MIN_X1000: u16 = 500;
+/// Default unscaled `font_scale_x1000` (`1.0×`).
+pub const FONT_SCALE_DEFAULT_X1000: u16 = 1000;
+/// Maximum sanitized `font_scale_x1000` (`3.5×`).
+pub const FONT_SCALE_MAX_X1000: u16 = 3500;
+
+/// Clamps a raw floating-point font-scale multiplier into `[500, 3500]` (`0.5×..=3.5×`),
+/// mapping `NaN`, `±Inf`, and non-positive values (`<= 0.0`) back to `1000` (`1.0×`).
+#[inline]
+pub fn clamp_font_scale_x1000(factor: f64) -> u16 {
+    if !factor.is_finite() || factor <= 0.0 {
+        return FONT_SCALE_DEFAULT_X1000;
+    }
+    (factor.clamp(0.5, 3.5) * 1000.0).round() as u16
+}
 
 pub const METHOD_GET_THEME: u32 = generated::NVE_MOD_SYSTEM_ENV_METHOD_GET_THEME;
 pub const METHOD_GET_LOCALE: u32 = generated::NVE_MOD_SYSTEM_ENV_METHOD_GET_LOCALE;
@@ -143,8 +160,13 @@ impl From<RawThemeSnapshot> for ThemeSnapshot {
 }
 
 impl ThemeSnapshot {
+    /// Returns the sanitized typography scale multiplier in `[0.5, 3.5]` (`0` defaults to `1.0`).
+    #[inline]
     pub fn font_scale(&self) -> f32 {
-        f32::from(self.font_scale_x1000) / 1000.0
+        if self.font_scale_x1000 == 0 {
+            return 1.0;
+        }
+        (f32::from(self.font_scale_x1000) / 1000.0).clamp(0.5, 3.5)
     }
 
     pub fn scale_factor(&self) -> f32 {

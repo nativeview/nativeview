@@ -43,6 +43,11 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
 
     let text_primary = theme.text.primary;
     let text_muted = theme.text.tertiary;
+    let scale = theme.text_scale;
+    let ui_sz = theme.typography.ui.size;
+    let ui_lh = theme.typography.ui.line_height;
+    let title_sz = theme.typography.title.size;
+    let title_lh = theme.typography.title.line_height;
 
     let active_placement = PLACEMENTS[placement_idx() % PLACEMENTS.len()];
     let pos_opts = PositionOptions {
@@ -86,7 +91,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                         .justify_content(FlexJustify::SpaceBetween)
                         .gap(8.0),
                     text {
-                        nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                        nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                         "{copy(\"ToastProvider & ToastViewport\", pseudo)}"
                     }
                     Badge {
@@ -161,21 +166,21 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
 
             // Dialog, Modal & BottomSheet Row
             view {
-                nve_style: responsive_two_col(),
+                nve_style: responsive_two_col(scale),
 
                 view {
-                    nve_style: responsive_two_col_cell(),
+                    nve_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-dialog-modal-card".to_owned()),
                         variant: CardVariant::Outlined,
                         padding: Some(16.0),
                         gap: Some(12.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                            nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                             "{copy(\"Dialog & Modal\", pseudo)}"
                         }
                         text {
-                            nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
+                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                             "Both trap keyboard focus and dismiss via Escape or backdrop click."
                         }
                         view {
@@ -201,7 +206,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                 }
 
                 view {
-                    nve_style: responsive_two_col_cell(),
+                    nve_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-sheet-card".to_owned()),
                         variant: CardVariant::Outlined,
@@ -215,7 +220,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .gap(6.0),
                             text {
-                                nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                                nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                                 "{copy(\"Multi-Detent BottomSheet\", pseudo)}"
                             }
                             Badge {
@@ -283,7 +288,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                 padding: Some(16.0),
                 gap: Some(12.0),
                 text {
-                    nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                    nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                     "{copy(\"Popover (positioning.rs), DropdownMenu & Tooltip\", pseudo)}"
                 }
                 view {
@@ -309,7 +314,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                 }
                 text {
                     test_id: "ks-positioning-readout",
-                    nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
+                    nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                     "Live anchored placement: {active_placement.0} (top-layer CSS Anchor Positioning / Skia overlay with flip & shift)"
                 }
                 Separator {}
@@ -328,11 +333,11 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                         view {
                             nve_style: TypedStyle::new().flex_col().gap(6.0),
                             text {
-                                nve_style: TypedStyle::new().font_size(13.0).font_weight(700).color(text_primary),
+                                nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary),
                                 "Anchored Popover ({active_placement.0})"
                             }
                             text {
-                                nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
+                                nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                                 "Anchored live to the trigger with collision flip & shift."
                             }
                         }
@@ -442,7 +447,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                         .align_items(FlexAlign::FlexStart)
                         .gap(10.0),
                     text {
-                        nve_style: TypedStyle::new().font_size(13.0).color(text_primary),
+                        nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_primary),
                         "Active detent: {sheet_detent_label}"
                     }
                     Button {

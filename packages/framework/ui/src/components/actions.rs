@@ -41,7 +41,7 @@ pub enum BadgeVariant {
     Danger,
 }
 
-fn button_metrics(theme: &Theme, size: ButtonSize) -> (f32, f32, f32, f32) {
+fn button_metrics(theme: &Theme, size: ButtonSize) -> (f32, f32, f32, f32, f32) {
     let pad_scale = match theme.density {
         crate::UiDensity::Comfortable => 1.0,
         crate::UiDensity::Compact => 0.8,
@@ -49,22 +49,25 @@ fn button_metrics(theme: &Theme, size: ButtonSize) -> (f32, f32, f32, f32) {
     };
     match size {
         ButtonSize::Sm => (
-            30.0 * pad_scale,
+            theme.scaled_control_px(30.0 * pad_scale),
             theme.spacing.sm,
             theme.spacing.xs,
             theme.typography.ui.size,
+            theme.typography.ui.line_height,
         ),
         ButtonSize::Md => (
-            38.0 * pad_scale,
+            theme.scaled_control_px(38.0 * pad_scale),
             theme.spacing.lg,
             theme.spacing.sm,
             theme.typography.body.size,
+            theme.typography.body.line_height,
         ),
         ButtonSize::Lg => (
-            46.0 * pad_scale,
+            theme.scaled_control_px(46.0 * pad_scale),
             theme.spacing.xl,
             theme.spacing.md,
             theme.typography.title.size,
+            theme.typography.title.line_height,
         ),
     }
 }
@@ -99,7 +102,7 @@ pub fn Button(
 
     let ControlColors { bg, fg, border_width: bw, border: bc } =
         button_colors(&theme, variant, false, blocked);
-    let (min_h, pad_x, pad_y, font_size) = button_metrics(&theme, size);
+    let (min_h, pad_x, pad_y, font_size, line_height) = button_metrics(&theme, size);
 
     let btn_style = with_pressable_states(
         TypedStyle::new()
@@ -107,6 +110,7 @@ pub fn Button(
             .justify_content(FlexJustify::Center)
             .align_items(FlexAlign::Center)
             .gap(theme.spacing.xs)
+            .min_width_px(0.0)
             .min_height_px(min_h)
             .padding_xy(pad_x, pad_y)
             .surface(TypedSurfaceStyle {
@@ -123,13 +127,17 @@ pub fn Button(
     )
     .merge_opt(nve_style.as_ref());
 
-    let text_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: fg,
-        font_size,
-        font_weight: 600,
-        text_align: TextAlign::Center,
-        opacity: 1.0,
-    });
+    let text_style = TypedStyle::new()
+        .flex_shrink(1.0)
+        .min_width_px(0.0)
+        .line_height_ratio(line_height)
+        .text_style(TypedTextStyle {
+            color: fg,
+            font_size,
+            font_weight: 600,
+            text_align: TextAlign::Center,
+            opacity: 1.0,
+        });
 
     let tab_index = if blocked { -1 } else { 0 };
     let on_press_click = on_press;
@@ -215,21 +223,27 @@ pub fn IconButton(
 
     let ControlColors { bg, fg, border_width: bw, border: bc } =
         button_colors(&theme, variant, false, blocked);
-    let dim = match size {
+    let base_dim = match size {
         ButtonSize::Sm => 28.0,
         ButtonSize::Md => 36.0,
         ButtonSize::Lg => 44.0,
     };
-    let font_size = match size {
-        ButtonSize::Sm => theme.typography.ui.size,
-        ButtonSize::Md => theme.typography.body.size,
-        ButtonSize::Lg => theme.typography.title.size,
+    let type_style = match size {
+        ButtonSize::Sm => theme.typography.ui,
+        ButtonSize::Md => theme.typography.body,
+        ButtonSize::Lg => theme.typography.title,
     };
+    let min_dim = theme
+        .scaled_control_px(base_dim)
+        .max(type_style.line_height_px().ceil() + theme.spacing.xs * 2.0);
 
     let btn_style = with_pressable_states(
         TypedStyle::new()
-            .width_px(dim)
-            .height_px(dim)
+            .width_px(min_dim)
+            .min_width_px(min_dim)
+            .min_height_px(min_dim)
+            .flex_shrink(0.0)
+            .padding_xy(theme.spacing.xs, theme.spacing.xs)
             .justify_content(FlexJustify::Center)
             .align_items(FlexAlign::Center)
             .surface(TypedSurfaceStyle {
@@ -246,13 +260,15 @@ pub fn IconButton(
     )
     .merge_opt(nve_style.as_ref());
 
-    let text_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: fg,
-        font_size,
-        font_weight: 600,
-        text_align: TextAlign::Center,
-        opacity: 1.0,
-    });
+    let text_style = TypedStyle::new()
+        .line_height_ratio(type_style.line_height)
+        .text_style(TypedTextStyle {
+            color: fg,
+            font_size: type_style.size,
+            font_weight: 600,
+            text_align: TextAlign::Center,
+            opacity: 1.0,
+        });
 
     let tab_index = if blocked { -1 } else { 0 };
     let on_press_click = on_press;
@@ -321,6 +337,8 @@ pub fn Badge(
         .flex_row()
         .align_items(FlexAlign::Center)
         .justify_content(FlexJustify::Center)
+        .max_width_pct(100.0)
+        .min_width_px(0.0)
         .padding_xy(theme.spacing.sm, theme.spacing.xs)
         .surface(TypedSurfaceStyle {
             background: bg,
@@ -332,13 +350,17 @@ pub fn Badge(
         })
         .merge_opt(nve_style.as_ref());
 
-    let text_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: fg,
-        font_size: theme.typography.caption.size,
-        font_weight: 600,
-        text_align: TextAlign::Center,
-        opacity: 1.0,
-    });
+    let text_style = TypedStyle::new()
+        .flex_shrink(1.0)
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.caption.line_height)
+        .text_style(TypedTextStyle {
+            color: fg,
+            font_size: theme.typography.caption.size,
+            font_weight: 600,
+            text_align: TextAlign::Center,
+            opacity: 1.0,
+        });
 
     rsx! {
         view {

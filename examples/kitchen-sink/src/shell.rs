@@ -1,8 +1,7 @@
 //! Top-level responsive `KitchenSinkApp` shell: toolbar, search filter, sidebar/mobile nav,
 //! `ThemeProvider`, `FocusScopeProvider`, `ToastProvider`, and synced `KitchenSinkState` store.
 
-use dioxus_core::EventHandler;
-use nve_abi::{ColorRgba, FlexAlign, FlexJustify, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
+use nve_abi::{FlexAlign, FlexJustify, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
 use nve_dioxus::prelude::*;
 use nve_host_services::HostServiceProvider;
 use nve_ui::{
@@ -12,10 +11,11 @@ use nve_ui::{
 
 use crate::i18n_copy::copy;
 use crate::sections;
+use crate::sidebar::SidebarNavItem;
 use crate::state::{
     next_theme_mode, take_or_default_direct_env, take_or_default_host_services,
     take_or_default_store, DensityPreset, GallerySection, KitchenSinkState, LocalePreset,
-    SharedDirectEnv, SharedHostServices, SharedKitchenSinkStore, ThemeMode,
+    SharedDirectEnv, SharedHostServices, SharedKitchenSinkStore, TextScalePreset, ThemeMode,
 };
 
 /// Shared reactive state handle passed to section components so every mutation updates both
@@ -90,15 +90,21 @@ pub fn KitchenSinkApp() -> Element {
 
     let snap = state.read().clone();
     let theme = snap.build_theme();
+    let scale_overrides = snap
+        .text_scale_override
+        .map_or_else(TraitOverrides::new, |p| TraitOverrides::single::<TextScale>(p.scale()));
 
     rsx! {
-        FocusScopeProvider {
-            ThemeProvider {
-                theme: theme,
-                ToastProvider {
-                    max_visible: 5,
-                    render_viewport: true,
-                    KitchenSinkShell { handle }
+        TraitScope {
+            overrides: scale_overrides,
+            FocusScopeProvider {
+                ThemeProvider {
+                    theme: theme,
+                    ToastProvider {
+                        max_visible: 5,
+                        render_viewport: true,
+                        KitchenSinkShell { handle }
+                    }
                 }
             }
         }
@@ -129,27 +135,58 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
             .collect()
     };
 
-    let body_layout_style = TypedStyle::new()
-        .flex_row()
-        .width_pct(100.0)
-        .flex_grow(1.0)
-        .min_height_px(0.0)
-        .at(MediaQuery::max_width(899), RowPatch::new().flex_col());
-
+    let large_text = theme.text_scale >= 1.5;
+    let body_layout_style = if large_text {
+        TypedStyle::new()
+            .flex_row()
+            .width_pct(100.0)
+            .flex_shrink(0.0)
+            .at(MediaQuery::max_width(899), RowPatch::new().flex_col())
+    } else {
+        TypedStyle::new()
+            .flex_row()
+            .width_pct(100.0)
+            .flex_grow(1.0)
+            .min_height_px(0.0)
+            .at(MediaQuery::max_width(899), RowPatch::new().flex_col())
+    };
+    let main_scroll_style = if large_text {
+        TypedStyle::new()
+            .flex_grow(1.0)
+            .flex_shrink(1.0)
+            .flex_basis_pct(0.0)
+            .min_width_px(0.0)
+            .at(
+                MediaQuery::max_width(899),
+                RowPatch::new().flex_basis(Dimension::Auto).flex_grow(0.0),
+            )
+    } else {
+        TypedStyle::new()
+            .flex_grow(1.0)
+            .flex_shrink(1.0)
+            .flex_basis_pct(0.0)
+            .min_width_px(0.0)
+            .min_height_px(0.0)
+    };
     let main_pad_style = TypedStyle::new()
         .width_pct(100.0)
         .max_width_px(1080.0)
         .flex_col()
         .padding(20.0)
         .gap(18.0)
-        .at(
-            MediaQuery::max_width(639),
-            RowPatch::new().padding(12.0).gap(14.0),
-        );
-
-    let search_wrap_style = TypedStyle::new()
-        .width_px(210.0)
-        .at(MediaQuery::max_width(639), RowPatch::new().width_pct(100.0));
+        .at(MediaQuery::max_width(639), RowPatch::new().padding(12.0).gap(14.0));
+    let search_wrap_style = if large_text {
+        TypedStyle::new()
+            .flex_grow(1.0)
+            .flex_basis_px(theme.scaled_control_px(210.0).min(380.0))
+            .max_width_pct(100.0)
+            .min_width_px(0.0)
+    } else {
+        TypedStyle::new()
+            .width_px(210.0)
+            .min_width_px(0.0)
+            .at(MediaQuery::max_width(639), RowPatch::new().width_pct(100.0))
+    };
 
     let toolbar_controls_style = TypedStyle::new()
         .flex_row()
@@ -188,7 +225,13 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
     let text_primary = theme.text.primary;
     let text_muted = theme.text.tertiary;
     let accent_ink = theme.status.accent.on_solid;
-
+    let cap_sz = theme.typography.caption.size;
+    let cap_lh = theme.typography.caption.line_height;
+    let ui_sz = theme.typography.ui.size;
+    let ui_lh = theme.typography.ui.line_height;
+    let title_sz = theme.typography.title.size;
+    let title_lh = theme.typography.title.line_height;
+    let scale_pct = (theme.text_scale * 100.0).round() as u32;
     let wrap_row_4 = TypedStyle::new()
         .flex_row()
         .flex_wrap(FlexWrap::Wrap)
@@ -203,7 +246,8 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
                 .height_pct(100.0)
                 .flex_col()
                 .bg(bg_surface)
-                .overflow_mode(Overflow::Hidden),
+                .overflow_x(Overflow::Hidden)
+                .overflow_y(if large_text { Overflow::Auto } else { Overflow::Hidden }),
 
             // Top live controls toolbar
             view {
@@ -222,27 +266,32 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
 
                 // Brand & title
                 view {
-                    nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(10.0),
+                    nve_style: TypedStyle::new()
+                        .flex_row()
+                        .flex_wrap(FlexWrap::Wrap)
+                        .align_items(FlexAlign::Center)
+                        .gap(10.0)
+                        .min_width_px(0.0),
                     view {
                         nve_style: TypedStyle::new()
                             .padding_xy(8.0, 4.0)
                             .radius(6.0)
                             .bg(theme.status.accent.solid),
                         text {
-                            nve_style: TypedStyle::new().font_size(11.0).font_weight(700).color(accent_ink),
+                            nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).font_weight(700).color(accent_ink),
                             "NVE"
                         }
                     }
                     view {
-                        nve_style: TypedStyle::new().flex_col().gap(1.0),
+                        nve_style: TypedStyle::new().flex_col().gap(1.0).min_width_px(0.0),
                         text {
                             test_id: "ks-brand-title",
-                            nve_style: TypedStyle::new().font_size(16.0).font_weight(700).color(text_primary),
+                            nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                             "{title_text}"
                         }
                         text {
                             nve_show_on: ShowOn(MediaQuery::min_width(640)),
-                            nve_style: TypedStyle::new().font_size(11.0).color(text_muted),
+                            nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted),
                             "{subtitle_text}"
                         }
                     }
@@ -281,16 +330,31 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
                             Button {
                                 key: "{preset.id()}",
                                 test_id: Some(format!("ks-density-{}", preset.id())),
-                                variant: if snap.density == preset {
-                                    ButtonVariant::Primary
-                                } else {
-                                    ButtonVariant::Outline
-                                },
+                                variant: if snap.density == preset { ButtonVariant::Primary } else { ButtonVariant::Outline },
+                                size: ButtonSize::Sm,
+                                on_press: move |_| handle.update(|st| st.density = preset),
+                                text { "{copy(preset.label(), pseudo)}" }
+                            }
+                        }
+                    }
+
+                    // Dynamic Type scale selector (100% / 150% / 200% / 300%)
+                    view {
+                        test_id: "ks-text-scale-group",
+                        nve_style: wrap_row_4.clone(),
+                        for preset in TextScalePreset::ALL {
+                            Button {
+                                key: "{preset.id()}",
+                                test_id: Some(format!("ks-text-scale-{}", preset.id())),
+                                variant: if snap.text_scale_override == Some(preset)
+                                    || (snap.text_scale_override.is_none() && (theme.text_scale - preset.scale()).abs() < 0.05)
+                                { ButtonVariant::Primary } else { ButtonVariant::Outline },
                                 size: ButtonSize::Sm,
                                 on_press: move |_| {
-                                    handle.update(|st| st.density = preset);
+                                    let next = (preset != TextScalePreset::Scale100).then_some(preset);
+                                    handle.update(|st| st.text_scale_override = next);
                                 },
-                                text { "{copy(preset.label(), pseudo)}" }
+                                text { "{preset.label()}" }
                             }
                         }
                     }
@@ -402,7 +466,7 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
                     nve_table: sections::tv_focus_group("ks-sidebar"),
                     nve_show_on: ShowOn(MediaQuery::min_width(900)),
                     nve_style: TypedStyle::new()
-                        .width_px(248.0)
+                        .width_px(theme.scaled_control_px(248.0).min(300.0))
                         .flex_shrink(0.0)
                         .flex_col()
                         .justify_content(FlexJustify::SpaceBetween)
@@ -415,7 +479,8 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
                         nve_style: TypedStyle::new().flex_col().gap(6.0).width_pct(100.0),
                         text {
                             nve_style: TypedStyle::new()
-                                .font_size(11.0)
+                                .font_size(cap_sz)
+                                .line_height_ratio(cap_lh)
                                 .font_weight(700)
                                 .color(text_muted)
                                 .padding_xy(8.0, 4.0),
@@ -446,16 +511,16 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
                             .bg(bg_surface)
                             .border(1.0, border_col),
                         text {
-                            nve_style: TypedStyle::new().font_size(11.0).font_weight(700).color(text_muted),
+                            nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).font_weight(700).color(text_muted),
                             "{copy(\"LIVE SESSION STATE\", pseudo)}"
                         }
                         text {
-                            nve_style: TypedStyle::new().font_size(12.0).color(text_primary),
+                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_primary),
                             "Theme: {snap.theme_mode.label()} · {snap.density.label()}"
                         }
                         text {
-                            nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
-                            "Locale: {snap.locale.tag()} · Count: {snap.counter}"
+                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
+                            "Locale: {snap.locale.tag()} · Text: {scale_pct}% · Count: {snap.counter}"
                         }
                         Badge {
                             label: "Binary Snapshot Ready".to_owned(),
@@ -467,12 +532,7 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
                 // Main scrollable showcase surface
                 scrollview {
                     test_id: "ks-main-scroll",
-                    nve_style: TypedStyle::new()
-                        .flex_grow(1.0)
-                        .flex_shrink(1.0)
-                        .flex_basis_pct(0.0)
-                        .min_width_px(0.0)
-                        .min_height_px(0.0),
+                    nve_style: main_scroll_style,
                     view {
                         nve_style: main_pad_style,
 
@@ -491,7 +551,7 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
                                     .bg(bg_elevated)
                                     .border(1.0, border_col),
                                 text {
-                                    nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(text_primary),
+                                    nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(text_primary),
                                     "Filter: \"{search_query}\" ({matching_sections.len()} matching section(s))"
                                 }
                                 Button {
@@ -516,11 +576,11 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
                                     .align_items(FlexAlign::Center)
                                     .gap(8.0),
                                 text {
-                                    nve_style: TypedStyle::new().font_size(16.0).font_weight(700).color(text_primary),
+                                    nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                                     "{copy(\"No matching components\", pseudo)}"
                                 }
                                 text {
-                                    nve_style: TypedStyle::new().font_size(13.0).color(text_muted),
+                                    nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                                     "{copy(\"Try searching for button, combobox, datepicker, dialog, virtuallist, canvas, or errorboundary.\", pseudo)}"
                                 }
                             }
@@ -543,86 +603,3 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
     }
 }
 
-#[component]
-fn SidebarNavItem(
-    section: GallerySection,
-    active: bool,
-    pseudo: bool,
-    on_select: EventHandler<()>,
-) -> Element {
-    let theme = use_theme();
-    let bg = if active {
-        theme.status.accent.solid
-    } else {
-        ColorRgba::TRANSPARENT
-    };
-    let hover_bg = if active {
-        theme.status.accent.solid
-    } else {
-        theme.surface.subtle
-    };
-    let fg = if active {
-        theme.status.accent.on_solid
-    } else {
-        theme.text.primary
-    };
-
-    let nav_style = TypedStyle::new()
-        .width_pct(100.0)
-        .flex_row()
-        .align_items(FlexAlign::Center)
-        .justify_content(FlexJustify::SpaceBetween)
-        .padding_xy(10.0, 9.0)
-        .radius(8.0)
-        .bg(bg)
-        .cursor(CursorKind::Pointer)
-        .on_hover_with(|patch| patch.bg(hover_bg))
-        .on_focus_visible_with(|patch| patch.border(2.0, theme.border.focus));
-
-    let next_right = if active {
-        match section {
-            GallerySection::Overview => Some("ks-counter-inc"),
-            GallerySection::Overlays => Some("ks-open-dialog"),
-            _ => None,
-        }
-    } else {
-        None
-    };
-    let tv_hint = sections::tv_data_attrs(
-        next_right
-            .map(|id| vec![("data-nve-next-right", id.to_owned())])
-            .unwrap_or_default(),
-    );
-
-    rsx! {
-        pressable {
-            id: format!("ks-nav-{}", section.id()),
-            test_id: format!("ks-nav-{}", section.id()),
-            accessibility_role: "tab",
-            aria_selected: if active { "true" } else { "false" },
-            tab_index: 0,
-            nve_table: tv_hint,
-            nve_style: nav_style,
-            onpress: move |_| on_select.call(()),
-            onkeydown: move |ev: KeyEvent| {
-                if matches!(ev.data().key.as_str(), "Enter" | " " | "Space") {
-                    on_select.call(());
-                }
-            },
-            text {
-                nve_style: TypedStyle::new()
-                    .font_size(13.0)
-                    .font_weight(600)
-                    .color(fg)
-                    .text_align(TextAlign::Left)
-                    .flex_shrink(1.0)
-                    .min_width_px(0.0),
-                "{copy(section.label(), pseudo)}"
-            }
-            Badge {
-                label: section.badge_count().to_owned(),
-                variant: if active { BadgeVariant::Neutral } else { BadgeVariant::Accent },
-            }
-        }
-    }
-}

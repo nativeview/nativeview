@@ -5,6 +5,8 @@
 //! - `theme/with_accent_runtime`: runtime OKLCH accent re-derivation (Studio per-workspace accent).
 //! - `theme/build_full_runtime`: every token generated at runtime (what the `const` presets avoid).
 //! - `theme/hex_bridge_write`: `Hex` formatting into a reused buffer (Phase-0 `style:` bridge).
+//! - `theme/with_text_scale`: Dynamic Type 150%–300% zero-alloc token derivation.
+//! - `theme/scaled_control_px`: Dynamic Type control-target sizing helper.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -41,6 +43,18 @@ mod native {
                 let _ = write!(buf, "{}", black_box(theme.border.subtle).hex());
                 buf.len()
             })
+        });
+        g.bench_function("with_text_scale", |b| {
+            let base = Theme::preset(Polarity::Dark, AppBrand::Default);
+            b.iter(|| black_box(base).with_text_scale(black_box(2.0)))
+        });
+        g.bench_function("apply_trait_text_scale", |b| {
+            let base = Theme::preset(Polarity::Light, AppBrand::Default);
+            b.iter(|| black_box(base).apply_trait_text_scale(black_box(1.5)))
+        });
+        g.bench_function("scaled_control_px", |b| {
+            let scaled = Theme::DARK.with_text_scale(2.0);
+            b.iter(|| black_box(&scaled).scaled_control_px(black_box(38.0)))
         });
         g.finish();
     }

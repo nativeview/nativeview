@@ -12,9 +12,10 @@ use dioxus_core_macro::component;
 use nve_dioxus::rsx;
 use dioxus_signals::{Signal, WritableExt};
 use nve_abi::{ColorScheme, ContrastLevel};
+use nve_dioxus::traits::{TextScale, TraitOverrides, TraitScope};
 use nve_ui::{
     use_theme, Accent, AppBrand, Appearance, ColorHex, Polarity, Theme,
-    ThemeConfig, ThemeProvider,
+    ThemeConfig, ThemeProvider, Typography,
 };
 
 thread_local! {
@@ -96,11 +97,18 @@ fn theme_resolution_accent_override_and_hex_bridge_allocate_nothing() {
             for p in Polarity::ALL {
                 sum = sum.wrapping_add(Theme::preset(p, AppBrand::Docs).surface.canvas.to_u32());
             }
+            for scale in [0.85_f32, 1.0, 1.5, 2.0, 3.0] {
+                let scaled = Theme::DARK.with_text_scale(black_box(scale));
+                let ambient = Theme::LIGHT.apply_trait_text_scale(black_box(scale));
+                let ctrl_h = scaled.scaled_control_px(black_box(38.0));
+                let typo = Typography::scaled(black_box(scale));
+                sum = sum.wrapping_add(ctrl_h.to_bits() ^ ambient.typography.body.size.to_bits() ^ typo.display_lg.size.to_bits());
+            }
         }
         sum
     });
     assert!(checksum > 0);
-    assert_eq!(allocs, 0, "steady-state theme resolution must not allocate");
+    assert_eq!(allocs, 0, "steady-state theme resolution and Dynamic Type scaling must not allocate");
 }
 
 thread_local! {
@@ -138,7 +146,13 @@ fn ThemedApp() -> Element {
     DARK.with(|d| d.set(Some(dark)));
     let theme = if dark() { Theme::DARK } else { Theme::LIGHT };
     rsx! {
-        ThemeProvider { theme, Reader {} }
+        ThemeProvider {
+            theme,
+            TraitScope {
+                overrides: TraitOverrides::single::<TextScale>(1.5),
+                Reader {}
+            }
+        }
     }
 }
 

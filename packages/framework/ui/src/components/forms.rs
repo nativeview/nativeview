@@ -74,13 +74,17 @@ pub fn Input(
         .flex_col()
         .gap(theme.spacing.xs)
         .width_pct(100.0)
+        .min_width_px(0.0)
         .merge_opt(nve_style.as_ref());
 
+    let input_min_h = theme.scaled_control_px(if multiline { 88.0 } else { 38.0 });
     let input_style = with_input_states(
         TypedStyle::new()
             .width_pct(100.0)
-            .min_height_px(if multiline { 88.0 } else { 38.0 })
+            .min_width_px(0.0)
+            .min_height_px(input_min_h)
             .padding_xy(theme.spacing.md, theme.spacing.sm)
+            .line_height_ratio(theme.typography.body.line_height)
             .surface(TypedSurfaceStyle {
                 background: field_bg,
                 border_width,
@@ -102,25 +106,31 @@ pub fn Input(
         disabled,
     );
 
-    let label_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.primary,
-        font_size: theme.typography.ui.size,
-        font_weight: 600,
-        text_align: TextAlign::Left,
-        opacity: if disabled { 0.6 } else { 1.0 },
-    });
+    let label_style = TypedStyle::new()
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.ui.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.ui.size,
+            font_weight: 600,
+            text_align: TextAlign::Left,
+            opacity: if disabled { 0.6 } else { 1.0 },
+        });
 
-    let desc_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: if has_error {
-            error_text(&theme)
-        } else {
-            theme.text.tertiary
-        },
-        font_size: theme.typography.caption.size,
-        font_weight: if has_error { 500 } else { 400 },
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
+    let desc_style = TypedStyle::new()
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.caption.line_height)
+        .text_style(TypedTextStyle {
+            color: if has_error {
+                error_text(&theme)
+            } else {
+                theme.text.tertiary
+            },
+            font_size: theme.typography.caption.size,
+            font_weight: if has_error { 500 } else { 400 },
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
 
     let tab_index = if disabled { -1 } else { 0 };
     let a11y_label = accessibility_label.or_else(|| label.clone());
@@ -223,6 +233,8 @@ pub fn Checkbox(
         TypedStyle::new()
             .flex_row()
             .align_items(FlexAlign::Center)
+            .min_width_px(0.0)
+            .min_height_px(theme.scaled_control_px(28.0))
             .gap(theme.spacing.sm)
             .padding_xy(theme.spacing.xs, 2.0)
             .surface(TypedSurfaceStyle {
@@ -240,10 +252,14 @@ pub fn Checkbox(
     .merge_opt(nve_style.as_ref());
 
     let boxc = checkbox_colors(&theme, active_fill, false);
+    let box_dim = theme
+        .scaled_control_px(20.0)
+        .max(theme.typography.ui.line_height_px().ceil());
 
     let box_style = TypedStyle::new()
-        .width_px(20.0)
-        .height_px(20.0)
+        .min_width_px(box_dim)
+        .min_height_px(box_dim)
+        .flex_shrink(0.0)
         .justify_content(FlexJustify::Center)
         .align_items(FlexAlign::Center)
         .surface(TypedSurfaceStyle {
@@ -255,21 +271,27 @@ pub fn Checkbox(
             box_shadow: None,
         });
 
-    let mark_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: boxc.fg,
-        font_size: theme.typography.ui.size,
-        font_weight: 700,
-        text_align: TextAlign::Center,
-        opacity: 1.0,
-    });
+    let mark_style = TypedStyle::new()
+        .line_height_ratio(1.0)
+        .text_style(TypedTextStyle {
+            color: boxc.fg,
+            font_size: theme.typography.ui.size,
+            font_weight: 700,
+            text_align: TextAlign::Center,
+            opacity: 1.0,
+        });
 
-    let lbl_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.primary,
-        font_size: theme.typography.body.size,
-        font_weight: 400,
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
+    let lbl_style = TypedStyle::new()
+        .flex_shrink(1.0)
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.body.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.body.size,
+            font_weight: 400,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
 
     // Check / minus marks (U+2713, U+2212), not ASCII letters: every host's system UI font covers them.
     let glyph = if indeterminate {
@@ -339,6 +361,8 @@ pub fn Switch(
         TypedStyle::new()
             .flex_row()
             .align_items(FlexAlign::Center)
+            .min_width_px(0.0)
+            .min_height_px(theme.scaled_control_px(28.0))
             .gap(theme.spacing.sm)
             .padding_xy(theme.spacing.xs, 2.0)
             .surface(TypedSurfaceStyle {
@@ -356,11 +380,16 @@ pub fn Switch(
     .merge_opt(nve_style.as_ref());
 
     let (track, thumb) = switch_colors(&theme, checked, false);
+    let track_w = theme.scaled_control_px(44.0);
+    let track_h = theme.scaled_control_px(24.0);
+    let track_pad = theme.scaled_control_px(3.0);
+    let thumb_dim = (track_h - track_pad * 2.0).max(12.0);
 
     let track_style = TypedStyle::new()
-        .width_px(44.0)
-        .height_px(24.0)
-        .padding(3.0)
+        .width_px(track_w)
+        .height_px(track_h)
+        .padding(track_pad)
+        .flex_shrink(0.0)
         .flex_row()
         .align_items(FlexAlign::Center)
         .justify_content(if checked {
@@ -378,8 +407,8 @@ pub fn Switch(
         });
 
     let thumb_style = TypedStyle::new()
-        .width_px(18.0)
-        .height_px(18.0)
+        .width_px(thumb_dim)
+        .height_px(thumb_dim)
         .surface(TypedSurfaceStyle {
             background: thumb,
             border_width: 0.0,
@@ -389,13 +418,17 @@ pub fn Switch(
             box_shadow: None,
         });
 
-    let lbl_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.primary,
-        font_size: theme.typography.body.size,
-        font_weight: 400,
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
+    let lbl_style = TypedStyle::new()
+        .flex_shrink(1.0)
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.body.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.body.size,
+            font_weight: 400,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
 
     let tab_index = if disabled { -1 } else { 0 };
     let a11y_label = accessibility_label.or_else(|| label.clone());

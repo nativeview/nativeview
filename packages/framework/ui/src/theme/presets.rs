@@ -3,7 +3,7 @@
 
 use nve_abi::{ColorRgba, ColorScheme, ContrastLevel};
 use nve_interop::ThemeContext;
-use nve_interop::traits::UiDensity;
+use nve_interop::traits::{TextScale, UiDensity};
 
 use super::lch::{with_alpha, Oklch};
 use super::scale::{Accent, Polarity, Scale, Tone, NEUTRAL_HUE};
@@ -146,6 +146,10 @@ pub struct Theme {
     pub radius: Radius,
     pub motion: Motion,
     pub density: UiDensity,
+    /// Active sanitized Dynamic Type scale multiplier (`[0.5, 3.5]`, default `1.0`).
+    pub text_scale: f32,
+    explicit_text_scale: bool,
+    base_radius: Radius,
 }
 
 impl Default for Theme {
@@ -291,6 +295,9 @@ impl Theme {
             radius: Radius::DEFAULT,
             motion: Motion::DEFAULT,
             density: UiDensity::Comfortable,
+            text_scale: TextScale::DEFAULT,
+            explicit_text_scale: false,
+            base_radius: Radius::DEFAULT,
         };
         theme.with_accent(brand.accent())
     }
@@ -315,13 +322,62 @@ impl Theme {
 
     pub const fn with_density(mut self, density: UiDensity) -> Self {
         self.density = density;
-        self.spacing = Spacing::for_density(density);
+        self.spacing = Spacing::for_density(density).scaled(self.text_scale);
         self
     }
 
     pub const fn with_radius(mut self, radius: Radius) -> Self {
-        self.radius = radius;
+        self.base_radius = radius;
+        self.radius = radius.scaled(self.text_scale);
         self
+    }
+
+    #[inline]
+    const fn with_text_scale_inner(mut self, scale: f32, explicit: bool) -> Self {
+        let s = TextScale::sanitize(scale);
+        self.text_scale = s;
+        if explicit {
+            self.explicit_text_scale = true;
+        }
+        self.typography = Typography::scaled(s);
+        self.spacing = Spacing::for_density(self.density).scaled(s);
+        self.radius = self.base_radius.scaled(s);
+        self
+    }
+
+    /// Derives a Dynamic-Type-scaled theme from canonical base tokens (idempotent, never
+    /// double-scales, strictly 0 heap allocations).
+    #[inline]
+    pub const fn with_text_scale(self, scale: f32) -> Self {
+        self.with_text_scale_inner(scale, true)
+    }
+
+    /// Applies an ambient [`TextScale`] trait value unless this theme was pinned explicitly with
+    /// [`Self::with_text_scale`]. Zero heap allocations.
+    #[inline]
+    pub const fn apply_trait_text_scale(self, trait_scale: f32) -> Self {
+        if self.explicit_text_scale {
+            return self;
+        }
+        let s = TextScale::sanitize(trait_scale);
+        let diff = self.text_scale - s;
+        if diff >= -f32::EPSILON && diff <= f32::EPSILON {
+            return self;
+        }
+        self.with_text_scale_inner(s, false)
+    }
+
+    /// Scales a base minimum interactive control dimension (button/input height, icon button,
+    /// checkbox, switch) smoothly with `self.text_scale` (`0` heap allocations).
+    #[inline]
+    pub const fn scaled_control_px(&self, base_px: f32) -> f32 {
+        let s = TextScale::sanitize(self.text_scale);
+        let factor = if s <= 1.0 {
+            if s < 0.85 { 0.85 } else { s }
+        } else {
+            1.0 + (s - 1.0) * 0.65
+        };
+        base_px * factor
     }
 
     /// Maps an island/host [`ThemeContext`] (scheme with OS fallback, contrast, accent RGBA).

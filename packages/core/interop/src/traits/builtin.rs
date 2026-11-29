@@ -284,8 +284,9 @@ impl BuiltinTraits {
                 changed
             }
             BuiltinTraitSlot::TextScale => {
-                let changed = f32_changed(self.text_scale, src.text_scale);
-                self.text_scale = src.text_scale;
+                let sanitized = TextScale::sanitize(src.text_scale);
+                let changed = f32_changed(self.text_scale, sanitized);
+                self.text_scale = sanitized;
                 changed
             }
             BuiltinTraitSlot::UiDensity => {
@@ -449,7 +450,30 @@ impl_builtin_trait_key!(UiDensity, UiDensity, UiDensity, ui_density, UiDensity::
 impl_builtin_trait_key!(Locale, Locale, Locale, locale, Locale::EN_US);
 
 impl_builtin_f32_trait_key!(ScaleFactor, ScaleFactor, scale_factor, 1.0);
-impl_builtin_f32_trait_key!(TextScale, TextScale, text_scale, 1.0);
+
+impl TraitKey for TextScale {
+    type Value = f32;
+
+    #[inline]
+    fn default_value() -> f32 {
+        TextScale::DEFAULT
+    }
+
+    const BUILTIN_SLOT: Option<BuiltinTraitSlot> = Some(BuiltinTraitSlot::TextScale);
+
+    #[inline]
+    fn read_builtin(builtins: &BuiltinTraits) -> Option<f32> {
+        Some(builtins.text_scale)
+    }
+
+    #[inline]
+    fn write_builtin(builtins: &mut BuiltinTraits, value: &f32) -> Option<bool> {
+        let sanitized = TextScale::sanitize(*value);
+        let changed = f32_changed(builtins.text_scale, sanitized);
+        builtins.text_scale = sanitized;
+        Some(changed)
+    }
+}
 
 impl TraitKey for ContainerSize {
     type Value = ContainerSize;

@@ -94,7 +94,11 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
                     .justify_content(FlexJustify::SpaceBetween)
                     .gap(8.0),
                 text {
-                    nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                    nve_style: TypedStyle::new()
+                        .font_size(theme.typography.title.size)
+                        .line_height_ratio(theme.typography.title.line_height)
+                        .font_weight(700)
+                        .color(text_primary),
                     "{copy(\"Native Desktop Menu, Context Menu & System Tray\", pseudo)}"
                 }
                 Badge {
@@ -104,7 +108,10 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
                 }
             }
             text {
-                nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
+                nve_style: TypedStyle::new()
+                    .font_size(theme.typography.ui.size)
+                    .line_height_ratio(theme.typography.ui.line_height)
+                    .color(text_muted),
                 "Direct-FFI `nve-desktop-menu` (`0x0017`): native OS menu bars, non-blocking context menus, and tray icons on desktop; honest all-Off fallback on Web/mobile."
             }
             view {

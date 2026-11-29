@@ -141,14 +141,18 @@ pub fn Form(
         .flex_col()
         .gap(theme.spacing.md)
         .width_pct(100.0)
+        .min_width_px(0.0)
         .merge_opt(nve_style.as_ref());
-    let form_err_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: error_text(&theme),
-        font_size: theme.typography.ui.size,
-        font_weight: 500,
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
+    let form_err_style = TypedStyle::new()
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.ui.line_height)
+        .text_style(TypedTextStyle {
+            color: error_text(&theme),
+            font_size: theme.typography.ui.size,
+            font_weight: 500,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
 
     let ctrl_read = active_ctrl.read();
     let form_table = super::html_tables::html_form_table(

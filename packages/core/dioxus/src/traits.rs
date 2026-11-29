@@ -366,10 +366,13 @@ impl ReactiveTraitStore {
 
 /// Lexical scope context stored in Dioxus context, linking an optional root [`ReactiveTraitStore`]
 /// with the stack of enclosing `<TraitScope>` override signals (outermost -> innermost).
+///
+/// `layers` is reference-counted so every `use_trait::<K>()` read clones only an `Rc` pointer
+/// (zero heap allocations even inside deeply nested `<TraitScope>` trees).
 #[derive(Clone, Default)]
 struct TraitScopeContext {
     root_store: Option<ReactiveTraitStore>,
-    layers: Vec<Signal<TraitOverrides>>,
+    layers: Option<Rc<Vec<Signal<TraitOverrides>>>>,
 }
 
 /// Provides a live [`ReactiveTraitStore`] for the current component subtree.
@@ -378,7 +381,7 @@ pub fn use_provide_trait_store(init: impl FnOnce() -> TraitStore) -> ReactiveTra
         let store = ReactiveTraitStore::new(init());
         provide_context(TraitScopeContext {
             root_store: Some(store),
-            layers: Vec::new(),
+            layers: None,
         })
     });
     ctx.root_store
@@ -390,7 +393,7 @@ pub fn use_provide_existing_trait_store(store: ReactiveTraitStore) -> ReactiveTr
     let ctx = use_hook(|| {
         provide_context(TraitScopeContext {
             root_store: Some(store),
-            layers: Vec::new(),
+            layers: None,
         })
     });
     ctx.root_store
@@ -403,7 +406,7 @@ pub fn use_provide_existing_trait_store(store: ReactiveTraitStore) -> ReactiveTr
 pub(crate) fn provide_root_trait_store(store: ReactiveTraitStore) {
     provide_context(TraitScopeContext {
         root_store: Some(store.clone()),
-        layers: Vec::new(),
+        layers: None,
     });
     provide_context(store);
 }
@@ -416,15 +419,17 @@ pub fn use_trait_store() -> Option<ReactiveTraitStore> {
 /// Reads trait `K` from the nearest enclosing `<TraitScope>` or root [`ReactiveTraitStore`].
 ///
 /// Subscribes strictly to `K`'s single per-trait revision counter when inherited from the root
-/// store, guaranteeing breakpoint-only reactivity.
+/// store, guaranteeing breakpoint-only reactivity and zero heap allocations per read.
 pub fn use_trait<K: TraitKey>() -> K::Value {
     let Some(ctx) = try_consume_context::<TraitScopeContext>() else {
         return K::default_value();
     };
-    for layer_sig in ctx.layers.iter().rev() {
-        let layer = layer_sig.read();
-        if let Some(val) = layer.get::<K>() {
-            return val;
+    if let Some(ref layers) = ctx.layers {
+        for layer_sig in layers.iter().rev() {
+            let layer = layer_sig.read();
+            if let Some(val) = layer.get::<K>() {
+                return val;
+            }
         }
     }
     if let Some(ref store) = ctx.root_store {
@@ -442,9 +447,11 @@ pub fn use_environment() -> TraitEnvironment {
         Some(ref store) => store.read_environment_reactive(),
         None => TraitEnvironment::default(),
     };
-    for layer_sig in &ctx.layers {
-        let layer = layer_sig.read();
-        env = layer.apply_onto(&env);
+    if let Some(ref layers) = ctx.layers {
+        for layer_sig in layers.iter() {
+            let layer = layer_sig.read();
+            env = layer.apply_onto(&env);
+        }
     }
     env
 }
@@ -466,11 +473,15 @@ pub fn TraitScope(overrides: TraitOverrides, children: Element) -> Element {
         layer_sig.set(overrides);
     }
     let _ = use_hook(|| {
-        let mut layers = parent_ctx.layers.clone();
+        let mut layers = parent_ctx
+            .layers
+            .as_deref()
+            .cloned()
+            .unwrap_or_default();
         layers.push(layer_sig);
         provide_context(TraitScopeContext {
             root_store: parent_ctx.root_store.clone(),
-            layers,
+            layers: Some(Rc::new(layers)),
         })
     });
     children

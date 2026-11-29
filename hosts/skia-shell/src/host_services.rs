@@ -471,7 +471,6 @@ impl SkiaHostServices {
         &self.typed_events
     }
 
-    #[cfg(test)]
     pub fn current_theme(&self) -> ThemeSnapshot {
         *self
             .cached_env

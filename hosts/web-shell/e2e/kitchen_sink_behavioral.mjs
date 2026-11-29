@@ -8,6 +8,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { runDynamicTypeBehavioralSuite } from "./dynamic_type_behavioral.mjs";
 import { runInspectorBehavioralSuite } from "./inspector_behavioral.mjs";
 
 async function setViewport(cdp, width, height, mobile = false) {
@@ -1128,6 +1129,19 @@ export async function runKitchenSinkBehavioralSuite({
   await waitForCondition(cdp, "Mobile BottomSheet closed", () => !document.querySelector('[data-testid="ks-bottom-sheet"]'));
 
   await setViewport(cdp, 1280, 840, false);
+
+  // =========================================================================
+  // 6b. Dynamic Type 100%-300% Switcher, Live Browser Font Scale & Reflow QA
+  // =========================================================================
+  await runDynamicTypeBehavioralSuite({
+    cdp,
+    evalJs,
+    waitForCondition,
+    clickElement,
+    setViewport,
+    capturePng,
+    qaDir,
+  });
 
   // =========================================================================
   // 7. Live Visual Layout & Recomposition Overlay Inspector (ShadowRoot)

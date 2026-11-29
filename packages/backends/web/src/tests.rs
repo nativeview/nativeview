@@ -175,6 +175,8 @@ fn base_reset_css_keeps_element_defaults_zero_specificity() {
     let css = crate::NVE_BASE_RESET_CSS;
     assert!(css.contains(":where(.nve)"));
     assert!(css.contains(":where(span.nve){display:inline;"));
+    assert!(css.contains("max-width:100%}"));
+    assert!(css.contains(":where(.nve-sx>span.nve){max-width:none}"));
     assert!(css.contains(":where(a.nve)"));
     assert!(css.contains(":where(button.nve)"));
     assert!(!css.contains("}span.nve{"));

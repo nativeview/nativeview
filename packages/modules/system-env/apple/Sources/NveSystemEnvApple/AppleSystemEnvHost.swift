@@ -65,6 +65,13 @@ private func readMacThemeSnapshot() -> RawThemeSnapshot {
         accentRgba = packRgbaFloat(r, g, b, a)
     }
 
+    var fontScaleX1000: UInt16 = 1000
+    if #available(macOS 11.0, *) {
+        let bodyPt = Double(NSFont.preferredFont(forTextStyle: .body, options: [:]).pointSize)
+        if bodyPt.isFinite && bodyPt > 0.0 {
+            fontScaleX1000 = clampU16((bodyPt / 13.0) * 1000.0, min: 500, max: 3500)
+        }
+    }
     let scale = NSScreen.main?.backingScaleFactor ?? 2.0
     return RawThemeSnapshot(
         colorScheme: scheme,
@@ -72,7 +79,7 @@ private func readMacThemeSnapshot() -> RawThemeSnapshot {
         reducedMotion: reducedMotion,
         reducedTransparency: reducedTransparency,
         accentRgba: accentRgba,
-        fontScaleX1000: 1000,
+        fontScaleX1000: fontScaleX1000,
         scaleFactorX100: clampU16(Double(scale) * 100.0, min: 50, max: 1000)
     )
 }

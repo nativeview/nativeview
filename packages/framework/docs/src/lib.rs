@@ -174,5 +174,8 @@ pub fn create_docs_surface_with_state(
     surface_id: SurfaceId,
     initial_state: DocsAppState,
 ) -> DioxusSurface {
-    DioxusSurface::new_with_context(surface_id, DocsApp, initial_state)
+    let initial_scale = initial_state.text_scale;
+    let mut surface = DioxusSurface::new_with_context(surface_id, DocsApp, initial_state);
+    let _ = surface.set_text_scale(initial_scale);
+    surface
 }

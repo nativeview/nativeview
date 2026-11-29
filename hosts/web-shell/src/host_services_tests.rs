@@ -45,7 +45,7 @@ mod suite {
     #[test]
     fn web_host_services_binds_studio_delivers_direct_theme_events_and_drops_safely() {
         let clip = Arc::new(WebClipboard::headless());
-        let initial_light = theme_from_media_flags(false, false, false, false, 2.0);
+        let initial_light = theme_from_media_flags(false, false, false, false, 2.0, 1.0);
         let env = Arc::new(WebSystemEnv::with_initial(
             initial_light,
             LocaleSnapshot::default(),
@@ -69,7 +69,7 @@ mod suite {
         );
 
         // Trigger a live browser matchMedia theme transition -> Direct-FFI retained event.
-        let dark = theme_from_media_flags(true, true, true, false, 2.0);
+        let dark = theme_from_media_flags(true, true, true, false, 2.0, 1.5);
         watcher.notify_theme_change(dark);
         let timing = session
             .drain_direct_host_events(&web_host)
@@ -314,7 +314,7 @@ mod suite {
 
         // Verify ColorScheme sanity from theme_from_media_flags.
         assert_eq!(
-            theme_from_media_flags(true, false, false, false, 1.0).color_scheme,
+            theme_from_media_flags(true, false, false, false, 1.0, 1.0).color_scheme,
             Some(ColorScheme::Dark)
         );
     }
@@ -332,11 +332,13 @@ mod suite {
         assert!(studio.host_services().is_ffi_bound());
 
         let dark_ev = SystemEnvThemeChangedEvent {
-            snapshot: RawThemeSnapshot::from(theme_from_media_flags(true, false, false, false, 2.0)),
+            snapshot: RawThemeSnapshot::from(theme_from_media_flags(
+                true, false, false, false, 2.0, 1.5,
+            )),
         };
         let light_ev = SystemEnvThemeChangedEvent {
             snapshot: RawThemeSnapshot::from(theme_from_media_flags(
-                false, false, false, false, 2.0,
+                false, false, false, false, 2.0, 1.0,
             )),
         };
         let dark = nve_abi::codec::try_write_fixed::<12>(|w| dark_ev.encode_wire(w)).unwrap();

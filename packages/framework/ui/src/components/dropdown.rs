@@ -124,7 +124,8 @@ pub fn DropdownMenu(
     let default_opts = position_options.unwrap_or_else(|| {
         PositionOptions::new(Placement::BottomStart).with_offset(4.0)
     });
-    let est_height = (items.len().max(1) as f32 * 36.0) + theme.spacing.xs * 2.0;
+    let est_height =
+        (items.len().max(1) as f32 * theme.scaled_control_px(36.0)) + theme.spacing.xs * 2.0;
     let computed = resolve_anchored_position(
         anchor_rect,
         overlay_size,
@@ -140,6 +141,8 @@ pub fn DropdownMenu(
 
     let trigger_style = with_pressable_states(
         TypedStyle::new()
+            .min_width_px(0.0)
+            .min_height_px(theme.scaled_control_px(36.0))
             .padding_xy(theme.spacing.md, theme.spacing.sm)
             .justify_content(FlexJustify::Center)
             .align_items(FlexAlign::Center)
@@ -156,13 +159,17 @@ pub fn DropdownMenu(
         false,
     );
 
-    let trigger_text_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.primary,
-        font_size: theme.typography.body.size,
-        font_weight: 500,
-        text_align: TextAlign::Center,
-        opacity: 1.0,
-    });
+    let trigger_text_style = TypedStyle::new()
+        .flex_shrink(1.0)
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.body.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.body.size,
+            font_weight: 500,
+            text_align: TextAlign::Center,
+            opacity: 1.0,
+        });
 
     let mut menu_style = TypedStyle::new()
         .flex_col()
@@ -222,6 +229,8 @@ pub fn DropdownMenu(
 
         let item_style = with_pressable_states(
             TypedStyle::new()
+                .min_width_px(0.0)
+                .min_height_px(theme.scaled_control_px(36.0))
                 .padding_xy(theme.spacing.md, theme.spacing.sm)
                 .justify_content(FlexJustify::FlexStart)
                 .align_items(FlexAlign::Center)
@@ -239,13 +248,17 @@ pub fn DropdownMenu(
             item.disabled,
         );
 
-        let item_text_style = TypedStyle::new().text_style(TypedTextStyle {
-            color: fg,
-            font_size: theme.typography.ui.size,
-            font_weight: if is_active { 600 } else { 400 },
-            text_align: TextAlign::Left,
-            opacity: 1.0,
-        });
+        let item_text_style = TypedStyle::new()
+            .flex_shrink(1.0)
+            .min_width_px(0.0)
+            .line_height_ratio(theme.typography.ui.line_height)
+            .text_style(TypedTextStyle {
+                color: fg,
+                font_size: theme.typography.ui.size,
+                font_weight: if is_active { 600 } else { 400 },
+                text_align: TextAlign::Left,
+                opacity: 1.0,
+            });
 
         let item_id = item.id.clone();
         let item_label = item.label.clone();

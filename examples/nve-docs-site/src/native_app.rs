@@ -121,7 +121,9 @@ impl NveApp for DocsSiteModule {
             if let Some(client) = client
                 && let Ok(raw) = client.get_theme()
             {
-                self.host.publish_theme(ThemeSnapshot::from(raw));
+                let theme = ThemeSnapshot::from(raw);
+                self.host.publish_theme(theme);
+                let _ = self.surface.set_text_scale(theme.font_scale());
             }
         }
     }
@@ -139,7 +141,9 @@ impl NveApp for DocsSiteModule {
             && event_id == EVENT_THEME_CHANGED
             && let Ok(ev) = decode_system_env_theme_changed(payload)
         {
-            self.host.publish_theme(ThemeSnapshot::from(ev.snapshot));
+            let theme = ThemeSnapshot::from(ev.snapshot);
+            self.host.publish_theme(theme);
+            let _ = self.surface.set_text_scale(theme.font_scale());
             return true;
         }
         false

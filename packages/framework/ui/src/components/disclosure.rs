@@ -125,6 +125,7 @@ pub fn Disclosure(
     let container_style = TypedStyle::new()
         .flex_col()
         .width_pct(100.0)
+        .min_width_px(0.0)
         .surface(TypedSurfaceStyle {
             background: theme.surface.base,
             border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
@@ -138,6 +139,8 @@ pub fn Disclosure(
     let summary_style = with_pressable_states(
         TypedStyle::new()
             .flex_row()
+            .min_width_px(0.0)
+            .min_height_px(theme.scaled_control_px(38.0))
             .justify_content(FlexJustify::SpaceBetween)
             .align_items(FlexAlign::Center)
             .padding_xy(theme.spacing.md, theme.spacing.sm)
@@ -154,13 +157,17 @@ pub fn Disclosure(
         disabled,
     );
 
-    let summary_text_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.primary,
-        font_size: theme.typography.body.size,
-        font_weight: 600,
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
+    let summary_text_style = TypedStyle::new()
+        .flex_shrink(1.0)
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.body.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.body.size,
+            font_weight: 600,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
 
     let content_style = TypedStyle::new()
         .flex_col()
@@ -294,13 +301,16 @@ pub fn Accordion(
         .width_pct(100.0)
         .merge_opt(nve_style.as_ref());
 
-    let body_text_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.secondary,
-        font_size: theme.typography.ui.size,
-        font_weight: 400,
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
+    let body_text_style = TypedStyle::new()
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.ui.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.secondary,
+            font_size: theme.typography.ui.size,
+            font_weight: 400,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
 
     let mut rendered = Vec::with_capacity(items.len());
     for item in items {

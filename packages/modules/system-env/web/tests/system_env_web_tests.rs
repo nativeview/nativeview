@@ -63,11 +63,18 @@ fn web_system_env_get_theme_is_zero_alloc_and_watcher_emits_retained_direct_even
         "CountingAlloc positive control must observe >= 1 allocation"
     );
 
-    let initial = theme_from_media_flags(true, true, true, false, 2.0);
+    let initial = theme_from_media_flags(true, true, true, false, 2.0, 1.5);
     assert_eq!(initial.color_scheme, Some(ColorScheme::Dark));
     assert_eq!(initial.contrast, ContrastLevel::High);
     assert!(initial.reduced_motion);
+    assert_eq!(initial.font_scale_x1000, 1500);
     assert_eq!(initial.scale_factor_x100, 200);
+
+    // Sanitize invalid/extreme browser font scales.
+    assert_eq!(theme_from_media_flags(false, false, false, false, 1.0, f32::NAN).font_scale_x1000, 1000);
+    assert_eq!(theme_from_media_flags(false, false, false, false, 1.0, -2.0).font_scale_x1000, 1000);
+    assert_eq!(theme_from_media_flags(false, false, false, false, 1.0, 0.1).font_scale_x1000, 500);
+    assert_eq!(theme_from_media_flags(false, false, false, false, 1.0, 8.0).font_scale_x1000, 3500);
 
     let locale = locale_from_browser_fields("ar-EG", Some("Africa/Cairo"), true);
     assert_eq!(locale.tag, "ar-EG");
@@ -120,11 +127,12 @@ fn web_system_env_get_theme_is_zero_alloc_and_watcher_emits_retained_direct_even
     };
 
     let watcher = WebThemeWatcher::install(Arc::clone(&env), sink);
-    let next = theme_from_media_flags(false, false, false, true, 1.5);
+    let next = theme_from_media_flags(false, false, false, true, 1.5, 2.0);
     watcher.notify_theme_change(next);
     assert_eq!(env.current_theme(), next);
+    assert_eq!(env.current_theme().font_scale_x1000, 2000);
 
-    let dpr3 = theme_from_media_flags(false, false, false, true, 3.0);
+    let dpr3 = theme_from_media_flags(false, false, false, true, 3.0, 1.0);
     watcher.notify_theme_change(dpr3);
     let de_locale = locale_from_browser_fields("de-DE", Some("Europe/Berlin"), true);
     watcher.notify_locale_change(de_locale.clone());

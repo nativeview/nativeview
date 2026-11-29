@@ -6,7 +6,8 @@ use nve_abi::{FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 use nve_ui::{
     use_theme, AutofillHint, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
-    CardVariant, Checkbox, FormState, Input, InputMode, Row, Separator, Switch, UndoRedoStack,
+    CardVariant, Checkbox, FormState, Input, InputMode, ScaledRow, Separator, Switch,
+    UndoRedoStack,
 };
 
 use crate::i18n_copy::copy;
@@ -80,6 +81,13 @@ pub fn FormsSection(handle: AppHandle) -> Element {
     let text_muted = theme.text.tertiary;
     let surface_subtle = theme.surface.subtle;
     let border_default = theme.border.default;
+    let scale = theme.text_scale;
+    let cap_sz = theme.typography.caption.size;
+    let cap_lh = theme.typography.caption.line_height;
+    let ui_sz = theme.typography.ui.size;
+    let ui_lh = theme.typography.ui.line_height;
+    let title_sz = theme.typography.title.size;
+    let title_lh = theme.typography.title.line_height;
 
     let (email_val, pw_val, confirm_val, otp_val, email_err, pw_err, confirm_err, otp_err, dirty_count, is_dirty, is_valid) = {
         let f = form.read();
@@ -121,11 +129,11 @@ pub fn FormsSection(handle: AppHandle) -> Element {
             }
 
             view {
-                nve_style: responsive_two_col(),
+                nve_style: responsive_two_col(scale),
 
                 // Live FormState Validation Card
                 view {
-                    nve_style: responsive_two_col_cell(),
+                    nve_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-form-card".to_owned()),
                         variant: CardVariant::Outlined,
@@ -140,7 +148,7 @@ pub fn FormsSection(handle: AppHandle) -> Element {
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .gap(8.0),
                             text {
-                                nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                                nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                                 "{copy(\"FormState Validation\", pseudo)}"
                             }
                             view {
@@ -271,7 +279,7 @@ pub fn FormsSection(handle: AppHandle) -> Element {
                         if let Some(msg) = submit_status() {
                             text {
                                 test_id: "ks-form-status",
-                                nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
+                                nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                                 "{msg}"
                             }
                         }
@@ -280,7 +288,7 @@ pub fn FormsSection(handle: AppHandle) -> Element {
 
                 // Right Column: Checkbox + Switch + UndoRedoStack
                 view {
-                    nve_style: responsive_two_col_cell().flex_col().gap(14.0),
+                    nve_style: responsive_two_col_cell(scale).flex_col().gap(14.0),
 
                     Card {
                         test_id: Some("ks-toggles-card".to_owned()),
@@ -288,7 +296,7 @@ pub fn FormsSection(handle: AppHandle) -> Element {
                         padding: Some(16.0),
                         gap: Some(10.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                            nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                             "{copy(\"Checkbox & Switch\", pseudo)}"
                         }
                         Checkbox {
@@ -337,11 +345,11 @@ pub fn FormsSection(handle: AppHandle) -> Element {
                         variant: CardVariant::Elevated,
                         padding: Some(16.0),
                         gap: Some(10.0),
-                        Row {
+                        ScaledRow {
                             justify: Some("space-between".to_owned()),
                             align: Some("center".to_owned()),
                             text {
-                                nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                                nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                                 "{copy(\"UndoRedoStack Editor\", pseudo)}"
                             }
                             Badge {
@@ -410,7 +418,8 @@ pub fn FormsSection(handle: AppHandle) -> Element {
                         gap: Some(10.0),
                         text {
                             nve_style: TypedStyle::new()
-                                .font_size(15.0)
+                                .font_size(title_sz)
+                                .line_height_ratio(title_lh)
                                 .font_weight(700)
                                 .color(text_primary)
                                 .user_select(UserSelect::None),
@@ -426,10 +435,11 @@ pub fn FormsSection(handle: AppHandle) -> Element {
                             max_length: Some(19),
                             on_change: move |v: String| cc_number.set(v),
                         }
-                        view {
-                            nve_style: TypedStyle::new().flex_row().gap(8.0).width_pct(100.0),
+                        ScaledRow {
+                            gap: Some(8.0),
+                            nve_style: Some(TypedStyle::new().align_items(FlexAlign::Stretch)),
                             view {
-                                nve_style: TypedStyle::new().flex_grow(1.0),
+                                nve_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0),
                                 Input {
                                     test_id: Some("ks-input-cc-exp".to_owned()),
                                     label: Some(copy("Expiry (CcExp)", pseudo)),
@@ -442,7 +452,7 @@ pub fn FormsSection(handle: AppHandle) -> Element {
                                 }
                             }
                             view {
-                                nve_style: TypedStyle::new().flex_grow(1.0),
+                                nve_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0),
                                 Input {
                                     test_id: Some("ks-input-cc-csc".to_owned()),
                                     label: Some(copy("Security Code (CcCsc / PIN)", pseudo)),
@@ -467,6 +477,8 @@ pub fn FormsSection(handle: AppHandle) -> Element {
                         Separator {}
                         view {
                             nve_style: TypedStyle::new()
+                                .width_pct(100.0)
+                                .min_width_px(0.0)
                                 .flex_col()
                                 .gap(6.0)
                                 .padding(10.0)
@@ -476,7 +488,8 @@ pub fn FormsSection(handle: AppHandle) -> Element {
                             text {
                                 test_id: "ks-nonselectable-label",
                                 nve_style: TypedStyle::new()
-                                    .font_size(11.0)
+                                    .font_size(cap_sz)
+                                    .line_height_ratio(cap_lh)
                                     .font_weight(600)
                                     .color(text_muted)
                                     .user_select(UserSelect::None),
@@ -485,8 +498,10 @@ pub fn FormsSection(handle: AppHandle) -> Element {
                             text {
                                 test_id: "ks-selectable-token",
                                 nve_style: TypedStyle::new()
-                                    .font_size(13.0)
+                                    .font_size(ui_sz)
+                                    .line_height_ratio(ui_lh)
                                     .color(text_primary)
+                                    .overflow_wrap(OverflowWrap::Anywhere)
                                     .user_select(UserSelect::Text),
                                 "nve_live_token_9f3a_7c2e_mobile_selection_ready"
                             }

@@ -69,9 +69,14 @@ pub fn ThemeProvider(#[props(default)] theme: Theme, children: Element) -> Eleme
     rsx! { {children} }
 }
 
-/// Reads the nearest [`Theme`] (subscribing to switches); [`Theme::LIGHT`] outside a provider.
+/// Reads the nearest [`Theme`] (subscribing to theme switches and live
+/// [`nve_dioxus::traits::TextScale`] updates); falls back to [`Theme::LIGHT`] outside a provider.
+///
+/// Strictly zero heap allocations in steady state.
 pub fn use_theme() -> Theme {
-    try_consume_context::<Signal<Theme>>().map_or(Theme::LIGHT, |sig| *sig.read())
+    let base = try_consume_context::<Signal<Theme>>().map_or(Theme::LIGHT, |sig| *sig.read());
+    let scale = nve_dioxus::traits::use_trait::<nve_dioxus::traits::TextScale>();
+    base.apply_trait_text_scale(scale)
 }
 
 /// The backing `Signal<Theme>` of the nearest [`ThemeProvider`], if mounted.

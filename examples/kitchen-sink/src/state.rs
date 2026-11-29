@@ -83,7 +83,7 @@ impl GallerySection {
     #[inline]
     pub const fn keywords(self) -> &'static str {
         match self {
-            Self::Overview => "overview primitives counter button iconbutton badge card separator row col stack hover active focus cursor",
+            Self::Overview => "overview primitives counter button iconbutton badge card separator row col stack scaledrow dynamic type text scale reflow hover active focus cursor",
             Self::Forms => "inputs forms input autofill inputmode otp checkbox switch formstate validation password undoredostack history notes",
             Self::Selection => "selection dates combobox multi tags datepicker daterangepicker calendar locale i18n icu plural currency number rtl",
             Self::Overlays => "overlays feedback dialog modal popover placement positioning dropdown menu tooltip toast bottomsheet detent peek half full desktop tray context",
@@ -223,6 +223,49 @@ impl LocalePreset {
     }
 }
 
+/// Interactive Dynamic Type scale preset (`100%` / `150%` / `200%` / `300%`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nve_abi::ReprEnum)]
+#[repr(u8)]
+pub enum TextScalePreset {
+    #[default]
+    Scale100 = 0,
+    Scale150 = 1,
+    Scale200 = 2,
+    Scale300 = 3,
+}
+
+impl TextScalePreset {
+    #[inline]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Scale100 => "100",
+            Self::Scale150 => "150",
+            Self::Scale200 => "200",
+            Self::Scale300 => "300",
+        }
+    }
+
+    #[inline]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Scale100 => "100%",
+            Self::Scale150 => "150%",
+            Self::Scale200 => "200%",
+            Self::Scale300 => "300%",
+        }
+    }
+
+    #[inline]
+    pub const fn scale(self) -> f32 {
+        match self {
+            Self::Scale100 => 1.0,
+            Self::Scale150 => 1.5,
+            Self::Scale200 => 2.0,
+            Self::Scale300 => 3.0,
+        }
+    }
+}
+
 /// Interactive `SpringSpec` preset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nve_abi::ReprEnum)]
 #[repr(u8)]
@@ -273,6 +316,9 @@ pub struct KitchenSinkState {
     pub theme_mode: ThemeMode,
     /// Host OS appearance (runtime environment, not persisted), followed by [`ThemeMode::System`].
     pub os: Appearance,
+    /// Optional interactive Dynamic Type override (runtime-only, not persisted). When `None`,
+    /// the gallery tracks live OS/browser `TextScale` from `EVENT_THEME_CHANGED`.
+    pub text_scale_override: Option<TextScalePreset>,
     pub density: DensityPreset,
     pub locale: LocalePreset,
     pub pseudo_locale: bool,
@@ -306,6 +352,7 @@ impl Default for KitchenSinkState {
             active_section: GallerySection::Overview,
             theme_mode: ThemeMode::System,
             os: Appearance::DARK,
+            text_scale_override: None,
             density: DensityPreset::Comfortable,
             locale: LocalePreset::EnUs,
             pseudo_locale: false,
@@ -569,6 +616,7 @@ pub fn decode_kitchen_sink_state(bytes: &[u8]) -> Option<KitchenSinkState> {
         active_section,
         theme_mode,
         os: Appearance::DARK,
+        text_scale_override: None,
         density,
         locale,
         pseudo_locale: (flags & (1 << 0)) != 0,

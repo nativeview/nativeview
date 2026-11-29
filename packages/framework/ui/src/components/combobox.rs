@@ -94,6 +94,7 @@ pub fn Combobox(
         .flex_col()
         .gap(theme.spacing.xs)
         .width_pct(100.0)
+        .min_width_px(0.0)
         .merge_opt(nve_style.as_ref());
 
     let input_bg = if disabled {
@@ -104,8 +105,10 @@ pub fn Combobox(
     let input_style = with_input_states(
         TypedStyle::new()
             .width_pct(100.0)
-            .min_height_px(38.0)
+            .min_width_px(0.0)
+            .min_height_px(theme.scaled_control_px(38.0))
             .padding_xy(theme.spacing.md, theme.spacing.sm)
+            .line_height_ratio(theme.typography.body.line_height)
             .surface(TypedSurfaceStyle {
                 background: input_bg,
                 border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
@@ -142,15 +145,20 @@ pub fn Combobox(
             box_shadow: theme.elevation.overlay,
         });
 
-    let label_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.primary,
-        font_size: theme.typography.ui.size,
-        font_weight: 600,
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
+    let label_style = TypedStyle::new()
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.ui.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.ui.size,
+            font_weight: 600,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
 
     let muted_style = TypedStyle::new()
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.ui.line_height)
         .padding_xy(theme.spacing.md, theme.spacing.sm)
         .text_style(TypedTextStyle {
             color: theme.text.tertiary,
@@ -184,13 +192,16 @@ pub fn Combobox(
         disabled,
     );
 
-    let tag_text_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.primary,
-        font_size: theme.typography.caption.size,
-        font_weight: 500,
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
+    let tag_text_style = TypedStyle::new()
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.caption.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.caption.size,
+            font_weight: 500,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
 
     let rendered_tags: Vec<Element> = if multi {
         selected_vals
@@ -249,6 +260,8 @@ pub fn Combobox(
             let opt_style = with_pressable_states(
                 TypedStyle::new()
                     .flex_row()
+                    .min_width_px(0.0)
+                    .min_height_px(theme.scaled_control_px(34.0))
                     .justify_content(FlexJustify::SpaceBetween)
                     .align_items(FlexAlign::Center)
                     .padding_xy(theme.spacing.md, theme.spacing.sm)
@@ -269,17 +282,21 @@ pub fn Combobox(
                 opt_disabled,
             );
 
-            let opt_text_style = TypedStyle::new().text_style(TypedTextStyle {
-                color: if is_sel {
-                    selected_text(&theme)
-                } else {
-                    theme.text.primary
-                },
-                font_size: theme.typography.ui.size,
-                font_weight: if is_sel || is_hl { 600 } else { 400 },
-                text_align: TextAlign::Left,
-                opacity: 1.0,
-            });
+            let opt_text_style = TypedStyle::new()
+                .flex_shrink(1.0)
+                .min_width_px(0.0)
+                .line_height_ratio(theme.typography.ui.line_height)
+                .text_style(TypedTextStyle {
+                    color: if is_sel {
+                        selected_text(&theme)
+                    } else {
+                        theme.text.primary
+                    },
+                    font_size: theme.typography.ui.size,
+                    font_weight: if is_sel || is_hl { 600 } else { 400 },
+                    text_align: TextAlign::Left,
+                    opacity: 1.0,
+                });
 
             let aria_sel = if is_sel { "true" } else { "false" };
             rsx! {

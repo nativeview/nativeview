@@ -62,7 +62,7 @@ pub(crate) fn render_calendar_dialog(
         .flex_col()
         .padding(theme.spacing.md)
         .gap(theme.spacing.sm)
-        .min_width_px(280.0)
+        .min_width_px(260.0)
         .z_index(Layer::Popover.z())
         .surface(TypedSurfaceStyle {
             background: theme.surface.overlay,
@@ -86,10 +86,23 @@ pub(crate) fn render_calendar_dialog(
         .justify_content(FlexJustify::SpaceBetween)
         .align_items(FlexAlign::Center)
         .gap(theme.spacing.sm);
+    let nav_dim = theme
+        .scaled_control_px(30.0)
+        .max(theme.typography.ui.line_height_px().ceil());
+    let cell_min_w = 34.0 * theme.text_scale.clamp(0.85, 1.25);
+    let weekday_min_h = theme
+        .scaled_control_px(24.0)
+        .max(theme.typography.caption.line_height_px().ceil());
+    let day_min_h = theme
+        .scaled_control_px(34.0)
+        .max(theme.typography.ui.line_height_px().ceil());
+
     let nav_btn_style = with_pressable_states(
         TypedStyle::new()
-            .width_px(30.0)
-            .height_px(30.0)
+            .min_width_px(nav_dim)
+            .min_height_px(nav_dim)
+            .flex_shrink(0.0)
+            .padding_xy(theme.spacing.xs, theme.spacing.xs)
             .justify_content(FlexJustify::Center)
             .align_items(FlexAlign::Center)
             .surface(TypedSurfaceStyle {
@@ -104,37 +117,47 @@ pub(crate) fn render_calendar_dialog(
         theme.surface.base,
         disabled,
     );
-    let nav_text_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.primary,
-        font_size: theme.typography.ui.size,
-        font_weight: 600,
-        text_align: TextAlign::Center,
-        opacity: 1.0,
-    });
-    let title_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.primary,
-        font_size: theme.typography.body.size,
-        font_weight: 600,
-        text_align: TextAlign::Center,
-        opacity: 1.0,
-    });
+    let nav_text_style = TypedStyle::new()
+        .line_height_ratio(theme.typography.ui.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.ui.size,
+            font_weight: 600,
+            text_align: TextAlign::Center,
+            opacity: 1.0,
+        });
+    let title_style = TypedStyle::new()
+        .flex_shrink(1.0)
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.body.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.body.size,
+            font_weight: 600,
+            text_align: TextAlign::Center,
+            opacity: 1.0,
+        });
     let grid_style = TypedStyle::new().flex_col().gap(theme.spacing.xs);
     let row_style = TypedStyle::new()
         .flex_row()
         .justify_content(FlexJustify::SpaceBetween)
         .gap(2.0);
     let weekday_cell_style = TypedStyle::new()
-        .width_px(34.0)
-        .height_px(24.0)
+        .flex_grow(1.0)
+        .flex_shrink(1.0)
+        .min_width_px(cell_min_w)
+        .min_height_px(weekday_min_h)
         .justify_content(FlexJustify::Center)
         .align_items(FlexAlign::Center);
-    let weekday_text_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.tertiary,
-        font_size: theme.typography.caption.size,
-        font_weight: 600,
-        text_align: TextAlign::Center,
-        opacity: 1.0,
-    });
+    let weekday_text_style = TypedStyle::new()
+        .line_height_ratio(theme.typography.caption.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.tertiary,
+            font_size: theme.typography.caption.size,
+            font_weight: 600,
+            text_align: TextAlign::Center,
+            opacity: 1.0,
+        });
 
     let rendered_weekdays: Vec<Element> = weekday_labels
         .iter()
@@ -178,8 +201,11 @@ pub(crate) fn render_calendar_dialog(
                         );
                     let cell_style = with_pressable_states(
                         TypedStyle::new()
-                            .width_px(34.0)
-                            .height_px(34.0)
+                            .flex_grow(1.0)
+                            .flex_shrink(1.0)
+                            .min_width_px(cell_min_w)
+                            .min_height_px(day_min_h)
+                            .padding_xy(2.0, 2.0)
                             .justify_content(FlexJustify::Center)
                             .align_items(FlexAlign::Center)
                             .surface(TypedSurfaceStyle {
@@ -200,13 +226,15 @@ pub(crate) fn render_calendar_dialog(
                         bg,
                         cell_disabled,
                     );
-                    let cell_text_style = TypedStyle::new().text_style(TypedTextStyle {
-                        color: fg,
-                        font_size: theme.typography.ui.size,
-                        font_weight: if is_endpoint || cell.is_today { 600 } else { 400 },
-                        text_align: TextAlign::Center,
-                        opacity: 1.0,
-                    });
+                    let cell_text_style = TypedStyle::new()
+                        .line_height_ratio(theme.typography.ui.line_height)
+                        .text_style(TypedTextStyle {
+                            color: fg,
+                            font_size: theme.typography.ui.size,
+                            font_weight: if is_endpoint || cell.is_today { 600 } else { 400 },
+                            text_align: TextAlign::Center,
+                            opacity: 1.0,
+                        });
 
                     let aria_sel = if is_endpoint { "true" } else { "false" };
                     let aria_dis = if cell_disabled { "true" } else { "false" };
@@ -379,14 +407,21 @@ pub(crate) fn build_trigger_styles(
     disabled: bool,
     has_value: bool,
 ) -> (TypedStyle, TypedStyle, TypedStyle, TypedStyle) {
-    let wrap_style = TypedStyle::new().flex_col().gap(theme.spacing.xs);
-    let label_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.primary,
-        font_size: theme.typography.ui.size,
-        font_weight: 600,
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
+    let wrap_style = TypedStyle::new()
+        .flex_col()
+        .width_pct(100.0)
+        .min_width_px(0.0)
+        .gap(theme.spacing.xs);
+    let label_style = TypedStyle::new()
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.ui.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.ui.size,
+            font_weight: 600,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
     let trig_bg = if disabled {
         theme.surface.subtle
     } else {
@@ -395,9 +430,10 @@ pub(crate) fn build_trigger_styles(
     let trigger_style = with_pressable_states(
         TypedStyle::new()
             .flex_row()
+            .min_width_px(0.0)
             .justify_content(FlexJustify::SpaceBetween)
             .align_items(FlexAlign::Center)
-            .min_height_px(38.0)
+            .min_height_px(theme.scaled_control_px(38.0))
             .padding_xy(theme.spacing.md, theme.spacing.sm)
             .surface(TypedSurfaceStyle {
                 background: trig_bg,
@@ -411,12 +447,16 @@ pub(crate) fn build_trigger_styles(
         trig_bg,
         disabled,
     );
-    let trigger_text_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: if has_value { theme.text.primary } else { theme.text.tertiary },
-        font_size: theme.typography.body.size,
-        font_weight: 400,
-        text_align: TextAlign::Left,
-        opacity: if disabled { 0.55 } else { 1.0 },
-    });
+    let trigger_text_style = TypedStyle::new()
+        .flex_shrink(1.0)
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.body.line_height)
+        .text_style(TypedTextStyle {
+            color: if has_value { theme.text.primary } else { theme.text.tertiary },
+            font_size: theme.typography.body.size,
+            font_weight: 400,
+            text_align: TextAlign::Left,
+            opacity: if disabled { 0.55 } else { 1.0 },
+        });
     (wrap_style, label_style, trigger_style, trigger_text_style)
 }

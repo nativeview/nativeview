@@ -3,7 +3,50 @@
 
 use nve_host_services::ServiceError;
 
-use crate::{LocaleSnapshot, SystemEnvBackend, TextDirection, ThemeSnapshot};
+use crate::{
+    clamp_font_scale_x1000, LocaleSnapshot, SystemEnvBackend, TextDirection, ThemeSnapshot,
+    FONT_SCALE_DEFAULT_X1000,
+};
+
+/// Parses Linux desktop text scaling with zero subprocess spawning.
+///
+/// Priority order:
+/// 1. `NVE_TEXT_SCALE` environment override (float multiplier, e.g. `"1.5"`).
+/// 2. `GTK_TEXT_SCALE` environment hint (float multiplier, e.g. `"1.25"`).
+/// 3. `gtk-xft-dpi` from GTK 3 `settings.ini` (`dpi / (1024 * 96)`, where `98304` = `1.0×`).
+/// 4. Default `1000` (`1.0×`).
+pub fn parse_linux_text_scale(
+    env_nve: Option<&str>,
+    env_gtk: Option<&str>,
+    settings_ini: Option<&str>,
+) -> u16 {
+    for candidate in [env_nve, env_gtk].into_iter().flatten() {
+        let trimmed = candidate.trim();
+        if let Ok(val) = trimmed.parse::<f64>()
+            && val.is_finite()
+            && val > 0.0
+        {
+            return clamp_font_scale_x1000(val);
+        }
+    }
+    if let Some(ini) = settings_ini {
+        for raw_line in ini.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
+            if let Some((key, val)) = line.split_once('=')
+                && key.trim().eq_ignore_ascii_case("gtk-xft-dpi")
+                && let Ok(xft_dpi) = val.trim().parse::<f64>()
+                && xft_dpi.is_finite()
+                && xft_dpi > 0.0
+            {
+                return clamp_font_scale_x1000(xft_dpi / (1024.0 * 96.0));
+            }
+        }
+    }
+    FONT_SCALE_DEFAULT_X1000
+}
 
 /// Parses a POSIX (`en_US.UTF-8`, `ar_EG@euro`) or BCP-47 (`en-US`, `he-IL`) locale string
 /// into a normalized [`LocaleSnapshot`].
@@ -98,18 +141,22 @@ impl SystemEnvBackend for NativeSystemEnv {
 #[cfg(target_os = "macos")]
 mod platform {
     use nve_host_services::apple_objc::{
-        cls, msg_id0, msg_id1, nsstring_from_str, nsstring_to_string, objc_msgSend, sel,
-        with_autorelease_pool, Id, Sel,
+        cls, msg_f64_0, msg_id0, msg_id1, msg_id2, nsstring_from_str, nsstring_to_string,
+        objc_msgSend, sel, with_autorelease_pool, Id, Sel,
     };
     use nve_host_services::ServiceError;
 
-    use crate::{ColorScheme, ContrastLevel, LocaleSnapshot, ThemeSnapshot};
+    use crate::{
+        clamp_font_scale_x1000, ColorScheme, ContrastLevel, LocaleSnapshot, ThemeSnapshot,
+        FONT_SCALE_DEFAULT_X1000,
+    };
 
     use super::parse_locale_tag;
 
     #[link(name = "AppKit", kind = "framework")]
     unsafe extern "C" {
         static NSApp: Id;
+        static NSFontTextStyleBody: Id;
     }
 
     pub fn get_theme() -> Result<ThemeSnapshot, ServiceError> {
@@ -173,13 +220,34 @@ mod platform {
                 }
             }
 
+            let mut font_scale_x1000 = FONT_SCALE_DEFAULT_X1000;
+            let font_cls = cls(b"NSFont\0");
+            if !font_cls.is_null() {
+                let resp_sel = sel(b"respondsToSelector:\0");
+                let resp_fn: unsafe extern "C" fn(Id, Sel, Sel) -> i8 =
+                    std::mem::transmute(objc_msgSend as *const ());
+                let pref_sel = sel(b"preferredFontForTextStyle:options:\0");
+                if resp_fn(font_cls, resp_sel, pref_sel) != 0 {
+                    let style = NSFontTextStyleBody;
+                    if !style.is_null() {
+                        let body_font = msg_id2(font_cls, pref_sel, style, std::ptr::null_mut());
+                        if !body_font.is_null() {
+                            let pt = msg_f64_0(body_font, sel(b"pointSize\0"));
+                            if pt.is_finite() && pt > 0.0 {
+                                font_scale_x1000 = clamp_font_scale_x1000(pt / 13.0);
+                            }
+                        }
+                    }
+                }
+            }
+
             Ok(ThemeSnapshot {
                 color_scheme: Some(color_scheme),
                 contrast,
                 reduced_motion,
                 reduced_transparency,
                 accent_rgba: 0x007A_FFFF,
-                font_scale_x1000: 1000,
+                font_scale_x1000,
                 scale_factor_x100: 200,
             })
         })
@@ -227,7 +295,10 @@ mod platform {
     use nve_host_services::win32_str::to_wide_nul;
     use nve_host_services::ServiceError;
 
-    use crate::{ColorScheme, ContrastLevel, LocaleSnapshot, ThemeSnapshot};
+    use crate::{
+        clamp_font_scale_x1000, ColorScheme, ContrastLevel, LocaleSnapshot, ThemeSnapshot,
+        FONT_SCALE_DEFAULT_X1000,
+    };
 
     use super::parse_locale_tag;
 
@@ -274,13 +345,36 @@ mod platform {
         } else {
             ColorScheme::Light
         };
+
+        let a11y_subkey = to_wide_nul("Software\\Microsoft\\Accessibility");
+        let scale_val_name = to_wide_nul("TextScaleFactor");
+        let mut text_scale_pct: u32 = 100;
+        let mut scale_size: u32 = std::mem::size_of::<u32>() as u32;
+        // SAFETY: `a11y_subkey` and `scale_val_name` are NUL-terminated UTF-16 and out-pointers are valid.
+        let scale_status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                a11y_subkey.as_ptr(),
+                scale_val_name.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&mut text_scale_pct as *mut u32).cast(),
+                &mut scale_size,
+            )
+        };
+        let font_scale_x1000 = if scale_status == 0 && text_scale_pct > 0 {
+            clamp_font_scale_x1000(f64::from(text_scale_pct) / 100.0)
+        } else {
+            FONT_SCALE_DEFAULT_X1000
+        };
+
         Ok(ThemeSnapshot {
             color_scheme: Some(color_scheme),
             contrast: ContrastLevel::Standard,
             reduced_motion: false,
             reduced_transparency: false,
             accent_rgba: 0x0078_D4FF,
-            font_scale_x1000: 1000,
+            font_scale_x1000,
             scale_factor_x100: 100,
         })
     }
@@ -307,7 +401,21 @@ mod platform {
 
     use crate::{ColorScheme, ContrastLevel, LocaleSnapshot, ThemeSnapshot};
 
-    use super::parse_locale_tag;
+    use super::{parse_linux_text_scale, parse_locale_tag};
+
+    fn read_gtk_settings_ini() -> Option<String> {
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+            && !xdg.is_empty()
+            && let Ok(contents) = std::fs::read_to_string(format!("{xdg}/gtk-3.0/settings.ini"))
+        {
+            return Some(contents);
+        }
+        let home = std::env::var("HOME").ok()?;
+        if home.is_empty() {
+            return None;
+        }
+        std::fs::read_to_string(format!("{home}/.config/gtk-3.0/settings.ini")).ok()
+    }
 
     pub fn get_theme() -> Result<ThemeSnapshot, ServiceError> {
         let dark_hint = std::env::var("GTK_THEME").ok().is_some_and(|v| {
@@ -315,6 +423,18 @@ mod platform {
                 .windows(4)
                 .any(|w| w.eq_ignore_ascii_case(b"dark"))
         });
+        let env_nve = std::env::var("NVE_TEXT_SCALE").ok();
+        let env_gtk = std::env::var("GTK_TEXT_SCALE").ok();
+        let settings_ini = if env_nve.is_none() && env_gtk.is_none() {
+            read_gtk_settings_ini()
+        } else {
+            None
+        };
+        let font_scale_x1000 = parse_linux_text_scale(
+            env_nve.as_deref(),
+            env_gtk.as_deref(),
+            settings_ini.as_deref(),
+        );
         Ok(ThemeSnapshot {
             color_scheme: Some(if dark_hint {
                 ColorScheme::Dark
@@ -325,7 +445,7 @@ mod platform {
             reduced_motion: false,
             reduced_transparency: false,
             accent_rgba: 0x3584_E4FF,
-            font_scale_x1000: 1000,
+            font_scale_x1000,
             scale_factor_x100: 100,
         })
     }

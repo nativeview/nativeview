@@ -8,8 +8,8 @@ use nve_dioxus::prelude::*;
 use nve_ui::{
     effective_bottom_inset, use_keyboard_insets, use_theme, Badge, BadgeVariant, Button,
     ButtonSize, ButtonVariant, Card, CardVariant, Input, KeyboardAvoidingView, KeyboardInsets,
-    Orientation, RowHeights, SplitBound, SplitPane, TabList, TabPanel, TabTrigger, TabsRoot,
-    VirtualList,
+    Orientation, RowHeights, ScaledRow, SplitBound, SplitPane, TabList, TabPanel, TabTrigger,
+    TabsRoot, VirtualList,
 };
 
 use crate::i18n_copy::copy;
@@ -60,6 +60,12 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
     let surface_subtle = theme.surface.subtle;
     let border = theme.border.default;
     let accent = theme.status.accent.text;
+    let cap_sz = theme.typography.caption.size;
+    let cap_lh = theme.typography.caption.line_height;
+    let ui_sz = theme.typography.ui.size;
+    let ui_lh = theme.typography.ui.line_height;
+    let title_sz = theme.typography.title.size;
+    let title_lh = theme.typography.title.line_height;
 
     let sim_kb_insets = KeyboardInsets::new(
         simulated_kb_px(),
@@ -95,7 +101,7 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                 padding: Some(16.0),
                 gap: Some(10.0),
                 text {
-                    nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                    nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                     "{copy(\"TabsRoot / TabList / TabTrigger / TabPanel\", pseudo)}"
                 }
                 TabsRoot {
@@ -121,21 +127,21 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                     TabPanel {
                         value: "architecture".to_owned(),
                         text {
-                            nve_style: TypedStyle::new().font_size(13.0).color(text_secondary),
+                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_secondary),
                             "One Dioxus rsx! tree compiles to flat binary CommandBuffers targeting Web DOM, Skia GPU, SwiftUI/AppKit, Jetpack Compose, and Win32."
                         }
                     }
                     TabPanel {
                         value: "binary".to_owned(),
                         text {
-                            nve_style: TypedStyle::new().font_size(13.0).color(text_secondary),
+                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_secondary),
                             "Direct binary encoding on hot paths: direct #[repr(C)] slabs, borrowed NveSceneView slices, and compact versioned state snapshots."
                         }
                     }
                     TabPanel {
                         value: "a11y".to_owned(),
                         text {
-                            nve_style: TypedStyle::new().font_size(13.0).color(text_secondary),
+                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_secondary),
                             "Roving tabindex, FocusTrap, ARIA roles/expanded/selected attributes, and ReducedMotion preferences are first-class."
                         }
                     }
@@ -156,7 +162,7 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                         .justify_content(FlexJustify::SpaceBetween)
                         .gap(8.0),
                     text {
-                        nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                        nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                         "{copy(\"Resizable SplitPane\", pseudo)}"
                     }
                     Badge {
@@ -167,7 +173,7 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                 view {
                     nve_style: TypedStyle::new()
                         .width_pct(100.0)
-                        .height_px(164.0),
+                        .min_height_px(theme.scaled_control_px(164.0)),
                     SplitPane {
                         test_id: Some("ks-split-pane".to_owned()),
                         orientation: Orientation::Horizontal,
@@ -175,32 +181,32 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                         container_size: 800.0,
                         min_primary: SplitBound::Ratio(0.2),
                         min_secondary: SplitBound::Ratio(0.2),
-                        nve_style: Some(TypedStyle::new().width_pct(100.0)),
+                        nve_style: Some(TypedStyle::new().width_pct(100.0).min_height_px(theme.scaled_control_px(164.0))),
                         on_change: move |r: f32| split_ratio.set(r),
                         primary: rsx! {
                             view {
                                 nve_style: TypedStyle::new()
                                     .width_pct(100.0)
-                                    .height_pct(100.0)
+                                    .min_width_px(0.0)
                                     .padding(12.0)
                                     .gap(6.0)
                                     .bg(surface_subtle)
                                     .radius(8.0),
-                                text { nve_style: TypedStyle::new().font_size(13.0).font_weight(700).color(text_primary), "Primary Pane" }
-                                text { nve_style: TypedStyle::new().font_size(12.0).color(text_muted), "Drag or use Left/Right arrows on the divider." }
+                                text { nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary), "Primary Pane" }
+                                text { nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Drag or use Left/Right arrows on the divider." }
                             }
                         },
                         secondary: rsx! {
                             view {
                                 nve_style: TypedStyle::new()
                                     .width_pct(100.0)
-                                    .height_pct(100.0)
+                                    .min_width_px(0.0)
                                     .padding(12.0)
                                     .gap(6.0)
                                     .bg(surface_subtle)
                                     .radius(8.0),
-                                text { nve_style: TypedStyle::new().font_size(13.0).font_weight(700).color(text_primary), "Secondary Pane" }
-                                text { nve_style: TypedStyle::new().font_size(12.0).color(text_muted), "Collapsible inspector pane with min/max bounds." }
+                                text { nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary), "Secondary Pane" }
+                                text { nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Collapsible inspector pane with min/max bounds." }
                             }
                         },
                     }
@@ -221,7 +227,7 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                         .justify_content(FlexJustify::SpaceBetween)
                         .gap(8.0),
                     text {
-                        nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                        nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                         "{copy(\"VirtualList — 1,000 Variable-Height Rows\", pseudo)}"
                     }
                     Badge {
@@ -267,7 +273,7 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                     }
                     text {
                         test_id: "ks-vl-selected",
-                        nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
+                        nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                         "Selected row: {selected_label}"
                     }
                 }
@@ -323,7 +329,7 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                         .justify_content(FlexJustify::SpaceBetween)
                         .gap(8.0),
                     text {
-                        nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                        nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                         "{copy(\"KeyboardAvoidingView Preview\", pseudo)}"
                     }
                     view {
@@ -365,13 +371,14 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                                 .bg(surface_subtle),
                             text {
                                 test_id: "ks-kb-live-readout",
-                                nve_style: TypedStyle::new().font_size(12.0).color(text_primary),
+                                nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_primary),
                                 "Live host insets — KB: {live_kb.height:.0}dp (os_resize={live_os_resize}, interactive={live_interactive}) · SafeArea: T={live_safe_area.top:.0} R={live_safe_area.right:.0} B={live_safe_area.bottom:.0} L={live_safe_area.left:.0} · Effective bottom: {effective_kb:.0}dp"
                             }
-                            view {
-                                nve_style: TypedStyle::new().flex_row().gap(8.0).align_items(FlexAlign::FlexEnd).width_pct(100.0),
+                            ScaledRow {
+                                gap: Some(8.0),
+                                align: Some("flex-end".to_owned()),
                                 view {
-                                    nve_style: TypedStyle::new().flex_grow(1.0),
+                                    nve_style: TypedStyle::new().width_pct(100.0).flex_grow(1.0).min_width_px(0.0),
                                     Input {
                                         test_id: Some("ks-chat-composer".to_owned()),
                                         placeholder: Some("Message composer above mobile keyboard...".to_owned()),
@@ -402,7 +409,7 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                             if let Some(sent) = chat_last_sent() {
                                 text {
                                     test_id: "ks-chat-sent",
-                                    nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
+                                    nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                                     "Sent: {sent}"
                                 }
                             }

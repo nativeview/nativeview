@@ -7,7 +7,7 @@ use nve_dioxus::prelude::*;
 use nve_motion::{write_transitions, Motion, TransitionSpec};
 use nve_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Col,
-    IconButton, Orientation, Row, Separator, Stack,
+    IconButton, Orientation, ScaledRow, Separator, Stack,
 };
 
 use crate::i18n_copy::copy;
@@ -37,6 +37,18 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
     let accent_text = theme.status.accent.text;
     let surface_subtle = theme.surface.subtle;
     let border = theme.border.default;
+    let scale = theme.text_scale;
+    let scale_pct = (scale * 100.0).round() as u32;
+    let cap_sz = theme.typography.caption.size;
+    let cap_lh = theme.typography.caption.line_height;
+    let ui_sz = theme.typography.ui.size;
+    let ui_lh = theme.typography.ui.line_height;
+    let body_sz = theme.typography.body.size;
+    let body_lh = theme.typography.body.line_height;
+    let title_sz = theme.typography.title.size;
+    let title_lh = theme.typography.title.line_height;
+    let display_sz = theme.typography.display_sm.size;
+    let display_lh = theme.typography.display_sm.line_height;
 
     let hover_card_style = TypedStyle::new()
         .padding_xy(14.0, 12.0)
@@ -70,20 +82,20 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
 
             // Interactive Counter + Quick Telemetry Row
             view {
-                nve_style: responsive_two_col(),
+                nve_style: responsive_two_col(scale),
 
                 view {
-                    nve_style: responsive_two_col_cell(),
+                    nve_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-counter-card".to_owned()),
                         variant: CardVariant::Elevated,
                         padding: Some(16.0),
                         gap: Some(12.0),
-                        Row {
+                        ScaledRow {
                             justify: Some("space-between".to_owned()),
                             align: Some("center".to_owned()),
                             text {
-                                nve_style: TypedStyle::new().font_size(12.0).font_weight(700).color(accent_text),
+                                nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).font_weight(700).color(accent_text),
                                 "{copy(\"INTERACTIVE COUNTER\", pseudo)}"
                             }
                             Badge {
@@ -93,7 +105,7 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                         }
                         text {
                             test_id: "ks-counter-value",
-                            nve_style: TypedStyle::new().font_size(28.0).font_weight(700).color(text_primary),
+                            nve_style: TypedStyle::new().font_size(display_sz).line_height_ratio(display_lh).font_weight(700).color(text_primary),
                             "Count: {snap.counter}"
                         }
                         view {
@@ -136,14 +148,14 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
 
                 // Interaction States (:hover / :active / :focus-visible) & CursorKind
                 view {
-                    nve_style: responsive_two_col_cell(),
+                    nve_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-cursor-card".to_owned()),
                         variant: CardVariant::Outlined,
                         padding: Some(16.0),
                         gap: Some(12.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(14.0).font_weight(700).color(text_primary),
+                            nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                             "{copy(\"Pseudo-States & CursorKind\", pseudo)}"
                         }
                         pressable {
@@ -157,7 +169,7 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                                 last_action.set("Activated interactive pseudo-state tile".to_owned());
                             },
                             text {
-                                nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(text_primary),
+                                nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(text_primary),
                                 "{hover_demo_label}"
                             }
                         }
@@ -184,16 +196,16 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                 variant: CardVariant::Outlined,
                 padding: Some(16.0),
                 gap: Some(12.0),
-                Row {
+                ScaledRow {
                     justify: Some("space-between".to_owned()),
                     align: Some("center".to_owned()),
                     text {
-                        nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                        nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                         "{copy(\"Button & IconButton Matrix\", pseudo)}"
                     }
                     text {
                         test_id: "ks-last-action",
-                        nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
+                        nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                         "{last_action}"
                     }
                 }
@@ -315,6 +327,66 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                 }
             }
 
+            // Dynamic Type 100%–300% & Adaptive ScaledRow Showcase
+            Card {
+                test_id: Some("ks-dynamic-type-card".to_owned()),
+                variant: CardVariant::Elevated,
+                padding: Some(16.0),
+                gap: Some(12.0),
+                ScaledRow {
+                    justify: Some("space-between".to_owned()),
+                    align: Some("center".to_owned()),
+                    text {
+                        nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
+                        "{copy(\"Dynamic Type & Adaptive Reflow\", pseudo)}"
+                    }
+                    Badge {
+                        test_id: Some("ks-text-scale-readout".to_owned()),
+                        label: format!("Scale: {scale_pct}%"),
+                        variant: if scale >= 1.5 { BadgeVariant::Warning } else { BadgeVariant::Accent },
+                    }
+                }
+                view {
+                    nve_style: TypedStyle::new()
+                        .width_pct(100.0)
+                        .flex_col()
+                        .gap(10.0)
+                        .padding(12.0)
+                        .radius(theme.radius.md)
+                        .bg(surface_subtle)
+                        .border(1.0, border),
+                    ScaledRow {
+                        test_id: Some("ks-scaled-row-demo".to_owned()),
+                        text {
+                            test_id: "ks-scaled-row-label",
+                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(text_secondary),
+                            "{copy(\"Preferred Reading Scale\", pseudo)}"
+                        }
+                        text {
+                            test_id: "ks-scaled-row-value",
+                            nve_style: TypedStyle::new().font_size(body_sz).line_height_ratio(body_lh).font_weight(700).color(text_primary),
+                            if scale >= 1.5 {
+                                "{scale_pct}% · Body {body_sz:.0}px · Stacked (Column)"
+                            } else {
+                                "{scale_pct}% · Body {body_sz:.0}px · Inline (Row)"
+                            }
+                        }
+                    }
+                    Separator { margin: 0.0 }
+                    ScaledRow {
+                        test_id: Some("ks-scaled-row-action".to_owned()),
+                        text {
+                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
+                            "{copy(\"ScaledRow switches horizontal pairs to vertical columns at ≥ 150% so labels never clip or collide.\", pseudo)}"
+                        }
+                        Badge {
+                            label: if scale >= 1.5 { "Column Mode".to_owned() } else { "Row Mode".to_owned() },
+                            variant: BadgeVariant::Neutral,
+                        }
+                    }
+                }
+            }
+
             // Badges + Card Variants + Stack/Row/Col
             Card {
                 test_id: Some("ks-badges-cards".to_owned()),
@@ -322,7 +394,7 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                 padding: Some(16.0),
                 gap: Some(12.0),
                 text {
-                    nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                    nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                     "{copy(\"Badges, Cards & Stack / Row / Col\", pseudo)}"
                 }
                 view {
@@ -335,35 +407,35 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                 }
                 Separator {}
                 view {
-                    nve_style: responsive_two_col(),
+                    nve_style: responsive_two_col(scale),
                     view {
-                        nve_style: responsive_two_col_cell(),
+                        nve_style: responsive_two_col_cell(scale),
                         Card {
                             variant: CardVariant::Elevated,
                             padding: Some(12.0),
                             gap: Some(6.0),
-                            text { nve_style: TypedStyle::new().font_size(13.0).font_weight(700).color(text_primary), "CardVariant::Elevated" }
-                            text { nve_style: TypedStyle::new().font_size(12.0).color(text_muted), "Elevated surface with theme-aware shadow." }
+                            text { nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary), "CardVariant::Elevated" }
+                            text { nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Elevated surface with theme-aware shadow." }
                         }
                     }
                     view {
-                        nve_style: responsive_two_col_cell(),
+                        nve_style: responsive_two_col_cell(scale),
                         Card {
                             variant: CardVariant::Outlined,
                             padding: Some(12.0),
                             gap: Some(6.0),
-                            text { nve_style: TypedStyle::new().font_size(13.0).font_weight(700).color(text_primary), "CardVariant::Outlined" }
-                            text { nve_style: TypedStyle::new().font_size(12.0).color(text_muted), "Crisp 1px semantic border container." }
+                            text { nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary), "CardVariant::Outlined" }
+                            text { nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Crisp 1px semantic border container." }
                         }
                     }
                     view {
-                        nve_style: responsive_two_col_cell(),
+                        nve_style: responsive_two_col_cell(scale),
                         Card {
                             variant: CardVariant::Subtle,
                             padding: Some(12.0),
                             gap: Some(6.0),
-                            text { nve_style: TypedStyle::new().font_size(13.0).font_weight(700).color(text_primary), "CardVariant::Subtle" }
-                            text { nve_style: TypedStyle::new().font_size(12.0).color(text_muted), "Low-contrast recessed surface." }
+                            text { nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary), "CardVariant::Subtle" }
+                            text { nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Low-contrast recessed surface." }
                         }
                     }
                 }
@@ -373,7 +445,7 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                     Col {
                         gap: Some(6.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(12.0).font_weight(600).color(text_secondary),
+                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(text_secondary),
                             "Row / Col / Stack Flex Primitives"
                         }
                         view {
@@ -391,7 +463,7 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                                         .bg(surface_subtle)
                                         .border(1.0, border),
                                     text {
-                                        nve_style: TypedStyle::new().font_size(12.0).color(text_primary),
+                                        nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_primary),
                                         "Stack Item #{idx}"
                                     }
                                 }
@@ -412,6 +484,7 @@ fn CursorChip(
     border: ColorRgba,
     text_color: ColorRgba,
 ) -> Element {
+    let theme = use_theme();
     let chip_style = TypedStyle::new()
         .padding_xy(10.0, 6.0)
         .radius(6.0)
@@ -423,7 +496,10 @@ fn CursorChip(
         view {
             nve_style: chip_style,
             text {
-                nve_style: TypedStyle::new().font_size(12.0).color(text_color),
+                nve_style: TypedStyle::new()
+                    .font_size(theme.typography.caption.size)
+                    .line_height_ratio(theme.typography.caption.line_height)
+                    .color(text_color),
                 "{label}"
             }
         }

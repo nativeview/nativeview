@@ -107,13 +107,16 @@ pub fn Tooltip(
     let pos_arrow_x = computed.and_then(|p| p.arrow_x).map(|v| format!("{v:.2}"));
     let pos_arrow_y = computed.and_then(|p| p.arrow_y).map(|v| format!("{v:.2}"));
 
-    let tip_text_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.surface.base,
-        font_size: theme.typography.caption.size,
-        font_weight: 500,
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
+    let tip_text_style = TypedStyle::new()
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.caption.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.surface.base,
+            font_size: theme.typography.caption.size,
+            font_weight: 500,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
 
     let aria_expanded = if is_open { "true" } else { "false" };
     let described_by = if is_open {

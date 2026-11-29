@@ -51,6 +51,11 @@ pub fn SelectionSection(handle: AppHandle) -> Element {
     let text_muted = theme.text.tertiary;
     let surface_subtle = theme.surface.subtle;
     let border = theme.border.default;
+    let scale = theme.text_scale;
+    let ui_sz = theme.typography.ui.size;
+    let ui_lh = theme.typography.ui.line_height;
+    let title_sz = theme.typography.title.size;
+    let title_lh = theme.typography.title.line_height;
 
     let single_selected = if snap.combobox_single.is_empty() {
         Vec::new()
@@ -71,17 +76,17 @@ pub fn SelectionSection(handle: AppHandle) -> Element {
 
             // Combobox Single + Multi
             view {
-                nve_style: responsive_two_col(),
+                nve_style: responsive_two_col(scale),
 
                 view {
-                    nve_style: responsive_two_col_cell(),
+                    nve_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-combobox-single-card".to_owned()),
                         variant: CardVariant::Outlined,
                         padding: Some(16.0),
                         gap: Some(10.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                            nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                             "{copy(\"Single-Select Combobox\", pseudo)}"
                         }
                         Combobox {
@@ -98,21 +103,21 @@ pub fn SelectionSection(handle: AppHandle) -> Element {
                         }
                         text {
                             test_id: "ks-combobox-single-value",
-                            nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
+                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                             "Selected runtime: {snap.combobox_single}"
                         }
                     }
                 }
 
                 view {
-                    nve_style: responsive_two_col_cell(),
+                    nve_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-combobox-multi-card".to_owned()),
                         variant: CardVariant::Outlined,
                         padding: Some(16.0),
                         gap: Some(10.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                            nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                             "{copy(\"Multi-Select Combobox (Tags)\", pseudo)}"
                         }
                         Combobox {
@@ -142,21 +147,21 @@ pub fn SelectionSection(handle: AppHandle) -> Element {
 
             // Locale-Aware DatePicker + DateRangePicker
             view {
-                nve_style: responsive_two_col(),
+                nve_style: responsive_two_col(scale),
 
                 view {
-                    nve_style: responsive_two_col_cell(),
+                    nve_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-datepicker-card".to_owned()),
                         variant: CardVariant::Elevated,
                         padding: Some(16.0),
                         gap: Some(10.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                            nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                             "{copy(\"Locale-Aware DatePicker\", pseudo)}"
                         }
                         text {
-                            nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
+                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                             "{snap.locale.week_note()}"
                         }
                         DatePicker {
@@ -173,18 +178,18 @@ pub fn SelectionSection(handle: AppHandle) -> Element {
                 }
 
                 view {
-                    nve_style: responsive_two_col_cell(),
+                    nve_style: responsive_two_col_cell(scale),
                     Card {
                         test_id: Some("ks-daterange-card".to_owned()),
                         variant: CardVariant::Elevated,
                         padding: Some(16.0),
                         gap: Some(10.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                            nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                             "{copy(\"Locale-Aware DateRangePicker\", pseudo)}"
                         }
                         text {
-                            nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
+                            nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                             "Automatically flips week start & direction per locale"
                         }
                         DateRangePicker {
@@ -215,7 +220,7 @@ pub fn SelectionSection(handle: AppHandle) -> Element {
                         .justify_content(FlexJustify::SpaceBetween)
                         .gap(8.0),
                     text {
-                        nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(text_primary),
+                        nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                         "{copy(\"Live nve-i18n ICU Readout\", pseudo)}"
                     }
                     Badge {
@@ -293,11 +298,13 @@ fn ReadoutTile(
     text_primary: ColorRgba,
     text_muted: ColorRgba,
 ) -> Element {
+    let theme = use_theme();
     rsx! {
         view {
             nve_style: TypedStyle::new()
                 .flex_grow(1.0)
                 .flex_basis_px(210.0)
+                .max_width_pct(100.0)
                 .min_width_px(0.0)
                 .padding(10.0)
                 .radius(8.0)
@@ -305,11 +312,19 @@ fn ReadoutTile(
                 .border(1.0, border)
                 .gap(4.0),
             text {
-                nve_style: TypedStyle::new().font_size(11.0).font_weight(600).color(text_muted),
+                nve_style: TypedStyle::new()
+                    .font_size(theme.typography.caption.size)
+                    .line_height_ratio(theme.typography.caption.line_height)
+                    .font_weight(600)
+                    .color(text_muted),
                 "{label}"
             }
             text {
-                nve_style: TypedStyle::new().font_size(13.0).font_weight(700).color(text_primary),
+                nve_style: TypedStyle::new()
+                    .font_size(theme.typography.ui.size)
+                    .line_height_ratio(theme.typography.ui.line_height)
+                    .font_weight(700)
+                    .color(text_primary),
                 "{value}"
             }
         }

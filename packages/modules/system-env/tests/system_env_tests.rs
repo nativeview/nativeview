@@ -6,11 +6,11 @@ use nve_host_services::{ServiceSlotsBuilder, TypedEventBus};
 use nve_system_env::generated::wire::{dispatch_system_env_wire, WireSystemEnvClient};
 use nve_system_env::generated::SystemEnvBackend as GeneratedSystemEnvBackend;
 use nve_system_env::{
-    box_system_env_backend_host_ops, decode_locale_changed_event, encode_locale_changed_event,
-    parse_locale_tag, ColorScheme, ContrastLevel, DirectSystemEnvClient, LocaleSnapshot,
-    MemorySystemEnv, NativeSystemEnv, RawThemeSnapshot, SystemEnvBackend, SystemEnvBridge,
-    SystemEnvEvent, TextDirection, ThemeSnapshot, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
-    THEME_SNAPSHOT_REPR_C_LEN,
+    box_system_env_backend_host_ops, clamp_font_scale_x1000, decode_locale_changed_event,
+    encode_locale_changed_event, parse_linux_text_scale, parse_locale_tag, ColorScheme,
+    ContrastLevel, DirectSystemEnvClient, LocaleSnapshot, MemorySystemEnv, NativeSystemEnv,
+    RawThemeSnapshot, SystemEnvBackend, SystemEnvBridge, SystemEnvEvent, TextDirection,
+    ThemeSnapshot, NVE_MOD_SYSTEM_ENV_SERVICE_ID, THEME_SNAPSHOT_REPR_C_LEN,
 };
 
 struct GenAdapter(Arc<MemorySystemEnv>);
@@ -229,4 +229,43 @@ fn theme_snapshot_const_to_repr_c_bytes_matches_generated_wire_codec() {
             assert_eq!(ThemeSnapshot::from_repr_c_bytes(&wire_bytes).unwrap(), snap);
         }
     }
+}
+
+#[test]
+fn font_scale_clamping_linux_parser_and_native_query_are_sanitized() {
+    assert_eq!(clamp_font_scale_x1000(f64::NAN), 1000);
+    assert_eq!(clamp_font_scale_x1000(f64::INFINITY), 1000);
+    assert_eq!(clamp_font_scale_x1000(f64::NEG_INFINITY), 1000);
+    assert_eq!(clamp_font_scale_x1000(0.0), 1000);
+    assert_eq!(clamp_font_scale_x1000(-1.5), 1000);
+    assert_eq!(clamp_font_scale_x1000(0.25), 500);
+    assert_eq!(clamp_font_scale_x1000(1.0), 1000);
+    assert_eq!(clamp_font_scale_x1000(1.5), 1500);
+    assert_eq!(clamp_font_scale_x1000(2.0), 2000);
+    assert_eq!(clamp_font_scale_x1000(3.0), 3000);
+    assert_eq!(clamp_font_scale_x1000(6.0), 3500);
+
+    // ThemeSnapshot::font_scale sanitizes 0 -> 1.0 and clamps extremes.
+    let zero_snap = ThemeSnapshot {
+        font_scale_x1000: 0,
+        ..ThemeSnapshot::default()
+    };
+    assert_eq!(zero_snap.font_scale(), 1.0);
+    let extreme_snap = ThemeSnapshot {
+        font_scale_x1000: 9000,
+        ..ThemeSnapshot::default()
+    };
+    assert_eq!(extreme_snap.font_scale(), 3.5);
+
+    // Pure Linux parser priority: NVE_TEXT_SCALE > GTK_TEXT_SCALE > gtk-xft-dpi > default 1000.
+    assert_eq!(parse_linux_text_scale(Some("2.0"), Some("1.5"), None), 2000);
+    assert_eq!(parse_linux_text_scale(Some("bad"), Some("1.25"), None), 1250);
+    let ini = "[Settings]\n# comment\ngtk-xft-dpi = 147456\n";
+    assert_eq!(parse_linux_text_scale(None, None, Some(ini)), 1500);
+    assert_eq!(parse_linux_text_scale(None, None, Some("[Settings]\n")), 1000);
+
+    // Live native OS query always returns a finite sanitized scale in [0.5, 3.5].
+    let live = NativeSystemEnv::new().get_theme().unwrap();
+    let s = live.font_scale();
+    assert!(s.is_finite() && (0.5..=3.5).contains(&s), "unexpected live font_scale: {s}");
 }

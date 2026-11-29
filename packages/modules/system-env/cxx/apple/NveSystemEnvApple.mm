@@ -283,6 +283,14 @@ nve::hybrid::RawThemeSnapshot read_live_theme_on_main() {
       snap.accentRgba = pack_rgba(accent.redComponent, accent.greenComponent, accent.blueComponent, accent.alphaComponent);
     }
 
+    if (@available(macOS 11.0, *)) {
+      NSFont *body = [NSFont preferredFontForTextStyle:NSFontTextStyleBody options:@{}];
+      if (body != nil && body.pointSize > 0.0) {
+        const double ratio = std::clamp(static_cast<double>(body.pointSize) / 13.0, 0.5, 3.5);
+        snap.fontScaleX1000 = clamp_u16(ratio * 1000.0, 1000u);
+      }
+    }
+
     NSScreen *screen = [NSScreen mainScreen];
     const CGFloat scale = screen != nil && screen.backingScaleFactor > 0.0 ? screen.backingScaleFactor : 2.0;
     snap.scaleFactorX100 = clamp_u16(scale * 100.0, 200u);
