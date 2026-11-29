@@ -52,12 +52,9 @@ pub(crate) fn intersects_clip(clip: LayoutRect, r: LayoutRect, pad: f32) -> bool
 #[inline]
 pub(crate) fn for_each_scrollbar_thumb(
     rect: LayoutRect,
-    sx: f32,
-    sy: f32,
-    cw: f32,
-    ch: f32,
-    overscroll_x: f32,
-    overscroll_y: f32,
+    (sx, sy): (f32, f32),
+    (cw, ch): (f32, f32),
+    (overscroll_x, overscroll_y): (f32, f32),
     mut emit: impl FnMut(LayoutRect, f32, ColorRgba),
 ) {
     let has_v = ch > rect.height + 0.5;

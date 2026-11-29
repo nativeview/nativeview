@@ -50,6 +50,8 @@ mod pointer_focus_tests;
 #[cfg(test)]
 mod scroll_keydown_tests;
 #[cfg(test)]
+mod scroll_physics_e2e_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod text_maturity_tests;

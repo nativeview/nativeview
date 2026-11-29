@@ -157,23 +157,37 @@ void NveQtQuickItem::Impl::hover(QPointF pos, bool inside) {
 }
 
 bool NveQtQuickItem::Impl::wheel(QPointF pos, QPointF delta) {
-  // The innermost scroll container that can still move takes the delta (else its ancestors).
+  float rem_x = static_cast<float>(-delta.x());
+  float rem_y = static_cast<float>(-delta.y());
+  bool consumed_any = false;
+  // Walk innermost -> outermost, honoring `scroll_axes` and per-axis `overscroll-behavior`.
   for (QuickNodeView* v = pick(pos); v != nullptr && v->parent != nullptr; v = v->parent) {
+    if (std::abs(rem_x) <= 1e-4f && std::abs(rem_y) <= 1e-4f) break;
     if (!v->scrollable) continue;
-    const std::optional<QPointF> now =
-        scroll_by(v->id, static_cast<float>(-delta.x()), static_cast<float>(-delta.y()));
-    if (!now || *now == v->scroll) continue;
-    v->scroll = *now;
-    mark_dirty(*v);
-    QSizeF extent = v->local.size();
-    for (const QuickNodeView* c : v->children) {
-      extent = extent.expandedTo(QSizeF(c->local.right(), c->local.bottom()));
+    const bool allow_x = v->scroll_axes == NVE_SCROLL_AXES_HORIZONTAL || v->scroll_axes == NVE_SCROLL_AXES_BOTH;
+    const bool allow_y = v->scroll_axes == NVE_SCROLL_AXES_VERTICAL || v->scroll_axes == NVE_SCROLL_AXES_BOTH;
+    const float try_x = allow_x ? rem_x : 0.0f;
+    const float try_y = allow_y ? rem_y : 0.0f;
+    const QPointF prev = v->scroll;
+    if (std::abs(try_x) > 1e-4f || std::abs(try_y) > 1e-4f) {
+      if (const std::optional<QPointF> now = scroll_by(v->id, try_x, try_y); now && *now != prev) {
+        if (now->x() != prev.x()) rem_x = 0.0f;
+        if (now->y() != prev.y()) rem_y = 0.0f;
+        v->scroll = *now;
+        mark_dirty(*v);
+        QSizeF extent = v->local.size();
+        for (const QuickNodeView* c : v->children) {
+          extent = extent.expandedTo(QSizeF(c->local.right(), c->local.bottom()));
+        }
+        (void)dispatch_scroll(v->id, static_cast<float>(now->x()), static_cast<float>(now->y()),
+                              static_cast<float>(extent.width()), static_cast<float>(extent.height()));
+        consumed_any = true;
+      }
     }
-    (void)dispatch_scroll(v->id, static_cast<float>(now->x()), static_cast<float>(now->y()),
-                          static_cast<float>(extent.width()), static_cast<float>(extent.height()));
-    return true;
+    if (allow_x && v->overscroll_behavior_x != NVE_OVERSCROLL_BEHAVIOR_AUTO) rem_x = 0.0f;
+    if (allow_y && v->overscroll_behavior_y != NVE_OVERSCROLL_BEHAVIOR_AUTO) rem_y = 0.0f;
   }
-  return false;
+  return consumed_any;
 }
 
 // --- Focus & keyboard --------------------------------------------------------------------------
@@ -472,8 +486,12 @@ void NveQtQuickItem::hoverLeaveEvent(QHoverEvent* event) { impl_->hover(event->p
 
 void NveQtQuickItem::wheelEvent(QWheelEvent* event) {
   // Pixel deltas from touchpads; one wheel notch (120) scrolls 48 px.
-  const QPointF delta = !event->pixelDelta().isNull() ? QPointF(event->pixelDelta())
-                                                      : QPointF(event->angleDelta()) * (48.0 / 120.0);
+  QPointF delta = !event->pixelDelta().isNull() ? QPointF(event->pixelDelta())
+                                                : QPointF(event->angleDelta()) * (48.0 / 120.0);
+  // Cross-platform Shift+Wheel normalization (zero macOS double-swap: only swap when dx == 0).
+  if ((event->modifiers() & Qt::ShiftModifier) && std::abs(delta.x()) < 1e-4 && std::abs(delta.y()) >= 1e-4) {
+    delta = QPointF(delta.y(), 0.0);
+  }
   event->setAccepted(impl_->wheel(event->position(), delta));
 }
 

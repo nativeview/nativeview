@@ -327,6 +327,7 @@ class NveGtkHost {
   Adapter adapter_{this};
   GtkTextureLruCache textures_{64u};
   std::vector<GtkNodeView*> dirty_scroll_extents_;  // each once (`GtkNodeView::extents_dirty`)
+  std::vector<GtkNodeView*> pending_scroll_requests_;
   std::unordered_map<uint32_t, std::string> css_rules_;
   std::string active_css_;
   bool css_dirty_ = false;

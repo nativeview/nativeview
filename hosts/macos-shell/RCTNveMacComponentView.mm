@@ -333,6 +333,26 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
     }
   }
 
+  if (node.kind == NodeKind::Scroll && [view isKindOfClass:[NSScrollView class]]) {
+    NSScrollView *scroll = (NSScrollView *)view;
+    const bool allow_x =
+        node.scroll_axes == NVE_SCROLL_AXES_HORIZONTAL || node.scroll_axes == NVE_SCROLL_AXES_BOTH;
+    const bool allow_y =
+        node.scroll_axes == NVE_SCROLL_AXES_VERTICAL || node.scroll_axes == NVE_SCROLL_AXES_BOTH;
+    const bool hide_bars = node.scrollbars == NVE_SCROLLBARS_NEVER;
+    scroll.hasHorizontalScroller = allow_x && !hide_bars;
+    scroll.hasVerticalScroller = allow_y && !hide_bars;
+    scroll.autohidesScrollers = node.scrollbars != NVE_SCROLLBARS_ALWAYS;
+    scroll.horizontalScrollElasticity =
+        (node.overscroll_behavior_x == NVE_OVERSCROLL_BEHAVIOR_NONE) ? NSScrollElasticityNone
+        : node.scroll_bounce                                         ? NSScrollElasticityAllowed
+                                                                     : NSScrollElasticityAutomatic;
+    scroll.verticalScrollElasticity =
+        (node.overscroll_behavior_y == NVE_OVERSCROLL_BEHAVIOR_NONE) ? NSScrollElasticityNone
+        : node.scroll_bounce                                         ? NSScrollElasticityAllowed
+                                                                     : NSScrollElasticityAutomatic;
+  }
+
   NSArray<NSGestureRecognizer *> *clicks = [view.gestureRecognizers
       filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id gr, NSDictionary *) {
         return [gr isKindOfClass:[NSClickGestureRecognizer class]] && ((NSGestureRecognizer *)gr).target == self;
@@ -403,6 +423,24 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
     scroll.documentView.frame = next;
     _updatingScrollFrame = NO;
   }
+}
+
+- (void)nveUpdateScrollView:(NSView *)scrollView contentOffset:(CGPoint)contentOffset {
+  if (![scrollView isKindOfClass:[NSScrollView class]]) return;
+  NSScrollView *scroll = (NSScrollView *)scrollView;
+  if (scroll.documentView == nil) return;
+  const NSSize docSize = scroll.documentView.frame.size;
+  const NSSize clipSize = scroll.contentView.bounds.size;
+  const CGFloat maxX = std::max<CGFloat>(0.0, docSize.width - clipSize.width);
+  const CGFloat maxY = std::max<CGFloat>(0.0, docSize.height - clipSize.height);
+  const NSPoint target = NSMakePoint(std::clamp(contentOffset.x, static_cast<CGFloat>(0.0), maxX),
+                                     std::clamp(contentOffset.y, static_cast<CGFloat>(0.0), maxY));
+  const NSPoint cur = scroll.contentView.bounds.origin;
+  if (std::abs(cur.x - target.x) <= 0.5 && std::abs(cur.y - target.y) <= 0.5) return;
+  _updatingScrollFrame = YES;
+  [scroll.contentView scrollToPoint:target];
+  [scroll reflectScrolledClipView:scroll.contentView];
+  _updatingScrollFrame = NO;
 }
 
 #pragma mark - Input

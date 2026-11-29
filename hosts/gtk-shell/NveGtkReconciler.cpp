@@ -79,6 +79,36 @@ void on_focus_leave(GtkEventControllerFocus*, gpointer data) {
   v->host->on_widget_focus_change(*v, false);
 }
 
+gboolean on_scroll_contain(GtkEventControllerScroll*, gdouble dx, gdouble dy, gpointer data) {
+  auto* v = static_cast<GtkNodeView*>(data);
+  if (v == nullptr || v->kind != WidgetKind::Scrolled) return FALSE;
+  GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
+  const bool allow_x = v->scroll_axes == NVE_SCROLL_AXES_HORIZONTAL || v->scroll_axes == NVE_SCROLL_AXES_BOTH;
+  const bool allow_y = v->scroll_axes == NVE_SCROLL_AXES_VERTICAL || v->scroll_axes == NVE_SCROLL_AXES_BOTH;
+  GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(sw);
+  GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(sw);
+  const auto can_scroll = [](GtkAdjustment* adj, double delta) {
+    if (adj == nullptr || std::abs(delta) <= 1e-4) return false;
+    const double val = gtk_adjustment_get_value(adj);
+    const double max_v = std::max(0.0, gtk_adjustment_get_upper(adj) - gtk_adjustment_get_page_size(adj));
+    return (delta < 0.0 && val > 0.5) || (delta > 0.0 && val < max_v - 0.5);
+  };
+  if ((allow_x && can_scroll(hadj, dx)) || (allow_y && can_scroll(vadj, dy))) {
+    return FALSE;
+  }
+  const auto at_edge = [](GtkAdjustment* adj, double delta) {
+    if (adj == nullptr || std::abs(delta) <= 1e-4) return false;
+    const double val = gtk_adjustment_get_value(adj);
+    const double max_v = std::max(0.0, gtk_adjustment_get_upper(adj) - gtk_adjustment_get_page_size(adj));
+    return (delta < 0.0 && val <= 0.5) || (delta > 0.0 && val >= max_v - 0.5);
+  };
+  const bool block_x = allow_x && v->overscroll_behavior_x != NVE_OVERSCROLL_BEHAVIOR_AUTO &&
+                       at_edge(hadj, dx);
+  const bool block_y = allow_y && v->overscroll_behavior_y != NVE_OVERSCROLL_BEHAVIOR_AUTO &&
+                       at_edge(vadj, dy);
+  return (block_x || block_y) ? TRUE : FALSE;
+}
+
 void on_click_released(GtkGestureClick*, gint, gdouble x, gdouble y, gpointer data) {
   auto* v = static_cast<GtkNodeView*>(data);
   if (v->wants_press) {
@@ -293,6 +323,10 @@ GtkNodeView* NveGtkHost::Adapter::create(const host::NodeData& node) {
                                       gtk_detail::to_gcallback(&on_scroll_value_changed), v);
       v->v_handler = g_signal_connect(gtk_scrolled_window_get_vadjustment(sw), "value-changed",
                                       gtk_detail::to_gcallback(&on_scroll_value_changed), v);
+      v->scroll_ctrl = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+      gtk_event_controller_set_propagation_phase(v->scroll_ctrl, GTK_PHASE_BUBBLE);
+      g_signal_connect(v->scroll_ctrl, "scroll", gtk_detail::to_gcallback(&on_scroll_contain), v);
+      gtk_widget_add_controller(v->widget, v->scroll_ctrl);
       break;
     }
     case WidgetKind::Entry:
@@ -408,11 +442,16 @@ void NveGtkHost::Adapter::destroy(uint32_t id, GtkNodeView*& v) {
   if (!v->dom_id.empty() || v->aria_relations_res != 0u) host->relations_dirty_ = true;
   host->css_dirty_ = host->css_rules_.erase(id) > 0u || host->css_dirty_;
   if (v->extents_dirty) std::erase(host->dirty_scroll_extents_, v);
+  if (v->request_pending) std::erase(host->pending_scroll_requests_, v);
   host->mark_scroll_extents(gtk_widget_get_parent(v->widget));
   if (v->kind == WidgetKind::Scrolled) {
     GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
     g_signal_handler_disconnect(gtk_scrolled_window_get_hadjustment(sw), v->h_handler);
     g_signal_handler_disconnect(gtk_scrolled_window_get_vadjustment(sw), v->v_handler);
+    if (v->scroll_ctrl != nullptr) {
+      remove_controller(*v, v->scroll_ctrl);
+      v->scroll_ctrl = nullptr;
+    }
     // The content may outlive this view (GTK refs): it must not lead back to freed memory.
     g_object_set_data(G_OBJECT(v->content), kScrollOwnerKey, nullptr);
     gtk_internal::unparent_children(v->content);
@@ -655,17 +694,23 @@ void NveGtkHost::update_scroll(GtkNodeView& v, const host::NodeData& node) {
   const bool h = axes == NVE_SCROLL_AXES_HORIZONTAL || axes == NVE_SCROLL_AXES_BOTH;
   const bool vert = axes == NVE_SCROLL_AXES_VERTICAL || axes == NVE_SCROLL_AXES_BOTH;
   gtk_scrolled_window_set_policy(sw, h ? shown : GTK_POLICY_NEVER, vert ? shown : GTK_POLICY_NEVER);
+  // Keep kinetic scrolling strictly bound to `bounce` (never conflate with `overscroll-behavior`).
   gtk_scrolled_window_set_kinetic_scrolling(sw, node.scroll.bounce ? TRUE : FALSE);
-  // Programmatic scroll (`requested_scroll_*`): apply each new target once.
-  const auto apply = [&](float target, float& last, GtkAdjustment* adj) {
-    if (std::isnan(target) || target == last) return;
-    last = target;
-    const bool prev = std::exchange(v.scrolling_programmatically, true);
-    gtk_adjustment_set_value(adj, static_cast<double>(target));
-    v.scrolling_programmatically = prev;
-  };
-  apply(node.scroll.requested_x, v.requested_x, gtk_scrolled_window_get_hadjustment(sw));
-  apply(node.scroll.requested_y, v.requested_y, gtk_scrolled_window_get_vadjustment(sw));
+  v.scroll_axes = axes;
+  v.overscroll_behavior_x = node.scroll.overscroll_behavior_x;
+  v.overscroll_behavior_y = node.scroll.overscroll_behavior_y;
+  // Canonical sequence-gated programmatic scroll (`requested_scroll_seq`).
+  if (node.scroll.requested_seq == 0u) {
+    v.last_requested_seq = 0u;
+  } else if (node.scroll.requested_seq != v.last_requested_seq) {
+    v.last_requested_seq = node.scroll.requested_seq;
+    v.pending_requested_x = node.scroll.requested_x;
+    v.pending_requested_y = node.scroll.requested_y;
+    if (!v.request_pending) {
+      v.request_pending = true;
+      pending_scroll_requests_.push_back(&v);
+    }
+  }
 }
 
 void NveGtkHost::update_scroll_extents() {

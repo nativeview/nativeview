@@ -161,7 +161,14 @@ NSData *core_table_scene() {
   b.patch(slot(NVE_TABLE_LAYOUT_KEY), 5u, set_field(lay, NVE_TABLE_LAYOUT_HEIGHT, 0x43C80000u) | set_field(lay, NVE_TABLE_LAYOUT_FLEX_SHRINK, 0u), lay);
   std::array<uint32_t, NVE_TABLE_SCROLL_WORDS> scroll{};
   std::copy(std::begin(NVE_TABLE_SCROLL_DEFAULTS), std::end(NVE_TABLE_SCROLL_DEFAULTS), scroll.begin());
-  b.patch(slot(NVE_TABLE_SCROLL_KEY), 4u, 0u, scroll);
+  const float req_y = 75.0f;
+  uint32_t req_y_bits = 0u;
+  std::memcpy(&req_y_bits, &req_y, sizeof req_y_bits);
+  const uint32_t scroll_mask =
+      set_field(scroll, NVE_TABLE_SCROLL_OVERSCROLL_BEHAVIOR_Y, NVE_OVERSCROLL_BEHAVIOR_NONE) |
+      set_field(scroll, NVE_TABLE_SCROLL_REQUESTED_SCROLL_Y, req_y_bits) |
+      set_field(scroll, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
+  b.patch(slot(NVE_TABLE_SCROLL_KEY), 4u, scroll_mask, scroll);
   b.set_children(1u, {2u, 3u, 4u, 6u});
   b.set_children(4u, {5u});
   const std::vector<uint8_t> frame = b.finish();
@@ -335,8 +342,11 @@ int main() {
     CHECK(![scene nativeViewForNodeId:6u].accessibilityElement);  // `NVE_ARIA_ROLE_PRESENTATION` -> non-element
     NSView *scroller = [scene nativeViewForNodeId:4u];
     CHECK([scroller isKindOfClass:[NSScrollView class]]);
-    CHECK([scene nativeViewForNodeId:5u].superview == ((NSScrollView *)scroller).documentView);
-    CHECK(near(((NSScrollView *)scroller).documentView.frame.size.height, 400.0));
+    NSScrollView *macScroll = (NSScrollView *)scroller;
+    CHECK([scene nativeViewForNodeId:5u].superview == macScroll.documentView);
+    CHECK(near(macScroll.documentView.frame.size.height, 400.0));
+    CHECK(macScroll.verticalScrollElasticity == NSScrollElasticityNone);
+    CHECK(near(macScroll.contentView.bounds.origin.y, 75.0));
     // A clean image node whose resource bytes were rewritten re-decodes; nothing else updates.
     NSImage *before4 = ((NveAppleImageView *)image).image;
     CHECK(near(before4.size.width, 4.0));

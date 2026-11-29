@@ -88,6 +88,7 @@ struct NveAppleAdapter {
   /// content size needs re-measuring: collected during a sync, flushed once in `finish_sync`.
   NSMutableSet<NvePlatformView *> *restack = [NSMutableSet set];
   std::vector<uint32_t> scroll_queue;
+  std::vector<uint32_t> scrolled_nodes;
   /// Scratch: the realized children `set_children` keeps.
   std::unordered_set<const void *> keep;
 
@@ -147,6 +148,25 @@ struct NveAppleAdapter {
     scroll_queue.clear();
 
     const nve::host::SceneReader *active_scene = scene;
+    if (active_scene != nullptr &&
+        [views respondsToSelector:@selector(nveUpdateScrollView:contentOffset:)]) {
+      std::vector<uint32_t> next_scrolled;
+      for (const uint32_t prev_id : scrolled_nodes) {
+        const NveScrollOffset off = active_scene->scroll_offset(prev_id);
+        if (off.x == 0.0f && off.y == 0.0f) {
+          if (AppleView *h = tree->find(prev_id); h != nullptr && h->kind == NodeKind::Scroll) {
+            [views nveUpdateScrollView:h->view contentOffset:CGPointZero];
+          }
+        }
+      }
+      for (const NveScrollOffset &off : active_scene->scroll_offsets()) {
+        if (AppleView *h = tree->find(off.node_id); h != nullptr && h->kind == NodeKind::Scroll) {
+          [views nveUpdateScrollView:h->view contentOffset:CGPointMake(off.x, off.y)];
+          if (off.x != 0.0f || off.y != 0.0f) next_scrolled.push_back(off.node_id);
+        }
+      }
+      scrolled_nodes = std::move(next_scrolled);
+    }
     scene = nullptr;
     if (active_scene != nullptr && std::uncaught_exceptions() == 0 &&
         (!commands_synced || last_command_epoch != active_scene->scene_epoch() ||

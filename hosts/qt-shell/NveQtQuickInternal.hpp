@@ -69,9 +69,13 @@ struct QuickNodeView {
   QuickInput input;
 
   bool scrollable = false;
+  uint8_t scroll_axes = NVE_SCROLL_AXES_VERTICAL;
+  uint8_t overscroll_behavior_x = NVE_OVERSCROLL_BEHAVIOR_AUTO;
+  uint8_t overscroll_behavior_y = NVE_OVERSCROLL_BEHAVIOR_AUTO;
   QPointF scroll;  // runtime offset (published `scroll_offsets`)
   float requested_x = NAN;
   float requested_y = NAN;
+  uint32_t last_requested_seq = 0u;
   bool request_pending = false;
 
   uint32_t interaction_events = 0u;

@@ -313,16 +313,25 @@ void NveQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData&
   v.clips = overflow_clips || v.scrollable;
   if (v.scrollable) {
     scrollers_.insert(&v);
-    const auto take = [&](float target, float& last) {
-      if (std::isnan(target) || target == last) return;
-      last = target;
+    v.scroll_axes = node.kind == host::NodeKind::Scroll ? node.scroll.axes
+                    : (node.visual.overflow_x >= NVE_OVERFLOW_SCROLL && node.visual.overflow_y >= NVE_OVERFLOW_SCROLL)
+                        ? NVE_SCROLL_AXES_BOTH
+                    : node.visual.overflow_x >= NVE_OVERFLOW_SCROLL ? NVE_SCROLL_AXES_HORIZONTAL
+                                                                    : NVE_SCROLL_AXES_VERTICAL;
+    v.overscroll_behavior_x = node.scroll.overscroll_behavior_x;
+    v.overscroll_behavior_y = node.scroll.overscroll_behavior_y;
+    if (node.scroll.requested_seq == 0u) {
+      v.last_requested_seq = 0u;
+    } else if (node.scroll.requested_seq != v.last_requested_seq) {
+      v.last_requested_seq = node.scroll.requested_seq;
+      v.requested_x = node.scroll.requested_x;
+      v.requested_y = node.scroll.requested_y;
       v.request_pending = true;
-    };
-    take(node.scroll.requested_x, v.requested_x);
-    take(node.scroll.requested_y, v.requested_y);
+    }
   } else {
     scrollers_.erase(&v);
     v.scroll = QPointF();
+    v.last_requested_seq = 0u;
   }
 
   const bool was_input = v.is_input;

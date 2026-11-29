@@ -321,6 +321,24 @@ using nve::apple::NodeView;
     }
   }
 
+  if (node.kind == NodeKind::Scroll && [view isKindOfClass:[UIScrollView class]]) {
+    UIScrollView *scroll = (UIScrollView *)view;
+    const bool allow_x =
+        node.scroll_axes == NVE_SCROLL_AXES_HORIZONTAL || node.scroll_axes == NVE_SCROLL_AXES_BOTH;
+    const bool allow_y =
+        node.scroll_axes == NVE_SCROLL_AXES_VERTICAL || node.scroll_axes == NVE_SCROLL_AXES_BOTH;
+    const bool hide_bars = node.scrollbars == NVE_SCROLLBARS_NEVER;
+    scroll.showsHorizontalScrollIndicator = allow_x && !hide_bars;
+    scroll.showsVerticalScrollIndicator = allow_y && !hide_bars;
+    const bool none_x = !allow_x || node.overscroll_behavior_x == NVE_OVERSCROLL_BEHAVIOR_NONE;
+    const bool none_y = !allow_y || node.overscroll_behavior_y == NVE_OVERSCROLL_BEHAVIOR_NONE;
+    scroll.bounces = !(none_x && none_y);
+    scroll.alwaysBounceHorizontal =
+        allow_x && node.scroll_bounce && node.overscroll_behavior_x != NVE_OVERSCROLL_BEHAVIOR_NONE;
+    scroll.alwaysBounceVertical =
+        allow_y && node.scroll_bounce && node.overscroll_behavior_y != NVE_OVERSCROLL_BEHAVIOR_NONE;
+  }
+
   view.userInteractionEnabled = node.interactive || node.kind == NodeKind::Scroll || node.kind == NodeKind::TextInput ||
                                 node.kind == NodeKind::Container || [view isKindOfClass:[NveIosSelectableTextView class]];
   NSArray<UIGestureRecognizer *> *taps = [view.gestureRecognizers
@@ -340,6 +358,22 @@ using nve::apple::NodeView;
   if (CGSizeEqualToSize(scroll.contentSize, contentSize)) return;
   _updatingScrollFrame = YES;
   scroll.contentSize = contentSize;
+  _updatingScrollFrame = NO;
+}
+
+- (void)nveUpdateScrollView:(UIView *)scrollView contentOffset:(CGPoint)contentOffset {
+  if (![scrollView isKindOfClass:[UIScrollView class]]) return;
+  UIScrollView *scroll = (UIScrollView *)scrollView;
+  const CGFloat maxX = std::max<CGFloat>(0.0, scroll.contentSize.width - scroll.bounds.size.width);
+  const CGFloat maxY = std::max<CGFloat>(0.0, scroll.contentSize.height - scroll.bounds.size.height);
+  const CGPoint target = CGPointMake(std::clamp(contentOffset.x, static_cast<CGFloat>(0.0), maxX),
+                                     std::clamp(contentOffset.y, static_cast<CGFloat>(0.0), maxY));
+  if (std::abs(scroll.contentOffset.x - target.x) <= 0.5 &&
+      std::abs(scroll.contentOffset.y - target.y) <= 0.5) {
+    return;
+  }
+  _updatingScrollFrame = YES;
+  scroll.contentOffset = target;
   _updatingScrollFrame = NO;
 }
 

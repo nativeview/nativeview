@@ -153,10 +153,14 @@ struct ScrollData {
   uint32_t events = 0u;  // `NVE_SCROLL_EVENT_SET_*` bits
   uint8_t axes = NVE_SCROLL_AXES_VERTICAL;
   uint8_t scrollbars = NVE_SCROLLBARS_AUTO;
+  uint8_t overscroll_behavior_x = NVE_OVERSCROLL_BEHAVIOR_AUTO;
+  uint8_t overscroll_behavior_y = NVE_OVERSCROLL_BEHAVIOR_AUTO;
+  uint8_t overflow_anchor = NVE_OVERFLOW_ANCHOR_AUTO;
   bool paging = false;
   bool bounce = false;
   float requested_x = NAN;  // programmatic target, NaN = unchanged
   float requested_y = NAN;
+  uint32_t requested_seq = 0u;
 };
 
 struct InteractionData {
@@ -489,10 +493,14 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
     n.scroll = ScrollData{r.events(NVE_TABLE_SCROLL_EVENTS_WORD),
                           static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_AXES)),
                           static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_SCROLLBARS)),
+                          static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_OVERSCROLL_BEHAVIOR_X)),
+                          static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_OVERSCROLL_BEHAVIOR_Y)),
+                          static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_OVERFLOW_ANCHOR)),
                           r.boolean(NVE_TABLE_SCROLL_PAGING),
                           r.boolean(NVE_TABLE_SCROLL_BOUNCE),
                           detail::opt_finite_or_nan(r, NVE_TABLE_SCROLL_REQUESTED_SCROLL_X),
-                          detail::opt_finite_or_nan(r, NVE_TABLE_SCROLL_REQUESTED_SCROLL_Y)};
+                          detail::opt_finite_or_nan(r, NVE_TABLE_SCROLL_REQUESTED_SCROLL_Y),
+                          r.bits(NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ)};
   }
   if (t.interaction.has(index)) {
     const RowRef r = t.interaction.at(index);

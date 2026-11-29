@@ -204,9 +204,11 @@ void test_scroll_views() {
   NVE_CHECK(host.session().runtime().scroll_by(kScroll, 0.0f, 0.0f, &rx, &ry) == NVE_RUNTIME_OK);
   NVE_CHECK(approx(ry, 50.0, 0.5) && approx(rx, 0.0, 0.01));
 
-  // Programmatic scroll is applied once and not echoed back as a user scroll.
+  // Programmatic scroll is sequence-gated, applied once, supports repeat-jump & 1->0->1 reset,
+  // and is not echoed back as a user scroll.
   const size_t scrolls = app.count(NVE_SCROLL_EVENT_SCROLL, kScroll);
   w.set_f32(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_Y, 120.0f);
+  w.set(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
   flush(host);
   NVE_CHECK(approx(gtk_adjustment_get_value(vadj), 120.0, 0.5));
   NVE_CHECK(app.count(NVE_SCROLL_EVENT_SCROLL, kScroll) == scrolls);
@@ -214,6 +216,17 @@ void test_scroll_views() {
   w.set(kTall, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(9, 9, 9));
   flush(host);
   NVE_CHECK(approx(gtk_adjustment_get_value(vadj), 10.0, 0.5));
+  // Repeat jump to same value via new seq (`2`), then reset `0 -> 1` re-triggers jump again.
+  w.set(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 2u);
+  flush(host);
+  NVE_CHECK(approx(gtk_adjustment_get_value(vadj), 120.0, 0.5));
+  gtk_adjustment_set_value(vadj, 15.0);
+  w.set(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 0u);
+  flush(host);
+  NVE_CHECK(approx(gtk_adjustment_get_value(vadj), 15.0, 0.5));
+  w.set(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
+  flush(host);
+  NVE_CHECK(approx(gtk_adjustment_get_value(vadj), 120.0, 0.5));
 
   // A growing child grows the scroll extent without touching the scroll node.
   w.set(kTall, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, h::length_points(500.0f));

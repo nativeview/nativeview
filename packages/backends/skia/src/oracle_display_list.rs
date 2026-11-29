@@ -409,9 +409,9 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
             && self.store.has::<Scroll>(id)
             && let Some((cw, ch)) = compute_scroll_content_size(self.store, self.layout_tree, id)
         {
-            let (sx, sy) = self.layout_tree.scene().scroll_offset(id);
-            let (ox, oy) = self.layout_tree.scene().scroll_overscroll(id);
-            for_each_scrollbar_thumb(world_rect, sx, sy, cw, ch, ox, oy, |r, rad, col| {
+            let offset = self.layout_tree.scene().scroll_offset(id);
+            let overscroll = self.layout_tree.scene().scroll_overscroll(id);
+            for_each_scrollbar_thumb(world_rect, offset, (cw, ch), overscroll, |r, rad, col| {
                 self.ops.push(PaintOp::FillRoundedRect {
                     rect: r,
                     radius: rad,

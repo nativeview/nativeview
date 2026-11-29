@@ -19,5 +19,9 @@ criterion = { workspace = true }
 name = "taffy_hoisted_bench"
 harness = false
 
+[[bench]]
+name = "scroll_physics_bench"
+harness = false
+
 [lints]
 workspace = true

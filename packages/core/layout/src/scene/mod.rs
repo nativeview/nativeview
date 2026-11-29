@@ -45,7 +45,7 @@ pub use scroll_physics::{
     ActiveScrollAxis, AxisPhase, ScrollInputKind, ScrollPhysicsProfile, ScrollTouchPhase,
     normalize_shift_wheel, rubber_band_forward, rubber_band_inverse,
 };
-pub use scroll_physics_pool::{ActiveScrollEntry, ScrollPhysicsPool};
+pub use scroll_physics_pool::{ActiveScrollEntry, ScrollPhysicsPool, ScrollTimestampMs};
 pub use snapshot::{layout_snapshot_of, length_to_dim, visual_snapshot_of};
 pub use stacking::{
     CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx,

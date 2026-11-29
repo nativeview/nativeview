@@ -205,24 +205,45 @@ void test_wheel_and_programmatic_scroll() {
   NVE_CHECK(approx(item.host().scroll_by(kOuter, 0.0f, 0.0f)->y(), 200.0, 0.01));
   NVE_CHECK(item.hitTestNode(QPointF(100, 75)) == kMarker);
 
-  // Programmatic scroll: applied once, clamped, never echoed as a Scroll event.
+  // Programmatic scroll: sequence-gated, applied once, clamped, never echoed as a Scroll event.
   const size_t outer_events = app.count(NVE_SCROLL_EVENT_SCROLL, kOuter);
   w.set_f32(kOuter, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_Y, 10.0f);
+  w.set(kOuter, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
   flush(item.host());
   NVE_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 10.0, 0.01));
   q.wheel(QPointF(100, 90), QPoint(0, -20));  // the user scrolls away; unrelated frames keep it
   w.set(kMarker, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(0, 255, 0));
   flush(item.host());
   NVE_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 30.0, 0.01));
+  // Repeat jump to 10.0 via seq 2, then 0 -> 1 reset re-triggers.
+  w.set(kOuter, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 2u);
+  flush(item.host());
+  NVE_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 10.0, 0.01));
+  q.wheel(QPointF(100, 90), QPoint(0, -15));
+  w.set(kOuter, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 0u);
+  flush(item.host());
+  NVE_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 25.0, 0.01));
+  w.set(kOuter, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
+  flush(item.host());
+  NVE_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 10.0, 0.01));
   w.set_f32(kOuter, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_Y, 5000.0f);
+  w.set(kOuter, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 3u);
   flush(item.host());
   NVE_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 200.0, 0.5));
-  NVE_CHECK(app.count(NVE_SCROLL_EVENT_SCROLL, kOuter) == outer_events + 1u);  // only the user's wheel
+  NVE_CHECK(app.count(NVE_SCROLL_EVENT_SCROLL, kOuter) == outer_events + 2u);  // only the 2 user wheels
   // Wheel over non-scrollable space (below the 100px viewport) scrolls nothing.
   const size_t all_scrolls = app.count(NVE_SCROLL_EVENT_SCROLL);
   q.wheel(QPointF(100, 150), QPoint(0, 30));
   NVE_CHECK(app.count(NVE_SCROLL_EVENT_SCROLL) == all_scrolls &&
             approx(item.scrollOffsetForNode(kOuter).y(), 200.0, 0.5));
+  // OverscrollBehavior::Contain blocks inner -> outer chaining.
+  w.set(kInner, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_OVERSCROLL_BEHAVIOR_Y, NVE_OVERSCROLL_BEHAVIOR_CONTAIN);
+  w.set_f32(kOuter, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_Y, 0.0f);
+  w.set(kOuter, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 4u);
+  flush(item.host());
+  NVE_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 0.0, 0.01));
+  q.wheel(QPointF(100, 30), QPoint(0, -30));  // inner at bottom + Contain: must NOT chain to outer
+  NVE_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 0.0, 0.01));
 }
 
 void test_text_inputs_keys_ime_and_focus() {

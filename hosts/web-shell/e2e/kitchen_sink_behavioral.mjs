@@ -666,10 +666,56 @@ export async function runKitchenSinkBehavioralSuite({
     `(() => {
       const vl = document.querySelector('[data-testid="ks-virtual-list"]');
       vl.scrollIntoView({ block: 'center' });
+      const cs = getComputedStyle(vl);
       const r = vl.getBoundingClientRect();
-      return { scrollTop: vl.scrollTop, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+      const row500 = document.querySelector('[data-testid="ks-virtual-list-row-500"]');
+      return {
+        scrollTop: vl.scrollTop,
+        cx: r.left + r.width / 2,
+        cy: r.top + r.height / 2,
+        overscrollY: cs.overscrollBehaviorY,
+        overflowAnchor: cs.overflowAnchor,
+        row500RelTop: row500 ? row500.getBoundingClientRect().top - r.top : null,
+      };
     })()`
   );
+  if (vlAfter500.overscrollY !== "contain" || vlAfter500.overflowAnchor !== "none") {
+    throw new Error(`Expected VirtualList CSS overscroll-behavior-y:contain & overflow-anchor:none, got ${JSON.stringify(vlAfter500)}`);
+  }
+  // Layer-2 prepend scroll anchoring: prepending 3 rows (+160px) keeps old row #500 (now #503)
+  // visually pinned within <= 1.0px relative to the VirtualList viewport in live Chrome!
+  await clickElement(cdp, findByTestId("ks-vl-prepend-3"), "VirtualList Prepend +3");
+  await waitForCondition(
+    cdp,
+    "VirtualList shifted scrollTop by +160px and mounted row #503",
+    `() => {
+      const vl = document.querySelector('[data-testid="ks-virtual-list"]');
+      const row503 = document.querySelector('[data-testid="ks-virtual-list-row-503"]');
+      return vl && Boolean(row503) && vl.scrollTop >= ${vlAfter500.scrollTop + 150};
+    }`
+  );
+  const vlAfterPrepend = await evalJs(
+    cdp,
+    `(() => {
+      const vl = document.querySelector('[data-testid="ks-virtual-list"]');
+      vl.scrollIntoView({ block: 'center' });
+      const r = vl.getBoundingClientRect();
+      const row503 = document.querySelector('[data-testid="ks-virtual-list-row-503"]');
+      return {
+        scrollTop: vl.scrollTop,
+        cx: r.left + r.width / 2,
+        cy: r.top + r.height / 2,
+        row503RelTop: row503 ? row503.getBoundingClientRect().top - r.top : null,
+      };
+    })()`
+  );
+  const anchorDrift = Math.abs(vlAfterPrepend.row503RelTop - vlAfter500.row500RelTop);
+  if (!(anchorDrift <= 1.0)) {
+    throw new Error(`VirtualList prepend anchor drifted ${anchorDrift}px: before=${JSON.stringify(vlAfter500)} after=${JSON.stringify(vlAfterPrepend)}`);
+  }
+  vlAfter500.scrollTop = vlAfterPrepend.scrollTop;
+  vlAfter500.cx = vlAfterPrepend.cx;
+  vlAfter500.cy = vlAfterPrepend.cy;
   await capturePng(cdp, qaDir, "desktop-05b-virtuallist-500");
 
   // Real CDP compositor mouse scroll gesture moves VirtualList freely (zero snap-back / lock-in).
@@ -720,6 +766,66 @@ export async function runKitchenSinkBehavioralSuite({
     "VirtualList repeated Jump #0 returned to scrollTop === 0",
     () => document.querySelector('[data-testid="ks-virtual-list"]')?.scrollTop === 0
   );
+
+  // Live Chrome `overscroll-behavior-y: contain` check: wheel-up at VirtualList scrollTop === 0
+  // must NOT chain into the outer scrollable ancestor.
+  const containBefore = await evalJs(
+    cdp,
+    `(() => {
+      const vl = document.querySelector('[data-testid="ks-virtual-list"]');
+      vl.scrollIntoView({ block: 'center' });
+      let outer = vl.parentElement;
+      while (outer && outer !== document.scrollingElement) {
+        const cs = getComputedStyle(outer);
+        if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll') && outer.scrollHeight > outer.clientHeight + 20) {
+          break;
+        }
+        outer = outer.parentElement;
+      }
+      if (!outer) outer = document.scrollingElement;
+      if (outer.scrollTop < 120) outer.scrollTop = 120;
+      const r = vl.getBoundingClientRect();
+      return {
+        outerScrollTop: outer.scrollTop,
+        cx: r.left + r.width / 2,
+        cy: r.top + r.height / 2,
+      };
+    })()`
+  );
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: Math.round(containBefore.cx),
+    y: Math.round(containBefore.cy),
+    button: "none",
+  });
+  await cdp.send("Input.synthesizeScrollGesture", {
+    x: Math.round(containBefore.cx),
+    y: Math.round(containBefore.cy),
+    yDistance: 240,
+    speed: 1200,
+    gestureSourceType: "mouse",
+  });
+  const containAfter = await evalJs(
+    cdp,
+    `(() => {
+      const vl = document.querySelector('[data-testid="ks-virtual-list"]');
+      let outer = vl.parentElement;
+      while (outer && outer !== document.scrollingElement) {
+        const cs = getComputedStyle(outer);
+        if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll') && outer.scrollHeight > outer.clientHeight + 20) {
+          break;
+        }
+        outer = outer.parentElement;
+      }
+      if (!outer) outer = document.scrollingElement;
+      return { outerScrollTop: outer.scrollTop, innerScrollTop: vl.scrollTop };
+    })()`
+  );
+  if (Math.abs(containAfter.outerScrollTop - containBefore.outerScrollTop) > 1.0) {
+    throw new Error(
+      `VirtualList overscroll-behavior-y:contain leaked wheel-up to outer scroller: before=${JSON.stringify(containBefore)} after=${JSON.stringify(containAfter)}`
+    );
+  }
 
   // 5b. Drag & Drop: lazy listeners, internal reorder, nested-child dragleave, external OS multi-file drop
   const layoutDragAttached = await evalJs(

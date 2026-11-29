@@ -254,6 +254,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// Scrolls the `ScrollView` chain under logical `(x, y)` deterministically by `(delta_x, delta_y)`
     /// (positive `delta_y` scrolls down), enforcing `Scroll::axes` + `overscroll-behavior`,
     /// dispatching `ScrollEvent::Scroll` into the app, and re-rendering / re-rasterizing.
+    #[cfg(test)]
     pub fn handle_scroll_logical(
         &mut self,
         x: f32,

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -33,11 +34,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -53,6 +58,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import dev.nve.host.Rgba
@@ -189,7 +195,7 @@ private fun NveScrollContainer(scene: NveSceneState, node: NveNode, base: Modifi
     }
     // Runtime / app scroll-to and restore: follow `scroll_offsets` unless the user is scrolling.
     val target = node.scrollOffset
-    LaunchedEffect(node.id, node.scrollAxes, target, density) {
+    LaunchedEffect(node.id, node.scrollAxes, target, node.requestedScrollSeq, density) {
         if (node.scrollsHorizontally && !across.isScrollInProgress) {
             reported[0] = target.x
             val x = (target.x * density).roundToInt()
@@ -201,9 +207,25 @@ private fun NveScrollContainer(scene: NveSceneState, node: NveNode, base: Modifi
             if (down.value != y) down.scrollTo(y)
         }
     }
+    val containX = node.scrollsHorizontally && node.overscrollBehaviorX != NveTables.Values.OverscrollBehavior.AUTO
+    val containY = node.scrollsVertically && node.overscrollBehaviorY != NveTables.Values.OverscrollBehavior.AUTO
     var scroller = base
-    if (node.scrollsVertically) scroller = scroller.verticalScroll(down, enabled = visible)
-    if (node.scrollsHorizontally) scroller = scroller.horizontalScroll(across, enabled = visible)
+    if (containX || containY) {
+        val blocker = remember(containX, containY) {
+            object : NestedScrollConnection {
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+                    Offset(if (containX) available.x else 0f, if (containY) available.y else 0f)
+
+                override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+                    Velocity(if (containX) available.x else 0f, if (containY) available.y else 0f)
+            }
+        }
+        scroller = scroller.nestedScroll(blocker)
+    }
+    val vOverscroll = if (node.overscrollBehaviorY == NveTables.Values.OverscrollBehavior.NONE) null else rememberOverscrollEffect()
+    val hOverscroll = if (node.overscrollBehaviorX == NveTables.Values.OverscrollBehavior.NONE) null else rememberOverscrollEffect()
+    if (node.scrollsVertically) scroller = scroller.verticalScroll(down, enabled = visible, overscrollEffect = vOverscroll)
+    if (node.scrollsHorizontally) scroller = scroller.horizontalScroll(across, enabled = visible, overscrollEffect = hOverscroll)
     // `ScrollAxes.NONE` (`overflow: hidden`): no user scrolling, but it clips its content and the
     // runtime still scrolls it programmatically (a web scroll-to), so the content shifts by it.
     val clipped = node.scrollAxes == NveTables.Values.ScrollAxes.NONE

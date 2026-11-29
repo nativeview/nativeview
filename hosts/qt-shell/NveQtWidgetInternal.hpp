@@ -189,11 +189,14 @@ struct QtNodeView {
   bool clips = false;   // `overflow` != visible (rounded frames mask their children)
   QColor text_color;    // inputs: the style sheet's text color
 
-  // Scroll: programmatic targets (`requested_scroll_*`) applied once, after content extents.
+  // Scroll: sequence-gated programmatic targets applied once, after content extents.
   float requested_x = NAN;
   float requested_y = NAN;
+  uint32_t last_requested_seq = 0u;
   bool request_pending = false;
   uint8_t axes = NVE_SCROLL_AXES_VERTICAL;
+  uint8_t overscroll_behavior_x = NVE_OVERSCROLL_BEHAVIOR_AUTO;
+  uint8_t overscroll_behavior_y = NVE_OVERSCROLL_BEHAVIOR_AUTO;
   bool scrolling_programmatically = false;
 
   bool synced = false;  // updated at least once
@@ -245,6 +248,7 @@ class NveQtWidget::Impl final : public QtHost {
   /// Scroll views whose content extent (or programmatic target) may have changed this sync:
   /// their children, a child's box, their own size, or their scroll settings.
   std::unordered_set<QtNodeView*> scroll_dirty_;
+  std::vector<NveScrollOffset> published_scroll_offsets_;
   std::unordered_set<QWidget*> restack_;
   NodeSemantics root_sem_;
   bool root_synced_ = false;

@@ -5,24 +5,50 @@ use nve_store::NodeId;
 
 use super::scroll_physics::{ActiveScrollAxis, AxisPhase, ScrollPhysicsProfile};
 
+/// Monotonic millisecond timestamp for scroll gesture velocity tracking and latch expiry.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ScrollTimestampMs(pub u64);
+
+impl ScrollTimestampMs {
+    #[inline]
+    pub const fn new(ms: u64) -> Self {
+        Self(ms)
+    }
+
+    #[inline]
+    pub const fn as_u64(self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    pub const fn saturating_sub(self, earlier: Self) -> u64 {
+        self.0.saturating_sub(earlier.0)
+    }
+}
+
 /// Active scroll physics record for one animated/stretched `Scroll` container (`Copy`, 0 heap).
 #[derive(Debug, Clone, Copy)]
 pub struct ActiveScrollEntry {
     pub node: NodeId,
-    pub last_input_ms: u64,
+    pub last_input_ms: ScrollTimestampMs,
     pub x: ActiveScrollAxis,
     pub y: ActiveScrollAxis,
 }
 
 impl ActiveScrollEntry {
     #[inline]
-    pub(crate) fn new(node: NodeId, x_pos: f32, y_pos: f32, now_ms: u64) -> Self {
-        let mut x = ActiveScrollAxis::default();
-        x.pos = x_pos;
-        x.target = x_pos;
-        let mut y = ActiveScrollAxis::default();
-        y.pos = y_pos;
-        y.target = y_pos;
+    pub(crate) fn new(node: NodeId, x_pos: f32, y_pos: f32, now_ms: ScrollTimestampMs) -> Self {
+        let x = ActiveScrollAxis {
+            pos: x_pos,
+            target: x_pos,
+            ..Default::default()
+        };
+        let y = ActiveScrollAxis {
+            pos: y_pos,
+            target: y_pos,
+            ..Default::default()
+        };
         Self {
             node,
             last_input_ms: now_ms,
@@ -51,7 +77,7 @@ impl ActiveScrollEntry {
 pub(crate) struct GestureLatch {
     pub target: NodeId,
     pub active_phase: bool,
-    pub last_event_ms: u64,
+    pub last_event_ms: ScrollTimestampMs,
 }
 
 /// Sparse, zero-allocation active scroll physics pool (0 bytes on idle containers; linear scan
@@ -168,7 +194,7 @@ impl ScrollPhysicsPool {
         id: NodeId,
         x_pos: f32,
         y_pos: f32,
-        now_ms: u64,
+        now_ms: ScrollTimestampMs,
     ) -> usize {
         if let Some(idx) = self.entry_idx(id) {
             return idx;
@@ -213,12 +239,9 @@ impl ScrollPhysicsPool {
     pub(crate) fn reconcile_node(
         &mut self,
         id: NodeId,
-        new_x: f32,
-        new_y: f32,
-        max_x: f32,
-        max_y: f32,
-        anchor_dx: f32,
-        anchor_dy: f32,
+        new_pos: (f32, f32),
+        max: (f32, f32),
+        anchor_delta: (f32, f32),
         explicit_seek: bool,
     ) {
         let Some(idx) = self.entry_idx(id) else {
@@ -229,8 +252,8 @@ impl ScrollPhysicsPool {
             return;
         }
         let e = &mut self.entries[idx];
-        reconcile_axis(&mut e.x, new_x, max_x, anchor_dx);
-        reconcile_axis(&mut e.y, new_y, max_y, anchor_dy);
+        reconcile_axis(&mut e.x, new_pos.0, max.0, anchor_delta.0);
+        reconcile_axis(&mut e.y, new_pos.1, max.1, anchor_delta.1);
     }
 }
 

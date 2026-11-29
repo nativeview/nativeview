@@ -131,7 +131,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Captures pre-layout scroll anchors for every live scrolled container with
     /// `Scroll::overflow_anchor == OverflowAnchor::Auto` right before `compute_layout`.
     /// O(1) no-op when no container is currently scrolled; 0 steady-state heap allocations.
-    pub(crate) fn capture_scroll_anchors(&mut self, store: &NodeStore) {
+    pub fn capture_scroll_anchors(&mut self, store: &NodeStore) {
         self.scroll.captured_anchors.clear();
         if self.scroll.offsets_is_empty() {
             return;

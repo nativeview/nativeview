@@ -292,8 +292,10 @@ void test_scroll_views() {
   spin();  // queued wakes from the offset change: no Scroll echo
   NVE_CHECK(app.count(NVE_SCROLL_EVENT_SCROLL, kScroll) == 1u);
 
-  // Programmatic scroll is applied once and not echoed back as a user scroll.
+  // Programmatic scroll is sequence-gated, applied once, supports repeat-jump & 1->0->1 reset,
+  // and is not echoed back as a user scroll.
   w.set_f32(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_Y, 120.0f);
+  w.set(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
   flush(host);
   NVE_CHECK(bar->value() == 120 && app.count(NVE_SCROLL_EVENT_SCROLL, kScroll) == 1u);
   NVE_CHECK(approx(host.scroll_by(kScroll, 0.0f, 0.0f)->y(), 120.0, 0.5));
@@ -302,10 +304,23 @@ void test_scroll_views() {
   w.set(kTall, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(9, 9, 9));
   flush(host);
   NVE_CHECK(bar->value() == 10);
+  // Repeat jump to same target via seq 2, then 0 -> 1 reset re-triggers.
+  w.set(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 2u);
+  flush(host);
+  NVE_CHECK(bar->value() == 120 && app.count(NVE_SCROLL_EVENT_SCROLL, kScroll) == 2u);
+  bar->setValue(15);
+  NVE_CHECK(app.count(NVE_SCROLL_EVENT_SCROLL, kScroll) == 3u);
+  w.set(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 0u);
+  flush(host);
+  NVE_CHECK(bar->value() == 15);
+  w.set(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
+  flush(host);
+  NVE_CHECK(bar->value() == 120 && app.count(NVE_SCROLL_EVENT_SCROLL, kScroll) == 3u);
   // An out-of-range target clamps to the content.
   w.set_f32(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_Y, 5000.0f);
+  w.set(kScroll, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 3u);
   flush(host);
-  NVE_CHECK(bar->value() == bar->maximum() && app.count(NVE_SCROLL_EVENT_SCROLL, kScroll) == 2u);
+  NVE_CHECK(bar->value() == bar->maximum() && app.count(NVE_SCROLL_EVENT_SCROLL, kScroll) == 3u);
 
   // A growing child grows the scroll extent without touching the scroll node.
   w.set(kTall, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, h::length_points(500.0f));
@@ -314,7 +329,7 @@ void test_scroll_views() {
   // Shrinking clamps the bar without reporting a user scroll.
   w.set(kTall, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, h::length_points(50.0f));
   flush(host);
-  NVE_CHECK(area->widget()->height() == 100 && bar->value() == 0 && app.count(NVE_SCROLL_EVENT_SCROLL, kScroll) == 2u);
+  NVE_CHECK(area->widget()->height() == 100 && bar->value() == 0 && app.count(NVE_SCROLL_EVENT_SCROLL, kScroll) == 3u);
   widget.hide();
 }
 

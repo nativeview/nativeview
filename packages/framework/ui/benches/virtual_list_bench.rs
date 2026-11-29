@@ -174,6 +174,19 @@ mod native {
             });
         });
         build_group.finish();
+
+        // 10. O(N) FenwickHeightTree::prepend on 10k rows (prepending 50 variable rows).
+        let prepended_50: Vec<u32> = (0..50).map(|i| 32 + ((i * 19) % 48) as u32).collect();
+        c.bench_function("virtual_list/fenwick_prepend_10k", |b| {
+            b.iter_batched(
+                || FenwickHeightTree::from_fn(10_000, |i| 28 + ((i.wrapping_mul(37)) % 53) as u32),
+                |mut tree| {
+                    let added = tree.prepend(black_box(&prepended_50));
+                    black_box((added, tree))
+                },
+                BatchSize::SmallInput,
+            );
+        });
     }
 }
 

@@ -232,16 +232,49 @@ size_t NveGtkHost::pump() {
 void NveGtkHost::sync_views() {
   if (syncing_) return;
   syncing_ = true;
+  std::vector<NveScrollOffset> published_scrolls;
   {
     auto guard = session_->runtime().acquire_scene();
     if (guard) {
       canvas_.bind(guard->reader());
       scene_ = &*guard;
       (void)tree_.sync(guard->reader(), tables_, adapter_);
+      const auto offs = guard->reader().scroll_offsets();
+      published_scrolls.assign(offs.begin(), offs.end());
       scene_ = nullptr;
     }
   }
   update_scroll_extents();
+  const auto apply_adj = [](GtkNodeView& v, GtkAdjustment* adj, float target) {
+    if (std::isnan(target) || adj == nullptr) return;
+    const double upper = std::max(0.0, gtk_adjustment_get_upper(adj) - gtk_adjustment_get_page_size(adj));
+    const double clamped = std::clamp(static_cast<double>(target), 0.0, upper);
+    const bool prev = std::exchange(v.scrolling_programmatically, true);
+    gtk_adjustment_set_value(adj, clamped);
+    v.scrolling_programmatically = prev;
+  };
+  for (GtkNodeView* v : pending_scroll_requests_) {
+    if (v == nullptr || !v->request_pending || v->kind != WidgetKind::Scrolled) continue;
+    v->request_pending = false;
+    GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
+    apply_adj(*v, gtk_scrolled_window_get_hadjustment(sw), v->pending_requested_x);
+    apply_adj(*v, gtk_scrolled_window_get_vadjustment(sw), v->pending_requested_y);
+  }
+  pending_scroll_requests_.clear();
+  for (const NveScrollOffset& off : published_scrolls) {
+    GtkNodeView* const* found = tree_.find(off.node_id);
+    GtkNodeView* v = found != nullptr ? *found : nullptr;
+    if (v == nullptr || v->kind != WidgetKind::Scrolled) continue;
+    GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
+    GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(sw);
+    GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(sw);
+    if (hadj != nullptr && std::abs(gtk_adjustment_get_value(hadj) - static_cast<double>(off.x)) > 0.5) {
+      apply_adj(*v, hadj, off.x);
+    }
+    if (vadj != nullptr && std::abs(gtk_adjustment_get_value(vadj) - static_cast<double>(off.y)) > 0.5) {
+      apply_adj(*v, vadj, off.y);
+    }
+  }
   sync_aria_relations();
   flush_css();
   syncing_ = false;

@@ -9,7 +9,7 @@ use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 use super::LaidOutScene;
 use super::scroll::{ScrollChainOutcome, scroll_axes_allow};
 use super::scroll_physics::{AxisPhase, ScrollInputKind, ScrollTouchPhase};
-use super::scroll_physics_pool::{GestureLatch, ScrollPhysicsPool};
+use super::scroll_physics_pool::{GestureLatch, ScrollPhysicsPool, ScrollTimestampMs};
 
 #[inline]
 fn push_unique(buf: &mut Vec<NodeId>, id: NodeId) {
@@ -29,7 +29,7 @@ struct AxisChainStep {
     viewport: f32,
     smooth_wheel: bool,
     is_smooth_px: bool,
-    now_ms: u64,
+    now_ms: ScrollTimestampMs,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -167,8 +167,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             ScrollInputKind::SmoothPixels {
                 phase,
                 timestamp_ms,
-            } => (true, phase, timestamp_ms),
-            _ => (false, ScrollTouchPhase::None, 0),
+            } => (true, phase, ScrollTimestampMs::new(timestamp_ms)),
+            _ => (false, ScrollTouchPhase::None, ScrollTimestampMs::new(0)),
         };
 
         let mut effective_start = start;
@@ -346,7 +346,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         is_y: bool,
         rem: f32,
         target: Option<(NodeId, f32, f32, f32)>,
-        now_ms: u64,
+        now_ms: ScrollTimestampMs,
     ) {
         if rem.abs() <= 1e-4 {
             return;
@@ -374,9 +374,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     ) -> Option<NodeId> {
         let mut cur = store.parent(start).filter(|&p| p != start);
         for _ in 0..MAX_TREE_DEPTH {
-            let Some(id) = cur else {
-                return None;
-            };
+            let id = cur?;
             if store.is_live(id)
                 && store.has::<Scroll>(id)
                 && let Some((_, _, max_x, max_y)) = self.scroll_bounds(store, id)
@@ -483,7 +481,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         };
         let profile = self.scroll.physics.profile;
         let (cx, cy) = self.scroll.get(anc);
-        let idx = self.scroll.physics.get_or_insert_idx(anc, cx, cy, 0);
+        let idx = self
+            .scroll
+            .physics
+            .get_or_insert_idx(anc, cx, cy, ScrollTimestampMs::new(0));
         let ob = if is_y {
             sc.overscroll_behavior_y()
         } else {

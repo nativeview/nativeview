@@ -47,8 +47,14 @@ struct GtkNodeView {
   // Scroll.
   gulong h_handler = 0u;
   gulong v_handler = 0u;
-  float requested_x = NAN;
-  float requested_y = NAN;
+  GtkEventController* scroll_ctrl = nullptr;
+  uint32_t last_requested_seq = 0u;
+  uint8_t scroll_axes = NVE_SCROLL_AXES_VERTICAL;
+  uint8_t overscroll_behavior_x = NVE_OVERSCROLL_BEHAVIOR_AUTO;
+  uint8_t overscroll_behavior_y = NVE_OVERSCROLL_BEHAVIOR_AUTO;
+  float pending_requested_x = NAN;
+  float pending_requested_y = NAN;
+  bool request_pending = false;
   bool scrolling_programmatically = false;
 
   // Text input (`GtkEntry` / `GtkTextView` buffer) & IME preedit.

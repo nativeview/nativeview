@@ -113,6 +113,11 @@ data class NveNode(
     val drawListResource: Int = 0,
     /** `nve.scroll.axes` (`NveTables.Values.ScrollAxes`) of a scroll container. */
     val scrollAxes: Int = NveTables.Values.ScrollAxes.NONE,
+    /** `nve.scroll.overscroll_behavior_{x,y}` (`NveTables.Values.OverscrollBehavior`). */
+    val overscrollBehaviorX: Int = NveTables.Values.OverscrollBehavior.AUTO,
+    val overscrollBehaviorY: Int = NveTables.Values.OverscrollBehavior.AUTO,
+    /** `nve.scroll.requested_scroll_seq` token for repeat-jump keying. */
+    val requestedScrollSeq: Int = 0,
     /** Runtime scroll offset (dp, `scroll_offsets`) of a scroll container; `(0, 0)` when not scrolled. */
     val scrollOffset: NveScrollOffset = NveScrollOffset.ZERO,
     /** Precomputed scroll content extent (dp) for `SCROLL` nodes so `NveScrollContainer` reads only its own slot. */
@@ -423,6 +428,9 @@ object NveSceneCapture {
         var drawList: ByteArray? = null
         var drawListResource = 0
         var scrollAxes = NveTables.Values.ScrollAxes.NONE
+        var overscrollBehaviorX = NveTables.Values.OverscrollBehavior.AUTO
+        var overscrollBehaviorY = NveTables.Values.OverscrollBehavior.AUTO
+        var requestedScrollSeq = 0
         var scrollOffset = NveScrollOffset.ZERO
         var scrollContentWidth = g[2]
         var scrollContentHeight = g[3]
@@ -498,7 +506,11 @@ object NveSceneCapture {
                 }
             }
             NveNodeKind.SCROLL -> {
-                scrollAxes = t.scroll!!.u32(s.rowOf(t.scroll, i), NveTables.Scroll.AXES)
+                val r = s.rowOf(t.scroll, i)
+                scrollAxes = t.scroll!!.u32(r, NveTables.Scroll.AXES)
+                overscrollBehaviorX = t.scroll.u32(r, NveTables.Scroll.OVERSCROLL_BEHAVIOR_X)
+                overscrollBehaviorY = t.scroll.u32(r, NveTables.Scroll.OVERSCROLL_BEHAVIOR_Y)
+                requestedScrollSeq = t.scroll.u32(r, NveTables.Scroll.REQUESTED_SCROLL_SEQ)
                 val id = s.nodeId(i)
                 scrollOffset = NveScrollOffset(s.scrollX(id), s.scrollY(id))
                 val extent = scrollContent(s, i, g[2], g[3])
@@ -513,7 +525,9 @@ object NveSceneCapture {
             pressable = SceneSemantics.pressable(s, t, i), children = children(s, i),
             text = text, textStyle = textStyle, runs = runs, input = input, image = image, imageFit = imageFit,
             imageResource = imageResource, drawList = drawList, drawListResource = drawListResource, scrollAxes = scrollAxes,
-            scrollOffset = scrollOffset, scrollContentWidth = scrollContentWidth, scrollContentHeight = scrollContentHeight,
+            overscrollBehaviorX = overscrollBehaviorX, overscrollBehaviorY = overscrollBehaviorY,
+            requestedScrollSeq = requestedScrollSeq, scrollOffset = scrollOffset,
+            scrollContentWidth = scrollContentWidth, scrollContentHeight = scrollContentHeight,
         )
     }
 

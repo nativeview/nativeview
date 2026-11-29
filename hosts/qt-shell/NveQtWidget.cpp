@@ -82,34 +82,50 @@ void NveQtWidget::Impl::on_frame0_booted() {
 
 size_t NveQtWidget::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
   canvas_.bind(scene.reader());
-  return tree_.sync(scene.reader(), tables_, adapter_);
+  const size_t touched = tree_.sync(scene.reader(), tables_, adapter_);
+  const auto offs = scene.reader().scroll_offsets();
+  published_scroll_offsets_.assign(offs.begin(), offs.end());
+  return touched;
 }
 
 void NveQtWidget::Impl::after_sync() {
   for (QWidget* container : restack_) restack(container);
   restack_.clear();
-  // Only scroll views something touched: extents, then programmatic scroll targets (once each,
-  // now that the extents are known). The runtime offset follows (hit testing, clamping); this is
-  // not a user scroll, so no Scroll event.
   const std::vector<QtNodeView*> dirty(scroll_dirty_.begin(), scroll_dirty_.end());
   scroll_dirty_.clear();
   for (QtNodeView* v : dirty) update_scroll_extents(*v);
+  const auto apply = [](QScrollBar* bar, float target) {
+    if (!std::isnan(target)) {
+      bar->setValue(static_cast<int>(std::lround(std::clamp(target, 0.0f, float(bar->maximum())))));
+    }
+  };
   std::vector<std::pair<uint32_t, QPointF>> moved;
   for (QtNodeView* v : dirty) {
     if (!v->request_pending) continue;
     v->request_pending = false;
     QScrollBar* h = v->scroll->horizontalScrollBar();
     QScrollBar* vert = v->scroll->verticalScrollBar();
-    // NaN = no request; clamp in float first (a huge target would overflow `int`).
-    const auto apply = [](QScrollBar* bar, float target) {
-      if (!std::isnan(target)) bar->setValue(static_cast<int>(std::lround(std::clamp(target, 0.0f, float(bar->maximum())))));
-    };
     v->scrolling_programmatically = true;
     apply(h, v->requested_x);
     apply(vert, v->requested_y);
     v->scrolling_programmatically = false;
     moved.emplace_back(v->id, QPointF(h->value(), vert->value()));
   }
+  // Sync runtime `scroll_offsets` (e.g. Layer-1 scroll anchoring) back to native scrollbars.
+  for (const NveScrollOffset& off : published_scroll_offsets_) {
+    QtNodeView* v = find(off.node_id);
+    if (v == nullptr || v->scroll == nullptr) continue;
+    QScrollBar* h = v->scroll->horizontalScrollBar();
+    QScrollBar* vert = v->scroll->verticalScrollBar();
+    const bool diff_x = std::abs(static_cast<float>(h->value()) - off.x) > 0.5f;
+    const bool diff_y = std::abs(static_cast<float>(vert->value()) - off.y) > 0.5f;
+    if (!diff_x && !diff_y) continue;
+    v->scrolling_programmatically = true;
+    if (diff_x) apply(h, off.x);
+    if (diff_y) apply(vert, off.y);
+    v->scrolling_programmatically = false;
+  }
+  published_scroll_offsets_.clear();
   for (const auto& [id, offset] : moved) {
     (void)set_scroll_offset(id, static_cast<float>(offset.x()), static_cast<float>(offset.y()));
   }

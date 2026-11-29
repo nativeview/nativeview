@@ -380,17 +380,38 @@ bool NveWinHost::scrolled(const WinNodeVisual& node, float x, float y) {
 bool NveWinHost::wheel_at(float x, float y, float dx, float dy) {
   if (syncing_ || !std::isfinite(dx) || !std::isfinite(dy)) return false;
   const auto scrollable = [](const WinNodeVisual& v) { return v.scrollable(); };
+  float rem_x = dx;
+  float rem_y = dy;
+  bool any_moved = false;
   for (const WinNodeVisual* c = tree_.nearest(tree_.hit_test(x, y), scrollable); c != nullptr;
        c = tree_.nearest(tree_.find(c->parent), scrollable)) {
-    host::RuntimeSession& rt = session_->runtime();
-    float bx = 0.0f, by = 0.0f, nx = 0.0f, ny = 0.0f;
-    if (rt.scroll_by(c->id, 0.0f, 0.0f, &bx, &by) != NVE_RUNTIME_OK ||
-        rt.scroll_by(c->id, dx, dy, &nx, &ny) != NVE_RUNTIME_OK) {
-      continue;
+    if (std::abs(rem_x) <= 1e-4f && std::abs(rem_y) <= 1e-4f) break;
+    const uint8_t axes = c->kind == host::NodeKind::Scroll ? c->scroll.axes
+                         : (c->visual.overflow_x >= NVE_OVERFLOW_SCROLL && c->visual.overflow_y >= NVE_OVERFLOW_SCROLL)
+                             ? NVE_SCROLL_AXES_BOTH
+                         : c->visual.overflow_x >= NVE_OVERFLOW_SCROLL ? NVE_SCROLL_AXES_HORIZONTAL
+                                                                       : NVE_SCROLL_AXES_VERTICAL;
+    const bool allow_x = axes == NVE_SCROLL_AXES_HORIZONTAL || axes == NVE_SCROLL_AXES_BOTH;
+    const bool allow_y = axes == NVE_SCROLL_AXES_VERTICAL || axes == NVE_SCROLL_AXES_BOTH;
+    const float try_x = allow_x ? rem_x : 0.0f;
+    const float try_y = allow_y ? rem_y : 0.0f;
+    if (std::abs(try_x) > 1e-4f || std::abs(try_y) > 1e-4f) {
+      host::RuntimeSession& rt = session_->runtime();
+      float bx = 0.0f, by = 0.0f, nx = 0.0f, ny = 0.0f;
+      if (rt.scroll_by(c->id, 0.0f, 0.0f, &bx, &by) == NVE_RUNTIME_OK &&
+          rt.scroll_by(c->id, try_x, try_y, &nx, &ny) == NVE_RUNTIME_OK && (nx != bx || ny != by)) {
+        if (nx != bx) rem_x = 0.0f;
+        if (ny != by) rem_y = 0.0f;
+        const uint32_t cid = c->id;
+        any_moved = scrolled(*c, nx, ny) || any_moved;
+        c = tree_.find(cid);
+        if (c == nullptr) break;
+      }
     }
-    if (nx != bx || ny != by) return scrolled(*c, nx, ny);  // else at its edge: chain outwards
+    if (allow_x && c->scroll.overscroll_behavior_x != NVE_OVERSCROLL_BEHAVIOR_AUTO) rem_x = 0.0f;
+    if (allow_y && c->scroll.overscroll_behavior_y != NVE_OVERSCROLL_BEHAVIOR_AUTO) rem_y = 0.0f;
   }
-  return false;
+  return any_moved;
 }
 
 bool NveWinHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y) {

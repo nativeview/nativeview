@@ -345,12 +345,9 @@ fn replay_scope_tree<S: ReplaySink>(
                 if let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index()) {
                     for_each_scrollbar_thumb(
                         done.world_rect,
-                        sc.scroll_raw_x,
-                        sc.scroll_raw_y,
-                        sc.content_w,
-                        sc.content_h,
-                        sc.overscroll_x,
-                        sc.overscroll_y,
+                        (sc.scroll_raw_x, sc.scroll_raw_y),
+                        (sc.content_w, sc.content_h),
+                        (sc.overscroll_x, sc.overscroll_y),
                         |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
                     );
                 }
@@ -474,12 +471,9 @@ fn enter_scope<S: ReplaySink>(
         {
             for_each_scrollbar_thumb(
                 world_rect,
-                sc.scroll_raw_x,
-                sc.scroll_raw_y,
-                sc.content_w,
-                sc.content_h,
-                sc.overscroll_x,
-                sc.overscroll_y,
+                (sc.scroll_raw_x, sc.scroll_raw_y),
+                (sc.content_w, sc.content_h),
+                (sc.overscroll_x, sc.overscroll_y),
                 |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
             );
         }

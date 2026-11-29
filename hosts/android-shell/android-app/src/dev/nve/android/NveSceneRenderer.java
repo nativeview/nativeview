@@ -297,6 +297,22 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             final TextView tv = (TextView) n.view;
             NveViewStyle.applyText(tv, textStyle.resolve(s, tables, i));
             NveViewStyle.applyTextSelectable(tv, n.style, textStyle.userSelect);
+        } else if (kind == Kind.SCROLL) {
+            final int scrollRow = s.rowOf(tables.scroll, i);
+            final int obX = tables.scroll.u32(scrollRow, NveTables.Scroll.OVERSCROLL_BEHAVIOR_X);
+            final int obY = tables.scroll.u32(scrollRow, NveTables.Scroll.OVERSCROLL_BEHAVIOR_Y);
+            final int modeX = obX == NveTables.Values.OverscrollBehavior.NONE
+                    ? View.OVER_SCROLL_NEVER : View.OVER_SCROLL_IF_CONTENT_SCROLLS;
+            final int modeY = obY == NveTables.Values.OverscrollBehavior.NONE
+                    ? View.OVER_SCROLL_NEVER : View.OVER_SCROLL_IF_CONTENT_SCROLLS;
+            if (axes == NveTables.Values.ScrollAxes.HORIZONTAL) {
+                n.view.setOverScrollMode(modeX);
+            } else if (axes == NveTables.Values.ScrollAxes.BOTH) {
+                n.view.setOverScrollMode(modeY);
+                ((ViewGroup) n.view).getChildAt(0).setOverScrollMode(modeX);
+            } else if (axes == NveTables.Values.ScrollAxes.VERTICAL) {
+                n.view.setOverScrollMode(modeY);
+            }
         }
         bindPress(n, pressable, surface);
         switch (kind) {

@@ -5,6 +5,7 @@
 #include <QGraphicsOpacityEffect>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +14,45 @@
 namespace nve::qt {
 
 namespace {
+
+class NveQtOverscrollFilter final : public QObject {
+ public:
+  NveQtOverscrollFilter(QtNodeView* view, QObject* parent) : QObject(parent), view_(view) {}
+
+  bool eventFilter(QObject*, QEvent* event) override {
+    if (event->type() != QEvent::Wheel || view_ == nullptr || view_->scroll == nullptr) return false;
+    auto* we = static_cast<QWheelEvent*>(event);
+    const QPointF d = !we->pixelDelta().isNull() ? QPointF(we->pixelDelta()) : QPointF(we->angleDelta());
+    const bool allow_x = view_->axes == NVE_SCROLL_AXES_HORIZONTAL || view_->axes == NVE_SCROLL_AXES_BOTH;
+    const bool allow_y = view_->axes == NVE_SCROLL_AXES_VERTICAL || view_->axes == NVE_SCROLL_AXES_BOTH;
+    QScrollBar* hbar = view_->scroll->horizontalScrollBar();
+    QScrollBar* vbar = view_->scroll->verticalScrollBar();
+    // Positive Qt delta scrolls toward minimum (up/left); negative toward maximum (down/right).
+    const auto can_scroll = [](QScrollBar* bar, qreal delta) {
+      if (bar == nullptr || std::abs(delta) <= 1e-4) return false;
+      return (delta > 0.0 && bar->value() > bar->minimum()) || (delta < 0.0 && bar->value() < bar->maximum());
+    };
+    if ((allow_x && can_scroll(hbar, d.x())) || (allow_y && can_scroll(vbar, d.y()))) {
+      return false;
+    }
+    const auto at_edge = [](QScrollBar* bar, qreal delta) {
+      if (bar == nullptr || std::abs(delta) <= 1e-4) return false;
+      return (delta > 0.0 && bar->value() <= bar->minimum()) || (delta < 0.0 && bar->value() >= bar->maximum());
+    };
+    const bool block_x = allow_x && view_->overscroll_behavior_x != NVE_OVERSCROLL_BEHAVIOR_AUTO &&
+                         at_edge(hbar, d.x());
+    const bool block_y = allow_y && view_->overscroll_behavior_y != NVE_OVERSCROLL_BEHAVIOR_AUTO &&
+                         at_edge(vbar, d.y());
+    if (block_x || block_y) {
+      we->accept();
+      return true;
+    }
+    return false;
+  }
+
+ private:
+  QtNodeView* view_;
+};
 
 Qt::CursorShape cursor_shape(uint8_t cursor) noexcept {
   switch (cursor) {
@@ -197,6 +237,7 @@ QtNodeView* NveQtWidget::Impl::Adapter::create(const host::NodeData& node) {
       for (QScrollBar* bar : {v->scroll->horizontalScrollBar(), v->scroll->verticalScrollBar()}) {
         QObject::connect(bar, &QScrollBar::valueChanged, v->scroll, [h = host, v](int) { h->on_native_scroll(*v); });
       }
+      v->scroll->viewport()->installEventFilter(new NveQtOverscrollFilter(v, v->scroll));
       v->content->setProperty(kScrollOwnerProperty, QVariant::fromValue(reinterpret_cast<quintptr>(v)));
       host->scroll_dirty_.insert(v);
       break;
@@ -459,15 +500,18 @@ void NveQtWidget::Impl::update_scroll(QtNodeView& v, const host::NodeData& node)
   const bool vert = v.axes == NVE_SCROLL_AXES_VERTICAL || v.axes == NVE_SCROLL_AXES_BOTH;
   v.scroll->setHorizontalScrollBarPolicy(h ? shown : Qt::ScrollBarAlwaysOff);
   v.scroll->setVerticalScrollBarPolicy(vert ? shown : Qt::ScrollBarAlwaysOff);
+  v.overscroll_behavior_x = node.scroll.overscroll_behavior_x;
+  v.overscroll_behavior_y = node.scroll.overscroll_behavior_y;
   scroll_dirty_.insert(&v);
-  // Programmatic scroll (`requested_scroll_*`): each new target applies once, after extents.
-  const auto take = [&](float target, float& last) {
-    if (std::isnan(target) || target == last) return;
-    last = target;
+  // Canonical sequence-gated programmatic scroll (`requested_scroll_seq`).
+  if (node.scroll.requested_seq == 0u) {
+    v.last_requested_seq = 0u;
+  } else if (node.scroll.requested_seq != v.last_requested_seq) {
+    v.last_requested_seq = node.scroll.requested_seq;
+    v.requested_x = node.scroll.requested_x;
+    v.requested_y = node.scroll.requested_y;
     v.request_pending = true;
-  };
-  take(node.scroll.requested_x, v.requested_x);
-  take(node.scroll.requested_y, v.requested_y);
+  }
 }
 
 void NveQtWidget::Impl::update_interaction(QtNodeView& v, const host::NodeData& node) {

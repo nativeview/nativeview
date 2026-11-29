@@ -28,6 +28,8 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
     let mut split_ratio = use_signal(|| 0.42f32);
     let mut jump_epoch = use_signal(|| 0u32);
     let mut target_offset = use_signal(|| 0.0f32);
+    let mut prepend_epoch = use_signal(|| 0u64);
+    let mut prepend_delta = use_signal(|| 0i64);
     let mut selected_row = use_signal(|| Some(0usize));
     let mut simulated_kb_px = use_signal(|| 0.0f32);
     let mut chat_draft = use_signal(String::new);
@@ -36,7 +38,7 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
     let live_kb = use_keyboard_insets();
     let live_safe_area = use_trait::<SafeAreaInsets>();
 
-    let row_heights = use_signal(|| {
+    let mut row_heights = use_signal(|| {
         RowHeights::variable_from_fn(VIRTUAL_ROW_COUNT, |i| match i % 4 {
             0 => 38,
             1 => 48,
@@ -252,6 +254,17 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                             text { "Jump #{target_idx}" }
                         }
                     }
+                    Button {
+                        test_id: Some("ks-vl-prepend-3".to_owned()),
+                        variant: ButtonVariant::Secondary,
+                        size: ButtonSize::Sm,
+                        on_press: move |_| {
+                            let added = row_heights.write().prepend(&[40, 56, 64]);
+                            prepend_delta.set(added as i64);
+                            prepend_epoch.set(prepend_epoch() + 1);
+                        },
+                        text { "Prepend +3" }
+                    }
                     text {
                         test_id: "ks-vl-selected",
                         nve_style: TypedStyle::new().font_size(12.0).color(text_muted),
@@ -267,14 +280,11 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                     initial_selected: selected_row(),
                     scroll_to_offset: Some(target_offset()),
                     scroll_seq: jump_epoch(),
+                    prepend_anchor: (prepend_epoch() != 0).then(|| (prepend_epoch(), prepend_delta())),
+                    nve_style: Some(TypedStyle::new().overscroll_behavior_y(OverscrollBehavior::Contain)),
                     on_select: move |idx: usize| selected_row.set(Some(idx)),
                     render_row: Callback::new(move |(idx, is_sel): (usize, bool)| {
-                        let row_h = match idx % 4 {
-                            0 => 38,
-                            1 => 48,
-                            2 => 58,
-                            _ => 44,
-                        };
+                        let row_h = row_heights.peek().row_height(idx);
                         let label_col = if is_sel { accent } else { text_primary };
                         rsx! {
                             view {

@@ -325,6 +325,8 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   const float sy = std::isfinite(y) ? y : 0.0f;
   const float scw = (std::isfinite(cw) && cw >= 0.0f) ? cw : 0.0f;
   const float sch = (std::isfinite(ch) && ch >= 0.0f) ? ch : 0.0f;
+  float rx = sx, ry = sy;
+  (void)_session.scroll_to(nodeId, sx, sy, &rx, &ry);
   [self _dispatchEvent:nve::host::EventFactory{_surfaceId}.scroll(nodeId, sx, sy, scw, sch)];
 }
 

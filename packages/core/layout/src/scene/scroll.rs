@@ -520,12 +520,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
             self.scroll.physics.reconcile_node(
                 entry.id,
-                entry.x,
-                entry.y,
-                entry.max_x,
-                entry.max_y,
-                entry.anchor_dx,
-                entry.anchor_dy,
+                (entry.x, entry.y),
+                (entry.max_x, entry.max_y),
+                (entry.anchor_dx, entry.anchor_dy),
                 entry.explicit_seek,
             );
             if entry.changed {

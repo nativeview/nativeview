@@ -142,6 +142,11 @@ struct NodeView {
   uint32_t image_tint_rgba{0u};
   uint32_t canvas_draw_list{0u};
   uint32_t canvas_generation{0u};
+  uint8_t scroll_axes{NVE_SCROLL_AXES_VERTICAL};
+  uint8_t scrollbars{NVE_SCROLLBARS_AUTO};
+  uint8_t overscroll_behavior_x{NVE_OVERSCROLL_BEHAVIOR_AUTO};
+  uint8_t overscroll_behavior_y{NVE_OVERSCROLL_BEHAVIOR_AUTO};
+  bool scroll_bounce{false};
 };
 
 /// Monotonic `std::chrono::steady_clock` timestamp in microseconds.
