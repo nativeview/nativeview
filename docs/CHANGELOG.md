@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Backend Slimming S0: Deny-by-Default Placement Guards (Ratchet Mode)
+
+- **Guards** (`packages/tools/arch-invariants/src/placement/`, tests in `tests/placement_invariants.rs`):
+  - [INV:backend-submodule-allowlist]: `BACKEND_SUBMODULES` lists all 81 top-level `src` entries of the 3 backends with a kind (`Rendering` / `PlatformGlue` / `ExtensionInfra` / `Pending{slice, target}`) and a ≥ 24-char reason. Unknown, stale and undeclared `*_tests.rs` entries fail; `PENDING_CEILING = 16`.
+  - [INV:backend-no-capability-names]: tokens derive from `packages/modules/*` (new modules extend the ban) plus 8 static tokens; whole-word matching over directories, files, inline `mod`s and `pub` types. 6 central exceptions (1 retired by S10).
+  - [INV:backend-prod-loc-ratchet] / [INV:host-prod-loc-ratchet]: production LOC, every language, through the new shared `source_files` classifier (also used by the 650-line cap). Over the ceiling or > 250 below it fails.
+  - [INV:host-policy-single-source]: `POLICY_FAMILIES` fingerprints (image cache, Escape/Back close, deep-link queue, image fit) over comment/string-stripped code, with a 27-row shrink-only baseline; a constant detector over a `MANIFEST` read from `nve_abi::image` and `nve_linking::contract` (value, definition and table rules), with 8 central exceptions (7 retired by S8).
+- **Ceilings**: backends headless 605, skia 26,911, web 18,675. Hosts: android-shell 4,850, apple-common 7,609, compose-kit 3,032, flutter-plugin 4,113, gtk-shell 4,664, ios-shell 1,225, macos-shell 1,702, qt-shell 7,825, skia-shell 10,473, swiftui-kit 10,068, web-shell 10,193, windows-shell 6,418, host-android 564, host-cxx 9,263, host-dart 6,516, host-java 7,303, host-services 4,903, host-swift 3,888, host-ts 4,501.
+- **Process**: AGENTS.md logic-placement rule, review lens 5 (Placement), brief lines in `docs/delegate-brief.md`.
+
 ## Close Requests Reach Every Scene Owner; Web Popover Mode Derives from Overlay Flags (ADR-012)
 
 - **One funnel (`c7c766a91`)**: `LaidOutScene::dispatch_routing_close_request` and its fallible twin `try_dispatch_routing_close_request` dispatch a batch, then send the one target-only `close` ([INV:close-request-single-path]). `RuntimeInner`, `DesktopSession` and the `nve-ui` harness lost their three hand-copied routing blocks, and `close_request_events` is private.

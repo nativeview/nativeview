@@ -5,13 +5,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use syn::spanned::Spanned;
-
 pub use crate::persistence_guard::{
     BANNED_LEGACY_PERSISTENCE_PATH_TOKENS, BANNED_LEGACY_PERSISTENCE_SYMBOLS,
     check_banned_legacy_persistence_paths, check_banned_legacy_persistence_symbols,
     detect_banned_legacy_persistence_symbol, is_banned_legacy_persistence_path,
 };
+use crate::source_files::{cfg_test_line_ranges, is_production_source};
 use crate::{
     DOC_EXCLUDES, RepoIndex, Violation, find_files_named, is_binary_ext, is_cfg_test_attr,
     is_nve_spec_rs, is_self_invariant_file, is_test_or_bench_rs, rel_path,
@@ -232,7 +231,7 @@ pub fn check_personal_endpoints_or_paths(idx: &RepoIndex) -> Vec<Violation> {
                     if is_cfg_test_attr(&ast.attrs) {
                         vec![(1, usize::MAX)]
                     } else {
-                        collect_cfg_test_line_ranges(&ast.items)
+                        cfg_test_line_ranges(&ast.items)
                     }
                 })
                 .unwrap_or_default()
@@ -416,7 +415,7 @@ pub fn check_production_file_sizes(idx: &RepoIndex) -> Vec<Violation> {
     );
 
     for rel in rs_files {
-        if is_test_or_bench_rs(&rel) || rel.contains(".generated.") {
+        if !is_production_source(&rel) {
             continue;
         }
         let Some(content) = idx.read_text(&rel) else {
@@ -510,34 +509,6 @@ fn has_user_home_prefix(line: &str, prefix: &str) -> bool {
         pos += idx + prefix.len();
     }
     false
-}
-
-fn collect_cfg_test_line_ranges(items: &[syn::Item]) -> Vec<(usize, usize)> {
-    let mut ranges = Vec::new();
-    for item in items {
-        let attrs = match item {
-            syn::Item::Mod(m) => Some(&m.attrs),
-            syn::Item::Fn(f) => Some(&f.attrs),
-            syn::Item::Struct(s) => Some(&s.attrs),
-            syn::Item::Enum(e) => Some(&e.attrs),
-            syn::Item::Trait(t) => Some(&t.attrs),
-            syn::Item::Macro(m) => Some(&m.attrs),
-            syn::Item::Type(t) => Some(&t.attrs),
-            syn::Item::Impl(i) => Some(&i.attrs),
-            syn::Item::Const(c) => Some(&c.attrs),
-            syn::Item::Static(s) => Some(&s.attrs),
-            _ => None,
-        };
-        if attrs.is_some_and(|a| is_cfg_test_attr(a)) {
-            let span = item.span();
-            ranges.push((span.start().line, span.end().line));
-        } else if let syn::Item::Mod(m) = item
-            && let Some((_, sub)) = &m.content
-        {
-            ranges.extend(collect_cfg_test_line_ranges(sub));
-        }
-    }
-    ranges
 }
 
 fn contains_rfc1918_ip(line: &str) -> bool {
