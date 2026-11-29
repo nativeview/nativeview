@@ -181,12 +181,12 @@ fn nve_ui_components_merge_style_overrides_and_reset_all_state_transitions_clean
     h.press("toggle-checked");
     assert_eq!(h.bg(cb_box), Theme::LIGHT.surface.base);
 
-    // 6. Input error -> valid resets border_width (2 -> 1) and border_color (danger -> border).
+    // 6. Input error -> valid swaps border_color (danger <-> border) at one constant width.
     let inp = h.find("state-input");
     assert_eq!(h.border_width(inp), 1.0);
     assert_eq!(h.border_color(inp), Theme::LIGHT.border.strong);
     h.press("toggle-error");
-    assert_eq!(h.border_width(inp), 2.0);
+    assert_eq!(h.border_width(inp), 1.0);
     assert_eq!(h.border_color(inp), nve_ui::error_indicator(&Theme::LIGHT));
     h.press("toggle-error");
     assert_eq!(h.border_width(inp), 1.0);

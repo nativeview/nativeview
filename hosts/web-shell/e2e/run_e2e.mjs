@@ -15,12 +15,10 @@ import path from "node:path";
 import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { runCoreControlsSuite } from "./core_controls_e2e.mjs";
-import { capturePng, runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink_behavioral.mjs";
+import { capturePng, runKitchenSinkBehavioralSuite } from "./kitchen_sink_behavioral.mjs";
+import { onlySuite } from "./only_suites.mjs";
 import { runCanvasLiveDprSuite } from "./canvas_dpr_e2e.mjs";
-import { runForcedColorsBehavioralSuite } from "./forced_colors_e2e.mjs";
 import { runTvGamepadE2eSuite } from "./tv_gamepad_e2e.mjs";
-import { runContainerQuerySuite } from "./container_query_e2e.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -83,71 +81,16 @@ function bundleFiles(bundle) {
   }
 }
 
-/**
- * Every bundle (studio and counter included, which carry no test hook) installs the console panic
- * hook at instantiation: the wasm exports the `#[wasm_bindgen(start)]` entry and carries the hook's
- * `[NVE Web Panic]` prefix.
- */
-/**
- * Fast iteration: `NVE_E2E_ONLY=<name>` builds only `bundle` and runs only that suite on `url`
- * (seconds instead of the full multi-app run). `ready` is evaluated in the page.
- */
-const KITCHEN_SINK_READY = () => window.__nveController?.app_name === "KitchenSinkApp";
-const STUDIO_DEV_READY = () =>
-  window.__nveBundle === "dev" && window.__nveController?.app_name === "StudioWorkspaceApp";
-const ONLY_SUITES = {
-  "core-controls": {
-    bundle: "kitchen-sink",
-    url: "?app=kitchen-sink&ws=off&reset=1",
-    ready: KITCHEN_SINK_READY,
-    async run(ctx) {
-      await ctx.clickElement(ctx.cdp, `document.querySelector('#app [data-testid="ks-nav-forms"]')`, "Navigate to Forms");
-      await runCoreControlsSuite(ctx);
-      for (const [w, h, mobile, name] of [[1280, 840, false, "desktop"], [390, 844, true, "mobile"]]) {
-        await setViewport(ctx.cdp, w, h, mobile);
-        await ctx.evalJs(ctx.cdp, `document.querySelector('[data-testid="ks-core-controls-card"]').scrollIntoView({ block: 'start' })`);
-        await capturePng(ctx.cdp, ctx.qaDir, `core-controls-${name}`);
-      }
-    },
-  },
-  "forced-colors": {
-    bundle: "kitchen-sink",
-    url: "?app=kitchen-sink&ws=off&reset=1",
-    ready: KITCHEN_SINK_READY,
-    run: (ctx) => runForcedColorsBehavioralSuite(ctx),
-  },
-  "container-queries": {
-    bundle: "kitchen-sink",
-    url: "?app=kitchen-sink&ws=off&reset=1",
-    ready: KITCHEN_SINK_READY,
-    async run(ctx) {
-      await ctx.clickElement(ctx.cdp, `document.querySelector('#app [data-testid="ks-nav-layout"]')`, "Navigate to Layout");
-      await runContainerQuerySuite(ctx);
-    },
-  },
-  "canvas-dpr": {
-    bundle: "dev",
-    url: "?app=studio&ws=off&bundle=dev",
-    ready: STUDIO_DEV_READY,
-    run: (ctx) => runCanvasLiveDprSuite(ctx),
-  },
-};
-
-function onlySuite() {
-  const name = process.env.NVE_E2E_ONLY;
-  if (!name) return null;
-  const suite = ONLY_SUITES[name];
-  if (!suite) {
-    throw new Error(`Unknown NVE_E2E_ONLY=${name}; expected one of: ${Object.keys(ONLY_SUITES).join(", ")}`);
-  }
-  return { name, ...suite };
-}
-
 /** Bundles this run loads (only the selected suite's bundle under `NVE_E2E_ONLY`). */
 function neededBundles() {
   return onlySuite() ? [onlySuite().bundle] : BUNDLES;
 }
 
+/**
+ * Every bundle (studio and counter included, which carry no test hook) installs the console panic
+ * hook at instantiation: the wasm exports the `#[wasm_bindgen(start)]` entry and carries the hook's
+ * `[NVE Web Panic]` prefix.
+ */
 function assertPanicHookInEveryBundle() {
   for (const bundle of neededBundles()) {
     const bytes = fs.readFileSync(bundleFiles(bundle).wasm);

@@ -121,14 +121,9 @@ pub fn Input(
     };
 
     let has_error = error.is_some();
-    let (border_width, border_color) = if has_error {
-        (2.0, error_indicator(&theme))
-    } else {
-        (
-            if theme.is_high_contrast() { 2.0 } else { 1.0 },
-            theme.border.strong,
-        )
-    };
+    // Error changes only the color: a wider error border would shift the field by the delta.
+    let border_width = if theme.is_high_contrast() { 2.0 } else { 1.0 };
+    let border_color = if has_error { error_indicator(&theme) } else { theme.border.strong };
     let field_bg = if disabled || read_only {
         theme.surface.subtle
     } else {

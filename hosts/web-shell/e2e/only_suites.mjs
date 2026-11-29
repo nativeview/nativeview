@@ -1,0 +1,59 @@
+// Fast iteration: `NVE_E2E_ONLY=<name>` builds only the suite's `bundle` and runs only that suite
+// on `url` (about a minute instead of the full multi-app run). `ready` is evaluated in the page;
+// `run(ctx)` gets the runner's `{ cdp, evalJs, waitForCondition, clickElement, pressKey,
+// capturePng, qaDir }` context.
+
+import { runCanvasLiveDprSuite } from "./canvas_dpr_e2e.mjs";
+import { runContainerQuerySuite } from "./container_query_e2e.mjs";
+import { runCoreControlsSuite } from "./core_controls_e2e.mjs";
+import { runForcedColorsBehavioralSuite } from "./forced_colors_e2e.mjs";
+import { setViewport } from "./kitchen_sink_behavioral.mjs";
+
+const KITCHEN_SINK_READY = () => window.__nveController?.app_name === "KitchenSinkApp";
+const STUDIO_DEV_READY = () =>
+  window.__nveBundle === "dev" && window.__nveController?.app_name === "StudioWorkspaceApp";
+
+const KITCHEN_SINK = { bundle: "kitchen-sink", url: "?app=kitchen-sink&ws=off&reset=1", ready: KITCHEN_SINK_READY };
+
+const navigate = (ctx, testId, label) =>
+  ctx.clickElement(ctx.cdp, `document.querySelector('#app [data-testid="${testId}"]')`, label);
+
+const ONLY_SUITES = {
+  "core-controls": {
+    ...KITCHEN_SINK,
+    async run(ctx) {
+      await navigate(ctx, "ks-nav-forms", "Navigate to Forms");
+      await runCoreControlsSuite(ctx);
+      for (const [w, h, mobile, name] of [[1280, 840, false, "desktop"], [390, 844, true, "mobile"]]) {
+        await setViewport(ctx.cdp, w, h, mobile);
+        await ctx.evalJs(ctx.cdp, `document.querySelector('[data-testid="ks-core-controls-card"]').scrollIntoView({ block: 'start' })`);
+        await ctx.capturePng(ctx.cdp, ctx.qaDir, `core-controls-${name}`);
+      }
+    },
+  },
+  "forced-colors": { ...KITCHEN_SINK, run: (ctx) => runForcedColorsBehavioralSuite(ctx) },
+  "container-queries": {
+    ...KITCHEN_SINK,
+    async run(ctx) {
+      await navigate(ctx, "ks-nav-layout", "Navigate to Layout");
+      await runContainerQuerySuite(ctx);
+    },
+  },
+  "canvas-dpr": {
+    bundle: "dev",
+    url: "?app=studio&ws=off&bundle=dev",
+    ready: STUDIO_DEV_READY,
+    run: (ctx) => runCanvasLiveDprSuite(ctx),
+  },
+};
+
+/** The suite selected by `NVE_E2E_ONLY` (with its `name`), `null` when unset; throws on an unknown name. */
+export function onlySuite() {
+  const name = process.env.NVE_E2E_ONLY;
+  if (!name) return null;
+  const suite = ONLY_SUITES[name];
+  if (!suite) {
+    throw new Error(`Unknown NVE_E2E_ONLY=${name}; expected one of: ${Object.keys(ONLY_SUITES).join(", ")}`);
+  }
+  return { name, ...suite };
+}

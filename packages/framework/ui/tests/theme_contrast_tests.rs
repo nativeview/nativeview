@@ -457,6 +457,7 @@ fn role_paint_border_width_is_identical_in_every_non_focus_state() {
             same(&name, &format!("Button::{v:?} disabled"), B.map(|d| button_colors(&t, v, false, d).border_width));
         }
         same(&name, "Tab selected", B.map(|s| tab_colors(&t, s, false).border_width));
+        same(&name, "Select open/error", [(false, false), (true, false), (false, true), (true, true)].map(|(o, e)| select_colors(&t, o, e).border_width));
         same(&name, "Checkbox checked", B.map(|a| checkbox_colors(&t, a, false).border_width));
         same(&name, "Switch checked", B.map(|c| switch_colors(&t, c, false).0.border_width));
         let mut day = Vec::new();

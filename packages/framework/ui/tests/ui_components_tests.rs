@@ -240,7 +240,7 @@ fn form_controls_aria_events_and_style_resets() {
 
     h.press("toggle-err");
     assert_eq!(h.raw_str(inp, "ariaDescribedBy"), Some("email-error"));
-    assert_eq!(h.border_width(inp), 2.0);
+    assert_eq!(h.border_width(inp), 1.0, "error changes the border color, never its width");
     h.press("toggle-err");
     assert_eq!(h.raw_str(inp, "ariaDescribedBy"), Some("email-helper"));
     assert_eq!(h.border_width(inp), 1.0);

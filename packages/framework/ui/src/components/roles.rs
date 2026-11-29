@@ -246,11 +246,8 @@ pub const fn slider_colors(theme: &Theme) -> (ControlColors, ControlColors, Colo
 
 /// [`crate::Select`] trigger paint.
 pub const fn select_colors(theme: &Theme, open: bool, has_error: bool) -> ControlColors {
-    let border_width = if has_error || open || theme.is_high_contrast() {
-        2.0
-    } else {
-        1.0
-    };
+    // Error / open change only the color ([INV:ui-state-invariant-border-width]).
+    let border_width = if theme.is_high_contrast() { 2.0 } else { 1.0 };
     let border = if has_error {
         error_indicator(theme)
     } else if open {

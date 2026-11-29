@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Slice 1C Final Review: Border-Width Guard Sees Through Bindings
+
+- **Guard (`state_border_guard.rs`)**: a border width is resolved through same-function `let` bindings (also tuple destructuring and shorthand fields), `if`/`else if` chains, `match` arms (scrutinee + guards) and blocks; differing leaves, literal or not, are flagged unless every condition identifier is theme-level (`hc`, `theme.is_high_contrast()`), configuration (`variant`) or focus-related. `focused || selected` and `hc || selected` no longer pass on a single matching token.
+- **Real violations it found**: `Input` (error 1→2px) and `Select` (open/error 1→2px) widened their border; both now keep `hc ? 2 : 1` and signal error/open by color only (runtime `role_paint_border_width_is_identical_in_every_non_focus_state` covers `select_colors`).
+- **E2E**: `NVE_E2E_ONLY` suites live in `hosts/web-shell/e2e/only_suites.mjs`; suites capture through `ctx.capturePng`.
+
+---
+
 ## Runtime ABI v11: Published Overlay Anchor
 
 - `NveOverlayItem` grows to 32 B: `anchor_node_id: NodeId` at offset 28 is the live node `OverlayState` resolved from `Overlay::anchor_id` (`ResolvedOverlay::anchor`, `NodeId::NULL` / `0` when unanchored or unresolved), so foreign hosts apply the light-dismiss anchor exclusion without resolving `DebugId` strings. `NVE_RUNTIME_ABI_VERSION = 11`. `OverlayState::anchored_nodes` now tracks every resolved anchor (also one without a visual rect yet), so an anchor that becomes visible re-resolves its overlay.
