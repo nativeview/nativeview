@@ -7,7 +7,8 @@
 
 > [!Note]
 > #### I would greatly appreciate any help and feedback :) please feel free to submit PRs, issues, and discussions or [contact me here](https://samuelscheit.com/#contact)
-> 
+
+## [Documentation](https://samuelscheit.github.io/native-view-engine/)
 
 ## Big Goals
 
