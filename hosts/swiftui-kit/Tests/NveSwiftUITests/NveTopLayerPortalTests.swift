@@ -31,7 +31,9 @@ final class NveTopLayerPortalTests: XCTestCase {
             SceneBuilder.put(&$0, NveTables.TextInput.value, bgVal)
         }
         let overlay = b.node(parent: clippedCard, rect: CGRect(x: 10, y: 10, width: 200, height: 120))
-        b.sparse(NveTables.Overlay.key, words: NveTables.Overlay.words, defaults: NveTables.Overlay.defaults, overlay)
+        b.sparse(NveTables.Overlay.key, words: NveTables.Overlay.words, defaults: NveTables.Overlay.defaults, overlay) {
+            SceneBuilder.put(&$0, NveTables.Overlay.options, NveOverlayFlags.open)
+        }
         let overlayScroll = b.node(parent: overlay, rect: CGRect(x: 10, y: 10, width: 200, height: 120))
         b.sparse(NveTables.Scroll.key, words: NveTables.Scroll.words, defaults: NveTables.Scroll.defaults, overlayScroll)
         let overlayInput = b.node(parent: overlayScroll, rect: CGRect(x: 20, y: 20, width: 160, height: 30))

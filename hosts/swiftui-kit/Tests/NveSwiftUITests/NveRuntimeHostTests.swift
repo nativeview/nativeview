@@ -528,6 +528,7 @@ final class NveRuntimeHostTests: XCTestCase {
         s.text(hiddenLayoutChild, "Hidden Layout")
         s.text(closedOverlayChild, "Closed Modal")
         s.text(openOverlayChild, "Open Modal")
+        s.addOverlay(openOverlay, rect: CGRect(x: 0, y: 80, width: 100, height: 40))
         m.scene = s
 
         let session = try makeSession()
