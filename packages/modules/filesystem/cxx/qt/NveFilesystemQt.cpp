@@ -4,13 +4,16 @@
 #include <nve/os_modules/ui_dispatch_qt.hpp>
 
 #include <QByteArray>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileDialog>
+#include <QMetaObject>
 #include <QObject>
 #include <QPointer>
 #include <QStandardPaths>
 #include <QString>
 #include <QStringList>
+#include <QThread>
 #include <QWidget>
 
 #include <atomic>
@@ -65,17 +68,27 @@ void reject_entry_on_qt_thread(
     const std::shared_ptr<nve::os_modules::UiDispatchGate>& gate,
     std::shared_ptr<QtFilesystemHost::State::PendingDialog> entry,
     bool delete_later) {
-  nve::os_modules::post_to_qt_main(
-      gate,
-      [entry = std::move(entry), delete_later]() {
-        if (entry->dialog != nullptr) {
-          entry->dialog->reject();
-          if (delete_later && entry->dialog != nullptr) {
-            entry->dialog->deleteLater();
-          }
-        }
-      },
-      []() {});
+  // Mirror `cancel_g_cancellable_on_gtk_main`: teardown/cancellation dismissal must NOT be gated
+  // on `gate->is_closed()`, otherwise open parentless `QFileDialog` instances leak after
+  // `dispatch_gate_->close()` during `unregister_all()`.
+  auto dismiss = [entry = std::move(entry), delete_later]() {
+    if (entry->dialog != nullptr) {
+      entry->dialog->reject();
+      if (delete_later && entry->dialog != nullptr) {
+        entry->dialog->deleteLater();
+      }
+    }
+  };
+  QCoreApplication* app = QCoreApplication::instance();
+  const bool on_qt_main = (gate != nullptr && nve::os_modules::is_on_qt_main_thread(*gate)) ||
+                          (app != nullptr && QThread::currentThread() == app->thread());
+  if (on_qt_main) {
+    dismiss();
+    return;
+  }
+  if (app != nullptr) {
+    QMetaObject::invokeMethod(app, std::move(dismiss), Qt::QueuedConnection);
+  }
 }
 
 }  // namespace

@@ -14,13 +14,17 @@
 #include "qt_test_helpers.hpp"
 
 #include <nve/host/launch_options.hpp>
+#include <nve/os_modules/ui_dispatch_qt.hpp>
 
 #include <QApplication>
 #include <QColor>
+#include <QEvent>
+#include <QFileDialog>
 #include <QFileOpenEvent>
 #include <QFont>
 #include <QGuiApplication>
 #include <QPalette>
+#include <QPointer>
 #include <QStyleHints>
 #include <QUrl>
 #include <QWidget>
@@ -277,6 +281,72 @@ void test_qt_offthread_wire_bridge_and_shutdown(NveQtDirectModules& mods) {
     blocked.join();
     NVE_CHECK(abort_code.load(std::memory_order_acquire) == NVE_MOD_CANCELLED);
     spin(4);
+  }
+
+  // 7. P1-1: Dropped queued Qt event (`QCoreApplication::removePostedEvents`) wakes a blocked
+  //    off-thread `run_sync_on_qt_main()` caller with `NVE_MOD_CANCELLED` WITHOUT `gate->close()`.
+  {
+    spin(4);  // flush any unrelated queued MetaCall events first
+    auto gate = std::make_shared<nve::os_modules::UiDispatchGate>();
+    std::atomic<bool> worker_done{false};
+    std::atomic<int32_t> drop_code{0};
+    std::atomic<bool> body_ran{false};
+    std::thread blocked([&]() {
+      try {
+        (void)nve::os_modules::run_sync_on_qt_main(gate, [&]() -> int {
+          body_ran.store(true, std::memory_order_release);
+          return 42;
+        });
+      } catch (const h::DirectError& e) {
+        drop_code.store(e.code(), std::memory_order_release);
+      }
+      worker_done.store(true, std::memory_order_release);
+    });
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!worker_done.load(std::memory_order_acquire) &&
+           std::chrono::steady_clock::now() < deadline) {
+      // Drop queued MetaCall events directly without running `processEvents()` or `gate->close()`.
+      QCoreApplication::removePostedEvents(QCoreApplication::instance(), QEvent::MetaCall);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const bool woke_without_close = worker_done.load(std::memory_order_acquire);
+    if (!woke_without_close) gate->close();
+    blocked.join();
+    NVE_CHECK(woke_without_close);
+    NVE_CHECK(!gate->is_closed());
+    NVE_CHECK(!body_ran.load(std::memory_order_acquire));
+    NVE_CHECK(drop_code.load(std::memory_order_acquire) == NVE_MOD_CANCELLED);
+  }
+
+  // 8. P1-2: Closing `UiDispatchGate` BEFORE `~QtFilesystemHost()` (mirroring `unregister_all()`)
+  //    still rejects and destroys open parentless `QFileDialog` instances cleanly under ASan.
+  {
+    auto gate = std::make_shared<nve::os_modules::UiDispatchGate>();
+    QPointer<QFileDialog> observed_dialog;
+    std::atomic<bool> late_callback{false};
+    {
+      nve::filesystem_qt::QtFilesystemHost transient_fs(nullptr, gate);
+      hy::FilePickerOptions opts{};
+      opts.title = "Closed-Gate Teardown Probe";
+      transient_fs.pickFiles(
+          kSurf, 8100u, opts, [&](int32_t, std::vector<std::string>) {
+            late_callback.store(true, std::memory_order_release);
+          });
+      spin(2);
+      for (QWidget* w : QApplication::topLevelWidgets()) {
+        if (auto* dlg = qobject_cast<QFileDialog*>(w);
+            dlg != nullptr && dlg->windowTitle() == QStringLiteral("Closed-Gate Teardown Probe")) {
+          observed_dialog = dlg;
+          break;
+        }
+      }
+      NVE_CHECK(observed_dialog != nullptr);
+      gate->close();
+    }
+    spin(4);
+    NVE_CHECK(observed_dialog == nullptr);
+    NVE_CHECK(!late_callback.load(std::memory_order_acquire));
   }
 }
 

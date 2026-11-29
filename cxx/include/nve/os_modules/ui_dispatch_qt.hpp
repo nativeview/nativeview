@@ -80,10 +80,12 @@ auto run_sync_on_qt_main(const std::shared_ptr<UiDispatchGate>& gate, Fn&& fn)
     }
   };
 
+  // Transfer sole ownership of `notifier` into the queued lambda so `~DropNotifier()` fires
+  // immediately if Qt drops the queued event without `gate->close()`.
   auto notifier = std::make_shared<DropNotifier>(call);
   const bool queued = QMetaObject::invokeMethod(
       app,
-      [call, notifier]() mutable {
+      [call, notifier = std::move(notifier)]() mutable {
         if (!call->abandoned.load(std::memory_order_acquire) && !call->gate->is_closed()) {
           try {
             if constexpr (std::is_void_v<R>) {

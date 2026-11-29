@@ -62,9 +62,9 @@ WinFilesystemHost::~WinFilesystemHost() {
     state_->pending.clear();
   }
   for (const auto& req : active) {
-    req->cancelled.store(true, std::memory_order_release);
+    req->cancelled.store(true, std::memory_order_seq_cst);
 #if defined(_WIN32)
-    if (HWND dlg = static_cast<HWND>(req->dialog_hwnd.load(std::memory_order_acquire));
+    if (HWND dlg = static_cast<HWND>(req->dialog_hwnd.load(std::memory_order_seq_cst));
         dlg != nullptr) {
       ::PostMessageW(dlg, WM_CLOSE, 0, 0);
     }
@@ -203,8 +203,8 @@ class DialogCancelListener final : public IFileDialogEvents {
     if (SUCCEEDED(dlg->QueryInterface(IID_PPV_ARGS(win.put()))) && win) {
       HWND hwnd = nullptr;
       if (SUCCEEDED(win->GetWindow(&hwnd)) && hwnd != nullptr) {
-        req_->dialog_hwnd.store(hwnd, std::memory_order_release);
-        if (req_->cancelled.load(std::memory_order_acquire)) {
+        req_->dialog_hwnd.store(hwnd, std::memory_order_seq_cst);
+        if (req_->cancelled.load(std::memory_order_seq_cst)) {
           ::PostMessageW(hwnd, WM_CLOSE, 0, 0);
         }
       }
@@ -509,8 +509,8 @@ void WinFilesystemHost::cancel(NveSurfaceToken /*surface*/, uint64_t request_id)
     if (it != state_->pending.end()) req = it->second;
   }
   if (req != nullptr) {
-    req->cancelled.store(true, std::memory_order_release);
-    if (HWND dlg = static_cast<HWND>(req->dialog_hwnd.load(std::memory_order_acquire));
+    req->cancelled.store(true, std::memory_order_seq_cst);
+    if (HWND dlg = static_cast<HWND>(req->dialog_hwnd.load(std::memory_order_seq_cst));
         dlg != nullptr) {
       ::PostMessageW(dlg, WM_CLOSE, 0, 0);
     }

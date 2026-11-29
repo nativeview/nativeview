@@ -408,25 +408,23 @@ void on_session_bus_ready(GObject*, GAsyncResult* res, gpointer user_data) {
     return;
   }
   if (conn == nullptr) return;
+  struct ConnGuard {
+    GDBusConnection* c;
+    ~ConnGuard() { if (c != nullptr) g_object_unref(c); }
+  } conn_guard{conn};  // keeps local ref alive across setup even if `stop_watching()` runs concurrently
 
   auto st = ctx->state.lock();
-  if (st == nullptr) {
-    g_object_unref(conn);
-    return;
-  }
+  if (st == nullptr) return;
 
   bool attach = false;
   {
     std::lock_guard<std::mutex> lock(st->mu);
     if (st->watching && st->portal_cancellable == ctx->cancellable && st->dbus_conn == nullptr) {
-      st->dbus_conn = conn;  // adopts initial ref
+      st->dbus_conn = G_DBUS_CONNECTION(g_object_ref(conn));
       attach = true;
     }
   }
-  if (!attach) {
-    g_object_unref(conn);
-    return;
-  }
+  if (!attach) return;
 
   const guint sub_id = g_dbus_connection_signal_subscribe(
       conn, kPortalBus, kPortalSettingsIface, "SettingChanged", kPortalPath, kAppearanceNs,

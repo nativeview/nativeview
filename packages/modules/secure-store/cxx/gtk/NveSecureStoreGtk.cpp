@@ -208,7 +208,10 @@ bool try_unlock_object(GDBusConnection* conn, const char* object_path) {
   const char* p = nullptr;
   if (unlocked_it != nullptr) {
     while (g_variant_iter_loop(unlocked_it, "&o", &p)) {
-      if (p != nullptr && std::strcmp(p, object_path) == 0) unlocked = true;
+      // `Service.Unlock` resolves alias paths (e.g. `/org/freedesktop/secrets/aliases/default`) to
+      // canonical collection paths (e.g. `/org/freedesktop/secrets/collection/login`), so any
+      // non-empty canonical path paired with a noop prompt confirms unlock succeeded.
+      if (p != nullptr && p[0] != '\0' && std::strcmp(p, "/") != 0) unlocked = true;
     }
     g_variant_iter_free(unlocked_it);
   }
