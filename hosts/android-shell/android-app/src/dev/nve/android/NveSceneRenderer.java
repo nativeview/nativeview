@@ -1,13 +1,10 @@
 package dev.nve.android;
 
 import android.content.Context;
-import android.text.Editable;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
-import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -21,7 +18,6 @@ import dev.nve.host.SceneReader;
 import dev.nve.host.RuntimeSurface;
 import dev.nve.host.SceneSemantics;
 import dev.nve.host.SceneSemantics.Kind;
-import dev.nve.host.Utf8;
 import dev.nve.host.generated.NveRuntimeAbi;
 import dev.nve.host.generated.NveTables;
 
@@ -60,6 +56,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     private final Map<View, NveViewNode> byView = new IdentityHashMap<>();
     /** Image / canvas views by the resource id they show: dirty resources rebind in O(users). */
     private final NveResourceViews resources;
+    private final NveTextInputs inputs;
     private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
     private final SceneSemantics.TextStyle textStyle = new SceneSemantics.TextStyle();
     private final List<View> desired = new ArrayList<>();
@@ -84,6 +81,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         this.density = Float.isFinite(density) && density > 0f ? density : 1f;
         this.overlayLayer = new NveOverlayLayer(context, root);
         this.resources = new NveResourceViews(context, this.density);
+        this.inputs = new NveTextInputs(context, this);
     }
 
     /** Updates live display density and marks the next frame for full restyle/re-placement. */
@@ -211,13 +209,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
                 v.removeOnLayoutChangeListener(this);
                 n.scrollPending = false;
                 if (nodes.get(n.id) != n) return;  // dropped meanwhile
-                final boolean wasReconciling = reconciling;
-                reconciling = true;
-                try {
-                    showScroll(n);
-                } finally {
-                    reconciling = wasReconciling;
-                }
+                quietly(() -> showScroll(n));
             }
         });
     }
@@ -273,6 +265,26 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     }
 
     /** The view realizing {@code nodeId}, or {@code null} (tests, accessibility tooling). */
+    NveViewNode node(int nodeId) {
+        return nodes.get(nodeId);
+    }
+
+    /** True while a frame is applied: listener callbacks are renderer-caused, not user input. */
+    boolean reconciling() {
+        return reconciling;
+    }
+
+    /** Runs {@code change} as renderer-caused: the listener callbacks it fires are not user input. */
+    void quietly(Runnable change) {
+        final boolean wasReconciling = reconciling;
+        reconciling = true;
+        try {
+            change.run();
+        } finally {
+            reconciling = wasReconciling;
+        }
+    }
+
     View viewOf(int nodeId) {
         final NveViewNode n = nodes.get(nodeId);
         return n == null ? null : n.view;
@@ -364,7 +376,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
                 n.value = value;
                 if (!NveViewStyle.hasActiveComposingSpan(edit.getText())) {
                     n.lastDispatchedValue = value;
-                    showValue(edit, value);
+                    NveTextInputs.showValue(edit, value);
                 }
                 break;
             }
@@ -384,15 +396,6 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         return created;
     }
 
-    /** Shows {@code value} unless already shown, keeping the caret / selection (clamped). */
-    private static void showValue(EditText edit, String value) {
-        if (value.contentEquals(edit.getText())) return;
-        final int start = Math.min(Math.max(edit.getSelectionStart(), 0), value.length());
-        final int end = Math.min(Math.max(edit.getSelectionEnd(), 0), value.length());
-        edit.setText(value);
-        edit.setSelection(start, end);
-    }
-
     private NveViewNode create(Kind kind, int axes, int id, FrameHost surface) {
         switch (kind) {
             case TEXT: {
@@ -402,7 +405,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
                 return new NveViewNode(id, kind, tv, null, 0);
             }
             case INPUT:
-                return new NveViewNode(id, kind, input(id, surface), null, 0);
+                return new NveViewNode(id, kind, inputs.create(id, surface), null, 0);
             case IMAGE:
                 return new NveViewNode(id, kind, new ImageView(context), null, 0);
             case CANVAS: {
@@ -420,85 +423,6 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
                 return new NveViewNode(id, kind, frame, frame, 0);
             }
         }
-    }
-
-    private NveEditText input(int id, FrameHost surface) {
-        final NveEditText edit = new NveEditText(context);
-        edit.setIncludeFontPadding(false);
-        edit.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        edit.setOnCommitReady(() -> {
-            if (!reconciling) commitInputEdit(id, edit, surface, false);
-        });
-        edit.setOnEditorActionListener((v, actionId, event) -> {
-            if (reconciling || !isSubmit(actionId, event)) return false;
-            final String text = commitInputEdit(id, edit, surface, true);
-            surface.send(r -> r.submit(id, now(), text));
-            NveViewStyle.commitAutofill(context);
-            return true;
-        });
-        edit.setOnFocusChangeListener((v, focused) -> {
-            if (reconciling) return;  // detaching / re-adding views moves focus without the user
-            if (!focused && NveViewStyle.hasActiveComposingSpan(edit.getText())) {
-                commitInputEdit(id, edit, surface, true);
-            }
-            surface.send(r -> {
-                if (focused) r.focus(id, now());
-                else r.blur(id, now());
-            });
-        });
-        return edit;
-    }
-
-    /** Finalizes IME composition, clamps to {@code maxLength} graphemes, emits {@code textChange} if changed. */
-    private String commitInputEdit(int id, NveEditText edit, FrameHost surface, boolean forceEndComposition) {
-        edit.clearPendingCommit();
-        final Editable e = edit.getText();
-        if (e == null) return "";
-        final NveViewNode n = nodes.get(id);
-        final int maxLen = n != null ? n.style.maxLength : 0;
-        if (forceEndComposition || maxLen > 0) {
-            reconciling = true;
-            try {
-                NveViewStyle.finishAndClampEditable(e, maxLen, forceEndComposition);
-            } finally {
-                reconciling = false;
-            }
-        }
-        final String text = Utf8.wellFormed(e);  // IMEs can leave lone surrogates
-        if (n == null || !text.equals(n.lastDispatchedValue)) {
-            if (n != null) n.lastDispatchedValue = text;
-            surface.send(r -> r.textChange(id, now(), text));
-            if (surface.dispatchesSynchronously()) showVerdict(id);
-        }
-        return n != null && surface.dispatchesSynchronously() ? n.value : text;
-    }
-
-    /**
-     * A local app has answered a text change by the time {@code send} returns: an accepted edit
-     * already arrived as a frame, so an input still differing from its runtime value was
-     * rejected (a controlled field) and shows the app's value again. A paired server answers
-     * later, so its fields keep the user's typing.
-     */
-    private void showVerdict(int id) {
-        final NveViewNode n = nodes.get(id);
-        if (n == null || n.kind != Kind.INPUT) return;
-        n.lastDispatchedValue = n.value;
-        reconciling = true;
-        try {
-            showValue((EditText) n.view, n.value);
-        } finally {
-            reconciling = false;
-        }
-    }
-
-    /**
-     * An IME action ({@code event == null}) or the ACTION_DOWN half of a hardware Enter
-     * ({@code IME_NULL} arrives for both down and up): exactly one submit per press.
-     */
-    static boolean isSubmit(int actionId, KeyEvent event) {
-        if (event == null) return actionId != EditorInfo.IME_ACTION_NONE && actionId != EditorInfo.IME_NULL;
-        return event.getAction() == KeyEvent.ACTION_DOWN
-                && (event.getKeyCode() == KeyEvent.KEYCODE_ENTER || event.getKeyCode() == KeyEvent.KEYCODE_NUMPAD_ENTER);
     }
 
     /**

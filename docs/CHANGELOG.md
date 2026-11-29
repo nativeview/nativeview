@@ -11,6 +11,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Visible pills**: Core Animation draws nothing for a `cornerRadius` above half the layer's shorter side, so `radius.full` badges had no background; `apply_corner_radius` clamps it as CSS does, also on resize.
 - **Tests**: new `macos_text_fit_test` (26k cases: strings x weights x sizes x alignments x letter spacing x wrap modes x widths, mixed runs, `max_lines`; no ink outside the measured box, fitting size within it, cap top and baseline at the CSS position); `macos_shell_test` rejects clipped labels and oversized corner radii in the kitchen-sink and studio apps.
 
+## Oversized Host Readers, Fixtures and Test Suites Split Under 650 Lines
+
+- Pure moves along existing seams, no behaviour change:
+  - **Java** `SceneReader.java` 671 → 602 + `FrameSlabs.java` 83 (little-endian slab views and per-slab ingress checks, statically imported; `CommandSlab` / `IdSlab` / `OverlaySlab` call them directly). `PackedSceneBuilder.java` 781 → 615 + `PackedTable.java` 190 (the former inner `PackedSceneBuilder.Table`: field encoding plus its own header words, slabs and paged row index).
+  - **Android** `NveSceneRenderer.java` 679 → 607 + `NveTextInputs.java` 105 (IME commit / clamp, submit / focus / blur, controlled-field verdict); the three try/finally `reconciling` blocks become one `quietly(Runnable)`.
+  - **Swift** `SceneReader.swift` 656 → 412 + `SceneABI.swift` 246 (record-shape protocols, `NodeId`, row flags, `SceneError`).
+  - **TS** `scene_reader.ts` 656 → 476 + `scene_slabs.ts` 217 (`SceneSlabs`, `SceneError`, slab checks, wasm32 linear-memory decode). `table_scene.test.ts` 820 → 218 + `scene_linear_memory` / `scene_paragraphs_commands` / `scene_overlays` tests on a shared `scene_fixture.ts`.
+  - **Rust tests**: `nve-ui` `focus_and_virtual_list_tests.rs` → `focus_trap_roving` / `virtual_list_geometry` (gated by `required-features`) / `theme_toast_style`; `nve-codegen` `abi_codegen_tests.rs` 1058 → 204 + `abi_data_model_tests.rs` + `flat_op_codec_codegen_tests.rs` (table builders in `common/table_desc.rs`, `common::workspace_root` reused); `arch_invariants.rs` 724 → 344 + `hygiene_invariants.rs` + `host_runtime_and_service_invariants.rs`.
+- `assert_staged_ratchet` is `#[track_caller]` and names its call site in the stale-ceiling message instead of a hard-coded `arch_invariants.rs`.
+- Host LOC ceilings rise only by the new files' headers and imports: android-shell 4 948 → 4 977, host-java 7 336 → 7 372, host-swift 3 897 → 3 899, host-ts 4 528 → 4 567.
+- **Verification**: `cargo test -p nve-arch-invariants -p nve-codegen`; `nve-ui` split tests (same 8 tests); host-java 4 817 checks; Android `javac -Xlint:all -Werror`; Compose `testDebugUnitTest`; `swift test` host-swift; host-ts `node --test` (54) + `tsc --noEmit`.
+
 ## Android, Compose and Flutter Read the Scene Facts (close requests, modal inertness, light dismiss on DOWN)
 
 - The Java / Dart / TS `OverlaySlab`s lose `topmostModal()` and `topmostCloseRequestTarget()`: both are the runtime's `topmost_modal` / `close_target` facts. What stays is the one check that needs the host's hit test, `pressOutcome(x, y, hitRoot)`, now stateless (Java packs `target << 32 | kind`, Dart / TS return `(kind, target)`): the old `pressTarget` side channel kept the previous press's target whenever a caller read it out of order.

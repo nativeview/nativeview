@@ -21,7 +21,7 @@ final class IdSlab {
 
     /** {@code id} is in this slab, whose ids were checked strictly ascending on attach (O(log n)). */
     boolean containsAscending(int id) {
-        return SceneReader.indexOfAscending(buf, base, 4, count, id) >= 0;
+        return FrameSlabs.indexOfAscending(buf, base, 4, count, id) >= 0;
     }
 
     int get(int i, String what) {

@@ -345,6 +345,7 @@ pub fn assert_no_violations(invariant: &str, violations: &[Violation]) {
 /// - By default, FAILS if `violations.len() > max_violations` (regression) AND FAILS if
 ///   `violations.len() < max_violations` (stale ceiling: lower `max_violations` immediately so
 ///   fixed debt can never silently regress back in).
+#[track_caller]
 pub fn assert_staged_ratchet(
     stage: Stage,
     invariant: &str,
@@ -386,10 +387,11 @@ pub fn assert_staged_ratchet(
         #[expect(clippy::panic, reason = "architectural invariant ratchet ceiling must shrink")]
         {
             panic!(
-                "\nStale staged ratchet ceiling for `{invariant}` [{}]: actual violations dropped to {} (ceiling is {max_violations}). Lower the ceiling to {} in `arch_invariants.rs`.\n",
+                "\nStale staged ratchet ceiling for `{invariant}` [{}]: actual violations dropped to {} (ceiling is {max_violations}). Lower the ceiling to {} at {}.\n",
                 stage.label(),
                 violations.len(),
                 violations.len(),
+                std::panic::Location::caller(),
             );
         }
     }

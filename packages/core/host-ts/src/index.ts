@@ -16,6 +16,8 @@ export * from './key64.ts';
 export * from './overlay_slab.ts';
 export * from './scene_layout.ts';
 export * from './scene_reader.ts';
+export { SceneError } from './scene_slabs.ts';
+export type { SceneErrorKind, SceneSlabs } from './scene_slabs.ts';
 export * from './table_reader.ts';
 export * from './utf8.ts';
 export * from './wire_codec.ts';

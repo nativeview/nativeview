@@ -1,0 +1,242 @@
+//! Repo hygiene, benchmark / `CountingAlloc` coverage, spec-invariant guard registry, and UI focus
+//! hygiene invariants.
+
+use nve_arch_invariants::{
+    assert_no_violations, assert_staged_ratchet, ast_layout, bench, dag, hot_path, hygiene,
+    inline_style_keys, is_self_invariant_file, is_test_or_bench_rs, purity, repo_index,
+    scene_abi_guard, spec_registry, theme_hygiene, ui_focus_guard, Stage, Violation,
+};
+
+// ============================================================================
+// Repo hygiene & benchmark / CountingAlloc coverage
+// ============================================================================
+
+/// Enforces [INV:backlog-open-only], [INV:generated-files-hygiene], and [INV:max-650-lines].
+#[test]
+fn repo_hygiene_backlog_artifacts_buzzwords_personal_paths_readmes_and_650_line_ratchet() {
+    let idx = repo_index();
+    assert_no_violations("Open-only docs/BACKLOG.md", &hygiene::check_backlog_open_only(idx));
+    assert_no_violations(
+        "Generated-file naming & zero tracked generated/build/trace artifacts",
+        &hygiene::check_generated_files_and_artifacts(idx),
+    );
+    assert_no_violations(
+        "Declarative `.nve.rs` specs live strictly under `spec/` or `packages/core/codegen/tests/fixtures/`",
+        &hygiene::check_nve_spec_rs_locations(idx),
+    );
+    assert_no_violations("Zero marketing buzzword `Zero-JSON`", &hygiene::check_zero_json_buzzword(idx));
+    assert_no_violations(
+        "No hardcoded personal endpoints, hosts, or home paths",
+        &hygiene::check_personal_endpoints_or_paths(idx),
+    );
+    let (v_readme, v_doctest) = hygiene::check_crate_readmes_and_doctest_hooks(idx);
+    assert_no_violations("Every packages/** crate has non-empty README.md (>= 5 lines)", &v_readme);
+    assert_no_violations(
+        "Every packages/** library crate wires README.md into rustdoc doctests",
+        &v_doctest,
+    );
+    assert_no_violations(
+        "Production Rust file size <= 650 lines across packages/, hosts/ and examples/ (monotonic ratchet)",
+        &hygiene::check_production_file_sizes(idx),
+    );
+    assert_no_violations("Themed UI sources use Theme tokens only", &theme_hygiene::check_theme_token_hygiene(idx));
+    assert_no_violations("Tone::solid is only a fill (WCAG 1.4.11)", &theme_hygiene::check_solid_only_as_fill(idx));
+    assert_no_violations("No theme mode scraped from the rendered tree", &theme_hygiene::check_no_theme_tree_scraping(idx));
+    assert_no_violations(
+        "Zero author-facing RSX `style:` attributes and zero `style: Option<String>` component props (zero runtime CSS parser)",
+        &inline_style_keys::check_no_inline_css_style_attrs(idx),
+    );
+
+    let mut v_hashes = Vec::new();
+    for rel in &idx.tracked {
+        if is_self_invariant_file(rel) {
+            continue;
+        }
+        if rel.ends_with(".rs") && !nve_arch_invariants::is_nve_spec_rs(rel) {
+            if let Some(parsed) = idx.parse_rust_if_contains(rel, "SCHEMA_HASH") {
+                ast_layout::scan_hardcoded_schema_hashes(rel, &parsed.raw, &parsed.ast, &mut v_hashes);
+            }
+        } else if rel.starts_with("docs/content/")
+            && rel.ends_with(".mdx")
+            && let Some(content) = idx.read_text(rel)
+        {
+            for (i, line) in content.lines().enumerate() {
+                if hygiene::has_16_hex_literal(line) {
+                    v_hashes.push(Violation::new(
+                        rel,
+                        i + 1,
+                        line,
+                        "Raw 16-hex schema hash in MDX docs goes stale; reference symbol name instead",
+                    ));
+                }
+            }
+        }
+    }
+    assert_no_violations("Zero hardcoded *_SCHEMA_HASH hex literals", &v_hashes);
+}
+
+/// Enforces [INV:single-scene-abi].
+#[test]
+fn one_scene_abi_and_no_cxx_fabric_bridge() {
+    assert_no_violations(
+        "Zero retired legacy scene records / readers (NveRenderNode, NveSceneTable, NveSceneBuffer, NveRuntimeSceneView, RuntimeSceneReader, ...) and zero cxx/nve-fabric-bridge references",
+        &scene_abi_guard::check_single_scene_abi(repo_index()),
+    );
+}
+
+/// Enforces [INV:no-reloc-mmap-snapshot].
+#[test]
+fn no_retired_reloc_mmap_snapshot_paths_symbols_or_memmap2_deps() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Zero retired legacy persistence paths (mmap_arena / reloc_scene / nve_snapshot / instant_boot / mmap_snapshot / reloc/)",
+        &hygiene::check_banned_legacy_persistence_paths(idx),
+    );
+    assert_no_violations(
+        "Zero retired legacy persistence symbols (MmapOffsetArena / RelocSceneNode / RelocSceneRoot / RelocatableStateArena)",
+        &hygiene::check_banned_legacy_persistence_symbols(idx),
+    );
+    assert_no_violations(
+        "Zero direct memmap2 dependencies workspace-wide and zero transitive memmap2 in core (non-dioxus) / headless / web",
+        &dag::check_no_memmap2_dep(&idx.graph),
+    );
+}
+
+/// Enforces [INV:zero-fnv1a].
+#[test]
+fn active_hot_path_utf8_alloc_guards_and_zero_fnv1a_repo_wide() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Zero hot-path allocations or UTF-8 re-validation in packages/core/store & EXISTING_HOT_PATH_FILES",
+        &hot_path::check_hot_path_perf_and_utf8(idx),
+    );
+    assert_no_violations(
+        "Zero per-node Any::downcast_ref across backends, core/{abi,tables}, engine/layout, and hot store",
+        &hot_path::check_zero_per_node_downcast_ref(idx),
+    );
+    assert_no_violations(
+        "Zero FNV-1a identifiers or offset/prime constants repo-wide (code, docs, scripts)",
+        &hot_path::check_zero_fnv1a_repo_wide(idx),
+    );
+}
+
+#[test]
+fn table_hygiene_platform_purity_and_codegen_53bit() {
+    let idx = repo_index();
+    let mut v_table = Vec::new();
+    let mut v_purity = Vec::new();
+
+    for rel in idx.rs_files_under("packages") {
+        if is_test_or_bench_rs(&rel) || is_self_invariant_file(&rel) {
+            continue;
+        }
+        let Some(parsed) = idx.parse_rust(&rel) else {
+            continue;
+        };
+        purity::scan_table_and_codec_hygiene(&rel, &parsed.raw, &parsed.ast, &mut v_table);
+        if rel.starts_with("packages/core/") {
+            purity::scan_platform_purity(&rel, &parsed.raw, &parsed.ast, &mut v_purity);
+        }
+    }
+
+    assert_no_violations(
+        "NveTable field hygiene (#[bits], sentinels, split bools), Unset variants, SET_* masks, Tier-1 encode/decode_bytes, dioxus numeric->String",
+        &v_table,
+    );
+    assert_no_violations(
+        "Platform purity: zero CSS/HTML formatters in packages/core/* and zero motion/MotionClock in core",
+        &v_purity,
+    );
+    assert_no_violations(
+        "Codegen Dart/TypeScript 53-bit integer safety & legacy wire/reloc/hybrid_rust/scene_abi path bans",
+        &purity::check_codegen_hygiene_and_dart_53bit(idx),
+    );
+}
+
+/// Enforces [INV:no-legacy-acronyms] at hard zero tolerance across all tracked files outside `DOC_EXCLUDES`.
+#[test]
+fn no_banned_legacy_4_letter_acronyms() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Zero retired legacy 4-letter format acronyms (NVT1/NVD1/NVC1/NVERELOC/NVE_MET1/NVH1/NVW1/NK1/NVE1/NWS1/NVN1/NVS2/NVNP/NVNC/NVK2/NKCM/NVWS1/NVB1/NVP1) outside DOC_EXCLUDES",
+        &purity::check_retired_zero_tolerance_acronyms(idx),
+    );
+}
+
+/// Enforces [INV:bench-and-alloc-guards].
+#[test]
+fn benchmarks_and_counting_alloc_coverage() {
+    let idx = repo_index();
+    assert_no_violations(
+        "All existing benches/ targets are non-stub benchmarks",
+        &bench::check_existing_benchmarks_not_stubs(idx),
+    );
+    let report = bench::check_crate_benchmarks_and_alloc_guards(idx);
+    assert_no_violations(
+        "nve-store ships colocated bench & nve-store + nve-backend-headless ship CountingAlloc",
+        &report.active_nodestore,
+    );
+    assert_no_violations(
+        "Core & backend crates ship colocated benchmarks",
+        &report.core_backend_benches,
+    );
+    assert_no_violations(
+        "All non-proc-macro packages/* crates ship colocated benchmarks",
+        &report.all_crate_benches,
+    );
+    assert_no_violations(
+        "All packages/{core,backends,framework}/* crates ship GlobalAlloc/CountingAlloc guards",
+        &report.alloc_guards,
+    );
+}
+
+#[test]
+fn spec_invariant_ids_have_mechanical_guards() {
+    let idx = repo_index();
+    let report = spec_registry::check_repo_spec_invariants(idx);
+    assert!(
+        report.spec_count > 0 && report.enforced_count() > 0,
+        "expected enforced `[INV:<id>]` guards in SPEC_DOCS (found {} spec tags, {} enforced, {} ratcheted)",
+        report.spec_count,
+        report.enforced_count(),
+        report.ratcheted_count(),
+    );
+    assert_no_violations(
+        "Every promised `[INV:<id>]` in AGENTS.md / docs/BACKLOG.md / docs/architecture.md has a backing mechanical guard",
+        &report.violations,
+    );
+    assert_eq!(
+        report.enforced_count() + report.ratcheted_count(),
+        report.spec_count,
+        "every covered spec invariant must be classified honestly as Enforced or Ratcheted",
+    );
+    let ratcheted_violations: Vec<Violation> = report
+        .covered
+        .iter()
+        .filter(|(_, strength)| **strength == spec_registry::GuardStrength::Ratcheted)
+        .map(|(id, _)| {
+            Violation::new(
+                "AGENTS.md",
+                0,
+                format!("[INV:{id}]"),
+                format!("Spec invariant `[INV:{id}]` is backed by a staged ratchet rather than zero-tolerance Enforced"),
+            )
+        })
+        .collect();
+    assert_staged_ratchet(
+        Stage::Post1B1D,
+        "Spec invariants backed by a staged ratchet instead of zero-tolerance Enforced",
+        2,
+        &ratcheted_violations,
+    );
+}
+
+/// Enforces [INV:ui-controls-no-focus-signal-hack].
+#[test]
+fn ui_controls_zero_focus_signal_hacks() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Zero `use_signal(|| false)` focus-ring state hacks in `packages/framework/ui/src/components/`",
+        &ui_focus_guard::check_ui_controls_no_focus_signal_hack(idx),
+    );
+}

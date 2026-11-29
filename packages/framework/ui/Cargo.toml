@@ -48,6 +48,10 @@ name = "spatial_focus_tests"
 required-features = ["spatial-focus"]
 
 [[test]]
+name = "virtual_list_geometry_tests"
+required-features = ["virtual-list"]
+
+[[test]]
 name = "virtual_list_perf_tests"
 required-features = ["virtual-list"]
 

@@ -22,7 +22,7 @@ import {
   NVE_TOP_LAYER_STATE_HOISTED,
   NVE_TOP_LAYER_STATE_NONE,
 } from './generated/nve_abi.generated.ts';
-import { SceneError } from './scene_reader.ts';
+import { SceneError } from './scene_slabs.ts';
 import type { SceneReader } from './scene_reader.ts';
 import { isIntIn } from './table_reader.ts';
 

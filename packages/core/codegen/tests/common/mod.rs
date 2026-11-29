@@ -8,6 +8,7 @@
 
 pub mod rustc;
 pub mod specs;
+pub mod table_desc;
 pub mod swift;
 pub mod dart;
 pub mod ts;
@@ -15,7 +16,7 @@ pub mod ts;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn workspace_root() -> PathBuf {
+pub fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 

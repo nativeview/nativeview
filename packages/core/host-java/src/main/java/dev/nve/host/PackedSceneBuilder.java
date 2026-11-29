@@ -9,9 +9,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Builds a packed {@code NveSceneView} frame ({@link dev.nve.host.generated.NveJniFrame}
@@ -25,117 +23,6 @@ import java.util.Map;
  */
 public final class PackedSceneBuilder {
     private static final int ROW = NveRuntimeAbi.SIZEOF_NODE_ROW;
-    private static final int PAGE_BITS = NveAbi.ROW_INDEX_PAGE_BITS;
-    private static final int PAGE_LEN = NveAbi.ROW_INDEX_PAGE_LEN;
-
-    /** One published word table under construction. */
-    public final class Table {
-        final Key64 key;
-        final int slot;
-        final int words;
-        final boolean dense;
-        final Map<Integer, int[]> rows = new LinkedHashMap<>();
-        int[] dirtyRows = new int[0];
-
-        Table(Key64 key, int slot, int words, boolean dense) {
-            this.key = key;
-            this.slot = slot;
-            this.words = words;
-            this.dense = dense;
-        }
-
-        /** Row words of node {@code index} (created zeroed; sets the node's table bit). */
-        public int[] row(int index) {
-            return rows.computeIfAbsent(index, i -> new int[words]);
-        }
-
-        /** Writes {@code value} into field {@code f} of node {@code index} (applies {@link OptEncoding} and explicit bit). */
-        public Table set(int index, FieldSpec f, int value) {
-            final int[] row = row(index);
-            final int mask = f.bits >= 32 ? -1 : (1 << f.bits) - 1;
-            switch (f.optEncoding) {
-                case REQUIRED:
-                case ZERO_NICHE:
-                    row[f.word] = (row[f.word] & ~(mask << f.shift)) | ((value & mask) << f.shift);
-                    break;
-                case BIT0_PRESENT:
-                    row[f.word] = (row[f.word] & ~(mask << f.shift)) | ((((value << 1) | 1) & mask) << f.shift);
-                    break;
-                case PLUS_ONE:
-                    row[f.word] = (row[f.word] & ~(mask << f.shift)) | (((value + 1) & mask) << f.shift);
-                    break;
-                case TAG_XOR:
-                    row[f.word] = (row[f.word] & ~(mask << f.shift)) | (((value ^ f.tagNicheMask()) & mask) << f.shift);
-                    break;
-                case WIDE_BIT:
-                    row[f.word] |= 1 << f.shift;
-                    row[f.valWord] = value;
-                    break;
-                default:
-                    throw new AssertionError(f.optEncoding);
-            }
-            if (f.hasExplicitBit()) row[0] |= f.explicitMask();
-            return this;
-        }
-
-        /** Sets optional field {@code f} of node {@code index} to {@code None} (and marks explicit bit if inherited). */
-        public Table setNone(int index, FieldSpec f) {
-            final int[] row = row(index);
-            final int mask = f.bits >= 32 ? -1 : (1 << f.bits) - 1;
-            row[f.word] &= ~(mask << f.shift);
-            if (f.optEncoding == OptEncoding.WIDE_BIT) row[f.valWord] = 0;
-            if (f.hasExplicitBit()) row[0] |= f.explicitMask();
-            return this;
-        }
-
-        public Table set(int index, FieldSpec f, float value) {
-            return set(index, f, Float.floatToRawIntBits(value));
-        }
-
-        public Table set(int index, FieldSpec f, boolean value) {
-            return set(index, f, value ? 1 : 0);
-        }
-
-        /** Writes a 64-bit field ({@code U64}, {@code I64}, {@code F64}) of node {@code index}. */
-        public Table set(int index, FieldSpec f, long value) {
-            if (f.kind != FieldKind.U64 && f.kind != FieldKind.I64 && f.kind != FieldKind.F64) {
-                throw new IllegalArgumentException(f.kind + " is not 64-bit");
-            }
-            final int[] row = row(index);
-            row[f.word] = (int) value;
-            row[f.word + 1] = (int) (value >>> 32);
-            if (f.hasExplicitBit()) row[0] |= f.explicitMask();
-            return this;
-        }
-
-        public Table set(int index, FieldSpec f, double value) {
-            return set(index, f, Double.doubleToRawLongBits(value));
-        }
-
-        /** Appends {@code value} to the text slab and points {@code STR} field {@code f} at it. */
-        public Table set(int index, FieldSpec f, String value) {
-            if (f.kind != FieldKind.STR) throw new IllegalArgumentException(f.kind + " is not STR");
-            final byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
-            final int[] row = row(index);
-            row[f.word] = text.size();
-            row[f.word + 1] = bytes.length;
-            if (f.hasExplicitBit()) row[0] |= f.explicitMask();
-            text.write(bytes, 0, bytes.length);
-            return this;
-        }
-
-        /** Sets the {@code EventSet} listener bitmask at {@code eventsWord} for node {@code index}. */
-        public Table setEvents(int index, int eventsWord, int eventMask) {
-            row(index)[eventsWord] = eventMask;
-            return this;
-        }
-
-        /** Published {@code dirty_rows} (row indices) of this frame. */
-        public Table dirtyRows(int... rows) {
-            dirtyRows = rows.clone();
-            return this;
-        }
-    }
 
     /** One styled run passed to {@link #paragraph}. */
     public static final class RunSpec {
@@ -272,7 +159,7 @@ public final class PackedSceneBuilder {
     private final boolean[] inline;
     private final float[] rects;
     private final List<List<Integer>> children = new ArrayList<>();
-    private final List<Table> tables = new ArrayList<>();
+    private final List<PackedTable> tables = new ArrayList<>();
     private final ByteArrayOutputStream text = new ByteArrayOutputStream();
     private final ByteArrayOutputStream paragraphText = new ByteArrayOutputStream();
     private static final class BuiltCommand {
@@ -436,11 +323,11 @@ public final class PackedSceneBuilder {
     }
 
     /** The table with {@code key} in {@code slot} ({@code words} per row), created on first use. */
-    public Table table(Key64 key, int slot, int words, boolean dense) {
-        for (Table t : tables) {
+    public PackedTable table(Key64 key, int slot, int words, boolean dense) {
+        for (PackedTable t : tables) {
             if (t.key.equals(key)) return t;
         }
-        final Table t = new Table(key, slot, words, dense);
+        final PackedTable t = new PackedTable(key, slot, words, dense, text);
         tables.add(t);
         return t;
     }
@@ -553,20 +440,7 @@ public final class PackedSceneBuilder {
         h[H_COMMAND_COUNT] = commands.size();
         h[H_COMMAND_BYTES_LEN] = commandBytes.size();
         h[H_OVERLAY_COUNT] = overlays.size();
-        for (int t = 0; t < tables.size(); t++) {
-            final Table tb = tables.get(t);
-            final int at = H_TABLES + t * TABLE_HEADER_STRIDE;
-            h[at + TH_KEY] = tb.key.value();
-            h[at + TH_SLOT] = tb.slot;
-            h[at + TH_WORDS] = tb.words;
-            h[at + TH_ROW_COUNT] = tb.dense ? capacity : tb.rows.size();
-            h[at + TH_DIRTY_COUNT] = tb.dirtyRows.length;
-            if (!tb.dense) {
-                final int[][] index = rowIndex(tb);
-                h[at + TH_ROW_INDEX_DIR_LEN] = index[0].length;
-                h[at + TH_ROW_INDEX_PAGE_COUNT] = index[1].length / PAGE_LEN;
-            }
-        }
+        for (int t = 0; t < tables.size(); t++) tables.get(t).writeHeader(h, H_TABLES + t * TABLE_HEADER_STRIDE, capacity);
         return h;
     }
 
@@ -578,7 +452,7 @@ public final class PackedSceneBuilder {
         for (int i = 1; i < capacity; i++) {
             if (!live[i]) continue;
             final int at = i * ROW;
-            for (Table t : tables) {
+            for (PackedTable t : tables) {
                 if (t.rows.containsKey(i)) {
                     final int w = at + NveRuntimeAbi.NODE_ROW_OFFSET_TABLE_SET + (t.slot >>> 5) * 4;
                     rows.putInt(w, rows.getInt(w) | 1 << (t.slot & 31));
@@ -701,25 +575,7 @@ public final class PackedSceneBuilder {
         s[S_FACT_CLOSE_TARGET] = buf(4).putInt(0, closeTargetIndex == 0 ? 0 : nodeId(closeTargetIndex));
         s[S_FACT_TOPMOST_MODAL] = buf(4).putInt(0, topmostModalIndex == 0 ? 0 : nodeId(topmostModalIndex));
         for (int t = 0; t < tables.size(); t++) {
-            final Table tb = tables.get(t);
-            final int at = S_TABLES + t * TABLE_SLAB_STRIDE;
-            final int rowCount = tb.dense ? capacity : tb.rows.size();
-            final int[] words = new int[rowCount * tb.words];
-            final int[] owners = new int[tb.rows.size()];
-            int r = 0;
-            for (Map.Entry<Integer, int[]> e : tb.rows.entrySet()) {
-                final int row = tb.dense ? e.getKey() : r;
-                System.arraycopy(e.getValue(), 0, words, row * tb.words, tb.words);
-                owners[r++] = nodeId(e.getKey());
-            }
-            s[at + TS_ROWS] = ints(words);
-            s[at + TS_DIRTY_ROWS] = ints(tb.dirtyRows);
-            if (!tb.dense) {
-                final int[][] index = rowIndex(tb);
-                s[at + TS_OWNERS] = ints(owners);
-                s[at + TS_ROW_INDEX_DIR] = ints(index[0]);
-                s[at + TS_ROW_INDEX_PAGES] = ints(index[1]);
-            }
+            tables.get(t).writeSlabs(s, S_TABLES + t * TABLE_SLAB_STRIDE, capacity, this::nodeId);
         }
         return s;
     }
@@ -747,33 +603,11 @@ public final class PackedSceneBuilder {
         return out.stream().mapToInt(Integer::intValue).toArray();
     }
 
-    /** {@code {dir, pages}}: the runtime's paged node-index → {@code row + 1} index of a sparse table. */
-    private int[][] rowIndex(Table tb) {
-        int maxIndex = -1;
-        for (int i : tb.rows.keySet()) maxIndex = Math.max(maxIndex, i);
-        final int dirLen = maxIndex < 0 ? 0 : (maxIndex >>> PAGE_BITS) + 1;
-        final int[] dir = new int[dirLen];
-        java.util.Arrays.fill(dir, NveAbi.ROW_INDEX_NO_PAGE);
-        final List<int[]> pages = new ArrayList<>();
-        int r = 0;
-        for (int i : tb.rows.keySet()) {
-            final int d = i >>> PAGE_BITS;
-            if (dir[d] == NveAbi.ROW_INDEX_NO_PAGE) {
-                dir[d] = pages.size();
-                pages.add(new int[PAGE_LEN]);
-            }
-            pages.get(dir[d])[i & (PAGE_LEN - 1)] = ++r;
-        }
-        final int[] flat = new int[pages.size() * PAGE_LEN];
-        for (int p = 0; p < pages.size(); p++) System.arraycopy(pages.get(p), 0, flat, p * PAGE_LEN, PAGE_LEN);
-        return new int[][] {dir, flat};
-    }
-
-    private static ByteBuffer buf(int n) {
+    static ByteBuffer buf(int n) {
         return ByteBuffer.allocateDirect(n).order(ByteOrder.LITTLE_ENDIAN);
     }
 
-    private static ByteBuffer ints(int[] v) {
+    static ByteBuffer ints(int[] v) {
         final ByteBuffer b = buf(v.length * 4);
         for (int i = 0; i < v.length; i++) b.putInt(i * 4, v[i]);
         return b;

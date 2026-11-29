@@ -1,115 +1,8 @@
-//! Deep unit & edge-case tests for `FocusScope`, `FocusTrap`, `RovingFocus`, `FenwickHeightTree`,
-//! `VirtualListState`, `Theme::from_theme_context`, `ToastQueue`, and `TypedStyle`/`SurfaceStyleExt`.
+//! Deep unit, property and 1M-row tests for `FenwickHeightTree`, `RowHeights` and `VirtualListState`
+//! slicing / navigation against an independent geometric reference.
 
-use std::collections::BTreeMap;
-
-use nve_abi::ColorRgba;
-use nve_interop::{ColorScheme, ContrastLevel, ThemeContext};
 use nve_ui::prelude::*;
-use nve_ui::{wcag_contrast, Hex, Oklch};
 
-#[test]
-fn focus_trap_wrap_around_disabled_skipping_and_restore_edge_cases() {
-    let mut trap = FocusTrap::new([
-        FocusableEntry::disabled("a", true),
-        FocusableEntry::new("b"),
-        FocusableEntry::disabled("c", true),
-        FocusableEntry::new("d"),
-    ]);
-
-    // Ignored when closed.
-    assert_eq!(trap.handle_key("Tab", false), FocusTrapAction::Ignored);
-    assert_eq!(trap.handle_key("Escape", false), FocusTrapAction::Ignored);
-
-    // Activates on first enabled ("b"), remembers previous focus.
-    assert_eq!(trap.activate(Some("trigger-1".into())), Some("b"));
-    assert_eq!(trap.previous_focus(), Some("trigger-1"));
-
-    // Tab skips disabled "c" -> "d", wraps around skipping disabled "a" -> "b".
-    assert_eq!(
-        trap.handle_key("Tab", false),
-        FocusTrapAction::FocusChanged("d".into())
-    );
-    assert_eq!(
-        trap.handle_key("Tab", false),
-        FocusTrapAction::FocusChanged("b".into())
-    );
-    // Shift+Tab wraps backward skipping disabled "a" -> "d".
-    assert_eq!(
-        trap.handle_key("Tab", true),
-        FocusTrapAction::FocusChanged("d".into())
-    );
-
-    // Disabling active item moves focus to remaining enabled item.
-    trap.scope_mut().set_disabled("d", true);
-    assert_eq!(trap.active(), Some("b"));
-
-    // Escape is a runtime close request, never the trap's: it stays open and focused.
-    assert_eq!(trap.handle_key("Escape", false), FocusTrapAction::Ignored);
-    assert!(trap.is_open());
-    assert_eq!(trap.active(), Some("b"));
-
-    // Deactivation clears focus and returns the previous focus.
-    assert_eq!(trap.deactivate(), Some("trigger-1".into()));
-    assert!(!trap.is_open());
-    assert_eq!(trap.active(), None);
-
-    // Empty and all-disabled traps never panic.
-    let mut empty_trap = FocusTrap::new(Vec::<FocusableEntry>::new());
-    assert_eq!(empty_trap.activate(None), None);
-    assert_eq!(empty_trap.handle_key("Tab", false), FocusTrapAction::Ignored);
-    assert_eq!(empty_trap.handle_key("Tab", true), FocusTrapAction::Ignored);
-}
-
-#[test]
-fn roving_focus_horizontal_vertical_disabled_and_non_looping() {
-    let mut h = RovingFocus::with_items(
-        Orientation::Horizontal,
-        [
-            FocusableEntry::disabled("t0", true),
-            FocusableEntry::new("t1"),
-            FocusableEntry::disabled("t2", true),
-            FocusableEntry::new("t3"),
-            FocusableEntry::disabled("t4", true),
-        ],
-    );
-    assert_eq!(h.active_index(), Some(1));
-    assert_eq!(h.tab_index_for(0), -1);
-    assert_eq!(h.tab_index_for(1), 0);
-    assert_eq!(h.tab_index_for(3), -1);
-
-    // Vertical keys ignored in horizontal mode.
-    assert_eq!(h.handle_key("ArrowDown"), None);
-    assert_eq!(h.handle_key("ArrowRight"), Some(3));
-    assert_eq!(h.handle_key("ArrowRight"), Some(1)); // wraps skipping t4 and t0
-    assert_eq!(h.handle_key("End"), Some(3));
-    assert_eq!(h.handle_key("Home"), Some(1));
-
-    // Non-looping vertical menu clamps at enabled ends.
-    let mut v = RovingFocus::with_items(
-        Orientation::Vertical,
-        [
-            FocusableEntry::new("m0"),
-            FocusableEntry::disabled("m1", true),
-            FocusableEntry::new("m2"),
-        ],
-    )
-    .with_loop(false);
-    assert_eq!(v.handle_key("ArrowUp"), Some(0));
-    assert_eq!(v.handle_key("ArrowDown"), Some(2));
-    assert_eq!(v.handle_key("ArrowDown"), Some(2));
-
-    // All-disabled roving focus returns None gracefully.
-    let mut all_dis = RovingFocus::with_items(
-        Orientation::Vertical,
-        [FocusableEntry::disabled("x", true)],
-    );
-    assert_eq!(all_dis.active_index(), None);
-    assert_eq!(all_dis.handle_key("ArrowDown"), None);
-    assert_eq!(all_dis.tab_index_for(0), -1);
-}
-
-#[cfg(feature = "virtual-list")]
 #[test]
 fn fenwick_height_tree_100k_prefix_sums_lower_bound_and_live_updates() {
     let n = 100_000usize;
@@ -147,7 +40,6 @@ fn fenwick_height_tree_100k_prefix_sums_lower_bound_and_live_updates() {
     assert_eq!(tree.lower_bound(prefix_50001), 50_001);
 }
 
-#[cfg(feature = "virtual-list")]
 #[test]
 fn virtual_list_edge_cases_empty_single_nan_overscroll_and_scroll_to_index() {
     // 1. Empty list (including pre-allocated empty Vec -> 0 heap bytes!).
@@ -234,7 +126,6 @@ fn virtual_list_edge_cases_empty_single_nan_overscroll_and_scroll_to_index() {
     );
 }
 
-#[cfg(feature = "virtual-list")]
 #[test]
 fn row_heights_uniform_to_variable_promotion_revisions_and_cow() {
     let mut heights = RowHeights::uniform(1_000, 40);
@@ -316,10 +207,8 @@ fn row_heights_uniform_to_variable_promotion_revisions_and_cow() {
     }
 }
 
-#[cfg(feature = "virtual-list")]
 struct XorShift64(u64);
 
-#[cfg(feature = "virtual-list")]
 impl XorShift64 {
     fn new(seed: u64) -> Self {
         Self(seed.max(1))
@@ -343,7 +232,6 @@ impl XorShift64 {
     }
 }
 
-#[cfg(feature = "virtual-list")]
 fn naive_prefix(heights: &[u32]) -> Vec<u64> {
     let mut prefix = Vec::with_capacity(heights.len() + 1);
     prefix.push(0);
@@ -355,7 +243,6 @@ fn naive_prefix(heights: &[u32]) -> Vec<u64> {
     prefix
 }
 
-#[cfg(feature = "virtual-list")]
 fn naive_lower_bound_with_offset(prefix: &[u64], offset_px: u64) -> (usize, u64) {
     let n = prefix.len().saturating_sub(1);
     if n == 0 {
@@ -372,7 +259,6 @@ fn naive_lower_bound_with_offset(prefix: &[u64], offset_px: u64) -> (usize, u64)
 /// Independent geometric interval-intersection reference slicer (directly checks row intervals
 /// `[top, bottom)` against `[clamped_offset, clamped_offset + vp)` and sums row heights directly
 /// rather than mirroring the implementation's prefix arithmetic).
-#[cfg(feature = "virtual-list")]
 fn independent_reference_slice(
     heights: &[u32],
     scroll_offset: f64,
@@ -438,7 +324,6 @@ fn independent_reference_slice(
     }
 }
 
-#[cfg(feature = "virtual-list")]
 #[test]
 fn property_500_random_trees_match_independent_reference_and_navigation() {
     let mut rng = XorShift64::new(0x5EED_CAFE_BEEF_1234);
@@ -640,7 +525,6 @@ fn property_500_random_trees_match_independent_reference_and_navigation() {
     }
 }
 
-#[cfg(feature = "virtual-list")]
 #[test]
 fn variable_height_page_up_down_jumps_by_viewport_pixels_and_1m_rows_conserve_u64() {
     // Variable-height PageDown/PageUp: row 0 is tiny (20px) while rows 1..10 are tall (200px).
@@ -678,58 +562,4 @@ fn variable_height_page_up_down_jumps_by_viewport_pixels_and_1m_rows_conserve_u6
         assert_eq!(sl.total_height_px, total);
         assert!(sl.visible_count <= 30, "1M slice must stay O(viewport)");
     }
-}
-
-#[test]
-fn theme_context_bridge_toast_queue_and_typed_style_invariants() {
-    // ThemeContext accent override keeps the brand hue but forces a maximum-contrast
-    // high-contrast solid with an AAA foreground.
-    let bright = Theme::from_theme_context(
-        &ThemeContext {
-            color_scheme: Some(ColorScheme::Light),
-            contrast: ContrastLevel::High,
-            accent_rgba: 0xFACC_15FF,
-            tokens: BTreeMap::new(),
-        },
-        ColorScheme::Dark,
-        AppBrand::Default,
-    );
-    assert!(!bright.is_dark() && bright.is_high_contrast());
-    let hue = Oklch::from_srgb(bright.status.accent.solid).h;
-    assert!((80.0..115.0).contains(&hue), "yellow hue preserved, got {hue}");
-    assert!(wcag_contrast(bright.status.accent.on_solid, bright.status.accent.solid) >= 7.0);
-    assert_eq!(Hex(ColorRgba::rgba(0x11, 0x22, 0x33, 0x80)).to_string(), "#11223380");
-    assert_eq!(ColorRgba::rgb(0x09, 0x09, 0x0b).hex().to_string(), "#09090b");
-
-    // ToastQueue max_visible eviction + tick expiration.
-    let mut q = ToastQueue::new(2);
-    let id1 = q.push(ToastOptions::new("t1").with_duration_ms(Some(500)));
-    let id2 = q.push(ToastOptions::new("t2").with_duration_ms(Some(1000)));
-    let id3 = q.push(ToastOptions::new("t3").with_duration_ms(None));
-    assert_eq!(q.len(), 2);
-    assert!(!q.dismiss(id1)); // evicted by max_visible=2
-    assert_eq!(q.tick(1000), vec![id2]);
-    assert_eq!(q.items().len(), 1);
-    assert_eq!(q.items()[0].id, id3);
-
-    // TypedStyle + SurfaceStyleExt sanitizes non-finite numbers and emits full visual property sets.
-    let st = nve_dioxus::TypedStyle::new()
-        .width_px(f32::NAN)
-        .height_px(f32::INFINITY)
-        .surface(TypedSurfaceStyle {
-            background: ColorRgba::WHITE,
-            border_width: 0.0,
-            border_color: ColorRgba::TRANSPARENT,
-            border_radius: 8.0,
-            opacity: 1.0,
-            box_shadow: None,
-        });
-    assert_eq!(st.layout().width, nve_abi::Dimension::Points(0.0));
-    assert_eq!(st.layout().height, nve_abi::Dimension::Points(0.0));
-    assert_eq!(st.style().background, ColorRgba::WHITE);
-    assert_eq!(st.style().border_width, 0.0);
-    assert_eq!(st.style().border_color, ColorRgba::TRANSPARENT);
-    assert_eq!(st.style().border_radius, 8.0);
-    assert_eq!(st.style().opacity, 1.0);
-    assert_eq!(st.box_shadows.as_deref(), Some(&[][..]));
 }

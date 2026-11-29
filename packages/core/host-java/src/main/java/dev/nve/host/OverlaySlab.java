@@ -58,11 +58,11 @@ public final class OverlaySlab {
      * already size-checked) and binds the state slab. Nothing is copied yet ({@link #capture}).
      */
     void attach(ByteBuffer ovs, int n, NveSceneFacts facts, ByteBuffer rows, int cap) {
-        SceneReader.requireBytes(ovs, (long) n * ITEM, "overlays");
-        final ByteBuffer ov = SceneReader.le(ovs);
-        final int ovBase = SceneReader.base(ovs);
-        final ByteBuffer r = SceneReader.le(rows);
-        final int rBase = SceneReader.base(rows);
+        FrameSlabs.requireBytes(ovs, (long) n * ITEM, "overlays");
+        final ByteBuffer ov = FrameSlabs.le(ovs);
+        final int ovBase = FrameSlabs.base(ovs);
+        final ByteBuffer r = FrameSlabs.le(rows);
+        final int rBase = FrameSlabs.base(rows);
         if (n > 0 && seen.length < cap) seen = new int[cap];
         if (++stamp == 0) {
             java.util.Arrays.fill(seen, 0);
