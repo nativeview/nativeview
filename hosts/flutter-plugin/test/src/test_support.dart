@@ -34,6 +34,8 @@ final transformShape =
     TableShape(TransformTable.key, TransformTable.words, !TransformTable.dense, TransformTable.defaults);
 final textInputShape =
     TableShape(TextInputTable.key, TextInputTable.words, !TextInputTable.dense, TextInputTable.defaults);
+final overlayShape =
+    TableShape(OverlayTable.key, OverlayTable.words, !OverlayTable.dense, OverlayTable.defaults);
 
 final class _Table {
   _Table(this.shape, this.slot);
@@ -60,6 +62,7 @@ final class SceneBuilder {
   final List<int> _paragraphs = <int>[];
   final List<int> _paragraphRuns = <int>[];
   final List<(int, double, double)> _scroll = <(int, double, double)>[];
+  final List<int> _overlays = <int>[];
 
   /// Adds a node under [parent] (`0` = root) and returns its index (= raw `NodeId`).
   int node(Rect rect, {int parent = 0, bool inline = false}) {
@@ -168,6 +171,23 @@ final class SceneBuilder {
 
   void scrollOffset(int index, double x, double y) => _scroll.add((index, x, y));
 
+  /// Appends an open ABI v9 `NveOverlayItem` for [index] at viewport [rect].
+  void overlay(int index, Rect rect, {int flags = 0, int layer = 1}) {
+    final bd = ByteData(16)
+      ..setFloat32(0, rect.left, Endian.little)
+      ..setFloat32(4, rect.top, Endian.little)
+      ..setFloat32(8, rect.width, Endian.little)
+      ..setFloat32(12, rect.height, Endian.little);
+    _overlays.addAll(<int>[
+      index,
+      bd.getUint32(0, Endian.little),
+      bd.getUint32(4, Endian.little),
+      bd.getUint32(8, Endian.little),
+      bd.getUint32(12, Endian.little),
+      (flags & 0xFFFF) | ((layer & 0xFF) << 16),
+    ]);
+  }
+
   /// Corrupts the frame: [child] also appears in [parent]'s children slab (its own parent row is
   /// untouched), so a walk can loop.
   void extraChild(int parent, int child) => _children[parent].add(child);
@@ -241,6 +261,7 @@ final class SceneBuilder {
       paragraphs: _paragraphs.isEmpty ? null : Uint32List.fromList(_paragraphs),
       paragraphRuns: _paragraphRuns.isEmpty ? null : Uint32List.fromList(_paragraphRuns),
       paragraphText: _paragraphs.isEmpty ? null : _paragraphText.toBytes(),
+      overlays: _overlays.isEmpty ? null : Uint32List.fromList(_overlays),
     );
   }
 

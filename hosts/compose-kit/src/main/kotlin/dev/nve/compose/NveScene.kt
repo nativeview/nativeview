@@ -73,6 +73,21 @@ data class NveInput(
     val maxLength: Int = 0,
 )
 
+/** Published ABI v9 top-layer overlay descriptor in viewport dp coordinates. */
+data class NveOverlay(
+    val id: Int,
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+    val flags: Int,
+    val layer: Int,
+) {
+    val isModal: Boolean get() = (flags and NveRuntimeAbi.OVERLAY_FLAG_MODAL) != 0
+    val hasBackdropScrim: Boolean get() = (flags and NveRuntimeAbi.OVERLAY_FLAG_BACKDROP_SCRIM) != 0
+    val lightDismiss: Boolean get() = (flags and NveRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS) != 0
+}
+
 /** `nve.accessibility` + `nve.interaction` + `nve.debug_id` semantics. */
 data class NveSemantics(
     val role: Int? = null,
@@ -155,6 +170,14 @@ class NveSceneState {
     var rootChildren: List<Int> by mutableStateOf(emptyList())
         private set
 
+    var overlays: List<NveOverlay> by mutableStateOf(emptyList())
+        private set
+
+    val hasModalOverlay: Boolean get() = overlays.any { it.isModal }
+
+    val topmostDismissibleOverlayId: Int
+        get() = overlays.lastOrNull { it.isModal || it.lightDismiss }?.id ?: 0
+
     private val slots = HashMap<Int, MutableState<NveNode>>()
     private val users = HashMap<Int, HashSet<Int>>()
     private var scrolled: Set<Int> = emptySet()
@@ -198,11 +221,16 @@ class NveSceneState {
         slots.clear()
         users.clear()
         scrolled = emptySet()
+        overlays = emptyList()
     }
 
     internal fun setRoot(box: NveBox, children: List<Int>) {
         rootBox = box
         rootChildren = children
+    }
+
+    internal fun setOverlays(next: List<NveOverlay>) {
+        if (overlays != next) overlays = next
     }
 
     internal fun setFrame(frameId: Long, epoch: Int) {
@@ -275,13 +303,66 @@ object NveSceneCapture {
         // frame (re)defined: a skipped frame's dirty list is lost, a new epoch reuses ids.
         val reusable = { id: Int -> chained && id != 0 && !s.isResourceDirty(id) }
         var rootDirty = !chained
+        val nextOverlays = if (s.overlayCount() == 0) {
+            emptyList()
+        } else {
+            List(s.overlayCount()) { k ->
+                NveOverlay(
+                    id = s.overlayNodeId(k),
+                    x = s.overlayX(k),
+                    y = s.overlayY(k),
+                    width = s.overlayWidth(k),
+                    height = s.overlayHeight(k),
+                    flags = s.overlayFlags(k),
+                    layer = s.overlayLayer(k),
+                )
+            }
+        }
         if (chained) {
+            val prevOverlayIds = into.overlays.mapTo(HashSet()) { it.id }
+            val nextOverlayIds = nextOverlays.mapTo(HashSet()) { it.id }
             for (k in 0 until s.removedCount()) into.remove(s.removedId(k))
+            fun removeSubtree(nodeId: Int) {
+                val existing = into[nodeId]
+                if (existing != null) {
+                    for (cid in existing.children) {
+                        if (cid !in nextOverlayIds) removeSubtree(cid)
+                    }
+                }
+                val idx = s.resolve(nodeId)
+                if (idx > root && s.isLive(idx)) {
+                    for (k in 0 until s.childCount(idx)) {
+                        val cid = s.childId(idx, k)
+                        if (cid !in nextOverlayIds) removeSubtree(cid)
+                    }
+                }
+                into.remove(nodeId)
+            }
+            for (prevId in prevOverlayIds) {
+                if (prevId !in nextOverlayIds) removeSubtree(prevId)
+            }
             val rebuilt = HashSet<Int>(s.dirtyCount() + s.movedCount())
             val scrollParents = HashSet<Int>()
             fun markScrollParent(i: Int) {
                 val parentId = s.parent(i)
                 if (parentId != 0 && into[parentId]?.kind == NveNodeKind.SCROLL) scrollParents.add(parentId)
+            }
+            fun realizeSubtree(idx: Int) {
+                if (idx <= root || !s.isLive(idx) || s.isInline(idx) || SceneSemantics.isInClosedOverlay(s, t, idx)) return
+                val id = s.nodeId(idx)
+                if (!rebuilt.add(id)) return
+                into.put(node(s, t, idx, resources, into[id], reusable, style))
+                if (s.paragraphSlot(idx) >= 0) return
+                for (k in 0 until s.childCount(idx)) {
+                    val cIdx = s.resolve(s.childId(idx, k))
+                    if (cIdx > root && !SceneSemantics.hasOverlay(s, t, cIdx)) realizeSubtree(cIdx)
+                }
+            }
+            for (ov in nextOverlays) {
+                if (ov.id !in prevOverlayIds) {
+                    val idx = s.resolve(ov.id)
+                    if (idx > root) realizeSubtree(idx)
+                }
             }
             for (d in 0 until s.dirtyCount()) {
                 val i = s.dirtyIndex(d)
@@ -290,7 +371,7 @@ object NveSceneCapture {
                     continue
                 }
                 val id = s.nodeId(i)
-                if (s.isInline(i)) {
+                if (s.isInline(i) || SceneSemantics.isInClosedOverlay(s, t, i)) {
                     into.remove(id)
                     markScrollParent(i)
                     continue
@@ -301,7 +382,7 @@ object NveSceneCapture {
             }
             for (m in 0 until s.movedCount()) {
                 val i = s.movedIndex(m)
-                if (i == root || s.isInline(i)) continue
+                if (i == root || s.isInline(i) || SceneSemantics.isInClosedOverlay(s, t, i)) continue
                 val id = s.nodeId(i)
                 val prev = into[id]
                 into.put(prev?.let { geometry(s, i, it) } ?: node(s, t, i, resources, null, reusable, style))
@@ -312,7 +393,7 @@ object NveSceneCapture {
             for (k in 0 until s.dirtyResourceCount()) {
                 for (id in into.usersOf(s.dirtyResource(k)).toList()) {
                     val i = s.resolve(id)
-                    if (i <= root || s.isInline(i) || !rebuilt.add(id)) continue
+                    if (i <= root || s.isInline(i) || SceneSemantics.isInClosedOverlay(s, t, i) || !rebuilt.add(id)) continue
                     into.put(node(s, t, i, resources, into[id], reusable, style))
                 }
             }
@@ -333,7 +414,7 @@ object NveSceneCapture {
             if (s.sceneEpoch() != into.sceneEpoch) into.clear()
             val live = HashSet<Int>(s.nodeCapacity())
             for (i in root + 1 until s.nodeCapacity()) {
-                if (!s.isLive(i) || s.isInline(i)) continue
+                if (!s.isLive(i) || s.isInline(i) || SceneSemantics.isInClosedOverlay(s, t, i)) continue
                 val id = s.nodeId(i)
                 into.put(node(s, t, i, resources, into[id], reusable, style))
                 live.add(id)
@@ -343,13 +424,14 @@ object NveSceneCapture {
         if (!s.isLive(root)) {
             into.setRoot(NveBox(), emptyList())
         } else if (rootDirty) {
-            into.setRoot(box(s, t, root), children(s, root))
+            into.setRoot(box(s, t, root), children(s, t, root))
         }
+        into.setOverlays(nextOverlays)
         into.applyScrollOffsets(s)
         into.setFrame(s.frameId(), s.sceneEpoch())
     }
 
-    private fun children(s: SceneReader, i: Int): List<Int> {
+    private fun children(s: SceneReader, t: Tables, i: Int): List<Int> {
         if (s.paragraphSlot(i) >= 0) return emptyList()
         val count = s.childCount(i)
         if (count == 0) return emptyList()
@@ -357,7 +439,7 @@ object NveSceneCapture {
         for (k in 0 until count) {
             val id = s.childId(i, k)
             val c = s.resolve(id)
-            if (c > 0 && !s.isInline(c)) out.add(id)
+            if (c > 0 && !s.isInline(c) && !SceneSemantics.hasOverlay(s, t, c)) out.add(id)
         }
         return out
     }
@@ -522,7 +604,7 @@ object NveSceneCapture {
         return NveNode(
             id = s.nodeId(i), kind = kind, x = g[0], y = g[1], width = g[2], height = g[3],
             box = box(s, t, i), semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i)),
-            pressable = SceneSemantics.pressable(s, t, i), children = children(s, i),
+            pressable = SceneSemantics.pressable(s, t, i), children = children(s, t, i),
             text = text, textStyle = textStyle, runs = runs, input = input, image = image, imageFit = imageFit,
             imageResource = imageResource, drawList = drawList, drawListResource = drawListResource, scrollAxes = scrollAxes,
             overscrollBehaviorX = overscrollBehaviorX, overscrollBehaviorY = overscrollBehaviorY,

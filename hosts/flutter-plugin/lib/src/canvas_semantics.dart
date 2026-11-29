@@ -19,9 +19,30 @@ final class NveCanvasSemanticsAssembler {
   List<SemanticsNode> build(NveSceneTree tree, Rect surface, void Function(int nodeId, Offset center) onTap) {
     final out = <SemanticsNode>[];
     final live = <int>{};
+    final collector = _Collector(tree, _nodes, live, out, onTap);
+    final w = tree.walk(_walk);
+    final s = tree.s;
+    final ovCount = s.overlayCount;
+    var lastModal = -1;
+    for (var k = 0; k < ovCount; k++) {
+      if (s.overlayAt(k).isModal) {
+        lastModal = k;
+      }
+    }
     final root = tree.root;
-    if (root >= 0) {
-      _Collector(tree, _nodes, live, out, onTap).visit(tree.walk(_walk), root, Offset.zero, surface);
+    if (root >= 0 && lastModal < 0) {
+      collector.visit(w, root, Offset.zero, surface);
+    }
+    if (ovCount > 0) {
+      final start = lastModal >= 0 ? lastModal : 0;
+      for (var k = start; k < ovCount; k++) {
+        final ov = s.overlayAt(k);
+        final ovIdx = s.indexOf(ov.nodeId);
+        if (ovIdx > 0) {
+          final base = tree.rectOf(ovIdx);
+          collector.visit(w, ovIdx, Offset(base.left - ov.x, base.top - ov.y), surface);
+        }
+      }
     }
     _nodes.removeWhere((id, _) => !live.contains(id));
     return out;

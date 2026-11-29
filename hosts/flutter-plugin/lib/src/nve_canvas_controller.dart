@@ -230,6 +230,29 @@ class NveCanvasController extends ChangeNotifier {
         return i == null ? null : t.s.nodeId(i);
       });
 
+  /// Dispatches a non-bubbling `"close"` custom event to overlay [nodeId].
+  void dispatchClose(int nodeId) => dispatch([
+        RuntimeEvent.custom(nodeId, 'close', flags: nveEventFlagNoBubble, timestampUs: _nowUs()),
+      ]);
+
+  /// Dismisses the topmost Escape-dismissible open overlay (modal or light-dismiss; never
+  /// `MANUAL` toasts) with a non-bubbling `"close"` event. Returns `true` when handled.
+  bool handleEscapeKey() {
+    if (isDisposed) return false;
+    final target = withTree((t) => t.topmostDismissibleOverlayId);
+    if (target == null) return false;
+    dispatchClose(target);
+    return true;
+  }
+
+  /// Evaluates a pointer press at [point] against open top-layer overlays.
+  ({TopLayerPressAction action, int? nodeId}) evaluateTopLayerPress(Offset point) => isDisposed
+      ? (action: TopLayerPressAction.passThrough, nodeId: null)
+      : withTree((t) => t.evaluateTopLayerPress(point, walk: _walk));
+
+  /// `true` when [point] lands on a modal or scrim backdrop that blocks background scrolling.
+  bool isBlockedByModalBackdrop(Offset point) => !isDisposed && withTree((t) => t.isBlockedByModalBackdrop(point, walk: _walk));
+
   /// Runs [read] over the current published frame (not re-entrant; never across a tick).
   T withTree<T>(T Function(NveSceneTree tree) read) => session.withScene((s) => read(NveSceneTree(s)));
 

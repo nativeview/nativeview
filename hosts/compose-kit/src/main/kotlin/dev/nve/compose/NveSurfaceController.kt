@@ -405,6 +405,20 @@ class NveSurfaceController(private val host: NveRuntimeHost) : AutoCloseable {
     fun dispatchCustom(name: String, payload: ByteArray? = null, nodeId: Int = 0): Int =
         host.send { it.custom(nodeId, now(), name, payload) }
 
+    /** Dispatches a non-bubbling (`EVENT_FLAG_NO_BUBBLE`) `"close"` custom event to [nodeId]. */
+    fun dispatchClose(nodeId: Int): Int {
+        if (nodeId == 0) return NveRuntimeAbi.STATUS_OK
+        return host.send { it.custom(nodeId, now(), "close", null, NveAbi.EVENT_FLAG_NO_BUBBLE) }
+    }
+
+    /** Dismisses the topmost modal or light-dismissible open overlay; returns `true` if handled. */
+    fun handleBackOrEscape(): Boolean {
+        val target = scene.topmostDismissibleOverlayId
+        if (target == 0) return false
+        dispatchClose(target)
+        return true
+    }
+
     /** Encodes a `BinWriter` payload and sends a named `nve.custom` event to the runtime. */
     fun dispatchCustom(name: String, nodeId: Int = 0, encode: (BinWriter) -> Unit): Int {
         scratchWriter.clear()

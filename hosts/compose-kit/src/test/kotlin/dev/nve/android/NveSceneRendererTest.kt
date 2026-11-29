@@ -10,6 +10,7 @@ import android.text.SpannableString
 import android.view.DisplayCutout
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.BaseInputConnection
@@ -161,7 +162,73 @@ class NveSceneRendererTest {
         assertNotSame("same id, new epoch: a fresh view", edit, view(again, 4))
         assertNotSame(scroller, view(again, 6))
         assertTrue("old views left the tree", edit.parent == null && scroller.parent == null)
-        assertEquals(1, root.childCount)
+        assertEquals(1, renderer.contentRoot().childCount)
+    }
+
+    @Test
+    fun topLayerPortalEscapesClippedParentAndModalIsolatesBackground() {
+        val closed = TestScene(capacity = 8, frameId = 1L)
+            .node(1, 0, 0f, 0f, 400f, 300f)
+            .node(2, 1, 0f, 0f, 100f, 50f)
+            .node(3, 2, 0f, 0f, 80f, 20f)
+            .node(4, 2, 0f, 0f, 200f, 120f)
+            .node(5, 4, 10f, 10f, 180f, 30f)
+        val ov1 = closed.table(NveTables.Overlay.KEY, NveTables.Overlay.WORDS)
+        closed.set(ov1, 4, NveTables.Overlay.OPTIONS, 0)
+        apply(closed)
+        assertEquals(null, renderer.viewOf(closed.id(4)))
+        assertEquals(null, renderer.viewOf(closed.id(5)))
+        assertFalse(renderer.hasOpenModalOverlay())
+
+        val modalFlags = dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_MODAL or
+            dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_BACKDROP_SCRIM or
+            dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS
+        val opened = TestScene(capacity = 8, frameId = 2L)
+            .node(1, 0, 0f, 0f, 400f, 300f)
+            .node(2, 1, 0f, 0f, 100f, 50f)
+            .node(3, 2, 0f, 0f, 80f, 20f)
+            .node(4, 2, 0f, 0f, 200f, 120f)
+            .node(5, 4, 10f, 10f, 180f, 30f)
+            .overlay(4, 40f, 60f, 200f, 120f, modalFlags, 1)
+        val ov2 = opened.table(NveTables.Overlay.KEY, NveTables.Overlay.WORDS)
+        opened.set(ov2, 4, NveTables.Overlay.OPTIONS, 1 or 2 or 4 or 64)
+        opened.dirty = intArrayOf(4)
+        apply(opened)
+
+        val dialogView = renderer.viewOf(opened.id(4))!!
+        val childView = renderer.viewOf(opened.id(5))!!
+        assertSame("dialog hoisted to overlayRoot", renderer.overlayRoot(), dialogView.parent)
+        assertSame("descendant mounted inside dialog", dialogView, childView.parent)
+        assertEquals(2, renderer.overlayRoot().childCount) // scrim + dialog
+        assertTrue(renderer.hasOpenModalOverlay())
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, renderer.contentRoot().importantForAccessibility)
+        assertEquals(ViewGroup.FOCUS_BLOCK_DESCENDANTS, renderer.contentRoot().descendantFocusability)
+
+        // Clicking scrim emits non-bubbling "close" on dialog node 4.
+        renderer.overlayRoot().getChildAt(0).performClick()
+        assertEquals(1, host.rings.size)
+        val r = host.rings.last()
+        assertEquals(dev.nve.host.generated.NveAbi.TABLE_CUSTOM, r.table(0))
+        assertEquals("close", r.customName(0))
+        assertEquals(opened.id(4), r.node(0))
+        assertTrue((r.flags(0) and dev.nve.host.generated.NveAbi.EVENT_FLAG_NO_BUBBLE) != 0)
+
+        // Closing overlay destroys dialog & child and restores contentRoot a11y + focusability.
+        val closed2 = TestScene(capacity = 8, frameId = 3L)
+            .node(1, 0, 0f, 0f, 400f, 300f)
+            .node(2, 1, 0f, 0f, 100f, 50f)
+            .node(3, 2, 0f, 0f, 80f, 20f)
+            .node(4, 2, 0f, 0f, 200f, 120f)
+            .node(5, 4, 10f, 10f, 180f, 30f)
+        val ov3 = closed2.table(NveTables.Overlay.KEY, NveTables.Overlay.WORDS)
+        closed2.set(ov3, 4, NveTables.Overlay.OPTIONS, 0)
+        closed2.dirty = intArrayOf(4)
+        apply(closed2)
+        assertEquals(null, renderer.viewOf(closed2.id(4)))
+        assertEquals(null, renderer.viewOf(closed2.id(5)))
+        assertEquals(0, renderer.overlayRoot().childCount)
+        assertFalse(renderer.hasOpenModalOverlay())
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, renderer.contentRoot().importantForAccessibility)
     }
 
     @Test

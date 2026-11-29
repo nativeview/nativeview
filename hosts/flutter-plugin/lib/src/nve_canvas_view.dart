@@ -11,6 +11,7 @@ import 'package:nve_host/nve_host.dart';
 import 'canvas_semantics.dart';
 import 'nve_canvas_controller.dart';
 import 'scene_painter.dart';
+import 'scene_tree.dart';
 
 class NveCanvasView extends LeafRenderObjectWidget {
   const NveCanvasView({super.key, required this.controller, this.backgroundColor, this.painter});
@@ -179,6 +180,8 @@ class RenderNveCanvas extends RenderBox {
         if (scroller != null) {
           GestureBinding.instance.pointerSignalResolver
               .register(event, (_) => c.isDisposed ? null : c.scrollBy(scroller, scrollDelta));
+        } else if (c.isBlockedByModalBackdrop(p)) {
+          GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
         }
       case PointerPanZoomStartEvent(:final pointer):
         // Trackpad two-finger scroll (desktop): pan deltas scroll the container under the start.
@@ -190,6 +193,14 @@ class RenderNveCanvas extends RenderBox {
       case PointerPanZoomEndEvent(:final pointer):
         _gestures.remove(pointer);
       case PointerDownEvent(:final pointer, :final buttons):
+        final top = c.evaluateTopLayerPress(p);
+        if (top.action == TopLayerPressAction.dismiss && top.nodeId != null) {
+          c.dispatchClose(top.nodeId!);
+          return;
+        }
+        if (top.action == TopLayerPressAction.blockedByModal) {
+          return;
+        }
         final g = _gestures[pointer] = _Gesture(c.hitTest(p), c.scrollableAt(p), p);
         if (g.target case final target?) {
           c.dispatch([

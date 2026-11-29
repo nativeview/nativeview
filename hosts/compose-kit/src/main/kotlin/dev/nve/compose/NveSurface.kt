@@ -2,7 +2,11 @@ package dev.nve.compose
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -42,6 +46,12 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -119,6 +129,10 @@ fun NveSurface(
     NveWindowInsetsObserver(controller, surfaceBottomInWindowPx)
     val scene = controller.scene
     val root = scene.rootBox
+    val hasModal = scene.hasModalOverlay
+    BackHandler(enabled = scene.topmostDismissibleOverlayId != 0) {
+        controller.handleBackOrEscape()
+    }
     Box(
         modifier
             .onSizeChanged {
@@ -130,10 +144,50 @@ fun NveSurface(
             .onGloballyPositioned { coords ->
                 surfaceBottomInWindowPx.intValue = (coords.positionInWindow().y + coords.size.height).roundToInt()
             }
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Escape || ev.key == Key.Back)) {
+                    controller.handleBackOrEscape()
+                } else {
+                    false
+                }
+            }
             .nveLayer(root)
             .nveBox(root),
     ) {
-        for (id in scene.rootChildren) NveNodeContent(scene, id, controller, root.visible)
+        val contentMod = if (hasModal) {
+            Modifier.fillMaxSize().focusProperties { canFocus = false }.clearAndSetSemantics {}
+        } else {
+            Modifier.fillMaxSize()
+        }
+        Box(contentMod) {
+            for (id in scene.rootChildren) NveNodeContent(scene, id, controller, root.visible)
+        }
+        if (scene.overlays.isNotEmpty()) {
+            Box(Modifier.fillMaxSize()) {
+                for (ov in scene.overlays) {
+                    if (ov.hasBackdropScrim || ov.isModal || ov.lightDismiss) {
+                        val scrimColor = if (ov.hasBackdropScrim) Color(0x8C0F172A) else Color.Transparent
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(scrimColor)
+                                .pointerInput(ov.id, ov.lightDismiss) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        down.consume()
+                                        val up = waitForUpOrCancellation()
+                                        if (up != null) {
+                                            up.consume()
+                                            if (ov.lightDismiss) controller.dispatchClose(ov.id)
+                                        }
+                                    }
+                                },
+                        )
+                    }
+                    NveNodeContent(scene, ov.id, controller, root.visible, overlayBounds = ov)
+                }
+            }
+        }
     }
 }
 
@@ -146,7 +200,13 @@ internal val LocalNodeCompositions = staticCompositionLocalOf<((Int) -> Unit)?> 
  * slot, so a frame that rebuilt other nodes skips it. [parentVisible]: every ancestor is visible.
  */
 @Composable
-private fun NveNodeContent(scene: NveSceneState, id: Int, controller: NveSurfaceController, parentVisible: Boolean) {
+private fun NveNodeContent(
+    scene: NveSceneState,
+    id: Int,
+    controller: NveSurfaceController,
+    parentVisible: Boolean,
+    overlayBounds: NveOverlay? = null,
+) {
     val slot = scene.slot(id) ?: return
     key(scene.sceneEpoch, id) {
         val node = slot.value
@@ -155,9 +215,13 @@ private fun NveNodeContent(scene: NveSceneState, id: Int, controller: NveSurface
         // `visibility: hidden` (here or on any ancestor) keeps the box but takes no input: no
         // click, no focus, no typing, no scrolling, no semantics.
         val visible = parentVisible && node.box.visible
+        val x = overlayBounds?.x ?: node.x
+        val y = overlayBounds?.y ?: node.y
+        val w = overlayBounds?.width ?: node.width
+        val h = overlayBounds?.height ?: node.height
         var base = Modifier
-            .offset(node.x.dp, node.y.dp)
-            .size(node.width.dp, node.height.dp)
+            .offset(x.dp, y.dp)
+            .size(w.dp, h.dp)
         if (node.box.zIndex != 0) base = base.zIndex(node.box.zIndex.toFloat())
         base = base
             .nveLayer(node.box)

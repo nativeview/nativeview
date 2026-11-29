@@ -60,6 +60,22 @@ public final class SceneSemantics {
                 && (t.overlay.u32(or, NveTables.Overlay.OPTIONS) & NveTables.Values.OverlayFlags.OPEN) == 0;
     }
 
+    /** True when {@code index} carries an {@code nve.overlay} table row (hoisted out of DOM parent). */
+    public static boolean hasOverlay(SceneReader s, Tables t, int index) {
+        return t.overlay != null && s.rowOf(t.overlay, index) >= 0;
+    }
+
+    /** True when {@code index} is a closed overlay or descends from one (not in {@code overlays}). */
+    public static boolean isInClosedOverlay(SceneReader s, Tables t, int index) {
+        if (t.overlay == null) return false;
+        for (int cur = index, steps = 0; cur > ROOT_INDEX && steps < s.nodeCapacity(); steps++) {
+            if (s.rowOf(t.overlay, cur) >= 0 && s.findOverlayIndex(s.nodeId(cur)) < 0) return true;
+            final int parent = s.parent(cur);
+            cur = parent == 0 ? 0 : s.resolve(parent);
+        }
+        return false;
+    }
+
     public static Kind kindOf(SceneReader s, Tables t, int index) {
         if (s.rowOf(t.input, index) >= 0) return Kind.INPUT;
         if (s.rowOf(t.image, index) >= 0) return Kind.IMAGE;

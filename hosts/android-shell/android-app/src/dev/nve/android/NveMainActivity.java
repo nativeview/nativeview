@@ -156,18 +156,31 @@ public final class NveMainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (surface != null && event != null
-                && (event.getAction() == KeyEvent.ACTION_DOWN || event.getAction() == KeyEvent.ACTION_UP)) {
-            final int kind = event.getAction() == KeyEvent.ACTION_DOWN
-                    ? NveAbi.INTERACTION_EVENT_KEY_DOWN : NveAbi.INTERACTION_EVENT_KEY_UP;
+        if (surface != null && event != null) {
             final int code = event.getKeyCode();
-            final String key = AndroidKeys.key(code, event.getUnicodeChar());
-            final String physical = AndroidKeys.code(code);
-            final int node = renderer.nodeIdOf(getCurrentFocus());  // the focused node, never a hit test
-            final int flags = modifiers(event);
-            surface.send(r -> r.key(kind, node, NveSceneRenderer.now(), key, physical, flags, code));
+            if (event.getAction() == KeyEvent.ACTION_DOWN
+                    && (code == KeyEvent.KEYCODE_ESCAPE || code == KeyEvent.KEYCODE_BACK)
+                    && renderer != null && renderer.handleBackOrEscape(surface)) {
+                return true;
+            }
+            if (event.getAction() == KeyEvent.ACTION_DOWN || event.getAction() == KeyEvent.ACTION_UP) {
+                final int kind = event.getAction() == KeyEvent.ACTION_DOWN
+                        ? NveAbi.INTERACTION_EVENT_KEY_DOWN : NveAbi.INTERACTION_EVENT_KEY_UP;
+                final String key = AndroidKeys.key(code, event.getUnicodeChar());
+                final String physical = AndroidKeys.code(code);
+                final int node = renderer.nodeIdOf(getCurrentFocus());  // the focused node, never a hit test
+                final int flags = modifiers(event);
+                surface.send(r -> r.key(kind, node, NveSceneRenderer.now(), key, physical, flags, code));
+            }
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        if (renderer != null && surface != null && renderer.handleBackOrEscape(surface)) return;
+        super.onBackPressed();
     }
 
     /** `NVE_EVENT_FLAG_MOD_*`: meta, ctrl, alt, shift, repeat. */

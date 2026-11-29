@@ -59,6 +59,7 @@ final class NveScenePainter {
         tablePainters = tablePainters ?? <NveTablePainter>[NveCanvasTablePainter()];
 
   static const int _placeholderColor = 0xB4B8A394; // rgba(148, 163, 184, 180)
+  static const Color _backdropScrimColor = Color(0x8C0F172A); // rgba(15, 23, 42, 0.55)
 
   final NveSceneImageCache imageCache;
   final List<NveTablePainter> tablePainters;
@@ -133,7 +134,23 @@ final class NveScenePainter {
       ]);
     _usedText.clear();
     _usedParagraphs.clear();
-    _node(root, Offset.zero, false, NveTextStyle(fontFamily: defaultFontFamily));
+    final baseStyle = NveTextStyle(fontFamily: defaultFontFamily);
+    _node(root, Offset.zero, false, baseStyle);
+    final ovCount = s.overlayCount;
+    if (ovCount > 0) {
+      final surfaceRect = tree.rectOf(root).shift(origin);
+      for (var k = 0; k < ovCount; k++) {
+        final ov = s.overlayAt(k);
+        if (ov.hasBackdropScrim) {
+          canvas.drawRect(surfaceRect, Paint()..color = _backdropScrimColor);
+        }
+        final ovIdx = s.indexOf(ov.nodeId);
+        if (ovIdx > 0) {
+          final base = tree.rectOf(ovIdx);
+          _node(ovIdx, Offset(base.left - ov.x, base.top - ov.y), false, baseStyle);
+        }
+      }
+    }
     _text.removeWhere((k, p) {
       final stale = !_usedText.contains(k);
       if (stale) {

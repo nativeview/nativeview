@@ -78,6 +78,20 @@ class TestScene(capacity: Int = 16, var frameId: Long = 1L, var epoch: Int = 0) 
         return this
     }
 
+    /** Appends an open top-layer overlay (`NveOverlayItem`) targeting [index]. */
+    fun overlay(
+        index: Int,
+        x: Float,
+        y: Float,
+        w: Float,
+        h: Float,
+        flags: Int = 0,
+        layer: Int = 1,
+    ): TestScene {
+        builder.overlay(index, x, y, w, h, flags, layer)
+        return this
+    }
+
     fun build(): Pair<LongArray, Array<ByteBuffer?>> {
         builder.frame(frameId, epoch)
         dirty?.let { builder.dirty(*it) }
