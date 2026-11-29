@@ -652,6 +652,77 @@ class NveSceneRendererTest {
     }
 
     @Test
+    fun multiKeystrokeGboardCjkCommitAndControlledComposingNeverCrashOrLeakMidPreedit() {
+        // 1. Multi-keystroke Gboard sequence on maxLength = 4 past maxLength + 2:
+        //    "h" -> "he" -> "hel" -> "hell" -> "hello" -> "hellow" -> finishComposingText().
+        //    Must never throw IndexOutOfBoundsException during replaceText, emit 0 mid-composition
+        //    textChange events, preserve "hellow" while composing, then clamp to "hell" once.
+        val s1 = scene(1).also {
+            val inp = it.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS)
+            it.set(inp, 4, NveTables.TextInput.VALUE, "")
+            it.set(inp, 4, NveTables.TextInput.MAX_LENGTH, 4)
+        }
+        apply(s1)
+        val edit = view(s1, 4) as EditText
+        val ic = edit.onCreateInputConnection(EditorInfo())
+        assertTrue("EditText supplies EditableInputConnection", ic != null)
+
+        for (step in listOf("h", "he", "hel", "hell", "hello", "hellow")) {
+            assertTrue("setComposingText($step)", ic!!.setComposingText(step, 1))
+            assertEquals("composing buffer holds $step", step, edit.text.toString())
+            assertTrue(
+                "0 mid-composition textChange on step '$step'",
+                host.rings.none { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) },
+            )
+        }
+        assertTrue(ic!!.finishComposingText())
+        assertEquals("finishComposingText clamps 'hellow' -> 'hell'", "hell", edit.text.toString())
+        val gboardChanges = host.rings.filter { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) }
+        assertEquals(1, gboardChanges.size)
+        assertEquals("hell", gboardChanges.last().text(0))
+
+        // 2. CJK candidate replacement from over-limit preedit on maxLength = 4:
+        //    setComposingText("あいうえお", 1) -> commitText("柿", 1)
+        //    Must never throw IndexOutOfBoundsException or emit bogus "あいうえ" intermediate event.
+        edit.setText("")
+        host.rings.clear()
+        assertTrue(ic.setComposingText("あいうえお", 1))
+        assertEquals("あいうえお", edit.text.toString())
+        assertTrue(host.rings.none { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) })
+        assertTrue(ic.commitText("柿", 1))
+        assertEquals("柿", edit.text.toString())
+        val cjkChanges = host.rings.filter { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) }
+        assertEquals("exactly one committed CJK textChange", 1, cjkChanges.size)
+        assertEquals("柿", cjkChanges.last().text(0))
+
+        // 3. Synchronous rejecting controlled input (maxLength = 0) across consecutive
+        //    setComposingText calls: zero crash and zero mid-composition textChange/revert.
+        val s2 = scene(2).also {
+            val inp = it.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS)
+            it.set(inp, 4, NveTables.TextInput.VALUE, "locked")
+            it.set(inp, 4, NveTables.TextInput.MAX_LENGTH, 0)
+            it.dirty = intArrayOf(4)
+        }
+        apply(s2)
+        host.synchronous = true
+        host.answer = null  // app rejects edits by leaving n.value == "locked"
+        host.rings.clear()
+        val ic2 = edit.onCreateInputConnection(EditorInfo())
+        assertTrue(ic2 != null)
+        assertTrue(ic2!!.setComposingText("a", 1))
+        assertTrue(ic2.setComposingText("ab", 1))
+        assertTrue(ic2.setComposingText("abc", 1))
+        assertTrue(
+            "rejecting controlled input receives 0 mid-composition textChange",
+            host.rings.none { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) },
+        )
+        assertTrue(ic2.finishComposingText())
+        val ctrlChanges = host.rings.filter { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) }
+        assertEquals("single textChange on composition finish", 1, ctrlChanges.size)
+        assertEquals("rejected controlled input snaps back safely after batch", "locked", edit.text.toString())
+    }
+
+    @Test
     fun userSelectTogglesNativeTextViewSelectionHandlesAndInherits() {
         val s1 = scene(1).also {
             val typo = it.table(NveTables.Typography.KEY, NveTables.Typography.WORDS)

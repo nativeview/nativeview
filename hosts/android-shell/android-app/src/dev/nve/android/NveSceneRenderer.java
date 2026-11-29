@@ -381,11 +381,11 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         }
     }
 
-    private EditText input(int id, FrameHost surface) {
-        final EditText edit = new EditText(context);
+    private NveEditText input(int id, FrameHost surface) {
+        final NveEditText edit = new NveEditText(context);
         edit.setIncludeFontPadding(false);
         edit.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        NveViewStyle.installComposingFinishWatcher(edit, () -> {
+        edit.setOnCommitReady(() -> {
             if (!reconciling) commitInputEdit(id, edit, surface, false);
         });
         edit.addTextChangedListener(new TextWatcher() {
@@ -397,7 +397,12 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
 
             @Override
             public void afterTextChanged(Editable e) {
-                if (reconciling || NveViewStyle.hasActiveComposingSpan(e)) return;
+                if (reconciling) return;
+                if (edit.isInBatchEdit()) {
+                    if (!NveViewStyle.hasActiveComposingSpan(e)) edit.markPendingCommit();
+                    return;
+                }
+                if (NveViewStyle.hasActiveComposingSpan(e)) return;
                 commitInputEdit(id, edit, surface, false);
             }
         });
@@ -422,7 +427,8 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     }
 
     /** Finalizes IME composition, clamps to {@code maxLength} graphemes, emits {@code textChange} if changed. */
-    private String commitInputEdit(int id, EditText edit, FrameHost surface, boolean forceEndComposition) {
+    private String commitInputEdit(int id, NveEditText edit, FrameHost surface, boolean forceEndComposition) {
+        edit.clearPendingCommit();
         final Editable e = edit.getText();
         if (e == null) return "";
         final NveViewNode n = nodes.get(id);

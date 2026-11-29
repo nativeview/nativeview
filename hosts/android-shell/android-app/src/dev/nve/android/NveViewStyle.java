@@ -7,7 +7,6 @@ import android.os.Build;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
-import android.text.SpanWatcher;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -481,60 +480,6 @@ final class NveViewStyle {
             final int end = GraphemeLengthFilter.advanceGraphemes(e, 0, e.length(), maxGraphemes);
             if (end < e.length()) {
                 e.delete(end, e.length());
-            }
-        }
-    }
-
-    /**
-     * Attaches a {@link SpanWatcher} via {@link Editable.Factory} (and on the current buffer)
-     * that invokes {@code onComposingFinished} when {@link BaseInputConnection#finishComposingText()}
-     * strips the last {@link Spanned#SPAN_COMPOSING} span without firing {@code afterTextChanged}.
-     */
-    static void installComposingFinishWatcher(EditText edit, Runnable onComposingFinished) {
-        final ComposingFinishWatcher watcher = new ComposingFinishWatcher(onComposingFinished);
-        edit.setEditableFactory(new Editable.Factory() {
-            @Override
-            public Editable newEditable(CharSequence source) {
-                final Editable ed = super.newEditable(source);
-                watcher.reset(ed);
-                ed.setSpan(watcher, 0, ed.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
-                return ed;
-            }
-        });
-        final Editable current = edit.getText();
-        if (current != null) {
-            watcher.reset(current);
-            current.setSpan(watcher, 0, current.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
-        }
-    }
-
-    private static final class ComposingFinishWatcher implements SpanWatcher {
-        private final Runnable onComposingFinished;
-        private boolean hadComposing;
-
-        ComposingFinishWatcher(Runnable onComposingFinished) {
-            this.onComposingFinished = onComposingFinished;
-        }
-
-        void reset(Spannable text) {
-            hadComposing = BaseInputConnection.getComposingSpanStart(text) >= 0;
-        }
-
-        @Override
-        public void onSpanAdded(Spannable text, Object what, int start, int end) {
-            if ((text.getSpanFlags(what) & Spanned.SPAN_COMPOSING) != 0) hadComposing = true;
-        }
-
-        @Override
-        public void onSpanChanged(Spannable text, Object what, int ostart, int oend, int nstart, int nend) {
-            if ((text.getSpanFlags(what) & Spanned.SPAN_COMPOSING) != 0) hadComposing = true;
-        }
-
-        @Override
-        public void onSpanRemoved(Spannable text, Object what, int start, int end) {
-            if (hadComposing && BaseInputConnection.getComposingSpanStart(text) < 0) {
-                hadComposing = false;
-                onComposingFinished.run();
             }
         }
     }
