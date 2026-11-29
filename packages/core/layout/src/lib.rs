@@ -35,14 +35,17 @@ pub use paragraph_measure::{
     run_text_slice, sanitize_run_font_size, single_run_text_style,
 };
 pub use scene::{
-    CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx,
-    ClipScrollNode, ItemCount, ItemPaintPhase, LaidOutScene, OverlayState, ResolvedOverlay,
-    SCOPE_HAS_BACKDROP_SCRIM, SCOPE_HAS_SCROLL, SCOPE_IS_MODAL, SCOPE_IS_STICKY,
-    SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeIdx, ScopeKind, ScrollOffsets,
-    StackingBucket, StackingItem, StackingPlan, StackingScope, StackingStyleSource, TopLayerScope,
-    ZOrder, bucket_for_sc_z, classify_node_sc_with_parent_display, compute_scroll_content_size,
-    is_overlay_closed, is_subtree_closed_overlay, layout_snapshot_of, length_to_dim,
-    paragraph_content_insets, resolve_node_sc_state, visual_snapshot_of,
+    ActiveScrollAxis, ActiveScrollEntry, AxisPhase, CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY,
+    CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx, ClipScrollNode, ItemCount, ItemPaintPhase,
+    LaidOutScene, OverlayState, ResolvedOverlay, SCOPE_HAS_BACKDROP_SCRIM, SCOPE_HAS_SCROLL,
+    SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeIdx,
+    ScopeKind, ScrollChainOutcome, ScrollInputKind, ScrollOffsets, ScrollPhysicsPool,
+    ScrollPhysicsProfile, ScrollTouchPhase, StackingBucket, StackingItem, StackingPlan,
+    StackingScope, StackingStyleSource, TopLayerScope, ZOrder, bucket_for_sc_z,
+    classify_node_sc_with_parent_display, compute_scroll_content_size, is_overlay_closed,
+    is_subtree_closed_overlay, layout_snapshot_of, length_to_dim, normalize_shift_wheel,
+    paragraph_content_insets, resolve_node_sc_state, rubber_band_forward, rubber_band_inverse,
+    scroll_axes_allow, visual_snapshot_of,
 };
 pub use taffy_store::TaffyStoreLayout;
 

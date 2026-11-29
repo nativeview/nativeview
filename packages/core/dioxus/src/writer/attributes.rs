@@ -226,6 +226,7 @@ impl StoreMutationTx<'_, '_> {
     pub(crate) fn apply_str_attr(&mut self, node: NodeId, name: &str, value: &str) {
         if self.apply_identity_attr(node, name, Some(value))
             || self.apply_drag_str_attr(node, name, value)
+            || self.apply_scroll_str_attr(node, name, value)
         {
             return;
         }
@@ -429,7 +430,10 @@ impl StoreMutationTx<'_, '_> {
             }
             return;
         }
-        if self.apply_identity_attr(node, name, None) || self.clear_drag_attr(node, name) {
+        if self.apply_identity_attr(node, name, None)
+            || self.clear_drag_attr(node, name)
+            || self.clear_scroll_attr(node, name)
+        {
             return;
         }
         match name {

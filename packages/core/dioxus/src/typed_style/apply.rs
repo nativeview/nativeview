@@ -9,7 +9,7 @@ use nve_tables::layout_ext::LayoutDirection;
 use nve_tables::media::ResponsiveRule;
 use nve_tables::tables::{
     BackgroundFillRes, BoxShadows, Direction, GridItem, GridLayout, GridTracks, Image, Interaction,
-    Layout, Responsive, ResponsiveRules, StateRules, Transform, Typography, Visual,
+    Layout, Responsive, ResponsiveRules, Scroll, StateRules, Transform, Typography, Visual,
 };
 
 use super::merge::{
@@ -310,6 +310,23 @@ impl TypedStyle {
                 }
                 let _ = gi;
             }
+        }
+
+        if self.overscroll_behavior_x.is_some()
+            || self.overscroll_behavior_y.is_some()
+            || self.overflow_anchor.is_some()
+        {
+            let mut sc = tx.edit::<Scroll>(node);
+            if let Some(ox) = self.overscroll_behavior_x {
+                sc = sc.overscroll_behavior_x(ox);
+            }
+            if let Some(oy) = self.overscroll_behavior_y {
+                sc = sc.overscroll_behavior_y(oy);
+            }
+            if let Some(oa) = self.overflow_anchor {
+                sc = sc.overflow_anchor(oa);
+            }
+            let _ = sc;
         }
 
         if let Some(fit) = self.object_fit {

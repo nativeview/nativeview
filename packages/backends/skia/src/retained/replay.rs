@@ -349,6 +349,8 @@ fn replay_scope_tree<S: ReplaySink>(
                         sc.scroll_raw_y,
                         sc.content_w,
                         sc.content_h,
+                        sc.overscroll_x,
+                        sc.overscroll_y,
                         |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
                     );
                 }
@@ -476,6 +478,8 @@ fn enter_scope<S: ReplaySink>(
                 sc.scroll_raw_y,
                 sc.content_w,
                 sc.content_h,
+                sc.overscroll_x,
+                sc.overscroll_y,
                 |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
             );
         }

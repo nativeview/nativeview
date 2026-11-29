@@ -6,7 +6,7 @@ use nve_backend_skia::gpu::GpuFramePresenter;
 use nve_engine::Viewport;
 use nve_interop::{WindowCommand, WindowError, WindowRect};
 use winit::dpi::{LogicalPosition, LogicalSize};
-use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{WindowId, WindowLevel};
 
@@ -519,31 +519,8 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     sw.modifiers = new_mods.state();
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let mut reschedule = false;
-                {
-                    let Some(sw) = self.windows.get_mut(&window_id) else { return };
-                    let scale = sw.session.viewport().scale_factor.max(0.001);
-                    let (dx, dy) = match delta {
-                        MouseScrollDelta::LineDelta(lx, ly) => (-lx * 40.0, -ly * 40.0),
-                        MouseScrollDelta::PixelDelta(pos) => (-(pos.x as f32) / scale, -(pos.y as f32) / scale),
-                    };
-                    let (x, y) = sw.session.cursor_logical();
-                    match sw.session.handle_scroll_logical(x, y, dx, dy) {
-                        Ok(true) => {
-                            let (_, exhausted) = Self::pump_window_async(sw, false);
-                            reschedule = exhausted;
-                            sw.sync_ime_state();
-                            sw.sync_a11y_state(false);
-                            sw.window.request_redraw();
-                        }
-                        Ok(false) => {}
-                        Err(err) => eprintln!("[nve-skia-shell] scroll dispatch error: {err}"),
-                    }
-                }
-                if reschedule {
-                    self.host_services.request_frame_wake();
-                }
+            WindowEvent::MouseWheel { delta, phase, .. } => {
+                self.handle_mouse_wheel(window_id, delta, phase);
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let mut reschedule = false;

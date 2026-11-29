@@ -173,7 +173,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             let Some(pid) = ancestor else {
                 break;
             };
-            let (sx, sy) = self.scroll.visual_shift(store, pid);
+            let (sx, sy) = self.compositor_scroll_shift(store, pid);
             x0 -= sx;
             x1 -= sx;
             y0 -= sy;

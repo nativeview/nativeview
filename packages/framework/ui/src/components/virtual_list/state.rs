@@ -177,6 +177,18 @@ impl VirtualListState {
         clamped
     }
 
+    /// Adjusts `scroll_offset` by `added_height` after prepending or resizing rows above the
+    /// viewport, keeping visible content pinned when `scroll_offset > 0.0` while leaving
+    /// top-pinned (`scroll_offset == 0.0`) views at the top.
+    pub fn adjust_for_prepend(&mut self, added_height: i64) -> f64 {
+        if self.scroll_offset > 0.0 && added_height != 0 {
+            let target = (self.scroll_offset + (added_height as f64)).max(0.0);
+            self.set_scroll_offset(target)
+        } else {
+            self.set_scroll_offset(self.scroll_offset)
+        }
+    }
+
     /// Computes the O(viewport) visible slice with exact `u64` top/rendered/bottom spacer accounting.
     #[inline]
     pub fn slice(&self) -> VirtualSlice {

@@ -10,6 +10,7 @@ mod identity_attrs;
 mod listeners;
 mod mutations;
 pub(crate) mod node_slot_table;
+mod scroll_attrs;
 mod standalone_style;
 #[cfg(test)]
 mod style_tests;

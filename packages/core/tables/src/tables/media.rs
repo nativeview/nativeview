@@ -25,6 +25,53 @@ pub enum Scrollbars {
     Never = 2,
 }
 
+/// CSS `overscroll-behavior` per-axis chaining and boundary bounce control.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum OverscrollBehavior {
+    #[default]
+    Auto = 0,
+    Contain = 1,
+    None = 2,
+}
+
+impl OverscrollBehavior {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let s = raw.trim();
+        if s.eq_ignore_ascii_case("auto") {
+            Some(Self::Auto)
+        } else if s.eq_ignore_ascii_case("contain") {
+            Some(Self::Contain)
+        } else if s.eq_ignore_ascii_case("none") {
+            Some(Self::None)
+        } else {
+            None
+        }
+    }
+}
+
+/// CSS `overflow-anchor` scroll-anchoring opt-out.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum OverflowAnchor {
+    #[default]
+    Auto = 0,
+    None = 1,
+}
+
+impl OverflowAnchor {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let s = raw.trim();
+        if s.eq_ignore_ascii_case("auto") {
+            Some(Self::Auto)
+        } else if s.eq_ignore_ascii_case("none") {
+            Some(Self::None)
+        } else {
+            None
+        }
+    }
+}
+
 /// Scroll container configuration and virtualization hints.
 /// Presence replaces `ComponentKind::ScrollView`.
 #[derive(NveTable)]
@@ -39,6 +86,12 @@ pub struct Scroll {
     pub axes: ScrollAxes,
     #[effect(paint)]
     pub scrollbars: Scrollbars,
+    #[effect(paint)]
+    pub overscroll_behavior_x: OverscrollBehavior,
+    #[effect(paint)]
+    pub overscroll_behavior_y: OverscrollBehavior,
+    #[effect(paint)]
+    pub overflow_anchor: OverflowAnchor,
     #[effect(composite)]
     pub paging: bool,
     #[effect(composite)]
@@ -63,6 +116,8 @@ pub struct Scroll {
     #[effect(composite)]
     pub requested_scroll_seq: u32,
 }
+
+const _: () = assert!(Scroll::DESC.defaults.len() == 11);
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]

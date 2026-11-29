@@ -85,7 +85,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 });
             if has_offset || is_scroll {
                 scroller = anc;
-                scroll = self.scroll.get(raw);
+                scroll = self.compositor_scroll_offset(raw);
                 break;
             }
             cur = Self::box_parent(store, anc);
@@ -408,7 +408,7 @@ impl<
                 return None;
             }
             let (sx, sy) = if cs.has_scroll() {
-                self.scene.scroll.visual_shift(self.store, cs.owner)
+                self.scene.compositor_scroll_shift(self.store, cs.owner)
             } else {
                 (0.0, 0.0)
             };

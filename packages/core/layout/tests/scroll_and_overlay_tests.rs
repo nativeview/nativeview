@@ -180,7 +180,7 @@ fn scroll_seq_handles_wrap_reset_single_axis_and_recycled_generation() {
         tx.edit::<Layout>(sc)
             .width(Length::points(100.0))
             .height(Length::points(100.0));
-        tx.edit::<Scroll>(sc);
+        tx.edit::<Scroll>(sc).axes(nve_tables::tables::ScrollAxes::Both);
         tx.edit::<Layout>(child)
             .flex_shrink(0.0)
             .width(Length::points(400.0))

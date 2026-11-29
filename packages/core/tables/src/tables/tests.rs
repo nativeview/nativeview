@@ -44,6 +44,27 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
         Visual::DESC.word_effects[vis_field.word as usize],
         nve_abi::table::effect::PAINT
     );
+    // Scroll overscroll_behavior_{x,y} and overflow_anchor must pack into Word 2 (PAINT, 0 extra words).
+    assert_eq!(Scroll::DESC.defaults.len(), 11);
+    let sb_word = Scroll::DESC
+        .fields
+        .iter()
+        .find(|f| f.name == "scrollbars")
+        .unwrap()
+        .word;
+    for name in [
+        "overscroll_behavior_x",
+        "overscroll_behavior_y",
+        "overflow_anchor",
+    ] {
+        let f = Scroll::DESC.fields.iter().find(|f| f.name == name).unwrap();
+        assert_eq!(f.word, sb_word, "{name} must share Word 2 with scrollbars");
+        assert_eq!(f.effects, nve_abi::table::effect::PAINT);
+        assert_eq!(
+            Scroll::DESC.word_effects[f.word as usize],
+            nve_abi::table::effect::PAINT
+        );
+    }
 }
 
 #[test]
@@ -120,6 +141,9 @@ fn core_tables_roundtrip_through_nve2_wire() {
         .target(LinkTarget::Blank);
     tx.edit::<Scroll>(n)
         .axes(ScrollAxes::Vertical)
+        .overscroll_behavior_x(OverscrollBehavior::Contain)
+        .overscroll_behavior_y(OverscrollBehavior::None)
+        .overflow_anchor(OverflowAnchor::None)
         .virtual_total_height(Some(4000.0));
     tx.edit::<Image>(n)
         .src(Some(ImageSrc::Url("https://cdn.example.com/a.png".into())))
@@ -248,6 +272,12 @@ fn core_tables_roundtrip_through_nve2_wire() {
         img_src.to_owned(),
         ImageSrc::Url("https://cdn.example.com/a.png".into())
     );
+
+    let sc = dst.try_row::<Scroll>(n).unwrap();
+    assert_eq!(sc.axes(), ScrollAxes::Vertical);
+    assert_eq!(sc.overscroll_behavior_x(), OverscrollBehavior::Contain);
+    assert_eq!(sc.overscroll_behavior_y(), OverscrollBehavior::None);
+    assert_eq!(sc.overflow_anchor(), OverflowAnchor::None);
 
     let ti = dst.try_row::<TextInput>(n).unwrap();
     assert_eq!(ti.value(), "abc");

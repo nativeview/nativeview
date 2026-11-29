@@ -5,7 +5,8 @@ use nve_abi::num::{write_i64, write_u64};
 use nve_abi::ColorRgba;
 use nve_tables::tables::{
     is_translucent_opacity, BackgroundFillRes, BoxShadows, FontStyle, Image, Interaction,
-    Isolation, Overflow, OverflowWrap, PointerEvents, Scroll, ScrollAxes, Scrollbars, TextAlign,
+    Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior, PointerEvents, Scroll,
+    ScrollAxes, Scrollbars, TextAlign,
     TextContent, TextDecoration, Transform, Typography, UserSelect, Visibility, Visual, WhiteSpace,
     WordBreak,
 };
@@ -80,6 +81,19 @@ pub(super) fn write_visual_and_typography_css(
         }
         if sc.scrollbars() == Scrollbars::Never {
             out.push_str("scrollbar-width:none;");
+        }
+        match sc.overscroll_behavior_x() {
+            OverscrollBehavior::Auto => {}
+            OverscrollBehavior::Contain => out.push_str("overscroll-behavior-x:contain;"),
+            OverscrollBehavior::None => out.push_str("overscroll-behavior-x:none;"),
+        }
+        match sc.overscroll_behavior_y() {
+            OverscrollBehavior::Auto => {}
+            OverscrollBehavior::Contain => out.push_str("overscroll-behavior-y:contain;"),
+            OverscrollBehavior::None => out.push_str("overscroll-behavior-y:none;"),
+        }
+        if sc.overflow_anchor() == OverflowAnchor::None {
+            out.push_str("overflow-anchor:none;");
         }
     }
 

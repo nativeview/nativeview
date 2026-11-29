@@ -5,8 +5,8 @@ use nve_store::{GridLine, Length, NodeId, Rgba, Transaction};
 use nve_tables::interaction::CursorKind;
 use nve_tables::tables::{
     AlignItems, AlignSelf, Direction, Display, FlexWrap, GridItem, GridLayout, Image, ImageFit,
-    Interaction, JustifyContent, Layout, Overflow, PointerCaptureMode, Position, Responsive,
-    Transform, Typography, Visual,
+    Interaction, JustifyContent, Layout, Overflow, OverflowAnchor, OverscrollBehavior,
+    PointerCaptureMode, Position, Responsive, Scroll, Transform, Typography, Visual,
 };
 
 use super::merge::{
@@ -35,6 +35,31 @@ impl TypedStyle {
         self.clear_visual_diff(next, tx, node);
         self.clear_typography_diff(next, tx, node);
 
+        if (self.overscroll_behavior_x.is_some()
+            || self.overscroll_behavior_y.is_some()
+            || self.overflow_anchor.is_some())
+            && tx.store().has::<Scroll>(node)
+        {
+            let drop_ox = self.overscroll_behavior_x.is_some()
+                && next.is_none_or(|n| n.overscroll_behavior_x.is_none());
+            let drop_oy = self.overscroll_behavior_y.is_some()
+                && next.is_none_or(|n| n.overscroll_behavior_y.is_none());
+            let drop_oa = self.overflow_anchor.is_some()
+                && next.is_none_or(|n| n.overflow_anchor.is_none());
+            if drop_ox || drop_oy || drop_oa {
+                let mut sc = tx.edit::<Scroll>(node);
+                if drop_ox {
+                    sc = sc.overscroll_behavior_x(OverscrollBehavior::Auto);
+                }
+                if drop_oy {
+                    sc = sc.overscroll_behavior_y(OverscrollBehavior::Auto);
+                }
+                if drop_oa {
+                    sc = sc.overflow_anchor(OverflowAnchor::Auto);
+                }
+                let _ = sc;
+            }
+        }
         if self.object_fit.is_some()
             && next.is_none_or(|n| n.object_fit.is_none())
             && tx.store().has::<Image>(node)

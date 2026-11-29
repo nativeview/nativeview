@@ -24,8 +24,9 @@ use nve_tables::layout_ext::LayoutExt;
 use nve_tables::media::MediaQuery;
 use nve_tables::paint::BackgroundFill;
 use nve_tables::tables::{
-    BoxShadow, FlexWrap, FontStyle, ImageFit, Overflow, OverflowWrap, PointerCaptureMode,
-    PointerEvents, TextAlign, TextDecoration, UserSelect, WhiteSpace,
+    BoxShadow, FlexWrap, FontStyle, ImageFit, Overflow, OverflowAnchor, OverflowWrap,
+    OverscrollBehavior, PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, UserSelect,
+    WhiteSpace,
 };
 use nve_tables::transform::Transform2D;
 use nve_tables::{LayoutSnapshot, VisualSnapshot};
@@ -88,6 +89,9 @@ pub struct TypedStyle {
     /// `Some(empty)` explicitly clears shadows; `None` leaves them untouched.
     pub box_shadows: Option<std::sync::Arc<[BoxShadow]>>,
     pub(crate) overflow: Option<(Overflow, Overflow)>,
+    pub overscroll_behavior_x: Option<OverscrollBehavior>,
+    pub overscroll_behavior_y: Option<OverscrollBehavior>,
+    pub overflow_anchor: Option<OverflowAnchor>,
     pub object_fit: Option<ImageFit>,
     pub(crate) layout_ext: Option<Box<LayoutExt>>,
     pub transform: Option<Transform2D>,
@@ -133,6 +137,9 @@ impl TypedStyle {
             user_select: None,
             box_shadows: None,
             overflow: None,
+            overscroll_behavior_x: None,
+            overscroll_behavior_y: None,
+            overflow_anchor: None,
             object_fit: None,
             layout_ext: None,
             transform: None,

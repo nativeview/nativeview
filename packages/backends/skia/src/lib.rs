@@ -21,6 +21,7 @@ mod interaction;
 pub mod raster;
 pub mod retained;
 mod scroll;
+mod scroll_physics;
 pub mod slab_lru;
 pub mod table_system;
 pub mod text;

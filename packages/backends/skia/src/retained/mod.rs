@@ -479,12 +479,18 @@ impl CompositorScene {
         if scroll_idx.is_none() {
             return false;
         }
-        let (shift_x, shift_y) = env.layout_tree.scene().visual_scroll_shift(env.store, scroll_id);
+        let (shift_x, shift_y) = env
+            .layout_tree
+            .scene()
+            .compositor_scroll_shift(env.store, scroll_id);
+        let (overscroll_x, overscroll_y) = env.layout_tree.scene().scroll_overscroll(scroll_id);
         let sc = &mut self.props.scrolls[scroll_idx.index()];
         sc.scroll_raw_x = clamped_x;
         sc.scroll_raw_y = clamped_y;
         sc.scroll_shift_x = shift_x;
         sc.scroll_shift_y = shift_y;
+        sc.overscroll_x = overscroll_x;
+        sc.overscroll_y = overscroll_y;
 
         for i in 0..self.props.sticky_chunks.len() {
             let (sid, scidx) = self.props.sticky_chunks[i];

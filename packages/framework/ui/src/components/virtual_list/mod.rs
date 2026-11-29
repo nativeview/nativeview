@@ -48,6 +48,7 @@ struct GeometrySyncState {
     last_viewport: f64,
     last_overscan: usize,
     last_prop_seq: u32,
+    last_prepend_token: u64,
 }
 
 /// High-performance virtualized scroll list rendering only the visible slice plus overscan,
@@ -66,6 +67,10 @@ pub fn VirtualList(
     #[props(default)] initial_selected: Option<usize>,
     #[props(default)] scroll_to_offset: Option<f32>,
     #[props(default)] scroll_seq: u32,
+    /// Optional one-shot Layer-2 prepend/above-fold height compensation `(token, delta_px)`.
+    /// When `token != 0` changes and `scroll_offset > 0.0`, shifts `scroll_offset`,
+    /// `requested_scroll_y`, and `requested_scroll_seq` atomically in the same render commit.
+    #[props(default)] prepend_anchor: Option<(u64, i64)>,
     #[props(default)] on_select: Option<EventHandler<usize>>,
     #[props(default)] test_id: Option<String>,
     #[props(default)] accessibility_label: Option<String>,
@@ -103,6 +108,7 @@ pub fn VirtualList(
             last_viewport: sanitized_vp,
             last_overscan: overscan,
             last_prop_seq: scroll_seq,
+            last_prepend_token: prepend_anchor.map_or(0, |(tok, _)| tok),
         })
     });
 
@@ -128,8 +134,14 @@ pub fn VirtualList(
                 sync.last_prop_seq = 0;
             }
             let prop_jump = scroll_seq != 0 && scroll_seq != sync.last_prop_seq;
+            if prepend_anchor.is_none_or(|(tok, _)| tok == 0) && sync.last_prepend_token != 0 {
+                sync.last_prepend_token = 0;
+            }
+            let prepend_shift = prepend_anchor.and_then(|(tok, delta_px)| {
+                (tok != 0 && tok != sync.last_prepend_token).then_some((tok, delta_px))
+            });
 
-            if geom_changed || prop_jump {
+            if geom_changed || prop_jump || prepend_shift.is_some() {
                 sync.last_revision = cur_rev;
                 sync.last_len = cur_len;
                 sync.last_viewport = sanitized_vp;
@@ -140,8 +152,19 @@ pub fn VirtualList(
                 let mut next_req_seq = cur_vs.requested_scroll_seq;
                 if prop_jump {
                     sync.last_prop_seq = scroll_seq;
+                    if let Some((tok, _)) = prepend_shift {
+                        sync.last_prepend_token = tok;
+                    }
                     if let Some(target) = scroll_to_offset {
                         next_scroll = clamp_scroll(f64::from(target), total_h, sanitized_vp);
+                        next_req_y = Some(next_scroll as f32);
+                        next_req_seq = next_nonzero_seq(cur_vs.requested_scroll_seq);
+                    }
+                } else if let Some((tok, delta_px)) = prepend_shift {
+                    sync.last_prepend_token = tok;
+                    if cur_vs.scroll_offset > 0.0 && delta_px != 0 {
+                        let target = (cur_vs.scroll_offset + (delta_px as f64)).max(0.0);
+                        next_scroll = clamp_scroll(target, total_h, sanitized_vp);
                         next_req_y = Some(next_scroll as f32);
                         next_req_seq = next_nonzero_seq(cur_vs.requested_scroll_seq);
                     }
@@ -250,7 +273,10 @@ pub fn VirtualList(
             opacity: 1.0,
             box_shadow: None,
         })
-        .merge_opt(nve_style.as_ref());
+        .merge_opt(nve_style.as_ref())
+        // Layer 2 (`prepend_anchor` / spacer math) is the single scroll-anchoring authority;
+        // disable browser/Layer-1 CSS scroll anchoring to prevent double-compensation.
+        .overflow_anchor(OverflowAnchor::None);
 
     let top_style = TypedStyle::new()
         .width_pct(100.0)

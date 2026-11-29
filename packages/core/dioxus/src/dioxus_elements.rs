@@ -347,6 +347,10 @@ pub mod elements {
         requested_scroll_x => "requestedScrollX",
         requested_scroll_y => "requestedScrollY",
         requested_scroll_seq => "requestedScrollSeq",
+        overscroll_behavior => "overscrollBehavior",
+        overscroll_behavior_x => "overscrollBehaviorX",
+        overscroll_behavior_y => "overscrollBehaviorY",
+        overflow_anchor => "overflowAnchor",
     });
     define_element!(image, "image", {
         src => "src",

@@ -38,8 +38,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     ) -> (f32, f32) {
         let (clamped_x, clamped_y, changed) =
             if let Some((vw, vh, cw, ch)) = self.scene.cached_scroll_bounds(node_id) {
-                let max_x = (cw - vw).max(0.0);
-                let max_y = (ch - vh).max(0.0);
+                let (allow_x, allow_y) = nve_layout::scroll_axes_allow(store, node_id);
+                let max_x = if allow_x { (cw - vw).max(0.0) } else { 0.0 };
+                let max_y = if allow_y { (ch - vh).max(0.0) } else { 0.0 };
                 let cx = if x.is_finite() { x.clamp(0.0, max_x) } else { 0.0 };
                 let cy = if y.is_finite() { y.clamp(0.0, max_y) } else { 0.0 };
                 let prev = self.layout_tree.scene().scroll_offset(node_id);
@@ -255,6 +256,11 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     #[inline]
     pub fn visual_scroll_shift(&self, store: &NodeStore, id: NodeId) -> (f32, f32) {
         self.layout_tree.scene().visual_scroll_shift(store, id)
+    }
+
+    #[inline]
+    pub fn compositor_scroll_shift(&self, store: &NodeStore, id: NodeId) -> (f32, f32) {
+        self.layout_tree.scene().compositor_scroll_shift(store, id)
     }
 
     #[inline]

@@ -295,7 +295,9 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 }
             }
             let (sx, sy) = if cs.has_scroll() {
-                self.layout_tree.scene().visual_scroll_shift(self.store, cs.owner)
+                self.layout_tree
+                    .scene()
+                    .compositor_scroll_shift(self.store, cs.owner)
             } else {
                 (0.0, 0.0)
             };
@@ -408,7 +410,8 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
             && let Some((cw, ch)) = compute_scroll_content_size(self.store, self.layout_tree, id)
         {
             let (sx, sy) = self.layout_tree.scene().scroll_offset(id);
-            for_each_scrollbar_thumb(world_rect, sx, sy, cw, ch, |r, rad, col| {
+            let (ox, oy) = self.layout_tree.scene().scroll_overscroll(id);
+            for_each_scrollbar_thumb(world_rect, sx, sy, cw, ch, ox, oy, |r, rad, col| {
                 self.ops.push(PaintOp::FillRoundedRect {
                     rect: r,
                     radius: rad,

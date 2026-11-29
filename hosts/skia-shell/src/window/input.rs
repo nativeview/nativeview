@@ -251,10 +251,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
     }
 
-    /// Scrolls the `ScrollView` under logical `(x, y)` by `(delta_x, delta_y)` (positive `delta_y`
-    /// scrolls down), clamps to content bounds, dispatches `ScrollEvent::Scroll` into the app,
-    /// and re-renders / re-rasterizes when either the app handled the event or the scroll offset
-    /// changed.
+    /// Scrolls the `ScrollView` chain under logical `(x, y)` deterministically by `(delta_x, delta_y)`
+    /// (positive `delta_y` scrolls down), enforcing `Scroll::axes` + `overscroll-behavior`,
+    /// dispatching `ScrollEvent::Scroll` into the app, and re-rendering / re-rasterizing.
     pub fn handle_scroll_logical(
         &mut self,
         x: f32,
@@ -262,41 +261,12 @@ impl<A: DesktopApp> DesktopSession<A> {
         delta_x: f32,
         delta_y: f32,
     ) -> Result<bool, DesktopHostError> {
-        self.cursor_logical = (x, y);
-        let Some(scroll_node_id) = self
-            .replica
-            .backend()
-            .hit_test_scroll_container(self.replica.store(), x, y)
-        else {
-            return Ok(false);
-        };
-        let prev = self.replica.backend().scroll_offset(scroll_node_id);
-        let (store, backend) = self.replica.store_and_backend_mut();
-        let (new_x, new_y) = backend.apply_scroll_delta(store, scroll_node_id, delta_x, delta_y);
-        let offset_changed = (prev.0 - new_x).abs() > 1e-4 || (prev.1 - new_y).abs() > 1e-4;
-        let (content_width, content_height) = backend
-            .scroll_content_size(store, scroll_node_id)
-            .unwrap_or((self.viewport.width, self.viewport.height));
-        if offset_changed {
-            self.mark_a11y_dirty(scroll_node_id);
-        }
-
-        let mut batch = EventBatchBuf::with_capacity(1, 0);
-        batch.push_scroll(
-            self.surface_id,
-            scroll_node_id,
-            TimestampUs(now_us()),
-            new_x,
-            new_y,
-            content_width,
-            content_height,
-        );
-        let handled = self.app.dispatch_events(batch.as_validated());
-        if handled {
-            self.render_and_rasterize()?;
-        } else if offset_changed {
-            self.rasterize_current();
-        }
-        Ok(handled || offset_changed)
+        self.handle_scroll_input_logical(
+            x,
+            y,
+            delta_x,
+            delta_y,
+            nve_layout::ScrollInputKind::Instant,
+        )
     }
 }

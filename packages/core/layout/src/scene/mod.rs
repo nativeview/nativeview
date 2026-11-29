@@ -12,6 +12,10 @@ mod interaction;
 mod overlay_geometry;
 mod overlay_scene;
 mod scroll;
+mod scroll_anchor;
+mod scroll_chain;
+mod scroll_physics;
+mod scroll_physics_pool;
 mod snapshot;
 pub mod stacking;
 mod stacking_build;
@@ -34,7 +38,14 @@ pub use hit_test_helpers::paragraph_content_insets;
 pub use overlay_scene::{
     OverlayState, ResolvedOverlay, is_overlay_closed, is_subtree_closed_overlay,
 };
-pub use scroll::{ScrollOffsets, compute_scroll_content_size};
+pub use scroll::{
+    ScrollChainOutcome, ScrollOffsets, compute_scroll_content_size, scroll_axes_allow,
+};
+pub use scroll_physics::{
+    ActiveScrollAxis, AxisPhase, ScrollInputKind, ScrollPhysicsProfile, ScrollTouchPhase,
+    normalize_shift_wheel, rubber_band_forward, rubber_band_inverse,
+};
+pub use scroll_physics_pool::{ActiveScrollEntry, ScrollPhysicsPool};
 pub use snapshot::{layout_snapshot_of, length_to_dim, visual_snapshot_of};
 pub use stacking::{
     CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx,
@@ -245,12 +256,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// Runs the engine's self-gated layout pass for the store root at the current viewport.
     pub fn recompute_layout(&mut self, store: &NodeStore) -> bool {
+        self.capture_scroll_anchors(store);
         let ran = self.layout.compute_layout_with_interaction(
             store,
             NodeId::ROOT,
             self.viewport,
             Some(&self.interaction),
         );
+        if !ran {
+            self.scroll.captured_anchors.clear();
+        }
         self.last_layout_ran = ran;
         ran
     }

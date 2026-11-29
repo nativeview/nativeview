@@ -102,9 +102,12 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         let has_scroll_table = self.store.has::<Scroll>(id);
         let is_scrollable = has_scroll_table || style_src.is_scrollable(self.store, id);
         let scroll_idx = if is_scrollable {
-            let (scroll_shift_x, scroll_shift_y) =
-                self.layout_tree.scene().visual_scroll_shift(self.store, id);
+            let (scroll_shift_x, scroll_shift_y) = self
+                .layout_tree
+                .scene()
+                .compositor_scroll_shift(self.store, id);
             let (scroll_raw_x, scroll_raw_y) = self.layout_tree.scene().scroll_offset(id);
+            let (overscroll_x, overscroll_y) = self.layout_tree.scene().scroll_overscroll(id);
             let (content_w, content_h) = compute_scroll_content_size(self.store, self.layout_tree, id)
                 .unwrap_or((eff_w, eff_h));
             let idx = ScrollPropIdx(scrolls.len() as u32);
@@ -115,6 +118,8 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
                 scroll_raw_y,
                 content_w,
                 content_h,
+                overscroll_x,
+                overscroll_y,
             });
             idx
         } else {

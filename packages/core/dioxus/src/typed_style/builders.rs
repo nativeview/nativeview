@@ -10,8 +10,8 @@ use nve_tables::layout_ext::GridTrack;
 use nve_tables::media::MediaQuery;
 use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 use nve_tables::tables::{
-    BoxShadow, FontStyle, ImageFit, Overflow, OverflowWrap, PointerCaptureMode, PointerEvents,
-    TextAlign, TextDecoration, UserSelect, WhiteSpace,
+    BoxShadow, FontStyle, ImageFit, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
+    PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, UserSelect, WhiteSpace,
 };
 use nve_tables::StylePatchExt;
 
@@ -327,6 +327,31 @@ impl TypedStyle {
         let (x, _) = self.overflow.unwrap_or((Overflow::Visible, Overflow::Visible));
         self.overflow = Some((x, mode));
         self.overflow_axes |= OV_Y;
+        self
+    }
+
+    #[inline]
+    pub fn overscroll_behavior(mut self, mode: OverscrollBehavior) -> Self {
+        self.overscroll_behavior_x = Some(mode);
+        self.overscroll_behavior_y = Some(mode);
+        self
+    }
+
+    #[inline]
+    pub fn overscroll_behavior_x(mut self, mode: OverscrollBehavior) -> Self {
+        self.overscroll_behavior_x = Some(mode);
+        self
+    }
+
+    #[inline]
+    pub fn overscroll_behavior_y(mut self, mode: OverscrollBehavior) -> Self {
+        self.overscroll_behavior_y = Some(mode);
+        self
+    }
+
+    #[inline]
+    pub fn overflow_anchor(mut self, mode: OverflowAnchor) -> Self {
+        self.overflow_anchor = Some(mode);
         self
     }
 

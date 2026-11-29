@@ -146,7 +146,7 @@ impl TransformNode {
 /// Cold scroll geometry & offset state stored sparsely only for `Scroll` containers.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ScrollPropertyNode {
-    /// Visual scroll shift subtracted from descendants (accounts for `virtual_top_spacer`).
+    /// Compositor scroll shift subtracted from descendants (accounts for `virtual_top_spacer` + overscroll).
     pub scroll_shift_x: f32,
     pub scroll_shift_y: f32,
     /// Raw clamped scroll offset used to position overlay scrollbar thumbs.
@@ -155,6 +155,9 @@ pub struct ScrollPropertyNode {
     /// Cached content dimensions of the `Scroll` container (O(1) clamp & scrollbar thumbs).
     pub content_w: f32,
     pub content_h: f32,
+    /// Active rubber-band overscroll stretch (used for scrollbar thumb compression).
+    pub overscroll_x: f32,
+    pub overscroll_y: f32,
 }
 
 /// Overflow clipping property node (strictly `Copy` POD, 1:1 with [`ChunkIdx`]).
@@ -181,7 +184,7 @@ impl Default for EffectNode {
 }
 
 const _: () = assert!(std::mem::size_of::<TransformNode>() <= 64);
-const _: () = assert!(std::mem::size_of::<ScrollPropertyNode>() == 24);
+const _: () = assert!(std::mem::size_of::<ScrollPropertyNode>() == 32);
 const _: () = assert!(std::mem::size_of::<ClipNode>() <= 8);
 const _: () = assert!(std::mem::size_of::<EffectNode>() <= 8);
 

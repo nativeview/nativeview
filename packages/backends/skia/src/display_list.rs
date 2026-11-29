@@ -56,6 +56,8 @@ pub(crate) fn for_each_scrollbar_thumb(
     sy: f32,
     cw: f32,
     ch: f32,
+    overscroll_x: f32,
+    overscroll_y: f32,
     mut emit: impl FnMut(LayoutRect, f32, ColorRgba),
 ) {
     let has_v = ch > rect.height + 0.5;
@@ -73,11 +75,23 @@ pub(crate) fn for_each_scrollbar_thumb(
         && rect.width > SCROLLBAR_THICKNESS + SCROLLBAR_MARGIN * 2.0
     {
         let track_h = (rect.height - SCROLLBAR_MARGIN * 2.0 - corner_gap).max(1.0);
-        let thumb_h =
+        let base_h =
             ((rect.height / ch) * track_h).clamp(SCROLLBAR_MIN_THUMB.min(track_h), track_h);
-        let max_sy = (ch - rect.height).max(1.0);
-        let ratio_y = (sy / max_sy).clamp(0.0, 1.0);
-        let thumb_y = rect.y + SCROLLBAR_MARGIN + ratio_y * (track_h - thumb_h);
+        let (thumb_y, thumb_h) = if overscroll_y.abs() > 0.25 {
+            let min_h = (SCROLLBAR_THICKNESS * 2.0).min(base_h);
+            let h = (base_h * (rect.height / (rect.height + overscroll_y.abs() * 1.5)))
+                .clamp(min_h, base_h);
+            let y = if overscroll_y < 0.0 {
+                rect.y + SCROLLBAR_MARGIN
+            } else {
+                rect.y + SCROLLBAR_MARGIN + (track_h - h)
+            };
+            (y, h)
+        } else {
+            let max_sy = (ch - rect.height).max(1.0);
+            let ratio_y = (sy / max_sy).clamp(0.0, 1.0);
+            (rect.y + SCROLLBAR_MARGIN + ratio_y * (track_h - base_h), base_h)
+        };
         let thumb_x = rect.x + rect.width - SCROLLBAR_THICKNESS - SCROLLBAR_MARGIN;
         emit(
             LayoutRect {
@@ -95,11 +109,23 @@ pub(crate) fn for_each_scrollbar_thumb(
         && rect.height > SCROLLBAR_THICKNESS + SCROLLBAR_MARGIN * 2.0
     {
         let track_w = (rect.width - SCROLLBAR_MARGIN * 2.0 - corner_gap).max(1.0);
-        let thumb_w =
+        let base_w =
             ((rect.width / cw) * track_w).clamp(SCROLLBAR_MIN_THUMB.min(track_w), track_w);
-        let max_sx = (cw - rect.width).max(1.0);
-        let ratio_x = (sx / max_sx).clamp(0.0, 1.0);
-        let thumb_x = rect.x + SCROLLBAR_MARGIN + ratio_x * (track_w - thumb_w);
+        let (thumb_x, thumb_w) = if overscroll_x.abs() > 0.25 {
+            let min_w = (SCROLLBAR_THICKNESS * 2.0).min(base_w);
+            let w = (base_w * (rect.width / (rect.width + overscroll_x.abs() * 1.5)))
+                .clamp(min_w, base_w);
+            let x = if overscroll_x < 0.0 {
+                rect.x + SCROLLBAR_MARGIN
+            } else {
+                rect.x + SCROLLBAR_MARGIN + (track_w - w)
+            };
+            (x, w)
+        } else {
+            let max_sx = (cw - rect.width).max(1.0);
+            let ratio_x = (sx / max_sx).clamp(0.0, 1.0);
+            (rect.x + SCROLLBAR_MARGIN + ratio_x * (track_w - base_w), base_w)
+        };
         let thumb_y = rect.y + rect.height - SCROLLBAR_THICKNESS - SCROLLBAR_MARGIN;
         emit(
             LayoutRect {

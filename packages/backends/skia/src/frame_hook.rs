@@ -223,6 +223,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     #[inline]
     pub fn needs_next_frame(&self) -> bool {
         self.frame_hooks.needs_next_frame()
+            || self.has_active_scroll_physics()
             || self
                 .inspector
                 .as_deref()
@@ -232,6 +233,13 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     /// Applies the reduced-motion preference to every hook, incrementally updating the retained
     /// scene when values changed.
     pub fn set_reduced_motion(&mut self, store: &NodeStore, reduced: bool) {
+        if self
+            .layout_tree
+            .scene_mut()
+            .set_scroll_reduced_motion(reduced)
+        {
+            self.sync_scroll_physics_nodes(store, true);
+        }
         let mut composite_dirty = std::mem::take(&mut self.motion_scratch);
         let mut paint_dirty = std::mem::take(&mut self.motion_paint_scratch);
         composite_dirty.clear();

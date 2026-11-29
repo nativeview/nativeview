@@ -209,6 +209,38 @@ impl FenwickHeightTree {
         (idx, acc)
     }
 
+    /// Prepends `prepended` row heights (`< 1` clamped to `1`) in front of existing rows and
+    /// rebuilds the Binary Indexed Tree in strictly **O(N)** bottom-up time.
+    ///
+    /// Returns the exact total added height in logical pixels (`u64`) for Layer-2 prepend scroll
+    /// anchoring.
+    pub fn prepend(&mut self, prepended: &[u32]) -> u64 {
+        let k = prepended.len();
+        if k == 0 {
+            return 0;
+        }
+        let old_len = self.heights.len();
+        let new_len = old_len + k;
+        self.heights.resize(new_len, 1);
+        self.heights.copy_within(0..old_len, k);
+
+        let mut added = 0u64;
+        for (dst, &raw_h) in self.heights[..k].iter_mut().zip(prepended) {
+            let h = raw_h.max(1);
+            *dst = h;
+            added = added.saturating_add(u64::from(h));
+        }
+
+        self.bit.resize(new_len + 1, 0);
+        self.bit.fill(0);
+        let mut total = 0u64;
+        for idx in 0..new_len {
+            accumulate_bit_entry(&mut self.bit, &mut total, idx, self.heights[idx], new_len);
+        }
+        self.total = total;
+        added
+    }
+
     /// Bit-lifting **O(log N)** lower bound: returns the smallest row index `r` whose bottom edge
     /// strictly exceeds `offset_px`, or `len()` when `offset_px >= total_height()`.
     #[inline]

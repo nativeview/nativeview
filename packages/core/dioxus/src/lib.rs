@@ -59,9 +59,9 @@ pub use nve_abi::{
 };
 pub use nve_tables::tables::{
     Alignment, Display, DragAcceptMask, DragDrop, DragDropEvent, DropEffect, FlexWrap, FontStyle,
-    ImageFit, Overflow, OverflowWrap, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
-    PointerCaptureMode, PointerEvents, Side, TextAlign, TextDecoration, UserSelect, WhiteSpace,
-    WordBreak,
+    ImageFit, Overflow, OverflowAnchor, OverflowWrap, Overlay, OverlayFlags, OverlayLayer,
+    OverlayPlacement, OverscrollBehavior, PointerCaptureMode, PointerEvents, Side, TextAlign,
+    TextDecoration, UserSelect, WhiteSpace, WordBreak,
 };
 pub use nve_tables::{LayoutSnapshot, StylePatchExt, VisualSnapshot};
 pub use nve_store::{Length, RowPatch};
@@ -178,9 +178,9 @@ pub mod prelude {
     pub use nve_tables::media::{MediaQuery, ResponsiveRule};
     pub use nve_tables::tables::{
         AlignSelf, Alignment, Display, DragAcceptMask, DragDrop, DragDropEvent, DropEffect,
-        FlexWrap, FontStyle, ImageFit, Overflow, OverflowWrap, Overlay, OverlayFlags,
-        OverlayLayer, OverlayPlacement, PointerCaptureMode, PointerEvents, Side, TextAlign,
-        TextDecoration, UserSelect, WhiteSpace, WordBreak,
+        FlexWrap, FontStyle, ImageFit, Overflow, OverflowAnchor, OverflowWrap, Overlay,
+        OverlayFlags, OverlayLayer, OverlayPlacement, OverscrollBehavior, PointerCaptureMode,
+        PointerEvents, Side, TextAlign, TextDecoration, UserSelect, WhiteSpace, WordBreak,
     };
     pub use nve_tables::StylePatchExt;
     pub use nve_store::{Length, RowPatch};

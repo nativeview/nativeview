@@ -321,6 +321,65 @@ impl RowHeights {
         }
     }
 
+    /// Prepends `prepended` row heights (`< 1` clamped to `1`) in front of existing rows and
+    /// returns the exact added height in logical pixels (`u64`).
+    ///
+    /// Keeps `Uniform` tables in **O(K) / 0-alloc** mode whenever all prepended heights match the
+    /// uniform row height; otherwise promotes losslessly once to `Variable` (`FenwickHeightTree`).
+    pub fn prepend(&mut self, prepended: &[u32]) -> u64 {
+        let k = prepended.len();
+        if k == 0 {
+            return 0;
+        }
+        match &mut self.0 {
+            RowHeightsInner::Uniform { count, row_height } => {
+                let base_h = *row_height;
+                if prepended.iter().all(|&h| h.max(1) == base_h) {
+                    *count += k;
+                    return (k as u64).saturating_mul(u64::from(base_h));
+                }
+                let old_count = *count;
+                let mut added = 0u64;
+                let tree = FenwickHeightTree::from_fn(old_count + k, |i| {
+                    if i < k {
+                        let h = prepended[i].max(1);
+                        added = added.saturating_add(u64::from(h));
+                        h
+                    } else {
+                        base_h
+                    }
+                });
+                self.0 = RowHeightsInner::Variable {
+                    tree: Arc::new(tree),
+                    revision: next_variable_revision_id(),
+                };
+                added
+            }
+            RowHeightsInner::Variable { tree, revision } => {
+                let added = Arc::make_mut(tree).prepend(prepended);
+                *revision = next_variable_revision_id();
+                added
+            }
+        }
+    }
+
+    /// Updates row `index`'s height and returns the signed scroll-anchor compensation delta (`i64`)
+    /// needed to keep content starting at `first_visible` visually stationary (`new_h - old_h`
+    /// when `index < first_visible`, `0` otherwise).
+    pub fn set_height_anchored(&mut self, index: usize, height: u32, first_visible: usize) -> i64 {
+        let old_h = self.row_height(index);
+        if old_h == 0 {
+            return 0;
+        }
+        let clamped = height.max(1);
+        self.set_row_height(index, clamped);
+        if index < first_visible {
+            i64::from(clamped) - i64::from(old_h)
+        } else {
+            0
+        }
+    }
+
     /// Returns `(index, row_top_px)` for the row covering `offset_px` (or `(len(), total_height())`
     /// when `offset_px >= total_height()`).
     ///

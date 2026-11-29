@@ -16,6 +16,8 @@ mod keyboard;
 pub mod multi_window;
 mod pointer;
 mod pointer_helpers;
+mod scroll_input;
+mod scroll_tick;
 pub mod session;
 pub mod text_edit;
 mod window_commands;
