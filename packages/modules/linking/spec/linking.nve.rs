@@ -1,6 +1,11 @@
 #![nve_hybrid_namespace(name = "linking")]
 
 /// External URL opening & incoming deep-link host capability (`interface_id = 0x0013`).
+///
+/// Incoming deep links follow one contract (`nve_linking::contract`): every host validates each
+/// URL and appends it to a bounded per-process FIFO (16 entries, oldest evicted) tagged with a
+/// target surface (`0` = broadcast) **before** emitting `url_received`. Consumers drain
+/// `take_pending_url()` on mount and on every `url_received`.
 #[nve_hybrid_module(
     name = "Linking",
     binding = "direct",
@@ -12,11 +17,10 @@ pub trait LinkingSpec {
     fn open_url(&self, url: String) -> Result<(), NveModStatus>;
     /// Reports whether the platform can open `url`.
     fn can_open_url(&self, url: String) -> Result<bool, NveModStatus>;
-    /// Returns the deep-link URL that launched the app, if any.
-    fn initial_url(&self) -> Result<Option<String>, NveModStatus>;
-    /// Atomically pops the oldest queued cold-start or incoming deep-link URL for this surface.
+    /// Atomically pops the oldest queued deep link addressed to the calling surface or broadcast
+    /// to every surface (a broadcast entry is claimed by whichever surface drains it first).
     fn take_pending_url(&self) -> Result<Option<String>, NveModStatus>;
-    /// Emitted when the host delivers an incoming deep-link URL at runtime.
+    /// Payload-free wake-up: at least one deep link was queued; drain `take_pending_url()`.
     #[event]
-    fn url_received(&self, url: String);
+    fn url_received(&self);
 }

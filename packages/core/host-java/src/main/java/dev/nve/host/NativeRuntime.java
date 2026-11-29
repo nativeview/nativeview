@@ -321,21 +321,4 @@ public final class NativeRuntime {
      */
     public static native long directSurfaceTokenPacked(long handle);
 
-    /**
-     * Registers (refcounted) the thin C++ {@code NveModLinkingHostOps} provider backed by
-     * {@code nve::linking_cxx::PendingUrlQueue} for pure-Java hosts without Kotlin stdlib.
-     */
-    public static native int registerNativeLinkingHost();
-
-    /**
-     * Releases one reference to the thin C++ {@code NveModLinkingHostOps} provider (unregistering
-     * and clearing queued URLs when the final reference drops). Call after closing all surfaces.
-     */
-    public static native void unregisterNativeLinkingHost();
-
-    /**
-     * Validates and enqueues an incoming deep-link URL onto the native C++ {@code PendingUrlQueue}
-     * (with {@code surfaceId == 0} broadcasting to any surface) and emits {@code url_received}.
-     */
-    public static native int enqueueLinkingUrl(int surfaceId, String url);
 }

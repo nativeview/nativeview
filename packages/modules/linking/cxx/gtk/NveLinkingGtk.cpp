@@ -44,23 +44,6 @@ void GtkLinkingHost::set_parent_window(GtkWindow* parent) noexcept {
   g_weak_ref_set(&parent_ref_, parent);
 }
 
-void GtkLinkingHost::set_event_sink(NveDirectEventSink sink, NveSurfaceToken target) noexcept {
-  std::lock_guard<std::mutex> lock(mu_);
-  event_sink_ = sink;
-  event_target_ = nve::host::canonicalize_surface_token(target);
-}
-
-void GtkLinkingHost::set_initial_url(std::optional<std::string> url) {
-  if (url.has_value()) {
-    const std::string valid = pending_urls_.enqueue(*url, 0u);
-    std::lock_guard<std::mutex> lock(mu_);
-    initial_url_ = valid;
-  } else {
-    std::lock_guard<std::mutex> lock(mu_);
-    initial_url_.reset();
-  }
-}
-
 GtkWindow* GtkLinkingHost::ref_parent_window() noexcept {
   gpointer obj = g_weak_ref_get(&parent_ref_);
   if (obj == nullptr) return nullptr;
@@ -71,35 +54,13 @@ GtkWindow* GtkLinkingHost::ref_parent_window() noexcept {
   return GTK_WINDOW(obj);
 }
 
-int32_t GtkLinkingHost::deliver_incoming_url(std::string_view url, NveSurfaceToken target) {
-  const std::string_view valid = nve::linking_cxx::validate_linking_url(url);
-  NveDirectEventSink sink{nullptr, nullptr};
-  NveSurfaceToken effective_target = nve::host::canonicalize_surface_token(target);
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    if (!initial_url_.has_value()) {
-      initial_url_ = std::string(valid);
-    }
-    sink = event_sink_;
-    if (effective_target.surface_id == 0u) {
-      effective_target = event_target_;
-    }
-  }
-  (void)pending_urls_.enqueue(valid, effective_target.surface_id);
-  if (sink.emit_fn == nullptr) return NVE_MOD_OK;
-  return nve::hybrid::LinkingHostRegistration::pushUrlReceived(sink, effective_target, valid);
-}
-
-void GtkLinkingHost::handle_gapplication_open(GFile** files, gint n_files) {
+void GtkLinkingHost::handle_gapplication_open(GFile** files, gint n_files) noexcept {
   if (files == nullptr || n_files <= 0) return;
   for (gint i = 0; i < n_files; ++i) {
     if (files[i] == nullptr) continue;
     char* uri = g_file_get_uri(files[i]);
     if (uri == nullptr) continue;
-    try {
-      (void)deliver_incoming_url(uri);
-    } catch (...) {
-    }
+    (void)incoming_.deliver(uri);
     g_free(uri);
   }
 }
@@ -146,15 +107,6 @@ bool GtkLinkingHost::canOpenUrl(NveSurfaceToken /*surface*/, std::string_view ur
     return true;
   }
   return false;
-}
-
-std::optional<std::string> GtkLinkingHost::initialUrl(NveSurfaceToken /*surface*/) {
-  std::lock_guard<std::mutex> lock(mu_);
-  return initial_url_;
-}
-
-std::optional<std::string> GtkLinkingHost::takePendingUrl(NveSurfaceToken surface) {
-  return pending_urls_.take(surface);
 }
 
 }  // namespace nve::linking_gtk

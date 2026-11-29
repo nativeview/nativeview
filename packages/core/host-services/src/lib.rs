@@ -26,7 +26,7 @@ pub mod slots;
 pub mod win32_str;
 
 pub use bridge::{dispatch_ffi_channel_publish, dispatch_ffi_invoke, HostCallbackBridge};
-pub use codec::{validate_url, MAX_PAYLOAD_BYTES, MAX_SEQ_ITEMS};
+pub use codec::{MAX_PAYLOAD_BYTES, MAX_SEQ_ITEMS};
 pub use completion::{CompletionSink, HandlerReply, DEFAULT_COMPLETION_QUEUE_CAP};
 pub use error::ServiceError;
 pub use nve_codec::{ByteReader, ByteWriter, CodecError, NveCodec, NveDecode, NveEncode};

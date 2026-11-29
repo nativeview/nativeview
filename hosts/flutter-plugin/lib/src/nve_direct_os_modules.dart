@@ -68,7 +68,7 @@ final class NveDirectOsModules {
     HapticsPlatformAdapter? hapticsAdapter,
     LinkingPlatformAdapter? linkingAdapter,
     bool enableLinkingChannelLauncher = false,
-    String? initialUrl,
+    String? launchUrl,
     SecureStoreBackend? secureStoreBackend,
     sys_env.SystemEnvSnapshotProvider? systemEnvProvider,
     int accentRgba = sys_env.defaultSystemAccentRgba,
@@ -93,6 +93,8 @@ final class NveDirectOsModules {
         ? FlutterSystemEnvObserver(accentRgba: accentRgba)
         : null;
 
+    final linking = DartLinkingHost(adapter: linkingAdapter ?? defaultLinking);
+    if (launchUrl != null) linking.deliverLaunchUrl(launchUrl);
     return NveDirectOsModules._(
       clipboard: DartClipboardHost(adapter: clipboardAdapter ?? defaultClipboard),
       filesystem: DartFilesystemHost(
@@ -100,10 +102,7 @@ final class NveDirectOsModules {
         pickerDelegate: filePickerDelegate ?? defaultPicker,
       ),
       haptics: DartHapticsHost(adapter: hapticsAdapter ?? defaultHaptics),
-      linking: DartLinkingHost(
-        adapter: linkingAdapter ?? defaultLinking,
-        initialUrl: initialUrl,
-      ),
+      linking: linking,
       secureStore: DartSecureStoreHost(backend: secureStoreBackend),
       systemEnv: sys_env.DartSystemEnvHost(provider: systemEnvProvider ?? defaultSystemEnv),
       flutterClipboard: defaultClipboard ?? (clipboardAdapter is FlutterClipboardAdapter ? clipboardAdapter : null),

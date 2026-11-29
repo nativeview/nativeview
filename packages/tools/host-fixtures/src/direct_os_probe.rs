@@ -14,8 +14,9 @@ use nve_abi::{
     NveModStatus, NvePropsRef, SurfaceId, TimestampUs, ValidatedEvents,
 };
 use nve_engine::NveApp;
+use nve_linking::generated::LinkingBackend as _;
 use nve_linking::{
-    decode_linking_url_received, EVENT_URL_RECEIVED, NVE_MOD_LINKING_SERVICE_ID,
+    DirectLinkingClient, EVENT_URL_RECEIVED, NVE_MOD_LINKING_SERVICE_ID,
 };
 use nve_system_env::{
     decode_system_env_locale_changed, decode_system_env_theme_changed, TextDirection,
@@ -183,12 +184,24 @@ impl NveApp for DirectOsProbeApp {
             return true;
         } else if service_id == NVE_MOD_LINKING_SERVICE_ID
             && event_id == EVENT_URL_RECEIVED
-            && let Ok(ev) = decode_linking_url_received(payload)
+            && payload.is_empty()
         {
-            let mut w = BinWriter::with_capacity(ev.url.len().saturating_add(48));
+            // Payload-free wake-up: drain the host's queue (the single source of truth).
+            let mut count = 0i64;
+            let mut last = String::new();
+            if let Some(env) = self.direct_env {
+                // SAFETY: `env` is live for this synchronous owner-thread dispatch.
+                let client = unsafe { DirectLinkingClient::from_env(env, Arc::clone(&self.local_async)) };
+                while let Some(Ok(Some(url))) = client.as_ref().map(|c| c.take_pending_url()) {
+                    count += 1;
+                    last = url;
+                }
+            }
+            let mut w = BinWriter::with_capacity(last.len().saturating_add(64));
             w.map(|m| {
                 m.key("flags").i64(i64::from(flags));
-                m.key("url").str(&ev.url);
+                m.key("count").i64(count);
+                m.key("url").str(&last);
             });
             let out = w.finish().unwrap_or_default();
             self.push_event("direct_url", &out);

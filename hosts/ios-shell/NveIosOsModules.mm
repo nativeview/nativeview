@@ -80,10 +80,10 @@ bool register_os_modules(const NveRuntimeApi *api) noexcept {
     // Start observers & push initial retained snapshots strictly outside `bundle_mu()` to prevent
     // lock-order inversion with runtime/UI callbacks.
     const NveDirectEventSink sink{nullptr, api->direct_event_emit};
-    b->linking.startObserving(sink);
+    b->linking.setEventSink(sink);
     b->system_env.startObserving(sink);
     if (b->torn_down.load(std::memory_order_acquire)) {
-      b->linking.stopObserving();
+      b->linking.setEventSink(NveDirectEventSink{nullptr, nullptr});
       b->system_env.stopObserving();
     }
     return true;
@@ -101,7 +101,7 @@ void unregister_os_modules() noexcept {
     }
     if (old) {
       old->torn_down.store(true, std::memory_order_release);
-      old->linking.stopObserving();
+      old->linking.setEventSink(NveDirectEventSink{nullptr, nullptr});
       old->system_env.stopObserving();
       old->haptics_reg.unregister();
       old->system_env_reg.unregister();
@@ -115,13 +115,17 @@ void unregister_os_modules() noexcept {
 }
 
 void notify_incoming_url(NSString *url, NveSurfaceToken target) noexcept {
+  const char *utf8 = url.UTF8String;
+  if (utf8 == nullptr) return;
   try {
-    if (url.length == 0u) return;
-    const char *utf8 = url.UTF8String;
-    if (utf8 == nullptr || *utf8 == '\0') return;
-    if (auto b = copy_active_bundle()) {
-      (void)b->linking.handleIncomingUrl(utf8, target);
-    }
+    if (auto b = copy_active_bundle()) (void)b->linking.handleIncomingUrl(utf8, target);
+  } catch (...) {
+  }
+}
+
+void discard_surface_urls(uint32_t surface_id) noexcept {
+  try {
+    if (auto b = copy_active_bundle()) b->linking.discardSurface(surface_id);
   } catch (...) {
   }
 }

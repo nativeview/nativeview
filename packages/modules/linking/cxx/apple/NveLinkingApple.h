@@ -1,45 +1,43 @@
 #pragma once
 
 #include <nve/linking/LinkingHybridSpec.generated.hpp>
+#include <nve/linking/incoming_urls.hpp>
 
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 
 namespace nve::linking::apple {
 
-/// Apple (macOS `NSWorkspace`/`NSAppleEventManager` & iOS `UIApplication`/`openURLContexts`)
-/// Direct-FFI Linking host leaf.
+/// Apple (macOS `NSWorkspace` & iOS `UIApplication`) Direct-FFI Linking host leaf. The host app
+/// forwards inbound deep links (macOS `application:openURLs:` / `continueUserActivity:`, iOS scene
+/// `URLContexts` / `openURLContexts:` / `continueUserActivity:`) to `handleIncomingUrl`: the one
+/// inbound path, which queues the URL and then wakes consumers.
 class AppleLinkingHost final : public nve::hybrid::HybridLinkingHost {
  public:
-  AppleLinkingHost();
-  ~AppleLinkingHost() override;
+  AppleLinkingHost() = default;
+  ~AppleLinkingHost() override = default;
 
   AppleLinkingHost(const AppleLinkingHost&) = delete;
   AppleLinkingHost& operator=(const AppleLinkingHost&) = delete;
 
   void openUrl(NveSurfaceToken surface, std::string_view url) override;
   bool canOpenUrl(NveSurfaceToken surface, std::string_view url) override;
-  std::optional<std::string> initialUrl(NveSurfaceToken surface) override;
-  std::optional<std::string> takePendingUrl(NveSurfaceToken surface) override;
+  std::optional<std::string> takePendingUrl(NveSurfaceToken surface) override { return incoming_.take(surface); }
 
-  /// Records the launch deep-link URL and seeds the pending URL queue without emitting `url_received`.
-  void setInitialUrl(std::string_view url);
+  /// Queues `url` for `target` (`surface_id == 0` = broadcast), then wakes it.
+  int32_t handleIncomingUrl(std::string_view url, NveSurfaceToken target = NveSurfaceToken{0u, 0u}) noexcept {
+    return incoming_.deliver(url, target);
+  }
 
-  /// Validates and enqueues `url` onto the bounded FIFO queue, latches `initial_url` if unset,
-  /// and pushes a `url_received` wake event to the active sink (if attached).
-  int32_t handleIncomingUrl(std::string_view url, NveSurfaceToken target = NveSurfaceToken{0u, 0u});
+  /// Drops a destroyed surface's (e.g. a disconnected iOS scene's) targeted deep links.
+  void discardSurface(uint32_t surface_id) noexcept { incoming_.discard_surface(surface_id); }
 
-  /// Attaches `sink` for `url_received` events (and on macOS installs the `kAEGetURL` handler).
-  void startObserving(NveDirectEventSink sink);
-
-  /// Detaches the event sink and removes any OS deep-link handler.
-  void stopObserving();
+  /// Attaches (or, with `{nullptr, nullptr}`, detaches) the runtime's `url_received` event sink.
+  void setEventSink(NveDirectEventSink sink) noexcept { incoming_.set_sink(sink); }
 
  private:
-  struct State;
-  std::shared_ptr<State> state_;
+  nve::linking_cxx::IncomingUrls incoming_;
 };
 
 }  // namespace nve::linking::apple

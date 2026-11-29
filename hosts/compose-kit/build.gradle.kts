@@ -96,6 +96,9 @@ android.sourceSets.getByName("main").java.srcDir(nveHostJavaDir)
 // Android-only host runtime shared with the View host (`hosts/android-shell`): the one
 // `dev.nve.android.NveBitmapCache` both retained-mode hosts load images through.
 android.sourceSets.getByName("main").java.srcDir(nveRepoRoot.resolve("packages/core/host-android/src/main/java"))
+// The one Android Linking leaf (`dev.nve.linking.{LinkingNative,NativeLinkingHost}`; JNI half in
+// `libnve_android_shell.so`).
+android.sourceSets.getByName("main").java.srcDir(nveRepoRoot.resolve("packages/modules/linking/android/src/main/java"))
 nveDirectModuleKotlinDirs.forEach { dir ->
     android.sourceSets.getByName("main").kotlin.srcDir(dir)
 }

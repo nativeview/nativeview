@@ -21,7 +21,8 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import dev.nve.host.AndroidKeys;
-import dev.nve.host.NativeRuntime;
+import dev.nve.linking.LinkingNative;
+import dev.nve.linking.NativeLinkingHost;
 import dev.nve.host.RuntimeSurface;
 import dev.nve.host.generated.NveAbi;
 import dev.nve.host.generated.NveRuntimeAbi;
@@ -37,7 +38,6 @@ public final class NveMainActivity extends Activity {
     private static final String TAG = "NveMainActivity";
     static final String EXTRA_PAIR_CONNECT = "pair_connect";
     static final String EXTRA_PAIR_TOKEN = "pair_token";
-    static final String KEY_LAUNCH_URL_CONSUMED = "nve_launch_url_consumed";
 
     static {
         System.loadLibrary("nve_android_shell");
@@ -71,7 +71,7 @@ public final class NveMainActivity extends Activity {
         root.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
 
-        linkingHostRegistered = NativeRuntime.registerNativeLinkingHost() >= 0;
+        linkingHostRegistered = NativeLinkingHost.acquire(this) >= 0;
 
         surface = new RuntimeSurface(1, metrics.widthPixels / density, metrics.heightPixels / density, density, main::post);
         renderer = new NveSceneRenderer(this, root, density);
@@ -85,7 +85,8 @@ public final class NveMainActivity extends Activity {
         final Intent launchIntent = getIntent();
         final String[] pair = pairTarget(launchIntent);
         if (pair == null) {
-            enqueueDeepLink(resolveLaunchIntent(launchIntent, savedInstanceState));
+            // Fresh runtime: replay the launch deep link (idempotent while still undrained).
+            NativeLinkingHost.deliverLaunchIntent(launchIntent);
         }
         final int status;
         final String what;
@@ -103,28 +104,6 @@ public final class NveMainActivity extends Activity {
             return;
         }
         surface.render();
-    }
-
-    static Intent resolveLaunchIntent(Intent intent, Bundle savedInstanceState) {
-        if (intent == null) return null;
-        final boolean consumed = savedInstanceState != null
-                && savedInstanceState.getBoolean(KEY_LAUNCH_URL_CONSUMED, false);
-        final boolean fromHistory = (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
-        return (!consumed && !fromHistory) ? intent : null;
-    }
-
-    private void enqueueDeepLink(Intent intent) {
-        if (intent == null) return;
-        final String url = intent.getDataString();
-        if (url != null && !url.isEmpty()) {
-            NativeRuntime.enqueueLinkingUrl(1, url);
-        }
-    }
-
-    @Override
-    protected void onSaveInstanceState(Bundle outState) {
-        super.onSaveInstanceState(outState);
-        outState.putBoolean(KEY_LAUNCH_URL_CONSUMED, true);
     }
 
     /** {@code [uri, token]} from {@code pair_connect} / {@code pair_token} extras or an {@code nve://pair} link. */
@@ -230,7 +209,7 @@ public final class NveMainActivity extends Activity {
             surface.render();
             return;
         }
-        enqueueDeepLink(intent);
+        NativeLinkingHost.deliverIntent(intent);
     }
 
     @Override
@@ -286,7 +265,8 @@ public final class NveMainActivity extends Activity {
             surface = null;
         }
         if (linkingHostRegistered) {
-            NativeRuntime.unregisterNativeLinkingHost();
+            // A configuration change keeps undrained deep links for the recreated runtime.
+            LinkingNative.release(isChangingConfigurations());
             linkingHostRegistered = false;
         }
         main.removeCallbacksAndMessages(null);

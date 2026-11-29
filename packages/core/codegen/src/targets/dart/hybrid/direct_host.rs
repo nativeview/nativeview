@@ -17,24 +17,27 @@ use super::direct_batch::{
 };
 use super::direct_codec::{dart_direct_c_scalar_native, push_dart_direct_param_types};
 use super::direct_host_thunks::emit_dart_host_thunk;
-use super::type_helpers::{dart_direct_method_sig, dart_key64_const, dart_type};
+use super::type_helpers::{dart_key64_const, dart_type};
 
+/// Host-side signature: like every other host language (C++/Swift/Kotlin), each op receives the
+/// calling surface first.
 fn dart_direct_host_method_sig(method: &HybridMethodSpec) -> String {
-    if !method.is_async {
-        return dart_direct_method_sig(method);
-    }
     let mname = dart_ident(&to_camel_case(&method.name));
     let ok_ty = match &method.return_type {
         HybridType::Result { ok, .. } => dart_type(ok),
         other => dart_type(other),
     };
-    let req_param = async_request_id_param(method);
-    let mut params: Vec<String> = method
-        .params
-        .iter()
-        .map(|p| format!("{} {}", dart_type(&p.ty), dart_ident(&p.name)))
-        .collect();
-    params.push(format!("{{int {req_param} = 0}}"));
+    let mut params = vec!["NveSurfaceToken surface".to_owned()];
+    params.extend(
+        method
+            .params
+            .iter()
+            .map(|p| format!("{} {}", dart_type(&p.ty), dart_ident(&p.name))),
+    );
+    if !method.is_async {
+        return format!("{ok_ty} {mname}({})", params.join(", "));
+    }
+    params.push(format!("{{int {} = 0}}", async_request_id_param(method)));
     format!("Future<{ok_ty}> {mname}({})", params.join(", "))
 }
 

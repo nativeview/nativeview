@@ -1,8 +1,8 @@
-/// Dart Direct-First Hybrid FFI Linking host leaf (`HybridLinkingHost`) with strict RFC 3986
-/// scheme validation, cold-start initial URL storage, and `DirectEventHub` `url_received` emission.
+/// Dart Direct-First Hybrid FFI Linking host leaf (`HybridLinkingHost`): the
+/// `nve_linking::contract` URL validation and pending deep-link queue, plus `url_received` wake-ups.
 library;
 
-import 'dart:collection';
+import 'dart:convert';
 import 'dart:ffi' as ffi;
 
 import 'package:nve_host/nve_host.dart';
@@ -10,8 +10,11 @@ import 'package:nve_host/nve_host_ffi.dart';
 
 import 'linking_hybrid.generated.dart';
 
-/// Maximum number of queued cold-start / incoming deep-link URLs retained before evicting oldest.
+/// Maximum number of queued deep links (`nve_linking::contract::MAX_PENDING_URLS`).
 const int maxPendingLinkingUrls = 16;
+
+/// Maximum accepted URL length in UTF-8 bytes (`nve_linking::contract::MAX_URL_BYTES`).
+const int maxLinkingUrlBytes = 8 * 1024;
 
 /// Schemes refused by [validateLinkingUrl] when `denyDangerousSchemes` is enabled.
 const Set<String> deniedLinkingSchemes = <String>{
@@ -30,70 +33,76 @@ const Set<String> deniedLinkingSchemes = <String>{
   'powershell',
 };
 
-/// Maximum URL length accepted across Direct-FFI linking calls.
-const int maxLinkingUrlLength = 8192;
+bool _isTrimByte(int b) => b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0C || b == 0x0D;
 
-/// Validates a non-empty RFC 3986-scheme URL with zero ASCII control/whitespace characters.
-///
-/// Throws [DirectException] (`ModStatus.invalidArg`) on malformed input or (when
-/// [denyDangerousSchemes] is `true`) on script/shell/local-file schemes and single-letter drive
-/// prefixes such as `C:\...`.
-Uri validateLinkingUrl(String raw, {bool denyDangerousSchemes = false}) {
-  if (raw.isEmpty || raw.length > maxLinkingUrlLength) {
-    throw DirectException(ModStatus.invalidArg.code, 'URL must be non-empty and <= $maxLinkingUrlLength chars');
-  }
-  for (var i = 0; i < raw.length; i++) {
-    final c = raw.codeUnitAt(i);
-    if (c <= 0x20 || c == 0x7F) {
-      throw DirectException(ModStatus.invalidArg.code, 'URL must not contain spaces or ASCII control characters');
-    }
+bool _isAsciiAlpha(int b) => (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A);
+
+bool _hasLoneSurrogate(String s) {
+  for (var i = 0; i < s.length; i++) {
+    final c = s.codeUnitAt(i);
     if (c >= 0xD800 && c <= 0xDBFF) {
-      if (i + 1 >= raw.length) {
-        throw DirectException(ModStatus.invalidArg.code, 'URL contains unpaired UTF-16 high surrogate');
-      }
-      final next = raw.codeUnitAt(i + 1);
-      if (next < 0xDC00 || next > 0xDFFF) {
-        throw DirectException(ModStatus.invalidArg.code, 'URL contains unpaired UTF-16 high surrogate');
-      }
+      if (i + 1 >= s.length) return true;
+      final next = s.codeUnitAt(i + 1);
+      if (next < 0xDC00 || next > 0xDFFF) return true;
       i++;
     } else if (c >= 0xDC00 && c <= 0xDFFF) {
-      throw DirectException(ModStatus.invalidArg.code, 'URL contains unpaired UTF-16 low surrogate');
+      return true;
     }
   }
-  final colon = raw.indexOf(':');
-  if (colon <= 0 || colon + 1 >= raw.length) {
-    throw DirectException(ModStatus.invalidArg.code, 'URL must include a non-empty scheme and target');
+  return false;
+}
+
+/// Validates a deep link per `nve_linking::contract` (trim `SP HT LF FF CR`; 1..=8 KiB of UTF-8;
+/// no byte <= 0x20 or 0x7F; RFC 3986 scheme; non-empty target), returning the trimmed URL or
+/// `null`. Strings with unpaired UTF-16 surrogates (not encodable as UTF-8) are rejected.
+String? contractValidateLinkingUrl(String raw) {
+  if (_hasLoneSurrogate(raw)) return null;
+  final bytes = utf8.encode(raw);
+  var start = 0;
+  var end = bytes.length;
+  while (start < end && _isTrimByte(bytes[start])) {
+    start++;
   }
-  final first = raw.codeUnitAt(0);
-  final firstAlpha = (first >= 0x41 && first <= 0x5A) || (first >= 0x61 && first <= 0x7A);
-  if (!firstAlpha) {
-    throw DirectException(ModStatus.invalidArg.code, 'URL scheme must start with an ASCII letter');
+  while (end > start && _isTrimByte(bytes[end - 1])) {
+    end--;
   }
-  for (var i = 1; i < colon; i++) {
-    final c = raw.codeUnitAt(i);
-    final ok = (c >= 0x41 && c <= 0x5A) ||
-        (c >= 0x61 && c <= 0x7A) ||
-        (c >= 0x30 && c <= 0x39) ||
-        c == 0x2B ||
-        c == 0x2D ||
-        c == 0x2E;
-    if (!ok) {
-      throw DirectException(ModStatus.invalidArg.code, 'URL scheme contains invalid character');
-    }
+  if (start == end || end - start > maxLinkingUrlBytes) return null;
+  var colon = -1;
+  for (var i = start; i < end; i++) {
+    final b = bytes[i];
+    if (b <= 0x20 || b == 0x7F) return null;
+    if (colon < 0 && b == 0x3A) colon = i;
   }
-  final uri = Uri.tryParse(raw);
+  if (colon <= start || colon + 1 >= end || !_isAsciiAlpha(bytes[start])) return null;
+  for (var i = start + 1; i < colon; i++) {
+    final b = bytes[i];
+    if (!(_isAsciiAlpha(b) || (b >= 0x30 && b <= 0x39) || b == 0x2B || b == 0x2D || b == 0x2E)) return null;
+  }
+  return utf8.decode(bytes.sublist(start, end));
+}
+
+/// Validates an outgoing URL: the contract, plus a parseable [Uri], an authority for `http(s)`,
+/// and (when [denyDangerousSchemes] is `true`) no script/shell/local-file schemes, single-letter
+/// drive prefixes such as `C:\...`, or backslashes before the query.
+///
+/// Throws [DirectException] (`ModStatus.invalidArg`) on malformed or refused input.
+Uri validateLinkingUrl(String raw, {bool denyDangerousSchemes = false}) {
+  final url = contractValidateLinkingUrl(raw);
+  if (url == null) throw DirectException(ModStatus.invalidArg.code, 'URL violates the linking contract');
+  final colon = url.indexOf(':');
+  final uri = Uri.tryParse(url);
   if (uri == null || uri.scheme.isEmpty) {
     throw DirectException(ModStatus.invalidArg.code, 'unparseable URL');
   }
   final schemeLower = uri.scheme.toLowerCase();
-  if ((schemeLower == 'http' || schemeLower == 'https') && (!raw.startsWith('${raw.substring(0, colon)}://') || uri.host.isEmpty)) {
+  if ((schemeLower == 'http' || schemeLower == 'https') && (!url.startsWith('${url.substring(0, colon)}://') || uri.host.isEmpty)) {
     throw DirectException(ModStatus.invalidArg.code, '$schemeLower URL requires an authority host');
   }
   if (denyDangerousSchemes) {
     if (schemeLower.length < 2 || deniedLinkingSchemes.contains(schemeLower)) {
       throw DirectException(ModStatus.invalidArg.code, 'disallowed URL scheme: $schemeLower');
     }
-    if (_hasBackslashBeforeQueryOrFragment(raw, colon)) {
+    if (_hasBackslashBeforeQueryOrFragment(url, colon)) {
       throw DirectException(ModStatus.invalidArg.code, 'URL path/authority must not contain backslashes');
     }
   }
@@ -111,6 +120,46 @@ bool _hasBackslashBeforeQueryOrFragment(String raw, int colon) {
           : (queryIdx < fragIdx ? queryIdx : fragIdx);
   final beforeQuery = cut < 0 ? rest : rest.substring(0, cut);
   return beforeQuery.contains('\\');
+}
+
+/// The contract's bounded FIFO of validated deep links, each addressed to one surface id or
+/// broadcast (`0`, claimed by whichever surface drains it first).
+final class PendingUrlQueue {
+  final List<(int, String)> _entries = <(int, String)>[];
+
+  int get length => _entries.length;
+
+  /// Validates [raw] and appends it for [target], evicting the oldest entry when full.
+  bool enqueue(String raw, int target) {
+    final url = contractValidateLinkingUrl(raw);
+    if (url == null) return false;
+    _append(target, url);
+    return true;
+  }
+
+  /// Launch-URL replay: a no-op while the identical `(target, url)` entry is still pending.
+  bool enqueueLaunch(String raw, int target) {
+    final url = contractValidateLinkingUrl(raw);
+    if (url == null) return false;
+    if (!_entries.any((e) => e.$1 == target && e.$2 == url)) _append(target, url);
+    return true;
+  }
+
+  void _append(int target, String url) {
+    if (_entries.length >= maxPendingLinkingUrls) _entries.removeAt(0);
+    _entries.add((target, url));
+  }
+
+  /// Pops the oldest entry targeted at [surface] or broadcast.
+  String? take(int surface) {
+    final idx = _entries.indexWhere((e) => e.$1 == 0 || e.$1 == surface);
+    return idx < 0 ? null : _entries.removeAt(idx).$2;
+  }
+
+  /// Drops every entry targeted at the destroyed [surface] (broadcast entries stay).
+  void discard(int surface) {
+    if (surface != 0) _entries.removeWhere((e) => e.$1 == surface);
+  }
 }
 
 /// Platform URL launcher backend bound by a Dart/Flutter host.
@@ -136,34 +185,18 @@ final class UnsupportedLinkingAdapter implements LinkingPlatformAdapter {
   bool canOpenUrl(Uri uri) => false;
 }
 
-/// Dart Direct-FFI [HybridLinkingHost] managing URL validation, cold-start initial URL, and push events.
+/// Dart Direct-FFI [HybridLinkingHost]: outgoing URLs through a [LinkingPlatformAdapter], incoming
+/// deep links through the contract [PendingUrlQueue] (queue, then payload-free `url_received`).
 final class DartLinkingHost extends HybridLinkingHost {
-  DartLinkingHost({
-    LinkingPlatformAdapter? adapter,
-    String? initialUrl,
-    this.eventEmitter,
-  }) : _adapter = adapter ?? const UnsupportedLinkingAdapter() {
-    if (initialUrl != null && initialUrl.isNotEmpty) {
-      validateLinkingUrl(initialUrl);
-      _initialUrl = initialUrl;
-      _enqueuePending(initialUrl);
-    }
-  }
+  DartLinkingHost({LinkingPlatformAdapter? adapter, this.eventEmitter})
+      : _adapter = adapter ?? const UnsupportedLinkingAdapter();
 
   LinkingPlatformAdapter _adapter;
-  String? _initialUrl;
-  final Queue<String> _pendingUrls = Queue<String>();
+  final PendingUrlQueue _pending = PendingUrlQueue();
   NveDirectEventSink? _eventSink;
 
-  void _enqueuePending(String url) {
-    if (_pendingUrls.length >= maxPendingLinkingUrls) {
-      _pendingUrls.removeFirst();
-    }
-    _pendingUrls.addLast(url);
-  }
-
-  /// Optional test hook intercepting outgoing `url_received` events before native emission.
-  int Function(NveSurfaceToken target, String url)? eventEmitter;
+  /// Optional test hook intercepting outgoing `url_received` wake-ups before native emission.
+  int Function(NveSurfaceToken target)? eventEmitter;
 
   LinkingPlatformAdapter get adapter => _adapter;
 
@@ -181,58 +214,53 @@ final class DartLinkingHost extends HybridLinkingHost {
     _eventSink = null;
   }
 
-  /// Records the cold-start launch deep-link URL and enqueues it onto the bounded pending FIFO queue.
-  void setInitialUrl(String url) {
-    validateLinkingUrl(url);
-    _initialUrl = url;
-    _enqueuePending(url);
+  @override
+  void openUrl(NveSurfaceToken surface, String url) {
+    _adapter.openUrl(validateLinkingUrl(url, denyDangerousSchemes: true));
   }
 
   @override
-  void openUrl(String url) {
-    final uri = validateLinkingUrl(url, denyDangerousSchemes: true);
-    _adapter.openUrl(uri);
-  }
-
-  @override
-  bool canOpenUrl(String url) {
+  bool canOpenUrl(NveSurfaceToken surface, String url) {
     final uri = validateLinkingUrl(url);
     final scheme = uri.scheme.toLowerCase();
-    final colon = url.indexOf(':');
+    final trimmed = contractValidateLinkingUrl(url)!;
+    final colon = trimmed.indexOf(':');
     if (scheme.length < 2 ||
         deniedLinkingSchemes.contains(scheme) ||
-        (colon > 0 && _hasBackslashBeforeQueryOrFragment(url, colon))) {
+        (colon > 0 && _hasBackslashBeforeQueryOrFragment(trimmed, colon))) {
       return false;
     }
     return _adapter.canOpenUrl(uri);
   }
 
   @override
-  String? initialUrl() => _initialUrl;
+  String? takePendingUrl(NveSurfaceToken surface) => _pending.take(surface.surfaceId);
 
-  @override
-  String? takePendingUrl() => _pendingUrls.isEmpty ? null : _pendingUrls.removeFirst();
-
-  /// Enqueues an incoming deep-link URL onto the bounded FIFO queue, latches it as [initialUrl]
-  /// if unset, and forwards `url_received` into `DirectEventHub` when a push sink is attached.
+  /// Queues an incoming deep link for [target] (default: broadcast), then wakes it.
+  /// Returns `ModStatus.invalidArg` (nothing queued) for a URL the contract rejects.
   int handleIncomingUrl(String url, {NveSurfaceToken? target}) {
-    try {
-      validateLinkingUrl(url);
-    } on DirectException catch (e) {
-      return e.statusCode;
-    }
-    _initialUrl ??= url;
-    _enqueuePending(url);
     final dest = target ?? nveSurfaceToken();
+    if (!_pending.enqueue(url, dest.surfaceId)) return ModStatus.invalidArg.code;
+    return _wake(dest);
+  }
+
+  /// Replays a launch deep link (e.g. Flutter's cold-start route): queued unless the identical
+  /// entry is still undrained, so a re-attached runtime never sees it twice.
+  int deliverLaunchUrl(String url, {NveSurfaceToken? target}) {
+    final dest = target ?? nveSurfaceToken();
+    if (!_pending.enqueueLaunch(url, dest.surfaceId)) return ModStatus.invalidArg.code;
+    return _wake(dest);
+  }
+
+  /// Drops a destroyed surface's targeted deep links.
+  void discardSurface(int surfaceId) => _pending.discard(surfaceId);
+
+  int _wake(NveSurfaceToken target) {
     final hook = eventEmitter;
-    if (hook != null) {
-      return hook(dest, url);
-    }
+    if (hook != null) return hook(target);
     final sink = _eventSink;
-    if (sink == null || sink.emitFn == ffi.nullptr) {
-      return ModStatus.ok.code;
-    }
-    return emitLinkingUrlReceived(sink, dest, LinkingUrlReceivedEvent(url: url));
+    if (sink == null || sink.emitFn == ffi.nullptr) return ModStatus.ok.code;
+    return emitLinkingUrlReceived(sink, target, const LinkingUrlReceivedEvent());
   }
 
   /// Alias of [handleIncomingUrl] matching Flutter deep-link callback naming (`onUrlOpened`).

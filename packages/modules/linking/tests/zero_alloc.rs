@@ -12,7 +12,7 @@ use nve_host_services::{ServiceError, ServiceSlotsBuilder};
 use nve_linking::generated::wire::{dispatch_linking_wire, WireLinkingClient};
 use nve_linking::generated::LinkingBackend as GeneratedLinkingBackend;
 use nve_linking::{
-    box_linking_backend_host_ops, validate_url, DirectLinkingClient, LinkingBackend,
+    box_linking_backend_host_ops, validate_linking_url, DirectLinkingClient, LinkingBackend,
 };
 
 struct CountingAlloc;
@@ -55,16 +55,12 @@ struct NoAllocLinking;
 
 impl LinkingBackend for NoAllocLinking {
     fn open_url(&self, url: &str) -> Result<(), ServiceError> {
-        validate_url(url).map(drop)
+        validate_linking_url(url).map(drop)
     }
 
     fn can_open_url(&self, url: &str) -> Result<bool, ServiceError> {
-        validate_url(url)?;
+        validate_linking_url(url)?;
         Ok(url.starts_with("https:"))
-    }
-
-    fn initial_url(&self) -> Result<Option<String>, ServiceError> {
-        Ok(None)
     }
 
     fn take_pending_url(&self) -> Result<Option<String>, ServiceError> {
@@ -80,9 +76,6 @@ impl GeneratedLinkingBackend for GenAdapter {
     }
     fn can_open_url(&self, url: &str) -> Result<bool, NveModStatus> {
         self.0.can_open_url(url).map_err(NveModStatus::from)
-    }
-    fn initial_url(&self) -> Result<Option<String>, NveModStatus> {
-        self.0.initial_url().map_err(NveModStatus::from)
     }
     fn take_pending_url(&self) -> Result<Option<String>, NveModStatus> {
         self.0.take_pending_url().map_err(NveModStatus::from)
@@ -135,15 +128,15 @@ fn linking_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
             let svc = slots.get::<dyn LinkingBackend>().unwrap();
             assert!(svc.can_open_url(black_box("https://nve.dev/docs")).unwrap());
             svc.open_url(black_box("https://nve.dev/docs")).unwrap();
-            assert_eq!(svc.initial_url().unwrap(), None);
+            assert_eq!(svc.take_pending_url().unwrap(), None);
 
             assert!(direct.can_open_url(black_box("https://nve.dev/docs")).unwrap());
             direct.open_url(black_box("https://nve.dev/docs")).unwrap();
-            assert_eq!(direct.initial_url().unwrap(), None);
+            assert_eq!(direct.take_pending_url().unwrap(), None);
 
             assert!(wire.can_open_url(black_box("https://nve.dev/docs")).unwrap());
             wire.open_url(black_box("https://nve.dev/docs")).unwrap();
-            assert_eq!(wire.initial_url().unwrap(), None);
+            assert_eq!(wire.take_pending_url().unwrap(), None);
         }
     });
     assert_eq!(

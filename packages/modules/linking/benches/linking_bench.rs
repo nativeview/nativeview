@@ -18,7 +18,7 @@ mod native {
     use nve_linking::generated::wire::{dispatch_linking_wire, WireLinkingClient};
     use nve_linking::generated::LinkingBackend as GeneratedLinkingBackend;
     use nve_linking::{
-        box_linking_backend_host_ops, validate_url, DirectLinkingClient, LinkingBackend,
+        box_linking_backend_host_ops, validate_linking_url, DirectLinkingClient, LinkingBackend,
     };
 
     #[derive(Default)]
@@ -29,21 +29,17 @@ mod native {
     impl LinkingBackend for BenchLinking {
         #[inline(never)]
         fn open_url(&self, url: &str) -> Result<(), ServiceError> {
-            validate_url(url)?;
+            validate_linking_url(url)?;
             self.opened.fetch_add(1, Ordering::Relaxed);
             Ok(())
         }
 
         #[inline(never)]
         fn can_open_url(&self, url: &str) -> Result<bool, ServiceError> {
-            validate_url(url)?;
+            validate_linking_url(url)?;
             Ok(url.starts_with("https:") || url.starts_with("http:"))
         }
 
-        #[inline(never)]
-        fn initial_url(&self) -> Result<Option<String>, ServiceError> {
-            Ok(None)
-        }
 
         #[inline(never)]
         fn take_pending_url(&self) -> Result<Option<String>, ServiceError> {
@@ -56,17 +52,13 @@ mod native {
     impl GeneratedLinkingBackend for GenAdapter {
         #[inline]
         fn open_url(&self, url: &str) -> Result<(), NveModStatus> {
-            validate_url(url).map_err(NveModStatus::from)?;
+            validate_linking_url(url).map_err(NveModStatus::from)?;
             self.0.open_url(url).map_err(NveModStatus::from)
         }
         #[inline]
         fn can_open_url(&self, url: &str) -> Result<bool, NveModStatus> {
-            validate_url(url).map_err(NveModStatus::from)?;
+            validate_linking_url(url).map_err(NveModStatus::from)?;
             self.0.can_open_url(url).map_err(NveModStatus::from)
-        }
-        #[inline]
-        fn initial_url(&self) -> Result<Option<String>, NveModStatus> {
-            self.0.initial_url().map_err(NveModStatus::from)
         }
         #[inline]
         fn take_pending_url(&self) -> Result<Option<String>, NveModStatus> {

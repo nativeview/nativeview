@@ -23,7 +23,8 @@ fn cabi_app_adapter_full_round_trip_system_env_frame1_linking_menu_and_async_fs(
     let (light_theme, de_locale) = sample_light_de_theme_locale();
     let host = FullMockDirectEnv::new(light_theme, de_locale);
     host.linking
-        .set_initial_url(Some("nve-studio://doc/2".into()));
+        .enqueue_launch_url("nve-studio://doc/2")
+        .expect("launch url");
 
     // SAFETY: `nve_studio_cabi_direct_test_iface` is statically linked by `export_nve_app!`.
     let mut app = unsafe {
@@ -32,7 +33,7 @@ fn cabi_app_adapter_full_round_trip_system_env_frame1_linking_menu_and_async_fs(
     .expect("CAbiAppAdapter must bind exported StudioWorkspaceModule");
 
     // Bind BEFORE Frame 1: Frame 1 must paint Light | de-DE (NOT clobbered by ServiceSlots)
-    // and open Doc #2 from launch `initial_url()`.
+    // and open Doc #2 from the queued launch URL.
     app.bind_direct_host(Some(host.direct_env()));
 
     let mut rep = make_replica(1280.0, 800.0);
@@ -47,7 +48,7 @@ fn cabi_app_adapter_full_round_trip_system_env_frame1_linking_menu_and_async_fs(
     );
     assert!(
         tree1.contains("Release Checklist: v1.0"),
-        "Frame 1 must route to initial_url nve-studio://doc/2:\n{tree1}"
+        "Frame 1 must route to launch URL nve-studio://doc/2:\n{tree1}"
     );
     assert!(
         !host.menu.app_menu().is_empty(),
@@ -97,31 +98,29 @@ fn cabi_app_adapter_full_round_trip_system_env_frame1_linking_menu_and_async_fs(
 
     // Live deep-link event + duplicate no-op + unmatched URL rejection over C ABI. Hosts enqueue
     // every URL before emitting `url_received`, which only wakes the drain.
-    let link_payload = encode_url_received_payload("nve-studio://channel/design").expect("url");
-    host.linking.enqueue_pending_url("nve-studio://channel/design").expect("enqueue");
+    host.linking.enqueue_url("nve-studio://channel/design").expect("enqueue");
     assert!(app.dispatch_direct_event(
         NVE_MOD_LINKING_SERVICE_ID,
         EVENT_URL_RECEIVED,
         0,
-        &link_payload,
+        &[],
     ));
     assert!(
         !app.dispatch_direct_event(
             NVE_MOD_LINKING_SERVICE_ID,
             EVENT_URL_RECEIVED,
             0,
-            &link_payload,
+            &[],
         ),
         "a wake-up with an already-drained queue must return false (no wasted frame)"
     );
-    let external_payload = encode_url_received_payload("https://example.com/nope").expect("ext");
-    host.linking.enqueue_pending_url("https://example.com/nope").expect("enqueue");
+    host.linking.enqueue_url("https://example.com/nope").expect("enqueue");
     assert!(
         !app.dispatch_direct_event(
             NVE_MOD_LINKING_SERVICE_ID,
             EVENT_URL_RECEIVED,
             0,
-            &external_payload,
+            &[],
         ),
         "non-Studio URL must return false"
     );
@@ -267,7 +266,8 @@ fn p1_2_idempotent_bind_preserves_inflight_fs_op_and_does_not_hijack_navigation(
     let (theme, locale) = sample_dark_en_theme_locale();
     let host = FullMockDirectEnv::new(theme, locale);
     host.linking
-        .set_initial_url(Some("nve-studio://doc/2".into()));
+        .enqueue_launch_url("nve-studio://doc/2")
+        .expect("launch url");
     let mut module = headless_module(SurfaceId::ROOT);
     let _ = module.bind_direct_host_sync(Some(host.direct_env()));
     assert_eq!(module.state_snapshot().current.active_view, ActiveView::Docs);
@@ -288,7 +288,7 @@ fn p1_2_idempotent_bind_preserves_inflight_fs_op_and_does_not_hijack_navigation(
     assert_eq!(module.surface().direct_host().local_async().len(), 1);
 
     // Idempotent re-bind with the exact same NveDirectHostEnv MUST NOT cancel in-flight ops,
-    // MUST NOT hijack navigation back to initial_url, and MUST return false!
+    // MUST NOT hijack navigation back to the launch URL, and MUST return false!
     assert!(
         !module.bind_direct_host_sync(Some(host.direct_env())),
         "idempotent bind_direct_host_sync(Some(same_env)) must return false"
@@ -301,7 +301,7 @@ fn p1_2_idempotent_bind_preserves_inflight_fs_op_and_does_not_hijack_navigation(
     assert_eq!(
         module.state_snapshot().current.active_view,
         ActiveView::Board,
-        "idempotent rebind must NOT hijack navigation back to initial_url"
+        "idempotent rebind must NOT hijack navigation back to the launch URL"
     );
 
     // The preserved in-flight import still completes cleanly.

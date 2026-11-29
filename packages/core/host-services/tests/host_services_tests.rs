@@ -12,7 +12,7 @@ use nve_abi::{
     NVE_CHANNEL_FLAG_RETAIN, NVE_IFACE_HOST,
 };
 use nve_host_services::{
-    pack_typed, resolve_typed, validate_url, ByteReader, ByteWriter, CompletionSink,
+    pack_typed, resolve_typed, ByteReader, ByteWriter, CompletionSink,
     FfiHostServices, HandlerReply, HostCallbackBridge, HostServiceHandler, HostServiceProvider,
     HostServiceRegistry, InvokeResult, MemoryHostServices, NveDecode, NveEncode, PermissionStatus,
     ServiceError, TypedEventBus, FFI_MAX_RESPONSE_BYTES, FFI_STACK_BUF_SIZE, MAX_PAYLOAD_BYTES,
@@ -500,10 +500,6 @@ fn binary_codec_primitives_and_permission_status() {
         vec!["a".to_string(), "b".to_string()]
     );
     r.finish().unwrap();
-
-    assert_eq!(validate_url("  https://nve.dev ").ok(), Some(("https", "//nve.dev")));
-    assert!(validate_url("bad url").is_err());
-    assert!(validate_url("https://bad\nurl").is_err());
 
     for status in [
         PermissionStatus::NotDetermined,

@@ -1,5 +1,4 @@
-//! Criterion micro-benchmarks for `nve-host-services`: `ByteWriter` / `ByteReader` binary framing
-//! and URL validation.
+//! Criterion micro-benchmarks for `nve-host-services`: `ByteWriter` / `ByteReader` binary framing.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -9,7 +8,7 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_host_services::{validate_url, ByteReader, ByteWriter, MAX_PAYLOAD_BYTES};
+    use nve_host_services::{ByteReader, ByteWriter, MAX_PAYLOAD_BYTES};
 
     fn bench_bin_codec(c: &mut Criterion) {
         c.bench_function("host_services_bin_roundtrip", |b| {
@@ -30,24 +29,6 @@ mod native {
                 let scale = r.read_f32().expect("read f32");
                 let url = r.read_str(MAX_PAYLOAD_BYTES).expect("read str");
                 black_box((svc, ts, ok, scale, url.len()))
-            });
-        });
-
-        let urls = [
-            "https://example.com/docs/getting-started",
-            "nve://studio/panel/42",
-            "mailto:dev@example.com",
-            "invalid-without-scheme",
-        ];
-        c.bench_function("host_services_validate_url_batch", |b| {
-            b.iter(|| {
-                let mut valid = 0usize;
-                for &u in black_box(&urls) {
-                    if validate_url(u).is_ok() {
-                        valid += 1;
-                    }
-                }
-                black_box(valid)
             });
         });
     }

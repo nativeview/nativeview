@@ -20,7 +20,6 @@
 
 #include <nve/host/launch_options.hpp>
 #include <nve/host/runtime_session.hpp>
-#include <nve/linking/linking_validate.hpp>
 
 #include <csignal>
 #include <cstdint>
@@ -48,7 +47,7 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
 @property (nonatomic, copy, nullable) NSString *dylibPath;
 @property (nonatomic, copy, nullable) NSString *pairConnect;
 @property (nonatomic, copy, nullable) NSString *pairToken;
-@property (nonatomic, copy, nullable) NSString *initialUrl;
+@property (nonatomic, copy, nullable) NSString *launchUrl;
 @property (nonatomic, strong) NveMacWindowManager *windowManager;
 @property (nonatomic, assign) uint32_t primarySurfaceId;
 @property (nonatomic, strong, nullable) dispatch_source_t sigintSource;
@@ -58,36 +57,27 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
 
 @implementation NveMacAppDelegate {
   std::unique_ptr<nve::macos::DirectOsModules> _osModules;
-  NSMutableArray<NSString *> *_earlyUrls;
 }
 
-- (instancetype)init {
-  if ((self = [super init])) {
-    _earlyUrls = [NSMutableArray array];
-  }
-  return self;
+/// The one inbound deep-link path: OS URLs are not window-specific, so every entry is broadcast
+/// and claimed by whichever surface drains it first.
+- (void)_deliverUrl:(nullable NSString *)url {
+  const char *utf8 = url.UTF8String;
+  if (utf8 != nullptr && _osModules != nullptr) (void)_osModules->linking().handleIncomingUrl(utf8);
 }
 
-- (void)_enqueueOrDeliverUrl:(nullable NSString *)url {
-  if (url.length == 0u) return;
-  if (_osModules != nullptr) {
-    const char *utf8 = url.UTF8String;
-    if (utf8 != nullptr && *utf8 != '\0') {
-      const NveSurfaceToken target{self.primarySurfaceId, 0u};
-      (void)_osModules->linking().handleIncomingUrl(utf8, target);
-    }
-    return;
-  }
-  if (_earlyUrls.count >= nve::linking_cxx::PendingUrlQueue::kMaxCapacity) {
-    [_earlyUrls removeObjectAtIndex:0u];
-  }
-  [_earlyUrls addObject:[url copy]];
+/// Creates the OS modules before AppKit delivers a cold launch's `application:openURLs:` (which
+/// arrives before `applicationDidFinishLaunching:`), so launch URLs queue directly.
+- (void)applicationWillFinishLaunching:(NSNotification *)notification {
+  (void)notification;
+  _osModules = std::make_unique<nve::macos::DirectOsModules>();
+  [self _deliverUrl:self.launchUrl];
 }
 
 - (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
   (void)application;
   for (NSURL *url in urls) {
-    [self _enqueueOrDeliverUrl:url.absoluteString];
+    [self _deliverUrl:url.absoluteString];
   }
 }
 
@@ -98,7 +88,7 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
   (void)restorationHandler;
   if ([userActivity.activityType isEqualToString:NSUserActivityTypeBrowsingWeb] &&
       userActivity.webpageURL != nil) {
-    [self _enqueueOrDeliverUrl:userActivity.webpageURL.absoluteString];
+    [self _deliverUrl:userActivity.webpageURL.absoluteString];
     return YES;
   }
   return NO;
@@ -161,20 +151,6 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
   (void)notification;
-  _osModules = std::make_unique<nve::macos::DirectOsModules>();
-  if (self.initialUrl.length > 0u) {
-    const char *utf8 = self.initialUrl.UTF8String;
-    if (utf8 != nullptr && *utf8 != '\0') {
-      _osModules->linking().setInitialUrl(utf8);
-    }
-  }
-  for (NSString *earlyUrl in _earlyUrls) {
-    const char *utf8 = earlyUrl.UTF8String;
-    if (utf8 != nullptr && *utf8 != '\0') {
-      (void)_osModules->linking().handleIncomingUrl(utf8, NveSurfaceToken{0u, 0u});
-    }
-  }
-  [_earlyUrls removeAllObjects];
   (void)_osModules->registerAll(nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION));
   self.windowManager = [[NveMacWindowManager alloc] init];
   self.primarySurfaceId = 1u;
@@ -239,7 +215,7 @@ int main(int argc, const char *argv[]) {
     NSString *dylibPath = nil;
     NSString *pairConnect = nil;
     NSString *pairToken = nil;
-    NSString *initialUrl = nil;
+    NSString *launchUrl = nil;
     NSString *pairTransport = NSProcessInfo.processInfo.environment[@"NVE_PAIR_TRANSPORT"];
     for (int i = 1; i < argc; ++i) {
       if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
@@ -251,7 +227,7 @@ int main(int argc, const char *argv[]) {
         return 0;
       } else if (std::strcmp(argv[i], "--dylib") == 0 && i + 1 < argc) {
         dylibPath = [NSString stringWithUTF8String:argv[++i]];
-      } else if ((std::strcmp(argv[i], "--pair-connect") == 0 || std::strcmp(argv[i], "--pair") == 0) && i + 1 < argc) {
+      } else if (std::strcmp(argv[i], "--pair-connect") == 0 && i + 1 < argc) {
         pairConnect = [NSString stringWithUTF8String:argv[++i]];
       } else if (std::strcmp(argv[i], "--pair-token") == 0 && i + 1 < argc) {
         pairToken = [NSString stringWithUTF8String:argv[++i]];
@@ -263,10 +239,10 @@ int main(int argc, const char *argv[]) {
         pairTransport = [NSString stringWithUTF8String:argv[++i]];
       } else if (std::strncmp(argv[i], "--pair-transport=", 17) == 0) {
         pairTransport = [NSString stringWithUTF8String:argv[i] + 17];
-      } else if (initialUrl == nil && argv[i] != nullptr) {
+      } else if (launchUrl == nil && argv[i] != nullptr) {
         if (const auto parsed = nve::host::launch_detail::parse_positional_deep_link_url(argv[i]);
             parsed.has_value()) {
-          initialUrl = [[NSString alloc] initWithBytes:parsed->data()
+          launchUrl = [[NSString alloc] initWithBytes:parsed->data()
                                                 length:parsed->size()
                                               encoding:NSUTF8StringEncoding];
         }
@@ -298,7 +274,7 @@ int main(int argc, const char *argv[]) {
     delegate.dylibPath = dylibPath;
     delegate.pairConnect = pairConnect;
     delegate.pairToken = pairToken;
-    delegate.initialUrl = initialUrl;
+    delegate.launchUrl = launchUrl;
     app.delegate = delegate;
     [app run];
   }

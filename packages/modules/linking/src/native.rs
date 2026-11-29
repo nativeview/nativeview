@@ -3,7 +3,7 @@
 
 use nve_host_services::ServiceError;
 
-use crate::{validate_url, LinkingBackend};
+use crate::{validate_linking_url, LinkingBackend};
 
 /// Native OS [`LinkingBackend`] (macOS `NSWorkspace`, Windows `ShellExecuteW`, Unix `xdg-open`).
 #[derive(Debug, Default, Clone, Copy)]
@@ -17,19 +17,14 @@ impl NativeLinking {
 
 impl LinkingBackend for NativeLinking {
     fn open_url(&self, url: &str) -> Result<(), ServiceError> {
-        validate_url(url)?;
-        platform::open_url(url)
+        platform::open_url(validate_linking_url(url)?)
     }
 
     fn can_open_url(&self, url: &str) -> Result<bool, ServiceError> {
-        validate_url(url)?;
-        platform::can_open_url(url)
+        platform::can_open_url(validate_linking_url(url)?)
     }
 
-    fn initial_url(&self) -> Result<Option<String>, ServiceError> {
-        Ok(None)
-    }
-
+    /// No inbound OS deep-link source is wired for the in-process native backend.
     fn take_pending_url(&self) -> Result<Option<String>, ServiceError> {
         Ok(None)
     }
@@ -100,7 +95,7 @@ mod platform {
     use std::ffi::c_void;
 
     use nve_host_services::win32_str::to_wide_nul;
-    use nve_host_services::{validate_url, ServiceError};
+    use nve_host_services::ServiceError;
 
     const SW_SHOWNORMAL: i32 = 1;
 
@@ -139,8 +134,8 @@ mod platform {
         }
     }
 
-    pub fn can_open_url(url: &str) -> Result<bool, ServiceError> {
-        Ok(validate_url(url).is_ok())
+    pub fn can_open_url(_url: &str) -> Result<bool, ServiceError> {
+        Ok(true)
     }
 }
 
@@ -151,7 +146,7 @@ mod platform {
 mod platform {
     use std::process::Command;
 
-    use nve_host_services::{validate_url, ServiceError};
+    use nve_host_services::ServiceError;
 
     fn has_xdg_open() -> bool {
         let Some(paths) = std::env::var_os("PATH") else {
@@ -177,8 +172,8 @@ mod platform {
         }
     }
 
-    pub fn can_open_url(url: &str) -> Result<bool, ServiceError> {
-        Ok(has_xdg_open() && validate_url(url).is_ok())
+    pub fn can_open_url(_url: &str) -> Result<bool, ServiceError> {
+        Ok(has_xdg_open())
     }
 }
 

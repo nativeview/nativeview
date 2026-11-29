@@ -4,6 +4,24 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Mobile Navigation Slice 5 — Round-1 Review Fixes (3 P1 / 7 P2): One Deep-Link Contract
+
+- **P1 Android recreation:** every Activity creation starts a fresh runtime (no host restores app state), so the launch deep link is replayed. It is skipped only for Recents relaunches (`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`), and the replay is idempotent while undrained. The queue survives `isChangingConfigurations` and is cleared when the task ends. `KEY_LAUNCH_URL_CONSUMED` is gone.
+- **P1 one Android leaf:** `packages/modules/linking/{android/src/main/java/dev/nve/linking/{LinkingNative,NativeLinkingHost}.java, cxx/android/NveLinkingAndroid.cpp}` replaces both the Kotlin `AndroidLinkingHost` and the provider in `hosts/android-shell`. It is shared by android-shell and compose-kit, and the `NativeRuntime` linking natives are removed. The JNI provider is a leaked singleton, so no static destructor runs at teardown.
+- **P1 `initial_url` deleted:** removed from the spec and from every leaf, test, mock, fixture and Flutter channel (now `launchUrl` → `deliverLaunchUrl`). The CLI launch option is renamed `launch_url`.
+- **Contract defined once:** `nve_linking::contract` covers validation (ASCII trim, 8 KiB cap, no whitespace or control bytes, RFC 3986 scheme), the 16-entry per-surface queue with broadcast, idempotent launch replay and surface discard. `nve codegen abi` renders its vectors for C++, Swift and Dart, and every leaf runs them. Host-services' looser `validate_url` was deleted; Studio uses the contract validator.
+- **Payload-free `url_received`:** Studio's payload fallback is deleted. The Rust probe, C++ fixtures and mocks drain the queue on the wake-up.
+- **Dart host ops receive the surface token** (codegen, matching C++/Swift/Kotlin), across all six Dart leaves and Flutter. Rust backends stay single-surface (broadcast only), because the generated Rust backend trait is shared with the forwarding clients.
+- **Shared, noexcept C++ path:** `nve::linking_cxx::IncomingUrls` (enqueue, then wake) serves Apple ObjC++, GTK, Qt, Win32 and Android. Only the non-throwing `try_enqueue` remains, with one validation pass per URL.
+- **Single inbound path on macOS:** the `kAEGetURL` handlers are removed from both Apple leaves. macos-shell creates its modules in `applicationWillFinishLaunching:` and broadcasts every URL.
+- **iOS:** pairing URLs are not queued, and a disconnected scene's surface entries are discarded.
+- **Codegen fix:** zero-field Swift events no longer emit an unmutated `var`.
+- **Honest tests:**
+  - "deduplicated" test names are renamed;
+  - enqueue-before-emit is tested by draining inside the sink (C++, Swift, Dart, plus the real native sink in Dart);
+  - overflow is tested under 4 unthrottled producers (TSan + ASan/UBSan);
+  - Android recreation runs end-to-end against the real `libnve_android_shell` (`-Xcheck:jni`): after rotation, before drain (exactly once) and after task end (cleared).
+
 ## Top-Layer Portals Round-1 Review: One `TopLayerIndex`, One Commit Pipeline
 
 - **One "hoisted" definition (`nve_layout::TopLayerIndex`)**: owned by every layout engine (`StoreLayoutEngine::top_layer()`, `LaidOutScene::top_layer()`): a dense `#[repr(u8)] TopLayerState { None, Hoisted, Hidden }` column plus the hoisted roots in document (= paint) order, `generation()`, `transitions()`, `topmost_modal()`. A recompute walks only the overlay owners' ancestor chains and sorts by child-index paths (no document DFS); it runs only when the `Overlay` table changed or a `display` / `input_kind` / structural change hits an overlay owner's ancestor chain. Taffy, Yoga, `OverlayState`, runtime `SceneDelta` (fixes absolute local rects published for `display: contents` open overlays), stacking and accessibility read it; `tables::is_overlay_effectively_open`, `nve_layout::{is_overlay_closed, is_subtree_closed_overlay}`, Yoga's O(N) hoist DFS and Taffy's hoisted-list signature hash are deleted.

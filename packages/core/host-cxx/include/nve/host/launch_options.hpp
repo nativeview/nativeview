@@ -32,7 +32,7 @@ struct LaunchOptions {
   std::string pair_token;
   std::string pair_transport;
   std::string state_path;
-  std::string initial_url;
+  std::string launch_url;
   uint32_t schema_version = 1u;
   bool no_state = false;
   bool reset_state = false;
@@ -150,9 +150,9 @@ template <class T>
       ok = number(1, o.height);
     } else if (const int used = extra ? extra(flag, value) : 0; used > 0) {
       i += used - 1;
-    } else if (o.initial_url.empty()) {
+    } else if (o.launch_url.empty()) {
       if (const auto url = launch_detail::parse_positional_deep_link_url(flag); url.has_value()) {
-        o.initial_url.assign(*url);
+        o.launch_url.assign(*url);
       } else {
         return fail("unknown argument '" + std::string(flag) + "'");
       }

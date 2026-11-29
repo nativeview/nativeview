@@ -331,6 +331,7 @@ import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
 import 'package:nve_batch_dart_e2e/batch_services_hybrid.generated.dart';
+import 'package:nve_host/nve_host_ffi.dart' show NveSurfaceToken;
 import 'package:nve_host/nve_host.dart';
 
 void expect(bool cond, String msg) {
@@ -348,25 +349,25 @@ final class _DartMenuHost extends HybridDesktopMenuHost {
   void endBatch(bool committed) => log.add(committed ? 'commit' : 'rollback');
 
   @override
-  void createSubmenu(int parentId, int submenuId, String title) {
+  void createSubmenu(NveSurfaceToken surface, int parentId, int submenuId, String title) {
     if (!_ids.add(submenuId)) throw DirectException(MenuError.duplicateId.rawValue, 'dup');
     log.add('sub:$parentId->$submenuId:$title');
   }
 
   @override
-  void addItem(int menuId, int itemId, MenuItemKind kind, String label) {
+  void addItem(NveSurfaceToken surface, int menuId, int itemId, MenuItemKind kind, String label) {
     if (!_ids.add(itemId)) throw DirectException(MenuError.duplicateId.rawValue, 'dup');
     log.add('item:$menuId:$itemId:${kind.rawValue}:$label');
   }
 
   @override
-  void setItemChecked(int itemId, bool checked) {
+  void setItemChecked(NveSurfaceToken surface, int itemId, bool checked) {
     if (!_ids.contains(itemId)) throw DirectException(MenuError.notFound.rawValue, 'missing');
     log.add('chk:$itemId:$checked');
   }
 
   @override
-  void setRect(int menuId, MenuRect rect) => log.add('rect:$menuId:${rect.flags}');
+  void setRect(NveSurfaceToken surface, int menuId, MenuRect rect) => log.add('rect:$menuId:${rect.flags}');
 }
 
 final class _DartVaultHost extends HybridNoteVaultHost {
@@ -394,7 +395,7 @@ final class _DartVaultHost extends HybridNoteVaultHost {
   }
 
   @override
-  void putNote(String key, String body) {
+  void putNote(NveSurfaceToken surface, String key, String body) {
     if (key == 'ERR') throw DirectException(ModStatus.errMessage.code, 'rejected:$body');
     if (key == 'EMPTY_ERR') throw DirectException(ModStatus.errMessage.code, '');
     if (key == 'PLAIN_ERR') throw StateError('plain-dart-boom');
@@ -404,16 +405,16 @@ final class _DartVaultHost extends HybridNoteVaultHost {
   }
 
   @override
-  String? getNote(String key) => _notes[key];
+  String? getNote(NveSurfaceToken surface, String key) => _notes[key];
 
   @override
-  bool deleteNote(String key) => _notes.remove(key) != null;
+  bool deleteNote(NveSurfaceToken surface, String key) => _notes.remove(key) != null;
 
   @override
-  BatchRecord echoRecord(BatchRecord rec) => rec;
+  BatchRecord echoRecord(NveSurfaceToken surface, BatchRecord rec) => rec;
 
   @override
-  Future<int> syncRemote(String token, {int requestId = 0}) async => token.length;
+  Future<int> syncRemote(NveSurfaceToken surface, String token, {int requestId = 0}) async => token.length;
 }
 
 typedef _RunMenuNative = ffi.Int32 Function(ffi.Pointer<NveModDesktopMenuHostOps>);

@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 
 import 'package:nve_host/nve_host.dart';
+import 'package:nve_host/nve_host_ffi.dart' show NveSurfaceToken;
 
 import 'clipboard_hybrid.generated.dart';
 
@@ -115,19 +116,19 @@ final class DartClipboardHost extends HybridClipboardHost {
   int get pendingRequestCount => _pending.length;
 
   @override
-  String? readText() => _adapter.readTextSync();
+  String? readText(NveSurfaceToken surface) => _adapter.readTextSync();
 
   @override
-  void writeText(String text) => _adapter.writeTextSync(text);
+  void writeText(NveSurfaceToken surface, String text) => _adapter.writeTextSync(text);
 
   @override
-  bool hasText() => _adapter.hasTextSync();
+  bool hasText(NveSurfaceToken surface) => _adapter.hasTextSync();
 
   @override
-  void clear() => _adapter.clearSync();
+  void clear(NveSurfaceToken surface) => _adapter.clearSync();
 
   @override
-  Future<String?> readTextAsync({int requestId = 0}) {
+  Future<String?> readTextAsync(NveSurfaceToken surface, {int requestId = 0}) {
     if (requestId != 0 && _cancelledTombstones.remove(requestId)) {
       return Future<String?>.error(
         DirectException(ModStatus.cancelled.code, 'clipboard read cancelled'),

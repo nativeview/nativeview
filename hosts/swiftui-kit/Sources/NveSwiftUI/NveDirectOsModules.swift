@@ -31,11 +31,11 @@ public final class NveDirectOsModules: @unchecked Sendable {
     private let hapticsReg: HapticsHostRegistration
     private let desktopMenuReg: DesktopMenuHostRegistration
 
-    public init(pasteboardName: String? = nil, applyMenuToNSApp: Bool = true, initialUrl: String? = nil) {
+    public init(pasteboardName: String? = nil, applyMenuToNSApp: Bool = true) {
         self.clipboard = AppleClipboardHost(pasteboardName: pasteboardName)
         self.filesystem = AppleFilesystemHost()
         self.secureStore = AppleSecureStoreHost()
-        self.linking = AppleLinkingHost(initialUrl: initialUrl)
+        self.linking = AppleLinkingHost()
         self.systemEnv = AppleSystemEnvHost()
         self.haptics = AppleHapticsHost()
         self.desktopMenu = NveDesktopMenuAppleHost(applyToNSApp: applyMenuToNSApp)
@@ -89,7 +89,7 @@ public final class NveDirectOsModules: @unchecked Sendable {
             unregisterAll()
             return err
         }
-        linking.startObserving(sink: eventSink)
+        linking.setEventSink(eventSink)
         systemEnv.startObserving(sink: eventSink)
         return ModStatus.ok.rawValue
     }
@@ -97,7 +97,7 @@ public final class NveDirectOsModules: @unchecked Sendable {
     /// Stops OS push observers and unregisters all 7 leaves cleanly.
     public func unregisterAll() {
         systemEnv.stopObserving()
-        linking.stopObserving()
+        linking.setEventSink(NveDirectEventSink(sink_ctx: nil, emit_fn: nil))
         desktopMenu.setEventSink(NveDirectEventSink(sink_ctx: nil, emit_fn: nil))
         desktopMenuReg.unregister()
         hapticsReg.unregister()

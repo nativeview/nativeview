@@ -232,8 +232,8 @@ int main(int argc, char* argv[]) {
 
   // Registered before creating any QtHost window so all HostSession leases release before teardown.
   nve::qt::NveQtDirectModules direct_modules;
-  if (!o.initial_url.empty()) {
-    direct_modules.linking().set_initial_url(o.initial_url);
+  if (!o.launch_url.empty()) {
+    direct_modules.linking().deliver_incoming_url(o.launch_url);
   }
   (void)direct_modules.register_all(
       nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION), &nve_runtime_register_wire_bridge);

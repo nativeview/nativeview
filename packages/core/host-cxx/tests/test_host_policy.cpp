@@ -148,12 +148,12 @@ void test_launch_args() {
   {
     LaunchOptions dl;
     CHECK(parse({"nve://open/42"}, dl, &error) == LaunchParse::Run);
-    CHECK(dl.initial_url == "nve://open/42");
+    CHECK(dl.launch_url == "nve://open/42");
   }
   {
     LaunchOptions dl;
     CHECK(parse({"--width", "800", "--schema", "2", "nve://open/42?a=1"}, dl, &error) == LaunchParse::Run);
-    CHECK(dl.width == 800 && dl.schema_version == 2u && dl.initial_url == "nve://open/42?a=1");
+    CHECK(dl.width == 800 && dl.schema_version == 2u && dl.launch_url == "nve://open/42?a=1");
   }
   for (const std::vector<const char*>& bad_dl : std::vector<std::vector<const char*>>{
            {"not-a-url"},

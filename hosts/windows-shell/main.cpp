@@ -88,8 +88,8 @@ int screenshot(Options& o) {
   // Register Direct-FFI OS modules before creating `host` so apps using `system-env` / `linking`
   // render identically in `--screenshot` mode and release all leases before unregister.
   nve::win::NveWinDirectModules direct_modules;
-  if (!o.initial_url.empty()) {
-    direct_modules.linking().set_initial_url(o.initial_url);
+  if (!o.launch_url.empty()) {
+    direct_modules.linking().deliver_incoming_url(o.launch_url);
   }
   (void)direct_modules.register_all(
       nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION), &nve_runtime_register_wire_bridge);
@@ -140,8 +140,8 @@ BOOL WINAPI on_console_ctrl(DWORD) {
 int run_window(Options& o) {
   // Declared BEFORE `window` so `window`'s HostSession releases all direct-FFI leases first.
   nve::win::NveWinDirectModules direct_modules;
-  if (!o.initial_url.empty()) {
-    direct_modules.linking().set_initial_url(o.initial_url);
+  if (!o.launch_url.empty()) {
+    direct_modules.linking().deliver_incoming_url(o.launch_url);
   }
   (void)direct_modules.register_all(
       nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION), &nve_runtime_register_wire_bridge);

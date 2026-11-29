@@ -248,7 +248,8 @@ echo "==> [3/5] Compiling dev.nve.host (static runtime + generated ABI) + the Ac
 APP_JAVA_SOURCES=()
 while IFS= read -r -d '' f; do
   APP_JAVA_SOURCES+=("$f")
-done < <(find "$SCRIPT_DIR/android-app/src" "$REPO_ROOT/packages/core/host-android/src/main/java" -name '*.java' -print0)
+done < <(find "$SCRIPT_DIR/android-app/src" "$REPO_ROOT/packages/core/host-android/src/main/java" \
+  "$REPO_ROOT/packages/modules/linking/android/src/main/java" -name '*.java' -print0)
 javac --release 11 -Xlint:all -Werror -cp "$ANDROID_JAR" -d "$CLASSES_DIR" \
   "${HOST_JAVA_SOURCES[@]}" "${APP_JAVA_SOURCES[@]}"
 

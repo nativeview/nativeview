@@ -212,9 +212,10 @@ fn filesystem_cancellation_on_docs_unmount_host_unbind_and_try_restore_state() {
     );
 
     // (c) `try_restore_state` drops old surface (invoking `unbind_for_drop` -> `cancel_async_slot`),
-    // while new surface inherits live `NveDirectHostEnv` WITHOUT re-running `initial_url()`.
+    // while new surface inherits live `NveDirectHostEnv` WITHOUT re-running the queued launch URL.
     host.linking
-        .set_initial_url(Some("nve-studio://channel/engineering".into()));
+        .enqueue_launch_url("nve-studio://channel/engineering")
+        .expect("launch url");
     module.bind_direct_host(Some(host.direct_env()));
     assert_eq!(
         module.state_snapshot().current.active_view,
@@ -245,7 +246,7 @@ fn filesystem_cancellation_on_docs_unmount_host_unbind_and_try_restore_state() {
     assert_eq!(
         module.state_snapshot().current.active_view,
         ActiveView::Board,
-        "remounting after try_restore_state must not clobber restored route with initial_url"
+        "remounting after try_restore_state must not clobber restored route with the launch URL"
     );
 
     // (d) Standalone `DioxusSurface` rebind Host A -> Host B (bypassing the module) with an

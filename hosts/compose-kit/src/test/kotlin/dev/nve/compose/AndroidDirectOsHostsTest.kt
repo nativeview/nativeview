@@ -2,8 +2,6 @@ package dev.nve.compose
 
 import android.app.Application
 import android.content.Intent
-import android.content.IntentFilter
-import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
@@ -28,7 +26,6 @@ import dev.nve.hybrid.RawThemeSnapshot
 import dev.nve.hybrid.SaveFileOptions
 import dev.nve.hybrid.StandardPathKind
 import dev.nve.hybrid.TextDirection
-import dev.nve.linking.AndroidLinkingHost
 import dev.nve.securestore.AndroidSecureStoreHost
 import dev.nve.securestore.SecureStoreKeyProvider
 import dev.nve.systemenv.AndroidSystemEnvHost
@@ -398,55 +395,6 @@ class AndroidDirectOsHostsTest {
     }
 
     @Test
-    fun linkingHostValidationResolveOpenAndOnNewIntent() {
-        val pm = shadowOf(app.packageManager)
-        val actInfo = ActivityInfo().apply {
-            packageName = app.packageName
-            name = "dev.nve.test.BrowserActivity"
-        }
-        pm.addOrUpdateActivity(actInfo)
-        val filter = IntentFilter(Intent.ACTION_VIEW).apply {
-            addCategory(Intent.CATEGORY_DEFAULT)
-            addCategory(Intent.CATEGORY_BROWSABLE)
-            addDataScheme("https")
-        }
-        pm.addIntentFilterForActivity(android.content.ComponentName(actInfo.packageName, actInfo.name), filter)
-
-        val pushed = ArrayList<Pair<Long, String>>()
-        val launchIntent = Intent(Intent.ACTION_VIEW, Uri.parse("nve://app/initial"))
-        val host = AndroidLinkingHost(
-            context = app,
-            initialIntent = launchIntent,
-            urlEmitter = { tok, url ->
-                pushed.add(tok to url)
-                WireCodec.ModStatus.OK.code
-            },
-        )
-
-        assertEquals("nve://app/initial", host.initialUrl(0L))
-        assertTrue(host.canOpenUrl(0L, "https://example.com"))
-        assertFalse(host.canOpenUrl(0L, "nve-unregistered-scheme://foo"))
-
-        for (bad in listOf("not a valid url", "https:", "   ", "https://ex\u0007ample.com")) {
-            try {
-                host.canOpenUrl(0L, bad)
-                fail("expected INVALID_ARG for malformed URL: $bad")
-            } catch (e: WireCodec.DirectException) {
-                assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
-            }
-        }
-
-        host.openUrl(0L, "https://example.com/docs")
-        val started = shadowOf(app).nextStartedActivity
-        assertNotNull(started)
-        assertEquals(Intent.ACTION_VIEW, started.action)
-        assertEquals("https://example.com/docs", started.dataString)
-
-        host.onNewIntent(Intent(Intent.ACTION_VIEW, Uri.parse("nve://app/deep?x=2")), targetToken = 99L)
-        assertEquals(listOf(99L to "nve://app/deep?x=2"), pushed)
-    }
-
-    @Test
     fun systemEnvHostSnapshotsAndEmitsThemeAndLocaleChanges() {
         val themes = ArrayList<RawThemeSnapshot>()
         val locales = ArrayList<LocaleSnapshot>()
@@ -507,8 +455,8 @@ class AndroidDirectOsHostsTest {
         val lease2 = NveAndroidDirectHosts.acquireForActivity(c2.get(), Intent(Intent.ACTION_VIEW, Uri.parse("nve://second")))
         assertTrue("overlapping recreation must reuse registered host container", lease1.hosts === lease2.hosts)
         lease1.close()
-        // Releasing outgoing Activity must leave the shared container active for the new Activity.
-        assertEquals("nve://first", lease2.hosts.linking.initialUrl(0L))
+        // Releasing the outgoing Activity must leave the shared container registered for the new one.
+        assertTrue(lease2.hosts === NveAndroidDirectHosts.acquireForActivity(c2.get(), null).hosts)
         lease2.close()
         c1.destroy()
         c2.destroy()

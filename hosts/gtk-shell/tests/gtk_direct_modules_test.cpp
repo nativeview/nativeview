@@ -161,7 +161,7 @@ void test_gtk_linking_and_system_env(NveGtkDirectModules& mods) {
     std::string parse_err;
     const char* argv[] = {"nve_gtk_shell", "--width", "700", "nve://open/42"};
     NVE_CHECK(h::parse_launch_args(4, argv, lo, &parse_err) == h::LaunchParse::Run);
-    NVE_CHECK(lo.width == 700 && lo.initial_url == "nve://open/42");
+    NVE_CHECK(lo.width == 700 && lo.launch_url == "nve://open/42");
   }
 
   // Theme & locale snapshots are structurally valid.
@@ -340,11 +340,9 @@ void test_gtk_direct_cdylib_e2e_and_teardown() {
 
   // Declared BEFORE `host` so `host` drops its `DirectEnvState` leases before `mods` unregisters.
   NveGtkDirectModules mods;
-  mods.linking().set_initial_url(std::string("nve://gtk/startup"));
+  // Cold-start launch URL queued before registration: drained exactly once when the cdylib binds.
+  NVE_CHECK(mods.linking().deliver_incoming_url("nve://gtk/startup") == NVE_MOD_OK);
   NVE_CHECK(mods.register_all(api, &nve_runtime_register_wire_bridge));
-  // The launch URL is queued for `take_pending_url()` and delivered exactly once.
-  NVE_CHECK(mods.linking().takePendingUrl(NveSurfaceToken{1u, 0u}).value_or("") == "nve://gtk/startup");
-  NVE_CHECK(!mods.linking().takePendingUrl(NveSurfaceToken{1u, 0u}).has_value());
 
   // Verify registry lookup succeeds for all 6 modules via `api->get_host_ops`.
   NVE_CHECK(api->get_host_ops(NVE_MOD_CLIPBOARD_SERVICE_ID, NVE_MOD_CLIPBOARD_SCHEMA_HASH,
@@ -379,7 +377,7 @@ void test_gtk_direct_cdylib_e2e_and_teardown() {
     NVE_CHECK(status0.find("has_temp=1;") != std::string::npos);
     NVE_CHECK(status0.find("hap=" + std::to_string(NVE_MOD_UNSUPPORTED) + ";") != std::string::npos);
     NVE_CHECK(status0.find("thm=0;") != std::string::npos);
-    NVE_CHECK(status0.find("init=nve://gtk/startup;") != std::string::npos);
+    NVE_CHECK(status0.find("launch=nve://gtk/startup;") != std::string::npos);
 
     // Retained `theme_changed` & `locale_changed` were seeded into `DirectEventHub` on register_all.
     const std::string events0 = label_text(host.widget_for_node_id(4u));

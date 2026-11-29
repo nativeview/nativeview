@@ -175,11 +175,11 @@ void main() {
     // 1. Unbound native MethodChannel -> MissingPluginException -> ModStatus.unsupported.
     await tester.runAsync(() async {
       await expectLater(
-        host.pickFiles(pickOpts, requestId: 1),
+        host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 1),
         throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
       );
       await expectLater(
-        host.saveFile(saveOpts, requestId: 2),
+        host.saveFile(nveSurfaceToken(), saveOpts, requestId: 2),
         throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
       );
     });
@@ -213,22 +213,22 @@ void main() {
     });
 
     // User dismissal (null or PlatformException('CANCELLED')) -> Ok(vec![]) / Ok(None) per filesystem.nve.rs.
-    expect(await host.pickFiles(pickOpts, requestId: 3), isEmpty);
-    expect(await host.saveFile(saveOpts, requestId: 30), isNull);
+    expect(await host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 3), isEmpty);
+    expect(await host.saveFile(nveSurfaceToken(), saveOpts, requestId: 30), isNull);
     mode = 'cancel_exc';
-    expect(await host.pickFiles(pickOpts, requestId: 4), isEmpty);
+    expect(await host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 4), isEmpty);
     mode = 'denied';
     await expectLater(
-      host.pickFiles(pickOpts, requestId: 5),
+      host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 5),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.permissionDenied.code)),
     );
     mode = 'ok';
-    expect(await host.pickFiles(pickOpts, requestId: 6), ['/docs/a.txt', '/docs/b.txt']);
-    expect(await host.saveFile(saveOpts, requestId: 7), '/docs/report.txt');
+    expect(await host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 6), ['/docs/a.txt', '/docs/b.txt']);
+    expect(await host.saveFile(nveSurfaceToken(), saveOpts, requestId: 7), '/docs/report.txt');
 
     // Explicit cancel forwards requestId to MethodChannel and resolves pending future as Cancelled.
     mode = 'slow';
-    final pending = host.pickFiles(pickOpts, requestId: 88);
+    final pending = host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 88);
     await tester.pump();
     host.cancel(88);
     await delegate.flushPending();
@@ -292,7 +292,7 @@ void main() {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       FlutterLinkingAdapter.defaultChannel,
       (call) async {
-        if (call.method == 'initialUrl') {
+        if (call.method == 'launchUrl') {
           return 'nve://cold-start/home';
         }
         if (call.method == 'openUrl') {
@@ -330,7 +330,7 @@ void main() {
       accentRgba: accentColorToRgba(const ui.Color(0xFF1A73E8)),
       linkingAdapter: FlutterLinkingAdapter(
         enableChannelLauncher: true,
-        queryInitialUrlChannel: true,
+        queryLaunchUrlChannel: true,
       ),
     );
     addTearDown(() {
@@ -341,7 +341,7 @@ void main() {
     // 1. Register all 6 leaves BEFORE attaching app so retained snapshots seed DirectEventHub.
     expect(modules.registerOnSession(session), ModStatus.ok.code);
     expect(modules.isRegistered, isTrue);
-    await modules.flushPendingAdapters(); // resolves cold-start initialUrl from mock channel
+    await modules.flushPendingAdapters(); // queues the cold-start launchUrl from the mock channel
 
     // Attach real Rust DirectOsProbeApp.
     session.attachAppLibrary(fixtureLib, symbol: 'nve_direct_os_probe_get_interface');
@@ -460,13 +460,14 @@ void main() {
     expect(hapEv['status'], 0);
     expect(hapEv['count'], 9);
 
-    // 6. Linking: initialUrl, canOpenUrl, openUrl, dangerous scheme rejection, and url_received push event!
+    // 6. Linking: queued launch URL (take_pending_url), canOpenUrl, openUrl, dangerous scheme
+    //    rejection, and a payload-free url_received wake-up the probe drains.
     final lnkValid = _eventMap(
       _probe(session, const {'cmd': 'linking_probe', 'url': 'https://nve.dev/flutter', 'open': true}),
       'linking_probe',
     );
-    expect(lnkValid['has_initial'], isTrue);
-    expect(lnkValid['initial_url'], 'nve://cold-start/home');
+    expect(lnkValid['has_pending'], isTrue);
+    expect(lnkValid['pending_url'], 'nve://cold-start/home');
     expect(lnkValid['can_open'], isTrue);
     expect(lnkValid['open_status'], 0);
     await modules.flushPendingAdapters();
@@ -484,6 +485,7 @@ void main() {
     session.tick(0);
     final pushUrl = _eventMap(session.drainEmittedEvents(), 'direct_url');
     expect(pushUrl['url'], 'nve://item/42?src=push');
+    expect(pushUrl['count'], 1);
 
     // 7. SecureStore: default backend MUST return Unsupported (zero plaintext fallback),
     //    then opt-in backend round-trips >18 KiB binary secret + delete cleanly.
@@ -674,14 +676,14 @@ void main() {
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      () => headless.haptics.selection(),
+      () => headless.haptics.selection(nveSurfaceToken()),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      () => headless.secureStore.getValue('svc', 'acct'),
+      () => headless.secureStore.getValue(nveSurfaceToken(), 'svc', 'acct'),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
-    expect(Directory(headless.filesystem.standardPath(StandardPathKind.temp)).existsSync(), isTrue);
+    expect(Directory(headless.filesystem.standardPath(nveSurfaceToken(), StandardPathKind.temp)).existsSync(), isTrue);
 
     // Explicit openUrlHandler / canOpenUrlHandler on FlutterLinkingAdapter works without MethodChannel.
     final customOpened = <Uri>[];

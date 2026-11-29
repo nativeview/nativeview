@@ -72,6 +72,22 @@ const Ops *resolve_ops(const DirectApp &app, uint32_t iface_id, uint64_t schema_
   return static_cast<const Ops *>(app.env.get_host_ops(app.env.env_ctx, iface_id, schema_hash, sizeof(Ops)));
 }
 
+/// Drains every pending deep link for this surface, keeping the last (`url_received` is a wake-up).
+bool drain_pending_urls(DirectApp &app) {
+  const auto *lnk = resolve_ops<NveModLinkingHostOps>(app, NVE_MOD_LINKING_SERVICE_ID, NVE_MOD_LINKING_SCHEMA_HASH);
+  if (lnk == nullptr || lnk->take_pending_url == nullptr) return false;
+  bool drained = false;
+  for (;;) {
+    BytesSinkCollector sink;
+    if (lnk->take_pending_url(lnk->host_ctx, app.env.surface, &BytesSinkCollector::callback, &sink) != NVE_MOD_OK ||
+        !sink.called() || sink.violated()) {
+      return drained;
+    }
+    app.last_url = sink.take_string();
+    drained = true;
+  }
+}
+
 void emit_result(DirectApp &app, std::string_view name, bool ok, std::string_view detail) {
   nve::host::BinWriter w;
   const auto m = w.begin_map(2u);
@@ -359,8 +375,9 @@ uint32_t dispatch_direct_event_app(
     app->rebuild_label();
     return 1u;
   } else if (service_id == NVE_MOD_LINKING_SERVICE_ID && event_id == NVE_MOD_LINKING_EVENT_URL_RECEIVED) {
+    if (len != 0u) return 0u;
     app->url_events += 1u;
-    app->last_url.assign(reinterpret_cast<const char *>(ptr), len);
+    (void)drain_pending_urls(*app);
     app->rebuild_label();
     return 1u;
   }

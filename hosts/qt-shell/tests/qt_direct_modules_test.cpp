@@ -147,7 +147,7 @@ void test_qt_offthread_wire_bridge_and_shutdown(NveQtDirectModules& mods) {
     };
     const char* argv[] = {"nve_qt_shell", "--quick", "nve://open/42"};
     NVE_CHECK(h::parse_launch_args(3, argv, lo, &err, quick_flag) == h::LaunchParse::Run);
-    NVE_CHECK(quick && lo.initial_url == "nve://open/42");
+    NVE_CHECK(quick && lo.launch_url == "nve://open/42");
   }
 
   // 2. Lock-only off-thread `getTheme()` completes without pumping Qt events.
@@ -439,11 +439,9 @@ void test_qt_direct_cdylib_retained_events_and_teardown() {
 
   // Declared BEFORE `NveQtWidget` so the widget's `HostSession` tears down before unregister.
   NveQtDirectModules mods;
-  mods.linking().set_initial_url(std::string("nve://qt/startup"));
+  // Cold-start launch URL queued before registration: drained exactly once when the cdylib binds.
+  NVE_CHECK(mods.linking().deliver_incoming_url("nve://qt/startup") == NVE_MOD_OK);
   NVE_CHECK(mods.register_all(api, &nve_runtime_register_wire_bridge));
-  // The launch URL is queued for `take_pending_url()` and delivered exactly once.
-  NVE_CHECK(mods.linking().takePendingUrl(NveSurfaceToken{1u, 0u}).value_or("") == "nve://qt/startup");
-  NVE_CHECK(!mods.linking().takePendingUrl(NveSurfaceToken{1u, 0u}).has_value());
 
   NVE_CHECK(api->get_host_ops(NVE_MOD_CLIPBOARD_SERVICE_ID, NVE_MOD_CLIPBOARD_SCHEMA_HASH,
                               sizeof(NveModClipboardHostOps)) != nullptr);
@@ -467,7 +465,7 @@ void test_qt_direct_cdylib_retained_events_and_teardown() {
     const std::string status0 = widget_text(widget, 3u);
     NVE_CHECK(status0.find("fs=0;has_temp=1;") != std::string::npos);
     NVE_CHECK(status0.find("thm=0;") != std::string::npos);
-    NVE_CHECK(status0.find("init=nve://qt/startup;") != std::string::npos);
+    NVE_CHECK(status0.find("launch=nve://qt/startup;") != std::string::npos);
 
     // Live `QGuiApplication::setPalette` fires `QEvent::ApplicationPaletteChange` (works on every
     // QPA including `offscreen`) -> `QtSystemEnvHost` pushes retained `theme_changed`!

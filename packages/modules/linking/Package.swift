@@ -28,6 +28,11 @@ let package = Package(
             ],
             path: "apple/Sources/NveLinkingApple"
         ),
+        .testTarget(
+            name: "NveLinkingAppleTests",
+            dependencies: ["NveLinkingApple", .product(name: "CNveAbi", package: "host-swift")],
+            path: "apple/Tests/NveLinkingAppleTests"
+        ),
     ],
     swiftLanguageModes: [.v6]
 )

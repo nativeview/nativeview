@@ -15,11 +15,9 @@ import dev.nve.hybrid.HapticsHostBridge
 import dev.nve.hybrid.HybridClipboardHost
 import dev.nve.hybrid.HybridFilesystemHost
 import dev.nve.hybrid.HybridHapticsHost
-import dev.nve.hybrid.HybridLinkingHost
 import dev.nve.hybrid.HybridSecureStoreHost
 import dev.nve.hybrid.HybridSystemEnvHost
 import dev.nve.hybrid.ImpactStyle
-import dev.nve.hybrid.LinkingHostBridge
 import dev.nve.hybrid.LocaleSnapshot
 import dev.nve.hybrid.NotificationHaptic
 import dev.nve.hybrid.RawColorScheme
@@ -30,6 +28,7 @@ import dev.nve.hybrid.SecureStoreHostBridge
 import dev.nve.hybrid.StandardPathKind
 import dev.nve.hybrid.SystemEnvHostBridge
 import dev.nve.hybrid.TextDirection
+import dev.nve.linking.LinkingNative
 import java.util.concurrent.atomic.AtomicInteger
 
 private fun require(cond: Boolean, msg: String) {
@@ -101,17 +100,15 @@ fun main(args: Array<String>) {
         override fun delete(surfaceToken: Long, service: String, account: String): Boolean = map.remove(key(service, account)) != null
     }
 
-    val lnkImpl = object : HybridLinkingHost {
-        override fun openUrl(surfaceToken: Long, url: String) {}
-        override fun canOpenUrl(surfaceToken: Long, url: String): Boolean {
-            if (url.contains(' ') || !url.contains(':')) {
-                throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid url")
-            }
-            return url.startsWith("https://")
+    // The real Android Linking leaf (`LinkingNative` + C++ `NveLinkingAndroid.cpp`) with a JVM
+    // opener standing in for `Intent.ACTION_VIEW` (contract validation happens in C++ first).
+    val opened = ArrayList<String>()
+    val lnkOpener = object : LinkingNative.Opener {
+        override fun open(url: String): Int {
+            opened.add(url)
+            return WireCodec.ModStatus.OK.code
         }
-        override fun initialUrl(surfaceToken: Long): String = "nve://launch/home"
-        private val pending = ArrayDeque(listOf("nve://pending/1"))
-        override fun takePendingUrl(surfaceToken: Long): String? = pending.removeFirstOrNull()
+        override fun canOpen(url: String): Int = if (url.startsWith("https://")) 1 else 0
     }
 
     val sysImpl = object : HybridSystemEnvHost {
@@ -145,7 +142,9 @@ fun main(args: Array<String>) {
     val clipReg = ClipboardHostBridge.register(regFn, clipImpl, unregFn, wireFn)
     val fsReg = FilesystemHostBridge.register(regFn, fsImpl, unregFn, wireFn)
     val secReg = SecureStoreHostBridge.register(regFn, secImpl, unregFn, wireFn)
-    val lnkReg = LinkingHostBridge.register(regFn, lnkImpl, unregFn, wireFn)
+    require(LinkingNative.acquire(lnkOpener) == 0, "LinkingNative.acquire failed")
+    require(LinkingNative.deliverLaunch("nve://launch/home") == 0, "deliverLaunch failed")
+    require(LinkingNative.deliver("not a url") == WireCodec.ModStatus.INVALID_ARG.code, "invalid URL must be rejected")
     val sysReg = SystemEnvHostBridge.register(regFn, sysImpl, unregFn, wireFn)
     val hapReg = HapticsHostBridge.register(regFn, hapImpl, unregFn, wireFn)
 
@@ -187,6 +186,7 @@ fun main(args: Array<String>) {
             require(surface.attachApp(appSoPath, false) == NveRuntimeAbi.STATUS_OK, "attachApp failed: ${surface.lastError()}")
             require(surface.directSurfaceTokenPacked() != 0L, "directSurfaceTokenPacked must be non-zero after attach")
             surface.render()
+            require(lastLabel.contains("launch_n=1 launch=nve://launch/home "), "cold-start URL not drained on bind: $lastLabel")
 
             // 1. Exercise all 6 Kotlin Hybrid*Host bridges over JNI (>20 KiB clipboard, >18 KiB secure-store, error codes, async read).
             require(surface.send { it.custom(1, 1L, "exercise_all", null) } == NveRuntimeAbi.STATUS_OK, "send exercise_all failed")
@@ -204,9 +204,10 @@ fun main(args: Array<String>) {
             require(lastLabel.contains("pick_dismiss=1"), "pick_files dismissal did not deliver OK empty Vec: $lastLabel")
             require(lastLabel.contains("pick_null_codec=1"), "pick_files null guard did not deliver CODEC: $lastLabel")
 
-            // 2. Push `url_received` and retained `theme_changed` + `locale_changed` via generated bridges.
-            val emitUrlRc = LinkingHostBridge.emitUrlReceived(eventFn, 0L, 0L, "nve://android/route?a=1")
-            require(emitUrlRc >= 0, "emitUrlReceived failed: $emitUrlRc")
+            // 2. Deliver a deep link (queue, then payload-free `url_received`) and push retained
+            //    `theme_changed` + `locale_changed` via generated bridges.
+            val deliverRc = LinkingNative.deliver("nve://android/route?a=1")
+            require(deliverRc >= 0, "LinkingNative.deliver failed: $deliverRc")
             val retainedTheme = RawThemeSnapshot(
                 colorScheme = RawColorScheme.Dark,
                 contrast = RawContrastLevel.High,
@@ -238,20 +239,55 @@ fun main(args: Array<String>) {
             require(lastLabel.contains("state=reloaded_ok"), "state not carried across reload: $lastLabel")
             require(lastLabel.contains("scheme=2") && lastLabel.contains("accent=112233FF"), "retained theme_changed not replayed after reload: $lastLabel")
 
-            // Stress 128 JNI sync calls in a loop under `-Xcheck:jni` to verify 0 local-ref leaks.
+            // Stress 128 JNI deliveries under `-Xcheck:jni` (0 local-ref leaks); the 16-entry
+            // queue keeps the newest and one drain routes the tail.
             for (iter in 0 until 128) {
-                require(LinkingHostBridge.emitUrlReceived(eventFn, 0L, 0L, "nve://stress/$iter") >= 0, "stress emit failed at $iter")
+                require(LinkingNative.deliver("nve://stress/$iter") >= 0, "stress deliver failed at $iter")
             }
             surface.render()
             require(lastLabel.contains("url=nve://stress/127"), "stress tail missing: $lastLabel")
         }
+
+        // Android recreation: every Activity creation starts a fresh runtime and replays its launch
+        // URL; the queue survives configuration changes and is cleared when the task really ends.
+        fun freshRuntimeLabel(): String {
+            var label = ""
+            RuntimeSurface(12, 400f, 800f, 2f) { it.run() }.use { s ->
+                s.setFrameConsumer { scene: SceneReader, _ ->
+                    val t = scene.findTable(NveTables.Text.KEY)
+                    if (t != null && scene.rowOf(t, 2) >= 0) label = scene.text(t, scene.rowOf(t, 2), NveTables.Text.TEXT)
+                }
+                require(s.attachApp(appSoPath, false) == NveRuntimeAbi.STATUS_OK, "attachApp failed: ${s.lastError()}")
+                s.render()
+            }
+            return label
+        }
+        // (a) Rotation after the first runtime drained the launch URL: the fresh runtime gets it again.
+        LinkingNative.release(true)
+        require(LinkingNative.acquire(lnkOpener) == 0, "re-acquire failed")
+        require(LinkingNative.deliverLaunch("nve://launch/home") == 0, "replay failed")
+        val afterRotation = freshRuntimeLabel()
+        require(afterRotation.contains("launch_n=1 launch=nve://launch/home "), "recreated runtime lost the URL: $afterRotation")
+        // (b) Rotation before any runtime drained it: the replay is idempotent (delivered once).
+        require(LinkingNative.deliverLaunch("nve://launch/early") == 0, "deliverLaunch failed")
+        LinkingNative.release(true)
+        require(LinkingNative.acquire(lnkOpener) == 0, "re-acquire failed")
+        require(LinkingNative.deliverLaunch("nve://launch/early") == 0, "replay failed")
+        val undrained = freshRuntimeLabel()
+        require(undrained.contains("launch_n=1 launch=nve://launch/early "), "undrained replay duplicated or lost: $undrained")
+        // (c) The task ended (not a configuration change): stale undrained links are cleared.
+        require(LinkingNative.deliver("nve://stale") == 0, "deliver failed")
+        LinkingNative.release(false)
+        require(LinkingNative.acquire(lnkOpener) == 0, "re-acquire failed")
+        val afterExit = freshRuntimeLabel()
+        require(afterExit.contains("launch_n=0 launch= "), "cleared queue leaked a stale URL: $afterExit")
     } finally {
         hapReg.close()
         sysReg.close()
-        lnkReg.close()
+        LinkingNative.release(false)
         secReg.close()
         fsReg.close()
         clipReg.close()
     }
-    println("DirectFfiJniTest PASS (all 6 Kotlin JNI bridges + >20KiB payloads + cancel-on-reload + retained replay + -Xcheck:jni clean)")
+    println("DirectFfiJniTest PASS (5 Kotlin JNI bridges + the Java/C++ Linking leaf incl. recreation + >20KiB payloads + cancel-on-reload + retained replay + -Xcheck:jni clean)")
 }

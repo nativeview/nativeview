@@ -2,6 +2,7 @@
 library;
 
 import 'package:nve_host/nve_host.dart';
+import 'package:nve_host/nve_host_ffi.dart' show NveSurfaceToken;
 
 import 'haptics_hybrid.generated.dart';
 
@@ -50,11 +51,11 @@ final class DartHapticsHost extends HybridHapticsHost {
   }
 
   @override
-  void impact(ImpactStyle style) => _adapter.impact(style);
+  void impact(NveSurfaceToken surface, ImpactStyle style) => _adapter.impact(style);
 
   @override
-  void notification(NotificationHaptic kind) => _adapter.notification(kind);
+  void notification(NveSurfaceToken surface, NotificationHaptic kind) => _adapter.notification(kind);
 
   @override
-  void selection() => _adapter.selection();
+  void selection(NveSurfaceToken surface) => _adapter.selection();
 }

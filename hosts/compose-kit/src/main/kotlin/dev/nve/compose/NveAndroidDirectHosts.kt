@@ -15,25 +15,23 @@ import dev.nve.hybrid.FilesystemHostBridge
 import dev.nve.hybrid.FilesystemHostRegistration
 import dev.nve.hybrid.HapticsHostBridge
 import dev.nve.hybrid.HapticsHostRegistration
-import dev.nve.hybrid.LinkingHostBridge
-import dev.nve.hybrid.LinkingHostRegistration
 import dev.nve.hybrid.SecureStoreHostBridge
 import dev.nve.hybrid.SecureStoreHostRegistration
 import dev.nve.hybrid.SystemEnvHostBridge
 import dev.nve.hybrid.SystemEnvHostRegistration
-import dev.nve.linking.AndroidLinkingHost
+import dev.nve.linking.LinkingNative
+import dev.nve.linking.NativeLinkingHost
 import dev.nve.securestore.AndroidSecureStoreHost
 import dev.nve.systemenv.AndroidSystemEnvHost
 
 /**
  * Thin Compose host lifecycle container wiring the 6 Android Direct-FFI OS module leaves into
- * `libnve_runtime` v8 via their generated JNI bridges. All OS capability code lives under
- * `packages/modules/<cap>/android/src/main/kotlin/`.
+ * `libnve_runtime` v8 via their generated JNI bridges (Linking: the shared Java + C++
+ * `NativeLinkingHost` leaf). All OS capability code lives under `packages/modules/<cap>/android/`.
  */
 class NveAndroidDirectHosts(
-    context: Context,
+    private val context: Context,
     activity: ComponentActivity? = context as? ComponentActivity,
-    initialIntent: Intent? = activity?.intent,
 ) : AutoCloseable {
     val clipboard = AndroidClipboardHost(context)
     val filesystem = AndroidFilesystemHost(
@@ -41,14 +39,13 @@ class NveAndroidDirectHosts(
         pickerDelegate = activity?.let { ActivityDocumentPickerDelegate(it) },
     )
     val secureStore = AndroidSecureStoreHost(context)
-    val linking = AndroidLinkingHost(context, initialIntent = initialIntent)
     val systemEnv = AndroidSystemEnvHost(context)
     val haptics = AndroidHapticsHost(context)
 
     private var clipReg: ClipboardHostRegistration? = null
     private var fsReg: FilesystemHostRegistration? = null
     private var secReg: SecureStoreHostRegistration? = null
-    private var lnkReg: LinkingHostRegistration? = null
+    private var linkingAcquired = false
     private var sysReg: SystemEnvHostRegistration? = null
     private var hapReg: HapticsHostRegistration? = null
 
@@ -64,11 +61,10 @@ class NveAndroidDirectHosts(
             clipReg = ClipboardHostBridge.register(regFnPtr, clipboard, unregFnPtr, wireRegFnPtr)
             fsReg = FilesystemHostBridge.register(regFnPtr, filesystem, unregFnPtr, wireRegFnPtr)
             secReg = SecureStoreHostBridge.register(regFnPtr, secureStore, unregFnPtr, wireRegFnPtr)
-            lnkReg = LinkingHostBridge.register(regFnPtr, linking, unregFnPtr, wireRegFnPtr)
+            linkingAcquired = NativeLinkingHost.acquire(context) >= 0
             sysReg = SystemEnvHostBridge.register(regFnPtr, systemEnv, unregFnPtr, wireRegFnPtr)
             hapReg = HapticsHostBridge.register(regFnPtr, haptics, unregFnPtr, wireRegFnPtr)
             if (eventSinkFnPtr != 0L) {
-                linking.attachEventSink(eventSinkFnPtr)
                 systemEnv.attachEventSink(eventSinkFnPtr)
                 systemEnv.emitCurrentSnapshots()
             }
@@ -78,21 +74,30 @@ class NveAndroidDirectHosts(
         }
     }
 
-    fun onNewIntent(intent: Intent?, targetToken: Long = 0L) {
-        linking.onNewIntent(intent, targetToken)
+    /** Queues an `onNewIntent` deep link (broadcast), then wakes the runtime. */
+    fun onNewIntent(intent: Intent?) {
+        NativeLinkingHost.deliverIntent(intent)
     }
 
     fun onConfigurationChanged(newConfig: Configuration?, targetToken: Long = 0L) {
         systemEnv.onConfigurationChanged(newConfig, targetToken)
     }
 
-    override fun close() {
+    override fun close() = close(changingConfigurations = false)
+
+    /**
+     * Unregisters every leaf. Across configuration-change recreation the Linking queue survives
+     * so deep links not yet drained reach the recreated runtime.
+     */
+    fun close(changingConfigurations: Boolean) {
         systemEnv.detachEventSink()
-        linking.detachEventSink()
         filesystem.attachPicker(null)
         hapReg?.close(); hapReg = null
         sysReg?.close(); sysReg = null
-        lnkReg?.close(); lnkReg = null
+        if (linkingAcquired) {
+            LinkingNative.release(changingConfigurations)
+            linkingAcquired = false
+        }
         secReg?.close(); secReg = null
         fsReg?.close(); fsReg = null
         clipReg?.close(); clipReg = null
@@ -110,8 +115,8 @@ class NveAndroidDirectHosts(
     ) : AutoCloseable {
         @Volatile private var closed = false
 
-        fun onNewIntent(intent: Intent?, targetToken: Long = 0L) {
-            hosts.onNewIntent(intent, targetToken)
+        fun onNewIntent(intent: Intent?) {
+            hosts.onNewIntent(intent)
         }
 
         fun onConfigurationChanged(newConfig: Configuration?, targetToken: Long = 0L) {
@@ -133,11 +138,9 @@ class NveAndroidDirectHosts(
 
         /**
          * Acquires (or reuses across overlapping Activity recreation) the process-wide registered
-         * [NveAndroidDirectHosts] and binds `activity`'s `ActivityResult` document picker.
-         *
-         * Pass `launchIntent = null` on Activity recreation (`savedInstanceState` consumed) or
-         * Recents relaunches (`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`) so cold-start deep links are
-         * never replayed, while genuine second-Activity launches forward via `onNewIntent`.
+         * [NveAndroidDirectHosts], binds `activity`'s `ActivityResult` document picker, and replays
+         * `launchIntent`'s deep link into the Activity's fresh runtime
+         * ([NativeLinkingHost.deliverLaunchIntent]: idempotent while undrained, skipped for Recents).
          */
         fun acquireForActivity(activity: ComponentActivity, launchIntent: Intent?): ActivityLease {
             val picker = ActivityDocumentPickerDelegate(activity)
@@ -150,7 +153,7 @@ class NveAndroidDirectHosts(
                     newlyCreated = false
                 } else {
                     val appCtx = activity.applicationContext ?: activity
-                    hosts = NveAndroidDirectHosts(appCtx, activity = null, initialIntent = launchIntent)
+                    hosts = NveAndroidDirectHosts(appCtx, activity = null)
                     sharedHosts = hosts
                     newlyCreated = true
                 }
@@ -168,13 +171,20 @@ class NveAndroidDirectHosts(
                     releaseActivity(activity)
                     throw t
                 }
-            } else if (launchIntent != null) {
-                hosts.onNewIntent(launchIntent)
             }
+            replayLaunchIntent(launchIntent)
             return ActivityLease(hosts, activity)
         }
 
-        private fun releaseActivity(activity: ComponentActivity) {
+        private fun replayLaunchIntent(launchIntent: Intent?) {
+            try {
+                NativeLinkingHost.deliverLaunchIntent(launchIntent)
+            } catch (_: UnsatisfiedLinkError) {
+                // Unit/Robolectric environments without native `libnve_android_shell.so` stay runnable.
+            }
+        }
+
+        internal fun releaseActivity(activity: ComponentActivity) {
             val hostsToClose: NveAndroidDirectHosts?
             synchronized(sharedLock) {
                 activeActivities.remove(activity)
@@ -190,16 +200,17 @@ class NveAndroidDirectHosts(
                 }
             }
             // Unregister strictly outside `sharedLock` after the last Activity closed its surface.
-            hostsToClose?.close()
+            hostsToClose?.close(changingConfigurations = activity.isChangingConfigurations)
         }
 
-        fun createAndRegister(activity: ComponentActivity, initialIntent: Intent?): NveAndroidDirectHosts {
-            val hosts = NveAndroidDirectHosts(activity, activity, initialIntent)
+        fun createAndRegister(activity: ComponentActivity, launchIntent: Intent?): NveAndroidDirectHosts {
+            val hosts = NveAndroidDirectHosts(activity, activity)
             try {
                 hosts.register()
             } catch (_: UnsatisfiedLinkError) {
                 // Unit/Robolectric environments without native `libnve_android_shell.so` stay runnable.
             }
+            replayLaunchIntent(launchIntent)
             return hosts
         }
     }

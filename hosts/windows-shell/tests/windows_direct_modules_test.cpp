@@ -145,7 +145,7 @@ void test_win_validation_and_helpers_parity(NveWinDirectModules& mods) {
     const char* args[] = {"nve_windows_shell.exe", "--width",       "800",
                           "--screenshot",          "out.bmp",       "nve://win/launch?x=1"};
     NVE_CHECK(h::parse_launch_args(6, args, lo, &parse_err, extra) == h::LaunchParse::Run);
-    NVE_CHECK(lo.width == 800 && shot == "out.bmp" && lo.initial_url == "nve://win/launch?x=1");
+    NVE_CHECK(lo.width == 800 && shot == "out.bmp" && lo.launch_url == "nve://win/launch?x=1");
   }
 
   // 3. Filesystem filter normalization.
@@ -229,7 +229,7 @@ void test_win_live_os_apis(NveWinDirectModules& mods) {
 }
 #endif
 
-void test_win_wire_bridge_offthread(const NveRuntimeApi* api) {
+void test_win_wire_bridge_offthread(const NveRuntimeApi* api, NveWinDirectModules& mods) {
   // P1 #6: Verify `wire_to_direct_*` bridge echoes caller `request_id` cleanly across threads.
   struct WireCapture {
     std::mutex mu;
@@ -258,12 +258,13 @@ void test_win_wire_bridge_offthread(const NveRuntimeApi* api) {
 
   WireCapture theme_cap, init_cap;
   int32_t hap_rc = 0;
+  NVE_CHECK(mods.linking().deliver_incoming_url("nve://win/wire") == NVE_MOD_OK);
   std::thread worker([&]() {
     NVE_CHECK(hy::SystemEnvHostRegistration::wire_to_direct_system_env(
                   sys_ops, kSurf, 8801u, NVE_MOD_SYSTEM_ENV_METHOD_GET_THEME, nullptr, 0u, on_done,
                   &theme_cap) == NVE_MOD_OK);
     NVE_CHECK(hy::LinkingHostRegistration::wire_to_direct_linking(
-                  link_ops, kSurf, 8802u, NVE_MOD_LINKING_METHOD_INITIAL_URL, nullptr, 0u, on_done,
+                  link_ops, kSurf, 8802u, NVE_MOD_LINKING_METHOD_TAKE_PENDING_URL, nullptr, 0u, on_done,
                   &init_cap) == NVE_MOD_OK);
     hap_rc = hy::HapticsHostRegistration::wire_to_direct_haptics(
         hap_ops, kSurf, 8803u, NVE_MOD_HAPTICS_METHOD_SELECTION, nullptr, 0u, on_done,
@@ -276,7 +277,7 @@ void test_win_wire_bridge_offthread(const NveRuntimeApi* api) {
   NVE_CHECK(init_cap.done && init_cap.req_id == 8802u && init_cap.status == NVE_MOD_OK);
   NVE_CHECK(init_cap.payload.size() > 1u && init_cap.payload[0] == 1u);
   NVE_CHECK(std::string(reinterpret_cast<const char*>(init_cap.payload.data() + 1u),
-                        init_cap.payload.size() - 1u) == "nve://win/startup");
+                        init_cap.payload.size() - 1u) == "nve://win/wire");
   NVE_CHECK(hap_rc == NVE_MOD_UNSUPPORTED);
 }
 
@@ -288,11 +289,7 @@ void test_win_direct_cdylib_e2e_and_teardown() {
 
   // Declared BEFORE `NveWinHost` so `HostSession` drops ops leases before unregistering.
   NveWinDirectModules mods;
-  mods.linking().set_initial_url(std::string("nve://win/startup"));
   NVE_CHECK(mods.register_all(api, &nve_runtime_register_wire_bridge));
-  // The launch URL is queued for `take_pending_url()` and delivered exactly once.
-  NVE_CHECK(mods.linking().takePendingUrl(NveSurfaceToken{1u, 0u}).value_or("") == "nve://win/startup");
-  NVE_CHECK(!mods.linking().takePendingUrl(NveSurfaceToken{1u, 0u}).has_value());
 
   NVE_CHECK(api->get_host_ops(NVE_MOD_CLIPBOARD_SERVICE_ID, NVE_MOD_CLIPBOARD_SCHEMA_HASH,
                               sizeof(NveModClipboardHostOps)) != nullptr);
@@ -308,10 +305,12 @@ void test_win_direct_cdylib_e2e_and_teardown() {
                               sizeof(NveModHapticsHostOps)) != nullptr);
 
   test_win_validation_and_helpers_parity(mods);
-  test_win_wire_bridge_offthread(api);
+  test_win_wire_bridge_offthread(api, mods);
 #if defined(_WIN32)
   test_win_live_os_apis(mods);
 #endif
+  // Cold-start launch URL queued before the cdylib binds: drained exactly once on bind.
+  NVE_CHECK(mods.linking().deliver_incoming_url("nve://win/startup") == NVE_MOD_OK);
 
   {
     const auto host_owner = make_host(WinHostConfig{.surface_id = 43u, .width = 400.0f, .height = 240.0f});
@@ -324,7 +323,7 @@ void test_win_direct_cdylib_e2e_and_teardown() {
     const std::string status0 = node(host, 3u).text;
     NVE_CHECK(status0.find("hap=" + std::to_string(NVE_MOD_UNSUPPORTED) + ";") != std::string::npos);
     NVE_CHECK(status0.find("thm=0;") != std::string::npos);
-    NVE_CHECK(status0.find("init=nve://win/startup;") != std::string::npos);
+    NVE_CHECK(status0.find("launch=nve://win/startup;") != std::string::npos);
 
     // Retained `theme_changed` & `locale_changed` seeded on registration.
     const std::string events0 = node(host, 4u).text;

@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,8 @@ struct DirectJniApp {
   uint32_t url_events = 0u;
   nve::hybrid::RawThemeSnapshot last_theme{};
   std::string last_url;
+  uint32_t launch_count = 0u;  // Deep links drained on bind (a fresh runtime's launch URL).
+  std::string launch_url;
   uint32_t async_completions = 0u;
   int32_t last_async_status = 0;
   std::string last_async_text;
@@ -49,11 +52,13 @@ struct DirectJniApp {
   nve::host::OwnedEvents drained;
 
   void rebuild_label() {
-    char buf[384];
+    char buf[512];
     std::snprintf(
         buf,
         sizeof(buf),
-        "state=%s theme_ev=%u scheme=%u accent=%08X locale_ev=%u url_ev=%u url=%s async=%u async_len=%zu pick_dismiss=%u pick_null_codec=%u",
+        "launch_n=%u launch=%s state=%s theme_ev=%u scheme=%u accent=%08X locale_ev=%u url_ev=%u url=%s async=%u async_len=%zu pick_dismiss=%u pick_null_codec=%u",
+        launch_count,
+        launch_url.c_str(),
         state_marker.c_str(),
         theme_events,
         static_cast<unsigned>(last_theme.colorScheme),
@@ -74,6 +79,18 @@ template <typename Ops>
 const Ops* resolve_ops(const DirectJniApp& app, uint32_t iface_id, uint64_t schema_hash) noexcept {
   if (!app.has_env || app.env.get_host_ops == nullptr) return nullptr;
   return static_cast<const Ops*>(app.env.get_host_ops(app.env.env_ctx, iface_id, schema_hash, sizeof(Ops)));
+}
+
+/// Pops one pending deep link for this surface (`std::nullopt` when the queue is empty).
+std::optional<std::string> take_pending_url(const DirectJniApp& app) {
+  const auto* lnk = resolve_ops<NveModLinkingHostOps>(app, NVE_MOD_LINKING_SERVICE_ID, NVE_MOD_LINKING_SCHEMA_HASH);
+  if (lnk == nullptr || lnk->take_pending_url == nullptr) return std::nullopt;
+  BytesSinkCollector sink;
+  if (lnk->take_pending_url(lnk->host_ctx, app.env.surface, &BytesSinkCollector::callback, &sink) != NVE_MOD_OK ||
+      !sink.called() || sink.violated()) {
+    return std::nullopt;
+  }
+  return sink.take_string();
 }
 
 void emit_result(DirectJniApp& app, std::string_view name, bool ok, std::string_view detail) {
@@ -219,7 +236,7 @@ uint32_t dispatch_app(NveAppHandle h, NveEventBatch batch) {
         }
       }
 
-      // 4. Linking (`canOpenUrl` + `openUrl` error propagation + `initialUrl`)
+      // 4. Linking (`canOpenUrl` via the Java opener, contract validation, `take_pending_url`)
       const auto* lnk = resolve_ops<NveModLinkingHostOps>(
           *app, NVE_MOD_LINKING_SERVICE_ID, NVE_MOD_LINKING_SCHEMA_HASH);
       if (lnk == nullptr) {
@@ -233,17 +250,15 @@ uint32_t dispatch_app(NveAppHandle h, NveEventBatch batch) {
             lnk->host_ctx, app->env.surface, reinterpret_cast<const uint8_t*>(ok_u.data()), ok_u.size(), &can_ok);
         int32_t s2 = lnk->can_open_url(
             lnk->host_ctx, app->env.surface, reinterpret_cast<const uint8_t*>(bad_u.data()), bad_u.size(), &can_bad);
-        BytesSinkCollector init_sink;
-        int32_t s3 = lnk->initial_url(lnk->host_ctx, app->env.surface, &BytesSinkCollector::callback, &init_sink);
-        // `take_pending_url` pops exactly once through the Kotlin bridge, then reports `OK_NONE`.
-        BytesSinkCollector pending_sink;
-        int32_t s4 = lnk->take_pending_url(lnk->host_ctx, app->env.surface, &BytesSinkCollector::callback, &pending_sink);
-        const std::string pending_url = pending_sink.take_string();
+        const std::string other_u = "nve://unhandled";
+        uint8_t can_other = 1u;
+        int32_t s3 = lnk->can_open_url(
+            lnk->host_ctx, app->env.surface, reinterpret_cast<const uint8_t*>(other_u.data()), other_u.size(), &can_other);
+        // Bind already drained the launch URL: the queue is empty (`OK_NONE`, sink never called).
         BytesSinkCollector empty_sink;
-        int32_t s5 = lnk->take_pending_url(lnk->host_ctx, app->env.surface, &BytesSinkCollector::callback, &empty_sink);
-        if (s1 != NVE_MOD_OK || can_ok != 1u || s2 != NVE_MOD_INVALID_ARG || s3 != NVE_MOD_OK ||
-            init_sink.take_string() != "nve://launch/home" || s4 != NVE_MOD_OK ||
-            pending_url != "nve://pending/1" || s5 != NVE_MOD_OK_NONE) {
+        int32_t s4 = lnk->take_pending_url(lnk->host_ctx, app->env.surface, &BytesSinkCollector::callback, &empty_sink);
+        if (s1 != NVE_MOD_OK || can_ok != 1u || s2 != NVE_MOD_INVALID_ARG || s3 != NVE_MOD_OK || can_other != 0u ||
+            s4 != NVE_MOD_OK_NONE || empty_sink.called()) {
           all_ok = false;
           detail += "lnk_fail;";
         }
@@ -363,6 +378,12 @@ void bind_direct_host_app(NveAppHandle h, const NveDirectHostEnv* env) {
   } else {
     app->env = *env;
     app->has_env = true;
+    // A freshly bound runtime drains everything queued while it was unbound.
+    while (auto url = take_pending_url(*app)) {
+      app->launch_count += 1u;
+      app->launch_url = std::move(*url);
+    }
+    app->rebuild_label();
   }
 }
 
@@ -414,8 +435,9 @@ uint32_t dispatch_direct_event_app(
     app->rebuild_label();
     return 1u;
   } else if (service_id == NVE_MOD_LINKING_SERVICE_ID && event_id == NVE_MOD_LINKING_EVENT_URL_RECEIVED) {
+    if (len != 0u) return 0u;  // `url_received` is a payload-free wake-up.
     app->url_events += 1u;
-    app->last_url.assign(reinterpret_cast<const char*>(ptr), len);
+    while (auto url = take_pending_url(*app)) app->last_url = std::move(*url);
     app->rebuild_label();
     return 1u;
   }

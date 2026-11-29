@@ -137,19 +137,10 @@ void on_activate(GtkApplication* app, gpointer data) {
 
 void on_open(GtkApplication* app, GFile** files, gint n_files, const gchar* /*hint*/, gpointer data) {
   auto* s = static_cast<LaunchState*>(data);
-  if (s->host == nullptr) {
-    // Cold start via CLI / desktop-launch URI: seed `initial_url` + `PendingUrlQueue` exactly once
-    // BEFORE `on_activate` attaches the app so Frame 1 observes it via `take_pending_url()` with
-    // zero duplicate delivery from `GApplication::open`.
-    if (!s->initial_url.empty()) {
-      s->direct_modules.linking().set_initial_url(s->initial_url);
-    } else {
-      s->direct_modules.linking().handle_gapplication_open(files, n_files);
-    }
-    on_activate(app, data);
-    return;
-  }
+  // The one inbound path for cold and warm launches (the CLI URL is forwarded to GApplication):
+  // queue first, so a cold start's Frame 1 drains it via `take_pending_url()`.
   s->direct_modules.linking().handle_gapplication_open(files, n_files);
+  if (s->host == nullptr) on_activate(app, data);
 }
 
 void print_usage(const char* argv0) {
@@ -198,7 +189,7 @@ int main(int argc, char* argv[]) {
   // while both cold and warm D-Bus `GApplication::open` launches deliver `url_received`.
   std::vector<char*> gapp_argv;
   gapp_argv.push_back(argc > 0 && argv[0] != nullptr ? argv[0] : const_cast<char*>("nve_gtk_shell"));
-  std::string url_arg = s.initial_url;
+  std::string url_arg = s.launch_url;
   if (!url_arg.empty()) gapp_argv.push_back(url_arg.data());
   const int status =
       g_application_run(G_APPLICATION(app), static_cast<int>(gapp_argv.size()), gapp_argv.data());

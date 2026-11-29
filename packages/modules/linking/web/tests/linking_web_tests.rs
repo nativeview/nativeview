@@ -81,6 +81,8 @@ fn web_linking_allowlist_and_direct_ops_are_zero_alloc_and_reject_dangerous_sche
     let direct = DirectLinkingClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
 
+    // Warm-up: the first lock of the queue's `std::sync::Mutex` may lazily allocate on macOS.
+    assert_eq!(direct.take_pending_url().unwrap(), None);
     let allocs = count_thread_allocs(|| {
         for u in allowed {
             assert!(is_allowed_web_url_scheme(u), "must allow {u}");
@@ -91,7 +93,7 @@ fn web_linking_allowlist_and_direct_ops_are_zero_alloc_and_reject_dangerous_sche
             assert!(!is_allowed_web_url_scheme(u), "must reject {u}");
             assert!(!direct.can_open_url(u).unwrap());
         }
-        assert_eq!(direct.initial_url().unwrap(), None);
+        assert_eq!(direct.take_pending_url().unwrap(), None);
     });
     assert_eq!(
         allocs, 0,

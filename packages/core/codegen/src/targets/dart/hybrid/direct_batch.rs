@@ -391,7 +391,7 @@ pub(super) fn emit_dart_host_batch_methods(
 
     writeln!(out, "  void beginBatch() {{}}");
     writeln!(out, "  void endBatch(bool committed) {{}}");
-    writeln!(out, "  {ret_ty} executeBatch(Uint8List cmds) {{");
+    writeln!(out, "  {ret_ty} executeBatch(NveSurfaceToken surface, Uint8List cmds) {{");
     // Step 1: validate header before beginBatch.
     writeln!(out, "    final _hdr = readBatchHeader(cmds, {pascal}HostRegistration.schemaHash);");
     if batch.has_replies {
@@ -447,10 +447,11 @@ pub(super) fn emit_dart_host_batch_methods(
             writeln!(out, "            late final {} _res;", dart_type(bm.ok_ty));
         }
         writeln!(out, "            try {{");
+        let args = std::iter::once("surface").chain(locals.iter().map(String::as_str)).collect::<Vec<_>>().join(", ");
         if bm.has_reply {
-            writeln!(out, "              _res = {mname}({});", locals.join(", "));
+            writeln!(out, "              _res = {mname}({args});");
         } else {
-            writeln!(out, "              {mname}({});", locals.join(", "));
+            writeln!(out, "              {mname}({args});");
         }
         writeln!(out, "            }} on BatchException catch (e) {{");
         writeln!(out, "              throw BatchException(e.statusCode < 0 ? e.statusCode : ModStatus.codec.code, e.opIndex ?? _i, e.message);");
@@ -558,7 +559,7 @@ pub(super) fn emit_dart_host_submit_batch_thunk(
     writeln!(out, "        return ModStatus.ok.code;");
     writeln!(out, "      }}");
     if batch.has_replies {
-        writeln!(out, "      final _replies = _impl.executeBatch(_cmds);");
+        writeln!(out, "      final _replies = _impl.executeBatch(_surf, _cmds);");
         writeln!(out, "      if (_replies.length > nveDirectBatchMaxBytes) {{ _setFailed(nveDirectBatchNoOpIndex); return ModStatus.codec.code; }}");
         writeln!(out, "      if (_replies.isEmpty) {{");
         writeln!(out, "        _onOk.asFunction<NveBytesSinkDart>()(_okCtx, ffi.nullptr, 0);");
@@ -571,7 +572,7 @@ pub(super) fn emit_dart_host_submit_batch_thunk(
         writeln!(out, "        }}, initialChunkBytes: _chunk);");
         writeln!(out, "      }}");
     } else {
-        writeln!(out, "      _impl.executeBatch(_cmds);");
+        writeln!(out, "      _impl.executeBatch(_surf, _cmds);");
     }
     writeln!(out, "      _setFailed(nveDirectBatchNoOpIndex);");
     writeln!(out, "      return ModStatus.ok.code;");

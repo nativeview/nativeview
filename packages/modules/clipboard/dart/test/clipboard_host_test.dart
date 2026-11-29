@@ -38,23 +38,23 @@ void main() {
   test('default DartClipboardHost reports honest Unsupported when no adapter is bound', () async {
     final host = DartClipboardHost();
     expect(
-      host.readText,
+      () => host.readText(nveSurfaceToken()),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      () => host.writeText('hi'),
+      () => host.writeText(nveSurfaceToken(), 'hi'),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      host.hasText,
+      () => host.hasText(nveSurfaceToken()),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      host.clear,
+      () => host.clear(nveSurfaceToken()),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     await expectLater(
-      host.readTextAsync(),
+      host.readTextAsync(nveSurfaceToken()),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
   });
@@ -64,26 +64,26 @@ void main() {
     final adapter = InMemoryClipboardAdapter();
     final host = DartClipboardHost(adapter: adapter);
 
-    expect(host.hasText(), isFalse);
-    expect(host.readText(), isNull);
+    expect(host.hasText(nveSurfaceToken()), isFalse);
+    expect(host.readText(nveSurfaceToken()), isNull);
 
     final big = '${'A' * 20480}-dart-🚀-\uFEFF';
-    host.writeText(big);
-    expect(host.hasText(), isTrue);
-    expect(host.readText(), big);
-    expect(await host.readTextAsync(requestId: 10), big);
+    host.writeText(nveSurfaceToken(), big);
+    expect(host.hasText(nveSurfaceToken()), isTrue);
+    expect(host.readText(nveSurfaceToken()), big);
+    expect(await host.readTextAsync(nveSurfaceToken(), requestId: 10), big);
     expect(host.pendingRequestCount, 0);
 
     // Pre-arrival cancel tombstone rejects immediately when read starts.
     host.cancel(99);
     await expectLater(
-      host.readTextAsync(requestId: 99),
+      host.readTextAsync(nveSurfaceToken(), requestId: 99),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.cancelled.code)),
     );
 
     // Mid-flight cancel rejects pending future and suppresses late adapter resolution.
     adapter.asyncReadHook = (_) => gate.future;
-    final inFlight = host.readTextAsync(requestId: 55);
+    final inFlight = host.readTextAsync(nveSurfaceToken(), requestId: 55);
     expect(host.pendingRequestCount, 1);
     host.cancel(55);
     expect(host.pendingRequestCount, 0);
@@ -94,9 +94,9 @@ void main() {
     gate.complete('too-late');
     await Future<void>.delayed(const Duration(milliseconds: 5));
 
-    host.clear();
-    expect(host.hasText(), isFalse);
-    expect(host.readText(), isNull);
+    host.clear(nveSurfaceToken());
+    expect(host.hasText(nveSurfaceToken()), isFalse);
+    expect(host.readText(nveSurfaceToken()), isNull);
   });
 
   test('ClipboardHostRegistration FFI thunks, async completion, and post-close suppression', () async {

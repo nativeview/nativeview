@@ -36,9 +36,9 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 - [ ] **Desktop OS Polish Follow-Ups (Frameless Titlebar Drag / Snap Layouts, Linux D-BusMenu & Live Windows Verification)**
   - Live layout inspector (`3ce3a177`), internal + external OS file drag-and-drop (Slice B), and Direct-FFI native menu bars, context menus & system tray (`packages/modules/desktop-menu`, zero GTK3/`muda`/`tray-icon`, Slice C + Round-1 hardening across all 7 desktop/web hosts, incl. async `g_bus_watch_name` + pure GIO `org.kde.StatusNotifierItem` export on GTK4) are landed; remaining work is optional `com.canonical.dbusmenu` export for Linux SNI tray submenus, custom frameless titlebar drag / Windows 11 Snap Layouts, and live Windows Win32 (`samuel-pc`) + Linux desktop runtime verification.
 
-- [ ] **Deep-Link Delivery Follow-Ups (Mobile Navigation Slice 5 loss-free `take_pending_url()` queue landed)**
-  - `nve-router` (`RouterProvider` / `TabRouterProvider`, Mobile Navigation Slice 2) must drain `take_pending_url()` on mount and on `url_received` (bounded to `MAX_PENDING_URLS`), the way `examples/studio-workspace` already does; then delete the redundant `initial_url()` latch from `linking.nve.rs` and every host leaf (one mechanism, not two).
-  - `hosts/skia-shell` still has no inbound OS deep-link source (`NativeLinking::take_pending_url` returns `None`); Qt and Win32 linking leaves are only syntax/CI-verified, not run locally on macOS.
+- [ ] **Deep-Link Delivery Follow-Ups**
+  - `nve-router` (`RouterProvider` / `TabRouterProvider`, Mobile Navigation Slice 2) must drain `take_pending_url()` on mount and on `url_received` (bounded to `MAX_PENDING_URLS`), the way `examples/studio-workspace` already does.
+  - `hosts/skia-shell` has no inbound OS deep-link source (`NativeLinking::take_pending_url` returns `None`); the Qt and Win32 linking leaves and the Android APK path are not run on macOS (desktop JNI + Robolectric only).
 
 - [ ] **CSS `@container` Query Follow-Ups (size queries landed)**
   - Named containers (`container-name`, `@container <name> (...)`) and container-relative units (`cqw`/`cqh`/`cqi`/`cqb`).

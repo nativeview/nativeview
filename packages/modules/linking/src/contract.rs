@@ -1,0 +1,280 @@
+//! The one incoming deep-link contract every Linking leaf implements (C++/ObjC++/JNI, Swift,
+//! Dart, Rust), plus the conformance vectors `nve codegen abi` renders into each leaf's tests.
+//!
+//! - **Validation** ([`validate_linking_url`]): trim ASCII whitespace (`SP HT LF FF CR`), then
+//!   require `1..=`[`MAX_URL_BYTES`] UTF-8 bytes, no byte `<= 0x20` or `== 0x7F` (no interior
+//!   whitespace or controls), an RFC 3986 scheme (`ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`)
+//!   and a non-empty target after `:`.
+//! - **Queue** ([`PendingUrlQueue`]): FIFO of at most [`MAX_PENDING_URLS`] entries; a full queue
+//!   evicts its oldest entry. Each entry targets one surface id, or `0` = broadcast.
+//!   `take(surface)` pops the oldest entry targeted at `surface` or broadcast, so a broadcast
+//!   entry is claimed exactly once, by whichever surface drains first. `enqueue_launch` (launch
+//!   intent replay after a host recreates its runtime) is a no-op while an identical entry is
+//!   still pending. `discard_surface` drops a destroyed surface's targeted entries.
+//! - **Delivery**: hosts enqueue *before* emitting the payload-free `url_received` wake-up.
+
+use std::collections::VecDeque;
+
+use nve_host_services::ServiceError;
+
+/// Maximum number of queued deep links; a full queue evicts its oldest entry.
+pub const MAX_PENDING_URLS: usize = 16;
+/// Maximum accepted URL length in UTF-8 bytes (after trimming).
+pub const MAX_URL_BYTES: usize = 8 * 1024;
+/// Target surface id addressing every surface.
+pub const BROADCAST_SURFACE: u32 = 0;
+
+#[inline]
+const fn is_trim_byte(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | 0x0C | b'\r')
+}
+
+/// Validates an incoming or outgoing deep link per the contract, returning the trimmed slice.
+pub fn validate_linking_url(raw: &str) -> Result<&str, ServiceError> {
+    let invalid = |why: &str| Err(ServiceError::InvalidArg(why.to_owned()));
+    let bytes = raw.as_bytes();
+    let start = bytes.iter().position(|&b| !is_trim_byte(b)).unwrap_or(bytes.len());
+    let end = bytes.iter().rposition(|&b| !is_trim_byte(b)).map_or(start, |i| i + 1);
+    let url = &raw[start..end];
+    if url.is_empty() {
+        return invalid("URL must not be empty");
+    }
+    if url.len() > MAX_URL_BYTES {
+        return invalid("URL exceeds 8 KiB");
+    }
+    if url.bytes().any(|b| b <= 0x20 || b == 0x7F) {
+        return invalid("URL must not contain whitespace or ASCII control characters");
+    }
+    let Some(colon) = url.find(':') else {
+        return invalid("URL must include a scheme");
+    };
+    let (scheme, target) = (&url.as_bytes()[..colon], &url[colon + 1..]);
+    let scheme_ok = scheme.first().is_some_and(u8::is_ascii_alphabetic)
+        && scheme[1..]
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
+    if !scheme_ok {
+        return invalid("URL scheme must match ALPHA *( ALPHA / DIGIT / \"+\" / \"-\" / \".\" )");
+    }
+    if target.is_empty() {
+        return invalid("URL must include a target after the scheme");
+    }
+    Ok(url)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingUrl {
+    target: u32,
+    url: String,
+}
+
+/// Bounded FIFO of validated deep links, each addressed to one surface or broadcast.
+#[derive(Debug, Default)]
+pub struct PendingUrlQueue {
+    entries: VecDeque<PendingUrl>,
+}
+
+impl PendingUrlQueue {
+    /// Validates `raw` and appends it for `target` (`0` = broadcast), evicting the oldest entry
+    /// when full.
+    pub fn enqueue(&mut self, target: u32, raw: &str) -> Result<(), ServiceError> {
+        let url = validate_linking_url(raw)?;
+        self.push(target, url);
+        Ok(())
+    }
+
+    fn push(&mut self, target: u32, url: &str) {
+        if self.entries.len() >= MAX_PENDING_URLS {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(PendingUrl { target, url: url.to_owned() });
+    }
+
+    /// Like [`Self::enqueue`], but a no-op while the identical `(target, url)` is still pending:
+    /// replaying a launch URL after a runtime restart never duplicates an undrained entry.
+    pub fn enqueue_launch(&mut self, target: u32, raw: &str) -> Result<(), ServiceError> {
+        let url = validate_linking_url(raw)?;
+        if !self.entries.iter().any(|e| e.target == target && e.url == url) {
+            self.push(target, url);
+        }
+        Ok(())
+    }
+
+    /// Pops the oldest entry targeted at `surface` or broadcast.
+    pub fn take(&mut self, surface: u32) -> Option<String> {
+        let idx = self
+            .entries
+            .iter()
+            .position(|e| e.target == BROADCAST_SURFACE || e.target == surface)?;
+        self.entries.remove(idx).map(|e| e.url)
+    }
+
+    /// Drops every entry targeted at the destroyed `surface` (broadcast entries stay).
+    pub fn discard_surface(&mut self, surface: u32) {
+        if surface != BROADCAST_SURFACE {
+            self.entries.retain(|e| e.target != surface);
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// One validation conformance vector: `input` must validate to `expected` (`None` = rejected).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidationVector {
+    pub input: String,
+    pub expected: Option<String>,
+}
+
+/// One step of the queue conformance script, applied in order to a fresh queue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueueStep {
+    /// `enqueue(target, url)` must succeed iff `accepted`.
+    Enqueue { target: u32, url: String, accepted: bool },
+    /// `enqueue_launch(target, url)` must succeed iff `accepted`.
+    EnqueueLaunch { target: u32, url: String, accepted: bool },
+    /// `take(surface)` must return `expected`.
+    Take { surface: u32, expected: Option<String> },
+    /// `discard_surface(surface)`.
+    Discard { surface: u32 },
+}
+
+/// The validation conformance vectors every leaf's validator must reproduce.
+pub fn validation_vectors() -> Vec<ValidationVector> {
+    let at_cap = format!("nve://{}", "a".repeat(MAX_URL_BYTES - "nve://".len()));
+    let over_cap = format!("{at_cap}a");
+    let ok = |i: &str, e: &str| ValidationVector { input: i.to_owned(), expected: Some(e.to_owned()) };
+    let bad = |i: &str| ValidationVector { input: i.to_owned(), expected: None };
+    vec![
+        ok("nve://doc/1", "nve://doc/1"),
+        ok(" \t\n\x0C\rnve://trim\r\n ", "nve://trim"),
+        ok("HTTPS://Example.com/a?b=c#d", "HTTPS://Example.com/a?b=c#d"),
+        ok("x-y.z+1:rest", "x-y.z+1:rest"),
+        ok("mailto:team@example.com", "mailto:team@example.com"),
+        ok("nve://caf\u{e9}/\u{1F680}", "nve://caf\u{e9}/\u{1F680}"),
+        ok(&format!("  {at_cap}  "), &at_cap),
+        bad(""),
+        bad(" \t\r\n"),
+        bad(&over_cap),
+        bad("nve://has space"),
+        bad("nve://tab\there"),
+        bad("nve://ctl\u{1}"),
+        bad("nve://del\u{7F}"),
+        bad("no-scheme"),
+        bad(":nothing"),
+        bad("1bad://x"),
+        bad("bad_scheme://x"),
+        bad("https:"),
+        bad("\u{B}nve://vertical-tab-is-not-trimmed"),
+    ]
+}
+
+/// The queue conformance script (capacity, FIFO, targeting, broadcast, launch replay, discard).
+pub fn queue_script() -> Vec<QueueStep> {
+    let enq = |target: u32, url: &str| QueueStep::Enqueue { target, url: url.to_owned(), accepted: true };
+    let take = |surface: u32, expected: Option<&str>| QueueStep::Take {
+        surface,
+        expected: expected.map(str::to_owned),
+    };
+    let mut s = vec![
+        take(1, None),
+        // Cold start: a broadcast launch URL queued before any surface exists, delivered once.
+        QueueStep::EnqueueLaunch { target: 0, url: "  nve://launch ".into(), accepted: true },
+        QueueStep::EnqueueLaunch { target: 0, url: "nve://launch".into(), accepted: true },
+        take(1, Some("nve://launch")),
+        take(1, None),
+        // Replay after the entry was drained queues it again (fresh runtime).
+        QueueStep::EnqueueLaunch { target: 0, url: "nve://launch".into(), accepted: true },
+        take(2, Some("nve://launch")),
+        // Rejected input never enters the queue.
+        QueueStep::Enqueue { target: 0, url: "not a url".into(), accepted: false },
+        QueueStep::EnqueueLaunch { target: 0, url: String::new(), accepted: false },
+        take(0, None),
+        // FIFO with targeting: surface 1 skips surface 2's entry without reordering it.
+        enq(2, "nve://for-2"),
+        enq(0, "nve://any"),
+        enq(1, "nve://for-1"),
+        take(1, Some("nve://any")),
+        take(1, Some("nve://for-1")),
+        take(1, None),
+        take(0, None),
+        take(2, Some("nve://for-2")),
+        // Duplicates are distinct deliveries (no deduplication outside `enqueue_launch`).
+        enq(0, "nve://twice"),
+        enq(0, "nve://twice"),
+        take(3, Some("nve://twice")),
+        take(4, Some("nve://twice")),
+        take(3, None),
+        // A destroyed surface's targeted entries are dropped; broadcast ones survive.
+        enq(5, "nve://dead-1"),
+        enq(0, "nve://keep"),
+        enq(5, "nve://dead-2"),
+        enq(6, "nve://other"),
+        QueueStep::Discard { surface: 5 },
+        QueueStep::Discard { surface: 0 },
+        take(5, Some("nve://keep")),
+        take(5, None),
+        take(6, Some("nve://other")),
+    ];
+    // Overflow evicts the oldest entries, across targets.
+    let total = MAX_PENDING_URLS + 3;
+    for i in 0..total {
+        s.push(enq(if i % 2 == 0 { 0 } else { 7 }, &format!("nve://burst/{i}")));
+    }
+    for i in total - MAX_PENDING_URLS..total {
+        s.push(take(7, Some(&format!("nve://burst/{i}"))));
+    }
+    s.push(take(7, None));
+    s
+}
+
+/// Runs [`queue_script`] against [`PendingUrlQueue`]; returns the first mismatching step index.
+pub fn run_queue_script(queue: &mut PendingUrlQueue) -> Result<(), usize> {
+    for (i, step) in queue_script().into_iter().enumerate() {
+        let ok = match step {
+            QueueStep::Enqueue { target, url, accepted } => queue.enqueue(target, &url).is_ok() == accepted,
+            QueueStep::EnqueueLaunch { target, url, accepted } => {
+                queue.enqueue_launch(target, &url).is_ok() == accepted
+            }
+            QueueStep::Take { surface, expected } => queue.take(surface) == expected,
+            QueueStep::Discard { surface } => {
+                queue.discard_surface(surface);
+                true
+            }
+        };
+        if !ok {
+            return Err(i);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validation_vectors_hold() {
+        for v in validation_vectors() {
+            assert_eq!(
+                validate_linking_url(&v.input).ok().map(str::to_owned),
+                v.expected,
+                "vector {:?}",
+                v.input.get(..40)
+            );
+        }
+    }
+
+    #[test]
+    fn queue_script_holds() {
+        let mut q = PendingUrlQueue::default();
+        assert_eq!(run_queue_script(&mut q), Ok(()));
+        assert!(q.is_empty());
+    }
+}

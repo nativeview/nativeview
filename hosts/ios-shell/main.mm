@@ -314,12 +314,16 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
   if (url == nil) {
     return;
   }
+  // `nve://pair?...` configures the thin-client pairing session; it is never an app deep link.
+  if (NveParsePairURL(url).endpoint.length > 0) {
+    [rootVC applyPairURL:url];
+    return;
+  }
 #if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
   const uint32_t targetSurfaceId =
       (rootVC != nil && rootVC.surfaceId != 0u) ? rootVC.surfaceId : _surfaceId;
   nve::ios::notify_incoming_url(url.absoluteString, NveSurfaceToken{targetSurfaceId, 0u});
 #endif
-  [rootVC applyPairURL:url];
 }
 
 - (void)_handleUserActivity:(nullable NSUserActivity *)activity
@@ -380,6 +384,10 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
     self.window.rootViewController = nil;
     self.window = nil;
   }
+#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
+  // Undrained deep links targeted at this scene's surface can never be delivered.
+  nve::ios::discard_surface_urls(_surfaceId);
+#endif
   id<UIApplicationDelegate> appDelegate = UIApplication.sharedApplication.delegate;
   if ([appDelegate isKindOfClass:[NveIosAppDelegate class]] && _surfaceId != 0u) {
     [(NveIosAppDelegate *)appDelegate unregisterSceneForSurfaceId:_surfaceId session:scene.session];

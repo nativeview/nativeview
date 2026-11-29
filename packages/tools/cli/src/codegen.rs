@@ -310,6 +310,7 @@ pub(crate) fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBu
     );
     files.extend(nve_codegen::generate_image_cache_policy_files());
     files.extend(direct_spec_host_files(out_root)?);
+    files.extend(crate::codegen_linking_contract::linking_contract_files());
     write_or_check_generated(&files, out_root, check, "cargo nve codegen abi")
 }
 

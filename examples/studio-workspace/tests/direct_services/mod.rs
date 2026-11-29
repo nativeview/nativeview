@@ -44,7 +44,7 @@ pub use nve_haptics::{
 pub use nve_host_services::{ServiceError, ServiceSlots};
 pub use nve_interop::traits::ColorScheme;
 pub use nve_linking::{
-    box_linking_backend_host_ops, encode_url_received_payload, LinkingBackend, MemoryLinking,
+    box_linking_backend_host_ops, LinkingBackend, MemoryLinking,
     NveModLinkingHostOps, EVENT_URL_RECEIVED, MAX_PENDING_URLS, NVE_MOD_LINKING_SCHEMA_HASH,
     NVE_MOD_LINKING_SERVICE_ID,
 };

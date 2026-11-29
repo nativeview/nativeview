@@ -230,10 +230,10 @@ final class DartSystemEnvHost extends HybridSystemEnvHost {
   }
 
   @override
-  RawThemeSnapshot getTheme() => _provider.readTheme();
+  RawThemeSnapshot getTheme(NveSurfaceToken surface) => _provider.readTheme();
 
   @override
-  LocaleSnapshot getLocale() => _provider.readLocale();
+  LocaleSnapshot getLocale(NveSurfaceToken surface) => _provider.readLocale();
 
   /// Emits both current retained `theme_changed` and `locale_changed` snapshots.
   int emitCurrentSnapshots({NveSurfaceToken? target}) {
@@ -245,7 +245,7 @@ final class DartSystemEnvHost extends HybridSystemEnvHost {
   /// Pushes a retained `theme_changed` event into `DirectEventHub`.
   int notifyThemeChanged({RawThemeSnapshot? snapshot, NveSurfaceToken? target}) {
     final dest = target ?? nveSurfaceToken();
-    final snap = snapshot ?? getTheme();
+    final snap = snapshot ?? getTheme(dest);
     final hook = themeEmitter;
     if (hook != null) {
       return hook(dest, snap);
@@ -260,7 +260,7 @@ final class DartSystemEnvHost extends HybridSystemEnvHost {
   /// Pushes a retained `locale_changed` event into `DirectEventHub`.
   int notifyLocaleChanged({LocaleSnapshot? locale, NveSurfaceToken? target}) {
     final dest = target ?? nveSurfaceToken();
-    final snap = locale ?? getLocale();
+    final snap = locale ?? getLocale(dest);
     final hook = localeEmitter;
     if (hook != null) {
       return hook(dest, snap);

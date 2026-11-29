@@ -40,24 +40,24 @@ void main() {
   test('default DartSecureStoreHost fails with Unsupported and never falls back to plaintext', () {
     final host = DartSecureStoreHost();
     expect(
-      () => host.getValue('svc', 'acct'),
+      () => host.getValue(nveSurfaceToken(), 'svc', 'acct'),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      () => host.setValue('svc', 'acct', Uint8List.fromList(<int>[1, 2, 3])),
+      () => host.setValue(nveSurfaceToken(), 'svc', 'acct', Uint8List.fromList(<int>[1, 2, 3])),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      () => host.delete('svc', 'acct'),
+      () => host.delete(nveSurfaceToken(), 'svc', 'acct'),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     // Validation runs before backend check.
     expect(
-      () => host.setValue('', 'acct', Uint8List(1)),
+      () => host.setValue(nveSurfaceToken(), '', 'acct', Uint8List(1)),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
     expect(
-      () => host.getValue('svc', 'bad\u0000acct'),
+      () => host.getValue(nveSurfaceToken(), 'svc', 'bad\u0000acct'),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
   });

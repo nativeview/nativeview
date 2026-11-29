@@ -107,11 +107,15 @@ fn emit_swift_module_event(
     }
     writeln!(out, "    }}");
     writeln!(out, "    public static func decodeWire(from r: inout WireReader) throws(WireCodecError) -> {ev_name} {{");
-    writeln!(out, "        var _nveOut = {ev_name}()");
-    for p in &ev.params {
-        emit_swift_wire_read(out, "        ", "r", &format!("_nveOut.{}", swift_ident(&p.name)), &p.ty, spec, 0);
+    if ev.params.is_empty() {
+        writeln!(out, "        {ev_name}()");
+    } else {
+        writeln!(out, "        var _nveOut = {ev_name}()");
+        for p in &ev.params {
+            emit_swift_wire_read(out, "        ", "r", &format!("_nveOut.{}", swift_ident(&p.name)), &p.ty, spec, 0);
+        }
+        writeln!(out, "        return _nveOut");
     }
-    writeln!(out, "        return _nveOut");
     writeln!(out, "    }}");
     writeln!(out, "}}");
     writeln!(out);

@@ -359,7 +359,7 @@ impl DirectOsProbeApp {
         };
         let url = props.get("url").and_then(|v| v.as_str()).unwrap_or("https://nve.dev");
         let do_open = props.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
-        let initial_res = client.initial_url();
+        let pending_res = client.take_pending_url();
         let can_res = client.can_open_url(url);
         let open_st = if do_open {
             status_code(client.open_url(url))
@@ -368,16 +368,16 @@ impl DirectOsProbeApp {
         };
         let mut w = BinWriter::with_capacity(192);
         w.map(|m| {
-            m.key("initial_status")
-                .i64(i64::from(status_code_val(&initial_res)));
-            match &initial_res {
+            m.key("pending_status")
+                .i64(i64::from(status_code_val(&pending_res)));
+            match &pending_res {
                 Ok(Some(s)) => {
-                    m.key("has_initial").bool(true);
-                    m.key("initial_url").str(s);
+                    m.key("has_pending").bool(true);
+                    m.key("pending_url").str(s);
                 }
                 _ => {
-                    m.key("has_initial").bool(false);
-                    m.key("initial_url").str("");
+                    m.key("has_pending").bool(false);
+                    m.key("pending_url").str("");
                 }
             }
             m.key("can_open_status")

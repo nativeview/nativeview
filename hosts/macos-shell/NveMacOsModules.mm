@@ -43,7 +43,7 @@ bool DirectOsModules::registerAll(const NveRuntimeApi *api) noexcept {
       unregisterAll();
       return false;
     }
-    linking_.startObserving(sink);
+    linking_.setEventSink(sink);
     system_env_.startObserving(sink);
     return true;
   } catch (...) {
@@ -54,7 +54,7 @@ bool DirectOsModules::registerAll(const NveRuntimeApi *api) noexcept {
 
 void DirectOsModules::unregisterAll() noexcept {
   try {
-    linking_.stopObserving();
+    linking_.setEventSink(NveDirectEventSink{nullptr, nullptr});
     system_env_.stopObserving();
     desktop_menu_.set_event_sink(NveDirectEventSink{nullptr, nullptr});
     desktop_menu_reg_.unregister();

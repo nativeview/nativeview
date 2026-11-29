@@ -94,7 +94,7 @@ void main() {
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     // Live host temp directory must resolve to an existing path.
-    final liveTemp = DartFilesystemHost().standardPath(StandardPathKind.temp);
+    final liveTemp = DartFilesystemHost().standardPath(nveSurfaceToken(), StandardPathKind.temp);
     expect(Directory(liveTemp).existsSync(), isTrue);
   });
 
@@ -158,30 +158,30 @@ void main() {
 
     // No delegate attached -> honest Unsupported.
     await expectLater(
-      host.pickFiles(pickOpts, requestId: 1),
+      host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 1),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     await expectLater(
-      host.saveFile(saveOpts, requestId: 2),
+      host.saveFile(nveSurfaceToken(), saveOpts, requestId: 2),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
 
     // Delegate returns null -> user dismissed dialog -> Ok(vec![]) / Ok(None) per filesystem.nve.rs.
     final delegate = _FakePickerDelegate();
     host.attachPicker(delegate);
-    expect(await host.pickFiles(pickOpts, requestId: 3), isEmpty);
-    expect(await host.saveFile(saveOpts, requestId: 4), isNull);
+    expect(await host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 3), isEmpty);
+    expect(await host.saveFile(nveSurfaceToken(), saveOpts, requestId: 4), isNull);
 
     // Delegate returns chosen paths -> succeeds.
     delegate.onPick = (opts, _) async => <String>['/tmp/a.txt', '/tmp/b.txt'];
     delegate.onSave = (opts, _) async => '/tmp/${opts.defaultName}';
-    expect(await host.pickFiles(pickOpts, requestId: 5), ['/tmp/a.txt', '/tmp/b.txt']);
-    expect(await host.saveFile(saveOpts, requestId: 6), '/tmp/note.txt');
+    expect(await host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 5), ['/tmp/a.txt', '/tmp/b.txt']);
+    expect(await host.saveFile(nveSurfaceToken(), saveOpts, requestId: 6), '/tmp/note.txt');
 
     // Explicit cancel(requestId) notifies delegate and cancels pending future.
     final pendingGate = Completer<List<String>?>();
     delegate.onPick = (_, __) => pendingGate.future;
-    final fut = host.pickFiles(pickOpts, requestId: 77);
+    final fut = host.pickFiles(nveSurfaceToken(), pickOpts, requestId: 77);
     expect(host.pendingRequestCount, 1);
     host.cancel(77);
     expect(delegate.cancelledIds, [77]);

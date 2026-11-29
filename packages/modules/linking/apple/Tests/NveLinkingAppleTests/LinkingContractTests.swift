@@ -1,0 +1,78 @@
+import CNveAbi
+import XCTest
+
+@testable import NveLinkingApple
+
+/// The Swift leaf against the generated `nve_linking::contract` conformance vectors, plus the
+/// enqueue-before-emit ordering of `AppleLinkingHost.handleIncomingUrl`.
+final class LinkingContractTests: XCTestCase {
+    func testConstantsMatchContract() {
+        XCTAssertEqual(maxPendingUrls, LinkingContract.maxPendingUrls)
+        XCTAssertEqual(maxUrlBytes, LinkingContract.maxUrlBytes)
+    }
+
+    func testValidationVectors() {
+        for (i, (input, expected)) in LinkingContract.validationVectors.enumerated() {
+            XCTAssertEqual(validateLinkingUrl(input), expected, "validation vector \(i)")
+        }
+    }
+
+    func testQueueScript() {
+        let q = PendingUrlQueue()
+        for (i, step) in LinkingContract.queueScript.enumerated() {
+            switch step {
+            case let .enqueue(target, url, accepted):
+                XCTAssertEqual(q.enqueue(url, target: target), accepted, "step \(i)")
+            case let .enqueueLaunch(target, url, accepted):
+                XCTAssertEqual(q.enqueueLaunch(url, target: target), accepted, "step \(i)")
+            case let .take(surface, expected):
+                XCTAssertEqual(q.take(surface: surface), expected, "step \(i)")
+            case let .discard(surface):
+                q.discard(surface: surface)
+            }
+        }
+        XCTAssertEqual(q.count, 0)
+    }
+
+    /// A consumer draining from inside the sink callback already sees the URL; the wake-up is
+    /// payload-free and addressed to the delivery's surface.
+    func testHandleIncomingUrlEnqueuesBeforeEmitting() {
+        final class Probe {
+            let host = AppleLinkingHost()
+            var drained: [String] = []
+            var targets: [UInt32] = []
+            var payloadLens: [Int] = []
+        }
+        let probe = Probe()
+        let ctx = Unmanaged.passUnretained(probe).toOpaque()
+        let emit: NveDirectEventSinkFn = { ctx, target, _, _, _, _, len in
+            let p = Unmanaged<Probe>.fromOpaque(ctx!).takeUnretainedValue()
+            p.targets.append(target.surface_id)
+            p.payloadLens.append(Int(len))
+            if let url = try? p.host.takePendingUrl(surface: target) { p.drained.append(url) }
+            return 0
+        }
+
+        // Unbound: queued silently, drained on the next bind.
+        XCTAssertEqual(probe.host.handleIncomingUrl("nve://before-bind"), 0)
+        probe.host.setEventSink(NveDirectEventSink(sink_ctx: ctx, emit_fn: emit))
+        XCTAssertEqual(try probe.host.takePendingUrl(surface: NveSurfaceToken(surface_id: 9, reload_gen: 0)), "nve://before-bind")
+
+        XCTAssertEqual(probe.host.handleIncomingUrl(" nve://inside-sink\n", target: NveSurfaceToken(surface_id: 3, reload_gen: 1)), 0)
+        XCTAssertEqual(probe.drained, ["nve://inside-sink"])
+        XCTAssertEqual(probe.targets, [3])
+        XCTAssertEqual(probe.payloadLens, [0])
+
+        // Rejected input neither queues nor wakes.
+        XCTAssertNotEqual(probe.host.handleIncomingUrl("not a url"), 0)
+        XCTAssertEqual(probe.targets.count, 1)
+
+        // A destroyed surface's targeted entries are dropped; broadcast ones survive.
+        probe.host.setEventSink(NveDirectEventSink(sink_ctx: nil, emit_fn: nil))
+        probe.host.handleIncomingUrl("nve://dead", target: NveSurfaceToken(surface_id: 5, reload_gen: 0))
+        probe.host.handleIncomingUrl("nve://keep")
+        probe.host.discardSurface(5)
+        XCTAssertEqual(try probe.host.takePendingUrl(surface: NveSurfaceToken(surface_id: 5, reload_gen: 0)), "nve://keep")
+        XCTAssertNil(try probe.host.takePendingUrl(surface: NveSurfaceToken(surface_id: 5, reload_gen: 0)))
+    }
+}

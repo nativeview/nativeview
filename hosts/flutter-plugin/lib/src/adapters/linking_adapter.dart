@@ -24,7 +24,7 @@ final class FlutterLinkingAdapter with WidgetsBindingObserver implements Linking
     this.openUrlHandler,
     this.canOpenUrlHandler,
     this.enableChannelLauncher = false,
-    this.queryInitialUrlChannel = false,
+    this.queryLaunchUrlChannel = false,
     this.onAsyncError,
   })  : channel = channel ?? defaultChannel,
         _supportedSchemes = <String>{
@@ -57,14 +57,14 @@ final class FlutterLinkingAdapter with WidgetsBindingObserver implements Linking
   /// `Ok(())` when nothing opened.
   final bool enableChannelLauncher;
 
-  /// When `true`, [startListening] also queries `MethodChannel('dev.nve.linking').initialUrl`.
+  /// When `true`, [startListening] also queries `MethodChannel('dev.nve.linking').launchUrl`.
   ///
   /// Defaults to `false` so hosts without a custom native plugin channel rely on Flutter's
   /// synchronous `PlatformDispatcher.defaultRouteName` and never leave pending platform messages
-  /// in widget tests. Call [fetchInitialUrl] explicitly when using a native linking channel.
-  final bool queryInitialUrlChannel;
+  /// in widget tests. Call [fetchLaunchUrl] explicitly when using a native linking channel.
+  final bool queryLaunchUrlChannel;
 
-  /// Optional callback invoked if an async channel `openUrl` or `initialUrl` call fails.
+  /// Optional callback invoked if an async channel `openUrl` or `launchUrl` call fails.
   final DirectAdapterAsyncErrorHandler? onAsyncError;
 
   final Set<Future<void>> _pendingOps = <Future<void>>{};
@@ -76,23 +76,18 @@ final class FlutterLinkingAdapter with WidgetsBindingObserver implements Linking
   /// [canOpenUrlHandler] is unset.
   Set<String> get supportedSchemes => Set<String>.unmodifiable(_supportedSchemes);
 
-  /// Waits for all in-flight asynchronous channel calls (`openUrl`, `initialUrl`) to settle.
+  /// Waits for all in-flight asynchronous channel calls (`openUrl`, `launchUrl`) to settle.
   Future<void> flushPending() => drainPendingAdapterOps(_pendingOps);
 
-  /// Explicitly queries the native `dev.nve.linking` channel for a cold-start `initialUrl` and
-  /// latches it onto the attached [DartLinkingHost] if none is set yet.
-  Future<String?> fetchInitialUrl() async {
+  /// Explicitly queries the native `dev.nve.linking` channel for the cold-start `launchUrl` and
+  /// replays it into the attached [DartLinkingHost] (idempotent while still undrained).
+  Future<String?> fetchLaunchUrl() async {
     if (!isFlutterServicesBindingInitialized()) {
       return null;
     }
     try {
-      final raw = await channel.invokeMethod<String>('initialUrl');
-      final active = _host;
-      if (active != null && raw != null && raw.isNotEmpty && active.initialUrl() == null) {
-        try {
-          active.setInitialUrl(raw);
-        } on DirectException catch (_) {}
-      }
+      final raw = await channel.invokeMethod<String>('launchUrl');
+      if (raw != null) _host?.deliverLaunchUrl(raw);
       return raw;
     } on services.MissingPluginException {
       return null;
@@ -109,22 +104,16 @@ final class FlutterLinkingAdapter with WidgetsBindingObserver implements Linking
     stopListening();
     _host = host;
     if (isFlutterWidgetsBindingInitialized()) {
-      if (host.initialUrl() == null) {
-        final route = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
-        if (route.contains(':')) {
-          try {
-            host.setInitialUrl(route);
-          } on DirectException catch (_) {}
-        }
-      }
+      final route = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
+      if (route.contains(':')) host.deliverLaunchUrl(route);
       WidgetsBinding.instance.addObserver(this);
       _observingWidgets = true;
     }
     if (isFlutterServicesBindingInitialized()) {
       channel.setMethodCallHandler(_handleMethodCall);
       _channelBound = true;
-      if (queryInitialUrlChannel) {
-        trackPendingAdapterOp(_pendingOps, fetchInitialUrl().then((_) {}), onAsyncError);
+      if (queryLaunchUrlChannel) {
+        trackPendingAdapterOp(_pendingOps, fetchLaunchUrl().then((_) {}), onAsyncError);
       }
     }
   }

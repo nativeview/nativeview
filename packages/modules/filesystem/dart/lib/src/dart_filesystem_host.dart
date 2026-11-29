@@ -8,6 +8,7 @@ import 'dart:isolate' show Isolate;
 import 'dart:typed_data';
 
 import 'package:nve_host/nve_host.dart';
+import 'package:nve_host/nve_host_ffi.dart' show NveSurfaceToken;
 
 import 'filesystem_hybrid.generated.dart';
 
@@ -192,7 +193,7 @@ final class DartFilesystemHost extends HybridFilesystemHost {
   int get pendingRequestCount => _pendingCancels.length;
 
   @override
-  String standardPath(StandardPathKind kind) {
+  String standardPath(NveSurfaceToken surface, StandardPathKind kind) {
     final override = _standardPathResolver?.call(kind);
     if (override != null) {
       final clean = normalizeDirectoryPath(override);
@@ -205,7 +206,7 @@ final class DartFilesystemHost extends HybridFilesystemHost {
   }
 
   @override
-  Future<List<String>> pickFiles(FilePickerOptions opts, {int requestId = 0}) {
+  Future<List<String>> pickFiles(NveSurfaceToken surface, FilePickerOptions opts, {int requestId = 0}) {
     final delegate = _pickerDelegate;
     if (delegate == null) {
       return Future<List<String>>.error(
@@ -275,7 +276,7 @@ final class DartFilesystemHost extends HybridFilesystemHost {
   }
 
   @override
-  Future<String?> saveFile(SaveFileOptions opts, {int requestId = 0}) {
+  Future<String?> saveFile(NveSurfaceToken surface, SaveFileOptions opts, {int requestId = 0}) {
     final delegate = _pickerDelegate;
     if (delegate == null) {
       return Future<String?>.error(

@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -42,7 +43,7 @@ struct DirectOsApp {
   std::string temp_path;
   int32_t temp_status = 0;
   int32_t haptics_status = 0;
-  std::string initial_url;
+  std::string launch_url;  // First deep link drained via `take_pending_url` on bind.
   int32_t theme_status = 0;
   uint8_t polled_scheme = 0u;
   uint16_t polled_scale = 0u;
@@ -74,6 +75,18 @@ struct DirectOsApp {
     return static_cast<const Ops*>(raw);
   }
 
+  /// Pops one pending deep link for this surface (`std::nullopt` when empty or unavailable).
+  std::optional<std::string> take_pending_url() const {
+    const auto* lnk = resolve_ops<NveModLinkingHostOps>(
+        NVE_MOD_LINKING_SERVICE_ID, NVE_MOD_LINKING_SCHEMA_HASH);
+    if (lnk == nullptr || lnk->take_pending_url == nullptr) return std::nullopt;
+    BytesSinkCollector sink;
+    const int32_t st =
+        lnk->take_pending_url(lnk->host_ctx, env.surface, &BytesSinkCollector::callback, &sink);
+    if (st != NVE_MOD_OK || !sink.called() || sink.violated()) return std::nullopt;
+    return sink.take_string();
+  }
+
   void run_initial_probes() {
     if (const auto* fs = resolve_ops<NveModFilesystemHostOps>(
             NVE_MOD_FILESYSTEM_SERVICE_ID, NVE_MOD_FILESYSTEM_SCHEMA_HASH);
@@ -97,17 +110,9 @@ struct DirectOsApp {
       haptics_status = NVE_MOD_NOT_FOUND;
     }
 
-    if (const auto* lnk = resolve_ops<NveModLinkingHostOps>(
-            NVE_MOD_LINKING_SERVICE_ID, NVE_MOD_LINKING_SCHEMA_HASH);
-        lnk != nullptr && lnk->initial_url != nullptr) {
-      BytesSinkCollector sink;
-      const int32_t st = lnk->initial_url(
-          lnk->host_ctx, env.surface, &BytesSinkCollector::callback, &sink);
-      if (st == NVE_MOD_OK && sink.called() && !sink.violated()) {
-        initial_url = sink.take_string();
-      } else {
-        initial_url.clear();
-      }
+    launch_url.clear();
+    while (auto url = take_pending_url()) {
+      if (launch_url.empty()) launch_url = std::move(*url);
     }
 
     if (const auto* se = resolve_ops<NveModSystemEnvHostOps>(
@@ -182,7 +187,7 @@ struct DirectOsApp {
            ";thm=" + std::to_string(theme_status) +
            ";sc=" + std::to_string(polled_scale) +
            ";loc=" + polled_locale +
-           ";init=" + initial_url +
+           ";launch=" + launch_url +
            ";clip=" + std::to_string(clip_status) +
            ";has=" + std::to_string(clip_has_text) +
            ";ct=" + clip_text;
@@ -271,9 +276,10 @@ uint32_t app_dispatch_direct_event(
     }
   } else if (service_id == NVE_MOD_LINKING_SERVICE_ID &&
              event_id == NVE_MOD_LINKING_EVENT_URL_RECEIVED) {
+    // Payload-free wake-up: drain the host's pending queue (the single source of truth).
+    if (len != 0u) return 0u;
     app->url_event_count += 1u;
-    app->last_event_url.assign(
-        len > 0u ? reinterpret_cast<const char*>(ptr) : "", len);
+    while (auto url = app->take_pending_url()) app->last_event_url = std::move(*url);
     app->dirty = true;
     return 1u;
   }

@@ -219,18 +219,15 @@ int main() {
     CHECK(summary1 != nil && [summary1 containsString:@"async=1"]);
     CHECK([summary1 containsString:@"theme_ev="]);
 
-    // Push incoming deep-link URL and verify `initial_url` + `url_received` push delivery.
-    CHECK(modules.linking().handleIncomingUrl("nve://demo/route?id=9") >= 0);
+    // An incoming deep link is queued, the payload-free `url_received` wakes the cdylib, and the
+    // cdylib drains it via `take_pending_url` exactly once (nothing remains queued).
+    CHECK(modules.linking().handleIncomingUrl("  nve://demo/route?id=9\n") == NVE_MOD_OK);
+    CHECK(modules.linking().handleIncomingUrl("not a url") == NVE_MOD_INVALID_ARG);
     [view.nveHost renderFrame];
     NSString *summary_url = label_text(view, 2u);
     CHECK(summary_url != nil && [summary_url containsString:@"url_ev=1"]);
     CHECK([summary_url containsString:@"url=nve://demo/route?id=9"]);
-    auto init_url = modules.linking().initialUrl(NveSurfaceToken{0u, 0u});
-    CHECK(init_url.has_value() && *init_url == "nve://demo/route?id=9");
-    // The same URL is also queued loss-free for `take_pending_url()`, exactly once.
-    auto pending_url = modules.linking().takePendingUrl(NveSurfaceToken{1u, 0u});
-    CHECK(pending_url.has_value() && *pending_url == "nve://demo/route?id=9");
-    CHECK(!modules.linking().takePendingUrl(NveSurfaceToken{1u, 0u}).has_value());
+    CHECK(!modules.linking().takePendingUrl(NveSurfaceToken{0u, 0u}).has_value());
 
     // Push a distinct retained `theme_changed` snapshot and mark state, then execute a REAL Tier-2
     // `cdylib` hot reload and prove the newly reloaded app automatically receives the retained

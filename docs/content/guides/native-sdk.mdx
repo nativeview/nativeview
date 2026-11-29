@@ -18,7 +18,7 @@ Native platform capabilities are decomposed into a tiny shared core (`packages/c
 | `nve-clipboard` | `ClipboardClient` | `0x0010` | `read_text()`, `write_text(&str)`, `has_text()`, `clear()` |
 | `nve-filesystem` | `FilesystemClient` | `0x0011` | `pick_open_files(...)`, `pick_save_file(...)`, `standard_path(StandardPathKind)` |
 | `nve-secure-store` | `SecureStoreClient` | `0x0012` | `get(service, account)`, `set(...)`, `delete(...)` |
-| `nve-linking` | `LinkingClient` | `0x0013` | `open_url(&str)`, `can_open_url(&str)`, `initial_url()`, push `LinkingEvent` |
+| `nve-linking` | `LinkingClient` | `0x0013` | `open_url(&str)`, `can_open_url(&str)`, `take_pending_url()`, payload-free `LinkingEvent::UrlReceived` wake-up |
 | `nve-system-env` | `SystemEnvClient` | `0x0014` | `get_theme()` (`NVT2`), `get_locale()` (`NVL1`), live `SystemEnvBridge` pushes |
 | `nve-haptics` | `HapticsClient` | `0x0016` | `impact(ImpactStyle)`, `selection()`, `notification(NotificationHaptic)` |
 | `nve-storage` | `KvStore` / `StorageBackend` | — | Standalone pure-Rust crash-safe WAL binary KV store (`open`, `get`, `put`, `delete`, `scan_prefix`, `commit_batch`, `compact`) |

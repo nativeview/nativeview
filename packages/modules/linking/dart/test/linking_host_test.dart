@@ -1,10 +1,11 @@
 import 'dart:ffi' as ffi;
-import 'dart:typed_data';
 
 import 'package:nve_host/nve_host.dart';
 import 'package:nve_host/nve_host_ffi.dart';
 import 'package:nve_linking_dart/nve_linking_dart.dart';
 import 'package:test/test.dart';
+
+import 'src/linking_contract_vectors.generated.dart';
 
 final class _FakeLinkingAdapter implements LinkingPlatformAdapter {
   final List<String> opened = <String>[];
@@ -25,7 +26,7 @@ typedef _CanOpenUrlDart = int Function(
   int,
   ffi.Pointer<ffi.Uint8>,
 );
-typedef _InitialUrlDart = int Function(
+typedef _TakePendingUrlDart = int Function(
   ffi.Pointer<ffi.Void>,
   NveSurfaceToken,
   ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>,
@@ -33,43 +34,58 @@ typedef _InitialUrlDart = int Function(
 );
 
 void main() {
-  test('DartLinkingHost pending URL queue is FIFO, loss-free, deduplicated, and bounded', () {
-    final emitted = <String>[];
-    final host = DartLinkingHost(initialUrl: 'nve://launch/1', eventEmitter: (_, url) {
-      emitted.add(url);
+  test('contract validation vectors', () {
+    expect(maxPendingLinkingUrls, contractMaxPendingUrls);
+    expect(maxLinkingUrlBytes, contractMaxUrlBytes);
+    for (final (i, (input, expected)) in validationVectors.indexed) {
+      expect(contractValidateLinkingUrl(input), expected, reason: 'validation vector $i');
+    }
+  });
+
+  test('contract queue script', () {
+    final q = PendingUrlQueue();
+    for (final (i, (kind, surface, url, accepted)) in queueScript.indexed) {
+      switch (kind) {
+        case StepKind.enqueue:
+          expect(q.enqueue(url!, surface), accepted, reason: 'step $i');
+        case StepKind.enqueueLaunch:
+          expect(q.enqueueLaunch(url!, surface), accepted, reason: 'step $i');
+        case StepKind.take:
+          expect(q.take(surface), url, reason: 'step $i');
+        case StepKind.discard:
+          q.discard(surface);
+      }
+    }
+    expect(q.length, 0);
+  });
+
+  test('DartLinkingHost enqueues before emitting a payload-free, surface-targeted wake-up', () {
+    late final DartLinkingHost host;
+    final drained = <String?>[];
+    final targets = <int>[];
+    host = DartLinkingHost(eventEmitter: (target) {
+      targets.add(target.surfaceId);
+      drained.add(host.takePendingUrl(target));
       return ModStatus.ok.code;
     });
+    final s3 = nveSurfaceToken(surfaceId: 3, reloadGen: 1);
+    expect(host.handleIncomingUrl(' nve://inside-sink\n', target: s3), ModStatus.ok.code);
+    expect(drained, ['nve://inside-sink']);
+    expect(targets, [3]);
 
-    // Cold start: the launch URL is queued before any surface binds and delivered exactly once.
-    expect(host.takePendingUrl(), 'nve://launch/1');
-    expect(host.takePendingUrl(), isNull);
-    expect(host.initialUrl(), 'nve://launch/1');
+    // Rejected input neither queues nor wakes.
+    expect(host.onUrlOpened('not a url'), ModStatus.invalidArg.code);
+    expect(targets, [3]);
 
-    // Several URLs received while unbound keep FIFO order; each also emits one wake event.
-    expect(host.handleIncomingUrl('nve://a'), ModStatus.ok.code);
-    expect(host.onUrlOpened('nve://b'), ModStatus.ok.code);
-    expect(emitted, ['nve://a', 'nve://b']);
-    expect(host.takePendingUrl(), 'nve://a');
-    expect(host.takePendingUrl(), 'nve://b');
-    expect(host.takePendingUrl(), isNull);
-
-    // Invalid URLs are rejected and never queued.
-    expect(host.handleIncomingUrl('not a url'), ModStatus.invalidArg.code);
-    expect(() => host.setInitialUrl(''), throwsA(isA<DirectException>()));
-    expect(host.takePendingUrl(), isNull);
-
-    // Overflow evicts the oldest; a bounded drain returns exactly the newest entries.
-    const total = maxPendingLinkingUrls + 5;
-    for (var i = 0; i < total; i++) {
-      host.handleIncomingUrl('nve://burst/$i');
-    }
-    final drained = <String>[];
-    for (var i = 0; i <= maxPendingLinkingUrls; i++) {
-      final url = host.takePendingUrl();
-      if (url == null) break;
-      drained.add(url);
-    }
-    expect(drained, [for (var i = total - maxPendingLinkingUrls; i < total; i++) 'nve://burst/$i']);
+    // Launch replay is idempotent while undrained; a destroyed surface's entries are dropped.
+    host.eventEmitter = (_) => ModStatus.ok.code;
+    expect(host.deliverLaunchUrl('nve://launch'), ModStatus.ok.code);
+    expect(host.deliverLaunchUrl('nve://launch'), ModStatus.ok.code);
+    expect(host.handleIncomingUrl('nve://dead', target: nveSurfaceToken(surfaceId: 5)), ModStatus.ok.code);
+    host.discardSurface(5);
+    final s5 = nveSurfaceToken(surfaceId: 5);
+    expect(host.takePendingUrl(s5), 'nve://launch');
+    expect(host.takePendingUrl(s5), isNull);
   });
 
   test('validateLinkingUrl enforces strict RFC 3986 scheme and dangerous-scheme blocking', () {
@@ -113,18 +129,19 @@ void main() {
     }
   });
 
-  test('DartLinkingHost manages cold-start initialUrl, canOpenUrl, openUrl, and url_received events', () {
+  test('DartLinkingHost canOpenUrl, openUrl, native url_received wake-ups, and C-ABI take', () {
     final adapter = _FakeLinkingAdapter();
     final host = DartLinkingHost(adapter: adapter);
+    final s0 = nveSurfaceToken();
 
-    expect(host.initialUrl(), isNull);
-    expect(host.canOpenUrl('https://example.com'), isTrue);
-    expect(host.canOpenUrl('nve-bogus-999://x'), isFalse);
-    expect(host.canOpenUrl('javascript:alert(1)'), isFalse);
-    expect(host.canOpenUrl(r'nve://host\unc'), isFalse);
-    expect(host.canOpenUrl(r'nve://host/path?q=a\b'), isTrue);
+    expect(host.canOpenUrl(s0, 'https://example.com'), isTrue);
+    expect(host.canOpenUrl(s0, ' https://example.com\t'), isTrue);
+    expect(host.canOpenUrl(s0, 'nve-bogus-999://x'), isFalse);
+    expect(host.canOpenUrl(s0, 'javascript:alert(1)'), isFalse);
+    expect(host.canOpenUrl(s0, r'nve://host\unc'), isFalse);
+    expect(host.canOpenUrl(s0, r'nve://host/path?q=a\b'), isTrue);
 
-    host.openUrl('https://example.com/docs');
+    host.openUrl(s0, 'https://example.com/docs');
     expect(adapter.opened, ['https://example.com/docs']);
 
     final emitted = <(int, int, String)>[];
@@ -141,8 +158,9 @@ void main() {
         expect(serviceId, LinkingHostRegistration.serviceId);
         expect(eventId, 1);
         expect(flags, 0);
-        final ev = LinkingUrlReceivedEvent.decodeWire(directTryReadBorrowedBytes(ptr, len) ?? Uint8List(0));
-        emitted.add((target.surfaceId, target.reloadGen, ev.url));
+        // Payload-free wake-up: the URL is already queued, so draining inside the sink sees it.
+        expect(len, 0);
+        emitted.add((target.surfaceId, target.reloadGen, host.takePendingUrl(target) ?? ''));
         return ModStatus.ok.code;
       },
       exceptionalReturn: -8,
@@ -159,15 +177,13 @@ void main() {
       expect(host.onUrlOpened('nve://app/\uD800'), ModStatus.invalidArg.code);
       expect(host.onUrlOpened('nve://app/first'), ModStatus.ok.code);
       expect(host.onUrlOpened('nve://app/second', target: nveSurfaceToken(surfaceId: 4, reloadGen: 2)), ModStatus.ok.code);
-      // Cold-start initialUrl latches on first valid incoming URL and stays stable.
-      expect(host.initialUrl(), 'nve://app/first');
       expect(emitted, [(0, 0, 'nve://app/first'), (4, 2, 'nve://app/second')]);
 
       // Verify C-ABI thunks directly.
       final ops = reg.opsPointer.ref;
       final openFn = ops.openUrl.asFunction<_OpenUrlDart>();
       final canFn = ops.canOpenUrl.asFunction<_CanOpenUrlDart>();
-      final initFn = ops.initialUrl.asFunction<_InitialUrlDart>();
+      final takeFn = ops.takePendingUrl.asFunction<_TakePendingUrlDart>();
       final surface = nveSurfaceToken(surfaceId: 4, reloadGen: 2);
 
       HybridArena.using<void>((arena) {
@@ -177,18 +193,19 @@ void main() {
         expect(canFn(ops.hostCtx, surface, s.ptr, s.len, outCan), ModStatus.ok.code);
         expect(outCan.value, 1);
 
+        // Detached: queued silently, then popped exactly once through the C-ABI thunk.
+        host.detachEventSink();
+        expect(host.onUrlOpened('nve://app/after-detach', target: surface), ModStatus.ok.code);
+        expect(emitted.length, 2);
         final sinkCollector = DirectBytesSink();
         try {
-          expect(initFn(ops.hostCtx, surface, sinkCollector.nativeFunction, sinkCollector.context), ModStatus.ok.code);
-          expect(sinkCollector.takeString(), 'nve://app/first');
+          expect(takeFn(ops.hostCtx, surface, sinkCollector.nativeFunction, sinkCollector.context), ModStatus.ok.code);
+          expect(sinkCollector.takeString(), 'nve://app/after-detach');
+          expect(takeFn(ops.hostCtx, surface, sinkCollector.nativeFunction, sinkCollector.context), ModStatus.okNone.code);
         } finally {
           sinkCollector.close();
         }
       });
-
-      host.detachEventSink();
-      expect(host.onUrlOpened('nve://app/after-detach'), ModStatus.ok.code);
-      expect(emitted.length, 2);
     } finally {
       reg.close();
       sinkCallable.close();

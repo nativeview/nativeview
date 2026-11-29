@@ -75,7 +75,7 @@ pub(super) fn emit_dart_host_thunk(
     if method.is_async {
         writeln!(out, "      if (_onDone == ffi.nullptr) return ModStatus.invalidArg.code;");
     }
-    let mut call_args = Vec::new();
+    let mut call_args = vec!["_surf".to_owned()];
     for (pidx, p) in method.params.iter().enumerate() {
         let local = format!("_arg{pidx}");
         match classify_direct_param(&p.ty, spec) {

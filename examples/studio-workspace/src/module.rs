@@ -329,7 +329,7 @@ impl StudioWorkspaceModule {
         let services = Arc::clone(&self.host_services);
         let slots = Some(services.slots());
         let fetched_env = direct_host::fetch_system_env(Some(&direct), slots).ok();
-        let pending_urls = direct_host::drain_pending_urls(Some(&direct), slots).unwrap_or_default();
+        let pending_urls = direct_host::drain_pending_urls(Some(&direct), slots);
         let scale_changed = fetched_env
             .as_ref()
             .is_some_and(|e| self.surface.set_text_scale(e.theme.font_scale()));

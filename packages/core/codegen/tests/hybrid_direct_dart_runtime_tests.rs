@@ -239,10 +239,10 @@ final class _DartThemeHost extends HybridSystemThemeHost {
   );
 
   @override
-  ThemeSnapshot current() => _snap;
+  ThemeSnapshot current(NveSurfaceToken surface) => _snap;
 
   @override
-  void setPreferredScheme(ColorScheme scheme) {
+  void setPreferredScheme(NveSurfaceToken surface, ColorScheme scheme) {
     _snap = ThemeSnapshot(
       scheme: scheme,
       highContrast: _snap.highContrast,
@@ -259,19 +259,19 @@ final class _DartClipboardHost extends HybridClipboardHost {
   final Map<String, Uint8List> _blobs = <String, Uint8List>{};
 
   @override
-  String? readText() => _text;
+  String? readText(NveSurfaceToken surface) => _text;
 
   @override
-  void writeText(String text) => _text = text;
+  void writeText(NveSurfaceToken surface, String text) => _text = text;
 
   @override
-  Uint8List? readBytes(String mime) => _blobs[mime];
+  Uint8List? readBytes(NveSurfaceToken surface, String mime) => _blobs[mime];
 
   @override
-  void writeBytes(String mime, Uint8List data) => _blobs[mime] = Uint8List.fromList(data);
+  void writeBytes(NveSurfaceToken surface, String mime, Uint8List data) => _blobs[mime] = Uint8List.fromList(data);
 
   @override
-  void clear() {
+  void clear(NveSurfaceToken surface) {
     _text = null;
     _blobs.clear();
   }
@@ -693,15 +693,15 @@ final class _DartEdgeHost extends HybridEdgeHostHost {
   int lastRequestId = 0;
 
   @override
-  bool? echoOptBool(bool? v) => v;
+  bool? echoOptBool(NveSurfaceToken surface, bool? v) => v;
 
   @override
-  String failSyncStr() {
+  String failSyncStr(NveSurfaceToken surface) {
     throw const DirectException(-1, 'bad \uD800 surrogate');
   }
 
   @override
-  Future<String> runAsyncStr(String tag, {int requestId = 0}) {
+  Future<String> runAsyncStr(NveSurfaceToken surface, String tag, {int requestId = 0}) {
     lastRequestId = requestId;
     if (tag == 'late-ok') {
       return lateOkGate.future;

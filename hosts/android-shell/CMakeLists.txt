@@ -84,6 +84,8 @@ add_library(nve_android_shell SHARED
   NveAndroidEventsJni.cpp
   NveAndroidDirectHostJni.cpp
   ${_nve_direct_jni_sources}
+  # The Android Linking leaf (`dev.nve.linking.LinkingNative`), shared with `hosts/compose-kit`.
+  "${NVE_REPO_ROOT}/packages/modules/linking/cxx/android/NveLinkingAndroid.cpp"
 )
 target_include_directories(nve_android_shell PRIVATE
   "${NVE_JAVA_CONTRACT_DIR}"
@@ -138,6 +140,9 @@ if(NOT ANDROID)
     file(GLOB_RECURSE _nve_jvm_sources CONFIGURE_DEPENDS
       "${NVE_HOST_JAVA_SRC}/*.java"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/jvm/*.java")
+    # The platform-free Linking leaf core (its JNI half is linked into `nve_android_shell`).
+    list(APPEND _nve_jvm_sources
+      "${NVE_REPO_ROOT}/packages/modules/linking/android/src/main/java/dev/nve/linking/LinkingNative.java")
     set(NVE_JVM_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/jvm-classes")
     add_custom_command(
       OUTPUT "${NVE_JVM_CLASSES}/.stamp"

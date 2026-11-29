@@ -23,7 +23,7 @@ use nve_host_services::{ServiceError, ServiceSlots};
 use nve_linking::generated::LinkingBackend as DirectLinkingOps;
 use nve_linking::{
     DirectLinkingClient, EVENT_URL_RECEIVED, LinkingBackend, MAX_PENDING_URLS,
-    NVE_MOD_LINKING_SERVICE_ID, decode_url_received_payload, validate_url,
+    NVE_MOD_LINKING_SERVICE_ID, validate_linking_url,
 };
 #[cfg(feature = "secure-store")]
 use nve_secure_store::generated::SecureStoreBackend as DirectSecureStoreOps;
@@ -180,12 +180,13 @@ pub fn show_desktop_context_menu(
 
 /// Accepts only `http(s)://<authority>` (non-empty authority without whitespace) and `mailto:`.
 fn validate_safe_external_url(url: &str) -> Result<&str, ServiceError> {
-    let (scheme, rest) = validate_url(url)?;
+    let url = validate_linking_url(url)?;
+    let (scheme, rest) = url.split_once(':').unwrap_or_default();
     if scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http") {
         let authority = rest
             .strip_prefix("//")
             .map(|r| r.split(['/', '?', '#']).next().unwrap_or_default())
-            .filter(|a| !a.is_empty() && !a.contains(char::is_whitespace));
+            .filter(|a| !a.is_empty());
         if authority.is_none() {
             return Err(ServiceError::InvalidArg(format!(
                 "missing or invalid authority after {scheme}:"
@@ -196,7 +197,7 @@ fn validate_safe_external_url(url: &str) -> Result<&str, ServiceError> {
             "blocked external URL scheme: {scheme}"
         )));
     }
-    Ok(url.trim())
+    Ok(url)
 }
 
 /// Opens an external URL after strict scheme validation (`https://`/`http://`/`mailto:` only).
@@ -217,36 +218,14 @@ pub fn take_pending_url(
     direct_or_slots!(host, slots, DirectLinkingClient => LinkingBackend, |b| b.take_pending_url())
 }
 
-/// Drains up to [`MAX_PENDING_URLS`] queued deep-link URLs in FIFO order (one host queue's
-/// capacity, so a single drain empties it). `Err` only when the very first pop fails, i.e. the
-/// backend has no pending queue at all.
-pub fn drain_pending_urls(
-    host: Option<&DirectHostHandle>,
-    slots: Option<&ServiceSlots>,
-) -> Result<Vec<String>, ServiceError> {
-    let mut urls = Vec::new();
-    for _ in 0..MAX_PENDING_URLS {
-        match take_pending_url(host, slots) {
-            Ok(Some(url)) => urls.push(url),
-            Ok(None) => break,
-            Err(e) if urls.is_empty() => return Err(e),
-            Err(_) => break,
-        }
-    }
-    Ok(urls)
-}
-
-/// Resolves a `url_received` wake-up into the URLs to route. Hosts enqueue every incoming URL
-/// before emitting the event, so the queue is the single source of truth (loss-free across
-/// unbound/unmounted windows, no duplicates when several events coalesce into one drain); only a
-/// backend without a queue falls back to the event payload.
-fn received_urls(
-    host: Option<&DirectHostHandle>,
-    slots: Option<&ServiceSlots>,
-    payload: &[u8],
-) -> Vec<String> {
-    drain_pending_urls(host, slots)
-        .unwrap_or_else(|_| decode_url_received_payload(payload).ok().into_iter().collect())
+/// Drains the host's deep-link queue in FIFO order, bounded to [`MAX_PENDING_URLS`] (one queue's
+/// capacity, so a single drain empties it). Called on bind and on every payload-free
+/// `url_received` wake-up: the queue is the single source of truth, so coalesced wake-ups and
+/// links queued while unbound or unmounted route exactly once.
+pub fn drain_pending_urls(host: Option<&DirectHostHandle>, slots: Option<&ServiceSlots>) -> Vec<String> {
+    std::iter::from_fn(|| take_pending_url(host, slots).ok().flatten())
+        .take(MAX_PENDING_URLS)
+        .collect()
 }
 
 #[inline]
@@ -399,7 +378,7 @@ pub(crate) fn apply_direct_event_to_state(
             out.haptic_select = out.mutated;
         }
     } else if service_id == NVE_MOD_LINKING_SERVICE_ID && event_id == EVENT_URL_RECEIVED {
-        for url in received_urls(host, slots, payload) {
+        for url in drain_pending_urls(host, slots) {
             if state.navigate_uri(&url) {
                 let path = state.current_route_path();
                 state.set_status_notice(format!("Link -> {path}"));
@@ -505,7 +484,7 @@ pub(crate) fn StudioDirectHostBridge() -> Element {
         if host.peek_env().is_none() {
             url_sync.record(None);
         } else if url_sync.mark(current_rev) {
-            let pending = drain_pending_urls(Some(&host), Some(services.slots())).unwrap_or_default();
+            let pending = drain_pending_urls(Some(&host), Some(services.slots()));
             if !pending.is_empty() {
                 store.update(|st| {
                     for url in &pending {

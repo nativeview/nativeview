@@ -26,15 +26,15 @@ void main() {
   test('default DartHapticsHost reports honest Unsupported when unbound', () {
     final host = DartHapticsHost();
     expect(
-      () => host.impact(ImpactStyle.light),
+      () => host.impact(nveSurfaceToken(), ImpactStyle.light),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      () => host.notification(NotificationHaptic.success),
+      () => host.notification(nveSurfaceToken(), NotificationHaptic.success),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
-      host.selection,
+      () => host.selection(nveSurfaceToken()),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
   });

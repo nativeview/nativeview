@@ -1,11 +1,15 @@
-// Header-only `nve::linking_cxx::PendingUrlQueue` contract test shared by every C++/ObjC++/JNI
-// Linking leaf: cold-start URL before bind, several URLs while unbound, FIFO without loss or
-// duplicates, per-surface targeting, cap-16 overflow eviction, invalid URL rejection, and
-// concurrent producers/consumers.
+// `nve::linking_cxx` contract conformance (shared by every C++/ObjC++/JNI Linking leaf): the
+// generated `nve_linking::contract` validation vectors and queue script, plus overflow under
+// concurrent producers and consumers.
+#include <nve/linking/incoming_urls.hpp>
 #include <nve/linking/linking_validate.hpp>
+
+#include "linking_contract_vectors.generated.hpp"
 
 #include <atomic>
 #include <cstdio>
+#include <cstring>
+#include <map>
 #include <set>
 #include <string>
 #include <thread>
@@ -20,100 +24,86 @@ static int g_failures = 0;
     }                                                                                      \
   } while (0)
 
+namespace contract = nve::linking_contract;
 using nve::linking_cxx::PendingUrlQueue;
 
 namespace {
 
-bool take_is(PendingUrlQueue& q, uint32_t surface, const char* expected) {
-  const auto got = q.take(surface);
-  return got.has_value() && *got == expected;
+void constants_match_contract() {
+  CHECK(nve::linking_cxx::kMaxPendingUrls == contract::kMaxPendingUrls);
+  CHECK(nve::linking_cxx::kMaxUrlBytes == contract::kMaxUrlBytes);
 }
 
-void cold_start_and_unbound_fifo() {
-  PendingUrlQueue q;
-  CHECK(!q.take(1u).has_value());
-
-  // Cold start: launch URL queued before any surface exists, delivered exactly once (trimmed).
-  CHECK(q.try_enqueue("  nve://launch/1\t", 0u) == std::optional<std::string>("nve://launch/1"));
-  CHECK(take_is(q, 1u, "nve://launch/1"));
-  CHECK(!q.take(1u).has_value());
-
-  // Several URLs while unbound keep FIFO order.
-  CHECK(q.enqueue("nve://a") == "nve://a");
-  CHECK(q.enqueue("nve://b") == "nve://b");
-  CHECK(q.enqueue("nve://c") == "nve://c");
-  CHECK(q.size() == 3u);
-  CHECK(take_is(q, 7u, "nve://a"));
-  CHECK(take_is(q, 7u, "nve://b"));
-  CHECK(take_is(q, 7u, "nve://c"));
-  CHECK(!q.take(7u).has_value());
-}
-
-void surface_targeting() {
-  PendingUrlQueue q;
-  (void)q.enqueue("nve://for-2", 2u);
-  (void)q.enqueue("nve://any", 0u);
-  (void)q.enqueue("nve://for-1", 1u);
-  // Surface 1 skips the entry targeted at surface 2 without reordering it.
-  CHECK(take_is(q, 1u, "nve://any"));
-  CHECK(take_is(q, 1u, "nve://for-1"));
-  CHECK(!q.take(1u).has_value());
-  CHECK(take_is(q, 2u, "nve://for-2"));
-  CHECK(q.take(NveSurfaceToken{2u, 9u}) == std::nullopt);
-  (void)q.enqueue("nve://token", 3u);
-  CHECK(q.take(NveSurfaceToken{3u, 9u}) == std::optional<std::string>("nve://token"));
-}
-
-void invalid_urls_rejected() {
-  PendingUrlQueue q;
-  for (const char* bad : {"", "   ", "no-scheme", ":x", "1bad://x", "https:", "bad\nurl", "x_y://z"}) {
-    CHECK(!q.try_enqueue(bad).has_value());
+void validation_vectors() {
+  size_t i = 0;
+  for (const auto& v : contract::kValidationVectors) {
+    const auto got = nve::linking_cxx::try_validate_linking_url(v.input);
+    const bool ok = v.expected == nullptr ? !got.has_value()
+                                          : got.has_value() && *got == std::string_view(v.expected);
+    if (!ok) std::fprintf(stderr, "validation vector %zu mismatched\n", i);
+    CHECK(ok);
     bool threw = false;
     try {
-      (void)q.enqueue(bad);
+      (void)nve::linking_cxx::validate_linking_url(v.input);
     } catch (const nve::host::DirectError& e) {
       threw = e.code() == NVE_MOD_INVALID_ARG;
     }
-    CHECK(threw);
+    CHECK(threw == (v.expected == nullptr));
+    ++i;
+  }
+}
+
+void queue_script() {
+  PendingUrlQueue q;
+  size_t i = 0;
+  for (const auto& step : contract::kQueueScript) {
+    bool ok = true;
+    switch (step.kind) {
+      case contract::StepKind::Enqueue: ok = q.try_enqueue(step.url, step.surface) == step.accepted; break;
+      case contract::StepKind::EnqueueLaunch:
+        ok = q.try_enqueue_launch(step.url, step.surface) == step.accepted;
+        break;
+      case contract::StepKind::Take: {
+        const auto got = q.take(step.surface);
+        ok = step.url == nullptr ? !got.has_value() : got.has_value() && *got == step.url;
+        break;
+      }
+      case contract::StepKind::Discard: q.discard_surface(step.surface); break;
+    }
+    if (!ok) std::fprintf(stderr, "queue script step %zu mismatched\n", i);
+    CHECK(ok);
+    ++i;
   }
   CHECK(q.size() == 0u);
 }
 
-void overflow_evicts_oldest_and_bounded_drain() {
-  PendingUrlQueue q;
-  const size_t total = PendingUrlQueue::kMaxCapacity + 5u;
-  for (size_t i = 0; i < total; ++i) {
-    (void)q.enqueue("nve://burst/" + std::to_string(i));
-  }
-  CHECK(q.size() == PendingUrlQueue::kMaxCapacity);
-  std::vector<std::string> drained;
-  for (size_t i = 0; i <= PendingUrlQueue::kMaxCapacity; ++i) {
-    auto url = q.take(1u);
-    if (!url) break;
-    drained.push_back(std::move(*url));
-  }
-  CHECK(drained.size() == PendingUrlQueue::kMaxCapacity);
-  for (size_t i = 0; i < drained.size(); ++i) {
-    CHECK(drained[i] == "nve://burst/" + std::to_string(total - PendingUrlQueue::kMaxCapacity + i));
-  }
-  (void)q.enqueue("nve://cleared");
-  q.clear();
-  CHECK(!q.take(0u).has_value());
-}
-
-void concurrent_producers_no_loss_no_duplicates() {
+/// Producers outrun the consumer so the queue overflows under contention. Invariants: the size never
+/// exceeds the cap, no URL is delivered twice, and each producer's survivors arrive in order.
+void overflow_under_contention() {
   PendingUrlQueue q;
   constexpr int kProducers = 4;
-  constexpr int kPerProducer = 200;
+  constexpr int kPerProducer = 2000;
   std::atomic<bool> done{false};
+  std::atomic<bool> over_cap{false};
   std::set<std::string> seen;
+  std::map<int, int> last_seq;
   int duplicates = 0;
+  int reordered = 0;
+  const auto record = [&](const std::string& url) {
+    if (!seen.insert(url).second) ++duplicates;
+    int p = 0, n = 0;
+    if (std::sscanf(url.c_str(), "nve://p%d/%d", &p, &n) != 2) return;
+    auto [it, fresh] = last_seq.try_emplace(p, n);
+    if (!fresh) {
+      if (n <= it->second) ++reordered;
+      it->second = n;
+    }
+  };
   std::thread consumer([&] {
     for (;;) {
       const bool finished = done.load(std::memory_order_acquire);
-      while (auto url = q.take(1u)) {
-        if (!seen.insert(*url).second) ++duplicates;
-      }
+      if (q.size() > nve::linking_cxx::kMaxPendingUrls) over_cap.store(true);
+      while (auto url = q.take(1u)) record(*url);
       if (finished) break;
       std::this_thread::yield();
     }
@@ -122,27 +112,82 @@ void concurrent_producers_no_loss_no_duplicates() {
   for (int p = 0; p < kProducers; ++p) {
     producers.emplace_back([&q, p] {
       for (int i = 0; i < kPerProducer; ++i) {
-        (void)q.enqueue("nve://p" + std::to_string(p) + "/" + std::to_string(i));
-        // Throttle below queue capacity so the consumer keeps up (overflow is covered above).
-        while (q.size() >= PendingUrlQueue::kMaxCapacity / 2u) std::this_thread::yield();
+        const bool accepted =
+            q.try_enqueue("nve://p" + std::to_string(p) + "/" + std::to_string(i), p % 2 == 0 ? 0u : 1u);
+        if (!accepted) std::abort();
       }
     });
   }
   for (auto& t : producers) t.join();
   done.store(true, std::memory_order_release);
   consumer.join();
+  CHECK(!over_cap.load());
   CHECK(duplicates == 0);
-  CHECK(seen.size() == static_cast<size_t>(kProducers * kPerProducer));
+  CHECK(reordered == 0);
+  CHECK(!seen.empty());
+  CHECK(seen.size() <= static_cast<size_t>(kProducers * kPerProducer));
+  CHECK(q.size() == 0u);
+}
+
+/// `IncomingUrls` enqueues *before* emitting: a consumer draining from inside the sink callback
+/// already sees the URL. The wake-up carries no payload and targets the delivery's surface.
+void enqueue_before_emit() {
+  struct Probe {
+    nve::linking_cxx::IncomingUrls* incoming = nullptr;
+    int calls = 0;
+    std::string drained;
+    NveSurfaceToken target{};
+    size_t payload_len = 99u;
+    uint32_t event_id = 0u;
+  } probe;
+  nve::linking_cxx::IncomingUrls incoming;
+  probe.incoming = &incoming;
+  const auto emit = [](void* ctx, NveSurfaceToken target, NveHostServiceId service, uint32_t event_id,
+                       uint32_t /*flags*/, const uint8_t* /*ptr*/, size_t len) -> int32_t {
+    auto* p = static_cast<Probe*>(ctx);
+    p->calls += 1;
+    p->target = target;
+    p->payload_len = len;
+    p->event_id = service == NVE_MOD_LINKING_SERVICE_ID ? event_id : 0u;
+    if (auto url = p->incoming->take(target)) p->drained = std::move(*url);
+    return NVE_MOD_OK;
+  };
+
+  // No sink: queued silently, drained on the next bind.
+  CHECK(incoming.deliver("nve://before-bind") == NVE_MOD_OK);
+  incoming.set_sink(NveDirectEventSink{&probe, emit});
+  CHECK(incoming.take(NveSurfaceToken{9u, 0u}).value_or("") == "nve://before-bind");
+
+  CHECK(incoming.deliver(" nve://inside-sink ", NveSurfaceToken{3u, 7u}) == NVE_MOD_OK);
+  CHECK(probe.calls == 1);
+  CHECK(probe.drained == "nve://inside-sink");
+  CHECK(probe.target.surface_id == 3u && probe.target.reload_gen == 7u);
+  CHECK(probe.payload_len == 0u);
+  CHECK(probe.event_id == NVE_MOD_LINKING_EVENT_URL_RECEIVED);
+
+  // Rejected URLs neither queue nor wake.
+  CHECK(incoming.deliver("not a url") == NVE_MOD_INVALID_ARG);
+  CHECK(probe.calls == 1);
+
+  // A pending launch replay is idempotent but still wakes; discard drops a dead surface's entries.
+  incoming.set_sink(NveDirectEventSink{nullptr, nullptr});
+  CHECK(incoming.deliver_launch("nve://launch", NveSurfaceToken{4u, 0u}) == NVE_MOD_OK);
+  CHECK(incoming.deliver_launch("nve://launch", NveSurfaceToken{4u, 0u}) == NVE_MOD_OK);
+  CHECK(incoming.deliver("nve://dead", NveSurfaceToken{5u, 0u}) == NVE_MOD_OK);
+  incoming.discard_surface(5u);
+  CHECK(incoming.take(NveSurfaceToken{5u, 0u}) == std::nullopt);
+  CHECK(incoming.take(NveSurfaceToken{4u, 0u}).value_or("") == "nve://launch");
+  CHECK(incoming.take(NveSurfaceToken{4u, 0u}) == std::nullopt);
 }
 
 }  // namespace
 
 int main() {
-  cold_start_and_unbound_fifo();
-  surface_targeting();
-  invalid_urls_rejected();
-  overflow_evicts_oldest_and_bounded_drain();
-  concurrent_producers_no_loss_no_duplicates();
+  constants_match_contract();
+  validation_vectors();
+  queue_script();
+  overflow_under_contention();
+  enqueue_before_emit();
   if (g_failures != 0) {
     std::fprintf(stderr, "pending_url_queue_test: %d failure(s)\n", g_failures);
     return 1;

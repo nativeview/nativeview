@@ -1,4 +1,4 @@
-//! Studio Slice 1 Direct-FFI `nve-linking`: launch `initial_url()`, live URL events, and the external URL guard.
+//! Studio Slice 1 Direct-FFI `nve-linking`: the queued launch URL, live URL events, and the external URL guard.
 
 #![cfg(all(
     feature = "filesystem",
@@ -20,8 +20,9 @@ fn linking_pending_queue_is_loss_free_across_unbound_and_unmounted_windows_witho
     let queue_empty = |h: &FullMockDirectEnv| h.linking.take_pending_url().unwrap().is_none();
 
     // Cold start: launch URL plus a second URL arrive before any binding; bind drains both FIFO.
-    host.linking.set_initial_url(Some("nve-studio://doc/2".into()));
-    host.linking.enqueue_pending_url("nve-studio://channel/engineering").expect("enqueue");
+    host.linking.enqueue_launch_url("nve-studio://doc/2")
+        .expect("launch url");
+    host.linking.enqueue_url("nve-studio://channel/engineering").expect("enqueue");
     let mut module = headless_module(SurfaceId::ROOT);
     module.bind_direct_host(Some(host.direct_env()));
     assert_eq!(view(&module), ActiveView::ChannelEngineering, "both URLs applied in order");
@@ -31,41 +32,40 @@ fn linking_pending_queue_is_loss_free_across_unbound_and_unmounted_windows_witho
     render_module_frame(&mut module, &mut rep, 1);
 
     // Two URLs coalesce into one drain; the second wake-up finds nothing (no duplicate routing).
-    let design = encode_url_received_payload("nve-studio://channel/design").expect("url");
-    let docs = encode_url_received_payload("nve-studio://doc/2").expect("url");
-    host.linking.enqueue_pending_url("nve-studio://channel/design").expect("enqueue");
-    host.linking.enqueue_pending_url("nve-studio://doc/2").expect("enqueue");
-    assert!(module.dispatch_direct_event(NVE_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &design));
+    host.linking.enqueue_url("nve-studio://channel/design").expect("enqueue");
+    host.linking.enqueue_url("nve-studio://doc/2").expect("enqueue");
+    assert!(module.dispatch_direct_event(NVE_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]));
     assert_eq!(view(&module), ActiveView::Docs);
-    assert!(!module.dispatch_direct_event(NVE_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &docs));
-    assert!(!module.dispatch_direct_event(NVE_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &design));
+    assert!(!module.dispatch_direct_event(NVE_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]));
+    assert!(!module.dispatch_direct_event(NVE_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]));
     assert_eq!(view(&module), ActiveView::Docs, "stale payloads must never re-route");
 
     // URLs queued while unbound survive and are applied exactly once on rebind.
     module.bind_direct_host(None);
-    host.linking.enqueue_pending_url("nve-studio://channel/design").expect("enqueue");
+    host.linking.enqueue_url("nve-studio://channel/design").expect("enqueue");
     module.bind_direct_host(Some(host.direct_env()));
     assert_eq!(view(&module), ActiveView::ChannelDesign);
     assert!(queue_empty(&host));
 
     // Overflowing burst: the host keeps the newest MAX_PENDING_URLS; one bounded drain empties it.
     for _ in 0..MAX_PENDING_URLS {
-        host.linking.enqueue_pending_url("nve-studio://doc/2").expect("enqueue");
+        host.linking.enqueue_url("nve-studio://doc/2").expect("enqueue");
     }
-    host.linking.enqueue_pending_url("nve-studio://channel/engineering").expect("enqueue");
-    assert!(module.dispatch_direct_event(NVE_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &docs));
+    host.linking.enqueue_url("nve-studio://channel/engineering").expect("enqueue");
+    assert!(module.dispatch_direct_event(NVE_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED, 0, &[]));
     assert_eq!(view(&module), ActiveView::ChannelEngineering, "newest URL wins after overflow");
     assert!(queue_empty(&host));
 }
 
 #[test]
-fn linking_initial_url_silent_ignore_live_events_and_external_url_scheme_guard() {
+fn linking_launch_url_silent_ignore_live_events_and_external_url_scheme_guard() {
     register_studio_tables();
     let default_env = nve_studio_workspace::StudioSystemEnv::default();
     let host = FullMockDirectEnv::new(default_env.theme, default_env.locale);
     // Cold-start with non-Studio web shell URL must be ignored silently!
     host.linking
-        .set_initial_url(Some("http://127.0.0.1:8080/?app=studio".into()));
+        .enqueue_launch_url("http://127.0.0.1:8080/?app=studio")
+        .expect("launch url");
     let mut module = headless_module(SurfaceId::ROOT);
     let initial_frames = module.state_snapshot().frame_count;
     module.bind_direct_host(Some(host.direct_env()));
@@ -78,13 +78,12 @@ fn linking_initial_url_silent_ignore_live_events_and_external_url_scheme_guard()
     render_module_frame(&mut module, &mut rep, 1);
 
     // Live `EVENT_URL_RECEIVED` routes once, sets notice, and rejects duplicates & non-Studio URLs.
-    let eng_url = encode_url_received_payload("nve-studio://channel/engineering").expect("url");
-    host.linking.enqueue_pending_url("nve-studio://channel/engineering").expect("enqueue");
+    host.linking.enqueue_url("nve-studio://channel/engineering").expect("enqueue");
     assert!(module.dispatch_direct_event(
         NVE_MOD_LINKING_SERVICE_ID,
         EVENT_URL_RECEIVED,
         0,
-        &eng_url,
+        &[],
     ));
     let snap1 = module.state_snapshot();
     assert_eq!(snap1.current.active_view, ActiveView::ChannelEngineering);
@@ -96,15 +95,14 @@ fn linking_initial_url_silent_ignore_live_events_and_external_url_scheme_guard()
         NVE_MOD_LINKING_SERVICE_ID,
         EVENT_URL_RECEIVED,
         0,
-        &eng_url,
+        &[],
     ));
-    let bogus = encode_url_received_payload("javascript:alert(1)").expect("js url");
-    host.linking.enqueue_pending_url("javascript:alert(1)").expect("enqueue");
+    host.linking.enqueue_url("javascript:alert(1)").expect("enqueue");
     assert!(!module.dispatch_direct_event(
         NVE_MOD_LINKING_SERVICE_ID,
         EVENT_URL_RECEIVED,
         0,
-        &bogus,
+        &[],
     ));
 
     // `open_external_url` scheme validation blocks unsafe schemes BEFORE hitting host FFI.

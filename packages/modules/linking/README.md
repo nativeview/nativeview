@@ -5,12 +5,19 @@ Standalone opt-in deep linking and external URL opening capability module (`pack
 ## Key Public API
 
 - `NVE_MOD_LINKING_SERVICE_ID`, `LinkingBackend`, `MemoryLinking`, `NativeLinking`, `LinkingEvent`
-- `METHOD_OPEN_URL`, `METHOD_CAN_OPEN_URL`, `METHOD_INITIAL_URL`, `METHOD_TAKE_PENDING_URL`, `EVENT_URL_RECEIVED`
-- `MAX_PENDING_URLS`, `MemoryLinking::enqueue_pending_url`, `validate_url`, `DirectLinkingClient`, `NveModLinkingHostOps`, `emit_linking_url_received`, `decode_linking_url_received`, `decode_linking_event`
+- `METHOD_OPEN_URL`, `METHOD_CAN_OPEN_URL`, `METHOD_TAKE_PENDING_URL`, `EVENT_URL_RECEIVED` (payload-free)
+- `contract::{validate_linking_url, PendingUrlQueue, MAX_PENDING_URLS, MAX_URL_BYTES, BROADCAST_SURFACE}` + conformance vectors
+- `DirectLinkingClient`, `NveModLinkingHostOps`, `emit_linking_url_received`, `decode_linking_event`
 
 ## Deep-Link Delivery Contract
 
-Every host leaf validates and enqueues each incoming URL onto a bounded FIFO (`MAX_PENDING_URLS = 16`, oldest evicted, tagged with a target surface where `0` = any surface) **before** emitting `url_received`. Consumers drain `take_pending_url()` (bounded to `MAX_PENDING_URLS`) on bind/mount and on every `url_received`. The event is only a wake-up, so cold-start URLs, bursts while unbound and coalesced events are delivered exactly once, in order. The C++/ObjC++/JNI leaves share `nve::linking_cxx::PendingUrlQueue` (`cxx/include/nve/linking/linking_validate.hpp`).
+Defined once in [`src/contract.rs`](src/contract.rs); every leaf implements it and runs the generated conformance vectors (`nve codegen abi` renders them for C++, Swift and Dart):
+
+- **Validation**: trim ASCII whitespace (`SP HT LF FF CR`); 1..=8 KiB of UTF-8; no byte `<= 0x20` or `0x7F`; RFC 3986 scheme; non-empty target.
+- **Queue**: FIFO of at most 16 entries (a full queue evicts its oldest). Each entry targets one surface, or `0` = broadcast, claimed by whichever surface drains it first. `take(surface)` pops the oldest entry for that surface or broadcast. A launch-URL replay is a no-op while the identical entry is still pending. A destroyed surface's targeted entries are discarded.
+- **Delivery**: a host queues every incoming URL **before** emitting the payload-free `url_received` wake-up. Consumers drain `take_pending_url()` on bind/mount and on every wake-up, so cold-start links, bursts while unbound and coalesced wake-ups route exactly once, in order.
+
+Leaves: `cxx/include/nve/linking/{linking_validate,incoming_urls}.hpp` (Apple ObjC++, GTK, Qt, Win32 and the Android Java + JNI leaf `android/` + `cxx/android/`), Swift `apple/`, Dart `dart/`, Rust `MemoryLinking` and `web/`. Rust backends are single-surface (broadcast only): the generated Rust backend trait is shared with the forwarding Direct/Wire clients and carries no surface token.
 
 ```rust
 use nve_linking::{LinkingBackend, MemoryLinking};
@@ -28,4 +35,6 @@ assert!(linking.can_open_url("https://example.com").unwrap());
 
 ```bash
 cargo test -p nve-linking
+swift test --package-path packages/modules/linking
+(cd packages/modules/linking/dart && dart test)
 ```
