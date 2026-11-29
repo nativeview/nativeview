@@ -4,7 +4,8 @@
 //! A span of `len` elements occupies `class_cap(len)` slots (next power of two, `>= MIN_CAP`), so
 //! growth within the class rewrites in place and freed spans are recycled through one free list per
 //! class: O(1) alloc/free, zero per-span heap allocations, one contiguous publishable buffer, no
-//! compaction pauses.
+//! compaction pauses. Every slot outside a live span holds `T::default()`, so a published byte slab
+//! is exactly its live strings plus `0x00` (well-formed UTF-8 when every write is).
 
 use core::fmt;
 use core::hash::{Hash, Hasher};
@@ -217,13 +218,20 @@ impl<T: Copy + Default> SpanPool<T> {
         off
     }
 
-    /// Releases `span` (no-op for empty spans).
+    /// Releases `span`, resetting its slots (no-op for empty spans).
     #[inline]
     pub fn free(&mut self, span: Span<T>) {
         if span.len != 0 {
             self.live = self.live.saturating_sub(span.len as usize);
+            self.reset(span.off as usize, span.len as usize);
             self.free[class_of(span.len) as usize].push(span.off);
         }
+    }
+
+    /// Resets `len` slots from `start` to `T::default()`.
+    #[inline]
+    fn reset(&mut self, start: usize, len: usize) {
+        self.data[start..start + len].fill(T::default());
     }
 
     /// Replaces the contents of `span` with `src`, reusing its slots when the size class allows.
@@ -240,6 +248,10 @@ impl<T: Copy + Default> SpanPool<T> {
         }
         let off = if span.len != 0 && class_of(span.len) == class_of(new_len) {
             self.live = self.live.saturating_sub(span.len as usize) + new_len as usize;
+            if new_len < span.len {
+                // The shrunk tail may end mid-codepoint of the old bytes: reset it.
+                self.reset((span.off + new_len) as usize, (span.len - new_len) as usize);
+            }
             span.off
         } else {
             self.free(span);
@@ -296,6 +308,7 @@ impl<T: Copy + Default> SpanPool<T> {
         let end = start + span.len as usize;
         if class_of(new_len) == class_of(span.len) {
             self.data.copy_within(start + at + 1..end, start + at);
+            self.reset(end - 1, 1);
             self.live = self.live.saturating_sub(1);
             Span::new(span.off, new_len)
         } else {
@@ -317,6 +330,9 @@ impl<T: Copy + Default> SpanPool<T> {
 /// `str_unchecked` reads are O(1) and 100% sound (Rust's borrow checker statically forbids
 /// mutating the arena while any borrowed `&'a str` is alive). Detached [`StrSpan`] lookups use
 /// checked UTF-8 validation (`try_str` / `str`).
+///
+/// The whole backing slab stays well-formed UTF-8 (it is published as `NveSceneView::text_slab`,
+/// which hosts validate once per scene): every byte belongs to a live string or is `0x00`.
 #[derive(Debug, Clone, Default)]
 pub struct StrArena(SpanPool<u8>);
 
@@ -429,6 +445,28 @@ mod tests {
         assert_eq!(p.live(), 4);
     }
 
+    /// Slots outside live spans are always `T::default()`: after shrinking rewrites, removals,
+    /// class migrations and frees, the slab is exactly the live spans plus zeros.
+    #[test]
+    fn slots_outside_live_spans_stay_default() {
+        let mut p: SpanPool<u32> = SpanPool::default();
+        let mut a = p.replace(Span::EMPTY, &[1, 2, 3, 4, 5, 6, 7]); // class 8
+        let b = p.replace(Span::EMPTY, &[9, 9, 9]);
+        a = p.replace(a, &[8, 8, 8, 8, 8]); // in-place shrink: slots 5, 6 reset
+        a = p.remove_at(a, 0); // in-place removal: slot 4 reset
+        let freed = p.replace(Span::EMPTY, &[7; 16]);
+        p.free(freed);
+        let c = p.insert_at(b, 3, 4); // migrates out of class 4
+        let live: std::collections::HashSet<usize> = [a, c]
+            .iter()
+            .flat_map(|s| s.off() as usize..(s.off() + s.len()) as usize)
+            .collect();
+        for (i, v) in p.data().iter().enumerate() {
+            assert!(live.contains(&i) || *v == 0, "slot {i} holds stale {v}");
+        }
+        assert_eq!((p.get(a), p.get(c)), (&[8, 8, 8, 8][..], &[9, 9, 9, 4][..]));
+    }
+
     #[test]
     fn str_arena_skips_identical_writes_and_reads_utf8_zero_cost() {
         let mut s = StrArena::default();
@@ -436,5 +474,36 @@ mod tests {
         let b = s.replace_str(a, "hello 🚀");
         assert_eq!(a, b);
         assert_eq!(s.str(b), "hello 🚀");
+    }
+
+    /// In-place shrinks, recycled spans and class migrations of multi-byte strings never leave a
+    /// partial codepoint anywhere in the published slab.
+    #[test]
+    fn str_arena_slab_stays_utf8_across_shrinks_recycling_and_migration() {
+        let mut s = StrArena::default();
+        let slab_ok = |s: &StrArena| core::str::from_utf8(s.data()).is_ok();
+        // "ab·" (61 62 C2 B7) -> "abc" in place used to leave a stray B7 continuation byte.
+        let a = s.replace_str(StrSpan::EMPTY, "ab·");
+        let a2 = s.replace_str(a, "abc");
+        assert_eq!(a2.off(), a.off());
+        assert_eq!(s.data()[a.off() as usize..][..4], *b"abc\0");
+        assert!(slab_ok(&s));
+        // Free a 7-byte "x🚀y" span (class 8) and recycle it for a 5-byte string.
+        let b = s.replace_str(StrSpan::EMPTY, "x🚀yz");
+        s.free(b);
+        let c = s.replace_str(StrSpan::EMPTY, "hello");
+        assert_eq!(c.off(), b.off(), "recycled from the free list");
+        assert!(slab_ok(&s));
+        // Grow out of the class (migration), then shrink back into a recycled class-4 span.
+        let d = s.replace_str(a2, "€€€€€€");
+        assert!(slab_ok(&s));
+        let e = s.replace_str(d, "é");
+        assert!(slab_ok(&s));
+        assert_eq!((s.str(c), s.str(e)), ("hello", "é"));
+        for text in ["日本語テキスト", "ab", "🚀🚀", "a"] {
+            let f = s.replace_str(e, text);
+            assert!(slab_ok(&s), "after writing {text:?}");
+            assert_eq!(s.str(f), text);
+        }
     }
 }
