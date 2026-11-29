@@ -588,14 +588,17 @@ struct NveAppleAdapter {
 
     for (const auto &entry : entries) {
       if (entry.handle == nullptr || entry.handle->view == nil) continue;
-      if (entry.is_modal) {
+      const NveOverlayItem &ov = entry.item;
+      const bool is_modal = nve::host::overlay_is_modal(ov);
+      const bool light_dismiss = nve::host::overlay_light_dismiss(ov);
+      if (is_modal) {
         modal = true;
         topmost_modal_view = entry.handle->view;
       }
-      if (entry.is_modal || entry.light_dismiss) {
-        dismissible = entry.node_id;
+      if (is_modal || light_dismiss) {
+        dismissible = ov.node_id;
       }
-      if (entry.has_backdrop_scrim || entry.is_modal || entry.light_dismiss) {
+      if (nve::host::overlay_has_scrim(ov) || is_modal || light_dismiss) {
         NveAppleOverlayScrimView *scrim = nil;
         if (scrim_idx < scrim_pool.count) {
           scrim = scrim_pool[scrim_idx];
@@ -605,17 +608,17 @@ struct NveAppleAdapter {
         }
         ++scrim_idx;
         if (!CGRectEqualToRect(scrim.frame, bounds)) scrim.frame = bounds;
-        scrim.targetNodeId = entry.node_id;
-        scrim.lightDismiss = entry.light_dismiss ? YES : NO;
+        scrim.targetNodeId = ov.node_id;
+        scrim.lightDismiss = light_dismiss ? YES : NO;
         scrim.host = host;
-        [scrim applyDimmed:(entry.has_backdrop_scrim ? YES : NO)];
+        [scrim applyDimmed:(nve::host::overlay_has_scrim(ov) ? YES : NO)];
         [desired addObject:scrim];
       }
       NvePlatformView *ovView = entry.handle->view;
-      const CGRect frame = CGRectMake(entry.x, entry.y, entry.width, entry.height);
+      const CGRect frame = CGRectMake(ov.x, ov.y, ov.width, ov.height);
       if (!CGRectEqualToRect(ovView.frame, frame)) ovView.frame = frame;
 #if !TARGET_OS_OSX
-      ovView.accessibilityViewIsModal = entry.is_modal ? YES : NO;
+      ovView.accessibilityViewIsModal = is_modal ? YES : NO;
 #endif
       [desired addObject:ovView];
     }

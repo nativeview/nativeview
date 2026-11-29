@@ -926,11 +926,16 @@ int main() {
       constexpr uint32_t kOvLightDismiss = 1u << 6u;
 
       RCTNveMacComponentView *ovView = make_view();
-      // Closed overlay: neither overlay nor its child is realized; background is interactive.
+      // Keep-alive top layer: a closed overlay subtree may stay realized but is never visible.
+      const auto not_visible = [&](uint32_t node) {
+        NSView *v = [ovView nativeViewForNodeId:node];
+        return v == nil || v.window == nil || v.isHiddenOrHasHiddenAncestor;
+      };
+      // Closed overlay: neither overlay nor its child is visible; background is interactive.
       CHECK([ovView.nveHost submitNve2Frame:overlay_scene(1u, 0u, NVE_OVERLAY_LAYER_MODAL)]);
       CHECK([ovView nativeViewForNodeId:2u] != nil);
-      CHECK([ovView nativeViewForNodeId:4u] == nil);
-      CHECK([ovView nativeViewForNodeId:5u] == nil);
+      CHECK(not_visible(4u));
+      CHECK(not_visible(5u));
       CHECK(!ovView.nveHost.hasOpenModalOverlay);
       CHECK(ovView.nveHost.topmostDismissibleOverlayNodeId == 0u);
 
@@ -964,10 +969,10 @@ int main() {
       CHECK([overlayCont hitTest:NSMakePoint(2, 2)] == nil);  // passthrough outside toast rect
       CHECK([contentCont hitTest:NSMakePoint(10, 10)] != nil);
 
-      // Closing overlay tears down both overlay and descendants cleanly.
+      // Closing hides the overlay and its descendants and empties the overlay container.
       CHECK([ovView.nveHost submitNve2Frame:overlay_scene(4u, 0u, NVE_OVERLAY_LAYER_MODAL)]);
-      CHECK([ovView nativeViewForNodeId:4u] == nil);
-      CHECK([ovView nativeViewForNodeId:5u] == nil);
+      CHECK(not_visible(4u));
+      CHECK(not_visible(5u));
       CHECK(overlayCont.subviews.count == 0u);
     }
 
