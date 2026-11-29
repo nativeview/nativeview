@@ -4,6 +4,7 @@
 
 #import "NveAppleImageCache.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -227,32 +228,107 @@ int main() {
       CHECK(cache.size() == 1u);
     }
 
-    // 6. Over-budget decodes never notify (no repaint -> miss -> re-decode loop).
+    // 6. Over-budget decodes are still delivered to retained views (residency is optional).
     {
       const std::string uri = write_temp_png(make_test_png(1024, 768, 1, 2, 3), "budget");
       nve::apple::AppleImageCache cache(8u, 16u * 1024u);
-      auto ready = std::make_shared<std::atomic<int>>(0);
+      auto images = std::make_shared<std::atomic<int>>(0);
+      auto calls = std::make_shared<std::atomic<int>>(0);
       (void)cache.lookup_or_load_source(uri, CGSizeMake(512, 384), nve::apple::ImageResizeMode::Contain, true,
-                                        ^(NvePlatformImage *) { ready->fetch_add(1); });
+                                        ^(NvePlatformImage *img) {
+                                          calls->fetch_add(1);
+                                          if (img != nil) images->fetch_add(1);
+                                        });
       settle(cache);
-      CHECK(ready->load() == 0);
+      CHECK(calls->load() == 1 && images->load() == 1);
       CHECK(cache.size() == 0u);
     }
 
-    // 7. A post-`Critical` request for the same key is never swallowed by the stale worker.
+    // 7. Across a `Critical` purge every waiter is answered (image or "request again"), and the
+    //    post-purge request for the same key is never swallowed by the stale worker.
     {
       const std::string uri = write_temp_png(make_test_png(2048, 1536, 9, 9, 9), "gen");
       nve::apple::AppleImageCache cache(16u, 64u * 1024u * 1024u);
-      auto ready = std::make_shared<std::atomic<int>>(0);
+      auto images = std::make_shared<std::atomic<int>>(0);
+      auto calls = std::make_shared<std::atomic<int>>(0);
       const CGSize target = CGSizeMake(300, 225);
-      (void)cache.lookup_or_load_source(uri, target, nve::apple::ImageResizeMode::Contain, true,
-                                        ^(NvePlatformImage *) { ready->fetch_add(1); });
+      void (^count)(NvePlatformImage *) = ^(NvePlatformImage *img) {
+        calls->fetch_add(1);
+        if (img != nil) images->fetch_add(1);
+      };
+      (void)cache.lookup_or_load_source(uri, target, nve::apple::ImageResizeMode::Contain, true, count);
       cache.trim_memory(nve::apple::MemoryPressureLevel::Critical);
-      (void)cache.lookup_or_load_source(uri, target, nve::apple::ImageResizeMode::Contain, true,
-                                        ^(NvePlatformImage *) { ready->fetch_add(1); });
+      (void)cache.lookup_or_load_source(uri, target, nve::apple::ImageResizeMode::Contain, true, count);
       settle(cache);
-      CHECK(ready->load() == 1);
+      CHECK(calls->load() == 2);
+      CHECK(images->load() >= 1);
       CHECK(cache.size() == 1u);
+    }
+
+    // 7b. `issue_image_request` re-issues on "request again": more requests than the queue cap,
+    //     purged mid-flight, all still end up delivered.
+    {
+      nve::apple::shared_image_cache().clear();
+      std::vector<std::string> uris;
+      for (int i = 0; i < 80; ++i) {
+        uris.push_back(write_temp_png(make_test_png(600, 400, static_cast<uint8_t>(i), 1, 1),
+                                      ("cap" + std::to_string(i)).c_str()));
+      }
+      auto delivered = std::make_shared<std::vector<int>>(uris.size(), 0);
+      for (size_t i = 0; i < uris.size(); ++i) {
+        auto request = std::make_shared<nve::apple::ImageRequest>();
+        request->url = uris[i];
+        request->target_px = CGSizeMake(300, 200);
+        request->fit = nve::apple::ImageResizeMode::Contain;
+        NvePlatformImage *immediate = nve::apple::issue_image_request(request, ^BOOL(NvePlatformImage *img) {
+          if (img != nil) (*delivered)[i] = 1;
+          return YES;
+        });
+        if (immediate != nil) (*delivered)[i] = 1;
+        if (i == 40) nve::apple::trim_all_image_caches(nve::apple::MemoryPressureLevel::Critical);
+      }
+      for (int round = 0; round < 200 && std::count(delivered->begin(), delivered->end(), 1) < 80; ++round) {
+        settle(nve::apple::shared_image_cache());
+      }
+      CHECK(std::count(delivered->begin(), delivered->end(), 1) == 80);
+    }
+
+    // 7c. OS pressure reaches every live cache (shared + per-reconciler), not just the shared one.
+    {
+      const std::string uri = write_temp_png(make_test_png(64, 64, 3, 3, 3), "registry");
+      const size_t before = nve::apple::live_image_cache_count();
+      auto a = std::make_unique<nve::apple::AppleImageCache>(8u, 1u << 20);
+      nve::apple::AppleImageCache b(8u, 1u << 20);
+      CHECK(nve::apple::live_image_cache_count() == before + 2u);
+      (void)a->image_for_source(uri);
+      (void)b.image_for_source(uri);
+      CHECK(a->size() == 1u && b.size() == 1u);
+      nve::apple::trim_all_image_caches(nve::apple::MemoryPressureLevel::Critical);
+      CHECK(a->size() == 0u && b.size() == 0u);
+      a.reset();
+      CHECK(nve::apple::live_image_cache_count() == before + 1u);
+    }
+
+    // 7d. Requests before natural dimensions are known share one decode, and an oversized bucket
+    //     is drawn as a placeholder while the right size decodes.
+    {
+      const std::string uri = write_temp_png(make_test_png(2000, 1500, 7, 7, 7), "dims");
+      nve::apple::AppleImageCache cache(16u, 64u * 1024u * 1024u);
+      auto calls = std::make_shared<std::atomic<int>>(0);
+      void (^count)(NvePlatformImage *) = ^(NvePlatformImage *) { calls->fetch_add(1); };
+      (void)cache.lookup_or_load_source(uri, CGSizeMake(200, 400), nve::apple::ImageResizeMode::Contain, true, count);
+      (void)cache.lookup_or_load_source(uri, CGSizeMake(600, 300), nve::apple::ImageResizeMode::Contain, true, count);
+      settle(cache);
+      CHECK(calls->load() == 2);
+      CHECK(cache.size() == 1u);
+      NSImage *big = cache.lookup_or_load_source(uri, CGSizeMake(1024, 768), nve::apple::ImageResizeMode::Contain, true, count);
+      settle(cache);
+      CHECK(big != nil || cache.size() == 2u);
+      NSImage *ph = cache.lookup_or_load_source(uri, CGSizeMake(64, 48), nve::apple::ImageResizeMode::Contain, true, count);
+      CHECK(ph != nil && max_backing_pixel_edge(ph) > 128u);  // oversized served as placeholder...
+      settle(cache);
+      NSImage *right = cache.lookup_or_load_source(uri, CGSizeMake(64, 48), nve::apple::ImageResizeMode::Contain, true, count);
+      CHECK(right != nil && max_backing_pixel_edge(right) <= 64u);  // ...then the right size
     }
 
     // 8. Destroying a cache with queued + running decodes neither blocks nor crashes.

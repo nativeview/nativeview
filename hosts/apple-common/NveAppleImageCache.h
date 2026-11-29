@@ -17,6 +17,7 @@ typedef UIImageView NvePlatformImageView;
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <string_view>
 
 namespace nve::apple {
@@ -75,8 +76,11 @@ class AppleImageCache {
   NvePlatformImage * _Nullable image_for_source(std::string_view src);
 
   /// Target-size-aware quantized lookup or off-main thumbnail decode for URI `src`.
-  /// Returns an immediate cached image (or smaller placeholder) if resident; invokes `on_ready`
-  /// on the main queue strictly when a fresh/upgraded decode commits for the current generation.
+  /// Returns an immediate cached image (or placeholder) if resident. Built for retained-mode hosts
+  /// that only re-request on change, so every async request is answered on the main queue:
+  /// `on_ready(image)` with a current-generation decode (even when too large to cache), or
+  /// `on_ready(nil)` meaning "request again" (fenced by a `Critical` purge, or deferred by a full
+  /// queue). A decode that fails answers nothing: a broken image stays empty instead of looping.
   NvePlatformImage * _Nullable lookup_or_load_source(
       std::string_view src,
       CGSize target_size_px,
@@ -118,14 +122,43 @@ class AppleImageCache {
   /// Current decode generation (incremented on `clear` and `Critical` trim).
   uint64_t generation() const noexcept;
 
- private:
+  /// Opaque state (also tracked by the live-cache registry behind `trim_all_image_caches`).
   struct Impl;
+
+ private:
   /// Shared with in-flight decode pumps so destruction never blocks on (or races) a running decode.
   std::shared_ptr<Impl> impl_;
 };
 
 /// Shared process-wide bounded-LRU image cache used by Apple host views.
 AppleImageCache &shared_image_cache();
+
+/// One retained-mode image request: a URL (through `shared_image_cache()`) or inline encoded bytes
+/// (through `encoded_cache`, owned by the requesting reconciler), at physical `target_px`.
+struct ImageRequest {
+  std::string url;
+  NSData * _Nullable encoded = nil;
+  std::string encoded_key;
+  AppleImageCache * _Nullable encoded_cache = nullptr;
+  CGSize target_px = CGSizeZero;
+  ImageResizeMode fit = ImageResizeMode::Cover;
+};
+
+/// Receives a delivered image (and applies it if the request is still current) or `nil` (only asks);
+/// returns whether the request is still wanted.
+typedef BOOL (^ImageSink)(NvePlatformImage * _Nullable image);
+
+/// Issues `request`, transparently re-issuing it on every "request again" answer while
+/// `sink(nil)` says it is still wanted, so retained views never stay blank after a `Critical`
+/// purge or a full queue. Returns the immediate image (hit / placeholder / tiny decode) or `nil`.
+NvePlatformImage * _Nullable issue_image_request(std::shared_ptr<const ImageRequest> request, ImageSink _Nonnull sink);
+
+/// Trims every live `AppleImageCache` (the shared one and every per-reconciler encoded-image
+/// cache). OS memory-pressure handlers call this instead of trimming one cache.
+void trim_all_image_caches(MemoryPressureLevel level) noexcept;
+
+/// Number of live `AppleImageCache` instances (diagnostics / tests).
+size_t live_image_cache_count() noexcept;
 
 /// Decodes encoded image bytes at full natural resolution; `nil` for empty, undecodable, or 0x0 images.
 NvePlatformImage * _Nullable decode_image_data(NSData * _Nullable data);

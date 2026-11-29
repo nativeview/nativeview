@@ -135,11 +135,9 @@ public struct NveImagePlacement: Equatable, Sendable {
 public enum NveImageDecoder {
     public static let maxImageDimension: Int = 16_384
     public static let maxRawRgbaBytes: Int = 64 * 1024 * 1024
-    public static let smallIconNaturalThresholdPx: Int = 256
-    public static let syncInlineDecodeMaxBytes: Int = 4096
-    public static let decodeBuckets: [Int] = [
-        32, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 4096,
-    ]
+    public static let smallIconNaturalThresholdPx: Int = NveImageCachePolicy.smallIconNaturalThresholdPx
+    public static let syncInlineDecodeMaxBytes: Int = NveImageCachePolicy.syncInlineDecodeMaxBytes
+    public static let decodeBuckets: [Int] = NveImageCachePolicy.decodeBuckets
 
     /// Rounds `px` up to the nearest half-octave bucket (`0` means natural/uncapped resolution).
     public static func quantizeBucket(_ px: Int) -> Int {
@@ -236,10 +234,15 @@ public enum NveImageDecoder {
     /// `true` when encoded bytes are `<= 4 KiB` and their header declares `<= 256 px` max edge.
     public static func isTinyEncoded(_ data: Data) -> Bool {
         guard data.count <= syncInlineDecodeMaxBytes else { return false }
-        let opts: CFDictionary = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, opts) else { return true }
-        let natural = imageProperties(of: source).natural
+        let natural = encodedNaturalSize(data)  // `.zero` (undecodable) fails fast synchronously
         return max(natural.width, natural.height) <= CGFloat(smallIconNaturalThresholdPx)
+    }
+
+    /// Oriented natural pixel size read from the encoded header (no pixel decode); `.zero` if unreadable.
+    public static func encodedNaturalSize(_ data: Data) -> CGSize {
+        let opts: CFDictionary = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, opts) else { return .zero }
+        return imageProperties(of: source).natural
     }
 
     /// Decodes a `data:image/...;base64,...`, `data:image/rgba;...`, or `file://...` URI, using

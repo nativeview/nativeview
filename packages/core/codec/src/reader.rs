@@ -138,6 +138,13 @@ impl<'a> ByteReader<'a> {
         Ok(i16::from_le_bytes(self.read_array::<2>()?))
     }
 
+    /// Reads a little-endian 24-bit unsigned integer (e.g. WebP `VP8X` canvas dimensions).
+    #[inline]
+    pub fn read_u24(&mut self) -> Result<u32, CodecError> {
+        let [b0, b1, b2] = self.read_array::<3>()?;
+        Ok(u32::from_le_bytes([b0, b1, b2, 0]))
+    }
+
     #[inline]
     pub fn read_u32(&mut self) -> Result<u32, CodecError> {
         Ok(u32::from_le_bytes(self.read_array::<4>()?))

@@ -20,6 +20,27 @@ pub struct ImageDrawPlacement {
     pub dst_h: f32,
 }
 
+/// Largest decode bucket `<= bucket` (`0` = natural size) whose scaled RGBA buffer fits
+/// `max_bytes`, so a source is never decoded into a buffer the cache must reject (which would
+/// otherwise repaint, miss, and re-decode forever). Falls back to the smallest bucket.
+pub fn clamp_decode_bucket_to_budget(nat_w: u32, nat_h: u32, bucket: u16, max_bytes: usize) -> u16 {
+    let fits = |b: u16| {
+        let (w, h) = compute_scaled_dimensions(nat_w, nat_h, u32::from(b));
+        (w as usize).saturating_mul(h as usize).saturating_mul(4) <= max_bytes
+    };
+    if fits(bucket) {
+        return bucket;
+    }
+    let nat_max = nat_w.max(nat_h);
+    IMAGE_DECODE_BUCKETS
+        .iter()
+        .rev()
+        .copied()
+        .filter(|&b| (bucket == 0 || b < bucket) && u32::from(b) < nat_max)
+        .find(|&b| fits(b))
+        .unwrap_or(IMAGE_DECODE_BUCKETS[0])
+}
+
 /// Snaps `max_edge_px` up to the smallest half-octave bucket in [`IMAGE_DECODE_BUCKETS`], or `0`
 /// (natural/uncapped) when `max_edge_px > 4096`.
 #[inline]

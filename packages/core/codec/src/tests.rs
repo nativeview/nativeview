@@ -1,5 +1,13 @@
 use super::*;
 
+#[test]
+fn read_u24_is_little_endian_and_bounds_checked() {
+    let mut r = ByteReader::new(&[0x01, 0x02, 0x03, 0xFF, 0xFF, 0xFF, 0x00]);
+    assert_eq!(r.read_u24().unwrap(), 0x0003_0201);
+    assert_eq!(r.read_u24().unwrap(), 0x00FF_FFFF);
+    assert!(r.read_u24().is_err(), "1 byte left must not read a u24");
+}
+
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, NveCodec)]
 #[nve_codec(crate_path = "crate")]

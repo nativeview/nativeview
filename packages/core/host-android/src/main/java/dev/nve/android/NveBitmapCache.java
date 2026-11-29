@@ -11,13 +11,16 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.LruCache;
 
+import dev.nve.host.generated.NveImageCachePolicy;
 import dev.nve.host.generated.NveTables;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,18 +36,24 @@ import java.util.function.Consumer;
  * two-pass {@link BitmapFactory} with reopened {@link AssetManager} streams below API 28 or on
  * JVM/Robolectric), generation-fenced {@link #onTrimMemory(int)} / {@link #onLowMemory()}, and
  * strict {@code applicationContext}-only background references (zero {@code Activity} leaks).
+ *
+ * <p>Shared by both retained-mode Android hosts (the View-based {@code android-shell} and the
+ * Compose {@code compose-kit}), which only re-request an image when its node changes. Delivery is
+ * therefore decoupled from residency: {@link #lookupOrLoad} hands every current-generation decode
+ * to its callbacks even when the bitmap is too large to cache, and calls them with {@code null}
+ * ("request again") whenever the request was fenced by a {@link #clear() purge} or deferred by a
+ * full queue. A decode that fails delivers nothing (a broken image stays empty).
  */
-final class NveBitmapCache {
-    static final int SMALL_ICON_NATURAL_THRESHOLD_PX = 256;
-    static final int SYNC_INLINE_DECODE_MAX_BYTES = 4096;
-    private static final int MAX_PENDING_JOBS = 64;
-    private static final int[] DECODE_BUCKETS = {
-        32, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 4096
-    };
+public final class NveBitmapCache {
+    static final int SMALL_ICON_NATURAL_THRESHOLD_PX = NveImageCachePolicy.SMALL_ICON_NATURAL_THRESHOLD_PX;
+    static final int SYNC_INLINE_DECODE_MAX_BYTES = NveImageCachePolicy.SYNC_INLINE_DECODE_MAX_BYTES;
+    private static final int MAX_PENDING_JOBS = NveImageCachePolicy.MAX_PENDING_DECODE_JOBS;
+    /** Bound on callbacks waiting for queue space (stale ones belong to long-unbound views). */
+    private static final int MAX_DEFERRED = 1024;
 
     private static volatile NveBitmapCache instance;
 
-    static NveBitmapCache shared() {
+    public static NveBitmapCache shared() {
         NveBitmapCache local = instance;
         if (local == null) {
             synchronized (NveBitmapCache.class) {
@@ -72,11 +81,13 @@ final class NveBitmapCache {
      * stale pre-trim worker never swallows a post-trim request.
      */
     private final Map<String, InFlight> inFlight = new HashMap<>();
+    /** Requests that found the queue full, retried newest-first as slots free up. */
+    private final ArrayDeque<Consumer<Bitmap>> deferred = new ArrayDeque<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor;
     private int pendingJobs;
 
-    NveBitmapCache(int maxBytes) {
+    public NveBitmapCache(int maxBytes) {
         this.maxBytes = Math.max(64 * 1024, maxBytes);
         this.lru = new LruCache<String, Bitmap>(this.maxBytes) {
             @Override
@@ -95,13 +106,19 @@ final class NveBitmapCache {
 
     static int quantizeBucket(int px) {
         if (px <= 0) return 0;
-        for (int b : DECODE_BUCKETS) {
+        for (int i = 0; i < NveImageCachePolicy.DECODE_BUCKET_COUNT; i++) {
+            final int b = NveImageCachePolicy.decodeBucket(i);
             if (px <= b) return b;
         }
         return 0;
     }
 
-    static int requestedBucket(int reqW, int reqH, int fit) {
+    /** Cache key of an inline {@code ImageSrc::EncodedBytes} resource. */
+    public static String encodedKey(int resource, byte[] bytes) {
+        return "nve-res://enc/" + resource + "/" + bytes.length + "/" + Arrays.hashCode(bytes);
+    }
+
+    public static int requestedBucket(int reqW, int reqH, int fit) {
         if (fit == NveTables.Values.ImageFit.NONE || reqW <= 0 || reqH <= 0) return 0;
         return quantizeBucket(Math.max(reqW, reqH));
     }
@@ -191,7 +208,7 @@ final class NveBitmapCache {
         return generation.get();
     }
 
-    Bitmap getSync(String srcKey, int reqW, int reqH, int fit) {
+    public Bitmap getSync(String srcKey, int reqW, int reqH, int fit) {
         if (srcKey == null || srcKey.isEmpty()) return null;
         final Bitmap nat = lru.get(srcKey);
         if (nat != null) return nat;
@@ -213,12 +230,23 @@ final class NveBitmapCache {
     }
 
     /**
-     * Looks up a cached bitmap or schedules off-UI downscaled decode. Small inline payloads
-     * ({@code <= 4 KiB}) and synchronous callers decode inline immediately; larger / {@code file://}
-     * / {@code asset://} loads run off-UI with {@code applicationContext} only and deliver on the
-     * main thread if {@link #generation} has not advanced.
+     * The first-frame bitmap without blocking on I/O: a cache hit, or a synchronous decode of a
+     * tiny inline payload ({@link #isTinyEncoded}); otherwise {@code null}.
      */
-    Bitmap lookupOrLoad(
+    public Bitmap peekOrDecodeTiny(
+            Context context, String srcKey, byte[] inlineBytes, String url, int reqW, int reqH, int fit) {
+        final Bitmap hit = getSync(srcKey, reqW, reqH, fit);
+        if (hit != null || !isTinyEncoded(inlineBytes)) return hit;
+        return lookupOrLoad(context, srcKey, inlineBytes, url, reqW, reqH, fit, false, null);
+    }
+
+    /**
+     * Looks up a cached bitmap or schedules an off-UI downscaled decode. Tiny inline payloads and
+     * synchronous callers decode immediately; larger / {@code file://} / {@code asset://} loads run
+     * off-UI with {@code applicationContext} only and call {@code onReady} on the main thread with
+     * the bitmap, or with {@code null} meaning "request again" (see the class protocol).
+     */
+    public Bitmap lookupOrLoad(
             Context context,
             String srcKey,
             byte[] inlineBytes,
@@ -247,6 +275,7 @@ final class NveBitmapCache {
 
         final long expectedGen = generation.get();
         final byte[] bytesCopy = inlineBytes != null ? inlineBytes.clone() : null;
+        final InFlight owner;
         synchronized (inflightLock) {
             final InFlight existing = inFlight.get(fullKey);
             if (existing != null && existing.gen >= expectedGen) {
@@ -254,9 +283,11 @@ final class NveBitmapCache {
                 return null;
             }
             if (pendingJobs >= MAX_PENDING_JOBS) {
+                if (deferred.size() >= MAX_DEFERRED) deferred.pollFirst();
+                deferred.addLast(onReady);
                 return null;
             }
-            final InFlight owner = new InFlight(expectedGen);
+            owner = new InFlight(expectedGen);
             owner.waiters.add(onReady);
             inFlight.put(fullKey, owner);
             pendingJobs++;
@@ -266,35 +297,61 @@ final class NveBitmapCache {
             final Decoded decoded = generation.get() == expectedGen
                     ? decodeScaledSync(appContext, bytesCopy, url, reqW, reqH, fit)
                     : null;
-            List<Consumer<Bitmap>> callbacks = null;
-            boolean committed = false;
+            final List<Consumer<Bitmap>> callbacks;
+            final Consumer<Bitmap> nextDeferred;
+            final boolean current;
             synchronized (inflightLock) {
-                final InFlight owner = inFlight.get(fullKey);
-                if (owner != null && owner.gen == expectedGen) {
-                    inFlight.remove(fullKey);
-                    callbacks = owner.waiters;
-                }
+                if (inFlight.get(fullKey) == owner) inFlight.remove(fullKey);
+                callbacks = new ArrayList<>(owner.waiters);
+                owner.waiters.clear();
                 if (pendingJobs > 0) pendingJobs--;
-                // Notify only when the bitmap became resident: a fenced or over-budget result would
-                // otherwise rebind, miss, and re-decode forever.
-                if (decoded != null && generation.get() == expectedGen) {
-                    committed = put(storeKey(srcKey, bucket, decoded), decoded.bitmap);
+                nextDeferred = deferred.pollLast();
+                current = generation.get() == expectedGen;
+                if (current && decoded != null) {
+                    put(storeKey(srcKey, bucket, decoded), decoded.bitmap);  // residency is optional
                 }
             }
-            if (committed && callbacks != null) {
-                final List<Consumer<Bitmap>> ready = callbacks;
-                mainHandler.post(() -> {
-                    for (int i = 0; i < ready.size(); i++) {
-                        ready.get(i).accept(decoded.bitmap);
-                    }
-                });
-            }
+            // Current generation: deliver the bitmap even when it was too large to cache. Fenced:
+            // "request again". Failed decode: nothing (stays empty, never loops).
+            final Bitmap result = current ? (decoded != null ? decoded.bitmap : null) : null;
+            final boolean deliver = !current || decoded != null;
+            mainHandler.post(() -> {
+                if (deliver) {
+                    for (int i = 0; i < callbacks.size(); i++) callbacks.get(i).accept(result);
+                }
+                if (nextDeferred != null) nextDeferred.accept(null);
+            });
         });
         return null;
     }
 
+    /**
+     * Registers {@code ComponentCallbacks2} on {@code context.getApplicationContext()} (never an
+     * {@code Activity}) so embedded hosts get OS trimming; returns an idempotent unregister action.
+     */
+    public Runnable registerComponentCallbacks(Context context) {
+        final Context appContext = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        final ComponentCallbacks2 callbacks = new ComponentCallbacks2() {
+            @Override
+            public void onTrimMemory(int level) {
+                NveBitmapCache.this.onTrimMemory(level);
+            }
+
+            @Override
+            public void onConfigurationChanged(android.content.res.Configuration newConfig) {}
+
+            @Override
+            @SuppressWarnings("deprecation")
+            public void onLowMemory() {
+                NveBitmapCache.this.onLowMemory();
+            }
+        };
+        appContext.registerComponentCallbacks(callbacks);
+        return () -> appContext.unregisterComponentCallbacks(callbacks);
+    }
+
     @SuppressWarnings("deprecation")
-    void onTrimMemory(int level) {
+    public void onTrimMemory(int level) {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE
                 || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
             clear();
@@ -306,12 +363,15 @@ final class NveBitmapCache {
         }
     }
 
-    void onLowMemory() {
+    public void onLowMemory() {
         clear();
     }
 
-    /** Purges every bitmap and bumps the generation; in-flight ownership is generation-checked. */
-    void clear() {
+    /**
+     * Purges every bitmap and bumps the generation; in-flight decodes of older generations then
+     * call their waiters with {@code null} ("request again") instead of a stale bitmap.
+     */
+    public void clear() {
         generation.incrementAndGet();
         lru.evictAll();
     }

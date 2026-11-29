@@ -16,6 +16,7 @@ pub mod host;
 #[cfg(feature = "wire")]
 pub mod hybrid;
 pub mod id;
+pub mod image;
 mod layout_asserts;
 pub mod num;
 pub mod runtime;

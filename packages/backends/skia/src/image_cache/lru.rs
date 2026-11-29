@@ -7,21 +7,18 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use nve_tables::tables::ImageFit;
 
 use super::cache_state::{
-    BestBucketLookup, CacheState, ImageCacheCore, RegisteredSource, META_MAX_BYTES,
-    META_MAX_ENTRIES, REGISTERED_SOURCE_MAX_BYTES, REGISTERED_SOURCE_MAX_ENTRIES,
+    BestBucketLookup, CacheState, ImageCacheCore, RegisteredSource, FAILED_MAX_ENTRIES,
+    META_MAX_BYTES, META_MAX_ENTRIES, REGISTERED_SOURCE_MAX_BYTES, REGISTERED_SOURCE_MAX_ENTRIES,
 };
-use super::data_uri::{
-    decode_bytes_with_fit, decode_image_uri, decode_image_uri_with_fit, is_tiny_inline_source,
-};
-use super::placement::{bucket_from_bit_index, compute_decode_bucket, quantize_decode_bucket};
+use super::data_uri::decode_image_uri;
+use super::placement::bucket_from_bit_index;
 use super::png::decode_png;
-use super::worker::{DecodeJob, ImageDecoderPool};
+use super::worker::ImageDecoderPool;
 use super::{
     image_key_hash_from_src_hash, image_src_hash, DecodeGeneration, DecodeMode, DecodedImage,
-    ImageDecodeError, ImageLookup, ImageSlot, ImageSlotHandle, DEFAULT_MAX_CACHE_BYTES,
+    ImageDecodeError, ImageSlot, ImageSlotHandle, DEFAULT_MAX_CACHE_BYTES,
     DEFAULT_MAX_CACHE_ENTRIES, MAX_IMAGE_CACHE_SLOTS,
 };
 use crate::gpu::MemoryPressureLevel;
@@ -30,7 +27,7 @@ use crate::slab_lru::{IdentityU64BuildHasher, SlabLru};
 /// Thread-safe bounded quantized LRU cache for decoded images with lazy async worker pool.
 #[derive(Debug)]
 pub struct ImageCache {
-    core: Arc<ImageCacheCore>,
+    pub(super) core: Arc<ImageCacheCore>,
 }
 
 impl Drop for ImageCache {
@@ -70,6 +67,12 @@ impl ImageCache {
                 META_MAX_ENTRIES,
                 META_MAX_BYTES,
                 32,
+                IdentityU64BuildHasher,
+            ),
+            failed: SlabLru::with_initial_capacity_and_hasher(
+                FAILED_MAX_ENTRIES,
+                FAILED_MAX_ENTRIES,
+                8,
                 IdentityU64BuildHasher,
             ),
             registered_sources: SlabLru::with_initial_capacity_and_hasher(
@@ -317,139 +320,6 @@ impl ImageCache {
         ))
     }
 
-    /// Quantized draw-time lookup honoring [`DecodeMode`], aspect-aware [`ImageFit`] buckets,
-    /// hysteresis reuse, placeholder retention, and lazy inline `EncodedBytes` re-hydration.
-    pub fn lookup_or_enqueue_for_draw<'a>(
-        &self,
-        src: &str,
-        dst_w_px: f32,
-        dst_h_px: f32,
-        fit: ImageFit,
-        inline_bytes: impl FnOnce() -> Option<&'a [u8]>,
-    ) -> ImageLookup {
-        let use_async = match self.decode_mode() {
-            DecodeMode::Sync => false,
-            DecodeMode::Async => true,
-            DecodeMode::Auto => self.core.pool.has_wake_sink(),
-        };
-        self.lookup_or_enqueue_inner(src, dst_w_px, dst_h_px, fit, inline_bytes, use_async)
-    }
-
-    /// Explicitly asynchronous quantized lookup/enqueue (always uses the bounded worker pool for
-    /// non-tiny / `file://` sources even if no wake sink is installed).
-    pub fn lookup_or_enqueue_async<'a>(
-        &self,
-        src: &str,
-        dst_w_px: f32,
-        dst_h_px: f32,
-        fit: ImageFit,
-        inline_bytes: impl FnOnce() -> Option<&'a [u8]>,
-    ) -> ImageLookup {
-        self.lookup_or_enqueue_inner(src, dst_w_px, dst_h_px, fit, inline_bytes, true)
-    }
-
-    fn lookup_or_enqueue_inner<'a>(
-        &self,
-        src: &str,
-        dst_w_px: f32,
-        dst_h_px: f32,
-        fit: ImageFit,
-        inline_bytes_fn: impl FnOnce() -> Option<&'a [u8]>,
-        allow_async: bool,
-    ) -> ImageLookup {
-        if src.is_empty() {
-            return ImageLookup::Failed;
-        }
-        let src_hash = image_src_hash(src);
-        let (needed_bucket, known_dims, placeholder, generation, registered_bytes) = {
-            let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
-            let dims = guard.dimensions.peek(&src_hash).copied();
-            let bucket = if let Some((nw, nh)) = dims {
-                compute_decode_bucket(nw, nh, dst_w_px, dst_h_px, fit)
-            } else if fit == ImageFit::None {
-                0
-            } else {
-                quantize_decode_bucket(dst_w_px.max(dst_h_px).ceil().max(1.0) as u32)
-            };
-            match ImageCacheCore::lookup_best_locked(&mut guard, src, src_hash, bucket) {
-                BestBucketLookup::Hit {
-                    handle,
-                    image,
-                    exact,
-                } => {
-                    return ImageLookup::Hit {
-                        handle: Some(handle),
-                        image,
-                        exact,
-                    };
-                }
-                BestBucketLookup::Miss(ph) => {
-                    let reg = guard
-                        .registered_sources
-                        .get_mut(&src_hash)
-                        .filter(|r| r.key.as_ref() == src)
-                        .map(|r| Arc::clone(&r.bytes));
-                    (bucket, dims.is_some(), ph, guard.generation, reg)
-                }
-            }
-        };
-
-        let inline_slice = if registered_bytes.is_none() {
-            inline_bytes_fn()
-        } else {
-            None
-        };
-        let bytes_for_size = registered_bytes.as_deref().or(inline_slice);
-        let run_sync = !allow_async || is_tiny_inline_source(src, bytes_for_size);
-
-        if run_sync {
-            let explicit = known_dims.then_some(u32::from(needed_bucket));
-            let decoded_res = if let Some(bytes) = bytes_for_size {
-                decode_bytes_with_fit(bytes, dst_w_px, dst_h_px, fit, explicit)
-            } else {
-                decode_image_uri_with_fit(src, dst_w_px, dst_h_px, fit, explicit)
-            };
-            let Ok((img, eff_bucket)) = decoded_res else {
-                return ImageLookup::Failed;
-            };
-            self.core.record_decode();
-            let decoded = Arc::new(img);
-            let arc_key: Arc<str> = Arc::from(src);
-            let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
-            let handle = self
-                .core
-                .insert_locked(&mut guard, arc_key, src_hash, eff_bucket, &decoded);
-            return ImageLookup::Hit {
-                handle,
-                image: decoded,
-                exact: true,
-            };
-        }
-
-        let owned_bytes = registered_bytes.or_else(|| inline_slice.map(Arc::from));
-        let inflight_key = image_key_hash_from_src_hash(src_hash, needed_bucket);
-        let frame_epoch = self.core.frame_epoch.load(Ordering::Relaxed);
-        let job = DecodeJob {
-            src: Arc::from(src),
-            src_hash,
-            inflight_key,
-            inline_bytes: owned_bytes,
-            dst_w_px,
-            dst_h_px,
-            fit,
-            explicit_bucket: known_dims.then_some(needed_bucket),
-            frame_epoch,
-            generation,
-        };
-        if self.core.pool.enqueue(&self.core, job) {
-            ImageLookup::Pending {
-                placeholder: placeholder.map(|(h, img)| (Some(h), img)),
-            }
-        } else {
-            ImageLookup::Failed
-        }
-    }
-
     pub fn get_or_decode(&self, src: &str) -> Result<Arc<DecodedImage>, ImageDecodeError> {
         self.get_or_decode_with_handle(src).map(|(_, img)| img)
     }
@@ -502,14 +372,17 @@ impl ImageCache {
         }
     }
 
-    /// Purges every resident image, bumps [`DecodeGeneration`], and drops queued jobs of older
-    /// generations (`with_metadata` also forgets dimensions and registered sources).
+    /// Purges every resident image, bumps [`DecodeGeneration`], drops queued jobs of older
+    /// generations (`with_metadata` also forgets dimensions and registered sources), and wakes the
+    /// host exactly once: decodes fenced by the bump never wake, so this repaint re-requests every
+    /// visible image under the new generation.
     fn purge(&self, with_metadata: bool) {
         let new_gen = {
             let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.generation = DecodeGeneration(guard.generation.0.wrapping_add(1).max(1));
             guard.lru.clear();
             guard.by_src.clear();
+            guard.failed.clear();
             if with_metadata {
                 guard.dimensions.clear();
                 guard.registered_sources.clear();
@@ -523,6 +396,7 @@ impl ImageCache {
             guard.generation
         };
         self.core.pool.clear_queued(new_gen);
+        self.core.pool.notify_wake_coalesced();
     }
 
     fn trim_locked_to_bytes(&self, guard: &mut CacheState, target_bytes: usize) {

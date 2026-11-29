@@ -10,6 +10,9 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - **Android emulator / Compose instrumentation CI**: add real emulator / Compose instrumentation runs in CI (JNI/Robolectric/Compose JVM suites already run in `check-all.sh`).
   - Dart / TS wasm32 `SceneReader`s read the row-index layout in tests only: wire them to a wasm32 `libnve_runtime` publisher once one exists (the browser shell lays out in the DOM and publishes no scene).
 
+- [ ] **One Apple image cache for SwiftUI and UIKit/AppKit hosts (Slice 1B follow-up)**
+  - `hosts/swiftui-kit` (`NveImageCache.swift`, immediate mode, `CGImage` + metadata, revision wake) and `hosts/apple-common` (`AppleImageCache`, retained mode, `NSImage`/`UIImage`, per-request "request again" callbacks) still implement the same bucket/LRU/generation algorithm twice (policy constants are generated from `nve_abi::image`). Unifying needs `apple-common` sources in a location both SwiftPM (package-root restriction) and CMake build, an ObjC shim or Swift C++ interop for the Swift 6 `NveSwiftUI` target, and one core exposing `CGImage` + natural size with both delivery protocols.
+
 - [ ] **Direct-First Hybrid FFI, Generic `ByteTransport`, Lock-Free `ServiceSlots` & Host-Service Decoupling (Windows MSVC Verification; Phases 1–5 landed)**
   - **Live Windows MSVC verification**: run live MSVC `/W4 /WX` verification of `packages/modules/*/cxx/windows` + `hosts/windows-shell` on `samuel-pc`.
 

@@ -74,6 +74,7 @@ val nveGeneratedJavaFiles = listOf(
     nveHostJavaDir.resolve("dev/nve/host/generated/NveRuntimeAbi.java"),
     nveHostJavaDir.resolve("dev/nve/host/generated/NveModuleTables.java"),
     nveHostJavaDir.resolve("dev/nve/host/generated/NveJniFrame.java"),
+    nveHostJavaDir.resolve("dev/nve/host/generated/NveImageCachePolicy.java"),
     nveRepoRoot.resolve("packages/modules/clipboard/android/src/main/kotlin/dev/nve/hybrid/ClipboardHybridSpec.generated.kt"),
     nveRepoRoot.resolve("packages/modules/filesystem/android/src/main/kotlin/dev/nve/hybrid/FilesystemHybridSpec.generated.kt"),
     nveRepoRoot.resolve("packages/modules/secure-store/android/src/main/kotlin/dev/nve/hybrid/SecureStoreHybridSpec.generated.kt"),
@@ -92,6 +93,9 @@ val nveDirectModuleKotlinDirs = listOf(
 )
 
 android.sourceSets.getByName("main").java.srcDir(nveHostJavaDir)
+// Android-only host runtime shared with the View host (`hosts/android-shell`): the one
+// `dev.nve.android.NveBitmapCache` both retained-mode hosts load images through.
+android.sourceSets.getByName("main").java.srcDir(nveRepoRoot.resolve("packages/core/host-android/src/main/java"))
 nveDirectModuleKotlinDirs.forEach { dir ->
     android.sourceSets.getByName("main").kotlin.srcDir(dir)
 }

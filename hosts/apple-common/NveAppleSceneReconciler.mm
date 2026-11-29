@@ -145,12 +145,12 @@ using nve::host::NodeGeometry;
 @end
 
 @interface NveAppleSceneReconciler ()
-- (void)_applyAsyncImage:(NvePlatformImage *)image
-               forNodeId:(uint32_t)nodeId
-                    view:(NvePlatformView *)view
-                   epoch:(uint32_t)epoch
-                resource:(uint32_t)resource
-                     seq:(uint64_t)seq;
+- (BOOL)_deliverImage:(nullable NvePlatformImage *)image
+            forNodeId:(uint32_t)nodeId
+                 view:(NvePlatformView *)view
+                epoch:(uint32_t)epoch
+             resource:(uint32_t)resource
+                  seq:(uint64_t)seq;
 @end
 
 namespace {
@@ -228,8 +228,7 @@ struct NveAppleAdapter {
   std::unordered_map<const void *, uint32_t> ids;
   /// Decoded tiny inline image of every resource id read since the last eviction (`begin_sync`).
   std::unordered_map<uint32_t, id> inline_images;
-  /// Larger inline `EncodedBytes` (content-addressed keys): bounded, deduplicated, generation-
-  /// fenced off-main decodes scoped to this reconciler and released by `clearInlineImages`.
+  /// Larger inline `EncodedBytes`: bounded, deduplicated, fenced decodes (trimmed with every cache).
   nve::apple::AppleImageCache encoded_images{64u, 32u * 1024u * 1024u};
   /// Containers whose realized subviews need a z-order pass, and scroll views (node ids) whose
   /// content size needs re-measuring: collected during a sync, flushed once in `finish_sync`.
@@ -718,38 +717,34 @@ struct NveAppleAdapter {
     const uint32_t reqEpoch = h.image_epoch;
     __weak NveAppleSceneReconciler *weakRec = reconciler;
     __weak NvePlatformView *weakView = h.view;
-    void (^onReady)(NvePlatformImage *) = ^(NvePlatformImage *decoded) {
+    nve::apple::ImageSink sink = ^BOOL(NvePlatformImage *image) {
       NveAppleSceneReconciler *strongRec = weakRec;
       NvePlatformView *strongView = weakView;
-      if (strongRec != nil && strongView != nil && decoded != nil) {
-        [strongRec _applyAsyncImage:decoded
-                          forNodeId:reqNodeId
-                               view:strongView
-                              epoch:reqEpoch
-                           resource:resource
-                                seq:reqSeq];
-      }
+      return strongRec != nil && strongView != nil &&
+             [strongRec _deliverImage:image forNodeId:reqNodeId view:strongView epoch:reqEpoch resource:resource seq:reqSeq];
     };
-
+    auto request = std::make_shared<nve::apple::ImageRequest>();
+    request->target_px = targetPx;
+    request->fit = v.image_fit;
     if (src->is_url()) {
-      return nve::apple::shared_image_cache().lookup_or_load_source(
-          src->url, targetPx, v.image_fit, true, onReady);
+      request->url = src->url;
+      return nve::apple::issue_image_request(std::move(request), sink);
     }
     if (src->encoded.empty()) return nil;
     NSData *encData = [NSData dataWithBytes:src->encoded.data() length:src->encoded.size()];
-    const nve::apple::ImageResizeMode fit = v.image_fit;
-    // Inline `EncodedBytes` stay scoped strictly to `_adapter.inline_images` (never pinned in the
-    // process-wide URL cache) so `clearNativeNodeViews` / `clearInlineImages` releases them immediately.
+    // Tiny inline bytes stay in `inline_images`; larger ones use the per-reconciler cache.
     if (nve::apple::is_tiny_encoded(encData)) {
-      id image = nve::apple::decode_image_data_scaled(encData, targetPx, fit);
+      id image = nve::apple::decode_image_data_scaled(encData, targetPx, v.image_fit);
       if (image != nil) {
         if (inline_images.size() >= kInlineImageCacheLimit) inline_images.clear();
         inline_images.emplace(resource, image);
       }
       return image;
     }
-    return encoded_images.lookup_or_load_encoded(
-        nve::apple::encoded_bytes_cache_key(src->encoded), encData, targetPx, fit, true, onReady);
+    request->encoded = encData;
+    request->encoded_key = nve::apple::encoded_bytes_cache_key(src->encoded);
+    request->encoded_cache = &encoded_images;
+    return nve::apple::issue_image_request(std::move(request), sink);
   }
 
   NvePlatformView *container_of(const AppleView &h) {
@@ -850,23 +845,27 @@ struct NveAppleAdapter {
   return self;
 }
 
-- (void)_applyAsyncImage:(NvePlatformImage *)image
-               forNodeId:(uint32_t)nodeId
-                    view:(NvePlatformView *)view
-                   epoch:(uint32_t)epoch
-                resource:(uint32_t)resource
-                     seq:(uint64_t)seq {
+/// Applies an async `image` if the request is still the view's current one (`nil` only asks);
+/// returns whether it is.
+- (BOOL)_deliverImage:(nullable NvePlatformImage *)image
+            forNodeId:(uint32_t)nodeId
+                 view:(NvePlatformView *)view
+                epoch:(uint32_t)epoch
+             resource:(uint32_t)resource
+                  seq:(uint64_t)seq {
   AppleView *h = _tree.find(nodeId);
   if (h == nullptr || h->view != view || h->image_epoch != epoch ||
       h->image_resource != resource || h->image_request_seq != seq) {
-    return;
+    return NO;
   }
+  if (image == nil) return YES;
   h->image = image;  // sized per view: never shared through resource-id-keyed `inline_images`
   if ([h->view isKindOfClass:[NvePlatformImageView class]]) {
     NvePlatformImageView *iv = (NvePlatformImageView *)h->view;
     iv.image = image;
     nve::apple::apply_image_resize_mode(iv, h->image_fit, h->image_border_radius);
   }
+  return YES;
 }
 
 - (nullable NveAppleComponentHost *)componentHost {

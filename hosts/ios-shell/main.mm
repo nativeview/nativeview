@@ -176,7 +176,7 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 
 - (void)didReceiveMemoryWarning {
   [super didReceiveMemoryWarning];
-  nve::apple::shared_image_cache().trim_memory(nve::apple::MemoryPressureLevel::Critical);
+  nve::apple::trim_all_image_caches(nve::apple::MemoryPressureLevel::Critical);
 }
 
 - (void)applyPairURL:(NSURL *)url {
@@ -368,7 +368,7 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 
 - (void)sceneDidEnterBackground:(UIScene *)scene {
   (void)scene;
-  nve::apple::shared_image_cache().trim_memory(nve::apple::MemoryPressureLevel::Background);
+  nve::apple::trim_all_image_caches(nve::apple::MemoryPressureLevel::Background);
 }
 
 - (void)sceneDidDisconnect:(UIScene *)scene {
@@ -474,7 +474,7 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 
 - (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {
   (void)application;
-  nve::apple::shared_image_cache().trim_memory(nve::apple::MemoryPressureLevel::Critical);
+  nve::apple::trim_all_image_caches(nve::apple::MemoryPressureLevel::Critical);
 }
 
 - (void)applicationWillTerminate:(UIApplication *)application {

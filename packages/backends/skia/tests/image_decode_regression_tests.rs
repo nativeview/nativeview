@@ -5,6 +5,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+use nve_backend_skia::gpu::MemoryPressureLevel;
 use nve_backend_skia::image_cache::{decode_png_scaled, DecodeMode, ImageCache, ImageLookup};
 use nve_tables::tables::ImageFit;
 
@@ -45,25 +46,113 @@ fn box_filter_sums_beyond_u32_decode_exact_average_without_overflow() {
     }
 }
 
-#[test]
-fn over_budget_async_decode_never_wakes_or_reports_resident() {
-    let (dir, uri) = temp_png("budget", &make_split_png(1024, 768, false));
-    // 512×384 RGBA = 768 KiB can never fit a 64 KiB budget.
-    let cache = ImageCache::new(8, 64 * 1024);
+fn counting_cache(max_entries: usize, max_bytes: usize) -> (ImageCache, Arc<AtomicUsize>) {
+    let cache = ImageCache::new(max_entries, max_bytes);
     let wakes = Arc::new(AtomicUsize::new(0));
     let wakes_cb = Arc::clone(&wakes);
     cache.set_wake_sink(Some(Arc::new(move || {
         wakes_cb.fetch_add(1, Ordering::SeqCst);
     })));
     cache.set_decode_mode(DecodeMode::Async);
+    (cache, wakes)
+}
+
+#[test]
+fn over_budget_decode_wakes_once_then_converges_on_a_bucket_that_fits() {
+    let (dir, uri) = temp_png("budget", &make_split_png(1024, 768, false));
+    // 512×384 RGBA = 768 KiB can never fit a 64 KiB budget; 128×96 (48 KiB) can.
+    let (cache, wakes) = counting_cache(8, 64 * 1024);
     let _ = cache.lookup_or_enqueue_async(&uri, 512.0, 384.0, ImageFit::Contain, || None);
     cache.drain_workers();
-    assert_eq!(cache.decode_count(), 1);
-    assert_eq!(wakes.load(Ordering::SeqCst), 0, "rejected insert must not wake a repaint");
-    assert_eq!(cache.len(), 0);
+    assert_eq!(cache.len(), 0, "the over-budget buffer is never resident");
+    assert_eq!(wakes.load(Ordering::SeqCst), 1, "one repaint to request a fitting bucket");
+    cache.clear_wake_pending();
+
+    // The repaint now knows the natural size and clamps the request to the budget.
+    let _ = cache.lookup_or_enqueue_async(&uri, 512.0, 384.0, ImageFit::Contain, || None);
+    cache.drain_workers();
+    assert_eq!(cache.len(), 1);
+    match cache.lookup_or_enqueue_async(&uri, 512.0, 384.0, ImageFit::Contain, || None) {
+        ImageLookup::Hit { image, .. } => assert_eq!((image.width(), image.height()), (128, 96)),
+        other => panic!("expected the clamped bucket to hit, got {other:?}"),
+    }
+    assert_eq!(cache.decode_count(), 2, "no decode loop");
     assert_eq!(cache.in_flight_count(), 0);
     cache.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn generation_bump_wakes_exactly_once_and_moderate_trim_never_wakes() {
+    let (cache, wakes) = counting_cache(8, 1024 * 1024);
+    cache.trim_memory(MemoryPressureLevel::Moderate);
+    assert_eq!(wakes.load(Ordering::SeqCst), 0);
+    cache.trim_memory(MemoryPressureLevel::Critical);
+    assert_eq!(wakes.load(Ordering::SeqCst), 1, "fenced decodes must be re-requested by one repaint");
+    cache.clear_wake_pending();
+    cache.clear();
+    assert_eq!(wakes.load(Ordering::SeqCst), 2);
+    cache.shutdown();
+}
+
+#[test]
+fn undecodable_source_is_never_re_decoded_within_a_generation() {
+    let dir = std::env::temp_dir().join(format!("nve_img_regress_corrupt_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let path = dir.join("corrupt.png");
+    std::fs::write(&path, b"\x89PNG\r\n\x1a\nnot really a png at all").expect("write");
+    let uri = format!("file://{}", path.display());
+    let (cache, _) = counting_cache(8, 1024 * 1024);
+    let _ = cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None);
+    cache.drain_workers();
+    for _ in 0..5 {
+        assert!(matches!(
+            cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None),
+            ImageLookup::Failed
+        ));
+        assert_eq!(cache.in_flight_count(), 0, "a known failure is never enqueued again");
+    }
+    // A new generation forgets failures (the source may have been fixed).
+    cache.trim_memory(MemoryPressureLevel::Critical);
+    assert!(matches!(
+        cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None),
+        ImageLookup::Pending { .. }
+    ));
+    cache.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn requests_before_dimensions_are_known_share_one_decode() {
+    let (dir, uri) = temp_png("unknown_dims", &make_split_png(4000, 3000, false));
+    let (cache, _) = counting_cache(16, 64 * 1024 * 1024);
+    // Different boxes quantize to different aspect-blind guesses; they must coalesce.
+    let _ = cache.lookup_or_enqueue_async(&uri, 200.0, 400.0, ImageFit::Contain, || None);
+    let _ = cache.lookup_or_enqueue_async(&uri, 600.0, 300.0, ImageFit::Contain, || None);
+    assert_eq!(cache.in_flight_count(), 1);
+    cache.drain_workers();
+    assert_eq!(cache.decode_count(), 1);
+    cache.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn inline_bytes_reveal_natural_size_before_any_decode() {
+    let png = make_split_png(1024, 768, false);
+    let (cache, _) = counting_cache(16, 64 * 1024 * 1024);
+    let key = "nve-res://enc/inline-test";
+    let _ = cache.lookup_or_enqueue_async(key, 200.0, 400.0, ImageFit::Contain, || Some(&png[..]));
+    assert_eq!(cache.peek_cached_dimensions(key), Some((1024, 768)));
+    cache.drain_workers();
+    match cache.lookup_or_enqueue_async(key, 200.0, 400.0, ImageFit::Contain, || Some(&png[..])) {
+        ImageLookup::Hit { exact, image, .. } => {
+            assert!(exact, "the aspect-aware bucket was decoded directly");
+            assert_eq!(image.width(), 256);
+        }
+        other => panic!("expected an exact hit, got {other:?}"),
+    }
+    assert_eq!(cache.decode_count(), 1);
+    cache.shutdown();
 }
 
 #[test]

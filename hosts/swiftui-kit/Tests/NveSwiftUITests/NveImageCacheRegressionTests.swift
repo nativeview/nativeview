@@ -151,4 +151,62 @@ final class NveImageCacheRegressionTests: XCTestCase {
         XCTAssertTrue(NveImageDecoder.isTinyInlineSource("  data:image/png;base64,\(icon.base64EncodedString())"))
         XCTAssertFalse(NveImageDecoder.isTinyInlineSource("  file:///tmp/a.png"))
     }
+
+    func testDecodeFencedByCriticalTrimWakesExactlyOnceAndTheRepaintReloads() throws {
+        let cache = NveImageCache(maxEntries: 16, maxBytes: 64 * 1024 * 1024, observeSystemPressure: false)
+        let url = try writeTemp(makeImageData(width: 2048, height: 1536), tag: "fence")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let wakes = Counter()
+        let target = CGSize(width: 300, height: 225)
+        _ = cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain) { wakes.increment() }
+        cache.trimMemory(.critical)
+        cache.drain()
+        // Fenced (repaint to re-request) or finished before the trim (repaint to draw): one wake.
+        XCTAssertEqual(wakes.count, 1)
+        _ = cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain) { wakes.increment() }
+        cache.drain()
+        XCTAssertNotNil(cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain, asyncAllowed: false))
+    }
+
+    func testRequestsBeforeDimensionsAreKnownShareOneDecode() throws {
+        let cache = NveImageCache(maxEntries: 16, maxBytes: 64 * 1024 * 1024, observeSystemPressure: false)
+        let url = try writeTemp(makeImageData(width: 3000, height: 2000), tag: "dims")
+        defer { try? FileManager.default.removeItem(at: url) }
+        _ = cache.decodedImage(for: url.absoluteString, targetSizePx: CGSize(width: 200, height: 400), fit: .contain) {}
+        _ = cache.decodedImage(for: url.absoluteString, targetSizePx: CGSize(width: 600, height: 300), fit: .contain) {}
+        cache.drain()
+        XCTAssertEqual(cache.decodeCount, 1)
+    }
+
+    func testEncodedBytesUseTheAspectAwareBucketOnTheFirstRequest() throws {
+        let cache = NveImageCache(maxEntries: 16, maxBytes: 64 * 1024 * 1024, observeSystemPressure: false)
+        let bytes = [UInt8](makeImageData(width: 1600, height: 900))
+        _ = cache.decodedImage(encoded: bytes, key: "enc", targetSizePx: CGSize(width: 200, height: 400), fit: .contain) {}
+        cache.drain()
+        let hit = try XCTUnwrap(cache.decodedImage(
+            encoded: bytes, key: "enc", targetSizePx: CGSize(width: 200, height: 400), fit: .contain, asyncAllowed: false
+        ))
+        XCTAssertEqual(hit.bucketPx, 256)
+        XCTAssertEqual(cache.decodeCount, 1)
+    }
+
+    func testOversizedBucketIsAPlaceholderWhileTheRightSizeDecodes() throws {
+        let cache = NveImageCache(maxEntries: 16, maxBytes: 64 * 1024 * 1024, observeSystemPressure: false)
+        let url = try writeTemp(makeImageData(width: 2000, height: 1500), tag: "oversized")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let big = try XCTUnwrap(cache.decodedImage(
+            for: url.absoluteString, targetSizePx: CGSize(width: 1024, height: 768), fit: .contain, asyncAllowed: false
+        ))
+        XCTAssertEqual(big.bucketPx, 1024)
+        let wakes = Counter()
+        let small = CGSize(width: 64, height: 48)
+        let placeholder = try XCTUnwrap(cache.decodedImage(for: url.absoluteString, targetSizePx: small, fit: .contain) {
+            wakes.increment()
+        })
+        XCTAssertEqual(placeholder.bucketPx, 1024, "the oversized bucket draws now")
+        cache.drain()
+        XCTAssertEqual(wakes.count, 1, "a right-sized decode was scheduled")
+        let right = try XCTUnwrap(cache.decodedImage(for: url.absoluteString, targetSizePx: small, fit: .contain, asyncAllowed: false))
+        XCTAssertEqual(right.bucketPx, 64)
+    }
 }

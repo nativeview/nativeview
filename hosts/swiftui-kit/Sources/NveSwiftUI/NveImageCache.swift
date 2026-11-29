@@ -19,7 +19,7 @@ public final class NveImageCache: @unchecked Sendable {
     #else
     public static let defaultMaxBytes: Int = 48 * 1024 * 1024
     #endif
-    private static let maxPendingJobs: Int = 64
+    private static let maxPendingJobs: Int = NveImageCachePolicy.maxPendingDecodeJobs
     private static let maxConcurrentWorkers: Int = 4
     private static let maxDimensionEntries: Int = 1024
 
@@ -208,6 +208,17 @@ public final class NveImageCache: @unchecked Sendable {
     ) -> NveDecodedImage? {
         guard !bytes.isEmpty, !key.isEmpty else { return nil }
         let data = Data(bytes)
+        // In-memory bytes reveal their natural size from the header for free, so even the first
+        // request uses the exact aspect-aware bucket the decoder inserts.
+        lock.lock()
+        let dimsKnown = dimensions[key] != nil
+        lock.unlock()
+        if !dimsKnown {
+            let natural = NveImageDecoder.encodedNaturalSize(data)
+            lock.lock()
+            recordDimensionsLocked(srcKey: key, natural: natural)
+            lock.unlock()
+        }
         return resolve(
             srcKey: key,
             targetSizePx: targetSizePx,
@@ -330,8 +341,9 @@ public final class NveImageCache: @unchecked Sendable {
             return (node.decoded, nil)
         }
         if let b = bestOver, let node = touchLocked(key: Self.cacheKey(srcKey: srcKey, bucketPx: b)) {
+            // Oversized: draw it now, but decode the right size (it is evicted first under pressure).
             node.oversized = true
-            return (node.decoded, nil)
+            return (nil, node.decoded)
         }
         if let b = bestPh, let node = touchLocked(key: Self.cacheKey(srcKey: srcKey, bucketPx: b)) {
             return (nil, node.decoded)
@@ -345,14 +357,21 @@ public final class NveImageCache: @unchecked Sendable {
         decode: @escaping @Sendable (Int?) -> NveDecodedImage?,
         onDecoded: @escaping @Sendable () -> Void
     ) {
-        let inflightKey = Self.cacheKey(srcKey: srcKey, bucketPx: lookup.neededBucket)
-        let expectedGen = lookup.generation
+        // Until natural dimensions are known every request shares one decode (which reveals them),
+        // instead of keying by an aspect-blind guess the decoder would not insert.
         let explicitEdge = lookup.explicitEdge
+        let inflightKey = Self.cacheKey(srcKey: srcKey, bucketPx: explicitEdge == nil ? -1 : lookup.neededBucket)
+        let expectedGen = lookup.generation
         lock.lock()
-        let alreadyOwned = inFlight[inflightKey].map { $0 >= expectedGen } ?? false
-        if generation != expectedGen || alreadyOwned || pendingJobs >= Self.maxPendingJobs {
+        if generation != expectedGen {
             lock.unlock()
+            onDecoded()  // purged since the lookup: repaint to request under the new generation
             return
+        }
+        let alreadyOwned = inFlight[inflightKey].map { $0 >= expectedGen } ?? false
+        if alreadyOwned || pendingJobs >= Self.maxPendingJobs {
+            lock.unlock()
+            return  // a queued/decoding job (or one freeing a slot) wakes this immediate-mode host
         }
         inFlight[inflightKey] = expectedGen
         pendingJobs += 1
@@ -365,20 +384,22 @@ public final class NveImageCache: @unchecked Sendable {
             self.lock.unlock()
             let decoded = stillCurrent ? decode(explicitEdge) : nil
 
-            var committed = false
+            var repaint = false
             self.lock.lock()
             if self.inFlight[inflightKey] == expectedGen {
                 self.inFlight.removeValue(forKey: inflightKey)
             }
             self.pendingJobs = max(0, self.pendingJobs - 1)
-            if let decoded, self.generation == expectedGen {
+            if self.generation != expectedGen {
+                repaint = true  // fenced by a purge: one repaint re-requests under the new generation
+            } else if let decoded {
                 self.decodeCountValue &+= 1
-                committed = self.insertLocked(srcKey: srcKey, decoded: decoded)
+                // Wake only when the image became resident: an over-budget result would otherwise
+                // repaint, miss, and re-decode forever.
+                repaint = self.insertLocked(srcKey: srcKey, decoded: decoded)
             }
             self.lock.unlock()
-            // Wake only when the image became resident: an over-budget or fenced result would
-            // otherwise repaint, miss, and re-decode forever.
-            if committed {
+            if repaint {
                 onDecoded()
             }
         }

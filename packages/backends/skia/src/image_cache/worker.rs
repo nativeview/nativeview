@@ -13,9 +13,9 @@ use super::data_uri::{decode_bytes_with_fit, decode_image_uri_with_fit};
 use super::{DecodeGeneration, ImageKeyHash};
 use crate::slab_lru::IdentityU64BuildHasher;
 
-/// Maximum pending off-thread decode requests; when full, the oldest `frame_epoch` entry is
-/// dropped and evicted from `in_flight` so scrolling back immediately re-enqueues it.
-pub(crate) const MAX_DECODE_QUEUE_CAP: usize = 64;
+/// Maximum pending off-thread decode requests; when full, the oldest `frame_epoch` request
+/// (queued or incoming) is dropped, so scrolling back immediately re-enqueues it.
+pub(crate) const MAX_DECODE_QUEUE_CAP: usize = nve_abi::image::MAX_PENDING_DECODE_JOBS;
 
 pub(crate) type WakeSink = Arc<dyn Fn() + Send + Sync>;
 
@@ -216,7 +216,7 @@ impl PoolState {
 
     /// Queues `job` unless the same key is already queued or decoding for this (or a newer)
     /// generation, in which case only its `frame_epoch` priority is bumped. Returns `true` when
-    /// queued. A full queue drops its oldest-`frame_epoch` job.
+    /// queued. A full queue drops whichever of its oldest-`frame_epoch` job and `job` is staler.
     fn admit(&mut self, job: DecodeJob) -> bool {
         if self
             .in_flight
@@ -232,14 +232,21 @@ impl PoolState {
             }
             return false;
         }
-        self.in_flight.insert(job.inflight_key, job.generation);
         if self.queue.len() >= MAX_DECODE_QUEUE_CAP
-            && let Some((oldest_idx, _)) =
-                self.queue.iter().enumerate().min_by_key(|(_, j)| j.frame_epoch)
+            && let Some((oldest_idx, oldest_epoch)) = self
+                .queue
+                .iter()
+                .enumerate()
+                .map(|(idx, j)| (idx, j.frame_epoch))
+                .min_by_key(|&(_, epoch)| epoch)
         {
+            if job.frame_epoch < oldest_epoch {
+                return false; // the incoming request is the stalest one
+            }
             let dropped = self.queue.swap_remove(oldest_idx);
             self.release(&dropped);
         }
+        self.in_flight.insert(job.inflight_key, job.generation);
         self.queue.push(job);
         true
     }
@@ -300,17 +307,16 @@ fn worker_loop(core: Arc<ImageCacheCore>) {
             decode_image_uri_with_fit(&job.src, job.dst_w_px, job.dst_h_px, job.fit, explicit)
         };
 
-        let mut inserted = false;
-        if let Ok((img, effective_bucket)) = decoded {
+        if decoded.is_ok() {
             core.record_decode();
-            inserted = core.complete_async_decode(
-                Arc::clone(&job.src),
-                job.src_hash,
-                effective_bucket,
-                job.generation,
-                Arc::new(img),
-            );
         }
+        let repaint = core.complete_async_decode(
+            Arc::clone(&job.src),
+            job.src_hash,
+            job.inflight_key,
+            job.generation,
+            decoded.map(|(img, bucket)| (Arc::new(img), bucket)).map_err(drop),
+        );
 
         // Release `in_flight` ownership and notify any `drain()` waiters.
         {
@@ -323,7 +329,7 @@ fn worker_loop(core: Arc<ImageCacheCore>) {
         }
 
         // Invoke wake sink strictly OUTSIDE all locks so re-entrant `trim_memory()` cannot deadlock.
-        if inserted {
+        if repaint {
             core.pool.notify_wake_coalesced();
         }
     }
@@ -386,6 +392,10 @@ mod tests {
         for k in 0..MAX_DECODE_QUEUE_CAP as u64 {
             assert!(s.admit(job(k + 100, 1, k + 10)));
         }
+        // An incoming request staler than everything queued is the one dropped.
+        assert!(!s.admit(job(2, 1, 0)));
+        assert!(!s.in_flight.contains_key(&ImageKeyHash(2)), "rejected job never owns its key");
+        assert_eq!(s.queue.len(), MAX_DECODE_QUEUE_CAP);
         assert!(s.admit(job(1, 1, 1_000)));
         assert_eq!(s.queue.len(), MAX_DECODE_QUEUE_CAP);
         assert!(!s.in_flight.contains_key(&ImageKeyHash(100)), "oldest epoch evicted");

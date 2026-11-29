@@ -6,6 +6,8 @@
 
 #import <ImageIO/ImageIO.h>
 
+#include <nve/generated/nve_image_cache.generated.h>
+
 #include <optional>
 #include <span>
 #include <string>
@@ -13,8 +15,8 @@
 
 namespace nve::apple {
 
-inline constexpr uint32_t kSmallIconNaturalThresholdPx = 256u;
-inline constexpr size_t kSyncInlineDecodeMaxBytes = 4096u;
+inline constexpr uint32_t kSmallIconNaturalThresholdPx = NVE_SMALL_ICON_NATURAL_THRESHOLD_PX;
+inline constexpr size_t kSyncInlineDecodeMaxBytes = NVE_SYNC_INLINE_DECODE_MAX_BYTES;
 
 struct DecodedAppleImage {
   NvePlatformImage * _Nullable image = nil;
@@ -39,6 +41,9 @@ DecodedAppleImage decode_apple_source(
 
 /// `<= 4 KiB` encoded AND header max edge `<= 256 px`: safe to decode synchronously on first hit.
 bool is_tiny_encoded(NSData * _Nullable data);
+
+/// Oriented natural pixel size read from the encoded header (no pixel decode); zero if unreadable.
+CGSize encoded_natural_size(NSData * _Nullable data);
 /// Tiny inline `data:` URI by the same rule; `file://` and other sources are never tiny.
 bool is_tiny_inline_source(std::string_view src);
 

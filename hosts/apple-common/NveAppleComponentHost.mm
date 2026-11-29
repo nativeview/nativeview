@@ -93,7 +93,7 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
       const auto level = (flags & DISPATCH_MEMORYPRESSURE_CRITICAL) != 0u
                              ? nve::apple::MemoryPressureLevel::Critical
                              : nve::apple::MemoryPressureLevel::Moderate;
-      nve::apple::shared_image_cache().trim_memory(level);
+      nve::apple::trim_all_image_caches(level);
       if (level == nve::apple::MemoryPressureLevel::Critical) {
         [strongSelf->_reconciler clearInlineImages];
       }
@@ -108,7 +108,7 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
                                                 queue:[NSOperationQueue mainQueue]
                                            usingBlock:^(NSNotification * _Nonnull note) {
                                              (void)note;
-                                             nve::apple::shared_image_cache().trim_memory(
+                                             nve::apple::trim_all_image_caches(
                                                  nve::apple::MemoryPressureLevel::Critical);
                                              NveAppleComponentHost *strongSelf = weakSelf;
                                              if (strongSelf != nil) {
@@ -120,7 +120,7 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
                                                      queue:[NSOperationQueue mainQueue]
                                                 usingBlock:^(NSNotification * _Nonnull note) {
                                                   (void)note;
-                                                  nve::apple::shared_image_cache().trim_memory(
+                                                  nve::apple::trim_all_image_caches(
                                                       nve::apple::MemoryPressureLevel::Background);
                                                   NveAppleComponentHost *strongSelf = weakSelf;
                                                   if (strongSelf != nil) {

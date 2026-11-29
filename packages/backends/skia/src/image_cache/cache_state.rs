@@ -15,6 +15,9 @@ use crate::slab_lru::{IdentityU64BuildHasher, SlabLru};
 /// Bounded source retention cap for legacy [`super::ImageCache::register_png_bytes`] (`16 MiB` / `64`).
 pub(crate) const REGISTERED_SOURCE_MAX_ENTRIES: usize = 64;
 pub(crate) const REGISTERED_SOURCE_MAX_BYTES: usize = 16 * 1024 * 1024;
+/// Bounded per-generation table of request keys whose decode failed (corrupt/unsupported source,
+/// or a buffer the cache cannot hold even at the clamped bucket): never re-decoded every repaint.
+pub(crate) const FAILED_MAX_ENTRIES: usize = 256;
 /// Bounded natural-dimension metadata cache (`src_hash -> (nat_w, nat_h)`).
 pub(crate) const META_MAX_ENTRIES: usize = 1024;
 pub(crate) const META_MAX_BYTES: usize = 1024 * 16;
@@ -49,6 +52,8 @@ pub(crate) struct CacheState {
     pub(crate) by_src: HashMap<u64, u16, IdentityU64BuildHasher>,
     /// Off-thread populated `(nat_w, nat_h)` header metadata table (`src_hash -> (nat_w, nat_h)`).
     pub(crate) dimensions: SlabLru<u64, (u32, u32), IdentityU64BuildHasher>,
+    /// Request keys whose decode failed in the current generation (cleared by every purge).
+    pub(crate) failed: SlabLru<ImageKeyHash, (), IdentityU64BuildHasher>,
     /// Bounded LRU retaining compact encoded PNG bytes for `register_png_bytes` re-hydration.
     pub(crate) registered_sources: SlabLru<u64, RegisteredSource, IdentityU64BuildHasher>,
     pub(crate) generation: DecodeGeneration,
@@ -80,6 +85,11 @@ impl CacheState {
                 self.by_src.remove(&src_hash);
             }
         }
+    }
+
+    #[inline]
+    pub(crate) fn record_failure(&mut self, request_key: ImageKeyHash) {
+        self.failed.insert(request_key, (), 1);
     }
 
     #[inline]
@@ -177,23 +187,34 @@ impl ImageCacheCore {
         })
     }
 
-    /// Inserts an off-thread decode result. Returns `true` only when the image actually became
-    /// resident, so callers never wake the UI for a generation-fenced or over-budget result
-    /// (which would otherwise repaint, miss, and re-decode forever).
+    /// Inserts an off-thread decode result (`Err` = the decode failed) for `request_key`. Returns
+    /// whether the UI must repaint: `true` when the image became resident, and also when it was
+    /// rejected as over budget (its natural size is now known, so the repaint requests a bucket
+    /// clamped to the budget; the rejected key is recorded so it is never decoded again).
+    /// Generation-fenced results never wake: the purge that fenced them already woke once.
     pub(crate) fn complete_async_decode(
         &self,
         src: Arc<str>,
         src_hash: u64,
-        effective_bucket: u16,
+        request_key: ImageKeyHash,
         expected_gen: DecodeGeneration,
-        decoded: Arc<DecodedImage>,
+        decoded: Result<(Arc<DecodedImage>, u16), ()>,
     ) -> bool {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if guard.generation != expected_gen {
             return false;
         }
-        self.insert_locked(&mut guard, src, src_hash, effective_bucket, &decoded)
-            .is_some()
+        let Ok((image, effective_bucket)) = decoded else {
+            guard.record_failure(request_key);
+            return false;
+        };
+        if self
+            .insert_locked(&mut guard, src, src_hash, effective_bucket, &image)
+            .is_none()
+        {
+            guard.record_failure(request_key);
+        }
+        true
     }
 
     pub(crate) fn lookup_exact_locked(
@@ -219,7 +240,7 @@ impl ImageCacheCore {
 
     /// Resolves any resident bucket for `src` against `needed_bucket` using the 14-bit per-source
     /// bitmask:
-    /// - Exact or natural hit → `Ok((handle, img, exact))`
+    /// - Exact or natural hit → `Hit { exact }`
     /// - Hysteresis hit `cached ∈ [needed, needed * 2]` → `Hit { exact: false }`
     /// - Oversized `cached > needed * 2` → marks `oversized = true` (first to go under
     ///   `Moderate` trim) and returns `Miss(Some(..))`: the caller draws it as a placeholder AND

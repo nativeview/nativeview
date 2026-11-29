@@ -16,10 +16,6 @@ namespace nve::apple {
 
 namespace {
 
-constexpr std::array<uint16_t, 13> kImageDecodeBuckets = {
-    32, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 4096,
-};
-
 std::string ascii_lower(std::string_view sv) {
   std::string out;
   out.reserve(sv.size());
@@ -256,17 +252,22 @@ DecodedAppleImage decode_apple_source(
   return {};
 }
 
+CGSize encoded_natural_size(NSData * _Nullable data) {
+  CGImageSourceRef source = create_data_source(data);
+  if (source == nullptr) {
+    return CGSizeZero;
+  }
+  const CGSize natural = image_properties(source).natural;
+  CFRelease(source);
+  return natural;
+}
+
 bool is_tiny_encoded(NSData * _Nullable data) {
   if (data == nil || data.length > kSyncInlineDecodeMaxBytes) {
     return false;
   }
-  CGImageSourceRef source = create_data_source(data);
-  if (source == nullptr) {
-    return true;  // undecodable: fails fast synchronously
-  }
-  const ImageProps props = image_properties(source);
-  CFRelease(source);
-  return std::max(props.natural.width, props.natural.height) <= static_cast<CGFloat>(kSmallIconNaturalThresholdPx);
+  const CGSize natural = encoded_natural_size(data);  // zero (undecodable) fails fast synchronously
+  return std::max(natural.width, natural.height) <= static_cast<CGFloat>(kSmallIconNaturalThresholdPx);
 }
 
 bool is_tiny_inline_source(std::string_view raw) {
@@ -290,7 +291,7 @@ uint16_t quantize_image_bucket(uint32_t px) noexcept {
   if (px == 0u) {
     return 0u;
   }
-  for (uint16_t b : kImageDecodeBuckets) {
+  for (uint16_t b : NVE_IMAGE_DECODE_BUCKETS) {
     if (px <= static_cast<uint32_t>(b)) {
       return b;
     }

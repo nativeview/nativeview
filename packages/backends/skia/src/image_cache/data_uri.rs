@@ -118,8 +118,9 @@ fn peek_webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     }
     match &bytes[12..16] {
         b"VP8X" => {
-            let w = 1 + (u32::from(bytes[24]) | (u32::from(bytes[25]) << 8) | (u32::from(bytes[26]) << 16));
-            let h = 1 + (u32::from(bytes[27]) | (u32::from(bytes[28]) << 8) | (u32::from(bytes[29]) << 16));
+            let mut r = ByteReader::new(&bytes[24..30]);
+            let w = 1 + r.read_u24().ok()?;
+            let h = 1 + r.read_u24().ok()?;
             validate_peek_dims(w, h)
         }
         b"VP8L" if bytes.len() >= 25 && bytes[20] == 0x2F => {

@@ -29,6 +29,7 @@ pub use abi::{
     generate_flat_op_codec_files, generate_hash_vector_files, generate_module_table_header,
     generate_swift_module_tables, generate_table_files,
 };
+pub use abi::image_cache::generate_image_cache_policy_files;
 pub use abi::java_host::generate_java_host_files;
 pub use error::CodegenError;
 pub use frontend::{

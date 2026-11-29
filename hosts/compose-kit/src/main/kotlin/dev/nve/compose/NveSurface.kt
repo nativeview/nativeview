@@ -3,6 +3,9 @@ package dev.nve.compose
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import dev.nve.android.NveBitmapCache
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -93,8 +96,8 @@ fun NveSurface(
     val density = LocalDensity.current
     val appContext = LocalContext.current.let { it.applicationContext ?: it }
     DisposableEffect(appContext) {
-        val unregister = NveBitmapCache.registerComponentCallbacks(appContext)
-        onDispose { unregister() }
+        val unregister = NveBitmapCache.shared().registerComponentCallbacks(appContext)
+        onDispose { unregister.run() }
     }
     val measurer = rememberTextMeasurer()
     DisposableEffect(controller, measurer, density) {
@@ -366,12 +369,16 @@ private fun NveImageContent(node: NveNode, base: Modifier) {
     }
     val reqW = (node.width * density).roundToInt().coerceAtLeast(0)
     val reqH = (node.height * density).roundToInt().coerceAtLeast(0)
-    val bucket = NveBitmapCache.requestedBucket(reqW, reqH, node.imageFit)
+    val fit = node.imageFit
+    val bytes = (image as? NveImage.Encoded)?.bytes
+    val url = (image as? NveImage.Url)?.url
+    val key = bytes?.let { NveBitmapCache.encodedKey(node.imageResource, it) } ?: url.orEmpty()
+    val cache = NveBitmapCache.shared()
     val resolved = rememberKeyedBitmap(
-        key = NveBitmapCache.cacheKey(image, node.imageResource),
-        bucket = bucket,
-        sync = { NveBitmapCache.getSyncOrDecodeTiny(appContext, image, node.imageResource, reqW, reqH, node.imageFit) },
-        load = { NveBitmapCache.load(appContext, image, node.imageResource, reqW, reqH, node.imageFit) },
+        key = key,
+        bucket = NveBitmapCache.requestedBucket(reqW, reqH, fit),
+        sync = { cache.peekOrDecodeTiny(appContext, key, bytes, url, reqW, reqH, fit) },
+        load = { cache.awaitBitmap(appContext, key, bytes, url, reqW, reqH, fit) },
     )
     if (resolved == null) {
         Box(base)
@@ -399,6 +406,31 @@ internal fun rememberKeyedBitmap(
     return initial ?: latest?.takeIf { it.first == key }?.second
 }
 
+/**
+ * Suspends until the shared cache delivers this request's bitmap, re-requesting on its `null`
+ * "request again" signal (fenced by a memory trim, or deferred by a full queue). A failed decode
+ * never delivers, so the image stays empty until the composable leaves or its key changes.
+ */
+internal suspend fun NveBitmapCache.awaitBitmap(
+    context: Context,
+    key: String,
+    bytes: ByteArray?,
+    url: String?,
+    reqW: Int,
+    reqH: Int,
+    fit: Int,
+): Bitmap {
+    while (true) {
+        val delivered = suspendCancellableCoroutine<Bitmap?> { cont ->
+            val immediate = lookupOrLoad(context, key, bytes, url, reqW, reqH, fit, true) { bitmap ->
+                if (cont.isActive) cont.resume(bitmap)
+            }
+            if (immediate != null && cont.isActive) cont.resume(immediate)
+        }
+        if (delivered != null) return delivered
+    }
+}
+
 internal fun contentScale(fit: Int): ContentScale = when (fit) {
     NveTables.Values.ImageFit.CONTAIN -> ContentScale.Fit
     NveTables.Values.ImageFit.FILL -> ContentScale.FillBounds
@@ -406,14 +438,6 @@ internal fun contentScale(fit: Int): ContentScale = when (fit) {
     NveTables.Values.ImageFit.SCALE_DOWN -> ContentScale.Inside
     else -> ContentScale.Crop
 }
-
-/**
- * Inline / `data:` bytes ([dev.nve.host.ImageSource.bytes], decoded at capture), `asset://`, and
- * `file://` URLs; `null` when unreadable.
- */
-internal fun decodeImage(context: Context, image: NveImage): Bitmap? =
-    NveBitmapCache.decodeScaledSync(context.applicationContext ?: context, image, 0, 0, NveTables.Values.ImageFit.NONE)
-        ?.bitmap
 
 internal fun argb(rgba: Int): Color = Color(Rgba.toArgb(rgba))
 

@@ -1,6 +1,15 @@
 package dev.nve.compose
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.os.Looper
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.RuntimeEnvironment
+import dev.nve.android.NveBitmapCache
+import dev.nve.host.generated.NveTables
+import java.io.File
+import org.junit.Assert.assertNotNull
+import org.robolectric.annotation.GraphicsMode
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -77,5 +86,36 @@ class NveImageStateTest {
         bucket = 1024
         compose.waitForIdle()
         assertSame(c512, shown)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aMemoryTrimDuringLoadIsRecoveredByRequestingAgain() {
+        val file = File.createTempFile("nve_compose_img", ".png").apply { deleteOnExit() }
+        val src = Bitmap.createBitmap(1600, 1200, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF2266AA.toInt()) }
+        file.outputStream().use { src.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val url = "file://" + file.absolutePath
+        val cache = NveBitmapCache(32 * 1024 * 1024)
+        val context = RuntimeEnvironment.getApplication() as Context
+        val fit = NveTables.Values.ImageFit.CONTAIN
+        var shown: Bitmap? = null
+        compose.setContent {
+            shown = rememberKeyedBitmap(
+                key = url,
+                bucket = 512,
+                sync = { cache.peekOrDecodeTiny(context, url, null, url, 400, 300, fit) },
+                load = { cache.awaitBitmap(context, url, null, url, 400, 300, fit) },
+            )
+        }
+        cache.clear()  // Critical trim while the decode is pending: the load must re-request
+        // Decodes finish on real threads and answer via the main looper: pump both until delivery.
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (shown == null && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+            Thread.sleep(10)
+        }
+        assertNotNull(shown)
     }
 }

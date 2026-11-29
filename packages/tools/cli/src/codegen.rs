@@ -308,6 +308,7 @@ pub(crate) fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBu
         nve_codegen::generate_flat_op_codec_files(&nve_canvas::DRAW_LIST_CODEC_DESC)
             .map_err(|e| format!("DrawList flat-op codec codegen failed: {e}"))?,
     );
+    files.extend(nve_codegen::generate_image_cache_policy_files());
     files.extend(direct_spec_host_files(out_root)?);
     write_or_check_generated(&files, out_root, check, "cargo nve codegen abi")
 }
@@ -469,14 +470,16 @@ mod tests {
 
         assert!(run_codegen_abi(&tmp, true).is_err());
         let written = run_codegen_abi(&tmp, false).expect("write every host ABI file");
-        let expected = 34 + BUILTIN_DIRECT_SPECS.len() * 7;
+        let expected = 37 + BUILTIN_DIRECT_SPECS.len() * 7;
         assert_eq!(
             written.len(),
             expected,
-            "34 core/runtime/JNI/table/codec/vector files + {} direct specs * 7 host files",
+            "37 core/runtime/JNI/table/codec/vector/image-policy files + {} direct specs * 7 host files",
             BUILTIN_DIRECT_SPECS.len(),
         );
         assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveModuleTables.generated.swift").exists());
+        assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveImageCachePolicy.generated.swift").exists());
+        assert!(tmp.join("packages/core/host-cxx/include/nve/generated/nve_image_cache.generated.h").exists());
         assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nve/desktop_menu/DesktopMenuHybridAbi.generated.h").exists());
         assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nve/desktop_menu/DesktopMenuHybridSpec.generated.hpp").exists());
         assert!(tmp.join("packages/modules/desktop-menu/apple/Sources/NveDesktopMenuApple/DesktopMenuHybridSpec.generated.swift").exists());

@@ -4,12 +4,15 @@ import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import dev.nve.host.generated.NveTables
 import android.os.Looper
+import android.widget.ImageView
+import dev.nve.host.SceneSemantics
+import org.robolectric.RuntimeEnvironment
+import java.lang.ref.WeakReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
-import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -106,23 +109,90 @@ class NveAndroidBitmapCacheTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun postTrimRequestIsNeverSwallowedAndOverBudgetNeverNotifies() {
+    fun everyWaiterIsDeliveredABitmapOrARequestAgainSignal() {
         val url = writePng(2048, 1536)
         val fit = NveTables.Values.ImageFit.CONTAIN
         val cache = NveBitmapCache(32 * 1024 * 1024)
-        val ready = AtomicInteger()
-        cache.lookupOrLoad(null, url, null, url, 300, 225, fit, true) { ready.incrementAndGet() }
-        cache.clear()
-        cache.lookupOrLoad(null, url, null, url, 300, 225, fit, true) { ready.incrementAndGet() }
-        awaitMain { ready.get() >= 1 }
-        assertEquals(1, ready.get())
+        val first = mutableListOf<Bitmap?>()
+        val second = mutableListOf<Bitmap?>()
+        cache.lookupOrLoad(null, url, null, url, 300, 225, fit, true) { first += it }
+        cache.clear()  // fences the first request unless it already finished
+        cache.lookupOrLoad(null, url, null, url, 300, 225, fit, true) { second += it }
+        awaitMain { first.isNotEmpty() && second.isNotEmpty() }
+        assertEquals("the pre-trim waiter is never left silent", 1, first.size)
+        assertEquals(1, second.size)
+        assertNotNull("the post-trim request delivers", second[0])
         assertNotNull(cache.getSync(url, 300, 225, fit))
+    }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun overBudgetDecodeIsDeliveredButNotCached() {
+        val url = writePng(2048, 1536)
+        val fit = NveTables.Values.ImageFit.CONTAIN
         val tiny = NveBitmapCache(64 * 1024)
-        val wakes = AtomicInteger()
-        tiny.lookupOrLoad(null, url, null, url, 1024, 768, fit, true) { wakes.incrementAndGet() }
-        awaitMain(timeoutMs = 1_000L) { false }
+        val delivered = mutableListOf<Bitmap?>()
+        tiny.lookupOrLoad(null, url, null, url, 1024, 768, fit, true) { delivered += it }
+        awaitMain { delivered.isNotEmpty() }
+        assertEquals(1, delivered.size)
+        assertNotNull("a retained view must still get its bitmap", delivered[0])
         assertEquals(0, tiny.entryCount())
-        assertEquals("over-budget decode must not notify", 0, wakes.get())
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun requestsBeyondTheQueueCapAreDeferredThenRetriedNeverDropped() {
+        val cache = NveBitmapCache(64 * 1024 * 1024)
+        val fit = NveTables.Values.ImageFit.CONTAIN
+        val urls = (0 until 80).map { writePng(600, 400) }
+        val bitmaps = arrayOfNulls<Bitmap>(urls.size)
+        fun request(i: Int) {
+            val immediate = cache.lookupOrLoad(null, urls[i], null, urls[i], 300, 200, fit, true) { b ->
+                if (b != null) bitmaps[i] = b else request(i)  // "request again"
+            }
+            if (immediate != null) bitmaps[i] = immediate
+        }
+        urls.indices.forEach(::request)
+        awaitMain(timeoutMs = 20_000L) { bitmaps.all { it != null } }
+        assertTrue("every bound image eventually loads", bitmaps.all { it != null })
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun componentCallbacksTrimTheCacheAndUnregisterCleanly() {
+        val app = RuntimeEnvironment.getApplication()
+        val cache = NveBitmapCache(1024 * 1024)
+        val unregister = cache.registerComponentCallbacks(app)
+        cache.put("cb", Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888))
+        app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+        assertNull(cache.getSync("cb", 64, 64, NveTables.Values.ImageFit.CONTAIN))
+        unregister.run()
+        cache.put("cb", Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888))
+        app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+        assertNotNull("unregistered callbacks must not trim", cache.getSync("cb", 64, 64, NveTables.Values.ImageFit.CONTAIN))
+    }
+
+    @Test
+    fun pendingImageRequestHoldsViewNodeAndBinderOnlyWeakly() {
+        val context = RuntimeEnvironment.getApplication()
+        var binder: NveResourceViews? = NveResourceViews(context, 1f)
+        var view: ImageView? = ImageView(context)
+        var node: NveViewNode? = NveViewNode(1, SceneSemantics.Kind.IMAGE, view, null, 0)
+        val request = NveResourceViews.ImageRequest(binder, view, node, "k", null, "file:///missing.png", 10, 10, 0, 7, 1L)
+        val viewRef = WeakReference(view)
+        val nodeRef = WeakReference(node)
+        val binderRef = WeakReference(binder)
+        view = null
+        node = null
+        binder = null
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while ((viewRef.get() != null || nodeRef.get() != null || binderRef.get() != null) && System.nanoTime() < deadline) {
+            System.gc()
+            Thread.sleep(10)
+        }
+        assertNull("the pending request must not pin the ImageView", viewRef.get())
+        assertNull(nodeRef.get())
+        assertNull(binderRef.get())
+        request.accept(null)  // a late delivery after collection is a no-op
     }
 }

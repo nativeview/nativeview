@@ -4,6 +4,7 @@
 
 mod cache_state;
 mod data_uri;
+mod lookup;
 mod lru;
 mod placement;
 mod png;
@@ -26,7 +27,8 @@ pub use data_uri::{
 pub use lru::ImageCache;
 pub use placement::{
     compute_decode_bucket, compute_image_placement, compute_image_placement_scaled,
-    compute_scaled_dimensions, quantize_decode_bucket, ImageDrawPlacement,
+    clamp_decode_bucket_to_budget, compute_scaled_dimensions, quantize_decode_bucket,
+    ImageDrawPlacement,
 };
 pub use png::{decode_png, decode_png_scaled, encode_rgb_png, encode_rgba_png, peek_png_dimensions};
 
@@ -41,16 +43,10 @@ pub const DEFAULT_MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_IMAGE_DIMENSION: u32 = 16_384;
 /// Maximum decoded RGBA byte length for a single image (64 MiB).
 pub const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
-/// Thirteen half-octave max-edge physical pixel buckets eliminating resize/animation thrash.
-pub const IMAGE_DECODE_BUCKETS: [u16; 13] = [
-    32, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 4096,
-];
-/// Small UI icons (`max(nat_w, nat_h) <= 256 px`) skip downscaling so crisp icons are never
-/// double-resampled.
-pub const SMALL_ICON_NATURAL_THRESHOLD_PX: u32 = 256;
-/// Inline encoded payloads `<= 4 KiB` may decode synchronously on first hit for 1-frame icon/SSR
-/// parity; larger sources and `file://` I/O decode off-thread when async decoding is active.
-pub const SYNC_INLINE_DECODE_MAX_BYTES: usize = 4096;
+/// Cross-host image-cache policy (single source of truth, generated for every native host).
+pub use nve_abi::image::{
+    IMAGE_DECODE_BUCKETS, SMALL_ICON_NATURAL_THRESHOLD_PX, SYNC_INLINE_DECODE_MAX_BYTES,
+};
 /// `ImageSlotHandle::flags` bit 0: decoded buffer already matches full natural image dimensions.
 pub const IMAGE_HANDLE_FLAG_NATURAL_SIZE: u16 = 1 << 0;
 
@@ -60,6 +56,11 @@ static NEXT_DECODED_IMAGE_ID: AtomicU64 = AtomicU64::new(1);
 pub(crate) fn next_decoded_image_id() -> u64 {
     crate::next_nonzero_u64(&NEXT_DECODED_IMAGE_ID)
 }
+
+/// Request-key bucket for a source whose natural dimensions are still unknown: every such request
+/// shares one in-flight decode (which reveals the dimensions) instead of guessing an aspect-blind
+/// bucket that the decoder would not insert.
+pub(crate) const UNKNOWN_DIMENSIONS_BUCKET: u16 = u16::MAX;
 
 /// Sealed hash key combining a source identifier and quantized decode bucket (`u16`).
 #[repr(transparent)]

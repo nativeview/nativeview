@@ -134,7 +134,7 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
       const auto level = (flags & DISPATCH_MEMORYPRESSURE_CRITICAL) != 0u
                              ? nve::apple::MemoryPressureLevel::Critical
                              : nve::apple::MemoryPressureLevel::Moderate;
-      nve::apple::shared_image_cache().trim_memory(level);
+      nve::apple::trim_all_image_caches(level);
     });
     dispatch_resume(memSrc);
     self.memoryPressureSource = memSrc;

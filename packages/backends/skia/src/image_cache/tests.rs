@@ -306,6 +306,38 @@ fn next_nonzero_u64_skips_zero_sentinel_on_wrap_and_zero_init() {
 }
 
 #[test]
+fn budget_clamp_picks_the_largest_bucket_whose_buffer_fits() {
+    // 1024×768 natural = 3 MiB; 128×96 = 48 KiB fits 64 KiB, 192×144 = 108 KiB does not.
+    assert_eq!(clamp_decode_bucket_to_budget(1024, 768, 0, 64 * 1024), 128);
+    assert_eq!(clamp_decode_bucket_to_budget(1024, 768, 512, 64 * 1024), 128);
+    assert_eq!(clamp_decode_bucket_to_budget(1024, 768, 512, 1 << 30), 512);
+    assert_eq!(clamp_decode_bucket_to_budget(1024, 768, 0, 1 << 30), 0);
+    assert_eq!(clamp_decode_bucket_to_budget(1024, 768, 0, 16), 32, "smallest bucket as last resort");
+}
+
+#[test]
+fn async_completion_wakes_only_for_resident_or_clampable_results() {
+    let cache = ImageCache::new(4, 64 * 1024);
+    let core = &cache.core;
+    let current = cache.generation();
+    let key = image_key_hash("k", 128);
+    let img = |w, h| Arc::new(DecodedImage::from_scaled_rgba(w, h, 1024, 768, vec![0; (w * h * 4) as usize]).unwrap());
+    assert!(core.complete_async_decode(Arc::from("k"), image_src_hash("k"), key, current, Ok((img(128, 96), 128))));
+    assert_eq!(cache.len(), 1);
+    // Stale generation: fenced, no wake, nothing recorded.
+    let stale = DecodeGeneration(current.0.wrapping_sub(1));
+    assert!(!core.complete_async_decode(Arc::from("k"), image_src_hash("k"), key, stale, Ok((img(64, 48), 64))));
+    // Over budget: rejected but wakes once (the repaint clamps); the key is recorded as failed.
+    let big = image_key_hash("k", 512);
+    assert!(core.complete_async_decode(Arc::from("k"), image_src_hash("k"), big, current, Ok((img(512, 384), 512))));
+    assert!(core.state.lock().unwrap().failed.peek(&big).is_some());
+    // Decode error: recorded, no wake.
+    let bad = image_key_hash("bad", 64);
+    assert!(!core.complete_async_decode(Arc::from("bad"), image_src_hash("bad"), bad, current, Err(())));
+    assert!(core.state.lock().unwrap().failed.peek(&bad).is_some());
+}
+
+#[test]
 fn adam7_point_sample_inverse_covers_every_destination_exactly_once() {
     use super::png_rows::point_sample_dst_index;
     for nat in 1..=300u32 {
