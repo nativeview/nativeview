@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Close Requests Reach Every Scene Owner; Web Popover Mode Derives from Overlay Flags (ADR-012)
+
+- **One funnel (`c7c766a91`)**: `LaidOutScene::dispatch_routing_close_request` and its fallible twin `try_dispatch_routing_close_request` dispatch a batch, then send the one target-only `close` ([INV:close-request-single-path]). `RuntimeInner`, `DesktopSession` and the `nve-ui` harness lost their three hand-copied routing blocks, and `close_request_events` is private.
+- **Typed results at the boundaries (`c7c766a91`)**: the sandboxed plugin slot (`PluginSlotMut::dispatch_events`) and `PairedApp` return `nve_abi::DispatchResult` instead of a dirty `bool`, so a plugin's close request reaches the host that owns the scene. The `nve pair` server owns no scene and never routes: the paired host does, and on Web the browser's close watchers close natively.
+- **Web (`d89d42b70`)**: `OverlaySpec::html_popover_mode()` derives `popover` from the flags: escapable light-dismiss overlays are `auto`, escapable tooltips `hint`, everything else `manual`. The `popover_mode` string props are deleted. A `Popover { close_on_escape: false }` is no longer a close watcher, so `Escape` passes it as it does natively. Its outside press comes from the Web overlay runtime (`data-nve-light-dismiss`, anchor excluded). `OverlayFlags::light_dismiss_on` is the one light-dismiss resolution, and `should_prevent_default_escape` no longer accepts the pre-standard `"Esc"`.
+- **Tests**: Chrome CDP `close_request_e2e.mjs` (`NVE_E2E_ONLY=close-requests`, also in the full run) and `popover_mode_derives_from_overlay_flags`. `plugin_dispatch_keeps_the_close_request` checks that a plugin's close request survives the slot.
+- **Also (`d1bbba4e3`)**: fixed the duplicated `RecordContent` alias that broke `cargo check --workspace --all-targets` (`nve-bench`).
+
 ## Kitchen Sink Vector Graphics Section + SVG Markup Authoring
 
 - **`SvgPicture::from_markup`** (`packages/modules/svg/src/markup/`): parses static icon markup (upstream Lucide/Heroicons-style files) via `roxmltree` (no DTD, node/depth/size caps): `<g>`, `<path>`, `<rect rx/ry>`, `<circle>`, `<ellipse>`, `<line>`, `<polyline>`, `<polygon>`; inherited `fill`/`stroke`/`stroke-width`/`fill-rule`/`*-opacity`/`color`/`currentColor`/`transform`/`style`. Anything renderers cannot draw as written (gradients, `opacity`, dashes, clips, text, `<use>`, non-round caps/joins, non-`meet`) is a typed `SvgMarkupError`.
