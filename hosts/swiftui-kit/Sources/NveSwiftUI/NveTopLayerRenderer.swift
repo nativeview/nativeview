@@ -16,13 +16,10 @@ extension NveSceneRenderer {
         asyncImages: Bool = false
     ) {
         let scale = displayScale > 0 && displayScale.isFinite ? displayScale : 1
-        let scrimColor = Color(.sRGB, red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0, opacity: 0.55)
         _ = store.withTables { tables in
             for ov in tables.scene.overlays {
-                if (ov.flags & UInt16(NVE_OVERLAY_FLAG_BACKDROP_SCRIM)) != 0,
-                   viewportSize.width > 0, viewportSize.height > 0
-                {
-                    context.fill(Path(CGRect(origin: .zero, size: viewportSize)), with: .color(scrimColor))
+                if ov.hasBackdropScrim, viewportSize.width > 0, viewportSize.height > 0 {
+                    context.fill(Path(CGRect(origin: .zero, size: viewportSize)), with: .color(scrimColor(ov.scrimColor)))
                 }
                 guard let idx = tables.scene.index(of: NodeId(raw: ov.node_id)) else { continue }
                 let base = tables.rect(idx)
@@ -35,5 +32,10 @@ extension NveSceneRenderer {
                 )
             }
         }
+    }
+
+    /// The item's `backdrop_color` (straight alpha) as a SwiftUI color.
+    static func scrimColor(_ c: ScrimColor) -> Color {
+        Color(.sRGB, red: Double(c.r) / 255, green: Double(c.g) / 255, blue: Double(c.b) / 255, opacity: Double(c.a) / 255)
     }
 }

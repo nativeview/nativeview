@@ -338,6 +338,10 @@ public struct NveSceneCanvasView: View {
     @Environment(\.displayScale) private var displayScale
     @State private var activeScroll: NodeId?
     @State private var lastDrag: CGPoint?
+    /// The current press ran its pointer-DOWN top-layer step (`beginPress`).
+    @State private var pressBegan = false
+    /// A modal barrier swallowed the current press: no scroll, no activation below.
+    @State private var pressSwallowed = false
 
     public init(controller: NveSurfaceController, backgroundColor: Color? = nil) {
         self.controller = controller
@@ -350,17 +354,10 @@ public struct NveSceneCanvasView: View {
             includeTextInputs: NvePlatformTextInputSupport.usesNativeOverlays,
             includeSelectableText: NveSelectableTextSupport.usesNativeOverlays
         )
-        let bgSkipInputs = Set(layered.backgroundInputs.map(\.id))
-        let bgSkipTexts = Set(layered.backgroundSelectableTexts.map(\.id))
-        let bgSkipA11y = bgSkipInputs.union(bgSkipTexts)
-        let topSkipInputs = Set(layered.topLayerInputs.map(\.id))
-        let topSkipTexts = Set(layered.topLayerSelectableTexts.map(\.id))
-        let topSkipA11y = topSkipInputs.union(topSkipTexts)
-
         ZStack(alignment: .topLeading) {
-            interactiveCanvas(skipTextInputIds: bgSkipInputs, skipTextIds: bgSkipTexts)
+            interactiveCanvas(skipTextInputIds: layered.backgroundSkip.inputs, skipTextIds: layered.backgroundSkip.texts)
             if !layered.hasModalOverlay {
-                accessibilityLayer(layered.backgroundAccessibility.filter { !bgSkipA11y.contains($0.id) })
+                accessibilityLayer(layered.backgroundAccessibilityLayer)
                 if !layered.backgroundSelectableTexts.isEmpty {
                     NveSelectableTextOverlayLayer(items: layered.backgroundSelectableTexts)
                 }
@@ -368,13 +365,13 @@ public struct NveSceneCanvasView: View {
                     NveTextInputOverlayLayer(controller: controller, inputs: layered.backgroundInputs)
                 }
             }
-            if !layered.overlays.isEmpty {
+            if layered.overlayCount > 0 {
                 topLayerCanvas(
-                    skipTextInputIds: topSkipInputs,
-                    skipTextIds: topSkipTexts,
-                    capturesHits: layered.hasModalOverlay || layered.overlays.contains { $0.lightDismiss }
+                    skipTextInputIds: layered.topLayerSkip.inputs,
+                    skipTextIds: layered.topLayerSkip.texts,
+                    capturesHits: layered.capturesHits
                 )
-                accessibilityLayer(layered.topLayerAccessibility.filter { !topSkipA11y.contains($0.id) })
+                accessibilityLayer(layered.topLayerAccessibilityLayer)
                 if !layered.topLayerSelectableTexts.isEmpty {
                     NveSelectableTextOverlayLayer(items: layered.topLayerSelectableTexts)
                 }
@@ -394,7 +391,7 @@ public struct NveSceneCanvasView: View {
         .nveWatchCrownScroll { dy in
             if let target = store.scrollTarget(at: CGPoint(x: 1, y: 1)) { scroll(target, by: CGVector(dx: 0, dy: dy)) }
         }
-        .nveEscapeOverlayDismiss { controller.handleEscapeKey() }
+        .nveCloseRequestKey { controller.forwardCloseRequestKey($0) }
         .accessibilityElement(children: .contain)
     }
 
@@ -476,6 +473,8 @@ public struct NveSceneCanvasView: View {
     private func sceneDragGesture() -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
+                if !pressBegan { beginPress(at: value.startLocation) }
+                guard !pressSwallowed else { return }
                 let dx = value.location.x - value.startLocation.x
                 let dy = value.location.y - value.startLocation.y
                 if activeScroll == nil && dx * dx + dy * dy >= 16 {
@@ -489,23 +488,26 @@ public struct NveSceneCanvasView: View {
                 }
             }
             .onEnded { value in
+                if !pressBegan { beginPress(at: value.startLocation) }
                 defer {
                     activeScroll = nil
                     lastDrag = nil
+                    pressBegan = false
+                    pressSwallowed = false
                 }
-                guard activeScroll == nil else { return }
-                switch store.evaluateTopLayerPress(at: value.location) {
-                case let .dismiss(overlayId):
-                    controller.dispatchClose(nodeId: overlayId)
-                    return
-                case .blockedByModal:
-                    return
-                case .passThrough:
-                    break
-                }
+                guard activeScroll == nil, !pressSwallowed else { return }
                 guard let hit = store.hitTest(at: value.location) else { return }
                 press(hit, at: value.location)
             }
+    }
+
+    /// Pointer DOWN against the top layer (`TopLayerPolicy.pressOutcome`): light-dismiss closes the
+    /// overlay; a modal barrier swallows the whole press, a non-modal dismiss lets it through.
+    private func beginPress(at point: CGPoint) {
+        pressBegan = true
+        let outcome = store.topLayerPress(at: point)
+        pressSwallowed = outcome.modalBarrier
+        if outcome.outcome == .lightDismiss, let target = outcome.target { controller.dispatchClose(nodeId: target) }
     }
     #endif
 

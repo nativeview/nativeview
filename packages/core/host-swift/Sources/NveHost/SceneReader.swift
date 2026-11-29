@@ -190,7 +190,7 @@ public enum SceneError: Error, Equatable, Sendable {
     case invalidParagraph
     /// A published table command's payload span exceeds `command_bytes_len`.
     case invalidCommand
-    /// An `NveOverlayItem` entry has an invalid/dead/stale node id, non-finite rect, layer, flags, or pad.
+    /// An `NveOverlayItem` entry has an invalid/dead/stale/duplicate node id, non-finite rect, layer, flags, or pad.
     case invalidOverlay
     /// A `top_layer_states` byte exceeds `NVE_TOP_LAYER_STATE_HIDDEN`, or an overlay item is not hoisted.
     case invalidTopLayerState
@@ -381,6 +381,7 @@ public struct SceneReader<View: SceneViewABI> {
             else { throw .invalidOverlay }
             guard UInt32(topLayerStates[idx]) == nveTopLayerStateHoisted else { throw .invalidTopLayerState }
         }
+        guard TopLayerPolicy.idsUnique(overlays) else { throw .invalidOverlay }
         return Self(
             frameId: v.frame_id, sceneEpoch: v.scene_epoch, rows: rows, rects: rects, textSlab: text,
             childrenSlab: children, dirtyIndices: dirty, movedIndices: moved, removedIds: removed, tables: tables,

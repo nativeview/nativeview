@@ -194,7 +194,7 @@ final class NveImageCacheRegressionTests: XCTestCase {
                     for: url.absoluteString, targetSizePx: CGSize(width: edge + i, height: edge), fit: .contain
                 ) {}
             }
-            weak var probe = cache
+            weak let probe = cache
             cache = nil
             XCTAssertNil(probe, "queued decodes capture the cache weakly")
         }

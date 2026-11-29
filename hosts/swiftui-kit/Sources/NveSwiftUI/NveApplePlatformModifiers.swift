@@ -289,13 +289,13 @@ public extension View {
         #endif
     }
 
-    /// Routes hardware Escape key presses to dismiss the topmost open overlay on platforms that
-    /// support SwiftUI `onKeyPress`.
+    /// Forwards hardware Escape to the runtime as a `KeyDown` (`forward` returns whether it is
+    /// consumed: an open overlay owns the close request) on platforms with SwiftUI `onKeyPress`.
     @ViewBuilder
-    func nveEscapeOverlayDismiss(_ handler: @escaping () -> Bool) -> some View {
+    func nveCloseRequestKey(_ forward: @escaping (String) -> Bool) -> some View {
         #if os(macOS) || os(iOS) || os(tvOS) || os(visionOS)
         if #available(macOS 14.0, iOS 17.0, tvOS 17.0, visionOS 1.0, *) {
-            self.onKeyPress(.escape) { handler() ? .handled : .ignored }
+            self.onKeyPress(.escape) { forward("Escape") ? .handled : .ignored }
         } else {
             self
         }
