@@ -469,7 +469,13 @@ mod tests {
 
         assert!(run_codegen_abi(&tmp, true).is_err());
         let written = run_codegen_abi(&tmp, false).expect("write every host ABI file");
-        assert_eq!(written.len(), 83, "34 core/runtime/JNI/table/codec/vector files + 7 direct specs * 7 host files");
+        let expected = 34 + BUILTIN_DIRECT_SPECS.len() * 7;
+        assert_eq!(
+            written.len(),
+            expected,
+            "34 core/runtime/JNI/table/codec/vector files + {} direct specs * 7 host files",
+            BUILTIN_DIRECT_SPECS.len(),
+        );
         assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveModuleTables.generated.swift").exists());
         assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nve/desktop_menu/DesktopMenuHybridAbi.generated.h").exists());
         assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nve/desktop_menu/DesktopMenuHybridSpec.generated.hpp").exists());
