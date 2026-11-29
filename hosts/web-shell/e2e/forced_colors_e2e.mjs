@@ -13,12 +13,23 @@
  */
 
 /**
- * Focuses the Kitchen Sink Tooltip trigger, waits until the bubble is open AND its anchored
+ * Hovers the Kitchen Sink Tooltip trigger with a real CDP pointer move (its child is a plain,
+ * non-focusable view, so focus cannot open it), waits until the bubble is open AND its anchored
  * geometry is settled (identical rect over 5 consecutive animation frames, so the async anchor
- * positioning pass has applied `max-width`/`left`/`top`), measures it, then blurs and waits for close.
+ * positioning pass has applied `max-width`/`left`/`top`), measures it, then moves the pointer
+ * away and waits for close.
  */
 async function measureOpenTooltip({ cdp, evalJs, waitForCondition }, label) {
-  await evalJs(cdp, `document.querySelector('[data-testid="ks-tooltip-trigger"]')?.focus()`);
+  const center = await evalJs(
+    cdp,
+    `(() => {
+      const t = document.querySelector('[data-testid="ks-tooltip-trigger"]');
+      t.scrollIntoView({ block: 'center' });
+      const r = t.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`
+  );
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: center.x, y: center.y, button: "none" });
   await waitForCondition(
     cdp,
     `Tooltip bubble open (${label})`,
@@ -58,10 +69,10 @@ async function measureOpenTooltip({ cdp, evalJs, waitForCondition }, label) {
       return prev && { ...prev, settled: stable >= 5 };
     })()`
   );
-  await evalJs(cdp, `document.querySelector('[data-testid="ks-tooltip-trigger"]')?.blur()`);
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1, button: "none" });
   await waitForCondition(
     cdp,
-    `Tooltip bubble closed after blur (${label})`,
+    `Tooltip bubble closed after pointer leave (${label})`,
     () => !document.querySelector('[data-testid="ks-tooltip-bubble"]')
   );
   return measured;
@@ -242,9 +253,11 @@ export async function runForcedColorsBehavioralSuite({
         const otp = document.querySelector('[data-testid="ks-input-otp"]');
         const sw = document.querySelector('[data-testid="ks-switch-notifications"]');
         const cb = document.querySelector('[data-testid="ks-checkbox-terms"]');
-        const track = sw?.firstElementChild;
+        // Visual part = first child with its own child (skips e.g. a leading FormHiddenField).
+        const visualChild = (el) => [...(el?.children ?? [])].find((c) => c.firstElementChild);
+        const track = visualChild(sw);
         const thumb = track?.firstElementChild;
-        const cbBox = cb?.firstElementChild;
+        const cbBox = visualChild(cb);
         const ecs = getComputedStyle(email);
         const ocs = getComputedStyle(otp);
         const tcs = getComputedStyle(track);

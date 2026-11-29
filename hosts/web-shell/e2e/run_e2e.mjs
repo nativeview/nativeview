@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { runCoreControlsSuite } from "./core_controls_e2e.mjs";
 import { capturePng, runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink_behavioral.mjs";
 import { runCanvasLiveDprSuite } from "./canvas_dpr_e2e.mjs";
+import { runForcedColorsBehavioralSuite } from "./forced_colors_e2e.mjs";
 import { runTvGamepadE2eSuite } from "./tv_gamepad_e2e.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -86,9 +87,55 @@ function bundleFiles(bundle) {
  * hook at instantiation: the wasm exports the `#[wasm_bindgen(start)]` entry and carries the hook's
  * `[NVE Web Panic]` prefix.
  */
-/** Bundles this run loads: `NVE_E2E_ONLY=core-controls` needs only the Kitchen Sink bundle. */
+/**
+ * Fast iteration: `NVE_E2E_ONLY=<name>` builds only `bundle` and runs only that suite on `url`
+ * (seconds instead of the full multi-app run). `ready` is evaluated in the page.
+ */
+const KITCHEN_SINK_READY = () => window.__nveController?.app_name === "KitchenSinkApp";
+const STUDIO_DEV_READY = () =>
+  window.__nveBundle === "dev" && window.__nveController?.app_name === "StudioWorkspaceApp";
+const ONLY_SUITES = {
+  "core-controls": {
+    bundle: "kitchen-sink",
+    url: "?app=kitchen-sink&ws=off&reset=1",
+    ready: KITCHEN_SINK_READY,
+    async run(ctx) {
+      await ctx.clickElement(ctx.cdp, `document.querySelector('#app [data-testid="ks-nav-forms"]')`, "Navigate to Forms");
+      await runCoreControlsSuite(ctx);
+      for (const [w, h, mobile, name] of [[1280, 840, false, "desktop"], [390, 844, true, "mobile"]]) {
+        await setViewport(ctx.cdp, w, h, mobile);
+        await ctx.evalJs(ctx.cdp, `document.querySelector('[data-testid="ks-core-controls-card"]').scrollIntoView({ block: 'start' })`);
+        await capturePng(ctx.cdp, ctx.qaDir, `core-controls-${name}`);
+      }
+    },
+  },
+  "forced-colors": {
+    bundle: "kitchen-sink",
+    url: "?app=kitchen-sink&ws=off&reset=1",
+    ready: KITCHEN_SINK_READY,
+    run: (ctx) => runForcedColorsBehavioralSuite(ctx),
+  },
+  "canvas-dpr": {
+    bundle: "dev",
+    url: "?app=studio&ws=off&bundle=dev",
+    ready: STUDIO_DEV_READY,
+    run: (ctx) => runCanvasLiveDprSuite(ctx),
+  },
+};
+
+function onlySuite() {
+  const name = process.env.NVE_E2E_ONLY;
+  if (!name) return null;
+  const suite = ONLY_SUITES[name];
+  if (!suite) {
+    throw new Error(`Unknown NVE_E2E_ONLY=${name}; expected one of: ${Object.keys(ONLY_SUITES).join(", ")}`);
+  }
+  return { name, ...suite };
+}
+
+/** Bundles this run loads (only the selected suite's bundle under `NVE_E2E_ONLY`). */
 function neededBundles() {
-  return process.env.NVE_E2E_ONLY === "core-controls" ? ["kitchen-sink"] : BUNDLES;
+  return onlySuite() ? [onlySuite().bundle] : BUNDLES;
 }
 
 function assertPanicHookInEveryBundle() {
@@ -775,14 +822,13 @@ async function main() {
       mobile: false,
     });
 
-    // Fast iteration path: `NVE_E2E_ONLY=core-controls` runs only the Kitchen Sink core
-    // controls suite (seconds instead of the full multi-app run).
-    if (process.env.NVE_E2E_ONLY === "core-controls") {
-      await cdp.send("Page.navigate", { url: `${baseUrl}/?app=kitchen-sink&ws=off&reset=1` });
-      await waitForCondition(cdp, "KitchenSinkApp mounted", () => window.__nveController?.app_name === "KitchenSinkApp");
-      await clickElement(cdp, `document.querySelector('#app [data-testid="ks-nav-forms"]')`, "Navigate to Forms");
+    const only = onlySuite();
+    if (only) {
+      await cdp.send("Page.navigate", { url: `${baseUrl}/${only.url}` });
+      await waitForCondition(cdp, `${only.name}: app mounted`, only.ready);
+      const qaDir = process.env.NVE_KS_QA_DIR || "";
       try {
-        await runCoreControlsSuite({ cdp, evalJs, waitForCondition, clickElement, pressKey });
+        await only.run({ cdp, evalJs, waitForCondition, clickElement, pressKey, capturePng, qaDir });
       } catch (err) {
         console.error(`CONSOLE ERRORS (${errors.length}):\n${errors.join("\n")}`);
         throw err;
@@ -790,13 +836,7 @@ async function main() {
       if (errors.length > 0) {
         throw new Error(`Browser console/runtime errors detected (${errors.length}):\n${errors.join("\n")}`);
       }
-      const qaDir = process.env.NVE_KS_QA_DIR || "";
-      for (const [w, h, mobile, name] of [[1280, 840, false, "desktop"], [390, 844, true, "mobile"]]) {
-        await setViewport(cdp, w, h, mobile);
-        await evalJs(cdp, `document.querySelector('[data-testid="ks-core-controls-card"]').scrollIntoView({ block: 'start' })`);
-        await capturePng(cdp, qaDir, `core-controls-${name}`);
-      }
-      console.log("==> CORE CONTROLS E2E PASSED (0 console errors)");
+      console.log(`==> NVE_E2E_ONLY=${only.name} E2E PASSED (0 console errors)`);
       return;
     }
 
