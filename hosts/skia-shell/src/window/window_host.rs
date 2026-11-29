@@ -20,11 +20,13 @@ use winit::keyboard::ModifiersState;
 use winit::window::WindowId;
 
 use super::hot_reload_client::HotReloadClient;
+use super::macos_observers::MacOsSystemObservers;
 use super::multi_window::{
-    CloseVetoHandler, HostWakeEvent, SecondaryAppFactory, SurfaceWindow, apply_window_state,
-    build_window_attributes, create_presenter,
+    CloseVetoHandler, HostWakeEvent, SecondaryAppFactory, SurfaceWindow, WindowPresenter,
+    apply_window_state, build_window_attributes, create_presenter,
 };
-use super::session::{DesktopSession, prewarm_frame0_into_replica};
+use super::recovery::PresenterRecoveryState;
+use super::session::{DesktopSession, OffscreenMode, prewarm_frame0_into_replica};
 use super::{DesktopApp, DesktopHostError, DesktopPreviewOptions, HotAppSlot};
 use crate::host_services::{SkiaHostEvent, SkiaHostServices};
 
@@ -34,18 +36,19 @@ use crate::host_services::{SkiaHostEvent, SkiaHostServices};
 /// `NveWireFrame` pairing.
 pub struct DesktopWindowHost<A: DesktopApp = HotAppSlot> {
     pub(crate) options: DesktopPreviewOptions,
-    primary_session: Option<DesktopSession<A>>,
+    pub(crate) primary_session: Option<DesktopSession<A>>,
     pub(crate) primary_window_id: Option<WindowId>,
     primary_handle: Option<WindowHandleId>,
     pub(crate) windows: HashMap<WindowId, SurfaceWindow<A>>,
     pub(crate) surface_to_window: BTreeMap<SurfaceId, WindowId>,
     pub(crate) window_manager: WindowManager,
     pub(crate) host_services: Arc<SkiaHostServices>,
-    host_batch_builder: NveHostEventBatchBuilder,
+    pub(crate) host_batch_builder: NveHostEventBatchBuilder,
     exit_on_primary_close: bool,
     pub(crate) close_veto_handler: Option<CloseVetoHandler>,
     pub(crate) secondary_app_factory: Option<SecondaryAppFactory<A>>,
-    hot_reload: Option<HotReloadClient>,
+    pub(crate) hot_reload: Option<HotReloadClient>,
+    macos_observers: Option<MacOsSystemObservers>,
     pub(crate) proxy: Option<EventLoopProxy<HostWakeEvent>>,
 }
 
@@ -107,7 +110,7 @@ impl DesktopWindowHost<HotAppSlot> {
         if options.inspector {
             session.set_inspector_flags(nve_backend_skia::InspectorFlags::ALL);
         }
-        session.render_and_rasterize()?;
+        session.ingest_frame()?;
 
         let factory_dylib = dylib_path;
         let factory_host = Arc::clone(&host_services);
@@ -167,7 +170,7 @@ impl DesktopWindowHost<PairReplicaClient> {
             .map_err(|e| DesktopHostError::Pairing(e.to_string()))?;
         session.set_status_banner(Some(session.app().remote_status_banner()));
         if options.inspector { session.set_inspector_flags(nve_backend_skia::InspectorFlags::ALL); }
-        session.render_and_rasterize()?;
+        session.ingest_frame()?;
         Ok(Self::from_primary_session_with_host_services(
             options,
             session,
@@ -202,10 +205,12 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             close_veto_handler: None,
             secondary_app_factory: None,
             hot_reload: None,
+            macos_observers: None,
             proxy: None,
         }
     }
 
+    #[cfg(test)]
     pub fn session(&self) -> &DesktopSession<A> {
         if let Some(wid) = self.primary_window_id
             && let Some(win) = self.windows.get(&wid)
@@ -276,6 +281,11 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             }));
         }
 
+        let obs_proxy = proxy.clone();
+        self.macos_observers = Some(MacOsSystemObservers::install(Arc::new(move |ev| {
+            let _ = obs_proxy.send_event(ev);
+        })));
+
         if let Some(primary) = self.primary_session.as_mut() {
             let remote_proxy = proxy;
             primary.app_mut().install_wake_callback(Arc::new(move || {
@@ -286,6 +296,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         let res = event_loop
             .run_app(&mut self)
             .map_err(|e| DesktopHostError::EventLoop(e.to_string()));
+        self.macos_observers.take();
         self.save_frame0_if_configured();
         res
     }
@@ -343,6 +354,11 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     return Err(err);
                 }
             };
+        session.set_offscreen_mode(if matches!(presenter, WindowPresenter::Hardware(_)) {
+            OffscreenMode::HardwareWindow
+        } else {
+            OffscreenMode::CpuOnly
+        });
 
         let size = window.inner_size();
         let scale = window.scale_factor() as f32;
@@ -360,9 +376,15 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         let window_id = window.id();
         let store_gen = session.store_generation();
         let mut sw = SurfaceWindow {
-            window: window.clone(),
             presenter,
+            a11y_adapter,
+            window: window.clone(),
             session,
+            recovery: PresenterRecoveryState::new(
+                self.options.preferred_backend,
+                self.options.vsync,
+            ),
+            occluded: false,
             surface_id,
             handle_id,
             base_title: desc.title,
@@ -371,7 +393,6 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             last_ime_cursor_rect: None,
             last_cursor: nve_backend_skia::CursorKind::Auto,
             last_telemetry: None,
-            a11y_adapter,
             a11y_bridge: nve_accessibility::AccessKitTreeBridge::new(),
             a11y_synced_store_gen: store_gen,
         };
@@ -453,167 +474,31 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         if self.windows.is_empty() || (primary_closed && self.exit_on_primary_close) {
             self.save_frame0_if_configured();
             self.hot_reload.take();
+            self.macos_observers.take();
             self.windows.clear();
             self.surface_to_window.clear();
             event_loop.exit();
-        }
-    }
-
-    pub(crate) fn process_pending_hot_patches(&mut self) {
-        let msgs = self
-            .hot_reload
-            .as_ref()
-            .map(HotReloadClient::try_drain)
-            .unwrap_or_default();
-        if msgs.is_empty() {
-            return;
-        }
-        for sw in self.windows.values_mut() {
-            let mut needs_redraw = false;
-            for msg in &msgs {
-                match sw.session.handle_hot_patch(msg.clone()) {
-                    Ok(updated) => needs_redraw |= updated,
-                    Err(err) => {
-                        eprintln!("[nve-skia-shell] {err}");
-                        needs_redraw = true;
-                    }
-                }
-            }
-            sw.sync_title();
-            sw.sync_ime_state();
-            sw.sync_a11y_state(false);
-            if needs_redraw {
-                sw.window.request_redraw();
-            }
-        }
-    }
-
-    /// Drains unscoped `Push`/`Channel` broadcasts once and fans them out to every open window,
-    /// then drains owner-scoped `Response` records per window using one reusable builder.
-    pub(crate) fn drain_host_service_batches(&mut self) -> bool {
-        let mut any_handled = false;
-        self.host_batch_builder.clear();
-        if self.host_services.drain_broadcasts_into(&mut self.host_batch_builder) > 0 {
-            let bytes = self.host_batch_builder.as_bytes();
-            for sw in self.windows.values_mut() {
-                if sw.session.dispatch_host_batch(bytes) {
-                    any_handled = true;
-                    Self::refresh_window_after_host_batch(sw);
-                }
-            }
-            if let Some(primary) = self.primary_session.as_mut()
-                && primary.dispatch_host_batch(bytes)
-            {
-                any_handled = true;
-                let _ = primary.render_and_rasterize();
-            }
-        }
-        for sw in self.windows.values_mut() {
-            let mut window_dirty = sw.session.drain_direct_host_events();
-            let owner_tag = sw.session.host_owner_tag();
-            self.host_batch_builder.clear();
-            if self.host_services.drain_batch_for_owner_into(owner_tag, &mut self.host_batch_builder) > 0
-                && sw.session.dispatch_host_batch(self.host_batch_builder.as_bytes())
-            {
-                window_dirty = true;
-            }
-            if window_dirty {
-                any_handled = true;
-                Self::refresh_window_after_host_batch(sw);
-            }
-        }
-        if let Some(primary) = self.primary_session.as_mut() {
-            let mut primary_dirty = primary.drain_direct_host_events();
-            let owner_tag = primary.host_owner_tag();
-            self.host_batch_builder.clear();
-            if self.host_services.drain_batch_for_owner_into(owner_tag, &mut self.host_batch_builder) > 0
-                && primary.dispatch_host_batch(self.host_batch_builder.as_bytes())
-            {
-                primary_dirty = true;
-            }
-            if primary_dirty {
-                any_handled = true;
-                let _ = primary.render_and_rasterize();
-            }
-        }
-        any_handled
-    }
-
-    fn refresh_window_after_host_batch(sw: &mut SurfaceWindow<A>) {
-        if let Err(err) = sw.session.render_and_rasterize() {
-            eprintln!("[nve-skia-shell] host batch render error: {err}");
-        }
-        sw.sync_title();
-        sw.sync_ime_state();
-        sw.sync_a11y_state(false);
-        sw.window.request_redraw();
-    }
-
-    pub(crate) fn process_pending_remote_frames(&mut self) {
-        let _ = self.drain_host_service_batches();
-        if self.windows.is_empty() {
-            return;
-        }
-        let mut reschedule = false;
-        for sw in self.windows.values_mut() {
-            let has_remote = sw.session.app().has_pending_remote_frame();
-            let mut banner_changed = false;
-            if let Some(banner) = sw.session.app().remote_status_banner()
-                && sw.session.status_banner() != Some(banner.as_str())
-            {
-                sw.session.set_status_banner(Some(banner));
-                banner_changed = true;
-            }
-            let (rendered, exhausted) = Self::pump_window_async(sw, has_remote);
-            reschedule |= exhausted;
-            if rendered {
-                sw.sync_title();
-                sw.sync_ime_state();
-                sw.sync_a11y_state(false);
-                sw.window.request_redraw();
-            } else if banner_changed {
-                sw.session.rasterize_current();
-                sw.sync_title();
-                sw.window.request_redraw();
-            }
-        }
-        if reschedule {
-            self.host_services.request_frame_wake();
-        }
-    }
-
-    pub(crate) fn process_app_wakes(&mut self) {
-        let _ = self.drain_host_service_batches();
-        if self.windows.is_empty() {
-            return;
-        }
-        let host_woke = self.host_services.take_pending_app_wake();
-        let mut reschedule = false;
-        for sw in self.windows.values_mut() {
-            let (rendered, exhausted) = Self::pump_window_async(sw, host_woke);
-            reschedule |= exhausted;
-            if rendered {
-                sw.sync_title();
-                sw.sync_ime_state();
-                sw.sync_a11y_state(false);
-                sw.window.request_redraw();
-            }
-        }
-        if reschedule {
-            self.host_services.request_frame_wake();
         }
     }
 }
 
 impl<A: DesktopApp> Drop for DesktopWindowHost<A> {
     fn drop(&mut self) {
+        self.macos_observers.take();
         self.save_frame0_if_configured();
     }
 }
 
 impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.handle_suspended();
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if !self.windows.is_empty() { return; }
+        if !self.windows.is_empty() {
+            self.handle_resumed_vacant();
+            return;
+        }
         let Some(session) = self.primary_session.take() else { return; };
         let mut flags = WindowFlags::standard();
         if self.exit_on_primary_close { flags.set(WindowFlags::EXIT_ON_CLOSE, true); }
@@ -635,6 +520,8 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
             HostWakeEvent::WindowCommand(cmd) => self.apply_window_command(event_loop, cmd),
             HostWakeEvent::SetInspector { owner_tag, flags } => self.apply_inspector_event(owner_tag, flags),
             HostWakeEvent::AccessKit(ak_ev) => self.handle_accesskit_event(ak_ev),
+            HostWakeEvent::SystemWake => self.handle_system_wake(),
+            HostWakeEvent::MemoryPressure(level) => self.handle_memory_pressure(level),
         }
     }
 
@@ -642,7 +529,8 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
         self.dispatch_window_event(event_loop, window_id, event);
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.flush_pending_os_file_events();
+        self.drive_recovery_retries(event_loop);
     }
 }

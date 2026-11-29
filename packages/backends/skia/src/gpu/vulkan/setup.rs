@@ -15,6 +15,7 @@ use skia_safe::{
     ColorType, Surface,
 };
 
+use super::errors::classify_vk_surface_err;
 use crate::gpu::{GpuSurfaceError, SwapchainExtent};
 
 pub(super) struct FrameSyncObjects {
@@ -402,14 +403,14 @@ pub(super) fn create_vk_swapchain(
             .surface_loader
             .get_physical_device_surface_capabilities(params.physical_device, params.surface)
     }
-    .map_err(|e| GpuSurfaceError::SurfaceCreationFailed(format!("surface caps: {e}")))?;
+    .map_err(|e| classify_vk_surface_err(e, "surface caps"))?;
     // SAFETY: `surface_loader`, `physical_device`, and `surface` are valid live Vulkan handles.
     let formats = unsafe {
         params
             .surface_loader
             .get_physical_device_surface_formats(params.physical_device, params.surface)
     }
-    .map_err(|e| GpuSurfaceError::SurfaceCreationFailed(format!("surface formats: {e}")))?;
+    .map_err(|e| classify_vk_surface_err(e, "surface formats"))?;
 
     let surface_fmt = formats
         .iter()
@@ -490,9 +491,8 @@ pub(super) fn create_vk_swapchain(
         .old_swapchain(params.old_swapchain);
 
     // SAFETY: `swapchain_loader` and `info` reference valid live surface/swapchain handles.
-    let swapchain = unsafe { params.swapchain_loader.create_swapchain(&info, None) }.map_err(
-        |e| GpuSurfaceError::SurfaceCreationFailed(format!("vkCreateSwapchainKHR failed: {e}")),
-    )?;
+    let swapchain = unsafe { params.swapchain_loader.create_swapchain(&info, None) }
+        .map_err(|e| classify_vk_surface_err(e, "vkCreateSwapchainKHR"))?;
     // SAFETY: `swapchain` was just created on `swapchain_loader`.
     let images = match unsafe { params.swapchain_loader.get_swapchain_images(swapchain) } {
         Ok(imgs) => imgs,
@@ -501,9 +501,7 @@ pub(super) fn create_vk_swapchain(
             unsafe {
                 params.swapchain_loader.destroy_swapchain(swapchain, None);
             }
-            return Err(GpuSurfaceError::SurfaceCreationFailed(format!(
-                "vkGetSwapchainImagesKHR failed: {e}"
-            )));
+            return Err(classify_vk_surface_err(e, "vkGetSwapchainImagesKHR"));
         }
     };
     Ok(CreatedSwapchain {
@@ -539,9 +537,7 @@ pub(super) fn create_sync_objects(
             Ok(s) => s,
             Err(e) => {
                 destroy_sync_objects(device, &out);
-                return Err(GpuSurfaceError::SurfaceCreationFailed(format!(
-                    "create_semaphore: {e}"
-                )));
+                return Err(classify_vk_surface_err(e, "create_semaphore"));
             }
         };
         // SAFETY: `device` is a valid live Vulkan logical device and `sem_info` is initialized.
@@ -553,9 +549,7 @@ pub(super) fn create_sync_objects(
                     device.destroy_semaphore(image_available, None);
                 }
                 destroy_sync_objects(device, &out);
-                return Err(GpuSurfaceError::SurfaceCreationFailed(format!(
-                    "create_semaphore: {e}"
-                )));
+                return Err(classify_vk_surface_err(e, "create_semaphore"));
             }
         };
         // SAFETY: `device` is a valid live Vulkan logical device and `fence_info` is initialized.
@@ -568,9 +562,7 @@ pub(super) fn create_sync_objects(
                     device.destroy_semaphore(image_available, None);
                 }
                 destroy_sync_objects(device, &out);
-                return Err(GpuSurfaceError::SurfaceCreationFailed(format!(
-                    "create_fence: {e}"
-                )));
+                return Err(classify_vk_surface_err(e, "create_fence"));
             }
         };
         out.push(FrameSyncObjects {

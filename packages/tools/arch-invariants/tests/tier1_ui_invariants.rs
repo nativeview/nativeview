@@ -5,7 +5,9 @@
 //! - `[INV:dynamic-type-no-fixed-text-height]`: text-bearing `nve-ui` components never hardcode
 //!   `.height_px(...)` constraints that clip 150%–300% Dynamic Type.
 
-use nve_arch_invariants::{assert_no_violations, dynamic_type_guard, repo_index};
+use nve_arch_invariants::{
+    assert_no_violations, dynamic_type_guard, gpu_drop_order_guard, repo_index,
+};
 use nve_ui::{Theme, Typography};
 
 /// Enforces `[INV:dynamic-type-monotonic]` across 301 samples covering `[0.50, 3.50]`.
@@ -90,6 +92,16 @@ fn inv_dynamic_type_no_fixed_text_height() {
     let violations = dynamic_type_guard::check_dynamic_type_no_fixed_text_height(repo_index());
     assert_no_violations(
         "no fixed height_px on text-bearing nve-ui components ([INV:dynamic-type-no-fixed-text-height])",
+        &violations,
+    );
+}
+
+/// Enforces `[INV:gpu-context-loss-drop-order]` across `hosts/skia-shell` and `packages/backends/skia`.
+#[test]
+fn inv_gpu_context_loss_drop_order() {
+    let violations = gpu_drop_order_guard::check_gpu_context_loss_drop_order(repo_index());
+    assert_no_violations(
+        "GPU teardown drop order and lazy DesktopSession ([INV:gpu-context-loss-drop-order])",
         &violations,
     );
 }

@@ -14,6 +14,7 @@ pub mod direct_ffi_guard;
 pub mod drag_drop_guard;
 pub mod dynamic_type_guard;
 pub mod examples_dag;
+pub mod gpu_drop_order_guard;
 pub mod host_runtimes;
 pub mod handle_hygiene;
 pub mod hot_path;

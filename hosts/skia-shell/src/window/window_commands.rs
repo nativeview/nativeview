@@ -1,8 +1,9 @@
 //! `WindowCommand` dispatch and per-window `WindowEvent` routing helpers for [`DesktopWindowHost`].
 
 use std::sync::Arc;
+use std::time::Instant;
 
-use nve_backend_skia::gpu::GpuFramePresenter;
+use nve_backend_skia::gpu::{GpuFramePresenter, MemoryPressureLevel};
 use nve_engine::Viewport;
 use nve_interop::{WindowCommand, WindowError, WindowRect};
 use winit::dpi::{LogicalPosition, LogicalSize};
@@ -18,6 +19,28 @@ use super::DesktopApp;
 use crate::host_services::SkiaHostEvent;
 
 impl<A: DesktopApp> DesktopWindowHost<A> {
+    fn resize_hardware_presenter(
+        sw: &mut SurfaceWindow<A>,
+        width: u32,
+        height: u32,
+        scale: f32,
+        label: &'static str,
+    ) {
+        let mut lost_reason = None;
+        if let WindowPresenter::Hardware(ref mut hw) = sw.presenter
+            && let Err(err) = hw.resize(width, height, scale)
+        {
+            if let Some(reason) = err.context_loss_reason() {
+                lost_reason = Some(reason);
+            } else {
+                eprintln!("[nve-skia-shell] hardware swapchain {label} error: {err}");
+            }
+        }
+        if let Some(reason) = lost_reason {
+            sw.handle_context_loss(reason, Instant::now());
+        }
+    }
+
     /// Polls ready async tasks on `sw` and re-renders in a bounded loop until quiescent so
     /// newly spawned tasks start immediately and arm their host waker. Returns
     /// `(rendered_any, hit_pump_cap)`.
@@ -106,7 +129,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             }
                         };
                         let _ = session.notify_viewport_resize();
-                        let _ = session.render_and_rasterize();
+                        let _ = session.ingest_frame();
                         if let Err(err) = self.spawn_os_window(event_loop, surface_id, presentation, session) {
                             eprintln!("[nve-skia-shell] failed to open secondary window: {err}");
                         }
@@ -363,11 +386,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 if let Err(err) = sw.session.resize(new_size.width, new_size.height, scale) {
                     eprintln!("[nve-skia-shell] resize error: {err}");
                 }
-                if let WindowPresenter::Hardware(ref mut hw) = sw.presenter
-                    && let Err(err) = hw.resize(new_size.width, new_size.height, scale)
-                {
-                    eprintln!("[nve-skia-shell] hardware swapchain resize error: {err}");
-                }
+                Self::resize_hardware_presenter(sw, new_size.width, new_size.height, scale, "resize");
                 let handle_id = sw.handle_id;
                 sw.sync_ime_state();
                 sw.sync_a11y_state(true);
@@ -388,11 +407,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 if let Err(err) = sw.session.resize(size.width, size.height, scale) {
                     eprintln!("[nve-skia-shell] scale change error: {err}");
                 }
-                if let WindowPresenter::Hardware(ref mut hw) = sw.presenter
-                    && let Err(err) = hw.resize(size.width, size.height, scale)
-                {
-                    eprintln!("[nve-skia-shell] hardware swapchain scale resize error: {err}");
-                }
+                Self::resize_hardware_presenter(sw, size.width, size.height, scale, "scale resize");
                 let handle_id = sw.handle_id;
                 sw.sync_ime_state();
                 sw.sync_a11y_state(true);
@@ -594,6 +609,18 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
                 if reschedule {
                     self.host_services.request_frame_wake();
+                }
+            }
+            WindowEvent::Occluded(occluded) => {
+                if let Some(sw) = self.windows.get_mut(&window_id) {
+                    sw.occluded = occluded;
+                    if occluded {
+                        if let WindowPresenter::Hardware(ref mut hw) = sw.presenter {
+                            hw.trim_gpu_memory(MemoryPressureLevel::Moderate);
+                        }
+                    } else {
+                        sw.window.request_redraw();
+                    }
                 }
             }
             WindowEvent::RedrawRequested => {

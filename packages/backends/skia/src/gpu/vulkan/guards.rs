@@ -29,15 +29,18 @@ pub(super) struct VulkanWindowState {
     pub(super) swapchain_dirty: bool,
     pub(super) vsync: bool,
     pub(super) min_image_count: u32,
+    pub(super) context_lost: bool,
 }
 
 impl Drop for VulkanWindowState {
     fn drop(&mut self) {
-        // SAFETY: Earlier fields of `VulkanNativeSwapchain` already flushed, waited idle,
-        // dropped every Skia `Surface` and `DirectContext`, while `VulkanDeviceOwner` (last
-        // field) still holds `device` and `instance` alive.
+        // SAFETY: Earlier fields of `VulkanNativeSwapchain` already dropped every Skia `Surface`
+        // and `DirectContext`, while `VulkanDeviceOwner` (last field) still holds `device` and
+        // `instance` alive. When `context_lost` is set, skip `device_wait_idle()` to avoid hanging.
         unsafe {
-            let _ = self.device.device_wait_idle();
+            if !self.context_lost {
+                let _ = self.device.device_wait_idle();
+            }
             destroy_sync_objects(&self.device, &self.sync_frames);
             self.sync_frames.clear();
             if let Some(sc) = self.swapchain_khr.take() {
@@ -60,6 +63,7 @@ pub(super) struct VulkanDeviceOwner {
     pub(super) instance: ash::Instance,
     pub(super) entry: ManuallyDrop<ash::Entry>,
     pub(super) skip_destroy: bool,
+    pub(super) context_lost: bool,
     #[cfg(test)]
     pub(super) leaked_flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
@@ -78,8 +82,11 @@ impl Drop for VulkanDeviceOwner {
         }
         // SAFETY: All Skia surfaces, `DirectContext` (verified unique), and child Vulkan objects
         // live in earlier fields of `VulkanNativeSwapchain` and have already been dropped.
+        // Skip `device_wait_idle()` when `context_lost` is set so teardown never hangs on a lost GPU.
         unsafe {
-            let _ = self.device.device_wait_idle();
+            if !self.context_lost {
+                let _ = self.device.device_wait_idle();
+            }
             self.device.destroy_device(None);
             self.instance.destroy_instance(None);
             ManuallyDrop::drop(&mut self.entry);

@@ -7,18 +7,22 @@ pub mod a11y;
 pub mod clipboard;
 mod drag;
 mod drag_os;
+mod host_pump;
 mod hot_app_slot;
 pub mod hot_reload_client;
 mod ime;
 pub mod input;
 mod inspector;
 mod keyboard;
+mod macos_observers;
 pub mod multi_window;
 mod pointer;
 mod pointer_helpers;
+pub mod recovery;
 mod scroll_input;
 mod scroll_tick;
 pub mod session;
+mod session_raster;
 pub mod text_edit;
 mod window_commands;
 pub mod window_host;
@@ -29,6 +33,8 @@ mod a11y_tests;
 mod dioxus_app_tests;
 #[cfg(test)]
 mod drag_tests;
+#[cfg(test)]
+mod headless_multi_window_tests;
 #[cfg(test)]
 mod host_reload_tests;
 #[cfg(test)]
@@ -47,6 +53,8 @@ mod multi_window_tests;
 mod pair_tests;
 #[cfg(test)]
 mod pointer_focus_tests;
+#[cfg(test)]
+mod recovery_tests;
 #[cfg(test)]
 mod scroll_keydown_tests;
 #[cfg(test)]
@@ -527,7 +535,7 @@ impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {
         if options.inspector {
             session.set_inspector_flags(nve_backend_skia::InspectorFlags::ALL);
         }
-        session.render_and_rasterize()?;
+        session.ingest_frame()?;
         Ok(Self::from_primary_session(options, session))
     }
 }
@@ -592,7 +600,7 @@ pub fn render_headless_screenshot(
     screenshot_path: PathBuf,
 ) -> Result<(), DesktopHostError> {
     let mut host = DesktopWindowHost::new(dylib_path, options)?;
-    host.session().write_screenshot(&screenshot_path)?;
+    host.session_mut().write_screenshot(&screenshot_path)?;
     host.save_frame0_if_configured();
     Ok(())
 }
@@ -615,7 +623,7 @@ pub fn render_paired_headless_screenshot(
     screenshot_path: PathBuf,
 ) -> Result<(), DesktopHostError> {
     let mut host = DesktopWindowHost::new_paired(pair_config, options)?;
-    host.session().write_screenshot(&screenshot_path)?;
+    host.session_mut().write_screenshot(&screenshot_path)?;
     host.session_mut().app_mut().disconnect();
     Ok(())
 }

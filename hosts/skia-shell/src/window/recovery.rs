@@ -1,0 +1,319 @@
+//! Bounded GPU context-loss recovery state machine, safe teardown-before-rebuild orchestration,
+//! `Softbuffer` CPU degradation, and `ControlFlow::WaitUntil` backoff scheduling.
+
+use std::time::{Duration, Instant};
+
+use nve_backend_skia::gpu::{
+    GpuBackendKind, GpuContextLossReason, GpuFramePresenter, MemoryPressureLevel,
+};
+use winit::event_loop::{ActiveEventLoop, ControlFlow};
+
+use super::multi_window::{
+    attach_hardware_presenter, create_softbuffer_presenter, SurfaceWindow, WindowPresenter,
+};
+use super::session::OffscreenMode;
+use super::window_host::DesktopWindowHost;
+use super::DesktopApp;
+
+/// Maximum hardware GPU recovery attempts allowed within [`RECOVERY_WINDOW`] before degrading to CPU.
+pub const RECOVERY_MAX_ATTEMPTS: u8 = 3;
+/// Sliding window duration for [`RECOVERY_MAX_ATTEMPTS`] circuit-breaking.
+pub const RECOVERY_WINDOW: Duration = Duration::from_secs(10);
+/// Monotonic per-attempt backoff schedule (`0 ms -> 100 ms -> 500 ms`).
+pub const RECOVERY_BACKOFFS: [Duration; 3] = [
+    Duration::ZERO,
+    Duration::from_millis(100),
+    Duration::from_millis(500),
+];
+
+/// Action returned by [`PresenterRecoveryState`] when handling GPU context loss or rebuild failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryDecision {
+    /// Tear down the lost swapchain and recreate a hardware swapchain immediately.
+    RebuildNow,
+    /// Leave presenter `Vacant` and retry hardware rebuild at the returned monotonic deadline.
+    ScheduleRetry(Instant),
+    /// Circuit breaker tripped (3 failures within 10 s): degrade cleanly to CPU `Softbuffer`.
+    DegradeToCpu,
+}
+
+/// Per-window bounded GPU context-loss recovery state machine using monotonic [`Instant`]s.
+#[derive(Debug, Clone)]
+pub struct PresenterRecoveryState {
+    pub preferred_backend: GpuBackendKind,
+    pub vsync: bool,
+    pub attempts_in_window: u8,
+    pub window_start: Option<Instant>,
+    pub retry_after: Option<Instant>,
+    pub degraded_to_cpu: bool,
+    pub suspended: bool,
+    pub last_loss_reason: Option<GpuContextLossReason>,
+    pub total_recoveries: u64,
+}
+
+impl PresenterRecoveryState {
+    pub fn new(preferred_backend: GpuBackendKind, vsync: bool) -> Self {
+        Self {
+            preferred_backend,
+            vsync,
+            attempts_in_window: 0,
+            window_start: None,
+            retry_after: None,
+            degraded_to_cpu: false,
+            suspended: false,
+            last_loss_reason: None,
+            total_recoveries: 0,
+        }
+    }
+
+    /// Records a GPU context loss at `now` and returns the bounded recovery decision.
+    pub fn on_context_lost(
+        &mut self,
+        reason: GpuContextLossReason,
+        now: Instant,
+    ) -> RecoveryDecision {
+        self.last_loss_reason = Some(reason);
+        if !self.preferred_backend.is_hardware() {
+            self.degraded_to_cpu = true;
+            self.retry_after = None;
+            return RecoveryDecision::DegradeToCpu;
+        }
+        if self
+            .window_start
+            .is_none_or(|start| now.saturating_duration_since(start) > RECOVERY_WINDOW)
+        {
+            self.window_start = Some(now);
+            self.attempts_in_window = 0;
+        }
+        if self.attempts_in_window >= RECOVERY_MAX_ATTEMPTS {
+            self.degraded_to_cpu = true;
+            self.retry_after = None;
+            return RecoveryDecision::DegradeToCpu;
+        }
+        let idx = self.attempts_in_window as usize;
+        self.attempts_in_window = self.attempts_in_window.saturating_add(1);
+        let delay = RECOVERY_BACKOFFS[idx.min(RECOVERY_BACKOFFS.len() - 1)];
+        if delay.is_zero() {
+            self.retry_after = None;
+            RecoveryDecision::RebuildNow
+        } else {
+            let deadline = now + delay;
+            self.retry_after = Some(deadline);
+            RecoveryDecision::ScheduleRetry(deadline)
+        }
+    }
+
+    /// Records a failed hardware swapchain recreation attempt at `now`.
+    pub fn on_rebuild_failed(&mut self, now: Instant) -> RecoveryDecision {
+        if self.attempts_in_window >= RECOVERY_MAX_ATTEMPTS {
+            self.degraded_to_cpu = true;
+            self.retry_after = None;
+            return RecoveryDecision::DegradeToCpu;
+        }
+        let idx = self.attempts_in_window as usize;
+        self.attempts_in_window = self.attempts_in_window.saturating_add(1);
+        let delay = RECOVERY_BACKOFFS[idx.min(RECOVERY_BACKOFFS.len() - 1)];
+        let deadline = now + delay;
+        self.retry_after = Some(deadline);
+        RecoveryDecision::ScheduleRetry(deadline)
+    }
+
+    /// Records a successful hardware swapchain recreation. Keeps `attempts_in_window` intact inside
+    /// the current 10-second sliding window so flapping drivers still trip the circuit breaker.
+    pub fn on_rebuild_succeeded(&mut self) {
+        self.retry_after = None;
+        self.degraded_to_cpu = false;
+        self.suspended = false;
+        self.total_recoveries = self.total_recoveries.saturating_add(1);
+    }
+
+    /// Re-arms a single hardware probe on OS sleep/wake when previously degraded to CPU.
+    /// Returns `true` when the caller should probe hardware now.
+    pub fn on_system_wake(&mut self, now: Instant) -> bool {
+        if self.degraded_to_cpu && self.preferred_backend.is_hardware() {
+            self.degraded_to_cpu = false;
+            self.window_start = Some(now);
+            self.attempts_in_window = RECOVERY_MAX_ATTEMPTS.saturating_sub(1);
+            self.retry_after = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Returns the next scheduled backoff retry deadline, if any.
+    #[inline]
+    pub fn next_retry_at(&self) -> Option<Instant> {
+        self.retry_after
+    }
+
+    /// Consumes and returns `true` when a scheduled retry deadline is due at `now`.
+    pub fn take_due_retry(&mut self, now: Instant) -> bool {
+        if self.retry_after.is_some_and(|at| now >= at) {
+            self.retry_after = None;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+impl<A: DesktopApp> SurfaceWindow<A> {
+    /// Handles a detected hardware GPU context loss: strictly evicts GPU caches and drops the
+    /// old swapchain (`WindowPresenter::Vacant`) BEFORE attempting rebuild or CPU degradation.
+    pub(crate) fn handle_context_loss(&mut self, reason: GpuContextLossReason, now: Instant) {
+        if let WindowPresenter::Hardware(ref mut sw) = self.presenter {
+            sw.evict_and_abandon_for_loss(reason);
+        }
+        // Drop the dead swapchain NOW (detaching Metal `CAMetalLayer` / Vulkan / DXGI surfaces)
+        // before creating any replacement hardware device or Softbuffer surface.
+        self.presenter = WindowPresenter::Vacant;
+
+        match self.recovery.on_context_lost(reason, now) {
+            RecoveryDecision::RebuildNow => self.try_rebuild_hardware_presenter(now),
+            RecoveryDecision::ScheduleRetry(_) => {
+                self.sync_title();
+            }
+            RecoveryDecision::DegradeToCpu => {
+                self.degrade_to_softbuffer(format!(
+                    "GPU context lost ({reason}); degraded to CPU"
+                ));
+            }
+        }
+    }
+
+    /// Attempts to recreate the hardware GPU swapchain for this window, scheduling backoff or
+    /// degrading to CPU `Softbuffer` on failure.
+    pub(crate) fn try_rebuild_hardware_presenter(&mut self, now: Instant) {
+        if let WindowPresenter::Hardware(ref mut sw) = self.presenter {
+            sw.evict_and_abandon_for_loss(GpuContextLossReason::ContextAbandoned);
+        }
+        self.presenter = WindowPresenter::Vacant;
+
+        match attach_hardware_presenter(
+            &self.window,
+            self.recovery.preferred_backend,
+            self.recovery.vsync,
+        ) {
+            Ok(hw) => {
+                self.presenter = WindowPresenter::Hardware(hw);
+                self.session.set_offscreen_mode(OffscreenMode::HardwareWindow);
+                self.recovery.on_rebuild_succeeded();
+                self.sync_title();
+                self.window.request_redraw();
+            }
+            Err(err) => {
+                eprintln!("[nve-skia-shell] GPU swapchain recovery attempt failed: {err}");
+                match self.recovery.on_rebuild_failed(now) {
+                    RecoveryDecision::ScheduleRetry(_) => self.sync_title(),
+                    RecoveryDecision::DegradeToCpu => {
+                        self.degrade_to_softbuffer(format!("GPU recovery failed: {err}"));
+                    }
+                    RecoveryDecision::RebuildNow => {}
+                }
+            }
+        }
+    }
+
+    /// Falls back cleanly to `WindowPresenter::Softbuffer` + `OffscreenMode::CpuOnly` (creating
+    /// `GpuSurface::new_cpu` instead of touching the broken hardware GPU).
+    pub(crate) fn degrade_to_softbuffer(&mut self, reason: String) {
+        if let WindowPresenter::Hardware(ref mut sw) = self.presenter {
+            sw.evict_and_abandon_for_loss(
+                self.recovery
+                    .last_loss_reason
+                    .unwrap_or(GpuContextLossReason::DeviceLost),
+            );
+        }
+        self.presenter = WindowPresenter::Vacant;
+        match create_softbuffer_presenter(&self.window, Some(reason)) {
+            Ok(soft) => {
+                self.presenter = soft;
+                self.session.set_offscreen_mode(OffscreenMode::CpuOnly);
+                self.session.rasterize_current();
+                self.sync_title();
+                self.window.request_redraw();
+            }
+            Err(err) => {
+                eprintln!("[nve-skia-shell] Softbuffer CPU fallback failed: {err}");
+            }
+        }
+    }
+}
+
+impl<A: DesktopApp> DesktopWindowHost<A> {
+    /// Drops hardware GPU swapchains cleanly on `ApplicationHandler::suspended` while keeping
+    /// `DesktopSession` UI state, `CompositorScene`, and CPU caches intact.
+    pub(crate) fn handle_suspended(&mut self) {
+        for sw in self.windows.values_mut() {
+            if let WindowPresenter::Hardware(ref mut hw) = sw.presenter {
+                hw.trim_gpu_memory(MemoryPressureLevel::Background);
+                sw.presenter = WindowPresenter::Vacant;
+                sw.recovery.suspended = true;
+                sw.recovery.retry_after = None;
+            }
+        }
+    }
+
+    /// Rebuilds suspended `WindowPresenter::Vacant` swapchains on `ApplicationHandler::resumed`.
+    pub(crate) fn handle_resumed_vacant(&mut self) {
+        let now = Instant::now();
+        for sw in self.windows.values_mut() {
+            if matches!(sw.presenter, WindowPresenter::Vacant) && sw.recovery.suspended {
+                sw.recovery.suspended = false;
+                sw.try_rebuild_hardware_presenter(now);
+            }
+        }
+    }
+
+    /// Handles OS wake notifications: re-probes hardware once for degraded windows, recovers any
+    /// already-abandoned hardware swapchains, and schedules a clean redraw for live windows.
+    pub(crate) fn handle_system_wake(&mut self) {
+        let now = Instant::now();
+        for sw in self.windows.values_mut() {
+            if sw.recovery.on_system_wake(now) {
+                sw.try_rebuild_hardware_presenter(now);
+            } else if let WindowPresenter::Hardware(ref mut hw) = sw.presenter {
+                if hw.is_context_lost() {
+                    sw.handle_context_loss(GpuContextLossReason::SystemWake, now);
+                } else {
+                    sw.window.request_redraw();
+                }
+            } else {
+                sw.window.request_redraw();
+            }
+        }
+    }
+
+    /// Trims GPU scratch/cache memory across all open windows on OS memory pressure.
+    pub(crate) fn handle_memory_pressure(&mut self, level: MemoryPressureLevel) {
+        for sw in self.windows.values_mut() {
+            if let WindowPresenter::Hardware(ref mut hw) = sw.presenter {
+                hw.trim_gpu_memory(level);
+            }
+            sw.session.trim_memory(level);
+        }
+    }
+
+    /// Executes any due GPU recovery retries and updates `ControlFlow::WaitUntil` / `Wait`.
+    pub(crate) fn drive_recovery_retries(&mut self, event_loop: &ActiveEventLoop) {
+        let now = Instant::now();
+        for sw in self.windows.values_mut() {
+            if !sw.recovery.suspended
+                && matches!(sw.presenter, WindowPresenter::Vacant)
+                && sw.recovery.take_due_retry(now)
+            {
+                sw.try_rebuild_hardware_presenter(now);
+            }
+        }
+        let earliest = self
+            .windows
+            .values()
+            .filter_map(|sw| sw.recovery.next_retry_at())
+            .min();
+        match earliest {
+            Some(deadline) => event_loop.set_control_flow(ControlFlow::WaitUntil(deadline)),
+            None => event_loop.set_control_flow(ControlFlow::Wait),
+        }
+    }
+}

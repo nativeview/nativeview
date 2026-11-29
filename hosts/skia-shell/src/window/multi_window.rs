@@ -1,48 +1,36 @@
 //! Multi-window helper primitives for `hosts/skia-shell`:
-//! - [`HostWakeEvent`] (including `WindowCommand`)
-//! - [`SurfaceWindow`] owning per-window `winit::Window`, presenter, `DesktopSession`, and input/IME state
-//! - [`HeadlessMultiWindowHost`] sharing the exact [`WindowManager`] routing, close-veto, modal
-//!   focus blocking, and cascading child cleanup logic for headless unit tests.
+//! - [`HostWakeEvent`] (including `WindowCommand`, OS wake, GPU removal, and memory pressure)
+//! - [`SurfaceWindow`] owning per-window `presenter`, `a11y_adapter`, `winit::Window`,
+//!   `DesktopSession`, and bounded GPU recovery state in strict drop order
+//!   (`[INV:gpu-context-loss-drop-order]`).
 
-#[cfg(test)]
-use std::collections::{BTreeMap, HashMap};
-#[cfg(test)]
-use std::hash::Hash;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Instant;
 
-#[cfg(test)]
-use nve_abi::ColorRgba;
-use nve_abi::SurfaceId;
 use accesskit_winit::Adapter as AccessKitAdapter;
+use nve_abi::SurfaceId;
 use nve_accessibility::AccessKitTreeBridge;
 use nve_backend_skia::gpu::{
-    FrameTelemetry, GpuBackendKind, GpuFramePresenter, GpuSurfaceConfig, GpuSurfaceError,
-    GpuSwapchain,
+    FrameTelemetry, GpuBackendKind, GpuContextLossReason, GpuFramePresenter, GpuSurfaceConfig,
+    GpuSurfaceError, GpuSwapchain, MemoryPressureLevel,
 };
 use nve_backend_skia::CursorKind;
 use nve_engine::LayoutRect;
-#[cfg(test)]
-use nve_engine::Viewport;
-#[cfg(test)]
-use nve_interop::{SurfacePresentation, WindowError, WindowManager, WindowRect};
 use nve_interop::{WindowCommand, WindowDescriptor, WindowFlags, WindowHandleId, WindowState};
-#[cfg(test)]
-use nve_system_env::LocaleSnapshot;
 use softbuffer::{Context, Surface};
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::keyboard::ModifiersState;
-#[cfg(test)]
-use winit::window::Theme as WinitTheme;
 use winit::window::{Cursor, Fullscreen, Window, WindowAttributes, WindowLevel};
 
 pub use super::text_edit::cursor_kind_to_winit;
 
+use super::recovery::PresenterRecoveryState;
 use super::session::DesktopSession;
 use super::{DesktopApp, DesktopHostError};
+
 #[cfg(test)]
-use crate::host_services::{SkiaHostEvent, SkiaHostServices};
+pub use super::headless_multi_window_tests::HeadlessMultiWindowHost;
 
 /// Cross-thread event loop wake signals for [`super::DesktopWindowHost`].
 #[derive(Debug)]
@@ -53,6 +41,8 @@ pub enum HostWakeEvent {
     WindowCommand(WindowCommand),
     SetInspector { owner_tag: u64, flags: Option<u8> },
     AccessKit(accesskit_winit::Event),
+    SystemWake,
+    MemoryPressure(MemoryPressureLevel),
 }
 
 impl From<accesskit_winit::Event> for HostWakeEvent {
@@ -72,13 +62,22 @@ pub(crate) enum WindowPresenter {
         surface: Surface<Arc<Window>, Arc<Window>>,
         fallback_reason: Option<String>,
     },
+    /// No active presenter (suspended on backgrounding or awaiting bounded GPU recovery backoff).
+    Vacant,
 }
 
 /// Per-OS-window state managed by [`super::DesktopWindowHost`].
 pub struct SurfaceWindow<A: DesktopApp> {
-    pub(crate) window: Arc<Window>,
+    // Drop order invariant [INV:gpu-context-loss-drop-order]: GPU swapchain (`presenter`) and
+    // accessibility adapter (`a11y_adapter`) MUST drop strictly BEFORE `window` so Metal
+    // `CAMetalLayer`, Vulkan `VkSurfaceKHR`, DXGI `IDXGISwapChain3`, and AccessKit hooks are
+    // always torn down while the native OS window handle is still alive.
     pub(crate) presenter: WindowPresenter,
+    pub(crate) a11y_adapter: AccessKitAdapter,
+    pub(crate) window: Arc<Window>,
     pub(crate) session: DesktopSession<A>,
+    pub(crate) recovery: PresenterRecoveryState,
+    pub(crate) occluded: bool,
     pub(crate) surface_id: SurfaceId,
     pub(crate) handle_id: WindowHandleId,
     pub(crate) base_title: String,
@@ -87,7 +86,6 @@ pub struct SurfaceWindow<A: DesktopApp> {
     pub(crate) last_ime_cursor_rect: Option<LayoutRect>,
     pub(crate) last_cursor: CursorKind,
     pub(crate) last_telemetry: Option<FrameTelemetry>,
-    pub(crate) a11y_adapter: AccessKitAdapter,
     pub(crate) a11y_bridge: AccessKitTreeBridge,
     pub(crate) a11y_synced_store_gen: u32,
 }
@@ -97,6 +95,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
         match &self.presenter {
             WindowPresenter::Hardware(sw) => sw.kind(),
             WindowPresenter::Softbuffer { .. } => self.session.active_backend(),
+            WindowPresenter::Vacant => self.recovery.preferred_backend,
         }
     }
 
@@ -137,22 +136,55 @@ impl<A: DesktopApp> SurfaceWindow<A> {
     }
 
     pub(crate) fn present_pixels(&mut self) {
+        if self.occluded {
+            return;
+        }
+        let mut lost_reason: Option<GpuContextLossReason> = None;
         match &mut self.presenter {
             WindowPresenter::Hardware(swapchain) => {
-                match self.session.present_to_swapchain(swapchain) {
-                    Ok(telemetry) => self.last_telemetry = Some(telemetry),
-                    Err(GpuSurfaceError::SwapchainOutOfDate(_)) => {
-                        let pw = self.session.pixel_buffer().width();
-                        let ph = self.session.pixel_buffer().height();
-                        let scale = self.session.viewport().scale_factor;
-                        if swapchain.resize(pw, ph, scale).is_ok()
-                            && let Ok(telemetry) = self.session.present_to_swapchain(swapchain)
-                        {
-                            self.last_telemetry = Some(telemetry);
+                if swapchain.is_context_lost() {
+                    lost_reason = Some(
+                        self.recovery
+                            .last_loss_reason
+                            .unwrap_or(GpuContextLossReason::ContextAbandoned),
+                    );
+                } else {
+                    match self.session.present_to_swapchain(swapchain) {
+                        Ok(telemetry) => self.last_telemetry = Some(telemetry),
+                        Err(GpuSurfaceError::SwapchainOutOfDate(_)) => {
+                            let (pw, ph) = self.session.physical_size();
+                            let scale = self.session.viewport().scale_factor;
+                            match swapchain.resize(pw, ph, scale) {
+                                Ok(()) => match self.session.present_to_swapchain(swapchain) {
+                                    Ok(telemetry) => self.last_telemetry = Some(telemetry),
+                                    Err(err) => {
+                                        if let Some(reason) = err.context_loss_reason() {
+                                            lost_reason = Some(reason);
+                                        } else {
+                                            eprintln!(
+                                                "[nve-skia-shell] hardware swapchain post-resize present error: {err}"
+                                            );
+                                        }
+                                    }
+                                },
+                                Err(err) => {
+                                    if let Some(reason) = err.context_loss_reason() {
+                                        lost_reason = Some(reason);
+                                    } else {
+                                        eprintln!(
+                                            "[nve-skia-shell] hardware swapchain resize error: {err}"
+                                        );
+                                    }
+                                }
+                            }
                         }
-                    }
-                    Err(err) => {
-                        eprintln!("[nve-skia-shell] hardware swapchain present error: {err}");
+                        Err(err) => {
+                            if let Some(reason) = err.context_loss_reason() {
+                                lost_reason = Some(reason);
+                            } else {
+                                eprintln!("[nve-skia-shell] hardware swapchain present error: {err}");
+                            }
+                        }
                     }
                 }
             }
@@ -183,6 +215,10 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                     }
                 }
             }
+            WindowPresenter::Vacant => {}
+        }
+        if let Some(reason) = lost_reason {
+            self.handle_context_loss(reason, Instant::now());
         }
     }
 }
@@ -232,43 +268,45 @@ pub(crate) fn apply_window_state(window: &Window, state: WindowState) {
     }
 }
 
-pub(crate) fn create_presenter(
+pub(crate) fn attach_hardware_presenter(
     window: &Arc<Window>,
     preferred_backend: GpuBackendKind,
     vsync: bool,
-) -> Result<WindowPresenter, DesktopHostError> {
-    let size = window.inner_size();
-    let scale = window.scale_factor() as f32;
-    let phys_w = size.width.max(1);
-    let phys_h = size.height.max(1);
-
-    let mut fallback_reason = None;
-    if preferred_backend.is_hardware()
-        && GpuBackendKind::selection_priority(preferred_backend, true)
+) -> Result<GpuSwapchain, GpuSurfaceError> {
+    if !preferred_backend.is_hardware()
+        || !GpuBackendKind::selection_priority(preferred_backend, true)
             .iter()
             .any(|k| k.is_hardware() && k.is_compiled())
     {
-        let gpu_cfg = GpuSurfaceConfig {
-            width: phys_w,
-            height: phys_h,
-            scale_factor: scale,
-            preferred_backend,
-            allow_cpu_fallback: false,
-            vsync,
-            ..Default::default()
-        };
-        match GpuSwapchain::attach_window(window.as_ref(), gpu_cfg) {
-            Ok(sw) if sw.presents_directly() => return Ok(WindowPresenter::Hardware(sw)),
-            Ok(sw) => fallback_reason = sw.fallback_reason().map(str::to_owned),
-            Err(err) => {
-                eprintln!(
-                    "[nve-skia-shell] hardware GPU swapchain unavailable ({err}); falling back to softbuffer"
-                );
-                fallback_reason = Some(err.to_string());
-            }
-        }
+        return Err(GpuSurfaceError::UnsupportedBackend(preferred_backend));
     }
+    let size = window.inner_size();
+    let scale = window.scale_factor() as f32;
+    let gpu_cfg = GpuSurfaceConfig {
+        width: size.width.max(1),
+        height: size.height.max(1),
+        scale_factor: scale,
+        preferred_backend,
+        allow_cpu_fallback: false,
+        vsync,
+        ..Default::default()
+    };
+    let sw = GpuSwapchain::attach_window(window.as_ref(), gpu_cfg)?;
+    if sw.presents_directly() {
+        Ok(sw)
+    } else {
+        Err(GpuSurfaceError::DeviceUnavailable(
+            sw.fallback_reason()
+                .unwrap_or("hardware swapchain does not present directly")
+                .to_string(),
+        ))
+    }
+}
 
+pub(crate) fn create_softbuffer_presenter(
+    window: &Arc<Window>,
+    fallback_reason: Option<String>,
+) -> Result<WindowPresenter, DesktopHostError> {
     let context = Context::new(window.clone())
         .map_err(|e| DesktopHostError::Surface(format!("softbuffer context: {e}")))?;
     let surface = Surface::new(&context, window.clone())
@@ -280,369 +318,20 @@ pub(crate) fn create_presenter(
     })
 }
 
-/// Outcome of handling a window close request or close command.
-#[cfg(test)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CloseOutcome {
-    pub vetoed: bool,
-    pub closed_handles: Vec<WindowHandleId>,
-    pub should_exit_loop: bool,
-}
-
-/// Headless multi-window session host sharing the exact [`WindowManager`] lifecycle, per-window
-/// session isolation, event routing, close veto, modal blocking, and cascading child cleanup
-/// semantics as [`super::DesktopWindowHost`] without requiring a native display server.
-#[cfg(test)]
-pub struct HeadlessMultiWindowHost<K: Eq + Hash + Copy, A: DesktopApp> {
-    windows: HashMap<K, HeadlessSurfaceWindow<A>>,
-    surface_to_window: BTreeMap<SurfaceId, K>,
-    window_manager: WindowManager,
-    host_services: Arc<SkiaHostServices>,
-    primary_handle: Option<WindowHandleId>,
-    exit_on_primary_close: bool,
-    close_veto_handler: Option<CloseVetoHandler>,
-    secondary_app_factory: Option<SecondaryAppFactory<A>>,
-}
-
-#[cfg(test)]
-pub struct HeadlessSurfaceWindow<A: DesktopApp> {
-    pub session: DesktopSession<A>,
-    pub surface_id: SurfaceId,
-    pub handle_id: WindowHandleId,
-    pub ime_allowed: bool,
-    pub ime_cursor_rect: Option<LayoutRect>,
-}
-
-#[cfg(test)]
-impl<K: Eq + Hash + Copy, A: DesktopApp> Default for HeadlessMultiWindowHost<K, A> {
-    fn default() -> Self { Self::new() }
-}
-
-#[cfg(test)]
-impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
-    pub fn new() -> Self {
-        Self::with_host_services(SkiaHostServices::new())
-    }
-
-    pub fn with_host_services(host_services: Arc<SkiaHostServices>) -> Self {
-        Self {
-            windows: HashMap::new(),
-            surface_to_window: BTreeMap::new(),
-            window_manager: WindowManager::new(),
-            host_services,
-            primary_handle: None,
-            exit_on_primary_close: true,
-            close_veto_handler: None,
-            secondary_app_factory: None,
+pub(crate) fn create_presenter(
+    window: &Arc<Window>,
+    preferred_backend: GpuBackendKind,
+    vsync: bool,
+) -> Result<WindowPresenter, DesktopHostError> {
+    let fallback_reason = match attach_hardware_presenter(window, preferred_backend, vsync) {
+        Ok(sw) => return Ok(WindowPresenter::Hardware(sw)),
+        Err(GpuSurfaceError::UnsupportedBackend(_)) => None,
+        Err(err) => {
+            eprintln!(
+                "[nve-skia-shell] hardware GPU swapchain unavailable ({err}); falling back to softbuffer"
+            );
+            Some(err.to_string())
         }
-    }
-
-    pub fn set_exit_on_primary_close(&mut self, exit: bool) {
-        self.exit_on_primary_close = exit;
-    }
-
-    pub fn set_close_veto_handler<F>(&mut self, handler: F)
-    where
-        F: FnMut(WindowHandleId, SurfaceId) -> bool + 'static,
-    {
-        self.close_veto_handler = Some(Box::new(handler));
-    }
-
-    pub fn set_secondary_app_factory<F>(&mut self, factory: F)
-    where
-        F: FnMut(SurfaceId, &WindowDescriptor) -> Result<A, DesktopHostError> + 'static,
-    {
-        self.secondary_app_factory = Some(Box::new(factory));
-    }
-
-    pub fn open_window(
-        &mut self,
-        window_key: K,
-        surface_id: SurfaceId,
-        presentation: SurfacePresentation,
-        mut session: DesktopSession<A>,
-    ) -> Result<WindowHandleId, DesktopHostError> {
-        let is_primary = presentation.is_primary();
-        let handle_id = self
-            .window_manager
-            .open_window(surface_id, presentation)
-            .map_err(|e| DesktopHostError::Window(e.to_string()))?;
-        let _ = session
-            .app_mut()
-            .bind_host_services(Some(Arc::clone(&self.host_services)));
-        session.render_and_rasterize()?;
-        let ime_cursor_rect = session.ime_cursor_rect_physical();
-        let ime_allowed = ime_cursor_rect.is_some();
-        if is_primary || self.primary_handle.is_none() {
-            self.primary_handle = Some(handle_id);
-        }
-        self.surface_to_window.insert(surface_id, window_key);
-        self.windows.insert(
-            window_key,
-            HeadlessSurfaceWindow {
-                session,
-                surface_id,
-                handle_id,
-                ime_allowed,
-                ime_cursor_rect,
-            },
-        );
-        let _ = self.flush_window_lifecycle_events();
-        Ok(handle_id)
-    }
-
-    pub fn route_click(&mut self, window_key: K, x: f32, y: f32) -> Result<bool, DesktopHostError> {
-        let Some(win) = self.windows.get_mut(&window_key) else {
-            return Ok(false);
-        };
-        if self.window_manager.active_modal_blocker(win.handle_id).is_some() {
-            return Ok(false);
-        }
-        let handled = win.session.handle_click_logical(x, y)?;
-        win.ime_cursor_rect = win.session.ime_cursor_rect_physical();
-        win.ime_allowed = win.ime_cursor_rect.is_some();
-        Ok(handled)
-    }
-
-    pub fn route_resize(
-        &mut self,
-        window_key: K,
-        width_px: u32,
-        height_px: u32,
-        scale_factor: f32,
-    ) -> Result<bool, DesktopHostError> {
-        let Some(win) = self.windows.get_mut(&window_key) else {
-            return Ok(false);
-        };
-        win.session.resize(width_px, height_px, scale_factor)?;
-        let handle_id = win.handle_id;
-        let cur = self
-            .window_manager
-            .get(handle_id)
-            .map(|w| w.descriptor.bounds)
-            .unwrap_or_default();
-        let next_bounds = WindowRect::new(
-            cur.x,
-            cur.y,
-            width_px as f32 / scale_factor.max(0.001),
-            height_px as f32 / scale_factor.max(0.001),
-        );
-        let _ = self
-            .window_manager
-            .set_bounds_with_scale(handle_id, next_bounds, scale_factor);
-        let _ = self.flush_window_lifecycle_events();
-        Ok(true)
-    }
-
-    pub fn route_focus(&mut self, window_key: K) -> Result<(), WindowError> {
-        let Some(win) = self.windows.get(&window_key) else {
-            return Ok(());
-        };
-        let handle_id = win.handle_id;
-        self.window_manager.focus_window(handle_id)?;
-        let _ = self.flush_window_lifecycle_events();
-        Ok(())
-    }
-
-    pub fn handle_close_requested(&mut self, window_key: K) -> Result<CloseOutcome, WindowError> {
-        let Some((handle_id, surface_id)) = self
-            .windows
-            .get(&window_key)
-            .map(|w| (w.handle_id, w.surface_id))
-        else {
-            return Ok(CloseOutcome {
-                vetoed: false,
-                closed_handles: Vec::new(),
-                should_exit_loop: self.windows.is_empty(),
-            });
-        };
-        if let Some(modal_child) = self.window_manager.active_modal_blocker(handle_id) {
-            return Err(WindowError::BlockedByModalChild {
-                target: handle_id,
-                modal_child,
-            });
-        }
-        self.window_manager.request_close(handle_id)?;
-        let app_intercepted = self.flush_window_lifecycle_events();
-        if app_intercepted || self.host_services.has_pending_close_response(handle_id) {
-            return Ok(CloseOutcome {
-                vetoed: true,
-                closed_handles: Vec::new(),
-                should_exit_loop: false,
-            });
-        }
-        let allow = match self.close_veto_handler.as_mut() {
-            Some(cb) => cb(handle_id, surface_id),
-            None => true,
-        };
-        self.finish_close_response(handle_id, allow)
-    }
-
-    pub fn close_window(&mut self, handle_id: WindowHandleId) -> Result<CloseOutcome, WindowError> {
-        if let Some(modal_child) = self.window_manager.active_modal_blocker(handle_id) {
-            return Err(WindowError::BlockedByModalChild {
-                target: handle_id,
-                modal_child,
-            });
-        }
-        let closed_handles = self.window_manager.close_window(handle_id)?;
-        let outcome = self.finalize_closed(closed_handles);
-        let _ = self.flush_window_lifecycle_events();
-        Ok(outcome)
-    }
-
-    pub fn respond_close_request(
-        &mut self,
-        handle_id: WindowHandleId,
-        allow: bool,
-    ) -> Result<CloseOutcome, WindowError> {
-        self.host_services.take_pending_close_response(handle_id);
-        if allow && let Some(modal_child) = self.window_manager.active_modal_blocker(handle_id) {
-            let _ = self.window_manager.respond_close_request(handle_id, false);
-            return Err(WindowError::BlockedByModalChild {
-                target: handle_id,
-                modal_child,
-            });
-        }
-        self.finish_close_response(handle_id, allow)
-    }
-
-    pub fn apply_window_command(
-        &mut self,
-        cmd: WindowCommand,
-        mut key_alloc: impl FnMut(SurfaceId) -> K,
-    ) -> Result<Option<WindowHandleId>, WindowError> {
-        match cmd {
-            WindowCommand::OpenWindow { surface_id, presentation } => {
-                let desc = presentation
-                    .descriptor()
-                    .ok_or_else(|| WindowError::InvalidDescriptor("Embedded presentation".into()))?
-                    .clone();
-                let app = match self.secondary_app_factory.as_mut() {
-                    Some(factory) => factory(surface_id, &desc)
-                        .map_err(|e| WindowError::InvalidDescriptor(e.to_string()))?,
-                    None => {
-                        return Err(WindowError::InvalidDescriptor("no secondary_app_factory".into()));
-                    }
-                };
-                let vp = Viewport {
-                    width: desc.bounds.width,
-                    height: desc.bounds.height,
-                    scale_factor: 1.0,
-                };
-                let session = DesktopSession::new(app, surface_id, vp, ColorRgba::BLACK, false);
-                let handle = self
-                    .open_window(key_alloc(surface_id), surface_id, presentation, session)
-                    .map_err(|e| WindowError::InvalidDescriptor(e.to_string()))?;
-                Ok(Some(handle))
-            }
-            WindowCommand::CloseWindow { handle } => {
-                self.close_window(handle)?;
-                Ok(None)
-            }
-            WindowCommand::RespondCloseRequest { handle, allow } => {
-                self.respond_close_request(handle, allow)?;
-                Ok(None)
-            }
-            other => {
-                let res = self.window_manager.apply_command(other)?;
-                let _ = self.flush_window_lifecycle_events();
-                Ok(res)
-            }
-        }
-    }
-
-    pub fn drain_window_commands(
-        &mut self,
-        mut key_alloc: impl FnMut(SurfaceId) -> K,
-    ) -> Vec<Result<Option<WindowHandleId>, WindowError>> {
-        self.host_services
-            .drain_queued_window_commands()
-            .into_iter()
-            .map(|cmd| self.apply_window_command(cmd, &mut key_alloc))
-            .collect()
-    }
-
-    pub fn simulate_theme_change(&mut self, theme: WinitTheme, scale_factor: f32) -> bool {
-        let snap = self.host_services.update_theme_from_winit(theme, scale_factor);
-        self.broadcast_host_event(&SkiaHostEvent::ThemeChanged(snap))
-    }
-
-    pub fn simulate_locale_change(&mut self, locale: LocaleSnapshot) -> bool {
-        let updated = self.host_services.update_locale(locale);
-        self.broadcast_host_event(&SkiaHostEvent::LocaleChanged(updated))
-    }
-
-    pub fn flush_window_lifecycle_events(&mut self) -> bool {
-        let events = self.window_manager.drain_events();
-        if events.is_empty() {
-            return false;
-        }
-        self.broadcast_host_event(&SkiaHostEvent::WindowLifecycle(events))
-    }
-
-    fn broadcast_host_event(&mut self, event: &SkiaHostEvent) -> bool {
-        let mut any_handled = false;
-        for win in self.windows.values_mut() {
-            if win.session.dispatch_host_event(event) {
-                any_handled = true;
-                let _ = win.session.render_and_rasterize();
-            }
-        }
-        any_handled
-    }
-
-    fn finish_close_response(
-        &mut self,
-        handle_id: WindowHandleId,
-        allow: bool,
-    ) -> Result<CloseOutcome, WindowError> {
-        let closed_handles = self.window_manager.respond_close_request(handle_id, allow)?;
-        if !allow {
-            let _ = self.flush_window_lifecycle_events();
-            return Ok(CloseOutcome {
-                vetoed: true,
-                closed_handles,
-                should_exit_loop: false,
-            });
-        }
-        let outcome = self.finalize_closed(closed_handles);
-        let _ = self.flush_window_lifecycle_events();
-        Ok(outcome)
-    }
-
-    fn finalize_closed(&mut self, closed_handles: Vec<WindowHandleId>) -> CloseOutcome {
-        let primary_closed = self.primary_handle.is_some_and(|p| closed_handles.contains(&p));
-        self.remove_closed_handles(&closed_handles);
-        if primary_closed {
-            self.primary_handle = None;
-        }
-        let should_exit_loop =
-            self.windows.is_empty() || (primary_closed && self.exit_on_primary_close);
-        CloseOutcome {
-            vetoed: false,
-            closed_handles,
-            should_exit_loop,
-        }
-    }
-
-    fn remove_closed_handles(&mut self, closed_handles: &[WindowHandleId]) {
-        let keys: Vec<(K, SurfaceId)> = self
-            .windows
-            .iter()
-            .filter(|(_, w)| closed_handles.contains(&w.handle_id))
-            .map(|(&k, w)| (k, w.surface_id))
-            .collect();
-        for (k, sid) in keys {
-            self.windows.remove(&k);
-            self.surface_to_window.remove(&sid);
-        }
-    }
-
-    pub fn window(&self, key: K) -> Option<&HeadlessSurfaceWindow<A>> { self.windows.get(&key) }
-    pub fn window_by_surface(&self, sid: SurfaceId) -> Option<&HeadlessSurfaceWindow<A>> {
-        self.surface_to_window.get(&sid).and_then(|k| self.windows.get(k))
-    }
-    pub fn window_count(&self) -> usize { self.windows.len() }
-    pub fn window_manager(&self) -> &WindowManager { &self.window_manager }
+    };
+    create_softbuffer_presenter(window, fallback_reason)
 }

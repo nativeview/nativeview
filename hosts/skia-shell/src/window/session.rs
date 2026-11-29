@@ -8,10 +8,9 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use nve_abi::{ColorRgba, EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs, ROOT_NODE_ID};
 use nve_backend_skia::gpu::{
     FrameTelemetry, GpuBackendKind, GpuFramePresenter, GpuSurfaceError, GpuSwapchain,
+    MemoryPressureLevel,
 };
-use nve_backend_skia::raster::{draw_hud_banner, PixelBuffer};
-#[cfg(feature = "skia")]
-use nve_backend_skia::gpu::GpuSurfaceConfig;
+use nve_backend_skia::raster::PixelBuffer;
 #[cfg(feature = "skia")]
 use nve_backend_skia::{GpuSurface, GpuSurfaceBackend};
 use nve_backend_skia::{CursorKind, SkiaBackend};
@@ -28,13 +27,25 @@ use nve_motion_skia::MotionDriver;
 use nve_svg_skia::SvgSkiaSystem;
 
 use super::clipboard::{default_clipboard, ClipboardProvider};
-#[cfg(test)]
-use super::write_pixel_buffer_ppm;
-use super::{write_pixel_buffer_screenshot, DesktopApp, DesktopHostError, LayoutEngineChoice};
+pub(crate) use super::session_raster::prewarm_frame0_into_replica;
+use super::{DesktopApp, DesktopHostError, LayoutEngineChoice};
 use crate::host_services::SkiaHostEvent;
 
 /// Shell Skia backend parameterized over a pluggable [`DynLayoutEngine`] (Taffy default or Yoga opt-in).
 pub type ShellSkiaBackend = SkiaBackend<DynLayoutEngine>;
+
+/// Controls whether [`DesktopSession`] maintains an offscreen `GpuSurface` + CPU `PixelBuffer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OffscreenMode {
+    /// Headless / test default: allocate `PixelBuffer` and `GpuSurface` lazily on first rasterize.
+    Lazy,
+    /// Attached to a live hardware GPU swapchain: zero offscreen `DirectContext` and zero
+    /// `PixelBuffer` memory (`write_screenshot` rasterizes on demand into a temporary CPU surface).
+    HardwareWindow,
+    /// Attached to CPU `Softbuffer` (initial fallback or post-GPU-loss degradation): strictly use
+    /// `GpuSurface::new_cpu` and never touch the hardware GPU.
+    CpuOnly,
+}
 
 #[inline]
 pub(super) fn now_us() -> u64 {
@@ -60,27 +71,6 @@ pub fn new_shell_skia_replica_with_layout(
     StoreWireReplica::new(backend, core_realization_order())
 }
 
-/// Pre-warms a cold [`StoreWireReplica<ShellSkiaBackend>`] and [`PixelBuffer`] from a Frame-0
-/// `frame0.nve2` file on disk, running live `layout_choice` layout against `viewport`.
-pub(crate) fn prewarm_frame0_into_replica(
-    path: &Path,
-    expected: Frame0Meta,
-    surface_id: SurfaceId,
-    viewport: Viewport,
-    clear_color: ColorRgba,
-    layout_choice: LayoutEngineChoice,
-) -> Result<(StoreWireReplica<ShellSkiaBackend>, PixelBuffer, Frame0Footer), DesktopHostError> {
-    let layout = layout_choice.build_layout_engine()?;
-    let mut replica = new_shell_skia_replica_with_layout(surface_id, viewport, layout);
-    let (footer, _) = Frame0File::boot_into_replica(path, expected, &mut replica)?;
-    let phys_w = ((viewport.width * viewport.scale_factor).round() as u32).max(1);
-    let phys_h = ((viewport.height * viewport.scale_factor).round() as u32).max(1);
-    let mut pixel_buffer = PixelBuffer::new(phys_w, phys_h);
-    let (store, backend) = replica.store_and_backend_mut();
-    backend.rasterize_with_store(store, &mut pixel_buffer, clear_color);
-    Ok((replica, pixel_buffer, footer))
-}
-
 /// Window-independent controller driving rendering, hit-test -> event dispatch, 2-tier hot
 /// reload, and Frame-0 `frame0.nve2` persistence for any [`DesktopApp`].
 pub struct DesktopSession<A: DesktopApp> {
@@ -90,8 +80,10 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) surface_id: SurfaceId,
     next_frame_id: FrameId,
     pub(super) viewport: Viewport,
+    pub(super) physical_size: (u32, u32),
+    pub(super) offscreen_mode: OffscreenMode,
     pub(super) pixel_buffer: PixelBuffer,
-    clear_color: ColorRgba,
+    pub(super) clear_color: ColorRgba,
     pub(super) cursor_logical: (f32, f32),
     pub(super) pointer_buttons: u16,
     pub(super) modifiers: winit::keyboard::ModifiersState,
@@ -104,18 +96,18 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) last_click_count: u8,
     pub(super) clipboard: Box<dyn ClipboardProvider>,
     pub(super) status_banner: Option<String>,
-    show_hud: bool,
+    pub(super) show_hud: bool,
     pub(super) last_frame_bytes: Vec<u8>,
-    frame_counter: FrameId,
+    pub(super) frame_counter: FrameId,
     pub(super) store_generation: u32,
     pub(super) a11y_synced_wire_frame: u64,
     pub(super) a11y_dirty_nodes: Vec<NodeId>,
     pub(super) a11y_needs_full_sync: bool,
-    last_telemetry: Option<FrameTelemetry>,
+    pub(super) last_telemetry: Option<FrameTelemetry>,
     /// Wall-clock instant of the previous animation tick (`None` while idle).
     pub(super) last_animation_tick: Option<Instant>,
     #[cfg(feature = "skia")]
-    gpu_surface: Option<GpuSurface>,
+    pub(super) gpu_surface: Option<GpuSurface>,
 }
 
 impl<A: DesktopApp> DesktopSession<A> {
@@ -148,12 +140,10 @@ impl<A: DesktopApp> DesktopSession<A> {
     ) -> Result<Self, DesktopHostError> {
         let layout = layout_choice.build_layout_engine()?;
         let replica = new_shell_skia_replica_with_layout(surface_id, viewport, layout);
-        let phys_w = ((viewport.width * viewport.scale_factor).round() as u32).max(1);
-        let phys_h = ((viewport.height * viewport.scale_factor).round() as u32).max(1);
         Ok(Self::from_parts(
             app,
             replica,
-            PixelBuffer::new(phys_w, phys_h),
+            PixelBuffer::new(0, 0),
             Vec::new(),
             surface_id,
             viewport,
@@ -179,14 +169,14 @@ impl<A: DesktopApp> DesktopSession<A> {
         clear_color: ColorRgba,
         show_hud: bool,
     ) -> Self {
-        #[cfg(feature = "skia")]
-        let gpu_surface = GpuSurface::new(GpuSurfaceConfig {
-            width: pixel_buffer.width(),
-            height: pixel_buffer.height(),
-            scale_factor: viewport.scale_factor,
-            ..Default::default()
-        })
-        .ok();
+        let physical_size = if pixel_buffer.width() > 0 && pixel_buffer.height() > 0 {
+            (pixel_buffer.width(), pixel_buffer.height())
+        } else {
+            (
+                ((viewport.width * viewport.scale_factor).round() as u32).max(1),
+                ((viewport.height * viewport.scale_factor).round() as u32).max(1),
+            )
+        };
         Self {
             app,
             replica,
@@ -194,6 +184,8 @@ impl<A: DesktopApp> DesktopSession<A> {
             surface_id,
             next_frame_id: FrameId(1),
             viewport,
+            physical_size,
+            offscreen_mode: OffscreenMode::Lazy,
             pixel_buffer,
             clear_color,
             cursor_logical: (0.0, 0.0),
@@ -218,8 +210,71 @@ impl<A: DesktopApp> DesktopSession<A> {
             last_telemetry: None,
             last_animation_tick: None,
             #[cfg(feature = "skia")]
-            gpu_surface,
+            gpu_surface: None,
         }
+    }
+
+    /// Physical surface dimensions tracked independently of `pixel_buffer` so hardware windows
+    /// never allocate an unused CPU framebuffer.
+    #[inline]
+    pub fn physical_size(&self) -> (u32, u32) {
+        self.physical_size
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub fn offscreen_mode(&self) -> OffscreenMode {
+        self.offscreen_mode
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub fn has_offscreen_gpu_surface(&self) -> bool {
+        #[cfg(feature = "skia")]
+        {
+            self.gpu_surface.is_some()
+        }
+        #[cfg(not(feature = "skia"))]
+        {
+            false
+        }
+    }
+
+    /// Updates offscreen rasterization policy: `HardwareWindow` drops any offscreen `GpuSurface`
+    /// and releases `pixel_buffer`; `CpuOnly` discards any hardware offscreen surface so later
+    /// rasterization allocates strictly `GpuSurface::new_cpu`.
+    pub fn set_offscreen_mode(&mut self, mode: OffscreenMode) {
+        self.offscreen_mode = mode;
+        match mode {
+            OffscreenMode::HardwareWindow => {
+                #[cfg(feature = "skia")]
+                {
+                    self.gpu_surface = None;
+                }
+                self.pixel_buffer = PixelBuffer::new(0, 0);
+            }
+            OffscreenMode::CpuOnly => {
+                #[cfg(feature = "skia")]
+                if self
+                    .gpu_surface
+                    .as_ref()
+                    .is_some_and(|s| s.kind().is_hardware())
+                {
+                    self.gpu_surface = None;
+                }
+            }
+            OffscreenMode::Lazy => {}
+        }
+    }
+
+    /// Trims any lazily allocated offscreen Skia surface caches on OS memory pressure.
+    pub fn trim_memory(&mut self, level: MemoryPressureLevel) {
+        #[cfg(feature = "skia")]
+        if let Some(surface) = self.gpu_surface.as_mut() {
+            surface.trim_gpu_memory(level);
+        }
+        #[cfg(not(feature = "skia"))]
+        let _ = level;
     }
 
     #[inline]
@@ -366,19 +421,6 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.app.host_owner_tag()
     }
 
-    /// Writes the current rasterized [`PixelBuffer`] to a binary `P6` PPM file.
-    #[cfg(test)]
-    pub fn write_screenshot_ppm(&self, path: &Path) -> Result<(), DesktopHostError> {
-        write_pixel_buffer_ppm(&self.pixel_buffer, path)?;
-        Ok(())
-    }
-
-    /// Writes the current rasterized [`PixelBuffer`] as PNG (for `.png` paths) or `P6` PPM.
-    pub fn write_screenshot(&self, path: &Path) -> Result<(), DesktopHostError> {
-        write_pixel_buffer_screenshot(&self.pixel_buffer, path)?;
-        Ok(())
-    }
-
     /// Dispatches the current logical viewport dimensions to the mounted app as a `Layout` event
     /// so responsive layouts (e.g. mobile portrait vs. desktop) react immediately.
     pub fn notify_viewport_resize(&mut self) -> bool {
@@ -433,6 +475,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         } else {
             1.0
         };
+        self.physical_size = (pw, ph);
         self.viewport = Viewport {
             width: pw as f32 / scale,
             height: ph as f32 / scale,
@@ -441,7 +484,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.replica
             .backend_mut()
             .set_viewport(self.surface_id, self.viewport);
-        self.pixel_buffer.resize(pw, ph);
+        if self.offscreen_mode != OffscreenMode::HardwareWindow {
+            self.pixel_buffer.resize(pw, ph);
+        }
 
         let app_handled_resize = self.notify_viewport_resize();
         self.a11y_needs_full_sync = true;
@@ -455,9 +500,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         Ok(())
     }
 
-
-    /// Renders a frame (or drains ordered queued remote frames) into `SkiaBackend` and rasterizes.
-    pub fn render_and_rasterize(&mut self) -> Result<&PixelBuffer, DesktopHostError> {
+    /// Ingests the next app or queued remote frame into `SkiaBackend` without allocating or
+    /// rasterizing an offscreen CPU/GPU `PixelBuffer`.
+    pub fn ingest_frame(&mut self) -> Result<(), DesktopHostError> {
         let mut saw_queued = false;
         while let Some((is_keyframe, bytes)) = self.app.take_queued_wire_frame() {
             saw_queued = true;
@@ -500,59 +545,13 @@ impl<A: DesktopApp> DesktopSession<A> {
                 self.last_frame_bytes.extend_from_slice(bytes);
             }
         }
-        self.rasterize_current();
-        Ok(&self.pixel_buffer)
+        Ok(())
     }
 
-    pub(super) fn rasterize_current(&mut self) {
-        let t0 = Instant::now();
-        self.prepare_inspector_overlays();
-        #[cfg(feature = "skia")]
-        let (painted_via_skia, active_kind, fallback_reason) =
-            if let Some(surface) = self.gpu_surface.as_mut() {
-                let pw = self.pixel_buffer.width();
-                let ph = self.pixel_buffer.height();
-                let ghost = self.drag.ghost_overlay();
-                let (store, backend) = self.replica.store_and_backend_mut();
-                let (scene, inspector, registry, events) = backend.scene_and_inspector_parts_mut();
-                let overlays = nve_backend_skia::FrameDebugOverlays::inspector(inspector).with_drag_ghost(ghost);
-                let ok = surface.resize(pw, ph).is_ok()
-                    && surface.render_scene_cached_with_overlays(
-                        scene, self.viewport.scale_factor, self.clear_color, overlays,
-                        Some((store, registry, events)),
-                    ).is_ok()
-                    && surface.copy_to_pixel_buffer(&mut self.pixel_buffer).is_ok();
-                (ok, surface.kind(), surface.fallback_reason().map(str::to_owned))
-            } else {
-                (false, GpuBackendKind::Softbuffer, None)
-            };
-        #[cfg(not(feature = "skia"))]
-        let (painted_via_skia, active_kind, fallback_reason): (bool, GpuBackendKind, Option<String>) =
-            (false, GpuBackendKind::Softbuffer, None);
-
-        if !painted_via_skia {
-            let (store, backend) = self.replica.store_and_backend_mut();
-            backend.rasterize_with_store(store, &mut self.pixel_buffer, self.clear_color);
-            self.draw_software_inspector_overlays();
-        }
-        if self.show_hud && let Some(banner) = &self.status_banner {
-            draw_hud_banner(&mut self.pixel_buffer, self.viewport.scale_factor, banner);
-        }
-        let elapsed_us = t0.elapsed().as_micros() as u64;
-        self.frame_counter = self.frame_counter.next();
-        self.last_telemetry = Some(FrameTelemetry {
-            backend: if painted_via_skia { active_kind } else { GpuBackendKind::Softbuffer },
-            frame_index: self.frame_counter.raw(),
-            width: self.pixel_buffer.width(),
-            height: self.pixel_buffer.height(),
-            scale_factor: self.viewport.scale_factor,
-            acquire_us: 0,
-            record_us: elapsed_us,
-            submit_us: 0,
-            present_us: 0,
-            total_us: elapsed_us,
-            swapchain_recreations: 0,
-            fallback_reason,
-        });
+    /// Renders a frame (or drains ordered queued remote frames) into `SkiaBackend` and rasterizes.
+    pub fn render_and_rasterize(&mut self) -> Result<&PixelBuffer, DesktopHostError> {
+        self.ingest_frame()?;
+        self.rasterize_current();
+        Ok(&self.pixel_buffer)
     }
 }

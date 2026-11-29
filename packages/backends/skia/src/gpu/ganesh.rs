@@ -17,8 +17,8 @@ use super::skia_renderer::{
     read_surface_to_pixel_buffer, to_skia_color, RendererCacheStats, SkiaCanvasRenderer,
 };
 use super::{
-    FrameLifecycleState, FrameTelemetry, GpuBackendKind, GpuFramePresenter, GpuSurfaceError,
-    SkiaPluginContext, SwapchainExtent,
+    FrameLifecycleState, FrameTelemetry, GpuBackendKind, GpuContextLossReason, GpuFramePresenter,
+    GpuSurfaceError, MemoryPressureLevel, SkiaPluginContext, SwapchainExtent,
 };
 use crate::raster::PixelBuffer;
 use crate::retained::CompositorScene;
@@ -75,6 +75,28 @@ pub trait NativeSwapchain {
 
     /// Releases any per-frame acquired drawable/surface after an error or explicit abort.
     fn abort_native_frame(&mut self);
+
+    /// Returns `true` when the underlying native GPU device, surface, or `DirectContext` is lost.
+    fn is_context_lost(&mut self) -> bool {
+        false
+    }
+
+    /// Constructs a structured [`GpuSurfaceError::ContextLost`] describing the active loss state.
+    fn context_lost_error(&self) -> GpuSurfaceError {
+        GpuSurfaceError::context_lost(
+            Self::KIND,
+            GpuContextLossReason::ContextAbandoned,
+            0,
+            "GPU context previously lost or abandoned",
+        )
+    }
+
+    /// Marks the swapchain lost, drops native/Skia render-target surfaces, and abandons the
+    /// `DirectContext` so teardown never waits on a lost GPU device.
+    fn mark_context_lost(&mut self, _reason: GpuContextLossReason) {}
+
+    /// Trims Skia `DirectContext` GPU memory according to `level`.
+    fn trim_gpu_memory(&mut self, _level: MemoryPressureLevel) {}
 }
 
 /// Allocates a budgeted GPU-resident offscreen Skia `Surface` for any Ganesh backend.
@@ -149,7 +171,7 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
         self.inner.is_window_attached()
     }
 
-    #[cfg(all(test, feature = "skia-vulkan"))]
+    #[cfg(test)]
     pub(crate) fn inner_mut(&mut self) -> &mut S {
         &mut self.inner
     }
@@ -166,6 +188,30 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
         self.renderer.evict_gpu_caches();
     }
 
+    /// Returns `true` when the underlying native GPU swapchain or `DirectContext` is lost.
+    pub fn is_context_lost(&mut self) -> bool {
+        self.inner.is_context_lost()
+    }
+
+    /// Enforces `[INV:gpu-context-loss-drop-order]`: drops all GPU-backed renderer textures first,
+    /// aborts any active per-frame surface/drawable, and marks the native swapchain lost/abandoned.
+    pub fn evict_and_abandon_for_loss(&mut self, reason: GpuContextLossReason) {
+        self.renderer.evict_gpu_caches();
+        self.abort_frame();
+        self.inner.mark_context_lost(reason);
+    }
+
+    /// Trims GPU-backed caches and `DirectContext` scratch resources for `level`.
+    pub fn trim_gpu_memory(&mut self, level: MemoryPressureLevel) {
+        if matches!(
+            level,
+            MemoryPressureLevel::Background | MemoryPressureLevel::Critical
+        ) {
+            self.renderer.evict_gpu_caches();
+        }
+        self.inner.trim_gpu_memory(level);
+    }
+
     /// Renders `display_list` using this presenter's owned GPU-cached [`SkiaCanvasRenderer`] and
     /// `DirectContext` (uploading images and plugins to VRAM once and reusing across warm frames).
     pub fn render_cached_with_plugins(
@@ -175,6 +221,9 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
         clear_color: ColorRgba,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError> {
+        if self.inner.is_context_lost() {
+            return Err(self.inner.context_lost_error());
+        }
         if let Some((surface, direct_context)) = self.inner.offscreen_surface_and_context_mut() {
             let canvas = surface.canvas();
             canvas.clear(to_skia_color(clear_color));
@@ -185,9 +234,13 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
                 plugins,
                 Some(direct_context),
             );
-            direct_context
-                .flush_and_submit_surface(surface, SyncCpu::Yes)
-                .map_err(|e| GpuSurfaceError::FlushFailed(e.to_string()))?;
+            if let Err(e) = direct_context.flush_and_submit_surface(surface, SyncCpu::Yes) {
+                if direct_context.abandoned() {
+                    self.evict_and_abandon_for_loss(GpuContextLossReason::ContextAbandoned);
+                    return Err(self.inner.context_lost_error());
+                }
+                return Err(GpuSurfaceError::FlushFailed(e.to_string()));
+            }
             Ok(())
         } else {
             self.execute_frame_with_plugins(display_list, scale_factor, clear_color, None, plugins)
@@ -221,6 +274,9 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
         overlays: crate::inspector::FrameDebugOverlays<'_>,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError> {
+        if self.inner.is_context_lost() {
+            return Err(self.inner.context_lost_error());
+        }
         if let Some((surface, direct_context)) = self.inner.offscreen_surface_and_context_mut() {
             let canvas = surface.canvas();
             canvas.clear(to_skia_color(clear_color));
@@ -242,9 +298,13 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
             if let Some(banner) = overlays.hud_banner {
                 self.renderer.paint_hud_banner(canvas, scale_factor, banner);
             }
-            direct_context
-                .flush_and_submit_surface(surface, SyncCpu::Yes)
-                .map_err(|e| GpuSurfaceError::FlushFailed(e.to_string()))?;
+            if let Err(e) = direct_context.flush_and_submit_surface(surface, SyncCpu::Yes) {
+                if direct_context.abandoned() {
+                    self.evict_and_abandon_for_loss(GpuContextLossReason::ContextAbandoned);
+                    return Err(self.inner.context_lost_error());
+                }
+                return Err(GpuSurfaceError::FlushFailed(e.to_string()));
+            }
             Ok(())
         } else {
             self.execute_scene_with_debug_overlays(
@@ -260,10 +320,17 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
 
     /// Reads back pixels from an offscreen GPU render target into `target`.
     pub fn copy_to_pixel_buffer(&mut self, target: &mut PixelBuffer) -> Result<(), GpuSurfaceError> {
+        if self.inner.is_context_lost() {
+            return Err(self.inner.context_lost_error());
+        }
         if let Some((surface, direct_context)) = self.inner.offscreen_surface_and_context_mut() {
-            direct_context
-                .flush_and_submit_surface(surface, SyncCpu::Yes)
-                .map_err(|e| GpuSurfaceError::FlushFailed(e.to_string()))?;
+            if let Err(e) = direct_context.flush_and_submit_surface(surface, SyncCpu::Yes) {
+                if direct_context.abandoned() {
+                    self.evict_and_abandon_for_loss(GpuContextLossReason::ContextAbandoned);
+                    return Err(self.inner.context_lost_error());
+                }
+                return Err(GpuSurfaceError::FlushFailed(e.to_string()));
+            }
             read_surface_to_pixel_buffer(
                 surface,
                 self.extent.width,
@@ -310,6 +377,9 @@ impl<S: NativeSwapchain> GpuFramePresenter for GaneshPresenter<S> {
         height: u32,
         scale_factor: f32,
     ) -> Result<(), GpuSurfaceError> {
+        if self.inner.is_context_lost() {
+            return Err(self.inner.context_lost_error());
+        }
         if self.state != FrameLifecycleState::Idle {
             return Err(GpuSurfaceError::InvalidFrameState {
                 expected: FrameLifecycleState::Idle.as_str(),
@@ -333,6 +403,9 @@ impl<S: NativeSwapchain> GpuFramePresenter for GaneshPresenter<S> {
     }
 
     fn begin_frame(&mut self) -> Result<(), GpuSurfaceError> {
+        if self.inner.is_context_lost() {
+            return Err(self.inner.context_lost_error());
+        }
         if self.state != FrameLifecycleState::Idle {
             return Err(GpuSurfaceError::InvalidFrameState {
                 expected: FrameLifecycleState::Idle.as_str(),
@@ -495,5 +568,17 @@ impl<S: NativeSwapchain> GpuFramePresenter for GaneshPresenter<S> {
         self.inner.abort_native_frame();
         self.frame_start = None;
         self.state = FrameLifecycleState::Idle;
+    }
+
+    fn is_context_lost(&mut self) -> bool {
+        GaneshPresenter::is_context_lost(self)
+    }
+
+    fn evict_and_abandon_for_loss(&mut self, reason: GpuContextLossReason) {
+        GaneshPresenter::evict_and_abandon_for_loss(self, reason);
+    }
+
+    fn trim_gpu_memory(&mut self, level: MemoryPressureLevel) {
+        GaneshPresenter::trim_gpu_memory(self, level);
     }
 }

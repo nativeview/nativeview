@@ -14,8 +14,8 @@ use super::vulkan;
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use super::GpuFramePresenter;
 use super::{
-    CpuSkiaSurface, GpuBackendKind, GpuSurfaceBackend, GpuSurfaceConfig, GpuSurfaceError,
-    RendererCacheStats, SkiaPluginContext,
+    CpuSkiaSurface, GpuBackendKind, GpuContextLossReason, GpuSurfaceBackend, GpuSurfaceConfig,
+    GpuSurfaceError, MemoryPressureLevel, RendererCacheStats, SkiaPluginContext,
 };
 use crate::raster::PixelBuffer;
 use crate::retained::CompositorScene;
@@ -105,6 +105,49 @@ impl GpuSurface {
             #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
             Self::Direct3D12(sw) => sw.evict_gpu_caches(),
             Self::CpuRaster(cpu) => cpu.evict_gpu_caches(),
+        }
+    }
+
+    pub fn is_context_lost(&mut self) -> bool {
+        match self {
+            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+            Self::Metal(sw) => sw.is_context_lost(),
+            #[cfg(feature = "skia-vulkan")]
+            Self::Vulkan(sw) => sw.is_context_lost(),
+            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+            Self::Direct3D12(sw) => sw.is_context_lost(),
+            Self::CpuRaster(_) => false,
+        }
+    }
+
+    pub fn evict_and_abandon_for_loss(&mut self, reason: GpuContextLossReason) {
+        match self {
+            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+            Self::Metal(sw) => sw.evict_and_abandon_for_loss(reason),
+            #[cfg(feature = "skia-vulkan")]
+            Self::Vulkan(sw) => sw.evict_and_abandon_for_loss(reason),
+            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+            Self::Direct3D12(sw) => sw.evict_and_abandon_for_loss(reason),
+            Self::CpuRaster(cpu) => {
+                let _ = reason;
+                cpu.evict_gpu_caches();
+            }
+        }
+    }
+
+    pub fn trim_gpu_memory(&mut self, level: MemoryPressureLevel) {
+        match self {
+            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+            Self::Metal(sw) => sw.trim_gpu_memory(level),
+            #[cfg(feature = "skia-vulkan")]
+            Self::Vulkan(sw) => sw.trim_gpu_memory(level),
+            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+            Self::Direct3D12(sw) => sw.trim_gpu_memory(level),
+            Self::CpuRaster(cpu) => {
+                if level == MemoryPressureLevel::Critical {
+                    cpu.evict_gpu_caches();
+                }
+            }
         }
     }
 

@@ -84,8 +84,9 @@ pub use gpu::vulkan::VulkanSwapchainConfig;
 #[cfg(feature = "skia-vulkan")]
 pub use gpu::vulkan::VulkanSwapchain;
 pub use gpu::{
-    FrameLifecycleState, FrameTelemetry, GpuBackendKind, GpuFramePresenter, GpuSurfaceConfig,
-    GpuSurfaceError, GpuSwapchain, SoftwareFramePresenter, SwapchainExtent,
+    FrameLifecycleState, FrameTelemetry, GpuBackendKind, GpuContextLossReason, GpuFramePresenter,
+    GpuSurfaceConfig, GpuSurfaceError, GpuSwapchain, MemoryPressureLevel, SoftwareFramePresenter,
+    SwapchainExtent,
 };
 #[cfg(feature = "skia")]
 pub use gpu::{

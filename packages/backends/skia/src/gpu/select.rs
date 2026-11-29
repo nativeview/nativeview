@@ -15,8 +15,9 @@ use super::vulkan;
 #[cfg(feature = "skia")]
 use super::{CpuSkiaSurface, GpuSurfaceBackend, RendererCacheStats};
 use super::{
-    FrameLifecycleState, FrameTelemetry, GpuBackendKind, GpuFramePresenter, GpuSurfaceConfig,
-    GpuSurfaceError, SkiaPluginContext, SoftwareFramePresenter, SwapchainExtent,
+    FrameLifecycleState, FrameTelemetry, GpuBackendKind, GpuContextLossReason, GpuFramePresenter,
+    GpuSurfaceConfig, GpuSurfaceError, MemoryPressureLevel, SkiaPluginContext,
+    SoftwareFramePresenter, SwapchainExtent,
 };
 use crate::raster::PixelBuffer;
 use crate::retained::CompositorScene;
@@ -494,5 +495,17 @@ impl GpuFramePresenter for GpuSwapchain {
 
     fn abort_frame(&mut self) {
         dispatch_swapchain_mut!(self, inner => GpuFramePresenter::abort_frame(inner))
+    }
+
+    fn is_context_lost(&mut self) -> bool {
+        dispatch_swapchain_mut!(self, inner => GpuFramePresenter::is_context_lost(inner))
+    }
+
+    fn evict_and_abandon_for_loss(&mut self, reason: GpuContextLossReason) {
+        dispatch_swapchain_mut!(self, inner => GpuFramePresenter::evict_and_abandon_for_loss(inner, reason))
+    }
+
+    fn trim_gpu_memory(&mut self, level: MemoryPressureLevel) {
+        dispatch_swapchain_mut!(self, inner => GpuFramePresenter::trim_gpu_memory(inner, level))
     }
 }

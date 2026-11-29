@@ -20,6 +20,7 @@ pub mod cpu_surface;
 pub mod d3d12;
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub mod ganesh;
+pub mod memory_pressure;
 pub mod metal;
 #[cfg(feature = "skia")]
 pub(crate) mod paragraph_blob;
@@ -59,6 +60,7 @@ pub type SkiaPluginContext<'a> = (&'a NodeStore, &'a SkiaTableRegistry, &'a mut 
 
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub use ganesh::{GaneshPresenter, NativeSwapchain};
+pub use memory_pressure::{GpuContextLossReason, MemoryPressureLevel};
 pub use select::GpuSwapchain;
 pub use software_presenter::SoftwareFramePresenter;
 #[cfg(feature = "skia")]
@@ -294,6 +296,46 @@ pub enum GpuSurfaceError {
         expected: &'static str,
         actual: &'static str,
     },
+    /// Hardware GPU device, native surface, or Ganesh `DirectContext` was lost and must be
+    /// evicted, torn down, and recreated cleanly.
+    ContextLost {
+        backend: GpuBackendKind,
+        reason: GpuContextLossReason,
+        code: i32,
+        detail: String,
+    },
+}
+
+impl GpuSurfaceError {
+    /// Returns `true` when this error signals an unrecoverable GPU context or device loss.
+    #[inline]
+    pub const fn is_context_lost(&self) -> bool {
+        matches!(self, Self::ContextLost { .. })
+    }
+
+    /// Returns the structured [`GpuContextLossReason`] when `self` is [`Self::ContextLost`].
+    #[inline]
+    pub const fn context_loss_reason(&self) -> Option<GpuContextLossReason> {
+        match self {
+            Self::ContextLost { reason, .. } => Some(*reason),
+            _ => None,
+        }
+    }
+
+    /// Constructs a [`Self::ContextLost`] error with backend, reason, native error code, and detail.
+    pub fn context_lost(
+        backend: GpuBackendKind,
+        reason: GpuContextLossReason,
+        code: i32,
+        detail: impl Into<String>,
+    ) -> Self {
+        Self::ContextLost {
+            backend,
+            reason,
+            code,
+            detail: detail.into(),
+        }
+    }
 }
 
 impl fmt::Display for GpuSurfaceError {
@@ -333,6 +375,17 @@ impl fmt::Display for GpuSurfaceError {
                 write!(
                     f,
                     "invalid GPU frame lifecycle transition: expected `{expected}`, got `{actual}`"
+                )
+            }
+            Self::ContextLost {
+                backend,
+                reason,
+                code,
+                detail,
+            } => {
+                write!(
+                    f,
+                    "GPU context lost on `{backend}` ({reason}, code {code:#x}): {detail}"
                 )
             }
         }
@@ -410,6 +463,18 @@ pub trait GpuFramePresenter {
     fn present_frame(&mut self) -> Result<FrameTelemetry, GpuSurfaceError>;
 
     fn abort_frame(&mut self);
+
+    /// Returns `true` when the underlying GPU context, device, or surface is lost.
+    fn is_context_lost(&mut self) -> bool {
+        false
+    }
+
+    /// Evicts GPU-backed renderer caches strictly before marking the swapchain lost and abandoning
+    /// its `DirectContext` so subsequent drops never block on a dead GPU.
+    fn evict_and_abandon_for_loss(&mut self, _reason: GpuContextLossReason) {}
+
+    /// Releases deferred or all GPU-resident resources in response to OS memory pressure or occlusion.
+    fn trim_gpu_memory(&mut self, _level: MemoryPressureLevel) {}
 
     fn execute_frame(
         &mut self,
@@ -503,5 +568,7 @@ pub trait GpuFramePresenter {
     }
 }
 
+#[cfg(test)]
+mod context_loss_unit_tests;
 #[cfg(test)]
 mod tests;

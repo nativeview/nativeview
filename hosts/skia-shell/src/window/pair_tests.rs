@@ -354,6 +354,9 @@ fn paired_remote_app_e2e_quic_webtransport_wss_and_ws_rasterizes_and_mutates_pix
 
 #[test]
 fn paired_headless_screenshot_writes_png_and_rejects_bad_token() {
+    let _lock = super::host_services_tests::DIRECT_REGISTRY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let server = TestPairServer::start("skia-screenshot-token");
 
     let bad = PairReplicaClient::connect(

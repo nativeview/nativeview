@@ -107,6 +107,9 @@ fn make_session(surface_id: SurfaceId, w: f32, h: f32) -> DesktopSession<Surface
 
 #[test]
 fn multi_window_host_routes_events_independently_and_enforces_modal_blocking() {
+    let _lock = super::host_services_tests::DIRECT_REGISTRY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut host = HeadlessMultiWindowHost::<u64, SurfaceCounterApp>::new();
     let primary_h = host
         .open_window(
@@ -183,6 +186,9 @@ fn multi_window_host_routes_events_independently_and_enforces_modal_blocking() {
 
 #[test]
 fn close_veto_and_cascading_child_cleanup_and_exit_policy() {
+    let _lock = super::host_services_tests::DIRECT_REGISTRY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut host = HeadlessMultiWindowHost::<u64, SurfaceCounterApp>::new();
     host.set_exit_on_primary_close(false);
 
