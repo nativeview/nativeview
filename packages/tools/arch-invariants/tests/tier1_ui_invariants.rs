@@ -132,7 +132,8 @@ fn inv_tooltip_focusable_describedby() {
 }
 
 /// Enforces `[INV:controls-form-draft-safe]`: controls never write `FormController` fields
-/// directly, only through the draft-preserving `use_sync_form_field` / `FormHiddenField`.
+/// directly, only through `use_form_value` (prop is the source of truth; restored drafts are
+/// applied once through `on_change`).
 #[test]
 fn inv_controls_form_draft_safe() {
     let violations = core_controls_guard::check_controls_form_draft_safe(repo_index());

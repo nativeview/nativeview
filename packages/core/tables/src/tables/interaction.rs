@@ -48,6 +48,11 @@ pub struct Interaction {
     /// Requests initial keyboard focus when connected or entering an open modal dialog.
     #[effect(semantics, events)]
     pub autofocus: bool,
+    /// A primary press inside this node keeps focus where it is (HTML `mousedown`
+    /// `preventDefault`): listbox options and other popup items that must never steal focus
+    /// from their combobox / trigger.
+    #[effect(semantics, events)]
+    pub keep_focus_on_press: bool,
     /// Explicit pointer hit-test participation (`None` = inherit from ancestor, defaulting to `Auto`).
     #[effect(semantics, events)]
     pub pointer_events: Option<PointerEvents>,
@@ -56,9 +61,9 @@ pub struct Interaction {
 }
 
 const _: () = {
-    // `capture_mode` (1 bit), `autofocus` (1 bit), and `pointer_events` (2 bits) pack into the
-    // existing `semantics|events` word alongside `focusable` (1 bit) and `tab_index` (17 bits)
-    // — 0 extra words (5 words total).
+    // `capture_mode` (1 bit), `autofocus` (1 bit), `keep_focus_on_press` (1 bit), and
+    // `pointer_events` (2 bits) pack into the existing `semantics|events` word alongside
+    // `focusable` (1 bit) and `tab_index` (17 bits) — 0 extra words (5 words total).
     assert!(Interaction::DESC.defaults.len() == 5);
 };
 

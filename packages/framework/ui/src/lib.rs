@@ -50,10 +50,12 @@ pub use components::{
     KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets, ListOption, MenuItem, Modal, Popover,
     RadioGroup, RangeEndpoint, RangeSlider,
     Row, ScaledRow, SegmentKeyOutcome, Select, SelectAction, SelectState, Separator,
-    Sheet, SheetDetent, SheetSide, SheetSnapOutcome, Slider, SliderKeyStep, SliderMath, SplitBound,
+    Sheet, SheetDetent, SheetSide, SheetSnapOutcome, Slider, SliderKeyStep, SliderRange, SplitBound,
+    enabled_index_of, pick_range_thumb, SELECT_PAGE_STEP,
     SplitPane, SplitPaneState, Stack, Switch, TabList, TabPanel, TabTrigger, TabsRoot, TimeOfDay,
     ToastController, ToastItem, ToastLive, ToastOptions, ToastProvider, ToastQueue, ToastVariant,
-    ToastViewport, Tooltip, TooltipDelayAction, TooltipDelayState, TooltipTriggerContext,
+    ToastViewport, Tooltip, TooltipDelayAction, TooltipDelayState, TooltipTrigger,
+    TooltipTriggerContext,
     TooltipTriggerState, UiError, UiErrorReport, DEFAULT_OPEN_DELAY_MS, HOVER_GRACE_MS,
     WARM_GROUP_WINDOW_MS, use_tooltip_trigger,
 };
@@ -131,10 +133,10 @@ pub mod prelude {
         KeyboardInsets, ListOption, MenuItem, Modal, Popover, RadioGroup, RangeEndpoint,
         RangeSlider, Row, ScaledRow, SegmentKeyOutcome, Select, SelectAction,
         SelectState, Separator, Sheet, SheetDetent, SheetSide, SheetSnapOutcome, Slider,
-        SliderMath, SplitBound, SplitPane, SplitPaneState, Stack, Switch, TabList, TabPanel,
+        SliderRange, SplitBound, SplitPane, SplitPaneState, Stack, Switch, TabList, TabPanel,
         TabTrigger, TabsRoot, TimeOfDay, ToastController, ToastItem, ToastLive, ToastOptions,
         ToastProvider, ToastQueue, ToastVariant, ToastViewport, Tooltip, TooltipDelayAction,
-        TooltipDelayState, TooltipTriggerContext, TooltipTriggerState, UiError, UiErrorReport,
+        TooltipDelayState, TooltipTrigger, TooltipTriggerContext, TooltipTriggerState, UiError, UiErrorReport,
         use_tooltip_trigger,
     };
     pub use crate::typeahead::{TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS};

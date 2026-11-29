@@ -256,6 +256,7 @@ pub fn Combobox(
                     accessibility_role: "option",
                     aria_selected: "{aria_sel}",
                     disabled: opt_disabled,
+                    keep_focus_on_press: true,
                     nve_style: opt_style,
                     onpress: move |_| {
                         if !disabled && !opt_disabled {
@@ -283,7 +284,7 @@ pub fn Combobox(
 
     let aria_expanded = if is_open { "true" } else { "false" };
     let aria_multi = if multi { "true" } else { "false" };
-    let listbox_table = listbox_popover_table(input_id.clone(), is_open, Some(input_id.clone()));
+    let listbox_table = listbox_popover_table(input_id.clone(), is_open);
 
     rsx! {
         view {

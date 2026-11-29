@@ -4,8 +4,8 @@ use nve_backend_web::events::{
     should_intercept_anchor_click, WebEventState,
 };
 use nve_backend_web::key_events::{
-    is_escape_owning_widget, should_prevent_default_escape_for_popup,
-    should_prevent_default_widget_key, ArrowAxes, WebKeyDisposition,
+    should_prevent_default_escape, should_prevent_default_widget_key, ArrowAxes,
+    WebKeyDisposition,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::tables::{register_core_tables, ShortcutBindings, Shortcuts};
@@ -235,17 +235,18 @@ fn widget_prevent_default_guards_scroll_and_never_breaks_native_button_or_browse
         WebKeyDisposition::PassThrough
     );
 
-    // 8. Nested popup Escape layering prevents Chromium CloseWatcher from closing enclosing <dialog>.
-    assert!(should_prevent_default_escape_for_popup("Escape", none, true));
-    assert!(!should_prevent_default_escape_for_popup("Escape", none, false));
-    assert!(!should_prevent_default_escape_for_popup("Escape", cmd, true));
-    assert!(!should_prevent_default_escape_for_popup("Enter", none, true));
-    // Only widgets whose key policy consumes `Escape` own it; a Popover / DropdownMenu /
-    // DatePicker trigger (`role="button"`) leaves it to the native close request.
-    assert!(is_escape_owning_widget(Some("combobox"), false));
-    assert!(is_escape_owning_widget(None, true));
-    assert!(!is_escape_owning_widget(Some("button"), false));
-    assert!(!is_escape_owning_widget(None, false));
+    // 8. Escape preventDefault follows the app's close request: a consumed Escape (no close
+    // request: a nested popup closed) stops Chromium's CloseWatcher from closing an enclosing
+    // <dialog>; an unconsumed (close request), undispatched or IME-composing one keeps its
+    // native default.
+    let (consumed, unconsumed, undispatched) = (Some(false), Some(true), None);
+    assert!(should_prevent_default_escape("Escape", none, consumed));
+    assert!(should_prevent_default_escape("Esc", none, consumed));
+    assert!(!should_prevent_default_escape("Escape", none, unconsumed));
+    assert!(!should_prevent_default_escape("Escape", none, undispatched));
+    assert!(!should_prevent_default_escape("Escape", cmd, consumed));
+    assert!(!should_prevent_default_escape("Escape", EventFlags::COMPOSING, consumed));
+    assert!(!should_prevent_default_escape("Enter", none, consumed));
 }
 
 #[test]

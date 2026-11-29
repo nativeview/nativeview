@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Tier-1 Core Controls (Slice C) Round 1: Async Wake for Every App, Close-Request-Driven Web `Escape`, Shared Pointer Norms & APG `Select`
+
+- **Async wake for every app (root cause of the red Web E2E)**: the Web shell polled async Dioxus work only for `app-issues` / `app-studio` and hard-coded `KitchenSink => false`, and `NveAppAdapter` never polled `NveApp` tasks, so a tooltip timer firing off-dispatch never re-rendered (Kitchen Sink hover, Dynamic Type 300%, Forced Colors tooltip suites). `NveApp::poll_work`, one `nve_engine::AppWake` (detachable waker + `WakeBridge`) shared by `DioxusRuntimeApp` and `NveAppAdapter`, and the Web shell wake/pump ungated for every app; regression `nve-runtime/tests/nve_app_async_wake.rs` fails without the wake.
+- **`nve-timer`** (`packages/framework/timer`): one cancel-on-drop `sleep_ms` future (native timer thread, wasm `setTimeout`) used by `Tooltip` delays, `nve-query` retry backoff, `nve-http-web` and the issues client.
+- **Web `Escape` follows the app's close request**: the Web shell and docs site report `take_close_request()` after their synchronous dispatch (`WebBackend::report_close_request`); `keydown` prevents `Escape`'s default exactly when the app dispatched it and raised no close request (a handler consumed it; never while IME-composing). This replaces the DOM `is_escape_owning_widget` (`aria-expanded` + `role` / open-tooltip) heuristic, so the Web and the runtime read one consumed signal ([INV:close-request-single-path], [INV:web-prevent-default-guard]). The tooltip wrapper no longer carries `aria-expanded`.
+- **Pointer norms in the dispatch funnel**: `RuntimeInner::dispatch_app_events` annotates capture-owner norms before dispatch and close-request routing.
+- **Shared pointer norms**: `nve_engine::pointer_norm` (`pointer_norm_owner`, `annotate_pointer_norms`) + `EventBatchBuf::set_target_local_norm` annotate pointer events once in runtime dispatch and `skia-shell` input turns (scroll, transform, captured drags covered by `pointer_norm_tests.rs`, `pointer_norm_dispatch.rs`); Web keeps the DOM rect.
+- **`keep_focus_on_press`** engine primitive (`Interaction`, `nve_engine::press_focus_target`, Web `data-nve-keep-focus` `mousedown` `preventDefault`): listbox / combobox options never take focus.
+- **Controls**: `SliderRange` (format precision = quantize precision, 1/3 not finite), track-as-slider with visual thumb, `RangeSlider` nearest-thumb pick + top-end stacking + two form fields; APG `Select` (`SelectAction`, no wrap, Home/End open, Tab/Space/closed typeahead commit, display always from the prop, index DOM ids); `TooltipTrigger::{Control, Wrapper}`, delayed open/close via `nve-timer`, visible tooltip consumes `Escape`; form semantics (unchecked / empty omitted, mixed submits unchecked, restored drafts applied once through `on_change`, `HiddenInput` for sliders).
+- **Guards & E2E**: per-component `[INV:tooltip-focusable-describedby]` scan, `use_form_value` draft guard, allocation-free `Select` key map + form sync; `core_controls_e2e.mjs` adds tri-state Space, vertical + RTL sliders, stacked `RangeSlider`, `Select` trigger toggle and `Escape` inside a modal `Dialog`.
+
 ## MinGW Cross-Build Gate for the Windows Host, GTK Box-Shadow Pinned
 
 - **Windows host builds again with GCC `-Wall -Wextra -Werror`** (it only ever ran under MSVC in CI, so GCC-only breakage piled up unseen):

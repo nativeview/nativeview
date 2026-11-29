@@ -2346,6 +2346,19 @@ async function main() {
               hydrated: ctrl.is_hydrated(),
               restored: ctrl.restored_from_snapshot(),
               mismatches: Number(ctrl.hydration_mismatch_count()),
+              mismatchDetails: ctrl.hydration_mismatch_details(),
+              mismatchNodes: [...new Set(ctrl.hydration_mismatch_details().split(' ').filter(Boolean).map((m) => m.split(':')[0]))]
+                .map((id) => {
+                  const el = document.querySelector('#app [data-nve-id="' + id + '"]');
+                  if (!el) return id + ':gone';
+                  const path = [];
+                  for (let a = el; a && path.length < 6; a = a.parentElement) {
+                    const t = a.getAttribute('data-testid');
+                    if (t) path.push(t);
+                  }
+                  const kids = [...el.children].map((c) => c.getAttribute('data-testid') || c.tagName.toLowerCase());
+                  return id + ':' + path.join('<') + ' kids=' + kids.join(',') + ' text=' + (el.textContent || '').slice(0, 80);
+                }),
               replaced: Number(ctrl.hydration_replaced_count()),
               adopted: Number(ctrl.hydration_adopted_count()),
               rootIdentityPreserved: window.__nveColdSsgRootBefore === document.querySelector('#app [data-nve-id="1"]'),

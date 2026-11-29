@@ -14,8 +14,8 @@ use nve_dioxus::rsx;
 use nve_tables::tables::TextInput;
 use nve_tables::LayoutDirection;
 use nve_ui::{
-    Button, Checkbox, CheckboxState, Form, FormController, ListOption, RadioGroup, RangeSlider,
-    Slider, Theme, ThemeProvider,
+    encode_form_draft, Button, Checkbox, CheckboxState, Form, FormController, FormDraftStorage,
+    ListOption, MemoryFormDraftStorage, RadioGroup, RangeSlider, Slider, Theme, ThemeProvider,
 };
 
 fn text_input_rows_under(h: &UiHarness, root: NodeId) -> usize {
@@ -32,13 +32,18 @@ fn text_input_rows_under(h: &UiHarness, root: NodeId) -> usize {
 #[component]
 fn CheckboxFormApp() -> Element {
     let mut state = use_signal(|| CheckboxState::Indeterminate);
-    // Simulates a restored `<Form persist_key>` draft: "agree" already holds "true".
+    // A restored `<Form persist_key>` draft where "agree" was checked.
     let ctrl: Signal<FormController> = use_signal(|| {
-        let mut c = FormController::new();
-        c.register_text_field("agree", "true");
+        let mut storage = MemoryFormDraftStorage::new();
+        let fields = [("agree".to_owned(), "yes".to_owned())].into_iter().collect();
+        let bytes = encode_form_draft(&fields).expect("encode draft");
+        storage.save_draft("cb-form", &bytes).expect("save draft");
+        let mut c = FormController::with_persistence("cb-form", storage);
+        assert!(c.restore_draft());
         c
     });
     let draft = ctrl.read().text_value("agree");
+    let submitted = ctrl.read().field_values().get("agree").cloned().unwrap_or_else(|| "<omitted>".into());
     rsx! {
         ThemeProvider {
             theme: Theme::LIGHT,
@@ -48,43 +53,53 @@ fn CheckboxFormApp() -> Element {
                 Checkbox {
                     test_id: "cb",
                     name: "agree",
+                    value: "yes",
                     checked: state(),
                     label: "Agree",
                     on_change: move |v: bool| state.set(v.into()),
                 }
                 text { test_id: "draft", "{draft}" }
+                text { test_id: "submitted", "{submitted}" }
             }
         }
     }
 }
 
-/// `[INV:controls-form-draft-safe]`: mounting a named control never clobbers a restored draft;
-/// only a later prop change writes through.
+/// `[INV:controls-form-draft-safe]`: the prop is the single source of truth; a restored draft is
+/// applied once through `on_change` on mount, and a native unchecked checkbox is omitted from
+/// the submission while a checked one submits its `value`.
 #[test]
-fn checkbox_tri_state_toggles_and_never_clobbers_restored_draft() {
+fn checkbox_restores_draft_through_on_change_and_submits_natively() {
     let mut h = UiHarness::new(CheckboxFormApp);
+    h.render();
     let cb = h.find("cb");
     assert_eq!(h.raw_str(cb, "accessibilityRole"), Some("checkbox"));
-    assert_eq!(h.raw_str(cb, "ariaChecked"), Some("mixed"));
-    assert_eq!(h.text_of("draft"), "true", "mount must keep the restored draft");
-
-    // Indeterminate -> Checked (never Unchecked) on activation.
-    h.press("cb");
-    assert_eq!(h.raw_str(h.find("cb"), "ariaChecked"), Some("true"));
-    assert_eq!(h.text_of("draft"), "true");
+    assert_eq!(h.raw_str(cb, "ariaChecked"), Some("true"), "restored draft applied via on_change");
+    assert_eq!(h.text_of("draft"), "yes");
+    assert_eq!(h.text_of("submitted"), "yes");
 
     h.press("cb");
     assert_eq!(h.raw_str(h.find("cb"), "ariaChecked"), Some("false"));
-    assert_eq!(h.text_of("draft"), "false", "prop change writes through");
+    assert_eq!(h.text_of("draft"), "", "prop change writes through");
+    assert_eq!(h.text_of("submitted"), "<omitted>", "unchecked is omitted like HTML");
 
     h.keydown("cb", " ", false);
     assert_eq!(h.raw_str(h.find("cb"), "ariaChecked"), Some("true"));
-    assert_eq!(h.text_of("draft"), "true");
+    assert_eq!(h.text_of("submitted"), "yes");
+    // Remounting never re-applies the (already claimed) draft.
+    h.press("cb");
+    h.render();
+    assert_eq!(h.raw_str(h.find("cb"), "ariaChecked"), Some("false"));
 
-    // Non-activation keys and modified Space are ignored.
+    // Non-activation keys are ignored.
     h.keydown("cb", "Enter", false);
     h.keydown("cb", "a", false);
-    assert_eq!(h.raw_str(h.find("cb"), "ariaChecked"), Some("true"));
+    assert_eq!(h.raw_str(h.find("cb"), "ariaChecked"), Some("false"));
+}
+
+#[test]
+fn indeterminate_checkbox_activates_to_checked() {
+    assert_eq!(CheckboxState::Indeterminate.toggled(), CheckboxState::Checked);
 }
 
 #[test]
@@ -198,13 +213,15 @@ fn SliderApp() -> Element {
     }
 }
 
-/// `[INV:slider-no-text-input]`: a slider owns zero `TextInput` rows and AT numeric updates
+/// `[INV:slider-no-text-input]`: the focusable `role=slider` is the capturing track itself (as
+/// with a native range input), the slider owns zero `TextInput` rows and AT numeric updates
 /// arrive as a target-only `setnumericvalue` custom event.
 #[test]
 fn slider_keyboard_pointer_and_set_numeric_value_quantize_without_text_input() {
     let mut h = UiHarness::new(SliderApp);
-    let thumb = h.find("vol-thumb");
+    let thumb = h.find("vol-track");
     assert_eq!(h.raw_str(thumb, "accessibilityRole"), Some("slider"));
+    assert_eq!(h.raw_str(h.find("vol-thumb"), "accessibilityRole"), None, "thumb is visual only");
     assert_eq!(h.raw_str(thumb, "ariaValueMin"), Some("0"));
     assert_eq!(h.raw_str(thumb, "ariaValueMax"), Some("10"));
     assert_eq!(h.raw_str(thumb, "ariaValueNow"), Some("0"));
@@ -212,26 +229,26 @@ fn slider_keyboard_pointer_and_set_numeric_value_quantize_without_text_input() {
     assert_eq!(text_input_rows_under(&h, h.find("vol")), 0);
 
     // step=3 on 0..10: non-dividing max is reachable and steps back symmetrically.
-    h.keydown("vol-thumb", "ArrowRight", false);
+    h.keydown("vol-track", "ArrowRight", false);
     assert_eq!(h.text_of("vol-out"), "3");
-    h.keydown("vol-thumb", "End", false);
+    h.keydown("vol-track", "End", false);
     assert_eq!(h.text_of("vol-out"), "10");
-    h.keydown("vol-thumb", "ArrowLeft", false);
+    h.keydown("vol-track", "ArrowLeft", false);
     assert_eq!(h.text_of("vol-out"), "9");
-    h.keydown("vol-thumb", "PageDown", false);
+    h.keydown("vol-track", "PageDown", false);
     assert_eq!(h.text_of("vol-out"), "3");
-    h.keydown("vol-thumb", "Home", false);
+    h.keydown("vol-track", "Home", false);
     assert_eq!(h.text_of("vol-out"), "0");
-    h.keydown("vol-thumb", "PageUp", false);
+    h.keydown("vol-track", "PageUp", false);
     assert_eq!(h.text_of("vol-out"), "6");
-    assert_eq!(h.raw_str(h.find("vol-thumb"), "ariaValueNow"), Some("6"));
+    assert_eq!(h.raw_str(h.find("vol-track"), "ariaValueNow"), Some("6"));
 
     // AccessKit SetNumericValue quantizes and clamps; NaN payloads are dropped.
-    h.set_numeric_value("vol-thumb", 7.6);
+    h.set_numeric_value("vol-track", 7.6);
     assert_eq!(h.text_of("vol-out"), "9");
-    h.set_numeric_value("vol-thumb", -42.0);
+    h.set_numeric_value("vol-track", -42.0);
     assert_eq!(h.text_of("vol-out"), "0");
-    h.set_numeric_value("vol-thumb", f64::NAN);
+    h.set_numeric_value("vol-track", f64::NAN);
     assert_eq!(h.text_of("vol-out"), "0");
     assert_eq!(text_input_rows_under(&h, h.find("vol")), 0);
 
@@ -249,10 +266,10 @@ fn slider_keyboard_pointer_and_set_numeric_value_quantize_without_text_input() {
     assert_eq!(h.text_of("vol-out"), "0");
 
     // RTL mirrors horizontal arrows and pointer axis.
-    h.keydown("rtl-thumb", "ArrowRight", false);
+    h.keydown("rtl-track", "ArrowRight", false);
     assert_eq!(h.text_of("rtl-out"), "49");
-    h.keydown("rtl-thumb", "ArrowLeft", false);
-    h.keydown("rtl-thumb", "ArrowLeft", false);
+    h.keydown("rtl-track", "ArrowLeft", false);
+    h.keydown("rtl-track", "ArrowLeft", false);
     assert_eq!(h.text_of("rtl-out"), "51");
     h.pointer_event_norm("rtl-track", down, 0.0, 0.0, 0.25, 0.5, 1, true);
     assert_eq!(h.text_of("rtl-out"), "75");

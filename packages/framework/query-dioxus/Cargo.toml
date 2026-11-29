@@ -8,6 +8,7 @@ description = "Dioxus 0.7 reactive query/action hooks, dense recycled slot-signa
 [dependencies]
 nve-rpc = { workspace = true }
 nve-query = { workspace = true }
+nve-timer = { workspace = true }
 nve-dioxus = { workspace = true }
 nve-ui = { workspace = true }
 bytes = { workspace = true }

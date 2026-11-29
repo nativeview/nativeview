@@ -1,12 +1,12 @@
-//! Accessible [`Tooltip`] component with `accessibilityRole="tooltip"`, `aria-expanded`,
-//! `aria-describedby` delivered onto the real focusable control via [`TooltipTriggerContext`],
-//! live pointer hover (350ms delay, 0ms warm-group skip, 100ms hover-grace bridge over tooltip
-//! content), keyboard focus/blur, `Escape` dismissal without moving focus, and top-layer
-//! `popover="hint"` + `OverlayLayer::Tooltip` anchoring.
+//! Accessible [`Tooltip`] component with `accessibilityRole="tooltip"`, `aria-describedby`
+//! delivered onto the real focusable control via [`TooltipTriggerContext`], live pointer hover
+//! (350ms delay, 0ms warm-group skip, 100ms hover-grace bridge over tooltip content) timed by
+//! [`nve_timer`] on every target, keyboard focus/blur, `Escape` dismissal without moving focus,
+//! and top-layer `popover="hint"` + `OverlayLayer::Tooltip` anchoring.
 
-#[cfg(target_arch = "wasm32")]
-use dioxus_core::use_drop;
-use dioxus_core::{provide_context, try_consume_context, use_hook, Callback, EventHandler};
+use dioxus_core::{
+    provide_context, spawn, try_consume_context, use_drop, use_hook, Callback, EventHandler, Task,
+};
 use dioxus_core_macro::Props;
 use dioxus_signals::CopyValue;
 use nve_abi::ColorRgba;
@@ -14,7 +14,7 @@ use nve_dioxus::prelude::*;
 use nve_tables::tables::{OverlayLayer, PointerEvents};
 
 use crate::components::html_tables::OverlaySpec;
-use crate::components::interactive::use_instance_id;
+use crate::components::interactive::{monotonic_now_ms, use_instance_id};
 use crate::components::overlays::resolve_anchored_position;
 use crate::components::tooltip_state::{
     last_tooltip_close_ms, record_tooltip_close_ms, TooltipDelayAction, TooltipDelayState,
@@ -31,14 +31,14 @@ use crate::theme::{use_theme, Layer};
 /// focusable element (merging with any existing error/helper IDs) and notify focus/blur without
 /// creating nested double tab stops.
 ///
-/// When `disabled_trigger` is `true`, the outer `Tooltip` wrapper becomes the focusable trigger
+/// With [`TooltipTrigger::Wrapper`] the outer `Tooltip` wrapper is the focusable trigger
 /// (`tab_index: 0`, `aria-describedby`) and wrapped disabled controls apply `PointerEvents::None`
 /// so hover events reach the wrapper; standalone disabled controls preserve `PointerEvents::Auto`
 /// and `CursorKind::NotAllowed`.
 #[derive(Clone, Copy)]
 pub struct TooltipTriggerContext {
     pub described_by: Signal<Option<String>>,
-    pub disabled_trigger: Signal<bool>,
+    pub wrapper_trigger: Signal<bool>,
     pub on_focus: EventHandler<()>,
     pub on_blur: EventHandler<()>,
 }
@@ -74,7 +74,7 @@ pub fn merge_aria_describedby(
     tip_ctx: Option<TooltipTriggerContext>,
 ) -> Option<String> {
     let tip_id = tip_ctx.and_then(|ctx| {
-        if (ctx.disabled_trigger)() {
+        if (ctx.wrapper_trigger)() {
             None
         } else {
             (ctx.described_by)()
@@ -94,102 +94,51 @@ pub fn merge_aria_describedby(
     }
 }
 
-/// Applies `PointerEvents::None` ONLY when `disabled` is `true` inside a `<Tooltip disabled_trigger: true>`,
-/// preserving `PointerEvents::Auto` + `CursorKind::NotAllowed` on standalone disabled controls.
+/// Applies `PointerEvents::None` ONLY when `disabled` is `true` inside a
+/// `<Tooltip trigger: TooltipTrigger::Wrapper>`, preserving `PointerEvents::Auto` +
+/// `CursorKind::NotAllowed` on standalone disabled controls.
 #[inline]
 pub fn apply_tooltip_disabled_pointer_events(
     style: TypedStyle,
     disabled: bool,
     tip_ctx: Option<TooltipTriggerContext>,
 ) -> TypedStyle {
-    if disabled && tip_ctx.is_some_and(|ctx| (ctx.disabled_trigger)()) {
+    if disabled && tip_ctx.is_some_and(|ctx| (ctx.wrapper_trigger)()) {
         style.pointer_events(PointerEvents::None)
     } else {
         style
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-#[derive(Default)]
-struct WasmTooltipTimers {
-    open_timer: Option<(i32, wasm_bindgen::closure::Closure<dyn FnMut()>)>,
-    close_timer: Option<(i32, wasm_bindgen::closure::Closure<dyn FnMut()>)>,
+/// Which element of a [`Tooltip`] is its keyboard-focusable trigger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TooltipTrigger {
+    /// The wrapped enabled control (`Button`, `Input`, `Slider`, …) is the trigger: it carries
+    /// `aria-describedby` and reports focus through [`TooltipTriggerContext`], so the wrapper
+    /// adds no second tab stop.
+    #[default]
+    Control,
+    /// The wrapper is the trigger (`tab_index: 0`, `aria-describedby`): required for static,
+    /// non-focusable content and for disabled controls, which cannot take focus themselves.
+    Wrapper,
 }
 
-#[cfg(target_arch = "wasm32")]
-impl WasmTooltipTimers {
-    fn clear_all(&mut self) {
-        if let Some(win) = web_sys::window() {
-            if let Some((id, _)) = self.open_timer.take() {
-                win.clear_timeout_with_handle(id);
-            }
-            if let Some((id, _)) = self.close_timer.take() {
-                win.clear_timeout_with_handle(id);
-            }
-        } else {
-            self.open_timer = None;
-            self.close_timer = None;
-        }
-    }
-
-    fn schedule_open(&mut self, delay_ms: u32, on_fire: impl FnMut() + 'static) {
-        self.clear_all();
-        if let Some(win) = web_sys::window() {
-            let cb = wasm_bindgen::closure::Closure::once(on_fire);
-            if let Ok(id) = win.set_timeout_with_callback_and_timeout_and_arguments_0(
-                wasm_bindgen::JsCast::unchecked_ref(cb.as_ref()),
-                delay_ms as i32,
-            ) {
-                self.open_timer = Some((id, cb));
-            }
-        }
-    }
-
-    fn schedule_close(&mut self, delay_ms: u32, on_fire: impl FnMut() + 'static) {
-        self.clear_all();
-        if let Some(win) = web_sys::window() {
-            let cb = wasm_bindgen::closure::Closure::once(on_fire);
-            if let Ok(id) = win.set_timeout_with_callback_and_timeout_and_arguments_0(
-                wasm_bindgen::JsCast::unchecked_ref(cb.as_ref()),
-                delay_ms as i32,
-            ) {
-                self.close_timer = Some((id, cb));
-            }
-        }
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn now_ms() -> f64 {
-    web_sys::window()
-        .and_then(|w| w.performance())
-        .map_or(0.0, |p| p.now())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[inline]
-fn now_ms() -> f64 {
-    0.0
-}
-
-/// Accessible tooltip (`accessibilityRole="tooltip"`, `aria-expanded`, `aria-describedby` on the
-/// real focusable control, hover open delay with warm-group skip & hover-grace bridge, keyboard
-/// focus + `Escape` dismiss) anchored in the top layer (`popover="hint"` + `OverlayLayer::Tooltip`).
+/// Accessible tooltip (`accessibilityRole="tooltip"`, `aria-describedby` on the real focusable
+/// control, hover open delay with warm-group skip & hover-grace bridge, keyboard focus + `Escape`
+/// dismiss) anchored in the top layer (`popover="hint"` + `OverlayLayer::Tooltip`).
 #[component]
 pub fn Tooltip(
     content: String,
     #[props(default)] open: Option<bool>,
     #[props(default)] on_open_change: Option<EventHandler<bool>>,
-    /// Set `true` ONLY when wrapping a disabled control so the outer wrapper provides keyboard
-    /// focus (`tab_index: 0`), `aria-describedby`, and hover hit-testing (`PointerEvents::None`
-    /// on the disabled child). Leave `false` (default) for enabled interactive controls so there
-    /// is never a duplicate tab stop.
+    /// The focusable trigger: [`TooltipTrigger::Control`] (default) for an enabled control,
+    /// [`TooltipTrigger::Wrapper`] for static content or a disabled control.
     #[props(default)]
-    disabled_trigger: bool,
-    /// Hover open delay in ms on `wasm32` (`350ms` default; `0ms` when warm-group active).
+    trigger: TooltipTrigger,
+    /// Hover open delay in ms (`350ms` default; `0ms` while the warm group is active).
     #[props(default = DEFAULT_OPEN_DELAY_MS)]
     open_delay_ms: u32,
-    /// Hover-grace delay in ms on `wasm32` (`100ms` default) for pointer travel onto tooltip text.
+    /// Hover-grace delay in ms (`100ms` default) for pointer travel onto the tooltip text.
     #[props(default = HOVER_GRACE_MS)]
     hover_grace_ms: u32,
     #[props(default)] anchor_rect: Option<Rect>,
@@ -205,22 +154,8 @@ pub fn Tooltip(
     let trigger_id = format!("{base_id}-trigger");
     let bubble_id = format!("{base_id}-bubble");
 
-    let effective_open_delay = if cfg!(target_arch = "wasm32") {
-        open_delay_ms
-    } else {
-        0
-    };
-    let effective_hover_grace = if cfg!(target_arch = "wasm32") {
-        hover_grace_ms
-    } else {
-        0
-    };
-    let delay_state = use_hook(|| {
-        CopyValue::new(TooltipDelayState::new(
-            effective_open_delay,
-            effective_hover_grace,
-        ))
-    });
+    let delay_state =
+        use_hook(|| CopyValue::new(TooltipDelayState::new(open_delay_ms, hover_grace_ms)));
     let mut open_prop = use_hook(|| CopyValue::new(open));
     let mut on_open_change_prop = use_hook(|| CopyValue::new(on_open_change));
     let mut bubble_id_val = use_hook(|| CopyValue::new(bubble_id.clone()));
@@ -231,20 +166,23 @@ pub fn Tooltip(
     }
     {
         let mut st = delay_state.write_unchecked();
-        st.open_delay_ms = effective_open_delay;
-        st.hover_grace_ms = effective_hover_grace;
+        st.open_delay_ms = open_delay_ms;
+        st.hover_grace_ms = hover_grace_ms;
     }
 
-    #[cfg(target_arch = "wasm32")]
-    let timers = use_hook(|| CopyValue::new(WasmTooltipTimers::default()));
-    #[cfg(target_arch = "wasm32")]
+    // At most one pending delay task (open delay or hover-grace close); replaced or cancelled by
+    // every state-machine action and on unmount.
+    let pending = use_hook(|| CopyValue::new(Option::<Task>::None));
     use_drop(move || {
-        timers.write_unchecked().clear_all();
+        if let Some(task) = pending.write_unchecked().take() {
+            task.cancel();
+        }
     });
 
     let internal_open = use_signal(|| false);
     let mut ctx_described_by = use_signal(|| Option::<String>::None);
-    let mut ctx_disabled_trigger = use_signal(|| disabled_trigger);
+    let wrapper_trigger = trigger == TooltipTrigger::Wrapper;
+    let mut ctx_wrapper_trigger = use_signal(|| wrapper_trigger);
     let is_open = match open {
         Some(v) => v,
         None => internal_open(),
@@ -258,15 +196,15 @@ pub fn Tooltip(
     if *ctx_described_by.peek() != next_desc {
         ctx_described_by.set(next_desc.clone());
     }
-    if *ctx_disabled_trigger.peek() != disabled_trigger {
-        ctx_disabled_trigger.set(disabled_trigger);
+    if *ctx_wrapper_trigger.peek() != wrapper_trigger {
+        ctx_wrapper_trigger.set(wrapper_trigger);
     }
 
     let set_open = move |next: bool| {
         let controlled = *open_prop.peek();
         let cur = controlled.unwrap_or_else(|| *internal_open.peek());
         if !next && cur {
-            record_tooltip_close_ms(now_ms());
+            record_tooltip_close_ms(monotonic_now_ms());
         }
         if cur == next {
             return;
@@ -283,56 +221,29 @@ pub fn Tooltip(
     };
 
     let apply_action = move |action: TooltipDelayAction| {
-        #[cfg(target_arch = "wasm32")]
-        {
-            match action {
-                TooltipDelayAction::OpenNow => {
-                    timers.write_unchecked().clear_all();
-                    set_open(true);
-                }
-                TooltipDelayAction::CloseNow => {
-                    timers.write_unchecked().clear_all();
-                    set_open(false);
-                }
-                TooltipDelayAction::CancelTimers => {
-                    timers.write_unchecked().clear_all();
-                }
-                TooltipDelayAction::ScheduleOpen(ms) => {
-                    let ds = delay_state;
-                    let set_open_cb = set_open;
-                    timers.write_unchecked().schedule_open(ms, move || {
-                        let act = ds.write_unchecked().on_open_timer();
-                        if act == TooltipDelayAction::OpenNow {
-                            set_open_cb(true);
-                        }
-                    });
-                }
-                TooltipDelayAction::ScheduleClose(ms) => {
-                    let ds = delay_state;
-                    let set_open_cb = set_open;
-                    timers.write_unchecked().schedule_close(ms, move || {
-                        let act = ds.write_unchecked().on_close_timer();
-                        if act == TooltipDelayAction::CloseNow {
-                            set_open_cb(false);
-                        }
-                    });
-                }
-            }
+        if let Some(task) = pending.write_unchecked().take() {
+            task.cancel();
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            match action {
-                TooltipDelayAction::OpenNow | TooltipDelayAction::ScheduleOpen(_) => {
-                    delay_state.write_unchecked().is_open = true;
-                    set_open(true);
-                }
-                TooltipDelayAction::CloseNow | TooltipDelayAction::ScheduleClose(_) => {
-                    delay_state.write_unchecked().is_open = false;
-                    set_open(false);
-                }
-                TooltipDelayAction::CancelTimers => {}
+        let (delay_ms, opening) = match action {
+            TooltipDelayAction::OpenNow => return set_open(true),
+            TooltipDelayAction::CloseNow => return set_open(false),
+            TooltipDelayAction::CancelTimers => return,
+            TooltipDelayAction::ScheduleOpen(ms) => (ms, true),
+            TooltipDelayAction::ScheduleClose(ms) => (ms, false),
+        };
+        let task = spawn(async move {
+            nve_timer::sleep_ms(delay_ms).await;
+            pending.write_unchecked().take();
+            let mut st = delay_state.write_unchecked();
+            let fired = if opening { st.on_open_timer() } else { st.on_close_timer() };
+            drop(st);
+            match fired {
+                TooltipDelayAction::OpenNow => set_open(true),
+                TooltipDelayAction::CloseNow => set_open(false),
+                _ => {}
             }
-        }
+        });
+        *pending.write_unchecked() = Some(task);
     };
 
     let _ = use_hook(|| {
@@ -346,7 +257,7 @@ pub fn Tooltip(
         });
         provide_context(TooltipTriggerContext {
             described_by: ctx_described_by,
-            disabled_trigger: ctx_disabled_trigger,
+            wrapper_trigger: ctx_wrapper_trigger,
             on_focus: on_child_focus,
             on_blur: on_child_blur,
         })
@@ -369,9 +280,8 @@ pub fn Tooltip(
         .merge_opt(nve_style.as_ref());
 
     let focus_border = theme.border.focus;
-    let trigger_style = if disabled_trigger {
+    let trigger_style = if wrapper_trigger {
         TypedStyle::new()
-            .cursor(CursorKind::NotAllowed)
             .radius(theme.radius.md)
             .on_focus_visible_with(|p| p.border(2.0, focus_border))
     } else {
@@ -426,9 +336,8 @@ pub fn Tooltip(
             opacity: 1.0,
         });
 
-    let aria_expanded = if is_open { "true" } else { "false" };
-    let wrapper_tab_index = if disabled_trigger { Some(0) } else { None };
-    let wrapper_described_by = if disabled_trigger { next_desc } else { None };
+    let wrapper_tab_index = if wrapper_trigger { Some(0) } else { None };
+    let wrapper_described_by = if wrapper_trigger { next_desc } else { None };
 
     rsx! {
         view {
@@ -438,13 +347,12 @@ pub fn Tooltip(
                 id: "{trigger_id}",
                 test_id: "{trigger_id}",
                 tab_index: wrapper_tab_index,
-                aria_expanded: "{aria_expanded}",
                 aria_describedby: wrapper_described_by,
                 nve_style: trigger_style,
                 onpointerenter: move |_| {
                     let act = delay_state
                         .write_unchecked()
-                        .on_trigger_enter(now_ms(), last_tooltip_close_ms());
+                        .on_trigger_enter(monotonic_now_ms(), last_tooltip_close_ms());
                     apply_action(act);
                 },
                 onpointerleave: move |_| {
@@ -465,12 +373,17 @@ pub fn Tooltip(
                 // runtime close request resolves against does not show yet. An `Escape` anywhere
                 // else reaches the bubble's `onclose` through the runtime close request.
                 onkeydown: move |ev: KeyEvent| {
-                    let cur_open = open.unwrap_or_else(|| *internal_open.peek());
-                    if cur_open && matches!(ev.data().key.as_str(), "Escape" | "Esc") {
-                        ev.stop_propagation();
-                        let act = delay_state.write_unchecked().on_escape();
-                        apply_action(act);
+                    let data = ev.data();
+                    if !matches!(data.key.as_str(), "Escape" | "Esc") {
+                        return;
                     }
+                    // A visible tooltip consumes Escape; a pending (not yet shown) one is only
+                    // cancelled so the key still reaches an enclosing dialog.
+                    if open.unwrap_or_else(|| *internal_open.peek()) {
+                        ev.stop_propagation();
+                    }
+                    let act = delay_state.write_unchecked().on_escape();
+                    apply_action(act);
                 },
                 {children}
             }

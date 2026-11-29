@@ -3639,6 +3639,7 @@ dependencies = [
  "nve-rpc",
  "nve-store",
  "nve-tables",
+ "nve-timer",
  "nve-ui",
  "nve-web-html-web",
 ]
@@ -4034,6 +4035,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-timer"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "nve-tv"
 version = "0.1.0"
 dependencies = [
@@ -4077,6 +4087,7 @@ dependencies = [
  "nve-rpc",
  "nve-store",
  "nve-tables",
+ "nve-timer",
  "nve-tv",
  "nve-web-html",
  "nve-web-html-web",
@@ -4187,6 +4198,7 @@ dependencies = [
  "nve-system-env",
  "nve-system-env-web",
  "nve-tables",
+ "nve-timer",
  "nve-tv",
  "nve-tv-web",
  "nve-ui",

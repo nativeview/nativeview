@@ -133,8 +133,7 @@ pub use inspector::{
     DEFAULT_FLASH_TTL, MAX_FLASH_RECTS,
 };
 pub use key_events::{
-    is_escape_owning_widget, is_text_like_input_type, parse_dom_node_id,
-    should_prevent_default_escape_for_popup, ArrowAxes,
+    is_text_like_input_type, parse_dom_node_id, should_prevent_default_escape, ArrowAxes,
     InterceptorId, WebKeyDisposition, WebKeyEventInfo, ARROW_OWNER_SELECTOR,
 };
 #[cfg(target_arch = "wasm32")]
@@ -359,6 +358,14 @@ impl WebBackend {
     #[inline]
     pub fn table_events_mut(&mut self) -> &mut EventBatchBuf {
         &mut self.renderer.events
+    }
+
+    /// Reports the app's close request (`take_close_request`) for the batch just dispatched.
+    /// Hosts call it right after dispatching the events drained in the [`Self::set_on_event`]
+    /// callback, so the still running DOM `keydown` listener decides `Escape`'s
+    /// `preventDefault()` from it; the browser itself raises the native close request.
+    pub fn report_close_request(&self, close_request: bool) {
+        self.event_state.borrow_mut().app_close_request = Some(close_request);
     }
 
     /// Registers a callback invoked when asynchronous browser events are queued.

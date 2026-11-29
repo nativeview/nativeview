@@ -101,6 +101,12 @@ pub trait NveApp: Sized + 'static {
         false
     }
 
+    /// Polls the app's async tasks (timers, fetches) against `waker`, which a task woken later
+    /// fires to request a frame. Returns `true` when work became ready and a render must follow.
+    fn poll_work(&mut self, _waker: &core::task::Waker) -> bool {
+        false
+    }
+
     /// Intrinsic size measurement for embedded hosts (RN Yoga, Flutter RenderBox, SwiftUI, Compose).
     fn measure(&mut self, constraints: NveSizeConstraints) -> NveIntrinsicSize {
         let w = if constraints.max_w.is_finite() {

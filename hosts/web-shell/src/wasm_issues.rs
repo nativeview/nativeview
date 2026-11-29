@@ -25,11 +25,10 @@ use nve_example_issues_client::IssuesApp;
 #[cfg(feature = "issues-probes")]
 use nve_http_web::CredentialsMode;
 use nve_http_web::{
-    attach_browser_lifecycle, browser_sleep_ms, BrowserClock, FetchConfig, FetchTransport,
-    LifecycleGuard,
+    attach_browser_lifecycle, BrowserClock, FetchConfig, FetchTransport, LifecycleGuard,
 };
 use nve_query::{QueryClientConfig, Shared};
-use nve_query_dioxus::{erased_query_client_with_clock, ErasedQueryClient, SleepHandle};
+use nve_query_dioxus::{erased_query_client_with_clock, ErasedQueryClient};
 #[cfg(feature = "issues-probes")]
 use nve_rpc::{
     call, Effect, ProcId, RawCall, RpcError, RpcStatus, Tag64, Transport, TransportErrorKind,
@@ -95,7 +94,6 @@ fn BrowserIssuesRoot() -> Element {
     rsx! {
         IssuesApp {
             client: boot.client,
-            sleep: Some(SleepHandle::new(browser_sleep_ms)),
             featured_issue_id: boot.featured_issue_id,
         }
     }
@@ -395,10 +393,10 @@ pub fn nve_probe_fetch_transport(probe_origin: String) -> JsValue {
                     return Err("expected Pending on SlowDrop first poll".to_owned());
                 }
             }
-            browser_sleep_ms(80).await;
+            nve_timer::sleep_ms(80).await;
             drop(slow_fut);
         }
-        browser_sleep_ms(150).await;
+        nve_timer::sleep_ms(150).await;
 
         Ok("OK:all-6-fetch-probes-passed".to_owned())
     })

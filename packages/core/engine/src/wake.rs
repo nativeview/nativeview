@@ -200,6 +200,53 @@ impl WakeBridge {
     }
 }
 
+/// An app's async-task waker: a [`WakeBridge::detachable_waker`] plus its bridge, re-targetable
+/// to the runtime's single bridge via [`Self::install`]. Every in-process app frontend
+/// (`DioxusRuntimeApp`, `NveAppAdapter`) polls its tasks with [`Self::waker`], so a task woken
+/// off-dispatch (a timer, a fetch) triggers the host's frame request.
+pub struct AppWake {
+    // Declared FIRST so dropping an `AppWake` silences zombie wakers before anything else drops.
+    _token: WakeToken,
+    waker: Waker,
+    bridge: Arc<WakeBridge>,
+}
+
+impl AppWake {
+    pub fn new() -> Self {
+        let bridge = Arc::new(WakeBridge::new());
+        let (waker, _token) = bridge.detachable_waker();
+        Self { _token, waker, bridge }
+    }
+
+    #[inline]
+    pub fn waker(&self) -> &Waker {
+        &self.waker
+    }
+
+    #[inline]
+    pub fn bridge(&self) -> &Arc<WakeBridge> {
+        &self.bridge
+    }
+
+    /// Re-targets the waker onto `bridge` (the previous waker clones go silent). Returns whether
+    /// a wake was pending on the previous bridge; callers trigger the new bridge for it after
+    /// releasing any surface write lock.
+    pub fn install(&mut self, bridge: Arc<WakeBridge>) -> bool {
+        let had_pending = self.bridge.take_pending();
+        let (waker, token) = bridge.detachable_waker();
+        self._token = token;
+        self.waker = waker;
+        self.bridge = bridge;
+        had_pending
+    }
+}
+
+impl Default for AppWake {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Wake for WakeBridge {
     fn wake(self: Arc<Self>) {
         self.trigger();

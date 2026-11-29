@@ -1,0 +1,22 @@
+[package]
+name = "nve-timer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cancel-on-drop one-shot sleep future shared by every NVE crate: one lazily spawned timer thread on native, setTimeout on wasm32."
+
+[dependencies]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+js-sys = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "timer_bench"
+harness = false
+
+[lints]
+workspace = true

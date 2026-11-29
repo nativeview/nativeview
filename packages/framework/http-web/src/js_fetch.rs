@@ -123,20 +123,6 @@ export function nveAttachLifecycle(onFocus, onOnline) {
     }
   };
 }
-export function nveStartTimer(ms, cb) {
-  let active = true;
-  const id = setTimeout(() => {
-    if (!active) return;
-    active = false;
-    cb(true);
-  }, ms);
-  return () => {
-    if (!active) return;
-    active = false;
-    clearTimeout(id);
-    cb(false);
-  };
-}
 "#)]
 extern "C" {
     #[wasm_bindgen(js_name = nveStartFetch)]
@@ -156,9 +142,6 @@ extern "C" {
 
     #[wasm_bindgen(js_name = nveAttachLifecycle)]
     fn nve_attach_lifecycle(on_focus: &JsValue, on_online: &JsValue) -> Function;
-
-    #[wasm_bindgen(js_name = nveStartTimer)]
-    fn nve_start_timer(ms: u32, cb: &JsValue) -> Function;
 }
 
 struct PromiseState {
@@ -323,72 +306,5 @@ pub(crate) fn attach_js_lifecycle(
         detach,
         _on_focus: focus_cb,
         _on_online: online_cb,
-    }
-}
-
-struct TimerState {
-    done: bool,
-    waker: Option<Waker>,
-}
-
-pub(crate) struct JsSleepFuture {
-    ms: u32,
-    state: Rc<RefCell<TimerState>>,
-    cancel_fn: Option<Function>,
-}
-
-impl Drop for JsSleepFuture {
-    fn drop(&mut self) {
-        self.state.borrow_mut().waker = None;
-        if let Some(cancel) = self.cancel_fn.take() {
-            let _ = cancel.call0(&JsValue::NULL);
-        }
-    }
-}
-
-impl Future for JsSleepFuture {
-    type Output = ();
-
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let mut st = self.state.borrow_mut();
-        if st.done {
-            drop(st);
-            self.cancel_fn = None;
-            return Poll::Ready(());
-        }
-        st.waker = Some(cx.waker().clone());
-        drop(st);
-        if self.cancel_fn.is_none() {
-            let st_cb = Rc::clone(&self.state);
-            // One-shot JS closure invoked once either when `setTimeout` fires (`fired = true`) or
-            // when `Drop` cancels the timer (`fired = false`), ensuring zero leaked Closure slots
-            // and full soundness even if a synchronous `Waker` polls/drops `JsSleepFuture` inline.
-            let cb = Closure::once_into_js(move |fired: bool| {
-                if !fired {
-                    return;
-                }
-                let waker = {
-                    let mut guard = st_cb.borrow_mut();
-                    guard.done = true;
-                    guard.waker.take()
-                };
-                if let Some(w) = waker {
-                    w.wake();
-                }
-            });
-            self.cancel_fn = Some(nve_start_timer(self.ms, &cb));
-        }
-        Poll::Pending
-    }
-}
-
-pub(crate) fn sleep_ms_future(ms: u32) -> JsSleepFuture {
-    JsSleepFuture {
-        ms,
-        state: Rc::new(RefCell::new(TimerState {
-            done: false,
-            waker: None,
-        })),
-        cancel_fn: None,
     }
 }

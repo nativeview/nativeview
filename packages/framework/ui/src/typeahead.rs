@@ -4,6 +4,10 @@
 /// Default keystroke accumulation timeout before the typeahead buffer resets (500 ms).
 pub const DEFAULT_TYPEAHEAD_TIMEOUT_MS: u64 = 500;
 
+/// Most UTF-8 bytes the query keeps (its pre-reserved capacity, so it never reallocates): an
+/// auto-repeating key keeps refreshing the timeout but stops growing the buffer.
+pub const MAX_TYPEAHEAD_BYTES: usize = 32;
+
 /// Returns `true` when `key` is a printable single-character keystroke eligible for typeahead.
 ///
 /// - Rejects multi-char named keys (`"Enter"`, `"ArrowDown"`, `"Escape"`, `"Shift"`).
@@ -66,7 +70,7 @@ impl TypeaheadBuffer {
     #[inline]
     pub fn with_timeout(timeout_ms: u64) -> Self {
         Self {
-            buf: String::with_capacity(32),
+            buf: String::with_capacity(MAX_TYPEAHEAD_BYTES),
             last_key_ms: None,
             timeout_ms,
         }
@@ -106,14 +110,15 @@ impl TypeaheadBuffer {
         if !is_typeahead_key(key, !self.buf.is_empty()) {
             return false;
         }
-        if let Some(ch) = key.chars().next() {
-            for lc in ch.to_lowercase() {
-                self.buf.push(lc);
-            }
-            self.last_key_ms = Some(now_ms);
-            return true;
+        let Some(ch) = key.chars().next() else {
+            return false;
+        };
+        let lower = ch.to_lowercase();
+        if self.buf.len() + lower.clone().map(char::len_utf8).sum::<usize>() <= MAX_TYPEAHEAD_BYTES {
+            self.buf.extend(lower);
         }
-        false
+        self.last_key_ms = Some(now_ms);
+        true
     }
 
     /// Finds the next enabled matching option index with zero heap allocations.

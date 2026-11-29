@@ -1,11 +1,13 @@
-//! Forms section card dogfooding the Tier-1 Core Controls: `RadioGroup`, `Slider` (integer,
-//! fractional and non-dividing steps), `RangeSlider`, Unicode-typeahead `Select`, and `Tooltip`
-//! on enabled and disabled triggers. Test ids are the E2E contract of `core_controls_e2e.mjs`.
+//! Forms section card dogfooding the Tier-1 Core Controls: tri-state `Checkbox`, `RadioGroup`,
+//! `Slider` (integer, fractional, non-dividing steps, vertical, RTL), `RangeSlider`,
+//! Unicode-typeahead `Select` (also inside a modal `Dialog`), and `Tooltip` on enabled and
+//! disabled triggers. Test ids are the E2E contract of `core_controls_e2e.mjs`.
 
 use nve_dioxus::prelude::*;
 use nve_ui::{
-    use_theme, Button, ButtonSize, ButtonVariant, Card, CardVariant, ListOption, RadioGroup,
-    RangeSlider, Select, Slider, Tooltip,
+    use_theme, Button, ButtonSize, ButtonVariant, Card, CardVariant, Checkbox, CheckboxState,
+    Dialog, ListOption, Orientation, RadioGroup, RangeSlider, Select, Slider, Tooltip,
+    TooltipTrigger,
 };
 
 use crate::i18n_copy::copy;
@@ -17,6 +19,11 @@ pub fn CoreControlsCard(pseudo: bool) -> Element {
     let mut volume = use_signal(|| 40.0_f64);
     let mut opacity = use_signal(|| 0.3_f64);
     let mut thirds = use_signal(|| 0.0_f64);
+    let mut vertical = use_signal(|| 50.0_f64);
+    let mut rtl = use_signal(|| 30.0_f64);
+    let mut all = use_signal(|| CheckboxState::Indeterminate);
+    let mut dialog_open = use_signal(|| false);
+    let mut dialog_lang = use_signal(|| Option::<String>::None);
     let mut price = use_signal(|| (200.0_f64, 800.0_f64));
     let mut lang = use_signal(|| Option::<String>::None);
     let mut copies = use_signal(|| 0_u32);
@@ -35,6 +42,7 @@ pub fn CoreControlsCard(pseudo: bool) -> Element {
         ListOption::new("zig", "Zig").disabled(true),
         ListOption::new("swift", "Swift"),
     ];
+    let dialog_languages = languages.clone();
     let (lo, hi) = price();
     let title_style = TypedStyle::new()
         .font_size(theme.typography.title.size)
@@ -47,6 +55,12 @@ pub fn CoreControlsCard(pseudo: bool) -> Element {
         .color(theme.text.tertiary);
     let backend_label = backend().unwrap_or_default();
     let lang_label = lang().unwrap_or_else(|| "—".to_owned());
+    let dialog_lang_label = dialog_lang().unwrap_or_else(|| "—".to_owned());
+    let all_label = match all() {
+        CheckboxState::Checked => "on",
+        CheckboxState::Unchecked => "off",
+        CheckboxState::Indeterminate => "mixed",
+    };
 
     rsx! {
         Card {
@@ -55,6 +69,12 @@ pub fn CoreControlsCard(pseudo: bool) -> Element {
             padding: Some(16.0),
             gap: Some(12.0),
             text { nve_style: title_style, "{copy(\"Radio, Slider, Select & Tooltip\", pseudo)}" }
+            Checkbox {
+                test_id: Some("ks-checkbox-all".to_owned()),
+                label: Some(copy("Select all regions", pseudo)),
+                checked: all(),
+                on_change: move |on: bool| all.set(if on { CheckboxState::Checked } else { CheckboxState::Unchecked }),
+            }
             RadioGroup {
                 test_id: "ks-radio",
                 label: copy("Render backend", pseudo),
@@ -91,6 +111,25 @@ pub fn CoreControlsCard(pseudo: bool) -> Element {
                 value: thirds(),
                 on_change: move |v: f64| thirds.set(v),
             }
+            view {
+                nve_style: TypedStyle::new().flex_row().gap(24.0).align_items(FlexAlign::Center),
+                Slider {
+                    test_id: "ks-slider-vertical",
+                    label: copy("Gain (vertical)", pseudo),
+                    orientation: Orientation::Vertical,
+                    value: vertical(),
+                    on_change: move |v: f64| vertical.set(v),
+                    nve_style: TypedStyle::new().height_px(140.0),
+                }
+                Slider {
+                    test_id: "ks-slider-rtl",
+                    label: copy("Balance (RTL)", pseudo),
+                    direction: LayoutDirection::Rtl,
+                    value: rtl(),
+                    on_change: move |v: f64| rtl.set(v),
+                    nve_style: TypedStyle::new().flex_grow(1.0),
+                }
+            }
             RangeSlider {
                 test_id: "ks-range-price",
                 label: copy("Price range", pseudo),
@@ -122,10 +161,17 @@ pub fn CoreControlsCard(pseudo: bool) -> Element {
                         text { "{copy(\"Copy hash\", pseudo)}" }
                     }
                 }
+                Button {
+                    test_id: Some("ks-cc-dialog-open".to_owned()),
+                    variant: ButtonVariant::Secondary,
+                    size: ButtonSize::Sm,
+                    on_press: move |_| dialog_open.set(true),
+                    text { "{copy(\"Pick in dialog\", pseudo)}" }
+                }
                 Tooltip {
                     test_id: "ks-tooltip-sync",
                     content: copy("Sync is unavailable offline", pseudo),
-                    disabled_trigger: true,
+                    trigger: TooltipTrigger::Wrapper,
                     Button {
                         test_id: Some("ks-tooltip-sync-btn".to_owned()),
                         variant: ButtonVariant::Outline,
@@ -135,10 +181,24 @@ pub fn CoreControlsCard(pseudo: bool) -> Element {
                     }
                 }
             }
+            Dialog {
+                test_id: Some("ks-cc-dialog".to_owned()),
+                open: dialog_open(),
+                title: Some(copy("Language in a dialog", pseudo)),
+                on_open_change: move |next: bool| dialog_open.set(next),
+                on_close: move |_| dialog_open.set(false),
+                Select {
+                    test_id: "ks-dialog-select",
+                    label: copy("Dialog language", pseudo),
+                    options: dialog_languages,
+                    value: dialog_lang(),
+                    on_change: move |v: String| dialog_lang.set(Some(v)),
+                }
+            }
             text {
                 test_id: "ks-core-controls-status",
                 nve_style: status_style,
-                "backend={backend_label} volume={volume} opacity={opacity} thirds={thirds} price={lo}-{hi} lang={lang_label} copies={copies}"
+                "backend={backend_label} volume={volume} opacity={opacity} thirds={thirds} vertical={vertical} rtl={rtl} price={lo}-{hi} lang={lang_label} dlang={dialog_lang_label} all={all_label} dialog={dialog_open} copies={copies}"
             }
         }
     }

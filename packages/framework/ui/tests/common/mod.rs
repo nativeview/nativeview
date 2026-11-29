@@ -27,6 +27,8 @@ pub struct UiHarness {
     frame_id: FrameId,
     timestamp_us: u64,
     close_request_batch: EventBatchBuf,
+    /// Whether the last [`Self::dispatch_events`] raised a close request (an unconsumed close key).
+    pub last_close_request: bool,
 }
 
 #[allow(dead_code)]
@@ -48,9 +50,26 @@ impl UiHarness {
             frame_id: FrameId::ZERO,
             timestamp_us: 0,
             close_request_batch: EventBatchBuf::new(),
+            last_close_request: false,
         };
         h.render();
         h
+    }
+
+    /// Runs spawned tasks (e.g. `nve_timer` delays) against the real clock for `ms`, committing
+    /// after every batch of ready work.
+    pub fn advance_real_time(&mut self, ms: u64) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        let waker = std::task::Waker::noop();
+        loop {
+            while self.surface.poll_work(waker) {
+                self.render();
+            }
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
     }
 
     pub fn render(&mut self) {
@@ -377,7 +396,8 @@ impl UiHarness {
     /// ([INV:close-request-single-path]). Returns whether either dispatch was handled.
     pub fn dispatch_events(&mut self, events: nve_abi::ValidatedEvents<'_>) -> bool {
         let mut handled = self.surface.dispatch_events(events);
-        if self.surface.take_close_request()
+        self.last_close_request = self.surface.take_close_request();
+        if self.last_close_request
             && let Some(close) = self
                 .backend
                 .scene()

@@ -3,13 +3,18 @@
  * (`examples/kitchen-sink/src/sections/core_controls_card.rs`). Drives real CDP keyboard and
  * pointer input and asserts DOM focus, ARIA state and the card's status line:
  *
+ * 0. Tri-state `Checkbox`: `aria-checked="mixed"`, Space activates to checked, then unchecked.
  * 1. `RadioGroup`: single roving tab stop, arrow keys select AND move DOM focus (roving
  *    tabindex focus sync), disabled options skipped, wrap-around.
  * 2. `Slider`: zero `<input>` elements ([INV:slider-no-text-input]), keyboard stepping with
  *    exact decimal output for `step=0.1`, non-dividing `step=3` reaching max and stepping back
- *    to 9, captured pointer drag continuing outside the track (capture-owner norm coords).
- * 3. `RangeSlider`: thumbs clamp against each other.
- * 4. `Select`: top-layer listbox, options never steal focus, Cyrillic typeahead, Enter commits.
+ *    to 9, captured pointer drag continuing outside the track (capture-owner norm coords),
+ *    bottom-up vertical and mirrored RTL keyboard + pointer mapping.
+ * 3. `RangeSlider`: thumbs clamp against each other; a press on stacked thumbs moves the thumb
+ *    the drag heads toward.
+ * 4. `Select`: top-layer listbox, options never steal focus, Cyrillic typeahead, Enter commits,
+ *    a second trigger press closes (no light-dismiss reopen), Escape inside a modal `Dialog`
+ *    closes only the listbox.
  * 5. `Tooltip`: `aria-describedby` lands on the focused button ([INV:tooltip-focusable-describedby]),
  *    Escape dismisses without moving focus, disabled trigger wrapper is focusable while the
  *    disabled button has `pointer-events: none`.
@@ -24,6 +29,7 @@ const KEYS = {
   End: { code: "End", windowsVirtualKeyCode: 35 },
   PageUp: { code: "PageUp", windowsVirtualKeyCode: 33 },
   Enter: { code: "Enter", windowsVirtualKeyCode: 13, text: "\r" },
+  " ": { code: "Space", windowsVirtualKeyCode: 32, text: " " },
   Escape: { code: "Escape", windowsVirtualKeyCode: 27 },
 };
 
@@ -42,8 +48,31 @@ export async function runCoreControlsSuite({ cdp, evalJs, waitForCondition, clic
   const waitFocus = (tid) =>
     waitForCondition(cdp, `focus on ${tid}`, `() => document.activeElement?.getAttribute('data-testid') === ${JSON.stringify(tid)}`);
 
+  const focusTid = async (tid) => {
+    await evalJs(cdp, `${q(tid)}.focus()`);
+    await waitFocus(tid);
+  };
+  const attrs = (tid, names) =>
+    evalJs(cdp, `(() => { const e = ${q(tid)}; return ${JSON.stringify(names)}.map((a) => e?.getAttribute(a)); })()`);
+  const rect = (tid) =>
+    evalJs(cdp, `(() => { const r = ${q(tid)}.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+  const mouseAt = (type, x, y, buttons) =>
+    cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
+  const isOpen = (tid) => `Boolean(${q(tid)}?.matches(':popover-open'))`;
+
   await waitForCondition(cdp, "core controls card mounted", `() => Boolean(${q("ks-core-controls-card")})`);
   await evalJs(cdp, `${q("ks-core-controls-card")}.scrollIntoView({ block: 'start' })`);
+
+  // 0. Tri-state Checkbox -----------------------------------------------------------------
+  const mixed = await attrs("ks-checkbox-all", ["role", "aria-checked"]);
+  if (mixed.join() !== "checkbox,mixed") throw new Error(`Tri-state checkbox ARIA wrong: ${mixed}`);
+  await focusTid("ks-checkbox-all");
+  await key(" ");
+  await waitStatus("all=on ");
+  await waitForCondition(cdp, "checkbox checked", `() => ${q("ks-checkbox-all")}?.getAttribute('aria-checked') === 'true'`);
+  await key(" ");
+  await waitStatus("all=off ");
+  console.log("    PASS Checkbox mixed -> Space -> checked -> Space -> unchecked");
 
   // 1. RadioGroup roving focus ------------------------------------------------------------
   const radio = await evalJs(
@@ -88,21 +117,20 @@ export async function runCoreControlsSuite({ cdp, evalJs, waitForCondition, clic
       .map((t) => document.querySelector('[data-testid="' + t + '"]').querySelectorAll('input, textarea').length)`
   );
   if (inputs.some((n) => n !== 0)) throw new Error(`Sliders must own zero <input> elements: ${inputs}`);
-  const thumb = await evalJs(
-    cdp,
-    `(() => { const t = ${q("ks-slider-volume-thumb")}; return ['role','aria-valuemin','aria-valuemax','aria-valuenow','aria-orientation'].map((a) => t.getAttribute(a)); })()`
-  );
-  if (thumb.join() !== "slider,0,100,40,horizontal") throw new Error(`Volume thumb ARIA wrong: ${thumb}`);
+  const ariaNames = ["role", "aria-valuemin", "aria-valuemax", "aria-valuenow", "aria-orientation"];
+  const vol = await attrs("ks-slider-volume-track", ariaNames);
+  if (vol.join() !== "slider,0,100,40,horizontal") throw new Error(`Volume slider ARIA wrong: ${vol}`);
+  const thumbRole = await evalJs(cdp, `${q("ks-slider-volume-thumb")}?.getAttribute('role') || ''`);
+  if (thumbRole) throw new Error(`Visual thumb must carry no role, got ${thumbRole}`);
 
-  await clickElement(cdp, q("ks-slider-opacity-thumb"), "focus opacity thumb");
-  await waitFocus("ks-slider-opacity-thumb");
+  await focusTid("ks-slider-opacity-track");
   await key("End");
   await waitStatus("opacity=1 ");
   for (let i = 0; i < 7; i += 1) await key("ArrowLeft");
   await waitStatus("opacity=0.3 ");
   if ((await status()).match(/opacity=0\.3\d/)) throw new Error(`Float drift in opacity: ${await status()}`);
 
-  await clickElement(cdp, q("ks-slider-thirds-thumb"), "focus thirds thumb");
+  await focusTid("ks-slider-thirds-track");
   await key("End");
   await waitStatus("thirds=10 ");
   await key("ArrowLeft");
@@ -132,16 +160,54 @@ export async function runCoreControlsSuite({ cdp, evalJs, waitForCondition, clic
   if (!(await status()).includes("volume=100 ")) throw new Error(`Hover after release changed volume: ${await status()}`);
   console.log("    PASS Slider keyboard stepping (0.1 exact, step=3 -> 10 -> 9), captured outside-track drag, 0 <input>");
 
+  // Vertical: bottom-up keyboard and pointer mapping.
+  const vert = await attrs("ks-slider-vertical-track", ariaNames);
+  if (vert.join() !== "slider,0,100,50,vertical") throw new Error(`Vertical slider ARIA wrong: ${vert}`);
+  await focusTid("ks-slider-vertical-track");
+  await key("ArrowUp");
+  await waitStatus("vertical=51 ");
+  await key("ArrowLeft");
+  await waitStatus("vertical=50 ");
+  const vr = await rect("ks-slider-vertical-track");
+  await mouseAt("mouseMoved", vr.x + vr.w / 2, vr.y + vr.h * 0.1, 0);
+  await mouseAt("mousePressed", vr.x + vr.w / 2, vr.y + vr.h * 0.1, 1);
+  await mouseAt("mouseReleased", vr.x + vr.w / 2, vr.y + vr.h * 0.1, 0);
+  await waitStatus("vertical=90 ");
+  // RTL: ArrowRight decreases, the minimum sits at the right edge.
+  await focusTid("ks-slider-rtl-track");
+  await key("ArrowRight");
+  await waitStatus("rtl=29 ");
+  await key("ArrowLeft");
+  await key("ArrowLeft");
+  await waitStatus("rtl=31 ");
+  const rr = await rect("ks-slider-rtl-track");
+  await mouseAt("mouseMoved", rr.x + rr.w * 0.25, rr.y + rr.h / 2, 0);
+  await mouseAt("mousePressed", rr.x + rr.w * 0.25, rr.y + rr.h / 2, 1);
+  await mouseAt("mouseReleased", rr.x + rr.w * 0.25, rr.y + rr.h / 2, 0);
+  await waitStatus("rtl=75 ");
+  console.log("    PASS Slider vertical (bottom-up) and RTL (mirrored) keyboard + pointer mapping");
+
   // 3. RangeSlider clamps ---------------------------------------------------------------
-  await clickElement(cdp, q("ks-range-price-low"), "focus range low thumb");
+  await focusTid("ks-range-price-low");
   await key("End");
   await waitStatus("price=800-800");
-  await clickElement(cdp, q("ks-range-price-high"), "focus range high thumb");
+  await focusTid("ks-range-price-high");
   await key("Home");
   await waitStatus("price=800-800");
+  // Stacked thumbs: a press then a drag toward the minimum moves the low thumb.
+  const st = await rect("ks-range-price-high");
+  const tr = await rect("ks-range-price-track");
+  const sx = st.x + st.w / 2;
+  const sy = st.y + st.h / 2;
+  await mouseAt("mouseMoved", sx, sy, 0);
+  await mouseAt("mousePressed", sx, sy, 1);
+  await mouseAt("mouseMoved", tr.x + tr.w * 0.5, sy, 1);
+  await mouseAt("mouseReleased", tr.x + tr.w * 0.5, sy, 0);
+  await waitStatus("price=500-800");
+  await focusTid("ks-range-price-high");
   await key("End");
-  await waitStatus("price=800-1000");
-  console.log("    PASS RangeSlider thumbs clamp against each other");
+  await waitStatus("price=500-1000");
+  console.log("    PASS RangeSlider thumbs clamp; stacked press follows the drag direction");
 
   // 4. Select ---------------------------------------------------------------------------
   await clickElement(cdp, q("ks-select-lang-trigger"), "open Select");
@@ -160,7 +226,7 @@ export async function runCoreControlsSuite({ cdp, evalJs, waitForCondition, clic
   await waitForCondition(
     cdp,
     "Cyrillic typeahead highlights Русский",
-    `() => ${q("ks-select-lang-trigger")}?.getAttribute('aria-activedescendant') === 'ks-select-lang-option-ru'`
+    `() => ${q("ks-select-lang-trigger")}?.getAttribute('aria-activedescendant') === 'ks-select-lang-opt2'`
   );
   await key("Enter");
   await waitStatus("lang=ru ");
@@ -172,7 +238,30 @@ export async function runCoreControlsSuite({ cdp, evalJs, waitForCondition, clic
   await clickElement(cdp, q("ks-select-lang-option-el"), "pick Greek");
   await waitStatus("lang=el ");
   await waitFocus("ks-select-lang-trigger");
-  console.log("    PASS Select top-layer listbox, Cyrillic typeahead, Enter/pointer commit keep trigger focus");
+  // A second trigger press closes: the trigger is the popover's invoker, so light dismiss must
+  // not close it first and let the press reopen it.
+  await clickElement(cdp, q("ks-select-lang-trigger"), "open Select for toggle");
+  await waitForCondition(cdp, "Select open for toggle", `() => ${isOpen("ks-select-lang-listbox")}`);
+  await clickElement(cdp, q("ks-select-lang-trigger"), "toggle Select closed");
+  await waitForCondition(cdp, "trigger press closes Select", `() => !${isOpen("ks-select-lang-listbox")}`);
+  await new Promise((r) => setTimeout(r, 150));
+  if (await evalJs(cdp, isOpen("ks-select-lang-listbox"))) throw new Error("Select reopened after trigger toggle");
+  console.log("    PASS Select top-layer listbox, Cyrillic typeahead, Enter/pointer commit keep trigger focus, trigger toggles");
+
+  // Escape inside a modal Dialog closes only the listbox; the next Escape closes the dialog.
+  await clickElement(cdp, q("ks-cc-dialog-open"), "open core controls dialog");
+  await waitStatus("dialog=true ");
+  await waitForCondition(cdp, "dialog select mounted", `() => Boolean(${q("ks-dialog-select-trigger")})`);
+  await clickElement(cdp, q("ks-dialog-select-trigger"), "open dialog Select");
+  await waitForCondition(cdp, "dialog Select open", `() => ${isOpen("ks-dialog-select-listbox")}`);
+  await key("Escape");
+  await waitForCondition(cdp, "Escape closes dialog listbox", `() => !${isOpen("ks-dialog-select-listbox")}`);
+  await new Promise((r) => setTimeout(r, 100));
+  if (!(await status()).includes("dialog=true ")) throw new Error(`Escape on listbox closed the dialog: ${await status()}`);
+  await waitFocus("ks-dialog-select-trigger");
+  await key("Escape");
+  await waitStatus("dialog=false ");
+  console.log("    PASS Select Escape inside a modal Dialog closes only the listbox");
 
   // 5. Tooltip --------------------------------------------------------------------------
   await clickElement(cdp, q("ks-tooltip-copy-btn"), "focus tooltip trigger button");

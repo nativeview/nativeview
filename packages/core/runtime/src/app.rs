@@ -10,7 +10,9 @@ use nve_abi::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use nve_engine::loader::StagedDylib;
-use nve_engine::{HotPatchMsg, NveApp};
+use std::sync::Arc;
+
+use nve_engine::{AppWake, HotPatchMsg, NveApp, WakeBridge};
 
 use crate::builder::RuntimeError;
 
@@ -18,12 +20,17 @@ pub use nve_engine::{AppFrame, CapabilityUnsupported, FrameTickHook, RuntimeApp}
 
 /// Adapts any Rust [`NveApp`] implementation to [`RuntimeApp`].
 pub struct NveAppAdapter<A: NveApp> {
+    // Declared FIRST so zombie wakers go silent before the app drops.
+    wake: AppWake,
     app: A,
 }
 
 impl<A: NveApp> NveAppAdapter<A> {
     pub fn new(app: A) -> Self {
-        Self { app }
+        Self {
+            wake: AppWake::new(),
+            app,
+        }
     }
 
     pub fn create(surface_id: SurfaceId) -> Self {
@@ -57,6 +64,14 @@ impl<A: NveApp> RuntimeApp for NveAppAdapter<A> {
 
     fn take_close_request(&mut self) -> bool {
         self.app.take_close_request()
+    }
+
+    fn poll_async_work(&mut self) -> bool {
+        self.app.poll_work(self.wake.waker())
+    }
+
+    fn install_wake_bridge(&mut self, wake: Arc<WakeBridge>) -> bool {
+        self.wake.install(wake)
     }
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> Result<bool, CapabilityUnsupported> {

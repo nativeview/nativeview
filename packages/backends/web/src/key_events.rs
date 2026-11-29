@@ -187,30 +187,24 @@ pub fn should_prevent_default_widget_key(
     }
 }
 
-/// Whether the expanded `Escape` key listener is a widget whose own key policy consumes `Escape`
-/// (WAI-ARIA collapsible listbox `role="combobox"`, or a tooltip trigger owning an open
-/// `role="tooltip"` bubble). Every other overlay closes through the browser's own close request
-/// ([INV:close-request-single-path]), so its `Escape` must keep its default action.
-#[inline]
-pub fn is_escape_owning_widget(role: Option<&str>, owns_open_tooltip: bool) -> bool {
-    role == Some("combobox") || owns_open_tooltip
-}
-
-/// Pure decision determining whether `Escape` should call synchronous `ev.prevent_default()` so
+/// Pure decision determining whether `Escape` calls `ev.prevent_default()`: exactly when the app
+/// dispatched the keydown and raised no close request ([INV:close-request-single-path]), i.e. a
+/// handler consumed it (a nested `Select` / `Combobox` / `Tooltip` closed its own popup), so
 /// Chromium's post-`keydown` `CloseWatcher` does not ALSO dismiss an enclosing
-/// `<dialog closedby="any">` after a nested `Select` / `Combobox` / `Tooltip` handles `Escape`
-/// synchronously and closes its own popup ([`is_escape_owning_widget`]).
+/// `<dialog closedby="any">`. An unconsumed `Escape` (`Some(true)`), an undispatched one (`None`)
+/// and an IME-composing one keep their native default action.
 #[inline]
-pub fn should_prevent_default_escape_for_popup(
+pub fn should_prevent_default_escape(
     key: &str,
     modifiers: EventFlags,
-    key_listener_owns_open_popup: bool,
+    app_close_request: Option<bool>,
 ) -> bool {
-    key == "Escape"
+    matches!(key, "Escape" | "Esc")
         && !modifiers.meta()
         && !modifiers.ctrl()
         && !modifiers.alt()
-        && key_listener_owns_open_popup
+        && !modifiers.is_composing()
+        && app_close_request == Some(false)
 }
 
 /// What an interceptor did with a key.
@@ -390,8 +384,8 @@ mod wasm {
 
     use super::{
         ARROW_OWNER_SELECTOR, ArrowAxes, BodyKeyRoute, KeyInterceptors, WebKeyDisposition,
-        WebKeyEventInfo, is_escape_owning_widget, is_text_like_input_type,
-        should_prevent_default_escape_for_popup, should_prevent_default_widget_key,
+        WebKeyEventInfo, is_text_like_input_type, should_prevent_default_escape,
+        should_prevent_default_widget_key,
     };
     use crate::events::{
         DomListenerGuard, collect_ancestors, now_us, read_dom_input_value, target_to_element,
@@ -590,22 +584,6 @@ mod wasm {
             });
             let target_tag = el.as_ref().map(|e| e.tag_name()).unwrap_or_default();
             let target_role = el.as_ref().and_then(|e| e.get_attribute("role"));
-            let key_listener_owns_open_popup = key == "Escape"
-                && key_hit.is_some_and(|(_, key_el)| {
-                    let owns_open_tooltip = || {
-                        key_el.parent_element().is_some_and(|p| {
-                            p.query_selector(":scope > [role=\"tooltip\"]:popover-open")
-                                .ok()
-                                .flatten()
-                                .is_some()
-                        })
-                    };
-                    key_el.get_attribute("aria-expanded").as_deref() == Some("true")
-                        && is_escape_owning_widget(
-                            key_el.get_attribute("role").as_deref(),
-                            owns_open_tooltip(),
-                        )
-                });
             let widget_prevent = should_prevent_default_widget_key(
                 &key,
                 flags,
@@ -615,10 +593,6 @@ mod wasm {
                 nearest_summary_matches,
                 target_owned_arrows,
                 key_hit.is_some(),
-            ) || should_prevent_default_escape_for_popup(
-                &key,
-                flags,
-                key_listener_owns_open_popup,
             );
             if interceptor_prevent_default || shortcut_prevent || widget_prevent {
                 ev.prevent_default();
@@ -633,9 +607,15 @@ mod wasm {
                 flags = flags.union(EventFlags::IN_TEXT_INPUT);
             }
             let key_code = ke.key_code();
+            sinks.state.borrow_mut().app_close_request = None;
+            // The host dispatches synchronously inside `emit` and reports the close request back.
             sinks.emit(|q, sid, ts| {
                 q.push_key_down(sid, target_id, ts, &key, &code, flags, key_code);
             });
+            let close_request = sinks.state.borrow_mut().app_close_request.take();
+            if should_prevent_default_escape(&key, flags, close_request) {
+                ev.prevent_default();
+            }
         });
         [DomListenerGuard::attach(key_target, "keydown", false, cb), focus_guard]
     }

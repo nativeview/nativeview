@@ -316,7 +316,12 @@ fn NavigationAndOverlaysApp() -> Element {
                             on_open_change: move |v| popover_open.set(v),
                             text { test_id: "pop-body", "Popover content" }
                         }
-                        Tooltip { test_id: "help-tip", content: "Helpful hint", text { "Hover me" } }
+                        Tooltip {
+                            test_id: "help-tip",
+                            content: "Helpful hint",
+                            trigger: nve_ui::TooltipTrigger::Wrapper,
+                            text { "Hover me" }
+                        }
                         DropdownMenu {
                             test_id: "actions-dd", open: menu_open(), trigger_label: "Actions",
                             items: menu_items,
@@ -458,7 +463,8 @@ fn tabs_overlays_dropdown_and_toasts_end_to_end() {
 
     h.focus("help-tip-trigger");
     assert_eq!(h.raw_str(h.find("help-tip-bubble"), "accessibilityRole"), Some("tooltip"));
-    assert_eq!(h.raw_str(h.find("help-tip-trigger"), "ariaExpanded"), Some("true"));
+    // Tooltips are not expandable widgets: no aria-expanded on the trigger wrapper.
+    assert_eq!(h.raw_str(h.find("help-tip-trigger"), "ariaExpanded"), None);
     h.keydown("help-tip-trigger", "Escape", false);
     assert!(h.maybe_find("help-tip-bubble").is_none());
 

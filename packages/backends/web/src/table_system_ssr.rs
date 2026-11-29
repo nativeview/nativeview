@@ -175,6 +175,9 @@ pub(crate) fn write_core_ssr_attrs(store: &NodeStore, id: NodeId, tag: &str, out
         if !inter.disabled() && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown {
             write_attr("data-nve-capture", "primary", out);
         }
+        if inter.keep_focus_on_press() {
+            write_attr("data-nve-keep-focus", "", out);
+        }
     }
     let node_disabled = store.try_row::<Interaction>(id).is_some_and(|i| i.disabled());
     if !node_disabled && store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable()) {

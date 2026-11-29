@@ -6,7 +6,6 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::task::Waker;
 
 use dioxus_core::ScopeId;
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
@@ -14,7 +13,7 @@ use nve_abi::{
     encode_bin_value_to_vec, BinValueView, EventBatchBuf, FrameId, HostServiceId, NodeId,
     NveDirectHostEnv, NveHostCallbacks, NvePropsRef, SurfaceId, TimestampUs, ValidatedEvents,
 };
-use nve_engine::{AppFrame, CapabilityUnsupported, HotPatchMsg, RuntimeApp, WakeBridge, WakeToken};
+use nve_engine::{AppFrame, AppWake, CapabilityUnsupported, HotPatchMsg, RuntimeApp, WakeBridge};
 use nve_host_services::FfiHostServices;
 use nve_store::NodeStore;
 
@@ -152,9 +151,7 @@ impl HostEventEmitter {
 /// outbound event emission, `NVE_SIG1` signal snapshots, and `NVE_IFACE_HOST = 5` host services.
 pub struct DioxusRuntimeApp {
     // Declared FIRST so dropping `DioxusRuntimeApp` disables zombie wakers BEFORE `surface` drops.
-    _wake_token: WakeToken,
-    waker: Waker,
-    wake: Arc<WakeBridge>,
+    wake: AppWake,
     surface: DioxusSurface,
     mounted: bool,
     host_props: HostProps,
@@ -167,8 +164,6 @@ pub struct DioxusRuntimeApp {
 
 impl DioxusRuntimeApp {
     pub fn new(mut surface: DioxusSurface) -> Self {
-        let wake = Arc::new(WakeBridge::new());
-        let (waker, wake_token) = wake.detachable_waker();
         let event_emitter = HostEventEmitter::new(surface.surface_id());
         let host_services = Arc::new(FfiHostServices::new());
         let host_props = surface.in_root_scope(|| {
@@ -179,9 +174,7 @@ impl DioxusRuntimeApp {
             props
         });
         Self {
-            _wake_token: wake_token,
-            waker,
-            wake,
+            wake: AppWake::new(),
             surface,
             mounted: false,
             host_props,
@@ -212,7 +205,7 @@ impl DioxusRuntimeApp {
 
     #[inline]
     pub fn wake_bridge(&self) -> &Arc<WakeBridge> {
-        &self.wake
+        self.wake.bridge()
     }
 
     #[inline]
@@ -294,17 +287,11 @@ impl RuntimeApp for DioxusRuntimeApp {
     }
 
     fn poll_async_work(&mut self) -> bool {
-        self.surface.poll_work(&self.waker)
+        self.surface.poll_work(self.wake.waker())
     }
 
     fn install_wake_bridge(&mut self, wake: Arc<WakeBridge>) -> bool {
-        let had_pending = self.wake.take_pending();
-        let (waker, wake_token) = wake.detachable_waker();
-        // Dropping the previous `_wake_token` immediately disables zombie wakers from prior apps.
-        self._wake_token = wake_token;
-        self.waker = waker;
-        self.wake = wake;
-        had_pending
+        self.wake.install(wake)
     }
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> Result<bool, CapabilityUnsupported> {

@@ -402,7 +402,21 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
 
     assert!(session.dispatch_keydown("k", false, true).unwrap().is_some());
     assert!(session.store().find_by_test_id("command-palette").is_some());
-    assert!(session.dispatch_keydown("Escape", false, false).unwrap().is_some());
+    // Escape is no listener's: the app raises a close request and the browser closes the modal
+    // `<dialog>` natively, delivering the target-only `close` the session dispatches.
+    let _ = session.dispatch_keydown("Escape", false, false).unwrap();
+    let palette = session.store().find_by_test_id("command-palette").expect("palette open");
+    session.backend_mut().with_pending_events(|evs| {
+        evs.push_custom_with_flags(
+            SurfaceId::ROOT,
+            palette,
+            TimestampUs(2100),
+            "close",
+            &[],
+            nve_abi::EventFlags::EMPTY.with_bubbles(false),
+        );
+    });
+    session.pump_events().unwrap().expect("native dialog close");
     assert!(session.store().find_by_test_id("command-palette").is_none());
 
     // 4. Islands view bus broadcast & gesture arbitration.

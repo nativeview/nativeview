@@ -223,11 +223,6 @@ impl StudioWorkspaceModule {
         &mut self.surface
     }
 
-    /// Polls ready Dioxus async tasks against `waker`, returning `true` when dirty.
-    pub fn poll_work(&mut self, waker: &core::task::Waker) -> bool {
-        self.surface.poll_work(waker)
-    }
-
     /// Reconciles and commits the workspace directly into `backend` via [`nve_engine::StoreBackend`].
     pub fn commit_to<B: nve_engine::StoreBackend>(
         &mut self,
@@ -404,6 +399,10 @@ impl NveApp for StudioWorkspaceModule {
     fn render(&mut self, frame_id: FrameId) -> &[u8] {
         self.mounted = true;
         self.surface.render_nve2_slice(frame_id)
+    }
+
+    fn poll_work(&mut self, waker: &core::task::Waker) -> bool {
+        self.surface.poll_work(waker)
     }
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {

@@ -165,17 +165,10 @@ pub fn listbox_option_text_style(
         })
 }
 
-/// Builds the anchored `OverlayLayer::Popover` + `popover="auto"` table attribute, optionally
-/// attaching `data-nve-return-focus` so closing restores focus cleanly to the trigger.
-pub fn listbox_popover_table(
-    anchor_id: String,
-    open: bool,
-    return_focus_id: Option<String>,
-) -> nve_dioxus::TableAttr {
-    let mut data_attrs = Vec::new();
-    if let Some(rf) = return_focus_id {
-        data_attrs.push(("nve-return-focus".to_owned(), rf));
-    }
+/// Builds the anchored `OverlayLayer::Popover` + `popover="auto"` listbox table attribute. Its
+/// options carry `keep_focus_on_press`, so focus never leaves the combobox and closing needs no
+/// return-focus target (a light-dismiss press elsewhere keeps the natively moved focus).
+pub fn listbox_popover_table(anchor_id: String, open: bool) -> nve_dioxus::TableAttr {
     super::html_tables::html_popover_table(
         "auto".to_owned(),
         open,
@@ -187,6 +180,6 @@ pub fn listbox_popover_table(
                 .with_offset(4.0)
                 .with_auto_size(true),
         ),
-        data_attrs,
+        Vec::new(),
     )
 }

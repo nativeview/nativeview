@@ -1,15 +1,17 @@
 //! Mechanical source guards for the Tier-1 Core Controls (`nve-ui` Slice C):
 //!
-//! - `[INV:slider-no-text-input]`: every `role="slider"` component owns zero `TextInput` rows
-//!   (no `textinput`, no `FormHiddenField`, no text change listeners) and takes AT numeric
-//!   updates through `onsetnumericvalue`; the Skia host routes AccessKit `SetNumericValue` as a
-//!   `setnumericvalue` custom event, never a `TextChange`.
-//! - `[INV:tooltip-focusable-describedby]`: every focusable control consumes the enclosing
-//!   `TooltipTriggerContext`, merges its bubble id onto its OWN `aria-describedby`, and reports
-//!   focus/blur, so the description lands on the real focusable element (not a wrapper).
+//! - `[INV:slider-no-text-input]`: every `role="slider"` component exposes zero `TextInput` rows
+//!   to assistive tech (no `textinput`, no text change listeners; its form value is the
+//!   a11y-pruned `HiddenInput`) and takes AT numeric updates through `onsetnumericvalue`; the
+//!   Skia host routes AccessKit `SetNumericValue` as a `setnumericvalue` custom event, never a
+//!   `TextChange`.
+//! - `[INV:tooltip-focusable-describedby]`: every focusable `#[component]` of the tooltip-aware
+//!   control files consumes the enclosing `TooltipTriggerContext`, merges its bubble id onto its
+//!   OWN `aria-describedby`, and reports focus/blur, so the description lands on the real
+//!   focusable element (not a wrapper).
 //! - `[INV:controls-form-draft-safe]`: controls never write `FormController` fields directly;
-//!   they sync through `use_sync_form_field` / `FormHiddenField`, which keep restored
-//!   `<Form persist_key>` drafts on mount and write only on later prop changes.
+//!   they sync through `use_form_value` (the prop is the single source of truth; a restored
+//!   `<Form persist_key>` draft is claimed once and applied through the control's `on_change`).
 //!
 //! `rsx!` bodies are token streams `syn` cannot see into, so these guards scan comment-stripped
 //! source lines of non-test component files.
@@ -20,7 +22,7 @@ const COMPONENTS_DIR: &str = "packages/framework/ui/src/components";
 const FORM_SYNC_FILE: &str = "packages/framework/ui/src/components/form_view.rs";
 const SKIA_A11Y_FILE: &str = "hosts/skia-shell/src/window/a11y.rs";
 
-/// Component files that render focusable controls and must consume `TooltipTriggerContext`.
+/// Component files whose focusable `#[component]`s must consume `TooltipTriggerContext`.
 const TOOLTIP_CONSUMERS: &[&str] = &[
     "actions.rs",
     "forms.rs",
@@ -36,6 +38,12 @@ const SLIDER_BANNED: &[&str] = &[
     "ontextchange",
     "oninput",
     "TextInput",
+];
+/// Draft-safe sync primitives `form_view.rs` must keep.
+const DRAFT_SYNC_NEEDLES: &[&str] = &[
+    "fn use_form_value",
+    "take_restored_draft(",
+    "fn apply_restored_draft",
 ];
 const DRAFT_BANNED: &[&str] = &["register_text_field(", ".set_text(", ".set_value("];
 
@@ -176,15 +184,50 @@ pub fn scan_tooltip_consumer(rel: &str, src: &str, required: bool, out: &mut Vec
     }
 }
 
+/// `#[component]` bodies of `src` (from each marker to the next).
+fn component_chunks(src: &str) -> Vec<&str> {
+    let starts: Vec<usize> = src.match_indices("#[component]").map(|(i, _)| i).collect();
+    starts
+        .iter()
+        .enumerate()
+        .map(|(n, &s)| &src[s..starts.get(n + 1).copied().unwrap_or(src.len())])
+        .collect()
+}
+
+/// Scans every focusable `#[component]` of a tooltip-aware file: a component rendering a
+/// `tab_index` must consume the tooltip context itself, unless it delegates to the shared
+/// `ButtonPressable` (which does).
+pub fn scan_tooltip_components(rel: &str, src: &str, out: &mut Vec<Violation>) -> usize {
+    let mut focusable = 0;
+    for chunk in component_chunks(src) {
+        if !contains_code(chunk, "tab_index:") || contains_code(chunk, "ButtonPressable {") {
+            continue;
+        }
+        focusable += 1;
+        let before = out.len();
+        scan_tooltip_consumer(rel, chunk, true, out);
+        let name = chunk
+            .lines()
+            .find_map(|l| l.trim_start().strip_prefix("pub fn ").or(l.trim_start().strip_prefix("fn ")))
+            .and_then(|l| l.split('(').next())
+            .unwrap_or("?");
+        for v in &mut out[before..] {
+            v.reason = format!("`{name}`: {}", v.reason);
+        }
+    }
+    focusable
+}
+
 pub fn check_tooltip_focusable_describedby(idx: &RepoIndex) -> Vec<Violation> {
     let mut out = Vec::new();
     let mut seen = 0;
     for (rel, src) in component_sources(idx) {
-        let required = TOOLTIP_CONSUMERS
-            .iter()
-            .any(|f| rel == format!("{COMPONENTS_DIR}/{f}"));
-        seen += usize::from(required);
-        scan_tooltip_consumer(&rel, &src, required, &mut out);
+        if !TOOLTIP_CONSUMERS.iter().any(|f| rel == format!("{COMPONENTS_DIR}/{f}")) {
+            continue;
+        }
+        seen += 1;
+        let focusable = scan_tooltip_components(&rel, &src, &mut out);
+        assert!(focusable > 0, "{rel} lists no focusable component; tooltip consumer list is stale");
     }
     assert_eq!(seen, TOOLTIP_CONSUMERS.len(), "tooltip consumer file list is stale");
     out
@@ -202,7 +245,7 @@ pub fn scan_form_draft_writes(rel: &str, src: &str, out: &mut Vec<Violation>) {
                 ln,
                 line,
                 format!(
-                    "control writes form state via `{tok}`; use `use_sync_form_field` / `FormHiddenField` ([INV:controls-form-draft-safe])"
+                    "control writes form state via `{tok}`; use `use_form_value` ([INV:controls-form-draft-safe])"
                 ),
             ));
         }
@@ -215,7 +258,7 @@ pub fn check_controls_form_draft_safe(idx: &RepoIndex) -> Vec<Violation> {
         scan_form_draft_writes(&rel, &src, &mut out);
     }
     let sync = idx.read_text(FORM_SYNC_FILE).expect("form_view.rs");
-    for needle in ["fn use_sync_form_field", "ensure_text_field("] {
+    for needle in DRAFT_SYNC_NEEDLES {
         if !contains_code(&sync, needle) {
             out.push(Violation::new(
                 FORM_SYNC_FILE,
@@ -284,6 +327,20 @@ mod tests {
         let mut out = Vec::new();
         scan_tooltip_consumer(rel, "fn x() {}", false, &mut out);
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn tooltip_component_scan_is_per_component() {
+        let rel = "packages/framework/ui/src/components/forms.rs";
+        let consumer = "let t = use_tooltip_trigger();\nmerge_aria_describedby(d, t);\nTooltipTriggerContext::notify_focus(t, d);\nTooltipTriggerContext::notify_blur(t);\n";
+        // One compliant and one non-consuming focusable component in the same file.
+        let src = format!(
+            "#[component]\npub fn Good() {{\n{consumer}tab_index: 0,\n}}\n#[component]\nfn Leaky() {{\ntab_index: 0,\n}}\n#[component]\nfn Delegates() {{\nButtonPressable {{ tab_index: 0 }}\n}}\n#[component]\nfn Static() {{\ntext {{}}\n}}\n"
+        );
+        let mut out = Vec::new();
+        assert_eq!(scan_tooltip_components(rel, &src, &mut out), 2);
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(out[0].reason.starts_with("`Leaky`"), "{out:?}");
     }
 
     #[test]

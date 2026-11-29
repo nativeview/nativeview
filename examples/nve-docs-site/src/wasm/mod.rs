@@ -180,7 +180,9 @@ impl DocsWebSession {
         if drained.is_empty() {
             return Ok(());
         }
-        if self.surface.dispatch_events(drained.as_validated()) {
+        let changed = self.surface.dispatch_events(drained.as_validated());
+        self.backend.report_close_request(self.surface.take_close_request());
+        if changed {
             self.render_next_frame()?;
             self.sync_browser_chrome(true);
         }

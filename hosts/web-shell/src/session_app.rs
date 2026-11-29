@@ -112,7 +112,6 @@ impl SessionApp {
         }
     }
 
-    #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues", feature = "app-studio"))]
     pub(crate) fn poll_work(&mut self, waker: &core::task::Waker) -> bool {
         match self {
             #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
@@ -120,7 +119,7 @@ impl SessionApp {
             #[cfg(feature = "app-studio")]
             Self::Studio(module) => module.poll_work(waker),
             #[cfg(feature = "app-kitchen-sink")]
-            Self::KitchenSink(_) => false,
+            Self::KitchenSink(module) => module.poll_work(waker),
         }
     }
 
@@ -132,6 +131,17 @@ impl SessionApp {
             Self::Studio(module) => module.dispatch_events(events),
             #[cfg(feature = "app-kitchen-sink")]
             Self::KitchenSink(module) => module.dispatch_events(events),
+        }
+    }
+
+    pub(crate) fn take_close_request(&mut self) -> bool {
+        match self {
+            #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
+            Self::Dioxus(surface, _) => surface.take_close_request(),
+            #[cfg(feature = "app-studio")]
+            Self::Studio(module) => module.take_close_request(),
+            #[cfg(feature = "app-kitchen-sink")]
+            Self::KitchenSink(module) => module.take_close_request(),
         }
     }
 

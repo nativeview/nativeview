@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "packages/core/hash",
+    "packages/framework/timer",
     "packages/core/codec",
     "packages/core/abi",
     "packages/core/store",
@@ -111,6 +112,7 @@ panic = "deny"
 
 [workspace.dependencies]
 nve-hash = { version = "0.1.0", path = "packages/core/hash" }
+nve-timer = { version = "0.1.0", path = "packages/framework/timer" }
 nve-codec = { version = "0.1.0", path = "packages/core/codec" }
 nve-abi = { version = "0.1.0", path = "packages/core/abi" }
 nve-store = { version = "0.1.0", path = "packages/core/store" }

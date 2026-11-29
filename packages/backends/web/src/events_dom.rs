@@ -68,7 +68,9 @@ pub(crate) struct RootEventDelegator {
     programmatic_scroll_guard: Rc<RefCell<nve_abi::hash::HashMap<NodeId, (i32, i32)>>>,
     active_capture: Rc<RefCell<Option<ActivePointerCapture>>>,
     entered_chain: Rc<RefCell<Vec<NodeId>>>,
-    click: Option<DomListenerGuard>,
+    /// `click` delegate plus the `mousedown` keep-focus guard (`data-nve-keep-focus` press
+    /// targets are pressable, so both live exactly while any `Press` listener does).
+    click: Option<[DomListenerGuard; 2]>,
     /// `input` + `compositionstart` / `compositionupdate` / `compositionend`.
     input: Option<[DomListenerGuard; 4]>,
     focusin: Option<DomListenerGuard>,
@@ -202,7 +204,11 @@ impl RootEventDelegator {
             st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerEnter)
                 || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerLeave);
 
-        toggle_slot!(self.click, want_click, self.attach_click());
+        toggle_slot!(
+            self.click,
+            want_click,
+            [self.attach_click(), self.attach_keep_focus_mousedown()]
+        );
         toggle_slot!(
             self.input,
             want_input,
@@ -292,6 +298,21 @@ impl RootEventDelegator {
     }
 
     /// Click -> plugin click hooks (e.g. `<dialog closedby>` backdrop fallback), else `Press`.
+    /// A primary press inside an `Interaction::keep_focus_on_press` node keeps focus where it is:
+    /// `mousedown` `preventDefault` is the only way to stop the browser's press-focus
+    /// (`pointerdown` cannot), mirroring `nve_engine::press_focus_target` on native hosts.
+    fn attach_keep_focus_mousedown(&self) -> DomListenerGuard {
+        let r = self.root.clone();
+        self.on_root("mousedown", false, move |ev| {
+            if let Some(el) = target_to_element(ev.target())
+                && let Ok(Some(keeper)) = el.closest("[data-nve-keep-focus]")
+                && r.contains(Some(&keeper))
+            {
+                ev.prevent_default();
+            }
+        })
+    }
+
     fn attach_click(&self) -> DomListenerGuard {
         let r = self.root.clone();
         let sinks = self.sinks.clone();

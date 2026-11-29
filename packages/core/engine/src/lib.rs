@@ -11,6 +11,7 @@ pub mod hotreload;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod loader;
 pub mod persistence;
+pub mod pointer_norm;
 pub mod profiler;
 pub mod runtime_app;
 pub mod store_backend;
@@ -24,13 +25,15 @@ use nve_store::{ChangeSet, NodeStore};
 pub use app::{clear_last_ffi_panic, last_ffi_panic, take_last_ffi_panic, NveApp};
 pub use runtime_app::{AppFrame, CapabilityUnsupported, FrameTickHook, RuntimeApp};
 pub use store_backend::{StoreBackend, StoreWireReplica};
-pub use wake::{WakeBridge, WakeCallback, WakeDeferGuard, WakeToken};
+pub use wake::{AppWake, WakeBridge, WakeCallback, WakeDeferGuard, WakeToken};
 pub use focus::{
     first_focusable_in_subtree, first_matching_in_subtree, is_composite_aria_group,
     is_focusable_node, is_subtree_closed_overlay, is_subtree_disabled, is_text_entry_node,
     is_within_subtree, resolve_focus_recovery, snapshot_focus_anchor, topmost_open_modal,
     FocusAnchor, FocusRecoveryResult,
 };
+pub use focus_query::press_focus_target;
+pub use pointer_norm::{annotate_pointer_norms, needs_pointer_norms, pointer_norm_owner};
 pub use tracker::InteractionTracker;
 
 pub use hotreload::{

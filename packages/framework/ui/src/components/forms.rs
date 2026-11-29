@@ -5,7 +5,7 @@ use dioxus_core_macro::Props;
 use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 
-use crate::components::form_view::FormHiddenField;
+use crate::components::form_view::CheckedFormField;
 use crate::components::interactive::{use_instance_id, with_input_states, with_pressable_states};
 use crate::components::roles::{checkbox_colors, error_indicator, error_text, switch_colors};
 use crate::components::tooltip::{
@@ -372,11 +372,6 @@ pub fn Checkbox(
     let tab_index = if disabled { -1 } else { 0 };
     let a11y_label = accessibility_label.or_else(|| label.clone());
     let merged_desc = merge_aria_describedby(aria_describedby, tip_ctx);
-    let hidden_val = match checked {
-        CheckboxState::Checked => value.unwrap_or_else(|| "true".to_owned()),
-        CheckboxState::Indeterminate => "mixed".to_owned(),
-        CheckboxState::Unchecked => "false".to_owned(),
-    };
 
     rsx! {
         pressable {
@@ -424,8 +419,9 @@ pub fn Checkbox(
                     "{lbl}"
                 }
             }
+            // Like HTML, a mixed checkbox submits as unchecked (indeterminate is presentation).
             if let Some(field_name) = name {
-                FormHiddenField { name: field_name, value: hidden_val }
+                CheckedFormField { name: field_name, checked: checked.is_checked(), value, on_change }
             }
         }
     }
@@ -564,9 +560,6 @@ pub fn Switch(
                     handler.call(!checked);
                 }
             },
-            if let Some(field_name) = name {
-                FormHiddenField { name: field_name, value: aria_checked.to_owned() }
-            }
             view {
                 nve_style: track_style,
                 view {
@@ -578,6 +571,10 @@ pub fn Switch(
                     nve_style: lbl_style,
                     "{lbl}"
                 }
+            }
+            // Last, like `Checkbox`: the visual track stays the first child on every host.
+            if let Some(field_name) = name {
+                CheckedFormField { name: field_name, checked, on_change }
             }
         }
     }

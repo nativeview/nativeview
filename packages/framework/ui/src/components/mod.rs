@@ -5,6 +5,7 @@ pub mod bottom_sheet;
 pub mod bottom_sheet_state;
 pub mod combobox;
 pub mod combobox_state;
+pub(crate) mod control_chrome;
 pub mod date_picker;
 pub mod date_picker_calendar;
 pub mod date_picker_grid;
@@ -79,11 +80,11 @@ pub use listbox::{first_enabled_index, last_enabled_index, step_enabled_index, L
 pub use overlays::{Dialog, Modal, Popover, Tooltip};
 pub use radio::{radio_nav_index, radio_tab_stop, RadioGroup};
 pub use select::Select;
-pub use select_state::{SelectAction, SelectState};
+pub use select_state::{enabled_index_of, SelectAction, SelectState, SELECT_PAGE_STEP};
 pub use range_slider::RangeSlider;
 pub use slider::Slider;
-pub use slider_state::{parse_slider_key, SliderKeyStep, SliderMath};
-pub use tooltip::{use_tooltip_trigger, TooltipTriggerContext};
+pub use slider_state::{parse_slider_key, pick_range_thumb, SliderKeyStep, SliderRange};
+pub use tooltip::{use_tooltip_trigger, TooltipTrigger, TooltipTriggerContext};
 pub use tooltip_state::{
     TooltipDelayAction, TooltipDelayState, TooltipTriggerState, DEFAULT_OPEN_DELAY_MS,
     HOVER_GRACE_MS, WARM_GROUP_WINDOW_MS,

@@ -373,7 +373,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             }
         }
 
-        let res = self.finalize_input_turn(&events, visual_changed);
+        let res = self.finalize_input_turn(&mut events, visual_changed);
         self.drag.events_scratch = events;
         res
     }

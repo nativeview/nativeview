@@ -161,6 +161,9 @@ impl StoreMutationTx<'_, '_> {
             "autofocus" | "autoFocus" | "auto_focus" => {
                 self.tx.edit::<Interaction>(node).autofocus(b);
             }
+            "keepFocusOnPress" | "keep_focus_on_press" => {
+                self.tx.edit::<Interaction>(node).keep_focus_on_press(b);
+            }
             "multiline" => {
                 self.tx.edit::<TextInput>(node).multiline(b);
             }
@@ -254,7 +257,8 @@ impl StoreMutationTx<'_, '_> {
                 self.tx.edit::<TextInput>(node).pattern(value);
             }
             "multiline" | "secureTextEntry" | "secure_text_entry" | "readOnly" | "read_only"
-            | "readonly" | "required" | "disabled" | "autofocus" | "autoFocus" | "auto_focus" => {
+            | "readonly" | "required" | "disabled" | "autofocus" | "autoFocus" | "auto_focus"
+            | "keepFocusOnPress" | "keep_focus_on_press" => {
                 let b = matches!(value.trim(), "" | "true" | "1");
                 self.apply_bool_attr(node, name, b);
             }
@@ -376,6 +380,9 @@ impl StoreMutationTx<'_, '_> {
             }
             "autofocus" | "autoFocus" | "auto_focus" if self.tx.store().has::<Interaction>(node) => {
                 self.tx.edit::<Interaction>(node).autofocus(false);
+            }
+            "keepFocusOnPress" | "keep_focus_on_press" if self.tx.store().has::<Interaction>(node) => {
+                self.tx.edit::<Interaction>(node).keep_focus_on_press(false);
             }
             "tabIndex" | "tab-index" | "tab_index" if self.tx.store().has::<Interaction>(node) => {
                 self.tx.edit::<Interaction>(node).tab_index(None);

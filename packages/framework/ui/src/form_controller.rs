@@ -1,7 +1,7 @@
 //! Reusable headless [`FormController`] combining [`FormState`] validation/dirty tracking with
 //! automatic draft saving, restoration, and post-submit clearing via [`FormDraftStorage`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::form::FormState;
 use crate::form_draft::{
@@ -16,6 +16,10 @@ pub struct FormController {
     persist_key: Option<String>,
     storage: Box<dyn FormDraftStorage>,
     restored_draft: bool,
+    /// Restored draft fields no control has claimed yet ([`Self::take_restored_draft`]).
+    unclaimed_restored: BTreeSet<String>,
+    /// Fields omitted from submissions while empty (unchecked checkbox, unselected radio).
+    optional: BTreeSet<String>,
     max_draft_bytes: usize,
     form_error: Option<String>,
 }
@@ -33,6 +37,8 @@ impl FormController {
             persist_key: None,
             storage: default_draft_storage(),
             restored_draft: false,
+            unclaimed_restored: BTreeSet::new(),
+            optional: BTreeSet::new(),
             max_draft_bytes: DEFAULT_MAX_FORM_DRAFT_BYTES,
             form_error: None,
         }
@@ -43,23 +49,16 @@ impl FormController {
         storage: S,
     ) -> Self {
         Self {
-            state: FormState::new(),
             persist_key: Some(persist_key.into()),
             storage: Box::new(storage),
-            restored_draft: false,
-            max_draft_bytes: DEFAULT_MAX_FORM_DRAFT_BYTES,
-            form_error: None,
+            ..Self::new()
         }
     }
 
     pub fn with_default_persistence(persist_key: impl Into<String>) -> Self {
         Self {
-            state: FormState::new(),
             persist_key: Some(persist_key.into()),
-            storage: default_draft_storage(),
-            restored_draft: false,
-            max_draft_bytes: DEFAULT_MAX_FORM_DRAFT_BYTES,
-            form_error: None,
+            ..Self::new()
         }
     }
 
@@ -102,6 +101,28 @@ impl FormController {
         F: Fn(&String) -> Result<(), String> + 'static,
     {
         self.state.add_field_validator::<String, F>(name, validator)
+    }
+
+    /// Borrows the current text value of `name` without allocating (`None` if unregistered).
+    #[inline]
+    pub fn text_ref(&self, name: &str) -> Option<&str> {
+        self.state.value::<String>(name).map(String::as_str)
+    }
+
+    /// Marks `name` as omitted from submissions while its value is empty, like a native unchecked
+    /// checkbox or an unselected radio group (drafts still record the empty value).
+    pub fn mark_optional(&mut self, name: &str) {
+        if !self.optional.contains(name) {
+            self.optional.insert(name.to_owned());
+        }
+    }
+
+    /// Claims the restored draft value of `name` exactly once: the first control mounting under
+    /// that name applies it through its own `on_change`; later mounts never re-apply it.
+    pub fn take_restored_draft(&mut self, name: &str) -> Option<String> {
+        self.unclaimed_restored
+            .remove(name)
+            .then(|| self.text_value(name))
     }
 
     /// Returns the current text value of `name` (or empty string if unregistered).
@@ -148,6 +169,7 @@ impl FormController {
             if self.state.set_value(&name, val) {
                 applied_any = true;
             }
+            self.unclaimed_restored.insert(name);
         }
         if applied_any {
             self.restored_draft = true;
@@ -236,11 +258,19 @@ impl FormController {
         self.state.is_submitted()
     }
 
-    /// Collects all registered text field values as a deterministic map.
+    /// Collects the submitted field values as a deterministic map: empty optional fields
+    /// ([`Self::mark_optional`]) are omitted like native unchecked checkboxes.
     pub fn field_values(&self) -> BTreeMap<String, String> {
+        self.collect_values(true)
+    }
+
+    /// Every registered value (drafts keep empty optional fields so an unchecked box restores).
+    fn collect_values(&self, omit_empty_optional: bool) -> BTreeMap<String, String> {
         let mut map = BTreeMap::new();
         for id in self.state.field_ids() {
-            if let Some(val) = self.state.value::<String>(id) {
+            if let Some(val) = self.state.value::<String>(id)
+                && !(omit_empty_optional && val.is_empty() && self.optional.contains(id))
+            {
                 map.insert(id.clone(), val.clone());
             }
         }
@@ -301,7 +331,7 @@ impl FormController {
             self.restored_draft = false;
             return;
         }
-        match encode_form_draft(&self.field_values()) {
+        match encode_form_draft(&self.collect_values(false)) {
             Ok(encoded) if encoded.len() <= self.max_draft_bytes => {
                 if let Err(err) = self.storage.save_draft(&key, &encoded) {
                     #[cfg(not(target_arch = "wasm32"))]

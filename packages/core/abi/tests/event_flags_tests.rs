@@ -156,3 +156,27 @@ fn raw_ffi_ingress_rejects_hostile_target_local_norm_events() {
     assert_eq!(ev.target_norm_x(), Some(0.4));
     assert_eq!(ev.target_norm_y(), Some(0.8));
 }
+
+#[test]
+fn set_target_local_norm_patches_in_place_and_keeps_the_batch_sealed() {
+    use nve_abi::event::ValidatedEvents;
+
+    let mut buf = EventBatchBuf::new();
+    buf.push_pointer_ex(
+        SurfaceId::ROOT, NodeId::new(3, 1), TimestampUs(1), InteractionEvent::PointerMove,
+        40.0, 10.0, 1, 1, nve_abi::NVE_POINTER_TYPE_MOUSE, EventFlags::CAPTURE,
+    );
+    buf.push_key_down(SurfaceId::ROOT, NodeId::new(4, 1), TimestampUs(2), "a", "KeyA", EventFlags::EMPTY, 65);
+    assert!(!buf.set_target_local_norm(0, f32::NAN, 0.5), "non-finite norms are refused");
+    assert!(!buf.set_target_local_norm(9, 0.5, 0.5), "out of range");
+    assert!(buf.set_target_local_norm(0, 1.25, -0.5));
+    let key_inline = buf.as_validated().get(1).unwrap().flags().contains(EventFlags::INLINE_KEY_UTF8);
+    assert_eq!(!buf.set_target_local_norm(1, 0.5, 0.5), key_inline, "inline-key payloads are never clobbered");
+
+    let ev = buf.as_validated().get(0).unwrap();
+    assert_eq!((ev.target_norm_x(), ev.target_norm_y()), (Some(1.25), Some(-0.5)));
+    assert!(ev.flags().contains(EventFlags::CAPTURE), "other flags survive");
+    assert_eq!((ev.x(), ev.y()), (40.0, 10.0));
+    // The patched batch still passes raw FFI ingress validation.
+    assert!(ValidatedEvents::validate(buf.events(), buf.bytes()).is_ok());
+}

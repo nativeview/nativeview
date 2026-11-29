@@ -451,7 +451,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
 
         write_ghost_overlay(&mut self.drag.ghost_overlay, x, y, ghost_label.as_str(), next_target.is_some());
-        let res = self.finalize_input_turn(&events, true);
+        let res = self.finalize_input_turn(&mut events, true);
         self.drag.events_scratch = events;
         Ok(Some(res?))
     }
@@ -522,7 +522,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             let end_meta = internal_drag_meta(session_id, source, end_effect, allowed_effects, end_flags);
             events.push_drag_end(self.surface_id, end_node, ts, x, y, end_meta, drag_flags(modifiers, EventFlags::EMPTY));
         }
-        let res = self.finalize_input_turn(&events, true);
+        let res = self.finalize_input_turn(&mut events, true);
         self.drag.events_scratch = events;
         Ok(Some(res?))
     }
@@ -586,7 +586,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             DragPhase::Idle | DragPhase::Pending { .. } => {}
         }
 
-        let res = self.finalize_input_turn(&events, true);
+        let res = self.finalize_input_turn(&mut events, true);
         self.drag.events_scratch = events;
         res
     }

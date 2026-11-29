@@ -508,6 +508,11 @@ impl WebBackend {
             set_or_remove_attr(el, "tabindex", ti_str.as_deref().unwrap_or(""));
             let cap = if !inter.disabled() && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown { "primary" } else { "" };
             set_or_remove_attr(el, "data-nve-capture", cap);
+            if inter.keep_focus_on_press() {
+                let _ = el.set_attribute("data-nve-keep-focus", "");
+            } else {
+                let _ = el.remove_attribute("data-nve-keep-focus");
+            }
             let want_autofocus = inter.autofocus() && !inter.disabled();
             if want_autofocus && !el.has_attribute("autofocus") {
                 let _ = el.set_attribute("autofocus", "");
@@ -516,7 +521,14 @@ impl WebBackend {
                 let _ = el.remove_attribute("autofocus");
             }
         } else {
-            for attr in ["disabled", "aria-disabled", "tabindex", "data-nve-capture", "autofocus"] {
+            for attr in [
+                "disabled",
+                "aria-disabled",
+                "tabindex",
+                "data-nve-capture",
+                "data-nve-keep-focus",
+                "autofocus",
+            ] {
                 let _ = el.remove_attribute(attr);
             }
         }

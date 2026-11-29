@@ -693,6 +693,9 @@ fn HoverTooltipAndRangeApp() -> Element {
                 Tooltip {
                     test_id: "hover-tip",
                     content: "Top-layer hint",
+                    trigger: nve_ui::TooltipTrigger::Wrapper,
+                    open_delay_ms: 40,
+                    hover_grace_ms: 40,
                     text { "Target" }
                 }
                 DateRangePicker {
@@ -710,8 +713,18 @@ fn tooltip_pointer_hover_and_date_range_hover_preview_work() {
     let mut h = UiHarness::new(HoverTooltipAndRangeApp);
     assert!(h.maybe_find("hover-tip-bubble").is_none());
 
-    // PointerEnter opens Tooltip in OverlayLayer::Tooltip; PointerLeave closes it.
-    h.pointer_event("hover-tip-trigger", nve_abi::InteractionEvent::PointerEnter, 10.0, 10.0, 0, false);
+    // PointerEnter opens Tooltip in OverlayLayer::Tooltip after the open delay (real
+    // `nve_timer` on native hosts); PointerLeave closes it after the hover grace.
+    let enter = nve_abi::InteractionEvent::PointerEnter;
+    let leave = nve_abi::InteractionEvent::PointerLeave;
+    h.pointer_event("hover-tip-trigger", enter, 10.0, 10.0, 0, false);
+    assert!(h.maybe_find("hover-tip-bubble").is_none(), "open is delayed");
+    // A pointer that leaves before the delay never opens it.
+    h.pointer_event("hover-tip-trigger", leave, 50.0, 50.0, 0, false);
+    h.advance_real_time(100);
+    assert!(h.maybe_find("hover-tip-bubble").is_none(), "cancelled by leave");
+    h.pointer_event("hover-tip-trigger", enter, 10.0, 10.0, 0, false);
+    h.advance_real_time(100);
     let bubble = h.find("hover-tip-bubble");
     assert_eq!(h.raw_str(bubble, "id"), Some("hover-tip-bubble"));
     assert_eq!(
@@ -725,7 +738,9 @@ fn tooltip_pointer_hover_and_date_range_hover_preview_work() {
                 | nve_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE,
         ))
     );
-    h.pointer_event("hover-tip-trigger", nve_abi::InteractionEvent::PointerLeave, 50.0, 50.0, 0, false);
+    h.pointer_event("hover-tip-trigger", leave, 50.0, 50.0, 0, false);
+    assert!(h.maybe_find("hover-tip-bubble").is_some(), "hover grace keeps it briefly");
+    h.advance_real_time(100);
     assert!(h.maybe_find("hover-tip-bubble").is_none());
 
     // DateRangePicker: clicking anchor (June 10) + hovering June 14 previews June 10..=14!
@@ -740,3 +755,44 @@ fn tooltip_pointer_hover_and_date_range_hover_preview_work() {
         Some("true")
     );
 }
+
+#[component]
+fn LoneTooltipApp() -> Element {
+    rsx! {
+        ThemeProvider {
+            theme: Theme::LIGHT,
+            Tooltip {
+                test_id: "hover-tip",
+                content: "Top-layer hint",
+                trigger: nve_ui::TooltipTrigger::Wrapper,
+                open_delay_ms: 40,
+                hover_grace_ms: 40,
+                text { "Target" }
+            }
+        }
+    }
+}
+
+#[test]
+fn pending_tooltip_escape_raises_the_close_request_and_visible_one_consumes_it() {
+    let mut h = UiHarness::new(LoneTooltipApp);
+    let enter = nve_abi::InteractionEvent::PointerEnter;
+    let leave = nve_abi::InteractionEvent::PointerLeave;
+    // Escape cancels a pending open without being consumed: it raises the close request that
+    // closes the topmost escapable overlay (an enclosing dialog in real apps).
+    h.pointer_event("hover-tip-trigger", enter, 10.0, 10.0, 0, false);
+    h.keydown("hover-tip-trigger", "Escape", false);
+    assert!(h.last_close_request, "a pending tooltip does not consume Escape");
+    h.advance_real_time(100);
+    assert!(h.maybe_find("hover-tip-bubble").is_none(), "cancelled by Escape");
+    // A visible tooltip consumes it.
+    h.pointer_event("hover-tip-trigger", leave, 50.0, 50.0, 0, false);
+    h.advance_real_time(100);
+    h.pointer_event("hover-tip-trigger", enter, 10.0, 10.0, 0, false);
+    h.advance_real_time(100);
+    assert!(h.maybe_find("hover-tip-bubble").is_some());
+    h.keydown("hover-tip-trigger", "Escape", false);
+    assert!(!h.last_close_request, "a visible tooltip consumes Escape");
+    assert!(h.maybe_find("hover-tip-bubble").is_none());
+}
+

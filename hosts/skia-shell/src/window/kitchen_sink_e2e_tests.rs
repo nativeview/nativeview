@@ -106,6 +106,20 @@ fn click_test_id(session: &mut KitchenSinkSession, tid: &str) {
         .expect("click test_id");
 }
 
+/// Drives async work the way a woken host loop does (poll + render) until `done` holds; real
+/// `nve-timer` delays (tooltip open/close) elapse in wall-clock time.
+fn pump_async_until(session: &mut KitchenSinkSession, what: &str, done: impl Fn(&KitchenSinkSession) -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !done(session) {
+        assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+        if super::DesktopApp::poll_async_work(session.app_mut()) {
+            session.render_and_rasterize().expect("async frame");
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+}
+
 #[test]
 fn kitchen_sink_desktop_session_behavioral_e2e() {
     let surface = nve_example_kitchen_sink::create_surface(SurfaceId::ROOT);
@@ -351,6 +365,9 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
             tip_rect.y + tip_rect.height * 0.5,
         )
         .expect("hover tooltip trigger");
+    pump_async_until(&mut session, "the delayed tooltip open", |s| {
+        s.store().find_by_test_id("ks-tooltip-bubble").is_some()
+    });
     let tip_id = session.store().find_by_test_id("ks-tooltip-bubble")
         .expect("hovering Tooltip trigger must open ks-tooltip-bubble");
     let ro_tip = session
@@ -363,10 +380,9 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
     session
         .handle_pointer_move_logical(8.0, 8.0)
         .expect("leave tooltip trigger");
-    assert!(
-        session.store().find_by_test_id("ks-tooltip-bubble").is_none(),
-        "leaving Tooltip trigger must dismiss ks-tooltip-bubble"
-    );
+    pump_async_until(&mut session, "leaving Tooltip trigger to dismiss ks-tooltip-bubble", |s| {
+        s.store().find_by_test_id("ks-tooltip-bubble").is_none()
+    });
 
     // Open Dialog -> centered modal overlay with backdrop scrim:
     // 1. Clicking non-interactive interior padding keeps Dialog open.

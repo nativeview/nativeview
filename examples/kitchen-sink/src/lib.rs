@@ -273,6 +273,10 @@ impl NveApp for KitchenSinkModule {
         self.surface.take_close_request()
     }
 
+    fn poll_work(&mut self, waker: &core::task::Waker) -> bool {
+        self.surface.poll_work(waker)
+    }
+
     fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
         self.host_services.bind(callbacks);
     }

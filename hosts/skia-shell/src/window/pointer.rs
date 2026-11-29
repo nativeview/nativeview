@@ -10,7 +10,7 @@ use nve_backend_skia::{FocusModality, InteractionState};
 use nve_tables::tables::Overlay;
 use winit::keyboard::ModifiersState;
 
-use super::input::hit_test_focusable;
+use super::input::press_focus_at;
 pub(super) use super::pointer_helpers::mouse_button_code;
 use super::pointer_helpers::{
     button_mask, find_capture_target, has_ancestor_listener, has_direct_listener, is_node_within,
@@ -22,10 +22,8 @@ use super::{DesktopApp, DesktopHostError};
 const PRIMARY_POINTER_ID: u32 = 1;
 
 impl<A: DesktopApp> DesktopSession<A> {
-    /// Pushes a primary-mouse pointer event for `target` with the current button mask. When
-    /// `capture_owner` is set, attaches `EventFlags::TARGET_LOCAL_NORM` coordinates normalized to
-    /// the capture owner's rect (not the hit node), so captured drags map 1:1 onto e.g. a slider
-    /// track even while the pointer is outside it.
+    /// Pushes a primary-mouse pointer event for `target` with the current button mask
+    /// (`finalize_input_turn` attaches the shared capture-owner norms).
     #[allow(clippy::too_many_arguments)]
     fn push_mouse(
         &self,
@@ -36,16 +34,8 @@ impl<A: DesktopApp> DesktopSession<A> {
         x: f32,
         y: f32,
         flags: EventFlags,
-        capture_owner: Option<NodeId>,
     ) {
-        let norm = capture_owner.and_then(|owner| {
-            let (store, backend) = (self.replica.store(), self.replica.backend());
-            let r = backend
-                .visual_rect_of(store, owner)
-                .or_else(|| backend.layout_tree().layout_of(owner))?;
-            nve_abi::target_local_norm(r.x, r.y, r.width, r.height, x, y)
-        });
-        events.push_pointer_ex_norm(
+        events.push_pointer_ex(
             self.surface_id,
             target,
             ts,
@@ -56,7 +46,6 @@ impl<A: DesktopApp> DesktopSession<A> {
             self.pointer_buttons,
             NVE_POINTER_TYPE_MOUSE,
             flags,
-            norm,
         );
     }
 
@@ -161,7 +150,6 @@ impl<A: DesktopApp> DesktopSession<A> {
                         x,
                         y,
                         pointer_flags(modifiers, button, EventFlags::CAPTURE | EventFlags::NO_BUBBLE),
-                        Some(cap_id),
                     );
                 }
             } else {
@@ -185,16 +173,15 @@ impl<A: DesktopApp> DesktopSession<A> {
                         x,
                         y,
                         pointer_flags(modifiers, button, EventFlags::EMPTY),
-                        None,
                     );
                 }
             }
-            return self.finalize_input_turn(&events, false);
+            return self.finalize_input_turn(&mut events, false);
         }
 
         let prev_focus = self.replica.backend().focused_node();
         let had_preedit = self.replica.backend().focus_state().ime_preedit.is_some();
-        let next_focus = hit_test_focusable(self.replica.store(), self.replica.backend(), x, y);
+        let next_focus = press_focus_at(self.replica.store(), self.replica.backend(), x, y);
         let hit = self
             .replica
             .backend()
@@ -282,7 +269,6 @@ impl<A: DesktopApp> DesktopSession<A> {
                 x,
                 y,
                 pointer_flags(modifiers, button, extra),
-                captured_id,
             );
         }
 
@@ -335,7 +321,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             self.maybe_begin_pending_drag(x, y);
         }
 
-        self.finalize_input_turn(&events, visual_changed)
+        self.finalize_input_turn(&mut events, visual_changed)
     }
 
     /// Performs a complete primary click (`PointerDown` followed by `PointerUp` + `Press`).
@@ -393,7 +379,6 @@ impl<A: DesktopApp> DesktopSession<A> {
                     x,
                     y,
                     pointer_flags(modifiers, 0, EventFlags::CAPTURE | EventFlags::NO_BUBBLE),
-                    Some(cap_id),
                 );
             }
         } else {
@@ -410,7 +395,6 @@ impl<A: DesktopApp> DesktopSession<A> {
                     x,
                     y,
                     pointer_flags(modifiers, 0, EventFlags::EMPTY),
-                    None,
                 );
             }
         }
@@ -437,7 +421,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             }
         }
 
-        self.finalize_input_turn(&events, visual_changed)
+        self.finalize_input_turn(&mut events, visual_changed)
     }
 
     #[cfg(test)]
@@ -457,7 +441,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         let ts = TimestampUs(now_us());
         let mut events = EventBatchBuf::with_capacity(4, 0);
         self.push_hover_transitions(&mut events, ts, x, y, self.pointer_buttons, self.modifiers);
-        self.finalize_input_turn(&events, visual_changed)
+        self.finalize_input_turn(&mut events, visual_changed)
             .unwrap_or(visual_changed)
             || insp_changed
     }
@@ -494,7 +478,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             );
         }
         self.push_hover_transitions(&mut events, ts, x, y, 0, self.modifiers);
-        Ok(self.finalize_input_turn(&events, visual_changed)? || drag_cancelled)
+        Ok(self.finalize_input_turn(&mut events, visual_changed)? || drag_cancelled)
     }
 
     /// Cancels active pointer capture and hover on OS window blur (`WindowEvent::Focused(false)`),
@@ -544,7 +528,6 @@ impl<A: DesktopApp> DesktopSession<A> {
                         x,
                         y,
                         pointer_flags(modifiers, button, EventFlags::CAPTURE | EventFlags::NO_BUBBLE),
-                        Some(cap_id),
                     );
                 }
             } else {
@@ -568,11 +551,10 @@ impl<A: DesktopApp> DesktopSession<A> {
                         x,
                         y,
                         pointer_flags(modifiers, button, EventFlags::EMPTY),
-                        None,
                     );
                 }
             }
-            return self.finalize_input_turn(&events, false);
+            return self.finalize_input_turn(&mut events, false);
         }
 
         self.dragging_text_node = None;
@@ -600,7 +582,6 @@ impl<A: DesktopApp> DesktopSession<A> {
                     x,
                     y,
                     pointer_flags(modifiers, button, EventFlags::CAPTURE | EventFlags::NO_BUBBLE),
-                    Some(cap_id),
                 );
             }
         } else if let Some(target_id) = hit
@@ -614,13 +595,12 @@ impl<A: DesktopApp> DesktopSession<A> {
                 x,
                 y,
                 pointer_flags(modifiers, button, EventFlags::EMPTY),
-                None,
             );
         }
         if let Some(clicked_id) = clicked {
             events.push_press(self.surface_id, clicked_id, ts, x, y);
         }
-        self.finalize_input_turn(&events, visual_changed)
+        self.finalize_input_turn(&mut events, visual_changed)
     }
 
     /// Finishes any in-progress mouse drag selection and releases primary press state.

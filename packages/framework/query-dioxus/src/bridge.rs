@@ -421,8 +421,8 @@ pub(crate) fn consume_bridge() -> DioxusQueryBridge {
 
 /// Provides an [`ErasedQueryClient`] and its zero-polling wake bridge to descendant components.
 ///
-/// Pass an optional `sleep` handle to override the exponential retry-backoff timer (e.g.
-/// `SleepHandle::new(nve_http_web::browser_sleep_ms)` on `wasm32` or a deterministic mock in tests).
+/// Pass an optional `sleep` handle to override the exponential retry-backoff timer (defaults to
+/// [`nve_timer::sleep_ms`]; tests inject a deterministic mock).
 #[component]
 pub fn QueryClientProvider(
     client: ErasedQueryClient,

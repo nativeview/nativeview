@@ -64,6 +64,8 @@ mod pointer_focus_tests;
 #[cfg(test)]
 mod recovery_tests;
 #[cfg(test)]
+mod pointer_norm_tests;
+#[cfg(test)]
 mod scroll_keydown_tests;
 #[cfg(test)]
 mod scroll_physics_e2e_tests;

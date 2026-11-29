@@ -1,7 +1,11 @@
-//! Accessible single-select [`Select`] component (`role="combobox"`, `aria-haspopup="listbox"`,
-//! `aria-expanded`, `aria-controls`, `aria-activedescendant`, `OverlayLayer::Popover` listbox,
-//! `tab_index: -1` options preventing focus theft, Unicode [`crate::typeahead::TypeaheadBuffer`],
-//! draft-safe [`FormHiddenField`], and [`TooltipTriggerContext`] integration).
+//! Accessible single-select [`Select`]: the APG select-only combobox (`role="combobox"`,
+//! `aria-haspopup="listbox"`, `aria-expanded`, `aria-controls` while open,
+//! `aria-activedescendant`) over an `OverlayLayer::Popover` listbox whose options keep focus on
+//! the combobox (`keep_focus_on_press`), Unicode typeahead, and a native form field.
+//!
+//! The parent's `value` prop is the single source of truth for the displayed value; the
+//! component owns only the transient popup state ([`SelectState`]). Key handling reads the props
+//! through `CopyValue`s and allocates only when a different option is committed.
 
 use dioxus_core::{use_hook, EventHandler};
 use dioxus_core_macro::Props;
@@ -9,38 +13,65 @@ use dioxus_signals::CopyValue;
 use nve_abi::{FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 
-use crate::components::form_view::FormHiddenField;
-use crate::components::interactive::{use_instance_id, with_pressable_states};
+use crate::components::control_chrome::{control_desc_style, control_label_style, join_describedby};
+use crate::components::form_view::{use_choice_form_value, HiddenInput};
+use crate::components::interactive::{monotonic_now_ms, use_instance_id, with_pressable_states};
 use crate::components::listbox::{
     listbox_option_style, listbox_option_text_style, listbox_popover_style, listbox_popover_table,
     ListOption,
 };
-use crate::components::roles::{error_text, select_colors};
-use crate::components::select_state::{SelectAction, SelectState};
+use crate::components::roles::select_colors;
+use crate::components::select_state::{enabled_index_of, SelectAction, SelectState};
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
     TooltipTriggerContext,
 };
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
-use crate::theme::use_theme;
+use crate::theme::{use_theme, Theme};
 
-#[cfg(target_arch = "wasm32")]
-fn now_ms() -> u64 {
-    web_sys::window()
-        .and_then(|w| w.performance())
-        .map_or(0, |p| p.now() as u64)
+/// Latest props the event handlers read without cloning them per event.
+#[derive(Clone, Copy)]
+struct LiveProps {
+    options: CopyValue<Vec<ListOption>>,
+    value: CopyValue<Option<String>>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn now_ms() -> u64 {
-    use std::sync::OnceLock;
-    use std::time::Instant;
-    static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+impl LiveProps {
+    fn sync(&mut self, options: &[ListOption], value: Option<&str>) {
+        if self.options.peek().as_slice() != options {
+            self.options.set(options.to_vec());
+        }
+        if self.value.peek().as_deref() != value {
+            self.value.set(value.map(str::to_owned));
+        }
+    }
+
+    /// Calls `on_change` with option `idx` unless it is already the selected value.
+    fn commit(&self, idx: usize, on_change: Option<EventHandler<String>>) {
+        let options = self.options.peek();
+        let Some(opt) = options.get(idx) else { return };
+        if self.value.peek().as_deref() != Some(opt.value.as_str())
+            && let Some(handler) = on_change
+        {
+            handler.call(opt.value.clone());
+        }
+    }
 }
 
-/// Accessible single-select dropdown (`role="combobox"`, `aria-haspopup="listbox"`,
-/// `OverlayLayer::Popover` listbox with `tab_index: -1` options and Unicode typeahead).
+fn chevron_style(theme: &Theme) -> TypedStyle {
+    TypedStyle::new()
+        .flex_shrink(0.0)
+        .line_height_ratio(1.0)
+        .text_style(TypedTextStyle {
+            color: theme.text.secondary,
+            font_size: theme.typography.ui.size,
+            font_weight: 600,
+            text_align: TextAlign::Center,
+            opacity: 1.0,
+        })
+}
+
+/// Accessible single-select dropdown.
 #[component]
 pub fn Select(
     options: Vec<ListOption>,
@@ -60,19 +91,13 @@ pub fn Select(
 ) -> Element {
     let theme = use_theme();
     let tip_ctx = use_tooltip_trigger();
-
-    let mut last_value_prop = use_hook(|| CopyValue::new(value.clone()));
-    let mut state = use_signal(|| SelectState::new(options.clone(), value.clone()));
-    {
-        let mut s = state.write_unchecked();
-        if s.options() != options.as_slice() {
-            s.set_options(options.clone());
-        }
-        if *last_value_prop.peek() != value {
-            last_value_prop.set(value.clone());
-            s.set_selected(value.clone());
-        }
-    }
+    let mut state = use_signal(SelectState::new);
+    let mut props = use_hook(|| LiveProps {
+        options: CopyValue::new(Vec::new()),
+        value: CopyValue::new(None),
+    });
+    props.sync(&options, value.as_deref());
+    use_choice_form_value(name.as_deref(), value.as_deref(), &options, on_change);
 
     let base_id = use_instance_id(
         "nve-select",
@@ -94,32 +119,25 @@ pub fn Select(
         None
     };
 
-    let (is_open, selected_val, selected_label, active_desc, active_val) = {
+    // Display always follows the prop: an unknown or disabled value shows its label if present.
+    let selected_label = value
+        .as_deref()
+        .and_then(|v| options.iter().find(|o| o.value == v))
+        .map(|o| o.label.clone());
+    let (is_open, highlighted) = {
         let s = state.read();
-        (
-            s.is_open(),
-            s.selected().map(str::to_owned),
-            s.selected_option().map(|o| o.label.clone()),
-            s.active_option_id(&base_id),
-            s.highlighted_option().map(|o| o.value.clone()),
-        )
+        (s.is_open(), s.highlighted(&options))
     };
 
     let has_error = error.is_some();
     let sc = select_colors(&theme, is_open, has_error);
-    let trigger_bg = if disabled {
-        theme.surface.subtle
-    } else {
-        sc.bg
-    };
-
+    let trigger_bg = if disabled { theme.surface.subtle } else { sc.bg };
     let wrap_style = TypedStyle::new()
         .flex_col()
         .gap(theme.spacing.xs)
         .width_pct(100.0)
         .min_width_px(0.0)
         .merge_opt(nve_style.as_ref());
-
     let trigger_style = apply_tooltip_disabled_pointer_events(
         with_pressable_states(
             TypedStyle::new()
@@ -146,124 +164,69 @@ pub fn Select(
         disabled,
         tip_ctx,
     );
-
     let trigger_text_style = TypedStyle::new()
         .flex_shrink(1.0)
         .min_width_px(0.0)
         .overflow_wrap(OverflowWrap::BreakWord)
         .line_height_ratio(theme.typography.body.line_height)
         .text_style(TypedTextStyle {
-            color: if selected_label.is_some() {
-                sc.fg
-            } else {
-                theme.text.tertiary
-            },
+            color: if selected_label.is_some() { sc.fg } else { theme.text.tertiary },
             font_size: theme.typography.body.size,
             font_weight: 400,
             text_align: TextAlign::Left,
             opacity: 1.0,
         });
 
-    let chevron_style = TypedStyle::new()
-        .flex_shrink(0.0)
-        .line_height_ratio(1.0)
-        .text_style(TypedTextStyle {
-            color: theme.text.secondary,
-            font_size: theme.typography.ui.size,
-            font_weight: 600,
-            text_align: TextAlign::Center,
-            opacity: 1.0,
-        });
-
-    let label_style = TypedStyle::new()
-        .min_width_px(0.0)
-        .line_height_ratio(theme.typography.ui.line_height)
-        .text_style(TypedTextStyle {
-            color: theme.text.primary,
-            font_size: theme.typography.ui.size,
-            font_weight: 600,
-            text_align: TextAlign::Left,
-            opacity: if disabled { 0.6 } else { 1.0 },
-        });
-
-    let desc_style = TypedStyle::new()
-        .min_width_px(0.0)
-        .line_height_ratio(theme.typography.caption.line_height)
-        .text_style(TypedTextStyle {
-            color: if has_error {
-                error_text(&theme)
-            } else {
-                theme.text.tertiary
-            },
-            font_size: theme.typography.caption.size,
-            font_weight: if has_error { 500 } else { 400 },
-            text_align: TextAlign::Left,
-            opacity: 1.0,
-        });
-
-    let listbox_style = listbox_popover_style(&theme);
-    let listbox_table =
-        listbox_popover_table(trigger_id.clone(), is_open, Some(trigger_id.clone()));
-
-    let rendered_options: Vec<Element> = options
-        .iter()
-        .map(|opt| {
-            let is_hl = active_val.as_deref() == Some(opt.value.as_str()) && !opt.disabled;
-            let is_sel = selected_val.as_deref() == Some(opt.value.as_str());
-            let opt_tid = format!("{base_id}-option-{}", opt.value);
-            let opt_val = opt.value.clone();
-            let opt_label = opt.label.clone();
-            let opt_disabled = opt.disabled;
-            let opt_style = listbox_option_style(&theme, is_hl, opt_disabled);
-            let opt_text_style = listbox_option_text_style(&theme, is_sel, is_hl);
-            let aria_sel = if is_sel { "true" } else { "false" };
-
-            rsx! {
-                pressable {
-                    key: "{opt_val}",
-                    id: "{opt_tid}",
-                    test_id: "{opt_tid}",
-                    accessibility_role: "option",
-                    aria_selected: "{aria_sel}",
-                    disabled: opt_disabled,
-                    tab_index: -1,
-                    nve_style: opt_style,
-                    onpress: move |_| {
-                        if !disabled && !opt_disabled {
-                            let act = state.write().select_value(&opt_val);
-                            if let SelectAction::Selected(v) = act
-                                && let Some(handler) = on_change
-                            {
-                                handler.call(v);
+    let rendered_options: Vec<Element> = if is_open {
+        options
+            .iter()
+            .enumerate()
+            .map(|(idx, opt)| {
+                let is_hl = highlighted == Some(idx);
+                let is_sel = value.as_deref() == Some(opt.value.as_str());
+                let opt_disabled = opt.disabled;
+                rsx! {
+                    pressable {
+                        key: "{opt.value}",
+                        id: format!("{base_id}-opt{idx}"),
+                        test_id: format!("{base_id}-option-{}", opt.value),
+                        accessibility_role: "option",
+                        aria_selected: if is_sel { "true" } else { "false" },
+                        disabled: opt_disabled,
+                        keep_focus_on_press: true,
+                        nve_style: listbox_option_style(&theme, is_hl, opt_disabled),
+                        onpointerenter: move |_| {
+                            if !disabled {
+                                let _ = state.write().hover(&props.options.peek(), idx);
                             }
-                        }
-                    },
-                    text {
-                        nve_style: opt_text_style,
-                        "{opt_label}"
-                    }
-                    if is_sel {
+                        },
+                        onpress: move |_| {
+                            if disabled {
+                                return;
+                            }
+                            if let SelectAction::Commit(i) = state.write().commit(&props.options.peek(), idx) {
+                                props.commit(i, on_change);
+                            }
+                        },
                         text {
-                            nve_style: chevron_style.clone(),
-                            "\u{2713}"
+                            nve_style: listbox_option_text_style(&theme, is_sel, is_hl),
+                            "{opt.label}"
+                        }
+                        if is_sel {
+                            text { nve_style: chevron_style(&theme), "\u{2713}" }
                         }
                     }
                 }
-            }
-        })
-        .collect();
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     let display_text = selected_label.unwrap_or(placeholder);
-    let aria_expanded = if is_open { "true" } else { "false" };
-    let chevron = if is_open { "\u{25B4}" } else { "\u{25BE}" };
-    let own_desc = match (aria_describedby, desc_id.clone()) {
-        (Some(a), Some(b)) => Some(format!("{a} {b}")),
-        (Some(a), None) => Some(a),
-        (None, b) => b,
-    };
-    let merged_desc = merge_aria_describedby(own_desc, tip_ctx);
+    let merged_desc = merge_aria_describedby(join_describedby(aria_describedby, desc_id.clone()), tip_ctx);
     let a11y_label = accessibility_label.or_else(|| label.clone());
-    let hidden_val = selected_val.unwrap_or_default();
+    let listbox_labelledby = label_id.clone();
 
     rsx! {
         view {
@@ -273,12 +236,9 @@ pub fn Select(
                 text {
                     id: label_id.clone(),
                     test_id: label_id.clone(),
-                    nve_style: label_style,
+                    nve_style: control_label_style(&theme, disabled),
                     "{lbl}"
                 }
-            }
-            if let Some(field_name) = name {
-                FormHiddenField { name: field_name, value: hidden_val }
             }
             pressable {
                 id: "{trigger_id}",
@@ -286,41 +246,43 @@ pub fn Select(
                 accessibility_role: "combobox",
                 accessibility_label: a11y_label,
                 aria_haspopup: "listbox",
-                aria_expanded: "{aria_expanded}",
-                aria_controls: "{listbox_id}",
-                aria_activedescendant: active_desc,
-                aria_labelledby: label_id,
+                aria_expanded: if is_open { "true" } else { "false" },
+                aria_controls: is_open.then(|| listbox_id.clone()),
+                aria_activedescendant: highlighted.map(|i| format!("{base_id}-opt{i}")),
+                aria_labelledby: label_id.clone(),
                 aria_describedby: merged_desc,
                 aria_invalid: if has_error { Some("true") } else { None },
                 disabled: disabled,
                 tab_index: if disabled { -1 } else { 0 },
                 nve_style: trigger_style,
                 onfocus: move |_| TooltipTriggerContext::notify_focus(tip_ctx, disabled),
-                onblur: move |_| TooltipTriggerContext::notify_blur(tip_ctx),
+                onblur: move |_| {
+                    TooltipTriggerContext::notify_blur(tip_ctx);
+                    let _ = state.write().close();
+                },
                 onpress: move |_| {
                     if !disabled {
-                        let _ = state.write().toggle();
+                        let selected = enabled_index_of(&props.options.peek(), props.value.peek().as_deref());
+                        let _ = state.write().toggle(&props.options.peek(), selected);
                     }
                 },
                 onkeydown: move |ev: KeyEvent| {
-                    if disabled {
-                        return;
-                    }
                     let data = ev.data();
-                    if data.is_composing || data.meta || data.ctrl {
+                    if disabled || data.is_composing || data.meta || data.ctrl {
                         return;
                     }
+                    let options = props.options.peek();
+                    let selected = enabled_index_of(&options, props.value.peek().as_deref());
                     let act = state
                         .write()
-                        .handle_key(data.key.as_str(), data.alt, now_ms());
-                    // Tab commits (APG) but must keep its default focus move.
-                    if act != SelectAction::None && data.key != "Tab" {
+                        .handle_key(&options, selected, data.key.as_str(), data.alt, monotonic_now_ms() as u64);
+                    drop(options);
+                    // Tab commits (APG) but keeps its default focus move.
+                    if act.consumed() && data.key != "Tab" {
                         ev.stop_propagation();
                     }
-                    if let SelectAction::Selected(v) = act
-                        && let Some(handler) = on_change
-                    {
-                        handler.call(v);
+                    if let SelectAction::Commit(i) = act {
+                        props.commit(i, on_change);
                     }
                 },
                 text {
@@ -329,23 +291,26 @@ pub fn Select(
                     "{display_text}"
                 }
                 text {
-                    nve_style: chevron_style,
-                    "{chevron}"
+                    nve_style: chevron_style(&theme),
+                    if is_open { "\u{25B4}" } else { "\u{25BE}" }
                 }
             }
             if is_open {
                 view {
                     id: "{listbox_id}",
                     test_id: "{listbox_id}",
-                    nve_table: listbox_table,
+                    nve_table: listbox_popover_table(trigger_id.clone(), true),
                     accessibility_role: "listbox",
-                    tab_index: -1,
-                    nve_style: listbox_style,
+                    aria_labelledby: listbox_labelledby,
+                    nve_style: listbox_popover_style(&theme),
                     onclose: move |_: CustomEvent| {
                         let _ = state.write().close();
                     },
                     {rendered_options.into_iter()}
                 }
+            }
+            if let (Some(field), Some(v)) = (name, value) {
+                HiddenInput { name: field, value: v }
             }
             if let Some(ref err_msg) = error {
                 text {
@@ -353,14 +318,14 @@ pub fn Select(
                     test_id: desc_id.clone(),
                     accessibility_role: "alert",
                     aria_live: "assertive",
-                    nve_style: desc_style,
+                    nve_style: control_desc_style(&theme, true),
                     "{err_msg}"
                 }
             } else if let Some(ref help_msg) = helper_text {
                 text {
                     id: desc_id.clone(),
                     test_id: desc_id.clone(),
-                    nve_style: desc_style,
+                    nve_style: control_desc_style(&theme, false),
                     "{help_msg}"
                 }
             }

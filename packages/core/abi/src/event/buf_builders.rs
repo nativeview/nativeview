@@ -31,6 +31,23 @@ pub fn target_local_norm(
 }
 
 impl EventBatchBuf {
+    /// Attaches target-local normalized `(norm_x, norm_y)` to the already pushed pointer event at
+    /// `index` in place (`payload[4..6]` + [`EventFlags::TARGET_LOCAL_NORM`]), keeping the batch
+    /// sealed: returns `false` and changes nothing for an out-of-range index, non-finite norms,
+    /// or an inline-key event (whose payload words hold key bytes).
+    pub fn set_target_local_norm(&mut self, index: usize, norm_x: f32, norm_y: f32) -> bool {
+        let Some(ev) = self.events.get_mut(index) else {
+            return false;
+        };
+        if !norm_x.is_finite() || !norm_y.is_finite() || ev.flags.contains(EventFlags::INLINE_KEY_UTF8) {
+            return false;
+        }
+        ev.flags = ev.flags.union(EventFlags::TARGET_LOCAL_NORM);
+        ev.payload[4] = norm_x.to_bits();
+        ev.payload[5] = norm_y.to_bits();
+        true
+    }
+
     #[inline]
     pub fn push_press(
         &mut self,

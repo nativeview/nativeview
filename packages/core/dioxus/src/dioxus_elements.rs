@@ -247,6 +247,7 @@ macro_rules! define_a11y_attrs {
             accessibility_hint => "accessibilityHint",
             disabled => "disabled",
             autofocus => "autofocus",
+            keep_focus_on_press => "keepFocusOnPress",
             tab_index => "tabIndex",
             aria_checked => "ariaChecked",
             aria_selected => "ariaSelected",

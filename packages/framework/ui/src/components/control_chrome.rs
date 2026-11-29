@@ -1,0 +1,218 @@
+//! Shared visual chrome of the Tier-1 form controls: RTL resolution, label / value /
+//! description text styles ([`super::radio::RadioGroup`], [`super::select::Select`], sliders) and
+//! the track / rail / fill / thumb geometry shared by [`super::slider::Slider`] and
+//! [`super::range_slider::RangeSlider`].
+
+use nve_abi::{ColorRgba, Dimension, FlexAlign, FlexJustify};
+use nve_dioxus::prelude::*;
+use nve_dioxus::traits::{use_trait, Locale};
+use nve_tables::LayoutDirection;
+
+use crate::components::interactive::with_pressable_states;
+use crate::components::roles::{error_text, slider_colors};
+use crate::components::tooltip::{apply_tooltip_disabled_pointer_events, TooltipTriggerContext};
+use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+use crate::theme::Theme;
+
+/// Effective RTL: an explicit `direction` prop wins over the ambient [`Locale`].
+pub(crate) fn use_is_rtl(direction: Option<LayoutDirection>) -> bool {
+    let ambient = use_trait::<Locale>().is_rtl();
+    match direction {
+        Some(LayoutDirection::Rtl) => true,
+        Some(LayoutDirection::Ltr) => false,
+        None => ambient,
+    }
+}
+
+fn control_text_style(
+    theme: &Theme,
+    color: ColorRgba,
+    weight: u16,
+    align: TextAlign,
+    dim: bool,
+) -> TypedStyle {
+    TypedStyle::new()
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.ui.line_height)
+        .text_style(TypedTextStyle {
+            color,
+            font_size: theme.typography.ui.size,
+            font_weight: weight,
+            text_align: align,
+            opacity: if dim { 0.6 } else { 1.0 },
+        })
+}
+
+pub(crate) fn control_label_style(theme: &Theme, disabled: bool) -> TypedStyle {
+    control_text_style(theme, theme.text.primary, 600, TextAlign::Left, disabled)
+}
+
+pub(crate) fn control_value_style(theme: &Theme, disabled: bool) -> TypedStyle {
+    control_text_style(theme, theme.text.secondary, 500, TextAlign::Right, disabled)
+}
+
+pub(crate) fn control_desc_style(theme: &Theme, has_error: bool) -> TypedStyle {
+    TypedStyle::new()
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.caption.line_height)
+        .text_style(TypedTextStyle {
+            color: if has_error {
+                error_text(theme)
+            } else {
+                theme.text.tertiary
+            },
+            font_size: theme.typography.caption.size,
+            font_weight: if has_error { 500 } else { 400 },
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        })
+}
+
+/// `{a} {b}` IDREF list of a control's own `aria-describedby` and its helper / error text id.
+pub(crate) fn join_describedby(own: Option<String>, desc_id: Option<String>) -> Option<String> {
+    match (own, desc_id) {
+        (Some(a), Some(b)) => Some(format!("{a} {b}")),
+        (Some(a), None) => Some(a),
+        (None, b) => b,
+    }
+}
+
+/// Dynamic-Type-scaled slider geometry.
+#[derive(Clone, Copy)]
+pub(crate) struct SliderMetrics {
+    pub hit: f32,
+    pub rail: f32,
+    pub thumb: f32,
+}
+
+impl SliderMetrics {
+    pub(crate) fn new(theme: &Theme) -> Self {
+        Self {
+            hit: theme.scaled_control_px(32.0),
+            rail: theme.scaled_control_px(6.0).max(4.0),
+            thumb: theme.scaled_control_px(20.0).max(16.0),
+        }
+    }
+}
+
+/// Pointer-capturing track (the capture owner `TARGET_LOCAL_NORM` is relative to).
+pub(crate) fn slider_track_style(
+    theme: &Theme,
+    m: SliderMetrics,
+    vertical: bool,
+    disabled: bool,
+    tip: Option<TooltipTriggerContext>,
+) -> TypedStyle {
+    let base = if vertical {
+        TypedStyle::new()
+            .min_width_px(m.hit)
+            .min_height_px(180.0)
+            .justify_content(FlexJustify::Center)
+    } else {
+        TypedStyle::new().width_pct(100.0).min_width_px(0.0).min_height_px(m.hit).flex_row()
+    };
+    let mut style = base
+        .position_relative()
+        .align_items(FlexAlign::Center)
+        .radius(theme.radius.md)
+        .cursor(if disabled {
+            CursorKind::NotAllowed
+        } else {
+            CursorKind::Pointer
+        })
+        .opacity(if disabled { 0.5 } else { 1.0 });
+    if !disabled {
+        style = style.capture_on_primary_down();
+    }
+    apply_tooltip_disabled_pointer_events(style, disabled, tip)
+}
+
+pub(crate) fn slider_rail_style(theme: &Theme, m: SliderMetrics, vertical: bool) -> TypedStyle {
+    let (track_c, _, _) = slider_colors(theme);
+    let base = if vertical {
+        TypedStyle::new()
+            .position_absolute()
+            .inset_top_px(0.0)
+            .inset_bottom_px(0.0)
+            .inset_left(Dimension::Percent(50.0))
+            .translate(-m.rail * 0.5, 0.0)
+            .min_width_px(m.rail)
+    } else {
+        TypedStyle::new().width_pct(100.0).min_height_px(m.rail).position_relative()
+    };
+    base.pointer_events_none().surface(TypedSurfaceStyle {
+        background: track_c.bg,
+        border_width: track_c.border_width,
+        border_color: track_c.border,
+        border_radius: theme.radius.full,
+        opacity: 1.0,
+        box_shadow: None,
+    })
+}
+
+/// Filled span `[start_pct, start_pct + len_pct]` along the (RTL-mirrored / bottom-up) axis.
+pub(crate) fn slider_fill_style(
+    theme: &Theme,
+    start_pct: f32,
+    len_pct: f32,
+    vertical: bool,
+    rtl: bool,
+) -> TypedStyle {
+    let (_, _, fill) = slider_colors(theme);
+    let start = Dimension::Percent(start_pct);
+    let base = TypedStyle::new().position_absolute().pointer_events_none();
+    let placed = if vertical {
+        base.inset_left_px(0.0).inset_right_px(0.0).inset_bottom(start).height_pct(len_pct)
+    } else {
+        let row = base.inset_top_px(0.0).inset_bottom_px(0.0).width_pct(len_pct);
+        if rtl { row.inset_right(start) } else { row.inset_left(start) }
+    };
+    placed.surface(TypedSurfaceStyle {
+        background: fill,
+        border_width: 0.0,
+        border_color: ColorRgba::TRANSPARENT,
+        border_radius: theme.radius.full,
+        opacity: 1.0,
+        box_shadow: None,
+    })
+}
+
+/// Thumb centred on `pct` along the axis, with hover / active / focus-visible states.
+pub(crate) fn slider_thumb_style(
+    theme: &Theme,
+    m: SliderMetrics,
+    pct: f32,
+    vertical: bool,
+    rtl: bool,
+    disabled: bool,
+    tip: Option<TooltipTriggerContext>,
+) -> TypedStyle {
+    let (_, thumb_c, _) = slider_colors(theme);
+    let half = m.thumb * 0.5;
+    let at = Dimension::Percent(pct);
+    let base = TypedStyle::new().position_absolute();
+    let placed = if vertical {
+        base.inset_left(Dimension::Percent(50.0)).inset_bottom(at).translate(-half, half)
+    } else if rtl {
+        base.inset_top(Dimension::Percent(50.0)).inset_right(at).translate(half, -half)
+    } else {
+        base.inset_top(Dimension::Percent(50.0)).inset_left(at).translate(-half, -half)
+    };
+    apply_tooltip_disabled_pointer_events(
+        with_pressable_states(
+            placed.min_width_px(m.thumb).min_height_px(m.thumb).surface(TypedSurfaceStyle {
+                background: thumb_c.bg,
+                border_width: thumb_c.border_width,
+                border_color: thumb_c.border,
+                border_radius: theme.radius.full,
+                opacity: 1.0,
+                box_shadow: theme.elevation.raised,
+            }),
+            theme,
+            thumb_c.bg,
+            disabled,
+        ),
+        disabled,
+        tip,
+    )
+}

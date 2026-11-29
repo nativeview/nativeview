@@ -49,6 +49,8 @@ const MAX_PAIR_FRAMES_PER_TICK: usize = 64;
 /// simultaneously with zero `unsafe` pointer gymnastics or `Box` moves.
 pub(crate) struct SurfaceState {
     pub(crate) frame_id: FrameId,
+    /// Reused copy of a dispatched batch that needs `TARGET_LOCAL_NORM` annotation.
+    pub(crate) pointer_norm_scratch: nve_abi::EventBatchBuf,
     /// `NveSceneView::scene_epoch`: bumped by every scene reset.
     pub(crate) scene_epoch: u32,
     /// Cached engine name so `layout_engine_name()` never touches `&StoreLayoutEngine` cross-thread.

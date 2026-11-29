@@ -57,7 +57,6 @@ mod hot_reload;
 pub use hot_reload::HotReloadAction;
 
 /// Result of one bounded [`WebAppSession::pump_async_work_with`] tick.
-#[cfg(any(not(target_arch = "wasm32"), feature = "app-issues", feature = "app-studio"))]
 #[derive(Debug, Clone, Copy)]
 pub struct AsyncPumpOutcome {
     /// Timing of the last rendered frame during this pump tick, if any work rendered.
@@ -377,7 +376,7 @@ impl WebAppSession {
             viewport.width,
             viewport.height,
         );
-        let timing = if self.app.dispatch_events(batch.as_validated()) {
+        let timing = if self.dispatch_app_events(batch.as_validated()) {
             Some(self.render_and_submit()?)
         } else {
             None
@@ -404,7 +403,7 @@ impl WebAppSession {
             EventFlags::from_modifiers(meta, ctrl, false, false, false),
             0,
         );
-        if !self.app.dispatch_events(batch.as_validated()) {
+        if !self.dispatch_app_events(batch.as_validated()) {
             return Ok(None);
         }
         self.render_and_submit().map(Some)
@@ -417,7 +416,8 @@ impl WebAppSession {
         if events.is_empty() {
             return Ok(None);
         }
-        if !self.app.dispatch_events(events.as_validated()) {
+        let changed = self.dispatch_app_events(events.as_validated());
+        if !changed {
             return Ok(None);
         }
         self.render_and_submit().map(Some)
@@ -430,7 +430,6 @@ impl WebAppSession {
     /// passes without losing wakes fired during the final settling `poll_work`. When the per-tick
     /// pump cap is reached while work remains, `AsyncPumpOutcome::hit_cap` is `true` so hosts
     /// yield to paint and schedule a macrotask continuation instead of looping microtasks.
-    #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues", feature = "app-studio"))]
     pub fn pump_async_work_with<F: FnMut()>(
         &mut self,
         waker: &core::task::Waker,
@@ -451,6 +450,15 @@ impl WebAppSession {
             timing: last,
             hit_cap,
         })
+    }
+
+    /// Dispatches into the app and reports its close request to the backend. The browser raises
+    /// the native close request itself; the report only decides whether a still running DOM
+    /// `keydown` prevents `Escape`'s default.
+    fn dispatch_app_events(&mut self, events: nve_abi::ValidatedEvents<'_>) -> bool {
+        let changed = self.app.dispatch_events(events);
+        self.backend.report_close_request(self.app.take_close_request());
+        changed
     }
 
     pub(crate) fn render_and_submit(&mut self) -> Result<FrameTiming, BackendError> {

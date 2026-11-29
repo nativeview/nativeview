@@ -41,6 +41,7 @@ app-issues = [
     "dep:nve-query",
     "dep:nve-http-web",
     "dep:nve-query-dioxus",
+    "dep:nve-timer",
     "dep:nve-example-issues-api",
     "dep:nve-example-issues-client",
     "dep:dioxus-core",
@@ -93,6 +94,7 @@ nve-rpc = { workspace = true, optional = true }
 nve-query = { workspace = true, optional = true }
 nve-http-web = { workspace = true, optional = true }
 nve-query-dioxus = { workspace = true, optional = true }
+nve-timer = { workspace = true, optional = true }
 nve-example-issues-api = { workspace = true, optional = true }
 nve-example-issues-client = { workspace = true, optional = true }
 

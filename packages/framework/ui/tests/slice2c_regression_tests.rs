@@ -250,6 +250,7 @@ fn TooltipCoordApp() -> Element {
             Tooltip {
                 test_id: "coord-tip",
                 content: "Coordinated hint",
+                trigger: nve_ui::TooltipTrigger::Wrapper,
                 text { "Target" }
             }
         }
@@ -501,6 +502,9 @@ fn Round2UiRegressionApp() -> Element {
                     Tooltip {
                         test_id: Some("r2-tip".to_owned()),
                         content: "Tip body",
+                        trigger: nve_ui::TooltipTrigger::Wrapper,
+                        // Same-batch semantics need the tooltip visible on enter.
+                        open_delay_ms: 0,
                         text { "Trigger" }
                     }
                 }

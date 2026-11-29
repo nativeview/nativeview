@@ -1,6 +1,7 @@
 //! Accessible data-driven [`RadioGroup`]: WAI-ARIA `radiogroup` / `radio` roles, roving
-//! `tabIndex`, wrapping arrow navigation that skips disabled options (RTL-aware), draft-safe
-//! [`FormHiddenField`], and [`TooltipTriggerContext`] integration.
+//! `tabIndex`, wrapping arrow navigation that skips disabled options (RTL-aware), a native radio
+//! form field (omitted while nothing is selected, draft restored through `on_change`), and
+//! [`TooltipTriggerContext`] integration.
 //!
 //! Options are passed as data (`Vec<ListOption>`, shared with `Select` / `Combobox`) rather than
 //! compound `RadioItem` children: a component cannot observe its children's tree order (Dioxus
@@ -11,16 +12,15 @@ use dioxus_core::EventHandler;
 use dioxus_core_macro::Props;
 use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
-use nve_dioxus::traits::{use_trait, Locale};
 use nve_tables::LayoutDirection;
 
-use crate::components::form_view::FormHiddenField;
+use crate::components::control_chrome::{control_desc_style, control_label_style, use_is_rtl};
+use crate::components::form_view::{use_choice_form_value, HiddenInput};
 use crate::components::interactive::{use_instance_id, with_pressable_states};
 use crate::components::listbox::{
     first_enabled_index, last_enabled_index, step_enabled_index, ListOption,
 };
 use crate::components::roles::radio_colors;
-use crate::components::slider::{resolve_is_rtl, control_desc_style, control_label_style};
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
     TooltipTriggerContext,
@@ -79,8 +79,8 @@ pub fn RadioGroup(
     #[props(default)] nve_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
-    let tip_ctx = use_tooltip_trigger();
-    let is_rtl = resolve_is_rtl(direction, use_trait::<Locale>().is_rtl());
+    let is_rtl = use_is_rtl(direction);
+    use_choice_form_value(name.as_deref(), value.as_deref(), &options, on_change);
     let base_id = use_instance_id(
         "nve-radiogroup",
         id.as_deref().filter(|s| !s.is_empty()).or(test_id.as_deref()),
@@ -91,7 +91,6 @@ pub fn RadioGroup(
         (None, Some(_)) => Some(format!("{base_id}-helper")),
         (None, None) => None,
     };
-    let item_desc = merge_aria_describedby(aria_describedby, tip_ctx);
 
     let items_style = match orientation {
         Orientation::Horizontal => TypedStyle::new()
@@ -145,8 +144,8 @@ pub fn RadioGroup(
                     "{lbl}"
                 }
             }
-            if let Some(field_name) = name {
-                FormHiddenField { name: field_name, value: value.clone().unwrap_or_default() }
+            if let (Some(field_name), Some(selected)) = (name, value.clone()) {
+                HiddenInput { name: field_name, value: selected }
             }
             view {
                 id: id.unwrap_or_else(|| base_id.clone()),
@@ -168,7 +167,7 @@ pub fn RadioGroup(
                         checked: selected_idx == Some(i),
                         tab_stop: tab_stop == Some(i),
                         disabled: disabled || opt.disabled,
-                        aria_describedby: item_desc.clone(),
+                        aria_describedby: aria_describedby.clone(),
                         on_select: on_select,
                         on_nav: on_nav.clone(),
                     }
@@ -270,7 +269,7 @@ fn RadioOption(
             accessibility_role: "radio",
             accessibility_label: "{option.label}",
             aria_checked: if checked { "true" } else { "false" },
-            aria_describedby: aria_describedby,
+            aria_describedby: merge_aria_describedby(aria_describedby, tip_ctx),
             disabled: disabled,
             tab_index: if tab_stop && !disabled { 0 } else { -1 },
             nve_style: row_style,

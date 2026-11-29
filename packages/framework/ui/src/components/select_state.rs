@@ -1,50 +1,56 @@
-//! Pure headless [`SelectState`] state machine for non-editable single-select comboboxes
-//! supporting closed and open Unicode typeahead via [`crate::typeahead::TypeaheadBuffer`].
+//! Pure headless [`SelectState`] for the APG select-only combobox: it owns ONLY the transient
+//! popup state (open flag, highlighted index, typeahead buffer). Options and the committed value
+//! stay props passed into every call, so the displayed value always comes from the parent.
 
 use crate::components::listbox::{
     first_enabled_index, last_enabled_index, step_enabled_index, ListOption,
 };
 use crate::typeahead::TypeaheadBuffer;
 
-/// Outcome produced by [`SelectState::handle_key`] or [`SelectState::select_value`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Options `PageUp` / `PageDown` jump over (APG: "10 options or to the first/last").
+pub const SELECT_PAGE_STEP: usize = 10;
+
+/// Outcome of a [`SelectState`] transition (`Copy`, no payload allocation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectAction {
+    /// The key was not consumed.
     None,
     Opened,
     Closed,
-    Highlighted(Option<String>),
-    Selected(String),
+    /// The highlight moved or was refreshed while open.
+    Highlighted,
+    /// Commit the option at this index (the popup is closed); the parent decides whether the
+    /// value actually changes.
+    Commit(usize),
 }
 
-/// Pure headless single-select state machine (`role="combobox"` + `aria-haspopup="listbox"` +
-/// `aria-activedescendant` + closed/open Unicode typeahead).
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl SelectAction {
+    /// Whether the key press was consumed (callers stop its propagation).
+    #[inline]
+    pub fn consumed(self) -> bool {
+        self != Self::None
+    }
+}
+
+/// Index of the enabled option whose value is `value`.
+#[inline]
+pub fn enabled_index_of(options: &[ListOption], value: Option<&str>) -> Option<usize> {
+    let v = value?;
+    options.iter().position(|o| !o.disabled && o.value == v)
+}
+
+/// Transient select popup state (`role="combobox"` + `aria-activedescendant` + typeahead).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SelectState {
-    options: Vec<ListOption>,
     open: bool,
-    selected: Option<String>,
     highlighted: Option<usize>,
     typeahead: TypeaheadBuffer,
 }
 
 impl SelectState {
-    pub fn new(options: Vec<ListOption>, selected: Option<String>) -> Self {
-        let highlighted = selected
-            .as_deref()
-            .and_then(|sel| options.iter().position(|o| !o.disabled && o.value == sel))
-            .or_else(|| first_enabled_index(options.len(), |i| options[i].disabled));
-        Self {
-            options,
-            open: false,
-            selected,
-            highlighted,
-            typeahead: TypeaheadBuffer::new(),
-        }
-    }
-
     #[inline]
-    pub fn options(&self) -> &[ListOption] {
-        &self.options
+    pub fn new() -> Self {
+        Self::default()
     }
 
     #[inline]
@@ -52,61 +58,22 @@ impl SelectState {
         self.open
     }
 
+    /// Highlighted enabled option index while open.
     #[inline]
-    pub fn selected(&self) -> Option<&str> {
-        self.selected.as_deref()
+    pub fn highlighted(&self, options: &[ListOption]) -> Option<usize> {
+        let idx = self.highlighted.filter(|_| self.open)?;
+        options.get(idx).filter(|o| !o.disabled).map(|_| idx)
     }
 
-    pub fn selected_option(&self) -> Option<&ListOption> {
-        let sel = self.selected.as_deref()?;
-        self.options.iter().find(|o| o.value == sel)
-    }
-
-    pub fn highlighted_option(&self) -> Option<&ListOption> {
-        let idx = self.highlighted?;
-        self.options.get(idx).filter(|o| !o.disabled)
-    }
-
-    /// Returns the DOM/node ID for `aria-activedescendant` while open.
-    pub fn active_option_id(&self, base_id: &str) -> Option<String> {
-        if !self.open {
-            return None;
-        }
-        self.highlighted_option()
-            .map(|o| format!("{base_id}-option-{}", o.value))
-    }
-
-    pub fn set_options(&mut self, options: Vec<ListOption>) {
-        self.options = options;
-        if self.highlighted_option().is_none() {
-            self.highlighted = self
-                .selected_enabled_index()
-                .or_else(|| first_enabled_index(self.options.len(), |i| self.options[i].disabled));
-        }
-    }
-
-    pub fn set_selected(&mut self, selected: Option<String>) {
-        self.selected = selected;
-        if let Some(idx) = self.selected_enabled_index() {
-            self.highlighted = Some(idx);
-        }
-    }
-
-    fn selected_enabled_index(&self) -> Option<usize> {
-        let sel = self.selected.as_deref()?;
-        self.options
-            .iter()
-            .position(|o| !o.disabled && o.value == sel)
-    }
-
-    pub fn open(&mut self) -> SelectAction {
+    /// Opens highlighting `selected` (or the first enabled option).
+    pub fn open(&mut self, options: &[ListOption], selected: Option<usize>) -> SelectAction {
         if self.open {
             return SelectAction::None;
         }
         self.open = true;
-        self.highlighted = self
-            .selected_enabled_index()
-            .or_else(|| first_enabled_index(self.options.len(), |i| self.options[i].disabled));
+        self.highlighted = selected
+            .filter(|&i| options.get(i).is_some_and(|o| !o.disabled))
+            .or_else(|| first_enabled_index(options.len(), |i| options[i].disabled));
         SelectAction::Opened
     }
 
@@ -119,144 +86,134 @@ impl SelectState {
         SelectAction::Closed
     }
 
-    pub fn toggle(&mut self) -> SelectAction {
+    pub fn toggle(&mut self, options: &[ListOption], selected: Option<usize>) -> SelectAction {
         if self.open {
             self.close()
         } else {
-            self.open()
+            self.open(options, selected)
         }
     }
 
-    pub fn select_value(&mut self, value: &str) -> SelectAction {
-        let Some(idx) = self
-            .options
-            .iter()
-            .position(|o| !o.disabled && o.value == value)
-        else {
+    /// Pointer hover over an option moves the highlight (disabled options are ignored).
+    pub fn hover(&mut self, options: &[ListOption], idx: usize) -> SelectAction {
+        if !self.open || options.get(idx).is_none_or(|o| o.disabled) || self.highlighted == Some(idx) {
             return SelectAction::None;
-        };
-        let val = self.options[idx].value.clone();
-        self.selected = Some(val.clone());
+        }
         self.highlighted = Some(idx);
+        SelectAction::Highlighted
+    }
+
+    /// Commits the enabled option at `idx` (pointer press) and closes.
+    pub fn commit(&mut self, options: &[ListOption], idx: usize) -> SelectAction {
+        if options.get(idx).is_none_or(|o| o.disabled) {
+            return SelectAction::None;
+        }
         self.open = false;
+        self.highlighted = Some(idx);
         self.typeahead.clear();
-        SelectAction::Selected(val)
+        SelectAction::Commit(idx)
     }
 
-    pub fn handle_key(&mut self, key: &str, alt: bool, now_ms: u64) -> SelectAction {
+    fn commit_highlighted(&mut self, options: &[ListOption]) -> SelectAction {
+        match self.highlighted(options) {
+            Some(idx) => self.commit(options, idx),
+            None => self.close(),
+        }
+    }
+
+    fn highlight(&mut self, idx: Option<usize>) -> SelectAction {
+        if idx.is_some() {
+            self.highlighted = idx;
+        }
+        SelectAction::Highlighted
+    }
+
+    fn page(&self, options: &[ListOption], forward: bool) -> Option<usize> {
+        let mut cur = self.highlighted;
+        for _ in 0..SELECT_PAGE_STEP {
+            match step_enabled_index(options.len(), cur, forward, false, |i| options[i].disabled) {
+                Some(next) => cur = Some(next),
+                None => break,
+            }
+        }
+        cur
+    }
+
+    fn typeahead_match(&self, options: &[ListOption], from: Option<usize>) -> Option<usize> {
+        self.typeahead
+            .match_option(options, from, |o| o.label.as_str(), |o| o.disabled)
+    }
+
+    /// APG select-only combobox keyboard map. `selected` is the committed (prop) value's index.
+    pub fn handle_key(
+        &mut self,
+        options: &[ListOption],
+        selected: Option<usize>,
+        key: &str,
+        alt: bool,
+        now_ms: u64,
+    ) -> SelectAction {
+        let first = || first_enabled_index(options.len(), |i| options[i].disabled);
+        let last = || last_enabled_index(options.len(), |i| options[i].disabled);
         if !self.open {
-            match key {
-                "Enter" | " " | "Space" | "ArrowDown" | "ArrowUp" => self.open(),
-                "Home" => {
+            return match key {
+                "Enter" | " " | "Space" | "ArrowDown" | "ArrowUp" => self.open(options, selected),
+                "Home" | "End" => {
                     self.open = true;
-                    self.highlighted =
-                        first_enabled_index(self.options.len(), |i| self.options[i].disabled);
-                    SelectAction::Opened
-                }
-                "End" => {
-                    self.open = true;
-                    self.highlighted =
-                        last_enabled_index(self.options.len(), |i| self.options[i].disabled);
+                    self.highlighted = if key == "Home" { first() } else { last() };
                     SelectAction::Opened
                 }
                 _ if !alt && self.typeahead.push_key(key, now_ms) => {
-                    let cur = self.selected_enabled_index();
-                    if let Some(idx) = self.typeahead.match_option(
-                        &self.options,
-                        cur,
-                        |o| o.label.as_str(),
-                        |o| o.disabled,
-                    ) {
-                        let val = self.options[idx].value.clone();
-                        self.selected = Some(val.clone());
-                        self.highlighted = Some(idx);
-                        SelectAction::Selected(val)
-                    } else {
-                        SelectAction::None
+                    // Closed typeahead commits like a native `<select>` without opening.
+                    match self.typeahead_match(options, selected) {
+                        Some(idx) => SelectAction::Commit(idx),
+                        None => SelectAction::Highlighted,
                     }
                 }
                 _ => SelectAction::None,
+            };
+        }
+        let step = |s: &Self, forward: bool| {
+            step_enabled_index(options.len(), s.highlighted, forward, false, |i| options[i].disabled)
+        };
+        match key {
+            "Escape" | "Esc" => self.close(),
+            // APG: Alt+ArrowUp selects the focused option and closes.
+            "ArrowUp" if alt => self.commit_highlighted(options),
+            "ArrowDown" => {
+                let next = step(self, true);
+                self.highlight(next)
             }
-        } else {
-            match key {
-                "Escape" | "Esc" => self.close(),
-                "ArrowUp" if alt => self.close(),
-                "ArrowDown" => {
-                    self.highlighted = step_enabled_index(
-                        self.options.len(),
-                        self.highlighted,
-                        true,
-                        true,
-                        |i| self.options[i].disabled,
-                    );
-                    SelectAction::Highlighted(self.highlighted_option().map(|o| o.value.clone()))
-                }
-                "ArrowUp" => {
-                    self.highlighted = step_enabled_index(
-                        self.options.len(),
-                        self.highlighted,
-                        false,
-                        true,
-                        |i| self.options[i].disabled,
-                    );
-                    SelectAction::Highlighted(self.highlighted_option().map(|o| o.value.clone()))
-                }
-                "Home" => {
-                    self.highlighted =
-                        first_enabled_index(self.options.len(), |i| self.options[i].disabled);
-                    SelectAction::Highlighted(self.highlighted_option().map(|o| o.value.clone()))
-                }
-                "End" => {
-                    self.highlighted =
-                        last_enabled_index(self.options.len(), |i| self.options[i].disabled);
-                    SelectAction::Highlighted(self.highlighted_option().map(|o| o.value.clone()))
-                }
-                // APG select-only combobox: Tab commits the highlighted option, then focus moves.
-                "Enter" | "Tab" => self.commit_highlighted(),
-                " " | "Space" => {
-                    self.typeahead.expire_if_stale(now_ms);
-                    if !self.typeahead.is_empty() && self.typeahead.push_key(" ", now_ms) {
-                        if let Some(idx) = self.typeahead.match_option(
-                            &self.options,
-                            self.highlighted,
-                            |o| o.label.as_str(),
-                            |o| o.disabled,
-                        ) {
-                            self.highlighted = Some(idx);
-                            return SelectAction::Highlighted(Some(self.options[idx].value.clone()));
-                        }
-                        SelectAction::None
-                    } else {
-                        self.commit_highlighted()
-                    }
-                }
-                _ if !alt && self.typeahead.push_key(key, now_ms) => {
-                    if let Some(idx) = self.typeahead.match_option(
-                        &self.options,
-                        self.highlighted,
-                        |o| o.label.as_str(),
-                        |o| o.disabled,
-                    ) {
-                        self.highlighted = Some(idx);
-                        SelectAction::Highlighted(Some(self.options[idx].value.clone()))
-                    } else {
-                        SelectAction::None
-                    }
-                }
-                _ => SelectAction::None,
+            "ArrowUp" => {
+                let next = step(self, false);
+                self.highlight(next)
             }
+            "Home" => self.highlight(first()),
+            "End" => self.highlight(last()),
+            "PageDown" => {
+                let next = self.page(options, true);
+                self.highlight(next)
+            }
+            "PageUp" => {
+                let next = self.page(options, false);
+                self.highlight(next)
+            }
+            // APG: Tab commits the highlighted option, then focus moves on.
+            "Enter" | "Tab" => self.commit_highlighted(options),
+            " " | "Space" if self.typeahead.is_empty() || self.typeahead_expired(now_ms) => {
+                self.commit_highlighted(options)
+            }
+            _ if !alt && self.typeahead.push_key(key, now_ms) => {
+                let next = self.typeahead_match(options, self.highlighted);
+                self.highlight(next)
+            }
+            _ => SelectAction::None,
         }
     }
 
-    fn commit_highlighted(&mut self) -> SelectAction {
-        if let Some(opt) = self.highlighted_option().cloned() {
-            self.selected = Some(opt.value.clone());
-            self.open = false;
-            self.typeahead.clear();
-            SelectAction::Selected(opt.value)
-        } else {
-            self.close()
-        }
+    fn typeahead_expired(&mut self, now_ms: u64) -> bool {
+        self.typeahead.expire_if_stale(now_ms);
+        self.typeahead.is_empty()
     }
 }
 
@@ -264,9 +221,8 @@ impl SelectState {
 mod tests {
     use super::*;
 
-    #[test]
-    fn select_state_handles_closed_and_open_typeahead_disabled_skip_and_escape() {
-        let opts = vec![
+    fn opts() -> Vec<ListOption> {
+        vec![
             ListOption::new("alpha", "Alpha"),
             ListOption::new("ubung", "Übung"),
             ListOption::new("disabled", "Disabled").disabled(true),
@@ -274,32 +230,70 @@ mod tests {
             ListOption::new("ruby", "Ruby"),
             ListOption::new("rr", "RR Crossing"),
             ListOption::new("ny", "New York"),
-        ];
-        let mut s = SelectState::new(opts, Some("alpha".into()));
+        ]
+    }
 
-        // Closed typeahead with Unicode selects immediately without opening.
-        assert_eq!(s.handle_key("ü", false, 100), SelectAction::Selected("ubung".into()));
+    #[test]
+    fn closed_typeahead_commits_and_open_navigation_skips_disabled_without_wrapping() {
+        let o = opts();
+        let mut s = SelectState::new();
+        assert_eq!(s.handle_key(&o, Some(0), "ü", false, 100), SelectAction::Commit(1));
         assert!(!s.is_open());
 
-        // Open, ArrowDown skips disabled item -> lands on "rust".
-        assert_eq!(s.handle_key("ArrowDown", false, 200), SelectAction::Opened);
-        assert_eq!(s.handle_key("ArrowDown", false, 220), SelectAction::Highlighted(Some("rust".into())));
+        assert_eq!(s.handle_key(&o, Some(1), "ArrowDown", false, 200), SelectAction::Opened);
+        assert_eq!(s.highlighted(&o), Some(1));
+        assert_eq!(s.handle_key(&o, Some(1), "ArrowDown", false, 220), SelectAction::Highlighted);
+        assert_eq!(s.highlighted(&o), Some(3), "disabled option skipped");
+        let _ = s.handle_key(&o, Some(1), "End", false, 240);
+        assert_eq!(s.highlighted(&o), Some(6));
+        let _ = s.handle_key(&o, Some(1), "ArrowDown", false, 260);
+        assert_eq!(s.highlighted(&o), Some(6), "APG: no wrap at the last option");
+        let _ = s.handle_key(&o, Some(1), "PageUp", false, 280);
+        assert_eq!(s.highlighted(&o), Some(0));
+        let _ = s.handle_key(&o, Some(1), "PageDown", false, 300);
+        assert_eq!(s.highlighted(&o), Some(6));
+    }
 
-        // Open multi-char "rr" highlights "RR Crossing" before cycling "Ruby".
-        assert_eq!(s.handle_key("r", false, 1000), SelectAction::Highlighted(Some("ruby".into())));
-        assert_eq!(s.handle_key("r", false, 1050), SelectAction::Highlighted(Some("rr".into())));
-        assert_eq!(s.handle_key("Enter", false, 1100), SelectAction::Selected("rr".into()));
-        assert!(!s.is_open());
+    #[test]
+    fn multi_char_typeahead_space_continuation_and_commit_keys() {
+        let o = opts();
+        let mut s = SelectState::new();
+        let _ = s.open(&o, Some(0));
+        let _ = s.handle_key(&o, Some(0), "r", false, 1000);
+        assert_eq!(s.highlighted(&o), Some(3));
+        let _ = s.handle_key(&o, Some(0), "r", false, 1050);
+        assert_eq!(s.highlighted(&o), Some(5), "\"rr\" prefers RR Crossing over cycling");
+        assert_eq!(s.handle_key(&o, Some(0), "Enter", false, 1100), SelectAction::Commit(5));
 
-        // Open, type "new y" with space mid-buffer -> highlights "New York" without prematurely selecting!
-        assert_eq!(s.handle_key(" ", false, 2000), SelectAction::Opened);
-        for (i, k) in ["n", "e", "w", " ", "y"].iter().enumerate() {
-            let _ = s.handle_key(k, false, 2100 + (i as u64) * 40);
-        }
+        let _ = s.handle_key(&o, Some(5), " ", false, 2000);
         assert!(s.is_open());
-        assert_eq!(s.highlighted_option().map(|o| o.value.as_str()), Some("ny"));
-        assert_eq!(s.handle_key("Escape", false, 2400), SelectAction::Closed);
+        for (i, k) in ["n", "e", "w", " ", "y"].iter().enumerate() {
+            let _ = s.handle_key(&o, Some(5), k, false, 2100 + i as u64 * 40);
+        }
+        assert!(s.is_open(), "space inside a typeahead run continues the query");
+        assert_eq!(s.highlighted(&o), Some(6));
+        assert_eq!(s.handle_key(&o, Some(5), "ArrowUp", true, 2400), SelectAction::Commit(6));
+
+        let _ = s.open(&o, Some(6));
+        assert_eq!(s.handle_key(&o, Some(6), " ", false, 9000), SelectAction::Commit(6));
+        let _ = s.open(&o, Some(6));
+        assert_eq!(s.handle_key(&o, Some(6), "Escape", false, 9100), SelectAction::Closed);
+        assert_eq!(s.handle_key(&o, Some(6), "Escape", false, 9200), SelectAction::None);
+    }
+
+    #[test]
+    fn hover_and_pointer_commit_ignore_disabled_options() {
+        let o = opts();
+        let mut s = SelectState::new();
+        assert_eq!(s.hover(&o, 3), SelectAction::None, "closed popup ignores hover");
+        let _ = s.open(&o, None);
+        assert_eq!(s.highlighted(&o), Some(0));
+        assert_eq!(s.hover(&o, 2), SelectAction::None);
+        assert_eq!(s.hover(&o, 4), SelectAction::Highlighted);
+        assert_eq!(s.commit(&o, 2), SelectAction::None);
+        assert_eq!(s.commit(&o, 4), SelectAction::Commit(4));
         assert!(!s.is_open());
-        assert_eq!(s.selected(), Some("rr"));
+        assert_eq!(enabled_index_of(&o, Some("disabled")), None);
+        assert_eq!(enabled_index_of(&o, Some("ruby")), Some(4));
     }
 }

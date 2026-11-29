@@ -25,28 +25,22 @@ pub(super) fn is_focusable(backend: &ShellSkiaBackend, store: &NodeStore, id: No
     nve_engine::is_focusable_node(store, &backend.layout_tree().scene().style_cascade(), id)
 }
 
-pub(super) fn hit_test_focusable(
+/// Focus target of a primary press at `(x, y)` ([`nve_engine::press_focus_target`]).
+pub(super) fn press_focus_at(
     store: &NodeStore,
     backend: &ShellSkiaBackend,
     x: f32,
     y: f32,
 ) -> Option<NodeId> {
-    let mut cur = backend
+    let hit = backend
         .hit_test_interaction(store, x, y)
-        .or_else(|| backend.hit_test(store, x, y))?;
-    for _ in 0..nve_layout::MAX_TREE_DEPTH {
-        if is_focusable(backend, store, cur) {
-            return Some(cur);
-        }
-        let Some(parent) = store.parent(cur) else {
-            break;
-        };
-        if parent == cur {
-            break;
-        }
-        cur = parent;
-    }
-    None
+        .or_else(|| backend.hit_test(store, x, y));
+    nve_engine::press_focus_target(
+        store,
+        &backend.layout_tree().scene().style_cascade(),
+        hit,
+        backend.focused_node(),
+    )
 }
 
 impl<A: DesktopApp> DesktopSession<A> {
@@ -58,12 +52,21 @@ impl<A: DesktopApp> DesktopSession<A> {
 
     pub(super) fn finalize_input_turn(
         &mut self,
-        events: &EventBatchBuf,
+        events: &mut EventBatchBuf,
         visual_changed: bool,
     ) -> Result<bool, DesktopHostError> {
         if events.is_empty() && !visual_changed {
             return Ok(false);
         }
+        // Shared capture-owner norms against Skia's live visual rects (scroll, transforms and
+        // running animations applied).
+        let (store, backend) = (self.replica.store(), self.replica.backend());
+        nve_engine::annotate_pointer_norms(store, events, |id| {
+            backend
+                .visual_rect_of(store, id)
+                .or_else(|| backend.layout_tree().layout_of(id))
+                .map(|r| (r.x, r.y, r.width, r.height))
+        });
         let handled = if events.is_empty() {
             false
         } else {

@@ -264,48 +264,103 @@ pub fn FormField(
     }
 }
 
-/// Hidden form parameter inside [`Form`]: emits `<input type="hidden" name="..." value="...">`
-/// for 0-JS HTML submissions while synchronizing its value into [`FormController`] for native and
-/// hydrated WASM submissions.
-/// Draft-safe synchronization of a controlled field value into an enclosing `<Form>` controller:
-/// preserves restored `<Form persist_key>` drafts on mount/rename (`ensure_text_field`) and calls
-/// `set_text` only when the prop value changes on subsequent renders.
-pub(crate) fn use_sync_form_field(name: Option<&str>, value: &str) -> String {
+/// Mirrors a controlled control's serialized `value` prop into the enclosing [`Form`]'s
+/// [`FormController`] with the prop as the single source of truth
+/// (`[INV:controls-form-draft-safe]`):
+///
+/// - every render leaves the controller equal to `value`, comparing borrowed `&str`s and writing
+///   (allocating) only when they differ;
+/// - on mount/rename it registers `name` (`optional` fields are omitted from submissions while
+///   empty) and claims a restored `<Form persist_key>` draft exactly once, returning it when it
+///   differs so the control applies it through its own `on_change` ([`apply_restored_draft`]).
+///   A parent that rejects the draft keeps the controller equal to what it renders.
+pub(crate) fn use_form_value(name: Option<&str>, value: &str, optional: bool) -> Option<String> {
     let ctx = try_consume_context::<FormSubmitContext>();
-    let mut last_prop =
-        dioxus_core::use_hook(|| dioxus_signals::CopyValue::new(Option::<(String, String)>::None));
-    if let (Some(field_name), Some(ctrl)) = (name, ctx.map(|c| *c.controller.read())) {
-        let prev = last_prop.peek().clone();
-        match prev {
-            None => {
-                ctrl.write_unchecked().ensure_text_field(field_name, value);
-                last_prop.set(Some((field_name.to_owned(), value.to_owned())));
-            }
-            Some((ref prev_name, _)) if prev_name != field_name => {
-                ctrl.write_unchecked().ensure_text_field(field_name, value);
-                last_prop.set(Some((field_name.to_owned(), value.to_owned())));
-            }
-            Some((_, ref prev_val)) if prev_val != value => {
-                ctrl.write_unchecked().set_text(field_name, value.to_owned());
-                last_prop.set(Some((field_name.to_owned(), value.to_owned())));
-            }
-            _ => {}
-        }
-        ctrl.read().text_value(field_name)
+    let mut bound = use_hook(|| CopyValue::new(Option::<String>::None));
+    let (Some(field), Some(ctrl)) = (name, ctx.map(|c| *c.controller.read())) else {
+        return None;
+    };
+    let draft = if bound.peek().as_deref() == Some(field) {
+        None
     } else {
-        value.to_owned()
+        bound.set(Some(field.to_owned()));
+        let mut c = ctrl.write_unchecked();
+        if optional {
+            c.mark_optional(field);
+        }
+        c.ensure_text_field(field, value);
+        c.take_restored_draft(field).filter(|d| d != value)
+    };
+    if ctrl.peek().text_ref(field) != Some(value) {
+        ctrl.write_unchecked().set_text(field, value);
+    }
+    draft
+}
+
+/// Hands a parsed restored draft to the control's `on_change` once, after the mount commit.
+pub(crate) fn apply_restored_draft<T: 'static>(draft: Option<T>, on_change: Option<EventHandler<T>>) {
+    if let (Some(v), Some(handler)) = (draft, on_change) {
+        dioxus_core::queue_effect(move || handler.call(v));
     }
 }
 
+/// [`use_form_value`] for a single-choice control (radio group, select): the field is omitted
+/// while nothing is selected, and a restored draft is applied only when it names an enabled
+/// option.
+pub(crate) fn use_choice_form_value(
+    name: Option<&str>,
+    value: Option<&str>,
+    options: &[crate::components::listbox::ListOption],
+    on_change: Option<EventHandler<String>>,
+) {
+    let draft = use_form_value(name, value.unwrap_or(""), true);
+    apply_restored_draft(
+        draft.filter(|d| options.iter().any(|o| !o.disabled && o.value == *d)),
+        on_change,
+    );
+}
+
+/// Native checkable form field (checkbox, switch): submits `value` (default `"on"`, like HTML)
+/// while checked and is omitted from the submission while unchecked; a restored draft re-applies
+/// the checked state through `on_change`.
 #[component]
-pub fn FormHiddenField(name: String, value: String) -> Element {
-    let live_value = use_sync_form_field(Some(&name), &value);
+pub(crate) fn CheckedFormField(
+    name: String,
+    checked: bool,
+    #[props(default)] value: Option<String>,
+    #[props(default)] on_change: Option<EventHandler<bool>>,
+) -> Element {
+    let submitted = if checked { value.as_deref().unwrap_or("on") } else { "" };
+    let draft = use_form_value(Some(&name), submitted, true);
+    apply_restored_draft(draft.map(|d| !d.is_empty()), on_change);
+    rsx! {
+        if checked {
+            HiddenInput { name, value: submitted.to_owned() }
+        }
+    }
+}
+
+/// Bare `<input type="hidden" name value>` for 0-JS HTML submissions: a hidden `TextInput` row
+/// that every host prunes from layout, paint, focus and the accessibility tree.
+#[component]
+pub(crate) fn HiddenInput(name: String, value: String) -> Element {
     rsx! {
         textinput {
             nve_table: super::html_tables::html_form_control_name(Some(name)),
             input_type: "hidden",
-            value: "{live_value}",
+            value: "{value}",
         }
+    }
+}
+
+/// Hidden form parameter inside [`Form`]: emits `<input type="hidden" name="..." value="...">`
+/// for 0-JS HTML submissions and mirrors `value` into [`FormController`] for native and hydrated
+/// WASM submissions (the prop always wins over a restored draft).
+#[component]
+pub fn FormHiddenField(name: String, value: String) -> Element {
+    let _ = use_form_value(Some(&name), &value, false);
+    rsx! {
+        HiddenInput { name, value }
     }
 }
 

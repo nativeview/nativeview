@@ -7,7 +7,7 @@ use nve_dioxus::prelude::*;
 use nve_ui::{
     use_theme, use_toast, Alignment, Badge, BadgeVariant, BottomSheet, Button, ButtonSize,
     ButtonVariant, Card, CardVariant, Dialog, DropdownMenu, MenuItem, Modal, Placement, Popover,
-    PositionOptions, Separator, SheetDetent, Side, ToastOptions, ToastVariant, Tooltip,
+    PositionOptions, Separator, SheetDetent, Side, ToastOptions, ToastVariant, Tooltip, TooltipTrigger,
 };
 
 use crate::i18n_copy::copy;
@@ -364,6 +364,8 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                     Tooltip {
                         test_id: Some("ks-tooltip".to_owned()),
                         content: "Hover or focus accessible tooltip overlay".to_owned(),
+                        // Static content: the wrapper is the keyboard-focusable trigger.
+                        trigger: TooltipTrigger::Wrapper,
                         view {
                             nve_style: TypedStyle::new()
                                 .padding_xy(theme.spacing.md, theme.spacing.sm)

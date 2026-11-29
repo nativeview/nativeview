@@ -241,6 +241,7 @@ impl RuntimeBuilder {
                 pair: None,
                 replica_store,
                 state: SurfaceState {
+                    pointer_norm_scratch: nve_abi::EventBatchBuf::new(),
                     frame_id: FrameId::ZERO,
                     scene_epoch: 0,
                     layout_engine_name,
