@@ -7,11 +7,12 @@
 //!    deep-link copy + `SystemEnvClient` theme & locale sync over both direct zero-serialization
 //!    `MemoryHostServices` fallback (live `NVE_IFACE_HOST = 5` FFI: `studio_host_env_tests`).
 
+use nve_tables::semantics_query::SemanticTree;
 use std::sync::{Arc, Mutex};
 
 mod common;
 
-use common::{data_attr_in_store, find_in_store, live_node_ids, register_studio_tables};
+use common::{data_attr_in_store, live_node_ids, register_studio_tables};
 use nve_abi::{
     EventBatchBuf, FrameId, NodeId, NveMapEntry, NvePropsRef, NveValue, SurfaceId, TimestampUs,
     ROOT_NODE_ID,
@@ -92,7 +93,7 @@ impl StudioHarness {
     }
 
     fn find_by_test_id(&self, test_id: &str) -> Option<NodeId> {
-        find_in_store(self.surface.store(), test_id)
+        SemanticTree::new(self.surface.store()).find_by_test_id(test_id)
     }
 
     fn prop_str(&self, test_id: &str, prop: &str) -> Option<String> {
@@ -408,7 +409,7 @@ fn breakpoint_only_size_class_collapse_and_zero_churn_on_1px_desktop_drags() {
     let mut rep = StoreWireReplica::new(host, nve_tables::tables::core_realization_order());
     rep.submit_nve2_frame(&first_frame).expect("frame 1");
     rep.submit_nve2_frame(&frame).expect("frame 2");
-    let root_id = find_in_store(rep.store(), "workspace-root").expect("workspace-root");
+    let root_id = SemanticTree::new(rep.store()).find_by_test_id("workspace-root").expect("workspace-root");
     assert_eq!(
         data_attr_in_store(rep.store(), root_id, "size-class").as_deref(),
         Some("Compact")
@@ -479,7 +480,7 @@ fn custom_trait_key_and_trait_scope_override_isolation() {
 
     let read_prop = |tid: &str, key: &str| -> String {
         let id =
-            find_in_store(surface.store(), tid).unwrap_or_else(|| panic!("missing testID='{tid}'"));
+            SemanticTree::new(surface.store()).find_by_test_id(tid).unwrap_or_else(|| panic!("missing testID='{tid}'"));
         data_attr_in_store(surface.store(), id, key)
             .unwrap_or_else(|| panic!("missing prop '{key}' on '{tid}'"))
     };

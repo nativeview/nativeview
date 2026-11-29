@@ -1,9 +1,12 @@
 //! Target resolution and zero-alloc Tier-1 binary `RowPatch` / text patch application on
 //! [`StoreMutationTx`].
 
+use core::ops::ControlFlow;
+
 use nve_engine::HotPatchMsg;
 use nve_store::{NodeId, RowPatchView};
-use nve_tables::tables::{DebugId, TextContent};
+use nve_tables::semantics_query::visit_by_test_id;
+use nve_tables::tables::TextContent;
 
 use crate::writer::StoreMutationTx;
 
@@ -100,21 +103,14 @@ impl StoreMutationTx<'_, '_> {
     }
 
     fn collect_nodes_by_test_id_into_targets(&mut self, tid: &str) {
-        self.hot_patch.targets.clear();
-        self.hot_patch.stack.clear();
-        let store = self.tx.store();
-        self.hot_patch.stack.push(NodeId::ROOT);
-        while let Some(nid) = self.hot_patch.stack.pop() {
-            if nid != NodeId::ROOT
-                && let Some(dbg) = store.try_row::<DebugId>(nid)
-                && dbg.test_id() == tid
-            {
-                self.hot_patch.targets.push(nid);
-            }
-            self.hot_patch.stack.extend_from_slice(store.children(nid));
-        }
-        self.hot_patch.targets.sort_unstable();
-        self.hot_patch.targets.dedup();
+        let hot_patch = &mut self.hot_patch;
+        hot_patch.targets.clear();
+        let targets = &mut hot_patch.targets;
+        visit_by_test_id(self.tx.store(), tid, &mut hot_patch.stack, |nid| {
+            targets.push(nid);
+            ControlFlow::Continue(())
+        });
+        hot_patch.targets.sort_unstable();
     }
 
     fn collect_targets_subtrees_into_candidates(&mut self) {

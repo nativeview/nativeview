@@ -4,9 +4,10 @@
 
 mod common;
 
+use nve_tables::semantics_query::SemanticTree;
 use std::collections::BTreeMap;
 
-use common::{MultiBackendHarness, find_in_store, register_studio_tables};
+use common::{MultiBackendHarness, register_studio_tables};
 use nve_abi::{
     EventBatchBuf, FrameId, NveMapEntry, NvePropsRef, NveValue, SurfaceId, TimestampUs,
     ROOT_NODE_ID,
@@ -102,9 +103,9 @@ fn host_scroll_and_theme_events_update_the_mounted_surface_in_place() {
     let props = unsafe { NvePropsRef::from_slice(&entries) };
     assert!(module.set_props(props));
     let _ = module.render(FrameId(1));
-    let root = find_in_store(module.surface().store(), "workspace-root").expect("workspace-root");
+    let root = SemanticTree::new(module.surface().store()).find_by_test_id("workspace-root").expect("workspace-root");
     let sidebar =
-        find_in_store(module.surface().store(), "desktop-sidebar").expect("desktop-sidebar");
+        SemanticTree::new(module.surface().store()).find_by_test_id("desktop-sidebar").expect("desktop-sidebar");
     let probe = RenderProbe::start();
 
     let mut scroll = EventBatchBuf::new();
@@ -163,12 +164,12 @@ fn host_scroll_and_theme_events_update_the_mounted_surface_in_place() {
 
     let store = module.surface().store();
     assert_eq!(
-        find_in_store(store, "workspace-root"),
+        SemanticTree::new(store).find_by_test_id("workspace-root"),
         Some(root),
         "root node survives host events"
     );
     assert_eq!(
-        find_in_store(store, "desktop-sidebar"),
+        SemanticTree::new(store).find_by_test_id("desktop-sidebar"),
         Some(sidebar),
         "pane nodes survive host events"
     );

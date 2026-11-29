@@ -2,7 +2,7 @@
 //! AccName 1.2 accessible-name computation directly over `&NodeStore`.
 //!
 //! Single source of truth consumed by `nve-accessibility`, `nve-engine`, `nve-backend-headless`,
-//! and `nve-dioxus` with zero `accesskit` or backend dependencies.
+//! `nve-backend-web`, and `nve-dioxus` with zero `accesskit` or backend dependencies.
 
 use nve_abi::NodeId;
 use nve_store::{NodeStore, NveTable, TableStorage};
@@ -19,97 +19,114 @@ pub use crate::semantics_role::{
 
 use crate::tables::{
     Accessibility, Interaction, Overlay, OverlayFlags, OverlayLayer, Visibility, Visual,
-    is_display_contents, is_node_display_none, is_subtree_display_none,
+    is_node_display_none,
 };
 
 /// Maximum ancestor/tree traversal depth guarded against corrupted cycles.
 pub const MAX_SEMANTIC_TREE_DEPTH: usize = 256;
 
-/// Returns `true` when `id` or any ancestor owns a closed [`Overlay`] row.
+/// Iterates `id` and its ancestors (bounded by [`MAX_SEMANTIC_TREE_DEPTH`], cycle-safe) and
+/// returns `true` as soon as `pred` holds for one of them.
 #[inline]
-pub fn is_subtree_closed_overlay(store: &NodeStore, id: NodeId) -> bool {
+fn any_ancestor_or_self(
+    store: &NodeStore,
+    id: NodeId,
+    mut pred: impl FnMut(NodeId) -> bool,
+) -> bool {
     let mut cur = Some(id);
     for _ in 0..MAX_SEMANTIC_TREE_DEPTH {
         let Some(nid) = cur else {
             break;
         };
-        if store
-            .try_row::<Overlay>(nid)
-            .is_some_and(|ov| !ov.options().contains(OverlayFlags::OPEN))
-        {
+        if pred(nid) {
             return true;
         }
         cur = store.parent(nid).filter(|&p| p != nid);
     }
     false
+}
+
+/// Returns `true` when `id` or any ancestor owns a closed [`Overlay`] row.
+#[inline]
+pub fn is_subtree_closed_overlay(store: &NodeStore, id: NodeId) -> bool {
+    any_ancestor_or_self(store, id, |nid| {
+        store
+            .try_row::<Overlay>(nid)
+            .is_some_and(|ov| !ov.options().contains(OverlayFlags::OPEN))
+    })
 }
 
 /// Returns `true` when `node` equals `ancestor` or descends from `ancestor`.
 #[inline]
 pub fn is_within_subtree(store: &NodeStore, node: NodeId, ancestor: NodeId) -> bool {
-    let mut cur = Some(node);
-    for _ in 0..MAX_SEMANTIC_TREE_DEPTH {
-        let Some(nid) = cur else {
-            break;
-        };
-        if nid == ancestor {
-            return true;
-        }
-        cur = store.parent(nid).filter(|&p| p != nid);
-    }
-    false
+    any_ancestor_or_self(store, node, |nid| nid == ancestor)
 }
 
-/// Returns `true` when `id` is a live, visible, connected, currently-open modal [`Overlay`].
+/// Writes the ancestor-or-self chain of `id` (self first, bounded by
+/// [`MAX_SEMANTIC_TREE_DEPTH`]) into `chain` and returns its length.
+fn ancestor_chain(
+    store: &NodeStore,
+    id: NodeId,
+    chain: &mut [NodeId; MAX_SEMANTIC_TREE_DEPTH],
+) -> usize {
+    let mut len = 0;
+    any_ancestor_or_self(store, id, |nid| {
+        chain[len] = nid;
+        len += 1;
+        false
+    });
+    len
+}
+
+/// Returns `true` when connected node `a` comes strictly before `b` in document pre-order
+/// (O(depth), zero heap allocations).
+pub(crate) fn precedes_in_document(store: &NodeStore, a: NodeId, b: NodeId) -> bool {
+    let mut chain_a = [NodeId::NULL; MAX_SEMANTIC_TREE_DEPTH];
+    let mut chain_b = [NodeId::NULL; MAX_SEMANTIC_TREE_DEPTH];
+    let len_a = ancestor_chain(store, a, &mut chain_a);
+    let len_b = ancestor_chain(store, b, &mut chain_b);
+    // Walk both chains from the root side until they diverge.
+    let mut shared = 0;
+    while shared < len_a.min(len_b) && chain_a[len_a - 1 - shared] == chain_b[len_b - 1 - shared] {
+        shared += 1;
+    }
+    if shared == len_a || shared == len_b {
+        // One is an ancestor-or-self of the other: the ancestor comes first.
+        return len_a < len_b;
+    }
+    if shared == 0 {
+        return false;
+    }
+    let (branch_a, branch_b) = (chain_a[len_a - 1 - shared], chain_b[len_b - 1 - shared]);
+    let siblings = store.children(chain_a[len_a - shared]);
+    siblings.iter().position(|&c| c == branch_a) < siblings.iter().position(|&c| c == branch_b)
+}
+
 #[inline]
-pub fn is_open_modal(store: &NodeStore, id: NodeId) -> bool {
+fn is_open_modal_row(store: &NodeStore, id: NodeId) -> bool {
+    store.try_row::<Overlay>(id).is_some_and(|ov| {
+        ov.layer() == OverlayLayer::Modal && ov.options().contains(OverlayFlags::OPEN)
+    })
+}
+
+/// Returns `true` when `id` is a live, connected, currently-open modal [`Overlay`] that `oracle`
+/// does not render `display: none` (itself or an ancestor).
+///
+/// `aria-hidden` deliberately does not matter: like a browser's top-layer `<dialog>`, an open
+/// modal keeps the rest of the document inert even when it is hidden from the accessibility tree.
+#[inline]
+pub fn is_open_modal<O: SemanticStyleOracle>(store: &NodeStore, oracle: &O, id: NodeId) -> bool {
     !id.is_null()
         && store.is_live(id)
-        && store.try_row::<Overlay>(id).is_some_and(|ov| {
-            ov.layer() == OverlayLayer::Modal && ov.options().contains(OverlayFlags::OPEN)
-        })
-        && !is_subtree_display_none(store, id)
+        && is_open_modal_row(store, id)
         && is_within_subtree(store, id, NodeId::ROOT)
+        && !any_ancestor_or_self(store, id, |nid| oracle.is_display_none(store, nid))
 }
 
-/// Finds the topmost open modal [`Overlay`] node in deterministic document order (zero allocs).
-pub fn topmost_open_modal(store: &NodeStore, dfs_scratch: &mut Vec<NodeId>) -> Option<NodeId> {
-    let TableStorage {
-        owners, row_count, ..
-    } = store.table_storage(Overlay::slot())?;
-    let mut first_modal: Option<NodeId> = None;
-    let mut open_modal_count = 0usize;
-    for &nid in owners.iter().take(row_count) {
-        if is_open_modal(store, nid) {
-            first_modal = Some(nid);
-            open_modal_count += 1;
-        }
-    }
-    if open_modal_count <= 1 {
-        return first_modal;
-    }
-    dfs_scratch.clear();
-    dfs_scratch.push(NodeId::ROOT);
-    let mut last_modal = first_modal;
-    while let Some(cur) = dfs_scratch.pop() {
-        if !store.is_live(cur) || is_node_display_none(store, cur) {
-            continue;
-        }
-        if store.try_row::<Overlay>(cur).is_some_and(|ov| {
-            ov.layer() == OverlayLayer::Modal && ov.options().contains(OverlayFlags::OPEN)
-        }) {
-            last_modal = Some(cur);
-        }
-        for &child in store.children(cur).iter().rev() {
-            dfs_scratch.push(child);
-        }
-    }
-    last_modal
-}
-
-/// Finds the topmost open, non-pruned modal [`Overlay`] consulting `oracle` for dynamic
-/// `StateRules` `display: none` and `aria-hidden` exclusion (zero allocs).
-pub fn topmost_open_modal_with_oracle<O: SemanticStyleOracle>(
+/// Finds the topmost (last in document order) open modal [`Overlay`] (zero allocs on a warm
+/// `dfs_scratch`). The single definition shared by focus management (`nve-engine`,
+/// `nve-backend-web`) with [`StaticSemanticOracle`] and by semantic queries with live oracles.
+pub fn topmost_open_modal<O: SemanticStyleOracle>(
     store: &NodeStore,
     oracle: &O,
     dfs_scratch: &mut Vec<NodeId>,
@@ -120,14 +137,7 @@ pub fn topmost_open_modal_with_oracle<O: SemanticStyleOracle>(
     let mut candidate: Option<NodeId> = None;
     let mut count = 0usize;
     for &nid in owners.iter().take(row_count) {
-        if !nid.is_null()
-            && store.is_live(nid)
-            && store.try_row::<Overlay>(nid).is_some_and(|ov| {
-                ov.layer() == OverlayLayer::Modal && ov.options().contains(OverlayFlags::OPEN)
-            })
-            && is_within_subtree(store, nid, NodeId::ROOT)
-            && !is_ancestor_or_self_pruned(store, oracle, nid)
-        {
+        if is_open_modal(store, oracle, nid) {
             candidate = Some(nid);
             count += 1;
         }
@@ -135,16 +145,16 @@ pub fn topmost_open_modal_with_oracle<O: SemanticStyleOracle>(
     if count <= 1 {
         return candidate;
     }
+    // Several open modals: the last one in document pre-order wins. Top-down DFS prunes
+    // display-none subtrees in O(1) per node.
     dfs_scratch.clear();
     dfs_scratch.push(NodeId::ROOT);
     let mut last_modal = candidate;
     while let Some(cur) = dfs_scratch.pop() {
-        if is_subtree_pruned(store, oracle, cur, false) {
+        if !store.is_live(cur) || oracle.is_display_none(store, cur) {
             continue;
         }
-        if store.try_row::<Overlay>(cur).is_some_and(|ov| {
-            ov.layer() == OverlayLayer::Modal && ov.options().contains(OverlayFlags::OPEN)
-        }) {
+        if is_open_modal_row(store, cur) {
             last_modal = Some(cur);
         }
         for &child in store.children(cur).iter().rev() {
@@ -154,19 +164,14 @@ pub fn topmost_open_modal_with_oracle<O: SemanticStyleOracle>(
     last_modal
 }
 
-/// Style/visibility oracle allowing backends with live `InteractionTracker` + `StateRules`
-/// (`HeadlessBackend`, `SkiaBackend`) to supply dynamic `Display` / `Visibility` / `disabled`
-/// overrides while pure-store callers (`DioxusSurface`, `SemanticTree::new`) use zero-cost static
-/// table reads via [`StaticSemanticOracle`].
+/// Style/visibility oracle letting backends with live `InteractionTracker` + `StateRules`
+/// (`HeadlessBackend`) supply dynamic `Display` / `Visibility` / `disabled` overrides, while
+/// pure-store callers (`DioxusSurface`, focus management) use zero-cost static table reads via
+/// [`StaticSemanticOracle`].
 pub trait SemanticStyleOracle {
     #[inline]
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
         is_node_display_none(store, id)
-    }
-
-    #[inline]
-    fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
-        id != NodeId::ROOT && is_display_contents(store, id)
     }
 
     #[inline]
@@ -191,8 +196,8 @@ pub struct StaticSemanticOracle;
 impl SemanticStyleOracle for StaticSemanticOracle {}
 
 /// Returns `true` when `id` and its entire subtree must be pruned from semantic traversal
-/// (`!live`, `display: none`, `InputKind::Hidden`, closed `Overlay`, or `aria-hidden="true"` when
-/// `!include_hidden`). Note that CSS `Visibility::Hidden` does **not** prune subtrees because a
+/// (`!live`, `display: none` incl. hidden inputs and closed overlays, or `aria-hidden="true"`
+/// when `!include_hidden`). CSS `Visibility::Hidden` does **not** prune subtrees because a
 /// descendant with explicit `Visibility::Visible` remains visible.
 #[inline]
 pub fn is_subtree_pruned<O: SemanticStyleOracle>(
@@ -215,25 +220,6 @@ pub fn is_subtree_pruned<O: SemanticStyleOracle>(
         .is_some_and(|a| a.hidden())
 }
 
-#[inline]
-pub(crate) fn is_ancestor_or_self_pruned<O: SemanticStyleOracle>(
-    store: &NodeStore,
-    oracle: &O,
-    id: NodeId,
-) -> bool {
-    let mut cur = Some(id);
-    for _ in 0..MAX_SEMANTIC_TREE_DEPTH {
-        let Some(nid) = cur else {
-            break;
-        };
-        if is_subtree_pruned(store, oracle, nid, false) {
-            return true;
-        }
-        cur = store.parent(nid).filter(|&p| p != nid);
-    }
-    false
-}
-
 /// Resolves CSS-inherited [`Visibility`] for `id` in O(depth) with zero allocations.
 #[inline]
 pub fn resolve_effective_visibility_hidden<O: SemanticStyleOracle>(
@@ -241,19 +227,16 @@ pub fn resolve_effective_visibility_hidden<O: SemanticStyleOracle>(
     oracle: &O,
     id: NodeId,
 ) -> bool {
-    let mut cur = Some(id);
-    for _ in 0..MAX_SEMANTIC_TREE_DEPTH {
-        let Some(nid) = cur else {
-            break;
-        };
-        match oracle.visibility(store, nid) {
-            Visibility::Hidden => return true,
-            Visibility::Visible => return false,
-            Visibility::Inherit => {}
+    let mut hidden = false;
+    any_ancestor_or_self(store, id, |nid| match oracle.visibility(store, nid) {
+        Visibility::Hidden => {
+            hidden = true;
+            true
         }
-        cur = store.parent(nid).filter(|&p| p != nid);
-    }
-    false
+        Visibility::Visible => true,
+        Visibility::Inherit => false,
+    });
+    hidden
 }
 
 /// Resolves inherited disabled state (`id` or any ancestor disabled) in O(depth) with zero allocs.
@@ -263,34 +246,5 @@ pub fn resolve_effective_disabled<O: SemanticStyleOracle>(
     oracle: &O,
     id: NodeId,
 ) -> bool {
-    let mut cur = Some(id);
-    for _ in 0..MAX_SEMANTIC_TREE_DEPTH {
-        let Some(nid) = cur else {
-            break;
-        };
-        if oracle.is_node_disabled(store, nid) {
-            return true;
-        }
-        cur = store.parent(nid).filter(|&p| p != nid);
-    }
-    false
-}
-
-/// Returns `true` when `id` is semantically excluded from user-facing queries (pruned self or
-/// ancestor, or CSS-resolved `Visibility::Hidden`, unless `include_hidden` is `true`).
-#[inline]
-pub fn is_semantically_excluded<O: SemanticStyleOracle>(
-    store: &NodeStore,
-    oracle: &O,
-    id: NodeId,
-    include_hidden: bool,
-) -> bool {
-    if !store.is_live(id) {
-        return true;
-    }
-    if include_hidden {
-        return false;
-    }
-    is_ancestor_or_self_pruned(store, oracle, id)
-        || resolve_effective_visibility_hidden(store, oracle, id)
+    any_ancestor_or_self(store, id, |nid| oracle.is_node_disabled(store, nid))
 }

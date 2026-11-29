@@ -20,20 +20,20 @@ use nve_store::{EventBatchBuf, NodeId, NodeStore, SurfaceId, TableSlot};
 use nve_tables::tables::TextContent;
 
 pub use nve_engine::InteractionTracker;
-pub use nve_layout::{layout_snapshot_of, visual_snapshot_of};
 pub use nve_tables::interaction::{CursorKind, FocusModality, InteractionState, StateStyleRule};
+pub use nve_tables::semantics::{NativeRole, ResolvedRole, SemanticScratch, SemanticStyleOracle};
+pub use nve_tables::semantics_query::{RoleQuery, SemanticQueryError, SemanticTree, TextMatch};
+pub use nve_tables::tables::{AriaRole, AriaTriState};
+pub use semantics::HeadlessSemanticOracle;
 pub use nve_tables::layout_ext::{
     GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack, GridTrackPlacement,
     GridTrackUnit, LayoutDirection, LayoutExt, LogicalInlineEdges, PositionInsets, PositionMode,
 };
 pub use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
-pub use nve_tables::semantics::{NativeRole, ResolvedRole, SemanticScratch, SemanticStyleOracle};
-pub use nve_tables::semantics_query::{RoleQuery, SemanticQueryError, SemanticTree, TextMatch};
 pub use nve_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
 pub use nve_tables::tables::Display;
-pub use nve_tables::tables::{AriaRole, AriaTriState};
 pub use nve_tables::{RowPatch, StylePatchExt};
-pub use semantics::HeadlessSemanticOracle;
+pub use nve_layout::{layout_snapshot_of, visual_snapshot_of};
 
 pub(crate) use nve_layout::MAX_TREE_DEPTH;
 
@@ -142,7 +142,10 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
     }
 
     /// Hot-swaps the active layout engine while preserving viewport, scroll, and interaction state.
-    pub fn swap_layout_engine<L2: StoreLayoutEngine>(self, new_layout: L2) -> HeadlessBackend<L2> {
+    pub fn swap_layout_engine<L2: StoreLayoutEngine>(
+        self,
+        new_layout: L2,
+    ) -> HeadlessBackend<L2> {
         HeadlessBackend {
             surface_id: self.surface_id,
             scene: self.scene.swap_layout_engine(new_layout),

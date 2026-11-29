@@ -2,7 +2,8 @@
 //! wire scene E2E tests for `nve-router`.
 
 use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
-use nve_tables::tables::{Accessibility, AriaRole, DebugId, Interaction, TextContent};
+use nve_tables::semantics_query::SemanticTree;
+use nve_tables::tables::{Accessibility, AriaRole, Interaction, TextContent};
 use nve_dioxus::prelude::*;
 use nve_dioxus::DioxusSurface;
 use nve_store::wire::WireDecoder;
@@ -304,17 +305,7 @@ impl Nve2Replica {
     }
 
     fn find_by_test_id(&self, test_id: &str) -> Option<NodeId> {
-        let mut stack = vec![NodeId::ROOT];
-        while let Some(id) = stack.pop() {
-            if id != NodeId::ROOT
-                && let Some(dbg) = self.store.try_row::<DebugId>(id)
-                && dbg.test_id() == test_id
-            {
-                return Some(id);
-            }
-            stack.extend_from_slice(self.store.children(id));
-        }
-        None
+        SemanticTree::new(&self.store).find_by_test_id(test_id)
     }
 }
 

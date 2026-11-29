@@ -11,6 +11,7 @@ use nve_engine::{
 };
 use nve_store::{NodeId, NodeStore};
 use nve_tables::interaction::FocusModality;
+use nve_tables::semantics::StaticSemanticOracle;
 use nve_tables::tables::{is_subtree_display_none, Interaction};
 use wasm_bindgen::JsCast;
 
@@ -197,7 +198,8 @@ impl WebBackend {
         store: &NodeStore,
     ) -> PreCommitFocusState {
         let prev_modal = self.focus_anchor.active_modal;
-        let new_modal = topmost_open_modal(store, &mut self.focus_dfs_scratch);
+        let new_modal =
+            topmost_open_modal(store, &StaticSemanticOracle, &mut self.focus_dfs_scratch);
         let active = active_node_in_surface(doc, mount_root);
         let had_active = active.is_some();
 
@@ -290,7 +292,8 @@ impl WebBackend {
         pre: PreCommitFocusState,
         autofocus_moved: bool,
     ) {
-        let new_modal = topmost_open_modal(store, &mut self.focus_dfs_scratch);
+        let new_modal =
+            topmost_open_modal(store, &StaticSemanticOracle, &mut self.focus_dfs_scratch);
         let scope_root = new_modal.unwrap_or(NodeId::ROOT);
         let modal_changed = pre.prev_modal != new_modal;
 

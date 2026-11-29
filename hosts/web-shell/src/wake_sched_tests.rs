@@ -1,3 +1,4 @@
+use nve_tables::semantics_query::SemanticTree;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -430,7 +431,7 @@ fn pump_async_work_with_clears_prior_wakes_per_iteration_and_preserves_final_pol
         };
 
     let find = |session: &WebAppSession, tid: &str| {
-        crate::tests::find_node_by_test_id(session.store(), tid)
+        SemanticTree::new(session.store()).find_by_test_id(tid)
             .unwrap_or_else(|| panic!("missing node test_id={tid}"))
     };
 

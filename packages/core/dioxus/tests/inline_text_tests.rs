@@ -5,8 +5,9 @@
 use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
 use nve_dioxus::prelude::*;
 use nve_store::NodeId;
+use nve_tables::semantics_query::SemanticTree;
 use nve_tables::tables::{
-    DebugId, FontStyle, Link, TextContent, TextDecoration, Typography, VerticalAlign,
+    FontStyle, Link, TextContent, TextDecoration, Typography, VerticalAlign,
 };
 
 #[test]
@@ -47,17 +48,9 @@ fn dioxus_rich_text_inline_elements_apply_semantic_defaults_and_inline_flags() {
     let _ = surface.reconcile(FrameId(1));
 
     let find_by_test_id = |store: &nve_store::NodeStore, target: &str| -> NodeId {
-        let mut stack = vec![NodeId::ROOT];
-        while let Some(id) = stack.pop() {
-            if id != NodeId::ROOT
-                && let Some(dbg) = store.try_row::<DebugId>(id)
-                && dbg.test_id() == target
-            {
-                return id;
-            }
-            stack.extend_from_slice(store.children(id));
-        }
-        panic!("missing test_id={target}");
+        SemanticTree::new(store)
+            .get_by_test_id(target)
+            .unwrap_or_else(|e| panic!("{e}"))
     };
 
     let para = find_by_test_id(surface.store(), "rich-para");

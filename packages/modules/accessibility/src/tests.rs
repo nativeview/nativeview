@@ -142,118 +142,122 @@ fn all_48_aria_roles_map_exhaustively_and_deterministically() {
 }
 
 #[test]
-fn role_parity_matrix_matches_nve_tables_semantics_across_all_49_roles_and_implicit_tables() {
-    use nve_tables::semantics::{ResolvedRole, resolve_node_role as canonical_resolve_role};
+fn role_matrix_maps_every_aria_role_input_kind_and_implicit_table_to_expected_roles() {
+    use nve_tables::semantics::resolve_semantic_role;
 
-    let all_aria_roles = [
-        AriaRole::Button,
-        AriaRole::Link,
-        AriaRole::Heading,
-        AriaRole::Text,
-        AriaRole::Image,
-        AriaRole::TextBox,
-        AriaRole::SearchBox,
-        AriaRole::ScrollArea,
-        AriaRole::Checkbox,
-        AriaRole::Switch,
-        AriaRole::Radio,
-        AriaRole::Slider,
-        AriaRole::Tab,
-        AriaRole::TabList,
-        AriaRole::TabPanel,
-        AriaRole::Dialog,
-        AriaRole::AlertDialog,
-        AriaRole::Alert,
-        AriaRole::Status,
-        AriaRole::Tooltip,
-        AriaRole::Navigation,
-        AriaRole::Main,
-        AriaRole::Article,
-        AriaRole::Complementary,
-        AriaRole::Banner,
-        AriaRole::ContentInfo,
-        AriaRole::Form,
-        AriaRole::Region,
-        AriaRole::Group,
-        AriaRole::List,
-        AriaRole::ListItem,
-        AriaRole::ListBox,
-        AriaRole::Option,
-        AriaRole::Menu,
-        AriaRole::MenuItem,
-        AriaRole::Separator,
-        AriaRole::Presentation,
-        AriaRole::Table,
-        AriaRole::Row,
-        AriaRole::Cell,
-        AriaRole::ColumnHeader,
-        AriaRole::RowHeader,
-        AriaRole::Code,
-        AriaRole::CodeBlock,
-        AriaRole::ProgressBar,
-        AriaRole::ComboBox,
-        AriaRole::Grid,
-        AriaRole::GridCell,
-        AriaRole::RadioGroup,
+    // Explicit expectations: (`accesskit::Role` emitted, ARIA role seen by semantic queries).
+    let explicit: [(AriaRole, Role, Option<AriaRole>); 49] = [
+        (AriaRole::Button, Role::Button, Some(AriaRole::Button)),
+        (AriaRole::Link, Role::Link, Some(AriaRole::Link)),
+        (AriaRole::Heading, Role::Heading, Some(AriaRole::Heading)),
+        (AriaRole::Text, Role::Label, Some(AriaRole::Text)),
+        (AriaRole::Image, Role::Image, Some(AriaRole::Image)),
+        (AriaRole::TextBox, Role::TextInput, Some(AriaRole::TextBox)),
+        (AriaRole::SearchBox, Role::SearchInput, Some(AriaRole::SearchBox)),
+        (AriaRole::ScrollArea, Role::ScrollView, Some(AriaRole::ScrollArea)),
+        (AriaRole::Checkbox, Role::CheckBox, Some(AriaRole::Checkbox)),
+        (AriaRole::Switch, Role::Switch, Some(AriaRole::Switch)),
+        (AriaRole::Radio, Role::RadioButton, Some(AriaRole::Radio)),
+        (AriaRole::Slider, Role::Slider, Some(AriaRole::Slider)),
+        (AriaRole::Tab, Role::Tab, Some(AriaRole::Tab)),
+        (AriaRole::TabList, Role::TabList, Some(AriaRole::TabList)),
+        (AriaRole::TabPanel, Role::TabPanel, Some(AriaRole::TabPanel)),
+        (AriaRole::Dialog, Role::Dialog, Some(AriaRole::Dialog)),
+        (AriaRole::AlertDialog, Role::AlertDialog, Some(AriaRole::AlertDialog)),
+        (AriaRole::Alert, Role::Alert, Some(AriaRole::Alert)),
+        (AriaRole::Status, Role::Status, Some(AriaRole::Status)),
+        (AriaRole::Tooltip, Role::Tooltip, Some(AriaRole::Tooltip)),
+        (AriaRole::Navigation, Role::Navigation, Some(AriaRole::Navigation)),
+        (AriaRole::Main, Role::Main, Some(AriaRole::Main)),
+        (AriaRole::Article, Role::Article, Some(AriaRole::Article)),
+        (AriaRole::Complementary, Role::Complementary, Some(AriaRole::Complementary)),
+        (AriaRole::Banner, Role::Banner, Some(AriaRole::Banner)),
+        (AriaRole::ContentInfo, Role::ContentInfo, Some(AriaRole::ContentInfo)),
+        (AriaRole::Form, Role::Form, Some(AriaRole::Form)),
+        (AriaRole::Region, Role::Region, Some(AriaRole::Region)),
+        (AriaRole::Group, Role::Group, Some(AriaRole::Group)),
+        (AriaRole::List, Role::List, Some(AriaRole::List)),
+        (AriaRole::ListItem, Role::ListItem, Some(AriaRole::ListItem)),
+        (AriaRole::ListBox, Role::ListBox, Some(AriaRole::ListBox)),
+        (AriaRole::Option, Role::ListBoxOption, Some(AriaRole::Option)),
+        (AriaRole::Menu, Role::Menu, Some(AriaRole::Menu)),
+        (AriaRole::MenuItem, Role::MenuItem, Some(AriaRole::MenuItem)),
+        (AriaRole::Separator, Role::Splitter, Some(AriaRole::Separator)),
+        (AriaRole::Presentation, Role::GenericContainer, None),
+        (AriaRole::Table, Role::Table, Some(AriaRole::Table)),
+        (AriaRole::Row, Role::Row, Some(AriaRole::Row)),
+        (AriaRole::Cell, Role::Cell, Some(AriaRole::Cell)),
+        (AriaRole::ColumnHeader, Role::ColumnHeader, Some(AriaRole::ColumnHeader)),
+        (AriaRole::RowHeader, Role::RowHeader, Some(AriaRole::RowHeader)),
+        (AriaRole::Code, Role::Code, Some(AriaRole::Code)),
+        (AriaRole::CodeBlock, Role::Code, Some(AriaRole::CodeBlock)),
+        (AriaRole::ProgressBar, Role::ProgressIndicator, Some(AriaRole::ProgressBar)),
+        (AriaRole::ComboBox, Role::ComboBox, Some(AriaRole::ComboBox)),
+        (AriaRole::Grid, Role::Grid, Some(AriaRole::Grid)),
+        (AriaRole::GridCell, Role::GridCell, Some(AriaRole::GridCell)),
+        (AriaRole::RadioGroup, Role::RadioGroup, Some(AriaRole::RadioGroup)),
     ];
-    assert_eq!(all_aria_roles.len(), 49);
+    let text_box = Some(AriaRole::TextBox);
+    let input_kinds = [
+        (InputKind::Text, Role::TextInput, text_box),
+        (InputKind::Email, Role::EmailInput, text_box),
+        (InputKind::Password, Role::PasswordInput, text_box),
+        (InputKind::Tel, Role::PhoneNumberInput, text_box),
+        (InputKind::Url, Role::UrlInput, text_box),
+        (InputKind::Number, Role::NumberInput, text_box),
+        (InputKind::Search, Role::SearchInput, Some(AriaRole::SearchBox)),
+        (InputKind::Date, Role::DateInput, text_box),
+        (InputKind::Time, Role::TimeInput, text_box),
+    ];
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
-    let mut nodes: Vec<NodeId> = Vec::new();
+    let mut cases: Vec<(NodeId, Role, Option<AriaRole>)> = Vec::new();
+    let hidden_input;
     {
         let mut tx = store.tx();
-        for &role in &all_aria_roles {
+        for (role, expected, aria) in explicit {
             let n = tx.create();
             tx.edit::<Accessibility>(n).role(Some(role));
-            nodes.push(n);
+            cases.push((n, expected, aria));
         }
-        // All 10 `TextInput` `InputKind`s + multiline + secure + secure-with-Presentation.
-        for kind in [
-            InputKind::Text,
-            InputKind::Hidden,
-            InputKind::Email,
-            InputKind::Password,
-            InputKind::Tel,
-            InputKind::Url,
-            InputKind::Number,
-            InputKind::Search,
-            InputKind::Date,
-            InputKind::Time,
-        ] {
+        for (kind, expected, aria) in input_kinds {
             let n = tx.create();
             tx.edit::<TextInput>(n).input_kind(kind);
-            nodes.push(n);
+            cases.push((n, expected, aria));
         }
+        // `InputKind::Hidden` is `display: none`: a text box for queries, absent from the tree.
+        hidden_input = tx.create();
+        tx.edit::<TextInput>(hidden_input).input_kind(InputKind::Hidden);
+
         let multi = tx.create();
         tx.edit::<TextInput>(multi).multiline(true);
-        tx.edit::<Accessibility>(multi)
-            .role(Some(AriaRole::TextBox));
-        nodes.push(multi);
+        tx.edit::<Accessibility>(multi).role(Some(AriaRole::TextBox));
+        cases.push((multi, Role::MultilineTextInput, text_box));
 
+        // A secure input stays a password field even under an explicit `Presentation` role.
         let sec_pres = tx.create();
         tx.edit::<TextInput>(sec_pres).secure(true);
-        tx.edit::<Accessibility>(sec_pres)
-            .role(Some(AriaRole::Presentation));
-        nodes.push(sec_pres);
+        tx.edit::<Accessibility>(sec_pres).role(Some(AriaRole::Presentation));
+        cases.push((sec_pres, Role::PasswordInput, text_box));
 
-        // Implicit tables: Link, Image, Scroll, TextContent, Paragraph (with inline Link), pressable Interaction, generic.
         let link = tx.create();
         tx.edit::<Link>(link).href("https://example.com");
-        nodes.push(link);
+        cases.push((link, Role::Link, Some(AriaRole::Link)));
 
         let img = tx.create();
         tx.edit::<Image>(img).alt("alt");
-        nodes.push(img);
+        cases.push((img, Role::Image, Some(AriaRole::Image)));
 
         let scroll = tx.create();
         tx.edit::<Scroll>(scroll);
-        nodes.push(scroll);
+        cases.push((scroll, Role::ScrollView, Some(AriaRole::ScrollArea)));
 
         let txt = tx.create();
         tx.edit::<TextContent>(txt).text("plain");
-        nodes.push(txt);
+        cases.push((txt, Role::Label, Some(AriaRole::Text)));
 
+        // Paragraph refinement: text root with a semantic inline link child.
         let para = tx.create();
         tx.edit::<TextContent>(para).text("prefix ");
         let inline_link = tx.create();
@@ -261,51 +265,55 @@ fn role_parity_matrix_matches_nve_tables_semantics_across_all_49_roles_and_impli
         tx.edit::<Link>(inline_link).href("https://example.com");
         tx.edit::<TextContent>(inline_link).text("click");
         tx.set_children(para, &[inline_link]);
-        nodes.push(para);
+        cases.push((para, Role::Paragraph, Some(AriaRole::Text)));
 
         let press = tx.create();
-        tx.edit::<Interaction>(press)
-            .listen(InteractionEvent::Press);
-        nodes.push(press);
+        tx.edit::<Interaction>(press).listen(InteractionEvent::Press);
+        cases.push((press, Role::Button, Some(AriaRole::Button)));
 
-        // Focusable `Presentation` conflict (WAI-ARIA 1.2 §5.2.8.1) vs non-focusable `Presentation`.
+        // WAI-ARIA 1.2 §5.2.8.1: a focusable `Presentation` falls back to its implicit role.
         let focusable_pres = tx.create();
-        tx.edit::<Accessibility>(focusable_pres)
-            .role(Some(AriaRole::Presentation));
+        tx.edit::<Accessibility>(focusable_pres).role(Some(AriaRole::Presentation));
         tx.edit::<Interaction>(focusable_pres)
             .focusable(true)
             .listen(InteractionEvent::Press);
-        nodes.push(focusable_pres);
+        cases.push((focusable_pres, Role::Button, Some(AriaRole::Button)));
 
         let non_focusable_pres = tx.create();
-        tx.edit::<Accessibility>(non_focusable_pres)
-            .role(Some(AriaRole::Presentation));
-        tx.edit::<Interaction>(non_focusable_pres)
-            .listen(InteractionEvent::Press);
-        nodes.push(non_focusable_pres);
+        tx.edit::<Accessibility>(non_focusable_pres).role(Some(AriaRole::Presentation));
+        tx.edit::<Interaction>(non_focusable_pres).listen(InteractionEvent::Press);
+        cases.push((non_focusable_pres, Role::GenericContainer, None));
 
         let generic = tx.create();
-        nodes.push(generic);
+        cases.push((generic, Role::GenericContainer, None));
 
-        tx.set_children(NodeId::ROOT, &nodes);
+        let mut children: Vec<NodeId> = cases.iter().map(|&(n, _, _)| n).collect();
+        children.push(hidden_input);
+        tx.set_children(NodeId::ROOT, &children);
         tx.commit_into(&mut changes);
     }
+    assert_eq!(cases.len(), 49 + 9 + 11);
 
-    // Root + every constructed node MUST agree 1:1 between `nve-tables` and `nve-accessibility`.
-    assert_eq!(
-        canonical_resolve_role(&store, NodeId::ROOT),
-        ResolvedRole::WINDOW
-    );
     assert_eq!(crate::resolve_node_role(&store, NodeId::ROOT), Role::Window);
+    assert_eq!(resolve_semantic_role(&store, NodeId::ROOT), None);
+    assert_eq!(crate::resolve_node_role(&store, hidden_input), Role::TextInput);
+    assert_eq!(resolve_semantic_role(&store, hidden_input), text_box);
+    for &(nid, role, aria) in &cases {
+        assert_eq!(crate::resolve_node_role(&store, nid), role, "accesskit role of {nid:?}");
+        assert_eq!(resolve_semantic_role(&store, nid), aria, "semantic query role of {nid:?}");
+    }
 
-    for &nid in &nodes {
-        let canonical = canonical_resolve_role(&store, nid);
-        let projected = crate::resolved_role_to_accesskit(canonical);
-        assert_eq!(
-            crate::resolve_node_role(&store, nid),
-            projected,
-            "AccessKit role diverged from canonical nve_tables::semantics::resolve_node_role for {nid:?}"
-        );
+    // Tree level: every emitted AccessKit node carries the expected role.
+    let mut bridge = AccessKitTreeBridge::new();
+    let update = bridge.build_full_tree_update(&store, &MapGeo::new(1.0), "Roles");
+    let by_id: HashMap<_, _> = update.nodes.into_iter().collect();
+    assert_eq!(by_id[&bridge.encode_store_node_id(NodeId::ROOT)].role(), Role::Window);
+    assert!(!by_id.contains_key(&bridge.encode_store_node_id(hidden_input)));
+    for &(nid, role, _) in &cases {
+        let node = by_id
+            .get(&bridge.encode_store_node_id(nid))
+            .unwrap_or_else(|| panic!("{nid:?} missing from the AccessKit tree"));
+        assert_eq!(node.role(), role, "emitted AccessKit role of {nid:?}");
     }
 }
 

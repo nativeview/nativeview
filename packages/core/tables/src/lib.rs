@@ -29,40 +29,34 @@ pub mod transform;
 pub use client_hints::{
     ClientHintsSnapshot, SSR_ACCEPT_CH_HEADER, SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,
 };
+pub use style_layers::{
+    dim_to_length, effective_text_color, STYLE_LAYER_ALL, STYLE_LAYER_LAYOUT,
+    STYLE_LAYER_TYPOGRAPHY, STYLE_LAYER_VISUAL,
+};
 pub use input_hints::{AutofillHint, InputMode};
 pub use interaction::{
-    CursorKind, FocusModality, InteractionState, StateStyleRule, resolve_cursor_from_view,
-    resolve_focus_visible, resolve_layout_and_style_from_view, resolve_patch_from_view,
-    resolve_style_from_view, visit_state_rules_in_cascade,
+    resolve_cursor_from_view, resolve_focus_visible, resolve_layout_and_style_from_view,
+    resolve_patch_from_view, resolve_style_from_view, visit_state_rules_in_cascade, CursorKind,
+    FocusModality, InteractionState, StateStyleRule,
 };
 pub use keyboard::{
-    KeyboardInsetFlags, KeyboardInsets, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
-    effective_bottom_inset, keyboard_insets_from_visual_viewport,
+    effective_bottom_inset, keyboard_insets_from_visual_viewport, KeyboardInsetFlags,
+    KeyboardInsets, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
 };
 pub use layout_ext::{
-    GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack, GridTrackPlacement,
-    GridTrackUnit, LayoutDirection, LayoutExt, LogicalInlineEdges, PositionInsets, PositionMode,
-    compute_sticky_offset,
+    compute_sticky_offset, GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack,
+    GridTrackPlacement, GridTrackUnit, LayoutDirection, LayoutExt, LogicalInlineEdges,
+    PositionInsets, PositionMode,
 };
 pub use media::{
-    ColorScheme, MEDIA_FLAG_HAS_MAX_WIDTH, MEDIA_FLAG_HAS_MIN_WIDTH, MEDIA_FLAG_HAS_REDUCED_MOTION,
-    MEDIA_FLAG_REDUCED_MOTION_VAL, MediaEnv, MediaPointer, MediaQuery, ResponsiveRule,
+    ColorScheme, MediaEnv, MediaPointer, MediaQuery, ResponsiveRule, MEDIA_FLAG_HAS_MAX_WIDTH,
+    MEDIA_FLAG_HAS_MIN_WIDTH, MEDIA_FLAG_HAS_REDUCED_MOTION, MEDIA_FLAG_REDUCED_MOTION_VAL,
 };
 pub use nve_store::{RowPatch, RowPatchView};
 pub use paint::{
-    BackgroundFill, GradientStop, LinearGradient, RadialGradient, lerp_color_premul,
-    normalize_stops, sample_gradient_stops, sample_normalized_stops, stops_are_normalized,
+    lerp_color_premul, normalize_stops, sample_gradient_stops, sample_normalized_stops,
+    stops_are_normalized, BackgroundFill, GradientStop, LinearGradient, RadialGradient,
 };
-pub use semantics::{
-    MAX_SEMANTIC_TREE_DEPTH, NativeRole, ResolvedRole, SemanticScratch, SemanticStyleOracle,
-    StaticSemanticOracle, compute_accessible_name_into, has_semantic_inline_descendant,
-    is_open_modal, is_presentational_conflict_focusable, is_semantic_inline_node,
-    is_semantically_excluded, is_subtree_closed_overlay, is_subtree_pruned, is_within_subtree,
-    node_matches_role, resolve_effective_disabled, resolve_effective_visibility_hidden,
-    resolve_node_role, resolve_semantic_role, text_input_resolved_role, topmost_open_modal,
-    topmost_open_modal_with_oracle, walk_inline_descendants,
-};
-pub use semantics_query::{RoleQuery, SemanticQueryError, SemanticTree, TextMatch};
 pub use shortcuts::{
     KeyTrigger, PackedShortcutRule, ShortcutId, ShortcutInput, ShortcutInputPolicy,
     ShortcutRegistry, ShortcutScopeId, ShortcutSpec,
@@ -71,21 +65,17 @@ pub use shortcuts_keys::{
     KeyMatchKind, ModFlags, NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, ResolvedMods,
 };
 pub use snapshots::{
-    LayoutSnapshot, VisualSnapshot, apply_patch_to_layout, apply_patch_to_layout_ext,
-    apply_patch_to_visual, apply_patch_view_to_layout, apply_patch_view_to_layout_ext,
-    apply_patch_view_to_visual, transform_from_patch, transform_from_patch_view,
+    apply_patch_to_layout, apply_patch_to_layout_ext, apply_patch_to_visual,
+    apply_patch_view_to_layout, apply_patch_view_to_layout_ext, apply_patch_view_to_visual,
+    transform_from_patch, transform_from_patch_view, LayoutSnapshot, VisualSnapshot,
 };
 pub use style_ext::StylePatchExt;
-pub use style_layers::{
-    STYLE_LAYER_ALL, STYLE_LAYER_LAYOUT, STYLE_LAYER_TYPOGRAPHY, STYLE_LAYER_VISUAL, dim_to_length,
-    effective_text_color,
-};
 pub use tables::{
     Alignment, Display, FlexWrap, Isolation, OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowAnchor,
     Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverscrollBehavior, PointerCaptureMode,
     PointerEvents, Side, TextAlign, UserSelect, is_translucent_opacity,
 };
-pub use transform::{Transform2D, affine_concat, affine_inverse_map_point, affine_map_point};
+pub use transform::{affine_concat, affine_inverse_map_point, affine_map_point, Transform2D};
 
 #[cfg(test)]
 mod tests {
@@ -152,10 +142,7 @@ mod tests {
             let mut tx = store.tx();
             tx.apply_row_patch(n, dp_view);
             tx.commit_into(&mut changes);
-            assert_eq!(
-                store.try_row::<tables::Layout>(n).unwrap().display(),
-                expected
-            );
+            assert_eq!(store.try_row::<tables::Layout>(n).unwrap().display(), expected);
         }
     }
 }

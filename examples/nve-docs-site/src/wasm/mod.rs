@@ -18,7 +18,6 @@ use nve_dioxus::DioxusSurface;
 use nve_docs::{DocsRoute, DocsViewport, SearchIndexSource};
 use nve_engine::{StoreBackend, Viewport};
 use nve_router::web::{BrowserHistoryBackend, WebHistoryAdapter};
-use nve_tables::tables::DebugId;
 use nve_ui::ThemeMode;
 use nve_web_html::{DataAttrList, HtmlDataAttrs};
 use wasm_bindgen::JsCast;
@@ -72,21 +71,6 @@ impl DocsWebSession {
         Ok(())
     }
 
-    fn find_node_by_test_id(&self, tid: &str) -> Option<NodeId> {
-        let store = self.surface.store();
-        let mut stack = vec![NodeId::ROOT];
-        while let Some(id) = stack.pop() {
-            if id != NodeId::ROOT
-                && let Some(dbg) = store.try_row::<DebugId>(id)
-                && dbg.test_id() == tid
-            {
-                return Some(id);
-            }
-            stack.extend_from_slice(store.children(id));
-        }
-        None
-    }
-
     fn data_attr_of(&self, id: NodeId, key: &str) -> Option<String> {
         let store = self.surface.store();
         let res = store.try_row::<HtmlDataAttrs>(id)?.entries();
@@ -98,9 +82,10 @@ impl DocsWebSession {
     }
 
     fn current_active_route(&self) -> Option<String> {
-        let id = self
-            .find_node_by_test_id("docs-root")
-            .or_else(|| self.find_node_by_test_id("docs-article"))?;
+        let tree = self.surface.semantic_tree();
+        let id = tree
+            .find_by_test_id("docs-root")
+            .or_else(|| tree.find_by_test_id("docs-article"))?;
         self.data_attr_of(id, "data-route")
     }
 

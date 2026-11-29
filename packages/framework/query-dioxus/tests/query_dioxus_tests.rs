@@ -7,17 +7,16 @@
 //! 4. `<ActionForm<P>>` local 0ms `FormDecode` validation, CBOR RPC submit, server `FieldErrors`
 //!    inline binding, draft preservation on error, and clean baseline commit on success.
 
+use nve_tables::semantics_query::SemanticTree;
 use core::task::{Poll, Waker};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use nve_abi::{FrameId, NodeId, SurfaceId};
+use nve_abi::{FrameId, SurfaceId};
 use nve_backend_web::WebBackend;
-use nve_tables::tables::DebugId;
 use nve_dioxus::prelude::*;
 use nve_dioxus::DioxusSurface;
-use nve_store::NodeStore;
 use nve_query::{ManualClock, QueryClientConfig, QueryOptions, Shared};
 use nve_query_dioxus::prelude::*;
 use nve_rpc::{
@@ -263,23 +262,6 @@ fn new_web_backend() -> WebBackend {
     web
 }
 
-fn find_by_test_id(store: &NodeStore, tid: &str) -> NodeId {
-    let mut stack = vec![NodeId::ROOT];
-    let mut found = None;
-    while let Some(id) = stack.pop() {
-        if id != NodeId::ROOT
-            && let Some(dbg) = store.try_row::<DebugId>(id)
-            && dbg.test_id() == tid
-        {
-            found = Some(id);
-            break;
-        }
-        stack.extend_from_slice(store.children(id));
-    }
-    assert!(found.is_some(), "{tid} present");
-    found.expect("checked Some above")
-}
-
 fn render_html(surface: &mut DioxusSurface, web: &mut WebBackend, frame: &mut u64) -> String {
     *frame += 1;
     surface.commit_to(FrameId(*frame), web).expect("commit_to web");
@@ -479,7 +461,7 @@ fn zero_input_async_wake_signal_recycling_and_action_form_work_end_to_end() {
 
     // 3. ActionForm local 0ms `FormDecode` validation (empty title -> 0 network calls, inline error!).
     let actions_before = transport.state.lock().unwrap().action_calls;
-    let form_node = find_by_test_id(surface.store(), "rename-form");
+    let form_node = SemanticTree::new(surface.store()).get_by_test_id("rename-form").unwrap_or_else(|e| panic!("{e}"));
     let mut submit_ev = nve_abi::EventBatchBuf::new();
     submit_ev.push_submit(SurfaceId::ROOT, form_node, nve_abi::TimestampUs::ZERO, "");
     assert!(surface.dispatch_events(submit_ev.as_validated()));
@@ -639,7 +621,7 @@ fn use_action_run_optimistic_updates_immediately_and_rolls_back_on_error() {
     let _ = pump_all_async(&mut surface, &mut web, &waker, &mut frame);
     assert!(web.render_html(surface.store()).contains("OPT:Ship async wake:ERR:false"));
 
-    let btn = find_by_test_id(surface.store(), "opt-fail-btn");
+    let btn = SemanticTree::new(surface.store()).get_by_test_id("opt-fail-btn").unwrap_or_else(|e| panic!("{e}"));
 
     // Click triggers `run_optimistic`: synchronous patch appears immediately while RPC is in flight!
     let mut press_ev = nve_abi::EventBatchBuf::new();

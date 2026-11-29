@@ -10,7 +10,8 @@ pub use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 pub use std::sync::{Arc, Mutex, OnceLock};
 
 
-pub use crate::common::{find_in_store, headless_module, register_studio_tables, unique_test_dir};
+pub use crate::common::{headless_module, register_studio_tables, unique_test_dir};
+pub use nve_tables::semantics_query::SemanticTree;
 pub use nve_abi::{
     EventBatchBuf, FrameId, InterfaceId, LocalAsyncTable, NveDirectCancelFn, NveDirectEventSink,
     NveDirectHostEnv, NveModStatus, OwnedHostOps, SurfaceId, SurfaceToken, TimestampUs,
@@ -568,7 +569,7 @@ pub fn press_test_id(
     test_id: &str,
     frame_no: &mut u64,
 ) {
-    let node_id = find_in_store(module.surface().store(), test_id);
+    let node_id = SemanticTree::new(module.surface().store()).find_by_test_id(test_id);
     assert!(
         node_id.is_some(),
         "missing testID='{test_id}' in tree:\n{}",
@@ -598,7 +599,7 @@ pub fn type_test_id(
     text: &str,
     frame_no: &mut u64,
 ) {
-    let node_id = find_in_store(module.surface().store(), test_id);
+    let node_id = SemanticTree::new(module.surface().store()).find_by_test_id(test_id);
     assert!(node_id.is_some(), "missing textinput testID='{test_id}'");
     let node_id = node_id.expect("checked above");
     let mut batch = EventBatchBuf::new();

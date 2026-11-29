@@ -8,6 +8,9 @@ use nve_abi::NodeId;
 use crate::tables::{AriaRole, AriaTriState};
 
 /// Zero-allocation text/name matcher for semantic queries (zero regex dependency).
+///
+/// `IgnoreCase` / `ContainsIgnoreCase` compare Unicode lowercase mappings (`char::to_lowercase`,
+/// so `"Ä"` matches `"ä"`), without locale-specific tailoring (e.g. Turkish dotless `ı`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextMatch<'a> {
     Exact(&'a str),
@@ -25,19 +28,27 @@ impl<'a> TextMatch<'a> {
             Self::Any => true,
             Self::Exact(needle) => candidate == needle,
             Self::Contains(needle) => candidate.contains(needle),
-            Self::IgnoreCase(needle) => candidate.eq_ignore_ascii_case(needle),
+            Self::IgnoreCase(needle) => folded(candidate).eq(folded(needle)),
             Self::ContainsIgnoreCase(needle) => {
-                let nb = needle.as_bytes();
-                if nb.is_empty() {
-                    return true;
-                }
-                candidate
-                    .as_bytes()
-                    .windows(nb.len())
-                    .any(|w| w.eq_ignore_ascii_case(nb))
+                needle.is_empty()
+                    || candidate
+                        .char_indices()
+                        .any(|(i, _)| starts_with_folded(&candidate[i..], needle))
             }
         }
     }
+}
+
+#[inline]
+fn folded(s: &str) -> impl Iterator<Item = char> + '_ {
+    s.chars().flat_map(char::to_lowercase)
+}
+
+/// `true` when the lowercase mapping of `hay` starts with that of `needle` (zero allocations).
+#[inline]
+fn starts_with_folded(hay: &str, needle: &str) -> bool {
+    let mut hay = folded(hay);
+    folded(needle).all(|n| hay.next() == Some(n))
 }
 
 impl<'a> From<&'a str> for TextMatch<'a> {

@@ -1,13 +1,14 @@
 //! Unit tests for Progressive & Island DOM Hydration (`HydrateTrigger`,
 //! `IslandHydrationScheduler`, event capture + replay, and Studio Workspace SSR byte reduction).
 
+use nve_tables::semantics_query::SemanticTree;
 use nve_abi::{NodeId, SurfaceId, TimestampUs};
 use nve_backend_web::{
     CapturedPreHydrationEvent, MemorySnapshotStorage, WebBackend, WebSnapshotStore,
     PRE_HYDRATION_REPLAY_SCRIPT_TAG, SNAPSHOT_BOOTSTRAP_MAX_BYTES,
     WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG,
 };
-use nve_tables::tables::{register_core_tables, DebugId};
+use nve_tables::tables::register_core_tables;
 use nve_engine::Viewport;
 use nve_example_kitchen_sink::{KITCHEN_SINK_STATE_MAGIC, KITCHEN_SINK_STATE_VERSION};
 use nve_store::{ChangeSet, NodeStore};
@@ -200,15 +201,6 @@ fn web_shell_index_html_embeds_snapshot_boot_and_replay_scripts_within_budget_an
     );
 }
 
-fn find_node_by_testid(store: &NodeStore, testid: &str) -> Option<NodeId> {
-    store.live_nodes().find_map(|id| {
-        store
-            .try_row::<DebugId>(id)
-            .filter(|d| d.test_id() == testid)
-            .map(|_| id)
-    })
-}
-
 #[test]
 fn mutated_studio_canonical_snapshot_roundtrips_with_zero_mismatch_hydration_and_replay() {
     let vp = Viewport {
@@ -220,7 +212,7 @@ fn mutated_studio_canonical_snapshot_roundtrips_with_zero_mismatch_hydration_and
     session1.render_initial().unwrap();
 
     // 1. Toggle AET-101 status -> Done (2)
-    let status_btn = find_node_by_testid(session1.store(), "task-status-1")
+    let status_btn = SemanticTree::new(session1.store()).find_by_test_id("task-status-1")
         .expect("task-status-1 present on initial Board");
     session1.backend_mut().with_pending_events(|evs| {
         evs.push_press(SurfaceId::ROOT, status_btn, TimestampUs(1), 10.0, 10.0);
@@ -229,7 +221,7 @@ fn mutated_studio_canonical_snapshot_roundtrips_with_zero_mismatch_hydration_and
     assert!(session1.render_html().contains("Done (2)"));
 
     // 2. Switch active view to Docs (`nav-docs`)
-    let docs_btn = find_node_by_testid(session1.store(), "nav-docs")
+    let docs_btn = SemanticTree::new(session1.store()).find_by_test_id("nav-docs")
         .expect("nav-docs present in sidebar");
     session1.backend_mut().with_pending_events(|evs| {
         evs.push_press(SurfaceId::ROOT, docs_btn, TimestampUs(2), 10.0, 10.0);
@@ -315,7 +307,7 @@ fn kitchen_sink_canonical_snapshot_roundtrips_binary_state_with_zero_mismatch_hy
     let mut session1 = WebAppSession::new_kitchen_sink(SurfaceId::ROOT, WebBackend::new(), vp);
     session1.render_initial().unwrap();
 
-    let inc_btn = find_node_by_testid(session1.store(), "ks-counter-inc")
+    let inc_btn = SemanticTree::new(session1.store()).find_by_test_id("ks-counter-inc")
         .expect("ks-counter-inc button must exist in Kitchen Sink Frame 0");
 
     for i in 1..=3 {

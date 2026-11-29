@@ -218,6 +218,52 @@ mod native {
                 black_box(found)
             });
         });
+
+        // 200 text paragraphs, each with 20 nested inline spans and no semantic inline child:
+        // role matching must not walk every paragraph's inline subtree.
+        let store_para = build_nested_paragraph_tree(200, 20);
+        let mut scratch_para = SemanticScratch::with_capacity(5_000);
+        c.bench_function("semantics_visit_by_role_200_nested_paragraphs", |b| {
+            b.iter(|| {
+                let mut count = 0usize;
+                SemanticTree::new(black_box(&store_para)).visit_by_role(
+                    RoleQuery::new(AriaRole::Text),
+                    &mut scratch_para,
+                    |_| {
+                        count += 1;
+                        ControlFlow::Continue(())
+                    },
+                );
+                black_box(count)
+            });
+        });
+    }
+
+    fn build_nested_paragraph_tree(paragraphs: usize, depth: usize) -> NodeStore {
+        use nve_tables::tables::{Display, Layout, TextContent, register_core_tables};
+        register_core_tables();
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        {
+            let mut tx = store.tx();
+            let mut roots = Vec::with_capacity(paragraphs);
+            for _ in 0..paragraphs {
+                let para = tx.create();
+                tx.edit::<TextContent>(para).text("Paragraph ");
+                let mut parent = para;
+                for _ in 0..depth {
+                    let span = tx.create();
+                    tx.edit::<Layout>(span).display(Display::Inline);
+                    tx.edit::<TextContent>(span).text("styled ");
+                    tx.set_children(parent, &[span]);
+                    parent = span;
+                }
+                roots.push(para);
+            }
+            tx.set_children(NodeId::ROOT, &roots);
+            tx.commit_into(&mut changes);
+        }
+        store
     }
 
     criterion_group!(

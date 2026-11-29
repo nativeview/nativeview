@@ -1,12 +1,10 @@
 //! Live `InteractionTracker`-aware [`SemanticTree`] access on [`HeadlessBackend`].
 
 use nve_layout::StoreLayoutEngine;
-use nve_store::{NodeId, NodeStore};
+use nve_store::{NodeId, NodeStore, NveTable, Prop, ScalarField};
 use nve_tables::semantics::SemanticStyleOracle;
 use nve_tables::semantics_query::SemanticTree;
-use nve_tables::tables::{
-    Display, Interaction, Layout, Visibility, Visual, is_closed_overlay, is_hidden_text_input,
-};
+use nve_tables::tables::{Display, Interaction, Layout, Visibility, Visual, is_display_none_with};
 
 use crate::HeadlessBackend;
 
@@ -18,57 +16,43 @@ pub struct HeadlessSemanticOracle<'a, L: StoreLayoutEngine> {
 }
 
 impl<L: StoreLayoutEngine> HeadlessSemanticOracle<'_, L> {
-    /// Effective `Display` after live `StateRules` patches, falling back to the static `Layout` row.
+    /// Last live `StateRules` override of `prop` for `id`, if any rule currently applies.
     #[inline]
-    fn effective_display(&self, store: &NodeStore, id: NodeId) -> Display {
-        let mut patched: Option<Display> = None;
+    fn patched<T: NveTable, V: ScalarField>(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        prop: Prop<T, V>,
+    ) -> Option<V> {
+        let mut patched = None;
         self.backend.visit_effective_state_patches(store, id, |pv| {
-            if let Some(d) = pv.get_prop(Layout::DISPLAY) {
-                patched = Some(d);
+            if let Some(v) = pv.get_prop(prop) {
+                patched = Some(v);
             }
         });
-        patched.unwrap_or_else(|| {
-            store
-                .try_row::<Layout>(id)
-                .map_or(Display::default(), |l| l.display())
-        })
+        patched
     }
 }
 
 impl<L: StoreLayoutEngine> SemanticStyleOracle for HeadlessSemanticOracle<'_, L> {
     #[inline]
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
-        !store.is_live(id)
-            || is_hidden_text_input(store, id)
-            || is_closed_overlay(store, id)
-            || self.effective_display(store, id) == Display::None
-    }
-
-    #[inline]
-    fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
-        if id == NodeId::ROOT
-            || !store.is_live(id)
-            || is_hidden_text_input(store, id)
-            || is_closed_overlay(store, id)
-        {
-            return false;
-        }
-        self.effective_display(store, id) == Display::Contents
+        let display = self.patched(store, id, Layout::DISPLAY).unwrap_or_else(|| {
+            store
+                .try_row::<Layout>(id)
+                .map_or(Display::default(), |l| l.display())
+        });
+        !store.is_live(id) || is_display_none_with(store, id, display)
     }
 
     #[inline]
     fn visibility(&self, store: &NodeStore, id: NodeId) -> Visibility {
-        let mut patched: Option<Visibility> = None;
-        self.backend.visit_effective_state_patches(store, id, |pv| {
-            if let Some(v) = pv.get_prop(Visual::VISIBILITY) {
-                patched = Some(v);
-            }
-        });
-        patched.unwrap_or_else(|| {
-            store
-                .try_row::<Visual>(id)
-                .map_or(Visibility::Inherit, |v| v.visibility())
-        })
+        self.patched(store, id, Visual::VISIBILITY)
+            .unwrap_or_else(|| {
+                store
+                    .try_row::<Visual>(id)
+                    .map_or(Visibility::Inherit, |v| v.visibility())
+            })
     }
 
     #[inline]

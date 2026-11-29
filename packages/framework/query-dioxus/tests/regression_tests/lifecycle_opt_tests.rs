@@ -1,6 +1,7 @@
 //! Shared-fetch sibling unmount (P1 #5), row-unmount optimistic survival & pre-poll provider
 //! unmount rollback (P1 #6), zero-alloc `flush_dirty_slots`, and clean wake-callback teardown.
 
+use nve_tables::semantics_query::SemanticTree;
 use core::task::Waker;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -18,7 +19,7 @@ use nve_rpc::Tag64;
 use nve_ui::prelude::*;
 
 use crate::{
-    count_allocs, find_by_test_id, new_web_backend, pump_settled, render_once, GetItem, Item,
+    count_allocs, new_web_backend, pump_settled, render_once, GetItem, Item,
     NoopFlagWaker, RegTransport, RenameItem, RenameItemInput,
 };
 
@@ -135,7 +136,7 @@ fn sibling_unmount_mid_fetch_never_strands_survivor_and_optimistic_survives_row_
 
     // Defer action, click RowAction (which applies optimistic patch AND unmounts itself!).
     transport.inner.lock().unwrap().defer_actions = true;
-    let btn = find_by_test_id(surface.store(), "row-opt-btn");
+    let btn = SemanticTree::new(surface.store()).get_by_test_id("row-opt-btn").unwrap_or_else(|e| panic!("{e}"));
     let mut batch = nve_abi::EventBatchBuf::new();
     batch.push_press(SurfaceId::ROOT, btn, nve_abi::TimestampUs::ZERO, 1.0, 1.0);
     assert!(surface.dispatch_events(batch.as_validated()));
@@ -279,7 +280,7 @@ fn provider_unmount_before_first_poll_rolls_back_optimistic_and_flush_is_zero_al
 
     // Click KillProvider: applies optimistic patch, spawns task, and IMMEDIATELY unmounts provider
     // before the spawned future's first poll -> pre-spawn OptimisticDropGuard MUST roll back!
-    let btn = find_by_test_id(surface.store(), "unmount-provider-btn");
+    let btn = SemanticTree::new(surface.store()).get_by_test_id("unmount-provider-btn").unwrap_or_else(|e| panic!("{e}"));
     let mut batch = nve_abi::EventBatchBuf::new();
     batch.push_press(SurfaceId::ROOT, btn, nve_abi::TimestampUs::ZERO, 1.0, 1.0);
     assert!(surface.dispatch_events(batch.as_validated()));
@@ -371,7 +372,7 @@ fn use_action_run_and_action_form_survive_same_frame_unmount_without_panic() {
     let _ = render_once(&mut surface, &mut web, &mut frame);
 
     // 1. Trigger UseAction::run() and immediately unmount RunRow before first task poll.
-    let run_btn = find_by_test_id(surface.store(), "run-and-unmount-btn");
+    let run_btn = SemanticTree::new(surface.store()).get_by_test_id("run-and-unmount-btn").unwrap_or_else(|e| panic!("{e}"));
     let mut batch = nve_abi::EventBatchBuf::new();
     batch.push_press(SurfaceId::ROOT, run_btn, nve_abi::TimestampUs::ZERO, 1.0, 1.0);
     assert!(surface.dispatch_events(batch.as_validated()));
@@ -381,8 +382,8 @@ fn use_action_run_and_action_form_survive_same_frame_unmount_without_panic() {
     assert_eq!(transport.inner.lock().unwrap().name, "FromRun");
 
     // 2. Submit ActionForm and unmount FormRow in the SAME event batch before first task poll.
-    let form_id = find_by_test_id(surface.store(), "unmount-action-form");
-    let hide_btn = find_by_test_id(surface.store(), "hide-form-btn");
+    let form_id = SemanticTree::new(surface.store()).get_by_test_id("unmount-action-form").unwrap_or_else(|e| panic!("{e}"));
+    let hide_btn = SemanticTree::new(surface.store()).get_by_test_id("hide-form-btn").unwrap_or_else(|e| panic!("{e}"));
     batch.clear();
     batch.push_submit(SurfaceId::ROOT, form_id, nve_abi::TimestampUs::ZERO, "");
     batch.push_press(SurfaceId::ROOT, hide_btn, nve_abi::TimestampUs::ZERO, 1.0, 1.0);

@@ -816,7 +816,8 @@ fn docs_prefix_and_custom_pages_coexist_cleanly() {
 #[test]
 fn docs_text_scale_returns_to_100_percent_without_split_brain() {
     use nve_system_env::{MemorySystemEnv, SystemEnvBackend, SystemEnvBridge, ThemeSnapshot};
-    use nve_tables::tables::{DebugId, Typography as TypographyTable};
+    use nve_tables::semantics_query::SemanticTree;
+    use nve_tables::tables::Typography as TypographyTable;
 
     let mem_env = Arc::new(MemorySystemEnv::new());
     mem_env.set_theme(ThemeSnapshot {
@@ -843,23 +844,14 @@ fn docs_text_scale_returns_to_100_percent_without_split_brain() {
         .expect("commit 200%");
 
     let font_size_of = |store: &nve_store::NodeStore, tid: &str| -> f32 {
-        let mut stack = vec![nve_abi::NodeId::ROOT];
-        while let Some(id) = stack.pop() {
-            if id != nve_abi::NodeId::ROOT
-                && store.try_row::<DebugId>(id).is_some_and(|d| d.test_id() == tid)
-            {
-                if let Some(t) = store.try_row::<TypographyTable>(id) {
-                    return t.font_size();
-                }
-                for &cid in store.children(id) {
-                    if let Some(t) = store.try_row::<TypographyTable>(cid) {
-                        return t.font_size();
-                    }
-                }
-            }
-            stack.extend_from_slice(store.children(id));
-        }
-        panic!("missing text node for test_id={tid}");
+        let id = SemanticTree::new(store)
+            .get_by_test_id(tid)
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::iter::once(id)
+            .chain(store.children(id).iter().copied())
+            .find_map(|n| store.try_row::<TypographyTable>(n))
+            .unwrap_or_else(|| panic!("no typography on test_id={tid} or its children"))
+            .font_size()
     };
 
     let desc_200 = font_size_of(surface.store(), "docs-page-description");

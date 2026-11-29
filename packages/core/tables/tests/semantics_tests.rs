@@ -400,7 +400,11 @@ fn open_modal_inertness_hides_background_and_picks_topmost_modal() {
         SemanticTree::new(&store).find_by_role(AriaRole::Button, "Background"),
         None
     );
-    assert_eq!(SemanticTree::new(&store).find_by_test_id("bg-btn"), None);
+    // `test_id` lookups are structural (like `getByTestId`): inert nodes are still found.
+    assert_eq!(
+        SemanticTree::new(&store).find_by_test_id("bg-btn"),
+        Some(bg_btn)
+    );
     assert_eq!(
         SemanticTree::new(&store).find_by_role(AriaRole::Button, "Confirm First"),
         None

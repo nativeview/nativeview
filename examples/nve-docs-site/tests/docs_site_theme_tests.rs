@@ -7,7 +7,6 @@ use nve_abi::{
     NVE_DIRECT_EVENT_FLAG_RETAINED,
 };
 use nve_backend_headless::HeadlessBackend;
-use nve_tables::tables::DebugId;
 use nve_dioxus::DioxusSurface;
 use nve_docs::DocsViewport;
 use nve_docs_site::ssr::{APPEARANCE_STYLE_ATTR, THEME_MODE_BOOT_SCRIPT, appearance_overrides, appearance_token};
@@ -26,23 +25,13 @@ use nve_web_html::{DataAttrList, HtmlDataAttrs};
 /// A `data-*` attribute of the rendered `docs-root` (what the user sees; hosts read the host).
 fn rendered_root_attr(surface: &DioxusSurface, key: &str) -> Option<String> {
     let store = surface.store();
-    let mut stack = vec![NodeId::ROOT];
-    while let Some(id) = stack.pop() {
-        if store.try_row::<DebugId>(id).is_some_and(|d| d.test_id() == "docs-root") {
-            let list = store.resource::<DataAttrList>(store.try_row::<HtmlDataAttrs>(id)?.entries())?;
-            return list.iter().find(|(k, _)| *k == key).map(|(_, v)| v.to_owned());
-        }
-        stack.extend_from_slice(store.children(id));
-    }
-    None
+    let id = surface.semantic_tree().find_by_test_id("docs-root")?;
+    let list = store.resource::<DataAttrList>(store.try_row::<HtmlDataAttrs>(id)?.entries())?;
+    list.iter().find(|(k, _)| *k == key).map(|(_, v)| v.to_owned())
 }
 
 fn find(surface: &DioxusSurface, test_id: &str) -> NodeId {
-    let store = surface.store();
-    store
-        .live_nodes()
-        .find(|&id| store.try_row::<DebugId>(id).is_some_and(|d| d.test_id() == test_id))
-        .expect(test_id)
+    surface.semantic_tree().get_by_test_id(test_id).expect("exactly one node with this test_id")
 }
 
 struct Site {

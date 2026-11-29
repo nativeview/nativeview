@@ -7,7 +7,7 @@ use nve_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nve_backend_web::WebBackend;
 use nve_canvas::{Canvas, DrawList};
 use nve_canvas_web::CanvasWebSystem;
-use nve_tables::tables::{DebugId, TextContent};
+use nve_tables::tables::TextContent;
 use nve_docs::{DocsViewport, default_component_registry};
 use nve_engine::{StoreBackend, StoreWireReplica};
 use nve_mdx::validate_site;
@@ -46,18 +46,7 @@ impl InteractiveHarness {
     }
 
     fn maybe_find(&self, test_id: &str) -> Option<NodeId> {
-        let store = self.surface.store();
-        let mut stack = vec![NodeId::ROOT];
-        while let Some(id) = stack.pop() {
-            if id != NodeId::ROOT
-                && let Some(dbg) = store.try_row::<DebugId>(id)
-                && dbg.test_id() == test_id
-            {
-                return Some(id);
-            }
-            stack.extend_from_slice(store.children(id));
-        }
-        None
+        self.surface.semantic_tree().find_by_test_id(test_id)
     }
 
     fn collect_text(&self, root: NodeId) -> String {

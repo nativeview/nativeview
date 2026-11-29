@@ -28,7 +28,8 @@ use nve_sync::{
     PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
 use nve_sync_dioxus::prelude::*;
-use nve_tables::tables::{DebugId, StreamBoundary};
+use nve_tables::semantics_query::SemanticTree;
+use nve_tables::tables::StreamBoundary;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 #[cbor(map)]
@@ -655,16 +656,9 @@ fn in_process_doc_room_handle_and_live_slots_emit_stream_boundary_roles() {
     assert!(html.contains("data-nve-slot-role=\"input\""), "{html}");
 
     let find = |store: &NodeStore, tid: &str| -> NodeId {
-        let mut stack = vec![NodeId::ROOT];
-        while let Some(id) = stack.pop() {
-            if id != NodeId::ROOT
-                && store.try_row::<DebugId>(id).is_some_and(|d| d.test_id() == tid)
-            {
-                return id;
-            }
-            stack.extend_from_slice(store.children(id));
-        }
-        panic!("missing test_id {tid}");
+        SemanticTree::new(store)
+            .get_by_test_id(tid)
+            .unwrap_or_else(|e| panic!("{e}"))
     };
 
     let feed_node = find(surface.store(), "live-feed");

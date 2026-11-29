@@ -9,36 +9,23 @@
 //!    `F12` / `Cmd|Ctrl+Shift+I` toggles inspector ON/OFF.
 //! 4. `SERVICE_WINDOW::METHOD_WINDOW_SET_INSPECTOR` routes cleanly through `SkiaHostServices`.
 
+use nve_tables::semantics_query::SemanticTree;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, NodeId, SurfaceId, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
+use nve_abi::{ColorRgba, SurfaceId, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
 use nve_backend_skia::{InspectorFlags, DEFAULT_FLASH_TTL};
 use nve_dioxus::prelude::*;
 use nve_dioxus::{DioxusRuntimeApp, DioxusSurface};
 use nve_engine::Viewport;
 use nve_host_services::{HostServiceProvider, ServiceError};
-use nve_store::{Length, NodeStore};
-use nve_tables::tables::{DebugId, Layout};
+use nve_store::Length;
+use nve_tables::tables::Layout;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::host_services::SkiaHostServices;
 
 use super::{DesktopSession, RuntimeAppDesktopBridge};
-
-fn find_test_id(store: &NodeStore, tid: &str) -> Option<NodeId> {
-    let mut stack = vec![NodeId::ROOT];
-    while let Some(id) = stack.pop() {
-        if id != NodeId::ROOT
-            && let Some(dbg) = store.try_row::<DebugId>(id)
-            && dbg.test_id() == tid
-        {
-            return Some(id);
-        }
-        stack.extend_from_slice(store.children(id));
-    }
-    None
-}
 
 fn rgb_l1(a: (u8, u8, u8), b: (u8, u8, u8)) -> i32 {
     (a.0 as i32 - b.0 as i32).abs()
@@ -115,8 +102,8 @@ fn desktop_session_inspector_box_model_pixels_flashes_and_picker_isolation() {
     session.render_and_rasterize().expect("initial render");
     assert_eq!(session.inspector_flags(), InspectorFlags::NONE);
 
-    let card_id = find_test_id(session.store(), "insp-card").expect("insp-card");
-    let btn_id = find_test_id(session.store(), "insp-btn").expect("insp-btn");
+    let card_id = SemanticTree::new(session.store()).find_by_test_id("insp-card").expect("insp-card");
+    let btn_id = SemanticTree::new(session.store()).find_by_test_id("insp-btn").expect("insp-btn");
     let card_rect = session.layout_of(card_id).expect("card rect");
     let btn_rect = session.layout_of(btn_id).expect("btn rect");
     assert_eq!(card_rect.x, 100.0, "margin_x_auto must center 200px card in 400px root");
@@ -273,7 +260,7 @@ fn desktop_session_inspector_hidpi_scale2_box_model_and_non_interactive_pick() {
         false,
     );
     session.render_and_rasterize().expect("initial HiDPI render");
-    let card_id = find_test_id(session.store(), "hidpi-card").expect("hidpi-card");
+    let card_id = SemanticTree::new(session.store()).find_by_test_id("hidpi-card").expect("hidpi-card");
     assert_eq!(session.pixel_buffer().width(), 600);
     assert_eq!(session.pixel_buffer().height(), 400);
 

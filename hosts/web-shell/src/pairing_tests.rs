@@ -14,19 +14,9 @@ use nve_wire::{
 };
 use tungstenite::Message;
 
-use super::*;
+use nve_tables::semantics_query::SemanticTree;
 
-fn find_counter_increment_button(store: &nve_store::NodeStore) -> NodeId {
-    store
-        .live_nodes()
-        .find_map(|id| {
-            store
-                .try_row::<nve_tables::tables::DebugId>(id)
-                .filter(|d| d.test_id() == "ks-counter-inc")
-                .map(|_| id)
-        })
-        .expect("ks-counter-inc button in remote mirror")
-}
+use super::*;
 
 #[test]
 fn web_pair_client_full_wire_v2_ws_handshake_delta_dom_render_and_event_batch() {
@@ -91,7 +81,9 @@ fn web_pair_client_full_wire_v2_ws_handshake_delta_dom_render_and_event_batch() 
     );
 
     // Local DOM click -> EventBatch -> server mutates KitchenSinkApp -> CommandDelta -> Count: 1.
-    let btn_id = find_counter_increment_button(web_session.store());
+    let btn_id = SemanticTree::new(web_session.store())
+        .get_by_test_id("ks-counter-inc")
+        .unwrap_or_else(|e| panic!("{e}"));
     web_session.backend_mut().with_pending_events(|evs| {
         evs.push_press(SurfaceId::ROOT, btn_id, TimestampUs(12_345), 24.0, 18.0);
     });

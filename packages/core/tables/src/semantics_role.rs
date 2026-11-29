@@ -186,20 +186,22 @@ impl ResolvedRole {
     }
 }
 
+/// Returns `true` for password-entry controls, whose native role always wins over any explicit
+/// `Accessibility::role` (never leaking secure text as a plain text box).
+#[inline]
+fn is_password_input(ti: TextInputRef<'_>) -> bool {
+    ti.secure() || ti.input_kind() == InputKind::Password
+}
+
 /// Maps a [`TextInput`] row's `secure`/`multiline`/`input_kind` fields to its [`ResolvedRole`].
 #[inline]
 pub fn text_input_resolved_role(ti: TextInputRef<'_>) -> ResolvedRole {
-    if ti.secure() || ti.input_kind() == InputKind::Password {
-        return ResolvedRole::refined(AriaRole::TextBox, NativeRole::PasswordInput);
-    }
-    if ti.multiline() {
-        return ResolvedRole::refined(AriaRole::TextBox, NativeRole::MultilineTextInput);
-    }
     let native = match ti.input_kind() {
+        _ if is_password_input(ti) => NativeRole::PasswordInput,
+        _ if ti.multiline() => NativeRole::MultilineTextInput,
         InputKind::Search => return ResolvedRole::aria(AriaRole::SearchBox),
-        InputKind::Text | InputKind::Hidden => NativeRole::None,
+        InputKind::Text | InputKind::Hidden | InputKind::Password => NativeRole::None,
         InputKind::Email => NativeRole::EmailInput,
-        InputKind::Password => NativeRole::PasswordInput,
         InputKind::Tel => NativeRole::PhoneNumberInput,
         InputKind::Url => NativeRole::UrlInput,
         InputKind::Number => NativeRole::NumberInput,
@@ -240,12 +242,26 @@ pub fn is_presentational_conflict_focusable(store: &NodeStore, id: NodeId) -> bo
 }
 
 /// Canonical single-source role resolution for `id` in `store`.
+#[inline]
 pub fn resolve_node_role(store: &NodeStore, id: NodeId) -> ResolvedRole {
+    resolve_role(store, id, true)
+}
+
+/// Resolves the semantic [`AriaRole`] of `id` (`None` for root `Window` and `GenericContainer`).
+///
+/// Skips the `NativeRole::Paragraph` refinement (an inline-subtree walk) because paragraphs and
+/// plain text share [`AriaRole::Text`], keeping role queries O(N).
+#[inline]
+pub fn resolve_semantic_role(store: &NodeStore, id: NodeId) -> Option<AriaRole> {
+    resolve_role(store, id, false).aria
+}
+
+fn resolve_role(store: &NodeStore, id: NodeId, refine_paragraph: bool) -> ResolvedRole {
     let text_input = store.try_row::<TextInput>(id);
     if let Some(ti) = text_input
-        && (ti.secure() || ti.input_kind() == InputKind::Password)
+        && is_password_input(ti)
     {
-        return ResolvedRole::refined(AriaRole::TextBox, NativeRole::PasswordInput);
+        return text_input_resolved_role(ti);
     }
     if let Some(a11y) = store.try_row::<Accessibility>(id)
         && let Some(aria_role) = a11y.role()
@@ -278,7 +294,10 @@ pub fn resolve_node_role(store: &NodeStore, id: NodeId) -> ResolvedRole {
         return ResolvedRole::aria(AriaRole::ScrollArea);
     }
     if store.has::<TextContent>(id) {
-        if store.is_inline_context_root(id) && has_semantic_inline_descendant(store, id) {
+        if refine_paragraph
+            && store.is_inline_context_root(id)
+            && has_semantic_inline_descendant(store, id)
+        {
             return ResolvedRole::refined(AriaRole::Text, NativeRole::Paragraph);
         }
         return ResolvedRole::aria(AriaRole::Text);
@@ -292,20 +311,13 @@ pub fn resolve_node_role(store: &NodeStore, id: NodeId) -> ResolvedRole {
     ResolvedRole::GENERIC
 }
 
-/// Resolves the semantic [`AriaRole`] of `id` (`None` for root `Window` and `GenericContainer`).
-#[inline]
-pub fn resolve_semantic_role(store: &NodeStore, id: NodeId) -> Option<AriaRole> {
-    resolve_node_role(store, id).aria
-}
-
 /// Returns `true` when `id` matches `target` (handling explicit non-focusable
 /// [`AriaRole::Presentation`] queries without leaking `Presentation` into `Button`/`Link`).
 #[inline]
 pub fn node_matches_role(store: &NodeStore, id: NodeId, target: AriaRole) -> bool {
     if target == AriaRole::Presentation {
-        resolve_node_role(store, id) == ResolvedRole::GENERIC
-            && store.try_row::<Accessibility>(id).and_then(|a| a.role())
-                == Some(AriaRole::Presentation)
+        store.try_row::<Accessibility>(id).and_then(|a| a.role()) == Some(AriaRole::Presentation)
+            && resolve_semantic_role(store, id).is_none()
     } else {
         resolve_semantic_role(store, id) == Some(target)
     }

@@ -167,11 +167,22 @@ pub fn is_overlay_effectively_open(store: &nve_store::NodeStore, id: nve_store::
 /// [`Overlay`] whose `OverlayFlags::OPEN` bit is unset).
 #[inline]
 pub fn is_node_display_none(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
-    store
-        .try_row::<Layout>(id)
-        .is_some_and(|l| l.display() == Display::None)
-        || is_hidden_text_input(store, id)
-        || is_closed_overlay(store, id)
+    is_display_none_with(
+        store,
+        id,
+        store.try_row::<Layout>(id).map_or(Display::default(), |l| l.display()),
+    )
+}
+
+/// [`is_node_display_none`] for a caller-resolved `display` value (e.g. after live `StateRules`
+/// patches), keeping hidden-input and closed-overlay exclusion single-sourced.
+#[inline]
+pub fn is_display_none_with(
+    store: &nve_store::NodeStore,
+    id: nve_store::NodeId,
+    display: Display,
+) -> bool {
+    display == Display::None || is_hidden_text_input(store, id) || is_closed_overlay(store, id)
 }
 
 /// `display: contents`: `id` generates no box; its children are laid out, painted, and hit-tested

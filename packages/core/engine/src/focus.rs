@@ -4,6 +4,7 @@
 use nve_abi::NodeId;
 use nve_store::NodeStore;
 use nve_tables::interaction::{resolve_focus_visible, FocusModality};
+use nve_tables::semantics::StaticSemanticOracle;
 use nve_tables::tables::{is_subtree_display_none, Interaction};
 
 pub use crate::focus_query::{
@@ -136,7 +137,7 @@ impl FocusAnchor {
             if entry.modal.is_null() {
                 continue;
             }
-            if is_open_modal(store, entry.modal) {
+            if is_open_modal(store, &StaticSemanticOracle, entry.modal) {
                 break;
             }
             self.modal_stack[idx] = ModalStackEntry::default();
@@ -186,7 +187,7 @@ pub fn snapshot_focus_anchor(
     anchor.composite_group = None;
     anchor.was_roving_active = false;
     anchor.was_text_entry = focused.is_some_and(|id| is_text_entry_node(store, id));
-    let topmost = topmost_open_modal(store, dfs_scratch);
+    let topmost = topmost_open_modal(store, &StaticSemanticOracle, dfs_scratch);
     anchor.active_modal = topmost;
     if let Some(m) = topmost {
         anchor.push_modal(m, None);
@@ -296,10 +297,12 @@ pub fn resolve_focus_recovery(
     dfs_scratch: &mut Vec<NodeId>,
 ) -> FocusRecoveryResult {
     let prev_modal = anchor.active_modal;
-    let new_modal = topmost_open_modal(store, dfs_scratch);
+    let new_modal = topmost_open_modal(store, &StaticSemanticOracle, dfs_scratch);
     let prev_focus = current_focused.or(anchor.focused);
     let prev_modal_closed =
-        prev_modal.is_some_and(|pm| new_modal != Some(pm) && !is_open_modal(store, pm));
+        prev_modal.is_some_and(|pm| {
+            new_modal != Some(pm) && !is_open_modal(store, &StaticSemanticOracle, pm)
+        });
     let closing_to_underlying = prev_modal_closed
         && (new_modal.is_none()
             || new_modal.is_some_and(|nm| anchor.modal_stack_index(nm).is_some()));

@@ -19,11 +19,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use nve_abi::{FrameId, NodeId};
+use nve_abi::FrameId;
 use nve_backend_web::WebBackend;
-use nve_tables::tables::DebugId;
 use nve_dioxus::DioxusSurface;
-use nve_store::NodeStore;
 use nve_rpc::{
     procedures, BoxFuture, CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs, Procedure,
     RawCall, RawReply, ReplyKind, RpcCodec, RpcStatus, Tag64, Transport, TransportError,
@@ -261,23 +259,6 @@ pub(crate) fn new_web_backend() -> WebBackend {
     let mut web = WebBackend::new();
     nve_web_html_web::register_web_html_systems(web.table_registry_mut());
     web
-}
-
-pub(crate) fn find_by_test_id(store: &NodeStore, tid: &str) -> NodeId {
-    let mut stack = vec![NodeId::ROOT];
-    let mut found = None;
-    while let Some(id) = stack.pop() {
-        if id != NodeId::ROOT
-            && let Some(dbg) = store.try_row::<DebugId>(id)
-            && dbg.test_id() == tid
-        {
-            found = Some(id);
-            break;
-        }
-        stack.extend_from_slice(store.children(id));
-    }
-    assert!(found.is_some(), "expected node with test_id='{tid}'");
-    found.expect("checked Some above")
 }
 
 pub(crate) fn pump_settled(

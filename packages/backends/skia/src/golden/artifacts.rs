@@ -168,9 +168,9 @@ pub fn decode_png_to_pixel_buffer(bytes: &[u8]) -> Result<PixelBuffer, GoldenDif
         .ok_or_else(|| GoldenDiffError::PngDecode("decoded RGBA length mismatch".to_string()))
 }
 
-/// Compares `expected` against `actual` under `config`; when `!report.passed` and `artifacts` is
-/// `Some`, paints a diff buffer and writes failure PNGs to `artifacts`.
-pub fn assert_golden_match(
+/// Compares `expected` against `actual` under `config` without panicking; when `!report.passed`
+/// and `artifacts` is `Some`, paints a diff buffer and writes failure PNGs to `artifacts`.
+pub fn compare_golden(
     suite: &str,
     case: &str,
     expected: &PixelBuffer,

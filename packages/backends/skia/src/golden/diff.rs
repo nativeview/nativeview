@@ -156,8 +156,10 @@ impl GoldenDiffConfig {
         }
     }
 
-    /// Cross-OS / CPU-vs-GPU perceptual comparison tolerating 1px anti-aliasing fringes and
-    /// tiny subpixel rounding while rejecting visible color shifts or >= 2px layout shifts.
+    /// Cross-OS / CPU-vs-GPU perceptual comparison: tolerates 1px anti-aliasing fringes and tiny
+    /// rounding (channel delta <= 2, YIQ ΔE <= 0.08) but has a **zero** mismatch budget, so any
+    /// other differing pixel (color shift, moved or missing element) fails, like Playwright's
+    /// `toHaveScreenshot` default. Opt into budgets explicitly via `with_max_mismatch_*`.
     pub fn cross_os_perceptual() -> Self {
         Self {
             mode: GoldenDiffMode::YiqAntiAliased,
@@ -165,7 +167,7 @@ impl GoldenDiffConfig {
             yiq_threshold: 0.08,
             ignore_aa_edges: true,
             max_mismatch_pixels: 0,
-            max_mismatch_ratio: 0.001,
+            max_mismatch_ratio: 0.0,
             masks: Vec::new(),
         }
     }
@@ -217,6 +219,8 @@ pub enum GoldenDiffError {
         path: PathBuf,
         reason: &'static str,
     },
+    /// No reference PNG exists yet; re-run with `NVE_UPDATE_GOLDENS=1` to bless one.
+    MissingReference(PathBuf),
     PngEncode(String),
     PngDecode(String),
     Io(String),
@@ -237,6 +241,11 @@ impl fmt::Display for GoldenDiffError {
                     path.display()
                 )
             }
+            Self::MissingReference(path) => write!(
+                f,
+                "missing golden reference {} (re-run with NVE_UPDATE_GOLDENS=1 to create it)",
+                path.display()
+            ),
             Self::PngEncode(msg) => write!(f, "golden PNG encode error: {msg}"),
             Self::PngDecode(msg) => write!(f, "golden PNG decode error: {msg}"),
             Self::Io(msg) => write!(f, "golden artifact I/O error: {msg}"),

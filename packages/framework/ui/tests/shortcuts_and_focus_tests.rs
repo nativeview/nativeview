@@ -307,14 +307,9 @@ fn native_button_enter_and_space_stop_propagation_to_enclosing_shortcuts() {
     let mut surface = DioxusSurface::new(SurfaceId::ROOT, ButtonStopPropApp);
     let _ = surface.reconcile(FrameId(1));
 
-    let btn_id = (1..surface.store().capacity())
-        .filter_map(|idx| surface.store().id_at(idx))
-        .find(|&id| {
-            surface
-                .store()
-                .try_row::<nve_tables::tables::DebugId>(id)
-                .is_some_and(|d| d.test_id() == "stop-prop-btn")
-        })
+    let btn_id = surface
+        .semantic_tree()
+        .find_by_test_id("stop-prop-btn")
         .expect("stop-prop-btn mounted");
 
     for (i, (key, code, kc)) in [("Enter", "Enter", 13u32), (" ", "Space", 32u32)]

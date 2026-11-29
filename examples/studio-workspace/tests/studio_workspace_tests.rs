@@ -1,9 +1,10 @@
 mod common;
 
+use nve_tables::semantics_query::SemanticTree;
 use std::path::PathBuf;
 
 use common::{
-    MultiBackendHarness, find_in_store, live_node_ids, register_studio_tables, write_ppm,
+    MultiBackendHarness, live_node_ids, register_studio_tables, write_ppm,
 };
 use nve_abi::{
     ColorRgba, EventBatchBuf, FrameId, NveGestureDisposition, NveMapEntry, NvePropsRef,
@@ -502,7 +503,7 @@ fn tier2_cdylib_hotswap_loads_via_nve_get_interface_and_preserves_full_state() {
                     tid: &str,
                     fid: u64| {
         let nid =
-            find_in_store(host.store(), tid).unwrap_or_else(|| panic!("missing testID='{tid}'"));
+            SemanticTree::new(host.store()).find_by_test_id(tid).unwrap_or_else(|| panic!("missing testID='{tid}'"));
         let rect = host.backend().layout_of(nid).unwrap();
         let mut ev = EventBatchBuf::new();
         ev.push_press(

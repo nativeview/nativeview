@@ -280,7 +280,7 @@ fn golden_artifact_dir_rejects_in_tree_paths_and_writes_only_on_failure() {
     let b = a.clone();
 
     // Passing comparison writes ZERO files.
-    let (rep_pass, files_pass) = assert_golden_match(
+    let (rep_pass, files_pass) = compare_golden(
         "suite",
         "pass_case",
         &a,
@@ -299,7 +299,7 @@ fn golden_artifact_dir_rejects_in_tree_paths_and_writes_only_on_failure() {
     // Failing comparison writes expected, actual, and diff PNGs into temp dir.
     let mut c = a.clone();
     c.set_rgba(2, 3, 250, 20, 30, 255);
-    let (rep_fail, files_fail) = assert_golden_match(
+    let (rep_fail, files_fail) = compare_golden(
         "suite/unsafe",
         "../fail_case",
         &a,
@@ -444,4 +444,37 @@ fn row_fast_path_reports_match_per_pixel_path_with_overlapping_masks_and_mixed_a
             assert_eq!(fast, slow, "row fast path diverged for {cfg:?}");
         }
     }
+}
+
+#[test]
+fn cross_os_perceptual_rejects_small_2px_shift_and_missing_icon_at_720p() {
+    let bg = ColorRgba::rgb(241, 245, 249);
+    let icon = ColorRgba::rgb(37, 99, 235);
+    let mut expected = PixelBuffer::new_transparent_rgba(1280, 720);
+    expected.clear(bg);
+    expected.fill_rect_rgba(600, 300, 624, 324, icon);
+    let cfg = GoldenDiffConfig::cross_os_perceptual();
+
+    // Identical frame passes with zero budget.
+    let same = diff_pixel_buffers(&expected, &expected.clone(), &cfg, None).expect("diff");
+    assert!(same.passed && same.mismatched_pixels == 0, "{same:?}");
+
+    // A 24x24 icon moved 2px right: only the two 2px-wide uncovered/covered columns differ
+    // (2 * 2 * 24 = 96 px, 0.01% of the frame), and it must still fail.
+    let mut shifted = PixelBuffer::new_transparent_rgba(1280, 720);
+    shifted.clear(bg);
+    shifted.fill_rect_rgba(602, 300, 626, 324, icon);
+    let rep = diff_pixel_buffers(&expected, &shifted, &cfg, None).expect("diff");
+    assert!(
+        !rep.passed,
+        "2px shift of a small element must fail: {rep:?}"
+    );
+    assert_eq!(rep.mismatched_pixels, 96, "{rep:?}");
+    assert_eq!(rep.diff_bbox, Some(MaskRegion::new(600, 300, 26, 24)));
+
+    // A missing 30x30 icon fails too.
+    let mut with_icon = expected.clone();
+    with_icon.fill_rect_rgba(100, 100, 130, 130, icon);
+    let rep = diff_pixel_buffers(&with_icon, &expected, &cfg, None).expect("diff");
+    assert!(!rep.passed && rep.mismatched_pixels == 900, "{rep:?}");
 }

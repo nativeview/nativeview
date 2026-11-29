@@ -1,13 +1,12 @@
 //! Thread-local `CountingAlloc` zero-allocation guard for steady-state `DioxusSurface::dispatch_events`.
 
+use nve_tables::semantics_query::SemanticTree;
 use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nve_abi::{EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs};
-use nve_tables::tables::DebugId;
 use nve_dioxus::prelude::*;
-use nve_store::{NodeId, NodeStore};
 
 struct CountingAlloc;
 
@@ -92,27 +91,14 @@ fn ZeroAllocEventApp() -> Element {
     }
 }
 
-fn find_by_test_id(store: &NodeStore, tid: &str) -> Option<NodeId> {
-    let mut stack = vec![NodeId::ROOT];
-    while let Some(id) = stack.pop() {
-        if id != NodeId::ROOT
-            && let Some(dbg) = store.try_row::<DebugId>(id)
-            && dbg.test_id() == tid
-        {
-            return Some(id);
-        }
-        stack.extend_from_slice(store.children(id));
-    }
-    None
-}
 
 #[test]
 fn steady_state_dioxus_dispatch_events_reuses_slots_without_growing_allocs() {
     let mut surface = DioxusSurface::new(SurfaceId::ROOT, ZeroAllocEventApp);
     surface.reconcile(FrameId(1));
 
-    let root = find_by_test_id(surface.store(), "root-box").expect("root-box mounted");
-    let input = find_by_test_id(surface.store(), "input-box").expect("input-box mounted");
+    let root = SemanticTree::new(surface.store()).find_by_test_id("root-box").expect("root-box mounted");
+    let input = SemanticTree::new(surface.store()).find_by_test_id("input-box").expect("input-box mounted");
 
     let mut batch = EventBatchBuf::with_capacity(8, 256);
     // Warm EventSlots buffers (String capacities + Rc boxes) once.

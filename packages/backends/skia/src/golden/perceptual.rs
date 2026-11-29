@@ -63,6 +63,8 @@ pub(crate) fn yiq_delta_sq_rgba(p1: (u8, u8, u8, u8), p2: (u8, u8, u8, u8)) -> f
     d_black.max(d_white)
 }
 
+/// Signed YIQ luma difference used by the anti-aliasing detector, with non-opaque pixels blended
+/// over white exactly like pixelmatch's `colorDelta(.., yOnly = true)`.
 #[inline(always)]
 fn signed_luma_delta(p1: (u8, u8, u8, u8), p2: (u8, u8, u8, u8)) -> f32 {
     let a1 = f32::from(p1.3) * (1.0 / 255.0);
@@ -71,12 +73,12 @@ fn signed_luma_delta(p1: (u8, u8, u8, u8), p2: (u8, u8, u8, u8)) -> f32 {
         + f32::from(p1.1) * 0.586_622_5
         + f32::from(p1.2) * 0.114_482_23)
         * a1
-        + 128.0 * (1.0 - a1);
+        + 255.0 * (1.0 - a1);
     let y2 = (f32::from(p2.0) * 0.298_895_3
         + f32::from(p2.1) * 0.586_622_5
         + f32::from(p2.2) * 0.114_482_23)
         * a2
-        + 128.0 * (1.0 - a2);
+        + 255.0 * (1.0 - a2);
     y1 - y2
 }
 

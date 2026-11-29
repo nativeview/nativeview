@@ -186,7 +186,7 @@ fn p1_1_host_unbind_with_closed_panel_and_host_swap_clears_auth_token_and_repain
     press_test_id(&mut module, &mut rep, "keychain-save-btn", &mut frame_no);
     press_test_id(&mut module, &mut rep, "btn-toggle-studio", &mut frame_no);
     assert!(
-        find_in_store(module.surface().store(), "sync-keychain-status").is_none(),
+        SemanticTree::new(module.surface().store()).find_by_test_id("sync-keychain-status").is_none(),
         "StudioPanel must be closed before testing unbind cleanup"
     );
 

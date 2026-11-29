@@ -1,12 +1,12 @@
+use nve_tables::semantics_query::SemanticTree;
 use std::path::PathBuf;
 
-use nve_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
+use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
 use nve_backend_headless::HeadlessBackend;
 use nve_backend_skia::SkiaBackend;
 use nve_backend_web::WebBackend;
 use nve_canvas_skia::CanvasSkiaSystem;
 use nve_canvas_web::CanvasWebSystem;
-use nve_tables::tables::DebugId;
 use nve_engine::loader::HotAppInstance;
 use nve_engine::{HotPatchMsg, NveApp, StoreBackend, StoreWireReplica, Viewport};
 use nve_example_kitchen_sink::{
@@ -15,26 +15,8 @@ use nve_example_kitchen_sink::{
     KITCHEN_SINK_STATE_MAGIC,
 };
 use nve_i18n::CalendarDate;
-use nve_store::NodeStore;
 use nve_ui::DateRange;
 use nve_web_html_web::register_web_html_systems;
-
-fn find_node_by_test_id(store: &NodeStore, test_id: &str) -> NodeId {
-    let mut stack = vec![NodeId::ROOT];
-    while let Some(id) = stack.pop() {
-        if id != NodeId::ROOT
-            && let Some(dbg) = store.try_row::<DebugId>(id)
-            && dbg.test_id() == test_id
-        {
-            return id;
-        }
-        stack.extend_from_slice(store.children(id));
-    }
-    #[expect(clippy::panic, reason = "test helper fails when expected testID is missing")]
-    {
-        panic!("node with testID='{test_id}' not found")
-    }
-}
 
 fn press_test_id(
     surface: &mut nve_dioxus::DioxusSurface,
@@ -42,7 +24,7 @@ fn press_test_id(
     test_id: &str,
     frame_id: u64,
 ) {
-    let id = find_node_by_test_id(surface.store(), test_id);
+    let id = SemanticTree::new(surface.store()).get_by_test_id(test_id).expect("exactly one node with this test_id");
     let rect = backend.layout_of(id).unwrap_or_default();
     let mut batch = EventBatchBuf::new();
     batch.push_press(
@@ -144,7 +126,7 @@ fn single_command_buffer_drives_headless_skia_and_web_with_events() {
 
     // Press Increment + twice via testID lookup.
     for frame_id in 2..=3 {
-        let inc_id = find_node_by_test_id(app.store(), "ks-counter-inc");
+        let inc_id = SemanticTree::new(app.store()).get_by_test_id("ks-counter-inc").expect("exactly one node with this test_id");
         let mut batch = EventBatchBuf::new();
         batch.push_press(SurfaceId::ROOT, inc_id, TimestampUs(frame_id * 16_000), 10.0, 10.0);
         let handled = app.dispatch_events(batch.as_validated());
@@ -243,7 +225,7 @@ fn module_snapshot_and_restore_preserves_full_gallery_state() {
     let f1 = m1.render(FrameId(1)).to_vec();
     rep1.submit_nve2_frame(&f1).unwrap();
 
-    let inc_id = find_node_by_test_id(rep1.store(), "ks-counter-inc");
+    let inc_id = SemanticTree::new(rep1.store()).get_by_test_id("ks-counter-inc").expect("exactly one node with this test_id");
     let mut press_ev = EventBatchBuf::new();
     press_ev.push_press(SurfaceId::ROOT, inc_id, TimestampUs(1_000), 4.0, 4.0);
     assert!(m1.dispatch_events(press_ev.as_validated()));
@@ -306,7 +288,7 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
     rep.submit_nve2_frame(frame1).unwrap();
     assert!(rep.backend().render_ascii_tree(rep.store()).contains("Count: 0"));
 
-    let inc_node = find_node_by_test_id(rep.store(), "ks-counter-inc");
+    let inc_node = SemanticTree::new(rep.store()).get_by_test_id("ks-counter-inc").expect("exactly one node with this test_id");
     let mut press_ev = EventBatchBuf::new();
     press_ev.push_press(SurfaceId::ROOT, inc_node, TimestampUs(1000), 10.0, 10.0);
 
@@ -351,12 +333,12 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
     };
     use nve_tables::tables::Layout;
 
-    let layout_tab = find_node_by_test_id(rep2.store(), "ks-nav-layout");
+    let layout_tab = SemanticTree::new(rep2.store()).get_by_test_id("ks-nav-layout").expect("exactly one node with this test_id");
     let mut nav_ev = EventBatchBuf::new();
     nav_ev.push_press(SurfaceId::ROOT, layout_tab, TimestampUs(4_000), 4.0, 4.0);
     assert!(inst.dispatch_events(nav_ev.as_validated()));
     rep2.submit_nve2_frame(inst.render(FrameId(5))).unwrap();
-    let kav_before = find_node_by_test_id(rep2.store(), "ks-keyboard-avoiding");
+    let kav_before = SemanticTree::new(rep2.store()).get_by_test_id("ks-keyboard-avoiding").expect("exactly one node with this test_id");
     assert_eq!(rep2.store().row::<Layout>(kav_before).padding_bottom().value(), 0.0);
 
     let mut sa_payload = [0u8; 16];
@@ -391,7 +373,7 @@ fn tier2_cdylib_hotswap_preserves_state_across_generations() {
     );
 
     rep2.submit_nve2_frame(inst.render(FrameId(6))).unwrap();
-    let kav_after = find_node_by_test_id(rep2.store(), "ks-keyboard-avoiding");
+    let kav_after = SemanticTree::new(rep2.store()).get_by_test_id("ks-keyboard-avoiding").expect("exactly one node with this test_id");
     assert_eq!(
         rep2.store().row::<Layout>(kav_after).padding_bottom().value(),
         300.0,
@@ -455,14 +437,14 @@ fn service_window_insets_reach_kitchen_sink_module_and_survive_state_restore() {
     assert!(module.dispatch_host_events(kb_wire));
 
     module.commit_to(FrameId(3), &mut headless).expect("frame 3");
-    let kav = find_node_by_test_id(module.surface().store(), "ks-keyboard-avoiding");
+    let kav = SemanticTree::new(module.surface().store()).get_by_test_id("ks-keyboard-avoiding").expect("exactly one node with this test_id");
     assert_eq!(module.surface().store().row::<Layout>(kav).padding_bottom().value(), 280.0);
 
     // Restoring state rebuilds `self.surface` while preserving live host insets.
     let snap = module.snapshot_state().to_vec();
     assert!(module.try_restore_state(&snap));
     module.commit_to(FrameId(4), &mut headless).expect("frame 4");
-    let kav_restored = find_node_by_test_id(module.surface().store(), "ks-keyboard-avoiding");
+    let kav_restored = SemanticTree::new(module.surface().store()).get_by_test_id("ks-keyboard-avoiding").expect("exactly one node with this test_id");
     assert_eq!(
         module.surface().store().row::<Layout>(kav_restored).padding_bottom().value(),
         280.0
@@ -485,7 +467,7 @@ fn os_appearance_host_events_retheme_auto_mode_in_place_and_pinned_modes_ignore_
     };
     let root_bg = |m: &KitchenSinkModule| {
         let store = m.surface().store();
-        store.row::<Visual>(find_node_by_test_id(store, "kitchen-sink-root")).background()
+        store.row::<Visual>(SemanticTree::new(store).get_by_test_id("kitchen-sink-root").expect("exactly one node with this test_id")).background()
     };
     let mut module = KitchenSinkModule::create(SurfaceId::ROOT);
     let mut headless = HeadlessBackend::new();
@@ -563,7 +545,7 @@ fn two_col_cells_share_the_row_with_equal_widths() {
     headless.set_viewport(SurfaceId::ROOT, Viewport { width: 1440.0, height: 900.0, scale_factor: 1.0 });
     module.commit_to(FrameId(1), &mut headless).expect("frame 1");
     let [counter, cursor, buttons] = ["ks-counter-card", "ks-cursor-card", "ks-buttons-card"].map(|tid| {
-        headless.layout_of(find_node_by_test_id(module.surface().store(), tid)).unwrap_or_default()
+        headless.layout_of(SemanticTree::new(module.surface().store()).get_by_test_id(tid).expect("exactly one node with this test_id")).unwrap_or_default()
     });
     assert_eq!(counter.y, cursor.y, "counter and cursor cards share one row");
     assert!((counter.width - cursor.width).abs() < 1.0, "equal-width cells {counter:?} {cursor:?}");
@@ -732,7 +714,7 @@ fn theme_changed_font_scale_x1000_drives_kitchen_sink_typography_and_sanitizes_z
     );
     module.commit_to(FrameId(1), &mut headless).expect("frame 1");
 
-    let val_node = find_node_by_test_id(module.surface().store(), "ks-scaled-row-value");
+    let val_node = SemanticTree::new(module.surface().store()).get_by_test_id("ks-scaled-row-value").expect("exactly one node with this test_id");
     let sz_1x = module.surface().store().row::<Typography>(val_node).font_size();
     assert!((sz_1x - 15.0).abs() < 0.01, "expected 15px body at 1.0x, got {sz_1x}");
 
@@ -749,7 +731,7 @@ fn theme_changed_font_scale_x1000_drives_kitchen_sink_typography_and_sanitizes_z
         &raw_2x,
     ));
     module.commit_to(FrameId(2), &mut headless).expect("frame 2");
-    let val_node_2x = find_node_by_test_id(module.surface().store(), "ks-scaled-row-value");
+    let val_node_2x = SemanticTree::new(module.surface().store()).get_by_test_id("ks-scaled-row-value").expect("exactly one node with this test_id");
     let sz_2x = module.surface().store().row::<Typography>(val_node_2x).font_size();
     assert!((sz_2x - 30.0).abs() < 0.01, "expected 30px body at 2.0x, got {sz_2x}");
     let tree_2x = headless.render_ascii_tree(module.surface().store());
@@ -768,7 +750,7 @@ fn theme_changed_font_scale_x1000_drives_kitchen_sink_typography_and_sanitizes_z
         &raw_zero,
     ));
     module.commit_to(FrameId(3), &mut headless).expect("frame 3");
-    let val_node_zero = find_node_by_test_id(module.surface().store(), "ks-scaled-row-value");
+    let val_node_zero = SemanticTree::new(module.surface().store()).get_by_test_id("ks-scaled-row-value").expect("exactly one node with this test_id");
     let sz_zero = module.surface().store().row::<Typography>(val_node_zero).font_size();
     assert!((sz_zero - 15.0).abs() < 0.01, "expected sanitized 15px body, got {sz_zero}");
 }
@@ -796,7 +778,7 @@ fn direct_event_subscriber_on_theme_changed_does_not_short_circuit_kitchen_sink_
     let dark_bg = module
         .surface()
         .store()
-        .row::<Visual>(find_node_by_test_id(module.surface().store(), "kitchen-sink-root"))
+        .row::<Visual>(SemanticTree::new(module.surface().store()).get_by_test_id("kitchen-sink-root").expect("exactly one node with this test_id"))
         .background();
 
     // Register a DirectEventBus subscriber on EVENT_THEME_CHANGED so `surface.dispatch_direct_event`
@@ -830,13 +812,13 @@ fn direct_event_subscriber_on_theme_changed_does_not_short_circuit_kitchen_sink_
     let light_bg = module
         .surface()
         .store()
-        .row::<Visual>(find_node_by_test_id(module.surface().store(), "kitchen-sink-root"))
+        .row::<Visual>(SemanticTree::new(module.surface().store()).get_by_test_id("kitchen-sink-root").expect("exactly one node with this test_id"))
         .background();
     assert_ne!(
         light_bg, dark_bg,
         "apply_os_theme must still retheme root background when a DirectEventBus subscriber handles EVENT_THEME_CHANGED"
     );
-    let val_node = find_node_by_test_id(module.surface().store(), "ks-scaled-row-value");
+    let val_node = SemanticTree::new(module.surface().store()).get_by_test_id("ks-scaled-row-value").expect("exactly one node with this test_id");
     let sz_2x = module.surface().store().row::<Typography>(val_node).font_size();
     assert!(
         (sz_2x - 30.0).abs() < 0.01,

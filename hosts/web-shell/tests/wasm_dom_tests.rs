@@ -7,36 +7,15 @@
 //!   verifies the `wasm_bindgen` entrypoints and `WebAppController` surface compile cleanly
 //!   with zero warnings.
 
+use nve_tables::semantics_query::SemanticTree;
 use nve_abi::{InteractionEvent, NodeId, SurfaceId, TimestampUs};
 use nve_backend_web::WebBackend;
-use nve_tables::tables::{DebugId, Interaction};
+use nve_tables::tables::Interaction;
 use nve_engine::{FrameTiming, HotPatchMsg, Viewport};
-use nve_store::{NodeStore};
 use nve_web_shell::{HotReloadAction, WebAppSession};
 
-fn find_node_by_test_id(store: &NodeStore, target: &str) -> Option<NodeId> {
-    fn walk(store: &NodeStore, id: NodeId, target: &str) -> Option<NodeId> {
-        if !store.is_live(id) {
-            return None;
-        }
-        if store
-            .try_row::<DebugId>(id)
-            .is_some_and(|d| d.test_id() == target)
-        {
-            return Some(id);
-        }
-        for &child in store.children(id) {
-            if let Some(found) = walk(store, child, target) {
-                return Some(found);
-            }
-        }
-        None
-    }
-    walk(store, NodeId::ROOT, target)
-}
-
 fn press_test_id(session: &mut WebAppSession, test_id: &str, timestamp_us: u64) -> FrameTiming {
-    let node_id = find_node_by_test_id(session.store(), test_id);
+    let node_id = SemanticTree::new(session.store()).find_by_test_id(test_id);
     assert!(
         node_id.is_some(),
         "expected mounted node with testID='{test_id}'"
@@ -94,8 +73,8 @@ fn studio_workspace_full_workflow_and_dom_invariants() {
     assert!(html0.contains("LIVE SYNC"));
     assert!(html0.contains("LAN QUIC"));
     assert!(html0.contains("X-Ray HUD: OFF"));
-    assert!(find_node_by_test_id(session.store(), "studio-panel").is_some());
-    assert!(find_node_by_test_id(session.store(), "studio-sync-telemetry").is_some());
+    assert!(SemanticTree::new(session.store()).find_by_test_id("studio-panel").is_some());
+    assert!(SemanticTree::new(session.store()).find_by_test_id("studio-sync-telemetry").is_some());
 
     // Cycle Live Sync transport mode via Studio panel button.
     press_test_id(&mut session, "sync-transport-cycle", 50);
@@ -167,10 +146,10 @@ fn studio_workspace_full_workflow_and_dom_invariants() {
 
     // Collapse and reopen the docked NVE Studio panel.
     press_test_id(&mut session, "btn-toggle-studio", 1500);
-    assert!(find_node_by_test_id(session.store(), "studio-panel").is_none());
+    assert!(SemanticTree::new(session.store()).find_by_test_id("studio-panel").is_none());
 
     press_test_id(&mut session, "btn-toggle-studio", 1600);
-    assert!(find_node_by_test_id(session.store(), "studio-panel").is_some());
+    assert!(SemanticTree::new(session.store()).find_by_test_id("studio-panel").is_some());
 }
 
 #[test]
@@ -179,9 +158,9 @@ fn kitchen_sink_app_rapid_clicks_and_unhandled_event_resilience() {
         WebAppSession::new_kitchen_sink(SurfaceId::ROOT, WebBackend::new(), Viewport::default());
     session.render_initial().expect("initial kitchen-sink mount");
 
-    let inc_id = find_node_by_test_id(session.store(), "ks-counter-inc")
+    let inc_id = SemanticTree::new(session.store()).find_by_test_id("ks-counter-inc")
         .expect("ks-counter-inc button");
-    let reset_id = find_node_by_test_id(session.store(), "ks-counter-reset")
+    let reset_id = SemanticTree::new(session.store()).find_by_test_id("ks-counter-reset")
         .expect("ks-counter-reset button");
 
     // Unhandled press on a nonexistent node must be ignored cleanly (no frame, no panic).

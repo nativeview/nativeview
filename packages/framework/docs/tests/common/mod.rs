@@ -287,18 +287,7 @@ impl DocsHarness {
     }
 
     pub fn maybe_find(&self, tid: &str) -> Option<NodeId> {
-        let store = self.surface.store();
-        let mut stack = vec![NodeId::ROOT];
-        while let Some(id) = stack.pop() {
-            if id != NodeId::ROOT
-                && let Some(dbg) = store.try_row::<DebugId>(id)
-                && dbg.test_id() == tid
-            {
-                return Some(id);
-            }
-            stack.extend_from_slice(store.children(id));
-        }
-        None
+        self.surface.semantic_tree().find_by_test_id(tid)
     }
 
     pub fn find(&self, tid: &str) -> NodeId {
@@ -312,36 +301,17 @@ impl DocsHarness {
     }
 
     pub fn find_prefix(&self, prefix: &str) -> NodeId {
-        let store = self.surface.store();
-        let mut stack = vec![NodeId::ROOT];
-        while let Some(id) = stack.pop() {
-            if id != NodeId::ROOT
-                && let Some(dbg) = store.try_row::<DebugId>(id)
-                && dbg.test_id().starts_with(prefix)
-            {
-                return id;
-            }
-            stack.extend_from_slice(store.children(id));
-        }
-        #[expect(clippy::panic, reason = "test helper fails when expected testID prefix is missing")]
-        {
-            panic!("expected node with testID prefix '{prefix}'")
-        }
+        self.find_matching(|tid| tid.starts_with(prefix))
+            .unwrap_or_else(|| {
+                #[expect(clippy::panic, reason = "test helper fails when expected testID prefix is missing")]
+                {
+                    panic!("expected node with testID prefix '{prefix}'")
+                }
+            })
     }
 
     pub fn find_matching(&self, pred: impl Fn(&str) -> bool) -> Option<NodeId> {
-        let store = self.surface.store();
-        let mut stack = vec![NodeId::ROOT];
-        while let Some(id) = stack.pop() {
-            if id != NodeId::ROOT
-                && let Some(dbg) = store.try_row::<DebugId>(id)
-                && pred(dbg.test_id())
-            {
-                return Some(id);
-            }
-            stack.extend_from_slice(store.children(id));
-        }
-        None
+        self.surface.semantic_tree().find_by_test_id_where(pred)
     }
 
     pub fn bg(&self, id: NodeId) -> ColorRgba {

@@ -92,18 +92,7 @@ impl UiHarness {
     }
 
     pub fn maybe_find(&self, tid: &str) -> Option<NodeId> {
-        let store = self.surface.store();
-        let mut stack = vec![NodeId::ROOT];
-        while let Some(id) = stack.pop() {
-            if id != NodeId::ROOT
-                && let Some(dbg) = store.try_row::<DebugId>(id)
-                && dbg.test_id() == tid
-            {
-                return Some(id);
-            }
-            stack.extend_from_slice(store.children(id));
-        }
-        None
+        self.surface.semantic_tree().find_by_test_id(tid)
     }
 
     pub fn live_node_count(&self) -> usize {

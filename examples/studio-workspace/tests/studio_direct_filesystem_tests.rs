@@ -420,11 +420,11 @@ fn mobile_docs_header_preserves_compact_budget_while_palette_keeps_fs_actions() 
     press_test_id(&mut module, &mut rep, "nav-docs", &mut frame_no);
 
     assert!(
-        find_in_store(module.surface().store(), "doc-import-md").is_none(),
+        SemanticTree::new(module.surface().store()).find_by_test_id("doc-import-md").is_none(),
         "compact mobile docs-header must not mount desktop doc-import-md button"
     );
     assert!(
-        find_in_store(module.surface().store(), "doc-save-md").is_none(),
+        SemanticTree::new(module.surface().store()).find_by_test_id("doc-save-md").is_none(),
         "compact mobile docs-header must not mount desktop doc-save-md button"
     );
     // Still reachable via Command Palette / Menu on compact viewports!

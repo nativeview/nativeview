@@ -8,7 +8,7 @@ use nve_backend_skia::{PixelBuffer, SkiaBackend};
 use nve_backend_web::WebBackend;
 use nve_canvas_skia::CanvasSkiaSystem;
 use nve_canvas_web::CanvasWebSystem;
-use nve_tables::tables::{DebugId, TextContent};
+use nve_tables::tables::TextContent;
 use nve_dioxus::DioxusSurface;
 use nve_engine::{StoreBackend, Viewport};
 use nve_store::NodeStore;
@@ -26,20 +26,6 @@ pub fn register_studio_tables() {
     nve_tables::tables::register_core_tables();
     let _ = <nve_canvas::Canvas as nve_store::NveTable>::slot();
     nve_web_html::register_web_html_tables();
-}
-
-pub fn find_in_store(store: &NodeStore, test_id: &str) -> Option<NodeId> {
-    let mut stack = vec![NodeId::ROOT];
-    while let Some(id) = stack.pop() {
-        if id != NodeId::ROOT
-            && let Some(dbg) = store.try_row::<DebugId>(id)
-            && dbg.test_id() == test_id
-        {
-            return Some(id);
-        }
-        stack.extend_from_slice(store.children(id));
-    }
-    None
 }
 
 pub fn data_attr_in_store(store: &NodeStore, id: NodeId, key: &str) -> Option<String> {
@@ -114,7 +100,7 @@ impl MultiBackendHarness {
     }
 
     pub fn find_by_test_id(&self, test_id: &str) -> Option<NodeId> {
-        find_in_store(self.surface.store(), test_id)
+        self.surface.semantic_tree().find_by_test_id(test_id)
     }
 
     pub fn data_attr(&self, id: NodeId, key: &str) -> Option<String> {

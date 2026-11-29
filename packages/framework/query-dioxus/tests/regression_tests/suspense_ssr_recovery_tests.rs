@@ -2,6 +2,7 @@
 //! waterfall nested `<QuerySuspense>` atomic resolution, and `<QuerySuspense>` `ErrorBoundary`
 //! Retry invalidation & recovery.
 
+use nve_tables::semantics_query::SemanticTree;
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
@@ -21,7 +22,7 @@ use nve_rpc::{
     TransportError,
 };
 
-use crate::{find_by_test_id, pump_settled, render_once, GetItem, Item, ItemErr, NoopFlagWaker};
+use crate::{pump_settled, render_once, GetItem, Item, ItemErr, NoopFlagWaker};
 
 #[derive(Clone, Default)]
 struct FlakyTransport {
@@ -224,7 +225,7 @@ fn query_suspense_error_boundary_retry_invalidates_and_recovers() {
 
     // Press Retry -> QuerySuspense's ErrorBoundary on_reset invalidates boundary handles and
     // triggers a clean retry that recovers!
-    let retry_node = find_by_test_id(surface.store(), "retry-btn");
+    let retry_node = SemanticTree::new(surface.store()).get_by_test_id("retry-btn").unwrap_or_else(|e| panic!("{e}"));
     let mut press_ev = EventBatchBuf::new();
     press_ev.push_press(SurfaceId::ROOT, retry_node, TimestampUs::ZERO, 1.0, 1.0);
     assert!(surface.dispatch_events(press_ev.as_validated()));

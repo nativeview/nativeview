@@ -35,7 +35,7 @@ fn keychain_zero_startup_probe_masked_save_load_clear_and_zero_plaintext_leak() 
     // 2. Open masked editor, verify `TextInput.secure == true`, save token, verify zero plaintext leak!
     press_test_id(&mut module, &mut rep, "keychain-edit-btn", &mut frame_no);
     let input_id =
-        find_in_store(module.surface().store(), "keychain-token-input").expect("token input");
+        SemanticTree::new(module.surface().store()).find_by_test_id("keychain-token-input").expect("token input");
     let ti = module
         .surface()
         .store()

@@ -165,14 +165,8 @@ mod tests {
     use nve_backend_headless::HeadlessBackend;
     use nve_dioxus::DioxusSurface;
     use nve_layout::LaidOutScene;
-    use nve_tables::tables::{DebugId, DragDrop};
-
-    fn find_by_test_id(store: &nve_store::NodeStore, tid: &str) -> nve_abi::NodeId {
-        store
-            .live_nodes()
-            .find(|&id| store.try_row::<DebugId>(id).is_some_and(|d| d.test_id() == tid))
-            .unwrap_or_else(|| panic!("missing test_id {tid}"))
-    }
+    use nve_tables::semantics_query::SemanticTree;
+    use nve_tables::tables::DragDrop;
 
     #[test]
     fn draggable_and_drop_zone_attach_only_provided_listeners_and_respect_empty_accept() {
@@ -222,30 +216,30 @@ mod tests {
         surface.commit_to(FrameId(1), &mut headless).unwrap();
         let store = surface.store();
 
-        let drag_off = find_by_test_id(store, "drag-off");
+        let drag_off = SemanticTree::new(store).get_by_test_id("drag-off").unwrap_or_else(|e| panic!("{e}"));
         let off_row = store.try_row::<DragDrop>(drag_off).expect("drag row");
         assert!(!off_row.draggable());
         assert!(off_row.listeners().is_empty(), "draggable=false must attach 0 source listeners");
 
-        let drag_dis = find_by_test_id(store, "drag-disabled");
+        let drag_dis = SemanticTree::new(store).get_by_test_id("drag-disabled").unwrap_or_else(|e| panic!("{e}"));
         let dis_row = store.try_row::<DragDrop>(drag_dis).expect("disabled row");
         assert!(!dis_row.draggable());
         assert!(dis_row.listeners().is_empty(), "disabled draggable must attach 0 source listeners");
 
-        let drag_only = find_by_test_id(store, "drag-start-only");
+        let drag_only = SemanticTree::new(store).get_by_test_id("drag-start-only").unwrap_or_else(|e| panic!("{e}"));
         let only_row = store.try_row::<DragDrop>(drag_only).expect("start-only row");
         assert!(only_row.draggable());
         assert!(only_row.listeners().contains(DragDropEvent::DragStart));
         assert!(!only_row.listeners().contains(DragDropEvent::DragMove));
         assert!(!only_row.listeners().contains(DragDropEvent::DragEnd));
 
-        let zone_empty = find_by_test_id(store, "zone-empty");
+        let zone_empty = SemanticTree::new(store).get_by_test_id("zone-empty").unwrap_or_else(|e| panic!("{e}"));
         let empty_row = store.try_row::<DragDrop>(zone_empty).expect("empty zone row");
         assert!(empty_row.accept().is_empty());
         assert!(empty_row.listeners().is_empty(), "accept=EMPTY must attach 0 drop listeners");
         assert!(!LaidOutScene::<nve_layout::TaffyStoreLayout>::is_drop_target(store, zone_empty));
 
-        let zone_files = find_by_test_id(store, "zone-drop-only");
+        let zone_files = SemanticTree::new(store).get_by_test_id("zone-drop-only").unwrap_or_else(|e| panic!("{e}"));
         let files_row = store.try_row::<DragDrop>(zone_files).expect("files zone row");
         assert_eq!(files_row.accept(), DragAcceptMask::FILES);
         assert!(files_row.listeners().contains(DragDropEvent::Drop));

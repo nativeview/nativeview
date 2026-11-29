@@ -395,7 +395,7 @@ pub fn Sheet(
 
 #[cfg(test)]
 mod tests {
-    use nve_abi::{EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs};
+    use nve_abi::{EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs};
     use nve_backend_headless::HeadlessBackend;
     use nve_backend_web::WebBackend;
     use nve_dioxus::dioxus_elements::backend::StoreBackend;
@@ -403,26 +403,13 @@ mod tests {
     use nve_dioxus::prelude::*;
     use nve_store::Length;
     use nve_tables::tables::{
-        Accessibility, DebugId, Layout, Overlay, OverlayFlags, OverlayLayer, Position,
+        Accessibility, Layout, Overlay, OverlayFlags, OverlayLayer, Position,
     };
+    use nve_tables::semantics_query::SemanticTree;
     use nve_web_html_web::register_web_html_systems;
 
     use super::{Sheet, SheetSide};
     use crate::theme::{AppBrand, Polarity, Theme, ThemeProvider};
-
-    fn find_by_tid(store: &nve_store::NodeStore, tid: &str) -> Option<NodeId> {
-        let mut stack = vec![NodeId::ROOT];
-        while let Some(id) = stack.pop() {
-            if id != NodeId::ROOT
-                && let Some(d) = store.try_row::<DebugId>(id)
-                && d.test_id() == tid
-            {
-                return Some(id);
-            }
-            stack.extend_from_slice(store.children(id));
-        }
-        None
-    }
 
     #[test]
     fn sheet_emits_fixed_side_anchored_modal_dialog_and_closes_on_escape() {
@@ -450,7 +437,7 @@ mod tests {
         let mut headless = HeadlessBackend::new();
         surface.commit_to(FrameId(1), &mut headless).unwrap();
 
-        let sheet_id = find_by_tid(surface.store(), "test-sheet").expect("sheet mounted");
+        let sheet_id = SemanticTree::new(surface.store()).find_by_test_id("test-sheet").expect("sheet mounted");
         let layout = surface.store().try_row::<Layout>(sheet_id).expect("layout row");
         assert_eq!(layout.position(), Position::Fixed);
         assert_eq!(layout.inset_top(), Length::points(0.0));
@@ -475,7 +462,7 @@ mod tests {
         assert!(ssr.html.contains("data-sheet-side=\"left\""), "expected side attr: {}", ssr.html);
         assert!(!ssr.style_css.contains("inset:16px;margin:auto;"), "side sheet must not get centered modal fallback");
 
-        let close_btn = find_by_tid(surface.store(), "test-sheet-close").expect("close button");
+        let close_btn = SemanticTree::new(surface.store()).find_by_test_id("test-sheet-close").expect("close button");
         let close_a11y = surface
             .store()
             .try_row::<Accessibility>(close_btn)
@@ -494,7 +481,7 @@ mod tests {
         );
         assert!(surface.dispatch_events(batch.as_validated()));
         surface.commit_to(FrameId(2), &mut headless).unwrap();
-        assert!(find_by_tid(surface.store(), "test-sheet").is_none());
+        assert!(SemanticTree::new(surface.store()).find_by_test_id("test-sheet").is_none());
     }
 
     #[test]
@@ -522,7 +509,7 @@ mod tests {
         let mut headless = HeadlessBackend::new();
         surface.commit_to(FrameId(1), &mut headless).unwrap();
 
-        let close_btn = find_by_tid(surface.store(), "right-sheet-close").expect("close btn");
+        let close_btn = SemanticTree::new(surface.store()).find_by_test_id("right-sheet-close").expect("close btn");
         let close_a11y = surface
             .store()
             .try_row::<Accessibility>(close_btn)
@@ -541,7 +528,7 @@ mod tests {
         );
         assert!(surface.dispatch_events(batch.as_validated()));
         surface.commit_to(FrameId(2), &mut headless).unwrap();
-        assert!(find_by_tid(surface.store(), "right-sheet").is_none());
+        assert!(SemanticTree::new(surface.store()).find_by_test_id("right-sheet").is_none());
     }
 
     #[test]
@@ -575,16 +562,16 @@ mod tests {
         let mut headless = HeadlessBackend::new();
         surface.commit_to(FrameId(1), &mut headless).unwrap();
 
-        let dlg = find_by_tid(surface.store(), "km-dialog").expect("dialog");
+        let dlg = SemanticTree::new(surface.store()).find_by_test_id("km-dialog").expect("dialog");
         assert!(surface.store().has::<HtmlDataAttrs>(dlg));
 
-        let clear_btn = find_by_tid(surface.store(), "clear-prev").expect("clear-prev");
+        let clear_btn = SemanticTree::new(surface.store()).find_by_test_id("clear-prev").expect("clear-prev");
         let mut batch = EventBatchBuf::new();
         batch.push_press(SurfaceId::ROOT, clear_btn, TimestampUs(100), 1.0, 1.0);
         assert!(surface.dispatch_events(batch.as_validated()));
         surface.commit_to(FrameId(2), &mut headless).unwrap();
 
-        let dlg = find_by_tid(surface.store(), "km-dialog").expect("dialog still mounted");
+        let dlg = SemanticTree::new(surface.store()).find_by_test_id("km-dialog").expect("dialog still mounted");
         assert!(
             !surface.store().has::<HtmlDataAttrs>(dlg),
             "clearing previous_focus on keep_mounted Dialog must detach HtmlDataAttrs"
