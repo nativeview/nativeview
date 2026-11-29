@@ -252,6 +252,26 @@ public final class NveSurfaceController: ObservableObject {
         dispatchCommand(name: name, value: .map(entries))
     }
 
+    /// Dispatches a non-bubbling (`EventFlags.noBubble`) `"close"` custom event to `nodeId`.
+    public func dispatchClose(nodeId: NodeId) {
+        guard !nodeId.isNull else { return }
+        inboundBatch.clear()
+        inboundBatch.pushCustom(
+            surface: surfaceId, node: nodeId.raw, timestamp: NveEvent.nowUs(),
+            name: "close", data: EmptyCollection<UInt8>(), flags: .noBubble
+        )
+        _ = try? inboundBatch.withRawBatch { try session.dispatch($0) }
+        pump()
+    }
+
+    /// Dispatches `"close"` to the topmost dismissible open overlay, returning `true` when handled.
+    @discardableResult
+    public func handleEscapeKey() -> Bool {
+        guard let target = store.topmostDismissibleOverlayId else { return false }
+        dispatchClose(nodeId: target)
+        return true
+    }
+
     @discardableResult
     public func applyHotPatch(_ patch: Data) -> Bool {
         let changed = (try? session.applyHotPatch(patch)) ?? false
