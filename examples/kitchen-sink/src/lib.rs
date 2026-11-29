@@ -23,9 +23,8 @@ pub fn register_web_systems(registry: &mut nve_backend_web::WebTableRegistry) {
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{
-    ColorScheme, FrameId, HostServiceId, LocalAsyncTable, NveDirectHostEnv, NveGestureDisposition,
-    NveHostCallbacks, NveIntrinsicSize, NvePropsRef, NveSizeConstraints, SurfaceId,
-    ValidatedEvents,
+    ColorScheme, FrameId, HostServiceId, NveDirectHostEnv, NveGestureDisposition, NveHostCallbacks,
+    NveIntrinsicSize, NvePropsRef, NveSizeConstraints, SurfaceId, ValidatedEvents,
 };
 use nve_desktop_menu::generated::DesktopMenuBackend as DirectDesktopMenuOps;
 use nve_desktop_menu::{
@@ -75,7 +74,6 @@ pub struct KitchenSinkModule {
     mounted: bool,
     last_state_buf: Vec<u8>,
     host_services: Arc<FfiHostServices>,
-    direct_env: state::SharedDirectEnv,
 }
 
 impl KitchenSinkModule {
@@ -116,12 +114,10 @@ impl KitchenSinkModule {
         if !self.mounted {
             state::set_pending_store(Some(Arc::clone(&self.store)));
             state::set_pending_host_services(Some(Arc::clone(&self.host_services)));
-            state::set_pending_direct_env(Some(Arc::clone(&self.direct_env)));
             self.mounted = true;
             let res = self.surface.commit_to_timed(frame_id, backend);
             state::set_pending_store(None);
             state::set_pending_host_services(None);
-            state::set_pending_direct_env(None);
             res
         } else {
             self.surface.commit_to_timed(frame_id, backend)
@@ -159,7 +155,7 @@ impl KitchenSinkModule {
             };
         }
         let next = create_surface(self.surface_id);
-        next.inherit_window_insets_from(&self.surface);
+        next.inherit_host_state_from(&self.surface);
         self.surface = next;
         self.mounted = false;
         true
@@ -211,21 +207,20 @@ impl KitchenSinkModule {
     /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` and syncs the initial OS theme, Dynamic Type
     /// scale, and desktop-menu capabilities, returning `true` when visible Kitchen Sink state changed.
     pub fn bind_direct_host_sync(&mut self, env: Option<NveDirectHostEnv>) -> bool {
-        if let Ok(mut guard) = self.direct_env.lock() {
-            *guard = env;
-        }
+        self.surface.bind_direct_host(env);
+        let local_async = Arc::clone(self.surface.direct_host().local_async());
         let mut changed = false;
         let next_caps = if let Some(env) = env {
             // SAFETY: `env` was supplied by the live host and remains valid for this sync query.
             let sys_client =
-                unsafe { DirectSystemEnvClient::from_env(env, Arc::new(LocalAsyncTable::new())) };
+                unsafe { DirectSystemEnvClient::from_env(env, Arc::clone(&local_async)) };
             if let Some(client) = sys_client
                 && let Ok(raw) = client.get_theme()
             {
                 changed |= self.apply_os_theme(ThemeSnapshot::from(raw));
             }
             // SAFETY: `env` was supplied by the live host and remains valid for this sync query.
-            unsafe { DirectDesktopMenuClient::from_env(env, Arc::new(LocalAsyncTable::new())) }
+            unsafe { DirectDesktopMenuClient::from_env(env, local_async) }
                 .and_then(|c| c.capabilities().ok())
                 .unwrap_or_default()
         } else {
@@ -253,7 +248,6 @@ impl NveApp for KitchenSinkModule {
             mounted: false,
             last_state_buf,
             host_services: Arc::new(FfiHostServices::new()),
-            direct_env: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -261,12 +255,10 @@ impl NveApp for KitchenSinkModule {
         if !self.mounted {
             state::set_pending_store(Some(Arc::clone(&self.store)));
             state::set_pending_host_services(Some(Arc::clone(&self.host_services)));
-            state::set_pending_direct_env(Some(Arc::clone(&self.direct_env)));
             self.mounted = true;
             let slice = self.surface.render_nve2_slice(frame_id);
             state::set_pending_store(None);
             state::set_pending_host_services(None);
-            state::set_pending_direct_env(None);
             slice
         } else {
             self.surface.render_nve2_slice(frame_id)
@@ -306,23 +298,36 @@ impl NveApp for KitchenSinkModule {
         let _ = self.bind_direct_host_sync(env);
     }
 
+    fn dispatch_direct_completion(
+        &mut self,
+        local_req_id: u64,
+        status: i32,
+        payload: &[u8],
+    ) -> bool {
+        self.surface
+            .dispatch_direct_completion(local_req_id, status, payload)
+    }
+
     fn dispatch_direct_event(
         &mut self,
         service_id: HostServiceId,
         event_id: u32,
-        _flags: u32,
+        flags: u32,
         payload: &[u8],
     ) -> bool {
+        let surface_handled =
+            self.surface
+                .dispatch_direct_event(service_id, event_id, flags, payload);
         if service_id == NVE_MOD_SYSTEM_ENV_SERVICE_ID
             && event_id == EVENT_THEME_CHANGED
             && let Ok(ev) = decode_system_env_theme_changed(payload)
         {
-            return self.apply_os_theme(ThemeSnapshot::from(ev.snapshot));
+            return surface_handled || self.apply_os_theme(ThemeSnapshot::from(ev.snapshot));
         }
         if service_id == NVE_MOD_DESKTOP_MENU_SERVICE_ID
             && let Some(ev) = DesktopMenuEvent::read_direct(event_id, payload)
         {
-            return self.update_state(|st| {
+            let updated = self.update_state(|st| {
                 match ev {
                     DesktopMenuEvent::MenuAction { item_id, .. } => {
                         st.desktop_menu_last_event = format!("MenuAction(#{item_id})");
@@ -342,8 +347,9 @@ impl NveApp for KitchenSinkModule {
                 }
                 true
             });
+            return surface_handled || updated;
         }
-        false
+        surface_handled
     }
 
     fn measure(&mut self, constraints: NveSizeConstraints) -> NveIntrinsicSize {
@@ -368,7 +374,7 @@ impl NveApp for KitchenSinkModule {
                 guard.counter = c as i32;
             }
             let next = create_surface(self.surface_id);
-            next.inherit_window_insets_from(&self.surface);
+            next.inherit_host_state_from(&self.surface);
             self.surface = next;
             self.mounted = false;
             return true;

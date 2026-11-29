@@ -32,7 +32,8 @@ mod signal_codec;
 mod tests;
 
 pub use codec::{SignalArchive, SignalDelta, SignalDeltaOp, SignalTableSnapshot};
-pub use registry::{HydrationReport, SignalRegistry};
+pub(crate) use registry::provide_root_signal_registry;
+pub use registry::{use_signal_registry, HydrationReport, SignalRegistry, SignalRegistryHandle};
 pub use signal_codec::{BinValueSlot, SignalCodec};
 
 use std::fmt;

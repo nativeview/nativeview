@@ -399,12 +399,9 @@ pub type SharedKitchenSinkStore = Arc<Mutex<KitchenSinkState>>;
 
 pub type SharedHostServices = Arc<nve_host_services::FfiHostServices>;
 
-pub type SharedDirectEnv = Arc<Mutex<Option<nve_abi::NveDirectHostEnv>>>;
-
 thread_local! {
     static PENDING_STORE: RefCell<Option<SharedKitchenSinkStore>> = const { RefCell::new(None) };
     static PENDING_HOST_SERVICES: RefCell<Option<SharedHostServices>> = const { RefCell::new(None) };
-    static PENDING_DIRECT_ENV: RefCell<Option<SharedDirectEnv>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn set_pending_store(store: Option<SharedKitchenSinkStore>) {
@@ -427,15 +424,6 @@ pub(crate) fn take_or_default_host_services() -> SharedHostServices {
         .unwrap_or_else(|| Arc::new(nve_host_services::FfiHostServices::new()))
 }
 
-pub(crate) fn set_pending_direct_env(env: Option<SharedDirectEnv>) {
-    PENDING_DIRECT_ENV.with(|slot| *slot.borrow_mut() = env);
-}
-
-pub(crate) fn take_or_default_direct_env() -> SharedDirectEnv {
-    PENDING_DIRECT_ENV
-        .with(|slot| slot.borrow_mut().take())
-        .unwrap_or_else(|| Arc::new(Mutex::new(None)))
-}
 
 fn push_str(out: &mut Vec<u8>, s: &str) {
     let bytes = s.as_bytes();

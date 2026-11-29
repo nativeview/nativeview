@@ -59,6 +59,10 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
     let caps = snap.desktop_menu_caps;
     let mut toast = use_toast();
     let mut ctx_req_seq = use_signal(|| 1u64);
+    let direct_host = use_direct_host();
+    let install_host = direct_host.clone();
+    let context_host = direct_host.clone();
+    let tray_host = direct_host;
 
     let text_primary = theme.text.primary;
     let text_muted = theme.text.tertiary;
@@ -143,12 +147,12 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
                     size: ButtonSize::Sm,
                     on_press: move |_| {
                         let live_caps = handle.read_state().desktop_menu_caps;
-                        if let Some(env) = handle.direct_env() {
+                        if let Some(env) = install_host.peek_env() {
                             // SAFETY: `env` stays alive while bound by the active host.
                             let client = unsafe {
                                 DirectDesktopMenuClient::from_env(
                                     env,
-                                    std::sync::Arc::new(nve_abi::LocalAsyncTable::new()),
+                                    std::sync::Arc::clone(install_host.local_async()),
                                 )
                             };
                             let Some(client) = client else {
@@ -203,13 +207,13 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
                         ctx_req_seq.set(req_id.saturating_add(1));
                         let live_caps = handle.read_state().desktop_menu_caps;
                         if live_caps.has_native_context_menu
-                            && let Some(env) = handle.direct_env()
+                            && let Some(env) = context_host.peek_env()
                         {
                             // SAFETY: `env` stays alive while bound by the active host.
                             let client = unsafe {
                                 DirectDesktopMenuClient::from_env(
                                     env,
-                                    std::sync::Arc::new(nve_abi::LocalAsyncTable::new()),
+                                    std::sync::Arc::clone(context_host.local_async()),
                                 )
                             };
                             if let Some(client) = client
@@ -247,13 +251,13 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
                         let active = st.desktop_tray_active;
                         let live_caps = st.desktop_menu_caps;
                         if live_caps.has_system_tray
-                            && let Some(env) = handle.direct_env()
+                            && let Some(env) = tray_host.peek_env()
                         {
                             // SAFETY: `env` stays alive while bound by the active host.
                             let client = unsafe {
                                 DirectDesktopMenuClient::from_env(
                                     env,
-                                    std::sync::Arc::new(nve_abi::LocalAsyncTable::new()),
+                                    std::sync::Arc::clone(tray_host.local_async()),
                                 )
                             };
                             if let Some(client) = client {

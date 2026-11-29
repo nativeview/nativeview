@@ -158,13 +158,20 @@ impl SessionApp {
 
     /// Forwards a canonical `NveHostEventBatch` (`NVHB` v1) byte buffer to the hosted app.
     #[cfg_attr(
-        not(any(feature = "app-studio", feature = "app-kitchen-sink")),
+        all(
+            target_arch = "wasm32",
+            not(any(
+                feature = "app-studio",
+                feature = "app-kitchen-sink",
+                feature = "app-issues"
+            ))
+        ),
         allow(unused_variables)
     )]
     pub(crate) fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
         match self {
             #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
-            Self::Dioxus(..) => false,
+            Self::Dioxus(surface, _) => surface.dispatch_window_inset_events(batch).0,
             #[cfg(feature = "app-studio")]
             Self::Studio(module) => module.dispatch_host_events(batch),
             #[cfg(feature = "app-kitchen-sink")]
@@ -176,13 +183,24 @@ impl SessionApp {
     ///
     /// Returns `true` only when syncing initial OS appearance/locale mutated app state.
     #[cfg_attr(
-        not(any(feature = "app-studio", feature = "app-kitchen-sink")),
+        all(
+            target_arch = "wasm32",
+            not(any(
+                feature = "app-studio",
+                feature = "app-kitchen-sink",
+                feature = "app-issues"
+            ))
+        ),
         allow(unused_variables)
     )]
     pub(crate) fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) -> bool {
         match self {
             #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
-            Self::Dioxus(..) => false,
+            Self::Dioxus(surface, _) => {
+                let before = surface.direct_host().binding_revision();
+                surface.bind_direct_host(env);
+                surface.direct_host().binding_revision() != before
+            }
             #[cfg(feature = "app-studio")]
             Self::Studio(module) => module.bind_direct_host_sync(env),
             #[cfg(feature = "app-kitchen-sink")]
@@ -192,7 +210,14 @@ impl SessionApp {
 
     /// Delivers one Direct-FFI async completion (`NVE_IFACE_DIRECT_HOST = 6`) to the hosted app.
     #[cfg_attr(
-        not(any(feature = "app-studio", feature = "app-kitchen-sink")),
+        all(
+            target_arch = "wasm32",
+            not(any(
+                feature = "app-studio",
+                feature = "app-kitchen-sink",
+                feature = "app-issues"
+            ))
+        ),
         allow(unused_variables)
     )]
     pub(crate) fn dispatch_direct_completion(
@@ -203,7 +228,9 @@ impl SessionApp {
     ) -> bool {
         match self {
             #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
-            Self::Dioxus(..) => false,
+            Self::Dioxus(surface, _) => {
+                surface.dispatch_direct_completion(local_req_id, status, payload)
+            }
             #[cfg(feature = "app-studio")]
             Self::Studio(module) => module.dispatch_direct_completion(local_req_id, status, payload),
             #[cfg(feature = "app-kitchen-sink")]
@@ -215,7 +242,14 @@ impl SessionApp {
 
     /// Delivers one Direct-FFI push event (`NVE_IFACE_DIRECT_HOST = 6`) to the hosted app.
     #[cfg_attr(
-        not(any(feature = "app-studio", feature = "app-kitchen-sink")),
+        all(
+            target_arch = "wasm32",
+            not(any(
+                feature = "app-studio",
+                feature = "app-kitchen-sink",
+                feature = "app-issues"
+            ))
+        ),
         allow(unused_variables)
     )]
     pub(crate) fn dispatch_direct_event(
@@ -227,7 +261,9 @@ impl SessionApp {
     ) -> bool {
         match self {
             #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
-            Self::Dioxus(..) => false,
+            Self::Dioxus(surface, _) => {
+                surface.dispatch_direct_event(service_id, event_id, flags, payload)
+            }
             #[cfg(feature = "app-studio")]
             Self::Studio(module) => {
                 module.dispatch_direct_event(service_id, event_id, flags, payload)

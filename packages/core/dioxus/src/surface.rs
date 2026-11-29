@@ -2,19 +2,25 @@
 //! `commit_to<B: StoreBackend>`, cross-boundary `NVE2` encoding (`render_nve2`), signal hydration,
 //! and surgical Tier-1 hot-patching.
 
+use std::cell::{Ref, RefCell, RefMut};
+use std::rc::Rc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
 use dioxus_core::{ComponentFunction, Element, ScopeId, VirtualDom};
-use nve_abi::{FrameId, SurfaceId};
-use nve_tables::media::MediaQuery;
-use nve_tables::tables::{Responsive, ResponsiveRules, ResponsiveRulesView};
+use nve_abi::{FrameId, HostServiceId, NveDirectHostEnv, SurfaceId};
 use nve_engine::{BackendApplyStats, BackendError, HotPatchMsg, StoreBackend};
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, NodeId, NodeStore};
+use nve_tables::media::MediaQuery;
+use nve_tables::tables::{Responsive, ResponsiveRules, ResponsiveRulesView};
 
+use crate::direct_host::{provide_root_direct_host, DirectEventBus, DirectHostHandle};
 use crate::hot_patch::PendingHotPatchQueue;
-use crate::signal_archive::{HydrationReport, SignalArchiveError, SignalRegistry};
+use crate::signal_archive::{
+    provide_root_signal_registry, HydrationReport, SignalArchiveError, SignalRegistry,
+    SignalRegistryHandle,
+};
 use crate::traits::{
     provide_root_trait_store, KeyboardInsets, ReactiveTraitStore, SafeAreaInsets, TextScale,
     TraitStore,
@@ -59,17 +65,41 @@ pub struct DioxusSurface {
     pub(crate) event_slots: crate::events::EventSlots,
     initialized: bool,
     pending_hot_patches: PendingHotPatchQueue,
-    signal_registry: SignalRegistry,
+    signal_registry: Rc<RefCell<SignalRegistry>>,
     wire_encoder: WireEncoder,
     wire_buf: Vec<u8>,
     traits: ReactiveTraitStore,
+    direct_host: DirectHostHandle,
+    direct_events: DirectEventBus,
+}
+
+impl Drop for DioxusSurface {
+    fn drop(&mut self) {
+        // Clear `NveDirectHostEnv`, pending `LocalAsyncTable` continuations, and event subscriber
+        // closures inside `ScopeId::ROOT` strictly BEFORE `self.vdom` drops so Signal-touching
+        // teardown never panics with `NoCurrentRuntime` and no `.dylib` closure survives `dlclose`.
+        let direct_host = self.direct_host.clone();
+        let direct_events = self.direct_events.clone();
+        self.vdom.in_scope(ScopeId::ROOT, || {
+            direct_host.unbind_for_drop();
+            direct_events.clear_all();
+        });
+    }
 }
 
 impl DioxusSurface {
     fn from_vdom(surface_id: SurfaceId, vdom: VirtualDom) -> Self {
         let traits = ReactiveTraitStore::new_root(TraitStore::new());
-        vdom.in_scope(ScopeId::ROOT, || {
+        let signal_registry = Rc::new(RefCell::new(SignalRegistry::new(1)));
+        let direct_events = DirectEventBus::new();
+        let direct_host = vdom.in_scope(ScopeId::ROOT, || {
             provide_root_trait_store(traits.clone());
+            provide_root_signal_registry(SignalRegistryHandle::from_shared(Rc::clone(
+                &signal_registry,
+            )));
+            let direct_host = DirectHostHandle::new_in_scope(ScopeId::ROOT);
+            provide_root_direct_host(direct_host.clone(), direct_events.clone());
+            direct_host
         });
         Self {
             surface_id,
@@ -78,10 +108,12 @@ impl DioxusSurface {
             event_slots: crate::events::EventSlots::new(),
             initialized: false,
             pending_hot_patches: PendingHotPatchQueue::default(),
-            signal_registry: SignalRegistry::new(1),
+            signal_registry,
             wire_encoder: WireEncoder::default(),
             wire_buf: Vec::new(),
             traits,
+            direct_host,
+            direct_events,
         }
     }
 
@@ -158,16 +190,80 @@ impl DioxusSurface {
             .in_scope(ScopeId::ROOT, || traits.set::<TextScale>(sanitized))
     }
 
-    /// Copies live host window traits (`KeyboardInsets`, `SafeAreaInsets`, `TextScale`) from
-    /// `prev` onto this surface when an `NveApp` rebuilds its `DioxusSurface` (e.g. on route/prop
-    /// changes or state restoration).
-    pub fn inherit_window_insets_from(&self, prev: &Self) {
+    /// Live root [`DirectHostHandle`] provisioned in `ScopeId::ROOT`.
+    #[inline]
+    pub fn direct_host(&self) -> &DirectHostHandle {
+        &self.direct_host
+    }
+
+    /// Live root retained-only [`DirectEventBus`] provisioned in `ScopeId::ROOT`.
+    #[inline]
+    pub fn direct_events(&self) -> &DirectEventBus {
+        &self.direct_events
+    }
+
+    /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` (`NveDirectHostEnv`) inside `ScopeId::ROOT`.
+    ///
+    /// On unbind (`None`) or rebind to a different host generation, clears `env` before clearing
+    /// pending `LocalAsyncTable` continuations (inside `ScopeId::ROOT`) and clears stale retained
+    /// snapshots.
+    pub fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+        let direct_host = self.direct_host.clone();
+        let direct_events = self.direct_events.clone();
+        let unbinding = env.is_none();
+        self.vdom.in_scope(ScopeId::ROOT, || {
+            let had_prev = direct_host.peek_env().is_some();
+            let changed = direct_host.bind_in_root_scope(env);
+            if unbinding || (had_prev && changed) {
+                direct_events.clear_retained();
+            }
+        });
+    }
+
+    /// Dispatches one completed Direct-FFI async continuation (`NVE_IFACE_DIRECT_HOST = 6`) inside
+    /// `ScopeId::ROOT` so Signal-writing continuations never panic with `NoCurrentRuntime`.
+    pub fn dispatch_direct_completion(
+        &mut self,
+        local_req_id: u64,
+        status: i32,
+        payload: &[u8],
+    ) -> bool {
+        let direct_host = self.direct_host.clone();
+        self.vdom
+            .in_scope(ScopeId::ROOT, || direct_host.complete_in_root_scope(local_req_id, status, payload))
+    }
+
+    /// Dispatches one Direct-FFI push event (`NVE_IFACE_DIRECT_HOST = 6`) through the root
+    /// [`DirectEventBus`] inside `ScopeId::ROOT`.
+    ///
+    /// Retained events (`NVE_DIRECT_EVENT_FLAG_RETAINED`) update the retained snapshot in place
+    /// so components mounting on tick 0 immediately receive them on subscribe; non-retained events
+    /// are delivered strictly to active subscribers with zero heap allocations in steady state.
+    pub fn dispatch_direct_event(
+        &mut self,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        payload: &[u8],
+    ) -> bool {
+        let direct_events = self.direct_events.clone();
+        self.vdom.in_scope(ScopeId::ROOT, || {
+            direct_events.dispatch(service_id, event_id, flags, payload)
+        })
+    }
+
+    /// Copies live host state (`KeyboardInsets`, `SafeAreaInsets`, `TextScale`, bound
+    /// `NveDirectHostEnv`, and retained Direct-FFI event snapshots) from `prev` onto this surface
+    /// when an `NveApp` rebuilds its `DioxusSurface` (e.g. on route/prop changes or state restore).
+    pub fn inherit_host_state_from(&self, prev: &Self) {
         self.traits
             .set::<KeyboardInsets>(prev.traits.peek::<KeyboardInsets>());
         self.traits
             .set::<SafeAreaInsets>(prev.traits.peek::<SafeAreaInsets>());
         self.traits
             .set::<TextScale>(prev.traits.peek::<TextScale>());
+        self.direct_host.inherit_env_from(&prev.direct_host);
+        self.direct_events.copy_retained_from(&prev.direct_events);
     }
 
     /// Polls Dioxus's internal async task/effect scheduler (`VirtualDom::wait_for_work`) once
@@ -233,27 +329,42 @@ impl DioxusSurface {
         store.resource::<ResponsiveRules>(res)
     }
 
-    pub fn signal_registry(&self) -> &SignalRegistry {
-        &self.signal_registry
+    pub fn signal_registry(&self) -> Ref<'_, SignalRegistry> {
+        self.signal_registry.borrow()
     }
 
-    pub fn signal_registry_mut(&mut self) -> &mut SignalRegistry {
-        &mut self.signal_registry
+    pub fn signal_registry_mut(&mut self) -> RefMut<'_, SignalRegistry> {
+        self.signal_registry.borrow_mut()
+    }
+
+    /// Shared root [`SignalRegistryHandle`] provisioned in `ScopeId::ROOT`.
+    #[inline]
+    pub fn signal_registry_handle(&self) -> SignalRegistryHandle {
+        SignalRegistryHandle::from_shared(Rc::clone(&self.signal_registry))
     }
 
     /// Encodes all signals registered on this surface into a binary `NVE_SIG1` archive inside
     /// `ScopeId::ROOT` so live `dioxus_signals::Signal<T>` readers never panic with `NoCurrentRuntime`.
     pub fn snapshot_signals(&self) -> Result<Vec<u8>, SignalArchiveError> {
+        let registry = Rc::clone(&self.signal_registry);
         self.vdom
-            .in_scope(ScopeId::ROOT, || self.signal_registry.encode_full())
+            .in_scope(ScopeId::ROOT, || registry.borrow().encode_full())
     }
 
     /// Hydrates registered signals on this surface from a binary `NVE_SIG1` archive inside
     /// `ScopeId::ROOT` so live `dioxus_signals::Signal<T>` writers never panic with `NoCurrentRuntime`.
+    ///
+    /// Unregistered slots are cached in `SignalRegistry`'s pre-mount hydration snapshot until the
+    /// next [`Self::reconcile`] completes so components mounting on tick 0 hydrate immediately.
     pub fn hydrate_signals(&mut self, bytes: &[u8]) -> Result<HydrationReport, SignalArchiveError> {
-        let registry = &mut self.signal_registry;
-        self.vdom
-            .in_scope(ScopeId::ROOT, || registry.hydrate_from_bytes(bytes))
+        let registry = Rc::clone(&self.signal_registry);
+        let report = self
+            .vdom
+            .in_scope(ScopeId::ROOT, || registry.borrow_mut().hydrate_from_bytes(bytes))?;
+        if self.initialized && report.hydrated_slots > 0 {
+            self.vdom.mark_dirty(ScopeId::APP);
+        }
+        Ok(report)
     }
 
     /// Reconciles the Dioxus `VirtualDom` directly into the owned [`NodeStore`] and populates
@@ -283,6 +394,9 @@ impl DioxusSurface {
             vdom.render_immediate(mtx);
             patches.apply_all(mtx);
         });
+        if self.signal_registry.borrow().has_pending_hydration() {
+            self.signal_registry.borrow_mut().clear_pending_hydration();
+        }
         t_rec.elapsed_us()
     }
 

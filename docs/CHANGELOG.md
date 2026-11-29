@@ -4,6 +4,23 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Mobile Navigation & Direct-FFI Foundation — Slice 1A (`DioxusSurface` `NVE_IFACE_DIRECT_HOST = 6` + Root `SignalRegistryHandle`)
+
+- **`DioxusSurface` Direct-FFI State, Reactive `DirectHostHandle` & Retained-Only `DirectEventBus` (`packages/core/dioxus/src/{direct_host.rs,nve_app.rs,surface.rs,runtime_app.rs,lib.rs}`)**:
+  - Owned `NVE_IFACE_DIRECT_HOST = 6` state directly on `DioxusSurface` (`DirectHostHandle` backed by `Rc<Cell<Option<NveDirectHostEnv>>>`, shared `Arc<LocalAsyncTable>`, and `Cell`+`Signal` reactive `binding_revision`, plus retained-only `DirectEventBus`), provisioned once in `ScopeId::ROOT` so components read live `handle.env()` / `handle.local_async()` via `use_direct_host` and subscribe via `use_direct_event` without freezing stale host environments across bind/unbind/rebind cycles.
+  - Enforced `in_root_scope` teardown and completion invariants: `dispatch_direct_completion` and `dispatch_direct_event` execute inside `vdom.in_scope(ScopeId::ROOT, ...)`, and both `bind_direct_host(None)` and `Drop for DioxusSurface` clear `env` before clearing `LocalAsyncTable` and subscriber closures inside `ScopeId::ROOT` strictly before `VirtualDom` drops.
+  - Built retained-only `DirectEventBus` (caches latest snapshot strictly when `flags & NVE_DIRECT_EVENT_FLAG_RETAINED != 0` with in-place buffer reuse; zero pre-subscription FIFO ring for non-retained events) using a reusable scratch `Vec` moved out before dropping its `RefCell` borrow (`0` heap allocations in steady state, zero `BorrowMutError` on re-entrant subscribe/unsubscribe/dispatch).
+  - Replaced `DioxusSurface::inherit_window_insets_from` with `inherit_host_state_from` preserving live `KeyboardInsets`, `SafeAreaInsets`, `TextScale`, bound `NveDirectHostEnv`, and retained Direct-FFI event snapshots across internal surface rebuilds.
+  - Added reusable `DioxusAppSpec` + `DioxusSurfaceApp<S>` (`NveApp` adapter for zero-boilerplate `export_nve_app!` modules).
+- **Root-Scoped `SignalRegistryHandle` with Pre-Mount Snapshot Caching (`packages/core/dioxus/src/signal_archive/{registry.rs,mod.rs}`)**:
+  - Wrapped `DioxusSurface::signal_registry` in `Rc<RefCell<SignalRegistry>>` and provisioned `SignalRegistryHandle` (`use_signal_registry()`) in `ScopeId::ROOT` with re-entrancy-safe `register_slot` / `register_signal` / `unregister_id`.
+  - Cached unconsumed slots in `SignalRegistry::pending_hydration` during `hydrate_from_table` so pre-mount `restore_state` calls hydrate components registering on tick-0 mount immediately and automatically clear leftover stale slots once `DioxusSurface::reconcile` completes.
+- **Uniform Delegation Across `DioxusRuntimeApp`, `NveApp` `cdylib` Wrappers & `web-shell` (`examples/{studio-workspace,kitchen-sink,nve-docs-site}`, `hosts/web-shell/src/session_app.rs`)**:
+  - Wired `DioxusRuntimeApp::{bind_direct_host, dispatch_direct_completion, dispatch_direct_event}`, `StudioWorkspaceModule`, `KitchenSinkModule` (deleting its legacy thread-local `SharedDirectEnv` / `PENDING_DIRECT_ENV` hack and throwaway `LocalAsyncTable` allocations in favor of `use_direct_host()`), `DocsSiteModule`, and `web-shell` `SessionApp::Dioxus` uniformly onto `DioxusSurface`.
+- **Verification (`packages/core/dioxus/tests/{direct_host_bridge.rs,direct_event_zero_alloc.rs}`)**:
+  - Added 7 integration/lifecycle/re-entrancy tests covering both `DioxusRuntimeApp` and `CAbiAppAdapter` (`export_nve_app!`), cross-thread async completions mutating live `Signal`s inside `in_root_scope`, re-entrant subscribe/unsubscribe/nested dispatch, `bind(Some)` → `bind(None)` → re-bind → `Drop` cleanup, `inherit_host_state_from`, and pre-mount `SignalRegistryHandle` hydration/unmount cleanup, plus a positive-controlled `CountingAlloc` guard proving **0 heap allocations** on steady-state direct event dispatch (non-retained, retained in-place, unsubscribed, and `DioxusSurface` paths).
+  - Zero ABI / schema hash change (`codegen abi --check` 90/90 unchanged: `core_hash=0xCDC7BB30FAE9071E`, `runtime_hash=0x33FF55D1ED2510E3`), `ast-grep scan` clean, `nve-arch-invariants` 62/62 passing, native workspace + `wasm32-unknown-unknown` Clippy `-D warnings` clean.
+
 ## Direct-First Hybrid FFI Phase 5 Slice 2 — 6-Language `#[batchable]` Parity (Swift 6, Kotlin/JVM JNI, TypeScript/WASM32, Dart FFI), WireCodec Security Hardening & Live Cross-Boundary Benchmarks
 
 - **Shared Foreign Batch Runtimes & WireCodec Security Hardening (`packages/core/host-{swift,java,ts,dart}`)**:

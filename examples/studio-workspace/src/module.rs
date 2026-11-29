@@ -293,7 +293,11 @@ impl StudioWorkspaceModule {
     /// when syncing the live host environment actually mutated Studio's state.
     pub fn bind_direct_host_sync(&mut self, env: Option<NveDirectHostEnv>) -> bool {
         let is_some = env.is_some();
-        self.host_services.bind_direct_host(env);
+        self.surface.bind_direct_host(env);
+        let host_services = Arc::clone(&self.host_services);
+        self.surface.in_root_scope(|| {
+            host_services.bind_direct_host(env);
+        });
         if !is_some {
             return false;
         }
@@ -349,7 +353,7 @@ impl StudioWorkspaceModule {
         };
         *self.store.lock().unwrap_or_else(|e| e.into_inner()) = restored;
         let next = create_surface(self.surface_id);
-        next.inherit_window_insets_from(&self.surface);
+        next.inherit_host_state_from(&self.surface);
         self.surface = next;
         self.mounted = false;
         true
@@ -549,8 +553,16 @@ impl NveApp for StudioWorkspaceModule {
         status: i32,
         payload: &[u8],
     ) -> bool {
-        self.host_services
+        if self
+            .surface
             .dispatch_direct_completion(local_req_id, status, payload)
+        {
+            return true;
+        }
+        let host_services = Arc::clone(&self.host_services);
+        self.surface.in_root_scope(|| {
+            host_services.dispatch_direct_completion(local_req_id, status, payload)
+        })
     }
 
     fn dispatch_direct_event(
@@ -560,6 +572,9 @@ impl NveApp for StudioWorkspaceModule {
         flags: u32,
         payload: &[u8],
     ) -> bool {
+        let surface_handled =
+            self.surface
+                .dispatch_direct_event(service_id, event_id, flags, payload);
         let report = self
             .host_services
             .dispatch_direct_event(service_id, event_id, flags, payload);
@@ -569,9 +584,9 @@ impl NveApp for StudioWorkspaceModule {
                 self.sync_native_menu_state();
                 self.persist_if_dirty();
             }
-            return mutated;
+            return surface_handled || mutated;
         }
-        self.apply_env_report(report)
+        surface_handled || self.apply_env_report(report)
     }
 }
 

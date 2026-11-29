@@ -9,7 +9,7 @@
 //! - `ScaledRow` horizontal at `1.0×` and stacked vertically (`child_1.y >= child_0.y + child_0.height - 0.5`)
 //!   at `1.5×`, `2.0×`, `3.0×` (and when narrow container width triggers `stack_below_width`).
 //! - Zero pairwise sibling bounding-box overlaps inside stacked/wrapped containers.
-//! - `DioxusSurface::inherit_window_insets_from` preserves `TextScale` across surface rebuilds.
+//! - `DioxusSurface::inherit_host_state_from` preserves `TextScale` across surface rebuilds.
 
 mod common;
 
@@ -393,11 +393,11 @@ fn trait_scope_text_scale_override_and_surface_inheritance() {
     assert!((root_fs - 15.0).abs() < 1e-3);
     assert!((scoped_fs - 30.0).abs() < 1e-3);
 
-    // DioxusSurface::inherit_window_insets_from preserves live TextScale across rebuilds.
+    // DioxusSurface::inherit_host_state_from preserves live TextScale across rebuilds.
     let mut prev = DioxusSurface::new(SurfaceId::ROOT, ScopedScaleApp);
     assert!(prev.set_text_scale(2.5));
     let mut next = DioxusSurface::new(SurfaceId::ROOT, ScopedScaleApp);
-    next.inherit_window_insets_from(&prev);
+    next.inherit_host_state_from(&prev);
     let mut backend = HeadlessBackend::new();
     next.commit_to(FrameId(1), &mut backend).expect("commit next");
     let store = next.store();

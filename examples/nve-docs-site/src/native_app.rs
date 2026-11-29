@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use nve_abi::{
-    FrameId, HostServiceId, LocalAsyncTable, NveDirectHostEnv, NveGestureDisposition,
-    NveIntrinsicSize, NvePropsRef, NveSizeConstraints, SurfaceId, ValidatedEvents,
+    FrameId, HostServiceId, NveDirectHostEnv, NveGestureDisposition, NveIntrinsicSize,
+    NvePropsRef, NveSizeConstraints, SurfaceId, ValidatedEvents,
 };
 use nve_dioxus::DioxusSurface;
 use nve_docs::DocsViewport;
@@ -50,7 +50,7 @@ impl DocsSiteModule {
 
     fn rebuild_surface(&mut self) {
         let next = self.host.mount(self.surface_id, embedded_compiled_site(), &self.route, "", self.viewport);
-        next.inherit_window_insets_from(&self.surface);
+        next.inherit_host_state_from(&self.surface);
         self.surface = next;
     }
 }
@@ -113,11 +113,12 @@ impl NveApp for DocsSiteModule {
     /// Binds the non-reloaded Direct-First host environment (`NVE_IFACE_DIRECT_HOST = 6`) and
     /// syncs the host's current theme snapshot when available.
     fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+        self.surface.bind_direct_host(env);
         if let Some(env) = env {
+            let local_async = Arc::clone(self.surface.direct_host().local_async());
             // SAFETY: `env` was provided by the live host in `NveDirectHostApi::bind_direct_host`
             // and remains valid for the duration of this synchronous call.
-            let client =
-                unsafe { DirectSystemEnvClient::from_env(env, Arc::new(LocalAsyncTable::new())) };
+            let client = unsafe { DirectSystemEnvClient::from_env(env, local_async) };
             if let Some(client) = client
                 && let Ok(raw) = client.get_theme()
             {
@@ -128,15 +129,28 @@ impl NveApp for DocsSiteModule {
         }
     }
 
+    fn dispatch_direct_completion(
+        &mut self,
+        local_req_id: u64,
+        status: i32,
+        payload: &[u8],
+    ) -> bool {
+        self.surface
+            .dispatch_direct_completion(local_req_id, status, payload)
+    }
+
     /// Direct-FFI appearance push events (`NVE_MOD_SYSTEM_ENV_SERVICE_ID` / `EVENT_THEME_CHANGED`)
     /// re-theme the mounted docs in place through `nve-system-env`, with no rebuild.
     fn dispatch_direct_event(
         &mut self,
         service_id: HostServiceId,
         event_id: u32,
-        _flags: u32,
+        flags: u32,
         payload: &[u8],
     ) -> bool {
+        let surface_handled =
+            self.surface
+                .dispatch_direct_event(service_id, event_id, flags, payload);
         if service_id == NVE_MOD_SYSTEM_ENV_SERVICE_ID
             && event_id == EVENT_THEME_CHANGED
             && let Ok(ev) = decode_system_env_theme_changed(payload)
@@ -146,7 +160,7 @@ impl NveApp for DocsSiteModule {
             let _ = self.surface.set_text_scale(theme.font_scale());
             return true;
         }
-        false
+        surface_handled
     }
 
     fn apply_hot_patch(&mut self, msg: &HotPatchMsg) -> bool {

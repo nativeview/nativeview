@@ -13,11 +13,13 @@ extern crate self as nve_dioxus;
 pub use dioxus_core_macro::rsx as __dioxus_rsx;
 pub use nve_dioxus_macros::rsx;
 
+pub mod direct_host;
 pub mod dioxus_elements;
 pub use dioxus_elements as elements;
 pub mod error_boundary;
 mod events;
 pub mod hot_patch;
+pub mod nve_app;
 pub mod runtime_app;
 pub mod signal_archive;
 pub mod stream_slot;
@@ -73,12 +75,17 @@ pub use nve_tables::paint::{
 pub use nve_tables::transform::{
     affine_concat, affine_inverse_map_point, affine_map_point, Transform2D,
 };
+pub use direct_host::{
+    try_use_direct_event_bus, try_use_direct_host, use_direct_event, use_direct_event_bus,
+    use_direct_host, DirectEventBus, DirectEventSubscription, DirectHostHandle,
+};
+pub use nve_app::{DioxusAppSpec, DioxusSurfaceApp};
 pub use runtime_app::{DioxusRuntimeApp, HostEventEmitter, HostProps};
 pub use signal_archive::{
-    reconcile_signal_entry, signal_slot_id, BinValueSlot, HydrationReport, SignalArchive,
-    SignalArchiveError, SignalCodec, SignalDelta, SignalDeltaOp, SignalRegistry,
-    SignalTableSnapshot, SignalValue, SignalValueTag, NVE_SIGNAL_ARCHIVE_MAGIC,
-    NVE_SIGNAL_ARCHIVE_VERSION, NVE_SIGNAL_DELTA_MAGIC,
+    reconcile_signal_entry, signal_slot_id, use_signal_registry, BinValueSlot, HydrationReport,
+    SignalArchive, SignalArchiveError, SignalCodec, SignalDelta, SignalDeltaOp, SignalRegistry,
+    SignalRegistryHandle, SignalTableSnapshot, SignalValue, SignalValueTag,
+    NVE_SIGNAL_ARCHIVE_MAGIC, NVE_SIGNAL_ARCHIVE_VERSION, NVE_SIGNAL_DELTA_MAGIC,
 };
 pub use stream_slot::{
     NveStreamSlot, NveStreamSlotProps, StreamSlotRole, SuspenseSlot, SuspenseSlotProps,
@@ -154,6 +161,11 @@ pub mod prelude {
     pub use crate::typed_style::{
         PendingStylePatch, ShowOn, TypedStyle, NVE_SHOW_ON_ATTR, NVE_TYPED_STYLE_ATTR,
     };
+    pub use crate::direct_host::{
+        try_use_direct_event_bus, try_use_direct_host, use_direct_event, use_direct_event_bus,
+        use_direct_host, DirectEventBus, DirectEventSubscription, DirectHostHandle,
+    };
+    pub use crate::signal_archive::{use_signal_registry, SignalRegistryHandle};
     pub use crate::{BlurEvent, BlurEventData, CustomEvent, CustomEventData, DioxusSurface};
     pub use dioxus_core;
     pub use dioxus_core::{

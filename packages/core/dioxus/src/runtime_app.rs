@@ -11,13 +11,14 @@ use std::task::Waker;
 use dioxus_core::ScopeId;
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
 use nve_abi::{
-    encode_bin_value_to_vec, BinValueView, EventBatchBuf, FrameId, NodeId,
-    NveHostCallbacks, NvePropsRef, SurfaceId, TimestampUs, ValidatedEvents,
+    encode_bin_value_to_vec, BinValueView, EventBatchBuf, FrameId, HostServiceId, NodeId,
+    NveDirectHostEnv, NveHostCallbacks, NvePropsRef, SurfaceId, TimestampUs, ValidatedEvents,
 };
 use nve_engine::{AppFrame, CapabilityUnsupported, HotPatchMsg, RuntimeApp, WakeBridge, WakeToken};
 use nve_host_services::FfiHostServices;
 use nve_store::NodeStore;
 
+use crate::direct_host::{DirectEventBus, DirectHostHandle};
 use crate::signal_archive::SignalArchiveError;
 use crate::traits::ReactiveTraitStore;
 use crate::DioxusSurface;
@@ -235,6 +236,18 @@ impl DioxusRuntimeApp {
     pub fn traits(&self) -> &ReactiveTraitStore {
         self.surface.traits()
     }
+
+    /// Root [`DirectHostHandle`] (`NVE_IFACE_DIRECT_HOST = 6`) provided in `ScopeId::ROOT`.
+    #[inline]
+    pub fn direct_host(&self) -> &DirectHostHandle {
+        self.surface.direct_host()
+    }
+
+    /// Root retained-only [`DirectEventBus`] (`NVE_IFACE_DIRECT_HOST = 6`) provided in `ScopeId::ROOT`.
+    #[inline]
+    pub fn direct_events(&self) -> &DirectEventBus {
+        self.surface.direct_events()
+    }
 }
 
 impl Drop for DioxusRuntimeApp {
@@ -379,6 +392,31 @@ impl RuntimeApp for DioxusRuntimeApp {
             self.surface.vdom.mark_dirty(ScopeId::APP);
         }
         trait_dirtied || other_dirtied
+    }
+
+    fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+        self.surface.bind_direct_host(env);
+    }
+
+    fn dispatch_direct_completion(
+        &mut self,
+        local_req_id: u64,
+        status: i32,
+        payload: &[u8],
+    ) -> bool {
+        self.surface
+            .dispatch_direct_completion(local_req_id, status, payload)
+    }
+
+    fn dispatch_direct_event(
+        &mut self,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        payload: &[u8],
+    ) -> bool {
+        self.surface
+            .dispatch_direct_event(service_id, event_id, flags, payload)
     }
 }
 
