@@ -3,6 +3,7 @@
 // Internal ImageIO decode helpers shared by `AppleImageCache` (not part of the public host API).
 
 #import "NveAppleImageCache.h"
+#import "NveAppleSupport.h"
 
 #import <ImageIO/ImageIO.h>
 
@@ -41,6 +42,9 @@ DecodedAppleImage decode_apple_source(
 
 /// `<= 4 KiB` encoded AND header max edge `<= 256 px`: safe to decode synchronously on first hit.
 bool is_tiny_encoded(NSData * _Nullable data);
+
+/// Physical pixels per point of `view` (its window / screen, else the main screen, else 2).
+CGFloat backing_scale(NvePlatformView *_Nullable view);
 
 /// Oriented natural pixel size read from the encoded header (no pixel decode); zero if unreadable.
 CGSize encoded_natural_size(NSData * _Nullable data);

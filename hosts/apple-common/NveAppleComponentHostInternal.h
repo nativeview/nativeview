@@ -4,6 +4,8 @@
 
 #include <nve/host/controlled_text.hpp>
 #include <nve/host/host_session.hpp>
+#include <nve/host/scene_nodes.hpp>
+#include <nve/host/top_layer_policy.hpp>
 
 #include <optional>
 #include <string>
@@ -51,6 +53,24 @@ NS_ASSUME_NONNULL_BEGIN
   const nve::host::RuntimeSceneGuard *_Nullable _activeScene;
   nve::apple::ValueArena _arena;
   std::unordered_map<uint32_t, nve::apple::AppleTextInputState> _textInputs;
+#if TARGET_OS_OSX
+  dispatch_source_t _memoryPressureSource;
+  /// App-local event monitors: top-layer press on pointer DOWN, Tab trapped in the topmost modal.
+  id _topLayerPressMonitor;
+  id _topLayerTabMonitor;
+#else
+  id<NSObject> _memoryWarningObserver;
+  id<NSObject> _didEnterBackgroundObserver;
+  UIGestureRecognizer *_topLayerPressRecognizer;
+#endif
+  /// Tables `top_layer_press` binds to the scene of each press.
+  nve::host::SceneTables _topLayerTables;
+  /// Openers focus returns to when their modal closes.
+  nve::host::ModalFocusRestore _modalFocus;
+  /// The topmost modal focus last settled for (0: none).
+  uint32_t _focusModal;
+  /// `YES` while `_settleModalFocusFrom:` moves focus (focus callbacks re-enter a render).
+  BOOL _settlingFocus;
 }
 
 /// Attaches `getInterface` (an in-process app; `NULL` detaches), replacing any app or pairing, and pumps.
@@ -66,7 +86,25 @@ NS_ASSUME_NONNULL_BEGIN
 /// Runs `block` with this host on the next main-queue turn, unless the host is gone by then (the
 /// block never retains it). For calls made during reconcile, which must not re-enter the runtime.
 - (void)_deferToNextTurn:(void (^)(NveAppleComponentHost *host))block;
+- (void)_dispatchBatch:(NveEventBatch)batch;
 
+@end
+
+/// OS memory pressure trims the image caches (`+MemoryPressure`).
+@interface NveAppleComponentHost (MemoryPressure)
+- (void)_installMemoryPressureObservers;
+- (void)_removeMemoryPressureObservers;
+@end
+
+/// Top-layer input and focus hooks, implemented by `NveAppleComponentHost (TopLayer)`.
+@interface NveAppleComponentHost (TopLayerInternal)
+/// Installs / removes the top-layer press and Tab-trap input hooks.
+- (void)_installTopLayerInput;
+- (void)_removeTopLayerInput;
+/// Node id of the focused native view (or its nearest node ancestor), 0 when none.
+- (uint32_t)_focusedNodeId;
+/// After a sync: hands focus back to a closed modal's opener, or moves it into an opened modal.
+- (void)_settleModalFocusFrom:(uint32_t)focusedBefore;
 @end
 
 NS_ASSUME_NONNULL_END
