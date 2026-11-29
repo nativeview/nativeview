@@ -69,6 +69,7 @@ struct DirectQtMenuApp {
   }
   static uint32_t dispatch_direct_event(NveAppHandle h, NveHostServiceId sid, uint32_t eid, uint32_t,
                                         const uint8_t* ptr, size_t len) {
+    if (sid != NVE_MOD_DESKTOP_MENU_SERVICE_ID) return 0u;
     auto* app = reinterpret_cast<DirectQtMenuApp*>(h);
     CapturedEvent ev{};
     ev.service_id = sid;

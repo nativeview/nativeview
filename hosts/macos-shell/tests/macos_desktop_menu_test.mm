@@ -91,6 +91,7 @@ struct DirectMenuTestApp {
 
   static uint32_t dispatch_direct_event(NveAppHandle handle, NveHostServiceId service_id, uint32_t event_id,
                                         uint32_t flags, const uint8_t* ptr, size_t len) {
+    if (service_id != NVE_MOD_DESKTOP_MENU_SERVICE_ID) return 0u;
     auto* app = reinterpret_cast<DirectMenuTestApp*>(handle);
     CapturedDirectEvent ev{};
     ev.service_id = service_id;
