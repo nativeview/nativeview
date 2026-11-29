@@ -347,12 +347,10 @@ pub fn resolve_focus_recovery(
                 None => FocusRecoveryResult::Unchanged,
             };
         }
-    }
-
-    // 2. A brand-new modal opened (either atop the current scope or via atomic swap `B -> C`).
-    if let Some(modal_id) = new_modal
+    } else if let Some(modal_id) = new_modal
         && new_modal != prev_modal
     {
+        // 2. A brand-new modal opened (either atop the current scope or via atomic swap `B -> C`).
         let carried_return = anchor.prune_closed_top_modals(store, modal_id);
         let saved_return = if prev_modal_closed {
             // Atomic swap (`prev_modal` closed while `modal_id` opened): carry forward the closed

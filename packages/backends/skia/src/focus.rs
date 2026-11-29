@@ -223,7 +223,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         node_id: Option<NodeId>,
         modality: FocusModality,
     ) {
-        let _ = self.layout_tree.scene_mut().take_focus_transition();
         let node_id = node_id.filter(|&id| {
             store.is_live(id)
                 && !is_subtree_display_none(store, id)

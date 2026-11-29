@@ -138,3 +138,59 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use nve_engine::Viewport;
+    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nve_tables::interaction::FocusModality;
+    use nve_tables::tables::{register_core_tables, Display, Interaction, Layout};
+
+    use crate::{LaidOutScene, TaffyStoreLayout};
+
+    #[test]
+    fn set_focus_in_store_clears_stale_sticky_focus_transition() {
+        register_core_tables();
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (btn_a, btn_b, btn_c) = {
+            let mut tx = store.tx();
+            let a = tx.create();
+            let b = tx.create();
+            let c = tx.create();
+            for n in [a, b, c] {
+                tx.edit::<Interaction>(n).focusable(true).tab_index(Some(0));
+            }
+            tx.set_children(NodeId::ROOT, &[a, b, c]);
+            tx.commit_into(&mut changes);
+            (a, b, c)
+        };
+
+        let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+        scene.set_viewport(Viewport {
+            width: 320.0,
+            height: 200.0,
+            scale_factor: 1.0,
+        });
+        assert!(scene.commit(&store, &changes));
+        scene.record_input_modality(FocusModality::Keyboard);
+        let _ = scene.set_focus_in_store(&store, Some(btn_a), FocusModality::Keyboard);
+
+        // Hiding `btn_a` produces a pending sticky transition `btn_a -> btn_b`.
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(btn_a).display(Display::None);
+            tx.commit_into(&mut changes);
+        }
+        assert!(scene.commit(&store, &changes));
+        assert_eq!(scene.interaction.focused(), Some(btn_b));
+        assert_eq!(
+            scene.last_focus_transition,
+            Some((Some(btn_a), Some(btn_b), true))
+        );
+
+        // Direct explicit focus on `LaidOutScene` (`HeadlessBackend` path) must clear it.
+        let _ = scene.set_focus_in_store(&store, Some(btn_c), FocusModality::Pointer);
+        assert_eq!(scene.take_focus_transition(), None);
+    }
+}

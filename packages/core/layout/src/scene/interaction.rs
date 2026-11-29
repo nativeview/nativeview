@@ -409,6 +409,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         node_id: Option<NodeId>,
         modality: FocusModality,
     ) -> &[NodeId] {
+        self.last_focus_transition = None;
         self.bump_interaction_epoch();
         self.interaction.set_focus(node_id, modality)
     }
@@ -422,6 +423,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         node_id: Option<NodeId>,
         modality: FocusModality,
     ) -> &[NodeId] {
+        self.last_focus_transition = None;
         self.bump_interaction_epoch();
         let is_text = node_id.is_some_and(|id| nve_engine::is_text_entry_node(store, id));
         let _ = self.interaction.set_focus_ex(node_id, modality, is_text);

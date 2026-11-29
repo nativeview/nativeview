@@ -420,3 +420,128 @@ fn nested_keep_mounted_modals_and_atomic_modal_swap_preserve_return_stack_zero_a
     let r = resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(a_btn2), None, &mut scratch);
     assert!(matches!(r, FocusRecoveryResult::Moved { next, .. } if next == trigger));
 }
+
+#[test]
+fn downward_nested_modal_close_with_focus_already_in_outer_modal_does_not_fall_through() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let (trigger, modal_a, a_btn1, a_btn2, a_btn3, modal_b, b_btn1) = {
+        let mut tx = store.tx();
+        let trigger = tx.create();
+        tx.edit::<Interaction>(trigger).focusable(true).tab_index(Some(0));
+
+        let modal_a = tx.create();
+        tx.edit::<Overlay>(modal_a)
+            .layer(OverlayLayer::Modal)
+            .options(OverlayFlags::EMPTY);
+        let a_btn1 = tx.create();
+        tx.edit::<Interaction>(a_btn1).focusable(true).tab_index(Some(0));
+        let tablist = tx.create();
+        tx.edit::<Accessibility>(tablist).role(Some(AriaRole::TabList));
+        let a_btn2 = tx.create();
+        let a_btn3 = tx.create();
+        tx.edit::<Interaction>(a_btn2).focusable(true).tab_index(Some(0));
+        tx.edit::<Interaction>(a_btn3).focusable(true).tab_index(Some(-1));
+        tx.set_children(tablist, &[a_btn2, a_btn3]);
+        tx.set_children(modal_a, &[a_btn1, tablist]);
+
+        let modal_b = tx.create();
+        tx.edit::<Overlay>(modal_b)
+            .layer(OverlayLayer::Modal)
+            .options(OverlayFlags::EMPTY);
+        let b_btn1 = tx.create();
+        tx.edit::<Interaction>(b_btn1).focusable(true).tab_index(Some(0));
+        tx.set_children(modal_b, &[b_btn1]);
+
+        tx.set_children(NodeId::ROOT, &[trigger, modal_a, modal_b]);
+        tx.commit_into(&mut changes);
+        (trigger, modal_a, a_btn1, a_btn2, a_btn3, modal_b, b_btn1)
+    };
+
+    let mut anchor = FocusAnchor::default();
+    anchor.trail.reserve(16);
+    let mut scratch = Vec::with_capacity(32);
+
+    // Open Modal A -> move focus onto roving-active `a_btn2` -> open nested Modal B.
+    snapshot_focus_anchor(&store, &mut anchor, Some(trigger), FocusModality::Keyboard, &mut scratch);
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(modal_a).options(OverlayFlags::OPEN);
+        tx.commit_into(&mut changes);
+    }
+    let r_open_a = resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(trigger), None, &mut scratch);
+    assert!(matches!(r_open_a, FocusRecoveryResult::Moved { next, .. } if next == a_btn1));
+    snapshot_focus_anchor(&store, &mut anchor, Some(a_btn2), FocusModality::Keyboard, &mut scratch);
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(modal_b).options(OverlayFlags::OPEN);
+        tx.commit_into(&mut changes);
+    }
+    let r = resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(a_btn2), None, &mut scratch);
+    assert!(matches!(r, FocusRecoveryResult::Moved { next, .. } if next == b_btn1));
+
+    // Subcase (a): focus is already validly on `a_btn2` inside Modal A while Modal B is topmost,
+    // and Modal B closes downward to Modal A with `current_focused == None` (e.g. DOM reorder blur).
+    // Block 1 must unwind Modal B and flow to Block 3 (keeping `a_btn2`), NEVER falling into
+    // Block 2 and hijacking focus to `pick_modal_initial_focus` (`a_btn1`).
+    snapshot_focus_anchor(&store, &mut anchor, Some(a_btn2), FocusModality::Keyboard, &mut scratch);
+    assert_eq!(anchor.active_modal, Some(modal_b));
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(modal_b).options(OverlayFlags::EMPTY);
+        tx.commit_into(&mut changes);
+    }
+    let (allocs_a, r_a) = count_thread_allocs(|| {
+        resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, None, None, &mut scratch)
+    });
+    assert_eq!(allocs_a, 0);
+    assert_eq!(r_a, FocusRecoveryResult::Unchanged);
+    assert_eq!(anchor.focused, Some(a_btn2));
+    assert_eq!(anchor.active_modal, Some(modal_a));
+
+    // Subcase (b): Modal B closes downward to Modal A while `a_btn2` simultaneously undergoes
+    // roving-tabindex `0 -> -1` demotion (promoting `a_btn3` to `0`). Must reach Block 3 and
+    // move focus to `a_btn3` (both when `current_focused == Some(a_btn2)` and `None`).
+    for current in [Some(a_btn2), None] {
+        {
+            let mut tx = store.tx();
+            tx.edit::<Interaction>(a_btn2).tab_index(Some(0));
+            tx.edit::<Interaction>(a_btn3).tab_index(Some(-1));
+            tx.edit::<Overlay>(modal_b).options(OverlayFlags::OPEN);
+            tx.commit_into(&mut changes);
+        }
+        let r = resolve_focus_recovery(
+            &store,
+            &mut anchor,
+            FocusModality::Keyboard,
+            Some(a_btn2),
+            None,
+            &mut scratch,
+        );
+        assert!(matches!(r, FocusRecoveryResult::Moved { next, .. } if next == b_btn1));
+        snapshot_focus_anchor(&store, &mut anchor, Some(a_btn2), FocusModality::Keyboard, &mut scratch);
+        {
+            let mut tx = store.tx();
+            tx.edit::<Overlay>(modal_b).options(OverlayFlags::EMPTY);
+            tx.edit::<Interaction>(a_btn2).tab_index(Some(-1));
+            tx.edit::<Interaction>(a_btn3).tab_index(Some(0));
+            tx.commit_into(&mut changes);
+        }
+        let (allocs_b, r_b) = count_thread_allocs(|| {
+            resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, current, None, &mut scratch)
+        });
+        assert_eq!(allocs_b, 0);
+        assert_eq!(
+            r_b,
+            FocusRecoveryResult::Moved {
+                previous: Some(a_btn2),
+                next: a_btn3,
+                modality: FocusModality::Programmatic,
+                focus_visible: true,
+            }
+        );
+        assert_eq!(anchor.active_modal, Some(modal_a));
+    }
+}
