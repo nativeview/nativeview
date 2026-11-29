@@ -115,6 +115,7 @@ NodeView node_view(const NodeData &n, const nve::canvas::CanvasData *canvas) {
       v.scrollbars = n.scroll.scrollbars;
       v.overscroll_behavior_x = n.scroll.overscroll_behavior_x;
       v.overscroll_behavior_y = n.scroll.overscroll_behavior_y;
+      v.scroll_requested_seq = n.scroll.requested_seq;
       v.scroll_bounce = n.scroll.bounce;
       a.role = A11yRole::ScrollArea;
       break;

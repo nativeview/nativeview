@@ -456,10 +456,14 @@ void NveWinHostWindow::sync_surface_size() {
 void NveWinHostWindow::on_wheel(WPARAM wparam, LPARAM lparam, bool horizontal) {
   POINT pt{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};  // screen coordinates
   ::ScreenToClient(hwnd_, &pt);
+  const bool shift_horizontal = !horizontal && ((GET_KEYSTATE_WPARAM(wparam) & MK_SHIFT) != 0);
   const float notches = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam)) / static_cast<float>(WHEEL_DELTA);
-  const float step = notches * static_cast<float>(wheel_units(horizontal)) * kWheelLineDips;
-  // Wheel up (positive) scrolls content down (offset decreases); tilt right (positive) scrolls right.
-  (void)host_->wheel_at(dip(pt.x), dip(pt.y), horizontal ? step : 0.0f, horizontal ? 0.0f : -step);
+  const float step = notches * static_cast<float>(wheel_units(horizontal || shift_horizontal)) * kWheelLineDips;
+  // Vertical wheel down (negative) scrolls down (+dy) or right (+dx) when Shift is held;
+  // horizontal tilt right (positive WM_MOUSEHWHEEL) scrolls right (+dx).
+  const float dx = horizontal ? step : (shift_horizontal ? -step : 0.0f);
+  const float dy = (horizontal || shift_horizontal) ? 0.0f : -step;
+  (void)host_->wheel_at(dip(pt.x), dip(pt.y), dx, dy);
 }
 
 void NveWinHostWindow::sync_native_focus(uint32_t focused_node) {

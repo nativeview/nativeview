@@ -244,6 +244,21 @@ void test_wheel_and_programmatic_scroll() {
   NVE_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 0.0, 0.01));
   q.wheel(QPointF(100, 30), QPoint(0, -30));  // inner at bottom + Contain: must NOT chain to outer
   NVE_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 0.0, 0.01));
+
+  // Shift+Wheel on horizontal scroller: discrete angleDelta swaps vertical -> horizontal, while
+  // touchpad pixelDelta + Shift must NOT swap vertical frames into horizontal motion.
+  w.set(kInner, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_AXES, NVE_SCROLL_AXES_HORIZONTAL);
+  size_node(w, kInnerContent, 500.0f, 50.0f);
+  w.set_f32(kInner, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_X, 0.0f);
+  w.set(kInner, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 5u);
+  flush(item.host());
+  NVE_CHECK(approx(item.scrollOffsetForNode(kInner).x(), 0.0, 0.01));
+  q.wheel(QPointF(100, 30), QPoint(0, -40), QPoint(0, -120), Qt::ShiftModifier);  // pixelDelta present -> no swap (chains vertically to outer)
+  NVE_CHECK(approx(item.scrollOffsetForNode(kInner).x(), 0.0, 0.01));
+  NVE_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 40.0, 0.5));
+  q.wheel(QPointF(100, 10), QPoint(0, 0), QPoint(0, -120), Qt::ShiftModifier);  // discrete wheel inside kInner -> swaps to +48px X
+  NVE_CHECK(approx(item.scrollOffsetForNode(kInner).x(), 48.0, 0.5));
+  NVE_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 40.0, 0.5));
 }
 
 void test_text_inputs_keys_ime_and_focus() {

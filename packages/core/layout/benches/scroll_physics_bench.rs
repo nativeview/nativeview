@@ -66,18 +66,40 @@ mod native {
     }
 
     pub fn bench_scroll_physics(c: &mut Criterion) {
-        // 1. Nested 3-container scroll chain walk.
-        let (store3, mut scene3, [_, _, inner]) = build_nested_3();
-        let mut tick = 0u64;
+        // 1. Nested 3-container scroll chain walk (`inner` & `mid` pinned at top edge 0.0 so
+        // every iteration traverses all 3 containers and consumes residual `dy < 0` on `outer`).
+        let (store3, mut scene3, [outer, mid, inner]) = build_nested_3();
+        let _ = scene3.set_scroll_offset_clamped(&store3, outer, 0.0, 400.0);
+        let probe = scene3.apply_scroll_chain(
+            &store3,
+            inner,
+            0.0,
+            -24.0,
+            ScrollInputKind::SmoothPixels {
+                phase: ScrollTouchPhase::Moved,
+                timestamp_ms: 8,
+            },
+        );
+        assert!(probe.consumed_y, "probe must chain through inner & mid into outer");
+        assert_eq!(scene3.scroll_offset(inner).1, 0.0);
+        assert_eq!(scene3.scroll_offset(mid).1, 0.0);
+        assert!(
+            (scene3.scroll_offset(outer).1 - 376.0).abs() < 0.5,
+            "expected outer to absorb -24px chain, got {}",
+            scene3.scroll_offset(outer).1
+        );
+        let mut tick = 1u64;
         c.bench_function("scroll_chain_nested_3", |b| {
             b.iter(|| {
+                if scene3.scroll_offset(outer).1 < 20.0 {
+                    let _ = scene3.set_scroll_offset_clamped(&store3, outer, 0.0, 480.0);
+                }
                 tick = tick.wrapping_add(1);
-                let dy = if (tick & 1) == 0 { 24.0 } else { -24.0 };
                 black_box(scene3.apply_scroll_chain(
                     &store3,
                     inner,
                     0.0,
-                    black_box(dy),
+                    black_box(-1.0),
                     ScrollInputKind::SmoothPixels {
                         phase: ScrollTouchPhase::Moved,
                         timestamp_ms: tick * 8,

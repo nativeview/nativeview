@@ -27,11 +27,13 @@ impl ScrollTimestampMs {
     }
 }
 
+/// Upper bound on concurrently active/stretched scroll containers tracked in [`ScrollPhysicsPool`].
+pub const MAX_ACTIVE_SCROLL_ENTRIES: usize = 16;
+
 /// Active scroll physics record for one animated/stretched `Scroll` container (`Copy`, 0 heap).
 #[derive(Debug, Clone, Copy)]
 pub struct ActiveScrollEntry {
     pub node: NodeId,
-    pub last_input_ms: ScrollTimestampMs,
     pub x: ActiveScrollAxis,
     pub y: ActiveScrollAxis,
 }
@@ -42,19 +44,21 @@ impl ActiveScrollEntry {
         let x = ActiveScrollAxis {
             pos: x_pos,
             target: x_pos,
+            last_input_ms: now_ms,
             ..Default::default()
         };
         let y = ActiveScrollAxis {
             pos: y_pos,
             target: y_pos,
+            last_input_ms: now_ms,
             ..Default::default()
         };
-        Self {
-            node,
-            last_input_ms: now_ms,
-            x,
-            y,
-        }
+        Self { node, x, y }
+    }
+
+    #[inline]
+    pub(crate) fn last_activity_ms(&self) -> ScrollTimestampMs {
+        self.x.last_input_ms.max(self.y.last_input_ms)
     }
 
     #[inline]
@@ -199,8 +203,22 @@ impl ScrollPhysicsPool {
         if let Some(idx) = self.entry_idx(id) {
             return idx;
         }
+        if self.entries.len() >= MAX_ACTIVE_SCROLL_ENTRIES {
+            let mut evict_idx = 0usize;
+            for (i, e) in self.entries.iter().enumerate().skip(1) {
+                let best = &self.entries[evict_idx];
+                let prefer = (!e.is_animating() && best.is_animating())
+                    || (e.is_animating() == best.is_animating()
+                        && e.last_activity_ms() < best.last_activity_ms());
+                if prefer {
+                    evict_idx = i;
+                }
+            }
+            self.entries.swap_remove(evict_idx);
+        }
         let idx = self.entries.len();
-        self.entries.push(ActiveScrollEntry::new(id, x_pos, y_pos, now_ms));
+        self.entries
+            .push(ActiveScrollEntry::new(id, x_pos, y_pos, now_ms));
         idx
     }
 

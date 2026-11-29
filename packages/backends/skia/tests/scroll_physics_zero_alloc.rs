@@ -195,4 +195,22 @@ fn skia_scroll_physics_and_compositor_update_are_zero_alloc_steady_state() {
         "steady-state SkiaBackend scroll physics + CompositorScene::update_scroll must perform 0 heap allocs, saw {allocs}"
     );
     assert!(!backend.needs_next_frame());
+
+    // Regression guard (P1 #4): cached fast-path `set_scroll_offset` on a rubber-banded container
+    // cancels active physics and clears `ScrollPropertyNode` overscroll immediately.
+    let _ = backend.set_scroll_offset(&store, scroller, 0.0, 0.0);
+    let _ = backend.apply_scroll_chain(
+        &store,
+        scroller,
+        0.0,
+        -60.0,
+        ScrollInputKind::SmoothPixels {
+            phase: ScrollTouchPhase::Started,
+            timestamp_ms: 500,
+        },
+    );
+    assert!(backend.scroll_overscroll(scroller).1 < -5.0);
+    let _ = backend.set_scroll_offset(&store, scroller, 0.0, 0.0);
+    assert_eq!(backend.scroll_overscroll(scroller).1, 0.0);
+    assert!(!backend.has_active_scroll_physics());
 }

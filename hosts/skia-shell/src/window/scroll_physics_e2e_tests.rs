@@ -28,6 +28,7 @@ struct PhysicsSceneApp {
     prepend_requested: bool,
     prepended: bool,
     inner_ob: OverscrollBehavior,
+    horiz_listens: bool,
     frame_buf: Vec<u8>,
 }
 
@@ -55,6 +56,7 @@ impl PhysicsSceneApp {
             prepend_requested: false,
             prepended: false,
             inner_ob,
+            horiz_listens: true,
             frame_buf: Vec::new(),
         }
     }
@@ -129,9 +131,11 @@ impl DesktopApp for PhysicsSceneApp {
                 .height(Length::points(80.0))
                 .flex_shrink(0.0)
                 .flex_direction(FlexDirection::Row);
-            tx.edit::<Scroll>(Self::HORIZ)
-                .axes(ScrollAxes::Horizontal)
-                .listeners(EventSet::one(ScrollEvent::Scroll));
+            let mut h_sc = tx.edit::<Scroll>(Self::HORIZ).axes(ScrollAxes::Horizontal);
+            if self.horiz_listens {
+                h_sc = h_sc.listeners(EventSet::one(ScrollEvent::Scroll));
+            }
+            let _ = h_sc;
             for (id, col) in [
                 (Self::HORIZ_A, Rgba::rgb(168, 85, 247)),
                 (Self::HORIZ_B, Rgba::rgb(236, 72, 153)),
@@ -345,4 +349,74 @@ fn skia_desktop_session_auto_chains_to_outer_while_contain_blocks() {
     assert!(session.handle_scroll_logical(50.0, 50.0, 0.0, 260.0).unwrap());
     assert!((session.backend().scroll_offset(PhysicsSceneApp::INNER).1 - 200.0).abs() < 0.5);
     assert!((session.backend().scroll_offset(PhysicsSceneApp::OUTER).1 - 60.0).abs() < 0.5);
+}
+
+#[test]
+fn skia_pixel_delta_with_shift_does_not_swap_and_non_listening_scroller_emits_zero_scroll_events() {
+    let vp = Viewport {
+        width: 240.0,
+        height: 260.0,
+        scale_factor: 1.0,
+    };
+    let mut app = PhysicsSceneApp::new(OverscrollBehavior::Contain);
+    app.horiz_listens = false;
+    let mut session = DesktopSession::new(
+        app,
+        SurfaceId::ROOT,
+        vp,
+        ColorRgba::BLACK,
+        false,
+    );
+    session.render_and_rasterize().unwrap();
+
+    // 1. PixelDelta (trackpad) with Shift held over the horizontal scroller must NOT swap dy -> dx!
+    let _ = session
+        .handle_wheel_logical(
+            50.0,
+            210.0,
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -80.0)),
+            TouchPhase::Moved,
+            ModifiersState::SHIFT,
+        )
+        .unwrap();
+    assert_eq!(
+        session.backend().scroll_offset(PhysicsSceneApp::HORIZ).0,
+        0.0,
+        "PixelDelta + Shift must NOT swap vertical trackpad delta into horizontal scroll"
+    );
+
+    // 2. Non-listening scroll container (`HORIZ` has no ScrollEvent::Scroll listener) moves visually
+    //    under both immediate scroll_input (`Instant`) and smooth `LineDelta + Shift` without
+    //    dispatching any ScrollEvent::Scroll to the app!
+    session.app.scroll_events.clear();
+    assert!(session.handle_scroll_logical(50.0, 210.0, 30.0, 0.0).unwrap());
+    assert!((session.backend().scroll_offset(PhysicsSceneApp::HORIZ).0 - 30.0).abs() < 0.5);
+    assert!(
+        session.app.scroll_events.is_empty(),
+        "non-listening scroll container must emit 0 ScrollEvent::Scroll on direct input, saw {:?}",
+        session.app.scroll_events
+    );
+    let _ = session
+        .handle_wheel_logical(
+            50.0,
+            210.0,
+            MouseScrollDelta::LineDelta(0.0, -2.0),
+            TouchPhase::Moved,
+            ModifiersState::SHIFT,
+        )
+        .unwrap();
+    for _ in 0..120 {
+        if !session.tick_animations_dt(1.0 / 120.0) {
+            break;
+        }
+    }
+    assert!(
+        session.backend().scroll_offset(PhysicsSceneApp::HORIZ).0 > 80.0,
+        "LineDelta + Shift must scroll horizontal container"
+    );
+    assert!(
+        session.app.scroll_events.is_empty(),
+        "non-listening scroll container must emit 0 ScrollEvent::Scroll app events, saw {:?}",
+        session.app.scroll_events
+    );
 }

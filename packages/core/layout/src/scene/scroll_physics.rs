@@ -7,6 +7,8 @@
 
 use nve_tables::tables::OverscrollBehavior;
 
+use super::scroll_physics_pool::ScrollTimestampMs;
+
 const RUBBER_BAND_C: f32 = 0.55;
 const MIN_RUBBER_VIEWPORT: f32 = 200.0;
 const MAX_VELOCITY_PX_S: f32 = 6000.0;
@@ -196,6 +198,7 @@ pub struct ActiveScrollAxis {
     pub elapsed_s: f32,
     pub max: f32,
     pub viewport: f32,
+    pub last_input_ms: ScrollTimestampMs,
     pub bounce_enabled: bool,
     pub overscroll_behavior: OverscrollBehavior,
 }
@@ -245,34 +248,68 @@ impl ActiveScrollAxis {
     }
 
     /// Unwinds active overscroll before consuming clamped motion; returns `(changed, leftover)`.
-    pub(crate) fn unwind_overscroll(&mut self, rem: f32) -> (bool, f32) {
+    /// Resets closed-form spring state so active `RubberBand` never teleports back on the next tick.
+    pub(crate) fn unwind_overscroll(
+        &mut self,
+        rem: f32,
+        is_phased_drag: bool,
+        dt_ms: u64,
+    ) -> (bool, f32) {
         if self.overscroll.abs() <= 1e-4 || rem.abs() <= 1e-5 {
             return (false, rem);
         }
-        let raw = rubber_band_inverse(self.overscroll, self.viewport);
+        let prev = self.overscroll;
+        let raw = rubber_band_inverse(prev, self.viewport);
         let raw_next = raw + rem;
-        if (self.overscroll < 0.0 && raw_next >= 0.0) || (self.overscroll > 0.0 && raw_next <= 0.0)
-        {
+        if (prev < 0.0 && raw_next >= 0.0) || (prev > 0.0 && raw_next <= 0.0) {
             self.overscroll = 0.0;
+            self.start_pos = 0.0;
+            self.start_vel = 0.0;
+            self.elapsed_s = 0.0;
+            if is_phased_drag {
+                self.phase = AxisPhase::Dragging;
+                self.record_drag_velocity(-prev, dt_ms);
+            } else {
+                self.phase = AxisPhase::Idle;
+                self.vel = 0.0;
+            }
             (true, raw_next)
         } else {
             let next_vis = rubber_band_forward(raw_next, self.viewport);
-            let changed = (next_vis - self.overscroll).abs() > 1e-4;
+            let vis_delta = next_vis - prev;
+            let changed = vis_delta.abs() > 1e-4;
             self.overscroll = next_vis;
+            self.start_pos = next_vis;
+            self.start_vel = 0.0;
+            self.elapsed_s = 0.0;
+            if is_phased_drag {
+                self.phase = AxisPhase::Dragging;
+                self.record_drag_velocity(vis_delta, dt_ms);
+            } else if self.phase == AxisPhase::RubberBand {
+                self.vel = 0.0;
+            }
             (changed, 0.0)
         }
     }
 
-    /// Feeds unconsumed residual `rem` into local rubber-band stretch when permitted.
-    pub(crate) fn apply_rubber_band_drag(&mut self, rem: f32) -> bool {
+    /// Feeds unconsumed residual `rem` into local rubber-band stretch when permitted,
+    /// updating drag velocity from the damped visual displacement so pre-boundary velocity
+    /// never launches the viewport outward on release.
+    pub(crate) fn apply_rubber_band_drag(&mut self, rem: f32, dt_ms: u64) -> bool {
         if !self.bounce_enabled || rem.abs() <= 1e-5 {
             return false;
         }
-        let raw = rubber_band_inverse(self.overscroll, self.viewport);
+        let prev = self.overscroll;
+        let raw = rubber_band_inverse(prev, self.viewport);
         let next_vis = rubber_band_forward(raw + rem, self.viewport);
-        let changed = (next_vis - self.overscroll).abs() > 1e-4;
+        let vis_delta = next_vis - prev;
+        let changed = vis_delta.abs() > 1e-4;
         self.overscroll = next_vis;
+        self.start_pos = next_vis;
+        self.start_vel = 0.0;
+        self.elapsed_s = 0.0;
         self.phase = AxisPhase::Dragging;
+        self.record_drag_velocity(vis_delta, dt_ms);
         changed
     }
 
@@ -314,9 +351,12 @@ impl ActiveScrollAxis {
             self.vel = 0.0;
         }
         if self.overscroll.abs() > 1e-4 {
-            // Never allow initial velocity pointing back toward 0 to overshoot across zero.
+            // Manual drag release must never launch further outward past the lifted stretch,
+            // nor allow inward velocity to overshoot across zero.
             let mut v0 = if cancelled { 0.0 } else { self.vel };
-            if self.overscroll * v0 < 0.0 {
+            if self.overscroll * v0 > 0.0 {
+                v0 = 0.0;
+            } else if self.overscroll * v0 < 0.0 {
                 let cap = omega * self.overscroll.abs();
                 v0 = v0.clamp(-cap, cap);
             }

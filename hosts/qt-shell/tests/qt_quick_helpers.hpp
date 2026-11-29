@@ -61,8 +61,9 @@ struct QuickHarness {
     release(p);
   }
   void move(QPointF p) { mouse(QEvent::MouseMove, p, Qt::NoButton, Qt::NoButton); }
-  void wheel(QPointF p, QPoint pixel_delta, QPoint angle_delta = {}) {
-    QWheelEvent ev(p, window.mapToGlobal(p), pixel_delta, angle_delta, Qt::NoButton, Qt::NoModifier,
+  void wheel(QPointF p, QPoint pixel_delta, QPoint angle_delta = {},
+             Qt::KeyboardModifiers mods = Qt::NoModifier) {
+    QWheelEvent ev(p, window.mapToGlobal(p), pixel_delta, angle_delta, Qt::NoButton, mods,
                    Qt::NoScrollPhase, false);
     QCoreApplication::sendEvent(&window, &ev);
   }

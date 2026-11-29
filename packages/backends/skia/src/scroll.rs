@@ -43,9 +43,12 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 let max_y = if allow_y { (ch - vh).max(0.0) } else { 0.0 };
                 let cx = if x.is_finite() { x.clamp(0.0, max_x) } else { 0.0 };
                 let cy = if y.is_finite() { y.clamp(0.0, max_y) } else { 0.0 };
+                let had_overscroll = self.layout_tree.scene_mut().cancel_scroll_physics(node_id);
                 let prev = self.layout_tree.scene().scroll_offset(node_id);
                 self.layout_tree.scene_mut().set_scroll_offset_raw(node_id, cx, cy);
-                let diff = (prev.0 - cx).abs() > 1e-4 || (prev.1 - cy).abs() > 1e-4;
+                let diff = had_overscroll
+                    || (prev.0 - cx).abs() > 1e-4
+                    || (prev.1 - cy).abs() > 1e-4;
                 (cx, cy, diff)
             } else {
                 self.layout_tree

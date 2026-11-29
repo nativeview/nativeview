@@ -1,8 +1,9 @@
 //! Wheel, trackpad, `Shift+Wheel`, nested chaining, and `overscroll-behavior` input routing for
 //! [`DesktopSession`] and [`DesktopWindowHost`].
 
-use nve_abi::{EventBatchBuf, NodeId, TimestampUs};
+use nve_abi::{EventBatchBuf, NodeId, ScrollEvent, TimestampUs};
 use nve_layout::{normalize_shift_wheel, ScrollInputKind, ScrollTouchPhase};
+use nve_tables::tables::Scroll;
 use winit::event::{MouseScrollDelta, TouchPhase};
 use winit::keyboard::ModifiersState;
 use winit::window::WindowId;
@@ -38,12 +39,14 @@ impl<A: DesktopApp> DesktopSession<A> {
             .backend()
             .scroll_physics_profile()
             .px_per_line();
-        let (raw_dx, raw_dy, kind) = match delta {
-            MouseScrollDelta::LineDelta(lx, ly) => (
-                -lx * px_per_line,
-                -ly * px_per_line,
-                ScrollInputKind::DiscreteLines,
-            ),
+        let (dx, dy, kind) = match delta {
+            MouseScrollDelta::LineDelta(lx, ly) => {
+                let (dx, dy) =
+                    normalize_shift_wheel(-lx * px_per_line, -ly * px_per_line, modifiers.shift_key());
+                (dx, dy, ScrollInputKind::DiscreteLines)
+            }
+            // Never swap `PixelDelta` trackpad frames under `Shift` — trackpads already carry 2D
+            // axes and swapping `dx == 0` frames causes erratic axis jumping.
             MouseScrollDelta::PixelDelta(pos) => (
                 -(pos.x as f32) / scale,
                 -(pos.y as f32) / scale,
@@ -53,7 +56,6 @@ impl<A: DesktopApp> DesktopSession<A> {
                 },
             ),
         };
-        let (dx, dy) = normalize_shift_wheel(raw_dx, raw_dy, modifiers.shift_key());
         self.handle_scroll_input_logical(x, y, dx, dy, kind)
     }
 
@@ -87,26 +89,33 @@ impl<A: DesktopApp> DesktopSession<A> {
             },
         };
 
-        let (outcome, clamped_nodes) = {
+        let (outcome, listener_events) = {
             let (store, backend) = self.replica.store_and_backend_mut();
             let outcome = backend.apply_scroll_chain(store, target, delta_x, delta_y, kind);
-            let mut changed = Vec::new();
+            let mut events = Vec::new();
             for &id in backend.last_scroll_chain_clamped_changed() {
-                let (nx, ny) = backend.scroll_offset(id);
-                let (cw, ch) = backend
-                    .scroll_content_size(store, id)
-                    .unwrap_or((self.viewport.width, self.viewport.height));
-                changed.push((id, nx, ny, cw, ch));
+                if !self.a11y_dirty_nodes.contains(&id) {
+                    self.a11y_dirty_nodes.push(id);
+                }
+                if store
+                    .try_row::<Scroll>(id)
+                    .is_some_and(|s| s.listeners().contains(ScrollEvent::Scroll))
+                {
+                    let (nx, ny) = backend.scroll_offset(id);
+                    let (cw, ch) = backend
+                        .scroll_content_size(store, id)
+                        .unwrap_or((self.viewport.width, self.viewport.height));
+                    events.push((id, nx, ny, cw, ch));
+                }
             }
-            (outcome, changed)
+            (outcome, events)
         };
 
         let mut handled = false;
-        if !clamped_nodes.is_empty() {
-            let mut batch = EventBatchBuf::with_capacity(clamped_nodes.len(), 0);
+        if !listener_events.is_empty() {
+            let mut batch = EventBatchBuf::with_capacity(listener_events.len(), 0);
             let ts = TimestampUs(now_us());
-            for &(id, nx, ny, cw, ch) in &clamped_nodes {
-                self.mark_a11y_dirty(id);
+            for &(id, nx, ny, cw, ch) in &listener_events {
                 batch.push_scroll(self.surface_id, id, ts, nx, ny, cw, ch);
             }
             handled = self.app.dispatch_events(batch.as_validated());

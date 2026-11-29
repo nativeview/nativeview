@@ -347,12 +347,50 @@ int main() {
     CHECK(near(macScroll.documentView.frame.size.height, 400.0));
     CHECK(macScroll.verticalScrollElasticity == NSScrollElasticityNone);
     CHECK(near(macScroll.contentView.bounds.origin.y, 75.0));
-    // A clean image node whose resource bytes were rewritten re-decodes; nothing else updates.
+    // Non-seek scene re-render must NOT snap active out-of-bounds rubber-band back to clamped bounds,
+    // whereas an explicit `requested_scroll_seq` jump overrides immediately (P1 #6).
     NSImage *before4 = ((NveAppleImageView *)image).image;
     CHECK(near(before4.size.width, 4.0));
+    [macScroll.contentView scrollToPoint:NSMakePoint(0.0, -24.0)];
+    CHECK(near(macScroll.contentView.bounds.origin.y, -24.0));
     CHECK([scene.nveHost submitNve2Frame:rewritten_image_scene()]);
+    CHECK(near(macScroll.contentView.bounds.origin.y, -24.0));
     CHECK([scene nativeViewForNodeId:3u] == image && near(((NveAppleImageView *)image).image.size.width, 8.0));
     CHECK(scene.nveLastReconciledDirtyCount == 1u && scene.nveLastReconciledRemovedCount == 0u);
+    [scene nveUpdateScrollView:macScroll contentOffset:CGPointMake(0.0, 60.0) explicitSeek:NO];
+    CHECK(near(macScroll.contentView.bounds.origin.y, -24.0));  // out-of-bounds rubber-band preserved
+    [scene nveUpdateScrollView:macScroll contentOffset:CGPointMake(0.0, 60.0) explicitSeek:YES];
+    CHECK(near(macScroll.contentView.bounds.origin.y, 60.0));   // explicit seek applies immediately
+    // Verify nested `overscroll-behavior: contain` swallows boundary wheel events on `NveMacScrollView`.
+    {
+      NSScrollView *outerSv = [[NSScrollView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 200.0, 200.0)];
+      NSView *outerDoc = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 200.0, 800.0)];
+      outerSv.documentView = outerDoc;
+      [outerSv.contentView scrollToPoint:NSMakePoint(0.0, 100.0)];
+      NSView *innerSv = [scene nveCreateNativeViewForNode:nve::apple::NodeView{
+          .node_id = 99u,
+          .kind = nve::apple::NodeKind::Scroll,
+          .scroll_axes = NVE_SCROLL_AXES_VERTICAL,
+          .overscroll_behavior_y = NVE_OVERSCROLL_BEHAVIOR_CONTAIN,
+      }];
+      innerSv.frame = NSMakeRect(0.0, 0.0, 200.0, 120.0);
+      [scene nveUpdateNativeView:innerSv
+                         forNode:nve::apple::NodeView{
+                             .node_id = 99u,
+                             .kind = nve::apple::NodeKind::Scroll,
+                             .scroll_axes = NVE_SCROLL_AXES_VERTICAL,
+                             .overscroll_behavior_y = NVE_OVERSCROLL_BEHAVIOR_CONTAIN,
+                         }
+                           image:nil];
+      [scene nveUpdateScrollView:innerSv contentSize:CGSizeMake(200.0, 400.0)];
+      [outerDoc addSubview:innerSv];
+      CGEventRef cgWheel = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitPixel, 1, 40);
+      NSEvent *wheelUp = [NSEvent eventWithCGEvent:cgWheel];
+      CFRelease(cgWheel);
+      [innerSv scrollWheel:wheelUp];
+      CHECK(near(outerSv.contentView.bounds.origin.y, 100.0));  // Contain blocked wheel-up leak to outer
+      [scene nveWillDestroyNativeView:innerSv forNodeId:99u];
+    }
 
     // 7'. Inline images decode once per resource, re-decode on tag-1 rewrite, and clear their
     //     cache in `clearNativeNodeViews`; a still-live detached child leaves its parent; scroll

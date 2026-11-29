@@ -486,10 +486,13 @@ void NveQtQuickItem::hoverLeaveEvent(QHoverEvent* event) { impl_->hover(event->p
 
 void NveQtQuickItem::wheelEvent(QWheelEvent* event) {
   // Pixel deltas from touchpads; one wheel notch (120) scrolls 48 px.
-  QPointF delta = !event->pixelDelta().isNull() ? QPointF(event->pixelDelta())
-                                                : QPointF(event->angleDelta()) * (48.0 / 120.0);
-  // Cross-platform Shift+Wheel normalization (zero macOS double-swap: only swap when dx == 0).
-  if ((event->modifiers() & Qt::ShiftModifier) && std::abs(delta.x()) < 1e-4 && std::abs(delta.y()) >= 1e-4) {
+  const bool is_pixel = !event->pixelDelta().isNull();
+  QPointF delta = is_pixel ? QPointF(event->pixelDelta())
+                           : QPointF(event->angleDelta()) * (48.0 / 120.0);
+  // Cross-platform Shift+Wheel normalization strictly for discrete mouse wheels (never touchpads;
+  // zero macOS double-swap since dx != 0 skips).
+  if (!is_pixel && (event->modifiers() & Qt::ShiftModifier) &&
+      std::abs(delta.x()) < 1e-4 && std::abs(delta.y()) >= 1e-4) {
     delta = QPointF(delta.y(), 0.0);
   }
   event->setAccepted(impl_->wheel(event->position(), delta));

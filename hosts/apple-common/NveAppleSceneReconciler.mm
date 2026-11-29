@@ -51,6 +51,12 @@ struct AppleView {
   std::shared_ptr<TablePlugin> plugin;
   /// Queued for one content-size pass in `finish_sync` (scroll views only).
   bool scroll_queued = false;
+  /// Last runtime scroll offset pushed to this view and `requested_scroll_seq` gating state.
+  bool has_applied_scroll = false;
+  float last_applied_scroll_x = 0.0f;
+  float last_applied_scroll_y = 0.0f;
+  uint32_t last_requested_scroll_seq = 0u;
+  bool scroll_seek_pending = false;
 };
 
 /// `RetainedTree` adapter over the UIKit / AppKit view adapter: frames are parent-relative
@@ -89,6 +95,7 @@ struct NveAppleAdapter {
   NSMutableSet<NvePlatformView *> *restack = [NSMutableSet set];
   std::vector<uint32_t> scroll_queue;
   std::vector<uint32_t> scrolled_nodes;
+  std::vector<uint32_t> pending_scroll_seeks;
   /// Scratch: the realized children `set_children` keeps.
   std::unordered_set<const void *> keep;
 
@@ -149,23 +156,38 @@ struct NveAppleAdapter {
 
     const nve::host::SceneReader *active_scene = scene;
     if (active_scene != nullptr &&
-        [views respondsToSelector:@selector(nveUpdateScrollView:contentOffset:)]) {
+        [views respondsToSelector:@selector(nveUpdateScrollView:contentOffset:explicitSeek:)]) {
+      std::unordered_set<uint32_t> visited;
       std::vector<uint32_t> next_scrolled;
-      for (const uint32_t prev_id : scrolled_nodes) {
-        const NveScrollOffset off = active_scene->scroll_offset(prev_id);
-        if (off.x == 0.0f && off.y == 0.0f) {
-          if (AppleView *h = tree->find(prev_id); h != nullptr && h->kind == NodeKind::Scroll) {
-            [views nveUpdateScrollView:h->view contentOffset:CGPointZero];
-          }
+      auto sync_scroll_offset = [&](uint32_t nid) {
+        if (!visited.insert(nid).second) return;
+        AppleView *h = tree->find(nid);
+        if (h == nullptr || h->kind != NodeKind::Scroll) return;
+        const NveScrollOffset off = active_scene->scroll_offset(nid);
+        if (off.x != 0.0f || off.y != 0.0f) next_scrolled.push_back(nid);
+        const bool explicit_seek = h->scroll_seek_pending;
+        h->scroll_seek_pending = false;
+        const bool offset_changed = !h->has_applied_scroll ||
+                                    std::abs(off.x - h->last_applied_scroll_x) > 0.5f ||
+                                    std::abs(off.y - h->last_applied_scroll_y) > 0.5f;
+        if (explicit_seek || offset_changed) {
+          h->has_applied_scroll = true;
+          h->last_applied_scroll_x = off.x;
+          h->last_applied_scroll_y = off.y;
+          [views nveUpdateScrollView:h->view
+                       contentOffset:CGPointMake(off.x, off.y)
+                        explicitSeek:(explicit_seek ? YES : NO)];
         }
-      }
+      };
+      for (const uint32_t nid : pending_scroll_seeks) sync_scroll_offset(nid);
+      pending_scroll_seeks.clear();
+      for (const uint32_t prev_id : scrolled_nodes) sync_scroll_offset(prev_id);
       for (const NveScrollOffset &off : active_scene->scroll_offsets()) {
-        if (AppleView *h = tree->find(off.node_id); h != nullptr && h->kind == NodeKind::Scroll) {
-          [views nveUpdateScrollView:h->view contentOffset:CGPointMake(off.x, off.y)];
-          if (off.x != 0.0f || off.y != 0.0f) next_scrolled.push_back(off.node_id);
-        }
+        sync_scroll_offset(off.node_id);
       }
       scrolled_nodes = std::move(next_scrolled);
+    } else {
+      pending_scroll_seeks.clear();
     }
     scene = nullptr;
     if (active_scene != nullptr && std::uncaught_exceptions() == 0 &&
@@ -271,6 +293,15 @@ struct NveAppleAdapter {
       h.image = image_for(v.image_resource);  // nil retries next update
     }
     h.image_resource = v.image_resource;
+    if (h.kind == NodeKind::Scroll) {
+      if (v.scroll_requested_seq == 0u) {
+        h.last_requested_scroll_seq = 0u;
+      } else if (v.scroll_requested_seq != h.last_requested_scroll_seq) {
+        h.last_requested_scroll_seq = v.scroll_requested_seq;
+        h.scroll_seek_pending = true;
+        pending_scroll_seeks.push_back(h.node_id);
+      }
+    }
     [views nveUpdateNativeView:h.view forNode:v image:h.image];
     if ([h.view isKindOfClass:[NveAppleCanvasView class]]) {
       NveAppleCanvasView *canvasView = (NveAppleCanvasView *)h.view;

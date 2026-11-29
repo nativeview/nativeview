@@ -37,7 +37,7 @@ pub use paragraph_measure::{
 pub use scene::{
     ActiveScrollAxis, ActiveScrollEntry, AxisPhase, CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY,
     CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx, ClipScrollNode, ItemCount, ItemPaintPhase,
-    LaidOutScene, OverlayState, ResolvedOverlay, SCOPE_HAS_BACKDROP_SCRIM, SCOPE_HAS_SCROLL,
+    LaidOutScene, MAX_ACTIVE_SCROLL_ENTRIES, OverlayState, ResolvedOverlay, SCOPE_HAS_BACKDROP_SCRIM, SCOPE_HAS_SCROLL,
     SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeIdx,
     ScopeKind, ScrollChainOutcome, ScrollInputKind, ScrollOffsets, ScrollPhysicsPool,
     ScrollPhysicsProfile, ScrollTimestampMs, ScrollTouchPhase, StackingBucket, StackingItem,

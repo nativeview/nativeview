@@ -12,22 +12,35 @@
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore};
 use nve_tables::tables::{
-    Layout, OverflowAnchor, Overlay, Position, Scroll, is_display_contents, is_node_display_none,
+    Layout, Overflow, OverflowAnchor, Overlay, Position, Scroll, Visual, is_display_contents,
+    is_node_display_none, is_subtree_display_none,
 };
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::LaidOutScene;
-use super::overlay_scene::is_overlay_closed;
+use super::overlay_scene::is_subtree_closed_overlay;
 use super::scroll::{ScrollOffsets, scroll_axes_allow};
 
-/// Pre-layout container-relative anchor snapshot (`Copy`, 16 B, stored in reusable `Vec`).
+const ANCHOR_AXIS_X: u8 = 1 << 0;
+const ANCHOR_AXIS_Y: u8 = 1 << 1;
+
+/// Pre-layout container-relative anchor snapshot (`Copy`, 20 B, stored in reusable `Vec`).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CapturedScrollAnchor {
     pub container: NodeId,
     pub anchor: NodeId,
     pub pre_rel_x: f32,
     pub pre_rel_y: f32,
+    pub scrolled_axes: u8,
+}
+
+#[inline]
+fn is_clip_box(store: &NodeStore, id: NodeId) -> bool {
+    store.has::<Scroll>(id)
+        || store.try_row::<Visual>(id).is_some_and(|v| {
+            v.overflow_x() != Overflow::Visible || v.overflow_y() != Overflow::Visible
+        })
 }
 
 #[inline]
@@ -113,10 +126,10 @@ fn find_first_visible_anchor<L: StoreLayoutEngine>(
         if (r.width <= 0.0 && r.height <= 0.0) || !vp.intersects(r) {
             continue;
         }
-        // CSS Scroll Anchoring Level 1 §2.2: descend through partially-visible in-flow wrapper
-        // boxes (e.g. `scrollview > column > items`) so we anchor on the first visible item.
+        // CSS Scroll Anchoring Level 1 §2.2: descend through partially-visible unclipped in-flow
+        // wrapper boxes (e.g. `scrollview > column > items`), stopping at scroll or clipping boxes.
         if !vp.fully_contains(r)
-            && !store.has::<Scroll>(cid)
+            && !is_clip_box(store, cid)
             && !store.children(cid).is_empty()
             && let Some(inner) = find_first_visible_anchor(scene, store, cid, vp, depth + 1)
         {
@@ -139,8 +152,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let mut captured = std::mem::take(&mut self.scroll.captured_anchors);
         for (container, (sx, sy)) in self.scroll.iter() {
             if !store.is_live(container)
-                || is_node_display_none(store, container)
-                || is_overlay_closed(store, container)
+                || is_subtree_display_none(store, container)
+                || is_subtree_closed_overlay(store, container)
             {
                 continue;
             }
@@ -171,11 +184,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if let Some((anchor, r)) =
                 find_first_visible_anchor(self, store, container, search_vp, 0)
             {
+                let scrolled_axes =
+                    (if scrolled_x { ANCHOR_AXIS_X } else { 0 })
+                        | (if scrolled_y { ANCHOR_AXIS_Y } else { 0 });
                 captured.push(CapturedScrollAnchor {
                     container,
                     anchor,
                     pre_rel_x: r.x - vp_rect.x,
                     pre_rel_y: r.y - vp_rect.y,
+                    scrolled_axes,
                 });
             }
         }
@@ -202,7 +219,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return (0.0, 0.0);
         };
         if !store.is_live(cap.anchor)
-            || is_node_display_none(store, cap.anchor)
+            || is_subtree_display_none(store, cap.anchor)
+            || is_subtree_closed_overlay(store, cap.anchor)
             || !is_descendant_of(store, cap.anchor, container)
         {
             return (0.0, 0.0);
@@ -212,13 +230,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         };
         let dx = (new_r.x - new_vp_rect.x) - cap.pre_rel_x;
         let dy = (new_r.y - new_vp_rect.y) - cap.pre_rel_y;
+        let active_x = allow_x && (cap.scrolled_axes & ANCHOR_AXIS_X) != 0;
+        let active_y = allow_y && (cap.scrolled_axes & ANCHOR_AXIS_Y) != 0;
         (
-            if allow_x && dx.is_finite() && dx.abs() > 0.5 {
+            if active_x && dx.is_finite() && dx.abs() > 0.5 {
                 dx
             } else {
                 0.0
             },
-            if allow_y && dy.is_finite() && dy.abs() > 0.5 {
+            if active_y && dy.is_finite() && dy.abs() > 0.5 {
                 dy
             } else {
                 0.0

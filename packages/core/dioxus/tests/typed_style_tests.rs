@@ -336,3 +336,92 @@ fn typed_style_and_rsx_attribute_write_and_clear_user_select() {
         );
     }
 }
+
+static VIEW_AND_SCROLL_TEMPLATE: Template = Template {
+    roots: &[
+        TemplateNode::Element {
+            tag: "view",
+            namespace: None,
+            attrs: &[],
+            children: &[],
+        },
+        TemplateNode::Element {
+            tag: "scrollview",
+            namespace: None,
+            attrs: &[],
+            children: &[],
+        },
+    ],
+    node_paths: &[],
+    attr_paths: &[],
+};
+
+#[test]
+fn scroll_behavior_attrs_preserve_non_scroll_views_and_derive_axes_from_overflow() {
+    use nve_tables::tables::{Overflow, OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes};
+
+    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    writer.with_transaction(|mtx| {
+        mtx.load_template(VIEW_AND_SCROLL_TEMPLATE, 0, ElementId(1)); // plain view
+        mtx.load_template(VIEW_AND_SCROLL_TEMPLATE, 0, ElementId(2)); // horizontal overflow view
+        mtx.load_template(VIEW_AND_SCROLL_TEMPLATE, 1, ElementId(3)); // scrollview
+        mtx.append_children(ElementId(0), 3);
+    });
+    let plain_view = writer.resolve_el(ElementId(1)).unwrap();
+    let horiz_view = writer.resolve_el(ElementId(2)).unwrap();
+    let scroll_el = writer.resolve_el(ElementId(3)).unwrap();
+
+    // 1. Plain `view` with TypedStyle or string `overflow-anchor` / `overscroll-behavior` must
+    //    NEVER gain a `Scroll` row (would turn it into a vertical ScrollView across hosts).
+    let plain_style = TypedStyle::new()
+        .overflow_anchor(OverflowAnchor::None)
+        .overscroll_behavior_y(OverscrollBehavior::Contain);
+    let horiz_style = TypedStyle::new()
+        .overflow_x(Overflow::Auto)
+        .overscroll_behavior_x(OverscrollBehavior::Contain);
+    let scroll_style = TypedStyle::new()
+        .overscroll_behavior_y(OverscrollBehavior::Contain)
+        .overflow_anchor(OverflowAnchor::None);
+    writer.with_transaction(|mtx| {
+        mtx.set_attribute(
+            NVE_TYPED_STYLE_ATTR,
+            None,
+            &AttributeValue::Any(Rc::new(plain_style)),
+            ElementId(1),
+        );
+        mtx.set_attribute(
+            "overflowAnchor",
+            None,
+            &AttributeValue::Text("none".into()),
+            ElementId(1),
+        );
+        mtx.set_attribute(
+            NVE_TYPED_STYLE_ATTR,
+            None,
+            &AttributeValue::Any(Rc::new(horiz_style)),
+            ElementId(2),
+        );
+        mtx.set_attribute(
+            NVE_TYPED_STYLE_ATTR,
+            None,
+            &AttributeValue::Any(Rc::new(scroll_style)),
+            ElementId(3),
+        );
+    });
+
+    assert!(
+        !writer.store().has::<Scroll>(plain_view),
+        "plain non-scrolling view must NOT have a Scroll table attached"
+    );
+    let h_row = writer
+        .store()
+        .try_row::<Scroll>(horiz_view)
+        .expect("overflow-x:auto view must derive Scroll row");
+    assert_eq!(h_row.axes(), ScrollAxes::Horizontal);
+    assert_eq!(h_row.overscroll_behavior_x(), OverscrollBehavior::Contain);
+
+    let s_row = writer.store().try_row::<Scroll>(scroll_el).unwrap();
+    assert_eq!(s_row.axes(), ScrollAxes::Vertical);
+    assert_eq!(s_row.overscroll_behavior_y(), OverscrollBehavior::Contain);
+    assert_eq!(s_row.overflow_anchor(), OverflowAnchor::None);
+}

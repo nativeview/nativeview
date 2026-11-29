@@ -62,6 +62,51 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
 }
 @end
 
+/// `NSScrollView` subclass enforcing per-axis `overscroll-behavior: contain | none` boundary
+/// containment against ancestor `NSScrollView`s and tracking live scroll gestures so app
+/// re-renders never snap active rubber-band elasticity back to clamped bounds.
+@interface NveMacScrollView : NSScrollView
+@property (nonatomic, assign) uint8_t nveScrollAxes;
+@property (nonatomic, assign) uint8_t nveOverscrollBehaviorX;
+@property (nonatomic, assign) uint8_t nveOverscrollBehaviorY;
+@property (nonatomic, assign) BOOL nveLiveScrolling;
+@end
+
+@implementation NveMacScrollView
+
+- (void)scrollWheel:(NSEvent *)event {
+  if (self.superview.enclosingScrollView != nil && self.documentView != nil) {
+    const bool allowX =
+        self.nveScrollAxes == NVE_SCROLL_AXES_HORIZONTAL || self.nveScrollAxes == NVE_SCROLL_AXES_BOTH;
+    const bool allowY =
+        self.nveScrollAxes == NVE_SCROLL_AXES_VERTICAL || self.nveScrollAxes == NVE_SCROLL_AXES_BOTH;
+    const NSSize doc = self.documentView.frame.size;
+    const NSSize clip = self.contentView.bounds.size;
+    const CGFloat maxX = std::max<CGFloat>(0.0, doc.width - clip.width);
+    const CGFloat maxY = std::max<CGFloat>(0.0, doc.height - clip.height);
+    const NSPoint cur = self.contentView.bounds.origin;
+    const CGFloat dx = event.scrollingDeltaX;
+    const CGFloat dy = event.scrollingDeltaY;
+    // AppKit positive scrollingDelta moves content toward 0 (up/left); negative toward max (down/right).
+    const bool canScrollX = allowX && std::abs(dx) > 1e-4 &&
+                            ((dx > 0.0 && cur.x > 0.5) || (dx < 0.0 && cur.x < maxX - 0.5));
+    const bool canScrollY = allowY && std::abs(dy) > 1e-4 &&
+                            ((dy > 0.0 && cur.y > 0.5) || (dy < 0.0 && cur.y < maxY - 0.5));
+    if (!canScrollX && !canScrollY) {
+      const bool atEdgeX = allowX && std::abs(dx) > 1e-4 &&
+                           ((dx > 0.0 && cur.x <= 0.5) || (dx < 0.0 && cur.x >= maxX - 0.5));
+      const bool atEdgeY = allowY && std::abs(dy) > 1e-4 &&
+                           ((dy > 0.0 && cur.y <= 0.5) || (dy < 0.0 && cur.y >= maxY - 0.5));
+      const bool blockX = atEdgeX && self.nveOverscrollBehaviorX != NVE_OVERSCROLL_BEHAVIOR_AUTO;
+      const bool blockY = atEdgeY && self.nveOverscrollBehaviorY != NVE_OVERSCROLL_BEHAVIOR_AUTO;
+      if (blockX || blockY) return;
+    }
+  }
+  [super scrollWheel:event];
+}
+
+@end
+
 /// Non-editable label passing mouse hit-testing through to interactive ancestors unless it has
 /// its own gesture recognizers; also paints `NVE_TEXT_DECORATION_OVERLINE` when enabled.
 @interface NveLabelTextField : NSTextField
@@ -244,7 +289,7 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
       return input;
     }
     case NodeKind::Scroll: {
-      NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+      NveMacScrollView *scroll = [[NveMacScrollView alloc] initWithFrame:NSZeroRect];
       scroll.hasVerticalScroller = YES;
       scroll.drawsBackground = NO;
       scroll.wantsLayer = YES;
@@ -253,10 +298,19 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
       doc.wantsLayer = YES;
       scroll.documentView = doc;
       scroll.contentView.postsBoundsChangedNotifications = YES;
-      [[NSNotificationCenter defaultCenter] addObserver:self
-                                               selector:@selector(_handleScrollViewBoundsChanged:)
-                                                   name:NSViewBoundsDidChangeNotification
-                                                 object:scroll.contentView];
+      NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+      [nc addObserver:self
+             selector:@selector(_handleScrollViewBoundsChanged:)
+                 name:NSViewBoundsDidChangeNotification
+               object:scroll.contentView];
+      [nc addObserver:self
+             selector:@selector(_handleScrollViewWillStartLiveScroll:)
+                 name:NSScrollViewWillStartLiveScrollNotification
+               object:scroll];
+      [nc addObserver:self
+             selector:@selector(_handleScrollViewDidEndLiveScroll:)
+                 name:NSScrollViewDidEndLiveScrollNotification
+               object:scroll];
       return scroll;
     }
     case NodeKind::Canvas: {
@@ -335,6 +389,12 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
 
   if (node.kind == NodeKind::Scroll && [view isKindOfClass:[NSScrollView class]]) {
     NSScrollView *scroll = (NSScrollView *)view;
+    if ([scroll isKindOfClass:[NveMacScrollView class]]) {
+      NveMacScrollView *nveScroll = (NveMacScrollView *)scroll;
+      nveScroll.nveScrollAxes = node.scroll_axes;
+      nveScroll.nveOverscrollBehaviorX = node.overscroll_behavior_x;
+      nveScroll.nveOverscrollBehaviorY = node.overscroll_behavior_y;
+    }
     const bool allow_x =
         node.scroll_axes == NVE_SCROLL_AXES_HORIZONTAL || node.scroll_axes == NVE_SCROLL_AXES_BOTH;
     const bool allow_y =
@@ -401,9 +461,16 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
   [self _syncRegisteredDraggedTypes];
   if ([view isKindOfClass:[NSTextField class]]) ((NSTextField *)view).delegate = nil;
   if ([view isKindOfClass:[NSScrollView class]]) {
-    [[NSNotificationCenter defaultCenter] removeObserver:self
-                                                    name:NSViewBoundsDidChangeNotification
-                                                  object:((NSScrollView *)view).contentView];
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc removeObserver:self
+                  name:NSViewBoundsDidChangeNotification
+                object:((NSScrollView *)view).contentView];
+    [nc removeObserver:self
+                  name:NSScrollViewWillStartLiveScrollNotification
+                object:view];
+    [nc removeObserver:self
+                  name:NSScrollViewDidEndLiveScrollNotification
+                object:view];
   }
 }
 
@@ -425,7 +492,9 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
   }
 }
 
-- (void)nveUpdateScrollView:(NSView *)scrollView contentOffset:(CGPoint)contentOffset {
+- (void)nveUpdateScrollView:(NSView *)scrollView
+              contentOffset:(CGPoint)contentOffset
+               explicitSeek:(BOOL)explicitSeek {
   if (![scrollView isKindOfClass:[NSScrollView class]]) return;
   NSScrollView *scroll = (NSScrollView *)scrollView;
   if (scroll.documentView == nil) return;
@@ -433,9 +502,14 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
   const NSSize clipSize = scroll.contentView.bounds.size;
   const CGFloat maxX = std::max<CGFloat>(0.0, docSize.width - clipSize.width);
   const CGFloat maxY = std::max<CGFloat>(0.0, docSize.height - clipSize.height);
+  const NSPoint cur = scroll.contentView.bounds.origin;
+  if (!explicitSeek) {
+    const BOOL live = [scroll isKindOfClass:[NveMacScrollView class]] && ((NveMacScrollView *)scroll).nveLiveScrolling;
+    const BOOL outOfBounds = cur.x < -0.5 || cur.x > maxX + 0.5 || cur.y < -0.5 || cur.y > maxY + 0.5;
+    if (live || outOfBounds) return;
+  }
   const NSPoint target = NSMakePoint(std::clamp(contentOffset.x, static_cast<CGFloat>(0.0), maxX),
                                      std::clamp(contentOffset.y, static_cast<CGFloat>(0.0), maxY));
-  const NSPoint cur = scroll.contentView.bounds.origin;
   if (std::abs(cur.x - target.x) <= 0.5 && std::abs(cur.y - target.y) <= 0.5) return;
   _updatingScrollFrame = YES;
   [scroll.contentView scrollToPoint:target];
@@ -444,6 +518,18 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
 }
 
 #pragma mark - Input
+
+- (void)_handleScrollViewWillStartLiveScroll:(NSNotification *)note {
+  if ([note.object isKindOfClass:[NveMacScrollView class]]) {
+    ((NveMacScrollView *)note.object).nveLiveScrolling = YES;
+  }
+}
+
+- (void)_handleScrollViewDidEndLiveScroll:(NSNotification *)note {
+  if ([note.object isKindOfClass:[NveMacScrollView class]]) {
+    ((NveMacScrollView *)note.object).nveLiveScrolling = NO;
+  }
+}
 
 - (void)_handleScrollViewBoundsChanged:(NSNotification *)note {
   if (_updatingScrollFrame || ![note.object isKindOfClass:[NSClipView class]]) return;

@@ -146,6 +146,7 @@ struct NodeView {
   uint8_t scrollbars{NVE_SCROLLBARS_AUTO};
   uint8_t overscroll_behavior_x{NVE_OVERSCROLL_BEHAVIOR_AUTO};
   uint8_t overscroll_behavior_y{NVE_OVERSCROLL_BEHAVIOR_AUTO};
+  uint32_t scroll_requested_seq{0u};
   bool scroll_bounce{false};
 };
 

@@ -9,13 +9,30 @@ use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 use super::LaidOutScene;
 use super::scroll::{ScrollChainOutcome, scroll_axes_allow};
 use super::scroll_physics::{AxisPhase, ScrollInputKind, ScrollTouchPhase};
-use super::scroll_physics_pool::{GestureLatch, ScrollPhysicsPool, ScrollTimestampMs};
+use super::scroll_physics_pool::{
+    GestureLatch, MAX_ACTIVE_SCROLL_ENTRIES, ScrollPhysicsPool, ScrollTimestampMs,
+};
 
 #[inline]
 fn push_unique(buf: &mut Vec<NodeId>, id: NodeId) {
     if !buf.contains(&id) {
         buf.push(id);
     }
+}
+
+#[inline]
+fn is_in_ancestor_chain(store: &NodeStore, start: NodeId, target: NodeId) -> bool {
+    let mut cur = Some(start);
+    for _ in 0..MAX_TREE_DEPTH {
+        let Some(id) = cur else {
+            return false;
+        };
+        if id == target {
+            return true;
+        }
+        cur = store.parent(id).filter(|&p| p != id);
+    }
+    false
 }
 
 struct AxisChainStep {
@@ -29,7 +46,10 @@ struct AxisChainStep {
     viewport: f32,
     smooth_wheel: bool,
     is_smooth_px: bool,
+    is_phased_drag: bool,
+    omega: f32,
     now_ms: ScrollTimestampMs,
+    seed_ms: ScrollTimestampMs,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -50,8 +70,10 @@ fn apply_axis_chain_step(
     if let Some(idx) = physics.entry_idx(id) {
         let ax = physics.entries[idx].axis_mut(cfg.is_y);
         ax.sync_bounds(cfg.cur, cfg.max, cfg.viewport, cfg.bounce, cfg.ob);
-        let (unwound, left) = ax.unwind_overscroll(*rem);
+        let dt_ms = cfg.now_ms.saturating_sub(ax.last_input_ms);
+        let (unwound, left) = ax.unwind_overscroll(*rem, cfg.is_phased_drag, dt_ms);
         if unwound {
+            ax.last_input_ms = cfg.now_ms;
             *consumed = true;
             *node_visual = true;
             *rem = left;
@@ -88,20 +110,20 @@ fn apply_axis_chain_step(
                 *consumed = true;
                 *node_visual = true;
                 *node_clamped = true;
-                if cfg.is_smooth_px {
+                if cfg.is_phased_drag {
                     let (nx, ny) = if cfg.is_y {
                         (cfg.other_cur, *next_pos)
                     } else {
                         (*next_pos, cfg.other_cur)
                     };
-                    let idx = physics.get_or_insert_idx(id, nx, ny, cfg.now_ms);
-                    let dt_ms = cfg.now_ms.saturating_sub(physics.entries[idx].last_input_ms);
+                    let idx = physics.get_or_insert_idx(id, nx, ny, cfg.seed_ms);
                     let ax = physics.entries[idx].axis_mut(cfg.is_y);
+                    let dt_ms = cfg.now_ms.saturating_sub(ax.last_input_ms);
                     ax.sync_bounds(*next_pos, cfg.max, cfg.viewport, cfg.bounce, cfg.ob);
                     ax.pos = *next_pos;
                     ax.phase = AxisPhase::Dragging;
                     ax.record_drag_velocity(used, dt_ms);
-                    physics.entries[idx].last_input_ms = cfg.now_ms;
+                    ax.last_input_ms = cfg.now_ms;
                 } else if let Some(idx) = physics.entry_idx(id) {
                     let ax = physics.entries[idx].axis_mut(cfg.is_y);
                     ax.pos = *next_pos;
@@ -126,13 +148,17 @@ fn apply_axis_chain_step(
                     } else {
                         (*next_pos, cfg.other_cur)
                     };
-                    let idx = physics.get_or_insert_idx(id, nx, ny, cfg.now_ms);
+                    let idx = physics.get_or_insert_idx(id, nx, ny, cfg.seed_ms);
                     let ax = physics.entries[idx].axis_mut(cfg.is_y);
+                    let dt_ms = cfg.now_ms.saturating_sub(ax.last_input_ms);
                     ax.sync_bounds(*next_pos, cfg.max, cfg.viewport, true, cfg.ob);
-                    if ax.apply_rubber_band_drag(*rem) {
+                    if ax.apply_rubber_band_drag(*rem, dt_ms) {
                         *node_visual = true;
                     }
-                    physics.entries[idx].last_input_ms = cfg.now_ms;
+                    ax.last_input_ms = cfg.now_ms;
+                    if !cfg.is_phased_drag {
+                        ax.finish_drag(true, false, cfg.omega, 0);
+                    }
                 }
                 *rem = 0.0;
             }
@@ -163,6 +189,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let profile = self.scroll.physics.profile;
         let smooth_wheel = matches!(kind, ScrollInputKind::DiscreteLines)
             && !self.scroll.physics.reduced_motion;
+        let omega = profile.spring_omega();
         let (is_smooth_px, touch_phase, now_ms) = match kind {
             ScrollInputKind::SmoothPixels {
                 phase,
@@ -170,6 +197,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             } => (true, phase, ScrollTimestampMs::new(timestamp_ms)),
             _ => (false, ScrollTouchPhase::None, ScrollTimestampMs::new(0)),
         };
+        let is_phased_drag = is_smooth_px && touch_phase != ScrollTouchPhase::None;
 
         let mut effective_start = start;
         if is_smooth_px {
@@ -180,24 +208,33 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         active_phase: true,
                         last_event_ms: now_ms,
                     };
-                    // Cancel active fling/smooth-wheel along `start`'s ancestor chain on touchdown.
-                    let mut anc = Some(start);
-                    for _ in 0..MAX_TREE_DEPTH {
-                        let Some(id) = anc else {
-                            break;
-                        };
-                        if let Some(idx) = self.scroll.physics.entry_idx(id) {
-                            let e = &mut self.scroll.physics.entries[idx];
+                    // Catch active fling/smooth-wheel/rubber-band on `start`'s ancestor chain
+                    // and finalize any stale `Dragging` entries abandoned on other containers.
+                    for e in &mut self.scroll.physics.entries {
+                        if is_in_ancestor_chain(store, start, e.node) {
                             for ax in [&mut e.x, &mut e.y] {
-                                if ax.phase == AxisPhase::Momentum
-                                    || ax.phase == AxisPhase::SmoothWheel
-                                {
+                                if matches!(
+                                    ax.phase,
+                                    AxisPhase::Momentum
+                                        | AxisPhase::SmoothWheel
+                                        | AxisPhase::RubberBand
+                                ) {
                                     ax.phase = AxisPhase::Dragging;
                                     ax.vel = 0.0;
+                                    ax.start_pos = ax.overscroll;
+                                    ax.start_vel = 0.0;
+                                    ax.elapsed_s = 0.0;
+                                    ax.last_input_ms = now_ms;
                                 }
                             }
+                        } else {
+                            if e.x.phase == AxisPhase::Dragging {
+                                e.x.finish_drag(true, false, omega, 0);
+                            }
+                            if e.y.phase == AxisPhase::Dragging {
+                                e.y.finish_drag(true, false, omega, 0);
+                            }
                         }
-                        anc = store.parent(id).filter(|&p| p != id);
                     }
                 }
                 ScrollTouchPhase::Moved | ScrollTouchPhase::Ended | ScrollTouchPhase::Cancelled => {
@@ -212,6 +249,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 ScrollTouchPhase::None => {}
             }
         }
+        let seed_ms = if is_phased_drag
+            && self.scroll.physics.latch.active_phase
+            && self.scroll.physics.latch.last_event_ms.as_u64() > 0
+        {
+            self.scroll.physics.latch.last_event_ms
+        } else {
+            now_ms
+        };
 
         let mut rem_x = dx;
         let mut rem_y = dy;
@@ -260,7 +305,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         viewport: vw,
                         smooth_wheel,
                         is_smooth_px,
+                        is_phased_drag,
+                        omega,
                         now_ms,
+                        seed_ms,
                     },
                     &mut rem_x,
                     &mut consumed_x,
@@ -283,7 +331,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         viewport: vh,
                         smooth_wheel,
                         is_smooth_px,
+                        is_phased_drag,
+                        omega,
                         now_ms,
+                        seed_ms,
                     },
                     &mut rem_y,
                     &mut consumed_y,
@@ -306,24 +357,45 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
         // Feed remaining unconsumed Auto-chain delta into outermost eligible bounce container.
         if is_smooth_px {
-            self.apply_outermost_bounce(false, rem_x, last_auto_bounce_x, now_ms);
-            self.apply_outermost_bounce(true, rem_y, last_auto_bounce_y, now_ms);
+            self.apply_outermost_bounce(
+                false,
+                rem_x,
+                last_auto_bounce_x,
+                is_phased_drag,
+                omega,
+                now_ms,
+                seed_ms,
+            );
+            self.apply_outermost_bounce(
+                true,
+                rem_y,
+                last_auto_bounce_y,
+                is_phased_drag,
+                omega,
+                now_ms,
+                seed_ms,
+            );
             if matches!(
                 touch_phase,
                 ScrollTouchPhase::Ended | ScrollTouchPhase::Cancelled
             ) {
                 let cancelled = touch_phase == ScrollTouchPhase::Cancelled;
                 let allow_mom = self.scroll.physics.synthetic_momentum;
-                let omega = profile.spring_omega();
-                let had_delta = dx.abs() > 1e-4 || dy.abs() > 1e-4;
+                let had_dx = dx.abs() > 1e-4;
+                let had_dy = dy.abs() > 1e-4;
                 for e in &mut self.scroll.physics.entries {
-                    let paused_ms = if had_delta {
+                    let paused_x = if had_dx {
                         0
                     } else {
-                        now_ms.saturating_sub(e.last_input_ms)
+                        now_ms.saturating_sub(e.x.last_input_ms)
                     };
-                    e.x.finish_drag(cancelled, allow_mom, omega, paused_ms);
-                    e.y.finish_drag(cancelled, allow_mom, omega, paused_ms);
+                    let paused_y = if had_dy {
+                        0
+                    } else {
+                        now_ms.saturating_sub(e.y.last_input_ms)
+                    };
+                    e.x.finish_drag(cancelled, allow_mom, omega, paused_x);
+                    e.y.finish_drag(cancelled, allow_mom, omega, paused_y);
                 }
                 self.scroll.physics.latch = GestureLatch::default();
             } else if touch_phase == ScrollTouchPhase::Moved {
@@ -341,12 +413,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_outermost_bounce(
         &mut self,
         is_y: bool,
         rem: f32,
         target: Option<(NodeId, f32, f32, f32)>,
+        is_phased_drag: bool,
+        omega: f32,
         now_ms: ScrollTimestampMs,
+        seed_ms: ScrollTimestampMs,
     ) {
         if rem.abs() <= 1e-4 {
             return;
@@ -356,13 +432,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         };
         let (cur_x, cur_y) = self.scroll.get(id);
         let (init_x, init_y) = if is_y { (cur_x, pos) } else { (pos, cur_y) };
-        let idx = self.scroll.physics.get_or_insert_idx(id, init_x, init_y, now_ms);
+        let idx = self
+            .scroll
+            .physics
+            .get_or_insert_idx(id, init_x, init_y, seed_ms);
         let ax = self.scroll.physics.entries[idx].axis_mut(is_y);
+        let dt_ms = now_ms.saturating_sub(ax.last_input_ms);
         ax.sync_bounds(pos, max, viewport, true, OverscrollBehavior::Auto);
-        if ax.apply_rubber_band_drag(rem) {
+        if ax.apply_rubber_band_drag(rem, dt_ms) {
             push_unique(&mut self.scroll.chain_changed_scratch, id);
         }
-        self.scroll.physics.entries[idx].last_input_ms = now_ms;
+        ax.last_input_ms = now_ms;
+        if !is_phased_drag {
+            ax.finish_drag(true, false, omega, 0);
+        }
     }
 
     fn find_ancestor_with_room(
@@ -417,19 +500,26 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return (self.scroll.physics.is_active(), false);
         }
         let profile = self.scroll.physics.profile;
+        let mut pending_chains = [(NodeId::NULL, false, 0.0f32, 0.0f32); MAX_ACTIVE_SCROLL_ENTRIES * 2];
+        let mut pending_count = 0usize;
         let mut i = 0usize;
         while i < self.scroll.physics.entries.len() {
-            let id = self.scroll.physics.entries[i].node;
+            let entry = self.scroll.physics.entries[i];
+            let id = entry.node;
             if !store.is_live(id) || !store.has::<Scroll>(id) {
                 self.scroll.physics.entries.swap_remove(i);
                 continue;
             }
-            let (vx_vel, vy_vel) = (
-                self.scroll.physics.entries[i].x.vel,
-                self.scroll.physics.entries[i].y.vel,
-            );
-            let can_chain_x = self.find_ancestor_with_room(store, id, false, vx_vel);
-            let can_chain_y = self.find_ancestor_with_room(store, id, true, vy_vel);
+            let can_chain_x = (entry.x.phase == AxisPhase::Momentum
+                && entry.x.overscroll_behavior == OverscrollBehavior::Auto
+                && entry.x.vel != 0.0)
+                .then(|| self.find_ancestor_with_room(store, id, false, entry.x.vel))
+                .flatten();
+            let can_chain_y = (entry.y.phase == AxisPhase::Momentum
+                && entry.y.overscroll_behavior == OverscrollBehavior::Auto
+                && entry.y.vel != 0.0)
+                .then(|| self.find_ancestor_with_room(store, id, true, entry.y.vel))
+                .flatten();
 
             let (xv, xc, x_chain) =
                 self.scroll.physics.entries[i]
@@ -450,13 +540,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 push_unique(&mut self.scroll.physics.step_visual_scratch, id);
             }
 
-            if let (Some(anc), Some((v_hit, t_rem))) = (can_chain_x, x_chain) {
-                self.chain_momentum_to_ancestor(store, anc, false, v_hit, t_rem);
+            if let (Some(anc), Some((v_hit, t_rem))) = (can_chain_x, x_chain)
+                && pending_count < pending_chains.len()
+            {
+                pending_chains[pending_count] = (anc, false, v_hit, t_rem);
+                pending_count += 1;
             }
-            if let (Some(anc), Some((v_hit, t_rem))) = (can_chain_y, y_chain) {
-                self.chain_momentum_to_ancestor(store, anc, true, v_hit, t_rem);
+            if let (Some(anc), Some((v_hit, t_rem))) = (can_chain_y, y_chain)
+                && pending_count < pending_chains.len()
+            {
+                pending_chains[pending_count] = (anc, true, v_hit, t_rem);
+                pending_count += 1;
             }
             i += 1;
+        }
+        // Apply boundary momentum transfers after the main loop so no chained ancestor steps twice.
+        for &(anc, is_y, v_hit, t_rem) in &pending_chains[..pending_count] {
+            self.chain_momentum_to_ancestor(store, anc, is_y, v_hit, t_rem);
         }
         self.scroll.physics.prune_idle();
         (

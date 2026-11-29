@@ -404,8 +404,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         Some((rect.width.max(1.0), rect.height.max(1.0), max_x, max_y))
     }
 
-    /// Sets `node_id`'s scroll offset clamped to `[0..=content - viewport]` per `Scroll::axes`.
-    /// Returns `(clamped_x, clamped_y, changed)`.
+    /// Cancels any active scroll physics/overscroll on `node_id`. Returns `true` if the node had
+    /// non-zero rubber-band overscroll so callers can clear visual overscroll state immediately.
+    #[inline]
+    pub fn cancel_scroll_physics(&mut self, node_id: NodeId) -> bool {
+        let (ox, oy) = self.scroll.physics.overscroll(node_id);
+        self.scroll.physics.cancel_node(node_id);
+        ox.abs() > 1e-4 || oy.abs() > 1e-4
+    }
+
+    /// Sets `node_id`'s scroll offset clamped to `[0..=content - viewport]` per `Scroll::axes`,
+    /// cancelling any active scroll physics on `node_id`. Returns `(clamped_x, clamped_y, changed)`.
     pub fn set_scroll_offset_clamped(
         &mut self,
         store: &NodeStore,
@@ -419,9 +428,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let clamped_x = if x.is_finite() { x.clamp(0.0, max_x) } else { 0.0 };
         let clamped_y = if y.is_finite() { y.clamp(0.0, max_y) } else { 0.0 };
 
+        let had_overscroll = self.cancel_scroll_physics(node_id);
         let prev = self.scroll.get(node_id);
         self.scroll.set_raw(node_id, clamped_x, clamped_y);
-        let changed = (prev.0 - clamped_x).abs() > 1e-4 || (prev.1 - clamped_y).abs() > 1e-4;
+        let changed = had_overscroll
+            || (prev.0 - clamped_x).abs() > 1e-4
+            || (prev.1 - clamped_y).abs() > 1e-4;
         (clamped_x, clamped_y, changed)
     }
 
@@ -583,7 +595,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
         let nx = sx.clamp(0.0, max_x);
         let ny = sy.clamp(0.0, max_y);
-        let changed = (nx - prev_x).abs() > 1e-4 || (ny - prev_y).abs() > 1e-4;
+        let (ox, oy) = self.scroll.physics.overscroll(id);
+        let had_overscroll = ox.abs() > 1e-4 || oy.abs() > 1e-4;
+        let changed = (nx - prev_x).abs() > 1e-4
+            || (ny - prev_y).abs() > 1e-4
+            || (explicit_seek && had_overscroll);
         out.push(ScrollReconcileEntry {
             id,
             x: nx,

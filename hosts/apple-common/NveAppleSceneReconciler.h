@@ -24,8 +24,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (NvePlatformView *)nveChildContainerForParentView:(NvePlatformView *)parentView;
 /// Content size of a scroll node after its children were laid out.
 - (void)nveUpdateScrollView:(NvePlatformView *)scrollView contentSize:(CGSize)contentSize;
-/// Runtime scroll offset (programmatic `requested_scroll_seq` or Layer-1 scroll anchoring).
-- (void)nveUpdateScrollView:(NvePlatformView *)scrollView contentOffset:(CGPoint)contentOffset;
+/// Runtime scroll offset (programmatic `requested_scroll_seq` when `explicitSeek` is YES, or
+/// Layer-1 scroll anchoring when NO — hosts must not abort live user drag/rubber-band on NO).
+- (void)nveUpdateScrollView:(NvePlatformView *)scrollView
+              contentOffset:(CGPoint)contentOffset
+               explicitSeek:(BOOL)explicitSeek;
 
 @end
 

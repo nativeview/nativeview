@@ -9,7 +9,8 @@ use nve_tables::layout_ext::LayoutDirection;
 use nve_tables::media::ResponsiveRule;
 use nve_tables::tables::{
     BackgroundFillRes, BoxShadows, Direction, GridItem, GridLayout, GridTracks, Image, Interaction,
-    Layout, Responsive, ResponsiveRules, Scroll, StateRules, Transform, Typography, Visual,
+    Layout, Overflow, Responsive, ResponsiveRules, Scroll, ScrollAxes, StateRules, Transform,
+    Typography, Visual,
 };
 
 use super::merge::{
@@ -316,17 +317,37 @@ impl TypedStyle {
             || self.overscroll_behavior_y.is_some()
             || self.overflow_anchor.is_some()
         {
-            let mut sc = tx.edit::<Scroll>(node);
-            if let Some(ox) = self.overscroll_behavior_x {
-                sc = sc.overscroll_behavior_x(ox);
+            // Never convert a plain non-scrolling `view` into a vertical `ScrollView`; only write
+            // `Scroll` when already attached (e.g. `scrollview`) or derive `axes` from scrollable
+            // `Visual::overflow_{x,y}`.
+            let derived_axes = (!tx.store().has::<Scroll>(node)).then(|| {
+                tx.store().try_row::<Visual>(node).and_then(|v| {
+                    let sx = matches!(v.overflow_x(), Overflow::Scroll | Overflow::Auto);
+                    let sy = matches!(v.overflow_y(), Overflow::Scroll | Overflow::Auto);
+                    match (sx, sy) {
+                        (true, true) => Some(ScrollAxes::Both),
+                        (true, false) => Some(ScrollAxes::Horizontal),
+                        (false, true) => Some(ScrollAxes::Vertical),
+                        (false, false) => None,
+                    }
+                })
+            });
+            if tx.store().has::<Scroll>(node) || matches!(derived_axes, Some(Some(_))) {
+                let mut sc = tx.edit::<Scroll>(node);
+                if let Some(Some(axes)) = derived_axes {
+                    sc = sc.axes(axes);
+                }
+                if let Some(ox) = self.overscroll_behavior_x {
+                    sc = sc.overscroll_behavior_x(ox);
+                }
+                if let Some(oy) = self.overscroll_behavior_y {
+                    sc = sc.overscroll_behavior_y(oy);
+                }
+                if let Some(oa) = self.overflow_anchor {
+                    sc = sc.overflow_anchor(oa);
+                }
+                let _ = sc;
             }
-            if let Some(oy) = self.overscroll_behavior_y {
-                sc = sc.overscroll_behavior_y(oy);
-            }
-            if let Some(oa) = self.overflow_anchor {
-                sc = sc.overflow_anchor(oa);
-            }
-            let _ = sc;
         }
 
         if let Some(fit) = self.object_fit {
