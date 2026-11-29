@@ -92,7 +92,10 @@ impl<A: DesktopApp> DesktopSession<A> {
             write_pixel_buffer_screenshot(&tmp, path)?;
             return Ok(());
         }
-        if self.pixel_buffer.width() == 0 || self.pixel_buffer.height() == 0 {
+        if self.pixel_buffer_dirty
+            || self.pixel_buffer.width() == 0
+            || self.pixel_buffer.height() == 0
+        {
             self.rasterize_current();
         }
         write_pixel_buffer_screenshot(&self.pixel_buffer, path)?;
@@ -168,6 +171,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         if self.show_hud && let Some(banner) = &self.status_banner {
             draw_hud_banner(&mut self.pixel_buffer, self.viewport.scale_factor, banner);
         }
+        self.pixel_buffer_dirty = false;
         let elapsed_us = t0.elapsed().as_micros() as u64;
         self.frame_counter = self.frame_counter.next();
         self.last_telemetry = Some(FrameTelemetry {

@@ -65,15 +65,16 @@ mod imp {
     use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
     use raw_window_handle::HasWindowHandle;
     use skia_safe::{
-        gpu::{backend_render_targets, mtl, surfaces, DirectContext, SurfaceOrigin, SyncCpu},
-        ColorType, Surface,
+        gpu::{mtl, DirectContext, SyncCpu},
+        Surface,
     };
 
     #[cfg(target_os = "macos")]
     use objc2_app_kit::NSView;
 
     use super::setup::{
-        create_and_attach_metal_layer, create_metal_context, render_mtk_view_with_overlays,
+        acquire_metal_drawable_surface, create_and_attach_metal_layer, create_metal_context,
+        render_mtk_view_with_overlays,
     };
     use super::{
         classify_metal_cmd_error_code, MetalSwapchainConfig, MTL_CMD_BUF_ERR_DEVICE_REMOVED,
@@ -105,7 +106,7 @@ mod imp {
             active_drawable: Option<Retained<ProtocolObject<dyn CAMetalDrawable>>>,
             layer: Retained<CAMetalLayer>,
             #[cfg(target_os = "macos")]
-            ns_view: Option<std::ptr::NonNull<NSView>>,
+            ns_view: Option<Retained<NSView>>,
         },
         /// GPU-resident offscreen `SkSurface` render target backed by a Metal texture in VRAM.
         /// Wrapped in `Option` so `Drop` releases it strictly BEFORE `DirectContext` abandon.
@@ -158,25 +159,33 @@ mod imp {
             self.direct_context.abandon();
         }
 
+        fn record_cmd_buf_error(
+            &mut self,
+            cb: &ProtocolObject<dyn MTLCommandBuffer>,
+        ) -> GpuSurfaceError {
+            let code = cb.error().map_or(0isize, |err| {
+                // SAFETY: `MTLCommandBuffer::error` returns a live `NSError` whose `code` selector
+                // returns `NSInteger` (`isize`).
+                unsafe { objc2::msg_send![&*err, code] }
+            });
+            let reason = classify_metal_cmd_error_code(code);
+            self.record_context_loss(
+                reason,
+                code as i32,
+                format!("MTLCommandBuffer failed with error code {code}"),
+            );
+            self.context_lost_error()
+        }
+
         fn poll_pending_command_buffers(&mut self) -> Result<(), GpuSurfaceError> {
-            for slot in &mut self.pending_cmd_bufs {
-                let Some(cb) = slot.as_ref() else { continue };
-                match cb.status() {
-                    MTLCommandBufferStatus::Completed => *slot = None,
-                    MTLCommandBufferStatus::Error => {
-                        let code = cb.error().map_or(0isize, |err| {
-                            // SAFETY: `MTLCommandBuffer::error` returns a live `NSError` whose
-                            // `code` selector returns `NSInteger` (`isize`).
-                            unsafe { objc2::msg_send![&*err, code] }
-                        });
-                        let reason = classify_metal_cmd_error_code(code);
-                        *slot = None;
-                        self.record_context_loss(
-                            reason,
-                            code as i32,
-                            format!("MTLCommandBuffer failed with error code {code}"),
-                        );
-                        return Err(self.context_lost_error());
+            for idx in 0..self.pending_cmd_bufs.len() {
+                let status = self.pending_cmd_bufs[idx].as_ref().map(|cb| cb.status());
+                match status {
+                    Some(MTLCommandBufferStatus::Completed) => self.pending_cmd_bufs[idx] = None,
+                    Some(MTLCommandBufferStatus::Error) => {
+                        if let Some(cb) = self.pending_cmd_bufs[idx].take() {
+                            return Err(self.record_cmd_buf_error(&cb));
+                        }
                     }
                     _ => {}
                 }
@@ -187,16 +196,22 @@ mod imp {
         fn push_pending_command_buffer(
             &mut self,
             cmd_buf: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
-        ) {
+        ) -> Result<(), GpuSurfaceError> {
             for slot in &mut self.pending_cmd_bufs {
                 if slot.is_none() {
                     *slot = Some(cmd_buf);
-                    return;
+                    return Ok(());
                 }
+            }
+            if let Some(evicted) = self.pending_cmd_bufs[0].take()
+                && evicted.status() == MTLCommandBufferStatus::Error
+            {
+                return Err(self.record_cmd_buf_error(&evicted));
             }
             self.pending_cmd_bufs[0] = self.pending_cmd_bufs[1].take();
             self.pending_cmd_bufs[1] = self.pending_cmd_bufs[2].take();
             self.pending_cmd_bufs[2] = Some(cmd_buf);
+            Ok(())
         }
 
         #[cfg(test)]
@@ -223,10 +238,9 @@ mod imp {
                     active_drawable.take();
                     layer.setDevice(None);
                     #[cfg(target_os = "macos")]
-                    if let Some(view_ptr) = ns_view.take() {
-                        // SAFETY: `[INV:gpu-context-loss-drop-order]` guarantees `presenter` drops
-                        // strictly before `window`, so `ns_view` is live on the main thread.
-                        let view = unsafe { view_ptr.as_ref() };
+                    if let Some(view) = ns_view.take()
+                        && objc2::MainThreadMarker::new().is_some()
+                    {
                         let our_layer = Retained::as_ptr(layer).cast::<std::ffi::c_void>();
                         if view.layer().is_some_and(|cur| {
                             Retained::as_ptr(&cur).cast::<std::ffi::c_void>() == our_layer
@@ -362,35 +376,7 @@ mod imp {
                 ..
             } = &mut self.target
             {
-                let acquired = autoreleasepool(|_| {
-                    let Some(drawable) = layer.nextDrawable() else {
-                        return Err(GpuSurfaceError::DrawableUnavailable);
-                    };
-                    let drawable_size = layer.drawableSize();
-                    let w = (drawable_size.width.round() as i32).max(1);
-                    let h = (drawable_size.height.round() as i32).max(1);
-                    let texture = drawable.texture();
-                    // SAFETY: `drawable` retains `texture` for the lifetime of the wrapped surface.
-                    let texture_info = unsafe {
-                        mtl::TextureInfo::new(Retained::as_ptr(&texture) as mtl::Handle)
-                    };
-                    let backend_rt = backend_render_targets::make_mtl((w, h), &texture_info);
-                    let surface = surfaces::wrap_backend_render_target(
-                        &mut self.direct_context,
-                        &backend_rt,
-                        SurfaceOrigin::TopLeft,
-                        ColorType::BGRA8888,
-                        None,
-                        None,
-                    )
-                    .ok_or_else(|| {
-                        GpuSurfaceError::SurfaceCreationFailed(
-                            "wrap_backend_render_target returned None for CAMetalDrawable"
-                                .to_string(),
-                        )
-                    })?;
-                    Ok::<_, GpuSurfaceError>((drawable, surface))
-                });
+                let acquired = acquire_metal_drawable_surface(layer, &mut self.direct_context);
                 match acquired {
                     Ok((drawable, surface)) => {
                         self.consecutive_drawable_misses = 0;
@@ -496,7 +482,7 @@ mod imp {
                     cmd_buf.commit();
                     Ok::<_, GpuSurfaceError>(cmd_buf)
                 })?;
-                self.push_pending_command_buffer(committed);
+                self.push_pending_command_buffer(committed)?;
             }
             Ok(())
         }

@@ -223,7 +223,9 @@ mod imp {
 
     impl Drop for VulkanNativeSwapchain {
         fn drop(&mut self) {
-            let lost = self.context_lost || self.direct_context.abandoned();
+            let lost = self.context_lost
+                || self.direct_context.abandoned()
+                || self.direct_context.is_device_lost();
             if lost {
                 self.context_lost = true;
                 if let Some(win) = self.window.as_mut() {
@@ -285,7 +287,9 @@ mod imp {
         }
 
         fn is_context_lost(&mut self) -> bool {
-            if !self.context_lost && self.direct_context.abandoned() {
+            if !self.context_lost
+                && (self.direct_context.abandoned() || self.direct_context.is_device_lost())
+            {
                 self.context_lost = true;
                 if let Some(win) = self.window.as_mut() {
                     win.context_lost = true;

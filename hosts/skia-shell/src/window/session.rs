@@ -85,6 +85,7 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) physical_size: (u32, u32),
     pub(super) offscreen_mode: OffscreenMode,
     pub(super) pixel_buffer: PixelBuffer,
+    pub(super) pixel_buffer_dirty: bool,
     pub(super) clear_color: ColorRgba,
     pub(super) cursor_logical: (f32, f32),
     pub(super) pointer_buttons: u16,
@@ -173,7 +174,8 @@ impl<A: DesktopApp> DesktopSession<A> {
         clear_color: ColorRgba,
         show_hud: bool,
     ) -> Self {
-        let physical_size = if pixel_buffer.width() > 0 && pixel_buffer.height() > 0 {
+        let has_pixels = pixel_buffer.width() > 0 && pixel_buffer.height() > 0;
+        let physical_size = if has_pixels {
             (pixel_buffer.width(), pixel_buffer.height())
         } else {
             (
@@ -191,6 +193,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             physical_size,
             offscreen_mode: OffscreenMode::Lazy,
             pixel_buffer,
+            pixel_buffer_dirty: !has_pixels,
             clear_color,
             cursor_logical: (0.0, 0.0),
             pointer_buttons: 0,
@@ -257,6 +260,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                     self.gpu_surface = None;
                 }
                 self.pixel_buffer = PixelBuffer::new(0, 0);
+                self.pixel_buffer_dirty = true;
             }
             OffscreenMode::CpuOnly => {
                 #[cfg(feature = "skia")]
@@ -267,6 +271,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                 {
                     self.gpu_surface = None;
                 }
+                self.pixel_buffer_dirty = true;
             }
             OffscreenMode::Lazy => {}
         }
@@ -329,7 +334,10 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     pub fn set_status_banner(&mut self, banner: Option<String>) {
-        self.status_banner = banner;
+        if self.status_banner != banner {
+            self.status_banner = banner;
+            self.pixel_buffer_dirty = true;
+        }
     }
 
     #[cfg(test)]
@@ -492,6 +500,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         if self.offscreen_mode != OffscreenMode::HardwareWindow {
             self.pixel_buffer.resize(pw, ph);
         }
+        self.pixel_buffer_dirty = true;
 
         let app_handled_resize = self.notify_viewport_resize();
         self.a11y_needs_full_sync = true;
@@ -530,6 +539,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                         }
                         self.app.on_queued_wire_frame_applied(is_keyframe);
                         self.last_frame_bytes = bytes;
+                        self.pixel_buffer_dirty = true;
                     }
                     Err(_) => {
                         self.app.on_queued_wire_frame_error();
@@ -550,6 +560,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                     }
                     self.last_frame_bytes.clear();
                     self.last_frame_bytes.extend_from_slice(bytes);
+                    self.pixel_buffer_dirty = true;
                 }
             }
             let Some((prev, next, focus_visible)) =

@@ -1,15 +1,21 @@
 //! Apple Metal device/queue/`DirectContext` creation and `CAMetalLayer` attachment helpers
 //! (`--features skia-metal`).
 
-use objc2::{rc::Retained, runtime::ProtocolObject};
+use nve_abi::ColorRgba;
+use objc2::{
+    rc::{autoreleasepool, Retained},
+    runtime::ProtocolObject,
+};
 use objc2_core_foundation::CGSize;
 use objc2_metal::{MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLPixelFormat};
-use nve_abi::ColorRgba;
-use objc2_quartz_core::CAMetalLayer;
+use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use raw_window_handle::RawWindowHandle;
 use skia_safe::{
-    gpu::{direct_contexts, mtl, surfaces, DirectContext, SurfaceOrigin, SyncCpu},
-    ColorType,
+    gpu::{
+        backend_render_targets, direct_contexts, mtl, surfaces, DirectContext, SurfaceOrigin,
+        SyncCpu,
+    },
+    ColorType, Surface,
 };
 
 #[cfg(target_os = "macos")]
@@ -29,7 +35,7 @@ pub(super) type MetalContextInit = (
 );
 
 #[cfg(target_os = "macos")]
-pub(super) type AttachedMetalLayer = (Retained<CAMetalLayer>, Option<std::ptr::NonNull<NSView>>);
+pub(super) type AttachedMetalLayer = (Retained<CAMetalLayer>, Option<Retained<NSView>>);
 #[cfg(target_os = "ios")]
 pub(super) type AttachedMetalLayer = Retained<CAMetalLayer>;
 
@@ -83,14 +89,15 @@ pub(super) fn create_and_attach_metal_layer(
         #[cfg(target_os = "macos")]
         RawWindowHandle::AppKit(appkit) => {
             let view_ptr = appkit.ns_view.as_ptr() as *mut NSView;
-            let nn = std::ptr::NonNull::new(view_ptr).ok_or_else(|| {
+            // SAFETY: Caller supplies a valid main-thread AppKit `NSView*` raw window handle.
+            // Retaining `NSView` eliminates any UAF if a caller drops the window before
+            // `MetalSwapchain` (zero retain cycle: `NSView` retains `CAMetalLayer`, not us).
+            let view = unsafe { Retained::retain(view_ptr) }.ok_or_else(|| {
                 GpuSurfaceError::WindowHandleError("AppKit ns_view pointer is null".to_string())
             })?;
-            // SAFETY: Caller supplies a valid main-thread AppKit `NSView*` raw window handle.
-            let view = unsafe { nn.as_ref() };
             view.setWantsLayer(true);
             view.setLayer(Some(&layer.clone().into_super()));
-            Ok((layer, Some(nn)))
+            Ok((layer, Some(view)))
         }
         #[cfg(target_os = "ios")]
         RawWindowHandle::UiKit(uikit) => {
@@ -107,6 +114,39 @@ pub(super) fn create_and_attach_metal_layer(
             "unsupported RawWindowHandle for Metal: {other:?}"
         ))),
     }
+}
+
+pub(super) fn acquire_metal_drawable_surface(
+    layer: &CAMetalLayer,
+    direct_context: &mut DirectContext,
+) -> Result<(Retained<ProtocolObject<dyn CAMetalDrawable>>, Surface), GpuSurfaceError> {
+    autoreleasepool(|_| {
+        let Some(drawable) = layer.nextDrawable() else {
+            return Err(GpuSurfaceError::DrawableUnavailable);
+        };
+        let drawable_size = layer.drawableSize();
+        let w = (drawable_size.width.round() as i32).max(1);
+        let h = (drawable_size.height.round() as i32).max(1);
+        let texture = drawable.texture();
+        // SAFETY: `drawable` retains `texture` for the lifetime of the wrapped surface.
+        let texture_info =
+            unsafe { mtl::TextureInfo::new(Retained::as_ptr(&texture) as mtl::Handle) };
+        let backend_rt = backend_render_targets::make_mtl((w, h), &texture_info);
+        let surface = surfaces::wrap_backend_render_target(
+            direct_context,
+            &backend_rt,
+            SurfaceOrigin::TopLeft,
+            ColorType::BGRA8888,
+            None,
+            None,
+        )
+        .ok_or_else(|| {
+            GpuSurfaceError::SurfaceCreationFailed(
+                "wrap_backend_render_target returned None for CAMetalDrawable".to_string(),
+            )
+        })?;
+        Ok((drawable, surface))
+    })
 }
 
 /// Renders a [`DisplayList`] with optional overlays into a host-managed `MTKView*`.

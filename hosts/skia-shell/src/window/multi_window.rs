@@ -1,5 +1,5 @@
 //! Multi-window helper primitives for `hosts/skia-shell`:
-//! - [`HostWakeEvent`] (including `WindowCommand`, OS wake, GPU removal, and memory pressure)
+//! - [`HostWakeEvent`] (including `WindowCommand`, OS wake, and memory pressure)
 //! - [`SurfaceWindow`] owning per-window `presenter`, `a11y_adapter`, `winit::Window`,
 //!   `DesktopSession`, and bounded GPU recovery state in strict drop order
 //!   (`[INV:gpu-context-loss-drop-order]`).

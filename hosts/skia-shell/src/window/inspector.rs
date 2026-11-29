@@ -32,6 +32,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                 backend.inspector_clear_pin();
             }
         }
+        self.pixel_buffer_dirty = true;
         self.rasterize_current();
     }
 
@@ -58,6 +59,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             backend.inspector_hover_at(store, x, y)
         };
         if hit != prev {
+            self.pixel_buffer_dirty = true;
             self.rasterize_current();
         }
         hit
@@ -73,6 +75,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             backend.set_inspector_flags_with_store(store, next);
             hit
         };
+        self.pixel_buffer_dirty = true;
         self.rasterize_current();
         hit
     }
@@ -89,6 +92,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             let (store, backend) = self.replica.store_and_backend_mut();
             backend.set_inspector_flags_with_store(store, next);
             backend.inspector_set_hovered_node(None);
+            self.pixel_buffer_dirty = true;
             self.rasterize_current();
             return true;
         }
@@ -101,6 +105,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             let backend = self.replica.backend_mut();
             backend.inspector_clear_pin();
             backend.inspector_set_hovered_node(None);
+            self.pixel_buffer_dirty = true;
             self.rasterize_current();
             return true;
         }
@@ -118,6 +123,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         let had_pin = state.pinned_node.is_some();
         self.replica.backend_mut().inspector_set_hovered_node(None);
         if !had_pin {
+            self.pixel_buffer_dirty = true;
             self.rasterize_current();
             return true;
         }
@@ -136,6 +142,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     #[cfg(test)]
     pub fn inspector_set_node(&mut self, id: Option<NodeId>) {
         self.replica.backend_mut().inspector_set_inspected_node(id);
+        self.pixel_buffer_dirty = true;
         self.rasterize_current();
     }
 

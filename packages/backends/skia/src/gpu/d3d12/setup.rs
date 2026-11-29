@@ -212,7 +212,14 @@ pub(super) fn create_d3d12_window_resources(
     }) {
         Ok(sc) => sc,
         Err(err) => {
-            direct_context.release_resources_and_abandon();
+            // SAFETY: `device` is a live COM `ID3D12Device`.
+            if unsafe { backend_context.device.GetDeviceRemovedReason() }.is_err()
+                || direct_context.abandoned()
+            {
+                direct_context.abandon();
+            } else {
+                direct_context.release_resources_and_abandon();
+            }
             return Err(err);
         }
     };
@@ -225,8 +232,16 @@ pub(super) fn create_d3d12_window_resources(
     ) {
         Ok(bufs) => bufs,
         Err(err) => {
-            let _ = direct_context.flush_submit_and_sync_cpu();
-            direct_context.release_resources_and_abandon();
+            // SAFETY: `device` is a live COM `ID3D12Device`.
+            if err.is_context_lost()
+                || unsafe { backend_context.device.GetDeviceRemovedReason() }.is_err()
+                || direct_context.abandoned()
+            {
+                direct_context.abandon();
+            } else {
+                let _ = direct_context.flush_submit_and_sync_cpu();
+                direct_context.release_resources_and_abandon();
+            }
             drop(direct_context);
             drop(swap_chain);
             return Err(err);

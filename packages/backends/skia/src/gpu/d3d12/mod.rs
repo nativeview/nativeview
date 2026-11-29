@@ -171,13 +171,27 @@ mod imp {
             fallback()
         }
 
+        fn record_device_removed_hr(&mut self, hr: HRESULT, op: &'static str) -> GpuSurfaceError {
+            if let Some(err) = classify_d3d12_hr(hr, &self._backend_context.device, op) {
+                if let GpuSurfaceError::ContextLost { reason, code, ref detail, .. } = err {
+                    self.record_context_loss(reason, code, detail.clone());
+                }
+                return err;
+            }
+            self.record_context_loss(
+                GpuContextLossReason::DeviceRemoved,
+                hr.0,
+                format!("{op}: HRESULT {:#010x}", hr.0),
+            );
+            self.context_lost_error()
+        }
+
         fn check_device_removed_or_abandoned(&mut self, err: GpuSurfaceError) -> GpuSurfaceError {
             // SAFETY: `device` is a live COM `ID3D12Device`.
             if let Err(removed) = unsafe { self._backend_context.device.GetDeviceRemovedReason() } {
-                return self.classify_and_record_hr(
+                return self.record_device_removed_hr(
                     removed.code(),
                     "ID3D12Device::GetDeviceRemovedReason",
-                    || err.clone(),
                 );
             }
             if self.direct_context.abandoned() {
@@ -195,7 +209,10 @@ mod imp {
 
     impl Drop for D3D12NativeSwapchain {
         fn drop(&mut self) {
-            let lost = self.context_lost || self.direct_context.abandoned();
+            // SAFETY: `device` is a live COM `ID3D12Device`; `GetDeviceRemovedReason` is safe on lost devices.
+            let device_removed =
+                unsafe { self._backend_context.device.GetDeviceRemovedReason() }.is_err();
+            let lost = self.context_lost || device_removed || self.direct_context.abandoned();
             if !lost {
                 let _ = self.direct_context.flush_submit_and_sync_cpu();
             }
@@ -229,8 +246,21 @@ mod imp {
         }
 
         fn is_context_lost(&mut self) -> bool {
-            if !self.context_lost && self.direct_context.abandoned() {
-                self.context_lost = true;
+            if !self.context_lost {
+                // SAFETY: `device` is a live COM `ID3D12Device`.
+                if let Err(removed) = unsafe { self._backend_context.device.GetDeviceRemovedReason() }
+                {
+                    let _ = self.record_device_removed_hr(
+                        removed.code(),
+                        "ID3D12Device::GetDeviceRemovedReason",
+                    );
+                } else if self.direct_context.abandoned() {
+                    self.record_context_loss(
+                        GpuContextLossReason::ContextAbandoned,
+                        0,
+                        "D3D12 GPU DirectContext abandoned",
+                    );
+                }
             }
             self.context_lost
         }
@@ -317,9 +347,10 @@ mod imp {
                         ) {
                             win.buffers = restored;
                         }
-                        return Err(GpuSurfaceError::SurfaceCreationFailed(format!(
+                        let fallback = GpuSurfaceError::SurfaceCreationFailed(format!(
                             "IDXGISwapChain::ResizeBuffers failed: {err}"
-                        )));
+                        ));
+                        return Err(self.check_device_removed_or_abandoned(fallback));
                     }
                     win.buffer_extent = next;
                     match wrap_dxgi_backbuffers(
@@ -330,15 +361,18 @@ mod imp {
                         win.buffer_count,
                     ) {
                         Ok(wrapped) => win.buffers = wrapped,
-                        Err(err) if err.is_context_lost() => {
+                        Err(err) => {
                             if let GpuSurfaceError::ContextLost { reason, code, ref detail, .. } =
                                 err
                             {
                                 self.record_context_loss(reason, code, detail.clone());
+                                return Err(err);
                             }
-                            return Err(err);
+                            let checked = self.check_device_removed_or_abandoned(err);
+                            if checked.is_context_lost() {
+                                return Err(checked);
+                            }
                         }
-                        Err(_) => {}
                     }
                     Ok(true)
                 }
@@ -385,8 +419,9 @@ mod imp {
                                 err
                             {
                                 self.record_context_loss(reason, code, detail.clone());
+                                return Err(err);
                             }
-                            return Err(err);
+                            return Err(self.check_device_removed_or_abandoned(err));
                         }
                     }
                 }

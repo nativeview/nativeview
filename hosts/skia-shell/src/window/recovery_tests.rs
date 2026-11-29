@@ -121,18 +121,15 @@ fn recovery_state_machine_enforces_backoff_sliding_window_and_circuit_breaker() 
     );
     assert!(state.degraded_to_cpu);
 
-    // OS sleep/wake re-arms a single hardware probe.
+    // OS sleep/wake re-arms exactly ONE hardware probe: matching `handle_system_wake`, a direct
+    // `on_rebuild_failed` degrades back to CPU immediately (0 ms blank screen).
     let t4 = t0 + Duration::from_secs(6);
     assert!(state.on_system_wake(t4));
     assert!(!state.degraded_to_cpu);
-    assert_eq!(state.attempts_in_window, RECOVERY_MAX_ATTEMPTS - 1);
-    // If that single wake probe fails, it immediately degrades back to CPU.
-    assert_eq!(
-        state.on_context_lost(GpuContextLossReason::SystemWake, t4),
-        RecoveryDecision::ScheduleRetry(t4 + Duration::from_millis(500))
-    );
-    assert_eq!(state.on_rebuild_failed(t4 + Duration::from_millis(500)), RecoveryDecision::DegradeToCpu);
+    assert_eq!(state.attempts_in_window, RECOVERY_MAX_ATTEMPTS);
+    assert_eq!(state.on_rebuild_failed(t4), RecoveryDecision::DegradeToCpu);
     assert!(state.degraded_to_cpu);
+    assert_eq!(state.next_retry_at(), None);
 
     // After > 10 s sliding window expires, a fresh non-degraded loss resets the counter.
     state.degraded_to_cpu = false;
@@ -142,6 +139,105 @@ fn recovery_state_machine_enforces_backoff_sliding_window_and_circuit_breaker() 
         RecoveryDecision::RebuildNow
     );
     assert_eq!(state.attempts_in_window, 1);
+}
+
+#[test]
+fn recovery_state_rebuild_failed_backoff_expiry_and_suspend_mid_backoff() {
+    let t0 = Instant::now();
+    let mut state = PresenterRecoveryState::new(GpuBackendKind::Metal, true);
+
+    // Real path: `on_context_lost -> RebuildNow -> on_rebuild_failed` x 3.
+    assert_eq!(
+        state.on_context_lost(GpuContextLossReason::DeviceLost, t0),
+        RecoveryDecision::RebuildNow
+    );
+    assert_eq!(
+        state.on_rebuild_failed(t0),
+        RecoveryDecision::ScheduleRetry(t0 + Duration::from_millis(100))
+    );
+    let t1 = t0 + Duration::from_millis(100);
+    assert!(state.take_due_retry(t1));
+    assert_eq!(
+        state.on_rebuild_failed(t1),
+        RecoveryDecision::ScheduleRetry(t1 + Duration::from_millis(500))
+    );
+    let t2 = t1 + Duration::from_millis(500);
+    assert!(state.take_due_retry(t2));
+    assert_eq!(state.on_rebuild_failed(t2), RecoveryDecision::DegradeToCpu);
+    assert!(state.degraded_to_cpu);
+
+    // `on_rebuild_failed` after `RECOVERY_WINDOW` expiry (e.g. post-suspend resume): resets window,
+    // counts the failed initial attempt (attempts_in_window == 1 -> 2), and starts at 100 ms.
+    state.degraded_to_cpu = false;
+    let t_expired = t2 + RECOVERY_WINDOW + Duration::from_millis(1);
+    assert_eq!(
+        state.on_rebuild_failed(t_expired),
+        RecoveryDecision::ScheduleRetry(t_expired + Duration::from_millis(100))
+    );
+    assert_eq!(state.attempts_in_window, 2);
+
+    // Suspending mid-backoff pauses the scheduled retry and prevents WaitUntil arming.
+    state.mark_suspended();
+    assert!(state.suspended);
+    assert_eq!(state.next_retry_at(), None);
+    assert!(!state.take_due_retry(t_expired + Duration::from_secs(1)));
+
+    // Resuming and succeeding clears `suspended`.
+    state.on_rebuild_succeeded();
+    assert!(!state.suspended);
+}
+
+#[test]
+fn frame0_prewarm_followed_by_ingest_frame_writes_live_frame1_screenshot() {
+    use nve_backend_skia::raster::PixelBuffer;
+    use super::session::new_shell_skia_replica_with_layout;
+    use super::LayoutEngineChoice;
+
+    let frame0_red = ColorRgba::rgb(220, 38, 38);
+    let frame1_green = ColorRgba::rgb(34, 197, 94);
+    let vp = Viewport { width: 64.0, height: 48.0, scale_factor: 1.0 };
+
+    // Simulate pre-warmed Frame-0 red pixels already stored in `PixelBuffer`.
+    let mut prewarmed_buf = PixelBuffer::new(64, 48);
+    prewarmed_buf.clear(frame0_red);
+    let layout = LayoutEngineChoice::Taffy.build_layout_engine().expect("taffy");
+    let replica = new_shell_skia_replica_with_layout(SurfaceId::ROOT, vp, layout);
+
+    let mut session = DesktopSession::from_parts(
+        SolidColorApp::new(frame1_green),
+        replica,
+        prewarmed_buf,
+        Vec::new(),
+        SurfaceId::ROOT,
+        vp,
+        ColorRgba::BLACK,
+        false,
+    );
+    assert_eq!(
+        session.pixel_buffer().get_rgb(32, 24),
+        Some((frame0_red.r, frame0_red.g, frame0_red.b))
+    );
+
+    // `DesktopWindowHost::new` calls `ingest_frame()` without rasterizing immediately.
+    session.ingest_frame().expect("ingest live frame 1");
+
+    // `write_screenshot()` must detect `pixel_buffer_dirty` and export live Frame-1 green pixels!
+    let tmp = std::env::temp_dir().join(format!(
+        "nve-slice1a-frame0-dirty-{}.ppm",
+        std::process::id()
+    ));
+    session.write_screenshot(&tmp).expect("write live screenshot");
+    let ppm = std::fs::read(&tmp).expect("read ppm");
+    let _ = std::fs::remove_file(&tmp);
+    let header = b"P6\n64 48\n255\n";
+    assert!(ppm.starts_with(header), "expected P6 PPM header");
+    let pixels = &ppm[header.len()..];
+    let center_off = ((24 * 64) + 32) * 3;
+    assert_eq!(
+        &pixels[center_off..center_off + 3],
+        &[frame1_green.r, frame1_green.g, frame1_green.b],
+        "write_screenshot must export live Frame-1 pixels, not stale Frame-0 pre-warm pixels"
+    );
 }
 
 #[test]

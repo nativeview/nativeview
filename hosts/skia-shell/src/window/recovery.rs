@@ -66,6 +66,22 @@ impl PresenterRecoveryState {
         }
     }
 
+    fn reset_window_if_expired(&mut self, now: Instant) {
+        if self
+            .window_start
+            .is_none_or(|start| now.saturating_duration_since(start) > RECOVERY_WINDOW)
+        {
+            self.window_start = Some(now);
+            self.attempts_in_window = 0;
+        }
+    }
+
+    /// Marks this window suspended and cancels any pending backoff timer until `resumed`.
+    pub fn mark_suspended(&mut self) {
+        self.suspended = true;
+        self.retry_after = None;
+    }
+
     /// Records a GPU context loss at `now` and returns the bounded recovery decision.
     pub fn on_context_lost(
         &mut self,
@@ -78,13 +94,7 @@ impl PresenterRecoveryState {
             self.retry_after = None;
             return RecoveryDecision::DegradeToCpu;
         }
-        if self
-            .window_start
-            .is_none_or(|start| now.saturating_duration_since(start) > RECOVERY_WINDOW)
-        {
-            self.window_start = Some(now);
-            self.attempts_in_window = 0;
-        }
+        self.reset_window_if_expired(now);
         if self.attempts_in_window >= RECOVERY_MAX_ATTEMPTS {
             self.degraded_to_cpu = true;
             self.retry_after = None;
@@ -105,6 +115,17 @@ impl PresenterRecoveryState {
 
     /// Records a failed hardware swapchain recreation attempt at `now`.
     pub fn on_rebuild_failed(&mut self, now: Instant) -> RecoveryDecision {
+        if !self.preferred_backend.is_hardware() {
+            self.degraded_to_cpu = true;
+            self.retry_after = None;
+            return RecoveryDecision::DegradeToCpu;
+        }
+        self.reset_window_if_expired(now);
+        if self.attempts_in_window == 0 {
+            // Count the initial rebuild attempt that just failed (e.g. post-suspend resume or
+            // after sliding-window expiry) so backoff starts at `RECOVERY_BACKOFFS[1]` (100 ms).
+            self.attempts_in_window = 1;
+        }
         if self.attempts_in_window >= RECOVERY_MAX_ATTEMPTS {
             self.degraded_to_cpu = true;
             self.retry_after = None;
@@ -128,12 +149,13 @@ impl PresenterRecoveryState {
     }
 
     /// Re-arms a single hardware probe on OS sleep/wake when previously degraded to CPU.
-    /// Returns `true` when the caller should probe hardware now.
+    /// Sets `attempts_in_window = RECOVERY_MAX_ATTEMPTS` so a failing wake probe degrades back to
+    /// Softbuffer immediately on `on_rebuild_failed` (0 ms blank screen).
     pub fn on_system_wake(&mut self, now: Instant) -> bool {
         if self.degraded_to_cpu && self.preferred_backend.is_hardware() {
             self.degraded_to_cpu = false;
             self.window_start = Some(now);
-            self.attempts_in_window = RECOVERY_MAX_ATTEMPTS.saturating_sub(1);
+            self.attempts_in_window = RECOVERY_MAX_ATTEMPTS;
             self.retry_after = None;
             true
         } else {
@@ -141,15 +163,15 @@ impl PresenterRecoveryState {
         }
     }
 
-    /// Returns the next scheduled backoff retry deadline, if any.
+    /// Returns the next scheduled backoff retry deadline, if any (suppressed while suspended).
     #[inline]
     pub fn next_retry_at(&self) -> Option<Instant> {
-        self.retry_after
+        (!self.suspended).then_some(self.retry_after).flatten()
     }
 
     /// Consumes and returns `true` when a scheduled retry deadline is due at `now`.
     pub fn take_due_retry(&mut self, now: Instant) -> bool {
-        if self.retry_after.is_some_and(|at| now >= at) {
+        if !self.suspended && self.retry_after.is_some_and(|at| now >= at) {
             self.retry_after = None;
             true
         } else {
@@ -242,15 +264,21 @@ impl<A: DesktopApp> SurfaceWindow<A> {
 }
 
 impl<A: DesktopApp> DesktopWindowHost<A> {
-    /// Drops hardware GPU swapchains cleanly on `ApplicationHandler::suspended` while keeping
-    /// `DesktopSession` UI state, `CompositorScene`, and CPU caches intact.
+    /// Drops hardware GPU swapchains cleanly on `ApplicationHandler::suspended` (and pauses any
+    /// in-flight `Vacant` recovery backoff timers) while keeping `DesktopSession` UI state,
+    /// `CompositorScene`, and CPU caches intact.
     pub(crate) fn handle_suspended(&mut self) {
         for sw in self.windows.values_mut() {
-            if let WindowPresenter::Hardware(ref mut hw) = sw.presenter {
-                hw.trim_gpu_memory(MemoryPressureLevel::Background);
-                sw.presenter = WindowPresenter::Vacant;
-                sw.recovery.suspended = true;
-                sw.recovery.retry_after = None;
+            match &mut sw.presenter {
+                WindowPresenter::Hardware(hw) => {
+                    hw.trim_gpu_memory(MemoryPressureLevel::Background);
+                    sw.presenter = WindowPresenter::Vacant;
+                    sw.recovery.mark_suspended();
+                }
+                WindowPresenter::Vacant if sw.recovery.retry_after.is_some() => {
+                    sw.recovery.mark_suspended();
+                }
+                _ => {}
             }
         }
     }
@@ -309,6 +337,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         let earliest = self
             .windows
             .values()
+            .filter(|sw| !sw.recovery.suspended)
             .filter_map(|sw| sw.recovery.next_retry_at())
             .min();
         match earliest {
