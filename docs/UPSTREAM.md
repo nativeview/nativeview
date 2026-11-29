@@ -103,6 +103,18 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **AppKit attaches its own `NSControlGestureRecognizer` to `NSTextField`s in a live window**
   - **Observed**: A non-editable label gains a recognizer it was never given once its window handles a click, so a `gestureRecognizers.count > 0` "is pressable" test made pass-through labels swallow hits.
   - **Mitigation**: Pressable views carry `NveAppleNodePressRecognizer`; pass-through views check for that class (`nve::apple::takes_node_presses`).
+- **`NSTextFieldCell` pads its text by a private, alignment-dependent inset**
+  - **Observed**: A borderless wrapping label lays out its text 2 pt in from each side, but 4 pt per side when the paragraph is centered (`cellSize` = text width + 4 pt left / right / natural / justified, + 8 pt centered; independent of font and size). A measurer adding a fixed 4 pt made every centered label (buttons, badges) wrap its last word or glyph onto a hidden second line: "Compac", "Dange", "en-".
+  - **Mitigation**: `NveLabelCell` (`hosts/macos-shell/NveMacLabelField.mm`) sizes, draws and places the field editor on the zero-inset layout of `nve::apple::attributed_text_size` / `draw_attributed_text`, the one `native_paragraph_measure` uses; `macos_text_fit_test` asserts no ink outside the measured box.
+
+### TextKit / Core Animation (macOS + iOS)
+
+- **A fixed line height puts all its leading above the glyphs**
+  - **Observed**: With `minimumLineHeight == maximumLineHeight`, TextKit sets the baseline at line height minus the font's natural descent (rounded as TextKit rounds it), so text sits low in its line box; CSS 2.1 §10.8.1 splits the leading evenly. A 15 pt button label at line height 22.5 drew 2.6 pt low. `NSBaselineOffsetAttributeName` is no fix: `boundingRect` / `usedRect` shrink the line by the offset, and negative offsets are ignored.
+  - **Mitigation**: `draw_attributed_text` shifts the drawing origin by `half_leading_lift` (the same for every line of the paragraph); measurement is untouched. `macos_text_fit_test` checks cap top and baseline against CSS.
+- **`cornerRadius` above half the shorter side draws nothing**
+  - **Observed**: A layer whose `cornerRadius` exceeds half its shorter side renders neither background nor border in the window server (`renderInContext:` still draws it), so `radius.full` (999) pills vanished; CSS scales such radii down (Backgrounds 3 §5.5).
+  - **Mitigation**: `nve::apple::apply_corner_radius` clamps to half the shorter side, on style application and on every frame change in the reconciler; `macos_shell_test` rejects oversized radii across the kitchen-sink and studio apps.
 
 ### Qt 6 (`qtbase` / `qtdeclarative 6.12`, Homebrew split kegs)
 

@@ -468,6 +468,11 @@ int main() {
         [stack addObjectsFromArray:v.subviews];
       }
       CHECK(labels > 0u);
+      [real layoutSubtreeIfNeeded];
+      NSArray<NSString *> *clipped = clipped_labels(real);
+      for (NSString *c in clipped) std::fprintf(stderr, "  clipped label (%s): %s\n", env, c.UTF8String);
+      CHECK(clipped.count == 0u);
+      CHECK(oversized_corner_radii(real) == 0u);
       const uint32_t before = real.nveNodeCount;
       CHECK([real reloadNveDylibAtPath:@(dylib) error:&err]);
       for (int i = 0; i < 200 && real.nveNodeCount < before; ++i) {

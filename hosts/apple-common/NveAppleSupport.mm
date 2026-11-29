@@ -160,31 +160,108 @@ NSTextAlignment text_alignment_for(uint32_t align, uint8_t base_direction = NVE_
   }
 }
 
-CGSize attr_text_bounds(NSAttributedString *attrStr, CGFloat limit, uint32_t max_lines) {
-  if (max_lines > 0u) {
-    NSTextStorage *storage = [[NSTextStorage alloc] initWithAttributedString:attrStr];
-    NSLayoutManager *lm = [[NSLayoutManager alloc] init];
-    NSTextContainer *tc = [[NSTextContainer alloc] initWithSize:CGSizeMake(limit, CGFLOAT_MAX)];
-    tc.lineFragmentPadding = 0.0;
-    tc.maximumNumberOfLines = static_cast<NSUInteger>(max_lines);
-    if (attrStr.length > 0u) {
-      NSParagraphStyle *para = [attrStr attribute:NSParagraphStyleAttributeName atIndex:0u effectiveRange:nil];
-      if (para != nil) tc.lineBreakMode = para.lineBreakMode;
-    }
-    [lm addTextContainer:tc];
-    [storage addLayoutManager:lm];
-    [lm ensureLayoutForTextContainer:tc];
-    return [lm usedRectForTextContainer:tc].size;
+/// TextKit's natural descent of `font` below the baseline, rounded as TextKit rounds it (the
+/// height of an unstyled line minus its baseline), cached per font.
+CGFloat textkit_descent(NvePlatformFont *font) {
+  static NSCache<NvePlatformFont *, NSNumber *> *const cache = [[NSCache alloc] init];
+  if (NSNumber *hit = [cache objectForKey:font]) return hit.doubleValue;
+  NSTextStorage *storage = [[NSTextStorage alloc] initWithString:@"H" attributes:@{NSFontAttributeName : font}];
+  NSLayoutManager *lm = [[NSLayoutManager alloc] init];
+  NSTextContainer *tc = [[NSTextContainer alloc] initWithSize:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
+  tc.lineFragmentPadding = 0.0;
+  [lm addTextContainer:tc];
+  [storage addLayoutManager:lm];
+  const CGRect line = [lm lineFragmentRectForGlyphAtIndex:0u effectiveRange:nullptr];
+  const CGFloat descent = line.size.height - [lm locationForGlyphAtIndex:0u].y;
+  [cache setObject:@(descent) forKey:font];
+  return descent;
+}
+
+/// CSS half-leading (CSS 2.1 §10.8.1) of `text`'s fixed line heights (`minimumLineHeight ==
+/// maximumLineHeight`): how far TextKit's glyphs sit below CSS's. TextKit anchors a fixed-height
+/// line's glyphs at its bottom (baseline = height - natural descent: all extra leading above, so a
+/// button's label sits low), CSS gives each inline box half its leading above and half below. Every
+/// line of the paragraph is off by the same amount, so drawing shifts the whole layout by it; the
+/// line boxes (and so the measured size) already agree. Negative when the line height is below the
+/// font's content height (CSS overflows such glyphs evenly, TextKit only above).
+CGFloat half_leading_lift(NSAttributedString *text) {
+  __block CGFloat line_height = 0.0, descent = 0.0, css_baseline = 0.0;
+  [text enumerateAttributesInRange:NSMakeRange(0u, text.length)
+                           options:0
+                        usingBlock:^(NSDictionary<NSAttributedStringKey, id> *attrs, NSRange, BOOL *) {
+                          NvePlatformFont *font = attrs[NSFontAttributeName];
+                          if (font == nil) return;
+                          NSParagraphStyle *para = attrs[NSParagraphStyleAttributeName];
+                          const CGFloat fixed = para != nil && para.maximumLineHeight > 0.0 &&
+                                                        para.minimumLineHeight == para.maximumLineHeight
+                                                    ? para.maximumLineHeight
+                                                    : 0.0;
+                          const CGFloat content = font.ascender - font.descender;
+                          line_height = std::max(line_height, fixed);
+                          descent = std::max(descent, textkit_descent(font));
+                          css_baseline = std::max(css_baseline, ((fixed > 0.0 ? fixed : content) - content) * 0.5 + font.ascender);
+                        }];
+  return line_height > 0.0 ? (line_height - descent) - css_baseline : 0.0;
+}
+
+constexpr NSStringDrawingOptions kTextDrawingOptions =
+    NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading;
+
+/// `max_lines` layout: a zero-padding TextKit stack whose container honors the line cap and the
+/// first paragraph's break mode (`NSStringDrawing` has no line cap). Returns the storage: it owns
+/// the layout manager, which only references it weakly.
+NSTextStorage *capped_layout(NSAttributedString *text, CGFloat limit, uint32_t max_lines) {
+  NSTextStorage *storage = [[NSTextStorage alloc] initWithAttributedString:text];
+  NSLayoutManager *lm = [[NSLayoutManager alloc] init];
+  NSTextContainer *tc = [[NSTextContainer alloc] initWithSize:CGSizeMake(limit, CGFLOAT_MAX)];
+  tc.lineFragmentPadding = 0.0;
+  tc.maximumNumberOfLines = static_cast<NSUInteger>(max_lines);
+  if (text.length > 0u) {
+    NSParagraphStyle *para = [text attribute:NSParagraphStyleAttributeName atIndex:0u effectiveRange:nil];
+    if (para != nil) tc.lineBreakMode = para.lineBreakMode;
   }
-  constexpr NSStringDrawingOptions kOptions = NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading;
-#if TARGET_OS_OSX
-  return [attrStr boundingRectWithSize:NSMakeSize(limit, CGFLOAT_MAX) options:kOptions].size;
-#else
-  return [attrStr boundingRectWithSize:CGSizeMake(limit, CGFLOAT_MAX) options:kOptions context:nil].size;
-#endif
+  [lm addTextContainer:tc];
+  [storage addLayoutManager:lm];
+  [lm ensureLayoutForTextContainer:tc];
+  return storage;
 }
 
 }  // namespace
+
+CGSize attributed_text_size(NSAttributedString *text, CGFloat limit, uint32_t max_lines) {
+  if (max_lines > 0u) {
+    NSTextStorage *storage = capped_layout(text, limit, max_lines);
+    NSLayoutManager *lm = storage.layoutManagers.firstObject;
+    return [lm usedRectForTextContainer:lm.textContainers.firstObject].size;
+  }
+#if TARGET_OS_OSX
+  return [text boundingRectWithSize:NSMakeSize(limit, CGFLOAT_MAX) options:kTextDrawingOptions].size;
+#else
+  return [text boundingRectWithSize:CGSizeMake(limit, CGFLOAT_MAX) options:kTextDrawingOptions context:nil].size;
+#endif
+}
+
+void draw_attributed_text(NSAttributedString *text, CGRect rect, uint32_t max_lines) {
+  if (text.length == 0u || rect.size.width <= 0.0) return;
+  // Laid out like `attributed_text_size` (unbounded height): a line past `rect` still draws, so the
+  // view's bounds clip it visibly instead of NSStringDrawing silently dropping it. Glyphs sit at
+  // CSS's half-leading position (top-left origin: lifting = smaller y).
+  rect.origin.y -= half_leading_lift(text);
+  rect.size.height = CGFLOAT_MAX;
+  if (max_lines > 0u) {
+    NSTextStorage *storage = capped_layout(text, rect.size.width, max_lines);
+    NSLayoutManager *lm = storage.layoutManagers.firstObject;
+    const NSRange glyphs = [lm glyphRangeForTextContainer:lm.textContainers.firstObject];
+    [lm drawBackgroundForGlyphRange:glyphs atPoint:rect.origin];
+    [lm drawGlyphsForGlyphRange:glyphs atPoint:rect.origin];
+    return;
+  }
+#if TARGET_OS_OSX
+  [text drawWithRect:rect options:kTextDrawingOptions];
+#else
+  [text drawWithRect:rect options:kTextDrawingOptions context:nil];
+#endif
+}
 
 uint64_t current_timestamp_us() noexcept {
   return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
@@ -437,9 +514,10 @@ void native_paragraph_measure(void *ctx, const NveTextParagraphView *para, float
                                  }
                                  if (seen != nil) [seen addObject:cluster];
                                  widest = std::max(
-                                     widest, std::ceil(attr_text_bounds([attrStr attributedSubstringFromRange:range],
-                                                                        CGFLOAT_MAX, 0u)
-                                                           .width));
+                                     widest,
+                                     std::ceil(attributed_text_size([attrStr attributedSubstringFromRange:range],
+                                                                    CGFLOAT_MAX, 0u)
+                                                   .width));
                                }];
         } else {
           static NSCharacterSet *const kWhitespace = NSCharacterSet.whitespaceAndNewlineCharacterSet;
@@ -454,7 +532,8 @@ void native_paragraph_measure(void *ctx, const NveTextParagraphView *para, float
               if (seen == nil || ![seen containsObject:word]) {
                 if (seen != nil) [seen addObject:word];
                 widest = std::max(
-                    widest, std::ceil(attr_text_bounds([attrStr attributedSubstringFromRange:range], CGFLOAT_MAX, 0u).width));
+                    widest,
+                    std::ceil(attributed_text_size([attrStr attributedSubstringFromRange:range], CGFLOAT_MAX, 0u).width));
               }
             }
             pos = ws.location == NSNotFound ? total : NSMaxRange(ws);
@@ -465,13 +544,8 @@ void native_paragraph_measure(void *ctx, const NveTextParagraphView *para, float
         limit = static_cast<CGFloat>(max_width);
       }
     }
-    const CGSize bounds = attr_text_bounds(attrStr, limit, para->max_lines);
-#if TARGET_OS_OSX
-    constexpr double kHorizontalSlack = 4.0;  // NSTextFieldCell 2pt leading + trailing inset
-#else
-    constexpr double kHorizontalSlack = 0.0;
-#endif
-    *out_width = static_cast<float>(std::ceil(bounds.width) + kHorizontalSlack);
+    const CGSize bounds = attributed_text_size(attrStr, limit, para->max_lines);
+    *out_width = static_cast<float>(std::ceil(bounds.width));
     *out_height = static_cast<float>(std::ceil(bounds.height));
   }
 }
@@ -564,10 +638,15 @@ uint32_t native_paragraph_hit_test(void *ctx, const NveTextParagraphView *para, 
   }
 }
 
-void apply_common_layer_style(CALayer *layer, const NodeStyle &style) {
+void apply_corner_radius(CALayer *layer, float border_radius, CGSize box) {
+  const CGFloat radius = std::min(static_cast<CGFloat>(border_radius), std::min(box.width, box.height) * 0.5);
+  if (layer != nil && layer.cornerRadius != radius) layer.cornerRadius = std::max<CGFloat>(radius, 0.0);
+}
+
+void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box) {
   if (layer == nil) return;
   layer.backgroundColor = (style.background_rgba >> 24u) != 0u ? color_from_rgba(style.background_rgba).CGColor : nil;
-  layer.cornerRadius = static_cast<CGFloat>(style.border_radius);
+  apply_corner_radius(layer, style.border_radius, box);
   layer.borderWidth = static_cast<CGFloat>(style.border_width);
   layer.borderColor = (style.border_rgba >> 24u) != 0u ? color_from_rgba(style.border_rgba).CGColor : nil;
   layer.opacity = style.visible ? style.opacity : 0.0f;

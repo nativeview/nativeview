@@ -51,6 +51,7 @@ add_library(nve_macos_shell_lib STATIC
   "${NVE_APPLE_COMMON_DIR}/NveAppleComponentHost+Session.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleComponentHost+TopLayer.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleComponentViewBase.mm"
+  NveMacLabelField.mm
   NveMacWindowManager.mm
   RCTNveMacComponentView.mm
 )
@@ -105,7 +106,7 @@ add_dependencies(nve_macos_shell_test
   nve_test_dylib_no_entry nve_test_dylib_no_surface nve_test_dylib_stateful nve_test_dylib_create_fail)
 add_test(NAME macos_shell_test COMMAND nve_macos_shell_test)
 
-foreach(_suite parity hit_test svg top_layer external_drag)
+foreach(_suite parity hit_test svg top_layer external_drag text_fit)
   add_executable(nve_macos_${_suite}_test tests/macos_${_suite}_test.mm)
   target_compile_options(nve_macos_${_suite}_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
   target_link_libraries(nve_macos_${_suite}_test PRIVATE nve_macos_shell_lib)

@@ -55,6 +55,8 @@ struct AppleView {
   uint64_t image_request_seq = 0u;
   nve::apple::ImageResizeMode image_fit = nve::apple::ImageResizeMode::Cover;
   float image_border_radius = 0.0f;
+  /// CSS `border-radius`, re-clamped to the frame on every resize (`apply_corner_radius`).
+  float border_radius = 0.0f;
   /// Last `nve.canvas` draw-list resource id and generation applied to `NveAppleCanvasView`.
   uint32_t canvas_draw_list = 0u;
   uint32_t canvas_generation = 0u;
@@ -271,7 +273,8 @@ struct NveAppleAdapter {
 #endif
       // Apply shared layer style & accessibility directly, bypassing `[views nveUpdateNativeView:]`
       // so UIKit does not overwrite `userInteractionEnabled` on interactive plugin views (`WKWebView`, etc.).
-      nve::apple::apply_common_layer_style(h.view.layer, v.style);
+      h.border_radius = v.style.border_radius;
+      nve::apple::apply_common_layer_style(h.view.layer, v.style, v.frame.size);
       nve::apple::apply_node_accessibility(h.view, v.kind, v.semantics);
       const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index};
       h.plugin->update_view(h.view, ctx);
@@ -328,6 +331,7 @@ struct NveAppleAdapter {
     }
     const bool restacked = h.z_index != v.style.z_index;
     h.z_index = v.style.z_index;
+    h.border_radius = v.style.border_radius;
     place(h, n);
     if (restacked && h.view.superview != nil) [restack addObject:h.view.superview];
   }
@@ -339,7 +343,7 @@ struct NveAppleAdapter {
 #if TARGET_OS_OSX
     root.wantsLayer = YES;
 #endif
-    nve::apple::apply_common_layer_style(root.layer, nve::apple::node_view(n).style);
+    nve::apple::apply_common_layer_style(root.layer, nve::apple::node_view(n).style, root.bounds.size);
   }
 
   void destroy(uint32_t node_id, Handle &h) {
@@ -470,7 +474,10 @@ struct NveAppleAdapter {
   /// Frame relative to the parent's content; a moved / resized child re-sizes its scroll parent.
   void place(AppleView &h, const NodeGeometry &g) {
     const CGRect local = cg_rect(g.local);
-    if (!CGRectEqualToRect(h.view.frame, local)) h.view.frame = local;
+    if (!CGRectEqualToRect(h.view.frame, local)) {
+      h.view.frame = local;
+      nve::apple::apply_corner_radius(h.view.layer, h.border_radius, local.size);
+    }
     queue_scroll(h);
     if (g.parent != 0u) {
       if (AppleView *parent = tree->find(g.parent)) queue_scroll(*parent);

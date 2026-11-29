@@ -3,6 +3,7 @@
 #import "NveAppleSvgView.h"
 #import "NveAppleComponentHost.h"
 #import "NveAppleNodePress.h"
+#import "NveMacLabelField.h"
 
 #include <nve/generated/nve_tables.generated.h>
 #include <nve/host/drag_events.hpp>
@@ -96,30 +97,6 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
   [super scrollWheel:event];
 }
 
-@end
-
-/// Non-editable label passing mouse hit-testing through to interactive ancestors unless it has
-/// its own gesture recognizers; also paints `NVE_TEXT_DECORATION_OVERLINE` when enabled.
-@interface NveLabelTextField : NSTextField
-@property (nonatomic, assign) BOOL nveOverline;
-@property (nonatomic, strong, nullable) NSColor *nveOverlineColor;
-@end
-
-@implementation NveLabelTextField
-- (NSView *)hitTest:(NSPoint)point {
-  return (self.selectable || nve::apple::takes_node_presses(self)) ? [super hitTest:point] : nil;
-}
-
-- (void)drawRect:(NSRect)dirtyRect {
-  [super drawRect:dirtyRect];
-  if (self.nveOverline && self.stringValue.length > 0 && self.bounds.size.width > 0.0) {
-    NSColor *col = self.nveOverlineColor ?: self.textColor ?: NSColor.labelColor;
-    [col setFill];
-    // Pixel-aligned 1 pt stroke on the top edge (view is flipped): a half-point offset smears it
-    // over two device rows at 1x and leaves device row 0 empty at 2x.
-    NSRectFill(NSMakeRect(2.0, 0.0, std::max(0.0, self.bounds.size.width - 4.0), 1.0));
-  }
-}
 @end
 
 @interface RCTNveMacComponentView () <NSTextFieldDelegate, NSDraggingDestination>
@@ -261,19 +238,8 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
 
 - (NSView *)nveCreateNativeViewForNode:(const NodeView &)node {
   switch (node.kind) {
-    case NodeKind::Text: {
-      NveLabelTextField *label = [[NveLabelTextField alloc] initWithFrame:NSZeroRect];
-      label.editable = NO;
-      label.selectable = NO;
-      label.bordered = NO;
-      label.drawsBackground = NO;
-      label.usesSingleLineMode = NO;
-      label.lineBreakMode = NSLineBreakByWordWrapping;
-      label.cell.wraps = YES;
-      label.cell.scrollable = NO;
-      label.wantsLayer = YES;
-      return label;
-    }
+    case NodeKind::Text:
+      return [[NveLabelTextField alloc] initWithFrame:NSZeroRect];
     case NodeKind::Image: {
       NveAppleImageView *image = [[NveAppleImageView alloc] initWithFrame:NSZeroRect];
       image.imageFrameStyle = NSImageFrameNone;
@@ -376,6 +342,7 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
       field.font = font;
       if ([field isKindOfClass:[NveLabelTextField class]]) {
         NveLabelTextField *lbl = (NveLabelTextField *)field;
+        lbl.nveMaxLines = node.style.max_lines;
         const BOOL overline = (node.style.text_decoration & NVE_TEXT_DECORATION_OVERLINE) != 0u;
         if (lbl.nveOverline != overline || lbl.nveOverlineColor != color) {
           lbl.nveOverline = overline;

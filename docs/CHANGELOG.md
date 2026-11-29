@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Apple Hosts Draw Labels on the Measured Layout
+
+- **No clipped labels on macOS**: `native_paragraph_measure` added a fixed 4 pt for `NSTextFieldCell`'s inset, but the cell pads centered text by 8 pt, so centered labels (buttons, badges, pills) wrapped their last glyph onto a hidden line ("Compac", "Inspecto", "en-"). Labels are now `NveLabelTextField` + `NveLabelCell` (`hosts/macos-shell/NveMacLabelField.{h,mm}`), which size and draw through `nve::apple::attributed_text_size` / `draw_attributed_text`, the zero-inset TextKit layout the measurer uses; the slack constant is gone and selectable labels keep their text in place under the field editor. The iOS `NveIosLabelView` draws through the same function.
+- **CSS half-leading**: TextKit anchors fixed line heights at the bottom, so every label with a `line_height` (all button labels) sat low; `draw_attributed_text` lifts the glyphs to the CSS position.
+- **Visible pills**: Core Animation draws nothing for a `cornerRadius` above half the layer's shorter side, so `radius.full` badges had no background; `apply_corner_radius` clamps it as CSS does, also on resize.
+- **Tests**: new `macos_text_fit_test` (26k cases: strings x weights x sizes x alignments x letter spacing x wrap modes x widths, mixed runs, `max_lines`; no ink outside the measured box, fitting size within it, cap top and baseline at the CSS position); `macos_shell_test` rejects clipped labels and oversized corner radii in the kitchen-sink and studio apps.
+
 ## Skia Plugins Draw Natively into a Recorded Picture Cache (ADR-014)
 
 - **One plugin contract ([INV:plugins-native-skia])**: `SkiaTableSystem::paint(store, node, &PluginCanvas) -> bool` draws in node-local logical units on a native `skia_safe::Canvas`. Deleted `SkiaSystemPaintCtx` (plugin `PixelBuffer`), `NativeSkiaSurface` / `prefers_skia_canvas` / `paint_skia_canvas`, the renderer's `get_or_render_plugin` CPU raster + RGBA texture upload, its scratch buffers and the 4096 px cap. `SkiaPluginContext` lost its unused `EventBatchBuf` (`scene_paint_parts` / `scene_and_inspector_parts` take `&self`).

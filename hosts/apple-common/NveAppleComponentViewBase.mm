@@ -306,7 +306,7 @@ void update_image_view(NveAppleImageView *view, NvePlatformImage *image, ImageRe
 #if TARGET_OS_OSX
   view.wantsLayer = YES;
 #endif
-  nve::apple::apply_common_layer_style(view.layer, node.style);
+  nve::apple::apply_common_layer_style(view.layer, node.style, node.frame.size);
   nve::apple::apply_node_accessibility(view, node.kind, node.semantics);
 }
 

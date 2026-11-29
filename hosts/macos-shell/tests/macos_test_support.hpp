@@ -226,6 +226,50 @@ inline CGFloat font_size(RCTNveMacComponentView *view, uint32_t node) {
   return [v isKindOfClass:[NSTextField class]] ? ((NSTextField *)v).font.pointSize : -1.0;
 }
 
+/// Visible labels whose laid-out frame is too small for the text the cell draws (a wrapped word
+/// pushed onto a line past the frame, or a single line wider than it), as `"text" w x h need`.
+inline NSArray<NSString *> *clipped_labels(NSView *root) {
+  NSMutableArray<NSString *> *out = [NSMutableArray array];
+  NSMutableArray<NSView *> *stack = [NSMutableArray arrayWithObject:root];
+  while (stack.count > 0) {
+    NSView *v = stack.lastObject;
+    [stack removeLastObject];
+    if (v.hidden) continue;
+    [stack addObjectsFromArray:v.subviews];
+    if (![v isKindOfClass:[NSTextField class]] || ((NSTextField *)v).editable) continue;
+    NSTextField *field = (NSTextField *)v;
+    const NSSize box = field.bounds.size;
+    if (field.stringValue.length == 0u || box.width <= 0.0 || box.height <= 0.0) continue;
+    if (field.maximumNumberOfLines != 0 || field.lineBreakMode == NSLineBreakByTruncatingTail) continue;
+    const NSSize need = field.cell.wraps ? [field.cell cellSizeForBounds:NSMakeRect(0, 0, box.width, CGFLOAT_MAX)]
+                                         : field.cell.cellSize;
+    if (need.width > box.width + 0.5 || need.height > box.height + 0.5) {
+      [out addObject:[NSString stringWithFormat:@"\"%@\" %.2fx%.2f need %.2fx%.2f", field.stringValue, box.width,
+                                                box.height, need.width, need.height]];
+    }
+  }
+  return out;
+}
+
+/// Layers whose `cornerRadius` exceeds half their shorter side: Core Animation draws neither their
+/// background nor border (a `radius.full` pill would vanish), where CSS scales the radius down.
+inline NSUInteger oversized_corner_radii(NSView *root) {
+  NSUInteger oversized = 0u;
+  NSMutableArray<NSView *> *stack = [NSMutableArray arrayWithObject:root];
+  while (stack.count > 0) {
+    NSView *v = stack.lastObject;
+    [stack removeLastObject];
+    [stack addObjectsFromArray:v.subviews];
+    const CGSize size = v.layer.bounds.size;
+    if (v.layer != nil && v.layer.cornerRadius > std::min(size.width, size.height) * 0.5 + 0.01) {
+      std::fprintf(stderr, "  oversized corner radius %.1f on %.1fx%.1f %s\n", v.layer.cornerRadius, size.width,
+                   size.height, NSStringFromClass(v.class).UTF8String);
+      ++oversized;
+    }
+  }
+  return oversized;
+}
+
 }  // namespace macos_test
 
 using namespace macos_test;
