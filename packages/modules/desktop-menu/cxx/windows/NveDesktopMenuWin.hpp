@@ -42,6 +42,12 @@ struct WinAccelEntry {
   uint16_t cmd_id = 0u;
 };
 
+/// Queued non-blocking context-menu request preserving the caller's target `NveSurfaceToken`.
+struct PendingContextMenu {
+  NveSurfaceToken surface{0u, 0u};
+  nve::hybrid::ContextMenuRequest req;
+};
+
 class WinDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
  public:
   explicit WinDesktopMenuHost(NveDirectEventSink event_sink = {nullptr, nullptr});
@@ -76,14 +82,17 @@ class WinDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
   // Portable dispatch & inspection helpers (exercised directly on macOS/Linux & Win32 CTest).
   [[nodiscard]] bool dispatch_command(uint64_t window_id, uint32_t item_id,
                                       nve::hybrid::MenuEventSource source =
-                                          nve::hybrid::MenuEventSource::WindowMenuBar);
+                                          nve::hybrid::MenuEventSource::WindowMenuBar,
+                                      NveSurfaceToken surface_override = NveSurfaceToken{0u, 0u});
   /// Resolves a 16-bit Win32 `WM_COMMAND` / `ACCEL` command ID back to its 32-bit `item_id`.
   [[nodiscard]] std::optional<uint32_t> resolve_window_command_id(uint64_t window_id, uint16_t cmd_id) const;
   [[nodiscard]] std::optional<uint16_t> command_id_for_item(uint64_t window_id, uint32_t item_id) const;
   [[nodiscard]] bool dispatch_tray_event(uint32_t tray_id, nve::hybrid::TrayTrigger trigger,
                                          float x, float y);
   [[nodiscard]] std::optional<nve::hybrid::ContextMenuRequest> pop_pending_context_menu();
-  void notify_context_menu_closed(uint64_t request_id);
+  [[nodiscard]] std::optional<PendingContextMenu> take_pending_context_menu(uint64_t request_id);
+  void notify_context_menu_closed(uint64_t request_id,
+                                  NveSurfaceToken surface_override = NveSurfaceToken{0u, 0u});
   [[nodiscard]] std::optional<nve::hybrid::MenuItemSpec> find_item(uint32_t item_id) const;
   [[nodiscard]] std::optional<nve::hybrid::MenuItemSpec> find_window_item(uint64_t window_id,
                                                                           uint32_t item_id) const;
@@ -97,7 +106,6 @@ class WinDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
   struct SubmenuLocation {
     HMENU parent = nullptr;
     UINT position = 0u;
-    HMENU submenu = nullptr;
   };
 #endif
 
@@ -127,10 +135,11 @@ class WinDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
 #endif
 
   mutable std::mutex mu_;
+  bool shutting_down_ = false;
   std::shared_ptr<SinkGuard> sink_guard_;
   std::unordered_map<uint64_t, WindowMenuState> windows_;
   std::unordered_map<uint32_t, TrayState> trays_;
-  std::deque<nve::hybrid::ContextMenuRequest> pending_context_menus_;
+  std::deque<PendingContextMenu> pending_context_menus_;
 };
 
 }  // namespace nve::desktop_menu

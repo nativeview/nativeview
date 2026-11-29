@@ -6,23 +6,21 @@
 #include <nve/desktop_menu/desktop_menu_common.hpp>
 
 #if TARGET_OS_OSX
-#import <AppKit/AppKit.h>
-#import <dispatch/dispatch.h>
+#import "NveDesktopMenuAppleHelpers.hpp"
 
-#include <algorithm>
-#include <cstdlib>
-#include <cstring>
-#include <exception>
-#include <mutex>
-#include <optional>
-#include <type_traits>
 #include <unordered_map>
-#include <utility>
-#include <vector>
 
 namespace {
 
 using nve::desktop_menu::SinkGuard;
+using nve::desktop_menu::apple_detail::ActivePopups;
+using nve::desktop_menu::apple_detail::image_from_rgba;
+using nve::desktop_menu::apple_detail::MenuItemMeta;
+using nve::desktop_menu::apple_detail::ns_string;
+using nve::desktop_menu::apple_detail::resolve_macos_accelerator;
+using nve::desktop_menu::apple_detail::resolve_predefined;
+using nve::desktop_menu::apple_detail::run_on_main_sync;
+using nve::desktop_menu::apple_detail::to_std_string;
 using nve::hybrid::ContextMenuRequest;
 using nve::hybrid::DesktopMenuCapabilities;
 using nve::hybrid::MenuEventSource;
@@ -32,206 +30,6 @@ using nve::hybrid::MenuItemSpec;
 using nve::hybrid::PredefinedMenuRole;
 using nve::hybrid::TrayIconSpec;
 using nve::hybrid::TrayTrigger;
-
-template <typename Fn>
-auto run_on_main_sync(Fn&& fn) -> std::invoke_result_t<Fn> {
-  if ([NSThread isMainThread]) {
-    return fn();
-  }
-  using R = std::invoke_result_t<Fn>;
-  std::exception_ptr ex;
-  auto* ex_ptr = &ex;
-  auto* fn_ptr = &fn;
-  if constexpr (std::is_void_v<R>) {
-    dispatch_sync(dispatch_get_main_queue(), ^{
-      try {
-        (*fn_ptr)();
-      } catch (...) {
-        *ex_ptr = std::current_exception();
-      }
-    });
-    if (ex) std::rethrow_exception(ex);
-  } else {
-    std::optional<R> res;
-    auto* res_ptr = &res;
-    dispatch_sync(dispatch_get_main_queue(), ^{
-      try {
-        res_ptr->emplace((*fn_ptr)());
-      } catch (...) {
-        *ex_ptr = std::current_exception();
-      }
-    });
-    if (ex) std::rethrow_exception(ex);
-    return std::move(*res);
-  }
-}
-
-NSString* ns_string(std::string_view sv) {
-  if (sv.empty()) return @"";
-  return [[NSString alloc] initWithBytes:sv.data() length:sv.size() encoding:NSUTF8StringEncoding] ?: @"";
-}
-
-std::string to_std_string(NSString* s) {
-  if (!s) return {};
-  const char* utf8 = [s UTF8String];
-  return utf8 ? std::string(utf8) : std::string();
-}
-
-struct MenuItemMeta {
-  MenuEventSource source = MenuEventSource::AppMenuBar;
-  uint64_t window_id = 0u;
-  uint32_t item_id = 0u;
-  MenuItemKind kind = MenuItemKind::Action;
-  uint16_t radio_group = 0u;
-  __weak NSMenu* parent_menu = nil;
-};
-
-struct PredefinedBinding {
-  const char* default_title;
-  const char* key_equiv;
-  NSEventModifierFlags mods;
-  SEL action;
-};
-
-PredefinedBinding resolve_predefined(PredefinedMenuRole role) {
-  switch (role) {
-    case PredefinedMenuRole::About:
-      return {"About", "", 0, @selector(orderFrontStandardAboutPanel:)};
-    case PredefinedMenuRole::Hide:
-      return {"Hide", "h", NSEventModifierFlagCommand, @selector(hide:)};
-    case PredefinedMenuRole::HideOthers:
-      return {"Hide Others", "h", NSEventModifierFlagCommand | NSEventModifierFlagOption,
-              @selector(hideOtherApplications:)};
-    case PredefinedMenuRole::ShowAll:
-      return {"Show All", "", 0, @selector(unhideAllApplications:)};
-    case PredefinedMenuRole::Quit:
-      return {"Quit", "q", NSEventModifierFlagCommand, @selector(terminate:)};
-    case PredefinedMenuRole::Undo:
-      return {"Undo", "z", NSEventModifierFlagCommand, @selector(undo:)};
-    case PredefinedMenuRole::Redo:
-      return {"Redo", "z", NSEventModifierFlagCommand | NSEventModifierFlagShift, @selector(redo:)};
-    case PredefinedMenuRole::Cut:
-      return {"Cut", "x", NSEventModifierFlagCommand, @selector(cut:)};
-    case PredefinedMenuRole::Copy:
-      return {"Copy", "c", NSEventModifierFlagCommand, @selector(copy:)};
-    case PredefinedMenuRole::Paste:
-      return {"Paste", "v", NSEventModifierFlagCommand, @selector(paste:)};
-    case PredefinedMenuRole::SelectAll:
-      return {"Select All", "a", NSEventModifierFlagCommand, @selector(selectAll:)};
-    case PredefinedMenuRole::Minimize:
-      return {"Minimize", "m", NSEventModifierFlagCommand, @selector(performMiniaturize:)};
-    case PredefinedMenuRole::Zoom:
-      return {"Zoom", "", 0, @selector(performZoom:)};
-    case PredefinedMenuRole::FullScreen:
-      return {"Toggle Full Screen", "f", NSEventModifierFlagCommand | NSEventModifierFlagControl,
-              @selector(toggleFullScreen:)};
-    case PredefinedMenuRole::CloseWindow:
-      return {"Close Window", "w", NSEventModifierFlagCommand, @selector(performClose:)};
-    case PredefinedMenuRole::None:
-      break;
-  }
-  return {"", "", 0, nil};
-}
-
-void resolve_macos_accelerator(std::string_view spec, NSString* __autoreleasing* out_key,
-                               NSEventModifierFlags* out_mods) {
-  *out_key = @"";
-  *out_mods = 0;
-  const auto parsed = nve::desktop_menu::parse_accelerator(spec);
-  if (!parsed.has_value()) return;
-  NSEventModifierFlags mods = 0;
-  if (parsed->ctrl) mods |= NSEventModifierFlagControl;
-  if (parsed->alt) mods |= NSEventModifierFlagOption;
-  if (parsed->shift) mods |= NSEventModifierFlagShift;
-  if (parsed->meta || parsed->cmd_or_ctrl) mods |= NSEventModifierFlagCommand;
-  *out_mods = mods;
-
-  const std::string& k = parsed->key_upper;
-  if (k.size() == 1) {
-    char lower = static_cast<char>(std::tolower(static_cast<unsigned char>(k[0])));
-    *out_key = [[NSString alloc] initWithBytes:&lower length:1 encoding:NSASCIIStringEncoding];
-    return;
-  }
-  auto uni = [](unichar c) -> NSString* { return [NSString stringWithCharacters:&c length:1]; };
-  if (k == "ENTER") *out_key = @"\r";
-  else if (k == "ESCAPE") *out_key = uni(0x001B);
-  else if (k == "TAB") *out_key = @"\t";
-  else if (k == "SPACE") *out_key = @" ";
-  else if (k == "BACKSPACE") *out_key = uni(0x0008);
-  else if (k == "DELETE") *out_key = uni(NSDeleteFunctionKey);
-  else if (k == "INSERT") *out_key = uni(NSInsertFunctionKey);
-  else if (k == "UP" || k == "ARROWUP") *out_key = uni(NSUpArrowFunctionKey);
-  else if (k == "DOWN" || k == "ARROWDOWN") *out_key = uni(NSDownArrowFunctionKey);
-  else if (k == "LEFT" || k == "ARROWLEFT") *out_key = uni(NSLeftArrowFunctionKey);
-  else if (k == "RIGHT" || k == "ARROWRIGHT") *out_key = uni(NSRightArrowFunctionKey);
-  else if (k == "HOME") *out_key = uni(NSHomeFunctionKey);
-  else if (k == "END") *out_key = uni(NSEndFunctionKey);
-  else if (k == "PAGEUP") *out_key = uni(NSPageUpFunctionKey);
-  else if (k == "PAGEDOWN") *out_key = uni(NSPageDownFunctionKey);
-  else if (k.size() >= 2 && k[0] == 'F') {
-    const int fn = std::atoi(k.c_str() + 1);
-    if (fn >= 1 && fn <= 24) *out_key = uni(static_cast<unichar>(NSF1FunctionKey + (fn - 1)));
-  }
-}
-
-NSImage* image_from_rgba(uint32_t w, uint32_t h, const std::vector<uint8_t>& rgba, bool is_template) {
-  if (rgba.empty() || w == 0u || h == 0u) return nil;
-  NSBitmapImageRep* rep = [[NSBitmapImageRep alloc]
-      initWithBitmapDataPlanes:NULL
-                    pixelsWide:static_cast<NSInteger>(w)
-                    pixelsHigh:static_cast<NSInteger>(h)
-                 bitsPerSample:8
-               samplesPerPixel:4
-                      hasAlpha:YES
-                      isPlanar:NO
-                colorSpaceName:NSCalibratedRGBColorSpace
-                  bitmapFormat:NSBitmapFormatAlphaNonpremultiplied
-                   bytesPerRow:static_cast<NSInteger>(w * 4u)
-                  bitsPerPixel:32];
-  if (!rep || !rep.bitmapData) return nil;
-  std::memcpy(rep.bitmapData, rgba.data(), rgba.size());
-  // Clamp high-DPI Retina tray images (> 22 px) proportionally to 18 pt so 36x36 @2x renders crisp.
-  const CGFloat max_dim = static_cast<CGFloat>(std::max(w, h));
-  const CGFloat scale = (max_dim > 22.0) ? (18.0 / max_dim) : 1.0;
-  NSImage* img = [[NSImage alloc] initWithSize:NSMakeSize(static_cast<CGFloat>(w) * scale,
-                                                          static_cast<CGFloat>(h) * scale)];
-  [img addRepresentation:rep];
-  [img setTemplate:(is_template ? YES : NO)];
-  return img;
-}
-
-struct ActivePopups {
-  std::mutex mu;
-  std::vector<__weak NSMenu*> menus;
-
-  void add(NSMenu* m) {
-    if (!m) return;
-    std::lock_guard<std::mutex> lock(mu);
-    menus.push_back(m);
-  }
-
-  void remove(NSMenu* m) {
-    std::lock_guard<std::mutex> lock(mu);
-    menus.erase(std::remove_if(menus.begin(), menus.end(),
-                               [m](__weak NSMenu* cur) { return cur == nil || cur == m; }),
-                menus.end());
-  }
-
-  // Must run on the AppKit main thread.
-  void cancel_all_on_main() {
-    std::vector<NSMenu*> strong_list;
-    {
-      std::lock_guard<std::mutex> lock(mu);
-      for (__weak NSMenu* m : menus) {
-        if (NSMenu* strong = m) strong_list.push_back(strong);
-      }
-      menus.clear();
-    }
-    for (NSMenu* m : strong_list) {
-      [m cancelTrackingWithoutAnimation];
-    }
-  }
-};
 
 }  // namespace
 
@@ -459,6 +257,7 @@ struct AppleDesktopMenuHost::Impl {
       tgt = target;
     }
 
+    const bool has_work = (old_app_root != nil) || !old_trays.empty() || (popups && !popups->empty());
     auto cleanup = [detach_nsapp, old_app_root,
                     old_app = std::make_shared<OwnedAppleMenu>(std::move(old_app_menu)),
                     old_t = std::make_shared<std::vector<OwnedAppleTray>>(std::move(old_trays)),
@@ -489,10 +288,18 @@ struct AppleDesktopMenuHost::Impl {
 
     if ([NSThread isMainThread]) {
       cleanup();
-    } else if (old_app_root != nil || !old_trays.empty()) {
-      dispatch_async(dispatch_get_main_queue(), ^{
-        cleanup();
-      });
+    } else if (has_work) {
+      // Schedule on kCFRunLoopCommonModes so modal NSEventTrackingRunLoopMode popups cancel immediately.
+      if (CFRunLoopRef main_rl = CFRunLoopGetMain()) {
+        CFRunLoopPerformBlock(main_rl, kCFRunLoopCommonModes, ^{
+          cleanup();
+        });
+        CFRunLoopWakeUp(main_rl);
+      } else {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          cleanup();
+        });
+      }
     }
   }
 };

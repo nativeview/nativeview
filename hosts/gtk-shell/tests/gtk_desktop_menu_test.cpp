@@ -148,10 +148,12 @@ void nve_test_gtk_desktop_menu() {
   std::vector<MenuItemSpec> items{
       MenuItemSpec{1u, 0u, MenuItemKind::Submenu, PredefinedMenuRole::None, "File_Menu", "", true, false, 0u},
       MenuItemSpec{10u, 1u, MenuItemKind::Action, PredefinedMenuRole::None, "Open_File", "CmdOrCtrl+O", true, false, 0u},
-      MenuItemSpec{11u, 1u, MenuItemKind::Checkbox, PredefinedMenuRole::None, "Word Wrap", "Ctrl+Up", true, false, 0u},
+      MenuItemSpec{11u, 1u, MenuItemKind::Checkbox, PredefinedMenuRole::None, "Word Wrap", "Ctrl+ArrowUp", true, false, 0u},
       MenuItemSpec{12u, 1u, MenuItemKind::Radio, PredefinedMenuRole::None, "Tabs", "PageUp", true, true, 3u},
       MenuItemSpec{13u, 1u, MenuItemKind::Radio, PredefinedMenuRole::None, "Spaces", "CmdOrCtrl+/", true, false, 3u},
       MenuItemSpec{14u, 1u, MenuItemKind::Separator, PredefinedMenuRole::None, "", "", true, false, 0u},
+      MenuItemSpec{15u, 1u, MenuItemKind::Action, PredefinedMenuRole::None, "Toggle", "Shift+Spacebar", true, false, 0u},
+      MenuItemSpec{16u, 1u, MenuItemKind::Action, PredefinedMenuRole::None, "Bad Accel", "CmdOrCtrl+Bogus", true, false, 0u},
   };
   const auto items_wire = enc_items(items);
   NVE_CHECK(ops->set_window_menu(ops->host_ctx, surface, 41u, items_wire.data(), items_wire.size()) == NVE_MOD_OK);
@@ -163,6 +165,8 @@ void nve_test_gtk_desktop_menu() {
   NVE_CHECK(menu_host.item_accel(11u) == "<Control>Up");
   NVE_CHECK(menu_host.item_accel(12u) == "Page_Up");
   NVE_CHECK(menu_host.item_accel(13u) == "<Primary>slash");
+  NVE_CHECK(menu_host.item_accel(15u) == "<Shift>space");
+  NVE_CHECK(menu_host.item_accel(16u).empty());
 
   // 3. O(1) updateItem mutates live GSimpleAction enabled/label/submenu without stripping accel!
   MenuItemPatch patch{};
@@ -288,5 +292,32 @@ void nve_test_gtk_desktop_menu() {
     worker.join();
     NVE_CHECK(worker_code.load() == NVE_MOD_CANCELLED);
     modules.unregister_all();
+  }
+
+  // 9. Window-first close teardown regression (R2-P0-1): destroy GtkWindow + GtkBox menu bar +
+  //    live GtkPopoverMenu BEFORE detach_window() and shutdown() (must be 100% UAF-free under ASan).
+  {
+    GtkWidget* close_first_win = gtk_window_new();
+    GtkWidget* root_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_window_set_child(GTK_WINDOW(close_first_win), root_box);
+    gtk_window_present(GTK_WINDOW(close_first_win));
+    spin();
+
+    GtkDesktopMenuHost host2;
+    host2.attach_window(91u, close_first_win, root_box, root_box);
+    host2.setWindowMenu(NveSurfaceToken{0u, 0u}, 91u, items);
+    ContextMenuRequest pop_req = ctx;
+    pop_req.requestId = 901u;
+    pop_req.windowId = 91u;
+    host2.showContextMenu(NveSurfaceToken{0u, 0u}, pop_req);
+    spin();
+
+    // User closes the window first, finalizing GtkWindow, GtkBox, GtkPopoverMenuBar, and GtkPopoverMenu.
+    gtk_window_destroy(GTK_WINDOW(close_first_win));
+    spin();
+
+    // Subsequent detach_window() and shutdown() must observe GWeakRef==nullptr with zero UAF.
+    host2.detach_window(91u);
+    host2.shutdown();
   }
 }

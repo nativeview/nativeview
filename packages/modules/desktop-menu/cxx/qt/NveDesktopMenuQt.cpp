@@ -69,12 +69,14 @@ struct QtDesktopMenuHost::Impl {
   // Always tracked with QPointer so Qt parent-child deletion can never cause a double-free.
   QPointer<QMenuBar> owned_app_bar;
   std::unordered_map<uint32_t, QPointer<QAction>> app_actions;
+  std::vector<QPointer<QActionGroup>> app_radio_groups;
 
   struct WindowMenuEntry {
     QPointer<QWidget> widget;
     QPointer<QMenuBar> external_bar;
     QPointer<QMenuBar> owned_bar;
     std::unordered_map<uint32_t, QPointer<QAction>> actions;
+    std::vector<QPointer<QActionGroup>> radio_groups;
   };
   std::unordered_map<uint64_t, WindowMenuEntry> windows;
 
@@ -82,6 +84,7 @@ struct QtDesktopMenuHost::Impl {
     QPointer<QSystemTrayIcon> tray;
     QPointer<QMenu> menu;
     std::unordered_map<uint32_t, QPointer<QAction>> actions;
+    std::vector<QPointer<QActionGroup>> radio_groups;
   };
   std::unordered_map<uint32_t, TrayEntry> trays;
 
@@ -93,11 +96,20 @@ struct QtDesktopMenuHost::Impl {
 
   ~Impl() { shutdown_all(); }
 
+  static void clear_radio_groups_on_main(std::vector<QPointer<QActionGroup>>& groups) noexcept {
+    for (auto& g : groups) {
+      if (!g.isNull()) delete g.data();
+    }
+    groups.clear();
+  }
+
   template <typename RootContainer>
   void populate_menu_on_main(RootContainer* root, const std::vector<MenuItemSpec>& items,
                              MenuEventSource source, uint64_t window_id,
                              std::unordered_map<uint32_t, QPointer<QAction>>& out_actions,
+                             std::vector<QPointer<QActionGroup>>& out_radio_groups,
                              NveSurfaceToken surface_override = NveSurfaceToken{0u, 0u}) {
+    clear_radio_groups_on_main(out_radio_groups);
     root->clear();
     out_actions.clear();
 
@@ -160,6 +172,7 @@ struct QtDesktopMenuHost::Impl {
             grp = new QActionGroup(parent_menu ? static_cast<QObject*>(parent_menu)
                                                : static_cast<QObject*>(root));
             grp->setExclusive(true);
+            out_radio_groups.emplace_back(grp);
           }
           grp->addAction(act);
         }
@@ -219,6 +232,7 @@ struct QtDesktopMenuHost::Impl {
   void teardown_on_main() noexcept {
     std::vector<QPointer<QMenu>> popups;
     QPointer<QMenuBar> app_bar;
+    std::vector<QPointer<QActionGroup>> old_app_groups;
     std::vector<WindowMenuEntry> old_windows;
     std::vector<TrayEntry> old_trays;
     {
@@ -228,6 +242,8 @@ struct QtDesktopMenuHost::Impl {
       app_bar = owned_app_bar;
       owned_app_bar.clear();
       app_actions.clear();
+      old_app_groups = std::move(app_radio_groups);
+      app_radio_groups.clear();
       old_windows.reserve(windows.size());
       for (auto& [_, w] : windows) old_windows.push_back(std::move(w));
       windows.clear();
@@ -243,6 +259,7 @@ struct QtDesktopMenuHost::Impl {
       }
     }
     for (auto& win : old_windows) {
+      clear_radio_groups_on_main(win.radio_groups);
       if (!win.external_bar.isNull()) {
         win.external_bar->clear();
       }
@@ -251,6 +268,7 @@ struct QtDesktopMenuHost::Impl {
       }
     }
     for (auto& tray : old_trays) {
+      clear_radio_groups_on_main(tray.radio_groups);
       if (!tray.tray.isNull()) {
         tray.tray->setContextMenu(nullptr);
         tray.tray->hide();
@@ -260,6 +278,7 @@ struct QtDesktopMenuHost::Impl {
         delete tray.menu.data();
       }
     }
+    clear_radio_groups_on_main(old_app_groups);
     if (!app_bar.isNull()) {
       delete app_bar.data();
     }
@@ -310,14 +329,17 @@ void QtDesktopMenuHost::detach_window(uint64_t window_id) {
     nve::os_modules::run_sync_on_qt_main(impl_->dispatch_gate, [&] {
       QPointer<QMenuBar> ext_bar;
       QPointer<QMenuBar> own_bar;
+      std::vector<QPointer<QActionGroup>> groups;
       {
         std::lock_guard<std::mutex> lock(impl_->mu);
         auto it = impl_->windows.find(window_id);
         if (it == impl_->windows.end()) return;
         ext_bar = it->second.external_bar;
         own_bar = it->second.owned_bar;
+        groups = std::move(it->second.radio_groups);
         impl_->windows.erase(it);
       }
+      Impl::clear_radio_groups_on_main(groups);
       if (!ext_bar.isNull()) ext_bar->clear();
       if (!own_bar.isNull()) delete own_bar.data();
     });
@@ -352,7 +374,7 @@ void QtDesktopMenuHost::setAppMenu(NveSurfaceToken, const std::vector<MenuItemSp
       impl_->owned_app_bar = new QMenuBar(nullptr);
     }
     impl_->populate_menu_on_main(impl_->owned_app_bar.data(), items, MenuEventSource::AppMenuBar, 0u,
-                                 impl_->app_actions);
+                                 impl_->app_actions, impl_->app_radio_groups);
   });
 #endif
 }
@@ -370,7 +392,8 @@ void QtDesktopMenuHost::setWindowMenu(NveSurfaceToken, uint64_t windowId,
       }
       bar = entry.owned_bar.data();
     }
-    impl_->populate_menu_on_main(bar, items, MenuEventSource::WindowMenuBar, windowId, entry.actions);
+    impl_->populate_menu_on_main(bar, items, MenuEventSource::WindowMenuBar, windowId, entry.actions,
+                                 entry.radio_groups);
   });
 }
 
@@ -406,8 +429,9 @@ void QtDesktopMenuHost::showContextMenu(NveSurfaceToken surface, const ContextMe
     auto* menu = new QMenu(parent);
     menu->setAttribute(Qt::WA_DeleteOnClose, true);
     std::unordered_map<uint32_t, QPointer<QAction>> unused_actions;
+    std::vector<QPointer<QActionGroup>> unused_groups;
     impl_->populate_menu_on_main(menu, req.items, MenuEventSource::ContextMenu, req.windowId,
-                                 unused_actions, surface);
+                                 unused_actions, unused_groups, surface);
 
     auto guard = impl_->sink_guard;
     const uint64_t req_id = req.requestId;
@@ -459,9 +483,10 @@ void QtDesktopMenuHost::setTrayIcon(NveSurfaceToken, const TrayIconSpec& spec) {
     if (!spec.menuItems.empty()) {
       if (entry.menu.isNull()) entry.menu = new QMenu();
       impl_->populate_menu_on_main(entry.menu.data(), spec.menuItems, MenuEventSource::TrayMenu, 0u,
-                                   entry.actions);
+                                   entry.actions, entry.radio_groups);
       entry.tray->setContextMenu(entry.menu.data());
     } else {
+      Impl::clear_radio_groups_on_main(entry.radio_groups);
       entry.tray->setContextMenu(nullptr);
       if (!entry.menu.isNull()) {
         delete entry.menu.data();
@@ -478,6 +503,7 @@ void QtDesktopMenuHost::removeTrayIcon(NveSurfaceToken, uint32_t trayId) {
   nve::os_modules::run_sync_on_qt_main(impl_->dispatch_gate, [&] {
     QPointer<QSystemTrayIcon> tray;
     QPointer<QMenu> menu;
+    std::vector<QPointer<QActionGroup>> groups;
     {
       std::lock_guard<std::mutex> lock(impl_->mu);
       const auto it = impl_->trays.find(trayId);
@@ -486,8 +512,10 @@ void QtDesktopMenuHost::removeTrayIcon(NveSurfaceToken, uint32_t trayId) {
       }
       tray = it->second.tray;
       menu = it->second.menu;
+      groups = std::move(it->second.radio_groups);
       impl_->trays.erase(it);
     }
+    Impl::clear_radio_groups_on_main(groups);
     if (!tray.isNull()) {
       tray->setContextMenu(nullptr);
       tray->hide();

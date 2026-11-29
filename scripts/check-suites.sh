@@ -537,6 +537,8 @@ suite_ios_simulator_sdk() {
     -Ipackages/modules/system-env/cxx/apple \
     -Ipackages/modules/haptics/cxx/include \
     -Ipackages/modules/haptics/cxx/apple \
+    -Ipackages/modules/desktop-menu/cxx/include \
+    -Ipackages/modules/desktop-menu/cxx/apple \
     -Ipackages/modules/blur/cxx/include \
     -Ipackages/modules/blur/apple \
     -Ipackages/modules/video/cxx/include \
@@ -555,6 +557,7 @@ suite_ios_simulator_sdk() {
     packages/modules/linking/cxx/apple/*.mm \
     packages/modules/system-env/cxx/apple/*.mm \
     packages/modules/haptics/cxx/apple/*.mm \
+    packages/modules/desktop-menu/cxx/apple/*.mm \
     packages/modules/blur/apple/*.mm \
     packages/modules/video/apple/*.mm \
     packages/modules/webview/apple/*.mm \

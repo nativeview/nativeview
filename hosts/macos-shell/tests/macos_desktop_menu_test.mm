@@ -14,6 +14,7 @@
 #include <limits>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 #define CHECK(expr)                                                                  \
@@ -349,6 +350,27 @@ void test_end_to_end_apple_desktop_menu() {
   session_opt.reset();
   reg.unregister();
   [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+
+  // 9. Off-main-thread tray-only teardown regression (R2-P1-1):
+  //    install ONLY a tray icon (no app menu), invoke shutdown() from a worker thread, and verify
+  //    main-runloop cleanup removes the NSStatusItem cleanly without use-after-move or off-main AppKit release.
+  {
+    AppleDesktopMenuHost off_main_host({nullptr, nullptr}, /*apply_to_nsapp=*/false);
+    TrayIconSpec t{};
+    t.trayId = 77u;
+    t.tooltip = "Off-Main Teardown Tray";
+    t.iconWidth = 16u;
+    t.iconHeight = 16u;
+    t.iconRgba.assign(16u * 16u * 4u, 0xEEu);
+    t.isTemplate = true;
+    off_main_host.setTrayIcon(NveSurfaceToken{0u, 0u}, t);
+    CHECK(off_main_host.tray_item_handle(77u) != nullptr);
+
+    std::thread worker([&] { off_main_host.shutdown(); });
+    worker.join();
+    CHECK(off_main_host.tray_item_handle(77u) == nullptr);
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+  }
 }
 
 }  // namespace

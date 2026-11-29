@@ -258,28 +258,63 @@ inline std::optional<ParsedAccelerator> parse_accelerator(std::string_view spec)
     if (tok.empty()) return std::nullopt;
 
     if (is_last) {
-      std::string upper;
-      upper.reserve(tok.size());
-      for (char ch : tok) upper.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
-      if (upper == "RETURN") upper = "ENTER";
-      else if (upper == "ESC") upper = "ESCAPE";
-      else if (upper == "DEL") upper = "DELETE";
-      else if (upper == "INS") upper = "INSERT";
-      else if (upper == "PGUP") upper = "PAGEUP";
-      else if (upper == "PGDN") upper = "PAGEDOWN";
-      else if (upper == "PLUS") upper = "+";
-      else if (upper == "MINUS") upper = "-";
-      else if (upper == "EQUAL" || upper == "EQUALS") upper = "=";
-      else if (upper == "COMMA") upper = ",";
-      else if (upper == "PERIOD" || upper == "DOT") upper = ".";
-      else if (upper == "SLASH") upper = "/";
-      else if (upper == "BACKSLASH") upper = "\\";
-      else if (upper == "SEMICOLON") upper = ";";
-      else if (upper == "QUOTE" || upper == "APOSTROPHE") upper = "'";
-      else if (upper == "BRACKETLEFT") upper = "[";
-      else if (upper == "BRACKETRIGHT") upper = "]";
-      else if (upper == "BACKQUOTE" || upper == "GRAVE") upper = "`";
-      out.key_upper = std::move(upper);
+      std::string key;
+      if (tok.size() == 1u) {
+        const unsigned char ch = static_cast<unsigned char>(tok[0]);
+        if (std::isalnum(ch)) {
+          key.push_back(static_cast<char>(std::toupper(ch)));
+        } else if (ch == ',' || ch == '.' || ch == '/' || ch == ';' || ch == '\'' || ch == '[' ||
+                   ch == ']' || ch == '\\' || ch == '-' || ch == '=' || ch == '`' || ch == '+') {
+          key.push_back(static_cast<char>(ch));
+        } else {
+          return std::nullopt;
+        }
+      } else if (tok.size() == 4u && iequals_ascii(tok.substr(0, 3), "Key") &&
+                 std::isalpha(static_cast<unsigned char>(tok[3]))) {
+        key.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(tok[3]))));
+      } else if (tok.size() == 6u && iequals_ascii(tok.substr(0, 5), "Digit") &&
+                 std::isdigit(static_cast<unsigned char>(tok[5]))) {
+        key.push_back(tok[5]);
+      } else if ((tok.size() == 2u || tok.size() == 3u) && (tok[0] == 'F' || tok[0] == 'f') &&
+                 std::isdigit(static_cast<unsigned char>(tok[1])) &&
+                 (tok.size() == 2u || std::isdigit(static_cast<unsigned char>(tok[2])))) {
+        const int n = (tok.size() == 2u) ? (tok[1] - '0') : ((tok[1] - '0') * 10 + (tok[2] - '0'));
+        if (n < 1 || n > 24) return std::nullopt;
+        key = "F" + std::to_string(n);
+      } else {
+        std::string upper;
+        upper.reserve(tok.size());
+        for (char ch : tok) upper.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
+        if (upper == "ENTER" || upper == "RETURN") key = "ENTER";
+        else if (upper == "ESCAPE" || upper == "ESC") key = "ESCAPE";
+        else if (upper == "TAB") key = "TAB";
+        else if (upper == "SPACE" || upper == "SPACEBAR") key = "SPACE";
+        else if (upper == "BACKSPACE") key = "BACKSPACE";
+        else if (upper == "DELETE" || upper == "DEL") key = "DELETE";
+        else if (upper == "INSERT" || upper == "INS") key = "INSERT";
+        else if (upper == "HOME") key = "HOME";
+        else if (upper == "END") key = "END";
+        else if (upper == "PAGEUP" || upper == "PGUP") key = "PAGEUP";
+        else if (upper == "PAGEDOWN" || upper == "PGDN") key = "PAGEDOWN";
+        else if (upper == "UP" || upper == "ARROWUP") key = "UP";
+        else if (upper == "DOWN" || upper == "ARROWDOWN") key = "DOWN";
+        else if (upper == "LEFT" || upper == "ARROWLEFT") key = "LEFT";
+        else if (upper == "RIGHT" || upper == "ARROWRIGHT") key = "RIGHT";
+        else if (upper == "PLUS") key = "+";
+        else if (upper == "MINUS") key = "-";
+        else if (upper == "EQUAL" || upper == "EQUALS") key = "=";
+        else if (upper == "COMMA") key = ",";
+        else if (upper == "PERIOD" || upper == "DOT") key = ".";
+        else if (upper == "SLASH") key = "/";
+        else if (upper == "BACKSLASH") key = "\\";
+        else if (upper == "SEMICOLON") key = ";";
+        else if (upper == "QUOTE" || upper == "APOSTROPHE") key = "'";
+        else if (upper == "BRACKETLEFT") key = "[";
+        else if (upper == "BRACKETRIGHT") key = "]";
+        else if (upper == "BACKQUOTE" || upper == "GRAVE") key = "`";
+        else return std::nullopt;
+      }
+      out.key_upper = std::move(key);
     } else if (iequals_ascii(tok, "CmdOrCtrl") || iequals_ascii(tok, "CommandOrControl")) {
       if (out.cmd_or_ctrl) return std::nullopt;
       out.cmd_or_ctrl = true;

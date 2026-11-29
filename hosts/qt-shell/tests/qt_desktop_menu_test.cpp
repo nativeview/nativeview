@@ -4,6 +4,7 @@
 #include "NveQtWidget.hpp"
 #include "qt_test_helpers.hpp"
 
+#include <QActionGroup>
 #include <QSystemTrayIcon>
 
 #include <atomic>
@@ -240,10 +241,22 @@ void nve_test_qt_desktop_menu() {
   const auto nan_wire = enc_ctx(nan_ctx);
   NVE_CHECK(ops->show_context_menu(ops->host_ctx, surface, nan_wire.data(), nan_wire.size()) == NVE_MOD_INVALID_ARG);
 
-  // Repeated replacements + teardown with live popup & parent QWidget destroyed BEFORE QtDesktopMenuHost (QPointer no double-free).
-  for (int i = 0; i < 3; ++i) {
-    NVE_CHECK(ops->set_window_menu(ops->host_ctx, surface, 51u, items_wire.data(), items_wire.size()) == NVE_MOD_OK);
+  // Repeated replacements with top-level radio items must not leak QActionGroups on QMenuBar (R2-P2-2).
+  std::vector<MenuItemSpec> top_radio{
+      MenuItemSpec{201u, 0u, MenuItemKind::Radio, PredefinedMenuRole::None, "Mode A", "Ctrl+ArrowUp", true, true, 7u},
+      MenuItemSpec{202u, 0u, MenuItemKind::Radio, PredefinedMenuRole::None, "Mode B", "CmdOrCtrl+KeyB", true, false, 7u},
+      MenuItemSpec{203u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, "Bad", "CmdOrCtrl+Bogus", true, false, 0u},
+  };
+  const auto top_radio_wire = enc_items(top_radio);
+  for (int i = 0; i < 6; ++i) {
+    NVE_CHECK(ops->set_window_menu(ops->host_ctx, surface, 51u, top_radio_wire.data(), top_radio_wire.size()) == NVE_MOD_OK);
   }
+  QMenuBar* win_bar = menu_host.window_menu_bar(51u);
+  NVE_CHECK(win_bar != nullptr);
+  NVE_CHECK(win_bar->findChildren<QActionGroup*>().size() == 1);
+  NVE_CHECK(!menu_host.action_for_item(201u)->shortcut().isEmpty());
+  NVE_CHECK(!menu_host.action_for_item(202u)->shortcut().isEmpty());
+  NVE_CHECK(menu_host.action_for_item(203u)->shortcut().isEmpty());
   menu_host.shutdown();
   NVE_CHECK(qt_host.session().runtime().attach_app_interface(nullptr) == NVE_RUNTIME_OK);
   reg.unregister();

@@ -3,6 +3,8 @@
 #include "NveWinDirectModules.hpp"
 #include "windows_test_helpers.hpp"
 
+#include <nve/desktop_menu/desktop_menu_common.hpp>
+
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -170,7 +172,26 @@ void nve_test_win_desktop_menu() {
   NVE_CHECK((accels[0].virt_flags & 0x09u) == 0x09u);  // FVIRTKEY | FCONTROL (CmdOrCtrl -> Ctrl on Win32)
   NVE_CHECK(accels[2].cmd_id == *cmdLarge && accels[2].vk_code == static_cast<uint16_t>('B'));
 
-  // 3. O(1) updateItem mutates retained item in place; missing item -> NotFound.
+  // 2b. C++ accelerator parser parity with accelerator.rs (R2-P2-1).
+  {
+    using namespace nve::desktop_menu;
+    const auto arrow = parse_accelerator("Ctrl+ArrowUp");
+    NVE_CHECK(arrow.has_value() && arrow->key_upper == "UP");
+    NVE_CHECK(format_accelerator_gtk(*arrow) == "<Control>Up");
+    const auto space = parse_accelerator("Shift+Spacebar");
+    NVE_CHECK(space.has_value() && space->key_upper == "SPACE");
+    NVE_CHECK(format_accelerator_gtk(*space) == "<Shift>space");
+    NVE_CHECK(format_accelerator_qt(*space) == "Shift+Space");
+    const auto key_s = parse_accelerator("CmdOrCtrl+KeyS");
+    NVE_CHECK(key_s.has_value() && key_s->key_upper == "S");
+    const auto dig5 = parse_accelerator("Alt+Digit5");
+    NVE_CHECK(dig5.has_value() && dig5->key_upper == "5");
+    NVE_CHECK(!parse_accelerator("CmdOrCtrl+Bogus").has_value());
+    NVE_CHECK(!parse_accelerator("Ctrl+F0").has_value());
+    NVE_CHECK(!parse_accelerator("Ctrl+F25").has_value());
+  }
+
+  // 3. O(1) updateItem mutates retained leaf & submenu items in place; missing item -> NotFound.
   MenuItemPatch patch{};
   patch.itemId = 10u;
   patch.label = "Save All";
@@ -178,6 +199,13 @@ void nve_test_win_desktop_menu() {
   NVE_CHECK(ops->update_item(ops->host_ctx, surface, patch_wire.data(), patch_wire.size()) == NVE_MOD_OK);
   const auto found = menu_host.find_item(10u);
   NVE_CHECK(found.has_value() && found->label == "Save All");
+  MenuItemPatch sub_patch{};
+  sub_patch.itemId = 1u;
+  sub_patch.label = "Project & Files";
+  const auto sub_patch_wire = enc_patch(sub_patch);
+  NVE_CHECK(ops->update_item(ops->host_ctx, surface, sub_patch_wire.data(), sub_patch_wire.size()) == NVE_MOD_OK);
+  const auto found_sub = menu_host.find_item(1u);
+  NVE_CHECK(found_sub.has_value() && found_sub->label == "Project & Files");
 
   // 4. Command dispatch toggles checkbox, enforces radio mutual exclusion, and pushes menu_action via DirectEventHub.
   NVE_CHECK(menu_host.dispatch_command(31u, 10u));
@@ -191,7 +219,8 @@ void nve_test_win_desktop_menu() {
   NVE_CHECK(app->events[0].service_id == NVE_MOD_DESKTOP_MENU_SERVICE_ID);
   NVE_CHECK(app->events[0].event_id == NVE_MOD_DESKTOP_MENU_EVENT_MENU_ACTION);
 
-  // 5. Non-blocking context menu queues and closes cleanly with context_menu_closed.
+  // 5. Non-blocking context menu queues (preserving NveSurfaceToken & matching by requestId, R2-P1-3)
+  //    and on _WIN32 verifies unbound HWND guard -> bound hidden overlapped HWND lifecycle (R2-P1-2, R2-P0-2).
   ContextMenuRequest ctx{};
   ctx.requestId = 77u;
   ctx.windowId = 31u;
@@ -199,14 +228,7 @@ void nve_test_win_desktop_menu() {
   ctx.y = 80.0f;
   ctx.items = {MenuItemSpec{50u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, "Inspect", "", true, false, 0u}};
   const auto ctx_wire = enc_ctx(ctx);
-  NVE_CHECK(ops->show_context_menu(ops->host_ctx, surface, ctx_wire.data(), ctx_wire.size()) == NVE_MOD_OK);
-  const auto queued = menu_host.pop_pending_context_menu();
-  NVE_CHECK(queued.has_value() && queued->requestId == 77u);
-  menu_host.notify_context_menu_closed(77u);
-  (void)win_host.pump();
-  NVE_CHECK(app->events.size() == 4u && app->events[3].event_id == NVE_MOD_DESKTOP_MENU_EVENT_CONTEXT_MENU_CLOSED);
 
-  // 6. Tray icon lifecycle + colliding item_id isolation (window command must NOT toggle tray checkbox!).
   TrayIconSpec tray{};
   tray.trayId = 5u;
   tray.tooltip = "NVE Win32 Tray";
@@ -217,7 +239,68 @@ void nve_test_win_desktop_menu() {
       MenuItemSpec{11u, 0u, MenuItemKind::Checkbox, PredefinedMenuRole::None, "Tray Toggle", "", true, false, 0u},
   };
   const auto tray_wire = enc_tray(tray);
-  NVE_CHECK(ops->set_tray_icon(ops->host_ctx, surface, tray_wire.data(), tray_wire.size()) == NVE_MOD_OK);
+
+#ifdef _WIN32
+  // Unbound _WIN32 host honestly rejects context menu and tray icon before an HWND is bound.
+  NVE_CHECK(ops->show_context_menu(ops->host_ctx, surface, ctx_wire.data(), ctx_wire.size()) == NVE_MOD_UNSUPPORTED);
+  NVE_CHECK(ops->set_tray_icon(ops->host_ctx, surface, tray_wire.data(), tray_wire.size()) == NVE_MOD_UNSUPPORTED);
+  (void)win_host.pump();
+  app->events.clear();
+
+  HWND test_hwnd = ::CreateWindowExW(0, L"STATIC", L"NveDesktopMenuTest", WS_OVERLAPPEDWINDOW, 0, 0,
+                                     100, 100, nullptr, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+  NVE_CHECK(test_hwnd != nullptr);
+  menu_host.bind_window_hwnd(31u, test_hwnd);
+  NVE_CHECK(ops->set_window_menu(ops->host_ctx, surface, 31u, items_wire.data(), items_wire.size()) == NVE_MOD_OK);
+  // Patch submenu on live Win32 HMENU and verify SetMenuItemInfoW preserved its HMENU handle (R2-P0-2).
+  NVE_CHECK(ops->update_item(ops->host_ctx, surface, sub_patch_wire.data(), sub_patch_wire.size()) == NVE_MOD_OK);
+  HMENU attached_bar = ::GetMenu(test_hwnd);
+  NVE_CHECK(attached_bar != nullptr && ::GetSubMenu(attached_bar, 0) != nullptr);
+#endif
+
+  ContextMenuRequest ctx2 = ctx;
+  ctx2.requestId = 78u;
+  const auto ctx2_wire = enc_ctx(ctx2);
+  NVE_CHECK(ops->show_context_menu(ops->host_ctx, surface, ctx_wire.data(), ctx_wire.size()) == NVE_MOD_OK);
+  NVE_CHECK(ops->show_context_menu(ops->host_ctx, surface, ctx2_wire.data(), ctx2_wire.size()) == NVE_MOD_OK);
+  const auto taken2 = menu_host.take_pending_context_menu(78u);
+  NVE_CHECK(taken2.has_value() && taken2->req.requestId == 78u &&
+            taken2->surface.surface_id == surface.surface_id);
+  const auto queued = menu_host.take_pending_context_menu(77u);
+  NVE_CHECK(queued.has_value() && queued->req.requestId == 77u &&
+            queued->surface.surface_id == surface.surface_id);
+  menu_host.notify_context_menu_closed(77u, queued->surface);
+  (void)win_host.pump();
+  const size_t expected_after_ctx =
+#ifdef _WIN32
+      1u;
+#else
+      4u;
+#endif
+  NVE_CHECK(app->events.size() == expected_after_ctx &&
+            app->events.back().event_id == NVE_MOD_DESKTOP_MENU_EVENT_CONTEXT_MENU_CLOSED);
+
+  // 6. Tray icon lifecycle + colliding item_id isolation (window command must NOT toggle tray checkbox!).
+  const int32_t tray_rc = ops->set_tray_icon(ops->host_ctx, surface, tray_wire.data(), tray_wire.size());
+#ifdef _WIN32
+  // In interactive desktop sessions Shell_NotifyIconW succeeds; in headless Session 0 it returns Unsupported.
+  if (tray_rc == NVE_MOD_OK) {
+    NVE_CHECK(menu_host.tray_count() == 1u);
+    const bool before11 = menu_host.find_window_item(31u, 11u)->checked;
+    NVE_CHECK(menu_host.dispatch_command(31u, 11u, MenuEventSource::WindowMenuBar));
+    NVE_CHECK(menu_host.find_window_item(31u, 11u)->checked == !before11);
+    NVE_CHECK(!menu_host.find_tray_item(5u, 11u)->checked);
+    NVE_CHECK(!menu_host.dispatch_command(31u, 99999u, MenuEventSource::WindowMenuBar));
+    NVE_CHECK(menu_host.dispatch_tray_event(5u, TrayTrigger::DoubleClick, 40.0f, 12.0f));
+    (void)win_host.pump();
+    NVE_CHECK(app->events.back().event_id == NVE_MOD_DESKTOP_MENU_EVENT_TRAY_ACTIVATED);
+    NVE_CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 5u) == NVE_MOD_OK);
+    NVE_CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 5u) == NVE_MOD_NOT_FOUND);
+  } else {
+    NVE_CHECK(tray_rc == NVE_MOD_UNSUPPORTED);
+  }
+#else
+  NVE_CHECK(tray_rc == NVE_MOD_OK);
   NVE_CHECK(menu_host.tray_count() == 1u);
   // Window command for colliding item 11 toggles window 31 (true -> false) WITHOUT toggling tray 5 (stays false).
   NVE_CHECK(menu_host.dispatch_command(31u, 11u, MenuEventSource::WindowMenuBar));
@@ -230,6 +313,7 @@ void nve_test_win_desktop_menu() {
   NVE_CHECK(app->events.size() == 6u && app->events[5].event_id == NVE_MOD_DESKTOP_MENU_EVENT_TRAY_ACTIVATED);
   NVE_CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 5u) == NVE_MOD_OK);
   NVE_CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 5u) == NVE_MOD_NOT_FOUND);
+#endif
 
   // 7. Adversarial inputs (zero id, embedded NUL, NaN) fail closed.
   const auto bad_zero = enc_items({MenuItemSpec{0u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, "Bad", "", true, false, 0u}});
@@ -241,6 +325,10 @@ void nve_test_win_desktop_menu() {
   const auto nan_wire = enc_ctx(nan_ctx);
   NVE_CHECK(ops->show_context_menu(ops->host_ctx, surface, nan_wire.data(), nan_wire.size()) == NVE_MOD_INVALID_ARG);
 
+#ifdef _WIN32
+  menu_host.unbind_window_hwnd(31u);
+  ::DestroyWindow(test_hwnd);
+#endif
   NVE_CHECK(win_host.session().runtime().attach_app_interface(nullptr) == NVE_RUNTIME_OK);
   reg.unregister();
 

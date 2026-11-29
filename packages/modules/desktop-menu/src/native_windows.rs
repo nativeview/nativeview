@@ -11,6 +11,8 @@
 
 #[path = "native_windows_ffi.rs"]
 mod ffi;
+#[path = "native_windows_proc.rs"]
+mod proc;
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
@@ -21,26 +23,29 @@ use nve_host_services::win32_str::to_wide_nul;
 use nve_host_services::ServiceError;
 
 use crate::{
-    emit_desktop_menu_context_menu_closed, emit_desktop_menu_menu_action,
-    emit_desktop_menu_tray_activated, validate_context_menu_request, validate_menu_item_patch,
+    emit_desktop_menu_context_menu_closed, validate_context_menu_request, validate_menu_item_patch,
     validate_menu_items, validate_tray_icon_spec, validate_tray_id, ContextMenuRequest,
-    DesktopMenuCapabilities, MenuEventSource, MenuItemKind, MenuItemPatch, MenuItemSpec,
-    TrayIconSpec, TrayTrigger,
+    DesktopMenuCapabilities, MenuItemPatch, MenuItemSpec, TrayIconSpec,
 };
 use ffi::{
-    apply_win_patch, build_win_menu, create_win_icon_rgba, zeroed_notify_icon, ClientToScreen,
-    CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DrawMenuBar,
-    GetCursorPos, GetDpiForWindow, GetModuleHandleW, GetWindowLongPtrW, Hicon, Hmenu, Hwnd,
-    OwnedWinMenu, Point, PostMessageW, RegisterClassExW, SetForegroundWindow, SetMenu,
-    SetWindowLongPtrW, Shell_NotifyIconW, TrackPopupMenuEx, WndClassExW, GWLP_USERDATA,
-    HWND_MESSAGE, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, TPM_NONOTIFY,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL,
-    WM_RBUTTONUP,
+    apply_win_patch, build_win_menu, create_win_icon_rgba, zeroed_notify_icon, CreateWindowExW,
+    DestroyIcon, DestroyMenu, DestroyWindow, DrawMenuBar, GetCurrentThreadId, GetModuleHandleW,
+    Hicon, Hmenu, Hwnd, OwnedWinMenu, PostMessageW, RegisterClassExW, RemoveWindowSubclass,
+    SetMenu, SetWindowLongPtrW, SetWindowSubclass, Shell_NotifyIconW, WndClassExW, GWLP_USERDATA,
+    HWND_MESSAGE, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, WM_CLOSE,
 };
+use proc::{nve_win_bound_window_subclass_proc, nve_win_desktop_menu_wnd_proc};
 
 /// Custom Win32 message IDs (`WM_APP + 0x4E1..`) handled by `nve_win_desktop_menu_wnd_proc`.
 pub const WM_NVE_SHOW_CONTEXT_MENU: u32 = 0x8000 + 0x4E1;
 pub const WM_NVE_TRAY_CALLBACK: u32 = 0x8000 + 0x4E2;
+const NVE_WIN_SUBCLASS_ID: usize = 0x4E56_454D;
+
+struct BoundWin {
+    hwnd: usize,
+    tid: u32,
+    subclass_ptr: usize,
+}
 
 struct OwnedWinTray {
     hwnd: usize,
@@ -52,7 +57,8 @@ struct NativeWinState {
     alive: bool,
     event_sink: Option<NveDirectEventSink>,
     msg_hwnd: usize,
-    bound_windows: HashMap<u64, usize>,
+    msg_hwnd_tid: u32,
+    bound_windows: HashMap<u64, BoundWin>,
     window_menus: HashMap<u64, OwnedWinMenu>,
     pending_context_menus: VecDeque<ContextMenuRequest>,
     trays: HashMap<u32, OwnedWinTray>,
@@ -71,39 +77,61 @@ impl std::fmt::Debug for PlatformDesktopMenu {
 
 impl Drop for PlatformDesktopMenu {
     fn drop(&mut self) {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let st = &mut *guard;
-        st.alive = false;
-        st.event_sink = None;
-        st.pending_context_menus.clear();
-        // SAFETY: Detaches every owned `HMENU` via `SetMenu(hwnd, NULL)` before `DestroyMenu`,
-        // deletes all tray icons, and destroys our hidden `HWND_MESSAGE` helper window.
+        let (bound_windows, window_menus, trays, msg_hwnd, msg_hwnd_tid) = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let st = &mut *guard;
+            st.alive = false;
+            st.event_sink = None;
+            st.pending_context_menus.clear();
+            let bound = std::mem::take(&mut st.bound_windows);
+            let menus = std::mem::take(&mut st.window_menus);
+            let trays = std::mem::take(&mut st.trays);
+            let mh = st.msg_hwnd;
+            let mtid = st.msg_hwnd_tid;
+            st.msg_hwnd = 0;
+            st.msg_hwnd_tid = 0;
+            (bound, menus, trays, mh, mtid)
+        };
+        // SAFETY: All Win32 calls execute after releasing `self.state` to avoid re-entrancy deadlocks.
         unsafe {
-            for (wid, menu) in st.window_menus.drain() {
-                if let Some(&hwnd) = st.bound_windows.get(&wid)
-                    && hwnd != 0
+            let cur_tid = GetCurrentThreadId();
+            for (wid, menu) in window_menus {
+                if let Some(b) = bound_windows.get(&wid)
+                    && b.hwnd != 0
                 {
-                    let _ = SetMenu(hwnd as Hwnd, std::ptr::null_mut());
-                    let _ = DrawMenuBar(hwnd as Hwnd);
+                    let _ = SetMenu(b.hwnd as Hwnd, std::ptr::null_mut());
+                    let _ = DrawMenuBar(b.hwnd as Hwnd);
                 }
                 if menu.hmenu != 0 {
                     let _ = DestroyMenu(menu.hmenu as Hmenu);
                 }
             }
-            for (tray_id, tray) in st.trays.drain() {
+            for (_, b) in bound_windows {
+                if b.hwnd != 0
+                    && b.tid == cur_tid
+                    && RemoveWindowSubclass(
+                        b.hwnd as Hwnd,
+                        Some(nve_win_bound_window_subclass_proc),
+                        NVE_WIN_SUBCLASS_ID,
+                    ) != 0
+                    && b.subclass_ptr != 0
+                {
+                    let _ = Arc::from_raw(b.subclass_ptr as *const Mutex<NativeWinState>);
+                }
+            }
+            for (tray_id, tray) in trays {
                 let mut nid = zeroed_notify_icon(tray.hwnd as Hwnd, tray_id);
                 let _ = Shell_NotifyIconW(NIM_DELETE, &mut nid);
                 if tray.hicon != 0 {
                     let _ = DestroyIcon(tray.hicon as Hicon);
                 }
             }
-            if st.msg_hwnd != 0 {
-                let hwnd = st.msg_hwnd as Hwnd;
-                st.msg_hwnd = 0;
-                let prev = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-                let _ = DestroyWindow(hwnd);
-                if prev != 0 {
-                    let _ = Arc::from_raw(prev as *const Mutex<NativeWinState>);
+            if msg_hwnd != 0 {
+                // `WM_NCDESTROY` is the sole reclaimer of `GWLP_USERDATA`'s `Arc`.
+                if cur_tid == msg_hwnd_tid {
+                    let _ = DestroyWindow(msg_hwnd as Hwnd);
+                } else {
+                    let _ = PostMessageW(msg_hwnd as Hwnd, WM_CLOSE, 0, 0);
                 }
             }
         }
@@ -118,6 +146,7 @@ impl PlatformDesktopMenu {
                 alive: true,
                 event_sink: sink,
                 msg_hwnd: 0,
+                msg_hwnd_tid: 0,
                 bound_windows: HashMap::new(),
                 window_menus: HashMap::new(),
                 pending_context_menus: VecDeque::new(),
@@ -135,29 +164,96 @@ impl PlatformDesktopMenu {
         };
     }
 
-    /// Associates a logical `window_id` with a real top-level Win32 `HWND`.
+    /// Associates a logical `window_id` with a real top-level Win32 `HWND` and installs a
+    /// stackable `comctl32` subclass so `WM_COMMAND` menu clicks route directly to `event_sink`.
     pub fn bind_window_hwnd(&self, window_id: u64, hwnd: *mut c_void) {
         if window_id == 0 || hwnd.is_null() {
             return;
         }
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.bound_windows.insert(window_id, hwnd as usize);
+        self.unbind_window_hwnd(window_id);
+        let state_ptr = Arc::into_raw(Arc::clone(&self.state)) as usize;
+        // SAFETY: Installs `comctl32` window subclass outside `self.state` lock; `state_ptr` is
+        // reclaimed on `RemoveWindowSubclass` (or `WM_NCDESTROY`).
+        let (ok, tid) = unsafe {
+            let installed = SetWindowSubclass(
+                hwnd,
+                Some(nve_win_bound_window_subclass_proc),
+                NVE_WIN_SUBCLASS_ID,
+                state_ptr,
+            );
+            (installed != 0, GetCurrentThreadId())
+        };
+        if !ok {
+            // SAFETY: Subclass was not installed; reclaim the cloned `Arc`.
+            unsafe {
+                let _ = Arc::from_raw(state_ptr as *const Mutex<NativeWinState>);
+            }
+            return;
+        }
+        let inserted = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.alive {
+                st.bound_windows.insert(
+                    window_id,
+                    BoundWin {
+                        hwnd: hwnd as usize,
+                        tid,
+                        subclass_ptr: state_ptr,
+                    },
+                );
+                true
+            } else {
+                false
+            }
+        };
+        if !inserted {
+            // SAFETY: Roll back subclass if `Drop` raced with `bind_window_hwnd`.
+            unsafe {
+                if RemoveWindowSubclass(
+                    hwnd,
+                    Some(nve_win_bound_window_subclass_proc),
+                    NVE_WIN_SUBCLASS_ID,
+                ) != 0
+                {
+                    let _ = Arc::from_raw(state_ptr as *const Mutex<NativeWinState>);
+                }
+            }
+        }
     }
 
-    /// Removes a window binding and detaches any attached `HMENU`.
+    /// Removes a window binding, uninstalls its subclass, and detaches any attached `HMENU`.
     pub fn unbind_window_hwnd(&self, window_id: u64) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let hwnd = st.bound_windows.remove(&window_id).unwrap_or(0);
-        if let Some(menu) = st.window_menus.remove(&window_id) {
-            // SAFETY: Detaches menu from HWND before destroying `HMENU`.
-            unsafe {
-                if hwnd != 0 {
-                    let _ = SetMenu(hwnd as Hwnd, std::ptr::null_mut());
-                    let _ = DrawMenuBar(hwnd as Hwnd);
+        let (bound, menu) = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                st.bound_windows.remove(&window_id),
+                st.window_menus.remove(&window_id),
+            )
+        };
+        // SAFETY: Runs Win32 detachment and subclass teardown strictly after dropping `self.state`.
+        unsafe {
+            if let Some(ref b) = bound
+                && b.hwnd != 0
+            {
+                if menu.is_some() {
+                    let _ = SetMenu(b.hwnd as Hwnd, std::ptr::null_mut());
+                    let _ = DrawMenuBar(b.hwnd as Hwnd);
                 }
-                if menu.hmenu != 0 {
-                    let _ = DestroyMenu(menu.hmenu as Hmenu);
+                if GetCurrentThreadId() == b.tid
+                    && RemoveWindowSubclass(
+                        b.hwnd as Hwnd,
+                        Some(nve_win_bound_window_subclass_proc),
+                        NVE_WIN_SUBCLASS_ID,
+                    ) != 0
+                    && b.subclass_ptr != 0
+                {
+                    let _ = Arc::from_raw(b.subclass_ptr as *const Mutex<NativeWinState>);
                 }
+            }
+            if let Some(m) = menu
+                && m.hmenu != 0
+            {
+                let _ = DestroyMenu(m.hmenu as Hmenu);
             }
         }
     }
@@ -188,14 +284,31 @@ impl PlatformDesktopMenu {
         items: Vec<MenuItemSpec>,
     ) -> Result<(), ServiceError> {
         validate_menu_items(&items).map_err(ServiceError::from)?;
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(&hwnd) = st.bound_windows.get(&window_id) else {
-            return Err(ServiceError::Unsupported);
-        };
+        {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.alive || !st.bound_windows.contains_key(&window_id) {
+                return Err(ServiceError::Unsupported);
+            }
+        }
         let built = build_win_menu(&items, false)?;
         let new_hmenu = built.hmenu;
-        let old = st.window_menus.insert(window_id, built);
-        // SAFETY: `hwnd` was explicitly registered via `bind_window_hwnd`.
+        let (hwnd, old) = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(bound) = st.bound_windows.get(&window_id) else {
+                drop(st);
+                // SAFETY: Window was unbound before install; release newly built `HMENU`.
+                unsafe {
+                    if new_hmenu != 0 {
+                        let _ = DestroyMenu(new_hmenu as Hmenu);
+                    }
+                }
+                return Err(ServiceError::Unsupported);
+            };
+            let hwnd = bound.hwnd;
+            let old = st.window_menus.insert(window_id, built);
+            (hwnd, old)
+        };
+        // SAFETY: Runs `SetMenu`/`DrawMenuBar`/`DestroyMenu` strictly after releasing `self.state`.
         unsafe {
             let _ = SetMenu(hwnd as Hwnd, new_hmenu as Hmenu);
             let _ = DrawMenuBar(hwnd as Hwnd);
@@ -210,34 +323,41 @@ impl PlatformDesktopMenu {
 
     pub fn update_item(&self, patch: MenuItemPatch) -> Result<(), ServiceError> {
         validate_menu_item_patch(&patch).map_err(ServiceError::from)?;
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut found = false;
-        let bound_windows = st.bound_windows.clone();
-        for (&wid, menu) in &mut st.window_menus {
-            if apply_win_patch(menu, &patch) {
-                if let Some(&hwnd) = bound_windows.get(&wid)
-                    && hwnd != 0
-                {
-                    // SAFETY: Redraws menu bar for the bound top-level Win32 window.
-                    unsafe {
-                        let _ = DrawMenuBar(hwnd as Hwnd);
+        let (found, redraw_hwnds) = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let st = &mut *guard;
+            let mut found = false;
+            let mut redraw = Vec::new();
+            for (&wid, menu) in &mut st.window_menus {
+                if apply_win_patch(menu, &patch) {
+                    if let Some(b) = st.bound_windows.get(&wid)
+                        && b.hwnd != 0
+                    {
+                        redraw.push(b.hwnd);
                     }
+                    found = true;
                 }
-                found = true;
             }
-        }
-        for tray in st.trays.values_mut() {
-            if let Some(item) = tray.menu_items.iter_mut().find(|i| i.id == patch.item_id) {
-                if let Some(ref label) = patch.label {
-                    item.label.clone_from(label);
+            for tray in st.trays.values_mut() {
+                if let Some(item) = tray.menu_items.iter_mut().find(|i| i.id == patch.item_id) {
+                    if let Some(ref label) = patch.label {
+                        item.label.clone_from(label);
+                    }
+                    if let Some(enabled) = patch.enabled {
+                        item.enabled = enabled;
+                    }
+                    if let Some(checked) = patch.checked {
+                        item.checked = checked;
+                    }
+                    found = true;
                 }
-                if let Some(enabled) = patch.enabled {
-                    item.enabled = enabled;
-                }
-                if let Some(checked) = patch.checked {
-                    item.checked = checked;
-                }
-                found = true;
+            }
+            (found, redraw)
+        };
+        for hwnd in redraw_hwnds {
+            // SAFETY: Redraws menu bar outside `self.state` lock.
+            unsafe {
+                let _ = DrawMenuBar(hwnd as Hwnd);
             }
         }
         if found {
@@ -257,7 +377,7 @@ impl PlatformDesktopMenu {
         }
         // SAFETY: Posts to our dedicated `HWND_MESSAGE` helper window so `TrackPopupMenuEx` runs
         // at top-level `WndProc` without blocking `SurfaceRuntime::tick()` or holding `self.state`.
-        let posted = unsafe { PostMessageW(msg_hwnd, WM_NVE_SHOW_CONTEXT_MENU, 0, 0) };
+        let posted = unsafe { PostMessageW(msg_hwnd, WM_NVE_SHOW_CONTEXT_MENU, req_id as usize, 0) };
         if posted == 0 {
             let sink = {
                 let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -286,8 +406,19 @@ impl PlatformDesktopMenu {
         } else {
             std::ptr::null_mut()
         };
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let is_existing = st.trays.contains_key(&spec.tray_id);
+        let (alive, is_existing) = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            (st.alive, st.trays.contains_key(&spec.tray_id))
+        };
+        if !alive {
+            if !new_hicon.is_null() {
+                // SAFETY: Releases locally constructed `HICON` when shutting down.
+                unsafe {
+                    let _ = DestroyIcon(new_hicon);
+                }
+            }
+            return Err(ServiceError::Cancelled);
+        }
         let mut nid = zeroed_notify_icon(msg_hwnd, spec.tray_id);
         nid.u_flags = NIF_MESSAGE | NIF_TIP;
         nid.u_callback_message = WM_NVE_TRAY_CALLBACK;
@@ -300,31 +431,48 @@ impl PlatformDesktopMenu {
         nid.sz_tip[..copy_len].copy_from_slice(&wide_tip[..copy_len]);
         nid.sz_tip[copy_len] = 0;
 
-        // SAFETY: Always binds `NOTIFYICONDATAW` to our permanent `HWND_MESSAGE` helper window.
+        // SAFETY: Always invokes `Shell_NotifyIconW` outside `self.state` lock.
         let ok = unsafe {
             Shell_NotifyIconW(if is_existing { NIM_MODIFY } else { NIM_ADD }, &mut nid)
         };
         if ok == 0 {
             if !new_hicon.is_null() {
-                // SAFETY: Releases icon created above on failure.
+                // SAFETY: Releases locally constructed `HICON` after `Shell_NotifyIconW` failed.
                 unsafe {
                     let _ = DestroyIcon(new_hicon);
                 }
             }
             return Err(ServiceError::Unsupported);
         }
-        if let Some(old) = st.trays.insert(
-            spec.tray_id,
-            OwnedWinTray {
-                hwnd: msg_hwnd as usize,
-                hicon: new_hicon as usize,
-                menu_items: spec.menu_items,
-            },
-        ) && old.hicon != 0
-        {
-            // SAFETY: Releases replaced `HICON`.
+        let (rollback, old_hicon) = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.alive {
+                (true, 0usize)
+            } else {
+                let old = st.trays.insert(
+                    spec.tray_id,
+                    OwnedWinTray {
+                        hwnd: msg_hwnd as usize,
+                        hicon: new_hicon as usize,
+                        menu_items: spec.menu_items,
+                    },
+                );
+                (false, old.map_or(0, |o| o.hicon))
+            }
+        };
+        if rollback {
+            let mut del = zeroed_notify_icon(msg_hwnd, spec.tray_id);
+            // SAFETY: Rolls back notify icon and `HICON` if `Drop` raced with `set_tray_icon`.
             unsafe {
-                let _ = DestroyIcon(old.hicon as Hicon);
+                let _ = Shell_NotifyIconW(NIM_DELETE, &mut del);
+                if !new_hicon.is_null() {
+                    let _ = DestroyIcon(new_hicon);
+                }
+            }
+        } else if old_hicon != 0 {
+            // SAFETY: Releases replaced `HICON` outside `self.state` lock.
+            unsafe {
+                let _ = DestroyIcon(old_hicon as Hicon);
             }
         }
         Ok(())
@@ -348,14 +496,19 @@ impl PlatformDesktopMenu {
     }
 
     fn ensure_message_window(&self) -> Result<Hwnd, ServiceError> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if st.msg_hwnd != 0 {
-            return Ok(st.msg_hwnd as Hwnd);
+        {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.alive {
+                return Err(ServiceError::Cancelled);
+            }
+            if st.msg_hwnd != 0 {
+                return Ok(st.msg_hwnd as Hwnd);
+            }
         }
         let class_name = to_wide_nul("NveRustDesktopMenuMsgWin");
-        // SAFETY: Registers a private `HWND_MESSAGE` window class and attaches a cloned `Arc`
-        // pointer in `GWLP_USERDATA` (reclaimed in `Drop` when `DestroyWindow` runs).
-        let hwnd = unsafe {
+        // SAFETY: Creates our `HWND_MESSAGE` helper window outside `self.state` lock; `WM_NCDESTROY`
+        // reclaims `GWLP_USERDATA`'s `Arc`.
+        let (hwnd, tid) = unsafe {
             let hinst = GetModuleHandleW(std::ptr::null());
             let wc = WndClassExW {
                 cb_size: std::mem::size_of::<WndClassExW>() as u32,
@@ -390,192 +543,35 @@ impl PlatformDesktopMenu {
                 let state_ptr = Arc::into_raw(Arc::clone(&self.state)) as isize;
                 let _ = SetWindowLongPtrW(w, GWLP_USERDATA, state_ptr);
             }
-            w
+            (w, GetCurrentThreadId())
         };
         if hwnd.is_null() {
             return Err(ServiceError::Unsupported);
         }
-        st.msg_hwnd = hwnd as usize;
+        let existing = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.alive {
+                Some(0usize)
+            } else if st.msg_hwnd != 0 {
+                Some(st.msg_hwnd)
+            } else {
+                st.msg_hwnd = hwnd as usize;
+                st.msg_hwnd_tid = tid;
+                None
+            }
+        };
+        if let Some(winner) = existing {
+            // SAFETY: Destroys duplicate/post-drop window on creator thread (runs `WM_NCDESTROY`).
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+            return if winner != 0 {
+                Ok(winner as Hwnd)
+            } else {
+                Err(ServiceError::Cancelled)
+            };
+        }
         Ok(hwnd)
     }
 }
 
-unsafe extern "system" fn nve_win_desktop_menu_wnd_proc(
-    hwnd: Hwnd,
-    msg: u32,
-    wparam: usize,
-    lparam: isize,
-) -> isize {
-    // SAFETY: `GWLP_USERDATA` holds a valid `Arc<Mutex<NativeWinState>>` cleared before `DestroyWindow`.
-    let raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) };
-    if raw == 0 {
-        // SAFETY: Forwards unattached messages to `DefWindowProcW`.
-        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
-    }
-    // SAFETY: Borrow without decrementing refcount (`Drop` owns the `Arc::from_raw`).
-    let state_mutex = unsafe { &*(raw as *const Mutex<NativeWinState>) };
-
-    match msg {
-        WM_NVE_SHOW_CONTEXT_MENU => {
-            let (req, target_hwnd, sink) = {
-                let mut st = state_mutex.lock().unwrap_or_else(|e| e.into_inner());
-                let Some(r) = st.pending_context_menus.pop_front() else {
-                    return 0;
-                };
-                let win_hwnd = st.bound_windows.get(&r.window_id).copied().unwrap_or(0);
-                (r, win_hwnd as Hwnd, st.event_sink)
-            };
-            if let Ok(built) = build_win_menu(&req.items, true) {
-                // SAFETY: Runs `TrackPopupMenuEx` on the UI message loop without holding any mutex.
-                let chosen_cmd = unsafe {
-                    let mut pt = Point {
-                        x: req.x.round() as i32,
-                        y: req.y.round() as i32,
-                    };
-                    if !target_hwnd.is_null() {
-                        let dpi = GetDpiForWindow(target_hwnd);
-                        if dpi > 0 {
-                            pt.x = ((req.x * dpi as f32) / 96.0).round() as i32;
-                            pt.y = ((req.y * dpi as f32) / 96.0).round() as i32;
-                        }
-                        let _ = ClientToScreen(target_hwnd, &mut pt);
-                    } else {
-                        let _ = GetCursorPos(&mut pt);
-                    }
-                    let _ = SetForegroundWindow(hwnd);
-                    let cmd = TrackPopupMenuEx(
-                        built.hmenu as Hmenu,
-                        TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
-                        pt.x,
-                        pt.y,
-                        hwnd,
-                        std::ptr::null(),
-                    );
-                    let _ = PostMessageW(hwnd, WM_NULL, 0, 0);
-                    let _ = DestroyMenu(built.hmenu as Hmenu);
-                    cmd
-                };
-                if chosen_cmd > 0
-                    && let Some(&item_id) = built.cmd_to_item.get(&(chosen_cmd as u16))
-                    && let Some(s) = sink
-                {
-                    let _ = emit_desktop_menu_menu_action(
-                        s,
-                        SurfaceToken::NULL,
-                        MenuEventSource::ContextMenu,
-                        req.window_id,
-                        item_id,
-                    );
-                }
-            }
-            if let Some(s) = sink {
-                let _ = emit_desktop_menu_context_menu_closed(s, SurfaceToken::NULL, req.request_id);
-            }
-            0
-        }
-        WM_NVE_TRAY_CALLBACK => {
-            let tray_id = wparam as u32;
-            let event_msg = (lparam as usize & 0xFFFF) as u32;
-            let trigger = match event_msg {
-                WM_LBUTTONUP => Some(TrayTrigger::LeftClick),
-                WM_LBUTTONDBLCLK => Some(TrayTrigger::DoubleClick),
-                WM_RBUTTONUP | WM_CONTEXTMENU => Some(TrayTrigger::RightClick),
-                _ => None,
-            };
-            let Some(trigger) = trigger else {
-                return 0;
-            };
-            let mut pt = Point { x: 0, y: 0 };
-            // SAFETY: Queries cursor screen coordinates on the UI thread.
-            unsafe {
-                let _ = GetCursorPos(&mut pt);
-            }
-            let (sink, tray_items) = {
-                let st = state_mutex.lock().unwrap_or_else(|e| e.into_inner());
-                let items = if trigger == TrayTrigger::RightClick {
-                    st.trays.get(&tray_id).map(|t| t.menu_items.clone())
-                } else {
-                    None
-                };
-                (st.event_sink, items)
-            };
-            if let Some(s) = sink {
-                let _ = emit_desktop_menu_tray_activated(
-                    s,
-                    SurfaceToken::NULL,
-                    tray_id,
-                    trigger,
-                    pt.x as f32,
-                    pt.y as f32,
-                );
-            }
-            if let Some(items) = tray_items
-                && !items.is_empty()
-                && let Ok(built) = build_win_menu(&items, true)
-            {
-                // SAFETY: Uses an ephemeral popup `HMENU` copy so concurrent `set_tray_icon` or
-                // `remove_tray_icon` calls never destroy the `HMENU` under `TrackPopupMenuEx`.
-                let chosen_cmd = unsafe {
-                    let _ = SetForegroundWindow(hwnd);
-                    let cmd = TrackPopupMenuEx(
-                        built.hmenu as Hmenu,
-                        TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
-                        pt.x,
-                        pt.y,
-                        hwnd,
-                        std::ptr::null(),
-                    );
-                    let _ = PostMessageW(hwnd, WM_NULL, 0, 0);
-                    let _ = DestroyMenu(built.hmenu as Hmenu);
-                    cmd
-                };
-                if chosen_cmd > 0
-                    && let Some(&item_id) = built.cmd_to_item.get(&(chosen_cmd as u16))
-                {
-                    let live_sink = {
-                        let mut st = state_mutex.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(tray) = st.trays.get_mut(&tray_id) {
-                            toggle_item_state(&mut tray.menu_items, item_id);
-                        }
-                        st.event_sink
-                    };
-                    if let Some(s) = live_sink {
-                        let _ = emit_desktop_menu_menu_action(
-                            s,
-                            SurfaceToken::NULL,
-                            MenuEventSource::TrayMenu,
-                            0,
-                            item_id,
-                        );
-                    }
-                }
-            }
-            0
-        }
-        // SAFETY: Delegates all other window messages to `DefWindowProcW`.
-        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
-    }
-}
-
-fn toggle_item_state(items: &mut [MenuItemSpec], item_id: u32) {
-    let Some(idx) = items.iter().position(|i| i.id == item_id) else {
-        return;
-    };
-    let kind = items[idx].kind;
-    let parent_id = items[idx].parent_id;
-    let radio_group = items[idx].radio_group;
-    match kind {
-        MenuItemKind::Checkbox => items[idx].checked = !items[idx].checked,
-        MenuItemKind::Radio if radio_group != 0 => {
-            for item in items.iter_mut() {
-                if item.kind == MenuItemKind::Radio
-                    && item.parent_id == parent_id
-                    && item.radio_group == radio_group
-                {
-                    item.checked = item.id == item_id;
-                }
-            }
-        }
-        _ => {}
-    }
-}

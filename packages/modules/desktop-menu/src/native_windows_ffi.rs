@@ -22,21 +22,32 @@ pub(super) const MF_STRING: u32 = 0x0000;
 pub(super) const MF_SEPARATOR: u32 = 0x0800;
 pub(super) const MF_POPUP: u32 = 0x0010;
 pub(super) const MF_GRAYED: u32 = 0x0001;
-pub(super) const MF_ENABLED: u32 = 0x0000;
 pub(super) const MF_CHECKED: u32 = 0x0008;
 pub(super) const MF_UNCHECKED: u32 = 0x0000;
 pub(super) const MF_BYCOMMAND: u32 = 0x0000;
-pub(super) const MF_BYPOSITION: u32 = 0x0400;
+
+pub(super) const MIIM_STATE: u32 = 0x0000_0001;
+pub(super) const MIIM_STRING: u32 = 0x0000_0040;
+pub(super) const MFS_GRAYED: u32 = 0x0000_0003;
+pub(super) const MFS_ENABLED: u32 = 0x0000_0000;
+pub(super) const MFS_CHECKED: u32 = 0x0000_0008;
+pub(super) const MFS_UNCHECKED: u32 = 0x0000_0000;
 
 pub(super) const TPM_RETURNCMD: u32 = 0x0100;
 pub(super) const TPM_RIGHTBUTTON: u32 = 0x0002;
 pub(super) const TPM_NONOTIFY: u32 = 0x0080;
 
 pub(super) const WM_NULL: u32 = 0x0000;
+pub(super) const WM_CLOSE: u32 = 0x0010;
+pub(super) const WM_NCDESTROY: u32 = 0x0082;
+pub(super) const WM_COMMAND: u32 = 0x0111;
 pub(super) const WM_LBUTTONUP: u32 = 0x0202;
 pub(super) const WM_LBUTTONDBLCLK: u32 = 0x0203;
 pub(super) const WM_RBUTTONUP: u32 = 0x0205;
 pub(super) const WM_CONTEXTMENU: u32 = 0x007B;
+
+pub(super) type SubclassProc =
+    unsafe extern "system" fn(Hwnd, u32, usize, isize, usize, usize) -> isize;
 
 pub(super) const NIM_ADD: u32 = 0x0000_0000;
 pub(super) const NIM_MODIFY: u32 = 0x0000_0001;
@@ -96,6 +107,22 @@ pub(super) struct IconInfo {
 }
 
 #[repr(C)]
+pub(super) struct MenuItemInfoW {
+    pub(super) cb_size: u32,
+    pub(super) f_mask: u32,
+    pub(super) f_type: u32,
+    pub(super) f_state: u32,
+    pub(super) w_id: u32,
+    pub(super) h_sub_menu: Hmenu,
+    pub(super) hbmp_checked: Hbitmap,
+    pub(super) hbmp_unchecked: Hbitmap,
+    pub(super) dw_item_data: usize,
+    pub(super) dw_type_data: *mut u16,
+    pub(super) cch: u32,
+    pub(super) hbmp_item: Hbitmap,
+}
+
+#[repr(C)]
 pub(super) struct BitmapInfoHeader {
     pub(super) bi_size: u32,
     pub(super) bi_width: i32,
@@ -113,6 +140,7 @@ pub(super) struct BitmapInfoHeader {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     pub(super) fn GetModuleHandleW(lp_module_name: *const u16) -> Hinstance;
+    pub(super) fn GetCurrentThreadId() -> u32;
 }
 
 #[link(name = "user32")]
@@ -146,14 +174,12 @@ unsafe extern "system" {
         u_id_new_item: usize,
         lp_new_item: *const u16,
     ) -> i32;
-    pub(super) fn ModifyMenuW(
+    pub(super) fn SetMenuItemInfoW(
         hmenu: Hmenu,
-        u_position: u32,
-        u_flags: u32,
-        u_id_new_item: usize,
-        lp_new_item: *const u16,
+        item: u32,
+        f_by_position: i32,
+        lpmii: *const MenuItemInfoW,
     ) -> i32;
-    pub(super) fn EnableMenuItem(hmenu: Hmenu, u_id_enable_item: u32, u_enable: u32) -> i32;
     pub(super) fn CheckMenuItem(hmenu: Hmenu, u_id_check_item: u32, u_check: u32) -> u32;
     pub(super) fn SetMenu(hwnd: Hwnd, hmenu: Hmenu) -> i32;
     pub(super) fn DrawMenuBar(hwnd: Hwnd) -> i32;
@@ -199,10 +225,30 @@ unsafe extern "system" {
     pub(super) fn Shell_NotifyIconW(dw_message: u32, lp_data: *mut NotifyIconDataW) -> i32;
 }
 
+#[link(name = "comctl32")]
+unsafe extern "system" {
+    pub(super) fn SetWindowSubclass(
+        hwnd: Hwnd,
+        pfn_subclass: Option<SubclassProc>,
+        u_id_subclass: usize,
+        dw_ref_data: usize,
+    ) -> i32;
+    pub(super) fn RemoveWindowSubclass(
+        hwnd: Hwnd,
+        pfn_subclass: Option<SubclassProc>,
+        u_id_subclass: usize,
+    ) -> i32;
+    pub(super) fn DefSubclassProc(
+        hwnd: Hwnd,
+        u_msg: u32,
+        wparam: usize,
+        lparam: isize,
+    ) -> isize;
+}
+
 pub(super) struct SubmenuLocation {
     pub(super) parent_hmenu: usize,
     pub(super) position: u32,
-    pub(super) sub_hmenu: usize,
 }
 
 pub(super) struct OwnedWinMenu {
@@ -286,7 +332,6 @@ pub(super) fn build_win_menu(items: &[MenuItemSpec], popup: bool) -> Result<Owne
                         SubmenuLocation {
                             parent_hmenu: parent as usize,
                             position: pos,
-                            sub_hmenu: sub as usize,
                         },
                     );
                 }
@@ -340,21 +385,26 @@ pub(super) fn apply_win_patch(
     let hmenu = menu.hmenu as Hmenu;
     if item.kind == MenuItemKind::Submenu {
         if let Some(loc) = menu.submenus.get(&patch.item_id) {
-            let escaped = escape_win_mnemonic(&item.label);
-            let wide = to_wide_nul(&escaped);
-            let mut flags = MF_BYPOSITION | MF_POPUP | MF_STRING;
-            if !item.enabled {
-                flags |= MF_GRAYED;
+            let mut wide = if patch.label.is_some() {
+                to_wide_nul(&escape_win_mnemonic(&item.label))
+            } else {
+                Vec::new()
+            };
+            let mut mii = zeroed_menu_item_info();
+            if patch.label.is_some() {
+                mii.f_mask |= MIIM_STRING;
+                mii.dw_type_data = wide.as_mut_ptr();
             }
-            // SAFETY: Updates submenu label/enabled state by position while preserving `sub_hmenu`.
-            unsafe {
-                let _ = ModifyMenuW(
-                    loc.parent_hmenu as Hmenu,
-                    loc.position,
-                    flags,
-                    loc.sub_hmenu,
-                    wide.as_ptr(),
-                );
+            if patch.enabled.is_some() {
+                mii.f_mask |= MIIM_STATE;
+                mii.f_state = if item.enabled { MFS_ENABLED } else { MFS_GRAYED };
+            }
+            if mii.f_mask != 0 {
+                // SAFETY: `SetMenuItemInfoW` without `MIIM_SUBMENU` mutates title/state in-place
+                // without detaching or destroying the submenu `HMENU` (unlike `ModifyMenuW`).
+                unsafe {
+                    let _ = SetMenuItemInfoW(loc.parent_hmenu as Hmenu, loc.position, 1, &mii);
+                }
             }
         }
         return true;
@@ -362,42 +412,45 @@ pub(super) fn apply_win_patch(
     let Some(&cmd_id) = menu.item_to_cmd.get(&patch.item_id) else {
         return true;
     };
-    let formatted = format_win_label(item);
-    let wide = to_wide_nul(&formatted);
-    // SAFETY: Updates existing menu item in `hmenu` using its mapped 16-bit Win32 command ID.
-    unsafe {
-        if patch.label.is_some() {
-            let mut flags = MF_BYCOMMAND | MF_STRING;
-            if !item.enabled {
-                flags |= MF_GRAYED;
-            }
-            if item.checked {
-                flags |= MF_CHECKED;
-            }
-            let _ = ModifyMenuW(
-                hmenu,
-                u32::from(cmd_id),
-                flags,
-                usize::from(cmd_id),
-                wide.as_ptr(),
-            );
-        }
-        if let Some(enabled) = patch.enabled {
-            let _ = EnableMenuItem(
-                hmenu,
-                u32::from(cmd_id),
-                MF_BYCOMMAND | if enabled { MF_ENABLED } else { MF_GRAYED },
-            );
-        }
-        if let Some(checked) = patch.checked {
-            let _ = CheckMenuItem(
-                hmenu,
-                u32::from(cmd_id),
-                MF_BYCOMMAND | if checked { MF_CHECKED } else { MF_UNCHECKED },
-            );
+    let mut wide = if patch.label.is_some() {
+        to_wide_nul(&format_win_label(item))
+    } else {
+        Vec::new()
+    };
+    let mut mii = zeroed_menu_item_info();
+    if patch.label.is_some() {
+        mii.f_mask |= MIIM_STRING;
+        mii.dw_type_data = wide.as_mut_ptr();
+    }
+    if patch.enabled.is_some() || patch.checked.is_some() {
+        mii.f_mask |= MIIM_STATE;
+        mii.f_state = (if item.enabled { MFS_ENABLED } else { MFS_GRAYED })
+            | (if item.checked { MFS_CHECKED } else { MFS_UNCHECKED });
+    }
+    if mii.f_mask != 0 {
+        // SAFETY: Updates leaf item text/state in `hmenu` using its mapped 16-bit Win32 command ID.
+        unsafe {
+            let _ = SetMenuItemInfoW(hmenu, u32::from(cmd_id), 0, &mii);
         }
     }
     true
+}
+
+fn zeroed_menu_item_info() -> MenuItemInfoW {
+    MenuItemInfoW {
+        cb_size: std::mem::size_of::<MenuItemInfoW>() as u32,
+        f_mask: 0,
+        f_type: 0,
+        f_state: 0,
+        w_id: 0,
+        h_sub_menu: std::ptr::null_mut(),
+        hbmp_checked: std::ptr::null_mut(),
+        hbmp_unchecked: std::ptr::null_mut(),
+        dw_item_data: 0,
+        dw_type_data: std::ptr::null_mut(),
+        cch: 0,
+        hbmp_item: std::ptr::null_mut(),
+    }
 }
 
 pub(super) fn create_win_icon_rgba(w: u32, h: u32, rgba: &[u8]) -> Hicon {
