@@ -294,8 +294,29 @@ public final class PackedSceneBuilder {
     private final List<ParagraphSpec> paragraphs = new ArrayList<>();
     private final List<BuiltRun> paragraphRuns = new ArrayList<>();
     private final int[] nodeToParagraph;
+    private static final class BuiltOverlay {
+        final int nodeIndex;
+        final float x;
+        final float y;
+        final float width;
+        final float height;
+        final int flags;
+        final int layer;
+
+        BuiltOverlay(int nodeIndex, float x, float y, float width, float height, int flags, int layer) {
+            this.nodeIndex = nodeIndex;
+            this.x = x;
+            this.y = y;
+            this.width = width;
+            this.height = height;
+            this.flags = flags;
+            this.layer = layer;
+        }
+    }
+
     private final List<BuiltCommand> commands = new ArrayList<>();
     private final ByteArrayOutputStream commandBytes = new ByteArrayOutputStream();
+    private final List<BuiltOverlay> overlays = new ArrayList<>();
     private int[] dirty;
     private int[] moved = new int[0];
     private int[] removed = new int[0];
@@ -465,6 +486,11 @@ public final class PackedSceneBuilder {
         return this;
     }
 
+    public PackedSceneBuilder overlay(int nodeIndex, float x, float y, float width, float height, int flags, int layer) {
+        overlays.add(new BuiltOverlay(nodeIndex, x, y, width, height, flags, layer));
+        return this;
+    }
+
     public long[] header() {
         final long[] h = new long[HEADER_LEN];
         h[H_SCHEMA] = SceneReader.SCHEMA.value();
@@ -484,6 +510,7 @@ public final class PackedSceneBuilder {
         h[H_PARAGRAPH_TEXT_LEN] = paragraphText.size();
         h[H_COMMAND_COUNT] = commands.size();
         h[H_COMMAND_BYTES_LEN] = commandBytes.size();
+        h[H_OVERLAY_COUNT] = overlays.size();
         for (int t = 0; t < tables.size(); t++) {
             final Table tb = tables.get(t);
             final int at = H_TABLES + t * TABLE_HEADER_STRIDE;
@@ -609,6 +636,20 @@ public final class PackedSceneBuilder {
         for (int k = 0; k < cmdPayloadBytes.length; k++) cmdBytesBuf.put(k, cmdPayloadBytes[k]);
         s[S_COMMANDS] = cmdBuf;
         s[S_COMMAND_BYTES] = cmdBytesBuf;
+        final ByteBuffer ovBuf = buf(overlays.size() * NveRuntimeAbi.SIZEOF_OVERLAY_ITEM);
+        for (int k = 0; k < overlays.size(); k++) {
+            final BuiltOverlay o = overlays.get(k);
+            final int at = k * NveRuntimeAbi.SIZEOF_OVERLAY_ITEM;
+            ovBuf.putInt(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_NODE_ID, nodeId(o.nodeIndex));
+            ovBuf.putFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_X, o.x);
+            ovBuf.putFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_Y, o.y);
+            ovBuf.putFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_WIDTH, o.width);
+            ovBuf.putFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_HEIGHT, o.height);
+            ovBuf.putShort(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_FLAGS, (short) o.flags);
+            ovBuf.put(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_LAYER, (byte) o.layer);
+            ovBuf.put(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_PAD, (byte) 0);
+        }
+        s[S_OVERLAYS] = ovBuf;
         for (int t = 0; t < tables.size(); t++) {
             final Table tb = tables.get(t);
             final int at = S_TABLES + t * TABLE_SLAB_STRIDE;

@@ -69,6 +69,29 @@ concept SyncHooksAdapter = requires(Adapter& a, const SceneReader& scene, bool i
   a.finish_sync();
 };
 
+/// One realized open top-layer overlay handed to a `TopLayerAdapter` in back-to-front order.
+template <class Handle>
+struct TopLayerEntry {
+  uint32_t node_id = 0u;
+  Handle* handle = nullptr;
+  float x = 0.0f;
+  float y = 0.0f;
+  float width = 0.0f;
+  float height = 0.0f;
+  bool is_modal = false;
+  bool has_backdrop_scrim = false;
+  bool light_dismiss = false;
+  uint8_t layer = 0u;
+
+  [[nodiscard]] bool operator==(const TopLayerEntry&) const noexcept = default;
+};
+
+/// `Adapter` mounts open top-layer overlays in a dedicated root overlay container above content.
+template <class Adapter>
+concept TopLayerAdapter = requires(Adapter& a, std::span<const TopLayerEntry<typename Adapter::Handle>> entries) {
+  a.set_top_layers(entries);
+};
+
 /// Resource ids live node `n`'s views read: image source, box shadows, background fill, aria
 /// relations, and the adapter's `module_resource`.
 template <class Adapter>
@@ -130,10 +153,13 @@ class RetainedTree {
     } guard{*this, adapter};
     incremental_ = !full;
 
+    const bool has_overlay_state = tables.overlay.slot().has_value() || !prev_overlays_.empty() || !scene.overlays().empty();
     if (full) {
       users_.reset();  // every live view re-registers below; stale epochs' ids are dropped
       for (uint32_t i = 0; i < entries_.size(); ++i) {
-        const NveNodeRow* row = (scene.is_live(i) && !scene.is_inline(i)) ? scene.row(i) : nullptr;
+        const bool visible =
+            scene.is_live(i) && !scene.is_inline(i) && (!has_overlay_state || !is_under_closed_overlay(scene, tables, i));
+        const NveNodeRow* row = visible ? scene.row(i) : nullptr;
         if (entries_[i].live && (row == nullptr || node_generation(entries_[i].id) != row->generation)) {
           destroy(i, adapter);
         }
@@ -144,21 +170,40 @@ class RetainedTree {
         const uint32_t i = node_index(id);
         if (i < entries_.size() && entries_[i].live && entries_[i].id == id) destroy(i, adapter);
       }
+      if (has_overlay_state) {
+        // Open -> closed overlays: recursively destroy the entire realized subtree cleanly.
+        for (const NveOverlayItem& prev : prev_overlays_) {
+          if (scene.find_overlay(prev.node_id) == nullptr) {
+            destroy_overlay_subtree(scene, prev.node_id, adapter);
+          }
+        }
+      }
       for (const uint32_t i : scene.dirty_indices()) {
         if (i >= entries_.size()) continue;
-        if (scene.is_live(i) && !scene.is_inline(i)) {
+        if (scene.is_live(i) && !scene.is_inline(i) &&
+            (!has_overlay_state || !is_under_closed_overlay(scene, tables, i))) {
           work_.push_back(i);
         } else if (entries_[i].live) {
-          // A box node that transitioned into an inline run keeps its slot live without a removed_id:
-          // destroy its stale native view and relink its parent.
+          // Box transitioned to inline or under a closed overlay: destroy stale view & relink parent.
           const uint32_t parent = scene.row(i) != nullptr ? scene.row(i)->parent : 0u;
           destroy(i, adapter);
           if (parent != 0u) relink_.push_back(node_index(parent));
         }
       }
+      if (has_overlay_state) {
+        // Closed -> open overlays: realize overlay root + all live non-inline descendants.
+        for (const NveOverlayItem& ov : scene.overlays()) {
+          const uint32_t oi = node_index(ov.node_id);
+          if (oi < entries_.size() && (!entries_[oi].live || entries_[oi].id != ov.node_id)) {
+            enqueue_overlay_subtree(scene, tables, oi);
+          }
+        }
+      }
     }
 
-    for (const uint32_t i : work_) visit(scene, tables, adapter, i);
+    for (const uint32_t i : work_) {
+      if (i < entries_.size() && entries_[i].stamp != epoch_) visit(scene, tables, adapter, i);
+    }
     if (!full) {
       // Same id, new bytes: re-apply every clean view that read it (collected first: `visit`
       // re-points the very lists being walked).
@@ -167,7 +212,7 @@ class RetainedTree {
       }
       for (const uint32_t i : resource_work_) {
         if (i < entries_.size() && entries_[i].live && entries_[i].stamp != epoch_ && scene.is_live(i) &&
-            !scene.is_inline(i)) {
+            !scene.is_inline(i) && (!has_overlay_state || !is_under_closed_overlay(scene, tables, i))) {
           visit(scene, tables, adapter, i);
         }
       }
@@ -176,15 +221,27 @@ class RetainedTree {
     // Inherited typography: a changed resolved style re-renders descendants until it stops changing.
     for (size_t q = 0; q < cascade_.size(); ++q) {
       const uint32_t i = cascade_[q];
-      if (i < entries_.size() && entries_[i].stamp != epoch_ && scene.is_live(i) && !scene.is_inline(i)) {
+      if (i < entries_.size() && entries_[i].stamp != epoch_ && scene.is_live(i) && !scene.is_inline(i) &&
+          (!has_overlay_state || !is_under_closed_overlay(scene, tables, i))) {
         visit(scene, tables, adapter, i);
       }
     }
     cascade_.clear();
     if (!full) {
       for (const uint32_t i : scene.moved_indices()) {
-        if (i < entries_.size() && entries_[i].stamp != epoch_ && scene.is_live(i) && !scene.is_inline(i)) {
+        if (i < entries_.size() && entries_[i].stamp != epoch_ && scene.is_live(i) && !scene.is_inline(i) &&
+            (!has_overlay_state || !is_under_closed_overlay(scene, tables, i))) {
           move(scene, tables, adapter, i);
+        }
+      }
+      if (has_overlay_state) {
+        // Pure scroll/resize anchor updates may move an open overlay without marking it dirty/moved.
+        for (const NveOverlayItem& ov : scene.overlays()) {
+          const uint32_t oi = node_index(ov.node_id);
+          if (oi < entries_.size() && entries_[oi].live && entries_[oi].stamp != epoch_ &&
+              overlay_rect_changed(ov)) {
+            move(scene, tables, adapter, oi);
+          }
         }
       }
     }
@@ -197,6 +254,9 @@ class RetainedTree {
       }
     }
     relink_.clear();
+    if (has_overlay_state) {
+      sync_top_layers(scene, adapter, full);
+    }
     guard.active = false;
     if constexpr (SyncHooksAdapter<Adapter>) {
       try {
@@ -214,6 +274,14 @@ class RetainedTree {
 
   /// Destroys every view.
   void clear(Adapter& adapter) {
+    if constexpr (TopLayerAdapter<Adapter>) {
+      if (!prev_top_layers_.empty()) {
+        adapter.set_top_layers({});
+      }
+    }
+    prev_overlays_.clear();
+    top_layers_.clear();
+    prev_top_layers_.clear();
     for (uint32_t i = 0; i < entries_.size(); ++i) {
       if (entries_[i].live) destroy(i, adapter);
     }
@@ -368,10 +436,106 @@ class RetainedTree {
     if (scene.paragraph_of(i) == nullptr) {
       const std::span<const uint32_t> children = scene.node_children(i).value_or(std::span<const uint32_t>());
       for (const uint32_t child : children) {
+        if (tables.overlay.has(node_index(child))) continue;
         if (Handle* h = find(child)) kids_.push_back(h);
       }
     }
     adapter.set_children(*g, i == kRootIndex ? nullptr : &e.handle, std::span<Handle* const>(kids_));
+  }
+
+  [[nodiscard]] bool is_under_closed_overlay(const SceneReader& scene, const SceneTables& tables,
+                                             uint32_t index) const noexcept {
+    if (!tables.overlay.slot().has_value()) return false;
+    uint32_t cur = index;
+    for (size_t hops = 0u; hops < entries_.size() && cur != 0u && cur != kRootIndex; ++hops) {
+      const NveNodeRow* row = scene.row(cur);
+      if (row == nullptr || !scene.is_live(cur)) return false;
+      if (tables.overlay.has(cur)) {
+        return scene.find_overlay(make_node_id(cur, row->generation)) == nullptr;
+      }
+      cur = node_index(row->parent);
+    }
+    return false;
+  }
+
+  [[nodiscard]] bool overlay_rect_changed(const NveOverlayItem& ov) const noexcept {
+    for (const NveOverlayItem& prev : prev_overlays_) {
+      if (prev.node_id == ov.node_id) {
+        return prev.x != ov.x || prev.y != ov.y || prev.width != ov.width || prev.height != ov.height;
+      }
+    }
+    return true;
+  }
+
+  void enqueue_overlay_subtree(const SceneReader& scene, const SceneTables& tables, uint32_t root_idx) {
+    overlay_stack_.clear();
+    overlay_stack_.push_back(root_idx);
+    while (!overlay_stack_.empty()) {
+      const uint32_t cur = overlay_stack_.back();
+      overlay_stack_.pop_back();
+      if (cur >= entries_.size() || !scene.is_live(cur) || scene.is_inline(cur)) continue;
+      work_.push_back(cur);
+      if (scene.paragraph_of(cur) != nullptr) continue;
+      const auto children = scene.node_children(cur).value_or(std::span<const uint32_t>());
+      for (const uint32_t child : children) {
+        const uint32_t ci = node_index(child);
+        if (ci < entries_.size() && !tables.overlay.has(ci)) {
+          overlay_stack_.push_back(ci);
+        }
+      }
+    }
+  }
+
+  void destroy_overlay_subtree(const SceneReader& scene, uint32_t root_id, Adapter& adapter) {
+    const uint32_t root_idx = node_index(root_id);
+    if (root_idx >= entries_.size()) return;
+    overlay_stack_.clear();
+    overlay_stack_.push_back(root_idx);
+    while (!overlay_stack_.empty()) {
+      const uint32_t cur = overlay_stack_.back();
+      overlay_stack_.pop_back();
+      if (cur >= entries_.size()) continue;
+      if (scene.is_live(cur)) {
+        const auto children = scene.node_children(cur).value_or(std::span<const uint32_t>());
+        for (const uint32_t child : children) {
+          const uint32_t ci = node_index(child);
+          if (ci < entries_.size() && entries_[ci].live && entries_[ci].id == child) {
+            overlay_stack_.push_back(ci);
+          }
+        }
+      }
+      if (entries_[cur].live && (cur != root_idx || entries_[cur].id == root_id)) {
+        destroy(cur, adapter);
+      }
+    }
+  }
+
+  void sync_top_layers(const SceneReader& scene, Adapter& adapter, bool full) {
+    const auto ovs = scene.overlays();
+    prev_overlays_.assign(ovs.begin(), ovs.end());
+    if constexpr (TopLayerAdapter<Adapter>) {
+      top_layers_.clear();
+      for (const NveOverlayItem& ov : ovs) {
+        if (Handle* h = find(ov.node_id)) {
+          top_layers_.push_back(TopLayerEntry<Handle>{
+              ov.node_id,
+              h,
+              ov.x,
+              ov.y,
+              ov.width,
+              ov.height,
+              (ov.flags & NVE_OVERLAY_FLAG_MODAL) != 0u,
+              (ov.flags & NVE_OVERLAY_FLAG_BACKDROP_SCRIM) != 0u,
+              (ov.flags & NVE_OVERLAY_FLAG_LIGHT_DISMISS) != 0u,
+              ov.layer,
+          });
+        }
+      }
+      if (full || top_layers_ != prev_top_layers_) {
+        adapter.set_top_layers(std::span<const TopLayerEntry<Handle>>(top_layers_));
+        prev_top_layers_ = top_layers_;
+      }
+    }
   }
 
   std::vector<Entry> entries_;
@@ -382,6 +546,10 @@ class RetainedTree {
   std::vector<uint32_t> relink_;
   std::vector<uint32_t> chain_;
   std::vector<Handle*> kids_;
+  std::vector<uint32_t> overlay_stack_;
+  std::vector<NveOverlayItem> prev_overlays_;
+  std::vector<TopLayerEntry<Handle>> top_layers_;
+  std::vector<TopLayerEntry<Handle>> prev_top_layers_;
   uint64_t last_frame_ = 0u;
   uint32_t scene_epoch_ = 0u;
   uint32_t epoch_ = 0u;

@@ -5,7 +5,8 @@ public final class SceneException extends RuntimeException {
     private static final long serialVersionUID = 1L;
 
     public enum Kind {
-        SCHEMA_MISMATCH, MISSING_SLAB, INVALID_TABLE, INVALID_NODE, INVALID_UTF8, INVALID_PARAGRAPH, INVALID_COMMAND
+        SCHEMA_MISMATCH, MISSING_SLAB, INVALID_TABLE, INVALID_NODE, INVALID_UTF8, INVALID_PARAGRAPH, INVALID_COMMAND,
+        INVALID_OVERLAY
     }
 
     private final Kind kind;

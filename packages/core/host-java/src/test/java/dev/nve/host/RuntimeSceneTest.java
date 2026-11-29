@@ -42,6 +42,7 @@ final class RuntimeSceneTest {
         tablesAndText(c);
         paragraphs(c);
         commands(c);
+        overlays(c);
         semantics(c);
         deltasAndScroll(c);
         rejects(c);
@@ -77,6 +78,45 @@ final class RuntimeSceneTest {
         c.that(reject(c, b, (h, sl) -> sl[S_COMMANDS].putInt(
                 dev.nve.host.generated.NveRuntimeAbi.TABLE_COMMAND_OFFSET_PAYLOAD_OFF, -1), "negative/u32max offset")
                 == SceneException.Kind.INVALID_COMMAND, "negative offset command payload");
+    }
+
+    static void overlays(Check c) {
+        final int flags = dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_MODAL
+                | dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_BACKDROP_SCRIM;
+        final PackedSceneBuilder b = builder().overlay(2, 40f, 50f, 200f, 120f, flags, 2);
+        final SceneReader s = b.attach(new SceneReader());
+        c.eq(s.overlayCount(), 1, "overlay count");
+        c.eq(s.overlayNodeId(0), child(b), "overlay node id");
+        c.that(s.overlayX(0) == 40f, "overlay x");
+        c.that(s.overlayY(0) == 50f, "overlay y");
+        c.that(s.overlayWidth(0) == 200f, "overlay width");
+        c.that(s.overlayHeight(0) == 120f, "overlay height");
+        c.eq(s.overlayFlags(0), flags, "overlay flags");
+        c.eq(s.overlayLayer(0), 2, "overlay layer");
+        c.eq(s.findOverlayIndex(child(b)), 0, "findOverlayIndex hit");
+        c.eq(s.findOverlayIndex(0xDEAD), -1, "findOverlayIndex miss");
+        c.throwsA(IndexOutOfBoundsException.class, () -> s.overlayLayer(1), "overlay oob");
+
+        c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS] = null, "null overlays slab")
+                == SceneException.Kind.MISSING_SLAB, "null overlays kind");
+        c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS].putInt(
+                dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_NODE_ID, (3 << 24) | 3), "dead overlay node")
+                == SceneException.Kind.INVALID_OVERLAY, "dead overlay node");
+        c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS].putInt(
+                dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_NODE_ID, (4 << 24) | 2), "stale overlay gen")
+                == SceneException.Kind.INVALID_OVERLAY, "stale overlay gen");
+        c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS].putFloat(
+                dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_X, Float.NaN), "NaN overlay x")
+                == SceneException.Kind.INVALID_OVERLAY, "NaN overlay x");
+        c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS].putFloat(
+                dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_WIDTH, -1f), "negative overlay width")
+                == SceneException.Kind.INVALID_OVERLAY, "negative overlay width");
+        c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS].put(
+                dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_LAYER, (byte) 4), "bad overlay layer")
+                == SceneException.Kind.INVALID_OVERLAY, "bad overlay layer");
+        c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS].put(
+                dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_PAD, (byte) 1), "non-zero overlay pad")
+                == SceneException.Kind.INVALID_OVERLAY, "non-zero overlay pad");
     }
 
     static void paragraphs(Check c) {

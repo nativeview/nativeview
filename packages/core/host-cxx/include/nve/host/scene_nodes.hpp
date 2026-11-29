@@ -391,15 +391,24 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                               const NveNodeRow& row, NodeGeometry& g) noexcept {
   g.index = index;
   g.id = make_node_id(index, row.generation);
-  g.parent = index == kRootIndex ? 0u : row.parent;
   g.kind = t.kind_of(row.primary_slot);
-  g.rect = sealed_rect(*scene.rect(index));
-  g.local = g.rect;
-  const NveLayoutRect* parent_rect = g.parent != 0u ? scene.rect(node_index(g.parent)) : nullptr;
-  if (parent_rect != nullptr) {
-    const NveLayoutRect parent = sealed_rect(*parent_rect);
-    g.local.x = finite_or(g.local.x - parent.x, 0.0f);  // FLT_MAX - -FLT_MAX overflows
-    g.local.y = finite_or(g.local.y - parent.y, 0.0f);
+  const NveOverlayItem* ov = scene.find_overlay(g.id);
+  const NveLayoutRect* parent_rect = nullptr;
+  if (ov != nullptr) {
+    g.parent = 0u;
+    g.rect = sealed_rect(NveLayoutRect{ov->x, ov->y, ov->width, ov->height});
+    g.local = g.rect;
+    parent_rect = scene.rect(kRootIndex);
+  } else {
+    g.parent = index == kRootIndex ? 0u : row.parent;
+    g.rect = sealed_rect(*scene.rect(index));
+    g.local = g.rect;
+    parent_rect = g.parent != 0u ? scene.rect(node_index(g.parent)) : nullptr;
+    if (parent_rect != nullptr) {
+      const NveLayoutRect parent = sealed_rect(*parent_rect);
+      g.local.x = finite_or(g.local.x - parent.x, 0.0f);  // FLT_MAX - -FLT_MAX overflows
+      g.local.y = finite_or(g.local.y - parent.y, 0.0f);
+    }
   }
   // Content box: border (`nve.visual.border_width`, all sides) + padding. Percent padding resolves
   // against the containing block's width on every side, as in CSS and the runtime's layout.

@@ -7,6 +7,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -33,6 +34,7 @@ enum class SceneError : uint8_t {
   UnsortedDirtyResources,  ///< `dirty_resources` ids are not strictly ascending
   InvalidParagraph,        ///< paragraph mapping, span, or run partition/font-family slice is malformed
   InvalidCommand,          ///< a table command payload span exceeds `command_bytes_len`
+  InvalidOverlay,          ///< an `NveOverlayItem` entry has an invalid node id, non-finite rect, layer, flags, or pad
 };
 
 /// Validated zero-copy reader over a borrowed `NveSceneView`.
@@ -215,6 +217,17 @@ class SceneReader {
     return std::nullopt;
   }
 
+  /// Open top-layer overlays in back-to-front paint/hit-test order (`NveSceneView::overlays`).
+  [[nodiscard]] std::span<const NveOverlayItem> overlays() const noexcept { return overlays_; }
+
+  /// Resolved top-layer item for packed `NodeId`, or `nullptr` if not an open top-layer overlay.
+  [[nodiscard]] const NveOverlayItem* find_overlay(uint32_t node_id) const noexcept {
+    for (const NveOverlayItem& ov : overlays_) {
+      if (ov.node_id == node_id) return &ov;
+    }
+    return nullptr;
+  }
+
  private:
   explicit SceneReader(const NveSceneView& v) noexcept
       : frame_id_(v.frame_id),
@@ -239,7 +252,8 @@ class SceneReader {
                             ? std::string_view(reinterpret_cast<const char*>(v.paragraph_text), v.paragraph_text_len)
                             : std::string_view()),
         commands_(span_of(v.commands, v.command_count)),
-        command_bytes_(span_of(v.command_bytes, v.command_bytes_len)) {}
+        command_bytes_(span_of(v.command_bytes, v.command_bytes_len)),
+        overlays_(span_of(v.overlays, v.overlay_count)) {}
 
   template <class T>
   static std::span<const T> span_of(const T* p, uint32_t count) noexcept {
@@ -275,6 +289,7 @@ class SceneReader {
     if (const SceneError e = check_slab(v->paragraph_text, v->paragraph_text_len); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->commands, v->command_count); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->command_bytes, v->command_bytes_len); e != SceneError::None) return e;
+    if (const SceneError e = check_slab(v->overlays, v->overlay_count); e != SceneError::None) return e;
     if (v->text_slab_len > 0u && nve_utf8_valid(v->text_slab, v->text_slab_len) == 0) {
       return SceneError::InvalidUtf8;
     }
@@ -352,6 +367,25 @@ class SceneReader {
         return SceneError::InvalidCommand;
       }
     }
+    constexpr uint16_t kOverlayFlagsMask =
+        NVE_OVERLAY_FLAG_MODAL | NVE_OVERLAY_FLAG_BACKDROP_SCRIM | NVE_OVERLAY_FLAG_LIGHT_DISMISS;
+    for (uint32_t i = 0u; i < v->overlay_count; ++i) {
+      const NveOverlayItem& ov = v->overlays[i];
+      const uint32_t idx = node_index(ov.node_id);
+      const uint8_t gen = node_generation(ov.node_id);
+      if (idx == 0u || idx >= v->node_capacity) return SceneError::InvalidOverlay;
+      const NveNodeRow& row = v->rows[idx];
+      if ((row.flags & NVE_NODE_ROW_FLAG_LIVE) == 0u || row.generation != gen) {
+        return SceneError::InvalidOverlay;
+      }
+      if (!std::isfinite(ov.x) || !std::isfinite(ov.y) || !std::isfinite(ov.width) || !std::isfinite(ov.height) ||
+          ov.width < 0.0f || ov.height < 0.0f) {
+        return SceneError::InvalidOverlay;
+      }
+      if (ov.layer > 3u || ov._pad != 0u || (ov.flags & ~kOverlayFlagsMask) != 0u) {
+        return SceneError::InvalidOverlay;
+      }
+    }
     return SceneError::None;
   }
 
@@ -381,6 +415,7 @@ class SceneReader {
   std::string_view paragraph_text_;
   std::span<const NveTableCommand> commands_;
   std::span<const uint8_t> command_bytes_;
+  std::span<const NveOverlayItem> overlays_;
 };
 
 }  // namespace nve::host

@@ -443,4 +443,49 @@ final class SceneReaderTests: XCTestCase {
             }
         }
     }
+
+    func testOverlaysAndValidation() throws {
+        var v = nve_test_scene()!.pointee
+        let good = NveTestOverlayItem(
+            node_id: NodeId(index: 2, generation: 1).raw,
+            x: 24, y: 36, width: 220, height: 110,
+            flags: overlayFlagModal | overlayFlagBackdropScrim,
+            layer: 2, _pad: 0
+        )
+        try withUnsafePointer(to: good) { ptr in
+            v.overlay_count = 1
+            v.overlays = ptr
+            let s = try SceneReader.open(v, expectedSchema: schema)
+            XCTAssertEqual(s.overlays.count, 1)
+            let ov = try XCTUnwrap(s.overlay(for: NodeId(index: 2, generation: 1)))
+            XCTAssertEqual(ov.x, 24)
+            XCTAssertTrue(ov.isModal && ov.hasBackdropScrim && !ov.lightDismiss)
+            XCTAssertNil(s.overlay(for: NodeId(raw: 0xDEAD)))
+        }
+
+        // NULL slab
+        var bv = v
+        bv.overlay_count = 1
+        bv.overlays = nil
+        assertRejects(bv, .nullSlab)
+
+        // Dead slot / stale gen / NaN / negative width / bad layer / bad flags / non-zero pad
+        let bads: [NveTestOverlayItem] = [
+            NveTestOverlayItem(node_id: NodeId(index: 3, generation: 2).raw, x: 0, y: 0, width: 10, height: 10, flags: 0, layer: 1, _pad: 0),
+            NveTestOverlayItem(node_id: NodeId(index: 2, generation: 9).raw, x: 0, y: 0, width: 10, height: 10, flags: 0, layer: 1, _pad: 0),
+            NveTestOverlayItem(node_id: good.node_id, x: .nan, y: 0, width: 10, height: 10, flags: 0, layer: 1, _pad: 0),
+            NveTestOverlayItem(node_id: good.node_id, x: 0, y: 0, width: -1, height: 10, flags: 0, layer: 1, _pad: 0),
+            NveTestOverlayItem(node_id: good.node_id, x: 0, y: 0, width: 10, height: 10, flags: 0, layer: 4, _pad: 0),
+            NveTestOverlayItem(node_id: good.node_id, x: 0, y: 0, width: 10, height: 10, flags: 0x80, layer: 1, _pad: 0),
+            NveTestOverlayItem(node_id: good.node_id, x: 0, y: 0, width: 10, height: 10, flags: 0, layer: 1, _pad: 1),
+        ]
+        for bad in bads {
+            withUnsafePointer(to: bad) { ptr in
+                var mv = v
+                mv.overlay_count = 1
+                mv.overlays = ptr
+                assertRejects(mv, .invalidOverlay)
+            }
+        }
+    }
 }

@@ -48,6 +48,11 @@ public final class SceneReader {
     private static final int PARAGRAPH_SPAN_SIZE = NveRuntimeAbi.SIZEOF_PARAGRAPH_SPAN;
     private static final int TEXT_RUN_SIZE = NveRuntimeAbi.SIZEOF_TEXT_RUN;
     private static final int TABLE_COMMAND_SIZE = NveRuntimeAbi.SIZEOF_TABLE_COMMAND;
+    private static final int OVERLAY_ITEM_SIZE = NveRuntimeAbi.SIZEOF_OVERLAY_ITEM;
+    private static final int OVERLAY_FLAGS_MASK =
+            NveRuntimeAbi.OVERLAY_FLAG_MODAL
+                    | NveRuntimeAbi.OVERLAY_FLAG_BACKDROP_SCRIM
+                    | NveRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS;
 
     private long frameId;
     private int sceneEpoch;
@@ -77,6 +82,9 @@ public final class SceneReader {
     private ByteBuffer commandBytes;
     private int commandBytesBase;
     private int commandBytesLen;
+    private ByteBuffer overlays;
+    private int overlaysBase;
+    private int overlayCount;
     private final TableReader[] pool = new TableReader[MAX_TABLES];
     /** Pool readers attached at least once since the last {@link #detach} (all detached there). */
     private int poolUsed;
@@ -142,6 +150,7 @@ public final class SceneReader {
         final int paraTextN = count(h[H_PARAGRAPH_TEXT_LEN], "paragraphTextLen");
         final int cmdN = count(h[H_COMMAND_COUNT], "commandCount");
         final int cmdBytesN = count(h[H_COMMAND_BYTES_LEN], "commandBytesLen");
+        final int overlayN = count(h[H_OVERLAY_COUNT], "overlayCount");
         requireBytes(s[S_ROWS], (long) cap * ROW_SIZE, "rows");
         requireBytes(s[S_RECTS], (long) cap * RECT_SIZE, "rects");
         requireBytes(s[S_TEXT], textN, "textSlab");
@@ -157,6 +166,43 @@ public final class SceneReader {
         requireBytes(s[S_PARAGRAPH_TEXT], paraTextN, "paragraphText");
         requireBytes(s[S_COMMANDS], (long) cmdN * TABLE_COMMAND_SIZE, "commands");
         requireBytes(s[S_COMMAND_BYTES], cmdBytesN, "commandBytes");
+        requireBytes(s[S_OVERLAYS], (long) overlayN * OVERLAY_ITEM_SIZE, "overlays");
+        if (overlayN > 0) {
+            final ByteBuffer ovBuf = le(s[S_OVERLAYS]);
+            final int ovBase = base(s[S_OVERLAYS]);
+            final ByteBuffer rBuf = le(s[S_ROWS]);
+            final int rBase = base(s[S_ROWS]);
+            for (int i = 0; i < overlayN; i++) {
+                final int at = ovBase + i * OVERLAY_ITEM_SIZE;
+                final int nid = ovBuf.getInt(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_NODE_ID);
+                final int idx = indexOf(nid);
+                final int gen = generationOf(nid);
+                if (idx <= 0 || idx >= cap) {
+                    throw new SceneException(SceneException.Kind.INVALID_OVERLAY, "overlay " + i + " index " + idx);
+                }
+                final int rowAt = rBase + idx * ROW_SIZE;
+                final int rFlags = rBuf.get(rowAt + NveRuntimeAbi.NODE_ROW_OFFSET_FLAGS) & 0xFF;
+                final int rGen = rBuf.get(rowAt + NveRuntimeAbi.NODE_ROW_OFFSET_GENERATION) & 0xFF;
+                if ((rFlags & NveRuntimeAbi.NODE_ROW_FLAG_LIVE) == 0 || rGen != gen) {
+                    throw new SceneException(SceneException.Kind.INVALID_OVERLAY, "overlay " + i + " dead or stale gen");
+                }
+                final float ox = ovBuf.getFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_X);
+                final float oy = ovBuf.getFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_Y);
+                final float ow = ovBuf.getFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_WIDTH);
+                final float oh = ovBuf.getFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_HEIGHT);
+                if (!Float.isFinite(ox) || !Float.isFinite(oy) || !Float.isFinite(ow) || !Float.isFinite(oh)
+                        || ow < 0f || oh < 0f) {
+                    throw new SceneException(SceneException.Kind.INVALID_OVERLAY, "overlay " + i + " invalid rect");
+                }
+                final int flags = ovBuf.getShort(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_FLAGS) & 0xFFFF;
+                final int layer = ovBuf.get(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_LAYER) & 0xFF;
+                final int pad = ovBuf.get(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_PAD) & 0xFF;
+                if (layer > 3 || pad != 0 || (flags & ~OVERLAY_FLAGS_MASK) != 0) {
+                    throw new SceneException(SceneException.Kind.INVALID_OVERLAY,
+                            "overlay " + i + " flags/layer/pad invalid");
+                }
+            }
+        }
         if (cmdN > 0) {
             final ByteBuffer cmdBuf = le(s[S_COMMANDS]);
             final int cmdBase = base(s[S_COMMANDS]);
@@ -238,6 +284,9 @@ public final class SceneReader {
         commandBytes = le(s[S_COMMAND_BYTES]);
         commandBytesBase = base(s[S_COMMAND_BYTES]);
         commandBytesLen = cmdBytesN;
+        overlays = le(s[S_OVERLAYS]);
+        overlaysBase = base(s[S_OVERLAYS]);
+        overlayCount = overlayN;
         tableCount = tables;
         return this;
     }
@@ -284,9 +333,9 @@ public final class SceneReader {
         frameId = 0L;
         sceneEpoch = 0;
         capacity = 0;
-        rows = rects = text = textView = children = scroll = commands = commandBytes = null;
-        rowsBase = rectsBase = textBase = childrenBase = scrollBase = commandsBase = commandBytesBase = 0;
-        textLen = childrenLen = scrollCount = commandCount = commandBytesLen = 0;
+        rows = rects = text = textView = children = scroll = commands = commandBytes = overlays = null;
+        rowsBase = rectsBase = textBase = childrenBase = scrollBase = commandsBase = commandBytesBase = overlaysBase = 0;
+        textLen = childrenLen = scrollCount = commandCount = commandBytesLen = overlayCount = 0;
         paragraphs.detach();
         dirty.bind(null, 0);
         moved.bind(null, 0);
@@ -582,6 +631,56 @@ public final class SceneReader {
     private int scrollAt(int i, int offset) {
         if (i < 0 || i >= scrollCount) throw new IndexOutOfBoundsException("scroll offset " + i + " of " + scrollCount);
         return scrollBase + i * SCROLL_SIZE + offset;
+    }
+
+    // ---- top-layer overlays --------------------------------------------------------------------
+
+    public int overlayCount() {
+        return overlayCount;
+    }
+
+    public int overlayNodeId(int i) {
+        return overlays.getInt(overlayAt(i, NveRuntimeAbi.OVERLAY_ITEM_OFFSET_NODE_ID));
+    }
+
+    public float overlayX(int i) {
+        return overlays.getFloat(overlayAt(i, NveRuntimeAbi.OVERLAY_ITEM_OFFSET_X));
+    }
+
+    public float overlayY(int i) {
+        return overlays.getFloat(overlayAt(i, NveRuntimeAbi.OVERLAY_ITEM_OFFSET_Y));
+    }
+
+    public float overlayWidth(int i) {
+        return overlays.getFloat(overlayAt(i, NveRuntimeAbi.OVERLAY_ITEM_OFFSET_WIDTH));
+    }
+
+    public float overlayHeight(int i) {
+        return overlays.getFloat(overlayAt(i, NveRuntimeAbi.OVERLAY_ITEM_OFFSET_HEIGHT));
+    }
+
+    public int overlayFlags(int i) {
+        return overlays.getShort(overlayAt(i, NveRuntimeAbi.OVERLAY_ITEM_OFFSET_FLAGS)) & 0xFFFF;
+    }
+
+    public int overlayLayer(int i) {
+        return overlays.get(overlayAt(i, NveRuntimeAbi.OVERLAY_ITEM_OFFSET_LAYER)) & 0xFF;
+    }
+
+    /** Index of open overlay for packed {@code nodeId}, or {@code -1} when not in the top layer. */
+    public int findOverlayIndex(int nodeId) {
+        for (int i = 0; i < overlayCount; i++) {
+            if (overlays.getInt(overlaysBase + i * OVERLAY_ITEM_SIZE + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_NODE_ID)
+                    == nodeId) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int overlayAt(int i, int offset) {
+        if (i < 0 || i >= overlayCount) throw new IndexOutOfBoundsException("overlay " + i + " of " + overlayCount);
+        return overlaysBase + i * OVERLAY_ITEM_SIZE + offset;
     }
 
     // ---- per-frame deltas ----------------------------------------------------------------------

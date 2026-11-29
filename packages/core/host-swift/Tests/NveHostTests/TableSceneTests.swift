@@ -11,6 +11,7 @@ extension NveTestScrollOffset: ScrollOffsetABI {}
 extension NveTestTextRun: TextRunABI {}
 extension NveTestParagraphSpan: ParagraphSpanABI {}
 extension NveTestTableCommand: TableCommandABI {}
+extension NveTestOverlayItem: OverlayItemABI {}
 extension NveTestSceneView: SceneViewABI {}
 
 final class TableSceneTests: XCTestCase {

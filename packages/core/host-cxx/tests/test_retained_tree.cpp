@@ -635,6 +635,67 @@ int main() {
   test_new_scene_epoch_runs_a_full_pass();
   test_ten_thousand_nodes_sync_is_o_changed();
   test_sync_hooks_finish_runs_on_exception();
+  {
+    struct TopLayerRecorder : MovingRecorder {
+      std::vector<TopLayerEntry<Handle>> layers;
+      int top_layer_calls = 0;
+      void set_top_layers(std::span<const TopLayerEntry<Handle>> entries) {
+        layers.assign(entries.begin(), entries.end());
+        ++top_layer_calls;
+      }
+    };
+    Harness<TopLayerRecorder> h;
+    CHECK(h.host != nullptr);
+    if (h.host) {
+      // ROOT(1) -> card(2, 120x100) -> [btn(3), ov(4) -> [inner_input(5)]]
+      Nve2Writer& w = h.w;
+      for (uint32_t id = 1u; id <= 5u; ++id) w.create(id);
+      w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(120.0f));
+      w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(100.0f));
+      w.set(3u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(80.0f));
+      w.set(3u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(30.0f));
+      w.set(4u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_percent(50.0f));  // 200px in 400x300 vp
+      w.set(4u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(100.0f));
+      w.set(4u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_LAYER, static_cast<uint32_t>(NVE_OVERLAY_LAYER_MODAL));
+      w.set(4u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, static_cast<uint32_t>(NVE_OVERLAY_FLAGS_BACKDROP_SCRIM));
+      w.set(5u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(120.0f));
+      w.set(5u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(32.0f));
+      w.set_str(5u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "hello");
+      w.set_children(4u, std::vector<uint32_t>{5u});
+      w.set_children(2u, std::vector<uint32_t>{3u, 4u});
+      w.set_children(1u, std::vector<uint32_t>{2u});
+      CHECK(h.submit());
+      (void)h.sync();
+      // Closed overlay and its inner text input are NOT realized and omitted from card's children!
+      CHECK(h.rec.views.count(4u) == 0u && h.rec.views.count(5u) == 0u);
+      CHECK(h.rec.views[2u].children == std::vector<uint32_t>{3u});
+      CHECK(h.rec.layers.empty());
+
+      // Open overlay: realized into set_top_layers with viewport-CB 200x100 centered at (100, 100)!
+      w.set(4u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS,
+            static_cast<uint32_t>(NVE_OVERLAY_FLAGS_OPEN | NVE_OVERLAY_FLAGS_BACKDROP_SCRIM |
+                                  NVE_OVERLAY_FLAGS_LIGHT_DISMISS));
+      CHECK(h.submit());
+      (void)h.sync();
+      CHECK(h.rec.views.count(4u) == 1u && h.rec.views.count(5u) == 1u);
+      CHECK(h.rec.views[2u].children == std::vector<uint32_t>{3u});  // STILL excluded from DOM parent!
+      CHECK(h.rec.views[4u].children == std::vector<uint32_t>{5u});
+      CHECK(h.rec.layers.size() == 1u);
+      if (h.rec.layers.size() == 1u) {
+        CHECK(h.rec.layers[0].node_id == 4u && h.rec.layers[0].is_modal && h.rec.layers[0].has_backdrop_scrim &&
+              h.rec.layers[0].light_dismiss);
+        CHECK(h.rec.layers[0].width == 200.0f && h.rec.layers[0].x == 100.0f && h.rec.layers[0].y == 100.0f);
+        CHECK(h.rec.views[4u].local.x == 100.0f && h.rec.views[4u].local.width == 200.0f);
+      }
+
+      // Close overlay: both overlay root AND inner text input destroyed cleanly!
+      w.set(4u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u);
+      CHECK(h.submit());
+      (void)h.sync();
+      CHECK(h.rec.views.count(4u) == 0u && h.rec.views.count(5u) == 0u);
+      CHECK(h.rec.layers.empty());
+    }
+  }
   if (g_failures != 0) {
     fprintf(stderr, "nve_host_retained_tree_test: %d failure(s)\n", g_failures);
     return 1;

@@ -72,6 +72,31 @@ public extension TableCommandABI {
     var tableKey: Key64 { Key64(lo: table_key_lo, hi: table_key_hi) }
 }
 
+/// Shape of the generated C `NveOverlayItem` (24 bytes): one open top-layer overlay in viewport coordinates.
+public protocol OverlayItemABI {
+    var node_id: UInt32 { get }
+    var x: Float { get }
+    var y: Float { get }
+    var width: Float { get }
+    var height: Float { get }
+    var flags: UInt16 { get }
+    var layer: UInt8 { get }
+    var _pad: UInt8 { get }
+}
+
+/// `NveOverlayItem.flags` bits matching `NVE_OVERLAY_FLAG_*`.
+public let overlayFlagModal: UInt16 = 1 << 0
+public let overlayFlagBackdropScrim: UInt16 = 1 << 1
+public let overlayFlagLightDismiss: UInt16 = 1 << 2
+private let overlayFlagsMask: UInt16 = overlayFlagModal | overlayFlagBackdropScrim | overlayFlagLightDismiss
+
+public extension OverlayItemABI {
+    var nodeId: NodeId { NodeId(raw: node_id) }
+    var isModal: Bool { (flags & overlayFlagModal) != 0 }
+    var hasBackdropScrim: Bool { (flags & overlayFlagBackdropScrim) != 0 }
+    var lightDismiss: Bool { (flags & overlayFlagLightDismiss) != 0 }
+}
+
 /// Shape of the generated C `NveParagraphSpan` (32 bytes): compact descriptor for one paragraph root.
 public protocol ParagraphSpanABI {
     var owner_node_id: UInt32 { get }
@@ -97,6 +122,7 @@ public protocol SceneViewABI {
     associatedtype ParagraphSpan: ParagraphSpanABI
     associatedtype TextRun: TextRunABI
     associatedtype TableCommand: TableCommandABI
+    associatedtype OverlayItem: OverlayItemABI
 
     var schema_hash: UInt64 { get }
     var frame_id: UInt64 { get }
@@ -115,6 +141,7 @@ public protocol SceneViewABI {
     var paragraph_text_len: UInt32 { get }
     var command_count: UInt32 { get }
     var command_bytes_len: UInt32 { get }
+    var overlay_count: UInt32 { get }
     var rows: UnsafePointer<Row>! { get }
     var rects: UnsafePointer<Rect>! { get }
     var text_slab: UnsafePointer<UInt8>! { get }
@@ -131,6 +158,7 @@ public protocol SceneViewABI {
     var paragraph_text: UnsafePointer<UInt8>! { get }
     var commands: UnsafePointer<TableCommand>! { get }
     var command_bytes: UnsafePointer<UInt8>! { get }
+    var overlays: UnsafePointer<OverlayItem>! { get }
 }
 
 public enum SceneError: Error, Equatable, Sendable {
@@ -149,6 +177,8 @@ public enum SceneError: Error, Equatable, Sendable {
     case invalidParagraph
     /// A published table command's payload span exceeds `command_bytes_len`.
     case invalidCommand
+    /// An `NveOverlayItem` entry has an invalid/dead/stale node id, non-finite rect, layer, flags, or pad.
+    case invalidOverlay
 }
 
 /// Node identity (Rust `nve_store::NodeId`): `index: 24 | generation: 8`; raw `0` is the null node.
@@ -241,6 +271,8 @@ public struct SceneReader<View: SceneViewABI> {
     public let commands: UnsafeBufferPointer<View.TableCommand>
     /// Contiguous payload byte slab referenced by `commands` (`NveSceneView.command_bytes`).
     public let commandBytes: UnsafeBufferPointer<UInt8>
+    /// Open top-layer overlays in back-to-front paint/hit-test order (`NveSceneView.overlays`).
+    public let overlays: UnsafeBufferPointer<View.OverlayItem>
 
     /// Validates the view behind `pointer` (as filled by `scene_acquire`).
     public static func open(_ pointer: UnsafePointer<View>?, expectedSchema: Key64) throws(SceneError) -> Self {
@@ -269,6 +301,7 @@ public struct SceneReader<View: SceneViewABI> {
         let paragraphText = try buffer(v.paragraph_text, v.paragraph_text_len)
         let commands = try buffer(v.commands, v.command_count)
         let commandBytes = try buffer(v.command_bytes, v.command_bytes_len)
+        let overlays = try buffer(v.overlays, v.overlay_count)
         guard Utf8.isValid(UnsafeRawBufferPointer(text)), Utf8.isValid(UnsafeRawBufferPointer(paragraphText)) else {
             throw .invalidUtf8
         }
@@ -312,12 +345,33 @@ public struct SceneReader<View: SceneViewABI> {
                 throw .invalidCommand
             }
         }
+        for ov in overlays {
+            let nid = NodeId(raw: ov.node_id)
+            let idx = nid.index
+            guard idx > 0, idx < rows.count else { throw .invalidOverlay }
+            let row = rows[idx]
+            guard row.isLive, row.generation == nid.generation else { throw .invalidOverlay }
+            guard ov.x.isFinite, ov.y.isFinite, ov.width.isFinite, ov.height.isFinite,
+                  ov.width >= 0, ov.height >= 0
+            else { throw .invalidOverlay }
+            guard ov.layer <= 3, ov._pad == 0, (ov.flags & ~overlayFlagsMask) == 0 else {
+                throw .invalidOverlay
+            }
+        }
         return Self(
             frameId: v.frame_id, sceneEpoch: v.scene_epoch, rows: rows, rects: rects, textSlab: text,
             childrenSlab: children, dirtyIndices: dirty, movedIndices: moved, removedIds: removed, tables: tables,
             scrollOffsets: scrolls, dirtyResources: dirtyResources, nodeToParagraph: nodeToParagraph,
             paragraphs: paragraphs, paragraphRuns: paragraphRuns, paragraphText: paragraphText,
-            commands: commands, commandBytes: commandBytes)
+            commands: commands, commandBytes: commandBytes, overlays: overlays)
+    }
+
+    /// Open top-layer overlay for packed `id`, or `nil` when not an open top-layer overlay.
+    public func overlay(for id: NodeId) -> View.OverlayItem? {
+        for ov in overlays where ov.node_id == id.raw {
+            return ov
+        }
+        return nil
     }
 
     /// Visual child shift of scroll container `id` (`(0, 0)` when it has none), O(log scroll

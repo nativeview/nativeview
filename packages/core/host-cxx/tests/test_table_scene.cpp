@@ -35,6 +35,20 @@ NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, width) == 0, "NveSurfaceMeasure.wi
 NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, height) == 4, "NveSurfaceMeasure.height @4");
 NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, first_baseline) == 8, "NveSurfaceMeasure.first_baseline @8");
 NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, last_baseline) == 12, "NveSurfaceMeasure.last_baseline @12");
+NVE_STATIC_ASSERT(sizeof(NveOverlayItem) == 24, "NveOverlayItem is 24 bytes");
+NVE_STATIC_ASSERT(offsetof(NveOverlayItem, node_id) == 0, "NveOverlayItem.node_id @0");
+NVE_STATIC_ASSERT(offsetof(NveOverlayItem, x) == 4, "NveOverlayItem.x @4");
+NVE_STATIC_ASSERT(offsetof(NveOverlayItem, y) == 8, "NveOverlayItem.y @8");
+NVE_STATIC_ASSERT(offsetof(NveOverlayItem, width) == 12, "NveOverlayItem.width @12");
+NVE_STATIC_ASSERT(offsetof(NveOverlayItem, height) == 16, "NveOverlayItem.height @16");
+NVE_STATIC_ASSERT(offsetof(NveOverlayItem, flags) == 20, "NveOverlayItem.flags @20");
+NVE_STATIC_ASSERT(offsetof(NveOverlayItem, layer) == 22, "NveOverlayItem.layer @22");
+NVE_STATIC_ASSERT(offsetof(NveOverlayItem, _pad) == 23, "NveOverlayItem._pad @23");
+NVE_STATIC_ASSERT(offsetof(NveSceneView, overlay_count) == 76, "NveSceneView.overlay_count @76");
+NVE_STATIC_ASSERT(sizeof(void*) != 8 || offsetof(NveSceneView, overlays) == 208, "NveSceneView.overlays @208 on 64-bit");
+NVE_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(NveSceneView) == 224, "NveSceneView is 224 bytes on 64-bit");
+NVE_STATIC_ASSERT(sizeof(void*) != 4 || offsetof(NveSceneView, overlays) == 144, "NveSceneView.overlays @144 on 32-bit");
+NVE_STATIC_ASSERT(sizeof(void*) != 4 || sizeof(NveSceneView) == 152, "NveSceneView is 152 bytes on 32-bit");
 
 using nve::host::field;
 using nve::host::Key64;
@@ -846,6 +860,72 @@ int main() {
   test_scene_reader_rejects();
   test_scene_reader_paragraphs();
   test_scene_reader_commands();
+  {
+    const SceneFixture fx;
+    const NveOverlayItem good{
+        nve::host::make_node_id(2u, 0u),
+        40.0f,
+        50.0f,
+        240.0f,
+        120.0f,
+        static_cast<uint16_t>(NVE_OVERLAY_FLAG_MODAL | NVE_OVERLAY_FLAG_BACKDROP_SCRIM),
+        1u,
+        0u,
+    };
+    NveSceneView v = fx.view();
+    v.overlay_count = 1u;
+    v.overlays = &good;
+    SceneError err = SceneError::NullView;
+    const auto scene = SceneReader::open(&v, kSchema, &err);
+    CHECK(scene.has_value() && err == SceneError::None);
+    if (scene) {
+      CHECK(scene->overlays().size() == 1u);
+      const NveOverlayItem* found = scene->find_overlay(good.node_id);
+      CHECK(found != nullptr && found->x == 40.0f && found->width == 240.0f);
+      CHECK(scene->find_overlay(0xDEADu) == nullptr);
+    }
+    // NULL / misaligned / dead node / wrong gen / NaN / negative extent / bad layer / bad flags / bad pad
+    {
+      NveSceneView bv = v;
+      bv.overlays = nullptr;
+      CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::NullSlab);
+    }
+    {
+      alignas(NveOverlayItem) uint8_t buf[sizeof(NveOverlayItem) + 4u]{};
+      NveSceneView bv = v;
+      bv.overlays = reinterpret_cast<const NveOverlayItem*>(buf + 1u);
+      CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::MisalignedSlab);
+    }
+    const auto reject_item = [&](NveOverlayItem bad) {
+      NveSceneView bv = v;
+      bv.overlays = &bad;
+      CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidOverlay);
+    };
+    NveOverlayItem bad = good;
+    bad.node_id = 0u;
+    reject_item(bad);
+    bad = good;
+    bad.node_id = nve::host::make_node_id(3u, 0u);  // dead slot
+    reject_item(bad);
+    bad = good;
+    bad.node_id = nve::host::make_node_id(2u, 4u);  // wrong gen
+    reject_item(bad);
+    bad = good;
+    bad.x = NAN;
+    reject_item(bad);
+    bad = good;
+    bad.width = -1.0f;
+    reject_item(bad);
+    bad = good;
+    bad.layer = 4u;
+    reject_item(bad);
+    bad = good;
+    bad.flags = 0x80u;
+    reject_item(bad);
+    bad = good;
+    bad._pad = 1u;
+    reject_item(bad);
+  }
   test_scene_reader_and_session_mock();
   if (g_failures != 0) {
     fprintf(stderr, "nve_host_table_scene_test: %d failure(s)\n", g_failures);

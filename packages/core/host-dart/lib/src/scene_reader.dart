@@ -17,7 +17,15 @@ import 'utf8.dart';
 
 export 'paragraph_slabs.dart';
 
-enum SceneErrorKind { schemaMismatch, missingSlab, invalidUtf8, invalidTable, invalidParagraph, invalidCommand }
+enum SceneErrorKind {
+  schemaMismatch,
+  missingSlab,
+  invalidUtf8,
+  invalidTable,
+  invalidParagraph,
+  invalidCommand,
+  invalidOverlay,
+}
 
 final class SceneException implements Exception {
   const SceneException(this.kind, this.message);
@@ -46,6 +54,40 @@ const int textRunWords = 12;
 
 /// `u32` words per `NveTableCommand` (24 bytes).
 const int tableCommandWords = 6;
+
+/// `u32` words per `NveOverlayItem` (24 bytes).
+const int overlayItemWords = 6;
+
+/// `NveOverlayItem.flags` bits matching `NVE_OVERLAY_FLAG_*`.
+const int overlayFlagModal = 1 << 0;
+const int overlayFlagBackdropScrim = 1 << 1;
+const int overlayFlagLightDismiss = 1 << 2;
+const int _overlayFlagsMask = overlayFlagModal | overlayFlagBackdropScrim | overlayFlagLightDismiss;
+
+/// Decoded `NveOverlayItem` descriptor in viewport coordinates.
+final class OverlayItem {
+  const OverlayItem({
+    required this.nodeId,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    required this.flags,
+    required this.layer,
+  });
+
+  final int nodeId;
+  final double x;
+  final double y;
+  final double width;
+  final double height;
+  final int flags;
+  final int layer;
+
+  bool get isModal => (flags & overlayFlagModal) != 0;
+  bool get hasBackdropScrim => (flags & overlayFlagBackdropScrim) != 0;
+  bool get lightDismiss => (flags & overlayFlagLightDismiss) != 0;
+}
 
 /// Decoded `NveTableCommand` descriptor.
 final class TableCommand {
@@ -110,6 +152,7 @@ final class SceneReader {
     Uint8List? paragraphText,
     Uint32List? commands,
     Uint8List? commandBytes,
+    Uint32List? overlays,
   })  : _rows = rows,
         movedIndices = movedIndices ?? Uint32List(0),
         dirtyResources = dirtyResources ?? Uint32List(0),
@@ -123,6 +166,7 @@ final class SceneReader {
         _paragraphText = paragraphText ?? Uint8List(0),
         _commands = commands ?? Uint32List(0),
         _commandBytes = commandBytes ?? Uint8List(0),
+        _overlays = overlays ?? Uint32List(0),
         dirtyIndices = dirtyIndices,
         removedIds = removedIds,
         tables = List<TableReader>.unmodifiable(tables),
@@ -247,6 +291,33 @@ final class SceneReader {
             SceneErrorKind.invalidCommand, 'command $i payload [$off, +$len) outside ${_commandBytes.length}');
       }
     }
+    if (_overlays.length % overlayItemWords != 0) {
+      throw SceneException(
+          SceneErrorKind.missingSlab, 'overlays has ${_overlays.length} words, not a multiple of $overlayItemWords');
+    }
+    _overlaysF = Float32List.sublistView(_overlays);
+    final ovCount = overlayCount;
+    for (var i = 0; i < ovCount; i++) {
+      final b = i * overlayItemWords;
+      final nid = _overlays[b];
+      if (indexOf(nid) < 0) {
+        throw SceneException(SceneErrorKind.invalidOverlay, 'overlay $i node $nid not live or stale generation');
+      }
+      final ox = _overlaysF[b + 1];
+      final oy = _overlaysF[b + 2];
+      final ow = _overlaysF[b + 3];
+      final oh = _overlaysF[b + 4];
+      if (!ox.isFinite || !oy.isFinite || !ow.isFinite || !oh.isFinite || ow < 0 || oh < 0) {
+        throw SceneException(SceneErrorKind.invalidOverlay, 'overlay $i invalid rect');
+      }
+      final w5 = _overlays[b + 5];
+      final flags = w5 & 0xFFFF;
+      final layer = (w5 >>> 16) & 0xFF;
+      final pad = (w5 >>> 24) & 0xFF;
+      if (layer > 3 || pad != 0 || (flags & ~_overlayFlagsMask) != 0) {
+        throw SceneException(SceneErrorKind.invalidOverlay, 'overlay $i invalid flags/layer/pad');
+      }
+    }
   }
 
   /// Exact 64-bit frame counter.
@@ -287,6 +358,8 @@ final class SceneReader {
   final Uint8List _paragraphText;
   final Uint32List _commands;
   final Uint8List _commandBytes;
+  final Uint32List _overlays;
+  late final Float32List _overlaysF;
   final List<TableReader?> _bySlot;
 
   Uint8List get textSlab => _text;
@@ -295,6 +368,34 @@ final class SceneReader {
   Uint8List get paragraphTextSlab => _paragraphText;
   int get commandCount => _commands.length ~/ tableCommandWords;
   Uint8List get commandBytesSlab => _commandBytes;
+  int get overlayCount => _overlays.length ~/ overlayItemWords;
+
+  OverlayItem overlayAt(int index) {
+    if (index < 0 || index >= overlayCount) {
+      throw RangeError('overlay $index outside $overlayCount');
+    }
+    final b = index * overlayItemWords;
+    final w5 = _overlays[b + 5];
+    return OverlayItem(
+      nodeId: _overlays[b],
+      x: _overlaysF[b + 1],
+      y: _overlaysF[b + 2],
+      width: _overlaysF[b + 3],
+      height: _overlaysF[b + 4],
+      flags: w5 & 0xFFFF,
+      layer: (w5 >>> 16) & 0xFF,
+    );
+  }
+
+  OverlayItem? findOverlay(int nodeId) {
+    final n = overlayCount;
+    for (var i = 0; i < n; i++) {
+      if (_overlays[i * overlayItemWords] == nodeId) {
+        return overlayAt(i);
+      }
+    }
+    return null;
+  }
 
   TableCommand commandAt(int index) {
     if (index < 0 || index >= commandCount) {

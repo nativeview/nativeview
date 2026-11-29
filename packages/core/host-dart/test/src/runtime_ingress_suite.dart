@@ -57,9 +57,10 @@ void runRuntimeIngress(Check c) {
   c.eq(batchOffset((b) => b.eventCount = 1), 2 * _ptr, 'NveEventBatch.eventCount');
   c.eq(batchOffset((b) => b.bytesLen = 1), 2 * _ptr + 4, 'NveEventBatch.bytesLen');
   final viewSize = ffi.sizeOf<NveSceneView>();
-  // 80 + 16 pointers is a multiple of 8 on both data models: no tail padding after `command_bytes`.
-  c.eq(viewSize, 80 + 16 * _ptr, 'NveSceneView size (208 on 64-bit, 144 on 32-bit)');
+  // 80 + 18 pointers is a multiple of 8 on both data models: no tail padding after `_reserved_ptr`.
+  c.eq(viewSize, 80 + 18 * _ptr, 'NveSceneView size (224 on 64-bit, 152 on 32-bit)');
   c.eq(ffi.sizeOf<NveTableCommand>(), nveTableCommandSize, 'NveTableCommand size (24 B)');
+  c.eq(ffi.sizeOf<NveOverlayItem>(), nveOverlayItemSize, 'NveOverlayItem size (24 B)');
   c.eq(ffi.sizeOf<NveTextRun>(), nveTextRunSize, 'NveTextRun size (48 B)');
   c.eq(ffi.sizeOf<NveParagraphSpan>(), nveParagraphSpanSize, 'NveParagraphSpan size (32 B)');
   c.eq(ffi.sizeOf<NveTextParagraphView>(), 16 + 2 * ffi.sizeOf<NveStrSlice>() + _ptr, 'NveTextParagraphView size');
@@ -78,6 +79,7 @@ void runRuntimeIngress(Check c) {
   c.eq(viewOffset((v) => v.paragraphTextLen = 1), 64, 'paragraph_text_len @64');
   c.eq(viewOffset((v) => v.commandCount = 1), 68, 'command_count @68');
   c.eq(viewOffset((v) => v.commandBytesLen = 1), 72, 'command_bytes_len @72');
+  c.eq(viewOffset((v) => v.overlayCount = 1), 76, 'overlay_count @76');
   final p = ffi.Pointer<ffi.Uint32>.fromAddress(0x10);
   c.eq(viewOffset((v) => v.rows = p.cast(), _ptr), 80, 'rows @80');
   c.eq(viewOffset((v) => v.tables = p.cast(), _ptr), 80 + 6 * _ptr, 'tables');
@@ -89,7 +91,9 @@ void runRuntimeIngress(Check c) {
   c.eq(viewOffset((v) => v.paragraphRuns = p.cast(), _ptr), 80 + 12 * _ptr, 'paragraph_runs');
   c.eq(viewOffset((v) => v.paragraphText = p.cast(), _ptr), 80 + 13 * _ptr, 'paragraph_text');
   c.eq(viewOffset((v) => v.commands = p.cast(), _ptr), 80 + 14 * _ptr, 'commands');
-  c.eq(viewOffset((v) => v.commandBytes = p.cast(), _ptr), 80 + 15 * _ptr, 'command_bytes is last');
+  c.eq(viewOffset((v) => v.commandBytes = p.cast(), _ptr), 80 + 15 * _ptr, 'command_bytes');
+  c.eq(viewOffset((v) => v.overlays = p.cast(), _ptr), 80 + 16 * _ptr, 'overlays');
+  c.eq(viewOffset((v) => v.reservedPtr = p.cast(), _ptr), 80 + 17 * _ptr, 'reserved_ptr is last');
   c.eq(_offsetOf<NveScrollOffset>(12, (s) => s.ref.y = 1, 4), 8, 'NveScrollOffset.y @8');
   int tableOffset(void Function(NveTableView t) write, [int width = 4]) =>
       _offsetOf<NveTableView>(ffi.sizeOf<NveTableView>(), (t) => write(t.ref), width);
@@ -226,6 +230,12 @@ void runRuntimeIngress(Check c) {
     c.eq(cmd0.op, 3, 'command op');
     c.eq(withCmd.commandPayload(0).length, 4, 'command payload len');
     words.asTypedList(8).fillRange(0, 8, 0);
+    rejects(SceneErrorKind.missingSlab, 'NULL overlays with count', (v) => v.overlayCount = 1);
+    rejects(SceneErrorKind.missingSlab, 'misaligned overlays slab', (v) {
+      v
+        ..overlayCount = 1
+        ..overlays = (words.cast<ffi.Uint8>() + 2).cast();
+    });
     rejects(SceneErrorKind.missingSlab, 'misaligned children slab', (v) {
       v
         ..childrenSlabLen = 1

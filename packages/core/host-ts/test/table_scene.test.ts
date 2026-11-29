@@ -7,6 +7,7 @@ import {
   LengthUnit,
   NVE_LAYOUT_RECT_LAYOUT,
   NVE_NODE_ROW_LAYOUT,
+  NVE_OVERLAY_ITEM_LAYOUT,
   NVE_PARAGRAPH_NONE,
   NVE_PARAGRAPH_SPAN_LAYOUT,
   NVE_PRIMARY_SLOT_NONE,
@@ -287,6 +288,7 @@ test('wasm32 scene layout offsets are locked', () => {
       WASM32.paragraphCount,
       WASM32.commandCount,
       WASM32.commandBytesLen,
+      WASM32.overlayCount,
       WASM32.rows,
       WASM32.rects,
       WASM32.tables,
@@ -297,15 +299,17 @@ test('wasm32 scene layout offsets are locked', () => {
       WASM32.paragraphText,
       WASM32.commands,
       WASM32.commandBytes,
+      WASM32.overlays,
     ],
-    [0, 8, 16, 56, 68, 72, 80, 84, 104, 116, 120, 124, 128, 132, 136, 140],
+    [0, 8, 16, 56, 68, 72, 76, 80, 84, 104, 116, 120, 124, 128, 132, 136, 140, 144],
   );
   assert.deepEqual([WASM32.tableView.stride, WASM32.tableView.rows, WASM32.tableView.rowIndexPages], [52, 32, 48]);
   assert.equal(NODE_ROW_BYTES, 32);
   assert.equal(LAYOUT_RECT_BYTES, 16);
   assert.equal(NVE_SCROLL_OFFSET_LAYOUT.size, 12);
   assert.equal(NVE_TABLE_COMMAND_LAYOUT.size, 24);
-  assert.equal(NVE_SCENE_VIEW_LAYOUT.size, 144);
+  assert.equal(NVE_OVERLAY_ITEM_LAYOUT.size, 24);
+  assert.equal(NVE_SCENE_VIEW_LAYOUT.size, 152);
 });
 
 test('scene from wasm32 linear memory', () => {
@@ -683,4 +687,52 @@ test('table commands and ingress rejections', () => {
   const wrap = words([key.lo, key.hi, NODE_ID(2, 2), 1, 0xffff_ffff, 2]);
   expectScene('invalidCommand', () => new SceneReader(slabs({ commands: wrap, commandBytes: payload })), 'u32 wrap payload');
   expectScene('missingSlab', () => new SceneReader(slabs({ commands: new DataView(new ArrayBuffer(20)) })), 'ragged commands slab');
+});
+
+test('top-layer overlays and ingress rejections', () => {
+  const f = linearMemory();
+  const mkSlabs = (over: Partial<SceneSlabs> = {}): SceneSlabs => ({
+    expectedSchema: SCHEMA,
+    schemaHash: SCHEMA,
+    frameId: Key64.ZERO,
+    nodeCapacity: CAP,
+    rows: new DataView(f.memory, f.at.rows!, CAP * NODE_ROW_BYTES),
+    rects: new DataView(f.memory, f.at.rects!, CAP * LAYOUT_RECT_BYTES),
+    textSlab: new Uint8Array(f.memory, f.at.text!, TEXT.length),
+    childrenSlab: new DataView(f.memory, f.at.children!, 8),
+    dirtyIndices: new DataView(f.memory, f.at.dirty!, 8),
+    removedIds: new DataView(f.memory, f.at.removed!, 4),
+    ...over,
+  });
+  const mkOverlay = (nid: number, x: number, y: number, w: number, h: number, flags: number, layer: number, pad = 0): DataView => {
+    const d = new DataView(new ArrayBuffer(24));
+    d.setUint32(0, nid, true);
+    d.setFloat32(4, x, true);
+    d.setFloat32(8, y, true);
+    d.setFloat32(12, w, true);
+    d.setFloat32(16, h, true);
+    d.setUint16(20, flags, true);
+    d.setUint8(22, layer);
+    d.setUint8(23, pad);
+    return d;
+  };
+  const s = new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 40, 50, 200, 120, 3, 2) }));
+  assert.equal(s.overlayCount, 1);
+  const ov = s.overlay(0);
+  assert.equal(ov.nodeId, NODE_ID(2, 2));
+  assert.equal(ov.x, 40);
+  assert.equal(ov.width, 200);
+  assert.ok(ov.isModal && ov.hasBackdropScrim && !ov.lightDismiss);
+  assert.equal(s.findOverlay(NODE_ID(2, 2))?.layer, 2);
+  assert.equal(s.findOverlay(0xdead), null);
+  assert.throws(() => s.overlay(1), RangeError);
+
+  expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(0, 0, 0, 10, 10, 0, 1) })), 'null node');
+  expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 9), 0, 0, 10, 10, 0, 1) })), 'stale gen');
+  expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), Number.NaN, 0, 10, 10, 0, 1) })), 'NaN x');
+  expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, -1, 10, 0, 1) })), 'neg width');
+  expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, 4) })), 'bad layer');
+  expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0x80, 1) })), 'bad flags');
+  expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, 1, 1) })), 'non-zero pad');
+  expectScene('missingSlab', () => new SceneReader(mkSlabs({ overlays: new DataView(new ArrayBuffer(20)) })), 'ragged overlays slab');
 });

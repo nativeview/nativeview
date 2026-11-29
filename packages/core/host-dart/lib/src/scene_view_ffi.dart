@@ -155,5 +155,10 @@ SceneReader readScene(NveSceneView v) {
     commandBytes: v.commandBytesLen == 0
         ? null
         : require(v.commandBytes, v.commandBytesLen, 1, 'commandBytes', align: 1).asTypedList(v.commandBytesLen),
+    overlays: v.overlayCount == 0
+        ? null
+        : require(v.overlays, v.overlayCount, overlayItemWords * 4, 'overlays')
+            .cast<ffi.Uint32>()
+            .asTypedList(v.overlayCount * overlayItemWords),
   );
 }
