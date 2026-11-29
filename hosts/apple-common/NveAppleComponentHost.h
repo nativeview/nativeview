@@ -52,6 +52,16 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
 - (void)dispatchCompositionUpdateOnNodeId:(uint32_t)nodeId text:(NSString *)text;
 - (void)dispatchCompositionEndOnNodeId:(uint32_t)nodeId text:(NSString *)text;
 - (void)dispatchFocusOnNodeId:(uint32_t)nodeId focused:(BOOL)focused;
+/// Dispatches a non-bubbling (`NVE_EVENT_FLAG_NO_BUBBLE`) custom event (e.g. `"close"`).
+- (void)dispatchCustomEvent:(NSString *)name onNodeId:(uint32_t)nodeId;
+/// Dispatches a custom event with explicit `NVE_EVENT_FLAG_*` flags.
+- (void)dispatchCustomEvent:(NSString *)name onNodeId:(uint32_t)nodeId flags:(uint32_t)flags;
+- (BOOL)hasOpenModalOverlay;
+- (uint32_t)topmostDismissibleOverlayNodeId;
+/// Dispatches non-bubbling `"close"` to the topmost dismissible open overlay, returning YES if handled.
+- (BOOL)handleEscapeKey;
+- (nullable NvePlatformView *)contentContainerView;
+- (nullable NvePlatformView *)overlayContainerView;
 - (void)dispatchScrollOnNodeId:(uint32_t)nodeId
                              x:(float)x
                              y:(float)y

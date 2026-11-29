@@ -1,6 +1,7 @@
 #import "NveAppleSceneReconciler.h"
 #import "NveAppleCanvasView.h"
 #import "NveAppleImageDecoder.h"
+#import "NveAppleComponentHost.h"
 #import "NveAppleSceneNodes.h"
 
 #include <nve/canvas/canvas.hpp>
@@ -20,6 +21,128 @@ using nve::apple::TablePlugin;
 using nve::apple::TablePluginContext;
 using nve::host::NodeData;
 using nve::host::NodeGeometry;
+
+/// Bottom layer inside `[adapter nveHostRootView]` hosting all non-overlay DOM views.
+/// Becomes interaction- and accessibility-inert whenever a modal top-layer overlay is open.
+@interface NveAppleContentContainerView : NvePlatformView
+@property (nonatomic, assign) BOOL nveModalInert;
+@end
+
+@implementation NveAppleContentContainerView
+#if TARGET_OS_OSX
+- (BOOL)isFlipped { return YES; }
+
+- (NSView *)hitTest:(NSPoint)point {
+  return self.nveModalInert ? nil : [super hitTest:point];
+}
+
+- (void)scrollWheel:(NSEvent *)event {
+  if (!self.nveModalInert) [super scrollWheel:event];
+}
+
+- (BOOL)isAccessibilityElement { return NO; }
+
+- (NSArray *)accessibilityChildren {
+  return self.nveModalInert ? @[] : [super accessibilityChildren];
+}
+#else
+- (void)setNveModalInert:(BOOL)nveModalInert {
+  if (_nveModalInert == nveModalInert) return;
+  _nveModalInert = nveModalInert;
+  self.userInteractionEnabled = !nveModalInert;
+  self.accessibilityElementsHidden = nveModalInert;
+  if (nveModalInert) {
+    [self endEditing:YES];
+  }
+}
+#endif
+@end
+
+/// Top layer inside `[adapter nveHostRootView]` hosting active backdrop scrims and hoisted
+/// top-layer overlay views; passes hits through on empty space so non-modal toasts stay non-blocking.
+@interface NveAppleOverlayContainerView : NvePlatformView
+@end
+
+@implementation NveAppleOverlayContainerView
+#if TARGET_OS_OSX
+- (BOOL)isFlipped { return YES; }
+
+- (NSView *)hitTest:(NSPoint)point {
+  NSView *hit = [super hitTest:point];
+  return hit == self ? nil : hit;
+}
+#else
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+  UIView *hit = [super hitTest:point withEvent:event];
+  return hit == self ? nil : hit;
+}
+#endif
+@end
+
+/// Full-surface backdrop view mounted directly behind an overlay with `BACKDROP_SCRIM`, `MODAL`,
+/// or `LIGHT_DISMISS`; intercepts pointer/scroll events and emits non-bubbling `"close"` on tap/click
+/// when `lightDismiss` is enabled.
+@interface NveAppleOverlayScrimView : NvePlatformView
+@property (nonatomic, assign) uint32_t targetNodeId;
+@property (nonatomic, assign) BOOL lightDismiss;
+@property (nonatomic, assign) BOOL dimmed;
+@property (nonatomic, weak, nullable) NveAppleComponentHost *host;
+- (void)applyDimmed:(BOOL)dimmed;
+@end
+
+@implementation NveAppleOverlayScrimView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+#if TARGET_OS_OSX
+    self.wantsLayer = YES;
+    self.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+#else
+    self.userInteractionEnabled = YES;
+    self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(_handleTap:)];
+    [self addGestureRecognizer:tap];
+#endif
+  }
+  return self;
+}
+
+- (void)applyDimmed:(BOOL)dimmed {
+  _dimmed = dimmed;
+#if TARGET_OS_OSX
+  self.wantsLayer = YES;
+  if (dimmed) {
+    self.layer.backgroundColor = nve::apple::color_from_rgba(0x8C2A170Fu).CGColor;
+  } else {
+    self.layer.backgroundColor = NSColor.clearColor.CGColor;
+  }
+#else
+  self.backgroundColor = dimmed ? nve::apple::color_from_rgba(0x8C2A170Fu) : UIColor.clearColor;
+#endif
+}
+
+#if TARGET_OS_OSX
+- (BOOL)isFlipped { return YES; }
+
+- (void)mouseDown:(NSEvent *)event {
+  (void)event;
+  if (self.lightDismiss && self.targetNodeId != 0u) {
+    [self.host dispatchCustomEvent:@"close" onNodeId:self.targetNodeId];
+  }
+}
+
+- (void)scrollWheel:(NSEvent *)event {
+  (void)event;  // Absorb scroll over modal/backdrop scrim so background content stays locked.
+}
+#else
+- (void)_handleTap:(UITapGestureRecognizer *)recognizer {
+  if (recognizer.state == UIGestureRecognizerStateEnded && self.lightDismiss && self.targetNodeId != 0u) {
+    [self.host dispatchCustomEvent:@"close" onNodeId:self.targetNodeId];
+  }
+}
+#endif
+
+@end
 
 @interface NveAppleSceneReconciler ()
 - (void)_applyAsyncImage:(NvePlatformImage *)image
@@ -116,6 +239,63 @@ struct NveAppleAdapter {
   std::vector<uint32_t> pending_scroll_seeks;
   /// Scratch: the realized children `set_children` keeps.
   std::unordered_set<const void *> keep;
+  /// Dedicated bottom content layer and top-layer overlay container inside `[views nveHostRootView]`.
+  NveAppleContentContainerView *content_container = nil;
+  NveAppleOverlayContainerView *overlay_container = nil;
+  NSMutableArray<NveAppleOverlayScrimView *> *scrim_pool = [NSMutableArray array];
+  bool has_open_modal = false;
+  uint32_t topmost_dismissible = 0u;
+  NSUInteger top_layer_count = 0u;
+
+  void ensure_containers() {
+    NvePlatformView *root = [views nveHostRootView];
+    if (root == nil) return;
+    if (content_container == nil) {
+      content_container = [[NveAppleContentContainerView alloc] initWithFrame:root.bounds];
+#if TARGET_OS_OSX
+      content_container.wantsLayer = YES;
+      content_container.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+#else
+      content_container.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+#endif
+    }
+    if (overlay_container == nil) {
+      overlay_container = [[NveAppleOverlayContainerView alloc] initWithFrame:root.bounds];
+#if TARGET_OS_OSX
+      overlay_container.wantsLayer = YES;
+      overlay_container.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+#else
+      overlay_container.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+#endif
+    }
+    if (!CGRectEqualToRect(content_container.frame, root.bounds)) content_container.frame = root.bounds;
+    if (!CGRectEqualToRect(overlay_container.frame, root.bounds)) overlay_container.frame = root.bounds;
+    if (content_container.superview != root) [root addSubview:content_container];
+    if (overlay_container.superview != root) {
+      [root addSubview:overlay_container];
+    } else {
+      NSArray<NvePlatformView *> *subs = root.subviews;
+      if (subs.lastObject != overlay_container) {
+#if TARGET_OS_OSX
+        [root addSubview:overlay_container positioned:NSWindowAbove relativeTo:nil];
+#else
+        [root bringSubviewToFront:overlay_container];
+#endif
+      }
+    }
+  }
+
+  void clear_top_layers() {
+    if (overlay_container != nil) {
+      NSArray<NvePlatformView *> *subs = [overlay_container.subviews copy];
+      for (NvePlatformView *sv in subs) [sv removeFromSuperview];
+    }
+    [scrim_pool removeAllObjects];
+    if (content_container != nil) content_container.nveModalInert = NO;
+    has_open_modal = false;
+    topmost_dismissible = 0u;
+    top_layer_count = 0u;
+  }
 
   void register_plugin(std::shared_ptr<TablePlugin> plugin) {
     if (!plugin) return;
@@ -151,6 +331,7 @@ struct NveAppleAdapter {
   }
 
   void begin_sync(const nve::host::SceneReader &s, bool incremental) {
+    ensure_containers();
     scene = &s;
     canvas.bind(s);
     for (const auto &entry : plugins) entry.plugin->bind(s);
@@ -371,7 +552,9 @@ struct NveAppleAdapter {
   }
 
   void set_children(const NodeGeometry &, Handle *parent, std::span<Handle *const> kids) {
-    NvePlatformView *container = parent != nullptr ? container_of(*parent) : [views nveHostRootView];
+    if (parent == nullptr) ensure_containers();
+    NvePlatformView *container =
+        parent != nullptr ? container_of(*parent) : (content_container ?: [views nveHostRootView]);
     std::vector<const AppleView *> sorted(kids.begin(), kids.end());
     std::stable_sort(sorted.begin(), sorted.end(),
                      [](const AppleView *a, const AppleView *b) { return a->z_index < b->z_index; });
@@ -391,6 +574,98 @@ struct NveAppleAdapter {
     }
     order(container, sorted);
     if (parent != nullptr) queue_scroll(*parent);
+  }
+
+  void set_top_layers(std::span<const nve::host::TopLayerEntry<AppleView>> entries) {
+    ensure_containers();
+    if (overlay_container == nil) return;
+    const CGRect bounds = overlay_container.bounds;
+    NSMutableArray<NvePlatformView *> *desired = [NSMutableArray arrayWithCapacity:entries.size() * 2u];
+    NSUInteger scrim_idx = 0u;
+    bool modal = false;
+    uint32_t dismissible = 0u;
+    NvePlatformView *topmost_modal_view = nil;
+
+    for (const auto &entry : entries) {
+      if (entry.handle == nullptr || entry.handle->view == nil) continue;
+      if (entry.is_modal) {
+        modal = true;
+        topmost_modal_view = entry.handle->view;
+      }
+      if (entry.is_modal || entry.light_dismiss) {
+        dismissible = entry.node_id;
+      }
+      if (entry.has_backdrop_scrim || entry.is_modal || entry.light_dismiss) {
+        NveAppleOverlayScrimView *scrim = nil;
+        if (scrim_idx < scrim_pool.count) {
+          scrim = scrim_pool[scrim_idx];
+        } else {
+          scrim = [[NveAppleOverlayScrimView alloc] initWithFrame:bounds];
+          [scrim_pool addObject:scrim];
+        }
+        ++scrim_idx;
+        if (!CGRectEqualToRect(scrim.frame, bounds)) scrim.frame = bounds;
+        scrim.targetNodeId = entry.node_id;
+        scrim.lightDismiss = entry.light_dismiss ? YES : NO;
+        scrim.host = host;
+        [scrim applyDimmed:(entry.has_backdrop_scrim ? YES : NO)];
+        [desired addObject:scrim];
+      }
+      NvePlatformView *ovView = entry.handle->view;
+      const CGRect frame = CGRectMake(entry.x, entry.y, entry.width, entry.height);
+      if (!CGRectEqualToRect(ovView.frame, frame)) ovView.frame = frame;
+#if !TARGET_OS_OSX
+      ovView.accessibilityViewIsModal = entry.is_modal ? YES : NO;
+#endif
+      [desired addObject:ovView];
+    }
+
+    // Reconcile `overlay_container.subviews` to match `desired` back-to-front.
+    NSArray<NvePlatformView *> *existing = [overlay_container.subviews copy];
+    for (NvePlatformView *sv in existing) {
+      if (![desired containsObject:sv]) [sv removeFromSuperview];
+    }
+    bool same = overlay_container.subviews.count == desired.count;
+    if (same) {
+      for (NSUInteger i = 0u; i < desired.count; ++i) {
+        if (overlay_container.subviews[i] != desired[i]) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (!same) {
+      NvePlatformView *prev = nil;
+      for (NvePlatformView *sv in desired) {
+        if (sv.superview != overlay_container) [overlay_container addSubview:sv];
+#if TARGET_OS_OSX
+        [overlay_container addSubview:sv positioned:NSWindowAbove relativeTo:prev];
+#else
+        if (prev == nil) [overlay_container sendSubviewToBack:sv];
+        else [overlay_container insertSubview:sv aboveSubview:prev];
+#endif
+        prev = sv;
+      }
+    }
+
+    const bool entered_modal = modal && !has_open_modal;
+    has_open_modal = modal;
+    topmost_dismissible = dismissible;
+    top_layer_count = static_cast<NSUInteger>(entries.size());
+    if (content_container != nil) {
+      content_container.nveModalInert = modal ? YES : NO;
+#if TARGET_OS_OSX
+      if (entered_modal && content_container.window != nil) {
+        NSResponder *fr = content_container.window.firstResponder;
+        if ([fr isKindOfClass:[NSView class]] && [(NSView *)fr isDescendantOf:content_container]) {
+          [content_container.window makeFirstResponder:(topmost_modal_view ?: overlay_container)];
+        }
+      }
+#else
+      (void)entered_modal;
+      (void)topmost_modal_view;
+#endif
+    }
   }
 
  private:
@@ -606,6 +881,12 @@ struct NveAppleAdapter {
   return _tree.size();
 }
 
+- (nullable NvePlatformView *)contentContainerView { return _adapter.content_container; }
+- (nullable NvePlatformView *)overlayContainerView { return _adapter.overlay_container; }
+- (BOOL)hasOpenModalOverlay { return _adapter.has_open_modal ? YES : NO; }
+- (uint32_t)topmostDismissibleOverlayNodeId { return _adapter.topmost_dismissible; }
+- (NSUInteger)topLayerCount { return _adapter.top_layer_count; }
+
 - (NvePlatformView *)nativeViewForNodeId:(uint32_t)nodeId {
   const AppleView *h = _tree.find(nodeId);
   return h != nullptr ? h->view : nil;
@@ -618,6 +899,7 @@ struct NveAppleAdapter {
 
 - (void)clearNativeNodeViews {
   _tree.clear(_adapter);
+  _adapter.clear_top_layers();
   _adapter.inline_images.clear();
   _adapter.encoded_images.clear();
   _adapter.commands_synced = false;

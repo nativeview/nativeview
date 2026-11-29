@@ -27,6 +27,16 @@ struct SceneBuilder {
     var paragraphs: [NveParagraphSpan] = []
     var paragraphRuns: [NveTextRun] = []
     var paragraphText: [UInt8] = []
+    var overlays: [NveOverlayItem] = []
+
+    mutating func addOverlay(_ id: NodeId, rect: CGRect, flags: UInt16 = 0, layer: UInt8 = 1) {
+        overlays.append(NveOverlayItem(
+            node_id: id.raw,
+            x: Float(rect.minX), y: Float(rect.minY),
+            width: Float(rect.width), height: Float(rect.height),
+            flags: flags, layer: layer, _pad: 0
+        ))
+    }
 
     /// Adds a live node at the next slot and returns its id.
     @discardableResult
@@ -294,7 +304,7 @@ final class MockRuntime: @unchecked Sendable {
             paragraph_count: UInt32(scene.paragraphs.count),
             paragraph_run_count: UInt32(scene.paragraphRuns.count),
             paragraph_text_len: UInt32(scene.paragraphText.count),
-            command_count: 0, command_bytes_len: 0, _reserved_pad: 0,
+            command_count: 0, command_bytes_len: 0, overlay_count: UInt32(scene.overlays.count),
             rows: pin(scene.rows), rects: pin(scene.rects),
             text_slab: pin(scene.text), children_slab: pin(scene.children), dirty_indices: pin(dirty),
             removed_ids: pin(removed), tables: pin(tableViews), scroll_offsets: pin(scrollOffsets),
@@ -303,7 +313,8 @@ final class MockRuntime: @unchecked Sendable {
             paragraphs: pin(scene.paragraphs),
             paragraph_runs: pin(scene.paragraphRuns),
             paragraph_text: pin(scene.paragraphText),
-            commands: nil, command_bytes: nil)
+            commands: nil, command_bytes: nil,
+            overlays: pin(scene.overlays), _reserved_ptr: nil)
         return view
     }
 

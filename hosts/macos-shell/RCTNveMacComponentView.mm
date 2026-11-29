@@ -189,6 +189,9 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
                            localPoint:(NSPoint)pt
                              hasFiles:(BOOL)hasFiles
                               hasText:(BOOL)hasText {
+  if (container == self.nveHost.contentContainerView && [self.nveHost hasOpenModalOverlay]) {
+    return MacDropHitResult{0u, NVE_DROP_EFFECT_NONE, true};
+  }
   const uint32_t containerId = container != self ? [self.nveHost nodeIdForNativeView:container] : 0u;
   const bool containerOpaqueBlocker =
       containerId != 0u && _opaqueBlockers.contains(containerId) && ![container isKindOfClass:[NveLabelTextField class]];

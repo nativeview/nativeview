@@ -221,6 +221,7 @@ public struct NveRuntimeTables {
     public func isImage(_ i: Int) -> Bool { row(image, i) != nil }
     public func isLink(_ i: Int) -> Bool { row(link, i) != nil }
     public func isCanvas(_ i: Int) -> Bool { row(canvas, i) != nil }
+    public func hasOverlay(_ i: Int) -> Bool { row(overlay, i) != nil }
     public func isInteractive(_ i: Int) -> Bool { row(interaction, i) != nil || isLink(i) }
 
     public func isDisabled(_ i: Int) -> Bool {
@@ -393,7 +394,7 @@ public struct NveRuntimeTables {
         var needsSort = false
         var lastZ: Int32 = .min
         for raw in ids {
-            guard let c = scene.index(of: NodeId(raw: raw)), !scene.isInline(c) else { continue }
+            guard let c = scene.index(of: NodeId(raw: raw)), !scene.isInline(c), !hasOverlay(c) else { continue }
             let z = zIndex(c)
             needsSort = needsSort || z < lastZ
             lastZ = max(lastZ, z)

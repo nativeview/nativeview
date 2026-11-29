@@ -876,6 +876,101 @@ int main() {
       std::filesystem::remove_all(tmpDir, ec);
     }
 
+    // 7c. Top-layer portal reparenting: clipped ancestor escape, modal scrim & inert background,
+    //     alert modal vs light-dismiss, MANUAL toast passthrough, Escape -> "close", and teardown.
+    {
+      auto slot = [](uint64_t key) { return Nve2FrameBuilder::core_slot(Key64{key}); };
+      auto overlay_scene = [&](uint64_t rev, uint32_t ov_flags, uint8_t ov_layer) -> NSData * {
+        Nve2FrameBuilder b(rev);
+        if (rev == 1u) {
+          b.declare_core_tables().create_nodes({1u, 2u, 3u, 4u, 5u, 6u});
+          std::array<uint32_t, NVE_TABLE_LAYOUT_WORDS> lay{};
+          std::copy(std::begin(NVE_TABLE_LAYOUT_DEFAULTS), std::end(NVE_TABLE_LAYOUT_DEFAULTS), lay.begin());
+          b.patch(slot(NVE_TABLE_LAYOUT_KEY), 2u,
+                  set_field(lay, NVE_TABLE_LAYOUT_WIDTH, 0x42C80000u) |
+                      set_field(lay, NVE_TABLE_LAYOUT_HEIGHT, 0x42480000u),
+                  lay);  // 100x50 clipped card
+          std::copy(std::begin(NVE_TABLE_LAYOUT_DEFAULTS), std::end(NVE_TABLE_LAYOUT_DEFAULTS), lay.begin());
+          b.patch(slot(NVE_TABLE_LAYOUT_KEY), 4u,
+                  set_field(lay, NVE_TABLE_LAYOUT_WIDTH, 0x43480000u) |
+                      set_field(lay, NVE_TABLE_LAYOUT_HEIGHT, 0x42F00000u) |
+                      set_field(lay, NVE_TABLE_LAYOUT_INSET_LEFT, 0x42200000u) |
+                      set_field(lay, NVE_TABLE_LAYOUT_INSET_TOP, 0x42700000u),
+                  lay);  // 200x120 overlay at (40, 60)
+          std::array<uint32_t, NVE_TABLE_VISUAL_WORDS> vis{};
+          std::copy(std::begin(NVE_TABLE_VISUAL_DEFAULTS), std::end(NVE_TABLE_VISUAL_DEFAULTS), vis.begin());
+          b.patch(slot(NVE_TABLE_VISUAL_KEY), 2u,
+                  set_field(vis, NVE_TABLE_VISUAL_OVERFLOW_X, NVE_OVERFLOW_HIDDEN) |
+                      set_field(vis, NVE_TABLE_VISUAL_OVERFLOW_Y, NVE_OVERFLOW_HIDDEN),
+                  vis);
+          b.set_string(slot(NVE_TABLE_TEXT_KEY), 3u, NVE_TABLE_TEXT_TEXT.word, "Background");
+          b.set_string(slot(NVE_TABLE_TEXT_KEY), 5u, NVE_TABLE_TEXT_TEXT.word, "Portal content");
+          b.set_string(slot(NVE_TABLE_TEXT_KEY), 6u, NVE_TABLE_TEXT_TEXT.word, "Inside card");
+          b.set_children(1u, {2u, 3u});
+          b.set_children(2u, {6u, 4u});
+          b.set_children(4u, {5u});
+        }
+        std::array<uint32_t, NVE_TABLE_OVERLAY_WORDS> ov{};
+        std::copy(std::begin(NVE_TABLE_OVERLAY_DEFAULTS), std::end(NVE_TABLE_OVERLAY_DEFAULTS), ov.begin());
+        b.patch(slot(NVE_TABLE_OVERLAY_KEY), 4u,
+                set_field(ov, NVE_TABLE_OVERLAY_OPTIONS, ov_flags) |
+                    set_field(ov, NVE_TABLE_OVERLAY_LAYER, static_cast<uint32_t>(ov_layer)),
+                ov);
+        const std::vector<uint8_t> frame = b.finish();
+        return [NSData dataWithBytes:frame.data() length:frame.size()];
+      };
+      constexpr uint32_t kOvOpen = 1u << 0u;
+      constexpr uint32_t kOvModal = 1u << 1u;
+      constexpr uint32_t kOvScrim = 1u << 2u;
+      constexpr uint32_t kOvManual = 1u << 5u;
+      constexpr uint32_t kOvLightDismiss = 1u << 6u;
+
+      RCTNveMacComponentView *ovView = make_view();
+      // Closed overlay: neither overlay nor its child is realized; background is interactive.
+      CHECK([ovView.nveHost submitNve2Frame:overlay_scene(1u, 0u, NVE_OVERLAY_LAYER_MODAL)]);
+      CHECK([ovView nativeViewForNodeId:2u] != nil);
+      CHECK([ovView nativeViewForNodeId:4u] == nil);
+      CHECK([ovView nativeViewForNodeId:5u] == nil);
+      CHECK(!ovView.nveHost.hasOpenModalOverlay);
+      CHECK(ovView.nveHost.topmostDismissibleOverlayNodeId == 0u);
+
+      // Open modal + backdrop scrim + light-dismiss: hoisted into overlayContainerView, out of clipped card 2!
+      const uint32_t modalFlags = kOvOpen | kOvModal | kOvScrim | kOvLightDismiss;
+      CHECK([ovView.nveHost submitNve2Frame:overlay_scene(2u, modalFlags, NVE_OVERLAY_LAYER_MODAL)]);
+      NSView *card2 = [ovView nativeViewForNodeId:2u];
+      NSView *dialog4 = [ovView nativeViewForNodeId:4u];
+      NSView *dialogText5 = [ovView nativeViewForNodeId:5u];
+      NSView *contentCont = [ovView.nveHost contentContainerView];
+      NSView *overlayCont = [ovView.nveHost overlayContainerView];
+      CHECK(card2 != nil && dialog4 != nil && dialogText5 != nil);
+      CHECK(contentCont != nil && overlayCont != nil);
+      CHECK(dialog4.superview == overlayCont && ![card2.subviews containsObject:dialog4]);
+      CHECK(dialogText5.superview == dialog4);
+      CHECK(near(dialog4.frame.origin.x, 40.0) && near(dialog4.frame.origin.y, 60.0));
+      CHECK(near(dialog4.frame.size.width, 200.0) && near(dialog4.frame.size.height, 120.0));
+      CHECK(ovView.nveHost.hasOpenModalOverlay);
+      CHECK(ovView.nveHost.topmostDismissibleOverlayNodeId == 4u);
+      // Content container is hit-test & a11y inert while modal is open; overlay container has scrim + dialog.
+      CHECK([contentCont hitTest:NSMakePoint(10, 10)] == nil);
+      CHECK([contentCont accessibilityChildren].count == 0u);
+      CHECK(overlayCont.subviews.count == 2u);  // scrim + dialog4
+
+      // MANUAL toast: open, hoisted, NO scrim, background NOT inert, Escape does not dismiss.
+      const uint32_t toastFlags = kOvOpen | kOvManual;
+      CHECK([ovView.nveHost submitNve2Frame:overlay_scene(3u, toastFlags, NVE_OVERLAY_LAYER_POPOVER)]);
+      CHECK(!ovView.nveHost.hasOpenModalOverlay);
+      CHECK(ovView.nveHost.topmostDismissibleOverlayNodeId == 0u);
+      CHECK(overlayCont.subviews.count == 1u);  // toast only, zero scrim
+      CHECK([overlayCont hitTest:NSMakePoint(2, 2)] == nil);  // passthrough outside toast rect
+      CHECK([contentCont hitTest:NSMakePoint(10, 10)] != nil);
+
+      // Closing overlay tears down both overlay and descendants cleanly.
+      CHECK([ovView.nveHost submitNve2Frame:overlay_scene(4u, 0u, NVE_OVERLAY_LAYER_MODAL)]);
+      CHECK([ovView nativeViewForNodeId:4u] == nil);
+      CHECK([ovView nativeViewForNodeId:5u] == nil);
+      CHECK(overlayCont.subviews.count == 0u);
+    }
+
     // 8. Pairing errors surface the runtime's diagnostics.
     CHECK(![scene connectPairedEndpoint:@"" token:@"" surfaceId:1u error:&err] && err.localizedDescription.length > 0);
     CHECK(!scene.isPaired);

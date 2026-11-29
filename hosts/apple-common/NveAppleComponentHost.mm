@@ -404,6 +404,40 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   [self _dispatchEvent:nve::host::EventFactory{_surfaceId}.focus(nodeId, focused == YES)];
 }
 
+- (void)dispatchCustomEvent:(NSString *)name onNodeId:(uint32_t)nodeId flags:(uint32_t)flags {
+  if (nodeId == 0u || name.length == 0u) return;
+  if (_reconciling) {
+    NSString *copy = [name copy];
+    [self _deferToNextTurn:^(NveAppleComponentHost *host) {
+      [host dispatchCustomEvent:copy onNodeId:nodeId flags:flags];
+    }];
+    return;
+  }
+  const char *utf8 = name.UTF8String;
+  if (utf8 == nullptr || *utf8 == '\0') return;
+  nve::host::OwnedEvents evs;
+  if (!evs.push_custom(_surfaceId, nodeId, nve::apple::current_timestamp_us(), std::string_view(utf8), {}, flags)) {
+    return;
+  }
+  [self _dispatchBatch:evs.batch()];
+}
+
+- (void)dispatchCustomEvent:(NSString *)name onNodeId:(uint32_t)nodeId {
+  [self dispatchCustomEvent:name onNodeId:nodeId flags:NVE_EVENT_FLAG_NO_BUBBLE];
+}
+
+- (BOOL)hasOpenModalOverlay { return _reconciler.hasOpenModalOverlay; }
+- (uint32_t)topmostDismissibleOverlayNodeId { return _reconciler.topmostDismissibleOverlayNodeId; }
+- (nullable NvePlatformView *)contentContainerView { return _reconciler.contentContainerView; }
+- (nullable NvePlatformView *)overlayContainerView { return _reconciler.overlayContainerView; }
+
+- (BOOL)handleEscapeKey {
+  const uint32_t target = _reconciler.topmostDismissibleOverlayNodeId;
+  if (target == 0u) return NO;
+  [self dispatchCustomEvent:@"close" onNodeId:target];
+  return YES;
+}
+
 - (void)dispatchScrollOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y contentWidth:(float)cw contentHeight:(float)ch {
   if (nodeId == 0u) return;
   if (_reconciling) {

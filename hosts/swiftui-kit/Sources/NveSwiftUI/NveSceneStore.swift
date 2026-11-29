@@ -132,23 +132,30 @@ public final class NveSceneStore: ObservableObject {
         return id
     }
 
-    /// Innermost scroll container under `point`.
+    /// Innermost scroll container under `point` (honors hoisted top-layer overlays and modal blocking).
     public func scrollTarget(at point: CGPoint) -> NodeId? {
         withTables { t -> NodeId? in
-            var target: NodeId?
-            var p = point
-            var index = t.scene.index(of: .root)
-            while let i = index, !t.isDisplayNone(i), let id = t.scene.nodeId(at: i) {
-                if t.isScroll(i) {
-                    target = id
-                    let o = scrollOffset(for: id)
-                    p.x += o.x
-                    p.y += o.y
-                }
-                index = t.paintOrderedChildren(i).last { !t.isDisplayNone($0) && t.rect($0).contains(p) }
-            }
-            return target
+            let top = topLayerScrollResolution(in: t, at: point)
+            if top.handled { return top.target }
+            guard let root = t.scene.index(of: .root) else { return nil }
+            return walkScrollTarget(in: t, start: root, point: point)
         } ?? nil
+    }
+
+    internal func walkScrollTarget(in t: NveRuntimeTables, start: Int, point: CGPoint) -> NodeId? {
+        var target: NodeId?
+        var p = point
+        var index: Int? = start
+        while let i = index, !t.isDisplayNone(i), let id = t.scene.nodeId(at: i) {
+            if t.isScroll(i) {
+                target = id
+                let o = scrollOffset(for: id)
+                p.x += o.x
+                p.y += o.y
+            }
+            index = t.paintOrderedChildren(i).last { !t.isDisplayNone($0) && t.rect($0).contains(p) }
+        }
+        return target
     }
 
     private static let imageSrcKind = Key64.of("nve.res.image_src")
@@ -257,6 +264,26 @@ public final class NveSceneStore: ObservableObject {
         return (full.inputs, full.accessibility)
     }
 
+    internal func collectSubtreeOverlays(
+        _ tables: NveRuntimeTables,
+        root: Int,
+        translate: CGPoint,
+        includeTextInputs: Bool,
+        includeSelectableText: Bool,
+        inputs: inout [NveTextInputDescriptor],
+        selectable: inout [NveSelectableTextDescriptor],
+        accessibility: inout [NveSceneAccessibilityElement]
+    ) {
+        if includeTextInputs || includeSelectableText {
+            collectOverlays(
+                tables, root, inheritedVisible: true, opacity: 1, translate: translate, clip: nil,
+                includeInputs: includeTextInputs, includeSelectable: includeSelectableText,
+                inputs: &inputs, selectable: &selectable
+            )
+        }
+        collect(tables, root, translate: translate, clip: nil, into: &accessibility)
+    }
+
     /// Collects mounted editable text inputs, selectable read-only text nodes (`user-select: text|all`),
     /// and VoiceOver accessibility elements in a single `SceneReader.open()` pass.
     public func sceneOverlays(
@@ -267,38 +294,20 @@ public final class NveSceneStore: ObservableObject {
         selectableTexts: [NveSelectableTextDescriptor],
         accessibility: [NveSceneAccessibilityElement]
     ) {
-        withTables { tables in
-            var inputs: [NveTextInputDescriptor] = []
-            var selectable: [NveSelectableTextDescriptor] = []
-            var a11y: [NveSceneAccessibilityElement] = []
-            if let root = tables.scene.index(of: .root) {
-                if includeTextInputs || includeSelectableText {
-                    collectOverlays(
-                        tables, root, inheritedVisible: true, opacity: 1, translate: .zero, clip: nil,
-                        includeInputs: includeTextInputs, includeSelectable: includeSelectableText,
-                        inputs: &inputs, selectable: &selectable
-                    )
-                }
-                collect(tables, root, translate: .zero, clip: nil, into: &a11y)
-            }
-            return (inputs, selectable, a11y)
-        } ?? ([], [], [])
+        let layered = layeredSceneOverlays(
+            includeTextInputs: includeTextInputs,
+            includeSelectableText: includeSelectableText
+        )
+        return (
+            layered.backgroundInputs + layered.topLayerInputs,
+            layered.backgroundSelectableTexts + layered.topLayerSelectableTexts,
+            layered.backgroundAccessibility + layered.topLayerAccessibility
+        )
     }
 
     /// Returns every live visible `nve.text_input` node in paint order with surface-space bounds.
     public func textInputs() -> [NveTextInputDescriptor] {
-        withTables { tables in
-            var out: [NveTextInputDescriptor] = []
-            var unusedSelectable: [NveSelectableTextDescriptor] = []
-            if let root = tables.scene.index(of: .root) {
-                collectOverlays(
-                    tables, root, inheritedVisible: true, opacity: 1, translate: .zero, clip: nil,
-                    includeInputs: true, includeSelectable: false,
-                    inputs: &out, selectable: &unusedSelectable
-                )
-            }
-            return out
-        } ?? []
+        sceneOverlays(includeTextInputs: true, includeSelectableText: false).inputs
     }
 
     /// Reads the latest app-published `nve.text_input.value` for `nodeId` (if still live).
@@ -441,13 +450,7 @@ public final class NveSceneStore: ObservableObject {
     // MARK: Accessibility
 
     public func accessibilityElements() -> [NveSceneAccessibilityElement] {
-        withTables { tables in
-            var out: [NveSceneAccessibilityElement] = []
-            if let root = tables.scene.index(of: .root) {
-                collect(tables, root, translate: .zero, clip: nil, into: &out)
-            }
-            return out
-        } ?? []
+        sceneOverlays(includeTextInputs: false, includeSelectableText: false).accessibility
     }
 
     private func collect(

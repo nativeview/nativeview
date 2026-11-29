@@ -46,6 +46,11 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) uint32_t lastReconciledMovedCount;
 @property (nonatomic, readonly) uint32_t lastReconciledRemovedCount;
 @property (nonatomic, readonly) NSUInteger mountedViewCount;
+@property (nonatomic, readonly, nullable) NvePlatformView *contentContainerView;
+@property (nonatomic, readonly, nullable) NvePlatformView *overlayContainerView;
+@property (nonatomic, readonly) BOOL hasOpenModalOverlay;
+@property (nonatomic, readonly) uint32_t topmostDismissibleOverlayNodeId;
+@property (nonatomic, readonly) NSUInteger topLayerCount;
 
 - (instancetype)initWithAdapter:(id<NveAppleComponentViewAdapter>)adapter
                       resources:(NveAppleResourceProvider)resources NS_DESIGNATED_INITIALIZER;

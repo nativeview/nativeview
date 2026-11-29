@@ -34,6 +34,35 @@ public enum NveSceneRenderer {
         }
     }
 
+    /// Pass 2: paints active modal backdrop scrims and hoisted top-layer overlays in back-to-front
+    /// order at root unclipped surface coordinates (`NveSceneView.overlays`).
+    public static func drawTopLayers(
+        store: NveSceneStore,
+        into context: inout GraphicsContext,
+        viewportSize: CGSize,
+        skipTextInputIds: Set<NodeId> = [],
+        skipTextIds: Set<NodeId> = []
+    ) {
+        let scrimColor = Color(.sRGB, red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0, opacity: 0.55)
+        _ = store.withTables { tables in
+            for ov in tables.scene.overlays {
+                if (ov.flags & UInt16(NVE_OVERLAY_FLAG_BACKDROP_SCRIM)) != 0,
+                   viewportSize.width > 0, viewportSize.height > 0
+                {
+                    context.fill(Path(CGRect(origin: .zero, size: viewportSize)), with: .color(scrimColor))
+                }
+                guard let idx = tables.scene.index(of: NodeId(raw: ov.node_id)) else { continue }
+                let base = tables.rect(idx)
+                var ovCtx = context
+                ovCtx.translateBy(x: CGFloat(ov.x) - base.minX, y: CGFloat(ov.y) - base.minY)
+                drawNode(
+                    tables, idx, store: store, inheritedVisible: true,
+                    skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds, into: &ovCtx
+                )
+            }
+        }
+    }
+
     private static func drawNode(
         _ t: NveRuntimeTables,
         _ i: Int,
@@ -341,36 +370,41 @@ public struct NveSceneCanvasView: View {
     }
 
     public var body: some View {
-        let overlays = store.sceneOverlays(
+        let layered = store.layeredSceneOverlays(
             includeTextInputs: NvePlatformTextInputSupport.usesNativeOverlays,
             includeSelectableText: NveSelectableTextSupport.usesNativeOverlays
         )
-        let skipInputIds = Set(overlays.inputs.map(\.id))
-        let skipTextIds = Set(overlays.selectableTexts.map(\.id))
-        let skipA11yIds = skipInputIds.union(skipTextIds)
+        let bgSkipInputs = Set(layered.backgroundInputs.map(\.id))
+        let bgSkipTexts = Set(layered.backgroundSelectableTexts.map(\.id))
+        let bgSkipA11y = bgSkipInputs.union(bgSkipTexts)
+        let topSkipInputs = Set(layered.topLayerInputs.map(\.id))
+        let topSkipTexts = Set(layered.topLayerSelectableTexts.map(\.id))
+        let topSkipA11y = topSkipInputs.union(topSkipTexts)
 
         ZStack(alignment: .topLeading) {
-            interactiveCanvas(skipTextInputIds: skipInputIds, skipTextIds: skipTextIds)
-            ForEach(overlays.accessibility.filter { !skipA11yIds.contains($0.id) }) { elem in
-                Color.clear
-                    .frame(width: elem.frame.width, height: elem.frame.height)
-                    .position(x: elem.frame.midX, y: elem.frame.midY)
-                    .allowsHitTesting(false)
-                    .nveSpatialHoverEffect()
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(elem.label))
-                    .accessibilityValue(Text(elem.value ?? ""))
-                    .accessibilityHint(Text(elem.hint ?? ""))
-                    .accessibilityAddTraits(traits(for: elem))
-                    .accessibilityAction {
-                        if elem.isInteractive { press(elem.id, at: CGPoint(x: elem.frame.midX, y: elem.frame.midY)) }
-                    }
+            interactiveCanvas(skipTextInputIds: bgSkipInputs, skipTextIds: bgSkipTexts)
+            if !layered.hasModalOverlay {
+                accessibilityLayer(layered.backgroundAccessibility.filter { !bgSkipA11y.contains($0.id) })
+                if !layered.backgroundSelectableTexts.isEmpty {
+                    NveSelectableTextOverlayLayer(items: layered.backgroundSelectableTexts)
+                }
+                if !layered.backgroundInputs.isEmpty {
+                    NveTextInputOverlayLayer(controller: controller, inputs: layered.backgroundInputs)
+                }
             }
-            if !overlays.selectableTexts.isEmpty {
-                NveSelectableTextOverlayLayer(items: overlays.selectableTexts)
-            }
-            if !overlays.inputs.isEmpty {
-                NveTextInputOverlayLayer(controller: controller, inputs: overlays.inputs)
+            if !layered.overlays.isEmpty {
+                topLayerCanvas(
+                    skipTextInputIds: topSkipInputs,
+                    skipTextIds: topSkipTexts,
+                    capturesHits: layered.hasModalOverlay || layered.overlays.contains { $0.lightDismiss }
+                )
+                accessibilityLayer(layered.topLayerAccessibility.filter { !topSkipA11y.contains($0.id) })
+                if !layered.topLayerSelectableTexts.isEmpty {
+                    NveSelectableTextOverlayLayer(items: layered.topLayerSelectableTexts)
+                }
+                if !layered.topLayerInputs.isEmpty {
+                    NveTextInputOverlayLayer(controller: controller, inputs: layered.topLayerInputs)
+                }
             }
         }
         .background(NveWindowInsetsBridge(controller: controller))
@@ -384,7 +418,52 @@ public struct NveSceneCanvasView: View {
         .nveWatchCrownScroll { dy in
             if let target = store.scrollTarget(at: CGPoint(x: 1, y: 1)) { scroll(target, by: CGVector(dx: 0, dy: dy)) }
         }
+        .nveEscapeOverlayDismiss { controller.handleEscapeKey() }
         .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private func accessibilityLayer(_ elements: [NveSceneAccessibilityElement]) -> some View {
+        ForEach(elements) { elem in
+            Color.clear
+                .frame(width: elem.frame.width, height: elem.frame.height)
+                .position(x: elem.frame.midX, y: elem.frame.midY)
+                .allowsHitTesting(false)
+                .nveSpatialHoverEffect()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(elem.label))
+                .accessibilityValue(Text(elem.value ?? ""))
+                .accessibilityHint(Text(elem.hint ?? ""))
+                .accessibilityAddTraits(traits(for: elem))
+                .accessibilityAction {
+                    if elem.isInteractive { press(elem.id, at: CGPoint(x: elem.frame.midX, y: elem.frame.midY)) }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private func topLayerCanvas(
+        skipTextInputIds: Set<NodeId>,
+        skipTextIds: Set<NodeId>,
+        capturesHits: Bool
+    ) -> some View {
+        let canvas = Canvas { context, size in
+            NveSceneRenderer.drawTopLayers(
+                store: store, into: &context, viewportSize: size,
+                skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds
+            )
+        }
+        .accessibilityHidden(true)
+
+        if capturesHits {
+            #if os(tvOS)
+            canvas.contentShape(Rectangle())
+            #else
+            canvas.contentShape(Rectangle()).gesture(sceneDragGesture())
+            #endif
+        } else {
+            canvas.allowsHitTesting(false)
+        }
     }
 
     @ViewBuilder
@@ -409,32 +488,46 @@ public struct NveSceneCanvasView: View {
             controller.dispatchEvent(NveTvRemoteCommand.select.makeKeyDownEvent(surfaceId: controller.surfaceId))
         }
         #else
-        canvas.gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    let dx = value.location.x - value.startLocation.x
-                    let dy = value.location.y - value.startLocation.y
-                    if activeScroll == nil && dx * dx + dy * dy >= 16 {
-                        activeScroll = store.scrollTarget(at: value.startLocation)
-                        lastDrag = value.startLocation
-                    }
-                    if let target = activeScroll {
-                        let prev = lastDrag ?? value.startLocation
-                        lastDrag = value.location
-                        scroll(target, by: CGVector(dx: prev.x - value.location.x, dy: prev.y - value.location.y))
-                    }
-                }
-                .onEnded { value in
-                    defer {
-                        activeScroll = nil
-                        lastDrag = nil
-                    }
-                    guard activeScroll == nil, let hit = store.hitTest(at: value.location) else { return }
-                    press(hit, at: value.location)
-                }
-        )
+        canvas.gesture(sceneDragGesture())
         #endif
     }
+
+    #if !os(tvOS)
+    private func sceneDragGesture() -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                let dx = value.location.x - value.startLocation.x
+                let dy = value.location.y - value.startLocation.y
+                if activeScroll == nil && dx * dx + dy * dy >= 16 {
+                    activeScroll = store.scrollTarget(at: value.startLocation)
+                    lastDrag = value.startLocation
+                }
+                if let target = activeScroll {
+                    let prev = lastDrag ?? value.startLocation
+                    lastDrag = value.location
+                    scroll(target, by: CGVector(dx: prev.x - value.location.x, dy: prev.y - value.location.y))
+                }
+            }
+            .onEnded { value in
+                defer {
+                    activeScroll = nil
+                    lastDrag = nil
+                }
+                guard activeScroll == nil else { return }
+                switch store.evaluateTopLayerPress(at: value.location) {
+                case let .dismiss(overlayId):
+                    controller.dispatchClose(nodeId: overlayId)
+                    return
+                case .blockedByModal:
+                    return
+                case .passThrough:
+                    break
+                }
+                guard let hit = store.hitTest(at: value.location) else { return }
+                press(hit, at: value.location)
+            }
+    }
+    #endif
 
     private func scroll(_ node: NodeId, by delta: CGVector) {
         guard let offset = store.scroll(node, by: delta) else { return }

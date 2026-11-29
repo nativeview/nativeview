@@ -85,6 +85,17 @@ void update_image_view(NveAppleImageView *view, NvePlatformImage *image, ImageRe
     [self propagateBoundsToNveHost];
   }
 }
+
+- (void)keyDown:(NSEvent *)event {
+  if (event.keyCode == 53 && [_nveHost handleEscapeKey]) return;
+  [super keyDown:event];
+}
+
+- (void)cancelOperation:(id)sender {
+  if (![_nveHost handleEscapeKey]) {
+    [super cancelOperation:sender];
+  }
+}
 #else
 - (void)_nveDisplayScaleDidChange {
   const CGFloat scale = [self nveCurrentDisplayScale];
@@ -116,6 +127,17 @@ void update_image_view(NveAppleImageView *view, NvePlatformImage *image, ImageRe
 - (void)layoutSubviews {
   [super layoutSubviews];
   [self propagateBoundsToNveHost];
+}
+
+- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+  if (@available(iOS 13.4, *)) {
+    for (UIPress *press in presses) {
+      if (press.key != nil && press.key.keyCode == UIKeyboardHIDUsageKeyboardEscape && [_nveHost handleEscapeKey]) {
+        return;
+      }
+    }
+  }
+  [super pressesBegan:presses withEvent:event];
 }
 #endif
 
