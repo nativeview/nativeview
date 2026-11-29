@@ -24,7 +24,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 ## Top-Layer Round-1 Review: Native Hosts on One Shared Policy (C++ + Apple)
 
 - **One policy per language**:
-  - `nve/host/top_layer_policy.hpp` (C++) and `NveHost.TopLayerPolicy` (Swift) mirror each other query for query and allocate nothing: topmost modal, inertness, close-request target, pointer-DOWN press outcome (the skia-shell reference), `ModalFocusRestore`, scrim color.
+  - `nve/host/top_layer_policy.hpp` (C++) and `NveHost.TopLayerPolicy` (Swift) mirror each other query for query and allocate nothing: topmost modal, inertness, close-request target, pointer-DOWN press outcome (the skia-shell reference), `OverlayFocusRestore`, scrim color.
   - `nve/host/top_layer_scene.hpp` / `SceneTopLayerTree` resolve press containment on the scene tree, not on each toolkit's widget tree. Anchor exclusion reads the item's `anchor_node_id` (ABI v11), so the tree only answers `is_within`.
   - Both readers reject duplicate overlay ids.
   - `RetainedTree` reads `top_layer_states` in O(1) and keeps closed overlays alive: they are detached and hidden, so text, scroll and IME state survive a reopen. Only removing the node from the store destroys it.
@@ -43,8 +43,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
   - The Apple reconciler mounts overlays through scratch vectors and one `nve::apple::stack_views`, replacing the per-sync `NSMutableArray` / `containsObject` work.
   - Qt Quick caches its pick order.
   - SwiftUI builds the layered overlay and accessibility sets and the skip `Set`s once per frame, not once per `body`.
+- **Round 2 (fresh-eyes review)**:
+  - Focus is one shared outcome: `OverlayFocusRestore::settle` returns Keep / Restore / Trap / Blur over a `TopLayerFocusTree` (`is_within` + `is_live`), and `host::settle_overlay_focus` applies it through three host callbacks. Every overlay (popovers too, like HTML popover focus restore) remembers its opener. Closing one with focus inside hands focus back to the opener; an opener inside another closed overlay resolves to that overlay's opener. A removed opener blurs, so focus never stays in a hidden kept-alive view.
+  - The hosts' own `focus_in_active_layer` / `in_active_layer` / settle branches are gone: GTK, Windows, Qt Widgets, Qt Quick and AppKit / UIKit apply the shared step. `TopLayerPolicy::in_active_layer` / `owns_close_request` back the Tab scope, Qt Quick inertness and every synchronous close-request answer.
+  - `ScrimColor::of` is the one scrim rule: transparent without `BACKDROP_SCRIM`. Windows, Qt, GTK, Apple and the Swift mirror no longer decode it inline.
+  - `same_overlay` compares every field (`static_assert(sizeof(NveOverlayItem) == 32)`).
+  - skia-shell's anchor exclusion and `anchor_contains_point` take the resolved `ResolvedOverlay::anchor` node instead of `DebugId` strings, and the unused `anchor_index` accessor is gone.
+  - Qt Quick `step_tab` sorts on reusable scratch (no per-level copies, no `stable_sort` buffer). The dead `Escape` clause in its read-only input path is gone.
+  - The Swift `ModalFocusRestore` mirror had no consumer and is deleted.
+  - Tests: `test_top_layer_policy` covers nested modals, a popover inside a modal, a removed opener, overlay replacement and re-entrant syncs. The shared `TopLayerScene::modal_focus_contract` runs on GTK, Windows, Qt Widgets and Qt Quick, and skia-shell asserts the published anchor node.
 - **Splits (every touched file under 650 lines)**:
-  - `NveGtkText.cpp`, `NveGtkTopLayer.cpp`, `NveWinFocus.cpp`, `NveWinOverlay.cpp`, `NveQtWidgetTopLayer.cpp`, `NveQtQuickTopLayer.cpp`.
+  - `NveAppleTablePluginRegistry.h` (out of `NveAppleSceneReconciler.mm`), `NveGtkText.cpp`, `NveGtkTopLayer.cpp`, `NveWinFocus.cpp`, `NveWinOverlay.cpp`, `NveQtWidgetTopLayer.cpp`, `NveQtQuickTopLayer.cpp`.
   - `NveAppleTopLayer.{h,mm}`, `NveAppleComponentHost+TopLayer.mm`, `NveAppleComponentHost+MemoryPressure.mm`.
   - The macOS `macos_test_support.hpp`, `macos_top_layer_test.mm` and `macos_external_drag_test.mm`.
 - **Verification**:
@@ -52,7 +61,9 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
   - `swift test` NveHost (`TopLayerPolicyTests`, `SceneReaderTests`) and NveSwiftUI (`NveTopLayerPortalTests`).
   - The macOS suites, including `macos_top_layer_test`.
   - Each host's new top-layer test covers keep-alive identity, item scrim color, inert-not-disabled, focus in / Tab trap / opener restore, Escape forwarded with no host close, backdrop dismiss without a press below, and anchor exclusion.
-- **Commits**: `18b16bf53` (host-cxx policy, keep-alive `RetainedTree`), `d88cc6a4c` (GTK), `b09ed8b1f` (Windows), `307057979` (Qt Widgets + Quick), `6ac533994` (`is_inert`), `66ad2dddb` (AppKit / UIKit), `d2a6924df` (host-swift + SwiftUI), `e8ddc858d` (ABI v11 anchor exclusion).
+- **Commits**: `18b16bf53` (host-cxx policy, keep-alive `RetainedTree`), `d88cc6a4c` (GTK), `b09ed8b1f` (Windows), `307057979` (Qt Widgets + Quick), `6ac533994` (`is_inert`), `16bdbf3fb` (AppKit / UIKit), `260e1be2b` (host-swift + SwiftUI), `fef14e2ce` (ABI v11 anchor exclusion), `16d7845f5` (skia-shell resolved anchor), `b859ed5f2` (round 2: shared focus outcome, active layer, scrim rule).
+
+---
 
 ---
 
