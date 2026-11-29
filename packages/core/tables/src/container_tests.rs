@@ -1,0 +1,145 @@
+//! Unit tests of [`super`]: query evaluation, container selection, and `ContainerRules` ingress.
+
+use super::*;
+use crate::style_ext::StylePatchExt;
+use crate::tables::Visual;
+
+#[test]
+fn container_query_half_open_boundaries_and_axes() {
+    let narrow = ContainerQuery::max_width(479);
+    let wide = ContainerQuery::min_width(480);
+
+    // No ancestor container never matches.
+    assert!(!narrow.matches(&ContainerEnv::NONE));
+    assert!(!wide.matches(&ContainerEnv::NONE));
+
+    // Adjacent breakpoints partition the real line cleanly at 480.0.
+    assert!(narrow.matches(&ContainerEnv::inline_size(479.0)));
+    assert!(narrow.matches(&ContainerEnv::inline_size(479.98)));
+    assert!(!narrow.matches(&ContainerEnv::inline_size(480.0)));
+    assert!(!wide.matches(&ContainerEnv::inline_size(479.99)));
+    assert!(wide.matches(&ContainerEnv::inline_size(480.0)));
+
+    // Non-finite dimensions never match.
+    assert!(!wide.matches(&ContainerEnv::inline_size(f32::NAN)));
+    assert!(!wide.matches(&ContainerEnv::inline_size(f32::INFINITY)));
+
+    // Height query against inline-size container returns false; against size container works.
+    let tall = ContainerQuery::min_height(200).and_max_height(400);
+    assert!(!tall.matches(&ContainerEnv::inline_size(600.0)));
+    assert!(!tall.matches(&ContainerEnv::size(600.0, 199.9)));
+    assert!(tall.matches(&ContainerEnv::size(600.0, 200.0)));
+    assert!(tall.matches(&ContainerEnv::size(600.0, 400.9)));
+    assert!(!tall.matches(&ContainerEnv::size(600.0, 401.0)));
+
+    // An `inline-size` container inside a `size` container: width queries use the nearest
+    // (inline) container, height queries skip it for the outer `size` container, and a
+    // combined query reads both axes from that `size` container.
+    let nested = ContainerEnv::size(900.0, 300.0).nested(ContainerType::InlineSize, 250.0, 0.0);
+    assert_eq!(nested.inline_pt, Some(250.0));
+    assert!(ContainerQuery::max_width(299).matches(&nested));
+    assert!(tall.matches(&nested));
+    assert!(ContainerQuery::min_width(800).and_min_height(250).matches(&nested));
+    assert!(!ContainerQuery::max_width(299).and_min_height(250).matches(&nested));
+    // A `size` container resets both; `normal` is transparent.
+    assert_eq!(nested.nested(ContainerType::Size, 10.0, 20.0), ContainerEnv::size(10.0, 20.0));
+    assert_eq!(nested.nested(ContainerType::Normal, 10.0, 20.0), nested);
+
+    // Combined width + height query.
+    let combo = ContainerQuery::width_range(300, 600).and_min_height(150);
+    assert!(combo.matches(&ContainerEnv::size(450.0, 200.0)));
+    assert!(!combo.matches(&ContainerEnv::inline_size(450.0)));
+    assert!(!combo.matches(&ContainerEnv::size(299.0, 200.0)));
+}
+
+#[test]
+fn container_rules_validation_rejects_corrupt_and_empty_queries() {
+    assert!(!ContainerQuery::EMPTY.is_valid());
+    assert!(!ContainerQuery::EMPTY.matches(&ContainerEnv::size(500.0, 500.0)));
+    assert!(!ContainerQuery::width_range(500, 400).is_valid());
+    assert!(!ContainerQuery::height_range(300, 200).is_valid());
+
+    // Producer rejects invalid queries without allocating/mutating `out`.
+    let mut empty_buf = Vec::new();
+    let bad_rules = ContainerRules::new(vec![ContainerRule::new(
+        ContainerQuery::EMPTY,
+        RowPatch::new().opacity(0.5),
+    )]);
+    assert!(!bad_rules.write_words(&mut empty_buf));
+    assert_eq!(empty_buf.capacity(), 0);
+
+    let inverted = ContainerRules::new(vec![ContainerRule::new(
+        ContainerQuery::width_range(600, 300),
+        RowPatch::new().opacity(0.5),
+    )]);
+    assert!(!inverted.write_words(&mut empty_buf));
+    assert_eq!(empty_buf.capacity(), 0);
+
+    // Wire validation rejects empty slice, huge count, unknown flags, non-zero pad, empty query, inverted range.
+    assert!(!ContainerRules::validate(&[]));
+    assert!(!ContainerRules::validate(&[0x7FFF_FFFF]));
+    let mut patch_words = Vec::new();
+    assert!(RowPatch::new().opacity(0.5).write_words(&mut patch_words));
+    let make_raw = |w0: u32, w1: u32, w2: u32| -> Vec<u32> {
+        let mut v = vec![1, w0, w1, w2, patch_words.len() as u32];
+        v.extend_from_slice(&patch_words);
+        v
+    };
+    assert!(!ContainerRules::validate(&make_raw(0, 0, 0))); // empty query
+    assert!(!ContainerRules::validate(&make_raw(0, 0, 1 << 4))); // unknown flag bit
+    assert!(!ContainerRules::validate(&make_raw(
+        400,
+        0,
+        u32::from(CONTAINER_FLAG_HAS_MIN_WIDTH) | (1 << 8),
+    ))); // non-zero _pad
+    assert!(!ContainerRules::validate(&make_raw(
+        500 | (400 << 16),
+        0,
+        u32::from(CONTAINER_FLAG_HAS_MIN_WIDTH | CONTAINER_FLAG_HAS_MAX_WIDTH),
+    ))); // min_w > max_w
+    assert!(!ContainerRules::validate(&make_raw(
+        0,
+        500 | (400 << 16),
+        u32::from(CONTAINER_FLAG_HAS_MIN_HEIGHT | CONTAINER_FLAG_HAS_MAX_HEIGHT),
+    ))); // min_h > max_h
+
+    // `@container` may not switch a node into `display: contents` (producer and wire).
+    let contents = ContainerRules::new(vec![ContainerRule::new(
+        ContainerQuery::min_width(1),
+        RowPatch::new().display(Display::Contents),
+    )]);
+    let mut cbuf = Vec::new();
+    assert!(!contents.write_words(&mut cbuf));
+    assert!(cbuf.is_empty());
+    let mut contents_patch = Vec::new();
+    assert!(RowPatch::new().display(Display::Contents).write_words(&mut contents_patch));
+    let mut raw = vec![1, 1, 0, u32::from(CONTAINER_FLAG_HAS_MIN_WIDTH), contents_patch.len() as u32];
+    raw.extend_from_slice(&contents_patch);
+    assert!(!ContainerRules::validate(&raw));
+    let mut grid = Vec::new();
+    assert!(ContainerRules::new(vec![ContainerRule::new(
+        ContainerQuery::min_width(1),
+        RowPatch::new().display(Display::Grid),
+    )])
+    .write_words(&mut grid));
+    assert!(ContainerRules::validate(&grid));
+
+    // Valid roundtrip + child resource visitation.
+    let child_id = ResourceId::new(77, 1);
+    let valid = ContainerRules::new(vec![ContainerRule::new(
+        ContainerQuery::min_width(400).and_max_height(800),
+        RowPatch::new().opacity(0.75).grid_cols_id(child_id),
+    )]);
+    let mut buf = Vec::new();
+    assert!(valid.write_words(&mut buf));
+    assert!(ContainerRules::validate(&buf));
+    let vw = ValidatedWords::<ContainerRules>::try_new(&buf).unwrap();
+    let view = ContainerRules::view(vw);
+    assert_eq!(view.len(), 1);
+    let (q, pv) = view.iter().next().unwrap();
+    assert_eq!(q, ContainerQuery::min_width(400).and_max_height(800));
+    assert_eq!(pv.get_prop(Visual::OPACITY), Some(0.75));
+    let mut visited = Vec::new();
+    ContainerRules::child_resources(&buf, &mut |id| visited.push(id));
+    assert_eq!(visited, vec![child_id]);
+}

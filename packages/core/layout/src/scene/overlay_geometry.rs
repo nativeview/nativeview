@@ -100,7 +100,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return false;
         }
         let style_src = SceneStackingStyleSource {
-            interaction: &self.interaction,
+            cascade: self.style_cascade(),
             resolve_transform: &resolve_transform,
         };
         let mut ancestor = store.parent(aid).filter(|&p| p != aid);

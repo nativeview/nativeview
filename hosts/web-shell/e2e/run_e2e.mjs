@@ -20,6 +20,7 @@ import { capturePng, runKitchenSinkBehavioralSuite, setViewport } from "./kitche
 import { runCanvasLiveDprSuite } from "./canvas_dpr_e2e.mjs";
 import { runForcedColorsBehavioralSuite } from "./forced_colors_e2e.mjs";
 import { runTvGamepadE2eSuite } from "./tv_gamepad_e2e.mjs";
+import { runContainerQuerySuite } from "./container_query_e2e.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -114,6 +115,15 @@ const ONLY_SUITES = {
     url: "?app=kitchen-sink&ws=off&reset=1",
     ready: KITCHEN_SINK_READY,
     run: (ctx) => runForcedColorsBehavioralSuite(ctx),
+  },
+  "container-queries": {
+    bundle: "kitchen-sink",
+    url: "?app=kitchen-sink&ws=off&reset=1",
+    ready: KITCHEN_SINK_READY,
+    async run(ctx) {
+      await ctx.clickElement(ctx.cdp, `document.querySelector('#app [data-testid="ks-nav-layout"]')`, "Navigate to Layout");
+      await runContainerQuerySuite(ctx);
+    },
   },
   "canvas-dpr": {
     bundle: "dev",

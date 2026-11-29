@@ -1,7 +1,15 @@
-//! Architectural invariant guards for CSS `@container` queries:
+//! Architectural invariant guards for CSS `@container` queries and the scene style cascade:
 //! - `[INV:container-query-cycle-free-single-pass]`
 //! - `[INV:container-query-zero-alloc-layout]`
+//! - `[INV:single-style-cascade]`
 
+#[path = "../../../core/layout/tests/support/counting_alloc.rs"]
+mod counting_alloc;
+#[path = "../../../core/layout/tests/support/cq_harness.rs"]
+mod cq_harness;
+
+use counting_alloc::count_allocs;
+use cq_harness::{Harness, Leaves, VIEWPORT, build_card_grid, resize_column};
 use nve_arch_invariants::repo_index;
 use nve_engine::Viewport;
 use nve_layout::TaffyStoreLayout;
@@ -10,12 +18,6 @@ use nve_tables::StylePatchExt;
 use nve_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
 use nve_tables::tables::{
     AlignItems, ContainerType, FlexDirection, Layout, Responsive, core_realization_order,
-};
-
-const VP: Viewport = Viewport {
-    width: 1000.0,
-    height: 800.0,
-    scale_factor: 1.0,
 };
 
 /// Enforces [INV:container-query-cycle-free-single-pass]: a query container's queried size never
@@ -54,7 +56,7 @@ fn container_queries_resolve_in_one_cycle_free_pass() {
     };
     let mut layout = TaffyStoreLayout::new();
     layout.sync_changes(&store, &changes);
-    assert!(layout.compute_layout(&store, NodeId::ROOT, VP));
+    assert!(layout.compute_layout(&store, NodeId::ROOT, VIEWPORT));
     let width = |id| layout.layout_of(id).expect("laid out").width;
     assert_eq!(
         width(container),
@@ -63,44 +65,87 @@ fn container_queries_resolve_in_one_cycle_free_pass() {
     );
     assert_eq!(width(leaf), 600.0, "[INV:container-query-cycle-free-single-pass] narrow rule applies");
     assert!(
-        !layout.compute_layout(&store, NodeId::ROOT, VP),
+        !layout.compute_layout(&store, NodeId::ROOT, VIEWPORT),
         "[INV:container-query-cycle-free-single-pass] a converged tree must not need a second pass"
     );
 }
 
-/// Enforces [INV:container-query-zero-alloc-layout]: the `CountingAlloc` guard comparing
-/// container-query relayout against Taffy's own allocation baseline stays active, and the
-/// query hot path never formats, collects, or boxes.
-#[test]
-fn container_query_layout_hot_path_stays_allocation_free() {
-    let idx = repo_index();
-    let guard = idx
-        .read_text("packages/core/layout/tests/container_query_zero_alloc.rs")
-        .expect("read container_query_zero_alloc.rs");
-    for needle in [
-        "fn container_resize_relayout_adds_zero_allocations",
-        "container queries must add zero allocations over Taffy's own per-pass scratch",
-        "clean container-query frames allocated",
-    ] {
-        assert!(
-            guard.contains(needle),
-            "[INV:container-query-zero-alloc-layout] container_query_zero_alloc.rs must keep `{needle}`"
-        );
+/// Allocations of a SplitPane-style container-only resize (column width edited through the store
+/// at a fixed viewport) on a 202-node card grid, after warm-up.
+fn container_only_resize_allocs(containers: bool, leaves: Leaves) -> Vec<usize> {
+    let mut h = Harness::default();
+    let grid = build_card_grid(&mut h, 50, 3, containers, leaves);
+    let widths = [450.0, 500.0, 480.5, 479.5];
+    let round = |h: &mut Harness| -> Vec<usize> {
+        widths
+            .iter()
+            .map(|&w| count_allocs(|| resize_column(h, &grid, w)).1)
+            .collect()
+    };
+    for _ in 0..3 {
+        round(&mut h);
     }
-    assert!(
-        !guard.contains("#[ignore]"),
-        "[INV:container-query-zero-alloc-layout] the zero-alloc guard must not be ignored"
+    round(&mut h)
+}
+
+/// Enforces [INV:container-query-zero-alloc-layout]: measured, not name-matched. Query machinery
+/// (containment + rule evaluation + cache keys + memo) adds zero allocations to a container-only
+/// resize over the same tree without queries, flipping rules allocate like their unqueried twin,
+/// and clean frames allocate nothing. (`nve-layout`'s `container_query_zero_alloc` covers the
+/// full stimulus x fixture matrix.)
+#[test]
+fn container_query_layout_adds_zero_allocations() {
+    counting_alloc::assert_counts_only_this_thread();
+    let plain = container_only_resize_allocs(false, Leaves::Unqueried);
+    assert_eq!(
+        container_only_resize_allocs(true, Leaves::Identical),
+        plain,
+        "[INV:container-query-zero-alloc-layout] query machinery must add zero allocations"
     );
-    for hot in [
-        "packages/core/layout/src/taffy_store/container_layout.rs",
-        "packages/core/layout/src/taffy_store/responsive.rs",
-    ] {
-        let src = idx.read_text(hot).expect("read hot path");
-        for forbidden in ["format!(", ".collect", "Box::new(", ".to_string()", "vec!["] {
-            assert!(
-                !src.contains(forbidden),
-                "[INV:container-query-zero-alloc-layout] {hot} must not allocate via `{forbidden}`"
-            );
+    assert_eq!(
+        container_only_resize_allocs(true, Leaves::Flipping),
+        container_only_resize_allocs(true, Leaves::Unqueried),
+        "[INV:container-query-zero-alloc-layout] flipping rules must allocate like their twin"
+    );
+
+    let mut h = Harness::default();
+    build_card_grid(&mut h, 50, 3, true, Leaves::Flipping);
+    h.relayout(Viewport { width: 959.0, ..VIEWPORT });
+    let (_, clean) = count_allocs(|| {
+        for _ in 0..100 {
+            assert!(!h.relayout(Viewport { width: 959.0, ..VIEWPORT }));
+        }
+    });
+    assert_eq!(clean, 0, "[INV:container-query-zero-alloc-layout] clean frames must not allocate");
+}
+
+/// Enforces [INV:single-style-cascade]: every scene consumer (paint, stacking, hit-testing,
+/// semantics, cursor) reads one `base -> @media -> @container -> state` cascade through
+/// `StyleCascade`; nothing overlays state rules by hand, which is how responsive patches went
+/// missing from stacking and hit-testing.
+#[test]
+fn state_rules_are_overlaid_only_by_the_style_cascade() {
+    const ALLOWED: &[&str] = &[
+        // Definition and its state-only resolvers.
+        "packages/core/tables/src/interaction.rs",
+        // The one cascade.
+        "packages/core/layout/src/scene/style_cascade.rs",
+        // Inline paragraph runs compile responsive patches first, then state, per run.
+        "packages/core/layout/src/paragraph/compile.rs",
+    ];
+    let idx = repo_index();
+    let mut offenders = Vec::new();
+    for rel in idx.rs_files_under("packages") {
+        if ALLOWED.contains(&rel.as_str()) || rel.contains("/tests/") || rel.ends_with("_tests.rs") {
+            continue;
+        }
+        let Some(src) = idx.read_text(&rel) else { continue };
+        if src.contains("visit_state_rules_in_cascade(") {
+            offenders.push(rel);
         }
     }
+    assert!(
+        offenders.is_empty(),
+        "[INV:single-style-cascade] overlay state rules through `StyleCascade` (LaidOutScene::style_cascade), not by hand: {offenders:?}"
+    );
 }

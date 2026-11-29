@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use nve_engine::{InteractionTracker, LayoutRect, Viewport};
 use nve_store::{ChangeSet, NodeId, NodeStore, RowPatchView};
-use nve_tables::media::MediaEnv;
+use nve_tables::media::{ConditionalTier, MediaEnv};
 
 use crate::{
     ParagraphStore, ResolvedBoxEdges, SizeConstraints, StoreLayoutEngine, SurfaceMeasure,
@@ -16,7 +16,7 @@ use crate::{
 };
 
 use super::TaffyStoreLayout;
-use super::responsive::committed_container_env;
+use super::container_scope::committed_container_env;
 use nve_tables::container::ContainerEnv;
 
 impl TaffyStoreLayout {
@@ -25,10 +25,10 @@ impl TaffyStoreLayout {
         committed_container_env(&self.resolved_container_env, id)
     }
 
+    /// Whether per-node container scope buffers are currently allocated.
     #[inline]
-    pub fn resolved_container_envs(&self) -> Option<&[(u8, ContainerEnv)]> {
-        (self.container_node_count > 0 && !self.resolved_container_env.is_empty())
-            .then_some(self.resolved_container_env.as_slice())
+    pub fn has_container_scopes(&self) -> bool {
+        self.container_records.len() > 0
     }
 
     /// The top-layer index this engine hoists overlays from.
@@ -192,8 +192,13 @@ impl StoreLayoutEngine for TaffyStoreLayout {
         &self,
         store: &'a NodeStore,
         id: NodeId,
-        f: &mut dyn FnMut(RowPatchView<'a>),
+        f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
     ) {
         TaffyStoreLayout::visit_responsive_patches(self, store, id, f);
+    }
+
+    fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.responsive_node_count() > 0
+            && super::responsive::is_node_show_on_hidden(store, id, &self.media_env())
     }
 }

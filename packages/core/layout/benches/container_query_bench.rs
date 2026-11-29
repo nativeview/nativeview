@@ -1,6 +1,12 @@
-//! Criterion `container_query`: `TaffyStoreLayout` viewport-resize relayout of a 202-node card
-//! grid (50 `inline-size` containers x 3 querying leaves), alternating across the `480px`
-//! breakpoint, against the identical tree without `@container` rules and without containers.
+//! Criterion `container_query`: `TaffyStoreLayout` relayout of a 202-node card grid (50 cards x
+//! 3 leaves) under three stimuli (viewport resize crossing the 480px breakpoint, viewport resize
+//! crossing none, container-only resize through the store) for:
+//! - `plain`: no containers, no rules (baseline);
+//! - `overhead`: containers + rules that set the base value again (same layout work as `plain`,
+//!   so the delta is pure query + containment machinery);
+//! - `flipping`: containers + rules that really change leaf widths;
+//! - `typography` / `plain_text`: text leaves with / without `@container` font-size rules.
+//!
 //! Prints heap allocations per frame (thread-local counting allocator) next to the latency.
 
 #[cfg(target_arch = "wasm32")]
@@ -19,78 +25,85 @@ mod native {
 
     use criterion::{Criterion, criterion_group};
     use nve_engine::Viewport;
-    use nve_tables::tables::{ContainerType, Layout, Responsive};
 
     use crate::counting_alloc::count_allocs;
-    use crate::cq_harness::{Harness, VIEWPORT, build_card_grid};
-
-    /// Column widths 450 / 480.5 px: every frame crosses the breakpoint.
-    const WIDTHS: [f32; 2] = [900.0, 961.0];
+    use crate::cq_harness::{CardGrid, Harness, Leaves, VIEWPORT, build_card_grid, resize_column};
 
     #[derive(Clone, Copy)]
-    enum Tree {
-        /// `@container` rules on every leaf, every card an `inline-size` container.
-        Queried,
-        /// Containers kept, rules detached: isolates the query machinery.
-        ContainersOnly,
-        /// No containers, no `Responsive` rows: the zero-overhead fast path.
-        Plain,
+    enum Stimulus {
+        Viewport(&'static [f32]),
+        Column(&'static [f32]),
     }
+
+    const STIMULI: [(&str, Stimulus); 3] = [
+        ("crossing", Stimulus::Viewport(&[900.0, 961.0])),
+        ("no_breakpoint", Stimulus::Viewport(&[1002.0, 1006.0])),
+        ("container_only", Stimulus::Column(&[450.0, 500.0])),
+    ];
+
+    const FIXTURES: [(&str, bool, Leaves); 5] = [
+        ("plain", false, Leaves::Unqueried),
+        ("overhead", true, Leaves::Identical),
+        ("flipping", true, Leaves::Flipping),
+        ("plain_text", true, Leaves::PlainText),
+        ("typography", true, Leaves::Typography),
+    ];
 
     struct Fixture {
         h: Harness,
+        grid: CardGrid,
+        stimulus: Stimulus,
         frame: usize,
     }
 
     impl Fixture {
-        fn new(tree: Tree) -> Self {
+        fn new(containers: bool, leaves: Leaves, stimulus: Stimulus) -> Self {
             let mut h = Harness::default();
-            let grid = build_card_grid(&mut h, 50, 3);
-            h.commit(|tx| {
-                if !matches!(tree, Tree::Queried) {
-                    for &leaf in &grid.leaves {
-                        tx.detach::<Responsive>(leaf);
-                    }
-                }
-                if matches!(tree, Tree::Plain) {
-                    for &card in &grid.cards {
-                        tx.edit::<Layout>(card).container_type(ContainerType::Normal);
-                    }
-                }
-            });
-            let mut fixture = Self { h, frame: 0 };
+            let grid = build_card_grid(&mut h, 50, 3, containers, leaves);
+            let mut fixture = Self { h, grid, stimulus, frame: 0 };
             for _ in 0..8 {
                 fixture.run();
             }
             fixture
         }
 
-        fn run(&mut self) -> bool {
+        fn run(&mut self) {
             self.frame += 1;
-            let width = WIDTHS[self.frame % WIDTHS.len()];
-            self.h.relayout(Viewport { width, ..VIEWPORT })
+            match self.stimulus {
+                Stimulus::Viewport(widths) => {
+                    let width = widths[self.frame % widths.len()];
+                    assert!(self.h.relayout(Viewport { width, ..VIEWPORT }));
+                }
+                Stimulus::Column(widths) => {
+                    resize_column(&mut self.h, &self.grid, widths[self.frame % widths.len()]);
+                }
+            }
         }
     }
 
     fn bench_container_query(c: &mut Criterion) {
         let mut group = c.benchmark_group("container_query");
-        for (name, tree) in [
-            ("grid_202_resize_queried", Tree::Queried),
-            ("grid_202_resize_containers_only", Tree::ContainersOnly),
-            ("grid_202_resize_plain", Tree::Plain),
-        ] {
-            let mut fixture = Fixture::new(tree);
-            const FRAMES: usize = 200;
-            let (_, allocs) = count_allocs(|| {
-                for _ in 0..FRAMES {
-                    assert!(fixture.run(), "every resize frame must run a pass");
+        for (stimulus_name, stimulus) in STIMULI {
+            for (fixture_name, containers, leaves) in FIXTURES {
+                let text = matches!(leaves, Leaves::PlainText | Leaves::Typography);
+                if text && stimulus_name == "no_breakpoint" {
+                    continue;
                 }
-            });
-            eprintln!(
-                "container_query/{name}: {:.2} heap allocs/frame",
-                allocs as f64 / FRAMES as f64
-            );
-            group.bench_function(name, |b| b.iter(|| black_box(fixture.run())));
+                let name = format!("{stimulus_name}/{fixture_name}");
+                let mut fixture = Fixture::new(containers, leaves, stimulus);
+                const FRAMES: usize = 200;
+                let (_, allocs) = count_allocs(|| {
+                    for _ in 0..FRAMES {
+                        fixture.run();
+                    }
+                });
+                eprintln!(
+                    "container_query/{name}: {:.2} heap allocs/frame",
+                    allocs as f64 / FRAMES as f64
+                );
+                group.bench_function(&name, |b| b.iter(|| fixture.run()));
+                black_box(&fixture.grid);
+            }
         }
         group.finish();
     }

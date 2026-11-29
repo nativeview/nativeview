@@ -5,12 +5,13 @@ use std::fmt::Write as _;
 
 use nve_abi::ColorScheme;
 use nve_tables::media::{MediaPointer, MediaQuery};
+pub use nve_tables::media::ConditionalTier;
 use nve_tables::container::{ContainerQuery, ContainerRulesView};
 use nve_tables::tables::ResponsiveRulesView;
-use nve_store::NodeStore;
+use nve_store::{NodeStore, RowPatchView};
 
 use crate::css::format_content_class;
-pub use crate::patch_css::write_row_patch_view_decls;
+pub use crate::patch_css::{write_container_rule_decls, write_row_patch_view_decls};
 
 /// Formats [`ColorScheme`] as a CSS `prefers-color-scheme` keyword.
 #[inline]
@@ -115,18 +116,19 @@ pub fn write_negated_media_css_conditions(query: &MediaQuery, out: &mut Vec<Stri
     }
 }
 
-/// The conditional at-rule a compiled rule lives in, and its cascade layer: `@container` rules
-/// sit in `nve-cq`, declared after `nve-m`, so they beat `@media` exactly like the native
-/// `base -> @media -> @container -> state` cascade (layer order, not sheet or source order).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ConditionalTier {
-    Media,
-    Container,
+/// CSS formatting of [`ConditionalTier`]: its at-rule, its cascade layer, and its class prefix.
+/// `@container` rules sit in `nve-cq`, declared after `nve-m`, so they beat `@media` exactly like
+/// the native `base -> @media -> @container -> state` cascade (layer order, not sheet or source
+/// order).
+pub trait ConditionalTierCss: Copy {
+    fn at_rule(self) -> &'static str;
+    fn layer(self) -> &'static str;
+    fn class_prefix(self) -> &'static str;
 }
 
-impl ConditionalTier {
+impl ConditionalTierCss for ConditionalTier {
     #[inline]
-    pub const fn at_rule(self) -> &'static str {
+    fn at_rule(self) -> &'static str {
         match self {
             Self::Media => "@media ",
             Self::Container => "@container ",
@@ -134,7 +136,7 @@ impl ConditionalTier {
     }
 
     #[inline]
-    pub const fn layer(self) -> &'static str {
+    fn layer(self) -> &'static str {
         match self {
             Self::Media => "nve-m",
             Self::Container => "nve-cq",
@@ -142,11 +144,34 @@ impl ConditionalTier {
     }
 
     #[inline]
-    const fn class_prefix(self) -> &'static str {
+    fn class_prefix(self) -> &'static str {
         match self {
             Self::Media => "nve-m-",
             Self::Container => "nve-cq-",
         }
+    }
+}
+
+/// A conditional rule predicate the Web backend can compile: its tier and its CSS condition.
+pub trait CssConditionalQuery: Copy {
+    const TIER: ConditionalTier;
+    /// Writes the deterministic, injection-free condition; `false` for invalid / empty queries.
+    fn write_css_condition(&self, out: &mut String) -> bool;
+}
+
+impl CssConditionalQuery for MediaQuery {
+    const TIER: ConditionalTier = ConditionalTier::Media;
+    #[inline]
+    fn write_css_condition(&self, out: &mut String) -> bool {
+        write_media_css_condition(self, out)
+    }
+}
+
+impl CssConditionalQuery for ContainerQuery {
+    const TIER: ConditionalTier = ConditionalTier::Container;
+    #[inline]
+    fn write_css_condition(&self, out: &mut String) -> bool {
+        write_container_css_condition(self, out)
     }
 }
 
@@ -216,54 +241,73 @@ fn push_show_on_rules(show_on: Option<MediaQuery>, out: &mut Vec<CompiledConditi
     }
 }
 
-/// Writes a deterministic CSS `@container` size condition for `query` (half-open
-/// `max-*: {max}.98px` like [`write_media_css_condition`] and the native `ContainerQuery::matches`).
+/// Writes a deterministic CSS `@container` size condition for `query` in range syntax,
+/// `({min} <= width < {max + 1}px)`: exactly the native half-open `ContainerQuery::matches` for
+/// every real width (no `.98px` gap between `max` and `max + 1`).
 pub fn write_container_css_condition(query: &ContainerQuery, out: &mut String) -> bool {
     if !query.is_valid() {
         return false;
     }
     let mut first = true;
-    for (feature, bound, px) in [
-        ("width", "min", query.min_width_opt()),
-        ("width", "max", query.max_width_opt()),
-        ("height", "min", query.min_height_opt()),
-        ("height", "max", query.max_height_opt()),
+    for (feature, min, max) in [
+        ("width", query.min_width_opt(), query.max_width_opt()),
+        ("height", query.min_height_opt(), query.max_height_opt()),
     ] {
-        let Some(px) = px else { continue };
+        if min.is_none() && max.is_none() {
+            continue;
+        }
         if !first {
             out.push_str(" and ");
         }
         first = false;
-        let frac = if bound == "max" { ".98" } else { "" };
-        let _ = write!(out, "({bound}-{feature}:{px}{frac}px)");
+        out.push('(');
+        if let Some(min) = min {
+            let _ = write!(out, "{min}px <= ");
+        }
+        out.push_str(feature);
+        if let Some(max) = max {
+            let _ = write!(out, " < {}px", u32::from(max) + 1);
+        }
+        out.push(')');
     }
     !first
 }
 
-/// Compiles a zero-copy [`ContainerRulesView`] into content-addressed `@container` rules.
-pub fn compile_node_container_rules_view(
-    rules: ContainerRulesView<'_>,
+/// Compiles conditional `(query, patch)` rules into content-addressed rules of `Q`'s tier.
+/// `omit_display` drops `display` declarations (an `@container` rule on a `contents` node).
+fn compile_conditional_rules<'a, Q: CssConditionalQuery>(
+    rules: impl Iterator<Item = (Q, RowPatchView<'a>)>,
     store: Option<&NodeStore>,
+    omit_display: bool,
     out: &mut Vec<CompiledConditionalRule>,
 ) {
-    for (query, patch) in rules.iter() {
+    for (query, patch) in rules {
         if patch.is_empty() {
             continue;
         }
         let mut condition = String::new();
-        if !write_container_css_condition(&query, &mut condition) {
+        if !query.write_css_condition(&mut condition) {
             continue;
         }
         let mut decls = String::new();
-        write_row_patch_view_decls(patch, store, &mut decls);
+        write_container_rule_decls(patch, store, omit_display, &mut decls);
         if decls.is_empty() {
             continue;
         }
-        push_unique_media(
-            out,
-            CompiledConditionalRule::new(ConditionalTier::Container, condition, decls),
-        );
+        push_unique_media(out, CompiledConditionalRule::new(Q::TIER, condition, decls));
     }
+}
+
+/// Compiles a zero-copy [`ContainerRulesView`] into content-addressed `@container` rules. On a
+/// node whose own `display` is `contents`, `display` declarations are dropped (native layout never
+/// switches a node out of `contents` from a container query).
+pub fn compile_node_container_rules_view(
+    rules: ContainerRulesView<'_>,
+    store: Option<&NodeStore>,
+    node_is_contents: bool,
+    out: &mut Vec<CompiledConditionalRule>,
+) {
+    compile_conditional_rules(rules.iter(), store, node_is_contents, out);
 }
 
 /// Compiles `show_on` + a zero-copy [`ResponsiveRulesView`] into content-addressed CSS rules.
@@ -274,23 +318,6 @@ pub fn compile_node_media_rules_view(
     out: &mut Vec<CompiledConditionalRule>,
 ) {
     push_show_on_rules(show_on, out);
-    for (query, patch) in rules.iter() {
-        if patch.is_empty() || !query.is_valid() {
-            continue;
-        }
-        let mut condition = String::new();
-        if !write_media_css_condition(&query, &mut condition) {
-            continue;
-        }
-        let mut decls = String::new();
-        write_row_patch_view_decls(patch, store, &mut decls);
-        if decls.is_empty() {
-            continue;
-        }
-        push_unique_media(
-            out,
-            CompiledConditionalRule::new(ConditionalTier::Media, condition, decls),
-        );
-    }
+    compile_conditional_rules(rules.iter(), store, false, out);
 }
 

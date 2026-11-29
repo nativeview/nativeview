@@ -208,3 +208,9 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **Unconditional `fnv 1.0.7` dependency with no feature flag to disable it**
   - **Observed**: Enabling `hyper/http2` + `hyper-util/server-auto` in `packages/framework/http-hyper` (required for production HTTP/2 live Declarative Shadow DOM streaming in `nve-sync-server` without HTTP/1.1 6-connection browser deadlocks) pulls `h2 0.4.21`, which unconditionally depends on `fnv 1.0.7` for internal HTTP/2 stream-ID `HashMap`s with no Cargo feature to swap hashers.
   - **Mitigation**: `packages/tools/arch-invariants/src/rpc_dag.rs` (`check_zero_fnv_crate_dep`) narrows the exemption strictly to the upstream `h2 -> fnv` edge on optional HTTP/2 server transport crates (`packages/framework/http-hyper`, `packages/framework/sync-server`, `packages/framework/ssr`, and `examples/*/server`) ONLY when every active non-dev incoming edge into `fnv` comes exclusively from `h2`. Direct `fnv` dependencies, all other transitive `fnv` edges, all core/backend/module/client/sans-I/O crates, and source-level non-`xxh64` hash implementations remain strictly forbidden.
+
+### Chromium / Blink (`@container` size queries)
+
+- **Lower range bounds match up to 1/64px early**
+  - **Observed**: Blink compares size-feature bounds with `LayoutUnit::Epsilon()` slack ([Chromium 41299917](https://issues.chromium.org/issues/41299917), [stylex#1970](https://github.com/meta/stylex/pull/1970)): `@container (320px <= width)` matches a 319.984375px (`LayoutUnit`) content box, while `(width < 300px)` still stacks at 299.984375px (live CDP E2E, Chrome DPR 2).
+  - **Mitigation**: NVE emits half-open range syntax (`(Npx <= width < Mpx)`, no `.98px` dead zone) and evaluates natively with exact `min <= w < max + 1`, so Web and native agree everywhere except the sub-1/64px band below a lower bound. `hosts/web-shell/e2e/container_query_e2e.mjs` probes edges outside that band.

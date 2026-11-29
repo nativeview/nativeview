@@ -14,9 +14,10 @@ use nve_store::{NodeId, NodeStore};
 use crate::css::{format_content_class, write_store_node_css};
 use crate::media_css::{
     compile_node_container_rules_view, compile_node_media_rules_view, CompiledConditionalRule,
-    ConditionalTier,
+    ConditionalTier, ConditionalTierCss,
 };
 use nve_tables::container::ContainerRules;
+use nve_tables::media::container_display_allowed;
 use crate::state_css::{compile_node_state_rules_view, format_cursor_rule, CompiledStateRule};
 use crate::table_system::WebTableRegistry;
 
@@ -403,7 +404,12 @@ pub fn resolve_store_node_style(
         let start = out.media_rules.len();
         compile_node_media_rules_view(resp.show_on(), rules_view, Some(store), &mut out.media_rules);
         if let Some(container_rules) = store.resource::<ContainerRules>(resp.container_rules()) {
-            compile_node_container_rules_view(container_rules, Some(store), &mut out.media_rules);
+            compile_node_container_rules_view(
+                container_rules,
+                Some(store),
+                !container_display_allowed(store, id),
+                &mut out.media_rules,
+            );
         }
         for compiled in &out.media_rules[start..] {
             out.classes.push(' ');

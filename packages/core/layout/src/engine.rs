@@ -10,7 +10,7 @@ use std::sync::Arc;
 pub use nve_abi::{NveSizeConstraints as SizeConstraints, NveSurfaceMeasure as SurfaceMeasure};
 use nve_engine::{InteractionTracker, LayoutRect, Viewport};
 use nve_store::{ChangeSet, NodeId, NodeStore, RowPatchView};
-use nve_tables::media::MediaEnv;
+use nve_tables::media::{ConditionalTier, MediaEnv};
 
 use crate::{ParagraphStore, ResolvedBoxEdges, TextMeasurer, TopLayerIndex};
 
@@ -141,8 +141,14 @@ pub trait StoreLayoutEngine: Send {
         &self,
         _store: &'a NodeStore,
         _id: NodeId,
-        _f: &mut dyn FnMut(RowPatchView<'a>),
+        _f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
     ) {
+    }
+
+    /// Whether `id`'s `Responsive::show_on` gate fails under the engine's `@media` environment
+    /// (`display: none` that beats every rule). Engines without responsive support never hide.
+    fn is_show_on_hidden(&self, _store: &NodeStore, _id: NodeId) -> bool {
+        false
     }
 }
 
@@ -244,8 +250,12 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
         &self,
         store: &'a NodeStore,
         id: NodeId,
-        f: &mut dyn FnMut(RowPatchView<'a>),
+        f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
     ) {
         (**self).visit_responsive_patches(store, id, f);
+    }
+
+    fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
+        (**self).is_show_on_hidden(store, id)
     }
 }

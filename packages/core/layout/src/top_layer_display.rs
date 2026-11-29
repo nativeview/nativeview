@@ -3,14 +3,12 @@
 //! and accessibility see (`@media`, `@container`, `show_on`, `StateRules`).
 
 use nve_engine::InteractionTracker;
-use nve_store::{NodeId, NodeStore};
+use nve_store::{NodeId, NodeStore, RowPatchView};
 use nve_tables::container::ContainerEnv;
-use nve_tables::interaction::visit_state_rules_in_cascade;
-use nve_tables::media::MediaEnv;
-use nve_tables::tables::{
-    Display, Interaction, Layout, Responsive, StateRules, is_closed_overlay, is_hidden_text_input,
-};
+use nve_tables::media::{ConditionalTier, MediaEnv};
+use nve_tables::tables::Display;
 
+use crate::scene::{ResponsivePatches, StyleCascade};
 use crate::taffy_store::responsive::{is_node_show_on_hidden, visit_node_responsive_patches};
 
 /// Inputs beyond a node's own `Layout` row that decide its effective `display`. `Default`
@@ -26,45 +24,34 @@ pub struct DisplayEnv<'a> {
 }
 
 impl DisplayEnv<'_> {
-    /// Effective `display` of `id`. Precedence (Web parity): hidden input / closed overlay and a
-    /// failing `show_on` force `none`; otherwise base row, then `@media` / `@container`
-    /// patches, then active `StateRules` patches.
+    /// Effective `display` of `id`: the scene [`StyleCascade`]'s single definition (hidden input /
+    /// closed overlay / failing `show_on` -> `none`; base row; `@media` / `@container` patches
+    /// under the `contents` rule; active `StateRules` patches).
     pub fn display(&self, store: &NodeStore, id: NodeId) -> Display {
-        if is_hidden_text_input(store, id) || is_closed_overlay(store, id) {
-            return Display::None;
+        StyleCascade {
+            responsive: self,
+            interaction: self.interaction,
         }
-        let mut display = store
-            .try_row::<Layout>(id)
-            .map_or(Display::Flex, |l| l.display());
-        if let Some(media) = self.media
-            && store.has::<Responsive>(id)
-        {
-            if is_node_show_on_hidden(store, id, media) {
-                return Display::None;
-            }
-            let cenv = self
-                .container_env_of
-                .map_or(ContainerEnv::NONE, |env_of| env_of(id));
-            visit_node_responsive_patches(store, id, media, cenv, |pv| {
-                if let Some(d) = pv.get_prop(Layout::DISPLAY) {
-                    display = d;
-                }
-            });
-        }
-        if let Some(interaction) = self.interaction {
-            let state = interaction.state(id);
-            if !state.is_empty()
-                && let Some(row) = store.try_row::<Interaction>(id)
-                && !row.state_rules().is_none()
-                && let Some(rules) = store.resource::<StateRules>(row.state_rules())
-            {
-                visit_state_rules_in_cascade(rules, state, |pv| {
-                    if let Some(d) = pv.get_prop(Layout::DISPLAY) {
-                        display = d;
-                    }
-                });
-            }
-        }
-        display
+        .display(store, id)
+    }
+}
+
+impl ResponsivePatches for DisplayEnv<'_> {
+    fn visit_responsive_patches<'a>(
+        &self,
+        store: &'a NodeStore,
+        id: NodeId,
+        f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
+    ) {
+        let Some(media) = self.media else { return };
+        let cenv = self
+            .container_env_of
+            .map_or(ContainerEnv::NONE, |env_of| env_of(id));
+        visit_node_responsive_patches(store, id, media, cenv, f);
+    }
+
+    fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.media
+            .is_some_and(|media| is_node_show_on_hidden(store, id, media))
     }
 }

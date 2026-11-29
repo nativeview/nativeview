@@ -4,7 +4,6 @@
 use nve_abi::table::effect;
 use nve_engine::InteractionTracker;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
-use nve_tables::container::ContainerEnv;
 use nve_tables::tables::{
     Direction as NveDirection, Layout as NveLayout, Overlay, Responsive, TextInput,
     Transform as TransformTable, Typography, is_display_contents,
@@ -14,7 +13,7 @@ use taffy::tree::ClearState;
 use crate::{InheritedText, ResolvedBoxEdges, ResolvedTextStyle, resolve_inherited_text};
 
 use super::contents::is_effective_display_contents_media;
-use super::responsive::committed_container_env;
+use super::container_scope::committed_container_env;
 use super::responsive_text::ResponsiveTextEnv;
 use super::transform_cb::{has_store_transform, subtree_has_out_of_flow};
 use super::{TaffyStoreLayout, UnroundedBox};
@@ -153,10 +152,8 @@ impl TaffyStoreLayout {
                     self.cached_env_hash[idx] = 0;
                     self.para_last_env_hash[idx] = 0;
                 }
-                if idx < self.container_env_by_node.len() {
-                    self.container_env_by_node[idx] = (0, ContainerEnv::NONE);
-                    self.resolved_container_env[idx] = (0, ContainerEnv::NONE);
-                }
+                self.container_records.clear_slot(idx);
+                self.resolved_container_env.clear_slot(idx);
                 self.resolved_text[idx] = ResolvedTextStyle::default();
                 self.hoisted.release(idx);
                 self.box_children.release(idx);
@@ -185,10 +182,8 @@ impl TaffyStoreLayout {
                 self.cached_env_hash[idx] = 0;
                 self.para_last_env_hash[idx] = 0;
             }
-            if idx < self.container_env_by_node.len() {
-                self.container_env_by_node[idx] = (0, ContainerEnv::NONE);
-                self.resolved_container_env[idx] = (0, ContainerEnv::NONE);
-            }
+            self.container_records.clear_slot(idx);
+            self.resolved_container_env.clear_slot(idx);
             self.hoisted.release(idx);
             self.box_children.release(idx);
             self.mark_dirty(store, id);
@@ -440,8 +435,8 @@ impl TaffyStoreLayout {
         self.responsive_tree_dirty = true;
         self.cached_env_hash.fill(0);
         self.para_last_env_hash.fill(0);
-        self.container_env_by_node.fill((0, ContainerEnv::NONE));
-        self.resolved_container_env.fill((0, ContainerEnv::NONE));
+        self.container_records.reset_all();
+        self.resolved_container_env.reset_all();
         self.pass_root = None;
         self.dry.invalidate();
         self.inherit_dirty = true;
@@ -536,7 +531,12 @@ impl TaffyStoreLayout {
             self.resolved_rtl[idx] = rtl;
             let contents =
                 is_effective_display_contents_media(store, id, media_for_contents.as_ref());
-            self.was_contents[idx] = contents;
+            // An `@media`-driven flip between `contents` and a box reshapes this node's parent's
+            // box children and its own layout: cached Taffy outputs of either shape are stale.
+            if self.was_contents[idx] != contents {
+                self.was_contents[idx] = contents;
+                self.mark_dirty(store, id);
+            }
             self.was_transformed[idx] = has_store_transform(store, id);
             self.resolved_text[idx] = text;
 

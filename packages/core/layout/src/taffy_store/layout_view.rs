@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 
 use nve_store::{NodeId, NodeStore};
-use nve_tables::container::ContainerEnv;
 use nve_tables::media::MediaEnv;
 use nve_tables::tables::Responsive;
 
@@ -24,8 +23,9 @@ use crate::{
 use super::UnroundedBox;
 use super::contents::BoxChildren;
 use super::node_lists::NodeLists;
-use super::responsive::{ContainerStack, RespMemo, RespMemoSlot};
-use super::responsive_text::ResponsiveTextEnv;
+use super::container_scope::{ActiveContainer, ContainerRecord, GenSlots};
+use super::responsive::{RespMemo, RespMemoSlot};
+use super::responsive_text::{MeasureParagraphs, ResponsiveTextEnv};
 use super::style_view::StyleView;
 
 pub(super) struct LayoutView<'s> {
@@ -35,7 +35,7 @@ pub(super) struct LayoutView<'s> {
     pub(super) dry_run: bool,
     pub(super) viewport: (f32, f32),
     pub(super) media_env: MediaEnv,
-    /// [`super::responsive::media_signature`] of `media_env` (`0` without responsive nodes).
+    /// [`super::responsive::MediaBreakpoints::signature`] of `media_env` (`0` without responsive nodes).
     pub(super) media_signature: u64,
     pub(super) responsive_node_count: u32,
     pub(super) container_node_count: u32,
@@ -46,11 +46,12 @@ pub(super) struct LayoutView<'s> {
     pub(super) paragraphs: &'s ParagraphStore,
     pub(super) caches: &'s mut [Cache],
     pub(super) cached_env_hash: &'s mut [u64],
-    pub(super) container_env_by_node: &'s mut [(u8, ContainerEnv)],
-    pub(super) container_padding_border: &'s mut [(f32, f32)],
-    pub(super) container_stack: ContainerStack,
+    pub(super) container_records: &'s mut GenSlots<ContainerRecord>,
+    /// The innermost container whose children are being laid out (saved/restored on the call
+    /// stack as containers are entered).
+    pub(super) active_container: ActiveContainer,
     pub(super) in_oof_layout: bool,
-    pub(super) measure_paragraphs: RefCell<&'s mut ParagraphStore>,
+    pub(super) measure_paragraphs: RefCell<&'s mut MeasureParagraphs>,
     /// Dense memo slot per node (`u32::MAX` = none) into `resp_memo`.
     pub(super) resp_memo_slot: &'s [RespMemoSlot],
     /// Per responsive node: `(env key, resolved overlay)` of this pass (Taffy reads a node's
@@ -312,22 +313,27 @@ impl<'s> LayoutView<'s> {
             // Compile the paragraph under the live env into scratch: the committed runs carry
             // the env of the last committed pass, which this (possibly speculative) pass may not.
             let mut scratch = self.measure_paragraphs.borrow_mut();
-            let parent = self.store.parent(id);
-            let lookup = |nid: NodeId| self.env_seen_by(nid);
-            scratch.recompile_paragraph(
-                self.store,
-                id,
-                parent
-                    .and_then(|p| self.resolved_text.get(p.index()).copied())
-                    .unwrap_or_default(),
-                parent.is_some_and(|p| self.resolved_rtl.get(p.index()).copied().unwrap_or(false)),
-                None,
-                Some(ResponsiveTextEnv {
-                    media: &self.media_env,
-                    container_env_of: &lookup,
-                }),
-            );
-            match scratch.paragraph_view(self.store, id) {
+            // The chain hash covers every enclosing container, so it keys ancestors' envs too.
+            if scratch.needs_compile(id, self.responsive_cache_key(id)) {
+                let parent = self.store.parent(id);
+                let lookup = |nid: NodeId| self.env_seen_by(nid);
+                scratch.store.recompile_paragraph(
+                    self.store,
+                    id,
+                    parent
+                        .and_then(|p| self.resolved_text.get(p.index()).copied())
+                        .unwrap_or_default(),
+                    parent.is_some_and(|p| {
+                        self.resolved_rtl.get(p.index()).copied().unwrap_or(false)
+                    }),
+                    None,
+                    Some(ResponsiveTextEnv {
+                        media: &self.media_env,
+                        container_env_of: &lookup,
+                    }),
+                );
+            }
+            match scratch.store.paragraph_view(self.store, id) {
                 Some(view) => self.measurer.measure_paragraph(&view, max_width),
                 None => self.measurer.measure_paragraph(&para_view, max_width),
             }
@@ -541,14 +547,7 @@ impl LayoutPartialTree for LayoutView<'_> {
             return compute_hidden_layout(self, n);
         }
         if self.in_oof_layout && self.container_node_count > 0 {
-            let id = self.id_of(n);
-            let (anc_id, anc_env) = self.find_dom_ancestor_container(id);
-            self.container_stack.push(anc_id, anc_env);
-            self.in_oof_layout = false;
-            let out = self.compute_child_layout_inner(n, inputs);
-            self.in_oof_layout = true;
-            self.container_stack.pop();
-            return out;
+            return self.compute_out_of_flow_child(n, inputs);
         }
         self.compute_child_layout_inner(n, inputs)
     }

@@ -172,7 +172,7 @@ impl ParagraphStore {
                     frame.is_interactive = true;
                 }
                 if let (Some(env), Some(cenv)) = (responsive, run_cenv) {
-                    visit_node_responsive_patches(store, nid, env.media, cenv, |pv| {
+                    visit_node_responsive_patches(store, nid, env.media, cenv, |_, pv| {
                         apply_patch_to_resolved_text_style(pv, &mut frame.style);
                         if let Some(bg) = pv.get_prop(Visual::BACKGROUND) {
                             frame.background = bg;

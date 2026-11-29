@@ -27,6 +27,8 @@ pub struct YogaLayoutEngine {
     pub(crate) computed_rects: HashMap<NodeId, LayoutRect>,
     pub(crate) paragraphs: ParagraphStore,
     pub(crate) resolved_text: Vec<ResolvedTextStyle>,
+    /// Debug builds warn once that `@media` / `@container` rules are ignored by this engine.
+    pub(crate) warned_responsive: bool,
     pub(crate) resolved_rtl: Vec<bool>,
     pub(crate) text_measurer: Arc<dyn TextMeasurer>,
     pub(crate) measurer_panicked: Arc<AtomicBool>,
@@ -96,6 +98,7 @@ impl YogaLayoutEngine {
             computed_rects: HashMap::new(),
             paragraphs: ParagraphStore::new(),
             resolved_text: Vec::new(),
+            warned_responsive: false,
             resolved_rtl: Vec::new(),
             text_measurer,
             measurer_panicked: Arc::new(AtomicBool::new(false)),

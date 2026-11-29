@@ -519,73 +519,88 @@ const _: () = {
     assert!(Interaction::DESC.words() <= 8);
 };
 
-macro_rules! impl_write_patch_decls {
-    ($fn_name:ident, $doc:literal, $param:ty) => {
-        #[doc = $doc]
-        pub fn $fn_name(patch: $param, store: Option<&NodeStore>, out: &mut String) {
-            let ln = Layout::DESC.words();
-            let vn = Visual::DESC.words();
-            let tn = Typography::DESC.words();
-            let tfn = Transform::DESC.words();
-            let gin = GridItem::DESC.words();
-            let inn = Interaction::DESC.words();
-
-            let (mut lw, mut lm) = ([0u32; 32], [0u32; 32]);
-            lw[..ln].copy_from_slice(Layout::DESC.defaults);
-            let has_l = patch.apply_table_with_mask::<Layout>(&mut lw[..ln], &mut lm[..ln]);
-
-            let (mut vw, mut vm) = ([0u32; 16], [0u32; 16]);
-            vw[..vn].copy_from_slice(Visual::DESC.defaults);
-            let has_v = patch.apply_table_with_mask::<Visual>(&mut vw[..vn], &mut vm[..vn]);
-
-            let (mut tw, mut tm) = ([0u32; 16], [0u32; 16]);
-            tw[..tn].copy_from_slice(Typography::DESC.defaults);
-            let has_t = patch.apply_table_with_mask::<Typography>(&mut tw[..tn], &mut tm[..tn]);
-
-            let mut tfw = [0u32; 8];
-            tfw[..tfn].copy_from_slice(Transform::DESC.defaults);
-            let has_tf = patch.apply_table::<Transform>(&mut tfw[..tfn]);
-
-            let (mut giw, mut gim) = ([0u32; 8], [0u32; 8]);
-            giw[..gin].copy_from_slice(GridItem::DESC.defaults);
-            let has_gi = patch.apply_table_with_mask::<GridItem>(&mut giw[..gin], &mut gim[..gin]);
-
-            let (mut iw, mut im) = ([0u32; 8], [0u32; 8]);
-            iw[..inn].copy_from_slice(Interaction::DESC.defaults);
-            let has_i = patch.apply_table_with_mask::<Interaction>(&mut iw[..inn], &mut im[..inn]);
-
-            emit_row_patch_decls(
-                PatchedTables {
-                    lw: &lw[..ln],
-                    lm: &lm[..ln],
-                    has_l,
-                    vw: &vw[..vn],
-                    vm: &vm[..vn],
-                    has_v,
-                    tw: &tw[..tn],
-                    tm: &tm[..tn],
-                    has_t,
-                    tfw: &tfw[..tfn],
-                    has_tf,
-                    giw: &giw[..gin],
-                    gim: &gim[..gin],
-                    has_gi,
-                    iw: &iw[..inn],
-                    im: &im[..inn],
-                    has_i,
-                    bg_fill_id: patch.get_res_id(Visual::BACKGROUND_FILL),
-                    cols_id: patch.get_res_id(GridLayout::TEMPLATE_COLUMNS),
-                    rows_id: patch.get_res_id(GridLayout::TEMPLATE_ROWS),
-                },
-                store,
-                out,
-            );
-        }
-    };
+/// Emits compact CSS declarations for every patched field in a zero-copy [`RowPatchView`],
+/// resolving embedded child resources (`BackgroundFillRes`, `GridTracks`) from `store` when given.
+pub fn write_row_patch_view_decls(patch: RowPatchView<'_>, store: Option<&NodeStore>, out: &mut String) {
+    write_patch_decls(patch, store, false, out);
 }
 
-impl_write_patch_decls!(
-    write_row_patch_view_decls,
-    "Emits compact CSS declarations for every patched field in a zero-copy [`RowPatchView`], resolving embedded child resources (`BackgroundFillRes`, `GridTracks`) from `store` when given.",
-    RowPatchView<'_>
-);
+/// [`write_row_patch_view_decls`] for an `@container` rule on a node whose own `display` is
+/// `contents`: the `display` declaration is dropped, matching native layout, which never switches
+/// a node out of `contents` from a container query (box children precede container sizes).
+pub fn write_container_rule_decls(
+    patch: RowPatchView<'_>,
+    store: Option<&NodeStore>,
+    node_is_contents: bool,
+    out: &mut String,
+) {
+    write_patch_decls(patch, store, node_is_contents, out);
+}
+
+fn write_patch_decls(
+    patch: RowPatchView<'_>,
+    store: Option<&NodeStore>,
+    omit_display: bool,
+    out: &mut String,
+) {
+        let ln = Layout::DESC.words();
+        let vn = Visual::DESC.words();
+        let tn = Typography::DESC.words();
+        let tfn = Transform::DESC.words();
+        let gin = GridItem::DESC.words();
+        let inn = Interaction::DESC.words();
+
+        let (mut lw, mut lm) = ([0u32; 32], [0u32; 32]);
+        lw[..ln].copy_from_slice(Layout::DESC.defaults);
+        let has_l = patch.apply_table_with_mask::<Layout>(&mut lw[..ln], &mut lm[..ln]);
+        if omit_display {
+            lm[Layout::DISPLAY.word() as usize] &= !Layout::DISPLAY.mask();
+        }
+
+        let (mut vw, mut vm) = ([0u32; 16], [0u32; 16]);
+        vw[..vn].copy_from_slice(Visual::DESC.defaults);
+        let has_v = patch.apply_table_with_mask::<Visual>(&mut vw[..vn], &mut vm[..vn]);
+
+        let (mut tw, mut tm) = ([0u32; 16], [0u32; 16]);
+        tw[..tn].copy_from_slice(Typography::DESC.defaults);
+        let has_t = patch.apply_table_with_mask::<Typography>(&mut tw[..tn], &mut tm[..tn]);
+
+        let mut tfw = [0u32; 8];
+        tfw[..tfn].copy_from_slice(Transform::DESC.defaults);
+        let has_tf = patch.apply_table::<Transform>(&mut tfw[..tfn]);
+
+        let (mut giw, mut gim) = ([0u32; 8], [0u32; 8]);
+        giw[..gin].copy_from_slice(GridItem::DESC.defaults);
+        let has_gi = patch.apply_table_with_mask::<GridItem>(&mut giw[..gin], &mut gim[..gin]);
+
+        let (mut iw, mut im) = ([0u32; 8], [0u32; 8]);
+        iw[..inn].copy_from_slice(Interaction::DESC.defaults);
+        let has_i = patch.apply_table_with_mask::<Interaction>(&mut iw[..inn], &mut im[..inn]);
+
+        emit_row_patch_decls(
+            PatchedTables {
+                lw: &lw[..ln],
+                lm: &lm[..ln],
+                has_l,
+                vw: &vw[..vn],
+                vm: &vm[..vn],
+                has_v,
+                tw: &tw[..tn],
+                tm: &tm[..tn],
+                has_t,
+                tfw: &tfw[..tfn],
+                has_tf,
+                giw: &giw[..gin],
+                gim: &gim[..gin],
+                has_gi,
+                iw: &iw[..inn],
+                im: &im[..inn],
+                has_i,
+                bg_fill_id: patch.get_res_id(Visual::BACKGROUND_FILL),
+                cols_id: patch.get_res_id(GridLayout::TEMPLATE_COLUMNS),
+                rows_id: patch.get_res_id(GridLayout::TEMPLATE_ROWS),
+            },
+            store,
+            out,
+        );
+}

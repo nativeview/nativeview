@@ -4,7 +4,8 @@
 mod cq_harness;
 
 use cq_harness::{
-    Harness, VIEWPORT, build_card_grid, container, media_rules, querying_leaf, width_rules,
+    Harness, Leaves, VIEWPORT, build_card_grid, container, media_rules, querying_leaf,
+    width_rules,
 };
 use nve_engine::Viewport;
 use nve_store::{Length, NodeId, NveTable, RowPatch};
@@ -337,7 +338,7 @@ fn media_rule_can_establish_a_container() {
 #[test]
 fn counters_return_to_zero_after_unmount() {
     let mut h = Harness::default();
-    let grid = build_card_grid(&mut h, 4, 3);
+    let grid = build_card_grid(&mut h, 4, 3, true, Leaves::Flipping);
     assert_eq!(h.layout.container_node_count(), 4);
     assert_eq!(h.layout.responsive_node_count(), 12);
     assert_eq!(h.width(grid.leaves[0]), 120.0);
@@ -346,7 +347,6 @@ fn counters_return_to_zero_after_unmount() {
     });
     assert_eq!(h.layout.container_node_count(), 0);
     assert_eq!(h.layout.responsive_node_count(), 0);
-    assert!(h.layout.resolved_container_envs().is_none());
 }
 
 #[test]
@@ -376,7 +376,7 @@ fn rule_edits_and_container_type_toggles_relayout() {
 #[test]
 fn dry_run_measure_matches_committed_layout_and_leaves_it_untouched() {
     let mut h = Harness::default();
-    let grid = build_card_grid(&mut h, 2, 2);
+    let grid = build_card_grid(&mut h, 2, 2, true, Leaves::Flipping);
     let before = h.rect(grid.leaves[0]);
     let m = h.layout.measure_root(
         &h.store,

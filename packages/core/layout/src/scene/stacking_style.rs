@@ -1,20 +1,19 @@
 //! Style inputs and stacking-context classification shared by [`super::StackingPlan`] and
 //! backend `COMPOSITE` fast paths.
 
-use nve_engine::InteractionTracker;
 use nve_store::{NodeId, NodeStore};
-use nve_tables::interaction::visit_state_rules_in_cascade;
 use nve_tables::snapshots::transform_from_patch_view;
 use nve_tables::tables::{
-    Display, Interaction, Isolation, Layout as NveLayout, Overflow, Position, Scroll, StateRules,
-    StateRulesView, Transform as TransformTable, Visual, is_closed_overlay, is_hidden_text_input,
-    is_node_display_none, is_translucent_opacity,
+    Display, Isolation, Layout as NveLayout, Overflow, Position, Scroll,
+    Transform as TransformTable, Visual, is_closed_overlay, is_display_none_with,
+    is_hidden_text_input, is_translucent_opacity,
 };
 use nve_tables::transform::Transform2D;
 
 use crate::MAX_TREE_DEPTH;
 
 use super::stacking::StackingBucket;
+use super::style_cascade::StyleCascade;
 
 /// Effective style inputs consulted by [`super::StackingPlan::build`] (allowing backends to layer
 /// `StateRules` and live animation overrides such as `MotionDriver` opacity/transform).
@@ -32,32 +31,14 @@ pub trait StackingStyleSource {
     fn is_scrollable(&self, store: &NodeStore, id: NodeId) -> bool;
 }
 
-/// Direct `NodeStore` + [`InteractionTracker`] `StateRules` + optional animated transform source.
+/// The scene's [`StyleCascade`] (base -> `@media` -> `@container` -> state rules) + optional
+/// animated transform source.
 pub struct SceneStackingStyleSource<'a, F> {
-    pub interaction: &'a InteractionTracker,
+    pub cascade: StyleCascade<'a>,
     pub resolve_transform: F,
 }
 
 impl<F> SceneStackingStyleSource<'_, F> {
-    #[inline]
-    fn state_rules_if_active<'s>(
-        &self,
-        store: &'s NodeStore,
-        id: NodeId,
-    ) -> Option<(StateRulesView<'s>, nve_tables::interaction::InteractionState)> {
-        let state = self.interaction.state(id);
-        if state.is_empty() {
-            return None;
-        }
-        let inter = store.try_row::<Interaction>(id)?;
-        let rid = inter.state_rules();
-        if rid.is_none() {
-            return None;
-        }
-        let rules = store.resource::<StateRules>(rid)?;
-        Some((rules, state))
-    }
-
     #[inline]
     fn raw_transform(store: &NodeStore, id: NodeId) -> Option<Transform2D> {
         let t = store.try_row::<TransformTable>(id)?;
@@ -72,6 +53,22 @@ impl<F> SceneStackingStyleSource<'_, F> {
         };
         (!tf.is_identity()).then_some(tf)
     }
+
+    #[inline]
+    fn overflow_axes(&self, store: &NodeStore, id: NodeId) -> (Option<Overflow>, Option<Overflow>) {
+        let v = store.try_row::<Visual>(id);
+        let mut ox = v.map(|v| v.overflow_x());
+        let mut oy = v.map(|v| v.overflow_y());
+        self.cascade.visit(store, id, |_, pv| {
+            if let Some(x) = pv.get_prop(Visual::OVERFLOW_X) {
+                ox = Some(x);
+            }
+            if let Some(y) = pv.get_prop(Visual::OVERFLOW_Y) {
+                oy = Some(y);
+            }
+        });
+        (ox, oy)
+    }
 }
 
 impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>> StackingStyleSource
@@ -79,21 +76,7 @@ impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>> StackingStyleSou
 {
     #[inline]
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
-        if !store.is_live(id) || is_hidden_text_input(store, id) || is_closed_overlay(store, id) {
-            return true;
-        }
-        if let Some((rules, state)) = self.state_rules_if_active(store, id) {
-            let mut patched: Option<Display> = None;
-            visit_state_rules_in_cascade(rules, state, |pv| {
-                if let Some(d) = pv.get_prop(NveLayout::DISPLAY) {
-                    patched = Some(d);
-                }
-            });
-            if let Some(d) = patched {
-                return d == Display::None;
-            }
-        }
-        is_node_display_none(store, id)
+        !store.is_live(id) || is_display_none_with(store, id, self.display_of(store, id))
     }
 
     #[inline]
@@ -106,105 +89,62 @@ impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>> StackingStyleSou
 
     #[inline]
     fn display_of(&self, store: &NodeStore, id: NodeId) -> Display {
-        if let Some((rules, state)) = self.state_rules_if_active(store, id) {
-            let mut patched: Option<Display> = None;
-            visit_state_rules_in_cascade(rules, state, |pv| {
-                if let Some(d) = pv.get_prop(NveLayout::DISPLAY) {
-                    patched = Some(d);
-                }
-            });
-            if let Some(d) = patched {
-                return d;
-            }
-        }
-        store
-            .try_row::<NveLayout>(id)
-            .map_or(Display::Flex, |l| l.display())
+        self.cascade.display(store, id)
     }
 
     #[inline]
     fn position_of(&self, store: &NodeStore, id: NodeId) -> Position {
-        if let Some((rules, state)) = self.state_rules_if_active(store, id) {
-            let mut patched: Option<Position> = None;
-            visit_state_rules_in_cascade(rules, state, |pv| {
-                if let Some(p) = pv.get_prop(NveLayout::POSITION) {
-                    patched = Some(p);
-                }
-            });
-            if let Some(p) = patched {
-                return p;
-            }
-        }
-        store
-            .try_row::<NveLayout>(id)
-            .map_or(Position::Static, |l| l.position())
+        self.cascade
+            .patched(store, id, NveLayout::POSITION)
+            .unwrap_or_else(|| {
+                store
+                    .try_row::<NveLayout>(id)
+                    .map_or(Position::Static, |l| l.position())
+            })
     }
 
     #[inline]
     fn z_index_of(&self, store: &NodeStore, id: NodeId) -> Option<i32> {
-        let mut z = store.try_row::<Visual>(id).and_then(|v| v.z_index());
-        if let Some((rules, state)) = self.state_rules_if_active(store, id) {
-            visit_state_rules_in_cascade(rules, state, |pv| {
-                if let Some(pz) = pv.get_prop(Visual::Z_INDEX) {
-                    z = pz;
-                }
-            });
-        }
-        z
+        self.cascade
+            .patched(store, id, Visual::Z_INDEX)
+            .unwrap_or_else(|| store.try_row::<Visual>(id).and_then(|v| v.z_index()))
     }
 
     #[inline]
     fn opacity_of(&self, store: &NodeStore, id: NodeId) -> f32 {
-        let mut op = store.try_row::<Visual>(id).map_or(1.0, |v| v.opacity());
-        if let Some((rules, state)) = self.state_rules_if_active(store, id) {
-            visit_state_rules_in_cascade(rules, state, |pv| {
-                if let Some(p) = pv.get_prop(Visual::OPACITY) {
-                    op = p;
-                }
-            });
-        }
-        op
+        self.cascade
+            .patched(store, id, Visual::OPACITY)
+            .unwrap_or_else(|| store.try_row::<Visual>(id).map_or(1.0, |v| v.opacity()))
     }
 
     #[inline]
     fn isolation_of(&self, store: &NodeStore, id: NodeId) -> Isolation {
-        let mut iso = store
-            .try_row::<Visual>(id)
-            .map_or(Isolation::Auto, |v| v.isolation());
-        if let Some((rules, state)) = self.state_rules_if_active(store, id) {
-            visit_state_rules_in_cascade(rules, state, |pv| {
-                if let Some(p) = pv.get_prop(Visual::ISOLATION) {
-                    iso = p;
-                }
-            });
-        }
-        iso
+        self.cascade
+            .patched(store, id, Visual::ISOLATION)
+            .unwrap_or_else(|| {
+                store
+                    .try_row::<Visual>(id)
+                    .map_or(Isolation::Auto, |v| v.isolation())
+            })
     }
 
     #[inline]
     fn has_transform(&self, store: &NodeStore, id: NodeId) -> bool {
         let mut base = Self::raw_transform(store, id);
-        if let Some((rules, state)) = self.state_rules_if_active(store, id) {
-            visit_state_rules_in_cascade(rules, state, |pv| {
-                if let Some(tf) = transform_from_patch_view(pv) {
-                    base = (!tf.is_identity()).then_some(tf);
-                }
-            });
-        }
+        self.cascade.visit(store, id, |_, pv| {
+            if let Some(tf) = transform_from_patch_view(pv) {
+                base = (!tf.is_identity()).then_some(tf);
+            }
+        });
         (self.resolve_transform)(id, base).is_some_and(|t| !t.is_identity())
     }
 
     #[inline]
     fn visibility_hidden(&self, store: &NodeStore, id: NodeId, inherited_hidden: bool) -> bool {
-        let mut vis = store.try_row::<Visual>(id).map(|v| v.visibility());
-        if let Some((rules, state)) = self.state_rules_if_active(store, id) {
-            visit_state_rules_in_cascade(rules, state, |pv| {
-                if let Some(v) = pv.get_prop(Visual::VISIBILITY) {
-                    vis = Some(v);
-                }
-            });
-        }
-        vis.map_or(inherited_hidden, |v| v.resolve(inherited_hidden))
+        self.cascade
+            .patched(store, id, Visual::VISIBILITY)
+            .or_else(|| store.try_row::<Visual>(id).map(|v| v.visibility()))
+            .map_or(inherited_hidden, |v| v.resolve(inherited_hidden))
     }
 
     #[inline]
@@ -212,24 +152,8 @@ impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>> StackingStyleSou
         if store.has::<Scroll>(id) {
             return true;
         }
-        let mut ox = store.try_row::<Visual>(id).map(|v| v.overflow_x());
-        let mut oy = store.try_row::<Visual>(id).map(|v| v.overflow_y());
-        if let Some((rules, state)) = self.state_rules_if_active(store, id) {
-            visit_state_rules_in_cascade(rules, state, |pv| {
-                if let Some(x) = pv.get_prop(Visual::OVERFLOW_X) {
-                    ox = Some(x);
-                }
-                if let Some(y) = pv.get_prop(Visual::OVERFLOW_Y) {
-                    oy = Some(y);
-                }
-            });
-        }
-        if ox.is_none() && oy.is_none() {
-            return false;
-        }
-        let clips = |o: Overflow| {
-            matches!(o, Overflow::Hidden | Overflow::Scroll | Overflow::Auto)
-        };
+        let (ox, oy) = self.overflow_axes(store, id);
+        let clips = |o: Overflow| matches!(o, Overflow::Hidden | Overflow::Scroll | Overflow::Auto);
         ox.is_some_and(clips) || oy.is_some_and(clips)
     }
 
@@ -238,18 +162,7 @@ impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>> StackingStyleSou
         if store.has::<Scroll>(id) {
             return true;
         }
-        let mut ox = store.try_row::<Visual>(id).map(|v| v.overflow_x());
-        let mut oy = store.try_row::<Visual>(id).map(|v| v.overflow_y());
-        if let Some((rules, state)) = self.state_rules_if_active(store, id) {
-            visit_state_rules_in_cascade(rules, state, |pv| {
-                if let Some(x) = pv.get_prop(Visual::OVERFLOW_X) {
-                    ox = Some(x);
-                }
-                if let Some(y) = pv.get_prop(Visual::OVERFLOW_Y) {
-                    oy = Some(y);
-                }
-            });
-        }
+        let (ox, oy) = self.overflow_axes(store, id);
         let scrollable = |o: Overflow| matches!(o, Overflow::Scroll | Overflow::Auto);
         ox.is_some_and(scrollable) || oy.is_some_and(scrollable)
     }

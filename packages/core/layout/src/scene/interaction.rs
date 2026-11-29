@@ -5,19 +5,18 @@
 use nve_engine::InteractionTracker;
 use nve_store::{NodeId, NodeStore, RowPatchView};
 use nve_tables::interaction::{
-    CursorKind, FocusModality, InteractionState, resolve_cursor_from_view,
-    resolve_layout_and_style_from_view, resolve_style_from_view, visit_state_rules_in_cascade,
+    CursorKind, FocusModality, InteractionState,
 };
 use nve_tables::snapshots::{
     LayoutSnapshot, VisualSnapshot, apply_patch_view_to_layout, apply_patch_view_to_visual,
 };
 use nve_tables::tables::{
-    DragDrop, InputKind, Interaction, Link, PointerCaptureMode, StateRules, StateRulesView,
-    TextInput, is_node_display_none, paint_of_box,
+    DragDrop, InputKind, Interaction, Link, PointerCaptureMode, TextInput, is_node_display_none, paint_of_box,
 };
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
+use super::style_cascade::StyleCascade;
 use super::{LaidOutScene, layout_snapshot_of, visual_snapshot_of};
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
@@ -159,15 +158,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.hit_test_where(store, x, y, |id| Self::is_draggable_target(store, id))
     }
 
-    fn state_rules_of<'a>(&self, store: &'a NodeStore, id: NodeId) -> StateRulesView<'a> {
-        store
-            .try_row::<Interaction>(id)
-            .map(|i| i.state_rules())
-            .filter(|res| !res.is_none())
-            .and_then(|res| store.resource::<StateRules>(res))
-            .unwrap_or(StateRulesView::EMPTY)
-    }
-
     /// Visits every [`RowPatchView`] overriding `id`'s base style in cascade order: matching
     /// `@media`, then `@container` rules (committed layout env), then state rules matching its
     /// current [`InteractionState`] (zero allocations up to 16 rules).
@@ -177,39 +167,39 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         id: NodeId,
         mut f: impl FnMut(RowPatchView<'a>),
     ) {
-        self.layout.visit_responsive_patches(store, id, &mut f);
-        visit_state_rules_in_cascade(self.state_rules_of(store, id), self.interaction.state(id), f);
+        self.style_cascade().visit(store, id, |_, pv| f(pv));
+    }
+
+    /// The scene's single `base -> @media -> @container -> state` style cascade.
+    #[inline]
+    pub fn style_cascade(&self) -> StyleCascade<'_> {
+        StyleCascade {
+            responsive: &self.layout,
+            interaction: Some(&self.interaction),
+        }
     }
 
     /// Resolves the effective [`VisualSnapshot`] for `id` with responsive and pseudo-state rules
     /// applied.
     pub fn effective_visual(&self, store: &NodeStore, id: NodeId) -> VisualSnapshot {
-        let mut base = visual_snapshot_of(store, id);
-        self.layout
-            .visit_responsive_patches(store, id, &mut |pv| apply_patch_view_to_visual(pv, &mut base));
-        let rules = self.state_rules_of(store, id);
-        paint_of_box(
-            store,
-            id,
-            resolve_style_from_view(&base, rules, self.interaction.state(id)),
-        )
+        let mut visual = visual_snapshot_of(store, id);
+        self.visit_effective_patches(store, id, |pv| apply_patch_view_to_visual(pv, &mut visual));
+        paint_of_box(store, id, visual)
     }
 
-    /// Resolves both [`LayoutSnapshot`] and [`VisualSnapshot`] for `id` with active state rules.
+    /// Resolves both [`LayoutSnapshot`] and [`VisualSnapshot`] for `id` with responsive and
+    /// pseudo-state rules applied.
     pub fn effective_layout_and_visual(
         &self,
         store: &NodeStore,
         id: NodeId,
     ) -> (LayoutSnapshot, VisualSnapshot) {
-        let mut base_l = layout_snapshot_of(store, id);
-        let mut base_v = visual_snapshot_of(store, id);
-        self.layout.visit_responsive_patches(store, id, &mut |pv| {
-            apply_patch_view_to_layout(pv, &mut base_l);
-            apply_patch_view_to_visual(pv, &mut base_v);
+        let mut layout = layout_snapshot_of(store, id);
+        let mut visual = visual_snapshot_of(store, id);
+        self.visit_effective_patches(store, id, |pv| {
+            apply_patch_view_to_layout(pv, &mut layout);
+            apply_patch_view_to_visual(pv, &mut visual);
         });
-        let rules = self.state_rules_of(store, id);
-        let (layout, visual) =
-            resolve_layout_and_style_from_view(&base_l, &base_v, rules, self.interaction.state(id));
         (layout, paint_of_box(store, id, visual))
     }
 
@@ -228,8 +218,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         } else {
             base_cursor
         };
-        let rules = self.state_rules_of(store, id);
-        resolve_cursor_from_view(base, rules, self.interaction.state(id))
+        self.style_cascade()
+            .patched(store, id, Interaction::CURSOR)
+            .unwrap_or(base)
     }
 
     /// Resolves the effective [`CursorKind`] for `id` in a single `O(depth)` leaf-to-root walk,

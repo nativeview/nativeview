@@ -50,7 +50,7 @@ impl<'a, L: StoreLayoutEngine> SkiaStackingStyleSource<'a, L> {
     > {
         let hooks = self.frame_hooks;
         SceneStackingStyleSource {
-            interaction: self.layout_tree.interaction_tracker(),
+            cascade: self.layout_tree.scene().style_cascade(),
             resolve_transform: move |id, base| hooks.resolve_transform(id, base),
         }
     }

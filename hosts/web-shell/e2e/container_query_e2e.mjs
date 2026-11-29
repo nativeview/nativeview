@@ -25,7 +25,7 @@ export async function runContainerQuerySuite({ cdp, evalJs, waitForCondition, ca
       pane.scrollIntoView({ block: 'center' });
       const layered = [...document.adoptedStyleSheets, ...document.styleSheets]
         .flatMap((s) => { try { return [...s.cssRules]; } catch { return []; } })
-        .some((r) => r.cssText.startsWith('@layer nve-cq') && r.cssText.includes('@container'));
+        .some((r) => r.cssText.startsWith('@layer nve-cq') && r.cssText.includes('@container (') && r.cssText.includes(' width'));
       const read = () => ({
         containerType: getComputedStyle(pane).containerType,
         rowDir: getComputedStyle(row).flexDirection,
@@ -43,11 +43,16 @@ export async function runContainerQuerySuite({ cdp, evalJs, waitForCondition, ca
       const prevFlex = pane.style.flex;
       pane.style.flex = '0 0 auto';
       mo.observe(pane, { subtree: true, childList: true, characterData: true, attributes: true });
-      const samples = {};
-      for (const w of [400, 260, 400]) {
+      // Pane padding is 12px per side, so the queried content width is (w - 24)px. The last four
+      // widths pin the half-open range syntax at fractional edges in real Blink: ScaledRow stacks
+      // for (width < 300px), the card accents for (320px <= width). Blink compares lower bounds
+      // with 1/64px LayoutUnit slack (docs/UPSTREAM.md), so the lower edge probes 319.9px.
+      const widths = [400, 260, 400, 323.99, 324, 343.9, 344];
+      const samples = [];
+      for (const w of widths) {
         pane.style.setProperty('width', w + 'px');
         await frame();
-        samples[w + '_' + Object.keys(samples).length] = read();
+        samples.push({ w, ...read() });
       }
       mo.disconnect();
       pane.style.width = prevWidth;
@@ -56,7 +61,7 @@ export async function runContainerQuerySuite({ cdp, evalJs, waitForCondition, ca
     })()`
   );
   if (!result.ok) throw new Error(`@container E2E setup failed: ${JSON.stringify(result)}`);
-  const s = Object.values(result.samples);
+  const s = result.samples;
   const fail = (msg) => {
     throw new Error(`@container E2E: ${msg}: ${JSON.stringify(result)}`);
   };
@@ -66,6 +71,12 @@ export async function runContainerQuerySuite({ cdp, evalJs, waitForCondition, ca
   if (s[1].rowDir !== "column") fail("ScaledRow must stack in a 260px container");
   if (s[0].badgeBorder !== 2 || s[2].badgeBorder !== 2) fail("wide container must accent the card (2px)");
   if (s[1].badgeBorder !== 1) fail("narrow container must restore the 1px card border");
+  if (s[3].rowDir !== "column" || s[4].rowDir !== "row") {
+    fail("(width < 300px) must stack at 299.99px and not at 300px");
+  }
+  if (s[5].badgeBorder !== 1 || s[6].badgeBorder !== 2) {
+    fail("(320px <= width) must not match at 319.9px and match at 320px");
+  }
   if (result.appMutations > 0) fail("container reflow must not mutate the DOM (zero JS re-render)");
   console.log(
     `    ✓ @container reflow: row ${s[0].rowDir}->${s[1].rowDir}->${s[2].rowDir}, ` +

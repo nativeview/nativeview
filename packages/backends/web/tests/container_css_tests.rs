@@ -8,66 +8,101 @@ use nve_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, RowPatch};
 use nve_tables::StylePatchExt;
 use nve_tables::container::{ContainerEnv, ContainerQuery, ContainerRule, ContainerRules};
 use nve_tables::media::{MediaQuery, ResponsiveRule};
-use nve_tables::tables::{ContainerType, Layout, Responsive, ResponsiveRules};
+use nve_tables::tables::{ContainerType, Display, Layout, Responsive, ResponsiveRules};
 
-/// Evaluates one emitted `(min|max-width|height:<v>px)` clause the way a browser does.
-fn eval_clause(clause: &str, env: &ContainerEnv) -> bool {
+/// Evaluates one emitted range clause (`(Apx <= f)`, `(f < Bpx)`, `(Apx <= f < Bpx)`) against
+/// `value` the way a browser does.
+fn eval_clause(clause: &str, value: f32) -> bool {
     let inner = clause.trim_start_matches('(').trim_end_matches(')');
-    let (feature, value) = inner.split_once(':').expect("feature:value");
-    let v: f32 = value.trim_end_matches("px").parse().expect("px value");
-    let axis = if feature.ends_with("width") { env.width_pt } else { env.height_pt };
-    let Some(size) = axis else { return false };
-    if feature.starts_with("min-") { size >= v } else { size <= v }
+    let px = |t: &str| t.trim().trim_end_matches("px").parse::<f32>().expect("px");
+    let (lower, rest) = match inner.split_once(" <= ") {
+        Some((l, r)) => (Some(px(l)), r),
+        None => (None, inner),
+    };
+    let upper = rest.split_once(" < ").map(|(_, u)| px(u));
+    lower.is_none_or(|l| value >= l) && upper.is_none_or(|u| value < u)
 }
 
+/// CSS Conditional 5 §5.4: a query touching height resolves against the nearest `size`
+/// container; width-only queries against the nearest container.
 fn eval_condition(condition: &str, env: &ContainerEnv) -> bool {
-    condition.split(" and ").all(|c| eval_clause(c, env))
+    let clauses: Vec<&str> = condition.split(" and ").collect();
+    let (w, h) = if clauses.iter().any(|c| c.contains("height")) {
+        match env.size_pt {
+            Some((w, h)) => (Some(w), Some(h)),
+            None => return false,
+        }
+    } else {
+        (env.inline_pt, None)
+    };
+    clauses.iter().all(|c| {
+        let v = if c.contains("height") { h } else { w };
+        v.is_some_and(|v| eval_clause(c, v))
+    })
 }
 
 #[test]
-fn container_conditions_are_half_open_and_match_native_evaluation() {
+fn container_conditions_use_range_syntax_and_match_native_evaluation() {
     let mut out = String::new();
     assert!(write_container_css_condition(&ContainerQuery::max_width(479), &mut out));
-    assert_eq!(out, "(max-width:479.98px)");
+    assert_eq!(out, "(width < 480px)");
     out.clear();
     assert!(write_container_css_condition(
         &ContainerQuery::width_range(320, 639).and_min_height(200),
         &mut out
     ));
-    assert_eq!(out, "(min-width:320px) and (max-width:639.98px) and (min-height:200px)");
+    assert_eq!(out, "(320px <= width < 640px) and (200px <= height)");
     out.clear();
     assert!(!write_container_css_condition(&ContainerQuery::EMPTY, &mut out));
     assert!(!write_container_css_condition(&ContainerQuery::width_range(9, 3), &mut out));
     assert!(out.is_empty());
 
-    // Deterministic LCG fuzz over quarter-pixel sizes: CSS and native agree for every query.
+    // Deterministic LCG fuzz over continuous sizes and every bound's `edge ± ε`, all four bounds,
+    // and nested `inline-size`-in-`size` envs: CSS and native agree everywhere.
     let mut seed = 0x2545_F491_4F6C_DD1Du64;
     let mut next = |m: u32| {
         seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         ((seed >> 33) as u32) % m
     };
+    let mut checked = 0usize;
     for _ in 0..4_000 {
         let mut q = ContainerQuery::EMPTY;
-        if next(2) == 0 {
-            q = q.and_min_width(next(800) as u16);
-        }
-        if next(2) == 0 {
-            q = q.and_max_width(next(800) as u16 + 400);
-        }
-        if next(3) == 0 {
-            q = q.and_min_height(next(400) as u16);
+        let mut edges = Vec::new();
+        for (bit, set) in [
+            (0, ContainerQuery::and_min_width as fn(ContainerQuery, u16) -> ContainerQuery),
+            (1, ContainerQuery::and_max_width),
+            (2, ContainerQuery::and_min_height),
+            (3, ContainerQuery::and_max_height),
+        ] {
+            if next(2) == 0 {
+                let px = next(800) as u16 + if bit % 2 == 1 { 300 } else { 0 };
+                q = set(q, px);
+                edges.push(f32::from(px) + if bit % 2 == 1 { 1.0 } else { 0.0 });
+            }
         }
         if !q.is_valid() {
             continue;
         }
         let mut cond = String::new();
         assert!(write_container_css_condition(&q, &mut cond));
-        let w = next(4_800) as f32 * 0.25;
-        let h = next(2_400) as f32 * 0.25;
-        for env in [ContainerEnv::inline_size(w), ContainerEnv::size(w, h)] {
-            assert_eq!(eval_condition(&cond, &env), q.matches(&env), "{cond} at {env:?}");
+        let mut sizes = vec![next(1_200_000) as f32 / 1000.0];
+        for e in &edges {
+            sizes.extend([*e, e - 0.001, e - 0.5, e + 0.001, e.next_down(), e.next_up()]);
+        }
+        for &w in &sizes {
+            for &hgt in &sizes {
+                for env in [
+                    ContainerEnv::inline_size(w),
+                    ContainerEnv::size(w, hgt),
+                    ContainerEnv::size(w, hgt).nested(ContainerType::InlineSize, hgt, 0.0),
+                ] {
+                    assert_eq!(eval_condition(&cond, &env), q.matches(&env), "{cond} at {env:?}");
+                    checked += 1;
+                }
+            }
         }
     }
+    assert!(checked > 50_000, "fuzz must exercise many edges: {checked}");
 }
 
 #[test]
@@ -105,7 +140,7 @@ fn container_type_and_container_rules_emit_layered_css() {
     assert!(css.contains("container-type:inline-size;"), "{css}");
     let media = css.find("@layer nve-m{@media (min-width:900px)").expect("media layer");
     let container = css
-        .find("@layer nve-cq{@container (min-width:480px){.nve-cq-")
+        .find("@layer nve-cq{@container (480px <= width){.nve-cq-")
         .expect("container layer");
     assert!(media < container, "{css}");
     assert!(ssr.html.contains("nve-cq-"), "querying node carries its rule class: {}", ssr.html);
@@ -118,4 +153,27 @@ fn row_patch_container_type_emits_declaration() {
     let mut decls = String::new();
     write_row_patch_view_decls(nve_store::RowPatchView::from_validated_words(&words), None, &mut decls);
     assert_eq!(decls, "container-type:size;");
+}
+
+#[test]
+fn container_rules_never_set_display_on_contents_nodes() {
+    // Same static rule as native layout: `display` declarations of `@container` rules are dropped
+    // on nodes that are (or via `@media` may become) `display: contents`; other declarations stay.
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let (contents, boxed) = (tx.create(), tx.create());
+    tx.set_children(NodeId::ROOT, &[contents, boxed]);
+    tx.edit::<Layout>(contents).display(Display::Contents);
+    for id in [contents, boxed] {
+        tx.edit::<Responsive>(id).container_rules(Some(ContainerRules::new(vec![
+            ContainerRule::new(
+                ContainerQuery::min_width(10),
+                RowPatch::new().display(Display::Grid).opacity(0.5),
+            ),
+        ])));
+    }
+    tx.commit_into(&mut ChangeSet::default());
+    let css = WebBackend::new().render_ssr(&store).style_css;
+    assert!(css.contains("{display:grid;opacity:0.5;}"), "{css}");
+    assert!(css.contains("{opacity:0.5;}"), "contents node keeps non-display decls: {css}");
 }

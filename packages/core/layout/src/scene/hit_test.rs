@@ -7,11 +7,10 @@
 use nve_abi::NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS;
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore};
-use nve_tables::interaction::visit_state_rules_in_cascade;
 use nve_tables::layout_ext::compute_sticky_offset;
 use nve_tables::snapshots::transform_from_patch_view;
 use nve_tables::tables::{
-    Interaction, Layout as NveLayout, Link, Overflow, PointerEvents, Position, Scroll, StateRules,
+    Interaction, Layout as NveLayout, Link, Overflow, PointerEvents, Position, Scroll,
     TextInput, Transform as TransformTable, Visual, generates_box,
 };
 use nve_tables::transform::Transform2D;
@@ -119,23 +118,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return None;
         }
         let mut base = Self::transform_of_box(store, id);
-        self.layout.visit_responsive_patches(store, id, &mut |pv| {
+        self.visit_effective_patches(store, id, |pv| {
             if let Some(tf) = transform_from_patch_view(pv) {
                 base = (!tf.is_identity()).then_some(tf);
             }
         });
-        let state = self.interaction.state(id);
-        if !state.is_empty()
-            && let Some(inter) = store.try_row::<Interaction>(id)
-            && !inter.state_rules().is_none()
-            && let Some(rules) = store.resource::<StateRules>(inter.state_rules())
-        {
-            visit_state_rules_in_cascade(rules, state, |pv| {
-                if let Some(tf) = transform_from_patch_view(pv) {
-                    base = (!tf.is_identity()).then_some(tf);
-                }
-            });
-        }
         base
     }
 
@@ -205,6 +192,18 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// Hit-tests `(x, y)` in reverse CSS 2.1 Appendix E paint order for the deepest node
     /// `accepts` admits (O(1) cached `StackingPlan`, 0 steady-state heap allocations).
+    /// The cache key of the stacking plan for `store`'s current commit, interaction state,
+    /// overlays, and layout pass.
+    pub(crate) fn stacking_cache_key(&self, store: &NodeStore) -> super::StackingCacheKey {
+        super::StackingCacheKey {
+            store: store.instance_id(),
+            commit_epoch: store.commit_epoch(),
+            interaction_epoch: self.interaction_epoch,
+            overlay_gen: self.overlays.generation(),
+            layout_epoch: self.layout_epoch,
+        }
+    }
+
     pub fn hit_test_where(
         &self,
         store: &NodeStore,
@@ -212,19 +211,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         y: f32,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
-        let key = (
-            store.instance_id(),
-            store.commit_epoch(),
-            self.interaction_epoch,
-            self.overlays.generation(),
-        );
+        let key = self.stacking_cache_key(store);
         let mut plan = self.stacking_cache.take();
         if self.stacking_cache_has_tf_override.get()
             || self.stacking_cache_key.get() != key
             || plan.is_empty()
         {
             let style = SceneStackingStyleSource {
-                interaction: &self.interaction,
+                cascade: self.style_cascade(),
                 resolve_transform: |_, base| base,
             };
             plan.build(store, self.overlays.open_overlays(), &style);
@@ -298,14 +292,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
-        let key = (
-            store.instance_id(),
-            store.commit_epoch(),
-            self.interaction_epoch,
-            self.overlays.generation(),
-        );
+        let key = self.stacking_cache_key(store);
         let style = SceneStackingStyleSource {
-            interaction: &self.interaction,
+            cascade: self.style_cascade(),
             resolve_transform: &resolve_transform,
         };
         let mut plan = self.stacking_cache.take();

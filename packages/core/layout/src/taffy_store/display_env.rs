@@ -6,7 +6,7 @@ macro_rules! with_display_env {
     ($layout:expr, $interaction:expr, |$env:ident| $body:expr) => {{
         let cenvs = &$layout.resolved_container_env;
         let lookup = |n: nve_store::NodeId| {
-            crate::taffy_store::responsive::committed_container_env(cenvs, n)
+            crate::taffy_store::container_scope::committed_container_env(cenvs, n)
         };
         let $env = crate::DisplayEnv {
             media: ($layout.responsive_node_count > 0).then_some(&$layout.media_env),

@@ -172,7 +172,7 @@ pub(crate) fn responsive_inherited_text(
     for &n in chain[..len].iter().rev() {
         style = resolve_inherited_text(store, n, style);
         if store.has::<Responsive>(n) {
-            visit_node_responsive_patches(store, n, env.media, (env.container_env_of)(n), |pv| {
+            visit_node_responsive_patches(store, n, env.media, (env.container_env_of)(n), |_, pv| {
                 apply_patch_to_resolved_text_style(pv, &mut style);
             });
         }
@@ -198,4 +198,36 @@ pub(super) fn paragraph_env_hash(
         cur = store.parent(n).filter(|&p| p != n);
     }
     super::responsive::env_hash(media_signature, chain)
+}
+
+/// Responsive paragraphs compiled under a live layout env (the committed store holds the runs
+/// of the last committed env), each compiled once per env and pass: Taffy measures a paragraph
+/// several times per pass under the same env.
+#[derive(Debug, Default)]
+pub(super) struct MeasureParagraphs {
+    pub(super) store: crate::ParagraphStore,
+    /// Per paragraph root: the env key its scratch runs were compiled under this pass.
+    compiled: super::container_scope::GenSlots<u64>,
+}
+
+impl MeasureParagraphs {
+    /// Forgets which envs paragraphs were compiled under (base rows may change between passes).
+    pub(super) fn begin_pass(&mut self, cap: usize) {
+        self.compiled.ensure_len(cap);
+        self.compiled.reset_all();
+    }
+
+    /// Whether `pid` still needs compiling under `env_key`; records it as compiled.
+    pub(super) fn needs_compile(&mut self, pid: NodeId, env_key: u64) -> bool {
+        if self.compiled.get(pid) == Some(env_key) {
+            return false;
+        }
+        self.compiled.set(pid, env_key);
+        true
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.store.reset();
+        self.compiled.release();
+    }
 }

@@ -7,7 +7,6 @@
 use std::cell::RefCell;
 
 use nve_store::{NodeId, NodeStore};
-use nve_tables::container::ContainerEnv;
 use nve_tables::media::MediaEnv;
 use nve_tables::tables::{Direction as NveDirection, Layout as NveLayout, Responsive};
 use taffy::tree::Cache;
@@ -19,8 +18,11 @@ use crate::{
 
 use super::contents::{BoxChildren, is_effective_display_contents_media};
 use super::layout_view::LayoutView;
-use super::responsive::{ContainerStack, media_signature, node_may_be_container};
-use super::responsive_text::{node_has_own_responsive_typo, paragraph_has_inline_responsive_typo};
+use super::container_scope::{ActiveContainer, ContainerRecord, GenSlots};
+use super::responsive::{MediaBreakpoints, node_may_be_container};
+use super::responsive_text::{
+    MeasureParagraphs, node_has_own_responsive_typo, paragraph_has_inline_responsive_typo,
+};
 
 const DRY_ROOT_CACHE_SLOTS: usize = 16;
 
@@ -93,14 +95,14 @@ pub(super) struct DryRunScratch {
     top_layer: TopLayerIndex,
     inherit_stack: Vec<(NodeId, bool, ResolvedTextStyle)>,
     cached_env_hash: Vec<u64>,
-    container_env_by_node: Vec<(u8, ContainerEnv)>,
-    container_padding_border: Vec<(f32, f32)>,
+    container_records: GenSlots<ContainerRecord>,
+    media_breakpoints: MediaBreakpoints,
     subtree_has_responsive: Vec<bool>,
     has_responsive_typo: Vec<bool>,
     resp_order: Vec<NodeId>,
     responsive_node_count: u32,
     container_node_count: u32,
-    measure_paragraphs: ParagraphStore,
+    measure_paragraphs: MeasureParagraphs,
 }
 
 impl DryRunScratch {
@@ -122,8 +124,7 @@ impl DryRunScratch {
         self.top_layer.clear();
         self.inherit_stack.clear();
         self.cached_env_hash.clear();
-        self.container_env_by_node.clear();
-        self.container_padding_border.clear();
+        self.container_records.release();
         self.subtree_has_responsive.clear();
         self.has_responsive_typo.clear();
         self.resp_order.clear();
@@ -150,6 +151,7 @@ impl DryRunScratch {
     }
 
     fn populate_inheritance(&mut self, store: &NodeStore, root: NodeId, media_env: &MediaEnv) {
+        self.media_breakpoints.rebuild(store);
         let cap = store.capacity();
         if self.resolved_rtl.len() < cap {
             self.resolved_rtl.resize(cap, false);
@@ -292,7 +294,7 @@ impl DryRunScratch {
         }
         let signature = match committed_inherit {
             Some(c) => c.media_signature,
-            None => media_signature(store, &media_env),
+            None => self.media_breakpoints.signature(&media_env),
         };
         let key = DryMeasureKey::new(root, constraints, ideal, signature);
         if let Some((_, hit)) = self.root_results.iter().flatten().find(|(k, _)| *k == key) {
@@ -320,10 +322,11 @@ impl DryRunScratch {
         if inherit.responsive_node_count > 0 && self.cached_env_hash.len() < cap {
             self.cached_env_hash.resize(cap, 0);
         }
-        if inherit.container_node_count > 0 && self.container_env_by_node.len() < cap {
-            self.container_env_by_node
-                .resize(cap, (0, ContainerEnv::NONE));
-            self.container_padding_border.resize(cap, (0.0, 0.0));
+        if inherit.container_node_count > 0 {
+            self.container_records.ensure_len(cap);
+        }
+        if inherit.responsive_node_count > 0 {
+            self.measure_paragraphs.begin_pass(cap);
         }
         let mut view = LayoutView {
             store,
@@ -342,9 +345,8 @@ impl DryRunScratch {
             paragraphs: inherit.paragraphs,
             caches: &mut self.caches,
             cached_env_hash: &mut self.cached_env_hash,
-            container_env_by_node: &mut self.container_env_by_node,
-            container_padding_border: &mut self.container_padding_border,
-            container_stack: ContainerStack::default(),
+            container_records: &mut self.container_records,
+            active_container: ActiveContainer::ROOT,
             in_oof_layout: false,
             measure_paragraphs: RefCell::new(&mut self.measure_paragraphs),
             resp_memo_slot: &[],

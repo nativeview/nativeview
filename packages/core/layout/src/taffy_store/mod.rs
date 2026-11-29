@@ -8,6 +8,7 @@
 mod display_env;
 mod box_edges;
 mod container_layout;
+pub(crate) mod container_scope;
 mod contents;
 mod dry_run;
 mod layout_view;
@@ -26,7 +27,7 @@ use std::sync::Arc;
 
 use nve_engine::{InteractionTracker, LayoutRect, Viewport};
 use nve_tables::container::ContainerEnv;
-use nve_tables::media::MediaEnv;
+use nve_tables::media::{ConditionalTier, MediaEnv};
 use nve_tables::tables::{
     Layout as NveLayout, Position as NvePosition, is_display_contents, is_node_display_none,
 };
@@ -46,8 +47,9 @@ use contents::BoxChildren;
 use dry_run::{DryRunScratch, InheritView};
 use layout_view::LayoutView;
 use node_lists::NodeLists;
-use responsive::{ContainerStack, committed_container_env, media_signature};
-use responsive_text::{ResponsiveTextEnv, paragraph_env_hash};
+use container_scope::{ActiveContainer, ContainerRecord, GenSlots, committed_container_env};
+use responsive::MediaBreakpoints;
+use responsive_text::{MeasureParagraphs, ResponsiveTextEnv, paragraph_env_hash};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct UnroundedBox {
@@ -105,7 +107,9 @@ pub struct TaffyStoreLayout {
     responsive_tree_dirty: bool,
     /// Some `@media` rule patches `Layout::display` (box children depend on the `MediaEnv`).
     media_reshapes_boxes: bool,
-    /// [`responsive::media_signature`] of `media_env`, recomputed when either changes.
+    /// Width edges of every `@media` rule, rebuilt with the responsive tree.
+    media_breakpoints: MediaBreakpoints,
+    /// [`MediaBreakpoints::signature`] of `media_env`, recomputed when either changes.
     media_signature: u64,
     media_signature_dirty: bool,
     /// Per node: dense slot into `resp_memo` (`u32::MAX` = no `Responsive` row), rebuilt with
@@ -116,16 +120,14 @@ pub struct TaffyStoreLayout {
     subtree_has_responsive: Vec<bool>,
     has_responsive_typo: Vec<bool>,
     cached_env_hash: Vec<u64>,
-    /// Per container: its own content-box env (what its descendants query).
-    container_env_by_node: Vec<(u8, ContainerEnv)>,
-    /// Per container: `(padding + border)` widths `(x, y)` recorded by its `PerformLayout`.
-    container_padding_border: Vec<(f32, f32)>,
+    /// Per container: the scope its descendants see and its padding+border.
+    container_records: GenSlots<ContainerRecord>,
     /// Per box: the env its own `@container` rules resolved against in the committed pass.
-    resolved_container_env: Vec<(u8, ContainerEnv)>,
+    resolved_container_env: GenSlots<ContainerEnv>,
     para_last_env_hash: Vec<u64>,
     /// Scratch paragraphs compiled under the live `@container` env while measuring responsive
     /// typography (the committed store holds the runs of the last committed env).
-    measure_paragraphs: ParagraphStore,
+    measure_paragraphs: MeasureParagraphs,
     resp_order_scratch: Vec<NodeId>,
     /// Set when any structural / direction / typography change requires inheritance propagation.
     inherit_dirty: bool,
@@ -196,6 +198,7 @@ impl TaffyStoreLayout {
             counts_dirty: true,
             responsive_tree_dirty: true,
             media_reshapes_boxes: false,
+            media_breakpoints: MediaBreakpoints::default(),
             media_signature: 0,
             media_signature_dirty: true,
             resp_memo_slot: Vec::new(),
@@ -203,11 +206,10 @@ impl TaffyStoreLayout {
             subtree_has_responsive: Vec::new(),
             has_responsive_typo: Vec::new(),
             cached_env_hash: Vec::new(),
-            container_env_by_node: Vec::new(),
-            container_padding_border: Vec::new(),
-            resolved_container_env: Vec::new(),
+            container_records: GenSlots::default(),
+            resolved_container_env: GenSlots::default(),
             para_last_env_hash: Vec::new(),
-            measure_paragraphs: ParagraphStore::new(),
+            measure_paragraphs: MeasureParagraphs::default(),
             resp_order_scratch: Vec::new(),
             inherit_dirty: true,
             layout_dirty: true,
@@ -249,7 +251,7 @@ impl TaffyStoreLayout {
         &self,
         store: &'a NodeStore,
         id: NodeId,
-        f: &mut dyn FnMut(nve_store::RowPatchView<'a>),
+        f: &mut dyn FnMut(ConditionalTier, nve_store::RowPatchView<'a>),
     ) {
         if self.responsive_node_count == 0 || !store.has::<nve_tables::tables::Responsive>(id) {
             return;
@@ -312,9 +314,8 @@ impl TaffyStoreLayout {
         self.subtree_has_responsive.clear();
         self.has_responsive_typo.clear();
         self.cached_env_hash.clear();
-        self.container_env_by_node.clear();
-        self.container_padding_border.clear();
-        self.resolved_container_env.clear();
+        self.container_records.release();
+        self.resolved_container_env.release();
         self.para_last_env_hash.clear();
         self.measure_paragraphs.reset();
         self.resp_order_scratch.clear();
@@ -358,12 +359,9 @@ impl TaffyStoreLayout {
             self.has_responsive_typo.resize(cap, false);
             self.para_last_env_hash.resize(cap, 0);
         }
-        if self.container_node_count > 0 && self.container_env_by_node.len() < cap {
-            self.container_env_by_node
-                .resize(cap, (0, ContainerEnv::NONE));
-            self.container_padding_border.resize(cap, (0.0, 0.0));
-            self.resolved_container_env
-                .resize(cap, (0, ContainerEnv::NONE));
+        if self.container_node_count > 0 {
+            self.container_records.ensure_len(cap);
+            self.resolved_container_env.ensure_len(cap);
         }
     }
 
@@ -436,7 +434,10 @@ impl TaffyStoreLayout {
         self.rebuild_responsive_tree_if_needed(store, root);
         if self.responsive_node_count > 0 && (responsive_tree_changed || self.media_signature_dirty)
         {
-            self.media_signature = media_signature(store, &self.media_env);
+            if responsive_tree_changed {
+                self.media_breakpoints.rebuild(store);
+            }
+            self.media_signature = self.media_breakpoints.signature(&self.media_env);
             self.media_signature_dirty = false;
         }
         if !self.layout_dirty {
@@ -445,6 +446,9 @@ impl TaffyStoreLayout {
         }
         self.ensure_responsive_buffers(store.capacity());
         // Base rows may have changed since the last pass: memoized overlays are per pass.
+        if self.responsive_node_count > 0 {
+            self.measure_paragraphs.begin_pass(store.capacity());
+        }
         for entry in &mut self.resp_memo {
             entry.0 = 0;
         }
@@ -466,9 +470,8 @@ impl TaffyStoreLayout {
             paragraphs: &self.paragraphs,
             caches: &mut self.caches,
             cached_env_hash: &mut self.cached_env_hash,
-            container_env_by_node: &mut self.container_env_by_node,
-            container_padding_border: &mut self.container_padding_border,
-            container_stack: ContainerStack::default(),
+            container_records: &mut self.container_records,
+            active_container: ActiveContainer::ROOT,
             in_oof_layout: false,
             measure_paragraphs: RefCell::new(&mut self.measure_paragraphs),
             resp_memo_slot: &self.resp_memo_slot,

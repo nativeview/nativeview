@@ -7,7 +7,9 @@ use nve_layout::TaffyStoreLayout;
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
 use nve_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
 use nve_tables::media::{MediaQuery, ResponsiveRule};
-use nve_tables::tables::{ContainerType, FlexDirection, Layout, Responsive, ResponsiveRules};
+use nve_tables::tables::{
+    ContainerType, FlexDirection, Layout, Responsive, ResponsiveRules, TextContent, Typography,
+};
 use nve_tables::tables::core_realization_order;
 use nve_tables::StylePatchExt;
 
@@ -100,15 +102,64 @@ pub fn querying_leaf(tx: &mut Transaction<'_>, rules: &[(ContainerQuery, f32)]) 
     id
 }
 
-/// Responsive card grid: `cards` `inline-size` containers (each `100%` of a `50%`-wide column),
-/// each holding `per_card` leaves that switch width at the `480px` breakpoint.
+/// What the leaves of a [`build_card_grid`] fixture carry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leaves {
+    /// `@container` rules switching width 40 <-> 120 at the 480px breakpoint (real work).
+    Flipping,
+    /// `@container` rules on both sides of 480px setting the base width again: identical layout
+    /// work to [`Leaves::Unqueried`], so any difference is pure query machinery.
+    Identical,
+    /// No `Responsive` row.
+    Unqueried,
+    /// Text whose `@container` rules switch font size 14 <-> 22 at 480px.
+    Typography,
+    /// The same text without rules.
+    PlainText,
+}
+
+/// Card grid: `cards` cards (each `100%` of a `50%`-wide column, `inline-size` containers when
+/// `containers`), each holding `per_card` leaves of kind `leaves`.
 pub struct CardGrid {
     pub column: NodeId,
     pub cards: Vec<NodeId>,
     pub leaves: Vec<NodeId>,
 }
 
-pub fn build_card_grid(h: &mut Harness, cards: usize, per_card: usize) -> CardGrid {
+fn grid_leaf(tx: &mut Transaction<'_>, leaves: Leaves) -> NodeId {
+    let wide = ContainerQuery::min_width(480);
+    let narrow = ContainerQuery::max_width(479);
+    match leaves {
+        Leaves::Flipping => querying_leaf(tx, &[(narrow, 40.0), (wide, 120.0)]),
+        Leaves::Identical => querying_leaf(tx, &[(narrow, 10.0), (wide, 10.0)]),
+        Leaves::Unqueried => {
+            let id = tx.create();
+            tx.edit::<Layout>(id)
+                .width(Length::points(10.0))
+                .height(Length::points(10.0));
+            id
+        }
+        Leaves::Typography | Leaves::PlainText => {
+            let id = tx.create();
+            tx.edit::<TextContent>(id).text("container typography");
+            tx.edit::<Typography>(id).font_size(14.0);
+            if leaves == Leaves::Typography {
+                tx.edit::<Responsive>(id).container_rules(Some(ContainerRules::new(vec![
+                    ContainerRule::new(wide, RowPatch::new().font_size(22.0)),
+                ])));
+            }
+            id
+        }
+    }
+}
+
+pub fn build_card_grid(
+    h: &mut Harness,
+    cards: usize,
+    per_card: usize,
+    containers: bool,
+    leaves: Leaves,
+) -> CardGrid {
     h.commit(|tx| {
         let column = tx.create();
         tx.edit::<Layout>(column)
@@ -119,17 +170,16 @@ pub fn build_card_grid(h: &mut Harness, cards: usize, per_card: usize) -> CardGr
             cards: Vec::with_capacity(cards),
             leaves: Vec::with_capacity(cards * per_card),
         };
+        let ct = if containers {
+            ContainerType::InlineSize
+        } else {
+            ContainerType::Normal
+        };
         for _ in 0..cards {
-            let card = container(tx, ContainerType::InlineSize, Length::percent(100.0));
+            let card = container(tx, ct, Length::percent(100.0));
             let mut kids = Vec::with_capacity(per_card);
             for _ in 0..per_card {
-                let leaf = querying_leaf(
-                    tx,
-                    &[
-                        (ContainerQuery::max_width(479), 40.0),
-                        (ContainerQuery::min_width(480), 120.0),
-                    ],
-                );
+                let leaf = grid_leaf(tx, leaves);
                 kids.push(leaf);
                 grid.leaves.push(leaf);
             }
@@ -140,4 +190,11 @@ pub fn build_card_grid(h: &mut Harness, cards: usize, per_card: usize) -> CardGr
         tx.set_children(NodeId::ROOT, &[column]);
         grid
     })
+}
+
+/// Resizes `grid`'s column through the store (a SplitPane drag): the viewport stays fixed.
+pub fn resize_column(h: &mut Harness, grid: &CardGrid, width_px: f32) {
+    h.commit(|tx| {
+        tx.edit::<Layout>(grid.column).width(Length::points(width_px));
+    });
 }

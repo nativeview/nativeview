@@ -4,7 +4,7 @@
 use nve_engine::InteractionTracker;
 use nve_layout::{InheritedText, MAX_TREE_DEPTH, ResolvedTextStyle, resolve_inherited_text};
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableSlot};
-use nve_tables::tables::{Direction, Layout, Overlay, Scroll, Typography, Visual};
+use nve_tables::tables::{Direction, Layout, Overlay, Responsive, Scroll, Typography, Visual};
 
 use crate::ffi::{
     NveYogaLayoutExt, NveYogaLayoutProps, nve_yg_node_apply_layout, nve_yg_node_apply_layout_ext,
@@ -342,6 +342,16 @@ impl YogaLayoutEngine {
         interaction: Option<&InteractionTracker>,
     ) {
         self.ensure_inherit_capacity(store.capacity());
+        if cfg!(debug_assertions)
+            && !self.warned_responsive
+            && changes.table(Responsive::slot()).is_some()
+        {
+            self.warned_responsive = true;
+            eprintln!(
+                "nve-layout-yoga: `@media` / `@container` rules (`Responsive` rows) are ignored by \
+                 the Yoga engine; use the default `TaffyStoreLayout` for responsive styles"
+            );
+        }
         // The index recomputes only when overlay rows changed or a `display` / `input_kind` /
         // structural change touched an overlay owner's ancestor chain. Yoga has no `@media` /
         // `@container` support, so its effective display is the static rows plus `StateRules`.

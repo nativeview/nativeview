@@ -1,124 +1,16 @@
 //! Native responsive (`@media` + `@container`) box-style resolution for
-//! [`super::TaffyStoreLayout`]: the fixed-capacity query-container stack, O(1) environment
-//! hashing, and the stack-resident 5-table responsive style overlay.
+//! [`super::TaffyStoreLayout`]: the tiered patch visitor, O(1) environment hashing, and the
+//! stack-resident 5-table responsive style overlay.
 
-use nve_abi::Xxh64Hasher;
 use nve_store::{NodeId, NodeStore, NveTable, ResourceId, RowPatchView, Word};
 use nve_tables::container::{ContainerEnv, ContainerRules};
-use nve_tables::media::MediaEnv;
+use nve_tables::media::{ConditionalTier, MediaEnv, MediaQuery, cascade_display};
 use nve_tables::tables::{
     ContainerType, Display as NveDisplay, GridItem, GridLayout, Layout as NveLayout,
     Overflow as NveOverflow, Position as NvePosition, Responsive, ResponsiveRules,
     Transform as TransformTable, Visual, is_closed_overlay, is_hidden_text_input,
 };
 use nve_tables::transform::Transform2D;
-
-const INLINE_CONTAINER_STACK_CAP: usize = 32;
-
-/// One active box-generating query container frame pushed during top-down layout.
-#[derive(Debug, Clone, Copy, Default)]
-pub(super) struct ContainerFrame {
-    pub(super) owner: NodeId,
-    pub(super) env: ContainerEnv,
-    /// Hash of every frame's env from the outermost to this one: a cache key covering all
-    /// containers a descendant (or an inherited responsive style) can resolve against.
-    pub(super) chain_hash: u64,
-}
-
-/// Zero-allocation inline query-container stack (32 frames inline; spills gracefully past 32).
-#[derive(Debug, Default)]
-pub(super) struct ContainerStack {
-    inline: [ContainerFrame; INLINE_CONTAINER_STACK_CAP],
-    overflow: Vec<ContainerFrame>,
-    depth: usize,
-}
-
-impl ContainerStack {
-    #[inline]
-    pub(super) fn push(&mut self, owner: NodeId, env: ContainerEnv) {
-        let parent_chain = if self.depth == 0 {
-            0
-        } else {
-            self.frame_at(self.depth - 1).chain_hash
-        };
-        let frame = ContainerFrame {
-            owner,
-            env,
-            chain_hash: container_env_hash(parent_chain, env),
-        };
-        if self.depth < INLINE_CONTAINER_STACK_CAP {
-            self.inline[self.depth] = frame;
-        } else {
-            self.overflow.push(frame);
-        }
-        self.depth += 1;
-    }
-
-    #[inline]
-    pub(super) fn pop(&mut self) {
-        if self.depth == 0 {
-            return;
-        }
-        self.depth -= 1;
-        if self.depth >= INLINE_CONTAINER_STACK_CAP {
-            self.overflow.pop();
-        }
-    }
-
-    #[inline(always)]
-    fn frame_at(&self, i: usize) -> ContainerFrame {
-        if i < INLINE_CONTAINER_STACK_CAP {
-            self.inline[i]
-        } else {
-            self.overflow[i - INLINE_CONTAINER_STACK_CAP]
-        }
-    }
-
-    /// Returns the active enclosing `ContainerEnv` for `id`, skipping `id` itself if `id` is on
-    /// top of the stack (Patch #2: prevents nested containers from self-querying).
-    #[inline]
-    fn enclosing_frame(&self, id: NodeId) -> Option<ContainerFrame> {
-        if self.depth == 0 {
-            return None;
-        }
-        let top = self.frame_at(self.depth - 1);
-        if top.owner != id {
-            return Some(top);
-        }
-        (self.depth >= 2).then(|| self.frame_at(self.depth - 2))
-    }
-
-    #[inline]
-    pub(super) fn active_for(&self, id: NodeId) -> ContainerEnv {
-        self.enclosing_frame(id)
-            .map_or(ContainerEnv::NONE, |f| f.env)
-    }
-
-    /// Chain hash of every container enclosing `id` (`0` outside any container).
-    #[inline]
-    pub(super) fn chain_hash_for(&self, id: NodeId) -> u64 {
-        self.enclosing_frame(id).map_or(0, |f| f.chain_hash)
-    }
-
-    /// The env of the frame owned by `owner`, if `owner` is a container on the stack.
-    #[inline]
-    pub(super) fn env_of_owner(&self, owner: NodeId) -> Option<ContainerEnv> {
-        (0..self.depth)
-            .rev()
-            .map(|i| self.frame_at(i))
-            .find(|f| f.owner == owner)
-            .map(|f| f.env)
-    }
-}
-
-/// Committed env a node resolves its `@container` rules against (`NONE` when stale/unset).
-#[inline]
-pub(super) fn committed_container_env(cenvs: &[(u8, ContainerEnv)], id: NodeId) -> ContainerEnv {
-    cenvs
-        .get(id.index())
-        .filter(|(g, _)| *g == id.generation())
-        .map_or(ContainerEnv::NONE, |&(_, e)| e)
-}
 
 #[inline(always)]
 fn canon_f32_bits(v: f32) -> u32 {
@@ -142,38 +34,69 @@ fn mix64(seed: u64, v: u64) -> u64 {
 /// Folds `cenv` into `seed` (container chain hashes and committed paragraph env hashes).
 #[inline]
 pub(super) fn container_env_hash(seed: u64, cenv: ContainerEnv) -> u64 {
-    let axes = u64::from(cenv.width_pt.is_some()) | (u64::from(cenv.height_pt.is_some()) << 1);
-    let w = u64::from(canon_f32_bits(cenv.width_pt.unwrap_or(0.0)));
-    let h = u64::from(canon_f32_bits(cenv.height_pt.unwrap_or(0.0)));
-    mix64(mix64(seed, axes), w | (h << 32))
+    let bits = |v: Option<f32>| u64::from(canon_f32_bits(v.unwrap_or(0.0)));
+    let (sw, sh) = cenv.size_pt.unzip();
+    let axes = u64::from(cenv.inline_pt.is_some()) | (u64::from(cenv.size_pt.is_some()) << 1);
+    let seed = mix64(mix64(seed, axes), bits(cenv.inline_pt));
+    mix64(seed, bits(sw) | (bits(sh) << 32))
 }
 
-/// Deterministic non-zero mix of a [`media_signature`] and a container chain hash: the O(1)
+/// Deterministic non-zero mix of a [`MediaBreakpoints::signature`] and a container chain hash: the O(1)
 /// Taffy cache key of responsive subtrees and the recompile key of responsive paragraphs.
 #[inline]
 pub(super) fn env_hash(media_signature: u64, container_chain: u64) -> u64 {
     mix64(mix64(0x4E56_4543_5145_4E56, media_signature), container_chain).max(1)
 }
 
-/// Which `@media` rules and `show_on` gates match under `media`, over every `Responsive` row:
-/// the media part of every responsive cache key. A resize that crosses no breakpoint keeps it,
-/// so Taffy's caches stay warm (keying on the raw viewport would miss on every resize).
-pub(super) fn media_signature(store: &NodeStore, media: &MediaEnv) -> u64 {
-    let mut h = Xxh64Hasher::new(0x4D45_4449_4153_4947);
-    for i in 0..store.capacity() {
-        let Some(id) = store.id_at(i) else { continue };
-        let Some(resp) = store.try_row::<Responsive>(id) else {
-            continue;
+/// Every width edge (`min`, `max + 1`) of the store's `@media` rules and `show_on` gates, sorted
+/// and unique. Within one interval between edges every width query matches identically, so the
+/// interval index (plus the non-width media features) is the media part of every responsive
+/// cache key: a resize that crosses no breakpoint keeps Taffy's caches warm, in O(log edges).
+#[derive(Debug, Default)]
+pub(super) struct MediaBreakpoints {
+    edges: Vec<f32>,
+}
+
+impl MediaBreakpoints {
+    /// Recollects the edges (only when the responsive rule set changed).
+    pub(super) fn rebuild(&mut self, store: &NodeStore) {
+        self.edges.clear();
+        let mut push = |q: MediaQuery| {
+            if let Some(min) = q.min_width_opt() {
+                self.edges.push(f32::from(min));
+            }
+            if let Some(max) = q.max_width_opt() {
+                self.edges.push(f32::from(max) + 1.0);
+            }
         };
-        h.update(&(i as u32).to_le_bytes());
-        h.update(&[u8::from(resp.show_on().is_none_or(|q| q.matches(media)))]);
-        if let Some(rules) = store.resource::<ResponsiveRules>(resp.rules()) {
-            for (q, _) in rules.iter() {
-                h.update(&[u8::from(q.matches(media))]);
+        for i in 0..store.capacity() {
+            let Some(id) = store.id_at(i) else { continue };
+            let Some(resp) = store.try_row::<Responsive>(id) else {
+                continue;
+            };
+            if let Some(q) = resp.show_on() {
+                push(q);
+            }
+            if let Some(rules) = store.resource::<ResponsiveRules>(resp.rules()) {
+                for (q, _) in rules.iter() {
+                    push(q);
+                }
             }
         }
+        self.edges.sort_unstable_by(f32::total_cmp);
+        self.edges.dedup();
     }
-    h.digest()
+
+    /// The media signature of `media`: width interval index + color scheme, reduced motion,
+    /// and pointer bits.
+    #[inline]
+    pub(super) fn signature(&self, media: &MediaEnv) -> u64 {
+        let interval = self.edges.partition_point(|&e| e <= media.width_pt) as u64;
+        interval
+            | (u64::from(media.dark_mode) << 32)
+            | (u64::from(media.reduced_motion) << 33)
+            | (u64::from(media.coarse_pointer) << 34)
+    }
 }
 
 const _: () = {
@@ -301,30 +224,25 @@ pub(crate) fn visit_node_responsive_patches<'a>(
     id: NodeId,
     media_env: &MediaEnv,
     container_env: ContainerEnv,
-    mut f: impl FnMut(RowPatchView<'a>),
+    mut f: impl FnMut(ConditionalTier, RowPatchView<'a>),
 ) {
     let Some(resp) = store.try_row::<Responsive>(id) else {
         return;
     };
-    let mrid = resp.rules();
-    if !mrid.is_none()
-        && let Some(mrules) = store.resource::<ResponsiveRules>(mrid)
-    {
+    if let Some(mrules) = store.resource::<ResponsiveRules>(resp.rules()) {
         for (q, pv) in mrules.iter() {
             if q.matches(media_env) {
-                f(pv);
+                f(ConditionalTier::Media, pv);
             }
         }
     }
-    if !container_env.is_none() {
-        let crid = resp.container_rules();
-        if !crid.is_none()
-            && let Some(crules) = store.resource::<ContainerRules>(crid)
-        {
-            for (q, pv) in crules.iter() {
-                if q.matches(&container_env) {
-                    f(pv);
-                }
+    if container_env.is_none() {
+        return;
+    }
+    if let Some(crules) = store.resource::<ContainerRules>(resp.container_rules()) {
+        for (q, pv) in crules.iter() {
+            if q.matches(&container_env) {
+                f(ConditionalTier::Container, pv);
             }
         }
     }
@@ -355,33 +273,19 @@ pub(super) fn resolve_responsive_style(
         return Some(ResolvedResponsiveStyle::hidden_only());
     }
     let mut state: Option<(ResolvedResponsiveStyle, [Word; 7])> = None;
-    let mut apply = |pv: RowPatchView<'_>| {
+    visit_node_responsive_patches(store, id, media_env, container_env, |tier, pv| {
         let (r, tf) =
             state.get_or_insert_with(|| ResolvedResponsiveStyle::from_store_base(store, id));
+        let word = NveLayout::DISPLAY.word() as usize;
+        let saved = r.layout_words[word];
+        let before = NveLayout::DISPLAY.get(&r.layout_words);
         r.apply_patch(store, pv, tf);
-    };
-    let mrid = resp.rules();
-    if !mrid.is_none()
-        && let Some(mrules) = store.resource::<ResponsiveRules>(mrid)
-    {
-        for (q, pv) in mrules.iter() {
-            if q.matches(media_env) {
-                apply(pv);
-            }
+        let after = NveLayout::DISPLAY.get(&r.layout_words);
+        if cascade_display(store, id, before, Some(tier), after) != after {
+            let bits = NveLayout::DISPLAY.mask();
+            r.layout_words[word] = (r.layout_words[word] & !bits) | (saved & bits);
         }
-    }
-    if !container_env.is_none() {
-        let crid = resp.container_rules();
-        if !crid.is_none()
-            && let Some(crules) = store.resource::<ContainerRules>(crid)
-        {
-            for (q, pv) in crules.iter() {
-                if q.matches(&container_env) {
-                    apply(pv);
-                }
-            }
-        }
-    }
+    });
     state.map(|(r, _)| r)
 }
 
@@ -404,9 +308,9 @@ pub(super) fn resolve_effective_box_flags(
     if is_node_show_on_hidden(store, id, media_env) {
         return (NveDisplay::None, pos, ContainerType::Normal, true);
     }
-    visit_node_responsive_patches(store, id, media_env, container_env, |pv| {
+    visit_node_responsive_patches(store, id, media_env, container_env, |tier, pv| {
         if let Some(d) = pv.get_prop(NveLayout::DISPLAY) {
-            disp = d;
+            disp = cascade_display(store, id, disp, Some(tier), d);
         }
         if let Some(p) = pv.get_prop(NveLayout::POSITION) {
             pos = p;
@@ -416,18 +320,6 @@ pub(super) fn resolve_effective_box_flags(
         }
     });
     (disp, pos, ct, false)
-}
-
-/// The content-box [`ContainerEnv`] a container of type `ct` with border box `(w, h)` and
-/// `(padding + border)` widths `pb` establishes for its descendants.
-#[inline]
-pub(super) fn content_box_env(ct: ContainerType, w: f32, h: f32, pb: (f32, f32)) -> ContainerEnv {
-    let cw = (w - pb.0).max(0.0);
-    match ct {
-        ContainerType::InlineSize => ContainerEnv::inline_size(cw),
-        ContainerType::Size => ContainerEnv::size(cw, (h - pb.1).max(0.0)),
-        ContainerType::Normal => ContainerEnv::NONE,
-    }
 }
 
 /// One memoized responsive overlay: `(env key, resolved style)`; key `0` = empty.

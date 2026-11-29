@@ -107,7 +107,7 @@ fn top_layer_overlay_reconcile_stacking_and_hit_test_are_zero_alloc() {
         tx.commit_into(&mut changes);
         scene.commit_frame(&store, &changes);
         let style_src = SceneStackingStyleSource {
-            interaction: scene.interaction_tracker(),
+            cascade: scene.style_cascade(),
             resolve_transform: |_, tf| tf,
         };
         plan.build(&store, scene.open_overlays(), &style_src);
@@ -130,7 +130,7 @@ fn top_layer_overlay_reconcile_stacking_and_hit_test_are_zero_alloc() {
             assert!(scene.resolved_overlay(popover).is_some());
             assert!(scene.resolved_overlay(modal).is_some());
             let style_src = SceneStackingStyleSource {
-                interaction: scene.interaction_tracker(),
+                cascade: scene.style_cascade(),
                 resolve_transform: |_, tf| tf,
             };
             plan.build(&store, scene.open_overlays(), &style_src);

@@ -47,9 +47,9 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 - [ ] **CSS `@container` Query Follow-Ups (size queries landed)**
   - Named containers (`container-name`, `@container <name> (...)`) and container-relative units (`cqw`/`cqh`/`cqi`/`cqb`).
-  - Native stacking/hit-test inputs (`SceneStackingStyleSource`: `opacity`, `z-index`, `isolation`, `display`) still read base + state rules only: `show_on` / `@media` / `@container`-hidden nodes get zero boxes from `TaffyStoreLayout` (nothing paints or hits) but Skia still visits them, and responsive `opacity`/`z-index` do not reach stacking; route them through `StoreLayoutEngine::visit_responsive_patches` like `effective_visual`, cover in Skia E2E (`ks-mobile-nav` at 1280px), and drop the manual `Display::None` patch-up in `examples/kitchen-sink/tests/parity_yoga.rs` once Yoga evaluates `@media`.
-  - `display: contents` box-children flattening honors `@media` but not `@container` `display` patches; opt-in `layout-yoga` evaluates neither `@media` nor `@container`.
-  - Verify OS-widget native hosts (UIKit/Android Views/GTK/Qt) receive `@container` paint overrides through `libnve_runtime`'s published scene (layout rects already come from `TaffyStoreLayout`).
+  - Native OS-widget hosts (UIKit/AppKit/Android Views/GTK/Qt/Compose) read `nve.visual` rows straight from the zero-copy published table slabs, so `@media` / `@container` / state visual overrides never reach them (layout rects already do). Publish resolved responsive overrides once per frame in the scene export (a sparse override table in `NveSceneView`, runtime ABI bump + all five `SceneReader`s), then guard host parity.
+  - The opt-in Yoga engine evaluates neither `@media` nor `@container` (debug builds warn once per engine).
+  - Writing modes: `ContainerEnv` treats inline-size as width; it needs logical axes once NVE gains vertical writing modes.
 
 - [ ] **Real-Yoga CI Coverage for `nve-layout-yoga`**
   - Without `RN_REACT_COMMON_DIR` every Yoga test skips and `cfg(nve_has_rn_yoga)` sources are never compiled, which hid a `c_api/yoga_shim.cpp` use-before-declaration build break (fixed with Slice B). Against RN `main` `ReactCommon/yoga`, 3 tests also fail on `origin/main`: `measure_root` min-width/aspect-ratio (got 300x150, want 120x60), `paragraph_yoga_tests` inline counter width growth, and `parity_units` `font_size 0` zero-height. Pin an RN Yoga revision, fetch it in `check-all.sh`, set `NVE_REQUIRE_YOGA=1`, and root-cause those 3.

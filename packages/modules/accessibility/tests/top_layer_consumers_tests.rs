@@ -40,7 +40,7 @@ impl A11yGeometryProvider for SceneGeo<'_> {
 
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
         SceneStackingStyleSource {
-            interaction: self.scene.interaction_tracker(),
+            cascade: self.scene.style_cascade(),
             resolve_transform: |_, tf| tf,
         }
         .is_display_none(store, id)

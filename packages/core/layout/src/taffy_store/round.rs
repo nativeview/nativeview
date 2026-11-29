@@ -10,9 +10,10 @@ use nve_tables::tables::{
     is_display_contents, is_node_display_none,
 };
 
-use crate::{MAX_TREE_DEPTH, ResolvedBoxEdges};
+use crate::ResolvedBoxEdges;
 
-use super::responsive::{content_box_env, resolve_effective_box_flags};
+use super::container_scope::{ContainerRecord, ContainerScope, PaddingBorder, scope_of};
+use super::responsive::resolve_effective_box_flags;
 use super::{TaffyStoreLayout, UnroundedBox, is_out_of_flow};
 
 /// One pending node of the commit walk.
@@ -23,29 +24,13 @@ pub(super) struct RoundFrame {
     px: f32,
     py: f32,
     ancestor_hidden: bool,
-    /// `@container` env inherited from the in-flow parent.
-    cenv: ContainerEnv,
+    /// Container scope inherited from the in-flow parent.
+    scope: ContainerScope,
     /// Hoisted to a containing block: resolve the env from the flat-tree ancestor instead.
     hoisted: bool,
 }
 
 impl TaffyStoreLayout {
-    /// Nearest flat-tree ancestor container's env recorded by this pass.
-    fn dom_ancestor_container_env(&self, store: &NodeStore, id: NodeId) -> ContainerEnv {
-        let mut cur = store.parent(id).filter(|&p| p != id);
-        for _ in 0..MAX_TREE_DEPTH {
-            let Some(anc) = cur else { break };
-            if let Some(&(g, env)) = self.container_env_by_node.get(anc.index())
-                && g == anc.generation()
-                && !env.is_none()
-            {
-                return env;
-            }
-            cur = store.parent(anc).filter(|&p| p != anc);
-        }
-        ContainerEnv::NONE
-    }
-
     /// `(display: contents, hidden, effective container-type)` of `id` under `cenv`.
     #[inline]
     fn box_flags(
@@ -101,7 +86,7 @@ impl TaffyStoreLayout {
             px: 0.0,
             py: 0.0,
             ancestor_hidden: false,
-            cenv: ContainerEnv::NONE,
+            scope: ContainerScope::default(),
             hoisted: false,
         });
         while let Some(f) = self.round_stack.pop() {
@@ -110,13 +95,14 @@ impl TaffyStoreLayout {
                 continue;
             }
             let idx = id.index();
-            let cenv = if f.hoisted && any_cont {
-                self.dom_ancestor_container_env(store, id)
+            let scope = if f.hoisted && any_cont {
+                scope_of(store, &self.container_records, id)
             } else {
-                f.cenv
+                f.scope
             };
-            if any_cont && idx < self.resolved_container_env.len() {
-                self.resolved_container_env[idx] = (id.generation(), cenv);
+            let cenv = scope.env;
+            if any_cont {
+                self.resolved_container_env.set(id, cenv);
             }
             let (is_contents, is_hidden_self, ct) = self.box_flags(store, id, root, cenv);
 
@@ -146,17 +132,25 @@ impl TaffyStoreLayout {
             let hidden = f.ancestor_hidden || is_hidden_self;
             // A box-generating container's committed env is its final content box: final
             // border box minus the padding + border its layout recorded.
-            let child_cenv = if any_cont && idx < self.container_env_by_node.len() {
-                if !hidden && !is_contents && ct != ContainerType::Normal {
-                    let env = content_box_env(ct, b.w, b.h, self.container_padding_border[idx]);
-                    self.container_env_by_node[idx] = (id.generation(), env);
-                    env
-                } else {
-                    self.container_env_by_node[idx] = (0, ContainerEnv::NONE);
-                    cenv
-                }
+            let child_scope = if !any_cont {
+                scope
+            } else if !hidden && !is_contents && ct != ContainerType::Normal {
+                let padding_border = self
+                    .container_records
+                    .get(id)
+                    .map_or(PaddingBorder::default(), |r| r.padding_border);
+                let inner = scope.nested(ct, b.w, b.h, padding_border);
+                self.container_records.set(
+                    id,
+                    ContainerRecord {
+                        inner,
+                        padding_border,
+                    },
+                );
+                inner
             } else {
-                cenv
+                self.container_records.clear_slot(idx);
+                scope
             };
 
             if !hidden {
@@ -167,7 +161,7 @@ impl TaffyStoreLayout {
                             px: cx,
                             py: cy,
                             ancestor_hidden: false,
-                            cenv: child_cenv,
+                            scope: child_scope,
                             hoisted: true,
                         });
                     }
@@ -178,7 +172,7 @@ impl TaffyStoreLayout {
                     // Open overlays hoisted to the root are reached through the root's hoisted
                     // list (their origin is the viewport, not this parent).
                     if self.top_layer.is_hoisted(child)
-                        || (!hidden && self.child_is_out_of_flow(store, child, child_cenv))
+                        || (!hidden && self.child_is_out_of_flow(store, child, child_scope.env))
                     {
                         continue;
                     }
@@ -187,7 +181,7 @@ impl TaffyStoreLayout {
                         px: cx,
                         py: cy,
                         ancestor_hidden: hidden,
-                        cenv: child_cenv,
+                        scope: child_scope,
                         hoisted: false,
                     });
                 }

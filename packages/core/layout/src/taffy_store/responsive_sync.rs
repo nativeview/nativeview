@@ -3,7 +3,6 @@
 //! (`subtree_has_responsive`, `has_responsive_typo`, memo slots, `media_reshapes_boxes`).
 
 use nve_store::{NodeId, NodeStore};
-use nve_tables::container::ContainerEnv;
 use nve_tables::tables::Responsive;
 
 use super::TaffyStoreLayout;
@@ -50,9 +49,7 @@ impl TaffyStoreLayout {
                 self.container_node_count += 1;
             } else {
                 self.container_node_count = self.container_node_count.saturating_sub(1);
-                if idx < self.container_env_by_node.len() {
-                    self.container_env_by_node[idx] = (0, ContainerEnv::NONE);
-                }
+                self.container_records.clear_slot(idx);
             }
             self.responsive_tree_dirty = true;
         }

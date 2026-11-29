@@ -261,22 +261,8 @@ impl MediaQuery {
         if !self.is_valid() {
             return false;
         }
-        let min_opt = self.min_width_opt();
-        let max_opt = self.max_width_opt();
-        if min_opt.is_some() || max_opt.is_some() {
-            if !env.width_pt.is_finite() {
-                return false;
-            }
-            if let Some(min) = min_opt
-                && env.width_pt < f32::from(min)
-            {
-                return false;
-            }
-            if let Some(max) = max_opt
-                && env.width_pt >= f32::from(max) + 1.0
-            {
-                return false;
-            }
+        if !px_range_matches(env.width_pt, self.min_width_opt(), self.max_width_opt()) {
+            return false;
         }
         if let Some(scheme) = self.color_scheme_opt()
             && env.dark_mode != scheme.is_dark()
@@ -295,6 +281,66 @@ impl MediaQuery {
         }
         true
     }
+}
+
+/// The conditional rule tier a responsive patch comes from, in cascade order: `@container`
+/// rules apply after (and beat) `@media` rules on the same node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConditionalTier {
+    Media,
+    Container,
+}
+
+/// Whether an `@container` rule may set `display` on `id`: never on a node that is, or through an
+/// `@media` rule may become, `display: contents`. Box children are built before the container
+/// sizes a query depends on exist, so such a switch could not be honored natively; Web drops the
+/// same declarations (one static rule, identical on every backend).
+pub fn container_display_allowed(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
+    use crate::tables::{Display, Layout, Responsive, ResponsiveRules};
+    if store
+        .try_row::<Layout>(id)
+        .is_some_and(|l| l.display() == Display::Contents)
+    {
+        return false;
+    }
+    !store
+        .try_row::<Responsive>(id)
+        .and_then(|r| store.resource::<ResponsiveRules>(r.rules()))
+        .is_some_and(|rules| {
+            rules
+                .iter()
+                .any(|(_, pv)| pv.get_prop(Layout::DISPLAY) == Some(Display::Contents))
+        })
+}
+
+/// Folds one cascaded `display` patch of `id` into `current` (`tier == None` for state rules),
+/// ignoring `@container` patches where [`container_display_allowed`] forbids them.
+#[inline]
+pub fn cascade_display(
+    store: &nve_store::NodeStore,
+    id: nve_store::NodeId,
+    current: crate::tables::Display,
+    tier: Option<ConditionalTier>,
+    patched: crate::tables::Display,
+) -> crate::tables::Display {
+    if tier == Some(ConditionalTier::Container) && !container_display_allowed(store, id) {
+        current
+    } else {
+        patched
+    }
+}
+
+/// Half-open integer-px range test shared by `@media` and `@container`: `min <= v < max + 1`
+/// (so adjacent `max(479)` / `min(480)` breakpoints neither overlap nor gap). Unbounded sides
+/// always pass; a bounded test fails for non-finite `v`.
+#[inline]
+pub fn px_range_matches(v: f32, min: Option<u16>, max: Option<u16>) -> bool {
+    if min.is_none() && max.is_none() {
+        return true;
+    }
+    v.is_finite()
+        && min.is_none_or(|m| v >= f32::from(m))
+        && max.is_none_or(|m| v < f32::from(m) + 1.0)
 }
 
 /// One conditional responsive style rule pairing a [`MediaQuery`] with a table-generic [`RowPatch`].

@@ -1,10 +1,10 @@
-//! Live `InteractionTracker`-aware [`SemanticTree`] access on [`HeadlessBackend`].
+//! Live [`SemanticTree`] access on [`HeadlessBackend`] through the scene's style cascade.
 
 use nve_layout::StoreLayoutEngine;
-use nve_store::{NodeId, NodeStore, NveTable, Prop, ScalarField};
+use nve_store::{NodeId, NodeStore};
 use nve_tables::semantics::SemanticStyleOracle;
 use nve_tables::semantics_query::SemanticTree;
-use nve_tables::tables::{Display, Interaction, Layout, Visibility, Visual, is_display_none_with};
+use nve_tables::tables::{Interaction, Visibility, Visual, is_display_none_with};
 
 use crate::HeadlessBackend;
 
@@ -15,39 +15,19 @@ pub struct HeadlessSemanticOracle<'a, L: StoreLayoutEngine> {
     backend: &'a HeadlessBackend<L>,
 }
 
-impl<L: StoreLayoutEngine> HeadlessSemanticOracle<'_, L> {
-    /// Last live `StateRules` override of `prop` for `id`, if any rule currently applies.
-    #[inline]
-    fn patched<T: NveTable, V: ScalarField>(
-        &self,
-        store: &NodeStore,
-        id: NodeId,
-        prop: Prop<T, V>,
-    ) -> Option<V> {
-        let mut patched = None;
-        self.backend.visit_effective_patches(store, id, |pv| {
-            if let Some(v) = pv.get_prop(prop) {
-                patched = Some(v);
-            }
-        });
-        patched
-    }
-}
-
 impl<L: StoreLayoutEngine> SemanticStyleOracle for HeadlessSemanticOracle<'_, L> {
     #[inline]
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
-        let display = self.patched(store, id, Layout::DISPLAY).unwrap_or_else(|| {
-            store
-                .try_row::<Layout>(id)
-                .map_or(Display::default(), |l| l.display())
-        });
+        let display = self.backend.scene().style_cascade().display(store, id);
         !store.is_live(id) || is_display_none_with(store, id, display)
     }
 
     #[inline]
     fn visibility(&self, store: &NodeStore, id: NodeId) -> Visibility {
-        self.patched(store, id, Visual::VISIBILITY)
+        self.backend
+            .scene()
+            .style_cascade()
+            .patched(store, id, Visual::VISIBILITY)
             .unwrap_or_else(|| {
                 store
                     .try_row::<Visual>(id)

@@ -138,7 +138,10 @@ mod native {
             }
             let interaction = nve_engine::InteractionTracker::new();
             let style = SceneStackingStyleSource {
-                interaction: &interaction,
+                cascade: nve_layout::StyleCascade {
+                    responsive: &nve_layout::NoResponsivePatches,
+                    interaction: Some(&interaction),
+                },
                 resolve_transform: |_, base| base,
             };
             let mut plan = StackingPlan::default();

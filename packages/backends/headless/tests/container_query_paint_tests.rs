@@ -78,3 +78,67 @@ fn container_and_media_overrides_cascade_into_effective_paint() {
     backend.visit_effective_patches(&store, tile, |p| merged.push(p.get_prop(nve_tables::tables::Visual::BACKGROUND)));
     assert_eq!(merged, vec![Some(nve_store::Rgba::rgb(20, 20, 20))]);
 }
+
+/// Stacking and hit-testing read the same cascade as paint: an `@container` `z-index` reorders
+/// overlapping boxes and an `@container` `visibility: hidden` stops a box from being hit.
+#[test]
+fn container_rules_drive_stacking_order_and_hit_visibility() {
+    use nve_abi::{EventSet, InteractionEvent};
+    use nve_tables::tables::{Position, Visibility};
+
+    let mut store = NodeStore::new();
+    store.set_realization_order(core_realization_order());
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let card = tx.create();
+    tx.set_children(NodeId::ROOT, &[card]);
+    tx.edit::<Layout>(card)
+        .container_type(ContainerType::InlineSize)
+        .width(Length::percent(50.0))
+        .height(Length::points(100.0))
+        .position(Position::Relative);
+    let boxes: Vec<NodeId> = (0..2)
+        .map(|_| {
+            let b = tx.create();
+            tx.edit::<Layout>(b)
+                .position(Position::Absolute)
+                .inset_top(Length::points(0.0))
+                .inset_left(Length::points(0.0))
+                .width(Length::points(50.0))
+                .height(Length::points(50.0));
+            tx.edit::<Interaction>(b).listeners(EventSet::one(InteractionEvent::Press));
+            b
+        })
+        .collect();
+    let (under, over) = (boxes[0], boxes[1]);
+    tx.edit::<Responsive>(under).container_rules(Some(ContainerRules::new(vec![
+        ContainerRule::new(ContainerQuery::min_width(480), RowPatch::new().z_index(5)),
+    ])));
+    tx.edit::<Responsive>(over).container_rules(Some(ContainerRules::new(vec![
+        ContainerRule::new(
+            ContainerQuery::max_width(399),
+            {
+                let mut p = RowPatch::new();
+                p.set(nve_tables::tables::Visual::VISIBILITY, Visibility::Hidden);
+                p
+            },
+        ),
+    ])));
+    tx.set_children(card, &boxes);
+    tx.commit_into(&mut changes);
+
+    let mut backend = HeadlessBackend::new();
+    let hit = |backend: &mut HeadlessBackend, width: f32| {
+        backend.set_viewport(SurfaceId::ROOT, vp(width));
+        backend.commit(&store, &ChangeSet::default()).expect("commit");
+        backend.hit_test(&store, 10.0, 10.0)
+    };
+    backend.set_viewport(SurfaceId::ROOT, vp(900.0));
+    backend.commit(&store, &changes).expect("commit");
+    // 450px card: no rule matches, DOM order puts `over` on top.
+    assert_eq!(backend.hit_test(&store, 10.0, 10.0), Some(over));
+    // 500px card: `under` gets `z-index: 5` and wins.
+    assert_eq!(hit(&mut backend, 1000.0), Some(under));
+    // 350px card: `over` is `visibility: hidden` and no longer hit-testable.
+    assert_eq!(hit(&mut backend, 700.0), Some(under));
+}
