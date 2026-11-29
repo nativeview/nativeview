@@ -12,11 +12,13 @@ pub mod java_host;
 pub mod jni_frame;
 pub mod layout;
 pub mod model;
+pub mod scene_facts;
 pub mod spell;
 pub mod tables;
 mod validate;
 
 pub use flat_op::generate_flat_op_codec_files;
+
 
 use askama::Template;
 use nve_abi::schema::{AbiFileDescriptor, core_abi_descriptor, runtime_abi_descriptor};
@@ -154,13 +156,13 @@ pub fn render_dart_runtime_abi(m: &RuntimeAbiModel<'_>) -> Result<String, Codege
     .content)
 }
 
-/// Every Core ABI file (C, Swift constants, Java, Dart const + `dart:ffi`, TypeScript)
-/// plus the C runtime ABI header.
+/// Every Core ABI file (C, Swift constants, Java, Dart const + `dart:ffi`, TypeScript), the C
+/// runtime ABI header, and the five scene-fact readers.
 pub fn generate_abi_files() -> Result<Vec<GeneratedFile>, CodegenError> {
     let m = abi_model()?;
     let runtime = runtime_abi_model(&m)?;
     let jni = JniFrameModel::new();
-    Ok(vec![
+    let mut files = vec![
         render_with_cap(&CAbi { m: &m }, C_ABI_HEADER.to_owned(), 48 * 1024)?,
         render(&CRuntimeAbi { m: &runtime }, C_RUNTIME_ABI_HEADER.to_owned())?,
         render(
@@ -199,7 +201,9 @@ pub fn generate_abi_files() -> Result<Vec<GeneratedFile>, CodegenError> {
             &TsAbi { m: &m, rt: &runtime },
             format!("{TS}/src/generated/nve_abi.generated.ts"),
         )?,
-    ])
+    ];
+    files.extend(scene_facts::generate_scene_fact_files()?);
+    Ok(files)
 }
 
 /// The C11 / C++20 table header: the core one (`module: None`, adds `NVE_TABLE_COUNT` /

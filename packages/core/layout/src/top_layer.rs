@@ -100,7 +100,7 @@ impl TopLayerIndex {
 
     /// Per-node state column indexed by `NodeId::index()`. After every [`Self::sync`] /
     /// [`Self::refresh`] it covers every store slot (`len() >= store.capacity()`); the runtime
-    /// publishes it zero-copy as `NveSceneView::top_layer_states`. A slot reused by a newer node
+    /// publishes it zero-copy as the `top_layer_states` scene fact. A slot reused by a newer node
     /// is corrected at the next commit.
     #[inline]
     pub fn states(&self) -> &[TopLayerState] {

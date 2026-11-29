@@ -55,6 +55,17 @@ export interface SceneLayout {
   readonly commands: number;
   readonly commandBytes: number;
   readonly overlays: number;
-  readonly topLayerStates: number;
+  readonly facts: number;
+  readonly factCount: number;
+  readonly sceneFact: SceneFactLayout;
   readonly tableView: TableViewLayout;
+}
+
+/** `NveSceneFact` byte offsets (wasm32). */
+export interface SceneFactLayout {
+  readonly size: number;
+  readonly factId: number;
+  readonly stride: number;
+  readonly count: number;
+  readonly data: number;
 }

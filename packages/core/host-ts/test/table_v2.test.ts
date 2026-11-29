@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  sceneFactEntries,
   FieldKind,
   FieldSpec,
   GridItemTable,
@@ -268,7 +269,7 @@ test('inherited Typography resolution and per-table EventSet on SceneReader', ()
     childrenSlab: empty,
     dirtyIndices: empty,
     removedIds: empty,
-    topLayerStates: new Uint8Array(CAP),
+    facts: sceneFactEntries({ topLayerStates: new Uint8Array(CAP) }),
     tables: [typoTable, interTable],
   });
 

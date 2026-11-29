@@ -241,7 +241,7 @@ fn widget_prevent_default_guards_scroll_and_never_breaks_native_button_or_browse
     // native default.
     let (consumed, unconsumed, undispatched) = (Some(false), Some(true), None);
     assert!(should_prevent_default_escape("Escape", none, consumed));
-    // Browsers report `KeyboardEvent.key == "Escape"`; the pre-standard `"Esc"` never reaches us.
+    assert!(should_prevent_default_escape("GoBack", none, consumed));
     assert!(!should_prevent_default_escape("Esc", none, consumed));
     assert!(!should_prevent_default_escape("Escape", none, unconsumed));
     assert!(!should_prevent_default_escape("Escape", none, undispatched));

@@ -1,5 +1,5 @@
 //! Mechanical `syn` AST guard enforcing `[INV:close-request-single-path]`: an unconsumed
-//! `Escape` / `Esc` / `GoBack` key down closes overlays only through the runtime close request
+//! `Escape` / `GoBack` key down closes overlays only through the runtime close request
 //! (`ValidatedEvent::is_close_request_key_down` -> `LaidOutScene::close_request_events`), never
 //! through a component's own key handler.
 //!
@@ -19,7 +19,7 @@ use crate::{is_cfg_test_attr, is_test_or_bench_rs, line_at, RepoIndex, Violation
 const AUDITED_DIR: &str = "packages/framework/ui/src";
 
 /// Close keys recognized by `ValidatedEvent::is_close_request_key_down`.
-pub const CLOSE_KEYS: [&str; 3] = ["Escape", "Esc", "GoBack"];
+pub const CLOSE_KEYS: [&str; 2] = ["Escape", "GoBack"];
 
 /// Widget-internal key policies that consume a close key themselves.
 pub const WIDGET_KEY_POLICY_FILES: [&str; 3] = [
@@ -207,7 +207,7 @@ mod tests {
             mod tests { fn t() { let _ = "Escape"; } }
             "#,
         );
-        assert_eq!(bad.len(), 3, "{bad:?}");
+        assert_eq!(bad.len(), 2, "`Esc` is no close key: {bad:?}");
         assert!(bad.iter().all(|v| v.reason.contains("[INV:close-request-single-path]")));
         assert!(scan(r#"fn f() { let _ = ("Tab", "Escaped", "esc"); }"#).is_empty());
     }

@@ -89,6 +89,13 @@ typedef struct NveTestOverlayItem {
   uint32_t anchor_node_id;
 } NveTestOverlayItem;
 
+typedef struct NveTestSceneFact {
+  uint64_t fact_id;
+  uint32_t stride;
+  uint32_t count;
+  const uint8_t* data;
+} NveTestSceneFact;
+
 typedef struct NveTestParagraphSpan {
   uint32_t owner_node_id;
   uint32_t text_off;
@@ -141,7 +148,8 @@ typedef struct NveTestSceneView {
   const NveTestTableCommand* commands;
   const uint8_t* command_bytes;
   const NveTestOverlayItem* overlays;
-  const uint8_t* top_layer_states;
+  const NveTestSceneFact* facts;
+  uint32_t fact_count;
 } NveTestSceneView;
 
 _Static_assert(sizeof(NveTestNodeRow) == 32, "NveNodeRow is 32 bytes");
@@ -174,8 +182,11 @@ _Static_assert(offsetof(NveTestSceneView, paragraph_text) == 184, "NveSceneView.
 _Static_assert(offsetof(NveTestSceneView, commands) == 192, "NveSceneView.commands @192");
 _Static_assert(offsetof(NveTestSceneView, command_bytes) == 200, "NveSceneView.command_bytes @200");
 _Static_assert(offsetof(NveTestSceneView, overlays) == 208, "NveSceneView.overlays @208");
-_Static_assert(offsetof(NveTestSceneView, top_layer_states) == 216, "NveSceneView.top_layer_states @216");
-_Static_assert(sizeof(NveTestSceneView) == 224, "NveSceneView is 224 bytes");
+_Static_assert(offsetof(NveTestSceneView, facts) == 216, "NveSceneView.facts @216");
+_Static_assert(offsetof(NveTestSceneView, fact_count) == 224, "NveSceneView.fact_count @224");
+_Static_assert(sizeof(NveTestSceneView) == 232, "NveSceneView is 232 bytes");
+_Static_assert(sizeof(NveTestSceneFact) == 24, "NveSceneFact is 24 bytes");
+_Static_assert(offsetof(NveTestSceneFact, data) == 16, "NveSceneFact.data @16");
 _Static_assert(offsetof(NveTestTableView, row_index_dir_len) == 24, "NveTableView.row_index_dir_len @24");
 _Static_assert(offsetof(NveTestTableView, rows) == 32, "NveTableView.rows @32");
 _Static_assert(offsetof(NveTestTableView, row_index_pages) == 64, "NveTableView.row_index_pages @64");

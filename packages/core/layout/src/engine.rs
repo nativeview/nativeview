@@ -32,7 +32,7 @@ pub trait StoreLayoutEngine: Send {
 
     /// The engine's top-layer index: the single source of which overlay roots are hoisted. After
     /// every [`Self::sync_changes`] it covers every store slot (`TopLayerIndex::sync` guarantees
-    /// it); the runtime publishes its `states()` zero-copy as `NveSceneView::top_layer_states`.
+    /// it); the runtime publishes its `states()` zero-copy as the `top_layer_states` scene fact.
     fn top_layer(&self) -> &TopLayerIndex;
 
     /// Variant of [`Self::sync_changes`] that also resolves active `:hover`/`:active` state rules

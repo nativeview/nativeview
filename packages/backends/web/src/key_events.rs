@@ -199,7 +199,7 @@ pub fn should_prevent_default_escape(
     modifiers: EventFlags,
     app_close_request: Option<bool>,
 ) -> bool {
-    key == "Escape"
+    nve_abi::is_close_request_key(key)
         && !modifiers.meta()
         && !modifiers.ctrl()
         && !modifiers.alt()

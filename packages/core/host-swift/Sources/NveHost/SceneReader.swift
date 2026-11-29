@@ -99,7 +99,7 @@ public extension OverlayItemABI {
     var backdropColor: UInt32 { backdrop_color }
 }
 
-/// `NveSceneView.top_layer_states` byte of one node (`NVE_TOP_LAYER_STATE_*`).
+/// `top_layer_states` scene-fact byte of one node (`NVE_TOP_LAYER_STATE_*`).
 public enum TopLayerState: UInt8, Sendable {
     /// Not a top-layer root.
     case none = 0
@@ -135,6 +135,7 @@ public protocol SceneViewABI {
     associatedtype TextRun: TextRunABI
     associatedtype TableCommand: TableCommandABI
     associatedtype OverlayItem: OverlayItemABI
+    associatedtype Fact: SceneFactABI
 
     var schema_hash: UInt64 { get }
     var frame_id: UInt64 { get }
@@ -171,7 +172,8 @@ public protocol SceneViewABI {
     var commands: UnsafePointer<TableCommand>! { get }
     var command_bytes: UnsafePointer<UInt8>! { get }
     var overlays: UnsafePointer<OverlayItem>! { get }
-    var top_layer_states: UnsafePointer<UInt8>! { get }
+    var facts: UnsafePointer<Fact>! { get }
+    var fact_count: UInt32 { get }
 }
 
 public enum SceneError: Error, Equatable, Sendable {
@@ -192,7 +194,9 @@ public enum SceneError: Error, Equatable, Sendable {
     case invalidCommand
     /// An `NveOverlayItem` entry has an invalid/dead/stale/duplicate node id, non-finite rect, layer, flags, or pad.
     case invalidOverlay
-    /// A `top_layer_states` byte exceeds `NVE_TOP_LAYER_STATE_HIDDEN`, or an overlay item is not hoisted.
+    /// The `facts` table is rejected by the generated `SceneFacts.resolve`.
+    case invalidSceneFact(SceneFactError)
+    /// An overlay item is not hoisted, or the close target / topmost modal is no open overlay.
     case invalidTopLayerState
 }
 
@@ -288,8 +292,8 @@ public struct SceneReader<View: SceneViewABI> {
     public let commandBytes: UnsafeBufferPointer<UInt8>
     /// Open top-layer overlays in back-to-front paint/hit-test order (`NveSceneView.overlays`).
     public let overlays: UnsafeBufferPointer<View.OverlayItem>
-    /// `node_capacity` `NVE_TOP_LAYER_STATE_*` bytes indexed by slot (read via `topLayerState(for:)`).
-    public let topLayerStates: UnsafeBufferPointer<UInt8>
+    /// The validated scene facts (`topLayerStates`, `closeTarget`, `topmostModal`; read node states via `topLayerState(for:)`).
+    public let facts: SceneFacts
 
     /// Validates the view behind `pointer` (as filled by `scene_acquire`).
     public static func open(_ pointer: UnsafePointer<View>?, expectedSchema: Key64) throws(SceneError) -> Self {
@@ -319,7 +323,7 @@ public struct SceneReader<View: SceneViewABI> {
         let commands = try buffer(v.commands, v.command_count)
         let commandBytes = try buffer(v.command_bytes, v.command_bytes_len)
         let overlays = try buffer(v.overlays, v.overlay_count)
-        let topLayerStates = try buffer(v.top_layer_states, v.node_capacity)
+        _ = try buffer(v.facts, v.fact_count)
         guard Utf8.isValid(UnsafeRawBufferPointer(text)), Utf8.isValid(UnsafeRawBufferPointer(paragraphText)) else {
             throw .invalidUtf8
         }
@@ -363,13 +367,16 @@ public struct SceneReader<View: SceneViewABI> {
                 throw .invalidCommand
             }
         }
-        guard !topLayerStates.contains(where: { UInt32($0) > nveTopLayerStateHidden }) else {
-            throw .invalidTopLayerState
-        }
         func isLive(_ raw: UInt32) -> Bool {
             let nid = NodeId(raw: raw)
             guard nid.index > 0, nid.index < rows.count else { return false }
             return rows[nid.index].isLive && rows[nid.index].generation == nid.generation
+        }
+        let facts: SceneFacts
+        do {
+            facts = try SceneFacts.resolve(v.facts, count: v.fact_count, nodeCapacity: v.node_capacity, isLive: isLive)
+        } catch {
+            throw .invalidSceneFact(error)
         }
         for ov in overlays {
             let idx = NodeId(raw: ov.node_id).index
@@ -379,7 +386,13 @@ public struct SceneReader<View: SceneViewABI> {
             else { throw .invalidOverlay }
             guard UInt32(ov.layer) <= nveOverlayLayerMax, ov._pad == 0, UInt32(ov.flags) & ~nveOverlayFlagMask == 0
             else { throw .invalidOverlay }
-            guard UInt32(topLayerStates[idx]) == nveTopLayerStateHoisted else { throw .invalidTopLayerState }
+            guard UInt32(facts.topLayerStatesAt(UInt32(idx))) == nveTopLayerStateHoisted else { throw .invalidTopLayerState }
+        }
+        // The close target and the topmost modal are open overlays (liveness checked by resolve).
+        for root in [facts.closeTarget, facts.topmostModal] where root != 0 {
+            guard UInt32(facts.topLayerStatesAt(UInt32(NodeId(raw: root).index))) == nveTopLayerStateHoisted else {
+                throw .invalidTopLayerState
+            }
         }
         guard TopLayerPolicy.idsUnique(overlays) else { throw .invalidOverlay }
         return Self(
@@ -387,15 +400,15 @@ public struct SceneReader<View: SceneViewABI> {
             childrenSlab: children, dirtyIndices: dirty, movedIndices: moved, removedIds: removed, tables: tables,
             scrollOffsets: scrolls, dirtyResources: dirtyResources, nodeToParagraph: nodeToParagraph,
             paragraphs: paragraphs, paragraphRuns: paragraphRuns, paragraphText: paragraphText,
-            commands: commands, commandBytes: commandBytes, overlays: overlays, topLayerStates: topLayerStates)
+            commands: commands, commandBytes: commandBytes, overlays: overlays, facts: facts)
     }
 
     /// O(1) top-layer state of packed `id`; `.none` for stale or out-of-range ids. Hosts never
     /// walk ancestors to find closed overlays.
     public func topLayerState(for id: NodeId) -> TopLayerState {
         let idx = id.index
-        guard idx < topLayerStates.count, rows[idx].generation == id.generation else { return .none }
-        return TopLayerState(rawValue: topLayerStates[idx]) ?? .none
+        guard idx < rows.count, rows[idx].generation == id.generation else { return .none }
+        return TopLayerState(rawValue: facts.topLayerStatesAt(UInt32(idx))) ?? .none
     }
 
     /// Open top-layer overlay for packed `id`, or `nil` when not an open top-layer overlay.

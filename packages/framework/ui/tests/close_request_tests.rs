@@ -62,33 +62,33 @@ fn escape_and_go_back_close_the_dialog_exactly_once_per_request() {
     assert!(key(&mut h, "esc-dlg-body", "GoBack", EventFlags::EMPTY));
     assert_eq!(h.text_of("state"), "false:2/2");
 
-    // Legacy `Esc` spelling.
+    // Neither the legacy `Esc` spelling nor an auto-repeat `Escape` is a close request.
     h.press("reopen");
-    assert!(key(&mut h, "esc-dlg-body", "Esc", EventFlags::EMPTY));
-    assert_eq!(h.text_of("state"), "false:3/3");
+    let _ = key(&mut h, "esc-dlg-body", "Esc", EventFlags::EMPTY);
+    let _ = key(&mut h, "esc-dlg-body", "Escape", EventFlags::MOD_REPEAT);
+    assert_eq!(h.text_of("state"), "true:2/2");
 
     // Two `Escape`s in ONE host batch coalesce into one close request: one report.
-    h.press("reopen");
     let mut batch = EventBatchBuf::new();
     h.push_keydown(&mut batch, "esc-dlg-body", "Escape", false);
     h.push_keydown(&mut batch, "esc-dlg-body", "Escape", false);
     h.dispatch(&batch);
-    assert_eq!(h.text_of("state"), "false:4/4");
+    assert_eq!(h.text_of("state"), "false:3/3");
 
     // An `Escape` committing an IME composition belongs to the IME, never a close request.
     h.press("reopen");
     let _ = key(&mut h, "esc-dlg-body", "Escape", EventFlags::COMPOSING);
-    assert_eq!(h.text_of("state"), "true:4/4");
+    assert_eq!(h.text_of("state"), "true:3/3");
 
     // Non-close keys never close.
     let _ = key(&mut h, "esc-dlg-body", "Backspace", EventFlags::EMPTY);
-    assert_eq!(h.text_of("state"), "true:4/4");
+    assert_eq!(h.text_of("state"), "true:3/3");
 
     // Once closed, a further `Escape` has no target and changes nothing.
     assert!(key(&mut h, "esc-dlg-body", "Escape", EventFlags::EMPTY));
-    assert_eq!(h.text_of("state"), "false:5/5");
+    assert_eq!(h.text_of("state"), "false:4/4");
     let _ = key(&mut h, "reopen", "Escape", EventFlags::EMPTY);
-    assert_eq!(h.text_of("state"), "false:5/5");
+    assert_eq!(h.text_of("state"), "false:4/4");
 }
 
 #[component]

@@ -9,6 +9,7 @@ export * from './direct_hybrid.ts';
 export * from './event_batch.ts';
 export * from './generated/nve_abi.generated.ts';
 export * from './generated/nve_tables.generated.ts';
+export * from './generated/scene_facts.generated.ts';
 export * from './hybrid_runtime.ts';
 export * from './js_value.ts';
 export * from './key64.ts';

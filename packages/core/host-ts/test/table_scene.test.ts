@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  CLOSE_REQUEST_KEYS,
+  isCloseRequestKey,
   FieldKind,
   Key64,
+  sceneFactEntries,
   LengthUnit,
   NVE_LAYOUT_RECT_LAYOUT,
   NVE_NODE_ROW_LAYOUT,
@@ -163,7 +166,20 @@ function linearMemory(tableWords = 6): Frame {
   place('removed', asBytes(words([42])));
   place('scroll', scrollOffsets([[NODE_ID(1, 1), 1.5, -2], [NODE_ID(2, 2), 3, 4]]));
   place('resources', asBytes(words([10, 20])));
-  place('topLayerStates', [0, 0, 0, 0]);
+  // Scene facts: the entries' bytes, then the `NveSceneFact` table pointing at them.
+  const fl = WASM32.sceneFact;
+  const entries = sceneFactEntries({ topLayerStates: new Uint8Array(CAP) });
+  const factTable = new Uint8Array(entries.length * fl.size);
+  const factView = new DataView(factTable.buffer);
+  entries.forEach((e, i) => {
+    const base = i * fl.size;
+    factView.setUint32(base + fl.factId, e.idLo, true);
+    factView.setUint32(base + fl.factId + 4, e.idHi, true);
+    factView.setUint32(base + fl.stride, e.stride, true);
+    factView.setUint32(base + fl.count, e.count, true);
+    factView.setUint32(base + fl.data, place(`fact${i}`, e.data), true);
+  });
+  place('facts', factTable);
   const denseRows = place('denseRows', asBytes(words([0, 0, 0, 0, 0, 0, ...ROWS, 0, 0, 0, 0, 0, 0])));
   place('denseDirty', asBytes(words([2])));
   const sparseRows = place('sparseRows', asBytes(words([1, 2, 3, 4])));
@@ -196,7 +212,7 @@ function linearMemory(tableWords = 6): Frame {
     [WASM32.textSlab, at.text!], [WASM32.childrenSlab, at.children!], [WASM32.dirtyIndices, at.dirty!],
     [WASM32.removedIds, at.removed!], [WASM32.tables, tables], [WASM32.scrollOffsets, at.scroll!],
     [WASM32.dirtyResources, at.resources!], [WASM32.movedIndices, at.moved!],
-    [WASM32.topLayerStates, at.topLayerStates!],
+    [WASM32.facts, at.facts!], [WASM32.factCount, 3],
   ] as const) mem.setUint32(view + off, v, true);
   return { memory, mem, view, at };
 }
@@ -308,9 +324,14 @@ test('wasm32 scene layout offsets are locked', () => {
       WASM32.commands,
       WASM32.commandBytes,
       WASM32.overlays,
-      WASM32.topLayerStates,
+      WASM32.facts,
+      WASM32.factCount,
     ],
-    [0, 8, 16, 56, 68, 72, 76, 80, 84, 104, 116, 120, 124, 128, 132, 136, 140, 144, 148],
+    [0, 8, 16, 56, 68, 72, 76, 80, 84, 104, 116, 120, 124, 128, 132, 136, 140, 144, 148, 152],
+  );
+  assert.deepEqual(
+    [WASM32.sceneFact.size, WASM32.sceneFact.factId, WASM32.sceneFact.stride, WASM32.sceneFact.count, WASM32.sceneFact.data],
+    [24, 0, 8, 12, 16],
   );
   assert.deepEqual([WASM32.tableView.stride, WASM32.tableView.rows, WASM32.tableView.rowIndexPages], [52, 32, 48]);
   assert.equal(NODE_ROW_BYTES, 32);
@@ -320,7 +341,7 @@ test('wasm32 scene layout offsets are locked', () => {
   assert.equal(NVE_OVERLAY_ITEM_LAYOUT.size, 32);
   assert.equal(NVE_OVERLAY_ITEM_LAYOUT.backdropColor, 24);
   assert.equal(NVE_OVERLAY_ITEM_LAYOUT.anchorNodeId, 28);
-  assert.equal(NVE_SCENE_VIEW_LAYOUT.size, 152);
+  assert.equal(NVE_SCENE_VIEW_LAYOUT.size, 160);
 });
 
 test('scene from wasm32 linear memory', () => {
@@ -514,7 +535,8 @@ function slabs(over: Partial<SceneSlabs>): SceneSlabs {
     expectedSchema: SCHEMA, schemaHash: SCHEMA, frameId: Key64.ZERO, nodeCapacity: 1,
     rows: new DataView(new ArrayBuffer(NODE_ROW_BYTES)), rects: new DataView(new ArrayBuffer(LAYOUT_RECT_BYTES)),
     textSlab: new Uint8Array(0), childrenSlab: empty, dirtyIndices: empty, removedIds: empty,
-    topLayerStates: new Uint8Array(16), // covers every capacity these fixtures use
+    // Hostile capacities (NaN, -1, ...) fail before the facts: any small table will do.
+    facts: sceneFactEntries({ topLayerStates: new Uint8Array(Number.isInteger(over.nodeCapacity) && over.nodeCapacity! >= 0 && over.nodeCapacity! <= 64 ? over.nodeCapacity! : 1) }),
     ...over,
   };
 }
@@ -631,7 +653,7 @@ test('multi-run paragraphs and ingress rejections', () => {
     childrenSlab: new DataView(f.memory, f.at.children!, 8),
     dirtyIndices: new DataView(f.memory, f.at.dirty!, 8),
     removedIds: new DataView(f.memory, f.at.removed!, 4),
-    topLayerStates: new Uint8Array(CAP),
+    facts: sceneFactEntries({ topLayerStates: new Uint8Array(CAP) }),
     nodeToParagraph: new DataView(n2p.buffer.slice(0)),
     paragraphs: new DataView(spanBuf.slice(0)),
     paragraphRuns: new DataView(runsBuf.slice(0)),
@@ -704,6 +726,7 @@ test('table commands and ingress rejections', () => {
 });
 
 test('top-layer overlays and ingress rejections', () => {
+  const STATES = Uint8Array.of(NONE, NONE, HOISTED, HIDDEN);
   const f = linearMemory();
   const mkSlabs = (over: Partial<SceneSlabs> = {}): SceneSlabs => ({
     expectedSchema: SCHEMA,
@@ -717,7 +740,7 @@ test('top-layer overlays and ingress rejections', () => {
     dirtyIndices: new DataView(f.memory, f.at.dirty!, 8),
     removedIds: new DataView(f.memory, f.at.removed!, 4),
     // Slot 2 hoisted (the open overlay), slot 3 hidden (a closed overlay root).
-    topLayerStates: Uint8Array.of(NONE, NONE, HOISTED, HIDDEN),
+    facts: sceneFactEntries({ topLayerStates: STATES }),
     ...over,
   });
   const mkOverlay = (nid: number, x: number, y: number, w: number, h: number, flags: number, layer: number, pad = 0, anchor = 0): DataView => {
@@ -753,11 +776,25 @@ test('top-layer overlays and ingress rejections', () => {
   assert.equal(ov.topLayerState(NODE_ID(1, 1)), NONE);
   assert.equal(ov.topLayerState(NODE_ID(2, 9)), NONE, 'stale generation');
   assert.equal(ov.topLayerState(NODE_ID(99, 0)), NONE, 'out of range');
-  expectScene('missingSlab', () => new SceneReader(mkSlabs({ topLayerStates: new Uint8Array(CAP - 1) })), 'short topLayerStates');
-  expectScene('invalidTopLayerState', () => new SceneReader(mkSlabs({ topLayerStates: Uint8Array.of(0, HIDDEN + 1, 0, 0) })), 'state out of range');
+  // Scene facts: read back, then every table / element / cross-fact violation.
+  const open = mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 1, 1);
+  const withFacts = (facts: Parameters<typeof sceneFactEntries>[0]) => mkSlabs({ overlays: open, facts: sceneFactEntries(facts) });
+  const factScene = new SceneReader(withFacts({ topLayerStates: STATES, closeTarget: NODE_ID(2, 2), topmostModal: NODE_ID(2, 2) }));
+  assert.deepEqual([factScene.facts.closeTarget, factScene.facts.topmostModal], [NODE_ID(2, 2), NODE_ID(2, 2)]);
+  assert.equal(s.facts.closeTarget, 0, 'no close target by default');
+  expectScene('invalidSceneFact', () => new SceneReader(withFacts({ topLayerStates: STATES.subarray(0, CAP - 1) })), 'short topLayerStates');
+  expectScene('invalidSceneFact', () => new SceneReader(withFacts({ topLayerStates: Uint8Array.of(0, HIDDEN + 1, HOISTED, 0) })), 'state out of range');
+  expectScene('invalidSceneFact', () => new SceneReader(withFacts({ topLayerStates: STATES, closeTarget: NODE_ID(2, 9) })), 'stale close target');
+  expectScene('invalidSceneFact', () => new SceneReader(withFacts({ topLayerStates: STATES, topmostModal: NODE_ID(99, 0) })), 'modal out of range');
+  expectScene('invalidTopLayerState', () => new SceneReader(withFacts({ topLayerStates: STATES, topmostModal: NODE_ID(3, 1) })), 'hidden modal');
+  const good = sceneFactEntries({ topLayerStates: STATES });
+  expectScene('invalidSceneFact', () => new SceneReader(mkSlabs({ overlays: open, facts: good.slice(1) })), 'missing fact');
+  expectScene('invalidSceneFact', () => new SceneReader(mkSlabs({ overlays: open, facts: [...good, good[1]!] })), 'duplicate fact');
+  expectScene('invalidSceneFact', () => new SceneReader(mkSlabs({ overlays: open, facts: [...good, { ...good[1]!, idLo: good[1]!.idLo ^ 1 }] })), 'unknown fact');
+  expectScene('invalidSceneFact', () => new SceneReader(mkSlabs({ overlays: open, facts: [good[0]!, { ...good[1]!, stride: 2 }, good[2]!] })), 'scalar stride');
   expectScene('invalidTopLayerState', () => new SceneReader(mkSlabs({
     overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, 1),
-    topLayerStates: Uint8Array.of(NONE, NONE, HIDDEN, NONE),
+    facts: sceneFactEntries({ topLayerStates: Uint8Array.of(NONE, NONE, HIDDEN, NONE) }),
   })), 'overlay not hoisted');
   expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, NVE_OVERLAY_FLAG_MASK + 1, 1) })), 'unknown flag bit');
   expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, NVE_OVERLAY_LAYER_MAX + 1) })), 'layer past max');
@@ -773,4 +810,11 @@ test('top-layer overlays and ingress rejections', () => {
   expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0x80, 1) })), 'bad flags');
   expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, 1, 1) })), 'non-zero pad');
   expectScene('missingSlab', () => new SceneReader(mkSlabs({ overlays: new DataView(new ArrayBuffer(20)) })), 'ragged overlays slab');
+});
+
+test('close-request keys are the one generated list: Escape and GoBack, exact, no legacy Esc', () => {
+  assert.deepEqual([...CLOSE_REQUEST_KEYS], ['Escape', 'GoBack']);
+  assert.ok(Object.isFrozen(CLOSE_REQUEST_KEYS));
+  for (const k of ['Escape', 'GoBack']) assert.ok(isCloseRequestKey(k), k);
+  for (const k of ['Esc', 'escape', 'Back', '']) assert.ok(!isCloseRequestKey(k), k);
 });

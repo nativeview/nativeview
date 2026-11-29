@@ -6,7 +6,7 @@ final class SceneReaderTests: XCTestCase {
     private let schema = Key64(0xF00D_FACE_C0FF_EE11)
 
     private func scene() throws -> SceneReader<NveTestSceneView> {
-        try SceneReader.open(nve_test_scene(), expectedSchema: schema)
+        try SceneReader.open(testScene(), expectedSchema: schema)
     }
 
     private func assertRejects(_ v: NveTestSceneView, _ expected: SceneError, line: UInt = #line) {
@@ -116,10 +116,10 @@ final class SceneReaderTests: XCTestCase {
         XCTAssertThrowsError(try SceneReader<NveTestSceneView>.open(nil, expectedSchema: schema)) {
             XCTAssertEqual($0 as? SceneError, .nullView)
         }
-        XCTAssertThrowsError(try SceneReader.open(nve_test_scene(), expectedSchema: Key64(1))) {
+        XCTAssertThrowsError(try SceneReader.open(testScene(), expectedSchema: Key64(1))) {
             XCTAssertEqual($0 as? SceneError, .schemaMismatch(expected: Key64(1), actual: schema))
         }
-        let base = try XCTUnwrap(nve_test_scene()).pointee
+        let base = testScene()
         var v = base
         v.rows = nil
         assertRejects(v, .nullSlab)
@@ -153,9 +153,12 @@ final class SceneReaderTests: XCTestCase {
         v.node_capacity = .max
         let fits = UInt64(UInt32.max) <= UInt64(Int.max / MemoryLayout<NveTestNodeRow>.stride)
         if !fits { assertRejects(v, .nullSlab) }
-        // Empty views are valid with null pointers.
+        // Empty views are valid with null pointers, but never without the scene facts.
         var empty = NveTestSceneView()
         empty.schema_hash = schema.value
+        assertRejects(empty, .invalidSceneFact(.missing))
+        let facts0 = testFacts(nodeCapacity: 0)
+        empty.bind(facts0)
         let e = try SceneReader.open(empty, expectedSchema: schema)
         XCTAssertEqual(e.nodeCapacity, 0)
         XCTAssertNil(e.nodeId(at: 1))
@@ -164,7 +167,7 @@ final class SceneReaderTests: XCTestCase {
     }
 
     func testRejectsMisalignedSlabs() throws {
-        let base = try XCTUnwrap(nve_test_scene()).pointee
+        let base = testScene()
         let words: [UInt32] = [0, 0, 0]
         try words.withUnsafeBytes { raw in
             let odd = try XCTUnwrap(raw.baseAddress).advanced(by: 1)
@@ -187,7 +190,7 @@ final class SceneReaderTests: XCTestCase {
     }
 
     func testRejectsInvalidUtf8AndTables() throws {
-        let base = try XCTUnwrap(nve_test_scene()).pointee
+        let base = testScene()
         let bad: [UInt8] = [0xC0, 0xAF]
         bad.withUnsafeBufferPointer { bp in
             var v = base
@@ -222,7 +225,7 @@ final class SceneReaderTests: XCTestCase {
     /// Open is O(changed + tables): dirty / moved indices are bounds-checked, scroll offsets and
     /// dirty resources must be strictly ascending (scroll lookups binary-search them).
     func testRejectsOutOfRangeIndicesAndUnsortedIds() throws {
-        let base = try XCTUnwrap(nve_test_scene()).pointee
+        let base = testScene()
         let past: [UInt32] = [base.node_capacity]
         past.withUnsafeBufferPointer { p in
             var v = base
@@ -285,7 +288,7 @@ final class SceneReaderTests: XCTestCase {
     }
 
     func testParagraphSpansAndRejections() throws {
-        let base = try XCTUnwrap(nve_test_scene()).pointee
+        let base = testScene()
         // Live node 2 has NodeId(index: 2, generation: 1).
         let ownerId = NodeId(index: 2, generation: 1).raw
         let paraBytes = Array("hé world".utf8)
@@ -375,7 +378,7 @@ final class SceneReaderTests: XCTestCase {
     }
 
     func testTableCommandsAndRejections() throws {
-        let base = try XCTUnwrap(nve_test_scene()).pointee
+        let base = testScene()
         let key = Key64.of("nve.web_view")
         let payload: [UInt8] = Array("https://nve.dev".utf8)
         let cmds = [
@@ -445,7 +448,6 @@ final class SceneReaderTests: XCTestCase {
     }
 
     func testOverlaysAndValidation() throws {
-        var v = nve_test_scene()!.pointee
         let flags = UInt16(nveOverlayFlagModal | nveOverlayFlagBackdropScrim | nveOverlayFlagCloseOnEscape)
         let good = NveTestOverlayItem(
             node_id: NodeId(index: 2, generation: 1).raw,
@@ -454,82 +456,113 @@ final class SceneReaderTests: XCTestCase {
             backdrop_color: 0x8C2A_170F, anchor_node_id: NodeId(index: 1, generation: 0).raw
         )
         // Slot 1 hidden (closed overlay root), slot 2 hoisted (the open overlay).
-        let states: [UInt8] = [0, UInt8(nveTopLayerStateHidden), UInt8(nveTopLayerStateHoisted), 0]
-        try states.withUnsafeBufferPointer { sp in
-            v.top_layer_states = sp.baseAddress
-            try withUnsafePointer(to: good) { ptr in
-                v.overlay_count = 1
-                v.overlays = ptr
-                let s = try SceneReader.open(v, expectedSchema: schema)
-                XCTAssertEqual(s.overlays.count, 1)
-                let ov = try XCTUnwrap(s.overlay(for: NodeId(index: 2, generation: 1)))
-                XCTAssertEqual(ov.x, 24)
-                XCTAssertTrue(ov.isModal && ov.hasBackdropScrim && !ov.lightDismiss && ov.closeOnEscape)
-                XCTAssertEqual(ov.backdropColor, 0x8C2A_170F)
-                XCTAssertEqual(ov.anchor_node_id, NodeId(index: 1, generation: 0).raw)
-                XCTAssertNil(s.overlay(for: NodeId(raw: 0xDEAD)))
-                XCTAssertEqual(s.topLayerState(for: NodeId(index: 2, generation: 1)), .hoisted)
-                XCTAssertEqual(s.topLayerState(for: NodeId(index: 1, generation: 0)), .hidden)
-                XCTAssertEqual(s.topLayerState(for: NodeId(index: 3, generation: 2)), .none)
-                XCTAssertEqual(s.topLayerState(for: NodeId(index: 2, generation: 9)), .none, "stale generation")
-                XCTAssertEqual(s.topLayerState(for: NodeId(index: 99, generation: 0)), .none, "out of range")
-            }
+        let facts = testFacts(nodeCapacity: 4)
+        facts.topLayerStates[1] = UInt8(nveTopLayerStateHidden)
+        facts.topLayerStates[2] = UInt8(nveTopLayerStateHoisted)
+        var v = testScene()
+        v.bind(facts)
+        try withUnsafePointer(to: good) { ptr in
+            var ov = v  // `ptr` dies with this closure: never store it in `v`
+            ov.overlay_count = 1
+            ov.overlays = ptr
+            let s = try SceneReader.open(ov, expectedSchema: schema)
+            XCTAssertEqual(s.overlays.count, 1)
+            let item = try XCTUnwrap(s.overlay(for: NodeId(index: 2, generation: 1)))
+            XCTAssertEqual(item.x, 24)
+            XCTAssertTrue(item.isModal && item.hasBackdropScrim && !item.lightDismiss && item.closeOnEscape)
+            XCTAssertEqual(item.backdropColor, 0x8C2A_170F)
+            XCTAssertEqual(item.anchor_node_id, NodeId(index: 1, generation: 0).raw)
+            XCTAssertNil(s.overlay(for: NodeId(raw: 0xDEAD)))
+            XCTAssertEqual(s.topLayerState(for: NodeId(index: 2, generation: 1)), .hoisted)
+            XCTAssertEqual(s.topLayerState(for: NodeId(index: 1, generation: 0)), .hidden)
+            XCTAssertEqual(s.topLayerState(for: NodeId(index: 3, generation: 2)), .none)
+            XCTAssertEqual(s.topLayerState(for: NodeId(index: 2, generation: 9)), .none, "stale generation")
+            XCTAssertEqual(s.topLayerState(for: NodeId(index: 99, generation: 0)), .none, "out of range")
+            XCTAssertEqual(s.facts.closeTarget, 0, "no close target by default")
 
-            // NULL slabs
-            var bv = v
-            bv.overlay_count = 1
-            bv.overlays = nil
-            assertRejects(bv, .nullSlab)
-            bv = v
-            bv.top_layer_states = nil
-            assertRejects(bv, .nullSlab)
+            // The close target / topmost modal facts read back; a dead one is a fact error, a
+            // live one that is no open overlay a top-layer error.
+            facts.closeTarget = good.node_id
+            facts.topmostModal = good.node_id
+            let owned = try SceneReader.open(ov, expectedSchema: schema)
+            XCTAssertEqual(owned.facts.closeTarget, good.node_id)
+            XCTAssertEqual(owned.facts.topmostModal, good.node_id)
+            facts.closeTarget = NodeId(index: 2, generation: 9).raw
+            assertRejects(ov, .invalidSceneFact(.value))
+            facts.closeTarget = 0
+            facts.topmostModal = NodeId(index: 1, generation: 0).raw
+            assertRejects(ov, .invalidTopLayerState)
+            facts.topmostModal = 0
+        }
 
-            // Dead slot / stale gen / NaN / negative width / bad layer / unknown flag bits / non-zero pad
-            func item(_ id: UInt32, x: Float = 0, width: Float = 10, flags: UInt16 = 0, layer: UInt8 = 1, pad: UInt8 = 0,
-                      anchor: UInt32 = 0)
-                -> NveTestOverlayItem {
-                NveTestOverlayItem(node_id: id, x: x, y: 0, width: width, height: 10, flags: flags, layer: layer,
-                                   _pad: pad, backdrop_color: 0, anchor_node_id: anchor)
+        // NULL slabs; table shape violations.
+        var bv = v
+        bv.overlay_count = 1
+        bv.overlays = nil
+        assertRejects(bv, .nullSlab)
+        bv = v
+        bv.facts = nil
+        assertRejects(bv, .nullSlab)
+        bv = v
+        bv.fact_count -= 1
+        assertRejects(bv, .invalidSceneFact(.missing))
+        let entries = Array(facts.entries)
+        for (bad, error) in [
+            ([entries[0], entries[1], entries[1]], SceneFactError.duplicate),
+            ([entries[0], entries[1], entries[2], NveTestSceneFact(fact_id: entries[1].fact_id ^ 1, stride: 4, count: 1,
+                                                                   data: entries[1].data)], .unknown),
+            ([entries[0], NveTestSceneFact(fact_id: entries[1].fact_id, stride: 2, count: 1, data: entries[1].data),
+              entries[2]], .shape),
+            ([NveTestSceneFact(fact_id: entries[0].fact_id, stride: 1, count: 3, data: entries[0].data), entries[1],
+              entries[2]], .shape),
+        ] {
+            bad.withUnsafeBufferPointer { bp in
+                var mv = v
+                mv.facts = bp.baseAddress
+                mv.fact_count = UInt32(bp.count)
+                assertRejects(mv, .invalidSceneFact(error))
             }
-            let bads: [NveTestOverlayItem] = [
-                item(good.node_id, anchor: NodeId(index: 3, generation: 2).raw),
-                item(good.node_id, anchor: NodeId(index: 99, generation: 0).raw),
-                item(NodeId(index: 3, generation: 2).raw),
-                item(NodeId(index: 2, generation: 9).raw),
-                item(good.node_id, x: .nan),
-                item(good.node_id, width: -1),
-                item(good.node_id, layer: UInt8(nveOverlayLayerMax) + 1),
-                item(good.node_id, flags: 0x80),
-                item(good.node_id, flags: UInt16(nveOverlayFlagMask) + 1),
-                item(good.node_id, pad: 1),
-            ]
-            for bad in bads {
-                withUnsafePointer(to: bad) { ptr in
-                    var mv = v
-                    mv.overlay_count = 1
-                    mv.overlays = ptr
-                    assertRejects(mv, .invalidOverlay)
-                }
+        }
+
+        // Dead slot / stale gen / NaN / negative width / bad layer / unknown flag bits / non-zero pad
+        func item(_ id: UInt32, x: Float = 0, width: Float = 10, flags: UInt16 = 0, layer: UInt8 = 1, pad: UInt8 = 0,
+                  anchor: UInt32 = 0)
+            -> NveTestOverlayItem {
+            NveTestOverlayItem(node_id: id, x: x, y: 0, width: width, height: 10, flags: flags, layer: layer,
+                               _pad: pad, backdrop_color: 0, anchor_node_id: anchor)
+        }
+        let bads: [NveTestOverlayItem] = [
+            item(good.node_id, anchor: NodeId(index: 3, generation: 2).raw),
+            item(good.node_id, anchor: NodeId(index: 99, generation: 0).raw),
+            item(NodeId(index: 3, generation: 2).raw),
+            item(NodeId(index: 2, generation: 9).raw),
+            item(good.node_id, x: .nan),
+            item(good.node_id, width: -1),
+            item(good.node_id, layer: UInt8(nveOverlayLayerMax) + 1),
+            item(good.node_id, flags: 0x80),
+            item(good.node_id, flags: UInt16(nveOverlayFlagMask) + 1),
+            item(good.node_id, pad: 1),
+        ]
+        for bad in bads {
+            withUnsafePointer(to: bad) { ptr in
+                var mv = v
+                mv.overlay_count = 1
+                mv.overlays = ptr
+                assertRejects(mv, .invalidOverlay)
             }
         }
 
         // An out-of-range state byte, and an overlay item whose slot is not hoisted.
-        let badState: [UInt8] = [0, UInt8(nveTopLayerStateHidden) + 1, UInt8(nveTopLayerStateHoisted), 0]
-        badState.withUnsafeBufferPointer { sp in
-            var mv = v
-            mv.overlay_count = 0
-            mv.top_layer_states = sp.baseAddress
+        facts.topLayerStates[1] = UInt8(nveTopLayerStateHidden) + 1
+        var mv = v
+        mv.overlay_count = 0
+        assertRejects(mv, .invalidSceneFact(.value))
+        facts.topLayerStates[1] = 0
+        facts.topLayerStates[2] = UInt8(nveTopLayerStateHidden)
+        withUnsafePointer(to: good) { ptr in
+            mv.overlay_count = 1
+            mv.overlays = ptr
             assertRejects(mv, .invalidTopLayerState)
-        }
-        let notHoisted: [UInt8] = [0, 0, UInt8(nveTopLayerStateHidden), 0]
-        notHoisted.withUnsafeBufferPointer { sp in
-            withUnsafePointer(to: good) { ptr in
-                var mv = v
-                mv.overlay_count = 1
-                mv.overlays = ptr
-                mv.top_layer_states = sp.baseAddress
-                assertRejects(mv, .invalidTopLayerState)
-            }
         }
     }
 }

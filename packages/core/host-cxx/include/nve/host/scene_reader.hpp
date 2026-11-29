@@ -2,8 +2,8 @@
 // scene ABI every host reads, published by `libnve_runtime` straight from `NodeStore` slabs).
 //
 // `open()` validates `NVE_RUNTIME_SCHEMA_HASH`, every borrowed slab pointer/count pair, UTF-8
-// `text_slab`, and every published `NveTableView` once; afterwards reads are O(1) bounds checks
-// that never re-validate.
+// `text_slab`, every published `NveTableView`, and the scene facts (generated `SceneFacts`) once;
+// afterwards reads are O(1) bounds checks that never re-validate.
 #pragma once
 
 #include <algorithm>
@@ -15,6 +15,7 @@
 #include <string_view>
 
 #include "../generated/nve_runtime_abi.generated.h"
+#include "../generated/nve_scene_facts.generated.hpp"
 #include "table_reader.hpp"
 #include "top_layer_policy.hpp"
 #include "utf8.h"
@@ -36,7 +37,8 @@ enum class SceneError : uint8_t {
   InvalidParagraph,        ///< paragraph mapping, span, or run partition/font-family slice is malformed
   InvalidCommand,          ///< a table command payload span exceeds `command_bytes_len`
   InvalidOverlay,          ///< an `NveOverlayItem` entry has an invalid or repeated node id, non-finite rect, layer, flags, or pad
-  InvalidTopLayerState,    ///< a `top_layer_states` byte exceeds `NVE_TOP_LAYER_STATE_HIDDEN`, or an overlay item is not hoisted
+  InvalidSceneFact,        ///< the `facts` table is rejected by `SceneFacts::resolve` (`fact_error()` says why)
+  InvalidTopLayerState,    ///< an overlay item is not hoisted, or the close target / topmost modal is no open overlay
 };
 
 /// Validated zero-copy reader over a borrowed `NveSceneView`.
@@ -49,10 +51,11 @@ class SceneReader {
       const NveSceneView* view,
       Key64 expected_schema = Key64{NVE_RUNTIME_SCHEMA_HASH},
       SceneError* error = nullptr) noexcept {
-    const SceneError e = validate(view, expected_schema);
+    SceneFacts facts;
+    const SceneError e = validate(view, expected_schema, facts);
     if (error != nullptr) *error = e;
     if (e != SceneError::None) return std::nullopt;
-    return SceneReader(*view);
+    return SceneReader(*view, facts);
   }
 
   [[nodiscard]] uint64_t frame_id() const noexcept { return frame_id_; }
@@ -226,19 +229,21 @@ class SceneReader {
   /// pointer-down light-dismiss).
   [[nodiscard]] TopLayerPolicy top_layer() const noexcept { return TopLayerPolicy(overlays_); }
 
-  /// O(1) top-layer state of packed `NodeId` (`NVE_TOP_LAYER_STATE_*`): `HOISTED` for an
-  /// effectively-open top-layer root, `HIDDEN` for a closed overlay root (keep its subtree alive
-  /// but hidden), `NONE` otherwise and for stale / out-of-range ids. Hosts never walk ancestors.
+  /// The frame's validated scene facts (`close_target()`, `topmost_modal()`, ...).
+  [[nodiscard]] const SceneFacts& facts() const noexcept { return facts_; }
+
+  /// O(1) top-layer state of packed `NodeId` (`NVE_TOP_LAYER_STATE_*`, the `top_layer_states`
+  /// fact): `HOISTED` for an effectively-open top-layer root, `HIDDEN` for a closed overlay root
+  /// (keep its subtree alive but hidden), `NONE` otherwise and for stale / out-of-range ids.
+  /// Hosts never walk ancestors.
   [[nodiscard]] uint8_t top_layer_state(uint32_t node_id) const noexcept {
     const uint32_t idx = node_index(node_id);
-    if (idx >= top_layer_states_.size() || rows_[idx].generation != node_generation(node_id)) {
-      return NVE_TOP_LAYER_STATE_NONE;
-    }
-    return top_layer_states_[idx];
+    if (idx >= rows_.size() || rows_[idx].generation != node_generation(node_id)) return NVE_TOP_LAYER_STATE_NONE;
+    return facts_.top_layer_states_at(idx);
   }
 
  private:
-  explicit SceneReader(const NveSceneView& v) noexcept
+  SceneReader(const NveSceneView& v, const SceneFacts& facts) noexcept
       : frame_id_(v.frame_id),
         scene_epoch_(v.scene_epoch),
         rows_(span_of(v.rows, v.node_capacity)),
@@ -263,7 +268,7 @@ class SceneReader {
         commands_(span_of(v.commands, v.command_count)),
         command_bytes_(span_of(v.command_bytes, v.command_bytes_len)),
         overlays_(span_of(v.overlays, v.overlay_count)),
-        top_layer_states_(span_of(v.top_layer_states, v.node_capacity)) {}
+        facts_(facts) {}
 
   template <class T>
   static std::span<const T> span_of(const T* p, uint32_t count) noexcept {
@@ -278,7 +283,7 @@ class SceneReader {
     return SceneError::None;
   }
 
-  static SceneError validate(const NveSceneView* v, Key64 expected_schema) noexcept {
+  static SceneError validate(const NveSceneView* v, Key64 expected_schema, SceneFacts& facts) noexcept {
     if (v == nullptr) return SceneError::NullView;
     if (v->schema_hash != expected_schema.value) return SceneError::SchemaMismatch;
     if (const SceneError e = check_slab(v->rows, v->node_capacity); e != SceneError::None) return e;
@@ -300,7 +305,7 @@ class SceneReader {
     if (const SceneError e = check_slab(v->commands, v->command_count); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->command_bytes, v->command_bytes_len); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->overlays, v->overlay_count); e != SceneError::None) return e;
-    if (const SceneError e = check_slab(v->top_layer_states, v->node_capacity); e != SceneError::None) return e;
+    if (const SceneError e = check_slab(v->facts, v->fact_count); e != SceneError::None) return e;
     if (v->text_slab_len > 0u && nve_utf8_valid(v->text_slab, v->text_slab_len) == 0) {
       return SceneError::InvalidUtf8;
     }
@@ -378,15 +383,13 @@ class SceneReader {
         return SceneError::InvalidCommand;
       }
     }
-    for (uint32_t i = 0u; i < v->node_capacity; ++i) {
-      if (v->top_layer_states[i] > NVE_TOP_LAYER_STATE_HIDDEN) return SceneError::InvalidTopLayerState;
-    }
     const auto is_live_id = [v](uint32_t id) noexcept {
       const uint32_t idx = node_index(id);
       if (idx == 0u || idx >= v->node_capacity) return false;
       const NveNodeRow& row = v->rows[idx];
       return (row.flags & NVE_NODE_ROW_FLAG_LIVE) != 0u && row.generation == node_generation(id);
     };
+    if (SceneFacts::resolve(*v, is_live_id, facts) != SceneFactError::None) return SceneError::InvalidSceneFact;
     for (uint32_t i = 0u; i < v->overlay_count; ++i) {
       const NveOverlayItem& ov = v->overlays[i];
       const uint32_t idx = node_index(ov.node_id);
@@ -399,9 +402,15 @@ class SceneReader {
       if (ov.layer > NVE_OVERLAY_LAYER_MAX || ov._pad != 0u || (ov.flags & ~NVE_OVERLAY_FLAG_MASK) != 0u) {
         return SceneError::InvalidOverlay;
       }
-      if (v->top_layer_states[idx] != NVE_TOP_LAYER_STATE_HOISTED) return SceneError::InvalidTopLayerState;
+      if (facts.top_layer_states_at(idx) != NVE_TOP_LAYER_STATE_HOISTED) return SceneError::InvalidTopLayerState;
     }
     if (!overlay_ids_unique(span_of(v->overlays, v->overlay_count))) return SceneError::InvalidOverlay;
+    // The close target and the topmost modal are open overlays (live ids are checked by resolve).
+    for (const uint32_t root : {facts.close_target(), facts.topmost_modal()}) {
+      if (root != 0u && facts.top_layer_states_at(node_index(root)) != NVE_TOP_LAYER_STATE_HOISTED) {
+        return SceneError::InvalidTopLayerState;
+      }
+    }
     return SceneError::None;
   }
 
@@ -432,7 +441,7 @@ class SceneReader {
   std::span<const NveTableCommand> commands_;
   std::span<const uint8_t> command_bytes_;
   std::span<const NveOverlayItem> overlays_;
-  std::span<const uint8_t> top_layer_states_;
+  SceneFacts facts_;
 };
 
 }  // namespace nve::host

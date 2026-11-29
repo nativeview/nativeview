@@ -23,7 +23,6 @@ import 'generated/nve_abi_const.generated.dart'
         nveOverlayFlagModal,
         nveOverlayItemSize,
         nveOverlayLayerMax,
-        nveTopLayerStateHidden,
         nveTopLayerStateHoisted,
         nveTopLayerStateNone;
 import 'scene_reader.dart' show SceneErrorKind, SceneException, SceneReader;
@@ -51,8 +50,9 @@ enum OverlayPress {
 }
 
 final class OverlaySlab {
-  /// Validates [overlays] (whole `NveOverlayItem` words) and [topLayerStates] (`>= nodeCapacity`
-  /// bytes) against [scene]'s rows; throws [SceneException] on the first invalid entry.
+  /// Validates [overlays] (whole `NveOverlayItem` words) against [scene]'s rows and its
+  /// `top_layer_states` scene fact (already validated by `SceneFacts.resolve`); throws
+  /// [SceneException] on the first invalid entry.
   OverlaySlab(this._scene, Uint32List overlays, Uint8List topLayerStates)
       : _items = overlays.isEmpty ? overlays : Uint32List.fromList(overlays),
         _states = topLayerStates {
@@ -61,14 +61,6 @@ final class OverlaySlab {
           SceneErrorKind.missingSlab, 'overlays has ${overlays.length} words, not a multiple of $overlayItemWords');
     }
     final cap = _scene.nodeCapacity;
-    if (topLayerStates.length < cap) {
-      throw SceneException(SceneErrorKind.missingSlab, 'topLayerStates has ${topLayerStates.length} bytes < nodeCapacity $cap');
-    }
-    for (var i = 0; i < cap; i++) {
-      if (topLayerStates[i] > nveTopLayerStateHidden) {
-        throw SceneException(SceneErrorKind.invalidTopLayerState, 'topLayerStates[$i] = ${topLayerStates[i]}');
-      }
-    }
     if (count > 0 && _seen.length < cap) _seen = Uint32List(cap);
     if (++_stamp > 0xFFFFFFFF) {
       _seen.fillRange(0, _seen.length, 0);

@@ -3,6 +3,7 @@
 // `DirectByteBuffer`s, and serves published resource bytes.
 #include "NveAndroidSurface.hpp"
 
+#include <iterator>
 #include <span>
 
 using nve::android::AndroidSurface;
@@ -115,9 +116,13 @@ bool pack(JNIEnv* env, AndroidSurface& s, jlongArray header, jobjectArray slabs)
       set_slab(env, s, slabs, frame::S_PARAGRAPH_TEXT, v.paragraph_text, v.paragraph_text_len) &&
       set_slab(env, s, slabs, frame::S_COMMANDS, r.commands().data(), bytes_of(r.commands())) &&
       set_slab(env, s, slabs, frame::S_COMMAND_BYTES, r.command_bytes().data(), r.command_bytes().size()) &&
-      set_slab(env, s, slabs, frame::S_OVERLAYS, r.overlays().data(), bytes_of(r.overlays())) &&
-      set_slab(env, s, slabs, frame::S_TOP_LAYER_STATES, v.top_layer_states, v.node_capacity);
+      set_slab(env, s, slabs, frame::S_OVERLAYS, r.overlays().data(), bytes_of(r.overlays()));
   if (!slabs_ok) return false;
+  // Fact `i` (resolved by id; `SceneReader::open` validated the table) is slab `S_FACTS + i`.
+  for (size_t i = 0u; i < std::size(nve::host::SCENE_FACT_IDS); ++i) {
+    const nve::host::SceneFactBytes b = nve::host::scene_fact_bytes(v, nve::host::SCENE_FACT_IDS[i]);
+    if (!set_slab(env, s, slabs, frame::S_FACTS + i, b.data, b.len)) return false;
+  }
   for (uint32_t t = 0u; t < v.table_count; ++t) {
     const NveTableView& tv = v.tables[t];
     jlong* th = h + frame::H_TABLES + t * frame::TABLE_HEADER_STRIDE;

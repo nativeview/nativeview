@@ -36,8 +36,8 @@ public final class OverlaySlab {
     private int[] parentOverlay = new int[0];
     /** Viewport box {@code (x, y, w, h)} of overlay {@code i}'s anchor; {@code w < 0} when unanchored. */
     private float[] anchorBox = new float[0];
-    private ByteBuffer states;
-    private int statesBase;
+    /** The attached frame's validated scene facts ({@code top_layer_states}); null when detached. */
+    private NveSceneFacts states;
     private int capacity;
     /** The attached frame's validated items, copied by {@link #capture}. */
     private ByteBuffer pending;
@@ -56,16 +56,8 @@ public final class OverlaySlab {
      * Validates the overlay items and the state slab against {@code rows} ({@code cap} rows,
      * already size-checked) and binds the state slab. Nothing is copied yet ({@link #capture}).
      */
-    void attach(ByteBuffer ovs, int n, ByteBuffer stateSlab, ByteBuffer rows, int cap) {
+    void attach(ByteBuffer ovs, int n, NveSceneFacts facts, ByteBuffer rows, int cap) {
         SceneReader.requireBytes(ovs, (long) n * ITEM, "overlays");
-        SceneReader.requireBytes(stateSlab, cap, "topLayerStates");
-        final ByteBuffer st = SceneReader.le(stateSlab);
-        final int stBase = SceneReader.base(stateSlab);
-        for (int i = 0; i < cap; i++) {
-            if ((st.get(stBase + i) & 0xFF) > NveRuntimeAbi.TOP_LAYER_STATE_HIDDEN) {
-                throw new SceneException(SceneException.Kind.INVALID_TOP_LAYER_STATE, "slot " + i);
-            }
-        }
         final ByteBuffer ov = SceneReader.le(ovs);
         final int ovBase = SceneReader.base(ovs);
         final ByteBuffer r = SceneReader.le(rows);
@@ -97,12 +89,11 @@ public final class OverlaySlab {
             if (layer > NveRuntimeAbi.OVERLAY_LAYER_MAX || pad != 0 || (flags & ~NveRuntimeAbi.OVERLAY_FLAG_MASK) != 0) {
                 invalid(i, "flags/layer/pad invalid");
             }
-            if ((st.get(stBase + idx) & 0xFF) != NveRuntimeAbi.TOP_LAYER_STATE_HOISTED) {
+            if (facts.topLayerStatesAt(idx) != NveRuntimeAbi.TOP_LAYER_STATE_HOISTED) {
                 throw new SceneException(SceneException.Kind.INVALID_TOP_LAYER_STATE, "overlay " + i + " not hoisted");
             }
         }
-        states = st;
-        statesBase = stBase;
+        states = facts;
         capacity = cap;
         pending = ov;
         pendingBase = ovBase;
@@ -131,8 +122,9 @@ public final class OverlaySlab {
 
     /** Drops the live frame; the captured items and policy stay readable. */
     void detach() {
-        states = pending = null;
-        statesBase = capacity = pendingBase = pendingCount = 0;
+        states = null;
+        pending = null;
+        capacity = pendingBase = pendingCount = 0;
     }
 
     /** Forgets the captured frame too (a rejected frame shows nothing). */
@@ -167,7 +159,7 @@ public final class OverlaySlab {
                 dx -= scene.scrollX(id);
                 dy -= scene.scrollY(id);
             }
-            final int k = (states.get(statesBase + cur) & 0xFF) == NveRuntimeAbi.TOP_LAYER_STATE_HOISTED ? find(id) : -1;
+            final int k = states.topLayerStatesAt(cur) == NveRuntimeAbi.TOP_LAYER_STATE_HOISTED ? find(id) : -1;
             if (k >= 0) {
                 dx += x(k) - scene.x(cur);
                 dy += y(k) - scene.y(cur);
@@ -279,7 +271,7 @@ public final class OverlaySlab {
                 || scene.generation(index) != SceneReader.generationOf(nodeId)) {
             return NveRuntimeAbi.TOP_LAYER_STATE_NONE;
         }
-        return states.get(statesBase + index) & 0xFF;
+        return states.topLayerStatesAt(index);
     }
 
     /**

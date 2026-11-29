@@ -176,6 +176,11 @@ final class SceneBuilder {
 
   final List<int> _overlayRoots = <int>[];
 
+  /// The runtime's `close_target` / `topmost_modal` scene facts (raw node ids, `0`: none); the
+  /// builder publishes them as given, never derived from the overlay flags.
+  int closeTarget = 0;
+  int topmostModal = 0;
+
   void scrollOffset(int index, double x, double y) => _scroll.add((index, x, y));
 
   /// Appends an open `NveOverlayItem` for [index] at viewport [rect] (published `HOISTED`), anchored
@@ -272,7 +277,8 @@ final class SceneBuilder {
       paragraphRuns: _paragraphRuns.isEmpty ? null : Uint32List.fromList(_paragraphRuns),
       paragraphText: _paragraphs.isEmpty ? null : _paragraphText.toBytes(),
       overlays: _overlays.isEmpty ? null : Uint32List.fromList(_overlays),
-      topLayerStates: _topLayerStates(cap),
+      facts: sceneFactEntries(
+          topLayerStates: _topLayerStates(cap), closeTarget: closeTarget, topmostModal: topmostModal),
     );
   }
 

@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Runtime ABI v12: Scene Facts (`close_target`, `topmost_modal`, `top_layer_states`)
+
+- `NveSceneView::top_layer_states` is replaced by `facts: *const NveSceneFact` + `fact_count` (view 232 B on 64-bit, 160 B on wasm32). `NveSceneFact { fact_id: u64, stride: u32, count: u32, data }` (24 B) entries are declared once as `nve_abi::SceneFact` variants (`const_id("nve.fact.<name>")`, shape, element validation; the registry feeds `NVE_RUNTIME_SCHEMA_HASH`). `NVE_RUNTIME_ABI_VERSION = 12`, `NVE_SCENE_FACT_MAX = 16`.
+- Facts: `top_layer_states` (per node, the `TopLayerIndex` column zero-copy), `close_target` (`LaidOutScene::close_request_target()`: hosts consume Back / Escape iff non-zero and forward the key) and `topmost_modal` (`LaidOutScene::topmost_modal()`: the inert root). The runtime (`nve-runtime/src/scene_facts.rs`) publishes `SceneFact::ALL` through one exhaustive `match` with zero per-frame allocation, also on the never-published first view.
+- `nve codegen abi` emits the table resolver and typed accessors for all five readers (C++ `SceneFacts` + `SceneFactsTable` producer, Swift `SceneFacts` + `SceneFactsTable`, Java `NveSceneFacts` over JNI slabs `S_FACT_*` that the packer resolves by id, Dart / TS `SceneFacts.resolve` / `resolveSceneFacts` + `sceneFactEntries`). Readers reject unknown, duplicate, missing or mis-shaped entries, out-of-range states, dead or stale fact nodes, and a close target / topmost modal that is no open overlay.
+- Close keys: only the W3C `Escape` / `GoBack` key values, never an auto-repeat (holding `Escape` closes one overlay); the legacy `Esc` spelling is gone from the runtime and the `close_request_guard`.
+- `[INV:scene-facts-registered]`: `arch-invariants/tests/scene_facts_invariants.rs` (every registered fact in each generated reader, each hand-written reader resolves through it, fact ids only in the registry, exhaustive publish, no `_reserved` view field).
+- **Verification**: `nve-runtime` `overlay_publish` (fact table shape, `close_target` / `topmost_modal` open → closed, never-published view) and `close_request` (auto-repeat and `Esc` close nothing); host suites C++, Java, TS, Dart, Swift with table / element / cross-fact rejection cases; `codegen abi --check`; `cargo check --workspace --all-targets`.
+
 ## Backend Slimming S0: Deny-by-Default Placement Guards (Ratchet Mode)
 
 - **Guards** (`packages/tools/arch-invariants/src/placement/`, tests in `tests/placement_invariants.rs`):

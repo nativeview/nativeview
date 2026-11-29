@@ -152,7 +152,14 @@ fn escape_closes_the_topmost_escapable_overlay_once_per_dispatch() {
     assert!(first[0].1.contains(EventFlags::NO_BUBBLE), "close is target-only");
     assert_eq!(rt.acquire_scene().expect("acquire").view().overlay_count, 1, "the popover closed");
 
-    assert!(dispatch(&mut rt, &key_batch("Esc", EventFlags::EMPTY)));
+    // Holding Escape: auto-repeats never close the next overlay.
+    for _ in 0..3 {
+        assert!(!dispatch(&mut rt, &key_batch("Escape", EventFlags::MOD_REPEAT)));
+    }
+    assert!(closes(&log).is_empty(), "an auto-repeat is no close request");
+    assert_eq!(rt.acquire_scene().expect("acquire").view().overlay_count, 1, "the dialog stays open");
+
+    assert!(dispatch(&mut rt, &key_batch("GoBack", EventFlags::EMPTY)));
     assert_eq!(closes(&log), [(dialog, first[0].1)]);
     assert_eq!(rt.acquire_scene().expect("acquire").view().overlay_count, 0);
 
@@ -166,6 +173,10 @@ fn composing_and_non_close_keys_and_unreported_requests_close_nothing() {
     let (mut rt, log, ..) = mount(escapable, OverlayLayer::Popover, true, true);
     for (key, flags) in [
         ("Escape", EventFlags::COMPOSING),
+        ("Escape", EventFlags::MOD_REPEAT),
+        ("GoBack", EventFlags::MOD_REPEAT),
+        // Only the W3C key values: the legacy IE/Edge `Esc` spelling is no close key.
+        ("Esc", EventFlags::EMPTY),
         ("Backspace", EventFlags::EMPTY),
         ("Enter", EventFlags::EMPTY),
     ] {

@@ -282,6 +282,8 @@ void test_scroll_offsets() {
                                                NveScrollOffset{5u, 3.0f, 0.0f}};
   NveSceneView view{};
   view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+  nve::host::SceneFactsTable facts{};  // every view carries the scene facts
+  facts.bind(view);
   view.scroll_count = static_cast<uint32_t>(offsets.size());
   view.scroll_offsets = offsets.data();
   const std::optional<SceneReader> reader = SceneReader::open(&view);
@@ -376,6 +378,8 @@ void test_scene_epoch_and_dirty_resources() {
   // Synthetic views: unsorted / duplicate ids are rejected, ascending ones are served.
   NveSceneView view{};
   view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+  nve::host::SceneFactsTable facts{};
+  facts.bind(view);
   view.scene_epoch = 42u;
   const std::array<uint32_t, 3> sorted{2u, 5u, 9u};
   view.dirty_resources = sorted.data();

@@ -1,0 +1,206 @@
+//! Scene facts ([INV:scene-facts-registered]): per-frame facts the runtime already derives,
+//! published on [`super::NveSceneView::facts`] as a small table of typed slabs so every host reads
+//! the runtime's answer instead of re-deriving top-layer / close-request policy per language.
+//!
+//! A fact is declared once, as a [`SceneFact`] variant: its name (identity `const_id("nve.fact.<name>")`),
+//! its [`SceneFactShape`] (one element per node slot, or one scalar), and its [`SceneFactElem`]
+//! (element type and validation). `nve codegen abi` emits a typed accessor and the table resolver
+//! for all five host `SceneReader`s (C++, Swift, Java, Dart, TypeScript) from [`SceneFact::ALL`];
+//! the runtime publishes every variant through one exhaustive `match`, so a fact is either
+//! registered, published and readable everywhere, or it does not exist. Adding one needs no
+//! `NveSceneView` layout change (the table grows by one entry, `<= NVE_SCENE_FACT_MAX`).
+
+use nve_abi_macros::NveAbi;
+
+use crate::{const_id, Key64};
+
+use super::{NVE_SCENE_FACT_MAX, NVE_TOP_LAYER_STATE_HIDDEN};
+
+/// One entry of `NveSceneView::facts`: a borrowed slab of `count` elements of `stride` bytes
+/// valid until `scene_release`. `align(8)`: 24 bytes on every data model (i686 included).
+#[repr(C, align(8))]
+#[derive(Debug, Clone, Copy, NveAbi)]
+pub struct NveSceneFact {
+    /// `const_id("nve.fact.<name>")` of a [`SceneFact`].
+    #[nve_abi(offset = 0, c_type = "u64")]
+    pub fact_id: Key64,
+    /// Bytes per element (the fact's [`SceneFactElem::stride`]).
+    #[nve_abi(offset = 8)]
+    pub stride: u32,
+    /// Element count: `node_capacity` for a per-node fact, `1` for a scalar one.
+    #[nve_abi(offset = 12)]
+    pub count: u32,
+    /// Borrowed `count * stride` bytes (never null when `count > 0`).
+    pub data: *const u8,
+}
+
+impl Default for NveSceneFact {
+    fn default() -> Self {
+        Self { fact_id: Key64(0), stride: 0, count: 0, data: core::ptr::null() }
+    }
+}
+
+/// How many elements a fact holds (the discriminant feeds the schema hash).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SceneFactShape {
+    /// One element per node slot (`count == node_capacity`), indexed by `NodeId` index.
+    PerNode = 0,
+    /// Exactly one element (`count == 1`).
+    Scalar = 1,
+}
+
+/// Element type of a fact and the ingress validation every reader applies to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SceneFactElem {
+    /// `u8` enum discriminant; readers reject values above `max`.
+    U8 { max: u8 },
+    /// Little-endian `u32` `NodeId`; readers reject anything but `0` (none) or a live id.
+    NodeId,
+}
+
+impl SceneFactElem {
+    /// Bytes per element.
+    pub const fn stride(self) -> u32 {
+        match self {
+            Self::U8 { .. } => 1,
+            Self::NodeId => 4,
+        }
+    }
+}
+
+/// Every published scene fact. Variant order is the order of `NveSceneView::facts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SceneFact {
+    /// Per node: `NVE_TOP_LAYER_STATE_*`. `HOISTED` for every effectively-open top-layer root,
+    /// `HIDDEN` for every closed overlay root (hosts keep its subtree alive but hidden), `NONE`
+    /// otherwise: top-layer membership in O(1), never an ancestor walk.
+    TopLayerStates,
+    /// The open overlay the runtime closes for an unconsumed `Escape` / `GoBack` key down
+    /// (`LaidOutScene::close_request_target`), or `0`. A host that must answer "will you consume
+    /// Back?" before dispatch (Android predictive back, AppKit `cancelOperation:`, Flutter
+    /// `PopScope.canPop`, Compose `BackHandler`) consumes iff this is non-zero and forwards the key.
+    CloseTarget,
+    /// The topmost open modal overlay (`LaidOutScene::topmost_modal`), or `0`: the inert root.
+    /// Everything outside it and outside the overlays painted above it is inert (not targetable,
+    /// not focusable, hidden from accessibility; never disabled).
+    TopmostModal,
+}
+
+/// Everything the registry declares about one fact: hosts, codegen and the schema hash read it.
+#[derive(Debug, Clone, Copy)]
+pub struct SceneFactSpec {
+    /// Snake-case name (generated accessors are named after it).
+    pub name: &'static str,
+    /// `const_id("nve.fact.<name>")`.
+    pub id: u64,
+    pub shape: SceneFactShape,
+    pub elem: SceneFactElem,
+    /// One-line host-facing description (emitted as the accessor's doc comment).
+    pub doc: &'static str,
+}
+
+impl SceneFact {
+    /// Every fact, in table order.
+    pub const ALL: [Self; 3] = [Self::TopLayerStates, Self::CloseTarget, Self::TopmostModal];
+
+    /// Per-variant declarations, indexed by discriminant (checked against `ALL` below).
+    const SPECS: [SceneFactSpec; 3] = [
+        SceneFactSpec {
+            name: "top_layer_states",
+            id: const_id("nve.fact.top_layer_states"),
+            shape: SceneFactShape::PerNode,
+            elem: SceneFactElem::U8 { max: NVE_TOP_LAYER_STATE_HIDDEN },
+            doc: "NVE_TOP_LAYER_STATE_* of node slot `index`: HOISTED open top-layer root, HIDDEN closed overlay root (alive, hidden), else NONE.",
+        },
+        SceneFactSpec {
+            name: "close_target",
+            id: const_id("nve.fact.close_target"),
+            shape: SceneFactShape::Scalar,
+            elem: SceneFactElem::NodeId,
+            doc: "Overlay the runtime closes for an unconsumed Escape / GoBack key down, or 0: consume Back iff non-zero, and forward the key.",
+        },
+        SceneFactSpec {
+            name: "topmost_modal",
+            id: const_id("nve.fact.topmost_modal"),
+            shape: SceneFactShape::Scalar,
+            elem: SceneFactElem::NodeId,
+            doc: "Topmost open modal overlay, or 0: everything outside it and the overlays above it is inert (never disabled).",
+        },
+    ];
+
+    /// The fact's declaration.
+    pub const fn spec(self) -> SceneFactSpec {
+        Self::SPECS[self as usize]
+    }
+
+    pub const fn name(self) -> &'static str {
+        self.spec().name
+    }
+
+    pub const fn id(self) -> u64 {
+        self.spec().id
+    }
+
+    pub const fn shape(self) -> SceneFactShape {
+        self.spec().shape
+    }
+
+    pub const fn elem(self) -> SceneFactElem {
+        self.spec().elem
+    }
+
+    pub const fn doc(self) -> &'static str {
+        self.spec().doc
+    }
+
+    /// The table entry for this fact over `count` elements at `data`.
+    pub const fn entry(self, count: u32, data: *const u8) -> NveSceneFact {
+        NveSceneFact { fact_id: Key64(self.id()), stride: self.elem().stride(), count, data }
+    }
+}
+
+const _: () = {
+    assert!(SceneFact::ALL.len() as u32 <= NVE_SCENE_FACT_MAX);
+    // Identities are distinct and each variant sits at its own `ALL` / `SPECS` position.
+    let mut i = 0;
+    while i < SceneFact::ALL.len() {
+        assert!(SceneFact::ALL[i] as usize == i);
+        let mut j = i + 1;
+        while j < SceneFact::ALL.len() {
+            assert!(SceneFact::ALL[i].id() != SceneFact::ALL[j].id());
+            j += 1;
+        }
+        i += 1;
+    }
+};
+
+impl SceneFact {
+    /// Feeds the fact registry (ids, shapes, element types) into a schema hash, so a host
+    /// generated from another registry fails the `NVE_RUNTIME_SCHEMA_HASH` check.
+    pub const fn hash_registry_into(h: &mut crate::Xxh64Hasher) {
+        let mut i = 0;
+        while i < Self::ALL.len() {
+            let f = Self::ALL[i];
+            h.update_u64(f.id());
+            h.update_u64(f.shape() as u64);
+            h.update_u64(match f.elem() {
+                SceneFactElem::U8 { max } => 0x100 | max as u64,
+                SceneFactElem::NodeId => 0x200,
+            });
+            i += 1;
+        }
+    }
+}
+
+/// W3C `KeyboardEvent.key` values whose unconsumed, non-composing, non-repeat `KeyDown` is a close
+/// request for [`SceneFact::CloseTarget`] ([INV:close-request-single-path]): `Escape`, and
+/// `GoBack` (Android Back, tvOS Menu). The one list every host reads: `codegen abi` emits it
+/// with the scene facts (C++ / Swift `isCloseRequestKey`, Java / Dart / TS), so no shell spells
+/// a close key by hand. Legacy `Esc` (pre-standard Edge) is not a close key.
+pub const CLOSE_REQUEST_KEYS: [&str; 2] = ["Escape", "GoBack"];
+
+/// Whether `key` is one of [`CLOSE_REQUEST_KEYS`] (exact, case-sensitive).
+#[inline]
+pub fn is_close_request_key(key: &str) -> bool {
+    CLOSE_REQUEST_KEYS.contains(&key)
+}

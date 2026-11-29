@@ -8,7 +8,6 @@ use nve_abi::{
 };
 use nve_layout::ScrollOffsets;
 use nve_store::{ChangeSet, NodeStore, TableSlot};
-use nve_tables::tables::TopLayerState;
 
 use crate::builder::Timer;
 use crate::state::{layout_rect_to_abi, PublishedResources, SurfaceState};
@@ -40,10 +39,13 @@ impl SurfaceState {
     /// Clears all borrowed pointers in `published_view` and `published_tables` so an early error,
     /// app detach/swap, or unwind can never expose dangling pointers to `scene_acquire`.
     pub(crate) fn invalidate_published_view(&mut self) {
+        let (facts, fact_count) = self.published_facts.publish(None, 0);
         self.published_view = NveSceneView {
             schema_hash: NVE_RUNTIME_SCHEMA_HASH,
             frame_id: self.frame_id.raw(),
             scene_epoch: self.scene_epoch,
+            facts,
+            fact_count,
             ..NveSceneView::default()
         };
         self.published_resources = PublishedResources::None;
@@ -77,7 +79,7 @@ impl SurfaceState {
             || v.command_bytes != slab_ptr(&self.published_command_bytes)
             || v.overlay_count as usize != self.published_overlays.len()
             || v.overlays != slab_ptr(&self.published_overlays)
-            || v.top_layer_states != top_layer_states_ptr(self.scene.top_layer().states(), v.node_capacity as usize)
+            || !self.published_facts.matches(v.facts, v.fact_count, &self.scene, v.node_capacity as usize)
         {
             return false;
         }
@@ -244,7 +246,7 @@ impl SurfaceState {
         }
 
         let rows_slice = store.node_rows();
-        let top_layer_states = top_layer_states_ptr(self.scene.top_layer().states(), rows_slice.len());
+        let (facts, fact_count) = self.published_facts.publish(Some(&self.scene), rows_slice.len());
         let text_slab = store.text_slab();
         let children_slab = store.children_slab();
         if let Some(p) = self.scene.paragraphs_mut() {
@@ -299,7 +301,8 @@ impl SurfaceState {
             commands: slab_ptr(&self.published_commands),
             command_bytes: slab_ptr(&self.published_command_bytes),
             overlays: slab_ptr(&self.published_overlays),
-            top_layer_states,
+            facts,
+            fact_count,
         };
 
         self.published_resources = resources;
@@ -311,16 +314,4 @@ impl SurfaceState {
         }
         self.needs_publish = false;
     }
-}
-
-/// `NveSceneView::top_layer_states`: the layout engine's `TopLayerIndex::states()` column itself
-/// (`#[repr(u8)]` discriminants are the `NVE_TOP_LAYER_STATE_*` values), zero-copy. The index
-/// covers every store slot after each commit; were it ever shorter than `capacity`, the view gets
-/// a null slab that every reader rejects (`NullSlab`) instead of an over-read.
-fn top_layer_states_ptr(states: &[TopLayerState], capacity: usize) -> *const u8 {
-    debug_assert!(states.len() >= capacity, "TopLayerIndex must cover every store slot");
-    if capacity == 0 || states.len() < capacity {
-        return core::ptr::null();
-    }
-    slab_ptr(states).cast::<u8>()
 }

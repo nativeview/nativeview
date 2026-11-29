@@ -4,6 +4,7 @@ import static dev.nve.host.generated.NveJniFrame.*;
 
 import dev.nve.host.generated.NveAbi;
 import dev.nve.host.generated.NveRuntimeAbi;
+import dev.nve.host.generated.NveSceneFacts;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -72,6 +73,9 @@ public final class SceneReader {
     private final ParagraphSlabs paragraphs = new ParagraphSlabs();
     private final CommandSlab commandSlab = new CommandSlab();
     private final OverlaySlab overlaySlab = new OverlaySlab(this);
+    private final NveSceneFacts facts = new NveSceneFacts();
+    /** {@code NodeId} liveness for {@link NveSceneFacts#resolve}, allocated once. */
+    private final java.util.function.IntPredicate liveId = id -> resolve(id) >= 0;
     private final TableReader[] pool = new TableReader[MAX_TABLES];
     /** Pool readers attached at least once since the last {@link #detach} (all detached there). */
     private int poolUsed;
@@ -134,7 +138,6 @@ public final class SceneReader {
         requireBytes(s[S_PARAGRAPHS], (long) paraN * PARAGRAPH_SPAN_SIZE, "paragraphs");
         requireBytes(s[S_PARAGRAPH_RUNS], (long) paraRunN * TEXT_RUN_SIZE, "paragraphRuns");
         requireBytes(s[S_PARAGRAPH_TEXT], paraTextN, "paragraphText");
-        overlaySlab.attach(s[S_OVERLAYS], overlayN, s[S_TOP_LAYER_STATES], s[S_ROWS], cap);
         commandSlab.attach(s[S_COMMANDS], cmdN, s[S_COMMAND_BYTES], cmdBytesN);
         final int dirtyN = idSlab(s[S_DIRTY], h[H_DIRTY_COUNT], "dirtyIndices");
         final int movedN = idSlab(s[S_MOVED], h[H_MOVED_COUNT], "movedIndices");
@@ -198,8 +201,38 @@ public final class SceneReader {
         scrollBase = base(s[S_SCROLL_OFFSETS]);
         scrollCount = scrollN;
         tableCount = tables;
+        attachFacts(s, overlayN, cap);
         overlaySlab.capture();
         return this;
+    }
+
+    /**
+     * Resolves the frame's scene facts (rows attached: {@link #liveId} reads them), then validates
+     * the overlay items against them: every overlay item, the close target and the topmost modal
+     * are {@code HOISTED} top-layer roots.
+     */
+    private void attachFacts(ByteBuffer[] s, int overlayN, int cap) {
+        final NveSceneFacts.Error error = facts.resolve(s, cap, liveId);
+        if (error != null) {
+            throw new SceneException(SceneException.Kind.INVALID_SCENE_FACT, error + " " + facts.detail());
+        }
+        overlaySlab.attach(s[S_OVERLAYS], overlayN, facts, s[S_ROWS], cap);
+        requireHoisted(facts.closeTarget(), "close target");
+        requireHoisted(facts.topmostModal(), "topmost modal");
+    }
+
+    private void requireHoisted(int nodeId, String what) {
+        if (nodeId != 0 && facts.topLayerStatesAt(indexOf(nodeId)) != NveRuntimeAbi.TOP_LAYER_STATE_HOISTED) {
+            throw new SceneException(SceneException.Kind.INVALID_TOP_LAYER_STATE, what + " not hoisted");
+        }
+    }
+
+    /**
+     * The frame's validated scene facts ({@code closeTarget()}, {@code topmostModal()},
+     * {@code topLayerStatesAt(i)}): the runtime's answers, never re-derived from overlay flags.
+     */
+    public NveSceneFacts facts() {
+        return facts;
     }
 
     private static int count(long v, String what) {
@@ -247,6 +280,7 @@ public final class SceneReader {
         rows = rects = text = textView = children = scroll = null;
         rowsBase = rectsBase = textBase = childrenBase = scrollBase = 0;
         textLen = childrenLen = scrollCount = 0;
+        facts.clear();
         paragraphs.detach();
         overlaySlab.detach();
         commandSlab.detach();

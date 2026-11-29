@@ -5,6 +5,7 @@
 //! `LAYOUT_HASH` both carry lets the JNI build reject a stale Java half.
 
 use nve_abi::table::MAX_TABLE_SLOTS;
+use nve_abi::SceneFact;
 use nve_hash::xxh64;
 
 /// Frame-wide `long[]` header words (`H_*`), in order.
@@ -31,7 +32,8 @@ pub const HEADER: &[&str] = &[
 /// Per-table header words (`TH_*`), repeated `MAX_TABLES` times after `HEADER`.
 pub const TABLE_HEADER: &[&str] =
     &["key", "slot", "words", "row_count", "dirty_count", "row_index_dir_len", "row_index_page_count"];
-/// Frame-wide slabs (`S_*`), in order.
+/// Frame-wide slabs (`S_*`), in order; one `S_FACT_<NAME>` slab per registered `SceneFact`
+/// (its bytes, resolved by id in the packer) follows them.
 pub const SLABS: &[&str] = &[
     "rows",
     "rects",
@@ -49,7 +51,6 @@ pub const SLABS: &[&str] = &[
     "commands",
     "command_bytes",
     "overlays",
-    "top_layer_states",
 ];
 /// Per-table slabs (`TS_*`), repeated `MAX_TABLES` times after `SLABS`.
 pub const TABLE_SLABS: &[&str] = &["rows", "owners", "dirty_rows", "row_index_dir", "row_index_pages"];
@@ -71,34 +72,46 @@ pub struct JniFrameModel {
     pub max_tables: usize,
     pub header_len: usize,
     pub slabs_len: usize,
+    /// Index of the first `S_FACT_*` slab (`S_FACTS`).
+    pub facts_base: usize,
     /// `xxh64` of every group's names in order plus `max_tables`.
     pub layout_hash: u64,
 }
 
-fn group(prefix: &str, names: &[&str]) -> Vec<Slot> {
+fn group<S: AsRef<str>>(prefix: &str, names: &[S]) -> Vec<Slot> {
     names
         .iter()
         .enumerate()
-        .map(|(index, n)| Slot { name: format!("{prefix}_{}", n.to_ascii_uppercase()), index })
+        .map(|(index, n)| Slot { name: format!("{prefix}_{}", n.as_ref().to_ascii_uppercase()), index })
         .collect()
 }
 
 impl JniFrameModel {
     pub fn new() -> Self {
+        let slabs: Vec<String> = SLABS
+            .iter()
+            .map(|s| (*s).to_owned())
+            .chain(SceneFact::ALL.iter().map(|f| format!("fact_{}", f.name())))
+            .collect();
         let mut desc = String::new();
-        for g in [HEADER, TABLE_HEADER, SLABS, TABLE_SLABS] {
+        for g in [HEADER, TABLE_HEADER] {
             desc.push_str(&g.join(","));
             desc.push(';');
         }
+        desc.push_str(&slabs.join(","));
+        desc.push(';');
+        desc.push_str(&TABLE_SLABS.join(","));
+        desc.push(';');
         desc.push_str(&MAX_TABLE_SLOTS.to_string());
         Self {
             header: group("H", HEADER),
             table_header: group("TH", TABLE_HEADER),
-            slabs: group("S", SLABS),
+            slabs: group("S", &slabs),
             table_slabs: group("TS", TABLE_SLABS),
             max_tables: MAX_TABLE_SLOTS,
             header_len: HEADER.len() + MAX_TABLE_SLOTS * TABLE_HEADER.len(),
-            slabs_len: SLABS.len() + MAX_TABLE_SLOTS * TABLE_SLABS.len(),
+            slabs_len: slabs.len() + MAX_TABLE_SLOTS * TABLE_SLABS.len(),
+            facts_base: SLABS.len(),
             layout_hash: xxh64(desc.as_bytes(), 0),
         }
     }

@@ -324,6 +324,8 @@ public final class PackedSceneBuilder {
     private final List<BuiltOverlay> overlays = new ArrayList<>();
     /** Closed overlay roots published {@code TOP_LAYER_STATE_HIDDEN}. */
     private final List<Integer> hiddenOverlays = new ArrayList<>();
+    private int closeTargetIndex;
+    private int topmostModalIndex;
     private int[] dirty;
     private int[] moved = new int[0];
     private int[] removed = new int[0];
@@ -516,6 +518,18 @@ public final class PackedSceneBuilder {
         return this;
     }
 
+    /** The {@code close_target} scene fact: node {@code nodeIndex} ({@code 0}: none). */
+    public PackedSceneBuilder closeTarget(int nodeIndex) {
+        closeTargetIndex = nodeIndex;
+        return this;
+    }
+
+    /** The {@code topmost_modal} scene fact: node {@code nodeIndex} ({@code 0}: none). */
+    public PackedSceneBuilder topmostModal(int nodeIndex) {
+        topmostModalIndex = nodeIndex;
+        return this;
+    }
+
     /** The runtime's default overlay scrim, rgba(15, 23, 42, 140). */
     public static final int DEFAULT_BACKDROP_COLOR = 15 | 23 << 8 | 42 << 16 | 140 << 24;
 
@@ -683,7 +697,9 @@ public final class PackedSceneBuilder {
         final ByteBuffer tlBuf = buf(capacity);
         for (int idx : hiddenOverlays) tlBuf.put(idx, (byte) NveRuntimeAbi.TOP_LAYER_STATE_HIDDEN);
         for (BuiltOverlay o : overlays) tlBuf.put(o.nodeIndex, (byte) NveRuntimeAbi.TOP_LAYER_STATE_HOISTED);
-        s[S_TOP_LAYER_STATES] = tlBuf;
+        s[S_FACT_TOP_LAYER_STATES] = tlBuf;
+        s[S_FACT_CLOSE_TARGET] = buf(4).putInt(0, closeTargetIndex == 0 ? 0 : nodeId(closeTargetIndex));
+        s[S_FACT_TOPMOST_MODAL] = buf(4).putInt(0, topmostModalIndex == 0 ? 0 : nodeId(topmostModalIndex));
         for (int t = 0; t < tables.size(); t++) {
             final Table tb = tables.get(t);
             final int at = S_TABLES + t * TABLE_SLAB_STRIDE;

@@ -18,10 +18,6 @@
 //   non-modal `LIGHT_DISMISS` overlay closes unless the press is on its anchor and lets the press
 //   through; any other overlay is skipped.
 
-/// A key whose unconsumed `KeyDown` is the runtime's close request: hosts dispatch it to the app
-/// even when no node listens for keys (the focused node, else the root).
-public func isCloseRequestKey(_ key: String) -> Bool { key == "Escape" || key == "GoBack" }
-
 public extension OverlayItemABI {
     /// The overlay blocks input to everything painted below it (modal barrier or backdrop scrim).
     var blocksInput: Bool { isModal || hasBackdropScrim }

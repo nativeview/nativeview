@@ -9,6 +9,7 @@ export 'src/direct_hybrid.dart';
 export 'src/event_batch.dart';
 export 'src/generated/nve_abi_const.generated.dart';
 export 'src/generated/nve_tables.generated.dart';
+export 'src/generated/scene_facts.generated.dart';
 export 'src/hybrid_runtime.dart';
 export 'src/key64.dart' show Key64;
 export 'src/scene_reader.dart';

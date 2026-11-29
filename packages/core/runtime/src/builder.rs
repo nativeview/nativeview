@@ -223,6 +223,10 @@ impl RuntimeBuilder {
         let direct_binding = init_guard.direct_binding.take();
         drop(init_guard);
         let layout_engine_name = scene.layout_engine_name();
+        // Even the never-published first view carries every scene fact (boxed: the pointers
+        // survive moving the runtime).
+        let mut published_facts = crate::scene_facts::PublishedFacts::new();
+        let (facts, fact_count) = published_facts.publish(None, 0);
 
         SurfaceRuntime {
             surface_id: self.surface_id,
@@ -262,10 +266,13 @@ impl RuntimeBuilder {
                     published_commands: Vec::new(),
                     published_command_bytes: Vec::new(),
                     published_overlays: Vec::new(),
+                    published_facts,
                     published_resources: PublishedResources::None,
                     committed_store: 0,
                     published_view: NveSceneView {
                         schema_hash: NVE_RUNTIME_SCHEMA_HASH,
+                        facts,
+                        fact_count,
                         ..NveSceneView::default()
                     },
                     metrics: NveRuntimeMetrics::default(),

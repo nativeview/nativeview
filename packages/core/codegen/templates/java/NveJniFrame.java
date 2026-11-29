@@ -26,6 +26,7 @@ public final class NveJniFrame {
 {%- for s in m.slabs %}
     public static final int {{ s.name }} = {{ s.index }};
 {%- endfor %}
+    public static final int S_FACTS = {{ m.facts_base }};
     public static final int S_TABLES = {{ m.slabs.len() }};
 {%- for s in m.table_slabs %}
     public static final int {{ s.name }} = {{ s.index }};

@@ -1,6 +1,6 @@
 // C++20 suite: the shared top-layer contract every C++ host reads: the `NveOverlayItem` /
-// `top_layer_states` ABI (layout locked against the Rust `offset_of!` values), `SceneReader`
-// overlay validation (duplicate ids included), and `TopLayerPolicy` / `OverlayFocusRestore` tables
+// `NveSceneFact` ABI (layout locked against the Rust `offset_of!` values), `SceneReader`
+// overlay and scene-fact validation (duplicate ids included), and `TopLayerPolicy` / `OverlayFocusRestore` tables
 // (topmost modal, close-request owner, pointer-down light-dismiss, opener focus restore).
 #include <cmath>
 #include <cstddef>
@@ -27,10 +27,17 @@ NVE_STATIC_ASSERT(offsetof(NveOverlayItem, backdrop_color) == 24, "NveOverlayIte
 NVE_STATIC_ASSERT(offsetof(NveSceneView, overlay_count) == 76, "NveSceneView.overlay_count @76");
 NVE_STATIC_ASSERT(sizeof(void*) != 8 || offsetof(NveSceneView, overlays) == 208, "NveSceneView.overlays @208 on 64-bit");
 NVE_STATIC_ASSERT(sizeof(void*) != 4 || offsetof(NveSceneView, overlays) == 144, "NveSceneView.overlays @144 on 32-bit");
-NVE_STATIC_ASSERT(sizeof(void*) != 8 || offsetof(NveSceneView, top_layer_states) == 216,
-                  "NveSceneView.top_layer_states @216 on 64-bit");
-NVE_STATIC_ASSERT(sizeof(void*) != 4 || offsetof(NveSceneView, top_layer_states) == 148,
-                  "NveSceneView.top_layer_states @148 on 32-bit");
+NVE_STATIC_ASSERT(sizeof(void*) != 8 || offsetof(NveSceneView, facts) == 216, "NveSceneView.facts @216 on 64-bit");
+NVE_STATIC_ASSERT(sizeof(void*) != 4 || offsetof(NveSceneView, facts) == 148, "NveSceneView.facts @148 on 32-bit");
+NVE_STATIC_ASSERT(sizeof(void*) != 8 || offsetof(NveSceneView, fact_count) == 224,
+                  "NveSceneView.fact_count @224 on 64-bit");
+NVE_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(NveSceneView) == 232, "NveSceneView is 232 bytes on 64-bit");
+NVE_STATIC_ASSERT(sizeof(void*) != 4 || offsetof(NveSceneView, fact_count) == 152,
+                  "NveSceneView.fact_count @152 on 32-bit");
+NVE_STATIC_ASSERT(offsetof(NveSceneFact, fact_id) == 0 && offsetof(NveSceneFact, stride) == 8 &&
+                      offsetof(NveSceneFact, count) == 12 && offsetof(NveSceneFact, data) == 16,
+                  "NveSceneFact {fact_id @0, stride @8, count @12, data @16}");
+NVE_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(NveSceneFact) == 24, "NveSceneFact is 24 bytes on 64-bit");
 
 namespace {
 
@@ -48,10 +55,60 @@ NveOverlayItem item(uint32_t id, uint32_t flags, float x = 0.0f, uint32_t anchor
   return NveOverlayItem{id, x, 0.0f, 10.0f, 10.0f, static_cast<uint16_t>(flags), NVE_OVERLAY_LAYER_POPOVER, 0u, 0u, anchor};
 }
 
+/// `close_target` / `topmost_modal` read back; every table violation is `InvalidSceneFact`, a
+/// close target or topmost modal that is no open overlay `InvalidTopLayerState`.
+void test_scene_facts(const SceneFixture& fx, const NveOverlayItem& open) {
+  SceneError err = SceneError::NullView;
+  const auto open_with = [&](const SceneFixture& f, auto&& edit) {
+    NveSceneView bv = f.view();
+    bv.overlay_count = 1u;
+    bv.overlays = &open;
+    edit(bv);
+    return SceneReader::open(&bv, kSchema, &err);
+  };
+  {
+    SceneFixture f = fx;
+    f.facts.close_target = open.node_id;
+    f.facts.topmost_modal = open.node_id;
+    const auto scene = open_with(f, [](NveSceneView&) {});
+    CHECK(scene.has_value() && err == SceneError::None);
+    CHECK(scene && scene->facts().close_target() == open.node_id && scene->facts().topmost_modal() == open.node_id);
+  }
+  const auto rejects = [&](SceneFixture f, SceneError want, auto&& edit) {
+    CHECK(!open_with(f, edit).has_value() && err == want);
+  };
+  rejects(fx, SceneError::InvalidSceneFact, [](NveSceneView& v) { v.fact_count -= 1u; });  // missing
+  rejects(fx, SceneError::InvalidSceneFact, [](NveSceneView& v) { v.fact_count = NVE_SCENE_FACT_MAX + 1u; });
+  rejects(fx, SceneError::InvalidSceneFact, [&](NveSceneView& v) {
+    static NveSceneFact twice[3];
+    for (uint32_t i = 0u; i < 3u; ++i) twice[i] = v.facts[i];
+    twice[2] = twice[1];  // duplicate close_target, topmost_modal missing
+    v.facts = twice;
+  });
+  rejects(fx, SceneError::InvalidSceneFact, [&](NveSceneView& v) {
+    static NveSceneFact unknown[3];
+    for (uint32_t i = 0u; i < 3u; ++i) unknown[i] = v.facts[i];
+    unknown[1].fact_id ^= 1u;
+    v.facts = unknown;
+  });
+  rejects(fx, SceneError::InvalidSceneFact, [&](NveSceneView& v) {
+    static NveSceneFact shape[3];
+    for (uint32_t i = 0u; i < 3u; ++i) shape[i] = v.facts[i];
+    shape[0].count -= 1u;  // per-node fact shorter than node_capacity
+    v.facts = shape;
+  });
+  SceneFixture dead = fx;
+  dead.facts.close_target = make_node_id(2u, 9u);  // stale generation
+  rejects(dead, SceneError::InvalidSceneFact, [](NveSceneView&) {});
+  SceneFixture hidden = fx;
+  hidden.facts.topmost_modal = make_node_id(1u, 0u);  // live but HIDDEN, not an open overlay
+  rejects(hidden, SceneError::InvalidTopLayerState, [](NveSceneView&) {});
+}
+
 void test_scene_reader_overlays() {
   SceneFixture fx;
-  fx.top_layer_states[1] = NVE_TOP_LAYER_STATE_HIDDEN;
-  fx.top_layer_states[2] = NVE_TOP_LAYER_STATE_HOISTED;
+  fx.facts.top_layer_states[1] = NVE_TOP_LAYER_STATE_HIDDEN;
+  fx.facts.top_layer_states[2] = NVE_TOP_LAYER_STATE_HOISTED;
   const NveOverlayItem good{
       nve::host::make_node_id(2u, 0u),
       40.0f,
@@ -85,24 +142,25 @@ void test_scene_reader_overlays() {
     CHECK(scene->top_layer_state(nve::host::make_node_id(2u, 9u)) == NVE_TOP_LAYER_STATE_NONE);  // stale gen
     CHECK(scene->top_layer_state(nve::host::make_node_id(99u, 0u)) == NVE_TOP_LAYER_STATE_NONE);
   }
-  // `top_layer_states`: NULL slab, out-of-range state, overlay item not hoisted.
+  // Scene facts: NULL table, out-of-range state, overlay item not hoisted.
   {
     NveSceneView bv = v;
-    bv.top_layer_states = nullptr;
+    bv.facts = nullptr;
     CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::NullSlab);
   }
   {
     SceneFixture bad_fx = fx;
-    bad_fx.top_layer_states[0] = NVE_TOP_LAYER_STATE_HIDDEN + 1u;
+    bad_fx.facts.top_layer_states[0] = NVE_TOP_LAYER_STATE_HIDDEN + 1u;
     NveSceneView bv = bad_fx.view();
-    CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidTopLayerState);
-    bad_fx.top_layer_states[0] = NVE_TOP_LAYER_STATE_NONE;
-    bad_fx.top_layer_states[2] = NVE_TOP_LAYER_STATE_HIDDEN;
+    CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidSceneFact);
+    bad_fx.facts.top_layer_states[0] = NVE_TOP_LAYER_STATE_NONE;
+    bad_fx.facts.top_layer_states[2] = NVE_TOP_LAYER_STATE_HIDDEN;
     bv = bad_fx.view();
     bv.overlay_count = 1u;
     bv.overlays = &good;
     CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidTopLayerState);
   }
+  test_scene_facts(fx, good);
   // NULL / misaligned / dead node / wrong gen / NaN / negative extent / bad layer / bad flags / bad pad
   {
     NveSceneView bv = v;
@@ -309,6 +367,8 @@ void test_modal_focus_restore() {
   CHECK(TopLayerPolicy(esc).owns_close_request("Escape") && TopLayerPolicy(esc).owns_close_request("GoBack"));
   CHECK(!TopLayerPolicy(esc).owns_close_request("Enter") && !TopLayerPolicy(open_a).owns_close_request("Escape"));
   CHECK(!TopLayerPolicy().owns_close_request("Escape"));
+  static_assert(is_close_request_key(CLOSE_KEY_ESCAPE) && is_close_request_key("GoBack"));
+  static_assert(!is_close_request_key("Esc") && !is_close_request_key("escape") && !is_close_request_key(""));
   OverlayFocusRestore m;
   // No modal: focus is left alone (content, a popover, or none).
   CHECK(sync(m, {}, 5u, 5u) == keep && sync(m, {}, 0u, 0u) == keep && sync(m, only_pop, 5u, 31u) == keep);

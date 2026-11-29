@@ -22,6 +22,7 @@ inline constexpr size_t HEADER_LEN = {{ m.header_len }}u;
 {%- for s in m.slabs %}
 inline constexpr size_t {{ s.name }} = {{ s.index }}u;
 {%- endfor %}
+inline constexpr size_t S_FACTS = {{ m.facts_base }}u;
 inline constexpr size_t S_TABLES = {{ m.slabs.len() }}u;
 {%- for s in m.table_slabs %}
 inline constexpr size_t {{ s.name }} = {{ s.index }}u;

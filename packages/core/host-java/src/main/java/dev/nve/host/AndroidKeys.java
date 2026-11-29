@@ -1,5 +1,7 @@
 package dev.nve.host;
 
+import dev.nve.host.generated.NveSceneFacts;
+
 /**
  * Android {@code KeyEvent} key codes (stable platform constants) as W3C UI Events
  * {@code KeyboardEvent.key} / {@code .code} strings, shared by every Android host (Views,
@@ -69,7 +71,7 @@ public final class AndroidKeys {
             case DEL: return "Backspace";
             case FORWARD_DEL: return "Delete";
             case TAB: return "Tab";
-            case ESCAPE: return "Escape";
+            case ESCAPE: return NveSceneFacts.CLOSE_KEY_ESCAPE;
             case SPACE: return " ";
             case DPAD_UP: return "ArrowUp";
             case DPAD_DOWN: return "ArrowDown";
@@ -89,7 +91,7 @@ public final class AndroidKeys {
             case META_LEFT:
             case META_RIGHT: return "Meta";
             case CAPS_LOCK: return "CapsLock";
-            case BACK: return "GoBack";
+            case BACK: return NveSceneFacts.CLOSE_KEY_GO_BACK;
             default:
                 return keyCode >= F1 && keyCode <= F12 ? "F" + (keyCode - F1 + 1) : null;
         }

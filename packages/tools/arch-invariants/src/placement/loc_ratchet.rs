@@ -25,7 +25,7 @@ pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
 ];
 
 pub const HOST_PROD_LOC: &[LocCeiling] = &[
-    ("hosts/android-shell", 4_850),
+    ("hosts/android-shell", 4_855),
     ("hosts/apple-common", 7_609),
     ("hosts/compose-kit", 3_032),
     ("hosts/flutter-plugin", 4_113),
@@ -34,16 +34,16 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/macos-shell", 1_702),
     ("hosts/qt-shell", 7_825),
     ("hosts/skia-shell", 10_473),
-    ("hosts/swiftui-kit", 10_068),
+    ("hosts/swiftui-kit", 10_069),
     ("hosts/web-shell", 10_193),
     ("hosts/windows-shell", 6_418),
     ("packages/core/host-android", 564),
-    ("packages/core/host-cxx", 9_263),
-    ("packages/core/host-dart", 6_516),
-    ("packages/core/host-java", 7_303),
+    ("packages/core/host-cxx", 9_268),
+    ("packages/core/host-dart", 6_549),
+    ("packages/core/host-java", 7_347),
     ("packages/core/host-services", 4_903),
-    ("packages/core/host-swift", 3_888),
-    ("packages/core/host-ts", 4_501),
+    ("packages/core/host-swift", 3_897),
+    ("packages/core/host-ts", 4_551),
 ];
 
 /// The unit directories under `parent/` whose name starts with `name_prefix`, from tracked files.

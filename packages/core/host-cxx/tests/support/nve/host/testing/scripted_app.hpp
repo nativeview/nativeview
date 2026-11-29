@@ -168,7 +168,7 @@ class ScriptedApp {
       if (raw.node == kFlushNode) continue;
       if (raw.table == NVE_TABLE_INTERACTION && raw.event == NVE_INTERACTION_EVENT_KEY_DOWN) {
         const std::string_view key = event_key(raw, batch);
-        close_request = close_request || (self->report_close_requests && (key == "Escape" || key == "GoBack"));
+        close_request = close_request || (self->report_close_requests && is_close_request_key(key));
       }
       const std::span<const uint8_t> b = event_bytes(raw, batch);
       RecordedEvent rec{};

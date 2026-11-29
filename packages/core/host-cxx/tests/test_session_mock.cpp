@@ -55,14 +55,14 @@ void test_scene_reader_and_session_mock() {
       NveLayoutRect{0.0f, 0.0f, 0.0f, 0.0f},
       NveLayoutRect{10.0f, 20.0f, 120.0f, 40.0f},
   };
-  const std::array<uint8_t, 2> top_layer_states = {NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE};
+  nve::host::SceneFactsTable facts{.top_layer_states = {NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE}};
   state.view = NveSceneView{};
   state.view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
   state.view.frame_id = 3u;
   state.view.node_capacity = 2u;
   state.view.rows = rows.data();
   state.view.rects = rects.data();
-  state.view.top_layer_states = top_layer_states.data();
+  facts.bind(state.view);
 
   auto noop_i32 = [](NveRuntimeHandle) -> int32_t { return NVE_RUNTIME_OK; };
   NveRuntimeApi mock_api{};

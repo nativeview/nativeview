@@ -305,5 +305,5 @@ fn dart_and_typescript_output_is_53_bit_safe() {
         );
         scanned += 1;
     }
-    assert_eq!(scanned, 10, "6 Dart + 4 TypeScript files");
+    assert_eq!(scanned, 12, "7 Dart + 5 TypeScript files");
 }

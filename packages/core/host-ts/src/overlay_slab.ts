@@ -18,7 +18,6 @@ import {
   NVE_OVERLAY_ITEM_LAYOUT,
   NVE_OVERLAY_ITEM_SIZE,
   NVE_OVERLAY_LAYER_MAX,
-  NVE_TOP_LAYER_STATE_HIDDEN,
   NVE_TOP_LAYER_STATE_HOISTED,
   NVE_TOP_LAYER_STATE_NONE,
 } from './generated/nve_abi.generated.ts';
@@ -54,7 +53,10 @@ export class OverlaySlab {
   private readonly scene: SceneReader;
   private target = 0;
 
-  /** Validates `items` and `states` against `scene`'s rows; throws `SceneError` on the first invalid entry. */
+  /**
+   * Validates `items` against `scene`'s rows and its `top_layer_states` scene fact (`states`,
+   * already validated by `resolveSceneFacts`); throws `SceneError` on the first invalid entry.
+   */
   constructor(scene: SceneReader, items: DataView, states: Uint8Array) {
     this.scene = scene;
     const cap = scene.nodeCapacity;
@@ -62,10 +64,7 @@ export class OverlaySlab {
       throw new SceneError('missingSlab', `overlays ${items.byteLength} B is not a multiple of ${NVE_OVERLAY_ITEM_SIZE}`);
     }
     this.count = items.byteLength / NVE_OVERLAY_ITEM_SIZE;
-    if (states.length < cap) throw new SceneError('missingSlab', `topLayerStates ${states.length} < nodeCapacity ${cap}`);
-    this.states = states.subarray(0, cap);
-    const bad = this.states.findIndex((s) => s > NVE_TOP_LAYER_STATE_HIDDEN);
-    if (bad >= 0) throw new SceneError('invalidTopLayerState', `topLayerStates[${bad}] = ${this.states[bad]}`);
+    this.states = states;
     if (this.count > 0 && seen.length < cap) seen = new Uint32Array(cap);
     stamp = (stamp + 1) >>> 0;
     if (stamp === 0) {

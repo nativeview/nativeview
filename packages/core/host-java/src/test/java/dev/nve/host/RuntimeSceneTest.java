@@ -113,12 +113,26 @@ final class RuntimeSceneTest {
         final SceneReader hidden = builder().hiddenOverlay(2).attach(new SceneReader());
         c.eq(hidden.overlays().topLayerState(child(b)), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_HIDDEN,
                 "hidden overlay root");
-        c.that(reject(c, b, (h, sl) -> sl[S_TOP_LAYER_STATES] = null, "null top-layer states")
-                == SceneException.Kind.MISSING_SLAB, "null top-layer states kind");
-        c.that(reject(c, b, (h, sl) -> sl[S_TOP_LAYER_STATES].put(1,
+        c.eq(s.facts().closeTarget(), 0, "no close target by default");
+        final PackedSceneBuilder owned = builder().overlay(2, 40f, 50f, 200f, 120f, flags, 2, 0xC8030201, 1)
+                .closeTarget(2).topmostModal(2);
+        final SceneReader os = owned.attach(new SceneReader());
+        c.eq(os.facts().closeTarget(), child(b), "close target fact");
+        c.eq(os.facts().topmostModal(), child(b), "topmost modal fact");
+        c.that(reject(c, owned, (h, sl) -> sl[S_FACT_CLOSE_TARGET].putInt(0, child(b) + (1 << 24)), "stale close target")
+                == SceneException.Kind.INVALID_SCENE_FACT, "stale close target kind");
+        c.that(reject(c, owned, (h, sl) -> sl[S_FACT_TOPMOST_MODAL].putInt(0, s.nodeId(1)), "modal not hoisted")
+                == SceneException.Kind.INVALID_TOP_LAYER_STATE, "modal not hoisted kind");
+        c.that(reject(c, b, (h, sl) -> sl[S_FACT_CLOSE_TARGET] = null, "null close target")
+                == SceneException.Kind.INVALID_SCENE_FACT, "null close target kind");
+        c.that(reject(c, b, (h, sl) -> sl[S_FACT_TOPMOST_MODAL].limit(2), "short topmost modal")
+                == SceneException.Kind.INVALID_SCENE_FACT, "short topmost modal kind");
+        c.that(reject(c, b, (h, sl) -> sl[S_FACT_TOP_LAYER_STATES] = null, "null top-layer states")
+                == SceneException.Kind.INVALID_SCENE_FACT, "null top-layer states kind");
+        c.that(reject(c, b, (h, sl) -> sl[S_FACT_TOP_LAYER_STATES].put(1,
                 (byte) (dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_HIDDEN + 1)), "state out of range")
-                == SceneException.Kind.INVALID_TOP_LAYER_STATE, "state out of range kind");
-        c.that(reject(c, b, (h, sl) -> sl[S_TOP_LAYER_STATES].put(2,
+                == SceneException.Kind.INVALID_SCENE_FACT, "state out of range kind");
+        c.that(reject(c, b, (h, sl) -> sl[S_FACT_TOP_LAYER_STATES].put(2,
                 (byte) dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_HIDDEN), "overlay not hoisted")
                 == SceneException.Kind.INVALID_TOP_LAYER_STATE, "overlay not hoisted kind");
         c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS].putShort(

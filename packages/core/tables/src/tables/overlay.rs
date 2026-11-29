@@ -33,7 +33,7 @@ pub enum TopLayerState {
     Hidden = 2,
 }
 
-// `NveSceneView::top_layer_states` publishes this column as-is: discriminants are the ABI values.
+// The `top_layer_states` scene fact publishes this column as-is: discriminants are the ABI values.
 const _: () = {
     assert!(TopLayerState::None as u8 == nve_abi::NVE_TOP_LAYER_STATE_NONE);
     assert!(TopLayerState::Hoisted as u8 == nve_abi::NVE_TOP_LAYER_STATE_HOISTED);

@@ -156,12 +156,12 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.namespace, Some("NveRuntimeAbi"));
-    assert_eq!(rt.consts.len(), 38);
+    assert_eq!(rt.consts.len(), 39);
     let alias_names: Vec<_> = rt.aliases.iter().map(|a| a.name).collect();
     assert_eq!(alias_names, ["NveRuntimeHandle", "NveOverlayFlags", "NveOverlayLayer"]);
     assert_eq!(rt.callbacks.len(), 5);
     assert_eq!(rt.enums.len(), 1);
-    assert_eq!(rt.records.len(), 12);
+    assert_eq!(rt.records.len(), 13);
     assert!(rt.records.iter().any(|r| matches!(
         r,
         AbiRecordDescriptor::Struct(s) if s.name == "NveOverlayItem" && s.size == 32
@@ -523,6 +523,7 @@ fn schema_hash_is_sensitive_to_every_abi_category_mutation() {
     rt_hasher_actual.update(rt_tag.as_bytes());
     rt_hasher_actual.update_u64(nve_abi::NVE_CORE_ABI_SCHEMA_HASH);
     hash_abi_descriptor_into(&mut rt_hasher_actual, &rt);
+    nve_abi::SceneFact::hash_registry_into(&mut rt_hasher_actual);
     assert_eq!(
         rt_hasher_actual.digest(),
         nve_abi::NVE_RUNTIME_SCHEMA_HASH,
@@ -534,6 +535,7 @@ fn schema_hash_is_sensitive_to_every_abi_category_mutation() {
     rt_hasher_perturbed.update(rt_tag.as_bytes());
     rt_hasher_perturbed.update_u64(nve_abi::NVE_CORE_ABI_SCHEMA_HASH ^ 1);
     hash_abi_descriptor_into(&mut rt_hasher_perturbed, &rt);
+    nve_abi::SceneFact::hash_registry_into(&mut rt_hasher_perturbed);
     assert_ne!(
         rt_hasher_perturbed.digest(),
         nve_abi::NVE_RUNTIME_SCHEMA_HASH,

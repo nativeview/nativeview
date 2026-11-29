@@ -13,13 +13,30 @@ extension NveTestParagraphSpan: ParagraphSpanABI {}
 extension NveTestTableCommand: TableCommandABI {}
 extension NveTestOverlayItem: OverlayItemABI {}
 extension NveTestSceneView: SceneViewABI {}
+extension NveTestSceneFact: SceneFactABI {}
 
-/// `top_layer_states` of a 4-slot view with no top-layer roots (static: outlives every view).
-nonisolated(unsafe) private let topLayerNone4: UnsafeBufferPointer<UInt8> = {
-    let buf = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: 4)
-    buf.initialize(repeating: UInt8(nveTopLayerStateNone))
-    return UnsafeBufferPointer(buf)
-}()
+/// Facts table over `capacity` zeroed slots (no top-layer roots, no close target, no modal).
+func testFacts(nodeCapacity: Int) -> SceneFactsTable<NveTestSceneFact> {
+    SceneFactsTable(nodeCapacity: nodeCapacity) { NveTestSceneFact(fact_id: $0, stride: $1, count: $2, data: $3) }
+}
+
+/// Scene facts of every 4-slot fixture view (static: outlives every view).
+nonisolated(unsafe) let fixtureFacts4 = testFacts(nodeCapacity: 4)
+
+extension NveTestSceneView {
+    /// Points this view at `table`'s facts.
+    mutating func bind(_ table: SceneFactsTable<NveTestSceneFact>) {
+        facts = UnsafePointer(table.entries.baseAddress)
+        fact_count = table.count
+    }
+}
+
+/// The C fixture view (`nve_test_scene()`, 4 slots) with its scene facts bound.
+func testScene() -> NveTestSceneView {
+    var v = nve_test_scene().pointee
+    v.bind(fixtureFacts4)
+    return v
+}
 
 final class TableSceneTests: XCTestCase {
     private let schema = Key64(0xF00D_FACE_C0FF_EE11)
@@ -33,7 +50,7 @@ final class TableSceneTests: XCTestCase {
     private let scale = try! FieldSpec(word: 5, kind: .f32)
 
     private func scene() throws -> SceneReader<NveTestSceneView> {
-        try SceneReader.open(nve_test_scene(), expectedSchema: schema)
+        try SceneReader.open(testScene(), expectedSchema: schema)
     }
 
     func testFieldSpecExtraction() throws {
@@ -108,7 +125,7 @@ final class TableSceneTests: XCTestCase {
             let fits = UInt64(UInt32.max) <= UInt64(Int.max / MemoryLayout<UInt32>.stride)
             XCTAssertEqual(TableReader(view: dirty) != nil, fits)
         }
-        let base = try XCTUnwrap(nve_test_scene()).pointee
+        let base = testScene()
         var bad = try XCTUnwrap(base.tables).pointee
         bad.words = 0x8000_0001
         bad.row_count = .max
@@ -157,7 +174,7 @@ final class TableSceneTests: XCTestCase {
 
     func testBomIsTextNotStripped() throws {
         let text: [UInt8] = [0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF, 0x78]
-        let base = try XCTUnwrap(nve_test_scene()).pointee
+        let base = testScene()
         try text.withUnsafeBufferPointer { bp in
             var v = base
             v.text_slab = bp.baseAddress
@@ -382,7 +399,7 @@ final class TableSceneTests: XCTestCase {
                                                     view.frame_id = 1
                                                     view.node_capacity = 4
                                                     view.table_count = 2
-                                                    view.top_layer_states = topLayerNone4.baseAddress
+                                                    view.bind(fixtureFacts4)
                                                     view.rows = nrp.baseAddress
                                                     view.rects = lrp.baseAddress
                                                     view.tables = tvp.baseAddress

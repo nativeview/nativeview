@@ -23,6 +23,7 @@ import {
   NVE_SCENE_LAYOUT_WASM32,
   NVE_SCENE_VIEW_LAYOUT,
   NVE_TABLE_VIEW_LAYOUT,
+  NVE_SCENE_FACT_LAYOUT,
   NVE_TABLES,
   RAW_EVENT_BYTES_LAYOUT,
   ScrollTable,
@@ -61,8 +62,9 @@ test('generated tables agree with the runtime', () => {
 
 test('wasm32 scene and event layouts match the generated struct layouts', () => {
   const { size: _viewSize, ...viewFields } = NVE_SCENE_VIEW_LAYOUT;
-  const { tableView, ...sceneFields } = NVE_SCENE_LAYOUT_WASM32;
+  const { tableView, sceneFact, ...sceneFields } = NVE_SCENE_LAYOUT_WASM32;
   assert.deepEqual(sceneFields, viewFields);
+  assert.deepEqual(sceneFact, NVE_SCENE_FACT_LAYOUT);
   const { size: tableViewSize, ...tableFields } = NVE_TABLE_VIEW_LAYOUT;
   const { stride, ...tableViewFields } = tableView;
   assert.equal(stride, tableViewSize);

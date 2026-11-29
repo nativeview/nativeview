@@ -78,6 +78,8 @@ pub(crate) struct SurfaceState {
     pub(crate) published_command_bytes: Vec<u8>,
     /// Open top-layer overlays in back-to-front paint order published through `NveSceneView::overlays`.
     pub(crate) published_overlays: Vec<NveOverlayItem>,
+    /// `NveSceneView::facts` and the scalar facts it borrows.
+    pub(crate) published_facts: crate::scene_facts::PublishedFacts,
     pub(crate) published_view: NveSceneView,
     /// `ResourceStore` of the store `published_view` borrows; lets `resource_payload` serve any
     /// `scene_acquire` thread without touching `!Sync` apps.

@@ -25,8 +25,12 @@ import {
   NVE_TABLE_COMMAND_SIZE,
   NVE_TEXT_RUN_LAYOUT,
   NVE_TEXT_RUN_SIZE,
+  NVE_SCENE_FACT_MAX,
+  NVE_TOP_LAYER_STATE_HOISTED,
 } from './generated/nve_abi.generated.ts';
 import { CommandSlab } from './command_slab.ts';
+import { SceneFactError, resolveSceneFacts } from './generated/scene_facts.generated.ts';
+import type { SceneFactEntry, SceneFacts } from './generated/scene_facts.generated.ts';
 import { Key64 } from './key64.ts';
 import { OverlaySlab } from './overlay_slab.ts';
 import { decodeParagraphRuns, decodeParagraphSpan } from './paragraph_slabs.ts';
@@ -56,6 +60,7 @@ export type SceneErrorKind =
   | 'invalidParagraph'
   | 'invalidCommand'
   | 'invalidOverlay'
+  | 'invalidSceneFact'
   | 'invalidTopLayerState';
 
 export class SceneError extends Error {
@@ -92,8 +97,8 @@ export interface SceneSlabs {
   readonly commands?: DataView;
   readonly commandBytes?: Uint8Array;
   readonly overlays?: DataView;
-  /** `nodeCapacity` `NVE_TOP_LAYER_STATE_*` bytes indexed by slot. */
-  readonly topLayerStates: Uint8Array;
+  /** The `NveSceneView::facts` entries (resolved by the generated `resolveSceneFacts`). */
+  readonly facts: readonly SceneFactEntry[];
 }
 
 const EMPTY = new DataView(new ArrayBuffer(0));
@@ -132,6 +137,8 @@ export class SceneReader {
   private readonly nodeToPara: DataView;
   private readonly paras: DataView;
   private readonly paraRuns: DataView;
+  /** The frame's validated scene facts (`closeTarget`, `topmostModal`, `topLayerStates`): the runtime's answers. */
+  readonly facts: SceneFacts;
   private readonly bySlot: (TableReader | undefined)[];
 
   /** Wraps per-slab views; throws `SceneError` when the schema, a slab, a range, or a table is invalid. */
@@ -168,6 +175,12 @@ export class SceneReader {
     this.scrollCount = recordCount(this.scroll, SCROLL.size, 'scrollOffsets');
     this.paragraphCount = recordCount(this.paras, NVE_PARAGRAPH_SPAN_SIZE, 'paragraphs');
     this.paragraphRunCount = recordCount(this.paraRuns, NVE_TEXT_RUN_SIZE, 'paragraphRuns');
+    try {
+      this.facts = resolveSceneFacts(s.facts, cap, (id) => this.indexOf(id) >= 0);
+    } catch (e) {
+      if (e instanceof SceneFactError) throw new SceneError('invalidSceneFact', e.message);
+      throw e;
+    }
     if (this.paragraphCount > 0 || this.nodeToPara.byteLength > 0) {
       requireRecords(this.nodeToPara, cap, 4, 'nodeToParagraph');
       for (let i = 0; i < cap; i++) {
@@ -235,7 +248,16 @@ export class SceneReader {
     ascending(this.scroll, this.scrollCount, SCROLL.size, 'scroll offset node ids');
     ascending(this.resources, this.dirtyResourceCount, 4, 'dirty resource ids');
     this.commands = new CommandSlab(s.commands ?? EMPTY, s.commandBytes ?? EMPTY_BYTES);
-    this.overlays = new OverlaySlab(this, s.overlays ?? EMPTY, s.topLayerStates);
+    this.overlays = new OverlaySlab(this, s.overlays ?? EMPTY, this.facts.topLayerStates);
+    // The close target and the topmost modal are open overlays (liveness checked by resolve).
+    this.requireHoisted(this.facts.closeTarget, 'close target');
+    this.requireHoisted(this.facts.topmostModal, 'topmost modal');
+  }
+
+  private requireHoisted(nodeId: number, what: string): void {
+    if (nodeId !== 0 && this.facts.topLayerStates[nodeId & NODE_INDEX_MASK] !== NVE_TOP_LAYER_STATE_HOISTED) {
+      throw new SceneError('invalidTopLayerState', `${what} node ${nodeId} not hoisted`);
+    }
   }
 
   /** Reads the `NveSceneView` at `viewPtr` inside wasm32 linear memory (zero copy). */
@@ -301,7 +323,24 @@ export class SceneReader {
     const n2pPtr = field(layout.nodeToParagraph);
     const paraText = slab(field(layout.paragraphText), field(layout.paragraphTextLen), 1, 'paragraphText');
     const cmdBytes = slab(field(layout.commandBytes), field(layout.commandBytesLen), 1, 'commandBytes');
-    const topLayer = slab(field(layout.topLayerStates), cap, 1, 'topLayerStates');
+    const fl = layout.sceneFact;
+    const factCount = field(layout.factCount);
+    if (factCount > NVE_SCENE_FACT_MAX) throw new SceneError('invalidSceneFact', `${factCount} facts > ${NVE_SCENE_FACT_MAX}`);
+    const factsView = slab(field(layout.facts), factCount, fl.size, 'facts');
+    const facts: SceneFactEntry[] = [];
+    for (let i = 0; i < factCount; i++) {
+      const f = factsView.byteOffset + i * fl.size;
+      const stride = u32(f + fl.stride);
+      const count = u32(f + fl.count);
+      const data = slab(u32(f + fl.data), count * stride, 1, `fact ${i} data`);
+      facts.push({
+        idLo: u32(f + fl.factId),
+        idHi: u32(f + fl.factId + 4),
+        stride,
+        count,
+        data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
+      });
+    }
     return new SceneReader({
       expectedSchema,
       schemaHash: schema,
@@ -324,7 +363,7 @@ export class SceneReader {
       commands: slab(field(layout.commands), field(layout.commandCount), NVE_TABLE_COMMAND_SIZE, 'commands'),
       commandBytes: new Uint8Array(cmdBytes.buffer, cmdBytes.byteOffset, cmdBytes.byteLength),
       overlays: slab(field(layout.overlays), field(layout.overlayCount), NVE_OVERLAY_ITEM_SIZE, 'overlays'),
-      topLayerStates: new Uint8Array(topLayer.buffer, topLayer.byteOffset, topLayer.byteLength),
+      facts,
       tables,
     });
   }

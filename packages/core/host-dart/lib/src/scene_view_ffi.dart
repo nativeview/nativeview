@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'generated/nve_abi_const.generated.dart';
 import 'generated/nve_abi_ffi.generated.dart';
 import 'generated/nve_runtime_abi.generated.dart';
+import 'generated/scene_facts.generated.dart';
 import 'key64.dart';
 import 'native_heap.dart';
 import 'runtime_api.dart' show key64FromBits;
@@ -79,6 +80,22 @@ SceneReader readScene(NveSceneView v) {
   Uint32List u32s(ffi.Pointer<ffi.Uint32> p, int n, String what, [int words = 1]) =>
       n == 0 ? Uint32List(0) : require(p, n, words * 4, what).asTypedList(n * words);
 
+  // `NveSceneFact` (`u64` id first) is 8-byte aligned; each entry's bytes are checked here and
+  // its id, stride, count and elements by the generated `SceneFacts.resolve`.
+  if (v.factCount > nveSceneFactMax) {
+    throw SceneException(SceneErrorKind.invalidSceneFact, '${v.factCount} facts > $nveSceneFactMax');
+  }
+  final factsPtr = v.factCount == 0
+      ? ffi.nullptr.cast<NveSceneFact>()
+      : require(v.facts, v.factCount, ffi.sizeOf<NveSceneFact>(), 'facts', align: 4);
+  final facts = List<SceneFactEntry>.generate(v.factCount, (i) {
+    final f = (factsPtr + i).ref;
+    final id = key64FromBits(f.factId);
+    final bytes = f.count * f.stride;
+    final data = bytes == 0 ? Uint8List(0) : require(f.data, bytes, 1, 'fact $i data', align: 1).asTypedList(bytes);
+    return SceneFactEntry(id.lo, id.hi, f.stride, f.count, data);
+  }, growable: false);
+
   // `NveTableView` holds 32 bytes of `u32` fields plus 5 pointers, so its ABI alignment is
   // `alignof(void*)` (4 on 32-bit targets, 8 on 64-bit targets).
   final tableAlign = ffi.sizeOf<ffi.Pointer<ffi.Void>>();
@@ -122,9 +139,7 @@ SceneReader readScene(NveSceneView v) {
     childrenSlab: u32s(v.childrenSlab, v.childrenSlabLen, 'childrenSlab'),
     dirtyIndices: u32s(v.dirtyIndices, v.dirtyCount, 'dirtyIndices'),
     removedIds: u32s(v.removedIds, v.removedCount, 'removedIds'),
-    topLayerStates: cap == 0
-        ? Uint8List(0)
-        : require(v.topLayerStates, cap, 1, 'topLayerStates', align: 1).asTypedList(cap),
+    facts: facts,
     tables: tables,
     scrollOffsets: v.scrollCount == 0
         ? null

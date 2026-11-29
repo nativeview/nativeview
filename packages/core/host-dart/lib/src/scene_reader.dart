@@ -11,6 +11,8 @@ library;
 import 'dart:typed_data';
 
 import 'command_slab.dart';
+import 'generated/nve_abi_const.generated.dart' show nveTopLayerStateHoisted;
+import 'generated/scene_facts.generated.dart';
 import 'key64.dart';
 import 'overlay_slab.dart';
 import 'paragraph_slabs.dart';
@@ -29,6 +31,9 @@ enum SceneErrorKind {
   invalidParagraph,
   invalidCommand,
   invalidOverlay,
+  /// The `facts` table is rejected by the generated `SceneFacts.resolve`.
+  invalidSceneFact,
+  /// An overlay item is not hoisted, or the close target / topmost modal is no open overlay.
   invalidTopLayerState,
 }
 
@@ -92,7 +97,7 @@ final class SceneReader {
     required Uint32List childrenSlab,
     required Uint32List dirtyIndices,
     required Uint32List removedIds,
-    required Uint8List topLayerStates,
+    required List<SceneFactEntry> facts,
     List<TableReader> tables = const <TableReader>[],
     Uint32List? scrollOffsets,
     this.sceneEpoch = 0,
@@ -116,6 +121,7 @@ final class SceneReader {
         _paragraphs = paragraphs ?? Uint32List(0),
         _paragraphRuns = paragraphRuns ?? Uint32List(0),
         _paragraphText = paragraphText ?? Uint8List(0),
+        _factEntries = facts,
         dirtyIndices = dirtyIndices,
         removedIds = removedIds,
         tables = List<TableReader>.unmodifiable(tables),
@@ -226,11 +232,29 @@ final class SceneReader {
             SceneErrorKind.missingSlab, 'dirty resource ids not strictly ascending at ${this.dirtyResources[i]}');
       }
     }
+    try {
+      this.facts = SceneFacts.resolve(_factEntries, nodeCapacity, (id) => indexOf(id) >= 0);
+    } on SceneFactException catch (e) {
+      throw SceneException(SceneErrorKind.invalidSceneFact, e.toString());
+    }
     this.commands = CommandSlab(commands ?? Uint32List(0), commandBytes ?? Uint8List(0));
-    this.overlays = OverlaySlab(this, overlays ?? Uint32List(0), topLayerStates);
+    this.overlays = OverlaySlab(this, overlays ?? Uint32List(0), this.facts.topLayerStates);
+    // The close target and the topmost modal are open overlays (liveness checked by resolve).
+    _requireHoisted(this.facts.closeTarget, 'close target');
+    _requireHoisted(this.facts.topmostModal, 'topmost modal');
   }
 
-  /// The frame's validated top-layer overlays, `top_layer_states`, and shared overlay policy.
+  void _requireHoisted(int nodeId, String what) {
+    if (nodeId != 0 && facts.topLayerStatesAt(nodeId & nodeIndexMask) != nveTopLayerStateHoisted) {
+      throw SceneException(SceneErrorKind.invalidTopLayerState, '$what node $nodeId not hoisted');
+    }
+  }
+
+  /// The frame's validated scene facts (`closeTarget`, `topmostModal`, `topLayerStates`):
+  /// the runtime's answers, never re-derived from the overlay flags.
+  late final SceneFacts facts;
+
+  /// The frame's validated top-layer overlays and the anchor-aware press check.
   late final OverlaySlab overlays;
 
   /// The frame's validated per-node table commands.
@@ -272,6 +296,7 @@ final class SceneReader {
   final Uint32List _paragraphRuns;
   late final Float32List _paragraphRunsF;
   final Uint8List _paragraphText;
+  final List<SceneFactEntry> _factEntries;
   final List<TableReader?> _bySlot;
 
   Uint8List get textSlab => _text;

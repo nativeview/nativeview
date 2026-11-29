@@ -17,6 +17,7 @@ import {
   OverlayPress,
   SceneError,
   SceneReader,
+  sceneFactEntries,
 } from '../src/index.ts';
 
 const SCHEMA = new Key64(0x54181c0e, 0x9ca6e2d1);
@@ -88,7 +89,7 @@ function open(ovs: readonly Ov[], states?: Uint8Array): SceneReader {
     removedIds: new DataView(new ArrayBuffer(0)),
     scrollOffsets: scroll,
     overlays: items,
-    topLayerStates: tl,
+    facts: sceneFactEntries({ topLayerStates: tl }),
   });
 }
 

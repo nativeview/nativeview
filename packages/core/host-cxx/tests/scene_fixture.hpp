@@ -28,7 +28,8 @@ inline std::vector<uint32_t> make_rows() {
 struct SceneFixture {
   std::vector<NveNodeRow> node_rows = make_node_rows();
   std::vector<NveLayoutRect> rects{{0.f, 0.f, 1.f, 1.f}, {1.f, 1.f, 2.f, 2.f}, {2.f, 2.f, 3.f, 3.f}};
-  std::vector<uint8_t> top_layer_states = std::vector<uint8_t>(3, NVE_TOP_LAYER_STATE_NONE);
+  /// Scene facts; `view()` binds them (mutable: binding fills the entry table).
+  mutable nve::host::SceneFactsTable facts{.top_layer_states = std::vector<uint8_t>(3, NVE_TOP_LAYER_STATE_NONE)};
   std::string_view text = "h\xC3\xA9" "\xF0\x9F\x9A\x80";  // "hé" + rocket
   std::vector<uint32_t> children{2u, 3u};
   std::vector<uint32_t> dirty{0u, 2u};
@@ -54,7 +55,7 @@ struct SceneFixture {
     v.node_capacity = static_cast<uint32_t>(node_rows.size());
     v.rows = node_rows.data();
     v.rects = rects.data();
-    v.top_layer_states = top_layer_states.data();
+    facts.bind(v);
     v.text_slab = reinterpret_cast<const uint8_t*>(text.data());
     v.text_slab_len = static_cast<uint32_t>(text.size());
     v.children_slab = children.data();

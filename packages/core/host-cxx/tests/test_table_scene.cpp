@@ -36,8 +36,8 @@ NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, width) == 0, "NveSurfaceMeasure.wi
 NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, height) == 4, "NveSurfaceMeasure.height @4");
 NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, first_baseline) == 8, "NveSurfaceMeasure.first_baseline @8");
 NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, last_baseline) == 12, "NveSurfaceMeasure.last_baseline @12");
-NVE_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(NveSceneView) == 224, "NveSceneView is 224 bytes on 64-bit");
-NVE_STATIC_ASSERT(sizeof(void*) != 4 || sizeof(NveSceneView) == 152, "NveSceneView is 152 bytes on 32-bit");
+NVE_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(NveSceneView) == 232, "NveSceneView is 232 bytes on 64-bit");
+NVE_STATIC_ASSERT(sizeof(void*) != 4 || sizeof(NveSceneView) == 160, "NveSceneView is 160 bytes on 32-bit");
 
 using nve::host::field;
 using nve::host::Key64;
@@ -255,6 +255,8 @@ void test_scene_reader_rejects() {
   v.rows = nullptr;  // null with zero count is fine
   v.rects = nullptr;
   v.dirty_count = 0;
+  nve::host::SceneFactsTable no_nodes{};  // per-node facts follow the capacity
+  no_nodes.bind(v);
   CHECK(SceneReader::open(&v, kSchema, &err).has_value());
 
   // Dirty / moved indices index `rows` / `rects` unchecked: every one must be in range.

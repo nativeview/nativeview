@@ -14,6 +14,7 @@ extension NveParagraphSpan: @retroactive ParagraphSpanABI {}
 extension NveTableCommand: @retroactive TableCommandABI {}
 extension NveOverlayItem: @retroactive OverlayItemABI {}
 extension NveSceneView: @retroactive SceneViewABI {}
+extension NveSceneFact: @retroactive SceneFactABI {}
 
 /// Validated zero-copy reader over the scene borrowed from `scene_acquire`.
 public typealias NveScene = SceneReader<NveSceneView>

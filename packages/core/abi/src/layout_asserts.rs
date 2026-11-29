@@ -17,7 +17,7 @@ use crate::host::{
 };
 use crate::runtime::{
     NveLayoutRect, NveNodeRow, NveOverlayItem, NveParagraphSpan, NveRuntimeConfig,
-    NveRuntimeMetrics, NveRuntimeStatus, NveSceneView, NveScrollOffset, NveSurfaceMeasure,
+    NveRuntimeMetrics, NveRuntimeStatus, NveSceneFact, NveSceneView, NveScrollOffset, NveSurfaceMeasure,
     NveTableCommand, NveTextParagraphView, NveTextRun, NVE_LAYOUT_RECT_SIZE, NVE_NODE_ROW_SIZE,
     NVE_OVERLAY_ITEM_SIZE, NVE_PARAGRAPH_SPAN_SIZE, NVE_TABLE_COMMAND_SIZE, NVE_TEXT_RUN_SIZE,
 };
@@ -363,9 +363,15 @@ const _: () = {
     assert!(offset_of!(NveSceneView, commands) == 80 + 14 * PTR_SIZE);
     assert!(offset_of!(NveSceneView, command_bytes) == 80 + 15 * PTR_SIZE);
     assert!(offset_of!(NveSceneView, overlays) == 80 + 16 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, top_layer_states) == 80 + 17 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, facts) == 80 + 17 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, fact_count) == 80 + 18 * PTR_SIZE);
     assert!(size_of::<NveSceneView>().is_multiple_of(8));
-    assert!(size_of::<NveSceneView>() == 80 + 18 * PTR_SIZE);
+    assert!(size_of::<NveSceneView>() == 80 + 18 * PTR_SIZE + 8);
+    assert!(offset_of!(NveSceneFact, fact_id) == 0);
+    assert!(offset_of!(NveSceneFact, stride) == 8);
+    assert!(offset_of!(NveSceneFact, count) == 12);
+    assert!(offset_of!(NveSceneFact, data) == 16);
+    assert!(size_of::<NveSceneFact>() == 24);
     assert!(size_of::<NveScrollOffset>() == 12);
     assert!(offset_of!(NveScrollOffset, node_id) == 0);
     assert!(offset_of!(NveScrollOffset, x) == 4);
@@ -430,7 +436,8 @@ const _: () = {
 
     assert!(size_of::<NveTextParagraphView>() == 56);
     assert!(align_of::<NveTextParagraphView>() == 8);
-    assert!(size_of::<NveSceneView>() == 224);
+    assert!(size_of::<NveSceneView>() == 232);
+    assert!(size_of::<NveSceneFact>() == 24);
     assert!(align_of::<NveSceneView>() == 8);
     assert!(size_of::<crate::runtime::NveRuntimeApi>() == 16 + 43 * 8);
     assert!(align_of::<crate::runtime::NveRuntimeApi>() == 8);

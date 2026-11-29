@@ -41,7 +41,7 @@ struct SceneBuilder {
         ))
     }
 
-    /// `NveSceneView.top_layer_states` like the runtime publishes: every overlay item's slot hoisted.
+    /// The `top_layer_states` scene fact like the runtime publishes: every overlay item's slot hoisted.
     func topLayerStates() -> [UInt8] {
         var states = [UInt8](repeating: UInt8(NVE_TOP_LAYER_STATE_NONE), count: rows.count)
         for ov in overlays { states[NodeId(raw: ov.node_id).index] = UInt8(NVE_TOP_LAYER_STATE_HOISTED) }
@@ -265,6 +265,8 @@ final class MockRuntime: @unchecked Sendable {
 
     private var pinned: [UnsafeMutableRawPointer] = []
     private var view = NveSceneView()
+    /// Scene facts of `view` (kept alive with it).
+    private var facts = SceneFactsTable<NveSceneFact>(nodeCapacity: 0) { NveSceneFact(fact_id: $0, stride: $1, count: $2, data: $3) }
     private var tableViews: [NveTableView] = []
 
     func reset() {
@@ -305,6 +307,8 @@ final class MockRuntime: @unchecked Sendable {
         }
         // Like the runtime: every scroll container's offset, sorted by node id.
         let scrollOffsets = scroll.keys.sorted().map { NveScrollOffset(node_id: $0, x: scroll[$0]!.0, y: scroll[$0]!.1) }
+        facts = SceneFactsTable(nodeCapacity: scene.rows.count) { NveSceneFact(fact_id: $0, stride: $1, count: $2, data: $3) }
+        for (slot, state) in scene.topLayerStates().enumerated() { facts.topLayerStates[slot] = state }
         view = NveSceneView(
             schema_hash: schema, frame_id: frameId, node_capacity: UInt32(scene.rows.count),
             dirty_count: UInt32(dirty.count), removed_count: UInt32(removed.count),
@@ -324,7 +328,7 @@ final class MockRuntime: @unchecked Sendable {
             paragraph_runs: pin(scene.paragraphRuns),
             paragraph_text: pin(scene.paragraphText),
             commands: nil, command_bytes: nil,
-            overlays: pin(scene.overlays), top_layer_states: pin(scene.topLayerStates()))
+            overlays: pin(scene.overlays), facts: UnsafePointer(facts.entries.baseAddress), fact_count: facts.count)
         return view
     }
 

@@ -1,18 +1,19 @@
-//! Runtime ABI v10 top-layer overlay publication tests:
+//! Runtime top-layer overlay publication tests (ABI v12):
 //! - `NveSceneView::overlays` publishes open overlays in back-to-front order with exact viewport
 //!   bounds, typed flags (`MODAL`, `BACKDROP_SCRIM`, `LIGHT_DISMISS`, `CLOSE_ON_ESCAPE`), `layer`
 //!   and the scene's `backdrop_color`.
-//! - `NveSceneView::top_layer_states` is the `TopLayerIndex` column, zero-copy: `HOISTED` open
-//!   roots, `HIDDEN` closed roots, covering every store slot even when nodes are created without
-//!   an overlay change.
+//! - `NveSceneView::facts` holds exactly one entry per registered `SceneFact`, in `ALL` order:
+//!   `top_layer_states` is the `TopLayerIndex` column, zero-copy (`HOISTED` open roots, `HIDDEN`
+//!   closed roots, covering every store slot even when nodes are created without an overlay
+//!   change); `close_target` / `topmost_modal` are the scene's own answers.
 //! - Scroll-before-overlay ordering: `scroll_by` and viewport `resize` immediately re-reconcile
 //!   anchored overlays and republish updated `NveOverlayItem` coordinates.
 //! - `SceneDelta` emits root-relative `local` geometry for open overlays with zero false
 //!   `moved_indices` churn on steady-state frames.
 
 use nve_abi::{
-    ColorRgba, NveOverlayFlags, NveOverlayItem, NveOverlayLayer, NVE_TOP_LAYER_STATE_HIDDEN,
-    NVE_TOP_LAYER_STATE_HOISTED, NVE_TOP_LAYER_STATE_NONE,
+    ColorRgba, NveOverlayFlags, NveOverlayItem, NveOverlayLayer, SceneFact, SceneFactShape,
+    NVE_TOP_LAYER_STATE_HIDDEN, NVE_TOP_LAYER_STATE_HOISTED, NVE_TOP_LAYER_STATE_NONE,
 };
 use nve_engine::Viewport;
 use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
@@ -43,13 +44,39 @@ fn read_overlays(rt: &SurfaceRuntime) -> (u64, Vec<NveOverlayItem>, Vec<u32>) {
     (v.frame_id, overlays, moved)
 }
 
-/// `top_layer_states` (exactly `node_capacity` bytes, never null for a non-empty scene).
-fn read_top_layer_states(rt: &SurfaceRuntime) -> Vec<u8> {
+/// The published scene facts, decoded.
+struct Facts {
+    states: Vec<u8>,
+    close_target: u32,
+    topmost_modal: u32,
+}
+
+/// Reads `NveSceneView::facts`, asserting its table shape: one entry per `SceneFact::ALL` in
+/// order, each with the fact's stride and `node_capacity` (per node) or `1` (scalar) elements.
+fn read_facts(rt: &SurfaceRuntime) -> Facts {
     let guard = rt.acquire_scene().expect("acquire");
     let v = guard.view();
-    assert!(v.node_capacity > 0 && !v.top_layer_states.is_null());
-    // SAFETY: reader lock held; runtime guarantees `node_capacity` bytes.
-    unsafe { std::slice::from_raw_parts(v.top_layer_states, v.node_capacity as usize) }.to_vec()
+    assert_eq!(v.fact_count as usize, SceneFact::ALL.len());
+    assert!(v.node_capacity > 0 && !v.facts.is_null());
+    // SAFETY: reader lock held; runtime guarantees `fact_count` entries.
+    let table = unsafe { std::slice::from_raw_parts(v.facts, v.fact_count as usize) };
+    let bytes = |fact: SceneFact| -> Vec<u8> {
+        let e = table[SceneFact::ALL.iter().position(|&f| f == fact).expect("registered")];
+        let count = match fact.shape() {
+            SceneFactShape::PerNode => v.node_capacity,
+            SceneFactShape::Scalar => 1,
+        };
+        assert_eq!((e.fact_id.0, e.stride, e.count), (fact.id(), fact.elem().stride(), count), "{fact:?}");
+        assert!(!e.data.is_null(), "{fact:?}");
+        // SAFETY: reader lock held; runtime guarantees `count * stride` bytes.
+        unsafe { std::slice::from_raw_parts(e.data, (e.count * e.stride) as usize) }.to_vec()
+    };
+    let scalar = |fact| u32::from_le_bytes(bytes(fact).try_into().expect("u32"));
+    Facts {
+        states: bytes(SceneFact::TopLayerStates),
+        close_target: scalar(SceneFact::CloseTarget),
+        topmost_modal: scalar(SceneFact::TopmostModal),
+    }
 }
 
 #[test]
@@ -145,7 +172,10 @@ fn runtime_publishes_overlays_tracks_scroll_and_resize_and_keeps_delta_stable() 
     assert_eq!(ovs0[1].backdrop_color, ColorRgba::rgba(1, 2, 3, 200).to_u32());
     assert!(ovs0[1].anchor_node_id.is_null(), "unanchored modal publishes 0");
 
-    let states = read_top_layer_states(&rt);
+    let facts = read_facts(&rt);
+    assert_eq!(facts.close_target, dlg.raw(), "the escapable modal owns the close request");
+    assert_eq!(facts.topmost_modal, dlg.raw());
+    let states = facts.states;
     assert_eq!(states[pop.index()], NVE_TOP_LAYER_STATE_HOISTED);
     assert_eq!(states[dlg.index()], NVE_TOP_LAYER_STATE_HOISTED);
     assert_eq!(states[scroller.index()], NVE_TOP_LAYER_STATE_NONE);
@@ -210,13 +240,16 @@ fn runtime_publishes_overlays_tracks_scroll_and_resize_and_keeps_delta_stable() 
     rt.submit_nve2(&buf).expect("close submit");
     let (_, ovs3, _) = read_overlays(&rt);
     assert_eq!(ovs3.len(), 1);
-    let states = read_top_layer_states(&rt);
+    let facts = read_facts(&rt);
+    assert_eq!(facts.close_target, 0, "a light-dismiss-only popover owns no close request");
+    assert_eq!(facts.topmost_modal, 0, "no open modal, nothing inert");
+    let states = facts.states;
     assert_eq!(states[dlg.index()], NVE_TOP_LAYER_STATE_HIDDEN);
     assert_eq!(states[pop.index()], NVE_TOP_LAYER_STATE_HOISTED);
 
     // Growing the store with plain nodes (no overlay change, no index recompute) still publishes
     // `node_capacity` readable state bytes.
-    let before = read_top_layer_states(&rt).len();
+    let before = read_facts(&rt).states.len();
     {
         let mut tx = store.tx();
         let mut kids = vec![];
@@ -233,9 +266,30 @@ fn runtime_publishes_overlays_tracks_scroll_and_resize_and_keeps_delta_stable() 
     buf.clear();
     enc.encode(&store, &changes, &mut buf);
     rt.submit_nve2(&buf).expect("grow submit");
-    let grown = read_top_layer_states(&rt);
+    let grown = read_facts(&rt).states;
     assert!(grown.len() > before * 2, "capacity grew: {} -> {}", before, grown.len());
     assert_eq!(grown[dlg.index()], NVE_TOP_LAYER_STATE_HIDDEN);
     assert_eq!(grown[pop.index()], NVE_TOP_LAYER_STATE_HOISTED);
     assert!(grown[before..].iter().all(|&s| s == NVE_TOP_LAYER_STATE_NONE));
+}
+
+#[test]
+fn a_never_published_view_still_carries_every_fact() {
+    let rt = RuntimeBuilder::new().build();
+    let guard = rt.acquire_scene().expect("acquire");
+    let v = guard.view();
+    assert_eq!((v.node_capacity, v.fact_count as usize), (0, SceneFact::ALL.len()));
+    // SAFETY: reader lock held; runtime guarantees `fact_count` entries.
+    let table = unsafe { std::slice::from_raw_parts(v.facts, v.fact_count as usize) };
+    for (e, fact) in table.iter().zip(SceneFact::ALL) {
+        let count = match fact.shape() {
+            SceneFactShape::PerNode => 0,
+            SceneFactShape::Scalar => 1,
+        };
+        assert_eq!((e.fact_id.0, e.stride, e.count), (fact.id(), fact.elem().stride(), count), "{fact:?}");
+        if count == 1 {
+            // SAFETY: a scalar fact borrows 4 bytes of the runtime's fact box.
+            assert_eq!(unsafe { e.data.cast::<u32>().read_unaligned() }, 0, "{fact:?} is none");
+        }
+    }
 }

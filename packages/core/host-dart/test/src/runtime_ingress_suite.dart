@@ -4,6 +4,7 @@
 library;
 
 import 'dart:ffi' as ffi;
+import 'dart:typed_data';
 
 import 'package:nve_host/nve_host.dart';
 import 'package:nve_host/nve_host_ffi.dart';
@@ -57,8 +58,8 @@ void runRuntimeIngress(Check c) {
   c.eq(batchOffset((b) => b.eventCount = 1), 2 * _ptr, 'NveEventBatch.eventCount');
   c.eq(batchOffset((b) => b.bytesLen = 1), 2 * _ptr + 4, 'NveEventBatch.bytesLen');
   final viewSize = ffi.sizeOf<NveSceneView>();
-  // 80 + 18 pointers is a multiple of 8 on both data models: no tail padding after `top_layer_states`.
-  c.eq(viewSize, 80 + 18 * _ptr, 'NveSceneView size (224 on 64-bit, 152 on 32-bit)');
+  // 80 B of scalars + 18 pointers + `fact_count`, tail-padded to `align(8)` on every data model.
+  c.eq(viewSize, 80 + 18 * _ptr + 8, 'NveSceneView size (232 on 64-bit, 160 on 32-bit)');
   c.eq(ffi.sizeOf<NveTableCommand>(), nveTableCommandSize, 'NveTableCommand size (24 B)');
   c.eq(ffi.sizeOf<NveOverlayItem>(), nveOverlayItemSize, 'NveOverlayItem size (32 B)');
   c.eq(ffi.sizeOf<NveTextRun>(), nveTextRunSize, 'NveTextRun size (48 B)');
@@ -93,7 +94,8 @@ void runRuntimeIngress(Check c) {
   c.eq(viewOffset((v) => v.commands = p.cast(), _ptr), 80 + 14 * _ptr, 'commands');
   c.eq(viewOffset((v) => v.commandBytes = p.cast(), _ptr), 80 + 15 * _ptr, 'command_bytes');
   c.eq(viewOffset((v) => v.overlays = p.cast(), _ptr), 80 + 16 * _ptr, 'overlays');
-  c.eq(viewOffset((v) => v.topLayerStates = p.cast(), _ptr), 80 + 17 * _ptr, 'top_layer_states is last');
+  c.eq(viewOffset((v) => v.facts = p.cast(), _ptr), 80 + 17 * _ptr, 'facts');
+  c.eq(viewOffset((v) => v.factCount = 1, 4), 80 + 18 * _ptr, 'fact_count is last');
   c.eq(_offsetOf<NveScrollOffset>(12, (s) => s.ref.y = 1, 4), 8, 'NveScrollOffset.y @8');
   int tableOffset(void Function(NveTableView t) write, [int width = 4]) =>
       _offsetOf<NveTableView>(ffi.sizeOf<NveTableView>(), (t) => write(t.ref), width);
@@ -165,11 +167,32 @@ void runRuntimeIngress(Check c) {
   final view = NativeHeap.zeroed<NveSceneView>(viewSize);
   final table = NativeHeap.zeroed<NveTableView>(ffi.sizeOf<NveTableView>());
   final words = NativeHeap.zeroed<ffi.Uint32>(64 * 4);
+  // Native scene facts: every per-node fact reads `factStates` (all NONE), each scalar its own
+  // zeroed `u32`.
+  final factStates = NativeHeap.zeroed<ffi.Uint8>(64);
+  final factScalars = NativeHeap.zeroed<ffi.Uint32>(nveSceneFactMax * 4);
+  final factTable = NativeHeap.zeroed<NveSceneFact>(nveSceneFactMax * ffi.sizeOf<NveSceneFact>());
   try {
+    void bindFacts(int cap) {
+      final entries = sceneFactEntries(topLayerStates: Uint8List(cap));
+      for (var i = 0; i < entries.length; i++) {
+        final e = entries[i];
+        (factTable + i).ref
+          ..factId = Key64(e.idLo, e.idHi).toBits()
+          ..stride = e.stride
+          ..count = e.count
+          ..data = e.stride == 1 ? factStates : (factScalars + i).cast();
+      }
+      view.ref
+        ..facts = factTable
+        ..factCount = entries.length;
+    }
+
     void reset() {
       view.cast<ffi.Uint8>().asTypedList(viewSize).fillRange(0, viewSize, 0);
       table.cast<ffi.Uint8>().asTypedList(ffi.sizeOf<NveTableView>()).fillRange(0, ffi.sizeOf<NveTableView>(), 0);
       view.ref.schemaHash = nveRuntimeSchemaHash.toBits();
+      bindFacts(0);
     }
 
     void rejects(SceneErrorKind kind, String what, void Function(NveSceneView v) corrupt) {
@@ -182,7 +205,15 @@ void runRuntimeIngress(Check c) {
     }
 
     reset();
-    c.eq(readScene(view.ref).nodeCapacity, 0, 'all-zero view (before the first frame) reads empty');
+    c.eq(readScene(view.ref).nodeCapacity, 0, 'empty view (before the first frame) reads empty');
+    c.eq(readScene(view.ref).facts.closeTarget, 0, 'empty view has no close target');
+    rejects(SceneErrorKind.invalidSceneFact, 'view without facts', (v) => v.factCount = 0);
+    rejects(SceneErrorKind.invalidSceneFact, 'fact table past NVE_SCENE_FACT_MAX', (v) => v.factCount = nveSceneFactMax + 1);
+    rejects(SceneErrorKind.missingSlab, 'NULL fact table with count', (v) => v.facts = ffi.nullptr);
+    rejects(SceneErrorKind.invalidSceneFact, 'stale close target', (v) {
+      factScalars[1] = 1 | (3 << 24);
+    });
+    factScalars[1] = 0;
     rejects(SceneErrorKind.schemaMismatch, 'foreign schema', (v) => v.schemaHash = 7);
     rejects(SceneErrorKind.missingSlab, 'NULL rows with capacity', (v) => v.nodeCapacity = 2);
     rejects(SceneErrorKind.missingSlab, 'NULL text slab with length', (v) => v.textSlabLen = 3);
@@ -312,9 +343,9 @@ void runRuntimeIngress(Check c) {
       ..nodeCapacity = 2
       ..rows = NativeHeap.zeroed<NveNodeRow>(2 * ffi.sizeOf<NveNodeRow>())
       ..rects = NativeHeap.zeroed<NveLayoutRect>(2 * ffi.sizeOf<NveLayoutRect>())
-      ..topLayerStates = NativeHeap.zeroed<ffi.Uint8>(2)
       ..movedCount = 1
       ..movedIndices = words;
+    bindFacts(2);
     try {
       c.eq(readScene(view.ref).movedIndices.join(','), '1', 'moved indices');
       words[0] = 2;
@@ -323,7 +354,6 @@ void runRuntimeIngress(Check c) {
     } finally {
       NativeHeap.free(view.ref.rows);
       NativeHeap.free(view.ref.rects);
-      NativeHeap.free(view.ref.topLayerStates);
     }
 
     // A sparse table resolves rows through the published row index in O(1): node index 300 lives
@@ -360,6 +390,9 @@ void runRuntimeIngress(Check c) {
     NativeHeap.free(view);
     NativeHeap.free(table);
     NativeHeap.free(words);
+    NativeHeap.free(factStates);
+    NativeHeap.free(factScalars);
+    NativeHeap.free(factTable);
   }
 }
 

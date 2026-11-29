@@ -149,6 +149,7 @@ pub struct RuntimeAbiModel<'a> {
     vtable: usize,
     /// Index into `records` of `NveSceneView` (the scene every host reads).
     scene_view: usize,
+    scene_fact: usize,
 }
 
 impl<'a> RuntimeAbiModel<'a> {
@@ -175,6 +176,7 @@ impl<'a> RuntimeAbiModel<'a> {
                 CodegenError::validation("the runtime ABI declares no `NveRuntimeApi` vtable")
             })?;
         let scene_view = find_record(&records, "NveSceneView")?;
+        let scene_fact = find_record(&records, "NveSceneFact")?;
         let mut all_aliases = Vec::with_capacity(base.core.aliases.len() + file.aliases.len());
         all_aliases.extend_from_slice(base.core.aliases);
         all_aliases.extend_from_slice(file.aliases);
@@ -194,11 +196,16 @@ impl<'a> RuntimeAbiModel<'a> {
             vtable_headers,
             vtable,
             scene_view,
+            scene_fact,
         })
     }
 
     pub fn scene_view(&self) -> &RecordLayout<'a> {
         &self.records[self.scene_view]
+    }
+
+    pub fn scene_fact(&self) -> &RecordLayout<'a> {
+        &self.records[self.scene_fact]
     }
 
     pub fn vtable(&self) -> &'a AbiVtableDescriptor {

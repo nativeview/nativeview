@@ -76,7 +76,8 @@ final class TopLayerPolicyTests: XCTestCase {
         }
         with([item(1, x: 0, y: 0, flags: light | scrim)]) { XCTAssertNil($0.topmostCloseRequestTarget) }
         XCTAssertTrue(isCloseRequestKey("Escape") && isCloseRequestKey("GoBack"))
-        XCTAssertFalse(isCloseRequestKey("escape") || isCloseRequestKey("Back") || isCloseRequestKey(""))
+        XCTAssertFalse(isCloseRequestKey("escape") || isCloseRequestKey("Esc") || isCloseRequestKey("Back") || isCloseRequestKey(""))
+        XCTAssertEqual(CloseRequestKey.all, [CloseRequestKey.escape, CloseRequestKey.goBack])
     }
 
     func testPressOutcomeFollowsTheSkiaReference() {
@@ -132,9 +133,10 @@ final class TopLayerPolicyTests: XCTestCase {
         [a, a].withUnsafeBufferPointer { XCTAssertFalse(TopLayerPolicy.idsUnique($0)) }
         [a].withUnsafeBufferPointer { XCTAssertTrue(TopLayerPolicy.idsUnique($0)) }
         var v = nve_test_scene()!.pointee
-        let states: [UInt8] = [0, 0, UInt8(nveTopLayerStateHoisted), 0]
-        try states.withUnsafeBufferPointer { sp in
-            v.top_layer_states = sp.baseAddress
+        let facts = testFacts(nodeCapacity: 4)
+        facts.topLayerStates[2] = UInt8(nveTopLayerStateHoisted)
+        v.bind(facts)
+        try withExtendedLifetime(facts) {
             let dup: [NveTestOverlayItem] = [a, a]
             try dup.withUnsafeBufferPointer { op in
                 v.overlays = op.baseAddress

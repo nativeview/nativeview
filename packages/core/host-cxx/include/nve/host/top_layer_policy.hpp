@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "../generated/nve_runtime_abi.generated.h"
+#include "../generated/nve_scene_facts.generated.hpp"
 
 // A view's accessor whose result borrows the viewed storage, never the (often temporary) view:
 // GCC's `-Wdangling-reference` otherwise flags `tree.top_layer().overlays()` in a range-for.
@@ -56,11 +57,6 @@ namespace nve::host {
 /// The overlay blocks input to everything painted below it (modal barrier or backdrop scrim).
 [[nodiscard]] constexpr bool overlay_blocks_input(const NveOverlayItem& ov) noexcept {
   return (ov.flags & (NVE_OVERLAY_FLAG_MODAL | NVE_OVERLAY_FLAG_BACKDROP_SCRIM)) != 0u;
-}
-/// A key whose unconsumed `KeyDown` is the runtime's close request: hosts must dispatch it to the
-/// app even when no node listens for keys (the focused node, else the root).
-[[nodiscard]] constexpr bool is_close_request_key(std::string_view key) noexcept {
-  return key == "Escape" || key == "GoBack";
 }
 static_assert(sizeof(NveOverlayItem) == 32u, "same_overlay compares every NveOverlayItem field: extend it");
 /// Field-wise equality (the C struct has no `operator==`; `_pad` is validated zero).

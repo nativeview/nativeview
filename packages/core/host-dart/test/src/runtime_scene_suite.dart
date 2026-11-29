@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:nve_host/nve_host.dart';
@@ -75,7 +76,7 @@ final class _Frame {
     Uint32List? paragraphRuns,
     Uint8List? paragraphText,
     Uint32List? overlays,
-    Uint8List? topLayerStates,
+    List<SceneFactEntry>? facts,
   }) =>
       SceneReader(
         expectedSchema: _schema,
@@ -96,7 +97,8 @@ final class _Frame {
         paragraphRuns: paragraphRuns,
         paragraphText: paragraphText,
         overlays: overlays,
-        topLayerStates: topLayerStates ?? Uint8List(16),
+        // A hostile capacity (-1) fails on the rows before the facts: any table will do.
+        facts: facts ?? sceneFactEntries(topLayerStates: Uint8List(math.max(capacity ?? 4, 0))),
       );
 }
 
@@ -387,7 +389,9 @@ void runRuntimeScene(Check c) {
   final live2 = 2 | (5 << 24);
   // Slot 2 hoisted (the open overlay), slot 3 hidden (a closed overlay root).
   final states = Uint8List.fromList([nveTopLayerStateNone, nveTopLayerStateNone, nveTopLayerStateHoisted, nveTopLayerStateHidden]);
-  SceneReader openOv(Uint32List ov, [Uint8List? tl]) => f.open(overlays: ov, topLayerStates: tl ?? states);
+  SceneReader openOv(Uint32List ov, [Uint8List? tl, int closeTarget = 0, int topmostModal = 0]) => f.open(
+      overlays: ov,
+      facts: sceneFactEntries(topLayerStates: tl ?? states, closeTarget: closeTarget, topmostModal: topmostModal));
   final ovScene = openOv(mkOv(live2, 40, 50, 200, 120,
       nveOverlayFlagModal | nveOverlayFlagBackdropScrim | nveOverlayFlagCloseOnEscape, 2, 0, 0xC8030201));
   final ov = ovScene.overlays;
@@ -417,9 +421,31 @@ void runRuntimeScene(Check c) {
   expectScene(c, SceneErrorKind.invalidOverlay,
       () => openOv(Uint32List.fromList([...mkOv(live2, 0, 0, 1, 1, 0, 1), ...mkOv(live2, 0, 0, 1, 1, 0, 1)])),
       'duplicate overlay node');
-  expectScene(c, SceneErrorKind.missingSlab, () => openOv(Uint32List(0), Uint8List(3)), 'short topLayerStates');
-  expectScene(c, SceneErrorKind.invalidTopLayerState,
+  // Scene facts: read back, then every table / element / cross-fact violation.
+  final open = mkOv(live2, 0, 0, 10, 10, nveOverlayFlagModal, 1);
+  final owned = openOv(open, null, live2, live2);
+  c.eq((owned.facts.closeTarget, owned.facts.topmostModal), (live2, live2), 'close target / topmost modal facts');
+  c.eq(ovScene.facts.closeTarget, 0, 'no close target by default');
+  c.eq(closeRequestKeys.join(','), 'Escape,GoBack', 'generated close keys');
+  c.that(isCloseRequestKey(closeKeyGoBack) && !isCloseRequestKey('Esc') && !isCloseRequestKey('escape'), 'no legacy Esc, exact');
+  expectScene(c, SceneErrorKind.invalidSceneFact, () => openOv(Uint32List(0), Uint8List(3)), 'short topLayerStates');
+  expectScene(c, SceneErrorKind.invalidSceneFact,
       () => openOv(Uint32List(0), Uint8List.fromList([0, nveTopLayerStateHidden + 1, 0, 0])), 'state out of range');
+  expectScene(c, SceneErrorKind.invalidSceneFact, () => openOv(open, null, 2 | (9 << 24)), 'stale close target');
+  expectScene(c, SceneErrorKind.invalidSceneFact, () => openOv(open, null, 0, 99), 'modal out of range');
+  expectScene(c, SceneErrorKind.invalidSceneFact,
+      () => openOv(open, null, 0, 3 | (ovScene.generation(3) << 24)), 'dead modal slot');
+  expectScene(c, SceneErrorKind.invalidTopLayerState, () => openOv(open, null, 0, live1), 'modal not hoisted');
+  expectScene(c, SceneErrorKind.invalidTopLayerState, () => openOv(open, null, live1), 'close target not hoisted');
+  final good = sceneFactEntries(topLayerStates: states);
+  SceneReader openFacts(List<SceneFactEntry> facts) => f.open(overlays: open, facts: facts);
+  expectScene(c, SceneErrorKind.invalidSceneFact, () => openFacts(good.sublist(1)), 'missing fact');
+  expectScene(c, SceneErrorKind.invalidSceneFact, () => openFacts([...good, good[1]]), 'duplicate fact');
+  final g1 = good[1];
+  expectScene(c, SceneErrorKind.invalidSceneFact,
+      () => openFacts([...good, SceneFactEntry(g1.idLo ^ 1, g1.idHi, g1.stride, g1.count, g1.data)]), 'unknown fact');
+  expectScene(c, SceneErrorKind.invalidSceneFact,
+      () => openFacts([good[0], SceneFactEntry(g1.idLo, g1.idHi, 2, g1.count, g1.data), good[2]]), 'scalar stride');
   expectScene(c, SceneErrorKind.invalidTopLayerState,
       () => openOv(mkOv(live2, 0, 0, 10, 10, 0, 1), Uint8List.fromList([0, 0, nveTopLayerStateHidden, 0])), 'overlay not hoisted');
   expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(3 | (1 << 24), 0, 0, 10, 10, 0, 1)), 'dead overlay node');

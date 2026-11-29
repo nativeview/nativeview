@@ -48,6 +48,12 @@ export const NVE_SCENE_LAYOUT_WASM32: SceneLayout = {
 {%- for f in rt.scene_view().fields %}
   {{ spell::camel(f.name()) }}: {{ f.offset.p32() }},
 {%- endfor %}
+  sceneFact: {
+    size: {{ rt.scene_fact().size.p32() }},
+{%- for f in rt.scene_fact().fields %}
+    {{ spell::camel(f.name()) }}: {{ f.offset.p32() }},
+{%- endfor %}
+  },
   tableView: {
     stride: {{ m.table_view().size.p32() }},
 {%- for f in m.table_view().fields %}
