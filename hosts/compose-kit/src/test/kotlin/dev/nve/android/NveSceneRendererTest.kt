@@ -588,6 +588,70 @@ class NveSceneRendererTest {
     }
 
     @Test
+    fun gboardComposingTextClampsOnFinishComposingSubmitAndBlur() {
+        val s1 = scene(1).also {
+            val inp = it.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS)
+            it.set(inp, 4, NveTables.TextInput.VALUE, "")
+            it.set(inp, 4, NveTables.TextInput.MAX_LENGTH, 4)
+        }
+        apply(s1)
+        val edit = view(s1, 4) as EditText
+        val ic = edit.onCreateInputConnection(EditorInfo()) ?: BaseInputConnection(edit, true)
+
+        // 1. Gboard predictive composing word exceeds maxLength mid-preedit, then finishComposingText()
+        //    removes SPAN_COMPOSING without calling InputFilter.filter() -> SpanWatcher clamps to 4
+        //    graphemes, emits textChange("hell"), and Done submits "hell" without duplicate textChange.
+        assertTrue(ic.setComposingText("helloworld", 1))
+        assertEquals("preedit stays unclamped while composing", "helloworld", edit.text.toString())
+        assertTrue(
+            "no unclamped textChange emitted mid-composition",
+            host.rings.none { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) },
+        )
+
+        assertTrue(ic.finishComposingText())
+        assertEquals("finishComposingText clamps committed text to maxLength", "hell", edit.text.toString())
+        val changesAfterFinish = host.rings.filter { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) }
+        assertEquals(1, changesAfterFinish.size)
+        assertEquals("hell", changesAfterFinish.last().text(0))
+
+        edit.onEditorAction(EditorInfo.IME_ACTION_DONE)
+        val submitsAfterDone = host.rings.filter { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_SUBMIT) }
+        assertEquals(1, submitsAfterDone.size)
+        assertEquals("hell", submitsAfterDone.last().text(0))
+        assertEquals(
+            "submit after finishComposingText must not duplicate textChange",
+            1,
+            host.rings.count { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) },
+        )
+
+        // 2. Submitting directly while Gboard still holds a composing span flushes, clamps, and submits.
+        edit.setText("")
+        host.rings.clear()
+        assertTrue(ic.setComposingText("abcdefgh", 1))
+        assertEquals("abcdefgh", edit.text.toString())
+        edit.onEditorAction(EditorInfo.IME_ACTION_DONE)
+        assertEquals("direct submit clamps composing text", "abcd", edit.text.toString())
+        val directChanges = host.rings.filter { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) }
+        val directSubmits = host.rings.filter { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_SUBMIT) }
+        assertEquals(1, directChanges.size)
+        assertEquals("abcd", directChanges.last().text(0))
+        assertEquals(1, directSubmits.size)
+        assertEquals("abcd", directSubmits.last().text(0))
+
+        // 3. Blurring directly while Gboard holds a composing span flushes and clamps before blur.
+        edit.setText("")
+        host.rings.clear()
+        assertTrue(ic.setComposingText("wxyz1234", 1))
+        assertEquals("wxyz1234", edit.text.toString())
+        edit.onFocusChangeListener?.onFocusChange(edit, false)
+        assertEquals("blur clamps composing text", "wxyz", edit.text.toString())
+        val blurChanges = host.rings.filter { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) }
+        assertEquals(1, blurChanges.size)
+        assertEquals("wxyz", blurChanges.last().text(0))
+        assertTrue(host.rings.last().isEvent(NveAbi.TABLE_INTERACTION, NveAbi.INTERACTION_EVENT_BLUR))
+    }
+
+    @Test
     fun userSelectTogglesNativeTextViewSelectionHandlesAndInherits() {
         val s1 = scene(1).also {
             val typo = it.table(NveTables.Typography.KEY, NveTables.Typography.WORDS)

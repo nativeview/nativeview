@@ -4,6 +4,7 @@ import android.graphics.Insets as AndroidInsets
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
@@ -25,9 +26,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
@@ -617,6 +620,98 @@ class NveSurfaceComposeTest {
         val commitOutcome = reconcileTextFieldValue("ab", TextFieldValue("$zwj$zwj${zwj}12", TextRange(17)), maxLength = 4)
         assertEquals("committed text clamped by grapheme clusters", "$zwj$zwj${zwj}1", commitOutcome.committedText)
         assertEquals("$zwj$zwj${zwj}1", commitOutcome.nextValue.text)
+    }
+
+    @Test
+    fun gboardComposingTextFlushesClampsAndSubmitsOnDoneSearchAndBlur() {
+        val s = TestScene()
+            .node(2, 1, 0f, 0f, 300f, 400f)
+            .node(3, 2, 0f, 0f, 200f, 40f)
+            .node(4, 2, 0f, 50f, 200f, 40f)
+            .node(5, 2, 0f, 100f, 200f, 40f)
+        val inp = s.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS)
+        s.set(inp, 3, NveTables.TextInput.VALUE, "")
+            .set(inp, 3, NveTables.TextInput.MAX_LENGTH, 4)
+            .set(inp, 4, NveTables.TextInput.VALUE, "")
+            .set(inp, 4, NveTables.TextInput.INPUT_MODE, NveTables.Values.InputMode.SEARCH)
+            .set(inp, 4, NveTables.TextInput.MAX_LENGTH, 4)
+            .set(inp, 5, NveTables.TextInput.VALUE, "")
+            .set(inp, 5, NveTables.TextInput.MAX_LENGTH, 4)
+        val dbg = s.table(NveTables.DebugId.KEY, NveTables.DebugId.WORDS)
+        s.set(dbg, 3, NveTables.DebugId.TEST_ID, "comp-done")
+            .set(dbg, 4, NveTables.DebugId.TEST_ID, "comp-search")
+            .set(dbg, 5, NveTables.DebugId.TEST_ID, "comp-blur")
+
+        val host = FakeRuntimeHost(s)
+        val controller = NveSurfaceController(host)
+        controller.start(NveSource.Paired("ws://pair.example.test:9000/nve-wire"))
+        var hostView: View? = null
+        compose.setContent {
+            hostView = LocalView.current
+            NveSurface(controller, Modifier.size(300.dp, 400.dp))
+        }
+        compose.waitForIdle()
+
+        // 1. Live Gboard composing span + ImeAction.Done flushes clamped textChange and submits.
+        compose.onNodeWithTag("comp-done").requestFocus()
+        compose.waitForIdle()
+        compose.runOnIdle {
+            val ic = hostView!!.onCreateInputConnection(EditorInfo())
+            assertTrue("AndroidComposeView supplies active InputConnection", ic != null)
+            ic!!.setComposingText("helloworld", 1)
+        }
+        compose.waitForIdle()
+        assertTrue(
+            "no unclamped textChange while composing",
+            host.rings.none { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) },
+        )
+        compose.onNodeWithTag("comp-done").performImeAction()
+        compose.waitForIdle()
+        compose.onNodeWithTag("comp-done").assertTextEquals("hell")
+        val doneChange = host.rings.last { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) }
+        val doneSubmit = host.rings.last { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_SUBMIT) }
+        assertEquals("hell", doneChange.text(0))
+        assertEquals("hell", doneSubmit.text(0))
+
+        // 2. Live Gboard composing span + ImeAction.Search flushes clamped textChange and submits.
+        host.rings.clear()
+        compose.onNodeWithTag("comp-search").requestFocus()
+        compose.waitForIdle()
+        compose.runOnIdle {
+            val ic = hostView!!.onCreateInputConnection(EditorInfo())
+            assertTrue(ic != null)
+            ic!!.setComposingText("searching", 1)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("comp-search").performImeAction()
+        compose.waitForIdle()
+        compose.onNodeWithTag("comp-search").assertTextEquals("sear")
+        val searchChange = host.rings.last { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) }
+        val searchSubmit = host.rings.last { it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_SUBMIT) }
+        assertEquals("sear", searchChange.text(0))
+        assertEquals("sear", searchSubmit.text(0))
+
+        // 3. Blurring a field while Gboard holds a live composing span flushes & clamps before blur.
+        host.rings.clear()
+        compose.onNodeWithTag("comp-blur").requestFocus()
+        compose.waitForIdle()
+        compose.runOnIdle {
+            val ic = hostView!!.onCreateInputConnection(EditorInfo())
+            assertTrue(ic != null)
+            ic!!.setComposingText("blurredtext", 1)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("comp-done").requestFocus()
+        compose.waitForIdle()
+        compose.onNodeWithTag("comp-blur").assertTextEquals("blur")
+        val blurChangeIdx = host.rings.indexOfLast {
+            it.isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE) && it.node(0) == s.id(5)
+        }
+        val blurEventIdx = host.rings.indexOfLast {
+            it.isEvent(NveAbi.TABLE_INTERACTION, NveAbi.INTERACTION_EVENT_BLUR) && it.node(0) == s.id(5)
+        }
+        assertTrue("blur flushed clamped textChange before blur event", blurChangeIdx in 0 until blurEventIdx)
+        assertEquals("blur", host.rings[blurChangeIdx].text(0))
     }
 
     @Test

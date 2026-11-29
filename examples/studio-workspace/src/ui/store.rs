@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use dioxus_core::{consume_context, provide_root_context, try_consume_context};
 use dioxus_signals::{CopyValue, ReadableExt, Signal, WritableExt};
-use nve_dioxus::traits::ReactiveTraitStore;
+use nve_dioxus::traits::{ReactiveTraitStore, use_trait_store};
 
 use crate::routes::StudioRoute;
 use crate::sdk::StudioHostServices;
@@ -20,7 +20,7 @@ use crate::state::{
     ActiveView, BoardFilter, ChatMessage, DocBlockKind, Shared, Stream100kState, StudioConfig,
     SyncTelemetryState, TaskItem, WorkbenchState, WorkspaceDoc, WorkspaceState,
 };
-use crate::traits::sync_reactive_trait_store;
+use crate::traits::{StudioCompactModeTrait, sync_reactive_trait_store};
 use crate::ui_islands::IslandsSnapshot;
 use crate::ui_palette::CommandPaletteState;
 
@@ -130,11 +130,17 @@ macro_rules! studio_domains {
             backing: CopyValue<SharedWorkspace>,
             services: CopyValue<Arc<StudioHostServices>>,
             traits: CopyValue<ReactiveTraitStore>,
+            owns_traits: bool,
             $(pub $field: Signal<$Domain>),+
         }
 
         impl StudioStore {
-            fn create(backing: SharedWorkspace, services: Arc<StudioHostServices>, traits: ReactiveTraitStore) -> Self {
+            fn create(
+                backing: SharedWorkspace,
+                services: Arc<StudioHostServices>,
+                traits: ReactiveTraitStore,
+                owns_traits: bool,
+            ) -> Self {
                 let values = {
                     let guard = backing.lock().unwrap_or_else(|e| e.into_inner());
                     DomainValues::project(&guard)
@@ -143,6 +149,7 @@ macro_rules! studio_domains {
                     backing: CopyValue::new(backing),
                     services: CopyValue::new(services),
                     traits: CopyValue::new(traits),
+                    owns_traits,
                     $($field: Signal::new(values.$field)),+
                 }
             }
@@ -292,14 +299,22 @@ impl WorkbenchDomain {
 impl StudioStore {
     /// Creates the store and provides it at the surface's root scope (to every view, and to the
     /// owning module via [`Self::from_root`]): syncs the host's live appearance/locale first
-    /// (authoritative from frame one) and seeds the reactive trait store from it.
+    /// (authoritative from frame one) and reuses `DioxusSurface`'s root [`ReactiveTraitStore`]
+    /// when present so host `SERVICE_WINDOW` insets (`KeyboardInsets`, `SafeAreaInsets`) flow
+    /// unshadowed into mounted Studio components.
     pub fn mount(backing: SharedWorkspace, services: Arc<StudioHostServices>) -> Self {
-        let traits = {
+        let (traits, owns_traits) = {
             let mut guard = backing.lock().unwrap_or_else(|e| e.into_inner());
             guard.sync_system_env(&services);
-            ReactiveTraitStore::new(guard.trait_store().clone())
+            if let Some(root_traits) = use_trait_store() {
+                let _ = sync_reactive_trait_store(&root_traits, &guard.current, &guard.system_env);
+                root_traits.set::<StudioCompactModeTrait>(false);
+                (root_traits, false)
+            } else {
+                (ReactiveTraitStore::new(guard.trait_store().clone()), true)
+            }
         };
-        provide_root_context(Self::create(backing, services, traits))
+        provide_root_context(Self::create(backing, services, traits, owns_traits))
     }
 
     /// The store of the surface whose root scope is current (`DioxusSurface::in_root_scope`),
@@ -336,9 +351,17 @@ impl StudioStore {
         self.services.cloned()
     }
 
-    /// The reactive environment trait store (`TraitProvider`).
+    /// The reactive environment trait store (either the `DioxusSurface` root store or a standalone
+    /// fallback store when mounted outside `DioxusSurface`).
     pub fn traits(&self) -> ReactiveTraitStore {
         self.traits.cloned()
+    }
+
+    /// `true` iff [`Self::mount`] created a standalone [`ReactiveTraitStore`] because no ancestor
+    /// `DioxusSurface` root store existed (so `StudioWorkspaceApp` must wrap `<StudioShell>` in
+    /// `<TraitProvider>`).
+    pub fn owns_traits(&self) -> bool {
+        self.owns_traits
     }
 }
 

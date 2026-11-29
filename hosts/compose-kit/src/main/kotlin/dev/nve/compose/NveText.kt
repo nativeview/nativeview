@@ -420,43 +420,48 @@ internal fun NveTextField(node: NveNode, base: Modifier, controller: NveSurfaceC
     var focused by remember(node.id) { mutableStateOf(false) }
     val style = node.textStyle.toCompose(LocalDensity.current)
     val autofillManager = LocalAutofillManager.current
-    val submitAction: () -> Unit = {
-        if (fieldValue.composition == null) {
-            autofillManager?.commit()
-            controller.submit(node.id, Utf8.wellFormed(fieldValue.text))
+    fun applyIncoming(incoming: TextFieldValue): String {
+        val outcome = reconcileTextFieldValue(lastCommitted, incoming, input.maxLength)
+        val typed = outcome.committedText
+        if (typed == null) {
+            fieldValue = outcome.nextValue
+            return outcome.nextValue.text
         }
+        return if (controller.dispatchIsSynchronous) {
+            controller.textChanged(node.id, typed)
+            val verdict = controller.scene[node.id]?.input?.value ?: typed
+            lastCommitted = verdict
+            val sel = TextRange(
+                outcome.nextValue.selection.start.coerceIn(0, verdict.length),
+                outcome.nextValue.selection.end.coerceIn(0, verdict.length),
+            )
+            fieldValue = TextFieldValue(verdict, sel)
+            verdict
+        } else {
+            if (inFlight.size >= MAX_IN_FLIGHT_ECHOES) inFlight.removeFirst()
+            inFlight.addLast(typed)
+            lastCommitted = typed
+            fieldValue = outcome.nextValue
+            controller.textChanged(node.id, typed)
+            typed
+        }
+    }
+    val submitAction: () -> Unit = {
+        val finalText = applyIncoming(fieldValue.copy(composition = null))
+        autofillManager?.commit()
+        controller.submit(node.id, finalText)
     }
     BasicTextField(
         value = fieldValue,
-        onValueChange = { incoming ->
-            val outcome = reconcileTextFieldValue(lastCommitted, incoming, input.maxLength)
-            val typed = outcome.committedText
-            if (typed == null) {
-                fieldValue = outcome.nextValue
-                return@BasicTextField
-            }
-            if (controller.dispatchIsSynchronous) {
-                controller.textChanged(node.id, typed)
-                val verdict = controller.scene[node.id]?.input?.value ?: typed
-                lastCommitted = verdict
-                val sel = TextRange(
-                    outcome.nextValue.selection.start.coerceIn(0, verdict.length),
-                    outcome.nextValue.selection.end.coerceIn(0, verdict.length),
-                )
-                fieldValue = TextFieldValue(verdict, sel)
-            } else {
-                if (inFlight.size >= MAX_IN_FLIGHT_ECHOES) inFlight.removeFirst()
-                inFlight.addLast(typed)
-                lastCommitted = typed
-                fieldValue = outcome.nextValue
-                controller.textChanged(node.id, typed)
-            }
-        },
+        onValueChange = { incoming -> applyIncoming(incoming) },
         enabled = enabled,
         modifier = with(NveTextInputHints) { base.applyAutofillSemantics(input.autofill) }
             .onFocusChanged {
                 if (it.isFocused != focused) {
                     focused = it.isFocused
+                    if (!it.isFocused && fieldValue.composition != null) {
+                        applyIncoming(fieldValue.copy(composition = null))
+                    }
                     controller.focusChanged(node.id, it.isFocused)
                 }
             },

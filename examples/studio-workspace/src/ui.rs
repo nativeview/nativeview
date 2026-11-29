@@ -93,8 +93,12 @@ pub fn StudioWorkspaceApp() -> Element {
     rsx! {
         RoomProvider {
             room: sync_ctrl.room(),
-            TraitProvider {
-                store: store.traits(),
+            if store.owns_traits() {
+                TraitProvider {
+                    store: store.traits(),
+                    StudioShell { local_meta: sync_ctrl.local_meta() }
+                }
+            } else {
                 StudioShell { local_meta: sync_ctrl.local_meta() }
             }
         }

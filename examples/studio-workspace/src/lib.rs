@@ -399,7 +399,9 @@ impl StudioWorkspaceModule {
             return false;
         };
         *self.store.lock().unwrap_or_else(|e| e.into_inner()) = restored;
-        self.surface = create_surface(self.surface_id);
+        let next = create_surface(self.surface_id);
+        next.inherit_window_insets_from(&self.surface);
+        self.surface = next;
         self.mounted = false;
         true
     }

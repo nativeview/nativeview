@@ -327,7 +327,10 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
                 NveViewStyle.applyText(edit, textStyle.resolve(s, tables, i));
                 final String value = s.text(tables.input, s.rowOf(tables.input, i), NveTables.TextInput.VALUE);
                 n.value = value;
-                showValue(edit, value);
+                if (!NveViewStyle.hasActiveComposingSpan(edit.getText())) {
+                    n.lastDispatchedValue = value;
+                    showValue(edit, value);
+                }
                 break;
             }
             case IMAGE:
@@ -382,6 +385,9 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         final EditText edit = new EditText(context);
         edit.setIncludeFontPadding(false);
         edit.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        NveViewStyle.installComposingFinishWatcher(edit, () -> {
+            if (!reconciling) commitInputEdit(id, edit, surface, false);
+        });
         edit.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -391,27 +397,51 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
 
             @Override
             public void afterTextChanged(Editable e) {
-                if (reconciling) return;
-                final String text = Utf8.wellFormed(e);  // IMEs can leave lone surrogates
-                surface.send(r -> r.textChange(id, now(), text));
-                if (surface.dispatchesSynchronously()) showVerdict(id);
+                if (reconciling || NveViewStyle.hasActiveComposingSpan(e)) return;
+                commitInputEdit(id, edit, surface, false);
             }
         });
         edit.setOnEditorActionListener((v, actionId, event) -> {
             if (reconciling || !isSubmit(actionId, event)) return false;
-            final String text = Utf8.wellFormed(v.getText());
+            final String text = commitInputEdit(id, edit, surface, true);
             surface.send(r -> r.submit(id, now(), text));
             NveViewStyle.commitAutofill(context);
             return true;
         });
         edit.setOnFocusChangeListener((v, focused) -> {
             if (reconciling) return;  // detaching / re-adding views moves focus without the user
+            if (!focused && NveViewStyle.hasActiveComposingSpan(edit.getText())) {
+                commitInputEdit(id, edit, surface, true);
+            }
             surface.send(r -> {
                 if (focused) r.focus(id, now());
                 else r.blur(id, now());
             });
         });
         return edit;
+    }
+
+    /** Finalizes IME composition, clamps to {@code maxLength} graphemes, emits {@code textChange} if changed. */
+    private String commitInputEdit(int id, EditText edit, FrameHost surface, boolean forceEndComposition) {
+        final Editable e = edit.getText();
+        if (e == null) return "";
+        final NveViewNode n = nodes.get(id);
+        final int maxLen = n != null ? n.style.maxLength : 0;
+        if (forceEndComposition || maxLen > 0) {
+            reconciling = true;
+            try {
+                NveViewStyle.finishAndClampEditable(e, maxLen, forceEndComposition);
+            } finally {
+                reconciling = false;
+            }
+        }
+        final String text = Utf8.wellFormed(e);  // IMEs can leave lone surrogates
+        if (n == null || !text.equals(n.lastDispatchedValue)) {
+            if (n != null) n.lastDispatchedValue = text;
+            surface.send(r -> r.textChange(id, now(), text));
+            if (surface.dispatchesSynchronously()) showVerdict(id);
+        }
+        return n != null && surface.dispatchesSynchronously() ? n.value : text;
     }
 
     /**
@@ -423,6 +453,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     private void showVerdict(int id) {
         final NveViewNode n = nodes.get(id);
         if (n == null || n.kind != Kind.INPUT) return;
+        n.lastDispatchedValue = n.value;
         reconciling = true;
         try {
             showValue((EditText) n.view, n.value);

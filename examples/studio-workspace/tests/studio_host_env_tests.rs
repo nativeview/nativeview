@@ -343,3 +343,99 @@ fn studio_host_services_delegates_invoke_with_transport_callback_without_leaking
 
     studio.bind_host(None);
 }
+
+#[test]
+fn service_window_insets_reach_mounted_studio_store_and_survive_try_restore_state() {
+    use nve_abi::{
+        encode_single_push_into, NVE_EVENT_WINDOW_KEYBOARD_INSETS,
+        NVE_EVENT_WINDOW_SAFE_AREA_INSETS, NVE_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
+    };
+    use nve_interop::traits::{KeyboardInsets, SafeAreaInsets};
+    use nve_studio_workspace::ui::store::StudioStore;
+
+    register_studio_tables();
+    let mut module = common::headless_module(SurfaceId::ROOT);
+    let _ = module.render(FrameId(1));
+
+    // Mounted Studio components must share `DioxusSurface::traits()` directly (no shadowing
+    // `<TraitProvider>` creating a disconnected `ReactiveTraitStore`).
+    let surface_traits = module.surface().traits().clone();
+    let (store_traits, owns_traits, root_ctx_traits) = module.surface_mut().in_root_scope(|| {
+        let studio = StudioStore::from_root().expect("StudioStore mounted in root scope");
+        (
+            studio.traits(),
+            studio.owns_traits(),
+            nve_dioxus::traits::use_trait_store().expect("root ReactiveTraitStore available"),
+        )
+    });
+    assert!(!owns_traits, "StudioStore mounted inside DioxusSurface must reuse root trait store");
+    assert!(
+        store_traits == surface_traits && root_ctx_traits == surface_traits,
+        "StudioStore and mounted subtree must observe DioxusSurface::traits() directly"
+    );
+
+    let mut sa_payload = [0u8; 16];
+    sa_payload[0..4].copy_from_slice(&54.0f32.to_le_bytes());
+    sa_payload[8..12].copy_from_slice(&34.0f32.to_le_bytes());
+    let mut sa_batch = [0u8; 64];
+    let sa_wire = encode_single_push_into(
+        &mut sa_batch,
+        SERVICE_WINDOW,
+        NVE_EVENT_WINDOW_SAFE_AREA_INSETS,
+        &sa_payload,
+    )
+    .expect("encode safe-area push");
+    assert!(module.dispatch_host_events(sa_wire));
+
+    let mut kb_payload = [0u8; 8];
+    kb_payload[0..4].copy_from_slice(&312.0f32.to_le_bytes());
+    kb_payload[4..6].copy_from_slice(&250u16.to_le_bytes());
+    kb_payload[6..8].copy_from_slice(&(NVE_KEYBOARD_INSET_FLAG_VISIBLE as u16).to_le_bytes());
+    let mut kb_batch = [0u8; 64];
+    let kb_wire = encode_single_push_into(
+        &mut kb_batch,
+        SERVICE_WINDOW,
+        NVE_EVENT_WINDOW_KEYBOARD_INSETS,
+        &kb_payload,
+    )
+    .expect("encode keyboard push");
+    assert!(module.dispatch_host_events(kb_wire));
+
+    let kb = store_traits.peek::<KeyboardInsets>();
+    let sa = store_traits.peek::<SafeAreaInsets>();
+    assert_eq!(kb.height, 312.0);
+    assert_eq!(kb.animation_duration_ms, 250);
+    assert!(kb.visible());
+    assert_eq!(sa.top, 54.0);
+    assert_eq!(sa.bottom, 34.0);
+
+    // Unrelated Studio trait updates must preserve live window insets.
+    let _ = module.dispatch_system_env_events(&[SystemEnvEvent::ThemeChanged(ThemeSnapshot {
+        color_scheme: Some(ColorScheme::Light),
+        contrast: ContrastLevel::Standard,
+        reduced_motion: false,
+        reduced_transparency: false,
+        accent_rgba: 0x38BD_F8FF,
+        font_scale_x1000: 1000,
+        scale_factor_x100: 200,
+    })]);
+    assert_eq!(store_traits.peek::<KeyboardInsets>().height, 312.0);
+    assert_eq!(store_traits.peek::<SafeAreaInsets>().bottom, 34.0);
+
+    // State restoration rebuilds `self.surface` while preserving live `KeyboardInsets` and
+    // `SafeAreaInsets` into the remounted Studio tree.
+    let snap = module.snapshot_state().to_vec();
+    assert!(module.try_restore_state(&snap));
+    let _ = module.render(FrameId(2));
+
+    let restored_surface_traits = module.surface().traits().clone();
+    let restored_store_traits = module
+        .surface_mut()
+        .in_root_scope(|| StudioStore::from_root().expect("remounted StudioStore").traits());
+    assert!(restored_store_traits == restored_surface_traits);
+    assert_eq!(restored_store_traits.peek::<KeyboardInsets>().height, 312.0);
+    assert_eq!(restored_store_traits.peek::<KeyboardInsets>().animation_duration_ms, 250);
+    assert!(restored_store_traits.peek::<KeyboardInsets>().visible());
+    assert_eq!(restored_store_traits.peek::<SafeAreaInsets>().top, 54.0);
+    assert_eq!(restored_store_traits.peek::<SafeAreaInsets>().bottom, 34.0);
+}
