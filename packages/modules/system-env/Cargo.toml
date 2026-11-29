@@ -3,7 +3,7 @@ name = "nve-system-env"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NVE live system theme & locale capability module (SERVICE_SYSTEM_ENV = 0x0014)"
+description = "Standalone opt-in NVE live system theme & locale capability module (NVE_MOD_SYSTEM_ENV_SERVICE_ID = 0x0014)"
 
 [dependencies]
 nve-abi = { workspace = true }

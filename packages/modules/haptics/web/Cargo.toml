@@ -3,7 +3,7 @@ name = "nve-haptics-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Browser Web Haptics provider (SERVICE_HAPTICS) backed by navigator.vibrate"
+description = "Browser Web Haptics provider (NVE_MOD_HAPTICS_SERVICE_ID) backed by navigator.vibrate"
 
 [dependencies]
 nve-abi = { workspace = true }

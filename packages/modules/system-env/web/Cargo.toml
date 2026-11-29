@@ -3,7 +3,7 @@ name = "nve-system-env-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Browser Web SystemEnv provider (SERVICE_SYSTEM_ENV) with matchMedia/Intl queries and live WebThemeWatcher push events"
+description = "Browser Web SystemEnv provider (NVE_MOD_SYSTEM_ENV_SERVICE_ID) with matchMedia/Intl queries and live WebThemeWatcher push events"
 
 [dependencies]
 nve-abi = { workspace = true }

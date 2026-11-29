@@ -3,7 +3,7 @@ name = "nve-linking-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Browser Web Linking provider (SERVICE_LINKING) with strict scheme allowlist and safe window.open"
+description = "Browser Web Linking provider (NVE_MOD_LINKING_SERVICE_ID) with strict scheme allowlist and safe window.open"
 
 [dependencies]
 nve-abi = { workspace = true }

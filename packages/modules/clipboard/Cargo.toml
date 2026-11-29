@@ -3,7 +3,7 @@ name = "nve-clipboard"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NVE clipboard capability module (SERVICE_CLIPBOARD = 0x0010)"
+description = "Standalone opt-in NVE clipboard capability module (NVE_MOD_CLIPBOARD_SERVICE_ID = 0x0010)"
 
 [dependencies]
 nve-abi = { workspace = true }

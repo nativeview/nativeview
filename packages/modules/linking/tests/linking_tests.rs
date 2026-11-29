@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::{NveModStatus, SurfaceToken};
-use nve_host_services::{ServiceError, ServiceSlotsBuilder};
+use nve_host_services::{HostPushEvent, ServiceError, ServiceSlotsBuilder};
 use nve_linking::generated::wire::{dispatch_linking_wire, WireLinkingClient};
 use nve_linking::generated::LinkingBackend as GeneratedLinkingBackend;
 use nve_linking::{
@@ -86,18 +86,23 @@ fn linking_roundtrip_push_events_direct_c_abi_and_wire_fuzz() {
     let push_bytes = encode_url_received_payload("nve://doc/99?tab=inspect").unwrap();
     assert_eq!(push_bytes, b"nve://doc/99?tab=inspect");
     assert_eq!(
-        decode_linking_event(
-            NVE_MOD_LINKING_SERVICE_ID.0,
-            EVENT_URL_RECEIVED,
-            &push_bytes,
-        )
+        decode_linking_event(&HostPushEvent {
+            service_id: NVE_MOD_LINKING_SERVICE_ID.0,
+            event_id: EVENT_URL_RECEIVED,
+            payload: push_bytes.clone(),
+        })
         .unwrap(),
         Some(LinkingEvent::UrlReceived {
             url: "nve://doc/99?tab=inspect".into(),
         })
     );
     assert_eq!(
-        decode_linking_event(0xDEAD_BEEF, EVENT_URL_RECEIVED, &push_bytes).unwrap(),
+        decode_linking_event(&HostPushEvent {
+            service_id: 0xDEAD_BEEF,
+            event_id: EVENT_URL_RECEIVED,
+            payload: push_bytes,
+        })
+        .unwrap(),
         None
     );
     assert!(decode_url_received_payload(b"not a valid url").is_err());

@@ -3,10 +3,11 @@
 use std::collections::BTreeSet;
 
 use nve_arch_invariants::{
-    assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, bench, dag, examples_dag,
-    find_files_named, host_runtimes, hot_path, hygiene, inline_style_keys, is_self_invariant_file,
-    is_test_or_bench_rs, native_build, purity, rel_path, repo_index, rpc_dag, scene_abi_guard,
-    spec_registry, theme_hygiene, ui_focus_guard, Stage, Violation,
+    assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, bench, dag,
+    direct_ffi_guard, examples_dag, find_files_named, host_runtimes, hot_path, hygiene,
+    inline_style_keys, is_self_invariant_file, is_test_or_bench_rs, native_build, purity,
+    rel_path, repo_index, rpc_dag, scene_abi_guard, spec_registry, theme_hygiene, ui_focus_guard,
+    Stage, Violation,
 };
 
 // ============================================================================
@@ -665,5 +666,40 @@ fn service_slots_stay_single_binary_only() {
     assert_no_violations(
         "Zero ServiceSlots / ServiceHandle references across C ABI and dlopen boundaries",
         &violations,
+    );
+}
+
+/// Enforces [INV:no-legacy-os-service-ids]: retired `SERVICE_CLIPBOARD..SERVICE_HAPTICS` and
+/// `SERVICE_NOTIFICATIONS` must never be re-introduced (only lean `SERVICE_CHANNEL` and
+/// `SERVICE_WINDOW` remain on `NVE_IFACE_HOST = 5`).
+#[test]
+fn no_legacy_os_service_ids() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Zero legacy OS service IDs (`SERVICE_CLIPBOARD..SERVICE_HAPTICS`, `SERVICE_NOTIFICATIONS`)",
+        &direct_ffi_guard::check_no_legacy_os_service_ids(idx),
+    );
+}
+
+/// Enforces [INV:no-oversized-retry-cache]: retired 4 KiB retry cache plumbing
+/// (`OversizedRetryCache`, `dispatch_ffi_invoke_with_cache`, `HostServiceByteTransport`,
+/// `CallbackRetryIds`, `dispatch_wire_to_reply`, `wire_transport.rs`) must never be re-introduced.
+#[test]
+fn no_oversized_retry_cache() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Zero legacy 4 KiB oversized retry-cache plumbing across workspace",
+        &direct_ffi_guard::check_no_oversized_retry_cache(idx),
+    );
+}
+
+/// Enforces [INV:direct-ffi-specs-registered-in-codegen]: every `packages/modules/*/spec/*.nve.rs`
+/// capability spec must be registered in `BUILTIN_DIRECT_SPECS` inside `nve codegen abi`.
+#[test]
+fn direct_ffi_specs_registered_in_codegen() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Every module `.nve.rs` spec is registered in `BUILTIN_DIRECT_SPECS` (`nve codegen abi`)",
+        &direct_ffi_guard::check_direct_ffi_specs_registered_in_codegen(idx),
     );
 }

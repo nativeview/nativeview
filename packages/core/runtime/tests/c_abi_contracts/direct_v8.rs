@@ -12,7 +12,7 @@ use nve_abi::{
 use super::get_api;
 
 const TEST_IFACE_ID: InterfaceId = InterfaceId(0x00F0_8001);
-const TEST_SCHEMA_HASH: u64 = 0xDEAD_BEEF_CAFE_0001;
+const TEST_SCHEMA_HASH: u64 = nve_abi::xxh64(b"nve.test.direct_v8_schema", 0);
 static DROP_HITS: AtomicUsize = AtomicUsize::new(0);
 
 #[repr(C)]

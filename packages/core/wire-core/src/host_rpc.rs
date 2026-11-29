@@ -59,27 +59,14 @@ pub enum HostRpcMsg {
 }
 
 impl HostRpcMsg {
-    /// Returns the 1-byte [`HostRpcTag`] identifying this message variant.
-    #[must_use]
-    #[inline]
-    pub const fn tag(&self) -> HostRpcTag {
-        match self {
-            Self::CallReq { .. } => HostRpcTag::CallReq,
-            Self::CallResp { .. } => HostRpcTag::CallResp,
-            Self::CallCancel { .. } => HostRpcTag::CallCancel,
-            Self::EventPush { .. } => HostRpcTag::EventPush,
-        }
-    }
-
     /// Returns the `NveWireKind` carrying this message (`Push` for `EventPush`, `Rpc` otherwise).
     #[must_use]
     #[inline]
     pub const fn wire_kind(&self) -> NveWireKind {
-        match self {
-            Self::EventPush { .. } => NveWireKind::Push,
-            Self::CallReq { .. } | Self::CallResp { .. } | Self::CallCancel { .. } => {
-                NveWireKind::Rpc
-            }
+        if matches!(self, Self::EventPush { .. }) {
+            NveWireKind::Push
+        } else {
+            NveWireKind::Rpc
         }
     }
 }
@@ -100,7 +87,6 @@ pub fn encode_host_rpc_msg(msg: &HostRpcMsg) -> Result<Vec<u8>, NveWireError> {
         HostRpcMsg::CallCancel { .. } => 9,
         HostRpcMsg::EventPush { payload, .. } => 17 + payload.len(),
     });
-    msg.tag().encode(&mut w)?;
     match msg {
         HostRpcMsg::CallReq {
             call_id,
@@ -109,6 +95,7 @@ pub fn encode_host_rpc_msg(msg: &HostRpcMsg) -> Result<Vec<u8>, NveWireError> {
             req,
         } => {
             let len = check_payload_len(req.len(), ABSOLUTE_MAX_HOST_RPC_PAYLOAD_BYTES)?;
+            HostRpcTag::CallReq.encode(&mut w)?;
             w.write_u64(*call_id);
             w.write_u32(*service_id);
             w.write_u32(*method_id);
@@ -121,12 +108,14 @@ pub fn encode_host_rpc_msg(msg: &HostRpcMsg) -> Result<Vec<u8>, NveWireError> {
             payload,
         } => {
             let len = check_payload_len(payload.len(), ABSOLUTE_MAX_HOST_RPC_PAYLOAD_BYTES)?;
+            HostRpcTag::CallResp.encode(&mut w)?;
             w.write_u64(*call_id);
             w.write_i32(*status);
             w.write_u32(len);
             w.write_raw(payload);
         }
         HostRpcMsg::CallCancel { call_id } => {
+            HostRpcTag::CallCancel.encode(&mut w)?;
             w.write_u64(*call_id);
         }
         HostRpcMsg::EventPush {
@@ -136,6 +125,7 @@ pub fn encode_host_rpc_msg(msg: &HostRpcMsg) -> Result<Vec<u8>, NveWireError> {
             payload,
         } => {
             let len = check_payload_len(payload.len(), ABSOLUTE_MAX_HOST_RPC_PAYLOAD_BYTES)?;
+            HostRpcTag::EventPush.encode(&mut w)?;
             w.write_u32(*service_id);
             w.write_u32(*event_id);
             w.write_u32(*flags);

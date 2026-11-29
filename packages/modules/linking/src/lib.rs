@@ -22,7 +22,9 @@ pub use generated::{
 };
 use nve_abi::{NveModStatus, OwnedHostOps};
 pub use nve_host_services::validate_url;
-use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_LINKING};
+use nve_host_services::{
+    HostPushEvent, ServiceError, ServiceSlot, ServiceSlotId, SLOT_LINKING,
+};
 
 pub use native::NativeLinking;
 
@@ -53,23 +55,20 @@ pub fn decode_url_received_payload(bytes: &[u8]) -> Result<String, ServiceError>
     Ok(ev.url)
 }
 
-/// Decodes a direct push event if it belongs to [`NVE_MOD_LINKING_SERVICE_ID`].
-pub fn decode_linking_event(
-    service_id: u32,
-    event_id: u32,
-    payload: &[u8],
-) -> Result<Option<LinkingEvent>, ServiceError> {
-    if service_id != NVE_MOD_LINKING_SERVICE_ID.0 {
+/// Decodes a host push event if it belongs to [`NVE_MOD_LINKING_SERVICE_ID`].
+pub fn decode_linking_event(push: &HostPushEvent) -> Result<Option<LinkingEvent>, ServiceError> {
+    if push.service_id != NVE_MOD_LINKING_SERVICE_ID.0 {
         return Ok(None);
     }
-    match event_id {
-        EVENT_URL_RECEIVED => Ok(Some(LinkingEvent::UrlReceived {
-            url: decode_url_received_payload(payload)?,
-        })),
-        other => Err(ServiceError::Codec(format!(
-            "unknown linking event_id {other}"
-        ))),
+    if push.event_id != EVENT_URL_RECEIVED {
+        return Err(ServiceError::Codec(format!(
+            "unknown linking event_id {}",
+            push.event_id
+        )));
     }
+    Ok(Some(LinkingEvent::UrlReceived {
+        url: decode_url_received_payload(&push.payload)?,
+    }))
 }
 
 /// Direct typed in-process backend for external URL launching and deep links.
