@@ -348,6 +348,7 @@ pub fn DropdownMenu(
                 test_id: "{trigger_id}",
                 nve_table: menu_trigger_invoker,
                 accessibility_role: "button",
+                aria_haspopup: "menu",
                 aria_expanded: "{aria_expanded}",
                 aria_controls: "{menu_id}",
                 tab_index: 0,

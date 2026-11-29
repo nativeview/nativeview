@@ -23,6 +23,7 @@ pub mod spatial_focus {
 }
 pub mod surface;
 pub mod theme;
+pub mod typeahead;
 
 #[cfg(feature = "virtual-list")]
 pub use components::{
@@ -36,19 +37,28 @@ pub use components::{
     use_form_context, use_keyboard_insets, use_toast, with_input_states, with_pressable_states,
     with_subtle_nav_states, Accordion, AccordionItem, Badge, BadgeVariant, BottomSheet,
     BottomSheetState, Button, ButtonSize, ButtonVariant, CalendarCell, CalendarMonthGrid,
-    CapturedError, Card, CardVariant, Checkbox, Col, Combobox, ComboboxAction, ComboboxOption,
+    CapturedError, Card, CardVariant, Checkbox, CheckboxState, Col, Combobox, ComboboxAction,
+    ComboboxOption,
     ComboboxState, DateConstraints, DatePicker, DatePickerAction, DatePickerState, DateRange,
     DateRangeAction, DateRangePicker, DateRangePickerState, DateSegment, DateSegmentInput,
     DateSegmentOrder, Dialog, DisabledDatePredicate, Disclosure, DisclosureSpring, DragHandoff,
     Draggable, DropZone, DropdownMenu, ErrorBoundary, ErrorBoundaryReset, ErrorContext,
     ErrorFallback, Form, FormField,
+    first_enabled_index, last_enabled_index, parse_slider_key, radio_nav_index, radio_tab_stop,
+    step_enabled_index,
     FormHiddenField, FormMethod, FormSubmitButton, FormSubmitPayload, HourCycle, IconButton, Input,
-    KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets, MenuItem, Modal, Popover,
-    RangeEndpoint, Row, ScaledRow,
-    SegmentKeyOutcome, Separator, Sheet, SheetDetent, SheetSide, SheetSnapOutcome, SplitBound,
+    KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets, ListOption, MenuItem, Modal, Popover,
+    RadioGroup, RangeEndpoint, RangeSlider,
+    Row, ScaledRow, SegmentKeyOutcome, Select, SelectAction, SelectState, Separator,
+    Sheet, SheetDetent, SheetSide, SheetSnapOutcome, Slider, SliderKeyStep, SliderMath, SplitBound,
     SplitPane, SplitPaneState, Stack, Switch, TabList, TabPanel, TabTrigger, TabsRoot, TimeOfDay,
     ToastController, ToastItem, ToastLive, ToastOptions, ToastProvider, ToastQueue, ToastVariant,
-    ToastViewport, Tooltip, UiError, UiErrorReport,
+    ToastViewport, Tooltip, TooltipDelayAction, TooltipDelayState, TooltipTriggerContext,
+    TooltipTriggerState, UiError, UiErrorReport, DEFAULT_OPEN_DELAY_MS, HOVER_GRACE_MS,
+    WARM_GROUP_WINDOW_MS, use_tooltip_trigger,
+};
+pub use typeahead::{
+    is_typeahead_key, starts_with_unicode_ci, TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS,
 };
 pub use nve_dioxus::{AutofillHint, InputMode};
 pub use focus::{
@@ -81,8 +91,9 @@ pub use spatial_focus::*;
 pub use nve_dioxus::TypedStyle;
 pub use surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 pub use components::roles::{
-    accent_indicator, badge_colors, button_colors, calendar_day_colors, checkbox_colors, error_indicator, error_text,
-    selected_text, switch_colors, tab_colors, toast_tone, ControlColors,
+    accent_indicator, badge_colors, button_colors, calendar_day_colors, checkbox_colors,
+    error_indicator, error_text, radio_colors, select_colors, selected_text, slider_colors,
+    switch_colors, tab_colors, toast_tone, ControlColors,
 };
 pub use nve_interop::traits::UiDensity;
 pub use theme::{
@@ -109,19 +120,24 @@ pub mod prelude {
         with_input_states, with_pressable_states, with_subtle_nav_states, Accordion,
         AccordionItem, Badge, BadgeVariant, BottomSheet, BottomSheetState, Button, ButtonSize,
         ButtonVariant, CalendarCell, CalendarMonthGrid, CapturedError, Card, CardVariant,
-        Checkbox, Col, Combobox, ComboboxAction, ComboboxOption, ComboboxState, DateConstraints,
+        Checkbox, CheckboxState, Col, Combobox, ComboboxAction, ComboboxOption, ComboboxState,
+        DateConstraints,
         DatePicker, DatePickerAction, DatePickerState, DateRange, DateRangeAction,
         DateRangePicker, DateRangePickerState, DateSegment, DateSegmentInput, DateSegmentOrder,
         Dialog, DisabledDatePredicate, Disclosure, DisclosureSpring, DragHandoff, Draggable,
         DropZone, DropdownMenu, ErrorBoundary as UiErrorBoundary, ErrorBoundaryReset, ErrorContext,
         ErrorFallback, Form, FormField, FormHiddenField, FormMethod, FormSubmitButton,
         FormSubmitPayload, HourCycle, IconButton, Input, KeyboardAvoidingView, KeyboardInsetFlags,
-        KeyboardInsets, MenuItem, Modal, Popover,
-        RangeEndpoint, Row, ScaledRow, SegmentKeyOutcome, Separator, Sheet, SheetDetent, SheetSide,
-        SheetSnapOutcome, SplitBound, SplitPane, SplitPaneState, Stack, Switch, TabList, TabPanel,
+        KeyboardInsets, ListOption, MenuItem, Modal, Popover, RadioGroup, RangeEndpoint,
+        RangeSlider, Row, ScaledRow, SegmentKeyOutcome, Select, SelectAction,
+        SelectState, Separator, Sheet, SheetDetent, SheetSide, SheetSnapOutcome, Slider,
+        SliderMath, SplitBound, SplitPane, SplitPaneState, Stack, Switch, TabList, TabPanel,
         TabTrigger, TabsRoot, TimeOfDay, ToastController, ToastItem, ToastLive, ToastOptions,
-        ToastProvider, ToastQueue, ToastVariant, ToastViewport, Tooltip, UiError, UiErrorReport,
+        ToastProvider, ToastQueue, ToastVariant, ToastViewport, Tooltip, TooltipDelayAction,
+        TooltipDelayState, TooltipTriggerContext, TooltipTriggerState, UiError, UiErrorReport,
+        use_tooltip_trigger,
     };
+    pub use crate::typeahead::{TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS};
     pub use nve_dioxus::{AutofillHint, InputMode};
     pub use crate::focus::{
         use_focus_scope, FocusScope, FocusScopeProvider, FocusTrap, FocusTrapAction,

@@ -198,7 +198,11 @@ fn FormsApp() -> Element {
                 }
                 Checkbox {
                     test_id: "terms-cb", label: "Accept terms",
-                    checked: agreed(), indeterminate: mixed(),
+                    checked: if mixed() {
+                        CheckboxState::Indeterminate
+                    } else {
+                        CheckboxState::from(agreed())
+                    },
                     on_change: move |next| { mixed.set(false); agreed.set(next); },
                 }
                 Switch {

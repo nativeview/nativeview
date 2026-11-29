@@ -9,6 +9,7 @@ pub mod ast_enums;
 pub mod ast_layout;
 pub mod bench;
 pub mod codegen_53bit;
+pub mod core_controls_guard;
 pub mod dag;
 pub mod direct_ffi_guard;
 pub mod drag_drop_guard;

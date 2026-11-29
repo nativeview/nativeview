@@ -4,9 +4,12 @@
 //!   roles across `1.0×..=3.0×`, idempotency, and finite sanitization across `[0.5, 3.5]`.
 //! - `[INV:dynamic-type-no-fixed-text-height]`: text-bearing `nve-ui` components never hardcode
 //!   `.height_px(...)` constraints that clip 150%–300% Dynamic Type.
+//! - Core Controls (Slice C): `slider-no-text-input`, `tooltip-focusable-describedby`,
+//!   `controls-form-draft-safe` (see `core_controls_guard`).
 
 use nve_arch_invariants::{
-    assert_no_violations, dynamic_type_guard, gpu_drop_order_guard, repo_index,
+    assert_no_violations, core_controls_guard, dynamic_type_guard, gpu_drop_order_guard,
+    repo_index,
 };
 use nve_ui::{Theme, Typography};
 
@@ -105,6 +108,36 @@ fn inv_dynamic_type_no_fixed_text_height() {
     let violations = dynamic_type_guard::check_dynamic_type_no_fixed_text_height(repo_index());
     assert_no_violations(
         "no fixed height_px on text-bearing nve-ui components ([INV:dynamic-type-no-fixed-text-height])",
+        &violations,
+    );
+}
+
+/// Enforces `[INV:slider-no-text-input]`: sliders own zero `TextInput` rows and AccessKit
+/// `SetNumericValue` arrives as a `setnumericvalue` custom event.
+#[test]
+fn inv_slider_no_text_input() {
+    let violations = core_controls_guard::check_slider_no_text_input(repo_index());
+    assert_no_violations("sliders own zero TextInput rows ([INV:slider-no-text-input])", &violations);
+}
+
+/// Enforces `[INV:tooltip-focusable-describedby]`: focusable controls merge the tooltip id into
+/// their own `aria-describedby` and report focus/blur.
+#[test]
+fn inv_tooltip_focusable_describedby() {
+    let violations = core_controls_guard::check_tooltip_focusable_describedby(repo_index());
+    assert_no_violations(
+        "tooltip descriptions land on the focusable control ([INV:tooltip-focusable-describedby])",
+        &violations,
+    );
+}
+
+/// Enforces `[INV:controls-form-draft-safe]`: controls never write `FormController` fields
+/// directly, only through the draft-preserving `use_sync_form_field` / `FormHiddenField`.
+#[test]
+fn inv_controls_form_draft_safe() {
+    let violations = core_controls_guard::check_controls_form_draft_safe(repo_index());
+    assert_no_violations(
+        "named controls never clobber restored drafts ([INV:controls-form-draft-safe])",
         &violations,
     );
 }

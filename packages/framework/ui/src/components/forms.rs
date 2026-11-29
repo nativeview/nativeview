@@ -5,10 +5,74 @@ use dioxus_core_macro::Props;
 use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 
+use crate::components::form_view::FormHiddenField;
 use crate::components::interactive::{use_instance_id, with_input_states, with_pressable_states};
 use crate::components::roles::{checkbox_colors, error_indicator, error_text, switch_colors};
+use crate::components::tooltip::{
+    apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
+    TooltipTriggerContext,
+};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
+
+/// Tri-state value for [`Checkbox`], eliminating invalid `(checked: true, indeterminate: true)`
+/// combinations and ensuring `Indeterminate` always toggles to `Checked` (`true`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CheckboxState {
+    #[default]
+    Unchecked,
+    Checked,
+    Indeterminate,
+}
+
+impl CheckboxState {
+    #[inline]
+    pub const fn is_checked(self) -> bool {
+        matches!(self, Self::Checked)
+    }
+
+    #[inline]
+    pub const fn is_indeterminate(self) -> bool {
+        matches!(self, Self::Indeterminate)
+    }
+
+    #[inline]
+    pub const fn as_aria_str(self) -> &'static str {
+        match self {
+            Self::Unchecked => "false",
+            Self::Checked => "true",
+            Self::Indeterminate => "mixed",
+        }
+    }
+
+    /// Canonical next boolean state on user toggle: `Indeterminate` and `Unchecked` advance to
+    /// `true` (`Checked`); `Checked` advances to `false` (`Unchecked`).
+    #[inline]
+    pub const fn toggled_bool(self) -> bool {
+        !matches!(self, Self::Checked)
+    }
+
+    /// Canonical next [`CheckboxState`] on user activation.
+    #[inline]
+    pub const fn toggled(self) -> Self {
+        if self.toggled_bool() {
+            Self::Checked
+        } else {
+            Self::Unchecked
+        }
+    }
+}
+
+impl From<bool> for CheckboxState {
+    #[inline]
+    fn from(v: bool) -> Self {
+        if v {
+            Self::Checked
+        } else {
+            Self::Unchecked
+        }
+    }
+}
 
 /// Accessible text input with optional label, helper/error text (`aria-describedby`),
 /// `secure`, `multiline`, `read_only`, `disabled`, and explicit focus/error ring styling.
@@ -39,6 +103,7 @@ pub fn Input(
     #[props(default)] nve_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
+    let tip_ctx = use_tooltip_trigger();
 
     let base_id = use_instance_id(
         "nve-input",
@@ -78,33 +143,38 @@ pub fn Input(
         .merge_opt(nve_style.as_ref());
 
     let input_min_h = theme.scaled_control_px(if multiline { 88.0 } else { 38.0 });
-    let input_style = with_input_states(
-        TypedStyle::new()
-            .width_pct(100.0)
-            .min_width_px(0.0)
-            .min_height_px(input_min_h)
-            .padding_xy(theme.spacing.md, theme.spacing.sm)
-            .line_height_ratio(theme.typography.body.line_height)
-            .surface(TypedSurfaceStyle {
-                background: field_bg,
-                border_width,
-                border_color,
-                border_radius: theme.radius.md,
-                opacity: if disabled { 0.55 } else { 1.0 },
-                box_shadow: None,
-            })
-            .text_style(TypedTextStyle {
-                color: theme.text.primary,
-                font_size: theme.typography.body.size,
-                font_weight: 400,
-                text_align: TextAlign::Left,
-                opacity: if disabled { 0.55 } else { 1.0 },
-            }),
-        &theme,
-        field_bg,
-        has_error,
+    let input_style = apply_tooltip_disabled_pointer_events(
+        with_input_states(
+            TypedStyle::new()
+                .width_pct(100.0)
+                .min_width_px(0.0)
+                .min_height_px(input_min_h)
+                .padding_xy(theme.spacing.md, theme.spacing.sm)
+                .line_height_ratio(theme.typography.body.line_height)
+                .surface(TypedSurfaceStyle {
+                    background: field_bg,
+                    border_width,
+                    border_color,
+                    border_radius: theme.radius.md,
+                    opacity: if disabled { 0.55 } else { 1.0 },
+                    box_shadow: None,
+                })
+                .text_style(TypedTextStyle {
+                    color: theme.text.primary,
+                    font_size: theme.typography.body.size,
+                    font_weight: 400,
+                    text_align: TextAlign::Left,
+                    opacity: if disabled { 0.55 } else { 1.0 },
+                }),
+            &theme,
+            field_bg,
+            has_error,
+            disabled,
+        ),
         disabled,
+        tip_ctx,
     );
+    let merged_described_by = merge_aria_describedby(described_by.clone(), tip_ctx);
 
     let label_style = TypedStyle::new()
         .min_width_px(0.0)
@@ -166,10 +236,12 @@ pub fn Input(
                 accessibility_role: "{a11y_role}",
                 accessibility_label: a11y_label,
                 aria_labelledby: label_id,
-                aria_describedby: described_by.clone(),
+                aria_describedby: merged_described_by,
                 aria_invalid: if has_error { Some("true") } else { None },
                 nve_style: input_style,
+                onfocus: move |_| TooltipTriggerContext::notify_focus(tip_ctx, disabled),
                 onblur: move |_| {
+                    TooltipTriggerContext::notify_blur(tip_ctx);
                     if let Some(handler) = on_blur {
                         handler.call(());
                     }
@@ -206,50 +278,53 @@ pub fn Input(
     }
 }
 
-/// Accessible tri-state checkbox (`checked`, `indeterminate`, `aria-checked`, `Space` toggle).
+/// Accessible tri-state checkbox (`CheckboxState`, `aria-checked="true"|"false"|"mixed"`,
+/// `Space` toggle, draft-safe `FormHiddenField`, and `TooltipTriggerContext` integration).
 #[component]
 pub fn Checkbox(
-    #[props(default)] checked: bool,
-    #[props(default)] indeterminate: bool,
+    #[props(default, into)] checked: CheckboxState,
     #[props(default)] disabled: bool,
     #[props(default)] label: Option<String>,
+    #[props(default)] name: Option<String>,
+    #[props(default)] value: Option<String>,
     #[props(default)] on_change: Option<EventHandler<bool>>,
+    #[props(default)] id: Option<String>,
+    #[props(default)] aria_describedby: Option<String>,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] test_id: Option<String>,
     #[props(default)] nve_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
+    let tip_ctx = use_tooltip_trigger();
 
-    let aria_checked = if indeterminate {
-        "mixed"
-    } else if checked {
-        "true"
-    } else {
-        "false"
-    };
-    let active_fill = checked || indeterminate;
+    let aria_checked = checked.as_aria_str();
+    let active_fill = !matches!(checked, CheckboxState::Unchecked);
 
-    let row_style = with_pressable_states(
-        TypedStyle::new()
-            .flex_row()
-            .align_items(FlexAlign::Center)
-            .min_width_px(0.0)
-            .min_height_px(theme.scaled_control_px(28.0))
-            .gap(theme.spacing.sm)
-            .padding_xy(theme.spacing.xs, 2.0)
-            .surface(TypedSurfaceStyle {
-                background: ColorRgba::TRANSPARENT,
-                border_width: 0.0,
-                border_color: ColorRgba::TRANSPARENT,
-                border_radius: theme.radius.sm,
-                opacity: if disabled { 0.5 } else { 1.0 },
-                box_shadow: None,
-            }),
-        &theme,
-        ColorRgba::TRANSPARENT,
+    let row_style = apply_tooltip_disabled_pointer_events(
+        with_pressable_states(
+            TypedStyle::new()
+                .flex_row()
+                .align_items(FlexAlign::Center)
+                .min_width_px(0.0)
+                .min_height_px(theme.scaled_control_px(28.0))
+                .gap(theme.spacing.sm)
+                .padding_xy(theme.spacing.xs, 2.0)
+                .surface(TypedSurfaceStyle {
+                    background: ColorRgba::TRANSPARENT,
+                    border_width: 0.0,
+                    border_color: ColorRgba::TRANSPARENT,
+                    border_radius: theme.radius.sm,
+                    opacity: if disabled { 0.5 } else { 1.0 },
+                    box_shadow: None,
+                }),
+            &theme,
+            ColorRgba::TRANSPARENT,
+            disabled,
+        )
+        .merge_opt(nve_style.as_ref()),
         disabled,
-    )
-    .merge_opt(nve_style.as_ref());
+        tip_ctx,
+    );
 
     let boxc = checkbox_colors(&theme, active_fill, false);
     let box_dim = theme
@@ -294,35 +369,51 @@ pub fn Checkbox(
         });
 
     // Check / minus marks (U+2713, U+2212), not ASCII letters: every host's system UI font covers them.
-    let glyph = if indeterminate {
-        "\u{2212}"
-    } else if checked {
-        "\u{2713}"
-    } else {
-        ""
+    let glyph = match checked {
+        CheckboxState::Indeterminate => "\u{2212}",
+        CheckboxState::Checked => "\u{2713}",
+        CheckboxState::Unchecked => "",
     };
     let tab_index = if disabled { -1 } else { 0 };
     let a11y_label = accessibility_label.or_else(|| label.clone());
+    let merged_desc = merge_aria_describedby(aria_describedby, tip_ctx);
+    let hidden_val = match checked {
+        CheckboxState::Checked => value.unwrap_or_else(|| "true".to_owned()),
+        CheckboxState::Indeterminate => "mixed".to_owned(),
+        CheckboxState::Unchecked => "false".to_owned(),
+    };
 
     rsx! {
         pressable {
+            id: id,
             test_id: test_id,
             accessibility_role: "checkbox",
             accessibility_label: a11y_label,
             aria_checked: "{aria_checked}",
+            aria_describedby: merged_desc,
             disabled: disabled,
             tab_index: tab_index,
             nve_style: row_style,
+            onfocus: move |_| TooltipTriggerContext::notify_focus(tip_ctx, disabled),
+            onblur: move |_| TooltipTriggerContext::notify_blur(tip_ctx),
             onpress: move |_| {
                 if !disabled && let Some(handler) = on_change {
-                    handler.call(!checked);
+                    handler.call(checked.toggled_bool());
                 }
             },
             onkeydown: move |ev: KeyEvent| {
                 let data = ev.data();
                 let key = data.key.as_str();
-                if !disabled && matches!(key, " " | "Space") && let Some(handler) = on_change {
-                    handler.call(!checked);
+                if !disabled
+                    && !data.is_composing
+                    && !data.meta
+                    && !data.ctrl
+                    && !data.alt
+                    && matches!(key, " " | "Space")
+                    && let Some(handler) = on_change
+                {
+                    ev.stop_propagation();
+                    handler.call(checked.toggled_bool());
                 }
             },
             view {
@@ -338,6 +429,9 @@ pub fn Checkbox(
                     "{lbl}"
                 }
             }
+            if let Some(field_name) = name {
+                FormHiddenField { name: field_name, value: hidden_val }
+            }
         }
     }
 }
@@ -348,36 +442,44 @@ pub fn Switch(
     #[props(default)] checked: bool,
     #[props(default)] disabled: bool,
     #[props(default)] label: Option<String>,
+    #[props(default)] name: Option<String>,
     #[props(default)] on_change: Option<EventHandler<bool>>,
+    #[props(default)] id: Option<String>,
+    #[props(default)] aria_describedby: Option<String>,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] test_id: Option<String>,
     #[props(default)] nve_style: Option<TypedStyle>,
 ) -> Element {
     let theme = use_theme();
+    let tip_ctx = use_tooltip_trigger();
 
     let aria_checked = if checked { "true" } else { "false" };
 
-    let row_style = with_pressable_states(
-        TypedStyle::new()
-            .flex_row()
-            .align_items(FlexAlign::Center)
-            .min_width_px(0.0)
-            .min_height_px(theme.scaled_control_px(28.0))
-            .gap(theme.spacing.sm)
-            .padding_xy(theme.spacing.xs, 2.0)
-            .surface(TypedSurfaceStyle {
-                background: ColorRgba::TRANSPARENT,
-                border_width: 0.0,
-                border_color: ColorRgba::TRANSPARENT,
-                border_radius: theme.radius.sm,
-                opacity: if disabled { 0.5 } else { 1.0 },
-                box_shadow: None,
-            }),
-        &theme,
-        ColorRgba::TRANSPARENT,
+    let row_style = apply_tooltip_disabled_pointer_events(
+        with_pressable_states(
+            TypedStyle::new()
+                .flex_row()
+                .align_items(FlexAlign::Center)
+                .min_width_px(0.0)
+                .min_height_px(theme.scaled_control_px(28.0))
+                .gap(theme.spacing.sm)
+                .padding_xy(theme.spacing.xs, 2.0)
+                .surface(TypedSurfaceStyle {
+                    background: ColorRgba::TRANSPARENT,
+                    border_width: 0.0,
+                    border_color: ColorRgba::TRANSPARENT,
+                    border_radius: theme.radius.sm,
+                    opacity: if disabled { 0.5 } else { 1.0 },
+                    box_shadow: None,
+                }),
+            &theme,
+            ColorRgba::TRANSPARENT,
+            disabled,
+        )
+        .merge_opt(nve_style.as_ref()),
         disabled,
-    )
-    .merge_opt(nve_style.as_ref());
+        tip_ctx,
+    );
 
     let (track, thumb) = switch_colors(&theme, checked, false);
     let track_w = theme.scaled_control_px(44.0);
@@ -387,7 +489,7 @@ pub fn Switch(
 
     let track_style = TypedStyle::new()
         .width_px(track_w)
-        .height_px(track_h)
+        .min_height_px(track_h)
         .padding(track_pad)
         .flex_shrink(0.0)
         .flex_row()
@@ -408,7 +510,7 @@ pub fn Switch(
 
     let thumb_style = TypedStyle::new()
         .width_px(thumb_dim)
-        .height_px(thumb_dim)
+        .min_height_px(thumb_dim)
         .surface(TypedSurfaceStyle {
             background: thumb,
             border_width: 2.0,
@@ -432,16 +534,21 @@ pub fn Switch(
 
     let tab_index = if disabled { -1 } else { 0 };
     let a11y_label = accessibility_label.or_else(|| label.clone());
+    let merged_desc = merge_aria_describedby(aria_describedby, tip_ctx);
 
     rsx! {
         pressable {
+            id: id,
             test_id: test_id,
             accessibility_role: "switch",
             accessibility_label: a11y_label,
             aria_checked: "{aria_checked}",
+            aria_describedby: merged_desc,
             disabled: disabled,
             tab_index: tab_index,
             nve_style: row_style,
+            onfocus: move |_| TooltipTriggerContext::notify_focus(tip_ctx, disabled),
+            onblur: move |_| TooltipTriggerContext::notify_blur(tip_ctx),
             onpress: move |_| {
                 if !disabled && let Some(handler) = on_change {
                     handler.call(!checked);
@@ -450,12 +557,21 @@ pub fn Switch(
             onkeydown: move |ev: KeyEvent| {
                 let data = ev.data();
                 let key = data.key.as_str();
-                if !disabled && matches!(key, " " | "Space" | "Enter")
+                if !disabled
+                    && !data.is_composing
+                    && !data.meta
+                    && !data.ctrl
+                    && !data.alt
+                    && matches!(key, " " | "Space" | "Enter")
                     && let Some(handler) = on_change
                 {
+                    ev.stop_propagation();
                     handler.call(!checked);
                 }
             },
+            if let Some(field_name) = name {
+                FormHiddenField { name: field_name, value: aria_checked.to_owned() }
+            }
             view {
                 nve_style: track_style,
                 view {

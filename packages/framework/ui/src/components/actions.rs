@@ -7,6 +7,9 @@ use nve_dioxus::prelude::*;
 
 use crate::components::interactive::with_pressable_states;
 use crate::components::roles::{badge_colors, button_colors, ControlColors};
+use crate::components::tooltip::{
+    apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
+};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Theme};
 
@@ -85,6 +88,7 @@ pub fn Button(
     #[props(default)] accessibility_hint: Option<String>,
     #[props(default)] aria_expanded: Option<String>,
     #[props(default)] aria_controls: Option<String>,
+    #[props(default)] aria_describedby: Option<String>,
     #[props(default)] id: Option<String>,
     #[props(default)] button_type: Option<String>,
     #[props(default)] name: Option<String>,
@@ -159,6 +163,7 @@ pub fn Button(
             accessibility_hint: accessibility_hint,
             aria_expanded: aria_expanded,
             aria_controls: aria_controls,
+            aria_describedby: aria_describedby,
             blocked: blocked,
             tab_index: tab_index,
             nve_style: btn_style,
@@ -189,16 +194,62 @@ pub(crate) fn ButtonPressable(
     #[props(default)] accessibility_hint: Option<String>,
     #[props(default)] aria_expanded: Option<String>,
     #[props(default)] aria_controls: Option<String>,
+    #[props(default)] aria_describedby: Option<String>,
     #[props(default)] blocked: bool,
     tab_index: i32,
     nve_style: TypedStyle,
     #[props(default)] on_press: Option<EventHandler<()>>,
     children: Element,
 ) -> Element {
+    let tip_ctx = use_tooltip_trigger();
+    let merged_desc = merge_aria_describedby(aria_describedby, tip_ctx);
+    let styled = apply_tooltip_disabled_pointer_events(nve_style, blocked, tip_ctx);
     let on_press_click = on_press;
+
     #[cfg(not(target_arch = "wasm32"))]
     {
         let on_press_key = on_press;
+        if let Some(tip) = tip_ctx.filter(|_| !blocked) {
+            return rsx! {
+                pressable {
+                    id: id,
+                    test_id: test_id,
+                    nve_table: html_attr,
+                    accessibility_role: "button",
+                    accessibility_label: accessibility_label,
+                    accessibility_hint: accessibility_hint,
+                    aria_expanded: aria_expanded,
+                    aria_controls: aria_controls,
+                    aria_describedby: merged_desc,
+                    disabled: blocked,
+                    tab_index: tab_index,
+                    nve_style: styled,
+                    onfocus: move |_| tip.on_focus.call(()),
+                    onblur: move |_| tip.on_blur.call(()),
+                    onpress: move |_| {
+                        if let Some(handler) = on_press_click {
+                            handler.call(());
+                        }
+                    },
+                    onkeydown: move |ev: KeyEvent| {
+                        let data = ev.data();
+                        let key = data.key.as_str();
+                        if !data.is_composing
+                            && !data.meta
+                            && !data.ctrl
+                            && !data.alt
+                            && matches!(key, "Enter" | " " | "Space")
+                        {
+                            ev.stop_propagation();
+                            if let Some(handler) = on_press_key {
+                                handler.call(());
+                            }
+                        }
+                    },
+                    {children}
+                }
+            };
+        }
         rsx! {
             pressable {
                 id: id,
@@ -209,9 +260,10 @@ pub(crate) fn ButtonPressable(
                 accessibility_hint: accessibility_hint,
                 aria_expanded: aria_expanded,
                 aria_controls: aria_controls,
+                aria_describedby: merged_desc,
                 disabled: blocked,
                 tab_index: tab_index,
-                nve_style: nve_style,
+                nve_style: styled,
                 onpress: move |_| {
                     if !blocked && let Some(handler) = on_press_click {
                         handler.call(());
@@ -239,6 +291,32 @@ pub(crate) fn ButtonPressable(
     }
     #[cfg(target_arch = "wasm32")]
     {
+        if let Some(tip) = tip_ctx.filter(|_| !blocked) {
+            return rsx! {
+                pressable {
+                    id: id,
+                    test_id: test_id,
+                    nve_table: html_attr,
+                    accessibility_role: "button",
+                    accessibility_label: accessibility_label,
+                    accessibility_hint: accessibility_hint,
+                    aria_expanded: aria_expanded,
+                    aria_controls: aria_controls,
+                    aria_describedby: merged_desc,
+                    disabled: blocked,
+                    tab_index: tab_index,
+                    nve_style: styled,
+                    onfocus: move |_| tip.on_focus.call(()),
+                    onblur: move |_| tip.on_blur.call(()),
+                    onpress: move |_| {
+                        if let Some(handler) = on_press_click {
+                            handler.call(());
+                        }
+                    },
+                    {children}
+                }
+            };
+        }
         rsx! {
             pressable {
                 id: id,
@@ -249,9 +327,10 @@ pub(crate) fn ButtonPressable(
                 accessibility_hint: accessibility_hint,
                 aria_expanded: aria_expanded,
                 aria_controls: aria_controls,
+                aria_describedby: merged_desc,
                 disabled: blocked,
                 tab_index: tab_index,
-                nve_style: nve_style,
+                nve_style: styled,
                 onpress: move |_| {
                     if !blocked && let Some(handler) = on_press_click {
                         handler.call(());
@@ -276,6 +355,7 @@ pub fn IconButton(
     #[props(default)] accessibility_hint: Option<String>,
     #[props(default)] aria_expanded: Option<String>,
     #[props(default)] aria_controls: Option<String>,
+    #[props(default)] aria_describedby: Option<String>,
     #[props(default)] id: Option<String>,
     #[props(default)] button_type: Option<String>,
     #[props(default)] name: Option<String>,
@@ -359,6 +439,7 @@ pub fn IconButton(
             accessibility_hint: accessibility_hint,
             aria_expanded: aria_expanded,
             aria_controls: aria_controls,
+            aria_describedby: aria_describedby,
             blocked: blocked,
             tab_index: tab_index,
             nve_style: btn_style,

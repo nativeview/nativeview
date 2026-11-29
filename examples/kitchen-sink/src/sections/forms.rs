@@ -1,4 +1,5 @@
-//! Section 2: Inputs & Forms — `Input` (`AutofillHint` & `InputMode`), `Checkbox`, `Switch`,
+//! Section 2: Inputs & Forms — `Input` (`AutofillHint` & `InputMode`), tri-state `Checkbox`,
+//! `Switch`, `RadioGroup` / `Slider` / `RangeSlider` / `Select` / `Tooltip` (core controls card),
 //! live `FormState` validation (sync + cross-field password match + dirty/touched + submit/reset),
 //! and `UndoRedoStack` live editor.
 
@@ -6,11 +7,12 @@ use nve_abi::{FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 use nve_ui::{
     use_theme, AutofillHint, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
-    CardVariant, Checkbox, FormState, Input, InputMode, ScaledRow, Separator, Switch,
-    UndoRedoStack,
+    CardVariant, Checkbox, CheckboxState, FormState, Input, InputMode, ScaledRow, Separator,
+    Switch, UndoRedoStack,
 };
 
 use crate::i18n_copy::copy;
+use crate::sections::core_controls_card::CoreControlsCard;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader};
 use crate::shell::AppHandle;
 
@@ -124,8 +126,8 @@ pub fn FormsSection(handle: AppHandle) -> Element {
 
             SectionHeader {
                 title: copy("Inputs & Forms", pseudo),
-                subtitle: copy("Typed AutofillHint + InputMode text fields, Checkbox/Switch toggles, live FormState sync + cross-field validation, and UndoRedoStack history.", pseudo),
-                tag: "5 Controls".to_owned(),
+                subtitle: copy("Typed AutofillHint + InputMode text fields, tri-state Checkbox/Switch toggles, RadioGroup, Slider/RangeSlider, typeahead Select, Tooltip, live FormState sync + cross-field validation, and UndoRedoStack history.", pseudo),
+                tag: "10 Controls".to_owned(),
             }
 
             view {
@@ -309,8 +311,11 @@ pub fn FormsSection(handle: AppHandle) -> Element {
                         }
                         Checkbox {
                             test_id: Some("ks-checkbox-indeterminate".to_owned()),
-                            checked: false,
-                            indeterminate: snap.checkbox_indeterminate,
+                            checked: if snap.checkbox_indeterminate {
+                                CheckboxState::Indeterminate
+                            } else {
+                                CheckboxState::Unchecked
+                            },
                             label: Some(copy("Indeterminate partial selection", pseudo)),
                             on_change: move |_| {
                                 handle.update(|st| st.checkbox_indeterminate = !st.checkbox_indeterminate);
@@ -339,6 +344,8 @@ pub fn FormsSection(handle: AppHandle) -> Element {
                             },
                         }
                     }
+
+                    CoreControlsCard { pseudo }
 
                     Card {
                         test_id: Some("ks-history-card".to_owned()),

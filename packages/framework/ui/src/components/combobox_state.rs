@@ -2,28 +2,8 @@
 //! comboboxes with custom filtering, IME composition protection, `aria-activedescendant`
 //! tracking, and `Backspace` last-tag deletion.
 
-/// Selectable option entry inside a [`crate::Combobox`] or [`ComboboxState`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ComboboxOption {
-    pub value: String,
-    pub label: String,
-    pub disabled: bool,
-}
-
-impl ComboboxOption {
-    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
-        Self {
-            value: value.into(),
-            label: label.into(),
-            disabled: false,
-        }
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-}
+/// Selectable option entry inside a [`crate::Combobox`] or [`ComboboxState`] (shared [`crate::ListOption`]).
+pub type ComboboxOption = crate::components::listbox::ListOption;
 
 /// Outcome produced by [`ComboboxState::handle_key`] or [`ComboboxState::select_value`].
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -243,6 +243,10 @@ impl UiHarness {
                 Some(AriaAutoComplete::None) => Some("none"),
                 None => None,
             },
+            "ariaHasPopup" => store
+                .try_row::<Accessibility>(nid)?
+                .has_popup()
+                .map(nve_backend_web::aria::aria_haspopup_str),
             "ariaControls" | "ariaLabelledBy" | "ariaDescribedBy" | "ariaActiveDescendant" => {
                 let res = store.try_row::<Accessibility>(nid)?.relations();
                 if res.is_none() {
@@ -438,6 +442,13 @@ impl UiHarness {
             .map(|i| i.cursor())
     }
 
+    pub fn pointer_events(&self, id: NodeId) -> Option<nve_tables::tables::PointerEvents> {
+        self.surface
+            .store()
+            .try_row::<Interaction>(id)
+            .and_then(|i| i.pointer_events())
+    }
+
     pub fn capture_mode(&self, id: NodeId) -> Option<PointerCaptureMode> {
         self.surface
             .store()
@@ -516,6 +527,64 @@ impl UiHarness {
             buttons,
             NVE_POINTER_TYPE_MOUSE,
             flags,
+        );
+        assert!(self.surface.dispatch_events(batch.as_validated()));
+        self.render();
+    }
+
+    /// Dispatches a pointer event carrying capture-owner normalized coordinates (`TARGET_LOCAL_NORM`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn pointer_event_norm(
+        &mut self,
+        tid: &str,
+        kind: InteractionEvent,
+        x: f32,
+        y: f32,
+        norm_x: f32,
+        norm_y: f32,
+        buttons: u16,
+        captured: bool,
+    ) {
+        let id = self.find(tid);
+        let ts = TimestampUs(self.next_ts());
+        let mut flags = EventFlags::EMPTY.with_pointer_button(0);
+        if captured {
+            flags = flags.union(EventFlags::CAPTURE);
+            if !matches!(kind, InteractionEvent::PointerDown) {
+                flags = flags.union(EventFlags::NO_BUBBLE);
+            }
+        }
+        let mut batch = EventBatchBuf::new();
+        batch.push_pointer_ex_norm(
+            SurfaceId::ROOT,
+            id,
+            ts,
+            kind,
+            x,
+            y,
+            1,
+            buttons,
+            NVE_POINTER_TYPE_MOUSE,
+            flags,
+            Some((norm_x, norm_y)),
+        );
+        assert!(self.surface.dispatch_events(batch.as_validated()));
+        self.render();
+    }
+
+    /// Dispatches an AccessKit `SetNumericValue(f64)` custom event (`setnumericvalue`) to `tid`.
+    pub fn set_numeric_value(&mut self, tid: &str, value: f64) {
+        let id = self.find(tid);
+        let ts = TimestampUs(self.next_ts());
+        let bytes = value.to_le_bytes();
+        let mut batch = EventBatchBuf::with_capacity(1, "setnumericvalue".len() + bytes.len());
+        batch.push_custom_with_flags(
+            SurfaceId::ROOT,
+            id,
+            ts,
+            "setnumericvalue",
+            &bytes,
+            EventFlags::NO_BUBBLE,
         );
         assert!(self.surface.dispatch_events(batch.as_validated()));
         self.render();

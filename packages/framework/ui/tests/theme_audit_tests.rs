@@ -52,7 +52,7 @@ fn Showcase() -> Element {
                 }
                 Row {
                     Checkbox { label: "Checked", checked: true }
-                    Checkbox { label: "Mixed", indeterminate: true }
+                    Checkbox { label: "Mixed", checked: nve_ui::CheckboxState::Indeterminate }
                     Checkbox { label: "Off" }
                     Switch { label: "On", checked: true }
                     Switch { label: "Off" }

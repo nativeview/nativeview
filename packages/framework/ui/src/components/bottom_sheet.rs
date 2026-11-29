@@ -301,6 +301,13 @@ pub fn BottomSheet(
                         apply_outcome(outcome);
                     }
                 },
+                onsetnumericvalue: move |ev: CustomEvent| {
+                    if let Some(pct) = ev.data().as_f64()
+                        && let Some(outcome) = state.write().set_value_percent(pct)
+                    {
+                        apply_outcome(outcome);
+                    }
+                },
                 onkeydown: move |ev: KeyEvent| {
                     let outcome = state.write().handle_key(ev.data().key.as_str());
                     if let Some(outcome) = outcome {

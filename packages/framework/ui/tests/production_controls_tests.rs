@@ -474,6 +474,28 @@ fn split_pane_headless_e2e_separator_aria_and_keyboard_resize() {
 // 4. BottomSheet State Machine + HeadlessBackend E2E
 // ---------------------------------------------------------------------------
 
+/// AT `SetNumericValue` on the `role="slider"` handle snaps to the nearest detent (never dismisses).
+#[test]
+fn bottom_sheet_set_value_percent_snaps_to_nearest_detent() {
+    let mut sheet = BottomSheetState::new(
+        vec![SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full],
+        1,
+        1000.0,
+    );
+    let detent = |o: Option<SheetSnapOutcome>| match o {
+        Some(SheetSnapOutcome::Snapped { detent, .. }) => Some(detent),
+        other => panic!("expected Snapped, got {other:?}"),
+    };
+    assert_eq!(detent(sheet.set_value_percent(90.0)), Some(SheetDetent::Full));
+    assert_eq!(detent(sheet.set_value_percent(30.0)), Some(SheetDetent::Peek));
+    assert_eq!(detent(sheet.set_value_percent(0.0)), Some(SheetDetent::Peek));
+    assert_eq!(detent(sheet.set_value_percent(64.0)), Some(SheetDetent::Half));
+    assert_eq!(detent(sheet.set_value_percent(500.0)), Some(SheetDetent::Full));
+    assert!(sheet.is_open());
+    assert!(sheet.set_value_percent(f64::NAN).is_none());
+    assert_eq!(sheet.active_detent(), SheetDetent::Full);
+}
+
 #[test]
 fn bottom_sheet_snap_points_flick_velocity_and_inner_scroll_handoff() {
     let mut sheet = BottomSheetState::new(

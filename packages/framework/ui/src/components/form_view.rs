@@ -267,20 +267,44 @@ pub fn FormField(
 /// Hidden form parameter inside [`Form`]: emits `<input type="hidden" name="..." value="...">`
 /// for 0-JS HTML submissions while synchronizing its value into [`FormController`] for native and
 /// hydrated WASM submissions.
+/// Draft-safe synchronization of a controlled field value into an enclosing `<Form>` controller:
+/// preserves restored `<Form persist_key>` drafts on mount/rename (`ensure_text_field`) and calls
+/// `set_text` only when the prop value changes on subsequent renders.
+pub(crate) fn use_sync_form_field(name: Option<&str>, value: &str) -> String {
+    let ctx = try_consume_context::<FormSubmitContext>();
+    let mut last_prop =
+        dioxus_core::use_hook(|| dioxus_signals::CopyValue::new(Option::<(String, String)>::None));
+    if let (Some(field_name), Some(ctrl)) = (name, ctx.map(|c| *c.controller.read())) {
+        let prev = last_prop.peek().clone();
+        match prev {
+            None => {
+                ctrl.write_unchecked().ensure_text_field(field_name, value);
+                last_prop.set(Some((field_name.to_owned(), value.to_owned())));
+            }
+            Some((ref prev_name, _)) if prev_name != field_name => {
+                ctrl.write_unchecked().ensure_text_field(field_name, value);
+                last_prop.set(Some((field_name.to_owned(), value.to_owned())));
+            }
+            Some((_, ref prev_val)) if prev_val != value => {
+                ctrl.write_unchecked().set_text(field_name, value.to_owned());
+                last_prop.set(Some((field_name.to_owned(), value.to_owned())));
+            }
+            _ => {}
+        }
+        ctrl.read().text_value(field_name)
+    } else {
+        value.to_owned()
+    }
+}
+
 #[component]
 pub fn FormHiddenField(name: String, value: String) -> Element {
-    let ctx = try_consume_context::<FormSubmitContext>();
-    if let Some(ctrl) = ctx.map(|c| *c.controller.read())
-        && ctrl.peek().state().value::<String>(&name).map(String::as_str) != Some(value.as_str())
-    {
-        ctrl.write_unchecked()
-            .register_text_field(name.clone(), value.clone());
-    }
+    let live_value = use_sync_form_field(Some(&name), &value);
     rsx! {
         textinput {
             nve_table: super::html_tables::html_form_control_name(Some(name)),
             input_type: "hidden",
-            value: "{value}",
+            value: "{live_value}",
         }
     }
 }

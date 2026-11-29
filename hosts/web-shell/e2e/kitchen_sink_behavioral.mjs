@@ -8,11 +8,12 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { runCoreControlsSuite } from "./core_controls_e2e.mjs";
 import { runDynamicTypeBehavioralSuite } from "./dynamic_type_behavioral.mjs";
 import { runForcedColorsBehavioralSuite } from "./forced_colors_hidpi_e2e.mjs";
 import { runInspectorBehavioralSuite } from "./inspector_behavioral.mjs";
 
-async function setViewport(cdp, width, height, mobile = false) {
+export async function setViewport(cdp, width, height, mobile = false) {
   await cdp.send("Emulation.setDeviceMetricsOverride", {
     width,
     height,
@@ -22,7 +23,7 @@ async function setViewport(cdp, width, height, mobile = false) {
   await new Promise((r) => setTimeout(r, 120));
 }
 
-async function capturePng(cdp, qaDir, name) {
+export async function capturePng(cdp, qaDir, name) {
   if (!qaDir) return;
   fs.mkdirSync(qaDir, { recursive: true });
   await new Promise((r) => setTimeout(r, 120));
@@ -315,6 +316,8 @@ export async function runKitchenSinkBehavioralSuite({
         && sw.getAttribute('aria-checked') !== ${JSON.stringify(formsAria.swBefore)};
     }`
   );
+  await runCoreControlsSuite({ cdp, evalJs, waitForCondition, clickElement, pressKey });
+  await capturePng(cdp, qaDir, "desktop-02b-core-controls");
 
   // =========================================================================
   // 3. Selection & Dates: Combobox + DatePicker anchored top-layer popovers & ARIA

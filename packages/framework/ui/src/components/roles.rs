@@ -197,3 +197,69 @@ pub const fn error_text(theme: &Theme) -> ColorRgba {
 pub const fn selected_text(theme: &Theme) -> ColorRgba {
     theme.status.accent.text
 }
+
+/// [`crate::RadioGroup`] option outer ring paint and inner dot color (`ColorRgba::TRANSPARENT` when off).
+pub const fn radio_colors(theme: &Theme, selected: bool) -> (ControlColors, ColorRgba) {
+    if selected {
+        let accent = accent_indicator(theme);
+        (
+            ControlColors {
+                bg: theme.surface.base,
+                fg: accent,
+                border_width: 2.0,
+                border: accent,
+            },
+            accent,
+        )
+    } else {
+        (
+            ControlColors {
+                bg: theme.surface.base,
+                fg: theme.text.primary,
+                border_width: if theme.is_high_contrast() { 2.0 } else { 1.5 },
+                border: theme.border.strong,
+            },
+            ColorRgba::TRANSPARENT,
+        )
+    }
+}
+
+/// [`crate::Slider`] / [`crate::RangeSlider`] `(track, thumb, active_fill)` colors.
+pub const fn slider_colors(theme: &Theme) -> (ControlColors, ControlColors, ColorRgba) {
+    let accent = accent_indicator(theme);
+    let track = ControlColors {
+        bg: theme.surface.subtle,
+        fg: theme.text.primary,
+        border_width: 1.0,
+        border: theme.border.strong,
+    };
+    let thumb = ControlColors {
+        bg: theme.surface.base,
+        fg: accent,
+        border_width: 2.0,
+        border: accent,
+    };
+    (track, thumb, accent)
+}
+
+/// [`crate::Select`] trigger paint.
+pub const fn select_colors(theme: &Theme, open: bool, has_error: bool) -> ControlColors {
+    let border_width = if has_error || open || theme.is_high_contrast() {
+        2.0
+    } else {
+        1.0
+    };
+    let border = if has_error {
+        error_indicator(theme)
+    } else if open {
+        theme.border.focus
+    } else {
+        theme.border.strong
+    };
+    ControlColors {
+        bg: theme.surface.base,
+        fg: theme.text.primary,
+        border_width,
+        border,
+    }
+}

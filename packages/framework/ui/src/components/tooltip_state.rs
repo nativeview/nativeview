@@ -1,0 +1,262 @@
+//! Pure deterministic timing, warm-group skip, and hover-grace bridge state machine for
+//! [`super::tooltip::Tooltip`].
+
+use std::cell::Cell;
+
+/// Default hover open delay before showing a cold tooltip (W3C / desktop standard).
+pub const DEFAULT_OPEN_DELAY_MS: u32 = 350;
+/// Window after the most recent tooltip close during which a sibling tooltip opens with 0ms delay.
+pub const WARM_GROUP_WINDOW_MS: u32 = 400;
+/// Hover-grace window allowing the pointer to travel from trigger into tooltip content (WCAG 1.4.13).
+pub const HOVER_GRACE_MS: u32 = 100;
+
+thread_local! {
+    /// Timestamp (ms) when any tooltip in this thread last closed, enabling 0ms warm-group hover.
+    static LAST_TOOLTIP_CLOSE_MS: Cell<Option<f64>> = const { Cell::new(None) };
+}
+
+#[inline]
+pub(crate) fn last_tooltip_close_ms() -> Option<f64> {
+    LAST_TOOLTIP_CLOSE_MS.with(Cell::get)
+}
+
+#[inline]
+pub(crate) fn record_tooltip_close_ms(now_ms: f64) {
+    LAST_TOOLTIP_CLOSE_MS.with(|c| c.set(Some(now_ms)));
+}
+
+#[cfg(test)]
+pub(crate) fn reset_tooltip_warm_group_for_test() {
+    LAST_TOOLTIP_CLOSE_MS.with(|c| c.set(None));
+}
+
+/// Tracks active pointer/keyboard reasons for showing a [`Tooltip`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TooltipTriggerState {
+    pub pointer_over_trigger: bool,
+    pub pointer_over_bubble: bool,
+    pub keyboard_focus: bool,
+}
+
+impl TooltipTriggerState {
+    #[inline]
+    pub const fn pointer_over_any(self) -> bool {
+        self.pointer_over_trigger || self.pointer_over_bubble
+    }
+
+    #[inline]
+    pub const fn any_active(self) -> bool {
+        self.pointer_over_any() || self.keyboard_focus
+    }
+}
+
+/// Host timer/visibility instruction returned by [`TooltipDelayState`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TooltipDelayAction {
+    /// Open immediately and cancel any pending timers.
+    OpenNow,
+    /// Schedule an open timer after `ms` milliseconds.
+    ScheduleOpen(u32),
+    /// Schedule a hover-grace close timer after `ms` milliseconds.
+    ScheduleClose(u32),
+    /// Close immediately and cancel any pending timers.
+    CloseNow,
+    /// Keep current visibility and cancel any pending timers.
+    CancelTimers,
+}
+
+/// Pure deterministic tooltip visibility and delay state machine.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TooltipDelayState {
+    pub is_open: bool,
+    pub open_delay_ms: u32,
+    pub warm_window_ms: u32,
+    pub hover_grace_ms: u32,
+    pub trigger: TooltipTriggerState,
+}
+
+impl TooltipDelayState {
+    #[inline]
+    pub const fn new(open_delay_ms: u32, hover_grace_ms: u32) -> Self {
+        Self {
+            is_open: false,
+            open_delay_ms,
+            warm_window_ms: WARM_GROUP_WINDOW_MS,
+            hover_grace_ms,
+            trigger: TooltipTriggerState {
+                pointer_over_trigger: false,
+                pointer_over_bubble: false,
+                keyboard_focus: false,
+            },
+        }
+    }
+
+    #[inline]
+    fn is_warm(&self, now_ms: f64, last_close_ms: Option<f64>) -> bool {
+        let Some(prev) = last_close_ms else {
+            return false;
+        };
+        let elapsed = now_ms - prev;
+        elapsed.is_finite() && elapsed >= 0.0 && elapsed <= f64::from(self.warm_window_ms)
+    }
+
+    /// Pointer entered the trigger element.
+    pub fn on_trigger_enter(&mut self, now_ms: f64, last_close_ms: Option<f64>) -> TooltipDelayAction {
+        self.trigger.pointer_over_trigger = true;
+        if self.is_open {
+            return TooltipDelayAction::CancelTimers;
+        }
+        if self.open_delay_ms == 0 || self.is_warm(now_ms, last_close_ms) {
+            self.is_open = true;
+            TooltipDelayAction::OpenNow
+        } else {
+            TooltipDelayAction::ScheduleOpen(self.open_delay_ms)
+        }
+    }
+
+    /// Pointer left the trigger element.
+    pub fn on_trigger_leave(&mut self) -> TooltipDelayAction {
+        self.trigger.pointer_over_trigger = false;
+        self.reconcile_pointer_leave()
+    }
+
+    /// Pointer entered the tooltip bubble (WCAG 1.4.13 hoverable content bridge).
+    pub fn on_bubble_enter(&mut self) -> TooltipDelayAction {
+        self.trigger.pointer_over_bubble = true;
+        TooltipDelayAction::CancelTimers
+    }
+
+    /// Pointer left the tooltip bubble.
+    pub fn on_bubble_leave(&mut self) -> TooltipDelayAction {
+        self.trigger.pointer_over_bubble = false;
+        self.reconcile_pointer_leave()
+    }
+
+    fn reconcile_pointer_leave(&mut self) -> TooltipDelayAction {
+        if self.trigger.any_active() {
+            return TooltipDelayAction::CancelTimers;
+        }
+        if self.is_open {
+            if self.hover_grace_ms > 0 {
+                TooltipDelayAction::ScheduleClose(self.hover_grace_ms)
+            } else {
+                self.is_open = false;
+                TooltipDelayAction::CloseNow
+            }
+        } else {
+            TooltipDelayAction::CancelTimers
+        }
+    }
+
+    /// Keyboard focus entered the real trigger control (opens immediately with 0ms delay).
+    pub fn on_focus(&mut self) -> TooltipDelayAction {
+        self.trigger.keyboard_focus = true;
+        self.is_open = true;
+        TooltipDelayAction::OpenNow
+    }
+
+    /// Keyboard focus left the real trigger control.
+    pub fn on_blur(&mut self) -> TooltipDelayAction {
+        self.trigger.keyboard_focus = false;
+        if self.trigger.pointer_over_any() {
+            return TooltipDelayAction::CancelTimers;
+        }
+        if self.is_open {
+            self.is_open = false;
+            TooltipDelayAction::CloseNow
+        } else {
+            TooltipDelayAction::CancelTimers
+        }
+    }
+
+    /// `Escape` dismissed the tooltip without moving focus.
+    pub fn on_escape(&mut self) -> TooltipDelayAction {
+        self.trigger = TooltipTriggerState::default();
+        self.is_open = false;
+        TooltipDelayAction::CloseNow
+    }
+
+    /// Scheduled open delay elapsed.
+    pub fn on_open_timer(&mut self) -> TooltipDelayAction {
+        if self.trigger.pointer_over_trigger {
+            self.is_open = true;
+            TooltipDelayAction::OpenNow
+        } else {
+            TooltipDelayAction::CancelTimers
+        }
+    }
+
+    /// Scheduled hover-grace close timer elapsed.
+    pub fn on_close_timer(&mut self) -> TooltipDelayAction {
+        if self.trigger.any_active() {
+            TooltipDelayAction::CancelTimers
+        } else {
+            self.is_open = false;
+            TooltipDelayAction::CloseNow
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delay_state_enforces_cold_delay_warm_group_skip_and_hover_grace_bridge() {
+        reset_tooltip_warm_group_for_test();
+        let mut s = TooltipDelayState::new(DEFAULT_OPEN_DELAY_MS, HOVER_GRACE_MS);
+
+        // Cold hover schedules 350ms open delay; leaving before it fires cancels cleanly.
+        assert_eq!(
+            s.on_trigger_enter(1000.0, None),
+            TooltipDelayAction::ScheduleOpen(350)
+        );
+        assert!(!s.is_open);
+        assert_eq!(s.on_trigger_leave(), TooltipDelayAction::CancelTimers);
+        assert_eq!(s.on_open_timer(), TooltipDelayAction::CancelTimers);
+        assert!(!s.is_open);
+
+        // Cold hover firing open timer opens tooltip.
+        assert_eq!(
+            s.on_trigger_enter(1500.0, None),
+            TooltipDelayAction::ScheduleOpen(350)
+        );
+        assert_eq!(s.on_open_timer(), TooltipDelayAction::OpenNow);
+        assert!(s.is_open);
+
+        // Moving pointer from trigger into bubble cancels 100ms hover-grace close.
+        assert_eq!(s.on_trigger_leave(), TooltipDelayAction::ScheduleClose(100));
+        assert!(s.is_open);
+        assert_eq!(s.on_bubble_enter(), TooltipDelayAction::CancelTimers);
+        assert_eq!(s.on_close_timer(), TooltipDelayAction::CancelTimers);
+        assert!(s.is_open);
+
+        // Leaving bubble schedules 100ms close, which closes on expiry.
+        assert_eq!(s.on_bubble_leave(), TooltipDelayAction::ScheduleClose(100));
+        assert_eq!(s.on_close_timer(), TooltipDelayAction::CloseNow);
+        assert!(!s.is_open);
+
+        // Warm-group sibling within 400ms opens with 0ms delay!
+        let mut sibling = TooltipDelayState::new(DEFAULT_OPEN_DELAY_MS, HOVER_GRACE_MS);
+        assert_eq!(
+            sibling.on_trigger_enter(2200.0, Some(2000.0)),
+            TooltipDelayAction::OpenNow
+        );
+        assert!(sibling.is_open);
+
+        // After 400ms window expires, cold delay resumes.
+        let mut cold = TooltipDelayState::new(DEFAULT_OPEN_DELAY_MS, HOVER_GRACE_MS);
+        assert_eq!(
+            cold.on_trigger_enter(2500.0, Some(2000.0)),
+            TooltipDelayAction::ScheduleOpen(350)
+        );
+        assert!(!cold.is_open);
+
+        // Keyboard focus opens immediately with 0 delay and ignores pointer leave.
+        assert_eq!(cold.on_focus(), TooltipDelayAction::OpenNow);
+        assert_eq!(cold.on_trigger_leave(), TooltipDelayAction::CancelTimers);
+        assert!(cold.is_open);
+        assert_eq!(cold.on_escape(), TooltipDelayAction::CloseNow);
+        assert!(!cold.is_open);
+    }
+}

@@ -394,16 +394,21 @@ impl BottomSheetState {
             return SheetSnapOutcome::Dismissed;
         }
 
-        let mut nearest = 0;
-        let mut best_dist = (self.detents[0].fraction() - self.height_fraction).abs();
-        for (idx, d) in self.detents.iter().enumerate().skip(1) {
-            let dist = (d.fraction() - self.height_fraction).abs();
-            if dist < best_dist {
-                best_dist = dist;
-                nearest = idx;
-            }
-        }
-        self.snap_to(nearest)
+        self.snap_to(self.nearest_detent(self.height_fraction))
+    }
+
+    /// Index of the detent closest to `fraction` (first wins on ties).
+    fn nearest_detent(&self, fraction: f32) -> usize {
+        let dist = |i: usize| (self.detents[i].fraction() - fraction).abs();
+        (1..self.detents.len()).fold(0, |best, i| if dist(i) < dist(best) { i } else { best })
+    }
+
+    /// Assistive-technology `SetNumericValue` on the `role="slider"` handle (`aria-valuenow` is a
+    /// height percentage): snaps to the nearest detent, never dismisses. `None` when closed or the
+    /// value is non-finite.
+    pub fn set_value_percent(&mut self, percent: f64) -> Option<SheetSnapOutcome> {
+        (self.open && percent.is_finite())
+            .then(|| self.snap_to(self.nearest_detent((percent / 100.0) as f32)))
     }
 
     fn snap_to(&mut self, index: usize) -> SheetSnapOutcome {

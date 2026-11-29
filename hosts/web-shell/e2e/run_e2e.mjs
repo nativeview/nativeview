@@ -15,7 +15,8 @@ import path from "node:path";
 import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { runKitchenSinkBehavioralSuite } from "./kitchen_sink_behavioral.mjs";
+import { runCoreControlsSuite } from "./core_controls_e2e.mjs";
+import { capturePng, runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink_behavioral.mjs";
 import { runCanvasLiveDprSuite } from "./forced_colors_hidpi_e2e.mjs";
 import { runTvGamepadE2eSuite } from "./tv_gamepad_e2e.mjs";
 
@@ -85,8 +86,13 @@ function bundleFiles(bundle) {
  * hook at instantiation: the wasm exports the `#[wasm_bindgen(start)]` entry and carries the hook's
  * `[NVE Web Panic]` prefix.
  */
+/** Bundles this run loads: `NVE_E2E_ONLY=core-controls` needs only the Kitchen Sink bundle. */
+function neededBundles() {
+  return process.env.NVE_E2E_ONLY === "core-controls" ? ["kitchen-sink"] : BUNDLES;
+}
+
 function assertPanicHookInEveryBundle() {
-  for (const bundle of BUNDLES) {
+  for (const bundle of neededBundles()) {
     const bytes = fs.readFileSync(bundleFiles(bundle).wasm);
     const exports = WebAssembly.Module.exports(new WebAssembly.Module(bytes)).map((e) => e.name);
     if (!exports.includes("__wbindgen_start") || !bytes.includes("[NVE Web Panic]")) {
@@ -103,12 +109,13 @@ function lineOf(file, needle) {
 }
 
 function ensureWasmBuilt(rebuild, devBuild) {
-  const built = BUNDLES.every((bundle) => bundleFiles(bundle) !== null);
+  const needed = neededBundles();
+  const built = needed.every((bundle) => bundleFiles(bundle) !== null);
   if (!rebuild && built) {
     return;
   }
   const buildScript = path.join(WEB_SHELL_DIR, "build.sh");
-  const args = devBuild ? ["--dev"] : [];
+  const args = [...(devBuild ? ["--dev"] : []), ...(needed === BUNDLES ? [] : needed)];
   console.log(`==> Building Web WASM bundle via ${buildScript} ${args.join(" ")}...`);
   const res = spawnSync(buildScript, args, { stdio: "inherit" });
   if (res.status !== 0) {
@@ -767,6 +774,31 @@ async function main() {
       deviceScaleFactor: 2,
       mobile: false,
     });
+
+    // Fast iteration path: `NVE_E2E_ONLY=core-controls` runs only the Kitchen Sink core
+    // controls suite (seconds instead of the full multi-app run).
+    if (process.env.NVE_E2E_ONLY === "core-controls") {
+      await cdp.send("Page.navigate", { url: `${baseUrl}/?app=kitchen-sink&ws=off&reset=1` });
+      await waitForCondition(cdp, "KitchenSinkApp mounted", () => window.__nveController?.app_name === "KitchenSinkApp");
+      await clickElement(cdp, `document.querySelector('#app [data-testid="ks-nav-forms"]')`, "Navigate to Forms");
+      try {
+        await runCoreControlsSuite({ cdp, evalJs, waitForCondition, clickElement, pressKey });
+      } catch (err) {
+        console.error(`CONSOLE ERRORS (${errors.length}):\n${errors.join("\n")}`);
+        throw err;
+      }
+      if (errors.length > 0) {
+        throw new Error(`Browser console/runtime errors detected (${errors.length}):\n${errors.join("\n")}`);
+      }
+      const qaDir = process.env.NVE_KS_QA_DIR || "";
+      for (const [w, h, mobile, name] of [[1280, 840, false, "desktop"], [390, 844, true, "mobile"]]) {
+        await setViewport(cdp, w, h, mobile);
+        await evalJs(cdp, `document.querySelector('[data-testid="ks-core-controls-card"]').scrollIntoView({ block: 'start' })`);
+        await capturePng(cdp, qaDir, `core-controls-${name}`);
+      }
+      console.log("==> CORE CONTROLS E2E PASSED (0 console errors)");
+      return;
+    }
 
     // =========================================================================
     // 1. Aether Workspace + NVE Studio Desktop 1280x800 (`/?app=studio&ws=off`)

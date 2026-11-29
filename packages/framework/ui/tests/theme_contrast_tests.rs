@@ -9,8 +9,9 @@ use nve_interop::traits::UiDensity;
 use nve_interop::{ColorScheme, ContrastLevel};
 use nve_ui::{
     apca_contrast, composite, relative_luminance, wcag_contrast, Accent, AppBrand, Appearance,
-    accent_indicator, badge_colors, button_colors, calendar_day_colors, checkbox_colors, error_indicator, error_text,
-    selected_text, switch_colors, tab_colors,
+    accent_indicator, badge_colors, button_colors, calendar_day_colors, checkbox_colors,
+    error_indicator, error_text, radio_colors, select_colors, selected_text, slider_colors,
+    switch_colors, tab_colors,
     toast_tone, BadgeVariant, Breakpoint, ButtonVariant, ControlColors, Layer, Oklch, Polarity, Scale,
     Theme, ThemeConfig, ThemeMode, ToastVariant,
 };
@@ -142,6 +143,24 @@ fn every_component_variant_pairing_is_readable_in_every_preset() {
                 let (track, thumb) = switch_colors(&t, active, focused);
                 rep.non_text(&format!("Switch track boundary {ctx}"), track.border, on, bar.non_text);
                 rep.non_text(&format!("Switch thumb/track {ctx}"), thumb, track.bg, bar.non_text);
+            }
+            for selected in [false, true] {
+                let ctx = format!("{name} Radio sel={selected}@{sn}");
+                let (ring, dot) = radio_colors(&t, selected);
+                rep.non_text(&format!("{ctx} ring boundary"), ring.border, on, bar.non_text);
+                if selected {
+                    rep.non_text(&format!("{ctx} dot/bg"), dot, ring.bg, bar.non_text);
+                }
+            }
+            let (sl_track, sl_thumb, sl_fill) = slider_colors(&t);
+            rep.non_text(&format!("{name} Slider track@{sn}"), sl_track.border, on, bar.non_text);
+            rep.non_text(&format!("{name} Slider fill/track@{sn}"), sl_fill, sl_track.bg, bar.non_text);
+            rep.non_text(&format!("{name} Slider thumb@{sn}"), sl_thumb.border, on, bar.non_text);
+            for (open, has_err) in [(false, false), (true, false), (false, true)] {
+                let c = select_colors(&t, open, has_err);
+                let ctx = format!("{name} Select open={open} err={has_err}@{sn}");
+                rep.text(&ctx, c.fg, composite(c.bg, on), bar.readable);
+                rep.non_text(&format!("{ctx} border"), c.border, on, bar.non_text);
             }
             for (endpoint, in_range, today) in [(true, false, false), (false, true, false), (false, false, true), (false, false, false)] {
                 for focused in [false, true] {
