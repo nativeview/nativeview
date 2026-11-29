@@ -8,6 +8,9 @@
 //! listbox / tooltip patterns) and the handler consumes it, so no close request follows. Every
 //! other component closes through its overlay's `onclose`.
 //!
+//! Hosts (`hosts/**`, every shell language) forward `Escape` / Back as plain key events and send
+//! `close` only for a light dismiss ([`check_host_close_sends`]).
+//!
 //! An app wrapper (`impl NveApp | RuntimeApp | DesktopApp`) whose `dispatch_events` forwards to an
 //! inner app or surface must forward `take_close_request` too: the trait default (`false`) would
 //! silently drop every close request of the wrapped app.
@@ -17,9 +20,6 @@ use syn::visit::{self, Visit};
 use crate::{is_cfg_test_attr, is_test_or_bench_rs, line_at, RepoIndex, Violation};
 
 const AUDITED_DIR: &str = "packages/framework/ui/src";
-
-/// Close keys recognized by `ValidatedEvent::is_close_request_key_down`.
-pub const CLOSE_KEYS: [&str; 2] = ["Escape", "GoBack"];
 
 /// Widget-internal key policies that consume a close key themselves.
 pub const WIDGET_KEY_POLICY_FILES: [&str; 3] = [
@@ -56,7 +56,7 @@ pub fn scan_close_key_literals(rel: &str, raw: &str, ast: &syn::File, out: &mut 
 
         fn visit_lit_str(&mut self, lit: &'ast syn::LitStr) {
             let value = lit.value();
-            if CLOSE_KEYS.contains(&value.as_str()) {
+            if nve_abi::is_close_request_key(&value) {
                 let ln = lit.span().start().line;
                 self.out.push(Violation::new(
                     self.rel,
@@ -156,6 +156,89 @@ pub fn check_close_request_forwarding(idx: &RepoIndex) -> Vec<Violation> {
     violations
 }
 
+/// Host shell sources the host half of the guard reads (every language a shell is written in).
+pub const HOST_SOURCE_EXTS: [&str; 11] = [".rs", ".mm", ".m", ".cpp", ".hpp", ".h", ".kt", ".java", ".dart", ".swift", ".ts"];
+
+/// Host-side close-target derivations the runtime's `close_target` / `topmost_modal` scene facts
+/// replaced; reintroducing one re-derives policy from overlay flags.
+pub const REMOVED_HOST_DERIVATIONS: [&str; 3] = ["topmostDismissible", "handleBackOrEscape", "handleEscapeKey"];
+
+/// Lines (the send's own included) within which a `close` send must show its light-dismiss gate.
+const GATE_WINDOW: usize = 12;
+
+fn is_host_test_path(rel: &str) -> bool {
+    let fname = rel.rsplit('/').next().unwrap_or(rel);
+    ["/test/", "/tests/", "/Tests/", "/e2e/", "/androidTest/"].iter().any(|d| rel.contains(d))
+        || fname.contains("test")
+        || fname.contains("Test")
+        || fname.contains("probe")
+        || fname.contains(".generated.")
+}
+
+fn is_comment(line: &str) -> bool {
+    let t = line.trim_start();
+    ["//", "/*", "*", "#"].iter().any(|c| t.starts_with(c))
+}
+
+/// `LightDismiss` / `LIGHT_DISMISS` / `lightDismiss` / `light_dismiss`.
+fn names_light_dismiss(line: &str) -> bool {
+    line.to_ascii_lowercase().replace('_', "").contains("lightdismiss")
+}
+
+fn defines_dispatch_close(line: &str) -> bool {
+    ["fun dispatchClose(", "func dispatchClose(", "void dispatchClose("].iter().any(|k| line.contains(k))
+}
+
+/// Reports, in host source `raw`: a `close` event send that is neither gated by a light-dismiss
+/// outcome nor the body of the `dispatchClose` helper, a `dispatchClose(..)` call without that
+/// gate, and any [`REMOVED_HOST_DERIVATIONS`] name. Hosts never close an overlay for a key: they
+/// forward `Escape` / `GoBack` and the runtime closes its `close_target`.
+pub fn scan_host_close_sends(rel: &str, raw: &str, out: &mut Vec<Violation>) {
+    let lines: Vec<&str> = raw.lines().collect();
+    let gated = |i: usize, helper_ok: bool| {
+        lines[i.saturating_sub(GATE_WINDOW - 1)..=i]
+            .iter()
+            .any(|l| names_light_dismiss(l) || (helper_ok && defines_dispatch_close(l)))
+    };
+    for (i, line) in lines.iter().enumerate() {
+        if is_comment(line) {
+            continue;
+        }
+        let mut flag = |why: String| out.push(Violation::new(rel, i + 1, *line, why));
+        if (line.contains("\"close\"") || line.contains("'close'")) && !line.contains("addEventListener(") && !gated(i, true) {
+            flag("Host sends `close` outside a light-dismiss press outcome ([INV:close-request-single-path]): \
+                  forward `Escape` / `GoBack` as a key; the runtime closes its `close_target`"
+                .to_owned());
+        }
+        if line.contains("dispatchClose(") && !defines_dispatch_close(line) && !gated(i, false) {
+            flag("`dispatchClose` outside a light-dismiss press outcome ([INV:close-request-single-path])".to_owned());
+        }
+        if let Some(name) = REMOVED_HOST_DERIVATIONS.iter().find(|n| line.contains(*n)) {
+            flag(format!(
+                "`{name}` re-derives the close target / modal from overlay flags ([INV:close-request-single-path]): \
+                 read the `close_target` / `topmost_modal` scene facts"
+            ));
+        }
+    }
+}
+
+/// Every tracked non-test host source under `hosts/` (see [`scan_host_close_sends`]).
+pub fn check_host_close_sends(idx: &RepoIndex) -> Vec<Violation> {
+    let files: Vec<&String> = idx
+        .tracked
+        .iter()
+        .filter(|p| p.starts_with("hosts/") && HOST_SOURCE_EXTS.iter().any(|e| p.ends_with(e)) && !is_host_test_path(p))
+        .collect();
+    assert!(files.iter().any(|p| p.ends_with(".kt")) && files.iter().any(|p| p.ends_with(".dart")), "host sources missing");
+    let mut violations = Vec::new();
+    for rel in files {
+        if let Some(raw) = idx.read_text(rel) {
+            scan_host_close_sends(rel, &raw, &mut violations);
+        }
+    }
+    violations
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,5 +293,37 @@ mod tests {
         assert_eq!(bad.len(), 2, "`Esc` is no close key: {bad:?}");
         assert!(bad.iter().all(|v| v.reason.contains("[INV:close-request-single-path]")));
         assert!(scan(r#"fn f() { let _ = ("Tab", "Escaped", "esc"); }"#).is_empty());
+    }
+
+    fn scan_host(src: &str) -> Vec<Violation> {
+        let mut out = Vec::new();
+        scan_host_close_sends("hosts/x/Host.kt", src, &mut out);
+        out
+    }
+
+    #[test]
+    fn host_close_sends_need_a_light_dismiss_gate() {
+        // Gated sends, the helper body, comments and a WebSocket `close` listener pass.
+        let ok = scan_host(
+            r#"
+            fun dispatchClose(nodeId: Int): Int {
+                return host.send { it.custom(nodeId, now(), "close", null, NO_BUBBLE) }
+            }
+            if (kind == OverlaySlab.PRESS_LIGHT_DISMISS) dispatchClose(target)
+            case OverlayPress.lightDismiss: send(target, 'close');
+            // Escape sends "close"? never: it is forwarded as a key.
+            ws.addEventListener("close", () => {});
+            "#,
+        );
+        assert!(ok.is_empty(), "{ok:?}");
+        // A key handler that closes, a bare helper call and a removed derivation are flagged.
+        let bad = scan_host(
+            r#"
+            if (key == "Escape") surface.send(r -> r.custom(target, now, "close", null, 0));
+            override fun onBack() { dispatchClose(topmostDismissibleOverlayId) }
+            "#,
+        );
+        assert_eq!(bad.len(), 3, "{bad:?}");
+        assert!(bad.iter().all(|v| v.reason.contains("[INV:close-request-single-path]")));
     }
 }

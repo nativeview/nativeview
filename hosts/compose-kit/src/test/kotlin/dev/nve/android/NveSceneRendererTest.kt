@@ -9,6 +9,7 @@ import android.text.InputType
 import android.text.SpannableString
 import android.view.DisplayCutout
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -166,46 +167,48 @@ class NveSceneRendererTest {
     }
 
     @Test
-    fun topLayerPortalEscapesClippedParentAndModalIsolatesBackground() {
-        val closed = TestScene(capacity = 8, frameId = 1L)
+    fun topLayerPortalEscapesClippedParentModalIsolatesBackgroundAndClosedOverlaysStayAlive() {
+        fun tree(frame: Long) = TestScene(capacity = 8, frameId = frame)
             .node(1, 0, 0f, 0f, 400f, 300f)
             .node(2, 1, 0f, 0f, 100f, 50f)
             .node(3, 2, 0f, 0f, 80f, 20f)
             .node(4, 2, 0f, 0f, 200f, 120f)
             .node(5, 4, 10f, 10f, 180f, 30f)
-        val ov1 = closed.table(NveTables.Overlay.KEY, NveTables.Overlay.WORDS)
-        closed.set(ov1, 4, NveTables.Overlay.OPTIONS, 0)
+            .also { it.set(it.table(NveTables.Overlay.KEY, NveTables.Overlay.WORDS), 4, NveTables.Overlay.OPTIONS, 0) }
+        val closed = tree(1L).hiddenOverlay(4)
         apply(closed)
-        assertEquals(null, renderer.viewOf(closed.id(4)))
-        assertEquals(null, renderer.viewOf(closed.id(5)))
-        assertFalse(renderer.hasOpenModalOverlay())
+        // Keep-alive: a closed overlay's subtree is realized but detached (never in the content tree).
+        val dialogView = renderer.viewOf(closed.id(4))!!
+        val childView = renderer.viewOf(closed.id(5))!!
+        assertEquals(null, dialogView.parent)
+        assertSame(dialogView, childView.parent)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, renderer.contentRoot().importantForAccessibility)
 
         val modalFlags = dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_MODAL or
             dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_BACKDROP_SCRIM or
             dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS
-        val opened = TestScene(capacity = 8, frameId = 2L)
-            .node(1, 0, 0f, 0f, 400f, 300f)
-            .node(2, 1, 0f, 0f, 100f, 50f)
-            .node(3, 2, 0f, 0f, 80f, 20f)
-            .node(4, 2, 0f, 0f, 200f, 120f)
-            .node(5, 4, 10f, 10f, 180f, 30f)
-            .overlay(4, 40f, 60f, 200f, 120f, modalFlags, 1)
-        val ov2 = opened.table(NveTables.Overlay.KEY, NveTables.Overlay.WORDS)
-        opened.set(ov2, 4, NveTables.Overlay.OPTIONS, 1 or 2 or 4 or 64)
+        val opened = tree(2L).overlay(4, 40f, 60f, 200f, 120f, modalFlags, 1).facts(closeTarget = 4, topmostModal = 4)
+        opened.set(opened.table(NveTables.Overlay.KEY, NveTables.Overlay.WORDS), 4, NveTables.Overlay.OPTIONS, 1 or 2 or 4 or 64)
         opened.dirty = intArrayOf(4)
         apply(opened)
 
-        val dialogView = renderer.viewOf(opened.id(4))!!
-        val childView = renderer.viewOf(opened.id(5))!!
+        assertSame("the same dialog view reopens (keep-alive)", dialogView, renderer.viewOf(opened.id(4)))
         assertSame("dialog hoisted to overlayRoot", renderer.overlayRoot(), dialogView.parent)
         assertSame("descendant mounted inside dialog", dialogView, childView.parent)
         assertEquals(2, renderer.overlayRoot().childCount) // scrim + dialog
-        assertTrue(renderer.hasOpenModalOverlay())
+        assertEquals(opened.id(4), renderer.closeTarget())
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, renderer.contentRoot().importantForAccessibility)
         assertEquals(ViewGroup.FOCUS_BLOCK_DESCENDANTS, renderer.contentRoot().descendantFocusability)
 
-        // Clicking scrim emits non-bubbling "close" on dialog node 4.
-        renderer.overlayRoot().getChildAt(0).performClick()
+        // A primary DOWN inside the dialog closes nothing; outside it (on the scrim) it light-dismisses:
+        // one non-bubbling "close" to dialog node 4, decided on DOWN, the rest of the gesture swallowed.
+        fun down(x: Float, y: Float): Boolean {
+            val ev = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, x, y, 0)
+            try { return renderer.overlayRoot().dispatchTouchEvent(ev) } finally { ev.recycle() }
+        }
+        down(50f, 70f)
+        assertEquals(0, host.rings.size)
+        assertTrue(down(10f, 10f))
         assertEquals(1, host.rings.size)
         val r = host.rings.last()
         assertEquals(dev.nve.host.generated.NveAbi.TABLE_CUSTOM, r.table(0))
@@ -213,22 +216,16 @@ class NveSceneRendererTest {
         assertEquals(opened.id(4), r.node(0))
         assertTrue((r.flags(0) and dev.nve.host.generated.NveAbi.EVENT_FLAG_NO_BUBBLE) != 0)
 
-        // Closing overlay destroys dialog & child and restores contentRoot a11y + focusability.
-        val closed2 = TestScene(capacity = 8, frameId = 3L)
-            .node(1, 0, 0f, 0f, 400f, 300f)
-            .node(2, 1, 0f, 0f, 100f, 50f)
-            .node(3, 2, 0f, 0f, 80f, 20f)
-            .node(4, 2, 0f, 0f, 200f, 120f)
-            .node(5, 4, 10f, 10f, 180f, 30f)
-        val ov3 = closed2.table(NveTables.Overlay.KEY, NveTables.Overlay.WORDS)
-        closed2.set(ov3, 4, NveTables.Overlay.OPTIONS, 0)
+        // Closing keeps the dialog views alive but detached and restores contentRoot a11y + focus.
+        val closed2 = tree(3L).hiddenOverlay(4)
         closed2.dirty = intArrayOf(4)
         apply(closed2)
-        assertEquals(null, renderer.viewOf(closed2.id(4)))
-        assertEquals(null, renderer.viewOf(closed2.id(5)))
+        assertSame(dialogView, renderer.viewOf(closed2.id(4)))
+        assertEquals(null, dialogView.parent)
         assertEquals(0, renderer.overlayRoot().childCount)
-        assertFalse(renderer.hasOpenModalOverlay())
+        assertEquals(0, renderer.closeTarget())
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, renderer.contentRoot().importantForAccessibility)
+        assertEquals(ViewGroup.FOCUS_AFTER_DESCENDANTS, renderer.contentRoot().descendantFocusability)
     }
 
     @Test

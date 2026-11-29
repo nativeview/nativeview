@@ -1,24 +1,24 @@
 package dev.nve.compose
 
+import android.view.KeyEvent
 import dev.nve.host.EventRingReader
 import dev.nve.host.EventRingWriter
 import dev.nve.host.generated.NveAbi
 import java.nio.ByteBuffer
 import dev.nve.host.generated.NveRuntimeAbi
+import dev.nve.host.generated.NveSceneFacts
 import dev.nve.host.generated.NveTables
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-/** Unit tests for ABI v9 top-layer portal capture, modal isolation, and Back/Escape dismissal in Compose. */
+/** Unit tests for ABI v9 top-layer portal capture, modal isolation, and Back/Escape forwarding and light dismiss in Compose. */
 class NveTopLayerPortalComposeTest {
     private val noResources = NveResourceLookup { null }
 
     @Test
-    fun closedOverlayIsOmittedAndOpenOverlayHoistsWithLifecycleAndCloseDispatch() {
+    fun closedOverlayStaysCapturedButUnrenderedAndOpenOverlayHoists() {
         // Frame 1: clipped card (2) has background child (3) and CLOSED overlay (4) with child (5).
         val closed = TestScene(capacity = 8, frameId = 1L)
             .node(1, 0, 0f, 0f, 400f, 300f)
@@ -28,14 +28,17 @@ class NveTopLayerPortalComposeTest {
             .node(5, 4, 10f, 10f, 180f, 30f)
         val ovTable1 = closed.table(NveTables.Overlay.KEY, NveTables.Overlay.WORDS)
         closed.set(ovTable1, 4, NveTables.Overlay.OPTIONS, 0)
+        closed.hiddenOverlay(4)
         val state = capture(closed, noResources)
         assertNotNull(state[closed.id(2)])
         assertNotNull(state[closed.id(3)])
         assertEquals(listOf(closed.id(3)), state.at(closed.id(2)).children)
-        assertNull(state[closed.id(4)], "closed overlay must not be realized")
-        assertNull(state[closed.id(5)], "descendant of closed overlay must not be realized")
+        // Keep-alive: the closed subtree is captured, but no parent lists it and no overlay renders it.
+        val keptDialog = state.at(closed.id(4))
+        assertEquals(listOf(closed.id(5)), keptDialog.children)
         assertTrue(state.overlays.isEmpty())
-        assertFalse(state.hasModalOverlay)
+        assertEquals(0, state.topmostModal)
+        assertEquals(0, state.closeTarget)
 
         // Frame 2 (chained delta): overlay 4 opens as modal + scrim + light-dismiss at viewport (40, 60).
         val modalFlags = NveRuntimeAbi.OVERLAY_FLAG_MODAL or
@@ -48,6 +51,7 @@ class NveTopLayerPortalComposeTest {
             .node(4, 2, 0f, 0f, 200f, 120f)
             .node(5, 4, 10f, 10f, 180f, 30f)
             .overlay(4, 40f, 60f, 200f, 120f, modalFlags, 1)
+            .facts(closeTarget = 4, topmostModal = 4)
         val ovTable2 = open.table(NveTables.Overlay.KEY, NveTables.Overlay.WORDS)
         open.set(ovTable2, 4, NveTables.Overlay.OPTIONS, 1 or 2 or 4 or 64)
         open.dirty = intArrayOf(4)
@@ -55,12 +59,12 @@ class NveTopLayerPortalComposeTest {
 
         assertEquals(listOf(open.id(3)), state.at(open.id(2)).children, "DOM parent still omits overlay")
         assertNotNull(state[open.id(4)], "open overlay realized")
-        assertNotNull(state[open.id(5)], "open overlay descendant realized on closed -> open")
+        assertNotNull(state[open.id(5)], "open overlay descendant kept from the closed frame")
         assertEquals(1, state.overlays.size)
         assertEquals(40f, state.overlays[0].x)
         assertEquals(60f, state.overlays[0].y)
-        assertTrue(state.hasModalOverlay)
-        assertEquals(open.id(4), state.topmostDismissibleOverlayId)
+        assertEquals(open.id(4), state.topmostModal, "topmost_modal fact, never derived from flags")
+        assertEquals(open.id(4), state.closeTarget)
 
         // Frame 3: MANUAL toast (flags == 0) is open & hoisted, not modal, not Escape-dismissible.
         val toast = TestScene(capacity = 8, frameId = 3L)
@@ -74,10 +78,10 @@ class NveTopLayerPortalComposeTest {
         toast.set(ovTable3, 4, NveTables.Overlay.OPTIONS, 1 or 32)
         toast.dirty = intArrayOf(4)
         capture(toast, noResources, state)
-        assertFalse(state.hasModalOverlay)
-        assertEquals(0, state.topmostDismissibleOverlayId)
+        assertEquals(0, state.topmostModal)
+        assertEquals(0, state.closeTarget)
 
-        // Frame 4: closing overlay removes both overlay 4 and descendant 5 cleanly.
+        // Frame 4: closing keeps overlay 4 and descendant 5 captured; nothing renders them.
         val closedAgain = TestScene(capacity = 8, frameId = 4L)
             .node(1, 0, 0f, 0f, 400f, 300f)
             .node(2, 1, 0f, 0f, 100f, 50f)
@@ -86,17 +90,91 @@ class NveTopLayerPortalComposeTest {
             .node(5, 4, 10f, 10f, 180f, 20f)
         val ovTable4 = closedAgain.table(NveTables.Overlay.KEY, NveTables.Overlay.WORDS)
         closedAgain.set(ovTable4, 4, NveTables.Overlay.OPTIONS, 0)
+        closedAgain.hiddenOverlay(4)
         closedAgain.dirty = intArrayOf(4)
         capture(closedAgain, noResources, state)
-        assertNull(state[closedAgain.id(4)], "closed overlay torn down")
-        assertNull(state[closedAgain.id(5)], "closed overlay descendant torn down")
+        assertNotNull(state[closedAgain.id(4)], "closed overlay kept alive")
+        assertNotNull(state[closedAgain.id(5)], "closed overlay descendant kept alive")
+        assertEquals(listOf(closedAgain.id(3)), state.at(closedAgain.id(2)).children, "never a parent's child")
         assertTrue(state.overlays.isEmpty())
+        assertEquals(0, state.topmostModal)
     }
 
     @Test
-    fun controllerHandleBackOrEscapeSendsNonBubblingClose() {
+    fun closeKeysAreForwardedAsPlainKeysAndLightDismissResolvesOnDown() {
         val sent = ArrayList<ByteArray>()
-        val fake = object : NveRuntimeHost {
+        val ctrl = NveSurfaceController(fakeHost(sent))
+        ctrl.render()
+        assertEquals(open4(), ctrl.scene.closeTarget, "close_target fact read from the frame")
+
+        // Back / Escape: a plain key down + up to the focused node, never a host-side `close`.
+        ctrl.focusChanged(open4(), true)
+        sent.clear()
+        ctrl.forwardCloseKey(KeyEvent.KEYCODE_BACK, down = true)
+        ctrl.forwardCloseKey(KeyEvent.KEYCODE_ESCAPE, down = true, repeat = true)
+        assertEquals(2, sent.size)
+        val back = EventRingReader().attach(sent[0])
+        assertEquals(NveSceneFacts.CLOSE_KEY_GO_BACK, back.key(0))
+        assertEquals(open4(), back.node(0))
+        assertEquals(0, back.flags(0) and NveAbi.EVENT_FLAG_MOD_REPEAT)
+        assertTrue(back.isEvent(NveAbi.TABLE_INTERACTION, NveAbi.INTERACTION_EVENT_KEY_DOWN))
+        val esc = EventRingReader().attach(sent[1])
+        assertEquals(NveSceneFacts.CLOSE_KEY_ESCAPE, esc.key(0))
+        assertTrue((esc.flags(0) and NveAbi.EVENT_FLAG_MOD_REPEAT) != 0, "auto-repeat flagged, the runtime ignores it")
+
+        // Modal light-dismiss overlay at (40, 60, 200, 120): inside stops, outside closes it.
+        sent.clear()
+        ctrl.pressTopLayer(50f, 70f)
+        assertTrue(sent.isEmpty(), "press inside the overlay closes nothing")
+        ctrl.pressTopLayer(5f, 5f)
+        assertEquals(1, sent.size)
+        val close = EventRingReader().attach(sent[0])
+        assertEquals("close", close.customName(0))
+        assertEquals(open4(), close.node(0))
+        assertTrue((close.flags(0) and NveAbi.EVENT_FLAG_NO_BUBBLE) != 0)
+    }
+
+    @Test
+    fun lightDismissSkipsTheAnchorAndManualOverlaysPassThrough() {
+        val sent = ArrayList<ByteArray>()
+        // Manual toast (2) on top of an anchored light-dismiss popover (4, anchor 3).
+        val ctrl = NveSurfaceController(fakeHost(sent) {
+            TestScene(capacity = 8, frameId = 1L)
+                .node(1, 0, 0f, 0f, 400f, 300f)
+                .node(2, 1, 0f, 0f, 50f, 20f)
+                .node(3, 1, 0f, 0f, 80f, 20f)
+                .node(4, 1, 0f, 0f, 100f, 50f)
+                .overlay(4, 100f, 100f, 100f, 50f, NveRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS, 0, anchor = 3)
+                .overlay(2, 300f, 250f, 50f, 20f, 0, 0)
+                .facts(closeTarget = 4, topmostModal = 0)
+        })
+        ctrl.render()
+        assertEquals(0, ctrl.scene.topmostModal)
+        sent.clear()
+        ctrl.pressTopLayer(10f, 10f)
+        assertTrue(sent.isEmpty(), "a press on the anchor (0, 0, 80, 20) never light-dismisses (the anchor toggles)")
+        ctrl.pressTopLayer(310f, 255f)
+        assertTrue(sent.isEmpty(), "a press inside the manual toast stops the walk")
+        ctrl.pressTopLayer(10f, 200f)
+        assertEquals(1, sent.size, "press outside, off the anchor, below a manual toast closes the popover")
+        assertEquals((1 shl 24) or 4, EventRingReader().attach(sent[0]).node(0))
+    }
+
+    private fun open4() = (1 shl 24) or 4
+
+    private fun modalScene() = TestScene(capacity = 8, frameId = 1L)
+        .node(1, 0, 0f, 0f, 400f, 300f)
+        .node(4, 1, 0f, 0f, 200f, 120f)
+        .overlay(
+            4, 40f, 60f, 200f, 120f,
+            NveRuntimeAbi.OVERLAY_FLAG_MODAL or NveRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS or
+                NveRuntimeAbi.OVERLAY_FLAG_CLOSE_ON_ESCAPE,
+            1,
+        )
+        .facts(closeTarget = 4, topmostModal = 4)
+
+    private fun fakeHost(sent: MutableList<ByteArray>, scene: () -> TestScene = ::modalScene): NveRuntimeHost =
+        object : NveRuntimeHost {
             private var listener: ((dev.nve.host.SceneReader, NveResourceLookup) -> Unit)? = null
             override fun setFrameListener(listener: (dev.nve.host.SceneReader, NveResourceLookup) -> Unit) {
                 this.listener = listener
@@ -106,13 +184,7 @@ class NveTopLayerPortalComposeTest {
             override fun setViewport(widthDp: Float, heightDp: Float, density: Float): Int = NveRuntimeAbi.STATUS_OK
             override fun setTextMeasurer(measurer: dev.nve.host.NativeRuntime.TextMeasurer?): Int = NveRuntimeAbi.STATUS_OK
             override fun render(): Boolean {
-                val modal = TestScene(capacity = 8, frameId = 1L)
-                    .node(1, 0, 0f, 0f, 400f, 300f)
-                    .node(4, 1, 0f, 0f, 200f, 120f)
-                    .overlay(4, 40f, 60f, 200f, 120f, NveRuntimeAbi.OVERLAY_FLAG_MODAL, 1)
-                val ovT = modal.table(NveTables.Overlay.KEY, NveTables.Overlay.WORDS)
-                modal.set(ovT, 4, NveTables.Overlay.OPTIONS, 1 or 2)
-                listener?.invoke(modal.reader(), noResources)
+                listener?.invoke(scene().reader(), noResources)
                 return true
             }
             override fun send(write: dev.nve.host.FrameHost.EventWriter): Int {
@@ -145,15 +217,4 @@ class NveTopLayerPortalComposeTest {
             override val lastError: String = ""
             override fun close() = Unit
         }
-        val ctrl = NveSurfaceController(fake)
-        ctrl.render()
-        assertTrue(ctrl.handleBackOrEscape())
-        assertEquals(1, sent.size)
-        val r = EventRingReader().attach(sent[0])
-        assertEquals(1, r.count())
-        assertEquals(NveAbi.TABLE_CUSTOM, r.table(0))
-        assertEquals("close", r.customName(0))
-        assertEquals((1 shl 24) or 4, r.node(0))
-        assertTrue((r.flags(0) and NveAbi.EVENT_FLAG_NO_BUBBLE) != 0)
-    }
 }

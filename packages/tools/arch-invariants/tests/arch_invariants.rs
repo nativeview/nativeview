@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use nve_arch_invariants::{
-    assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, bench, close_request_guard, dag,
+    assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, bench, dag,
     direct_ffi_guard, examples_dag, find_files_named, host_runtimes, hot_path, hygiene,
     inline_style_keys, is_self_invariant_file, is_test_or_bench_rs, native_build, purity,
     rel_path, repo_index, rpc_dag, scene_abi_guard, spec_registry, theme_hygiene, ui_focus_guard,
@@ -575,25 +575,6 @@ fn host_runtime_mirrors_match_rust_sources() {
     assert_no_violations(
         "Host runtime mirrors match nve_abi / nve_store",
         &host_runtimes::check_host_runtime_mirrors(idx),
-    );
-}
-
-/// Enforces [INV:close-request-single-path]: `nve-ui` components never handle `Escape` / `Esc` /
-/// `GoBack` themselves (outside the audited widget-internal key policies); overlays close through
-/// the runtime close request and their `onclose`.
-#[test]
-fn ui_components_close_only_through_the_runtime_close_request() {
-    let idx = repo_index();
-    for policy in close_request_guard::WIDGET_KEY_POLICY_FILES {
-        assert!(idx.read_text(policy).is_some(), "widget key policy file {policy} must exist");
-    }
-    assert_no_violations(
-        "Zero component-level close-key handlers in `packages/framework/ui/src` ([INV:close-request-single-path])",
-        &close_request_guard::check_close_request_single_path(idx),
-    );
-    assert_no_violations(
-        "Every app wrapper forwards `take_close_request` ([INV:close-request-single-path])",
-        &close_request_guard::check_close_request_forwarding(idx),
     );
 }
 

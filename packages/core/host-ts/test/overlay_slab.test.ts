@@ -114,24 +114,12 @@ test('pressOutcome matches the Skia shell reference', () => {
   ];
   for (const [name, ovs, x, y, hit, outcome, target] of cases) {
     const o = open(ovs).overlays;
-    assert.equal(o.pressOutcome(x, y, hit), outcome, name);
-    assert.equal(o.pressTarget, target, `${name} target`);
+    assert.deepEqual(o.pressOutcome(x, y, hit), [outcome, target], name);
   }
 });
 
-test('close-request target, topmost modal, find, and top-layer roots', () => {
-  const close: [string, Ov[], number][] = [
-    ['none open', [], 0],
-    ['light dismiss alone takes no close request', [POP], 0],
-    ['close-on-escape popover', [[P, LD | COE, 0, 0, 1, 1, 0]], P],
-    ['front close-on-escape wins', [[M, MODAL, 0, 0, 1, 1, 0], [P, COE, 0, 0, 1, 1, 0]], P],
-    ['a non-escapable modal owns and blocks', [[P, COE, 0, 0, 1, 1, 0], [M, MODAL, 0, 0, 1, 1, 0]], 0],
-    ['escapable modal', [MOD], M],
-  ];
-  for (const [name, ovs, want] of close) assert.equal(open(ovs).overlays.topmostCloseRequestTarget(), want, name);
+test('find and top-layer roots', () => {
   const o = open([POP, MOD, TOAST]).overlays;
-  assert.equal(o.topmostModal(), 1);
-  assert.equal(open([POP, TOAST]).overlays.topmostModal(), -1);
   assert.equal(o.find(T), 2);
   assert.equal(o.find(0), -1);
   assert.equal(o.topLayerRootOf(5), M, "a nested node's root is the modal");
@@ -142,9 +130,8 @@ test('the policy is a snapshot that survives the frame memory being reused', () 
   const o = open([MOD]).overlays;
   new Uint8Array(lastItems.buffer).fill(0xff);
   assert.equal(o.nodeId(0), M, 'items were copied');
-  assert.equal(o.pressOutcome(5, 5, 0), OverlayPress.blockedByModal);
-  assert.equal(o.pressOutcome(150, 150, 0), OverlayPress.inside);
-  assert.equal(o.topmostCloseRequestTarget(), M);
+  assert.deepEqual(o.pressOutcome(5, 5, 0), [OverlayPress.blockedByModal, M]);
+  assert.deepEqual(o.pressOutcome(150, 150, 0), [OverlayPress.inside, M]);
 });
 
 test('top-layer states and validation', () => {

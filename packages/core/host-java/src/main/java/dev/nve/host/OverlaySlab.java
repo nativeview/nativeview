@@ -1,15 +1,17 @@
 package dev.nve.host;
 
 import dev.nve.host.generated.NveRuntimeAbi;
+import dev.nve.host.generated.NveSceneFacts;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
  * The frame's top-layer overlays ({@code NveSceneView::overlays}, back to front) and
- * {@code top_layer_states}, validated once on attach, plus the one host-side overlay policy every
- * Java / Kotlin host shares: topmost modal, the close-request target, and the pointer-press
- * outcome (light dismiss with anchor exclusion, modal barrier) of the Skia shell reference.
+ * their {@code top_layer_states} scene fact, validated once on attach, plus the one overlay check
+ * that needs the host's hit test: the pointer-press outcome (light dismiss with anchor exclusion,
+ * modal barrier) of the Skia shell reference. The topmost modal and the close-request target are
+ * runtime scene facts ({@link SceneReader#facts()}), never derived here.
  *
  * <p>Items are copied into reused owned memory together with what the policy derives from the
  * scene (each overlay's enclosing open overlay, its anchor's viewport box), so the items and the
@@ -18,13 +20,13 @@ import java.nio.ByteOrder;
  * the live frame. Every read is allocation-free.
  */
 public final class OverlaySlab {
-    /** {@link #pressOutcome}: no open overlay reacts (the press reaches the scene). */
+    /** {@link #pressKind}: no open overlay reacts (the press reaches the scene). */
     public static final int PRESS_NONE = 0;
-    /** {@link #pressOutcome}: the press lands inside overlay {@link #pressTarget()}. */
+    /** {@link #pressKind}: the press lands inside overlay {@link #pressTarget}. */
     public static final int PRESS_INSIDE = 1;
-    /** {@link #pressOutcome}: send {@code close} to overlay {@link #pressTarget()}. */
+    /** {@link #pressKind}: send {@code close} to overlay {@link #pressTarget}. */
     public static final int PRESS_LIGHT_DISMISS = 2;
-    /** {@link #pressOutcome}: modal {@link #pressTarget()} blocks the press (no close). */
+    /** {@link #pressKind}: modal {@link #pressTarget} blocks the press (no close). */
     public static final int PRESS_BLOCKED_BY_MODAL = 3;
 
     private static final int ITEM = NveRuntimeAbi.SIZEOF_OVERLAY_ITEM;
@@ -46,7 +48,6 @@ public final class OverlaySlab {
     /** Per-slot validation stamp: rejects duplicate overlay node ids in O(n) without clearing. */
     private int[] seen = new int[0];
     private int stamp;
-    private int pressTarget;
 
     OverlaySlab(SceneReader scene) {
         this.scene = scene;
@@ -130,7 +131,7 @@ public final class OverlaySlab {
     /** Forgets the captured frame too (a rejected frame shows nothing). */
     void clear() {
         detach();
-        count = pressTarget = 0;
+        count = 0;
     }
 
     private static void invalid(int i, String why) {
@@ -290,62 +291,50 @@ public final class OverlaySlab {
         return 0;
     }
 
-    /** Index of the topmost modal overlay, or {@code -1}: everything beneath it is inert. */
-    public int topmostModal() {
-        for (int i = count - 1; i >= 0; i--) {
-            if (isModal(i)) return i;
-        }
-        return -1;
-    }
-
     /**
-     * The overlay the runtime closes on an unconsumed {@code Escape} / Back: front to back, the
-     * first modal or close-on-escape overlay owns the request and closes only if close-on-escape
-     * ({@code LaidOutScene::close_request_target}). A host that must answer "did you consume
-     * Back?" synchronously consumes iff this is non-zero, and forwards the key either way.
+     * Outcome of a primary pointer DOWN at viewport {@code (x, y)}, packed as
+     * {@code target << 32 | kind} (read with {@link #pressKind} / {@link #pressTarget}; target
+     * {@code 0} for {@link #PRESS_NONE}). {@code hitRoot} is the open top-layer root whose subtree
+     * the host's hit test landed in ({@code 0}: none or unknown, e.g. a scrim was hit). Front to
+     * back: inside an overlay (the hit is in its subtree, nested open overlays included, or its box
+     * contains the point) ends the walk; a modal closes when light-dismissable and otherwise
+     * blocks; a light-dismiss overlay closes unless the point is on its anchor; manual overlays let
+     * the press through. Stateless: concurrent or interleaved presses never see each other.
+     *
+     * <p>This is the only overlay policy hosts evaluate: which overlay is modal and which one a
+     * close request reaches are the runtime's {@code topmost_modal} / {@code close_target} scene
+     * facts ({@link SceneReader#facts()}).
      */
-    public int topmostCloseRequestTarget() {
-        for (int i = count - 1; i >= 0; i--) {
-            final int f = flags(i);
-            if ((f & (NveRuntimeAbi.OVERLAY_FLAG_MODAL | NveRuntimeAbi.OVERLAY_FLAG_CLOSE_ON_ESCAPE)) != 0) {
-                return (f & NveRuntimeAbi.OVERLAY_FLAG_CLOSE_ON_ESCAPE) != 0 ? nodeId(i) : 0;
-            }
-        }
-        return 0;
-    }
-
-    /**
-     * Outcome of a primary pointer DOWN at viewport {@code (x, y)}; {@code hitRoot} is the open
-     * top-layer root whose subtree the host's hit test landed in ({@code 0}: none or unknown, e.g.
-     * a scrim was hit). Front to back: inside an overlay (the hit is in its subtree, nested open
-     * overlays included, or its box contains the point) ends the walk; a modal closes when
-     * light-dismissable and otherwise blocks; a light-dismiss overlay closes unless the point is on
-     * its anchor; manual overlays let the press through. {@link #pressTarget()} names the overlay
-     * of a non-{@link #PRESS_NONE} outcome.
-     */
-    public int pressOutcome(float x, float y, int hitRoot) {
+    public long pressOutcome(float x, float y, int hitRoot) {
         final int hit = find(hitRoot);
         for (int i = count - 1; i >= 0; i--) {
-            pressTarget = nodeId(i);
-            if (encloses(i, hit) || contains(x(i), y(i), width(i), height(i), x, y)) return PRESS_INSIDE;
+            if (encloses(i, hit) || contains(x(i), y(i), width(i), height(i), x, y)) return press(PRESS_INSIDE, i);
             final int f = flags(i);
             final boolean dismiss = (f & NveRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS) != 0;
-            if ((f & NveRuntimeAbi.OVERLAY_FLAG_MODAL) != 0) return dismiss ? PRESS_LIGHT_DISMISS : PRESS_BLOCKED_BY_MODAL;
+            if ((f & NveRuntimeAbi.OVERLAY_FLAG_MODAL) != 0) return press(dismiss ? PRESS_LIGHT_DISMISS : PRESS_BLOCKED_BY_MODAL, i);
             if (dismiss) {
                 final int a = 4 * i;
                 if (!contains(anchorBox[a], anchorBox[a + 1], anchorBox[a + 2], anchorBox[a + 3], x, y)) {
-                    return PRESS_LIGHT_DISMISS;
+                    return press(PRESS_LIGHT_DISMISS, i);
                 }
                 break;
             }
         }
-        pressTarget = 0;
         return PRESS_NONE;
     }
 
-    /** Overlay node id of the last {@link #pressOutcome} ({@code 0} for {@link #PRESS_NONE}). */
-    public int pressTarget() {
-        return pressTarget;
+    /** {@code PRESS_*} kind of a {@link #pressOutcome} result. */
+    public static int pressKind(long press) {
+        return (int) press;
+    }
+
+    /** Overlay node id a {@link #pressOutcome} result names ({@code 0} for {@link #PRESS_NONE}). */
+    public static int pressTarget(long press) {
+        return (int) (press >>> 32);
+    }
+
+    private long press(int kind, int i) {
+        return ((long) nodeId(i) << 32) | kind;
     }
 
     /** Overlay {@code outer} is overlay {@code inner} or encloses it through nested open overlays. */

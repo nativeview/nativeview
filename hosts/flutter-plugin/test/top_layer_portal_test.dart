@@ -61,6 +61,19 @@ void main() {
     expect(pixelAt(rgba, 100, 10, 10), (255, 0, 0, 255));
   });
 
+  test('light dismiss never fires on the anchor; elsewhere it closes the popover', () {
+    final b = SceneBuilder();
+    final root = b.node(const Rect.fromLTWH(0, 0, 200, 200));
+    final anchor = b.node(const Rect.fromLTWH(10, 10, 40, 20), parent: root);
+    final pop = b.node(const Rect.fromLTWH(0, 0, 60, 40), parent: root);
+    b.attach(overlayShape, pop);
+    b.overlay(pop, const Rect.fromLTWH(10, 40, 60, 40), flags: nveOverlayFlagLightDismiss, layer: 0, anchor: anchor);
+    final t = b.tree();
+    expect(t.topLayerPress(const Offset(20, 20)).$1, OverlayPress.none, reason: 'the anchor toggles the popover itself');
+    expect(t.topLayerPress(const Offset(30, 50)).$1, OverlayPress.inside);
+    expect(t.topLayerPress(const Offset(150, 150)), (OverlayPress.lightDismiss, pop));
+  });
+
   test('top-layer hit-testing, scroll isolation, light-dismiss, alert modal, manual toast, and semantics', () {
     final b = SceneBuilder();
     final root = b.node(const Rect.fromLTWH(0, 0, 200, 200));
@@ -87,6 +100,11 @@ void main() {
     b.attach(overlayShape, toast);
     b.str(textShape, toast, TextTable.text, 'Saved');
     b.overlay(toast, const Rect.fromLTWH(150, 150, 40, 30), flags: 0, layer: 0);
+    // The runtime's facts: the modal is the inert root and owns the close request (the toast on
+    // top is MANUAL).
+    b
+      ..topmostModal = modal
+      ..closeTarget = modal;
 
     final tree = b.tree();
 
@@ -105,9 +123,6 @@ void main() {
     expect(tree.topLayerPress(const Offset(80, 75)), (OverlayPress.inside, modal));
     expect(tree.topLayerPress(const Offset(160, 160)), (OverlayPress.inside, toast));
 
-    // The close request (Escape / Back) belongs to the modal (skips the MANUAL toast on top).
-    expect(tree.s.overlays.topmostCloseRequestTarget(), modal);
-
     // Semantics omits background button behind modal, exposes modal + toast above it.
     final sem = NveCanvasSemanticsAssembler().build(tree, const Rect.fromLTWH(0, 0, 200, 200), (_, __) {});
     final labels = [for (final n in sem) n.label];
@@ -124,9 +139,6 @@ void main() {
     b1.overlay(alert, const Rect.fromLTWH(60, 60, 80, 40), flags: nveOverlayFlagModal | nveOverlayFlagBackdropScrim);
     final t1 = b1.tree();
     expect(t1.topLayerPress(const Offset(10, 10)), (OverlayPress.blockedByModal, alert));
-    // A modal without close-on-escape owns the close request and refuses it: nothing closes.
-    expect(t1.s.overlays.topmostCloseRequestTarget(), 0);
-    expect(t1.s.overlays.topmostModal(), 0);
 
     // MANUAL toast alone: non-blocking, not Escape-dismissible, background scroll still reachable.
     final b2 = SceneBuilder();
@@ -140,6 +152,22 @@ void main() {
     expect(t2.topLayerPress(const Offset(10, 10)), (OverlayPress.none, 0));
     expect(t2.isBlockedByModalBackdrop(const Offset(10, 10)), isFalse);
     expect(t2.deepestAt(const Offset(10, 10), t2.isScrollContainer), scroller2);
-    expect(t2.s.overlays.topmostCloseRequestTarget(), 0);
+  });
+
+  test('semantics hide everything beneath the topmost_modal fact, not beneath modal flags', () {
+    final b = SceneBuilder();
+    final root = b.node(const Rect.fromLTWH(0, 0, 200, 200));
+    final bg = b.node(const Rect.fromLTWH(0, 0, 50, 20), parent: root);
+    b.str(textShape, bg, TextTable.text, 'Background');
+    final dlg = b.node(const Rect.fromLTWH(0, 0, 80, 40), parent: root);
+    b.attach(overlayShape, dlg);
+    b.str(textShape, dlg, TextTable.text, 'Dialog');
+    b.overlay(dlg, const Rect.fromLTWH(60, 60, 80, 40), flags: nveOverlayFlagModal);
+    List<String?> labels() =>
+        [for (final n in NveCanvasSemanticsAssembler().build(b.tree(), const Rect.fromLTWH(0, 0, 200, 200), (_, __) {})) n.label];
+    expect(labels(), containsAll(<String>['Background', 'Dialog']), reason: 'no topmost_modal fact: nothing inert');
+    b.topmostModal = dlg;
+    expect(labels(), isNot(contains('Background')));
+    expect(labels(), contains('Dialog'));
   });
 }

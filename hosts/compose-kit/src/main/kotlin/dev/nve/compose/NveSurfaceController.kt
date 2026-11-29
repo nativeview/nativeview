@@ -2,6 +2,7 @@ package dev.nve.compose
 
 import android.os.Handler
 import android.os.Looper
+import android.view.KeyEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -10,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import dev.nve.host.AndroidKeys
 import androidx.compose.ui.platform.LocalDensity
 import dev.nve.host.BinCodecException
 import dev.nve.host.BinReader
@@ -17,6 +19,7 @@ import dev.nve.host.BinWriter
 import dev.nve.host.EventRingReader
 import dev.nve.host.FrameHost
 import dev.nve.host.NativeRuntime
+import dev.nve.host.OverlaySlab
 import dev.nve.host.RuntimeSurface
 import dev.nve.host.SceneReader
 import dev.nve.host.generated.NveAbi
@@ -398,6 +401,7 @@ class NveSurfaceController(private val host: NveRuntimeHost) : AutoCloseable {
     }
 
     fun focusChanged(nodeId: Int, focused: Boolean) {
+        if (focused) focusedNodeId = nodeId else if (focusedNodeId == nodeId) focusedNodeId = 0
         host.send { if (focused) it.focus(nodeId, now()) else it.blur(nodeId, now()) }
     }
 
@@ -411,13 +415,30 @@ class NveSurfaceController(private val host: NveRuntimeHost) : AutoCloseable {
         return host.send { it.custom(nodeId, now(), "close", null, NveAbi.EVENT_FLAG_NO_BUBBLE) }
     }
 
-    /** Dismisses the topmost modal or light-dismissible open overlay; returns `true` if handled. */
-    fun handleBackOrEscape(): Boolean {
-        val target = scene.topmostDismissibleOverlayId
-        if (target == 0) return false
-        dispatchClose(target)
-        return true
+    /**
+     * Forwards Android key [code] (`KEYCODE_BACK` / `KEYCODE_ESCAPE`) as its plain W3C key event
+     * (`GoBack` / `Escape`, [AndroidKeys]) to the focused node. The runtime closes the
+     * `close_target` overlay itself; hosts never send `close` for it.
+     */
+    fun forwardCloseKey(code: Int, down: Boolean, repeat: Boolean = false): Int {
+        val kind = if (down) NveAbi.INTERACTION_EVENT_KEY_DOWN else NveAbi.INTERACTION_EVENT_KEY_UP
+        val key = AndroidKeys.key(code, 0)
+        val flags = if (repeat) NveAbi.EVENT_FLAG_MOD_REPEAT else 0
+        val node = focusedNodeId
+        return host.send { it.key(kind, node, now(), key, AndroidKeys.code(code), flags, code) }
     }
+
+    /**
+     * Resolves a primary press at surface [xDp], [yDp] on pointer DOWN against the open overlays
+     * with the shared [OverlaySlab.pressOutcome] (the Skia shell rule, anchor exclusion included):
+     * a light dismiss sends `close` to its overlay. The modal barrier itself is the modal scrim,
+     * which swallows the gesture.
+     */
+    fun pressTopLayer(xDp: Float, yDp: Float) {
+        val press = scene.overlaySlab?.pressOutcome(xDp, yDp, 0) ?: return
+        if (OverlaySlab.pressKind(press) == OverlaySlab.PRESS_LIGHT_DISMISS) dispatchClose(OverlaySlab.pressTarget(press))
+    }
+    private var focusedNodeId = 0
 
     /** Encodes a `BinWriter` payload and sends a named `nve.custom` event to the runtime. */
     fun dispatchCustom(name: String, nodeId: Int = 0, encode: (BinWriter) -> Unit): Int {

@@ -95,24 +95,10 @@ void runOverlaySlab(Check c) {
   ];
   for (final (name, ovs, x, y, hit, outcome, target) in cases) {
     final o = _open(ovs).overlays;
-    c.eq(o.pressOutcome(x, y, hit), outcome, name);
-    c.eq(o.pressTarget, target, '$name target');
+    c.eq(o.pressOutcome(x, y, hit), (outcome, target), name);
   }
 
-  final close = <(String, List<_Ov>, int)>[
-    ('none open', [], 0),
-    ('light dismiss alone takes no close request', [_pop], 0),
-    ('close-on-escape popover', [(_p, _ld | _coe, 0, 0, 1, 1, 0)], _p),
-    ('front close-on-escape wins', [(_m, _modal, 0, 0, 1, 1, 0), (_p, _coe, 0, 0, 1, 1, 0)], _p),
-    ('a non-escapable modal owns and blocks', [(_p, _coe, 0, 0, 1, 1, 0), (_m, _modal, 0, 0, 1, 1, 0)], 0),
-    ('escapable modal', [_mod], _m),
-  ];
-  for (final (name, ovs, want) in close) {
-    c.eq(_open(ovs).overlays.topmostCloseRequestTarget(), want, name);
-  }
   final o = _open([_pop, _mod, _toast]).overlays;
-  c.eq(o.topmostModal(), 1, 'topmost modal index');
-  c.eq(_open([_pop, _toast]).overlays.topmostModal(), -1, 'no modal');
   c.eq(o.find(_t), 2, 'find');
   c.eq(o.find(0), -1, 'find null');
   c.eq(o.backdropArgb(0), 0x8C0F172A, 'RGBA8888 -> ARGB');
@@ -124,8 +110,7 @@ void runOverlaySlab(Check c) {
   final snap = _open([_mod], items: frame).overlays;
   frame.fillRange(0, frame.length, 0xFFFFFFFF);
   c.eq(snap.nodeId(0), _m, 'items were copied');
-  c.eq(snap.pressOutcome(5, 5, 0), OverlayPress.blockedByModal, 'press survives the frame');
-  c.eq(snap.topmostCloseRequestTarget(), _m, 'close target survives the frame');
+  c.eq(snap.pressOutcome(5, 5, 0), (OverlayPress.blockedByModal, _m), 'press survives the frame');
 
   final hidden = _open([(_m, _modal, 0, 0, 1, 1, 0)],
       states: Uint8List(9)..[_m] = nveTopLayerStateHoisted..[_p] = nveTopLayerStateHidden).overlays;

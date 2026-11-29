@@ -1,6 +1,6 @@
 // Close requests on the live runtime + kitchen sink ([INV:close-request-single-path]): `Escape` and
 // system Back are forwarded as a root `KeyDown`; the runtime closes the overlay that owns the
-// request; the host consumes the key iff `topmostCloseRequestTarget() != 0` and never sends `close`.
+// request; the host consumes the key iff the `close_target` scene fact is non-zero and never sends `close`.
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';

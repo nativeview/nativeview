@@ -2,6 +2,7 @@ package dev.nve.host;
 
 import static dev.nve.host.generated.NveJniFrame.*;
 
+import dev.nve.host.generated.NveSceneFacts;
 import dev.nve.host.generated.NveTables;
 import java.nio.ByteBuffer;
 
@@ -114,6 +115,10 @@ final class RuntimeSceneTest {
         c.eq(hidden.overlays().topLayerState(child(b)), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_HIDDEN,
                 "hidden overlay root");
         c.eq(s.facts().closeTarget(), 0, "no close target by default");
+        c.that(NveSceneFacts.isCloseRequestKey(NveSceneFacts.CLOSE_KEY_ESCAPE)
+                && NveSceneFacts.isCloseRequestKey("GoBack"), "generated close keys: Escape, GoBack");
+        c.that(!NveSceneFacts.isCloseRequestKey("Esc") && !NveSceneFacts.isCloseRequestKey("escape")
+                && !NveSceneFacts.isCloseRequestKey("") && !NveSceneFacts.isCloseRequestKey(null), "no legacy Esc, exact");
         final PackedSceneBuilder owned = builder().overlay(2, 40f, 50f, 200f, 120f, flags, 2, 0xC8030201, 1)
                 .closeTarget(2).topmostModal(2);
         final SceneReader os = owned.attach(new SceneReader());
@@ -466,7 +471,7 @@ final class RuntimeSceneTest {
                 final OverlaySlab o = s.overlays();
                 sink[0] += o.topLayerState(child(b)) + o.topLayerRootOf(child(b));
                 s.detach();
-                sink[0] += o.pressOutcome(50f, 50f, 0) + o.pressTarget() + o.topmostCloseRequestTarget() + o.topmostModal();
+                sink[0] += (int) o.pressOutcome(50f, 50f, 0) + s.facts().closeTarget() + s.facts().topmostModal();
             }
         });
         c.eq(bytes, 0, "steady-state packed attach + O(1) reads + overlay policy + detach allocate nothing");

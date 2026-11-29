@@ -2,14 +2,13 @@ package dev.nve.compose
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import dev.nve.android.NveBitmapCache
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -54,7 +53,11 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -132,9 +135,16 @@ fun NveSurface(
     NveWindowInsetsObserver(controller, surfaceBottomInWindowPx)
     val scene = controller.scene
     val root = scene.rootBox
-    val hasModal = scene.hasModalOverlay
-    BackHandler(enabled = scene.topmostDismissibleOverlayId != 0) {
-        controller.handleBackOrEscape()
+    val hasModal = scene.topmostModal != 0
+    // Back is consumed iff the runtime's `close_target` fact is set; it reaches the runtime as a
+    // plain `GoBack` key, which closes that overlay (hosts never send `close` for it).
+    BackHandler(enabled = scene.closeTarget != 0) {
+        controller.forwardCloseKey(KeyEvent.KEYCODE_BACK, down = true)
+        controller.forwardCloseKey(KeyEvent.KEYCODE_BACK, down = false)
+    }
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(scene.topmostModal) {
+        if (scene.topmostModal != 0) focusManager.clearFocus(force = true)
     }
     Box(
         modifier
@@ -147,50 +157,67 @@ fun NveSurface(
             .onGloballyPositioned { coords ->
                 surfaceBottomInWindowPx.intValue = (coords.positionInWindow().y + coords.size.height).roundToInt()
             }
-            .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Escape || ev.key == Key.Back)) {
-                    controller.handleBackOrEscape()
-                } else {
-                    false
+            // Light dismiss on pointer DOWN, observed before any child (and the modal scrim) sees it.
+            .pointerInput(controller) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                        if (ev.type != PointerEventType.Press) continue
+                        val p = ev.changes.firstOrNull { it.changedToDown() } ?: continue
+                        controller.pressTopLayer(p.position.x / densityValue, p.position.y / densityValue)
+                    }
                 }
+            }
+            // `Escape` reaches the runtime as a plain key; it is consumed iff it closes an overlay.
+            .onPreviewKeyEvent { ev ->
+                if (ev.key != Key.Escape || (ev.type != KeyEventType.KeyDown && ev.type != KeyEventType.KeyUp)) {
+                    return@onPreviewKeyEvent false
+                }
+                val down = ev.type == KeyEventType.KeyDown
+                val consume = scene.closeTarget != 0
+                controller.forwardCloseKey(KeyEvent.KEYCODE_ESCAPE, down, repeat = down && ev.nativeKeyEvent.repeatCount > 0)
+                consume
             }
             .nveLayer(root)
             .nveBox(root),
     ) {
-        val contentMod = if (hasModal) {
-            Modifier.fillMaxSize().focusProperties { canFocus = false }.clearAndSetSemantics {}
-        } else {
-            Modifier.fillMaxSize()
-        }
-        Box(contentMod) {
+        // Everything beneath the topmost modal is inert: no focus entry, no semantics; its scrim
+        // takes every press. The modal itself traps focus.
+        val inert = Modifier.fillMaxSize()
+            .focusProperties { onEnter = { cancelFocusChange() } }
+            .focusGroup()
+            .clearAndSetSemantics {}
+        Box(if (hasModal) inert else Modifier.fillMaxSize()) {
             for (id in scene.rootChildren) NveNodeContent(scene, id, controller, root.visible)
         }
         if (scene.overlays.isNotEmpty()) {
+            val modalIndex = scene.overlays.indexOfFirst { it.id == scene.topmostModal }
             Box(Modifier.fillMaxSize()) {
-                for (ov in scene.overlays) {
-                    if (ov.hasBackdropScrim || ov.isModal || ov.lightDismiss) {
-                        val scrimColor = if (ov.hasBackdropScrim) Color(0x8C0F172A) else Color.Transparent
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .background(scrimColor)
-                                .pointerInput(ov.id, ov.lightDismiss) {
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false)
-                                        down.consume()
-                                        val up = waitForUpOrCancellation()
-                                        if (up != null) {
-                                            up.consume()
-                                            if (ov.lightDismiss) controller.dispatchClose(ov.id)
-                                        }
-                                    }
-                                },
-                        )
+                scene.overlays.forEachIndexed { i, ov ->
+                    if (ov.hasBackdropScrim || ov.isModal) {
+                        val scrimColor = if (ov.hasBackdropScrim) Color(Rgba.toArgb(ov.backdropColor)) else Color.Transparent
+                        Box(Modifier.fillMaxSize().background(scrimColor).then(if (ov.isModal) BlockPointer else Modifier))
                     }
-                    NveNodeContent(scene, ov.id, controller, root.visible, overlayBounds = ov)
+                    val layer = when {
+                        i < modalIndex -> inert
+                        i == modalIndex -> Modifier.fillMaxSize()
+                            .focusProperties { onExit = { cancelFocusChange() } }
+                            .focusGroup()
+                        else -> Modifier.fillMaxSize()
+                    }
+                    Box(layer) {
+                        NveNodeContent(scene, ov.id, controller, root.visible, overlayBounds = ov)
+                    }
                 }
             }
         }
+    }
+}
+
+/** A modal scrim: swallows every pointer event so nothing beneath it scrolls or presses. */
+private val BlockPointer = Modifier.pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent().changes.forEach { it.consume() }
     }
 }
 

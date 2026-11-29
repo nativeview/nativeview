@@ -46,6 +46,7 @@ public final class NveMainActivity extends Activity {
     private FrameLayout root;
     private RuntimeSurface surface;
     private NveSceneRenderer renderer;
+    private NveBackCloseRequest back;
     private NveWindowInsetsBridge insetsBridge;
     private ActivityLinking linking;
     private float density = 1f;
@@ -78,7 +79,11 @@ public final class NveMainActivity extends Activity {
 
         surface = new RuntimeSurface(linking.surfaceId(), metrics.widthPixels / density, metrics.heightPixels / density, density, main::post);
         renderer = new NveSceneRenderer(this, root, density);
-        surface.setFrameConsumer(renderer);
+        back = new NveBackCloseRequest(this, (down, code, flags) -> sendKey(down, code, 0, flags));
+        surface.setFrameConsumer((scene, s) -> {
+            renderer.onFrame(scene, s);
+            back.update(renderer.closeTarget());
+        });
         surface.setTextMeasurer(new NveTextMeasurer());
         insetsBridge = new NveWindowInsetsBridge(root, density, (serviceId, eventId, payload) -> {
             if (surface != null) surface.pushHostEvent(serviceId, eventId, payload);
@@ -132,31 +137,28 @@ public final class NveMainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (surface != null && event != null) {
-            final int code = event.getKeyCode();
-            if (event.getAction() == KeyEvent.ACTION_DOWN
-                    && (code == KeyEvent.KEYCODE_ESCAPE || code == KeyEvent.KEYCODE_BACK)
-                    && renderer != null && renderer.handleBackOrEscape(surface)) {
-                return true;
-            }
-            if (event.getAction() == KeyEvent.ACTION_DOWN || event.getAction() == KeyEvent.ACTION_UP) {
-                final int kind = event.getAction() == KeyEvent.ACTION_DOWN
-                        ? NveAbi.INTERACTION_EVENT_KEY_DOWN : NveAbi.INTERACTION_EVENT_KEY_UP;
-                final String key = AndroidKeys.key(code, event.getUnicodeChar());
-                final String physical = AndroidKeys.code(code);
-                final int node = renderer.nodeIdOf(getCurrentFocus());  // the focused node, never a hit test
-                final int flags = modifiers(event);
-                surface.send(r -> r.key(kind, node, NveSceneRenderer.now(), key, physical, flags, code));
-            }
+        if (surface == null || renderer == null || event == null) return super.dispatchKeyEvent(event);
+        final int code = event.getKeyCode();
+        // Back (below API 33; above it the `OnBackInvokedCallback`) and Escape reach the runtime as
+        // plain `GoBack` / `Escape` keys; it closes the `close_target` overlay itself.
+        if (NveBackCloseRequest.isCloseKey(code)) {
+            return back.onCloseKey(event, renderer.closeTarget(), modifiers(event)) || super.dispatchKeyEvent(event);
+        }
+        final int action = event.getAction();
+        if (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) {
+            sendKey(action == KeyEvent.ACTION_DOWN, code, event.getUnicodeChar(), modifiers(event));
         }
         return super.dispatchKeyEvent(event);
     }
 
-    @SuppressWarnings("deprecation")
-    @Override
-    public void onBackPressed() {
-        if (renderer != null && surface != null && renderer.handleBackOrEscape(surface)) return;
-        super.onBackPressed();
+    /** One plain W3C key event of Android key {@code code} to the focused node (never a hit test). */
+    private void sendKey(boolean down, int code, int unicodeChar, int flags) {
+        if (surface == null || renderer == null) return;
+        final int kind = down ? NveAbi.INTERACTION_EVENT_KEY_DOWN : NveAbi.INTERACTION_EVENT_KEY_UP;
+        final String key = AndroidKeys.key(code, unicodeChar);
+        final String physical = AndroidKeys.code(code);
+        final int node = renderer.nodeIdOf(getCurrentFocus());
+        surface.send(r -> r.key(kind, node, NveSceneRenderer.now(), key, physical, flags, code));
     }
 
     /** `NVE_EVENT_FLAG_MOD_*`: meta, ctrl, alt, shift, repeat. */
@@ -263,6 +265,7 @@ public final class NveMainActivity extends Activity {
             insetsBridge = null;
         }
         if (renderer != null) renderer.clear();
+        if (back != null) back.close();
         if (surface != null) {
             surface.close();
             surface = null;

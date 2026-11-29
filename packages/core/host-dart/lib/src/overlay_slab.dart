@@ -1,12 +1,12 @@
 /// The frame's top-layer overlays (`NveSceneView::overlays`, back to front) and
-/// `top_layer_states`, validated once, plus the one host-side overlay policy every Dart / Flutter
-/// host shares: topmost modal, the close-request target, and the pointer-press outcome (light
-/// dismiss with anchor exclusion, modal barrier) of the Skia shell reference. Every read is
-/// allocation-free: items are read by index, never decoded into objects.
+/// their `top_layer_states` scene fact, validated once, plus the one overlay check that needs the
+/// host's hit test: the pointer-press outcome (light dismiss with anchor exclusion, modal barrier)
+/// of the Skia shell reference. The topmost modal and the close-request target are runtime scene
+/// facts ([SceneReader.facts]), never derived here. Items are read by index, never decoded into
+/// objects.
 ///
-/// The items and the derived press policy (each overlay's enclosing open overlay, its anchor's
-/// viewport box) are copied at construction, so [OverlaySlab.pressOutcome],
-/// [OverlaySlab.topmostModal], and [OverlaySlab.topmostCloseRequestTarget] stay valid after the
+/// The items and the derived press inputs (each overlay's enclosing open overlay, its anchor's
+/// viewport box) are copied at construction, so [OverlaySlab.pressOutcome] stays valid after the
 /// zero-copy frame is released (`RuntimeSession.withScene`). [OverlaySlab.topLayerState],
 /// [OverlaySlab.topLayerRootOf], and [OverlaySlab.resolveVisualOffset] read the frame and are valid
 /// only while it is.
@@ -39,13 +39,13 @@ enum OverlayPress {
   /// No open overlay reacts; the press reaches the scene.
   none,
 
-  /// The press lands inside overlay [OverlaySlab.pressTarget].
+  /// The press lands inside the overlay [OverlaySlab.pressOutcome] names.
   inside,
 
-  /// Send `close` to overlay [OverlaySlab.pressTarget].
+  /// Send `close` to the overlay [OverlaySlab.pressOutcome] names.
   lightDismiss,
 
-  /// Modal [OverlaySlab.pressTarget] blocks the press (no close).
+  /// The modal [OverlaySlab.pressOutcome] names blocks the press (no close).
   blockedByModal,
 }
 
@@ -92,7 +92,6 @@ final class OverlaySlab {
   final Uint32List _items;
   late final Float32List _itemsF = Float32List.sublistView(_items);
   final Uint8List _states;
-  int _pressTarget = 0;
 
   static Never _invalid(int i, String why) => throw SceneException(SceneErrorKind.invalidOverlay, 'overlay $i $why');
 
@@ -176,58 +175,34 @@ final class OverlaySlab {
     return 0;
   }
 
-  /// Index of the topmost modal overlay, or `-1`: everything beneath it is inert.
-  int topmostModal() {
-    for (var i = count - 1; i >= 0; i--) {
-      if (isModal(i)) return i;
-    }
-    return -1;
-  }
-
-  /// The overlay the runtime closes on an unconsumed `Escape` / Back: front to back, the first
-  /// modal or close-on-escape overlay owns the request and closes only if close-on-escape
-  /// (`LaidOutScene::close_request_target`). A host that must answer "did you consume Back?"
-  /// synchronously (Flutter `PopScope.canPop`) consumes iff this is non-zero, and forwards the key
-  /// either way.
-  int topmostCloseRequestTarget() {
-    for (var i = count - 1; i >= 0; i--) {
-      final f = flags(i);
-      if (f & (nveOverlayFlagModal | nveOverlayFlagCloseOnEscape) != 0) {
-        return f & nveOverlayFlagCloseOnEscape != 0 ? nodeId(i) : 0;
-      }
-    }
-    return 0;
-  }
-
-  /// Outcome of a primary pointer DOWN at viewport `(x, y)`; [hitRoot] is the open top-layer root
-  /// whose subtree the host's hit test landed in (`0`: none or unknown, e.g. a scrim was hit; see
-  /// [topLayerRootOf]). Front to back: inside an overlay (the hit is in its subtree, nested open
-  /// overlays included, or its box contains the point) ends the walk; a modal closes when
-  /// light-dismissable and otherwise blocks; a light-dismiss overlay closes unless the point is on
-  /// its anchor's viewport box; manual overlays let the press through. [pressTarget] names the
-  /// overlay of a non-[OverlayPress.none] outcome.
-  OverlayPress pressOutcome(double x, double y, int hitRoot) {
+  /// Outcome of a primary pointer DOWN at viewport `(x, y)` and the overlay it names (`0` for
+  /// [OverlayPress.none]); [hitRoot] is the open top-layer root whose subtree the host's hit test
+  /// landed in (`0`: none or unknown, e.g. a scrim was hit; see [topLayerRootOf]). Front to back:
+  /// inside an overlay (the hit is in its subtree, nested open overlays included, or its box
+  /// contains the point) ends the walk; a modal closes when light-dismissable and otherwise
+  /// blocks; a light-dismiss overlay closes unless the point is on its anchor's viewport box;
+  /// manual overlays let the press through. Stateless.
+  (OverlayPress, int) pressOutcome(double x, double y, int hitRoot) {
     final hit = find(hitRoot);
     for (var i = count - 1; i >= 0; i--) {
-      _pressTarget = nodeId(i);
-      if (_encloses(i, hit) || _contains(this.x(i), this.y(i), width(i), height(i), x, y)) return OverlayPress.inside;
+      if (_encloses(i, hit) || _contains(this.x(i), this.y(i), width(i), height(i), x, y)) {
+        return (OverlayPress.inside, nodeId(i));
+      }
       final f = flags(i);
       final dismiss = f & nveOverlayFlagLightDismiss != 0;
-      if (f & nveOverlayFlagModal != 0) return dismiss ? OverlayPress.lightDismiss : OverlayPress.blockedByModal;
+      if (f & nveOverlayFlagModal != 0) {
+        return (dismiss ? OverlayPress.lightDismiss : OverlayPress.blockedByModal, nodeId(i));
+      }
       if (dismiss) {
         final a = 4 * i;
         if (!_contains(_anchorBox[a], _anchorBox[a + 1], _anchorBox[a + 2], _anchorBox[a + 3], x, y)) {
-          return OverlayPress.lightDismiss;
+          return (OverlayPress.lightDismiss, nodeId(i));
         }
         break;
       }
     }
-    _pressTarget = 0;
-    return OverlayPress.none;
+    return (OverlayPress.none, 0);
   }
-
-  /// Overlay node id of the last [pressOutcome] (`0` for [OverlayPress.none]).
-  int get pressTarget => _pressTarget;
 
   /// Index of the open overlay enclosing overlay `i`, or `-1`; and each overlay's anchor viewport
   /// box `(x, y, w, h)` (`w < 0`: unanchored). Derived once at construction.

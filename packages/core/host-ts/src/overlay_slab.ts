@@ -1,12 +1,13 @@
 /**
- * The frame's top-layer overlays (`NveSceneView::overlays`, back to front) and `top_layer_states`,
- * validated once, plus the one host-side overlay policy every TS host shares: topmost modal, the
- * close-request target, and the pointer-press outcome (light dismiss with anchor exclusion, modal
- * barrier) of the Skia shell reference. Items are read by index, never decoded into objects.
+ * The frame's top-layer overlays (`NveSceneView::overlays`, back to front) and their
+ * `top_layer_states` scene fact, validated once, plus the one overlay check that needs the host's
+ * hit test: the pointer-press outcome (light dismiss with anchor exclusion, modal barrier) of the
+ * Skia shell reference. The topmost modal and the close-request target are runtime scene facts
+ * (`SceneReader.facts`), never derived here. Items are read by index, never decoded into objects.
  *
- * The items and the derived press policy (each overlay's enclosing open overlay, its anchor's
- * viewport box) are a snapshot: `pressOutcome`, `topmostModal`, and `topmostCloseRequestTarget`
- * stay valid after the frame's linear memory is reused. `topLayerState` / `topLayerRootOf` read the
+ * The items and the derived press inputs (each overlay's enclosing open overlay, its anchor's
+ * viewport box) are a snapshot: `pressOutcome` stays valid after the frame's linear memory is
+ * reused. `topLayerState` / `topLayerRootOf` read the
  * frame and are valid only while it is.
  */
 import {
@@ -31,14 +32,16 @@ const OVL = NVE_OVERLAY_ITEM_LAYOUT;
 export const OverlayPress = {
   /** No open overlay reacts; the press reaches the scene. */
   none: 0,
-  /** The press lands inside overlay `pressTarget`. */
+  /** The press lands inside the overlay `pressOutcome` names. */
   inside: 1,
-  /** Send `close` to overlay `pressTarget`. */
+  /** Send `close` to the overlay `pressOutcome` names. */
   lightDismiss: 2,
-  /** Modal `pressTarget` blocks the press (no close). */
+  /** The modal `pressOutcome` names blocks the press (no close). */
   blockedByModal: 3,
 } as const;
 export type OverlayPress = (typeof OverlayPress)[keyof typeof OverlayPress];
+
+const NO_PRESS: readonly [OverlayPress, number] = [OverlayPress.none, 0];
 
 /** Per-slot validation stamps shared by every slab: rejects duplicate ids in O(n) without clearing. */
 let seen = new Uint32Array(0);
@@ -51,7 +54,6 @@ export class OverlaySlab {
   private readonly parentOverlay: Int32Array;
   private readonly anchorBox: Float32Array;
   private readonly scene: SceneReader;
-  private target = 0;
 
   /**
    * Validates `items` against `scene`'s rows and its `top_layer_states` scene fact (`states`,
@@ -205,59 +207,34 @@ export class OverlaySlab {
     return 0;
   }
 
-  /** Index of the topmost modal overlay, or `-1`: everything beneath it is inert. */
-  topmostModal(): number {
-    for (let i = this.count - 1; i >= 0; i--) if (this.isModal(i)) return i;
-    return -1;
-  }
-
   /**
-   * The overlay the runtime closes on an unconsumed `Escape` / Back: front to back, the first modal
-   * or close-on-escape overlay owns the request and closes only if close-on-escape
-   * (`LaidOutScene::close_request_target`). A host that must answer "did you consume Back?"
-   * synchronously consumes iff this is non-zero, and forwards the key either way.
+   * Outcome of a primary pointer DOWN at viewport `(x, y)` and the overlay it names (`0` for
+   * `none`); `hitRoot` is the open top-layer root whose subtree the host's hit test landed in (`0`:
+   * none or unknown; see {@link topLayerRootOf}). Front to back: inside an overlay (the hit is in its
+   * subtree, nested open overlays included, or its box contains the point) ends the walk; a modal
+   * closes when light-dismissable and otherwise blocks; a light-dismiss overlay closes unless the
+   * point is on its anchor's viewport box; manual overlays let the press through. Stateless; reads
+   * only this snapshot, so it stays valid after the frame is released.
    */
-  topmostCloseRequestTarget(): number {
-    for (let i = this.count - 1; i >= 0; i--) {
-      const f = this.flags(i);
-      if ((f & (NVE_OVERLAY_FLAG_MODAL | NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE)) !== 0) {
-        return (f & NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE) !== 0 ? this.nodeId(i) : 0;
-      }
-    }
-    return 0;
-  }
-
-  /**
-   * Outcome of a primary pointer DOWN at viewport `(x, y)`; `hitRoot` is the open top-layer root
-   * whose subtree the host's hit test landed in (`0`: none or unknown; see {@link topLayerRootOf}).
-   * Front to back: inside an overlay (the hit is in its subtree, nested open overlays included, or
-   * its box contains the point) ends the walk; a modal closes when light-dismissable and otherwise
-   * blocks; a light-dismiss overlay closes unless the point is on its anchor's viewport box; manual
-   * overlays let the press through. `pressTarget` names the overlay of a non-`none` outcome. Reads
-   * only this snapshot: valid after the frame is released, allocation-free.
-   */
-  pressOutcome(x: number, y: number, hitRoot: number): OverlayPress {
+  pressOutcome(x: number, y: number, hitRoot: number): readonly [OverlayPress, number] {
     const hit = this.find(hitRoot);
     for (let i = this.count - 1; i >= 0; i--) {
-      this.target = this.nodeId(i);
-      if (this.encloses(i, hit) || contains(this.x(i), this.y(i), this.width(i), this.height(i), x, y)) return OverlayPress.inside;
+      if (this.encloses(i, hit) || contains(this.x(i), this.y(i), this.width(i), this.height(i), x, y)) {
+        return [OverlayPress.inside, this.nodeId(i)];
+      }
       const f = this.flags(i);
       const dismiss = (f & NVE_OVERLAY_FLAG_LIGHT_DISMISS) !== 0;
-      if ((f & NVE_OVERLAY_FLAG_MODAL) !== 0) return dismiss ? OverlayPress.lightDismiss : OverlayPress.blockedByModal;
+      if ((f & NVE_OVERLAY_FLAG_MODAL) !== 0) {
+        return [dismiss ? OverlayPress.lightDismiss : OverlayPress.blockedByModal, this.nodeId(i)];
+      }
       if (dismiss) {
         const a = 4 * i;
         const box = this.anchorBox;
-        if (!contains(box[a]!, box[a + 1]!, box[a + 2]!, box[a + 3]!, x, y)) return OverlayPress.lightDismiss;
+        if (!contains(box[a]!, box[a + 1]!, box[a + 2]!, box[a + 3]!, x, y)) return [OverlayPress.lightDismiss, this.nodeId(i)];
         break;
       }
     }
-    this.target = 0;
-    return OverlayPress.none;
-  }
-
-  /** Overlay node id of the last `pressOutcome` (`0` for `none`). */
-  get pressTarget(): number {
-    return this.target;
+    return NO_PRESS;
   }
 
   /** Overlay `outer` is overlay `inner` or encloses it through nested open overlays. */

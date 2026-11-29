@@ -12,7 +12,7 @@ import static dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_HOISTED;
 import static dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_NONE;
 
 /**
- * {@link OverlaySlab}: validation, close-request target, topmost modal, and the table-driven
+ * {@link OverlaySlab}: validation, the snapshot that survives detach, and the table-driven
  * press outcomes of the Skia shell reference (the same cases as the Dart and TS suites).
  */
 final class OverlaySlabTest {
@@ -102,29 +102,16 @@ final class OverlaySlabTest {
             final SceneReader s = open((Ov[]) k[1]);
             final int hit = (int) k[4];
             final OverlaySlab o = s.overlays();
-            c.eq(o.pressOutcome((float) k[2], (float) k[3], hit == 0 ? 0 : ids.nodeId(hit)), (int) k[5], name);
+            final long press = o.pressOutcome((float) k[2], (float) k[3], hit == 0 ? 0 : ids.nodeId(hit));
+            c.eq(OverlaySlab.pressKind(press), (int) k[5], name);
             final int target = (int) k[6];
-            c.eq(o.pressTarget(), target == 0 ? 0 : ids.nodeId(target), name + " target");
+            c.eq(OverlaySlab.pressTarget(press), target == 0 ? 0 : ids.nodeId(target), name + " target");
         }
     }
 
     static void policy(Check c) {
         final PackedSceneBuilder ids = scene();
-        final Object[][] close = {
-            {"none open", new Ov[] {}, 0},
-            {"light dismiss alone takes no close request", new Ov[] {POP}, 0},
-            {"close-on-escape popover", new Ov[] {new Ov(P, LD | COE, 0, 0, 1, 1, 0)}, P},
-            {"front close-on-escape wins", new Ov[] {new Ov(M, MODAL, 0, 0, 1, 1, 0), new Ov(P, COE, 0, 0, 1, 1, 0)}, P},
-            {"a non-escapable modal owns and blocks", new Ov[] {new Ov(P, COE, 0, 0, 1, 1, 0), new Ov(M, MODAL, 0, 0, 1, 1, 0)}, 0},
-            {"escapable modal", new Ov[] {MOD}, M},
-        };
-        for (Object[] k : close) {
-            final int want = (int) k[2];
-            c.eq(open((Ov[]) k[1]).overlays().topmostCloseRequestTarget(), want == 0 ? 0 : ids.nodeId(want), (String) k[0]);
-        }
         final OverlaySlab o = open(POP, MOD, TOAST).overlays();
-        c.eq(o.topmostModal(), 1, "topmost modal index");
-        c.eq(open(POP, TOAST).overlays().topmostModal(), -1, "no modal");
         c.eq(o.find(ids.nodeId(T)), 2, "find");
         c.eq(o.find(0), -1, "find null");
         c.eq(o.backdropArgb(0), 0x8C0F172A, "RGBA8888 -> ARGB");
@@ -135,8 +122,9 @@ final class OverlaySlabTest {
         final SceneReader s = open(MOD);
         s.detach();
         c.eq(s.overlays().count(), 1, "items survive detach");
-        c.eq(s.overlays().topmostCloseRequestTarget(), ids.nodeId(M), "policy survives detach");
-        c.eq(s.overlays().pressOutcome(5f, 5f, 0), PRESS_BLOCKED_BY_MODAL, "press survives detach");
+        final long press = s.overlays().pressOutcome(5f, 5f, 0);
+        c.eq(OverlaySlab.pressKind(press), PRESS_BLOCKED_BY_MODAL, "press survives detach");
+        c.eq(OverlaySlab.pressTarget(press), ids.nodeId(M), "press target survives detach");
         c.eq(s.overlays().topLayerState(ids.nodeId(M)), TOP_LAYER_STATE_NONE, "states need the live frame");
     }
 

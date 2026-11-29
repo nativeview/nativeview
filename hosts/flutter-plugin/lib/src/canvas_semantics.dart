@@ -22,9 +22,10 @@ final class NveCanvasSemanticsAssembler {
     final collector = _Collector(tree, _nodes, live, out, onTap);
     final w = tree.walk(_walk);
     final s = tree.s;
-    // Everything beneath the topmost modal is inert: hidden from accessibility (never disabled).
+    // Everything beneath the runtime's `topmost_modal` fact is inert: hidden from accessibility
+    // (never disabled).
     final ov = s.overlays;
-    final modal = ov.topmostModal();
+    final modal = ov.find(s.facts.topmostModal);
     final root = tree.root;
     if (root >= 0 && modal < 0) {
       collector.visit(w, root, Offset.zero, surface);

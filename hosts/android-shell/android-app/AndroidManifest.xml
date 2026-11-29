@@ -28,6 +28,7 @@
         android:label="NVE Android"
         android:extractNativeLibs="true"
         android:hardwareAccelerated="true"
+        android:enableOnBackInvokedCallback="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
         <activity

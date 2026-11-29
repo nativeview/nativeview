@@ -87,8 +87,21 @@ class TestScene(capacity: Int = 16, var frameId: Long = 1L, var epoch: Int = 0) 
         h: Float,
         flags: Int = 0,
         layer: Int = 1,
+        anchor: Int = 0,
     ): TestScene {
-        builder.overlay(index, x, y, w, h, flags, layer)
+        builder.overlay(index, x, y, w, h, flags, layer, PackedSceneBuilder.DEFAULT_BACKDROP_COLOR, anchor)
+        return this
+    }
+
+    /** Marks [index] a closed (HIDDEN) overlay root in the `top_layer_states` fact. */
+    fun hiddenOverlay(index: Int): TestScene {
+        builder.hiddenOverlay(index)
+        return this
+    }
+
+    /** The `close_target` / `topmost_modal` scene facts (node indices, `0`: none). */
+    fun facts(closeTarget: Int, topmostModal: Int): TestScene {
+        builder.closeTarget(closeTarget).topmostModal(topmostModal)
         return this
     }
 

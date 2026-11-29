@@ -46,7 +46,7 @@ class _NveCanvasViewState extends State<NveCanvasView> {
   KeyEventResult _onKey(FocusNode node, KeyEvent event) =>
       event is KeyDownEvent &&
               event.logicalKey == LogicalKeyboardKey.escape &&
-              widget.controller.forwardCloseRequestKey('Escape', code: 'Escape')
+              widget.controller.forwardCloseRequestKey(closeKeyEscape, code: 'Escape')
           ? KeyEventResult.handled
           : KeyEventResult.ignored;
 
@@ -59,7 +59,7 @@ class _NveCanvasViewState extends State<NveCanvasView> {
         canPop: target == 0,
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) {
-            c.forwardCloseRequestKey('GoBack', code: 'BrowserBack');
+            c.forwardCloseRequestKey(closeKeyGoBack, code: 'BrowserBack');
           }
         },
         child: child!,

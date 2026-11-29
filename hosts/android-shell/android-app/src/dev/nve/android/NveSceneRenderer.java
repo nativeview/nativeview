@@ -28,11 +28,9 @@ import dev.nve.host.generated.NveTables;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * Reconciles each runtime frame ({@link SceneReader}) into native Android Views: one View
@@ -57,7 +55,6 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     private float density;
     private boolean densityDirty;
     private final NveOverlayLayer overlayLayer;
-    private final Set<Integer> activeOverlays = new HashSet<>();
     private final NveViewStyle.ViewState rootStyle = new NveViewStyle.ViewState();
     private final Map<Integer, NveViewNode> nodes = new HashMap<>();
     private final Map<View, NveViewNode> byView = new IdentityHashMap<>();
@@ -99,8 +96,8 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
 
     FrameLayout contentRoot() { return overlayLayer.contentRoot(); }
     FrameLayout overlayRoot() { return overlayLayer.overlayRoot(); }
-    boolean hasOpenModalOverlay() { return overlayLayer.hasOpenModalOverlay(); }
-    boolean handleBackOrEscape(FrameHost surface) { return overlayLayer.handleBackOrEscape(surface); }
+    /** The last frame's {@code close_target} scene fact: Back is consumed iff it is non-zero. */
+    int closeTarget() { return overlayLayer.closeTarget(); }
 
     @Override
     public void onFrame(SceneReader s, RuntimeSurface surface) {
@@ -141,51 +138,26 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         final List<Integer> dead = new ArrayList<>();
         for (NveViewNode n : nodes.values()) {
             final int idx = s.resolve(n.id);
-            if (idx < 0 || s.isInline(idx) || SceneSemantics.isInClosedOverlay(s, tables, idx)) dead.add(n.id);
+            if (idx < 0 || s.isInline(idx)) dead.add(n.id);
         }
         for (int id : dead) drop(id);
-        activeOverlays.clear();
-        for (int k = 0; k < s.overlayCount(); k++) activeOverlays.add(s.overlayNodeId(k));
+        for (int i = 1; i < s.nodeCapacity(); i++) upsert(s, surface, i, true);
         for (int i = 1; i < s.nodeCapacity(); i++) {
-            if (!SceneSemantics.isInClosedOverlay(s, tables, i)) upsert(s, surface, i, true);
+            if (s.isLive(i) && !s.isInline(i)) reconcileChildren(s, i);
         }
         for (int i = 1; i < s.nodeCapacity(); i++) {
-            if (s.isLive(i) && !s.isInline(i) && !SceneSemantics.isInClosedOverlay(s, tables, i)) reconcileChildren(s, i);
-        }
-        for (int i = 1; i < s.nodeCapacity(); i++) {
-            if (s.isLive(i) && !s.isInline(i) && !SceneSemantics.isInClosedOverlay(s, tables, i)) place(s, i, forcePlace);
+            if (s.isLive(i) && !s.isInline(i)) place(s, i, forcePlace);
         }
         sizeScrollContents(s);
     }
 
     /** Only what changed since the previous frame. */
     private void applyDelta(SceneReader s, FrameHost surface) {
-        for (int k = 0; k < s.removedCount(); k++) {
-            final int id = s.removedId(k);
-            activeOverlays.remove(id);
-            drop(id);
-        }
-        // Teardown subtrees of overlays that closed this frame, and realize newly opened ones.
-        final Set<Integer> nextOverlays = new HashSet<>(s.overlayCount());
-        for (int k = 0; k < s.overlayCount(); k++) nextOverlays.add(s.overlayNodeId(k));
-        for (int prevId : activeOverlays) {
-            if (!nextOverlays.contains(prevId)) dropSubtree(s, prevId);
-        }
+        for (int k = 0; k < s.removedCount(); k++) drop(s.removedId(k));
         relinkCount = 0;
-        final List<Integer> openedNodes = new ArrayList<>();
-        for (int k = 0; k < s.overlayCount(); k++) {
-            final int ovId = s.overlayNodeId(k);
-            if (!activeOverlays.contains(ovId)) {
-                final int idx = s.resolve(ovId);
-                if (idx > 0) realizeSubtree(s, surface, idx, openedNodes);
-            }
-        }
-        activeOverlays.clear();
-        activeOverlays.addAll(nextOverlays);
-
         for (int d = 0; d < s.dirtyCount(); d++) {
             final int i = s.dirtyIndex(d);
-            if (s.isInline(i) || SceneSemantics.isInClosedOverlay(s, tables, i)) {
+            if (s.isInline(i)) {
                 drop(s.nodeId(i));
                 relink(s, parentIndex(s, i));
                 continue;
@@ -194,42 +166,10 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             relink(s, i);
         }
         for (int k = 0; k < relinkCount; k++) reconcileChildren(s, relink[k]);
-        for (int idx : openedNodes) place(s, idx, false);
-        for (int d = 0; d < s.dirtyCount(); d++) {
-            final int i = s.dirtyIndex(d);
-            if (!SceneSemantics.isInClosedOverlay(s, tables, i)) place(s, i, false);
-        }
-        for (int m = 0; m < s.movedCount(); m++) {
-            final int i = s.movedIndex(m);
-            if (!SceneSemantics.isInClosedOverlay(s, tables, i)) place(s, i, false);
-        }
+        for (int d = 0; d < s.dirtyCount(); d++) place(s, s.dirtyIndex(d), false);
+        for (int m = 0; m < s.movedCount(); m++) place(s, s.movedIndex(m), false);
         sizeScrollContents(s);
         for (int r = 0; r < s.dirtyResourceCount(); r++) resources.rebind(s, tables, surface, s.dirtyResource(r), pass);
-    }
-
-    private void realizeSubtree(SceneReader s, FrameHost surface, int idx, List<Integer> out) {
-        if (!s.isLive(idx) || s.isInline(idx) || SceneSemantics.isInClosedOverlay(s, tables, idx)) return;
-        upsert(s, surface, idx, true);
-        relink(s, idx);
-        out.add(idx);
-        if (s.paragraphSlot(idx) >= 0) return;
-        for (int k = 0; k < s.childCount(idx); k++) {
-            final int cIdx = s.resolve(s.childId(idx, k));
-            if (cIdx > 0 && !SceneSemantics.hasOverlay(s, tables, cIdx)) {
-                realizeSubtree(s, surface, cIdx, out);
-            }
-        }
-    }
-
-    private void dropSubtree(SceneReader s, int nodeId) {
-        final int idx = s.resolve(nodeId);
-        if (idx > 0 && s.isLive(idx)) {
-            for (int k = 0; k < s.childCount(idx); k++) {
-                final int cid = s.childId(idx, k);
-                if (!activeOverlays.contains(cid)) dropSubtree(s, cid);
-            }
-        }
-        drop(nodeId);
     }
 
     /**
@@ -315,7 +255,6 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         for (NveViewNode n : nodes.values()) detach(n.view);
         nodes.clear();
         byView.clear();
-        activeOverlays.clear();
         overlayLayer.clear();
         resources.clear();
         scrolled.clear();
@@ -659,7 +598,9 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     private void place(SceneReader s, int i, boolean forcePlace) {
         if (i == SceneSemantics.ROOT_INDEX || !s.isLive(i) || s.isInline(i)) return;
         final int nodeId = s.nodeId(i);
-        if (s.findOverlayIndex(nodeId) >= 0) return;  // viewport bounds placed by NveOverlayLayer
+        // Overlay roots: NveOverlayLayer places the open ones at their viewport bounds; a closed
+        // (HIDDEN) one stays realized but detached, so reopening shows the same views and state.
+        if (SceneSemantics.hasOverlay(s, tables, i)) return;
         final NveViewNode n = nodes.get(nodeId);
         if (n == null) return;
         final int parentIndex = parentIndex(s, i);

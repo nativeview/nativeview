@@ -169,8 +169,7 @@ final class NveSceneTree {
       return (OverlayPress.none, 0);
     }
     final hit = deepestAt(point, (_) => true, walk: walk);
-    final outcome = ov.pressOutcome(point.dx, point.dy, hit == null ? 0 : ov.topLayerRootOf(s.nodeId(hit)));
-    return (outcome, ov.pressTarget);
+    return ov.pressOutcome(point.dx, point.dy, hit == null ? 0 : ov.topLayerRootOf(s.nodeId(hit)));
   }
 
   /// `true` when [point] lands on a modal or scrim backdrop that blocks background scroll.

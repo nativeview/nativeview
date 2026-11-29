@@ -235,9 +235,9 @@ class NveCanvasController extends ChangeNotifier {
         RuntimeEvent.custom(nodeId, 'close', flags: nveEventFlagNoBubble, timestampUs: _nowUs()),
       ]);
 
-  /// The overlay the runtime closes for an unconsumed `Escape` / `GoBack` key down in the latest
-  /// published frame (`0`: none), [OverlaySlab.topmostCloseRequestTarget]. Drives the synchronous
-  /// "consume Back?" answers ([PopScope.canPop], [KeyEventResult]).
+  /// The runtime's `close_target` scene fact of the latest published frame: the overlay an
+  /// unconsumed `Escape` / `GoBack` key down closes (`0`: none). Drives the synchronous "consume
+  /// Back?" answers ([PopScope.canPop], [KeyEventResult]).
   ValueListenable<int> get closeRequestTarget => _closeRequestTarget;
   final ValueNotifier<int> _closeRequestTarget = ValueNotifier<int>(0);
 
@@ -308,7 +308,7 @@ class NveCanvasController extends ChangeNotifier {
       // A throwing app-event listener must not hide the published frame from painting.
       if (published && !isDisposed) {
         _frames++;
-        _closeRequestTarget.value = withTree((t) => t.s.overlays.topmostCloseRequestTarget());
+        _closeRequestTarget.value = withTree((t) => t.s.facts.closeTarget);
         notifyListeners();
       }
     }
