@@ -2,8 +2,8 @@
 // its scene parent; open overlays reach `set_top_layers` back to front with their published item
 // (rect, flags, scrim color); a closed overlay keeps its realized subtree (keep-alive: the same
 // views, text and state survive close / reopen, never destroyed by a close); removing the node
-// destroys it; and `SceneTopLayerTree` resolves scene containment and `anchor_id` for the shared
-// pointer-down policy.
+// destroys it; and `SceneTopLayerTree` resolves scene containment, with the published
+// `anchor_node_id`, for the shared pointer-down policy.
 #include <cstdio>
 #include <span>
 #include <vector>
@@ -147,15 +147,14 @@ void test_scene_tree_anchor_and_press() {
   CHECK(guard.has_value());
   if (!guard) return;
   const SceneReader& scene = guard->reader();
-  h.tables.bind(scene);
-  const SceneTopLayerTree tree{scene, h.tables};
+  const SceneTopLayerTree tree{scene};
   CHECK(tree.is_within(5u, 4u) && tree.is_within(4u, 4u) && !tree.is_within(3u, 4u) && tree.is_within(5u, 1u));
-  CHECK(tree.is_within_anchor(3u, 4u) && !tree.is_within_anchor(2u, 4u) && !tree.is_within_anchor(3u, 2u));
   CHECK(!tree.is_within(make_node_id(5u, 7u), 4u));  // stale generation
   const TopLayerPolicy policy = scene.top_layer();
   CHECK(policy.overlays().size() == 1u);
   if (policy.overlays().size() != 1u) return;
   const NveOverlayItem& ov = policy.overlays()[0];
+  CHECK(ov.anchor_node_id == 3u);  // the runtime resolved `anchor_id = "trigger"`
   const float out_x = ov.x + ov.width + 20.0f;
   CHECK(policy.press_outcome(out_x, ov.y, 3u, tree) == PressResult{});  // on the anchor
   CHECK(policy.press_outcome(out_x, ov.y, 2u, tree) == (PressResult{PressOutcome::LightDismiss, 4u, false}));

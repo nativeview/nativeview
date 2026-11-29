@@ -4,7 +4,6 @@
 
 #include <nve/host/controlled_text.hpp>
 #include <nve/host/host_session.hpp>
-#include <nve/host/scene_nodes.hpp>
 #include <nve/host/top_layer_policy.hpp>
 
 #include <optional>
@@ -63,8 +62,6 @@ NS_ASSUME_NONNULL_BEGIN
   id<NSObject> _didEnterBackgroundObserver;
   UIGestureRecognizer *_topLayerPressRecognizer;
 #endif
-  /// Tables `top_layer_press` binds to the scene of each press.
-  nve::host::SceneTables _topLayerTables;
   /// Openers focus returns to when their modal closes.
   nve::host::ModalFocusRestore _modalFocus;
   /// The topmost modal focus last settled for (0: none).
